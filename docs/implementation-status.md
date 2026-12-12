@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-13 シミュレーション知識 S3: 大学の公開講座を第二の脳へ（feat/ocw-push）
+
+- `./deck.sh ocw plan|push`（`backend/app/simbench/ocw_push.py`・`ocw_cli.py`・順番の表 `ocw_order.yaml`）。TU Delft OCW の写し（102 講座）を、推奨の 3 段の順に Noesis の engineering・種類 lecture へ送る。PDF 1 つ＝1 文書＋講座ごとの概要。計画 `docs/PLAN-sim-knowledge.md` §9。
+- 判定シート: 事実 `noncommercial_open`・規則 `c-noncommercial-open`・`u-noncommercial-open`。区分 public・ai_use local_only・本文を保存・Noesis の公開の分野へ可・クラウドの LLM と書き出しは不可（`Decision.public_local_only_for_noesis`）。根拠は利用者 12/12「家の中だけで使い、クラウドの LLM へ出さない」・12/13「講座は推奨から順に全部入れて」。
+- 検索: Noesis の文書の候補は `noesis_tools.doc_visible(d, consumer)`。cloud（既定）は今までどおり公開・AI 利用可だけ。human・local は公開の local_only も通す。串刺し検索は consumer を Noesis へ渡し、遅れて届いた答えの使い回しの鍵も consumer ごとに分ける。画面では Noesis の local_only の行に守る印。
+- `docextract.extract(text_only=True)`（表・図の切り出しを省く。1 PDF 約 0.95→0.37 秒）。
+- 実測（plan・送らない）: 文書 1,616・文字 約 2,900 万・文字の取れない PDF 135（画像だけ。OCR はしていない）・読めない 2・約 13 分。
+- 試験: `test_ocw_push.py`（家の中の道だけで引く 3 件を含む）・`test_policy_sheet.py`。Noesis 側は 0.2.25（種類 lecture）。
+
 ## 2026-12-12 横断検索の Noesis の守りを秘密だけに（fix/noesis-guard-by-results）
 
 - `federated.noesis_allowed` は、結果か範囲に**秘密**があるときだけ、家の Noesis へ問うのを止める。秘密は `protection.is_secret_doc` / `is_secret_collection` で、規格（米国政府の公開規格を除く）・特許の分野の非公開・種類 idea / case のこと。
