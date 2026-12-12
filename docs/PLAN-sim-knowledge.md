@@ -168,3 +168,20 @@
   - 「マイクロストリップ線路の特性インピーダンス」に同軸線路、「誘導電動機のベクトル制御」に PMSM の定数が、検証として近く出た。
 - そこで、完了の条件の欄を「検証の候補」にした。依頼の対象と同じ問題なら合格を完了の条件にし、違う問題なら使わない理由を 1 行で書く。近さだけで押し付けない。
 - Noesis への語ごとの同時の問い合わせは 4 本までにした（QNAP の読み書きを抑える）。
+
+## 9. S3 の道具（2026-12-13）: 大学の公開講座を Noesis へ
+
+### 何を・どの区分で
+- 資料: `/data2tb/archives/tudelft-ocw/`（TU Delft OCW の写し。102 講座・PDF 1,653。読むだけ）。CC BY-NC-SA 4.0 が大半、一部 CC BY-SA。
+- 区分: 判定シートの新しい規則 `c-noncommercial-open`・`u-noncommercial-open`（事実 `noncommercial_open`＝非営利に限って再利用できる公開資料）。決定は **区分 public・ai_use local_only・本文を保存・Noesis の公開の分野へ可・クラウドの LLM と書き出しは不可**。`Decision.public_local_only_for_noesis()` で読む（`public_for_noesis` は変えない）。根拠は 2026-12-12 利用者「家の中だけで使い、クラウドの LLM へ出さない」・2026-12-13「講座は推奨から順に全部入れて」。判定が違えば 1 件も送らない。
+- 文書: 分野 `engineering`・種類 `lecture`（Noesis 側に種類を足す）。PDF 1 つ＝1 文書（ident `ocw:tudelft/<slug>/<ファイル名>`。使えない文字・長すぎる名前は詰め、元の名前の短い hash を足す）＋講座ごとの概要 1 文書（`…/_course`。講座のページの HTML の本文）。題は「講座名 — ファイルの題」。meta は source・course（slug・title・url）・file・item・license（ファイルごと）・programs・themes・levels・pages。人名（教員）は meta に入れない。
+- 文字の取り出し: `docextract.extract(text_only=True)`（段組・読む順は既存。表・図の切り出しをしない分だけ速い）。チャンクはページの境界を優先（先頭に `[p.N]`）。文字の取れない PDF（空白を除き 200 字未満）は送らず数える（OCR はしない）。読めない PDF・PDF 以外（zip・xls など）・ライセンスが CC に読めないファイルも送らず数える。概念への言及は付けない（深い取り出しは物差しで測ってから）。
+
+### どう流すか
+- 順番の表 `backend/app/simbench/ocw_order.yaml`（第 1 段＝電気・制御・計測・信号・エネルギー、第 2 段＝流体・熱・数学・力学・物性）。第 3 段は写しにあって表に無い講座を slug の順に自動で並べる。
+- `./deck.sh ocw plan [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N]` は送らずに、段ごと・講座ごとの文書の数・文字なしの数・文字数を出す。
+- `./deck.sh ocw push …（同じ指定）[--dry-run]` は講座ごとに文書を作って `POST /knowledge/documents` だけで送る（通信は `hub_link.call` の 1 本）。何度流しても同じ（時刻・乱数なし。Noesis が unchanged）。止まったら同じ命令を流し直す。本番へは司令塔が、先に `--dry-run`・少数の講座で確かめてから流す。
+
+### クラウドへ出ない確かめ
+- Noesis から返る local_only の文書は、`noesis_tools.doc_rows`・`_read_doc` が `ai_use != allowed` を落とすため、横断検索（federated）・串刺し検索（unified_search）・開発の文脈（dev_context）の候補に出ない。試験 `test_ocw_push.py` が固定している。
+- 裏返しとして、手元の LLM の道でも今は引けない（候補を作る所が「AI 利用可」しか通さない）。手元の LLM・画面だけに local_only の講義を引かせる道は未実装（司令塔の判断。S4・S5 の前に要る）。

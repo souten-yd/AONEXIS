@@ -21,6 +21,7 @@ VERSION = "sim-s2-v1"            # 概念への言及の版（Noesis の version
 CHUNK_CHARS = 2400               # 1 チャンクの目安（Noesis の上限は 8000）
 MENTIONS_PER_POST = 400          # Noesis の 1 回の上限は 500
 SOURCE_FACT = {"kind": "public_source", "shard": "general"}      # 判定シートへ渡す事実（board/pitfalls.py の MATERIAL と同じ種類）
+NONCOMMERCIAL_FACT = {"kind": "public_source", "shard": "general", "noncommercial_open": True}      # 非営利の公開資料（公開講座）。判定は policy_sheet の c-noncommercial-open
 IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,19}:\S{1,300}$")      # Noesis の knowledge/intake.py の _GENERIC_IDENT と同じ形
 
 
@@ -48,6 +49,16 @@ def public_policy(basis: str, extra: dict | None = None) -> dict:
     d = policy_sheet.decide(policy_sheet.Facts(**SOURCE_FACT))
     if not d.public_for_noesis():
         raise PushError(f"判定シートが公開・AI 利用可と答えませんでした（理由: {', '.join(d.reasons)}）。送りません")
+    return {"ai_use": d.ai_use, "store_fulltext": d.store_fulltext, "basis": " ".join(basis.split())[:300],
+            "decision": {**d.to_policy(), **(extra or {})}}
+
+
+def noncommercial_policy(basis: str, extra: dict | None = None) -> dict:
+    """非営利に限って再利用できる公開資料（CC BY-NC-* の公開講座など）の policy。判定シートを通し、区分 public・ai_use local_only・
+    本文を持てる・Noesis の公開の分野へ可・クラウドの LLM へ出さない、でなければ PushError（1 件も送らない）。"""
+    d = policy_sheet.decide(policy_sheet.Facts(**NONCOMMERCIAL_FACT))
+    if not d.public_local_only_for_noesis():
+        raise PushError(f"判定シートが「公開・手元の LLM だけ・Noesis へ可」と答えませんでした（理由: {', '.join(d.reasons)}）。送りません")
     return {"ai_use": d.ai_use, "store_fulltext": d.store_fulltext, "basis": " ".join(basis.split())[:300],
             "decision": {**d.to_policy(), **(extra or {})}}
 

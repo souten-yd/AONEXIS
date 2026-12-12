@@ -1,0 +1,72 @@
+# 講座を Noesis へ流す順番（./deck.sh ocw が読む。docs/PLAN-sim-knowledge.md の「S3 の道具」）。
+# 2026-12-13 利用者「講座は推奨から順に全部入れて」。第 1 段＝モータ・パワエレ・制御・計測・信号・電子回路・エネルギーの電気、
+# 第 2 段＝流体・熱・数値と数学・力学・物性。第 3 段は表に書かない: 写しにあってここに無い講座を、slug のアルファベット順で自動的に並べる。
+# 表にあって写しに無い slug は飛ばす（plan が報告する）。1 つの slug を 2 つの段に書かない。
+tiers:
+  1:
+    - electrical-machines-and-drives
+    - electrical-power-drives
+    - electronic-power-conversion
+    - electric-cars-technology
+    - regeltechniek
+    - mechatronic-system-design
+    - dynamics-and-stability
+    - the-human-controller
+    - digital-signal-processing
+    - observation-theory-estimating-unknown
+    - measurement-science
+    - electronic-instrumentation
+    - lineaire_schakelingen
+    - structured-electronic-design
+    - analog-integrated-circuit-design
+    - elektronische-signaalbewerking-ii
+    - technology-of-intelligent-and-integrated-energy-systems
+    - solar-energy-integration-photovoltaic-systems-microgrids
+    - sustainable-hydrogen-electrical-energy-storage
+    - solar-energy-photovoltaic-pv-systems
+    - solar-energy-engineering-photovoltaic-energy-conversion
+    - hello-real-world-ros-robot-operating-system
+    - methods-and-algorithms-for-system-design
+    - digitale-systemen
+    - programmeren-in-c
+    - electric-cars-introduction
+  2:
+    - stromingsleer
+    - hydromechanica-1
+    - hydromechanica-3
+    - advanced-transport-phenomena
+    - cavitation-ship-propellers
+    - offshore-hydromechanics
+    - offshore-hydromechanics-part-1
+    - offshore-hydromechanics-part-2
+    - thermodynamica-1
+    - thermodynamica-2
+    - mathematical-modeling-basics
+    - linear-algebra-1
+    - lineaire-algebra-1
+    - stochastic-evolution-equations
+    - math-explained
+    - pre-university-calculus
+    - wiskundige-structuren
+    - instaptoets-wiskunde
+    - traffic-flow-theory-simulation
+    - flight-orbital-mechanics
+    - advanced-structural-analysis
+    - buckling-of-structures
+    - aerospace-mechanics-of-materials
+    - statica
+    - advanced-design-optimization-composite-structures
+    - solid-state-physics
+    - advanced-solid-state-physics
+    - advanced-device-physics
+    - mesoscopic-physics
+    - topology-condensed-matter-concept
+    - quantum-information-processing
+    - vlsi-test-technology-reliabillity
+    - solar-cells
+    - solar-energy-photovoltaic-pv-technologies
+    - solar-energy
+    - spacecraft-technology
+    - offshore-wind-farm-design
+    - hyperloop-changing-future-transportation
+    - materiaalkunde-1

@@ -25,6 +25,7 @@
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
+#   ./deck.sh ocw plan|push [--source tudelft] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N] [--dry-run]  大学の公開講座の写し（/data2tb/archives/tudelft-ocw・読むだけ）を Noesis（分野 engineering・種類 lecture・区分 public・手元の LLM だけ）へ段の順に送る。plan は送らずに数える（docs/PLAN-sim-knowledge.md「S3 の道具」）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -839,6 +840,11 @@ cmd_simbench() {
   run_dev_tool app.simbench.cli "$@"
 }
 
+cmd_ocw() {
+  check_root
+  run_dev_tool app.simbench.ocw_cli "$@"
+}
+
 cmd_devctx() {
   check_root
   run_dev_tool app.knowledge.dev_context_eval "$@"
@@ -1184,6 +1190,7 @@ case "${1:-start}" in
   simbench) shift; cmd_simbench "$@" ;;
   devctx) shift; cmd_devctx "$@" ;;
   simrefs) shift; cmd_simrefs "$@" ;;
+  ocw) shift; cmd_ocw "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
   git-setup) shift; cmd_git_setup "$@" ;;

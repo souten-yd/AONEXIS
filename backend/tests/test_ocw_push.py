@@ -1,0 +1,199 @@
+"""大学の公開講座（TU Delft OCW）の写し→ Noesis の送り込み（app/simbench/ocw_push・ocw_cli・ocw_order.yaml）の試験。
+
+目的: S3（docs/PLAN-sim-knowledge.md「S3 の道具」）の道具が、(1) 順番の表が 3 段で重複なく写しと合うこと、(2) ident が同じ入力から常に同じで Noesis の形に通ること、
+(3) 文字の取れない PDF を送らず数えること、(4) dry-run が通信しないこと、(5) policy が public・local_only で、判定が違えば 1 件も送らないこと、
+(6) ai_use=local_only の文書がクラウドの LLM へ出る道（Noesis の検索の道具・横断検索の候補・dev_context）を通らないこと、を守る。
+根拠: 2026-12-12 利用者「家の中だけで使い、クラウドの LLM へ出さない」。ident が揺れると毎回「更新」になり、local_only の印が落ちると CC BY-NC-SA の講義が外へ出る。
+外へ出ない: 写しは tmp に作った小さな物か、あれば本物の写しの meta だけを読む。hub_link.call を偽物に差し替える。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.knowledge import noesis_tools, policy_sheet
+from app.news import hub_link
+from app.simbench import noesis_push as np_, ocw_cli, ocw_push as ocw
+
+REAL = ocw.OCW_ROOT / "courses"
+needs_copy = pytest.mark.skipif(not REAL.is_dir(), reason="講座の写し（/data2tb/archives/tudelft-ocw）が無い環境では飛ばす")
+
+
+def fake_extract(path: str) -> dict:
+    name = Path(path).name
+    if name.startswith("scan"):
+        return {"pages": ["", "x"], "page_count": 2}
+    if name.startswith("broken"):
+        return {"error": "PdfError: broken"}
+    return {"pages": [f"Page {n} " + "word " * 300 for n in range(1, 6)], "page_count": 5}
+
+
+def make_copy(tmp_path: Path, slug: str = "demo-course") -> Path:
+    c = tmp_path / "courses" / slug
+    (c / "files").mkdir(parents=True)
+    (c / "pages").mkdir()
+    files = []
+    for n, lic in (("Lecture_1 intro.pdf", "CC BY-NC-SA 4.0"), ("scan_1.pdf", "CC BY-NC-SA 4.0"), ("broken.pdf", "CC BY-NC-SA 4.0"),
+                   ("Lecture_2.pdf", "All rights reserved"), ("data.zip", "CC BY-NC-SA 4.0")):
+        (c / "files" / n).write_bytes(b"%PDF-1.4")
+        files.append({"url": f"https://example.org/{n}", "item": "Item", "license": lic, "type": "application/zip" if n.endswith(".zip") else "application/pdf", "path": f"files/{n}"})
+    (c / "pages" / "a.html").write_text("<html><body><article class='article'><h1>Intro</h1><p>Hello course.</p><script>bad()</script>"
+                                        "<p>http://example.org/video</p></article></body></html>", encoding="utf-8")
+    meta = {"slug": slug, "title": "Demo Course", "url": "https://example.org/demo/", "programs": ["Electrical Engineering"], "themes": ["Energy"], "levels": ["bachelor"],
+            "publication": "2016-02-03", "license": "CC BY-NC-SA 4.0", "item_licenses": ["CC BY-NC-SA 4.0"], "files": files,
+            "items": [{"title": "Intro", "url": "x", "license": "CC BY-NC-SA 4.0", "page": "pages/a.html"}], "coordinators": ["Dr. Someone"]}
+    (c / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return tmp_path
+
+
+class FakeNoesis:
+    def __init__(self) -> None:
+        self.docs: dict[str, str] = {}
+        self.calls: list[str] = []
+
+    def call(self, method, path, *, json_body=None, **_kw):
+        self.calls.append(path)
+        key, blob = json_body["ident"], json.dumps(json_body, sort_keys=True)
+        old = self.docs.get(key)
+        self.docs[key] = blob
+        return {"unchanged": old == blob, "created": old is None}
+
+
+@pytest.fixture
+def noesis(monkeypatch):
+    fake = FakeNoesis()
+    monkeypatch.setattr(hub_link, "call", fake.call)
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
+    return fake
+
+
+# --- 順番の表 ----------------------------------------------------------------
+
+def test_order_table_has_two_tiers_without_duplicates_and_third_is_the_rest():
+    # 目的: ocw_order.yaml は第 1・第 2 段だけを持ち重複せず、写しにあって表に無い講座は第 3 段の末尾（アルファベット順）に入る。表にあって写しに無い slug は飛ばして報告する。
+    import yaml
+    data = yaml.safe_load(ocw.ORDER_YAML.read_text(encoding="utf-8"))
+    assert sorted(data["tiers"]) == [1, 2]
+    listed = data["tiers"][1] + data["tiers"][2]
+    assert len(listed) == len(set(listed)) == 65
+    order, rep = ocw.load_order(listed[:60] + ["zzz-new", "aaa-new"])
+    assert [t for t, _ in order] == [1] * 26 + [2] * 34 + [3, 3]
+    assert [s for t, s in order if t == 3] == ["aaa-new", "zzz-new"]
+    assert rep["missing"] == listed[60:] and rep["extra"] == ["aaa-new", "zzz-new"]
+
+
+@needs_copy
+def test_order_table_matches_the_real_copy():
+    # 目的: 本物の写しの講座（meta.json があるもの）が全部どれかの段に入り、表の slug が写しに実在する（表の綴り間違いを早く知る）。
+    order, rep = ocw.load_order(ocw.available_courses())
+    assert rep["missing"] == []
+    assert len({s for _t, s in order}) == len(order) == 102
+
+
+# --- ident・題 ---------------------------------------------------------------
+
+def test_ident_is_stable_and_accepted_by_noesis_shape():
+    # 目的: ident は同じ入力から常に同じで、Noesis の形 ^[a-z][a-z0-9_]{1,19}:\S{1,300}$ に通る。空白・日本語・長すぎる名前は詰め、詰めた別の名前は別の ident になる。
+    assert ocw.ident_of("c", "a.pdf") == "ocw:tudelft/c/a.pdf" == ocw.ident_of("c", "a.pdf")
+    odd = ["a b.pdf", "a_b.pdf", "日本語 講義.pdf", "x" * 400 + ".pdf"]
+    ids = [ocw.ident_of("slug", n) for n in odd]
+    assert len(set(ids)) == 4 and ids == [ocw.ident_of("slug", n) for n in odd]
+    assert all(np_.IDENT_RE.match(i) for i in ids)
+    assert ocw.ident_of("c", "a b.pdf") != ocw.ident_of("c", "a_b.pdf")
+
+
+def test_readable_title():
+    assert ocw.readable_title("Lecture_5_-_Buckling%202.pdf") == "Lecture 5 - Buckling 2"
+
+
+# --- 文書の形・文字なし -------------------------------------------------------
+
+def test_build_course_shape_no_text_and_exceptions(tmp_path):
+    # 目的: PDF 1 つ＝1 文書＋概要 1 文書。文字なし・読めない PDF は送らず数え、PDF 以外・ライセンスが読めないものも送らない。meta に教員名を入れない。
+    b = ocw.build_course("demo-course", 1, make_copy(tmp_path), extract=fake_extract)
+    assert b.stats["pdf_docs"] == 1 and b.stats["overview"] == 1 and b.stats["no_text"] == 1 and b.stats["unreadable"] == 1
+    assert b.stats["non_pdf"] == 1 and b.stats["no_license"] == 1
+    pdf = next(d for d in b.docs if d.payload["meta"]["role"] == "pdf").payload
+    assert (pdf["shard"], pdf["kind"]) == ("engineering", "lecture")
+    assert pdf["ident"].startswith("ocw:tudelft/demo-course/Lecture_1_intro.pdf~")        # 空白を含む名前は詰めて hash を足す
+    assert pdf["title"] == "Demo Course — Lecture 1 intro"
+    assert pdf["meta"]["course"] == {"slug": "demo-course", "title": "Demo Course", "url": "https://example.org/demo/"} and pdf["meta"]["pages"] == 5
+    assert "Someone" not in json.dumps(pdf["meta"]) and "coordinators" not in pdf["meta"]
+    assert pdf["chunks"][0]["text"].startswith("[p.1]") and all(c["locator"]["page_start"] <= c["locator"]["page_end"] for c in pdf["chunks"])
+    assert all(len(c["text"]) <= np_.CHUNK_CHARS + 10 for c in pdf["chunks"])
+    ov = next(d for d in b.docs if d.payload["meta"]["role"] == "overview").payload
+    assert ov["ident"] == "ocw:tudelft/demo-course/_course" and "Hello course." in ov["body"] and "bad()" not in ov["body"] and "http://example.org/video" not in ov["body"]
+    np_.check_docs(b.docs)
+
+
+def test_pages_to_chunks_prefers_page_boundaries():
+    # 目的: チャンクはページの境界を優先する（小さなページはまとめ、1 ページが大きいときだけ行で割る）。
+    chunks, body = ocw.pages_to_chunks(["a" * 1000, "b" * 1000, "c" * 1000, "d " * 3000], "f.pdf", limit=2400)
+    assert [(c["locator"]["page_start"], c["locator"]["page_end"]) for c in chunks][:2] == [(1, 2), (3, 3)]
+    assert all(c["locator"]["page_start"] == c["locator"]["page_end"] == 4 for c in chunks[2:]) and len(chunks) >= 4
+    assert body.count("[p.") == 4
+
+
+def test_clean_text_symbol_font_and_ligatures():
+    assert ocw.clean_text("w x  0 ﬁnd\x00  ok") == "w (x = 0) find ok"
+
+
+# --- 流す・dry-run・policy ------------------------------------------------------
+
+def test_dry_run_sends_nothing_and_push_is_idempotent(tmp_path, noesis):
+    # 目的: --dry-run は通信しない。実際の送りは同じ入力なら 2 回目は全部 unchanged（中身に時刻・乱数が無い）。通信は文書の POST だけ（概念への言及は付けない）。
+    root = make_copy(tmp_path)
+    r = ocw.push(root, dry_run=True, extract=fake_extract)
+    assert r["dry_run"] is True and r["docs"] == 2 and r["by_shard"] == {"engineering": 2} and noesis.calls == []
+    a = ocw.push(root, extract=fake_extract)
+    b = ocw.push(root, extract=fake_extract)
+    assert a["documents"]["created"] == 2 and b["documents"]["unchanged"] == 2 and b["documents"]["created"] == 0
+    assert set(noesis.calls) == {"/knowledge/documents"}
+
+
+def test_policy_is_public_local_only_and_a_wrong_decision_sends_nothing(tmp_path, noesis, monkeypatch):
+    # 目的: policy は区分 public・ai_use local_only・本文保存可。判定シートの答えが違えば 1 件も送らず止まる（守る側）。
+    pol = np_.noncommercial_policy("x")
+    assert pol["ai_use"] == "local_only" and pol["store_fulltext"] is True and pol["decision"]["sensitivity"] == "public"
+    assert pol["decision"]["cloud_llm"] == "no" and pol["decision"]["noesis_sync"] == "public" and pol["decision"]["export"] is False
+    b = ocw.build_course("demo-course", 1, make_copy(tmp_path), extract=fake_extract)
+    assert all(d.payload["policy"]["ai_use"] == "local_only" for d in b.docs)
+    noesis.calls.clear()
+    real = policy_sheet.decide
+    monkeypatch.setattr(policy_sheet, "decide", lambda f: real(policy_sheet.Facts(kind="idea")))
+    with pytest.raises(np_.PushError):
+        ocw.push(make_copy(tmp_path / "x"), extract=fake_extract)
+    assert noesis.calls == [] and noesis.docs == {}
+
+
+def test_cli_plan_and_unknown_course(tmp_path, monkeypatch, capsys):
+    # 目的: plan は送らずに数える。写しにない講座の指定は終了コード 2。
+    monkeypatch.setattr(ocw, "OCW_ROOT", make_copy(tmp_path))
+    monkeypatch.setattr(ocw, "extract_pdf_pages", fake_extract)
+    monkeypatch.setattr(hub_link, "call", lambda *a, **k: (_ for _ in ()).throw(AssertionError("通信してはいけない")))
+    assert ocw_cli.main(["plan"]) == 0
+    out = capsys.readouterr().out
+    assert "demo-course" in out and "文字なし  1" in out
+    assert ocw_cli.main(["plan", "--course", "nope"]) == 2
+
+
+# --- クラウドへ出ない確かめ -------------------------------------------------------
+
+def _hit(ai_use: str) -> dict:
+    return {"shard": "engineering", "snippet": "secret lecture text", "doc": {"id": 7, "title": "T", "ident": "ocw:tudelft/c/a.pdf", "kind": "lecture", "sensitivity": "public",
+                                                                              "ai_use": ai_use, "abstract": "abs"}}
+
+
+def test_local_only_docs_never_reach_cloud_facing_search_paths(monkeypatch):
+    # 目的: Noesis から返る public・local_only の講義の文書が、横断検索（federated.fetch_noesis）・串刺し検索（unified_search）・開発の文脈（dev_context）が使う
+    # Noesis の文書の候補（noesis_tools.doc_rows）にも、道具の読み（noesis_tools._read_doc）にも出ない（クラウドの LLM へ本文・抜粋を渡さない）。AI 利用可の同じ形の文書は出る（試験が空振りでない確認）。
+    from app.knowledge import federated
+    monkeypatch.setattr(noesis_tools, "_hub", lambda method, path, **kw: {"hits": [_hit("local_only")], "doc": _hit("local_only")["doc"]})
+    rows, withheld = noesis_tools.doc_rows("lecture", 10)
+    assert rows == [] and withheld == 1
+    assert federated.fetch_doc_candidates("lecture") == []
+    assert noesis_tools._read_doc("engineering", 7, "concise", 0.0).get("is_error")
+    monkeypatch.setattr(noesis_tools, "_hub", lambda method, path, **kw: {"hits": [_hit("allowed")], "doc": _hit("allowed")["doc"]})
+    assert len(noesis_tools.doc_rows("lecture", 10)[0]) == 1
