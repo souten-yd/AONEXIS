@@ -192,7 +192,7 @@ def test_fetch_doc_candidates_unions_terms_and_caps_per_shard(monkeypatch):
     # （行の順は分野ごとで関連の順ではない）。重複は 1 つ。守りの判定は持たない（doc_rows が公開・AI 利用可の行だけ返す）。
     from app.knowledge import federated, noesis_tools
 
-    def rows(q, limit):
+    def rows(q, limit, consumer="cloud"):
         table = {"長い文": [], "語甲": [{"ref": f"k:books/{i}", "source": "books", "ident": f"ndl:{i}"} for i in range(30)],
                  "語乙": [{"ref": "k:engineering/1", "source": "engineering", "ident": "simbench:a"}, {"ref": "k:books/0", "source": "books", "ident": "ndl:0"}]}
         return table[q], 0

@@ -197,3 +197,40 @@ def test_local_only_docs_never_reach_cloud_facing_search_paths(monkeypatch):
     assert noesis_tools._read_doc("engineering", 7, "concise", 0.0).get("is_error")
     monkeypatch.setattr(noesis_tools, "_hub", lambda method, path, **kw: {"hits": [_hit("allowed")], "doc": _hit("allowed")["doc"]})
     assert len(noesis_tools.doc_rows("lecture", 10)[0]) == 1
+
+
+def test_local_only_lectures_reach_only_the_home_consumers(monkeypatch):
+    # 目的: 公開の分野の ai_use=local_only の講義は、画面（human）と手元の LLM の道（local）の検索には出て、クラウド（cloud・既定）には出ない。
+    #       prohibited と区分が public でない文書は誰にも出ない。串刺し検索の Noesis の答えの使い回し（late）の鍵は consumer ごとに分かれる。
+    # 根拠: documents.allowed_for と同じ consumer の決まり・2026-12-12 利用者「OCW は家の中だけで使い、クラウドの LLM へ出さない」・
+    #       2026-12-13 利用者「講座は推奨から順に全部入れて」（入れた講座を家の中の道で引けるように）。
+    from app.knowledge import federated
+    monkeypatch.setattr(noesis_tools, "_hub", lambda method, path, **kw: {"hits": [_hit("local_only")]})
+    for consumer in ("human", "local"):
+        rows, withheld = noesis_tools.doc_rows("lecture", 10, consumer=consumer)
+        assert len(rows) == 1 and withheld == 0 and rows[0]["ai_use"] == "local_only"
+        assert len(federated.fetch_doc_candidates("lecture", consumer=consumer)) == 1
+    assert noesis_tools.doc_rows("lecture", 10, consumer="cloud")[0] == []
+    assert federated.fetch_doc_candidates("lecture") == []
+    for d in ({"sensitivity": "public", "ai_use": "prohibited"}, {"sensitivity": "confidential", "ai_use": "local_only"}):
+        assert not any(noesis_tools.doc_visible(d, c) for c in ("human", "local", "cloud"))
+
+
+def test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by_it(monkeypatch):
+    # 目的: 串刺し検索が Noesis へ consumer をそのまま渡し、遅れて届いた答えの使い回しを consumer ごとに分ける（画面で引いた家の中だけの行を、クラウドの consumer へ使い回さない）。
+    # 根拠: 上と同じ。late の鍵に consumer が無いと、同じ問いの 2 回目に cloud が human の行を受け取る。
+    import asyncio
+
+    from app.knowledge import federated
+    from app.knowledge import unified_search as U
+    seen = []
+
+    def fake(question, *, limit=40, kinds=None, consumer="cloud"):
+        seen.append(consumer)
+        return []
+    monkeypatch.setattr(federated, "fetch_noesis", fake)
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    U._noesis_late.clear()
+    for consumer in ("human", "cloud"):
+        asyncio.run(U.search(U.Params(q="誘導機の等価回路", rerank=False, translate=False, consumer=consumer), use_cache=False))
+    assert seen == ["human", "cloud"]

@@ -182,6 +182,8 @@
 - `./deck.sh ocw plan [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N]` は送らずに、段ごと・講座ごとの文書の数・文字なしの数・文字数を出す。
 - `./deck.sh ocw push …（同じ指定）[--dry-run]` は講座ごとに文書を作って `POST /knowledge/documents` だけで送る（通信は `hub_link.call` の 1 本）。何度流しても同じ（時刻・乱数なし。Noesis が unchanged）。止まったら同じ命令を流し直す。本番へは司令塔が、先に `--dry-run`・少数の講座で確かめてから流す。
 
-### クラウドへ出ない確かめ
-- Noesis から返る local_only の文書は、`noesis_tools.doc_rows`・`_read_doc` が `ai_use != allowed` を落とすため、横断検索（federated）・串刺し検索（unified_search）・開発の文脈（dev_context）の候補に出ない。試験 `test_ocw_push.py` が固定している。
-- 裏返しとして、手元の LLM の道でも今は引けない（候補を作る所が「AI 利用可」しか通さない）。手元の LLM・画面だけに local_only の講義を引かせる道は未実装（司令塔の判断。S4・S5 の前に要る）。
+### 家の中の道だけで引く（consumer の決まり）
+- Noesis の文書の候補は `noesis_tools.doc_visible(d, consumer)` が決める。**cloud（MCP の道具・クラウドのモデル。既定）** は今までどおり公開・AI 利用可だけ。**human（画面）・local（手元の LLM だけが読む道）** は、公開の分野の `ai_use=local_only`（この講座）も通す。prohibited と区分が public でないものは誰にも通さない。`documents.allowed_for` と同じ決まり。
+- consumer は呼び出し側が決める（会話の鍵・モデルの行き先。串刺し検索の `Params.consumer`・`dev_context.build(consumer=…)`）。串刺し検索は Noesis へ consumer をそのまま渡し、遅れて届いた答えの使い回し（late）の鍵も consumer ごとに分ける（画面で引いた家の中だけの行をクラウドへ使い回さない）。画面では Noesis の local_only の行に守る印が出る。
+- 道具の読み（`noesis_tools._read_doc`・MCP）は cloud の扱いのまま（local_only は読めない）。
+- 試験: `test_ocw_push.py` の `test_local_only_docs_never_reach_cloud_facing_search_paths`・`test_local_only_lectures_reach_only_the_home_consumers`・`test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by_it`。
