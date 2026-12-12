@@ -225,22 +225,33 @@ def doc_terms(query: str) -> str:
     return " ".join(out[:_TERMS_MAX]) or str(query or "")[:200]
 
 
-def doc_rows(query: str, limit: int, *, deep: bool = True) -> tuple[list[dict], int]:
+def doc_visible(d: dict, consumer: str = "cloud") -> bool:
+    """Noesis の文書の行を consumer に渡してよいか。cloud（MCP・クラウドのモデル）は公開・AI 利用可だけ（今までどおり）。
+    human（画面）・local（手元の LLM だけが読む道）は、公開の分野の ai_use=local_only（非営利の公開講座など。家の中だけ）も通す。
+    区分が public でないもの・prohibited は誰にも通さない（Noesis の金庫は連携の鍵の範囲の外で、ここへは来ない）。
+    根拠: documents.allowed_for と同じ consumer の決まり・2026-12-13 利用者「講座は推奨から順に全部入れて」（入れた講座を家の中の道で引けるように）。"""
+    if consumer in ("human", "local"):
+        return str(d.get("sensitivity") or "public") == "public" and str(d.get("ai_use") or "allowed") in ("allowed", "local_only")
+    return public_row(d) and str(d.get("ai_use") or "allowed") == "allowed"
+
+
+def doc_rows(query: str, limit: int, *, deep: bool = True, consumer: str = "cloud") -> tuple[list[dict], int]:
     """知識の分野（公開の特許・規格・一般・論文…）の文書を探す（Noesis の POST /knowledge/search。公開の範囲だけ）。(行, 落とした数)。
-    行は ref=k:<分野>/<id>・ident（識別子。ControlDeck の移行は controldeck:…）・分野・点数（順位から。この検索は点数を返さない）。"""
+    行は ref=k:<分野>/<id>・ident（識別子。ControlDeck の移行は controldeck:…）・分野・点数（順位から。この検索は点数を返さない）・ai_use。
+    consumer（既定 cloud）で通す範囲が変わる（doc_visible）。"""
     reply = _hub("POST", "/knowledge/search", json_body={"q": doc_terms(query)[:200], "deep": deep, "limit": max(1, min(int(limit), 50))})
     rows, withheld = [], 0
     for i, hit in enumerate(reply.get("hits") or []):
         d = hit.get("doc") if isinstance(hit, dict) else None
         if not isinstance(d, dict) or not d.get("id") or not hit.get("shard"):
             continue
-        if not public_row(d) or str(d.get("ai_use") or "allowed") != "allowed":
+        if not doc_visible(d, consumer):
             withheld += 1
             continue
         snippet = _clip(hit.get("snippet") or d.get("abstract") or "", 110)
         rows.append({"ref": f"k:{hit['shard']}/{int(d['id'])}", "kind": "doc", "date": _day(d.get("published_at")), "source": str(hit["shard"]), "title": _clip(d.get("title"), 140),
                      "point": snippet if snippet and not _clip(d.get("title"), 140).startswith(snippet[:30]) else "", "score": round(1.0 / (1 + i), 4), "ident": str(d.get("ident") or ""),
-                     "shard": str(hit["shard"]), "doc_kind": str(d.get("kind") or "")})
+                     "shard": str(hit["shard"]), "doc_kind": str(d.get("kind") or ""), "ai_use": str(d.get("ai_use") or "allowed")})
     return rows, withheld
 
 
@@ -249,7 +260,7 @@ def _search_line(row: dict) -> str:
     return f"{head} | {row['title']}" + (f" — {row['point']}" if row["point"] else "")
 
 
-def search(query: str, *, kinds: list[str] | None = None, since: str = "", until: str = "", limit: int = LIMIT_DEFAULT, raw: bool = False) -> dict:
+def search(query: str, *, kinds: list[str] | None = None, since: str = "", until: str = "", limit: int = LIMIT_DEFAULT, raw: bool = False, consumer: str = "cloud") -> dict:
     started = time.monotonic()
     query = " ".join(str(query or "").split())
     if not query or len(query) > 500:
@@ -278,7 +289,7 @@ def search(query: str, *, kinds: list[str] | None = None, since: str = "", until
             withheld += extra_withheld
     if "doc" in chosen:
         try:
-            drows, dwith = doc_rows(query, math.ceil(limit / max(1, len(chosen))) + 1)
+            drows, dwith = doc_rows(query, math.ceil(limit / max(1, len(chosen))) + 1, consumer=consumer)
             rows += drows[:max(2, math.ceil(limit / max(1, len(chosen))))]
             withheld += dwith
         except hub_link.HubError as exc:      # 知識の分野が答えなくても（古い Noesis など）、ニュースの結果は返す
@@ -291,7 +302,7 @@ def search(query: str, *, kinds: list[str] | None = None, since: str = "", until
     truncated = len(text) > SEARCH_CHARS_MAX
     out = {"count": len(rows), "text": text[:SEARCH_CHARS_MAX] if rows else "", "truncated": bool(truncated or reply.get("truncated"))}
     if raw:      # 横断検索（knowledge/federated）が行を使う。道具の応答には載せない
-        out["rows"] = [{k: r[k] for k in ("ref", "kind", "title", "point", "score", "source", "date", "ident") if k in r} for r in rows]
+        out["rows"] = [{k: r[k] for k in ("ref", "kind", "title", "point", "score", "source", "date", "ident", "ai_use") if k in r} for r in rows]
     if not rows:
         out["text"] = "見つかりませんでした。"
         out["fix"] = "語を減らす・別の言い方（英語と日本語の両方）にする・期間（since）を広げる・kinds を省く、のどれかで再検索してください"

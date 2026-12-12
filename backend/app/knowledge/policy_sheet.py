@@ -52,6 +52,7 @@ class Facts:
     open_license: bool = False                       # 論文などで CC 等の再利用のライセンスが分かる
     source: str = ""                                 # 取得先（公式 API・フィード・Web など）
     bound_to: str = ""                               # 案件・アイデアへの結び付け（case / idea）
+    noncommercial_open: bool = False                 # 非営利に限って再利用できる公開資料（CC BY-NC-* など。大学の公開講座）。public_source で使う
     bibliography_only: bool = False                  # 書誌だけを持つ（本文の再利用の条件が資料ごとに違う・許諾・裁定の資料。public_domain で使う）
 
 
@@ -82,6 +83,13 @@ class Decision:
         公開の資料を Noesis へ送る道（simbench の送り込みなど）が、決定の読み方を自前で書かずにここを読む。"""
         return self.sensitivity == "public" and self.ai_use == "allowed" and self.store_fulltext and self.noesis_sync == "public" and not self.protected
 
+    def public_local_only_for_noesis(self) -> bool:
+        """非営利の公開資料（noncommercial_open）の扱い: 公開の分野へ送ってよいが、AI 利用は手元の LLM だけ。
+        区分 public・ai_use local_only・本文を持てる・Noesis の公開の分野へ同期できる・クラウドの LLM へは出さない、がそろうか。
+        public_for_noesis（AI 利用可の公開資料）は変えない。守る資料（protected）の印は local_only のまま残る＝クラウドへ出さない守りが働く。"""
+        return (self.sensitivity == "public" and self.ai_use == "local_only" and self.store_fulltext and self.noesis_sync == "public"
+                and self.cloud_llm == "no" and not self.export)
+
     def to_policy(self) -> dict:
         """文書の meta.policy へ書く辞書。v1 の項目（v・kind・shard・sensitivity・ai_use・protected・store_fulltext・
         sensitivity_kept・decided_by）は今のまま、v2 の項目（sheet・embed…・reasons）を足す。"""
@@ -105,6 +113,8 @@ B_1204 = "2026-12-04 利用者「ai_use=local_only の文書の図表を、手�
 B_NOESIS = "2026-12-02 利用者「Noesis への同期と検索、横断検索もお願いします」"
 B_NEW_KINDS = "2026-12-02 利用者（本・論文・案件・アイデアの扱い）"
 B_ATLAS = "2026-12-11 技術の体系（docs/PLAN-knowledge-atlas.md §4.3）。国立国会図書館デジタルコレクションの保護期間満了（PDM）の資料は公開・AI 利用可。許諾・裁定は書誌だけ"
+B_NC_OPEN = ("2026-12-12 利用者: MIT・TU Delft OCW（CC BY-NC-SA）は家の中だけで使い、クラウドの LLM へ出さない／"
+             "2026-12-13 利用者「講座は推奨から順に全部入れて」")
 B_RESEARCH = "2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」"
 
 Row = tuple[str, dict, dict, str, str]
@@ -120,6 +130,9 @@ CLASSIFY: tuple[Row, ...] = (
     ("c-conversation", {"kind": ("conversation", "attachment", "research")}, {"sensitivity": "$confidential_kept"},
      "会話の添付・資料と、調査（会話の答えの記録）は常に機密（公開の宣言があっても下げない）。根拠の Web ページ（web_source）は下の c-declared-public／c-inherit で、"
      "守る側に結び付かない公開のページだけ呼び出し元の公開の宣言で公開になる", B_1202),
+    ("c-noncommercial-open", {"kind": "public_source", "noncommercial_open": True},
+     {"sensitivity": "public", "ai_use": "local_only", "store_fulltext": True},
+     "非営利に限って再利用できる公開資料（CC BY-NC-* の公開講座など）は公開の分野の資料だが、AI 利用は手元の LLM だけ（クラウドへ出さない）。本文は持つ", B_NC_OPEN),
     ("c-news", {"kind": ("news", "public_source")}, {"sensitivity": "public"},
      "ニュース・公式 API やフィードから取った公開データは公開", B_1129),
     ("c-public-domain-biblio", {"kind": "public_domain", "bibliography_only": True},
@@ -163,6 +176,9 @@ USE: tuple[Row, ...] = (
      {"embed": False, "local_vlm": False}, "本文を保存しない資料は埋め込み・画像の読みへ進めない", B_INTAKE),
     ("u-prohibited", {"ai_use": "prohibited"},
      {"embed": False, "local_llm": False, "local_vlm": False, "cloud_llm": "no"}, "AI 利用が禁止の資料は埋め込みも LLM も使わない", B_1129),
+    ("u-noncommercial-open", {"noncommercial_open": True, "ai_use": "local_only", "sensitivity": "public"},
+     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "no", "noesis_sync": "public", "noesis_query": True, "export": False},
+     "非営利の公開資料は手元の LLM／VLM・Noesis の公開の分野（家の中）まで。クラウドの LLM・外への書き出しはしない（家の中だけ）", B_NC_OPEN),
     ("u-local-only", {"ai_use": "local_only"},
      {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "no"}, "local_only は手元の LLM と手元の VLM だけ（画像の行き先は pdf_ingest.vlm_ask が手元のモデルに限る）", B_1204),
     ("u-standards-never-cloud", {"shard": "standards"},

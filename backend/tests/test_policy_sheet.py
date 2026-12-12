@@ -169,3 +169,20 @@ def test_public_for_noesis_is_true_only_for_public_ai_allowed_sources():
     for k in ("idea", "case"):
         assert ps.decide(ps.Facts(kind=k)).public_for_noesis() is False
     assert ps.decide(ps.Facts(kind="standard", shard="standards", license=sl.LicenseRecord("ISO 9001", "purchase"))).public_for_noesis() is False
+
+
+def test_noncommercial_open_is_public_but_local_only_and_never_cloud():
+    """目的: 非営利に限って再利用できる公開資料（CC BY-NC-SA の公開講座など。noncommercial_open）は、区分 public・ai_use local_only・本文を持つ・Noesis の公開の分野へ可、
+    ただしクラウドの LLM・書き出しへは出さない。Decision.public_local_only_for_noesis がそれを答え、public_for_noesis（AI 利用可の公開資料）は偽のまま。
+    根拠: 2026-12-12 利用者「MIT・TU Delft OCW（CC BY-NC-SA）は家の中だけで使い、クラウドの LLM へ出さない」・2026-12-13「講座は推奨から順に全部入れて」。"""
+    d = ps.decide(ps.Facts(kind="public_source", shard="general", noncommercial_open=True))
+    assert (d.sensitivity, d.ai_use, d.store_fulltext, d.noesis_sync, d.cloud_llm, d.export) == ("public", "local_only", True, "public", "no", False)
+    assert d.local_llm and d.embed and d.public_local_only_for_noesis() is True
+    assert d.public_for_noesis() is False
+    assert "c-noncommercial-open" in d.reasons and "u-noncommercial-open" in d.reasons
+    # 既存の public_source（AI 利用可の公開資料）は変わらない・事実が無ければ local_only の枠は開かない
+    plain = ps.decide(ps.Facts(kind="public_source", shard="general"))
+    assert plain.public_for_noesis() is True and plain.public_local_only_for_noesis() is False
+    # 守る資料（案件・本・規格）は、事実を付けても公開の枠へ出ない
+    for k in ("idea", "case", "book"):
+        assert ps.decide(ps.Facts(kind=k, noncommercial_open=True)).public_local_only_for_noesis() is False

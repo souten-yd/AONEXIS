@@ -713,7 +713,7 @@ def _noesis_cands(rows: list[dict], want: tuple[str, ...]) -> dict[str, Cand]:
         key = f"noesis:{r['ref']}"
         c = Cand(ref=key, type=typ, origin=["noesis"], noesis_ref=r["ref"],
                  row={"title": r.get("title") or "", "date": _day(r.get("date")), "media": r.get("source") if typ == "news" else "",
-                      "publisher": "", "noesis_source": r.get("source") or "", "ident": r.get("ident") or "", "category": typ,
+                      "publisher": "", "noesis_source": r.get("source") or "", "ident": r.get("ident") or "", "category": typ, "ai_use": r.get("ai_use") or "allowed",
                       "book": r.get("book") if isinstance(r.get("book"), dict) else None},
                  hit_text=r.get("point") or "")
         c.ranks["noesis"] = seen[typ]
@@ -1099,12 +1099,12 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         else:
             try:
                 n_limit = max(40, depth)
-                late_key = (q if n_limit == 40 else f"{q}\n{n_limit}") + (f"\n{','.join(p.noesis_kinds)}" if p.noesis_kinds else "")
+                late_key = (q if n_limit == 40 else f"{q}\n{n_limit}") + (f"\n{','.join(p.noesis_kinds)}" if p.noesis_kinds else "") + f"\n@{p.consumer}"      # consumer ごとに通す範囲が違う（cloud へ家の中だけの行を使い回さない）
                 late = _noesis_late.get(late_key)
                 if late and time.monotonic() - late[0] < RESULT_TTL:
                     rows = late[1]
                 else:
-                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or (functools.partial(federated.fetch_noesis, kinds=list(p.noesis_kinds)) if p.noesis_kinds else federated.fetch_noesis), q, limit=n_limit))
+                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or functools.partial(federated.fetch_noesis, kinds=list(p.noesis_kinds) if p.noesis_kinds else None, consumer=p.consumer), q, limit=n_limit))
 
                     def _keep(f, q=late_key):
                         if not f.cancelled() and f.exception() is None:
@@ -1190,6 +1190,8 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             elif c.type in ("paper", "general", "book", "research") and c.ref.split(":")[0] in store.SHARDS:
                 full = {"protected": _protected({"ref": c.ref, "collection": c.row.get("collection"), "sensitivity": c.row.get("sensitivity"),
                                                  "ai_use": c.row.get("ai_use")})}
+            elif c.ref.startswith("noesis:") and c.row.get("ai_use") in ("local_only", "prohibited"):
+                full = {"protected": True}      # Noesis の家の中だけの文書（非営利の公開講座など）。画面に守る印を出す（クラウドの consumer へは doc_visible が来させない）
             out.append(_present(c, p, q_en, full))
         return out
 

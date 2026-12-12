@@ -436,12 +436,13 @@ def _classify_figure(caption: str, labels: list[str], drawing_sheet: bool) -> st
 
 def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
             progress: Callable[[int, int], None] | None = None, first: int = 1, last: int | None = None,
-            table_base: int = 0, finalize: bool = True) -> Result:
+            table_base: int = 0, finalize: bool = True, text_only: bool = False) -> Result:
     """PDF から文章・表・図を取り出し、レイアウトと WebP の図を返す（engine=light）。
 
     first・last（1 始まり・両端を含む）で塊だけを読む（大きな PDF を塊ごとに処理するため。メモリは塊の分）。
     塊のときは finalize=False で見出し・ヘッダーの判定を保留し、全塊をつないでから finalize_layout を呼ぶ。
-    table_base: 表の id の通し番号の開始（塊をまたいで id が重ならないように）。"""
+    table_base: 表の id の通し番号の開始（塊をまたいで id が重ならないように）。
+    text_only: 文章だけ（段組・読む順は同じ。表の罫線検出・図の切り出し・画像化をしない＝速い。表・図の中の文字も本文の行として残る）。"""
     pdfplumber, pdfium, _ = _deps()
     path = Path(path)
     pdf = pdfplumber.open(str(path))
@@ -483,7 +484,7 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
                 if chars < 250 or covered < 0.03:
                     drawing_sheet = True
                     fig_boxes = [[0.0, 0.0, page_w, page_h]]
-            else:
+            elif not text_only:
                 for t in page.find_tables():
                     raw = t.extract()
                     nl = max((len((c or "").strip().split("\n")) - 1 for r in raw for c in r), default=0)
@@ -513,7 +514,7 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
                         s.size = round(med, 1)
             # RFC などの罫線の図（+-+-+）は文字のままの図として切り出す
             art = [s for s in segs if _ASCII_ART.search(s.text)]
-            if len(art) >= 3:
+            if len(art) >= 3 and not text_only:
                 groups = _merge_boxes([[s.x0, s.top, s.x1, s.bottom] for s in art], 40)
                 line_h = statistics.median(s.size for s in art) or 8
                 for g in groups:

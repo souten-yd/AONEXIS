@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 448 ファイル、5119 テスト（目的の未記入 7 ファイル）
+- backend: 449 ファイル、5131 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -4588,6 +4588,22 @@
 - `test_waiting_and_startup_interruption_notify`
 - `test_other_detection_points_go_through_entry`
 
+### backend/tests/test_ocw_push.py
+
+目的: 大学の公開講座（TU Delft OCW）の写し→ Noesis の送り込み（app/simbench/ocw_push・ocw_cli・ocw_order.yaml）の試験。 目的: S3（docs/PLAN-sim-knowledge.md「S3 の道具」）の道具が、(1) 順番の表が 3 段で重複なく写しと合うこと、(2) ident が同じ入力から常に同じで Noesis の形に通ること、 (3) 文字の取れない PDF を送らず数えること、(4) dry-run が通信しないこと、(5) policy が public・local_only で、判定が違えば 1 件も送らないこと、 (6) ai_use=local_only の文書がクラウドの LLM へ出る道（Noesis の検索の道具・横断検索の候補・dev_context）を通らないこと、を守る。 根拠: 2026-12-12 利用者「家の中だけで使い、クラウドの LLM へ出さない」。ident が揺れると毎回「更新」になり、local_only の印が落ちると CC BY-NC-SA の講義が外へ出る。 外へ出ない: 写しは tmp に作った小さな物か、あれば本物の写しの meta だけを読む。hub_link.call を偽物に差し替える。
+
+- `test_order_table_has_two_tiers_without_duplicates_and_third_is_the_rest`
+- `test_order_table_matches_the_real_copy`
+- `test_ident_is_stable_and_accepted_by_noesis_shape`
+- `test_readable_title`
+- `test_build_course_shape_no_text_and_exceptions`
+- `test_pages_to_chunks_prefers_page_boundaries`
+- `test_clean_text_symbol_font_and_ligatures`
+- `test_dry_run_sends_nothing_and_push_is_idempotent`
+- `test_policy_is_public_local_only_and_a_wrong_decision_sends_nothing`
+- `test_cli_plan_and_unknown_course`
+- `test_local_only_docs_never_reach_cloud_facing_search_paths`
+
 ### backend/tests/test_offline_research.py
 
 目的: 秘密の会話（一方通行）の外部への調査・外部の LLM を、通信の直前・送信の前で止める。 目的: 会話ごとの「この会話は秘密」（解除できない）が付いた会話の中で、外部への調査（Web 検索・ページ取得・学術/特許/市場/GitHub・ Deep Research）が **通信の前に** ExternalResearchBlocked で止まること、外部のモデルを選んでいてもローカルで答えること、 OpenCode へは流さないこと、途中で押すと動いている生成が止まること。秘密でない会話・会話の外（特許の公報の取得・Workflow）は止めないこと。 根拠: 利用者の決定（2026-11-21）「AI に利用を制限させるのではなく、根本的につながらないようにする」「途中から秘密の話をしたくなって 押すことはよくある。一度押した会話の文脈には秘密が入っているので、解除して外部へ調査に出られてはいけない」。 httpx・ネットワークバックエンドは記録用に差し替え、実際の外部へは通信しない。
@@ -5142,6 +5158,7 @@
 - `test_every_row_has_reason_and_basis`
 - `test_no_new_self_made_judgement_outside_the_sheet`
 - `test_public_for_noesis_is_true_only_for_public_ai_allowed_sources` — 目的: Noesis の公開の分野へ送ってよいかを、決定の読み方を自前で書かずに Decision.public_for_noesis で読む（simbench の送り込みが使う）。
+- `test_noncommercial_open_is_public_but_local_only_and_never_cloud` — 目的: 非営利に限って再利用できる公開資料（CC BY-NC-SA の公開講座など。noncommercial_open）は、区分 public・ai_use local_only・本文を持つ・Noesis の公開の分野へ可、
 
 ### backend/tests/test_power_schedule.py
 
@@ -8961,7 +8978,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 657・試験 5664・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 426）
+- 試験ファイル 658・試験 5676・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9022,7 +9039,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 66 |
+| `knowledge` | 23 | 67 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
