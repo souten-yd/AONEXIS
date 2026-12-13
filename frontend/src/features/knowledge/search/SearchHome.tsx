@@ -55,6 +55,15 @@ export function SearchHome({ onBrowse }: {
   const tkParam = params.get("tk");
   const techKinds = (tkParam === null ? rememberedTechKinds() : tkParam.split(",")).filter((k): k is TechKind => TECH_KINDS.some(([id]) => id === k));
   const techKey = scope === "tech" ? techKinds.join(",") : "";
+  const scopeBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {      // 狭い幅で選んだ種類のタブが端で切れないよう、横に送って見せる（320px で「技術」が右端で切れていた）
+    const bar = scopeBar.current;
+    const active = bar?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!bar || !active) return;
+    if (active.offsetLeft < bar.scrollLeft || active.offsetLeft + active.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollTo({ left: Math.max(0, active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2), behavior: "auto" });
+    }
+  }, [scope]);
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<string | null>(null);
   const [remote, setRemote] = useState<SearchHit | null>(null);   // Noesis だけにある結果（手元の文書としては開けない）
@@ -151,9 +160,9 @@ export function SearchHome({ onBrowse }: {
           className="h-9 shrink-0 rounded-xl bg-accent-600 px-3.5 text-sm font-medium text-white transition hover:bg-accent-700 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500">探す</button>
       </form>
 
-      <div role="group" aria-label="種類" className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800/80 [&::-webkit-scrollbar]:hidden">
+      <div ref={scopeBar} role="group" aria-label="種類" className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800/80 [&::-webkit-scrollbar]:hidden">
         {SEARCH_SCOPES.map(([id, label]) => {
-          const count = id === "tech" && scope !== "tech" ? undefined : result?.counts[id];   // 技術の件数は技術のタブで探したときだけ分かる
+          const count = (id === "tech") !== (scope === "tech") ? undefined : result?.counts[id];   // 技術は Noesis だけを探すので、技術の件数は技術のタブで・ほかの件数はほかのタブで探したときだけ分かる（0 と出して紛らわしくしない）
           return (
             <button key={id} type="button" aria-pressed={scope === id} onClick={() => patch({ kind: id }, true)}
               className={`flex min-h-9 flex-auto shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition ${
@@ -218,7 +227,7 @@ export function SearchHome({ onBrowse }: {
             {(scope !== "essence" && search.hasNextPage ? Math.max(scope === "all" ? result.counts.all : result.counts[scope], result.items.length + essences.length)
               : result.items.length + (scope === "all" ? result.counts.essence : essences.length)).toLocaleString()} 件{essenceNext !== null && scope === "essence" || (scope !== "essence" && search.hasNextPage) ? "以上" : ""}（「{q}」{scope !== "all" ? ` · ${SCOPE_LABEL[scope]}` : ""}）
           </p>
-          <SourceLine state={result.noesis} notes={result.notes} tookMs={result.tookMs} onAgain={again} />
+          <SourceLine state={result.noesis} notes={result.notes} tookMs={result.tookMs} onAgain={again} noesisOnly={scope === "tech"} />
           {result.items.length > 0 && (
             <div className={`${box} transition-opacity ${dim}`}>
               <ul data-testid="search-results" className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -340,7 +349,7 @@ function NewsBadge({ label = "ニュース" }: { label?: string }) {
   return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{label}</span>;
 }
 
-/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = ニュースのハブ。守る資料は外へ出さない。 */
+/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = 第二の脳（家の NAS の知識基盤）。守る資料は外へ出さない。 */
 function OriginMarks({ hit }: { hit: SearchHit }) {
   const mark = "inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium";
   return (
@@ -353,10 +362,10 @@ function OriginMarks({ hit }: { hit: SearchHit }) {
 }
 
 /** どこを探したかの 1 行。Noesis に問わなかった・遅かったときは、その理由を言う（「Noesis のニュースも探しているのか」に画面で答える）。 */
-function SourceLine({ state, notes, tookMs, onAgain }: { state: NoesisState; notes: string[]; tookMs: number; onAgain: () => void }) {
+function SourceLine({ state, notes, tookMs, onAgain, noesisOnly = false }: { state: NoesisState; notes: string[]; tookMs: number; onAgain: () => void; noesisOnly?: boolean }) {
   const expert = useExpert();
   const text: Record<NoesisState, string> = {
-    used: "手元の資料と Noesis（ニュースのハブ）から探しました。",
+    used: noesisOnly ? "Noesis（第二の脳）の技術の分野から探しました。" : "手元の資料と Noesis（第二の脳）から探しました。",
     guarded: "守る資料が当たったため、Noesis には問い合わせていません（手元の資料だけ）。",
     late: "Noesis の答えが遅いため、手元の結果を先に出しています。",
     error: "Noesis が答えませんでした（手元の結果だけ）。",
@@ -396,7 +405,7 @@ function NoesisPreview({ hit, onClose }: { hit: SearchHit; onClose: () => void }
         {loading ? <Skeleton className="h-24" /> : (
           <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{body || hit.excerpt || hit.summary || "この結果は題名だけです。"}</p>
         )}
-        <p className="text-[11px] leading-relaxed text-zinc-500">この資料は Noesis（ニュースのハブ）にあり、手元の Knowledge には入っていません。</p>
+        <p className="text-[11px] leading-relaxed text-zinc-500">この資料は Noesis（第二の脳）にあり、手元の Knowledge には入っていません。</p>
         <div className="flex flex-wrap gap-2">
           {url && <a className={secondaryButtonClass} href={url} target="_blank" rel="noreferrer">元のページを開く</a>}
           <Link className={secondaryButtonClass} to={th ? `/news?tab=map&thing=${th.id}` : "/news"} onClick={onClose}>News で見る</Link>

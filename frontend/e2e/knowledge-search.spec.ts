@@ -292,7 +292,7 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await box.fill("試験");
     await box.press("Enter");
     const kinds = page.getByRole("group", { name: "種類" });
-    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*10$/, /^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^本\s*0$/, /^一般\s*1$/, /^知識\s*4$/, /^ニュース\s*1$/]);
+    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*10$/, /^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^本\s*0$/, /^一般\s*1$/, /^技術$/, /^知識\s*4$/, /^ニュース\s*1$/]);
     await expect(page.getByTestId("search-results").getByRole("button")).toHaveCount(6);
     const cards = page.getByTestId("search-essences").getByRole("listitem");
     await expect(cards).toHaveCount(3);

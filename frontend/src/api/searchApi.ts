@@ -20,7 +20,7 @@ export const SEARCH_SCOPES: ReadonlyArray<readonly [SearchScope, string]> = [
 export type TechKind = "lecture" | "code_ref" | "benchmark";
 export const TECH_KINDS: ReadonlyArray<readonly [TechKind, string]> = [["lecture", "講座"], ["code_ref", "実装"], ["benchmark", "ベンチマーク"]];
 export const TECH_LABEL: Record<string, string> = Object.fromEntries(TECH_KINDS);
-/** 出どころ: 手元（この ControlDeck の DB）・Noesis（ニュースのハブ）・両方にある */
+/** 出どころ: 手元（この ControlDeck の DB）・Noesis（第二の脳）・両方にある */
 export type SearchOrigin = "local" | "noesis" | "both";
 /** Noesis に問うたか。guarded = 守る資料が結果か範囲にあるので問わなかった。late = 答えが遅く手元だけ先に返した */
 export type NoesisState = "used" | "not_linked" | "guarded" | "late" | "error" | "none";
