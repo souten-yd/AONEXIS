@@ -160,6 +160,18 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId,
               </g>
             );
           })}
+          {/* 同じ箱の中で完結する道の輪は、箱の内側に描くので箱の後に重ねる（押す範囲・札は上の共通の分にある） */}
+          <g fill="none" strokeLinecap="round" pointerEvents="none">
+            {layout.edges.filter((e) => e.loop).map((e) => {
+              const on = litBundles.has(e.bundle.key);
+              return (
+                <g key={`loop-${e.bundle.key}`} data-loop={e.bundle.key} opacity={dim && !on ? 0.15 : 1}>
+                  <path d={e.d} strokeWidth={e.width + (on ? 1.2 : 0)} style={{ stroke: channelColor(e.bundle.channel) }} />
+                  <path d={`M${e.arrow.x},${e.arrow.y} l${-7 * e.arrow.dir},${-4.2 - e.width / 2} v${8.4 + e.width} z`} style={{ fill: channelColor(e.bundle.channel) }} stroke="none" />
+                </g>
+              );
+            })}
+          </g>
         </svg>
       )}
     </div>

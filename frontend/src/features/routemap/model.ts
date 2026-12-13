@@ -142,6 +142,8 @@ export interface LEdge {
   badge: { x: number; y: number };
   /** 線の描いた向きと情報の流れが逆（右から左へ戻る線） */
   reverse: boolean;
+  /** 同じ箱の中で完結する道の輪（箱の内側に描くので、箱より後に重ねる） */
+  loop?: boolean;
 }
 export interface GraphLayout { nodes: LNode[]; edges: LEdge[]; width: number; height: number; layers: number }
 
@@ -324,6 +326,21 @@ export function layoutGraph(bundles: Bundle[], opt: LayoutOptions): GraphLayout 
         arrow: forward ? { x: end.x, y: end.y, dir: 1 } : { x: start.x, y: start.y, dir: -1 }, badge,
       });
     }
+  }
+
+  // 8. 同じ箱の中で完結する道（元と先が同じ）は、箱の上の縁から内側へ垂らした小さな輪で描く（外へ出すと隣の箱・線と重なる）。配置の辺（live）からは外すが、図から落とさない
+  //    （2026-12-13: Nexarch の分野で 41 本と数えて 40 本しか描かず、E2E の「まとめても本数は落とさない」が落ちていた）
+  const loops = new Map<string, number>();
+  for (const bundle of bundles) {
+    if (bundle.src !== bundle.dst) continue;
+    const box = boxes.get(bundle.src);
+    if (!box) continue;
+    const k = loops.get(bundle.src) ?? 0;
+    loops.set(bundle.src, k + 1);
+    const x1 = box.x + box.w - 10 - k * 20, x0 = x1 - 14, y = box.y, h = Math.min(12, Math.max(6, box.h / 3));
+    const d = `M${x1.toFixed(1)},${y.toFixed(1)} C${(x1 + 5).toFixed(1)},${(y + h).toFixed(1)} ${(x0 - 5).toFixed(1)},${(y + h).toFixed(1)} ${x0.toFixed(1)},${y.toFixed(1)}`;
+    edges.push({ bundle, d, width: Math.min(maxW, 1.6 + (bundle.routes.length - 1) * 0.8), reverse: false, loop: true,
+      arrow: { x: x0, y, dir: -1 }, badge: { x: (x0 + x1) / 2, y: y + h + 7 } });
   }
 
   const stat = new Map<string, { count: number; unguarded: number; lock: number }>();
