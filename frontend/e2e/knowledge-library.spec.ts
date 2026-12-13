@@ -158,7 +158,7 @@ for (const width of [1280, 320]) {
       await establishSession(page, context);
       const calls = await stub(page);
       await page.goto("/knowledge");
-      await page.getByRole("button", { name: "資料", exact: true }).click();
+      await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
       const library = page.getByTestId("library");
       // 最初に開くのは特許の一覧（分類のタブに件数）
       await expect(library.getByRole("button", { name: /^特許 4$/ })).toHaveAttribute("aria-pressed", "true");
@@ -202,7 +202,7 @@ for (const width of [1280, 320]) {
 
       // 番号で絞ると 1 件（番号が一致）。押すと詳細が開く
       await box.fill("特開2099-100038");
-      await library.getByRole("group", { name: "分類" }).getByRole("button", { name: /^特許/ }).click();
+      await library.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^特許/ }).click();
       await expect(list.getByRole("button")).toHaveCount(1);
       await expect(list.getByText("番号が一致")).toBeVisible();
       await list.getByRole("button").first().click();
@@ -348,7 +348,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "入れる", exact: true }).click();
     await expect(page.getByRole("button", { name: "コレクション作成" })).toBeVisible();
     await expect(page.getByTestId("knowledge-add").getByTestId("add-file")).toBeVisible();   // 2026-12-04: 旧「取り込みと設定」は「入れる」（作り直しはエキスパート）
-    await page.getByRole("button", { name: "資料", exact: true }).click();
+    await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     await expect(page.getByTestId("library")).toBeVisible();
   });
 }

@@ -13,14 +13,14 @@ for (const width of [1280, 320]) {
     await page.goto("/knowledge");
     // タブは 2 つだけ
     await expect(page.getByRole("button", { name: "探す", exact: true }).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "資料", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true })).toBeVisible();
     for (const gone of ["知識の横断", "資料の管理"]) await expect(page.getByRole("button", { name: gone, exact: true })).toHaveCount(0);
 
     // 登録は「資料 → 規格」の ＋（ライセンスの判定つき）
-    await page.getByRole("button", { name: "資料", exact: true }).click();
+    await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     const library = page.getByTestId("library");
     await expect(library.getByRole("button", { name: "規格を登録" })).toHaveCount(0);   // 特許の分類には出さない
-    await library.getByRole("group", { name: "分類" }).getByRole("button", { name: /^規格/ }).click();
+    await library.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^規格/ }).click();
     await library.getByRole("button", { name: "規格を登録" }).first().click();
     const sheet = page.getByRole("dialog");
     const number = `IEC 61000-4-${width === 320 ? 3 : 2}:2025`;
@@ -46,7 +46,8 @@ for (const width of [1280, 320]) {
     // 絞り込みの言葉を持って「探す」へ移れる（言葉で探す窓は「探す」だけ）
     await library.getByRole("button", { name: "すべての種類から探す ›" }).click();
     await expect(page.getByRole("search").getByRole("searchbox")).toHaveValue(number.split(":")[0]);
-    await page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^規格/ }).click();
+    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^資料/ }).click();
+    await page.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^規格/ }).click();
     await page.getByTestId("search-results").getByText(/イミュニティ試験/).first().click();
     const doc = page.getByRole("dialog");
     await expect(doc).toBeVisible();
@@ -63,7 +64,7 @@ for (const width of [1280, 320]) {
     // 古いタブの URL（ブックマーク）は新しい場所へ移る
     await page.goto("/knowledge?tab=standards");
     await expect(page).toHaveURL(/tab=collections&cat=standard/);
-    await expect(page.getByTestId("library").getByRole("group", { name: "分類" }).getByRole("button", { name: /^規格/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library").getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^規格/ })).toHaveAttribute("aria-pressed", "true");
   });
 }
 
@@ -72,7 +73,7 @@ test("Knowledge: 審査基準のコレクションを作る（詳細設定は既
   await page.setViewportSize({ width: 320, height: 640 });
   await establishSession(page, context);
   await page.goto("/knowledge");
-  await page.getByRole("button", { name: "資料", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   await page.getByRole("button", { name: "入れる", exact: true }).click();
   await page.getByRole("button", { name: "コレクション作成" }).click();
   const sheet = page.getByRole("dialog");

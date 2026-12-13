@@ -52,7 +52,23 @@ def test_material_kinds_endpoint(admin_client):
 
 
 @pytest.fixture
-def noesis(monkeypatch):
+def fresh():
+    """資料の一覧を引く試験は、空の知識の DB から始める（ほかの試験の文書が混ざらないように）。"""
+    import shutil
+
+    from app.config import data_dir
+    from app.knowledge import storage, store
+
+    shutil.rmtree(data_dir() / "knowledge", ignore_errors=True)
+    storage.config_path().unlink(missing_ok=True)
+    storage._cache = None
+    store._schema_ready.clear()
+    yield
+    store._schema_ready.clear()
+
+
+@pytest.fixture
+def noesis(monkeypatch, fresh):
     rows = [
         {"ref": "k:engineering/1", "origin": "noesis", "category": "lecture", "title": "流体力学の講義", "title_ja": "", "number": "", "ident": "ocw:mit/fluid", "source": "ocw",
          "collection": "engineering", "date": "2020-01-01", "year": 2020, "created": 0, "sensitivity": "public", "ai_use": "local_only", "has_original": False, "has_summary": False, "summary_line": "", "local_only": True},

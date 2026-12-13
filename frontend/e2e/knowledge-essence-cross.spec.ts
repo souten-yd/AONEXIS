@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
@@ -103,9 +104,9 @@ async function stubCrossApis(page: Page, opts: { firstPage?: boolean; searchKind
 }
 
 async function openCrossTab(page: Page) {
-  await page.goto("/knowledge?tab=cross");   // 古いタブの URL は「探す」の種類「知識」へ移る
+  await page.goto("/knowledge?tab=cross");   // 古いタブの URL は「探す」の「要点」（エキスパートのときだけ。切なら資料）へ移る
   await expect(page).toHaveURL(/\/knowledge\?kind=essence$/);
-  await expect(page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^知識/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^要点/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "知識の横断" })).toHaveCount(0);
 }
 
@@ -123,6 +124,7 @@ for (const width of [1280, 320]) {
   test(`Knowledge: 知識の横断で探して種類ごとに比較する（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await presetExpert(page, true);   // 要点は普段の画面から外した（2026-12-13）。エキスパートの「探す」の「要点」で使う
     await establishSession(page, context);
     await stubCrossApis(page, { searchKind: SEARCH_PRINCIPLE });
 
@@ -139,13 +141,13 @@ for (const width of [1280, 320]) {
     await expect(coolCard.getByText("温度が急上昇したらファンを速く回し")).toBeVisible();
 
     // 種類の絞り込み: 原理だけにすると 1 件になる
-    await page.getByLabel("知識の種類").selectOption("principle");
+    await page.getByLabel("要点の種類").selectOption("principle");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     await expect(page.getByText("下がるときは穏やかに遅くなる")).toHaveCount(0);
     await expect(page.getByText("温度の上がり方でファンの速さを変える")).toBeVisible();
 
     // 絞り込みを戻して、比較に加える（別の文献 2 件）
-    await page.getByLabel("知識の種類").selectOption("");
+    await page.getByLabel("要点の種類").selectOption("");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     const vibCard = page.locator("li", { hasText: "回転体の振動が問題になる" });
     await coolCard.getByRole("button", { name: "比べる台にのせる" }).click();
@@ -181,6 +183,7 @@ for (const width of [1280, 320]) {
   test(`Knowledge: 知識の横断で何も見つからないときは案内する（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await presetExpert(page, true);   // 要点は普段の画面から外した（2026-12-13）。エキスパートの「探す」の「要点」で使う
     await establishSession(page, context);
     await stubCrossApis(page, { empty: true });
 

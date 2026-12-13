@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 449 ファイル、5109 テスト（目的の未記入 7 ファイル）
-- E2E: 209 spec、543 テスト
+- backend: 450 ファイル、5117 テスト（目的の未記入 7 ファイル）
+- E2E: 209 spec、547 テスト
 
 ## backend（backend/tests）
 
@@ -3731,6 +3731,19 @@
 - `test_python_with_unrelated_dangerous_calls_is_blocked`
 - `test_existing_files_are_never_moved_to_quarantine`
 
+### backend/tests/test_material_kinds.py
+
+目的: 資料の種類の語彙（knowledge/material_kinds）が、探す・資料・AI の重みの全部の入口で同じ表として読まれること。 目的: 種類の id・表示名・並び・どこから引くか（手元の分野／Noesis の ident の形）が 1 か所だけにあり、検索の type・資料の分類・ search_weights（material_kind・INTENT_KINDS）がその表から導かれること。講座（ocw:）・参照コード（simref:）・ベンチマーク（simbench:）が 「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。 資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。 評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。 対象: feature:knowledge, api:GET /api/v1/knowledge/material-kinds, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。 資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
+
+- `test_one_table_feeds_every_consumer`
+- `test_ident_decides_exactly_one_kind_and_lecture_is_not_general`
+- `test_old_names_read_as_new_types`
+- `test_material_kinds_endpoint`
+- `test_library_lists_noesis_materials_and_selects_several_kinds`
+- `test_noesis_catalog_lists_by_ident_and_hides_other_docs`
+- `test_consumers_see_lecture_by_their_own_range` — consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。
+- `test_frontend_definition_is_generated_from_the_table` — 画面（frontend/src/api/materialKinds.generated.ts）は表から作った 1 つの定義だけを読む。表を変えたら `python -m app.knowledge.material_kinds --write` で作り直す。
+
 ### backend/tests/test_maya_probe.py
 
 目的: maya_probe の Hy4-Flash の行（hy4_entry）: tools/hy4/download.json を catalog の形へ正しく写す。 目的: Models の Maya 登録画面に Hy4 の 4 サイズ（XS・S・M・L）を出し、n-gram テーブル（全サイズで 同じ 1 ファイル）と mmproj（画像）の在り処を Maya 本体（maya.py の hy4_entry・write_config_hy4）と 同じに保つこと。対応する登録の流れは test_maya_register.py の Hy4 の行で確かめる。 根拠: 2026-11-22 の依頼「Maya の設定に hy4 の対応を追加して」。Hy4 は mm3 と違い、trunk と n-gram テーブルが別々（00001 と 00002 のシャード）で、テーブルが XS のフォルダ 1 か所にだけ在る （S・M・L の setup が --models-dir から hard-link する）。この写し方が違うと、ファイルが在っても 「足りない」と出たり、登録が通っても setup がテーブルを見つけられない。 Maya 本体（v1.1.73、GitHub の mw00/project-maya）の maya.py の hy4_entry・hy4_model_step と tools/hy4/download.json で確かめた見方。
@@ -6181,7 +6194,7 @@
 
 目的: 串刺し検索の重み付け（knowledge/search_weights・unified_search の Params.intent_weights。新しさの減衰は効果が無く入れなかった）。 目的（根拠: 2026-12-13 利用者「検索の重み付けできないか？技術要素とか最新情報とか」「軽量な検索方法」。評価は ~/ControlDeck-評価/2026-12-13-第二の脳の手法/重みの評価.md）: - A 新しさの減衰: 種類ごとの半減期で係数が下がり、床より下がらず、日付なし・減衰なしの種類は 1.0 のこと。 - B 問いの性格: 見本との近さから重みを出し、埋め込みが無い・見本が無い・決め手が弱いときは均等（係数なし）のこと。語の表を持たないこと。 - 既定は切: 切のとき順位も点も変わらず、入にすると点が変わること。
 
-- `test_material_kind_reads_the_ident_not_the_wording`
+- `test_material_kind_reads_the_ident_not_the_wording` — 資料の種類は検索の type そのもの（2026-12-13: 講座・参照コード・ベンチマークは Noesis の文書の ident で決まる 1 つの type。一般とは別）。
 - `test_intent_weights_are_uniform_without_vector_exemplars_or_clear_winner`
 - `test_kind_factors_follow_the_single_table_and_stay_in_range`
 - `test_intent_weights_default_on_only_for_the_ai_paths`
@@ -8025,6 +8038,16 @@
 
 - Knowledge: 知識マップで関係を見て、技術仮説のリンクを結んで承認する（${width}px）
 
+### frontend/e2e/knowledge-materials.spec.ts
+
+目的: Knowledge › 探す・資料: 資料の種類の 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）。 目的: 「資料」を選んだときだけチップが出て、複数選べ（全部外すと資料の全部）、選ぶと API の types に渡ること。件数 0 のチップは隠し（まだ探していないときは全部出す）、 前回の選択を覚えること。古い URL（kind=patent|standard|paper|book|general|research・kind=tech&tk=…・kind=essence）が資料＋そのチップ（要点はエキスパートのときだけ）へ読み替わること。 結果の 1 件に種類の印（講座・参照コード・ベンチマーク）と家の中だけの印が出ること。「技術」「知識」のタブが無いこと。 資料の画面（ライブラリ）も同じチップ・同じ名前・同じ並びで、Noesis にだけある講座などが同じ一覧に並び（題・種類・出どころ・家の中だけの印）、開くと Noesis の小さなシートが出ること。 1280px・320px・ダークで横にはみ出さず、チップが切れない・重ならないこと。 評価: GET /api/v1/search と GET /knowledge/documents を約束の形で差し替える。本物の種類の見分け・読み替えは backend の test_material_kinds.py・test_unified_search.py が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/features/knowledge/library/Library.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。分けてる意味あるんですか？技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい。資料のところも、探すのところにないようなものもある。被っているものがあったら統一して」。 */
+
+- Knowledge の探す: 資料のチップ（${width}px・${scheme}）
+- Knowledge の探す: 古い URL は資料＋そのチップへ読み替わる
+- Knowledge の探す: エキスパートなら kind=essence は要点のまま
+- Knowledge の資料: 探すと同じチップ・Noesis の講座も同じ一覧（${width}px・${scheme}）
+- Knowledge の入れる: 種類の名前は資料と同じ
+
 ### frontend/e2e/knowledge-rebuild.spec.ts
 
 目的: 軽量な原本の再構成: 文書の画面（DocumentSheet）で、元の PDF のページと、軽い部品から組み直したページを見比べる。 目的（利用者 2026-12-02「特許・規格の文書を軽量化し、軽量な原本として再構成できることを目視で確認したい」）: - 元のページ（WebP）と再構成（位置どおり／読む順）が並び、ページを送ると両方が変わること。 - 表・図・文字が再構成に出ること。PC 幅（1280）は左右、320px は上下で、横にはみ出さないこと。 - 構造をまだ取り出していない文書では、編集権限があれば「取り出して、元と見比べる」の入口だけが出ること。 実データの写真: 環境変数 REBUILD_API_DIR（detail.json・layout.json・page-<n>-<mode>.json）と REBUILD_PHOTO_DIR を 渡したとき、本物の特許・規格の応答で画面を撮る（評価用。渡さなければ飛ばす）。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。 */
@@ -8044,22 +8067,16 @@
 
 目的: Knowledge › 探す: 「本」の分類（種類のタブ・結果の行・入口の「手元の資料」の札）。 目的: 種類のタブに「本」（論文の次）が出て、押すと本だけが並ぶこと。本の行に「本」の印・著者・出版社が出て、一般の行には出ないこと。 入口の「手元の資料」の札「本」を押すと「資料 › 本」へ移ること。320px・1280px で横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search）の応答を約束の形で差し替える （本物の type=book の判定・クラウド向けに返らないことは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-search-books-*.png。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-04 利用者「探すに本の分類を足す」（本は #917 で資料に入ったが、探すでは一般に混ざっていた）。 */
 
-- 探す: 「本」のタブに本だけが並び、著者・出版社が出る（${width}px）
+- 探す: 資料の「本」のチップに本だけが並び、著者・出版社が出る（${width}px）
 - 探す: 入口の「手元の資料」の「本」から資料 › 本へ移る（${width}px）
-
-### frontend/e2e/knowledge-search-tech.spec.ts
-
-目的: Knowledge › 探す: 種類のタブ「技術」と、その下の小さなチップ（講座・実装・ベンチマーク）。 目的: 「技術」を選んだときだけチップが出て、複数選べ（全部外すと技術の全部）、選ぶと API の kinds に渡ること。前回の選択を覚えること。 結果の 1 件に資料の種類の印（講座・実装・ベンチマーク）と、家の中だけの印（守る資料）が出ること。1280px・320px・ダークで横にはみ出さず、チップが切れない・重ならないこと。 評価: GET /api/v1/search を約束の形で差し替える（types=tech・kinds）。本物の絞り込みは backend の test_unified_search.py（types=tech）が見ている。 評価用: KSEARCH_TECH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-13 利用者「通常検索は分野ごとに選択できると思うので」「使い勝手が良くなるように」。講座・ベンチマーク・参照の実装が「一般」にまとまって選べなかった。 */
-
-- Knowledge の探す: 技術のタブとチップ（${width}px・${scheme}）
 
 ### frontend/e2e/knowledge-search.spec.ts
 
-目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
+目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-13 の整理（利用者「技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい」）: 探すの種類は すべて・資料・ニュース の 3 つ。 資料を選ぶと 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査。件数 0 は隠す）。要点（旧「知識」）は普段は出さず、エキスパートの「要点」。 チップの細かい動き（複数選び・前回の選択・古い URL の読み替え）は knowledge-search-materials.spec.ts。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
 
 - Knowledge の探す: 入口 → 例の問いで探す → 種類ごとの結果（${width}px・${scheme}）
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
-- Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）
+- Knowledge の 2 タブ: 要点はエキスパートだけ・古い URL の移り先・資料の一覧（${width}px・${scheme}）
 
 ### frontend/e2e/knowledge-translate-queue.spec.ts
 
@@ -8954,7 +8971,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 658・試験 5652・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 659・試験 5664・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9011,7 +9028,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 66 |
+| `knowledge` | 24 | 66 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

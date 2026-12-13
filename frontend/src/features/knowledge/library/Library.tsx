@@ -149,7 +149,7 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
     } : {}),
   });
   // 件数 0 の種類は隠す（選んでいるもの・全部 0 のときは隠さない）
-  const shownKinds = !data || CATEGORIES.every(([id]) => data.counts[id] === 0) ? CATEGORIES : CATEGORIES.filter(([id]) => data.counts[id] > 0 || categories.includes(id));
+  const shownKinds = !data || CATEGORIES.every(([id]) => !data.counts[id]) ? CATEGORIES : CATEGORIES.filter(([id]) => data.counts[id] > 0 || categories.includes(id));
   const typing = text.trim() !== q || (isFetching && Boolean(q));
   return (
     <div data-testid="library" className="space-y-3">
@@ -174,13 +174,13 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
         )}
       </div>
       <div ref={top} className="scroll-mt-16">
-        <div role="group" aria-label="資料の種類" data-testid="library-kinds" className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
+        <div role="group" aria-label="資料の種類" data-testid="library-kinds" className="flex flex-wrap gap-1.5">
           {shownKinds.map(([id, label]) => (
             <button key={id} type="button" aria-pressed={categories.includes(id)} data-kind={id} onClick={() => onCategories(toggleMaterial(categories, id))}
-              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition md:min-h-9 ${categories.includes(id)
+              className={`inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition md:min-h-9 ${categories.includes(id)
                 ? "border-accent-500 bg-accent-50 font-medium text-accent-800 dark:border-accent-400 dark:bg-accent-500/15 dark:text-accent-200"
                 : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"}`}>
-              {label}{data && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{data.counts[id].toLocaleString()}</span>}
+              {label}{data && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{(data.counts[id] ?? 0).toLocaleString()}</span>}
             </button>
           ))}
         </div>
@@ -503,7 +503,7 @@ function Empty({ data, categories, q, filtered, broad, onBroad, onClear, onCateg
       <div className="flex flex-wrap justify-center gap-2">
         {filtered && <button type="button" className={secondaryButtonClass} onClick={onClear}>絞り込みを外す</button>}
         {q && others.map(([id, label]) => (
-          <button key={id} type="button" className={secondaryButtonClass} onClick={() => onCategories([id])}>{label}に {data.counts[id].toLocaleString()} 件</button>
+          <button key={id} type="button" className={secondaryButtonClass} onClick={() => onCategories([id])}>{label}に {(data.counts[id] ?? 0).toLocaleString()} 件</button>
         ))}
         {q && !broad && <button type="button" className={secondaryButtonClass} onClick={onBroad}>意味の近い文書も探す</button>}
       </div>

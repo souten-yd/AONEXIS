@@ -247,6 +247,9 @@ export function SearchHome({ onBrowse }: {
             {SEARCH_SCOPES.filter(([id]) => id !== scope && id !== "all" && result.counts[id] > 0).map(([id, label]) => (
               <button key={id} type="button" className={secondaryButtonClass} onClick={() => patch({ kind: id }, true)}>{label}に {result.counts[id].toLocaleString()} 件</button>
             ))}
+            {scope === "materials" && MATERIALS.filter(([id]) => !kinds.includes(id) && result.counts.kinds[id] > 0).map(([id, label]) => (
+              <button key={id} type="button" className={secondaryButtonClass} onClick={() => { rememberKinds([id]); patch({ mk: [id] }, true); }}>{label}に {result.counts.kinds[id].toLocaleString()} 件</button>
+            ))}
             {scope === "materials" && kinds.length > 0 && <button type="button" className={secondaryButtonClass} onClick={() => { rememberKinds([]); patch({ mk: [] }, true); }}>資料の全部で探す</button>}
             {scope !== "all" && <button type="button" className={secondaryButtonClass} onClick={() => patch({ kind: "all" }, true)}>すべてで探す</button>}
             {essenceKind && <button type="button" className={secondaryButtonClass} onClick={() => patch({ ek: "" }, true)}>要点の種類を外す</button>}
@@ -508,10 +511,10 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
           <ul className="grid grid-cols-2 gap-2 md:grid-cols-4">
             {CATEGORIES.filter(([id]) => !data || data.total === 0 || data.counts[id] > 0).map(([id, label]) => (
               <li key={id}>
-                <button type="button" onClick={() => onBrowse(id)} aria-label={data ? `${label} ${data.counts[id]} 件の一覧を開く` : `${label}の一覧を開く`}
-                  className={`flex min-h-12 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-left transition hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 ${data && data.counts[id] === 0 ? "opacity-60" : ""}`}>
+                <button type="button" onClick={() => onBrowse(id)} aria-label={data ? `${label} ${data.counts[id] ?? 0} 件の一覧を開く` : `${label}の一覧を開く`}
+                  className={`flex min-h-12 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-left transition hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 ${data && !data.counts[id] ? "opacity-60" : ""}`}>
                   <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
-                  {data ? <span className="num text-base font-semibold">{data.counts[id].toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
+                  {data ? <span className="num text-base font-semibold">{(data.counts[id] ?? 0).toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
                   <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
                 </button>
               </li>

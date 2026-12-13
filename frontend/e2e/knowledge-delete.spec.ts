@@ -82,7 +82,7 @@ for (const width of [1280, 390, 320]) {
     await establishSession(page, context);
     const sent = await stub(page);
     await page.goto("/knowledge");
-    await page.getByRole("button", { name: "資料", exact: true }).click();
+    await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     const library = page.getByTestId("library");
     await library.getByRole("button", { name: /^一般 3$/ }).click();
     const list = library.getByTestId("library-list");
@@ -127,7 +127,7 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await establishSession(page, context);
   const sent = await stub(page);
   await page.goto("/knowledge");
-  await page.getByRole("button", { name: "資料", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   const library = page.getByTestId("library");
   await expect(library.getByRole("button", { name: "ごみ箱", exact: true })).toHaveCount(0);   // 入口はエキスパートだけ
   // 特許（まとめた行）: 写しのうち守る資料だけを外して消す
@@ -163,7 +163,7 @@ test("長押しで選択に入る（390px）", async ({ page, context }) => {
   await establishSession(page, context);
   await stub(page);
   await page.goto("/knowledge");
-  await page.getByRole("button", { name: "資料", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   const library = page.getByTestId("library");
   await library.getByRole("button", { name: /^一般 3$/ }).click();
   const row = library.getByTestId("library-list").getByRole("button", { name: /放熱の設計メモ/ });
