@@ -3,7 +3,7 @@
 `GET /api/v1/search` の中身。**新しい道は作らず**、既存の部品を束ねる（route_map の search-unified）:
 手元の検索 store.search（FTS＋bge-m3 の埋め込み）、番号の完全一致 documents.find_by_identifier、資料の行 library.load_rows、
 ニュースの DB（news_items と訳 summary_ja）、横断 federated（Noesis へ問うかの守りと重複の除き）、reranker rag._rerank。
-古い入口（POST /knowledge/find・MCP の knowledge_search・GET /knowledge/documents の q）は中でこのエンジンの部品（候補を集める所）を呼ぶ。
+古い入口（MCP の knowledge_search・GET /knowledge/documents の q）は中でこのエンジンの部品（候補を集める所）を呼ぶ。
 
 流れ:
 1. 番号の完全一致（表記ゆれを吸収。biblio.extract と正規化した番号の包含）は最上位。
@@ -446,7 +446,7 @@ class Params:
     fields: tuple[str, ...] = ()           # 欄の指定（title・abstract・claims・problem・solution・effects・body・scope・number）。空は全部
     related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（POST /knowledge/find が使う）
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
-    conversations: bool = False            # 会話の資料も探す（POST /knowledge/find の include_conversations）
+    conversations: bool = False            # 会話の資料も探す（旧 POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S

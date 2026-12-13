@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from app.knowledge import federated, noesis_docs_sync as nds, noesis_migrate as nm, noesis_tools, protection
+from app.knowledge import noesis_docs_sync as nds, noesis_migrate as nm, noesis_tools, protection
 from app.news import hub_link
 from tests.test_noesis_migrate import FakeNoesis, _make_db
 
@@ -164,56 +164,6 @@ def test_run_all_records_state_and_missing_source_is_skipped(pat_db, noesis, mon
 
 
 # ---- 横断検索 ----
-
-def L(ref, title, rel="match", hit="本文"):
-    return {"ref": ref, "title": title, "collection": "c", "sensitivity": "public", "ai_use": "allowed", "relation": rel, "hits": [{"text": hit}], "score": 1.0}
-
-
-def N(ref, title, ident="", kind="article"):
-    return {"ref": ref, "kind": kind, "title": title, "point": "", "score": 1.0, "source": "x", "ident": ident}
-
-
-def test_merge_rrf_dedupes_moved_documents_and_boosts_agreement():
-    local = [L("patents:1", "A 特許"), L("general:2", "B メモ"), L("general:3", "C メモ")]
-    idents = {"patents:1": "controldeck:p/US1", "general:2": "controldeck:g/b", "general:3": "controldeck:g/c"}
-    noesis = [N("d9", "ニュース X"), N("k:patents_public/5", "A 特許", ident="controldeck:p/US1", kind="doc"), N("k:patents_public/6", "D 別の特許", ident="controldeck:p/US9", kind="doc")]
-    rows = federated.merge(local, noesis, limit=10, idents=idents)
-    assert [r["title"] for r in rows][0] == "A 特許"      # 両方が見つけた文書が先頭
-    a = rows[0]
-    assert a["origin"] == ["local", "noesis"] and a["local_ref"] == "patents:1" and a["noesis_ref"] == "k:patents_public/5"
-    assert len(rows) == 5 and sum(1 for r in rows if "A 特許" == r["title"]) == 1
-    assert {r["title"]: r["origin"] for r in rows}["ニュース X"] == ["noesis"]
-
-
-def test_merge_exact_match_stays_first():
-    rows = federated.merge([L("standards:1", "AC 20-115D", rel="exact")], [N("d1", "n1"), N("d2", "n2")], idents={"standards:1": "i"})
-    assert rows[0]["local_ref"] == "standards:1"
-
-
-def test_cross_search_skips_noesis_for_protected_results(monkeypatch):
-    called = []
-    monkeypatch.setattr(federated, "enabled", lambda: True)
-    monkeypatch.setattr(federated, "fetch_noesis", lambda q, **k: called.append(q) or [])
-    monkeypatch.setattr(federated, "local_idents", lambda refs: {})
-    prot = {**L("standards:1", "購入規格"), "sensitivity": "confidential", "ai_use": "local_only"}
-    out = federated.search("q", [L("general:1", "公開"), prot])
-    assert called == [] and out["noesis"]["reason"] == "protected" and [r["title"] for r in out["rows"]] == ["公開", "購入規格"]
-    out = federated.search("q", [L("general:1", "公開")])
-    assert called == ["q"] and out["noesis"]["used"] is True
-
-
-def test_cross_search_survives_noesis_failure_and_off(monkeypatch):
-    monkeypatch.setattr(federated, "local_idents", lambda refs: {})
-    monkeypatch.setattr(federated, "enabled", lambda: True)
-
-    def boom(q, **k):
-        raise hub_link.HubError("届きません", 0)
-    monkeypatch.setattr(federated, "fetch_noesis", boom)
-    out = federated.search("q", [L("general:1", "公開")])
-    assert out["rows"][0]["title"] == "公開" and out["noesis"]["reason"].startswith("error:") and out["noesis"]["used"] is False
-    monkeypatch.setattr(federated, "enabled", lambda: False)
-    assert federated.search("q", [L("general:1", "公開")])["noesis"]["reason"] == "off"
-
 
 def test_noesis_search_returns_knowledge_documents_and_read(monkeypatch):
     """noesis_search の doc 種類: 知識の分野の公開の文書を k:<分野>/<id> で返し、noesis_read で要約と項目を読める。公開でない・AI 利用不可の行は落とす。"""

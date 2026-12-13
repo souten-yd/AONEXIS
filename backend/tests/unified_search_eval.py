@@ -5,7 +5,7 @@
 
 問い（JSON）: [{id, q, kind, type, fields, claims, relevant:[{num|news_title_like+source_like|noesis_title}]}]。正解は実行のとき本番の DB から引く（番号・記事の題・Noesis の題）。
 Recall@10 = 上位 10 件に入った正解 /（正解の数と 10 の小さい方）。MRR = 最初の正解の順位の逆数。時間は 1 問ずつ測る（埋め込み・結果の覚えは使わない）。
-入口: find（今の POST /knowledge/find＝手元＋Noesis の横断）・browse（GET /knowledge/documents broad）・news_semantic（GET /news/semantic）・noesis（noesis_search）・mcp（今の knowledge_search）
+入口: browse（GET /knowledge/documents broad）・news_semantic（GET /news/semantic）・noesis（noesis_search）・mcp（今の knowledge_search）
 ・u_base（新エンジン: 欄の索引・訳・並べ直しなし）・u_idx（＋欄の索引）・u_trans（＋訳）・u_full（＋並べ直し）。
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ import sys
 import time
 import unicodedata
 
-from app.knowledge import documents, federated, library, store, unified_search as U
+from app.knowledge import documents, library, store, unified_search as U
 
 
 def tkey(title: str) -> str:
@@ -85,17 +85,6 @@ def _row_item(ref: str, title: str) -> dict:
     return {"ref": ref, "title": row.get("title") or title, "title_ja": row.get("title_ja") or "", "number": row.get("number") or ""}
 
 
-async def sys_find(q: str, **_) -> list[dict]:
-    from app.knowledge import context
-
-    names = [c["collection"] for c in store.list_collections() if c["kind"] != "conversation"]
-    vector, model = await context.query_vector(q)
-    ranked = await asyncio.to_thread(documents.search_documents, q, names=names, consumer="human", query_vector=vector, model=model,
-                                     mode="hybrid" if vector is not None else "fulltext", limit=10)
-    cross = await asyncio.to_thread(federated.search, q, ranked, names=names, limit=10)
-    return [{**_row_item(r["local_ref"], r["title"]), "title": r["title"]} if r["local_ref"] else {"ref": r["noesis_ref"], "title": r["title"]} for r in cross["rows"]]
-
-
 async def sys_browse(q: str, **_) -> list[dict]:
     from app.knowledge import context
 
@@ -121,9 +110,7 @@ async def sys_mcp(q: str, **_) -> list[dict]:
     from app.knowledge import context
 
     built, ranked = await context.search_and_build(q, consumer="cloud", budget_chars=30_000)
-    cross = await asyncio.to_thread(federated.search, q, ranked, limit=10)
     out = [_row_item(d["ref"], d["title"]) for d in ranked]
-    out += [{"ref": r["noesis_ref"], "title": r["title"]} for r in cross["rows"] if r["noesis_ref"] and "local" not in r["origin"]][:5]
     return out
 
 
@@ -156,7 +143,7 @@ def _unified(**flags):
 
 
 SYSTEMS = {
-    "find": sys_find, "browse": sys_browse, "news_semantic": sys_news_semantic, "noesis": sys_noesis, "mcp": sys_mcp,
+    "browse": sys_browse, "news_semantic": sys_news_semantic, "noesis": sys_noesis, "mcp": sys_mcp,
     "u_base": _unified(index=False, translate=False, rerank=False),
     "u_idx": _unified(index=True, translate=False, rerank=False),
     "u_trans": _unified(index=True, translate=True, rerank=False),

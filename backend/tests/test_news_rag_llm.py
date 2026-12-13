@@ -206,10 +206,10 @@ def test_semantic_search_endpoint_marks_archived_items(admin_client):
     assert by_url["https://s.test/gone"]["archived"] is True and by_url["https://s.test/gone"]["id"] == 0
 
 
-def test_knowledge_find_scope_accepts_news(admin_client):
+def test_search_scope_accepts_news(admin_client):
     run(rag.ingest_items([item("https://a.test/1", "Qwen の新モデル")], {}))
-    r = admin_client.post("/api/v1/knowledge/find", json={"query": "Qwen", "scope": "news"}, headers={"X-Requested-With": "ControlDeck"})
-    assert r.status_code == 200 and r.json()["results"] and r.json()["results"][0]["collection"] == "news"
+    r = admin_client.get("/api/v1/search", params={"q": "Qwen", "types": "news", "source": "local"})
+    assert r.status_code == 200 and r.json()["items"] and r.json()["items"][0]["collection"] == "news"
 
 
 # ---- LLM の選択と外部送信の許可 ----

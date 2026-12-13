@@ -166,7 +166,18 @@ function sharedFor(query: string) {
   return entry;
 }
 
+/** 資料を単位に探した 1 件（Patent の「公報」・Flow の「資料」が使う。手元の資料だけ） */
+export interface FoundDocument { ref: string; title: string; relation: string; passages: { text: string }[] }
+
 export const searchApi = {
+  /** 手元の資料を探す（串刺し検索 GET /search の手元だけ。規格の旧版は除き、上位の書誌の関係を添える）。2026-12-13 に POST /knowledge/find から替えた。 */
+  async findDocuments(query: string, scope: Exclude<SearchScope, "essence"> = "all", limit = 12): Promise<FoundDocument[]> {
+    const params = new URLSearchParams({ q: query.trim(), per_page: String(limit), source: "local", drop_superseded: "true", related: "true" });
+    if (SCOPE_TYPES[scope]) params.set("types", SCOPE_TYPES[scope]);
+    const r = await api<ApiResult>(`/search?${params}`);
+    return [...r.items, ...(r.related ?? [])].filter((i) => i.local_ref)
+      .map((i) => ({ ref: i.local_ref, title: i.title, relation: i.relation ?? (i.exact ? "exact" : "match"), passages: i.excerpt ? [{ text: i.excerpt }] : [] }));
+  },
   /** 言葉・番号で探す。scope は種類のタブ。essenceKind は知識の種類（scope が essence のときだけ効く）。page は文書の結果のページ（続きの読み込み）。 */
   async search(query: string, scope: SearchScope = "all", essenceKind = "", page = 1, fresh = false): Promise<SearchResult> {
     const q = query.trim();

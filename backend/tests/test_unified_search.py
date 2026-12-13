@@ -178,17 +178,15 @@ def test_translation_adds_english_terms(monkeypatch):
     assert out["query"]["q_en"] == "lightning protection" and out["items"][0]["local_ref"] == a
 
 
-def test_old_find_entrance_returns_the_engine_result(admin_client):
+def test_search_entrance_returns_the_engine_result(admin_client):
     from app.knowledge import store
 
     store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
     a = _patent("pub", "US5A", "電力変換の装置")
     _patent("pub", "US6A", "別の発明")
     mine = _run("電力変換", types=("patent",))
-    old = admin_client.post("/api/v1/knowledge/find", json={"query": "電力変換", "scope": "patents", "include_noesis": False}, headers=CSRF_HEADERS).json()
-    assert [r["ref"] for r in old["results"]] == [i["local_ref"] for i in mine["items"]] and old["results"][0]["ref"] == a
-    new = admin_client.get("/api/v1/search", params={"q": "電力変換", "types": "patent"}).json()
-    assert [i["local_ref"] for i in new["items"]] == [r["ref"] for r in old["results"]]
+    new = admin_client.get("/api/v1/search", params={"q": "電力変換", "types": "patent", "source": "local"}).json()
+    assert [i["local_ref"] for i in new["items"]] == [i["local_ref"] for i in mine["items"]] and new["items"][0]["local_ref"] == a
     assert {"items", "facets", "took_ms", "notes", "timing_ms"} <= set(new) and "_cands" not in new
     assert admin_client.get("/api/v1/search", params={"q": "x", "types": "bogus"}).status_code == 422
     assert admin_client.get("/api/v1/search", params={"q": "x", "fields": "bogus"}).status_code == 422
@@ -208,8 +206,8 @@ def test_result_cache_is_dropped_when_data_changes():
     assert not again.get("cached") and again["total"] == first["total"] + 1
 
 
-def test_find_keeps_one_hop_relations(admin_client):
-    """find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。"""
+def test_search_keeps_one_hop_relations(admin_client):
+    """related=true は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。"""
     from app.knowledge import documents, store
 
     store.create_collection("lit", shard="patents", kind="patent", sensitivity="public")
@@ -218,9 +216,9 @@ def test_find_keeps_one_hop_relations(admin_client):
     b = store.add_document("lit", [store.NewChunk("ゲート駆動回路")], title="特許第7123456号 電力変換装置", body="【書誌事項】特許第7123456号")
     ra, rb = f"patents:{a['doc_id']}", f"patents:{b['doc_id']}"
     old = documents.search_documents("スイッチング損失", names=["lit"], consumer="human", mode="fulltext")
-    new = admin_client.post("/api/v1/knowledge/find", json={"query": "スイッチング損失", "scope": "patents", "include_noesis": False}, headers=CSRF_HEADERS).json()
-    assert [(d["ref"], d["relation"]) for d in old] == [(r["ref"], r["relation"]) for r in new["results"]]
-    assert (rb, "cites") in [(r["ref"], r["relation"]) for r in new["results"]] and new["results"][0]["ref"] == ra
+    new = admin_client.get("/api/v1/search", params={"q": "スイッチング損失", "types": "patent", "source": "local", "related": "true"}).json()
+    rows = [(r["local_ref"], r.get("relation", "match")) for r in new["items"] + new["related"]]
+    assert old[0]["ref"] == ra and (rb, "cites") in rows and rows[0][0] == ra
 
 
 def test_conversation_notes_are_left_out_and_news_cues_help():

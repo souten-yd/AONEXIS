@@ -235,7 +235,7 @@ def install_timers() -> None:
     from app.workflows import research_tools
 
     for module, name, label in ((context, "query_vector", "embed"), (documents, "search_documents", "local"),
-                                (federated, "search", "federated"), (noesis_tools, "search", "noesis"),
+                                (federated, "fetch_noesis", "federated"), (noesis_tools, "search", "noesis"),
                                 (library, "browse", "browse"), (research_tools, "rerank_scores", "rerank"),
                                 (sources, "search_hits", "web")):
         _wrap(module, name, label)
@@ -296,18 +296,6 @@ def entry(name: str, label: str, route: str, types: set[str], **kw):
 
 
 LOCAL_TYPES = {"patent", "standard", "news", "thing", "event", "cross"}
-
-
-@entry("find", "POST /knowledge/find（手元＋Noesis）", "knowledge-find", LOCAL_TYPES)
-async def e_find(q: str, ctx: dict) -> list[dict]:
-    from app.knowledge import router as kr
-
-    out = await kr.find(kr.FindBody(query=q, limit=10), user=None)
-    cat: Catalog = ctx["catalog"]
-    rows = out.get("merged")
-    if rows:
-        return [cat.doc_item(r["local_ref"], r["title"], r["kind"]) if r.get("local_ref") else cat.noesis_item(r["noesis_ref"], r["title"], r["kind"]) for r in rows]
-    return [cat.doc_item(r["ref"], r["title"], r["collection"]) for r in out["results"]]
 
 
 @entry("browse", "GET /knowledge/documents（broad）", "knowledge-browse", {"patent", "standard", "cross"})

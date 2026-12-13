@@ -6,6 +6,7 @@
  *  形の出どころ: backend/app/patents/router.py・domain.py、backend/app/knowledge/essence.py・cross.py。
  *  実在の発明・未公開のデータは入れない。 */
 import type { Page, Route } from "@playwright/test";
+import { searchItem } from "../support/searchMock";
 
 export const KINDS = {
   problem: "課題", cause: "原因", principle: "原理", mechanism: "作用機構",
@@ -181,7 +182,11 @@ export async function mockPatents(page: Page, cases: unknown[] = CASES) {
 
 /** Knowledge の検索・文献・知識エッセンス・横断検索を模擬へ差し替える。 */
 export async function mockKnowledge(page: Page) {
-  await page.route("**/api/v1/knowledge/find", json(FOUND));
+  // 資料の検索は串刺し検索 GET /api/v1/search（手元だけ）。FOUND を約束の形へ広げて返す
+  await page.route(/\/api\/v1\/search\?/, (route) => route.fulfill({ json: {
+    items: FOUND.results.map((d) => ({ ...searchItem({ ref: d.ref, title: d.title, excerpt: d.passages[0]?.text, protected: d.sensitivity !== "public", collection: d.collection }), relation: d.relation })),
+    related: [], total: FOUND.results.length, page: 1, pages: 1, more: false, facets: { types: {} }, took_ms: 1, notes: [], query: { noesis: "not_linked", noesis_used: false },
+  } }));
   await page.route("**/api/v1/knowledge/essences/search", json(CROSS));
   await page.route("**/api/v1/knowledge/documents/**", (route) => {
     const path = new URL(route.request().url()).pathname;

@@ -2,7 +2,8 @@
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { knowledgeApi, RELATION_LABEL, type FoundDocument } from "../../api/knowledge";
+import { RELATION_LABEL } from "../../api/knowledge";
+import { searchApi, type FoundDocument } from "../../api/searchApi";
 import { useAuth, useToasts } from "../../stores";
 import { EmptyState, IconButton, secondaryButtonClass } from "../../components/ui";
 import { IconSearch } from "../../components/icons";
@@ -19,8 +20,8 @@ export function PublicationsPanel({ importing, onImport, onImportClose }: { impo
   const [open, setOpen] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
   const find = useMutation({
-    mutationFn: () => knowledgeApi.find(query.trim(), "patents"),
-    onSuccess: (r) => setResults(r.results),
+    mutationFn: () => searchApi.findDocuments(query, "patent"),
+    onSuccess: (r) => setResults(r),
     onError: (e) => show(errorText(e), "error"),
   });
   return (
