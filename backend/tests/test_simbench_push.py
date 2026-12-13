@@ -344,3 +344,30 @@ def test_check_docs_rejects_bad_ident_and_duplicates():
     empty.payload["chunks"] = []
     with pytest.raises(np_.PushError):
         np_.check_docs([empty])
+
+
+def test_post_document_retries_only_transient_failures(monkeypatch):
+    # 目的: 文書を送るとき、つながらない（status 0）・ハブの 5xx だけを間を置いてやり直し、4xx（形・鍵・分野）はすぐに上げる。やり直しは 3 回まで。
+    # 根拠: 2026-12-13 MIT OCW の取り込み（数時間）が、QNAP の Noesis の一瞬の無応答（ReadError）で 2 回止まった。同じ ident なのでやり直しても増えない。
+    from app.news import hub_link
+    from app.simbench import noesis_push as np_
+    calls, waits = [], []
+
+    def flaky(method, path, **kw):
+        calls.append(path)
+        if len(calls) < 3:
+            raise hub_link.HubError("ハブにつながりません", 0)
+        return {"created": True}
+    monkeypatch.setattr(hub_link, "call", flaky)
+    assert np_._post_document({"ident": "x"}, sleep=waits.append) == {"created": True} and len(calls) == 3 and waits == [5.0, 20.0]
+
+    calls.clear(); waits.clear()
+    monkeypatch.setattr(hub_link, "call", lambda *a, **k: (_ for _ in ()).throw(hub_link.HubError("形が違います", 422)))
+    with pytest.raises(hub_link.HubError):
+        np_._post_document({"ident": "x"}, sleep=waits.append)
+    assert waits == []
+
+    monkeypatch.setattr(hub_link, "call", lambda *a, **k: (_ for _ in ()).throw(hub_link.HubError("ハブにつながりません", 0)))
+    with pytest.raises(hub_link.HubError):
+        np_._post_document({"ident": "x"}, sleep=waits.append)
+    assert waits == [5.0, 20.0, 60.0]

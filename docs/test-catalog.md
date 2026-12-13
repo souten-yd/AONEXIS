@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 452 ファイル、5137 テスト（目的の未記入 7 ファイル）
+- backend: 452 ファイル、5138 テスト（目的の未記入 7 ファイル）
 - E2E: 211 spec、552 テスト
 
 ## backend（backend/tests）
@@ -6376,6 +6376,7 @@
 - `test_concept_pairs_become_one_mention_with_name_ja_and_alias_en`
 - `test_concepts_resolve_to_dictionary_entities_by_ja_or_en_name`
 - `test_check_docs_rejects_bad_ident_and_duplicates`
+- `test_post_document_retries_only_transient_failures`
 
 ### backend/tests/test_skill_assets.py
 
@@ -9016,7 +9017,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 663・試験 5689・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 663・試験 5690・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
