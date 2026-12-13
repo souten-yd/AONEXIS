@@ -1007,7 +1007,7 @@ ROUTES: tuple[Route, ...] = (
           "POST /knowledge/documents〔入口 intake〕・GET /atlas/concepts/lookup〔概念の辞書の同名の概念を探す・読むだけ〕・POST /atlas/mentions〔概念の札の日英の組→名前＋aliases の言及・冪等〕だけ呼ぶ。"
           "資料の扱いは判定シート 1 部品〔public_source→公開・AI 利用可・Noesis へ可でなければ 1 件も送らない〕。read_only〔GPL など〕は本文の先頭の注記と meta.copy_class・read_only に持つ。"
           "手で実行したときだけ動く〔常駐の仕事ではない〕。--dry-run は通信しない。LLM・クラウドへは渡さない）"
-          "（S3 2026-12-13: simbench/ocw_push は ./deck.sh ocw push〔大学の公開講座 TU Delft OCW の写し /data2tb/archives/tudelft-ocw を読むだけ→ engineering・種類 lecture・ident ocw:tudelft/<slug>/<ファイル名>〕を、同じ noesis_push の POST /knowledge/documents だけで送る。"
+          "（S3 2026-12-13: simbench/ocw_push は ./deck.sh ocw push〔大学の公開講座 TU Delft OCW の写し /data2tb/archives/tudelft-ocw を読むだけ→ engineering・種類 lecture・ident ocw:tudelft/<slug>/<ファイル名>。--source mit なら MIT OCW の写し /data2tb/archives/mit-ocw〔PDF は site/static_resources・台帳は site/resources/*/data.json〕を ident ocw:mit/<slug>/<リソース名>.pdf で。順番は学科〕を、同じ noesis_push の POST /knowledge/documents だけで送る。"
           "判定シート c-noncommercial-open〔区分 public・ai_use local_only・Noesis へ可・クラウドの LLM へ出さない〕。local_only の文書は noesis_tools・federated・unified_search・dev_context の道では返らない〔クラウドへ出ない〕。概念への言及は付けない）"
           "（News の画面 2026-12-02: news/noesis_view は News の画面〔今週の流れ・見張りの変化と食い違い・知識の地図・記事と物の板・検索〕のために、読む API だけを同じ hub_route.read で引く"
           "〔GET /station・/watch・/watch/changes・/watch/conflicts・/things/map/overview・/items/{id}・/entities/{id} と、Noesis が読むだけと決めた POST /things/context・/retrieve/seeds〕。"

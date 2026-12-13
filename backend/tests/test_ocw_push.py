@@ -234,3 +234,108 @@ def test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by
     for consumer in ("human", "cloud"):
         asyncio.run(U.search(U.Params(q="誘導機の等価回路", rerank=False, translate=False, consumer=consumer), use_cache=False))
     assert seen == ["human", "cloud"]
+
+
+# --- MIT OCW（--source mit）-------------------------------------------------------
+
+def make_mit_copy(tmp_path: Path) -> Path:
+    """MIT の形の小さな写し: meta.json・site/data.json・site/pages/*/data.json・site/resources/<名前>/data.json・site/static_resources/<hash>_<名前>.pdf。"""
+    def course(slug, title, depts, year, *, license_cc=True, pdfs=()):
+        c = tmp_path / "courses" / slug
+        site = c / "site"
+        (site / "static_resources").mkdir(parents=True)
+        (site / "pages" / "syllabus").mkdir(parents=True)
+        (c / "meta.json").write_text(json.dumps({"slug": slug, "title": title, "url": f"https://ocw.example/courses/{slug}/", "numbers": ["6.002"], "departments": depts,
+                                                 "topics": ["Energy"], "year": year, "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)", "license_cc": license_cc,
+                                                 "instructors": ["Prof. Someone"]}), encoding="utf-8")
+        (site / "data.json").write_text(json.dumps({"course_description": 'Intro to circuits.{{< sup "®" >}}\n\nSecond paragraph.', "instructors": ["Prof. Someone"]}), encoding="utf-8")
+        (site / "pages" / "syllabus" / "data.json").write_text(json.dumps({"title": "Syllabus", "content": "<h3>Grading</h3><p>Weekly sets.</p><script>bad()</script>", "draft": False}), encoding="utf-8")
+        for name, title_, ftype, lic, body in pdfs:
+            r = site / "resources" / name
+            r.mkdir(parents=True)
+            (r / "data.json").write_text(json.dumps({"title": title_, "file": f"/courses/{slug}/abc_{name}.pdf", "file_type": ftype, "license": lic,
+                                                     "parent_title": "Lecture Notes", "learning_resource_types": ["Lecture Notes"]}), encoding="utf-8")
+            (site / "static_resources" / f"abc_{name}.pdf").write_bytes(body)
+
+    by = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+    course("a-new", "Circuits", ["6"], 2020, pdfs=[("lec1", "Lecture 1", "application/pdf", by, b"%PDF one"), ("lec1_copy", "Lecture 1 again", "application/pdf", by, b"%PDF one"),
+                                                   ("scan_2", "Scan", "application/pdf", by, b"%PDF scan"), ("notes", "Notes", "application/pdf", "https://creativecommons.org/publicdomain/zero/1.0/", b"%PDF n"),
+                                                   ("vid", "Video", "video/mp4", by, b"x"), ("t", "3play pdf file", "application/pdf", by, b"%PDF 3play")])
+    course("b-old", "Circuits Old", ["6"], 2010, pdfs=[("l", "Lecture", "application/pdf", by, b"%PDF two")])
+    course("c-math", "Calculus", ["18"], 2022, pdfs=[("l", "Lecture", "application/pdf", by, b"%PDF three")])
+    course("d-multi", "Cross", ["15", "2"], 2001, pdfs=[("l", "Lecture", "application/pdf", by, b"%PDF four")])
+    course("e-other", "Business", ["15"], 2030, pdfs=[("l", "Lecture", "application/pdf", by, b"%PDF five")])
+    course("f-nocc", "Third party", ["6"], 2024, license_cc=False, pdfs=[("l", "Lecture", "application/pdf", by, b"%PDF six")])
+    return tmp_path
+
+
+def mit_extract(path: str) -> dict:
+    return {"pages": ["x"], "page_count": 1} if "scan" in Path(path).name else fake_extract(path)
+
+
+def test_mit_ident_title_meta_and_no_person_names(tmp_path):
+    # 目的: MIT の文書は ident ocw:mit/<slug>/<リソース名>.pdf・題「講座名（番号・年）— ファイルの題」・meta に source=mit-ocw と course（番号・学科・年）を持ち、人名を入れない。概要 1 文書（Hugo の記法・script は落ちる）。
+    b = ocw.build_course("a-new", 1, make_mit_copy(tmp_path), extract=mit_extract, source="mit")
+    pdf = next(d for d in b.docs if d.payload["title"].endswith("— Lecture 1")).payload
+    assert pdf["ident"] == "ocw:mit/a-new/lec1.pdf" and pdf["title"] == "Circuits（6.002・2020） — Lecture 1" and pdf["source"] == "mit-ocw"
+    assert pdf["meta"]["course"] == {"slug": "a-new", "title": "Circuits", "url": "https://ocw.example/courses/a-new/", "numbers": ["6.002"], "departments": ["6"], "year": 2020}
+    assert pdf["meta"]["license"] == "CC BY-NC-SA 4.0" and pdf["meta"]["source"] == "mit-ocw" and pdf["meta"]["pages"] == 5
+    assert "Someone" not in json.dumps(pdf["meta"]) and "instructors" not in pdf["meta"]
+    ov = next(d for d in b.docs if d.payload["meta"]["role"] == "overview").payload
+    assert ov["ident"] == "ocw:mit/a-new/_course" and "Weekly sets." in ov["body"] and "Second paragraph." in ov["body"] and "bad()" not in ov["body"] and "{{" not in ov["body"]
+    assert all(d.payload["policy"]["ai_use"] == "local_only" for d in b.docs)
+    np_.check_docs(b.docs)
+
+
+def test_mit_dedup_no_text_and_excluded_files(tmp_path):
+    # 目的: 中身が同じ PDF は講座の中で 1 つ（重複を数える）・文字なしは送らず数える・動画・書き起こし（3play）・CC に読めないライセンス（CC0 など）は送らず数える。
+    b = ocw.build_course("a-new", 1, make_mit_copy(tmp_path), extract=mit_extract, source="mit")
+    s = b.stats
+    assert (s["pdf_docs"], s["duplicates"], s["no_text"], s["no_license"], s["non_pdf"], s["overview"]) == (1, 1, 1, 1, 2, 1)
+    assert "lec1_copy.pdf" not in " ".join(d.ident for d in b.docs) and s["no_text_files"] == ["scan_2.pdf"]
+
+
+def test_mit_course_without_cc_is_skipped_and_counted(tmp_path):
+    # 目的: license_cc が偽の講座は 1 文書も作らず、skipped で数える（plan・push の報告に出る）。
+    root = make_mit_copy(tmp_path)
+    b = ocw.build_course("f-nocc", 1, root, extract=mit_extract, source="mit")
+    assert b.docs == [] and b.stats["skipped"] == 1
+    rep = ocw.plan(root, extract=mit_extract, source="mit")
+    assert rep["total"]["skipped"] == 1 and rep["total"]["courses"] == 6
+
+
+def test_mit_order_by_department_then_newest_year(tmp_path):
+    # 目的: 学科で段を決める（6・2・16・10・22＝第 1・18・8・3・1・12・20＝第 2・他＝第 3。複数の学科は一番上の段）。段の中は年の新しい順。
+    root = make_mit_copy(tmp_path)
+    order, rep = ocw.order_for("mit", root)
+    assert order == [(1, "f-nocc"), (1, "a-new"), (1, "b-old"), (1, "d-multi"), (2, "c-math"), (3, "e-other")] and rep == {"missing": [], "extra": []}
+    import yaml
+    data = yaml.safe_load(ocw.ORDER_YAML.read_text(encoding="utf-8"))["mit_tiers"]
+    assert data[1] == ["6", "2", "16", "10", "22"] and data[2] == ["18", "8", "3", "1", "12", "20"]
+    assert [s for t, s in ocw.select(order, from_tier=2)] == ["c-math", "e-other"]
+
+
+def test_mit_dry_run_sends_nothing_and_cli_source(tmp_path, noesis, monkeypatch, capsys):
+    # 目的: --source mit の dry-run は通信しない・送らない講座を報告に出す。実際の送りは冪等。既定の出どころは tudelft のまま。
+    root = make_mit_copy(tmp_path)
+    r = ocw.push(root, dry_run=True, extract=mit_extract, source="mit")
+    assert r["dry_run"] is True and r["skipped_courses"] == 1 and r["docs"] > 0 and noesis.calls == []
+    a = ocw.push(root, extract=mit_extract, source="mit")
+    b = ocw.push(root, extract=mit_extract, source="mit")
+    assert a["documents"]["created"] == a["docs"] and b["documents"]["unchanged"] == b["docs"] and set(noesis.calls) == {"/knowledge/documents"}
+    assert all(i.startswith("ocw:mit/") for i in noesis.docs)
+    monkeypatch.setattr(ocw, "MIT_ROOT", root)
+    monkeypatch.setattr(ocw, "extract_pdf_pages", mit_extract)
+    noesis.calls.clear()
+    assert ocw_cli.main(["push", "--source", "mit", "--dry-run", "--course", "a-new"]) == 0 and noesis.calls == []
+    assert ocw_cli.main(["plan", "--source", "mit", "--course", "nope"]) == 2
+    capsys.readouterr()
+    assert ocw_cli.main(["plan", "--source", "mit", "--course", "a-new"]) == 0
+    assert "重複  1" in capsys.readouterr().out
+
+
+def test_cc_license_name():
+    # 目的: MIT のファイルの license の URL を「CC BY-NC-SA 4.0」の名前にし、CC0・public domain・欠けは空（送らない側）にする。
+    assert ocw.cc_license_name("https://creativecommons.org/licenses/by-nc-sa/4.0/") == "CC BY-NC-SA 4.0"
+    assert ocw.cc_license_name("https://creativecommons.org/licenses/by/4.0/") == "CC BY 4.0"
+    assert ocw.cc_license_name("https://creativecommons.org/publicdomain/zero/1.0/") == "" and ocw.cc_license_name(None) == ""

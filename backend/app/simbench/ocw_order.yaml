@@ -70,3 +70,10 @@ tiers:
     - offshore-wind-farm-design
     - hyperloop-changing-future-transportation
     - materiaalkunde-1
+
+# MIT OCW（--source mit）の順番。学科番号（meta.json の departments）で段を決める。2026-12-13 利用者「MIT OCW を入れて」。
+# 第 1 段＝電気・計算機(6)・機械(2)・航空宇宙(16)・化学工学(10)・原子力(22)、第 2 段＝数学(18)・物理(8)・材料(3)・土木・環境(1)・地球(12)・生物工学(20)、
+# 第 3 段＝その他（表に書かない）。複数の学科にまたがる講座は一番上の段。段の中は年の新しい順（年なしは末尾）・同じ年は slug 順。
+mit_tiers:
+  1: ["6", "2", "16", "10", "22"]
+  2: ["18", "8", "3", "1", "12", "20"]
