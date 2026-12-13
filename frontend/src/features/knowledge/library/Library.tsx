@@ -1,7 +1,7 @@
 /** 資料: 種類（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）ごとに、取り込んだ文書を一覧して絞り込む。最初に開くのは特許の一覧。
  *
  *  - 2026-12-13 の整理: 種類は「探す」の資料のチップと同じ表・同じ名前・同じ並び（api/materialKinds.ts）。複数選べて、全部外すと資料の全部。件数 0 の種類は隠す。
- *    講座・参照コード・ベンチマークは手元に文書が無く、Noesis の一覧を同じ表に並べる（題・種類・出どころ・家の中だけの印。開くと Noesis の小さなシート）。
+ *    講座・参照コード・ベンチマークは手元に文書が無く、Noesis の一覧を同じ表に並べる（題・種類・出どころ・守る資料の印。開くと Noesis の小さなシート）。
  *    1 つだけ選んだときは種類ごとの列と絞り込み（大分類・発行元など）、複数のときは共通の列。
  *
  *  - 上の欄は一覧の絞り込み（打つと下の一覧がすぐ絞られ、分類のタブに「その言葉が当たる件数」が出る）。
@@ -374,14 +374,14 @@ function Body({ item, q }: { item: LibraryItem; q: string }) {
   );
 }
 
-/** Noesis にだけある資料（講座・参照コード・ベンチマーク）の行: 題・出どころ・日付と、家の中だけの印。 */
+/** Noesis にだけある資料（講座・参照コード・ベンチマーク）の行: 題・出どころ・日付と、守る資料の印。 */
 function NoesisBody({ item, q }: { item: LibraryItem; q: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{q ? <Highlight text={item.title || "（題名なし）"} query={q} /> : item.title || "（題名なし）"}</span>
       <span className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="library-noesis-marks">
         <span className="inline-flex items-center rounded-md border border-teal-300 px-1.5 py-px text-[10px] font-medium text-teal-700 dark:border-teal-700 dark:text-teal-300">Noesis</span>
-        {item.local_only && <span className="inline-flex items-center rounded-md border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-200" title="クラウドの AI へ出しません">家の中だけ</span>}
+        {item.local_only && <span className="inline-flex items-center rounded-md border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-200" title="クラウドの AI へ出しません（手元の AI だけ）">守る資料</span>}
       </span>
     </span>
   );

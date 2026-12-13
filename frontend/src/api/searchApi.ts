@@ -17,7 +17,7 @@ import { MATERIAL_IDS, NEWS_LABEL, NEWS_TYPES, NOESIS_ONLY, isMaterial, type Mat
 export type SearchKind = MaterialKind | "news" | "thing" | "event";
 /** 入口。資料の種類は scope ではなくチップ（kinds）で選ぶ。「要点」は文書から抜き出した 1 件ずつ（普段は出さない。エキスパートだけ）。 */
 export type SearchScope = "all" | "materials" | "news" | "essence";
-export const SEARCH_SCOPES: ReadonlyArray<readonly [Exclude<SearchScope, "essence">, string]> = [["all", "すべて"], ["materials", "資料"], ["news", NEWS_LABEL]];
+export const SEARCH_SCOPES: ReadonlyArray<readonly [Exclude<SearchScope, "essence">, string]> = [["all", "すべて"], ["materials", "文書"], ["news", NEWS_LABEL]];
 export const ESSENCE_SCOPE_LABEL = "要点";
 /** 出どころ: 手元（この ControlDeck の DB）・Noesis（第二の脳）・両方にある */
 export type SearchOrigin = "local" | "noesis" | "both";

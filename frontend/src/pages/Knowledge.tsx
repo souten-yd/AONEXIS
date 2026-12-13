@@ -4,7 +4,7 @@
  *  - 入れる（下の AddHome）: 本・規格・ファイル／テキスト／URL・Web の巡回。置き場所（コレクション）の管理。作り直しはエキスパート。
  *  - 翻訳: 全文の翻訳のキューに何かあるときだけ出す（進み具合・要対応）。
  *  旧 URL は移す: ?tab=cross → 探すのエキスパートの「要点」（切なら資料）、?tab=standards → 資料の規格、?tab=collections&view=manage → 入れる。
- *  資料の種類は ?cat=（カンマ区切りで複数・all は全部・無しは特許）。語彙は api/materialKinds.ts の 1 か所。 */
+ *  資料の種類は ?cat=（カンマ区切りで複数・無し／all は全部）。語彙は api/materialKinds.ts の 1 か所。 */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,9 +39,9 @@ import type { LibraryCategory } from "../api/knowledge";
 import { MATERIAL_LABEL, parseMaterials } from "../api/materialKinds";
 
 type Tab = "find" | "collections" | "add" | "translate";
-/** ?cat= の読み書き。無しは特許（最初に開くのは特許の一覧）・all は資料の全部・複数はカンマ区切り。 */
-const readCategories = (value: string | null): LibraryCategory[] => (value === null ? ["patent"] : value === "all" ? [] : parseMaterials(value));
-const writeCategories = (cats: readonly LibraryCategory[]): string | null => (cats.length === 1 && cats[0] === "patent" ? null : cats.join(",") || "all");
+/** ?cat= の読み書き。無し・all は資料の全部（最初に開くと全部の種類を並べる。特許だけから始めると、ほかの種類を見るのに 2 回押していた 2026-12-13）・複数はカンマ区切り。 */
+const readCategories = (value: string | null): LibraryCategory[] => (value === null || value === "all" ? [] : parseMaterials(value));
+const writeCategories = (cats: readonly LibraryCategory[]): string | null => (cats.join(",") || null);
 
 interface Collection {
   collection: string;
