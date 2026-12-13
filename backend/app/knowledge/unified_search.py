@@ -444,7 +444,7 @@ class Params:
     translate: bool = True
     noesis: bool = True
     fields: tuple[str, ...] = ()           # 欄の指定（title・abstract・claims・problem・solution・effects・body・scope・number）。空は全部
-    related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（POST /knowledge/find が使う）
+    related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（特許の「公報」・Flow の「資料」が使う）
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
     conversations: bool = False            # 会話の資料も探す（旧 POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
