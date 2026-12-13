@@ -13,7 +13,9 @@ export const KINDS = {
   implementation: "実装", effect: "効果", constraint: "制約", application: "応用",
 };
 
-const deadline = (key: string, label: string, due: string, basis: string, days_left: number) => ({ key, label, due, basis, days_left });
+// 期限の日付は「今日から days_left 日後」で作る（固定の日付だと、日が進むと今日の位置がずれて時系列の試験が落ちる。2026-12-13 に落ちた）
+const dueIn = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };
+const deadline = (key: string, label: string, _due: string, basis: string, days_left: number) => ({ key, label, due: dueIn(days_left), basis, days_left });
 const D_OA = deadline("oa_response", "拒絶理由通知への応答期限（発送日から60日）", "2026-12-08", "特許法50条・審査基準", 9);
 const D_EXAM_OVER = deadline("exam_request", "審査請求期限（出願日から3年）", "2026-11-26", "特許法48条の3", -3);
 const D_PCT = deadline("pct", "PCT/パリ優先での外国出願期限（優先日から12か月）", "2027-03-29", "パリ条約4条C", 120);
