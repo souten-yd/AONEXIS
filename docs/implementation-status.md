@@ -75,6 +75,10 @@
 - Noesis の待ちの上限（0.4 秒）は物差しで測ってから決め直す。
 - 試験: `test_unified_search.py`（裏で続く・健康の割合と診断）・`test_llama_threads_aux.py`。
 
+## 2026-12-14 ocw push: 入っている文書を読み直さない（perf/ocw-skip-ingested）
+
+- `./deck.sh ocw push|plan` は始めに Noesis の目録（`GET /knowledge/manifest/engineering`）から入っている ident を読み、入っている PDF・概要は取り出しも送りもしない（plan・報告の `already`＝飛ばした数）。目録は meta_fp しか返さないので ident の有無で決める。`--full` で全部読み直す。`--ocr` は目録に無い文字なしの PDF だけ OCR へ進む。試験: `test_ocw_push.py` の `test_known_*`・`test_ocr_goes_only_*`。
+
 ## 2026-12-13 シミュレーション知識 S3: 大学の公開講座を第二の脳へ（feat/ocw-push）
 
 - `./deck.sh ocw plan|push`（`backend/app/simbench/ocw_push.py`・`ocw_cli.py`・順番の表 `ocw_order.yaml`）。TU Delft OCW の写し（102 講座）を、推奨の 3 段の順に Noesis の engineering・種類 lecture へ送る。PDF 1 つ＝1 文書＋講座ごとの概要。計画 `docs/PLAN-sim-knowledge.md` §9。

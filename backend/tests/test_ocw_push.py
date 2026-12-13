@@ -52,8 +52,15 @@ class FakeNoesis:
     def __init__(self) -> None:
         self.docs: dict[str, str] = {}
         self.calls: list[str] = []
+        self.reads: list[str] = []
 
-    def call(self, method, path, *, json_body=None, **_kw):
+    def call(self, method, path, *, json_body=None, params=None, **_kw):
+        if method == "GET" and path.startswith("/knowledge/manifest/"):      # 目録は読むだけ（書く道 calls には数えない）。2 件ずつのページで返す
+            self.reads.append(path)
+            idents = sorted(self.docs)
+            after = int((params or {}).get("after_id") or 0)
+            page = idents[after:after + 2]
+            return {"docs": [{"id": after + i + 1, "ident": x} for i, x in enumerate(page)], "next_after": after + 2 if after + 2 < len(idents) else None}
         self.calls.append(path)
         key, blob = json_body["ident"], json.dumps(json_body, sort_keys=True)
         old = self.docs.get(key)
@@ -148,7 +155,7 @@ def test_dry_run_sends_nothing_and_push_is_idempotent(tmp_path, noesis):
     r = ocw.push(root, dry_run=True, extract=fake_extract)
     assert r["dry_run"] is True and r["docs"] == 2 and r["by_shard"] == {"engineering": 2} and noesis.calls == []
     a = ocw.push(root, extract=fake_extract)
-    b = ocw.push(root, extract=fake_extract)
+    b = ocw.push(root, extract=fake_extract, full=True)
     assert a["documents"]["created"] == 2 and b["documents"]["unchanged"] == 2 and b["documents"]["created"] == 0
     assert set(noesis.calls) == {"/knowledge/documents"}
 
@@ -173,10 +180,10 @@ def test_cli_plan_and_unknown_course(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ocw, "OCW_ROOT", make_copy(tmp_path))
     monkeypatch.setattr(ocw, "extract_pdf_pages", fake_extract)
     monkeypatch.setattr(hub_link, "call", lambda *a, **k: (_ for _ in ()).throw(AssertionError("通信してはいけない")))
-    assert ocw_cli.main(["plan"]) == 0
+    assert ocw_cli.main(["plan", "--full"]) == 0       # --full は目録も読まない（通信しない）
     out = capsys.readouterr().out
     assert "demo-course" in out and "文字なし  1" in out
-    assert ocw_cli.main(["plan", "--course", "nope"]) == 2
+    assert ocw_cli.main(["plan", "--full", "--course", "nope"]) == 2
 
 
 # --- クラウドへ出ない確かめ -------------------------------------------------------
@@ -319,7 +326,7 @@ def test_mit_dry_run_sends_nothing_and_cli_source(tmp_path, noesis, monkeypatch,
     # 目的: --source mit の dry-run は通信しない・送らない講座を報告に出す。実際の送りは冪等。既定の出どころは tudelft のまま。
     root = make_mit_copy(tmp_path)
     r = ocw.push(root, dry_run=True, extract=mit_extract, source="mit")
-    assert r["dry_run"] is True and r["skipped_courses"] == 1 and r["docs"] > 0 and noesis.calls == []
+    assert r["dry_run"] is True and r["skipped_courses"] == 1 and r["docs"] > 0 and noesis.calls == [] and noesis.reads
     a = ocw.push(root, extract=mit_extract, source="mit")
     b = ocw.push(root, extract=mit_extract, source="mit")
     assert a["documents"]["created"] == a["docs"] and b["documents"]["unchanged"] == b["docs"] and set(noesis.calls) == {"/knowledge/documents"}
@@ -396,3 +403,53 @@ def test_ocr_page_limit_and_vlm_unavailable(tmp_path):
     o.ask = none
     b = ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=o)
     assert b.stats["no_text"] == 1 and b.stats["ocr_docs"] == 0 and any(d.payload["meta"]["role"] == "overview" for d in b.docs)
+
+
+# --- 入っている文書は読み直さない（目録で飛ばす） ---------------------------------------
+
+def _counting_extract():
+    seen: list[str] = []
+
+    def fn(path: str) -> dict:
+        seen.append(Path(path).name)
+        return fake_extract(path)
+    return fn, seen
+
+
+def test_known_documents_are_skipped_without_extracting_and_full_rereads(tmp_path, noesis):
+    # 目的: Noesis の目録に ident がある PDF・概要は文字の取り出しも送りもしない（already に数える）。--full は今の動きで全部読み直す。
+    # 根拠: 入っている分の読み直しだけで MIT 893 講座は数時間かかった。目録は meta_fp しか返さないので ident の有無で決める。
+    root = make_copy(tmp_path)
+    first = ocw.push(root, extract=fake_extract)
+    assert first["already"] == 0 and first["documents"]["created"] == first["docs"] > 0
+    fn, seen = _counting_extract()
+    again = ocw.push(root, extract=fn)
+    assert again["docs"] == 0 and again["already"] == first["docs"] and again["documents"]["unchanged"] == 0
+    assert seen == ["scan_1.pdf", "broken.pdf"] and noesis.reads            # 入っていない（文字なし・壊れ）だけ取り出しに進む
+    fn2, seen2 = _counting_extract()
+    full = ocw.push(root, extract=fn2, full=True)
+    assert full["already"] == 0 and full["documents"]["unchanged"] == first["docs"] and len(seen2) == 3
+    # 一部だけ入っている目録（known を渡す）: 入っていない 1 件だけ送る
+    one = next(i for i in noesis.docs if i.endswith("Lecture_1_intro.pdf") or "Lecture_1" in i)
+    part = ocw.push(root, extract=fake_extract, known=set(noesis.docs) - {one})
+    assert part["docs"] == 1 and part["already"] == first["docs"] - 1
+
+
+def test_known_ignores_other_source_and_plan_reports_skipped(tmp_path, noesis, capsys):
+    # 目的: 別の出どころ（mit）の ident では飛ばさない。plan に「飛ばした数」が出る。
+    root = make_copy(tmp_path)
+    ocw.push(root, extract=fake_extract)
+    noesis.docs["ocw:mit/x/y.pdf"] = "{}"
+    assert "ocw:mit/x/y.pdf" not in ocw.load_ingested("tudelft") and "ocw:mit/x/y.pdf" in ocw.load_ingested("mit")
+    rep = ocw.plan(root, extract=fake_extract, known=ocw.load_ingested("tudelft"))
+    assert rep["total"]["already"] == 2 and rep["total"]["docs"] == 0
+
+
+def test_ocr_goes_only_to_documents_not_in_the_manifest(tmp_path, noesis):
+    # 目的: --ocr で、目録に入っている文字ありの PDF は取り出さず、入っていない文字なしの PDF だけ取り出し→ OCR へ進む。
+    root = make_copy(tmp_path)
+    ocw.push(root, extract=fake_extract)                      # 文字なしは入らない
+    fn, seen = _counting_extract()
+    calls: list = []
+    r = ocw.push(root, extract=fn, ocr=_ocr_opts(tmp_path, calls))
+    assert seen == ["scan_1.pdf", "broken.pdf"] and r["ocr_docs"] == 1 and r["docs"] == 1 and len(calls) == 2

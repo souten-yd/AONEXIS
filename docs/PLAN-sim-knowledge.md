@@ -195,6 +195,12 @@
 - 続きから: 読んだページは `data/ocw-ocr/<PDF の sha1>/p<n>.json` に覚える（本文は報告・ログに出さない）。ident は文字なしのときと同じ（後から OCR で入れ直しても同じ文書が更新される）。meta に `ocr: {"model", "pages"}`。
 - GPU を使う（本番の LLM と取り合う）ので夜に `--ocr-max-docs` を付けて流す。試験: `test_ocw_push.py` の `test_ocr_*`。
 
+### 入っている文書は読み直さない（2026-12-14・`--full` で全部読み直す）
+- 既定: push・plan の始めに Noesis の `GET /knowledge/manifest/engineering`（500 件ずつ・`hub_link.call`・読むだけ）から、この出どころの ident の集合を作り、**入っている PDF・概要は文字の取り出しも作成も送りもしない**（報告・plan の「飛ばした数」＝`already`）。
+- 方式の理由: 目録が返すのは `meta_fp`（meta 全体の hash）で、meta 本体も version も読めない。PDF の大きさ・更新時刻を meta に持たせても、文字の取り出しの前には新しい `meta_fp` を作れず突き合わせられない。よって ident の有無で決める（PDF 1 つ＝ident 1 つ）。PDF や道具の版（VERSION）が変わって入れ直すときは `--full`。
+- `--ocr`: 文字ありで入っている PDF は飛ばし、文字なしで目録に無い ident だけが取り出し→ OCR へ進む（文字なしは毎回 0.4 秒の取り出しだけ要る）。
+- `--full`: 目録を読まず、今までどおり全部取り出して送る（Noesis が unchanged にする）。
+
 ### 家の中の道だけで引く（consumer の決まり）
 - Noesis の文書の候補は `noesis_tools.doc_visible(d, consumer)` が決める。**cloud（MCP の道具・クラウドのモデル。既定）** は今までどおり公開・AI 利用可だけ。**human（画面）・local（手元の LLM だけが読む道）** は、公開の分野の `ai_use=local_only`（この講座）も通す。prohibited と区分が public でないものは誰にも通さない。`documents.allowed_for` と同じ決まり。
 - consumer は呼び出し側が決める（会話の鍵・モデルの行き先。串刺し検索の `Params.consumer`・`dev_context.build(consumer=…)`）。串刺し検索は Noesis へ consumer をそのまま渡し、遅れて届いた答えの使い回し（late）の鍵も consumer ごとに分ける（画面で引いた家の中だけの行をクラウドへ使い回さない）。画面では Noesis の local_only の行に守る印が出る。
