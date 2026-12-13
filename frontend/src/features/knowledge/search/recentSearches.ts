@@ -34,3 +34,12 @@ export function clearSearches() { write([]); }
 export function useRecentSearches(): string[] {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, read, () => EMPTY);
 }
+
+/** 「技術」の分野で最後に選んだ種類（この端末に覚える。空＝技術の全部）。 */
+const TECH_KEY = "control-deck:knowledge-search-tech-kinds";
+export function rememberedTechKinds(): string[] {
+  try { const raw = localStorage.getItem(TECH_KEY) ?? ""; return raw.split(",").filter(Boolean); } catch { return []; }
+}
+export function rememberTechKinds(kinds: string[]) {
+  try { localStorage.setItem(TECH_KEY, kinds.join(",")); } catch { /* 保存できない端末はこの画面の間だけ */ }
+}

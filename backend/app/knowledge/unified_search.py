@@ -451,6 +451,7 @@ class Params:
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
     intent_weights: bool | None = None     # 問いの性格による資料の種類の重み（search_weights）。None＝AI の道（consumer が local・cloud）だけ入。画面（human）は人が分野を選ぶので入れない（2026-12-13 利用者）
+    kinds: tuple[str, ...] = ()            # 資料の種類（search_weights.material_kind。lecture・benchmark・code_ref）で絞る。空＝絞らない。画面の「技術」の分野の選択（types=tech）が使う
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
@@ -866,7 +867,7 @@ def _present(c: Cand, p: Params, q_en: str, full: dict) -> dict:
         "type": c.type, "ref": ref, "local_ref": local_ref, "noesis_ref": c.noesis_ref,
         "open": ({"via": "knowledge", "ref": local_ref} if local_ref else {"via": "noesis", "ref": c.noesis_ref} if c.noesis_ref
                  else {"via": "url", "ref": row.get("url") or ""}),
-        "ident": str(row.get("ident") or ""),
+        "ident": str(row.get("ident") or ""), "kind": search_weights.material_kind(c),
         "title": title, "title_ja": row.get("title_ja") or "", "excerpt": excerpt, "excerpt_marks": marks,
         "collection": row.get("collection") or "", "sensitivity": row.get("sensitivity") or "", "claims_hit": row.get("_claims") or [],
         "matched_fields": row.get("_fields") or [], "locator": c.locator or {}, "book": book_of(c),
@@ -964,7 +965,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights)
+            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.kinds, p.noesis_kinds)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -1147,7 +1148,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     for c in pool_all.values():
         if set(c.ranks) == {"vector"} and c.ranks["vector"] > VECTOR_ONLY_MAX_RANK and not c.exact:
             continue
-        if c.type in p.types and _passes(c, p):
+        if c.type in p.types and _passes(c, p) and (not p.kinds or search_weights.material_kind(c) in p.kinds):
             by_type.setdefault(c.type, []).append(c)
     pool: list[Cand] = []
     keep = max(depth, p.page * p.per_page)

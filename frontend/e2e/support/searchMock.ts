@@ -5,14 +5,14 @@ import type { Page, Route } from "@playwright/test";
 export interface MockHit {
   ref: string; title: string; title_ja?: string; type?: string; excerpt?: string; exact?: boolean; protected?: boolean; date?: string; collection?: string;
   /** Noesis だけの結果は local を false にして noesis_ref を渡す */
-  origin?: { local: boolean; noesis: boolean }; noesis_ref?: string; matched_fields?: string[]; detail?: Record<string, unknown>;
+  origin?: { local: boolean; noesis: boolean }; noesis_ref?: string; matched_fields?: string[]; kind?: string; detail?: Record<string, unknown>;
 }
 const TYPE_OF: Record<string, string> = { patents: "patent", standards: "standard", news: "news", general: "general" };
 
 export function searchItem(h: MockHit) {
   const origin = h.origin ?? { local: true, noesis: false };
   return {
-    type: h.type ?? TYPE_OF[h.ref.split(":")[0]] ?? "general", ref: h.ref, local_ref: origin.local ? h.ref : "", noesis_ref: h.noesis_ref ?? "",
+    type: h.type ?? TYPE_OF[h.ref.split(":")[0]] ?? "general", kind: h.kind ?? h.type ?? TYPE_OF[h.ref.split(":")[0]] ?? "general", ref: h.ref, local_ref: origin.local ? h.ref : "", noesis_ref: h.noesis_ref ?? "",
     title: h.title, title_ja: h.title_ja ?? "", excerpt: h.excerpt ?? "", excerpt_marks: [], collection: h.collection ?? "", sensitivity: h.protected ? "confidential" : "public",
     matched_fields: h.matched_fields ?? [], locator: {}, date: h.date ?? "", exact: Boolean(h.exact), protected: Boolean(h.protected),
     origin: { ...origin, acquired_from: "" }, detail: h.detail ?? {},

@@ -425,3 +425,36 @@ def test_search_health_rates_and_diagnostic_warns_when_a_stage_keeps_missing(mon
     assert h["embed"]["ok_rate"] == 0.25 and h["rerank"]["ok_rate"] == 1.0 and h["noesis"]["n"] == 6
     status, text = selftest._search_health()
     assert status == "warn" and "意味の検索" in text
+
+
+def test_tech_scope_picks_noesis_tech_docs_deeply_and_filters_kinds(admin_client, monkeypatch):
+    """目的: 画面の「技術」の分野（types=tech）が、Noesis の講座（ocw:）・ベンチマーク（simbench:）・参照の実装（simref:）だけを文書の行で深く取り、
+    kinds で細かく絞れること。手元は問わない・種類は search_weights.material_kind の 1 か所で見分ける（別の表を作らない）。画面（human）へは家の中だけの講座も出し、守る印が付くこと。
+    根拠: 2026-12-13 利用者「通常検索は分野ごとに選択できると思うので」。既存の種類のタブでは講座などが「一般」にまとまって選べなかった。"""
+    from app.knowledge import federated
+
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    seen = {}
+    rows = [
+        {"kind": "doc", "ref": "d1", "title": "流体力学の講義", "ident": "ocw:mit/fluid/1", "source": "ocw", "ai_use": "local_only", "point": "流体の式"},
+        {"kind": "doc", "ref": "d2", "title": "キャビティ流れの基準解", "ident": "simbench:cavity", "source": "bench", "ai_use": "allowed", "point": "流体の基準"},
+        {"kind": "doc", "ref": "d3", "title": "流体ソルバの実装", "ident": "simref:openfoam:icoFoam", "source": "ref", "ai_use": "allowed", "point": "流体の実装"},
+        {"kind": "doc", "ref": "d4", "title": "ふつうの文書", "ident": "other:1", "source": "web", "ai_use": "allowed", "point": "流体"},
+    ]
+
+    def fake_fetch(q, limit=40, kinds=None, consumer="cloud"):
+        seen.update(kinds=kinds, consumer=consumer, limit=limit)
+        return rows
+
+    monkeypatch.setattr(federated, "fetch_noesis", fake_fetch)
+    get = lambda **kw: admin_client.get("/api/v1/search", params={"q": "流体", "types": "tech", **kw})
+    out = get().json()
+    assert seen["kinds"] == ["doc"] and seen["consumer"] == "human"                       # 文書の行を深く・画面の consumer
+    by = {i["noesis_ref"]: i for i in out["items"]}
+    assert set(by) == {"d1", "d2", "d3"} and {i["kind"] for i in by.values()} == {"lecture", "benchmark", "code_ref"}      # ふつうの文書は出ない
+    assert by["d1"]["protected"] is True and by["d2"]["protected"] is False               # 家の中だけの講座は画面に出て、印が付く
+    assert [i["noesis_ref"] for i in get(kinds="benchmark").json()["items"]] == ["d2"]
+    assert {i["noesis_ref"] for i in get(kinds="lecture,code_ref").json()["items"]} == {"d1", "d3"}
+    assert get(kinds="bogus").status_code == 422
+    assert admin_client.get("/api/v1/search", params={"q": "流体", "types": "tech,patent"}).status_code == 422
+    assert admin_client.get("/api/v1/search", params={"q": "流体", "types": "general", "kinds": "lecture"}).status_code == 422

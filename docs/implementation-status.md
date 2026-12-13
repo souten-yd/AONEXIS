@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-13 串刺し検索の画面: 技術の分野を選べる（feat/search-tech-scope）
+
+- 利用者「通常検索は分野ごとに選択できると思うので」。`GET /api/v1/search` に `types=tech`（Noesis の講座 `ocw:`・ベンチマーク `simbench:`・参照の実装 `simref:` をまとめて。手元は問わず、`noesis_kinds=("doc",)` の道で文書の行を深く取る）と `kinds=lecture,benchmark,code_ref`（その中の絞り込み。`search_weights.material_kind`・`TECH_KINDS` は `IDENT_KIND` から導く。別の表は作らない）を足した。1 件に `kind` を返す。家の中だけの講座は画面（consumer=human）に出て `protected` の印が付く。
+- 画面: 種類のタブに「技術」。選んだときだけ下にチップ（講座・実装・ベンチマーク。複数可・全部外すと技術の全部）。選択は URL（`tk`）と端末（localStorage）に覚える。結果に種類の印と「守る資料」。
+- 試験: `backend/tests/test_unified_search.py`（types=tech・kinds・consumer）、`frontend/e2e/knowledge-search-tech.spec.ts`（1280・320px、ライト・ダーク）。撮影: `~/ControlDeck-評価/2026-12-13-第二の脳の手法/画面-技術の分野/`。
+
 ## 2026-12-13 串刺し検索: 問いの性格で資料の種類に重みを付ける（feat/search-weights）
 
 - `knowledge/search_weights.py`: 問いの埋め込み（検索で作ったものを使い回す）を、5 つの性格（理論・実装・検証・最新・背景）の見本の文の埋め込みと比べ、softmax で性格の重みを出して、資料の種類（講座・本・論文／参照の実装／ベンチマーク／ニュース・出来事／一般・物）への係数 0.7〜1.5 にする。性格→種類の対応は `INTENT_KINDS` の 1 か所。語の表は持たない。決め手が弱い・埋め込みが無い・見本がまだ無い（初回は裏で作る）ときは均等。LLM は呼ばない。
