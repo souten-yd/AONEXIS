@@ -20,7 +20,9 @@ for (const width of [1280, 320]) {
     await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     const library = page.getByTestId("library");
     await expect(library.getByRole("button", { name: "規格を登録" })).toHaveCount(0);   // 特許の分類には出さない
-    await library.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^規格/ }).click();
+    const kinds = library.getByRole("group", { name: "資料の種類" });
+    await kinds.getByRole("button", { name: /^特許/ }).click();            // 種類のチップは複数選べる: 特許を外して規格だけにする
+    await kinds.getByRole("button", { name: /^規格/ }).click();
     await library.getByRole("button", { name: "規格を登録" }).first().click();
     const sheet = page.getByRole("dialog");
     const number = `IEC 61000-4-${width === 320 ? 3 : 2}:2025`;

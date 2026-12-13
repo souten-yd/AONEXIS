@@ -60,10 +60,11 @@ function listResponse(url: URL, rows: Row[]) {
       const inTitle = `${r.title} ${r.title_ja}`.toLowerCase().includes(q);
       return { ...r, hit: exact ? { field: "番号", text: r.number, exact: true } : inTitle ? { field: "題名", text: r.title } : { field: "本文", text: `…${r.body ?? r.summary_line}…`, page: 3 } };
     }).sort((a, b) => Number(Boolean((b as Row & { hit?: { exact?: boolean } }).hit?.exact)) - Number(Boolean((a as Row & { hit?: { exact?: boolean } }).hit?.exact)));
-  const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
+  const counts = { patent: 0, standard: 0, paper: 0, book: 0, lecture: 0, code_ref: 0, benchmark: 0, general: 0, research: 0 } as Record<string, number>;
   for (const r of found) counts[r.category] += 1;
   const category = get("category") || "patent";
-  const scoped = found.filter((r) => category === "all" || r.category === category);
+  const want = category.split(",");      // 種類は複数選べる（空は all＝全部）。2026-12-13
+  const scoped = found.filter((r) => want.includes("all") || want.includes(r.category));
   const count = (values: string[]) => Object.entries(values.reduce<Record<string, number>>((m, v) => { if (v) m[v] = (m[v] ?? 0) + 1; return m; }, {})).map(([name, n]) => ({ name, count: n }));
   const picked = scoped.filter((r) => (!get("section") || ((r.sections as string[]) ?? []).includes(get("section")))
     && (!get("assignee") || ((r.assignees as string[]) ?? []).includes(get("assignee"))) && (!get("publisher") || r.publisher === get("publisher"))
@@ -202,7 +203,10 @@ for (const width of [1280, 320]) {
 
       // 番号で絞ると 1 件（番号が一致）。押すと詳細が開く
       await box.fill("特開2099-100038");
-      await library.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^特許/ }).click();
+      const kinds = library.getByRole("group", { name: "資料の種類" });
+      await kinds.getByRole("button", { name: /^規格/ }).click();           // 種類のチップは複数選べる: 規格を外し（全部）、特許を選ぶ
+      await kinds.getByRole("button", { name: /^特許/ }).click();
+      await expect(kinds.getByRole("button", { name: /^特許/ })).toHaveAttribute("aria-pressed", "true");
       await expect(list.getByRole("button")).toHaveCount(1);
       await expect(list.getByText("番号が一致")).toBeVisible();
       await list.getByRole("button").first().click();

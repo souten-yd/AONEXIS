@@ -196,7 +196,7 @@ export function SearchHome({ onBrowse }: {
             <button key={id} type="button" aria-pressed={scope === id} onClick={() => patch({ kind: id }, true)}
               className={`flex min-h-9 flex-auto shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition ${
                 scope === id ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"} ${count === 0 && scope !== id ? "opacity-50" : ""}`}>
-              {label}{count !== undefined && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{count.toLocaleString()}</span>}
+              {label}{count !== undefined && <>{" "}<span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{count.toLocaleString()}</span></>}
             </button>
           );
         })}
@@ -210,7 +210,7 @@ export function SearchHome({ onBrowse }: {
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm transition md:min-h-9 ${kinds.includes(id)
                   ? "border-accent-500 bg-accent-50 font-medium text-accent-800 dark:border-accent-400 dark:bg-accent-500/15 dark:text-accent-200"
                   : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"}`}>
-                {label}{count !== undefined && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{count.toLocaleString()}</span>}
+                {label}{count !== undefined && <>{" "}<span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{count.toLocaleString()}</span></>}
               </button>
             );
           })}

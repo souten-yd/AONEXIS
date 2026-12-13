@@ -245,17 +245,21 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
   });
 }
 
-test("Knowledge の入れる: 種類の名前は資料と同じ", async ({ page, context }) => {
-  test.skip(!hasSession(), "ログイン情報がありません");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await presetExpert(page, false);
-  await establishSession(page, context);
-  await mockLibrary(page, []);
-  await page.goto("/knowledge?tab=add");
-  const add = page.getByTestId("knowledge-add");
-  await expect(add.getByTestId("add-book")).toContainText(/^本/);
-  await expect(add.getByTestId("add-standard")).toContainText(/^規格/);
-  await expect(add.getByTestId("add-patent")).toContainText(/^特許/);
-  await expect(add.getByTestId("add-patent")).not.toContainText("特許公報");
-  await shot(page, "入れる-390-light");
-});
+for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], [320, "dark"]] as const) {
+  test(`Knowledge の入れる: 種類の名前は資料と同じ（${width}px・${scheme}）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await presetExpert(page, false);
+    await establishSession(page, context);
+    await mockLibrary(page, []);
+    await page.goto("/knowledge?tab=add");
+    const add = page.getByTestId("knowledge-add");
+    await expect(add.getByTestId("add-book")).toContainText(/^本/);
+    await expect(add.getByTestId("add-standard")).toContainText(/^規格/);
+    await expect(add.getByTestId("add-patent")).toContainText(/^特許/);
+    await expect(add.getByTestId("add-patent")).not.toContainText("特許公報");
+    await noOverflow(page);
+    await shot(page, `入れる-${width}-${scheme}`);
+  });
+}

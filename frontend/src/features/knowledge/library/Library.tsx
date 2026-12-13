@@ -86,8 +86,8 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
   const category = categories.join(",");
   const [remote, setRemote] = useState<NoesisPreviewHit | null>(null);   // Noesis にだけある資料（講座など）の小さなシート
   const [adding, setAdding] = useState(false);
-  const addStandard = single === "standard" && can("workflows.edit");
-  const addBook = single === "book" && can("workflows.edit");
+  const addStandard = categories.includes("standard") && can("workflows.edit");      // 規格・本の登録は、その種類を選んでいるとき（複数のうちの 1 つでも）
+  const addBook = categories.includes("book") && can("workflows.edit");
   const [addingBook, setAddingBook] = useState(false);
   const [text, setText] = useState("");
   const q = useDebounced(text.trim(), 220);
@@ -180,7 +180,7 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
               className={`inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition md:min-h-9 ${categories.includes(id)
                 ? "border-accent-500 bg-accent-50 font-medium text-accent-800 dark:border-accent-400 dark:bg-accent-500/15 dark:text-accent-200"
                 : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"}`}>
-              {label}{data && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{(data.counts[id] ?? 0).toLocaleString()}</span>}
+              {label}{data && <>{" "}<span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{(data.counts[id] ?? 0).toLocaleString()}</span></>}
             </button>
           ))}
         </div>

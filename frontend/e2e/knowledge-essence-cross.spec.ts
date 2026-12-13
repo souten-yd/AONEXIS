@@ -190,7 +190,7 @@ for (const width of [1280, 320]) {
     await openCrossTab(page);
     await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill("見つからない語");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
-    await expect(page.getByTestId("search-empty")).toContainText("知識は、文書の画面で抜き出して承認したものだけが出ます");
+    await expect(page.getByTestId("search-empty")).toContainText("要点は、資料の詳細で抜き出して承認したものだけが出ます");
     await expect(page.getByRole("button", { name: "もっと見る" })).toHaveCount(0);
     await shootCross(page, `test-results/knowledge-essence-cross-empty-${width}.png`);
     await noHorizontalOverflow(page);
@@ -200,6 +200,7 @@ for (const width of [1280, 320]) {
 test("Knowledge: 検索の結果が1画面に収まらないとき「もっと見る」で続きを取る（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
+  await presetExpert(page, true);   // 要点は普段の画面から外した（2026-12-13）
   await establishSession(page, context);
   const state = await stubCrossApis(page, { firstPage: true });
 
