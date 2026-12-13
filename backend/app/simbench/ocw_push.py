@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 import yaml
 
+from app.news import hub_link
 from app.simbench import noesis_push
 from app.simbench.noesis_push import CHUNK_CHARS, Doc, PushError, chunk_lines, noncommercial_policy
 
@@ -304,6 +305,31 @@ def html_text(html: str, whole: bool = False) -> str:
     return "\n".join(ln for ln in lines if not _URL_LINE.match(ln))
 
 
+# ---------------------------------------------------------------- 入っている文書の目録（読み直さないため）
+
+MANIFEST_PAGE = 500          # Noesis の MANIFEST_LIMIT_MAX
+
+
+def load_ingested(source: str = SOURCE, fetch: Callable[..., dict] | None = None) -> set[str]:
+    """Noesis の engineering の目録（GET /knowledge/manifest/engineering・読むだけ）から、この出どころの ident の集合を作る。
+    方式: 目録は meta の**指紋（meta_fp）**しか返さず meta 本体も version も読めない。文字の取り出し前には新しい meta_fp を作れないので、
+    指紋の突き合わせはできない。そこで「ident が入っている」ことだけで飛ばす（PDF 1 つ＝ident 1 つ・同じ ident は同じ PDF）。
+    PDF や道具の版（VERSION）が変わって読み直したいときは ``--full``。"""
+    call = fetch or hub_link.call
+    prefix = ident_prefix(source)
+    out: set[str] = set()
+    after = 0
+    while True:
+        r = call("GET", f"/knowledge/manifest/{SHARD}", params={"after_id": after, "limit": MANIFEST_PAGE}, timeout=120)
+        for d in r.get("docs") or []:
+            ident = str(d.get("ident") or "")
+            if ident.startswith(prefix):
+                out.add(ident)
+        after = r.get("next_after")
+        if not after:
+            return out
+
+
 # ---------------------------------------------------------------- 講座 → 文書
 
 @dataclass
@@ -316,7 +342,7 @@ class CourseBuild:
 
 def _new_stats() -> dict:
     return {"docs": 0, "pdf_docs": 0, "overview": 0, "no_text": 0, "unreadable": 0, "non_pdf": 0, "no_license": 0, "duplicates": 0, "skipped": 0,
-            "chars": 0, "pages": 0, "ocr_docs": 0, "ocr_pages": 0, "no_text_files": [], "unreadable_files": []}
+            "chars": 0, "pages": 0, "ocr_docs": 0, "ocr_pages": 0, "already": 0, "no_text_files": [], "unreadable_files": []}
 
 
 def _basis(source: str) -> str:
@@ -474,8 +500,10 @@ def _todo_mit(m: dict, site: Path, st: dict) -> list[dict]:
 
 
 def build_course(slug: str, tier: int, root: Path | None = None, jobs: int = 1,
-                 extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None) -> CourseBuild:
-    """講座 1 つの文書を作る（送らない）。PDF の文字の取り出しは jobs 本まで並べる。extract は試験用の差し替え。"""
+                 extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None,
+                 known: set[str] | None = None) -> CourseBuild:
+    """講座 1 つの文書を作る（送らない）。PDF の文字の取り出しは jobs 本まで並べる。extract は試験用の差し替え。
+    known は Noesis に入っている ident の集合（load_ingested）。入っている PDF・概要は文字の取り出しも作成もせず、stats.already に数える。"""
     root = root or default_root(source)
     course_dir = root / "courses" / slug
     meta_path = course_dir / "meta.json"
@@ -493,6 +521,14 @@ def build_course(slug: str, tier: int, root: Path | None = None, jobs: int = 1,
         todo = _todo_mit(m, site, st)
     else:
         todo = _todo_tudelft(m, course_dir, st)
+    if known:
+        kept = []
+        for t in todo:
+            if ident_of(slug, t["name"], source) in known:
+                st["already"] += 1
+            else:
+                kept.append(t)
+        todo = kept
     fn = extract or extract_pdf_pages
     if jobs > 1 and extract is None and len(todo) > 1:
         with ProcessPoolExecutor(max_workers=jobs) as ex:
@@ -524,7 +560,11 @@ def build_course(slug: str, tier: int, root: Path | None = None, jobs: int = 1,
         st["pdf_docs"] += 1
         st["chars"] += solid
         st["pages"] += res["page_count"]
-    ov = mit_overview_doc(m, course_dir / "site") if source == "mit" else overview_doc(m, course_dir)
+    if known and ident_of(slug, OVERVIEW_NAME, source) in known:
+        st["already"] += 1
+        ov = None
+    else:
+        ov = mit_overview_doc(m, course_dir / "site") if source == "mit" else overview_doc(m, course_dir)
     if ov is not None:
         out.docs.append(ov)
         st["overview"] = 1
@@ -591,15 +631,15 @@ def available_courses(root: Path | None = None, source: str = SOURCE) -> list[st
 
 def plan(root: Path | None = None, *, courses: list[str] | None = None, from_tier: int = 1, limit: int | None = None, jobs: int = 1,
          extract: Callable[[str], dict] | None = None, on_course: Callable[[CourseBuild], None] | None = None, source: str = SOURCE,
-         ocr: OcrOptions | None = None) -> dict:
-    """送らずに数える。段ごと・講座ごとの文書の数・文字なしの数・合計の文字数。文書は 1 講座ずつ作って捨てる（メモリを食わない）。"""
+         ocr: OcrOptions | None = None, known: set[str] | None = None) -> dict:
+    """送らずに数える。known があれば、入っている文書は飛ばして already に数える。段ごと・講座ごとの文書の数・文字なしの数・合計の文字数。文書は 1 講座ずつ作って捨てる（メモリを食わない）。"""
     order, rep = order_for(source, root)
     sel = select(order, courses=courses, from_tier=from_tier, limit=limit)
     noncommercial_policy(_basis(source))           # 判定が違えば、数える前に止める
     tiers: dict[int, dict] = {}
     per_course = []
     for tier, slug in sel:
-        b = build_course(slug, tier, root, jobs, extract, source, ocr)
+        b = build_course(slug, tier, root, jobs, extract, source, ocr, known)
         t = tiers.setdefault(tier, {"courses": 0, **{k: 0 for k in _new_stats() if not k.endswith("_files")}})
         t["courses"] += 1
         for k, v in b.stats.items():
@@ -614,17 +654,24 @@ def plan(root: Path | None = None, *, courses: list[str] | None = None, from_tie
 
 
 def push(root: Path | None = None, *, courses: list[str] | None = None, from_tier: int = 1, limit: int | None = None, jobs: int = 1,
-         dry_run: bool = False, extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None) -> dict:
+         dry_run: bool = False, extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None,
+         full: bool = False, known: set[str] | None = None) -> dict:
     """講座を順に（段の順）Noesis へ送る。講座ごとに文書を作って送り、メモリへ溜めない。dry_run は作って形を検査するだけで通信しない。
-    止まったら同じ命令を流し直す（Noesis が同じ中身を unchanged にする）。"""
+    止まったら同じ命令を流し直す。既定は Noesis の目録で入っている文書を飛ばす（読み直さない）。full は全部読み直して送る（Noesis が同じ中身を unchanged にする）。
+    known を渡せば目録は読まない（試験用）。"""
     order, rep = order_for(source, root)
     sel = select(order, courses=courses, from_tier=from_tier, limit=limit)
     noncommercial_policy(_basis(source))
-    report: dict[str, Any] = {"dry_run": dry_run, "courses": 0, "docs": 0, "no_text": 0, "ocr_docs": 0, "ocr_pages": 0, "unreadable": 0, "skipped_courses": 0, "by_shard": {},
+    if not full and known is None:
+        known = load_ingested(source)
+    if full:
+        known = None
+    report: dict[str, Any] = {"dry_run": dry_run, "courses": 0, "docs": 0, "no_text": 0, "ocr_docs": 0, "ocr_pages": 0, "unreadable": 0, "skipped_courses": 0, "already": 0, "full": full, "by_shard": {},
                               "documents": {"created": 0, "updated": 0, "unchanged": 0, "failed": []}, **rep}
     for tier, slug in sel:
-        b = build_course(slug, tier, root, jobs, extract, source, ocr)
+        b = build_course(slug, tier, root, jobs, extract, source, ocr, known)
         report["courses"] += 1
+        report["already"] += b.stats["already"]
         report["no_text"] += b.stats["no_text"]
         report["ocr_docs"] += b.stats["ocr_docs"]
         report["ocr_pages"] += b.stats["ocr_pages"]
