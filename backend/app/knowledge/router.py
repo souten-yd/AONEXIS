@@ -26,7 +26,6 @@ from app.security.deps import require_permission, user_permissions
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 VIEW = Depends(require_permission("workflows.run"))
 EDIT = require_permission("workflows.edit")
-SCOPES = {"all": None, "general": "general", "patents": "patents", "standards": "standards", "news": "news"}
 MAX_VIEW_CHARS = 400_000
 PREVIEW_CHARS = 20_000          # 詳細（GET /documents/{ref}）が既定で載せる本文の冒頭。続きは GET /documents/{ref}/text（範囲）で取る
 TEXT_PAGE_MAX = 60_000          # 範囲で取る本文の 1 回の上限
@@ -41,58 +40,6 @@ def _wrap(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except store.KnowledgeError as exc:
         raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
-
-
-class FindBody(BaseModel):
-    query: str = Field(min_length=1, max_length=2000)
-    scope: str = Field(default="all", pattern="^(all|general|patents|standards|news)$")
-    limit: int = Field(default=10, ge=1, le=30)
-    include_conversations: bool = False   # 互換のため受けるだけ。会話の資料は横断検索へ出さない（2026-12-05・検索の精度を守る）
-    include_superseded: bool = False   # 規格の旧版（現行の要求として使わない）。既定は除く
-    include_noesis: bool = True        # Noesis（つないでいれば）の公開の行も 1 回の問いで合わせる（knowledge/federated。守る資料が結果にあるときは問わない）
-
-
-@router.post("/find")
-async def find(body: FindBody, user: User = VIEW):
-    """文書を単位に探す（画面の横断検索）。番号の完全一致・書誌の関係（1 hop）も出す。"""
-    def names() -> list[str]:
-        out = []
-        for c in store.list_collections():
-            if SCOPES[body.scope] and c["shard"] != SCOPES[body.scope]:
-                continue
-            if c["kind"] == "conversation":
-                continue
-            out.append(c["collection"])
-        return out
-
-    collections = await asyncio.to_thread(names)
-    # 中身は串刺し検索のエンジン（knowledge/unified_search）。種類は分野から決め、手元の結果の形（results）と横断の形（merged・noesis）を従来どおり返す
-    from app.knowledge import unified_search
-
-    types = {"all": unified_search.LOCAL_TYPES, "general": ("paper", "general"), "patents": ("patent",), "standards": ("standard",), "news": ("news",)}[body.scope]
-    params = unified_search.Params(q=body.query, types=tuple(types), per_page=body.limit, collections=tuple(collections), consumer="human",
-                                   noesis=False, rerank=False, translate=False, conversations=False, related=True)
-    found = await unified_search.search(params)
-    items = found["items"]
-    ranked = [{"ref": i["local_ref"], "title": i["title"], "collection": i["collection"], "sensitivity": i["sensitivity"], "ai_use": "allowed",
-               "relation": "exact" if i["exact"] else "match", "via": "", "hits": [{"text": i["excerpt"], "locator": i["locator"]}]}
-              for i in items if i["local_ref"]]
-    ranked += [{"ref": r["local_ref"], "title": r["title"], "collection": r["collection"], "sensitivity": r["sensitivity"], "ai_use": "allowed",
-                "relation": r["relation"], "via": r["via"], "hits": []} for r in found["related"] if r["local_ref"]]      # 書誌の関係を 1 段だけ（従来の 1 hop）
-    if not body.include_superseded:
-        ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
-    out = {"results": [{
-        "ref": d["ref"], "title": d["title"], "collection": d["collection"], "relation": d["relation"],
-        "via": d.get("via", ""), "sensitivity": d["sensitivity"],
-        "passages": [{"text": h["text"], "locator": h["locator"]} for h in d["hits"][:3]],
-    } for d in ranked]}
-    if body.include_noesis:      # 横断: 手元の結果は上のまま。合わせた順位（出どころの札つき）は merged に別に足す
-        from app.knowledge import federated
-
-        cross = await asyncio.to_thread(federated.search, body.query, ranked, names=collections, limit=body.limit)
-        out["merged"] = cross["rows"]
-        out["noesis"] = cross["noesis"]
-    return out
 
 
 @router.get("/documents")

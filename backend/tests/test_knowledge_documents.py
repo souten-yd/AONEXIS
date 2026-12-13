@@ -117,7 +117,7 @@ def test_standards_are_split_by_clause_and_gated_by_license():
     assert allowed["license"]["storage"] == "shared_server" and allowed["fulltext_stored"]
     assert bought["license"]["ai_use"] == "prohibited" and not bought["fulltext_stored"]
     assert documents.document_text(bought["doc_ref"]) == ""                    # 購入した本文は持たない
-    def found(question):       # 規格の検索は共通の検索（documents.search_documents・/knowledge/find）だけ
+    def found(question):       # 規格の検索は共通の検索（documents.search_documents・GET /search の中身）だけ
         return documents.search_documents(question, names=["standards"], consumer="human", mode="fulltext", expand=False)
 
     hits = found("試験レベル")
@@ -203,12 +203,9 @@ def test_new_edition_supersedes_the_current_one(admin_client):
         asyncio.run(standards.register(designation=f"IEC 61000-4-2:{edition}", title="ESD", instrument="purchase"))
     status = {s["edition"]: s["status"] for s in standards.list_standards()}
     assert status == {"2008": "superseded", "2025": "current"}
-    found = admin_client.post("/api/v1/knowledge/find", json={"query": "IEC 61000-4-2", "scope": "standards"},
-                              headers=CSRF_HEADERS).json()["results"]
-    assert len(found) == 1                                                       # 旧版は共通の検索でも出さない
-    assert len(admin_client.post("/api/v1/knowledge/find", json={"query": "IEC 61000-4-2", "scope": "standards",
-                                                                 "include_superseded": True},
-                                 headers=CSRF_HEADERS).json()["results"]) == 2
+    q = {"q": "IEC 61000-4-2", "types": "standard", "source": "local"}
+    assert len(admin_client.get("/api/v1/search", params={**q, "drop_superseded": "true"}).json()["items"]) == 1    # 旧版は共通の検索でも出さない
+    assert len(admin_client.get("/api/v1/search", params=q).json()["items"]) == 2
 
 
 def _pdf(pages: list[str]) -> bytes:
@@ -302,8 +299,8 @@ def test_knowledge_api_find_document_and_asset(admin_client, monkeypatch):
                  (int(a.split(":")[1]), sha, "figure", 0, "{}"))
     conn.commit()
     conn.close()
-    r = admin_client.post("/api/v1/knowledge/find", json={"query": "スイッチング損失", "scope": "patents"}, headers=CSRF_HEADERS)
-    assert r.status_code == 200 and r.json()["results"][0]["ref"] == a
+    r = admin_client.get("/api/v1/search", params={"q": "スイッチング損失", "types": "patent", "source": "local"})
+    assert r.status_code == 200 and r.json()["items"][0]["local_ref"] == a
     doc = admin_client.get(f"/api/v1/knowledge/documents/{a}").json()
     assert doc["related"][0]["ref"] == b and doc["assets"][0]["url"].endswith(sha)
     assert admin_client.get(doc["assets"][0]["url"]).content.startswith(b"\x89PNG")

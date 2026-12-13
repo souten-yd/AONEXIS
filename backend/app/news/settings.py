@@ -36,7 +36,7 @@ DEFAULTS: dict = {
     "imagegen": {"enabled": False, "tier": "small", "threads": 8, "max_per_run": 30},
     # Noesis とつなぐ（app/news/hub_*.py。2026-11-25 利用者の案 C）。既定はローカル（今の動きを変えない）。ハブの設定とは別。
     "hub": {"source": "local", "sync_minutes": 5, "kinds": ["items", "entities", "events"], "channels": [], "categories": [],
-            "features": {"imagegen": False, "reader": True, "rag": True, "expand_patent": False, "expand_web": False, "expand_rag": True, "shadow_read": False, "docs_sync": False, "cross_search": True},
+            "features": {"imagegen": False, "reader": True, "rag": True, "expand_patent": False, "expand_web": False, "expand_rag": True, "docs_sync": False, "cross_search": True},
             "jobs": {"enabled": False, "kinds": ["summarize_hq", "extract_retry", "image"], "max_per_run": 5, "interval_minutes": 15},
             "atlas": {"enabled": False, "kinds": ["atlas.triage", "atlas.p2", "atlas.p3"], "max_per_run": 1, "interval_minutes": 10, "model": ""}},
 }
@@ -189,7 +189,6 @@ def _hub(raw: dict) -> dict:
             "channels": list(dict.fromkeys(channels)), "categories": _pick(raw.get("categories", []), HUB_CATEGORIES, "受け取る分類"),
             "features": {"imagegen": _bool(features, "imagegen", False), "reader": _bool(features, "reader", True), "rag": _bool(features, "rag", True),
                          "expand_patent": _bool(features, "expand_patent", False), "expand_web": _bool(features, "expand_web", False), "expand_rag": _bool(features, "expand_rag", True),
-                         "shadow_read": _bool(features, "shadow_read", False),
                          "docs_sync": _bool(features, "docs_sync", False), "cross_search": _bool(features, "cross_search", True)},
             "jobs": {"enabled": _bool(jobs, "enabled", False), "kinds": _pick(jobs.get("kinds", base["jobs"]["kinds"]), HUB_JOB_KINDS, "借りる仕事の種類"),
                      "max_per_run": _int(jobs.get("max_per_run", 5), "仕事を借りる 1 回の件数", 1, 20),

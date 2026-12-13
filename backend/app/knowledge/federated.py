@@ -1,27 +1,20 @@
-"""横断検索: ControlDeck の統合ナレッジ（search_documents）と Noesis（記事・物・出来事＋知識の分野の特許・規格）を **1 回の問い**でまとめて返す（2026-12-02 利用者「Noesis への同期と検索、横断検索」）。
+"""Noesis の行を手元の検索へ足すための部品（2026-12-13 に POST /knowledge/find の横断を串刺し検索へ寄せて、順位の合算 merge・search は消した）。
 
-手元の検索（search_documents）は変えない。ここは「その結果」と「Noesis の結果」を合わせるだけ（新しい検索の道を作らない）。
-- Noesis へは noesis_tools.search（1 回。記事・物・出来事・知識の分野の文書を公開の区分だけ）。通信は hub_route.read（読むだけ・手元の写しを既定・遅いとき正本）。
-- **守り**: 手元の結果に守る資料が 1 つでもあれば、または調べる範囲に守るコレクションがあれば、Noesis へは問わない（影の読みと同じ規則。noesis_shadow.eligible の考え方）。
-  Noesis から返る行は公開の区分・AI 利用可だけ（noesis_tools が検査）。設定 news.hub.features.cross_search（既定は入）が切、つないでいない、Noesis が答えない、のときは手元だけ（失敗は握って理由を返す）。
-- **点数の合わせ方（RRF）**: 手元と Noesis は点数の尺度が違う（hybrid の融合点・BM25・順位だけ）ので、点数でなく**順位**を合わせる。各出どころの順位 r から 1/(60+r) を取り、
-  同じ文書（下の重複の除き）は合算する。両方が見つけた文書は上がる。番号の完全一致（手元の relation=exact）は先頭へ。同じ点なら手元を先に（原本・全文がある）。
-- **重複の除き**: ControlDeck から Noesis へ移した文書の識別子（noesis_migrate.ident_of）で手元と Noesis の行を 1 件にし、出どころの札を両方付ける（origin: local・noesis）。
-- 行の形: {key, title, kind, origin[], local_ref, noesis_ref, point, score, relation}。noesis_ref は noesis_read へ渡せる（d…・t…・e…・k:分野/id）。
+串刺し検索（knowledge/unified_search）と開発の文脈（knowledge/dev_context）が使う。Noesis へは noesis_tools（読むだけ・手元の写しを既定・遅いとき正本）。
+- **守り**: 手元の結果に守る資料が 1 つでもあれば、または調べる範囲に守るコレクションがあれば、Noesis へは問わない（noesis_allowed）。
+  Noesis から返る行は公開の区分・AI 利用可だけ（noesis_tools が検査）。設定 news.hub.features.cross_search（既定は入）が切、つないでいない、のときは問わない（enabled）。
+- 重複の除き: ControlDeck から Noesis へ移した文書の識別子（noesis_migrate.ident_of）で手元と Noesis の行を 1 件にする（local_idents）。
 """
 from __future__ import annotations
 
 import logging
 import sqlite3
-import time
 
 from app.knowledge import noesis_migrate, protection, store
 from app.news import hub_link
 
 logger = logging.getLogger("control_deck.knowledge.federated")
 
-RRF_K = 60
-EXACT_BOOST = 1.0
 NOESIS_LIMIT = 12
 LOCAL_SHARDS = ("general", "patents", "standards")
 
@@ -91,17 +84,6 @@ def local_idents(refs: list[str]) -> dict[str, str]:
     return out
 
 
-def _local_row(d: dict, rank: int, ident: str) -> dict:
-    hits = d.get("hits") or []
-    return {"key": ident or d["ref"], "title": d.get("title") or "", "kind": d.get("collection") or "", "origin": ["local"], "local_ref": d["ref"], "noesis_ref": "",
-            "point": (hits[0]["text"][:110] if hits else ""), "score": 1.0 / (RRF_K + rank), "relation": d.get("relation", "match")}
-
-
-def _noesis_row(r: dict, rank: int) -> dict:
-    return {"key": r.get("ident") or r["ref"], "title": r.get("title") or "", "kind": r.get("kind") or "", "origin": ["noesis"], "local_ref": "", "noesis_ref": r["ref"],
-            "point": r.get("point") or "", "score": 1.0 / (RRF_K + rank), "relation": "match", "source": r.get("source") or ""}
-
-
 DOC_PER_SHARD = 12          # 語ごとの検索で、分野（shard）ごとに採る上位の数（ハブの行は分野ごとに順位がある。分野をまたぐ並びは関連の順ではない）
 DOC_CANDIDATES_MAX = 150
 
@@ -152,55 +134,3 @@ def fetch_noesis(question: str, *, limit: int = NOESIS_LIMIT, kinds: list[str] |
     if reply.get("is_error"):
         raise hub_link.HubError(str(reply.get("error") or "Noesis の検索に失敗しました"))
     return reply.get("rows") or []
-
-
-def merge(local: list[dict], noesis: list[dict], *, limit: int = 10, idents: dict[str, str] | None = None) -> list[dict]:
-    """順位を合わせる（RRF）。手元・Noesis の各リストは良い順。重複は識別子で 1 件にして合算する。"""
-    idents = idents if idents is not None else local_idents([d["ref"] for d in local])
-    merged: dict[str, dict] = {}
-    order: list[str] = []
-    for i, d in enumerate(local, 1):
-        row = _local_row(d, i, idents.get(d["ref"], ""))
-        if row["relation"] == "exact":
-            row["score"] += EXACT_BOOST
-        if row["key"] in merged:
-            continue
-        merged[row["key"]] = row
-        order.append(row["key"])
-    for i, r in enumerate(noesis, 1):
-        row = _noesis_row(r, i)
-        have = merged.get(row["key"])
-        if have is not None:
-            if "noesis" not in have["origin"]:
-                have["origin"].append("noesis")
-                have["score"] += row["score"]
-                have["noesis_ref"] = row["noesis_ref"]
-            continue
-        merged[row["key"]] = row
-        order.append(row["key"])
-    rank = {k: n for n, k in enumerate(order)}
-    rows = sorted(merged.values(), key=lambda r: (-r["score"], rank[r["key"]]))      # 同点は手元が先（先に並べた順）
-    for r in rows:
-        r["score"] = round(r["score"], 5)
-    return rows[:limit]
-
-
-def search(question: str, local_ranked: list[dict], *, names=None, limit: int = 10) -> dict:
-    """手元の結果（search_documents の戻り）と Noesis の結果を合わせる。戻りは {rows, noesis: {used, reason, count, ms}}。手元だけのときも rows は同じ形。"""
-    started = time.monotonic()
-    info = {"used": False, "reason": "", "count": 0, "ms": 0.0}
-    noesis_rows: list[dict] = []
-    if not enabled():
-        info["reason"] = "off"
-    elif not noesis_allowed(local_ranked, names):
-        info["reason"] = "protected"
-    else:
-        try:
-            noesis_rows = fetch_noesis(question)
-            info.update(used=True, count=len(noesis_rows))
-        except Exception as exc:  # noqa: BLE001 - Noesis が答えなくても手元の結果は返す
-            info["reason"] = f"error:{(getattr(exc, 'message', None) or type(exc).__name__)[:80]}"
-            logger.info("横断検索で Noesis を引けませんでした: %s", info["reason"])
-    rows = merge(local_ranked, noesis_rows, limit=limit)
-    info["ms"] = round((time.monotonic() - started) * 1000, 1)
-    return {"rows": rows, "noesis": info}

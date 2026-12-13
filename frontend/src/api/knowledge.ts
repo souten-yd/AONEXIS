@@ -6,11 +6,6 @@ export interface UploadedFile { upload_id: string; name: string; bytes: number; 
 /** 取り込む元: 端末から送ったファイル（既定）か、サーバーのパス（エキスパート） */
 export type FileSource = { upload_id: string } | { path: string };
 
-export type KnowledgeScope = "all" | "general" | "patents" | "standards" | "news";
-export interface FoundDocument {
-  ref: string; title: string; collection: string; relation: string; via: string; sensitivity: string;
-  passages: { text: string; locator: Record<string, unknown> }[];
-}
 export interface DocumentAsset { sha256: string; role: string; ord: number; mime: string; bytes: number; url: string; meta: Record<string, unknown> }
 export interface DocRanges { sections: { label: string; start: number; end: number; kind: string }[]; english: boolean; allowed: boolean; chars: number }
 export interface DocSummary { text: string; model: string; at: string; cached: boolean; start: number; end: number }
@@ -311,8 +306,6 @@ export const knowledgeApi = {
   /** stages 省略は表とグラフだけ（従来）。refs で冊を絞る。force は版が最新でもやり直す。 */
   readerRefresh: (force: boolean, quality?: string, exclusive?: boolean, opts: { stages?: string[]; refs?: string[] } = {}) =>
     api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality, exclusive: exclusive || undefined, stages: opts.stages, refs: opts.refs } }),
-  find: (query: string, scope: KnowledgeScope, limit = 12) =>
-    api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   chapters: (ref: string) => api<BookChapters>(`/knowledge/documents/${encodeURIComponent(ref)}/chapters`),
   bookFront: (refs: string[], force = false) => api<{ job_id: string }>("/knowledge/books/front", { method: "POST", json: { refs, force } }),
   /** textLimit: 載せる本文の長さ（既定は冒頭 20,000 字）。全文が要るとき（本文の中の探索）だけ大きくする。 */

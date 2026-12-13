@@ -647,14 +647,6 @@ def replica_status(user: User = HUB_MANAGE):
     return noesis_replica.status()
 
 
-@router.get("/hub/shadow")
-def shadow_summary(user: User = HUB_MANAGE):
-    """影の読み（Noesis からも引いて比べる。既定は切）の集計: 上位の一致率・欠け・遅さ。問いの文は記録していない。"""
-    from app.knowledge import noesis_shadow
-
-    return noesis_shadow.summary()
-
-
 @router.get("/hub/replica/available")
 def replica_available(user: User = HUB_MANAGE):
     """Noesis の分野の一覧（件数・大きさ・金庫の印）。写す分野を選ぶ画面用。"""

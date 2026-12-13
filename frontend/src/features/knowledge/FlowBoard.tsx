@@ -5,12 +5,13 @@
  *  - 引用元へ行って戻る: 知識の「引用元を見る」で、その場が資料の本文に替わり、引用した所に印が付く。
  *    「知識へ戻る」（ブラウザの戻るでも同じ）で、押した知識のカードへ戻る（位置とフォーカス）。
  *  - 3 層を混ぜない: 資料は原文、知識は AI が抜き出して人が承認したもの（承認済みだけ根拠にできる）、アイデアは利用者の言葉。
- *  backend は変えていない。資料の検索は /knowledge/find、知識は /knowledge/essences/search と文献ごとの essences、
+ *  backend は変えていない。資料の検索は串刺し検索 GET /search、知識は /knowledge/essences/search と文献ごとの essences、
  *  アイデアは Patent の案件（FlowIdea.tsx）。画面の状態（段・検索語・選んだ資料・見ている引用）は URL に持つ。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { knowledgeApi, ESSENCE_KINDS, RELATION_LABEL } from "../../api/knowledge";
+import { searchApi } from "../../api/searchApi";
 import { EmptyState, IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { IconBookOpen, IconCheck, IconChevronLeft, IconChevronRight, IconSearch } from "../../components/icons";
 import { useToasts } from "../../stores";
@@ -46,11 +47,11 @@ export function FlowBoard() {
     setParams(merged, opts.push ? { state: { flowCite: true } } : { replace: true });
   };
 
-  const found = useQuery({ queryKey: ["flow-find", q], queryFn: () => knowledgeApi.find(q, "all"), enabled: Boolean(q), staleTime: 60_000 });
+  const found = useQuery({ queryKey: ["flow-find", q], queryFn: () => searchApi.findDocuments(q, "all"), enabled: Boolean(q), staleTime: 60_000 });
   const cross = useQuery({ queryKey: ["flow-cross", q], queryFn: () => knowledgeApi.searchEssences(q), enabled: Boolean(q) && !doc, staleTime: 60_000 });
   const docEssences = useQuery({ queryKey: ["knowledge-essences", doc], queryFn: () => knowledgeApi.essences(doc), enabled: Boolean(doc) });
   const docDetail = useQuery({ queryKey: ["knowledge-doc", doc], queryFn: () => knowledgeApi.document(doc), enabled: Boolean(doc) });
-  const docs = found.data?.results ?? [];
+  const docs = found.data ?? [];
   const docTitle = docs.find((d) => d.ref === doc)?.title || docDetail.data?.title || "選んだ資料";
   const kinds = docEssences.data?.kinds ?? cross.data?.kinds ?? ESSENCE_KINDS;
 

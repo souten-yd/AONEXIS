@@ -1,6 +1,6 @@
 """資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。
 
-目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、
+目的: 消した文書が、一覧・検索（/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、
   戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、
   ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。
 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。
@@ -206,8 +206,8 @@ def test_api_delete_restore_trash_list_and_audit(seeded, admin_client):
     assert r.status_code == 200, r.text
     assert r.json()["trashed"] == [seeded["a"], seeded["b"]] and r.json()["retention_days"] == 30
     assert admin_client.get(f"{API}/documents/{seeded['a']}").status_code == 404
-    found = admin_client.post(f"{API}/find", json={"query": "zebrafinch", "include_noesis": False}, headers=CSRF_HEADERS)
-    assert found.json()["results"] == []
+    found = admin_client.get("/api/v1/search", params={"q": "zebrafinch", "source": "local"})      # 2026-12-13 に POST /knowledge/find を廃止し、串刺し検索へ寄せた
+    assert found.status_code == 200 and found.json()["items"] == []
     listing = admin_client.get(f"{API}/documents", params={"category": "general"}).json()
     assert {i["ref"] for i in listing["items"]} == {seeded["pat"]}   # 番号も書誌も無い公報は一般に出る（a・b は出ない）
     trash_list = admin_client.get(f"{API}/trash").json()

@@ -3,7 +3,7 @@
 `GET /api/v1/search` の中身。**新しい道は作らず**、既存の部品を束ねる（route_map の search-unified）:
 手元の検索 store.search（FTS＋bge-m3 の埋め込み）、番号の完全一致 documents.find_by_identifier、資料の行 library.load_rows、
 ニュースの DB（news_items と訳 summary_ja）、横断 federated（Noesis へ問うかの守りと重複の除き）、reranker rag._rerank。
-古い入口（POST /knowledge/find・MCP の knowledge_search・GET /knowledge/documents の q）は中でこのエンジンの部品（候補を集める所）を呼ぶ。
+古い入口（MCP の knowledge_search・GET /knowledge/documents の q）は中でこのエンジンの部品（候補を集める所）を呼ぶ。
 
 流れ:
 1. 番号の完全一致（表記ゆれを吸収。biblio.extract と正規化した番号の包含）は最上位。
@@ -444,9 +444,9 @@ class Params:
     translate: bool = True
     noesis: bool = True
     fields: tuple[str, ...] = ()           # 欄の指定（title・abstract・claims・problem・solution・effects・body・scope・number）。空は全部
-    related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（POST /knowledge/find が使う）
+    related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（特許の「公報」・Flow の「資料」が使う）
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
-    conversations: bool = False            # 会話の資料も探す（POST /knowledge/find の include_conversations）
+    conversations: bool = False            # 会話の資料も探す（旧 POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
@@ -907,9 +907,15 @@ async def _rerank(q: str, pool: list[Cand]) -> bool:
 
     if len(pool) < 2:
         return False
+    # 予算を超えても打ち切らずに裏で続ける（shield）。打ち切ると reranker の worker の起動（GPU の初回 約 4 秒）ごと止まって殺され、
+    # 次の検索も冷えたままになる。2026-12-13: このため本番の検索で並べ直しが 100 問中 0 回しか効いていなかった（物差し v1）。
+    task = asyncio.ensure_future(rt.rerank_scores(q, [_rerank_text(c) for c in pool], len(pool)))
     try:
-        scores = await asyncio.wait_for(rt.rerank_scores(q, [_rerank_text(c) for c in pool], len(pool)), RERANK_BUDGET_S)
-    except Exception:  # noqa: BLE001 - reranker が使えない・遅いときは飛ばす
+        scores = await asyncio.wait_for(asyncio.shield(task), RERANK_BUDGET_S)
+    except asyncio.TimeoutError:      # 今回は使わない。裏の分は温まりとして残る（結果は捨てる）
+        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        return False
+    except Exception:  # noqa: BLE001 - reranker が使えないときは飛ばす
         return False
     if not scores:
         return False
@@ -1219,11 +1225,33 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     # 続きがあるか: このページの後ろに残りがある・または掘った深さいっぱいまで候補が返っている（もっと深く掘れば出る）
     saturated = truncated or any(n >= depth for n in (info.get("lists") or {}).values())
     more = offset + p.per_page < total or (saturated and depth < MAX_DEPTH and bool(page))
+    _record_health(degraded=degraded, rerank_wanted=bool(p.rerank and p.sort == "relevance" and len(pool) > 1), reranked=reranked, noesis_state=noesis_state)
     return {"items": items, "total": total, "more": more, "depth": depth, "page": p.page, "per_page": p.per_page, "pages": max(1, -(-total // p.per_page)),
             "facets": _facets(pool), "took_ms": round((time.monotonic() - started) * 1000, 1), "notes": notes,
             "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked, "noesis": noesis_state,
                       "noesis_used": bool(noesis) or any(c for c in local.values() if "noesis" in c.origin)},
             "timing_ms": timing, "related": related, "_degraded": degraded, "_cands": pool}
+
+
+# ---- 検索の段が間に合っているか（診断「検索の速さ」）。メモリだけ・直近 HEALTH_N 回 ----
+HEALTH_N = 50
+_health: list[dict] = []
+
+
+def _record_health(*, degraded: bool, rerank_wanted: bool, reranked: bool, noesis_state: str) -> None:
+    _health.append({"embed": not degraded, "rerank": reranked if rerank_wanted else None,
+                    "noesis": None if noesis_state in ("none", "not_linked", "guarded") else noesis_state == "used"})
+    del _health[:-HEALTH_N]
+
+
+def health() -> dict:
+    """直近の検索で、意味の検索・並べ直し・Noesis が間に合った割合（対象の回数がある段だけ）。2026-12-13: 埋め込みのサーバーが全コアでコアを取り合い
+    1 回 2.7 秒かかって意味の検索がほぼ毎回落ちていた・並べ直しが打ち切りで一度も効いていなかった、を後から気づけるように。"""
+    out: dict = {"searches": len(_health)}
+    for key in ("embed", "rerank", "noesis"):
+        vals = [h[key] for h in _health if h[key] is not None]
+        out[key] = {"n": len(vals), "ok_rate": round(sum(vals) / len(vals), 2) if vals else None}
+    return out
 
 
 def _protected(doc: dict) -> bool:

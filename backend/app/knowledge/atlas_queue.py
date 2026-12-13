@@ -20,7 +20,21 @@ logger = logging.getLogger("control_deck.knowledge.atlas_queue")
 
 DEFAULT_COLLECTIONS = ("books",)
 IDLE_WAIT = 3600.0
+RESCAN_SECONDS = 300.0      # 待ちが無いときの見回りの間隔。足されたときは _notify が起こすので、これは別の道（CLI の backfill など別のプロセス）で足された分の拾い直し
 _task: asyncio.Task | None = None
+_wake: asyncio.Event | None = None
+_wake_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _notify() -> None:
+    """待ちが足されたとき、眠っている係を起こす（どのスレッドからでも呼べる。係が動いていなければ何もしない）。"""
+    loop, event = _wake_loop, _wake
+    if loop is None or event is None:
+        return
+    try:
+        loop.call_soon_threadsafe(event.set)
+    except RuntimeError:      # ループがもう閉じている
+        pass
 
 
 class QueueError(RuntimeError):
@@ -61,6 +75,7 @@ def enqueue(ref: str, *, force: bool = False) -> dict:
     atlas_store.upsert(ref, source="local", title=str(doc.get("title") or ref)[:200], state="queued", error="", note="", todo=todo, force=bool(force),
                        sensitivity=str(doc.get("sensitivity") or "confidential"), ai_use=str(doc.get("ai_use") or "local_only"),
                        collection=str(doc.get("collection") or ""))
+    _notify()
     return {"key": ref, "state": "queued", "stages_todo": todo, "reason": ""}
 
 
@@ -99,7 +114,10 @@ def backfill(collection: str = "", kind: str = "", *, dry_run: bool = False) -> 
 # ---------------------------------------------------------------- 操作
 
 def _set(key: str, **fields) -> dict:
-    return atlas_store.upsert(key, **fields)
+    out = atlas_store.upsert(key, **fields)
+    if fields.get("state") == "queued":
+        _notify()
+    return out
 
 
 def _must(key: str) -> dict:
@@ -251,8 +269,10 @@ async def process_next() -> bool:
 
 
 async def queue_loop() -> None:
-    """lifespan から 1 本だけ起こす常駐の係。待ちがあれば 1 冊ずつ回す。"""
+    """lifespan から 1 本だけ起こす常駐の係。待ちがあれば 1 冊ずつ回し、無ければ待ちが足される（_notify）まで眠る（RESCAN_SECONDS ごとの見回りだけ付く）。"""
     import os
+
+    global _wake, _wake_loop
 
     if os.environ.get("CONTROL_DECK_ATLAS_LOOP", "1") == "0":
         return
@@ -260,12 +280,20 @@ async def queue_loop() -> None:
         await asyncio.to_thread(recover_on_start)
     except Exception:  # noqa: BLE001
         logger.exception("Atlas の台帳を読めませんでした")
-    while True:
-        try:
-            if not await process_next():
-                await asyncio.sleep(5.0)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001
-            logger.exception("Atlas の台帳の係でエラー")
-            await asyncio.sleep(10.0)
+    _wake, _wake_loop = asyncio.Event(), asyncio.get_running_loop()
+    try:
+        while True:
+            try:
+                _wake.clear()      # 台帳を見る前に消す（見ている間に足された分の知らせは次の眠りで拾う）
+                if not await process_next():
+                    try:
+                        await asyncio.wait_for(_wake.wait(), RESCAN_SECONDS)
+                    except asyncio.TimeoutError:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("Atlas の台帳の係でエラー")
+                await asyncio.sleep(10.0)
+    finally:
+        _wake, _wake_loop = None, None

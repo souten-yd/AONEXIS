@@ -178,17 +178,15 @@ def test_translation_adds_english_terms(monkeypatch):
     assert out["query"]["q_en"] == "lightning protection" and out["items"][0]["local_ref"] == a
 
 
-def test_old_find_entrance_returns_the_engine_result(admin_client):
+def test_search_entrance_returns_the_engine_result(admin_client):
     from app.knowledge import store
 
     store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
     a = _patent("pub", "US5A", "電力変換の装置")
     _patent("pub", "US6A", "別の発明")
     mine = _run("電力変換", types=("patent",))
-    old = admin_client.post("/api/v1/knowledge/find", json={"query": "電力変換", "scope": "patents", "include_noesis": False}, headers=CSRF_HEADERS).json()
-    assert [r["ref"] for r in old["results"]] == [i["local_ref"] for i in mine["items"]] and old["results"][0]["ref"] == a
-    new = admin_client.get("/api/v1/search", params={"q": "電力変換", "types": "patent"}).json()
-    assert [i["local_ref"] for i in new["items"]] == [r["ref"] for r in old["results"]]
+    new = admin_client.get("/api/v1/search", params={"q": "電力変換", "types": "patent", "source": "local"}).json()
+    assert [i["local_ref"] for i in new["items"]] == [i["local_ref"] for i in mine["items"]] and new["items"][0]["local_ref"] == a
     assert {"items", "facets", "took_ms", "notes", "timing_ms"} <= set(new) and "_cands" not in new
     assert admin_client.get("/api/v1/search", params={"q": "x", "types": "bogus"}).status_code == 422
     assert admin_client.get("/api/v1/search", params={"q": "x", "fields": "bogus"}).status_code == 422
@@ -208,8 +206,8 @@ def test_result_cache_is_dropped_when_data_changes():
     assert not again.get("cached") and again["total"] == first["total"] + 1
 
 
-def test_find_keeps_one_hop_relations(admin_client):
-    """find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。"""
+def test_search_keeps_one_hop_relations(admin_client):
+    """related=true は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。"""
     from app.knowledge import documents, store
 
     store.create_collection("lit", shard="patents", kind="patent", sensitivity="public")
@@ -218,9 +216,9 @@ def test_find_keeps_one_hop_relations(admin_client):
     b = store.add_document("lit", [store.NewChunk("ゲート駆動回路")], title="特許第7123456号 電力変換装置", body="【書誌事項】特許第7123456号")
     ra, rb = f"patents:{a['doc_id']}", f"patents:{b['doc_id']}"
     old = documents.search_documents("スイッチング損失", names=["lit"], consumer="human", mode="fulltext")
-    new = admin_client.post("/api/v1/knowledge/find", json={"query": "スイッチング損失", "scope": "patents", "include_noesis": False}, headers=CSRF_HEADERS).json()
-    assert [(d["ref"], d["relation"]) for d in old] == [(r["ref"], r["relation"]) for r in new["results"]]
-    assert (rb, "cites") in [(r["ref"], r["relation"]) for r in new["results"]] and new["results"][0]["ref"] == ra
+    new = admin_client.get("/api/v1/search", params={"q": "スイッチング損失", "types": "patent", "source": "local", "related": "true"}).json()
+    rows = [(r["local_ref"], r.get("relation", "match")) for r in new["items"] + new["related"]]
+    assert old[0]["ref"] == ra and (rb, "cites") in rows and rows[0][0] == ra
 
 
 def test_conversation_notes_are_left_out_and_news_cues_help():
@@ -391,3 +389,39 @@ def test_purchased_book_does_not_stop_asking_noesis_but_secrets_still_do(monkeyp
     out2 = asyncio.run(U.search(U.Params(q="円柱まわりの流れ 抗力係数", rerank=False, translate=False, collections=("shelf",)), noesis_fn=fake, use_cache=False))
     assert out2["query"]["noesis"] == "used" and not any("守る資料" in n for n in out2["notes"])      # 本の資料集を範囲にしても止めない（同じ問いは覚えた答えを使う）
     assert protection.is_secret_doc({"ref": "standards:1", "ai_use": "local_only"})      # 規格は秘密
+
+
+def test_rerank_over_budget_keeps_running_in_the_background(monkeypatch):
+    # 目的: 並べ直しが予算（RERANK_BUDGET_S）を超えたら今回は使わないが、裏の呼び出しは打ち切らずに最後まで走らせる（reranker の起動を殺さず、次の検索で温まっている）。
+    # 根拠: 2026-12-13 物差し v1 で、本番の検索の並べ直しが 100 問中 0 回しか効いていなかった。打ち切りで GPU の reranker の起動（初回 約 4 秒）ごと止まり、毎回冷えていた。
+    from app.knowledge import unified_search as U
+    from app.workflows import research_tools as rt
+    finished = []
+
+    async def slow(q, texts, keep):
+        await asyncio.sleep(0.2)
+        finished.append(True)
+        return [1.0] * len(texts)
+    monkeypatch.setattr(rt, "rerank_scores", slow)
+    monkeypatch.setattr(U, "RERANK_BUDGET_S", 0.05)
+
+    async def run():
+        pool = [U.Cand(ref=f"x:{i}", type="general", origin=["local"], row={"title": f"t{i}"}) for i in range(3)]
+        used = await U._rerank("q", pool)
+        await asyncio.sleep(0.3)
+        return used
+    assert asyncio.run(run()) is False and finished == [True]
+
+
+def test_search_health_rates_and_diagnostic_warns_when_a_stage_keeps_missing(monkeypatch):
+    # 目的: 検索の段（意味の検索・並べ直し・Noesis）が時間内に間に合った割合を覚え、半分以上落ちている段があれば診断「検索の速さ」が警告する。対象でない回（Noesis を問わない等）は数えない。
+    # 根拠: 2026-12-13 物差し v1。埋め込みが 1 回 2.7 秒で意味の検索がほぼ毎回落ち、並べ直しは 100 問中 0 回しか効いていなかったのに、どこにも出ていなかった（直したら検知する診断も足す決まり）。
+    from app.diagnostics import selftest
+    from app.knowledge import unified_search as U
+    monkeypatch.setattr(U, "_health", [])
+    for i in range(12):
+        U._record_health(degraded=i % 4 != 0, rerank_wanted=True, reranked=True, noesis_state="used" if i % 2 else "none")
+    h = U.health()
+    assert h["embed"]["ok_rate"] == 0.25 and h["rerank"]["ok_rate"] == 1.0 and h["noesis"]["n"] == 6
+    status, text = selftest._search_health()
+    assert status == "warn" and "意味の検索" in text

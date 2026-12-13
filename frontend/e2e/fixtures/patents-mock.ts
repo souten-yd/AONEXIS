@@ -6,13 +6,16 @@
  *  形の出どころ: backend/app/patents/router.py・domain.py、backend/app/knowledge/essence.py・cross.py。
  *  実在の発明・未公開のデータは入れない。 */
 import type { Page, Route } from "@playwright/test";
+import { searchItem } from "../support/searchMock";
 
 export const KINDS = {
   problem: "課題", cause: "原因", principle: "原理", mechanism: "作用機構",
   implementation: "実装", effect: "効果", constraint: "制約", application: "応用",
 };
 
-const deadline = (key: string, label: string, due: string, basis: string, days_left: number) => ({ key, label, due, basis, days_left });
+// 期限の日付は「今日から days_left 日後」で作る（固定の日付だと、日が進むと今日の位置がずれて時系列の試験が落ちる。2026-12-13 に落ちた）
+const dueIn = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };
+const deadline = (key: string, label: string, _due: string, basis: string, days_left: number) => ({ key, label, due: dueIn(days_left), basis, days_left });
 const D_OA = deadline("oa_response", "拒絶理由通知への応答期限（発送日から60日）", "2026-12-08", "特許法50条・審査基準", 9);
 const D_EXAM_OVER = deadline("exam_request", "審査請求期限（出願日から3年）", "2026-11-26", "特許法48条の3", -3);
 const D_PCT = deadline("pct", "PCT/パリ優先での外国出願期限（優先日から12か月）", "2027-03-29", "パリ条約4条C", 120);
@@ -181,7 +184,11 @@ export async function mockPatents(page: Page, cases: unknown[] = CASES) {
 
 /** Knowledge の検索・文献・知識エッセンス・横断検索を模擬へ差し替える。 */
 export async function mockKnowledge(page: Page) {
-  await page.route("**/api/v1/knowledge/find", json(FOUND));
+  // 資料の検索は串刺し検索 GET /api/v1/search（手元だけ）。FOUND を約束の形へ広げて返す
+  await page.route(/\/api\/v1\/search\?/, (route) => route.fulfill({ json: {
+    items: FOUND.results.map((d) => ({ ...searchItem({ ref: d.ref, title: d.title, excerpt: d.passages[0]?.text, protected: d.sensitivity !== "public", collection: d.collection }), relation: d.relation })),
+    related: [], total: FOUND.results.length, page: 1, pages: 1, more: false, facets: { types: {} }, took_ms: 1, notes: [], query: { noesis: "not_linked", noesis_used: false },
+  } }));
   await page.route("**/api/v1/knowledge/essences/search", json(CROSS));
   await page.route("**/api/v1/knowledge/documents/**", (route) => {
     const path = new URL(route.request().url()).pathname;

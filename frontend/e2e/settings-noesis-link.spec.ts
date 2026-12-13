@@ -88,7 +88,7 @@ for (const width of [1280, 320]) {
     await expect(card.getByTestId("hub-jobs-note")).toContainText("GPU を使います");
     // 検索の語の拡張: RAG はオン・Web 調査と特許はオフが既定（測定の結果）。320px でも切れない
     await expect(card.getByTestId("hub-expand-settings")).toBeVisible();
-    await expect(card.getByRole("checkbox", { name: /^知識（RAG）の検索(?!を Noesis)/ })).toBeChecked();      // 「…を Noesis でも引く」（#806 の影の読み）と分ける
+    await expect(card.getByRole("checkbox", { name: /^知識（RAG）の検索/ })).toBeChecked();
     await expect(card.getByRole("checkbox", { name: /Web 調査の検索/ })).not.toBeChecked();
     await expect(card.getByRole("checkbox", { name: /特許の検索/ })).not.toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

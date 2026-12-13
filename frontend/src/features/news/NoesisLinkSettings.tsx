@@ -209,8 +209,7 @@ export function NoesisLinkCard() {
       </div>
 
       <div className="space-y-2" data-testid="hub-shadow-settings">
-        <span className={label}>Noesis からも引いて結果を比べる（影の読み）</span>
-        <Toggle label="知識（RAG）の検索を Noesis でも引く" hint="答えには使わず、上位の一致率・遅さ・欠けを記録するだけです（守る資料の検索では呼びません。既定は切。集計は診断の「Noesis の影の読み」）" value={draft.features.shadow_read} disabled={dis} onChange={(on) => set({ features: { ...draft.features, shadow_read: on } })} />
+        <span className={label}>Noesis との連携</span>
         <Toggle label="公開の特許・規格を Noesis へも送る" hint="公開で AI に使ってよいものだけを 1 時間ごとに差分で送ります（案件・アイデア・購入した規格は送りません）。既定は切" value={draft.features.docs_sync} disabled={dis} onChange={(on) => set({ features: { ...draft.features, docs_sync: on } })} />
         <Toggle label="検索を ControlDeck と Noesis で横断する" hint="同じ問いで Noesis の記事・物・移した特許・規格も探して合わせます（守る資料が結果にあるときは問いません）。既定は入" value={draft.features.cross_search} disabled={dis} onChange={(on) => set({ features: { ...draft.features, cross_search: on } })} />
       </div>

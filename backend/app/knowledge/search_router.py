@@ -43,7 +43,7 @@ async def search(
     except unified_search.SearchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {k: v for k, v in out.items() if not k.startswith("_")}
-    if drop_superseded:      # 画面の「探す」: 規格の旧版を現行の要求として出さない（POST /knowledge/find と同じ扱い。このページの中から除く）
+    if drop_superseded:      # 画面の「探す」: 規格の旧版を現行の要求として出さない（このページの中から除く）
         import asyncio
 
         from app.knowledge import standards

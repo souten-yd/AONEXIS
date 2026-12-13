@@ -3,7 +3,7 @@
 目的:
 - 普通の会話・web/academic の答え・Deep のレポートで、会話コレクションへの登録（register_chat_document）が 1 回も呼ばれない。
   利用者が会話に添付したファイルの登録は今までどおり増える（会話の中で読むのに要る）。
-- 知識の検索（store.search_all・documents.search_documents・横断検索 POST /knowledge/find）に他の会話の資料が出ない。
+- 知識の検索（store.search_all・documents.search_documents・串刺し検索 GET /search）に他の会話の資料が出ない。
   今の会話の添付だけは、その会話の collection を bound に渡したときに引ける（会話の中でだけ）。include_conversations を付けても横断検索には出ない。
 - 既に溜まった自動登録の文書の掃除（knowledge/chat_autosave_cleanup）の dry-run は、自動の書式（deep: / 〜検索: / 〜回答: / 参照文献:）の物だけを数え、
   添付（ファイル名）は数えない。何も書かない。--apply で自動の物だけがごみ箱へ移る。
@@ -169,12 +169,10 @@ def test_searches_exclude_conversation_collections_except_the_bound_one(admin_cl
     docs = documents.search_documents(WORD, consumer="local", bound=["chat-na-mine"], mode="fulltext")
     assert {d["collection"] for d in docs} == {"na-general", "chat-na-mine"}
     assert {d["collection"] for d in documents.search_documents(WORD, consumer="local", mode="fulltext")} == {"na-general"}
-    # 横断検索: include_conversations を付けても会話の資料は出ない
-    for flag in (False, True):
-        body = admin_client.post("/api/v1/knowledge/find", json={"query": WORD, "scope": "all", "include_noesis": False,
-                                                                 "include_conversations": flag}, headers=CSRF_HEADERS).json()
-        got = {r.get("collection") for r in body["results"]}
-        assert not any(str(c).startswith("chat-") for c in got), got
+    # 串刺し検索（GET /search）: 会話の資料は出ない
+    body = admin_client.get("/api/v1/search", params={"q": WORD, "source": "local"}).json()
+    got = {r.get("collection") for r in body["items"]}
+    assert not any(str(c).startswith("chat-") for c in got), got
 
 
 # ---- 掃除 ----

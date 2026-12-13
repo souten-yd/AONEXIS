@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-13 検索の段が間に合わない不具合 3 つ（fix/rerank-warm）
+
+- 物差し v1（100 問・`~/ControlDeck-評価/2026-12-13-第二の脳の手法/物差しv1.md`）で、本番の串刺し検索の段がほぼ効いていないと分かった。
+- **並べ直し**: 予算 0.7 秒の打ち切りで reranker の worker の起動（GPU の初回 約 4 秒）ごと止まり殺され、毎回冷えていた（100 問中 0 回）。`_rerank` は shield して裏で続け、2 回目から効く（本番の部品で 0.37 秒を確かめた）。
+- **埋め込みのスレッド**: bge-m3 が CPU に逃げているとき、全 16 コア（threads=-1）だと負荷のある機械でコアを取り合い、11 トークンの問い 1 つに 2.6〜2.8 秒（待ちの上限 0.35 秒）。役割が embedding・reranker で -1 のときは 4（`llama._threads_for`・`AUX_THREADS`）。本番は設定で 4 にして再起動し、2.7 秒 → 約 75 ms。
+- **診断「検索の速さ」**: 直近 50 回の検索で、意味の検索・並べ直し・Noesis が時間内に間に合った割合（メモリだけ）。半分以上落ちている段があれば警告。
+- Noesis の待ちの上限（0.4 秒）は物差しで測ってから決め直す。
+- 試験: `test_unified_search.py`（裏で続く・健康の割合と診断）・`test_llama_threads_aux.py`。
+
 ## 2026-12-13 シミュレーション知識 S3: 大学の公開講座を第二の脳へ（feat/ocw-push）
 
 - `./deck.sh ocw plan|push`（`backend/app/simbench/ocw_push.py`・`ocw_cli.py`・順番の表 `ocw_order.yaml`）。TU Delft OCW の写し（102 講座）を、推奨の 3 段の順に Noesis の engineering・種類 lecture へ送る。PDF 1 つ＝1 文書＋講座ごとの概要。計画 `docs/PLAN-sim-knowledge.md` §9。
@@ -660,7 +669,7 @@
 - **1 本の API** `GET /api/v1/search`（`knowledge/search_router.py`）。引数: q・types（news,patent,standard,paper,general,thing,event）・from/to・publisher・assignee・section・source（local|noesis）・sort（relevance|newest）・page・per_page・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection。
   戻り: `items`（type・ref・local_ref・noesis_ref・open{via,ref}・title・title_ja・excerpt＋excerpt_marks・date・origin{local,noesis,acquired_from}・detail〔特許: number・assignees・problem／規格: publisher・number・revision・scope／ニュース: media・translated〕・claims_hit・matched_fields・score{final,rrf,rerank,fts,vector,fts_en,meta,noesis}）・`facets`（types・years・publishers・assignees・sources）・`took_ms`・`timing_ms`（内訳）・`notes`・total・page・pages・query。
 - 中身 `knowledge/unified_search.py`: 番号の完全一致（表記ゆれ）→ 種類ごとに語・意味・欄の索引・訳した語を別々に引いて RRF → Noesis（待ち 0.4 秒まで）→ 上位 30 件を reranker（使えなければ飛ばす）→ 1 ページの 1 種類の上限で偏りを防ぐ。`knowledge/search_index.py`: 欄ごとの FTS5 trigram の別ファイル索引（揺らぎ fold・打ち間違い・同義語辞書・請求項ごと・AND/OR/"句"/-除外）。
-- 古い入口の統合: `POST /knowledge/find`・MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
+- 古い入口の統合: （`POST /knowledge/find` は 2026-12-13 に廃止）MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
 - 守り: 守る資料は手元にだけ。上位か範囲にあれば Noesis へ問わない。判定は `judge_visible`・`judge_noesis`・`judge_protected`（unified_search の 1 か所）が既存の `documents.allowed_for`・`federated.noesis_allowed`・`protection.is_protected_doc` を呼ぶだけ（判定シートへの置き換え口）。訳は手元の LLM だけ。監査 `knowledge.search` は長さだけ。
 - 評価: `~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md`（問い 55 件・今の各入口との比較）。ハーネスは `backend/tests/unified_search_eval.py`。試験: `backend/tests/test_unified_search.py`。
 - 2026-12-02 追補: find の 1 hop の関係（引用する・引用される）を戻した（`Params.related`）。会話由来の資料（collection が chat-）を下げ、問いの語（ニュース・特許・規格）で種類の重みを変えた。意味の検索は 0.35 秒だけ待ち、間に合わなければ語の結果を先に返して埋め込みを覚える。索引の更新は取り込みの後段（`search_index.after_write`）。
@@ -839,9 +848,9 @@
 ## 2026-11-30 N4（一般の公開の知識の Noesis への移行の道具）と N7 の土台（影の読み）
 - **N4**: `backend/app/knowledge/noesis_migrate.py`（`plan`＝dry_run・`apply`・`verify`・`copy-public`）。対象は一般（general）の公開の文書だけ。守るかの判定は既存の関門（`protection.is_protected_doc`・`intake.effective_policy`）を使い、新しい判定を書かない。区分が公開でない文書は SQL の段階で読まない。会話の資料・ai_use が allowed でないもの・守る資料は移さない。
   移すもの: 文書・本文・チャンクと位置・方針（policy）・段の版（doc_stages）・埋め込み（全チャンクが `--embed-model` と同じなら持ち込み、違えば `meta.controldeck.embed.state=rebuild` の印だけ）。書くのは Noesis の `POST /knowledge/documents`（入口 intake）だけ・通信は `hub_link.call` の 1 本。元の DB は `mode=ro` で開く。冪等・再開は Noesis の `GET /knowledge/manifest/{分野}`（中身の指紋）で「同じ内容は送らない」。照合は件数・文書ごとの sha256・埋め込みの数・区分・全体の指紋。本番へは `--linked --confirm-production` のときだけ。
-- **N7 の土台（影の読み）**: `backend/app/knowledge/noesis_shadow.py`。設定 `news.hub.features.shadow_read`（既定 false・News のハブの設定に切り替え）。入のとき `context.search_and_build` の後に別タスクで Noesis（公開の general だけ）も引き、上位 5・10 の一致率・1 位・欠け・時間を `data/noesis-shadow/log.jsonl` に記録するだけ（答えには使わない・問いの文は残さない）。守る資料の検索では呼ばない。集計 `GET /news/hub/shadow`・診断「Noesis の影の読み」。評価は `noesis_shadow_eval.py`。
+- **N7 の土台（影の読み）**: **2026-12-13 に廃止**（`noesis_shadow.py`・`noesis_shadow_eval.py`・`GET /news/hub/shadow`・診断「Noesis の影の読み」・設定 `shadow_read`・試験を削除。役目は串刺し検索が Noesis を直接足すことで終わった。設定ファイルに `shadow_read` が残っていても読み込みで無視される）。以下は当時の記録。 `backend/app/knowledge/noesis_shadow.py`。設定 `news.hub.features.shadow_read`（既定 false・News のハブの設定に切り替え）。入のとき `context.search_and_build` の後に別タスクで Noesis（公開の general だけ）も引き、上位 5・10 の一致率・1 位・欠け・時間を `data/noesis-shadow/log.jsonl` に記録するだけ（答えには使わない・問いの文は残さない）。守る資料の検索では呼ばない。集計 `GET /news/hub/shadow`・診断「Noesis の影の読み」。評価は `noesis_shadow_eval.py`。
 - **N4 機密版（2026-11-30・feat/migrate-vault）**: 同じ道具に `--sensitivity confidential`（既定の宛先は金庫の分野 `general_vault`。`_vault` で終わる分野だけ）と `purge`（戻し。識別子 `controldeck:` の文書だけを宛先から消す）。会話の添付（collection `chat-*`・kind=conversation）も移し、`meta.controldeck.conversation` に会話の印。**守る資料（`protection.is_protected_doc` が真。ai_use が allowed でない文書を含む）は公開と同じく読まない・移さない**（件数だけ）。区分・方針は `intake.effective_policy` のまま渡し、Noesis の入口が金庫の決まり（confidential・ai_use は local_only 以上。allowed の文書も local_only で入る）で受ける。宛先の分野の有無・金庫か公開かの向き・連携の鍵の vault の範囲を移行の前に確かめ、合わなければ書かない。写し（本番の general.sqlite3 の機密 298 件）での結果は `~/ControlDeck-評価/2026-12-01-機密の文書のNoesisの金庫への写しでの移行.md`。**本番はまだ移していない**（手順は同ファイル。本番の Noesis の `link.allow_vault`・つなぎ直しが先）。
-- 試験: `test_noesis_migrate.py`・`test_noesis_shadow.py`（Noesis は模擬）。写し 1,500 件での実測は `~/ControlDeck-評価/2026-11-30-N4の写しでの移行と影の読み.md`。**未検証**: 本番・QNAP 実機・本番の検索の流れでの影の読み。本番の一般の分野の公開の文書は 0 件（移すものが無い）。
+- 試験: `test_noesis_migrate.py`（Noesis は模擬。`test_noesis_shadow.py` は 2026-12-13 に削除）。写し 1,500 件での実測は `~/ControlDeck-評価/2026-11-30-N4の写しでの移行と影の読み.md`。**未検証**: 本番・QNAP 実機・本番の検索の流れでの影の読み。本番の一般の分野の公開の文書は 0 件（移すものが無い）。
 
 ## 2026-11-30 LLM・GPU の入口の統合 段 1（掃除と不具合。計画 docs/PLAN-llm-gateway-unification.md）
 - **R4**: ワークフローの LLM ノード・AI 補助ノードが Strata・Maya・Radiance も起動する（`runtime_lifecycle.ensure_managed_runtime_ready` → `local_llm.ensure_ready_by_base_url`。管理外の宛先は素通し）。AI 補助ノードは起動の呼び出し自体が無かった。`auto_load` で切れる。
@@ -7746,3 +7755,8 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - **開発の文脈 S4（2026-12-12）**: 計画 `docs/PLAN-sim-knowledge.md` §8。`backend/app/knowledge/dev_context.py`: 開発の依頼の文を既存の串刺し検索（`unified_search.search`）へそのまま通し、点数の近さだけで関連する知識（概念・参照の実装・参考のベンチマーク）と完了の条件（verified のベンチマークだけ。`./deck.sh simbench judge`）を選んで担い手へ渡す汎用の部品。決まった語・分野では発動しない（利用者 2026-12-12）。近いものが無い・検索が失敗・遅いときは空で依頼は進む。read_only の参照の実装は「写さない」を明記。組み込みは AI アシスタント→OpenCode の依頼の前（`chat_persist._dev_context_note`）と Nexarch の依頼書の下書き（`agent_mcp._with_dev_context`・acceptance／background の後ろへ足す）。設定 `dev_context`（既定は入）で切れる。`unified_search` の結果に `ident` を足した。ルートマップは search-unified に内部の道として追記。試験 `backend/tests/test_dev_context.py`。
 - **開発の文脈 S4 の直し（2026-12-12）**: 本番の測定で、検索の点（順位から作る相対の値）では選べないと分かった（普通の依頼に ODrive が付く・DFG が出ない）。候補は同じ unified_search から（`Params.noesis_kinds=("doc",)`・`noesis_wait`・`federated.fetch_doc_candidates`＝文全体＋語ごとの Noesis 文書検索の和）、選ぶのは既存の reranker と埋め込みによる依頼の文との絶対の近さ（`dev_context.RERANK_HIGH/LOW/EMBED_MIN`）に変えた。物差し `backend/tests/fixtures/dev_context_cases.json`（40 問）と `./deck.sh devctx eval|show`（`app/knowledge/dev_context_eval.py`）を追加。再現 50%→95%・精度 78%→97%・普通の依頼で何も足さない 20%→95%・平均 833 ms。詳細は `docs/PLAN-sim-knowledge.md` §8。
 
+
+## 2026-12-13 整理（統廃合）段 1（chore/tidy-1）
+- `POST /knowledge/find` を廃止。画面（Patent の「公報」・Knowledge の Flow の「資料」）は `searchApi.findDocuments`（串刺し検索 `GET /search`・手元だけ・規格の旧版を除く・書誌の関係つき）へ替えた。`knowledge/federated.py` の `search`・`merge`・`_local_row`・`_noesis_row` を削除（`fetch_noesis`・`fetch_doc_candidates`・`noesis_allowed`・`enabled`・`local_idents` は串刺し検索・開発の文脈が使うので残す）。
+- 影の読み（`noesis_shadow`・`noesis_shadow_eval`・`GET /news/hub/shadow`・診断「Noesis の影の読み」・設定 `shadow_read`・画面のスイッチ）を廃止。設定ファイルに `shadow_read` が残っていても `news.settings.normalize` が読み捨てる。
+- `atlas_queue.queue_loop` の空回りをやめた。待ちが無いときは眠り、待ちが足されたとき（`enqueue`・再開・取り込む）に起こす（別スレッドからでも可）。別のプロセス（CLI の backfill）で足された分のために 5 分ごとだけ見回る。

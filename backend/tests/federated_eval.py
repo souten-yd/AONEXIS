@@ -153,12 +153,6 @@ def rank_noesis(q: str) -> list[str]:
     return [g for g in dict.fromkeys(_gid_of_title(r["title"]) for r in rows) if g]
 
 
-def rank_cross(q: str) -> list[str]:
-    ranked = documents.search_documents(q, consumer="local", mode="fulltext", limit=K * 3, expand=False)
-    out = federated.search(q, ranked, limit=K * 3)
-    return [g for g in dict.fromkeys(_gid_of_title(r["title"]) for r in out["rows"]) if g]
-
-
 def score(ranked: list[str], gold: list[str]) -> dict:
     top = ranked[:K]
     got = [g for g in gold if g in top]
@@ -193,7 +187,7 @@ def run(target: nm.Target) -> dict:
         rows = []
         for kind, q, gold in QUESTIONS:
             r = {"kind": kind, "q": q, "gold": gold}
-            for name, fn in (("local", rank_local), ("noesis", rank_noesis), ("cross", rank_cross)):
+            for name, fn in (("local", rank_local), ("noesis", rank_noesis)):
                 ranked = fn(q)
                 r[name] = {**score(ranked, gold), "top": ranked[:K]}
             rows.append(r)
@@ -203,7 +197,7 @@ def run(target: nm.Target) -> dict:
     out = {"questions": len(rows), "k": K, "sync": {d: {"selected": s.get("selected"), "written": s.get("written"), "skipped": s.get("skipped"), "retract": s.get("retract")} for d, s in sync.items()},
            "by_kind": {}, "all": {}}
     def agg(sel):
-        return {n: {m: round(statistics.fmean(r[n][m] for r in sel), 3) for m in ("hit", "recall", "mrr")} for n in ("local", "noesis", "cross")}
+        return {n: {m: round(statistics.fmean(r[n][m] for r in sel), 3) for m in ("hit", "recall", "mrr")} for n in ("local", "noesis")}
     out["all"] = agg(rows)
     for k in dict.fromkeys(r["kind"] for r in rows):
         out["by_kind"][k] = {**agg([r for r in rows if r["kind"] == k]), "n": sum(1 for r in rows if r["kind"] == k)}

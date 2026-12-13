@@ -156,7 +156,7 @@ def test_no_new_self_made_judgement_outside_the_sheet():
 
 # 旧い判定の関数（protection.is_protected_doc など）を呼んでいる移行待ちの所（現状を固定。置き換えで Decision を読む形にして減らす）
 OUTSIDE_KNOWN: list[str] = [
-    "knowledge/analysis.py", "knowledge/context.py", "knowledge/essence.py", "knowledge/noesis_shadow.py", "knowledge/noesis_tools.py",
+    "knowledge/analysis.py", "knowledge/context.py", "knowledge/essence.py", "knowledge/noesis_tools.py",
     "knowledge/patent_meta.py", "knowledge/patent_tools.py", "knowledge/public_standards.py", "knowledge/rebuild.py",
     "knowledge/router.py", "knowledge/store.py", "models_mgmt/content_guard.py", "workflows/chat_router.py", "workflows/nodes.py",
 ]

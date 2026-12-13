@@ -115,7 +115,7 @@ def list_standards() -> list[dict]:
 
 
 def drop_superseded(ranked: list[dict]) -> list[dict]:
-    """検索結果から規格の旧版を除く（規格の検索は共通の /knowledge/find だけ。旧版を現行の要求として出さない）。"""
+    """検索結果から規格の旧版を除く（規格の検索は串刺し検索 GET /search（drop_superseded）だけ。旧版を現行の要求として出さない）。"""
     out = []
     for doc in ranked:
         if doc["ref"].startswith(f"{COLLECTION}:"):
