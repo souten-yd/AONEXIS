@@ -37,14 +37,12 @@ DEFAULTS: dict = {
     # Noesis とつなぐ（app/news/hub_*.py。2026-11-25 利用者の案 C）。既定はローカル（今の動きを変えない）。ハブの設定とは別。
     "hub": {"source": "local", "sync_minutes": 5, "kinds": ["items", "entities", "events"], "channels": [], "categories": [],
             "features": {"imagegen": False, "reader": True, "rag": True, "expand_patent": False, "expand_web": False, "expand_rag": True, "docs_sync": False, "cross_search": True},
-            "jobs": {"enabled": False, "kinds": ["summarize_hq", "extract_retry", "image"], "max_per_run": 5, "interval_minutes": 15},
-            "atlas": {"enabled": False, "kinds": ["atlas.triage", "atlas.p2", "atlas.p3"], "max_per_run": 1, "interval_minutes": 10, "model": ""}},
+            "jobs": {"enabled": False, "kinds": ["summarize_hq", "extract_retry", "image"], "max_per_run": 5, "interval_minutes": 15}},
 }
 HUB_SOURCES = ("local", "hub", "auto")        # データの出どころ: 自分で集める・ハブ・自動（ハブが答えなければローカル、戻ったらハブ）
 HUB_KINDS = ("items", "entities", "events")   # 受け取る種類（ハブの /changes の kinds）
 HUB_CATEGORIES = ("release", "news", "model", "forum", "reddit")    # 記事の種類（ハブの categories）
 HUB_JOB_KINDS = ("summarize_hq", "extract_retry", "image")          # 借りられる仕事（embed・event_merge はまだ受けない）
-HUB_ATLAS_KINDS = ("atlas.triage", "atlas.p2", "atlas.p3")          # Atlas（技術の体系）の仕事。knowledge/atlas_worker が借りる（既定は切）
 _HUB_ID = re.compile(r"^[\w\-.]{1,60}$")
 IMAGEGEN_TIERS = ("small", "medium", "large")   # news/imagegen_worker.TIERS と同じ（設定は重い部品を読み込まないよう、ここに持つ）
 _CLOCK = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -183,7 +181,6 @@ def _hub(raw: dict) -> dict:
         raise ConfigError("受け取るチャンネルは、チャンネルの id の一覧（50 件まで）です")
     features = _table(raw, "features")
     jobs = _table(raw, "jobs")
-    atlas = _table(raw, "atlas")
     return {"source": source, "sync_minutes": _int(raw.get("sync_minutes", base["sync_minutes"]), "ハブの同期の間隔（分）", 1, 240),
             "kinds": _pick(raw.get("kinds", base["kinds"]), HUB_KINDS, "受け取る種類") or list(HUB_KINDS)[:1],
             "channels": list(dict.fromkeys(channels)), "categories": _pick(raw.get("categories", []), HUB_CATEGORIES, "受け取る分類"),
@@ -192,11 +189,7 @@ def _hub(raw: dict) -> dict:
                          "docs_sync": _bool(features, "docs_sync", False), "cross_search": _bool(features, "cross_search", True)},
             "jobs": {"enabled": _bool(jobs, "enabled", False), "kinds": _pick(jobs.get("kinds", base["jobs"]["kinds"]), HUB_JOB_KINDS, "借りる仕事の種類"),
                      "max_per_run": _int(jobs.get("max_per_run", 5), "仕事を借りる 1 回の件数", 1, 20),
-                     "interval_minutes": _int(jobs.get("interval_minutes", 15), "仕事を借りる間隔（分）", 1, 240)},
-            "atlas": {"enabled": _bool(atlas, "enabled", False), "kinds": _pick(atlas.get("kinds", base["atlas"]["kinds"]), HUB_ATLAS_KINDS, "借りる Atlas の仕事の種類"),
-                      "max_per_run": _int(atlas.get("max_per_run", 1), "Atlas の仕事を借りる 1 回の件数", 1, 5),
-                      "interval_minutes": _int(atlas.get("interval_minutes", 10), "Atlas の仕事を借りる間隔（分）", 1, 240),
-                      "model": str(atlas.get("model", "") or "")[:200]}}
+                     "interval_minutes": _int(jobs.get("interval_minutes", 15), "仕事を借りる間隔（分）", 1, 240)}}
 
 
 def load() -> dict:

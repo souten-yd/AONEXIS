@@ -36,14 +36,12 @@ def status() -> dict:
             totals["calls"] += int(row.get("calls") or 0)
             totals["chars"] += int(row.get("chars_in") or 0) + int(row.get("chars_out") or 0)
             totals["sec"] = round(totals["sec"] + float(row.get("sec") or 0), 2)
-    return {"books": len(items), "by_state": by_state, "by_source": by_source, "totals": totals, "borrower": atlas_store.borrower(), "items": sorted(items, key=lambda i: i["seq"])}
+    return {"books": len(items), "by_state": by_state, "by_source": by_source, "totals": totals, "items": sorted(items, key=lambda i: i["seq"])}
 
 
 def format_status(st: dict) -> str:
     lines = [f"本 {st['books']} 冊（状態: " + "・".join(f"{k} {v}" for k, v in sorted(st["by_state"].items())) + "／出どころ: " + "・".join(f"{k} {v}" for k, v in sorted(st["by_source"].items())) + "）",
              "合計: 項目 {claims}・A で落ちた {a_failed}・B の印 {b_flagged}・LLM {calls} 回・{chars} 字・{sec} 秒".format(**st["totals"])]
-    b = st["borrower"]
-    lines.append(f"借り手（Noesis の仕事）: 済 {b.get('done', 0)}・失敗 {b.get('failed', 0)}・最後 {b.get('last_at') or '-'}" + (f"・{b['skipped']}" if b.get("skipped") else "") + (f"・エラー {b['last_error']}" if b.get("last_error") else ""))
     lines.append("key | 状態 | 出どころ | 選別 | P2 | P3 | 項目 | A落 | B印 | 題")
     for i in st["items"]:
         m = i.get("metrics") or {}

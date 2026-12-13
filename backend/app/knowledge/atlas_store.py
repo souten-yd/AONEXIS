@@ -1,7 +1,7 @@
 """Atlas の台帳・測る口・LLM の返事の保存（ControlDeck 側。計画 §11.1・§11.3・§8 の評価 E1）。
 
 台帳の形は translate_queue と同じ（状態・再開・前景への道譲り・data/knowledge/ の JSON を原子書き込み）。1 冊 = 1 項目（key）。
-- key: Noesis の本は `ndl:<PID>`、手元の本は文書の参照 `<分野>:<id>`（例 general:12）。
+- key: 手元の本は文書の参照 `<分野>:<id>`（例 general:12）。
 - 状態: queued・running・paused・yielded・stopped・done・failed（手元の本の台帳の係が回す。Noesis の本は借りた仕事の結果を記録するだけで、状態は done か failed）。
 - stages: 済んだ段 → 版（triage・p2・p3。版が同じなら飛ばし、違う段だけ作り直す。doc_stages と同じ考え方で、段の版は stages.ATLAS_VER が正）。
 - metrics: 段ごとの時間（sec）・LLM の呼び出し数（calls）・文字数（chars_in・chars_out。トークンは文字数からの概算 tokens_est）、
@@ -54,7 +54,6 @@ def _load() -> dict:
             data = {}
         data.setdefault("items", {})
         data.setdefault("seq", 0)
-        data.setdefault("borrower", {"last_at": "", "last_error": "", "done": 0, "failed": 0, "skipped": ""})
         _cache = (str(path), mtime, data)
         return data
 
@@ -94,7 +93,7 @@ def upsert(key: str, **fields) -> dict:
         if item is None:
             data = _load()
             data["seq"] = int(data.get("seq", 0)) + 1
-            item = {"key": key, "seq": data["seq"], "source": fields.get("source", "noesis"), "title": "", "state": "done", "stages": {}, "metrics": {}, "error": "",
+            item = {"key": key, "seq": data["seq"], "source": fields.get("source", "local"), "title": "", "state": "done", "stages": {}, "metrics": {}, "error": "",
                     "sensitivity": "public", "ai_use": "allowed", "created_at": now(), "updated_at": ""}
             items[key] = item
         for name, value in fields.items():
@@ -129,23 +128,6 @@ def remove(key: str) -> None:
     with _lock:
         _load()["items"].pop(key, None)
         _save()
-
-
-def borrower_note(**changes) -> dict:
-    with _lock:
-        b = _load()["borrower"]
-        for k in ("done", "failed"):
-            if k in changes:
-                b[k] = int(b.get(k) or 0) + int(changes.pop(k))
-        b.update(changes)
-        b["last_at"] = now()
-        _save()
-        return dict(b)
-
-
-def borrower() -> dict:
-    with _lock:
-        return dict(_load()["borrower"])
 
 
 # ---- 測る口 ----

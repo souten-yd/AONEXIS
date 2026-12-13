@@ -26,7 +26,7 @@
 
 **情報源の目録（awesome リスト・2026-12-04 設計）**: awesome のリストを Noesis の connector で目録にし、DeepResearch の `catalog` で引く。計画は `docs/PLAN-source-catalog.md`。
 
-**技術の体系（国会図書館の技術図書・2026-12-11〜）**: 分野ごとに体系立てて知識を抽出し、AI アシスタント・調査・CLI・OpenCode で使う。**まず `docs/HANDOFF-knowledge-atlas.md` を読む。** 計画は `docs/PLAN-knowledge-atlas.md`。
+**技術の体系（2026-12-13 に国会図書館専用のコードを削除）**: 国会図書館の構築と取得は 12/12 にやめ、12/13 に専用の画面・中継・読み取りを消した。台帳・選別・分割・抽出・概念の辞書・判定シート `public_domain` は他の情報源のために残す。**残した部品と削除の範囲は `docs/HANDOFF-knowledge-atlas.md`**（計画 `docs/PLAN-knowledge-atlas.md` は廃止の記録）。
 
 **シミュレーション開発の知識を第二の脳へ（2026-12-12〜）**: 流体・電磁気・モータ制御の注文に応えるため、理論・参照の実装・検証用のベンチマークを Noesis の網に入れ、ベンチマークの合格を完了の条件にする。**まず `docs/PLAN-sim-knowledge.md` を読む。** 調査は `docs/research-sim-knowledge.md`。
 

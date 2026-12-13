@@ -40,7 +40,7 @@ IMAGE_PER_RUN = 40
 FAILURES_TO_LOCAL = 2          # 続けてこの回数答えないと、auto は自分で集める側へ
 _IMAGE_PATH = re.compile(r"^/api/v1/artifacts/images/([0-9a-f]{64})\.(webp|png|jpg)$")
 _sync_lock = threading.Lock()
-_last_try = {"sync": 0.0, "jobs": 0.0, "atlas": 0.0}
+_last_try = {"sync": 0.0, "jobs": 0.0}
 
 
 def effective_source(conf: dict | None = None, state: dict | None = None) -> str:
@@ -354,16 +354,7 @@ async def tick() -> None:
             await hub_jobs.run_once()
         except Exception:  # noqa: BLE001
             logger.exception("Noesis の仕事を借りられませんでした")
-    atlas = hub["atlas"]
-    if atlas["enabled"] and now - _last_try["atlas"] >= atlas["interval_minutes"] * 60 and not settings.in_quiet(conf, datetime.now()):
-        _last_try["atlas"] = now
-        try:      # 技術の体系（Atlas）の仕事（選別・分割・知識の抽出）。前景が LLM を使っていないときだけ借りる（knowledge/atlas_worker）
-            from app.knowledge import atlas_worker
-
-            await atlas_worker.run_once(conf)
-        except Exception:  # noqa: BLE001
-            logger.exception("Noesis の Atlas の仕事を借りられませんでした")
 
 
 def reset_timers() -> None:
-    _last_try.update(sync=0.0, jobs=0.0, atlas=0.0)
+    _last_try.update(sync=0.0, jobs=0.0)

@@ -193,15 +193,15 @@ def test_fetch_doc_candidates_unions_terms_and_caps_per_shard(monkeypatch):
     from app.knowledge import federated, noesis_tools
 
     def rows(q, limit, consumer="cloud"):
-        table = {"長い文": [], "語甲": [{"ref": f"k:books/{i}", "source": "books", "ident": f"ndl:{i}"} for i in range(30)],
-                 "語乙": [{"ref": "k:engineering/1", "source": "engineering", "ident": "simbench:a"}, {"ref": "k:books/0", "source": "books", "ident": "ndl:0"}]}
+        table = {"長い文": [], "語甲": [{"ref": f"k:books/{i}", "source": "books", "ident": f"book:{i}"} for i in range(30)],
+                 "語乙": [{"ref": "k:engineering/1", "source": "engineering", "ident": "simbench:a"}, {"ref": "k:books/0", "source": "books", "ident": "book:0"}]}
         return table[q], 0
 
     monkeypatch.setattr(noesis_tools, "doc_rows", rows)
     monkeypatch.setattr(noesis_tools, "doc_terms", lambda q: "語甲 語乙 字")
     out = federated.fetch_doc_candidates("長い文")
     idents = [r["ident"] for r in out]
-    assert "simbench:a" in idents and len([i for i in idents if i.startswith("ndl:")]) == federated.DOC_PER_SHARD
+    assert "simbench:a" in idents and len([i for i in idents if i.startswith("book:")]) == federated.DOC_PER_SHARD
     assert len(set(r["ref"] for r in out)) == len(out)
     assert federated.fetch_noesis("長い文", kinds=["doc"], limit=150) == out
 

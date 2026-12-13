@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 449 ファイル、5127 テスト（目的の未記入 7 ファイル）
-- E2E: 209 spec、545 テスト
+- backend: 448 ファイル、5103 テスト（目的の未記入 7 ファイル）
+- E2E: 208 spec、542 テスト
 
 ## backend（backend/tests）
 
@@ -510,7 +510,7 @@
 
 ### backend/tests/test_atlas_modern.py
 
-目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - 実データの見本（tests/fixtures/ndl の 1025358『電気機械変圧器及非同期機』）で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは座標の読み順で、チャンクはコマをまたがず、原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
+目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - OCR の行の例で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
 
 - `test_kana_rules`
 - `test_okurigana_rules_need_a_kanji_and_a_continuation`
@@ -518,8 +518,7 @@
 - `test_katakana_mixed_converts_only_particles_and_endings_not_loanwords`
 - `test_katakana_is_left_alone_in_modern_hiragana_text`
 - `test_revert_restores_the_original_exactly`
-- `test_fixture_examples_five_conversions` — 実データの見本（コマ 9・20）の行が、規則で現代語になる（原文の 〓・数式・数値は変わらない）。
-- `test_chunks_follow_reading_order_one_to_one_with_modern_layer`
+- `test_ocr_line_examples_become_modern_but_formulas_stay` — OCR の行の例（旧字体・空白・仮名遣い）が規則で現代語になる（原文の 〓・数式・数値は変わらない）。
 - `test_chapters_split_at_headings_and_by_size`
 - `test_chunks_from_text_for_books_without_layout`
 
@@ -542,18 +541,12 @@
 
 ### backend/tests/test_atlas_wave1.py
 
-目的: 技術の体系（docs/PLAN-knowledge-atlas.md）の波 1 の試験。 目的: (1) 判定シートの種類 public_domain（保護期間満了は公開・本文あり／許諾・裁定は書誌だけ）が入口と同じ結果になること、 (2) NDL の layouttext が docextract のレイアウトへ変わること（読み順・見出し・CONF・目次）、 (3) 旧字体・OCR の空白の正規化が索引と問いの両方に効き、新字体の問いで旧字体の本文が引けること、 (4) Deep Research の情報源 knowledge と CLI が同じ串刺し検索を呼び、守りの区分（consumer）が効くこと。 評価: 見本（NDL の実データ）で、新字体の問いが旧字体の本文を引け、正規化を外すと引けなくなる。守る資料は cloud の結果に出ず、人（human）には出る。 対象: feature:knowledge, route:search-unified, file:backend/app/knowledge/policy_sheet.py, file:backend/app/knowledge/docextract.py, file:backend/app/knowledge/kanjivar.py, file:backend/app/knowledge/search_cli.py 根拠: 計画 §4.3・§5・§10。見本は tests/fixtures/ndl/（国立国会図書館デジタルコレクション・PDM。1025358 『電気機械変圧器及非同期機』）。
+目的: 技術の体系（docs/PLAN-knowledge-atlas.md）の波 1 の試験。 目的: (1) 判定シートの種類 public_domain（保護期間満了は公開・本文あり／許諾・裁定は書誌だけ）が入口と同じ結果になること、 (2) （2026-12-13 に NDL の layouttext の変換の試験を削除。欠番）、 (3) 旧字体・OCR の空白の正規化が索引と問いの両方に効き、新字体の問いで旧字体の本文が引けること、 (4) Deep Research の情報源 knowledge と CLI が同じ串刺し検索を呼び、守りの区分（consumer）が効くこと。 評価: 見本で、新字体の問いが旧字体の本文を引け、正規化を外すと引けなくなる。守る資料は cloud の結果に出ず、人（human）には出る。 対象: feature:knowledge, route:search-unified, file:backend/app/knowledge/policy_sheet.py, file:backend/app/knowledge/kanjivar.py, file:backend/app/knowledge/search_cli.py 根拠: 計画 §4.3・§5・§10。
 
 - `test_public_domain_is_public_allowed_with_fulltext`
 - `test_public_domain_bibliography_only_keeps_no_fulltext`
 - `test_public_domain_rows_have_reason_and_basis`
 - `test_admit_decides_store_fulltext_from_the_sheet_for_non_standards`
-- `test_layouttext_title_page_keeps_reading_order_headings_and_toc`
-- `test_layouttext_formula_page_orders_by_order_and_marks_furniture_figures_and_geta`
-- `test_layouttext_pages_are_merged_in_koma_order`
-- `test_reading_order_vertical_spread_reads_right_page_first_columns_right_to_left`
-- `test_layouttext_accepts_line_dicts_like_noesis_page_text_and_matches_xml`
-- `test_layouttext_page_number_is_read_from_imagename`
 - `test_shinjitai_table_is_general_not_a_word_list`
 - `test_shinjitai_data_file_is_a_clean_one_to_one_table`
 - `test_geta_counting`
@@ -565,26 +558,16 @@
 - `test_knowledge_search_for_deep_research_hides_protected_from_cloud`
 - `test_deep_research_knows_the_knowledge_source_and_default_consumer_is_cloud`
 - `test_cli_search_one_line_per_hit_and_respects_consumer`
-- `test_reading_order_vertical_two_tiers_reads_upper_tier_before_lower` — 目的: 縦書きの上下 2 段組を、上の段を右から左へ読み切ってから下の段へ進む（根拠: 2026-12-12 の E1 で 1337771『電気工作物規程』の
-- `test_reading_order_horizontal_two_columns_reads_left_column_first_but_keeps_tables_by_row` — 目的: 横書きの左右 2 段組は左の段を読み切ってから右の段（行ごとに左右が混ざらない）。表（狭い列）は段と見なさず行の順のまま。
 
 ### backend/tests/test_atlas_worker.py
 
-目的: 目的: Atlas の処理の係（knowledge/atlas_worker.py）の試験。Noesis も LLM も埋め込みも全部模擬（ネットへ出ない・本物の LLM を呼ばない）。 守ること: - 選別（P1.5）: 返事を検査して判定にし、重点の 9 分野の外の本は include にしない（hold へ寄せる）。返事は生のまま保存され、同じ返事を解析へ通し直せる。 - P2: 読み順のチャンク・現代語の層（一対一）・埋め込みを作り、Noesis の POST /knowledge/documents へ stage=P2 で書く。チャンクは L0（原文）のまま、現代語は locator.modern。 - P3: **A（引用の一字一句の照合）**: 引用が原文のチャンクに無い項目は捨てる（落ちた数を測る）。quote_modern を付ける。as_of は刊行年。新しい項目は unverified。 **B（規則）**: 旧単位・旧規格・刊行年に当たった項目は outdated の候補として Noesis の状態の口へ rule で書く。 - 借り手: atlas.triage・atlas.p2・atlas.p3 を借りて処理して返す（既存の jobs/claim・complete）。前景が LLM を使っていれば借りない。失敗は失敗として返す。 - 測る口: 1 冊ごとに段ごとの時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳に残す。 根拠: 計画 §11.2・§11.4・§12.2・§15、利用者「A を必ず通す・B を通す・測る口」（2026-12-11）。
+目的: 目的: Atlas の処理の係（knowledge/atlas_worker.py）の試験。LLM も埋め込みも全部模擬（ネットへ出ない・本物の LLM を呼ばない）。 守ること: - 選別（P1.5）: 返事を検査して判定にし、重点の 9 分野の外の本は include にしない（hold へ寄せる）。返事は生のまま保存され、同じ返事を解析へ通し直せる。 - P3: **A（引用の一字一句の照合）**: 引用が原文のチャンクに無い項目は捨てる（落ちた数を測る）。quote_modern を付ける。as_of は刊行年。 **B（規則）**: 旧単位・旧規格・刊行年に当たった項目は outdated の候補にする。 - 2026-12-13: 国会図書館の本を Noesis から借りる道（jobs の atlas.*）は削除したので、その試験も無い。台帳の処理は test_atlas_queue.py。 根拠: 計画 §11.2・§11.4・§12.2・§15、利用者「A を必ず通す・B を通す・測る口」（2026-12-11）。
 
 - `test_triage_parse_focus_guard_and_replay`
 - `test_triage_rule_skips_llm_for_local_books`
 - `test_validate_items_a_check_and_b_rules`
 - `test_year_rule_marks_old_values_but_not_definitions`
-- `test_triage_job_posts_to_noesis_and_records_metrics`
-- `test_p2_job_builds_chunks_modern_layer_and_embeds`
-- `test_p3_job_a_check_b_marks_stage_bump_and_metrics`
-- `test_p3_b_mark_is_posted_as_outdated_by_rule`
-- `test_failed_jobs_are_returned_as_failed_and_recorded`
-- `test_no_claim_while_foreground_uses_the_llm`
-- `test_only_configured_kinds_are_claimed`
 - `test_exact_span_returns_the_original_substring_ignoring_whitespace`
-- `test_claims_later_stages_first_so_triage_backlog_does_not_starve_extraction` — 目的: 選別の仕事が大量にたまっていても、分割・抽出の仕事を先に借りる（種類ごとに 抽出 → 分割 → 選別 の順で頼む）。
 
 ### backend/tests/test_audit_aggregation.py
 
@@ -3066,18 +3049,6 @@
 - `test_knowledge_sources_keys_unchanged`
 - `test_zen_file_shape_is_unchanged`
 - `test_old_ciphertext_written_before_the_refactor_is_still_readable` — 統合前のコードと同じ形（Fernet・crypto.encrypt_text）で書いた鍵のファイルを読める。
-
-### backend/tests/test_knowledge_atlas_relay.py
-
-目的: 目的: 技術の体系の中継（knowledge/atlas_relay・/api/v1/knowledge/atlas/*）の試験。外へ通信しない（hub_link.call を偽物に差し替える）。 ①include_vault を Noesis へ渡さない（鍵の範囲は公開だけ）②つながっていない・届かないは 503、断られた・口が無いは 502・404 ③書くのは priority と include の 3 口だけ ④ページの画像は 200・202・204 をそのまま返す ⑤本の詳細は一覧を中継して覚えた id から引く ⑥ログインが要る 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した形を見る。 対象: file:backend/app/knowledge/atlas_relay.py, api:GET /knowledge/atlas/taxonomy, api:GET /knowledge/atlas/status, api:POST /knowledge/atlas/books/{pid}/priority 根拠: 2026-12-11 docs/design-knowledge-atlas.md §7（ブラウザは Noesis の連携の鍵を持たない）・route_map ext-news-hub-link。
-
-- `test_never_passes_include_vault`
-- `test_not_linked_is_503_and_status_is_200`
-- `test_hub_errors_are_mapped`
-- `test_writes_are_only_three_and_audited`
-- `test_page_image_passthrough`
-- `test_book_detail_uses_remembered_id`
-- `test_needs_login`
 
 ### backend/tests/test_knowledge_books.py
 
@@ -7960,14 +7931,6 @@
 - iPhone: キーボードで visual viewport が縮むと、設定の入力欄が見える範囲に出る
 - iPhone: キーボードが出ると、シートが見える範囲に収まり入力欄が見える（Nexarch のアカウントの管理）
 
-### frontend/e2e/knowledge-atlas.spec.ts
-
-目的: Knowledge › 体系（技術の体系）: 分野 → 概念 → 札 → 本 → 目次 → ページ（画像と原文）。 目的: 体系タブで分野の木（2 段）・概念の一覧・概念の札（定義・古い記述／現行と違う可能性の札・隠した項目 n 件）・本の詳細（出典の行・目次・ページの画像と原文・読みやすく／原文のまま・〓 の箱・数式の切り抜き・深く読む）が 1280px（3 列）と 320px（1 列の掘り下げ）で崩れず、エキスパートの切と入で P の番号・CONF などの出し分けができること。Noesis につながっていないときは空の枠。 評価: /api/v1/knowledge/atlas/* を設計の約束の形で差し替える（e2e/support/atlasMock.ts。中継の本物の動きは backend/tests/test_knowledge_atlas_relay.py）。撮影は test-results/atlas-*.png。 対象: feature:knowledge, api:GET /api/v1/knowledge/atlas/taxonomy, api:GET /api/v1/knowledge/atlas/concepts/{id}, api:POST /api/v1/knowledge/atlas/books/{pid}/priority, file:frontend/src/features/knowledge/atlas/AtlasHome.tsx, file:frontend/src/features/knowledge/atlas/BookDetail.tsx, file:frontend/src/api/atlas.ts 根拠: 2026-12-11 docs/design-knowledge-atlas.md §1・§2・計画 §12.4（知識の状態の見せ方）。 */
-
-- 体系: 分野 → 概念の札 → 本 → ページ（${width}px・エキスパート${expert ?
-- 体系: Noesis につながっていないときは空の枠（320px）
-- 体系: まだ本が無いときは「取り込みを始める」（1280px）
-
 ### frontend/e2e/knowledge-block-tools.spec.ts
 
 目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
@@ -8974,20 +8937,98 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 658・試験 5672・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
-- 対象が消えた試験（統廃合の候補）: 0 件
+- 試験ファイル 656・試験 5645・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 対象が消えた試験（統廃合の候補）: 35 件
 
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `api:GET /api/v1/companion/device/apps/{app_id}/data/{path}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+
+### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
+
+| 機能 | 宣言 | 推定 |
+|---|---|---|
+| `addons` | 25 | 17 |
+| `ai-resources` | 9 | 12 |
+| `alerts` | 2 | 11 |
+| `app-studio` | 4 | 1 |
+| `apps` | 8 | 5 |
+| `assistant` | 6 | 45 |
+| `auth-access` | 16 | 53 |
+| `board` | 0 | 4 |
+| `companion` | 0 | 8 |
+| `diagnostics` | 3 | 13 |
+| `features-registry` | 10 | 20 |
+| `files` | 2 | 6 |
+| `github` | 0 | 1 |
+| `hardware-tuning` | 1 | 5 |
+| `knowledge` | 22 | 65 |
+| `llm-gateway` | 3 | 8 |
+| `logs` | 2 | 0 |
+| `memory` | 0 | 0 |
+| `models` | 15 | 103 |
+| `news` | 1 | 32 |
+| `nexarch` | 5 | 43 |
+| `opencode` | 3 | 30 |
+| `patents` | 0 | 10 |
+| `platform-core` | 1 | 1 |
+| `project-lab` | 6 | 18 |
+| `remote` | 2 | 3 |
+| `route-map` | 0 | 1 |
+| `self-update` | 4 | 103 |
+| `settings` | 2 | 15 |
+| `shell` | 3 | 1 |
+| `skills` | 1 | 8 |
+| `speech` | 1 | 3 |
+| `system` | 4 | 12 |
+| `terminal` | 9 | 10 |
+| `web-egress` | 0 | 10 |
+| `workflows` | 35 | 50 |
+
+試験の無い機能: `memory`
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
-- 1.00 `backend/tests/test_knowledge_atlas_relay.py` ↔ `backend/tests/test_news_noesis_view.py`（評価が近い 1.00）
+- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
-- 0.78 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.51 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51）
+- 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
+- 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
+- 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
-- 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
-- 0.46 `frontend/e2e/workflow-durable-queue.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
-- 0.46 `frontend/e2e/addon-update.spec.ts` ↔ `frontend/e2e/release-bundle-settings.spec.ts`（目的が近い 0.31 / 同じ対象: feature:addons, feature:features-registry）
+- 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
+- 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 
