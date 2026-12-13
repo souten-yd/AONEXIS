@@ -389,3 +389,25 @@ def test_purchased_book_does_not_stop_asking_noesis_but_secrets_still_do(monkeyp
     out2 = asyncio.run(U.search(U.Params(q="円柱まわりの流れ 抗力係数", rerank=False, translate=False, collections=("shelf",)), noesis_fn=fake, use_cache=False))
     assert out2["query"]["noesis"] == "used" and not any("守る資料" in n for n in out2["notes"])      # 本の資料集を範囲にしても止めない（同じ問いは覚えた答えを使う）
     assert protection.is_secret_doc({"ref": "standards:1", "ai_use": "local_only"})      # 規格は秘密
+
+
+def test_rerank_over_budget_keeps_running_in_the_background(monkeypatch):
+    # 目的: 並べ直しが予算（RERANK_BUDGET_S）を超えたら今回は使わないが、裏の呼び出しは打ち切らずに最後まで走らせる（reranker の起動を殺さず、次の検索で温まっている）。
+    # 根拠: 2026-12-13 物差し v1 で、本番の検索の並べ直しが 100 問中 0 回しか効いていなかった。打ち切りで GPU の reranker の起動（初回 約 4 秒）ごと止まり、毎回冷えていた。
+    from app.knowledge import unified_search as U
+    from app.workflows import research_tools as rt
+    finished = []
+
+    async def slow(q, texts, keep):
+        await asyncio.sleep(0.2)
+        finished.append(True)
+        return [1.0] * len(texts)
+    monkeypatch.setattr(rt, "rerank_scores", slow)
+    monkeypatch.setattr(U, "RERANK_BUDGET_S", 0.05)
+
+    async def run():
+        pool = [U.Cand(ref=f"x:{i}", type="general", origin=["local"], row={"title": f"t{i}"}) for i in range(3)]
+        used = await U._rerank("q", pool)
+        await asyncio.sleep(0.3)
+        return used
+    assert asyncio.run(run()) is False and finished == [True]

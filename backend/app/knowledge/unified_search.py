@@ -907,9 +907,15 @@ async def _rerank(q: str, pool: list[Cand]) -> bool:
 
     if len(pool) < 2:
         return False
+    # 予算を超えても打ち切らずに裏で続ける（shield）。打ち切ると reranker の worker の起動（GPU の初回 約 4 秒）ごと止まって殺され、
+    # 次の検索も冷えたままになる。2026-12-13: このため本番の検索で並べ直しが 100 問中 0 回しか効いていなかった（物差し v1）。
+    task = asyncio.ensure_future(rt.rerank_scores(q, [_rerank_text(c) for c in pool], len(pool)))
     try:
-        scores = await asyncio.wait_for(rt.rerank_scores(q, [_rerank_text(c) for c in pool], len(pool)), RERANK_BUDGET_S)
-    except Exception:  # noqa: BLE001 - reranker が使えない・遅いときは飛ばす
+        scores = await asyncio.wait_for(asyncio.shield(task), RERANK_BUDGET_S)
+    except asyncio.TimeoutError:      # 今回は使わない。裏の分は温まりとして残る（結果は捨てる）
+        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        return False
+    except Exception:  # noqa: BLE001 - reranker が使えないときは飛ばす
         return False
     if not scores:
         return False
