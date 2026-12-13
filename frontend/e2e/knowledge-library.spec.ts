@@ -60,10 +60,11 @@ function listResponse(url: URL, rows: Row[]) {
       const inTitle = `${r.title} ${r.title_ja}`.toLowerCase().includes(q);
       return { ...r, hit: exact ? { field: "番号", text: r.number, exact: true } : inTitle ? { field: "題名", text: r.title } : { field: "本文", text: `…${r.body ?? r.summary_line}…`, page: 3 } };
     }).sort((a, b) => Number(Boolean((b as Row & { hit?: { exact?: boolean } }).hit?.exact)) - Number(Boolean((a as Row & { hit?: { exact?: boolean } }).hit?.exact)));
-  const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
+  const counts = { patent: 0, standard: 0, paper: 0, book: 0, lecture: 0, code_ref: 0, benchmark: 0, general: 0, research: 0 } as Record<string, number>;
   for (const r of found) counts[r.category] += 1;
   const category = get("category") || "patent";
-  const scoped = found.filter((r) => category === "all" || r.category === category);
+  const want = category.split(",");      // 種類は複数選べる（空は all＝全部）。2026-12-13
+  const scoped = found.filter((r) => want.includes("all") || want.includes(r.category));
   const count = (values: string[]) => Object.entries(values.reduce<Record<string, number>>((m, v) => { if (v) m[v] = (m[v] ?? 0) + 1; return m; }, {})).map(([name, n]) => ({ name, count: n }));
   const picked = scoped.filter((r) => (!get("section") || ((r.sections as string[]) ?? []).includes(get("section")))
     && (!get("assignee") || ((r.assignees as string[]) ?? []).includes(get("assignee"))) && (!get("publisher") || r.publisher === get("publisher"))
@@ -158,9 +159,10 @@ for (const width of [1280, 320]) {
       await establishSession(page, context);
       const calls = await stub(page);
       await page.goto("/knowledge");
-      await page.getByRole("button", { name: "資料", exact: true }).click();
+      await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
       const library = page.getByTestId("library");
-      // 最初に開くのは特許の一覧（分類のタブに件数）
+      // 最初は全部の種類。特許を選ぶと特許の一覧（分類のタブに件数）
+      await library.getByRole("button", { name: /^特許 4$/ }).click();
       await expect(library.getByRole("button", { name: /^特許 4$/ })).toHaveAttribute("aria-pressed", "true");
       const list = library.getByTestId("library-list");
       await expect(list.getByRole("button")).toHaveCount(4);
@@ -202,7 +204,10 @@ for (const width of [1280, 320]) {
 
       // 番号で絞ると 1 件（番号が一致）。押すと詳細が開く
       await box.fill("特開2099-100038");
-      await library.getByRole("group", { name: "分類" }).getByRole("button", { name: /^特許/ }).click();
+      const kinds = library.getByRole("group", { name: "資料の種類" });
+      await kinds.getByRole("button", { name: /^規格/ }).click();           // 種類のチップは複数選べる: 規格を外し（全部）、特許を選ぶ
+      await kinds.getByRole("button", { name: /^特許/ }).click();
+      await expect(kinds.getByRole("button", { name: /^特許/ })).toHaveAttribute("aria-pressed", "true");
       await expect(list.getByRole("button")).toHaveCount(1);
       await expect(list.getByText("番号が一致")).toBeVisible();
       await list.getByRole("button").first().click();
@@ -338,7 +343,7 @@ for (const width of [1280, 320]) {
 
     await page.unrouteAll({ behavior: "wait" });
     await stub(page, []);
-    await page.goto("/knowledge?tab=collections");
+    await page.goto("/knowledge?tab=collections&cat=patent");
     const library = page.getByTestId("library");
     await expect(library.getByText(/特許公報はまだありません/)).toBeVisible();
     await expect(library.getByRole("button", { name: /^特許 0$/ })).toBeVisible();
@@ -348,7 +353,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "入れる", exact: true }).click();
     await expect(page.getByRole("button", { name: "コレクション作成" })).toBeVisible();
     await expect(page.getByTestId("knowledge-add").getByTestId("add-file")).toBeVisible();   // 2026-12-04: 旧「取り込みと設定」は「入れる」（作り直しはエキスパート）
-    await page.getByRole("button", { name: "資料", exact: true }).click();
+    await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     await expect(page.getByTestId("library")).toBeVisible();
   });
 }
@@ -357,11 +362,11 @@ test("資料の管理: 本物の API で見本の公報が一覧に出て、検�
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
-  const probe = await page.request.get("/api/v1/knowledge/documents?per_page=1");
+  const probe = await page.request.get("/api/v1/knowledge/documents?category=all&per_page=1");
   expect(probe.ok()).toBeTruthy();
   const total = (await probe.json()).total as number;
   test.skip(total === 0, "検証用インスタンスに見本の公報がありません");
-  await page.goto("/knowledge?tab=collections");
+  await page.goto("/knowledge?tab=collections");   // 最初は全部の種類
   const library = page.getByTestId("library");
   const list = library.getByTestId("library-list");
   await expect(list.getByRole("button").first()).toBeVisible();
@@ -393,7 +398,7 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
       await tall(width === 320 ? 2200 : 1300);
       await page.emulateMedia({ colorScheme: scheme });
       await page.addInitScript((on) => { try { localStorage.setItem("control-deck:commander-expert", on ? "1" : "0"); } catch { /* 既定のまま */ } }, false);
-      await page.goto("/knowledge?tab=collections");
+      await page.goto("/knowledge?tab=collections&cat=patent");
       const library = page.getByTestId("library");
       const list = library.getByTestId("library-list");
       await expect(list.getByRole("button").first()).toBeVisible({ timeout: 30_000 });

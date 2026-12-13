@@ -17,9 +17,10 @@ import re
 from typing import Iterable
 
 from app.knowledge import biblio as biblio_ids
-from app.knowledge import documents, store, textproc
+from app.knowledge import documents, material_kinds, noesis_catalog, store, textproc
 
-CATEGORIES = ("patent", "standard", "paper", "book", "general", "research")
+CATEGORIES = material_kinds.IDS                  # 資料の種類の語彙は material_kinds の 1 か所（探す・入れる・AI の重みと同じ表）。手元の文書だけの種類は LOCAL_CATEGORIES、講座・参照コード・ベンチマークは Noesis だけ
+LOCAL_CATEGORIES = material_kinds.LOCAL_IDS
 SHARDS = ("patents", "standards", "general")          # ニュースと会話の資料は「資料の管理」に出さない
 SECTIONS = {"A": "生活必需品", "B": "処理操作・運輸", "C": "化学・冶金", "D": "繊維・紙",
             "E": "固定構造物", "F": "機械工学・照明・加熱", "G": "物理学", "H": "電気"}
@@ -79,7 +80,7 @@ def _row(shard: str, r) -> dict:
     std = m.get("standard") if isinstance(m.get("standard"), dict) else {}
     idents = [tuple(part.split("\x1f", 1)) for part in (r["idents"] or "").split("\x1e") if "\x1f" in part]
     by_scheme = {scheme: raw for scheme, raw in reversed(idents)}
-    category = m.get("category") if m.get("category") in CATEGORIES else ""
+    category = m.get("category") if m.get("category") in LOCAL_CATEGORIES else ""
     if not category and (r["ckind"] == "book" or m.get("book.title") is not None or m.get("book.isbn") is not None):
         category = "book"   # 本（reader/book.py）。meta.book は取り込みの入口が書く。本の資料集に入った文書は本として並べる
     if not category:
@@ -303,11 +304,20 @@ def _public(row: dict) -> dict:
     return {k: v for k, v in row.items() if k not in ("summary", "same_key")}
 
 
-def browse(*, category: str = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
+def _categories(category: str | list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """分類の指定（カンマ区切りの文字・配列。複数選べる）。空・all は全部＝空の並びで返す。古い呼び方（tech）は講座・参照コード・ベンチマークへ読み替える。"""
+    items = material_kinds.expand(category)
+    items = tuple(i for i in items if i != "all")
+    bad = [i for i in items if i not in CATEGORIES]
+    if bad:
+        raise store.KnowledgeError(f"category は {' / '.join(CATEGORIES)}（複数はカンマ区切り）。空か all で全部")
+    return items
+
+
+def browse(*, category: str | list[str] | tuple[str, ...] = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
            year: int | None = None, status: str = "", sort: str = "", match: str = "strict", page: int = 1,
            per_page: int = 50, query_vector=None, model: str = "", refs_only: bool = False) -> dict:
-    if category not in CATEGORIES + ("all",):
-        raise store.KnowledgeError("category は patent / standard / paper / book / general / research / all")
+    wanted = _categories(category)       # 空＝資料の全部。複数選べる
     if match not in MATCHES or (sort and sort not in SORTS):
         raise store.KnowledgeError("sort は newest / relevance、match は strict / broad")
     q = (q or "").strip()
@@ -319,10 +329,17 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
     else:
         found = all_rows
     found = merge_same(found, all_rows)   # 同じ公報は 1 件に（件数・絞り込み・ページ送りもまとめた後の数）
+    # Noesis にだけある資料（講座・参照コード・ベンチマーク）も同じ一覧に並べる。題・識別子・出どころの部分一致だけ（本文は読まない）
+    remote = noesis_catalog.rows()
+    if q:
+        terms = [textproc.normalize(t) for t in textproc.query_terms(q)]
+        remote = [{**r, "hit": {"field": "題名", "text": r["title"]}} for r in remote
+                  if terms and all(t in textproc.normalize(" ".join((r["title"], r["ident"], r["source"]))) for t in terms)]
+    found = found + remote
     counts = {c: 0 for c in CATEGORIES}
     for row in found:
         counts[row["category"]] += 1
-    scoped = [r for r in found if category == "all" or r["category"] == category]
+    scoped = [r for r in found if not wanted or r["category"] in wanted]
     facets = {
         "sections": {s: sum(1 for r in scoped if s in r.get("sections", ())) for s in SECTIONS},
         "assignees": _count(a for r in scoped for a in r.get("assignees", ())),
@@ -338,15 +355,15 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
               and (not publisher or r.get("publisher") == publisher)
               and (year is None or r.get("year") == year)
               and (not status or r.get("status") == status)]
-    if refs_only:   # 「この分類を全部選ぶ」用: ページに関係なく、絞り込みに当たる全部の文書の ref（同じ公報の写しも含む）
-        return {"refs": [ref for r in picked for ref in [r["ref"], *[c["ref"] for c in r.get("copies", ())]]],
-                "rows": len(picked), "category": category}
+    if refs_only:   # 「この分類を全部選ぶ」用: ページに関係なく、絞り込みに当たる全部の文書の ref（同じ公報の写しも含む）。Noesis にだけある資料は消せないので含めない
+        return {"refs": [ref for r in picked if r.get("origin") != "noesis" for ref in [r["ref"], *[c["ref"] for c in r.get("copies", ())]]],
+                "rows": len(picked), "category": ",".join(wanted)}
     sort = sort or ("relevance" if q else "newest")
     if sort == "newest" or not q:
         picked = sorted(picked, key=_sort_key, reverse=True)
     total = len(picked)
     start = (page - 1) * per_page
     return {"items": [_public(r) for r in picked[start:start + per_page]], "total": total, "page": page,
-            "per_page": per_page, "pages": max(1, -(-total // per_page)), "category": category, "sort": sort,
+            "per_page": per_page, "pages": max(1, -(-total // per_page)), "category": ",".join(wanted), "categories": list(wanted), "sort": sort,
             "match": match, "q": q, "counts": counts, "facets": facets, "sections": SECTIONS,
             "top": [_public(r) for r in found[:TOP_LIMIT]] if q else []}

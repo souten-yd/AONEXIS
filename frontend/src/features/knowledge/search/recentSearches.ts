@@ -1,5 +1,6 @@
 /** 最近の検索（この端末に覚える。「探す」の入口に出し、タップでもう一度探す）。 */
 import { useSyncExternalStore } from "react";
+import { parseMaterials, type MaterialKind } from "../../../api/materialKinds";
 
 const KEY = "control-deck:knowledge-search-recent";
 const MAX = 6;
@@ -35,11 +36,11 @@ export function useRecentSearches(): string[] {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, read, () => EMPTY);
 }
 
-/** 「技術」の分野で最後に選んだ種類（この端末に覚える。空＝技術の全部）。 */
-const TECH_KEY = "control-deck:knowledge-search-tech-kinds";
-export function rememberedTechKinds(): string[] {
-  try { const raw = localStorage.getItem(TECH_KEY) ?? ""; return raw.split(",").filter(Boolean); } catch { return []; }
+/** 「資料」のチップで最後に選んだ種類（この端末に覚える。空＝資料の全部）。語彙は api/materialKinds.ts。 */
+const KINDS_KEY = "control-deck:knowledge-search-material-kinds";
+export function rememberedKinds(): MaterialKind[] {
+  try { return parseMaterials(localStorage.getItem(KINDS_KEY)); } catch { return []; }
 }
-export function rememberTechKinds(kinds: string[]) {
-  try { localStorage.setItem(TECH_KEY, kinds.join(",")); } catch { /* 保存できない端末はこの画面の間だけ */ }
+export function rememberKinds(kinds: readonly MaterialKind[]) {
+  try { localStorage.setItem(KINDS_KEY, kinds.join(",")); } catch { /* 保存できない端末はこの画面の間だけ */ }
 }

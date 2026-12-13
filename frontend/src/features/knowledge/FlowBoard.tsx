@@ -47,7 +47,7 @@ export function FlowBoard() {
     setParams(merged, opts.push ? { state: { flowCite: true } } : { replace: true });
   };
 
-  const found = useQuery({ queryKey: ["flow-find", q], queryFn: () => searchApi.findDocuments(q, "all"), enabled: Boolean(q), staleTime: 60_000 });
+  const found = useQuery({ queryKey: ["flow-find", q], queryFn: () => searchApi.findDocuments(q), enabled: Boolean(q), staleTime: 60_000 });
   const cross = useQuery({ queryKey: ["flow-cross", q], queryFn: () => knowledgeApi.searchEssences(q), enabled: Boolean(q) && !doc, staleTime: 60_000 });
   const docEssences = useQuery({ queryKey: ["knowledge-essences", doc], queryFn: () => knowledgeApi.essences(doc), enabled: Boolean(doc) });
   const docDetail = useQuery({ queryKey: ["knowledge-doc", doc], queryFn: () => knowledgeApi.document(doc), enabled: Boolean(doc) });

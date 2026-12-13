@@ -20,12 +20,14 @@ import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from app.knowledge import material_kinds
+
 logger = logging.getLogger("control_deck.knowledge.dev_context")
 
 BENCH_PREFIX = "simbench:"
 REF_PREFIX = "simref:"
 # 概念・理論・参照の実装・ベンチマークは Noesis の一般・論文・本・調査の文書。ニュース・特許・規格は探さない（開発の依頼の知識ではなく、守る資料も避ける）
-SEARCH_TYPES = ("general", "paper", "book", "research")
+SEARCH_TYPES = ("general", "paper", "book", "research") + material_kinds.NOESIS_IDS      # 講座・参照コード・ベンチマークは「一般」とは別の type（material_kinds。2026-12-13）
 QUERY_CHARS = 400            # 検索へ渡す依頼の長さ（Noesis の問いの上限は 500）
 SEARCH_TIMEOUT_S = 4.0       # 候補の検索全体の上限
 

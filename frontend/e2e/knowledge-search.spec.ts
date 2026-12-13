@@ -4,7 +4,11 @@ import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 import { mockSearch, type MockHit } from "./support/searchMock";
 
-/** Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。
+/** Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ（探すの中の種類は すべて・文書・ニュース）。
+ *
+ *  2026-12-13 の整理（利用者「技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい」）: 探すの種類は すべて・資料・ニュース の 3 つ。
+ *    資料を選ぶと 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査。件数 0 は隠す）。要点（旧「知識」）は普段は出さず、エキスパートの「要点」。
+ *    チップの細かい動き（複数選び・前回の選択・古い URL の読み替え）は knowledge-search-materials.spec.ts。
  *
  *  2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）:
  *    4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。
@@ -58,11 +62,12 @@ function toHit(r: Row, q: string): MockHit {
       problem: row.category === "patent" ? row.summary_line : undefined, scope: row.category === "standard" ? row.summary_line : undefined, media: row.category ? undefined : "架空通信" },
   };
 }
-const OLD_SCOPE: Record<string, string> = { "": "all", patent: "patents", standard: "standards", "news,thing,event": "news" };
-/** 検索の差し替え。calls には { query, scope }（種類の指定を昔の分野の名前で）を残す。 */
+const ALL_MATERIALS = "patent,standard,paper,book,lecture,code_ref,benchmark,general,research";
+const OLD_SCOPE: Record<string, string> = { "": "all", [ALL_MATERIALS]: "materials", patent: "patent", "news,thing,event": "news" };
+/** 検索の差し替え。calls には { query, scope }（種類の指定を入口の名前で）を残す。講座・参照コード・ベンチマークだけを数える問い（Noesis の件数）は残さない。 */
 async function searchRoute(page: Page, calls: { query: string; scope: string }[], pick: (q: string) => MockHit[], opts: { delayMs?: number; fail?: boolean } = {}) {
   await mockSearch(page, (call) => pick(call.q), { before: async (route, call) => {
-    calls.push({ query: call.q, scope: OLD_SCOPE[call.types] ?? "general" });
+    if (call.types !== "lecture,code_ref,benchmark") calls.push({ query: call.q, scope: OLD_SCOPE[call.types] ?? call.types });
     if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
     if (opts.fail) { await route.fulfill({ status: 503, json: { detail: "検索の索引を読めません（見本のエラー）" } }); return true; }
     return false;
@@ -76,11 +81,11 @@ async function mockApis(page: Page, rows = ROWS, opts: { delayMs?: number; fail?
     const url = new URL(route.request().url());
     const q = (url.searchParams.get("q") ?? "").trim();
     const found = rows.filter((r) => !q || matches(r, q));
-    const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
+    const counts = { patent: 0, standard: 0, paper: 0, book: 0, lecture: 0, code_ref: 0, benchmark: 0, general: 0, research: 0 } as Record<string, number>;
     for (const r of found) counts[r.category] += 1;
     const perPage = Number(url.searchParams.get("per_page") || 50);
-    const category = url.searchParams.get("category") || "patent";
-    const items = found.filter((r) => category === "all" || r.category === category).slice(0, perPage).map(({ body: _body, ...rest }) => (q && rest.number.toLowerCase() === q.toLowerCase() ? { ...rest, hit: { field: "番号", text: rest.number, exact: true } } : rest));
+    const category = (url.searchParams.get("category") || "patent").split(",");
+    const items = found.filter((r) => category.includes("all") || category.includes(r.category)).slice(0, perPage).map(({ body: _body, ...rest }) => (q && rest.number.toLowerCase() === q.toLowerCase() ? { ...rest, hit: { field: "番号", text: rest.number, exact: true } } : rest));
     await route.fulfill({ json: {
       items, total: items.length, page: 1, per_page: perPage, pages: 1, category: "all", sort: q ? "relevance" : "newest", match: "strict", q, counts,
       facets: { sections: { G: 1 }, assignees: [], years: [], publishers: [{ name: "FAA", count: 1 }, { name: "DoD", count: 1 }], statuses: [] }, sections: {}, top: [],
@@ -143,11 +148,10 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     expect(calls).toHaveLength(0);
     await expect(page.getByRole("search").getByRole("searchbox")).toHaveValue("静電気放電 試験レベル");
     await expect(page).toHaveURL(/[?&]q=/);
-    // 種類のタブに件数、結果に種類ごとの要点と抜粋の強調
-    const kinds = page.getByRole("group", { name: "種類" });
-    await expect(kinds.getByRole("button", { name: /^すべて\s*6$/ })).toBeVisible();
-    await expect(kinds.getByRole("button", { name: /^特許\s*1$/ })).toBeVisible();
-    await expect(kinds.getByRole("button", { name: /^規格\s*2$/ })).toBeVisible();
+    // 入口は すべて・資料・ニュース の 3 つ（件数つき）。「すべて」のときはチップを出さない。結果に種類ごとの要点と抜粋の強調
+    const kinds = page.getByRole("group", { name: "種類", exact: true });
+    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*6$/, /^文書\s*5$/, /^ニュース\s*1$/]);
+    await expect(page.getByTestId("material-kinds")).toHaveCount(0);
     const patent = results.getByRole("button", { name: "特開2099-100001 ノードの順位付け方法" });
     await expect(patent).toContainText("架空検索株式会社");
     await expect(patent).toContainText("ほか 1");
@@ -162,8 +166,12 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await noOverflow(page);
     await shot(page, `後-結果-${width}-${scheme}`);
 
-    // 種類を絞る → その種類だけ。結果を押すと文書が開く
-    await kinds.getByRole("button", { name: /^特許/ }).click();
+    // 資料を選ぶとチップが出る（当たった種類だけ。件数 0 の本・講座・参照コード・ベンチマーク・調査は隠す）→ 特許を選ぶとその種類だけ
+    await kinds.getByRole("button", { name: /^文書/ }).click();
+    const chips = page.getByRole("group", { name: "資料の種類" });
+    await expect(chips.getByRole("button")).toHaveText([/^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^一般\s*1$/]);
+    await expect(results.getByRole("button")).toHaveCount(5);
+    await chips.getByRole("button", { name: /^特許/ }).click();
     await expect(results.getByRole("button")).toHaveCount(1);
     await expect(page.getByTestId("search-total")).toContainText("1 件");
 
@@ -188,7 +196,7 @@ async function mockFindOnly(page: Page, term: string) {
   await page.route(/\/api\/v1\/knowledge\/documents\?.*\bq=/, async (route) => {
     const items = ROWS.map(({ body: _body, ...rest }) => rest);
     await route.fulfill({ json: { items, total: items.length, page: 1, per_page: 60, pages: 1, category: "all", sort: "relevance", match: "strict", q: "",
-      counts: { patent: 2, standard: 2, paper: 1, book: 0, general: 1, research: 0 }, facets: { sections: {}, assignees: [], years: [], publishers: [], statuses: [] }, sections: {}, top: [] } });
+      counts: { patent: 2, standard: 2, paper: 1, book: 0, lecture: 0, code_ref: 0, benchmark: 0, general: 1, research: 0 }, facets: { sections: {}, assignees: [], years: [], publishers: [], statuses: [] }, sections: {}, top: [] } });
   });
   return calls;
 }
@@ -210,15 +218,16 @@ test("Knowledge の探す: 探している間・0 件・エラー・資料の無
   await expect(page.getByTestId("search-entry")).toHaveCount(0);
   await shot(page, "後-検索中-390-dark");
   const empty = page.getByTestId("search-empty");
-  await expect(empty).toContainText("「どこにも無い言葉」に当たる文書・知識は見つかりませんでした");
-  await expect(page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^すべて\s*0$/ })).toBeVisible();
+  await expect(empty).toContainText("「どこにも無い言葉」に当たる資料・ニュースは見つかりませんでした");
+  await expect(page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^すべて\s*0$/ })).toBeVisible();
   await shot(page, "後-0件-390-dark");
 
   // ある種類では 0 件・ほかの種類にはある → その種類へ移るボタン
   await box.fill("振動");
   await box.press("Enter");
   await expect(page.getByTestId("search-results").getByRole("button")).toHaveCount(1);
-  await page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^特許/ }).click();
+  await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^文書/ }).click();
+  await page.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^特許/ }).click();
   await expect(page.getByTestId("search-empty")).toContainText("「振動」に当たる特許は見つかりませんでした");
   await shot(page, "後-0件-ほかの種類にある-390-dark");
   await page.getByTestId("search-empty").getByRole("button", { name: "規格に 1 件" }).click();
@@ -273,7 +282,7 @@ const ESSENCES = ["試験の水準を上げると故障が見つかりやすい"
 }));
 
 for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as const) {
-  test(`Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）`, async ({ page, context }) => {
+  test(`Knowledge の 2 タブ: 要点はエキスパートだけ・古い URL の移り先・資料の一覧（${width}px・${scheme}）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
     await page.emulateMedia({ colorScheme: scheme });
@@ -287,17 +296,23 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await expect(tabs.getByRole("button")).toHaveText(["探す", "資料", "入れる"]);   // 2026-12-04: 入口は 3 つ
     await expect(page.getByText(/資料・特許・規格をまとめて探し/)).toHaveCount(0);
 
-    // 知識（旧「知識の横断」）も同じ窓: 「すべて」は文書の下に知識の先頭 3 件、種類「知識」で全部。比べる台にのせられる
+    // 普段の画面に「知識」「技術」は無い: すべて・資料・ニュースだけ。要点は「すべて」の下にも出さない（機能は消さない。エキスパートの「要点」と資料の詳細）
     const box = page.getByRole("search").getByRole("searchbox");
     await box.fill("試験");
     await box.press("Enter");
-    const kinds = page.getByRole("group", { name: "種類" });
-    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*10$/, /^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^本\s*0$/, /^一般\s*1$/, /^技術$/, /^知識\s*4$/, /^ニュース\s*1$/]);
+    const kinds = page.getByRole("group", { name: "種類", exact: true });
+    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*6$/, /^文書\s*5$/, /^ニュース\s*1$/]);
     await expect(page.getByTestId("search-results").getByRole("button")).toHaveCount(6);
-    const cards = page.getByTestId("search-essences").getByRole("listitem");
-    await expect(cards).toHaveCount(3);
-    await page.getByRole("button", { name: "知識をすべて見る" }).click();
+    await expect(page.getByTestId("search-essences")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "知識をすべて見る" })).toHaveCount(0);
+    await shot(page, `後-結果-すべて-${width}-${scheme}`);
+
+    // エキスパート: 「要点」が足される。種類を選ぶと要点の一覧（比べる台にのせられる）
+    await page.getByRole("switch", { name: "エキスパート" }).click();
+    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*6$/, /^文書\s*5$/, /^ニュース\s*1$/, /^要点$/]);
+    await kinds.getByRole("button", { name: /^要点/ }).click();
     await expect(page).toHaveURL(/kind=essence/);
+    const cards = page.getByTestId("search-essences").getByRole("listitem");
     await expect(cards).toHaveCount(4);
     await expect(page.getByTestId("search-results")).toHaveCount(0);
     await cards.nth(0).getByRole("button", { name: "比べる台にのせる" }).click();
@@ -307,11 +322,14 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await cards.nth(1).getByRole("button", { name: "比べる台にのせる" }).click();
     await expect(tray.getByRole("button", { name: "比べる", exact: true })).toBeEnabled();
     await noOverflow(page);
-    await shot(page, `後-結果-知識と比べる台-${width}-${scheme}`);
+    await shot(page, `後-結果-要点と比べる台-エキスパート-${width}-${scheme}`);
+    await page.getByRole("switch", { name: "エキスパート" }).click();      // エキスパートを切ると、要点の画面は資料へ移る（見えない入口に取り残さない）
+    await expect(page).toHaveURL(/kind=materials/);
+    await expect(kinds.getByRole("button", { name: /^要点/ })).toHaveCount(0);
 
     // 古いタブの URL は新しい場所へ（ブックマークが切れない）
     await page.goto("/knowledge?tab=cross");
-    await expect(page).toHaveURL(/\/knowledge\?kind=essence$/);
+    await expect(page).toHaveURL(/\/knowledge\?kind=materials&mk=/);   // エキスパートが切なので、要点ではなく資料
     await page.goto("/knowledge?tab=standards");
     await expect(page).toHaveURL(/\/knowledge\?tab=collections&cat=standard$/);
     // 資料 › 規格: 登録の ＋ はここ。言葉で探す窓は無く、一覧の絞り込みだけ
@@ -323,8 +341,8 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await noOverflow(page);
     await shot(page, `後-資料-規格-${width}-${scheme}`);
     // 資料 › 特許: 同じ公報は 1 行（手元の PDF〔守る資料〕の印）
-    await page.goto("/knowledge?tab=collections");
-    await expect(page).toHaveURL(/\/knowledge\?tab=collections$/);
+    await page.goto("/knowledge?tab=collections&cat=patent");
+    await expect(page).toHaveURL(/\/knowledge\?tab=collections&cat=patent$/);
     await expect(library.getByTestId("library-list").getByRole("button")).toHaveCount(2);
     await expect(library.getByTestId("library-copies")).toHaveText("手元の PDF あり（守る資料）");
     await expect(library.getByRole("button", { name: "規格を登録" })).toHaveCount(0);

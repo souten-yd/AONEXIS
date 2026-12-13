@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import docextract, docview, documents, ingest_resume, intake, library, standards, store, trash
+from app.knowledge import docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, user_permissions
@@ -42,16 +42,22 @@ def _wrap(fn, *args, **kwargs):
         raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
 
 
+@router.get("/material-kinds")
+async def material_kinds_table(user: User = VIEW):
+    """資料の種類の表（id・表示名・並び・どこから引くか）。探す・資料・入れるの画面が同じ表を読む（knowledge/material_kinds の 1 か所。画面は読み替えの表を持たない）。"""
+    return material_kinds.table()
+
+
 @router.get("/documents")
 async def list_documents(
-        category: str = Query("patent", pattern="^(patent|standard|paper|book|general|research|all)$"),
+        category: str = Query("patent", max_length=120),
         section: str = Query("", max_length=1), q: str = Query("", max_length=2000),
         assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
         year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
         sort: str = Query("", pattern="^(|newest|relevance)$"), match: str = Query("strict", pattern="^(strict|broad)$"),
         page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=library.MAX_PER_PAGE),
         refs_only: bool = Query(False), user: User = VIEW):
-    """資料の一覧（分類ごとの閲覧）。大分類・出願人・年・発行元・状態で絞り、検索語は既存の文書検索を通す。
+    """資料の一覧（分類ごとの閲覧）。category は資料の種類（material_kinds）をカンマ区切りで複数選べる。空か all は全部。講座・参照コード・ベンチマークは Noesis の一覧を同じ表に並べる。大分類・出願人・年・発行元・状態で絞り、検索語は既存の文書検索を通す。
 
     match=strict は入力に合わせて絞る（語を含む文書だけ・全文検索だけで速い）。broad は意味の近い文書も（埋め込みが使えれば）。"""
     vector, model = (None, "")

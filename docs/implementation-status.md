@@ -1,10 +1,21 @@
 # 実装状況
 
-## 2026-12-13 串刺し検索の画面: 技術の分野を選べる（feat/search-tech-scope）
+## 2026-12-13 Knowledge の整理: 探すは 3 つ・資料の種類は 1 本のチップ・語彙は 1 か所（feat/knowledge-ia）
+
+- 利用者「探すの項目がめっちゃ増えてきてる。分けてる意味あるんですか？技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい。資料のところも、探すのところにないようなものもある。被っているものがあったら統一して」。洗い出しは調査担当（`knowledge-ia-audit.md`）、形は Opus が決めた。
+- **探す**: タブは すべて・資料・ニュース の 3 つ（「技術」「知識」「特許」「規格」「論文」「本」「一般」のタブは廃止）。「資料」を選ぶと 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）。複数選べる・全部外すと資料の全部・探した結果の件数が 0 のチップは隠す（まだ探していないときは全部出す・選んでいるものは隠さない）・前回の選択を端末に覚える。「実装」（旧 code_ref）は知識の型「実装」と重ならないよう「参照コード」へ。
+- **資料の画面**: 同じチップ・同じ名前・同じ並び（複数選べる・件数 0 は隠す）。手元に文書が無い講座・参照コード・ベンチマークも同じ一覧に並ぶ（`knowledge/noesis_catalog.py`: Noesis の既存の口 `GET /changes?shard=` を `hub_link.call` で読み 10 分覚える。題・種類・出どころ・「家の中だけ」の印だけ。開くと Noesis の小さなシート）。1 つだけ選ぶと種類ごとの列と絞り込み、複数のときは共通の列。「入れる」の行名（本・規格・特許）も同じ名前。
+- **要点（旧「知識」）**: 普段の画面から外した。資料の詳細の「要点を抜き出す」（その資料の要点）と、エキスパートの探すの「要点」で今までどおり使える（比べる台・種類の絞り込みも）。
+- **語彙は 1 か所**: `backend/app/knowledge/material_kinds.py`（id・表示名・並び・どこから引くか〔手元の分野／Noesis の ident の形〕）。検索の type（`unified_search.TYPES`）・資料の分類（`library.CATEGORIES`）・AI の重み（`search_weights.material_kind`・`INTENT_KINDS`）・画面が同じ表を読む。画面は `frontend/src/api/materialKinds.generated.ts`（表から生成・試験が一致を確かめる・`python -m app.knowledge.material_kinds --write`）を読み、`searchApi.ts` の読み替えの表（`SCOPE_TYPES`・`TYPE_SCOPE`）は消した。表そのものは `GET /api/v1/knowledge/material-kinds` でも返す。
+- **講座の二重の出方を直した**: `_noesis_type` が Noesis の文書を全部 general にしていたため、講座が「一般」と「技術」の両方に出ていた。ident の接頭辞で 1 つの type（lecture・code_ref・benchmark）に決める。一般には出ない。`Params.kinds` は廃止し type がそのまま種類。
+- **古い URL**: `kind=patent|standard|paper|book|general|research` → 資料＋そのチップ（`kind=materials&mk=…`）。`kind=tech&tk=…` → 資料＋講座・参照コード・ベンチマーク（tk の値のとおり・無しか all は 3 つ）。`kind=essence` → エキスパートなら要点・切なら資料。`?tab=cross` は kind=essence を経て同じ。資料の画面は `cat=`（カンマ区切り・all は全部・無しは特許）。API の `types=tech`・`kinds=` は互換として残す（新しい形は `types=lecture,code_ref` のように直接渡す）。
+- 試験: `backend/tests/test_material_kinds.py`（表が全部の入口の源・講座が 1 つの種類にだけ・古い呼び名の読み替え・資料の一覧の複数選び／Noesis の行／守り〔consumer ごと〕・生成物の一致）、`test_unified_search.py`・`test_search_weights.py`・`test_knowledge_library.py`（新しい形に直した）。E2E: `frontend/e2e/knowledge-materials.spec.ts`（チップ・件数 0 を隠す・前回の選択・古い URL・資料の画面・入れる。1280・320px、ライト・ダーク）、`knowledge-search.spec.ts`（3 つの入口・エキスパートの要点）ほか既存の spec を新しい形へ。撮影: `~/ControlDeck-評価/2026-12-13-第二の脳の手法/画面-Knowledgeの整理/`。
+
+## 2026-12-13 串刺し検索の画面: 技術の分野を選べる（feat/search-tech-scope。のち同日の整理で「資料」のチップに統合）
 
 - 利用者「通常検索は分野ごとに選択できると思うので」。`GET /api/v1/search` に `types=tech`（Noesis の講座 `ocw:`・ベンチマーク `simbench:`・参照の実装 `simref:` をまとめて。手元は問わず、`noesis_kinds=("doc",)` の道で文書の行を深く取る）と `kinds=lecture,benchmark,code_ref`（その中の絞り込み。`search_weights.material_kind`・`TECH_KINDS` は `IDENT_KIND` から導く。別の表は作らない）を足した。1 件に `kind` を返す。家の中だけの講座は画面（consumer=human）に出て `protected` の印が付く。
 - 画面: 種類のタブに「技術」。選んだときだけ下にチップ（講座・実装・ベンチマーク。複数可・全部外すと技術の全部）。選択は URL（`tk`）と端末（localStorage）に覚える。結果に種類の印と「守る資料」。
-- 試験: `backend/tests/test_unified_search.py`（types=tech・kinds・consumer）、`frontend/e2e/knowledge-search-tech.spec.ts`（1280・320px、ライト・ダーク）。撮影: `~/ControlDeck-評価/2026-12-13-第二の脳の手法/画面-技術の分野/`。
+- 試験: `backend/tests/test_unified_search.py`（types=tech・kinds・consumer）、`frontend/e2e/knowledge-materials.spec.ts`（旧 knowledge-search-tech.spec.ts。1280・320px、ライト・ダーク）。撮影: `~/ControlDeck-評価/2026-12-13-第二の脳の手法/画面-技術の分野/`。
 
 ## 2026-12-13 串刺し検索: 問いの性格で資料の種類に重みを付ける（feat/search-weights）
 

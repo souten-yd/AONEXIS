@@ -37,14 +37,15 @@ const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
 for (const width of [1280, 320]) {
-  test(`探す: 「本」のタブに本だけが並び、著者・出版社が出る（${width}px）`, async ({ page, context }) => {
+  test(`探す: 資料の「本」のチップに本だけが並び、著者・出版社が出る（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
     await presetExpert(page, false);
     await establishSession(page, context);
     await stub(page);
     await page.goto("/knowledge?q=熱");
-    const kinds = page.getByRole("group", { name: "種類" });
+    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^文書/ }).click();
+    const kinds = page.getByRole("group", { name: "資料の種類" });
     await expect(kinds.getByRole("button", { name: /^本\s*1$/ })).toBeVisible();
     await expect(kinds.getByRole("button", { name: /^一般\s*1$/ })).toBeVisible();
     await kinds.getByRole("button", { name: /^本\s*1$/ }).click();

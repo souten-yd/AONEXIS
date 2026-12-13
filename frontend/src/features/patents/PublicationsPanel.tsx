@@ -20,7 +20,7 @@ export function PublicationsPanel({ importing, onImport, onImportClose }: { impo
   const [open, setOpen] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
   const find = useMutation({
-    mutationFn: () => searchApi.findDocuments(query, "patent"),
+    mutationFn: () => searchApi.findDocuments(query, ["patent"]),
     onSuccess: (r) => setResults(r),
     onError: (e) => show(errorText(e), "error"),
   });

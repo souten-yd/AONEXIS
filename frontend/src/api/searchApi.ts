@@ -1,5 +1,8 @@
 /** Knowledge の「探す」が使う検索の呼び出し口（ここ 1 か所）。画面はこの形（SearchHit・SearchResult・SearchOverview）だけを知る。
  *
+ *  2026-12-13 の整理: 探すの入口は すべて・資料・ニュース の 3 つ（エキスパートだけ「要点」を足す）。資料の種類は 1 本のチップで選ぶ
+ *  （特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査。語彙は materialKinds.ts の 1 か所。読み替えの表は持たない）。
+ *
  *  中身は串刺し検索 GET /api/v1/search（backend/app/knowledge/unified_search.py。2026-12-04 に POST /knowledge/find から替えた）:
  *  - 手元の資料（特許・規格・論文・本・一般・調査・ニュース）と、Noesis（記事・物・出来事・公開の特許と規格）を 1 回の問いで混ぜる。
  *    守る資料が結果の上位か範囲にあるときは、サーバーが Noesis へ問わない（query.noesis = guarded）。
@@ -8,18 +11,14 @@
  *  知識（承認済みの知識エッセンス）は POST /knowledge/essences/search を同じ言葉で引く。 */
 import { api } from "./client";
 import { knowledgeApi, ESSENCE_KINDS, type CrossItem, type CrossSearchResult, type LibraryCategory, type LibraryItem } from "./knowledge";
+import { MATERIAL_IDS, NEWS_LABEL, NEWS_TYPES, NOESIS_ONLY, isMaterial, type MaterialKind } from "./materialKinds";
 
-/** 文書の結果の種類（札と要点の出し分け）。thing・event は Noesis の「物」「出来事」。 */
-export type SearchKind = "patent" | "standard" | "paper" | "book" | "general" | "research" | "news" | "thing" | "event";
-/** 種類のタブ。「知識」は承認済みの知識エッセンス（文書ではなく、文書から抜き出した 1 件ずつ）。 */
-export type SearchScope = "all" | "patent" | "standard" | "paper" | "book" | "general" | "tech" | "essence" | "news";
-export const SEARCH_SCOPES: ReadonlyArray<readonly [SearchScope, string]> = [
-  ["all", "すべて"], ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["book", "本"], ["general", "一般"], ["tech", "技術"], ["essence", "知識"], ["news", "ニュース"],
-];
-/** 技術の分野の細かい種類（backend の search_weights.material_kind。Noesis の技術の資料の ident で見分ける）。チップの順。 */
-export type TechKind = "lecture" | "code_ref" | "benchmark";
-export const TECH_KINDS: ReadonlyArray<readonly [TechKind, string]> = [["lecture", "講座"], ["code_ref", "実装"], ["benchmark", "ベンチマーク"]];
-export const TECH_LABEL: Record<string, string> = Object.fromEntries(TECH_KINDS);
+/** 文書の結果の種類（札と要点の出し分け）。資料の種類（materialKinds）と、ニュース・Noesis の物・出来事。 */
+export type SearchKind = MaterialKind | "news" | "thing" | "event";
+/** 入口。資料の種類は scope ではなくチップ（kinds）で選ぶ。「要点」は文書から抜き出した 1 件ずつ（普段は出さない。エキスパートだけ）。 */
+export type SearchScope = "all" | "materials" | "news" | "essence";
+export const SEARCH_SCOPES: ReadonlyArray<readonly [Exclude<SearchScope, "essence">, string]> = [["all", "すべて"], ["materials", "文書"], ["news", NEWS_LABEL]];
+export const ESSENCE_SCOPE_LABEL = "要点";
 /** 出どころ: 手元（この ControlDeck の DB）・Noesis（第二の脳）・両方にある */
 export type SearchOrigin = "local" | "noesis" | "both";
 /** Noesis に問うたか。guarded = 守る資料が結果か範囲にあるので問わなかった。late = 答えが遅く手元だけ先に返した */
@@ -35,8 +34,6 @@ export interface SearchHit {
   /** 守る資料（機密・ローカルの AI だけ・AI に渡さない） */
   protected: boolean;
   kind: SearchKind;
-  /** 技術の資料の種類（講座・実装・ベンチマーク。それ以外は空） */
-  material: TechKind | "";
   title: string;
   /** 訳した題名（あれば題名の代わりに大きく出し、元の題名を小さく添える） */
   titleJa: string;
@@ -72,9 +69,9 @@ export interface SearchResult {
   query: string;
   scope: SearchScope;
   items: SearchHit[];
-  /** 種類ごとの当たった件数（タブに出す）。all は文書と知識の合計 */
-  counts: Record<SearchScope, number>;
-  /** 当たった知識（scope が all のときは先頭の数件、essence のときは最初の 1 回分）。essenceNext: 続きの位置（無ければ null） */
+  /** 当たった件数。all＝すべて・materials＝資料・news＝ニュース・essence＝要点（要点を探したときだけ）。kinds は資料の種類ごと（チップに出す。0 のチップは隠す） */
+  counts: { all: number; materials: number; news: number; essence: number; kinds: Record<MaterialKind, number> };
+  /** 当たった要点（scope が essence のときだけ。最初の 1 回分）。essenceNext: 続きの位置（無ければ null） */
   essences: CrossItem[];
   essenceNext: number | null;
   essenceKinds: Record<string, string>;
@@ -105,24 +102,22 @@ interface ApiResult {
   facets: { types: Record<string, number> }; query: { noesis?: NoesisState; noesis_used?: boolean };
 }
 
-const SCOPE_TYPES: Record<Exclude<SearchScope, "essence">, string> = {
-  all: "", tech: "tech", patent: "patent", standard: "standard", paper: "paper", book: "book", general: "general,research", news: "news,thing,event",
-};
-const TYPE_SCOPE: Record<string, Exclude<SearchScope, "all" | "essence">> = {
-  patent: "patent", standard: "standard", paper: "paper", book: "book", general: "general", research: "general", news: "news", thing: "news", event: "news",
-};
+/** 画面の入口と資料の種類の選びから、API の types（カンマ区切り）。資料の種類を選ばなければ資料の全部。 */
+function typesFor(scope: Exclude<SearchScope, "essence">, kinds: readonly MaterialKind[]): string {
+  return scope === "all" ? "" : scope === "news" ? NEWS_TYPES.join(",") : (kinds.length ? kinds : MATERIAL_IDS).join(",");
+}
 const FIELD_LABEL: Record<string, string> = {
   title: "題名", abstract: "要約", claims: "請求項", problem: "課題", solution: "解決手段", effects: "効果", body: "本文", scope: "適用範囲", number: "番号",
 };
 const SHARD_KIND: Record<string, "patent" | "standard" | "news"> = { patents: "patent", standards: "standard", news: "news" };
+const API_TYPES: readonly string[] = [...MATERIAL_IDS, ...NEWS_TYPES];
 export const SEARCH_PER_PAGE = 20;
 const ESSENCE_LIMIT = 50;
-const ESSENCE_PREVIEW = 3;   // 「すべて」に出す知識の数
 
 function fromLibrary(item: LibraryItem): SearchHit {
   return {
     ref: item.ref, localRef: item.ref, noesisRef: "", origin: "local", protected: item.sensitivity !== "public" || item.ai_use !== "allowed",
-    material: "", kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" || item.category === "book" || item.category === "research" ? item.category : "general"),
+    kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" || item.category === "book" || item.category === "research" ? item.category : "general"),
     title: item.title, titleJa: item.title_ja, number: item.number, date: item.date,
     exact: Boolean(item.hit?.exact), relation: item.hit?.exact ? "exact" : "match",
     excerpt: item.hit && !item.hit.exact && item.hit.field !== "題名" ? item.hit.text : "", excerptField: item.hit?.field ?? "", page: item.hit?.page ?? null,
@@ -133,14 +128,14 @@ function fromLibrary(item: LibraryItem): SearchHit {
 
 function fromApi(it: ApiItem): SearchHit {
   const d = it.detail ?? {};
-  const kind = (["patent", "standard", "paper", "book", "general", "research", "news", "thing", "event"].includes(it.type) ? it.type : "general") as SearchKind;
+  const kind = (API_TYPES.includes(it.type) ? it.type : "general") as SearchKind;
   const field = (it.matched_fields ?? []).find((f) => FIELD_LABEL[f]);
   const plain = it.exact || field === "title" || field === "number" || it.excerpt.trim() === it.title.trim();
   const summary = kind === "patent" ? d.problem ?? "" : kind === "standard" ? d.scope ?? "" : "";
   return {
     ref: it.local_ref || (it.noesis_ref ? `noesis:${it.noesis_ref}` : it.ref), localRef: it.local_ref, noesisRef: it.noesis_ref,
     origin: it.origin.local && it.origin.noesis ? "both" : it.origin.noesis ? "noesis" : "local", protected: Boolean(it.protected),
-    kind, material: it.kind === "lecture" || it.kind === "code_ref" || it.kind === "benchmark" ? it.kind : "", title: it.title, titleJa: it.title_ja, number: d.number || d.isbn || d.doi || "", date: it.date,
+    kind, title: it.title, titleJa: it.title_ja, number: d.number || d.isbn || d.doi || "", date: it.date,
     exact: it.exact, relation: it.relation ?? (it.exact ? "exact" : "match"),
     // 題名・番号に当たっただけのときは抜粋を出さない（題名の繰り返しになる）
     excerpt: it.excerpt && it.excerpt !== summary && !plain ? it.excerpt : "", marks: it.excerpt_marks?.length && !plain ? it.excerpt_marks : undefined,
@@ -151,72 +146,82 @@ function fromApi(it: ApiItem): SearchHit {
   };
 }
 
-function fetchPage(q: string, scope: Exclude<SearchScope, "essence">, page: number, techKinds: TechKind[] = []): Promise<ApiResult> {
-  const params = new URLSearchParams({ q, page: String(page), per_page: String(SEARCH_PER_PAGE), drop_superseded: "true" });
-  if (SCOPE_TYPES[scope]) params.set("types", SCOPE_TYPES[scope]);
-  if (scope === "tech" && techKinds.length) params.set("kinds", techKinds.join(","));   // 全部外す（空）は技術の全部
+function fetchTypes(q: string, types: string, page: number, perPage = SEARCH_PER_PAGE): Promise<ApiResult> {
+  const params = new URLSearchParams({ q, page: String(page), per_page: String(perPage), drop_superseded: "true" });
+  if (types) params.set("types", types);
   if (page > 1) params.set("cumulative", "true");   // 続きは深く探し直して順位が動く。先頭から受け取り、画面が持っていない物だけを足す（切れ目で抜けない）
-  if (page === 1) params.set("related", "true");   // 上位の文書の書誌の関係（引用する・引用される・別の版）を 1 段だけ添える
+  if (page === 1 && perPage === SEARCH_PER_PAGE) params.set("related", "true");   // 上位の文書の書誌の関係（引用する・引用される・別の版）を 1 段だけ添える
   return api<ApiResult>(`/search?${params}`);
 }
 
-/* 同じ言葉の「すべて」の 1 ページ目（件数の元）と知識は、種類のタブを切り替える間は使い回す。 */
-const NO_ESSENCES: CrossSearchResult = { items: [], next_cursor: null, limit: ESSENCE_LIMIT, kinds: ESSENCE_KINDS };
-let shared: { query: string; all: Promise<ApiResult>; essences: Promise<CrossSearchResult> } | null = null;
+/* 同じ言葉の「すべて」の 1 ページ目（件数の元）と、Noesis だけにある種類（講座・参照コード・ベンチマーク）の件数は、入口・チップを切り替える間は使い回す。
+   Noesis だけの種類は「すべて」の浅い問いでは拾えないので、資料の入口で別に深く数える（0 件のチップを誤って隠さないため）。 */
+let shared: { query: string; all: Promise<ApiResult>; noesis?: Promise<ApiResult | null> } | null = null;
 function sharedFor(query: string) {
   if (shared?.query === query) return shared;
-  const all = fetchPage(query, "all", 1);
-  const essences = knowledgeApi.searchEssences(query, "", 0, ESSENCE_LIMIT).catch(() => NO_ESSENCES);   // 知識の件数は添えもの。読めなくても文書の結果は出す
-  const entry = { query, all, essences };
+  const all = fetchTypes(query, "", 1);
+  const entry: NonNullable<typeof shared> = { query, all };
   shared = entry;
   all.catch(() => { if (shared === entry) shared = null; });   // 失敗は覚えない（「もう一度」で問い直す）
   return entry;
+}
+function noesisCounts(entry: NonNullable<typeof shared>): Promise<ApiResult | null> {
+  entry.noesis ??= fetchTypes(entry.query, NOESIS_ONLY.join(","), 1, 1).catch(() => null);   // 添えもの。読めなくても結果は出す
+  return entry.noesis;
 }
 
 /** 資料を単位に探した 1 件（Patent の「公報」・Flow の「資料」が使う。手元の資料だけ） */
 export interface FoundDocument { ref: string; title: string; relation: string; passages: { text: string }[] }
 
 export const searchApi = {
-  /** 手元の資料を探す（串刺し検索 GET /search の手元だけ。規格の旧版は除き、上位の書誌の関係を添える）。2026-12-13 に POST /knowledge/find から替えた。 */
-  async findDocuments(query: string, scope: Exclude<SearchScope, "essence"> = "all", limit = 12): Promise<FoundDocument[]> {
+  /** 手元の資料を探す（串刺し検索 GET /search の手元だけ。規格の旧版は除き、上位の書誌の関係を添える）。types は資料の種類（空なら全部）。2026-12-13 に POST /knowledge/find から替えた。 */
+  async findDocuments(query: string, types: readonly string[] = [], limit = 12): Promise<FoundDocument[]> {
     const params = new URLSearchParams({ q: query.trim(), per_page: String(limit), source: "local", drop_superseded: "true", related: "true" });
-    if (SCOPE_TYPES[scope]) params.set("types", SCOPE_TYPES[scope]);
+    if (types.length) params.set("types", types.join(","));
     const r = await api<ApiResult>(`/search?${params}`);
     return [...r.items, ...(r.related ?? [])].filter((i) => i.local_ref)
       .map((i) => ({ ref: i.local_ref, title: i.title, relation: i.relation ?? (i.exact ? "exact" : "match"), passages: i.excerpt ? [{ text: i.excerpt }] : [] }));
   },
-  /** 言葉・番号で探す。scope は種類のタブ。essenceKind は知識の種類（scope が essence のときだけ効く）。page は文書の結果のページ（続きの読み込み）。 */
-  async search(query: string, scope: SearchScope = "all", essenceKind = "", page = 1, fresh = false, techKinds: TechKind[] = []): Promise<SearchResult> {
+  /** 言葉・番号で探す。scope は入口（すべて・資料・ニュース。要点はエキスパートだけ）。kinds は資料の種類のチップ（空＝資料の全部）。essenceKind は要点の種類（scope が essence のときだけ効く）。page は文書の結果のページ（続きの読み込み）。 */
+  async search(query: string, scope: SearchScope = "all", kinds: readonly MaterialKind[] = [], essenceKind = "", page = 1, fresh = false): Promise<SearchResult> {
     const q = query.trim();
     if (fresh && shared?.query === q) shared = null;
     const entry = sharedFor(q);
-    const [all, essences] = await Promise.all([entry.all, entry.essences]);
-    const counts: Record<SearchScope, number> = { all: 0, patent: 0, standard: 0, paper: 0, book: 0, general: 0, tech: 0, essence: essences.items.length, news: 0 };
-    for (const [type, n] of Object.entries(all.facets?.types ?? {})) { const tab = TYPE_SCOPE[type]; if (tab) counts[tab] += n; }
-    let shown = essences;
+    const all = await entry.all;
+    const byKind = Object.fromEntries(MATERIAL_IDS.map((k) => [k, 0])) as Record<MaterialKind, number>;
+    let news = 0;
+    for (const [type, n] of Object.entries(all.facets?.types ?? {})) { if (isMaterial(type)) byKind[type] += n; else if ((NEWS_TYPES as readonly string[]).includes(type)) news += n; }
     let got: ApiResult | null = all;
+    let essences: CrossSearchResult | null = null;
     if (scope === "essence") {
       got = null;
-      if (essenceKind) shown = await knowledgeApi.searchEssences(q, essenceKind, 0, ESSENCE_LIMIT);
-    } else if (scope !== "all" || page > 1) {
-      got = await fetchPage(q, scope, page, techKinds);
-      if (scope !== "all") counts[scope] = Math.max(counts[scope], got.total);   // その種類だけで探すと、「すべて」の上位に入らなかった分も出る
+      essences = await knowledgeApi.searchEssences(q, essenceKind, 0, ESSENCE_LIMIT).catch(() => ({ items: [], next_cursor: null, limit: ESSENCE_LIMIT, kinds: ESSENCE_KINDS }) as CrossSearchResult);
+    } else if (scope === "materials") {
+      const [deep, tech] = await Promise.all([fetchTypes(q, typesFor(scope, kinds), page), noesisCounts(entry)]);
+      got = deep;
+      for (const k of NOESIS_ONLY) byKind[k] = Math.max(byKind[k], tech?.facets?.types?.[k] ?? 0);
+      if (kinds.length === 1) byKind[kinds[0]] = Math.max(byKind[kinds[0]], deep.total);   // その種類だけで探すと、「すべて」の上位に入らなかった分も出る
+    } else if (scope === "news") {
+      got = await fetchTypes(q, typesFor(scope, kinds), page);
+      news = Math.max(news, got.total);
+    } else if (page > 1) {
+      got = await fetchTypes(q, "", page);
     }
-    counts.all = all.total + counts.essence;
+    const materials = MATERIAL_IDS.reduce((sum, k) => sum + byKind[k], 0);
     const items = got ? [...got.items, ...(got.related ?? [])].map(fromApi) : [];
     return {
-      query: q, scope, items, counts, essenceKinds: shown.kinds ?? ESSENCE_KINDS, essenceNext: shown.next_cursor,
-      essences: scope === "essence" ? shown.items : scope === "all" && page === 1 ? shown.items.slice(0, ESSENCE_PREVIEW) : [],
+      query: q, scope, items, counts: { all: all.total, materials, news, essence: essences?.items.length ?? 0, kinds: byKind },
+      essenceKinds: essences?.kinds ?? ESSENCE_KINDS, essenceNext: essences?.next_cursor ?? null, essences: essences?.items ?? [],
       page, more: got ? (got.more ?? got.page < got.pages) : false, noesis: got?.query.noesis ?? (got?.query.noesis_used ? "used" : "none"),
       notes: got?.notes ?? [], tookMs: got?.took_ms ?? 0,
     };
   },
-  /** 知識の続き（「もっと見る」）。 */
+  /** 要点の続き（「もっと見る」）。 */
   async moreEssences(query: string, essenceKind: string, cursor: number): Promise<{ items: CrossItem[]; next: number | null }> {
     const r = await knowledgeApi.searchEssences(query.trim(), essenceKind, cursor, ESSENCE_LIMIT);
     return { items: r.items, next: r.next_cursor };
   },
-  /** 知識を比べる（別の文献 2〜3 件の、承認済みの知識を種類ごとに並べる）。 */
+  /** 要点を比べる（別の文献 2〜3 件の、承認済みの要点を種類ごとに並べる）。 */
   compare: (refs: string[]) => knowledgeApi.compareEssences(refs),
   /** 入口: 分類ごとの件数と、新しく入った資料の数件。 */
   async overview(recent = 5): Promise<SearchOverview> {

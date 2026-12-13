@@ -26,6 +26,11 @@ const initial = (): Item[] => [
   { ...base, ref: "general:3", category: "general", title: "会議の議事録", source: "minutes.md" },
 ];
 
+/** 一般だけにする（最初は全部の種類。チップで一般を選ぶ）。 */
+async function onlyGeneral(library: import("@playwright/test").Locator) {
+  await library.getByRole("button", { name: /^一般 3$/ }).click();
+}
+
 async function stub(page: Page) {
   let rows = initial();
   let trash: { ref: string; item: Item }[] = [];
@@ -49,9 +54,10 @@ async function stub(page: Page) {
   await page.route(/\/api\/v1\/knowledge\/documents(\?.*)?$/, (route) => {
     const url = new URL(route.request().url());
     const category = url.searchParams.get("category") || "patent";
-    const scoped = rows.filter((r) => r.category === category);
+    const want = category.split(",");      // 種類は複数選べる（空は all＝全部）。2026-12-13
+    const scoped = rows.filter((r) => want.includes("all") || want.includes(r.category));
     if (url.searchParams.get("refs_only")) return route.fulfill({ json: { refs: scoped.flatMap((r) => [r.ref, ...((r.copies as { ref: string }[]) ?? []).map((c) => c.ref)]), rows: scoped.length, category } });
-    const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
+    const counts = { patent: 0, standard: 0, paper: 0, book: 0, lecture: 0, code_ref: 0, benchmark: 0, general: 0, research: 0 } as Record<string, number>;
     for (const r of rows) counts[r.category] += 1;
     return route.fulfill({ json: { items: scoped, total: scoped.length, page: 1, per_page: 50, pages: 1, category, sort: "newest", match: "strict", q: "", counts,
       facets: { sections: Object.fromEntries(Object.keys(SECTIONS).map((s) => [s, 0])), assignees: [], years: [], publishers: [], statuses: [] }, sections: SECTIONS, top: [] } });
@@ -82,9 +88,9 @@ for (const width of [1280, 390, 320]) {
     await establishSession(page, context);
     const sent = await stub(page);
     await page.goto("/knowledge");
-    await page.getByRole("button", { name: "資料", exact: true }).click();
+    await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     const library = page.getByTestId("library");
-    await library.getByRole("button", { name: /^一般 3$/ }).click();
+    await onlyGeneral(library);
     const list = library.getByTestId("library-list");
     await expect(list.getByRole("button")).toHaveCount(3);
     await photo(page, `${width}-1-一覧`);
@@ -127,10 +133,11 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await establishSession(page, context);
   const sent = await stub(page);
   await page.goto("/knowledge");
-  await page.getByRole("button", { name: "資料", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   const library = page.getByTestId("library");
   await expect(library.getByRole("button", { name: "ごみ箱", exact: true })).toHaveCount(0);   // 入口はエキスパートだけ
-  // 特許（まとめた行）: 写しのうち守る資料だけを外して消す
+  // 特許（まとめた行）: 最初は全部の種類なので、特許のチップで絞ってから。写しのうち守る資料だけを外して消す
+  await library.getByRole("button", { name: /^特許/ }).click();
   await library.getByRole("button", { name: "選ぶ", exact: true }).click();
   await library.getByTestId("library-list").getByRole("checkbox").check();
   await page.getByRole("button", { name: /^消す（2 件）$/ }).click();
@@ -141,7 +148,7 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await dialog.getByRole("button", { name: "消す（1 件）" }).click();
   expect(sent.delete).toEqual([["patents:1"]]);
   // 一般: この分類を全部選ぶ（確かめまで。ここでは消さない）
-  await library.getByRole("button", { name: /^一般 3$/ }).click();
+  await onlyGeneral(library);
   await library.getByRole("button", { name: "選ぶ", exact: true }).click();
   await page.getByRole("button", { name: "この分類を全部選ぶ" }).click();
   await expect(page.getByRole("button", { name: "消す（3 件）" })).toBeVisible();
@@ -163,9 +170,9 @@ test("長押しで選択に入る（390px）", async ({ page, context }) => {
   await establishSession(page, context);
   await stub(page);
   await page.goto("/knowledge");
-  await page.getByRole("button", { name: "資料", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   const library = page.getByTestId("library");
-  await library.getByRole("button", { name: /^一般 3$/ }).click();
+  await onlyGeneral(library);
   const row = library.getByTestId("library-list").getByRole("button", { name: /放熱の設計メモ/ });
   const box = (await row.boundingBox())!;
   await page.mouse.move(box.x + 40, box.y + 20);
