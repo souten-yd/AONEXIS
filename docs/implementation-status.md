@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-13 串刺し検索: 問いの性格で資料の種類に重みを付ける（feat/search-weights）
+
+- `knowledge/search_weights.py`: 問いの埋め込み（検索で作ったものを使い回す）を、5 つの性格（理論・実装・検証・最新・背景）の見本の文の埋め込みと比べ、softmax で性格の重みを出して、資料の種類（講座・本・論文／参照の実装／ベンチマーク／ニュース・出来事／一般・物）への係数 0.7〜1.5 にする。性格→種類の対応は `INTENT_KINDS` の 1 か所。語の表は持たない。決め手が弱い・埋め込みが無い・見本がまだ無い（初回は裏で作る）ときは均等。LLM は呼ばない。
+- 既定: AI の道（consumer が local・cloud。MCP・開発の文脈・アシスタント）だけ入。画面（human）は人が分野を選ぶので入れない（利用者「通常検索は分野ごとに選択できる」）。`Params.intent_weights` で明示できる。
+- 物差し v1（100 問を調整用 60・評価用 40 に分け、値は調整用だけで決めた）: 評価用で MRR 0.357→0.448（実装 0.10→0.27・検証 0.44→0.52・背景 0.47→0.56・最新は下がらない）・R@10 0.483→0.504（揺れの範囲）・時間は増えない。
+- もう 1 つの候補「資料の種類ごとの新しさの減衰」は、効果が無かった（R@10 +0.01・MRR ±0）ので入れなかった。
+- 評価: `~/ControlDeck-評価/2026-12-13-第二の脳の手法/重みの評価.md`。試験: `tests/test_search_weights.py`。
+
 ## 2026-12-13 国会図書館（NDL）専用のコードを削除（chore/remove-ndl）
 
 - 利用者の決定「国会図書館関係のコードは不要」。データは 12/12 に Noesis で削除済み。
@@ -7770,8 +7778,3 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - `POST /knowledge/find` を廃止。画面（Patent の「公報」・Knowledge の Flow の「資料」）は `searchApi.findDocuments`（串刺し検索 `GET /search`・手元だけ・規格の旧版を除く・書誌の関係つき）へ替えた。`knowledge/federated.py` の `search`・`merge`・`_local_row`・`_noesis_row` を削除（`fetch_noesis`・`fetch_doc_candidates`・`noesis_allowed`・`enabled`・`local_idents` は串刺し検索・開発の文脈が使うので残す）。
 - 影の読み（`noesis_shadow`・`noesis_shadow_eval`・`GET /news/hub/shadow`・診断「Noesis の影の読み」・設定 `shadow_read`・画面のスイッチ）を廃止。設定ファイルに `shadow_read` が残っていても `news.settings.normalize` が読み捨てる。
 - `atlas_queue.queue_loop` の空回りをやめた。待ちが無いときは眠り、待ちが足されたとき（`enqueue`・再開・取り込む）に起こす（別スレッドからでも可）。別のプロセス（CLI の backfill）で足された分のために 5 分ごとだけ見回る。
-
-## 2026-12-13 串刺し検索の重み付け 2 候補（切り替え式・既定は切）
-- `knowledge/search_weights.py`: A 新しさの減衰（`Params.recency`・資料の種類ごとの半減期・床 0.5）と B 問いの性格による種類の重み（`Params.intent_weights`・見本の文との埋め込みの近さ・性格→種類の対応 `INTENT_KINDS` は 1 か所）。LLM なし・掛け算だけ。unified_search は並べ直しの後の final に掛ける。
-- 物差し（unified_search_eval の `u_full_rec`・`u_full_int`・`u_full_both`）: 評価用 40 問で B は MRR 0.357→0.448・R@10 0.483→0.504（揺れの範囲）・時間は増えない。A は効果なし。評価は ~/ControlDeck-評価/2026-12-13-第二の脳の手法/重みの評価.md。既定を入にするかは司令塔の判断。
-- 試験: `tests/test_search_weights.py`。

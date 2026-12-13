@@ -148,9 +148,7 @@ SYSTEMS = {
     "u_idx": _unified(index=True, translate=False, rerank=False),
     "u_trans": _unified(index=True, translate=True, rerank=False),
     "u_full": _unified(index=True, translate=True, rerank=True),
-    "u_full_rec": _unified(index=True, translate=True, rerank=True, recency=True),
     "u_full_int": _unified(index=True, translate=True, rerank=True, intent_weights=True),
-    "u_full_both": _unified(index=True, translate=True, rerank=True, recency=True, intent_weights=True),
 }
 
 

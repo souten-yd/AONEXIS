@@ -1,4 +1,4 @@
-"""串刺し検索の重み付け（knowledge/search_weights・unified_search の Params.recency / intent_weights）。
+"""串刺し検索の重み付け（knowledge/search_weights・unified_search の Params.intent_weights。新しさの減衰は効果が無く入れなかった）。
 
 目的（根拠: 2026-12-13 利用者「検索の重み付けできないか？技術要素とか最新情報とか」「軽量な検索方法」。評価は ~/ControlDeck-評価/2026-12-13-第二の脳の手法/重みの評価.md）:
 - A 新しさの減衰: 種類ごとの半減期で係数が下がり、床より下がらず、日付なし・減衰なしの種類は 1.0 のこと。
@@ -15,19 +15,6 @@ import pytest
 from app.knowledge import search_weights as W, unified_search as U
 
 TODAY = dt.date(2026, 12, 13)
-
-
-def test_recency_halves_decays_to_floor_and_skips_undated_or_timeless():
-    assert W.recency_factor("news", "2026-12-13", TODAY) == pytest.approx(1.0)
-    half = W.recency_factor("news", "2026-09-14", TODAY)          # 半減期 90 日ちょうど → 床と 1 の中間
-    assert half == pytest.approx(0.5 + 0.5 * 0.5, abs=0.01)
-    assert W.recency_factor("news", "2000-01-01", TODAY) == pytest.approx(W.RECENCY_FLOOR, abs=0.001)
-    assert W.recency_factor("news", "2000-01-01", TODAY) >= W.RECENCY_FLOOR
-    assert W.recency_factor("news", "", TODAY) == 1.0 and W.recency_factor("news", "不明", TODAY) == 1.0
-    for kind in ("lecture", "book", "standard", "benchmark", "code_ref"):
-        assert W.recency_factor(kind, "1990-01-01", TODAY) == 1.0
-    assert W.recency_factor("patent", "2026-01-01", TODAY) > W.recency_factor("news", "2026-01-01", TODAY)      # 特許は減るのが遅い
-    assert W.recency_factor("news", "2026", TODAY) < 1.0                                                          # 年だけの日付も読める
 
 
 def test_material_kind_reads_the_ident_not_the_wording():
@@ -69,13 +56,15 @@ def test_kind_factors_follow_the_single_table_and_stay_in_range():
     assert all(v == pytest.approx(1.0) for v in flat.values())
 
 
-def test_params_default_off_and_search_unchanged_when_off(monkeypatch):
+def test_intent_weights_default_on_only_for_the_ai_paths():
+    # 目的: 問いの性格の重みは、AI の道（consumer が local・cloud）だけ既定で入。画面（human）は人が分野を選ぶので入れない。明示の指定が勝つ。
+    # 根拠: 物差し v1（評価用 40 問）で MRR 0.357→0.448・時間は増えない。2026-12-13 利用者「通常検索は分野ごとに選択できると思うので」。
     p = U.Params(q="x")
-    assert p.recency is False and p.intent_weights is False
-    assert U._cache_key(p) != U._cache_key(U.Params(q="x", recency=True)) != U._cache_key(U.Params(q="x", intent_weights=True))
+    assert p.intent_weights is None
+    assert U._cache_key(p) != U._cache_key(U.Params(q="x", intent_weights=True))
 
 
-def test_search_applies_recency_and_intent_only_when_on(monkeypatch):
+def test_search_unchanged_without_vector_or_for_the_screen(monkeypatch):
     import shutil
 
     from app.config import data_dir
@@ -95,9 +84,7 @@ def test_search_applies_recency_and_intent_only_when_on(monkeypatch):
     def run(**kw):
         return asyncio.run(U.search(U.Params(q="冷却ファン", rerank=False, translate=False, noesis=False, **kw), use_cache=False))
 
-    base, off = run(), run(recency=False, intent_weights=False)
+    base, off = run(), run(intent_weights=False)                   # 画面（human）の既定は重みなし
     assert base["items"][0]["score"] == off["items"][0]["score"]
-    on = run(recency=True)                                         # 2000 年の特許は床へ近づく
-    assert on["items"][0]["score"]["final"] < base["items"][0]["score"]["final"]
     # 埋め込みが無い（vector None）ときは intent_weights を入にしても点が変わらない
     assert run(intent_weights=True)["items"][0]["score"] == base["items"][0]["score"]

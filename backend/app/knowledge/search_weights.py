@@ -1,15 +1,14 @@
-"""串刺し検索の重み付け（2026-12-13）。LLM を呼ばず、掛け算だけで順位を整える 2 つの候補（どちらも既定は切。物差しで効くと測れたものだけ入にする）。
+"""串刺し検索の重み付け（2026-12-13）。LLM を呼ばず、掛け算だけで順位を整える。
 
-A. 新しさの減衰（recency）: 資料の種類ごとの半減期で、最終の点に係数を掛ける。ニュース・出来事は短め（調整用 60 問で 30 日より 90 日が良かった）、特許・論文は長く、講座・本・規格・
-   ベンチマーク・参照の実装は減衰なし。床があるので古い資料は消えない。日付が無い候補は 1.0。
-B. 問いの性格による種類の重み（intent_weights）: 問いの埋め込み（検索ですでに作ったもの）を、5 つの性格の見本の文の埋め込みと比べ、
+問いの性格による種類の重み（intent_weights。AI の道で既定 入・画面は人が分野を選ぶ）: 問いの埋め込み（検索ですでに作ったもの）を、5 つの性格の見本の文の埋め込みと比べ、
    softmax で性格の重みを出して、資料の種類への係数にする。語の表で切り替えない（見本の文との近さだけ）。決め手が弱い問いは均等（係数 1.0）。
    性格→資料の種類の対応は INTENT_KINDS の 1 か所だけ（画面の分野の選択もこの表を読む）。
+   物差し v1（評価用 40 問）: MRR 0.357→0.448（実装 0.10→0.27）・時間は増えない。
+   もう 1 つの候補だった「新しさの減衰」（資料の種類ごとの半減期）は、同じ物差しで効果が無かったので入れなかった（R@10 +0.01・MRR ±0。評価の置き場 重みの評価.md）。
 """
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import logging
 import math
 
@@ -25,32 +24,6 @@ def material_kind(c) -> str:
         if ident.startswith(prefix):
             return kind
     return c.type
-
-
-# ---- A. 新しさ ----
-HALF_LIFE_DAYS: dict[str, float] = {"news": 90.0, "event": 90.0, "thing": 365.0, "patent": 1095.0, "paper": 1095.0}   # 載っていない種類は減衰なし
-RECENCY_FLOOR = 0.5
-
-
-def _parse_day(value: str) -> dt.date | None:
-    v = (value or "")[:10]
-    try:
-        parts = [int(x) for x in v.split("-")]
-        return dt.date(parts[0], parts[1] if len(parts) > 1 else 1, parts[2] if len(parts) > 2 else 1)
-    except (ValueError, IndexError):
-        return None
-
-
-def recency_factor(kind: str, date: str, today: dt.date | None = None, floor: float | None = None, half_lives: dict | None = None) -> float:
-    hl = (half_lives or HALF_LIFE_DAYS).get(kind)
-    if not hl:
-        return 1.0
-    d = _parse_day(date)
-    if d is None:
-        return 1.0
-    age = max(0, ((today or dt.date.today()) - d).days)
-    f = RECENCY_FLOOR if floor is None else floor
-    return f + (1.0 - f) * 0.5 ** (age / hl)
 
 
 # ---- B. 問いの性格 ----
