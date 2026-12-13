@@ -27,7 +27,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
-from app.knowledge import documents, federated, library, search_index, store, textproc
+from app.knowledge import documents, federated, library, search_index, search_weights, store, textproc
 
 logger = logging.getLogger("control_deck.knowledge.unified_search")
 
@@ -450,6 +450,7 @@ class Params:
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
+    intent_weights: bool | None = None     # 問いの性格による資料の種類の重み（search_weights）。None＝AI の道（consumer が local・cloud）だけ入。画面（human）は人が分野を選ぶので入れない（2026-12-13 利用者）
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
@@ -963,7 +964,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative)
+            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -1023,6 +1024,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     embed_task = asyncio.ensure_future(embed()) if want_local else None
     q_en, tstate = ("", "off")
     degraded = False
+    vector, model = None, ""
     local: dict[str, Cand] = {}
     info: dict = {}
     if want_local:
@@ -1175,6 +1177,15 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     else:
         for c in pool:
             c.final = c.rrf + (NAME_BOOST if c.named else 0.0)
+    use_intent = p.intent_weights if p.intent_weights is not None else p.consumer != "human"
+    if use_intent and p.sort == "relevance" and vector is not None:
+        # 物差し v1（評価用 40 問）で MRR 0.357→0.448・時間は増えない（2026-12-13）。LLM は呼ばない（問いの埋め込みを使い回す）
+        if model in search_weights._exemplar_vecs:
+            factors = search_weights.kind_factors(search_weights.intent_weights(vector, model))
+            for c in pool:
+                c.final *= factors.get(search_weights.material_kind(c), 1.0)
+        else:
+            search_weights.prepare_in_background(model)      # 見本の埋め込みは裏で作る（この問いは重みなし）
     if p.sort == "newest":
         pool.sort(key=lambda c: (_row_date(c), c.final), reverse=True)
     else:
