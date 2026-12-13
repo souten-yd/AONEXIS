@@ -42,7 +42,7 @@ export function DocTools({ doc, onOpen, initial = null }: {
     body: <div className={`space-y-5 ${flat}`}><DocTranslate doc={doc} /><FullTranslate docRef={doc.ref} /></div>,
   });
   if (aiOk) tools.push({
-    id: "essence", title: "知識を抜き出す", hint: "課題・原理・効果などを抜き出す。確かめて承認すると「探す」の知識に出る",
+    id: "essence", title: "要点を抜き出す", hint: "課題・原理・効果などを抜き出す。確かめて承認すると、この資料の要点として残る（エキスパートの「探す」の「要点」にも出る）",
     body: <div className="[&>section>h3]:hidden"><EssenceSection key={doc.ref} docRef={doc.ref} aiUse={doc.ai_use} /></div>,
   });
   tools.push({

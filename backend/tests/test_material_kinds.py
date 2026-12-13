@@ -107,3 +107,11 @@ def test_consumers_see_lecture_by_their_own_range():
     lecture = {"ident": "ocw:mit/1", "sensitivity": "public", "ai_use": "local_only"}
     assert noesis_tools.doc_visible(lecture, "human") and noesis_tools.doc_visible(lecture, "local") and not noesis_tools.doc_visible(lecture, "cloud")
     assert not noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, "human") and not noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, "local")
+
+
+def test_frontend_definition_is_generated_from_the_table():
+    """画面（frontend/src/api/materialKinds.generated.ts）は表から作った 1 つの定義だけを読む。表を変えたら `python -m app.knowledge.material_kinds --write` で作り直す。"""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / material_kinds.TS_PATH
+    assert path.read_text(encoding="utf-8") == material_kinds.render_ts()

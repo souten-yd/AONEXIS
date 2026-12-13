@@ -74,3 +74,30 @@ def table() -> dict:
     return {"materials": [{"id": k.id, "label": k.label, "source": k.source} for k in MATERIALS],
             "news": {"types": list(NEWS_TYPES), "label": NEWS_LABEL},
             "scopes": [{"id": "all", "label": "すべて"}, {"id": "materials", "label": "資料"}, {"id": "news", "label": NEWS_LABEL}]}
+
+
+# ---- 画面（frontend）への受け渡し: 生成された 1 つの定義 ----
+TS_PATH = "frontend/src/api/materialKinds.generated.ts"
+
+
+def render_ts() -> str:
+    """frontend/src/api/materialKinds.generated.ts の中身。画面は読み替えの表を自前で持たず、これを読む。変えたら `python -m app.knowledge.material_kinds --write` で作り直す（試験が一致を確かめる）。"""
+    rows = ",\n".join(f'  {{ id: "{k.id}", label: "{k.label}", source: "{k.source}" }}' for k in MATERIALS)
+    news = ", ".join(f'"{t}"' for t in NEWS_TYPES)
+    return ("// 生成物: backend/app/knowledge/material_kinds.py の表から作る。手で直さない（python -m app.knowledge.material_kinds --write）。\n"
+            f"export const MATERIAL_KINDS = [\n{rows},\n] as const;\n"
+            f"export const NEWS_TYPES = [{news}] as const;\n"
+            f'export const NEWS_LABEL = "{NEWS_LABEL}";\n')
+
+
+if __name__ == "__main__":      # python -m app.knowledge.material_kinds --write | --check
+    import sys
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[3] / TS_PATH
+    if "--write" in sys.argv:
+        path.write_text(render_ts(), encoding="utf-8")
+    elif "--check" in sys.argv:
+        sys.exit(0 if path.exists() and path.read_text(encoding="utf-8") == render_ts() else 1)
+    else:
+        print(render_ts(), end="")

@@ -1,4 +1,8 @@
-/** 資料: 分類（特許・規格・論文・一般）ごとに、取り込んだ文書を一覧して絞り込む。最初に開くのは特許の一覧。
+/** 資料: 種類（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）ごとに、取り込んだ文書を一覧して絞り込む。最初に開くのは特許の一覧。
+ *
+ *  - 2026-12-13 の整理: 種類は「探す」の資料のチップと同じ表・同じ名前・同じ並び（api/materialKinds.ts）。複数選べて、全部外すと資料の全部。件数 0 の種類は隠す。
+ *    講座・参照コード・ベンチマークは手元に文書が無く、Noesis の一覧を同じ表に並べる（題・種類・出どころ・家の中だけの印。開くと Noesis の小さなシート）。
+ *    1 つだけ選んだときは種類ごとの列と絞り込み（大分類・発行元など）、複数のときは共通の列。
  *
  *  - 上の欄は一覧の絞り込み（打つと下の一覧がすぐ絞られ、分類のタブに「その言葉が当たる件数」が出る）。
  *    言葉で探す窓（結果の抜粋・知識・ニュース）は「探す」だけ。ここからは「すべての種類から探す」で移る（2026-12-02 の整理）。
@@ -11,15 +15,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, type LibraryCategory, type LibraryItem, type LibraryPage } from "../../../api/knowledge";
+import { MATERIAL_LABEL, toggleMaterial } from "../../../api/materialKinds";
+import { NoesisPreview, type NoesisPreviewHit } from "../NoesisPreview";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconPlus, IconSearch, IconTrash, IconX } from "../../../components/icons";
-import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
+import { Skeleton, secondaryButtonClass } from "../../../components/ui";
 import { useAuth } from "../../../stores";
 import { AddStandardSheet } from "./AddStandardSheet";
 import { AddBookSheet } from "./AddBookSheet";
 import { AutoSaveToggle } from "./ResearchView";
 import { DeleteConfirm, TrashSheet, groupOf } from "./DeleteDocs";
-import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
+import { CATEGORIES, CATEGORY_LABEL, CategoryBadge, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
 
 const PER_PAGE = 50;
 const selectClass = "min-h-11 min-w-0 rounded-xl border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -31,7 +37,12 @@ const COLUMNS: Record<LibraryCategory, string> = {
   book: "md:grid-cols-[minmax(0,1fr)_12rem_5rem_4.5rem]",
   general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
   research: "md:grid-cols-[minmax(0,1fr)_9rem_6rem]",
+  lecture: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  code_ref: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  benchmark: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
 };
+const MIXED_COLUMNS = "md:grid-cols-[10rem_minmax(0,1fr)_10rem_6rem]";   // 複数の種類を選んだとき（種類の札・題名・出どころ・日付）
+const MIXED_HEAD = ["種類・番号", "題名・要約", "置き場所・出どころ", "日付"];
 const HEAD: Record<LibraryCategory, string[]> = {
   patent: ["公報番号", "題名・要約", "出願人", "公開日"],
   standard: ["発行元・番号", "題名・要約", "版", "状態"],
@@ -39,6 +50,9 @@ const HEAD: Record<LibraryCategory, string[]> = {
   book: ["題名・要約", "著者・出版社", "年", "章"],
   general: ["題名・要約", "置き場所", "取り込み"],
   research: ["問い・答え", "根拠・主張", "調べた日"],
+  lecture: ["題名", "出どころ", "日付"],
+  code_ref: ["題名", "出どころ", "日付"],
+  benchmark: ["題名", "出どころ", "日付"],
 };
 const EMPTY_TEXT: Record<LibraryCategory, string> = {
   patent: "特許公報はまだありません。Patent の「公報」で取得するか、「入れる」から入れると、ここに並びます。",
@@ -47,6 +61,9 @@ const EMPTY_TEXT: Record<LibraryCategory, string> = {
   book: "本はまだありません。「本を入れる」から DRM の無い PDF・EPUB を入れると、章ごとに読み取ってここに並びます。",
   general: "一般の資料はまだありません。「入れる」から入れると、ここに並びます。",
   research: "調査はまだありません。AI アシスタントで Web 調査などをすると、答えと根拠の資料がここに入ります。",
+  lecture: "講座はまだありません。Noesis とつながると、Noesis の技術の分野にある講座がここに並びます。",
+  code_ref: "参照コードはまだありません。Noesis とつながると、Noesis のソフトウェアの分野にある参照コードがここに並びます。",
+  benchmark: "ベンチマークはまだありません。Noesis とつながると、Noesis のソフトウェアの分野にあるベンチマークがここに並びます。",
 };
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -55,18 +72,22 @@ function useDebounced<T>(value: T, ms: number): T {
   return out;
 }
 
-export function Library({ category, onCategory, onOpen, onManage, onSearchAll }: {
-  category: LibraryCategory;
-  onCategory: (category: LibraryCategory) => void;
+export function Library({ categories, onCategories, onOpen, onManage, onSearchAll }: {
+  /** 選んでいる種類（空＝資料の全部） */
+  categories: LibraryCategory[];
+  onCategories: (categories: LibraryCategory[]) => void;
   onOpen: (ref: string) => void;
   onManage: () => void;
   /** 絞り込みの言葉を持って「探す」へ移る */
   onSearchAll: (q: string) => void;
 }) {
   const can = useAuth((s) => s.can);
+  const single: LibraryCategory | null = categories.length === 1 ? categories[0] : null;   // 1 つだけ選んだとき: 種類ごとの列と絞り込み
+  const category = categories.join(",");
+  const [remote, setRemote] = useState<NoesisPreviewHit | null>(null);   // Noesis にだけある資料（講座など）の小さなシート
   const [adding, setAdding] = useState(false);
-  const addStandard = category === "standard" && can("workflows.edit");
-  const addBook = category === "book" && can("workflows.edit");
+  const addStandard = single === "standard" && can("workflows.edit");
+  const addBook = single === "book" && can("workflows.edit");
   const [addingBook, setAddingBook] = useState(false);
   const [text, setText] = useState("");
   const q = useDebounced(text.trim(), 220);
@@ -87,7 +108,7 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
   useEffect(() => setPage(1), [q, category, filters, sort, broad]);
   useEffect(() => { setFilters(EMPTY_FILTERS); setSelected(new Set()); }, [category]);
   useEffect(() => { if (!q) { setBroad(false); setSort(""); } }, [q]);
-  const query = { category, q, ...filters, sort, match: broad ? "broad" : "strict", page, per_page: PER_PAGE };
+  const query = { category: category || "all", q, ...filters, sort, match: broad ? "broad" : "strict", page, per_page: PER_PAGE };
   const { data, isFetching, isError, refetch } = useQuery({
     queryKey: ["knowledge-library", query], queryFn: () => knowledgeApi.library(query), placeholderData: keepPreviousData, staleTime: 15_000,
   });
@@ -112,8 +133,12 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean }>({ timer: 0, x: 0, y: 0, fired: false });
   const clearPress = () => window.clearTimeout(press.current.timer);
   const pressProps = (item: LibraryItem) => ({
-    onClick: () => { if (press.current.fired) { press.current.fired = false; return; } if (selecting) toggleRow(item); else onOpen(item.ref); },
-    ...(canDelete ? {
+    onClick: () => {
+      if (press.current.fired) { press.current.fired = false; return; }
+      if (item.origin === "noesis") setRemote({ noesisRef: item.ref, title: item.title, titleJa: "", media: item.source ?? "", date: item.date, url: "", excerpt: "", summary: "", kindLabel: MATERIAL_LABEL[item.category], ident: item.ident, localOnly: item.local_only });
+      else if (selecting) toggleRow(item); else onOpen(item.ref);
+    },
+    ...(canDelete && item.origin !== "noesis" ? {
       onPointerDown: (e: React.PointerEvent) => {
         press.current.fired = false; press.current.x = e.clientX; press.current.y = e.clientY; clearPress();
         press.current.timer = window.setTimeout(() => { press.current.fired = true; setSelecting(true); setSelected((cur) => new Set([...cur, ...rowRefs(item)])); }, 500);
@@ -123,6 +148,8 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
       onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
     } : {}),
   });
+  // 件数 0 の種類は隠す（選んでいるもの・全部 0 のときは隠さない）
+  const shownKinds = !data || CATEGORIES.every(([id]) => data.counts[id] === 0) ? CATEGORIES : CATEGORIES.filter(([id]) => data.counts[id] > 0 || categories.includes(id));
   const typing = text.trim() !== q || (isFetching && Boolean(q));
   return (
     <div data-testid="library" className="space-y-3">
@@ -147,14 +174,22 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
         )}
       </div>
       <div ref={top} className="scroll-mt-16">
-        <SegmentedTabs ariaLabel="分類" value={category} onChange={onCategory}
-          tabs={CATEGORIES.map(([id, label]) => [id, data ? `${label} ${data.counts[id].toLocaleString()}` : label] as const)} />
+        <div role="group" aria-label="資料の種類" data-testid="library-kinds" className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
+          {shownKinds.map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={categories.includes(id)} data-kind={id} onClick={() => onCategories(toggleMaterial(categories, id))}
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition md:min-h-9 ${categories.includes(id)
+                ? "border-accent-500 bg-accent-50 font-medium text-accent-800 dark:border-accent-400 dark:bg-accent-500/15 dark:text-accent-200"
+                : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"}`}>
+              {label}{data && <span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{data.counts[id].toLocaleString()}</span>}
+            </button>
+          ))}
+        </div>
       </div>
-      {category === "book" && (
+      {single === "book" && (
         <p data-testid="book-policy" className="text-xs text-zinc-500">本は機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>
       )}
-      {category === "research" && <AutoSaveToggle canEdit={can("workflows.edit")} />}
-      {data && <Filters data={data} category={category} filters={filters} set={set} />}
+      {single === "research" && <AutoSaveToggle canEdit={can("workflows.edit")} />}
+      {data && single && <Filters data={data} category={single} filters={filters} set={set} />}
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
         <p className="num" aria-live="polite" data-testid="library-total">
           {data ? `${data.total.toLocaleString()} 件${q ? `（「${q}」）` : ""}` : " "}
@@ -185,26 +220,27 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
       ) : !data ? (
         <div className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}</div>
       ) : data.items.length === 0 ? (
-        <Empty data={data} category={category} q={q} filtered={filtered} broad={broad}
-          onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategory={onCategory} onManage={onManage}
+        <Empty data={data} categories={categories} q={q} filtered={filtered} broad={broad}
+          onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategories={onCategories} onManage={onManage}
           onAddStandard={addStandard ? () => setAdding(true) : undefined} onAddBook={addBook ? () => setAddingBook(true) : undefined} />
       ) : (
         <div className={`overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
-          <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${COLUMNS[category]}`}>
-            {HEAD[category].map((h) => <span key={h}>{h}</span>)}
+          <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
+            {(single ? HEAD[single] : MIXED_HEAD).map((h) => <span key={h}>{h}</span>)}
           </div>
           <ul data-testid="library-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {data.items.map((item) => (
               <li key={item.ref} className="flex items-stretch [content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
-                {selecting && (
+                {selecting && item.origin === "noesis" && <span aria-hidden className="w-11 shrink-0" />}
+                {selecting && item.origin !== "noesis" && (
                   <label className="grid w-11 shrink-0 cursor-pointer place-items-center">
                     <input type="checkbox" className="h-5 w-5 accent-accent-600" checked={selected.has(item.ref)} onChange={() => toggleRow(item)}
                       aria-label={`選ぶ: ${item.number} ${item.title_ja || item.title}`.trim()} />
                   </label>
                 )}
                 <button type="button" {...pressProps(item)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
-                  className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${COLUMNS[category]}`}>
-                  <Row item={item} q={q} expert={expert} />
+                  className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
+                  {single ? <Row item={item} q={q} expert={expert} /> : <MixedRow item={item} q={q} expert={expert} />}
                 </button>
               </li>
             ))}
@@ -232,6 +268,7 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
       {trashOpen && <TrashSheet onClose={() => setTrashOpen(false)} />}
       {adding && <AddStandardSheet onClose={() => setAdding(false)} />}
       {addingBook && <AddBookSheet onClose={() => setAddingBook(false)} />}
+      {remote && <NoesisPreview hit={remote} onClose={() => setRemote(null)} />}
     </div>
   );
 }
@@ -337,8 +374,48 @@ function Body({ item, q }: { item: LibraryItem; q: string }) {
   );
 }
 
+/** Noesis にだけある資料（講座・参照コード・ベンチマーク）の行: 題・出どころ・日付と、家の中だけの印。 */
+function NoesisBody({ item, q }: { item: LibraryItem; q: string }) {
+  return (
+    <span className="min-w-0">
+      <span className="block text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{q ? <Highlight text={item.title || "（題名なし）"} query={q} /> : item.title || "（題名なし）"}</span>
+      <span className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="library-noesis-marks">
+        <span className="inline-flex items-center rounded-md border border-teal-300 px-1.5 py-px text-[10px] font-medium text-teal-700 dark:border-teal-700 dark:text-teal-300">Noesis</span>
+        {item.local_only && <span className="inline-flex items-center rounded-md border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-200" title="クラウドの AI へ出しません">家の中だけ</span>}
+      </span>
+    </span>
+  );
+}
+
+/** 複数の種類を選んだとき（または全部）の共通の行: 種類の札と番号・題名・置き場所か出どころ・日付。 */
+function MixedRow({ item, q, expert }: { item: LibraryItem; q: string; expert: boolean }) {
+  const dash = <span className="text-zinc-300 dark:text-zinc-600">—</span>;
+  const date = item.date || (item.created ? new Date(item.created * 1000).toLocaleDateString("ja-JP") : "");
+  return (
+    <>
+      <span className="flex min-w-0 items-center gap-2">
+        <CategoryBadge category={item.category} />
+        <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number}</span>
+        <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{date}</span>
+      </span>
+      {item.origin === "noesis" ? <NoesisBody item={item} q={q} /> : <Body item={item} q={q} />}
+      <span className="min-w-0 truncate text-xs text-zinc-500">{item.origin === "noesis" ? item.source || dash : expert ? item.collection : item.source && item.source !== item.title ? item.source : item.collection}</span>
+      <span className="num hidden text-xs text-zinc-500 md:block">{date || dash}</span>
+    </>
+  );
+}
+
 function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolean }) {
   const dash = <span className="text-zinc-300 dark:text-zinc-600">—</span>;
+  if (item.origin === "noesis") {
+    return (
+      <>
+        <NoesisBody item={item} q={q} />
+        <span className="min-w-0 truncate text-xs text-zinc-500">{item.source || dash}</span>
+        <span className="num text-xs text-zinc-500">{item.date || dash}</span>
+      </>
+    );
+  }
   if (item.category === "patent") {
     return (
       <>
@@ -401,16 +478,18 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
   );
 }
 
-function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage, onAddStandard, onAddBook }: {
-  data: LibraryPage; category: LibraryCategory; q: string; filtered: boolean; broad: boolean;
-  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void; onAddStandard?: () => void; onAddBook?: () => void;
+function Empty({ data, categories, q, filtered, broad, onBroad, onClear, onCategories, onManage, onAddStandard, onAddBook }: {
+  data: LibraryPage; categories: LibraryCategory[]; q: string; filtered: boolean; broad: boolean;
+  onBroad: () => void; onClear: () => void; onCategories: (c: LibraryCategory[]) => void; onManage: () => void; onAddStandard?: () => void; onAddBook?: () => void;
 }) {
-  const others = CATEGORIES.filter(([id]) => id !== category && data.counts[id] > 0);
+  const category = categories.length === 1 ? categories[0] : null;
+  const label = categories.length ? categories.map((c) => CATEGORY_LABEL[c]).join("・") : "資料";
+  const others = CATEGORIES.filter(([id]) => !categories.includes(id) && data.counts[id] > 0);
   if (!q && !filtered) {
     return (
       <Notice>
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-accent-600/10 text-2xl" aria-hidden>📚</span>
-        <p className="max-w-md leading-relaxed">{EMPTY_TEXT[category]}</p>
+        <p className="max-w-md leading-relaxed">{category ? EMPTY_TEXT[category] : "資料はまだありません。「入れる」から入れると、ここに並びます。"}</p>
         {category === "book" && <p className="max-w-md text-xs text-zinc-500">機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>}
         {category === "standard" ? (onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>)
           : category === "book" && onAddBook ? <button type="button" className={secondaryButtonClass} onClick={onAddBook}>本を入れる</button>
@@ -420,11 +499,11 @@ function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategor
   }
   return (
     <Notice>
-      <p>{q ? `「${q}」に当たる${CATEGORY_LABEL[category]}は${filtered ? "、この絞り込みでは" : ""}ありません。` : `この絞り込みに当たる${CATEGORY_LABEL[category]}はありません。`}</p>
+      <p>{q ? `「${q}」に当たる${label}は${filtered ? "、この絞り込みでは" : ""}ありません。` : `この絞り込みに当たる${label}はありません。`}</p>
       <div className="flex flex-wrap justify-center gap-2">
         {filtered && <button type="button" className={secondaryButtonClass} onClick={onClear}>絞り込みを外す</button>}
         {q && others.map(([id, label]) => (
-          <button key={id} type="button" className={secondaryButtonClass} onClick={() => onCategory(id)}>{label}に {data.counts[id].toLocaleString()} 件</button>
+          <button key={id} type="button" className={secondaryButtonClass} onClick={() => onCategories([id])}>{label}に {data.counts[id].toLocaleString()} 件</button>
         ))}
         {q && !broad && <button type="button" className={secondaryButtonClass} onClick={onBroad}>意味の近い文書も探す</button>}
       </div>

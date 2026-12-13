@@ -1,5 +1,6 @@
 /** ナレッジ（横断検索・文書・規格・PDF の取り込み）API の型。backend/app/knowledge/router.py と対になる。 */
 import { api, uploadFile } from "./client";
+import type { MaterialKind } from "./materialKinds";
 
 /** 端末から送ったファイル（POST /knowledge/uploads の戻り）。kind は中身で確かめた種類。 */
 export interface UploadedFile { upload_id: string; name: string; bytes: number; kind: "pdf" | "epub" | "text" }
@@ -115,7 +116,7 @@ export interface LayoutSummary {
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
-export type LibraryCategory = "patent" | "standard" | "paper" | "book" | "general" | "research";
+export type LibraryCategory = MaterialKind;      // 資料の種類の語彙は materialKinds.ts（backend の表から生成）の 1 か所
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
 /** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
 export interface LibraryCopy {
@@ -146,6 +147,8 @@ export interface LibraryItem {
   /** 本: 著者・章の数（番号は ISBN） */
   authors?: string[]; chapters?: number;
   created_by?: string; evidence_count?: number; claims_count?: number;
+  /** Noesis にだけある資料（講座・参照コード・ベンチマーク）: 手元に文書が無い。ref は k:<分野>/<id>。local_only は家の中だけの印 */
+  origin?: "noesis"; ident?: string; local_only?: boolean;
   hit?: LibraryHit;
 }
 export interface TrashItem {
@@ -160,13 +163,14 @@ export interface CollectionDeletePreview {
 export interface LibraryFacet { name: string; count: number }
 export interface LibraryPage {
   items: LibraryItem[]; total: number; page: number; per_page: number; pages: number;
-  category: LibraryCategory | "all"; sort: "newest" | "relevance"; match: "strict" | "broad"; q: string;
+  category: string; categories: LibraryCategory[]; sort: "newest" | "relevance"; match: "strict" | "broad"; q: string;
   counts: Record<LibraryCategory, number>;
   facets: { sections: Record<string, number>; assignees: LibraryFacet[]; years: LibraryFacet[]; publishers: LibraryFacet[]; statuses: LibraryFacet[] };
   sections: Record<string, string>; top: LibraryItem[];
 }
 export interface LibraryQuery {
-  category: LibraryCategory | "all"; q?: string; section?: string; assignee?: string; publisher?: string; year?: string;
+  /** 資料の種類（複数はカンマ区切り。空か all は資料の全部） */
+  category: string; q?: string; section?: string; assignee?: string; publisher?: string; year?: string;
   status?: string; sort?: string; match?: string; page?: number; per_page?: number;
 }
 export interface DocumentFigure { id: string; page: number; kind: string; caption: string; axis_text: string; bbox: number[]; url: string | null }

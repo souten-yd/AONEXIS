@@ -1,11 +1,11 @@
 /** 資料の一覧と文書の詳細で共通に使う小さな部品（分類の札・大分類の札・状態の札・検索語の強調）。 */
 import type { ReactNode } from "react";
 import { STATUS_LABEL, type LibraryCategory } from "../../../api/knowledge";
+import { MATERIALS, MATERIAL_LABEL } from "../../../api/materialKinds";
 
-export const CATEGORIES: ReadonlyArray<readonly [LibraryCategory, string]> = [
-  ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["book", "本"], ["general", "一般"], ["research", "調査"],
-];
-export const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(CATEGORIES);
+/** 資料の種類（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）。探す・資料・入れるが同じ表を読む（api/materialKinds.ts）。 */
+export const CATEGORIES: ReadonlyArray<readonly [LibraryCategory, string]> = MATERIALS;
+export const CATEGORY_LABEL: Record<string, string> = MATERIAL_LABEL;
 /** 大分類（CPC/IPC のセクション）の名前。サーバーの一覧（sections）が届く前にも札を描けるように持つ。 */
 export const SECTION_NAME: Record<string, string> = {
   A: "生活必需品", B: "処理操作・運輸", C: "化学・冶金", D: "繊維・紙", E: "固定構造物", F: "機械工学・照明・加熱", G: "物理学", H: "電気",
@@ -28,6 +28,9 @@ const CATEGORY_TONE: Record<string, string> = {
   book: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200",
   research: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200",
   general: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
+  lecture: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200",
+  code_ref: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200",
+  benchmark: "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200",
 };
 
 /** 大分類の札（A〜H の 1 文字）。分類の無い文書は薄い「–」。 */

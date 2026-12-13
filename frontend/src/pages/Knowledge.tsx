@@ -1,9 +1,10 @@
 /** Knowledge のページ。入口は利用者のしたいことの 3 つ（2026-12-04 の作り直し。docs/design-knowledge-ux.md）:
- *  - 探す（features/knowledge/search）: 言葉で探す窓はここだけ。手元の資料・知識・ニュースと Noesis。何も探していないときは入口。
- *  - 資料（features/knowledge/library）: 分類ごとの一覧から選んで読む。資料の詳細（読む・概要・AI の道具）。整理（選んで消す・ごみ箱）もここ。
+ *  - 探す（features/knowledge/search）: 言葉で探す窓はここだけ。すべて・資料・ニュース（資料は 1 本のチップで種類を選ぶ）と Noesis。何も探していないときは入口。
+ *  - 資料（features/knowledge/library）: 種類（探すと同じチップ）ごとの一覧から選んで読む。資料の詳細（読む・概要・要点・AI の道具）。整理（選んで消す・ごみ箱）もここ。
  *  - 入れる（下の AddHome）: 本・規格・ファイル／テキスト／URL・Web の巡回。置き場所（コレクション）の管理。作り直しはエキスパート。
  *  - 翻訳: 全文の翻訳のキューに何かあるときだけ出す（進み具合・要対応）。
- *  旧 URL は移す: ?tab=cross → 探すの種類「知識」、?tab=standards → 資料の規格、?tab=collections&view=manage → 入れる。 */
+ *  旧 URL は移す: ?tab=cross → 探すのエキスパートの「要点」（切なら資料）、?tab=standards → 資料の規格、?tab=collections&view=manage → 入れる。
+ *  資料の種類は ?cat=（カンマ区切りで複数・all は全部・無しは特許）。語彙は api/materialKinds.ts の 1 か所。 */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -35,9 +36,12 @@ import { AddStandardSheet } from "../features/knowledge/library/AddStandardSheet
 import { IconChevronRight } from "../components/icons";
 import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
 import type { LibraryCategory } from "../api/knowledge";
+import { MATERIAL_LABEL, parseMaterials } from "../api/materialKinds";
 
 type Tab = "find" | "collections" | "add" | "translate";
-const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "book", "general", "research"];
+/** ?cat= の読み書き。無しは特許（最初に開くのは特許の一覧）・all は資料の全部・複数はカンマ区切り。 */
+const readCategories = (value: string | null): LibraryCategory[] => (value === null ? ["patent"] : value === "all" ? [] : parseMaterials(value));
+const writeCategories = (cats: readonly LibraryCategory[]): string | null => (cats.length === 1 && cats[0] === "patent" ? null : cats.join(",") || "all");
 
 interface Collection {
   collection: string;
@@ -86,8 +90,7 @@ export default function KnowledgePage() {
   const rawTab = params.get("tab");
   const legacyManage = rawTab === "collections" && params.get("view") === "manage";
   const tab: Tab = rawTab === "add" || legacyManage ? "add" : rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : "find";
-  const category: LibraryCategory = rawTab === "standards" ? "standard"
-    : LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
+  const categories: LibraryCategory[] = rawTab === "standards" ? ["standard"] : readCategories(params.get("cat"));
   const docRef = tab === "collections" ? params.get("doc") : null;
   const manage = tab === "add";
   const expert = useExpert();
@@ -103,7 +106,7 @@ export default function KnowledgePage() {
   const queue = useTranslateQueue();   // 翻訳のキューに何か入っているときだけ「翻訳」タブを出す
   // 旧タブの URL（ブックマーク・ほかの画面のリンク）を新しい場所へ書き換える
   useEffect(() => {
-    if (rawTab === "cross") patch({ tab: null, kind: "essence" }, true);
+    if (rawTab === "cross") patch({ tab: null, kind: "essence" }, true);   // 探す側が、エキスパートなら「要点」・切なら資料へ読み替える
     else if (rawTab === "standards") patch({ tab: "collections", cat: "standard" }, true);
     else if (legacyManage) patch({ tab: "add", view: null, cat: null }, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,11 +133,11 @@ export default function KnowledgePage() {
       {tab === "translate" ? (
         <TranslateQueue onOpen={(ref) => patch({ tab: "collections", doc: ref })} />
       ) : tab === "find" ? (
-        <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
+        <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: writeCategories([c]), doc: null, view: null })} />
       ) : docRef ? (
         <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
       ) : tab === "collections" ? (
-        <Library category={category} onCategory={(c) => patch({ cat: c === "patent" ? null : c }, true)}
+        <Library categories={categories} onCategories={(c) => patch({ cat: writeCategories(c) }, true)}
           onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
           onOpen={(ref) => patch({ doc: ref })} onManage={() => setTab("add")} />
       ) : null}
@@ -142,7 +145,7 @@ export default function KnowledgePage() {
       {manage && (
         <AddHome canEdit={can("workflows.edit")} collections={managed.map((c) => c.collection)}
           onOpenCollection={(name) => { setAddTo(name); }} onCreate={() => setCreating(true)}
-          onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
+          onBrowse={(c) => patch({ tab: "collections", cat: writeCategories([c]), doc: null, view: null })} />
       )}
       {manage && (
         <section aria-label="置き場所" className="mt-6 space-y-2" data-testid="knowledge-collections">
@@ -195,9 +198,9 @@ function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBrowse }:
       {!canEdit ? <p className="text-sm text-zinc-500">資料を入れる権限がありません。</p> : (
         <ul className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
           <li><button type="button" className={row} data-testid="add-file" onClick={file}>{item("ファイル・テキスト・URL", collections.length === 0 ? "PDF・EPUB・メモ・Web ページ。先に置き場所を 1 つ作ります" : "PDF・EPUB・メモ・Web ページを、置き場所を選んで入れる")}</button></li>
-          <li><button type="button" className={row} data-testid="add-book" onClick={() => setSheet("book")}>{item("本", "DRM の無い PDF・EPUB。章ごとに読めます。守る資料として保存し、手元の AI だけで使います")}</button></li>
-          <li><button type="button" className={row} data-testid="add-standard" onClick={() => setSheet("standard")}>{item("規格", "番号と入手のしかたから、本文を保存できるか・AI に使えるかを判定して登録します")}</button></li>
-          <li><Link to="/patents" className={row} data-testid="add-patent">{item("特許公報", "Patent の「公報」で番号から取得すると、ここの「資料 › 特許」に並びます")}</Link></li>
+          <li><button type="button" className={row} data-testid="add-book" onClick={() => setSheet("book")}>{item(MATERIAL_LABEL.book, "DRM の無い PDF・EPUB。章ごとに読めます。守る資料として保存し、手元の AI だけで使います")}</button></li>
+          <li><button type="button" className={row} data-testid="add-standard" onClick={() => setSheet("standard")}>{item(MATERIAL_LABEL.standard, "番号と入手のしかたから、本文を保存できるか・AI に使えるかを判定して登録します")}</button></li>
+          <li><Link to="/patents" className={row} data-testid="add-patent">{item(MATERIAL_LABEL.patent, "Patent の「公報」で番号から取得すると、ここの「資料 › 特許」に並びます")}</Link></li>
         </ul>
       )}
       {sheet === "book" && <AddBookSheet onClose={() => { setSheet(null); }} />}
