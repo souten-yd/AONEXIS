@@ -27,12 +27,12 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
-from app.knowledge import documents, federated, library, search_index, search_weights, store, textproc
+from app.knowledge import documents, federated, library, material_kinds, search_index, search_weights, store, textproc
 
 logger = logging.getLogger("control_deck.knowledge.unified_search")
 
-TYPES = ("news", "patent", "standard", "paper", "general", "book", "research", "thing", "event")
-LOCAL_TYPES = ("news", "patent", "standard", "paper", "general", "book", "research")   # book＝本（knowledge/books.py。category=book・資料集 kind=book。機密・local_only のまま）。 research＝調査（knowledge/research.py。一般の分野の文書。category=research）
+TYPES = material_kinds.SEARCH_TYPES      # 資料の種類の語彙は material_kinds の 1 か所（講座・参照コード・ベンチマークも type。Noesis の文書は ident で 1 つの種類に決まる）
+LOCAL_TYPES = material_kinds.LOCAL_SEARCH_TYPES   # book＝本（knowledge/books.py。category=book・資料集 kind=book。機密・local_only のまま）。 research＝調査（knowledge/research.py。一般の分野の文書。category=research）
 SORTS = ("relevance", "newest")
 SOURCES = ("local", "noesis")
 RRF_K = 60
@@ -451,7 +451,6 @@ class Params:
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
     intent_weights: bool | None = None     # 問いの性格による資料の種類の重み（search_weights）。None＝AI の道（consumer が local・cloud）だけ入。画面（human）は人が分野を選ぶので入れない（2026-12-13 利用者）
-    kinds: tuple[str, ...] = ()            # 資料の種類（search_weights.material_kind。lecture・benchmark・code_ref）で絞る。空＝絞らない。画面の「技術」の分野の選択（types=tech）が使う
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
@@ -700,7 +699,7 @@ def _noesis_type(row: dict) -> str | None:
         return kind
     if kind == "doc":
         shard = str(row.get("source") or "")
-        return _NOESIS_DOC_TYPE.get(shard, "general")
+        return material_kinds.kind_of_ident(row.get("ident")) or _NOESIS_DOC_TYPE.get(shard, "general")      # 講座・参照コード・ベンチマークは ident で決める（一般には出さない）
     return None
 
 
@@ -965,7 +964,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.kinds, p.noesis_kinds)
+            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.noesis_kinds)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -1092,7 +1091,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     # Noesis（守る資料が手元の上位・範囲にあれば問わない）
     noesis: dict[str, Cand] = {}
     noesis_state = "none"      # 画面が出どころを 1 行で言うための状態: used・not_linked・guarded（守る資料があるので問わない）・late・error・none（問う対象でない）
-    if want_noesis and any(t in p.types for t in ("news", "thing", "event", "patent", "standard", "paper", "general")):
+    if want_noesis and any(t in p.types for t in ("news", "thing", "event", "patent", "standard", "paper", "general") + material_kinds.NOESIS_IDS):
         top_local = sorted(pre_filter.values(), key=lambda c: -c.rrf)[:max(p.per_page, 10)]
         guard = [{"ref": c.ref, "collection": c.row.get("collection") or ("news" if c.type == "news" else ""),
                   "sensitivity": c.row.get("sensitivity") or "public", "ai_use": c.row.get("ai_use") or "allowed"}
@@ -1148,7 +1147,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     for c in pool_all.values():
         if set(c.ranks) == {"vector"} and c.ranks["vector"] > VECTOR_ONLY_MAX_RANK and not c.exact:
             continue
-        if c.type in p.types and _passes(c, p) and (not p.kinds or search_weights.material_kind(c) in p.kinds):
+        if c.type in p.types and _passes(c, p):
             by_type.setdefault(c.type, []).append(c)
     pool: list[Cand] = []
     keep = max(depth, p.page * p.per_page)

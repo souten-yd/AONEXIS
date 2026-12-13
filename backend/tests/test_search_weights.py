@@ -18,9 +18,12 @@ TODAY = dt.date(2026, 12, 13)
 
 
 def test_material_kind_reads_the_ident_not_the_wording():
-    mk = lambda ident, typ="general": W.material_kind(U.Cand(ref="r", type=typ, row={"ident": ident}))
-    assert mk("ocw:tudelft/x/1") == "lecture" and mk("simbench:foo") == "benchmark" and mk("simref:a/b:c") == "code_ref"
-    assert mk("", "news") == "news" and mk("other:1") == "general"
+    """資料の種類は検索の type そのもの（2026-12-13: 講座・参照コード・ベンチマークは Noesis の文書の ident で決まる 1 つの type。一般とは別）。"""
+    typ = lambda ident: U._noesis_type({"kind": "doc", "source": "engineering", "ident": ident})
+    assert typ("ocw:tudelft/x/1") == "lecture" and typ("simbench:foo") == "benchmark" and typ("simref:a/b:c") == "code_ref"
+    assert typ("other:1") == "general"
+    mk = lambda t: W.material_kind(U.Cand(ref="r", type=t, row={}))
+    assert mk("news") == "news" and mk("lecture") == "lecture"
 
 
 def _vecs():

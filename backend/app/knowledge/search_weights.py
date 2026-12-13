@@ -15,18 +15,17 @@ import math
 logger = logging.getLogger("control_deck.knowledge.search_weights")
 
 # ---- 資料の種類（検索の type より細かい。Noesis の文書は ident の形で見分ける） ----
-IDENT_KIND = (("ocw:", "lecture"), ("simbench:", "benchmark"), ("simref:", "code_ref"))
+# 種類の語彙は knowledge/material_kinds の 1 か所（id・表示名・並び・ident の見分け）。Noesis の文書の種類は検索の入口（unified_search._noesis_type）が
+# 同じ表で決め、type そのものが種類になる（講座・参照コード・ベンチマークは「一般」とは別の type。2026-12-13）
+from app.knowledge import material_kinds
+
+IDENT_KIND = material_kinds.IDENT_KIND
+TECH_KINDS = material_kinds.NOESIS_IDS      # 互換: 講座・参照コード・ベンチマーク（手元に文書が無い資料）
 
 
 def material_kind(c) -> str:
-    ident = str((c.row or {}).get("ident") or "")
-    for prefix, kind in IDENT_KIND:
-        if ident.startswith(prefix):
-            return kind
     return c.type
 
-
-TECH_KINDS = tuple(k for _, k in IDENT_KIND)      # 技術の分野（画面の「技術」）の細かい種類。ident の表から導く（別の表を作らない）。講座・ベンチマーク・参照の実装
 
 # ---- B. 問いの性格 ----
 INTENTS = ("theory", "implementation", "verification", "latest", "background")

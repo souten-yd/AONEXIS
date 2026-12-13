@@ -1,0 +1,109 @@
+"""資料の種類の語彙（knowledge/material_kinds）が、探す・資料・AI の重みの全部の入口で同じ表として読まれること。
+
+目的: 種類の id・表示名・並び・どこから引くか（手元の分野／Noesis の ident の形）が 1 か所だけにあり、検索の type・資料の分類・
+  search_weights（material_kind・INTENT_KINDS）がその表から導かれること。講座（ocw:）・参照コード（simref:）・ベンチマーク（simbench:）が
+  「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。
+  資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。
+評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。
+対象: feature:knowledge, api:GET /api/v1/knowledge/material-kinds, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py
+根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。
+  資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
+"""
+from __future__ import annotations
+
+import pytest
+
+from app.knowledge import library, material_kinds, noesis_catalog, search_weights, unified_search
+
+
+def test_one_table_feeds_every_consumer():
+    ids = material_kinds.IDS
+    assert ids == ("patent", "standard", "paper", "book", "lecture", "code_ref", "benchmark", "general", "research")      # 画面のチップの並び
+    assert material_kinds.LABEL["code_ref"] == "参照コード" and material_kinds.LABEL["lecture"] == "講座"
+    assert library.CATEGORIES == ids                                            # 資料の分類
+    assert set(ids) <= set(unified_search.TYPES) and set(material_kinds.NEWS_TYPES) <= set(unified_search.TYPES)      # 検索の type
+    assert unified_search.TYPES == material_kinds.SEARCH_TYPES
+    assert search_weights.IDENT_KIND == material_kinds.IDENT_KIND and search_weights.TECH_KINDS == material_kinds.NOESIS_IDS
+    known = set(unified_search.TYPES)
+    assert all(set(kinds) <= known for kinds in search_weights.INTENT_KINDS.values())      # AI の重みの種類も同じ表の中
+    assert library.LOCAL_CATEGORIES == material_kinds.LOCAL_IDS and not set(library.LOCAL_CATEGORIES) & set(material_kinds.NOESIS_IDS)
+
+
+def test_ident_decides_exactly_one_kind_and_lecture_is_not_general():
+    typ = lambda ident, shard="engineering": unified_search._noesis_type({"kind": "doc", "source": shard, "ident": ident})
+    assert typ("ocw:mit/1") == "lecture" and typ("simref:a:b", "software") == "code_ref" and typ("simbench:x", "software") == "benchmark"
+    assert typ("web:1") == "general" and typ("x", "patents_public") == "patent" and typ("y", "standards_public") == "standard"
+    rows = [{"kind": "doc", "ref": "d1", "title": "講義", "ident": "ocw:a/1", "source": "engineering"}]
+    for want, expect in ((("general", "research"), 0), (("lecture",), 1), (material_kinds.IDS, 1)):
+        assert len(unified_search._noesis_cands(rows, want)) == expect      # 一般を選んでも講座は出ない・講座を選べば出る・全部なら 1 回だけ
+
+
+def test_old_names_read_as_new_types():
+    assert material_kinds.expand("tech") == material_kinds.NOESIS_IDS
+    assert material_kinds.expand("patent,tech,lecture") == ("patent",) + material_kinds.NOESIS_IDS
+    assert material_kinds.expand("implementation") == ("code_ref",) and material_kinds.expand("") == ()
+
+
+def test_material_kinds_endpoint(admin_client):
+    out = admin_client.get("/api/v1/knowledge/material-kinds").json()
+    assert [m["id"] for m in out["materials"]] == list(material_kinds.IDS) and out["materials"][5]["label"] == "参照コード"
+    assert {m["id"]: m["source"] for m in out["materials"]}["lecture"] == "noesis" and out["news"]["types"] == ["news", "thing", "event"]
+    assert [s["id"] for s in out["scopes"]] == ["all", "materials", "news"]
+
+
+@pytest.fixture
+def noesis(monkeypatch):
+    rows = [
+        {"ref": "k:engineering/1", "origin": "noesis", "category": "lecture", "title": "流体力学の講義", "title_ja": "", "number": "", "ident": "ocw:mit/fluid", "source": "ocw",
+         "collection": "engineering", "date": "2020-01-01", "year": 2020, "created": 0, "sensitivity": "public", "ai_use": "local_only", "has_original": False, "has_summary": False, "summary_line": "", "local_only": True},
+        {"ref": "k:software/2", "origin": "noesis", "category": "code_ref", "title": "ソルバの実装", "title_ja": "", "number": "", "ident": "simref:of:icoFoam", "source": "ref",
+         "collection": "software", "date": "", "year": None, "created": 0, "sensitivity": "public", "ai_use": "allowed", "has_original": False, "has_summary": False, "summary_line": "", "local_only": False},
+    ]
+    monkeypatch.setattr(noesis_catalog, "rows", lambda: [dict(r) for r in rows])
+
+
+def test_library_lists_noesis_materials_and_selects_several_kinds(noesis):
+    out = library.browse(category="lecture,code_ref")
+    assert {r["ref"] for r in out["items"]} == {"k:engineering/1", "k:software/2"} and out["categories"] == ["lecture", "code_ref"]
+    assert out["counts"]["lecture"] == 1 and out["counts"]["code_ref"] == 1 and out["counts"]["benchmark"] == 0
+    lec = next(r for r in out["items"] if r["category"] == "lecture")
+    assert lec["origin"] == "noesis" and lec["local_only"] is True and lec["ident"].startswith("ocw:")      # 題・種類・出どころ・家の中だけの印
+    assert [r["ref"] for r in library.browse(category="lecture")["items"]] == ["k:engineering/1"]
+    assert len(library.browse(category="")["items"]) == 2 and len(library.browse(category="all")["items"]) == 2      # 全部外す＝資料の全部
+    assert [r["ref"] for r in library.browse(category="lecture,code_ref", q="流体")["items"]] == ["k:engineering/1"]
+    assert library.browse(category="lecture", refs_only=True)["refs"] == []      # Noesis にだけある資料は消せない（選択に入れない）
+    assert library.browse(category="tech")["total"] == 2                          # 古い呼び名
+    with pytest.raises(Exception):
+        library.browse(category="bogus")
+
+
+def test_noesis_catalog_lists_by_ident_and_hides_other_docs(monkeypatch):
+    from app.knowledge import federated
+    from app.news import hub_link
+
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    noesis_catalog.forget()
+
+    def call(method, path, **kw):
+        shard = kw["params"]["shard"]
+        docs = {"engineering": [{"id": 1, "ident": "ocw:a", "title": "講座", "ai_use": "local_only", "sensitivity": "public", "published_at": "2021-02-03"},
+                                {"id": 2, "ident": "web:x", "title": "ふつう", "ai_use": "allowed", "sensitivity": "public"},
+                                {"id": 3, "ident": "ocw:b", "title": "消えた講座", "ai_use": "allowed", "sensitivity": "public"}],
+                "software": [{"id": 9, "ident": "simbench:c", "title": "基準", "ai_use": "prohibited", "sensitivity": "public"}]}[shard]
+        ch = [{"op": "upsert", "id": d["id"], "data": d} for d in docs]
+        return {"changes": ch + ([{"op": "delete", "id": 3, "data": None}] if shard == "engineering" else []), "has_more": False, "cursor": 5}
+
+    monkeypatch.setattr(hub_link, "call", call)
+    got = {r["ref"]: r for r in noesis_catalog.rows()}
+    assert set(got) == {"k:engineering/1"}      # 一般の文書・削除済み・AI が使えない（prohibited）資料は出ない
+    assert got["k:engineering/1"]["category"] == "lecture" and got["k:engineering/1"]["local_only"] is True and got["k:engineering/1"]["year"] == 2021
+    noesis_catalog.forget()
+
+
+def test_consumers_see_lecture_by_their_own_range():
+    """consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。"""
+    from app.knowledge import noesis_tools
+
+    lecture = {"ident": "ocw:mit/1", "sensitivity": "public", "ai_use": "local_only"}
+    assert noesis_tools.doc_visible(lecture, "human") and noesis_tools.doc_visible(lecture, "local") and not noesis_tools.doc_visible(lecture, "cloud")
+    assert not noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, "human") and not noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, "local")

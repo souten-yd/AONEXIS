@@ -456,5 +456,5 @@ def test_tech_scope_picks_noesis_tech_docs_deeply_and_filters_kinds(admin_client
     assert [i["noesis_ref"] for i in get(kinds="benchmark").json()["items"]] == ["d2"]
     assert {i["noesis_ref"] for i in get(kinds="lecture,code_ref").json()["items"]} == {"d1", "d3"}
     assert get(kinds="bogus").status_code == 422
-    assert admin_client.get("/api/v1/search", params={"q": "流体", "types": "tech,patent"}).status_code == 422
+    assert admin_client.get("/api/v1/search", params={"q": "流体", "types": "lecture,code_ref"}).status_code == 200      # 新しい形: 種類を直接渡す（tech は互換の短縮）
     assert admin_client.get("/api/v1/search", params={"q": "流体", "types": "general", "kinds": "lecture"}).status_code == 422
