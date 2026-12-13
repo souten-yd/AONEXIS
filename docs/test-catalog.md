@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 450 ファイル、5117 テスト（目的の未記入 7 ファイル）
+- backend: 450 ファイル、5123 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、547 テスト
 
 ## backend（backend/tests）
@@ -4581,6 +4581,12 @@
 - `test_local_only_docs_never_reach_cloud_facing_search_paths`
 - `test_local_only_lectures_reach_only_the_home_consumers`
 - `test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by_it`
+- `test_mit_ident_title_meta_and_no_person_names`
+- `test_mit_dedup_no_text_and_excluded_files`
+- `test_mit_course_without_cc_is_skipped_and_counted`
+- `test_mit_order_by_department_then_newest_year`
+- `test_mit_dry_run_sends_nothing_and_cli_source`
+- `test_cc_license_name`
 
 ### backend/tests/test_offline_research.py
 
@@ -8072,7 +8078,7 @@
 
 ### frontend/e2e/knowledge-search.spec.ts
 
-目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-13 の整理（利用者「技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい」）: 探すの種類は すべて・資料・ニュース の 3 つ。 資料を選ぶと 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査。件数 0 は隠す）。要点（旧「知識」）は普段は出さず、エキスパートの「要点」。 チップの細かい動き（複数選び・前回の選択・古い URL の読み替え）は knowledge-search-materials.spec.ts。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
+目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ（探すの中の種類は すべて・文書・ニュース）。 2026-12-13 の整理（利用者「技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい」）: 探すの種類は すべて・資料・ニュース の 3 つ。 資料を選ぶと 1 本のチップ（特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査。件数 0 は隠す）。要点（旧「知識」）は普段は出さず、エキスパートの「要点」。 チップの細かい動き（複数選び・前回の選択・古い URL の読み替え）は knowledge-search-materials.spec.ts。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
 
 - Knowledge の探す: 入口 → 例の問いで探す → 種類ごとの結果（${width}px・${scheme}）
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
@@ -8971,7 +8977,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 659・試験 5664・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 659・試験 5670・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

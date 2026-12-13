@@ -177,9 +177,16 @@
 - 文書: 分野 `engineering`・種類 `lecture`（Noesis 側に種類を足す）。PDF 1 つ＝1 文書（ident `ocw:tudelft/<slug>/<ファイル名>`。使えない文字・長すぎる名前は詰め、元の名前の短い hash を足す）＋講座ごとの概要 1 文書（`…/_course`。講座のページの HTML の本文）。題は「講座名 — ファイルの題」。meta は source・course（slug・title・url）・file・item・license（ファイルごと）・programs・themes・levels・pages。人名（教員）は meta に入れない。
 - 文字の取り出し: `docextract.extract(text_only=True)`（段組・読む順は既存。表・図の切り出しをしない分だけ速い）。チャンクはページの境界を優先（先頭に `[p.N]`）。文字の取れない PDF（空白を除き 200 字未満）は送らず数える（OCR はしない）。読めない PDF・PDF 以外（zip・xls など）・ライセンスが CC に読めないファイルも送らず数える。概念への言及は付けない（深い取り出しは物差しで測ってから）。
 
+### MIT OCW（`--source mit`・2026-12-13 利用者「MIT OCW を入れて」）
+- 資料: `/data2tb/archives/mit-ocw/`（`catalog.json` は 2,587 講座の目録・手元は `courses/<slug>/` の写し）。`meta.json`（slug・title・url・numbers・departments・topics・year・license・license_cc）と `site/`（公式サイトの写し）。**TU Delft と同じ判定シート・文字の取り出し・文書の形・送り方を通る**（別の道を作らない。`ocw_push.py` に `source` を足しただけ）。
+- 文書: PDF の台帳は `site/resources/<名前>/data.json`（title・file・file_type・license の URL・parent_title）、実体は `site/static_resources/<hash>_<名前>.pdf`。ident は `ocw:mit/<slug>/<リソース名>.pdf`（詰め方は同じ）・題は「講座名（番号・年）— ファイルの題」・meta は source=mit-ocw・course（slug・title・url・numbers・departments・year）・topics・file・item・license・pages。人名（instructors）は入れない。概要 1 文書（`…/_course`）は `site/data.json` の course_description と `site/pages/**/data.json` の本文（下書き・Hugo の記法は除く）。
+- 入れないもの: 動画・字幕・画像・zip（PDF 以外。PDF 以外として数える）・動画の書き起こしの PDF（題が `3play …`・末尾が transcript）・ライセンスが CC に読めない PDF（CC0・欠け。`no_license`）・`license_cc` が偽か講座のライセンスが CC に読めない講座（講座ごと `skipped`）・文字の取れない PDF（`no_text`）。同じ中身（sha1）の PDF は講座の中で 1 つ（`duplicates`）。
+- 順番は学科: `ocw_order.yaml` の `mit_tiers`（第 1 段＝6・2・16・10・22、第 2 段＝18・8・3・1・12・20、その他＝第 3 段。複数の学科にまたがる講座は一番上の段）。段の中は年の新しい順（年なしは末尾）・同じ年は slug 順。
+- 試験: `test_ocw_push.py` の `test_mit_*`（ident・題・meta・重複・送らない講座・順番・dry-run が通信しない）。
+
 ### どう流すか
 - 順番の表 `backend/app/simbench/ocw_order.yaml`（第 1 段＝電気・制御・計測・信号・エネルギー、第 2 段＝流体・熱・数学・力学・物性）。第 3 段は写しにあって表に無い講座を slug の順に自動で並べる。
-- `./deck.sh ocw plan [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N]` は送らずに、段ごと・講座ごとの文書の数・文字なしの数・文字数を出す。
+- `./deck.sh ocw plan [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N]` は送らずに、段ごと・講座ごとの文書の数・文字なしの数・文字数を出す。
 - `./deck.sh ocw push …（同じ指定）[--dry-run]` は講座ごとに文書を作って `POST /knowledge/documents` だけで送る（通信は `hub_link.call` の 1 本）。何度流しても同じ（時刻・乱数なし。Noesis が unchanged）。止まったら同じ命令を流し直す。本番へは司令塔が、先に `--dry-run`・少数の講座で確かめてから流す。
 
 ### 家の中の道だけで引く（consumer の決まり）
