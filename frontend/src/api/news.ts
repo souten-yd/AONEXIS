@@ -128,7 +128,7 @@ export interface NewsRuntimeSettings {
 export type NoesisLinkSource = "local" | "hub" | "auto";
 export interface NoesisLinkSettings {
   source: NoesisLinkSource; sync_minutes: number; kinds: string[]; channels: string[]; categories: string[];
-  features: { imagegen: boolean; reader: boolean; rag: boolean; expand_patent: boolean; expand_web: boolean; expand_rag: boolean; shadow_read: boolean; docs_sync: boolean; cross_search: boolean };
+  features: { imagegen: boolean; reader: boolean; rag: boolean; expand_patent: boolean; expand_web: boolean; expand_rag: boolean; docs_sync: boolean; cross_search: boolean };
   jobs: { enabled: boolean; kinds: string[]; max_per_run: number; interval_minutes: number };
 }
 /** つなぎ先 1 台（複数の Noesis。役割は health と replication/status から自動で読む）。 */

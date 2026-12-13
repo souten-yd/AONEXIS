@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from dataclasses import dataclass, field
 
 from app.knowledge import documents, protection
@@ -114,7 +113,6 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
     """exclude_protected: 守るデータ（規格・自分のアイデア）を結果から外す。調べる範囲が「公開範囲」の会話（ロックしていない
     会話）では、ローカルのモデルでも外す（守るデータに当たって会話がうっかりロックされないように。2026-11-29 利用者）。"""
     vector, model = await query_vector(question)
-    started = time.monotonic()
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
                                      mode="hybrid" if vector is not None else "fulltext",
@@ -126,10 +124,6 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
         kept = [d for d in ranked if not protection.is_protected_doc(d)]
         hidden = len(ranked) - len(kept)
         ranked = kept[:max_docs]
-    # 影の読み（既定は切）: 同じ問いを Noesis にも引いて比べ、記録するだけ（答えには使わない。守る資料の検索では呼ばない）
-    from app.knowledge import noesis_shadow
-
-    noesis_shadow.schedule(question, ranked, names=names, exclude_protected=exclude_protected, cd_ms=round((time.monotonic() - started) * 1000, 1))
     built = await asyncio.to_thread(build, question, ranked, budget_chars, max_docs=max_docs)
     built.hidden_protected = hidden
     return built, ranked

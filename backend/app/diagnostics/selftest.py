@@ -245,13 +245,6 @@ def _noesis_links():
     return hub_route.diagnose()
 
 
-def _noesis_shadow():
-    """Noesis の影の読み（検索を Noesis にも引いて比べる）: 既定は切。入のとき、失敗の多さ・つながっていないことを知らせる。"""
-    from app.knowledge import noesis_shadow
-
-    return noesis_shadow.diagnose()
-
-
 def _chat_rerank():
     """会話の資料の再ランク: 時間切れで打ち切っていないか（GPU が埋まって reranker が CPU で遅いと起きる）。
 
@@ -462,7 +455,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)]
+          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)]
 
 
 _latest: dict | None = None

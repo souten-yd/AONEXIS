@@ -987,15 +987,15 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "knowledge/atlas_worker.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "knowledge/atlas_relay.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "knowledge/atlas_worker.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "knowledge/atlas_relay.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
           "（2026-12-02 特許・規格の同期と横断検索: noesis_docs_sync は 1 時間ごと〔news.hub.features.docs_sync 既定は切・手動 POST /api/news/hub/docs-sync は Job〕に noesis_migrate の run を --domain patents/standards で呼び、"
           "公開かつ AI 利用可の公報・米国政府の公開規格だけを Noesis の patents_public・standards_public へ POST /knowledge/documents〔入口 intake・連携の鍵の公開の範囲。金庫へは書かない〕で差分送りする。"
           "元で消えた・守る資料に変わった文書は、この道具が入れたもの（controldeck:）に限り DELETE /knowledge/documents で取り下げる〔多すぎれば止める〕。"
-          "横断検索 federated は、手元の search_documents の結果と noesis_tools.search〔POST /retrieve/seeds・POST /knowledge/search の公開だけ・読むだけ〕を順位の RRF で合わせる。守る資料が結果・範囲にあれば Noesis へは問わない。設定 news.hub.features.cross_search 既定は入）"
-          "（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）"
+          "federated は、串刺し検索・開発の文脈へ noesis_tools.search〔POST /retrieve/seeds・POST /knowledge/search の公開だけ・読むだけ〕の行を渡す部品（守る資料が結果・範囲にあれば Noesis へは問わない。順位の合算 merge・search と POST /knowledge/find は 2026-12-13 に廃止）。設定 news.hub.features.cross_search 既定は入）"
+          "（影の読み noesis_shadow は 2026-12-13 に廃止: 役目は串刺し検索が Noesis を直接足すことで終わった）"
           "（段 2 2026-12-02: noesis_watch は 1 日 1 回、見張りの変化 GET /watch/changes と食い違い GET /watch/conflicts を〔thing を省く＝見張りの物ぜんぶ・読むだけ・confidential=false〕引く。見張りの一覧を引くのはここだけ〔MCP の道具は引かない〕。LLM・クラウドへは渡さない）"
           "（概念の辞書 2026-12-11・計画 §14: knowledge/wiki_dump は PC で jawiki のダンプ〔SQL は自前の字句解析で値だけ読む・実行しない・取得済みの手元のファイル〕を概念の辞書 JSONL にし、"
           "./deck.sh wiki-concepts push が POST /atlas/concepts/bulk〔連携の鍵・公開の範囲・500 件ずつ・冪等〕を同じ hub_link.call で呼ぶだけ。CC BY-SA 4.0 の出典の URL と as_of を各概念が持つ。"
@@ -1014,7 +1014,7 @@ ROUTES: tuple[Route, ...] = (
           "（技術の体系 2026-12-11: knowledge/atlas_relay は /api/v1/knowledge/atlas/* で Noesis の atlas の API〔taxonomy・fields/concepts・concepts・books・ページの原文と画像・status・suggest・priority・include〕を同じ hub_link.call で中継するだけ。"
           "範囲は公開だけ〔include_vault を渡さない〕・書くのは priority と include の 3 口だけ〔workflows.edit・監査〕・つながらないときは 503。ページの画像も Noesis からだけ取る〔NDL へは直接行かない〕）"
           "（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。"
-          "書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。"
+          "書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。"
           "別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）"
           "（Atlas 2026-12-11: knowledge/atlas_worker は hub_jobs と同じ借り手の流儀で POST /jobs/claim・complete を呼び、種類 atlas.triage・atlas.p2・atlas.p3 だけを借りる〔設定 news.hub.atlas 既定は切・前景が LLM を使っていれば借りない〕。"
           "書き戻しは Noesis の既存の口だけ: POST /atlas/books/{pid}/triage・POST /knowledge/documents〔P2。公開の本だけ・入口 intake〕・POST /atlas/claims・POST /atlas/mentions・POST /atlas/claims/{id}/status〔B の印〕と、原文を読む GET /knowledge/books/{pid}/page/{koma}/text・GET /knowledge/documents/…・GET /atlas/books/{pid}/concepts・GET /atlas/concepts/{id}。手元の本の結果は送らない）"
