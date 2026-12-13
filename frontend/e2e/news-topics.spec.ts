@@ -13,7 +13,9 @@ import { mockNoesis } from "./support/news-noesis-mock";
  *  根拠: 2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示することは可能か？」・AGENTS.md「UI ルール」。 */
 const SHOTS = `${homedir()}/ControlDeck-評価/2026-12-13-話題のランキング`;
 mkdirSync(SHOTS, { recursive: true });
-const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+// ページ全体だけでなく、話題の行の右端も画面の内側にあること（2026-12-13: 並べ方を 1 行にした直しで格子の列が広がり、行が右で切れていたのにページの幅は変わらず見逃した）
+const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth
+  && [...document.querySelectorAll('[data-testid="topic-row"], [data-testid="topic-why"]')].every((el) => el.getBoundingClientRect().right <= window.innerWidth + 1));
 const scheme = async (page: Page, s: "light" | "dark") => { await page.emulateMedia({ colorScheme: s }); await page.evaluate((v) => document.documentElement.classList.toggle("dark", v === "dark"), s); };
 const shot = async (page: Page, name: string) => { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok") {
