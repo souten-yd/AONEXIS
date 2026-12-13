@@ -47,12 +47,12 @@ export interface NewsDisplay {
   home_items: number;
 }
 export interface NewsTaste {
-  strength: number; use_chat: boolean; half_life_days: number; mute_terms: string[]; mute_sources: string[]; dim_read: boolean;
+  strength: number; use_chat: boolean; half_life_days: number; mute_terms: string[]; mute_sources: string[]; dim_read: boolean; interest_text: string;
 }
 export interface NewsPrefs { display: NewsDisplay; taste: NewsTaste }
 export const DEFAULT_PREFS: NewsPrefs = {
   display: { design: "broadcast", accent: "", font_size: "m", density: "normal", images: true, columns: "auto", ticker: true, onair: true, numbers: true, reduce_motion: false, home_items: 5 },
-  taste: { strength: 0.5, use_chat: true, half_life_days: 30, mute_terms: [], mute_sources: [], dim_read: true },
+  taste: { strength: 0.5, use_chat: true, half_life_days: 30, mute_terms: [], mute_sources: [], dim_read: true, interest_text: "" },
 };
 
 /** GET /news/home: 放送局の画面が 1 回で読み込む内容。 */

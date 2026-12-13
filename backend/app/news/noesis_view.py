@@ -226,16 +226,16 @@ def watch() -> dict:
 
 # ---- 話題のランキング（2026-12-13 利用者「上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソート」。Noesis の GET /events/ranking・LLM なし） ----
 
-RANK_SORTS = ("size", "sources", "surge", "recent")
+RANK_SORTS = ("size", "sources", "surge", "recent", "importance")
 RANK_DAYS = (1, 7, 30)
 RANK_LIMIT = 20
 
 
 def ranking(sort: str = "size", field: str = "", days: int = 7, offset: int = 0, limit: int = RANK_LIMIT) -> dict:
-    """出来事を並べ方（size 記事が多い・sources 出どころが多い・surge 直近 24 時間の伸び・recent 新しい）・分野（Noesis のステーションの分野 id）・期間で並べ直した上位。"""
+    """出来事を並べ方（size 記事が多い・sources 出どころが多い・surge 直近 24 時間の伸び・recent 新しい・importance 重要度の点〔おすすめの元。上位 200 件まで〕）・分野（Noesis のステーションの分野 id）・期間で並べ直した上位。"""
     sort = sort if sort in RANK_SORTS else "size"
     days = days if days in RANK_DAYS else 7
-    params = {"sort": sort, "days": days, "limit": max(1, min(int(limit), 50)), "offset": max(0, int(offset))}
+    params = {"sort": sort, "days": days, "limit": max(1, min(int(limit), 200)), "offset": max(0, int(offset))}
     if field:
         params["field"] = _s(field, 30)
     reply = _read("GET", "/events/ranking", params=params)
@@ -251,9 +251,29 @@ def ranking(sort: str = "size", field: str = "", days: int = 7, offset: int = 0,
                      "first_at": _s(r.get("first_at"), 40), "last_at": _s(r.get("last_at"), 40), "url": sources.safe_url(r.get("url")) or "", "source": _s(r.get("source"), 80),
                      "field": {"id": _s(f.get("id"), 30), "name": _s(f.get("name"), 40), "color": _s(f.get("color"), 20)} if f else None,
                      "entities": [_s(x, 40) for x in (r.get("entities") or [])[:3]],
-                     "n_24h": int(r["n_24h"]) if r.get("n_24h") is not None else None, "n_prev_24h": int(r["n_prev_24h"]) if r.get("n_prev_24h") is not None else None})
+                     "n_24h": int(r["n_24h"]) if r.get("n_24h") is not None else None, "n_prev_24h": int(r["n_prev_24h"]) if r.get("n_prev_24h") is not None else None,
+                     "importance": float(r["importance"]) if isinstance(r.get("importance"), (int, float)) else None,
+                     "parts": {str(k): float(v) for k, v in r["parts"].items() if isinstance(v, (int, float))} if isinstance(r.get("parts"), dict) else None})
     fields = [{"id": _s(f.get("id"), 30), "name": _s(f.get("name"), 40), "color": _s(f.get("color"), 20)} for f in (reply.get("fields") or []) if isinstance(f, dict) and f.get("id")]
     return {"items": rows, "fields": fields, "sort": sort, "days": days, "field": _s(field, 30), "has_more": bool(reply.get("has_more")), "offset": params["offset"]}
+
+
+def seen(items: list[dict]) -> dict:
+    """話題の画面で表示した・開いたを Noesis の news_actions へまとめて送る（POST /events/seen。つないだ鍵・1 回 100 件まで）。送るのは出来事・記事の id と view/open の印だけ（題・関心の文は送らない）。"""
+    clean = []
+    for r in items[:100]:
+        if not isinstance(r, dict) or r.get("action") not in ("view", "open"):
+            continue
+        key = "event_id" if r.get("event_id") else "article_id" if r.get("article_id") else ""
+        if key and isinstance(r[key], int) and r[key] > 0:
+            clean.append({key: r[key], "action": r["action"]})
+    if not clean:
+        return {"recorded": 0, "skipped": 0}
+    try:
+        reply = hub_link.call("POST", "/events/seen", json_body={"items": clean}, timeout=TIMEOUT)
+    except hub_link.HubError as exc:
+        raise _fail(exc) from None
+    return {"recorded": int(reply.get("recorded") or 0), "skipped": int(reply.get("skipped") or 0)} if isinstance(reply, dict) else {"recorded": 0, "skipped": 0}
 
 
 def event_articles(event_id: int) -> dict:
@@ -429,7 +449,7 @@ def graph_neighbors(entity_id: int, limit: int = GRAPH_LIMIT) -> dict:
 
 def graph_seeds(limit: int = 12) -> list[dict]:
     """地図の入り口の候補（関係をもつ物のうち記事の多い順。GET /graph/seeds）。"""
-    reply = _read("GET", "/graph/seeds", params={"limit": max(1, min(int(limit), 50)), "confidential": "false"})
+    reply = _read("GET", "/graph/seeds", params={"limit": max(1, min(int(limit), 200)), "confidential": "false"})
     return [{"id": int(n["id"]), "name": _s(n.get("name"), 100), "type": _s(n.get("type"), 20)} for n in (reply.get("items") or []) if _public(n) and n.get("id")] if isinstance(reply, dict) else []
 
 

@@ -1,7 +1,7 @@
 /** 記事と物の板（携帯は下から・PC は右の板）。中身は Noesis から読む（訳・原文・要点・関係する物・最近の記事）。同じものを Noesis の画面で開ける。 */
 import { createContext, useContext, useState, type CSSProperties } from "react";
 import { BottomSheet } from "../../../components/ui";
-import { noesisUrl, THING_COLOR, THING_LABEL, useNoesisArticle, useNoesisEvent, useNoesisThing, type ThingTag } from "../../../api/newsNoesis";
+import { noesisUrl, recordSeen, THING_COLOR, THING_LABEL, useNoesisArticle, useNoesisEvent, useNoesisThing, type ThingTag } from "../../../api/newsNoesis";
 
 export type SheetTarget = { kind: "article"; id: number } | { kind: "thing"; id: number } | { kind: "event"; id: number };
 export interface NoesisOpen { article: (id: number) => void; thing: (id: number) => void; event: (id: number) => void; map: (thingId: number) => void; base: string }
@@ -144,7 +144,7 @@ function EventBody({ id, open }: { id: number; open: NoesisOpen }) {
       <section>
         <h4>この出来事の記事</h4>
         <div className="nn-tl" data-testid="noesis-event-articles">
-          {e.articles.map((a) => <button key={a.id} type="button" onClick={() => open.article(a.id)}><span>{a.title}</span><small>{a.source} ・ {day(a.published_at)}</small></button>)}
+          {e.articles.map((a) => <button key={a.id} type="button" onClick={() => { recordSeen([{ article_id: a.id, action: "open" }]); open.article(a.id); }}><span>{a.title}</span><small>{a.source} ・ {day(a.published_at)}</small></button>)}
         </div>
       </section>
       <div className="nn-acts"><OpenInNoesis href={noesisUrl(open.base, "event", e.id)} /></div>

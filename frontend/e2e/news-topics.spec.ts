@@ -17,27 +17,36 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
 const scheme = async (page: Page, s: "light" | "dark") => { await page.emulateMedia({ colorScheme: s }); await page.evaluate((v) => document.documentElement.classList.toggle("dark", v === "dark"), s); };
 const shot = async (page: Page, name: string) => { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok") {
+  let noesis: Awaited<ReturnType<typeof mockNoesis>> | undefined;
   await page.setViewportSize({ width, height });
   await mockNews(page, { hubIds: true });
-  await mockNoesis(page, mode);
+  noesis = await mockNoesis(page, mode);
   await establishSession(page, context);
   await page.goto("/news?tab=topics");
   await expect(page.getByTestId("news-shell")).toHaveAttribute("data-noesis", mode);
+  return noesis;
 }
 
 for (const [width, height] of [[1280, 900], [320, 700]] as const) {
   test(`News の話題: 並べ方・分野・期間・続き・出来事の板・覚える（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.addInitScript(() => { if (!sessionStorage.getItem("seen")) { sessionStorage.setItem("seen", "1"); localStorage.removeItem("control-deck:news-topics"); } });
-    await open(page, context, width, height);
+    const noesis = await open(page, context, width, height);
     const rows = page.getByTestId("topic-row");
     const fieldBtn = (name: string) => page.getByRole("group", { name: "分野" }).getByRole("button", { name, exact: true });
     await expect(rows).toHaveCount(20);
-    await expect(page.getByRole("button", { name: "記事が多い", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "おすすめ", exact: true })).toHaveAttribute("aria-pressed", "true");      // 既定はおすすめ（20 件まで・続きは出さない）
+    await expect(page.getByTestId("topic-why").first()).toContainText("社が報道");
+    await expect(page.getByTestId("topics-more")).toHaveCount(0);
+    await expect(page.getByTestId("topics-interest-hint")).toContainText("関心の文を書くと");
+    for (const s of ["light", "dark"] as const) { await scheme(page, s); await shot(page, `${width}-${s}-おすすめ`); }
+    await scheme(page, "light");
+    await expect.poll(() => noesis!.seen.length).toBeGreaterThanOrEqual(20);      // 表示した出来事を 1 回でまとめて送る
+    expect(noesis!.seen.every((x) => (x as { action: string }).action === "view")).toBe(true);
+    await page.getByRole("button", { name: "記事が多い", exact: true }).click();
     await expect(rows.first()).toContainText("OpenAI と Anthropic が共同声明");
     expect(await noOverflow(page)).toBe(true);
-    for (const s of ["light", "dark"] as const) { await scheme(page, s); await shot(page, `${width}-${s}-記事が多い`); }
-    await scheme(page, "light");
+    await shot(page, `${width}-light-記事が多い`);
 
     await page.getByRole("button", { name: "出どころが多い", exact: true }).click();
     await expect(page.getByRole("button", { name: "出どころが多い", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -67,11 +76,13 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     expect(await noOverflow(page)).toBe(true);
 
     await rows.nth(1).click();      // 出来事の記事の一覧 → 記事の板
+    await expect.poll(() => noesis!.seen.some((x) => (x as { action: string; text?: string }).action === "open" && Boolean((x as { text?: string }).text))).toBe(true);
     await expect(page.getByTestId("noesis-event")).toBeVisible();
     await expect(page.getByTestId("noesis-event-articles").locator("button")).toHaveCount(3);
     await shot(page, `${width}-light-出来事の板`);
     await page.getByTestId("noesis-event-articles").locator("button").first().click();
     await expect(page.getByTestId("noesis-article")).toBeVisible();
+    expect(noesis!.seen.some((x) => (x as { article_id?: number; action: string }).article_id === 101 && (x as { action: string }).action === "open")).toBe(true);
     expect(await noOverflow(page)).toBe(true);
   });
 }

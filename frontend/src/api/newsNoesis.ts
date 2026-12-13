@@ -32,12 +32,12 @@ export interface MapEdge { id: number; source: number; target: number; type: str
 export interface MapOverview { nodes: MapNode[]; edges: MapEdge[]; isolated: MapNode[]; communities: { id: number; name: string; size: number }[]; truncated: boolean; totals?: { with_relations: number; edges: number; shown_nodes: number; shown_edges: number } }
 
 /** 話題のランキング（Noesis の GET /events/ranking。LLM なし）。並べ方・分野・期間を選ぶと上位 20 件が並び直る。 */
-export type RankSort = "size" | "sources" | "surge" | "recent";
+export type RankSort = "recommend" | "size" | "sources" | "surge" | "recent";
 export type RankDays = 1 | 7 | 30;
 export interface RankField { id: string; name: string; color: string }
 export interface RankRow { id: number; rep_id: number; title: string; title_original: string; summary: string; n_articles: number; n_sources: number; has_primary: boolean; first_at: string; last_at: string;
-  url: string; source: string; field: RankField | null; entities: string[]; n_24h: number | null; n_prev_24h: number | null }
-export interface RankPage { items: RankRow[]; fields: RankField[]; sort: RankSort; days: RankDays; field: string; has_more: boolean; offset: number }
+  url: string; source: string; field: RankField | null; entities: string[]; n_24h: number | null; n_prev_24h: number | null; why?: string }
+export interface RankPage { items: RankRow[]; fields: RankField[]; sort: RankSort; days: RankDays; field: string; has_more: boolean; offset: number; interest?: { text: boolean; reads: number; embedding: boolean } }
 export interface EventArticles { event: { id: number; title: string; summary: string; n_articles: number; n_sources: number; first_at: string; last_at: string;
   articles: { id: number; title: string; source: string; published_at: string; url: string; is_rep: boolean; origin_label: string }[] } }
 
@@ -85,3 +85,7 @@ export const useNoesisRanking = (sort: RankSort, field: string, days: RankDays, 
   getNextPageParam: (last, all) => (last.ok && last.has_more ? all.length * RANK_PAGE : undefined),
 });
 export const useNoesisEvent = (id: number | null) => useQuery({ queryKey: [...key, "event", id], queryFn: () => api<Guarded<EventArticles>>(`/news/noesis/events/${id}`), enabled: id !== null, staleTime: 300_000, retry: false });
+
+/** 話題の画面で表示した・開いたの記録（Noesis の news_actions へ。送るのは出来事・記事の id と印だけ。open の text は手元の関心の計算にだけ使う）。失敗しても画面は止めない。 */
+export type SeenItem = { event_id?: number; article_id?: number; action: "view" | "open"; text?: string };
+export const recordSeen = (items: SeenItem[]) => { if (items.length > 0) void api("/news/noesis/seen", { method: "POST", json: { items: items.slice(0, 100) } }).catch(() => undefined); };

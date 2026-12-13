@@ -18,13 +18,14 @@ DESIGNS = ("broadcast", "magazine", "newspaper", "finance", "text")
 LEGACY_DESIGNS = {"paper": "finance", "compact": "text"}
 DEFAULT_DISPLAY = {"design": "broadcast", "accent": "", "font_size": "m", "density": "normal", "images": True, "columns": "auto",
                    "ticker": True, "onair": True, "numbers": True, "reduce_motion": False, "home_items": 5}
-DEFAULT_TASTE = {"strength": 0.5, "use_chat": True, "half_life_days": 30, "mute_terms": [], "mute_sources": [], "dim_read": True}
+DEFAULT_TASTE = {"strength": 0.5, "use_chat": True, "half_life_days": 30, "mute_terms": [], "mute_sources": [], "dim_read": True, "interest_text": ""}
 CHOICES = {"design": DESIGNS, "font_size": ("s", "m", "l"), "density": ("relaxed", "normal", "tight"), "columns": ("auto", "1", "2", "3")}
 BOOLS_DISPLAY = ("images", "ticker", "onair", "numbers", "reduce_motion")
 BOOLS_TASTE = ("use_chat", "dim_read")
 HOME_ITEMS_MIN, HOME_ITEMS_MAX = 1, 10      # ホームのニュースのカードに出す記事の数
 HALF_LIFE_MIN, HALF_LIFE_MAX = 3, 180
 MAX_MUTES = 50
+INTEREST_MAX = 1200
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _lock = threading.Lock()
 
@@ -105,6 +106,11 @@ def normalize(raw: object) -> dict:
     for key in BOOLS_TASTE:
         if key in taste_in:
             taste[key] = bool(taste_in[key])
+    if "interest_text" in taste_in:      # 関心の文（数行の自由文）。話題の「おすすめ」の埋め込みの興味のベクトルの元（手元の埋め込みだけ・Noesis・クラウドへは送らない）
+        text = str(taste_in["interest_text"] or "").replace("\r", "").strip()
+        if len(text) > INTEREST_MAX:
+            raise ConfigError(f"関心の文は {INTEREST_MAX} 文字までです")
+        taste["interest_text"] = text
     for key, label in (("mute_terms", "ミュートの語"), ("mute_sources", "ミュートのソース")):
         if key in taste_in:
             taste[key] = _strings(taste_in[key], label)
