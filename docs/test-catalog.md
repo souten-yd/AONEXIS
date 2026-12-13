@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 452 ファイル、5141 テスト（目的の未記入 7 ファイル）
+- backend: 453 ファイル、5147 テスト（目的の未記入 7 ファイル）
 - E2E: 211 spec、552 テスト
 
 ## backend（backend/tests）
@@ -951,6 +951,17 @@
 目的: 設定 → オプション機能の「AI の CLI（Nexarch）」（Claude Code・Codex・Gemini）の試験。 目的: 利用者の npm のグローバル（端末でも使う実体）へ導入・更新・削除する。管理領域に別の写しを作らない。 根拠: 2026-11-27 利用者「各 CLI の導入と削除と更新ができるように Settings の機能に追加して」。npm は呼ばず （取得しない）、呼び方だけを確かめる。既存の npm の機能の試験は管理領域への導入で、同じ観点は無い。
 
 - `test_cli_features_use_npm_global`
+
+### backend/tests/test_cli_vlm_via_gateway.py
+
+目的: 目的: CLI など、サーバーの外（このプロセスの broker に GPU の機器が無い）から手元の LLM・VLM を呼ぶと、GPU の割り当てで必ず断られていた 不具合の再発を防ぐ。(1) 機器が空なら同じ要求をサーバーの AI ゲートウェイ（loopback）へ HTTP で回す（画像・文章とも） (2) 行き先の保証は落ちない: 送る前に require_local_target を通り、local_only の要求は機密の印つきで loopback のゲートウェイへだけ出る (3) サーバーが無ければ「機器が登録されていません」と断る（「他の処理が GPU を使っています」と言わない） (4) サーバーの中（機器あり）は今までどおり自分の借り受けを通る。 根拠: 2026-12-14 の調査。ocw push --ocr の OCR が INSUFFICIENT_CAPACITY で断られた（機器 0 個で _physically_possible が常に偽）。 対象: feature:llm-gateway, route:llm-addon-ai, file:backend/app/addon_runtime/ai.py, file:backend/app/models_mgmt/gateway.py
+
+- `test_empty_broker_routes_through_server_gateway`
+- `test_local_only_request_carries_confidential_mark_to_gateway`
+- `test_non_local_target_is_not_sent`
+- `test_server_missing_message`
+- `test_inside_server_keeps_own_admission`
+- `test_admission_message_when_no_devices`
 
 ### backend/tests/test_cloud_models.py
 
@@ -9020,7 +9031,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 663・試験 5693・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 664・試験 5699・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9082,10 +9093,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 24 | 66 |
-| `llm-gateway` | 3 | 8 |
+| `llm-gateway` | 4 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 103 |
+| `models` | 15 | 104 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |

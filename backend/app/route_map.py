@@ -335,7 +335,8 @@ ROUTES: tuple[Route, ...] = (
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
-          "特許・ナレッジの LLM 呼び出しも同じ ai._complete_with_host_admission を通る"),
+          "特許・ナレッジの LLM 呼び出しも同じ ai._complete_with_host_admission を通る。"
+          "このプロセスの broker に GPU の機器が無い（CLI など、サーバーの外）ときは、同じ要求をサーバーの AI ゲートウェイ（loopback・機密の印つき）へ HTTP で回す（新しい外への道ではない。送る前に require_local_target・runtime_provider.check_destination）。サーバーが無ければ断る"),
     Route("project-lab-cast-addons", "workflows", "addons", "api",
           "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・全台詞の作り直し（sonic.voice.cast synth を 20 行ずつ・ASR の関門）・保管した見本の音からの登録し直し sonic.voice.create clone。要確認の行を人が聞いて「これでよい」にする accept は Add-on を呼ばず報告 lines-report.json だけを書き換える。見本は読み取り grant で渡す。全員の台詞のまとめての操作は人ごとに同じ列へ積み、今の音の ASR 評価は sonic.transcribe・取り込んだ声（版 0）は sonic.voice.list で名前から探すだけで声は作り直さない）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
           ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "project_lab/cast_bulk.py", "addons/execution.py"), "ui",

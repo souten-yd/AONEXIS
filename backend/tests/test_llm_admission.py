@@ -289,6 +289,7 @@ def test_addon_ai_gateway_uses_the_same_container_only_when_enabled(monkeypatch,
     from app.addon_runtime import ai
 
     rig = Rig(monkeypatch, on=on)
+    monkeypatch.setattr(ai, "_is_outside_server", lambda: False)     # サーバーの中の道（機器が空の試験の環境でも）
     seen: dict = {}
 
     class Fake:
@@ -315,6 +316,7 @@ def test_addon_ai_gateway_refuses_after_the_wait_limit_when_enabled(monkeypatch)
     from app.addon_runtime import ai
 
     rig = Rig(monkeypatch, on=True)
+    monkeypatch.setattr(ai, "_is_outside_server", lambda: False)
     rig.policy.internal_admission_max_wait_sec = 10
     rig.provider._lent = [("strata", "A")]
     rig.provider._lent_since = rig.provider._clock()

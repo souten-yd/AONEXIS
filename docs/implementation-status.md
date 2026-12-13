@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-14 CLI から手元の VLM・LLM を呼ぶと GPU の割り当てで必ず断られる不具合（fix/cli-vlm-via-gateway）
+
+- 原因: 割り当ての仲介 `broker` はプロセスごとで、GPU の機器を登録するのはサーバーの `resource_device_refresh_loop` だけ。CLI（`./deck.sh ocw push --ocr` など）のプロセスは機器が 0 個で、`_physically_possible` が常に偽になり `INSUFFICIENT_CAPACITY` で即断っていた。断りの文も「他の処理が GPU を使っています」と誤って案内していた。
+- 直し: `addon_runtime/ai._complete_with_host_admission`（呼び口は 1 か所のまま）で、broker に機器が無い（サーバーの外）なら、`require_local_target` を通したうえで同じ要求をサーバーの AI ゲートウェイ（loopback・local_only は機密の印つき。`runtime_provider.check_destination` が loopback 以外を断る）へ HTTP で送る。GPU の調停はサーバーの broker・lease が行う。サーバーが無ければ断る。断りの文は機器が 0 個のとき「このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）」。
+- 試験: `backend/tests/test_cli_vlm_via_gateway.py`。ルートマップ llm-addon-ai に注記。
+
 ## 2026-12-13 News の話題「おすすめ」を 2 つに分ける（本番の問題への直し・feat/news-recommend-split）
 
 - 本番の直近 24 時間で、関心に合う記事が少ないのに 20 件を埋め（政治・戦争・事故・GTA 6 が 11 件）、「要らない: ゲームの発表…」を書いても GTA 6 が残り、「関心: ○○」の見出しが外れていた。

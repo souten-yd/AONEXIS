@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import dataclasses
 import json
+
+import httpx
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -139,6 +142,43 @@ async def _admit_for_addon(alias: str, request: Request, *, ready_error, busy_er
         raise busy_error() from None
 
 
+def _is_outside_server() -> bool:
+    """このプロセスの broker に GPU の機器が 1 つも無い＝サーバー（main.py の機器の更新ループ）でない（CLI など）。"""
+    from app.resources.broker import broker
+
+    return not broker.devices.list()
+
+
+async def _complete_via_server_gateway(target, runtime_request: RuntimeChatRequest, provider, selected):
+    """CLI など、サーバーの外から呼ばれたとき: GPU の調停はサーバーだけが持つので、同じ要求を手元のサーバーの
+    AI ゲートウェイ（loopback）へ HTTP で送る。行き先の保証は落とさない:
+    ① 送る前に require_local_target（ゲートウェイ管理・loopback・Host 登録のローカルのモデル）② local_only の要求は
+    機密の印（runtime_provider._request_headers が付ける）で送り、ゲートウェイは手元のノード以外へ振り分けない
+    ③ local_only の送り先は loopback の check_destination が確かめる。新しい外への道ではない。サーバーが無ければ断る。"""
+    from app.models_mgmt import gateway as llm_gateway
+
+    await asyncio.to_thread(require_local_target, target)
+    gateway_url = llm_gateway.base_url()
+    gateway_provider = provider_for_base_url(gateway_url)
+    sent = dataclasses.replace(runtime_request, base_url=gateway_url, pre_admitted=False)
+    proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
+    try:
+        content = await gateway_provider.complete(sent)
+    except (OSError, httpx.TransportError) as exc:
+        raise AITargetUnavailable(
+            "このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）。"
+            "サーバーも応答しないため実行できません。ControlDeck のサーバーを起動してください") from exc
+    except RuntimeProviderError as exc:
+        if "connect" in str(exc).lower() or "接続" in str(exc):
+            raise AITargetUnavailable(
+                "このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）。"
+                "サーバーにも接続できません") from exc
+        raise
+    if proof is not None and await asyncio.to_thread(generation_provenance.capture, target, selected) != proof:
+        raise AITargetUnavailable("local generation identity changed during inference")
+    return content, proof
+
+
 async def _complete_with_host_admission(
     target,
     runtime_request: RuntimeChatRequest,
@@ -149,6 +189,8 @@ async def _complete_with_host_admission(
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
         return await provider.complete(runtime_request), None
+    if _is_outside_server():
+        return await _complete_via_server_gateway(target, runtime_request, provider, selected)
 
     # Managed local models must obey the exact same Broker lease/yield path as /api/v1/llm/v1.
     # Add-ons do not acquire a second GPU lease themselves for this Host-owned
