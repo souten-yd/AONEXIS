@@ -161,7 +161,8 @@ for (const width of [1280, 320]) {
       await page.goto("/knowledge");
       await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
       const library = page.getByTestId("library");
-      // 最初に開くのは特許の一覧（分類のタブに件数）
+      // 最初は全部の種類。特許を選ぶと特許の一覧（分類のタブに件数）
+      await library.getByRole("button", { name: /^特許 4$/ }).click();
       await expect(library.getByRole("button", { name: /^特許 4$/ })).toHaveAttribute("aria-pressed", "true");
       const list = library.getByTestId("library-list");
       await expect(list.getByRole("button")).toHaveCount(4);
@@ -342,7 +343,7 @@ for (const width of [1280, 320]) {
 
     await page.unrouteAll({ behavior: "wait" });
     await stub(page, []);
-    await page.goto("/knowledge?tab=collections");
+    await page.goto("/knowledge?tab=collections&cat=patent");
     const library = page.getByTestId("library");
     await expect(library.getByText(/特許公報はまだありません/)).toBeVisible();
     await expect(library.getByRole("button", { name: /^特許 0$/ })).toBeVisible();
@@ -361,11 +362,11 @@ test("資料の管理: 本物の API で見本の公報が一覧に出て、検�
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
-  const probe = await page.request.get("/api/v1/knowledge/documents?per_page=1");
+  const probe = await page.request.get("/api/v1/knowledge/documents?category=all&per_page=1");
   expect(probe.ok()).toBeTruthy();
   const total = (await probe.json()).total as number;
   test.skip(total === 0, "検証用インスタンスに見本の公報がありません");
-  await page.goto("/knowledge?tab=collections");
+  await page.goto("/knowledge?tab=collections");   // 最初は全部の種類
   const library = page.getByTestId("library");
   const list = library.getByTestId("library-list");
   await expect(list.getByRole("button").first()).toBeVisible();
@@ -397,7 +398,7 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
       await tall(width === 320 ? 2200 : 1300);
       await page.emulateMedia({ colorScheme: scheme });
       await page.addInitScript((on) => { try { localStorage.setItem("control-deck:commander-expert", on ? "1" : "0"); } catch { /* 既定のまま */ } }, false);
-      await page.goto("/knowledge?tab=collections");
+      await page.goto("/knowledge?tab=collections&cat=patent");
       const library = page.getByTestId("library");
       const list = library.getByTestId("library-list");
       await expect(list.getByRole("button").first()).toBeVisible({ timeout: 30_000 });

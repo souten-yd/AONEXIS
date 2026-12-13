@@ -77,7 +77,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     // まだ探していないとき: 資料のチップは全部出る（9 つ・表の順）。「技術」「知識」のタブは無い
     await page.goto("/knowledge?kind=materials");
     const tabs = page.getByRole("group", { name: "種類", exact: true });
-    await expect(tabs.getByRole("button")).toHaveText(["すべて", "資料", "ニュース"]);
+    await expect(tabs.getByRole("button")).toHaveText(["すべて", "文書", "ニュース"]);
     const chips = page.getByRole("group", { name: "資料の種類" });
     await expect(chips.getByRole("button")).toHaveText(NAMES);
     await expect(page.getByRole("button", { name: /^(技術|知識)/ })).toHaveCount(0);
@@ -91,7 +91,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     const results = page.getByTestId("search-results");
     await expect(results.getByRole("listitem")).toHaveCount(5);
     await expect(results.getByTestId("search-material")).toHaveText(["講座", "ベンチマーク", "参照コード"]);
-    await expect(results.getByText("守る資料")).toHaveCount(1);                         // 家の中だけの講座
+    await expect(results.getByText("守る資料")).toHaveCount(1);                         // 守る資料の講座
     await shot(page, `探す-資料-全部-${width}-${scheme}`);
 
     // すべて・ニュースも同じ窓（写真だけ撮る。ニュースの見本は無いので 0 件の見せ方）
@@ -101,7 +101,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     await tabs.getByRole("button", { name: /^ニュース/ }).click();
     await expect(page.getByTestId("search-empty")).toBeVisible();
     await shot(page, `探す-ニュース-${width}-${scheme}`);
-    await tabs.getByRole("button", { name: /^資料/ }).click();
+    await tabs.getByRole("button", { name: /^文書/ }).click();
 
     // 参照コードを選ぶ → その種類だけ。講座も足す → 2 つ（複数選べる）
     await chips.getByRole("button", { name: /^参照コード/ }).click();
@@ -116,7 +116,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     // 前回の選択を覚える: 別の入口へ行って資料へ戻しても・画面を開き直しても同じ選択
     await tabs.getByRole("button", { name: /^すべて/ }).click();
     await expect(page.getByTestId("material-kinds")).toHaveCount(0);
-    await tabs.getByRole("button", { name: /^資料/ }).click();
+    await tabs.getByRole("button", { name: /^文書/ }).click();
     await expect(chips.getByRole("button", { name: /^講座/ })).toHaveAttribute("aria-pressed", "true");
     await expect(chips.getByRole("button", { name: /^ベンチマーク/ })).toHaveAttribute("aria-pressed", "false");
     await page.goto("/knowledge?q=" + encodeURIComponent("流体") + "&kind=materials");
@@ -205,11 +205,12 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     const kinds = page.getByTestId("library").getByRole("group", { name: "資料の種類" });
     // 件数 0 の種類（論文・本・ベンチマーク・調査）は隠す。並びは探すと同じ（特許・規格・講座・参照コード・一般）
     await expect(kinds.getByRole("button")).toHaveText([/^特許\s*1$/, /^規格\s*1$/, /^講座\s*1$/, /^参照コード\s*1$/, /^一般\s*1$/]);
-    await expect(kinds.getByRole("button", { name: /^特許/ })).toHaveAttribute("aria-pressed", "true");     // 最初に開くのは特許の一覧
-    expect(asked.at(-1)).toBe("patent");
-    await expect(page.getByTestId("library-list").getByRole("button")).toHaveCount(1);
+    await expect(kinds.getByRole("button", { pressed: true })).toHaveCount(0);     // 最初は全部の種類（何も選ばない）
+    expect(asked.at(-1)).toBe("all");
+    await expect(page.getByTestId("library-list").getByRole("button")).toHaveCount(5);
 
-    // 講座・参照コードを足す → 複数の種類の共通の列。Noesis の資料には「Noesis」と、家の中だけの印
+    // 特許・講座・参照コードを選ぶ → 複数の種類の共通の列。Noesis の資料には「Noesis」と、守る資料の印
+    await kinds.getByRole("button", { name: /^特許/ }).click();
     await kinds.getByRole("button", { name: /^講座/ }).click();
     await kinds.getByRole("button", { name: /^参照コード/ }).click();
     await expect(page).toHaveURL(/cat=patent%2Clecture%2Ccode_ref/);
@@ -217,7 +218,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     const list = page.getByTestId("library-list");
     await expect(list.getByRole("button")).toHaveCount(3);
     await expect(list.getByTestId("library-noesis-marks")).toHaveCount(2);
-    await expect(list.getByText("家の中だけ")).toHaveCount(1);
+    await expect(list.getByText("守る資料")).toHaveCount(1);
     await shot(page, `資料-複数-${width}-${scheme}`);
 
     // 特許を外して講座だけ → 種類ごとの列。押すと Noesis の小さなシート（手元の詳細ではない）
@@ -227,15 +228,15 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [320, "light"], 
     await list.getByRole("button", { name: /流体力学の講義/ }).click();
     const sheet = page.getByTestId("noesis-preview");
     await expect(sheet).toContainText("講座");
-    await expect(sheet).toContainText("家の中だけ");
+    await expect(sheet).toContainText("守る資料");
     await expect(sheet).toContainText("ocw:mit/fluid");
     await shot(page, `資料-講座を開く-${width}-${scheme}`);
     await page.keyboard.press("Escape");
 
-    // 全部外す＝資料の全部。URL は cat=all
+    // 全部外す＝資料の全部。URL は cat を持たない
     await kinds.getByRole("button", { name: /^講座/ }).click();
-    await expect(page).toHaveURL(/cat=all/);
-    expect(asked.at(-1)).toBe("all");
+    await expect(page).not.toHaveURL(/cat=/);
+    // 最初に開いたときと同じ問い（all）なので、キャッシュから出て新しい要求は出ない。5 件が全部の種類の印
     await expect(list.getByRole("button")).toHaveCount(5);
     await shot(page, `資料-全部-${width}-${scheme}`);
     await noOverflow(page);

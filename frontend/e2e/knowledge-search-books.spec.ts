@@ -44,7 +44,7 @@ for (const width of [1280, 320]) {
     await establishSession(page, context);
     await stub(page);
     await page.goto("/knowledge?q=熱");
-    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^資料/ }).click();
+    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^文書/ }).click();
     const kinds = page.getByRole("group", { name: "資料の種類" });
     await expect(kinds.getByRole("button", { name: /^本\s*1$/ })).toBeVisible();
     await expect(kinds.getByRole("button", { name: /^一般\s*1$/ })).toBeVisible();

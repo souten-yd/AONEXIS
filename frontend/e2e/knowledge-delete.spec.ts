@@ -26,9 +26,8 @@ const initial = (): Item[] => [
   { ...base, ref: "general:3", category: "general", title: "会議の議事録", source: "minutes.md" },
 ];
 
-/** 特許（最初の選び）を外して一般だけにする（種類のチップは複数選べるので、外してから選ぶ）。 */
+/** 一般だけにする（最初は全部の種類。チップで一般を選ぶ）。 */
 async function onlyGeneral(library: import("@playwright/test").Locator) {
-  await library.getByRole("button", { name: /^特許/ }).click();
   await library.getByRole("button", { name: /^一般 3$/ }).click();
 }
 
@@ -137,7 +136,8 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
   const library = page.getByTestId("library");
   await expect(library.getByRole("button", { name: "ごみ箱", exact: true })).toHaveCount(0);   // 入口はエキスパートだけ
-  // 特許（まとめた行）: 写しのうち守る資料だけを外して消す
+  // 特許（まとめた行）: 最初は全部の種類なので、特許のチップで絞ってから。写しのうち守る資料だけを外して消す
+  await library.getByRole("button", { name: /^特許/ }).click();
   await library.getByRole("button", { name: "選ぶ", exact: true }).click();
   await library.getByTestId("library-list").getByRole("checkbox").check();
   await page.getByRole("button", { name: /^消す（2 件）$/ }).click();

@@ -19,9 +19,8 @@ for (const width of [1280, 320]) {
     // 登録は「資料 → 規格」の ＋（ライセンスの判定つき）
     await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
     const library = page.getByTestId("library");
-    await expect(library.getByRole("button", { name: "規格を登録" })).toHaveCount(0);   // 特許の分類には出さない
+    await expect(library.getByRole("button", { name: "規格を登録" })).toHaveCount(0);   // 全部の種類のときは出さない（規格だけにすると出る）
     const kinds = library.getByRole("group", { name: "資料の種類" });
-    await kinds.getByRole("button", { name: /^特許/ }).click();            // 種類のチップは複数選べる: 特許を外して規格だけにする
     await kinds.getByRole("button", { name: /^規格/ }).click();
     await library.getByRole("button", { name: "規格を登録" }).first().click();
     const sheet = page.getByRole("dialog");
@@ -48,7 +47,7 @@ for (const width of [1280, 320]) {
     // 絞り込みの言葉を持って「探す」へ移れる（言葉で探す窓は「探す」だけ）
     await library.getByRole("button", { name: "すべての種類から探す ›" }).click();
     await expect(page.getByRole("search").getByRole("searchbox")).toHaveValue(number.split(":")[0]);
-    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^資料/ }).click();
+    await page.getByRole("group", { name: "種類", exact: true }).getByRole("button", { name: /^文書/ }).click();
     await page.getByRole("group", { name: "資料の種類" }).getByRole("button", { name: /^規格/ }).click();
     await page.getByTestId("search-results").getByText(/イミュニティ試験/).first().click();
     const doc = page.getByRole("dialog");
