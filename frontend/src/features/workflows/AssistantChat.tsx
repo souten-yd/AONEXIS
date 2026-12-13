@@ -33,6 +33,7 @@ import { ConversationLockContext, LockSheet, LockedStrip, VAULT_TITLE, rememberV
 import { RestoreDialog, restoreCode, type RestoreChoice } from "./RestoreDialog";
 import { WS_NEW, WS_PREFIX, WorkspaceBar, selectedWorkspace, workspaceModelPill, workspaceValue, type DevWorkspace, type WorkspaceProgressItem } from "./DevWorkspace";
 import { RunCommandContext, RunCommandSheet, type RunCommandRequest } from "./RunCommandSheet";
+import { clearAskFromUrl, readAsk } from "./askParam";
 import { LS_CONV, targetInfo, type CapabilityId, type DevTargetState } from "./workspaceTargets";
 import { writeClipboard } from "../../lib/clipboard";
 import {
@@ -98,7 +99,8 @@ export default function AssistantChat() {
   // 「調査」の深さ。自動は依頼の中身から Web / Web+論文 / Deep / 論文 を選ぶ
   const [researchDepth, setResearchDepth] = useState<ResearchDepth>("auto");
   const [messages, setMessages] = useState<Msg[]>([]); // 会話本文は DB から復元
-  const [input, setInput] = useState("");
+  const [askText] = useState(() => readAsk(window.location.search));      // ?ask=<問い>: 新しい会話の入力欄に置く（送らない）
+  const [input, setInput] = useState(askText);
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [talkStyle, setTalkStyle] = useState(voiceStyle);
@@ -143,7 +145,7 @@ export default function AssistantChat() {
     progress?: number; size?: number;
   }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [convId, setConvId] = useState<string>(() => new URLSearchParams(window.location.search).get("conversation") || localStorage.getItem(LS_CONV) || "");   // 通知から開くとその会話
+  const [convId, setConvId] = useState<string>(() => new URLSearchParams(window.location.search).get("conversation") || (readAsk(window.location.search) ? "" : localStorage.getItem(LS_CONV)) || "");   // 通知から開くとその会話
   const [conversationTitle, setConversationTitle] = useState(NEW_CHAT_TITLE);
   const [resolvedDecision, setResolvedDecision] = useState<AssistantPlan | null>(null);
   const [routing, setRouting] = useState(false);
@@ -855,6 +857,11 @@ export default function AssistantChat() {
 
   const convIdRef = useRef(convId);
   convIdRef.current = convId;
+  useEffect(() => {      // ?ask= を読んだら URL から消す（再読み込みで二重に入れない）。入力欄へ戻して送らずに待つ
+    if (!askText) return;
+    clearAskFromUrl();
+    window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 50);
+  }, [askText]);
   // 会話ごとの記憶の切り替え（この会話で記憶を使わない／この会話を記憶に残さない）。会話を作る前は手元に持ち、作った直後に送る
   const [memFlagsNew, setMemFlagsNew] = useState<MemoryFlags>(NO_MEMORY_FLAGS);
   const { data: memFlagsSaved } = useQuery({

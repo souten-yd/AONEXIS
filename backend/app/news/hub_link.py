@@ -17,9 +17,11 @@ from __future__ import annotations
 import atexit
 import base64
 import hashlib
+import ipaddress
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from datetime import datetime, timezone
@@ -101,7 +103,7 @@ def _empty() -> dict:
             "paired_at": "", "verified": False, "verified_at": "", "cursor": 0, "latest": 0, "scope": "",
             "sync": {"last_at": "", "last_ok_at": "", "last_error": "", "failures": 0, "reachable": None, "counts": {}, "total": {"items": 0, "entities": 0, "events": 0, "removed": 0}},
             "jobs": {"last_at": "", "last_error": "", "done": 0, "failed": 0, "rejected": 0, "recent": []},
-            "secret": {"sent_at": "", "error": ""}}
+            "secret": {"sent_at": "", "error": ""}, "ui_sent": ""}
 
 
 def link_id_of(url: str) -> str:
@@ -435,6 +437,56 @@ def disconnect(link_id: str | None = None) -> dict:
         links = [s for s in _load_all() if link_id and s["id"] != link_id]
         _save_all(links)
     return public_view()
+
+
+# ---- 画面の URL を知らせる（Noesis の「たずねる」の行き先） ----
+
+def ui_url_for(hub_url: str) -> str:
+    """この ControlDeck の画面の URL（Noesis が「たずねる」で新しいタブに開く先）。設定の公開の URL があればそれ。
+    無ければ、LAN に開いて待ち受けているとき（0.0.0.0 など）の、ハブから見えるこの機械の住所。127.0.0.1 だけの待ち受けは空（別の機械の画面からは開けない）。
+    住所は UDP のソケットを connect するだけで決める（パケットは送らない）。"""
+    from app.config import get_config
+
+    server = get_config().server
+    public = (server.public_url or "").strip().rstrip("/")
+    if public:
+        parts = urlsplit(public)
+        return public if parts.scheme in ("http", "https") and parts.hostname and not (parts.query or parts.fragment) else ""
+    host = (server.host or "").strip()
+    if host in ("", "0.0.0.0", "::"):
+        target = urlsplit(hub_url)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((target.hostname or "", target.port or DEFAULT_PORT))
+                host = sock.getsockname()[0]
+        except (OSError, UnicodeError):
+            return ""
+    try:
+        if ipaddress.ip_address(host).is_loopback or ipaddress.ip_address(host).is_unspecified:
+            return ""
+    except ValueError:
+        if host == "localhost":
+            return ""
+    return f"http://{host}:{server.port}"
+
+
+def send_ui_url(link_id: str) -> bool:
+    """画面の URL をつなぎ先へ知らせる（Noesis の POST /link/ui-url）。前に知らせた値と同じなら呼ばない。古い Noesis（404・405）や失敗は黙って次の機会へ。
+    URL は鍵ではないが、ログには出さない。"""
+    state = load(link_id)
+    if not ready(state):
+        return False
+    url = ui_url_for(state["url"])
+    if not url or url == state.get("ui_sent"):
+        return False
+    try:
+        call("POST", "/link/ui-url", link_id=link_id, json_body={"url": url})
+    except HubError as exc:
+        logger.debug("画面の URL を知らせられませんでした（%s）", exc.status)
+        return False
+    update(lambda s: s.update(ui_sent=url), link_id)
+    logger.info("画面の URL をつなぎ先へ知らせました")
+    return True
 
 
 # ---- OpenRouter の鍵を渡す ----

@@ -990,6 +990,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
           _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
+          "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この ControlDeck の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"
+          "Noesis の「探す」の「たずねる」が、新しいタブで <URL>/assistant?ask=<問い> を開く。AI アシスタントは ?ask= を新しい会話の入力欄に置くだけで自動では送らず、読んだら URL から消す）"
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"

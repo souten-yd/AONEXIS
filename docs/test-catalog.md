@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 450 ファイル、5123 テスト（目的の未記入 7 ファイル）
-- E2E: 209 spec、547 テスト
+- backend: 450 ファイル、5124 テスト（目的の未記入 7 ファイル）
+- E2E: 210 spec、549 テスト
 
 ## backend（backend/tests）
 
@@ -4175,6 +4175,7 @@
 - `test_round_trip_with_real_hub_pair_secret_sync_jobs_image`
 - `test_mismatched_fingerprint_discards_the_pairing`
 - `test_send_openrouter_key_goes_to_every_verified_link` — つなぎ先が 2 台（推論 PC と QNAP）のとき、鍵は確かめた全部へ渡る。1 台目にだけ渡って QNAP に届かなかった（2026-12-01）の再発防止。
+- `test_ui_url_is_announced_to_the_hub_only_when_it_changes` — 目的: つないだ Noesis へ、この ControlDeck の画面の URL（探す →「たずねる」の行き先）を知らせる。公開の URL を優先し、LAN の待ち受けならハブから見える自分の住所、
 
 ### backend/tests/test_news_imagegen.py
 
@@ -7455,6 +7456,13 @@
 
 - system scope service can only be selected from the installed catalog
 
+### frontend/e2e/assistant-ask-param.spec.ts
+
+目的: 目的: AI アシスタントを /assistant?ask=<問い> で開くと、新しい会話の入力欄に問いが入って待つ。自動では送らない。 読んだら URL から ask を消す（再読み込みで二重にならない）。HTML として解釈しない。長すぎる問いは上限で切る。 根拠: 2026-12-13 利用者「Noesis の『たずねる』は ControlDeck の AI アシスタントへつなぐ」（二重に作らない）。 問いを自動で送ると、利用者が確かめる前に外のモデル・道具へ出てしまう。 対象: feature:assistant
+
+- ?ask= puts the question in the composer of a new conversation and does not send it (${width}px)
+- ?ask= is cut at the length limit
+
 ### frontend/e2e/assistant-chat-list-workspace-badge.spec.ts
 
 目的: 目的: 会話の一覧に、作業場を使う OpenCode の会話の状態の小さな印（作業中・質問待ち・完了・中断）が出る。 作業場を使わない会話には印が無い。320px でも題が読め（横にはみ出さない）、ライト・ダークで印が読める。 根拠: 2026-11-23 ROADMAP「AI 開発環境の UX 改善」U9。Project Lab の作業場の一覧（#560）と同じ API （/opencode/workspaces/progress）・中断は #561 の interrupted を使う。API は page.route で模擬する。
@@ -8977,7 +8985,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 659・試験 5670・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 660・試験 5673・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9025,7 +9033,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 6 | 45 |
+| `assistant` | 7 | 45 |
 | `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
