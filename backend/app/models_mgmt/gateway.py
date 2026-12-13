@@ -471,7 +471,9 @@ def _admission_failure_detail(alias: str, requirement, status) -> str:
         parts = [f"{alias} に必要な GPU メモリの見積り {need / gib:.1f} GiB"]
         if total:
             parts.append(f"GPU の総量 {total / gib:.1f} GiB")
-        hint = ("見積りが総量を超えています。実際に載る量がこれより小さい場合は、"
+        hint = ("このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）"
+                if not any(d.id == requirement.device for d in broker.devices.list()) else
+                "見積りが総量を超えています。実際に載る量がこれより小さい場合は、"
                 "モデルの設定『GPU へ載る量の見積り（GB）』で上書きしてください" if total and need > total
                 else "他の処理が GPU を使っています。終わってから再実行してください")
         return f"GPU resource admission failed: {state}（{reason}）。{'、'.join(parts)}。{hint}"
