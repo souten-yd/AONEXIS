@@ -1,10 +1,10 @@
 /** 記事と物の板（携帯は下から・PC は右の板）。中身は Noesis から読む（訳・原文・要点・関係する物・最近の記事）。同じものを Noesis の画面で開ける。 */
 import { createContext, useContext, useState, type CSSProperties } from "react";
 import { BottomSheet } from "../../../components/ui";
-import { noesisUrl, THING_COLOR, THING_LABEL, useNoesisArticle, useNoesisThing, type ThingTag } from "../../../api/newsNoesis";
+import { noesisUrl, recordSeen, THING_COLOR, THING_LABEL, useNoesisArticle, useNoesisEvent, useNoesisThing, type ThingTag } from "../../../api/newsNoesis";
 
-export type SheetTarget = { kind: "article"; id: number } | { kind: "thing"; id: number };
-export interface NoesisOpen { article: (id: number) => void; thing: (id: number) => void; map: (thingId: number) => void; base: string }
+export type SheetTarget = { kind: "article"; id: number } | { kind: "thing"; id: number } | { kind: "event"; id: number };
+export interface NoesisOpen { article: (id: number) => void; thing: (id: number) => void; event: (id: number) => void; map: (thingId: number) => void; base: string }
 /** News の画面のどこからでも板を開けるようにする（記事のカード・地図・変化・検索の結果）。Noesis とつながっていないときは null。 */
 export const NoesisOpenContext = createContext<NoesisOpen | null>(null);
 export const useNoesisOpen = () => useContext(NoesisOpenContext);
@@ -127,11 +127,36 @@ function ThingBody({ id, open }: { id: number; open: NoesisOpen }) {
   );
 }
 
+/** 出来事 1 件の記事の一覧（話題の行を開いたとき）。行を押すと既存の記事の板へ進む。 */
+function EventBody({ id, open }: { id: number; open: NoesisOpen }) {
+  const q = useNoesisEvent(id);
+  if (q.isLoading) return <div className="nn-skel" aria-busy="true" aria-label="読み込み中" />;
+  if (q.isError || !q.data) return <Unavailable message="出来事を読み込めませんでした。" />;
+  if (!q.data.ok) return <Unavailable message={q.data.message} />;
+  const e = q.data.event;
+  return (
+    <div className="nn-sheet" data-testid="noesis-event">
+      <div>
+        <p className="nn-muted">記事 {e.n_articles} 件・{e.n_sources} 社{e.first_at && ` ・ ${day(e.first_at)}〜${day(e.last_at)}`}</p>
+        <h3>{e.title}</h3>
+      </div>
+      {e.summary && <p>{e.summary}</p>}
+      <section>
+        <h4>この出来事の記事</h4>
+        <div className="nn-tl" data-testid="noesis-event-articles">
+          {e.articles.map((a) => <button key={a.id} type="button" onClick={() => { recordSeen([{ article_id: a.id, action: "open" }]); open.article(a.id); }}><span>{a.title}</span><small>{a.source} ・ {day(a.published_at)}</small></button>)}
+        </div>
+      </section>
+      <div className="nn-acts"><OpenInNoesis href={noesisUrl(open.base, "event", e.id)} /></div>
+    </div>
+  );
+}
+
 export function NoesisSheet({ target, open, onClose, onBack }: { target: SheetTarget; open: NoesisOpen; onClose: () => void; onBack?: () => void }) {
   return (
-    <BottomSheet title={target.kind === "article" ? "記事" : "物"} onClose={onClose} sideOnDesktop
+    <BottomSheet title={target.kind === "article" ? "記事" : target.kind === "event" ? "出来事" : "物"} onClose={onClose} sideOnDesktop
       headerActions={onBack && <button type="button" onClick={onBack} className="grid h-11 min-w-11 place-items-center rounded-full px-2 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">戻る</button>}>
-      {target.kind === "article" ? <ArticleBody key={target.id} id={target.id} open={open} /> : <ThingBody key={target.id} id={target.id} open={open} />}
+      {target.kind === "article" ? <ArticleBody key={target.id} id={target.id} open={open} /> : target.kind === "event" ? <EventBody key={target.id} id={target.id} open={open} /> : <ThingBody key={target.id} id={target.id} open={open} />}
     </BottomSheet>
   );
 }

@@ -17,7 +17,7 @@ from app.database import get_db
 from app.models import User
 from app.news import channels as channels_mod
 from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync, noesis_view
-from app.news import feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
+from app.news import topic_rank, feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
 from app.news import translate as translate_mod
 from app.news.db import NewsItem
@@ -757,6 +757,39 @@ def noesis_today(user: User = Depends(get_current_user)):
 def noesis_watch_view(user: User = HUB_MANAGE):
     """見張りの物の変化と食い違い（見張りの一覧を引くので管理の権限。通知には名前を載せないので、中身はここで読む）。"""
     return noesis_view.guard(noesis_view.watch)
+
+
+@router.get("/noesis/ranking")
+async def noesis_ranking(sort: str = Query("recommend", pattern="^(recommend|size|sources|surge|recent|importance)$"), field: str = Query("", max_length=30), days: int = Query(7, ge=1, le=30),
+                         offset: int = Query(0, ge=0, le=1000), user: User = Depends(get_current_user)):
+    """話題のランキング（出来事を 並べ方・分野・期間 で並べ直した上位 20 件。Noesis の GET /events/ranking を読むだけ）。recommend＝重要度の上位 200 件を、関心との近さ（手元の埋め込み）・MMR・分野の枠で 20 件に選ぶ。"""
+    if sort == "recommend":
+        async def go() -> dict:
+            return {"ok": True, **await topic_rank.recommend(user.id, field, days)}
+        try:
+            return await go()
+        except noesis_view.Unavailable as exc:
+            return {"ok": False, "reason": exc.reason, "message": exc.message}
+    return await asyncio.to_thread(noesis_view.guard, noesis_view.ranking, sort, field, days, offset)
+
+
+class SeenBody(BaseModel):
+    items: list[dict] = Field(default_factory=list, max_length=100)      # {event_id | article_id, action: view | open, text?（開いた出来事の題・要約。手元の関心の計算だけに使う）}
+
+
+@router.post("/noesis/seen")
+async def noesis_seen(body: SeenBody, user: User = Depends(get_current_user)):
+    """話題の画面で表示した・開いたの記録（Noesis の news_actions へまとめて送る。個人の値は送らない。開いた出来事の題は手元の関心の計算にだけ残す）。"""
+    for r in body.items:
+        if r.get("action") == "open" and isinstance(r.get("event_id"), int) and r.get("text"):
+            topic_rank.add_read(r["event_id"], str(r["text"]))
+    return await asyncio.to_thread(noesis_view.guard, noesis_view.seen, body.items)
+
+
+@router.get("/noesis/events/{event_id}")
+def noesis_event(event_id: int, user: User = Depends(get_current_user)):
+    """出来事 1 件の記事の一覧（話題の行を開いたとき）。"""
+    return noesis_view.guard(noesis_view.event_articles, event_id)
 
 
 @router.get("/noesis/items/{article_id}")

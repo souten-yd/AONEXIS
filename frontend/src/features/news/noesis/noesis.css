@@ -193,3 +193,26 @@ button.nn-thing:hover { border-color: var(--cd-accent); }
 .nn .nn-digest { margin: 0 0 12px; }
 .nn .nn-digest:empty { display: none; }
 .nn .nn-digest .nw-digests { margin-bottom: 0; }
+
+/* 話題のランキング（TopicsPanel）: 並べ方・期間の切り替え＋分野のチップ＋上位 20 件。320px で切れない（切り替えは折り返す・題は 2 行まで） */
+.nn-tp { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }   /* 子の横に長い並び（並べ方の 1 行）で列が広がらないように */
+.nn-tp > * { min-width: 0; }
+.nn-tp-ctl { display: flex; flex-wrap: wrap; gap: 8px; }
+.nn-tp-ctl .nn-seg { flex: 0 1 auto; max-width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }   /* 狭い幅で折り返さず 1 行（はみ出す分は横に送る） */
+.nn-tp-ctl .nn-seg::-webkit-scrollbar { display: none; }
+.nn-tp-fields { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.nn-tp-fields::-webkit-scrollbar { display: none; }
+.nn-tp-fields button { cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; color: inherit; }
+.nn-tp-fields button[aria-pressed="true"] { background: var(--cd-ink); color: var(--cd-surface); border-color: var(--cd-ink); }
+.nn-tp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; transition: opacity 160ms; }
+.nn-tp-list[data-fetching="true"] { opacity: .55; }
+.nn-tp-row { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; width: 100%; text-align: left; padding: 10px 6px; border: 0; border-bottom: 1px solid var(--cd-line); background: transparent; color: inherit; cursor: pointer; border-radius: 8px; }
+.nn-tp-row:hover { background: var(--cd-surface-2); }
+.nn-tp-rank { font-size: 15px; font-weight: 700; color: var(--cd-ink-3); text-align: right; padding-top: 1px; }
+.nn-tp-main { display: grid; gap: 3px; min-width: 0; }
+.nn-tp-main strong { font-size: 14px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.nn-tp-sum { font-size: 12.5px; color: var(--cd-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.nn-tp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; color: var(--cd-ink-3); }
+.nn-tp-up { color: var(--cd-ok-ink); font-weight: 600; }
+.nn-more-btn { justify-self: center; min-height: 40px; padding: 0 16px; }
+.nn-tp-why { font-size: 12px; color: var(--cd-ink-2); font-weight: 500; overflow-wrap: anywhere; }   /* 説明の 1 行（押せない）。アクセントの色だとリンクに見えるので本文の副の色 */

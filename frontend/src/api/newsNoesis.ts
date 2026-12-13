@@ -1,6 +1,6 @@
 /** News の画面が Noesis の中身を読む API（backend/app/news/noesis_view.py と対）。読むだけ・公開の区分だけ。
  *  読めないとき（つながっていない・届かない・古い Noesis）は例外でなく `{ ok: false, reason, message }` が返る（画面は手元の記事で動き続ける）。 */
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "./client";
 
 export type NoesisState = "off" | "unverified" | "ok" | "lagging" | "slow" | "down";
@@ -30,6 +30,16 @@ export interface SearchRow { kind: "article" | "thing" | "event"; id: number; ti
 export interface MapNode { id: number; name: string; type: string; article_count: number; degree: number; recent: number; community: number; x?: number; y?: number; importance?: number; mx?: number; my?: number; mimportance?: number }
 export interface MapEdge { id: number; source: number; target: number; type: string; directed: boolean; confidence: number; status: string; evidence_count: number; last_at: string }
 export interface MapOverview { nodes: MapNode[]; edges: MapEdge[]; isolated: MapNode[]; communities: { id: number; name: string; size: number }[]; truncated: boolean; totals?: { with_relations: number; edges: number; shown_nodes: number; shown_edges: number } }
+
+/** 話題のランキング（Noesis の GET /events/ranking。LLM なし）。並べ方・分野・期間を選ぶと上位 20 件が並び直る。 */
+export type RankSort = "recommend" | "size" | "sources" | "surge" | "recent";
+export type RankDays = 1 | 7 | 30;
+export interface RankField { id: string; name: string; color: string }
+export interface RankRow { id: number; rep_id: number; title: string; title_original: string; summary: string; n_articles: number; n_sources: number; has_primary: boolean; first_at: string; last_at: string;
+  url: string; source: string; field: RankField | null; entities: string[]; n_24h: number | null; n_prev_24h: number | null; why?: string }
+export interface RankPage { items: RankRow[]; fields: RankField[]; sort: RankSort; days: RankDays; field: string; has_more: boolean; offset: number; interest?: { text: boolean; reads: number; embedding: boolean } }
+export interface EventArticles { event: { id: number; title: string; summary: string; n_articles: number; n_sources: number; first_at: string; last_at: string;
+  articles: { id: number; title: string; source: string; published_at: string; url: string; is_rep: boolean; origin_label: string }[] } }
 
 const key = ["news", "noesis"] as const;
 const usable = (s?: NoesisStatus) => !!s && s.state !== "off" && s.state !== "unverified";
@@ -67,3 +77,15 @@ export const REL_COLOR: Record<string, string> = { uses: "#2563eb", supports: "#
   contradicts: "#be185d", made_by: "#b45309", develops: "#4d7c0f", co_occurs: "#71717a", other: "#a1a1aa" };
 export const REL_LABEL: Record<string, string> = { uses: "使う", supports: "対応する", replaces: "置き換える", competes: "競う", part_of: "一部", implements: "実装する", cites: "引用する",
   contradicts: "矛盾する", made_by: "作った組織", develops: "開発する", co_occurs: "一緒に出る", other: "その他の関係" };
+
+export const RANK_PAGE = 20;
+export const useNoesisRanking = (sort: RankSort, field: string, days: RankDays, on: boolean) => useInfiniteQuery({
+  queryKey: [...key, "ranking", sort, field, days], enabled: on, staleTime: 60_000, retry: false, initialPageParam: 0,
+  queryFn: ({ pageParam }) => api<Guarded<RankPage>>(`/news/noesis/ranking?${new URLSearchParams({ sort, days: String(days), offset: String(pageParam), ...(field ? { field } : {}) })}`),
+  getNextPageParam: (last, all) => (last.ok && last.has_more ? all.length * RANK_PAGE : undefined),
+});
+export const useNoesisEvent = (id: number | null) => useQuery({ queryKey: [...key, "event", id], queryFn: () => api<Guarded<EventArticles>>(`/news/noesis/events/${id}`), enabled: id !== null, staleTime: 300_000, retry: false });
+
+/** 話題の画面で表示した・開いたの記録（Noesis の news_actions へ。送るのは出来事・記事の id と印だけ。open の text は手元の関心の計算にだけ使う）。失敗しても画面は止めない。 */
+export type SeenItem = { event_id?: number; article_id?: number; action: "view" | "open"; text?: string };
+export const recordSeen = (items: SeenItem[]) => { if (items.length > 0) void api("/news/noesis/seen", { method: "POST", json: { items: items.slice(0, 100) } }).catch(() => undefined); };

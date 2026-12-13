@@ -115,8 +115,37 @@ export function buildMap(nNodes = 10000, nEdges = 9717, nIso = 500, nComm = 60) 
     layout: { version: 3, at: "2026-12-02T03:00:00Z", placed: nNodes }, totals: { with_relations: nNodes + 235, edges: nEdges + 204, shown_nodes: nNodes, shown_edges: nEdges } };
 }
 
+
+/** 話題のランキングの模擬（GET /news/noesis/ranking・events/{id}）。並べ方・分野・期間・offset に応じて並べ直す（本物の Noesis の式の簡略）。45 件ある。 */
+export const RANK_FIELDS = [{ id: "ai", name: "AI", color: "#6ea8ff" }, { id: "hardware", name: "半導体とハード", color: "#fbbf24" }, { id: "politics", name: "政治と規制", color: "#f472b6" }, { id: "games", name: "ゲーム", color: "#34d399" }];
+export const RANK_ROWS = Array.from({ length: 45 }, (_, i) => {
+  const f = RANK_FIELDS[i % RANK_FIELDS.length];
+  return { id: 1000 + i, rep_id: 2000 + i, title: i === 0 ? "OpenAI と Anthropic が共同声明、AI の安全性に関する新しい枠組みを発表した（長い題の折り返しの確認用に長くしてあります）" : `話題 ${i + 1}: ${f.name} の動き`,
+    title_original: i % 3 === 0 ? `Topic ${i + 1} in ${f.id}` : "", summary: i % 2 === 0 ? "複数の媒体が同じ出来事を報じている。発表の内容と各社の反応、今後の見通しをまとめた記事が並んでいる。" : "",
+    n_articles: 60 - i, n_sources: 40 - Math.floor(i / 2) - (i % 5), has_primary: i % 4 === 0, first_at: "2026-12-12T01:00:00Z", last_at: new Date(Date.now() - i * 3_600_000).toISOString(),
+    url: `https://example.com/t${i}`, source: "Example News", field: f, entities: ["OpenAI"], n_24h: 30 - i, n_prev_24h: 2 };
+});
+function rankReply(url: URL) {
+  const sort = url.searchParams.get("sort") ?? "size", field = url.searchParams.get("field") ?? "", days = Number(url.searchParams.get("days") ?? 7), offset = Number(url.searchParams.get("offset") ?? 0);
+  let rows = RANK_ROWS.filter((r) => !field || r.field.id === field).filter((r) => days >= 7 || (Date.now() - Date.parse(r.last_at)) / 3_600_000 <= 24 * days);
+  const by: Record<string, (a: (typeof RANK_ROWS)[number], b: (typeof RANK_ROWS)[number]) => number> = {
+    size: (a, b) => b.n_articles - a.n_articles, sources: (a, b) => b.n_sources - a.n_sources || b.n_articles - a.n_articles,
+    surge: (a, b) => (b.n_24h - b.n_prev_24h) - (a.n_24h - a.n_prev_24h), recent: (a, b) => Date.parse(b.last_at) - Date.parse(a.last_at) };
+  rows = [...rows].sort(by[sort] ?? by.size);
+  if (sort === "recommend") {      // 本物は重要度の上位 200 件を関心との近さで 20 件に選ぶ。模擬は AI の分野を先にして why を付ける
+    const picked = [...rows].sort((a, b) => Number(b.field.id === "ai") - Number(a.field.id === "ai") || b.n_sources - a.n_sources).slice(0, 20)
+      .map((r) => ({ ...r, why: `${r.n_sources} 社が報道・24 時間で +${r.n_24h}${r.field.id === "ai" ? "・関心: ローカル LLM と GPU" : ""}` }));
+    return { ok: true, items: picked, fields: RANK_FIELDS, sort, days, field, has_more: false, offset: 0, interest: { text: false, reads: 0, embedding: true } };
+  }
+  const items = rows.slice(offset, offset + 20).map((r) => (sort === "surge" ? r : { ...r, n_24h: null, n_prev_24h: null }));
+  return { ok: true, items, fields: RANK_FIELDS, sort, days, field, has_more: rows.length > offset + 20, offset };
+}
+const EVENT_OF = (id: number) => ({ ok: true, event: { id, title: RANK_ROWS.find((r) => r.id === id)?.title ?? "出来事", summary: "複数の媒体が報じた出来事のまとめ。", n_articles: 3, n_sources: 3, first_at: "2026-12-12T01:00:00Z", last_at: "2026-12-13T01:00:00Z",
+  articles: [101, 102, 103].map((a, i) => ({ id: a, title: `記事 ${i + 1}: ${HEADLINE_OF.get(a) ?? "見出し"}`, source: `媒体 ${i + 1}`, published_at: `2026-12-12T0${i + 1}:00:00Z`, url: "https://example.com/a", is_rep: i === 0, origin_label: "報道" })) } });
+
 export async function mockNoesis(page: Page, mode: NoesisMode = "ok", opts: { conflictsSupported?: boolean; map?: unknown } = {}) {
   const calls: string[] = [];
+  const seen: unknown[] = [];
   const fail = { ok: false, reason: mode === "off" ? "not_linked" : "unreachable", message: mode === "off" ? "Noesis とつながっていません" : "Noesis に届きません" };
   const up = mode === "ok" || mode === "lagging";
   let map: unknown = null;
@@ -128,10 +157,14 @@ export async function mockNoesis(page: Page, mode: NoesisMode = "ok", opts: { co
     if (path === "today") return route.fulfill({ json: TODAY });
     if (path === "watch") return route.fulfill({ json: opts.conflictsSupported === false ? { ...WATCH, conflicts_supported: false, n_conflicts: 0, things: WATCH.things.map((t) => ({ ...t, conflicts: [], n_conflicts: 0 })) } : WATCH });
     if (path === "search") return route.fulfill({ json: SEARCH });
+    if (path === "seen") { seen.push(...((route.request().postDataJSON()?.items ?? []) as unknown[])); return route.fulfill({ json: { ok: true, recorded: 1, skipped: 0 } }); }
+    if (path === "ranking") return route.fulfill({ json: rankReply(url) });
+    const ev = path.match(/^events\/(\d+)$/);
+    if (ev) return route.fulfill({ json: EVENT_OF(Number(ev[1])) });
     if (path === "map") { map ??= opts.map ?? buildMap(); return route.fulfill({ json: map, headers: { ETag: '"mock-1"' } }); }
     const m = path.match(/^(items|things)\/(\d+)$/);
     if (m) return route.fulfill({ json: m[1] === "items" ? ARTICLE(Number(m[2])) : THING(Number(m[2])) });
     return route.fulfill({ status: 404, json: { detail: "見つかりません" } });
   });
-  return { calls };
+  return { calls, seen };
 }

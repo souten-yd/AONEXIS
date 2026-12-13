@@ -204,6 +204,9 @@ function PrefsCards() {
           <Toggle label="チャットの話題を使う" hint="秘密の会話は使いません" value={t.use_chat} onChange={(v) => taste({ use_chat: v })} />
           <Toggle label="既読を薄くする" value={t.dim_read} onChange={(v) => taste({ dim_read: v })} />
         </div>
+        <label className="block text-xs text-zinc-500">関心の文（話題の「おすすめ」に使う）
+          <textarea aria-label="関心の文" rows={4} maxLength={1200} defaultValue={t.interest_text} onBlur={(e) => { if (e.target.value !== t.interest_text) taste({ interest_text: e.target.value }); }} placeholder="読みたいことを数行で（例: ローカル LLM と GPU、コーディングエージェント、セキュリティの大きな動き）。この端末の埋め込みモデルだけで使い、外へは送りません。" className={`${field} mt-1 w-full`} />
+        </label>
         <TermsInput label="ミュートの語" value={t.mute_terms} onChange={(v) => taste({ mute_terms: v })} placeholder="題・抜粋にあれば出さない語" />
         <TermsInput label="ミュートのソース" value={muteSources} onChange={(v) => { setMuteSources(v); taste({ mute_sources: v }); }} placeholder="出どころの名前（例: Phoronix）" />
       </Card>

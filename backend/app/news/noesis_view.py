@@ -2,7 +2,7 @@
 
 News の画面（frontend/src/features/news/noesis/）が出す Noesis の中身を、ここ 1 か所で読む:
 今週の流れ（/station）・見張りの物と変化と食い違い（/watch・/watch/changes・/watch/conflicts）・知識の地図（/things/map/overview）・
-記事 1 件（/items/{id}）・物 1 件（/things/context と /entities/{id}）・検索（/retrieve/seeds）。
+話題のランキング（/events/ranking）・出来事 1 件の記事（/events/{id}）・記事 1 件（/items/{id}）・物 1 件（/things/context と /entities/{id}）・検索（/retrieve/seeds）。
 
 ## 決まり
 - **読むだけ**。通信の道は増やさない: 呼ぶのは常に `hub_route.read`（→ `hub_link.call`。ルートマップ ext-news-hub-link）。書く API・POST の副作用のある API は呼ばない
@@ -224,6 +224,70 @@ def watch() -> dict:
             "conflicts_supported": supported, "generated_at": _s(changes.get("generated_at"), 40) if isinstance(changes, dict) else ""}
 
 
+# ---- 話題のランキング（2026-12-13 利用者「上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソート」。Noesis の GET /events/ranking・LLM なし） ----
+
+RANK_SORTS = ("size", "sources", "surge", "recent", "importance")
+RANK_DAYS = (1, 7, 30)
+RANK_LIMIT = 20
+
+
+def ranking(sort: str = "size", field: str = "", days: int = 7, offset: int = 0, limit: int = RANK_LIMIT) -> dict:
+    """出来事を並べ方（size 記事が多い・sources 出どころが多い・surge 直近 24 時間の伸び・recent 新しい・importance 重要度の点〔おすすめの元。上位 200 件まで〕）・分野（Noesis のステーションの分野 id）・期間で並べ直した上位。"""
+    sort = sort if sort in RANK_SORTS else "size"
+    days = days if days in RANK_DAYS else 7
+    params = {"sort": sort, "days": days, "limit": max(1, min(int(limit), 200)), "offset": max(0, int(offset))}
+    if field:
+        params["field"] = _s(field, 30)
+    reply = _read("GET", "/events/ranking", params=params)
+    if not isinstance(reply, dict):
+        raise Unavailable("error", "Noesis の返事の形が違います")
+    rows = []
+    for r in reply.get("items") or []:
+        if not isinstance(r, dict) or not r.get("id") or not _public(r):
+            continue
+        f = r.get("field") if isinstance(r.get("field"), dict) else None
+        rows.append({"id": int(r["id"]), "rep_id": int(r.get("rep_id") or 0), "title": _s(r.get("title"), 300), "title_original": _s(r.get("title_original"), 300), "summary": _s(r.get("summary"), 200),
+                     "n_articles": int(r.get("n_articles") or 0), "n_sources": int(r.get("n_sources") or 0), "has_primary": bool(r.get("has_primary")),
+                     "first_at": _s(r.get("first_at"), 40), "last_at": _s(r.get("last_at"), 40), "url": sources.safe_url(r.get("url")) or "", "source": _s(r.get("source"), 80),
+                     "field": {"id": _s(f.get("id"), 30), "name": _s(f.get("name"), 40), "color": _s(f.get("color"), 20)} if f else None,
+                     "entities": [_s(x, 40) for x in (r.get("entities") or [])[:3]],
+                     "n_24h": int(r["n_24h"]) if r.get("n_24h") is not None else None, "n_prev_24h": int(r["n_prev_24h"]) if r.get("n_prev_24h") is not None else None,
+                     "importance": float(r["importance"]) if isinstance(r.get("importance"), (int, float)) else None,
+                     "parts": {str(k): float(v) for k, v in r["parts"].items() if isinstance(v, (int, float))} if isinstance(r.get("parts"), dict) else None})
+    fields = [{"id": _s(f.get("id"), 30), "name": _s(f.get("name"), 40), "color": _s(f.get("color"), 20)} for f in (reply.get("fields") or []) if isinstance(f, dict) and f.get("id")]
+    return {"items": rows, "fields": fields, "sort": sort, "days": days, "field": _s(field, 30), "has_more": bool(reply.get("has_more")), "offset": params["offset"]}
+
+
+def seen(items: list[dict]) -> dict:
+    """話題の画面で表示した・開いたを Noesis の news_actions へまとめて送る（POST /events/seen。つないだ鍵・1 回 100 件まで）。送るのは出来事・記事の id と view/open の印だけ（題・関心の文は送らない）。"""
+    clean = []
+    for r in items[:100]:
+        if not isinstance(r, dict) or r.get("action") not in ("view", "open"):
+            continue
+        key = "event_id" if r.get("event_id") else "article_id" if r.get("article_id") else ""
+        if key and isinstance(r[key], int) and r[key] > 0:
+            clean.append({key: r[key], "action": r["action"]})
+    if not clean:
+        return {"recorded": 0, "skipped": 0}
+    try:
+        reply = hub_link.call("POST", "/events/seen", json_body={"items": clean}, timeout=TIMEOUT)
+    except hub_link.HubError as exc:
+        raise _fail(exc) from None
+    return {"recorded": int(reply.get("recorded") or 0), "skipped": int(reply.get("skipped") or 0)} if isinstance(reply, dict) else {"recorded": 0, "skipped": 0}
+
+
+def event_articles(event_id: int) -> dict:
+    """出来事 1 件の記事の一覧（時刻順・最大 60）。行を押すと既存の記事の板が開く。"""
+    ev = _read("GET", f"/events/{int(event_id)}")
+    if not _public(ev):
+        raise Unavailable("unsupported", "その出来事は見つかりません")
+    arts = [{"id": int(a["id"]), "title": _s(a.get("title"), 300), "source": _s(a.get("source"), 80), "published_at": _s(a.get("published_at"), 40), "url": sources.safe_url(a.get("url")) or "",
+             "is_rep": bool(a.get("is_rep")), "origin_label": _s(a.get("origin_label"), 30)}
+            for a in (ev.get("articles") or [])[:60] if isinstance(a, dict) and a.get("id") and _public(a)]
+    return {"event": {"id": int(ev.get("id") or event_id), "title": _s(ev.get("title"), 300), "summary": _s(ev.get("summary"), 600), "n_articles": int(ev.get("n_articles") or 0),
+                      "n_sources": int(ev.get("n_sources") or 0), "first_at": _s(ev.get("first_at"), 40), "last_at": _s(ev.get("last_at"), 40), "articles": arts}}
+
+
 # ---- 記事・物 ----
 
 def item(article_id: int) -> dict:
@@ -385,7 +449,7 @@ def graph_neighbors(entity_id: int, limit: int = GRAPH_LIMIT) -> dict:
 
 def graph_seeds(limit: int = 12) -> list[dict]:
     """地図の入り口の候補（関係をもつ物のうち記事の多い順。GET /graph/seeds）。"""
-    reply = _read("GET", "/graph/seeds", params={"limit": max(1, min(int(limit), 50)), "confidential": "false"})
+    reply = _read("GET", "/graph/seeds", params={"limit": max(1, min(int(limit), 200)), "confidential": "false"})
     return [{"id": int(n["id"]), "name": _s(n.get("name"), 100), "type": _s(n.get("type"), 20)} for n in (reply.get("items") or []) if _public(n) and n.get("id")] if isinstance(reply, dict) else []
 
 

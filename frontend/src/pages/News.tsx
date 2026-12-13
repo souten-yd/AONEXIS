@@ -11,6 +11,7 @@ import { ArchiveDays } from "../features/news/NewsArchive";
 import { DigestArchive, DigestCards } from "../features/news/DigestCards";
 import { chNo, newsRootProps } from "../features/news/newsTheme";
 import { ChangesPanel, MapPanel, NoesisBand, NoesisChip, NoesisSearchResults, TodayPanel } from "../features/news/noesis/NoesisPanels";
+import { TopicsPanel } from "../features/news/noesis/TopicsPanel";
 import { NoesisOpenContext, NoesisSheet, type NoesisOpen, type SheetTarget } from "../features/news/noesis/Sheets";
 import "../styles/news.css";
 import "../features/news/noesis/noesis.css";
@@ -18,8 +19,8 @@ import "../features/news/noesis/noesis.css";
 /** News（2026-12-02 作り直し: Noesis の窓）。殻（題・Noesis の札・タブ・検索）は新しいホームと同じ見た目（--cd-*）。
  *  今日＝今日の要点（ダイジェスト）＋ Noesis の変化と食い違いの 1 行・分野ごとの今週の流れ＋放送局。新着＝分野（チャンネル）ごと。変化＝見張りの物の変化と食い違い。地図＝Noesis の知識の地図。
  *  記事・物は板で開き（訳・原文・関係する物）、同じものを Noesis の画面で開ける。Noesis につないでいないときは、変化・地図のタブを出さず、手元の記事だけで今までどおり動く。 */
-type Tab = "home" | "latest" | "changes" | "map" | "archive";
-const TAB_LABEL: Record<Tab, string> = { home: "今日", latest: "新着", changes: "変化", map: "地図", archive: "アーカイブ" };
+type Tab = "home" | "topics" | "latest" | "changes" | "map" | "archive";
+const TAB_LABEL: Record<Tab, string> = { home: "今日", topics: "話題", latest: "新着", changes: "変化", map: "地図", archive: "アーカイブ" };
 const isTab = (v: string | null): v is Tab => v !== null && v in TAB_LABEL;
 // フォーラムの chip は Reddit も含む（どちらも「人の話し合い」）
 const CHIPS = [["", "すべて"], ["release", "更新"], ["news", "ニュース"], ["model", "モデル"], ["forum,reddit", "フォーラム"], ["event", "出来事"]] as const;
@@ -33,7 +34,7 @@ export default function NewsPage() {
   const noesis = useNoesisStatus();
   const linked = noesisUsable(noesis.data);
   const wanted = params.get("tab");
-  const tab: Tab = isTab(wanted) && (linked || (wanted !== "changes" && wanted !== "map") || noesis.isLoading) ? wanted : "home";
+  const tab: Tab = isTab(wanted) && (linked || (wanted !== "changes" && wanted !== "map" && wanted !== "topics") || noesis.isLoading) ? wanted : "home";
   const focusThing = Number(params.get("thing")) || null;
   const setTab = useCallback((next: Tab, extra: Record<string, string> = {}) => {
     setParams(next === "home" && Object.keys(extra).length === 0 ? {} : { ...(next === "home" ? {} : { tab: next }), ...extra }, { replace: true });
@@ -61,6 +62,7 @@ export default function NewsPage() {
     base: noesis.data?.open_url ?? "",
     article: (id) => setSheets((s) => [...s, { kind: "article", id }]),
     thing: (id) => setSheets((s) => [...s, { kind: "thing", id }]),
+    event: (id) => setSheets((s) => [...s, { kind: "event", id }]),
     map: (id) => { setSheets([]); setTab("map", { thing: String(id) }); },
   } : null), [linked, noesis.data?.open_url, setTab]);
   const watch = useNoesisWatch(linked);
@@ -68,7 +70,7 @@ export default function NewsPage() {
 
   const searching = q.trim() !== "";
   const noesisSearch = searching && mode === "noesis";
-  const panel = !searching && (tab === "changes" || tab === "map");      // Noesis だけの区画（放送局の枠の外）
+  const panel = !searching && (tab === "changes" || tab === "map" || tab === "topics");      // Noesis だけの区画（放送局の枠の外）
   const showHome = tab === "home" && !searching && !topic;
   const archiveList = tab === "archive" && !date && !starred && !searching;   // 日付の一覧を見せている間は記事を取らない
   const view: NewsView = starred && tab === "archive" ? "starred" : "latest";
@@ -115,7 +117,7 @@ export default function NewsPage() {
   const chOrder = ["", ...chList.map((c) => c.id)];
   const listSwipe = useSwipe<HTMLDivElement>({ index: Math.max(0, chOrder.indexOf(channel)), count: chOrder.length, onIndex: (n) => setChannel(chOrder[n]), mode: "swap", disabled: showHome || archiveList || useRag });
   const filtered = Boolean(searching || topic || date || starred || kinds || channel);
-  const tabs: Tab[] = linked ? ["home", "latest", "changes", "map", "archive"] : ["home", "latest", "archive"];
+  const tabs: Tab[] = linked ? ["home", "topics", "latest", "changes", "map", "archive"] : ["home", "latest", "archive"];
   const pickTab = (id: Tab) => { setTab(id); setDate(""); setStarred(false); setTopic(""); if (id === "home") setChannel(""); };
 
   return (
@@ -164,7 +166,7 @@ export default function NewsPage() {
             <div className="nn-h"><h2 style={{ fontSize: 15, color: "var(--cd-ink)" }}>{title}</h2></div>
             <NoesisSearchResults q={q} status={noesis.data} />
           </section>
-        ) : panel ? (tab === "changes" ? <ChangesPanel status={noesis.data} /> : <MapPanel status={noesis.data} focusId={focusThing} />) : (
+        ) : panel ? (tab === "changes" ? <ChangesPanel status={noesis.data} /> : tab === "topics" ? <TopicsPanel status={noesis.data} /> : <MapPanel status={noesis.data} focusId={focusThing} />) : (
         <>
         {showHome && <TodayPanel part="pulse" status={noesis.data} onChanges={() => setTab("changes")} />}
         {showHome && (
