@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 
 import pytest
 
@@ -247,3 +248,47 @@ def test_ledger_survives_in_the_file_and_is_reread_when_another_process_changes_
     path.write_text(json.dumps(data), "utf-8")
     os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 5_000_000))
     assert atlas_store.get("general:9")["title"] == "別のプロセスが書いた"
+
+
+def test_queue_loop_sleeps_when_idle_and_wakes_when_a_book_is_queued(monkeypatch):
+    """根拠: 待ちが無くても 5 秒ごとに台帳を見ていた（空回り）。待ちが無いときは眠り、足されたとき（別スレッドからでも）起こす。"""
+    import threading
+
+    from app.knowledge import atlas_queue
+
+    FakeLlm(monkeypatch)
+    monkeypatch.setenv("CONTROL_DECK_ATLAS_LOOP", "1")      # 試験の既定は係を起こさない（0）。ここでは起こして確かめる
+    monkeypatch.setattr(atlas_queue, "RESCAN_SECONDS", 1.5)
+    seen = []
+    real = atlas_queue.process_next
+
+    async def counted():
+        seen.append(time.monotonic())
+        return await real()
+    monkeypatch.setattr(atlas_queue, "process_next", counted)
+    ref = _doc()
+
+    async def go():
+        task = asyncio.create_task(atlas_queue.queue_loop())
+        await asyncio.sleep(0.1)
+        assert len(seen) == 1                                          # 起動で 1 回見て、あとは眠る
+        await asyncio.sleep(0.5)
+        assert len(seen) == 1                                          # 待ちが無いあいだは台帳を見ない
+        await asyncio.sleep(1.4)
+        assert len(seen) == 2                                          # 見回りの間隔（RESCAN_SECONDS）で 1 回だけ見る
+        before = len(seen)
+        await asyncio.to_thread(atlas_queue.enqueue, ref)              # 別スレッド（API の処理）から足す
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if atlas_store.get(ref)["state"] == "done":
+                break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return before
+
+    from app.knowledge import atlas_store
+
+    before = asyncio.run(go())
+    assert atlas_store.get(ref)["state"] == "done" and len(seen) > before     # 足されてすぐ（見回りを待たず）処理された
+    assert atlas_queue._wake is None and atlas_queue._wake_loop is None       # 係が終わったら知らせの口は閉じる

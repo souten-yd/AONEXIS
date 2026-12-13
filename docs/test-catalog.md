@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 449 ファイル、5131 テスト（目的の未記入 7 ファイル）
+- backend: 448 ファイル、5124 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -538,6 +538,7 @@
 - `test_busy_foreground_puts_the_book_back_to_waiting`
 - `test_cli_status_shows_per_book_measurements`
 - `test_ledger_survives_in_the_file_and_is_reread_when_another_process_changes_it`
+- `test_queue_loop_sleeps_when_idle_and_wakes_when_a_book_is_queued` — 根拠: 待ちが無くても 5 秒ごとに台帳を見ていた（空回り）。待ちが無いときは眠り、足されたとき（別スレッドからでも）起こす。
 
 ### backend/tests/test_atlas_wave1.py
 
@@ -859,7 +860,7 @@
 
 ### backend/tests/test_chat_no_autosave_to_knowledge.py
 
-目的: 会話の答え・検索の資料・Deep のレポートを、知識の会話コレクション（chat-<会話ID>）へ自動で入れないこと。 目的: - 普通の会話・web/academic の答え・Deep のレポートで、会話コレクションへの登録（register_chat_document）が 1 回も呼ばれない。 利用者が会話に添付したファイルの登録は今までどおり増える（会話の中で読むのに要る）。 - 知識の検索（store.search_all・documents.search_documents・横断検索 POST /knowledge/find）に他の会話の資料が出ない。 今の会話の添付だけは、その会話の collection を bound に渡したときに引ける（会話の中でだけ）。include_conversations を付けても横断検索には出ない。 - 既に溜まった自動登録の文書の掃除（knowledge/chat_autosave_cleanup）の dry-run は、自動の書式（deep: / 〜検索: / 〜回答: / 参照文献:）の物だけを数え、 添付（ファイル名）は数えない。何も書かない。--apply で自動の物だけがごみ箱へ移る。 根拠: 2026-12-05 利用者「チャットの結果とか入ってて検索対象とすると精度が落ちる気がする。会話などは不要としたはず」。 実際の LLM・埋め込み・外部へは通信しない（すべてモック）。
+目的: 会話の答え・検索の資料・Deep のレポートを、知識の会話コレクション（chat-<会話ID>）へ自動で入れないこと。 目的: - 普通の会話・web/academic の答え・Deep のレポートで、会話コレクションへの登録（register_chat_document）が 1 回も呼ばれない。 利用者が会話に添付したファイルの登録は今までどおり増える（会話の中で読むのに要る）。 - 知識の検索（store.search_all・documents.search_documents・串刺し検索 GET /search）に他の会話の資料が出ない。 今の会話の添付だけは、その会話の collection を bound に渡したときに引ける（会話の中でだけ）。include_conversations を付けても横断検索には出ない。 - 既に溜まった自動登録の文書の掃除（knowledge/chat_autosave_cleanup）の dry-run は、自動の書式（deep: / 〜検索: / 〜回答: / 参照文献:）の物だけを数え、 添付（ファイル名）は数えない。何も書かない。--apply で自動の物だけがごみ箱へ移る。 根拠: 2026-12-05 利用者「チャットの結果とか入ってて検索対象とすると精度が落ちる気がする。会話などは不要としたはず」。 実際の LLM・埋め込み・外部へは通信しない（すべてモック）。
 
 - `test_plain_chat_registers_nothing`
 - `test_web_answer_and_search_excerpt_register_nothing`
@@ -4295,7 +4296,7 @@
 - `test_refresh_ingests_new_items_and_reports`
 - `test_rag_failure_does_not_fail_the_fetch`
 - `test_semantic_search_endpoint_marks_archived_items`
-- `test_knowledge_find_scope_accepts_news`
+- `test_search_scope_accepts_news`
 - `test_news_is_a_cloud_caller_shown_in_the_egress_screen`
 - `test_options_put_free_models_first_and_mark_paid`
 - `test_cloud_model_without_permission_is_not_allowed_and_never_falls_back_to_local`
@@ -4481,10 +4482,6 @@
 - `test_sync_is_idempotent_and_retracts_only_ours`
 - `test_retract_is_held_when_too_many`
 - `test_run_all_records_state_and_missing_source_is_skipped`
-- `test_merge_rrf_dedupes_moved_documents_and_boosts_agreement`
-- `test_merge_exact_match_stays_first`
-- `test_cross_search_skips_noesis_for_protected_results`
-- `test_cross_search_survives_noesis_failure_and_off`
 - `test_noesis_search_returns_knowledge_documents_and_read` — noesis_search の doc 種類: 知識の分野の公開の文書を k:<分野>/<id> で返し、noesis_read で要約と項目を読める。公開でない・AI 利用不可の行は落とす。
 - `test_doc_terms_split_long_japanese_for_noesis` — Noesis は空白で語に分けて引く。空白の無い長い日本語は、漢字・カタカナ・英数字の連なりに分けて渡す（短い語・番号はそのまま）。
 
@@ -4523,18 +4520,6 @@
 - `test_hub_down_keeps_replica_readable`
 - `test_status_exposes_per_shard_health`
 
-### backend/tests/test_noesis_shadow.py
-
-目的: 目的: 影の読み（app/knowledge/noesis_shadow.py・計画 N7 の土台）の試験。Noesis は模擬。 根拠: 2026-11-30 利用者の依頼（Noesis からも引いて結果を比べる・既定は切・答えには使わず一致率・遅さ・欠けを記録するだけ・守る資料の検索では呼ばない・新しい外への道を作らない）。 守ること: 既定は切で Noesis へ問い合わせない／守る資料の検索（範囲が不明・守るコレクション・守る文書を含む結果）では呼ばない／失敗しても本流（検索結果）に響かない／記録に問いの文を残さない。
-
-- `test_default_is_off_in_settings`
-- `test_compare_overlap_top1_and_missing`
-- `test_eligibility_never_includes_protected_searches` — 守る資料の検索では呼ばない: 範囲が不明（names なし）で保護除外も無い・守るコレクション・守る文書を含む結果。
-- `test_observe_records_without_question_text_and_swallows_errors`
-- `test_schedule_is_off_by_default_and_does_not_block_search`
-- `test_ident_lookup_matches_migration_ident` — 検索の結果（general:ID）から引いた識別子が、移行が付けた識別子と同じ（比べる前提）。
-- `test_eval_questions_are_deterministic_and_single_line` — 検索の評価（noesis_shadow_eval）の問いは、同じ種なら同じ。文の問いは 1 行の中から（改行をまたがない）。根拠: 実データで改行をまたぐ問いが Noesis の空白の畳みで当たらず、差が測れなかった（2026-11-30）。
-
 ### backend/tests/test_noesis_tools.py
 
 目的: 目的: AI アシスタントが Noesis を使う道具 3 本（noesis_search・noesis_read・noesis_changes。app/knowledge/noesis_tools.py）と、 その物差し（noesis_tools_eval.py・問い 30 件 tests/data/noesis_tools_eval.json）の試験。ハブは偽物（hub_link.call を差し替える。本物・インターネットへは出ない）。 根拠: 2026-12-01 調査（~/ControlDeck-評価/2026-12-01-Noesis活用と足りない機能の調査.md 案 A・H）。旧 news_knowledge は記事の id・URL・本文を返さず続きを掘れなかったので、 見つける・開く・変化を見る の 3 本に吸収した（旧道具は消えている）。守ること: - 3 本とも公開の区分だけ（confidential:false で呼び、行ごとに区分と protection を検査）。見張りの一覧（thing 無しの /watch/changes・/watch）・調査の記録は引かない。 - ref は d（記事）・t（物）・e（出来事）。形が違う・無い・入力の誤りは例外でなく is_error＋fix（直せる文）で返す（橋が HTTP エラーを握りつぶすため）。 - 吸収した旧道具が MCP の一覧・呼び出しに残らない。物差しは LLM 無しで、問いは公開の話題だけ（守る資料を入れない）。
@@ -4558,6 +4543,7 @@
 - `test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query` — 目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。
 - `test_eval_baseline_is_recorded`
 - `test_read_article_returns_translation_first_and_pages_the_body` — 目的: noesis_read は日本語の訳があれば訳文を返し（lang=ja 既定）、原文は lang=orig。長い本文は offset で続きを読める（next_offset）。
+- `test_doc_rows_interleave_shards_so_later_shards_are_not_cut`
 
 ### backend/tests/test_noesis_watch.py
 
@@ -4603,6 +4589,8 @@
 - `test_policy_is_public_local_only_and_a_wrong_decision_sends_nothing`
 - `test_cli_plan_and_unknown_course`
 - `test_local_only_docs_never_reach_cloud_facing_search_paths`
+- `test_local_only_lectures_reach_only_the_home_consumers`
+- `test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by_it`
 
 ### backend/tests/test_offline_research.py
 
@@ -7001,9 +6989,9 @@
 - `test_types_are_balanced_against_news`
 - `test_slow_translation_is_skipped_then_remembered`
 - `test_translation_adds_english_terms`
-- `test_old_find_entrance_returns_the_engine_result`
+- `test_search_entrance_returns_the_engine_result`
 - `test_result_cache_is_dropped_when_data_changes`
-- `test_find_keeps_one_hop_relations` — find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
+- `test_search_keeps_one_hop_relations` — related=true は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
 - `test_conversation_notes_are_left_out_and_news_cues_help`
 - `test_index_is_updated_after_intake_write_not_at_search_time`
 - `test_slow_embedding_returns_words_first_then_remembers`
@@ -8978,7 +8966,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 658・試験 5676・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 657・試験 5669・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9039,7 +9027,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 67 |
+| `knowledge` | 23 | 66 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
