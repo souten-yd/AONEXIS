@@ -189,6 +189,12 @@
 - `./deck.sh ocw plan [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N]` は送らずに、段ごと・講座ごとの文書の数・文字なしの数・文字数を出す。
 - `./deck.sh ocw push …（同じ指定）[--dry-run]` は講座ごとに文書を作って `POST /knowledge/documents` だけで送る（通信は `hub_link.call` の 1 本）。何度流しても同じ（時刻・乱数なし。Noesis が unchanged）。止まったら同じ命令を流し直す。本番へは司令塔が、先に `--dry-run`・少数の講座で確かめてから流す。
 
+### 文字の取れない PDF を手元の VLM で読む（`--ocr`・2026-12-13）
+- `ocw plan|push --ocr`（既定は切＝今までどおり数えて送らない）。文字なしの PDF のページを `pdf_ingest.render_page`（150dpi・大きすぎれば 110dpi）で画像にし、`pdf_ingest.vlm_ask`（手元の VLM だけ・行き先の保証は 1 か所）で文字（式は LaTeX・表は Markdown）に起こして本文にする。local_only の文書の図は手元の VLM へ渡してよい（2026-12-04）。
+- 上限: `--ocr-max-pages`（既定 60・先頭から）・`--ocr-page-timeout`（既定 240 秒・超えたページは飛ばす）・`--ocr-max-docs N`（新しく VLM を使う PDF の数。覚えたページだけで足りる PDF は数えない）。VLM が使えず 3 ページ続けて答えが無ければ、その PDF は文字なしのまま数え、実行の間は読まない。
+- 続きから: 読んだページは `data/ocw-ocr/<PDF の sha1>/p<n>.json` に覚える（本文は報告・ログに出さない）。ident は文字なしのときと同じ（後から OCR で入れ直しても同じ文書が更新される）。meta に `ocr: {"model", "pages"}`。
+- GPU を使う（本番の LLM と取り合う）ので夜に `--ocr-max-docs` を付けて流す。試験: `test_ocw_push.py` の `test_ocr_*`。
+
 ### 家の中の道だけで引く（consumer の決まり）
 - Noesis の文書の候補は `noesis_tools.doc_visible(d, consumer)` が決める。**cloud（MCP の道具・クラウドのモデル。既定）** は今までどおり公開・AI 利用可だけ。**human（画面）・local（手元の LLM だけが読む道）** は、公開の分野の `ai_use=local_only`（この講座）も通す。prohibited と区分が public でないものは誰にも通さない。`documents.allowed_for` と同じ決まり。
 - consumer は呼び出し側が決める（会話の鍵・モデルの行き先。串刺し検索の `Params.consumer`・`dev_context.build(consumer=…)`）。串刺し検索は Noesis へ consumer をそのまま渡し、遅れて届いた答えの使い回し（late）の鍵も consumer ごとに分ける（画面で引いた家の中だけの行をクラウドへ使い回さない）。画面では Noesis の local_only の行に守る印が出る。

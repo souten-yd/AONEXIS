@@ -76,6 +76,7 @@
 - 検索: Noesis の文書の候補は `noesis_tools.doc_visible(d, consumer)`。cloud（既定）は今までどおり公開・AI 利用可だけ。human・local は公開の local_only も通す。串刺し検索は consumer を Noesis へ渡し、遅れて届いた答えの使い回しの鍵も consumer ごとに分ける。画面では Noesis の local_only の行に守る印。
 - `docextract.extract(text_only=True)`（表・図の切り出しを省く。1 PDF 約 0.95→0.37 秒）。
 - 実測（plan・送らない）: 文書 1,616・文字 約 2,900 万・文字の取れない PDF 135（画像だけ。OCR はしていない）・読めない 2・約 13 分。
+- `--ocr`（feat/ocw-ocr）: 文字の取れない PDF（TU Delft 135・MIT も）を手元の VLM（`pdf_ingest.vlm_ask`）で文字に起こして入れる。既定は切・ページ上限 60・1 ページ 240 秒・`--ocr-max-docs N`・読んだページは手元に覚えて続きから・meta.ocr の印・ident は同じ。計画 §9。
 - 試験: `test_ocw_push.py`（家の中の道だけで引く 3 件を含む）・`test_policy_sheet.py`。Noesis 側は 0.2.25（種類 lecture）。
 - MIT OCW（`--source mit`・feat/ocw-mit・利用者 12/13「MIT OCW を入れて」）: 同じ道具で `/data2tb/archives/mit-ocw`（手元 893 講座）を読む。ident `ocw:mit/<slug>/<リソース名>.pdf`・順番は学科（`mit_tiers`）・動画/字幕/書き起こし/CC に読めない物は送らず数える・同じ PDF は講座の中で 1 つ。試験 `test_mit_*`。本番へは未送信（plan と dry-run だけ）。
 
