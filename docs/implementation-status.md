@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-13 News の「話題」: 話題のランキング（feat/news-topic-ranking）
+
+- 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示することは可能か？」。LLM を使わず、Noesis の出来事（events）を並べ直すだけ。
+- **画面**: News の「話題」タブ（Noesis につながっているときだけ）。並べ方（記事が多い・出どころが多い・伸び・新しい）・期間（24時間・7日・30日）・分野のチップを選ぶと上位 20 件が並び直る。「次の 20 件」で続き。行を押すと出来事の記事の一覧（既存の板）→ 記事の板へ進める。選びは localStorage に覚える。`frontend/src/features/news/noesis/TopicsPanel.tsx`。
+- **API**: `GET /api/v1/news/noesis/ranking`・`/events/{id}`（`news/noesis_view.ranking`・`event_articles`）。Noesis の `GET /events/ranking`・`/events/{id}` を既存の `hub_route.read` で読むだけ（新しい外への道なし・非公開の行は落とす）。ルート: `ui-api-news` 系の ext-news-hub-link の注記に追記。
+- 試験: `backend/tests/test_news_topic_ranking.py`・`frontend/e2e/news-topics.spec.ts`（1280px・320px・ライト／ダーク。応答は模擬）。撮影: `~/ControlDeck-評価/2026-12-13-話題のランキング/`。
+- 前提: Noesis 側の `GET /events/ranking`（feat/topic-ranking）が入った版。古い Noesis では「その機能を持っていません」と出る。
+
 ## 2026-12-13 Knowledge の整理: 探すは 3 つ・資料の種類は 1 本のチップ・語彙は 1 か所（feat/knowledge-ia）
 
 - 利用者「探すの項目がめっちゃ増えてきてる。分けてる意味あるんですか？技術と知識とかほぼ同じことを言ってると思う。同じであれば統合してほしい。資料のところも、探すのところにないようなものもある。被っているものがあったら統一して」。洗い出しは調査担当（`knowledge-ia-audit.md`）、形は Opus が決めた。

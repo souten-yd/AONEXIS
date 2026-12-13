@@ -35,7 +35,7 @@ for (const [width, height] of SIZES) {
     await open(page, context, width, height);
     await expect(page.getByTestId("noesis-chip")).toContainText("Noesis・写し");
     const tabs = page.getByRole("tablist", { name: "表示" }).getByRole("tab");
-    await expect(tabs).toHaveText(["今日", "新着", /変化/, "地図", "アーカイブ"]);
+    await expect(tabs).toHaveText(["今日", "話題", "新着", /変化/, "地図", "アーカイブ"]);
     await expect(page.getByRole("tab", { name: /変化/ }).getByLabel("食い違い 2 組")).toBeVisible();      // 要対応の印は常に出す
     await expect(page.getByTestId("noesis-pulse")).toContainText("変化 3 件・食い違い 2 組");
     await expect(page.getByTestId("noesis-field")).toHaveCount(4);

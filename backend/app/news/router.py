@@ -759,6 +759,19 @@ def noesis_watch_view(user: User = HUB_MANAGE):
     return noesis_view.guard(noesis_view.watch)
 
 
+@router.get("/noesis/ranking")
+def noesis_ranking(sort: str = Query("size", pattern="^(size|sources|surge|recent)$"), field: str = Query("", max_length=30), days: int = Query(7, ge=1, le=30),
+                   offset: int = Query(0, ge=0, le=1000), user: User = Depends(get_current_user)):
+    """話題のランキング（出来事を 並べ方・分野・期間 で並べ直した上位 20 件。Noesis の GET /events/ranking を読むだけ）。"""
+    return noesis_view.guard(noesis_view.ranking, sort, field, days, offset)
+
+
+@router.get("/noesis/events/{event_id}")
+def noesis_event(event_id: int, user: User = Depends(get_current_user)):
+    """出来事 1 件の記事の一覧（話題の行を開いたとき）。"""
+    return noesis_view.guard(noesis_view.event_articles, event_id)
+
+
 @router.get("/noesis/items/{article_id}")
 def noesis_item(article_id: int, user: User = Depends(get_current_user)):
     """Noesis の記事 1 件（訳・原文・要点・関係する物・出来事）。"""
