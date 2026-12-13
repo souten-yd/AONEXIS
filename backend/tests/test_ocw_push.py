@@ -339,3 +339,60 @@ def test_cc_license_name():
     assert ocw.cc_license_name("https://creativecommons.org/licenses/by-nc-sa/4.0/") == "CC BY-NC-SA 4.0"
     assert ocw.cc_license_name("https://creativecommons.org/licenses/by/4.0/") == "CC BY 4.0"
     assert ocw.cc_license_name("https://creativecommons.org/publicdomain/zero/1.0/") == "" and ocw.cc_license_name(None) == ""
+
+
+# --- --ocr（文字の取れない PDF を手元の VLM で読む）-----------------------------
+
+def _ocr_opts(tmp_path, calls, **kw):
+    async def ask(prompt, png, job=None, **_k):
+        calls.append(png)
+        return "Slide text $E=mc^2$ " + "word " * 25, "fake-vlm"
+
+    async def render(path, n, dpi=110, **_k):
+        return b"PNG%d" % n
+
+    return ocw.OcrOptions(cache_dir=tmp_path / "cache", ask=ask, render=render, **kw)
+
+
+def test_ocr_off_is_same_as_before_and_on_sends_ocr_body_with_meta(tmp_path):
+    # 目的: --ocr 切では文字なしは数えて送らない（今と同じ）。入では手元の VLM（差し替え）で読んだ本文で送り、meta.ocr に印を付け、ident は変えない。
+    root = make_copy(tmp_path)
+    off = ocw.build_course("demo-course", 1, root, extract=fake_extract)
+    calls: list = []
+    assert off.stats["no_text"] == 1 and off.stats["ocr_docs"] == 0
+    on = ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=_ocr_opts(tmp_path, calls))
+    assert on.stats["no_text"] == 0 and on.stats["ocr_docs"] == 1 and on.stats["ocr_pages"] == 2 and len(calls) == 2
+    scan = next(d for d in on.docs if d.payload["meta"].get("file") == "scan_1.pdf").payload
+    assert scan["meta"]["ocr"] == {"model": "fake-vlm", "pages": 2} and "$E=mc^2$" in scan["body"]
+    assert scan["ident"].startswith("ocw:tudelft/demo-course/scan_1.pdf")
+    assert not any("ocr" in d.payload["meta"] for d in off.docs)
+    np_.check_docs(on.docs)
+
+
+def test_ocr_resumes_from_saved_pages_and_max_docs_stops(tmp_path):
+    # 目的: 読んだページは手元に覚え、流し直しても VLM を呼び直さない。--ocr-max-docs は新しく VLM を使う PDF の数で止める（覚えた分は数えない）。
+    root = make_copy(tmp_path)
+    calls: list = []
+    ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=_ocr_opts(tmp_path, calls))
+    n = len(calls)
+    again = ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=_ocr_opts(tmp_path, calls, max_docs=0))
+    assert len(calls) == n and again.stats["ocr_docs"] == 1 and again.stats["no_text"] == 0     # 覚えたページだけで足りる
+    calls2: list = []
+    fresh = ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=_ocr_opts(tmp_path / "other", calls2, max_docs=0))
+    assert calls2 == [] and fresh.stats["no_text"] == 1 and fresh.stats["ocr_docs"] == 0
+
+
+def test_ocr_page_limit_and_vlm_unavailable(tmp_path):
+    # 目的: ページの上限で読むのをやめ、VLM が使えない（答えが返らない）ときは文字なしのまま数えて、止まらない。
+    root = make_copy(tmp_path)
+    calls: list = []
+    b = ocw.build_course("demo-course", 1, root, extract=lambda p: {"pages": [""] * 100, "page_count": 100} if "scan" in p else fake_extract(p),
+                         ocr=_ocr_opts(tmp_path, calls, max_pages=1))
+    assert len(calls) == 1 and b.stats["ocr_docs"] == 0 and b.stats["no_text"] == 1     # 1 ページでは足りない（200 字未満）
+    o = _ocr_opts(tmp_path / "x", [])
+
+    async def none(*a, **k):
+        return None, ""
+    o.ask = none
+    b = ocw.build_course("demo-course", 1, root, extract=fake_extract, ocr=o)
+    assert b.stats["no_text"] == 1 and b.stats["ocr_docs"] == 0 and any(d.payload["meta"]["role"] == "overview" for d in b.docs)

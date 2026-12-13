@@ -6,12 +6,15 @@
 - 文書は PDF 1 つ＝1 文書＋講座ごとの概要 1 文書（講座のページの HTML の本文）。ident は ``ocw:tudelft/<slug>/<ファイル名>``・``ocw:mit/<slug>/<ファイルの道>``（同じ入力から常に同じ・Noesis の形に安全に詰める）。
 - 出どころは ``--source``（tudelft＝既定・mit）。写しの形だけが違い、判定シート・文字の取り出し・文書の形・送り方は同じ部品を通る。
   MIT は ``license_cc`` が偽・ライセンスが CC に読めない講座は送らず数え、PDF は中身の hash で講座の中の重複を 1 つにする。順番は学科（ocw_order.yaml の mit_tiers）で決め、段の中は年の新しい順。
-- PDF の文字は docextract（段組・読む順）の text_only で取る。文字の取れない PDF（画像だけ）は送らず数える（OCR はしない）。
+- PDF の文字は docextract（段組・読む順）の text_only で取る。文字の取れない PDF（画像だけ）は既定では送らず数える。
+  ``--ocr``（2026-12-13）のときだけ、そのページを画像にして手元の VLM（pdf_ingest.vlm_ask の 1 口・手元のモデルだけ）で文字に起こして本文にする
+  （local_only の文書の画像は手元の VLM へ渡してよい・policy_sheet）。読んだページは手元に覚え（止まっても続きから）、meta.ocr に印を付ける。ident は同じ。
 - 通信は noesis_push（hub_link.call の 1 本）だけ。写しは読むだけ・外のインターネットへは出ない。概念への言及は付けない（深い取り出しは後で測って決める）。
 - 何度流しても同じ（文書の中身に時刻・乱数を入れない）。途中で止まっても同じ命令を流し直せば、Noesis の unchanged で続きから進む。
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -133,6 +136,87 @@ def clean_text(text: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
+OCR_PROMPT = ("これは大学の講義資料（スライドまたはスキャン）の 1 ページです。ページに書かれている文字を、読む順に、そのまま書き起こしてください。"
+              "数式は LaTeX（$…$ または $$…$$）で、表は Markdown の表で書きます。図は文字（軸名・ラベル・符号）だけを拾い、絵の説明はしません。"
+              "要約・翻訳・前置き・感想は書かず、書き起こした文字だけを返します。読めない所は書かず、文字が無いページは何も返しません。")
+OCR_DPI = 150
+OCR_PAGE_MAX_TOKENS = 3000
+
+
+@dataclass
+class OcrOptions:
+    """--ocr の設定と、1 回の実行の中の数え。ask は試験用の差し替え（既定は pdf_ingest.vlm_ask＝手元の VLM だけ）。"""
+    max_pages: int = 60              # 1 PDF で読むページの上限（先頭から）
+    page_timeout: float = 240.0      # 1 ページの秒の上限（超えたページは読まずに飛ばす）
+    max_docs: int | None = None      # 新しく VLM を使った PDF の数の上限（覚えたページだけで足りる PDF は数えない）
+    cache_dir: Path | None = None    # 読んだページの置き場（既定は data/ocw-ocr）
+    ask: Callable[..., Any] | None = None
+    render: Callable[..., Any] | None = None
+    used: int = 0
+    dead: bool = False               # VLM が使えない（続けて失敗した）ので、この実行では読まない
+
+
+def _ocr_cache_dir(opt: OcrOptions) -> Path:
+    if opt.cache_dir is not None:
+        return opt.cache_dir
+    from app.config import data_dir
+    return data_dir() / "ocw-ocr"
+
+
+async def _ocr_page(path: Path, n: int, opt: OcrOptions) -> tuple[str | None, str]:
+    from app.knowledge import pdf_ingest
+
+    render = opt.render or pdf_ingest.render_page
+    ask = opt.ask or pdf_ingest.vlm_ask
+    png = await render(path, n, dpi=OCR_DPI)
+    if png and len(png) > pdf_ingest.MAX_IMAGE_BYTES:
+        png = await render(path, n, dpi=pdf_ingest.PAGE_DPI)
+    if not png:
+        return None, ""
+    return await ask(OCR_PROMPT, png, None, max_tokens=OCR_PAGE_MAX_TOKENS)
+
+
+async def _ocr_pdf_async(path: Path, page_count: int, opt: OcrOptions) -> dict:
+    digest = hashlib.sha1(path.read_bytes()).hexdigest()
+    cdir = _ocr_cache_dir(opt) / digest
+    n_read = min(page_count, opt.max_pages)
+    pages = [""] * page_count
+    model, fails, used_vlm, done = "", 0, False, 0
+    for n in range(1, n_read + 1):
+        f = cdir / f"p{n}.json"
+        if f.is_file():
+            c = json.loads(f.read_text(encoding="utf-8"))
+            pages[n - 1], model = c["text"], c.get("model") or model
+            done += 1
+            continue
+        if fails >= 3 or (opt.max_docs is not None and not used_vlm and opt.used >= opt.max_docs):
+            break                                  # 続けて失敗した・上限に達した（読んだ分は残る。次の実行で続きから）
+        try:
+            answer, m = await asyncio.wait_for(_ocr_page(path, n, opt), opt.page_timeout)
+        except (asyncio.TimeoutError, OSError):
+            answer, m = None, ""
+        if answer is None:
+            fails += 1
+            continue
+        fails = 0
+        if not used_vlm:
+            used_vlm = True
+            opt.used += 1
+        text = clean_text(answer)
+        pages[n - 1], model = text, m or model
+        cdir.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"text": text, "model": m}, ensure_ascii=False), encoding="utf-8")
+        done += 1
+    if fails >= 3 and done == 0:
+        opt.dead = True
+    return {"pages": pages, "page_count": page_count, "ocr": {"model": model, "pages": done}}
+
+
+def ocr_pdf(path: Path, page_count: int, opt: OcrOptions) -> dict:
+    """文字の取れない PDF を手元の VLM で読む。戻りは extract_pdf_pages と同じ形に "ocr": {"model", "pages"} を足したもの。"""
+    return asyncio.run(_ocr_pdf_async(path, page_count, opt))
+
+
 def extract_pdf_pages(path: str) -> dict:
     """PDF 1 つのページごとの文字。戻りは {"pages": [文字, ...]（ページの順）, "page_count": n} か {"error": 理由}。別プロセスで呼べるよう最上位の関数。読むだけ。"""
     from app.knowledge import docextract
@@ -232,7 +316,7 @@ class CourseBuild:
 
 def _new_stats() -> dict:
     return {"docs": 0, "pdf_docs": 0, "overview": 0, "no_text": 0, "unreadable": 0, "non_pdf": 0, "no_license": 0, "duplicates": 0, "skipped": 0,
-            "chars": 0, "pages": 0, "no_text_files": [], "unreadable_files": []}
+            "chars": 0, "pages": 0, "ocr_docs": 0, "ocr_pages": 0, "no_text_files": [], "unreadable_files": []}
 
 
 def _basis(source: str) -> str:
@@ -336,6 +420,8 @@ def _pdf_doc(m: dict, source: str, slug: str, name: str, ftitle: str, url: str, 
         body = body[:MAX_BODY_CHARS]
         chunks = [c for c in chunks if sum(len(x["text"]) for x in chunks[:chunks.index(c) + 1]) <= MAX_BODY_CHARS]
     meta = {**_meta_base(m, "pdf", source), "file": store_name, "item": item, "license": lic, "pages": res["page_count"], "text_chars": solid, "truncated": truncated}
+    if res.get("ocr"):
+        meta["ocr"] = res["ocr"]
     abstract = f"{m['title']} の講義資料「{ftitle}」（{res['page_count']} ページ。{SOURCE_LABEL[source]}・{lic}）"
     return Doc(_payload(m, ident_of(slug, name, source), f"{course_label(m, source)} — {ftitle}", url or m["url"], abstract, meta, body, chunks, lic, source))
 
@@ -388,7 +474,7 @@ def _todo_mit(m: dict, site: Path, st: dict) -> list[dict]:
 
 
 def build_course(slug: str, tier: int, root: Path | None = None, jobs: int = 1,
-                 extract: Callable[[str], dict] | None = None, source: str = SOURCE) -> CourseBuild:
+                 extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None) -> CourseBuild:
     """講座 1 つの文書を作る（送らない）。PDF の文字の取り出しは jobs 本まで並べる。extract は試験用の差し替え。"""
     root = root or default_root(source)
     course_dir = root / "courses" / slug
@@ -421,6 +507,15 @@ def build_course(slug: str, tier: int, root: Path | None = None, jobs: int = 1,
             continue
         pages = res["pages"]
         solid = sum(len(re.sub(r"\s", "", x)) for x in pages)
+        if solid < MIN_TEXT_CHARS and ocr is not None and not ocr.dead:
+            res = ocr_pdf(t["path"], res["page_count"], ocr)
+            pages = res["pages"]
+            solid = sum(len(re.sub(r"\s", "", x)) for x in pages)
+            if solid >= MIN_TEXT_CHARS:
+                st["ocr_docs"] += 1
+                st["ocr_pages"] += res["ocr"]["pages"]
+            else:
+                res.pop("ocr", None)
         if solid < MIN_TEXT_CHARS:
             st["no_text"] += 1
             st["no_text_files"].append(name)
@@ -495,7 +590,8 @@ def available_courses(root: Path | None = None, source: str = SOURCE) -> list[st
 
 
 def plan(root: Path | None = None, *, courses: list[str] | None = None, from_tier: int = 1, limit: int | None = None, jobs: int = 1,
-         extract: Callable[[str], dict] | None = None, on_course: Callable[[CourseBuild], None] | None = None, source: str = SOURCE) -> dict:
+         extract: Callable[[str], dict] | None = None, on_course: Callable[[CourseBuild], None] | None = None, source: str = SOURCE,
+         ocr: OcrOptions | None = None) -> dict:
     """送らずに数える。段ごと・講座ごとの文書の数・文字なしの数・合計の文字数。文書は 1 講座ずつ作って捨てる（メモリを食わない）。"""
     order, rep = order_for(source, root)
     sel = select(order, courses=courses, from_tier=from_tier, limit=limit)
@@ -503,7 +599,7 @@ def plan(root: Path | None = None, *, courses: list[str] | None = None, from_tie
     tiers: dict[int, dict] = {}
     per_course = []
     for tier, slug in sel:
-        b = build_course(slug, tier, root, jobs, extract, source)
+        b = build_course(slug, tier, root, jobs, extract, source, ocr)
         t = tiers.setdefault(tier, {"courses": 0, **{k: 0 for k in _new_stats() if not k.endswith("_files")}})
         t["courses"] += 1
         for k, v in b.stats.items():
@@ -518,18 +614,20 @@ def plan(root: Path | None = None, *, courses: list[str] | None = None, from_tie
 
 
 def push(root: Path | None = None, *, courses: list[str] | None = None, from_tier: int = 1, limit: int | None = None, jobs: int = 1,
-         dry_run: bool = False, extract: Callable[[str], dict] | None = None, source: str = SOURCE) -> dict:
+         dry_run: bool = False, extract: Callable[[str], dict] | None = None, source: str = SOURCE, ocr: OcrOptions | None = None) -> dict:
     """講座を順に（段の順）Noesis へ送る。講座ごとに文書を作って送り、メモリへ溜めない。dry_run は作って形を検査するだけで通信しない。
     止まったら同じ命令を流し直す（Noesis が同じ中身を unchanged にする）。"""
     order, rep = order_for(source, root)
     sel = select(order, courses=courses, from_tier=from_tier, limit=limit)
     noncommercial_policy(_basis(source))
-    report: dict[str, Any] = {"dry_run": dry_run, "courses": 0, "docs": 0, "no_text": 0, "unreadable": 0, "skipped_courses": 0, "by_shard": {},
+    report: dict[str, Any] = {"dry_run": dry_run, "courses": 0, "docs": 0, "no_text": 0, "ocr_docs": 0, "ocr_pages": 0, "unreadable": 0, "skipped_courses": 0, "by_shard": {},
                               "documents": {"created": 0, "updated": 0, "unchanged": 0, "failed": []}, **rep}
     for tier, slug in sel:
-        b = build_course(slug, tier, root, jobs, extract, source)
+        b = build_course(slug, tier, root, jobs, extract, source, ocr)
         report["courses"] += 1
         report["no_text"] += b.stats["no_text"]
+        report["ocr_docs"] += b.stats["ocr_docs"]
+        report["ocr_pages"] += b.stats["ocr_pages"]
         report["unreadable"] += b.stats["unreadable"]
         report["skipped_courses"] += b.stats["skipped"]
         if not b.docs:
