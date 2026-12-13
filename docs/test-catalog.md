@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 448 ファイル、5103 テスト（目的の未記入 7 ファイル）
+- backend: 449 ファイル、5109 テスト（目的の未記入 7 ファイル）
 - E2E: 208 spec、542 テスト
 
 ## backend（backend/tests）
@@ -6177,6 +6177,17 @@
 - `test_cited_claims_pair_sentences_with_their_source`
 - `test_gold_seed_covers_every_verdict_label`
 
+### backend/tests/test_search_weights.py
+
+目的: 串刺し検索の重み付け（knowledge/search_weights・unified_search の Params.recency / intent_weights）。 目的（根拠: 2026-12-13 利用者「検索の重み付けできないか？技術要素とか最新情報とか」「軽量な検索方法」。評価は ~/ControlDeck-評価/2026-12-13-第二の脳の手法/重みの評価.md）: - A 新しさの減衰: 種類ごとの半減期で係数が下がり、床より下がらず、日付なし・減衰なしの種類は 1.0 のこと。 - B 問いの性格: 見本との近さから重みを出し、埋め込みが無い・見本が無い・決め手が弱いときは均等（係数なし）のこと。語の表を持たないこと。 - 既定は切: 切のとき順位も点も変わらず、入にすると点が変わること。
+
+- `test_recency_halves_decays_to_floor_and_skips_undated_or_timeless`
+- `test_material_kind_reads_the_ident_not_the_wording`
+- `test_intent_weights_are_uniform_without_vector_exemplars_or_clear_winner`
+- `test_kind_factors_follow_the_single_table_and_stay_in_range`
+- `test_params_default_off_and_search_unchanged_when_off`
+- `test_search_applies_recency_and_intent_only_when_on`
+
 ### backend/tests/test_searxng_helper.py
 
 目的: SearXNG 連携ヘルパーのテスト。
@@ -8937,7 +8948,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 656・試験 5645・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 657・試験 5651・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8994,7 +9005,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 22 | 65 |
+| `knowledge` | 22 | 66 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

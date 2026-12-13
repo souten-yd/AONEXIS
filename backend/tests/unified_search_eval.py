@@ -148,6 +148,9 @@ SYSTEMS = {
     "u_idx": _unified(index=True, translate=False, rerank=False),
     "u_trans": _unified(index=True, translate=True, rerank=False),
     "u_full": _unified(index=True, translate=True, rerank=True),
+    "u_full_rec": _unified(index=True, translate=True, rerank=True, recency=True),
+    "u_full_int": _unified(index=True, translate=True, rerank=True, intent_weights=True),
+    "u_full_both": _unified(index=True, translate=True, rerank=True, recency=True, intent_weights=True),
 }
 
 
@@ -173,6 +176,11 @@ async def main(questions_path: str, out_path: str, names: list[str]) -> None:
     missing = [i for i, t in truth.items() if not t]
     print("正解が引けない問い:", missing)
     U.rows_by_ref()
+    if any(n.endswith(("_int", "_both")) for n in names):
+        from app.knowledge import context, search_weights
+
+        _, m = await context.query_vector("warmup")
+        print("性格の見本の埋め込み:", await search_weights.prepare(m))
     results: dict = {}
     for name in names:
         fn = SYSTEMS[name]
