@@ -318,3 +318,15 @@ def test_read_article_returns_translation_first_and_pages_the_body(link):
     assert "本文（原文）。日本語の訳はまだありません" in plain["text"]
     for bad in ({"lang": "fr"}, {"offset": -1}):
         assert nt.run(nt.READ_TOOL, {"ref": "d252", **bad})["is_error"]
+
+
+def test_doc_rows_interleave_shards_so_later_shards_are_not_cut(monkeypatch):
+    # 目的: Noesis が分野の順につないで返す文書の hit を、分野ごとの順位で交互に並べ直す（後ろの分野＝技術が、前の分野の件数の後ろで頭の数件から落ちない）。
+    # 根拠: 2026-12-13 本番で、技術の分野の講座（TU Delft OCW）がソフトウェアの 20 件の後ろに並び、横断の検索の頭の数件に一度も出なかった。
+    def hit(shard, i):
+        return {"shard": shard, "snippet": "", "doc": {"id": i, "title": f"{shard}{i}", "ident": f"x:{shard}/{i}", "kind": "other", "sensitivity": "public", "ai_use": "allowed"}}
+    hits = [hit("software", i) for i in range(1, 6)] + [hit("engineering", i) for i in range(1, 3)]
+    monkeypatch.setattr(nt, "_hub", lambda method, path, **kw: {"hits": hits})
+    rows, _ = nt.doc_rows("x", 10)
+    assert [r["title"] for r in rows[:4]] == ["software1", "engineering1", "software2", "engineering2"]
+    assert rows[0]["score"] > rows[1]["score"] and len(rows) == 7
