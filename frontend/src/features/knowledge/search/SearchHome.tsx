@@ -17,7 +17,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { ESSENCE_KINDS, RELATION_LABEL, type CrossItem, type LibraryCategory } from "../../../api/knowledge";
-import { SEARCH_SCOPES, searchApi, type NoesisState, type SearchHit, type SearchScope } from "../../../api/searchApi";
+import { SEARCH_SCOPES, TECH_KINDS, TECH_LABEL, searchApi, type NoesisState, type SearchHit, type SearchScope, type TechKind } from "../../../api/searchApi";
 import { useNoesisArticle, useNoesisThing } from "../../../api/newsNoesis";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronRight, IconSearch, IconX } from "../../../components/icons";
@@ -27,7 +27,7 @@ import { DocumentSheet } from "../DocumentSheet";
 import { CompareTable, EssenceCard, MAX_COMPARE } from "../EssenceCompare";
 import { FlowEntry } from "../FlowEntry";
 import { CATEGORIES, CategoryBadge, Highlight, StatusBadge } from "../library/parts";
-import { clearSearches, forgetSearch, rememberSearch, useRecentSearches } from "./recentSearches";
+import { clearSearches, forgetSearch, rememberSearch, rememberTechKinds, rememberedTechKinds, useRecentSearches } from "./recentSearches";
 
 const SCOPE_IDS = SEARCH_SCOPES.map(([id]) => id);
 const SCOPE_LABEL: Record<string, string> = Object.fromEntries(SEARCH_SCOPES);
@@ -51,6 +51,19 @@ export function SearchHome({ onBrowse }: {
   const q = (params.get("q") ?? "").trim();
   const scope: SearchScope = SCOPE_IDS.includes(params.get("kind") as SearchScope) ? params.get("kind") as SearchScope : "all";
   const essenceKind = scope === "essence" ? params.get("ek") ?? "" : "";
+  // 技術の分野の細かい選択（講座・実装・ベンチマーク）。URL（tk）が優先、無ければ前回の選択。tk=all は「全部外した＝技術の全部」。
+  const tkParam = params.get("tk");
+  const techKinds = (tkParam === null ? rememberedTechKinds() : tkParam.split(",")).filter((k): k is TechKind => TECH_KINDS.some(([id]) => id === k));
+  const techKey = scope === "tech" ? techKinds.join(",") : "";
+  const scopeBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {      // 狭い幅で選んだ種類のタブが端で切れないよう、横に送って見せる（320px で「技術」が右端で切れていた）
+    const bar = scopeBar.current;
+    const active = bar?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!bar || !active) return;
+    if (active.offsetLeft < bar.scrollLeft || active.offsetLeft + active.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollTo({ left: Math.max(0, active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2), behavior: "auto" });
+    }
+  }, [scope]);
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<string | null>(null);
   const [remote, setRemote] = useState<SearchHit | null>(null);   // Noesis だけにある結果（手元の文書としては開けない）
@@ -61,11 +74,12 @@ export function SearchHome({ onBrowse }: {
   const table = useRef<HTMLDivElement | null>(null);
   useEffect(() => setText(q), [q]);   // 戻る・進むで言葉が変わったら窓も合わせる
 
-  const patch = (next: { q?: string; kind?: SearchScope; ek?: string }, replace: boolean) => setParams((prev) => {
+  const patch = (next: { q?: string; kind?: SearchScope; ek?: string; tk?: string }, replace: boolean) => setParams((prev) => {
     const out = new URLSearchParams(prev);
     if (next.q !== undefined) { if (next.q) out.set("q", next.q); else out.delete("q"); }
     if (next.kind !== undefined) { if (next.kind !== "all") out.set("kind", next.kind); else out.delete("kind"); if (next.kind !== "essence") out.delete("ek"); }
     if (next.ek !== undefined) { if (next.ek) out.set("ek", next.ek); else out.delete("ek"); }
+    if (next.tk !== undefined) out.set("tk", next.tk || "all");
     return out;
   }, { replace });
   const run = (query: string) => {
@@ -76,12 +90,17 @@ export function SearchHome({ onBrowse }: {
     input.current?.blur();
     if (next === q) again(); else patch({ q: next }, Boolean(q));   // 入口から探したときだけ履歴を積む（戻るで入口へ）
   };
+  const toggleTech = (id: TechKind) => {
+    const next = techKinds.includes(id) ? techKinds.filter((k) => k !== id) : TECH_KINDS.map(([k]) => k).filter((k) => k === id || techKinds.includes(k));
+    rememberTechKinds(next);
+    patch({ tk: next.join(",") }, true);
+  };
   const clear = () => { setText(""); if (q) patch({ q: "" }, true); input.current?.focus(); };
 
   const fresh = useRef(false);   // 「もう一度」: 使い回している「すべて」の結果を捨てて問い直す（Noesis が遅かったときの取り直し）
   const search = useInfiniteQuery({
-    queryKey: ["knowledge-search", q, scope, essenceKind], initialPageParam: 1,
-    queryFn: ({ pageParam }) => { const f = fresh.current && pageParam === 1; fresh.current = false; return searchApi.search(q, scope, essenceKind, pageParam, f); },
+    queryKey: ["knowledge-search", q, scope, essenceKind, techKey], initialPageParam: 1,
+    queryFn: ({ pageParam }) => { const f = fresh.current && pageParam === 1; fresh.current = false; return searchApi.search(q, scope, essenceKind, pageParam, f, techKinds); },
     getNextPageParam: (last) => (last.more ? last.page + 1 : undefined),
     enabled: Boolean(q), staleTime: 30_000, retry: false,
     placeholderData: (prev) => (prev?.pages[0]?.query === q ? prev : undefined),   // 種類を切り替える間は、同じ言葉の前の結果を薄く残す
@@ -141,9 +160,9 @@ export function SearchHome({ onBrowse }: {
           className="h-9 shrink-0 rounded-xl bg-accent-600 px-3.5 text-sm font-medium text-white transition hover:bg-accent-700 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500">探す</button>
       </form>
 
-      <div role="group" aria-label="種類" className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800/80 [&::-webkit-scrollbar]:hidden">
+      <div ref={scopeBar} role="group" aria-label="種類" className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800/80 [&::-webkit-scrollbar]:hidden">
         {SEARCH_SCOPES.map(([id, label]) => {
-          const count = result?.counts[id];
+          const count = (id === "tech") !== (scope === "tech") ? undefined : result?.counts[id];   // 技術は Noesis だけを探すので、技術の件数は技術のタブで・ほかの件数はほかのタブで探したときだけ分かる（0 と出して紛らわしくしない）
           return (
             <button key={id} type="button" aria-pressed={scope === id} onClick={() => patch({ kind: id }, true)}
               className={`flex min-h-9 flex-auto shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition ${
@@ -153,6 +172,16 @@ export function SearchHome({ onBrowse }: {
           );
         })}
       </div>
+      {scope === "tech" && (
+        <div role="group" aria-label="技術の種類" data-testid="tech-kinds" className="flex flex-wrap gap-1.5">
+          {TECH_KINDS.map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={techKinds.includes(id)} onClick={() => toggleTech(id)}
+              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-sm transition md:min-h-9 ${techKinds.includes(id)
+                ? "border-accent-500 bg-accent-50 font-medium text-accent-800 dark:border-accent-400 dark:bg-accent-500/15 dark:text-accent-200"
+                : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"}`}>{label}</button>
+          ))}
+        </div>
+      )}
       {scope === "essence" && (
         <select value={essenceKind} onChange={(e) => patch({ ek: e.target.value }, true)} aria-label="知識の種類"
           className="min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-2 text-sm md:min-h-9 dark:border-zinc-700 dark:bg-zinc-900">
@@ -198,7 +227,7 @@ export function SearchHome({ onBrowse }: {
             {(scope !== "essence" && search.hasNextPage ? Math.max(scope === "all" ? result.counts.all : result.counts[scope], result.items.length + essences.length)
               : result.items.length + (scope === "all" ? result.counts.essence : essences.length)).toLocaleString()} 件{essenceNext !== null && scope === "essence" || (scope !== "essence" && search.hasNextPage) ? "以上" : ""}（「{q}」{scope !== "all" ? ` · ${SCOPE_LABEL[scope]}` : ""}）
           </p>
-          <SourceLine state={result.noesis} notes={result.notes} tookMs={result.tookMs} onAgain={again} />
+          <SourceLine state={result.noesis} notes={result.notes} tookMs={result.tookMs} onAgain={again} noesisOnly={scope === "tech"} />
           {result.items.length > 0 && (
             <div className={`${box} transition-opacity ${dim}`}>
               <ul data-testid="search-results" className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -309,14 +338,18 @@ function Lead({ hit }: { hit: SearchHit }) {
     return <><NewsBadge label={hit.kind === "thing" ? "物" : hit.kind === "event" ? "出来事" : "ニュース"} />{hit.media && <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-300">{hit.media}</span>}{date}</>;
   }
   if (hit.kind === "patent") return <><CategoryBadge category="patent" />{number}{date}</>;
-  return <><CategoryBadge category={hit.kind as LibraryCategory} />{number}{!hit.number && hit.media && <span className="min-w-0 truncate text-xs text-zinc-500">{hit.media}</span>}{date}</>;
+  return <>{hit.material ? <TechBadge label={TECH_LABEL[hit.material]} /> : <CategoryBadge category={hit.kind as LibraryCategory} />}{number}{!hit.number && hit.media && <span className="min-w-0 truncate text-xs text-zinc-500">{hit.media}</span>}{date}</>;
+}
+
+function TechBadge({ label }: { label: string }) {
+  return <span data-testid="search-material" className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200">{label}</span>;
 }
 
 function NewsBadge({ label = "ニュース" }: { label?: string }) {
   return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{label}</span>;
 }
 
-/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = ニュースのハブ。守る資料は外へ出さない。 */
+/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = 第二の脳（家の NAS の知識基盤）。守る資料は外へ出さない。 */
 function OriginMarks({ hit }: { hit: SearchHit }) {
   const mark = "inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium";
   return (
@@ -329,10 +362,10 @@ function OriginMarks({ hit }: { hit: SearchHit }) {
 }
 
 /** どこを探したかの 1 行。Noesis に問わなかった・遅かったときは、その理由を言う（「Noesis のニュースも探しているのか」に画面で答える）。 */
-function SourceLine({ state, notes, tookMs, onAgain }: { state: NoesisState; notes: string[]; tookMs: number; onAgain: () => void }) {
+function SourceLine({ state, notes, tookMs, onAgain, noesisOnly = false }: { state: NoesisState; notes: string[]; tookMs: number; onAgain: () => void; noesisOnly?: boolean }) {
   const expert = useExpert();
   const text: Record<NoesisState, string> = {
-    used: "手元の資料と Noesis（ニュースのハブ）から探しました。",
+    used: noesisOnly ? "Noesis（第二の脳）の技術の分野から探しました。" : "手元の資料と Noesis（第二の脳）から探しました。",
     guarded: "守る資料が当たったため、Noesis には問い合わせていません（手元の資料だけ）。",
     late: "Noesis の答えが遅いため、手元の結果を先に出しています。",
     error: "Noesis が答えませんでした（手元の結果だけ）。",
@@ -372,7 +405,7 @@ function NoesisPreview({ hit, onClose }: { hit: SearchHit; onClose: () => void }
         {loading ? <Skeleton className="h-24" /> : (
           <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{body || hit.excerpt || hit.summary || "この結果は題名だけです。"}</p>
         )}
-        <p className="text-[11px] leading-relaxed text-zinc-500">この資料は Noesis（ニュースのハブ）にあり、手元の Knowledge には入っていません。</p>
+        <p className="text-[11px] leading-relaxed text-zinc-500">この資料は Noesis（第二の脳）にあり、手元の Knowledge には入っていません。</p>
         <div className="flex flex-wrap gap-2">
           {url && <a className={secondaryButtonClass} href={url} target="_blank" rel="noreferrer">元のページを開く</a>}
           <Link className={secondaryButtonClass} to={th ? `/news?tab=map&thing=${th.id}` : "/news"} onClick={onClose}>News で見る</Link>

@@ -12,11 +12,15 @@ import { knowledgeApi, ESSENCE_KINDS, type CrossItem, type CrossSearchResult, ty
 /** 文書の結果の種類（札と要点の出し分け）。thing・event は Noesis の「物」「出来事」。 */
 export type SearchKind = "patent" | "standard" | "paper" | "book" | "general" | "research" | "news" | "thing" | "event";
 /** 種類のタブ。「知識」は承認済みの知識エッセンス（文書ではなく、文書から抜き出した 1 件ずつ）。 */
-export type SearchScope = "all" | "patent" | "standard" | "paper" | "book" | "general" | "essence" | "news";
+export type SearchScope = "all" | "patent" | "standard" | "paper" | "book" | "general" | "tech" | "essence" | "news";
 export const SEARCH_SCOPES: ReadonlyArray<readonly [SearchScope, string]> = [
-  ["all", "すべて"], ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["book", "本"], ["general", "一般"], ["essence", "知識"], ["news", "ニュース"],
+  ["all", "すべて"], ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["book", "本"], ["general", "一般"], ["tech", "技術"], ["essence", "知識"], ["news", "ニュース"],
 ];
-/** 出どころ: 手元（この ControlDeck の DB）・Noesis（ニュースのハブ）・両方にある */
+/** 技術の分野の細かい種類（backend の search_weights.material_kind。Noesis の技術の資料の ident で見分ける）。チップの順。 */
+export type TechKind = "lecture" | "code_ref" | "benchmark";
+export const TECH_KINDS: ReadonlyArray<readonly [TechKind, string]> = [["lecture", "講座"], ["code_ref", "実装"], ["benchmark", "ベンチマーク"]];
+export const TECH_LABEL: Record<string, string> = Object.fromEntries(TECH_KINDS);
+/** 出どころ: 手元（この ControlDeck の DB）・Noesis（第二の脳）・両方にある */
 export type SearchOrigin = "local" | "noesis" | "both";
 /** Noesis に問うたか。guarded = 守る資料が結果か範囲にあるので問わなかった。late = 答えが遅く手元だけ先に返した */
 export type NoesisState = "used" | "not_linked" | "guarded" | "late" | "error" | "none";
@@ -31,6 +35,8 @@ export interface SearchHit {
   /** 守る資料（機密・ローカルの AI だけ・AI に渡さない） */
   protected: boolean;
   kind: SearchKind;
+  /** 技術の資料の種類（講座・実装・ベンチマーク。それ以外は空） */
+  material: TechKind | "";
   title: string;
   /** 訳した題名（あれば題名の代わりに大きく出し、元の題名を小さく添える） */
   titleJa: string;
@@ -89,7 +95,7 @@ export interface SearchOverview {
 
 /** GET /api/v1/search の 1 件（使う項目だけ） */
 interface ApiItem {
-  type: string; ref: string; local_ref: string; noesis_ref: string; title: string; title_ja: string; excerpt: string; excerpt_marks: [number, number][];
+  type: string; kind?: string; ref: string; local_ref: string; noesis_ref: string; title: string; title_ja: string; excerpt: string; excerpt_marks: [number, number][];
   collection: string; matched_fields?: string[]; date: string; exact: boolean; protected: boolean; relation?: string;
   origin: { local: boolean; noesis: boolean; acquired_from: string };
   detail: { number?: string; assignees?: string[]; problem?: string; publisher?: string; revision?: string; status?: string; scope?: string; media?: string; url?: string; doi?: string; authors?: string[]; isbn?: string };
@@ -100,7 +106,7 @@ interface ApiResult {
 }
 
 const SCOPE_TYPES: Record<Exclude<SearchScope, "essence">, string> = {
-  all: "", patent: "patent", standard: "standard", paper: "paper", book: "book", general: "general,research", news: "news,thing,event",
+  all: "", tech: "tech", patent: "patent", standard: "standard", paper: "paper", book: "book", general: "general,research", news: "news,thing,event",
 };
 const TYPE_SCOPE: Record<string, Exclude<SearchScope, "all" | "essence">> = {
   patent: "patent", standard: "standard", paper: "paper", book: "book", general: "general", research: "general", news: "news", thing: "news", event: "news",
@@ -116,7 +122,7 @@ const ESSENCE_PREVIEW = 3;   // 「すべて」に出す知識の数
 function fromLibrary(item: LibraryItem): SearchHit {
   return {
     ref: item.ref, localRef: item.ref, noesisRef: "", origin: "local", protected: item.sensitivity !== "public" || item.ai_use !== "allowed",
-    kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" || item.category === "book" || item.category === "research" ? item.category : "general"),
+    material: "", kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" || item.category === "book" || item.category === "research" ? item.category : "general"),
     title: item.title, titleJa: item.title_ja, number: item.number, date: item.date,
     exact: Boolean(item.hit?.exact), relation: item.hit?.exact ? "exact" : "match",
     excerpt: item.hit && !item.hit.exact && item.hit.field !== "題名" ? item.hit.text : "", excerptField: item.hit?.field ?? "", page: item.hit?.page ?? null,
@@ -134,7 +140,7 @@ function fromApi(it: ApiItem): SearchHit {
   return {
     ref: it.local_ref || (it.noesis_ref ? `noesis:${it.noesis_ref}` : it.ref), localRef: it.local_ref, noesisRef: it.noesis_ref,
     origin: it.origin.local && it.origin.noesis ? "both" : it.origin.noesis ? "noesis" : "local", protected: Boolean(it.protected),
-    kind, title: it.title, titleJa: it.title_ja, number: d.number || d.isbn || d.doi || "", date: it.date,
+    kind, material: it.kind === "lecture" || it.kind === "code_ref" || it.kind === "benchmark" ? it.kind : "", title: it.title, titleJa: it.title_ja, number: d.number || d.isbn || d.doi || "", date: it.date,
     exact: it.exact, relation: it.relation ?? (it.exact ? "exact" : "match"),
     // 題名・番号に当たっただけのときは抜粋を出さない（題名の繰り返しになる）
     excerpt: it.excerpt && it.excerpt !== summary && !plain ? it.excerpt : "", marks: it.excerpt_marks?.length && !plain ? it.excerpt_marks : undefined,
@@ -145,9 +151,10 @@ function fromApi(it: ApiItem): SearchHit {
   };
 }
 
-function fetchPage(q: string, scope: Exclude<SearchScope, "essence">, page: number): Promise<ApiResult> {
+function fetchPage(q: string, scope: Exclude<SearchScope, "essence">, page: number, techKinds: TechKind[] = []): Promise<ApiResult> {
   const params = new URLSearchParams({ q, page: String(page), per_page: String(SEARCH_PER_PAGE), drop_superseded: "true" });
   if (SCOPE_TYPES[scope]) params.set("types", SCOPE_TYPES[scope]);
+  if (scope === "tech" && techKinds.length) params.set("kinds", techKinds.join(","));   // 全部外す（空）は技術の全部
   if (page > 1) params.set("cumulative", "true");   // 続きは深く探し直して順位が動く。先頭から受け取り、画面が持っていない物だけを足す（切れ目で抜けない）
   if (page === 1) params.set("related", "true");   // 上位の文書の書誌の関係（引用する・引用される・別の版）を 1 段だけ添える
   return api<ApiResult>(`/search?${params}`);
@@ -179,12 +186,12 @@ export const searchApi = {
       .map((i) => ({ ref: i.local_ref, title: i.title, relation: i.relation ?? (i.exact ? "exact" : "match"), passages: i.excerpt ? [{ text: i.excerpt }] : [] }));
   },
   /** 言葉・番号で探す。scope は種類のタブ。essenceKind は知識の種類（scope が essence のときだけ効く）。page は文書の結果のページ（続きの読み込み）。 */
-  async search(query: string, scope: SearchScope = "all", essenceKind = "", page = 1, fresh = false): Promise<SearchResult> {
+  async search(query: string, scope: SearchScope = "all", essenceKind = "", page = 1, fresh = false, techKinds: TechKind[] = []): Promise<SearchResult> {
     const q = query.trim();
     if (fresh && shared?.query === q) shared = null;
     const entry = sharedFor(q);
     const [all, essences] = await Promise.all([entry.all, entry.essences]);
-    const counts: Record<SearchScope, number> = { all: 0, patent: 0, standard: 0, paper: 0, book: 0, general: 0, essence: essences.items.length, news: 0 };
+    const counts: Record<SearchScope, number> = { all: 0, patent: 0, standard: 0, paper: 0, book: 0, general: 0, tech: 0, essence: essences.items.length, news: 0 };
     for (const [type, n] of Object.entries(all.facets?.types ?? {})) { const tab = TYPE_SCOPE[type]; if (tab) counts[tab] += n; }
     let shown = essences;
     let got: ApiResult | null = all;
@@ -192,7 +199,7 @@ export const searchApi = {
       got = null;
       if (essenceKind) shown = await knowledgeApi.searchEssences(q, essenceKind, 0, ESSENCE_LIMIT);
     } else if (scope !== "all" || page > 1) {
-      got = await fetchPage(q, scope, page);
+      got = await fetchPage(q, scope, page, techKinds);
       if (scope !== "all") counts[scope] = Math.max(counts[scope], got.total);   // その種類だけで探すと、「すべて」の上位に入らなかった分も出る
     }
     counts.all = all.total + counts.essence;

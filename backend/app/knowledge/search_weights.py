@@ -26,6 +26,8 @@ def material_kind(c) -> str:
     return c.type
 
 
+TECH_KINDS = tuple(k for _, k in IDENT_KIND)      # 技術の分野（画面の「技術」）の細かい種類。ident の表から導く（別の表を作らない）。講座・ベンチマーク・参照の実装
+
 # ---- B. 問いの性格 ----
 INTENTS = ("theory", "implementation", "verification", "latest", "background")
 INTENT_KINDS: dict[str, tuple[str, ...]] = {          # 性格 → その性格が求める資料の種類（1 か所。画面の分野の選択もここを読む）
