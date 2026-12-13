@@ -235,13 +235,25 @@ def doc_visible(d: dict, consumer: str = "cloud") -> bool:
     return public_row(d) and str(d.get("ai_use") or "allowed") == "allowed"
 
 
+def interleave_by_shard(hits: list) -> list:
+    """Noesis の /knowledge/search は分野ごとの順位を分野の順（一般→論文→…→ソフトウェア→技術）につないで返す。分野をまたぐ並びは関連の順ではないので、
+    各分野の 1 位・2 位…を交互に並べ直す（後ろの分野が頭の数件から毎回落ちない）。2026-12-13: 技術の分野の講座が、ソフトウェアの 20 件の後ろで切られていた。"""
+    groups: dict[str, list] = {}
+    for h in hits:
+        groups.setdefault(str(h.get("shard") or "") if isinstance(h, dict) else "", []).append(h)
+    out: list = []
+    for rank in range(max((len(g) for g in groups.values()), default=0)):
+        out += [g[rank] for g in groups.values() if rank < len(g)]
+    return out
+
+
 def doc_rows(query: str, limit: int, *, deep: bool = True, consumer: str = "cloud") -> tuple[list[dict], int]:
     """知識の分野（公開の特許・規格・一般・論文…）の文書を探す（Noesis の POST /knowledge/search。公開の範囲だけ）。(行, 落とした数)。
     行は ref=k:<分野>/<id>・ident（識別子。ControlDeck の移行は controldeck:…）・分野・点数（順位から。この検索は点数を返さない）・ai_use。
     consumer（既定 cloud）で通す範囲が変わる（doc_visible）。"""
     reply = _hub("POST", "/knowledge/search", json_body={"q": doc_terms(query)[:200], "deep": deep, "limit": max(1, min(int(limit), 50))})
     rows, withheld = [], 0
-    for i, hit in enumerate(reply.get("hits") or []):
+    for i, hit in enumerate(interleave_by_shard(reply.get("hits") or [])):
         d = hit.get("doc") if isinstance(hit, dict) else None
         if not isinstance(d, dict) or not d.get("id") or not hit.get("shard"):
             continue
