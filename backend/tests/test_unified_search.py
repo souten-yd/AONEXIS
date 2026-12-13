@@ -411,3 +411,17 @@ def test_rerank_over_budget_keeps_running_in_the_background(monkeypatch):
         await asyncio.sleep(0.3)
         return used
     assert asyncio.run(run()) is False and finished == [True]
+
+
+def test_search_health_rates_and_diagnostic_warns_when_a_stage_keeps_missing(monkeypatch):
+    # 目的: 検索の段（意味の検索・並べ直し・Noesis）が時間内に間に合った割合を覚え、半分以上落ちている段があれば診断「検索の速さ」が警告する。対象でない回（Noesis を問わない等）は数えない。
+    # 根拠: 2026-12-13 物差し v1。埋め込みが 1 回 2.7 秒で意味の検索がほぼ毎回落ち、並べ直しは 100 問中 0 回しか効いていなかったのに、どこにも出ていなかった（直したら検知する診断も足す決まり）。
+    from app.diagnostics import selftest
+    from app.knowledge import unified_search as U
+    monkeypatch.setattr(U, "_health", [])
+    for i in range(12):
+        U._record_health(degraded=i % 4 != 0, rerank_wanted=True, reranked=True, noesis_state="used" if i % 2 else "none")
+    h = U.health()
+    assert h["embed"]["ok_rate"] == 0.25 and h["rerank"]["ok_rate"] == 1.0 and h["noesis"]["n"] == 6
+    status, text = selftest._search_health()
+    assert status == "warn" and "意味の検索" in text

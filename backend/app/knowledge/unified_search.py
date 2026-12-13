@@ -1225,11 +1225,33 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     # 続きがあるか: このページの後ろに残りがある・または掘った深さいっぱいまで候補が返っている（もっと深く掘れば出る）
     saturated = truncated or any(n >= depth for n in (info.get("lists") or {}).values())
     more = offset + p.per_page < total or (saturated and depth < MAX_DEPTH and bool(page))
+    _record_health(degraded=degraded, rerank_wanted=bool(p.rerank and p.sort == "relevance" and len(pool) > 1), reranked=reranked, noesis_state=noesis_state)
     return {"items": items, "total": total, "more": more, "depth": depth, "page": p.page, "per_page": p.per_page, "pages": max(1, -(-total // p.per_page)),
             "facets": _facets(pool), "took_ms": round((time.monotonic() - started) * 1000, 1), "notes": notes,
             "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked, "noesis": noesis_state,
                       "noesis_used": bool(noesis) or any(c for c in local.values() if "noesis" in c.origin)},
             "timing_ms": timing, "related": related, "_degraded": degraded, "_cands": pool}
+
+
+# ---- 検索の段が間に合っているか（診断「検索の速さ」）。メモリだけ・直近 HEALTH_N 回 ----
+HEALTH_N = 50
+_health: list[dict] = []
+
+
+def _record_health(*, degraded: bool, rerank_wanted: bool, reranked: bool, noesis_state: str) -> None:
+    _health.append({"embed": not degraded, "rerank": reranked if rerank_wanted else None,
+                    "noesis": None if noesis_state in ("none", "not_linked", "guarded") else noesis_state == "used"})
+    del _health[:-HEALTH_N]
+
+
+def health() -> dict:
+    """直近の検索で、意味の検索・並べ直し・Noesis が間に合った割合（対象の回数がある段だけ）。2026-12-13: 埋め込みのサーバーが全コアでコアを取り合い
+    1 回 2.7 秒かかって意味の検索がほぼ毎回落ちていた・並べ直しが打ち切りで一度も効いていなかった、を後から気づけるように。"""
+    out: dict = {"searches": len(_health)}
+    for key in ("embed", "rerank", "noesis"):
+        vals = [h[key] for h in _health if h[key] is not None]
+        out[key] = {"n": len(vals), "ok_rate": round(sum(vals) / len(vals), 2) if vals else None}
+    return out
 
 
 def _protected(doc: dict) -> bool:

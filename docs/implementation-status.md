@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-13 検索の段が間に合わない不具合 3 つ（fix/rerank-warm）
+
+- 物差し v1（100 問・`~/ControlDeck-評価/2026-12-13-第二の脳の手法/物差しv1.md`）で、本番の串刺し検索の段がほぼ効いていないと分かった。
+- **並べ直し**: 予算 0.7 秒の打ち切りで reranker の worker の起動（GPU の初回 約 4 秒）ごと止まり殺され、毎回冷えていた（100 問中 0 回）。`_rerank` は shield して裏で続け、2 回目から効く（本番の部品で 0.37 秒を確かめた）。
+- **埋め込みのスレッド**: bge-m3 が CPU に逃げているとき、全 16 コア（threads=-1）だと負荷のある機械でコアを取り合い、11 トークンの問い 1 つに 2.6〜2.8 秒（待ちの上限 0.35 秒）。役割が embedding・reranker で -1 のときは 4（`llama._threads_for`・`AUX_THREADS`）。本番は設定で 4 にして再起動し、2.7 秒 → 約 75 ms。
+- **診断「検索の速さ」**: 直近 50 回の検索で、意味の検索・並べ直し・Noesis が時間内に間に合った割合（メモリだけ）。半分以上落ちている段があれば警告。
+- Noesis の待ちの上限（0.4 秒）は物差しで測ってから決め直す。
+- 試験: `test_unified_search.py`（裏で続く・健康の割合と診断）・`test_llama_threads_aux.py`。
+
 ## 2026-12-13 シミュレーション知識 S3: 大学の公開講座を第二の脳へ（feat/ocw-push）
 
 - `./deck.sh ocw plan|push`（`backend/app/simbench/ocw_push.py`・`ocw_cli.py`・順番の表 `ocw_order.yaml`）。TU Delft OCW の写し（102 講座）を、推奨の 3 段の順に Noesis の engineering・種類 lecture へ送る。PDF 1 つ＝1 文書＋講座ごとの概要。計画 `docs/PLAN-sim-knowledge.md` §9。

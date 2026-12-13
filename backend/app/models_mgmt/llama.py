@@ -120,6 +120,19 @@ def _lib_dir() -> Path:
     return current_link()
 
 
+AUX_THREADS = 4      # 埋め込み・reranker の既定のスレッド数（threads=-1＝全論理コアのとき）
+
+
+def _threads_for(inst: dict, key: str) -> int:
+    """llama-server へ渡すスレッド数。埋め込み・reranker（補助のモデル）で -1（全論理コア）のときは AUX_THREADS にする。
+    根拠: 2026-12-13 実測。bge-m3 が CPU に逃げているとき、16（全コア）だと負荷のある機械でコアを取り合い、11 トークンの問い 1 つに 2.6〜2.8 秒、
+    4 だと約 30 ms（本番の検索の待ちの上限は 0.35 秒）。LLM（role=llm）は今までどおり。"""
+    value = int(inst.get(key, -1) if inst.get(key) is not None else -1)
+    if value == -1 and inst.get("role") in ("embedding", "reranker"):
+        return AUX_THREADS
+    return value
+
+
 def _config_path() -> Path:
     return data_dir() / "llama-runtime.json"
 
@@ -1397,8 +1410,8 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
         "--slot-save-path", str(_kv_dir(str(inst.get("alias") or "llama"))),
         "--cache-type-k", str(inst.get("cache_type_k", "f16")),
         "--cache-type-v", str(inst.get("cache_type_v", "f16")),
-        "--threads", str(inst.get("threads", -1)),
-        "--threads-batch", str(inst.get("threads_batch", -1)),
+        "--threads", str(_threads_for(inst, "threads")),
+        "--threads-batch", str(_threads_for(inst, "threads_batch")),
         "--temp", str(inst.get("temperature", 0.8)),
         "--top-k", str(inst.get("top_k", 40)),
         "--top-p", str(inst.get("top_p", 0.95)),

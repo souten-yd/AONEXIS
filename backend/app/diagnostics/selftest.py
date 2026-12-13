@@ -441,6 +441,26 @@ def _malware_scan():
     return True, f"最後の検査 {time.strftime('%m/%d %H:%M', time.localtime(last['ts']))}・{last['source']}・{last['files']} 件・異常なし（ClamAV: {data['clamav']}）"
 
 
+SEARCH_HEALTH_MIN = 10      # これ未満の回数では判定しない
+SEARCH_HEALTH_WARN = 0.5    # 間に合った割合がこれ未満の段があれば警告
+
+
+def _search_health():
+    """串刺し検索の段（意味の検索・並べ直し・Noesis）が、直近の検索で時間内に間に合っているか（unified_search.health。メモリだけ）。"""
+    from app.knowledge import unified_search
+
+    h = unified_search.health()
+    names = {"embed": "意味の検索", "rerank": "並べ直し", "noesis": "Noesis"}
+    rated = {k: v for k, v in h.items() if isinstance(v, dict) and v["n"] >= SEARCH_HEALTH_MIN}
+    if not rated:
+        return True, f"判定に足りる検索がまだありません（直近 {h['searches']} 回）"
+    text = "・".join(f"{names[k]} {round(v['ok_rate'] * 100)}%" for k, v in rated.items())
+    slow = [names[k] for k, v in rated.items() if v["ok_rate"] < SEARCH_HEALTH_WARN]
+    if slow:
+        return "warn", f"直近の検索で時間内に間に合った割合: {text}。{'・'.join(slow)}が半分以上落ちています（埋め込み・reranker のサーバーの重さ・スレッド数・Noesis の応答を見てください）"
+    return True, f"直近の検索で時間内に間に合った割合: {text}"
+
+
 # 目標超えがこの回数を超えたら警告（全力の始まりの 1 回ずつは起こりうるので、数回までは許す）
 DEVIATION_WARN = 3
 
@@ -455,7 +475,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)
 
 
 _latest: dict | None = None
