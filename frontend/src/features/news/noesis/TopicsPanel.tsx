@@ -1,5 +1,6 @@
 /** 話題のランキング（2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示」）。
  *  Noesis の出来事を 並べ方（記事が多い・出どころが多い・伸び・新しい）・分野・期間 で並べ直した上位 20 件。LLM なし（Noesis の GET /events/ranking を読むだけ）。
+ *  おすすめは 2 つの見出しに分ける: 「あなたに」（関心に近いものだけ・件数は可変で 0 件の日もある）と「世の中の大きな話題」（関心に関係なく重要度の上位 5 件）。
  *  行を押すと、その出来事の記事の一覧の板（既存の記事の板へ進める）。選んだ並べ方・分野・期間は次回も覚える。 */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -59,6 +60,8 @@ export function TopicsPanel({ status }: { status?: NoesisStatus }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownKey]);
   const interest = first && first.ok ? first.interest : undefined;
+  const you = rows.filter((r) => r.section === "you"), big = rows.filter((r) => r.section === "big");
+  const openRow = (r: RankRow) => { recordSeen([{ event_id: r.id, action: "open", text: `${r.title} ${r.summary}`.trim() }]); open?.event(r.id); };
   if (!on) return null;
   return (
     <section className="nn-sec nn-tp" aria-label="話題のランキング" data-testid="topics-panel">
@@ -76,16 +79,28 @@ export function TopicsPanel({ status }: { status?: NoesisStatus }) {
           {fields.map((f) => <button key={f.id} type="button" className="nn-thing" style={{ "--c": f.color || undefined } as React.CSSProperties} aria-pressed={pick.field === f.id} onClick={() => set({ field: f.id })}>{f.name}</button>)}
         </div>
       )}
-      {pick.sort === "recommend" && interest && !interest.text && interest.reads === 0 && (
-        <p className="nn-muted" data-testid="topics-interest-hint">関心の文を書くと、あなたに近い順になります。<Link to="/settings/news#news-taste" className="nn-link">設定へ</Link></p>
-      )}
       {q.isLoading ? <div className="nn-skel" aria-busy="true" aria-label="読み込み中" />
         : first && !first.ok ? <p className="nn-empty" role="status">{first.reason === "unreachable" ? "Noesis に届きません。つながると、ここに戻ります。" : first.message}</p>
         : q.isError ? <p className="nn-empty" role="status">話題を読み込めませんでした。</p>
         : rows.length === 0 ? <p className="nn-empty" role="status" data-testid="topics-empty">この条件の話題はまだありません。期間を長くするか、分野を「すべて」にしてください。</p>
-        : (
+        : pick.sort === "recommend" ? (
+          <div className="nn-tp-groups" data-testid="topics-list" data-fetching={q.isFetching && !q.isFetchingNextPage}>
+            <section aria-labelledby="nn-tp-you" data-testid="topics-you">
+              <h3 id="nn-tp-you" className="nn-tp-h">あなたに<small className="num">{you.length} 件</small></h3>
+              {you.length === 0
+                ? <p className="nn-muted" data-testid="topics-you-empty">{interest && !interest.text && interest.reads === 0 ? "関心の文を書くと、あなたに近い話題をここに出します。" : "今日は関心に合う話題がありませんでした。関心の文を増やすと、拾える話題が増えます。"}<Link to="/settings/news#news-taste" className="nn-link">設定へ</Link></p>
+                : <ol className="nn-tp-list">{you.map((r, i) => <Row key={r.id} row={r} rank={i + 1} sort={pick.sort} onOpen={() => openRow(r)} />)}</ol>}
+            </section>
+            {big.length > 0 && (
+              <section aria-labelledby="nn-tp-big" data-testid="topics-big">
+                <h3 id="nn-tp-big" className="nn-tp-h">世の中の大きな話題<small>関心に関係なく、報道の多い順</small></h3>
+                <ol className="nn-tp-list">{big.map((r, i) => <Row key={r.id} row={r} rank={i + 1} sort={pick.sort} onOpen={() => openRow(r)} />)}</ol>
+              </section>
+            )}
+          </div>
+        ) : (
           <ol className="nn-tp-list" data-testid="topics-list" data-fetching={q.isFetching && !q.isFetchingNextPage}>
-            {rows.map((r, i) => <Row key={r.id} row={r} rank={i + 1} sort={pick.sort} onOpen={() => { recordSeen([{ event_id: r.id, action: "open", text: `${r.title} ${r.summary}`.trim() }]); open?.event(r.id); }} />)}
+            {rows.map((r, i) => <Row key={r.id} row={r} rank={i + 1} sort={pick.sort} onOpen={() => openRow(r)} />)}
           </ol>
         )}
       {pick.sort !== "recommend" && q.hasNextPage && <button type="button" className="nn-link nn-more-btn" onClick={() => q.fetchNextPage()} disabled={q.isFetchingNextPage} data-testid="topics-more">{q.isFetchingNextPage ? "読み込み中" : "次の 20 件"}</button>}

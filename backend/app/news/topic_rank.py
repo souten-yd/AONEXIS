@@ -1,11 +1,13 @@
 """話題の「おすすめ」（2026-12-13 利用者「読むべきニュースを抽出してほしい」）。LLM は使わない。
-Noesis の重要度の上位 CANDIDATES 件（GET /events/ranking?sort=importance。出どころ・伸び・一次情報・新しさの点）を受け取り、
-**関心との近さ**（出来事の題・要約の埋め込みと、利用者の関心の埋め込みのコサイン）を掛け、1 日の上限 LIMIT 件を、同じ話の重複を除き（MMR）・分野の偏りを抑えて選ぶ。各行に「なぜ今これか」の 1 行
-（点の内訳から作るテンプレート。例「12 社が報道・24 時間で +18・関心: ローカル LLM」）を付ける。語の表で切り替えない（関心との近さは埋め込みだけ）。
+Noesis の重要度の上位 CANDIDATES 件（GET /events/ranking?sort=importance。出どころ・伸び・一次情報・新しさの点）を受け取り、2 つに分けて返す（各行の section）:
+- **あなたに**（section="you"）: 関心との近さ（出来事の題・要約の埋め込みと、関心の文の各行・読んだ記録のコサインの最大）が閾値 you_min 以上のものだけ。件数は可変・上限 LIMIT。
+  「要らない」の行のほうが近いものは外す。同じ話の重複を除き（MMR）・分野の偏りを抑えて選ぶ。関心に合う記事が少ない日は少なく（0 件も）出し、無理に埋めない。
+- **世の中の大きな話題**（section="big"）: 関心に関係なく重要度の上位 BIG 件（「あなたに」と同じ話は除く）。
+各行に「なぜ今これか」の 1 行（点の内訳から作るテンプレート。例「12 社が報道・24 時間で +18・関心: ローカル LLM」。関心の見出しはその出来事に最も近い関心の行）を付ける。語の表で切り替えない（関心との近さは埋め込みだけ）。
 
-- 関心の文には「要らない: ○○」の行も書ける（要らないものの近さが大きいほど点を下げる。書式は設定の文の約束で、語の表ではない）。
+- 関心の文には「要らない: ○○」の行も書ける（要らない行のほうが近い出来事は「あなたに」から外し、近さに応じて点も下げる。書式は設定の文の約束で、語の表ではない）。
 - 関心 = ①利用者が書く関心の文（設定 news prefs taste.interest_text）の埋め込み ＋ ②読んだ出来事（開いたもの。topic-reads.json）の減衰平均。②は記録が増えるほど効く（READ_FULL 件で最大 READ_SHARE）。
-- 埋め込みは手元の既存の埋め込みモデル（rag.embed。ループバックだけ）。出来事ごと（題・要約の hash）に覚える。使えないときは関心の項を 1 にして重要度＋MMR（文字 2 つ組の近さ）で出す。
+- 埋め込みは手元の既存の埋め込みモデル（rag.embed。ループバックだけ）。出来事ごと（題・要約の hash）に覚える。使えないとき・関心が無いときは「あなたに」は 0 件で、「大きな話題」だけ重要度＋MMR（文字 2 つ組の近さ）で出す。
 - 個人の値（関心の文・読んだ題）は外へ出さない: Noesis へ送るのは出来事の id と表示・開いたの印だけ（POST /events/seen）。
 """
 from __future__ import annotations
@@ -26,7 +28,8 @@ from app.news import noesis_view, prefs
 
 logger = logging.getLogger("control_deck.news.topic_rank")
 
-LIMIT = 20                  # 1 日の上限（おすすめは続きを出さない）
+LIMIT = 20                  # 「あなたに」の 1 日の上限（おすすめは続きを出さない）
+BIG = 5                     # 「世の中の大きな話題」の件数
 CANDIDATES = 200            # Noesis から受け取る重要度の上位の数
 # 調整できる値は**この表だけ**（評価は ControlDeck-評価/2026-12-13-読むべきニュースの抽出）
 TUNE = {
@@ -35,13 +38,16 @@ TUNE = {
     "sim_base": 0.55,       # 埋め込みのコサインの「無関係の底」（bge-m3 では無関係でも 0.55 前後）。これ以下は似ていない（0）とする
     "dup_sim": 0.8,         # 似ている度（0〜1）がこれ以上の候補は、選んだものと同じ話として落とす（足りなければ戻す）
     "field_cap": 0.4,       # 1 つの分野が上限の何割まで（足りなければ越える）
-    "neg_weight": 1.0,      # 「要らない」との近さ（0〜1）× これ だけ点を割り引く（1 を超えると 0）
-    "seg_min": 0.74,        # 「関心: ○○」を出す、関心の 1 区切りとの最低のコサイン
+    "neg_weight": 1.0,      # 「要らない」との近さ（0〜1）× これ だけ点を割り引く（1 を超えると 0）。外す判定は neg_margin
+    "you_min": 0.74,        # 「あなたに」に入る、関心との近さ（関心の各行・関心のベクトルとのコサインの最大）の下限。bge-m3 の値（sim_base と同じく埋め込みモデルに依る）
+    "vec_off": 0.04,        # 関心のベクトル（文全体＋読んだ記録）とのコサインから引く値（関心の各行との近さと並べるため）
+    "neg_margin": -0.04,     # 要らない行との近さが、関心との近さ + これ を超えたら「あなたに」から外す
     "read_half_days": 14.0, # 読んだ出来事の重みが半分になる日数
     "read_full": 30,        # 読んだ記録がこの件数で、関心の文に対して最大の割合（read_share）まで効く
     "read_share": 0.5,
 }
 READS_MAX = 300
+SEG_MAX = 16
 VEC_CACHE_MAX = 4000
 
 Embed = Callable[[list[str]], Awaitable[list[np.ndarray] | None]]
@@ -125,25 +131,60 @@ _NEG_LINE = re.compile(r"^\s*(?:要らない|いらない|不要|除外)\s*[:：
 
 
 def split_interest(text: str) -> tuple[str, list[str]]:
-    """関心の文 → (読みたいことの文, 要らないものの区切り)。「要らない: ○○」で始まる行が要らないもの。"""
+    """関心の文 → (読みたいことの文, 要らないものの区切り)。「要らない: ○○」で始まる行が要らないもの（括弧の外の「・」「、」で区切る）。"""
     want, neg = [], []
     for line in (text or "").splitlines():
         m = _NEG_LINE.match(line)
         if m:
-            neg += interest_segments(m.group(1))
+            neg += _split_top(m.group(1), "、。;；・")
         else:
             want.append(line)
-    return "\n".join(want).strip(), neg[:8]
+    return "\n".join(want).strip(), neg[:12]
+
+
+def _split_top(text: str, seps: str) -> list[str]:
+    """括弧（（）()）の外の seps で区切る。2 字未満の区切りは捨てる。"""
+    out, cur, depth = [], "", 0
+    for ch in text or "":
+        if ch in "（(":
+            depth += 1
+        elif ch in "）)":
+            depth = max(0, depth - 1)
+        if depth == 0 and ch in seps:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [p.strip() for p in out if len(p.strip()) >= 2]
 
 
 def interest_segments(text: str) -> list[str]:
-    """関心の文を区切り（改行・。・、）に分ける。「なぜ今これか」の「関心: ○○」の候補（表示は括弧の前まで）。"""
-    parts = [p.strip() for p in re.split(r"[\n。、;；]+", text or "")]
-    return [p for p in parts if len(p) >= 2][:12]
+    """関心の文を区切りに分ける（関心の近さと「なぜ今これか」の「関心: ○○」の候補）。**1 行が 1 区切り**。
+    行の中に括弧の外の「、」があれば、その節も区切りに足す（1 行に 2 つの関心を書いた行の見出しを合わせるため）。
+    1 行しか無いときは、括弧の外の「、」「。」で切るだけ。"""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) <= 1:
+        return [p for p in _split_top(" ".join(lines), "、。;；") if len(p) >= 2][:SEG_MAX]
+    out: list[str] = []
+    for ln in lines:
+        out.append(ln)
+        clauses = _split_top(ln, "、。;；")
+        if len(clauses) > 1:
+            out += [c for c in clauses if len(c) >= 4]
+    return out[:SEG_MAX]
 
 
-def segment_label(seg: str) -> str:
-    return re.split(r"[（(]", seg)[0].strip()[:18] or seg[:18]
+def segment_label(seg: str, width: int = 18) -> str:
+    """関心の 1 行の見出し。括弧の前を、「・」の区切りごとに width 字まで（最初の 1 つは必ず）。"""
+    head = re.split(r"[（(]", seg)[0].strip() or seg
+    out = ""
+    for part in re.split(r"[・]", head):
+        nxt = f"{out}・{part}" if out else part
+        if out and len(nxt) > width:
+            break
+        out = nxt
+    return out[:width + 6]
 
 
 class Interest(NamedTuple):
@@ -220,7 +261,7 @@ def why_line(row: dict, label: str = "") -> str:
 
 def rerank(rows: list[dict], vecs: list[np.ndarray] | None, interest_vec: np.ndarray | None, segs: list[tuple[str, np.ndarray]], limit: int = LIMIT, tune: dict | None = None,
            neg: list[np.ndarray] | None = None) -> list[dict]:
-    """rows（Noesis の importance の並び。importance・parts・field・title・summary を持つ）→ 上位 limit 件（score・why を付けて）。"""
+    """rows（Noesis の importance の並び。importance・parts・field・title・summary を持つ）→ 「あなたに」（section=you・最大 limit 件）＋「大きな話題」（section=big・BIG 件）。score・why を付けて。"""
     global TUNE
     saved = TUNE
     if tune:
@@ -231,50 +272,82 @@ def rerank(rows: list[dict], vecs: list[np.ndarray] | None, interest_vec: np.nda
         TUNE = saved
 
 
+def _near(v: np.ndarray, vs: list[np.ndarray]) -> tuple[float, int]:
+    """v に最も近いもののコサインと、その番号（vs が空なら (-1, -1)）。"""
+    if not vs:
+        return -1.0, -1
+    c = [float(np.dot(v, x)) for x in vs]
+    k = int(np.argmax(c))
+    return c[k], k
+
+
 def _rerank(rows, vecs, interest_vec, segs, limit, neg):
     if not rows:
         return []
     top = max(float(r.get("importance") or 0.0) for r in rows) or 1.0
     imp = [float(r.get("importance") or 0.0) / top for r in rows]
-    rel = [1.0] * len(rows)
-    cos = [None] * len(rows)
-    if vecs is not None and interest_vec is not None:
-        cos = [float(np.dot(v, interest_vec)) for v in vecs]
-        lo, hi = min(cos), max(cos)
-        rel = [(c - lo) / (hi - lo) if hi - lo > 1e-6 else 0.5 for c in cos]
-    floor = TUNE["rel_floor"]
-    score = [imp[i] * (floor + (1 - floor) * rel[i]) if cos[i] is not None else imp[i] for i in range(len(rows))]
-    if vecs is not None and neg:      # 要らないものに近いほど割り引く（無関係の底 sim_base を 0 に）
+    grams = [_bigrams(r.get("title", "") + r.get("title_original", "")) for r in rows]
+    has_fit = vecs is not None and (interest_vec is not None or bool(segs))
+    fit: list[float | None] = [None] * len(rows)       # 関心との近さ = 関心の各行・関心のベクトルとのコサインの最大
+    best_seg = [-1] * len(rows)                         # 最も近い関心の行
+    if has_fit:
         for i, v in enumerate(vecs):
-            near = max((float(np.dot(v, n)) for n in neg), default=0.0)
-            score[i] *= max(0.0, 1.0 - TUNE["neg_weight"] * max(0.0, (near - TUNE["sim_base"]) / (1 - TUNE["sim_base"])))
+            sc, k = _near(v, [sv for _, sv in segs])
+            best_seg[i] = k
+            if interest_vec is not None:
+                sc = max(sc, float(np.dot(v, interest_vec)) - TUNE["vec_off"])
+            fit[i] = sc
+    out_of_you: set[int] = set()
+    score = list(imp)
+    if has_fit:
+        lo, hi = min(fit), max(fit)      # type: ignore[type-var]
+        floor = TUNE["rel_floor"]
+        for i in range(len(rows)):
+            rel = (fit[i] - lo) / (hi - lo) if hi - lo > 1e-6 else 0.5      # type: ignore[operator]
+            score[i] = imp[i] * (floor + (1 - floor) * rel)
+            near = _near(vecs[i], neg)[0] if neg else -1.0
+            if near > fit[i] + TUNE["neg_margin"]:                               # 要らない行のほうが近い → 「あなたに」へは入れない
+                out_of_you.add(i)
+            if neg:      # 点も割り引く（無関係の底 sim_base を 0 に）
+                score[i] *= max(0.0, 1.0 - TUNE["neg_weight"] * max(0.0, (near - TUNE["sim_base"]) / (1 - TUNE["sim_base"])))
     best = max(score) or 1.0
     norm = [s / best for s in score]
-    grams = [_bigrams(r.get("title", "") + r.get("title_original", "")) for r in rows]
     cap = max(1, math.ceil(TUNE["field_cap"] * limit))
+    # 「あなたに」: 関心との近さが閾値以上のものだけ（足りなければ少なく・0 件でもよい）
+    allowed = [i for i in range(len(rows)) if has_fit and fit[i] >= TUNE["you_min"] and i not in out_of_you]      # type: ignore[operator]
     chosen: list[int] = []
     per_field: dict[str, int] = {}
-    left = set(range(len(rows)))
+    left = set(allowed)
     lam = TUNE["mmr_lambda"]
     while left and len(chosen) < limit:
         def value(i: int) -> float:
             pen = max((_sim(i, j, vecs, grams) for j in chosen), default=0.0)
             return lam * norm[i] - (1 - lam) * pen
 
-        fresh = [i for i in left if all(_sim(i, j, vecs, grams) < TUNE["dup_sim"] for j in chosen)] or list(left)      # 同じ話は落とす
+        fresh = [i for i in left if all(_sim(i, j, vecs, grams) < TUNE["dup_sim"] for j in chosen)]      # 同じ話は落とす
+        if not fresh:
+            break
         pool = [i for i in fresh if per_field.get((rows[i].get("field") or {}).get("id", ""), 0) < cap] or fresh      # 偏りは抑える（足りなければ越える）
         pick = max(pool, key=lambda i: (value(i), norm[i], -i))
         chosen.append(pick)
         left.discard(pick)
         fid = (rows[pick].get("field") or {}).get("id", "")
         per_field[fid] = per_field.get(fid, 0) + 1
+    # 「世の中の大きな話題」: 関心に関係なく重要度の上位（「あなたに」と同じ話は除く）
+    big: list[int] = []
+    for i in sorted(range(len(rows)), key=lambda i: (-imp[i], i)):
+        if len(big) >= BIG:
+            break
+        if i in chosen or any(_sim(i, j, vecs, grams) >= TUNE["dup_sim"] for j in chosen + big):
+            continue
+        big.append(i)
     out = []
-    for i in chosen:
-        label = ""
-        if vecs is not None and segs:
-            s, lab = max(((float(np.dot(vecs[i], v)), name) for name, v in segs), key=lambda t: t[0])
-            label = lab if s >= TUNE["seg_min"] else ""
-        out.append({**rows[i], "score": round(score[i], 4), "relevance": None if cos[i] is None else round(cos[i], 4), "why": why_line(rows[i], label)})
+    for section, idx in (("you", chosen), ("big", big)):
+        for i in idx:
+            label = ""
+            if section == "you" and best_seg[i] >= 0:
+                label = segs[best_seg[i]][0]
+            out.append({**rows[i], "score": round(score[i], 4), "relevance": None if fit[i] is None else round(fit[i], 4), "section": section, "why": why_line(rows[i], label)})
     return out
 
 
@@ -294,4 +367,5 @@ async def recommend(user_id: int, field: str = "", days: int = 1, embed: Embed |
         it = Interest(None, [], 0, [])
     picked = rerank(rows, vecs, it.vec, it.segs, neg=it.neg)
     return {**base, "items": picked, "sort": "recommend", "has_more": False, "offset": 0,
-            "interest": {"text": bool(text.strip()), "reads": it.reads, "negatives": len(it.neg), "embedding": vecs is not None}}
+            "interest": {"text": bool(text.strip()), "reads": it.reads, "negatives": len(it.neg), "embedding": vecs is not None},
+            "counts": {"you": sum(1 for r in picked if r["section"] == "you"), "big": sum(1 for r in picked if r["section"] == "big")}}

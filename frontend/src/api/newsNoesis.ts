@@ -36,8 +36,8 @@ export type RankSort = "recommend" | "size" | "sources" | "surge" | "recent";
 export type RankDays = 1 | 7 | 30;
 export interface RankField { id: string; name: string; color: string }
 export interface RankRow { id: number; rep_id: number; title: string; title_original: string; summary: string; n_articles: number; n_sources: number; has_primary: boolean; first_at: string; last_at: string;
-  url: string; source: string; field: RankField | null; entities: string[]; n_24h: number | null; n_prev_24h: number | null; why?: string }
-export interface RankPage { items: RankRow[]; fields: RankField[]; sort: RankSort; days: RankDays; field: string; has_more: boolean; offset: number; interest?: { text: boolean; reads: number; embedding: boolean } }
+  url: string; source: string; field: RankField | null; entities: string[]; n_24h: number | null; n_prev_24h: number | null; why?: string; section?: "you" | "big" }
+export interface RankPage { items: RankRow[]; fields: RankField[]; sort: RankSort; days: RankDays; field: string; has_more: boolean; offset: number; interest?: { text: boolean; reads: number; negatives?: number; embedding: boolean }; counts?: { you: number; big: number } }
 export interface EventArticles { event: { id: number; title: string; summary: string; n_articles: number; n_sources: number; first_at: string; last_at: string;
   articles: { id: number; title: string; source: string; published_at: string; url: string; is_rep: boolean; origin_label: string }[] } }
 
