@@ -437,3 +437,47 @@ def test_send_openrouter_key_goes_to_every_verified_link(monkeypatch):
     assert called == ["n-pc", "n-qnap"] and out == {"ok": True, "sent": ["n-pc", "n-qnap"], "failed": []}   # 確かめていない 3 台目には渡さない
     out = hub_link.send_openrouter_key()                                                                     # 2 回目は QNAP が届かない → 片方だけ渡り、失敗を返す
     assert out["sent"] == ["n-pc"] and out["failed"] == [{"url": "http://qnap:8790", "error": "届かない"}]
+
+
+def test_ui_url_is_announced_to_the_hub_only_when_it_changes(monkeypatch):
+    """目的: つないだ Noesis へ、この ControlDeck の画面の URL（探す →「たずねる」の行き先）を知らせる。公開の URL を優先し、LAN の待ち受けならハブから見える自分の住所、
+    127.0.0.1 だけなら空（知らせない）。同じ値は 2 度送らない。古い Noesis（404）・届かないときは黙って次の機会へ（接続の邪魔をしない）。
+    根拠: 2026-12-13 利用者の決定（たずねる = ControlDeck の AI アシスタントへ渡す。二重に作らない）。URL に鍵・トークンを載せない。"""
+    from types import SimpleNamespace
+
+    import app.config as config
+
+    def serve(host: str, public: str = "", port: int = 8765):
+        monkeypatch.setattr(config, "get_config", lambda: SimpleNamespace(server=SimpleNamespace(host=host, port=port, public_url=public)))
+
+    serve("127.0.0.1", "https://deck.example.ts.net/")
+    assert hub_link.ui_url_for("http://noesis:8790") == "https://deck.example.ts.net"              # 公開の URL が先（末尾の / は除く）
+    serve("127.0.0.1", "javascript:alert(1)")
+    assert hub_link.ui_url_for("http://noesis:8790") == ""                                         # http・https 以外は知らせない
+    serve("127.0.0.1")
+    assert hub_link.ui_url_for("http://noesis:8790") == ""                                         # 127.0.0.1 だけの待ち受けは別の機械から開けない
+    serve("192.168.1.20", port=9000)
+    assert hub_link.ui_url_for("http://noesis:8790") == "http://192.168.1.20:9000"
+    serve("0.0.0.0")
+    got = hub_link.ui_url_for("http://127.0.0.1:8790")                                              # ハブも同じ機械なら 127.0.0.1 が返る → 空
+    assert got == ""
+
+    serve("192.168.1.20")
+    link = {"id": "n-pc", "url": "http://pc:8790", "verified": True, "ui_sent": ""}
+    sent, saved = [], []
+    monkeypatch.setattr(hub_link, "load", lambda link_id=None: link)
+    monkeypatch.setattr(hub_link, "ready", lambda s=None: True)
+    monkeypatch.setattr(hub_link, "update", lambda fn, link_id=None: (fn(link), saved.append(link_id)))
+    monkeypatch.setattr(hub_link, "call", lambda method, path, *, link_id=None, json_body=None, **_kw: sent.append((method, path, json_body)) or {"ok": True})
+    assert hub_link.send_ui_url("n-pc") is True
+    assert sent == [("POST", "/link/ui-url", {"url": "http://192.168.1.20:8765"})] and link["ui_sent"] == "http://192.168.1.20:8765"
+    assert hub_link.send_ui_url("n-pc") is False and len(sent) == 1                                  # 同じ値は送らない
+    serve("192.168.1.21")
+    assert hub_link.send_ui_url("n-pc") is True and len(sent) == 2                                   # 変わったら送る
+
+    def refuse(*_a, **_kw):
+        raise hub_link.HubError("古い", 404)
+
+    monkeypatch.setattr(hub_link, "call", refuse)
+    link["ui_sent"] = ""
+    assert hub_link.send_ui_url("n-pc") is False and link["ui_sent"] == ""                          # 古い Noesis は黙って、次の機会にまた試す

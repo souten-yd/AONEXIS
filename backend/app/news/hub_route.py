@@ -156,6 +156,10 @@ def probe(link: dict) -> None:
         if exc.status not in (401, 403, 404, 405, 422):
             fields.update(reachable_now=False, probe_error=exc.message[:200])
     _write_probe(link_id, fields)
+    try:      # 画面の URL を知らせる（Noesis の「たずねる」の行き先。変わったときだけ・失敗は次の機会へ）
+        hub_link.send_ui_url(link_id)
+    except Exception:  # noqa: BLE001
+        logger.debug("画面の URL の通知に失敗しました", exc_info=True)
 
 
 def _int(value: object) -> int:
