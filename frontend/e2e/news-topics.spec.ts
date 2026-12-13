@@ -5,8 +5,8 @@ import { establishSession, hasSession } from "./support/session";
 import { mockNews } from "./support/news-mock";
 import { mockNoesis } from "./support/news-noesis-mock";
 
-/** 目的: News の「話題」（話題のランキング。Noesis の出来事を 並べ方・分野・期間 で並べ直した上位 20 件）を確かめる。API は page.route の模擬。外へ通信しない・本番の Noesis に触れない。
- *  守ること: ①既定は「記事が多い」・7 日・全分野で 20 件 ②並べ方・分野・期間を選ぶと並び直る（伸びでは「24時間で +N」が出る）③次の 20 件で続きが読める ④行を押すと出来事の記事の一覧→記事の板へ進める
+/** 目的: News の「話題」（話題のランキング。Noesis の出来事を 並べ方・分野・期間 で並べ直した上位 20 件。おすすめは「あなたに」と「世の中の大きな話題」の 2 つの見出し）を確かめる。API は page.route の模擬。外へ通信しない・本番の Noesis に触れない。
+ *  守ること: ①既定はおすすめ（あなたに＋世の中の大きな話題の 2 つの見出し。あなたには件数が可変・0 件の日は 1 行の案内）・7 日・全分野 ②並べ方・分野・期間を選ぶと並び直る（伸びでは「24時間で +N」が出る）③次の 20 件で続きが読める ④行を押すと出来事の記事の一覧→記事の板へ進める
  *  ⑤選んだ並べ方・分野・期間は再読み込みしても覚える ⑥つないでいないときは「話題」のタブを出さない ⑦PC 幅・320px で横にあふれない・ライトとダーク。撮影は ~/ControlDeck-評価/2026-12-13-話題のランキング/。
  *  評価: 見える文言・testid・行の順（題）・ボタンの押下状態。
  *  対象: feature:news, file:frontend/src/features/news/noesis/TopicsPanel.tsx, file:frontend/src/features/news/noesis/Sheets.tsx, file:frontend/src/pages/News.tsx
@@ -18,11 +18,11 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
   && [...document.querySelectorAll('[data-testid="topic-row"], [data-testid="topic-why"]')].every((el) => el.getBoundingClientRect().right <= window.innerWidth + 1));
 const scheme = async (page: Page, s: "light" | "dark") => { await page.emulateMedia({ colorScheme: s }); await page.evaluate((v) => document.documentElement.classList.toggle("dark", v === "dark"), s); };
 const shot = async (page: Page, name: string) => { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
-async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok") {
+async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok", opts: Parameters<typeof mockNoesis>[2] = {}) {
   let noesis: Awaited<ReturnType<typeof mockNoesis>> | undefined;
   await page.setViewportSize({ width, height });
   await mockNews(page, { hubIds: true });
-  noesis = await mockNoesis(page, mode);
+  noesis = await mockNoesis(page, mode, opts);
   await establishSession(page, context);
   await page.goto("/news?tab=topics");
   await expect(page.getByTestId("news-shell")).toHaveAttribute("data-noesis", mode);
@@ -36,14 +36,23 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     const noesis = await open(page, context, width, height);
     const rows = page.getByTestId("topic-row");
     const fieldBtn = (name: string) => page.getByRole("group", { name: "分野" }).getByRole("button", { name, exact: true });
-    await expect(rows).toHaveCount(20);
-    await expect(page.getByRole("button", { name: "おすすめ", exact: true })).toHaveAttribute("aria-pressed", "true");      // 既定はおすすめ（20 件まで・続きは出さない）
-    await expect(page.getByTestId("topic-why").first()).toContainText("社が報道");
+    await expect(rows).toHaveCount(17);      // あなたに 12 件（関心に近いものだけ・可変）＋ 世の中の大きな話題 5 件
+    await expect(page.getByRole("button", { name: "おすすめ", exact: true })).toHaveAttribute("aria-pressed", "true");      // 既定はおすすめ（続きは出さない）
+    const you = page.getByTestId("topics-you"), big = page.getByTestId("topics-big");
+    await expect(you.getByRole("heading", { name: /^あなたに/ })).toBeVisible();
+    await expect(big.getByRole("heading", { name: /^世の中の大きな話題/ })).toBeVisible();
+    await expect(you.getByTestId("topic-row")).toHaveCount(12);
+    await expect(big.getByTestId("topic-row")).toHaveCount(5);
+    await expect(you.getByTestId("topic-why").first()).toContainText("関心: ローカル LLM の使い方");      // 関心の見出しは最も近い関心の行
+    await expect(big.getByTestId("topic-why").first()).not.toContainText("関心");
+    await expect(you.locator(".nn-tp-rank").first()).toHaveText("1");
+    await expect(big.locator(".nn-tp-rank").first()).toHaveText("1");      // 順位は見出しごとに 1 から
+    await expect(page.getByTestId("topics-you-empty")).toHaveCount(0);
     await expect(page.getByTestId("topics-more")).toHaveCount(0);
-    await expect(page.getByTestId("topics-interest-hint")).toContainText("関心の文を書くと");
+    expect(await noOverflow(page)).toBe(true);
     for (const s of ["light", "dark"] as const) { await scheme(page, s); await shot(page, `${width}-${s}-おすすめ`); }
     await scheme(page, "light");
-    await expect.poll(() => noesis!.seen.length).toBeGreaterThanOrEqual(20);      // 表示した出来事を 1 回でまとめて送る
+    await expect.poll(() => noesis!.seen.length).toBeGreaterThanOrEqual(17);      // 表示した出来事を 1 回でまとめて送る
     expect(noesis!.seen.every((x) => (x as { action: string }).action === "view")).toBe(true);
     await page.getByRole("button", { name: "記事が多い", exact: true }).click();
     await expect(rows.first()).toContainText("OpenAI と Anthropic が共同声明");
@@ -86,6 +95,21 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     await expect(page.getByTestId("noesis-article")).toBeVisible();
     expect(noesis!.seen.some((x) => (x as { article_id?: number; action: string }).article_id === 101 && (x as { action: string }).action === "open")).toBe(true);
     expect(await noOverflow(page)).toBe(true);
+  });
+}
+
+for (const [width, height, noInterest] of [[1280, 900, false], [320, 700, true]] as const) {
+  test(`News の話題: 関心に合う話題が無い日は「あなたに」を 0 件にして 1 行の案内を出す（${width}px・大きな話題は出る）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.addInitScript(() => localStorage.removeItem("control-deck:news-topics"));
+    await open(page, context, width, height, "ok", { you: 0, noInterest });
+    await expect(page.getByTestId("topics-you").getByRole("heading", { name: /^あなたに/ })).toBeVisible();
+    await expect(page.getByTestId("topics-you").getByTestId("topic-row")).toHaveCount(0);
+    await expect(page.getByTestId("topics-you-empty")).toContainText(noInterest ? "関心の文を書くと" : "関心に合う話題がありませんでした");
+    await expect(page.getByTestId("topics-you-empty").getByRole("link", { name: "設定へ" })).toBeVisible();
+    await expect(page.getByTestId("topics-big").getByTestId("topic-row")).toHaveCount(5);
+    expect(await noOverflow(page)).toBe(true);
+    for (const s of ["light", "dark"] as const) { await scheme(page, s); await shot(page, `${width}-${s}-あなたに0件`); }
   });
 }
 

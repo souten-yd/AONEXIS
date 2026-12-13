@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 452 ファイル、5134 テスト（目的の未記入 7 ファイル）
-- E2E: 211 spec、551 テスト
+- backend: 452 ファイル、5137 テスト（目的の未記入 7 ファイル）
+- E2E: 211 spec、552 テスト
 
 ## backend（backend/tests）
 
@@ -4355,15 +4355,18 @@
 
 ### backend/tests/test_news_topic_recommend.py
 
-目的: 目的: 話題の「おすすめ」（news/topic_rank.py・GET /news/noesis/ranking?sort=recommend・POST /news/noesis/seen・prefs の関心の文）の試験。外へ通信しない（Noesis の読み・書きと埋め込みは偽物）。 ①関心に近い出来事が上がる（点 = 重要度 ×（床 + 近さ））②同じ話は重複を除く（MMR）・1 つの分野が上限の 4 割を超えない（足りなければ越える）③1 日の上限 20 件で続きなし ④「なぜ今これか」の 1 行は点の内訳から（N 社・24 時間の伸び・一次情報・関心: ○○。LLM を使わない）⑤埋め込みが使えなければ重要度と文字の近さで出す ⑥読んだ記録（開いた出来事）が関心に効き、減衰する ⑦表示・開いたの記録は Noesis へ id と印だけ送る（題・関心の文は送らない）⑧関心の文の検査。 評価: 返った並び・why の文字・偽物のハブに届いた本文。 対象: file:backend/app/news/topic_rank.py, file:backend/app/news/prefs.py, api:GET /news/noesis/ranking, api:POST /news/noesis/seen 根拠: 2026-12-13 利用者「ようは読むべきニュースを抽出してほしい」（調査 ControlDeck-評価/2026-12-13-読むべきニュースの抽出/調査.md）・「語の表で切り替えない」。
+目的: 目的: 話題の「おすすめ」（news/topic_rank.py・GET /news/noesis/ranking?sort=recommend・POST /news/noesis/seen・prefs の関心の文）の試験。外へ通信しない（Noesis の読み・書きと埋め込みは偽物）。 ①関心に近い出来事が上がる（点 = 重要度 ×（床 + 近さ））②同じ話は重複を除く（MMR）・1 つの分野が上限の 4 割を超えない（足りなければ越える）③1 日の上限 20 件で続きなし ④「なぜ今これか」の 1 行は点の内訳から（N 社・24 時間の伸び・一次情報・関心: ○○。LLM を使わない）⑤埋め込みが使えなければ重要度と文字の近さで出す ⑥読んだ記録（開いた出来事）が関心に効き、減衰する ⑦表示・開いたの記録は Noesis へ id と印だけ送る（題・関心の文は送らない）⑧関心の文の検査 ⑨2 つに分ける（あなたに＝関心との近さが閾値以上だけ・件数は可変で 0 件もある／世の中の大きな話題＝関心に関係なく重要度の上位 5 件・あなたにと重ならない） ⑩「要らない」の行のほうが近い出来事は「あなたに」から外す ⑪「関心: ○○」は最も近い関心の行の見出し（行が単位。括弧の中の「、」では切らない）。 評価: 返った並び・why の文字・偽物のハブに届いた本文。 対象: file:backend/app/news/topic_rank.py, file:backend/app/news/prefs.py, api:GET /news/noesis/ranking, api:POST /news/noesis/seen 根拠: 2026-12-13 利用者「ようは読むべきニュースを抽出してほしい」（調査 ControlDeck-評価/2026-12-13-読むべきニュースの抽出/調査.md）・「語の表で切り替えない」。
 
 - `test_interest_lifts_related_and_why_line_comes_from_parts`
-- `test_duplicates_removed_field_cap_and_daily_limit`
+- `test_you_is_not_padded_when_few_match_and_big_is_five`
+- `test_duplicates_removed_field_cap_and_daily_limit` — 「あなたに」の中の重複除去・分野の枠・上限（偽の埋め込みで全部が関心に合うことにして調べる）。
 - `test_without_embeddings_falls_back_to_importance_and_char_similarity`
 - `test_reads_shift_interest_and_decay`
 - `test_api_recommend_and_seen`
 - `test_interest_text_validated`
 - `test_negative_interest_lines_lower_the_score` — 要らないもの（「要らない: ○○」の行）に近い出来事は点が下がる。書式は設定の文の約束（語の表ではなく、埋め込みの近さで割り引く）。
+- `test_closer_to_negative_than_interest_is_dropped_from_you` — 要らない行との近さが関心の行との近さより大きい出来事は、閾値を超えていても「あなたに」へ入れない（点を下げるだけではない）。
+- `test_why_label_is_the_closest_interest_line` — 「関心: ○○」は、関心の文の行のうち最も近い行の見出し（括弧の前・「・」の区切りまで）。行の中の「、」の節も見出しの候補。
 
 ### backend/tests/test_nexarch_dogfood_20261205.py
 
@@ -8369,9 +8372,10 @@
 
 ### frontend/e2e/news-topics.spec.ts
 
-目的: 目的: News の「話題」（話題のランキング。Noesis の出来事を 並べ方・分野・期間 で並べ直した上位 20 件）を確かめる。API は page.route の模擬。外へ通信しない・本番の Noesis に触れない。 守ること: ①既定は「記事が多い」・7 日・全分野で 20 件 ②並べ方・分野・期間を選ぶと並び直る（伸びでは「24時間で +N」が出る）③次の 20 件で続きが読める ④行を押すと出来事の記事の一覧→記事の板へ進める ⑤選んだ並べ方・分野・期間は再読み込みしても覚える ⑥つないでいないときは「話題」のタブを出さない ⑦PC 幅・320px で横にあふれない・ライトとダーク。撮影は ~/ControlDeck-評価/2026-12-13-話題のランキング/。 評価: 見える文言・testid・行の順（題）・ボタンの押下状態。 対象: feature:news, file:frontend/src/features/news/noesis/TopicsPanel.tsx, file:frontend/src/features/news/noesis/Sheets.tsx, file:frontend/src/pages/News.tsx 根拠: 2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示することは可能か？」・AGENTS.md「UI ルール」。 */
+目的: 目的: News の「話題」（話題のランキング。Noesis の出来事を 並べ方・分野・期間 で並べ直した上位 20 件。おすすめは「あなたに」と「世の中の大きな話題」の 2 つの見出し）を確かめる。API は page.route の模擬。外へ通信しない・本番の Noesis に触れない。 守ること: ①既定はおすすめ（あなたに＋世の中の大きな話題の 2 つの見出し。あなたには件数が可変・0 件の日は 1 行の案内）・7 日・全分野 ②並べ方・分野・期間を選ぶと並び直る（伸びでは「24時間で +N」が出る）③次の 20 件で続きが読める ④行を押すと出来事の記事の一覧→記事の板へ進める ⑤選んだ並べ方・分野・期間は再読み込みしても覚える ⑥つないでいないときは「話題」のタブを出さない ⑦PC 幅・320px で横にあふれない・ライトとダーク。撮影は ~/ControlDeck-評価/2026-12-13-話題のランキング/。 評価: 見える文言・testid・行の順（題）・ボタンの押下状態。 対象: feature:news, file:frontend/src/features/news/noesis/TopicsPanel.tsx, file:frontend/src/features/news/noesis/Sheets.tsx, file:frontend/src/pages/News.tsx 根拠: 2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示することは可能か？」・AGENTS.md「UI ルール」。 */
 
 - News の話題: 並べ方・分野・期間・続き・出来事の板・覚える（${width}px）
+- News の話題: 関心に合う話題が無い日は「あなたに」を 0 件にして 1 行の案内を出す（${width}px・大きな話題は出る）
 - News の話題: つないでいないときはタブを出さない
 
 ### frontend/e2e/news.spec.ts
@@ -9012,7 +9016,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 663・試験 5685・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 663・試験 5689・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
