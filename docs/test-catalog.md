@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 450 ファイル、5124 テスト（目的の未記入 7 ファイル）
-- E2E: 210 spec、549 テスト
+- backend: 452 ファイル、5134 テスト（目的の未記入 7 ファイル）
+- E2E: 211 spec、551 テスト
 
 ## backend（backend/tests）
 
@@ -4345,6 +4345,26 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_news_topic_ranking.py
+
+目的: 目的: News の「話題のランキング」の読み取り（news/noesis_view.ranking・event_articles と /api/v1/news/noesis/ranking・events/{id}）の試験。外へ通信しない（hub_route.read を偽物に差し替える）。 ①Noesis の GET /events/ranking へ並べ方・分野・期間・件数 20・offset をそのまま渡す（範囲外の並べ方・期間は既定に戻す）②非公開の行・壊れた行は落とし、URL は安全なものだけ ③出来事の記事の一覧は /events/{id} を読むだけ（書かない）④読めないときは ok=false と理由 ⑤ログインが要る。 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した形を見る。 対象: file:backend/app/news/noesis_view.py, api:GET /news/noesis/ranking, api:GET /news/noesis/events/{event_id} 根拠: 2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示」。
+
+- `test_ranking_passes_options_drops_private_and_bad_rows`
+- `test_event_articles_reads_only_public_and_safe`
+- `test_unavailable_and_api`
+
+### backend/tests/test_news_topic_recommend.py
+
+目的: 目的: 話題の「おすすめ」（news/topic_rank.py・GET /news/noesis/ranking?sort=recommend・POST /news/noesis/seen・prefs の関心の文）の試験。外へ通信しない（Noesis の読み・書きと埋め込みは偽物）。 ①関心に近い出来事が上がる（点 = 重要度 ×（床 + 近さ））②同じ話は重複を除く（MMR）・1 つの分野が上限の 4 割を超えない（足りなければ越える）③1 日の上限 20 件で続きなし ④「なぜ今これか」の 1 行は点の内訳から（N 社・24 時間の伸び・一次情報・関心: ○○。LLM を使わない）⑤埋め込みが使えなければ重要度と文字の近さで出す ⑥読んだ記録（開いた出来事）が関心に効き、減衰する ⑦表示・開いたの記録は Noesis へ id と印だけ送る（題・関心の文は送らない）⑧関心の文の検査。 評価: 返った並び・why の文字・偽物のハブに届いた本文。 対象: file:backend/app/news/topic_rank.py, file:backend/app/news/prefs.py, api:GET /news/noesis/ranking, api:POST /news/noesis/seen 根拠: 2026-12-13 利用者「ようは読むべきニュースを抽出してほしい」（調査 ControlDeck-評価/2026-12-13-読むべきニュースの抽出/調査.md）・「語の表で切り替えない」。
+
+- `test_interest_lifts_related_and_why_line_comes_from_parts`
+- `test_duplicates_removed_field_cap_and_daily_limit`
+- `test_without_embeddings_falls_back_to_importance_and_char_similarity`
+- `test_reads_shift_interest_and_decay`
+- `test_api_recommend_and_seen`
+- `test_interest_text_validated`
+- `test_negative_interest_lines_lower_the_score` — 要らないもの（「要らない: ○○」の行）に近い出来事は点が下がる。書式は設定の文の約束（語の表ではなく、埋め込みの近さで割り引く）。
+
 ### backend/tests/test_nexarch_dogfood_20261205.py
 
 目的: Nexarch を実際に使って見つけた不具合（2026-12-05 別リポジトリを作業場所にした 2 チーム）の再発防止。 目的: - worktree の道がチームごとに分かれ、2 つ目のチームが 1 つ目の残りを踏まない（別のブランチを指す道は使わず作り直す・他のチームのものは消さない）。 終わった（done）チームの worktree は片付くが結果のブランチは残る。blocked などは片付けない（続きがあり得る）。 - 担い手の箱の HOME にだけ作られた成果物（Codex の generated_images）は、箱を消す前にチームの保管へ写る（シンボリックリンクは写さない・上限つき）。 - Bearer だけの /addons/agent-mcp/ の呼び出しは CSRF で断られない。Cookie が付く呼び出し・他の口・Bearer 無しは従来どおり 403。 評価: 実際の git で 2 チームを続けて通し、保管への写しを実ファイルで確かめ、HTTP で CSRF の分岐を確かめる。 対象: file:backend/app/commander/team_git.py, file:backend/app/maintenance/cli_box.py, file:backend/app/main.py, route:agent-mcp 根拠: 2026-12-05 司令塔の実使用（チーム t30a112a8 の後に tb688d817 が invalid reference で blocked・成果物が箱の片付けで消えた・司令塔の鍵が CSRF で 403）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
@@ -8347,6 +8367,13 @@
 - ニュース: Marquee は項目の配列が作り直されても（読み直し）位置を巻き戻さず、要素も作り直さない
 - ニュース: 上の部分（取り直す・設定・表示・検索）は押せて低い（${design} ${width}px）
 
+### frontend/e2e/news-topics.spec.ts
+
+目的: 目的: News の「話題」（話題のランキング。Noesis の出来事を 並べ方・分野・期間 で並べ直した上位 20 件）を確かめる。API は page.route の模擬。外へ通信しない・本番の Noesis に触れない。 守ること: ①既定は「記事が多い」・7 日・全分野で 20 件 ②並べ方・分野・期間を選ぶと並び直る（伸びでは「24時間で +N」が出る）③次の 20 件で続きが読める ④行を押すと出来事の記事の一覧→記事の板へ進める ⑤選んだ並べ方・分野・期間は再読み込みしても覚える ⑥つないでいないときは「話題」のタブを出さない ⑦PC 幅・320px で横にあふれない・ライトとダーク。撮影は ~/ControlDeck-評価/2026-12-13-話題のランキング/。 評価: 見える文言・testid・行の順（題）・ボタンの押下状態。 対象: feature:news, file:frontend/src/features/news/noesis/TopicsPanel.tsx, file:frontend/src/features/news/noesis/Sheets.tsx, file:frontend/src/pages/News.tsx 根拠: 2026-12-13 利用者「News の内容を読み切れない。上位人気もしくは記事が多い議題を 20 件ずつ、カテゴリなど指定に応じて再ソートして表示することは可能か？」・AGENTS.md「UI ルール」。 */
+
+- News の話題: 並べ方・分野・期間・続き・出来事の板・覚える（${width}px）
+- News の話題: つないでいないときはタブを出さない
+
 ### frontend/e2e/news.spec.ts
 
 目的: ニュースの専門ページ（/news）: 放送局のデザイン・チャンネル・設定。API は page.route で差し替える（外へ通信せず、本物の記事にも依存しない）。 画像はテストの中で作る SVG の data URI（外部の画像の URL は使わない）。 守ること: ON AIR・チャンネルの切り替え・テロップ・NOW/TODAY/THIS WEEK・チャンネルの区画・数字が出る／チャンネルを押すと ON AIR が変わる／ 設定でデザインを変えると見た目が変わる／チャンネルを足せる／携帯（390・320px）で 1 列・横にあふれない／ 新着・アーカイブ・検索・👍・隠すは 1 段目のまま使える。撮影は test-results/ に残す。 根拠: 2026-11-23 利用者「OZY のようなページのデザインを参考に。設定で検索テーマや表示のデザインなど、ニュースを便利に使うための設定を詳細にできるように」。 */ 画面の中で縦に動く領域（アプリの殻）の全体が写るよう、撮影の間だけ viewport を伸ばす（fullPage は殻の内側までは写さない）。 */
@@ -8985,8 +9012,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 660・試験 5673・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
-- 対象が消えた試験（統廃合の候補）: 35 件
+- 試験ファイル 663・試験 5685・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9011,6 +9038,10 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/events/{event_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9047,7 +9078,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 103 |
-| `news` | 1 | 32 |
+| `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
@@ -9069,6 +9100,7 @@
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
+- 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
@@ -9078,5 +9110,4 @@
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
-- 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 
