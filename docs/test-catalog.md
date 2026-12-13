@@ -8046,7 +8046,7 @@
 - Knowledge の探す: 古い URL は資料＋そのチップへ読み替わる
 - Knowledge の探す: エキスパートなら kind=essence は要点のまま
 - Knowledge の資料: 探すと同じチップ・Noesis の講座も同じ一覧（${width}px・${scheme}）
-- Knowledge の入れる: 種類の名前は資料と同じ
+- Knowledge の入れる: 種類の名前は資料と同じ（${width}px・${scheme}）
 
 ### frontend/e2e/knowledge-rebuild.spec.ts
 
