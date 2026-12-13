@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-13 国会図書館（NDL）専用のコードを削除（chore/remove-ndl）
+
+- 利用者の決定「国会図書館関係のコードは不要」。データは 12/12 に Noesis で削除済み。
+- 削除: Knowledge の「体系」タブ（`features/knowledge/atlas/*`・`api/atlas.ts`）、中継 `atlas_relay.py`（`/knowledge/atlas/*` 14 本）、`docextract.from_layouttext` 一式、
+  `atlas_chunks.chunks_from_layout`、`atlas_worker` の Noesis の仕事の借り手（`ndl_p2_build`・`ndl_p3_run`・`handle_job`・`run_once`）、`hub_sync.tick` の atlas の枝、
+  設定 `news.hub.atlas`、台帳の借り手の記録、NDC に依存した規則（`timeless_ndc`・`ndc_regex`・`FOCUS_FIELDS` の NDC・`ndc` の引数）、`fixtures/ndl`、関連の試験・文書。
+- 残した汎用の部品: 台帳（`atlas_queue`）・選別・分割・抽出・A/B の検査・現代語の層・`kanjivar`・判定シート `public_domain`・概念の辞書（`wiki_dump`）・`simbench/` の送り込み。
+- `atlas_queue.queue_loop` は待ちが無ければ眠る（変更なし）。Noesis の仕事を借りる定期の仕事は無くなった。
+- 残した部品と範囲は `docs/HANDOFF-knowledge-atlas.md`。ルートマップ・機能の地図・試験の目録を作り直した。
+
 ## 2026-12-13 検索の段が間に合わない不具合 3 つ（fix/rerank-warm）
 
 - 物差し v1（100 問・`~/ControlDeck-評価/2026-12-13-第二の脳の手法/物差しv1.md`）で、本番の串刺し検索の段がほぼ効いていないと分かった。

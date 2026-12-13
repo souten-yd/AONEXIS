@@ -3,19 +3,15 @@
 守ること:
 - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。
 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。
-- 実データの見本（tests/fixtures/ndl の 1025358『電気機械変圧器及非同期機』）で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。
-- P2 のチャンクは座標の読み順で、チャンクはコマをまたがず、原文と現代語の層が一対一。章は見出しで区切る。
+- OCR の行の例で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。
+- P2 のチャンクは原文と現代語の層が一対一。章は見出しで区切る。
 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from app.knowledge import atlas_chunks, atlas_modern, docextract
-
-FX = Path(__file__).parent / "fixtures" / "ndl"
+from app.knowledge import atlas_chunks, atlas_modern
 
 
 def m(text: str) -> str:
@@ -76,44 +72,22 @@ def test_revert_restores_the_original_exactly():
     assert atlas_modern.modernize("そのまま")["edits"] == []
 
 
-def test_fixture_examples_five_conversions():
-    """実データの見本（コマ 9・20）の行が、規則で現代語になる（原文の 〓・数式・数値は変わらない）。"""
-    xml = (FX / "1025358_0000020.xml").read_text(encoding="utf-8")
-    layout = docextract.from_layouttext([(20, xml)], pid="1025358")
-    lines = [ln["text"] for p in layout["pages"] for b in p["blocks"] for ln in b.get("lines", [])]
-    got = {ln: m(ln) for ln in lines}
-    assert got["兩邊から 〓=〓sin0 を減 じ"] == "両辺から 〓=〓sin0 を減じ"
-    assert got["と見る ことができ る から"] == "と見ることができるから"
-    assert got["b. 鐵心のある場合"] == "b. 鉄心のある場合"
-    assert got["〓+d〓=〓sin0+〓cos0d"] == "〓+d〓=〓sin0+〓cos0d"          # 数式は一字も変わらない
-    xml9 = (FX / "1025358_0000009.xml").read_text(encoding="utf-8")
-    l9 = docextract.from_layouttext([(9, xml9)], pid="1025358")
-    texts9 = [ln["text"] for p in l9["pages"] for b in p["blocks"] for ln in b.get("lines", [])]
-    assert any("變壓器" in t and "変圧器" in m(t) for t in texts9)
-    assert any("變へ" in t and "変え" in m(t) for t in texts9)      # 漢字 + へ（活用語尾）→ え
-
-
-def _fixture_layout():
-    srcs = [(20, (FX / "1025358_0000020.xml").read_text(encoding="utf-8")), (9, (FX / "1025358_0000009.xml").read_text(encoding="utf-8"))]
-    return docextract.from_layouttext(srcs, pid="1025358")
-
-
-def test_chunks_follow_reading_order_one_to_one_with_modern_layer():
-    chunks = atlas_chunks.chunks_from_layout(_fixture_layout(), pid="1025358")
-    assert [c["locator"]["koma"] for c in chunks] == sorted(c["locator"]["koma"] for c in chunks)          # コマ順・コマをまたがない
-    for c in chunks:
-        assert c["locator"]["pid"] == "1025358" and c["locator"]["lines"] and all(len(b) == 4 for b in c["locator"]["lines"])
-        assert atlas_modern.revert(c["modern"], c["edits"]) == c["text"]          # 現代語の層は原文と一対一（原文へ戻せる）
-        assert len(c["text"]) <= atlas_chunks.CHUNK_CHARS + 200
-    flat = "\n".join(c["text"] for c in chunks)
-    assert "〓" in flat and "變壓器" in flat          # L0 は一字も変えない（旧字体・〓 がそのまま）
-    assert "変圧器" in "\n".join(c["modern"] for c in chunks)
+def test_ocr_line_examples_become_modern_but_formulas_stay():
+    """OCR の行の例（旧字体・空白・仮名遣い）が規則で現代語になる（原文の 〓・数式・数値は変わらない）。"""
+    assert m("兩邊から 〓=〓sin0 を減 じ") == "両辺から 〓=〓sin0 を減じ"
+    assert m("と見る ことができ る から") == "と見ることができるから"
+    assert m("b. 鐵心のある場合") == "b. 鉄心のある場合"
+    assert m("〓+d〓=〓sin0+〓cos0d") == "〓+d〓=〓sin0+〓cos0d"          # 数式は一字も変わらない
+    assert "変え" in m("變へて")      # 漢字 + へ（活用語尾）→ え
 
 
 def test_chapters_split_at_headings_and_by_size():
-    chunks = atlas_chunks.chunks_from_layout(_fixture_layout(), pid="1025358")
+    def chunk(text, heading="", level=0):
+        return {"text": text, "modern": text, "edits": [], "locator": {"heading": heading, "heading_level": level}}
+
+    chunks = [chunk("序文", "第一章", 2), chunk("本文1"), chunk("本文2"), chunk("次", "第二章", 2), chunk("本文3")]
     chs = atlas_chunks.chapters(chunks)
-    assert chs and chs[0]["start"] == 0 and chs[-1]["end"] == len(chunks)
+    assert [(c["title"], c["start"], c["end"]) for c in chs] == [("第一章", 0, 3), ("第二章", 3, 5)]
     big = [{"text": "あ" * 700, "modern": "あ" * 700, "edits": [], "locator": {}} for _ in range(40)]
     parts = atlas_chunks.chapters(big)
     assert len(parts) >= 2 and all(p["chars"] <= atlas_chunks.CHAPTER_MAX for p in parts)

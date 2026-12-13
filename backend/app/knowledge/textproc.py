@@ -24,7 +24,7 @@ _CJK_RE = re.compile(r"^[%s]+$" % _CJK)
 _STD_RE = re.compile(r"\b(jis|jas|iso|iec|astm|din|bs|en|ieee|jasos|jesd|ul|ansi|api|asme|sae)\s*[-/]?\s*([a-z])?\s*-?\s*(\d{1,6})")
 
 
-# OCR（NDL の本文など）が仮名・漢字の間へ入れる空白（「と見る ことができ る から」）。索引の側だけで除く。
+# OCR（古い本の本文など）が仮名・漢字の間へ入れる空白（「と見る ことができ る から」）。索引の側だけで除く。
 # 問い側は空白が AND の区切りなので除かない（問いは語ごとに 2-gram になるので、索引の側が詰まっていれば引ける）
 _CJK_GAP = re.compile(r"(?<=[%s])[ \t\u3000]+(?=[%s])" % (_CJK, _CJK))
 

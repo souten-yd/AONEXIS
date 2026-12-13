@@ -28,7 +28,6 @@ import { DeleteCollection } from "../features/knowledge/DeleteCollection";
 import { TrashSheet } from "../features/knowledge/library/DeleteDocs";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
-import { AtlasHome } from "../features/knowledge/atlas/AtlasHome";
 import { ExpertHint, ExpertSwitch } from "../components/ExpertSwitch";
 import { Link } from "react-router-dom";
 import { AddBookSheet } from "../features/knowledge/library/AddBookSheet";
@@ -37,7 +36,7 @@ import { IconChevronRight } from "../components/icons";
 import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
 import type { LibraryCategory } from "../api/knowledge";
 
-type Tab = "find" | "atlas" | "collections" | "add" | "translate";
+type Tab = "find" | "collections" | "add" | "translate";
 const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "book", "general", "research"];
 
 interface Collection {
@@ -86,11 +85,10 @@ export default function KnowledgePage() {
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
   const legacyManage = rawTab === "collections" && params.get("view") === "manage";
-  const tab: Tab = rawTab === "add" || legacyManage ? "add" : rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : rawTab === "atlas" ? "atlas" : "find";
+  const tab: Tab = rawTab === "add" || legacyManage ? "add" : rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : "find";
   const category: LibraryCategory = rawTab === "standards" ? "standard"
     : LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
   const docRef = tab === "collections" ? params.get("doc") : null;
-  const atlasDoc = tab === "atlas" && Boolean(params.get("doc"));   // 体系から本の詳細を開いている間は入口のタブを出さない
   const manage = tab === "add";
   const expert = useExpert();
   const patch = (next: Record<string, string | null>, replace = false) => setParams((prev) => {
@@ -122,19 +120,17 @@ export default function KnowledgePage() {
   const shown = (cols ?? []).filter((c) => c.shard !== "news");
 
   return (
-    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" || tab === "atlas" ? "max-w-6xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
       <PageHeader title="Knowledge" actions={<ExpertSwitch />} />
-      {!docRef && !atlasDoc && (
+      {!docRef && (
         <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab} ariaLabel="Knowledge の入口"
-          tabs={([["find", "探す"], ["atlas", "体系"], ["collections", "資料"], ["add", "入れる"], ...(queue.data?.items.length ? [["translate", `翻訳 ${queue.data.items.length}`]] : [])]) as unknown as readonly (readonly [Tab, string])[]} />
+          tabs={([["find", "探す"], ["collections", "資料"], ["add", "入れる"], ...(queue.data?.items.length ? [["translate", `翻訳 ${queue.data.items.length}`]] : [])]) as unknown as readonly (readonly [Tab, string])[]} />
       )}
 
       {tab === "translate" ? (
         <TranslateQueue onOpen={(ref) => patch({ tab: "collections", doc: ref })} />
       ) : tab === "find" ? (
         <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
-      ) : tab === "atlas" ? (
-        <AtlasHome params={params} patch={patch} />
       ) : docRef ? (
         <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
       ) : tab === "collections" ? (

@@ -56,7 +56,7 @@ def _book_info(doc: dict, text: str) -> dict:
     authors = book.get("authors") or ([book["author"]] if book.get("author") else [])
     toc = [t for t in (book.get("toc") or []) if isinstance(t, (dict, str))]
     return {"title": doc.get("title") or book.get("title") or "", "authors": [str(a) for a in authors][:8], "year": int(year) if str(year or "").isdigit() else None,
-            "ndc": str(book.get("ndc") or ""), "ndlsh": [], "toc": toc, "opening": text[:atlas_worker.OPENING_CHARS]}
+            "toc": toc, "opening": text[:atlas_worker.OPENING_CHARS]}
 
 
 def enqueue(ref: str, *, force: bool = False) -> dict:
@@ -230,7 +230,7 @@ async def run_item(key: str) -> None:
         if "p3" in todo and chunks:
             if _stopped(key):
                 return
-            items, stats = await atlas_worker.p3_extract(chunks, title_year=info["year"], key=key, meter=meter, idle_wait=IDLE_WAIT, ndc=info.get("ndc", ""))
+            items, stats = await atlas_worker.p3_extract(chunks, title_year=info["year"], key=key, meter=meter, idle_wait=IDLE_WAIT)
             claims = [{k: v for k, v in it.items() if k != "_b"} | ({"status": "outdated", "reason": it["_b"]["reason"], "note": it["_b"]["note"], "decided_by": "rule"} if it.get("_b")
                                                                     else {"status": "unverified"}) for it in items]
             mentions = atlas_worker.mention_rows(items, key)

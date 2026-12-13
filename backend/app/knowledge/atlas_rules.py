@@ -3,7 +3,7 @@
 - LEGACY_UNITS: 旧単位（今の SI・法定計量では使わない単位）。当たった項目は outdated の候補（reason=legacy_unit）。
 - OLD_STANDARDS: 旧い規格の番号・名前（reason=superseded_standard）。JEC など今も続く規格は入れない。
 - YEAR_RULE: 刊行年の規則。数値・設計・法規の項目は、刊行年が基準より古ければ outdated の候補（reason=rule）。定義・原理は古びにくいので対象にしない。
-- TRIAGE_RULES: 書誌の規則（選別の安い前段。手元の本の入口で使う。NDL の本は Noesis が P1 の書き込みで同じ型を適用する）。
+- TRIAGE_RULES: 書誌の規則（選別の安い前段。手元の本の入口で使う）。
 - FOCUS_FIELDS: 重点の 9 分野（選別の判断に近さを入れる。コードは Noesis の atlas.FOCUS_FIELDS と同じ）。
 表を変えたら RULES_VERSION を上げる（済んだ項目は版が違うときだけ B を通し直す）。
 """
@@ -38,30 +38,26 @@ OLD_STANDARDS: tuple[dict, ...] = (
 )
 
 # 刊行年の規則（数値・設計・法規の項目だけ）。cutoff より古い刊行年なら outdated の候補。
-YEAR_RULE = {"cutoff": 1960, "kinds": ("value", "design", "law", "experiment"), "reason": "rule", "label": "刊行年が古い数値・設計・法規の記述",
-             # 年月で古くならない分野（NDC の先頭）。数学の式・定理は刊行年では古びない（2026-12-12 の E1 で『初等幾何学』1953 年の
-             # 「球の表面積は 4πr²」などに 136 件の印が付いた）。旧単位・旧規格の検出はこの分野にもかける
-             "timeless_ndc": ("41",)}
+YEAR_RULE = {"cutoff": 1960, "kinds": ("value", "design", "law", "experiment"), "reason": "rule", "label": "刊行年が古い数値・設計・法規の記述"}
 
 TRIAGE_RULES: tuple[dict, ...] = (
     {"kind": "album", "reason": "写真帖・図録の型（題）", "title_words": ("写真帖", "写真集", "画報", "図録")},
     {"kind": "history", "reason": "沿革・社史の型（題）", "title_words": ("沿革", "社史", "年史", "小史")},
     {"kind": "roster", "reason": "名簿・会員録の型（題）", "title_words": ("名簿", "会員録", "人名録")},
     {"kind": "commemoration", "reason": "記念誌の型（題）", "title_words": ("記念", "紀念")},
-    {"kind": "business_history", "reason": "事業誌・技術史の分類（5xx.9）", "ndc_regex": r"^5\d\d\.9"},
 )
 
-# 重点の 9 分野。key・label（LLM へ見せる名前）・Noesis の小分野コード・主な NDC。
+# 重点の 9 分野。key・label（LLM へ見せる名前）・Noesis の小分野コード。
 FOCUS_FIELDS: tuple[dict, ...] = (
-    {"key": "software", "label": "ソフトウェア", "code": "electrical.information_engineering", "ndc": ("007", "548")},
-    {"key": "math", "label": "数学", "code": "math.mathematics", "ndc": ("41",)},
-    {"key": "electrical_electronics", "label": "電気電子", "code": "electrical.electrical_electronics", "ndc": ("54",)},
-    {"key": "electromagnetism", "label": "電磁気", "code": "physics.electromagnetism", "ndc": ("427", "541")},
-    {"key": "thermal", "label": "熱", "code": "physics.thermal", "ndc": ("426", "533")},
-    {"key": "fluid", "label": "流体", "code": "mechanical.fluid", "ndc": ("423.8", "534")},
-    {"key": "aerodynamics", "label": "空力", "code": "mechanical.aerospace", "ndc": ("538",)},
-    {"key": "mechanics", "label": "力学（機械力学・材料力学を含む）", "code": "mechanical.mechanics", "ndc": ("423", "501.3", "531")},
-    {"key": "structure", "label": "構造", "code": "civil_arch.structure", "ndc": ("501.34", "511", "524")},
+    {"key": "software", "label": "ソフトウェア", "code": "electrical.information_engineering"},
+    {"key": "math", "label": "数学", "code": "math.mathematics"},
+    {"key": "electrical_electronics", "label": "電気電子", "code": "electrical.electrical_electronics"},
+    {"key": "electromagnetism", "label": "電磁気", "code": "physics.electromagnetism"},
+    {"key": "thermal", "label": "熱", "code": "physics.thermal"},
+    {"key": "fluid", "label": "流体", "code": "mechanical.fluid"},
+    {"key": "aerodynamics", "label": "空力", "code": "mechanical.aerospace"},
+    {"key": "mechanics", "label": "力学（機械力学・材料力学を含む）", "code": "mechanical.mechanics"},
+    {"key": "structure", "label": "構造", "code": "civil_arch.structure"},
 )
 FOCUS_BY_LABEL = {f["label"]: f for f in FOCUS_FIELDS}
 FOCUS_CODES = tuple(f["code"] for f in FOCUS_FIELDS)
@@ -84,21 +80,20 @@ def legacy_hits(*texts: str) -> list[dict]:
     return hits
 
 
-def rule_check(item: dict, year: int | None, ndc: str = "") -> dict | None:
+def rule_check(item: dict, year: int | None) -> dict | None:
     """B（規則による古さの検出）。{"reason", "note", "hits"} か None。呼び出し 0。
-    旧単位・旧規格が先（理由がはっきりしている）。次に刊行年（数値・設計・法規・実験の項目だけ。ndc が年月で古くならない分野なら見ない）。"""
+    旧単位・旧規格が先（理由がはっきりしている）。次に刊行年（数値・設計・法規・実験の項目だけ）。"""
     hits = legacy_hits(item.get("text", ""), item.get("quote", ""), item.get("value", ""))
     if hits:
         reason = hits[0]["reason"]
         return {"reason": reason, "note": "・".join(f"{h['label']}（今は {h['modern']}）" for h in hits)[:300], "hits": [h["id"] for h in hits]}
-    timeless = any(str(ndc or "").startswith(p) for p in YEAR_RULE["timeless_ndc"])
-    if year and not timeless and item.get("kind") in YEAR_RULE["kinds"] and int(year) < YEAR_RULE["cutoff"]:
+    if year and item.get("kind") in YEAR_RULE["kinds"] and int(year) < YEAR_RULE["cutoff"]:
         return {"reason": YEAR_RULE["reason"], "note": f"{YEAR_RULE['label']}（{int(year)} 年刊行）", "hits": ["year"]}
     return None
 
 
-def triage_rule(title: str, ndc: str = "") -> dict | None:
+def triage_rule(title: str) -> dict | None:
     for r in TRIAGE_RULES:
-        if any(w in (title or "") for w in r.get("title_words", ())) or (r.get("ndc_regex") and re.match(r["ndc_regex"], ndc or "")):
+        if any(w in (title or "") for w in r.get("title_words", ())):
             return r
     return None

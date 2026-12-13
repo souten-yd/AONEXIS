@@ -64,7 +64,7 @@ KIND_RULES: dict[str, str] = {
     # 根拠の Web ページは資料集の区分を継ぐ（守る側に結び付かない公開のページだけ、research.py が公開の宣言＝public を渡す）
     "research": "confidential",
     "web_source": "inherit",
-    # 保護期間満了の公開資料（国立国会図書館デジタルコレクションなど。docs/PLAN-knowledge-atlas.md §4.3）。区分は常に公開。
+    # 保護期間満了の公開資料（docs/PLAN-knowledge-atlas.md §4.3）。区分は常に公開。
     # 許諾・裁定の資料は admit(bibliography_only=True) で書誌だけ持つ（本文の保存の可否は判定シートの事実から決まる）
     "public_domain": "public",
 }
