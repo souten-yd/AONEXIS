@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -134,12 +135,28 @@ def _errmsg(exc: Exception) -> str:
     return getattr(exc, "message", None) or str(exc)
 
 
+RETRY_WAITS = (5.0, 20.0, 60.0)      # つながらない・ハブの 5xx のときに待つ秒（3 回までやり直す）
+
+
+def _post_document(payload: dict, sleep=time.sleep) -> dict:
+    """1 件を送る。つながらない（status 0）・ハブの 5xx のときだけ、間を置いてやり直す（中身は同じ ident なので、やり直しても増えない）。
+    2026-12-13: MIT OCW の取り込み（数時間）が、QNAP の Noesis の一瞬の無応答（ReadError）で 2 回止まった。4xx（形・鍵・分野）はやり直さない。"""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            return hub_link.call("POST", "/knowledge/documents", json_body=payload, timeout=120)
+        except hub_link.HubError as exc:
+            if wait is None or not (exc.status == 0 or exc.status >= 500):
+                raise
+            sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def send_documents(docs: list[Doc]) -> dict:
-    """文書を 1 件ずつ POST /knowledge/documents へ。最初の 1 件が通らないときは止める（分野が無い・鍵が足りない）。"""
+    """文書を 1 件ずつ POST /knowledge/documents へ。最初の 1 件が通らないときは止める（分野が無い・鍵が足りない）。一瞬の無応答はやり直す（_post_document）。"""
     res = {"created": 0, "updated": 0, "unchanged": 0, "failed": []}
     for n, d in enumerate(docs):
         try:
-            r = hub_link.call("POST", "/knowledge/documents", json_body=d.payload, timeout=120)
+            r = _post_document(d.payload)
         except hub_link.HubError as exc:
             if n == 0:
                 raise PushError(f"最初の文書を Noesis が受けませんでした: {_errmsg(exc)}") from exc
