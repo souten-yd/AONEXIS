@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 197 本、ノード: 58 個
+- ルート: 198 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1264 件: 合格 1264・既知の不合格 0・新しい不合格 0
+- 検査 1269 件: 合格 1269・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 28 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 505 | 0 | 0 |
+| `guard` | 507 | 0 | 0 |
 | `llm_call_is_mapped` | 16 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 607 | 0 | 0 |
+| `owner_exists` | 610 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -426,7 +426,7 @@ flowchart LR
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す（既定は一覧から外すだけ）・ログイン済みをファイルの有無で判定・同じアカウントの重複をハッシュで検出（Claude のみ） | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く） |
 | `skills-deliver-box` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | file | 許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる） | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_roles.py` | 許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル） |
 
-### 外部への通信の出口（27 本）
+### 外部への通信の出口（28 本）
 
 ```mermaid
 flowchart LR
@@ -437,6 +437,7 @@ flowchart LR
   workflows["Workflow エンジン・Project Lab"]
   openrouter["外部 LLM（OpenRouter ほか）"]
   web["公開インターネット（Web・学術・フォーラム）"]
+  assistant["AI アシスタント（チャット）"]
   models_mgmt["モデル管理"]
   hf["Hugging Face"]
   pkg_registry["PyPI・npm"]
@@ -447,6 +448,7 @@ flowchart LR
   knowledge -->|"knowledge-atlas-llm (gateway)"| runtime_provider
   workflows -->|"ext-flowapp-llm (egress)"| openrouter
   workflows -->|"ext-research-search (egress)"| web
+  assistant -->|"ext-assistant-reply-images (egress)"| web
   backend -->|"ext-web-collector (egress)"| web
   workflows -->|"ext-github-research (egress)"| github
   models_mgmt -->|"ext-hf-search (egress)"| hf
@@ -478,6 +480,7 @@ flowchart LR
 | `knowledge-atlas-llm` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 技術の体系（Atlas）の処理の係: 本の選別（冒頭の要約と取り込むかの判定）・章ごとの概念と知識の項目の抽出（引用は原文と一字一句照合し、旧単位・旧規格は規則で古さの印）。手元の本は機密・local_only のまま | `confidential` `local_only` | `backend/app/knowledge/atlas_llm.py`<br>`backend/app/knowledge/atlas_worker.py`<br>`backend/app/knowledge/atlas_queue.py`<br>`backend/app/knowledge/atlas_store.py` | LLM はゲートウェイ（runtime_provider の宛先は doc_translate.target_for → require_local_target・local_only=True）だけ。この版にクラウドの道は無い。手元の本（資料集 books ほか）は atlas_queue の台帳（data/knowledge/atlas/ledger.json）から引き、文書の方針（intake.effective_policy）の ai_use・機密を台帳へ写す。prohibited は入れない。結果は ControlDeck の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。2026-12-13 に国会図書館専用の道〔Noesis の atlas の仕事を借りる・画面の中継 /knowledge/atlas/*〕は削除した。前景（対話・調査）が手元の LLM を使っているあいだは動かない（atlas_llm.wait_idle）。LLM の返事は生のまま保存して再解析できる（atlas_store.save_reply）。測る口: 1 冊ごとの段の時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳へ（./deck.sh atlas status） |
 | `ext-flowapp-llm` | Workflow エンジン・Project Lab | 外部 LLM（OpenRouter ほか） | egress | 配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く） | `ssrf_guard` | `backend/app/flow_app/bundle/flowapp/runner.py` | 出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない） |
 | `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py`<br>`backend/app/workflows/research_links.py`<br>`backend/app/workflows/research_snowball.py`<br>`backend/app/workflows/deep_research.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、DOI から open access の本文の URL を引く Unpaywall（api.unpaywall.org・キー不要・DOI の形だけ送る）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 切・環境変数 CD_DR_SEARCH=1 で入。旧:  CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外。段 2b（引用のたどり・設定 dr_snowball・既定 切・CD_DR_SNOWBALL=1）: 上位の学術資料の DOI を api.openalex.org へ送り、参考文献・被引用を取る（external_search.openalex_links・_client 経由）。守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない） |
+| `ext-assistant-reply-images` | AI アシスタント（チャット） | 公開インターネット（Web・学術・フォーラム） | egress | 利用者が依頼した検索結果から返答用の画像を取得 | `confidential` `ssrf_guard` | `backend/app/workflows/assistant_image_sources.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/web_collector/egress.py` | 明示された画像検索のみ既定の SearXNG に渡す。返答用画像の URL は検索結果からだけ使い、guarded_client が各段で公開宛先を検査する。秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す |
 | `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py`<br>`backend/app/web_collector/patent_pages.py`<br>`backend/app/web_collector/crawl.py`<br>`backend/app/web_collector/crawl_http.py`<br>`backend/app/web_collector/crawl_run.py`<br>`backend/app/web_collector/router.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、同じ origin だけ（リダイレクトも・外へのリンクは候補にも入れない）・robots.txt（Protego、無ければ既存の解析）と Crawl-delay を守り・ドメインごとに間隔（既定 2 秒以上）をあけ・200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。429・503・Retry-After・CAPTCHA は回避せず止めて再開の時刻を残し、停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない） |
 | `ext-github-research` | Workflow エンジン・Project Lab | GitHub | egress | GitHub の調査（リポジトリ・Issue の検索） | `confidential` `ssrf_guard` | `backend/app/workflows/github_research.py` |  |
 | `ext-hf-search` | モデル管理 | Hugging Face | egress | Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/hf_search.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/ollama.py` | 出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True） |
