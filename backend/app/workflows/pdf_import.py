@@ -61,13 +61,19 @@ def save(folder: Path, name: str, data: bytes, text: str, pages: int) -> str:
     return doc_id
 
 
-def saved(folder: Path) -> list[dict]:
-    """保存した PDF（古い順）。"""
+def saved(folder: Path, *, ids=None, before_access=None) -> list[dict]:
+    """明示IDは指定順に読み、他の資料は列挙しない。既存の一覧だけは ids=None で全件。"""
     items = []
+    if before_access:
+        before_access()
     if not folder.is_dir():
         return items
-    for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime):
-        if not _DOC_ID.fullmatch(path.stem) or not path.with_suffix(".pdf").is_file():
+    paths = (sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime) if ids is None
+             else [folder / f"{key}.json" for key in dict.fromkeys(ids) if _DOC_ID.fullmatch(key)])
+    for path in paths:
+        if before_access:
+            before_access()
+        if not _DOC_ID.fullmatch(path.stem) or not path.with_suffix(".pdf").is_file() or not path.is_file():
             continue
         try:
             info = json.loads(path.read_text(encoding="utf-8"))
@@ -88,12 +94,14 @@ def remove(folder: Path, doc_id: str) -> str:
     return name
 
 
-def brief(folder: Path, limit: int = 1500) -> str:
+def brief(folder: Path, limit: int = 1500, *, ids=None, before_access=None) -> str:
     """調査の計画に渡す、添付資料の名前と冒頭（Plan15 が何かを取り違えないように）。"""
     lines: list[str] = []
-    items = saved(folder)
+    items = saved(folder, ids=ids, before_access=before_access)
     each = max(120, limit // max(1, len(items)))
     for item in items:
+        if before_access:
+            before_access()
         try:
             head = " ".join((folder / f"{item['id']}.txt").read_text(encoding="utf-8").split())[:each]
         except OSError:
@@ -152,7 +160,7 @@ def _folder_name(name: str, doc_id: str) -> str:
     return f"{stem}-{doc_id[:8]}"
 
 
-def install(folder: Path, item: dict, project: Path) -> dict:
+def install(folder: Path, item: dict, project: Path, *, before_access=None) -> dict:
     """プロジェクトへ置く。`new` は今回置いたか。途中で失敗しても半端な置き場を残さない。"""
     doc_id = item["id"]
     dest = _folder_name(item["name"], doc_id)
@@ -160,6 +168,8 @@ def install(folder: Path, item: dict, project: Path) -> dict:
     fds: list[int] = []
     tmp = f".tmp-{uuid.uuid4().hex[:12]}"
     try:
+        if before_access:
+            before_access()
         fds.append(os.open(project, os.O_RDONLY | os.O_DIRECTORY))
         fds.append(_open_dir(".controldeck", fds[-1]))
         fds.append(_open_dir("attachments", fds[-1]))
@@ -178,15 +188,22 @@ def install(folder: Path, item: dict, project: Path) -> dict:
             finally:
                 os.close(existing)
         except FileNotFoundError:
+            if before_access:
+                before_access()
             pages = render(folder, doc_id)     # 置いてあるものは作り直さない（失敗しても毎回待たせない）
             images = len(pages)
+            if before_access:
+                before_access()
             os.mkdir(tmp, 0o755, dir_fd=attachments)
             work = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=attachments)
             fds.append(work)
-            _copy_into(folder / f"{doc_id}.pdf", "source.pdf", work)
-            _copy_into(folder / f"{doc_id}.txt", "text.txt", work)
-            for page in pages:
-                _copy_into(page, page.name, work)
+            for source, label in [(folder / f"{doc_id}.pdf", "source.pdf"),
+                                  (folder / f"{doc_id}.txt", "text.txt"), *((p, p.name) for p in pages)]:
+                if before_access:
+                    before_access()
+                _copy_into(source, label, work)
+            if before_access:
+                before_access()
             os.rename(tmp, dest, src_dir_fd=attachments, dst_dir_fd=attachments)
             new = True
     except BaseException:

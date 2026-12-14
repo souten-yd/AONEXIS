@@ -57,6 +57,7 @@ import {
 
 
 /** 本文が無く画像だけを送るときの発言。 */
+const DOCUMENT_ONLY_PROMPT = "添付した資料を確認してください。";
 const IMAGE_ONLY_PROMPT = "添付した画像を見てください。";
 const ARCHIVE_ONLY_PROMPT = "添付した圧縮ファイルの中身を確認して、構成と内容を説明してください。";
 /** 圧縮ファイルの名前（サーバーの archive_import.SUFFIXES と同じ） */
@@ -1205,12 +1206,16 @@ export default function AssistantChat() {
     const choice = modeOverride ?? modeChoice;
     const readyImages = attachments.filter((a) => a.kind === "image" && a.status === "ready");
     const readyArchives = attachments.filter((a) => a.kind === "archive" && a.status === "ready");
+    const readyDocuments = attachments.filter((a) => a.kind === "document" && a.status === "ready");
+    const selectedDocuments = readyDocuments.map((a) => a.id);
+    const selectedMedia = [...readyImages.map((a) => a.id), ...selectedDocuments];
+    const selectedCodeAttachments = [...readyArchives.map((a) => a.id), ...selectedMedia];
     if (attachments.some((a) => a.status === "uploading")) {
       show("添付のアップロードが終わってから送信してください", "error");
       return;
     }
     const text = (providedText ?? input).trim()
-      || (readyArchives.length > 0 ? ARCHIVE_ONLY_PROMPT : readyImages.length > 0 ? IMAGE_ONLY_PROMPT : "");
+      || (readyArchives.length > 0 ? ARCHIVE_ONLY_PROMPT : readyImages.length > 0 ? IMAGE_ONLY_PROMPT : readyDocuments.length > 0 ? DOCUMENT_ONLY_PROMPT : "");
     if (!text) return;
     // 画像は OpenCode に渡せない（VLM のチャットで見る）。画像があるときは会話の流れで OpenCode へ回さない
     const decision = detectAssistantMode(text, workflows ?? [], can("workflows.edit"), opencodeAvailable,
@@ -1272,9 +1277,9 @@ export default function AssistantChat() {
       if (hold) deferredQueueRef.current = true;
       const json = selectedMode === "code"
         ? { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
-          attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
+          attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
         : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: baseUrl, model, engine,
-          searxng_url: searxngUrl, attachments: readyImages.map((a) => a.id), deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
+          searxng_url: searxngUrl, attachments: selectedMedia, deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
           code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
       try {
         await api(`/chat/conversations/${cid}/queue`, { method: "POST", json: { ...json, hold } });
@@ -1300,7 +1305,7 @@ export default function AssistantChat() {
       if ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto) {
         setRouting(true);
         selectedPlan = await api<AssistantPlan>("/chat/route", {
-          method: "POST", json: { content: text, base_url: baseUrl, model, conversation_id: convIdRef.current ?? "" },
+          method: "POST", json: { content: text, base_url: baseUrl, model, conversation_id: convIdRef.current ?? "", attachments: selectedDocuments },
         });
         setRouting(false);
         if (investigateAuto && !SEARCH_MODES.includes(selectedPlan.mode)) {
@@ -1315,12 +1320,11 @@ export default function AssistantChat() {
       if (selectedMode === "chat" || selectedMode === "web" || selectedMode === "academic" || selectedMode === "deep" || selectedMode === "research") {
         // 全て永続パス: サーバー側ジョブで検索/生成し DB 保存。ブラウザを閉じても継続・復元できる。
         const cid = await ensureConversation();
-        const imageIds = readyImages.map((a) => a.id);
         const res = await api<{ assistant_message_id: string; user_message_id?: string }>(`/chat/conversations/${cid}/send`, {
           method: "POST",
           json: {
             content: text, mode: selectedMode, plan: selectedPlan, base_url: baseUrl, model,
-            engine, searxng_url: searxngUrl, attachments: imageIds,
+            engine, searxng_url: searxngUrl, attachments: selectedMedia,
             deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
             code_project_path: deepSources.includes("local_code") ? deepProjectPath : "",
             // 自動で OpenCode に任せるときの作業フォルダ（既存のプロジェクトを選んでいるときだけ。新しくは作らない）
@@ -1351,9 +1355,9 @@ export default function AssistantChat() {
           method: "POST",
           json: { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
             // 画像は OpenCode の発言に添付する（OpenCode のモデルが画像を読めなければサーバーが 422 で知らせる）
-            attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs },
+            attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs },
         });
-        setAttachments((prev) => prev.filter((a) => a.kind !== "archive" && a.kind !== "image"));
+        setAttachments((prev) => prev.filter((a) => !selectedCodeAttachments.includes(a.id)));
         if (choice === "investigate") finishOneShot();
         setResolvedDecision(null);
         qc.invalidateQueries({ queryKey: ["opencode-projects"] });
@@ -1768,7 +1772,7 @@ export default function AssistantChat() {
   const localOptions = modelOptions.filter((o) => !o.external);
   const externalOptions = modelOptions.filter((o) => o.external);
   const externalSelected = externalOptions.find((o) => o.base === baseUrl && o.model === model);
-  const hasContent = Boolean(input.trim()) || attachments.some((a) => (a.kind === "image" || a.kind === "archive") && a.status === "ready");
+  const hasContent = Boolean(input.trim()) || attachments.some((a) => a.status === "ready");
   const showComposerStatus = talk !== "off" || asr.phase === "installing" || asr.active || busy || genStats !== null;
 
   // 検索系（Web・論文・Deep Research・Research）は「調査」1 つにまとめ、深さは入力欄の下で選ぶ
@@ -2381,7 +2385,12 @@ export default function AssistantChat() {
                       </span>
                     </span>
                   ) : a.kind === "document" ? (
-                    <span className="pr-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">資料登録済</span>
+                    <>
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400">今回添付</span>
+                      <button type="button" onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                        aria-label={`${a.name}を今回の添付から外す`} title="保存済みの資料は削除しません"
+                        className="grid h-5 w-5 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800">×</button>
+                    </>
                   ) : a.kind === "archive" ? (
                     <>
                       <span className="text-[10px] text-zinc-500">{a.files ?? 0} ファイル・送ると展開</span>
@@ -2396,10 +2405,6 @@ export default function AssistantChat() {
                     <button type="button" onClick={() => {
                       if (a.preview) URL.revokeObjectURL(a.preview);
                       setAttachments((prev) => prev.filter((x) => x.id !== a.id));
-                      // 保存した PDF も消す（送らないものを OpenCode や調査に渡さない）
-                      if (a.kind === "document" && /^[0-9a-f]{16}$/.test(a.id) && convIdRef.current) {
-                        void api(`/chat/conversations/${convIdRef.current}/attachments/${a.id}`, { method: "DELETE" }).catch(() => {});
-                      }
                     }}
                       aria-label={`${a.name}を取り消す`} className="grid h-5 w-5 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800">×</button>
                   )}

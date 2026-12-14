@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 456 ファイル、5177 テスト（目的の未記入 7 ファイル）
-- E2E: 212 spec、554 テスト
+- backend: 456 ファイル、5181 テスト（目的の未記入 7 ファイル）
+- E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
 
@@ -4769,6 +4769,10 @@
 - `test_permission_foreign_db_owner_or_foreign_server_never_replies`
 - `test_confidential_auxiliary_routes_do_not_restart_or_send_existing_queue`
 - `test_durable_lock_during_turn_preparation_prevents_prompt`
+- `test_pdf_explicit_ids_only_and_no_cross_conversation_copy`
+- `test_lock_during_render_discards_staging_without_copying`
+- `test_research_stops_at_actual_egress_if_conversation_became_secret`
+- `test_preflight_receives_only_selected_names_never_pdf_text`
 
 ### backend/tests/test_opencode_dev_tools.py
 
@@ -7697,6 +7701,7 @@
 - with OpenCode chosen, a question stays in OpenCode
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
+- only explicitly selected PDFs travel with chat send and queue
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -9083,7 +9088,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 668・試験 5731・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 668・試験 5736・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9135,8 +9140,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 47 |
-| `auth-access` | 16 | 54 |
+| `assistant` | 7 | 46 |
+| `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9151,13 +9156,13 @@
 | `models` | 15 | 104 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 31 |
+| `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 105 |
+| `self-update` | 4 | 104 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9165,7 +9170,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 51 |
+| `workflows` | 35 | 52 |
 
 試験の無い機能: `memory`
 

@@ -166,16 +166,24 @@ def _documents_dir(conv_id: str):
     return _attachment_root(conv_id) / "documents"
 
 
-def _document_brief(conv_id: str, limit: int = 1500) -> str:
+def _document_brief(conv_id: str, limit: int = 1500, *, ids: list[str], before_access=None) -> str:
     from app.workflows import pdf_import
 
     try:
-        return pdf_import.brief(_documents_dir(conv_id), limit)
+        return pdf_import.brief(_documents_dir(conv_id), limit, ids=ids, before_access=before_access)
     except OSError:
         return ""
 
 
-def _install_documents(conv_id: str, project: Path, always: bool) -> tuple[str, list[dict]]:
+def _document_names(conv_id: str, ids: list[str], before_access) -> str:
+    from app.workflows import pdf_import
+
+    return "\n".join(f"- {item['name']}" for item in pdf_import.saved(
+        _documents_dir(conv_id), ids=ids, before_access=before_access))[:1500]
+
+
+def _install_documents(conv_id: str, project: Path, always: bool, *, ids: list[str],
+                       before_access) -> tuple[str, list[dict]]:
     """添付した PDF を OpenCode のプロジェクトへ置き、依頼の前に付ける説明を返す。
 
     説明は、新しく置いたときと新しいセッションのときだけ付ける（同じセッションは覚えている）。
@@ -185,9 +193,9 @@ def _install_documents(conv_id: str, project: Path, always: bool) -> tuple[str, 
 
     folder = _documents_dir(conv_id)
     placed: list[dict] = []
-    for item in pdf_import.saved(folder):
+    for item in pdf_import.saved(folder, ids=ids, before_access=before_access):
         try:
-            placed.append(pdf_import.install(folder, item, project))
+            placed.append(pdf_import.install(folder, item, project, before_access=before_access))
         except OSError as exc:
             logger.warning("PDF をプロジェクトへ置けませんでした: %s", type(exc).__name__)
     if not placed or not (always or any(item["new"] for item in placed)):

@@ -162,3 +162,88 @@ def test_durable_lock_during_turn_preparation_prevents_prompt(pending, monkeypat
                                    on_text=_unexpected, on_reasoning=_unexpected, on_tool=_unexpected,
                                    on_permission=_unexpected, context_max=512, before_prompt=check))
     assert refusal.value.status_code == 409
+
+
+def test_pdf_explicit_ids_only_and_no_cross_conversation_copy(admin_client, pending, monkeypatch, tmp_path):
+    from app.workflows import chat_attachments, pdf_import
+
+    conv, owner, _, _ = pending
+    other = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    current_dir, foreign_dir = chat_attachments._documents_dir(conv), chat_attachments._documents_dir(other)
+    old = pdf_import.save(current_dir, "OLD.pdf", b"old fixture", "old body", 1)
+    chosen = pdf_import.save(current_dir, "SELECTED.pdf", b"current fixture", "not part of planner metadata", 1)
+    foreign = pdf_import.save(foreign_dir, "FOREIGN.pdf", b"foreign fixture", "another conversation", 1)
+    monkeypatch.setattr(pdf_import, "render", lambda *args: [])
+    guard = lambda: cp._check_opencode_conversation(conv, owner)
+    assert chat_attachments._install_documents(conv, tmp_path, True, ids=[], before_access=guard) == ("", [])
+    assert chat_attachments._document_names(conv, [old, foreign], guard) == "- OLD.pdf"
+    assert chat_attachments._document_names(conv, [chosen], guard) == "- SELECTED.pdf"
+    note, placed = chat_attachments._install_documents(
+        conv, tmp_path, True, ids=[foreign, "f"*16, chosen], before_access=guard)
+    assert [item["name"] for item in placed] == ["SELECTED.pdf"]
+    assert "OLD.pdf" not in note and "FOREIGN.pdf" not in note
+    assert len(list(tmp_path.rglob("source.pdf"))) == 1
+
+
+def test_lock_during_render_discards_staging_without_copying(admin_client, pending, monkeypatch, tmp_path):
+    from app.workflows import chat_attachments, pdf_import
+
+    conv, owner, _, _ = pending
+    doc = pdf_import.save(chat_attachments._documents_dir(conv), "SELECTED.pdf", b"fixture", "fixture", 1)
+
+    def render(*args):
+        mark(conv)
+        return []
+
+    monkeypatch.setattr(pdf_import, "render", render)
+    monkeypatch.setattr(pdf_import, "_copy_into", _unexpected)
+    guard = lambda: cp._check_opencode_conversation(conv, owner)
+    with pytest.raises(HTTPException) as refusal:
+        chat_attachments._install_documents(conv, tmp_path, True, ids=[doc], before_access=guard)
+    assert refusal.value.status_code == 409
+    assert not list(tmp_path.rglob("source.pdf")) and not list(tmp_path.rglob(".tmp-*"))
+
+
+def test_research_stops_at_actual_egress_if_conversation_became_secret(pending, monkeypatch):
+    from app.workflows import assistant_planner
+
+    conv, owner, _, _ = pending
+    contacted = []
+
+    async def decide(*args, **kwargs):
+        return assistant_planner.AssistantPlan(mode="web", reason="fixture", decided_by="rule")
+
+    async def research(*args, **kwargs):
+        mark(conv)
+        offline.ensure_external_allowed("synthetic research")
+        contacted.append(True)
+
+    monkeypatch.setattr(assistant_planner, "decide", decide)
+    monkeypatch.setattr(cp, "_server_research", research)
+    job = SimpleNamespace(log=lambda *args, **kwargs: None)
+    with pytest.raises(HTTPException) as refusal:
+        asyncio.run(cp._research_for_code(job, {"meta": {"mode": "code"}}, conv, "synthetic",
+                                         {"base_url": "unused", "model": "unused"},
+                                         before_access=lambda: cp._check_opencode_conversation(conv, owner)))
+    assert refusal.value.status_code == 409 and not contacted
+
+
+def test_preflight_receives_only_selected_names_never_pdf_text(admin_client, pending, monkeypatch):
+    from app.workflows import chat_attachments, pdf_import
+
+    conv, _, _, _ = pending
+    docs = chat_attachments._documents_dir(conv)
+    pdf_import.save(docs, "PAST.pdf", b"other bytes", "past-body", 1)
+    chosen = pdf_import.save(docs, "SELECTED.pdf", b"selected bytes", "selected-private-fixture-body", 1)
+    notes = []
+
+    async def route(body, brief, user):
+        notes.append(await asyncio.to_thread(brief))
+        return {"mode": "chat"}
+
+    monkeypatch.setattr(cp, "_route_plan", route)
+    for ids in ([], [chosen, "f"*16]):
+        result = admin_client.post("/api/v1/chat/route", headers=CSRF_HEADERS,
+                                   json={"conversation_id": conv, "content": "synthetic", "attachments": ids})
+        assert result.status_code == 200
+    assert notes == ["", "- SELECTED.pdf"]

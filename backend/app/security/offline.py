@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import contextvars
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Callable, Iterator
 
 _confidential: contextvars.ContextVar[bool] = contextvars.ContextVar("confidential_conversation", default=False)
+_external_guard: contextvars.ContextVar[Callable[[], None] | None] = contextvars.ContextVar(
+    "confidential_external_guard", default=None)
 
 NOTICE = "外部への調査は止めています（秘密の会話）"
 NO_LOCAL_MODEL = "ローカルのモデルが使えないため答えられません（秘密の会話は外部のモデルへ送りません）"
@@ -57,10 +59,32 @@ def enter_confidential() -> None:
     _confidential.set(True)
 
 
+@contextmanager
+def external_guard(check: Callable[[], None] | None) -> Iterator[None]:
+    """Recheck persistent policy at existing external egress chokepoints."""
+    if check is None:
+        yield
+        return
+    previous = _external_guard.get()
+
+    def both() -> None:
+        if previous:
+            previous()
+        check()
+
+    token = _external_guard.set(both)
+    try:
+        yield
+    finally:
+        _external_guard.reset(token)
+
+
 def ensure_external_allowed(what: str) -> None:
     """通信する直前に呼ぶ。秘密の会話のスコープの中なら ExternalResearchBlocked。"""
     if _confidential.get():
         raise ExternalResearchBlocked(f"{NOTICE}: {what}")
+    if guard := _external_guard.get():
+        guard()
 
 
 class LocalModelUnavailable(Exception):
