@@ -55,6 +55,15 @@ class ChatServerError(RuntimeError):
     pass
 
 
+def _require_nonconfidential() -> None:
+    # None of the existing OpenCode transports attests local-only execution.
+    # This is a second boundary, not an alternative to checking the conversation.
+    from app.security.offline import OPENCODE_REFUSAL, in_confidential_scope
+
+    if in_confidential_scope():
+        raise ChatServerError(OPENCODE_REFUSAL)
+
+
 @dataclass
 class Server:
     key: str
@@ -483,6 +492,11 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     プロジェクトが作業場（開発用の箱）なら、その箱の pod の中で起こす（持ち主だけ）。
     network は作業場の起動へ渡す（今は "gateway" だけ。秘密の会話用の "none" を段 2 で足す余地）。
     """
+    _require_nonconfidential()
+    # Reject unsupported modes before looking up an existing server or
+    # resolving the project. The legacy launcher has no isolated mode either.
+    if network != "gateway":
+        raise ChatServerError(f"作業場の network は {network} にまだ対応していません")
     key = server_key(project, owner_user_id)
     box = await asyncio.to_thread(workspace_box, project, owner_user_id)
     lock = _locks.setdefault(key, asyncio.Lock())
@@ -546,6 +560,7 @@ async def resolve_project(project_name: str = "", project_path: str = "") -> Pat
 # ---- API -----------------------------------------------------------------------------------
 
 async def _call(server: Server, method: str, path: str, body: dict | None = None) -> Any:
+    _require_nonconfidential()
     try:
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=30, trust_env=False) as client:
             response = await client.request(method, f"{server.base}{path}", headers=server.headers(),
@@ -590,6 +605,7 @@ async def reply_permission(server: Server, session_id: str, request_id: str, dec
 
 async def events(server: Server) -> AsyncIterator[dict]:
     """/api/event（SSE）のイベントを 1 件ずつ返す。"""
+    _require_nonconfidential()
     timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
     async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False) as client:
         async with client.stream("GET", f"{server.base}/api/event",
@@ -828,6 +844,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     無ければセッションの設定のモデルから読む）。
     戻り値: {"status": "succeeded" | "failed" | "interrupted", "error": str}
     """
+    _require_nonconfidential()
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
     ready = asyncio.Event()
 
