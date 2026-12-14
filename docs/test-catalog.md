@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
+- backend: 456 ファイル、5177 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、554 テスト
 
 ## backend（backend/tests）
@@ -4758,6 +4758,18 @@
 - `test_telling_is_refused_while_opencode_waits_for_an_answer_to_its_question` — 目的: 質問の答え待ちの回へ「途中で伝える」を送っても、止まったままにならない（利用者に理由を返す）。
 - `test_the_chat_server_denies_the_question_tool` — 目的: AI アシスタントの OpenCode は question の道具を使えない（答える欄が無く、実行が止まるため。上の根拠）。
 
+### backend/tests/test_opencode_confidential_boundary.py
+
+目的: 秘密の会話と OpenCode の境界を合成データだけで確かめる。 目的: 既存サーバーの再利用・キュー・許可・再開でも、最新の機密状態と所有者を照合し、新しい本文を送らない。 根拠: 利用者はローカル処理が保証できる場合だけ許可。既存 OpenCode は未隔離。本番への問い合わせをせず拒否を確認する。 評価: HTTP 409/404、サーバーとキューへの送信ゼロ、明示拒否だけ送る。 対象: file:backend/app/integrations/opencode/chat_server.py, file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_queue.py
+
+- `test_unsupported_network_rejected_before_existing_server_lookup`
+- `test_confidential_ensure_checks_before_workspace_lookup`
+- `test_secret_transport_never_creates_http_client`
+- `test_transition_after_server_lookup_denies_approval_but_permits_rejection`
+- `test_permission_foreign_db_owner_or_foreign_server_never_replies`
+- `test_confidential_auxiliary_routes_do_not_restart_or_send_existing_queue`
+- `test_durable_lock_during_turn_preparation_prevents_prompt`
+
 ### backend/tests/test_opencode_dev_tools.py
 
 目的: OpenCode の作業の道具（UI 検証 = Playwright MCP）と、作業の結果（control_deck.report）。 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
@@ -9071,7 +9083,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 668・試験 5731・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9123,8 +9135,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 46 |
-| `auth-access` | 16 | 53 |
+| `assistant` | 7 | 47 |
+| `auth-access` | 16 | 54 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9139,13 +9151,13 @@
 | `models` | 15 | 104 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 30 |
+| `opencode` | 3 | 31 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 104 |
+| `self-update` | 4 | 105 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

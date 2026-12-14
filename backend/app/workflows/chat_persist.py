@@ -605,12 +605,31 @@ MAX_CHANGE_FILES = 200
 MAX_PATCH_CHARS = 200_000
 
 
-def _opencode_meta(conv_id: str, message_id: str, user_id: int) -> dict:
+def _require_public_opencode(conv: Conversation) -> None:
+    if conv.confidential_at is not None:
+        from app.security.offline import OPENCODE_REFUSAL
+
+        raise HTTPException(status_code=409, detail=OPENCODE_REFUSAL)
+
+
+def _check_opencode_conversation(conv_id: str, user_id: int | None, *, deny_only: bool = False) -> None:
+    """An async auxiliary request may not inherit the chat job's confidentiality context."""
+    with SessionLocal() as db:
+        conv = db.get(Conversation, conv_id)
+        if conv is None or conv.owner_user_id != user_id:
+            raise HTTPException(status_code=404, detail="会話が見つかりません")
+        if not deny_only:
+            _require_public_opencode(conv)
+
+
+def _opencode_meta(conv_id: str, message_id: str, user_id: int, *, deny_only: bool = False) -> dict:
     """許可に答えてよい OpenCode の回答か確かめ、その meta を返す（スレッドで呼ぶ。DB は自前で開く）。"""
     with SessionLocal() as db:
         conv = db.get(Conversation, conv_id)
         if conv is None or conv.owner_user_id != user_id:
             raise HTTPException(status_code=404, detail="会話が見つかりません")
+        if not deny_only:
+            _require_public_opencode(conv)
         message = db.get(ChatMessage, message_id)
         if message is None or message.conversation_id != conv_id or message.role != "assistant":
             raise HTTPException(status_code=404, detail="メッセージが見つかりません")
@@ -628,7 +647,8 @@ async def reply_opencode_permission(conv_id: str, message_id: str, request_id: s
     """OpenCode が求めた許可に答える本体（画面の口とコンパニオン機器の口が共通で使う。許可の状態を確かめてから OpenCode へ返す）。"""
     from app.integrations.opencode import chat_server
 
-    meta = await asyncio.to_thread(_opencode_meta, conv_id, message_id, user_id)
+    deny_only = decision == "reject"
+    meta = await asyncio.to_thread(_opencode_meta, conv_id, message_id, user_id, deny_only=deny_only)
     pending = {str(p.get("id")): p for p in meta.get("permissions") or [] if p.get("status") == "pending"}
     if request_id not in pending:
         raise HTTPException(status_code=409, detail="この許可はもう答えられません")
@@ -638,6 +658,9 @@ async def reply_opencode_permission(conv_id: str, message_id: str, request_id: s
     server = await asyncio.to_thread(chat_server.load, str(meta["server_key"]))
     if server is None:
         raise HTTPException(status_code=409, detail="OpenCode のサーバーが止まっています")
+    if server.owner != user_id:
+        raise HTTPException(status_code=404, detail="OpenCode の回が見つかりません")
+    await asyncio.to_thread(_check_opencode_conversation, conv_id, user_id, deny_only=deny_only)
     try:
         await chat_server.reply_permission(server, target_session, request_id, decision)
     except chat_server.ChatServerError as exc:
@@ -667,13 +690,14 @@ def _change_summary(files: list[dict]) -> list[dict]:
             for item in files[:MAX_CHANGE_FILES]]
 
 
-async def _turn_server(meta: dict, user_id: int):
+async def _turn_server(meta: dict, conv_id: str, user_id: int):
     """その回のプロジェクトの OpenCode（止まっていれば起こす）。"""
     from app.integrations.opencode import chat_server
 
     project = Path(str(meta.get("project_path") or ""))
     if not meta.get("opencode_message") or not await asyncio.to_thread(project.is_dir):
         raise HTTPException(status_code=409, detail="この回の変更はもう確かめられません")
+    await asyncio.to_thread(_check_opencode_conversation, conv_id, user_id)
     return await chat_server.ensure(project, user_id)
 
 
@@ -684,7 +708,8 @@ async def opencode_changes(conv_id: str, message_id: str, user: User = Depends(r
 
     meta = await asyncio.to_thread(_opencode_meta, conv_id, message_id, user.id)
     try:
-        server = await _turn_server(meta, user.id)
+        server = await _turn_server(meta, conv_id, user.id)
+        await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
         files = await chat_server.turn_changes(server, str(meta["opencode_session"]), str(meta["opencode_message"]))
     except chat_server.ChatServerError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -728,7 +753,8 @@ async def opencode_revert(conv_id: str, body: OpenCodeRevertBody, request: Reque
                 raise HTTPException(status_code=409, detail="作業が終わってから取り消してください")
             if latest != body.message_id or meta.get("reverted"):
                 raise HTTPException(status_code=409, detail="取り消せるのは最新の OpenCode の回だけです")
-            server = await _turn_server(meta, user.id)
+            server = await _turn_server(meta, conv_id, user.id)
+            await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
             await chat_server.revert_turn(server, str(meta["opencode_session"]), str(meta["opencode_message"]))
         except chat_server.ChatServerError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -780,10 +806,7 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:
         raise HTTPException(status_code=404, detail="会話が見つかりません")
-    if conv.confidential_at is not None:
-        from app.security import offline
-
-        raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
+    _require_public_opencode(conv)
     rows = db.execute(select(ChatMessage).where(
         ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
         ChatMessage.status.in_(("canceled", "interrupted", "failed")),
@@ -812,6 +835,9 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
 
         server = await asyncio.to_thread(chat_server.load, str(meta["server_key"]))
         if server is not None:
+            if server.owner != user.id:
+                raise HTTPException(status_code=404, detail="OpenCode の回が見つかりません")
+            await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
             try:
                 still = await chat_server.session_is_active(server, str(meta["opencode_session"]))
             except chat_server.ChatServerError:
@@ -827,6 +853,7 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
     if todo_lines:
         content += "\n\n## 前回の ToDo\n" + "\n".join(todo_lines)
     send = SendBody(content=content, mode="code", code_project_path=str(meta["project_path"]))
+    await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
     result = await _start_send(db, conv, send, user.id)
 
     def mark_resumed() -> None:
@@ -1501,6 +1528,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
             await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
+            async def check_code_owner() -> None:
+                await asyncio.to_thread(_check_opencode_conversation, conv_id, job.owner_user_id)
+
+            await check_code_owner()
             server = await chat_server.ensure(project, job.owner_user_id)
             session_id, previous_project = await asyncio.to_thread(_last_code_session, project)
             # セッションは作った時の作業フォルダで動き続ける。フォルダを変えたら作り直す
@@ -1508,6 +1539,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             moved = bool(previous_project and not _same_folder(previous_project, project))
             fresh_session = not (session_id and await chat_server.session_exists(server, session_id))
             if fresh_session:
+                await check_code_owner()
                 session_id = await chat_server.create_session(server, query[:60])
             # 添付した圧縮ファイルをプロジェクトへ展開し、どこに何を置いたかを依頼の前に付ける
             archive_notes: list[str] = []
@@ -1603,12 +1635,14 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
             async def steer(text: str) -> None:
                 # 終わりかけの回へ送ると、次の実行の出力を画面で受け取れない
+                await check_code_owner()
                 if not await chat_server.session_is_active(server, session_id):
                     raise chat_server.ChatServerError("この回はもう終わりました")
                 # 質問への答えを待っている最中は、伝えた文が質問の答えにならず、実行が先へ進まない
                 if any(t.get("name") == "question" and t.get("status") == "running" for t in tools):
                     raise chat_server.ChatServerError(
                         "OpenCode が質問の答えを待っています。回答を止めて、あらためて送ってください")
+                await check_code_owner()
                 await chat_server.steer_turn(server, session_id, text)
                 timeline.append({"k": "n", "text": text})
                 job.log("steer", text=text)
@@ -1620,6 +1654,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 if not message_id:
                     return
                 try:
+                    await check_code_owner()
                     files = await asyncio.wait_for(chat_server.turn_changes(server, session_id, message_id), 10)
                     changes = _change_summary(files)
                     if changes:
@@ -1635,6 +1670,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 """1 ターンの終わりに、作業場の未コミットの変更を箱の中でコミットする（成功・失敗・止めた、どれでも）。
                 保存に失敗しても回答の保存は止めない。ディスクの空きが下回れば会話へ 1 行出す。"""
                 if not server.workspace:
+                    return
+                try:
+                    await check_code_owner()
+                except HTTPException:
                     return
                 from app.maintenance import sandbox as _sandbox, workspace_media, workspaces
 
@@ -1739,6 +1778,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 buf["meta"]["model_ref"] = choice.ref
                 if chat_server._session_models.get((server.key, session_id)) != choice.ref:
                     try:
+                        await check_code_owner()
                         await chat_server.switch_model(server, session_id, choice.ref)
                     except chat_server.ChatServerError as exc:
                         logger.warning("OpenCode のモデルを %s へ切り替えられませんでした: %s", choice.ref, exc)
@@ -1750,11 +1790,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 # チェーンで切り替えた後のモデルの窓（統計の 5K/20K の分母が実際のモデルに追随する）
                 chain_context_max: int | None = None
                 while True:
+                    await check_code_owner()
                     result = await chat_server.run_turn(server, session_id, query, on_text=on_text,
                                                         on_reasoning=on_reasoning, on_tool=on_tool,
                                                         on_permission=on_permission,
                                                         agent=params.get("code_agent", "build"), on_status=on_status,
-                                                        context_max=chain_context_max,
+                                                        context_max=chain_context_max, before_prompt=check_code_owner,
                                                         **({"files": image_files} if image_files else {}))
                     if result["status"] != "failed" or not chain or model_index + 1 >= len(chain):
                         break
@@ -1765,6 +1806,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     model_index += 1
                     next_model = chain[model_index]
                     try:
+                        await check_code_owner()
                         await chat_server.switch_model(server, session_id, next_model)
                     except chat_server.ChatServerError as exc:
                         logger.warning("OpenCode のモデルを %s へ切り替えられませんでした: %s", next_model, exc)

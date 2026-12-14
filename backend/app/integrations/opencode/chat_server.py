@@ -835,7 +835,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                    on_reasoning: Callable[[str], Awaitable[None]],
                    on_tool: Callback, on_permission: Callback, agent: str = "build",
                    on_status: Callback | None = None, files: list[dict] | None = None,
-                   context_max: int | None = None) -> dict:
+                   context_max: int | None = None,
+                   before_prompt: Callable[[], Awaitable[None]] | None = None) -> dict:
     """1 回分の発言を送り、終わるまでイベントを呼び出し元へ渡す。中断されたら OpenCode も止める。
 
     子エージェント（このセッションから作られた別セッション）の許可の問い合わせも渡す
@@ -972,6 +973,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
 
                 context_max = await asyncio.to_thread(provider.model_context_window, str(ref["id"]))
         # 画像は data: の URI で発言に添付する（OpenCode が読み、画像を受け取れるモデルにそのまま渡す）
+        if before_prompt is not None:
+            await before_prompt()
         prompted = await _call(server, "POST", f"/api/session/{session_id}/prompt",
                                {"text": text, **({"files": files} if files else {})})
         message_id = str((prompted or {}).get("id") or "")   # この回の変更を調べる・取り消す目印
