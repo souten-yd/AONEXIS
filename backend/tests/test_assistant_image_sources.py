@@ -189,8 +189,9 @@ def test_local_tool_result_becomes_downloadable_reply_image(admin_client, monkey
     """Run the real local chat tool loop/checkpoint and retrieve the resulting raster."""
     from app.database import SessionLocal
     from app.models import ChatMessage, Conversation
+    from app.knowledge import store as knowledge_store
     from app.models_mgmt.runtime_provider import RuntimeChunk
-    from app.workflows import chat_persist, rag
+    from app.workflows import chat_persist, chat_tools, rag
     from tests.conftest import CSRF_HEADERS
 
     url = "/api/v1/chat/conversations"
@@ -216,7 +217,9 @@ def test_local_tool_result_becomes_downloadable_reply_image(admin_client, monkey
                     "id": "image-1", "name": sources.MEDIA_TOOL_NAME, "arguments": '{"prompt":"A red kite"}',
                 }])
             else:
-                assert request.tools is None
+                remaining = {item["function"]["name"] for item in request.tools or []}
+                assert sources.MEDIA_TOOL_NAME not in remaining
+                assert chat_tools.SEARCH_KNOWLEDGE in remaining
                 assert any("返答に添付しました" in str(m.get("content")) for m in request.messages if m["role"] == "tool")
                 yield RuntimeChunk("content", content="赤い凧を作りました。")
 
@@ -239,6 +242,7 @@ def test_local_tool_result_becomes_downloadable_reply_image(admin_client, monkey
 
     monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda _base: Provider())
     monkeypatch.setattr(chat_persist, "_context_max", context)
+    monkeypatch.setattr(knowledge_store, "has_shared_collections", lambda: True)
     monkeypatch.setattr(rag, "collection_exists", lambda _collection: False)
     monkeypatch.setattr(sources.execution, "create_agent_tool_job", create)
     monkeypatch.setattr(sources.execution, "wait_agent_tool_job", wait)
