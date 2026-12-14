@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from copy import deepcopy
@@ -163,7 +164,10 @@ def test_output_staging_commit_is_job_and_export_grant_scoped(runtime_files):
         json={"path": str(destination), "kind": "export"}, headers=CSRF_HEADERS,
     ).json()
     job_id, job_token = create_job(client, tokens, user_id)
-    payload = b"generated image"
+    # 実際の PNG。将来の会話の画像表示は、この commit receipt を再利用する。
+    payload = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+    )
     created = client.post(
         "/api/v1/addon-runtime/fake-addon/files/outputs",
         json={
@@ -188,9 +192,36 @@ def test_output_staging_commit_is_job_and_export_grant_scoped(runtime_files):
         headers=headers(job_token),
     )
     assert committed.status_code == 200, committed.text
-    assert committed.json()["asset_id"].startswith("asset:")
-    assert str(root) not in committed.text and "path" not in committed.json()
+    receipt = committed.json()
+    assert receipt["asset_id"].startswith("asset:")
+    assert receipt["job_id"] == job_id
+    assert receipt["name"] == "result.png"
+    assert receipt["size"] == len(payload)
+    assert receipt["content_type"] == "image/png"
+    assert str(root) not in committed.text and "path" not in receipt
     assert (destination / "result.png").read_bytes() == payload
+
+    from app.addon_runtime import grants
+
+    context = {"addon_id": "fake-addon", "owner_user_id": user_id, "job_id": job_id}
+    assert grants.committed_image_receipt(receipt["asset_id"], **context) == receipt
+    for override in (
+        {"addon_id": "other-addon"},
+        {"owner_user_id": user_id + 1},
+        {"job_id": "not-this-job"},
+    ):
+        with pytest.raises(grants.GrantError, match="見つかりません"):
+            grants.committed_image_receipt(receipt["asset_id"], **(context | override))
+    for invalid_id in ("asset:../../not-an-asset", output_id, "asset:grant:" + output_id):
+        with pytest.raises(grants.GrantError, match="見つかりません"):
+            grants.committed_image_receipt(invalid_id, **context)
+    record = grants.data_dir() / "addon-assets" / (receipt["asset_id"][6:] + ".json")
+    value = json.loads(record.read_text(encoding="utf-8"))
+    for override in ({"content_type": "image/svg+xml"}, {"size": 0}, {"name": "../other.png"}):
+        record.write_text(json.dumps(value | override), encoding="utf-8")
+        with pytest.raises(grants.GrantError, match="メタデータが不正"):
+            grants.committed_image_receipt(receipt["asset_id"], **context)
+    record.write_text(json.dumps(value), encoding="utf-8")
 
 
 def test_output_commit_does_not_cross_device_replace_the_central_staging_file(
