@@ -488,8 +488,9 @@ class SendBody(BaseModel):
     searxng_url: str = ""
     deep_depth: str = "deep"
     deep_sources: list[str] = Field(
-        default_factory=lambda: ["web", "academic", "github", "direct", "rag"], max_length=8,
+        default_factory=lambda: ["web", "academic", "github", "direct"], max_length=8,
     )
+    deep_conversation_materials: bool = False  # 今回だけ過去資料を検索する
     system: str = "あなたは Control Deck の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
     # 会話モード（声）で送った発言の回答傾向（voice_style.STYLES）。空なら通常の文字の会話
@@ -1234,9 +1235,29 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
     from app.security.offline import confidential_scope
 
-    secret = await asyncio.to_thread(_is_confidential_conv, conv_id)
-    with confidential_scope(secret):
-        return await _run_chat_job_impl(job, assistant_id, conv_id, history, params)
+    def finish_if_pending(status: str, error: str) -> None:
+        # 初期準備で失敗した場合も、同一所有者・会話・応答・ジョブだけを端末化する。
+        with SessionLocal() as db:
+            db.query(ChatMessage).filter(
+                ChatMessage.id == assistant_id, ChatMessage.conversation_id == conv_id,
+                ChatMessage.role == "assistant", ChatMessage.status == "generating",
+                ChatMessage.job_id == job.id,
+                select(Conversation.id).where(Conversation.id == conv_id,
+                                               Conversation.owner_user_id == job.owner_user_id).exists(),
+            ).update({"status": status, "error": error})
+            db.commit()
+
+    try:
+        secret = await asyncio.to_thread(_is_confidential_conv, conv_id)
+        with confidential_scope(secret):
+            return await _run_chat_job_impl(job, assistant_id, conv_id, history, params)
+    except asyncio.CancelledError:
+        await asyncio.to_thread(finish_if_pending, "canceled", "キャンセルされました")
+        raise
+    except Exception as exc:
+        message = str(exc.detail) if isinstance(exc, HTTPException) else "応答の準備に失敗しました"
+        await asyncio.to_thread(finish_if_pending, "failed", message)
+        raise
 
 
 def _code_model_choice(server, params: dict):
@@ -1968,8 +1989,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if mode == "research":
                 search_history = await _server_research(job, buf, conv_id, query, params, plan, _recent_text(history))
             else:
-                search_history = await _server_search(job, buf, conv_id, mode, query, params, checkpoint,
-                                                      recent=_recent_text(history))
+                with _offline.external_guard(check_dialog_state):
+                    search_history = await _server_search(job, buf, conv_id, mode, query, params, checkpoint,
+                                                          recent=_recent_text(history))
             if search_history is None and (buf.get("meta") or {}).get("mode") == "deep_plan":   # 計画の確認: 計画を見せて止まる（調査はまだ）
                 await asyncio.to_thread(checkpoint, True, "completed")
                 await asyncio.to_thread(_maybe_title, conv_id)
@@ -2465,14 +2487,17 @@ async def _server_search(
         # 依頼の理解 → 時の解決 → 検索語 → 選別 → 本文で日付を確認 → 足りない観点だけ追加（research_intent。research モードと同じ流れ）
         return await _intent_research(job, buf, conv_id, mode, query, params, recent, checkpoint_fn)
 
-    # web / deep 共通の Web 検索パラメータ
+    sources = [value for value in (params.get("deep_sources") or []) if value != "rag"]
+    allow_history = not params.get("attachments") and (
+        params.get("deep_conversation_materials") is True or _asks_for_previous_materials(query))
+    if allow_history:
+        sources = [*(sources or ["web", "academic", "github", "direct"]), "rag"]
     sb = cr.SearchBody(query=query, mode=mode, engine=params.get("engine", "searxng"),
                        searxng_url=params.get("searxng_url", ""),
                        base_url=params["base_url"], model=params["model"],
                        depth=params.get("deep_depth", "deep"),
-                       source_types=params.get("deep_sources") or [],
-                       rag_collection=conversation_collection(conv_id) if not params.get("attachments") and (
-                           "rag" in (params.get("deep_sources") or []) or _asks_for_previous_materials(query)) else "",
+                       source_types=sources,
+                       rag_collection=conversation_collection(conv_id) if allow_history else "",
                        local_project_path=params.get("code_project_path", ""))
     # deep: 既存の Deep サーチ（分解→収集→引用付きレポート）をサーバー側で実行
     def deep_progress(phase: str, label: str, iteration: int, details: dict) -> None:
@@ -3040,6 +3065,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "chat_model": chat_model, "model_explicit": body.model_explicit,
               "engine": body.engine, "searxng_url": body.searxng_url,
               "deep_depth": body.deep_depth, "deep_sources": body.deep_sources,
+              "deep_conversation_materials": body.deep_conversation_materials,
               # 未指定ならモデル個別設定へ委ねる（共通設定で一律に縛らない）
               # 会話モードは待たせないため、思考を指定していなければ切る（声の会話で数十秒黙らない）
               "thinking": body.thinking or ("off" if body.voice_style and body.mode != "code" else ""),

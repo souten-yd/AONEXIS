@@ -593,10 +593,116 @@ def test_deep_keeps_shared_knowledge_and_requires_explicit_conversation_rag(pend
     monkeypatch.setattr(cp, "_deep_plan_step", plan)
     monkeypatch.setattr(cr, "_deep_search", search)
     task = SimpleNamespace(log=lambda *args, **kwargs: None)
-    for sources, attachments in ((["knowledge"], []), (["knowledge", "rag"], []),
-                                 (["knowledge", "rag"], ["1234567890abcdef"])):
-        asyncio.run(cp._server_search(task, {}, conv, "deep", "synthetic", {
-            "base_url": "unused", "model": "unused", "deep_sources": sources, "attachments": attachments,
+    fixtures = (
+        (["knowledge"], [], False, "synthetic", (["knowledge"], "")),
+        (["knowledge", "rag"], [], False, "synthetic", (["knowledge"], "")),
+        (["knowledge", "rag"], [], True, "synthetic", (["knowledge", "rag"], f"chat-{conv}")),
+        (["knowledge", "rag"], ["1234567890abcdef"], True, "synthetic", (["knowledge"], "")),
+        (["knowledge"], [], False, "過去の添付資料を探して", (["knowledge", "rag"], f"chat-{conv}")),
+    )
+    for sources, attachments, explicit, query, _ in fixtures:
+        asyncio.run(cp._server_search(task, {}, conv, "deep", query, {
+            "base_url": "unused", "model": "unused", "deep_sources": sources,
+            "attachments": attachments, "deep_conversation_materials": explicit,
         }))
-    assert planned == [(["knowledge"], ""), (["knowledge", "rag"], f"chat-{conv}"),
-                       (["knowledge", "rag"], "")]
+    assert planned == [expected for *_, expected in fixtures]
+
+
+@pytest.mark.parametrize("match", ["exact", "owner", "job"])
+def test_preparation_failure_terminalizes_only_owned_job_row(pending, monkeypatch, match):
+    conv, owner, mid, _ = pending
+    with SessionLocal() as db:
+        db.get(ChatMessage, mid).job_id = "assigned"
+        db.commit()
+
+    async def fail(*args):
+        raise HTTPException(409, "synthetic preparation failure")
+
+    monkeypatch.setattr(cp, "_run_chat_job_impl", fail)
+    job = SimpleNamespace(id="wrong" if match == "job" else "assigned",
+                          owner_user_id=owner + (match == "owner"))
+    with pytest.raises(HTTPException):
+        asyncio.run(cp._run_chat_job(job, mid, conv, [], {}))
+    with SessionLocal() as db:
+        row = db.get(ChatMessage, mid)
+        assert row.status == ("failed" if match == "exact" else "generating")
+
+
+@pytest.mark.parametrize("explicit, attachments, permitted", [(False, [], False), (True, [], True),
+                                                            (True, ["1234567890abcdef.text"], False)])
+def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
+    pending, monkeypatch, explicit, attachments, permitted,
+):
+    from app.models_mgmt import runtime_policy, runtime_provider
+    from app.workflows import chat_router, deep_research, engine, rag, research_keys, research_tools
+
+    conv, _, _, _ = pending
+    sent = []
+    rag_reads = []
+
+    async def noop(*args, **kwargs):
+        return {"restore_reason": "fixture"}
+
+    async def fake_rag(collection, *args, **kwargs):
+        assert collection == f"chat-{conv}"
+        rag_reads.append(collection)
+        return {"matches": [{"context": "HISTORY_BODY_CANARY"}]}
+
+    async def shared(*args, **kwargs):
+        return [{"title": "Shared", "snippet": "SHARED_KNOWLEDGE_CANARY", "source": "Knowledge"}]
+
+    async def fake_model(messages, base, *args, **kwargs):
+        assert base == "https://fixture.invalid/v1"
+        sent.append(json.dumps(messages, ensure_ascii=False))
+        return "検証結果。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+
+    async def run(*args, complete, specialized_search, requested_source_types, **kwargs):
+        # 実際の Deep 情報源ハンドラーとレポート組み立てを使う。探索・外部通信だけを置換。
+        sources = []
+        for kind in requested_source_types:
+            sources.extend(await specialized_search(kind, "fixture search", 2))
+        report, _ = await deep_research._synthesize(
+            "fixture", deep_research.DeepPlan(objective="fixture", sub_questions=["one", "two"],
+                                              search_queries=["fixture", "evidence"]),
+            sources, deep_research.DeepAssessment(sufficient=True), [], complete,
+            max_context_chars=12000, max_report_tokens=8192,
+        )
+        return {"report": report, "research": {}}
+
+    monkeypatch.setattr(engine, "_load_secrets", lambda: {})
+    monkeypatch.setattr(cp, "_deep_plan_step", _skip_deep_plan)
+    monkeypatch.setattr(runtime_provider, "resolve_target", lambda base, model: (base, model))
+    monkeypatch.setattr(runtime_policy, "prepare_deep_research_context", noop)
+    monkeypatch.setattr(runtime_policy, "restore_deep_research_context", noop)
+    monkeypatch.setattr(runtime_policy, "get_policy", lambda: SimpleNamespace(deep_research=SimpleNamespace(
+        auto_from_context=False, evidence_context_chars=12000, max_report_tokens=8192, timeout_seconds=3)))
+    monkeypatch.setattr(research_keys, "flag", lambda *args: False)
+    monkeypatch.setattr(rag, "collection_exists", lambda *_: True)
+    monkeypatch.setattr(rag, "search", fake_rag)
+    monkeypatch.setattr(research_tools, "knowledge_search", shared)
+    monkeypatch.setattr(chat_router, "_llm", fake_model)
+    monkeypatch.setattr(deep_research, "run_deep_research", run)
+
+    asyncio.run(cp._server_search(SimpleNamespace(log=lambda *a, **kw: None), {}, conv, "deep", "fixture", {
+        "base_url": "https://fixture.invalid/v1", "model": "fixture", "deep_sources": ["knowledge", "rag"],
+        "deep_conversation_materials": explicit, "attachments": attachments,
+    }))
+    assert sent and any("SHARED_KNOWLEDGE_CANARY" in prompt for prompt in sent)
+    assert bool(rag_reads) is permitted
+    assert any("HISTORY_BODY_CANARY" in prompt for prompt in sent) is permitted
+
+
+async def _skip_deep_plan(*args, **kwargs):
+    return False
+
+
+
+def test_deep_queue_does_not_merge_different_one_shot_history_consent():
+    from app.workflows.chat_queue import _groups
+
+    options = {"mode": "deep", "deep_sources": ["knowledge", "rag"]}
+    ordinary = SimpleNamespace(content="通常の調査", body_json=json.dumps(options))
+    explicit = SimpleNamespace(content="通常の調査", body_json=json.dumps({**options, "deep_conversation_materials": True}))
+    requested = SimpleNamespace(content="過去の添付資料を探して", body_json=json.dumps(options))
+    assert _groups([ordinary, explicit, requested]) == [[ordinary], [explicit], [requested]]
+    assert _groups([ordinary, ordinary]) == [[ordinary, ordinary]]

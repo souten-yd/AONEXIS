@@ -77,7 +77,9 @@ def _groups(items: list[ChatQueuedRequest]) -> list[list[ChatQueuedRequest]]:
             head = json.loads(groups[-1][0].body_json or "{}")
             length = sum(len(i.content) + 2 for i in groups[-1])
             count = sum(len(json.loads(i.body_json or "{}").get("attachments", [])) for i in groups[-1])
-            if _same_way(head, body) and length + len(item.content) <= 32000 and count + attachments <= 8:
+            same_history_intent = cp._asks_for_previous_materials(groups[-1][0].content) == (
+                cp._asks_for_previous_materials(item.content))
+            if same_history_intent and _same_way(head, body) and length + len(item.content) <= 32000 and count + attachments <= 8:
                 groups[-1].append(item)
                 continue
         groups.append([item])

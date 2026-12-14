@@ -123,8 +123,9 @@ export default function AssistantChat() {
   const engine = "searxng";
   const searxngUrl = "";
   const [deepDepth, setDeepDepth] = useState<string>(saved.deepDepth || "deep");
+  const [deepHistoryFor, setDeepHistoryFor] = useState<string | null>(null);
   const [deepSources, setDeepSources] = useState<string[]>(
-    Array.isArray(saved.deepSources) ? saved.deepSources : ["web", "academic", "github", "direct", "rag"],
+    Array.isArray(saved.deepSources) ? saved.deepSources.filter((item: string) => item !== "rag") : ["web", "academic", "github", "direct"],
   );
   const [deepProjectPath, setDeepProjectPath] = useState<string>(saved.deepProjectPath || "");
   const [runTarget, setRunTarget] = useState<number | "">("");
@@ -147,6 +148,7 @@ export default function AssistantChat() {
   }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [convId, setConvId] = useState<string>(() => new URLSearchParams(window.location.search).get("conversation") || (readAsk(window.location.search) ? "" : localStorage.getItem(LS_CONV)) || "");   // 通知から開くとその会話
+  useEffect(() => { setDeepHistoryFor(null); }, [convId]);
   const [conversationTitle, setConversationTitle] = useState(NEW_CHAT_TITLE);
   const [resolvedDecision, setResolvedDecision] = useState<AssistantPlan | null>(null);
   const [routing, setRouting] = useState(false);
@@ -1279,11 +1281,12 @@ export default function AssistantChat() {
         ? { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
           attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
         : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: baseUrl, model, engine,
-          searxng_url: searxngUrl, attachments: selectedMedia, deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
+          searxng_url: searxngUrl, attachments: selectedMedia, deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
           code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
       try {
         await api(`/chat/conversations/${cid}/queue`, { method: "POST", json: { ...json, hold } });
         if (choice === "investigate") finishOneShot();
+        setDeepHistoryFor(null);
         setInput("");
         setAttachments([]);
       } catch (e) {
@@ -1325,7 +1328,7 @@ export default function AssistantChat() {
           json: {
             content: text, mode: selectedMode, plan: selectedPlan, base_url: baseUrl, model,
             engine, searxng_url: searxngUrl, attachments: selectedMedia,
-            deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
+            deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
             code_project_path: deepSources.includes("local_code") ? deepProjectPath : "",
             // 自動で OpenCode に任せるときの作業フォルダ（既存のプロジェクトを選んでいるときだけ。新しくは作らない）
             code_project: codeProject !== "__new__" && codeProject !== "__folder__" && !codeProject.startsWith(WS_PREFIX) && codeProject !== WS_NEW ? codeProject : "",
@@ -1333,6 +1336,7 @@ export default function AssistantChat() {
           },
         });
         if (choice === "investigate") finishOneShot();
+        setDeepHistoryFor(null);
         setAttachments([]);
         qc.invalidateQueries({ queryKey: ["chat-conversations"] });   // 話し始めたらすぐ題名を出す
         if (res.user_message_id) {
@@ -1359,6 +1363,7 @@ export default function AssistantChat() {
         });
         setAttachments((prev) => prev.filter((a) => !selectedCodeAttachments.includes(a.id)));
         if (choice === "investigate") finishOneShot();
+        setDeepHistoryFor(null);
         setResolvedDecision(null);
         qc.invalidateQueries({ queryKey: ["opencode-projects"] });
         qc.invalidateQueries({ queryKey: ["chat-conversations"] });
@@ -2165,7 +2170,7 @@ export default function AssistantChat() {
                   <div className="flex flex-wrap gap-1.5">
                     {[
                       ["web", "Web / PDF"], ["academic", "学術"], ["github", "GitHub"],
-                      ["direct", "直接URL"], ["rag", "添付 / RAG"], ["local_code", "ローカルコード"],
+                      ["direct", "直接URL"], ["knowledge", "一般のナレッジ"], ["local_code", "ローカルコード"],
                       ["patent", "特許"], ["market", "市場"],
                     ].map(([value, label]) => (
                       <label key={value} className="flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
@@ -2180,7 +2185,12 @@ export default function AssistantChat() {
                       </label>
                     ))}
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">添付PDF・文書は会話RAGから再利用します。ローカルコードは許可root配下を読み取り専用で静的解析します。</p>
+                  <label className="mt-2 flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={deepHistoryFor === (convId || "")}
+                      onChange={(event) => setDeepHistoryFor(event.target.checked ? (convId || "") : null)} />
+                    今回だけ、この会話の過去資料も探す
+                  </label>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">今回選んだ添付はDeep調査の証拠に未対応です（過去資料への切り替えも行いません）。ローカルコードは許可したフォルダを読み取り専用で調べます。</p>
                 </fieldset>
               </div>
             )}
@@ -2413,7 +2423,7 @@ export default function AssistantChat() {
             </div>
           )}
           <input ref={fileInputRef} type="file" multiple className="hidden"
-            accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.py,.js,.ts,.tsx,.jsx,.java,.go,.rs,.c,.cpp,.h,.sh,.html,.css,.toml,.sql,.zip,.7z,.rar,.tar,.tgz,.tar.gz,.tbz2,.tar.bz2,.txz,.tar.xz"
+            accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.csv,.tsv,.md,.log,.json,.jsonl,.yaml,.yml,.xml,.html,.css,.py,.js,.ts,.sh,.sql,.toml,.ini,.zip,.7z,.rar,.tar,.tgz,.tar.gz,.tbz2,.tar.bz2,.txz,.tar.xz"
             onChange={(e) => { const picked = Array.from(e.target.files ?? []); e.target.value = ""; void attachFiles(picked); }} />
           {/* 入力カード（上が本文、下が道具の行: 添付・機能・音声・送信）。状態は
               カードの下に固定高で置き、表示が変わっても入力位置を動かさない。 */}

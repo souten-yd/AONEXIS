@@ -126,7 +126,7 @@ class SearchBody(BaseModel):
     model: str = "llama3.2"
     api_key: str = ""
     depth: str = "deep"  # quick | standard | deep | exhaustive | custom
-    source_types: list[str] = Field(default_factory=list, max_length=8)
+    source_types: list[str] = Field(default_factory=list, max_length=9)
     rag_collection: str = Field(default="", max_length=128)
     local_project_path: str = Field(default="", max_length=4096)
     conversation_id: str = Field(default="", max_length=64)   # 秘密の会話なら、外部の検索をしない
