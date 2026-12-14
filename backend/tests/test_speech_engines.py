@@ -16,7 +16,8 @@ from tests.conftest import CSRF_HEADERS
 
 @pytest.fixture()
 def speech_data(monkeypatch, tmp_path):
-    from app.speech import settings, supertonic
+    from app.speech import irodori, settings, supertonic
+    monkeypatch.setattr(irodori, "data_dir", lambda: tmp_path)
 
     monkeypatch.setattr(supertonic, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)
@@ -150,7 +151,7 @@ def test_tts_returns_wav_and_validates_input(admin_client, speech_data, monkeypa
 def test_engine_list_has_both_asr_and_tts(admin_client, speech_data):
     body = admin_client.get("/api/v1/speech/engines").json()
     assert {engine["id"]: engine["kind"] for engine in body["engines"]} == {
-        "haas": "asr", "parakeet-en": "asr", "auto-ja-en": "asr", "whisper": "asr", "supertonic-3": "tts"}
+        "haas": "asr", "parakeet-en": "asr", "auto-ja-en": "asr", "whisper": "asr", "supertonic-3": "tts", "irodori-mf": "tts"}
     assert {k: body["selected"][k] for k in ("asr", "tts", "tts_voice", "tts_speed")} == {
         "asr": "haas", "tts": "supertonic-3", "tts_voice": "F1", "tts_speed": 1.05}
     assert body["selected"]["input_filter"]["preset"] == "recommended" and body["selected"]["input_filter"]["vad"] is True
@@ -211,3 +212,100 @@ def test_speech_engines_can_be_uninstalled(admin_client, monkeypatch, tmp_path):
     assert admin_client.post("/api/v1/speech/engines/supertonic-3/uninstall", headers=CSRF_HEADERS).status_code == 200
     assert called == [True]
     assert admin_client.post("/api/v1/speech/engines/nope/uninstall", headers=CSRF_HEADERS).status_code == 404
+
+
+def test_meanflow_is_local_and_independent(admin_client, speech_data, monkeypatch):
+    """GPU 生成中の会話向け。Supertonic の声・速さ・品質・リモート経路を流用しない。"""
+    from app.speech import irodori
+    from app.workflows.voice_style import voice_gender
+
+    base = "/api/v1/speech/"
+    put = lambda **kw: admin_client.put(base + "engines", headers=CSRF_HEADERS, json=kw)
+    speak = lambda **kw: admin_client.post(base + "tts", headers=CSRF_HEADERS, json=kw)
+    assert put(tts="irodori-mf", irodori_speed=1.25, irodori_style="明るく").status_code == 200
+    assert voice_gender() is None
+    assert speak(text="やあ").status_code == 409
+    for change in [{"irodori_steps": 17}, {"irodori_speed": 0}, {"irodori_style": "x" * 121}]:
+        assert put(**change).status_code == 422
+    monkeypatch.setattr(irodori, "ready", lambda: True)
+
+    async def generate(*args):
+        assert args == ("こんにちは", 1.25, 4, "明るく", True)
+        return b"RIFF-wave"
+
+    monkeypatch.setattr(irodori, "_generate", generate)
+    result = speak(text="こんにちは")
+    assert result.headers["x-speech-engine"] == "irodori-mf" and result.content == b"RIFF-wave"
+    assert speak(text="a" * 301).status_code == 422
+    assert speak(text="x", voice="F1").status_code == 422
+    selected = put(tts="supertonic-3").json()["selected"]
+    assert selected["tts_speed"] == 1.05 and selected["tts_steps"] == 8
+    assert selected["irodori_speed"] == 1.25
+
+
+def test_meanflow_copies_cast_sample(admin_client, speech_data, monkeypatch):
+    """確認済みの採用音声を独立保存。元の差し替えや解除で相手のファイルを変更しない。"""
+    import wave
+    from app.project_lab import cast_store, cast_presets
+    from app.speech import irodori
+
+    project = speech_data / "project"
+    sample = project / ".controldeck/cast/adopted/test/voice-sample.wav"
+    sample.parent.mkdir(parents=True)
+    with wave.open(str(sample), "wb") as dest:
+        dest.setparams((1, 2, 16000, 0, "NONE", ""))
+        dest.writeframes(bytes(32000))
+    monkeypatch.setattr(cast_store, "project_dir", lambda _: project)
+    preset = {"version": 1, "sample": str(sample.relative_to(project))}
+    monkeypatch.setattr(cast_presets, "load_preset", lambda *_: preset)
+    url = "/api/v1/speech/irodori/reference"
+    change = lambda **kw: admin_client.put(url, headers=CSRF_HEADERS, json={"project": "demo", "person": "test", **kw})
+    assert change(version=1).status_code == 422
+    assert change(version=2, rights_confirmed=True).status_code == 422
+    assert change(version=1, rights_confirmed=True).status_code == 200
+    original = sample.read_bytes()
+    sample.write_bytes(b"invalid")
+    assert change(version=1, rights_confirmed=True).status_code == 422
+    preset["sample"] = "../escape.wav"
+    assert change(version=1, rights_confirmed=True).status_code == 422
+    assert irodori.reference().read_bytes() == original
+    assert admin_client.delete(url, headers=CSRF_HEADERS).status_code == 200
+    assert not irodori.reference().exists() and sample.read_bytes() == b"invalid"
+    upload = lambda data, ok: admin_client.post(
+        url, headers=CSRF_HEADERS, files={"audio": ("test.wav", data, "audio/wav")}, data={"rights_confirmed": ok})
+    assert upload(original, False).status_code == 422
+    assert upload(b"bad", True).status_code == 422
+    assert upload(original, True).status_code == 200
+    assert irodori.reference().read_bytes() == original
+
+def test_meanflow_reinstall_invalidates_readiness_after_preflight(speech_data, monkeypatch):
+    """目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
+    対象: file:backend/app/speech/irodori.py
+    """
+    from app.jobs.service import Job
+    from app.speech import irodori, supertonic
+
+    root = irodori.root()
+    marker = root / f"verified-{irodori.SOURCE}-{irodori.REVISION}"
+    for path in (root / "venv/bin/python", root / "mf/irodori_tts/inference_runtime.py", marker):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(irodori, "_targets", lambda: iter(()))
+    job = Job("test-reinstall", "speech.install", "Irodori")
+    assert irodori.ready()
+
+    def deny(_label):
+        raise PermissionError("offline policy")
+    monkeypatch.setattr(irodori, "ensure_external_allowed", deny)
+    with pytest.raises(PermissionError, match="offline policy"):
+        asyncio.run(irodori._prepare(job))
+    assert irodori.ready()
+
+    async def fail_runtime(*_args, **_kwargs):
+        assert not marker.exists()
+        raise RuntimeError("runtime setup failed")
+    monkeypatch.setattr(irodori, "ensure_external_allowed", lambda _label: None)
+    monkeypatch.setattr(supertonic, "_run", fail_runtime)
+    with pytest.raises(RuntimeError, match="runtime setup failed"):
+        asyncio.run(irodori._prepare(job))
+    assert not irodori.ready()
