@@ -125,3 +125,27 @@ test("CPU rerankers are installed and chosen in Models > Embed / Reranker", asyn
   await page.goto("/settings/features");
   await expect(page.locator("#feature-ruri-reranker")).toHaveCount(0);
 });
+
+test("irodori-cpu offers cast, WAV, and private mic choices at iPhone width", async ({ page, context }) => {
+  // Production LAN HTTP is not a secure mic context; a mobile user must still see the WAV fallback.
+  await page.addInitScript(() => { Object.defineProperty(window, "isSecureContext", { value: false }); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await establishSession(page, context);
+  await page.goto("/models?tab=speech");
+  const engine = page.getByLabel("TTS（音声合成）で使うエンジン");
+  const before = await engine.inputValue();
+  try {
+    await engine.selectOption("irodori-cpu");
+    await page.getByText("キャストの声・見本音声", { exact: true }).click();
+    const source = page.getByLabel("見本の取得元");
+    await expect(source.getByRole("option", { name: "採用済みのキャストの声" })).toHaveCount(1);
+    await source.selectOption("mic");
+    await expect(page.getByText(/マイク録音には HTTPS/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "マイクで録音" })).toHaveCount(0);
+    await source.selectOption("wav");
+    await expect(page.locator('input[type="file"][accept*="wav"]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await engine.selectOption(before);
+  }
+});

@@ -43,7 +43,7 @@ def voice_gender() -> str | None:
         from app.speech import settings
 
         chosen = settings.load()
-        if chosen.get("tts") == "irodori-mf":
+        if chosen.get("tts") in ("irodori-mf", "irodori-cpu"):
             return None
         voice = str(chosen.get("tts_voice") or "")
     except Exception:  # noqa: BLE001 - 設定が読めなくても会話は止めない

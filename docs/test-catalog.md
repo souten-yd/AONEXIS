@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 453 ファイル、5156 テスト（目的の未記入 7 ファイル）
-- E2E: 211 spec、552 テスト
+- backend: 454 ファイル、5163 テスト（目的の未記入 7 ファイル）
+- E2E: 211 spec、553 テスト
 
 ## backend（backend/tests）
 
@@ -2959,6 +2959,18 @@
 - `test_test_run_stream_python` — 目的: コードを流すと標準出力が届き、終了コード 0 で閉じる。
 - `test_test_run_stream_captures_exit_code` — 目的: 失敗した終了コードがそのまま届く。
 - `test_test_run_stream_rejects_without_login` — 目的: 未ログインではコードが走らない。
+
+### backend/tests/test_irodori_native.py
+
+目的: 目的: Models の署名固定CPU導入と参照音声の最新結果だけを守る。 評価: PCM以外の拒否、失敗・競合・取り消し、使用権、既定値の独立、再試験を検証する。 対象: file:backend/app/speech/irodori_native.py
+
+- `test_reference_replace_rollback_clear`
+- `test_older_conversion_cannot_win`
+- `test_reference_upload_requires_rights_and_keeps_other_settings`
+- `test_native_engine_speech_defaults_are_independent`
+- `test_cast_version_and_source_ownership`
+- `test_aborted_upload_does_not_replace_active_voice`
+- `test_smoke_failure_preserves_prior_and_cleans_abandoned_stage`
 
 ### backend/tests/test_jobs_persistence.py
 
@@ -8795,6 +8807,7 @@
 - TTS / ASR tab lists engines and switches them at ${width}px
 - Supertonic 3 is offered under 音声 in the feature list
 - CPU rerankers are installed and chosen in Models > Embed / Reranker
+- irodori-cpu offers cast, WAV, and private mic choices at iPhone width
 
 ### frontend/e2e/strata-catalog.spec.ts
 
@@ -9040,7 +9053,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 664・試験 5708・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 665・試験 5716・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9111,14 +9124,14 @@
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
-| `project-lab` | 6 | 18 |
+| `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 103 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 3 |
+| `speech` | 1 | 4 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
