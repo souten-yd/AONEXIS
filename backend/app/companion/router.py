@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -24,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import appdata, apps, diag, firmware, kgmap, llm, news, saves, service, talk, usb, voice
+from app.companion import appdata, apps, diag, firmware, fleet, kgmap, llm, news, saves, service, talk, usb, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -88,6 +89,7 @@ async def usb_status(request: Request, user: User = Depends(require_permission("
     ports = await asyncio.to_thread(usb.list_ports)
     known = usb.known_devices()
     out = []
+    fleet_preview = None
     with SessionLocal() as db:
         for p in ports:
             row = p.out()
@@ -96,8 +98,30 @@ async def usb_status(request: Request, user: User = Depends(require_permission("
             if device is not None and device.user_id == user.id and device.revoked_at is None:
                 row["device"] = service.device_out(device)
             out.append(row)
-    return {"ports": out, "wifi": usb.load_wifi(),
-            "url_hint": f"{request.url.scheme}://{request.url.netloc}"}
+        if fleet.enabled():
+            fleet_preview = {"devices": fleet.options(db, user.id, known)}
+    response = {"ports": out, "wifi": usb.load_wifi(), "url_hint": f"{request.url.scheme}://{request.url.netloc}"}
+    if fleet_preview is not None:
+        response["fleet_preview"] = fleet_preview
+    return response
+
+
+class UsbFleetPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    watch_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    usb_role: Literal["display", "watch"]
+    port: str = Field(pattern=r"^/dev/ttyACM[0-9]{1,3}$")
+
+
+@router.post("/usb/fleet-preview")
+def usb_fleet_preview(body: UsbFleetPreviewBody, user: User = Depends(require_permission("settings.manage")),
+                      db: Session = Depends(get_db)):
+    """Read-only owner and USB binding check. Never opens a port or creates credentials."""
+    if not fleet.enabled():
+        raise HTTPException(status_code=404, detail="艦隊ペアの事前確認は無効です")
+    return fleet.preflight(db, user.id, body.display_id, body.watch_id, body.usb_role, body.port,
+                           usb.known_devices(), usb.list_ports())
 
 
 @router.put("/usb/wifi")
@@ -127,7 +151,10 @@ async def usb_provision(body: UsbProvisionBody, request: Request,
     taken = await _taken_names(db, user, body.port) if given is None else []
     key, device = service.register_direct(db, user, given or "M5", "", request)
     try:
-        result = await asyncio.to_thread(usb.provision, body.port, given, key, taken)
+        if fleet.enabled():
+            result = await asyncio.to_thread(usb.provision, body.port, given, key, taken, capture_board=True)
+        else:
+            result = await asyncio.to_thread(usb.provision, body.port, given, key, taken)
     except Exception:
         service.revoke(db, user, device.id, request)
         raise
@@ -135,7 +162,11 @@ async def usb_provision(body: UsbProvisionBody, request: Request,
         device.name = result["name"][:64]   # 機器へ送った名前に合わせる
         db.commit()
     # 同じ機器を登録し直したら、前の鍵（機器にはもう無い）を取り消す。一覧に使えない行が残らないように
-    old = usb.remember(result.pop("serial", ""), device.id)   # 名乗りは書く前に読んだもの（再起動で口の番号が変わっても同じ）
+    serial = result.pop("serial", "")   # 名乗りは書く前に読んだもの（再起動で口の番号が変わっても同じ）
+    old = usb.remember(serial, device.id)
+    observed_board = result.pop("observed_board", "")
+    if observed_board:
+        fleet.record_board(serial, device.id, observed_board)
     if old:
         previous = db.get(CompanionDevice, old)
         if previous is not None and previous.user_id == user.id and previous.revoked_at is None:

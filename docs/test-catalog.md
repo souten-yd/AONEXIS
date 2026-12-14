@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
-- E2E: 212 spec、554 テスト
+- backend: 455 ファイル、5173 テスト（目的の未記入 7 ファイル）
+- E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
 
@@ -1707,7 +1707,7 @@
 
 ### backend/tests/test_companion_usb.py
 
-目的: USB でつないだ M5 の機器への設定の書き込み: app/companion/usb.py と /companion/usb*。 目的: - 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。 - 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。 - 予備（2 つめ）の Wi-Fi: 保存・暗号化・API で返さない（有無だけ）。prov に ssid2/pass2 を載せ、空で消す（"ssid2":""）。 一度も設定していなければキーを送らない（機器は今の値を保つ）。古いランチャー（返事に ssid2 が無い）でも登録は失敗にしない。 - 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。 - つながらない理由の言葉: reason 15（鍵の交換の時間切れ）を「パスワードが違います」と言い切らない。ランチャーが返す 同名の AP の数・最も強い電波・認証方式で、同名の別の AP・弱い電波・WPA3 だけを言い分ける（2026-12-06 の StopWatch は、 正しいパスワードのまま 15 が続いた）。 - 機器の名前の自動: 名前を入れなければ、ランチャーの `selfupdate status` の board= から stopwatch→StopWatch・cores3→CoreS3・不明（古いランチャー）→M5。 使える機器に同じ名前があれば " 2"・" 3"。同じ USB の名乗りで登録し直す物と取り消し済みは数えない。決めた名前は prov の name で機器へ送り DB にも入る。 利用者が入れた名前（古い画面の "StopWatch" も）はそのまま。 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。 対象: route:companion-usb-provision, file:backend/app/companion/usb.py 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で ダウンロードできるのであればそっちをやりたい」。Wi-Fi は ControlDeck に預けてよい（同日の回答）。 2026-12-09 利用者「名前勝手につけてくれない？」（名前の欄を全部の口で共有していて、CoreS3 が「StopWatch」、StopWatch が「M5CoreS3」になった）。
+目的: USB でつないだ M5 の機器への設定の書き込み: app/companion/usb.py と /companion/usb*。 目的: - 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。 - 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。 - 予備（2 つめ）の Wi-Fi: 保存・暗号化・API で返さない（有無だけ）。prov に ssid2/pass2 を載せ、空で消す（"ssid2":""）。 一度も設定していなければキーを送らない（機器は今の値を保つ）。古いランチャー（返事に ssid2 が無い）でも登録は失敗にしない。 - 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。 - つながらない理由の言葉: reason 15（鍵の交換の時間切れ）を「パスワードが違います」と言い切らない。ランチャーが返す 同名の AP の数・最も強い電波・認証方式で、同名の別の AP・弱い電波・WPA3 だけを言い分ける（2026-12-06 の StopWatch は、 正しいパスワードのまま 15 が続いた）。 - 機器の名前の自動: 名前を入れなければ、ランチャーの `selfupdate status` の board= から stopwatch→StopWatch・cores3→CoreS3・不明（古いランチャー）→M5。 使える機器に同じ名前があれば " 2"・" 3"。同じ USB の名乗りで登録し直す物と取り消し済みは数えない。決めた名前は prov の name で機器へ送り DB にも入る。 利用者が入れた名前（古い画面の "StopWatch" も）はそのまま。 - 艦隊ペア試験: 既定で無効。利用者のUSB登録済み機器・機種・接続口を読むだけで、シリアルを開かず登録や資格発行もしない。 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。 対象: route:companion-usb-provision, file:backend/app/companion/usb.py 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で ダウンロードできるのであればそっちをやりたい」。Wi-Fi は ControlDeck に預けてよい（同日の回答）。 2026-12-09 利用者「名前勝手につけてくれない？」（名前の欄を全部の口で共有していて、CoreS3 が「StopWatch」、StopWatch が「M5CoreS3」になった）。
 
 - `test_wifi_is_encrypted_and_never_returned`
 - `test_unknown_port_is_refused` — 一覧（/sys で Espressif と分かった口）に無い口には書かない。
@@ -1730,6 +1730,9 @@
 - `test_same_board_twice_is_numbered_but_reregistering_is_not`
 - `test_revoked_device_names_are_not_counted`
 - `test_user_given_name_is_used_as_is`
+- `test_fleet_preview_is_off_by_default_and_requires_csrf`
+- `test_fleet_dry_run_binding_is_owner_role_and_exact_tty_scoped`
+- `test_fleet_optional_board_observation_comes_from_existing_enrollment`
 
 ### backend/tests/test_companion_voice.py
 
@@ -7906,10 +7909,11 @@
 
 ### frontend/e2e/companion-usb.spec.ts
 
-目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、 USB の機器を選んで登録し（名前は空なら送らず機種から自動・入れたらそれを送る。2026-12-09 利用者「名前勝手につけてくれない？」）、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
+目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、 USB の機器を選んで登録し（名前は空なら送らず機種から自動・入れたらそれを送る。2026-12-09 利用者「名前勝手につけてくれない？」）、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 艦隊ペア試験はサーバーの許可時だけ表示し、選んだ口の事前確認だけを送る。登録・保存を呼ばない。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
 
 - registers a USB device with the saved Wi-Fi
 - saves a secondary Wi-Fi and warns when the launcher does not support it
+- fleet USB preview shows only the opt-in read-only role and port check
 
 ### frontend/e2e/companion-voice.spec.ts
 
@@ -9071,7 +9075,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 667・試験 5728・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9145,7 +9149,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 104 |
+| `self-update` | 4 | 103 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
