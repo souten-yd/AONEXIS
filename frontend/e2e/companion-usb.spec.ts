@@ -177,7 +177,7 @@ test("fleet USB preview shows only the opt-in read-only role and port check", as
   });
   await page.route("**/api/v1/companion/usb/fleet-preview", (route) => {
     sent.push(route.request().postDataJSON());
-    return route.fulfill({ json: { dry_run: true, can_write: false, eligible: true, usb_role: "display" } });
+    return route.fulfill({ json: { dry_run: true, can_write: false, eligible: true, usb_role: sent.at(-1)?.usb_role } });
   });
   await page.goto("/settings/companion");
   const usb = page.locator("[data-companion-usb]");
@@ -186,7 +186,7 @@ test("fleet USB preview shows only the opt-in read-only role and port check", as
   await expect(preview).toHaveCount(0);
   enabled = true;
   await page.reload();
-  await preview.locator("summary").click();
+  await preview.locator(":scope > summary").click();
   await expect(preview.getByRole("button", { name: "書き込まずに確認" })).toBeDisabled();
   await expect(preview.getByLabel("表示役（CoreS3）").getByRole("option", { name: "腕時計" })).toHaveCount(0);
   await preview.getByLabel("表示役（CoreS3）").selectOption(display.id);
@@ -197,10 +197,31 @@ test("fleet USB preview shows only the opt-in read-only role and port check", as
   await preview.getByRole("button", { name: "書き込まずに確認" }).click();
   await expect(preview.getByRole("status")).toContainText("まだペアは保存されていません");
   expect(sent).toEqual([{ display_id: display.id, watch_id: watch.id, port: "/dev/ttyACM1", usb_role: "display" }]);
+  const checklist = preview.getByRole("list", { name: "今回のUSB確認" });
+  await expect(checklist.getByText("表示役（CoreS3）：確認済み")).toBeVisible();
+  await expect(checklist.getByText("操作役（StopWatch）：未確認")).toBeVisible();
+  await preview.getByLabel("USBでつないだ役割").selectOption("watch");
+  await port.selectOption("/dev/ttyACM2");
+  await preview.getByRole("button", { name: "書き込まずに確認" }).click();
+  await expect(preview.getByText("ゲーム内での接続はまだ行っていません")).toBeVisible();
+  expect(sent.at(-1)).toEqual({ display_id: display.id, watch_id: watch.id, port: "/dev/ttyACM2", usb_role: "watch" });
+
+  const guide = preview.getByText("STARWAKEを機器だけで接続する手順（試験版）");
+  await guide.click();
+  await expect(preview.getByText("READY FOR ORDERS", { exact: false })).toBeVisible();
+  await expect(preview.getByText("実機での接続は未検証です", { exact: false })).toBeVisible();
+  await expect(preview.getByText("この画面はPINを発行・受信・保存しません", { exact: false })).toBeVisible();
+  expect(sent).toHaveLength(2);
   expect(writes).toEqual([]);
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await preview.scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   }
+  await preview.getByLabel("表示役（CoreS3）").selectOption("");
+  await expect(checklist.getByText("表示役（CoreS3）：未確認")).toBeVisible();
+  await expect(checklist.getByText("操作役（StopWatch）：未確認")).toBeVisible();
+  await page.reload();
+  await preview.locator(":scope > summary").click();
+  await expect(checklist.getByText("操作役（StopWatch）：未確認")).toBeVisible();
 });

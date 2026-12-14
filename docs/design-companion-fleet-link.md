@@ -65,3 +65,7 @@ M5BootLoader #31 のレビュー済み `os/fleet_pairing.h` を使い、実機�
 合成実装では、既存の読み取り署名とは別ドメインで、機器ID、USBシリアル、機種、eFuse MAC、両方の32バイトnonce、双方の一時P-256公開鍵を長さ付きで連結する。登録済み機器の専用署名鍵が**その全体**に署名し、ControlDeckは検証が成功するまでstageを暗号化しない。ECDHの共有値とトランスクリプトのSHA-256からHKDF-SHA256でstage専用鍵を導出し、トランスクリプトをAADにしたAES-256-GCMへ渡す。合成パイプ上の形式は96ビットIV、暗号文、128ビットタグ。端末側は一時秘密値を1回で消費し、認証後にのみ、既存パーサでstageの命令、宛先MAC、役割を確認する。資格情報や復号テキストを外へ出すコマンドは追加しない。
 
 `app/companion/fleet_sealed_stage.py` と M5BootLoader #32 の `os/fleet_sealed_stage.cpp` をホストの実mbedTLSへリンクし、合成秘密値で送受信を行う。テストは追加で `M5OS_MBEDTLS_HOST_FLAGS`（必要ならヘッダーの場所）と `M5OS_MBEDTLS_HOST_LIBS`（既定 `-lmbedcrypto`）を指定し、`tests/test_fleet_sealed_stage.py` を実行する。ネイティブ機上コンパイルと合成相互試験は別。機器側の登録・一時鍵生成と署名、排他的USBフレーミング、ホストの物理承認、認証付き応答、暗号化commit/clear、実機書き込みはこの試作に含めない。ライブ接続・API・ゲームからは呼べない。
+
+### 長期資格を使わない暫定のゲーム手順
+
+設定のUSB事前確認では表示役と操作役、それぞれの接続確認を記録する。機器の組み合わせを変えるか、画面を再読み込みすると結果は消える。両方を確認しても、ゲームをペアにしたとは表示しない。常に開ける別の手順欄で、Bluetooth対応版の機器だけでCoreS3の `ENABLE DECK` → StopWatchでその場のPINを入力して `G` → `READY FOR ORDERS`、遊び終わったら切断、を説明する。PINは既存のゲーム画面から端末間で入力し、ControlDeckは受け取らず発行・保存もしない。実機BLE未検証。従来のUSBプレビューの管理権限は変えず、遊ぶためにControlDeckのアカウントやUSBの確認を要求しない。

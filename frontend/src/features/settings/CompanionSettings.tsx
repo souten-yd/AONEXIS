@@ -84,10 +84,16 @@ function FleetUsbPreview({ ports, devices }: { ports: UsbPort[]; devices: FleetD
   const [watch, setWatch] = useState("");
   const [role, setRole] = useState<FleetRole>("display");
   const [port, setPort] = useState("");
+  const [seen, setSeen] = useState<Partial<Record<FleetRole, boolean>>>({});
   const check = useMutation({
-    mutationFn: () => api<FleetPreviewResult>("/companion/usb/fleet-preview", {
-      method: "POST", json: { display_id: display, watch_id: watch, usb_role: role, port },
-    }),
+    mutationFn: (target: { display_id: string; watch_id: string; usb_role: FleetRole; port: string }) =>
+      api<FleetPreviewResult>("/companion/usb/fleet-preview", { method: "POST", json: target }),
+    onSuccess: (result, target) => {
+      // Keep only results from this page/selection, not a reusable pairing or a credential.
+      if (result.dry_run === true && result.can_write === false && result.usb_role === target.usb_role) {
+        setSeen((old) => ({ ...old, [target.usb_role]: result.eligible === true }));
+      }
+    },
   });
   const expect = role === "display" ? display : watch;
   const connected = ports.filter((p) => p.device?.id === expect && !p.busy);
@@ -95,7 +101,7 @@ function FleetUsbPreview({ ports, devices }: { ports: UsbPort[]; devices: FleetD
   const deviceSelect = (title: string, value: string, other: string, match: "cores3" | "stopwatch", set: (id: string) => void) => (
     <label className="flex min-w-0 flex-col text-xs text-zinc-500">
       {title}
-      <select className={fieldCls} value={value} disabled={check.isPending} onChange={(e) => changed(() => { set(e.target.value); setPort(""); })}>
+      <select className={fieldCls} value={value} disabled={check.isPending} onChange={(e) => changed(() => { set(e.target.value); setPort(""); setSeen({}); })}>
         <option value="">機器を選択</option>
         {devices.filter((d) => d.id !== other && (d.board === match || d.board === null)).map((d) =>
           <option value={d.id} key={d.id}>{d.name}{d.board === null ? "（機種未確認）" : ""}</option>)}
@@ -122,13 +128,32 @@ function FleetUsbPreview({ ports, devices }: { ports: UsbPort[]; devices: FleetD
         </label>
       </div>
       <button type="button" disabled={!display || !watch || !connected.some((p) => p.port === port) || check.isPending}
-        onClick={() => check.mutate()} className={fieldCls + " mt-2 disabled:opacity-40"}>{check.isPending ? "確認中…" : "書き込まずに確認"}</button>
+        onClick={() => {
+          setSeen((old) => ({ ...old, [role]: undefined }));
+          check.mutate({ display_id: display, watch_id: watch, usb_role: role, port });
+        }} className={fieldCls + " mt-2 disabled:opacity-40"}>{check.isPending ? "確認中…" : "書き込まずに確認"}</button>
       {check.isSuccess && (
         <p role="status" className="mt-2 text-sm">{check.data.eligible
           ? "2台の役割と、つないだUSB機器が一致しました。まだペアは保存されていません。"
           : "USB機器は一致しましたが、登録時の機種情報がない機器があります。まだペアは保存されていません。"}</p>
       )}
       {check.isError && <p role="alert" className="mt-2 text-sm">{check.error instanceof Error ? check.error.message : "確認できませんでした"}</p>}
+      <ul aria-label="今回のUSB確認" className="mt-2 text-xs text-zinc-500">
+        <li>表示役（CoreS3）：{seen.display === true ? "確認済み" : seen.display === false ? "機種未確認" : "未確認"}</li>
+        <li>操作役（StopWatch）：{seen.watch === true ? "確認済み" : seen.watch === false ? "機種未確認" : "未確認"}</li>
+      </ul>
+      {seen.display && seen.watch && <p className="mt-2 text-sm">両方のUSB機器を確認しました。ゲーム内での接続はまだ行っていません。</p>}
+      <details className="mt-3 text-sm">
+        <summary className="min-h-11 cursor-pointer">STARWAKEを機器だけで接続する手順（試験版）</summary>
+        <p>両機器にBluetooth対応のM5OSとSTARWAKEが入っている場合の手順です。実機での接続は未検証です。</p>
+        <ol className="my-2 list-decimal space-y-1 pl-5">
+          <li>CoreS3でSTARWAKEを開き、ENABLE DECKを押します。</li>
+          <li>StopWatchでSTARWAKEを開き、CoreS3に出た6桁のPINを入力してGを押します。</li>
+          <li>StopWatchにREADY FOR ORDERSが出てから操作します。</li>
+          <li>遊び終わったら、CoreS3でDECK LINKED: OFF（未接続ならDECK OPEN: OFF）を押し、StopWatchでDISCONNECTを押します。</li>
+        </ol>
+        <p>遊ぶときにControlDeckやWi-Fiは不要です。この画面はPINを発行・受信・保存しません。接続できない場合は、CoreS3でいったんデッキを閉じて開き直し、今表示されているPINを使います。</p>
+      </details>
     </details>
   );
 }
