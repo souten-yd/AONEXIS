@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1051 本、ファイル: 1057 件、資料: 113 件、オプション機能: 33 件、ルートマップのルート: 198 本
+- 機能: 36 件、画面: 31 本、API: 1051 本、ファイル: 1059 件、資料: 114 件、オプション機能: 33 件、ルートマップのルート: 198 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 14・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|---|---|
 | Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 44 | 64 | 19 | 4 | 6 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
-| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 13 | 10 | 1 | 9 |
+| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 14 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 54 | 51 | 37 | 11 | 3 | 44 |
 | OpenCode（`opencode`） | - | 50 | 22 | 29 | 3 | 6 | 25 |
@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 30 | 73 | 16 | 37 | 7 | 18 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 56 | 16 | 8 | 0 | 1 | 7 |
-| 音声（入力・読み上げ）（`speech`） | - | 11 | 16 | 4 | 0 | 3 | 2 |
+| 音声（入力・読み上げ）（`speech`） | - | 11 | 18 | 5 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 162 | 66 | 23 | 11 | 20 |
@@ -102,7 +102,7 @@
 - 画面: `/project-lab`（`frontend/src/pages/ProjectLab.tsx`）、`/project-lab/:project/cast`（`frontend/src/features/projectlab/cast/CastPage.tsx`）、`/project-lab/:project/cast/:person`（`frontend/src/features/projectlab/cast/CastPage.tsx`）
 - API（87 本）: `/project-lab/preview`（1）、`/project-lab/projects`（61）、`/project-lab/runs`（4）、`/project-lab/settings`（2）、`/project-view/r`（7）、`/project-view/w`（6）、`/project-view/{run_id}`（6）
 - ファイル（34 件）: `backend/app/project_lab/`（18）、`frontend/src/api/`（2）、`frontend/src/features/projectlab/`（1）、`frontend/src/features/projectlab/cast/`（12）、`frontend/src/pages/`（1）
-- 試験（backend 13 件）: `test_lab_mcp_tools.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_project_lab.py`、`test_project_lab_cast.py`、`test_project_lab_export.py`、`test_project_lab_live_config.py`、`test_project_lab_live_preview.py`、`test_project_lab_live_supervisor.py`、`test_project_lab_publish.py`、`test_project_lab_team_view.py`、`test_project_view_websocket.py`、`test_web_push.py`、`test_workspace_lab.py`
+- 試験（backend 14 件）: `test_irodori_native.py`、`test_lab_mcp_tools.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_project_lab.py`、`test_project_lab_cast.py`、`test_project_lab_export.py`、`test_project_lab_live_config.py`、`test_project_lab_live_preview.py`、`test_project_lab_live_supervisor.py`、`test_project_lab_publish.py`、`test_project_lab_team_view.py`、`test_project_view_websocket.py`、`test_web_push.py`、`test_workspace_lab.py`
 - E2E（10 件）: `addon-v2-execution.spec.ts`、`project-lab-cast-state.spec.ts`、`project-lab-cast.spec.ts`、`project-lab-rename.spec.ts`、`project-lab-team.spec.ts`、`project-lab-web.spec.ts`、`project-lab-workspaces.spec.ts`、`project-lab.spec.ts`、`projectlab-audio.spec.ts`、`web-push.spec.ts`
 - 資料: `docs/design-workflow-runner-project-lab.md`
 - ルートマップ（9 本）: `ui-api-workflows`、`project-lab-cast-addons`、`project-lab-cast-llm`、`mcp-lab`、`mcp-project-cast`、`nx-team-box-outputs`、`nx-team-assistant-request`、`ws-auto-project`、`notify-project`
@@ -178,12 +178,12 @@ AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ
 
 ### 音声（入力・読み上げ）（`speech`）
 
-AI。音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU）
+AI。音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU・irodori-cpu）
 
-- API（11 本）: `/chat/asr`（3）、`/speech/engines`（4）、`/speech/irodori`（3）、`/speech/tts`（1）
-- ファイル（16 件）: `backend/app/speech/`（8）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（1）、`frontend/src/features/workflows/`（3）
-- 試験（backend 4 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_speech_engines.py`
-- 資料: `docs/plan-tts-engine-swap.md`、`docs/plan-tts-latency.md`、`docs/speech-input-filter.md`
+- API（11 本）: `/chat/asr`（3）、`/speech/engines`（4）、`/speech/tts`（1）、`/speech/{voice_engine}`（3）
+- ファイル（18 件）: `backend/app/speech/`（9）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）、`frontend/src/features/workflows/`（3）
+- 試験（backend 5 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_irodori_native.py`、`test_speech_engines.py`
+- 資料: `docs/irodori-cpu.md`、`docs/plan-tts-engine-swap.md`、`docs/plan-tts-latency.md`、`docs/speech-input-filter.md`
 - ルートマップ（2 本）: `ui-api-chat`、`ext-runtime-fetch`
 - オプション機能: `supertonic-3`
 

@@ -14,7 +14,7 @@ from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
-from app.speech import irodori, settings, supertonic
+from app.speech import irodori, irodori_native, settings, supertonic
 from app.workflows import asr
 
 router = APIRouter(prefix="/speech", tags=["speech"])
@@ -71,7 +71,7 @@ def engines() -> dict:
     tts["summary"] = "31 言語の多言語 TTS。CPU で実時間の十数倍速。上流は開発終了のため保管庫から導入する"
     return {
         "selected": settings.load(),
-        "engines": [_asr_engine("haas"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status()],
+        "engines": [_asr_engine("haas"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()],
         "active_asr": (asr.engine_order() or [None])[0],
         "filter": {"ready": asr.filter_ready(), "gate": dict(asr.gate_counts),
                    "presets": settings.FILTER_PRESETS, "ranges": settings.FILTER_RANGES},
@@ -90,6 +90,9 @@ class EngineSelection(BaseModel):
     irodori_speed: float | None = Field(default=None, ge=0.7, le=2)
     irodori_steps: int | None = Field(default=None, ge=1, le=16, strict=True)
     irodori_style: str | None = Field(default=None, max_length=120)
+    irodori_cpu_speed: float | None = Field(default=None, ge=0.7, le=2)
+    irodori_cpu_steps: int | None = Field(default=None, ge=1, le=16, strict=True)
+    irodori_cpu_style: str | None = Field(default=None, max_length=120)
     tts_voice: Literal[settings.TTS_VOICES] | None = None  # type: ignore[valid-type]
     tts_speed: float | None = Field(default=None, ge=settings.SPEED_RANGE[0], le=settings.SPEED_RANGE[1])
     tts_steps: int | None = Field(default=None, ge=2, le=32)
@@ -108,7 +111,7 @@ def select_engines(body: EngineSelection, request: Request,
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit.record(db, "speech.engines.select", user=user, resource_type="settings", resource_id="speech-engines",
-                 request=request, metadata={k: v for k, v in values.items() if k != "irodori_style"})
+                 request=request, metadata={k: v for k, v in values.items() if k not in ("irodori_style", "irodori_cpu_style")})
     return engines() | {"selected": selected}
 
 
@@ -119,6 +122,8 @@ async def install_engine(engine_id: str, request: Request,
         job = supertonic.start_install_job(user.id)
     elif engine_id == irodori.ENGINE_ID:
         job = irodori.start_install_job(user.id)
+    elif engine_id == irodori_native.ENGINE_ID:
+        job = irodori_native.start_install_job(user.id)
     elif engine_id in ("haas", "whisper", "parakeet-en", "auto-ja-en"):
         current = jobs.get(_asr_jobs[engine_id]) if engine_id in _asr_jobs else None
         if current and current.status in ("queued", "running"):
@@ -162,6 +167,10 @@ async def uninstall_engine(engine_id: str, request: Request,
         if irodori.installing():
             raise HTTPException(status_code=409, detail="導入中は外せません")
         await irodori.uninstall()
+    elif engine_id == irodori_native.ENGINE_ID:
+        if irodori_native.installing():
+            raise HTTPException(status_code=409, detail="irodori-cpu を導入中です")
+        await irodori_native.uninstall()
     elif engine_id in ("haas", "whisper", "parakeet-en", "auto-ja-en"):
         current = jobs.get(_asr_jobs[engine_id]) if engine_id in _asr_jobs else None
         if current and current.status in ("queued", "running"):
@@ -188,15 +197,18 @@ async def text_to_speech(body: SpeechRequest, user: User = Depends(require_permi
     """選んだ TTS エンジンで WAV を返す。"""
     chosen = settings.load()
     engine = str(chosen["tts"])
-    if engine == irodori.ENGINE_ID:
-        if not irodori.ready():
+    if engine in (irodori.ENGINE_ID, irodori_native.ENGINE_ID):
+        native = engine == irodori_native.ENGINE_ID
+        runtime = irodori_native if native else irodori
+        prefix = "irodori_cpu" if native else "irodori"
+        if not runtime.ready():
             raise HTTPException(status_code=409, detail="Irodori を Models の TTS / ASR から導入してください")
         if body.voice or (body.steps and body.steps > 16):
             raise HTTPException(status_code=422, detail="Irodori は見本音声と 1〜16 ステップを使います")
         try:
-            audio = await irodori.synthesize(
-                body.text, speed=body.speed or float(chosen["irodori_speed"]),
-                steps=body.steps or int(chosen["irodori_steps"]), style=str(chosen["irodori_style"]))
+            audio = await runtime.synthesize(
+                body.text, speed=body.speed or float(chosen[f"{prefix}_speed"]),
+                steps=body.steps or int(chosen[f"{prefix}_steps"]), style=str(chosen[f"{prefix}_style"]))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (RuntimeError, OSError) as exc:
@@ -237,8 +249,42 @@ class CastReference(BaseModel):
     rights_confirmed: Literal[True]
 
 
-@router.put("/irodori/reference")
-def set_reference(body: CastReference, request: Request,
+VoiceEngine = Literal["irodori", "irodori-cpu"]
+
+
+def _reference_engine(voice_engine: VoiceEngine) -> str:
+    return irodori_native.ENGINE_ID if voice_engine == "irodori-cpu" else irodori.ENGINE_ID
+
+
+async def _save_reference(voice_engine: VoiceEngine, source, request: Request) -> None:
+    if voice_engine != "irodori-cpu":
+        await asyncio.to_thread(irodori.save_reference, source)
+        return
+
+    async def disconnected() -> None:
+        # FastAPI has fully consumed the reference payload before this point.
+        # Block on ASGI's disconnect rather than cancel a poller's receive scope.
+        while (await request.receive()).get("type") != "http.disconnect":
+            pass
+
+    conversion = asyncio.create_task(irodori_native.save_reference(source))
+    client = asyncio.create_task(disconnected())
+    try:
+        await asyncio.wait((conversion, client), return_when=asyncio.FIRST_COMPLETED)
+        if not conversion.done():
+            raise HTTPException(status_code=499, detail="見本音声の保存を中断しました")
+        await conversion
+    except (irodori_native.ReferenceSuperseded, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        for task in (conversion, client):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(conversion, client, return_exceptions=True)
+
+
+@router.put("/{voice_engine}/reference")
+async def set_reference(voice_engine: VoiceEngine, body: CastReference, request: Request,
                   user: User = Depends(require_permission("settings.manage")),
                   _view: User = Depends(require_permission("project_lab.view")), db=Depends(get_db)):
     from app.project_lab import cast_presets, cast_store
@@ -251,33 +297,39 @@ def set_reference(body: CastReference, request: Request,
         path = cast_store.safe_relative(project, preset.get("sample"), must_exist=True, suffixes={".wav"})
         if not path.is_relative_to(cast_store.cast_dir(project)):
             raise cast_store.CastError("キャストの見本音声だけ指定できます")
-        irodori.save_reference(path)
+        await _save_reference(voice_engine, path, request)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail="キャストの見本を確認してください（PCM WAV、1〜30秒）") from exc
     audit.record(db, "speech.irodori.reference.set", user=user, resource_type="settings",
-                 resource_id="irodori-mf", request=request)
+                 resource_id=_reference_engine(voice_engine), request=request)
     return engines()
 
 
-@router.delete("/irodori/reference")
-def clear_reference(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
-    irodori.reference().unlink(missing_ok=True)
+@router.delete("/{voice_engine}/reference")
+async def clear_reference(voice_engine: VoiceEngine, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    if voice_engine == "irodori-cpu":
+        try:
+            await irodori_native.clear_reference()
+        except irodori_native.ReferenceSuperseded as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    else:
+        irodori.reference().unlink(missing_ok=True)
     audit.record(db, "speech.irodori.reference.clear", user=user, resource_type="settings",
-                 resource_id="irodori-mf", request=request)
+                 resource_id=_reference_engine(voice_engine), request=request)
     return engines()
 
 
-@router.post("/irodori/reference")
-def upload_reference(request: Request, audio: UploadFile, rights_confirmed: bool = Form(...),
+@router.post("/{voice_engine}/reference")
+async def upload_reference(voice_engine: VoiceEngine, request: Request, audio: UploadFile, rights_confirmed: bool = Form(...),
                      user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
     if not rights_confirmed:
         raise HTTPException(status_code=422, detail="見本音声の使用権を確認してください")
     if audio.size is None or audio.size > 24 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="見本音声は 24 MB 以内です")
     try:
-        irodori.save_reference(audio.file)
+        await _save_reference(voice_engine, audio.file, request)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail="1〜30 秒の PCM WAV を選んでください") from exc
     audit.record(db, "speech.irodori.reference.upload", user=user, resource_type="settings",
-                 resource_id="irodori-mf", request=request)
+                 resource_id=_reference_engine(voice_engine), request=request)
     return engines()

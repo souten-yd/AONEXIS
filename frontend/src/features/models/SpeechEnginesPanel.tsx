@@ -1,3 +1,4 @@
+import { ReferenceRecorder } from "./ReferenceRecorder";
 /** Models の「TTS / ASR」タブ。音声認識と音声合成のエンジンを並べ、使うものを選び、導入し、試し聞きする。
  *
  * 2026-11-19 利用者「TTS と ASR は同じ項目に。ASR は Whisper ともう一つ（Haas-ja）、TTS はまず Supertonic 3。
@@ -67,7 +68,7 @@ export function SpeechEnginesPanel() {
     <div className="space-y-4">
       {removing && (
         <ConfirmDialog title={`${removing.name} をアンインストールしますか？`}
-          message={removing.id === "irodori-mf" ? "CPU 実行環境を削除します。モデルと声の見本は残ります。" : removing.archive ? "実行環境を消します。保管庫（ソース・重み）は残るので、入れ直すときは取り直しません。"
+          message={(removing.id === "irodori-mf" || removing.id === "irodori-cpu") ? "CPU 実行環境を削除します。モデルと声の見本は残ります。" : removing.archive ? "実行環境を消します。保管庫（ソース・重み）は残るので、入れ直すときは取り直しません。"
             : "このエンジンのモデルを消します。もう一度使うときは導入し直します。"}
           confirmLabel="アンインストール"
           onConfirm={() => { void uninstall(removing); setRemoving(null); }} onClose={() => setRemoving(null)} />
@@ -309,7 +310,8 @@ function TtsSettings({ engine, settings, canEdit, save }: {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
   if (!engine) return null;
-  const mf = engine.id === "irodori-mf";
+  const native = engine.id === "irodori-cpu";
+  const mf = engine.id === "irodori-mf" || native;
   const speak = async () => {
     setWorking(true);
     try {
@@ -325,7 +327,7 @@ function TtsSettings({ engine, settings, canEdit, save }: {
     <div className={boxClass}>
       <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{engine.name} の設定</p>
       <p className="text-[11px] text-zinc-500">アシスタントの読み上げにも使います。</p>
-      {mf ? <MeanFlowSettings settings={settings} canEdit={canEdit} save={save} reference={!!engine.reference} /> : <>
+      {mf ? <MeanFlowSettings key={engine.id} native={native} ready={engine.ready} settings={settings} canEdit={canEdit} save={save} reference={!!engine.reference} /> : <>
       {/* 性別を選ぶと声をその性別に絞り、会話モードの話し方（一人称・語尾）もその性別に合わせる
           （2026-11-20 利用者「女性の声なのに男っぽい話し方をした。男性・女性を選べるように」） */}
       <div className={row}>
@@ -385,7 +387,8 @@ function TtsSettings({ engine, settings, canEdit, save }: {
   );
 }
 
-function MeanFlowSettings({ settings, canEdit, save, reference }: {
+function MeanFlowSettings({ settings, canEdit, save, reference, native, ready }: {
+  native: boolean; ready: boolean;
   settings: SpeechSettings; canEdit: boolean; save: Save; reference: boolean;
 }) {
   const qc = useQueryClient();
@@ -394,21 +397,23 @@ function MeanFlowSettings({ settings, canEdit, save, reference }: {
   const [project, setProject] = useState("");
   const [wav, setWav] = useState<File>();
   const [person, setPerson] = useState("");
+  const [mode, setMode] = useState<"cast" | "wav" | "mic">("wav");
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const projects = useQuery({ queryKey: ["speech-cast-projects"], queryFn: projectLabApi.list, enabled: opened && view && canEdit });
   const cast = useQuery({ queryKey: ["speech-cast", project], queryFn: () => castApi.overview(project),
     enabled: !!project && opened && view && canEdit });
   const presets = cast.data?.presets.filter((p) => p.version > 0 && p.sample?.toLowerCase().endsWith(".wav")) ?? [];
-  const chosen = presets.find((p) => p.id === person);
+  const chosen = (!native || mode === "cast") ? presets.find((p) => p.id === person) : undefined;
+  const prefix = native ? "irodori_cpu" : "irodori";
   const change = async (clear: boolean) => {
     if (!clear && !chosen && !wav) return;
     setBusy(true);
     try {
-      const next = clear ? await setIrodoriReference(null) : wav ? await uploadIrodoriReference(wav)
-        : await setIrodoriReference({ project, person, version: chosen!.version });
+      const next = clear ? await setIrodoriReference(null, native) : wav ? await uploadIrodoriReference(wav, native)
+        : await setIrodoriReference({ project, person, version: chosen!.version }, native);
       qc.setQueryData(["speech-engines"], next);
-      show(clear ? "声の指定を解除しました" : "ControlDeck に声の見本を保存しました");
+      show(clear ? "声の指定を解除しました" : native ? "声を変換し、読み上げに適用しました" : "ControlDeck に声の見本を保存しました");
     } catch (e) { show(e instanceof Error ? e.message : "声を変更できませんでした", "error"); }
     finally { setBusy(false); }
   };
@@ -416,8 +421,17 @@ function MeanFlowSettings({ settings, canEdit, save, reference }: {
     <p className="text-xs">{reference ? "保存した見本の声で読み上げます。" : "声は未指定です。文ごとに声が変わることがあります。"}</p>
     {canEdit && <details onToggle={(e) => setOpened(e.currentTarget.open)} className="space-y-2 text-xs">
       <summary className="cursor-pointer">キャストの声・見本音声</summary>
-      <p>「声と立ち絵」の採用音声か WAV をコピーします。全利用者の読み上げに使います。Forge の設定は変わりません。</p>
-      {view && <>
+      <p>{native ? "選んだ見本を変換し、最新の声だけ保存します。このエンジンを使う全利用者の読み上げに使います。" : "「声と立ち絵」の採用音声か WAV をコピーします。全利用者の読み上げに使います。Forge の設定は変わりません。"}</p>
+      {native && !ready && <p>この声を保存するには、先に irodori-cpu を導入してください。</p>}
+      {native && <label className="block">見本の取得元
+        <select className={fieldClass + " w-full"} value={mode} disabled={busy}
+          onChange={(e) => { setMode(e.target.value as typeof mode); setPerson(""); setWav(undefined); }}>
+          {view && <option value="cast">採用済みのキャストの声</option>}
+          <option value="wav">WAV ファイル</option>
+          <option value="mic">マイク録音</option>
+        </select>
+      </label>}
+      {view && (!native || mode === "cast") && <>
         <select className={fieldClass + " w-full"} aria-label="プロジェクト" value={project}
           onChange={(e) => { setProject(e.target.value); setPerson(""); setWav(undefined); }}>
           <option value="">プロジェクトを選択</option>
@@ -431,25 +445,26 @@ function MeanFlowSettings({ settings, canEdit, save, reference }: {
         </select> : <p>採用済みの WAV がありません。</p>)}
         {chosen && <audio controls className="w-full" src={castApi.fileUrl(project, chosen.sample, chosen.version)} />}
       </>}
-      <label className="block">見本音声（PCM WAV、1〜30 秒）
+      {(!native || mode === "wav") && <label className="block">見本音声（PCM WAV、1〜30 秒）
         <input key={project + ":" + person} type="file" accept=".wav,audio/wav" className="block w-full py-2"
           onChange={(e) => { setPerson(""); setWav(e.target.files?.[0]); }} />
-      </label>
+      </label>}
+      {native && mode === "mic" && opened && <ReferenceRecorder onFile={setWav} disabled={busy} />}
       {(chosen || wav) && <>
           {wav && <p>{wav.name}</p>}
-          <button type="button" className="rounded-xl bg-accent-600 px-3 py-2 text-white" disabled={busy}
+          <button type="button" className="rounded-xl bg-accent-600 px-3 py-2 text-white" disabled={busy || (native && !ready)}
             onClick={() => void change(false)}>使用権を確認してこの声を保存</button>
       </>}
       {reference && <button type="button" className="block underline" disabled={busy} onClick={() => void change(true)}>見本を解除</button>}
     </details>}
-    <NumberField label="速さ" value={settings.irodori_speed} min={0.7} max={2} step={0.05} disabled={!canEdit}
-      onCommit={(v) => void save({ irodori_speed: v })} />
-    <NumberField label="ステップ数" hint="標準は 4。増やすと時間がかかります" value={settings.irodori_steps} min={1} max={16} step={1}
-      disabled={!canEdit} onCommit={(v) => void save({ irodori_steps: v })} />
+    <NumberField label="速さ" value={settings[`${prefix}_speed`]} min={0.7} max={2} step={0.05} disabled={!canEdit}
+      onCommit={(v) => void save({ [`${prefix}_speed`]: v })} />
+    <NumberField label="ステップ数" hint="標準は 4。増やすと時間がかかります" value={settings[`${prefix}_steps`]} min={1} max={16} step={1}
+      disabled={!canEdit} onCommit={(v) => void save({ [`${prefix}_steps`]: v })} />
     <label className="block text-xs">話し方
-      <input key={settings.irodori_style} className={fieldClass + " w-full"} maxLength={120} disabled={!canEdit}
-        placeholder="例　落ち着いて丁寧に" defaultValue={settings.irodori_style}
-        onBlur={(e) => { if (e.target.value !== settings.irodori_style) void save({ irodori_style: e.target.value }); }} />
+      <input key={settings[`${prefix}_style`]} className={fieldClass + " w-full"} maxLength={120} disabled={!canEdit}
+        placeholder="例　落ち着いて丁寧に" defaultValue={settings[`${prefix}_style`]}
+        onBlur={(e) => { if (e.target.value !== settings[`${prefix}_style`]) void save({ [`${prefix}_style`]: e.target.value }); }} />
     </label>
   </>;
 }

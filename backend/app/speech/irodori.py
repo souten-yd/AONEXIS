@@ -222,9 +222,13 @@ async def uninstall() -> None:
 
 def save_reference(path: Path | BinaryIO) -> None:
     """Snapshot the selected PCM audio without carrying metadata or links to Forge."""
+    copy_reference(path, reference())
+
+
+def copy_reference(path: Path | BinaryIO, target: Path) -> None:
+    """Validate PCM and copy only WAV audio into a private staging location."""
     import wave
 
-    target = reference()
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         copy = Path(tmp) / "voice.wav"
         try:

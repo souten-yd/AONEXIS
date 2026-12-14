@@ -19,7 +19,7 @@ from app.config import data_dir
 logger = logging.getLogger("control_deck.speech")
 
 ASR_ENGINES = ("haas", "parakeet-en", "auto-ja-en", "whisper")
-TTS_ENGINES = ("supertonic-3", "irodori-mf")
+TTS_ENGINES = ("supertonic-3", "irodori-mf", "irodori-cpu")
 TTS_VOICES = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
 SPEED_RANGE = (0.7, 2.0)
 WHISPER_LANGUAGES = ("ja", "en", "auto")
@@ -58,6 +58,7 @@ DEFAULTS: dict[str, object] = {
     # TTS（Supertonic 3）
     "tts_voice": "F1", "tts_speed": 1.05, "tts_steps": 8, "tts_language": "auto",
     "irodori_speed": 1.0, "irodori_steps": 4, "irodori_style": "",
+    "irodori_cpu_speed": 1.0, "irodori_cpu_steps": 4, "irodori_cpu_style": "",
     # ASR（whisper だけ言語を選べる。Haas は日本語、Parakeet は英語に固定）
     "whisper_language": "ja",
     "input_filter": {"enabled": True, "preset": "recommended", **FILTER_PRESETS["recommended"]},
@@ -93,6 +94,9 @@ def _valid(kind: str, value: object) -> bool:
         "irodori_speed": lambda v: _number(v, *SPEED_RANGE),
         "irodori_steps": lambda v: type(v) is int and 1 <= v <= 16,
         "irodori_style": lambda v: isinstance(v, str) and len(v) <= 120,
+        "irodori_cpu_speed": lambda v: _number(v, *SPEED_RANGE),
+        "irodori_cpu_steps": lambda v: type(v) is int and 1 <= v <= 16,
+        "irodori_cpu_style": lambda v: isinstance(v, str) and len(v) <= 120,
         "tts_voice": lambda v: v in TTS_VOICES,
         "tts_speed": lambda v: _number(v, *SPEED_RANGE),
         "tts_steps": lambda v: isinstance(v, int) and not isinstance(v, bool) and 2 <= v <= 32,
