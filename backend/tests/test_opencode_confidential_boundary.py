@@ -250,8 +250,8 @@ def test_preflight_receives_only_selected_names_never_pdf_text(admin_client, pen
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:9/v1", "https://llm.example.invalid/v1"])
-@pytest.mark.parametrize("selected", [False, True])
-def test_ordinary_chat_does_not_inject_unselected_rag(pending, monkeypatch, url, selected):
+@pytest.mark.parametrize("selected", ["empty", "pdf", "txt"])
+def test_ordinary_chat_does_not_inject_unselected_rag(admin_client, pending, monkeypatch, url, selected):
     from app.jobs import service as jobs
     from app.models_mgmt import runtime_provider as rp
     from app.workflows import chat_attachments, pdf_import, rag
@@ -260,6 +260,16 @@ def test_ordinary_chat_does_not_inject_unselected_rag(pending, monkeypatch, url,
     docs = chat_attachments._documents_dir(conv)
     pdf_import.save(docs, "old.pdf", b"old", "OLD_PRIVATE_CANARY", 1)
     selected_id = pdf_import.save(docs, "chosen.pdf", b"chosen", "CURRENT_PUBLIC_FIXTURE", 1)
+    if selected == "txt":
+        async def index(*args):
+            return {"added_chunks": 1}
+
+        monkeypatch.setattr(cp, "register_chat_document", index)
+        uploaded = admin_client.post(f"/api/v1/chat/conversations/{conv}/attachments",
+                                     files={"file": ("chosen.txt", b"CURRENT_PUBLIC_FIXTURE", "text/plain")},
+                                     headers=CSRF_HEADERS)
+        assert uploaded.status_code == 201
+        selected_id = uploaded.json()["id"]
     captured = []
 
     class Fake:
@@ -275,9 +285,9 @@ def test_ordinary_chat_does_not_inject_unselected_rag(pending, monkeypatch, url,
     async def run():
         job = jobs.create("chat.completion", "fixture", lambda task: cp._run_chat_job(
             task, mid, conv, [{"role": "user", "content":
-                               "以前に添付した資料を検索して" if selected else "今回の資料を確認してください"}], {
+                               "以前に添付した資料を検索して" if selected != "empty" else "今回の資料を確認してください"}], {
                 "mode": "chat", "base_url": url, "model": "fixture", "max_output_tokens": 32,
-                "owner_user_id": owner, "attachments": [selected_id] if selected else [],
+                "owner_user_id": owner, "attachments": [selected_id] if selected != "empty" else [],
             }), owner_user_id=owner)
         for _ in range(200):
             if job.status not in ("queued", "running"):
@@ -289,10 +299,11 @@ def test_ordinary_chat_does_not_inject_unselected_rag(pending, monkeypatch, url,
     assert job.status == "succeeded", job.error
     body = "".join(captured)
     assert body and "OLD_PRIVATE_CANARY" not in body
-    assert ("CURRENT_PUBLIC_FIXTURE" in body) == selected
+    assert ("CURRENT_PUBLIC_FIXTURE" in body) == (selected != "empty")
 
 
-def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending, monkeypatch):
+@pytest.mark.parametrize("format", ["empty", "pdf", "csv"])
+def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending, monkeypatch, format):
     from app.models_mgmt import runtime_provider as rp
     from app.workflows import chat_attachments, pdf_import, rag
     from time import sleep
@@ -305,6 +316,16 @@ def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending
     docs = chat_attachments._documents_dir(conv)
     pdf_import.save(docs, "discard.pdf", b"old", "QUEUE_OLD_PRIVATE_CANARY", 1)
     chosen = pdf_import.save(docs, "selected.pdf", b"new", "QUEUE_SELECTED_FIXTURE", 1)
+    if format == "csv":
+        async def index(*args):
+            return {"added_chunks": 1}
+
+        monkeypatch.setattr(cp, "register_chat_document", index)
+        uploaded = admin_client.post(f"/api/v1/chat/conversations/{conv}/attachments",
+                                     files={"file": ("chosen.csv", b"name,value\na,QUEUE_SELECTED_FIXTURE", "text/csv")},
+                                     headers=CSRF_HEADERS)
+        assert uploaded.status_code == 201
+        chosen = uploaded.json()["id"]
     captured = []
 
     class Fake:
@@ -319,7 +340,7 @@ def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending
     monkeypatch.setattr(rag, "search", _unexpected)
     base = f"/api/v1/chat/conversations/{conv}"
     queued = admin_client.post(base + "/queue", headers=CSRF_HEADERS, json={
-        "mode": "chat", "content": "今回の資料を確認", "hold": True, "attachments": [chosen],
+        "mode": "chat", "content": "今回の資料を確認", "hold": True, "attachments": [chosen] if format != "empty" else [],
         "base_url": "https://llm.example.invalid/v1", "model": "fixture",
     })
     assert queued.status_code == 201
@@ -330,7 +351,8 @@ def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending
             break
         sleep(0.01)
     body = "".join(captured)
-    assert "QUEUE_SELECTED_FIXTURE" in body and "QUEUE_OLD_PRIVATE_CANARY" not in body
+    assert body and ("QUEUE_SELECTED_FIXTURE" in body) == (format != "empty")
+    assert "QUEUE_OLD_PRIVATE_CANARY" not in body
 
 
 def test_preflight_late_lock_is_checked_at_actual_model_transport(admin_client, pending, monkeypatch):
@@ -409,3 +431,172 @@ def test_automatic_opencode_final_prompt_contains_no_tool_or_older_text(pending,
     assert len(prompts) == 1 and "この実装を更新してください" in str(prompts[0])
     assert "MIXED_PRIVATE_TOOL_CANARY" not in str(prompts[0])
     assert "OLDER_PRIVATE_CANARY" not in str(prompts[0])
+
+
+@pytest.mark.parametrize("historical", [False, True])
+def test_verified_knowledge_second_prompt_excludes_unbound_conversations(pending, monkeypatch, historical):
+    from app.jobs import service as jobs
+    from app.knowledge import context, documents, store
+    from app.models_mgmt import runtime_provider as rp
+    from app.workflows import chat_tools, rag
+
+    conv, owner, mid, _ = pending
+    bound_name = f"chat-{conv}"
+    other = "chat-other-owner"
+    shared = "shared-general"
+    canaries = {shared: "ALLOWED_GENERAL_CANARY", bound_name: "THIS_CONVERSATION_CANARY",
+                other: "OTHER_CONVERSATION_CANARY"}
+    indexes = {name: n for n, name in enumerate(canaries, 1)}
+    names_read, messages = [], []
+    rows = [{"collection": name, "kind": "documents" if name == shared else "conversation"} for name in canaries]
+
+    async def no_vector(_):
+        return None, ""
+
+    def overbroad_search(names, *args, **kwargs):
+        names_read.append(set(names))
+        # Intentionally overbroad fixture: assert the actual retrieval and
+        # related-document builder still cannot send an out-of-scope result.
+        return [{"collection": name, "title": name, "text": canary, "score": 1.0, "locator": {},
+                 "sensitivity": "public", "ai_use": "allowed",
+                 "doc_ref": f"personal:{indexes[name]}", "chunk_ref": f"personal:{indexes[name]}"}
+                for name, canary in canaries.items()]
+
+    def related(ref, limit):
+        return [{"ref": f"personal:{indexes[name]}", "collection": name, "title": name,
+                 "sensitivity": "public", "ai_use": "allowed", "relation": "cites", "via": "fixture"}
+                for name in (bound_name, other)]
+
+    class Fake:
+        tools_verified = True
+
+        async def stream_chat(self, request, **kwargs):
+            messages.append(json.dumps(request.messages))
+            if len(messages) == 1:
+                yield rp.RuntimeChunk("tool_call", tool_calls=[
+                    {"id": "d1", "name": chat_tools.SEARCH_KNOWLEDGE, "arguments": '{"query":"fixture"}'}
+                ])
+            else:
+                yield rp.RuntimeChunk("content", content="fixture")
+
+    monkeypatch.setattr(rp, "provider_for_base_url", lambda base: Fake())
+    monkeypatch.setattr(rag, "collection_exists", lambda name: False)
+    monkeypatch.setattr(store, "has_shared_collections", lambda: True)
+    monkeypatch.setattr(store, "list_collections", lambda: rows)
+    monkeypatch.setattr(store, "search", overbroad_search)
+    monkeypatch.setattr(documents, "find_by_identifier", lambda q: [])
+    monkeypatch.setattr(documents, "related_documents", related)
+    monkeypatch.setattr(documents, "document_text", lambda ref: list(canaries.values())[int(ref.split(":")[1]) - 1])
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    monkeypatch.setattr(context, "is_local_model", lambda *args: True)
+
+    async def run():
+        message = "前に添付した資料から検索してください" if historical else "標準のナレッジで調べてください"
+        job = jobs.create("chat.completion", "fixture", lambda task: cp._run_chat_job(
+            task, mid, conv, [{"role": "user", "content": message}], {
+                "mode": "chat", "base_url": "http://127.0.0.1:9/v1", "model": "fixture",
+                "max_output_tokens": 32, "owner_user_id": owner, "attachments": [],
+            }), owner_user_id=owner)
+        for _ in range(200):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(0.01)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "succeeded", job.error
+    assert len(messages) == 2 and "ALLOWED_GENERAL_CANARY" in messages[1]
+    assert ("THIS_CONVERSATION_CANARY" in messages[1]) == historical
+    assert "OTHER_CONVERSATION_CANARY" not in messages[1]
+    assert names_read == [{shared, bound_name} if historical else {shared}]
+
+
+def test_text_upload_has_conversation_local_id_and_only_explicit_ids_read(admin_client, pending, monkeypatch):
+    from app.workflows import chat_attachments
+
+    conv, owner, _, _ = pending
+    foreign = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+
+    async def local_index(*args):
+        return {"added_chunks": 1}
+
+    monkeypatch.setattr(cp, "register_chat_document", local_index)
+
+    def upload(conv_id, name, data, mime="text/plain"):
+        return admin_client.post(f"/api/v1/chat/conversations/{conv_id}/attachments",
+                                 headers=CSRF_HEADERS, files={"file": (name, data, mime)})
+
+    csv = upload(conv, "chosen.csv", b"item,value\na,SELECTED_CSV_CANARY", "text/csv")
+    txt = upload(foreign, "foreign.txt", b"OTHER_CONV_TEXT_CANARY")
+    assert csv.status_code == txt.status_code == 201
+    key, foreign_key = csv.json()["id"], txt.json()["id"]
+    assert key.endswith(".text") and key != "chosen.csv"
+    assert upload(conv, "bad.docx", b"not supported").status_code == 415
+    assert upload(conv, "bad.txt", b"\xff").status_code == 422
+    guard = lambda: cp._check_opencode_conversation(conv, owner)
+    assert chat_attachments._document_brief(conv, ids=[], before_access=guard) == ""
+    assert chat_attachments._document_names(conv, [key, foreign_key], guard) == "- chosen.csv"
+    body = chat_attachments._document_brief(conv, ids=[key, foreign_key], before_access=guard)
+    assert "SELECTED_CSV_CANARY" in body and "OTHER_CONV_TEXT_CANARY" not in body
+    with pytest.raises(HTTPException):
+        chat_attachments._document_brief(conv, ids=[key], before_access=lambda: cp._check_opencode_conversation(conv, owner + 1))
+
+
+def test_direct_auto_rechecks_after_name_preparation(pending, monkeypatch):
+    from app.jobs import service as jobs
+    from app.models_mgmt import runtime_provider as rp
+
+    conv, owner, mid, _ = pending
+    transmitted = []
+
+    class Fake:
+        async def complete(self, request):
+            mark(conv)
+            rp.check_destination(request)
+            transmitted.append(request.messages)
+            return "{}"
+
+    monkeypatch.setattr(rp, "provider_for_base_url", lambda url: Fake())
+    monkeypatch.setattr(rp, "resolve_target", lambda base, model: (base, model))
+    monkeypatch.setattr(cp, "_document_names", lambda *args: "SYNTHETIC_DOCUMENT_NAME")
+
+    async def run():
+        job = jobs.create("chat.completion", "fixture", lambda task: cp._run_chat_job(
+            task, mid, conv, [{"role": "user", "content": "ambiguous synthetic query"}], {
+                "mode": "auto", "base_url": "https://llm.example.invalid/v1", "model": "fixture",
+                "max_output_tokens": 32, "owner_user_id": owner, "attachments": [],
+            }), owner_user_id=owner)
+        for _ in range(200):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(0.01)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "failed" and not transmitted
+    assert cp._is_confidential_conv(conv)
+
+
+def test_deep_keeps_shared_knowledge_and_requires_explicit_conversation_rag(pending, monkeypatch):
+    from app.workflows import chat_router as cr
+
+    conv, _, _, _ = pending
+    planned = []
+
+    async def plan(*args, **kwargs):
+        return False
+
+    async def search(body, **kwargs):
+        planned.append((body.source_types, body.rag_collection))
+        return {"report": "synthetic"}
+
+    monkeypatch.setattr(cp, "_deep_plan_step", plan)
+    monkeypatch.setattr(cr, "_deep_search", search)
+    task = SimpleNamespace(log=lambda *args, **kwargs: None)
+    for sources, attachments in ((["knowledge"], []), (["knowledge", "rag"], []),
+                                 (["knowledge", "rag"], ["1234567890abcdef"])):
+        asyncio.run(cp._server_search(task, {}, conv, "deep", "synthetic", {
+            "base_url": "unused", "model": "unused", "deep_sources": sources, "attachments": attachments,
+        }))
+    assert planned == [(["knowledge"], ""), (["knowledge", "rag"], f"chat-{conv}"),
+                       (["knowledge", "rag"], "")]

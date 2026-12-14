@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 456 ファイル、5185 テスト（目的の未記入 7 ファイル）
+- backend: 456 ファイル、5189 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
@@ -4777,6 +4777,10 @@
 - `test_queue_dispatch_does_not_reactivate_unselected_rag`
 - `test_preflight_late_lock_is_checked_at_actual_model_transport`
 - `test_automatic_opencode_final_prompt_contains_no_tool_or_older_text`
+- `test_verified_knowledge_second_prompt_excludes_unbound_conversations`
+- `test_text_upload_has_conversation_local_id_and_only_explicit_ids_read`
+- `test_direct_auto_rechecks_after_name_preparation`
+- `test_deep_keeps_shared_knowledge_and_requires_explicit_conversation_rag`
 
 ### backend/tests/test_opencode_dev_tools.py
 
@@ -9092,7 +9096,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 668・試験 5740・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 668・試験 5744・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9157,7 +9161,7 @@
 | `llm-gateway` | 4 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 104 |
+| `models` | 15 | 105 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |

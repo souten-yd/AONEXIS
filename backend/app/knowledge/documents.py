@@ -191,7 +191,7 @@ def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
                     cond = " OR ".join(["(scheme=? AND value=?)"] * len(part))
                     flat = [x for pair in part for x in pair]
                     rows += conn.execute(
-                        f"SELECT DISTINCT i.doc_id, i.value, d.title, d.sensitivity, d.ai_use, c.name AS collection "
+                        f"SELECT DISTINCT i.doc_id, i.value, d.title, d.sensitivity, d.ai_use, c.name AS collection, c.kind AS collection_kind "
                         f"FROM identifiers i JOIN documents d ON d.id=i.doc_id JOIN collections c ON c.id=d.collection_id "
                         f"WHERE i.own=? AND c.kind<>'trash' AND ({cond}) LIMIT ?", (own_flag, *flat, limit * 4)).fetchall()
                 return rows
@@ -204,7 +204,8 @@ def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
                         continue
                     seen.add(target)
                     out.append({"ref": target, "relation": relation, "via": row["value"], "title": row["title"],
-                                "collection": row["collection"], "sensitivity": row["sensitivity"],
+                                "collection": row["collection"], "collection_kind": row["collection_kind"],
+                                "sensitivity": row["sensitivity"],
                                 "ai_use": row["ai_use"]})
         finally:
             conn.close()
@@ -240,14 +241,24 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
     """断片を探して文書ごとに集め、文書の順位を返す。番号の完全一致は先頭。1 hop の関係を足す。"""
     if consumer not in CONSUMERS:
         raise store.KnowledgeError("consumer は human / local / cloud")
-    bound = list(bound)
-    # 会話の資料は、その会話の中（bound）でだけ使う。別の会話の AI の回答や雑談（天気など）を混ぜない
-    names = list(names) if names is not None else [c["collection"] for c in store.list_collections()
-                                                    if c["kind"] != "conversation" or c["collection"] in bound]
+    bound = frozenset(bound)
+    collections = store.list_collections()
+    conversation_names = {c["collection"] for c in collections if c["kind"] == "conversation"}
+
+    def in_scope(name: str, kind: str = "") -> bool:
+        if consumer == "human":
+            return True
+        return (kind != "conversation" and name not in conversation_names) or name in bound
+
+    candidates = list(names) if names is not None else [
+        c["collection"] for c in collections if c["kind"] != "conversation" or c["collection"] in bound]
+    names = [name for name in candidates if in_scope(name)]
+    if not names:
+        return []  # 一覧が空のとき、下位の検索に「全体」と扱わせない。
     hits = store.search(names, question, query_vector=query_vector, model=model, mode=mode, limit=limit * 10)
     docs: dict[str, dict] = {}
     for hit in hits:
-        if not allowed_for(hit, consumer, bound):
+        if not in_scope(hit["collection"]) or not allowed_for(hit, consumer, bound):
             continue
         entry = docs.setdefault(hit["doc_ref"], {
             "ref": hit["doc_ref"], "title": hit["title"] or hit["source"], "collection": hit["collection"],
@@ -285,7 +296,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         extra = []
         for doc in ranked[:3]:
             for rel in related_documents(doc["ref"], limit=3):
-                if rel["ref"] in have or not allowed_for(rel, consumer, bound):
+                if rel["ref"] in have or not in_scope(rel["collection"], rel.get("collection_kind", "")) or not allowed_for(rel, consumer, bound):
                     continue
                 have.add(rel["ref"])
                 extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],

@@ -37,6 +37,10 @@ ATTACHMENT_IMAGE_TYPES = {
 }
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 _ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{16}\.(png|jpg|webp|gif)$")
+_TEXT_ATTACHMENT_RE = re.compile(r"^[0-9a-f]{16}\.text$")
+_TEXT_SUFFIXES = frozenset((".txt", ".csv", ".tsv", ".md", ".log", ".json", ".jsonl", ".yaml", ".yml",
+                          ".xml", ".html", ".css", ".py", ".js", ".ts", ".sh", ".sql", ".toml", ".ini"))
+MAX_TEXT_CHARS = 800_000
 # 圧縮ファイル（OpenCode のプロジェクトへ展開する。archive_import）
 _ARCHIVE_ID_RE = re.compile(r"^[0-9a-f]{16}(\.tar\.gz|\.tar\.bz2|\.tar\.xz|\.tgz|\.tbz2|\.txz|\.tar|\.zip|\.7z|\.rar)$")
 
@@ -166,11 +170,45 @@ def _documents_dir(conv_id: str):
     return _attachment_root(conv_id) / "documents"
 
 
+def _selected_texts(conv_id: str, ids: list[str], before_access, *, contents: bool = False):
+    for key in dict.fromkeys(ids):
+        if not _TEXT_ATTACHMENT_RE.fullmatch(key):
+            continue
+        if before_access:
+            before_access()
+        target = _documents_dir(conv_id) / key
+        meta = target.with_suffix(".text.json")
+        if not target.is_file() or target.is_symlink() or not meta.is_file() or meta.is_symlink():
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            name = str(data["name"])
+            if contents:
+                if before_access:
+                    before_access()
+                yield name, target.read_text(encoding="utf-8")
+            else:
+                yield name, ""
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+
+
 def _document_brief(conv_id: str, limit: int = 1500, *, ids: list[str], before_access=None) -> str:
+    if not ids:
+        return ""
     from app.workflows import pdf_import
 
     try:
-        return pdf_import.brief(_documents_dir(conv_id), limit, ids=ids, before_access=before_access)
+        pdf = pdf_import.brief(_documents_dir(conv_id), limit, ids=ids, before_access=before_access)
+        texts = list(_selected_texts(conv_id, ids, before_access, contents=True))
+        # 同じ送信に複数ファイルがあるとき、ひとつが全部の枠を独占しない。
+        count = len(texts) + int(bool(pdf))
+        if not count:
+            return ""
+        share = max(1, limit // count)
+        notes = ([pdf[:share]] if pdf else []) + [
+            f"- {name}: {value}"[:share] for name, value in texts]
+        return "\n".join(notes)[:limit]
     except OSError:
         return ""
 
@@ -178,8 +216,9 @@ def _document_brief(conv_id: str, limit: int = 1500, *, ids: list[str], before_a
 def _document_names(conv_id: str, ids: list[str], before_access) -> str:
     from app.workflows import pdf_import
 
-    return "\n".join(f"- {item['name']}" for item in pdf_import.saved(
-        _documents_dir(conv_id), ids=ids, before_access=before_access))[:1500]
+    names = [item["name"] for item in pdf_import.saved(_documents_dir(conv_id), ids=ids, before_access=before_access)]
+    names.extend(name for name, _ in _selected_texts(conv_id, ids, before_access))
+    return "\n".join(f"- {name}" for name in names)[:1500]
 
 
 def _install_documents(conv_id: str, project: Path, always: bool, *, ids: list[str],
@@ -307,9 +346,14 @@ async def upload_attachment(
         return await _save_pdf(conv_id, name, data)  # 原本を残す
     try:
         # PDF の読み取りは重いことがあるので event loop の外で行う。
-        text = await asyncio.to_thread(_extract_document_text, name, content_type, data)
-    except Exception as exc:  # PDF の解析失敗
-        raise HTTPException(status_code=422, detail=f"文書を読み取れません: {exc}") from exc
+        suffix = Path(name).suffix.lower()
+        if suffix not in _TEXT_SUFFIXES or b"\x00" in data:
+            raise HTTPException(status_code=415, detail="この文書の形式は未対応です。PDF、UTF-8のTXT・CSV・Markdownなどを添付してください")
+        text = data.decode("utf-8-sig", errors="strict")[:MAX_TEXT_CHARS]
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="テキスト文書はUTF-8で保存してから添付してください") from exc
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="テキスト文書が空です")
     try:
         result = await _register_chat_document(conv_id, text, name)
     except rag.RagError as exc:
@@ -320,11 +364,19 @@ async def upload_attachment(
             status_code=503,
             detail="資料の登録先（埋め込みモデル）に接続できませんでした。Models で埋め込みモデルが動いているか確認してください",
         ) from exc
-    if result is None:
-        raise HTTPException(status_code=422, detail="テキストを抽出できませんでした（80文字未満）")
-    return {"kind": "document", "id": name, "name": name,
-            "collection": conversation_collection(conv_id),
-            "chunks": result.get("added_chunks")}
+    key = uuid.uuid4().hex[:16] + ".text"
+
+    def save_text() -> None:
+        root = _documents_dir(conv_id)
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / key
+        path.write_text(text, encoding="utf-8")
+        path.with_suffix(".text.json").write_text(json.dumps({"name": name}, ensure_ascii=False), encoding="utf-8")
+
+    await asyncio.to_thread(save_text)
+    return {"kind": "document", "id": key, "name": name, "collection": conversation_collection(conv_id),
+            "chunks": (result or {}).get("added_chunks", 0)}
+
 
 
 @router.delete("/conversations/{conv_id}/attachments/{attachment_id}", status_code=204)
