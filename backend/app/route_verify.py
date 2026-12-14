@@ -191,10 +191,13 @@ def _call_marker(text: str, markers) -> tuple[str, int] | None:
         tree = ast.parse(text)
     except SyntaxError:
         return None
-    for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Call)), key=lambda n: n.lineno):
-        name = _dotted(node.func).split(".")[-1]
-        if name in markers:
-            return name, node.lineno
+    calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)), key=lambda node: node.lineno)
+    # Prefer transport-level evidence over a separate allow-list call in the same
+    # owner (e.g. the inference node module also validates Wake-on-LAN settings).
+    for marker in markers:
+        for node in calls:
+            if _dotted(node.func).split(".")[-1] == marker:
+                return marker, node.lineno
     return None
 
 

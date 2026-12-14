@@ -201,7 +201,7 @@ def test_node_ssrf_map_evidence_is_an_actual_call_site():
     filename, raw_line = found.evidence.rsplit(":", 1)
     assert found.ok and filename == "backend/app/models_mgmt/nodes.py"
     line = (REPO / filename).read_text().splitlines()[int(raw_line) - 1]
-    assert re.search(r"\b(guarded_client|guarded_transport|allowed_endpoint)\s*\(", line)
+    assert re.search(r"\b(guarded_client|guarded_transport)\s*\(", line)
 
 
 def test_verify_finds_a_guard_through_an_imported_module(tmp_path):
