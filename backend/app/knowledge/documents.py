@@ -72,28 +72,26 @@ def get_document(ref: str, *, include_trash: bool = False) -> dict:
             "assets": assets, "annotations": notes}
 
 
-def _chunks(shard: str, doc_id: int) -> list[dict]:
-    conn = store.connect(shard)
-    try:
-        rows = conn.execute("SELECT id, idx, text, parent, locator FROM chunks WHERE doc_id=? ORDER BY idx, id",
-                            (doc_id,)).fetchall()
-    finally:
-        conn.close()
+def _chunks_in(conn, doc_id: int) -> list[dict]:
+    rows = conn.execute("SELECT id, idx, text, parent, locator FROM chunks WHERE doc_id=? ORDER BY idx, id",
+                        (doc_id,)).fetchall()
     return [{"id": r["id"], "idx": r["idx"], "text": r["text"], "parent": r["parent"],
              "locator": json.loads(r["locator"] or "{}")} for r in rows]
 
 
-def document_text(ref: str) -> str:
-    shard, doc_id = parse_ref(ref)
+def _chunks(shard: str, doc_id: int) -> list[dict]:
     conn = store.connect(shard)
     try:
-        row = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (doc_id,)).fetchone()
+        return _chunks_in(conn, doc_id)
     finally:
         conn.close()
+
+
+def _body_text(row, chunks: Iterable[dict]) -> str:
     if row is not None and row[0].strip():
         return row[0]
     parts, seen = [], set()
-    for chunk in _chunks(shard, doc_id):
+    for chunk in chunks:
         if chunk["locator"].get("kind") == "metadata":   # 番号・題名だけの断片は本文ではない
             continue
         piece = chunk["parent"] or chunk["text"]
@@ -102,6 +100,16 @@ def document_text(ref: str) -> str:
         seen.add(piece)
         parts.append(piece)
     return "\n\n".join(parts)
+
+
+def document_text(ref: str) -> str:
+    shard, doc_id = parse_ref(ref)
+    conn = store.connect(shard)
+    try:
+        row = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (doc_id,)).fetchone()
+        return _body_text(row, () if row is not None and row[0].strip() else _chunks_in(conn, doc_id))
+    finally:
+        conn.close()
 
 
 _CLAIMS_HEAD = re.compile(r"【特許請求の範囲】|【請求項\s*[1１]】|^\s*(?:What is claimed is|Claims)\s*:?\s*$", re.M | re.I)
@@ -127,6 +135,11 @@ def document_outline(ref: str, hit_chunk_ids: Iterable[int] = (), limit: int = 1
     shard, doc_id = parse_ref(ref)
     doc = get_document(ref)
     text = document_text(ref)
+    return outline_from_material(doc, text, _chunks(shard, doc_id), hit_chunk_ids, limit)
+
+
+def outline_from_material(doc: dict, text: str, chunks: list[dict], hit_chunk_ids: Iterable[int],
+                          limit: int) -> str:
     head = [f"題名: {doc['title']}"]
     own = ", ".join(f"{i['raw'] or i['value']}" for i in doc["identifiers"][:5])
     if own:
@@ -140,7 +153,6 @@ def document_outline(ref: str, hit_chunk_ids: Iterable[int] = (), limit: int = 1
             parts.append(abstract)
         if claims:
             parts.append(claims)
-    chunks = _chunks(shard, doc_id)
     if kind == "standard":
         # 適用範囲（1）と引用規格（2）は必ず入れる
         for chunk in chunks:
@@ -328,6 +340,58 @@ def find_book_titles(question: str, *, names: Iterable[str] | None = None, consu
     return out
 
 
+def read_book_title_material(hit: dict, *, consumer: str, bound: Iterable[str],
+                             exclude_protected: bool) -> tuple[dict, str, list[dict]] | None:
+    """Bind title-ranked full text and its excerpt metadata to the selected and allowed version."""
+    shard, doc_id = parse_ref(hit["ref"])
+    if shard != "general" or not store.shard_path(shard).exists():
+        return None
+    conn = store.connect(shard)
+    try:
+        conn.execute("BEGIN")  # A read transaction: authorize, then read body and chunks from exactly that snapshot.
+        row = conn.execute(
+            _BOOK_TITLE_SELECT +
+            "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=? AND c.kind='book'",
+            (doc_id,),
+        ).fetchone()
+        if row is None or _book_title_version(row) != hit.get("_book_version"):
+            return None
+        current = _book_title_result(row)
+        if not allowed_for(current, consumer, bound) or (exclude_protected and protection.is_protected_doc(current)):
+            return None
+        body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (doc_id,)).fetchone()
+        chunks = _chunks_in(conn, doc_id)
+        current["collection_kind"] = "book"
+        current["identifiers"] = [dict(r) for r in conn.execute(
+            "SELECT raw, value FROM identifiers WHERE doc_id=? AND own=1 ORDER BY id LIMIT 5", (doc_id,))]
+        # Use only current chunk locators; an earlier ranking may refer to an ID since reused by a different version.
+        ids = {h["chunk_id"] for h in hit.get("hits", [])}
+        current["hits"] = [{"chunk_id": c["id"], "locator": c["locator"]} for c in chunks if c["id"] in ids]
+        return current, _body_text(body, chunks), chunks
+    finally:
+        conn.close()
+
+
+def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict]) -> None:
+    """Recover a few book-only hits if the global ranking window supplied none."""
+    if doc["hits"]:
+        return
+    title_tokens = set(textproc.tokens(doc["title"]))
+    terms = set(t for t in list(dict.fromkeys(textproc.tokens(question)))[:48] if t not in title_tokens)
+    if not terms:
+        return
+    scored = []
+    for chunk in chunks:
+        if chunk["locator"].get("kind") == "metadata":
+            continue
+        searchable = (str(chunk["locator"].get("heading", "")) + " " + chunk["text"])[:8192]
+        count = len(terms.intersection(textproc.tokens(searchable)))
+        if count:
+            scored.append((-count, chunk["idx"], chunk["id"], chunk))
+    doc["hits"] = [{"chunk_id": chunk["id"], "locator": chunk["locator"]}
+                   for _, _, _, chunk in sorted(scored)[:4]]
+
+
 def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[str] = (),
                        exclude_protected: bool = False) -> str | None:
     """Read outline and policy together; None means the selected version is no longer admissible."""
@@ -391,7 +455,7 @@ def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[
 
 def search_documents(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
                      bound: Iterable[str] = (), query_vector=None, model: str = "", mode: str = "hybrid",
-                     limit: int = 10, expand: bool = True) -> list[dict]:
+                     limit: int = 10, expand: bool = True, snapshot_titles: bool = False) -> list[dict]:
     """断片を探して文書ごとに集め、文書の順位を返す。番号の完全一致は先頭。1 hop の関係を足す。"""
     if consumer not in CONSUMERS:
         raise store.KnowledgeError("consumer は human / local / cloud")
@@ -434,7 +498,8 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         ranked.insert(0, {"ref": ref, "title": doc["title"], "collection": doc["collection"],
                           "sensitivity": doc["sensitivity"], "ai_use": doc["ai_use"], "score": 1.0, "best": 1.0,
                           "hits": [], "relation": "exact"})
-    books = find_book_titles(question, names=names, consumer=consumer, bound=bound, limit=limit)
+    books = find_book_titles(question, names=names, consumer=consumer, bound=bound, limit=limit,
+                             snapshot=snapshot_titles)
     if books:
         refs = {book["ref"] for book in books}
         for book in books:
