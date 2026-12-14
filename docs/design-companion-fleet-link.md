@@ -51,3 +51,11 @@
 
 M5BootLoader #31 のレビュー済み `os/fleet_pairing.h` を使い、実機の代わりに2本のローカルパイプで検証する。ControlDeckの `backend/` から、
 `M5OS_FLEET_FW_SOURCE=/path/to/m5bootloader/os python -m pytest -q tests/test_fleet_transaction.py tests/test_companion_usb.py`。
+
+### 既存の機器鍵とUSB署名の合成試験
+
+現在の機器は `cdctl/key` に Companion Bearer の実値を持つが、ControlDeck の `CompanionDevice.key_hash` には SHA-256 のみ保存される。Bearerそのものを使うHMACを既存DBから検証することはできない。照合ハッシュをそのままHMAC鍵にすることも、DB値をUSBで使える資格に変えてしまうため行わない。
+
+試験用の署名契約は P-256 ECDSA/SHA-256。信頼済み登録から読み出した所有者、機器ID、USBシリアル、eFuse MAC、役割に対応する機種、公開鍵を使う。各 `fleet prove <32-byte nonce hex>` に対し、自機が観測・保持する値で、ドメイン文字列と長さ付きの機器ID、USBシリアル、機種、eFuse MAC、nonceを署名する。応答は `fleet proof <hex DER signature>`。保持中の同一ハンドルで `fleet status` の前後両方に異なるnonceで本人確認し、登録違い、再生、抜き差しによる再列挙を拒否する。現在は合成署名装置だけ。公開鍵の登録、実機の秘密鍵生成・保管、USBコマンド、OSのFD/再列挙の実チェックは未追加で、本番には登録しない。
+
+次の実装境界は (1) 既存の認証済みUSB登録で、信頼できる物理操作に基づき装置が新規生成した専用公開鍵を現在の機器IDへ登録し、既存端末は明示的再登録、(2) ファームウェア側の専用鍵保管と上記の署名、(3) 開いたFDのUSB属性、排他アクセスと接続の一意性検証。さらに能動中継を防ぐため、署名を一時セッション鍵と紐づけて書き込みを認証暗号化し、復号したコマンドにも機種・eFuse・世代・操作・順番を拘束する。署名だけでは中継者から平文stageを守れないので、合成プローブは `status` 以外のコマンドを送れない。
