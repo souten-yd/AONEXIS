@@ -18,6 +18,7 @@ from app.jsonfile import write_json
 
 GRANT_TTL_SECONDS = 60 * 60
 MAX_TRANSFER_BYTES = 1024 * 1024 * 1024
+_INLINE_RASTER_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 
 
 class GrantError(RuntimeError):
@@ -291,3 +292,45 @@ def commit_output(output_id: str, principal: RuntimePrincipal) -> dict[str, Any]
         "size": info.st_size,
         "content_type": value["content_type"],
     }
+
+
+def committed_image_receipt(
+    asset_id: str, *, addon_id: str, owner_user_id: int, job_id: str,
+) -> dict[str, Any]:
+    """ホストが commit した画像の公開メタデータだけを返す。
+
+    addon_id・owner_user_id・job_id は呼び出し元の認証済みコンテキストから渡す。
+    この検査は配信や内容検査の代わりではない。配信時の会話権限やファイル同一性は別途検査する。
+    """
+    if not asset_id.startswith("asset:"):
+        raise GrantError("画像の成果物が見つかりません")
+    raw_id = asset_id[len("asset:"):]
+    try:
+        if str(uuid.UUID(raw_id)) != raw_id:
+            raise ValueError("noncanonical asset id")
+    except ValueError as exc:
+        raise GrantError("画像の成果物が見つかりません") from exc
+    record = _read(_root("addon-assets") / f"{raw_id}.json")
+    if (
+        record.get("id") != raw_id
+        or record.get("addon_id") != addon_id
+        or record.get("owner_user_id") != owner_user_id
+        or record.get("job_id") != job_id
+    ):
+        raise GrantError("画像の成果物が見つかりません")
+    content_type = record.get("content_type")
+    size = record.get("size")
+    name = record.get("name")
+    if (
+        not isinstance(content_type, str)
+        or content_type not in _INLINE_RASTER_TYPES
+        or type(size) is not int
+        or not 0 < size <= MAX_TRANSFER_BYTES
+        or not isinstance(name, str)
+        or Path(name).name != name
+        or name in {"", ".", ".."}
+    ):
+        raise GrantError("画像の成果物のメタデータが不正です")
+    name = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127)
+    return {"asset_id": asset_id, "job_id": job_id, "name": name or "image",
+            "size": size, "content_type": content_type}

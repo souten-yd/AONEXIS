@@ -1812,6 +1812,8 @@ async def call_tool(
             owner_user_id=user.id,
             permissions=permissions,
         )
+        if addon_id == "media-forge" and contribution_id == "media.generate":
+            job.mcp_subject = claims.get("sub")
         result = await execution.wait_agent_tool_job(job)
     except execution.AddonExecutionError as exc:
         audit.record(

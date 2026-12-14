@@ -321,6 +321,9 @@ def fork_conversation(
                 meta.pop(key, None)
             if meta.get("attachments"):
                 meta["attachments"] = _copy_attachments(conv_id, target.id, list(meta["attachments"]))
+            if "output_images" in meta:
+                meta["output_images"] = (assistant_images.copy(conv_id, m.id, target.id, new_ids[m.id], meta)
+                                         if m.role == "assistant" and m.status == "completed" else [])
             # 分岐先では許可に答えられない（OpenCode のセッションが別になる）
             for item in meta.get("permissions") or []:
                 if isinstance(item, dict) and item.get("status") == "pending":
@@ -399,6 +402,12 @@ def delete_message(
         db.delete(m)
     conv.updated_at = utcnow()
     db.commit()
+    for message in doomed:
+        if message.role == "assistant":
+            try:
+                assistant_images.remove(conv_id, message.id)
+            except (OSError, ValueError) as exc:
+                logger.warning("返答の画像を削除できませんでした: %s", type(exc).__name__)
     # 消した発言の添付画像も消す
     root = _attachment_root(conv_id)
     for attachment_id in images:
@@ -544,6 +553,8 @@ from app.workflows.chat_attachments import (  # noqa: E402,F401
     upload_attachment,
 )
 from app.workflows.chat_attachments import router as _attachments_router  # noqa: E402
+
+from app.workflows import assistant_images  # noqa: E402
 
 router.include_router(_attachments_router)
 
@@ -1224,7 +1235,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     thinking_mode = str(params.get("thinking") or "")
     max_output_tokens = int(params["max_output_tokens"])
     from app.models_mgmt.runtime_provider import RuntimeChatRequest, ToolsUnsupported, provider_for_base_url
-    from app.workflows import chat_tools
+    from app.workflows import assistant_image_sources, chat_tools
     think_spec = resolve_think(base_url, model, thinking_mode or None)
     think = think_spec.ollama_think
     # 元のユーザー発話（検索モードではhistoryが差し替わるため先に控える）
@@ -1243,6 +1254,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             m.content = buf["content"]
             m.thinking = buf["thinking"]
             m.status = status
+            if final and status != "completed" and buf["meta"].pop("output_images", None):
+                try:
+                    assistant_images.remove(conv_id, assistant_id)
+                except (OSError, ValueError) as exc:
+                    logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
             if buf["meta"]:
                 m.meta_json = json.dumps(buf["meta"], ensure_ascii=False)
             if error:
@@ -1256,6 +1272,26 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         if now - buf["last_ckpt"] >= CHECKPOINT_SEC:
             buf["last_ckpt"] = now
             await asyncio.to_thread(checkpoint)
+
+    async def retain_web_reply() -> None:
+        if job.owner_user_id is None or _offline.external_research_blocked():
+            return
+        output = list(buf["meta"].get("output_images") or [])
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            found = await assistant_image_sources.retain_web_search(conv_id, assistant_id, user_query, output)
+        except SQLAlchemyError as exc:
+            logger.warning("画像の出典を保存できませんでした: %s", type(exc).__name__)
+            return
+        if found:
+            current = list(buf["meta"].get("sources") or [])
+            known = {item.get("reference_id") for item in current}
+            current.extend(item for item in found if item.get("reference_id") not in known)
+            buf["meta"]["sources"] = current
+            job.log("sources", sources=current)
+        if output:
+            buf["meta"]["output_images"] = output
 
     # ---- OpenCode: プロジェクトごとの OpenCode サーバー（opencode serve）へ発言を送り、
     # 本文・思考・道具の実行・許可の問い合わせをこのチャットへそのまま流す ----
@@ -1402,6 +1438,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             job.log("todos", todos=out)
             await asyncio.to_thread(checkpoint)
 
+        media_turn_started = time.time()
+        retained_media_tools: set[str] = set()
+
         async def on_tool(tool: dict) -> None:
             if tool.get("name") in ("todowrite", "todo_write"):
                 # 道具の行には出さない（画面の上のアクションリストに出す）
@@ -1420,6 +1459,15 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 timeline.append({"k": "u", "id": tool["id"]})
             else:
                 entry.update(tool)
+            if (job.owner_user_id is not None and tool.get("status") == "completed"
+                    and tool.get("name") in ("controldeck_addons_media_generate",
+                                              "controldeck_addons_media_forge_media_generate")
+                    and tool["id"] not in retained_media_tools):
+                retained_media_tools.add(tool["id"])
+                subject = f"opencode:sandbox-{server.workspace}" if server.workspace else f"opencode:chat-{server.key}"
+                await assistant_image_sources.retain_opencode_mediaforge(
+                    conv_id, assistant_id, tool, owner_id=job.owner_user_id, subject=subject,
+                    since=media_turn_started, refs=buf["meta"].setdefault("output_images", []))
             job.log("tool", tool=dict(tool))
             await asyncio.to_thread(checkpoint)
 
@@ -1590,13 +1638,24 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     return
                 from app.maintenance import sandbox as _sandbox, workspace_media, workspaces
 
+                captures: set[str] = set()
+                if status == "succeeded" and job.owner_user_id is not None:
+                    try:
+                        captures = await asyncio.to_thread(
+                            assistant_image_sources.retain_workspace_capture, conv_id, assistant_id, server.workspace,
+                            owner_id=job.owner_user_id, since=media_turn_started,
+                            refs=buf["meta"].setdefault("output_images", []))
+                    except Exception as exc:  # noqa: BLE001 - optional capture cannot replace a successful reply
+                        logger.warning("画面の返答画像を保存できません: %s", type(exc).__name__)
+
                 def media() -> dict | None:
                     """この回に撮った画面・動画（ターンの始めより新しいもの）を最大 12 件。消されても回答は残る。"""
                     try:
                         found = workspace_media.media_list(_sandbox.load(server.workspace), since=turn_started["at"])
                     except _sandbox.SandboxError:
                         return None
-                    items = [{k: i[k] for k in ("path", "kind", "size")} for i in found["items"][:12]]
+                    items = [{k: i[k] for k in ("path", "kind", "size")} for i in found["items"][:12]
+                             if i["path"] not in captures]
                     return {"workspace": server.workspace, "items": items} if items else None
 
                 try:
@@ -1753,6 +1812,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             raise chat_server.ChatServerError(result["error"])
         if not buf["content"].strip():
             buf["content"] = "（OpenCode からの本文はありませんでした。上の道具の結果を確認してください）"
+        await retain_web_reply()
         await asyncio.to_thread(checkpoint, True, "completed")
         # OpenCode の前に調べた（_research_for_code）ときは、答えが拠った出典を、会話の調査と同じ入口で調査として保存する
         await asyncio.to_thread(_save_code_research, conv_id, str(history[-1].get("content") or "") if history else "", buf)
@@ -1996,6 +2056,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                        if web_tool and images_ok and not params.get("voice_style")
                        and not _offline.external_research_blocked() else None)   # 秘密の会話は OpenCode へ任せない
         hand_off: dict | None = None
+        media_enabled = (mode == "chat" and job.owner_user_id is not None
+                         and getattr(provider, "tools_verified", False)
+                         and chat_tools.supported(base_url, model)
+                         and assistant_image_sources.image_generation_requested(user_query)
+                         and not _offline.external_research_blocked())
+        media_attempted = False
 
         async def register_sources(raw: list[dict]) -> list[dict]:
             return await asyncio.to_thread(_register_conversation_sources, conv_id, raw)
@@ -2033,7 +2099,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
                 [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS, *chat_tools.TOOLS_PATENT] if web_tool and not _offline.external_research_blocked() else []) + (
                 [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else []) + (
-                chat_tools.TOOLS_SKILL if skill_tool is not None else [])
+                chat_tools.TOOLS_SKILL if skill_tool is not None else []) + (
+                [assistant_image_sources.MEDIA_TOOL] if media_enabled and not media_attempted
+                and not _offline.external_research_blocked() else [])
             with_tools = bool(tool_defs) and rounds < chat_tools.MAX_ROUNDS
             last = bool(tool_defs) and rounds >= chat_tools.MAX_ROUNDS
             if last:
@@ -2056,6 +2124,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 web_tool = False
                 knowledge_tool = None
                 skill_tool = None
+                media_enabled = False
                 continue
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
@@ -2078,7 +2147,18 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                      "この呼び出しには、利用者について覚えている内容が含まれているため実行しません。"
                                      "会話で利用者が書いた言葉だけで、引数を作り直してください。"})
                     continue
-                if call["name"] in (chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) and web_tool and not _offline.external_research_blocked():
+                if call["name"] == assistant_image_sources.MEDIA_TOOL_NAME and media_enabled and not media_attempted \
+                        and job.owner_user_id is not None and not _offline.external_research_blocked():
+                    media_attempted = True
+                    prompt = chat_tools.arguments_of(call).get("prompt")
+                    job.log("stats", phase="tool", detail="MediaForge で画像を生成しています",
+                            tok_per_sec=0, gen_tokens=0, prompt_tokens=None, context_max=None)
+                    refs = buf["meta"].setdefault("output_images", [])
+                    attached = isinstance(prompt, str) and await assistant_image_sources.generate(
+                        conv_id, assistant_id, job.owner_user_id, prompt, refs)
+                    result = ("画像を生成し、返答に添付しました。" if attached else "添付できる画像を生成できませんでした。")
+                    record = {"name": call["name"], "attached": attached}
+                elif call["name"] in (chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) and web_tool and not _offline.external_research_blocked():
                     reading = call["name"] == chat_tools.READ_PAGE
                     target = str(chat_tools.arguments_of(call).get("url") or "")[:80]
                     job.log("stats", phase="retrieve", detail=f"ページを読んでいます: {target}" if reading else f"Web を検索しています: {query}",
@@ -2179,6 +2259,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 "handoff_task": hand_off["task"], "handoff_note": "\n\n---\n\n".join(notes)[:12000]})
         if tool_log:
             buf["content"] = chat_tools.strip_tool_markup(buf["content"])
+        if job.owner_user_id is not None:
+            try:
+                await asyncio.to_thread(assistant_image_sources.retain_prior_capture, conv_id, assistant_id,
+                                        job.owner_user_id, user_query, buf["meta"].setdefault("output_images", []))
+            except (OSError, ValueError) as exc:
+                logger.warning("前の画面の記録を再表示できませんでした: %s", type(exc).__name__)
+        await retain_web_reply()
         emit_stats(final=True)
         await asyncio.to_thread(checkpoint, True, "completed")
         # 答えと参照文献の一覧は会話コレクションへ入れない（2026-12-05 利用者。会話の答えが検索の精度を落とす）。
@@ -2971,6 +3058,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
         has_saved = bool(saved_content or saved_thinking or saved_timeline)
         saved_status = msg.status if msg else "failed"
         saved_error = (msg.error or "") if msg else ""
+        saved_images = (assistant_images.references(_meta_of(msg))
+                        if msg and msg.role == "assistant" and msg.status == "completed" else [])
     finally:
         db.close()
     await websocket.accept()
@@ -2990,7 +3079,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
     job = jobs.get(job_id) if job_id else None
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
-        await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error},
+        await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
+                                              "output_images": saved_images, "conversation_id": msg.conversation_id},
                                              ensure_ascii=False))
         await websocket.close()
         return
@@ -3061,16 +3151,21 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # journal切詰めがあっても表示をDBの正本へ収束させる。
         # 画面へ出す理由は発言に記録したもの（利用者向けの文）を優先する。
         final_error = ""
+        final_images: list[dict[str, str]] = []
         with SessionLocal() as final_db:
             final = final_db.get(ChatMessage, message_id)
-            if final is not None:
+            final_conv = final_db.get(Conversation, final.conversation_id) if final else None
+            if final is not None and final_conv is not None and final_conv.owner_user_id == user.id:
+                if final.role == "assistant" and final.status == "completed":
+                    final_images = assistant_images.references(_meta_of(final))
                 final_error = final.error or ""
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
                     "thinking": final.thinking or "", "timeline": _timeline_of(final), "changes": _changes_of(final),
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
-            {"type": "done", "status": job.status, "error": final_error or job.error}, ensure_ascii=False))
+            {"type": "done", "status": job.status, "error": final_error or job.error,
+             "output_images": final_images, "conversation_id": msg.conversation_id}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:
