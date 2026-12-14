@@ -442,7 +442,8 @@ def test_quoted_book_content_question_keeps_normal_search_and_prioritizes_title(
     embedding_calls = []
 
     def saturated(*args, **kwargs):
-        return search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80)
+        return search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80,
+                      evidence_snapshot=kwargs.get("evidence_snapshot", False))
 
     async def embed(question):
         embedding_calls.append(question)
@@ -528,3 +529,52 @@ def test_long_title_book_restores_relevant_excerpt_when_news_owns_global_hits(mo
     assert built.mode == "outline"
     assert ranked[0]["ref"] == f"general:{book['doc_id']}"
     assert built.sources[0]["label"] == "D1" and "RECTIFIER_CANARY" in built.text
+
+
+@pytest.mark.parametrize("route", ["match", "exact", "cites"])
+@pytest.mark.parametrize("change", ["reused_public_id", "revoked"])
+def test_ranked_body_evidence_never_reopens_id_after_rank(monkeypatch, route, change):
+    from app.knowledge import context, documents, store
+
+    store.create_collection("books", shard="general", kind="book", sensitivity="public")
+    store.add_document("books", [store.NewChunk("anchorlexical")], title="JIS C 0001 Synthetic upstream",
+                       body="anchorlexical reference IEC 61000-4-2")
+    old = store.add_document("books", [store.NewChunk("targetlexical ALLOWED_BODY")],
+                             title="IEC 61000-4-2 target", body="ALLOWED_BODY", ai_use="allowed")
+    ref = f"general:{old['doc_id']}"
+    question = {"match": "targetlexical", "exact": "IEC 61000-4-2", "cites": "anchorlexical"}[route]
+    if route == "exact":
+        monkeypatch.setattr(store, "search", lambda *_a, **_k: [])
+    search = documents.search_documents
+
+    def mutate_after_rank(*args, **kwargs):
+        candidates = search(*args, **kwargs)
+        hit = next(d for d in candidates if d["ref"] == ref)
+        assert hit["relation"] == route and hit["_evidence_version"]
+        if change == "revoked":
+            conn = store.connect("general")
+            try:
+                conn.execute("UPDATE documents SET ai_use='prohibited' WHERE id=?", (old["doc_id"],))
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            assert store.delete_document("books", old["doc_id"])
+            other = store.add_document("books", [store.NewChunk("REPLACEMENT_SECTION")],
+                                       title="IEC 61000-4-2 target", body="REPLACEMENT_BODY", ai_use="allowed")
+            assert other["doc_id"] == old["doc_id"]
+        return candidates
+
+    async def no_vector(question):
+        return None, ""
+
+    def never_by_id(*_a, **_k):
+        pytest.fail("ranked body or excerpt bypassed its version lock")
+
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    monkeypatch.setattr(documents, "search_documents", mutate_after_rank)
+    monkeypatch.setattr(documents, "document_text", never_by_id)
+    monkeypatch.setattr(documents, "document_outline", never_by_id)
+    built, ranked = asyncio.run(context.search_and_build(question, consumer="local", names=["books"], budget_chars=3000))
+    assert all(d["ref"] != ref for d in ranked + built.sources)
+    assert "ALLOWED_BODY" not in built.text and "REPLACEMENT" not in built.text

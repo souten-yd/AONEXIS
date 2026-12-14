@@ -45,16 +45,17 @@ def _book_of(doc: dict) -> dict:
 
 
 def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int = 8,
-          title_material: dict | None = None) -> Built:
-    title_material = title_material or {}
-    docs = [d for d in ranked if d.get("relation") != "title" or d["ref"] in title_material][:max_docs]
+          evidence_material: dict | None = None) -> Built:
+    docs = [d for d in ranked if (d.get("relation") != "title" if evidence_material is None
+                                else d["ref"] in evidence_material)][:max_docs]
+    evidence_material = evidence_material or {}
     if not docs or budget_chars <= 0:
         return Built("", "empty")
     texts = {}
     total = 0
     for doc in docs:
         ref = doc["ref"]
-        texts[ref] = title_material[ref][1] if ref in title_material else documents.document_text(ref)
+        texts[ref] = evidence_material[ref][1] if ref in evidence_material else documents.document_text(ref)
         total += len(texts[doc["ref"]]) + 80
     sources = [{"label": f"D{i}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
                 "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d), "book": _book_of(d)}
@@ -76,8 +77,8 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
         else:
             ref = doc["ref"]
             hit_ids = [h["chunk_id"] for h in doc.get("hits", [])]
-            if ref in title_material:
-                current, text, chunks = title_material[ref]
+            if ref in evidence_material:
+                current, text, chunks = evidence_material[ref]
                 piece = documents.outline_from_material(current, text, chunks, hit_ids, share)
             else:
                 piece = documents.document_outline(ref, hit_ids, limit=share)
@@ -147,21 +148,18 @@ def _build_book_lookup(ranked: list[dict], budget_chars: int, *, consumer: str, 
 
 def _build_ranked(question: str, ranked: list[dict], budget_chars: int, max_docs: int, *, consumer: str,
                   bound: list, exclude_protected: bool) -> tuple[Built, list[dict]]:
-    verified, title_material = [], {}
+    verified, evidence_material = [], {}
     for doc in ranked:
-        if doc.get("relation") != "title":
-            verified.append(doc)
-            continue
-        material = documents.read_book_title_material(doc, consumer=consumer, bound=bound,
+        material = documents.read_evidence_material(doc, consumer=consumer, bound=bound,
                                                       exclude_protected=exclude_protected)
         if material is None:
             continue  # No text, excerpt, or citation for a changed or revoked title hit.
-        title_material[doc["ref"]] = material
+        evidence_material[doc["ref"]] = material
         current, _, chunks = material
-        if len(material[1]) > MIN_OUTLINE_CHARS:
+        if doc.get("relation") == "title" and len(material[1]) > MIN_OUTLINE_CHARS:
             documents.fill_book_excerpt_hits(question, current, chunks)
         verified.append({k: v for k, v in current.items() if k != "identifiers"})
-    return build(question, verified, budget_chars, max_docs=max_docs, title_material=title_material), verified
+    return build(question, verified, budget_chars, max_docs=max_docs, evidence_material=evidence_material), verified
 
 
 async def search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
@@ -185,7 +183,7 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
                                      mode="hybrid" if vector is not None else "fulltext",
-                                     limit=max_docs * 2 if exclude_protected else max_docs, snapshot_titles=True)
+                                     limit=max_docs * 2 if exclude_protected else max_docs, evidence_snapshot=True)
     hidden = 0
     if exclude_protected:
         kept = [d for d in ranked if not protection.is_protected_doc(d)]
