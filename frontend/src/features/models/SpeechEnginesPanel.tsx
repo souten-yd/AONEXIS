@@ -309,12 +309,7 @@ function VoiceGenderPicker({ value, canEdit, allowUnspecified, voices, onChange 
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
-      <span className="min-w-0 flex-1">性別
-        <span className="block text-[11px] text-zinc-500">
-          {allowUnspecified ? "会話モードの言葉づかいに反映します。音声は見本の声を使い、ここでは変更しません。"
-            : "会話モードの話し方もこれに合わせます"}
-        </span>
-      </span>
+      <span className="flex-1">性別</span>
       <div role="group" aria-label="声の性別" className="inline-flex rounded-xl bg-zinc-100 p-0.5 dark:bg-zinc-800" data-voice-gender>
         {GENDER_OPTIONS.filter(([gender]) => allowUnspecified || gender !== "unspecified").map(([gender, label, prefix]) => (
           <button key={gender} type="button" aria-pressed={value === gender}
@@ -326,6 +321,10 @@ function VoiceGenderPicker({ value, canEdit, allowUnspecified, voices, onChange 
           </button>
         ))}
       </div>
+      <p className="basis-full text-[11px] text-zinc-500 dark:text-zinc-400">
+        {allowUnspecified ? "会話モードの言葉づかいに反映します。見本音声は変わりません。"
+          : "会話モードの話し方もこれに合わせます"}
+      </p>
     </div>
   );
 }
