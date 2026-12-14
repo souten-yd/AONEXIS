@@ -212,7 +212,7 @@ def test_output_staging_commit_is_job_and_export_grant_scoped(runtime_files):
     ):
         with pytest.raises(grants.GrantError, match="見つかりません"):
             grants.committed_image_receipt(receipt["asset_id"], **(context | override))
-    for invalid_id in ("asset:../../not-an-asset", output_id, "asset:grant:" + output_id):
+    for invalid_id in ("asset:../../not-an-asset", output_id, "asset:grant:" + output_id, "https://example.invalid/picture.png"):
         with pytest.raises(grants.GrantError, match="見つかりません"):
             grants.committed_image_receipt(invalid_id, **context)
     record = grants.data_dir() / "addon-assets" / (receipt["asset_id"][6:] + ".json")

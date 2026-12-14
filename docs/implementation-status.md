@@ -2,7 +2,7 @@
 
 ## 2026-12-14 AI アシスタントの生成画像表示（準備）
 
-- [計画](PLAN-assistant-generated-images.md): ローカル LLM と OpenCode の両経路で生成した画像を会話の返答に表示する。MediaForge の成果物受付に所有者・Add-on・Job と画像メタデータを照合する共通関数を用意した。既存試験を拡張して 6 件合格。アシスタント本体の実装・UI の確認・本番反映は未実施。
+- [計画](PLAN-assistant-generated-images.md): ローカル LLM と OpenCode の両経路で、許可済みの画面キャプチャ、取得済み Web 画像、MediaForge 生成画像を会話の返答に表示する。MediaForge の成果物受付に所有者・Add-on・Job と画像メタデータを照合する共通関数を用意した。既存試験を拡張して 6 件合格。アシスタント本体の実装・UI の確認・本番反映は未実施。
 
 ## 2026-12-14 CLI から手元の VLM・LLM を呼ぶと GPU の割り当てで必ず断られる不具合（fix/cli-vlm-via-gateway）
 
