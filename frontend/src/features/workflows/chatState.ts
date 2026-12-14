@@ -66,18 +66,19 @@ export interface PersistMsg {
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
-    output_images?: { id: string; source: ReplyImageSource }[];
+    output_images?: { id: string; source: ReplyImageSource; reference_id?: string }[];
     memory?: { count: number; ids: number[] }; memory_created?: { created: number; pending: number } };
 }
 
 export type ReplyImageSource = "capture" | "web" | "mediaforge";
-export type ReplyImage = { id: string; source: ReplyImageSource; url: string };
+export type ReplyImage = { id: string; source: ReplyImageSource; url: string; referenceId?: string };
 
 export function replyImages(convId: string, messageId: string, items: unknown): ReplyImage[] | undefined {
   if (!Array.isArray(items) || !/^[0-9a-f]{16}$/.test(convId)) return undefined;
   return items.slice(0, 4).filter((item) => item && typeof item.id === "string" && /^[0-9a-f]{64}$/.test(item.id)
     && ["capture", "web", "mediaforge"].includes(item.source)).map((item) => ({
       id: item.id, source: item.source,
+      referenceId: typeof item.reference_id === "string" && /^R[0-9A-Z]{1,12}$/.test(item.reference_id) ? item.reference_id : undefined,
       url: `/api/v1/chat/conversations/${convId}/messages/${encodeURIComponent(messageId)}/images/${item.id}`,
     }));
 }

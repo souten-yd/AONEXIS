@@ -635,7 +635,7 @@ def _unwrap_ddg(href: str) -> str:
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
-                        time_range: str = "", pageno: int = 1) -> list[dict]:
+                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False) -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
@@ -668,7 +668,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:
-            results.append({"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]})
+            item = {"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]}
+            if retain_image_metadata and categories == "images" and isinstance(it.get("img_src"), str):
+                item["image_url"] = it["img_src"]
+            results.append(item)
         return results
     from bs4 import BeautifulSoup
 

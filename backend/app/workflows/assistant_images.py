@@ -24,6 +24,7 @@ MAX_IMAGES = 4
 _SOURCES = {"capture", "web", "mediaforge"}
 _ROW = re.compile(r"[0-9a-f]{16}")
 _ID = re.compile(r"[0-9a-f]{64}")
+_REFERENCE = re.compile(r"R[0-9A-Z]{1,12}")
 
 
 def _folder(conv_id: str, message_id: str) -> Path:
@@ -74,7 +75,10 @@ def references(meta: object) -> list[dict[str, str]]:
     entries = meta.get("output_images") if isinstance(meta, dict) else None
     if not isinstance(entries, list):
         return []
-    return [{"id": e["id"], "source": e["source"]} for e in entries[:MAX_IMAGES]
+    return [{"id": e["id"], "source": e["source"], **(
+        {"reference_id": e["reference_id"]} if e.get("source") == "web"
+        and isinstance(e.get("reference_id"), str) and _REFERENCE.fullmatch(e["reference_id"]) else {})}
+            for e in entries[:MAX_IMAGES]
             if isinstance(e, dict) and isinstance(e.get("id"), str) and _ID.fullmatch(e["id"])
             and isinstance(e.get("source"), str) and e["source"] in _SOURCES]
 

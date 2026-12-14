@@ -6,13 +6,17 @@ import json
 import logging
 import os
 import re
+from urllib.parse import urlsplit
+
+import httpx
 
 from PIL import Image
+from sqlalchemy import select
 
 from app.addons import execution
 from app.database import SessionLocal
 from app.jobs import service as jobs
-from app.models import User
+from app.models import ChatMessage, Conversation, User
 from app.security.deps import user_permissions
 from app.workflows import assistant_images
 
@@ -140,3 +144,144 @@ def retain_workspace_capture(conv_id: str, assistant_id: str, workspace: str, *,
             refs.append(ref)
         consumed.add(candidate["path"])
     return consumed
+
+
+_WEB_REQUEST = re.compile(
+    r"(?:画像|写真|イラスト)(?:を|も)?(?:検索して|探して|見つけて)|"
+    r"(?:Web|ウェブ|ネット).{0,16}(?:画像|写真|イラスト).{0,12}(?:見せて|出して)|"
+    r"(?:image search for|(?:find|search for|look up).{0,60}(?:images|photos|pictures))", re.I)
+_WEB_RASTER = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+
+
+def _public_link(url: object) -> str | None:
+    if not isinstance(url, str) or len(url) > 2048 or not url.isascii() or any(ord(c) < 33 for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme in {"http", "https"} and parts.hostname and parts.username is None
+                and parts.password is None and parts.port in {None, 80, 443} and "\\" not in url):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+async def _web_pixels(url: str) -> bytes | None:
+    from app.web_collector import egress
+
+    async with egress.guarded_client(timeout=5, headers={"Accept": "image/png,image/jpeg,image/webp,image/gif",
+                                                         "Accept-Encoding": "identity"}) as client:
+        for _ in range(3):
+            next_url = _public_link(url)
+            if next_url is None:
+                return None
+            async with client.stream("GET", next_url) as response:
+                redirect = egress.redirect_target(next_url, response)
+                if redirect:
+                    url = redirect
+                    continue
+                if (response.status_code != 200
+                        or response.headers.get("content-type", "").split(";")[0].strip().lower() not in _WEB_RASTER
+                        or response.headers.get("content-encoding", "identity").strip().lower() != "identity"):
+                    return None
+                length = response.headers.get("content-length")
+                if length is not None and (not length.isdecimal() or int(length) > assistant_images.MAX_BYTES):
+                    return None
+                data = bytearray()
+                async for chunk in response.aiter_raw(chunk_size=65_536):
+                    if len(data) + len(chunk) > assistant_images.MAX_BYTES:
+                        return None
+                    data.extend(chunk)
+                return bytes(data)
+    return None
+
+
+def _web_reference(conv_id: str, row: dict) -> list[dict]:
+    from app.workflows.reference_registry import register_sources
+
+    with SessionLocal() as db:
+        return register_sources(db, conv_id, [row])
+
+
+async def retain_web_search(conv_id: str, assistant_id: str, query: str,
+                            refs: list[dict[str, str]]) -> list[dict]:
+    """Find raster images only on explicit request via configured SearXNG, not a URL/tool proxy."""
+    from app.security import offline
+    from app.web_collector import egress
+    from app.workflows import research_tools
+
+    if (len(refs) >= assistant_images.MAX_IMAGES or offline.external_research_blocked()
+            or not 0 < len(query) <= 500 or not _WEB_REQUEST.search(query)
+            or "://" in query or any(mark in query for mark in ("検索しない", "探さない", "not search"))):
+        return []
+    try:
+        candidates = await asyncio.wait_for(research_tools.engine_search(
+            "searxng", query, 4, categories="images", retain_image_metadata=True), timeout=12)
+    except (TimeoutError, ValueError, research_tools.SearchEngineError, egress.EgressRejected,
+            offline.ExternalResearchBlocked):
+        return []
+    sources = []
+    for hit in candidates[:4]:
+        if len(refs) >= assistant_images.MAX_IMAGES or len(sources) >= 2:
+            break
+        image_url = _public_link(hit.get("image_url"))
+        source_url = _public_link(hit.get("url"))
+        if not image_url or not source_url:
+            continue
+        try:
+            data = await asyncio.wait_for(_web_pixels(image_url), timeout=6)
+            if data is None:
+                continue
+            ref = await asyncio.to_thread(assistant_images.save, conv_id, assistant_id, "web", data)
+        except (TimeoutError, OSError, ValueError, httpx.HTTPError, egress.EgressRejected,
+                offline.ExternalResearchBlocked, Image.DecompressionBombError):
+            continue
+        if any(item["id"] == ref["id"] for item in refs):
+            continue
+        registered = await asyncio.to_thread(_web_reference, conv_id, {
+            "title": str(hit.get("title") or "画像の出典")[:240], "url": source_url, "source": "SearXNG",
+        })
+        if registered:
+            ref["reference_id"] = registered[0]["reference_id"]
+            sources.extend(registered)
+        refs.append(ref)
+    return sources
+
+
+_PRIOR_CAPTURE = re.compile(
+    r"(?:さっき|先ほど|前の|直前|同じ|この会話).{0,22}(?:スクショ|画面の記録|キャプチャ).{0,16}(?:表示|見せ|出して)|"
+    r"(?:show|display).{0,30}(?:previous|last|same).{0,20}(?:screenshot|screen capture)", re.I)
+
+
+def retain_prior_capture(conv_id: str, assistant_id: str, owner_id: int, query: str,
+                         refs: list[dict[str, str]]) -> bool:
+    """For ordinary chat, reuse an already authorized capture from this conversation only."""
+    if len(refs) >= assistant_images.MAX_IMAGES or not _PRIOR_CAPTURE.search(query):
+        return False
+    with SessionLocal() as db:
+        conversation = db.get(Conversation, conv_id)
+        current = db.get(ChatMessage, assistant_id)
+        if (conversation is None or conversation.owner_user_id != owner_id or current is None
+                or current.conversation_id != conv_id or current.role != "assistant"):
+            return False
+        rows = db.scalars(select(ChatMessage).where(
+            ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant", ChatMessage.status == "completed",
+            ChatMessage.created_at <= current.created_at, ChatMessage.id != current.id,
+            ChatMessage.meta_json.contains('"output_images"'),
+        ).order_by(ChatMessage.created_at.desc()).limit(20)).all()
+        previous = [(row.id, row.meta_json) for row in rows]
+    for message_id, metadata in previous:
+        try:
+            offered = assistant_images.references(json.loads(metadata or "{}"))
+        except ValueError:
+            continue
+        known = {ref["id"] for ref in refs}
+        captures = [ref for ref in offered if ref["source"] == "capture" and ref["id"] not in known]
+        if not captures:
+            continue
+        copied = assistant_images.copy(conv_id, message_id, conv_id, assistant_id,
+                                       {"output_images": captures[:assistant_images.MAX_IMAGES - len(refs)]})
+        if copied:
+            refs.extend(copied)
+            return True
+    return False

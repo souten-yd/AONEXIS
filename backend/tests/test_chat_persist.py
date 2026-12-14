@@ -557,7 +557,7 @@ def test_assistant_output_image_lifecycle(admin_client):
     from app.database import SessionLocal
     from app.main import app
     from app.models import ChatMessage, Conversation
-    from app.workflows import assistant_images
+    from app.workflows import assistant_image_sources, assistant_images
 
     root = "/api/v1/chat/conversations"
     conv = admin_client.post(root, headers=CSRF_HEADERS).json()["id"]
@@ -584,6 +584,22 @@ def test_assistant_output_image_lifecycle(admin_client):
     result = admin_client.get(f"{root}/{conv}{path}")
     assert result.status_code == 200 and result.headers["content-type"] == "image/png"
     assert result.headers["cache-control"] == "private, no-store"
+    ws_path = f"/api/v1/chat/messages/{message_id}/stream"
+    with admin_client.websocket_connect(ws_path) as websocket:
+        assert websocket.receive_json()["type"] == "snapshot"
+        done = websocket.receive_json()
+        assert done["type"] == "done" and done["output_images"] == [ref]
+    with SessionLocal() as db:
+        db.get(ChatMessage, message_id).status = "failed"
+        db.commit()
+    with admin_client.websocket_connect(ws_path) as websocket:
+        websocket.receive_json()
+        done = websocket.receive_json()
+        assert done["type"] == "done" and done["output_images"] == []
+    with SessionLocal() as db:
+        db.get(ChatMessage, message_id).status = "completed"
+        db.commit()
+
     with SessionLocal() as db:
         create_admin(db, "foreign_image_user", "separate-test-password")
     foreign = TestClient(app)
@@ -605,6 +621,20 @@ def test_assistant_output_image_lifecycle(admin_client):
     with SessionLocal() as db:
         db.get(Conversation, conv).owner_user_id = owner
         db.commit()
+    capture = assistant_images.save(conv, message_id, "capture", image.getvalue())
+    current = "8f1234567890abcd"
+    with SessionLocal() as db:
+        prior = db.get(ChatMessage, message_id)
+        prior.meta_json = json.dumps({"output_images": [ref, capture]})
+        db.add(ChatMessage(id=current, conversation_id=conv, role="assistant", content="", status="generating"))
+        db.commit()
+    repeated = []
+    assert not assistant_image_sources.retain_prior_capture(conv, current, owner, "普通の会話", repeated)
+    assert not assistant_image_sources.retain_prior_capture(other, current, owner, "前のスクショを見せて", repeated)
+    assert not assistant_image_sources.retain_prior_capture(conv, current, owner + 123, "前のスクショを見せて", repeated)
+    assert assistant_image_sources.retain_prior_capture(conv, current, owner, "前のスクショを見せて", repeated)
+    assert repeated == [capture]
+
     fork = admin_client.post(f"{root}/{conv}/fork", headers=CSRF_HEADERS, json={"message_id": message_id})
     assert fork.status_code == 201
     new_conv = fork.json()["id"]

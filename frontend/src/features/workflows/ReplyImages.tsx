@@ -25,6 +25,7 @@ export function ReplyImages({ images }: { images?: ReplyImage[] }) {
                 <img src={item.url} alt={name} loading="lazy" className="max-h-40 max-w-full rounded-lg object-contain"
                   onError={() => setUnavailable((previous) => new Set(previous).add(item.url))} />
               </button>}
+            {item.referenceId && <p className="text-xs text-zinc-600 dark:text-zinc-400">出典 [{item.referenceId}]</p>}
           </li>;
         })}
       </ul>

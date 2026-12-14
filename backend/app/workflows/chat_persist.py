@@ -1273,6 +1273,26 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             buf["last_ckpt"] = now
             await asyncio.to_thread(checkpoint)
 
+    async def retain_web_reply() -> None:
+        if job.owner_user_id is None or _offline.external_research_blocked():
+            return
+        output = list(buf["meta"].get("output_images") or [])
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            found = await assistant_image_sources.retain_web_search(conv_id, assistant_id, user_query, output)
+        except SQLAlchemyError as exc:
+            logger.warning("画像の出典を保存できませんでした: %s", type(exc).__name__)
+            return
+        if found:
+            current = list(buf["meta"].get("sources") or [])
+            known = {item.get("reference_id") for item in current}
+            current.extend(item for item in found if item.get("reference_id") not in known)
+            buf["meta"]["sources"] = current
+            job.log("sources", sources=current)
+        if output:
+            buf["meta"]["output_images"] = output
+
     # ---- OpenCode: プロジェクトごとの OpenCode サーバー（opencode serve）へ発言を送り、
     # 本文・思考・道具の実行・許可の問い合わせをこのチャットへそのまま流す ----
     if mode == "code":
@@ -1792,6 +1812,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             raise chat_server.ChatServerError(result["error"])
         if not buf["content"].strip():
             buf["content"] = "（OpenCode からの本文はありませんでした。上の道具の結果を確認してください）"
+        await retain_web_reply()
         await asyncio.to_thread(checkpoint, True, "completed")
         # OpenCode の前に調べた（_research_for_code）ときは、答えが拠った出典を、会話の調査と同じ入口で調査として保存する
         await asyncio.to_thread(_save_code_research, conv_id, str(history[-1].get("content") or "") if history else "", buf)
@@ -2238,6 +2259,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 "handoff_task": hand_off["task"], "handoff_note": "\n\n---\n\n".join(notes)[:12000]})
         if tool_log:
             buf["content"] = chat_tools.strip_tool_markup(buf["content"])
+        if job.owner_user_id is not None:
+            try:
+                await asyncio.to_thread(assistant_image_sources.retain_prior_capture, conv_id, assistant_id,
+                                        job.owner_user_id, user_query, buf["meta"].setdefault("output_images", []))
+            except (OSError, ValueError) as exc:
+                logger.warning("前の画面の記録を再表示できませんでした: %s", type(exc).__name__)
+        await retain_web_reply()
         emit_stats(final=True)
         await asyncio.to_thread(checkpoint, True, "completed")
         # 答えと参照文献の一覧は会話コレクションへ入れない（2026-12-05 利用者。会話の答えが検索の精度を落とす）。

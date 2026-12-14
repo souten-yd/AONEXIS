@@ -103,3 +103,77 @@ def test_workspace_capture_authority_and_write_limit(monkeypatch, tmp_path):
     used = sources.retain_workspace_capture(cid, mid, "test", owner_id=7, since=0, refs=refs)
     assert len(used) == len(opened) == len(refs) == assistant_images.MAX_IMAGES
     assert len(list(assistant_images._folder(cid, mid).iterdir())) == assistant_images.MAX_IMAGES
+
+
+def test_web_images_begin_at_configured_search_and_keep_source(monkeypatch):
+    from app.security.offline import confidential_scope
+    from app.workflows import research_tools
+
+    requested = []
+    fetched = []
+
+    async def search(engine, query, limit, **kwargs):
+        assert (engine, limit, kwargs) == ("searxng", 4, {
+            "categories": "images", "retain_image_metadata": True,
+        })
+        requested.append(query)
+        return [
+            {"title": "bad", "url": "https://example.invalid/page", "image_url": "file:///etc/private.png"},
+            {"title": "kite", "url": "https://example.invalid/kite", "image_url": "https://example.invalid/kite.png"},
+        ]
+
+    async def fetch(url):
+        fetched.append(url)
+        image = BytesIO()
+        Image.new("RGB", (2, 2), "#665544").save(image, format="PNG")
+        return image.getvalue()
+
+    def register(_conv, row):
+        assert row["url"] == "https://example.invalid/kite" and "image_url" not in row
+        return [row | {"reference_id": "R1"}]
+
+    monkeypatch.setattr(research_tools, "engine_search", search)
+    monkeypatch.setattr(sources, "_web_pixels", fetch)
+    monkeypatch.setattr(sources, "_web_reference", register)
+
+    async def run():
+        conv, message = "4123456789abcdef", "5123456789abcdef"
+        refs = []
+        assert not await sources.retain_web_search(conv, message, "画像形式の違いを教えて", refs)
+        assert not await sources.retain_web_search(conv, message, "https://example.invalid/a の画像を探して", refs)
+        with confidential_scope():
+            assert not await sources.retain_web_search(conv, message, "凧の画像を探して", refs)
+        assert not requested
+        cited = await sources.retain_web_search(conv, message, "凧の画像を探して", refs)
+        assert requested == ["凧の画像を探して"]
+        assert fetched == ["https://example.invalid/kite.png"]
+        assert cited[0]["reference_id"] == refs[0]["reference_id"] == "R1"
+        assert assistant_images.references({"output_images": refs}) == refs
+
+    asyncio.run(run())
+
+
+def test_web_image_download_checks_redirect_types_and_bounds(monkeypatch):
+    import httpx
+
+    from app.web_collector import egress
+
+    seen = []
+
+    def handle(req):
+        seen.append(str(req.url))
+        if req.url.path == "/link":
+            return httpx.Response(302, headers={"Location": "file:///tmp/other.png"})
+        if req.url.path == "/svg":
+            return httpx.Response(200, headers={"Content-Type": "image/svg+xml"}, content=b"<svg/>")
+        return httpx.Response(200, headers={"Content-Type": "image/png", "Content-Length": "100000000"})
+
+    monkeypatch.setattr(egress, "guarded_client", lambda **kwargs: httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), follow_redirects=False))
+
+    async def run():
+        for file in ("link", "svg", "large"):
+            assert await sources._web_pixels(f"https://example.invalid/{file}") is None
+        assert seen == ["https://example.invalid/link", "https://example.invalid/svg", "https://example.invalid/large"]
+
+    asyncio.run(run())
