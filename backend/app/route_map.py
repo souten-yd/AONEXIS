@@ -203,11 +203,12 @@ ROUTES: tuple[Route, ...] = (
     Route("companion-usb-provision", "backend", "host_usb", "file",
           "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・ControlDeck の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
           ("auth", "audit", "path_check", "approval", "no_secrets"),
-          _o("companion/usb.py", "companion/router.py", "companion/service.py"), "ui",
+          _o("companion/usb.py", "companion/router.py", "companion/service.py", "companion/fleet.py"), "ui",
           "利用者の依頼（2026-12-06）: 機器ごとの Wi-Fi 設定と番号入れをやめる。Wi-Fi のパスワードは data/companion/usb-wifi.json に security.crypto で暗号化（0600）し、画面へは返さない。"
           "操作は管理者だけ（settings.manage・監査 companion.usb.wifi / companion.usb.provision）で、押したときだけ。書く先は /sys で Espressif（303a）と分かった /dev/ttyACM* だけで、別のプログラムが開いている口は触らない。"
           "ランチャーが `ver` に答えなければ書かない。書けなければ作った鍵はその場で取り消す。"
-          "予備（2 つめ）の Wi-Fi（2026-12-09）: prov に任意の ssid2/pass2 を載せる（空の ssid2 は機器の予備を消す・一度も設定していなければキーを送らない）。パスワードは同じく暗号化して返さない。"),
+          "予備（2 つめ）の Wi-Fi（2026-12-09）: prov に任意の ssid2/pass2 を載せる（空の ssid2 は機器の予備を消す・一度も設定していなければキーを送らない）。パスワードは同じく暗号化して返さない。"
+          "艦隊ペア試験は既定無効。本人の登録済み2台・登録時の機種・接続口を読み取りで突き合わせるだけで、シリアルを開かない。"),
     Route("companion-device-api", "companion", "assistant", "api",
           "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は既定で手元の LLM。機器ごとに選んだモデルがあればそれ）→ 既存の TTS を区切りごと。声・速さは機器ごとに選べば companion/voice.py の上書き）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
           ("auth", "audit", "local_only", "confidential"),

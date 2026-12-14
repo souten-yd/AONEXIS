@@ -3,6 +3,7 @@
  *       USB の機器を選んで登録し（名前は空なら送らず機種から自動・入れたらそれを送る。2026-12-09 利用者「名前勝手につけてくれない？」）、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。
  * 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、
  *       空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。
+ *       艦隊ペア試験はサーバーの許可時だけ表示し、選んだ口の事前確認だけを送る。登録・保存を呼ばない。
  * 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -149,5 +150,57 @@ test("saves a secondary Wi-Fi and warns when the launcher does not support it", 
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await box.screenshot({ path: `test-results/companion-usb-secondary-${width}-${scheme}.png` });
     }
+  }
+});
+
+test("fleet USB preview shows only the opt-in read-only role and port check", async ({ page }) => {
+  await login(page);
+  let enabled = false;
+  const sent: Record<string, unknown>[] = [];
+  const writes: string[] = [];
+  const display = { id: "a".repeat(32), name: "卓上機", state: "active" };
+  const watch = { id: "b".repeat(32), name: "腕時計", state: "active" };
+  await page.route("**/api/v1/companion/usb", (route) => route.fulfill({ json: {
+    ports: [
+      { port: "/dev/ttyACM1", serial: "DS", busy: false, device: display },
+      { port: "/dev/ttyACM2", serial: "WS", busy: false, device: watch },
+    ],
+    wifi: { ssid: "test", url: "http://192.0.2.10:8765", has_pass: true, ssid2: "", has_pass2: false },
+    url_hint: "http://192.0.2.10:8765",
+    ...(enabled ? { fleet_preview: { devices: [
+      { ...display, board: "cores3", registered: true }, { ...watch, board: "stopwatch", registered: true },
+    ] } } : {}),
+  } }));
+  await page.route("**/api/v1/companion/usb/{provision,wifi}", (route) => {
+    writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.route("**/api/v1/companion/usb/fleet-preview", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { dry_run: true, can_write: false, eligible: true, usb_role: "display" } });
+  });
+  await page.goto("/settings/companion");
+  const usb = page.locator("[data-companion-usb]");
+  const preview = usb.locator("[data-fleet-usb-preview]");
+  await expect(usb).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  enabled = true;
+  await page.reload();
+  await preview.locator("summary").click();
+  await expect(preview.getByRole("button", { name: "書き込まずに確認" })).toBeDisabled();
+  await expect(preview.getByLabel("表示役（CoreS3）").getByRole("option", { name: "腕時計" })).toHaveCount(0);
+  await preview.getByLabel("表示役（CoreS3）").selectOption(display.id);
+  await preview.getByLabel("操作役（StopWatch）").selectOption(watch.id);
+  const port = preview.getByLabel("確認するUSBの口");
+  await expect(port.getByRole("option", { name: "/dev/ttyACM2" })).toHaveCount(0);
+  await port.selectOption("/dev/ttyACM1");
+  await preview.getByRole("button", { name: "書き込まずに確認" }).click();
+  await expect(preview.getByRole("status")).toContainText("まだペアは保存されていません");
+  expect(sent).toEqual([{ display_id: display.id, watch_id: watch.id, port: "/dev/ttyACM1", usb_role: "display" }]);
+  expect(writes).toEqual([]);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await preview.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   }
 });

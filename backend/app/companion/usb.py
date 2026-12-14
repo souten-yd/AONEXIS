@@ -316,7 +316,7 @@ def _board(ser: Serial) -> str:
     return parse_board(ser.command("selfupdate status", "launcher ", 1.5))
 
 
-def provision(port: str, name: str | None, key: str, taken: list[str] | None = None) -> dict:
+def provision(port: str, name: str | None, key: str, taken: list[str] | None = None, *, capture_board: bool = False) -> dict:
     """預かった Wi-Fi・住所と鍵を書き込み、機器から Wi-Fi と ControlDeck に届くかを試す。
     name が空（None）なら機種から自動で決める（taken は使える機器の名前。決めた名前は返事の name）。"""
     ssid, password, url = _wifi_secret()
@@ -330,20 +330,21 @@ def provision(port: str, name: str | None, key: str, taken: list[str] | None = N
     if not _busy.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="ほかの機器へ書き込み中です。終わってから押してください")
     try:
-        return {**_provision(port, name, key, ssid, password, url, _wifi_secondary(), taken or []), "serial": found[port].serial}
+        return {**_provision(port, name, key, ssid, password, url, _wifi_secondary(), taken or [], capture_board=capture_board), "serial": found[port].serial}
     finally:
         _busy.release()
 
 
 def _provision(port: str, name: str | None, key: str, ssid: str, password: str, url: str, secondary: dict | None = None,
-               taken: list[str] | None = None) -> dict:
+               taken: list[str] | None = None, *, capture_board: bool = False) -> dict:
     ser = Serial(port)
     try:
         ver = _launcher(ser)
         if not ver:
             raise HTTPException(status_code=422, detail="ランチャーが応答しません（ランチャーの入った M5 の機器だけに書き込めます）")
+        board = _board(ser) if capture_board or not name else ""
         if not name:
-            name = auto_name(_board(ser), taken or [])
+            name = auto_name(board, taken or [])
         body = json.dumps({"ssid": ssid, "pass": password, "url": url, "key": key, "name": name, **(secondary or {})},
                           ensure_ascii=False)
         saved = ser.command("prov " + body, "{", 5.0)
@@ -362,6 +363,8 @@ def _provision(port: str, name: str | None, key: str, ssid: str, password: str, 
         ser.close()
     out = {"name": name, "launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
            "message": _explain(test_json)}
+    if capture_board and board:
+        out["observed_board"] = board
     # 古いランチャーは返事に ssid2 を入れない＝予備に未対応（登録そのものは失敗にしない）。予備を送ったときだけ言う。
     if secondary and secondary.get("ssid2"):
         out["secondary_supported"] = "ssid2" in saved_json

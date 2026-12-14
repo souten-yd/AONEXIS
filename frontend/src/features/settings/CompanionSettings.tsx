@@ -72,8 +72,66 @@ function DeviceDetail({ id }: { id: string }) {
 }
 
 interface UsbPort { port: string; serial: string; busy: boolean; device?: Device }
-interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
+type FleetRole = "display" | "watch";
+interface FleetDevice { id: string; name: string; board: "cores3" | "stopwatch" | null; registered: boolean }
+interface FleetPreviewResult { dry_run: true; can_write: false; eligible: boolean; usb_role: FleetRole }
+interface UsbStatus { ports: UsbPort[]; fleet_preview?: { devices: FleetDevice[] }; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
 interface UsbResult { message: string; secondary_supported?: boolean; launcher: string; test: { ok?: number }; device: Device }
+
+/** Experimental and read-only: selectors never start USB enrollment or a pairing. */
+function FleetUsbPreview({ ports, devices }: { ports: UsbPort[]; devices: FleetDevice[] }) {
+  const [display, setDisplay] = useState("");
+  const [watch, setWatch] = useState("");
+  const [role, setRole] = useState<FleetRole>("display");
+  const [port, setPort] = useState("");
+  const check = useMutation({
+    mutationFn: () => api<FleetPreviewResult>("/companion/usb/fleet-preview", {
+      method: "POST", json: { display_id: display, watch_id: watch, usb_role: role, port },
+    }),
+  });
+  const expect = role === "display" ? display : watch;
+  const connected = ports.filter((p) => p.device?.id === expect && !p.busy);
+  const changed = (update: () => void) => { check.reset(); update(); };
+  const deviceSelect = (title: string, value: string, other: string, match: "cores3" | "stopwatch", set: (id: string) => void) => (
+    <label className="flex min-w-0 flex-col text-xs text-zinc-500">
+      {title}
+      <select className={fieldCls} value={value} disabled={check.isPending} onChange={(e) => changed(() => { set(e.target.value); setPort(""); })}>
+        <option value="">機器を選択</option>
+        {devices.filter((d) => d.id !== other && (d.board === match || d.board === null)).map((d) =>
+          <option value={d.id} key={d.id}>{d.name}{d.board === null ? "（機種未確認）" : ""}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <details className="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-fleet-usb-preview>
+      <summary className="min-h-11 cursor-pointer text-sm font-medium">艦隊ペアの事前確認（試験）</summary>
+      <p className="text-xs text-zinc-500">USB登録済みの2台を選び、つないだ機器を確認します。機器や設定への書き込みは行いません。</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {deviceSelect("表示役（CoreS3）", display, watch, "cores3", setDisplay)}
+        {deviceSelect("操作役（StopWatch）", watch, display, "stopwatch", setWatch)}
+        <label className="flex min-w-0 flex-col text-xs text-zinc-500">USBでつないだ役割
+          <select className={fieldCls} value={role} disabled={check.isPending} onChange={(e) => changed(() => { setRole(e.target.value as FleetRole); setPort(""); })}>
+            <option value="display">表示役</option><option value="watch">操作役</option>
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col text-xs text-zinc-500">確認するUSBの口
+          <select className={fieldCls} value={port} disabled={!connected.length || check.isPending} onChange={(e) => changed(() => setPort(e.target.value))}>
+            <option value="">USBの口を選択</option>
+            {connected.map((p) => <option key={p.port} value={p.port}>{p.port}</option>)}
+          </select>
+        </label>
+      </div>
+      <button type="button" disabled={!display || !watch || !connected.some((p) => p.port === port) || check.isPending}
+        onClick={() => check.mutate()} className={fieldCls + " mt-2 disabled:opacity-40"}>{check.isPending ? "確認中…" : "書き込まずに確認"}</button>
+      {check.isSuccess && (
+        <p role="status" className="mt-2 text-sm">{check.data.eligible
+          ? "2台の役割と、つないだUSB機器が一致しました。まだペアは保存されていません。"
+          : "USB機器は一致しましたが、登録時の機種情報がない機器があります。まだペアは保存されていません。"}</p>
+      )}
+      {check.isError && <p role="alert" className="mt-2 text-sm">{check.error instanceof Error ? check.error.message : "確認できませんでした"}</p>}
+    </details>
+  );
+}
 
 /** USB でつないだ M5 の機器（ランチャー入り）へ、預けた Wi-Fi・住所・鍵をまとめて書き込む（管理者だけ。番号も機器の設定ページも要らない）。 */
 function UsbSetup() {
@@ -173,6 +231,7 @@ function UsbSetup() {
           ))}
         </ul>
       )}
+      {status.data.fleet_preview && <FleetUsbPreview ports={ports} devices={status.data.fleet_preview.devices} />}
       {result && (
         <p role="status" data-usb-result className={`mt-2 text-sm ${result.test.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
           {result.device.name}: {result.message}

@@ -12,6 +12,7 @@
 - 機器の名前の自動: 名前を入れなければ、ランチャーの `selfupdate status` の board= から stopwatch→StopWatch・cores3→CoreS3・不明（古いランチャー）→M5。
   使える機器に同じ名前があれば " 2"・" 3"。同じ USB の名乗りで登録し直す物と取り消し済みは数えない。決めた名前は prov の name で機器へ送り DB にも入る。
   利用者が入れた名前（古い画面の "StopWatch" も）はそのまま。
+- 艦隊ペア試験: 既定で無効。利用者のUSB登録済み機器・機種・接続口を読むだけで、シリアルを開かず登録や資格発行もしない。
 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。
 対象: route:companion-usb-provision, file:backend/app/companion/usb.py
 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で
@@ -422,3 +423,113 @@ def test_user_given_name_is_used_as_is(admin_client, monkeypatch):
     assert body["device"]["name"] == "StopWatch" and sent["name"] == "StopWatch"
     body, sent = _auto_once(admin_client, monkeypatch, "AA:04", "stopwatch", name="   ")   # 空白だけは自動
     assert body["device"]["name"] == "StopWatch 2"
+
+
+def _fleet_select(admin_client, display, watch, port="/dev/ttyACM7", role="display", **extra):
+    return admin_client.post("/api/v1/companion/usb/fleet-preview", headers=CSRF_HEADERS, json={
+        "display_id": display, "watch_id": watch, "port": port, "usb_role": role, **extra,
+    })
+
+
+def test_fleet_preview_is_off_by_default_and_requires_csrf(admin_client, monkeypatch):
+    from app.companion import fleet
+
+    monkeypatch.delenv("CONTROL_DECK_FLEET_USB_PREVIEW", raising=False)
+    monkeypatch.setattr(usb, "list_ports", lambda: [])
+    assert "fleet_preview" not in admin_client.get("/api/v1/companion/usb").json()
+    assert _fleet_select(admin_client, "a"*32, "b"*32).status_code == 404
+    monkeypatch.setenv("CONTROL_DECK_FLEET_USB_PREVIEW", "1")
+    assert fleet.enabled()
+    body = {"display_id": "a"*32, "watch_id": "b"*32, "usb_role": "display", "port": "/dev/ttyACM7"}
+    assert admin_client.post("/api/v1/companion/usb/fleet-preview", json=body).status_code == 403
+
+
+def test_fleet_dry_run_binding_is_owner_role_and_exact_tty_scoped(admin_client, monkeypatch, tmp_path):
+    from datetime import timedelta
+    from app.companion import fleet, service
+    from app.models import User, utcnow
+
+    monkeypatch.setenv("CONTROL_DECK_FLEET_USB_PREVIEW", "1")
+    records = tmp_path / "known-boards.json"
+    monkeypatch.setattr(fleet, "_path", lambda: records)
+    with SessionLocal() as db:
+        admin = db.execute(select(User).where(User.username == "admin")).scalar_one()
+        outsider = User(username="fleet-test-2", role_id=admin.role_id, password_hash="not-a-login")
+        db.add(outsider)
+        db.flush()
+        d, w, foreign, free, expired = [
+            service.register_direct(db, owner, name, "")[1] for owner, name in
+            [(admin, "表示"), (admin, "操作"), (outsider, "別人"), (admin, "未USB登録"), (admin, "期限切れ")]]
+        expired.expires_at = utcnow() - timedelta(days=1)
+        db.commit()
+        display, watch, outside, unregistered, stale = d.id, w.id, foreign.id, free.id, expired.id
+    known = {"DS": display, "WS": watch, "OUT": outside, "OLD": stale}
+    ports = [usb.Port("/dev/ttyACM7", "DS", False), usb.Port("/dev/ttyACM8", "WS", False),
+             usb.Port("/dev/ttyACM9", "OUT", False), usb.Port("/dev/ttyACM10", "OTHER", False)]
+    monkeypatch.setattr(usb, "known_devices", lambda: known)
+    monkeypatch.setattr(usb, "list_ports", lambda: ports)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Preview must never open, modify or register hardware")
+
+    for method in ("Serial", "provision", "remember", "save_wifi"):
+        monkeypatch.setattr(usb, method, forbidden)
+    monkeypatch.setattr(service, "register_direct", forbidden)
+    monkeypatch.setattr(service, "revoke", forbidden)
+    assert _fleet_select(admin_client, display, watch).json()["eligible"] is False
+    fleet.record_board("DS", display, "cores3")
+    fleet.record_board("WS", watch, "stopwatch")
+    fleet.record_board("OUT", outside, "cores3")
+    snapshot = records.read_bytes()
+    response = _fleet_select(admin_client, display, watch)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"dry_run": True, "can_write": False, "eligible": True, "usb_role": "display", "devices": {
+        "display": {"id": display, "name": "表示", "board": "cores3", "registered": True},
+        "watch": {"id": watch, "name": "操作", "board": "stopwatch", "registered": True},
+    }}
+    options = admin_client.get("/api/v1/companion/usb").json()["fleet_preview"]["devices"]
+    assert {d["id"] for d in options} == {display, watch}
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyACM8", role="watch").status_code == 200
+    assert _fleet_select(admin_client, outside, watch).status_code == 404
+    assert _fleet_select(admin_client, stale, watch).status_code == 404
+    assert _fleet_select(admin_client, display, unregistered).status_code == 409
+    assert _fleet_select(admin_client, watch, display).status_code == 409  # verified roles reversed
+    assert _fleet_select(admin_client, display, display).status_code == 422
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyACM8").status_code == 409  # wrong tty (own peer)
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyACM9").status_code == 409  # wrong owner tty
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyACM10").status_code == 409  # unregistered tty
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyACM11").status_code == 404
+    assert _fleet_select(admin_client, display, watch, "/dev/ttyUSB0").status_code == 422
+    assert _fleet_select(admin_client, display, watch, secret="never accepted").status_code == 422
+    ports[0] = usb.Port("/dev/ttyACM7", "DS", True)
+    assert _fleet_select(admin_client, display, watch).status_code == 409
+    ports[0] = usb.Port("/dev/ttyACM7", "DS", False)
+    ports.append(usb.Port("/dev/ttyACM11", "DS", False))
+    assert _fleet_select(admin_client, display, watch).status_code == 409
+    assert records.read_bytes() == snapshot
+    # Name/old cached board cannot be treated as board evidence for a replacement device.
+    assert fleet._board(fleet._records(), "DS", unregistered) is None
+
+
+def test_fleet_optional_board_observation_comes_from_existing_enrollment(admin_client, monkeypatch, tmp_path):
+    from app.companion import fleet
+
+    monkeypatch.setenv("CONTROL_DECK_FLEET_USB_PREVIEW", "1")
+    monkeypatch.setattr(fleet, "_path", lambda: tmp_path / "boards.json")
+    _save_wifi(admin_client)
+    device = FakeLauncher(board="cores3")
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda _: real_serial(device.path))
+    try:
+        enrolled = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS,
+                                     json={"port": "/dev/ttyACM7", "name": "表示用"})
+    finally:
+        device.close()
+    assert enrolled.status_code == 200, enrolled.text
+    d = enrolled.json()["device"]
+    assert d["name"] == "表示用" and "observed_board" not in enrolled.json()
+    assert "selfupdate status" in device.got
+    status = admin_client.get("/api/v1/companion/usb").json()
+    assert status["fleet_preview"]["devices"] == [{"id": d["id"], "name": "表示用", "board": "cores3", "registered": True}]
+    assert "secret-pass-1" not in json.dumps(status) and "cdk_" not in json.dumps(status)
