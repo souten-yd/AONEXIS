@@ -109,10 +109,9 @@ def is_local_model(base_url: str, model: str) -> bool:
 
 
 async def search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
-                           max_docs: int = 8, exclude_protected: bool = False) -> tuple[Built, list[dict]]:
-    """exclude_protected: 守るデータ（規格・自分のアイデア）を結果から外す。調べる範囲が「公開範囲」の会話（ロックしていない
-    会話）では、ローカルのモデルでも外す（守るデータに当たって会話がうっかりロックされないように。2026-11-29 利用者）。"""
-    vector, model = await query_vector(question)
+                           max_docs: int = 8, exclude_protected: bool = False, lexical_only: bool = False) -> tuple[Built, list[dict]]:
+    """公開経路は保護文書を除外し、lexical_only は問いを埋め込み先へ送らずローカルの全文索引だけを引く。"""
+    vector, model = (None, "") if lexical_only else await query_vector(question)
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
                                      mode="hybrid" if vector is not None else "fulltext",

@@ -216,7 +216,7 @@ def test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and
 
 # ---- G2: 会話の自動の秘密 ----
 
-def _chat_provider(monkeypatch, cp, requests, tool_first=True):
+def _chat_provider(monkeypatch, cp, requests, tool_first=True, same_round=False):
     from app.models_mgmt.runtime_provider import RuntimeChunk
     from app.workflows import chat_tools, rag
 
@@ -226,8 +226,14 @@ def _chat_provider(monkeypatch, cp, requests, tool_first=True):
         async def stream_chat(self, request, request_id=None):
             requests.append(request)
             if tool_first and len(requests) == 1:
-                yield RuntimeChunk("tool_call", tool_calls=[{"id": "c1", "name": chat_tools.SEARCH_KNOWLEDGE,
-                                                             "arguments": json.dumps({"query": "インバータ"})}])
+                calls = [{"id": "c1", "name": chat_tools.SEARCH_KNOWLEDGE,
+                          "arguments": json.dumps({"query": "インバータ"})}]
+                if same_round:
+                    calls.insert(0, {"id": "x", "name": chat_tools.WEB_SEARCH,
+                                     "arguments": '{"query":"never-send"}'})
+                    calls.insert(0, {"id": "y", "name": chat_tools.HAND_OFF_OPENCODE,
+                                     "arguments": '{"task":"never-send"}'})
+                yield RuntimeChunk("tool_call", tool_calls=calls)
             else:
                 yield RuntimeChunk("content", content="答え")
 
@@ -244,7 +250,10 @@ def _chat_provider(monkeypatch, cp, requests, tool_first=True):
     monkeypatch.setattr(cp, "_context_max", fake_ctx)
     monkeypatch.setattr(rag, "collection_exists", lambda name: False)
     monkeypatch.setattr("app.knowledge.context.query_vector", no_vector)
-    monkeypatch.setattr("app.knowledge.context.is_local_model", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.knowledge.store.has_shared_collections", lambda: True)
+    monkeypatch.setattr("app.security.chat_local.registered", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.security.chat_local.serving", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.security.chat_local.target", lambda b, m: LOCAL)
 
 
 def _run(cp, conv, msg):
@@ -283,21 +292,20 @@ def _confidential(conv) -> bool:
 
 
 @pytest.mark.parametrize("collection", ["std", "idea-lit", "gen"])
-def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(client, monkeypatch, collection):
-    """調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
-    知識の結果に含めない。守るデータに当たって会話がうっかりロックされることも無い（2026-11-29 利用者
-    「不用意に会話のロックを防ぐ仕組みを」）。守らない一般の資料は今までどおり返る。"""
+def test_unlocked_unverified_conversation_never_reads_protected_data(client, monkeypatch, collection):
+    """An unverified endpoint still sees only public Knowledge."""
     import app.workflows.chat_persist as cp
     from app.knowledge import store
 
     store.create_collection("std", shard="standards", kind="standard")
     store.create_collection("idea-lit", shard="patents", kind="patent")
-    store.create_collection("gen")
+    store.create_collection("gen", sensitivity="public")
     store.add_document(collection, [store.NewChunk("インバータの試験")], title="資料", body="インバータの試験")
     conv, msg = f"pr-cv-{collection}", f"pr-am-{collection}"
     _setup_conv(conv, msg)
     requests: list = []
     _chat_provider(monkeypatch, cp, requests)
+    monkeypatch.setattr("app.security.chat_local.registered", lambda b, m: False)
     job = _run(cp, conv, msg)
     assert job.status == "succeeded", job.error
     assert _confidential(conv) is False
@@ -309,7 +317,37 @@ def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(clie
 
     with SessionLocal() as db:
         meta = json.loads(db.get(ChatMessage, msg).meta_json or "{}")
-    assert bool(meta.get("protected_hidden")) is (collection != "gen")
+    assert not meta.get("protected_hidden")
+
+
+@pytest.mark.parametrize("collection,protected", [("book-test", True), ("general-public-test", False)])
+def test_managed_model_reads_matched_knowledge_and_locks_only_when_protected(client, monkeypatch, collection, protected):
+    import app.workflows.chat_persist as cp
+    from app.knowledge import store
+
+    store.create_collection(collection, sensitivity="confidential" if protected else "public")
+    if protected:
+        assert store.find_collection(collection) is not None
+    store.add_document(collection, [store.NewChunk("インバータの試験 REF487")],
+                       title="Power Electronics Handbook", body="インバータの試験 REF487",
+                       ai_use="local_only" if protected else "allowed", ext_id=collection)
+    conv, msg = f"managed-cv-{collection}", f"managed-msg-{collection}"
+    _setup_conv(conv, msg)
+    requests = []
+    _chat_provider(monkeypatch, cp, requests, same_round=protected)
+    from app.workflows import research_tools
+    async def never_search(*a, **k):
+        pytest.fail("public web tool must not run in a batch that used protected Knowledge")
+    monkeypatch.setattr(research_tools, "run_search_tool", never_search)
+    async def never_embed(question):
+        raise AssertionError("local protected lookup must not send even a query to an embedding provider")
+    monkeypatch.setattr("app.knowledge.context.query_vector", never_embed)
+    job = _run(cp, conv, msg)
+    assert job.status == "succeeded", job.error
+    assert "REF487" in json.dumps(requests[1].messages, ensure_ascii=False)
+    assert _confidential(conv) is protected
+    assert requests[1].local_only is protected
+    assert requests[1].managed_chat is protected
 
 
 @pytest.mark.parametrize("collection", ["std", "idea-lit"])
@@ -413,3 +451,49 @@ def test_engine_calls_the_protected_gate_before_every_node():
     src = inspect.getsource(engine)
     assert "refuse_after_protected(ntype, run_context)" in src
     assert src.index("refuse_after_protected(ntype, run_context)") < src.index('entry: dict[str, Any] = {"status": "PENDING"')
+
+
+def test_send_unlocked_local_book_then_reject_cloud_followup_without_managed_runtime(admin_client, monkeypatch):
+    import time
+    from app.knowledge import store
+    from app.security import chat_local, offline
+    from app.workflows import chat_persist as cp
+
+    store.create_collection("handbook-test", kind="book", sensitivity="confidential")
+    store.add_document("handbook-test", [store.NewChunk("インバータの試験 CHAPTER_A_UNIQUE")],
+                       title="POWER ELECTRONICS HANDBOOK", body="インバータの試験 CHAPTER_A_UNIQUE",
+                       ai_use="local_only")
+    sent = []
+    _chat_provider(monkeypatch, cp, sent, same_round=True)
+    monkeypatch.setattr(cp, "_opencode_hand_off_target", lambda *a: ("qa-code", "/unused/qa"))
+    from app.workflows import research_tools
+    async def never_search(*a, **k):
+        pytest.fail("same-round web search must not start")
+    monkeypatch.setattr(research_tools, "run_search_tool", never_search)
+    root = "/api/v1/chat/conversations"
+    conv = admin_client.post(root, headers=CSRF_HEADERS).json()["id"]
+    r = admin_client.post(f"{root}/{conv}/send", headers=CSRF_HEADERS,
+                          json={"base_url": LOCAL[0], "model": LOCAL[1], "mode": "chat", "mode_choice": "auto",
+                                "content": "POWER ELECTRONICS HANDBOOKのインバータについて"})
+    assert r.status_code == 201, r.text
+    assistant = r.json()["assistant_message_id"]
+    for _ in range(150):
+        rows = admin_client.get(f"{root}/{conv}/messages").json()["messages"]
+        row = next(m for m in rows if m["id"] == assistant)
+        if row["status"] != "generating":
+            break
+        time.sleep(0.02)
+    assert row["status"] == "completed", row
+    assert row["meta"]["auto_confidential"]
+    assert not row["meta"].get("opencode_session")
+    assert "CHAPTER_A_UNIQUE" in json.dumps(sent[1].messages, ensure_ascii=False)
+    assert all(req.base_url == LOCAL[0] for req in sent)
+
+    def refused(*a):
+        raise offline.LocalModelUnavailable(offline.NO_LOCAL_MODEL)
+    monkeypatch.setattr(chat_local, "target", refused)
+    r = admin_client.post(f"{root}/{conv}/send", headers=CSRF_HEADERS,
+                          json={"base_url": EXTERNAL[0], "model": EXTERNAL[1], "mode": "chat",
+                                "content": "資料の続き"})
+    assert r.status_code == 409
+    assert len(sent) == 2

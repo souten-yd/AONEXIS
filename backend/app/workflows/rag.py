@@ -374,7 +374,10 @@ async def search(
     if not await asyncio.to_thread(collection_exists, collection):
         raise RagError(f"コレクションが存在しません: {collection}")
     cfg = await asyncio.to_thread(get_config, collection)
-    mode = mode_override or cfg["search_mode"]
+    from app.security.offline import in_verified_chat_scope
+
+    private_chat = in_verified_chat_scope()
+    mode = "fulltext" if private_chat else mode_override or cfg["search_mode"]
     top_k = max(1, min(int(top_k), 20))
     if mode == "graph":
         # グラフ拡張検索（ベクトル文脈 + グラフの関連事実）
@@ -391,7 +394,7 @@ async def search(
         store.search, [collection], question, query_vector=query_vector, model=cfg["embed_model"],
         mode=mode, hybrid_weight=float(cfg.get("hybrid_weight", 0.5)), limit=top_k * 8)
     expanded_terms: list[dict] = []
-    widened = await _hub_expand_hits(collection, question, top_k, found)
+    widened = None if private_chat else await _hub_expand_hits(collection, question, top_k, found)
     if widened is not None:
         found, expanded_terms = widened
     if not found:
@@ -413,7 +416,8 @@ async def search(
                         "source": item["source"], "chunk_ref": item["chunk_ref"], "doc_ref": item["doc_ref"],
                         "locator": item["locator"]})
 
-    reranked = await _maybe_rerank(rerank_query or question, matches, top_k, budget_s=rerank_budget_s)
+    reranked = (matches[:top_k] if private_chat else
+                await _maybe_rerank(rerank_query or question, matches, top_k, budget_s=rerank_budget_s))
     if min_rerank_score is not None and any(m.get("rerank_engine") == "llama" for m in reranked):
         # 並べ替えの点数が低いもの（関係の薄いもの）は入れない。挨拶なら何も入らない。
         # Qwen3-Reranker の点数だけで切る。ruri は会話の流れを指す質問（「さっき調べた番組表」）にも低い点を

@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1269 件: 合格 1269・既知の不合格 0・新しい不合格 0
+- 検査 1270 件: 合格 1270・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,7 +18,7 @@
 | `egress_internal_only` | 28 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
 | `guard` | 507 | 0 | 0 |
-| `llm_call_is_mapped` | 16 | 0 | 0 |
+| `llm_call_is_mapped` | 17 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
 | `owner_exists` | 610 | 0 | 0 |
@@ -87,7 +87,7 @@ flowchart LR
 | `ui-api-core` | 画面（frontend / React） | backend（FastAPI） | api | 画面の操作と表示データ（Home・Apps・Files・Logs・System・設定・認証・アクセス管理） | `auth` `audit` `path_check` | `backend/app/main.py`<br>`backend/app/auth/router.py`<br>`backend/app/files/router.py`<br>`backend/app/applications/router.py`<br>`backend/app/access/router.py` | 機能の束の単位。endpoint を 1 本ずつは並べない。Files は秘密（~/.claude・~/.codex・~/.keys・~/.config/gh・~/.ssh・data の鍵など）を読み書きとも拒否し、本番の起動設定（systemd の unit・shell の rc・autostart）は書き込みを拒否する（実体解決の後で判定。files/service.py）。data は 0700・DB と鍵は 0600（起動時に是正。security/data_perms.py）。セッションは未使用 30 日で失効。未ログインの /meta は最小限 |
 | `ui-api-models` | 画面（frontend / React） | backend（FastAPI） | api | モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形を含む） | `auth` `audit` `path_check` | `backend/app/models_mgmt/router.py`<br>`backend/app/models_mgmt/model_paths.py`<br>`backend/app/models_mgmt/runtime_catalog.py`<br>`backend/app/models_mgmt/runtime_settings.py`<br>`backend/app/resources/router.py`<br>`backend/app/jobs/router.py` |  |
 | `ui-api-features` | 画面（frontend / React） | backend（FastAPI） | api | 機能（オプション）の導入・更新・設定、Add-on の管理 | `auth` `audit` | `backend/app/features/router.py`<br>`backend/app/addons/router.py` |  |
-| `ui-api-chat` | 画面（frontend / React） | AI アシスタント（チャット） | api | チャットの発言・会話・添付・音声入力・ストリーム | `auth` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/asr.py` | 秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする |
+| `ui-api-chat` | 画面（frontend / React） | AI アシスタント（チャット） | api | チャットの発言・会話・添付・音声入力・ストリーム | `auth` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/asr.py` | 秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合し、クラウドなどへの転送・再送は行わない |
 | `ui-api-companion` | 画面（frontend / React） | backend（FastAPI） | api | コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し | `auth` `audit` | `backend/app/companion/router.py`<br>`backend/app/companion/service.py` | 鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める |
 | `companion-usb-provision` | backend（FastAPI） | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | file | USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・ControlDeck の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す | `auth` `audit` `path_check` `approval` `no_secrets` | `backend/app/companion/usb.py`<br>`backend/app/companion/router.py`<br>`backend/app/companion/service.py` | 利用者の依頼（2026-12-06）: 機器ごとの Wi-Fi 設定と番号入れをやめる。Wi-Fi のパスワードは data/companion/usb-wifi.json に security.crypto で暗号化（0600）し、画面へは返さない。操作は管理者だけ（settings.manage・監査 companion.usb.wifi / companion.usb.provision）で、押したときだけ。書く先は /sys で Espressif（303a）と分かった /dev/ttyACM* だけで、別のプログラムが開いている口は触らない。ランチャーが `ver` に答えなければ書かない。書けなければ作った鍵はその場で取り消す。予備（2 つめ）の Wi-Fi（2026-12-09）: prov に任意の ssid2/pass2 を載せる（空の ssid2 は機器の予備を消す・一度も設定していなければキーを送らない）。パスワードは同じく暗号化して返さない。 |
 | `ui-api-workflows` | 画面（frontend / React） | Workflow エンジン・Project Lab | api | Workflow・フロー App・Project Lab の編集と実行 | `auth` `audit` | `backend/app/workflows/router.py`<br>`backend/app/flow_app/router.py`<br>`backend/app/project_lab/router.py` |  |
