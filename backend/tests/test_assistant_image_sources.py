@@ -99,7 +99,10 @@ def test_workspace_capture_authority_and_write_limit(monkeypatch, tmp_path):
     refs = []
     cid, mid = "2123456789abcdef", "3123456789abcdef"
     assert not sources.retain_workspace_capture(cid, mid, "test", owner_id=8, since=0, refs=refs)
+    monkeypatch.setattr(sandbox, "load", lambda _workspace: SimpleNamespace())
+    assert not sources.retain_workspace_capture(cid, mid, "test", owner_id=7, since=0, refs=refs)
     assert not opened
+    monkeypatch.setattr(sandbox, "load", lambda _workspace: box)
     used = sources.retain_workspace_capture(cid, mid, "test", owner_id=7, since=0, refs=refs)
     assert len(used) == len(opened) == len(refs) == assistant_images.MAX_IMAGES
     assert len(list(assistant_images._folder(cid, mid).iterdir())) == assistant_images.MAX_IMAGES

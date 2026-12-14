@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
@@ -120,8 +121,11 @@ def retain_workspace_capture(conv_id: str, assistant_id: str, workspace: str, *,
     from app.maintenance import sandbox, workspace_media
 
     box = sandbox.load(workspace)
+    repo = getattr(box, "repo", None)
+    if not isinstance(repo, Path):
+        return set()
     try:
-        if chat_server.workspace_box(box.repo, owner_id) is None:
+        if chat_server.workspace_box(repo, owner_id) is None:
             return set()
     except chat_server.ChatServerError:
         return set()

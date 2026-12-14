@@ -1645,7 +1645,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             assistant_image_sources.retain_workspace_capture, conv_id, assistant_id, server.workspace,
                             owner_id=job.owner_user_id, since=media_turn_started,
                             refs=buf["meta"].setdefault("output_images", []))
-                    except (OSError, _sandbox.SandboxError) as exc:
+                    except Exception as exc:  # noqa: BLE001 - optional capture cannot replace a successful reply
                         logger.warning("画面の返答画像を保存できません: %s", type(exc).__name__)
 
                 def media() -> dict | None:
