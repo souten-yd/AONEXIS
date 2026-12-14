@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5169 テスト（目的の未記入 7 ファイル）
+- backend: 455 ファイル、5172 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、554 テスト
 
 ## backend（backend/tests）
@@ -1675,7 +1675,7 @@
 
 ### backend/tests/test_companion_registry.py
 
-目的: 時計のアプリの登録簿（GitHub の URL で目録に足す・外す・自動で更新）: app/companion/registry.py・apps.py。 目的: - 登録できるのは souten-yd の repo だけ。URL の形・id・boards・sd_root・sd_last を厳しく検査し、重複・置き場の衝突は通さない。 - 「確かめる」（inspect）は登録簿を変えず、「登録」で足して最初の取り込みまで行う。解除は既定で置き場を残し、purge で消す。 - 今の表の 5 つ（companion の古い置き場名・chaoshead の sd_root/sd_last を含む）は初回に登録簿へ写り、値が変わらない。 - 登録済みのアプリは、最新 Release の版が違えば自動（目録の問い合わせ）と「今すぐ確かめる」で取り込まれる。 根拠: 2026-12-10 利用者「GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。 新しいアプリを足すたびに ControlDeck の PR と Release が要る（唐揚げダンジョンで #1043）のをなくす。 対象: route:companion-apps-github, file:backend/app/companion/registry.py, file:backend/app/companion/apps.py
+目的: 時計のアプリの登録簿（GitHub の URL で目録に足す・外す・自動で更新）: app/companion/registry.py・apps.py。 目的: - 登録できるのは souten-yd の repo だけ。URL の形・id・boards・sd_root・sd_last を厳しく検査し、重複・置き場の衝突は通さない。 - 「確かめる」（inspect）は登録簿を変えず、「登録」で足して最初の取り込みまで行う。解除は既定で置き場を残し、purge で消す。 - 今の表の 5 つ（companion の古い置き場名・chaoshead の sd_root/sd_last を含む）は初回に登録簿へ写り、値が変わらない。 - 登録済みのアプリは、最新 Release の版が違えば自動（目録の問い合わせ）と「今すぐ確かめる」で取り込まれる。 - M5OS の機種別 ELF は機器の鍵、型・サイズ・SHA・対象機種を確認し、従来の bin と相互に置き換えない。 根拠: 2026-12-10 利用者「GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。 新しいアプリを足すたびに ControlDeck の PR と Release が要る（唐揚げダンジョンで #1043）のをなくす。 対象: route:companion-apps-github, file:backend/app/companion/registry.py, file:backend/app/companion/apps.py, file:backend/app/companion/elf_assets.py
 
 - `test_parse_repo_accepts_only_owner_repo_forms`
 - `test_parse_repo_rejects_everything_else`
@@ -1691,6 +1691,9 @@
 - `test_unregister_keeps_files_by_default_and_purge_removes` — 解除は目録から外すだけ（置き場の bin は残す）。purge なら bin・素材の置き場も消す。launcher・未登録は外せない。
 - `test_registered_app_is_auto_imported_when_release_is_newer` — 登録したアプリも、目録の問い合わせ（apps.refresh）で最新 Release の版が違えば取り込まれ、確かめた時刻が残る。
 - `test_check_now_imports_and_reports_per_app` — 「今すぐ確かめる」: 登録済み全部を見て、版が違うものだけ取り込み、失敗は理由つきで返して他を止めない。
+- `test_m5os_registered_catalog_is_backward_compatible` — The actual legacy and M5OS device polling/download routes and real paired Bearer.
+- `test_m5os_bad_release_leaves_both_legacy_and_elf_versions_intact`
+- `test_elf_only_release_import_does_not_advertise_a_legacy_bin`
 
 ### backend/tests/test_companion_saves.py
 
@@ -7893,7 +7896,7 @@
 
 ### frontend/e2e/companion-apps.spec.ts
 
-目的: 目的: 設定 › アカウント › コンパニオン機器の「時計のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。 コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
+目的: 目的: 設定 › アカウント › コンパニオン機器の「時計のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。 コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。M5OS ELF のみは従来の版と区別する。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
 
 - shows the app versions per board
 
@@ -8821,7 +8824,7 @@
 
 目的: Models の「TTS / ASR」タブと、設定の機能追加の「音声（TTS / ASR）」。 目的: ASR と TTS が 1 つのタブに並び、使うエンジンを選べ、320px でも横にはみ出さないこと。 Supertonic 3 が導入済みなら、試し聞きで本物の WAV が返ること。 根拠: 2026-11-19 利用者「TTS と ASR は同じ項目として追加。各 TTS / ASR の利用するエンジンを選択できるように」。 */
 
-- TTS / ASR tab lists engines and switches them at ${width}px
+- TTS / ASR tab lists engines and switches them at ${width}px (${theme})
 - Supertonic 3 is offered under 音声 in the feature list
 - CPU rerankers are installed and chosen in Models > Embed / Reranker
 - irodori-cpu offers cast, WAV, and private mic choices at iPhone width
@@ -9070,7 +9073,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5723・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 667・試験 5726・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
