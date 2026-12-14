@@ -453,3 +453,76 @@ def test_ocr_goes_only_to_documents_not_in_the_manifest(tmp_path, noesis):
     calls: list = []
     r = ocw.push(root, extract=fn, ocr=_ocr_opts(tmp_path, calls))
     assert seen == ["scan_1.pdf", "broken.pdf"] and r["ocr_docs"] == 1 and r["docs"] == 1 and len(calls) == 2
+
+
+# --- --ocr-device cpu（GPU を使わない読み取り）---------------------------------
+
+def test_cpu_ocr_never_calls_the_gpu_vlm_and_starts_and_stops_per_run(tmp_path, noesis, monkeypatch):
+    # 目的: --ocr-device cpu は、回の初めに CPU の読み取りを起動し、終わりに（例外でも）止め、GPU の口（pdf_ingest.vlm_ask）を一度も呼ばないこと。
+    # 根拠: 2026-12-14 利用者「GPU は別の評価で使う。CPU だけなら可」。
+    import contextlib
+    from app.knowledge import pdf_ingest
+    from app.simbench import ocr_cpu
+
+    gpu_calls: list = []
+
+    async def gpu_ask(*a, **k):
+        gpu_calls.append(1)
+        return "gpu " * 50, "gpu-vlm"
+
+    async def render(path, n, dpi=110, **_k):
+        return b"PNG%d" % n
+
+    events: list[str] = []
+    cpu_calls: list = []
+
+    class FakeServer:
+        async def ask(self, prompt, png, job=None, **_k):
+            cpu_calls.append(png)
+            return "Slide text " + "word " * 25, ocr_cpu.MODEL_NAME
+
+    @contextlib.contextmanager
+    def fake_session():
+        events.append("start")
+        try:
+            yield FakeServer()
+        finally:
+            events.append("stop")
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", gpu_ask)
+    monkeypatch.setattr(ocr_cpu, "session", fake_session)
+    root = make_copy(tmp_path)
+    opt = ocw.OcrOptions(cache_dir=tmp_path / "cache", render=render, device="cpu")
+    r = ocw.push(root, extract=fake_extract, ocr=opt)
+    assert events == ["start", "stop"] and gpu_calls == [] and len(cpu_calls) == 2 and r["ocr_docs"] == 1
+    saved = json.loads(next((tmp_path / "cache").glob("*/p1.json")).read_text(encoding="utf-8"))
+    assert saved["model"] == ocr_cpu.MODEL_NAME                       # GPU の結果（別の model 名）と区別できる
+    events.clear()
+    boom = ocw.OcrOptions(cache_dir=tmp_path / "c2", render=render, device="cpu")
+    monkeypatch.setattr(ocw, "noesis_push", type("N", (), {"push": staticmethod(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))}))
+    with pytest.raises(RuntimeError):
+        ocw.push(root, extract=fake_extract, ocr=boom, full=True)
+    assert events == ["start", "stop"]                                 # 例外でも止まる
+
+
+def test_cpu_ocr_command_hides_gpu_and_fails_closed(tmp_path, monkeypatch):
+    # 目的: 起動の引数と環境が GPU を見せない形で、モデル未取得・GPU の印では起動を失敗にして止め、止まった後の ask は (None, "") を返すこと。
+    import asyncio
+    from app.simbench import ocr_cpu
+
+    cmd = ocr_cpu.build_command(tmp_path / "llama-server", tmp_path / "m.gguf", tmp_path / "p.gguf", 18999)
+    assert cmd[:3] == ["nice", "-n", "10"] and cmd[cmd.index("--device") + 1] == "none" and cmd[cmd.index("-ngl") + 1] == "0"
+    assert "--no-mmproj-offload" in cmd and cmd[cmd.index("--host") + 1] == "127.0.0.1"
+    monkeypatch.setattr(ocr_cpu, "models_dir", lambda: tmp_path / "none")
+    srv = ocr_cpu.CpuVlmServer()
+    with pytest.raises(ocr_cpu.OcrCpuUnavailable):
+        srv.start()
+    assert asyncio.run(srv.ask("x", b"png")) == (None, "")
+
+
+def test_cpu_ocr_cli_flag_reaches_options():
+    # 目的: --ocr-device の既定は gpu（今のまま）で、cpu を指定したときだけ cpu になること。
+    import argparse
+    src = Path(ocw_cli.__file__).read_text(encoding="utf-8")
+    assert 'default="gpu"' in src and "device=a.ocr_device" in src
+    assert ocw.OcrOptions().device == "gpu"

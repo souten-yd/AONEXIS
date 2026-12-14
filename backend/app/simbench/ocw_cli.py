@@ -17,6 +17,7 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--from-tier", type=int, choices=[1, 2, 3], default=1, help="この段から（既定 1）")
     p.add_argument("--limit-courses", type=int, help="先頭からこの数の講座だけ")
     p.add_argument("--ocr", action="store_true", help="文字の取れない PDF を手元の VLM で読んで入れる（既定は切＝数えて送らない。GPU を使う・夜に流す）")
+    p.add_argument("--ocr-device", choices=("gpu", "cpu"), default="gpu", help="--ocr の読み方。gpu＝今のゲートウェイの VLM（既定）／cpu＝GPU を使わず CPU だけ（PaddleOCR-VL・nice 10・回の間だけ起動）")
     p.add_argument("--ocr-max-docs", type=int, help="--ocr で新しく VLM を使う PDF の数の上限（覚えたページだけの PDF は数えない）")
     p.add_argument("--ocr-max-pages", type=int, default=60, help="1 PDF で読むページの上限（既定 60）")
     p.add_argument("--ocr-page-timeout", type=float, default=240.0, help="1 ページの秒の上限（既定 240）")
@@ -34,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true", help="通信せず、文書を作って形を検査するだけ")
     a = ap.parse_args(argv)
     kw = dict(courses=a.course, from_tier=a.from_tier, limit=a.limit_courses, jobs=max(1, a.jobs), source=a.source,
-              ocr=ocw_push.OcrOptions(max_pages=max(1, a.ocr_max_pages), page_timeout=a.ocr_page_timeout, max_docs=a.ocr_max_docs) if a.ocr else None)
+              ocr=ocw_push.OcrOptions(max_pages=max(1, a.ocr_max_pages), page_timeout=a.ocr_page_timeout, max_docs=a.ocr_max_docs, device=a.ocr_device) if a.ocr else None)
     try:
         if a.cmd == "plan":
             known = None if a.full else ocw_push.load_ingested(a.source)
@@ -46,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         report = ocw_push.push(dry_run=a.dry_run, full=a.full, **kw)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 1 if report["documents"]["failed"] else 0
-    except (KeyError, ValueError, OSError, PushError, hub_link.HubError) as exc:
+    except (KeyError, ValueError, OSError, PushError, hub_link.HubError, RuntimeError) as exc:
         print(f"エラー: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
         return 2
 
