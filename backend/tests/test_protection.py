@@ -543,6 +543,11 @@ def test_queued_chat_aborts_before_driver_when_live_context_is_gone(client, monk
     with pytest.raises(RuntimeError, match="会話とメッセージ"):
         asyncio.run(cp._run_chat_job(None, reply, conv, [{"role": "user", "content": "synthetic secret"}], params))
 
+    if problem != "deleted":
+        with SessionLocal() as db:
+            status = db.get(ChatMessage, reply).status
+            assert status == ("failed" if problem == "missing_user" else "generating")
+
 
 def test_research_autosave_is_sticky_private_and_stops_after_deletion(client, monkeypatch):
     from app.database import SessionLocal

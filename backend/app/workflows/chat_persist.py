@@ -1004,6 +1004,22 @@ def _same_folder(a: object, b: object) -> bool:
     return Path(str(a)).resolve() == Path(str(b)).resolve()
 
 
+def _handoff_snapshot_ids(rows: list[ChatMessage]) -> list[str]:
+    """Keep completed content; preserve terminal OpenCode receipts as cut-off markers only."""
+    picked = []
+    for row in rows:
+        if row.status == "completed":
+            picked.append(row.id)
+        elif row.role == "assistant" and row.status in ("canceled", "failed", "interrupted"):
+            try:
+                meta = json.loads(row.meta_json or "{}")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(meta, dict) and meta.get("mode") == "code" and meta.get("opencode_session"):
+                picked.append(row.id)
+    return picked
+
+
 def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
                     project_path: str | None = None, fresh_session: bool = False,
                     allowed_ids: list[str] | None = None) -> tuple[str, int]:
@@ -1045,7 +1061,7 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
             start = index + 1
     blocks: list[str] = []
     for row in rows[start:]:
-        if row.id == current_user_id or row.status in ("generating", "failed", "canceled"):
+        if row.id == current_user_id or row.status in ("generating", "failed", "canceled", "interrupted"):
             continue
         content = (row.content or "").strip()
         if not content:
@@ -1225,7 +1241,11 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     def terminal(status: str, error: str) -> None:
         with SessionLocal() as db:
             row = db.get(ChatMessage, assistant_id)
-            if row is not None and row.conversation_id == conv_id and row.role == "assistant" and row.status == "generating":
+            conv = db.get(Conversation, conv_id)
+            owner_ok = (conv is not None and (not params.get("user_message_id")
+                        or conv.owner_user_id == params.get("owner_user_id")))
+            if owner_ok and row is not None and row.conversation_id == conv_id and row.role == "assistant" \
+                    and row.status == "generating":
                 row.status, row.error = status, error
                 db.commit()
 
@@ -1235,7 +1255,9 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
         await asyncio.to_thread(terminal, "canceled", "キャンセルされました")
         raise
     if secret is None:
-        raise RuntimeError("元の会話とメッセージが確認できないため、実行を中止しました")
+        message = "元の会話とメッセージが確認できないため、実行を中止しました"
+        await asyncio.to_thread(terminal, "failed", message)
+        raise RuntimeError(message)
     with confidential_scope(secret, chat_job=True):
         try:
             if secret:
@@ -2905,7 +2927,8 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         build_reference_context, extract_reference_ids, resolve_references,
     )
 
-    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE}]
+    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE,
+                "_handoff_snapshot": _handoff_snapshot_ids(past)}]
     if body.mode != "code" and any('"mode": "code"' in (m.meta_json or "") for m in past if m.role == "assistant"):
         # OpenCode の作業の履歴があると、道具の無いチャットでも呼び出しを文字で書いてしまう（2026-11-18 本番）
         history.append({"role": "system", "content": "この返答では道具やコマンドを実行できません。<tool_call> などの呼び出しを"
@@ -2940,10 +2963,7 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         history.append(chat_compaction.summary_message(summary))
     for m in past[resume_at:]:
         if m.role in ("user", "assistant") and m.content:
-            item = {"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id}
-            if m.status == "completed":
-                item["_handoff_complete"] = True
-            history.append(item)
+            history.append({"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id})
     history.append({"role": "user", "content": body.content})
 
     user_msg = ChatMessage(id=_new_id(), conversation_id=conv_id, role="user",
@@ -3014,9 +3034,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
     body.base_url, body.model = resolve_target(body.base_url, body.model)
     # Capture protection along with the queued copy of history. A later lookup may only add protection.
     submitted_confidential = await asyncio.to_thread(_is_confidential_conv, conv_id)
-    from app.workflows import chat_compaction
-
-    handoff_ids = [m[chat_compaction.ID_KEY] for m in history if m.pop("_handoff_complete", False)]
+    handoff_ids = history[0].pop("_handoff_snapshot", []) if history else []
     params = {"base_url": body.base_url, "model": body.model, "mode": body.mode, "mode_choice": body.mode_choice,
               "submitted_confidential": submitted_confidential, "handoff_ids": handoff_ids,
               "chat_model": chat_model, "model_explicit": body.model_explicit,
