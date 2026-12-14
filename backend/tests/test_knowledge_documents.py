@@ -374,3 +374,47 @@ def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monk
                                                         budget_chars=2400))
     assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
     assert len(result.text) <= 2400
+
+
+@pytest.mark.parametrize("change", ["replacement", "prohibited_replacement", "policy_revoked"])
+def test_exact_book_outline_drops_changed_snapshot_without_citation(monkeypatch, change):
+    # An exact-title hit is not permission to read whichever record now has that ID.
+    from app.knowledge import context, documents, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", shard="general", kind="book", sensitivity="public")
+
+    def add(label, ai_use):
+        return store.add_document("books", [store.NewChunk(f"{label} body")],
+                                  title=title, sensitivity="public", ai_use=ai_use,
+                                  meta={"book": {"title": title, "toc": [{"title": f"{label} TOC"}]}})
+
+    old = add("original fixture", "allowed")
+    find = documents.find_book_titles
+
+    def swap_after_lookup(*args, **kwargs):
+        hits = find(*args, **kwargs)
+        assert [h["ref"] for h in hits] == [f"general:{old['doc_id']}"]
+        if change == "policy_revoked":
+            conn = store.connect("general")
+            try:
+                # No timestamp bump: retry must still obey current authorization.
+                conn.execute("UPDATE documents SET ai_use='prohibited' WHERE id=?", (old["doc_id"],))
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            assert store.delete_document("books", old["doc_id"])
+            policy = "prohibited" if change == "prohibited_replacement" else "allowed"
+            replacement = add("replacement fixture", policy)
+            assert replacement["doc_id"] == old["doc_id"]
+        return hits
+
+    async def no_embed(*args):
+        raise AssertionError("changed exact book sent to embedding")
+
+    monkeypatch.setattr(documents, "find_book_titles", swap_after_lookup)
+    monkeypatch.setattr(context, "query_vector", no_embed)
+    built, ranked = asyncio.run(context.search_and_build(f"『{title}』の目次", consumer="cloud",
+                                                         names=["books"], budget_chars=2400))
+    assert built.mode == "empty" and built.text == "" and built.sources == [] and ranked == []

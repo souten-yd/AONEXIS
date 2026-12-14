@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Iterable
@@ -255,8 +256,29 @@ def _book_title_keys(question: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(k for value in values if 4 <= len(k := _book_title_key(value)) <= 240))
 
 
+_BOOK_TITLE_SELECT = (
+    "SELECT d.id, c.name, d.collection_id, d.created, d.updated, d.sha256, d.meta, "
+    "d.title, d.source, d.sensitivity, d.ai_use, "
+    "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.policy') END AS policy, "
+    "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book.title') END AS book_title "
+)
+
+
+def _book_title_result(row) -> dict:
+    return {"ref": f"general:{row['id']}", "title": row["book_title"] or row["title"] or row["source"],
+            "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
+            "policy": row["policy"], "score": 1.0, "best": 1.0, "hits": [], "relation": "title"}
+
+
+def _book_title_version(row) -> tuple:
+    # Row IDs are reusable. Bind the title, policy and registered outline to the selected catalog version.
+    return (row["collection_id"], row["name"], row["created"], row["updated"], row["sha256"],
+            row["title"], row["source"], row["sensitivity"], row["ai_use"],
+            hashlib.sha256(row["meta"].encode("utf-8")).digest())
+
+
 def find_book_titles(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
-                     bound: Iterable[str] = (), limit: int = 8) -> list[dict]:
+                     bound: Iterable[str] = (), limit: int = 8, snapshot: bool = False) -> list[dict]:
     """Exact catalog matches only. Search the indexed general/book collection, never chunks or news."""
     keys = _book_title_keys(question)
     if not keys or limit <= 0 or not store.shard_path("general").exists():
@@ -271,9 +293,7 @@ def find_book_titles(question: str, *, names: Iterable[str] | None = None, consu
     try:
         marks = ",".join("?" for _ in keys)
         for row in conn.execute(
-            "SELECT d.id, c.name, d.title, d.source, d.sensitivity, d.ai_use, "
-            "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.policy') END AS policy, "
-            "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book.title') END AS book_title "
+            _BOOK_TITLE_SELECT +
             "FROM collections c CROSS JOIN documents d INDEXED BY ix_documents_collection ON d.collection_id=c.id "
             "WHERE c.kind='book' AND ("
             f"book_title_key(d.title) IN ({marks}) OR book_title_key(book_title) IN ({marks}) OR "
@@ -282,10 +302,10 @@ def find_book_titles(question: str, *, names: Iterable[str] | None = None, consu
         ):
             if scope is not None and row["name"] not in scope:
                 continue
-            result = {"ref": f"general:{row['id']}", "title": row["book_title"] or row["title"] or row["source"],
-                      "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
-                      "policy": row["policy"], "score": 1.0, "best": 1.0, "hits": [], "relation": "title"}
+            result = _book_title_result(row)
             if allowed_for(result, consumer, bound):
+                if snapshot:
+                    result["_book_version"] = _book_title_version(row)
                 out.append(result)
                 if len(out) >= limit:
                     break
@@ -294,21 +314,35 @@ def find_book_titles(question: str, *, names: Iterable[str] | None = None, consu
     return out
 
 
-def book_title_outline(ref: str, limit: int) -> str:
-    """Bounded table of contents for a title-only hit. Do not load the book body or enumerate chunks."""
-    if limit <= 0:
-        return ""
-    shard, doc_id = parse_ref(ref)
+def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[str] = (),
+                       exclude_protected: bool = False) -> str | None:
+    """Read outline and policy together; None means the selected version is no longer admissible."""
+    shard, doc_id = parse_ref(hit["ref"])
+    if shard != "general" or not store.shard_path(shard).exists():
+        return None
     conn = store.connect(shard)
     try:
         row = conn.execute(
-            "SELECT CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book') END "
+            _BOOK_TITLE_SELECT +
             "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=? AND c.kind='book'",
             (doc_id,),
         ).fetchone()
     finally:
         conn.close()
-    book = json.loads(row[0]) if row and row[0] else {}
+    if row is None:
+        return None
+    current = _book_title_result(row)
+    if not allowed_for(current, consumer, bound) or (exclude_protected and protection.is_protected_doc(current)):
+        return None
+    if _book_title_version(row) != hit.get("_book_version"):
+        return None
+    if limit <= 0:
+        return ""
+    try:
+        metadata = json.loads(row["meta"])
+    except (TypeError, ValueError):
+        return ""
+    book = metadata.get("book") if isinstance(metadata, dict) else None
     if not isinstance(book, dict):
         return ""
     parts = [f"{label}: {str(book[key])[:160]}" for key, label in
