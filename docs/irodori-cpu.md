@@ -24,3 +24,7 @@ AVX-512 VNNI があれば int8 演算を使い、なければ f32 で実行し�
 
 参照音声や生成テキストは外部サービスに送信しません。初回の GitHub・Hugging Face 通信は
 公開済みのバイナリとモデルの取得だけです。
+
+### WatchCompanion の読み上げ
+
+Models → TTS / ASR で irodori-cpu または Irodori-TTS v5 Small-MF CPU を選ぶと、時計の返事・ニュース・試聴にも選んだエンジンが使われます。声は Models で保存した見本の声で、速さは時計ごとに変更できます。Supertonic 3 の時計ごとの声は保存されたままで、エンジンを Supertonic 3 に戻せばまた使われます。

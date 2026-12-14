@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from app.database import SessionLocal
 from app.models import CompanionDevice
 from app.speech import settings
+from app.speech.dispatch import IRODORI_ENGINES
 
 SAMPLE_TEXT = "この声で話します。"
 SPEED_STEPS = (0.85, 0.95, 1.05, 1.25, 1.5)     # 機器の「速さ n/5」。3 番目が全体の既定（1.05）と同じ
@@ -20,7 +21,10 @@ SPEED_STEPS = (0.85, 0.95, 1.05, 1.25, 1.5)     # 機器の「速さ n/5」。3 
 
 def voices() -> list[dict]:
     """機器が選べる声（先頭は既定＝id 空）。id・name・short・gender。"""
-    default = str(settings.load()["tts_voice"])
+    chosen = settings.load()
+    if str(chosen["tts"]) in IRODORI_ENGINES:
+        return [{"id": "", "name": "既定（Models の Irodori）", "short": "既定", "gender": ""}]
+    default = str(chosen["tts_voice"])
     out = [{"id": "", "name": f"既定（{label(default)}）", "short": "既定", "gender": ""}]
     for v in settings.TTS_VOICES:
         out.append({"id": v, "name": label(v), "short": label(v), "gender": "female" if v.startswith("F") else "male"})
@@ -33,14 +37,17 @@ def label(voice: str) -> str:
 
 def speed_info() -> dict:
     low, high = settings.SPEED_RANGE
-    return {"min": low, "max": high, "default": float(settings.load()["tts_speed"]), "steps": list(SPEED_STEPS)}
+    chosen = settings.load()
+    selected = IRODORI_ENGINES.get(str(chosen["tts"]))
+    key = f"{selected[1]}_speed" if selected else "tts_speed"
+    return {"min": low, "max": high, "default": float(chosen[key]), "steps": list(SPEED_STEPS)}
 
 
 def validate(voice: str | None, speed: float | None) -> tuple[str | None, float | None]:
     """None は「変えない」。声は一覧にあるものだけ（空で既定）、速さは範囲内（0 で既定）。範囲外・一覧に無いものは 422。"""
     if voice is not None:
         voice = voice.strip()
-        if voice and voice not in settings.TTS_VOICES:
+        if voice and (voice not in settings.TTS_VOICES or str(settings.load()["tts"]) in IRODORI_ENGINES):
             raise HTTPException(status_code=422, detail="一覧にない声は選べません")
     if speed is not None:
         low, high = settings.SPEED_RANGE
@@ -69,6 +76,8 @@ def save(device_id: str, voice: str | None, speed: float | None) -> None:
 
 
 def describe(voice: str, speed: float) -> dict:
+    if str(settings.load()["tts"]) in IRODORI_ENGINES:
+        voice = ""
     return {"id": voice, "name": label(voice) if voice else "既定", "speed": speed or 0.0}
 
 
