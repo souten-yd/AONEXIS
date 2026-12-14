@@ -21,6 +21,8 @@ from typing import Iterator
 
 _confidential: contextvars.ContextVar[bool] = contextvars.ContextVar("confidential_conversation", default=False)
 
+_chat_job: contextvars.ContextVar[bool] = contextvars.ContextVar("verified_chat_job", default=False)
+
 NOTICE = "外部への調査は止めています（秘密の会話）"
 NO_LOCAL_MODEL = "ローカルのモデルが使えないため答えられません（秘密の会話は外部のモデルへ送りません）"
 OPENCODE_REFUSAL = "秘密の会話の OpenCode は次の版で対応します"
@@ -39,15 +41,14 @@ external_research_blocked = in_confidential_scope
 
 
 @contextmanager
-def confidential_scope(active: bool = True) -> Iterator[None]:
+def confidential_scope(active: bool = True, *, chat_job: bool = False) -> Iterator[None]:
     """この中で動く外部への通信を、通信の直前で止める。active=False なら何もしない。"""
-    if not active:
-        yield
-        return
-    token = _confidential.set(True)
+    token = _confidential.set(active or _confidential.get())
+    chat_token = _chat_job.set(chat_job or _chat_job.get())
     try:
         yield
     finally:
+        _chat_job.reset(chat_token)
         _confidential.reset(token)
 
 
@@ -121,5 +122,7 @@ def confidential_request_kwargs() -> dict:
     from app.models_mgmt.runtime_provider import RuntimeChatRequest
 
     if in_confidential_scope() and "confidential" in RuntimeChatRequest.__dataclass_fields__:
-        return {"confidential": True}
+        return ({"confidential": True, "local_only": True, "managed_chat": True}
+                if _chat_job.get() and "managed_chat" in RuntimeChatRequest.__dataclass_fields__
+                else {"confidential": True})
     return {}

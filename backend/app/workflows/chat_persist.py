@@ -888,13 +888,12 @@ async def route_message(
         from app.security import offline
 
         try:
-            body.base_url, body.model = offline.local_target(body.base_url, body.model)
+            from app.security import chat_local
+            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        plan = await _route_plan(body, brief, user)
-        if plan.get("mode") == "code":
-            plan = AssistantPlan(mode="chat", reason="秘密の会話は OpenCode へ任せません", decided_by="rule").model_dump()
-        return plan
+        return AssistantPlan(mode="chat", reason="秘密の会話は管理下のローカル LLM で続けます",
+                             decided_by="rule").model_dump()
     return await _route_plan(body, brief, user)
 
 
@@ -1185,10 +1184,37 @@ def _used_patent_collection(record: dict) -> bool:
 async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                         history: list[dict], params: dict) -> dict:
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
-    from app.security.offline import confidential_scope
+    from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     secret = await asyncio.to_thread(_is_confidential_conv, conv_id)
-    with confidential_scope(secret):
+    with confidential_scope(secret, chat_job=True):
+        try:
+            if secret:
+                if params.get("mode", "chat") == "code":
+                    raise RuntimeError(OPENCODE_REFUSAL)
+                from app.security import chat_local
+
+                base, model = await asyncio.to_thread(chat_local.target, params["base_url"], params["model"])
+                from app.models_mgmt.runtime_provider import provider_for_base_url
+
+                # Ensure the verified provider before any helper could send saved private history.
+                provider = provider_for_base_url(base)
+                from app.models_mgmt.runtime_provider import RuntimeChatRequest
+
+                if not await asyncio.to_thread(chat_local.serving, base, model):
+                    await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
+                params = {**params, "base_url": base, "model": model}
+        except Exception as exc:
+            def mark_failed() -> None:
+                with SessionLocal() as db:
+                    row = db.get(ChatMessage, assistant_id)
+                    if row is not None and row.status == "generating":
+                        row.status = "failed"
+                        row.error = str(exc)
+                        db.commit()
+
+            await asyncio.to_thread(mark_failed)
+            raise
         return await _run_chat_job_impl(job, assistant_id, conv_id, history, params)
 
 
@@ -2071,18 +2097,24 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
         if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
-            from app.knowledge import context as kcontext
+            from app.security import chat_local
             from app.knowledge import store as kstore
             from app.models_mgmt import context_budget
 
             if await asyncio.to_thread(kstore.has_shared_collections):
-                knowledge_tool = {
-                    "consumer": "local" if await asyncio.to_thread(kcontext.is_local_model, base_url, model) else "cloud",
+                from app.models_mgmt.runtime_provider import resolve_target
+
+                resolved = resolve_target(base_url, model)
+                managed = resolved == (base_url, model) and await asyncio.to_thread(
+                    chat_local.registered, base_url, model)
+                knowledge_tool = {"consumer": "local" if managed else "cloud",
                     "bound": [conversation_collection(conv_id)],
                     "max_chars": _knowledge_chars(context_budget.for_model(base_url, model)),
-                    # 調べる範囲: ロックした会話（秘密の印＝「全範囲」）だけ守るデータを含める。ロックしていない会話は
-                    # 「公開範囲」で、ローカルのモデルでも守るデータを返さない（うっかりロックを防ぐ。2026-11-29 利用者）
-                    "full_scope": _offline.in_confidential_scope()}
+                    "full_scope": managed}
+                if managed:
+                    messages = [*messages[:1], {"role": "system", "content":
+                        "資料名・書籍・規格・社内ナレッジを利用者が聞いたときは、Web より先に search_knowledge を使ってください。"},
+                        *messages[1:]]
         # スキル（専門の手順書）の目録・本文・資料の 3 段。範囲に AI アシスタントがあるスキルがあるときだけ道具を出す
         skill_tool = None
         if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
@@ -2129,7 +2161,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
             hand = next((c for c in calls if c["name"] == chat_tools.HAND_OFF_OPENCODE), None)
-            if hand is not None and code_target and any(code_target) and web_tool and not _offline.external_research_blocked():
+            if (hand is not None and not (knowledge_tool and knowledge_tool["full_scope"] and any(
+                    c["name"] == chat_tools.SEARCH_KNOWLEDGE for c in calls))
+                    and code_target and any(code_target) and web_tool and not _offline.external_research_blocked()):
                 hand_off = {"task": str(chat_tools.arguments_of(hand).get("task") or "")[:500]}
                 break
             rounds += 1
@@ -2137,7 +2171,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                              "tool_calls": [{"id": c["id"], "type": "function",
                                              "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
                                             for c in calls]})
-            for call in calls:
+            ordered_calls = sorted(calls, key=lambda c: c["name"] != chat_tools.SEARCH_KNOWLEDGE) \
+                if knowledge_tool and knowledge_tool["full_scope"] else calls
+            for call in ordered_calls:
                 query = str(chat_tools.arguments_of(call).get("query") or "")[:80]
                 if memory_used and _memory_policy.leaks_into_arguments(
                         json.dumps(chat_tools.arguments_of(call), ensure_ascii=False), memory_used, known_text):
@@ -2195,7 +2231,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             gen_tokens=0, prompt_tokens=None, context_max=None)
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
-                        max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"])
+                        max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"],
+                        lexical_only=knowledge_tool["full_scope"])
                     from app.knowledge import protection
 
                     if record.get("hidden_protected"):
@@ -2206,16 +2243,18 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
                         # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
                         # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
-                        if await asyncio.to_thread(_auto_confidential, conv_id, params.get("owner_user_id")):
-                            _offline.enter_confidential()
-                            code_target = None
-                            web_tool = False
+                        if not await asyncio.to_thread(chat_local.serving, base_url, model):
+                            raise RuntimeError("保護資料を使うローカル LLM の実行元を確認できません")
+                        changed = await asyncio.to_thread(_auto_confidential, conv_id, params.get("owner_user_id"))
+                        if not changed and not await asyncio.to_thread(_is_confidential_conv, conv_id):
+                            raise RuntimeError("会話をローカル限定にできなかったため保護資料は渡しません")
+                        _offline.enter_confidential()
+                        code_target = None
+                        web_tool = False
+                        skill_tool = None
+                        if changed:
                             buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
                             job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
-                        elif _offline.in_confidential_scope() is False:
-                            _offline.enter_confidential()
-                            code_target = None
-                            web_tool = False
                     if await asyncio.to_thread(_used_patent_collection, record):
                         # 特許のナレッジを使った回 = 特許の流れ。この会話から作る記憶は protected
                         owner = params.get("owner_user_id")
@@ -2624,7 +2663,7 @@ async def _refine_title(conv_id: str, base_url: str, model: str, mode: str = "ch
         conv = db.get(Conversation, conv_id)
         users = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv_id, ChatMessage.role == "user")
                            .order_by(ChatMessage.created_at)).scalars().all()
-        if conv is None or len(users) != 1 or conv.title != quick_title(users[0].content):
+        if conv is None or conv.confidential_at is not None or len(users) != 1 or conv.title != quick_title(users[0].content):
             return
         current, question = conv.title, users[0].content[:1500]
     finally:
@@ -2789,7 +2828,8 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         if body.mode == "code":
             raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
         try:
-            body.base_url, body.model = offline.local_target(body.base_url, body.model)
+            from app.security import chat_local
+            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if body.patent_case_id is not None and conv.owner_user_id is not None:
@@ -3001,7 +3041,7 @@ async def _remember_turn(conv_id: str, assistant_id: str, user_id: int | None, u
 
     try:
         answer, secret = await asyncio.to_thread(read)
-        if not answer:
+        if not answer or secret:
             return
         made = await memory.remember_after_turn(
             conv_id, user_id, user_text=user_text, assistant_text=answer, mode=str(params.get("mode") or "chat"),
