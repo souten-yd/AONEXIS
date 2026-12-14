@@ -621,10 +621,10 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 1500, start: bool |
                                  log_path=_log_path, stop=stop_instance)
 
 
-async def prompt_room(alias: str, messages: list) -> tuple[int, int] | None:
+async def prompt_room(alias: str, messages: list, *, expected_port: int | None = None) -> tuple[int, int] | None:
     """(prompt tokens, room) via vLLM's /tokenize, so max_tokens can be fitted (vLLM refuses an overlong request)."""
     cfg = _read().get(alias)
-    if not cfg:
+    if not cfg or (expected_port is not None and cfg.get("port") != expected_port):
         return None
     try:
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=10, trust_env=False) as client:

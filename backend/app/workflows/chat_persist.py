@@ -1005,7 +1005,8 @@ def _same_folder(a: object, b: object) -> bool:
 
 
 def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
-                    project_path: str | None = None, fresh_session: bool = False) -> tuple[str, int]:
+                    project_path: str | None = None, fresh_session: bool = False,
+                    allowed_ids: list[str] | None = None) -> tuple[str, int]:
     """OpenCode へ引き継ぐ、前回の OpenCode の回答より後の会話（チャット・調査の結果と出典）。
 
     2026-11-18 利用者の依頼「チャットで始めた会話の結果を、同じ会話の中で OpenCode に引き継ぎたい」
@@ -1016,12 +1017,19 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
     セッションも新しくなり、前の回答を知らないため）。fresh_session なら会話の最初から渡す。
     返り値は (本文, 引き継いだ発言の数)。引き継ぐものが無ければ ("", 0)。
     """
-    db = SessionLocal()
-    try:
-        rows = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv_id)
-                          .order_by(ChatMessage.created_at)).scalars().all()
-    finally:
-        db.close()
+    if not current_user_id or allowed_ids == []:
+        return "", 0
+    with SessionLocal() as db:
+        conv = db.get(Conversation, conv_id)
+        turn = db.get(ChatMessage, current_user_id)
+        if (conv is None or conv.confidential_at is not None
+                or turn is None or turn.conversation_id != conv_id or turn.role != "user"):
+            return "", 0
+        query = select(ChatMessage).where(ChatMessage.conversation_id == conv_id,
+                                          ChatMessage.created_at < turn.created_at)
+        if allowed_ids is not None:
+            query = query.where(ChatMessage.id.in_(allowed_ids))
+        rows = db.execute(query.order_by(ChatMessage.created_at)).scalars().all()
     start = 0
     for index, row in enumerate(rows):
         if row.role != "assistant":
@@ -1155,7 +1163,8 @@ def _auto_confidential(conv_id: str, owner_user_id) -> bool:
     """会話に秘密の印（confidential_at・解除不可）を付ける。新しく付けたら True、すでに秘密なら False。監査に残す（本文は残さない）。"""
     with SessionLocal() as db:
         conv = db.get(Conversation, conv_id)
-        if conv is None or conv.confidential_at is not None:
+        if (conv is None or conv.confidential_at is not None
+                or (owner_user_id is not None and conv.owner_user_id != owner_user_id)):
             return False
         conv.confidential_at = utcnow()
         db.commit()
@@ -1181,39 +1190,70 @@ def _used_patent_collection(record: dict) -> bool:
     return False
 
 
+def _live_chat_state(conv_id: str, assistant_id: str, params: dict) -> bool | None:
+    """None is missing/mismatched context. Do not use the queued history snapshot then."""
+    with SessionLocal() as db:
+        conv = db.get(Conversation, conv_id)
+        reply = db.get(ChatMessage, assistant_id)
+        if conv is None or reply is None or reply.conversation_id != conv_id or reply.role != "assistant":
+            return None
+        user_message_id = params.get("user_message_id")
+        if user_message_id:
+            turn = db.get(ChatMessage, user_message_id)
+            owner_id = params.get("owner_user_id")
+            if (turn is None or turn.conversation_id != conv_id or turn.role != "user"
+                    or conv.owner_user_id != owner_id or (owner_id is not None and db.get(User, owner_id) is None)):
+                return None
+        return bool(conv.confidential_at is not None or params.get("submitted_confidential"))
+
+
+def _autosave_chat_research(conv_id: str, assistant_id: str, **result):
+    from app.knowledge import research
+    from app.security import offline
+
+    live = _live_chat_state(conv_id, assistant_id, {})
+    if live is None:
+        return None
+    return research.from_chat(conversation_id=conv_id, confidential=live or offline.in_confidential_scope(), **result)
+
+
 async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                         history: list[dict], params: dict) -> dict:
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
-    secret = await asyncio.to_thread(_is_confidential_conv, conv_id)
+    def terminal(status: str, error: str) -> None:
+        with SessionLocal() as db:
+            row = db.get(ChatMessage, assistant_id)
+            if row is not None and row.conversation_id == conv_id and row.role == "assistant" and row.status == "generating":
+                row.status, row.error = status, error
+                db.commit()
+
+    try:
+        secret = await asyncio.to_thread(_live_chat_state, conv_id, assistant_id, params)
+    except asyncio.CancelledError:
+        await asyncio.to_thread(terminal, "canceled", "キャンセルされました")
+        raise
+    if secret is None:
+        raise RuntimeError("元の会話とメッセージが確認できないため、実行を中止しました")
     with confidential_scope(secret, chat_job=True):
         try:
             if secret:
                 if params.get("mode", "chat") == "code":
                     raise RuntimeError(OPENCODE_REFUSAL)
                 from app.security import chat_local
+                from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
                 base, model = await asyncio.to_thread(chat_local.target, params["base_url"], params["model"])
-                from app.models_mgmt.runtime_provider import provider_for_base_url
-
-                # Ensure the verified provider before any helper could send saved private history.
-                provider = provider_for_base_url(base)
-                from app.models_mgmt.runtime_provider import RuntimeChatRequest
-
                 if not await asyncio.to_thread(chat_local.serving, base, model):
+                    provider = await asyncio.to_thread(provider_for_base_url, base)
                     await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
                 params = {**params, "base_url": base, "model": model}
+        except asyncio.CancelledError:
+            await asyncio.to_thread(terminal, "canceled", "キャンセルされました")
+            raise
         except Exception as exc:
-            def mark_failed() -> None:
-                with SessionLocal() as db:
-                    row = db.get(ChatMessage, assistant_id)
-                    if row is not None and row.status == "generating":
-                        row.status = "failed"
-                        row.error = str(exc)
-                        db.commit()
-
-            await asyncio.to_thread(mark_failed)
+            await asyncio.to_thread(terminal, "failed", str(exc))
             raise
         return await _run_chat_job_impl(job, assistant_id, conv_id, history, params)
 
@@ -1267,7 +1307,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     # 元のユーザー発話（検索モードではhistoryが差し替わるため先に控える）
     user_query = str(history[-1].get("content") or "") if history else ""
     original_history = list(history)   # OpenCode へ引き継ぐとき用（チャットの回で資料などを足す前）
-    provider = provider_for_base_url(base_url)
+    provider = await asyncio.to_thread(provider_for_base_url, base_url)
     request_id = job.id
     buf = {"content": "", "thinking": "", "last_ckpt": 0.0, "meta": {}}
 
@@ -1559,7 +1599,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 調べる回は、引き継ぎと調べた結果で上限を半分ずつ使う（合わせて上限を超えない）
             handoff_limit = budget.handoff_chars // 2 if params.get("code_research") else budget.handoff_chars
             handoff, handoff_count = await asyncio.to_thread(
-                handoff_context, conv_id, params.get("user_message_id"), handoff_limit, str(project), fresh_session)
+                handoff_context, conv_id, params.get("user_message_id"), handoff_limit, str(project), fresh_session,
+                params.get("handoff_ids"))
             # 「調べて反映して」: ControlDeck の調査で調べ、出典つきの根拠を OpenCode に渡す（同じ 1 回の送信で）
             research_note = ""
             if params.get("handoff_note"):
@@ -2253,6 +2294,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         web_tool = False
                         skill_tool = None
                         if changed:
+                            owner = params.get("owner_user_id")
+                            if owner is not None:
+                                from app.memory import store as _memory_store
+
+                                await asyncio.to_thread(_memory_store.protect_by_source, owner, conv_id)
                             buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
                             job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
                     if await asyncio.to_thread(_used_patent_collection, record):
@@ -2312,11 +2358,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         # 調べた答えは、根拠の資料ごと知識の「調査」へ入れる（設定 auto_save_mode: 既定 deep では普通の会話の検索は入れない・all のときだけ入る。守る会話は手元の資料集へ・外へ出ない）
         if web_sources or tool_log:
             try:
-                from app.knowledge import research as _research
-
                 await asyncio.to_thread(
-                    _research.from_chat, conversation_id=conv_id, question=user_query or "", answer=buf["content"],
-                    web_sources=web_sources, tool_log=tool_log, confidential=_is_confidential_conv(conv_id))
+                    _autosave_chat_research, conv_id, assistant_id, question=user_query or "",
+                    answer=buf["content"], web_sources=web_sources, tool_log=tool_log)
             except Exception:
                 logger.warning("調査の保存に失敗しました（回答には影響しません）", exc_info=True)
         # 会話タイトルを最初の user 発話から自動設定
@@ -2896,7 +2940,10 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         history.append(chat_compaction.summary_message(summary))
     for m in past[resume_at:]:
         if m.role in ("user", "assistant") and m.content:
-            history.append({"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id})
+            item = {"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id}
+            if m.status == "completed":
+                item["_handoff_complete"] = True
+            history.append(item)
     history.append({"role": "user", "content": body.content})
 
     user_msg = ChatMessage(id=_new_id(), conversation_id=conv_id, role="user",
@@ -2965,7 +3012,13 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
     # thinking・容量待ちはすべてモデル個別設定を引くため、解決済みの値が要る。
     chat_model = body.code_model or body.model     # OpenCode へ渡す会話のモデル（実エンドポイントへ解決する前の名前）
     body.base_url, body.model = resolve_target(body.base_url, body.model)
+    # Capture protection along with the queued copy of history. A later lookup may only add protection.
+    submitted_confidential = await asyncio.to_thread(_is_confidential_conv, conv_id)
+    from app.workflows import chat_compaction
+
+    handoff_ids = [m[chat_compaction.ID_KEY] for m in history if m.pop("_handoff_complete", False)]
     params = {"base_url": body.base_url, "model": body.model, "mode": body.mode, "mode_choice": body.mode_choice,
+              "submitted_confidential": submitted_confidential, "handoff_ids": handoff_ids,
               "chat_model": chat_model, "model_explicit": body.model_explicit,
               "engine": body.engine, "searxng_url": body.searxng_url,
               "deep_depth": body.deep_depth, "deep_sources": body.deep_sources,
@@ -3036,8 +3089,9 @@ async def _remember_turn(conv_id: str, assistant_id: str, user_id: int | None, u
         with SessionLocal() as db:
             row = db.get(ChatMessage, assistant_id)
             conv = db.get(Conversation, conv_id)
-            return (row.content if row is not None and row.status == "completed" else ""), \
-                bool(conv is not None and conv.confidential_at is not None)
+            if conv is None or row is None or row.conversation_id != conv_id or row.status != "completed":
+                return "", True
+            return row.content, conv.confidential_at is not None
 
     try:
         answer, secret = await asyncio.to_thread(read)

@@ -309,3 +309,26 @@ def test_knowledge_api_find_document_and_asset(admin_client, monkeypatch):
     decided = admin_client.post("/api/v1/knowledge/standards/decide", json={"designation": "JIS C 0001"},
                                 headers=CSRF_HEADERS).json()
     assert decided["ai_use"] == "prohibited"
+
+
+def test_exact_and_related_never_cross_into_unbound_conversation():
+    from app.knowledge import documents, store
+
+    store.create_collection("source-public", sensitivity="public")
+    store.create_collection("unrelated-conversation", kind="conversation", sensitivity="public")
+    anchor = store.add_document("source-public", [store.NewChunk("trigger inverter topology")],
+                                title="Public example", body="trigger inverter topology cites IEC 61000-4-2")
+    hidden = store.add_document("unrelated-conversation", [store.NewChunk("PRIVATE_REFERENCE_CANARY")],
+                                title="IEC 61000-4-2 Private reference", body="PRIVATE_REFERENCE_CANARY")
+    anchor_ref, hidden_ref = f"general:{anchor['doc_id']}", f"general:{hidden['doc_id']}"
+    assert any(ref["ref"] == hidden_ref for ref in documents.related_documents(anchor_ref))
+    assert documents.search_documents("IEC 61000-4-2", names=[], consumer="local") == []
+    assert documents.search_documents("IEC 61000-4-2", names=["unrelated-conversation"], consumer="local") == []
+    hits = documents.search_documents("trigger inverter", consumer="local", mode="fulltext")
+    assert anchor_ref in {r["ref"] for r in hits} and hidden_ref not in {r["ref"] for r in hits}
+    bound = ["unrelated-conversation"]
+    hits = documents.search_documents("trigger inverter", consumer="local", mode="fulltext", bound=bound)
+    assert hidden_ref in {r["ref"] for r in hits}
+    hits = documents.search_documents("trigger inverter", names=["source-public"], consumer="local",
+                                      mode="fulltext", bound=bound)
+    assert hidden_ref not in {r["ref"] for r in hits}

@@ -167,8 +167,11 @@ def document_outline(ref: str, hit_chunk_ids: Iterable[int] = (), limit: int = 1
     return "\n\n…\n\n".join(p for p in out if p)
 
 
-def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
+def related_documents(ref: str, limit: int = MAX_RELATED, *,
+                      allowed_names: set[str] | None = None) -> list[dict]:
     """識別子で結んだ関係。cites=この文書が参照する文書、cited_by=この文書を参照する文書、version=同じ番号の別の版。"""
+    if allowed_names is not None and not allowed_names:
+        return []
     shard, doc_id = parse_ref(ref)
     conn = store.connect(shard)
     try:
@@ -179,6 +182,8 @@ def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
     refs = [(i["scheme"], i["value"]) for i in mine if not i["own"]]
     out: list[dict] = []
     seen = {ref}
+    allowed = sorted(allowed_names) if allowed_names is not None else []
+    collection_filter = f" AND c.name IN ({','.join('?' for _ in allowed)})" if allowed else ""
     for other in store.SHARDS:
         if not store.shard_path(other).exists():
             continue
@@ -193,7 +198,8 @@ def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
                     rows += conn.execute(
                         f"SELECT DISTINCT i.doc_id, i.value, d.title, d.sensitivity, d.ai_use, c.name AS collection "
                         f"FROM identifiers i JOIN documents d ON d.id=i.doc_id JOIN collections c ON c.id=d.collection_id "
-                        f"WHERE i.own=? AND c.kind<>'trash' AND ({cond}) LIMIT ?", (own_flag, *flat, limit * 4)).fetchall()
+                        f"WHERE i.own=? AND c.kind<>'trash' AND ({cond}){collection_filter} LIMIT ?",
+                        (own_flag, *flat, *allowed, limit * 4)).fetchall()
                 return rows
             for relation, pairs, flag in (("cites", refs, 1), ("cited_by", own, 0), ("version", own, 1)):
                 if not pairs:
@@ -242,8 +248,13 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         raise store.KnowledgeError("consumer は human / local / cloud")
     bound = list(bound)
     # 会話の資料は、その会話の中（bound）でだけ使う。別の会話の AI の回答や雑談（天気など）を混ぜない
-    names = list(names) if names is not None else [c["collection"] for c in store.list_collections()
-                                                    if c["kind"] != "conversation" or c["collection"] in bound]
+    allowed_names = {c["collection"] for c in store.list_collections()
+                     if c["kind"] != "conversation" or c["collection"] in bound}
+    if names is not None:
+        allowed_names.intersection_update(names)
+    if not allowed_names:
+        return []
+    names = sorted(allowed_names)
     hits = store.search(names, question, query_vector=query_vector, model=model, mode=mode, limit=limit * 10)
     docs: dict[str, dict] = {}
     for hit in hits:
@@ -272,7 +283,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
             doc = get_document(ref)
         except store.KnowledgeError:
             continue
-        if names and doc["collection"] not in names:
+        if doc["collection"] not in allowed_names:
             continue
         if not allowed_for(doc, consumer, bound):
             continue
@@ -284,8 +295,8 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         have = {d["ref"] for d in ranked}
         extra = []
         for doc in ranked[:3]:
-            for rel in related_documents(doc["ref"], limit=3):
-                if rel["ref"] in have or not allowed_for(rel, consumer, bound):
+            for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names):
+                if rel["ref"] in have or rel["collection"] not in allowed_names or not allowed_for(rel, consumer, bound):
                     continue
                 have.add(rel["ref"])
                 extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],
