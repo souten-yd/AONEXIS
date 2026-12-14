@@ -237,22 +237,35 @@ def find_by_identifier(text: str) -> list[str]:
 
 # Explicit title requests are resolved independently of the body chunk pool.
 _BOOK_CITATION = re.compile(r"『([^』]{4,240})』|「([^」]{4,240})」")
-_BOOK_INTENT = re.compile(r"目次|章構成|書誌|版情報|について|table of contents|bibliography", re.I)
-_BOOK_SUFFIX = re.compile(r"\s*(?:の\s*)?(?:目次|章構成|書誌|版情報|について)(?:を(?:教えて|見せて|表示して|確認して|調べて)(?:ください)?)?[。？?]*$")
+_BOOK_BIBLIO_FIELD = r"目次|章構成|書誌(?:情報)?|版情報|著者(?:名)?|table of contents|bibliography"
+_BOOK_BIBLIO_SUFFIX = re.compile(
+    rf"\s*の?\s*(?:{_BOOK_BIBLIO_FIELD})\s*(?:を|は)?\s*"
+    r"(?:(?:教えて|見せて|表示して|確認して|調べて)(?:ください)?|知りたい|何(?:ですか)?|誰(?:ですか)?)?\s*[。！？!?]*$",
+    re.I,
+)
+_BOOK_BIBLIO_PREFIX = re.compile(r"(?:(?:Knowledge|ナレッジ)(?:の|に登録された)\s*)?", re.I)
+_BOOK_END_PUNCT = re.compile(r"\s*[。！？!?]*\s*$")
 
 
 def _book_title_key(value: str | None) -> str:
     return " ".join(textproc.normalize(value or "").split()).casefold()
 
 
-def _book_title_keys(question: str) -> tuple[str, ...]:
+def _book_title_keys(question: str, *, bibliography_only: bool = False) -> tuple[str, ...]:
     question = question.strip()
     if len(question) > 500 or textproc.has_explicit_syntax(question):
         return ()
-    values = [question, _BOOK_SUFFIX.sub("", question)]
+    values = [question, _BOOK_BIBLIO_SUFFIX.sub("", question)]
     for match in _BOOK_CITATION.finditer(question):
-        if match.span() == (0, len(question)) or _BOOK_INTENT.search(question[match.end():]):
-            values.append(next(v for v in match.groups() if v))
+        # General search may rank a cited title first. Only a title alone or an
+        # explicitly bibliographic request may skip normal content retrieval.
+        if bibliography_only:
+            prefix, suffix = question[:match.start()].strip(), question[match.end():].strip()
+            if not _BOOK_BIBLIO_PREFIX.fullmatch(prefix) or not (
+                _BOOK_END_PUNCT.fullmatch(suffix) or _BOOK_BIBLIO_SUFFIX.fullmatch(suffix)
+            ):
+                continue
+        values.append(next(v for v in match.groups() if v))
     return tuple(dict.fromkeys(k for value in values if 4 <= len(k := _book_title_key(value)) <= 240))
 
 
@@ -278,9 +291,10 @@ def _book_title_version(row) -> tuple:
 
 
 def find_book_titles(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
-                     bound: Iterable[str] = (), limit: int = 8, snapshot: bool = False) -> list[dict]:
+                     bound: Iterable[str] = (), limit: int = 8, snapshot: bool = False,
+                     bibliography_only: bool = False) -> list[dict]:
     """Exact catalog matches only. Search the indexed general/book collection, never chunks or news."""
-    keys = _book_title_keys(question)
+    keys = _book_title_keys(question, bibliography_only=bibliography_only)
     if not keys or limit <= 0 or not store.shard_path("general").exists():
         return []
     scope = None if names is None else set(names)
@@ -348,6 +362,11 @@ def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[
     parts = [f"{label}: {str(book[key])[:160]}" for key, label in
              (("edition", "版"), ("publisher", "発行元"), ("year", "発行年"), ("isbn", "ISBN"))
              if isinstance(book.get(key), (str, int)) and book[key]]
+    authors = book.get("authors")
+    if isinstance(authors, list):
+        names = [" ".join(name.split())[:80] for name in authors[:10] if isinstance(name, str) and name.strip()]
+        if names:
+            parts.insert(0, f"著者: {'、'.join(names)}")
     toc = book.get("toc")
     if isinstance(toc, list):
         lines = []

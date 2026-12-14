@@ -144,7 +144,7 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
     bound = list(bound)
     # A bibliographic request should not be crowded out by news or submit the private title to an embedding endpoint.
     titled = await asyncio.to_thread(documents.find_book_titles, question, names=names, consumer=consumer,
-                                    bound=bound, limit=max_docs, snapshot=True)
+                                    bound=bound, limit=max_docs, snapshot=True, bibliography_only=True)
     if titled:
         direct = [doc for doc in titled if not exclude_protected or not protection.is_protected_doc(doc)]
         if direct:

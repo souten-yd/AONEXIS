@@ -348,7 +348,8 @@ def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monk
     store.create_collection("books", shard="general", kind="book")
     book = store.add_document("books", [store.NewChunk("private body should not be read")],
         title="Synthetic Converter Handbook", ai_use="local_only", meta={"title_ja": "合成変換器ハンドブック",
-            "book": {"title": "Synthetic Converter Handbook", "toc": [{"title": "Chapter 1: conversion", "page": 5}]}})
+            "book": {"title": "Synthetic Converter Handbook", "authors": ["Author Fixture One", "Author Fixture Two"],
+                     "toc": [{"title": "Chapter 1: conversion", "page": 5}]}})
     store.add_document("books", [store.NewChunk("this prohibited record must not appear")],
         title="Synthetic Converter Handbook", ai_use="prohibited")
 
@@ -366,6 +367,7 @@ def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monk
     assert meta["sources"][0]["ref"] == f"general:{book['doc_id']}"
     assert meta["sources"][0]["protected"]
     assert "Chapter 1: conversion" in text and "private body" not in text
+    assert "著者: Author Fixture One、Author Fixture Two" in text
     text, meta = asyncio.run(chat_tools.run_knowledge(call, consumer="local", bound=[], max_chars=2400,
                                                      exclude_protected=True))
     assert meta["count"] == 0 and meta["hidden_protected"] == 1
@@ -374,6 +376,10 @@ def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monk
                                                         budget_chars=2400))
     assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
     assert len(result.text) <= 2400
+    result, rows = asyncio.run(context.search_and_build("Synthetic Converter Handbook", consumer="local",
+                                                        budget_chars=2400))
+    assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
+    assert "著者: Author Fixture One、Author Fixture Two" in result.text
 
 
 @pytest.mark.parametrize("change", ["replacement", "prohibited_replacement", "policy_revoked"])
@@ -418,3 +424,35 @@ def test_exact_book_outline_drops_changed_snapshot_without_citation(monkeypatch,
     built, ranked = asyncio.run(context.search_and_build(f"『{title}』の目次", consumer="cloud",
                                                          names=["books"], budget_chars=2400))
     assert built.mode == "empty" and built.text == "" and built.sources == [] and ranked == []
+
+
+@pytest.mark.parametrize("suffix", ["について、整流回路の説明をして", "について", "の目次にある整流回路はどう動きますか？"])
+def test_quoted_book_content_question_keeps_normal_search_and_prioritizes_title(monkeypatch, suffix):
+    from app.knowledge import context, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("Book body: the rectifier converts alternating current.")],
+                              title=title, ai_use="local_only",
+                              meta={"book": {"title": title, "toc": [{"title": "Outline fixture only"}]}})
+    store.create_collection("news-technical", shard="news", kind="news", sensitivity="public")
+    news = store.add_document("news-technical", [store.NewChunk("Synthetic Converter Handbook 整流回路")],
+                              title="A news headline")
+    search = store.search
+    embedding_calls = []
+
+    def saturated(*args, **kwargs):
+        return search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80)
+
+    async def embed(question):
+        embedding_calls.append(question)
+        return None, ""
+
+    monkeypatch.setattr(store, "search", saturated)
+    monkeypatch.setattr(context, "query_vector", embed)
+    question = f"『{title}』{suffix}"
+    built, ranked = asyncio.run(context.search_and_build(question, consumer="local", budget_chars=2400))
+    assert embedding_calls == [question]
+    assert [row["ref"] for row in ranked] == [f"general:{book['doc_id']}", f"news:{news['doc_id']}"]
+    assert built.mode == "full" and "Book body: the rectifier" in built.text
+    assert "Outline fixture only" not in built.text
