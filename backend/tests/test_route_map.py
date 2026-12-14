@@ -339,24 +339,27 @@ def test_route_map_api_requires_admin_and_matches_the_data(admin_client):
 
 
 def test_map_apis_deny_authenticated_viewer_without_settings_permission(client):
+    """目的: ルート地図と機能地図を一般閲覧者に公開しない。根拠: 管理地図の settings.manage 境界。"""
+    from secrets import token_urlsafe
+
     from fastapi.testclient import TestClient
     from sqlalchemy import select
-
 
     from app.main import app
     from app.models import Role, User
     from app.security.passwords import hash_password
     from tests.conftest import CSRF_HEADERS, SessionLocal
 
+    password = token_urlsafe(20)
     with SessionLocal() as db:
         role = db.scalar(select(Role).where(Role.name == "viewer"))
         assert role is not None
-        db.add(User(username="route-map-review-viewer", password_hash=hash_password("synthetic-pass-123"),
+        db.add(User(username="route-map-review-viewer", password_hash=hash_password(password),
                     role_id=role.id))
         db.commit()
     viewer = TestClient(app)
     assert viewer.post("/api/v1/auth/login", json={"username": "route-map-review-viewer",
-                       "password": "synthetic-pass-123"}, headers=CSRF_HEADERS).status_code == 200
+                       "password": password}, headers=CSRF_HEADERS).status_code == 200
     for path in ("/api/v1/route-map", "/api/v1/feature-map"):
         response = viewer.get(path)
         assert response.status_code == 403

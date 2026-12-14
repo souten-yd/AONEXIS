@@ -6002,7 +6002,7 @@
 - `test_verify_flags_an_egress_route_without_ssrf_guard_or_approval`
 - `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
 - `test_route_map_api_requires_admin_and_matches_the_data`
-- `test_map_apis_deny_authenticated_viewer_without_settings_permission`
+- `test_map_apis_deny_authenticated_viewer_without_settings_permission` — 目的: ルート地図と機能地図を一般閲覧者に公開しない。根拠: 管理地図の settings.manage 境界。
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
 - `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
 - `test_ensure_external_allowed_alone_does_not_count_as_destination_check` — 目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
