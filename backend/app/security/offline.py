@@ -36,6 +36,10 @@ def in_confidential_scope() -> bool:
     return _confidential.get()
 
 
+def in_verified_chat_scope() -> bool:
+    return _confidential.get() and _chat_job.get()
+
+
 # 呼び出し側の読みやすさのための別名（「外部の調査を止めるか」）
 external_research_blocked = in_confidential_scope
 
@@ -123,6 +127,6 @@ def confidential_request_kwargs() -> dict:
 
     if in_confidential_scope() and "confidential" in RuntimeChatRequest.__dataclass_fields__:
         return ({"confidential": True, "local_only": True, "managed_chat": True}
-                if _chat_job.get() and "managed_chat" in RuntimeChatRequest.__dataclass_fields__
+                if in_verified_chat_scope() and "managed_chat" in RuntimeChatRequest.__dataclass_fields__
                 else {"confidential": True})
     return {}
