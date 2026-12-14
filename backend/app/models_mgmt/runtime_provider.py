@@ -62,6 +62,7 @@ class RuntimeChatRequest:
     context_window: int | None = None
     timeout_seconds: int = 300
     local_only: bool = False
+    managed_chat: bool = False
     # 発明の内容を含む要求。local_only と同じく cloud: を拒否し、ゲートウェイにも印を付けて二重に守る。
     # local_only=True も機密扱い（loopback の検査は local_only のときだけ）。
     confidential: bool = False
@@ -171,6 +172,9 @@ def check_destination(request: RuntimeChatRequest) -> None:
 
     ① 機密・ローカル専用の要求は cloud: と loopback 以外の宛先を断る ② 外へ出うる宛先は、秘密のスコープ
     （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
+    from app.security.offline import check_external_guard
+
+    check_external_guard()
     if request.confidential and str(request.model or "").startswith("cloud:"):
         raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
     if request.confidential and not request.local_only and not _hand_http(request.base_url):
@@ -186,6 +190,17 @@ def check_destination(request: RuntimeChatRequest) -> None:
         from app.security.offline import ensure_external_allowed
 
         ensure_external_allowed("外部の LLM への送信")
+
+
+async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | None = None) -> None:
+    """Tokenizers, like completion, receive the full conversation and need the same guard."""
+    if not request.managed_chat:
+        return
+    from app.security import chat_local
+
+    if (port is not None and urlsplit(request.base_url).port != port) or not await asyncio.to_thread(
+            chat_local.serving, request.base_url, request.model):
+        raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
 
 
 async def post_json(
@@ -205,6 +220,12 @@ async def post_json(
     貸し出し中の待ち）を通す（設定 internal_admission が入のときだけ実際に待つ。切は数えるだけ）。provider の中から呼ぶときは
     provider が 1 回の生成ぜんぶを受け入れているので False（二重に数えない）。埋め込み・rerank は通さない。"""
     check_destination(request)
+    if request.managed_chat:
+        from app.security import chat_local
+
+        if base not in (None, request.base_url) or not await asyncio.to_thread(
+                chat_local.serving, request.base_url, request.model):
+            raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
     started = time.monotonic()
@@ -218,6 +239,9 @@ async def post_json(
     async with admission:
         async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
                                      trust_env=not request.local_only, follow_redirects=False) as client:
+            from app.security.offline import check_external_guard
+
+            check_external_guard()   # admission may have waited
             response = await client.post(root + path, json=payload, headers=_request_headers(request))
     if record:
         try:
@@ -266,6 +290,7 @@ class LlmRuntimeProvider(ABC):
     async def _timed_prepare(self, request: RuntimeChatRequest) -> None:
         started = time.monotonic()
         await self._prepare(request)
+        await _verify_managed_listener(request)
         request.prepared_ms = (time.monotonic() - started) * 1000
 
     async def stream_chat(
@@ -299,6 +324,11 @@ class LlmRuntimeProvider(ABC):
 
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         check_destination(request)
+        if request.managed_chat:
+            from app.security import chat_local
+
+            if not await asyncio.to_thread(chat_local.registered, request.base_url, request.model):
+                raise RuntimeProviderError("この会話には管理下のローカル LLM が必要です")
         from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
         try:
@@ -468,6 +498,11 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         self, request: RuntimeChatRequest, payload: dict[str, Any], cancel_event: asyncio.Event,
     ) -> AsyncIterator[RuntimeChunk]:
         check_destination(request)
+        if request.managed_chat:
+            from app.security import chat_local
+
+            if not await asyncio.to_thread(chat_local.serving, request.base_url, request.model):
+                raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", normalize_openai_base(request.base_url) + "/chat/completions",
@@ -659,6 +694,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         check_destination(request)
         for candidate in response_format_candidates(request.response_format):
             async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
+                check_destination(request)  # a format retry must not reuse an old authorization
                 response = await client.post(
                     self._native_base(request.base_url) + "/api/chat",
                     json=self._native_payload(request, stream=False, response_format=candidate),
@@ -764,10 +800,13 @@ class MayaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         # 要求されたモデル（登録名）を起動する。分からなければ動いているもの、それも無ければ最初に登録したもの
         aliases = [str(item["alias"]) for item in await asyncio.to_thread(maya_s.list_instances)]
         alias = request.model if request.model in aliases else await asyncio.to_thread(maya_s.running_alias)
+        if request.managed_chat and alias != request.model:
+            raise RuntimeProviderError("Maya のモデル登録が変更されたため、入力を送りません")
         if not await maya_s.ensure_ready(alias):
             raise RuntimeProviderError("Mayaが起動していないか、読み込み中です。Modelsで起動してください")
         port = next((int(item["port"]) for item in await asyncio.to_thread(maya_s.list_instances)
                      if item["alias"] == alias), maya_s._PORT)
+        await _verify_managed_listener(request, port=port)
         counted = await maya_s.prompt_room(request.messages, port=port)
         if counted is None:
             # Count unavailable: let the server decide, as before.
@@ -805,7 +844,9 @@ class RadianceRuntimeProvider(OpenAICompatibleRuntimeProvider):
             (item for item in await asyncio.to_thread(module.list_instances) if item["port"] == port), None)
         if instance is None or not await module.ensure_ready(str(instance["alias"])):
             raise RuntimeProviderError(f"{self.label}モデルが未登録・未起動、または読み込みに失敗しました")
-        counted = await module.prompt_room(str(instance["alias"]), request.messages)
+        await _verify_managed_listener(request, port=port)
+        kwargs = {"expected_port": port} if request.managed_chat else {}
+        counted = await module.prompt_room(str(instance["alias"]), request.messages, **kwargs)
         if counted is not None and counted[0] >= counted[1]:
             raise RuntimeProviderError(
                 f"入力が長すぎます（{counted[0]}トークン）。このモデルのコンテキストは{counted[1]}トークンです。"

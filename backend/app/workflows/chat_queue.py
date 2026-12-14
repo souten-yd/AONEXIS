@@ -77,7 +77,9 @@ def _groups(items: list[ChatQueuedRequest]) -> list[list[ChatQueuedRequest]]:
             head = json.loads(groups[-1][0].body_json or "{}")
             length = sum(len(i.content) + 2 for i in groups[-1])
             count = sum(len(json.loads(i.body_json or "{}").get("attachments", [])) for i in groups[-1])
-            if _same_way(head, body) and length + len(item.content) <= 32000 and count + attachments <= 8:
+            same_history_intent = cp._asks_for_previous_materials(groups[-1][0].content) == (
+                cp._asks_for_previous_materials(item.content))
+            if same_history_intent and _same_way(head, body) and length + len(item.content) <= 32000 and count + attachments <= 8:
                 groups[-1].append(item)
                 continue
         groups.append([item])
@@ -181,7 +183,9 @@ class QueueBody(cp.SendBody):
 @router.post("/conversations/{conv_id}/queue", status_code=201)
 async def add_queue(conv_id: str, body: QueueBody, user: User = Depends(require_permission("workflows.run")),
                     db: Session = Depends(get_db)):
-    cp._owned_conversation(db, conv_id, user)
+    conv = cp._owned_conversation(db, conv_id, user)
+    if body.mode == "code":
+        cp._require_public_opencode(conv)
     if body.mode not in {"auto", "chat", "web", "academic", "deep", "research", "code"}:
         raise HTTPException(status_code=422, detail="未対応のチャットモードです")
     if body.mode == "code" and any(_ATTACHMENT_ID_RE.fullmatch(str(a)) for a in body.attachments):
@@ -263,6 +267,7 @@ async def steer_queue(conv_id: str, item_id: str,
     async with _queue_locks.setdefault(conv_id, asyncio.Lock()):
         db.expire_all()
         item = _queue_item(db, conv_id, item_id, user)
+        await asyncio.to_thread(cp._check_opencode_conversation, conv_id, user.id)
         if item.status != "queued":
             raise HTTPException(status_code=409, detail="もう送りました")
         request_body = json.loads(item.body_json or "{}")

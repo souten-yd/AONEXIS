@@ -55,6 +55,15 @@ class ChatServerError(RuntimeError):
     pass
 
 
+def _require_nonconfidential() -> None:
+    # None of the existing OpenCode transports attests local-only execution.
+    # This is a second boundary, not an alternative to checking the conversation.
+    from app.security.offline import OPENCODE_REFUSAL, in_confidential_scope
+
+    if in_confidential_scope():
+        raise ChatServerError(OPENCODE_REFUSAL)
+
+
 @dataclass
 class Server:
     key: str
@@ -483,6 +492,11 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     プロジェクトが作業場（開発用の箱）なら、その箱の pod の中で起こす（持ち主だけ）。
     network は作業場の起動へ渡す（今は "gateway" だけ。秘密の会話用の "none" を段 2 で足す余地）。
     """
+    _require_nonconfidential()
+    # Reject unsupported modes before looking up an existing server or
+    # resolving the project. The legacy launcher has no isolated mode either.
+    if network != "gateway":
+        raise ChatServerError(f"作業場の network は {network} にまだ対応していません")
     key = server_key(project, owner_user_id)
     box = await asyncio.to_thread(workspace_box, project, owner_user_id)
     lock = _locks.setdefault(key, asyncio.Lock())
@@ -546,6 +560,7 @@ async def resolve_project(project_name: str = "", project_path: str = "") -> Pat
 # ---- API -----------------------------------------------------------------------------------
 
 async def _call(server: Server, method: str, path: str, body: dict | None = None) -> Any:
+    _require_nonconfidential()
     try:
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=30, trust_env=False) as client:
             response = await client.request(method, f"{server.base}{path}", headers=server.headers(),
@@ -590,6 +605,7 @@ async def reply_permission(server: Server, session_id: str, request_id: str, dec
 
 async def events(server: Server) -> AsyncIterator[dict]:
     """/api/event（SSE）のイベントを 1 件ずつ返す。"""
+    _require_nonconfidential()
     timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
     async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False) as client:
         async with client.stream("GET", f"{server.base}/api/event",
@@ -819,7 +835,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                    on_reasoning: Callable[[str], Awaitable[None]],
                    on_tool: Callback, on_permission: Callback, agent: str = "build",
                    on_status: Callback | None = None, files: list[dict] | None = None,
-                   context_max: int | None = None) -> dict:
+                   context_max: int | None = None,
+                   before_prompt: Callable[[], Awaitable[None]] | None = None) -> dict:
     """1 回分の発言を送り、終わるまでイベントを呼び出し元へ渡す。中断されたら OpenCode も止める。
 
     子エージェント（このセッションから作られた別セッション）の許可の問い合わせも渡す
@@ -828,6 +845,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     無ければセッションの設定のモデルから読む）。
     戻り値: {"status": "succeeded" | "failed" | "interrupted", "error": str}
     """
+    _require_nonconfidential()
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
     ready = asyncio.Event()
 
@@ -955,6 +973,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
 
                 context_max = await asyncio.to_thread(provider.model_context_window, str(ref["id"]))
         # 画像は data: の URI で発言に添付する（OpenCode が読み、画像を受け取れるモデルにそのまま渡す）
+        if before_prompt is not None:
+            await before_prompt()
         prompted = await _call(server, "POST", f"/api/session/{session_id}/prompt",
                                {"text": text, **({"files": files} if files else {})})
         message_id = str((prompted or {}).get("id") or "")   # この回の変更を調べる・取り消す目印

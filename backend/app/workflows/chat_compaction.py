@@ -170,11 +170,14 @@ async def compact(history: list[dict[str, Any]], *, base_url: str, model: str,
     try:
         for piece in _chunks(fold, budget):
             body = f"これまでの要約:\n{summary}\n\n続きの会話:\n{piece}" if summary else piece
+            from app.security.offline import confidential_request_kwargs
+
             request = RuntimeChatRequest(
                 client="assistant",
                 base_url=base_url, model=model, temperature=None, max_tokens=summary_tokens,
                 disable_thinking=True, thinking=False,
                 messages=[{"role": "system", "content": SUMMARY_SYSTEM}, {"role": "user", "content": body}],
+                **confidential_request_kwargs(),
             )
             summary = (await provider.complete(request)).strip() or summary
     except Exception:  # noqa: BLE001 - keep the conversation going without a summary
