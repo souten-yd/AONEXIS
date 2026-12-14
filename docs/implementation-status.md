@@ -3,6 +3,14 @@
 ## 2026-12-14 AI アシスタントの生成画像表示（準備）
 
 - [計画](PLAN-assistant-generated-images.md): ローカル LLM と OpenCode の両経路で、許可済みの画面キャプチャ、取得済み Web 画像、MediaForge 生成画像を会話の返答に表示する。MediaForge の成果物受付に所有者・Add-on・Job と画像メタデータを照合する共通関数を用意した。既存試験を拡張して 6 件合格。返答専用画像の保存・認証配信・履歴表示を追加し、合成データで返答への紐付け・分岐・削除を検証。MediaForge と OpenCode 作業場キャプチャからの取り込みを追加（合成検証）。両経路で明示の Web 画像検索と出典付き表示を追加。ローカル LLM は同じ会話の保存済み画面画像を再表示できる。合成画像でモバイル・デスクトップのライト / ダーク E2E 4 件合格。実サービス生成・取得、新たなデスクトップ撮影、本番反映は対象外または未検証。
+## 2026-12-14 AI アシスタントで Irodori-TTS v5 Small-MF を CPU で読む（feat/irodori-cpu）
+
+- 再導入は事前チェックを通ってから前回の検証を解除し、モデルの再検証・CPU の試し読みが成功したときだけ利用可能とする。オフライン方針で事前に拒否された場合は既存の導入を保持する。対象のバックエンド試験 11 件合格。
+
+- Models → TTS / ASR で導入・選択・試し聞き。既定は Supertonic 3 を維持。Irodori の速度・段数（標準 4）・話し方は本体の speech-engines.json に分けて保存する。
+- キャスト「声と立ち絵」で採用した SonicForge の PCM WAV または手元の WAV（1〜30 秒）を、使用権を確認して本体に 1 件コピー。管理者が設定し、全利用者の読み上げに適用する。解除は本体のコピーだけを消す。MediaForge の画像モデル・Forge の声 ID や重みは取り込まない。
+- [公式の MeanFlow](https://github.com/Aratako/Irodori-TTS/blob/671c62b078acc6477662488d12da8e5814029e45/docs/inference.md#meanflow-model) と [モデル](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) を使用。導入は git、Python 3.12、uv（無ければ専用 venv に導入）、モデル等約 5.22 GB と CPU 用依存が必要。アンインストールは推論 venv を消し、重みと見本を残す。
+- 本体の /speech/tts は 1 回 300 文字まで。推論とコーデックは CPU、オフライン。GPU への切替なし。約 90 秒アイドルで解放。Ryzen 7 9700X、4 ステップ、参照ありの検証で 4.36 秒の音声（48 kHz mono）が初回 8.32 秒、連続 3.08 / 3.09 秒。返答 LLM、機器専用の声、OpenAI 互換ゲートウェイは従来通り。GPU 生成との同時負荷、実機の聴感は未確認。
 
 ## 2026-12-14 CLI から手元の VLM・LLM を呼ぶと GPU の割り当てで必ず断られる不具合（fix/cli-vlm-via-gateway）
 

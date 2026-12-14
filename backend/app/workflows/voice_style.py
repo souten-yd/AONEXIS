@@ -42,7 +42,10 @@ def voice_gender() -> str | None:
     try:
         from app.speech import settings
 
-        voice = str(settings.load().get("tts_voice") or "")
+        chosen = settings.load()
+        if chosen.get("tts") == "irodori-mf":
+            return None
+        voice = str(chosen.get("tts_voice") or "")
     except Exception:  # noqa: BLE001 - 設定が読めなくても会話は止めない
         return None
     return {"F": "female", "M": "male"}.get(voice[:1])
