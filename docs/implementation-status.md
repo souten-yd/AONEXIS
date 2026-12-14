@@ -2,6 +2,8 @@
 
 ## 2026-12-14 AI アシスタントで Irodori-TTS v5 Small-MF を CPU で読む（feat/irodori-cpu）
 
+- 再導入は事前チェックを通ってから前回の検証を解除し、モデルの再検証・CPU の試し読みが成功したときだけ利用可能とする。オフライン方針で事前に拒否された場合は既存の導入を保持する。対象のバックエンド試験 11 件合格。
+
 - Models → TTS / ASR で導入・選択・試し聞き。既定は Supertonic 3 を維持。Irodori の速度・段数（標準 4）・話し方は本体の speech-engines.json に分けて保存する。
 - キャスト「声と立ち絵」で採用した SonicForge の PCM WAV または手元の WAV（1〜30 秒）を、使用権を確認して本体に 1 件コピー。管理者が設定し、全利用者の読み上げに適用する。解除は本体のコピーだけを消す。MediaForge の画像モデル・Forge の声 ID や重みは取り込まない。
 - [公式の MeanFlow](https://github.com/Aratako/Irodori-TTS/blob/671c62b078acc6477662488d12da8e5814029e45/docs/inference.md#meanflow-model) と [モデル](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) を使用。導入は git、Python 3.12、uv（無ければ専用 venv に導入）、モデル等約 5.22 GB と CPU 用依存が必要。アンインストールは推論 venv を消し、重みと見本を残す。

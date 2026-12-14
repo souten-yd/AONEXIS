@@ -152,6 +152,10 @@ async def _prepare(job: jobs.Job) -> None:
     for name in ("mf", "tools", "venv", "hf", "model"):
         if (r / name).is_symlink():
             raise ValueError("Irodori の保存先が不正です")
+    # A previous verification no longer covers this runtime once setup starts
+    # changing it. Keep the marker for preflight failures only.
+    marker = r / f"verified-{SOURCE}-{REVISION}"
+    marker.unlink(missing_ok=True)
     if not (r / "mf/.git").exists():
         await run(None, "git", "init", "mf", cwd=r, timeout=30)
     if not (r / "mf/uv.lock").is_file() or (r / "mf/.git/HEAD").read_text().strip() != SOURCE:
@@ -182,7 +186,7 @@ async def _prepare(job: jobs.Job) -> None:
     job.set_progress("CPU で試し読み中", 2, 3)
     await _generate("こんにちは。", 1, 4, "", False)
     await _stop()
-    (r / f"verified-{SOURCE}-{REVISION}").touch()
+    marker.touch()
     job.set_progress("Irodori を利用できます", 3, 3)
 
 

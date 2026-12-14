@@ -277,3 +277,35 @@ def test_meanflow_copies_cast_sample(admin_client, speech_data, monkeypatch):
     assert upload(b"bad", True).status_code == 422
     assert upload(original, True).status_code == 200
     assert irodori.reference().read_bytes() == original
+
+def test_meanflow_reinstall_invalidates_readiness_after_preflight(speech_data, monkeypatch):
+    """目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
+    対象: file:backend/app/speech/irodori.py
+    """
+    from app.jobs.service import Job
+    from app.speech import irodori, supertonic
+
+    root = irodori.root()
+    marker = root / f"verified-{irodori.SOURCE}-{irodori.REVISION}"
+    for path in (root / "venv/bin/python", root / "mf/irodori_tts/inference_runtime.py", marker):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(irodori, "_targets", lambda: iter(()))
+    job = Job("test-reinstall", "speech.install", "Irodori")
+    assert irodori.ready()
+
+    def deny(_label):
+        raise PermissionError("offline policy")
+    monkeypatch.setattr(irodori, "ensure_external_allowed", deny)
+    with pytest.raises(PermissionError, match="offline policy"):
+        asyncio.run(irodori._prepare(job))
+    assert irodori.ready()
+
+    async def fail_runtime(*_args, **_kwargs):
+        assert not marker.exists()
+        raise RuntimeError("runtime setup failed")
+    monkeypatch.setattr(irodori, "ensure_external_allowed", lambda _label: None)
+    monkeypatch.setattr(supertonic, "_run", fail_runtime)
+    with pytest.raises(RuntimeError, match="runtime setup failed"):
+        asyncio.run(irodori._prepare(job))
+    assert not irodori.ready()

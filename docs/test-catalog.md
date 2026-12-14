@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 453 ファイル、5155 テスト（目的の未記入 7 ファイル）
+- backend: 453 ファイル、5156 テスト（目的の未記入 7 ファイル）
 - E2E: 211 spec、552 テスト
 
 ## backend（backend/tests）
@@ -6665,6 +6665,7 @@
 - `test_speech_engines_can_be_uninstalled` — TTS / ASR のアンインストール（2026-11-20 利用者の依頼）。ASR はそのエンジンのモデルだけを消し、sherpa-onnx の venv
 - `test_meanflow_is_local_and_independent` — GPU 生成中の会話向け。Supertonic の声・速さ・品質・リモート経路を流用しない。
 - `test_meanflow_copies_cast_sample` — 確認済みの採用音声を独立保存。元の差し替えや解除で相手のファイルを変更しない。
+- `test_meanflow_reinstall_invalidates_readiness_after_preflight` — 目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
 
 ### backend/tests/test_standards_license.py
 
@@ -9039,7 +9040,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 664・試験 5707・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 664・試験 5708・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
