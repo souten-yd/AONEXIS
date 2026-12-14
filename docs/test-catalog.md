@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5169 テスト（目的の未記入 7 ファイル）
+- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、554 テスト
 
 ## backend（backend/tests）
@@ -1733,7 +1733,7 @@
 
 ### backend/tests/test_companion_voice.py
 
-目的: コンパニオン機器ごとの「読み上げの声と速さ」: app/companion/voice.py と router の /device/voices・/device/voice・/device/voice/sample。 目的: - 既定（空）は今までどおり Models の TTS の声・速さ。選んだ声・速さはその機器だけに効き、ほかの機器・全体の TTS 設定（speech-engines.json）・アシスタントは変わらない。 - 選べるのは Models の TTS と同じ声の一覧（F1〜F5・M1〜M5）・速さの範囲（0.7〜2.0）だけ。外れたものは 422 で何も変わらない。空/0 で既定へ戻る。 - 試聴は保存せずに選ぶ前の声で試しの文を合成する（省いた方は今の選択）。 - その声で合成できない（Supertonic が失敗した等）ときは全体の既定の声・速さで合成し直して止めない。 - 選択の変更は監査に残る。画面（Cookie）からも持ち主が同じ検証で選べる。 評価: Supertonic の合成は模擬（呼ばれた声・速さを記録）。本番の TTS は呼ばない。 対象: route:companion-device-api, route:ui-api-companion, file:backend/app/companion/voice.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「Supertonic3 のボイス設定もウォッチから変えられるように。設定はウォッチだけ。ControlDeck などは元の設定を維持」。
+目的: コンパニオン機器ごとの「読み上げの声と速さ」: app/companion/voice.py と router の /device/voices・/device/voice・/device/voice/sample。 目的: - Models が Irodori のときは、採用した見本の声と機器ごとの速さで読み上げる。Supertonic の声設定は保存したまま隠す。 - 既定（空）は今までどおり Models の TTS の声・速さ。選んだ声・速さはその機器だけに効き、ほかの機器・全体の TTS 設定（speech-engines.json）・アシスタントは変わらない。 - 選べるのは Models の TTS と同じ声の一覧（F1〜F5・M1〜M5）・速さの範囲（0.7〜2.0）だけ。外れたものは 422 で何も変わらない。空/0 で既定へ戻る。 - 試聴は保存せずに選ぶ前の声で試しの文を合成する（省いた方は今の選択）。 - その声で合成できない（Supertonic が失敗した等）ときは全体の既定の声・速さで合成し直して止めない。 - 選択の変更は監査に残る。画面（Cookie）からも持ち主が同じ検証で選べる。 評価: 合成は模擬（呼ばれた声・速さを記録）。Irodori の WAV を実 ffmpeg で時計用 PCM に変換する。本番の TTS は呼ばない。 対象: route:companion-device-api, route:ui-api-companion, file:backend/app/companion/voice.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「Supertonic3 のボイス設定もウォッチから変えられるように。設定はウォッチだけ。ControlDeck などは元の設定を維持」。
 
 - `test_default_list_matches_models_tts_and_synthesis_is_unchanged`
 - `test_choice_applies_to_that_device_only_and_global_settings_stay`
@@ -1744,6 +1744,7 @@
 - `test_missing_voice_falls_back_to_the_default_voice`
 - `test_stale_stored_voice_is_ignored`
 - `test_change_is_audited_and_screen_can_set_it`
+- `test_selected_irodori_reaches_watch_speech_and_preview`
 
 ### backend/tests/test_compression.py
 
@@ -9070,7 +9071,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5723・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

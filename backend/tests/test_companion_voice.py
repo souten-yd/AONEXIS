@@ -1,16 +1,21 @@
 """コンパニオン機器ごとの「読み上げの声と速さ」: app/companion/voice.py と router の /device/voices・/device/voice・/device/voice/sample。
 
 目的:
+- Models が Irodori のときは、採用した見本の声と機器ごとの速さで読み上げる。Supertonic の声設定は保存したまま隠す。
 - 既定（空）は今までどおり Models の TTS の声・速さ。選んだ声・速さはその機器だけに効き、ほかの機器・全体の TTS 設定（speech-engines.json）・アシスタントは変わらない。
 - 選べるのは Models の TTS と同じ声の一覧（F1〜F5・M1〜M5）・速さの範囲（0.7〜2.0）だけ。外れたものは 422 で何も変わらない。空/0 で既定へ戻る。
 - 試聴は保存せずに選ぶ前の声で試しの文を合成する（省いた方は今の選択）。
 - その声で合成できない（Supertonic が失敗した等）ときは全体の既定の声・速さで合成し直して止めない。
 - 選択の変更は監査に残る。画面（Cookie）からも持ち主が同じ検証で選べる。
-評価: Supertonic の合成は模擬（呼ばれた声・速さを記録）。本番の TTS は呼ばない。
+評価: 合成は模擬（呼ばれた声・速さを記録）。Irodori の WAV を実 ffmpeg で時計用 PCM に変換する。本番の TTS は呼ばない。
 対象: route:companion-device-api, route:ui-api-companion, file:backend/app/companion/voice.py, file:backend/app/companion/talk.py
 根拠: 2026-12-05 利用者「Supertonic3 のボイス設定もウォッチから変えられるように。設定はウォッチだけ。ControlDeck などは元の設定を維持」。
 """
 from __future__ import annotations
+
+import io
+import shutil
+import wave
 
 import pytest
 from sqlalchemy import select
@@ -18,7 +23,7 @@ from sqlalchemy import select
 from app.companion import talk
 from app.database import SessionLocal
 from app.models import AuditLog, CompanionDevice
-from app.speech import settings, supertonic
+from app.speech import irodori, irodori_native, settings, supertonic
 from tests.conftest import CSRF_HEADERS
 from tests.test_companion import _auth, _pair, _reset  # noqa: F401
 
@@ -156,3 +161,62 @@ def test_change_is_audited_and_screen_can_set_it(admin_client, tts):
     with SessionLocal() as db:
         rows = db.execute(select(AuditLog).where(AuditLog.action == "companion.voice.set", AuditLog.resource_id == paired["device_id"])).scalars().all()
     assert len(rows) == 2
+
+
+@pytest.mark.parametrize("engine,prefix", [(irodori, "irodori"), (irodori_native, "irodori_cpu")])
+def test_selected_irodori_reaches_watch_speech_and_preview(admin_client, monkeypatch, engine, prefix):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("real ffmpeg is required to exercise 48 → 24 kHz")
+    watch, other = _pair(admin_client), _pair(admin_client, "別の時計")
+    key = watch["key"]
+    assert _voice(admin_client, key, voice="F4", speed=1.25).status_code == 200
+    settings.save({"tts": engine.ENGINE_ID, f"{prefix}_speed": 0.95,
+                     f"{prefix}_steps": 3, f"{prefix}_style": "丁寧に"})
+    monkeypatch.setattr(engine, "ready", lambda: True)
+    monkeypatch.setattr(supertonic, "ready", lambda: False)
+    calls = []
+
+    async def synth(text, *, speed, steps, style):
+        assert 0 < len(text) <= 300
+        calls.append((text, speed, steps, style))
+        out = io.BytesIO()
+        with wave.open(out, "wb") as audio:
+            audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            audio.writeframes(b"\x12\x00" * 4800)
+        return out.getvalue()
+
+    monkeypatch.setattr(engine, "synthesize", synth)
+    try:
+        listing = admin_client.get("/api/v1/companion/device/voices", headers=_auth(key)).json()
+        assert [v["id"] for v in listing["voices"]] == [""]
+        assert listing["current"]["id"] == "" and listing["current"]["speed"] == 1.25
+        assert listing["speed"]["default"] == 0.95
+        assert _voice(admin_client, key, voice="F2").status_code == 422
+        assert _sample(admin_client, key, voice="F2").status_code == 422
+        assert admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()["speech"]
+
+        async def ask(*_args):
+            return {"state": "done", "text": "あ" * 300}
+        monkeypatch.setattr(talk, "_ask", ask)
+        answer = admin_client.post("/api/v1/companion/device/ask", headers=_auth(key), json={"text": "こんにちは"})
+        assert answer.status_code == 200 and answer.json()["speech"]
+        assert answer.json()["chunks"] > 1
+        path = f"/api/v1/companion/device/turns/{answer.json()['turn']}/speech/0"
+        assert admin_client.get(path, headers=_auth(other["key"])).status_code == 404
+        spoken = admin_client.get(path, headers=_auth(key))
+        preview = _sample(admin_client, other["key"])
+        for audio in (spoken, preview):
+            assert audio.status_code == 200
+            assert audio.headers["x-sample-rate"] == "24000"
+            assert audio.headers["x-sample-format"] == "s16le-mono"
+            assert len(audio.content) == 4800 and audio.content[:4] != b"RIFF"
+        assert calls[0][1:] == (1.25, 3, "丁寧に")
+        assert ("この声で話します。", 0.95, 3, "丁寧に") in calls
+        assert settings.load()["tts"] == engine.ENGINE_ID
+
+        monkeypatch.setattr(engine, "ready", lambda: False)
+        assert not admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()["speech"]
+        assert _sample(admin_client, key).status_code == 409
+    finally:
+        settings.save({k: settings.DEFAULTS[k] for k in ("tts", f"{prefix}_speed", f"{prefix}_steps", f"{prefix}_style")})
+    assert admin_client.get("/api/v1/companion/device/voices", headers=_auth(key)).json()["current"]["id"] == "F4"

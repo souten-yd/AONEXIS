@@ -15,6 +15,7 @@ from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
 from app.speech import irodori, irodori_native, settings, supertonic
+from app.speech.dispatch import IRODORI_ENGINES
 from app.workflows import asr
 
 router = APIRouter(prefix="/speech", tags=["speech"])
@@ -199,10 +200,8 @@ async def text_to_speech(body: SpeechRequest, user: User = Depends(require_permi
     """選んだ TTS エンジンで WAV を返す。"""
     chosen = settings.load()
     engine = str(chosen["tts"])
-    if engine in (irodori.ENGINE_ID, irodori_native.ENGINE_ID):
-        native = engine == irodori_native.ENGINE_ID
-        runtime = irodori_native if native else irodori
-        prefix = "irodori_cpu" if native else "irodori"
+    if engine in IRODORI_ENGINES:
+        runtime, prefix = IRODORI_ENGINES[engine]
         if not runtime.ready():
             raise HTTPException(status_code=409, detail="Irodori を Models の TTS / ASR から導入してください")
         if body.voice or (body.steps and body.steps > 16):

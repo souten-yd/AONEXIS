@@ -370,7 +370,8 @@ export function CompanionSettings() {
   const sample = useMutation({
     // 試聴は既存の TTS（POST /speech/tts・Models の TTS と同じ合成）。選んだ声・速さ（空は既定）で鳴らす
     mutationFn: async (d: Device) => {
-      const blob = await synthesizeSpeech({ text: "この声で話します。", lang: "ja", voice: d.voice || undefined, speed: d.speech_rate || undefined });
+      const voice = voices.data?.voices.find((option) => option.id === d.voice)?.id || undefined;
+      const blob = await synthesizeSpeech({ text: "この声で話します。", lang: "ja", voice, speed: d.speech_rate || undefined });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       audio.onended = () => URL.revokeObjectURL(url);

@@ -141,24 +141,60 @@ def clean_reply(text: str) -> str:
 
 
 def tts_ready() -> bool:
-    from app.speech import supertonic
+    from app.speech import settings, supertonic
+    from app.speech.dispatch import IRODORI_ENGINES
 
-    return supertonic.ready()
+    selected = IRODORI_ENGINES.get(str(settings.load()["tts"]))
+    return selected[0].ready() if selected else supertonic.ready()
 
 
 async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str | None = None, speed: float | None = None) -> bytes:
     """区切り 1 つを 24 kHz・16 bit・モノラルの生 PCM にする（機器がそのまま鳴らす）。
 
     device_id があれば、その機器だけの声・速さ（companion/voice.py）で合成する。voice・speed を直接渡すと試聴用（保存前の候補）。
-    機器の声で失敗したら（その声が無い・Supertonic が落ちた等）、全体の既定の声・速さで合成し直して会話を止めない。"""
+    Irodori は Models の見本の声を使う。Supertonic は機器の声で失敗したら全体の既定で合成し直す。"""
     from app.companion import voice as device_voice
-    from app.speech import settings, supertonic
+    from app.speech import settings
+    from app.speech.dispatch import IRODORI_ENGINES
 
     chosen = settings.load()
+    own_voice, own_speed = ((voice, speed) if voice or speed else
+                            await asyncio.to_thread(device_voice.effective, device_id))
+    selected = IRODORI_ENGINES.get(str(chosen["tts"]))
+    if selected:
+        runtime, prefix = selected
+        if not runtime.ready():
+            raise HTTPException(status_code=409, detail="Models の TTS / ASR から Irodori を導入してください")
+        try:
+            wav = await runtime.synthesize(text, speed=own_speed or float(chosen[f"{prefix}_speed"]),
+                                           steps=int(chosen[f"{prefix}_steps"]), style=str(chosen[f"{prefix}_style"]))
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise HTTPException(status_code=502, detail="音声合成に失敗しました") from exc
+    else:
+        wav = await _supertonic_wav(text, chosen, own_voice, own_speed)
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
+    process = await asyncio.create_subprocess_exec(
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ar", str(SPEECH_RATE), "-ac", "1",
+        "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, _ = await asyncio.wait_for(process.communicate(wav), timeout=30)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise HTTPException(status_code=504, detail="音声変換が時間内に終わりませんでした") from None
+    if process.returncode != 0 or not out:
+        raise HTTPException(status_code=502, detail="音声変換に失敗しました")
+    return out
+
+
+async def _supertonic_wav(text: str, chosen: dict, own_voice: str | None, own_speed: float | None) -> bytes:
+    from app.speech import supertonic
+
     lang = str(chosen["tts_language"])
     if lang == "auto":
         lang = "ja" if _JA.search(text) else "en"
-    own_voice, own_speed = (voice, speed) if voice or speed else await asyncio.to_thread(device_voice.effective, device_id)
     steps = int(chosen["tts_steps"])
     try:
         try:
@@ -179,21 +215,7 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
                                                     speed=own_speed or float(chosen["tts_speed"]), steps=steps)
         if wav is None:
             raise HTTPException(status_code=502, detail="音声合成に失敗しました") from exc
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
-    process = await asyncio.create_subprocess_exec(
-        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ar", str(SPEECH_RATE), "-ac", "1",
-        "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    try:
-        out, _ = await asyncio.wait_for(process.communicate(wav), timeout=30)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise HTTPException(status_code=504, detail="音声変換が時間内に終わりませんでした") from None
-    if process.returncode != 0 or not out:
-        raise HTTPException(status_code=502, detail="音声変換に失敗しました")
-    return out
+    return wav
 
 
 # ---------------------------------------------------------------- 会話

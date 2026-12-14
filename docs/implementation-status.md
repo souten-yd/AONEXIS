@@ -7856,3 +7856,6 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - `POST /knowledge/find` を廃止。画面（Patent の「公報」・Knowledge の Flow の「資料」）は `searchApi.findDocuments`（串刺し検索 `GET /search`・手元だけ・規格の旧版を除く・書誌の関係つき）へ替えた。`knowledge/federated.py` の `search`・`merge`・`_local_row`・`_noesis_row` を削除（`fetch_noesis`・`fetch_doc_candidates`・`noesis_allowed`・`enabled`・`local_idents` は串刺し検索・開発の文脈が使うので残す）。
 - 影の読み（`noesis_shadow`・`noesis_shadow_eval`・`GET /news/hub/shadow`・診断「Noesis の影の読み」・設定 `shadow_read`・画面のスイッチ）を廃止。設定ファイルに `shadow_read` が残っていても `news.settings.normalize` が読み捨てる。
 - `atlas_queue.queue_loop` の空回りをやめた。待ちが無いときは眠り、待ちが足されたとき（`enqueue`・再開・取り込む）に起こす（別スレッドからでも可）。別のプロセス（CLI の backfill）で足された分のために 5 分ごとだけ見回る。
+
+## 2026-12-14 WatchCompanion の Irodori 読み上げ
+- WatchCompanion: Models で選んだ Irodori（公式版・irodori-cpu）で返事・ニュース・試聴を読み上げ。既存の機器認証・24 kHz PCM と Supertonic 3 の機器別設定は維持。
