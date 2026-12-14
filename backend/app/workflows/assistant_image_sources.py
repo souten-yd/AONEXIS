@@ -170,7 +170,8 @@ async def _web_pixels(url: str) -> bytes | None:
     from app.web_collector import egress
 
     async with egress.guarded_client(timeout=5, headers={"Accept": "image/png,image/jpeg,image/webp,image/gif",
-                                                         "Accept-Encoding": "identity"}) as client:
+                                                         "Accept-Encoding": "identity",
+                                                         "User-Agent": "ControlDeck/1.0 (https://github.com/souten-yd/ControlDeck)"}) as client:
         for _ in range(3):
             next_url = _public_link(url)
             if next_url is None:
@@ -224,17 +225,24 @@ async def retain_web_search(conv_id: str, assistant_id: str, query: str,
     for hit in candidates[:4]:
         if len(refs) >= assistant_images.MAX_IMAGES or len(sources) >= 2:
             break
-        image_url = _public_link(hit.get("image_url"))
+        links = dict.fromkeys(filter(None, (
+            _public_link(hit.get("image_url")), _public_link(hit.get("image_thumbnail_url")),
+        )))
         source_url = _public_link(hit.get("url"))
-        if not image_url or not source_url:
+        if not links or not source_url:
             continue
-        try:
-            data = await asyncio.wait_for(_web_pixels(image_url), timeout=6)
-            if data is None:
+        ref = None
+        for target in links:
+            try:
+                data = await asyncio.wait_for(_web_pixels(target), timeout=6)
+                if data is None:
+                    continue
+                ref = await asyncio.to_thread(assistant_images.save, conv_id, assistant_id, "web", data)
+                break
+            except (TimeoutError, OSError, ValueError, httpx.HTTPError, egress.EgressRejected,
+                    offline.ExternalResearchBlocked, Image.DecompressionBombError):
                 continue
-            ref = await asyncio.to_thread(assistant_images.save, conv_id, assistant_id, "web", data)
-        except (TimeoutError, OSError, ValueError, httpx.HTTPError, egress.EgressRejected,
-                offline.ExternalResearchBlocked, Image.DecompressionBombError):
+        if ref is None:
             continue
         if any(item["id"] == ref["id"] for item in refs):
             continue

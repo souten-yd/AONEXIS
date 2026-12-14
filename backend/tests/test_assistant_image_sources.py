@@ -119,11 +119,14 @@ def test_web_images_begin_at_configured_search_and_keep_source(monkeypatch):
         requested.append(query)
         return [
             {"title": "bad", "url": "https://example.invalid/page", "image_url": "file:///etc/private.png"},
-            {"title": "kite", "url": "https://example.invalid/kite", "image_url": "https://example.invalid/kite.png"},
+            {"title": "kite", "url": "https://example.invalid/kite", "image_url": "https://example.invalid/kite.png",
+             "image_thumbnail_url": "https://example.invalid/kite-thumbnail.png"},
         ]
 
     async def fetch(url):
         fetched.append(url)
+        if url.endswith("/kite.png"):
+            return None  # The original exceeded the 8 MiB guard; the source supplies a smaller image.
         image = BytesIO()
         Image.new("RGB", (2, 2), "#665544").save(image, format="PNG")
         return image.getvalue()
@@ -146,7 +149,7 @@ def test_web_images_begin_at_configured_search_and_keep_source(monkeypatch):
         assert not requested
         cited = await sources.retain_web_search(conv, message, "凧の画像を探して", refs)
         assert requested == ["凧の画像を探して"]
-        assert fetched == ["https://example.invalid/kite.png"]
+        assert fetched == ["https://example.invalid/kite.png", "https://example.invalid/kite-thumbnail.png"]
         assert cited[0]["reference_id"] == refs[0]["reference_id"] == "R1"
         assert assistant_images.references({"output_images": refs}) == refs
 
@@ -168,8 +171,11 @@ def test_web_image_download_checks_redirect_types_and_bounds(monkeypatch):
             return httpx.Response(200, headers={"Content-Type": "image/svg+xml"}, content=b"<svg/>")
         return httpx.Response(200, headers={"Content-Type": "image/png", "Content-Length": "100000000"})
 
-    monkeypatch.setattr(egress, "guarded_client", lambda **kwargs: httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), follow_redirects=False))
+    def client(**kwargs):
+        assert kwargs["headers"]["User-Agent"].startswith("ControlDeck/")
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=False)
+
+    monkeypatch.setattr(egress, "guarded_client", client)
 
     async def run():
         for file in ("link", "svg", "large"):

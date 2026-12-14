@@ -669,8 +669,11 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:
             item = {"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]}
-            if retain_image_metadata and categories == "images" and isinstance(it.get("img_src"), str):
-                item["image_url"] = it["img_src"]
+            if retain_image_metadata and categories == "images":
+                if isinstance(it.get("img_src"), str):
+                    item["image_url"] = it["img_src"]
+                if isinstance(it.get("thumbnail_src"), str):
+                    item["image_thumbnail_url"] = it["thumbnail_src"]
             results.append(item)
         return results
     from bs4 import BeautifulSoup
