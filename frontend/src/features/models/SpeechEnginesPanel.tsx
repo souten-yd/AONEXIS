@@ -299,6 +299,37 @@ function InputFilterSettings({ filter, meta, canEdit, onChange }: {
 
 const STEPS_LABEL: Record<number, string> = { 4: "速い", 8: "標準", 16: "高品質" };
 
+const GENDER_OPTIONS = [
+  ["female", "女性", "F"], ["male", "男性", "M"], ["unspecified", "指定なし", ""],
+] as const;
+
+function VoiceGenderPicker({ value, canEdit, allowUnspecified, voices, onChange }: {
+  value: SpeechSettings["irodori_gender"]; canEdit: boolean; allowUnspecified: boolean;
+  voices?: string[]; onChange: (gender: SpeechSettings["irodori_gender"]) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+      <span className="min-w-0 flex-1">性別
+        <span className="block text-[11px] text-zinc-500">
+          {allowUnspecified ? "会話モードの言葉づかいに反映します。音声は見本の声を使い、ここでは変更しません。"
+            : "会話モードの話し方もこれに合わせます"}
+        </span>
+      </span>
+      <div role="group" aria-label="声の性別" className="inline-flex rounded-xl bg-zinc-100 p-0.5 dark:bg-zinc-800" data-voice-gender>
+        {GENDER_OPTIONS.filter(([gender]) => allowUnspecified || gender !== "unspecified").map(([gender, label, prefix]) => (
+          <button key={gender} type="button" aria-pressed={value === gender}
+            disabled={!canEdit || value === gender || (!!voices && !voices.some((v) => v.startsWith(prefix)))}
+            onClick={() => onChange(gender)}
+            className={`min-h-9 rounded-lg px-3 text-xs font-medium ${value === gender
+              ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white" : "text-zinc-500 dark:text-zinc-400"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** TTS の設定と試し聞き。ここで選んだ声・速さ・品質・言語を AI アシスタントの読み上げも使う */
 function TtsSettings({ engine, settings, canEdit, save }: {
   engine: SpeechEngine | undefined; settings: SpeechSettings; canEdit: boolean; save: Save;
@@ -312,6 +343,7 @@ function TtsSettings({ engine, settings, canEdit, save }: {
   if (!engine) return null;
   const native = engine.id === "irodori-cpu";
   const mf = engine.id === "irodori-mf" || native;
+  const genderKey = native ? "irodori_cpu_gender" : "irodori_gender";
   const speak = async () => {
     setWorking(true);
     try {
@@ -327,26 +359,19 @@ function TtsSettings({ engine, settings, canEdit, save }: {
     <div className={boxClass}>
       <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{engine.name} の設定</p>
       <p className="text-[11px] text-zinc-500">アシスタントの読み上げにも使います。</p>
+      <VoiceGenderPicker
+        value={mf ? (settings[genderKey] ?? "unspecified") : settings.tts_voice.startsWith("F") ? "female" : "male"}
+        canEdit={canEdit} allowUnspecified={mf}
+        voices={mf ? undefined : engine.voices ?? []}
+        onChange={(gender) => {
+          if (mf) {
+            void save({ [genderKey]: gender });
+          } else {
+            const first = engine.voices?.find((v) => v.startsWith(gender === "female" ? "F" : "M"));
+            if (first) void save({ tts_voice: first });
+          }
+        }} />
       {mf ? <MeanFlowSettings key={engine.id} native={native} ready={engine.ready} settings={settings} canEdit={canEdit} save={save} reference={!!engine.reference} /> : <>
-      {/* 性別を選ぶと声をその性別に絞り、会話モードの話し方（一人称・語尾）もその性別に合わせる
-          （2026-11-20 利用者「女性の声なのに男っぽい話し方をした。男性・女性を選べるように」） */}
-      <div className={row}>
-        <span className="flex-1">性別<span className="block text-[11px] text-zinc-400">会話モードの話し方もこれに合わせます</span></span>
-        <div role="group" aria-label="声の性別" className="inline-flex rounded-xl bg-zinc-100 p-0.5 dark:bg-zinc-800" data-voice-gender>
-          {([["F", "女性"], ["M", "男性"]] as const).map(([prefix, label]) => {
-            const selected = settings.tts_voice.startsWith(prefix);
-            const first = (engine.voices ?? []).find((v) => v.startsWith(prefix));
-            return (
-              <button key={prefix} type="button" aria-pressed={selected} disabled={!canEdit || selected || !first}
-                onClick={() => first && void save({ tts_voice: first })}
-                className={`min-h-9 rounded-lg px-4 text-xs font-medium ${selected
-                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white" : "text-zinc-500"}`}>
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
       <label className={row}><span className="flex-1">声</span>
         <select value={settings.tts_voice} disabled={!canEdit} aria-label="声" className={fieldClass}
           onChange={(event) => void save({ tts_voice: event.target.value })}>

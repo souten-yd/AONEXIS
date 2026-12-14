@@ -20,8 +20,11 @@ export interface InputFilter {
   denoise: "off" | "gtcrn"; highpass: boolean;
   mic_sensitivity: number; turn_end_ms: number; browser_processing: boolean;
 }
+export type VoiceGender = "unspecified" | "female" | "male";
+
 export interface SpeechSettings {
   asr: string; tts: string;
+  irodori_gender: VoiceGender; irodori_cpu_gender: VoiceGender;
   irodori_speed: number; irodori_steps: number; irodori_style: string;
   irodori_cpu_speed: number; irodori_cpu_steps: number; irodori_cpu_style: string;
   tts_voice: string; tts_speed: number; tts_steps: number; tts_language: "auto" | "ja" | "en";

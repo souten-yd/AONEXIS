@@ -132,6 +132,7 @@ for (const width of [320, 1280]) {
 
     // 2 回目: AI 設定で回答傾向を変えると、次の発言から使う
     await shell.getByRole("button", { name: "AI設定を開く" }).click();
+    await expect(shell.getByRole("link", { name: "Models の TTS / ASR" })).toHaveAttribute("href", "/models?tab=speech");
     await shell.getByLabel("会話モードの回答傾向").selectOption("teacher");
     await shell.getByRole("button", { name: "AI設定を閉じる" }).click();
     await tone(page, true);

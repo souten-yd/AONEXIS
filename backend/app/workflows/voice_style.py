@@ -28,7 +28,7 @@ DEFAULT_STYLE = "friendly"
 
 # 読み上げる声の性別に話し方を合わせる。2026-11-20 利用者「会話モードで女性の声なのに男っぽい話し方をすることがあった。
 # 男性・女性を選べるようにし、選んだ性別を会話の傾向に効かせて」。性別は Models の TTS で選んだ声で決まる
-# （Supertonic 3 の F1〜F5 は女性、M1〜M5 は男性）。声と話し方がずれないよう、別の設定を持たない
+# （Supertonic 3 は声の番号、Irodori は見本音声に合わせて利用者が指定）。AI 側に重複した設定を持たない。
 GENDER_RULES = {
     "female": "話し手は女性です。女性の話し手として自然な言葉づかいにする（一人称は「私」）。"
               "「俺」「僕」「〜だぜ」「〜だろ」「〜じゃねえ」など男性的な言い回しは使わない。",
@@ -43,8 +43,10 @@ def voice_gender() -> str | None:
         from app.speech import settings
 
         chosen = settings.load()
-        if chosen.get("tts") in ("irodori-mf", "irodori-cpu"):
-            return None
+        key = settings.IRODORI_GENDER_KEYS.get(str(chosen.get("tts")))
+        if key:
+            gender = str(chosen.get(key))
+            return gender if gender in GENDER_RULES else None
         voice = str(chosen.get("tts_voice") or "")
     except Exception:  # noqa: BLE001 - 設定が読めなくても会話は止めない
         return None

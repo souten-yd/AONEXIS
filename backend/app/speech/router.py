@@ -87,6 +87,8 @@ class EngineSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     asr: Literal[settings.ASR_ENGINES] | None = None  # type: ignore[valid-type]
     tts: Literal[settings.TTS_ENGINES] | None = None  # type: ignore[valid-type]
+    irodori_gender: settings.VoiceGender | None = None
+    irodori_cpu_gender: settings.VoiceGender | None = None
     irodori_speed: float | None = Field(default=None, ge=0.7, le=2)
     irodori_steps: int | None = Field(default=None, ge=1, le=16, strict=True)
     irodori_style: str | None = Field(default=None, max_length=120)
