@@ -816,6 +816,11 @@ ROUTES: tuple[Route, ...] = (
           "守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
+    Route("ext-assistant-reply-images", "assistant", "web", "egress",
+          "利用者が依頼した検索結果から返答用の画像を取得", ("confidential", "ssrf_guard"),
+          _o("workflows/assistant_image_sources.py", "workflows/research_tools.py", "web_collector/egress.py"), "external",
+          "明示された画像検索のみ既定の SearXNG に渡す。返答用画像の URL は検索結果からだけ使い、guarded_client が各段で公開宛先を検査する。"
+          "秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
              "web_collector/robots.py", "web_collector/patent_pages.py",
