@@ -125,10 +125,10 @@ function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }
   const archive = engine.archive;
   return (
     <div className={`rounded-xl border p-3 ${chosen ? "border-accent-400 dark:border-accent-700" : "border-zinc-200 dark:border-zinc-700"}`}>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${engine.ready ? "bg-emerald-500" : "bg-zinc-200 dark:bg-zinc-700"}`}
           title={engine.ready ? "導入済み" : "未導入"} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <p className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
             <span className="min-w-0 break-words">{engine.name}</span>
             {chosen && <span className="rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300">使用中</span>}
@@ -137,13 +137,13 @@ function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }
         </div>
         {!engine.ready && canInstall && (
           <button type="button" onClick={onInstall} disabled={engine.installing || starting}
-            className="min-h-10 shrink-0 rounded-xl bg-accent-600 px-3.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-40">
+            className="ml-auto min-h-10 shrink-0 rounded-xl bg-accent-600 px-3.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-40">
             {engine.installing || starting ? "導入中…" : "導入"}
           </button>
         )}
         {engine.ready && canInstall && (
           <button type="button" onClick={onRemove}
-            className="min-h-10 shrink-0 rounded-xl px-3 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">
+            className="ml-auto min-h-10 shrink-0 rounded-xl px-3 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">
             アンインストール
           </button>
         )}
