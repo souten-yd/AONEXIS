@@ -101,7 +101,7 @@ FEATURES: tuple[Feature, ...] = (
        api=["/companion"],
        code=[_B + "companion/**", _F + "features/settings/CompanionSettings.tsx"],
        docs=["design-companion-stopwatch.md"]),
-    _f("speech", "音声（入力・読み上げ）", "ai", "音声入力（ASR）と読み上げ（TTS・Supertonic）",
+    _f("speech", "音声（入力・読み上げ）", "ai", "音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU）",
        api=["/speech", "/chat/asr"],
        code=[_B + "speech/**", _B + "workflows/asr*.py", _B + "workflows/voice_style.py", _F + "api/speech.ts", _F + "features/models/SpeechEnginesPanel.tsx",
              _AW + "speakable.ts", _AW + "useAssistantAsr.ts", _AW + "useAssistantTts.ts"],

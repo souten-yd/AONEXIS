@@ -10,6 +10,7 @@ export interface SpeechEngine {
   id: string; name: string; kind: SpeechKind; summary: string;
   ready: boolean; installed: boolean; installing: boolean; job_id: string | null; language?: string;
   runtime: string; model: string; model_bytes: number; storage: string; error: string;
+  reference?: boolean;
   voices?: string[]; languages?: string[]; license?: string; archive?: SpeechArchive;
 }
 /** 音声入力のフィルター（Models の TTS / ASR → ASR の設定） */
@@ -21,6 +22,7 @@ export interface InputFilter {
 }
 export interface SpeechSettings {
   asr: string; tts: string;
+  irodori_speed: number; irodori_steps: number; irodori_style: string;
   tts_voice: string; tts_speed: number; tts_steps: number; tts_language: "auto" | "ja" | "en";
   whisper_language: "ja" | "en" | "auto";
   input_filter: InputFilter;
@@ -67,3 +69,15 @@ export async function synthesizeSpeech(body: { text: string; voice?: string; lan
   }
   return res.blob();
 }
+
+export const setIrodoriReference = (source: { project: string; person: string; version: number } | null) =>
+  api<SpeechEngines>("/speech/irodori/reference", source
+    ? { method: "PUT", json: { ...source, rights_confirmed: true } }
+    : { method: "DELETE" });
+
+export const uploadIrodoriReference = (file: File) => {
+  const body = new FormData();
+  body.append("audio", file);
+  body.append("rights_confirmed", "true");
+  return api<SpeechEngines>("/speech/irodori/reference", { method: "POST", body });
+};

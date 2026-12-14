@@ -56,6 +56,17 @@ for (const width of [320, 1280]) {
     await filter.getByRole("radio", { name: "推奨" }).click();
     await expect(filter.getByRole("radio", { name: "推奨" })).toHaveAttribute("aria-checked", "true");
 
+    const tts = page.getByLabel("TTS（音声合成）で使うエンジン");
+    await tts.selectOption("irodori-mf");
+    await expect(page.getByText("Irodori-TTS v5 Small-MF の設定", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("読む言語")).toHaveCount(0);
+    await expect(page.getByLabel("話し方", { exact: true })).toBeVisible();
+    await page.getByText("キャストの声・見本音声", { exact: true }).click();
+    await expect(page.locator('input[type="file"][accept*="wav"]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `${shots}/speech-mf-${width}.png`, fullPage: true });
+    await tts.selectOption("supertonic-3");
+    await expect(page.getByLabel("読む言語")).toBeVisible();
     const engines = await (await page.request.get("/api/v1/speech/engines")).json();
     if (engines.engines.some((e: { id: string; ready: boolean }) => e.id === "supertonic-3" && e.ready)) {
       const spoken = page.waitForResponse((r) => r.url().endsWith("/speech/tts"));

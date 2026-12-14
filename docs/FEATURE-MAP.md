@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1047 本、ファイル: 1051 件、資料: 112 件、オプション機能: 33 件、ルートマップのルート: 197 本
+- 機能: 36 件、画面: 31 本、API: 1050 本、ファイル: 1054 件、資料: 112 件、オプション機能: 33 件、ルートマップのルート: 197 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 13・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 29 | 73 | 16 | 36 | 7 | 17 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 56 | 16 | 8 | 0 | 1 | 7 |
-| 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 4 | 0 | 3 | 2 |
+| 音声（入力・読み上げ）（`speech`） | - | 11 | 16 | 4 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 162 | 66 | 23 | 11 | 20 |
@@ -178,10 +178,10 @@ AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ
 
 ### 音声（入力・読み上げ）（`speech`）
 
-AI。音声入力（ASR）と読み上げ（TTS・Supertonic）
+AI。音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU）
 
-- API（8 本）: `/chat/asr`（3）、`/speech/engines`（4）、`/speech/tts`（1）
-- ファイル（13 件）: `backend/app/speech/`（5）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（1）、`frontend/src/features/workflows/`（3）
+- API（11 本）: `/chat/asr`（3）、`/speech/engines`（4）、`/speech/irodori`（3）、`/speech/tts`（1）
+- ファイル（16 件）: `backend/app/speech/`（8）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（1）、`frontend/src/features/workflows/`（3）
 - 試験（backend 4 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_speech_engines.py`
 - 資料: `docs/plan-tts-engine-swap.md`、`docs/plan-tts-latency.md`、`docs/speech-input-filter.md`
 - ルートマップ（2 本）: `ui-api-chat`、`ext-runtime-fetch`
