@@ -5,9 +5,10 @@
 - 「確かめる」（inspect）は登録簿を変えず、「登録」で足して最初の取り込みまで行う。解除は既定で置き場を残し、purge で消す。
 - 今の表の 5 つ（companion の古い置き場名・chaoshead の sd_root/sd_last を含む）は初回に登録簿へ写り、値が変わらない。
 - 登録済みのアプリは、最新 Release の版が違えば自動（目録の問い合わせ）と「今すぐ確かめる」で取り込まれる。
+- M5OS の機種別 ELF は機器の鍵、型・サイズ・SHA・対象機種を確認し、従来の bin と相互に置き換えない。
 根拠: 2026-12-10 利用者「GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。
 新しいアプリを足すたびに ControlDeck の PR と Release が要る（唐揚げダンジョンで #1043）のをなくす。
-対象: route:companion-apps-github, file:backend/app/companion/registry.py, file:backend/app/companion/apps.py
+対象: route:companion-apps-github, file:backend/app/companion/registry.py, file:backend/app/companion/apps.py, file:backend/app/companion/elf_assets.py
 """
 from __future__ import annotations
 
@@ -28,8 +29,9 @@ IMG = b"\xe9" + b"\x01" * 69_999
 @pytest.fixture()
 def reg(monkeypatch, tmp_path):
     """登録簿・置き場・表を試験ごとの場所にし、終われば元へ戻す（本番や他の試験の data に書かない）。"""
-    from app.companion import apps, firmware, registry
+    from app.companion import apps, elf_assets, firmware, registry
 
+    monkeypatch.setattr(elf_assets, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(registry, "path", lambda: tmp_path / "registry.json")
     monkeypatch.setattr(firmware, "root", lambda: tmp_path / "fw")
     monkeypatch.setattr(firmware, "STEMS", dict(firmware.STEMS))
@@ -343,3 +345,106 @@ def test_check_now_imports_and_reports_per_app(admin_client, gh):
     again = {x["id"]: x for x in admin_client.post("/api/v1/companion/apps/check", headers=H).json()["results"]}
     assert again["newapp"]["imported"] is False             # 同じ版は取り直さない
     assert "companion.app.auto_import_failed" in _actions()
+
+
+def _m5os_elf(app_id, board):
+    """Bounded synthetic ELF metadata and one executable load segment."""
+    import struct
+
+    ident = b"\x7fELF\x01\x01\x01" + bytes(9)
+    body = f"M5OS-APP:1|{app_id}|{board}|\0".encode() + bytes(2048)  # Above the gzip threshold.
+    return (struct.pack("<16sHHIIIIIHHHHHH", ident, 3, 94, 1, 84, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+            + struct.pack("<8I", 1, 84, 84, 84, len(body), len(body), 5, 4) + body)
+
+
+def _release_m5os(gh, *, version="1.0.0", legacy=True, wrong_board=False, bad_digest=False, bad_body=False,
+                  wrong_tag=False):
+    repo, mid = "souten-yd/ExampleM5OS", "mycompanion"
+    bins = {"stopwatch": "mycompanion-launcher.bin"} if legacy else {}
+    release(gh, repo, mid, version=version, boards=bins)
+    latest = f"https://api.github.com/repos/{repo}/releases/latest"
+    base = f"https://github.com/{repo}/releases/download/v{version}"
+    release_meta = json.loads(gh["files"][latest])
+    manifest = json.loads(gh["files"][f"{base}/manifest.json"])
+    entries = manifest["elf"] = {}
+    for board in ("stopwatch", "cores3"):
+        name = f"{mid}-{board}.elf"
+        data = _m5os_elf(mid, "stopwatch" if wrong_board and board == "cores3" else board)
+        sha = hashlib.sha256(data).hexdigest()
+        url = f"{base}/{name}"
+        entries[board] = {"file": name, "sha256": sha, "size": len(data)}
+        release_meta["assets"].append({"name": name,
+                                       "browser_download_url": url.replace(f"/v{version}/", "/v0.0.1/") if wrong_tag else url,
+                                       "size": len(data), "digest": "sha256:" + ("1"*64 if bad_digest else sha)})
+        gh["files"][url] = data[:-1] + b"!" if bad_body else data
+    gh["files"][latest] = json.dumps(release_meta).encode()
+    gh["files"][f"{base}/manifest.json"] = json.dumps(manifest).encode()
+    return repo, mid
+
+
+def test_m5os_registered_catalog_is_backward_compatible(admin_client, gh, monkeypatch):
+    """The actual legacy and M5OS device polling/download routes and real paired Bearer."""
+    from app.companion import apps
+    from tests.test_companion import _auth, _pair
+
+    monkeypatch.setattr(apps, "AUTO_REFRESH", False)
+    repo, mid = _release_m5os(gh)
+    preview = admin_client.post("/api/v1/companion/apps/inspect", json={"url": repo}, headers=H).json()
+    assert set(preview["elf_boards"]) == {"stopwatch", "cores3"}
+    registered = admin_client.post("/api/v1/companion/apps/register", json={"url": repo}, headers=H)
+    assert registered.status_code == 201 and registered.json()["imported"], registered.text
+    h = _auth(_pair(admin_client)["key"])
+    route = "/api/v1/companion/device/apps"
+    watch = admin_client.get(route, headers=h).json()["apps"][0]
+    assert watch["url"] == f"{route}/{mid}/bin"
+    assert admin_client.get(watch["url"], headers=h).content == IMG
+    assert watch["elf"]["sha256"] != watch["sha256"]
+    assert admin_client.get(f"{route}?board=cores3", headers=h).json()["apps"] == []
+    assert admin_client.get(f"{route}?kind=m5os", headers=h).json()["apps"] == []
+    assert admin_client.get(f"{route}?kind=m5os&board=other", headers=h).json()["apps"] == []
+    assert admin_client.get(f"{route}?kind=other&board=cores3", headers=h).json()["apps"] == []
+    row = admin_client.get(f"{route}?kind=m5os&board=cores3", headers=h).json()["apps"][0]
+    assert row["id"] == mid and row["board"] == "cores3" and row["version"] == "1.0.0"
+    assert row["size"] == row["elf"]["size"] and row["sha256"] == row["elf"]["sha256"]
+    assert "url" not in row    # no legacy bin is synthesized
+    url = row["elf"]["url"]
+    assert url.startswith(f"{route}/{mid}/elf?board=cores3&sha256=")
+    assert admin_client.get(url).status_code in (401, 403)
+    response = admin_client.get(url, headers=h)
+    assert response.content == _m5os_elf(mid, "cores3")
+    assert response.headers["x-sha256"] == row["elf"]["sha256"]
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-encoding"] == "identity"
+    assert int(response.headers["content-length"]) == row["elf"]["size"]
+    assert admin_client.get(url.replace("board=cores3", "board=stopwatch"), headers=h).status_code == 404
+    assert admin_client.get(url.replace(row["sha256"], "1"*64), headers=h).status_code == 404
+    assert admin_client.get(f"{route}/{mid}/bin?board=cores3", headers=h).status_code == 404
+    r = admin_client.delete(f"/api/v1/companion/apps/{mid}?purge=true", headers=H)
+    assert r.status_code == 200 and f"elf/{mid}" in r.json()["purged"]
+    assert admin_client.get(url, headers=h).status_code == 404
+
+
+@pytest.mark.parametrize("fault", ["wrong_board", "bad_digest", "bad_body", "wrong_tag"])
+def test_m5os_bad_release_leaves_both_legacy_and_elf_versions_intact(admin_client, gh, fault):
+    from app.companion import apps, elf_assets, firmware
+
+    repo, mid = _release_m5os(gh)
+    assert admin_client.post("/api/v1/companion/apps/register", json={"url": repo}, headers=H).json()["imported"]
+    _release_m5os(gh, version="1.0.1", **{fault: True})
+    failed = admin_client.post(f"/api/v1/companion/apps/{mid}/import", headers=H)
+    assert failed.status_code == 422, failed.text
+    assert firmware.info(mid)["version"] == "1.0.0"
+    assert elf_assets.info(mid, "cores3", repo)["version"] == "1.0.0"
+    assert apps.catalog("cores3", m5os=True)[0]["version"] == "1.0.0"
+
+
+def test_elf_only_release_import_does_not_advertise_a_legacy_bin(admin_client, gh):
+    from app.companion import apps
+
+    repo, mid = _release_m5os(gh, legacy=False)
+    response = admin_client.post("/api/v1/companion/apps/register", json={"url": repo}, headers=H)
+    assert response.status_code == 201 and response.json()["imported"], response.text
+    again = admin_client.post(f"/api/v1/companion/apps/{mid}/import", headers=H)
+    assert again.status_code == 200 and again.json()["boards"] == {}, again.text
+    assert set(again.json()["elf_boards"]) == {"stopwatch", "cores3"}
+    assert not apps.catalog("stopwatch")
