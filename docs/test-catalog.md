@@ -8822,7 +8822,7 @@
 
 目的: Models の「TTS / ASR」タブと、設定の機能追加の「音声（TTS / ASR）」。 目的: ASR と TTS が 1 つのタブに並び、使うエンジンを選べ、320px でも横にはみ出さないこと。 Supertonic 3 が導入済みなら、試し聞きで本物の WAV が返ること。 根拠: 2026-11-19 利用者「TTS と ASR は同じ項目として追加。各 TTS / ASR の利用するエンジンを選択できるように」。 */
 
-- TTS / ASR tab lists engines and switches them at ${width}px
+- TTS / ASR tab lists engines and switches them at ${width}px (${theme})
 - Supertonic 3 is offered under 音声 in the feature list
 - CPU rerankers are installed and chosen in Models > Embed / Reranker
 - irodori-cpu offers cast, WAV, and private mic choices at iPhone width
