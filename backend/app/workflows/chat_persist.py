@@ -2487,11 +2487,16 @@ async def _server_search(
         # 依頼の理解 → 時の解決 → 検索語 → 選別 → 本文で日付を確認 → 足りない観点だけ追加（research_intent。research モードと同じ流れ）
         return await _intent_research(job, buf, conv_id, mode, query, params, recent, checkpoint_fn)
 
-    sources = [value for value in (params.get("deep_sources") or []) if value != "rag"]
+    chosen_sources = params.get("deep_sources")
+    if chosen_sources is None:  # 明示空（情報源をすべて外した）とは別。
+        chosen_sources = ["web", "academic", "github", "direct"]
+    sources = [value for value in chosen_sources if value != "rag"]
     allow_history = not params.get("attachments") and (
         params.get("deep_conversation_materials") is True or _asks_for_previous_materials(query))
     if allow_history:
-        sources = [*(sources or ["web", "academic", "github", "direct"]), "rag"]
+        sources.append("rag")
+    if not sources:
+        raise HTTPException(status_code=422, detail="Deep調査の情報源を選び直してください。")
     sb = cr.SearchBody(query=query, mode=mode, engine=params.get("engine", "searxng"),
                        searxng_url=params.get("searxng_url", ""),
                        base_url=params["base_url"], model=params["model"],

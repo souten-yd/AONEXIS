@@ -2190,6 +2190,9 @@ export default function AssistantChat() {
                       onChange={(event) => setDeepHistoryFor(event.target.checked ? (convId || "") : null)} />
                     今回だけ、この会話の過去資料も探す
                   </label>
+                  {!deepSources.length && deepHistoryFor !== (convId || "") && (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Deep調査の情報源を選び直してください。</p>
+                  )}
                   <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">今回選んだ添付はDeep調査の証拠に未対応です（過去資料への切り替えも行いません）。ローカルコードは許可したフォルダを読み取り専用で調べます。</p>
                 </fieldset>
               </div>

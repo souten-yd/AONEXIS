@@ -628,10 +628,12 @@ def test_preparation_failure_terminalizes_only_owned_job_row(pending, monkeypatc
         assert row.status == ("failed" if match == "exact" else "generating")
 
 
-@pytest.mark.parametrize("explicit, attachments, permitted", [(False, [], False), (True, [], True),
-                                                            (True, ["1234567890abcdef.text"], False)])
+@pytest.mark.parametrize("options, explicit, attachments, permitted", [
+    (["knowledge", "rag"], False, [], False), (["knowledge", "rag"], True, [], True),
+    (["knowledge", "rag"], True, ["1234567890abcdef.text"], False), (["rag"], True, [], True), ([], True, [], True),
+])
 def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
-    pending, monkeypatch, explicit, attachments, permitted,
+    pending, monkeypatch, options, explicit, attachments, permitted,
 ):
     from app.models_mgmt import runtime_policy, runtime_provider
     from app.workflows import chat_router, deep_research, engine, rag, research_keys, research_tools
@@ -657,6 +659,14 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
         return "検証結果。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
 
     async def run(*args, complete, specialized_search, requested_source_types, **kwargs):
+        if "knowledge" not in options:
+            assert requested_source_types == ["rag"]
+            # 通常の探索に加えて、検証の追加Web/学術検索やリンク本文も呼べないことを確認。
+            assert await kwargs["web_search"]("query", 1) == []
+            assert await kwargs["academic_search"]("query", 1) == []
+            assert await kwargs["page_fetch"]("https://fixture.invalid/secret", 100) == ""
+            assert await specialized_search("patent", "query", 1) == []
+            assert not kwargs["snowball_mode"] and kwargs["check_links"] is None
         # 実際の Deep 情報源ハンドラーとレポート組み立てを使う。探索・外部通信だけを置換。
         sources = []
         for kind in requested_source_types:
@@ -681,13 +691,15 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
     monkeypatch.setattr(rag, "search", fake_rag)
     monkeypatch.setattr(research_tools, "knowledge_search", shared)
     monkeypatch.setattr(chat_router, "_llm", fake_model)
+    monkeypatch.setattr(chat_router, "_web_results", _unexpected)
+    monkeypatch.setattr(chat_router, "_page_text", _unexpected)
     monkeypatch.setattr(deep_research, "run_deep_research", run)
 
     asyncio.run(cp._server_search(SimpleNamespace(log=lambda *a, **kw: None), {}, conv, "deep", "fixture", {
-        "base_url": "https://fixture.invalid/v1", "model": "fixture", "deep_sources": ["knowledge", "rag"],
+        "base_url": "https://fixture.invalid/v1", "model": "fixture", "deep_sources": options,
         "deep_conversation_materials": explicit, "attachments": attachments,
     }))
-    assert sent and any("SHARED_KNOWLEDGE_CANARY" in prompt for prompt in sent)
+    assert sent and (any("SHARED_KNOWLEDGE_CANARY" in prompt for prompt in sent) is ("knowledge" in options))
     assert bool(rag_reads) is permitted
     assert any("HISTORY_BODY_CANARY" in prompt for prompt in sent) is permitted
 
