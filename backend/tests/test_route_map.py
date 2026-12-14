@@ -8,7 +8,7 @@ docs/ROUTE-MAP.md が地図のデータと一致していることを守る。�
 import re
 from pathlib import Path
 
-from app import route_map
+import app.route_map as route_map
 
 REPO = Path(__file__).resolve().parents[2]
 APP = REPO / "backend" / "app"
@@ -149,6 +149,20 @@ def test_verify_ignores_a_marker_that_is_only_in_a_comment(tmp_path):
     assert [f.ok for f in route_verify.check_guards([_route()], root)] == [False]
 
 
+def test_ssrf_claim_requires_destination_not_just_offline_policy(tmp_path):
+    root = _fake_repo(tmp_path, {
+        "backend/app/x.py": "def allow():\n    ensure_external_allowed('job')\n",
+        "backend/app/y.py": "def client():\n    return guarded_client()\n",
+    })
+    # No HTTP operation here: this is a synthetic test of the map evidence.
+    offline_only, destination = route_verify.check_guards([
+        _route("policy", guards=("ssrf_guard",)),
+        _route("destination", guards=("ssrf_guard",), owner=("backend/app/y.py",)),
+    ], root)
+    assert not offline_only.ok
+    assert destination.ok
+
+
 def test_verify_finds_a_guard_through_an_imported_module(tmp_path):
     root = _fake_repo(tmp_path, {"backend/app/x.py": "from app import helper\n",
                                  "backend/app/helper.py": "def g():\n    resolve(\n"})
@@ -281,6 +295,29 @@ def test_route_map_api_requires_admin_and_matches_the_data(admin_client):
     assert {rid for rid, r in lock.items() if r["guards"]} == {r.id for r in route_map.ROUTES if set(r.guards) & set(route_map.LOCK_GUARDS)}
     assert all(r["role"] in route_map.LOCK_ROLES for r in lock.values())
     assert all(set(r["guards"]) <= set(by_id[rid].guards) for rid, r in lock.items())
+
+
+def test_map_apis_deny_authenticated_viewer_without_settings_permission(client):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+
+    from app.main import app
+    from app.models import Role, User
+    from app.security.passwords import hash_password
+    from tests.conftest import CSRF_HEADERS, SessionLocal
+
+    with SessionLocal() as db:
+        role = db.scalar(select(Role).where(Role.name == "viewer"))
+        assert role is not None
+        db.add(User(username="route-map-review-viewer", password_hash=hash_password("synthetic-pass-123"),
+                    role_id=role.id))
+        db.commit()
+    viewer = TestClient(app)
+    assert viewer.post("/api/v1/auth/login", json={"username": "route-map-review-viewer",
+                       "password": "synthetic-pass-123"}, headers=CSRF_HEADERS).status_code == 200
+    for path in ("/api/v1/route-map", "/api/v1/feature-map"):
+        assert viewer.get(path).status_code == 403
 
 
 def test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local():

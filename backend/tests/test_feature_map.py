@@ -6,7 +6,7 @@
 """
 from dataclasses import replace
 
-from app import feature_map as fm
+import app.feature_map as fm
 
 FIX = "backend/app/feature_map.py の FEATURES に足して ./deck.sh feature-map で docs/FEATURE-MAP.md を作り直してください"
 

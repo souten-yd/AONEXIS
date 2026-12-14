@@ -5,23 +5,24 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 198 本、ノード: 58 個
+- ルート: 199 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1269 件: 合格 1269・既知の不合格 0・新しい不合格 0
-- 守りなしのルート: `dev-test-run`
+- 静的な一覧・守りの目印を照合する。実リクエストごとの権限・接続先・保護対象の動作を証明するものではない。
+- 検査 1272 件: 合格 1272・既知の不合格 0・新しい不合格 0
+- 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 28 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 507 | 0 | 0 |
+| `guard` | 508 | 0 | 0 |
 | `llm_call_is_mapped` | 16 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 610 | 0 | 0 |
+| `owner_exists` | 612 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -40,7 +41,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（20 本）
+### 利用者・画面・API（21 本）
 
 ```mermaid
 flowchart LR
@@ -61,6 +62,7 @@ flowchart LR
   host_systemd["systemd・Podman・ホストの CLI"]
   user -->|"ui-browser (api)"| frontend
   frontend -->|"ui-api-core (api)"| backend
+  frontend -->|"ui-api-route-maps (api)"| backend
   frontend -->|"ui-api-models (api)"| backend
   frontend -->|"ui-api-features (api)"| backend
   frontend -->|"ui-api-chat (api)"| assistant
@@ -85,6 +87,7 @@ flowchart LR
 |---|---|---|---|---|---|---|---|
 | `ui-browser` | 利用者（ブラウザ・iPhone） | 画面（frontend / React） | api | 画面の操作・表示（PWA・iPhone の殻を含む） | `auth` | `backend/app/main.py` | ログインは auth（パスワード・passkey・TOTP）。アカウントは souten だけ |
 | `ui-api-core` | 画面（frontend / React） | backend（FastAPI） | api | 画面の操作と表示データ（Home・Apps・Files・Logs・System・設定・認証・アクセス管理） | `auth` `audit` `path_check` | `backend/app/main.py`<br>`backend/app/auth/router.py`<br>`backend/app/files/router.py`<br>`backend/app/applications/router.py`<br>`backend/app/access/router.py` | 機能の束の単位。endpoint を 1 本ずつは並べない。Files は秘密（~/.claude・~/.codex・~/.keys・~/.config/gh・~/.ssh・data の鍵など）を読み書きとも拒否し、本番の起動設定（systemd の unit・shell の rc・autostart）は書き込みを拒否する（実体解決の後で判定。files/service.py）。data は 0700・DB と鍵は 0600（起動時に是正。security/data_perms.py）。セッションは未使用 30 日で失効。未ログインの /meta は最小限 |
+| `ui-api-route-maps` | 画面（frontend / React） | backend（FastAPI） | api | 情報の伝達ルートと機能の一覧（GET /api/v1/route-map・GET /api/v1/feature-map） | `auth` | `backend/app/route_map_api.py`<br>`backend/app/feature_map_api.py` | 両方 settings.manage・読み取り専用。守り・担当・コードの分類だけを返し、動作中の設定や鍵の値を読まない。 |
 | `ui-api-models` | 画面（frontend / React） | backend（FastAPI） | api | モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形を含む） | `auth` `audit` `path_check` | `backend/app/models_mgmt/router.py`<br>`backend/app/models_mgmt/model_paths.py`<br>`backend/app/models_mgmt/runtime_catalog.py`<br>`backend/app/models_mgmt/runtime_settings.py`<br>`backend/app/resources/router.py`<br>`backend/app/jobs/router.py` |  |
 | `ui-api-features` | 画面（frontend / React） | backend（FastAPI） | api | 機能（オプション）の導入・更新・設定、Add-on の管理 | `auth` `audit` | `backend/app/features/router.py`<br>`backend/app/addons/router.py` |  |
 | `ui-api-chat` | 画面（frontend / React） | AI アシスタント（チャット） | api | チャットの発言・会話・添付・音声入力・ストリーム | `auth` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/asr.py` | 秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする |

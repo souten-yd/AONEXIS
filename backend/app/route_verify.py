@@ -33,8 +33,9 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "local_only": ("require_local_target", "local_only=True", "require_local_for", "require_local_endpoint", "local_only"),
     "confidential": ("confidential_request_kwargs", "in_confidential_scope", "ensure_external_allowed",
                      "refuse_confidential_cloud", "protection.", "confidential"),
+    # オフライン・機密判定だけでは DNS / IP / リダイレクトの宛先検査の裏付けにならない。
     "ssrf_guard": ("guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync", "pinned_stream_sync",
-                   "ensure_external_allowed", "allowed_endpoint"),
+                   "check_destination", "allowed_endpoint"),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
     "content_fingerprint": ("content_guard", "refuse_protected_content"),
@@ -539,8 +540,9 @@ def render_summary(findings: list[Finding], routes=None) -> list[str]:
     bad = sum(v[2] for v in data["kinds"].values())
     known = sum(v[1] for v in data["kinds"].values())
     lines = ["## 検証の結果（`./deck.sh route-verify`）", "",
+             "- 静的な一覧・守りの目印を照合する。実リクエストごとの権限・接続先・保護対象の動作を証明するものではない。",
              f"- 検査 {total} 件: 合格 {total - bad - known}・既知の不合格 {known}・新しい不合格 {bad}",
-             "- 守りなしのルート: " + (", ".join(f"`{i}`" for i in data["unguarded"]) or "なし"),
+             "- 守りの印を付けていないルート: " + (", ".join(f"`{i}`" for i in data["unguarded"]) or "なし"),
              "", "| 検査 | 合格 | 既知の不合格 | 新しい不合格 |", "|---|---|---|---|"]
     lines += [f"| `{name}` | {v[0]} | {v[1]} | {v[2]} |" for name, v in sorted(data["kinds"].items())]
     if data["known"]:
