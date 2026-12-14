@@ -163,6 +163,47 @@ def test_ssrf_claim_requires_destination_not_just_offline_policy(tmp_path):
     assert destination.ok
 
 
+def test_ssrf_guard_cannot_use_imports_docstrings_or_llm_policy(tmp_path):
+    root = _fake_repo(tmp_path, {
+        "backend/app/x.py": (
+            '"""Use guarded_client() here, someday."""\n'
+            'from app.xhelper import guarded_client\n'
+            'from app.runtime import check_destination\n'
+            'def request():\n    return check_destination(None)\n'
+        ),
+        "backend/app/xhelper.py": "def guarded_client():\n    return pinned_client()\n",
+    })
+    ssrf, policy = route_verify.check_guards([
+        _route("ssrf", guards=("ssrf_guard",)), _route("policy", guards=("destination_policy",)),
+    ], root)
+    assert not ssrf.ok
+    assert policy.ok and policy.evidence == "backend/app/x.py:5"
+
+
+def test_reviewed_provider_policy_evidence_is_not_a_generic_egress_guard(tmp_path):
+    exact = "backend/app/models_mgmt/runtime_provider.py"
+    root = _fake_repo(tmp_path, {
+        exact: (
+            "def post_json(req):\n    check_destination(req)\n    return httpx.AsyncClient(follow_redirects=False)\n"
+            "def other(req):\n    check_destination(req)\n    return httpx.AsyncClient(follow_redirects=False)\n"
+            "class FakeAdapter:\n    def _stream_impl(self, req):\n        check_destination(req)\n"
+            "        return httpx.AsyncClient(follow_redirects=False)\n"
+        ),
+        "backend/app/x.py": "def post_json(req):\n    check_destination(req)\n    return httpx.AsyncClient(follow_redirects=False)\n",
+    })
+    assert {f for f, _, _ in route_verify.unguarded_calls(root / exact, root)} == {"other", "_stream_impl"}
+    assert [f for f, _, _ in route_verify.unguarded_calls(root / "backend/app/x.py", root)] == ["post_json"]
+
+
+def test_node_ssrf_map_evidence_is_an_actual_call_site():
+    route = next(route for route in route_map.ROUTES if route.id == "llm-node-egress")
+    found = next(f for f in route_verify.check_guards([route], REPO) if f.check == "guard:ssrf_guard")
+    filename, raw_line = found.evidence.rsplit(":", 1)
+    assert found.ok and filename == "backend/app/models_mgmt/nodes.py"
+    line = (REPO / filename).read_text().splitlines()[int(raw_line) - 1]
+    assert re.search(r"\b(guarded_client|guarded_transport|allowed_endpoint)\s*\(", line)
+
+
 def test_verify_finds_a_guard_through_an_imported_module(tmp_path):
     root = _fake_repo(tmp_path, {"backend/app/x.py": "from app import helper\n",
                                  "backend/app/helper.py": "def g():\n    resolve(\n"})
@@ -317,7 +358,9 @@ def test_map_apis_deny_authenticated_viewer_without_settings_permission(client):
     assert viewer.post("/api/v1/auth/login", json={"username": "route-map-review-viewer",
                        "password": "synthetic-pass-123"}, headers=CSRF_HEADERS).status_code == 200
     for path in ("/api/v1/route-map", "/api/v1/feature-map"):
-        assert viewer.get(path).status_code == 403
+        response = viewer.get(path)
+        assert response.status_code == 403
+        assert response.json()["detail"] == "権限がありません: settings.manage"
 
 
 def test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local():
