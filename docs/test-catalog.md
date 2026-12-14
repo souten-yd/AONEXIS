@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 453 ファイル、5150 テスト（目的の未記入 7 ファイル）
+- backend: 453 ファイル、5153 テスト（目的の未記入 7 ファイル）
 - E2E: 211 spec、552 テスト
 
 ## backend（backend/tests）
@@ -4628,6 +4628,9 @@
 - `test_known_documents_are_skipped_without_extracting_and_full_rereads`
 - `test_known_ignores_other_source_and_plan_reports_skipped`
 - `test_ocr_goes_only_to_documents_not_in_the_manifest`
+- `test_cpu_ocr_never_calls_the_gpu_vlm_and_starts_and_stops_per_run`
+- `test_cpu_ocr_command_hides_gpu_and_fails_closed`
+- `test_cpu_ocr_cli_flag_reaches_options`
 
 ### backend/tests/test_offline_research.py
 
@@ -9034,7 +9037,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 664・試験 5702・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
+- 試験ファイル 664・試験 5705・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

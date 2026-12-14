@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1047 本、ファイル: 1050 件、資料: 112 件、オプション機能: 33 件、ルートマップのルート: 196 本
+- 機能: 36 件、画面: 31 本、API: 1047 本、ファイル: 1051 件、資料: 112 件、オプション機能: 33 件、ルートマップのルート: 197 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 13・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -29,7 +29,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 4 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 161 | 66 | 23 | 11 | 19 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 162 | 66 | 23 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 82 | 96 | 22 | 10 | 20 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 67 | 23 | 11 | 0 | 5 | 30 |
@@ -211,11 +211,11 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（97 本）: `/knowledge/assets`（1）、`/knowledge/books`（3）、`/knowledge/collections`（17）、`/knowledge/defaults`（1）、`/knowledge/documents`（35）、`/knowledge/essences`（4）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/material-kinds`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（5）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
-- ファイル（161 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（76）、`backend/app/knowledge/reader/`（19）、`backend/app/simbench/`（10）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（27）、`frontend/src/features/knowledge/library/`（8）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
+- ファイル（162 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（76）、`backend/app/knowledge/reader/`（19）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（27）、`frontend/src/features/knowledge/library/`（8）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
 - 試験（backend 66 件）: `test_atlas_modern.py`、`test_atlas_queue.py`、`test_atlas_wave1.py`、`test_atlas_worker.py`、`test_book_detail_progress.py`、`test_chat_no_autosave_to_knowledge.py`、`test_dev_context.py`、`test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_collection_groups.py`、`test_knowledge_collection_trash.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_material_kinds.py`、`test_multi_noesis.py`、`test_nexarch_inputs_20261205.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_tools.py`、`test_ocw_push.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_pdfium_threads.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_rebuild_position.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_search_weights.py`、`test_settings_keys.py`、`test_simbench.py`、`test_simbench_push.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_two_column.py`、`test_unified_search.py`、`test_wiki_dump.py`
 - E2E（23 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-book-detail.spec.ts`、`knowledge-books.spec.ts`、`knowledge-collection-groups.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-materials.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge-ux-photos.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-atlas.md`、`docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-atlas.md`、`docs/PLAN-knowledge-platform.md`、`docs/PLAN-sim-knowledge.md`、`docs/design-knowledge-ux.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/research-sim-knowledge.md`、`docs/standards-license-policy.md`
-- ルートマップ（19 本）: `ui-api-knowledge`、`search-unified`、`llm-search-translate`、`knowledge-atlas-llm`、`ui-api-translate`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
+- ルートマップ（20 本）: `ui-api-knowledge`、`search-unified`、`llm-search-translate`、`knowledge-atlas-llm`、`ui-api-translate`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`llm-ocw-ocr-cpu`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
 
 ### Patent（`patents`）
 

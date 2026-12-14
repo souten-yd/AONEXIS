@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import re
@@ -153,6 +154,7 @@ class OcrOptions:
     cache_dir: Path | None = None    # 読んだページの置き場（既定は data/ocw-ocr）
     ask: Callable[..., Any] | None = None
     render: Callable[..., Any] | None = None
+    device: str = "gpu"              # "gpu"（既定・ゲートウェイの VLM）か "cpu"（--ocr-device cpu・GPU を使わない PaddleOCR-VL。simbench/ocr_cpu.py）
     used: int = 0
     dead: bool = False               # VLM が使えない（続けて失敗した）ので、この実行では読まない
 
@@ -666,6 +668,16 @@ def push(root: Path | None = None, *, courses: list[str] | None = None, from_tie
         known = load_ingested(source)
     if full:
         known = None
+    with contextlib.ExitStack() as stack:
+        if ocr is not None and ocr.device == "cpu" and ocr.ask is None:
+            # 回の初めに CPU の読み取りを起動し、終わりに（例外でも）必ず止める。GPU の口（vlm_ask）は呼ばない
+            from app.simbench import ocr_cpu
+
+            ocr.ask = stack.enter_context(ocr_cpu.session()).ask
+        return _push_loop(order, rep, sel, root, jobs, dry_run, extract, source, ocr, full, known)
+
+
+def _push_loop(order, rep, sel, root, jobs, dry_run, extract, source, ocr, full, known) -> dict:
     report: dict[str, Any] = {"dry_run": dry_run, "courses": 0, "docs": 0, "no_text": 0, "ocr_docs": 0, "ocr_pages": 0, "unreadable": 0, "skipped_courses": 0, "already": 0, "full": full, "by_shard": {},
                               "documents": {"created": 0, "updated": 0, "unchanged": 0, "failed": []}, **rep}
     for tier, slug in sel:

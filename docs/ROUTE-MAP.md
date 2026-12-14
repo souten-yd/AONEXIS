@@ -5,23 +5,23 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 196 本、ノード: 58 個
+- ルート: 197 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1258 件: 合格 1258・既知の不合格 0・新しい不合格 0
+- 検査 1262 件: 合格 1262・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
-| `egress_internal_only` | 27 | 0 | 0 |
+| `egress_internal_only` | 28 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 504 | 0 | 0 |
-| `llm_call_is_mapped` | 15 | 0 | 0 |
+| `guard` | 505 | 0 | 0 |
+| `llm_call_is_mapped` | 16 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 604 | 0 | 0 |
+| `owner_exists` | 605 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -104,7 +104,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（38 本）
+### LLM（ゲートウェイ・ローカル・外部）（39 本）
 
 ```mermaid
 flowchart LR
@@ -172,6 +172,7 @@ flowchart LR
   backend -->|"llm-cloud-egress (egress)"| openrouter
   backend -->|"llm-provider-egress (egress)"| openrouter
   news -->|"llm-news-cpu (subprocess)"| cpu_llm
+  news -->|"llm-ocw-ocr-cpu (subprocess)"| cpu_llm
   runtime_provider -->|"llm-trace-record (file)"| load_store
   backend -->|"skills-scan-llm (gateway)"| gateway
 ```
@@ -214,6 +215,7 @@ flowchart LR
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
 | `llm-provider-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換） | `confidential` `local_only` `approval` | `backend/app/models_mgmt/runtime_provider.py` | 送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る |
 | `llm-news-cpu` | ニュース機能 | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | subprocess | ニュースの下ごしらえ（要約・分類の前処理）を、本体の子プロセスの CPU 専用 llama-server（一時のポート）へ直接渡す | `loopback` | `backend/app/news/cpu_llm.py` | GPU を使わないので載せ替えの調停・GPU の借り受けは通らない（取り合いが起きない）。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。使用は llm-trace-record の kind=cpu_llm に残る |
+| `llm-ocw-ocr-cpu` | ニュース機能 | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | subprocess | 講座の取り込み（--ocr-device cpu）の文字なし PDF のページ画像を、本体の子プロセスの CPU 専用 llama-server（PaddleOCR-VL・一時のポート）へ直接渡して文字に起こす | `loopback` | `backend/app/simbench/ocr_cpu.py` | GPU を使わない（環境変数で隠す・--device none・-ngl 0・起動ログの検査）ので GPU の取り合いは起きない。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。回の間だけ起動し終わりに止める |
 | `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | file | LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す | `audit` | `backend/app/models_mgmt/llm_trace.py`<br>`backend/app/models_mgmt/live_stats.py`<br>`backend/app/diagnostics/load.py`<br>`backend/app/diagnostics/loadstore.py` | 段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート） |
 | `skills-scan-llm` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない） | `confidential` `local_only` `audit` | `backend/app/skills/scan/llm.py`<br>`backend/app/skills/checks.py` | 識別ヘッダは skills・機密の印つき（ゲートウェイが cloud: を 403 で断る）。送る直前に cloud:・auto・空のモデルを断る（llm.require_local_model）。返事の上限は 4000 トークン・読めない返事は要確認に落とす。返事は判定ごとに隔離の置き場へ保存。監査 skill.scan_llm |
 

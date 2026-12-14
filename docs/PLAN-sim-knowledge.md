@@ -195,6 +195,13 @@
 - 続きから: 読んだページは `data/ocw-ocr/<PDF の sha1>/p<n>.json` に覚える（本文は報告・ログに出さない）。ident は文字なしのときと同じ（後から OCR で入れ直しても同じ文書が更新される）。meta に `ocr: {"model", "pages"}`。
 - GPU を使う（本番の LLM と取り合う）ので夜に `--ocr-max-docs` を付けて流す。試験: `test_ocw_push.py` の `test_ocr_*`。
 
+### CPU だけで読む（`--ocr-device cpu`・2026-12-14）
+- 根拠: 利用者「GPU は別の評価で使う。CPU だけなら使ってよい」。`ocw push --ocr --ocr-device cpu`（既定は gpu＝今のまま）。実装は `backend/app/simbench/ocr_cpu.py`。
+- 方式: **PaddleOCR-VL 1.8**（公式 GGUF・0.9B・`PaddlePaddle/PaddleOCR-VL-1.8-GGUF` の版 160d75ae・約 1.5GB）を本番の llama-server で CPU だけ動かし、プロンプト `OCR:` で 1 ページずつ書き起こす。置き場は `data/models/ocr-cpu/paddle18/`（取得は手動・HF の公式・版固定）。ページの結果の model は `cpu:paddleocr-vl-1.8`（GPU の VLM の結果と区別）。
+- GPU を使わない作り（cpu_llm の流儀）: GPU を隠す環境変数・`--device none`・`-ngl 0`・`--no-mmproj-offload`・nice 10・起動のログに GPU の印が出たら失敗。回の初めに起動し終わりに必ず止める。画像は 127.0.0.1 の子プロセスだけへ。
+- 測った値（GPU の VLM の結果がある 30 ページ・12 スレッド・機械の負荷 16〜20 の中）: 語の F1 は PaddleOCR-VL 0.88・Gemma 4 E2B+mmproj 0.84・tesseract 0.47。1 ページは Paddle 平均 32 秒（中央 27・最大 126）・RAM 約 3.6GB、Gemma 平均 52 秒（最大 248・2500 トークンの繰り返しが出る）・RAM 約 5.7GB、tesseract 0.4 秒。全量の見積りは評価ファイル（~/ControlDeck-評価/2026-12-14-講座のCPU読み取り.md）。
+- 試験: `test_ocw_push.py` の `test_cpu_ocr_*`。
+
 ### 入っている文書は読み直さない（2026-12-14・`--full` で全部読み直す）
 - 既定: push・plan の始めに Noesis の `GET /knowledge/manifest/engineering`（500 件ずつ・`hub_link.call`・読むだけ）から、この出どころの ident の集合を作り、**入っている PDF・概要は文字の取り出しも作成も送りもしない**（報告・plan の「飛ばした数」＝`already`）。
 - 方式の理由: 目録が返すのは `meta_fp`（meta 全体の hash）で、meta 本体も version も読めない。PDF の大きさ・更新時刻を meta に持たせても、文字の取り出しの前には新しい `meta_fp` を作れず突き合わせられない。よって ident の有無で決める（PDF 1 つ＝ident 1 つ）。PDF や道具の版（VERSION）が変わって入れ直すときは `--full`。

@@ -70,6 +70,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/applications/webview.py": "宛先は 127.0.0.1:登録ポート（管理アプリの画面の中継）",
     "backend/app/project_lab/webview.py": "宛先は 127.0.0.1:登録ポート（Project Lab のプレビューの中継）",
     "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（取得は別ファイル）",
+    "backend/app/simbench/ocr_cpu.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（講座の --ocr-device cpu。取得はしない）",
     "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
     "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
     "backend/app/maintenance/sandbox.py": "宛先は 127.0.0.1（箱のゲートウェイ・本体の health）だけ",
