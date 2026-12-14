@@ -83,6 +83,11 @@ def ensure_external_allowed(what: str) -> None:
     """通信する直前に呼ぶ。秘密の会話のスコープの中なら ExternalResearchBlocked。"""
     if _confidential.get():
         raise ExternalResearchBlocked(f"{NOTICE}: {what}")
+    check_external_guard()
+
+
+def check_external_guard() -> None:
+    """再試行・待機の後でも現在の許可を通信の直前で確かめる。"""
     if guard := _external_guard.get():
         guard()
 

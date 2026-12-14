@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 456 ファイル、5181 テスト（目的の未記入 7 ファイル）
+- backend: 456 ファイル、5185 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
@@ -928,7 +928,7 @@
 - `test_final_round_turns_tool_exchanges_into_plain_notes` — 上限まで呼んだ後の最後の回: 道具のやり取りを普通の資料にまとめる。残したままだと Radiance が 3 回中 2 回、
 - `test_auto_mode_lets_the_model_hand_work_to_opencode` — 「自動」では、作業の依頼かどうかを会話の LLM が判断し、OpenCode に任せる道具を呼んだら同じ回答の枠のまま
 - `test_hand_off_without_a_project_asks_the_user_to_choose_one` — 作業フォルダが決まっていなければ移らない（新しいプロジェクトを勝手に作らない）。選んで送り直すよう伝えさせる。
-- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — OpenCode が無効・声の会話では渡さない。画像つきは、OpenCode のモデルが画像を読めないときだけ渡さない
+- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — 添付や声は自動委譲しない。画像対応モデルへ添付する場合は本人がOpenCodeを明示して送る。
 
 ### backend/tests/test_chatflow.py
 
@@ -4773,6 +4773,10 @@
 - `test_lock_during_render_discards_staging_without_copying`
 - `test_research_stops_at_actual_egress_if_conversation_became_secret`
 - `test_preflight_receives_only_selected_names_never_pdf_text`
+- `test_ordinary_chat_does_not_inject_unselected_rag`
+- `test_queue_dispatch_does_not_reactivate_unselected_rag`
+- `test_preflight_late_lock_is_checked_at_actual_model_transport`
+- `test_automatic_opencode_final_prompt_contains_no_tool_or_older_text`
 
 ### backend/tests/test_opencode_dev_tools.py
 
@@ -9088,7 +9092,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 668・試験 5736・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 668・試験 5740・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

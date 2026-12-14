@@ -247,3 +247,165 @@ def test_preflight_receives_only_selected_names_never_pdf_text(admin_client, pen
                                    json={"conversation_id": conv, "content": "synthetic", "attachments": ids})
         assert result.status_code == 200
     assert notes == ["", "- SELECTED.pdf"]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:9/v1", "https://llm.example.invalid/v1"])
+@pytest.mark.parametrize("selected", [False, True])
+def test_ordinary_chat_does_not_inject_unselected_rag(pending, monkeypatch, url, selected):
+    from app.jobs import service as jobs
+    from app.models_mgmt import runtime_provider as rp
+    from app.workflows import chat_attachments, pdf_import, rag
+
+    conv, owner, mid, _ = pending
+    docs = chat_attachments._documents_dir(conv)
+    pdf_import.save(docs, "old.pdf", b"old", "OLD_PRIVATE_CANARY", 1)
+    selected_id = pdf_import.save(docs, "chosen.pdf", b"chosen", "CURRENT_PUBLIC_FIXTURE", 1)
+    captured = []
+
+    class Fake:
+        async def stream_chat(self, request, **kwargs):
+            captured.append(json.dumps(request.messages))
+            yield rp.RuntimeChunk("content", content="fixture")
+
+    monkeypatch.setattr(rp, "provider_for_base_url", lambda base: Fake())
+    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    monkeypatch.setattr(rag, "collection_materials", _unexpected)
+    monkeypatch.setattr(rag, "search", _unexpected)
+
+    async def run():
+        job = jobs.create("chat.completion", "fixture", lambda task: cp._run_chat_job(
+            task, mid, conv, [{"role": "user", "content":
+                               "以前に添付した資料を検索して" if selected else "今回の資料を確認してください"}], {
+                "mode": "chat", "base_url": url, "model": "fixture", "max_output_tokens": 32,
+                "owner_user_id": owner, "attachments": [selected_id] if selected else [],
+            }), owner_user_id=owner)
+        for _ in range(200):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(0.01)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "succeeded", job.error
+    body = "".join(captured)
+    assert body and "OLD_PRIVATE_CANARY" not in body
+    assert ("CURRENT_PUBLIC_FIXTURE" in body) == selected
+
+
+def test_queue_dispatch_does_not_reactivate_unselected_rag(admin_client, pending, monkeypatch):
+    from app.models_mgmt import runtime_provider as rp
+    from app.workflows import chat_attachments, pdf_import, rag
+    from time import sleep
+
+    conv, _, mid, existing_qid = pending
+    with SessionLocal() as db:
+        db.get(ChatMessage, mid).status = "completed"
+        db.get(ChatQueuedRequest, existing_qid).status = "deleted"
+        db.commit()
+    docs = chat_attachments._documents_dir(conv)
+    pdf_import.save(docs, "discard.pdf", b"old", "QUEUE_OLD_PRIVATE_CANARY", 1)
+    chosen = pdf_import.save(docs, "selected.pdf", b"new", "QUEUE_SELECTED_FIXTURE", 1)
+    captured = []
+
+    class Fake:
+        async def stream_chat(self, request, **kwargs):
+            captured.append(json.dumps(request.messages))
+            yield rp.RuntimeChunk("content", content="fixture")
+
+    monkeypatch.setattr(rp, "provider_for_base_url", lambda base: Fake())
+    monkeypatch.setattr(rp, "resolve_target", lambda base, model: (base, model))
+    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    monkeypatch.setattr(rag, "collection_materials", _unexpected)
+    monkeypatch.setattr(rag, "search", _unexpected)
+    base = f"/api/v1/chat/conversations/{conv}"
+    queued = admin_client.post(base + "/queue", headers=CSRF_HEADERS, json={
+        "mode": "chat", "content": "今回の資料を確認", "hold": True, "attachments": [chosen],
+        "base_url": "https://llm.example.invalid/v1", "model": "fixture",
+    })
+    assert queued.status_code == 201
+    dispatched = admin_client.post(base + "/queue/dispatch", headers=CSRF_HEADERS)
+    assert dispatched.status_code == 200
+    for _ in range(200):
+        if captured:
+            break
+        sleep(0.01)
+    body = "".join(captured)
+    assert "QUEUE_SELECTED_FIXTURE" in body and "QUEUE_OLD_PRIVATE_CANARY" not in body
+
+
+def test_preflight_late_lock_is_checked_at_actual_model_transport(admin_client, pending, monkeypatch):
+    from app.models_mgmt import runtime_provider as rp
+
+    conv, _, _, _ = pending
+    prepared, externally_sent = [], []
+
+    class Fake:
+        tools_verified = False
+
+        async def complete(self, request):
+            prepared.append(True)
+            mark(conv)  # after route metadata and after provider selection
+            rp.check_destination(request)
+            externally_sent.append(request.messages)
+            return "{}"
+
+    monkeypatch.setattr(rp, "provider_for_base_url", lambda _: Fake())
+    monkeypatch.setattr(rp, "resolve_target", lambda base, model: (base, model))
+    url = "/api/v1/chat/route"
+    body = {"content": "synthetic ambiguous instruction", "conversation_id": conv,
+            "base_url": "https://llm.example.invalid/v1", "model": "fixture"}
+    declined = admin_client.post(url, headers=CSRF_HEADERS, json=body)
+    assert declined.status_code == 409 and prepared == [True] and not externally_sent
+    monkeypatch.setattr(offline, "local_target", lambda *args: ("http://127.0.0.1:9/v1", "fixture"))
+    private = admin_client.post(url, headers=CSRF_HEADERS, json=body)
+    assert private.status_code == 200 and private.json()["mode"] == "chat"
+    assert prepared == [True] and not externally_sent
+
+
+def test_automatic_opencode_final_prompt_contains_no_tool_or_older_text(pending, monkeypatch, tmp_path):
+    from app.jobs import service as jobs
+    from app.workflows import chat_tools, research_tools
+    from tests.test_chat_tools import _auto_provider
+    from tests.test_opencode_chat_timeline import _fake_opencode
+
+    conv, owner, mid, _ = pending
+    requests, prompts = [], []
+    _fake_opencode(monkeypatch, tmp_path, [])
+
+    async def final_prompt(srv, sid, text, *, on_text, **kwargs):
+        await kwargs["before_prompt"]()
+        prompts.append(text)
+        await on_text("fixture")
+        return {"status": "succeeded", "error": ""}
+
+    monkeypatch.setattr(server, "run_turn", final_prompt)
+    _auto_provider(monkeypatch, cp, [
+        {"id": "public", "name": chat_tools.WEB_SEARCH, "arguments": '{"query":"synthetic"}'},
+        {"id": "handoff", "name": chat_tools.HAND_OFF_OPENCODE, "arguments": '{"task":""}'},
+    ], requests)
+    monkeypatch.setattr(cp, "_opencode_hand_off_target", lambda *_: ("fixture", ""))
+    monkeypatch.setattr(cp, "handoff_context", _unexpected)
+
+    async def search(*args, **kwargs):
+        return "MIXED_PRIVATE_TOOL_CANARY", {"name": chat_tools.WEB_SEARCH}, []
+
+    monkeypatch.setattr(research_tools, "run_search_tool", search)
+
+    async def run():
+        job = jobs.create("chat.completion", "fixture", lambda task: cp._run_chat_job(
+            task, mid, conv, [{"role": "user", "content": "OLDER_PRIVATE_CANARY"},
+                              {"role": "user", "content": "この実装を更新してください"}], {
+                "mode": "chat", "mode_choice": "auto", "base_url": "http://127.0.0.1:9/v1",
+                "model": "fixture", "max_output_tokens": 32, "owner_user_id": owner,
+            }), owner_user_id=owner)
+        for _ in range(200):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(0.01)
+        return job
+
+    job = asyncio.run(run())
+    assert job.status == "succeeded", job.error
+    assert len(prompts) == 1 and "この実装を更新してください" in str(prompts[0])
+    assert "MIXED_PRIVATE_TOOL_CANARY" not in str(prompts[0])
+    assert "OLDER_PRIVATE_CANARY" not in str(prompts[0])

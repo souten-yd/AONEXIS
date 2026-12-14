@@ -902,29 +902,30 @@ async def route_message(
             return conv.confidential_at is not None
 
     secret = await asyncio.to_thread(state)
+    from app.security import offline
+
+    def guard() -> None:
+        if state() != secret:
+            raise HTTPException(status_code=409, detail="会話の機密状態が変わりました。もう一度送ってください")
 
     def brief() -> str:
-        def guard() -> None:
-            if state() != secret:
-                raise HTTPException(status_code=409, detail="会話の機密状態が変わりました。もう一度送ってください")
         guard()
         result = _document_names(body.conversation_id, body.attachments, guard) if body.conversation_id and body.attachments else ""
         guard()
         return result
 
     if secret:
-        # 秘密の会話: 判定の LLM もローカルで。OpenCode へは回さない（plan が code なら対話にする）
-        from app.security import offline
-
         try:
-            body.base_url, body.model = offline.local_target(body.base_url, body.model)
+            offline.local_target(body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return AssistantPlan(mode="chat", reason="秘密の会話はローカルの対話のみです", decided_by="rule").model_dump()
+    if body.conversation_id and not body.attachments and _asks_for_previous_materials(body.content):
+        return AssistantPlan(mode="chat", reason="会話の過去資料を探します", decided_by="rule").model_dump()
+    with offline.external_guard(guard):
         plan = await _route_plan(body, brief, user)
-        if plan.get("mode") == "code":
-            plan = AssistantPlan(mode="chat", reason="秘密の会話は OpenCode へ任せません", decided_by="rule").model_dump()
-        return plan
-    return await _route_plan(body, brief, user)
+    await asyncio.to_thread(guard)
+    return plan
 
 
 async def _route_plan(body: RouteBody, brief, user) -> dict:
@@ -960,6 +961,23 @@ _MATERIAL_HINT = re.compile(
     r"どこに|ページ|一覧|番組表|まとめて|要約|"
     r"\b(?:document|file|pdf|source|article|paper|report|earlier|above|cite|details?)\b",
     re.IGNORECASE)
+
+
+_PREVIOUS_MATERIALS = re.compile(
+    r"(?:前回|以前|過去|さっき|先ほど|先程|前に|前の|これまで|履歴).{0,36}"
+    r"(?:資料|添付|PDF|文書|ファイル|番組表|論文|出典|レポート)"
+    r"|\b(?:previous(?:ly)?|earlier|prior|older)\b.{0,40}\b(?:attachments?|documents?|files?|sources?)\b",
+    re.IGNORECASE,
+)
+
+
+def _asks_for_previous_materials(text: str) -> bool:
+    """過去資料の検索を許すのは今回の利用者の発言だけ。"""
+    return bool(_PREVIOUS_MATERIALS.search(text)) and bool(re.search(
+        r"検索|探し|調べて|読んで|参照|使って|教え|確認|[?？]|\b(?:search|find|check|use|read|consult)\b",
+        text, re.IGNORECASE)) and not bool(re.search(
+        r"使わな|使わず|参照しな|参照せず|除外|不要|\b(?:do not|don't|ignore|exclude)\b",
+        text, re.IGNORECASE))
 
 
 def needs_materials(text: str) -> bool:
@@ -1163,7 +1181,7 @@ async def _materials_without_tools(messages: list[dict], material_tool: dict | N
     said = material_tool["said"]
     # 道具の案内（materials_note）を外す
     kept = [m for m in messages if not (m.get("role") == "system" and chat_tools.SEARCH_MATERIALS in str(m.get("content")))]
-    if not said or not needs_materials(said[-1]):
+    if not said or not _asks_for_previous_materials(said[-1]):
         return kept
     job.log("stats", phase="retrieve", detail="会話の資料を探しています", tok_per_sec=0, gen_tokens=0,
             prompt_tokens=None, context_max=None)
@@ -1526,7 +1544,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             async def check_code_owner() -> None:
                 await asyncio.to_thread(require_code_owner)
 
-            selected_attachments = list(params.get("attachments") or [])
+            automatic_handoff = params.get("automatic_handoff") is True or bool(params.get("handoff_task"))
+            selected_attachments = [] if automatic_handoff else list(params.get("attachments") or [])
             await check_code_owner()
             project = await chat_server.resolve_project(params.get("code_project", ""),
                                                         params.get("code_project_path", ""))
@@ -1545,7 +1564,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # セッションは作った時の作業フォルダで動き続ける。フォルダを変えたら作り直す
             # （2026-11-18 本番: mokei を選んでも conv のセッションのまま、箱の中の空の conv で作業していた）
             moved = bool(previous_project and not _same_folder(previous_project, project))
-            fresh_session = not (session_id and await chat_server.session_exists(server, session_id))
+            fresh_session = automatic_handoff or not (session_id and await chat_server.session_exists(server, session_id))
             if fresh_session:
                 await check_code_owner()
                 session_id = await chat_server.create_session(server, query[:60])
@@ -1577,12 +1596,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 調べる回は、引き継ぎと調べた結果で上限を半分ずつ使う（合わせて上限を超えない）
             handoff_limit = budget.handoff_chars // 2 if params.get("code_research") else budget.handoff_chars
             await check_code_owner()
-            handoff, handoff_count = await asyncio.to_thread(
-                handoff_context, conv_id, params.get("user_message_id"), handoff_limit, str(project), fresh_session)
+            handoff, handoff_count = "", 0
+            if not automatic_handoff:
+                handoff, handoff_count = await asyncio.to_thread(
+                    handoff_context, conv_id, params.get("user_message_id"), handoff_limit, str(project), fresh_session)
             # 「調べて反映して」: ControlDeck の調査で調べ、出典つきの根拠を OpenCode に渡す（同じ 1 回の送信で）
             research_note = ""
-            if params.get("handoff_note"):
-                research_note = "## 会話で調べたこと\n" + str(params["handoff_note"])
             if params.get("code_research"):
                 # OpenCode のモデルで調べる（別のモデルを起こさない）。量は引き継ぎの上限の半分まで
                 from app.models_mgmt.runtime_provider import resolve_target
@@ -1595,7 +1614,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             job.log("progress", phase="documents", label="添付した資料を用意しています", iteration=0, details={})
             # 第二の脳の関連する知識と検証の基準（依頼の文に点数が近いものだけ。語では発動しない。設定 dev_context で切れる）
             dev_note = ""
-            if settings.get("dev_context", True):
+            if not automatic_handoff and settings.get("dev_context", True):
                 await check_code_owner()
                 with _offline.external_guard(require_code_owner):
                     dev_note = await _dev_context_note(job, buf, query)
@@ -1609,13 +1628,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             from app.memory import policy as _memory_policy, service as _memory
 
             await check_code_owner()
-            code_memories = await _memory.prepare(conv_id, params.get("owner_user_id"), query=query,
+            code_memories = [] if automatic_handoff else await _memory.prepare(conv_id, params.get("owner_user_id"), query=query,
                                                   secret=_offline.in_confidential_scope(), external=False, code=True)
             if code_memories:
                 lead.append(_memory_policy.note_for(code_memories))
                 buf["meta"]["memory"] = _memory.used_meta(code_memories)
                 job.log("memory", **_memory.used_meta(code_memories))
-            if server.workspace:
+            if server.workspace and not automatic_handoff:
                 # 利用者がコードを保存の時点へ戻していたら、それを AI へ一度だけ伝える（画面の発言は変えない）
                 from app.maintenance import sandbox as _sb, workspaces as _ws
 
@@ -1898,8 +1917,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     if mode == "auto" and plan is None:
         from app.workflows.assistant_planner import decide
 
-        plan = await decide(history[-1]["content"], base_url, model,
-                            context=await asyncio.to_thread(_document_names, conv_id, params.get("attachments") or [], None))
+        if _asks_for_previous_materials(user_query):
+            plan = AssistantPlan(mode="chat", reason="会話の過去資料を探します", decided_by="rule")
+        else:
+            plan = await decide(history[-1]["content"], base_url, model,
+                                context=await asyncio.to_thread(_document_names, conv_id, params.get("attachments") or [], None))
         mode = plan.mode
     elif mode == "auto" and plan is not None:
         mode = plan.mode
@@ -1947,45 +1969,33 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await asyncio.to_thread(checkpoint, True, "failed", f"{type(e).__name__}: {e}")
             raise
 
-    # 会話コレクション（📎添付だけ。答え・検索資料は入れない）があれば、関連抜粋を文脈に加える。
-    # 大きい資料は、道具を呼べるモデルには検索の道具を渡し、モデル自身が要るときに探す（chat_tools）
+    # 今回の添付と、利用者が明示的に頼んだ過去資料の検索を分ける。全件は自動で渡さない。
     material_tool: dict | None = None
-    if mode == "chat":
+    selected_attachment_ids = params.get("attachments") or []
+    historical_materials = not selected_attachment_ids and _asks_for_previous_materials(user_query)
+    if mode == "chat" and historical_materials:
         try:
             from app.workflows import rag
 
             collection = conversation_collection(conv_id)
             said = [str(m.get("content")) for m in history
                     if m.get("role") == "user" and isinstance(m.get("content"), str)]
-            question = said[-1] if said else ""
+            question = user_query
             if question and rag.collection_exists(collection):
                 from app.models_mgmt import context_budget
 
                 budget = context_budget.for_model(base_url, model)
-                # 小さい資料は探さず全部入れる（並べ替えも埋め込みも使わない。2026-11-20 利用者の依頼と実測）
-                materials = await asyncio.to_thread(
-                    rag.collection_materials, collection, min(budget.rag_chars, CHAT_MATERIALS_ALL_CHARS))
-                if materials:
-                    note = ("この会話でこれまでに添付・収集した資料です。今の発言に関係するときだけ根拠に使い、"
-                            "関係しなければ触れないでください:\n\n" + materials)
-                elif getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
-                    # 大きい資料: 探すかどうか・何で探すかはモデルが決める（Claude と同じ）。ここでは探さない
+                if getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
                     material_tool = {"collection": collection, "top_k": budget.rag_top_k, "max_chars": budget.rag_chars,
                                      "said": said}
                     note = chat_tools.materials_note(await asyncio.to_thread(rag.collection_size_chars, collection))
-                elif not needs_materials(question):
-                    # 大きい資料でも、資料を指していない発言では探さない（前の会話の流れで答える）。2026-11-20 利用者
-                    # 「毎回チェックする必要はない。Claude と同じ方法で」。Claude も資料が文脈に収まらないときは、
-                    # 要ると判断したときだけ検索の道具を呼び、毎回すべての資料を調べてはいない
-                    note = ""
                 else:
-                    # 大きい資料: 探して並べ替え、点数の低いものは入れない。並べ替えは 3 秒まで
-                    job.log("stats", phase="retrieve", detail="会話の資料を探しています", tok_per_sec=0, gen_tokens=0,
+                    job.log("stats", phase="retrieve", detail="会話の過去資料を探しています", tok_per_sec=0, gen_tokens=0,
                             prompt_tokens=None, context_max=None)
                     found = await rag.search(collection=collection, question=question, top_k=budget.rag_top_k,
                                              rerank_budget_s=CHAT_RERANK_BUDGET_S, min_rerank_score=CHAT_MIN_RERANK_SCORE,
                                              rerank_query=rerank_query_with_topic(said))
-                    note = ("この会話に添付・収集された資料のうち、今の発言に関係する抜粋です。回答の根拠に使ってください:\n\n"
+                    note = ("利用者が明示した過去の会話資料の関連抜粋です。回答の根拠に使ってください:\n\n"
                             + str(found["context"])[:budget.rag_chars]) if found.get("context") else ""
                 if note:
                     # 最初の指示（system）の直後に置く。毎回同じ位置・同じ内容なら、モデルが前回の読み込みを使い回せる
@@ -2111,12 +2121,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         # 機能の選択が「自動」なら、Web 検索もモデルが要ると判断したときに呼ぶ（送信前の機能の判定を省く）
         web_tool = (mode == "chat" and str(params.get("mode_choice") or "") == "auto"
                     and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model))
-        # 自動なら、作業の依頼かどうかもモデルが判断して OpenCode に任せる（画像つき・声の会話では任せない）
-        # 画像つきは、OpenCode のモデルが画像を読めるときだけ任せる（読めないモデルへ渡すと画像が消える）
-        images_ok = not [a for a in (params.get("attachments") or []) if _ATTACHMENT_ID_RE.fullmatch(str(a))] \
-            or not await asyncio.to_thread(opencode_image_problem)
+        # 添付・音声・過去資料を参照した通常会話はOpenCodeへ自動委譲しない。
+        # 添付をOpenCodeに送る場合は、利用者がOpenCodeを明示して選ぶ。
         code_target = (await asyncio.to_thread(_opencode_hand_off_target, conv_id, params)
-                       if web_tool and images_ok and not params.get("voice_style")
+                       if web_tool and not params.get("voice_style")
+                       and not selected_attachment_ids and not historical_materials and not memory_used
                        and not _offline.external_research_blocked() else None)   # 秘密の会話は OpenCode へ任せない
         hand_off: dict | None = None
         media_enabled = (mode == "chat" and job.owner_user_id is not None
@@ -2192,7 +2201,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
             hand = next((c for c in calls if c["name"] == chat_tools.HAND_OFF_OPENCODE), None)
-            if hand is not None and code_target and any(code_target) and web_tool and not _offline.external_research_blocked():
+            if (hand is not None and code_target and any(code_target) and web_tool
+                    and not _offline.external_research_blocked()
+                    and all(r.get("name") in (chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) for r in tool_log)
+                    and all(c["name"] in (chat_tools.HAND_OFF_OPENCODE, chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) for c in calls)):
                 hand_off = {"task": str(chat_tools.arguments_of(hand).get("task") or "")[:500]}
                 break
             rounds += 1
@@ -2309,8 +2321,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await stats["probe"]
         if hand_off is not None and code_target and any(code_target):
             # OpenCode が引き継ぐ。同じ回答の枠のまま OpenCode の回として最初からやり直す（ここまでの本文は捨てる）。
-            # この回で Web を調べていれば、その結果を調べた結果として渡す
-            notes = [str(m.get("content") or "") for m in messages if m.get("role") == "tool"]
+            # 道具の結果本文は公開範囲や資料選択を立証できないため、自動委譲では渡さない。
             job.log("handoff", task=hand_off["task"])
             job.log("progress", phase="handoff", label="OpenCode に任せます", iteration=0,
                     details={"task": hand_off["task"]})
@@ -2319,7 +2330,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             return await _run_chat_job(job, assistant_id, conv_id, original_history, {
                 **params, "mode": "code", "code_agent": "build", "code_research": False,
                 "code_project": code_target[0], "code_project_path": code_target[1],
-                "handoff_task": hand_off["task"], "handoff_note": "\n\n---\n\n".join(notes)[:12000]})
+                "automatic_handoff": True, "handoff_task": hand_off["task"]})
         if tool_log:
             buf["content"] = chat_tools.strip_tool_markup(buf["content"])
         if job.owner_user_id is not None:

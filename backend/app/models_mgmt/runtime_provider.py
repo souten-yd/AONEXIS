@@ -171,6 +171,9 @@ def check_destination(request: RuntimeChatRequest) -> None:
 
     ① 機密・ローカル専用の要求は cloud: と loopback 以外の宛先を断る ② 外へ出うる宛先は、秘密のスコープ
     （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
+    from app.security.offline import check_external_guard
+
+    check_external_guard()
     if request.confidential and str(request.model or "").startswith("cloud:"):
         raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
     if request.confidential and not request.local_only and not _hand_http(request.base_url):
@@ -218,6 +221,9 @@ async def post_json(
     async with admission:
         async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
                                      trust_env=not request.local_only, follow_redirects=False) as client:
+            from app.security.offline import check_external_guard
+
+            check_external_guard()   # admission may have waited
             response = await client.post(root + path, json=payload, headers=_request_headers(request))
     if record:
         try:
@@ -659,6 +665,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         check_destination(request)
         for candidate in response_format_candidates(request.response_format):
             async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
+                check_destination(request)  # a format retry must not reuse an old authorization
                 response = await client.post(
                     self._native_base(request.base_url) + "/api/chat",
                     json=self._native_payload(request, stream=False, response_format=candidate),

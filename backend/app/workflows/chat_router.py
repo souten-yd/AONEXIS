@@ -102,7 +102,11 @@ async def _llm(
         timeout_seconds=timeout_seconds, **confidential_request_kwargs(),
     )
     try:
-        return await provider_for_base_url(base_url).complete(request)
+        from app.security.offline import check_external_guard
+
+        provider = provider_for_base_url(base_url)
+        check_external_guard()
+        return await provider.complete(request)
     except RuntimeProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
