@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 453 ファイル、5156 テスト（目的の未記入 7 ファイル）
-- E2E: 211 spec、552 テスト
+- backend: 454 ファイル、5162 テスト（目的の未記入 7 ファイル）
+- E2E: 212 spec、553 テスト
 
 ## backend（backend/tests）
 
@@ -481,6 +481,16 @@
 - `test_auto_target_follows_selected_runtime_preference_and_loaded`
 - `test_auto_target_is_none_when_nothing_registered`
 
+### backend/tests/test_assistant_image_sources.py
+
+目的: 目的: 同じ返答が作った MediaForge 画像だけを保存する。 根拠: 2026-12-14 利用者の要望。所有者や OpenCode のターンが違う仕事は表示しない。 対象: file:backend/app/workflows/assistant_image_sources.py
+
+- `test_mediaforge_adapters_use_real_job_not_model_ids`
+- `test_workspace_capture_authority_and_write_limit`
+- `test_web_images_begin_at_configured_search_and_keep_source`
+- `test_web_image_download_checks_redirect_types_and_bounds`
+- `test_local_tool_result_becomes_downloadable_reply_image` — Run the real local chat tool loop/checkpoint and retrieve the resulting raster.
+
 ### backend/tests/test_assistant_nexarch_tasks.py
 
 目的: AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる（nexarch_team_task・nexarch_team_finish）の試験。 目的: 利用者（2026-11-29）「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。 画面で「仕事『核…』が止まっています（確認が通らず、自動で直せませんでした）」と出ても、アシスタントはチーム全体の 止める・再開と伝言しかできなかった。次を守る: - 各 action が既存の処理（leader_mcp・team_roles・team_runner・team_leader）を呼ぶ（新しい処理を並べて作らない）。 - 他の利用者のチーム・チームリーダーの仕事でないものには触れない。状態が合わない仕事は 409 で断る。 - status に止まった理由（blocked_reason）と確認の失敗の出力の末尾が出る。 - 取り込み・閉じるは利用者の確認（confirmed_by_user）が無ければ何も変えず、内容だけ返す。状態を変える道具は監査の対象。 根拠: 利用者の依頼（2026-11-29）と、本番の画面で止まった仕事をアシスタントから直接扱えなかったこと。 既存の試験（t3c の assistant_tools）は status・message・control だけで、これらは見ていない（docs/test-catalog.md で確認）。
@@ -877,6 +887,7 @@
 - `test_voice_conversation_gets_spoken_rules_and_the_chosen_style` — 会話モードの発言には、話し言葉の決まり（絵文字・箇条書きなし、短く、相手の言語で）と選んだ回答傾向を最後に足す。
 - `test_voice_conversation_speaks_as_the_chosen_voice_gender` — 会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
 - `test_fork_to_a_vault_locks_only_the_new_conversation` — 「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
+- `test_assistant_output_image_lifecycle` — 出力は正しい完了済み返答からだけ読め、分岐で保持され、発言削除で消える。
 
 ### backend/tests/test_chat_queue.py
 
@@ -7686,6 +7697,12 @@
 - requests sent during a run wait, can be edited, removed and restored, then arrive (${width}px)
 - voice input shows a waveform, keeps listening through silence and types each phrase (${width}px)
 
+### frontend/e2e/assistant-reply-images.spec.ts
+
+目的: 目的: OpenCode・ローカル LLM の返答画像が、同じ UI で表示、拡大、保存、再読込できる。 根拠: 2026-12-14 利用者は画面、Web、MediaForge の出力をアシスタント内で見たい。 対象: file:frontend/src/features/workflows/ReplyImages.tsx
+
+- private reply images at ${width}px ${theme}
+
 ### frontend/e2e/assistant-restore-checkpoint.spec.ts
 
 目的: **未記入**
@@ -9040,7 +9057,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 664・試験 5708・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 666・試験 5715・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9092,7 +9109,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 45 |
+| `assistant` | 7 | 46 |
 | `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
@@ -9102,7 +9119,7 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 24 | 66 |
-| `llm-gateway` | 4 | 8 |
+| `llm-gateway` | 4 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 104 |
@@ -9114,7 +9131,7 @@
 | `project-lab` | 6 | 18 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 103 |
+| `self-update` | 4 | 104 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9122,7 +9139,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 50 |
+| `workflows` | 35 | 51 |
 
 試験の無い機能: `memory`
 
