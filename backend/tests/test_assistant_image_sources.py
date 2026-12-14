@@ -177,3 +177,82 @@ def test_web_image_download_checks_redirect_types_and_bounds(monkeypatch):
         assert seen == ["https://example.invalid/link", "https://example.invalid/svg", "https://example.invalid/large"]
 
     asyncio.run(run())
+
+
+def test_local_tool_result_becomes_downloadable_reply_image(admin_client, monkeypatch):
+    """Run the real local chat tool loop/checkpoint and retrieve the resulting raster."""
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation
+    from app.models_mgmt.runtime_provider import RuntimeChunk
+    from app.workflows import chat_persist, rag
+    from tests.conftest import CSRF_HEADERS
+
+    url = "/api/v1/chat/conversations"
+    conv_id = admin_client.post(url, headers=CSRF_HEADERS).json()["id"]
+    assistant_id = "6123456789abcdef"
+    with SessionLocal() as db:
+        owner_id = db.get(Conversation, conv_id).owner_user_id
+        db.add(ChatMessage(id=assistant_id, conversation_id=conv_id, role="assistant", status="generating", content=""))
+        db.commit()
+    image_job = jobs.Job("6123456789ab", "addon.agent_tool.media-forge.media.generate", "generate",
+                         owner_user_id=owner_id, status="succeeded")
+    image_job.result = {"job_id": image_job.id, "output": {"asset_id": "asset_" + "6" * 32}}
+    requests = []
+
+    class Provider:
+        tools_verified = True
+
+        async def stream_chat(self, request, request_id=None):
+            requests.append(request)
+            if len(requests) == 1:
+                assert sources.MEDIA_TOOL_NAME in [item["function"]["name"] for item in request.tools]
+                yield RuntimeChunk("tool_call", tool_calls=[{
+                    "id": "image-1", "name": sources.MEDIA_TOOL_NAME, "arguments": '{"prompt":"A red kite"}',
+                }])
+            else:
+                assert request.tools is None
+                assert any("返答に添付しました" in str(m.get("content")) for m in request.messages if m["role"] == "tool")
+                yield RuntimeChunk("content", content="赤い凧を作りました。")
+
+        async def cancel(self, request_id):
+            return False
+
+    async def create(*_args, **_kwargs):
+        return image_job
+
+    async def wait(job):
+        return job.result
+
+    async def fetch(*_args, **_kwargs):
+        stream = BytesIO()
+        Image.new("RGB", (6, 4), "#FF0000").save(stream, format="PNG")
+        return stream.getvalue()
+
+    async def context(*_args):
+        return 32768
+
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda _base: Provider())
+    monkeypatch.setattr(chat_persist, "_context_max", context)
+    monkeypatch.setattr(rag, "collection_exists", lambda _collection: False)
+    monkeypatch.setattr(sources.execution, "create_agent_tool_job", create)
+    monkeypatch.setattr(sources.execution, "wait_agent_tool_job", wait)
+    monkeypatch.setattr(sources.execution, "fetch_asset", fetch)
+    monkeypatch.setattr(sources, "_tool_permissions", lambda _owner: {"workflows.run"})
+
+    async def run():
+        return await chat_persist._run_chat_job(
+            jobs.Job("7123456789ab", "chat.completion", "test", owner_user_id=owner_id),
+            assistant_id, conv_id, [{"role": "user", "content": "赤い凧の画像を作って"}],
+            {"base_url": "http://127.0.0.1:9/v1", "model": "test", "mode": "chat", "mode_choice": "chat",
+             "thinking": "off", "max_output_tokens": 128, "owner_user_id": owner_id})
+
+    asyncio.run(run())
+    rows = admin_client.get(f"{url}/{conv_id}/messages").json()["messages"]
+    reply = next(row for row in rows if row["id"] == assistant_id)
+    assert reply["status"] == "completed"
+    refs = reply["meta"]["output_images"]
+    assert len(refs) == 1 and refs[0]["source"] == "mediaforge"
+    asset = admin_client.get(f"{url}/{conv_id}/messages/{assistant_id}/images/{refs[0]['id']}")
+    assert asset.status_code == 200
+    with Image.open(BytesIO(asset.content)) as actual:
+        assert actual.size == (6, 4) and actual.getpixel((0, 0)) == (255, 0, 0, 255)
