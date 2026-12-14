@@ -309,3 +309,68 @@ def test_knowledge_api_find_document_and_asset(admin_client, monkeypatch):
     decided = admin_client.post("/api/v1/knowledge/standards/decide", json={"designation": "JIS C 0001"},
                                 headers=CSRF_HEADERS).json()
     assert decided["ai_use"] == "prohibited"
+
+
+def test_exact_book_title_recovers_from_all_news_body_pool(monkeypatch):
+    from app.knowledge import documents, store
+
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("no title in this OCR body")],
+        title="Asset Filename", ai_use="local_only", meta={"book": {"title": "Synthetic Converter Handbook",
+                                                           "toc": [{"title": "Fundamentals", "page": 3}]}})
+    store.create_collection("news-technical", shard="news", kind="news", sensitivity="public")
+    news = store.add_document("news-technical", [store.NewChunk("Synthetic Converter Handbook")], title="Daily report")
+    real_search = store.search
+
+    def saturated(*args, **kwargs):
+        return real_search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80)
+
+    monkeypatch.setattr(store, "search", saturated)
+    names = ["books", "news-technical"]
+    q = "  ＳＹＮＴＨＥＴＩＣ Converter   Handbook  "
+    res = documents.search_documents(q, names=names, consumer="local", mode="hybrid", expand=False)
+    assert [r["ref"] for r in res] == [f"general:{book['doc_id']}", f"news:{news['doc_id']}"]
+    assert res[0]["relation"] == "title" and res[0]["title"] == "Synthetic Converter Handbook"
+    for label in ("cloud", "local"):
+        scope = names if label == "cloud" else ["news-technical"]
+        hidden = documents.search_documents(q, names=scope, consumer=label, bound=["books"], mode="hybrid", expand=False)
+        assert [r["ref"] for r in hidden] == [f"news:{news['doc_id']}"]
+    assert not documents.find_book_titles('"Synthetic Converter Handbook" -report')
+    assert not documents.find_book_titles("Synthetic Converter Handbook OR notes")
+    assert not documents.find_book_titles(q, names=[])
+    assert not documents.find_book_titles("Converter Handbook")
+
+
+def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monkeypatch):
+    from app.knowledge import context, documents, store
+    from app.workflows import chat_tools
+
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("private body should not be read")],
+        title="Synthetic Converter Handbook", ai_use="local_only", meta={"title_ja": "合成変換器ハンドブック",
+            "book": {"title": "Synthetic Converter Handbook", "toc": [{"title": "Chapter 1: conversion", "page": 5}]}})
+    store.add_document("books", [store.NewChunk("this prohibited record must not appear")],
+        title="Synthetic Converter Handbook", ai_use="prohibited")
+
+    async def no_embed(*args):
+        raise AssertionError("explicit title sent to embedding")
+
+    def no_body(*args):
+        raise AssertionError("title lookup read the entire body")
+
+    monkeypatch.setattr(context, "query_vector", no_embed)
+    monkeypatch.setattr(documents, "document_text", no_body)
+    call = {"name": "search_knowledge", "arguments": '{"query":"Knowledgeの『Synthetic Converter Handbook』の目次を教えて"}'}
+    text, meta = asyncio.run(chat_tools.run_knowledge(call, consumer="local", bound=[], max_chars=2400))
+    assert meta.get("count") == 1 and meta["sources"][0]["label"] == "D1", (text, meta)
+    assert meta["sources"][0]["ref"] == f"general:{book['doc_id']}"
+    assert meta["sources"][0]["protected"]
+    assert "Chapter 1: conversion" in text and "private body" not in text
+    text, meta = asyncio.run(chat_tools.run_knowledge(call, consumer="local", bound=[], max_chars=2400,
+                                                     exclude_protected=True))
+    assert meta["count"] == 0 and meta["hidden_protected"] == 1
+    assert "Chapter 1" not in text and "Synthetic Converter Handbook" not in text
+    result, rows = asyncio.run(context.search_and_build("合成変換器ハンドブックの章構成", consumer="local",
+                                                        budget_chars=2400))
+    assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
+    assert len(result.text) <= 2400

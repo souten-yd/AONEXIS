@@ -108,10 +108,43 @@ def is_local_model(base_url: str, model: str) -> bool:
         return False
 
 
+def _build_book_lookup(ranked: list[dict], budget_chars: int) -> Built:
+    """目次・書誌の即答。指名した本の本文を丸ごと読まないし、埋め込みも作らない。"""
+    preamble = _preamble("outline")
+    left = budget_chars - len(preamble)
+    if left <= 0:
+        return Built("", "empty")
+    parts, sources = [], []
+    for i, doc in enumerate(ranked, 1):
+        title = _header(i, doc)
+        if len(title) + 4 > left:
+            break
+        outline = documents.book_title_outline(doc["ref"], min(4000, left - len(title) - 4))
+        piece = title + "\n" + (outline or "登録された目次・書誌情報はありません。")
+        parts.append(piece[:left])
+        left -= len(parts[-1]) + 2
+        sources.append({"label": f"D{i}", "ref": doc["ref"], "title": doc["title"],
+                        "collection": doc["collection"], "relation": "title",
+                        "protected": protection.is_protected_doc(doc), "book": {}})
+    return Built(preamble + "\n\n".join(parts), "outline", sources) if parts else Built("", "empty")
+
+
 async def search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
                            max_docs: int = 8, exclude_protected: bool = False) -> tuple[Built, list[dict]]:
     """exclude_protected: 守るデータ（規格・自分のアイデア）を結果から外す。調べる範囲が「公開範囲」の会話（ロックしていない
     会話）では、ローカルのモデルでも外す（守るデータに当たって会話がうっかりロックされないように。2026-11-29 利用者）。"""
+    names = list(names) if names is not None else None
+    bound = list(bound)
+    # A bibliographic request should not be crowded out by news or submit the private title to an embedding endpoint.
+    titled = await asyncio.to_thread(documents.find_book_titles, question, names=names, consumer=consumer,
+                                    bound=bound, limit=max_docs)
+    if titled:
+        direct = [doc for doc in titled if not exclude_protected or not protection.is_protected_doc(doc)]
+        if direct:
+            built = await asyncio.to_thread(_build_book_lookup, direct, budget_chars)
+            built.hidden_protected = len(titled) - len(direct)
+            return built, direct
+        return Built("", "empty", hidden_protected=len(titled)), []
     vector, model = await query_vector(question)
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
@@ -119,8 +152,6 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
                                      limit=max_docs * 2 if exclude_protected else max_docs)
     hidden = 0
     if exclude_protected:
-        from app.knowledge import protection
-
         kept = [d for d in ranked if not protection.is_protected_doc(d)]
         hidden = len(ranked) - len(kept)
         ranked = kept[:max_docs]
