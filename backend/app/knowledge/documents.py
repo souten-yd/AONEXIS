@@ -234,6 +234,108 @@ def find_by_identifier(text: str) -> list[str]:
     return out
 
 
+# Explicit title requests are resolved independently of the body chunk pool.
+_BOOK_CITATION = re.compile(r"『([^』]{4,240})』|「([^」]{4,240})」")
+_BOOK_INTENT = re.compile(r"目次|章構成|書誌|版情報|について|table of contents|bibliography", re.I)
+_BOOK_SUFFIX = re.compile(r"\s*(?:の\s*)?(?:目次|章構成|書誌|版情報|について)(?:を(?:教えて|見せて|表示して|確認して|調べて)(?:ください)?)?[。？?]*$")
+
+
+def _book_title_key(value: str | None) -> str:
+    return " ".join(textproc.normalize(value or "").split()).casefold()
+
+
+def _book_title_keys(question: str) -> tuple[str, ...]:
+    question = question.strip()
+    if len(question) > 500 or textproc.has_explicit_syntax(question):
+        return ()
+    values = [question, _BOOK_SUFFIX.sub("", question)]
+    for match in _BOOK_CITATION.finditer(question):
+        if match.span() == (0, len(question)) or _BOOK_INTENT.search(question[match.end():]):
+            values.append(next(v for v in match.groups() if v))
+    return tuple(dict.fromkeys(k for value in values if 4 <= len(k := _book_title_key(value)) <= 240))
+
+
+def find_book_titles(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
+                     bound: Iterable[str] = (), limit: int = 8) -> list[dict]:
+    """Exact catalog matches only. Search the indexed general/book collection, never chunks or news."""
+    keys = _book_title_keys(question)
+    if not keys or limit <= 0 or not store.shard_path("general").exists():
+        return []
+    scope = None if names is None else set(names)
+    bound = tuple(bound)
+    if scope is not None and not scope:
+        return []
+    out: list[dict] = []
+    conn = store.connect("general")
+    conn.create_function("book_title_key", 1, _book_title_key, deterministic=True)
+    try:
+        marks = ",".join("?" for _ in keys)
+        for row in conn.execute(
+            "SELECT d.id, c.name, d.title, d.source, d.sensitivity, d.ai_use, "
+            "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.policy') END AS policy, "
+            "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book.title') END AS book_title "
+            "FROM collections c CROSS JOIN documents d INDEXED BY ix_documents_collection ON d.collection_id=c.id "
+            "WHERE c.kind='book' AND ("
+            f"book_title_key(d.title) IN ({marks}) OR book_title_key(book_title) IN ({marks}) OR "
+            f"book_title_key(CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.title_ja') END) IN ({marks})) "
+            "ORDER BY d.id DESC", (*keys, *keys, *keys),
+        ):
+            if scope is not None and row["name"] not in scope:
+                continue
+            result = {"ref": f"general:{row['id']}", "title": row["book_title"] or row["title"] or row["source"],
+                      "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
+                      "policy": row["policy"], "score": 1.0, "best": 1.0, "hits": [], "relation": "title"}
+            if allowed_for(result, consumer, bound):
+                out.append(result)
+                if len(out) >= limit:
+                    break
+    finally:
+        conn.close()
+    return out
+
+
+def book_title_outline(ref: str, limit: int) -> str:
+    """Bounded table of contents for a title-only hit. Do not load the book body or enumerate chunks."""
+    if limit <= 0:
+        return ""
+    shard, doc_id = parse_ref(ref)
+    conn = store.connect(shard)
+    try:
+        row = conn.execute(
+            "SELECT CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book') END "
+            "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=? AND c.kind='book'",
+            (doc_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    book = json.loads(row[0]) if row and row[0] else {}
+    if not isinstance(book, dict):
+        return ""
+    parts = [f"{label}: {str(book[key])[:160]}" for key, label in
+             (("edition", "版"), ("publisher", "発行元"), ("year", "発行年"), ("isbn", "ISBN"))
+             if isinstance(book.get(key), (str, int)) and book[key]]
+    toc = book.get("toc")
+    if isinstance(toc, list):
+        lines = []
+        for item in toc[:100]:
+            title = item.get("title") if isinstance(item, dict) else item
+            if isinstance(title, str) and title.strip():
+                page = item.get("page") if isinstance(item, dict) else None
+                suffix = f" (p. {page})" if type(page) is int and page > 0 else ""
+                lines.append("- " + " ".join(title.split())[:160] + suffix)
+        if lines:
+            parts.extend(["目次（登録データ）:", *lines])
+            if len(toc) > 100:
+                parts.append("（以下省略）")
+    text = "\n".join(parts)
+    if len(text) > limit:
+        note = "\n（以下省略）"
+        if limit <= len(note):
+            return text[:limit]
+        return text[:limit - len(note)].rsplit("\n", 1)[0] + note
+    return text
+
+
 def search_documents(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
                      bound: Iterable[str] = (), query_vector=None, model: str = "", mode: str = "hybrid",
                      limit: int = 10, expand: bool = True) -> list[dict]:
@@ -279,6 +381,13 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         ranked.insert(0, {"ref": ref, "title": doc["title"], "collection": doc["collection"],
                           "sensitivity": doc["sensitivity"], "ai_use": doc["ai_use"], "score": 1.0, "best": 1.0,
                           "hits": [], "relation": "exact"})
+    books = find_book_titles(question, names=names, consumer=consumer, bound=bound, limit=limit)
+    if books:
+        refs = {book["ref"] for book in books}
+        for book in books:
+            if book["ref"] in docs:
+                book["hits"] = docs[book["ref"]]["hits"]
+        ranked = books + [entry for entry in ranked if entry["ref"] not in refs]
     ranked = ranked[:limit]
     if expand and not explicit:
         have = {d["ref"] for d in ranked}
