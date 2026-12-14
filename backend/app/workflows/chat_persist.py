@@ -1235,7 +1235,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     thinking_mode = str(params.get("thinking") or "")
     max_output_tokens = int(params["max_output_tokens"])
     from app.models_mgmt.runtime_provider import RuntimeChatRequest, ToolsUnsupported, provider_for_base_url
-    from app.workflows import chat_tools
+    from app.workflows import assistant_image_sources, chat_tools
     think_spec = resolve_think(base_url, model, thinking_mode or None)
     think = think_spec.ollama_think
     # 元のユーザー発話（検索モードではhistoryが差し替わるため先に控える）
@@ -1254,6 +1254,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             m.content = buf["content"]
             m.thinking = buf["thinking"]
             m.status = status
+            if final and status != "completed" and buf["meta"].pop("output_images", None):
+                try:
+                    assistant_images.remove(conv_id, assistant_id)
+                except (OSError, ValueError) as exc:
+                    logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
             if buf["meta"]:
                 m.meta_json = json.dumps(buf["meta"], ensure_ascii=False)
             if error:
@@ -1413,6 +1418,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             job.log("todos", todos=out)
             await asyncio.to_thread(checkpoint)
 
+        media_turn_started = time.time()
+        retained_media_tools: set[str] = set()
+
         async def on_tool(tool: dict) -> None:
             if tool.get("name") in ("todowrite", "todo_write"):
                 # 道具の行には出さない（画面の上のアクションリストに出す）
@@ -1431,6 +1439,15 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 timeline.append({"k": "u", "id": tool["id"]})
             else:
                 entry.update(tool)
+            if (job.owner_user_id is not None and tool.get("status") == "completed"
+                    and tool.get("name") in ("controldeck_addons_media_generate",
+                                              "controldeck_addons_media_forge_media_generate")
+                    and tool["id"] not in retained_media_tools):
+                retained_media_tools.add(tool["id"])
+                subject = f"opencode:sandbox-{server.workspace}" if server.workspace else f"opencode:chat-{server.key}"
+                await assistant_image_sources.retain_opencode_mediaforge(
+                    conv_id, assistant_id, tool, owner_id=job.owner_user_id, subject=subject,
+                    since=media_turn_started, refs=buf["meta"].setdefault("output_images", []))
             job.log("tool", tool=dict(tool))
             await asyncio.to_thread(checkpoint)
 
@@ -1601,13 +1618,24 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     return
                 from app.maintenance import sandbox as _sandbox, workspace_media, workspaces
 
+                captures: set[str] = set()
+                if status == "succeeded" and job.owner_user_id is not None:
+                    try:
+                        captures = await asyncio.to_thread(
+                            assistant_image_sources.retain_workspace_capture, conv_id, assistant_id, server.workspace,
+                            owner_id=job.owner_user_id, since=media_turn_started,
+                            refs=buf["meta"].setdefault("output_images", []))
+                    except (OSError, _sandbox.SandboxError) as exc:
+                        logger.warning("画面の返答画像を保存できません: %s", type(exc).__name__)
+
                 def media() -> dict | None:
                     """この回に撮った画面・動画（ターンの始めより新しいもの）を最大 12 件。消されても回答は残る。"""
                     try:
                         found = workspace_media.media_list(_sandbox.load(server.workspace), since=turn_started["at"])
                     except _sandbox.SandboxError:
                         return None
-                    items = [{k: i[k] for k in ("path", "kind", "size")} for i in found["items"][:12]]
+                    items = [{k: i[k] for k in ("path", "kind", "size")} for i in found["items"][:12]
+                             if i["path"] not in captures]
                     return {"workspace": server.workspace, "items": items} if items else None
 
                 try:
@@ -2007,6 +2035,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                        if web_tool and images_ok and not params.get("voice_style")
                        and not _offline.external_research_blocked() else None)   # 秘密の会話は OpenCode へ任せない
         hand_off: dict | None = None
+        media_enabled = (mode == "chat" and job.owner_user_id is not None
+                         and getattr(provider, "tools_verified", False)
+                         and chat_tools.supported(base_url, model)
+                         and assistant_image_sources.image_generation_requested(user_query)
+                         and not _offline.external_research_blocked())
+        media_attempted = False
 
         async def register_sources(raw: list[dict]) -> list[dict]:
             return await asyncio.to_thread(_register_conversation_sources, conv_id, raw)
@@ -2044,7 +2078,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
                 [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS, *chat_tools.TOOLS_PATENT] if web_tool and not _offline.external_research_blocked() else []) + (
                 [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else []) + (
-                chat_tools.TOOLS_SKILL if skill_tool is not None else [])
+                chat_tools.TOOLS_SKILL if skill_tool is not None else []) + (
+                [assistant_image_sources.MEDIA_TOOL] if media_enabled and not media_attempted
+                and not _offline.external_research_blocked() else [])
             with_tools = bool(tool_defs) and rounds < chat_tools.MAX_ROUNDS
             last = bool(tool_defs) and rounds >= chat_tools.MAX_ROUNDS
             if last:
@@ -2067,6 +2103,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 web_tool = False
                 knowledge_tool = None
                 skill_tool = None
+                media_enabled = False
                 continue
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
@@ -2089,7 +2126,18 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                      "この呼び出しには、利用者について覚えている内容が含まれているため実行しません。"
                                      "会話で利用者が書いた言葉だけで、引数を作り直してください。"})
                     continue
-                if call["name"] in (chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) and web_tool and not _offline.external_research_blocked():
+                if call["name"] == assistant_image_sources.MEDIA_TOOL_NAME and media_enabled and not media_attempted \
+                        and job.owner_user_id is not None and not _offline.external_research_blocked():
+                    media_attempted = True
+                    prompt = chat_tools.arguments_of(call).get("prompt")
+                    job.log("stats", phase="tool", detail="MediaForge で画像を生成しています",
+                            tok_per_sec=0, gen_tokens=0, prompt_tokens=None, context_max=None)
+                    refs = buf["meta"].setdefault("output_images", [])
+                    attached = isinstance(prompt, str) and await assistant_image_sources.generate(
+                        conv_id, assistant_id, job.owner_user_id, prompt, refs)
+                    result = ("画像を生成し、返答に添付しました。" if attached else "添付できる画像を生成できませんでした。")
+                    record = {"name": call["name"], "attached": attached}
+                elif call["name"] in (chat_tools.WEB_SEARCH, chat_tools.READ_PAGE) and web_tool and not _offline.external_research_blocked():
                     reading = call["name"] == chat_tools.READ_PAGE
                     target = str(chat_tools.arguments_of(call).get("url") or "")[:80]
                     job.log("stats", phase="retrieve", detail=f"ページを読んでいます: {target}" if reading else f"Web を検索しています: {query}",

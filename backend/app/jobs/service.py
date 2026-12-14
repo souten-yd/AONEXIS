@@ -89,6 +89,8 @@ class Job:
     result: Any = None
     error: str = ""
     owner_user_id: int | None = None
+    # Live authenticated MCP caller correlation, not part of persisted or public job results.
+    mcp_subject: str | None = None
     idempotency_key: str | None = None
     # 再起動後に続きから作り直せる Job か（resume= 付きで作られた Job）。
     resumable: bool = False

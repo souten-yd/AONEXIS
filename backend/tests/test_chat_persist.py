@@ -551,7 +551,11 @@ def test_assistant_output_image_lifecycle(admin_client):
     import pytest
     from PIL import Image
 
+    from fastapi.testclient import TestClient
+
+    from app.bootstrap import create_admin
     from app.database import SessionLocal
+    from app.main import app
     from app.models import ChatMessage, Conversation
     from app.workflows import assistant_images
 
@@ -580,6 +584,17 @@ def test_assistant_output_image_lifecycle(admin_client):
     result = admin_client.get(f"{root}/{conv}{path}")
     assert result.status_code == 200 and result.headers["content-type"] == "image/png"
     assert result.headers["cache-control"] == "private, no-store"
+    with SessionLocal() as db:
+        create_admin(db, "foreign_image_user", "separate-test-password")
+    foreign = TestClient(app)
+    try:
+        assert foreign.post("/api/v1/auth/login", headers=CSRF_HEADERS, json={
+            "username": "foreign_image_user", "password": "separate-test-password",
+        }).status_code == 200
+        assert foreign.get(f"{root}/{conv}{path}").status_code == 404
+    finally:
+        foreign.close()
+
     assert admin_client.get(f"{root}/{other}{path}").status_code == 404
     with SessionLocal() as db:
         row = db.get(Conversation, conv)
@@ -599,3 +614,6 @@ def test_assistant_output_image_lifecycle(admin_client):
     assert admin_client.get(f"{root}/{conv}{path}").status_code == 404
     assert not assistant_images._folder(conv, message_id).exists()
     assert admin_client.get(clone_path).content == result.content
+    assert admin_client.delete(f"{root}/{new_conv}", headers=CSRF_HEADERS).status_code == 204
+    assert not assistant_images._folder(new_conv, cloned["id"]).exists()
+    assert admin_client.get(clone_path).status_code == 404
