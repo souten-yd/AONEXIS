@@ -504,20 +504,42 @@ def test_voice_conversation_gets_spoken_rules_and_the_chosen_style(admin_client)
     assert SendBody(content="x", voice_style="friendly").voice_style == "friendly"
 
 
-def test_voice_conversation_speaks_as_the_chosen_voice_gender(monkeypatch):
+def test_voice_conversation_speaks_as_the_chosen_voice_gender(admin_client, monkeypatch, tmp_path):
     """会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
     根拠: 2026-11-20 利用者「女性の声なのに男っぽい話し方をすることがあった。選んだ性別を会話の傾向に効かせて」。"""
     from app.speech import settings
     from app.workflows import voice_style
 
     history = [{"role": "user", "content": "こんにちは"}]
-    monkeypatch.setattr(settings, "load", lambda: {"tts_voice": "F3"})
-    female = voice_style.voice_guard(history, "friendly")[-1]["content"]
-    assert voice_style.GENDER_RULES["female"] in female and "「俺」" in female
-    monkeypatch.setattr(settings, "load", lambda: {"tts_voice": "M2"})
-    male = voice_style.voice_guard(history, "friendly")[-1]["content"]
-    assert voice_style.GENDER_RULES["male"] in male and voice_style.GENDER_RULES["female"] not in male
-    assert voice_style.voice_guard(history, "") == history                       # 文字の会話には足さない
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)
+    # 旧設定は音声を変えず、Irodori で Supertonic の性別を引き継がない。
+    (tmp_path / "speech-engines.json").write_text('{"tts":"irodori-mf","tts_voice":"F3"}')
+    path = "/api/v1/speech/engines"
+
+    def check(gender):
+        content = voice_style.voice_guard(history, "friendly")[-1]["content"]
+        for name, rule in voice_style.GENDER_RULES.items():
+            assert (rule in content) == (name == gender)
+        assert voice_style.voice_guard(history, "") == history  # 文字の会話は変えない
+
+    def save_and_check(gender, **change):
+        response = admin_client.put(path, json=change, headers=CSRF_HEADERS)
+        assert response.status_code == 200, response.text
+        assert response.json()["selected"] == admin_client.get(path).json()["selected"]
+        check(gender)
+
+    check(None)
+    save_and_check("male", irodori_gender="male")
+    save_and_check(None, tts="irodori-cpu")
+    save_and_check("female", irodori_cpu_gender="female")
+    save_and_check("female", tts="supertonic-3")
+    save_and_check("male", tts_voice="M2")
+    save_and_check("male", tts="irodori-mf")
+    save_and_check(None, irodori_gender="unspecified")
+    save_and_check("female", tts="irodori-cpu")
+    for key in ("irodori_gender", "irodori_cpu_gender"):
+        assert admin_client.put(path, json={key: "M1"}, headers=CSRF_HEADERS).status_code == 422
+        check("female")
     monkeypatch.setattr(settings, "load", lambda: (_ for _ in ()).throw(OSError("x")))
     assert "話し手は" not in voice_style.voice_guard(history, "friendly")[-1]["content"]   # 読めなければ足さない
 

@@ -8,7 +8,7 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, wsUrl } from "../../api/client";
 import { useMeta } from "../../api/hooks";
 import { useAuth, useToasts } from "../../stores";
@@ -2093,13 +2093,16 @@ export default function AssistantChat() {
               )}
             </label>
             {showPermissionPill && <RoleModels />}
-            <label className="block">
-              <span className="mb-1 block text-xs text-zinc-500">会話モードの回答傾向</span>
-              <select value={talkStyle} onChange={(e) => chooseTalkStyle(e.target.value)} aria-label="会話モードの回答傾向"
+            <div>
+              <label htmlFor="assistant-voice-style" className="mb-1 block text-xs text-zinc-500">会話モードの回答傾向</label>
+              <select id="assistant-voice-style" value={talkStyle} onChange={(e) => chooseTalkStyle(e.target.value)} aria-label="会話モードの回答傾向"
                 className="w-full min-w-0 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm">
                 {VOICE_STYLES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
-            </label>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                性別は <Link to="/models?tab=speech" className="underline">Models の TTS / ASR</Link> の設定を使います。
+              </p>
+            </div>
             <div data-secret-conversation className="min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-900 sm:col-span-2">
               {confidential ? (
                 <p className="text-zinc-600 dark:text-zinc-300">

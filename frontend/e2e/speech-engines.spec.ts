@@ -8,10 +8,11 @@ import { establishSession } from "./support/session";
 
 const shots = process.env.CONTROL_DECK_E2E_SHOTS ?? "/tmp";
 
-for (const width of [320, 1280]) {
-  test(`TTS / ASR tab lists engines and switches them at ${width}px`, async ({ page, context }) => {
+for (const [width, theme] of [[320, "light"], [320, "dark"], [1280, "light"], [1280, "dark"]] as const) {
+  test(`TTS / ASR tab lists engines and switches them at ${width}px (${theme})`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await page.addInitScript((value) => localStorage.setItem("cd-theme", value), theme);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/models?tab=speech");
@@ -20,7 +21,7 @@ for (const width of [320, 1280]) {
     await expect(page.locator("span", { hasText: /^Supertonic 3$/ })).toBeVisible();
     await expect(page.locator("span", { hasText: /^Haas-ja v1\.0$/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: `${shots}/speech-tab-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `${shots}/speech-tab-${width}-${theme}.png`, fullPage: true });
 
     const asr = page.getByLabel("ASR（音声認識）で使うエンジン");
     const before = await asr.inputValue();
@@ -39,7 +40,7 @@ for (const width of [320, 1280]) {
     // 日英を区切りごとに聞き分ける ASR（2026-11-19 利用者「日本語と英語が交互に来るときは」）
     await expect(page.locator("span", { hasText: /^日英自動（Haas-ja \/ Parakeet）$/ })).toBeVisible();
     const filter = page.locator("[data-input-filter]");
-    if (width === 320) await expect(filter.getByRole("radio", { name: "推奨" })).toHaveAttribute("aria-checked", "true");   // 初めは推奨
+    await expect(filter.getByRole("radio", { name: "推奨" })).toHaveAttribute("aria-checked", "true");   // 初めは推奨
     const savedPreset = page.waitForResponse((r) => r.url().endsWith("/speech/engines") && r.request().method() === "PUT");
     await filter.getByRole("radio", { name: "騒がしい場所" }).click();
     expect((await (await savedPreset).json()).selected.input_filter.vad_threshold).toBe(0.6);
@@ -52,7 +53,7 @@ for (const width of [320, 1280]) {
     expect((await (await savedCustom).json()).selected.input_filter.preset).toBe("custom");
     await expect(filter.getByText("カスタム", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: `${shots}/speech-filter-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `${shots}/speech-filter-${width}-${theme}.png`, fullPage: true });
     await filter.getByRole("radio", { name: "推奨" }).click();
     await expect(filter.getByRole("radio", { name: "推奨" })).toHaveAttribute("aria-checked", "true");
 
@@ -61,10 +62,28 @@ for (const width of [320, 1280]) {
     await expect(page.getByText("Irodori-TTS v5 Small-MF の設定", { exact: true })).toBeVisible();
     await expect(page.getByLabel("読む言語")).toHaveCount(0);
     await expect(page.getByLabel("話し方", { exact: true })).toBeVisible();
+    const gender = page.getByRole("group", { name: "声の性別" });
+    const chooseGender = async (label: string) => {
+      const button = gender.getByRole("button", { name: label, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+    };
+    // 別々に保存し、選んだエンジンの設定がリロードしても戻る。
+    await expect(gender.getByRole("button", { name: "指定なし" })).toHaveAttribute("aria-pressed", "true");
+    await chooseGender("女性");
+    await tts.selectOption("irodori-cpu");
+    await expect(gender.getByRole("button", { name: "指定なし" })).toHaveAttribute("aria-pressed", "true");
+    await chooseGender("男性");
+    await page.reload();
+    await expect(gender.getByRole("button", { name: "男性" })).toHaveAttribute("aria-pressed", "true");
+    await chooseGender("指定なし");
+    await tts.selectOption("irodori-mf");
+    await expect(gender.getByRole("button", { name: "女性" })).toHaveAttribute("aria-pressed", "true");
+    await chooseGender("指定なし");
     await page.getByText("キャストの声・見本音声", { exact: true }).click();
     await expect(page.locator('input[type="file"][accept*="wav"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: `${shots}/speech-mf-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `${shots}/speech-mf-${width}-${theme}.png`, fullPage: true });
     await tts.selectOption("supertonic-3");
     await expect(page.getByLabel("読む言語")).toBeVisible();
     const engines = await (await page.request.get("/api/v1/speech/engines")).json();
@@ -76,7 +95,7 @@ for (const width of [320, 1280]) {
       expect(response.headers()["content-type"]).toBe("audio/wav");
       await expect(page.locator("audio")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: `${shots}/speech-tab-played-${width}.png`, fullPage: true });
+      await page.screenshot({ path: `${shots}/speech-tab-played-${width}-${theme}.png`, fullPage: true });
     }
     expect(errors).toEqual([]);
   });
