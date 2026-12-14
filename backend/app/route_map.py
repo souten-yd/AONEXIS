@@ -29,7 +29,8 @@ GUARDS = {
     "auth": "ログイン・権限・トークンが要る",
     "path_check": "パスの検証（許したディレクトリの外へ出さない）",
     "no_secrets": "鍵・トークンの値を読まない・返さない・ログに出さない（暗号化して保存）",
-    "ssrf_guard": "出口の検査（内部アドレスへ出ない・許した宛先だけ）",
+    "ssrf_guard": "ネットワーク宛先の検査（DNS・IP・許した URL・リダイレクトなど。適用範囲はルートごと）",
+    "destination_policy": "LLM の機密・ローカル専用・オフライン方針に従う接続先の制限（一般の DNS・IP 検査ではない）",
     "loopback": "同じ機械（127.0.0.1）の中だけ",
     "content_fingerprint": "要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所）",
 }
@@ -187,6 +188,10 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"),
           _o("main.py", "auth/router.py", "files/router.py", "applications/router.py", "access/router.py"), "ui",
           "機能の束の単位。endpoint を 1 本ずつは並べない。Files は秘密（~/.claude・~/.codex・~/.keys・~/.config/gh・~/.ssh・data の鍵など）を読み書きとも拒否し、本番の起動設定（systemd の unit・shell の rc・autostart）は書き込みを拒否する（実体解決の後で判定。files/service.py）。data は 0700・DB と鍵は 0600（起動時に是正。security/data_perms.py）。セッションは未使用 30 日で失効。未ログインの /meta は最小限"),
+    Route("ui-api-route-maps", "frontend", "backend", "api",
+          "情報の伝達ルートと機能の一覧（GET /api/v1/route-map・GET /api/v1/feature-map）", ("auth",),
+          _o("route_map_api.py", "feature_map_api.py"), "ui",
+          "両方 settings.manage・読み取り専用。守り・担当・コードの分類だけを返し、動作中の設定や鍵の値を読まない。"),
     Route("ui-api-models", "frontend", "backend", "api",
           "モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形を含む）",
           ("auth", "audit", "path_check"),
@@ -428,7 +433,7 @@ ROUTES: tuple[Route, ...] = (
     Route("runpod-auto", "gateway", "runpod", "gateway",
           "仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
-          _o("models_mgmt/runpod_auto.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/gateway.py", "models_mgmt/node_router.py"), "llm",
+          _o("models_mgmt/runpod_auto.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/gateway.py", "models_mgmt/node_router.py", "models_mgmt/runpod.py"), "llm",
           "要求が自分で区分（ヘッダ x-control-deck-data-class）を public・open・dev と名乗るときだけ。区分を付けない経路（OpenCode・アシスタント・外部のクライアント）は「分からない」として RunPod へ回さず 403（決まり「分からない区分は断る」）。"
           "守る区分を名乗る要求は機密と同じく手元だけ。費用の守り（1 日の上限・同時の Pod 数・お任せの設定）は prepare の中で必ず通る。準備の間は「起動中」。"
           "Pod は idle_stop_min で止めて削除・借りた期限（見込みの 1.5 倍＋15 分）を過ぎても削除・推論の最中は止めない。Serverless は worker 0 なので endpoint は残す"),
@@ -448,7 +453,7 @@ ROUTES: tuple[Route, ...] = (
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
           "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
-          _o("models_mgmt/runpod_team.py", "commander/teams.py", "commander/team_runner.py", "commander/team_dispatch.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          _o("models_mgmt/runpod_team.py", "commander/teams.py", "commander/team_runner.py", "commander/team_dispatch.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod.py"), "llm",
           "チームの区分（data_class）が public・open・dev のときだけ。守る資料・区分が分からない・閉じたチーム（local_only）は担い手に入れられず・割り当てず・走らせない（runpod_team.problem の 1 本）。"
           "チームの上限（limit_usd）と 1 日の上限・同時 Pod 数は準備の前に確かめ、収まらなければ作らない。止める時間は Pod の記録の idle_min を見張り（guard_once）が使う"),
     Route("runpod-settings", "frontend", "runpod", "api",
@@ -474,8 +479,8 @@ ROUTES: tuple[Route, ...] = (
           "送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud）"),
     Route("llm-provider-egress", "backend", "openrouter", "egress",
           "LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
-          ("confidential", "local_only", "approval"), _o("models_mgmt/runtime_provider.py"), "llm",
-          "送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。"
+          ("confidential", "local_only", "approval", "destination_policy"), _o("models_mgmt/runtime_provider.py"), "llm",
+          "送る前に check_destination: 機密・ローカル専用では cloud: を断ち、この機械または検証済み手元ノードだけ。外部宛は秘密の会話のスコープで止める。任意 URL の DNS/IP/リダイレクト一般の検証ではない。"
           "Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る"),
     Route("llm-news-cpu", "news", "cpu_llm", "subprocess",
           "ニュースの下ごしらえ（要約・分類の前処理）を、本体の子プロセスの CPU 専用 llama-server（一時のポート）へ直接渡す",
@@ -524,7 +529,7 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-report", "mcp", "backend", "mcp", "作業結果の報告", ("auth", "path_check"),
           _o("addons/agent_mcp.py", "integrations/opencode/reports.py"), "mcp", tools=("control_deck.report",)),
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
-          _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py"), "mcp",
+          _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
           "段 5 規模と役割（2026-12-05）: 設定 dr_scale（問いの種類で周・検索回数・読む資料・出典数を変える。workflows/research_scale.py。LLM なし）・dr_roles（検索の語・抜き出し・照合・執筆のモデルを分ける。workflows/research_roles.py。守る資料・秘密の会話ではローカルでないモデルを外し、失敗は今のモデルでやり直す）・dr_plan_confirm（計画をチャットに見せ、続ける・直す・やめる。workflows/research_plan_confirm.py）。どれも既定 切・新しい出口なし。progress の段名と LLM の呼び出し数（research.stage_log・research.llm.by_role）を残す。"
           "段 4 引用（設定 dr_citation・既定 切。workflows/research_citation_stage.py）: 照合で支持されない主張の引用を別の出典で LLM 照合し付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる（同じ complete・最大 約 +36 回・progress の verify_citation）。"

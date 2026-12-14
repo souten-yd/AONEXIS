@@ -7859,3 +7859,11 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 
 ## 2026-12-14 WatchCompanion の Irodori 読み上げ
 - WatchCompanion: Models で選んだ Irodori（公式版・irodori-cpu）で返事・ニュース・試聴を読み上げ。既存の機器認証・24 kHz PCM と Supertonic 3 の機器別設定は維持。
+
+## ルートマップの権限・外部宛先の確認
+
+- 管理者が読む地図 API 2 本を地図に明記。試験環境の未ログイン・閲覧者・管理者で確認し、閲覧者は settings.manage の不足で 403 になる。
+- SSRF の宛先検証と、機密・オフライン・手元モデルの宛先方針を別にした。どちらも owner の呼び出し構文が必要で、import、docstring、関数定義だけでは合格しない。推論ノードの地図は説明文でなく nodes.py の実際の呼び出しを指す。LLM provider の既存 4 関数は、先行する方針呼び出しとリダイレクト無効を要する個別扱いであり、一般 URL の宛先検証と主張しない。
+- `./deck.sh route-verify` の静的照合 1276 件。地図は 199 ルート、機能 36・API 1051。route-map・feature-map・test-catalog を正規コマンドで再生成。
+- 関連する合成フィクスチャ・静的検証 188 件が合格（ルート、機能、機密、外部出口、オフライン、OpenCode）。各生成物の --check も合格。
+- 本番環境・鍵・外部サービスは未接触。分岐の網羅や本番での接続先の監査、別作業の機密セッションや OpenCode の改修はこの PR の対象外。

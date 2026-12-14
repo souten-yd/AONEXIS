@@ -33,8 +33,10 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "local_only": ("require_local_target", "local_only=True", "require_local_for", "require_local_endpoint", "local_only"),
     "confidential": ("confidential_request_kwargs", "in_confidential_scope", "ensure_external_allowed",
                      "refuse_confidential_cloud", "protection.", "confidential"),
+    # オフライン・機密判定だけでは DNS / IP / リダイレクトの宛先検査の裏付けにならない。
     "ssrf_guard": ("guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync", "pinned_stream_sync",
-                   "ensure_external_allowed", "allowed_endpoint"),
+                   "allowed_endpoint"),
+    "destination_policy": ("check_destination",),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
     "content_fingerprint": ("content_guard", "refuse_protected_content"),
@@ -55,13 +57,21 @@ ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
 NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
                  "requests.Session", "aiohttp.ClientSession"}
-# check_destination: LLM の出口の関所（runtime_provider。機密・ローカル専用の検査のあと ensure_external_allowed を呼ぶ）
 GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
-               "pinned_stream_sync", "check_destination"}
+               "pinned_stream_sync"}
 # ensure_external_allowed は「秘密の会話・オフラインでは外へ出さない」関所で、宛先（内部アドレス・リダイレクト）は検査しない。
 # 2026-12-01 まではこれだけで出口の検査を通ったことにしていたので、素の httpx で任意の宛先へ出る呼び出しを見逃していた。
-# いまは宛先の検査（guarded_* / pinned_* / LLM の関所 check_destination）を通る呼び出しだけを「検査済み」とする
+# いまは宛先の検査（guarded_* / pinned_*）を通る呼び出しだけを「検査済み」とする
 # 出口の検査を実装する側（定義そのもの）は対象外
+# The registered LLM adapter applies a different policy. Record only the scoped,
+# reviewed calls, not every file that happens to call something named check_destination.
+POLICY_EGRESS_CALLS = {
+    ("backend/app/models_mgmt/runtime_provider.py", "post_json"),
+    ("backend/app/models_mgmt/runtime_provider.py", "OpenAICompatibleRuntimeProvider._stream_lines"),
+    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._complete_impl"),
+    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._stream_impl"),
+}
+
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
 # 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
@@ -175,6 +185,22 @@ def find_marker(text: str, markers) -> tuple[str, int] | None:
     return None
 
 
+def _call_marker(text: str, markers) -> tuple[str, int] | None:
+    """A docstring, imported name, definition or other text is not a call site."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    calls = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Call)), key=lambda node: node.lineno)
+    # Prefer transport-level evidence over a separate allow-list call in the same
+    # owner (e.g. the inference node module also validates Wake-on-LAN settings).
+    for marker in markers:
+        for node in calls:
+            if _dotted(node.func).split(".")[-1] == marker:
+                return marker, node.lineno
+    return None
+
+
 def _imported_app_files(text: str, root: Path) -> list[Path]:
     """owner のファイルが import する app の module のファイル（1 段）。"""
     try:
@@ -269,18 +295,34 @@ def unguarded_calls(path: Path, root: Path) -> list[tuple[str, int, str]]:
         return []
     out: list[tuple[str, int, str]] = []
 
-    def walk(node: ast.AST, func: ast.AST | None) -> None:
+    def scope_calls(node: ast.AST):
+        for nested in ast.iter_child_nodes(node):
+            if isinstance(nested, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(nested, ast.Call):
+                yield nested
+            yield from scope_calls(nested)
+
+    def walk(node: ast.AST, func: ast.AST | None, context: tuple[str, ...] = ()) -> None:
         for child in ast.iter_child_nodes(node):
+            scoped = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else func
+            qualified = (*context, child.name) if scoped else context
             if isinstance(child, ast.Call):
                 name = _dotted(child.func)
                 if name in NETWORK_CALLS or name.endswith(".urlopen"):
                     scope = func if func is not None else tree
-                    guarded = any(isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in GUARD_CALLS
-                                  for n in ast.walk(scope))
-                    if not guarded:
+                    calls = list(scope_calls(scope))
+                    guarded = any(_dotted(n.func).split(".")[-1] in GUARD_CALLS for n in calls)
+                    reviewed_policy = (
+                        (_rel(path, root), ".".join(context)) in POLICY_EGRESS_CALLS
+                        and any(k.arg == "follow_redirects" and isinstance(k.value, ast.Constant) and k.value.value is False
+                                for k in child.keywords)
+                        and any(_dotted(n.func) == "check_destination" and n.lineno < child.lineno for n in calls)
+                    )
+                    if not guarded and not reviewed_policy:
                         out.append((getattr(func, "name", "<module>"), child.lineno, name))
-            walk(child, inner)
+            walk(child, inner, qualified)
 
     walk(tree, None)
     return out
@@ -341,12 +383,14 @@ def check_guards(routes, root: Path) -> list[Finding]:
     for route in routes:
         texts: list[tuple[str, str]] = []
         entrance: list[tuple[str, str]] = []
+        owned: list[tuple[str, str]] = []
         for path in route.owner:
             full = root / path
             text = _read(full)
             if not text:
                 continue
             texts.append((path, text))
+            owned.append((path, text))
             for extra in _imported_app_files(text, root):
                 texts.append((_rel(extra, root), _read(extra)))
             for caller in callers.get(path, []):
@@ -354,17 +398,20 @@ def check_guards(routes, root: Path) -> list[Finding]:
         for guard in route.guards:
             markers = GUARD_MARKERS.get(guard, ())
             hit = None
-            for path, text in texts + (entrance if guard in ENTRANCE_GUARDS else []):
-                found = find_marker(text, markers)
+            needs_call = guard in {"ssrf_guard", "destination_policy"}
+            evidence = owned if needs_call else texts + (entrance if guard in ENTRANCE_GUARDS else [])
+            for path, text in evidence:
+                found = (_call_marker if needs_call else find_marker)(text, markers)
                 if found:
                     hit = (path, *found)
                     break
             if hit:
                 where = "" if hit[0] in route.owner else "（owner の import か呼び出し側）"
-                out.append(Finding(route.id, f"guard:{guard}", True, f"目印 {hit[1]}{where}", f"{hit[0]}:{hit[2]}"))
+                kind = "呼び出し" if needs_call else "目印"
+                out.append(Finding(route.id, f"guard:{guard}", True, f"{kind} {hit[1]}{where}", f"{hit[0]}:{hit[2]}"))
             else:
                 out.append(Finding(route.id, f"guard:{guard}", False,
-                                   f"主張が裏付けられない（owner とその import に {' / '.join(markers)} が無い）"))
+                                   f"主張が裏付けられない（{'owner の実行呼び出し' if needs_call else 'owner とその import'}に {' / '.join(markers)} が無い）"))
     return out
 
 
@@ -399,7 +446,7 @@ def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, a
                                        f"許可: {allowed_calls[f'{path}::{func}']}", f"{path}:{call_line}"))
                     continue
                 out.append(Finding(f"{path}::{func}", "egress_call_unguarded", False,
-                                   f"{name} が宛先の検査（guarded_* / pinned_* / check_destination）を通らない関数 {func} の中にある",
+                                   f"{name} が宛先の検査（guarded_* / pinned_*）を通らない関数 {func} の中にある",
                                    f"{path}:{call_line}"))
             continue
         if False:
@@ -539,8 +586,9 @@ def render_summary(findings: list[Finding], routes=None) -> list[str]:
     bad = sum(v[2] for v in data["kinds"].values())
     known = sum(v[1] for v in data["kinds"].values())
     lines = ["## 検証の結果（`./deck.sh route-verify`）", "",
+             "- 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。",
              f"- 検査 {total} 件: 合格 {total - bad - known}・既知の不合格 {known}・新しい不合格 {bad}",
-             "- 守りなしのルート: " + (", ".join(f"`{i}`" for i in data["unguarded"]) or "なし"),
+             "- 守りの印を付けていないルート: " + (", ".join(f"`{i}`" for i in data["unguarded"]) or "なし"),
              "", "| 検査 | 合格 | 既知の不合格 | 新しい不合格 |", "|---|---|---|---|"]
     lines += [f"| `{name}` | {v[0]} | {v[1]} | {v[2]} |" for name, v in sorted(data["kinds"].items())]
     if data["known"]:

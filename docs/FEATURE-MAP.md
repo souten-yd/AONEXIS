@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1051 本、ファイル: 1060 件、資料: 114 件、オプション機能: 33 件、ルートマップのルート: 198 本
+- 機能: 36 件、画面: 31 本、API: 1051 本、ファイル: 1060 件、資料: 114 件、オプション機能: 33 件、ルートマップのルート: 199 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 14・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -56,7 +56,7 @@
 | オプション機能の導入（`features-registry`） | - | 28 | 17 | 27 | 0 | 1 | 11 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 35 | 0 | 8 | 27 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 11 | 4 | 1 | 6 |
-| ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
+| ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 1 | 1 | 3 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 19 | 0 | 17 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 34 | 34 | 34 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 12 | 12 | 0 | 1 | 8 |
@@ -66,7 +66,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 1 | 0 | 6 | 2 |
 | 外への取得（Web 収集）（`web-egress`） | - | 7 | 18 | 10 | 0 | 3 | 12 |
 
 ## 機能ごと
@@ -399,8 +399,10 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/route-map`（`frontend/src/pages/RouteMap.tsx`）
 - API（2 本）: `/feature-map`（1）、`/route-map`（1）
 - ファイル（11 件）: `backend/app/`（5）、`frontend/src/features/routemap/`（5）、`frontend/src/pages/`（1）
+- 試験（backend 1 件）: `test_feature_map.py`
 - E2E（1 件）: `route-map.spec.ts`
 - 資料: `docs/FEATURE-MAP.md`、`docs/ROUTE-MAP.md`、`docs/route-consolidation.md`
+- ルートマップ（1 本）: `ui-api-route-maps`
 
 ### Settings（`settings`）
 
@@ -450,7 +452,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（2 本）: `/health`（1）、`/meta`（1）
 - ファイル（14 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/schemas/`（4）
-- 試験（backend 2 件）: `test_addon_relay_tasks.py`、`test_feature_map.py`
+- 試験（backend 1 件）: `test_addon_relay_tasks.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（2 本）: `ui-browser`、`ui-api-core`
 

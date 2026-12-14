@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
+- backend: 455 ファイル、5175 テスト（目的の未記入 7 ファイル）
 - E2E: 212 spec、554 テスト
 
 ## backend（backend/tests）
@@ -5987,6 +5987,10 @@
 - `test_verify_detects_a_missing_owner_file`
 - `test_verify_detects_an_unbacked_guard_claim_and_accepts_a_backed_one`
 - `test_verify_ignores_a_marker_that_is_only_in_a_comment`
+- `test_ssrf_claim_requires_destination_not_just_offline_policy`
+- `test_ssrf_guard_cannot_use_imports_docstrings_or_llm_policy`
+- `test_reviewed_provider_policy_evidence_is_not_a_generic_egress_guard`
+- `test_node_ssrf_map_evidence_is_an_actual_call_site`
 - `test_verify_finds_a_guard_through_an_imported_module`
 - `test_verify_detects_an_egress_outside_the_map_and_accepts_allowed_or_guarded`
 - `test_verify_still_checks_calls_of_an_egress_owner`
@@ -5998,6 +6002,7 @@
 - `test_verify_flags_an_egress_route_without_ssrf_guard_or_approval`
 - `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
 - `test_route_map_api_requires_admin_and_matches_the_data`
+- `test_map_apis_deny_authenticated_viewer_without_settings_permission` — 目的: ルート地図と機能地図を一般閲覧者に公開しない。根拠: 管理地図の settings.manage 境界。
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
 - `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
 - `test_ensure_external_allowed_alone_does_not_count_as_destination_check` — 目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
@@ -9071,7 +9076,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 667・試験 5729・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9141,10 +9146,10 @@
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 1 |
+| `platform-core` | 1 | 0 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
-| `route-map` | 0 | 1 |
+| `route-map` | 0 | 2 |
 | `self-update` | 4 | 104 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
