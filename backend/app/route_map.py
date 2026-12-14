@@ -482,6 +482,10 @@ ROUTES: tuple[Route, ...] = (
           ("loopback",), _o("news/cpu_llm.py"), "llm",
           "GPU を使わないので載せ替えの調停・GPU の借り受けは通らない（取り合いが起きない）。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。"
           "使用は llm-trace-record の kind=cpu_llm に残る"),
+    Route("llm-ocw-ocr-cpu", "news", "cpu_llm", "subprocess",
+          "講座の取り込み（--ocr-device cpu）の文字なし PDF のページ画像を、本体の子プロセスの CPU 専用 llama-server（PaddleOCR-VL・一時のポート）へ直接渡して文字に起こす",
+          ("loopback",), _o("simbench/ocr_cpu.py"), "llm",
+          "GPU を使わない（環境変数で隠す・--device none・-ngl 0・起動ログの検査）ので GPU の取り合いは起きない。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。回の間だけ起動し終わりに止める"),
     Route("llm-trace-record", "runtime_provider", "load_store", "file",
           "LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す",
           ("audit",), _o("models_mgmt/llm_trace.py", "models_mgmt/live_stats.py", "diagnostics/load.py", "diagnostics/loadstore.py"), "llm",

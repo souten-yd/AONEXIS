@@ -139,6 +139,7 @@ class CpuVlmServer:
     async def ask(self, prompt: str, png: bytes, job=None, *, max_tokens: int = 2048, **_kw) -> tuple[str | None, str]:
         """pdf_ingest.vlm_ask と同じ形（(答え, モデル名)・使えなければ (None, "")）。prompt は使わず PROMPT（"OCR:"）で読む。"""
         import httpx
+        from app.http_tls import shared_ssl_context
 
         if self.proc is None or self.proc.poll() is not None:
             return None, ""
@@ -146,7 +147,7 @@ class CpuVlmServer:
         body = {"model": "ocr-cpu", "max_tokens": max_tokens, "temperature": 0, "stream": False,
                 "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": PROMPT}]}]}
         try:
-            async with httpx.AsyncClient(timeout=CALL_TIMEOUT, trust_env=False) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=CALL_TIMEOUT, trust_env=False) as client:
                 r = await client.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
             if r.status_code != 200:
                 return None, ""
