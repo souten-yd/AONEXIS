@@ -66,7 +66,20 @@ export interface PersistMsg {
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
+    output_images?: { id: string; source: ReplyImageSource }[];
     memory?: { count: number; ids: number[] }; memory_created?: { created: number; pending: number } };
+}
+
+export type ReplyImageSource = "capture" | "web" | "mediaforge";
+export type ReplyImage = { id: string; source: ReplyImageSource; url: string };
+
+export function replyImages(convId: string, messageId: string, items: unknown): ReplyImage[] | undefined {
+  if (!Array.isArray(items) || !/^[0-9a-f]{16}$/.test(convId)) return undefined;
+  return items.slice(0, 4).filter((item) => item && typeof item.id === "string" && /^[0-9a-f]{64}$/.test(item.id)
+    && ["capture", "web", "mediaforge"].includes(item.source)).map((item) => ({
+      id: item.id, source: item.source,
+      url: `/api/v1/chat/conversations/${convId}/messages/${encodeURIComponent(messageId)}/images/${item.id}`,
+    }));
 }
 
 export interface ChatMedia { workspace: string; items: { path: string; kind: "image" | "video"; size: number }[] }
@@ -87,6 +100,7 @@ export interface Msg {
   media?: ChatMedia;
   /** 送った画像（表示用の URL） */
   images?: string[];
+  outputImages?: ReplyImage[];
   /** 送った圧縮ファイルの名前（OpenCode のプロジェクトへ展開した） */
   archives?: string[];
   /** OpenCode: 道具の実行と許可の問い合わせ */
@@ -156,6 +170,8 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     role: m.role,
     content: m.content,
     images: m.meta?.attachments?.map((a) => attachmentUrl(convId, a)),
+    outputImages: m.role === "assistant" && m.status === "completed"
+      ? replyImages(convId, m.id, m.meta?.output_images) : undefined,
     archives: m.meta?.archives?.map((a) => a.name),
     tools: m.meta?.tools,
     todos: m.meta?.todos,

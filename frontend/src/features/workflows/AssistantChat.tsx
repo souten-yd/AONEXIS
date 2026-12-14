@@ -41,7 +41,7 @@ import {
   type ConversationSummary,
 } from "./ConversationHistory";
 import {
-  LS_HISTORY, LS_KEY, MODES, attachmentUrl, extendTimeline, loadSettings, readHistoryCollapsed, restoreMessage, settledStatus, uploadWithProgress,
+  LS_HISTORY, LS_KEY, MODES, attachmentUrl, extendTimeline, loadSettings, readHistoryCollapsed, replyImages, restoreMessage, settledStatus, uploadWithProgress,
   type AssistantPlan, type BuildState, type GenData, type GenStats, type Msg, type PersistMsg,
 } from "./chatState";
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
@@ -525,6 +525,7 @@ export default function AssistantChat() {
             flush();
             patchMsg((m) => ({
               ...m, streaming: false, persistStatus: settledStatus(d.status),
+              outputImages: replyImages(String(d.conversation_id ?? ""), messageId, d.output_images) ?? m.outputImages,
               error: typeof d.error === "string" && d.error ? d.error : m.error, connectionState: "live",
             }));
           } else if (d.type === "error") {

@@ -321,6 +321,9 @@ def fork_conversation(
                 meta.pop(key, None)
             if meta.get("attachments"):
                 meta["attachments"] = _copy_attachments(conv_id, target.id, list(meta["attachments"]))
+            if "output_images" in meta:
+                meta["output_images"] = (assistant_images.copy(conv_id, m.id, target.id, new_ids[m.id], meta)
+                                         if m.role == "assistant" and m.status == "completed" else [])
             # 分岐先では許可に答えられない（OpenCode のセッションが別になる）
             for item in meta.get("permissions") or []:
                 if isinstance(item, dict) and item.get("status") == "pending":
@@ -399,6 +402,12 @@ def delete_message(
         db.delete(m)
     conv.updated_at = utcnow()
     db.commit()
+    for message in doomed:
+        if message.role == "assistant":
+            try:
+                assistant_images.remove(conv_id, message.id)
+            except (OSError, ValueError) as exc:
+                logger.warning("返答の画像を削除できませんでした: %s", type(exc).__name__)
     # 消した発言の添付画像も消す
     root = _attachment_root(conv_id)
     for attachment_id in images:
@@ -544,6 +553,8 @@ from app.workflows.chat_attachments import (  # noqa: E402,F401
     upload_attachment,
 )
 from app.workflows.chat_attachments import router as _attachments_router  # noqa: E402
+
+from app.workflows import assistant_images  # noqa: E402
 
 router.include_router(_attachments_router)
 
@@ -2971,6 +2982,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
         has_saved = bool(saved_content or saved_thinking or saved_timeline)
         saved_status = msg.status if msg else "failed"
         saved_error = (msg.error or "") if msg else ""
+        saved_images = (assistant_images.references(_meta_of(msg))
+                        if msg and msg.role == "assistant" and msg.status == "completed" else [])
     finally:
         db.close()
     await websocket.accept()
@@ -2990,7 +3003,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
     job = jobs.get(job_id) if job_id else None
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
-        await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error},
+        await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
+                                              "output_images": saved_images, "conversation_id": msg.conversation_id},
                                              ensure_ascii=False))
         await websocket.close()
         return
@@ -3061,16 +3075,21 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # journal切詰めがあっても表示をDBの正本へ収束させる。
         # 画面へ出す理由は発言に記録したもの（利用者向けの文）を優先する。
         final_error = ""
+        final_images: list[dict[str, str]] = []
         with SessionLocal() as final_db:
             final = final_db.get(ChatMessage, message_id)
-            if final is not None:
+            final_conv = final_db.get(Conversation, final.conversation_id) if final else None
+            if final is not None and final_conv is not None and final_conv.owner_user_id == user.id:
+                if final.role == "assistant" and final.status == "completed":
+                    final_images = assistant_images.references(_meta_of(final))
                 final_error = final.error or ""
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
                     "thinking": final.thinking or "", "timeline": _timeline_of(final), "changes": _changes_of(final),
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
-            {"type": "done", "status": job.status, "error": final_error or job.error}, ensure_ascii=False))
+            {"type": "done", "status": job.status, "error": final_error or job.error,
+             "output_images": final_images, "conversation_id": msg.conversation_id}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:
