@@ -3,6 +3,11 @@ export interface WaveSignal { name: string; wave: string; data?: string[] }
 export interface WaveInput { signal: WaveSignal[] }
 
 const MAX = 4096;
+export const MAX_DIAGRAM_REPLY = 80000;
+export const MAX_DIAGRAMS_PER_REPLY = 4;
+export function diagramFenceCount(text: string): number {
+  return (text.match(/^ {0,3}(?:`{3,8}|~{3,8})[ \t]*(?:mermaid|wavedrom)[ \t]*\r?$/gmi)?.length ?? 0);
+}
 const LABEL = /^[\p{L}\p{N} _.+\-/%:、。・（）()]{1,64}$/u;
 const suspicious = /(?:https?:|data:|javascript:|\/\/|www\.)/i;
 const safeLabel = (text: unknown): text is string => typeof text === "string" && LABEL.test(text) && !suspicious.test(text);
@@ -64,13 +69,13 @@ export function parseWave(source: string): WaveInput | null {
 }
 
 /** Match a closed top-level fence as well as the Markdown parser's code node. */
-export function closedDiagramFence(text: string, start: number, end: number, kind: DiagramKind): boolean {
-  if (text.length > 80000 || end <= start || end - start > MAX + 80) return false;
+export function closedDiagramFence(text: string, start: number, end: number, kind: DiagramKind, remaining: number): boolean {
+  if (remaining <= 0 || text.length > MAX_DIAGRAM_REPLY || end <= start || end - start > MAX + 80) return false;
   const raw = text.slice(start, end);
   const lines = raw.split(/\r?\n/);
   const open = /^ {0,3}(`{3,8}|~{3,8})[ \t]*(mermaid|wavedrom)[ \t]*$/i.exec(lines[0]);
   if (!open || open[2].toLowerCase() !== kind || lines.length < 3) return false;
   const close = /^ {0,3}(`{3,16}|~{3,16})[ \t]*$/.exec(lines[lines.length - 1]);
   if (!close || close[1][0] !== open[1][0] || close[1].length < open[1].length) return false;
-  return (text.slice(0, start).match(/^ {0,3}(?:`{3,8}|~{3,8})[ \t]*(?:mermaid|wavedrom)[ \t]*\r?$/gmi)?.length ?? 0) < 4;
+  return diagramFenceCount(text.slice(0, start)) < remaining;
 }

@@ -3067,8 +3067,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
         has_saved = bool(saved_content or saved_thinking or saved_timeline)
         saved_status = msg.status if msg else "failed"
         saved_error = (msg.error or "") if msg else ""
-        saved_images = (assistant_images.references(_meta_of(msg))
-                        if msg and msg.role == "assistant" and msg.status == "completed" else [])
+        saved_completed = bool(msg and msg.role == "assistant" and msg.status == "completed")
+        saved_images = assistant_images.references(_meta_of(msg)) if saved_completed else []
     finally:
         db.close()
     await websocket.accept()
@@ -3089,7 +3089,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
-                                              "output_images": saved_images, "conversation_id": msg.conversation_id},
+                                              "output_images": saved_images, "conversation_id": msg.conversation_id,
+                                              "reply_completed": saved_completed},
                                              ensure_ascii=False))
         await websocket.close()
         return
@@ -3161,12 +3162,14 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # 画面へ出す理由は発言に記録したもの（利用者向けの文）を優先する。
         final_error = ""
         final_images: list[dict[str, str]] = []
+        reply_completed = False
         with SessionLocal() as final_db:
             final = final_db.get(ChatMessage, message_id)
             final_conv = final_db.get(Conversation, final.conversation_id) if final else None
             if final is not None and final_conv is not None and final_conv.owner_user_id == user.id:
                 if final.role == "assistant" and final.status == "completed":
                     final_images = assistant_images.references(_meta_of(final))
+                    reply_completed = final.conversation_id == msg.conversation_id and final.job_id == job_id
                 final_error = final.error or ""
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
@@ -3174,7 +3177,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
-             "output_images": final_images, "conversation_id": msg.conversation_id}, ensure_ascii=False))
+             "output_images": final_images, "conversation_id": msg.conversation_id,
+             "reply_completed": reply_completed}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:

@@ -611,6 +611,7 @@ def test_assistant_output_image_lifecycle(admin_client):
         assert websocket.receive_json()["type"] == "snapshot"
         done = websocket.receive_json()
         assert done["type"] == "done" and done["output_images"] == [ref]
+        assert done["reply_completed"] is True
     with SessionLocal() as db:
         db.get(ChatMessage, message_id).status = "failed"
         db.commit()
@@ -618,6 +619,7 @@ def test_assistant_output_image_lifecycle(admin_client):
         websocket.receive_json()
         done = websocket.receive_json()
         assert done["type"] == "done" and done["output_images"] == []
+        assert done["reply_completed"] is False
     with SessionLocal() as db:
         db.get(ChatMessage, message_id).status = "completed"
         db.commit()
@@ -669,3 +671,47 @@ def test_assistant_output_image_lifecycle(admin_client):
     assert admin_client.delete(f"{root}/{new_conv}", headers=CSRF_HEADERS).status_code == 204
     assert not assistant_images._folder(new_conv, cloned["id"]).exists()
     assert admin_client.get(clone_path).status_code == 404
+
+
+def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypatch):
+    from types import SimpleNamespace
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    fake_job = SimpleNamespace(status="succeeded", error="", event_offset=0, event_sequence=0,
+                               events_since=lambda _: ([], 0, False))
+    monkeypatch.setattr(chat_persist.jobs, "get", lambda _: fake_job)
+
+    async def wait_events(*_, **__):
+        return 0
+
+    monkeypatch.setattr(chat_persist.jobs, "wait_events", wait_events)
+    for i, (reply_state, expected) in enumerate([
+        ("completed", True), ("canceled", False), ("unknown-state", False),
+        ("generating", False), (None, False),
+    ]):
+        message_id = f"{0x248FE7A00000000 + i:016x}"
+        with SessionLocal() as db:
+            db.add(ChatMessage(id=message_id, conversation_id=conv, role="assistant",
+                               content="iz", status=reply_state or "completed", job_id="diagram-job"))
+            db.commit()
+        if reply_state is None:
+            async def remove_reply(*_, **__):
+                with SessionLocal() as db:
+                    db.delete(db.get(ChatMessage, message_id))
+                    db.commit()
+                return 0
+
+            monkeypatch.setattr(chat_persist.jobs, "wait_events", remove_reply)
+
+        with admin_client.websocket_connect(f"/api/v1/chat/messages/{message_id}/stream") as ws:
+            assert ws.receive_json()["type"] == "snapshot"
+            event = ws.receive_json()
+            if reply_state is not None:
+                assert event["type"] == "snapshot"
+                event = ws.receive_json()
+            assert event["type"] == "done"
+            assert event["status"] == "succeeded"  # legacy UI state remains unchanged
+            assert event["reply_completed"] is expected

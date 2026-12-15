@@ -18,6 +18,12 @@ import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem } from "../knowledge/CitationMarks";
 import { ClaimEvidence } from "./ClaimEvidence";
+import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
+
+function replyDiagramBudget(msg: Msg): number {
+  return msg.role === "assistant" && !msg.streaming && msg.diagramReplyCompleted === true
+    && msg.content.length <= MAX_DIAGRAM_REPLY ? MAX_DIAGRAMS_PER_REPLY : 0;
+}
 
 // Markdown（表・見出し・コード）と TeX の式。ライブラリは回答を描くときに初めて読む。
 const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
@@ -233,6 +239,7 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     }
     steps = [];
   };
+  let diagramsLeft = replyDiagramBudget(msg);
   segments.forEach((seg, i) => {
     if (seg.k === "u") {
       const tool = tools.get(seg.id);
@@ -247,11 +254,13 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     if (seg.k === "x") {
       const text = msg.content.slice(seg.from, seg.to);
       if (!textEnd || !text.trim()) return;
+      const diagramBudget = diagramsLeft;
+      if (diagramsLeft > 0) diagramsLeft -= diagramFenceCount(text);
       flushSteps();
       blocks.push(
         <div key={`text-${i}`} data-code-text>
           <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{text}</p>}>
-            <MarkdownMessage text={text} allowDiagrams={msg.role === "assistant" && !msg.streaming && msg.persistStatus === "completed"} />
+            <MarkdownMessage text={text} diagramBudget={diagramBudget} />
           </Suspense>
         </div>,
       );
@@ -395,6 +404,13 @@ export function MessageBubble({
     ? msg.persistStatus : null;
   const textEnd = msg.timeline?.length && msg.messageId ? inlineTextEnd(msg) : 0;
   const restText = msg.content.slice(textEnd);
+  let restDiagramBudget = replyDiagramBudget(msg);
+  if (textEnd && restText && restDiagramBudget > 0) {
+    for (const seg of msg.timeline ?? []) {
+      if (seg.k === "x") restDiagramBudget -= diagramFenceCount(msg.content.slice(seg.from, seg.to));
+      if (restDiagramBudget <= 0) break;
+    }
+  }
   const assistantActions: MessageAction[] = (msg.messageId && !msg.streaming ? ["copy", "fork", "delete"] as MessageAction[] : ["copy"] as MessageAction[])
     .filter((action) => action !== "copy" || !!msg.content);
   // 中断・止めた・失敗した OpenCode の回だけ「続きから」を出す（同じセッションで残りを続けさせる）。
@@ -495,7 +511,7 @@ export function MessageBubble({
           <CitationScope sources={msg.sources} listId={msg.messageId ?? "live"}>
           <div>
             <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{restText}</p>}>
-              <MarkdownMessage text={restText} allowDiagrams={msg.role === "assistant" && !msg.streaming && msg.persistStatus === "completed"} />
+              <MarkdownMessage text={restText} diagramBudget={restDiagramBudget} />
             </Suspense>
             {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
           </div>

@@ -35,6 +35,8 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [1280, "light"], [1
         { ...row, id: "efab1234abcd1234", content: fence("wavedrom", '{"signal":[{"name":["a",{"href":"https://forbidden.invalid"},"no"],"wave":"01"}]}'), meta: {} },
         { ...row, id: "fabc1234abcd1234", content: fence("wavedrom", PWM), status: "failed", meta: {} },
         { ...row, id: "fabf1234abcd1234", content: "```mermaid\n" + GTM, meta: {} },
+        { ...row, id: "faca1234abcd1234", content: wave, status: "canceled", meta: { mode: "code" } },
+        { ...row, id: "facb1234abcd1234", content: wave, status: "unknown-state", meta: {} },
       ] } }));
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.goto("/assistant");
@@ -78,3 +80,47 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [1280, "light"], [1
     await expect(page.locator("[data-technical-diagram]")).toHaveCount(2);
   });
 }
+
+test("live diagrams require database completion; OpenCode uses one reply-wide budget", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await presetExpert(page, true);
+  await page.addInitScript(id => localStorage.setItem("cd-chat-conversation", id), convId);
+  const wave = fence("wavedrom", PWM);
+  const multi = Array(5).fill(wave).join("\n");
+  const timeline = Array.from({ length: 4 }, (_, i) => ({ k: "x", from: i * (wave.length + 1), to: i * (wave.length + 1) + wave.length }));
+  const oversized = wave + "\n" + "余".repeat(80001) + "\n";
+  const cases = [
+    { id: "11111aaaaaaabbbb", status: "generating", completed: true, content: multi, timeline },
+    { id: "22222aaaaaaabbbb", status: "generating", completed: false, content: wave, timeline: [] },
+    { id: "33333aaaaaaabbbb", status: "generating", content: wave, timeline: [] },
+    { id: "44444aaaaaaabbbb", status: "completed", content: oversized, timeline: [{ k: "x", from: 0, to: wave.length }, { k: "x", from: wave.length, to: oversized.length }] },
+  ];
+  let active = cases[0];
+  await page.route(`**/api/v1/chat/conversations/${convId}/messages`, route => route.fulfill({
+    json: { conversation: { id: convId, title: "完了状態の試験" }, messages: [active, cases[3]].map(c => ({
+      role: "assistant", id: c.id, status: c.status, content: "", thinking: "",
+      job_id: c.status === "generating" ? c.id : null, meta: { mode: "code", timeline: c.timeline },
+      ...(c.status === "completed" ? { content: c.content } : {}),
+    })) },
+  }));
+  const observed = new Set<string>();
+  await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, ws => {
+    const c = cases.find(item => ws.url().includes(item.id));
+    if (!c) return;
+    observed.add(c.id);
+    ws.send(JSON.stringify({ type: "snapshot", content: c.content, thinking: "", timeline: c.timeline }));
+    ws.send(JSON.stringify({ type: "done", status: "succeeded", conversation_id: convId, reply_completed: c.completed }));
+  });
+  for (const c of cases.slice(0, 3)) {
+    active = c;
+    await page.goto("/assistant");
+    await expect.poll(() => observed.has(c.id)).toBe(true);
+    const cards = page.locator("[data-technical-diagram]");
+    if (c.completed) await expect(cards).toHaveCount(4);
+    else {
+      await expect.poll(() => page.locator("pre").filter({ hasText: PWM }).count()).toBeGreaterThanOrEqual(2);
+      await expect(cards).toHaveCount(0);
+    }
+  }
+});
