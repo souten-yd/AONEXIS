@@ -201,7 +201,7 @@ ROUTES: tuple[Route, ...] = (
           _o("features/router.py", "addons/router.py"), "ui"),
     Route("ui-api-chat", "frontend", "assistant", "api", "チャットの発言・会話・添付・音声入力・ストリーム", ("auth", "confidential"),
           _o("workflows/chat_router.py", "workflows/chat_persist.py", "workflows/asr.py"), "ui",
-          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合し、クラウドなどへの転送・再送は行わない"),
+          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合し、クラウドなどへの転送・再送は行わない。鍵つきチャットは送信前にローカル宛先を確定し、外部を選んでいればローカル Auto、確定できなければ拒否する。画面上の表示同期とは別。現行の鍵つき OpenCode はサーバー側で拒否する。鍵つき Noesis の全許可資料への参照と隔離 OpenCode は docs/PROTECTED-KNOWLEDGE-ROUTES.md の未有効化の設計を参照"),
     Route("ui-api-companion", "frontend", "backend", "api", "コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し", ("auth", "audit"),
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
@@ -273,7 +273,7 @@ ROUTES: tuple[Route, ...] = (
           "ニュースの DB の訳 summary_ja・横断 federated（Noesis へ問うかの守り・重複の除き）・reranker（rag._rerank・上位 30 件・使えなければ飛ばす）。種類ごとに引いて RRF・1 ページの 1 種類の上限で偏りを防ぐ。"
           "守る資料（案件・アイデア・未公開の特許・購入した規格・confidential）は手元の結果にだけ出す。上位か範囲に秘密（アイデア・案件・規格）があれば Noesis へは問わない（federated.noesis_allowed・protection.is_secret_doc）。購入した本（local_only）だけなら問う（2026-12-12）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"
           "欄の索引の更新は取り込みの後段（knowledge/intake.write・ニュースの取り込み → search_index.after_write・少し待ってまとめて差分だけ）。検索のときは分野の DB の印を比べるだけ。意味の検索（埋め込み）は 0.35 秒まで待ち、間に合わなければ語の結果を先に返して埋め込みは覚える。上位の文書から書誌の関係を 1 段だけ足せる（related。特許の「公報」・Flow の「資料」が使う）。訳した英語の語は欄の索引・手元の FTS・ニュースの索引（terms_en・重み 0.7）にも引く（日→英の橋・2026-12-03 評価）。題名が問いと同じ候補（名指しの物・製品名）は 1 位ぶん加点する（NAME_BOOST・完全一致だけ。2026-12-03 段 2 評価で物の MRR 0.14→0.90）。会話の置き場（chat-<会話ID>・kind=conversation）は横断検索・一般の分野の検索へ出さない（include_conversations も無効。今の会話の添付だけ bound で引ける）。会話の答え・検索の資料・Deep のレポートは会話コレクションへ自動登録しない（2026-12-05・添付だけ。Deep・調べた答えは「調査」へ）。溜まった自動の物は deck.sh knowledge-chat-autosave（dry-run 既定・--apply でごみ箱）。問いの語で種類の重みを変える。"
-          "consumer=cloud（MCP）は documents.allowed_for で守る資料・機密を外す。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
+          "consumer=cloud（MCP）は documents.allowed_for で守る資料・機密を外す。鍵つき AI 会話で Noesis の全許可資料を横断できるという意味ではない。鍵つき会話向け経路は docs/PROTECTED-KNOWLEDGE-ROUTES.md に別記し、一般検索と共用しない。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
     Route("llm-search-translate", "knowledge", "runtime_provider", "gateway", "検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない）",
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),
@@ -540,7 +540,7 @@ ROUTES: tuple[Route, ...] = (
           "中身は串刺し検索のエンジン（search-unified。cloud 扱い）。件数＋最大 5 行と上位の骨格。Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
     Route("mcp-noesis", "mcp", "news_hub", "mcp", "Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
-          "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
+          "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限。今後も公開用の道具のまま。鍵つきローカル LLM 専用の Noesis アクセスに流用しない",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
           _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py",
@@ -1002,7 +1002,7 @@ ROUTES: tuple[Route, ...] = (
           "管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない"),
     Route("ext-feature-install", "backend", "pkg_registry", "subprocess", "機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要）",
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
-    Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
+    Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）。この連携だけでは鍵つき会話の利用者権限は証明しない",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
           _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
           "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この ControlDeck の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5220 テスト（目的の未記入 7 ファイル）
-- E2E: 219 spec、571 テスト
+- backend: 457 ファイル、5221 テスト（目的の未記入 7 ファイル）
+- E2E: 220 spec、572 テスト
 
 ## backend（backend/tests）
 
@@ -897,6 +897,7 @@
 - `test_assistant_output_image_lifecycle` — 出力は正しい完了済み返答からだけ読め、分岐で保持され、発言削除で消える。
 - `test_diagram_readiness_comes_from_owned_reply_not_job`
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
+- `test_context_usage_survives_live_websocket_events`
 
 ### backend/tests/test_chat_queue.py
 
@@ -7680,6 +7681,12 @@
 - workspace result card: ask about a diff line, review (${width}px ${scheme})
 - no ask rows or review button while the assistant is generating
 
+### frontend/e2e/assistant-ime.spec.ts
+
+目的: Tests browser events with Japanese pre-edit and commit; not the physical iOS keyboard.
+
+- composition Enter never submits the ${confidential ?
+
 ### frontend/e2e/assistant-knowledge-citations.spec.ts
 
 目的: 目的: 完了したAI返信のKnowledge文献を実際の番号・一覧・復元から参照する。 対象: file:frontend/src/features/workflows/ChatMessage.tsx
@@ -9183,7 +9190,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 676・試験 5791・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 432）
+- 試験ファイル 677・試験 5793・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 433）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9235,7 +9242,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 52 |
+| `assistant` | 7 | 53 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
