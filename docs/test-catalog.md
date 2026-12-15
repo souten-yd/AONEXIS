@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5225 テスト（目的の未記入 7 ファイル）
-- E2E: 219 spec、567 テスト
+- backend: 457 ファイル、5233 テスト（目的の未記入 7 ファイル）
+- E2E: 220 spec、572 テスト
 
 ## backend（backend/tests）
 
@@ -1643,6 +1643,12 @@
 - `test_data_index_default_root_missing_auth_and_rate_limit` — root の既定は /apps/<id>/data（chaoshead は /）。素材の無い・知らない・device でないアプリは 404。鍵なしは 401/403。毎分の上限を超えると 429 と Retry-After。
 - `test_data_index_last_lists_only_existing_in_order` — 見出しの last= は表（sd_last）の並びのまま、置き場に実在する物だけ。無ければ last=（空）。本文の並びは昇順のまま。
 - `test_paired_import_puts_bin_and_data_together` — data 付きの Release は、素材の root の項目だけを置き場へ入れ（apps/・INSTALL.txt は除く）、目録を作り直し、bin も公開する。
+- `test_same_version_new_board_requires_known_installed_zip`
+- `test_paired_new_release_missing_other_board_keeps_shared_data`
+- `test_paired_snapshot_failure_preserves_material`
+- `test_paired_receipt_skips_legacy_zip_without_catalog_crc`
+- `test_same_release_bin_repair_preserves_admin_data_override`
+- `test_no_receipt_upgrade_preserves_existing_material_until_new_release`
 - `test_paired_import_rejects_mismatch_and_changes_nothing` — sha256・files・bytes・manifest.json/manifest.bin の catalogCrc の不一致・zip slip は 422 で、置き場も bin も変わらず、一時の物が残らない。
 - `test_paired_import_symlink_is_rejected` — 素材の zip に symlink があれば拒否する（既存の import_zip と同じ検査）。対象: file:backend/app/companion/appdata.py
 - `test_paired_import_rolls_back_data_when_publish_fails` — bin の公開が失敗したら、置き場（と目録）を古い物へ戻す。
@@ -1706,6 +1712,8 @@
 - `test_m5os_bad_release_leaves_both_legacy_and_elf_versions_intact`
 - `test_elf_only_release_import_does_not_advertise_a_legacy_bin`
 - `test_cores3_only_release_preserves_existing_watch_bin_without_offering_watch_elf` — CoreS3-only Companion updates must not offer a persistent update on StopWatch.
+- `test_mixed_release_receipt_retries_and_skips_unavailable_kind`
+- `test_receipt_repairs_equal_size_elf_corruption`
 
 ### backend/tests/test_companion_saves.py
 
@@ -7826,6 +7834,16 @@
 
 - secret lock button in the top bar (${label}, ${scheme})
 
+### frontend/e2e/assistant-secret-model-auto.spec.ts
+
+目的: **未記入**
+
+- locked model agrees with settings, send and queue (${name})
+- new secret draft with a cloud selection creates the protected conversation before routing
+- a failed protected model-list request cannot expose the open picker
+- a selected external OpenCode model also displays local Auto after locking
+- an unconfirmed existing conversation cannot send, even when privacy loading fails
+
 ### frontend/e2e/assistant-team-conversation.spec.ts
 
 目的: 目的: 会話から AI チームへ（CT1）。会話の入力欄の上に、その会話から頼んだチームのカードを出す。 - 下書き: 依頼書を読む・直す・「この内容で任せる」（直した文を送る）・「やめる」。押すまで走らない。 - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。 - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。 ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。 AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
@@ -7999,7 +8017,7 @@
 
 ### frontend/e2e/companion-apps.spec.ts
 
-目的: 目的: 設定 › アカウント › コンパニオン機器の「時計のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。 コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。M5OS ELF のみは従来の版と区別する。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
+目的: 目的: 設定 › アカウント › コンパニオン機器の「配布中のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。 コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。M5OS ELF のみは従来の版と区別する。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
 
 - shows the app versions per board
 
@@ -9184,7 +9202,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 676・試験 5792・目的の未記入 2（ラベル無しの従来の説明 193・対象を書いていない 432）
+- 試験ファイル 677・試験 5805・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 433）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9236,7 +9254,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 52 |
+| `assistant` | 7 | 53 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
