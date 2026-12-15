@@ -537,7 +537,11 @@ def _records() -> list[dict]:
 
 
 def display_name(record: dict) -> str:
-    return f"{FAMILY_LABEL.get(str(record.get('family')), str(record.get('family')))} · {record.get('tier')}"
+    family = str(record.get("family"))
+    label = FAMILY_LABEL.get(family, family)
+    if family == "deepseek":
+        label += "-1214" if str(record.get("setup_id")).startswith("deepseek-1214-") else "-1017"
+    return f"{label} · {record.get('tier')}"
 
 
 def _apply_vram_margin(record: dict) -> Path:
@@ -1190,8 +1194,11 @@ def catalog(folder: str = "") -> dict:
         missing = [f for f in files if f.get("required") and not f.get("present")]
         if path is not None:
             item.update(_download_plan(item, path))
+        tier = item["tier"]
+        if item["setup_id"].startswith("deepseek-1214-"):
+            tier = "1214-" + tier
         item.update(
-            alias=_alias_for(item["family"], item["tier"]), registered=registered.get(item["setup_id"], ""),
+            alias=_alias_for(item["family"], tier), registered=registered.get(item["setup_id"], ""),
             missing_gb=round(sum(int(f.get("size") or 0) for f in missing) / 1e9, 1),
             ready=bool(path and files and not missing and not item.get("error") and not item.get("blockers")
                        and not item.get("folder_error") and item.get("published", True)))
@@ -1212,6 +1219,13 @@ def clear_catalog_cache() -> None:
     _catalog_cache.update(at=0.0, data=None, failed_at=0.0)
 
 
+def addition_catalog(folder: str = "") -> dict:
+    """新規追加には 1214 だけを出す。1017 の更新や削除には元の catalog が必要。"""
+    data = catalog(folder)
+    return {**data, "quants": [q for q in data["quants"] if q["family"] != "deepseek"
+                               or q["setup_id"].startswith("deepseek-1214-")]}
+
+
 def catalog_cached(*, refresh: bool = False) -> dict:
     """`catalog()`（folder なし）を覚えて返す。読めなければ MayaError（失敗後 10 分は試さず同じ失敗を返す）。"""
     now = time.time()
@@ -1222,7 +1236,7 @@ def catalog_cached(*, refresh: bool = False) -> dict:
     if now - _catalog_cache["failed_at"] < _CATALOG_FAILED_RETRY_S:
         raise MayaError("Mayaの量子化一覧を読めません（少し前に失敗したので、しばらく試しません）")
     try:
-        data = catalog()
+        data = addition_catalog()
     except Exception:
         _catalog_cache["failed_at"] = time.time()
         raise
@@ -1480,7 +1494,7 @@ def _download_root(item: dict, folder: Path) -> Path:
 
 def _wanted(item: dict) -> list[dict]:
     """The files a download fetches: the required ones and the quant's own drafter."""
-    return [f for f in item.get("files") or [] if f.get("required") or f.get("what") == "drafter"]
+    return [f for f in item.get("files") or [] if f.get("required") or f.get("download") or f.get("what") == "drafter"]
 
 
 def _download_plan(item: dict, folder: Path) -> dict:
@@ -1576,6 +1590,7 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
     hf._validate_repo(repo)
     hf._validate_files([rel for rel, _t, _s in pending])
     revision = str(item.get("revision") or "main")
+    sources = {Path(f["path"]): f for f in _wanted(item)}
     known = [size for _r, _t, size in pending]
     total = sum(known) if all(known) else int(float(plan.get("download_gb") or 0) * 1e9)
 
@@ -1589,7 +1604,13 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
     async with hf._client(None, with_auth=False) as client:
         for index, (rel, target, size) in enumerate(pending, 1):
             await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
-            url = f"{hf.HF_RESOLVE}/{repo}/resolve/{revision}/{rel}"
+            source_file = sources[target]
+            file_repo = source_file.get("repo", repo)
+            file_revision = source_file.get("revision", revision)
+            hf._validate_repo(file_repo)
+            if "revision" in source_file and not re.fullmatch(r"[0-9a-f]{40}", file_revision):
+                raise MayaError("Maya のファイルの revision が不正です")
+            url = f"{hf.HF_RESOLVE}/{file_repo}/resolve/{file_revision}/{rel}"
             try:
                 done += await hf._download_file(
                     progress, client, url, target, label=f"{display_name(item)} {target.name}（{index}/{len(pending)} ファイル目）",

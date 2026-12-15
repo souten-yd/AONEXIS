@@ -538,14 +538,14 @@ async def maya_existing(request: Request,
 def maya_catalog(folder: str = "", user: User = Depends(require_permission("settings.manage"))):
     from app.models_mgmt import maya_s
     try:
-        return maya_s.catalog(folder)
+        return maya_s.addition_catalog(folder)
     except (maya_s.MayaError, ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class MayaRegisterBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    setup_id: str = Field(pattern=r"^[a-z0-9.-]{3,60}$")
+    setup_id: str = Field(pattern=r"^[a-z0-9._-]{3,60}$")
     folder: str = Field(min_length=1, max_length=4096)
     context: int = Field(default=65536, ge=1024, le=1048576)
     gpu_index: int = Field(default=0, ge=0, le=15)
@@ -601,7 +601,7 @@ def maya_unregister(alias: str, request: Request, delete_files: bool = False,
 
 class MayaDownloadBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    setup_id: str = Field(pattern=r"^[a-z0-9.-]{3,60}$")
+    setup_id: str = Field(pattern=r"^[a-z0-9._-]{3,60}$")
     folder: str = Field(min_length=1, max_length=4096)
     context: int = Field(default=65536, ge=1024, le=1048576)
     gpu_index: int = Field(default=0, ge=0, le=15)

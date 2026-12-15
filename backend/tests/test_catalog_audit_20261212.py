@@ -57,7 +57,8 @@ def test_maya_row_shape_comes_from_probe(maya):
     row = rows["glm-maya-m"]
     assert (row.repo, row.size_gib, row.memory_gib, row.acquire, row.supported) == (
         "peasantsmith/GLM-5.3-Flash-Maya-GGUF", 116.0, 116.0, "maya", True)
-    assert rows["deepseek-maya-xs"].registered == "maya-deepseek-xs"
+    assert "deepseek-maya-xs" not in rows  # 1017 は登録済みでも新規追加に出さない
+    assert next(q for q in maya_s.catalog()["quants"] if q["setup_id"] == "deepseek-maya-xs")["registered"] == "maya-deepseek-xs"
     api = row.api_row("fits")
     assert api["source_url"] == "https://huggingface.co/peasantsmith/GLM-5.3-Flash-Maya-GGUF"
     assert api["checked"] is None
