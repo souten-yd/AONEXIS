@@ -54,7 +54,8 @@ test("completed Knowledge D citations are owner reply scoped; Web R and unknown 
   await expect(page.getByRole("button",{name:"出典 R1",exact:true})).toHaveCount(1);
   await expect(page.getByRole("button",{name:"出典 D1, R1",exact:true})).toHaveCount(1);
   await expect(page.getByRole("button",{name:/出典 .*D3/})).toHaveCount(0);
-  await expect(page.getByText("[3] では 3 は未確定。",{exact:true})).toBeVisible();
+  await expect(page.locator("p").filter({has:page.getByRole("button",{name:"出典 D1, R1",exact:true})}))
+    .toContainText("[3] では 3 は未確定。");
   await expect(page.getByText("停止資料は表示しない")).toHaveCount(0);
   await d2mark.click();
   const card = page.getByTestId("cite-card");
