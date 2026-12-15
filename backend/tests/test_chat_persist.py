@@ -731,14 +731,16 @@ def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypa
             assert event["knowledge_sources"] == ([source] if expected else [])
 
 
-@pytest.mark.parametrize("route", ["local", "cloud", "denied"])
+@pytest.mark.parametrize("route", ["local", "cloud", "denied", "failed", "stopped"])
 def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_client, monkeypatch, route):
     """Send, search real synthetic book index twice, then check owner WS and persisted reply."""
+    import json
     from fastapi.testclient import TestClient
     from app.bootstrap import create_admin
     from app.database import SessionLocal
     from app.knowledge import context, store
     from app.main import app
+    from app.models import ChatMessage
     from app.models_mgmt.runtime_provider import RuntimeChunk
     from app.security import chat_local
     from app.workflows import chat_persist as cp
@@ -764,17 +766,27 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
         return 32768
 
     requests = []
+    during = []
     class Provider:
         tools_verified = True
         async def stream_chat(self, req, request_id=None):
             calls = [m for m in req.messages if m["role"] == "tool"]
             requests.append((req.local_only, calls))
             n = len(calls)
+            if n:
+                with SessionLocal() as db:
+                    row = db.query(ChatMessage).filter_by(conversation_id=conv, role="assistant").one()
+                    during.append("knowledge_sources" in json.loads(row.meta_json))
+
             if n < 2:
                 target = [query, f"『{title}』の目次"][n]
                 yield RuntimeChunk("tool_call", tool_calls=[{"id": f"fixture-{n}", "name": "search_knowledge",
                     "arguments": f'{{"query":"{target}"}}'}])
             else:
+                if route == "failed":
+                    raise RuntimeError("synthetic transport returned failure after both results")
+                if route == "stopped":
+                    raise asyncio.CancelledError()
                 yield RuntimeChunk("content", content="章構成です。[D1] [D2] [D99]")
         async def cancel(self, request_id):
             return False
@@ -799,12 +811,16 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
             events.append(event)
             if event["type"] == "done":
                 break
-    if route == "denied":
-        assert event["status"] == "failed" and event["reply_completed"] is False
+    assert during and not any(during)
+    if route in {"denied", "failed", "stopped"}:
+        assert event["status"] in {"failed", "canceled", "cancelled"} and event["reply_completed"] is False
         assert event["knowledge_sources"] == []
         restored = admin_client.get(f"{api}/{conv}/messages").json()["messages"][-1]
         assert "knowledge_sources" not in restored["meta"]
-        assert all("Chapter two protected evidence" not in c["content"] for _, calls in requests for c in calls)
+        with SessionLocal() as db:
+            assert "knowledge_sources" not in json.loads(db.get(ChatMessage, msg).meta_json)
+        received_protected = any("Chapter two protected evidence" in c["content"] for _, calls in requests for c in calls)
+        assert received_protected is (route != "denied")
         return
     if route == "cloud":
         assert event["status"] == "succeeded"

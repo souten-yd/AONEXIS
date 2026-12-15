@@ -1404,6 +1404,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     provider = await asyncio.to_thread(provider_for_base_url, base_url)
     request_id = job.id
     buf = {"content": "", "thinking": "", "last_ckpt": 0.0, "meta": {}}
+    knowledge_sources: list[dict] = []  # display-only evidence, held until the successful DB checkpoint
 
     def checkpoint(final: bool = False, status: str = "generating", error: str = "") -> None:
         db = SessionLocal()
@@ -1419,8 +1420,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     assistant_images.remove(conv_id, assistant_id)
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
-            if buf["meta"]:
-                m.meta_json = json.dumps(buf["meta"], ensure_ascii=False)
+            meta = {**buf["meta"]}
+            if final and status == "completed" and knowledge_sources:
+                meta["knowledge_sources"] = knowledge_sources
+            # An unsuccessful terminal checkpoint must remove any earlier display
+            # excerpts without dropping unrelated metadata from ordinary live snapshots.
+            if meta or (final and "knowledge_sources" in _meta_of(m)):
+                m.meta_json = json.dumps(meta, ensure_ascii=False)
             if error:
                 m.error = error[:2000]
             db.commit()
@@ -2277,7 +2283,6 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
         searx = research_tools.searx_for(params, base_url, model)
         web_sources: list[dict] = []
-        knowledge_sources: list[dict] = []
 
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
@@ -2462,9 +2467,6 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             "protected_doc": protection.sources_protected([evidence]),
                             "excerpt": excerpts.get(label, ""),
                         })
-                    if knowledge_sources:
-                        # Keep Web references, handoff hints, and autosave inputs unchanged.
-                        buf["meta"]["knowledge_sources"] = knowledge_sources
                     if await asyncio.to_thread(_used_patent_collection, record):
                         # 特許のナレッジを使った回 = 特許の流れ。この会話から作る記憶は protected
                         owner = params.get("owner_user_id")

@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 457 ファイル、5220 テスト（目的の未記入 7 ファイル）
-- E2E: 217 spec、563 テスト
+- E2E: 217 spec、564 テスト
 
 ## backend（backend/tests）
 
@@ -7919,6 +7919,7 @@
 - 出典の印: 押す → 小窓 → 出典へ移動・一覧の項目へ・根拠なしの ?（${width}px）
 - DeepResearch のレポート: [1]・[1, 2] が印になり、小窓・一覧の項目へ・根拠なしの ?（${width}px）
 - 調査の主張: 未検証の数値は「未」の印、根拠なしの数値は「?」（${width}px）
+- mixed named citation families do not infer a naked number
 
 ### frontend/e2e/client-id.spec.ts
 
@@ -9165,7 +9166,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 674・試験 5783・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
+- 試験ファイル 674・試験 5784・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

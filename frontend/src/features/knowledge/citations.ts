@@ -56,24 +56,32 @@ export function numberMatches(text: string): { index: number; text: string }[] {
   return out;
 }
 
-/** 印の中身を番号の並びにする。"R1, 3" → ["R1","R3"]。 */
-export function parseCitationIds(inner: string, numeric = false): string[] {
-  const parts = inner.split(/[,、，・]/).map((p) => p.trim()).filter(Boolean);
-  // 数字で始まる印（[1, 3]）は一覧の番号のまま。R で始まる印の後ろの数字（[R1, 3]）は R を補う
+/** Match a single explicit family for shorthand; mixed families leave a plain number literal. */
+function citationParts(inner: string, numeric: boolean): { ids: string[]; ambiguous: string[] } {
+  const parts = inner.split(/[,、，・]/).map(p => p.trim().toUpperCase()).filter(Boolean);
   const bare = numeric && /^\d/.test(parts[0] ?? "");
+  const families = new Set(parts.filter(p => /^[DR]/.test(p)).map(p => p[0]));
+  const mixed = families.size > 1;
   const prefix = parts[0]?.startsWith("D") ? "D" : "R";
-  const ids = parts.map((p) => (/^\d/.test(p) && !bare ? `${prefix}${p}` : p.toUpperCase()));
-  return [...new Set(ids)];
+  const ids: string[] = [], ambiguous: string[] = [];
+  for (const p of parts) {
+    if (!/^\d/.test(p) || bare) ids.push(p);
+    else if (mixed) ambiguous.push(p);
+    else ids.push(`${prefix}${p}`);
+  }
+  return { ids: [...new Set(ids)], ambiguous };
+}
+
+export function parseCitationIds(inner: string, numeric = false): string[] {
+  return citationParts(inner, numeric).ids;
 }
 
 /** 本文中の印の一覧（位置つき）。 */
-export function citationMatches(text: string, numeric = false): { index: number; end: number; raw: string; ids: string[] }[] {
-  const out: { index: number; end: number; raw: string; ids: string[] }[] = [];
-  for (const m of text.matchAll(new RegExp(citeSrc(numeric), "g"))) {
+export function citationMatches(text: string, numeric = false): { index: number; end: number; raw: string; ids: string[]; ambiguous: string[] }[] {
+  return Array.from(text.matchAll(new RegExp(citeSrc(numeric), "g")), m => {
     const index = m.index ?? 0;
-    out.push({ index, end: index + m[0].length, raw: m[0], ids: parseCitationIds(m[1], numeric) });
-  }
-  return out;
+    return { index, end: index + m[0].length, raw: m[0], ...citationParts(m[1], numeric) };
+  });
 }
 
 /** 文の切れ目（終わりの位置の並び）。句点・？！・改行・「. 」のあとに続く印は、前の文に付ける（「…です。[R1]」）。 */
@@ -113,8 +121,8 @@ export function annotate(text: string, opt: AnnotateOptions): Seg[] {
   const cites = citationMatches(text, opt.numeric);
   const nums = opt.numbers ? numberMatches(text) : [];
   const ends = sentenceEnds(text, opt.numeric);
-  const events: { at: number; end: number; kind: "cite" | "num"; ids?: string[]; raw: string }[] = [];
-  for (const c of cites) events.push({ at: c.index, end: c.end, kind: "cite", ids: c.ids, raw: c.raw });
+  const events: { at: number; end: number; kind: "cite" | "num"; ids?: string[]; ambiguous?: string[]; raw: string }[] = [];
+  for (const c of cites) events.push({ at: c.index, end: c.end, kind: "cite", ids: c.ids, ambiguous: c.ambiguous, raw: c.raw });
   const sentenceOf = (pos: number) => { const i = ends.findIndex((e) => pos < e); return i < 0 ? ends.length - 1 : i; };
   const hasCite = new Set(cites.filter((c) => c.ids.some(opt.known)).map((c) => sentenceOf(c.index)));
   for (const n of nums) {
@@ -139,6 +147,7 @@ export function annotate(text: string, opt: AnnotateOptions): Seg[] {
       const start = si === 0 ? 0 : ends[si - 1];
       const near = numberMatches(text.slice(start, ev.at)).map((n) => n.text);
       out.push({ t: "cite", ids, near, raw: ev.raw });
+      if (ev.ambiguous?.length) out.push({ t: "text", s: ` [${ev.ambiguous.join(", ")}]` });
       pos = ev.end;
       tight = true;
     } else {
