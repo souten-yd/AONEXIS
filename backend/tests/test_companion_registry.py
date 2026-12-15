@@ -513,3 +513,23 @@ def test_mixed_release_receipt_retries_and_skips_unavailable_kind(admin_client, 
     apps._checked.clear()
     assert mid in apps.refresh("stopwatch", m5os=True)
     assert any(u.endswith(".elf") for u in gh["urls"][n:])
+
+
+def test_receipt_repairs_equal_size_elf_corruption(admin_client, gh):
+    from app.companion import elf_assets
+    from tests.test_companion import _auth, _pair
+
+    repo, mid = _release_m5os(gh, legacy=False, elf_boards=("cores3",))
+    assert admin_client.post("/api/v1/companion/apps/register", json={"url": repo}, headers=H).json()["imported"]
+    auth = _auth(_pair(admin_client)["key"])
+    route = "/api/v1/companion/device/apps?kind=m5os&board=cores3"
+    url = admin_client.get(route, headers=auth).json()["apps"][0]["elf"]["url"]
+    [elf] = list(elf_assets.root(mid).glob("*.elf"))
+    data = elf.read_bytes()
+    elf.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    assert admin_client.get(url, headers=auth).status_code == 404
+    n = len(gh["urls"])
+    checked = admin_client.post("/api/v1/companion/apps/check", headers=H).json()["results"]
+    assert next(x for x in checked if x["id"] == mid)["imported"] is True
+    assert sum(u.endswith(".elf") for u in gh["urls"][n:]) == 1
+    assert admin_client.get(url, headers=auth).content == data

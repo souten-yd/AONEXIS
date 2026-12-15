@@ -1393,6 +1393,24 @@ def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir
     assert state2["zip_fetches"] == 1
 
 
+def test_paired_receipt_skips_legacy_zip_without_catalog_crc(admin_client, app_data, fw_dir, monkeypatch):
+    from app.companion import appdata, apps
+
+    state, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234)
+    route = "/api/v1/companion/apps/chaoshead/import"
+    assert admin_client.post(route, headers=CSRF_HEADERS).status_code == 200
+    assert state["zip_fetches"] == 1
+    apps._checked.clear()
+    assert "chaoshead" not in apps.refresh("stopwatch")
+    assert admin_client.post(route, headers=CSRF_HEADERS).status_code == 200
+    assert state["zip_fetches"] == 1
+    (appdata.root("chaoshead") / "ChaosHead/img/a.bin").write_bytes(b"Z" * 100)
+    appdata.write_index("chaoshead")
+    assert admin_client.post(route, headers=CSRF_HEADERS).status_code == 200
+    assert state["zip_fetches"] == 2
+    assert (appdata.root("chaoshead") / "ChaosHead/img/a.bin").read_bytes() == b"A" * 100
+
+
 @pytest.mark.parametrize("kw", [
     {"sha_ok": False}, {"files": 99}, {"total": 5}, {"json_crc": 7}, {"bin_crc": 7},
     {"extra": {"ChaosHead/../evil": b"x"}}, {"entries": {"ChaosHead/../../evil": b"x"}},
