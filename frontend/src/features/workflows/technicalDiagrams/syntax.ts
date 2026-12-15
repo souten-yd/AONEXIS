@@ -47,7 +47,9 @@ export function flowRenderSource(source: string): string | null {
   }
   let edges = 0;
   for (const line of rows.slice(1)) {
-    const pieces = line.split(" --> ");
+    // Admit only these two operator tokens; an unrecognized expression is
+    // never forwarded. A > is not allowed in any accepted plain label.
+    const pieces = line.split(/[ \t]+(-->|-\.->)[ \t]*/);
     const left = node(pieces[0]);
     if (!left) return null;
     if (pieces.length === 1) {
@@ -55,11 +57,12 @@ export function flowRenderSource(source: string): string | null {
       out.push(left);
       continue;
     }
-    if (pieces.length !== 2 || ++edges > 24) return null;
-    const caption = /^\|([^|]+)\|\s*(.+)$/.exec(pieces[1]);
-    const target = node(caption ? caption[2] : pieces[1]);
-    if (!target || (caption && !safeLabel(caption[1]))) return null;
-    out.push(`${left} --> ${caption ? `|${caption[1]}|` : ""}${target}`);
+    if (pieces.length !== 3 || ++edges > 24) return null;
+    const caption = /^\|(?:"([^"|]+)"|([^"|]+))\|[ \t]*(.+)$/.exec(pieces[2]);
+    const label = caption ? caption[1] ?? caption[2] : null;
+    const target = node(caption ? caption[3] : pieces[2]);
+    if (!target || (caption && !safeLabel(label))) return null;
+    out.push(`${left} ${pieces[1]} ${label === null ? "" : `|"${label}"|`}${target}`);
   }
   return nodes.size > 0 && nodes.size <= 18 ? out.join("\n") : null;
 }

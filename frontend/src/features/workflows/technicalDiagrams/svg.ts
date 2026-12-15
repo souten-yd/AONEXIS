@@ -19,6 +19,7 @@ const CSS = [
   // Mermaid positions label rows at x=0 relative to the node center.
   ".flowchart .node .label text{text-anchor:middle}",
   ".flowchart-link,.edgePath path,path.path{fill:none;stroke:#334155;stroke-width:1.5px}",
+  ".flowchart-link.edge-pattern-dotted{stroke-dasharray:3 3}",
   "marker path{fill:#334155;stroke:#334155}",
   ".s1,.s2,.s3,.s4,.s16{fill:none;stroke:#0f172a;stroke-width:1.1px}",
   ".s3{stroke-dasharray:1 3}",

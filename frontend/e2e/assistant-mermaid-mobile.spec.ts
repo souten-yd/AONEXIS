@@ -1,5 +1,5 @@
-/** 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行だけを許可する。
- * 評価: 実際のSVG別行、図の中だけのスクロール、原文維持、HTML拒否、保存と再読込。
+/** 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行とラベル付き点線を許可する。
+ * 評価: 実際のSVG別行と点線、図の中だけのスクロール、原文維持、HTML拒否、保存と再読込。
  * 対象: file:frontend/src/features/workflows/technicalDiagrams/syntax.ts
  */
 import { expect, test } from "@playwright/test";
@@ -17,12 +17,24 @@ const wide = [
   'E --> F["モニター"]',
 ].join("\n");
 const small = 'flowchart LR\nA["小さい図"]';
+const dotted = [
+  "flowchart LR",
+  'SRC["電源<br/>入力"] --> SH["並列経路<br/>補助回路"]',
+  'SRC --> SE["直列経路<br/>(電圧源)"]',
+  'SH --> LOAD["負荷"]',
+  'SE --> LOAD',
+  'LOAD --> PF["受動回路<br/>フィルタ"]',
+  'PF -.->|"補助経路"| SE',
+].join("\n");
 const rejected = [
   'flowchart LR\nA["不正な属性<br class=bad>文字"] --> B["行"]',
   'flowchart LR\nA["不正なタグ<b>文字</b>"] --> B["行"]',
   'flowchart LR\nA["不正なエスケープ\\n文字"] --> B["行"]',
   'flowchart LR\nA["不正な実体&amp;文字"] --> B["行"]',
   'flowchart LR\nA["不正な辺ラベル"] --> |ここ<br/>ではない|B["行"]',
+  'flowchart LR\nA -.->|"無効な辺<br/>改行"| B["図にならない"]',
+  'flowchart LR\nA -.->|"https://forbidden.invalid"| B["図にならない"]',
+  'flowchart LR\nA -.->|"閉じていない辺| B["図にならない"]',
 ];
 
 for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
@@ -43,13 +55,14 @@ for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
       outside.push(url.href); return route.abort();
     });
     await page.route(`**/api/v1/chat/conversations/${convId}/messages`, route =>
-      route.fulfill({json:{conversation:{id:convId,title:"構成図の合成試験"},messages:[wide,small,...rejected].map((data,i)=>({
-        id:`aabbccddeeff000${i}`, role:"assistant", status:"completed", job_id:null, thinking:"",
+      route.fulfill({json:{conversation:{id:convId,title:"構成図の合成試験",confidential:theme === "dark"},messages:[wide,dotted,small,...rejected].map((data,i)=>({
+        id:`aabbccddeeff00${String(i).padStart(2,"0")}`, role:"assistant", status:"completed", job_id:null, thinking:"",
         content:fence(data), meta:{mode:"chat"},created_at:"2026-12-15T00:00:00Z",
       }))}}));
     await page.goto("/assistant");
+    await expect(page.locator("[data-secret-lock]")).toHaveAttribute("data-secret-lock",theme === "dark" ? "locked" : "open");
     const diagrams = page.locator('[data-technical-diagram="mermaid"]');
-    await expect(diagrams).toHaveCount(2);
+    await expect(diagrams).toHaveCount(3);
     const first = diagrams.first();
     const pane = first.locator("[data-diagram-preview]");
     await first.scrollIntoViewIfNeeded();
@@ -127,6 +140,28 @@ for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
     expect(box.pane).toBeLessThanOrEqual(box.height + 24);
     await modal.getByRole("button",{name:"閉じる"}).click();
     await expect(modal).toBeHidden();
+    const dottedCard = diagrams.nth(1);
+    await dottedCard.scrollIntoViewIfNeeded();
+    await expect(dottedCard.getByRole("img",{name:"構成図"})).toBeVisible();
+    const dto = await dottedCard.getByRole("link",{name:"SVG保存"}).evaluate(async el=>{
+      const raw=await (await fetch((el as HTMLAnchorElement).href)).text();
+      const svg=new DOMParser().parseFromString(raw,"image/svg+xml");
+      const container=document.createElement("div");
+      container.style.cssText="position:fixed;left:-10000px;visibility:hidden";
+      container.append(document.importNode(svg.documentElement,true));
+      document.body.append(container);
+      try {
+        const edge=container.querySelector(".flowchart-link.edge-pattern-dotted[marker-end]");
+        return {count:container.querySelectorAll(".flowchart-link[marker-end]").length,
+          label:container.querySelector(".edgeLabel text")?.textContent,
+          dash:edge ? getComputedStyle(edge).strokeDasharray : "none",
+          unsafe:container.querySelectorAll("foreignObject,script,br,a,image").length};
+      } finally { container.remove(); }
+    });
+    expect(dto).toEqual({count:6,label:"補助経路",dash:"3px, 3px",unsafe:0});
+    for (const phrase of ["無効な辺","forbidden.invalid","閉じていない辺"]) {
+      await expect(page.locator("pre").filter({hasText:phrase})).toBeVisible();
+    }
     await diagrams.last().scrollIntoViewIfNeeded();
     await expect(diagrams.last().getByRole("img",{name:"構成図"})).toBeVisible();
     await expect(diagrams.last().getByText("横にスクロールして図の続きを表示")).toHaveCount(0);
