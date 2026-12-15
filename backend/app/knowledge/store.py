@@ -971,7 +971,8 @@ def search(names: Iterable[str], question: str, *, query_vector: np.ndarray | No
                 scores[cid] = scores.get(cid, 0.0) + w / (k + rank)
         scored.extend((score, shard, cid) for cid, score in scores.items())
     scored.sort(key=lambda item: -item[0])
-    return _hydrate(scored[:limit * 2], exclude_confidential, evidence_snapshot=evidence_snapshot)[:limit]
+    return _hydrate(scored[:limit * 2], exclude_confidential,
+                    **({"evidence_snapshot": True} if evidence_snapshot else {}))[:limit]
 
 
 def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool, *, evidence_snapshot: bool = False) -> list[dict]:

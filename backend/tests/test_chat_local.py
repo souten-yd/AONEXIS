@@ -1,3 +1,6 @@
+"""目的: 管理済みモデルと実際の待受サービスが一致した場合だけ保護資料を使う。
+根拠: ループバックや登録先の名目だけでは、別サービスへの外送を防げない。
+"""
 from types import SimpleNamespace
 
 import psutil

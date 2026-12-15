@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5218 テスト（目的の未記入 8 ファイル）
+- backend: 457 ファイル、5218 テスト（目的の未記入 7 ファイル）
 - E2E: 213 spec、556 テスト
 
 ## backend（backend/tests）
@@ -820,7 +820,7 @@
 
 ### backend/tests/test_chat_local.py
 
-目的: **未記入**
+目的: 目的: 管理済みモデルと実際の待受サービスが一致した場合だけ保護資料を使う。 根拠: ループバックや登録先の名目だけでは、別サービスへの外送を防げない。
 
 - `test_wire_id_is_checked_against_the_actual_managed_instance`
 - `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
@@ -9136,7 +9136,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 670・試験 5774・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 429）
+- 試験ファイル 670・試験 5774・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 429）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
