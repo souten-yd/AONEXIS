@@ -21,6 +21,9 @@ const CSS = [
   ".flowchart-link,.edgePath path,path.path{fill:none;stroke:#334155;stroke-width:1.5px}",
   ".flowchart-link.edge-pattern-dotted{stroke-dasharray:3 3}",
   "marker path{fill:#334155;stroke:#334155}",
+  // WaveDrom's pinned renderer emits the backdrop paint as an inline style.
+  // Do not retain that style: recreate only our fixed paint on that one shape.
+  '.WaveDrom > g[id^="waves_"] > rect{fill:#ffffff;stroke:none}',
   ".s1,.s2,.s3,.s4,.s16{fill:none;stroke:#0f172a;stroke-width:1.1px}",
   ".s3{stroke-dasharray:1 3}",
   ".s5,.s7{fill:white}.s6{fill:#0f172a}.s8,.s9,.s10,.s11,.s12,.s13,.s14{fill:#dbeafe}",
@@ -28,7 +31,7 @@ const CSS = [
 
 /** Copy only the geometry/labels we use into a new XML document. No input CSS,
  * animation, script, foreignObject, image, link, external reference or event survives. */
-export function safeSvg(raw: string): string {
+export function safeSvg(raw: string, background?: "white-waveform"): string {
   if (raw.length > 350000 || /<!|<\?/.test(raw)) throw new Error("svg size/type");
   const parsed = new DOMParser().parseFromString(raw, "image/svg+xml");
   const root = parsed.documentElement;
@@ -81,6 +84,14 @@ export function safeSvg(raw: string): string {
   if (!(view[2] > 0 && view[3] > 0 && view[2] <= 4500 && view[3] <= 3500)) throw new Error("svg dimensions");
   out.setAttribute("width", String(Math.ceil(view[2])));
   out.setAttribute("height", String(Math.ceil(view[3])));
+  if (background === "white-waveform") {
+    const paper = doc.createElementNS(SVG, "rect");
+    const [x, y, width, height] = view;
+    for (const [key, value] of Object.entries({ x, y, width, height, fill: "#ffffff" })) {
+      paper.setAttribute(key, String(value));
+    }
+    out.prepend(paper);
+  }
   const style = doc.createElementNS(SVG, "style");
   style.textContent = CSS;
   out.prepend(style);

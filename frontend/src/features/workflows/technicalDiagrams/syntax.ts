@@ -17,6 +17,12 @@ export function diagramFenceCount(text: string): number {
 const LABEL = /^[\p{L}\p{N} _.+\-/%:、。・（）()]{1,64}$/u;
 const suspicious = /(?:https?:|data:|javascript:|\/\/|www\.)/i;
 const safeLabel = (text: unknown): text is string => typeof text === "string" && LABEL.test(text) && !suspicious.test(text);
+// Flowchart labels are reconstructed inside quotes. Admit only specific
+// Japanese punctuation, and check URL-like spellings after compatibility
+// normalization as well. Pass the original glyphs to the renderer.
+const FLOW_LABEL = /^[\p{L}\p{N} _.+\-/%:、。・（）()／％：，．−–—「」『』]{1,64}$/u;
+const safeFlowLabel = (text: unknown): text is string => typeof text === "string" &&
+  FLOW_LABEL.test(text) && !suspicious.test(text.normalize("NFKC"));
 const id = "[A-Za-z][A-Za-z0-9_]{0,23}";
 const endpoint = new RegExp(`^(${id})(?:\\["([^"]+)"\\]|\\("([^"]+)"\\)|\\{"([^"]+)"\\})?$`);
 const reserved = /^(?:end|subgraph|direction|click|link|style|linkstyle|class|classdef|graph|flowchart)$/i;
@@ -38,7 +44,7 @@ export function flowRenderSource(source: string): string | null {
     if (label === undefined) return m[1];
     const parts = label.split(NODE_BREAK);
     const plain = parts.length === 1 ? parts : parts.map(part => part.trim());
-    if (plain.length > 4 || !plain.every(safeLabel) || plain.join("").length > 64) return null;
+    if (plain.length > 4 || !plain.every(safeFlowLabel) || plain.join("").length > 64) return null;
     // This is one trusted escape, not Markdown, HTML or a literal user backslash.
     const rendered = plain.join("\\n");
     if (m[2] !== undefined) return `${m[1]}["${rendered}"]`;
@@ -61,7 +67,7 @@ export function flowRenderSource(source: string): string | null {
     const caption = /^\|(?:"([^"|]+)"|([^"|]+))\|[ \t]*(.+)$/.exec(pieces[2]);
     const label = caption ? caption[1] ?? caption[2] : null;
     const target = node(caption ? caption[3] : pieces[2]);
-    if (!target || (caption && !safeLabel(label))) return null;
+    if (!target || (caption && !safeFlowLabel(label))) return null;
     out.push(`${left} ${pieces[1]} ${label === null ? "" : `|"${label}"|`}${target}`);
   }
   if (nodes.size === 0 || nodes.size > 18) return null;
