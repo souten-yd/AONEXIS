@@ -14,10 +14,12 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.config import REPO_ROOT, data_dir
+from app.maintenance import update_gate
 from app.web_collector import egress
 
 _ORIGINS = {
@@ -216,6 +218,14 @@ def status(*, refresh: bool = True) -> dict:
     return result
 
 
+def _worker_config_args() -> list[str]:
+    configured = os.environ.get("CONTROL_DECK_CONFIG")
+    if not configured:
+        return []
+    # The systemd user manager need not inherit the API service's Environment.
+    return [f"--setenv=CONTROL_DECK_CONFIG={Path(configured).resolve()}"]
+
+
 def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") -> dict:
     """Launch a detached systemd user unit; the server survives until restart.
 
@@ -242,6 +252,7 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
     command = [
         "systemd-run", "--user", "--collect", "--unit", unit,
         "--working-directory", str(REPO_ROOT / "backend"),
+        *_worker_config_args(),
         "--description", "Automatic ControlDeck update" if automatic else "Explicit ControlDeck update",
         str(REPO_ROOT / ".venv" / "bin" / "python"), "-m",
         "app.maintenance.self_update", "--apply", expected_sha,
@@ -300,12 +311,32 @@ def _health_check() -> None:
             raise SelfUpdateError("更新後の確認で接続できません") from exc
 
 
+CHAT_DRAIN_TIMEOUT = 30 * 60
+
+
+def _wait_for_chat() -> BinaryIO:
+    deadline = time.monotonic() + CHAT_DRAIN_TIMEOUT
+    while True:
+        handle = update_gate.try_acquire(_state_path().parent, update=True)
+        if handle is not None:
+            return handle
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SelfUpdateError("会話・OpenCodeの作業が続いているため、更新を見送りました")
+        time.sleep(min(2, remaining))
+
+
+def _check_checkout_unchanged(old: str) -> None:
+    if _preflight() != old:
+        raise SelfUpdateError("待機中に本体のコミットが変わったため、処理を見送りました")
+
+
 def apply(expected_sha: str) -> None:
     if not _SHA_RE.fullmatch(expected_sha):
         raise SelfUpdateError("更新先コミットが不正です")
     lock_path = _state_path().with_suffix(".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as lock:
+    with lock_path.open("a+") as lock, ExitStack() as gate:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -338,9 +369,14 @@ def apply(expected_sha: str) -> None:
             if old == fetched:
                 save({"phase": "succeeded", "old_sha": old, "new_sha": old, "finished_at": int(time.time())})
                 return
+            save({"phase": "running", "step": "waiting_for_chat", "old_sha": old,
+                  "target_sha": expected_sha})
+            gate.enter_context(_wait_for_chat())
+            _check_checkout_unchanged(old)
             backup = _state_path().parent / ("backup-" + str(int(time.time())))
             backup.mkdir(parents=True, mode=0o700, exist_ok=False)
             _cmd(["bash", str(REPO_ROOT / "deck.sh"), "backup", str(backup)], timeout=300)
+            _check_checkout_unchanged(old)
             # Do not destroy user data or overwrite local edits.
             _git("merge", "--ff-only", fetched, timeout=60)
             updated = True
@@ -442,6 +478,7 @@ def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
     command = [
         "systemd-run", "--user", "--collect", "--unit", unit,
         "--working-directory", str(REPO_ROOT / "backend"),
+        *_worker_config_args(),
         "--description", "Explicit ControlDeck rollback",
         str(REPO_ROOT / ".venv" / "bin" / "python"), "-m",
         "app.maintenance.self_update", "--rollback", target_sha,
@@ -467,7 +504,7 @@ def rollback(target_sha: str) -> None:
         raise SelfUpdateError("戻し先コミットが不正です")
     lock_path = _state_path().with_suffix(".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as lock:
+    with lock_path.open("a+") as lock, ExitStack() as gate:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -487,9 +524,14 @@ def rollback(target_sha: str) -> None:
             save({"phase": "running", "step": "backup", "old_sha": old, "target_sha": target_sha, "started_at": started_at})
             if _git("cat-file", "-t", target_sha, check=False) != "commit":
                 raise SelfUpdateError("戻し先のコミットがこのチェックアウトにありません")
+            save({"phase": "running", "step": "waiting_for_chat", "old_sha": old,
+                  "target_sha": target_sha})
+            gate.enter_context(_wait_for_chat())
+            _check_checkout_unchanged(old)
             backup = _state_path().parent / ("backup-" + str(int(time.time())))
             backup.mkdir(parents=True, mode=0o700, exist_ok=False)
             _cmd(["bash", str(REPO_ROOT / "deck.sh"), "backup", str(backup)], timeout=300)
+            _check_checkout_unchanged(old)
             _git("reset", "--hard", target_sha, timeout=60)
             moved = True
             save({"phase": "running", "step": "build", "old_sha": old, "target_sha": target_sha})
