@@ -20,7 +20,7 @@ export function renderDiagram(kind: DiagramKind, source: string): Promise<string
     if (!wave) return Promise.reject(new Error("invalid waveform"));
     return Promise.all([import("cd-wavedrom-render"), import("cd-wavedrom-stringify"), import("wavedrom/skins/default.js")])
       .then(([{ default: render }, { default: stringify }, { default: skin }]) =>
-        safeSvg(stringify(render(0, wave, skin))));
+        safeSvg(stringify(render(0, wave, skin)), "white-waveform"));
   }
   const flow = flowRenderSource(source);
   if (!flow) return Promise.reject(new Error("invalid flowchart"));
