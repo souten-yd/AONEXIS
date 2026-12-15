@@ -7694,7 +7694,7 @@
 
 ### frontend/e2e/assistant-mermaid-mobile.spec.ts
 
-目的: 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行とラベル付き点線を許可する。 評価: 実際のSVG別行と点線、図の中だけのスクロール、原文維持、HTML拒否、保存と再読込。 対象: file:frontend/src/features/workflows/technicalDiagrams/syntax.ts
+目的: 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行とラベル付き点線を許可する。 評価: 実際のSVG別行と点線、通常は図全体、明示拡大時のみ図の中のスクロール、原文維持、HTML拒否、保存と再読込。 対象: file:frontend/src/features/workflows/technicalDiagrams/syntax.ts
 
 - wide phone Mermaid remains readable (${width} ${theme})
 

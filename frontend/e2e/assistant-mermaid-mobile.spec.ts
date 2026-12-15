@@ -1,5 +1,5 @@
 /** 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行とラベル付き点線を許可する。
- * 評価: 実際のSVG別行と点線、図の中だけのスクロール、原文維持、HTML拒否、保存と再読込。
+ * 評価: 実際のSVG別行と点線、通常は図全体、明示拡大時のみ図の中のスクロール、原文維持、HTML拒否、保存と再読込。
  * 対象: file:frontend/src/features/workflows/technicalDiagrams/syntax.ts
  */
 import { expect, test } from "@playwright/test";
@@ -66,14 +66,14 @@ for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
     const first = diagrams.first();
     const pane = first.locator("[data-diagram-preview]");
     await first.scrollIntoViewIfNeeded();
-    await expect(first.getByText("横にスクロールして図の続きを表示")).toBeVisible();
+    await expect(pane.getByRole("img")).toBeVisible();
     const geom = await pane.evaluate(el => {
       const img = el.querySelector("img")!;
       return { full: img.naturalWidth, width: img.getBoundingClientRect().width, available:el.clientWidth, scroll:el.scrollWidth };
     });
-    expect(geom.width).toBeCloseTo(geom.full,0);
-    expect(geom.scroll).toBeGreaterThan(geom.available * 2);
-    expect(await pane.evaluate(el => {el.scrollLeft=120;return el.scrollLeft;})).toBeGreaterThan(0);
+    expect(geom.width).toBeLessThan(geom.full);
+    expect(geom.scroll).toBeLessThanOrEqual(geom.available);
+    expect(await pane.evaluate(el => {el.scrollLeft=120;return el.scrollLeft;})).toBe(0);
     await expect(first.locator("pre").filter({hasText:"入力信号<br/>サンプル"})).toBeHidden();
     await first.getByText("原文を表示").click();
     await expect(first.locator("pre").filter({hasText:"入力信号<br/>サンプル"})).toBeVisible();
@@ -136,7 +136,16 @@ for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
     const modal = page.getByRole("dialog",{name:"構成図の拡大"});
     await expect(modal).toBeVisible();
     const zoom = modal.locator("[data-diagram-zoom]");
-    const box = await zoom.evaluate(el=>({pane:el.clientHeight,height:el.querySelector("img")!.naturalHeight}));
+    const box = await zoom.evaluate(el=>{
+      const img=el.querySelector("img")!;
+      el.scrollLeft=el.scrollWidth;
+      return {pane:el.clientHeight,height:img.naturalHeight, naturalWidth:img.naturalWidth,
+        renderedWidth:img.getBoundingClientRect().width, end:el.scrollLeft+el.clientWidth,
+        scrollWidth:el.scrollWidth, scrollLeft:el.scrollLeft};
+    });
+    expect(box.renderedWidth).toBeCloseTo(box.naturalWidth, 0);
+    expect(box.scrollLeft).toBeGreaterThan(0);
+    expect(box.end).toBeGreaterThanOrEqual(box.scrollWidth-2);
     expect(box.pane).toBeLessThanOrEqual(box.height + 24);
     await modal.getByRole("button",{name:"閉じる"}).click();
     await expect(modal).toBeHidden();
@@ -171,6 +180,6 @@ for (const [width, theme] of [[320, "light"], [390, "dark"]] as const) {
     expect(outside).toEqual([]);
     await page.reload();
     await diagrams.first().scrollIntoViewIfNeeded();
-    await expect(diagrams.first().getByText("横にスクロールして図の続きを表示")).toBeVisible();
+    await expect(diagrams.first().locator("[data-diagram-preview] img")).toBeVisible();
   });
 }

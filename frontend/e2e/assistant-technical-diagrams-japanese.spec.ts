@@ -28,7 +28,7 @@ test("Japanese graph input retains glyphs and blocks unsafe labels", () => {
   for (const bad of negative) expect(flowRenderSource(bad)).toBeNull();
 });
 
-test("completed confidential Japanese flow and unsupported fences on mobile", async ({page}) => {
+test("completed confidential Japanese flow and unsupported fences on mobile", async ({page,baseURL}) => {
   const id = "9abc1234abcd1234";
   const fence = (source: string, info = "mermaid") => ["```" + info, source, "```"].join("\n");
   await page.addInitScript(({id, content}) => {
@@ -47,12 +47,13 @@ test("completed confidential Japanese flow and unsupported fences on mobile", as
       });
       return response({detail:"Fixture only"},404);
     };
-  }, {id,content:[fence(flow),...negative.map(value=>fence(value)),fence(flow,"")]});
-  await page.route("**/*", route => route.request().url().startsWith("http://127.0.0.1:48735/") || route.request().url().startsWith("blob:") ? route.continue() : route.abort());
+  }, {id,content:[fence(flow),fence(flow.replace("flowchart TB","flowchart LR")),...negative.map(value=>fence(value)),fence(flow,""),fence('{"signal":[{"name":"PWM","wave":"01..0..."}]}',"wavedrom")]});
+  await page.route("**/*", route => new URL(route.request().url()).origin === new URL(baseURL!).origin || route.request().url().startsWith("blob:") ? route.continue() : route.abort());
   await page.goto("/assistant");
   await expect(page.locator("[data-secret-lock]")).toHaveAttribute("data-secret-lock","locked");
-  const cards=page.locator("[data-technical-diagram]");
-  await expect(cards).toHaveCount(1);
+  const diagrams=page.locator('[data-technical-diagram="mermaid"]');
+  await expect(diagrams).toHaveCount(2);
+  const cards=diagrams.first();
   await cards.scrollIntoViewIfNeeded();
   const image=cards.getByRole("img",{name:"構成図"});
   await expect(image).toBeVisible();
@@ -67,4 +68,75 @@ test("completed confidential Japanese flow and unsupported fences on mobile", as
   expect(shape.text).toContain("コンペアマッチ／周期生成");
   expect(shape.text).toContain("エッジ間隔／回転数");
   expect(shape.edges).toBe(17);
+  await expect(cards.getByRole("dialog")).toHaveCount(0);
+  const preview=cards.locator("[data-diagram-preview]");
+  expect(await preview.evaluate(el => {
+    const rect=el.querySelector("img")!.getBoundingClientRect();
+    return el.scrollHeight <= el.clientHeight+1 && el.scrollWidth <= el.clientWidth+1 &&
+      rect.height <= Math.min(innerHeight*0.52,480)+1;
+  })).toBe(true);
+  await cards.getByRole("button",{name:"拡大"}).click();
+  const zoom=cards.getByRole("dialog").locator("[data-diagram-zoom]");
+  await expect(zoom).toBeVisible();
+  expect(await zoom.evaluate(el=>{
+    const img=el.querySelector("img")!;
+    el.scrollTop=el.scrollHeight;
+    return Math.abs(img.getBoundingClientRect().height-img.naturalHeight)<1 &&
+      el.scrollTop>0 && el.scrollTop+el.clientHeight >= el.scrollHeight-2;
+  })).toBe(true);
+  await cards.getByRole("button",{name:"閉じる"}).click();
+  const horizontal=diagrams.nth(1);
+  await horizontal.scrollIntoViewIfNeeded();
+  const hPreview=horizontal.locator("[data-diagram-preview]");
+  await expect(hPreview.getByRole("img")).toBeVisible();
+  expect(await hPreview.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBe(true);
+  await horizontal.getByRole("button",{name:"拡大"}).click();
+  expect(await horizontal.locator("[data-diagram-zoom]").evaluate(el=>{
+    const img=el.querySelector("img")!;
+    el.scrollLeft=el.scrollWidth;
+    return Math.abs(img.width-img.naturalWidth)<1 && el.scrollLeft>0 &&
+      el.scrollLeft+el.clientWidth >= el.scrollWidth-2;
+  })).toBe(true);
+  await horizontal.getByRole("button",{name:"閉じる"}).click();
+  const wave=page.locator('[data-technical-diagram="wavedrom"]');
+  await wave.scrollIntoViewIfNeeded();
+  await expect(wave.getByRole("img",{name:"タイミング図"})).toBeVisible();
+  const previewUrl=await wave.getByRole("img").getAttribute("src");
+  expect(await wave.getByRole("link",{name:"SVG保存"}).getAttribute("href")).toBe(previewUrl);
+  const pixels=await wave.getByRole("img").evaluate(async el=>{
+    // Some WebKit versions rasterize an in-DOM scaled SVG using its CSS size
+    // when passed to canvas. Decode the same saved SVG at intrinsic size.
+    const image=new Image();
+    image.src=(el as HTMLImageElement).src;
+    await image.decode();
+    const canvas=document.createElement("canvas");
+    canvas.width=image.naturalWidth; canvas.height=image.naturalHeight;
+    const ctx=canvas.getContext("2d")!; ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    const { data }=ctx.getImageData(0,0,canvas.width,canvas.height);
+    let white=0,dark=0;
+    for(let i=0;i<data.length;i+=4) {
+      if(data[i]>245 && data[i+1]>245 && data[i+2]>245 && data[i+3]>245) white++;
+      if(data[i]<60 && data[i+1]<70 && data[i+2]<90 && data[i+3]>200) dark++;
+    }
+    const svg=await new Promise<string>((resolve,reject)=>{
+      const xhr=new XMLHttpRequest(); xhr.open("GET",image.src);
+      xhr.onload=()=>resolve(xhr.responseText); xhr.onerror=reject; xhr.send();
+    });
+    const parsed=new DOMParser().parseFromString(svg,"image/svg+xml");
+    return {white,dark, top: [2,10,50,100,200,300,390].map(x=>Array.from(ctx.getImageData(x,2,1,1).data)), bottom: [2,10,50,100,200,300,390].map(x=>Array.from(ctx.getImageData(x,27,1,1).data)), total:canvas.width*canvas.height,
+      css:parsed.querySelector("style")?.textContent ?? "",
+      inline:parsed.querySelectorAll("[style]").length,
+      paths:parsed.querySelectorAll('use').length,
+      lane:parsed.querySelector('text')?.textContent ?? ""};
+  });
+  expect(pixels.white).toBeGreaterThan(pixels.total*0.65);
+  for (const rgba of [...pixels.top, ...pixels.bottom]) expect(rgba).toEqual([255,255,255,255]);
+  expect(pixels.dark).toBeGreaterThan(120);
+  expect(pixels.lane).toContain("PWM");
+  expect(pixels.paths).toBeGreaterThan(8);
+  expect(pixels.css).toContain("rect{fill:#ffffff;stroke:none}");
+  expect(pixels.css).toContain("fill:none;stroke:#0f172a");
+  expect(pixels.inline).toBe(0);
+  await wave.getByRole("button",{name:"拡大"}).click();
+  await expect(wave.getByRole("dialog").getByRole("img")).toHaveAttribute("src",previewUrl!);
 });
