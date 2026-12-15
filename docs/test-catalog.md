@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 457 ファイル、5218 テスト（目的の未記入 7 ファイル）
-- E2E: 213 spec、556 テスト
+- E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
 
@@ -7672,12 +7672,6 @@
 - workspace result card: ask about a diff line, review (${width}px ${scheme})
 - no ask rows or review button while the assistant is generating
 
-### frontend/e2e/assistant-ime.spec.ts
-
-目的: Tests browser events with Japanese pre-edit and commit; not the physical iOS keyboard.
-
-- composition Enter never submits the ${confidential ?
-
 ### frontend/e2e/assistant-live-status.spec.ts
 
 目的: 目的: OpenCode の生成中に「いま: 作業中の項目 · 経過 · 段」が 1 行で出て 320px でも横にあふれないこと、道具の羅列が 段ごとに畳まれること、子エージェントの行に係・モデル・経過が出て 10 分動きが無ければ止める入口が出ること、 完了したら要約・ToDo の完了数・変更の数のカードが本文の下に出ること。 根拠: 2026-11-23 利用者の通し（評価 U4・U5・U6）。道具の羅列が長く今の作業が分からない、子が 1 時間近く動いても様子が 見えない、完了の要約が無く長い本文を読まないと分からなかった。
@@ -9136,7 +9130,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 670・試験 5774・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 429）
+- 試験ファイル 669・試験 5773・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9188,7 +9182,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 47 |
+| `assistant` | 7 | 46 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
