@@ -375,16 +375,36 @@ def _save_receipt(path: Path, identity: dict) -> None:
 
 
 def import_admin_data(app_id: str, body: bytes) -> dict:
-    """Keep a successful manual material replacement on the same applied release."""
+    """Serialize explicit material replacements against Release imports."""
     with _import_lock:
-        result = appdata.import_zip(app_id, body)
-        path = _receipt_path(app_id)
-        old = _read_receipt(path)
-        if old.get("sha256"):
-            index_sha = _data_index_sha(app_id)
-            if index_sha is not None:
-                _save_receipt(path, {**old, "admin_data_index_sha256": index_sha})
-        return result
+        return appdata.import_zip(app_id, body)
+
+
+def _retain_legacy_data(app_id: str, version: str) -> bool:
+    """Compare installed sidecars without trusting the availability or size of the binary."""
+    installed: list[tuple[int, ...]] = []
+    for board in firmware.BOARDS:
+        binary = firmware.path(app_id, board)
+        try:
+            with binary.with_suffix(".json").open("rb") as fp:
+                meta = json.loads(fp.read(16_384))
+        except FileNotFoundError:
+            if not binary.exists():
+                continue
+            meta = None
+        except (OSError, ValueError):
+            meta = None
+        old = meta.get("version") if isinstance(meta, dict) else None
+        if (not isinstance(old, str) or not _TAG_VERSION.fullmatch(old)
+                or meta.get("kind") != app_id or meta.get("board") != board
+                or not _SHA.fullmatch(str(meta.get("sha256") or ""))):
+            raise HTTPException(status_code=409, detail="導入済み素材を保持しました。現在の機器版を確認できません")
+        installed.append(firmware.version_tuple(old))
+    if not installed:  # no previously installed BIN: ordinary first import
+        return False
+    if not _TAG_VERSION.fullmatch(version) or max(installed) > firmware.version_tuple(version):
+        raise HTTPException(status_code=409, detail="導入済み素材を保持しました。公開版が確定しないか現在より古い版です")
+    return max(installed) == firmware.version_tuple(version)
 
 
 def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | None:
@@ -495,15 +515,22 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
         report["version"] = version
     previous = _read_receipt(receipt_path)
     index_sha = receipt.get("data_index_sha256")
+    if data_spec and not index_sha and appdata.root(app_id).exists():
+        raise HTTPException(status_code=409, detail="導入済み素材の目録を確認できないため上書きしません")
     same_release = previous.get("sha256") == receipt["sha256"]
-    override = bool(data_spec and same_release and index_sha and previous.get("admin_data_index_sha256") == index_sha)
-    installed_data = not data_spec or bool(index_sha and (index_sha == previous.get("data_index_sha256") or override))
-    if same_release and installed_data:
+    # The same semantic release version never replaces an existing usable data
+    # tree, even when the optional receipt is missing, unreadable or stale
+    # because a PUT or power loss happened before its atomic update.
+    retain_data = bool(data_spec and index_sha and (same_release or _retain_legacy_data(app_id, version)))
+    installed_data = not data_spec or retain_data
+    if (same_release or retain_data) and installed_data:
         bins = {b: _verified_bin(app_id, b, version, sha) for b, sha in identity["bins"].items()}
         elves = {b: (loaded[0] if (loaded := elf_assets.load(app_id, b, repo, sha)) else None)
                  for b, sha in identity["elf"].items()}
         if (all(bins.values())
             and all(m and m.get("version") == version and m.get("sha256") == identity["elf"][b] for b, m in elves.items())):
+            if previous != receipt:
+                _save_receipt(receipt_path, receipt)
             if report is not None:
                 report.update(unchanged=True, elf=elves)
             return bins
@@ -523,15 +550,13 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
             raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
         firmware.check(version, data, app_id, board)
         got.append((board, data, look))
-    if data_spec is None or override:
+    if data_spec is None or retain_data:
         bins = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
     else:
         bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
     elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
     if data_spec:
         receipt["data_index_sha256"] = _data_index_sha(app_id)
-        if override:
-            receipt["admin_data_index_sha256"] = index_sha
     if not data_spec or receipt["data_index_sha256"] is not None:
         _save_receipt(receipt_path, receipt)
     if report is not None and elves:

@@ -770,8 +770,12 @@ def test_apps_table_matches_firmware_stems():
 @pytest.fixture()
 def app_data(monkeypatch, fw_dir):
     """素材の置き場を一時の場所へ（本番の data に書かない）。"""
-    from app.companion import appdata
+    from app.companion import appdata, apps, firmware, registry
 
+    monkeypatch.setattr(registry, "path", lambda: fw_dir / "registry.json")
+    monkeypatch.setattr(apps, "_reg_key", None)
+    monkeypatch.setattr(apps, "APPS", {k: dict(v) for k, v in apps.APPS.items()})
+    monkeypatch.setattr(firmware, "STEMS", dict(firmware.STEMS))
     base = fw_dir / "apps"
     monkeypatch.setattr(appdata, "root", lambda app_id: base / app_id / "data")
     d = base / "chaoshead" / "data"
@@ -1308,7 +1312,7 @@ def _crc_bin(crc):
 
 
 def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha_ok=True, files=None, total=None,
-            extra=None, entries=None, data_key=True):
+            extra=None, entries=None, data_key=True, version="1.2.3"):
     """ChaosHead の Release（2 機種の bin + manifest.json + 素材の zip）を模擬する。返すのは (state, release の files)。"""
     import hashlib
     import zipfile
@@ -1327,9 +1331,9 @@ def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha
             z.writestr(k, v)
     zdata = buf.getvalue()
     root = {k: v for k, v in body.items() if k.startswith("ChaosHead/")}
-    base = "https://github.com/souten-yd/ChaosHead/releases/download/v1.2.3"
+    base = f"https://github.com/souten-yd/ChaosHead/releases/download/v{version}"
     bins = {"stopwatch": _image(70_000), "cores3": _image(71_000)}
-    manifest = {"id": "chaoshead", "version": "1.2.3",
+    manifest = {"id": "chaoshead", "version": version,
                 "boards": {b: {"file": f"chaoshead-{b}-launcher.bin", "sha256": hashlib.sha256(d).hexdigest()} for b, d in bins.items()}}
     if data_key:
         manifest["data"] = {"file": "d.zip", "size": len(zdata), "sha256": hashlib.sha256(zdata).hexdigest() if sha_ok else "0" * 64,
@@ -1344,7 +1348,7 @@ def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha
     if data_key:
         assets.append({"name": "d.zip", "browser_download_url": f"{base}/d.zip"})
     files_["https://api.github.com/repos/souten-yd/ChaosHead/releases/latest"] = json.dumps(
-        {"tag_name": "v1.2.3", "name": "r", "assets": assets}).encode()
+        {"tag_name": f"v{version}", "name": "r", "assets": assets}).encode()
     state = {"zip_fetches": 0, "tmp_seen": []}
 
     def fetch(url, hosts, limit):
@@ -1387,8 +1391,8 @@ def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir
     # 同じ素材の Release（manifest だけ差し替わった想定）→ zip を取らず bin だけ公開
     r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
     assert r.status_code == 200 and state["zip_fetches"] == 1
-    # catalogCrc が違えば取り直す
-    state2, _ = _paired(app_data, monkeypatch, crc=999)
+    # 新版で catalogCrc が違えば取り直す
+    state2, _ = _paired(app_data, monkeypatch, crc=999, version="1.2.4")
     assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
     assert state2["zip_fetches"] == 1
 
@@ -1407,8 +1411,8 @@ def test_paired_receipt_skips_legacy_zip_without_catalog_crc(admin_client, app_d
     (appdata.root("chaoshead") / "ChaosHead/img/a.bin").write_bytes(b"Z" * 100)
     appdata.write_index("chaoshead")
     assert admin_client.post(route, headers=CSRF_HEADERS).status_code == 200
-    assert state["zip_fetches"] == 2
-    assert (appdata.root("chaoshead") / "ChaosHead/img/a.bin").read_bytes() == b"A" * 100
+    assert state["zip_fetches"] == 1
+    assert (appdata.root("chaoshead") / "ChaosHead/img/a.bin").read_bytes() == b"Z" * 100
 
 
 def test_same_release_bin_repair_preserves_admin_data_override(admin_client, app_data, fw_dir, monkeypatch):
@@ -1442,6 +1446,56 @@ def test_same_release_bin_repair_preserves_admin_data_override(admin_client, app
     assert state["zip_fetches"] == 1 and data_path.read_bytes() == b"admin curated data"
     assert admin_client.post(api, headers=CSRF_HEADERS).status_code == 200
     assert state["zip_fetches"] == 1 and data_path.read_bytes() == b"admin curated data"
+
+
+@pytest.mark.parametrize("damage", ["none", "short_bin", "invalid_sidecar", "no_receipt_write", "unreadable_receipt"])
+def test_no_receipt_upgrade_preserves_existing_material_until_new_release(admin_client, app_data, fw_dir, monkeypatch, damage):
+    import zipfile
+
+    from app.companion import appdata, apps, firmware
+
+    state, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234)
+    root = "/api/v1/companion"
+    api = root + "/apps/chaoshead/import"
+    assert admin_client.post(api, headers=CSRF_HEADERS).status_code == 200
+    receipt = apps._receipt_path("chaoshead")
+    receipt.unlink()  # deployed old version with files and no tracking
+    if damage == "no_receipt_write":
+        monkeypatch.setattr(apps, "_save_receipt", lambda *_: None)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("custom.bin", b"already on site")
+    assert admin_client.put(root + "/apps/chaoshead/data", content=buf.getvalue(), headers=CSRF_HEADERS).status_code == 200
+    assert not receipt.exists()
+    if damage == "unreadable_receipt":
+        receipt.write_bytes(b"bad receipt")
+    override = appdata.root("chaoshead") / "custom.bin"
+    bin_path = firmware.path("chaoshead")
+    good = bin_path.read_bytes()
+    sidecar = bin_path.with_suffix(".json")
+    metadata = sidecar.read_bytes()
+    if damage == "short_bin":
+        bin_path.write_bytes(good[:-1])
+    elif damage == "invalid_sidecar":
+        sidecar.write_bytes(b"invalid")
+    monkeypatch.setattr(apps, "AUTO_REFRESH", True)
+    auth = _auth(_pair(admin_client)["key"])
+    for _ in range(2):
+        apps._checked.clear()
+        assert admin_client.get(root + "/device/apps", headers=auth).status_code == 200
+        assert override.read_bytes() == b"already on site" and state["zip_fetches"] == 1
+        if damage in {"invalid_sidecar", "no_receipt_write"}:
+            assert not receipt.exists()
+        else:
+            assert receipt.exists()
+            assert bin_path.read_bytes() == good
+    if damage == "invalid_sidecar":
+        sidecar.write_bytes(metadata)
+    newer, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234, version="1.2.4")
+    apps._checked.clear()
+    assert admin_client.get(root + "/device/apps", headers=auth).status_code == 200
+    assert newer["zip_fetches"] == 1 and not override.exists()
+    assert firmware.info("chaoshead")["version"] == "1.2.4"
 
 
 @pytest.mark.parametrize("kw", [
