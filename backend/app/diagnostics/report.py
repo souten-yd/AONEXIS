@@ -245,7 +245,8 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
     logs = [e for e in events if e.get("kind") == "log"]
     grouped: dict[str, dict] = {}
     for event in logs:
-        key = f"{event.get('level')}|{event.get('logger')}|{re.sub(r'[0-9a-f]{8,}|\\d+', '#', event.get('message', ''))[:160]}"
+        normalized = re.sub(r'[0-9a-f]{8,}|\\d+', '#', event.get('message', ''))[:160]
+        key = f"{event.get('level')}|{event.get('logger')}|{normalized}"
         row = grouped.setdefault(key, {"level": event.get("level"), "logger": event.get("logger"),
                                        "message": event.get("message", "")[:300], "count": 0,
                                        "first": event["ts"], "last": event["ts"], "traceback": ""})
