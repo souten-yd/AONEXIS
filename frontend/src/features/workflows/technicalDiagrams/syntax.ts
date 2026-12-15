@@ -21,34 +21,50 @@ const id = "[A-Za-z][A-Za-z0-9_]{0,23}";
 const endpoint = new RegExp(`^(${id})(?:\\["([^"]+)"\\]|\\("([^"]+)"\\)|\\{"([^"]+)"\\})?$`);
 const reserved = /^(?:end|subgraph|direction|click|link|style|linkstyle|class|classdef|graph|flowchart)$/i;
 
-// Intentionally support one flowchart subset, not Mermaid directives, rich text or other grammars.
-export function validFlow(source: string): boolean {
-  if (source.length > DIAGRAM_SOURCE_MAX.mermaid) return false;
+// Accept only these exact spellings as line breaks in already-quoted node
+// labels; only the code below can introduce Mermaid's plain SVG \n escape.
+const NODE_BREAK = /<br>|<br\/>|<br \/>/;
+export function flowRenderSource(source: string): string | null {
+  if (source.length > DIAGRAM_SOURCE_MAX.mermaid) return null;
   const rows = source.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (rows.length < 2 || rows.length > 34 || !/^flowchart (LR|RL|TB|TD|BT)$/.test(rows[0])) return false;
+  if (rows.length < 2 || rows.length > 34 || !/^flowchart (LR|RL|TB|TD|BT)$/.test(rows[0])) return null;
   const nodes = new Set<string>();
-  function node(raw: string): boolean {
+  const out = [rows[0]];
+  function node(raw: string): string | null {
     const m = endpoint.exec(raw.trim());
-    if (!m || reserved.test(m[1])) return false;
+    if (!m || reserved.test(m[1])) return null;
     nodes.add(m[1]);
     const label = m[2] ?? m[3] ?? m[4];
-    return label === undefined || safeLabel(label);
+    if (label === undefined) return m[1];
+    const parts = label.split(NODE_BREAK);
+    const plain = parts.length === 1 ? parts : parts.map(part => part.trim());
+    if (plain.length > 4 || !plain.every(safeLabel) || plain.join("").length > 64) return null;
+    // This is one trusted escape, not Markdown, HTML or a literal user backslash.
+    const rendered = plain.join("\\n");
+    if (m[2] !== undefined) return `${m[1]}["${rendered}"]`;
+    if (m[3] !== undefined) return `${m[1]}("${rendered}")`;
+    return `${m[1]}{"${rendered}"}`;
   }
   let edges = 0;
   for (const line of rows.slice(1)) {
-    // Whitelist, no comments, styling, HTML, image directives, or literal escaping.
     const pieces = line.split(" --> ");
+    const left = node(pieces[0]);
+    if (!left) return null;
     if (pieces.length === 1) {
-      if (!node(line) || !/["\]})]$/.test(line)) return false;
+      if (!/["\]})]$/.test(line)) return null;
+      out.push(left);
       continue;
     }
-    if (pieces.length !== 2 || !node(pieces[0])) return false;
-    const right = /^\|([^|]+)\|\s*(.+)$/.exec(pieces[1]);
-    if (right ? !safeLabel(right[1]) || !node(right[2]) : !node(pieces[1])) return false;
-    if (++edges > 24) return false;
+    if (pieces.length !== 2 || ++edges > 24) return null;
+    const caption = /^\|([^|]+)\|\s*(.+)$/.exec(pieces[1]);
+    const target = node(caption ? caption[2] : pieces[1]);
+    if (!target || (caption && !safeLabel(caption[1]))) return null;
+    out.push(`${left} --> ${caption ? `|${caption[1]}|` : ""}${target}`);
   }
-  return nodes.size > 0 && nodes.size <= 18;
+  return nodes.size > 0 && nodes.size <= 18 ? out.join("\n") : null;
 }
+
+export const validFlow = (source: string): boolean => flowRenderSource(source) !== null;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) &&

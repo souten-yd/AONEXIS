@@ -14,9 +14,11 @@ export function DiagramCard({ kind, source, fallback }: {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const [copyState, setCopy] = useState("");
+  const [canScroll, setCanScroll] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const anchor = useRef<HTMLElement>(null);
   const open = useRef<HTMLButtonElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
   const name = diagramName[kind];
   const zoomWidth = kind === "chart" || kind === "figure" ? " [&>img]:min-w-[640px]" : "";
   useEffect(() => {
@@ -42,6 +44,24 @@ export function DiagramCard({ kind, source, fallback }: {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [kind, source]);
+  useEffect(() => {
+    setCanScroll(false);
+    const pane = preview.current;
+    if (!url || kind !== "mermaid" || !pane) return;
+    const measure = () => setCanScroll(pane.scrollWidth > pane.clientWidth + 1);
+    const image = pane.querySelector("img");
+    image?.addEventListener("load", measure);
+    window.addEventListener("resize", measure);
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    resize?.observe(pane);
+    if (image) resize?.observe(image);
+    measure();
+    return () => {
+      resize?.disconnect();
+      image?.removeEventListener("load", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [url, kind]);
   if (failed) return <div data-diagram-fallback aria-label="図の原文">
     <p className="text-xs text-zinc-500 dark:text-zinc-400">図として表示できないため、原文を表示しています。</p>
     {fallback}
@@ -59,7 +79,12 @@ export function DiagramCard({ kind, source, fallback }: {
         <button type="button" className={action} onClick={async () => setCopy(await writeClipboard(source) ? "コピーしました" : "コピーできませんでした")}>原文をコピー</button>
         {copyState && <span role="status" className="w-full px-2">{copyState}</span>}
       </figcaption>
-      {url ? <div className={`${sheet} mx-2`}>{picture}</div>
+      {url ? <>
+        {canScroll && <p className="px-3 pb-1 text-xs text-zinc-500 dark:text-zinc-400">横にスクロールして図の続きを表示</p>}
+        <div ref={preview} data-diagram-preview tabIndex={canScroll ? 0 : undefined}
+          aria-label={canScroll ? "横にスクロールできる構成図" : undefined}
+          className={`${sheet} mx-2 min-w-0${kind === "mermaid" ? " overflow-x-auto [&>img]:max-w-none" : ""}`}>{picture}</div>
+      </>
         : <p className="px-3 pb-2 text-xs text-zinc-500 dark:text-zinc-400">図を準備しています</p>}
       <details className="min-w-0 px-2 pb-1">
         <summary className="min-h-11 cursor-pointer py-3 text-xs text-zinc-600 dark:text-zinc-300">原文を表示</summary>

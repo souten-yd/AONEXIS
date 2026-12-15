@@ -5,6 +5,10 @@ const ID = /^[A-Za-z0-9_][\w.-]{0,159}$/;
 const IDREF = /^#[A-Za-z0-9_][\w.-]{0,159}$/;
 const PAINT = /^(?:#[0-9a-f]{3,8}|none|transparent|currentColor|black|white|url\(#[\w.-]{1,160}\))$/i;
 const INTS = /^[-+\d.eE ,%pxt]{1,200}$/;
+const boundedMermaidRowEm = (from: Element, k: string, v: string): boolean =>
+  from.localName === "tspan" && from.classList.contains("text-outer-tspan") &&
+  (k === "y" || k === "dy") && /^-?\d{1,2}(?:\.\d{1,16})?em$/.test(v) &&
+  Math.abs(Number(v.slice(0, -2))) <= 12;
 const ATTRS = new Set("id class role aria-label aria-labelledby aria-roledescription aria-describedby width height viewBox x y x1 x2 y1 y2 cx cy r rx ry dx dy points d transform fill stroke opacity fill-opacity stroke-opacity stroke-width stroke-linejoin stroke-linecap stroke-dasharray stroke-dashoffset stroke-miterlimit fill-rule text-anchor font-size font-weight marker-end marker-start marker-mid markerHeight markerWidth markerUnits refX refY orient dominant-baseline clip-path lengthAdjust textLength preserveAspectRatio".split(" "));
 const TEXT_ATTRS = /^[\p{L}\p{N}_ .,+\-:]{1,200}$/u;
 
@@ -12,6 +16,8 @@ const CSS = [
   "text,tspan{font-family:system-ui,sans-serif}",
   "svg:not(.cd-positioned-figure) text,svg:not(.cd-positioned-figure) tspan{fill:#0f172a;font-size:14px}",
   ".node rect,.node polygon,.node ellipse,.node circle{fill:#dbeafe;stroke:#334155;stroke-width:1.4px}",
+  // Mermaid positions label rows at x=0 relative to the node center.
+  ".flowchart .node .label text{text-anchor:middle}",
   ".flowchart-link,.edgePath path,path.path{fill:none;stroke:#334155;stroke-width:1.5px}",
   "marker path{fill:#334155;stroke:#334155}",
   ".s1,.s2,.s3,.s4,.s16{fill:none;stroke:#0f172a;stroke-width:1.1px}",
@@ -44,7 +50,7 @@ export function safeSvg(raw: string): string {
           : k === "transform" ? /^(?:(?:translate|scale|matrix|rotate|skew[XY])\([-+\d.eE, ]+\)\s*){1,8}$/.test(v)
           : k.startsWith("aria-") || ["role","stroke-linejoin","stroke-linecap","fill-rule","text-anchor",
              "font-weight","markerUnits","orient","dominant-baseline","lengthAdjust","preserveAspectRatio"].includes(k) ? TEXT_ATTRS.test(v)
-          : INTS.test(v);
+          : INTS.test(v) || boundedMermaidRowEm(from, k, v);
         if (valid) into.setAttribute(k,v);
       }
     }
