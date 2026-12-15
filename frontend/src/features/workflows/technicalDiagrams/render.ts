@@ -1,4 +1,4 @@
-import { parseWave, validFlow, type DiagramKind } from "./syntax";
+import { flowRenderSource, parseWave, type DiagramKind } from "./syntax";
 import { safeSvg } from "./svg";
 
 let index = 0;
@@ -9,6 +9,12 @@ const SLIM_CONFIG = {
 } as const;
 
 export function renderDiagram(kind: DiagramKind, source: string): Promise<string> {
+  if (kind === "figure") {
+    return import("./figure").then(({ renderFigure }) => safeSvg(renderFigure(source)));
+  }
+  if (kind === "chart") {
+    return import("./chart").then(({ renderChart }) => safeSvg(renderChart(source)));
+  }
   if (kind === "wavedrom") {
     const wave = parseWave(source);
     if (!wave) return Promise.reject(new Error("invalid waveform"));
@@ -16,11 +22,12 @@ export function renderDiagram(kind: DiagramKind, source: string): Promise<string
       .then(([{ default: render }, { default: stringify }, { default: skin }]) =>
         safeSvg(stringify(render(0, wave, skin))));
   }
-  if (!validFlow(source)) return Promise.reject(new Error("invalid flowchart"));
+  const flow = flowRenderSource(source);
+  if (!flow) return Promise.reject(new Error("invalid flowchart"));
   const job = queue.then(async () => {
     const { default: mermaid } = await import("mermaid");
     mermaid.initialize(SLIM_CONFIG);
-    const { svg } = await mermaid.render(`cd-technical-${++index}`, source);
+    const { svg } = await mermaid.render(`cd-technical-${++index}`, flow);
     return safeSvg(svg);
   });
   queue = job.catch(() => undefined);

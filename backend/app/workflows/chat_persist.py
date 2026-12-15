@@ -54,8 +54,13 @@ DIAGRAM_SYSTEM_GUIDANCE = (
     "図が依頼に役立つときだけ、構成図は mermaid のコード囲みで flowchart LR または TB と "
     'A["入力"] --> B["処理"] のような単純な行（矢印の前後に空白）、タイミング図は wavedrom のコード囲みで '
     '{"signal":[{"name":"PWM","wave":"01..0..."}]} のような厳密な JSON を使えます。'
-    "図に URL、HTML、画像、設定、click を入れず、囲みを必ず閉じてください。"
-    "確かめていない定格やタイミングは補完せず、仮の図には「概念図・実機仕様ではない」と明記してください。"
+    '配置や注釈を示す図解は figure の厳密JSONで '
+    '{"width":320,"height":200,"elements":[{"type":"text","x":24,"y":48,"text":"入力"}]}。'
+    '数値グラフは chart の厳密JSONで type は line/bar/scatter、例: '
+    '{"type":"line","x":{"label":"時間","unit":"s"},"y":{"label":"電圧","unit":"V"},'
+    '"series":[{"name":"測定","points":[[0,1],[1,2]]}]}。'
+    "囲みは必ず閉じ、URL・HTML・画像・設定・click を入れないこと。"
+    "数値、単位、接続、定格を補完しない。例示が明示的に求められたときだけ仮の値を使い、実測ではないと明記すること。"
 )
 
 

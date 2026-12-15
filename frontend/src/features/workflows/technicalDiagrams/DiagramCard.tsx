@@ -4,6 +4,9 @@ import type { DiagramKind } from "./syntax";
 
 const action = "inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-medium text-accent-700 hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 dark:text-accent-300 dark:hover:bg-zinc-800";
 const sheet = "rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-700";
+const diagramName: Record<DiagramKind, string> = {
+  mermaid: "構成図", wavedrom: "タイミング図", figure: "図解", chart: "グラフ",
+};
 
 export function DiagramCard({ kind, source, fallback }: {
   kind: DiagramKind; source: string; fallback: ReactNode;
@@ -11,10 +14,13 @@ export function DiagramCard({ kind, source, fallback }: {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const [copyState, setCopy] = useState("");
+  const [canScroll, setCanScroll] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const anchor = useRef<HTMLElement>(null);
   const open = useRef<HTMLButtonElement>(null);
-  const name = kind === "mermaid" ? "構成図" : "タイミング図";
+  const preview = useRef<HTMLDivElement>(null);
+  const name = diagramName[kind];
+  const zoomWidth = kind === "chart" || kind === "figure" ? " [&>img]:min-w-[640px]" : "";
   useEffect(() => {
     let closed = false, pending = false, objectUrl = "";
     setUrl(""); setFailed(false); setCopy("");
@@ -38,6 +44,24 @@ export function DiagramCard({ kind, source, fallback }: {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [kind, source]);
+  useEffect(() => {
+    setCanScroll(false);
+    const pane = preview.current;
+    if (!url || kind !== "mermaid" || !pane) return;
+    const measure = () => setCanScroll(pane.scrollWidth > pane.clientWidth + 1);
+    const image = pane.querySelector("img");
+    image?.addEventListener("load", measure);
+    window.addEventListener("resize", measure);
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    resize?.observe(pane);
+    if (image) resize?.observe(image);
+    measure();
+    return () => {
+      resize?.disconnect();
+      image?.removeEventListener("load", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [url, kind]);
   if (failed) return <div data-diagram-fallback aria-label="図の原文">
     <p className="text-xs text-zinc-500 dark:text-zinc-400">図として表示できないため、原文を表示しています。</p>
     {fallback}
@@ -55,7 +79,12 @@ export function DiagramCard({ kind, source, fallback }: {
         <button type="button" className={action} onClick={async () => setCopy(await writeClipboard(source) ? "コピーしました" : "コピーできませんでした")}>原文をコピー</button>
         {copyState && <span role="status" className="w-full px-2">{copyState}</span>}
       </figcaption>
-      {url ? <div className={`${sheet} mx-2`}>{picture}</div>
+      {url ? <>
+        {canScroll && <p className="px-3 pb-1 text-xs text-zinc-500 dark:text-zinc-400">横にスクロールして図の続きを表示</p>}
+        <div ref={preview} data-diagram-preview tabIndex={canScroll ? 0 : undefined}
+          aria-label={canScroll ? "横にスクロールできる構成図" : undefined}
+          className={`${sheet} mx-2 min-w-0${kind === "mermaid" ? " overflow-x-auto [&>img]:max-w-none" : ""}`}>{picture}</div>
+      </>
         : <p className="px-3 pb-2 text-xs text-zinc-500 dark:text-zinc-400">図を準備しています</p>}
       <details className="min-w-0 px-2 pb-1">
         <summary className="min-h-11 cursor-pointer py-3 text-xs text-zinc-600 dark:text-zinc-300">原文を表示</summary>
@@ -67,7 +96,7 @@ export function DiagramCard({ kind, source, fallback }: {
           <strong>{name}</strong>
           <button type="button" className={action} autoFocus onClick={() => dialog.current?.close()}>閉じる</button>
         </div>
-        <div className={`${sheet} max-h-[78dvh] overflow-auto [&>img]:max-w-none`} tabIndex={0}>{picture}</div>
+        <div className={`${sheet} max-h-[78dvh] overflow-auto [&>img]:max-w-none${zoomWidth}`} tabIndex={0} data-diagram-zoom>{picture}</div>
       </dialog>}
     </figure>
   );
