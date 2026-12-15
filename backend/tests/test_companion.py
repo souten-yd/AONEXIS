@@ -991,10 +991,10 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     n = len(fake_github["urls"])
     admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
     assert len(fake_github["urls"]) == n
-    # 間隔が過ぎても、同じ版なら tag を見るだけで bin は取らない
+    # 間隔が過ぎても、同じ Release なら manifest までで bin は取らない
     apps._checked.clear()
     admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
-    assert all(u.startswith("https://api.github.com/") for u in fake_github["urls"][n:])
+    assert all(u.startswith("https://api.github.com/") or u.endswith("/manifest.json") for u in fake_github["urls"][n:])
     assert [r.action for r in _audit_rows() if r.id not in before].count("companion.app.auto_import") == 1
 
 
@@ -1009,11 +1009,14 @@ def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):
     monkeypatch.setattr(apps, "APPS", {"chaoshead": {**apps.APPS["chaoshead"]}})
     ctl = {"gate": threading.Event(), "started": threading.Event(), "calls": 0, "checks": 0}
 
-    def release_version(app_id):
+    def import_latest(app_id, _progress, report, *, on_import=None):
         ctl["checks"] += 1
-        return version
-
-    def import_latest(app_id, *_):
+        report["version"] = version
+        if ctl.get("unchanged"):
+            report["unchanged"] = True
+            return {}
+        if on_import:
+            on_import(version)
         ctl["calls"] += 1
         ctl["started"].set()
         assert ctl["gate"].wait(5)
@@ -1021,7 +1024,6 @@ def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):
             raise RuntimeError("GitHub が落ちた")
         return {"stopwatch": {"sha256": "a" * 64}}
 
-    monkeypatch.setattr(apps, "_release_version", release_version)
     monkeypatch.setattr(apps, "import_latest", import_latest)
     return ctl
 
@@ -1064,7 +1066,7 @@ def test_apps_catalog_not_updating_when_no_new_version(admin_client, monkeypatch
 
     key = _pair(admin_client)["key"]
     ctl = _updating_setup(monkeypatch)
-    monkeypatch.setattr(firmware, "info", lambda app_id, board=firmware.BOARD: {"version": "9.9.9", "size": 1, "sha256": "a" * 64})
+    ctl["unchanged"] = True
     monkeypatch.setattr(apps, "WAIT_SECONDS", 5.0)
     got = admin_client.get("/api/v1/companion/device/apps?board=stopwatch", headers=_auth(key)).json()
     assert got["updating"] is False and ctl["checks"] == 1 and ctl["calls"] == 0

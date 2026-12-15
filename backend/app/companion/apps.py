@@ -2,7 +2,7 @@
 
 置き場は firmware.py（kind ごと）。素材（data）は appdata.py。ここは「どのアプリを・どの repo から取り込めるか」の表と、取り込みの照合だけ。
 取り込みは管理者が画面で押したとき、と、機器が目録を問い合わせたとき（2026-12-07 利用者の指定。refresh_on_query・
-アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・版が変わったときだけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
+アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・未反映の Release だけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
 
 本体と素材は対で取り込む（2026-12-09）。manifest.json に最上位の `"data"`（file・size・sha256・root・files・bytes・catalogCrc）が
 あるアプリだけ、bin を全部取って照合 → 素材が今と同じでなければ zip を一時ファイルへ取って root の項目だけを一時の場所へ展開・照合
@@ -56,6 +56,7 @@ _LAUNCHER = {"name": "ランチャー", "repo": "", "device": False, "boards": {
 
 # 生きている表（登録簿から sync() が作る。置き換えず中身だけ入れ替える）。
 _reg_lock = threading.RLock()
+_import_lock = threading.Lock()
 _reg_key: tuple | None = None
 _status: dict[str, dict] = {}      # id → {checked_at, version, error}（最後に GitHub を見た結果。メモリだけ）
 
@@ -232,10 +233,12 @@ def listing() -> list[dict]:
     return out
 
 
-def _manifest(assets: dict, repo: str, app_id: str | None) -> dict | None:
+def _manifest(assets: dict, repo: str, app_id: str | None, *, identity: dict | None = None) -> dict | None:
     if MANIFEST not in assets:
         return None
     raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
+    if identity is not None:
+        identity["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
     try:
         manifest = json.loads(raw)
     except ValueError as exc:
@@ -337,7 +340,38 @@ def _elf_release_plans(manifest: dict | None, assets: dict, repo: str, app_id: s
     return elf_plans
 
 
-def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None) -> dict[str, dict]:
+def _receipt_path(app_id: str) -> Path:
+    return registry.path().parent / "app-release-receipts" / f"{registry.check_id(app_id)}.json"
+
+
+def _receipt_matches(path: Path, identity: dict) -> bool:
+    try:
+        with path.open("rb") as fp:
+            return json.loads(fp.read(129)) == identity
+    except (OSError, ValueError):
+        return False
+
+
+def _save_receipt(path: Path, identity: dict) -> None:
+    # A single small record per app; a failed import never marks a release complete.
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".receipt-", dir=path.parent) as scratch:
+            tmp = Path(scratch) / "receipt.json"
+            tmp.write_text(json.dumps(identity), encoding="ascii")
+            tmp.replace(path)
+    except OSError:
+        log.warning("時計のアプリの取り込み記録を保存できません: %s", path.stem)
+
+
+def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None, *,
+                  on_import: Callable[[str], None] | None = None) -> dict[str, dict]:
+    with _import_lock:
+        return _import_latest(app_id, progress, report, on_import=on_import)
+
+
+def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: dict | None, *,
+                   on_import: Callable[[str], None] | None) -> dict[str, dict]:
     """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
 
     manifest の形は 2 つとも読む:
@@ -363,7 +397,8 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
     if m:
         version = m.group(1)
-    manifest = _manifest(assets, repo, app_id)
+    identity = {"repo": repo, "id": release.get("id"), "tag": release.get("tag_name")}
+    manifest = _manifest(assets, repo, app_id, identity=identity)
     if manifest and manifest.get("version"):
         version = str(manifest["version"])
     elf_plans = _elf_release_plans(manifest, assets, repo, app_id, release, version)
@@ -406,6 +441,30 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     if not plans and not elf_plans:
         want = "・".join(spec["boards"].values())
         raise HTTPException(status_code=422, detail=f"Release に {want} がありません")
+    identity.update({
+        "bins": {b: next(iter(h.values())) for b, _, h, _ in plans},
+        "elf": {b: p["sha256"] for b, p in elf_plans.items()},
+        "data": data_spec["sha256"] if data_spec else None,
+        "asset_urls": [_asset_url(a, repo) for a in
+                       [*(a for _, a, _, _ in plans), *(p["asset"] for p in elf_plans.values()),
+                        *([data_spec["asset"]] if data_spec else [])]],
+    })
+    receipt = {"sha256": hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()}
+    receipt_path = _receipt_path(app_id)
+    if report is not None:
+        report["version"] = version
+    if _receipt_matches(receipt_path, receipt):
+        bins = {b: firmware.info(app_id, b) for b in identity["bins"]}
+        elves = {b: elf_assets.info(app_id, b, repo) for b in identity["elf"]}
+        if (all(m and m.get("version") == version and m.get("sha256") == identity["bins"][b] for b, m in bins.items())
+            and all(m and m.get("version") == version and m.get("sha256") == identity["elf"][b] for b, m in elves.items())
+            and (not data_spec or appdata.current_matches(app_id, data_spec["root"], data_spec["files"],
+                                                          data_spec["bytes"], data_spec["catalogCrc"]))):
+            if report is not None:
+                report.update(unchanged=True, elf=elves)
+            return bins
+    if on_import is not None:
+        on_import(version)
     notes = str(release.get("name") or release.get("tag_name") or "")
     # Validate every ELF before touching legacy firmware or companion material.
     checked_elf = {}
@@ -425,6 +484,7 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     else:
         bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
     elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
+    _save_receipt(receipt_path, receipt)
     if report is not None and elves:
         report["elf"] = elves
     return bins
@@ -504,20 +564,10 @@ def note(app_id: str, version: str = "", error: str = "") -> None:
     _status[app_id] = {"checked_at": registry.now(), "version": version or prev.get("version", ""), "error": error[:200]}
 
 
-def _release_version(app_id: str) -> str:
-    """最新の正式 Release の版（tag の末尾の x.y.z）。軽い問い合わせだけで、bin は取らない。"""
-    release = json.loads(_get(f"https://api.github.com/repos/{APPS[app_id]['repo']}/releases/latest", egress.GITHUB_API, 2_000_000))
-    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-        return ""
-    m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
-    return m.group(1) if m else ""
-
-
 def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
             progress: Callable[[str, str, str], None] | None = None, *, m5os: bool = False) -> list[str]:
-    """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、登録した版と違えば取り込む。返すのは取り込んだ id。
-    失敗は記録して飛ばす（目録はそのまま返す）。manifest の版が tag と違う Release は、取り込んでも版が合わないので、
-    同じ間隔でしか見直さない。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
+    """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、取り込み済みの同じ資産なら再取得しない。返すのは取り込んだ id。
+    失敗は記録して飛ばす（目録はそのまま返す）。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
     sync()
     done: list[str] = []
     now = time.monotonic()
@@ -528,17 +578,19 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
             continue
         _checked[app_id] = now
         try:
-            current = elf_assets.info(app_id, board, spec["repo"]) if m5os else firmware.info(app_id, board)
             if progress:
                 progress("checking", app_id, "")
-            version = _release_version(app_id)
-            note(app_id, version)
-            if not version or (current and current.get("version") == version):
-                continue
-            if progress:
-                progress("importing", app_id, version)
             rep: dict = {}
-            boards = import_latest(app_id, (lambda ph: progress(ph, app_id, version)) if progress else None, rep)
+            def importing(version: str) -> None:
+                if progress:
+                    progress("importing", app_id, version)
+
+            boards = import_latest(app_id, (lambda ph: progress(ph, app_id, rep["version"])) if progress else None,
+                                   rep, on_import=importing)
+            version = rep.get("version", "")
+            note(app_id, version)
+            if rep.get("unchanged"):
+                continue
             done.append(app_id)
             if audit:
                 audit(app_id, "companion.app.auto_import",
@@ -566,17 +618,13 @@ def check_all(audit: Callable[[str, str, dict], None] | None = None) -> list[dic
         out.append(item)
         _checked[app_id] = time.monotonic()
         try:
-            version = _release_version(app_id)
-            if not version:
-                raise HTTPException(status_code=422, detail="正式な Release がありません")
-            item["version"] = version
-            note(app_id, version)
-            if (all((firmware.info(app_id, b) or {}).get("version") == version for b in spec["boards"])
-                and all((elf_assets.info(app_id, b, spec["repo"]) or {}).get("version") == version
-                        for b in spec.get("elf_boards", ()))):
-                continue
             rep: dict = {}
             boards = import_latest(app_id, None, rep)
+            version = rep["version"]
+            item["version"] = version
+            note(app_id, version)
+            if rep.get("unchanged"):
+                continue
             item["imported"] = True
             if audit:
                 audit(app_id, "companion.app.auto_import",
@@ -724,7 +772,7 @@ def unregister(app_id: str, purge: bool = False) -> dict:
         raise HTTPException(status_code=404, detail="登録されていないアプリです")
     registry.check_id(app_id)
     removed: list[str] = []
-    with _reg_lock:
+    with _import_lock, _reg_lock:
         entries = registry.read() or {}
         if app_id not in entries:
             raise HTTPException(status_code=404, detail="登録されていないアプリです")
@@ -743,6 +791,10 @@ def unregister(app_id: str, purge: bool = False) -> dict:
                 removed.append(f"apps/{app_id}")
         entries.pop(app_id)
         registry.write(entries)
+        try:
+            _receipt_path(app_id).unlink(missing_ok=True)
+        except OSError:
+            log.warning("時計のアプリの取り込み記録を削除できません: %s", app_id)
         sync(force=True)
     _status.pop(app_id, None)
     _checked.pop(app_id, None)

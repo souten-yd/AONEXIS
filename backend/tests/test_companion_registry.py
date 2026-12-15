@@ -477,3 +477,39 @@ def test_cores3_only_release_preserves_existing_watch_bin_without_offering_watch
     assert admin_client.get(url).status_code in (401, 403)
     assert admin_client.get(url, headers=h).content == _m5os_elf(mid, "cores3")
     assert admin_client.get(url.replace("board=cores3", "board=stopwatch"), headers=h).status_code == 404
+
+
+def test_mixed_release_receipt_retries_and_skips_unavailable_kind(admin_client, gh):
+    from app.companion import apps, elf_assets, firmware
+
+    repo, mid = _release_m5os(gh, elf_boards=("cores3",))
+    assert admin_client.post("/api/v1/companion/apps/register", json={"url": repo}, headers=H).json()["imported"]
+    old_bin = firmware.info(mid).copy()
+    receipt = apps._receipt_path(mid)
+    old_receipt = receipt.read_bytes()
+    _release_m5os(gh, version="1.2.0", legacy=False, elf_boards=("cores3",), bad_body=True)
+    api = f"/api/v1/companion/apps/{mid}/import"
+    assert admin_client.post(api, headers=H).status_code == 422
+    assert receipt.read_bytes() == old_receipt
+    _release_m5os(gh, version="1.2.0", legacy=False, elf_boards=("cores3",))
+    apps._checked.clear()
+    assert mid in apps.refresh("cores3", m5os=True)
+    assert receipt.read_bytes() != old_receipt
+    assert firmware.info(mid) == old_bin
+    assert elf_assets.info(mid, "cores3", repo)["version"] == "1.2.0"
+    n = len(gh["urls"])
+    for board, m5os in (("stopwatch", True), ("stopwatch", False), ("cores3", True)):
+        apps._checked.clear()
+        assert mid not in apps.refresh(board, m5os=m5os)
+    checked = admin_client.post("/api/v1/companion/apps/check", headers=H).json()["results"]
+    assert next(item for item in checked if item["id"] == mid) == {
+        "id": mid, "version": "1.2.0", "imported": False, "error": "",
+    }
+    assert admin_client.post(api, headers=H).status_code == 200
+    assert not any(u.endswith((".elf", ".bin")) for u in gh["urls"][n:])
+    # Same tag with an amended manifest is a different release identity.
+    manifest_url = f"https://github.com/{repo}/releases/download/v1.2.0/manifest.json"
+    gh["files"][manifest_url] += b" "
+    apps._checked.clear()
+    assert mid in apps.refresh("stopwatch", m5os=True)
+    assert any(u.endswith(".elf") for u in gh["urls"][n:])

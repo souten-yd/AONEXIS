@@ -245,7 +245,7 @@ function AppRegistry({ apps }: { apps: WatchApp[] }) {
   return (
     <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-app-registry>
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="flex-1 text-sm font-semibold">アプリを登録する</h4>
+        <h4 className="flex-1 text-sm font-semibold">GitHub から目録に追加</h4>
         <button type="button" onClick={() => check.mutate()} disabled={check.isPending}
           className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm dark:border-zinc-700">{check.isPending ? "確かめ中…" : "今すぐ確かめる"}</button>
       </div>
@@ -298,7 +298,7 @@ function WatchApps() {
   });
   return (
     <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-watch-apps>
-      <h3 className="text-sm font-semibold">時計のアプリ</h3>
+      <h3 className="text-sm font-semibold">配布中のアプリ</h3>
       <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。時計には、その機種の版があるアプリだけが出ます。新しい Release は自動で取り込みます（時計が目録を見に来たとき）。押すと今すぐ取り込みます。</p>
       <ul className="mt-2 space-y-2">
         {(apps.data?.apps ?? []).map((a) => (
