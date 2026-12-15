@@ -8,7 +8,7 @@ const base = { type: "line", title: "推移", x: {label:"時間",unit:"秒"}, y:
 const withPoints = (points, type="line") => ({ ...base,type,series:[{name:"観測",points}] });
 test("line preserves units, labels and geometry", () => {
   const out = draw(base);
-  assert.match(out, /<polyline points="80.00,254.00 306.00,100.00"/);
+  assert.match(out, /<polyline points="92.00,254.00 306.00,100.00"/);
   assert.match(out, /\[秒\]/);
   assert.match(out, /\[V\]/);
   assert.match(out, /推移/);
@@ -46,11 +46,23 @@ test("narrow positive and negative domains retain extrema and distinct offset ti
   const out=draw(withPoints([[1700000000000,-1000000000000],[1700000000001,-999999999999]]));
   assert.match(out,/X = 1700000000000 \+ 目盛/);
   assert.match(out,/Y = -1000000000000 \+ 目盛/);
-  assert.match(out,/<polyline points="80.00,254.00 306.00,100.00"/);
+  assert.match(out,/<polyline points="92.00,254.00 306.00,100.00"/);
   assert.match(out,/>0\.25<\/text>/);
   assert.match(out,/>0\.3333<\/text>/);
   assert.match(out,/>1<\/text>/);
   const bar=draw(withPoints([["a",-10],["b",5]],"bar"));
   assert.doesNotMatch(bar,/Y = /);
-  assert.match(bar,/<line x1="80.00" y1="151.33"/);
+  assert.match(bar,/<line x1="92.00" y1="151.33"/);
+});
+
+test("long exponents use extrema and midpoint without duplicate numeric labels", () => {
+  const out=draw(withPoints([[1e-100,-9e99],[9e-100,-1e99]]));
+  const positions=[...out.matchAll(/<text x="([^"]+)" y="275.00"[^>]*>([^<]*)/g)];
+  assert.deepEqual(positions.map(x=>x[1]),["92.00","199.00","306.00"]);
+  assert.deepEqual(positions.map(x=>Number(x[2])),[1e-100,5e-100,9e-100]);
+  const narrow=draw(withPoints([[-1e100,0],[-9.999999999e99,1]]));
+  const labels=[...narrow.matchAll(/y="275.00"[^>]*>([^<]*)/g)].map(x=>Number(x[1]));
+  assert.equal(labels[0],0);
+  assert.ok(labels.at(-1)>0);
+  assert.equal(new Set(labels).size,labels.length);
 });

@@ -59,15 +59,18 @@ const compact = (v: number) => {
 };
 function ticks(lo: number, hi: number, count: number) {
   const span = hi - lo;
-  const values = Array.from({ length: count + 1 }, (_, i) => i === 0 ? lo : i === count ? hi : lo + span * (i / count));
-  // A large common term makes different values look identical on narrow axes.
-  // Print it exactly once; positions and differences then use the same span.
-  const offset = new Set(values.map(compact)).size < values.length ? lo : undefined;
-  const labels = values.map((v, i) => {
-    const value = offset === undefined ? v : span * (i / count);
-    return { i, label: compact(value) };
-  });
-  return { offset, labels };
+  const distinct = (labels: string[]) => new Set(labels.map(Number)).size === labels.length;
+  const make = (steps: number) => {
+    const positions = Array.from({ length: steps + 1 }, (_, i) => i / steps);
+    const labels = positions.map((at, i) => compact(i === 0 ? lo : i === steps ? hi : lo + span * at));
+    const offset = distinct(labels) ? undefined : lo;
+    const display = offset === undefined ? labels : positions.map(at => compact(span * at));
+    if (!distinct(display)) return fail();
+    return { offset, labels: display.map((label, i) => ({ at: positions[i], label })) };
+  };
+  const normal = make(count);
+  // Use both extrema and a midpoint when long numerals would compete for space.
+  return normal.labels.some(({ label }) => label.length >= 8) ? make(2) : normal;
 }
 const coord = (v: number) => v.toFixed(2);
 function domain(values: number[], zero: boolean): [number, number] {
@@ -80,7 +83,7 @@ function domain(values: number[], zero: boolean): [number, number] {
 export function renderChart(source: string): string {
   const c = parseChart(source);
   const parts: string[] = [];
-  const left = 80, right = 306, top = 100, bottom = 254;
+  const left = 92, right = 306, top = 100, bottom = 254;
   const ys = c.series.flatMap(s => s.points.map(p => p[1]));
   const bar = c.type === "bar";
   const [y0, y1] = domain(ys, bar);
@@ -105,8 +108,8 @@ export function renderChart(source: string): string {
   if (c.y.unit) text(12, 69, `[${c.y.unit}]`, "start");
   const yTicks = ticks(y0, y1, 4);
   if (yTicks.offset !== undefined) text(12, 86, `Y = ${yTicks.offset} + 目盛`, "start");
-  for (const { i, label } of yTicks.labels) {
-    const yy = bottom - (bottom - top) * i / 4;
+  for (const { at, label } of yTicks.labels) {
+    const yy = bottom - (bottom - top) * at;
     line(left, yy, right, yy, "#cbd5e1");
     text(left - 6, yy + 4, label, "end");
   }
@@ -115,9 +118,9 @@ export function renderChart(source: string): string {
   if (bar && y0 < 0 && y1 > 0) line(left, y(0), right, y(0));
   if (!bar) {
     const xTicks = ticks(x0, x1, 3);
-    for (const { i, label } of xTicks.labels) {
-      const xx = left + (right - left) * i / 3;
-      text(xx, 275, label, i === 3 ? "end" : i === 0 ? "start" : "middle");
+    for (const { at, label } of xTicks.labels) {
+      const xx = left + (right - left) * at;
+      text(xx, 275, label, at === 1 ? "end" : at === 0 ? "start" : "middle");
     }
     if (xTicks.offset !== undefined) text(12, 293, `X = ${xTicks.offset} + 目盛`, "start");
   }
