@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1051 本、ファイル: 1068 件、資料: 114 件、オプション機能: 33 件、ルートマップのルート: 199 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 14・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
+- 機能: 36 件、画面: 31 本、API: 1052 本、ファイル: 1069 件、資料: 115 件、オプション機能: 33 件、ルートマップのルート: 199 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 15・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -25,7 +25,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 30 | 80 | 16 | 43 | 7 | 18 |
-| コンパニオン機器（StopWatch）（`companion`） | - | 56 | 16 | 8 | 0 | 1 | 7 |
+| コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 11 | 19 | 5 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
@@ -170,8 +170,8 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 
 AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ。組み付け・機器の鍵・話す・状態
 
-- API（56 本）: `/companion/apps`（7）、`/companion/device`（30）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/saves`（3）、`/companion/usb`（3）、`/companion/voices`（1）
-- ファイル（16 件）: `backend/app/companion/`（15）、`frontend/src/features/settings/`（1）
+- API（57 本）: `/companion/apps`（7）、`/companion/device`（31）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/saves`（3）、`/companion/usb`（3）、`/companion/voices`（1）
+- ファイル（17 件）: `backend/app/companion/`（16）、`frontend/src/features/settings/`（1）
 - 試験（backend 8 件）: `test_companion.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_registry.py`、`test_companion_saves.py`、`test_companion_usb.py`、`test_companion_voice.py`
 - 資料: `docs/design-companion-stopwatch.md`
 - ルートマップ（7 本）: `ui-api-companion`、`companion-usb-provision`、`companion-device-api`、`companion-apps-github`、`companion-device-llm`、`companion-device-web`、`companion-device-noesis`
@@ -469,6 +469,6 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 ## 持ち主が決まらないもの（不合格にはしない）
 
-- 資料（14）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/project-lab-cast.md`
+- 資料（15）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/project-lab-cast.md`
 - backend の試験（`app.` を import していない）（13）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_node_agent.py`、`test_node_agent_package.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（31）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

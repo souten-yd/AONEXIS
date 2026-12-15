@@ -982,9 +982,10 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     data = _image(800_000)
     files = _release("souten-yd/ChaosWatch", data)
     fake_github["files"] = files          # ChaosWatch だけ。他の repo は KeyError（失敗）になる
+    before = {r.id for r in _audit_rows()}
     got = admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]
     assert [(a["id"], a["version"]) for a in got] == [("chaoswatch", "1.2.3")]
-    actions = [r.action for r in _audit_rows()]
+    actions = [r.action for r in _audit_rows() if r.id not in before]
     assert actions.count("companion.app.auto_import") == 1 and "companion.app.auto_import_failed" in actions
     # 間隔の内はもう GitHub を見ない
     n = len(fake_github["urls"])
@@ -994,7 +995,7 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     apps._checked.clear()
     admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
     assert all(u.startswith("https://api.github.com/") for u in fake_github["urls"][n:])
-    assert [r.action for r in _audit_rows()].count("companion.app.auto_import") == 1
+    assert [r.action for r in _audit_rows() if r.id not in before].count("companion.app.auto_import") == 1
 
 
 def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):

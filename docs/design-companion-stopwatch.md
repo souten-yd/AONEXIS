@@ -274,6 +274,15 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 未検証: 実機・実際の Supertonic の声の聞こえ方（試験は模擬）。
 
 ## 12. アプリの目録とランチャー（2026-12-05 追加）
+
+### 常駐 M5OS 用の目録（任意の ELF）
+
+正式 Release の `manifest.json` に `"elf":{"stopwatch":{"file":"companion-stopwatch.elf","size":...,"sha256":"..."},"cores3":{...}}` を加えられる。登録済み GitHub リポジトリの同じ公開 Release の資産だけを取り込む。ファイル名と 4 MiB 上限、全長、manifest の SHA-256（GitHub の digest もあれば両方）、Xtensa ELF32 と実行入口、ELF の読み込み領域にある機種印 `M5OS-APP:1|<id>|<board>|` を検査する。互換性のため旧 bin と別置きし、ELF 配信では埋め込んだ素材を使う（従来の共有素材 ZIP と混在させない）。
+
+- 従来ランチャーは従来どおり `/device/apps?board=<機種>`（board 省略時は StopWatch）。本物の bin がある行だけ。M5OS 0.5.3 はこの要求を使うため、同じ版・同じ機種の ELF があれば `elf:{url,size,sha256}` を追加する。
+- M5OS 対応版の `/device/apps?board=<機種>&kind=m5os` は同じ機種の ELF がある行だけ返す。ELF だけの行から bin を合成しない。機器は自身の鍵で `/device/apps/<id>/elf?board=<機種>&sha256=<sha>` から受け取り、保存と起動の前にも照合する。
+- 現行 OS の正式経路は Wi-Fi 受信 → CoreS3 の SD（または内蔵 FAT）／StopWatch の内蔵 FAT に保存 → 起動。保存しない Wi-Fi 起動はここでは提供しない。
+
 設計: ControlDeckWatchCompanion の `docs/launcher-design.md` 7.4。時計にはランチャーを入れ、アプリ（コンパニオン・ChaosWatch）を入れ替える。ControlDeck は目録を配る。
 - 置き場の一般化（`firmware.py`）: kind は `companion`（既定。kind 省略はこれ。ファイル名は従来の `m5-stopwatch.*` のまま＝0.4.x の時計・登録済みの版が無変更で動く）・`chaoswatch`・`launcher`（記録のみ。時計へは配らない）。知らない kind は 422。`PUT /companion/firmware?version=&kind=` に kind を足した（古い呼び出しは変わらない）。
 - 機器の口（機器の鍵・無ければ 401）: `GET /companion/device/apps` → `{apps:[{id, name, version, size, sha256, min_launcher, url, notes}]}`（url は /api/v1/... の形・bin は Content-Length つき）。診断は kind・slots・ledger も残す（登録済みで配るものだけ）、`GET /companion/device/apps/{id}/bin`（`X-Sha256`・`X-Firmware-Version`・監査 `companion.firmware.download`）。従来の `/device/firmware`・`/device/firmware/bin`・`/device/status` の `firmware` は companion 用にそのまま残す。
