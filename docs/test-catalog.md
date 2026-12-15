@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 457 ファイル、5219 テスト（目的の未記入 7 ファイル）
-- E2E: 216 spec、562 テスト
+- E2E: 217 spec、564 テスト
 
 ## backend（backend/tests）
 
@@ -7816,6 +7816,13 @@
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 
+### frontend/e2e/assistant-technical-diagrams-japanese.spec.ts
+
+目的: Purpose: completed locked replies with Japanese node labels render on mobile, unsafe lookalikes stay code. Basis: a 15-node diagram containing fullwidth slashes fell back to code on the user's iPhone.
+
+- Japanese graph input retains glyphs and blocks unsafe labels
+- completed confidential Japanese flow and unsupported fences on mobile
+
 ### frontend/e2e/assistant-technical-diagrams.spec.ts
 
 目的: The diagram input is synthetic. No real conversations, hardware specs or provider calls.
@@ -9158,7 +9165,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 673・試験 5781・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
+- 試験ファイル 674・試験 5783・目的の未記入 2（ラベル無しの従来の説明 192・対象を書いていない 431）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9210,7 +9217,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 49 |
+| `assistant` | 7 | 50 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
