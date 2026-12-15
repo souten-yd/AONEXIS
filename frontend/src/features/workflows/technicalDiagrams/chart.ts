@@ -53,7 +53,22 @@ export function parseChart(source: string): Chart {
 const colors = ["#075bb5", "#9c3b08", "#087050", "#792d98", "#a22149"];
 const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 const xml = (s: string) => s.replace(/[&<>"']/g, m => escapes[m]);
-const tick = (v: number) => String(Number(v.toPrecision(4)));
+const compact = (v: number) => {
+  const plain = String(Number(v.toPrecision(4)));
+  return plain.length <= 8 ? plain : v.toExponential(2).replace("e+", "e");
+};
+function ticks(lo: number, hi: number, count: number) {
+  const span = hi - lo;
+  const values = Array.from({ length: count + 1 }, (_, i) => i === 0 ? lo : i === count ? hi : lo + span * (i / count));
+  // A large common term makes different values look identical on narrow axes.
+  // Print it exactly once; positions and differences then use the same span.
+  const offset = new Set(values.map(compact)).size < values.length ? lo : undefined;
+  const labels = values.map((v, i) => {
+    const value = offset === undefined ? v : span * (i / count);
+    return { i, label: compact(value) };
+  });
+  return { offset, labels };
+}
 const coord = (v: number) => v.toFixed(2);
 function domain(values: number[], zero: boolean): [number, number] {
   const lo = Math.min(...values, ...(zero ? [0] : []));
@@ -65,7 +80,7 @@ function domain(values: number[], zero: boolean): [number, number] {
 export function renderChart(source: string): string {
   const c = parseChart(source);
   const parts: string[] = [];
-  const left = 80, right = 306, top = 60, bottom = 230;
+  const left = 80, right = 306, top = 100, bottom = 254;
   const ys = c.series.flatMap(s => s.points.map(p => p[1]));
   const bar = c.type === "bar";
   const [y0, y1] = domain(ys, bar);
@@ -80,33 +95,39 @@ export function renderChart(source: string): string {
     parts.push(`<rect x="${coord(xx)}" y="${coord(yy)}" width="${coord(w)}" height="${coord(h)}" fill="${fill}"/>`);
   const axisTitle = (a: Axis) => a.unit ? `${a.label} [${a.unit}]` : a.label;
   const heading = c.title ?? "グラフ";
-  const height = 302 + c.series.length * 20;
+  const height = 354 + c.series.length * 20;
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 320 ${height}"><title>${xml(heading)}</title><desc>${xml(`${axisTitle(c.x)} / ${axisTitle(c.y)}; ${c.series.map(s => s.name).join(", ")}`)}</desc>`);
   rect(0, 0, 320, height, "#ffffff");
   const titleChars = [...heading];
   text(12, 17, titleChars.slice(0, 20).join(""), "start", true);
   if (titleChars.length > 20) text(12, 33, titleChars.slice(20).join(""), "start", true);
   text(12, 52, c.y.label, "start");
-  if (c.y.unit) text(310, 52, `[${c.y.unit}]`, "end");
-  for (let i = 0; i <= 4; i++) {
-    const v = y0 + (y1 - y0) * i / 4;
-    line(left, y(v), right, y(v), "#cbd5e1");
-    text(left - 6, y(v) + 4, tick(v), "end");
+  if (c.y.unit) text(12, 69, `[${c.y.unit}]`, "start");
+  const yTicks = ticks(y0, y1, 4);
+  if (yTicks.offset !== undefined) text(12, 86, `Y = ${yTicks.offset} + 目盛`, "start");
+  for (const { i, label } of yTicks.labels) {
+    const yy = bottom - (bottom - top) * i / 4;
+    line(left, yy, right, yy, "#cbd5e1");
+    text(left - 6, yy + 4, label, "end");
   }
   line(left, top, left, bottom);
   line(left, bottom, right, bottom);
   if (bar && y0 < 0 && y1 > 0) line(left, y(0), right, y(0));
-  if (!bar) for (let i = 0; i <= 3; i++) {
-    const v = x0 + (x1 - x0) * i / 3;
-    text(x(v) - (i === 3 ? 1 : 0), 252, tick(v), i === 3 ? "end" : i === 0 ? "start" : "middle");
+  if (!bar) {
+    const xTicks = ticks(x0, x1, 3);
+    for (const { i, label } of xTicks.labels) {
+      const xx = left + (right - left) * i / 3;
+      text(xx, 275, label, i === 3 ? "end" : i === 0 ? "start" : "middle");
+    }
+    if (xTicks.offset !== undefined) text(12, 293, `X = ${xTicks.offset} + 目盛`, "start");
   }
   const group = (right - left) / c.series[0].points.length;
   if (bar) {
     // Numbered category keys stay legible at phone width; full names are drawn below the plot.
-    c.series[0].points.forEach((_, i) => text(left + group * (i + 0.5), 251, String(i + 1)));
+    c.series[0].points.forEach((_, i) => text(left + group * (i + 0.5), 275, String(i + 1)));
   }
-  text(310, 271, c.x.label, "end");
-  if (c.x.unit) text(310, 286, `[${c.x.unit}]`, "end");
+  text(310, 312, c.x.label, "end");
+  if (c.x.unit) text(310, 329, `[${c.x.unit}]`, "end");
   c.series.forEach((s, si) => {
     const color = colors[si];
     if (bar) {
@@ -117,8 +138,8 @@ export function renderChart(source: string): string {
       if (c.type === "line" && xy.length > 1) parts.push(`<polyline points="${xy.map(p => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="2"/>`);
       for (const [cx, cy] of xy) parts.push(`<circle cx="${cx}" cy="${cy}" r="${c.type === "line" ? 2 : 3}" fill="${color}"/>`);
     }
-    rect(12, 292 + si * 20, 14, 12, color);
-    text(33, 303 + si * 20, s.name, "start");
+    rect(12, 344 + si * 20, 14, 12, color);
+    text(33, 355 + si * 20, s.name, "start");
   });
   if (bar) {
     const offset = height;

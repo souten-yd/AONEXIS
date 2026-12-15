@@ -8,7 +8,7 @@ const base = { type: "line", title: "推移", x: {label:"時間",unit:"秒"}, y:
 const withPoints = (points, type="line") => ({ ...base,type,series:[{name:"観測",points}] });
 test("line preserves units, labels and geometry", () => {
   const out = draw(base);
-  assert.match(out, /<polyline points="80.00,230.00 306.00,60.00"/);
+  assert.match(out, /<polyline points="80.00,254.00 306.00,100.00"/);
   assert.match(out, /\[秒\]/);
   assert.match(out, /\[V\]/);
   assert.match(out, /推移/);
@@ -40,4 +40,17 @@ test("reject unknown keys, untrusted formats, missing values, nonfinite and over
   ]) assert.throws(()=>draw(spec));
   assert.throws(()=>parseChart(JSON.stringify(base).replace("[0,-1]","[0,1e309]")));
   assert.throws(()=>parseChart(JSON.stringify(base)+" ".repeat(12000)));
+});
+
+test("narrow positive and negative domains retain extrema and distinct offset ticks", () => {
+  const out=draw(withPoints([[1700000000000,-1000000000000],[1700000000001,-999999999999]]));
+  assert.match(out,/X = 1700000000000 \+ 目盛/);
+  assert.match(out,/Y = -1000000000000 \+ 目盛/);
+  assert.match(out,/<polyline points="80.00,254.00 306.00,100.00"/);
+  assert.match(out,/>0\.25<\/text>/);
+  assert.match(out,/>0\.3333<\/text>/);
+  assert.match(out,/>1<\/text>/);
+  const bar=draw(withPoints([["a",-10],["b",5]],"bar"));
+  assert.doesNotMatch(bar,/Y = /);
+  assert.match(bar,/<line x1="80.00" y1="151.33"/);
 });
