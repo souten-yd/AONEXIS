@@ -13,7 +13,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { DiagramCard } from "./technicalDiagrams/DiagramCard";
-import { closedDiagramFence, parseWave, validFlow } from "./technicalDiagrams/syntax";
+import { closedDiagramFence, DIAGRAM_SOURCE_MAX, isDiagramKind, parseWave, validFlow } from "./technicalDiagrams/syntax";
 
 /** LLM がよく使う \( … \) と \[ … \] を、remark-math の $ … $ / $$ … $$ に直す。
  * - コード（``` / ~~~ のブロック、`…` と ``…`` のインライン）の中は触らない。
@@ -184,11 +184,13 @@ function MarkdownMessage({ text, diagramBudget = 0 }: { text: string; diagramBud
     pre: ({ node, children }) => {
       const language = blockLanguage(children);
       const fallback = <CodeBlock>{children}</CodeBlock>;
-      if (language !== "mermaid" && language !== "wavedrom") return fallback;
+      if (!isDiagramKind(language)) return fallback;
       const start = node?.position?.start.offset, end = node?.position?.end.offset;
       if (start === undefined || end === undefined || !closedDiagramFence(markdown, start, end, language, diagramBudget)) return fallback;
       const source = nodeText(children).replace(/\n$/, "");
-      if (language === "mermaid" ? !validFlow(source) : !parseWave(source)) return fallback;
+      if (source.length > DIAGRAM_SOURCE_MAX[language] ||
+          (language === "mermaid" && !validFlow(source)) ||
+          (language === "wavedrom" && !parseWave(source))) return fallback;
       return <DiagramCard kind={language} source={source} fallback={fallback} />;
     },
   } : components, [diagramBudget, markdown]);

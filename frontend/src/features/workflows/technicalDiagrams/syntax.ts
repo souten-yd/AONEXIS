@@ -1,11 +1,13 @@
-export type DiagramKind = "mermaid" | "wavedrom";
+export const DIAGRAM_SOURCE_MAX = { mermaid: 4096, wavedrom: 4096, figure: 8192, chart: 12000 } as const;
+export type DiagramKind = keyof typeof DIAGRAM_SOURCE_MAX;
+export const isDiagramKind = (kind: string): kind is DiagramKind =>
+  Object.prototype.hasOwnProperty.call(DIAGRAM_SOURCE_MAX, kind);
 export interface WaveSignal { name: string; wave: string; data?: string[] }
 export interface WaveInput { signal: WaveSignal[] }
 
-const MAX = 4096;
 export const MAX_DIAGRAM_REPLY = 80000;
 export const MAX_DIAGRAMS_PER_REPLY = 4;
-const DIAGRAM_OPEN = /^ {0,3}(`{3,8}|~{3,8})[ \t]*(mermaid|wavedrom)[ \t]*\r?$/i;
+const DIAGRAM_OPEN = /^ {0,3}(`{3,8}|~{3,8})[ \t]*(mermaid|wavedrom|figure|chart)[ \t]*\r?$/i;
 
 export function diagramFenceCount(text: string): number {
   // The Markdown pre-node may begin mid-line (for example immediately after a
@@ -21,7 +23,7 @@ const reserved = /^(?:end|subgraph|direction|click|link|style|linkstyle|class|cl
 
 // Intentionally support one flowchart subset, not Mermaid directives, rich text or other grammars.
 export function validFlow(source: string): boolean {
-  if (source.length > MAX) return false;
+  if (source.length > DIAGRAM_SOURCE_MAX.mermaid) return false;
   const rows = source.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (rows.length < 2 || rows.length > 34 || !/^flowchart (LR|RL|TB|TD|BT)$/.test(rows[0])) return false;
   const nodes = new Set<string>();
@@ -54,7 +56,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export function parseWave(source: string): WaveInput | null {
-  if (source.length > MAX) return null;
+  if (source.length > DIAGRAM_SOURCE_MAX.wavedrom) return null;
   try {
     const root: unknown = JSON.parse(source);
     if (!record(root) || Object.keys(root).length !== 1 || !Object.prototype.hasOwnProperty.call(root, "signal") ||
@@ -74,7 +76,7 @@ export function parseWave(source: string): WaveInput | null {
 
 /** Match a closed top-level fence as well as the Markdown parser's code node. */
 export function closedDiagramFence(text: string, start: number, end: number, kind: DiagramKind, remaining: number): boolean {
-  if (remaining <= 0 || text.length > MAX_DIAGRAM_REPLY || end <= start || end - start > MAX + 80) return false;
+  if (remaining <= 0 || text.length > MAX_DIAGRAM_REPLY || end <= start || end - start > DIAGRAM_SOURCE_MAX[kind] + 80) return false;
   const lineStart = start > 0 ? text.lastIndexOf("\n", start - 1) + 1 : 0;
   if (!/^ {0,3}$/.test(text.slice(lineStart, start))) return false;
   const raw = text.slice(lineStart, end);

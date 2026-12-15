@@ -70,7 +70,7 @@ function ticks(lo: number, hi: number, count: number) {
   };
   const normal = make(count);
   // Use both extrema and a midpoint when long numerals would compete for space.
-  return normal.labels.some(({ label }) => label.length >= 8) ? make(2) : normal;
+  return normal.labels.some(({ label }) => label.length >= 7) ? make(2) : normal;
 }
 const coord = (v: number) => v.toFixed(2);
 function domain(values: number[], zero: boolean): [number, number] {

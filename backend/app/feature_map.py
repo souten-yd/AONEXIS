@@ -94,7 +94,7 @@ FEATURES: tuple[Feature, ...] = (
              _F + "pages/Assistant.tsx", _AW + "Assistant*", _AW + "Chat*", _AW + "Conversation*", _AW + "Dev*", _AW + "Diff*", _AW + "Info*",
              _AW + "Markdown*", _AW + "Memory*", _AW + "Message*", _AW + "Mode*", _AW + "Model*", _AW + "OpenCode*", _AW + "Plan*", _AW + "Plus*",
              _AW + "ProjectUsb.tsx", _AW + "Queued*", _AW + "Restore*", _AW + "RunCommand*", _AW + "Todo*", _AW + "Workspace*", _AW + "assistant*",
-             _AW + "chat*", _AW + "routingWords.json", _AW + "workspaceTargets.ts"],
+             _AW + "chat*", _AW + "technicalDiagrams/**", _AW + "routingWords.json", _AW + "workspaceTargets.ts"],
        docs=["design-ai-chat-*.md", "design-chat-memory.md", "design-context-budget.md", "design-deep-research-engine.md", "design-parallel-roles.md",
              "design-model-runtime-assistant.md"]),
     _f("companion", "コンパニオン機器（StopWatch）", "ai", "M5Stack StopWatch などの小さな機器から声でアシスタントへ。組み付け・機器の鍵・話す・状態",

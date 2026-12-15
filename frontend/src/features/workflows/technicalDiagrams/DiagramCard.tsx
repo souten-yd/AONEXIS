@@ -4,6 +4,9 @@ import type { DiagramKind } from "./syntax";
 
 const action = "inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-medium text-accent-700 hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 dark:text-accent-300 dark:hover:bg-zinc-800";
 const sheet = "rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-700";
+const diagramName: Record<DiagramKind, string> = {
+  mermaid: "構成図", wavedrom: "タイミング図", figure: "図解", chart: "グラフ",
+};
 
 export function DiagramCard({ kind, source, fallback }: {
   kind: DiagramKind; source: string; fallback: ReactNode;
@@ -14,7 +17,8 @@ export function DiagramCard({ kind, source, fallback }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const anchor = useRef<HTMLElement>(null);
   const open = useRef<HTMLButtonElement>(null);
-  const name = kind === "mermaid" ? "構成図" : "タイミング図";
+  const name = diagramName[kind];
+  const zoomWidth = kind === "chart" || kind === "figure" ? " [&>img]:min-w-[640px]" : "";
   useEffect(() => {
     let closed = false, pending = false, objectUrl = "";
     setUrl(""); setFailed(false); setCopy("");
@@ -67,7 +71,7 @@ export function DiagramCard({ kind, source, fallback }: {
           <strong>{name}</strong>
           <button type="button" className={action} autoFocus onClick={() => dialog.current?.close()}>閉じる</button>
         </div>
-        <div className={`${sheet} max-h-[78dvh] overflow-auto [&>img]:max-w-none`} tabIndex={0}>{picture}</div>
+        <div className={`${sheet} max-h-[78dvh] overflow-auto [&>img]:max-w-none${zoomWidth}`} tabIndex={0} data-diagram-zoom>{picture}</div>
       </dialog>}
     </figure>
   );

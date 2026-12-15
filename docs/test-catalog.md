@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 457 ファイル、5219 テスト（目的の未記入 7 ファイル）
-- E2E: 213 spec、557 テスト
+- E2E: 215 spec、561 テスト
 
 ## backend（backend/tests）
 
@@ -7634,6 +7634,12 @@
 - code blocks show run button only for shell commands (${width}px)
 - dangerous command needs a red note and two steps, then runs inline in the workspace
 
+### frontend/e2e/assistant-data-diagrams.spec.ts
+
+目的: Verify data-only figures and charts in the actual Assistant reply UI. File: frontend/src/features/workflows/technicalDiagrams/{figure,chart,render}.ts All values and content are explicitly synthetic, not measurements. */
+
+- mixed offline data diagrams (${width} ${theme})
+
 ### frontend/e2e/assistant-dev-targets.spec.ts
 
 目的: 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／ControlDeck 本体）と機能の一覧を確かめる。 作業場を作るときは選べて（作る API に target・capabilities が渡る）、作業場を選んでいるときは表示だけ。 「詳しく」で機能の一覧（gpu は「準備中」で押せない）。モードと権限は半分の幅で左右に並べた 1 行で、既存の動き（PUT permission-mode）は同じ。 メニューはコンパクト（320px で画面の高さの 60% 以下・押せる範囲 44px 以上・はみ出さない）。作業場の札に開発対象が出る。 根拠: 2026-11-22 利用者「開発対象を＋ボタンのところに記載して選択できるように。プラン/ビルド・権限もトグルで、 表示面積を小さくして＋メニューをコンパクトに」。API は page.route で模擬する（箱・OpenCode は動かさない）。 同日の追加依頼: モード・権限はフラットアイコンのみ（svg がある・aria-label が残る）、メニュー幅 288px（≤300px で確かめる）、 機能タイルはアイコンとラベルの横並び 1 行（中心 y が同じ）。
@@ -8627,6 +8633,14 @@
 
 - persistent login survives restored browser context (${width}px)
 
+### frontend/e2e/positioned-figure.spec.ts
+
+目的: 目的: 位置指定の技術図が決定的なSVGを作成し、仕様外の入力を拒否する。 根拠: 表示・拡大・SVG保存で同じ図を使い、入力をHTML/SVG/CSSとして解釈しない。 評価: 全図形、出力寸法、ラベルのテキスト化、仕様外/過大/範囲外の拒否。 対象: file:frontend/src/features/workflows/technicalDiagrams/figure.ts
+
+- all ordinary primitives and escaped caption produce the same standalone graphic
+- positioned figures do not accept caller markup, unbounded geometry, or extra keys
+- positioned SVG enforces the exact figure source limit
+
 ### frontend/e2e/project-lab-cast-state.spec.ts
 
 目的: 目的: 声と立ち絵の「状態 → 見せ方」（カードの印 13 通り・絞り込みと並び・大きなボタンの状態・人物の段と主ボタン・帯）が、 画面を持たない関数 castState.ts のまま正しい（画面と試験が同じ表を見る）。ブラウザ・ログインは使わない。 根拠: 2026-12-09 声と立ち絵の見直し（設計 §2-2 (d)・§5）。vitest が無いため Playwright の node 実行で単体試験にしている。
@@ -9138,7 +9152,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 670・試験 5776・目的の未記入 2（ラベル無しの従来の説明 190・対象を書いていない 429）
+- 試験ファイル 672・試験 5780・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9190,7 +9204,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 47 |
+| `assistant` | 7 | 48 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |

@@ -9,7 +9,8 @@ const ATTRS = new Set("id class role aria-label aria-labelledby aria-roledescrip
 const TEXT_ATTRS = /^[\p{L}\p{N}_ .,+\-:]{1,200}$/u;
 
 const CSS = [
-  "text,tspan{font-family:system-ui,sans-serif;fill:#0f172a;font-size:14px}",
+  "text,tspan{font-family:system-ui,sans-serif}",
+  "svg:not(.cd-positioned-figure) text,svg:not(.cd-positioned-figure) tspan{fill:#0f172a;font-size:14px}",
   ".node rect,.node polygon,.node ellipse,.node circle{fill:#dbeafe;stroke:#334155;stroke-width:1.4px}",
   ".flowchart-link,.edgePath path,path.path{fill:none;stroke:#334155;stroke-width:1.5px}",
   "marker path{fill:#334155;stroke:#334155}",

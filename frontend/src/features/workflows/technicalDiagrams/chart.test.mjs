@@ -66,3 +66,17 @@ test("long exponents use extrema and midpoint without duplicate numeric labels",
   assert.ok(labels.at(-1)>0);
   assert.equal(new Set(labels).size,labels.length);
 });
+
+test("seven-character axis values keep readable spacing", () => {
+  const out = draw(withPoints([[-900000,0],[-100000,1]]));
+  const positions = [...out.matchAll(/<text x="([^"]+)" y="275.00"[^>]*>([^<]*)/g)];
+  assert.deepEqual(positions.map(x=>x[1]), ["92.00", "199.00", "306.00"]);
+  assert.deepEqual(positions.map(x=>x[2]), ["-900000", "-500000", "-100000"]);
+});
+
+test("enforces the exact 12,000 character chart source limit", () => {
+  const source = JSON.stringify(base);
+  const boundary = " ".repeat(12000 - source.length) + source;
+  assert.equal(renderChart(boundary), renderChart(source));
+  assert.throws(() => renderChart(" " + boundary));
+});

@@ -55,3 +55,10 @@ test("positioned figures do not accept caller markup, unbounded geometry, or ext
   expect(svg).toContain("&lt;tag&gt; &amp; &quot;文字&quot;");
   expect(svg).not.toContain("<tag>");
 });
+
+test("positioned SVG enforces the exact figure source limit", () => {
+  const valid = JSON.stringify(fixture);
+  const boundary = " ".repeat(8192 - valid.length) + valid;
+  expect(renderFigure(boundary)).toBe(renderFigure(valid));
+  expect(() => renderFigure(" " + boundary)).toThrow("invalid positioned figure");
+});

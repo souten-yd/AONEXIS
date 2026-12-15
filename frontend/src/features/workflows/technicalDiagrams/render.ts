@@ -9,6 +9,12 @@ const SLIM_CONFIG = {
 } as const;
 
 export function renderDiagram(kind: DiagramKind, source: string): Promise<string> {
+  if (kind === "figure") {
+    return import("./figure").then(({ renderFigure }) => safeSvg(renderFigure(source)));
+  }
+  if (kind === "chart") {
+    return import("./chart").then(({ renderChart }) => safeSvg(renderChart(source)));
+  }
   if (kind === "wavedrom") {
     const wave = parseWave(source);
     if (!wave) return Promise.reject(new Error("invalid waveform"));
