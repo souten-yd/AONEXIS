@@ -64,7 +64,9 @@ export function flowRenderSource(source: string): string | null {
     if (!target || (caption && !safeLabel(label))) return null;
     out.push(`${left} ${pieces[1]} ${label === null ? "" : `|"${label}"|`}${target}`);
   }
-  return nodes.size > 0 && nodes.size <= 18 ? out.join("\n") : null;
+  if (nodes.size === 0 || nodes.size > 18) return null;
+  const canonical = out.join("\n");
+  return canonical.length <= DIAGRAM_SOURCE_MAX.mermaid ? canonical : null;
 }
 
 export const validFlow = (source: string): boolean => flowRenderSource(source) !== null;
