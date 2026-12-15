@@ -78,12 +78,31 @@ test("completed confidential Japanese flow and unsupported fences on mobile", as
   await cards.getByRole("button",{name:"拡大"}).click();
   const zoom=cards.getByRole("dialog").locator("[data-diagram-zoom]");
   await expect(zoom).toBeVisible();
-  expect(await zoom.evaluate(el=>{
+  const zoomSize = async () => zoom.evaluate(async el => {
     const img=el.querySelector("img")!;
+    await img.decode();
     el.scrollTop=el.scrollHeight;
-    return Math.abs(img.getBoundingClientRect().height-img.naturalHeight)<1 &&
-      el.scrollTop>0 && el.scrollTop+el.clientHeight >= el.scrollHeight-2;
-  })).toBe(true);
+    return {image:img.getBoundingClientRect().height, natural:img.naturalHeight,
+      client:el.clientHeight, height:el.scrollHeight, top:el.scrollTop};
+  });
+  const vertical=await zoomSize();
+  expect(vertical.image).toBeCloseTo(vertical.natural,0);
+  if (vertical.height > vertical.client+2) {
+    expect(vertical.top).toBeGreaterThan(0);
+    expect(vertical.top+vertical.client).toBeGreaterThanOrEqual(vertical.height-2);
+  } else {
+    expect(vertical.top).toBeLessThanOrEqual(2);
+  }
+  // The base mobile profile can fit this SVG at natural size. A shorter
+  // viewport must still allow actual vertical panning to the bottom.
+  const originalViewport=page.viewportSize()!;
+  await page.setViewportSize({width:originalViewport.width,height:500});
+  await expect.poll(async () => {
+    const short=await zoomSize();
+    return Math.abs(short.image-short.natural)<1 && short.top>0 &&
+      short.top+short.client>=short.height-2;
+  }).toBe(true);
+  await page.setViewportSize(originalViewport);
   await cards.getByRole("button",{name:"閉じる"}).click();
   const horizontal=diagrams.nth(1);
   await horizontal.scrollIntoViewIfNeeded();
