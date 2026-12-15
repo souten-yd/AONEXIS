@@ -27,7 +27,7 @@ def assistant_body(monkeypatch):
     """模擬の LLM（天気を聞かれたら web_search を呼び、結果を読んで答える）と模擬の検索。呼び出しを記録する。"""
     import app.workflows.chat_persist as cp
     from app.models_mgmt.runtime_provider import RuntimeChunk
-    from app.security import offline
+    from app.security import chat_local, offline
     from app.workflows import research_tools
 
     seen = {"tools": [], "targets": [], "searches": []}
@@ -64,6 +64,9 @@ def assistant_body(monkeypatch):
     monkeypatch.setattr(cp, "_context_max", fake_ctx)
     monkeypatch.setattr(research_tools, "run_search_tool", fake_search)
     monkeypatch.setattr(offline, "local_target", local_target)
+    monkeypatch.setattr(chat_local, "target", local_target)
+    monkeypatch.setattr(chat_local, "registered", lambda base, model: (base, model) == ("http://127.0.0.1:9/v1", "local-m"))
+    monkeypatch.setattr(chat_local, "serving", lambda base, model: (base, model) == ("http://127.0.0.1:9/v1", "local-m"))
     monkeypatch.setattr(talk, "tts_ready", lambda: False)
     return seen
 
@@ -99,6 +102,26 @@ def test_secret_conversation_gets_no_web_tools_like_the_assistant(admin_client, 
     offered = {name for names in assistant_body["tools"] for name in names}
     assert not offered & {"web_search", "read_page", "huggingface_models", "hand_off_to_opencode"}
     assert assistant_body["searches"] == [] and assistant_body["confidential"] is True
+
+
+def test_secret_conversation_without_verified_model_is_not_sent(admin_client, assistant_body, monkeypatch):
+    from app.security import chat_local, offline
+
+    paired = _pair(admin_client)
+    key = paired["key"]
+    admin_client.post("/api/v1/companion/device/ask", json={"text": "こんにちは"}, headers=_auth(key))
+    with SessionLocal() as db:
+        db.get(Conversation, db.get(CompanionDevice, paired["device_id"]).conversation_id).confidential_at = utcnow()
+        db.commit()
+    assistant_body["tools"].clear()
+    assistant_body["searches"].clear()
+
+    def unavailable(*_):
+        raise offline.LocalModelUnavailable(offline.NO_LOCAL_MODEL)
+
+    monkeypatch.setattr(chat_local, "target", unavailable)
+    result = admin_client.post("/api/v1/companion/device/ask", json={"text": "秘密の資料"}, headers=_auth(key))
+    assert result.status_code == 409 and not assistant_body["tools"] and not assistant_body["searches"]
 
 
 def test_watch_reply_drops_citation_marks_and_reference_list():

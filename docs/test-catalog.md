@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5217 テスト（目的の未記入 8 ファイル）
+- backend: 457 ファイル、5218 テスト（目的の未記入 8 ファイル）
 - E2E: 213 spec、556 テスト
 
 ## backend（backend/tests）
@@ -1652,6 +1652,7 @@
 
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
+- `test_secret_conversation_without_verified_model_is_not_sent`
 - `test_watch_reply_drops_citation_marks_and_reference_list` — 時計では出典の印（[R1]・[K2] など）と末尾の参考文献・URL を表示も読み上げもしない（利用者 2026-12-05）。
 
 ### backend/tests/test_companion_model.py
@@ -9135,7 +9136,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 670・試験 5773・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 429）
+- 試験ファイル 670・試験 5774・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 429）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
