@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 457 ファイル、5220 テスト（目的の未記入 7 ファイル）
-- E2E: 218 spec、566 テスト
+- E2E: 219 spec、571 テスト
 
 ## backend（backend/tests）
 
@@ -7815,6 +7815,16 @@
 
 - secret lock button in the top bar (${label}, ${scheme})
 
+### frontend/e2e/assistant-secret-model-auto.spec.ts
+
+目的: **未記入**
+
+- locked model agrees with settings, send and queue (${name})
+- new secret draft with a cloud selection creates the protected conversation before routing
+- a failed protected model-list request cannot expose the open picker
+- a selected external OpenCode model also displays local Auto after locking
+- an unconfirmed existing conversation cannot send, even when privacy loading fails
+
 ### frontend/e2e/assistant-team-conversation.spec.ts
 
 目的: 目的: 会話から AI チームへ（CT1）。会話の入力欄の上に、その会話から頼んだチームのカードを出す。 - 下書き: 依頼書を読む・直す・「この内容で任せる」（直した文を送る）・「やめる」。押すまで走らない。 - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。 - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。 ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。 AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
@@ -9173,7 +9183,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 675・試験 5786・目的の未記入 2（ラベル無しの従来の説明 192・対象を書いていない 431）
+- 試験ファイル 676・試験 5791・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 432）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9225,7 +9235,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 51 |
+| `assistant` | 7 | 52 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
