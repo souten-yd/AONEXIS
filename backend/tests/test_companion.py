@@ -1391,7 +1391,7 @@ def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir
     # 同じ素材の Release（manifest だけ差し替わった想定）→ zip を取らず bin だけ公開
     r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
     assert r.status_code == 200 and state["zip_fetches"] == 1
-    # 同版の組が変わったら通常更新で混ぜず、管理者が明示したときだけ対で置換する。
+    # 同版の組が変わったら通常更新で混ぜず、版番号が上がってから対で置換する。
     from app.companion import apps, firmware
 
     old = firmware.path("chaoshead").read_bytes()
@@ -1403,8 +1403,9 @@ def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir
     assert state2["zip_fetches"] == 0
     assert firmware.path("chaoshead").read_bytes() == old
     assert appdata.catalog_crc_of_json(base, "ChaosHead/") == 1234
-    assert admin_client.post(url + "?replace_data=true", headers=CSRF_HEADERS).status_code == 200
-    assert state2["zip_fetches"] == 1
+    newer, _ = _paired(app_data, monkeypatch, crc=999, bin_byte=2, version="1.2.4")
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    assert newer["zip_fetches"] == 1
     assert firmware.path("chaoshead").read_bytes() != old
     assert appdata.catalog_crc_of_json(base, "ChaosHead/") == 999
 
@@ -1425,6 +1426,45 @@ def test_same_version_new_board_requires_known_installed_zip(admin_client, app_d
     receipt.write_bytes(old)
     assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
     assert mixed["zip_fetches"] == 0 and firmware.path("chaoshead", "cores3").exists()
+
+
+@pytest.mark.parametrize("board", ["stopwatch", "cores3"])
+def test_paired_new_release_missing_other_board_keeps_shared_data(admin_client, app_data, fw_dir, monkeypatch, board):
+    from app.companion import appdata, firmware
+
+    url = "/api/v1/companion/apps/chaoshead/import"
+    _paired(app_data, monkeypatch)
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    old = {b: firmware.path("chaoshead", b).read_bytes() for b in firmware.BOARDS}
+    changed, _ = _paired(app_data, monkeypatch, version="1.2.4", crc=999, bin_byte=2, boards=(board,))
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 409
+    tree = appdata.root("chaoshead")
+    assert changed["zip_fetches"] == 0 and appdata.catalog_crc_of_json(tree, "ChaosHead/") == 1234
+    assert all(firmware.path("chaoshead", b).read_bytes() == old[b] for b in firmware.BOARDS)
+    compatible, _ = _paired(app_data, monkeypatch, version="1.2.4", bin_byte=2, boards=(board,))
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    other = next(b for b in firmware.BOARDS if b != board)
+    assert compatible["zip_fetches"] == 0 and firmware.path("chaoshead", other).read_bytes() == old[other]
+    assert firmware.info("chaoshead", board)["version"] == "1.2.4"
+
+
+def test_paired_snapshot_failure_preserves_material(admin_client, app_data, fw_dir, monkeypatch):
+    from app.companion import appdata, apps
+
+    _paired(app_data, monkeypatch)
+    url = "/api/v1/companion/apps/chaoshead/import"
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    tree = appdata.root("chaoshead")
+    _paired(app_data, monkeypatch, crc=999, version="1.2.4")
+
+    def refuse(*_):
+        assert appdata.catalog_crc_of_json(tree, "ChaosHead/") == 1234
+        raise HTTPException(503, "test snapshot failed")
+
+    from fastapi import HTTPException
+    monkeypatch.setattr(apps, "_snapshot_bins", refuse)
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 503
+    assert appdata.catalog_crc_of_json(tree, "ChaosHead/") == 1234
 
 
 def test_paired_receipt_skips_legacy_zip_without_catalog_crc(admin_client, app_data, fw_dir, monkeypatch):

@@ -428,13 +428,13 @@ def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | Non
 
 
 def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None, *,
-                  on_import: Callable[[str], None] | None = None, replace_data: bool = False) -> dict[str, dict]:
+                  on_import: Callable[[str], None] | None = None) -> dict[str, dict]:
     with _import_lock:
-        return _import_latest(app_id, progress, report, on_import=on_import, replace_data=replace_data)
+        return _import_latest(app_id, progress, report, on_import=on_import)
 
 
 def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: dict | None, *,
-                   on_import: Callable[[str], None] | None, replace_data: bool) -> dict[str, dict]:
+                   on_import: Callable[[str], None] | None) -> dict[str, dict]:
     """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
 
     manifest の形は 2 つとも読む:
@@ -523,10 +523,9 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
     if data_spec and not index_sha and appdata.root(app_id).exists():
         raise HTTPException(status_code=409, detail="導入済み素材の目録を確認できないため上書きしません")
     same_release = previous.get("sha256") == receipt["sha256"]
-    if replace_data and not data_spec:
-        raise HTTPException(status_code=422, detail="この Release に差し替える素材がありません")
     retain_data = False
-    if data_spec and index_sha and not replace_data:
+    exact_pair = False
+    if data_spec and index_sha:
         installed = {} if same_release else _installed_bin_receipts(app_id)
         retain_data = same_release or _retain_legacy_data(installed, version)
         exact_pair = (previous.get("paired_zip_sha256") == data_spec["sha256"]
@@ -541,7 +540,18 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
             changed_zip = bool(previous.get("declared_zip_sha256")
                                and previous["declared_zip_sha256"] != data_spec["sha256"])
             if unproved_new_bin or changed_zip:
-                raise HTTPException(status_code=409, detail="同じ版の本体または素材が変わりました。版を上げるか、管理者が本体と素材の差し替えを明示してください")
+                raise HTTPException(status_code=409, detail="同じ版の本体または素材が変わりました。配布元で版番号を上げてください")
+    # The material tree is shared. A new manifest cannot omit a published
+    # board unless the incoming ZIP is proven identical to the installed tree.
+    if data_spec and any(
+        board not in identity["bins"] and any(path.exists() for path in (
+            firmware.path(app_id, board), firmware.path(app_id, board).with_suffix(".json")
+        ))
+        for board in firmware.BOARDS
+    ):
+        if not exact_pair and not (same_release and retain_data):
+            raise HTTPException(status_code=409, detail="配布済みの別機種が対象外で、現在の素材と一致することを確認できません")
+        retain_data = True
     if data_spec:
         receipt["declared_zip_sha256"] = data_spec["sha256"]
     installed_data = not data_spec or retain_data
@@ -576,7 +586,7 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
         bins = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
     else:
         data_report = report if report is not None else {}
-        bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, data_report, force=replace_data)
+        bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, data_report)
         if data_report["data"]["fetched"] and (installed_index := _data_index_sha(app_id)):
             receipt.update(paired_zip_sha256=data_spec["sha256"], paired_index_sha256=installed_index)
     elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
@@ -618,10 +628,10 @@ def _restore_bins(saved: list[tuple[Path, bytes | None, Path, str | None]]) -> N
 
 
 def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[tuple[str, bytes, dict]], spec: dict,
-                   progress: Callable[[str], None] | None, report: dict | None, *, force: bool = False) -> dict[str, dict]:
+                   progress: Callable[[str], None] | None, report: dict | None) -> dict[str, dict]:
     """bin を取って照合し終えた後の、素材つきの取り込み。素材がそろい照合に通ってから置き場を入れ替え、bin を公開する。"""
     prefix, crc = spec["root"], spec["catalogCrc"]
-    same = not force and appdata.current_matches(app_id, prefix, spec["files"], spec["bytes"], crc)
+    same = appdata.current_matches(app_id, prefix, spec["files"], spec["bytes"], crc)
     info = {"fetched": not same, "files": spec["files"], "bytes": spec["bytes"], "catalogCrc": crc}
     if report is not None:
         report["data"] = info
@@ -641,9 +651,9 @@ def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[t
             raise HTTPException(status_code=422, detail="素材の大きさか sha256 が一致しません。登録しません")
         stage = appdata.stage_zip_file(app_id, zpath, prefix, spec["files"], spec["bytes"], crc)
         zpath.unlink(missing_ok=True)
+        saved = _snapshot_bins(app_id, [board for board, _, _ in got])
         old = appdata.swap_in(app_id, stage)
         stage = None
-        saved = _snapshot_bins(app_id, [board for board, _, _ in got])
         try:
             out = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
         except BaseException:
