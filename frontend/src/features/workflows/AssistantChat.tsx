@@ -167,14 +167,25 @@ export default function AssistantChat() {
   const assistantName = runtimeEnvironment?.policy.assistant_name || "AIアシスタント";
   // 「この会話は秘密」（会話ごと・一方通行）。押した会話は外部への調査と外部の AI を使わない。解除の操作は無い
   const [confidential, setConfidential] = useState(false);
+  const lockedConversationIds = useRef(new Set<string>());
+  const rememberConversationLock = (id: string, locked: boolean) => {
+    if (locked) lockedConversationIds.current.add(id);
+    setConfidential(lockedConversationIds.current.has(id));
+  };
   const [newSecret, setNewSecret] = useState(false);   // 新しい会話を、最初から秘密で始める
+  const secret = confidential || (!convId && newSecret);
+  const [knownPrivacyId, setKnownPrivacyId] = useState("");
+  const [privacyLoadFailed, setPrivacyLoadFailed] = useState(false);
+  const privacyPending = !!convId && knownPrivacyId !== convId;
+  const protectedView = secret || privacyPending;
   // 鍵をかける入口はこのシート 1 つ（上の行の鍵・AI 設定・回答の下の印。金庫で続ける／この会話に鍵をかける／やめる）
   const [lockSheet, setLockSheet] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
   const { data: appMeta } = useMeta();
   const opencodeAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
   // 覚えていた機能が今は使えない（OpenCode を無効にした・権限が無い）ときは、選択を消さずに自動で動かす
-  const modeChoice: AssistantModeChoice = (storedChoice === "code" && !opencodeAvailable)
+  const modeChoice: AssistantModeChoice = (protectedView && (storedChoice === "gen" || storedChoice === "run"))
+    || (storedChoice === "code" && !opencodeAvailable)
     || (MODES.find((m) => m.id === storedChoice)?.needsEdit && !can("workflows.edit")) ? "auto" : storedChoice;
   const { data: codeProjects } = useQuery({
     queryKey: ["opencode-projects"],
@@ -228,8 +239,10 @@ export default function AssistantChat() {
           return; // 空の下書きは送信されるまでDBへ登録しない
         }
         const data = await api<{ conversation?: { confidential?: boolean }; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
-        if (cancelled) return;
-        setConfidential(!!data.conversation?.confidential);
+        if (cancelled || convIdRef.current !== id) return;
+        if (!data.conversation) throw new Error("会話が見つかりません");
+        rememberConversationLock(id, !!data.conversation.confidential);
+        setKnownPrivacyId(id);
         const fetchedAt = performance.now();
         const restored = data.messages.map((m) => restoreMessage(id, m));
         if (restored.length > 0) setMessages(restored);
@@ -250,10 +263,8 @@ export default function AssistantChat() {
           streamMessage(gen.id).finally(() => setBusy(false));
         }
       } catch {
-        // 会話が消えていたら作り直す
-        localStorage.removeItem(LS_CONV);
-        setConvId("");
-        setConfidential(false);
+        // 取得失敗を「通常の会話」と扱わない。再読み込み/履歴から開くまで送信しない。
+        if (!cancelled && convIdRef.current === id) setPrivacyLoadFailed(true);
       }
     })();
     return () => {
@@ -271,10 +282,10 @@ export default function AssistantChat() {
   useEffect(() => {
     const detected = modeChoice === "auto" || modeChoice === "investigate"
       ? detectAssistantMode(input, [], can("workflows.edit"), opencodeAvailable).mode : modeChoice;
-    if ((detected === "web" || detected === "deep" || detected === "research") && engine === "searxng" && !searxngUrl) {
+    if (!protectedView && !lockBusy && (detected === "web" || detected === "deep" || detected === "research") && engine === "searxng" && !searxngUrl) {
       api("/chat/searxng-warmup", { method: "POST" }).catch(() => {});
     }
-  }, [modeChoice, input, engine, searxngUrl, can]);
+  }, [protectedView, lockBusy, modeChoice, input, engine, searxngUrl, can]);
 
   useEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -305,9 +316,6 @@ export default function AssistantChat() {
     staleTime: 60_000,
     enabled: can("workflows.edit"),
   });
-  const autoTarget = endpoints?.find((ep) => ep.base_url === baseUrl)?.auto_resolves_to ?? null;
-  // ヘッダの札: auto は実際に動くモデルを括弧で添える（長ければ省略。全体は title）
-  const modelPill = model === "auto" && autoTarget ? `auto（${autoTarget.name}）` : model;
   // ⚙️の選択runtime（selected=true）へ追従する。選択が前回追従時から変わったら
   // 保存済みの接続先とモデルを上書きし、同じ選択のままなら手動指定を尊重する。
   // ゲートウェイはランタイムを変えてもアドレスが同じなので、Models で選んだ
@@ -357,14 +365,16 @@ export default function AssistantChat() {
   // OpenCode は明示的に選んだときだけ（2026-11-20 利用者）。プランは＋か Shift+Tab で選ぶ明示の指定なので、
   // 調査・自動と組み合わせても効く（調べた結果で OpenCode が計画する）。語や会話の流れでは OpenCode へ回さない
   // 画像も OpenCode に渡す（読めないモデルなら送るときにサーバーが知らせる。2026-11-20 利用者の依頼）
-  const plansInOpenCode = codeAgent === "plan" && opencodeAvailable;
+  const plansInOpenCode = !secret && codeAgent === "plan" && opencodeAvailable;
   // USB 機器の設定の対象: CodeDEV の名前付きプロジェクトだけ（作業場・新規・取り込み前のフォルダは対象外）
   const usbProject = codeProjects?.projects.some((p) => p.name === codeProject) ? codeProject : "";
   const detected = detectAssistantMode(input, workflows ?? [], can("workflows.edit"), opencodeAvailable, conversationContext);
-  const autoDecision = plansInOpenCode && (detected.mode === "chat" || SEARCH_MODES.includes(detected.mode))
+  const autoDecision = secret
+    ? { mode: "chat" as const, reason: "秘密の会話はローカル LLM で続けます" }
+    : plansInOpenCode && (detected.mode === "chat" || SEARCH_MODES.includes(detected.mode))
     ? { mode: "code" as const, research: SEARCH_MODES.includes(detected.mode), reason: "プランは OpenCode で作ります" }
     : detected;
-  const displayedDecision = input.trim() || archiveWaiting ? autoDecision : (resolvedDecision ?? autoDecision);
+  const displayedDecision = secret || input.trim() || archiveWaiting ? autoDecision : (resolvedDecision ?? autoDecision);
   const effectiveMode: Mode = modeChoice === "auto" ? displayedDecision.mode
     : modeChoice === "investigate"
       ? plansInOpenCode ? "code" : (researchDepth !== "auto" ? researchDepth : SEARCH_MODES.includes(displayedDecision.mode) ? displayedDecision.mode : "web")
@@ -374,14 +384,27 @@ export default function AssistantChat() {
   const projectUsb = useProjectUsb(effectiveMode === "code" ? usbProject : "");
 
   // モデルの一覧（種類ごとのまとまり）。OpenCode で使うモデルは、選んだモデル → Models の既定 → 従来の順番、の順
-  const { data: choices } = useModelChoices(can("workflows.edit"), convId || null, confidential || (!convId && newSecret));
-  const modelExplicit = modelPicked || messages.some((m) => m.role === "user");
+  const { data: choices } = useModelChoices(can("workflows.edit"), convId || null, protectedView);
+  // 鍵つき一覧の管理下ローカルモデルだけを採用する。未取得・失敗時にも外部モデルを表示/送信しない。
+  const secretGroups = (choices?.secret ? choices.groups : []).filter((group) => group.id === "local")
+    .map((group) => ({ ...group, models: group.models.filter((item) => !item.external && item.chat) }));
+  const managedEndpoint = endpoints?.find((ep) => ep.managed);
+  const secretBase = choices?.secret ? choices.base_url : managedEndpoint?.base_url;
+  const secretSelection = storedChoice === "code" && codeModel ? codeModel : model;
+  const isSecretLocal = secretGroups.some((group) => group.models.some((item) => item.id === secretSelection))
+    || (!choices?.secret && managedEndpoint?.models.includes(secretSelection)
+      && !managedEndpoint.external_models?.some((item) => item.id === secretSelection));
+  const activeModel = protectedView ? (isSecretLocal ? secretSelection : "auto") : model;
+  const activeBase = protectedView ? secretBase ?? "" : baseUrl;
+  const autoTarget = endpoints?.find((ep) => ep.base_url === activeBase)?.auto_resolves_to ?? null;
+  const modelPill = activeModel === "auto" && autoTarget ? `auto（${autoTarget.name}）` : activeModel;
+  const modelExplicit = secret || modelPicked || messages.some((m) => m.role === "user");
   const defaultChoice = defaultChoiceId(choices);
-  const codeEffective = codeModel || (modelExplicit ? model : defaultChoice);
+  const codeEffective = protectedView ? activeModel : codeModel || (modelExplicit ? model : defaultChoice);
   const codeNoticeRef = useRef("");
   useEffect(() => {
     // OpenCode に切り替えたとき、いまのモデルが OpenCode で使えなければ、Models の既定へ置き換えて 1 行出す
-    if (effectiveMode !== "code" || !choices) return;
+    if (protectedView || effectiveMode !== "code" || !choices) return;
     const current = findChoice(choices, codeEffective);
     if (!current || current.code || codeNoticeRef.current === current.id) return;
     codeNoticeRef.current = current.id;
@@ -393,7 +416,7 @@ export default function AssistantChat() {
       show(`OpenCode では${current.name}が使えないので、OpenCode の既定のモデルにします`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveMode, codeEffective, choices]);
+  }, [protectedView, effectiveMode, codeEffective, choices]);
   const pickModel = (choice: { id: string; name: string; chat: boolean; code: boolean }) => {
     setModelPicked(true);
     if (choice.chat) {
@@ -414,11 +437,11 @@ export default function AssistantChat() {
 
   /** 永続チャット: assistant メッセージの生成を購読する（切断してもサーバーは継続）。
    * 対象メッセージ（messageId 一致）へ delta/thinking を書き込む。 */
-  const streamMessage = (messageId: string) => {
+  const streamMessage = (messageId: string, streamConversationId = convIdRef.current) => {
     setGenStats(null);   // 前の回答の「完了」を残さない（段階はサーバーからすぐ届く）
-    return streamMessageInner(messageId);
+    return streamMessageInner(messageId, streamConversationId);
   };
-  const streamMessageInner = (messageId: string) =>
+  const streamMessageInner = (messageId: string, streamConversationId: string) =>
     new Promise<void>((resolve) => {
       const patchMsg = (fn: (m: Msg) => Msg) =>
         setMessages((prev) => prev.map((m) => (m.messageId === messageId ? fn(m) : m)));
@@ -515,7 +538,7 @@ export default function AssistantChat() {
           else if (d.type === "auto_confidential") {
             // 守るデータを読んで、会話が自動でロックされた。知らせを回答に出し、鍵の印とモデルの一覧（ローカルだけ）もすぐそろえる
             patchMsg((m) => ({ ...m, autoConfidential: String(d.notice ?? "") || "守るデータ（規格・自分のアイデア）を読みました。" }));
-            setConfidential(true);
+            if (streamConversationId === convIdRef.current) rememberConversationLock(streamConversationId, true);
             qc.invalidateQueries({ queryKey: ["chat-conversations"] });
           }
           else if (d.type === "protected_hidden") patchMsg((m) => ({ ...m, protectedHidden: Number(d.count) || undefined }));
@@ -634,21 +657,23 @@ export default function AssistantChat() {
   }, [codeProjects?.root, workspaces, codeProject, codeFolderPath]);
 
   const openConversation = async (id: string): Promise<boolean> => {
-    if (!id || id === convId || busy) return false;
+    if (!id || (id === convId && !privacyPending) || busy) return false;
     wsRef.current?.close();
     const data = await api<{ conversation: ConversationSummary; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
     const restored = data.messages.map((message) => restoreMessage(id, message));
     localStorage.setItem(LS_CONV, id);
     setAttachments([]); // 別の会話の添付を持ち越さない
     setConvId(id);
-    setConfidential(!!data.conversation.confidential);
+    rememberConversationLock(id, !!data.conversation.confidential);
+    setKnownPrivacyId(id);
+    setPrivacyLoadFailed(false);
     setConversationTitle(data.conversation.title);
     setMessages(restored);
     restoreCodeProject(data.messages, id);
     const generating = data.messages.find((message) => message.role === "assistant" && message.status === "generating");
     if (generating) {
       setBusy(true);
-      streamMessage(generating.id).finally(() => setBusy(false));
+      streamMessage(generating.id, id).finally(() => setBusy(false));
     }
     return true;
   };
@@ -838,7 +863,7 @@ export default function AssistantChat() {
   }, [input]);
   const pickConversation = async (id: string) => {
     setHistoryOpen(false);
-    if (id === convIdRef.current) return;
+    if (id === convIdRef.current && !privacyPending) return;
     try {
       await openConversation(id);
     } catch (e) {
@@ -850,18 +875,28 @@ export default function AssistantChat() {
   const makeSecret = async () => {
     // まだ作られていない新しい会話は、「秘密の会話として始める」と同じ状態にする（送るとき confidential:true で作る）
     if (!convId) { setNewSecret(true); show("秘密の会話として始めます"); return; }
+    if (privacyPending || lockBusy) return;
+    setLockBusy(true);
     try {
       await api(`/chat/conversations/${convId}/confidential`, { method: "POST" });
-      setConfidential(true);
+      if (convIdRef.current !== convId) return;
+      rememberConversationLock(convId, true);
       wsRef.current?.close();
       // 止めた生成と「秘密にしました」の一言を読み直す
       const data = await api<{ conversation: ConversationSummary; messages: PersistMsg[] }>(`/chat/conversations/${convId}/messages`);
+      if (convIdRef.current !== convId) return;
       setMessages(data.messages.map((message) => restoreMessage(convId, message)));
       setBusy(false);
       qc.invalidateQueries({ queryKey: ["chat-conversations"] });
       show("この会話を秘密にしました");
     } catch (e) {
-      show(e instanceof Error ? e.message : "秘密にできませんでした", "error");
+      if (convIdRef.current === convId) {
+        setKnownPrivacyId("");
+        setPrivacyLoadFailed(true);
+      }
+      show(e instanceof Error ? e.message : "鍵の状態を確認できませんでした", "error");
+    } finally {
+      setLockBusy(false);
     }
   };
 
@@ -901,7 +936,8 @@ export default function AssistantChat() {
       setMemFlagsNew(NO_MEMORY_FLAGS);
     }
     setConvId(c.id);
-    setConfidential(newSecret);
+    rememberConversationLock(c.id, newSecret);
+    setKnownPrivacyId(c.id);
     setNewSecret(false);
     qc.invalidateQueries({ queryKey: ["chat-conversations"] });
     return c.id;
@@ -910,7 +946,7 @@ export default function AssistantChat() {
   /** 📎添付アップロード。画像→保存（送信時にVLMへ）、文書/PDF→会話コレクションへ即RAG登録。 */
   // FileList は選択欄と連動していて、選択欄を空にすると中身も消える。呼ぶ側で File[] に写してから渡す。
   const attachFiles = async (files: File[]) => {
-    if (files.length === 0) return;
+    if (privacyPending || lockBusy || files.length === 0) return;
     let cid: string;
     try {
       cid = await ensureConversation();
@@ -1208,10 +1244,15 @@ export default function AssistantChat() {
   };
 
   const send = async (providedText?: string, agentOverride?: "build" | "plan", modeOverride?: AssistantModeChoice) => {
+    if (privacyPending || lockBusy) return;
     if (talkRef.current === "off") tts.stop();   // 次を送ったら前の読み上げは止める（利用者の操作のときだけ）
     const agent = agentOverride ?? codeAgent;
     // 「このプランで作る」は OpenCode に決め打ちで送る（機能をチャットなどに変えていても）
     const choice = modeOverride ?? modeChoice;
+    if (secret && (choice === "gen" || choice === "run")) {
+      show("秘密の会話ではワークフローを作成・実行できません", "error");
+      return;
+    }
     const readyImages = attachments.filter((a) => a.kind === "image" && a.status === "ready");
     const readyArchives = attachments.filter((a) => a.kind === "archive" && a.status === "ready");
     const readyDocuments = attachments.filter((a) => a.kind === "document" && a.status === "ready");
@@ -1228,11 +1269,11 @@ export default function AssistantChat() {
     // 画像は OpenCode に渡せない（VLM のチャットで見る）。画像があるときは会話の流れで OpenCode へ回さない
     const decision = detectAssistantMode(text, workflows ?? [], can("workflows.edit"), opencodeAvailable,
       readyImages.length > 0 ? {} : conversationContext);
-    const planInOpenCode = agent === "plan" && opencodeAvailable;
+    const planInOpenCode = !secret && agent === "plan" && opencodeAvailable;
     // OpenCode を手で選んでいても、「調べて反映して」なら先に調べる
     let researchFirst = choice === "auto" ? Boolean(decision.research)
       : choice === "code" ? wantsResearch(text) : false;
-    let selectedMode: Mode = choice === "auto" ? decision.mode
+    let selectedMode: Mode = choice === "auto" ? (secret ? "chat" : decision.mode)
       : choice === "investigate" ? (researchDepth === "auto" ? "web" : researchDepth) : choice;
     // プラン中の調査は、調べた結果をもとに OpenCode が計画する（2026-11-18 利用者の依頼）。
     // 調査を選んでいる・自動で調査と判定した → 先に調べて OpenCode のプランへ。自動のチャット → OpenCode のプランへ
@@ -1241,6 +1282,7 @@ export default function AssistantChat() {
       selectedMode = "code";
     } else if (planInOpenCode && choice === "code" && SEARCH_MODES.includes(decision.mode)) researchFirst = true;
     let selectedPlan: AssistantPlan | undefined;
+    let routedSecretId: string | undefined;
     const selectedRunTarget = runTarget || decision.workflowId || "";
     if (selectedMode === "run" && selectedRunTarget === "") {
       show("実行するワークフローを選択してください", "error");
@@ -1269,9 +1311,9 @@ export default function AssistantChat() {
       return;
     }
     // 発言に記録するのは利用者の選択（1 回だけの調査や「このプランで作る」の送り先ではない）
-    const sentPrefs = { mode_choice: returnChoiceRef.current ?? storedChoice, research_depth: researchDepth, agent_choice: agent,
+    const sentPrefs = { mode_choice: secret ? choice : returnChoiceRef.current ?? storedChoice, research_depth: researchDepth, agent_choice: agent,
       // 会話のモデルの選び方（会話に残し、モードを切り替えても同じモデルで続ける）
-      model_choice: modelExplicit ? model : "", code_model: codeEffective, model_explicit: modelExplicit };
+      model_choice: modelExplicit ? activeModel : "", code_model: codeEffective, model_explicit: modelExplicit };
     if (busy) {
       // 生成中は送信待ちへ（サーバーが持ち、回答が終わったら送る。2026-11-18 利用者の依頼）
       if (selectedMode === "gen" || selectedMode === "run") {
@@ -1284,9 +1326,9 @@ export default function AssistantChat() {
       const hold = !messages.some((m) => m.role === "assistant" && m.streaming && m.messageId);
       if (hold) deferredQueueRef.current = true;
       const json = selectedMode === "code"
-        ? { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
+        ? { content: text, mode: "code", base_url: activeBase, model: activeModel, code_project: codeProjectName, code_project_path: codeFolder,
           attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
-        : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: baseUrl, model, engine,
+        : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: activeBase, model: activeModel, engine,
           searxng_url: searxngUrl, attachments: selectedMedia, deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
           code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
       try {
@@ -1313,8 +1355,11 @@ export default function AssistantChat() {
       const investigateAuto = choice === "investigate" && researchDepth === "auto" && selectedMode !== "code";
       if ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto) {
         setRouting(true);
+        // 新しい鍵つき会話も、機密状態をサーバーが確認できる ID を先に作る。
+        if (secret) routedSecretId = await ensureConversation();
+        const routingConversation = routedSecretId ?? convIdRef.current ?? "";
         selectedPlan = await api<AssistantPlan>("/chat/route", {
-          method: "POST", json: { content: text, base_url: baseUrl, model, conversation_id: convIdRef.current ?? "", attachments: selectedDocuments },
+          method: "POST", json: { content: text, base_url: activeBase, model: activeModel, conversation_id: routingConversation, attachments: selectedDocuments },
         });
         setRouting(false);
         if (investigateAuto && !SEARCH_MODES.includes(selectedPlan.mode)) {
@@ -1328,11 +1373,14 @@ export default function AssistantChat() {
       }
       if (selectedMode === "chat" || selectedMode === "web" || selectedMode === "academic" || selectedMode === "deep" || selectedMode === "research") {
         // 全て永続パス: サーバー側ジョブで検索/生成し DB 保存。ブラウザを閉じても継続・復元できる。
-        const cid = await ensureConversation();
+        if (routedSecretId && convIdRef.current !== routedSecretId) {
+          throw new Error("会話が切り替わりました。もう一度送ってください");
+        }
+        const cid = routedSecretId ?? await ensureConversation();
         const res = await api<{ assistant_message_id: string; user_message_id?: string }>(`/chat/conversations/${cid}/send`, {
           method: "POST",
           json: {
-            content: text, mode: selectedMode, plan: selectedPlan, base_url: baseUrl, model,
+            content: text, mode: selectedMode, plan: selectedPlan, base_url: activeBase, model: activeModel,
             engine, searxng_url: searxngUrl, attachments: selectedMedia,
             deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
             code_project_path: deepSources.includes("local_code") ? deepProjectPath : "",
@@ -1363,7 +1411,7 @@ export default function AssistantChat() {
         const cid = await ensureConversation();
         const res = await api<{ assistant_message_id: string; job_id?: string; user_message_id?: string }>(`/chat/conversations/${cid}/send`, {
           method: "POST",
-          json: { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
+          json: { content: text, mode: "code", base_url: activeBase, model: activeModel, code_project: codeProjectName, code_project_path: codeFolder,
             // 画像は OpenCode の発言に添付する（OpenCode のモデルが画像を読めなければサーバーが 422 で知らせる）
             attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs },
         });
@@ -1659,6 +1707,8 @@ export default function AssistantChat() {
     void (async () => {
       try {
         const data = await api<{ conversation: ConversationSummary; messages: PersistMsg[] }>(`/chat/conversations/${cid}/messages`);
+        if (convIdRef.current !== cid) return;
+        if (data.conversation.confidential) rememberConversationLock(cid, true);
         setMessages(data.messages.map((m) => restoreMessage(cid, m)));
         const live = data.messages.find((m) => m.role === "assistant" && m.status === "generating");
         if (live) {
@@ -1694,6 +1744,10 @@ export default function AssistantChat() {
 
   /** 自動ビルド（生成→検証→登録→実行→修正）を WS で実行しログを流す。 */
   const autoBuild = (gen: GenData, useExisting: boolean) => {
+    if (protectedView || lockBusy) {
+      show("秘密の会話ではワークフローを作成・実行できません", "error");
+      return;
+    }
     if (busy) return;
     setBusy(true);
     append({
@@ -1715,8 +1769,8 @@ export default function AssistantChat() {
         JSON.stringify({
           goal: gen.goal,
           name: gen.name,
-          base_url: baseUrl,
-          model,
+          base_url: activeBase,
+          model: activeModel,
           definition: useExisting ? gen.definition : undefined,
           run_check: true,
         }),
@@ -1782,14 +1836,14 @@ export default function AssistantChat() {
     })) ?? [];
   const localOptions = modelOptions.filter((o) => !o.external);
   const externalOptions = modelOptions.filter((o) => o.external);
-  const externalSelected = externalOptions.find((o) => o.base === baseUrl && o.model === model);
+  const externalSelected = !protectedView && externalOptions.find((o) => o.base === baseUrl && o.model === model);
   const hasContent = Boolean(input.trim()) || attachments.some((a) => a.status === "ready");
   const showComposerStatus = talk !== "off" || asr.phase === "installing" || asr.active || busy || genStats !== null;
 
   // 検索系（Web・論文・Deep Research・Research）は「調査」1 つにまとめ、深さは入力欄の下で選ぶ
   const modeOptions = MODES
     .filter((item) => (!item.needsEdit || can("workflows.edit")) && (item.id !== "code" || opencodeAvailable)
-      && !SEARCH_MODES.includes(item.id))
+      && !SEARCH_MODES.includes(item.id) && (!protectedView || (item.id !== "gen" && item.id !== "run")))
     .map((item): { id: string; icon: string; label: string; hint: string; tile?: string } =>
       ({ id: item.id, icon: item.icon, label: item.label, hint: item.short, tile: item.tile }));
   modeOptions.splice(1, 0, { id: "investigate", icon: "🔎", label: "調査", hint: "Web・論文を調べて根拠つきで回答（深さは自動か指定）" });
@@ -1798,7 +1852,7 @@ export default function AssistantChat() {
   const showPermissionPill = opencodeAvailable && (effectiveMode === "code" || inCodeConversation);
   const currentPermission = PERMISSION_MODES.find((m) => m.id === permissionMode) ?? PERMISSION_MODES[0];
   // プランは OpenCode を使う場面でだけ効く（チャット・調査では関係ない）
-  const planActive = opencodeAvailable && codeAgent === "plan";
+  const planActive = !protectedView && opencodeAvailable && codeAgent === "plan";
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const latestCodeTurnId = [...messages].reverse().find((m) => m.role === "assistant" && m.answeredBy === "code" && m.messageId)?.messageId;
   const canSteer = busy && Boolean(latestAssistant?.streaming && latestAssistant.messageId && latestAssistant.answeredBy === "code");
@@ -1813,7 +1867,7 @@ export default function AssistantChat() {
   // OpenCode のときの札: 会話のモデルと別のモデル（既定・OpenCode 専用）ならその名前。同じなら会話の札のまま。
   // 何も決まっていない（選んでおらず既定も無い）ときだけ、作業場の順番の札
   const codePill = codeEffective && codeEffective !== model ? findChoice(choices, codeEffective)?.name : undefined;
-  const headerPill = effectiveMode === "code"
+  const headerPill = !protectedView && effectiveMode === "code"
     ? (codePill || (codeEffective ? modelPill : workspaceModelPill(chosenWorkspace)) || modelPill)
     : modelPill;
   const devTarget: DevTargetState | null = effectiveMode !== "code" ? null
@@ -2042,6 +2096,7 @@ export default function AssistantChat() {
           </button>
           <button
             type="button"
+            disabled={privacyPending || lockBusy}
             data-secret-lock={confidential || (!convId && newSecret) ? "locked" : "open"}
             onClick={() => (confidential ? show("この会話は秘密です。外部への調査と外部の AI を使いません。解除できません") : !convId && newSecret ? show("秘密の会話として始めます。送ると、外部への調査と外部の AI を使いません") : setLockSheet(true))}
             aria-label={confidential || (!convId && newSecret) ? "秘密の会話（通信のロック中。解除できません）" : "この会話を秘密にする（通信のロック）"}
@@ -2063,7 +2118,11 @@ export default function AssistantChat() {
           <div className="grid max-h-[50dvh] min-w-0 shrink-0 gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-zinc-200 bg-zinc-50/60 px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900/60 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs text-zinc-500">LLM モデル</span>
-              {choices && choices.groups.length ? (
+              {protectedView ? (
+                secretGroups.some((group) => group.models.length) && choices
+                  ? <ModelPicker choices={{ ...choices, groups: secretGroups }} value={activeModel} onPick={pickModel} mode="chat" />
+                  : <p role="status" className="text-sm">{activeModel === "auto" ? "Auto" : activeModel}（ローカル限定）</p>
+              ) : choices && choices.groups.length ? (
                 <ModelPicker choices={choices} value={effectiveMode === "code" ? codeEffective || model : model}
                   onPick={pickModel} mode={effectiveMode === "code" ? "code" : "chat"} />
               ) : modelOptions.length ? (
@@ -2436,6 +2495,9 @@ export default function AssistantChat() {
             onChange={(e) => { const picked = Array.from(e.target.files ?? []); e.target.value = ""; void attachFiles(picked); }} />
           {/* 入力カード（上が本文、下が道具の行: 添付・機能・音声・送信）。状態は
               カードの下に固定高で置き、表示が変わっても入力位置を動かさない。 */}
+          {privacyPending && <p role="status" className="px-2 text-xs text-zinc-500">{privacyLoadFailed
+            ? "会話の設定を確認できないため送信できません。再読み込みするか、履歴から会話を開き直してください。"
+            : "会話の設定を確認中…"}</p>}
           <div data-assistant-input-card data-agent={planActive ? "plan" : "build"} className={`w-full min-w-0 rounded-3xl border bg-white shadow-sm transition dark:bg-zinc-900 ${planActive
             ? "border-sky-400 ring-2 ring-sky-400/20 dark:border-sky-600"
             : "border-zinc-200 focus-within:border-accent-500/70 focus-within:ring-2 focus-within:ring-accent-500/15 dark:border-zinc-700"}`}>
@@ -2590,7 +2652,7 @@ export default function AssistantChat() {
               {(!busy || !runningJob || hasContent) && (
                 <button
                   onClick={() => void send()}
-                  disabled={!hasContent}
+                  disabled={!hasContent || privacyPending || lockBusy}
                   aria-label={busy ? "送信待ちに入れる" : "送信"}
                   title={busy ? "送信待ちに入れる（回答が終わったら送ります）" : "送信（Enter）"}
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-accent-600 text-white shadow-sm transition hover:bg-accent-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:shadow-none dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600"
