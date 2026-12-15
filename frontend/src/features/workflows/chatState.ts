@@ -11,7 +11,20 @@ export { uploadWithProgress } from "../../api/client";
 export const attachmentUrl = (convId: string, id: string) =>
   `/api/v1/chat/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(id)}`;
 
-export interface SourceItem { reference_id?: string; title: string; url: string; snippet?: string; excerpt?: string; excerpt_preview?: string; source?: string; kind?: string }
+export interface SourceItem { reference_id?: string; title: string; url: string; snippet?: string; excerpt?: string; excerpt_preview?: string; source?: string; kind?: string; protected_doc?: boolean }
+
+export function knowledgeReplySources(items: unknown): SourceItem[] {
+  if (!Array.isArray(items)) return [];
+  const valid = items.filter((s): s is SourceItem => s && typeof s === "object"
+    && s.source === "Knowledge" && s.kind === "document" && typeof s.title === "string"
+    && typeof s.reference_id === "string" && /^D[1-9][0-9]{0,2}$/.test(s.reference_id));
+  const counts = new Map<string, number>();
+  for (const s of valid) counts.set(s.reference_id!, (counts.get(s.reference_id!) ?? 0) + 1);
+  return valid.filter(s => counts.get(s.reference_id!) === 1).map(s => ({
+    reference_id: s.reference_id, title: s.title, url: "", kind: "document", source: "Knowledge",
+    excerpt: typeof s.excerpt === "string" ? s.excerpt : undefined, protected_doc: s.protected_doc === true,
+  }));
+}
 
 /** 参照文献 → 出典の印の小窓の出典（本文の [R12] から引く）。 */
 export function sourcesToCite(sources: SourceItem[] | undefined): CiteSource[] {
@@ -19,7 +32,8 @@ export function sourcesToCite(sources: SourceItem[] | undefined): CiteSource[] {
     const url = s.url || "";
     const kind: CiteSource["kind"] = s.kind === "paper" ? "paper" : /patents\.google|j-platpat|patentscope|freepatents/i.test(url) ? "patent"
       : /standard|iso\.org|jisc\.go\.jp|iec\.ch/i.test(url) ? "standard" : s.kind === "news" ? "news" : url ? "web" : "doc";
-    return { id: s.reference_id!, n, title: s.title, kind, url: url || undefined, excerpt: s.excerpt || s.excerpt_preview || s.snippet || undefined };
+    return { id: s.reference_id!, n, title: s.title, kind, url: url || undefined, numericIndex: !/^D[1-9][0-9]{0,2}$/.test(s.reference_id!),
+      protectedDoc: s.protected_doc, excerpt: s.excerpt || s.excerpt_preview || s.snippet || undefined };
   });
 }
 export interface Quality { score: number; label: string; breakdown: Record<string, number>; errors: string[]; warnings: string[] }
@@ -63,7 +77,7 @@ export interface PersistMsg {
   /** 失敗・中断の理由（成功した回答では空）。 */
   error?: string;
   meta?: { changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
-    imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
+    imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
     output_images?: { id: string; source: ReplyImageSource; reference_id?: string }[];
@@ -131,6 +145,7 @@ export interface Msg {
   jobId?: string | null;
   kind?: "text" | "sources" | "gen" | "build" | "run";
   sources?: SourceItem[];
+  knowledgeSources?: SourceItem[];
   gen?: GenData;
   build?: BuildState;
   thinking?: string;
@@ -201,6 +216,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     error: m.error || undefined,
     streaming: m.status === "generating",
     sources: m.meta?.sources,
+    knowledgeSources: m.role === "assistant" && m.status === "completed" ? knowledgeReplySources(m.meta?.knowledge_sources) : undefined,
     kind: m.meta?.sources?.length ? "sources" : "text",
     plan: m.meta?.plan,
     progress: m.meta?.progress,

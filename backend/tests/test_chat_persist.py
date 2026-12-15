@@ -6,6 +6,8 @@ LLM は実在しない可能性があるため、chat_persist の生成ロジッ
 import asyncio
 import time
 
+import pytest
+
 from tests.conftest import CSRF_HEADERS
 
 
@@ -674,6 +676,7 @@ def test_assistant_output_image_lifecycle(admin_client):
 
 
 def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypatch):
+    import json
     from types import SimpleNamespace
     from app.database import SessionLocal
     from app.models import ChatMessage
@@ -690,13 +693,23 @@ def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypa
     monkeypatch.setattr(chat_persist.jobs, "wait_events", wait_events)
     for i, (reply_state, expected) in enumerate([
         ("completed", True), ("canceled", False), ("unknown-state", False),
-        ("generating", False), (None, False),
+        ("generating", False), ("switched-job", False), (None, False),
     ]):
+        monkeypatch.setattr(chat_persist.jobs, "wait_events", wait_events)
+        source = {"reference_id": "D1", "title": "isolated fixture"}
         message_id = f"{0x248FE7A00000000 + i:016x}"
         with SessionLocal() as db:
             db.add(ChatMessage(id=message_id, conversation_id=conv, role="assistant",
-                               content="iz", status=reply_state or "completed", job_id="diagram-job"))
+                               content="iz", status="completed" if reply_state in (None, "switched-job") else reply_state,
+                               job_id="diagram-job", meta_json=json.dumps({"knowledge_sources": [source]})))
             db.commit()
+        if reply_state == "switched-job":
+            async def switch_job(*_, **__):
+                with SessionLocal() as db:
+                    db.get(ChatMessage, message_id).job_id = "replacement-job"
+                    db.commit()
+                return 0
+            monkeypatch.setattr(chat_persist.jobs, "wait_events", switch_job)
         if reply_state is None:
             async def remove_reply(*_, **__):
                 with SessionLocal() as db:
@@ -715,3 +728,133 @@ def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypa
             assert event["type"] == "done"
             assert event["status"] == "succeeded"  # legacy UI state remains unchanged
             assert event["reply_completed"] is expected
+            assert event["knowledge_sources"] == ([source] if expected else [])
+
+
+@pytest.mark.parametrize("route", ["local", "cloud", "denied", "failed", "stopped"])
+def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_client, monkeypatch, route):
+    """Send, search real synthetic book index twice, then check owner WS and persisted reply."""
+    import json
+    from fastapi.testclient import TestClient
+    from app.bootstrap import create_admin
+    from app.database import SessionLocal
+    from app.knowledge import context, store
+    from app.main import app
+    from app.models import ChatMessage
+    from app.models_mgmt.runtime_provider import RuntimeChunk
+    from app.security import chat_local
+    from app.workflows import chat_persist as cp
+
+    public_set = f"citation-test-public-{route}"
+    book_set = f"citation-test-books-{route}"
+    query = f"BuckAlphacanary{route}"
+    store.create_collection(public_set, shard="general", kind="general", sensitivity="public")
+    store.add_document(public_set, [store.NewChunk(f"{query} Chapter one public evidence")],
+                       title="Synthetic Buck Alpha Rectifiers", sensitivity="public")
+    store.create_collection(book_set, shard="general", kind="book")
+    title = f"Synthetic Photon Resonator Guide {route}"
+    store.add_document(book_set, [store.NewChunk("DO_NOT_READ_A_FULL_BOOK")], title=title,
+        ai_use="local_only", sensitivity="confidential", meta={"book": {"title": title, "toc": [
+            {"title": "Chapter two protected evidence", "page": 8}]}})
+
+    async def reject_embedding(*_):
+        if route == "cloud":  # synthetic model and no actual external embedding
+            return None, ""
+        raise AssertionError("verified local requests must remain lexical")
+
+    async def context_limit(*_):
+        return 32768
+
+    requests = []
+    during = []
+    class Provider:
+        tools_verified = True
+        async def stream_chat(self, req, request_id=None):
+            calls = [m for m in req.messages if m["role"] == "tool"]
+            requests.append((req.local_only, calls))
+            n = len(calls)
+            if n:
+                with SessionLocal() as db:
+                    row = db.query(ChatMessage).filter_by(conversation_id=conv, role="assistant").one()
+                    during.append("knowledge_sources" in json.loads(row.meta_json))
+
+            if n < 2:
+                target = [query, f"『{title}』の目次"][n]
+                yield RuntimeChunk("tool_call", tool_calls=[{"id": f"fixture-{n}", "name": "search_knowledge",
+                    "arguments": f'{{"query":"{target}"}}'}])
+            else:
+                if route == "failed":
+                    raise RuntimeError("synthetic transport returned failure after both results")
+                if route == "stopped":
+                    raise asyncio.CancelledError()
+                yield RuntimeChunk("content", content="章構成です。[D1] [D2] [D99]")
+        async def cancel(self, request_id):
+            return False
+
+    monkeypatch.setattr(context, "query_vector", reject_embedding)
+    monkeypatch.setattr(cp, "_context_max", context_limit)
+    monkeypatch.setattr(chat_local, "registered", lambda *_: route != "cloud")
+    monkeypatch.setattr(chat_local, "serving", lambda *_: route != "denied")
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda *_: Provider())
+    api = "/api/v1/chat/conversations"
+    conv = admin_client.post(api, headers=CSRF_HEADERS).json()["id"]
+    sent = admin_client.post(f"{api}/{conv}/send", headers=CSRF_HEADERS,
+        json={"content":"合成図書の目次を確認", "mode":"chat", "thinking":"off",
+              "base_url":"http://127.0.0.1:9/v1","model":"citation-fixture"})
+    assert sent.status_code == 201, sent.text
+    msg = sent.json()["assistant_message_id"]
+    endpoint = f"/api/v1/chat/messages/{msg}/stream"
+    with admin_client.websocket_connect(endpoint) as ws:
+        events = []
+        while True:
+            event = ws.receive_json()
+            events.append(event)
+            if event["type"] == "done":
+                break
+    assert during and not any(during)
+    if route in {"denied", "failed", "stopped"}:
+        assert event["status"] in {"failed", "canceled", "cancelled"} and event["reply_completed"] is False
+        assert event["knowledge_sources"] == []
+        restored = admin_client.get(f"{api}/{conv}/messages").json()["messages"][-1]
+        assert "knowledge_sources" not in restored["meta"]
+        with SessionLocal() as db:
+            assert "knowledge_sources" not in json.loads(db.get(ChatMessage, msg).meta_json)
+        received_protected = any("Chapter two protected evidence" in c["content"] for _, calls in requests for c in calls)
+        assert received_protected is (route != "denied")
+        return
+    if route == "cloud":
+        assert event["status"] == "succeeded"
+        assert [s["reference_id"] for s in event["knowledge_sources"]] == ["D1"]
+        assert all(not auth and all("Chapter two protected evidence" not in c["content"] for c in calls)
+                   for auth, calls in requests)
+        assert not admin_client.get(f"{api}/{conv}/messages").json()["conversation"]["confidential"]
+        return
+    assert event["reply_completed"] is True and event["status"] == "succeeded", (event, requests)
+    assert [s["reference_id"] for s in event["knowledge_sources"]] == ["D1", "D2"]
+    assert not [ev for ev in events if ev["type"] == "sources"]
+    assert [auth for auth, _ in requests] == [False, False, True], requests
+    assert "[D1] Synthetic Buck Alpha Rectifiers" in requests[-1][1][0]["content"]
+    assert f"[D2] {title}" in requests[-1][1][1]["content"]
+    assert all("DO_NOT_READ_A_FULL_BOOK" not in c["content"] for c in requests[-1][1])
+    history = admin_client.get(f"{api}/{conv}/messages").json()
+    assert history["conversation"]["confidential"]
+    reply = next(m for m in history["messages"] if m["id"] == msg)
+    assert reply["status"] == "completed" and reply["meta"]["knowledge_sources"] == event["knowledge_sources"]
+    assert not reply["meta"].get("sources")
+    first, second = reply["meta"]["knowledge_sources"]
+    assert "Chapter one public evidence" in first["excerpt"] and not first["protected_doc"]
+    assert "Chapter two protected evidence" in second["excerpt"] and second["protected_doc"]
+    assert not any("doc_ref" in d or d["url"] for d in (first, second))
+    assert all("_reply_excerpts" not in rec for rec in reply["meta"]["tools"])
+    with SessionLocal() as db:
+        create_admin(db, "citation-second", "synthetic-cite-pass-123")
+    with TestClient(app) as other:
+        assert other.post("/api/v1/auth/login", headers=CSRF_HEADERS,
+            json={"username":"citation-second","password":"synthetic-cite-pass-123"}).status_code == 200
+        assert other.get(f"{api}/{conv}/messages").status_code == 404
+        with other.websocket_connect(endpoint) as ws:
+            assert ws.receive_json()["type"] == "error"
+    monkeypatch.setattr(cp.jobs, "get", lambda _: None)
+    with admin_client.websocket_connect(endpoint) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+        assert ws.receive_json()["knowledge_sources"] == reply["meta"]["knowledge_sources"]
