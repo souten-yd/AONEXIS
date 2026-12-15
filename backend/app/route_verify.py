@@ -113,6 +113,7 @@ LLM_CALL_NAMES = {"provider_for_request", "provider_for_base_url", "post_json"}
 LLM_PATH_SUFFIXES = ("/chat/completions", "/embeddings", "/rerank")
 # 地図の llm の owner でなくてよい LLM 呼び出し（理由つき）。LLM の利用の道ではないもの・別の領域の道で守られているもの
 LLM_CALL_ALLOWED: dict[str, str] = {
+    "backend/app/security/chat_local.py": "provider_for_base_url は登録された種類を照合するだけ。生成は既存の llm-gw-assistant / llm-direct-local を通る",
     "backend/app/monitoring/fan_tune.py": "ファンの調律の負荷（llama を直接叩く・負荷の発生が目的で LLM の利用ではない。docs/design-llm-route-optimization.md 付録 G）",
     "backend/app/flow_app/bundle/flowapp/runner.py": "生成した App の実行器（別プロセス・設定の base_url。地図は external 領域の ext-flowapp-llm）",
     "backend/app/maintenance/sandbox_gateway.py": "箱からの中継（sbx 領域。通すのはゲートウェイの chat だけで、本番のゲートウェイが llm-gw-opencode として検査する）",

@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from app.models_mgmt import context_budget as cb
 
 
@@ -129,3 +131,50 @@ def test_nothing_to_hand_off_right_after_an_opencode_answer_even_if_it_was_stopp
         db.close()
     assert handoff_context(conv_id, current, 50_000) == ("", 0)
 
+
+
+def test_handoff_cannot_use_future_turn_or_older_answer_missing_at_submission(admin_client):
+    from tests.conftest import CSRF_HEADERS
+    from app.database import SessionLocal
+    from app.models import Conversation, utcnow
+    from app.workflows.chat_persist import handoff_context
+
+    conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    with SessionLocal() as db:
+        before = _add(db, conv, "assistant", "authorized earlier complete turn", at=1)
+        _add(db, conv, "assistant", "older but completed after snapshot", at=2)
+        user = _add(db, conv, "user", "start this request", at=3)
+        _add(db, conv, "assistant", "later protected outcome", at=4)
+    text, count = handoff_context(conv, user, 20_000, allowed_ids=[before])
+    assert count == 1 and "authorized earlier complete turn" in text
+    assert "completed after snapshot" not in text and "later protected outcome" not in text
+    assert handoff_context(conv, "missing", 20_000) == ("", 0)
+    assert handoff_context(conv, user, 20_000, allowed_ids=[]) == ("", 0)
+    assert "later protected outcome" not in handoff_context(conv, user, 20_000)[0]
+    with SessionLocal() as db:
+        db.get(Conversation, conv).confidential_at = utcnow()
+        db.commit()
+    assert handoff_context(conv, user, 20_000, allowed_ids=[before]) == ("", 0)
+
+
+@pytest.mark.parametrize("status", ["failed", "canceled", "interrupted"])
+def test_snapshot_retains_stopped_opencode_receipt_as_handoff_boundary(admin_client, status):
+    from tests.conftest import CSRF_HEADERS
+    from app.database import SessionLocal
+    from app.workflows.chat_persist import _handoff_snapshot_ids, _ordered_messages, handoff_context
+
+    conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    with SessionLocal() as db:
+        _add(db, conv, "user", "already understood", at=1)
+        _add(db, conv, "assistant", "old result", at=2)
+        marker = _add(db, conv, "assistant", "terminal partial output", mode="code", status=status,
+                      session="receipt-original", at=3)
+        recent = _add(db, conv, "assistant", "new allowed result", at=4)
+        before_submit = _handoff_snapshot_ids(_ordered_messages(db, conv))
+        user = _add(db, conv, "user", "resume", at=5)
+    assert marker in before_submit and recent in before_submit
+    body, count = handoff_context(conv, user, 20_000, allowed_ids=before_submit)
+    assert count == 1 and "new allowed result" in body
+    assert "already understood" not in body and "terminal partial output" not in body
+    fresh, _ = handoff_context(conv, user, 20_000, fresh_session=True, allowed_ids=before_submit)
+    assert "already understood" in fresh and "terminal partial output" not in fresh

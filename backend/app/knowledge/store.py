@@ -915,9 +915,16 @@ def _fts_ranks(conn: sqlite3.Connection, question: str, collection_ids: list[int
     return found[:limit]
 
 
+def evidence_version(row) -> tuple:
+    """Identity/authorization fields selected alongside a ranked hit, not queried again by ID."""
+    return (row["collection_id"], row["name"], row["kind"], row["created"], row["updated"], row["sha256"],
+            row["title"], row["source"], row["sensitivity"], row["ai_use"],
+            hashlib.sha256((row["meta"] or "").encode("utf-8")).digest())
+
+
 def search(names: Iterable[str], question: str, *, query_vector: np.ndarray | None = None, model: str = "",
            mode: str = "hybrid", hybrid_weight: float = 0.5, limit: int = 80,
-           exclude_confidential: bool = False, allow_other_models: bool = True) -> list[dict]:
+           exclude_confidential: bool = False, allow_other_models: bool = True, evidence_snapshot: bool = False) -> list[dict]:
     """コレクション（複数・分野をまたいでよい）を検索し、RRF で並べた候補を返す。"""
     # Explicit lexical constraints must also govern vector/hybrid candidates.
     if textproc.has_explicit_syntax(question):
@@ -964,10 +971,11 @@ def search(names: Iterable[str], question: str, *, query_vector: np.ndarray | No
                 scores[cid] = scores.get(cid, 0.0) + w / (k + rank)
         scored.extend((score, shard, cid) for cid, score in scores.items())
     scored.sort(key=lambda item: -item[0])
-    return _hydrate(scored[:limit * 2], exclude_confidential)[:limit]
+    return _hydrate(scored[:limit * 2], exclude_confidential,
+                    **({"evidence_snapshot": True} if evidence_snapshot else {}))[:limit]
 
 
-def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool) -> list[dict]:
+def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool, *, evidence_snapshot: bool = False) -> list[dict]:
     by_shard: dict[str, list[int]] = {}
     for _, shard, cid in scored:
         by_shard.setdefault(shard, []).append(cid)
@@ -980,6 +988,7 @@ def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool) -
                 marks = ",".join("?" * len(part))
                 for row in conn.execute(
                         "SELECT c.id, c.text, c.parent, c.locator, d.id AS doc_id, d.title, d.source, d.url, "
+                        "d.collection_id, d.created, d.updated, d.sha256, d.meta, col.name, col.kind, "
                         "d.sensitivity, d.basis, d.ai_use, CASE WHEN json_valid(d.meta) THEN json_extract(d.meta,'$.policy') END AS policy, col.name AS collection FROM chunks c "
                         "JOIN documents d ON d.id=c.doc_id JOIN collections col ON col.id=c.collection_id "
                         f"WHERE c.id IN ({marks})", part):
@@ -1002,6 +1011,8 @@ def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool) -
                     "collection": row["collection"], "title": row["title"], "source": row["source"],
                     "url": row["url"], "sensitivity": row["sensitivity"], "basis": row["basis"], "ai_use": row["ai_use"],
                     "policy": row["policy"], "locator": locator})
+        if evidence_snapshot:
+            out[-1]["_evidence_version"] = evidence_version(row)
     return out
 
 

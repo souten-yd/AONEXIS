@@ -62,7 +62,7 @@ class LockGate:
 LOCK_GATES: tuple[LockGate, ...] = (
     LockGate("lock-source", "鍵のおおもと", "会話の鍵（confidential_at）をかける・外す入口。鍵をかけた会話は、使える機能が絞られる（フォークも鍵を引き継ぐ）",
              ("confidential",), ("backend/app/workflows/chat_persist.py",), "confidential_at"),
-    LockGate("protected-search", "守る資料の検索", "守るデータ（自分のアイデア・規格）は、鍵をかけた会話からだけ検索に出る",
+    LockGate("protected-search", "守る資料の検索", "守る資料は確認済みの管理下ローカル LLM に限り通常チャットでも探せる。回答へ入れる前に同じ会話の鍵を付ける",
              ("confidential",), ("backend/app/knowledge/protection.py",), "is_protected_collection"),
     LockGate("llm-destination", "LLM の行き先", "鍵をかけた会話は、ローカルの LLM だけを行き先にできる（クラウドは断る）",
              ("local_only",), ("backend/app/models_mgmt/runtime_provider.py", "backend/app/models_mgmt/gateway.py"), "check_destination"),
@@ -201,7 +201,7 @@ ROUTES: tuple[Route, ...] = (
           _o("features/router.py", "addons/router.py"), "ui"),
     Route("ui-api-chat", "frontend", "assistant", "api", "チャットの発言・会話・添付・音声入力・ストリーム", ("auth", "confidential"),
           _o("workflows/chat_router.py", "workflows/chat_persist.py", "workflows/asr.py"), "ui",
-          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする"),
+          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合し、クラウドなどへの転送・再送は行わない"),
     Route("ui-api-companion", "frontend", "backend", "api", "コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し", ("auth", "audit"),
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),

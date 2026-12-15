@@ -17,9 +17,13 @@ from __future__ import annotations
 
 import contextvars
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Callable, Iterator
 
 _confidential: contextvars.ContextVar[bool] = contextvars.ContextVar("confidential_conversation", default=False)
+_external_guard: contextvars.ContextVar[Callable[[], None] | None] = contextvars.ContextVar(
+    "confidential_external_guard", default=None)
+
+_chat_job: contextvars.ContextVar[bool] = contextvars.ContextVar("verified_chat_job", default=False)
 
 NOTICE = "外部への調査は止めています（秘密の会話）"
 NO_LOCAL_MODEL = "ローカルのモデルが使えないため答えられません（秘密の会話は外部のモデルへ送りません）"
@@ -34,20 +38,23 @@ def in_confidential_scope() -> bool:
     return _confidential.get()
 
 
+def in_verified_chat_scope() -> bool:
+    return _confidential.get() and _chat_job.get()
+
+
 # 呼び出し側の読みやすさのための別名（「外部の調査を止めるか」）
 external_research_blocked = in_confidential_scope
 
 
 @contextmanager
-def confidential_scope(active: bool = True) -> Iterator[None]:
+def confidential_scope(active: bool = True, *, chat_job: bool = False) -> Iterator[None]:
     """この中で動く外部への通信を、通信の直前で止める。active=False なら何もしない。"""
-    if not active:
-        yield
-        return
-    token = _confidential.set(True)
+    token = _confidential.set(active or _confidential.get())
+    chat_token = _chat_job.set(chat_job or _chat_job.get())
     try:
         yield
     finally:
+        _chat_job.reset(chat_token)
         _confidential.reset(token)
 
 
@@ -57,10 +64,37 @@ def enter_confidential() -> None:
     _confidential.set(True)
 
 
+@contextmanager
+def external_guard(check: Callable[[], None] | None) -> Iterator[None]:
+    """Recheck persistent policy at existing external egress chokepoints."""
+    if check is None:
+        yield
+        return
+    previous = _external_guard.get()
+
+    def both() -> None:
+        if previous:
+            previous()
+        check()
+
+    token = _external_guard.set(both)
+    try:
+        yield
+    finally:
+        _external_guard.reset(token)
+
+
 def ensure_external_allowed(what: str) -> None:
     """通信する直前に呼ぶ。秘密の会話のスコープの中なら ExternalResearchBlocked。"""
     if _confidential.get():
         raise ExternalResearchBlocked(f"{NOTICE}: {what}")
+    check_external_guard()
+
+
+def check_external_guard() -> None:
+    """再試行・待機の後でも現在の許可を通信の直前で確かめる。"""
+    if guard := _external_guard.get():
+        guard()
 
 
 class LocalModelUnavailable(Exception):
@@ -121,5 +155,7 @@ def confidential_request_kwargs() -> dict:
     from app.models_mgmt.runtime_provider import RuntimeChatRequest
 
     if in_confidential_scope() and "confidential" in RuntimeChatRequest.__dataclass_fields__:
-        return {"confidential": True}
+        return ({"confidential": True, "local_only": True, "managed_chat": True}
+                if in_verified_chat_scope() and "managed_chat" in RuntimeChatRequest.__dataclass_fields__
+                else {"confidential": True})
     return {}

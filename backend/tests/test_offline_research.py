@@ -339,6 +339,8 @@ def _chat_provider(monkeypatch, cp, requests):
 
     monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda base: Provider())
     monkeypatch.setattr(cp, "_context_max", fake_ctx)
+    monkeypatch.setattr("app.security.chat_local.target", lambda b, m: (b, m))
+    monkeypatch.setattr("app.security.chat_local.serving", lambda b, m: True)
     monkeypatch.setattr(rag, "collection_exists", lambda name: False)
 
 
@@ -399,7 +401,7 @@ def test_chat_web_mode_becomes_plain_chat_in_secret_conversation(client, monkeyp
 
 def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin_client, monkeypatch):
     import app.workflows.chat_persist as cp
-    from app.security import offline
+    from app.security import chat_local, offline
 
     secret_conv = _new_conversation(admin_client, confidential=True)["id"]
     started = []
@@ -409,7 +411,7 @@ def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin
         return {"job_id": "x"}
 
     monkeypatch.setattr(cp, "_start_job", fake_start_job)
-    monkeypatch.setattr(offline, "local_target", lambda b, m: ("http://127.0.0.1:8081/v1", "local-default"))
+    monkeypatch.setattr(chat_local, "target", lambda b, m: ("http://127.0.0.1:8081/v1", "local-default"))
     url = f"/api/v1/chat/conversations/{secret_conv}/send"
     r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "base_url": "http://127.0.0.1:1/api/v1",
                                      "model": "cloud:openrouter/x"}, headers=CSRF_HEADERS)
@@ -421,7 +423,7 @@ def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin
     def none(b, m):
         raise offline.LocalModelUnavailable(offline.NO_LOCAL_MODEL)
 
-    monkeypatch.setattr(offline, "local_target", none)       # ローカルのモデルが無ければ、外部へ流さずエラー
+    monkeypatch.setattr(chat_local, "target", none)       # ローカルのモデルが無ければ、外部へ流さずエラー
     r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "model": "cloud:x"}, headers=CSRF_HEADERS)
     assert r.status_code == 409 and "ローカルのモデルが使えないため答えられません" in r.json()["detail"]
     assert len(started) == 1

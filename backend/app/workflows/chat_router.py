@@ -102,7 +102,11 @@ async def _llm(
         timeout_seconds=timeout_seconds, **confidential_request_kwargs(),
     )
     try:
-        return await provider_for_base_url(base_url).complete(request)
+        from app.security.offline import check_external_guard
+
+        provider = provider_for_base_url(base_url)
+        check_external_guard()
+        return await provider.complete(request)
     except RuntimeProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -122,7 +126,7 @@ class SearchBody(BaseModel):
     model: str = "llama3.2"
     api_key: str = ""
     depth: str = "deep"  # quick | standard | deep | exhaustive | custom
-    source_types: list[str] = Field(default_factory=list, max_length=8)
+    source_types: list[str] | None = Field(default=None, max_length=9)
     rag_collection: str = Field(default="", max_length=128)
     local_project_path: str = Field(default="", max_length=4096)
     conversation_id: str = Field(default="", max_length=64)   # 秘密の会話なら、外部の検索をしない
@@ -190,6 +194,17 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     from app.workflows import deep_research
     from app.workflows.engine import _load_secrets
 
+    public_types = {"web", "academic", "github", "direct", "patent", "market"}
+    allowed_types = public_types | {"rag", "knowledge", "local_code"}
+    requested_sources = (["web", "academic", "github", "direct"] if body.source_types is None
+                         else [value for value in body.source_types if value in allowed_types])
+    if not requested_sources:
+        raise HTTPException(status_code=422, detail="Deep調査の情報源を選び直してください。")
+    if external_research_blocked():
+        # 空を検索エンジンへ渡して、モデルの選んだ情報源に戻さない。
+        requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
+    allow_public_sources = bool(public_types.intersection(requested_sources))
+
     settings = runtime_policy.get_policy().deep_research
     secrets = await asyncio.to_thread(_load_secrets)
     # Deep Researchはctx拡張やidle判定でエンドポイントを直接触るため、先に解決しておく。
@@ -217,10 +232,6 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     max_search_calls = body.max_search_calls or preset[1]
     evidence_chars = body.max_evidence_chars or preset[2]
     report_tokens = body.max_report_tokens or preset[3]
-    requested_sources = body.source_types or ["web", "academic", "github", "direct"]
-    if external_research_blocked():
-        # 外部の情報源を落とす。空になっても LLM の計画に任せず、ローカルだけを明示する（deep_research は空だと計画を採用する）
-        requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
     if budget is not None:
         context_state = {**context_state, "budget_window": budget.window, "budget_known": budget.known,
                          "evidence_chars": evidence_chars, "report_tokens": report_tokens}
@@ -244,6 +255,8 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     complete = make_complete(body.model)
 
     async def web_search(query: str, limit: int) -> list[dict]:
+        if "web" not in requested_sources:
+            return []
         return await _web_results(body, query, limit)
 
     from app.workflows import research_keys
@@ -251,11 +264,15 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     search_mode = await asyncio.to_thread(research_keys.flag, "dr_search")
 
     async def academic_search(query: str, limit: int) -> list[dict]:
+        if "academic" not in requested_sources:
+            return []
         # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
         result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
         return result.get("results", [])[: max(12, limit * 3)]
 
     async def specialized_search(source_type: str, query: str, limit: int) -> list[dict]:
+        if source_type not in requested_sources:
+            return []
         if source_type == "rag":
             from app.workflows import rag
 
@@ -281,6 +298,9 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             return result["sources"][:limit]
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
+
+    async def selected_page_fetch(url: str, limit: int) -> str:
+        return await _page_text(url, limit) if allow_public_sources else ""
 
     async def _embed_texts(texts: list[str]) -> list[list[float]]:
         # 段 2: 検索語の重複・関連の見積り用。管理中の埋め込みモデル（ループバックだけ）。使えなければ呼び出し側が語の一致へ戻る
@@ -323,7 +343,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     try:
         result = await deep_research.run_deep_research(
             body.query, complete=complete, web_search=web_search, academic_search=academic_search,
-            specialized_search=specialized_search, page_fetch=_page_text, progress=progress,
+            specialized_search=specialized_search, page_fetch=selected_page_fetch, progress=progress,
             scale_mode=bool(await asyncio.to_thread(research_keys.flag, "dr_scale")) and not (body.max_rounds or body.max_search_calls),
             roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, role_notes=role_notes,
             max_rounds=max_rounds, max_search_calls=max_search_calls,
@@ -332,12 +352,12 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
             chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
-            snowball_mode=await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
+            snowball_mode=allow_public_sources and await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
             embed=_embed_texts if search_mode else None,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
-            search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode else None,
-            check_links=_link_checker if search_mode else None,
+            search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode and "academic" in requested_sources else None,
+            check_links=_link_checker if search_mode and allow_public_sources else None,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
             verify_parallel=lambda: parallel_slots.free_slots(body.base_url, verify_model, limits["llm_parallel"], limits["llm_reserve"]),
         )
