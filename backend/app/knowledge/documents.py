@@ -509,7 +509,9 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
                         **({"evidence_snapshot": True} if evidence_snapshot else {}))
     docs: dict[str, dict] = {}
     for hit in hits:
-        if not in_scope(hit["collection"]) or not allowed_for(hit, consumer, bound):
+        # Hydration can follow a replaced chunk ID. Reapply the exact requested collection set.
+        if (hit["collection"] not in allowed_names or not in_scope(hit["collection"])
+                or not allowed_for(hit, consumer, bound)):
             continue
         entry = docs.setdefault(hit["doc_ref"], {
             "ref": hit["doc_ref"], "title": hit["title"] or hit["source"], "collection": hit["collection"],

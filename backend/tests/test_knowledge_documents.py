@@ -601,3 +601,31 @@ def test_ranked_body_evidence_never_reopens_id_after_rank(monkeypatch, route, ch
     built, ranked = asyncio.run(context.search_and_build(question, consumer="local", names=["books"], budget_chars=3000))
     assert all(d["ref"] != ref for d in ranked + built.sources)
     assert "ALLOWED_BODY" not in built.text and "REPLACEMENT" not in built.text
+
+
+def test_hydrated_ordinary_hits_must_still_be_in_selected_public_collections(monkeypatch):
+    from app.knowledge import context, documents, store
+
+    names = ["selected-general-fixture", "unselected-general-fixture"]
+    refs = []
+    for name, marker in zip(names, ["SELECTED_BODY_CANARY", "UNSELECTED_BODY_CANARY"], strict=True):
+        store.create_collection(name, shard="general", kind="generic", sensitivity="public")
+        doc = store.add_document(name, [store.NewChunk(f"ZXVfixture {marker}")],
+                                 title=name, body=marker, sensitivity="public", ai_use="allowed")
+        refs.append(f"general:{doc['doc_id']}")
+    search = store.search
+
+    def return_misrouted_hydration(requested, *args, **kwargs):
+        assert requested == names[:1]
+        return search(names, *args, **kwargs)
+
+    async def no_vector(_):
+        return None, ""
+
+    monkeypatch.setattr(store, "search", return_misrouted_hydration)
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    built, ranked = asyncio.run(context.search_and_build("ZXVfixture", consumer="local",
+                                                         names=names[:1], budget_chars=5000))
+    assert [hit["ref"] for hit in ranked] == refs[:1]
+    assert [ref["ref"] for ref in built.sources] == refs[:1]
+    assert "SELECTED_BODY_CANARY" in built.text and "UNSELECTED_BODY_CANARY" not in built.text
