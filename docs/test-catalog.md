@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
+- backend: 456 ファイル、5183 テスト（目的の未記入 8 ファイル）
 - E2E: 212 spec、554 テスト
 
 ## backend（backend/tests）
@@ -817,6 +817,13 @@
 - `test_english_choice_never_falls_back_to_a_japanese_engine` — 英語（Parakeet）を選んだら、日本語専用の Haas へは回さない（英語を片仮名の意味の無い文にして送らない）。
 - `test_filter_rejects_segments_without_speech_and_does_not_fall_back` — 入力フィルター（Silero VAD）で声が無いとされた区切りは文字にせず、控えのエンジンにも回さない。
 - `test_auto_ja_en_routes_each_segment_by_detected_language` — 日英自動: 区切りごとに言語を判定し、日本語は Haas、英語は Parakeet に渡す。応答の言語・モデルも判定に従う。
+
+### backend/tests/test_chat_local.py
+
+目的: **未記入**
+
+- `test_wire_id_is_checked_against_the_actual_managed_instance`
+- `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
 
 ### backend/tests/test_chat_memory.py
 
@@ -1807,6 +1814,8 @@
 - `test_for_model_uses_the_managed_window`
 - `test_handoff_carries_chat_and_research_after_the_last_opencode_answer`
 - `test_nothing_to_hand_off_right_after_an_opencode_answer_even_if_it_was_stopped`
+- `test_handoff_cannot_use_future_turn_or_older_answer_missing_at_submission`
+- `test_snapshot_retains_stopped_opencode_receipt_as_handoff_boundary`
 
 ### backend/tests/test_control_deck_self_update.py
 
@@ -3166,6 +3175,8 @@
 - `test_pdf_pages_figures_and_original_are_kept`
 - `test_assistant_tool_respects_the_consumer`
 - `test_knowledge_api_find_document_and_asset`
+- `test_exact_and_related_never_cross_into_unbound_conversation`
+- `test_hydrated_ordinary_hits_must_still_be_in_selected_public_collections`
 
 ### backend/tests/test_knowledge_essence.py
 
@@ -5414,12 +5425,18 @@
 - `test_confidential_request_refuses_external_url_direct`
 - `test_bulk_export_refuses_collections_with_protected_docs_api_and_cli`
 - `test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and_idea`
-- `test_unlocked_conversation_never_reads_protected_data_and_is_not_locked` — 調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
+- `test_unlocked_unverified_conversation_never_reads_protected_data` — An unverified endpoint still sees only public Knowledge.
+- `test_managed_model_reads_matched_knowledge_and_locks_only_when_protected`
 - `test_locked_conversation_reads_protected_data_with_the_local_model` — 「全範囲」（ロックした会話）では、ローカルのモデルへ守るデータを渡す。
 - `test_auto_lock_is_one_way_and_not_applied_twice` — 自動の印は既存の秘密の印（confidential_at・解除不可）。付いた会話の次の送信は既存の仕組み
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
+- `test_send_unlocked_local_book_then_reject_cloud_followup_without_managed_runtime`
+- `test_queued_chat_aborts_before_driver_when_live_context_is_gone`
+- `test_research_autosave_is_sticky_private_and_stops_after_deletion`
+- `test_deletion_after_private_tool_does_not_autosave_generation`
+- `test_cold_private_chat_cancel_leaves_terminal_row`
 
 ### backend/tests/test_public_standards.py
 
@@ -6205,6 +6222,7 @@
 - `test_explicit_cancel_and_task_cancel_cleanup_active_registry`
 - `test_chat_job_cancel_notifies_runtime_before_generic_cancel`
 - `test_local_only_transport_ignores_proxy_and_never_follows_redirect` — A redirect cannot forward a confidential request to another destination.
+- `test_managed_chat_tokenizer_is_guarded_before_post`
 
 ### backend/tests/test_samplebook_chat.py
 
@@ -9071,7 +9089,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 668・試験 5737・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9124,7 +9142,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 46 |
-| `auth-access` | 16 | 53 |
+| `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9136,7 +9154,7 @@
 | `llm-gateway` | 4 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 104 |
+| `models` | 15 | 105 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9145,7 +9163,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 104 |
+| `self-update` | 4 | 105 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
