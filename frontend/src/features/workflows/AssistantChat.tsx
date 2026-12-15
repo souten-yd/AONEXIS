@@ -809,6 +809,7 @@ export default function AssistantChat() {
   const [historyCollapsed, setHistoryCollapsed] = useState(readHistoryCollapsed);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerComposing = useRef(false);
   const setHistoryCollapsedSaved = (next: boolean) => {
     setHistoryCollapsed(next);
     try {
@@ -826,11 +827,14 @@ export default function AssistantChat() {
     return () => query.removeEventListener("change", onChange);
   }, []);
   /* 入力欄は中身に合わせて伸びる（上限まで。超えたら中をスクロール）。 */
-  useEffect(() => {
-    const element = composerRef.current;
-    if (!element) return;
+  const resizeComposer = (element: HTMLTextAreaElement) => {
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  };
+  useEffect(() => {
+    const element = composerRef.current;
+    // iOS の候補表示中は入力欄の位置を動かさない。
+    if (element && !composerComposing.current) resizeComposer(element);
   }, [input]);
   const pickConversation = async (id: string) => {
     setHistoryOpen(false);
@@ -2440,6 +2444,13 @@ export default function AssistantChat() {
               data-assistant-input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onCompositionStart={() => { composerComposing.current = true; }}
+              onCompositionEnd={(e) => {
+                composerComposing.current = false;
+                setInput(e.currentTarget.value);
+                resizeComposer(e.currentTarget);
+              }}
+              onBlur={() => { composerComposing.current = false; }}
               onPaste={(e) => {
                 // クリップボードの画像（スクリーンショット・コピーした画像）を添付にする。文字の貼り付けはそのまま。
                 const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
@@ -2449,7 +2460,9 @@ export default function AssistantChat() {
                 void attachFiles(images);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                // WebKit は変換の確定で isComposing=false を先に返すことがある。
+                if (composerComposing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   void send();
                 } else if (e.key === "Tab" && e.shiftKey && showPermissionPill) {
