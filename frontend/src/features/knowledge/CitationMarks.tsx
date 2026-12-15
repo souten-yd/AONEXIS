@@ -40,7 +40,7 @@ export function CitationProvider({ sources, onJumpList, numbers = true, numeric 
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [doc, setDoc] = useState<{ docRef: string; quote: string; at?: number } | null>(null);
   const navigate = useNavigate();
-  const byN = useMemo(() => new Map(sources.map((s, i) => [s.n ?? i + 1, s] as const)), [sources]);
+  const byN = useMemo(() => new Map(sources.flatMap((s, i) => s.numericIndex === false ? [] : [[s.n ?? i + 1, s] as const])), [sources]);
   const lookup = useCallback((id: string): CiteSource | undefined => byId.get(id.toUpperCase()) ?? (numeric && /^\d+$/.test(id) ? byN.get(Number(id)) : undefined), [byId, byN, numeric]);
   const has = useCallback((id: string) => lookup(id) !== undefined, [lookup]);
   const ctx = useMemo<Ctx>(() => ({

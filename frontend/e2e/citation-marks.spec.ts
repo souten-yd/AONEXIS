@@ -196,3 +196,13 @@ for (const width of [1280, 320]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+
+test("mixed named citation families do not infer a naked number", () => {
+  expect(citationMatches("[D1, R2, 3]")[0]).toMatchObject({ ids:["D1","R2"], ambiguous:["3"] });
+  expect(citationMatches("[D1,3] [R2,3]").map(x=>x.ids)).toEqual([["D1","D3"],["R2","R3"]]);
+  const known = (id:string) => ["D1","D3","R2","R3","3"].includes(id);
+  expect(annotate("[D1,R2,3]", {known,numbers:true,numeric:true})).toMatchObject([
+    {t:"cite",ids:["D1","R2"]},{t:"text",s:" [3]"},
+  ]);
+});

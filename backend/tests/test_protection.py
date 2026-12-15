@@ -216,7 +216,8 @@ def test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and
 
 # ---- G2: 会話の自動の秘密 ----
 
-def _chat_provider(monkeypatch, cp, requests, tool_first=True):
+def _chat_provider(monkeypatch, cp, requests, tool_first=True, same_round=False, query="インバータ",
+                   before_prompt=None, before_answer=None):
     from app.models_mgmt.runtime_provider import RuntimeChunk
     from app.workflows import chat_tools, rag
 
@@ -225,10 +226,20 @@ def _chat_provider(monkeypatch, cp, requests, tool_first=True):
 
         async def stream_chat(self, request, request_id=None):
             requests.append(request)
+            if before_prompt:
+                before_prompt(request, len(requests))
             if tool_first and len(requests) == 1:
-                yield RuntimeChunk("tool_call", tool_calls=[{"id": "c1", "name": chat_tools.SEARCH_KNOWLEDGE,
-                                                             "arguments": json.dumps({"query": "インバータ"})}])
+                calls = [{"id": "c1", "name": chat_tools.SEARCH_KNOWLEDGE,
+                          "arguments": json.dumps({"query": query})}]
+                if same_round:
+                    calls.insert(0, {"id": "x", "name": chat_tools.WEB_SEARCH,
+                                     "arguments": '{"query":"never-send"}'})
+                    calls.insert(0, {"id": "y", "name": chat_tools.HAND_OFF_OPENCODE,
+                                     "arguments": '{"task":"never-send"}'})
+                yield RuntimeChunk("tool_call", tool_calls=calls)
             else:
+                if before_answer is not None:
+                    await asyncio.to_thread(before_answer)
                 yield RuntimeChunk("content", content="答え")
 
         async def cancel(self, request_id):
@@ -244,7 +255,10 @@ def _chat_provider(monkeypatch, cp, requests, tool_first=True):
     monkeypatch.setattr(cp, "_context_max", fake_ctx)
     monkeypatch.setattr(rag, "collection_exists", lambda name: False)
     monkeypatch.setattr("app.knowledge.context.query_vector", no_vector)
-    monkeypatch.setattr("app.knowledge.context.is_local_model", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.knowledge.store.has_shared_collections", lambda: True)
+    monkeypatch.setattr("app.security.chat_local.registered", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.security.chat_local.serving", lambda b, m: b.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.security.chat_local.target", lambda b, m: LOCAL)
 
 
 def _run(cp, conv, msg):
@@ -283,21 +297,20 @@ def _confidential(conv) -> bool:
 
 
 @pytest.mark.parametrize("collection", ["std", "idea-lit", "gen"])
-def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(client, monkeypatch, collection):
-    """調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
-    知識の結果に含めない。守るデータに当たって会話がうっかりロックされることも無い（2026-11-29 利用者
-    「不用意に会話のロックを防ぐ仕組みを」）。守らない一般の資料は今までどおり返る。"""
+def test_unlocked_unverified_conversation_never_reads_protected_data(client, monkeypatch, collection):
+    """An unverified endpoint still sees only public Knowledge."""
     import app.workflows.chat_persist as cp
     from app.knowledge import store
 
     store.create_collection("std", shard="standards", kind="standard")
     store.create_collection("idea-lit", shard="patents", kind="patent")
-    store.create_collection("gen")
+    store.create_collection("gen", sensitivity="public")
     store.add_document(collection, [store.NewChunk("インバータの試験")], title="資料", body="インバータの試験")
     conv, msg = f"pr-cv-{collection}", f"pr-am-{collection}"
     _setup_conv(conv, msg)
     requests: list = []
     _chat_provider(monkeypatch, cp, requests)
+    monkeypatch.setattr("app.security.chat_local.registered", lambda b, m: False)
     job = _run(cp, conv, msg)
     assert job.status == "succeeded", job.error
     assert _confidential(conv) is False
@@ -309,7 +322,37 @@ def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(clie
 
     with SessionLocal() as db:
         meta = json.loads(db.get(ChatMessage, msg).meta_json or "{}")
-    assert bool(meta.get("protected_hidden")) is (collection != "gen")
+    assert not meta.get("protected_hidden")
+
+
+@pytest.mark.parametrize("collection,protected", [("book-test", True), ("general-public-test", False)])
+def test_managed_model_reads_matched_knowledge_and_locks_only_when_protected(client, monkeypatch, collection, protected):
+    import app.workflows.chat_persist as cp
+    from app.knowledge import store
+
+    store.create_collection(collection, sensitivity="confidential" if protected else "public")
+    if protected:
+        assert store.find_collection(collection) is not None
+    store.add_document(collection, [store.NewChunk("インバータの試験 REF487")],
+                       title="Power Electronics Handbook", body="インバータの試験 REF487",
+                       ai_use="local_only" if protected else "allowed", ext_id=collection)
+    conv, msg = f"managed-cv-{collection}", f"managed-msg-{collection}"
+    _setup_conv(conv, msg)
+    requests = []
+    _chat_provider(monkeypatch, cp, requests, same_round=protected)
+    from app.workflows import research_tools
+    async def never_search(*a, **k):
+        pytest.fail("public web tool must not run in a batch that used protected Knowledge")
+    monkeypatch.setattr(research_tools, "run_search_tool", never_search)
+    async def never_embed(question):
+        raise AssertionError("local protected lookup must not send even a query to an embedding provider")
+    monkeypatch.setattr("app.knowledge.context.query_vector", never_embed)
+    job = _run(cp, conv, msg)
+    assert job.status == "succeeded", job.error
+    assert "REF487" in json.dumps(requests[1].messages, ensure_ascii=False)
+    assert _confidential(conv) is protected
+    assert requests[1].local_only is protected
+    assert requests[1].managed_chat is protected
 
 
 @pytest.mark.parametrize("collection", ["std", "idea-lit"])
@@ -413,3 +456,200 @@ def test_engine_calls_the_protected_gate_before_every_node():
     src = inspect.getsource(engine)
     assert "refuse_after_protected(ntype, run_context)" in src
     assert src.index("refuse_after_protected(ntype, run_context)") < src.index('entry: dict[str, Any] = {"status": "PENDING"')
+
+
+def test_send_unlocked_local_book_then_reject_cloud_followup_without_managed_runtime(admin_client, monkeypatch):
+    import time
+    from app.knowledge import store
+    from app.security import chat_local, offline
+    from app.workflows import chat_persist as cp
+
+    store.create_collection("handbook-test", kind="book", sensitivity="confidential")
+    store.add_document("handbook-test", [store.NewChunk("インバータの試験 CHAPTER_A_UNIQUE")],
+                       title="POWER ELECTRONICS HANDBOOK", body="インバータの試験 CHAPTER_A_UNIQUE",
+                       ai_use="local_only", meta={"book": {"title": "POWER ELECTRONICS HANDBOOK",
+                                                          "toc": [{"title": "CHAPTER_A_UNIQUE", "page": 5}]}})
+    store.create_collection("popular-news", kind="news")
+    store.add_document("popular-news", [store.NewChunk("POWER ELECTRONICS HANDBOOK " * 40)],
+                       title="News distraction", body="POWER ELECTRONICS HANDBOOK " * 40, ai_use="allowed")
+    sent = []
+    snapshots = []
+    def verify_before_prompt(request, call):
+        snapshots.append(json.dumps(request.messages, ensure_ascii=False))
+        if call == 1:
+            assert not _confidential(conv)
+        else:
+            assert _confidential(conv) and request.local_only and request.managed_chat
+            assert offline.external_research_blocked()
+    _chat_provider(monkeypatch, cp, sent, same_round=True,
+                   query="Knowledgeの『POWER ELECTRONICS HANDBOOK』の目次を教えて",
+                   before_prompt=verify_before_prompt)
+    monkeypatch.setattr(cp, "_opencode_hand_off_target", lambda *a: ("qa-code", "/unused/qa"))
+    original_job = cp._run_chat_job
+    async def guard_job(job, assistant_id, conv_id, history, params):
+        assert params.get("mode") != "code", "same-round request reached OpenCode dispatch"
+        return await original_job(job, assistant_id, conv_id, history, params)
+    monkeypatch.setattr(cp, "_run_chat_job", guard_job)
+    from app.workflows import research_tools
+    async def never_search(*a, **k):
+        pytest.fail("same-round web search must not start")
+    monkeypatch.setattr(research_tools, "run_search_tool", never_search)
+    root = "/api/v1/chat/conversations"
+    conv = admin_client.post(root, headers=CSRF_HEADERS).json()["id"]
+    from app.database import SessionLocal
+    from app.memory import store as memory_store
+    from app.models import Conversation
+
+    with SessionLocal() as db:
+        owner_id = db.get(Conversation, conv).owner_user_id
+    existing = memory_store.add(owner_id, "Synthetic existing memory", source_kind="chat", source_id=conv)
+    assert existing and not existing.protected
+    r = admin_client.post(f"{root}/{conv}/send", headers=CSRF_HEADERS,
+                          json={"base_url": LOCAL[0], "model": LOCAL[1], "mode": "chat", "mode_choice": "auto",
+                                "content": "POWER ELECTRONICS HANDBOOKのインバータについて"})
+    assert r.status_code == 201, r.text
+    assistant = r.json()["assistant_message_id"]
+    for _ in range(150):
+        rows = admin_client.get(f"{root}/{conv}/messages").json()["messages"]
+        row = next(m for m in rows if m["id"] == assistant)
+        if row["status"] != "generating":
+            break
+        time.sleep(0.02)
+    assert row["status"] == "completed", row
+    assert row["meta"]["auto_confidential"]
+    assert not row["meta"].get("opencode_session")
+    final_prompt = snapshots[1]
+    assert "CHAPTER_A_UNIQUE" in final_prompt and "News distraction" not in final_prompt
+    assert "CHAPTER_A_UNIQUE" not in snapshots[0]
+    assert any(m.id == existing.id and m.protected for m in memory_store.list_memories(owner_id))
+    assert memory_store.delete(owner_id, existing.id)
+    assert all(req.base_url == LOCAL[0] for req in sent)
+
+    def refused(*a):
+        raise offline.LocalModelUnavailable(offline.NO_LOCAL_MODEL)
+    monkeypatch.setattr(chat_local, "target", refused)
+    r = admin_client.post(f"{root}/{conv}/send", headers=CSRF_HEADERS,
+                          json={"base_url": EXTERNAL[0], "model": EXTERNAL[1], "mode": "chat",
+                                "content": "資料の続き"})
+    assert r.status_code == 409
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("problem", ["deleted", "mismatched_owner", "missing_user", "wrong_assistant"])
+def test_queued_chat_aborts_before_driver_when_live_context_is_gone(client, monkeypatch, problem):
+    from types import SimpleNamespace
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation
+    from app.workflows import chat_persist as cp
+
+    conv, reply = f"queued-{problem}", f"queued-reply-{problem}"
+    _setup_conv(conv, reply)
+    with SessionLocal() as db:
+        db.add(ChatMessage(id=f"user-{problem}", conversation_id=conv, role="user", status="completed"))
+        db.get(ChatMessage, reply).job_id = "job-fixture"
+        db.commit()
+    params = {"user_message_id": f"user-{problem}", "owner_user_id": None, "submitted_confidential": True}
+    with SessionLocal() as db:
+        if problem == "deleted":
+            db.delete(db.get(ChatMessage, reply))
+            db.delete(db.get(ChatMessage, f"user-{problem}"))
+            db.delete(db.get(Conversation, conv))
+        elif problem == "mismatched_owner":
+            params["owner_user_id"] = 900001
+        elif problem == "missing_user":
+            db.delete(db.get(ChatMessage, f"user-{problem}"))
+        else:
+            db.get(ChatMessage, reply).role = "user"
+        db.commit()
+
+    async def never_route(*args, **kwargs):
+        pytest.fail("private queued history was routed after the parent context was lost")
+
+    monkeypatch.setattr(cp, "_run_chat_job_impl", never_route)
+    job = SimpleNamespace(id="job-fixture", owner_user_id=params["owner_user_id"])
+    with pytest.raises(RuntimeError, match="会話とメッセージ"):
+        asyncio.run(cp._run_chat_job(job, reply, conv, [{"role": "user", "content": "synthetic secret"}], params))
+
+    if problem != "deleted":
+        with SessionLocal() as db:
+            status = db.get(ChatMessage, reply).status
+            assert status == ("failed" if problem == "missing_user" else "generating")
+
+
+def test_research_autosave_is_sticky_private_and_stops_after_deletion(client, monkeypatch):
+    from app.database import SessionLocal
+    from app.knowledge import research
+    from app.models import ChatMessage, Conversation
+    from app.security import offline
+    from app.workflows import chat_persist as cp
+
+    conv, reply = "autosave-safety", "autosave-safety-msg"
+    _setup_conv(conv, reply)
+    saved = []
+    monkeypatch.setattr(research, "from_chat", lambda **kw: saved.append(kw))
+    result = {"question": "synthetic", "answer": "synthetic response",
+              "web_sources": [{"url": "https://public.example", "title": "public citation"}], "tool_log": []}
+    with offline.confidential_scope():
+        cp._autosave_chat_research(conv, reply, **result)
+        assert len(saved) == 1 and saved[0]["confidential"] is True
+        with SessionLocal() as db:
+            db.delete(db.get(ChatMessage, reply))
+            db.delete(db.get(Conversation, conv))
+            db.commit()
+        assert cp._autosave_chat_research(conv, reply, **result) is None
+    assert len(saved) == 1
+
+
+def test_deletion_after_private_tool_does_not_autosave_generation(client, monkeypatch):
+    from app.database import SessionLocal
+    from app.knowledge import research, store
+    from app.models import ChatMessage, Conversation
+    from app.workflows import chat_persist as cp
+
+    conv, msg = "del-after-secret", "del-after-secret-msg"
+    _setup_conv(conv, msg)
+    store.create_collection("del-private-material", kind="book", sensitivity="confidential")
+    store.add_document("del-private-material", [store.NewChunk("インバータの試験 DELETE487")],
+                       title="Synthetic Handbook", body="インバータの試験 DELETE487", ai_use="local_only")
+
+    def delete_midanswer():
+        assert _confidential(conv)
+        with SessionLocal() as db:
+            db.delete(db.get(ChatMessage, msg))
+            db.delete(db.get(Conversation, conv))
+            db.commit()
+
+    sent, saved = [], []
+    _chat_provider(monkeypatch, cp, sent, before_answer=delete_midanswer)
+    monkeypatch.setattr(research, "from_chat", lambda **kw: saved.append(kw))
+    job = _run(cp, conv, msg)
+    assert job.status == "succeeded", job.error
+    assert "DELETE487" in json.dumps(sent[1].messages, ensure_ascii=False)
+    assert not saved
+
+
+def test_cold_private_chat_cancel_leaves_terminal_row(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.security import chat_local
+    from app.workflows import chat_persist as cp
+
+    conv, msg = "cold-cancel", "cold-cancel-msg"
+    _setup_conv(conv, msg)
+    with SessionLocal() as db:
+        db.get(ChatMessage, msg).job_id = "job-fixture"
+        db.commit()
+    monkeypatch.setattr(chat_local, "target", lambda *_: LOCAL)
+    monkeypatch.setattr(chat_local, "serving", lambda *_: False)
+
+    class Provider:
+        async def _timed_prepare(self, request):
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda _: Provider())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(cp._run_chat_job(SimpleNamespace(id="job-fixture", owner_user_id=None), msg, conv, [], {
+            "submitted_confidential": True, "base_url": LOCAL[0], "model": LOCAL[1]}))
+    with SessionLocal() as db:
+        assert db.get(ChatMessage, msg).status == "canceled"

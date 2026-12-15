@@ -68,7 +68,7 @@ TOOL_SEARCH_KNOWLEDGE = {
 
 
 async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_chars: int,
-                        exclude_protected: bool = False) -> tuple[str, dict]:
+                        exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1) -> tuple[str, dict]:
     """ナレッジの横断検索を 1 回。cloud のモデルへは機密・AI 利用の許されない規格を渡さない。"""
     from app.knowledge import context
 
@@ -77,7 +77,8 @@ async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_char
         return "query が空です。探す内容を具体的な語で指定してください。", {"name": SEARCH_KNOWLEDGE, "error": "empty"}
     try:
         built, ranked = await context.search_and_build(query, consumer=consumer, budget_chars=max_chars, bound=bound,
-                                                       exclude_protected=exclude_protected)
+                                                       exclude_protected=exclude_protected, lexical_only=lexical_only,
+                                                       first_label=first_label)
     except Exception as exc:  # noqa: BLE001 - 検索の失敗は文にしてモデルへ返す
         logger.warning("ナレッジの検索に失敗しました: %s", exc)
         return "ナレッジの検索に失敗しました。ナレッジなしで答えるか、その旨を伝えてください。", {
@@ -86,7 +87,8 @@ async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_char
         return "ナレッジに関係する文書は見つかりませんでした。", {"name": SEARCH_KNOWLEDGE, "query": query, "count": 0,
                                                               "hidden_protected": built.hidden_protected}
     return built.text, {"name": SEARCH_KNOWLEDGE, "query": query, "count": len(built.sources), "mode": built.mode,
-                        "sources": built.sources, "hidden_protected": built.hidden_protected}
+                        "sources": built.sources, "hidden_protected": built.hidden_protected,
+                        "_reply_excerpts": built.reply_excerpts}
 
 
 # Web 検索・ページを読む道具の本体は research_tools.py（サイト指定・日付の確認・件数の担保）

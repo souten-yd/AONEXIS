@@ -16,8 +16,14 @@ import { MemoryUsed } from "./MemoryUsed";
 import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
-import { CitationProvider, flashListItem } from "../knowledge/CitationMarks";
+import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
 import { ClaimEvidence } from "./ClaimEvidence";
+import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
+
+function replyDiagramBudget(msg: Msg): number {
+  return msg.role === "assistant" && !msg.streaming && msg.diagramReplyCompleted === true
+    && msg.content.length <= MAX_DIAGRAM_REPLY ? MAX_DIAGRAMS_PER_REPLY : 0;
+}
 
 // Markdown（表・見出し・コード）と TeX の式。ライブラリは回答を描くときに初めて読む。
 const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
@@ -233,6 +239,7 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     }
     steps = [];
   };
+  let diagramsLeft = replyDiagramBudget(msg);
   segments.forEach((seg, i) => {
     if (seg.k === "u") {
       const tool = tools.get(seg.id);
@@ -247,11 +254,13 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     if (seg.k === "x") {
       const text = msg.content.slice(seg.from, seg.to);
       if (!textEnd || !text.trim()) return;
+      const diagramBudget = diagramsLeft;
+      if (diagramsLeft > 0) diagramsLeft -= diagramFenceCount(text);
       flushSteps();
       blocks.push(
         <div key={`text-${i}`} data-code-text>
           <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{text}</p>}>
-            <MarkdownMessage text={text} />
+            <MarkdownMessage text={text} diagramBudget={diagramBudget} />
           </Suspense>
         </div>,
       );
@@ -307,6 +316,12 @@ function CitationScope({ sources, listId, children }: { sources?: SourceItem[]; 
       {children}
     </CitationProvider>
   );
+}
+
+function KnowledgeSourceTitle({ source }: { source: SourceItem }) {
+  const cites = useCitations();
+  return <button type="button" className="min-h-9 text-left text-accent-600 hover:underline dark:text-accent-400"
+    onClick={() => cites?.openCite([source.reference_id!], [])}>{source.title || source.reference_id}</button>;
 }
 
 export function MessageBubble({
@@ -390,11 +405,19 @@ export function MessageBubble({
       </div>
     );
   }
+  const replySources = [...(msg.sources ?? []), ...(!msg.streaming ? msg.knowledgeSources ?? [] : [])];
   const recommendations = onProceedRecommended && !msg.streaming ? extractPlanQuestions(msg.content) : [];
   const unsettled = !msg.streaming && (msg.persistStatus === "failed" || msg.persistStatus === "canceled" || msg.persistStatus === "interrupted")
     ? msg.persistStatus : null;
   const textEnd = msg.timeline?.length && msg.messageId ? inlineTextEnd(msg) : 0;
   const restText = msg.content.slice(textEnd);
+  let restDiagramBudget = replyDiagramBudget(msg);
+  if (textEnd && restText && restDiagramBudget > 0) {
+    for (const seg of msg.timeline ?? []) {
+      if (seg.k === "x") restDiagramBudget -= diagramFenceCount(msg.content.slice(seg.from, seg.to));
+      if (restDiagramBudget <= 0) break;
+    }
+  }
   const assistantActions: MessageAction[] = (msg.messageId && !msg.streaming ? ["copy", "fork", "delete"] as MessageAction[] : ["copy"] as MessageAction[])
     .filter((action) => action !== "copy" || !!msg.content);
   // 中断・止めた・失敗した OpenCode の回だけ「続きから」を出す（同じセッションで残りを続けさせる）。
@@ -491,15 +514,14 @@ export function MessageBubble({
             ))}
           </p>
         )}
+        <CitationScope sources={replySources} listId={msg.messageId ?? "live"}>
         {restText && (
-          <CitationScope sources={msg.sources} listId={msg.messageId ?? "live"}>
           <div>
             <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{restText}</p>}>
-              <MarkdownMessage text={restText} />
+              <MarkdownMessage text={restText} diagramBudget={restDiagramBudget} />
             </Suspense>
             {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
           </div>
-          </CitationScope>
         )}
         {/* 本文を作業の間に出した後も、続いていることが分かるように（道具の後で長く考えている間など） */}
         {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block h-3.5 w-1.5 animate-pulse bg-accent-500" />}
@@ -520,13 +542,13 @@ export function MessageBubble({
         {!msg.streaming && <ClaimEvidence claims={msg.research?.verification?.citation_stage?.claims} sources={msg.sources} />}
 
         {/* 出典リスト（既定は最小化。タップで開閉） */}
-        {msg.sources && msg.sources.length > 0 && (
+        {replySources.length > 0 && (
           <details data-cite-list={msg.messageId ?? "live"} className="rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900">
             <summary className="cursor-pointer text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-              📚 参照文献（{msg.sources.length} 件）
+              📚 {msg.knowledgeSources?.length ? "参照文献・検索した資料" : "参照文献"}（{replySources.length} 件）
             </summary>
             <ol className="mt-1.5 space-y-1">
-              {msg.sources.map((s, i) => (
+              {replySources.map((s, i) => (
                 <li key={s.reference_id ?? i} data-cite-id={s.reference_id?.toUpperCase()} className="flex min-w-0 items-center gap-1.5 rounded-md text-xs">
                   {s.reference_id && (
                     <span className="shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 font-mono font-semibold text-accent-700 dark:bg-accent-950/50 dark:text-accent-300">
@@ -534,12 +556,14 @@ export function MessageBubble({
                     </span>
                   )}
                   <span className="min-w-0 flex-1 truncate">
-                    <a href={s.url} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline dark:text-accent-400">
-                      {s.title || s.url}
-                    </a>
+                    {s.source === "Knowledge" && s.reference_id?.startsWith("D") ? <KnowledgeSourceTitle source={s} /> : s.url ? (
+                      <a href={s.url} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline dark:text-accent-400">
+                        {s.title || s.url}
+                      </a>
+                    ) : <span>{s.title}</span>}
                     {s.source && <span className="ml-1 text-zinc-400">({s.source})</span>}
                   </span>
-                  {s.reference_id && (
+                  {s.reference_id && !s.reference_id.startsWith("D") && (
                     <button
                       type="button"
                       onClick={() => onReference(s.reference_id!)}
@@ -554,6 +578,8 @@ export function MessageBubble({
             </ol>
           </details>
         )}
+
+        </CitationScope>
 
         {/* 生成プレビュー */}
         {msg.gen && (

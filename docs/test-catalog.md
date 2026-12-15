@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5170 テスト（目的の未記入 7 ファイル）
-- E2E: 212 spec、554 テスト
+- backend: 457 ファイル、5220 テスト（目的の未記入 7 ファイル）
+- E2E: 219 spec、567 テスト
 
 ## backend（backend/tests）
 
@@ -818,6 +818,13 @@
 - `test_filter_rejects_segments_without_speech_and_does_not_fall_back` — 入力フィルター（Silero VAD）で声が無いとされた区切りは文字にせず、控えのエンジンにも回さない。
 - `test_auto_ja_en_routes_each_segment_by_detected_language` — 日英自動: 区切りごとに言語を判定し、日本語は Haas、英語は Parakeet に渡す。応答の言語・モデルも判定に従う。
 
+### backend/tests/test_chat_local.py
+
+目的: 目的: 管理済みモデルと実際の待受サービスが一致した場合だけ保護資料を使う。 根拠: ループバックや登録先の名目だけでは、別サービスへの外送を防げない。
+
+- `test_wire_id_is_checked_against_the_actual_managed_instance`
+- `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
+
 ### backend/tests/test_chat_memory.py
 
 目的: AI アシスタントの会話をまたぐ記憶（app/memory）。情報の流出を防ぐ守りを厚く確かめる。 目的: - 置き場: 本文が DB ファイル（WAL 含む）に平文で無い・秘密の会話と特許の流れから作った記憶は必ず protected・守りを外せない。 - 入れ分け（policy）: protected は秘密の会話の中にだけ入る・秘密でない会話には本文も件数も出ない・外部の LLM には既定で入らず、 設定で入れても normal だけ・OpenCode は既定で入らず、設定で入れても normal だけ。 - 検索への漏れ: 記憶は答えを作る段にだけ入り、Web 検索の語を作る段（_server_search に渡す文）・道具の引数に渡らない。 モデルが記憶の言葉を道具の引数へ写したときは、道具を実行する前に止める。 - 作る側: 取り出しは必ずローカルの LLM（会話がクラウドでも）。ローカルが無ければ作らない。切／明示／確認／自動・会話ごとの切り替え。 - 消す・見せる: 削除・会話と一緒に消す・一覧／使った記憶の API は秘密でない会話に protected を返さない。監査に本文が無い。 根拠: 2026-11-23 利用者「保護された会話や特許のアイデア関連の記憶はインターネット検索を保護されていない会話には露呈できない」。 実際の LLM・外部へは通信しない（すべてモック）。
@@ -888,6 +895,8 @@
 - `test_voice_conversation_speaks_as_the_chosen_voice_gender` — 会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
 - `test_fork_to_a_vault_locks_only_the_new_conversation` — 「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
 - `test_assistant_output_image_lifecycle` — 出力は正しい完了済み返答からだけ読め、分岐で保持され、発言削除で消える。
+- `test_diagram_readiness_comes_from_owned_reply_not_job`
+- `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 
 ### backend/tests/test_chat_queue.py
 
@@ -928,7 +937,7 @@
 - `test_final_round_turns_tool_exchanges_into_plain_notes` — 上限まで呼んだ後の最後の回: 道具のやり取りを普通の資料にまとめる。残したままだと Radiance が 3 回中 2 回、
 - `test_auto_mode_lets_the_model_hand_work_to_opencode` — 「自動」では、作業の依頼かどうかを会話の LLM が判断し、OpenCode に任せる道具を呼んだら同じ回答の枠のまま
 - `test_hand_off_without_a_project_asks_the_user_to_choose_one` — 作業フォルダが決まっていなければ移らない（新しいプロジェクトを勝手に作らない）。選んで送り直すよう伝えさせる。
-- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — OpenCode が無効・声の会話では渡さない。画像つきは、OpenCode のモデルが画像を読めないときだけ渡さない
+- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — 添付や声は自動委譲しない。画像対応モデルへ添付する場合は本人がOpenCodeを明示して送る。
 
 ### backend/tests/test_chatflow.py
 
@@ -1645,6 +1654,7 @@
 
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
+- `test_secret_conversation_without_verified_model_is_not_sent`
 - `test_watch_reply_drops_citation_marks_and_reference_list` — 時計では出典の印（[R1]・[K2] など）と末尾の参考文献・URL を表示も読み上げもしない（利用者 2026-12-05）。
 
 ### backend/tests/test_companion_model.py
@@ -1807,6 +1817,8 @@
 - `test_for_model_uses_the_managed_window`
 - `test_handoff_carries_chat_and_research_after_the_last_opencode_answer`
 - `test_nothing_to_hand_off_right_after_an_opencode_answer_even_if_it_was_stopped`
+- `test_handoff_cannot_use_future_turn_or_older_answer_missing_at_submission`
+- `test_snapshot_retains_stopped_opencode_receipt_as_handoff_boundary`
 
 ### backend/tests/test_control_deck_self_update.py
 
@@ -3166,6 +3178,15 @@
 - `test_pdf_pages_figures_and_original_are_kept`
 - `test_assistant_tool_respects_the_consumer`
 - `test_knowledge_api_find_document_and_asset`
+- `test_exact_book_title_recovers_from_all_news_body_pool`
+- `test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text`
+- `test_exact_book_outline_drops_changed_snapshot_without_citation`
+- `test_quoted_book_content_question_keeps_normal_search_and_prioritizes_title`
+- `test_exact_and_related_never_cross_into_unbound_conversation`
+- `test_title_ranked_content_drops_changed_document_and_citation`
+- `test_long_title_book_restores_relevant_excerpt_when_news_owns_global_hits`
+- `test_ranked_body_evidence_never_reopens_id_after_rank`
+- `test_hydrated_ordinary_hits_must_still_be_in_selected_public_collections`
 
 ### backend/tests/test_knowledge_essence.py
 
@@ -4758,6 +4779,33 @@
 - `test_telling_is_refused_while_opencode_waits_for_an_answer_to_its_question` — 目的: 質問の答え待ちの回へ「途中で伝える」を送っても、止まったままにならない（利用者に理由を返す）。
 - `test_the_chat_server_denies_the_question_tool` — 目的: AI アシスタントの OpenCode は question の道具を使えない（答える欄が無く、実行が止まるため。上の根拠）。
 
+### backend/tests/test_opencode_confidential_boundary.py
+
+目的: 秘密の会話と OpenCode の境界を合成データだけで確かめる。 目的: 既存サーバーの再利用・キュー・許可・再開でも、最新の機密状態と所有者を照合し、新しい本文を送らない。 根拠: 利用者はローカル処理が保証できる場合だけ許可。既存 OpenCode は未隔離。本番への問い合わせをせず拒否を確認する。 評価: HTTP 409/404、サーバーとキューへの送信ゼロ、明示拒否だけ送る。 対象: file:backend/app/integrations/opencode/chat_server.py, file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_queue.py
+
+- `test_unsupported_network_rejected_before_existing_server_lookup`
+- `test_confidential_ensure_checks_before_workspace_lookup`
+- `test_secret_transport_never_creates_http_client`
+- `test_transition_after_server_lookup_denies_approval_but_permits_rejection`
+- `test_permission_foreign_db_owner_or_foreign_server_never_replies`
+- `test_confidential_auxiliary_routes_do_not_restart_or_send_existing_queue`
+- `test_durable_lock_during_turn_preparation_prevents_prompt`
+- `test_pdf_explicit_ids_only_and_no_cross_conversation_copy`
+- `test_lock_during_render_discards_staging_without_copying`
+- `test_research_stops_at_actual_egress_if_conversation_became_secret`
+- `test_preflight_receives_only_selected_names_never_pdf_text`
+- `test_ordinary_chat_does_not_inject_unselected_rag`
+- `test_queue_dispatch_does_not_reactivate_unselected_rag`
+- `test_preflight_late_lock_is_checked_at_actual_model_transport`
+- `test_automatic_opencode_final_prompt_contains_no_tool_or_older_text`
+- `test_verified_knowledge_second_prompt_excludes_unbound_conversations`
+- `test_text_upload_has_conversation_local_id_and_only_explicit_ids_read`
+- `test_direct_auto_rechecks_after_name_preparation`
+- `test_deep_keeps_shared_knowledge_and_requires_explicit_conversation_rag`
+- `test_preparation_failure_terminalizes_only_owned_job_row`
+- `test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag`
+- `test_deep_queue_does_not_merge_different_one_shot_history_consent`
+
 ### backend/tests/test_opencode_dev_tools.py
 
 目的: OpenCode の作業の道具（UI 検証 = Playwright MCP）と、作業の結果（control_deck.report）。 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
@@ -5414,12 +5462,18 @@
 - `test_confidential_request_refuses_external_url_direct`
 - `test_bulk_export_refuses_collections_with_protected_docs_api_and_cli`
 - `test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and_idea`
-- `test_unlocked_conversation_never_reads_protected_data_and_is_not_locked` — 調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
+- `test_unlocked_unverified_conversation_never_reads_protected_data` — An unverified endpoint still sees only public Knowledge.
+- `test_managed_model_reads_matched_knowledge_and_locks_only_when_protected`
 - `test_locked_conversation_reads_protected_data_with_the_local_model` — 「全範囲」（ロックした会話）では、ローカルのモデルへ守るデータを渡す。
 - `test_auto_lock_is_one_way_and_not_applied_twice` — 自動の印は既存の秘密の印（confidential_at・解除不可）。付いた会話の次の送信は既存の仕組み
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
+- `test_send_unlocked_local_book_then_reject_cloud_followup_without_managed_runtime`
+- `test_queued_chat_aborts_before_driver_when_live_context_is_gone`
+- `test_research_autosave_is_sticky_private_and_stops_after_deletion`
+- `test_deletion_after_private_tool_does_not_autosave_generation`
+- `test_cold_private_chat_cancel_leaves_terminal_row`
 
 ### backend/tests/test_public_standards.py
 
@@ -5987,6 +6041,10 @@
 - `test_verify_detects_a_missing_owner_file`
 - `test_verify_detects_an_unbacked_guard_claim_and_accepts_a_backed_one`
 - `test_verify_ignores_a_marker_that_is_only_in_a_comment`
+- `test_ssrf_claim_requires_destination_not_just_offline_policy`
+- `test_ssrf_guard_cannot_use_imports_docstrings_or_llm_policy`
+- `test_reviewed_provider_policy_evidence_is_not_a_generic_egress_guard`
+- `test_node_ssrf_map_evidence_is_an_actual_call_site`
 - `test_verify_finds_a_guard_through_an_imported_module`
 - `test_verify_detects_an_egress_outside_the_map_and_accepts_allowed_or_guarded`
 - `test_verify_still_checks_calls_of_an_egress_owner`
@@ -5998,6 +6056,7 @@
 - `test_verify_flags_an_egress_route_without_ssrf_guard_or_approval`
 - `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
 - `test_route_map_api_requires_admin_and_matches_the_data`
+- `test_map_apis_deny_authenticated_viewer_without_settings_permission` — 目的: ルート地図と機能地図を一般閲覧者に公開しない。根拠: 管理地図の settings.manage 境界。
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
 - `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
 - `test_ensure_external_allowed_alone_does_not_count_as_destination_check` — 目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
@@ -6205,6 +6264,7 @@
 - `test_explicit_cancel_and_task_cancel_cleanup_active_registry`
 - `test_chat_job_cancel_notifies_runtime_before_generic_cancel`
 - `test_local_only_transport_ignores_proxy_and_never_follows_redirect` — A redirect cannot forward a confidential request to another destination.
+- `test_managed_chat_tokenizer_is_guarded_before_post`
 
 ### backend/tests/test_samplebook_chat.py
 
@@ -7575,6 +7635,12 @@
 - code blocks show run button only for shell commands (${width}px)
 - dangerous command needs a red note and two steps, then runs inline in the workspace
 
+### frontend/e2e/assistant-data-diagrams.spec.ts
+
+目的: Verify data-only figures and charts in the actual Assistant reply UI. File: frontend/src/features/workflows/technicalDiagrams/{figure,chart,render}.ts All values and content are explicitly synthetic, not measurements. */
+
+- mixed offline data diagrams (${width} ${theme})
+
 ### frontend/e2e/assistant-dev-targets.spec.ts
 
 目的: 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／ControlDeck 本体）と機能の一覧を確かめる。 作業場を作るときは選べて（作る API に target・capabilities が渡る）、作業場を選んでいるときは表示だけ。 「詳しく」で機能の一覧（gpu は「準備中」で押せない）。モードと権限は半分の幅で左右に並べた 1 行で、既存の動き（PUT permission-mode）は同じ。 メニューはコンパクト（320px で画面の高さの 60% 以下・押せる範囲 44px 以上・はみ出さない）。作業場の札に開発対象が出る。 根拠: 2026-11-22 利用者「開発対象を＋ボタンのところに記載して選択できるように。プラン/ビルド・権限もトグルで、 表示面積を小さくして＋メニューをコンパクトに」。API は page.route で模擬する（箱・OpenCode は動かさない）。 同日の追加依頼: モード・権限はフラットアイコンのみ（svg がある・aria-label が残る）、メニュー幅 288px（≤300px で確かめる）、 機能タイルはアイコンとラベルの横並び 1 行（中心 y が同じ）。
@@ -7614,6 +7680,18 @@
 - workspace result card: ask about a diff line, review (${width}px ${scheme})
 - no ask rows or review button while the assistant is generating
 
+### frontend/e2e/assistant-ime.spec.ts
+
+目的: Tests browser events with Japanese pre-edit and commit; not the physical iOS keyboard.
+
+- composition Enter never submits the ${confidential ?
+
+### frontend/e2e/assistant-knowledge-citations.spec.ts
+
+目的: 目的: 完了したAI返信のKnowledge文献を実際の番号・一覧・復元から参照する。 対象: file:frontend/src/features/workflows/ChatMessage.tsx
+
+- completed Knowledge D citations are owner reply scoped; Web R and unknown text stay separate
+
 ### frontend/e2e/assistant-live-status.spec.ts
 
 目的: 目的: OpenCode の生成中に「いま: 作業中の項目 · 経過 · 段」が 1 行で出て 320px でも横にあふれないこと、道具の羅列が 段ごとに畳まれること、子エージェントの行に係・モデル・経過が出て 10 分動きが無ければ止める入口が出ること、 完了したら要約・ToDo の完了数・変更の数のカードが本文の下に出ること。 根拠: 2026-11-23 利用者の通し（評価 U4・U5・U6）。道具の羅列が長く今の作業が分からない、子が 1 時間近く動いても様子が 見えない、完了の要約が無く長い本文を読まないと分からなかった。
@@ -7626,6 +7704,12 @@
 目的: 目的: AI アシスタントの「会話に鍵をかける」シート（鍵の入口の 1 つの関所）と、鍵まわりの小さな印を守る。 鍵のボタンを押してもその場では鍵をかけず、シートが開く（図が 2 つ・やめるは何も変えない）／ 「金庫で続ける」は fork に confidential:true を送り、元の会話の confidential API を呼ばずに写しへ移る／金庫の上に帯が出て「元の会話へ」で戻れる／ 「この会話に鍵をかける」は confidential API を呼ぶ（帯は出るが戻る先は無い）／新しい会話は写す元が無いので 1 択／ 鍵のない会話で外した守る資料の件数（meta の protected_hidden）の印が、最新の回答にだけ・件数が前より増えたときだけ 1 行で出て、同じシートを開く／ 自動で鍵がかかった回（meta の auto_confidential）の 1 行の札／鍵をかけた会話では回答ごとの「外部への調査は止めています」を出さない（帯が言う）／ ＋のメニューに別の切り替えは無い／「全範囲」「公開範囲」の語を画面に出さない／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 2026-11-29 利用者「不用意に会話のロックを防ぐ仕組みを作って」「ワーニング表示がしつこいので簡潔に」 「保護機能（鍵マーク）が元からあるので、それを使えばよい。別に作る必要はない」。 API は page.route で差し替える（LLM を動かさない）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - lock sheet: vault, lock, hidden mark, auto lock (${label}, ${scheme})
+
+### frontend/e2e/assistant-mermaid-mobile.spec.ts
+
+目的: 目的: 横長構成図をスマートフォンで読みやすくし、既知のノード改行とラベル付き点線を許可する。 評価: 実際のSVG別行と点線、通常は図全体、明示拡大時のみ図の中のスクロール、原文維持、HTML拒否、保存と再読込。 対象: file:frontend/src/features/workflows/technicalDiagrams/syntax.ts
+
+- wide phone Mermaid remains readable (${width} ${theme})
 
 ### frontend/e2e/assistant-message-actions.spec.ts
 
@@ -7685,6 +7769,7 @@
 - with OpenCode chosen, a question stays in OpenCode
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
+- only explicitly selected PDFs travel with chat send and queue
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -7743,6 +7828,20 @@
 - 会話のチームのカード: 下書き・走っている・終わった（${width}px）
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
+
+### frontend/e2e/assistant-technical-diagrams-japanese.spec.ts
+
+目的: Purpose: completed locked replies with Japanese node labels render on mobile, unsafe lookalikes stay code. Basis: a 15-node diagram containing fullwidth slashes fell back to code on the user's iPhone.
+
+- Japanese graph input retains glyphs and blocks unsafe labels
+- completed confidential Japanese flow and unsupported fences on mobile
+
+### frontend/e2e/assistant-technical-diagrams.spec.ts
+
+目的: The diagram input is synthetic. No real conversations, hardware specs or provider calls.
+
+- technical diagrams ${width}px ${theme}
+- live diagrams require database completion; OpenCode uses one reply-wide budget
 
 ### frontend/e2e/assistant-usb-devices.spec.ts
 
@@ -7833,6 +7932,7 @@
 - 出典の印: 押す → 小窓 → 出典へ移動・一覧の項目へ・根拠なしの ?（${width}px）
 - DeepResearch のレポート: [1]・[1, 2] が印になり、小窓・一覧の項目へ・根拠なしの ?（${width}px）
 - 調査の主張: 未検証の数値は「未」の印、根拠なしの数値は「?」（${width}px）
+- mixed named citation families do not infer a naked number
 
 ### frontend/e2e/client-id.spec.ts
 
@@ -8560,6 +8660,14 @@
 
 - persistent login survives restored browser context (${width}px)
 
+### frontend/e2e/positioned-figure.spec.ts
+
+目的: 目的: 位置指定の技術図が決定的なSVGを作成し、仕様外の入力を拒否する。 根拠: 表示・拡大・SVG保存で同じ図を使い、入力をHTML/SVG/CSSとして解釈しない。 評価: 全図形、出力寸法、ラベルのテキスト化、仕様外/過大/範囲外の拒否。 対象: file:frontend/src/features/workflows/technicalDiagrams/figure.ts
+
+- all ordinary primitives and escaped caption produce the same standalone graphic
+- positioned figures do not accept caller markup, unbounded geometry, or extra keys
+- positioned SVG enforces the exact figure source limit
+
 ### frontend/e2e/project-lab-cast-state.spec.ts
 
 目的: 目的: 声と立ち絵の「状態 → 見せ方」（カードの印 13 通り・絞り込みと並び・大きなボタンの状態・人物の段と主ボタン・帯）が、 画面を持たない関数 castState.ts のまま正しい（画面と試験が同じ表を見る）。ブラウザ・ログインは使わない。 根拠: 2026-12-09 声と立ち絵の見直し（設計 §2-2 (d)・§5）。vitest が無いため Playwright の node 実行で単体試験にしている。
@@ -9071,7 +9179,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5724・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 676・試験 5787・目的の未記入 2（ラベル無しの従来の説明 193・対象を書いていない 432）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9123,8 +9231,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 46 |
-| `auth-access` | 16 | 53 |
+| `assistant` | 7 | 52 |
+| `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9136,16 +9244,16 @@
 | `llm-gateway` | 4 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 104 |
+| `models` | 15 | 106 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 1 |
+| `platform-core` | 1 | 0 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
-| `route-map` | 0 | 1 |
-| `self-update` | 4 | 104 |
+| `route-map` | 0 | 2 |
+| `self-update` | 4 | 105 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9153,7 +9261,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 51 |
+| `workflows` | 35 | 52 |
 
 試験の無い機能: `memory`
 
