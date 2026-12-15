@@ -25,7 +25,7 @@ LOCAL_ONLY_AI_USE = intake.LOCAL_ONLY_AI_USE
 REFUSAL = "規格・自分のアイデアのコレクションはローカル LLM だけで使えます"
 EXPORT_REFUSAL = ("規格・自分のアイデア（特許の分野の非公開の文書）を含むコレクションは、外へ出す書き出しができません"
                   "（ローカルのバックアップを使ってください）")
-AUTO_LOCK_NOTICE = "この会話は規格・アイデアを読んだので、ローカル LLM だけになりました"
+AUTO_LOCK_NOTICE = "保護された資料を使ったため、この会話は以後ローカル LLM 専用です"
 
 
 class ProtectedLocalOnly(Exception):

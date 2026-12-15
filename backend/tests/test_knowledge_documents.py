@@ -309,3 +309,323 @@ def test_knowledge_api_find_document_and_asset(admin_client, monkeypatch):
     decided = admin_client.post("/api/v1/knowledge/standards/decide", json={"designation": "JIS C 0001"},
                                 headers=CSRF_HEADERS).json()
     assert decided["ai_use"] == "prohibited"
+
+
+def test_exact_book_title_recovers_from_all_news_body_pool(monkeypatch):
+    from app.knowledge import documents, store
+
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("no title in this OCR body")],
+        title="Asset Filename", ai_use="local_only", meta={"book": {"title": "Synthetic Converter Handbook",
+                                                           "toc": [{"title": "Fundamentals", "page": 3}]}})
+    store.create_collection("news-technical", shard="news", kind="news", sensitivity="public")
+    news = store.add_document("news-technical", [store.NewChunk("Synthetic Converter Handbook")], title="Daily report")
+    real_search = store.search
+
+    def saturated(*args, **kwargs):
+        return real_search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80)
+
+    monkeypatch.setattr(store, "search", saturated)
+    names = ["books", "news-technical"]
+    q = "  ＳＹＮＴＨＥＴＩＣ Converter   Handbook  "
+    res = documents.search_documents(q, names=names, consumer="local", mode="hybrid", expand=False)
+    assert [r["ref"] for r in res] == [f"general:{book['doc_id']}", f"news:{news['doc_id']}"]
+    assert res[0]["relation"] == "title" and res[0]["title"] == "Synthetic Converter Handbook"
+    for label in ("cloud", "local"):
+        scope = names if label == "cloud" else ["news-technical"]
+        hidden = documents.search_documents(q, names=scope, consumer=label, bound=["books"], mode="hybrid", expand=False)
+        assert [r["ref"] for r in hidden] == [f"news:{news['doc_id']}"]
+    assert not documents.find_book_titles('"Synthetic Converter Handbook" -report')
+    assert not documents.find_book_titles("Synthetic Converter Handbook OR notes")
+    assert not documents.find_book_titles(q, names=[])
+    assert not documents.find_book_titles("Converter Handbook")
+
+
+def test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text(monkeypatch):
+    from app.knowledge import context, documents, store
+    from app.workflows import chat_tools
+
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("private body should not be read")],
+        title="Synthetic Converter Handbook", ai_use="local_only", meta={"title_ja": "合成変換器ハンドブック",
+            "book": {"title": "Synthetic Converter Handbook", "authors": ["Author Fixture One", "Author Fixture Two"],
+                     "toc": [{"title": "Chapter 1: conversion", "page": 5}]}})
+    store.add_document("books", [store.NewChunk("this prohibited record must not appear")],
+        title="Synthetic Converter Handbook", ai_use="prohibited")
+
+    async def no_embed(*args):
+        raise AssertionError("explicit title sent to embedding")
+
+    def no_body(*args):
+        raise AssertionError("title lookup read the entire body")
+
+    monkeypatch.setattr(context, "query_vector", no_embed)
+    monkeypatch.setattr(documents, "document_text", no_body)
+    call = {"name": "search_knowledge", "arguments": '{"query":"Knowledgeの『Synthetic Converter Handbook』の目次を教えて"}'}
+    text, meta = asyncio.run(chat_tools.run_knowledge(call, consumer="local", bound=[], max_chars=2400))
+    assert meta.get("count") == 1 and meta["sources"][0]["label"] == "D1", (text, meta)
+    assert meta["sources"][0]["ref"] == f"general:{book['doc_id']}"
+    assert meta["sources"][0]["protected"]
+    assert "Chapter 1: conversion" in text and "private body" not in text
+    assert "著者: Author Fixture One、Author Fixture Two" in text
+    text, meta = asyncio.run(chat_tools.run_knowledge(call, consumer="local", bound=[], max_chars=2400,
+                                                     exclude_protected=True))
+    assert meta["count"] == 0 and meta["hidden_protected"] == 1
+    assert "Chapter 1" not in text and "Synthetic Converter Handbook" not in text
+    result, rows = asyncio.run(context.search_and_build("合成変換器ハンドブックの章構成", consumer="local",
+                                                        budget_chars=2400))
+    assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
+    assert len(result.text) <= 2400
+    result, rows = asyncio.run(context.search_and_build("Synthetic Converter Handbook", consumer="local",
+                                                        budget_chars=2400))
+    assert rows[0]["ref"] == f"general:{book['doc_id']}" and result.mode == "outline"
+    assert "著者: Author Fixture One、Author Fixture Two" in result.text
+
+
+@pytest.mark.parametrize("change", ["replacement", "prohibited_replacement", "policy_revoked"])
+def test_exact_book_outline_drops_changed_snapshot_without_citation(monkeypatch, change):
+    # An exact-title hit is not permission to read whichever record now has that ID.
+    from app.knowledge import context, documents, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", shard="general", kind="book", sensitivity="public")
+
+    def add(label, ai_use):
+        return store.add_document("books", [store.NewChunk(f"{label} body")],
+                                  title=title, sensitivity="public", ai_use=ai_use,
+                                  meta={"book": {"title": title, "toc": [{"title": f"{label} TOC"}]}})
+
+    old = add("original fixture", "allowed")
+    find = documents.find_book_titles
+
+    def swap_after_lookup(*args, **kwargs):
+        hits = find(*args, **kwargs)
+        assert [h["ref"] for h in hits] == [f"general:{old['doc_id']}"]
+        if change == "policy_revoked":
+            conn = store.connect("general")
+            try:
+                # No timestamp bump: retry must still obey current authorization.
+                conn.execute("UPDATE documents SET ai_use='prohibited' WHERE id=?", (old["doc_id"],))
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            assert store.delete_document("books", old["doc_id"])
+            policy = "prohibited" if change == "prohibited_replacement" else "allowed"
+            replacement = add("replacement fixture", policy)
+            assert replacement["doc_id"] == old["doc_id"]
+        return hits
+
+    async def no_embed(*args):
+        raise AssertionError("changed exact book sent to embedding")
+
+    monkeypatch.setattr(documents, "find_book_titles", swap_after_lookup)
+    monkeypatch.setattr(context, "query_vector", no_embed)
+    built, ranked = asyncio.run(context.search_and_build(f"『{title}』の目次", consumer="cloud",
+                                                         names=["books"], budget_chars=2400))
+    assert built.mode == "empty" and built.text == "" and built.sources == [] and ranked == []
+
+
+@pytest.mark.parametrize("suffix", ["について、整流回路の説明をして", "について", "の目次にある整流回路はどう動きますか？"])
+def test_quoted_book_content_question_keeps_normal_search_and_prioritizes_title(monkeypatch, suffix):
+    from app.knowledge import context, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", shard="general", kind="book")
+    book = store.add_document("books", [store.NewChunk("Book body: the rectifier converts alternating current.")],
+                              title=title, ai_use="local_only",
+                              meta={"book": {"title": title, "toc": [{"title": "Outline fixture only"}]}})
+    store.create_collection("news-technical", shard="news", kind="news", sensitivity="public")
+    news = store.add_document("news-technical", [store.NewChunk("Synthetic Converter Handbook 整流回路")],
+                              title="A news headline")
+    search = store.search
+    embedding_calls = []
+
+    def saturated(*args, **kwargs):
+        return search(["news-technical"], "Synthetic Converter Handbook", mode="fulltext", limit=80,
+                      evidence_snapshot=kwargs.get("evidence_snapshot", False))
+
+    async def embed(question):
+        embedding_calls.append(question)
+        return None, ""
+
+    monkeypatch.setattr(store, "search", saturated)
+    monkeypatch.setattr(context, "query_vector", embed)
+    question = f"『{title}』{suffix}"
+    built, ranked = asyncio.run(context.search_and_build(question, consumer="local", budget_chars=2400))
+    assert embedding_calls == [question]
+    assert [row["ref"] for row in ranked] == [f"general:{book['doc_id']}", f"news:{news['doc_id']}"]
+    assert built.mode == "full" and "Book body: the rectifier" in built.text
+    assert "Outline fixture only" not in built.text
+
+
+def test_exact_and_related_never_cross_into_unbound_conversation():
+    from app.knowledge import documents, store
+
+    store.create_collection("source-public", sensitivity="public")
+    store.create_collection("unrelated-conversation", kind="conversation", sensitivity="public")
+    anchor = store.add_document("source-public", [store.NewChunk("trigger inverter topology")],
+                                title="Public example", body="trigger inverter topology cites IEC 61000-4-2")
+    hidden = store.add_document("unrelated-conversation", [store.NewChunk("PRIVATE_REFERENCE_CANARY")],
+                                title="IEC 61000-4-2 Private reference", body="PRIVATE_REFERENCE_CANARY")
+    anchor_ref, hidden_ref = f"general:{anchor['doc_id']}", f"general:{hidden['doc_id']}"
+    assert any(ref["ref"] == hidden_ref for ref in documents.related_documents(anchor_ref))
+    assert documents.search_documents("IEC 61000-4-2", names=[], consumer="local") == []
+    assert documents.search_documents("IEC 61000-4-2", names=["unrelated-conversation"], consumer="local") == []
+    hits = documents.search_documents("trigger inverter", consumer="local", mode="fulltext")
+    assert anchor_ref in {r["ref"] for r in hits} and hidden_ref not in {r["ref"] for r in hits}
+    bound = ["unrelated-conversation"]
+    hits = documents.search_documents("trigger inverter", consumer="local", mode="fulltext", bound=bound)
+    assert hidden_ref in {r["ref"] for r in hits}
+    hits = documents.search_documents("trigger inverter", names=["source-public"], consumer="local",
+                                      mode="fulltext", bound=bound)
+    assert hidden_ref not in {r["ref"] for r in hits}
+
+
+@pytest.mark.parametrize("budget", [3500, 15000])
+@pytest.mark.parametrize("change", ["reused_id", "new_public_version", "revoked", "became_protected"])
+def test_title_ranked_content_drops_changed_document_and_citation(monkeypatch, budget, change):
+    from app.knowledge import context, documents, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", shard="general", kind="book", sensitivity="public")
+    old = store.add_document("books", [store.NewChunk("rectifier original excerpt")],
+                             title=title, body="rectifier old public content " * 250, ai_use="allowed")
+    search = documents.search_documents
+
+    async def no_vector(question):
+        return None, ""
+
+    def swap_after_rank(*args, **kwargs):
+        hits = search(*args, **kwargs)
+        assert hits[0]["relation"] == "title" and hits[0].get("_book_version")
+        if change in ("reused_id", "new_public_version"):
+            assert store.delete_document("books", old["doc_id"])
+            new = store.add_document("books", [store.NewChunk("NEVER_EXPOSE_REPLACEMENT_EXCERPT")],
+                                     title=title, body="NEVER_EXPOSE_REPLACEMENT_BODY " * 250,
+                                     ai_use="allowed" if change == "new_public_version" else "prohibited")
+            assert new["doc_id"] == old["doc_id"]
+        else:
+            conn = store.connect("general")
+            try:
+                # An ACL change must be detected even when the timestamp was unchanged.
+                conn.execute("UPDATE documents SET ai_use=? WHERE id=?",
+                             ("local_only" if change == "became_protected" else "prohibited", old["doc_id"]))
+                conn.commit()
+            finally:
+                conn.close()
+        return hits
+
+    def never_load_by_id(*_a, **_kw):
+        pytest.fail("title result bypassed its ranked-version read fence")
+
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    monkeypatch.setattr(documents, "search_documents", swap_after_rank)
+    monkeypatch.setattr(documents, "document_text", never_load_by_id)
+    monkeypatch.setattr(documents, "document_outline", never_load_by_id)
+    built, ranked = asyncio.run(context.search_and_build(f"『{title}』について、rectifier を説明して",
+                                                         consumer="local", exclude_protected=True,
+                                                         names=["books"], budget_chars=budget))
+    assert built.mode == "empty" and built.text == "" and built.sources == [] and ranked == []
+
+
+def test_long_title_book_restores_relevant_excerpt_when_news_owns_global_hits(monkeypatch):
+    from app.knowledge import context, store
+
+    title = "Synthetic Converter Handbook"
+    store.create_collection("books", kind="book", shard="general")
+    store.create_collection("latest", kind="news", shard="news", sensitivity="public")
+    book = store.add_document("books",
+        [store.NewChunk(f"Unrelated chapter {i} on transformers. " * 30) for i in range(12)] +
+        [store.NewChunk("RECTIFIER_CANARY rectifier rectification bridge", locator={"heading": "Rectifier circuits"})],
+        title=title, ai_use="local_only")
+    store.add_document("latest", [store.NewChunk(f"{title} rectifier news")], title="News distraction")
+    search = store.search
+    monkeypatch.setattr(store, "search", lambda *_a, **_k: search(["latest"], "rectifier", mode="fulltext", limit=80))
+
+    async def no_vector(question):
+        return None, ""
+
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    built, ranked = asyncio.run(context.search_and_build(f"『{title}』について rectifier を説明して",
+                                                         consumer="local", budget_chars=3500))
+    assert built.mode == "outline"
+    assert ranked[0]["ref"] == f"general:{book['doc_id']}"
+    assert built.sources[0]["label"] == "D1" and "RECTIFIER_CANARY" in built.text
+
+
+@pytest.mark.parametrize("route", ["match", "exact", "cites"])
+@pytest.mark.parametrize("change", ["reused_public_id", "revoked"])
+def test_ranked_body_evidence_never_reopens_id_after_rank(monkeypatch, route, change):
+    from app.knowledge import context, documents, store
+
+    store.create_collection("books", shard="general", kind="book", sensitivity="public")
+    store.add_document("books", [store.NewChunk("anchorlexical")], title="JIS C 0001 Synthetic upstream",
+                       body="anchorlexical reference IEC 61000-4-2")
+    old = store.add_document("books", [store.NewChunk("targetlexical ALLOWED_BODY")],
+                             title="IEC 61000-4-2 target", body="ALLOWED_BODY", ai_use="allowed")
+    ref = f"general:{old['doc_id']}"
+    question = {"match": "targetlexical", "exact": "IEC 61000-4-2", "cites": "anchorlexical"}[route]
+    if route == "exact":
+        monkeypatch.setattr(store, "search", lambda *_a, **_k: [])
+    search = documents.search_documents
+
+    def mutate_after_rank(*args, **kwargs):
+        candidates = search(*args, **kwargs)
+        hit = next(d for d in candidates if d["ref"] == ref)
+        assert hit["relation"] == route and hit["_evidence_version"]
+        if change == "revoked":
+            conn = store.connect("general")
+            try:
+                conn.execute("UPDATE documents SET ai_use='prohibited' WHERE id=?", (old["doc_id"],))
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            assert store.delete_document("books", old["doc_id"])
+            other = store.add_document("books", [store.NewChunk("REPLACEMENT_SECTION")],
+                                       title="IEC 61000-4-2 target", body="REPLACEMENT_BODY", ai_use="allowed")
+            assert other["doc_id"] == old["doc_id"]
+        return candidates
+
+    async def no_vector(question):
+        return None, ""
+
+    def never_by_id(*_a, **_k):
+        pytest.fail("ranked body or excerpt bypassed its version lock")
+
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    monkeypatch.setattr(documents, "search_documents", mutate_after_rank)
+    monkeypatch.setattr(documents, "document_text", never_by_id)
+    monkeypatch.setattr(documents, "document_outline", never_by_id)
+    built, ranked = asyncio.run(context.search_and_build(question, consumer="local", names=["books"], budget_chars=3000))
+    assert all(d["ref"] != ref for d in ranked + built.sources)
+    assert "ALLOWED_BODY" not in built.text and "REPLACEMENT" not in built.text
+
+
+def test_hydrated_ordinary_hits_must_still_be_in_selected_public_collections(monkeypatch):
+    from app.knowledge import context, documents, store
+
+    names = ["selected-general-fixture", "unselected-general-fixture"]
+    refs = []
+    for name, marker in zip(names, ["SELECTED_BODY_CANARY", "UNSELECTED_BODY_CANARY"], strict=True):
+        store.create_collection(name, shard="general", kind="generic", sensitivity="public")
+        doc = store.add_document(name, [store.NewChunk(f"ZXVfixture {marker}")],
+                                 title=name, body=marker, sensitivity="public", ai_use="allowed")
+        refs.append(f"general:{doc['doc_id']}")
+    search = store.search
+
+    def return_misrouted_hydration(requested, *args, **kwargs):
+        assert requested == names[:1]
+        return search(names, *args, **kwargs)
+
+    async def no_vector(_):
+        return None, ""
+
+    monkeypatch.setattr(store, "search", return_misrouted_hydration)
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    built, ranked = asyncio.run(context.search_and_build("ZXVfixture", consumer="local",
+                                                         names=names[:1], budget_chars=5000))
+    assert [hit["ref"] for hit in ranked] == refs[:1]
+    assert [ref["ref"] for ref in built.sources] == refs[:1]
+    assert "SELECTED_BODY_CANARY" in built.text and "UNSELECTED_BODY_CANARY" not in built.text

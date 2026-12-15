@@ -417,7 +417,7 @@ def test_resume_refuses_while_the_session_still_runs(admin_client, monkeypatch, 
     （同じセッションへ二重に頼まない。2026-11-22 Opus の監査）。"""
     from app.database import SessionLocal
     from app.integrations.opencode import chat_server
-    from app.models import ChatMessage
+    from app.models import ChatMessage, Conversation
 
     server, calls = _fake(monkeypatch, tmp_path, _ok, autosave_results=[CLEAN])
     monkeypatch.setattr(chat_server, "load", lambda key: server)
@@ -428,6 +428,7 @@ def test_resume_refuses_while_the_session_still_runs(admin_client, monkeypatch, 
     monkeypatch.setattr(chat_server, "session_is_active", active)
     conv_id = _new_conversation(admin_client)
     with SessionLocal() as db:
+        server.owner = db.get(Conversation, conv_id).owner_user_id
         db.add(ChatMessage(id="m_live00000001", conversation_id=conv_id, role="assistant", content="途中まで",
                            status="interrupted",
                            meta_json=json.dumps({"mode": "code", "project_path": str(tmp_path),

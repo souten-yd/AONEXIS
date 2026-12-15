@@ -275,3 +275,58 @@ def test_local_only_transport_ignores_proxy_and_never_follows_redirect(monkeypat
     with pytest.raises(rp.RuntimeProviderError): asyncio.run(run())
     assert sent == ["http://127.0.0.1:1234/v1/chat/completions"]
     assert all(o["trust_env"] is False and o["follow_redirects"] is False for o in options)
+
+
+@pytest.mark.parametrize("runtime, endpoint", [
+    ("maya-s", "/api/tokens"), ("radiance", "/v1/chat/completions/input_tokens"),
+    ("sly-radiance", "/tokenize"),
+])
+@pytest.mark.parametrize("scenario", ["unowned", "verified", "port_changed"])
+def test_managed_chat_tokenizer_is_guarded_before_post(monkeypatch, runtime, endpoint, scenario):
+    from app.models_mgmt import local_llm, maya_s, radiance, runtime_policy, sly_radiance
+    from app.security import chat_local
+
+    provider_cls, module = {
+        "maya-s": (rp.MayaRuntimeProvider, maya_s),
+        "radiance": (rp.RadianceRuntimeProvider, radiance),
+        "sly-radiance": (rp.SlyRadianceRuntimeProvider, sly_radiance),
+    }[runtime]
+    port, model = 18151, "test-managed"
+    base = f"http://127.0.0.1:{port}/v1"
+    sent, checked = [], []
+
+    async def ready(*args, **kwargs):
+        return True
+
+    def serving(url, alias):
+        checked.append((url, alias))
+        return scenario != "unowned"
+
+    changed = scenario == "port_changed"
+    monkeypatch.setattr(chat_local, "registered", lambda *a: True)
+    monkeypatch.setattr(chat_local, "serving", serving)
+    monkeypatch.setattr(runtime_policy, "ensure_gpu_profile", lambda **kw: None)
+    monkeypatch.setattr(local_llm, "module_for", lambda _: module)
+    monkeypatch.setattr(module, "ensure_ready", ready)
+    monkeypatch.setattr(module, "list_instances", lambda: [{"port": port + int(changed and runtime == "maya-s"),
+                                                           "alias": model}])
+    if runtime != "maya-s":
+        monkeypatch.setattr(module, "_read", lambda: {model: {"port": port + int(changed), "context": 4096}})
+
+    def handler(req):
+        sent.append(req)
+        assert req.url.port == port and req.url.path == endpoint
+        assert json.loads(req.content)["messages"] == [{"role": "user", "content": "synthetic guard canary"}]
+        return httpx.Response(200, json={"tokens": 100, "max_context": 4096, "count": 100, "input_tokens": 100})
+
+    _client_factory(monkeypatch, handler)
+    request = rp.RuntimeChatRequest(base, model, [{"role": "user", "content": "synthetic guard canary"}],
+                                    local_only=True, managed_chat=True)
+    if scenario == "unowned" or (changed and runtime == "maya-s"):
+        with pytest.raises(rp.RuntimeProviderError, match="実行元"):
+            asyncio.run(provider_cls()._timed_prepare(request))
+    else:
+        asyncio.run(provider_cls()._timed_prepare(request))
+    assert len(sent) == int(scenario == "verified")
+    if scenario != "port_changed":
+        assert checked and set(checked) == {(base, model)}

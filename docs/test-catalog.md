@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 455 ファイル、5175 テスト（目的の未記入 7 ファイル）
-- E2E: 212 spec、554 テスト
+- backend: 457 ファイル、5218 テスト（目的の未記入 7 ファイル）
+- E2E: 212 spec、555 テスト
 
 ## backend（backend/tests）
 
@@ -818,6 +818,13 @@
 - `test_filter_rejects_segments_without_speech_and_does_not_fall_back` — 入力フィルター（Silero VAD）で声が無いとされた区切りは文字にせず、控えのエンジンにも回さない。
 - `test_auto_ja_en_routes_each_segment_by_detected_language` — 日英自動: 区切りごとに言語を判定し、日本語は Haas、英語は Parakeet に渡す。応答の言語・モデルも判定に従う。
 
+### backend/tests/test_chat_local.py
+
+目的: 目的: 管理済みモデルと実際の待受サービスが一致した場合だけ保護資料を使う。 根拠: ループバックや登録先の名目だけでは、別サービスへの外送を防げない。
+
+- `test_wire_id_is_checked_against_the_actual_managed_instance`
+- `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
+
 ### backend/tests/test_chat_memory.py
 
 目的: AI アシスタントの会話をまたぐ記憶（app/memory）。情報の流出を防ぐ守りを厚く確かめる。 目的: - 置き場: 本文が DB ファイル（WAL 含む）に平文で無い・秘密の会話と特許の流れから作った記憶は必ず protected・守りを外せない。 - 入れ分け（policy）: protected は秘密の会話の中にだけ入る・秘密でない会話には本文も件数も出ない・外部の LLM には既定で入らず、 設定で入れても normal だけ・OpenCode は既定で入らず、設定で入れても normal だけ。 - 検索への漏れ: 記憶は答えを作る段にだけ入り、Web 検索の語を作る段（_server_search に渡す文）・道具の引数に渡らない。 モデルが記憶の言葉を道具の引数へ写したときは、道具を実行する前に止める。 - 作る側: 取り出しは必ずローカルの LLM（会話がクラウドでも）。ローカルが無ければ作らない。切／明示／確認／自動・会話ごとの切り替え。 - 消す・見せる: 削除・会話と一緒に消す・一覧／使った記憶の API は秘密でない会話に protected を返さない。監査に本文が無い。 根拠: 2026-11-23 利用者「保護された会話や特許のアイデア関連の記憶はインターネット検索を保護されていない会話には露呈できない」。 実際の LLM・外部へは通信しない（すべてモック）。
@@ -928,7 +935,7 @@
 - `test_final_round_turns_tool_exchanges_into_plain_notes` — 上限まで呼んだ後の最後の回: 道具のやり取りを普通の資料にまとめる。残したままだと Radiance が 3 回中 2 回、
 - `test_auto_mode_lets_the_model_hand_work_to_opencode` — 「自動」では、作業の依頼かどうかを会話の LLM が判断し、OpenCode に任せる道具を呼んだら同じ回答の枠のまま
 - `test_hand_off_without_a_project_asks_the_user_to_choose_one` — 作業フォルダが決まっていなければ移らない（新しいプロジェクトを勝手に作らない）。選んで送り直すよう伝えさせる。
-- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — OpenCode が無効・声の会話では渡さない。画像つきは、OpenCode のモデルが画像を読めないときだけ渡さない
+- `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — 添付や声は自動委譲しない。画像対応モデルへ添付する場合は本人がOpenCodeを明示して送る。
 
 ### backend/tests/test_chatflow.py
 
@@ -1645,6 +1652,7 @@
 
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
+- `test_secret_conversation_without_verified_model_is_not_sent`
 - `test_watch_reply_drops_citation_marks_and_reference_list` — 時計では出典の印（[R1]・[K2] など）と末尾の参考文献・URL を表示も読み上げもしない（利用者 2026-12-05）。
 
 ### backend/tests/test_companion_model.py
@@ -1807,6 +1815,8 @@
 - `test_for_model_uses_the_managed_window`
 - `test_handoff_carries_chat_and_research_after_the_last_opencode_answer`
 - `test_nothing_to_hand_off_right_after_an_opencode_answer_even_if_it_was_stopped`
+- `test_handoff_cannot_use_future_turn_or_older_answer_missing_at_submission`
+- `test_snapshot_retains_stopped_opencode_receipt_as_handoff_boundary`
 
 ### backend/tests/test_control_deck_self_update.py
 
@@ -3166,6 +3176,15 @@
 - `test_pdf_pages_figures_and_original_are_kept`
 - `test_assistant_tool_respects_the_consumer`
 - `test_knowledge_api_find_document_and_asset`
+- `test_exact_book_title_recovers_from_all_news_body_pool`
+- `test_exact_book_tool_uses_registered_toc_without_embedding_or_full_text`
+- `test_exact_book_outline_drops_changed_snapshot_without_citation`
+- `test_quoted_book_content_question_keeps_normal_search_and_prioritizes_title`
+- `test_exact_and_related_never_cross_into_unbound_conversation`
+- `test_title_ranked_content_drops_changed_document_and_citation`
+- `test_long_title_book_restores_relevant_excerpt_when_news_owns_global_hits`
+- `test_ranked_body_evidence_never_reopens_id_after_rank`
+- `test_hydrated_ordinary_hits_must_still_be_in_selected_public_collections`
 
 ### backend/tests/test_knowledge_essence.py
 
@@ -4758,6 +4777,33 @@
 - `test_telling_is_refused_while_opencode_waits_for_an_answer_to_its_question` — 目的: 質問の答え待ちの回へ「途中で伝える」を送っても、止まったままにならない（利用者に理由を返す）。
 - `test_the_chat_server_denies_the_question_tool` — 目的: AI アシスタントの OpenCode は question の道具を使えない（答える欄が無く、実行が止まるため。上の根拠）。
 
+### backend/tests/test_opencode_confidential_boundary.py
+
+目的: 秘密の会話と OpenCode の境界を合成データだけで確かめる。 目的: 既存サーバーの再利用・キュー・許可・再開でも、最新の機密状態と所有者を照合し、新しい本文を送らない。 根拠: 利用者はローカル処理が保証できる場合だけ許可。既存 OpenCode は未隔離。本番への問い合わせをせず拒否を確認する。 評価: HTTP 409/404、サーバーとキューへの送信ゼロ、明示拒否だけ送る。 対象: file:backend/app/integrations/opencode/chat_server.py, file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_queue.py
+
+- `test_unsupported_network_rejected_before_existing_server_lookup`
+- `test_confidential_ensure_checks_before_workspace_lookup`
+- `test_secret_transport_never_creates_http_client`
+- `test_transition_after_server_lookup_denies_approval_but_permits_rejection`
+- `test_permission_foreign_db_owner_or_foreign_server_never_replies`
+- `test_confidential_auxiliary_routes_do_not_restart_or_send_existing_queue`
+- `test_durable_lock_during_turn_preparation_prevents_prompt`
+- `test_pdf_explicit_ids_only_and_no_cross_conversation_copy`
+- `test_lock_during_render_discards_staging_without_copying`
+- `test_research_stops_at_actual_egress_if_conversation_became_secret`
+- `test_preflight_receives_only_selected_names_never_pdf_text`
+- `test_ordinary_chat_does_not_inject_unselected_rag`
+- `test_queue_dispatch_does_not_reactivate_unselected_rag`
+- `test_preflight_late_lock_is_checked_at_actual_model_transport`
+- `test_automatic_opencode_final_prompt_contains_no_tool_or_older_text`
+- `test_verified_knowledge_second_prompt_excludes_unbound_conversations`
+- `test_text_upload_has_conversation_local_id_and_only_explicit_ids_read`
+- `test_direct_auto_rechecks_after_name_preparation`
+- `test_deep_keeps_shared_knowledge_and_requires_explicit_conversation_rag`
+- `test_preparation_failure_terminalizes_only_owned_job_row`
+- `test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag`
+- `test_deep_queue_does_not_merge_different_one_shot_history_consent`
+
 ### backend/tests/test_opencode_dev_tools.py
 
 目的: OpenCode の作業の道具（UI 検証 = Playwright MCP）と、作業の結果（control_deck.report）。 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
@@ -5414,12 +5460,18 @@
 - `test_confidential_request_refuses_external_url_direct`
 - `test_bulk_export_refuses_collections_with_protected_docs_api_and_cli`
 - `test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and_idea`
-- `test_unlocked_conversation_never_reads_protected_data_and_is_not_locked` — 調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
+- `test_unlocked_unverified_conversation_never_reads_protected_data` — An unverified endpoint still sees only public Knowledge.
+- `test_managed_model_reads_matched_knowledge_and_locks_only_when_protected`
 - `test_locked_conversation_reads_protected_data_with_the_local_model` — 「全範囲」（ロックした会話）では、ローカルのモデルへ守るデータを渡す。
 - `test_auto_lock_is_one_way_and_not_applied_twice` — 自動の印は既存の秘密の印（confidential_at・解除不可）。付いた会話の次の送信は既存の仕組み
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
+- `test_send_unlocked_local_book_then_reject_cloud_followup_without_managed_runtime`
+- `test_queued_chat_aborts_before_driver_when_live_context_is_gone`
+- `test_research_autosave_is_sticky_private_and_stops_after_deletion`
+- `test_deletion_after_private_tool_does_not_autosave_generation`
+- `test_cold_private_chat_cancel_leaves_terminal_row`
 
 ### backend/tests/test_public_standards.py
 
@@ -6210,6 +6262,7 @@
 - `test_explicit_cancel_and_task_cancel_cleanup_active_registry`
 - `test_chat_job_cancel_notifies_runtime_before_generic_cancel`
 - `test_local_only_transport_ignores_proxy_and_never_follows_redirect` — A redirect cannot forward a confidential request to another destination.
+- `test_managed_chat_tokenizer_is_guarded_before_post`
 
 ### backend/tests/test_samplebook_chat.py
 
@@ -7690,6 +7743,7 @@
 - with OpenCode chosen, a question stays in OpenCode
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
+- only explicitly selected PDFs travel with chat send and queue
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -9076,7 +9130,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 667・試験 5729・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 427）
+- 試験ファイル 669・試験 5773・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9129,7 +9183,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 46 |
-| `auth-access` | 16 | 53 |
+| `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9141,7 +9195,7 @@
 | `llm-gateway` | 4 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 104 |
+| `models` | 15 | 106 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9150,7 +9204,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 104 |
+| `self-update` | 4 | 105 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9158,7 +9212,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 51 |
+| `workflows` | 35 | 52 |
 
 試験の無い機能: `memory`
 

@@ -185,6 +185,8 @@ def _provider(monkeypatch, cp, requests, script=None):
 
     monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda base: Provider())
     monkeypatch.setattr(cp, "_context_max", fake_ctx)
+    monkeypatch.setattr("app.security.chat_local.target", lambda b, m: (b, m))
+    monkeypatch.setattr("app.security.chat_local.serving", lambda b, m: True)
     monkeypatch.setattr(rag, "collection_exists", lambda name: False)
 
 

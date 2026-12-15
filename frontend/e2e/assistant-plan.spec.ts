@@ -343,3 +343,54 @@ test("with OpenCode chosen, an attached image is sent to OpenCode, and a model t
   await expect(shell.locator(":not(textarea)", { hasText: /^これも見て$/ })).toHaveCount(0);   // 吹き出しは残さない
   await expect(shell.getByText("shot.png")).toBeVisible();                 // 画像も付いたまま（Chat を選べば送れる）
 });
+
+test("only explicitly selected PDFs travel with chat send and queue", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await establishSession(page, context);
+  const { sent } = await mock(page);
+  const queued: Record<string, unknown>[] = [];
+  const uploads = ["古い資料.pdf", "今回の資料.pdf", "次の資料.pdf"];
+  const ids = ["1".repeat(16), "2".repeat(16), "3".repeat(16)];
+  let count = 0;
+  await page.route(/\/api\/v1\/chat\/conversations\/p1\/attachments$/, (route) => {
+    const i = count++;
+    return route.fulfill({ status: 201, json: { kind: "document", id: ids[i], name: uploads[i] } });
+  });
+  await page.route(/\/api\/v1\/chat\/conversations\/p1\/queue$/, (route) => {
+    if (route.request().method() === "POST") {
+      queued.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 201, json: { id: "q1" } });
+    }
+    return route.fulfill({ json: { items: [], generating_message_id: null, held: false } });
+  });
+  // Leave streaming open so the second typed request goes through Queue.
+  await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, (ws) => {
+    ws.send(JSON.stringify({ type: "delta", content: "準備中です。" }));
+  });
+  await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "p1"));
+  await page.goto("/assistant");
+  const shell = page.locator("[data-assistant-shell]");
+  await expect(shell.getByText("作りました")).toBeVisible();
+  await shell.locator("[data-assistant-plus]").click();
+  await page.locator('[data-mode-option="chat"]').click();
+  const attach = (name: string) => shell.locator('input[type="file"]').setInputFiles({
+    name, mimeType: "application/pdf", buffer: Buffer.from("%PDF synthetic"),
+  });
+  await attach(uploads[0]);
+  await shell.getByRole("button", { name: `${uploads[0]}を今回の添付から外す` }).click();
+  await attach(uploads[1]);
+  await expect(shell.getByRole("button", { name: `${uploads[1]}を今回の添付から外す` })).toBeVisible();
+  const input = shell.locator("[data-assistant-input]");
+  await input.fill("この資料を確認してください");
+  await input.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ mode: "chat", attachments: [ids[1]] });
+  await expect(shell.getByRole("button", { name: `${uploads[1]}を今回の添付から外す` })).toHaveCount(0);
+  await attach(uploads[2]);
+  await expect(shell.getByRole("button", { name: `${uploads[2]}を今回の添付から外す` })).toBeVisible();
+  await input.fill("次はこちらを確認してください");
+  await input.press("Enter");
+  await expect.poll(() => queued.length).toBe(1);
+  expect(queued[0]).toMatchObject({ mode: "chat", attachments: [ids[2]] });
+});
