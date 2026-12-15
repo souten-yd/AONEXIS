@@ -24,6 +24,8 @@ class Built:
     sources: list[dict] = field(default_factory=list)
     # 公開範囲で外した守るデータの件数（ロックしていない会話の画面に「全範囲なら見つかるかもしれない」を出す合図。中身は渡さない）
     hidden_protected: int = 0
+    # Display-only previews are taken from the exact bytes exposed to the model.
+    reply_excerpts: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {"text": self.text, "mode": self.mode, "sources": self.sources}
@@ -45,7 +47,7 @@ def _book_of(doc: dict) -> dict:
 
 
 def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int = 8,
-          evidence_material: dict | None = None) -> Built:
+          evidence_material: dict | None = None, first_label: int = 1) -> Built:
     docs = [d for d in ranked if (d.get("relation") != "title" if evidence_material is None
                                 else d["ref"] in evidence_material)][:max_docs]
     evidence_material = evidence_material or {}
@@ -57,16 +59,17 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
         ref = doc["ref"]
         texts[ref] = evidence_material[ref][1] if ref in evidence_material else documents.document_text(ref)
         total += len(texts[doc["ref"]]) + 80
-    sources = [{"label": f"D{i}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
+    sources = [{"label": f"D{first_label + i - 1}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
                 "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d), "book": _book_of(d)}
                for i, d in enumerate(docs, 1)]
     if total <= budget_chars:
-        body = "\n\n".join(f"{_header(i, d)}\n{texts[d['ref']]}" for i, d in enumerate(docs, 1))
-        return Built(_preamble("full") + body, "full", sources)
+        body = "\n\n".join(f"{_header(first_label + i - 1, d)}\n{texts[d['ref']]}" for i, d in enumerate(docs, 1))
+        return Built(_preamble("full") + body, "full", sources,
+                     reply_excerpts={s["label"]: texts[s["ref"]][:500] for s in sources})
     # 入らない: 文書ごとに骨格と当たった箇所。上位ほど多く配る（最低 MIN_OUTLINE_CHARS）
     weights = [1.0 / (i + 1) for i in range(len(docs))]
     scale = budget_chars / sum(weights)
-    parts, used, kept = [], 0, []
+    parts, used, kept, excerpts = [], 0, [], {}
     for i, doc in enumerate(docs, 1):
         share = max(MIN_OUTLINE_CHARS, int(weights[i - 1] * scale))
         if used + MIN_OUTLINE_CHARS > budget_chars:
@@ -82,10 +85,11 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
                 piece = documents.outline_from_material(current, text, chunks, hit_ids, share)
             else:
                 piece = documents.document_outline(ref, hit_ids, limit=share)
-        parts.append(f"{_header(i, doc)}\n{piece}")
+        parts.append(f"{_header(first_label + i - 1, doc)}\n{piece}")
         used += len(piece) + 80
         kept.append(sources[i - 1])
-    return Built(_preamble("outline") + "\n\n".join(parts), "outline", kept)
+        excerpts[kept[-1]["label"]] = piece[:500]
+    return Built(_preamble("outline") + "\n\n".join(parts), "outline", kept, reply_excerpts=excerpts)
 
 
 def _preamble(mode: str) -> str:
@@ -119,15 +123,15 @@ def is_local_model(base_url: str, model: str) -> bool:
 
 
 def _build_book_lookup(ranked: list[dict], budget_chars: int, *, consumer: str, bound: list,
-                       exclude_protected: bool) -> tuple[Built, list[dict]]:
+                       exclude_protected: bool, first_label: int = 1) -> tuple[Built, list[dict]]:
     """目次・書誌の即答。指名した本の本文を丸ごと読まないし、埋め込みも作らない。"""
     preamble = _preamble("outline")
     left = budget_chars - len(preamble)
     if left <= 0:
         return Built("", "empty"), []
-    parts, sources, verified = [], [], []
+    parts, sources, verified, excerpts = [], [], [], {}
     for doc in ranked:
-        i = len(sources) + 1
+        i = len(sources) + first_label
         title = _header(i, doc)
         if len(title) + 4 > left:
             break
@@ -137,17 +141,18 @@ def _build_book_lookup(ranked: list[dict], budget_chars: int, *, consumer: str, 
             continue  # Changed or revoked; do not expose even a stale citation.
         piece = title + "\n" + (outline or "登録された目次・書誌情報はありません。")
         parts.append(piece[:left])
+        excerpts[f"D{i}"] = parts[-1].partition("\n")[2][:500]
         left -= len(parts[-1]) + 2
         sources.append({"label": f"D{i}", "ref": doc["ref"], "title": doc["title"],
                         "collection": doc["collection"], "relation": "title",
                         "protected": protection.is_protected_doc(doc), "book": {}})
         verified.append({k: v for k, v in doc.items() if k != "_book_version"})
-    built = Built(preamble + "\n\n".join(parts), "outline", sources) if parts else Built("", "empty")
+    built = Built(preamble + "\n\n".join(parts), "outline", sources, reply_excerpts=excerpts) if parts else Built("", "empty")
     return built, verified
 
 
 def _build_ranked(question: str, ranked: list[dict], budget_chars: int, max_docs: int, *, consumer: str,
-                  bound: list, exclude_protected: bool) -> tuple[Built, list[dict]]:
+                  bound: list, exclude_protected: bool, first_label: int = 1) -> tuple[Built, list[dict]]:
     verified, evidence_material = [], {}
     for doc in ranked:
         material = documents.read_evidence_material(doc, consumer=consumer, bound=bound,
@@ -159,11 +164,11 @@ def _build_ranked(question: str, ranked: list[dict], budget_chars: int, max_docs
         if doc.get("relation") == "title" and len(material[1]) > MIN_OUTLINE_CHARS:
             documents.fill_book_excerpt_hits(question, current, chunks)
         verified.append({k: v for k, v in current.items() if k != "identifiers"})
-    return build(question, verified, budget_chars, max_docs=max_docs, evidence_material=evidence_material), verified
+    return build(question, verified, budget_chars, max_docs=max_docs, evidence_material=evidence_material, first_label=first_label), verified
 
 
 async def search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
-                           max_docs: int = 8, exclude_protected: bool = False, lexical_only: bool = False) -> tuple[Built, list[dict]]:
+                           max_docs: int = 8, exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1) -> tuple[Built, list[dict]]:
     """公開経路は保護文書を除外し、lexical_only は問いを埋め込み先へ送らずローカルの全文索引だけを引く。"""
     names = list(names) if names is not None else None
     bound = list(bound)
@@ -174,7 +179,8 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
         direct = [doc for doc in titled if not exclude_protected or not protection.is_protected_doc(doc)]
         if direct:
             built, verified = await asyncio.to_thread(_build_book_lookup, direct, budget_chars, consumer=consumer,
-                                                       bound=bound, exclude_protected=exclude_protected)
+                                                       bound=bound, exclude_protected=exclude_protected,
+                                                       first_label=first_label)
             built.hidden_protected = len(titled) - len(direct)
             return built, verified
         return Built("", "empty", hidden_protected=len(titled)), []
@@ -189,6 +195,7 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
         hidden = len(ranked) - len(kept)
         ranked = kept[:max_docs]
     built, ranked = await asyncio.to_thread(_build_ranked, question, ranked, budget_chars, max_docs,
-                                           consumer=consumer, bound=bound, exclude_protected=exclude_protected)
+                                           consumer=consumer, bound=bound, exclude_protected=exclude_protected,
+                                           first_label=first_label)
     built.hidden_protected = hidden
     return built, ranked

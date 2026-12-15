@@ -46,6 +46,7 @@ CHECKPOINT_SEC = 1.0
 REFERENCE_SYSTEM_GUIDANCE = (
     "この会話の検索資料には R1、RA、R10 のような会話内文献IDがあります。"
     "文献を根拠にする場合は [R1] の形式で引用してください。数値（単位つきの数・％・寸法など）と固有の事実は、その直後に [R番号] を付けてください（根拠のない数値は書かない）。"
+    "ナレッジ検索結果は同じ回答の [D1] の形式で、結果に付いた番号だけを使って引用してください。"
     "利用者が文献IDを指定した場合、別の資料と推測で置き換えないでください。"
 )
 
@@ -463,6 +464,10 @@ def _msg_out(m: ChatMessage) -> dict:
         meta = json.loads(m.meta_json or "{}")
     except json.JSONDecodeError:
         meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    if m.role != "assistant" or m.status != "completed":
+        meta.pop("knowledge_sources", None)
     return {
         "id": m.id, "role": m.role, "content": m.content, "thinking": m.thinking,
         "status": m.status, "job_id": m.job_id, "model": m.model, "error": m.error,
@@ -2272,6 +2277,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
         searx = research_tools.searx_for(params, base_url, model)
         web_sources: list[dict] = []
+        knowledge_sources: list[dict] = []
+
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
         if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
@@ -2415,7 +2422,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
                         max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"],
-                        lexical_only=knowledge_tool["full_scope"])
+                        lexical_only=knowledge_tool["full_scope"], first_label=len(knowledge_sources) + 1)
                     from app.knowledge import protection
 
                     if record.get("hidden_protected"):
@@ -2443,6 +2450,21 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                 await asyncio.to_thread(_memory_store.protect_by_source, owner, conv_id)
                             buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
                             job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
+                    # These sources are precisely the evidence accepted by context.build, not
+                    # the broader ranking candidates or model-proposed IDs. Publish only
+                    # after the same protected-evidence checks that gate delivery to the model.
+                    excerpts = record.pop("_reply_excerpts", {})
+                    for evidence in record.get("sources", []):
+                        label = evidence["label"]
+                        knowledge_sources.append({
+                            "reference_id": label, "kind": "document", "title": evidence["title"],
+                            "source": "Knowledge", "url": "",
+                            "protected_doc": protection.sources_protected([evidence]),
+                            "excerpt": excerpts.get(label, ""),
+                        })
+                    if knowledge_sources:
+                        # Keep Web references, handoff hints, and autosave inputs unchanged.
+                        buf["meta"]["knowledge_sources"] = knowledge_sources
                     if await asyncio.to_thread(_used_patent_collection, record):
                         # 特許のナレッジを使った回 = 特許の流れ。この会話から作る記憶は protected
                         owner = params.get("owner_user_id")
@@ -3334,6 +3356,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
                                               "output_images": saved_images, "conversation_id": msg.conversation_id,
+                                              "knowledge_sources": _meta_of(msg).get("knowledge_sources", []) if saved_completed else [],
                                               "reply_completed": saved_completed},
                                              ensure_ascii=False))
         await websocket.close()
@@ -3407,6 +3430,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         final_error = ""
         final_images: list[dict[str, str]] = []
         reply_completed = False
+        final_knowledge = []
         with SessionLocal() as final_db:
             final = final_db.get(ChatMessage, message_id)
             final_conv = final_db.get(Conversation, final.conversation_id) if final else None
@@ -3414,6 +3438,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 if final.role == "assistant" and final.status == "completed":
                     final_images = assistant_images.references(_meta_of(final))
                     reply_completed = final.conversation_id == msg.conversation_id and final.job_id == job_id
+                    if reply_completed:
+                        final_knowledge = _meta_of(final).get("knowledge_sources", [])
                 final_error = final.error or ""
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
@@ -3422,7 +3448,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
              "output_images": final_images, "conversation_id": msg.conversation_id,
-             "reply_completed": reply_completed}, ensure_ascii=False))
+             "reply_completed": reply_completed, "knowledge_sources": final_knowledge}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:

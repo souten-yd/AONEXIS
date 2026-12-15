@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5219 テスト（目的の未記入 7 ファイル）
-- E2E: 216 spec、562 テスト
+- backend: 457 ファイル、5220 テスト（目的の未記入 7 ファイル）
+- E2E: 217 spec、563 テスト
 
 ## backend（backend/tests）
 
@@ -896,6 +896,7 @@
 - `test_fork_to_a_vault_locks_only_the_new_conversation` — 「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
 - `test_assistant_output_image_lifecycle` — 出力は正しい完了済み返答からだけ読め、分岐で保持され、発言削除で消える。
 - `test_diagram_readiness_comes_from_owned_reply_not_job`
+- `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 
 ### backend/tests/test_chat_queue.py
 
@@ -7679,6 +7680,12 @@
 - workspace result card: ask about a diff line, review (${width}px ${scheme})
 - no ask rows or review button while the assistant is generating
 
+### frontend/e2e/assistant-knowledge-citations.spec.ts
+
+目的: 目的: 完了したAI返信のKnowledge文献を実際の番号・一覧・復元から参照する。 対象: file:frontend/src/features/workflows/ChatMessage.tsx
+
+- completed Knowledge D citations are owner reply scoped; Web R and unknown text stay separate
+
 ### frontend/e2e/assistant-live-status.spec.ts
 
 目的: 目的: OpenCode の生成中に「いま: 作業中の項目 · 経過 · 段」が 1 行で出て 320px でも横にあふれないこと、道具の羅列が 段ごとに畳まれること、子エージェントの行に係・モデル・経過が出て 10 分動きが無ければ止める入口が出ること、 完了したら要約・ToDo の完了数・変更の数のカードが本文の下に出ること。 根拠: 2026-11-23 利用者の通し（評価 U4・U5・U6）。道具の羅列が長く今の作業が分からない、子が 1 時間近く動いても様子が 見えない、完了の要約が無く長い本文を読まないと分からなかった。
@@ -9158,7 +9165,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 673・試験 5781・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
+- 試験ファイル 674・試験 5783・目的の未記入 2（ラベル無しの従来の説明 191・対象を書いていない 430）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9210,7 +9217,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 49 |
+| `assistant` | 7 | 50 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |

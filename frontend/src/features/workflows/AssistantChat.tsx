@@ -41,7 +41,7 @@ import {
   type ConversationSummary,
 } from "./ConversationHistory";
 import {
-  LS_HISTORY, LS_KEY, MODES, attachmentUrl, extendTimeline, loadSettings, readHistoryCollapsed, replyImages, restoreMessage, settledStatus, uploadWithProgress,
+  LS_HISTORY, LS_KEY, MODES, attachmentUrl, extendTimeline, knowledgeReplySources, loadSettings, readHistoryCollapsed, replyImages, restoreMessage, settledStatus, uploadWithProgress,
   type AssistantPlan, type BuildState, type GenData, type GenStats, type Msg, type PersistMsg,
 } from "./chatState";
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
@@ -529,6 +529,7 @@ export default function AssistantChat() {
             patchMsg((m) => ({
               ...m, streaming: false, persistStatus: settledStatus(d.status),
               diagramReplyCompleted: m.role === "assistant" && d.reply_completed === true,
+              knowledgeSources: m.role === "assistant" && d.reply_completed === true ? knowledgeReplySources(d.knowledge_sources) : undefined,
               outputImages: replyImages(String(d.conversation_id ?? ""), messageId, d.output_images) ?? m.outputImages,
               error: typeof d.error === "string" && d.error ? d.error : m.error, connectionState: "live",
             }));

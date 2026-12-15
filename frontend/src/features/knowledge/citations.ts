@@ -24,6 +24,7 @@ export interface CiteSource {
   at?: number;
   /** 出典の一覧の中の位置（1 始まり）。DeepResearch の本文の [1]・[1, 3] はこの位置で引く。 */
   n?: number;
+  numericIndex?: boolean; // explicit D references never become plain [1] ordinals
 }
 
 export type Seg =
@@ -31,7 +32,7 @@ export type Seg =
   | { t: "cite"; ids: string[]; near: string[]; raw: string }
   | { t: "nocite"; num: string; unchecked?: boolean; ids?: string[] };
 
-const ID = "R[0-9A-Za-z]{1,6}";
+const ID = "(?:R[0-9A-Za-z]{1,6}|D[1-9][0-9]{0,2})";
 /** [R12]・[R1, R3]・[R1、R3]・［R1］。2 つ目以降の R は省ける（[R1, 3]）。 */
 const CITE_SRC = citeSrc(false);
 /** numeric=true は DeepResearch の [1]・[1, 3]（数字だけ）も印にする。出典の一覧がある本文でだけ使う。 */
@@ -60,7 +61,8 @@ export function parseCitationIds(inner: string, numeric = false): string[] {
   const parts = inner.split(/[,、，・]/).map((p) => p.trim()).filter(Boolean);
   // 数字で始まる印（[1, 3]）は一覧の番号のまま。R で始まる印の後ろの数字（[R1, 3]）は R を補う
   const bare = numeric && /^\d/.test(parts[0] ?? "");
-  const ids = parts.map((p) => (/^\d/.test(p) && !bare ? `R${p}` : p.toUpperCase()));
+  const prefix = parts[0]?.startsWith("D") ? "D" : "R";
+  const ids = parts.map((p) => (/^\d/.test(p) && !bare ? `${prefix}${p}` : p.toUpperCase()));
   return [...new Set(ids)];
 }
 
