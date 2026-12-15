@@ -3413,6 +3413,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                         "type": "stats", "phase": ev.get("phase", ""),
                         "tok_per_sec": ev.get("tok_per_sec"), "gen_tokens": ev.get("gen_tokens"),
                         "prompt_tokens": ev.get("prompt_tokens"), "context_max": ev.get("context_max"),
+                        # OpenCode provides a per-step numerator, distinct from cumulative generation.
+                        "used_tokens": ev.get("used_tokens"),
                         "detail": ev.get("detail", ""),
                     }))
                 elif ev.get("message") == "todos":
