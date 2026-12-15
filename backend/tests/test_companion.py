@@ -1312,7 +1312,7 @@ def _crc_bin(crc):
 
 
 def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha_ok=True, files=None, total=None,
-            extra=None, entries=None, data_key=True, version="1.2.3"):
+            extra=None, entries=None, data_key=True, version="1.2.3", bin_byte=1, boards=("stopwatch", "cores3")):
     """ChaosHead の Release（2 機種の bin + manifest.json + 素材の zip）を模擬する。返すのは (state, release の files)。"""
     import hashlib
     import zipfile
@@ -1332,7 +1332,7 @@ def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha
     zdata = buf.getvalue()
     root = {k: v for k, v in body.items() if k.startswith("ChaosHead/")}
     base = f"https://github.com/souten-yd/ChaosHead/releases/download/v{version}"
-    bins = {"stopwatch": _image(70_000), "cores3": _image(71_000)}
+    bins = {b: b"\xe9" + bytes([bin_byte]) * (n - 1) for b, n in (("stopwatch", 70_000), ("cores3", 71_000)) if b in boards}
     manifest = {"id": "chaoshead", "version": version,
                 "boards": {b: {"file": f"chaoshead-{b}-launcher.bin", "sha256": hashlib.sha256(d).hexdigest()} for b, d in bins.items()}}
     if data_key:
@@ -1391,10 +1391,40 @@ def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir
     # 同じ素材の Release（manifest だけ差し替わった想定）→ zip を取らず bin だけ公開
     r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
     assert r.status_code == 200 and state["zip_fetches"] == 1
-    # 新版で catalogCrc が違えば取り直す
-    state2, _ = _paired(app_data, monkeypatch, crc=999, version="1.2.4")
-    assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+    # 同版の組が変わったら通常更新で混ぜず、管理者が明示したときだけ対で置換する。
+    from app.companion import apps, firmware
+
+    old = firmware.path("chaoshead").read_bytes()
+    state2, _ = _paired(app_data, monkeypatch, crc=999, bin_byte=2)
+    url = "/api/v1/companion/apps/chaoshead/import"
+    apps._checked.clear()
+    assert "chaoshead" not in apps.refresh("stopwatch")
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 409
+    assert state2["zip_fetches"] == 0
+    assert firmware.path("chaoshead").read_bytes() == old
+    assert appdata.catalog_crc_of_json(base, "ChaosHead/") == 1234
+    assert admin_client.post(url + "?replace_data=true", headers=CSRF_HEADERS).status_code == 200
     assert state2["zip_fetches"] == 1
+    assert firmware.path("chaoshead").read_bytes() != old
+    assert appdata.catalog_crc_of_json(base, "ChaosHead/") == 999
+
+
+def test_same_version_new_board_requires_known_installed_zip(admin_client, app_data, fw_dir, monkeypatch):
+    from app.companion import apps, firmware
+
+    state, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234, boards=("stopwatch",))
+    url = "/api/v1/companion/apps/chaoshead/import"
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    assert state["zip_fetches"] == 1 and not firmware.path("chaoshead", "cores3").exists()
+    receipt = apps._receipt_path("chaoshead")
+    old = receipt.read_bytes()
+    receipt.unlink()
+    mixed, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234)
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 409
+    assert mixed["zip_fetches"] == 0 and not firmware.path("chaoshead", "cores3").exists()
+    receipt.write_bytes(old)
+    assert admin_client.post(url, headers=CSRF_HEADERS).status_code == 200
+    assert mixed["zip_fetches"] == 0 and firmware.path("chaoshead", "cores3").exists()
 
 
 def test_paired_receipt_skips_legacy_zip_without_catalog_crc(admin_client, app_data, fw_dir, monkeypatch):

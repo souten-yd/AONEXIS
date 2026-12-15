@@ -229,12 +229,13 @@ def _audit_auto_by(user: User):
 
 
 @router.post("/apps/{app_id}/import")
-async def import_app(app_id: str, user: User = Depends(require_permission("settings.manage"))):
+async def import_app(app_id: str, user: User = Depends(require_permission("settings.manage")),
+                     replace_data: bool = False):
     """GitHub の最新 Release から機種ごとの bin を取り込む。管理者が押したときだけ。sha256 が全部一致したときだけ登録する。
     latest は StopWatch 用（無ければ最初の機種）・boards は機種ごと。"""
     try:
         rep: dict = {}
-        boards = await asyncio.to_thread(apps.import_latest, app_id, None, rep)
+        boards = await asyncio.to_thread(apps.import_latest, app_id, None, rep, replace_data=replace_data)
     except HTTPException as exc:
         await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import_failed", {"reason": str(exc.detail)[:200]})
         raise
@@ -244,6 +245,7 @@ async def import_app(app_id: str, user: User = Depends(require_permission("setti
         meta = elves.get(firmware.BOARD) or next(iter(elves.values()))
     await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import",
                             {"version": meta["version"], "sha256": meta["sha256"],
+                             **({"replace_data": True} if replace_data else {}),
                              "boards": {b: m["sha256"] for b, m in boards.items()},
                              **({"data": rep["data"]} if rep.get("data") else {}),
                              **({"elf": {b: m["sha256"] for b, m in elves.items()}} if elves else {})})

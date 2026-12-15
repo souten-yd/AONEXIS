@@ -380,9 +380,9 @@ def import_admin_data(app_id: str, body: bytes) -> dict:
         return appdata.import_zip(app_id, body)
 
 
-def _retain_legacy_data(app_id: str, version: str) -> bool:
+def _installed_bin_receipts(app_id: str) -> dict[str, dict]:
     """Compare installed sidecars without trusting the availability or size of the binary."""
-    installed: list[tuple[int, ...]] = []
+    installed: dict[str, dict] = {}
     for board in firmware.BOARDS:
         binary = firmware.path(app_id, board)
         try:
@@ -399,12 +399,17 @@ def _retain_legacy_data(app_id: str, version: str) -> bool:
                 or meta.get("kind") != app_id or meta.get("board") != board
                 or not _SHA.fullmatch(str(meta.get("sha256") or ""))):
             raise HTTPException(status_code=409, detail="導入済み素材を保持しました。現在の機器版を確認できません")
-        installed.append(firmware.version_tuple(old))
+        installed[board] = meta
+    return installed
+
+
+def _retain_legacy_data(installed: dict[str, dict], version: str) -> bool:
+    versions = [firmware.version_tuple(m["version"]) for m in installed.values()]
     if not installed:  # no previously installed BIN: ordinary first import
         return False
-    if not _TAG_VERSION.fullmatch(version) or max(installed) > firmware.version_tuple(version):
+    if not _TAG_VERSION.fullmatch(version) or max(versions) > firmware.version_tuple(version):
         raise HTTPException(status_code=409, detail="導入済み素材を保持しました。公開版が確定しないか現在より古い版です")
-    return max(installed) == firmware.version_tuple(version)
+    return max(versions) == firmware.version_tuple(version)
 
 
 def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | None:
@@ -423,13 +428,13 @@ def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | Non
 
 
 def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None, *,
-                  on_import: Callable[[str], None] | None = None) -> dict[str, dict]:
+                  on_import: Callable[[str], None] | None = None, replace_data: bool = False) -> dict[str, dict]:
     with _import_lock:
-        return _import_latest(app_id, progress, report, on_import=on_import)
+        return _import_latest(app_id, progress, report, on_import=on_import, replace_data=replace_data)
 
 
 def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: dict | None, *,
-                   on_import: Callable[[str], None] | None) -> dict[str, dict]:
+                   on_import: Callable[[str], None] | None, replace_data: bool) -> dict[str, dict]:
     """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
 
     manifest の形は 2 つとも読む:
@@ -518,10 +523,27 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
     if data_spec and not index_sha and appdata.root(app_id).exists():
         raise HTTPException(status_code=409, detail="導入済み素材の目録を確認できないため上書きしません")
     same_release = previous.get("sha256") == receipt["sha256"]
-    # The same semantic release version never replaces an existing usable data
-    # tree, even when the optional receipt is missing, unreadable or stale
-    # because a PUT or power loss happened before its atomic update.
-    retain_data = bool(data_spec and index_sha and (same_release or _retain_legacy_data(app_id, version)))
+    if replace_data and not data_spec:
+        raise HTTPException(status_code=422, detail="この Release に差し替える素材がありません")
+    retain_data = False
+    if data_spec and index_sha and not replace_data:
+        installed = {} if same_release else _installed_bin_receipts(app_id)
+        retain_data = same_release or _retain_legacy_data(installed, version)
+        exact_pair = (previous.get("paired_zip_sha256") == data_spec["sha256"]
+                      and previous.get("paired_index_sha256") == index_sha)
+        if exact_pair:
+            receipt.update(paired_zip_sha256=data_spec["sha256"], paired_index_sha256=index_sha)
+        if retain_data and not same_release:
+            unproved_new_bin = any(
+                installed[b]["sha256"] != sha if b in installed else not exact_pair
+                for b, sha in identity["bins"].items()
+            )
+            changed_zip = bool(previous.get("declared_zip_sha256")
+                               and previous["declared_zip_sha256"] != data_spec["sha256"])
+            if unproved_new_bin or changed_zip:
+                raise HTTPException(status_code=409, detail="同じ版の本体または素材が変わりました。版を上げるか、管理者が本体と素材の差し替えを明示してください")
+    if data_spec:
+        receipt["declared_zip_sha256"] = data_spec["sha256"]
     installed_data = not data_spec or retain_data
     if (same_release or retain_data) and installed_data:
         bins = {b: _verified_bin(app_id, b, version, sha) for b, sha in identity["bins"].items()}
@@ -553,7 +575,10 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
     if data_spec is None or retain_data:
         bins = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
     else:
-        bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
+        data_report = report if report is not None else {}
+        bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, data_report, force=replace_data)
+        if data_report["data"]["fetched"] and (installed_index := _data_index_sha(app_id)):
+            receipt.update(paired_zip_sha256=data_spec["sha256"], paired_index_sha256=installed_index)
     elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
     if data_spec:
         receipt["data_index_sha256"] = _data_index_sha(app_id)
@@ -593,10 +618,10 @@ def _restore_bins(saved: list[tuple[Path, bytes | None, Path, str | None]]) -> N
 
 
 def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[tuple[str, bytes, dict]], spec: dict,
-                   progress: Callable[[str], None] | None, report: dict | None) -> dict[str, dict]:
+                   progress: Callable[[str], None] | None, report: dict | None, *, force: bool = False) -> dict[str, dict]:
     """bin を取って照合し終えた後の、素材つきの取り込み。素材がそろい照合に通ってから置き場を入れ替え、bin を公開する。"""
     prefix, crc = spec["root"], spec["catalogCrc"]
-    same = appdata.current_matches(app_id, prefix, spec["files"], spec["bytes"], crc)
+    same = not force and appdata.current_matches(app_id, prefix, spec["files"], spec["bytes"], crc)
     info = {"fetched": not same, "files": spec["files"], "bytes": spec["bytes"], "catalogCrc": crc}
     if report is not None:
         report["data"] = info
