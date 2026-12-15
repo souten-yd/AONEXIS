@@ -22,6 +22,9 @@ class _ThreadScopedSubprocess:
     def __init__(self):
         object.__setattr__(self, "_owner", __import__("threading").get_ident())
         object.__setattr__(self, "_override", None)
+        # pytest 9.2 はインスタンスにない動的属性を後片付けで delattr する。
+        # 初期値を持たせ、差し替え前の dispatch に戻せるようにする。
+        object.__setattr__(self, "run", self._dispatch)
 
     def _dispatch(self, *args, **kwargs):
         override = object.__getattribute__(self, "_override")
@@ -30,8 +33,6 @@ class _ThreadScopedSubprocess:
         return subprocess.run(*args, **kwargs)
 
     def __getattr__(self, name):
-        if name == "run":
-            return self._dispatch
         return getattr(subprocess, name)
 
     def __setattr__(self, name, value):
@@ -44,6 +45,8 @@ class _ThreadScopedSubprocess:
 @pytest.fixture(autouse=True)
 def _thread_scoped_subprocess(monkeypatch):
     monkeypatch.setattr(maya_s, "subprocess", _ThreadScopedSubprocess())
+    # 空き容量の差し替えを標準ライブラリ全体に漏らさない。
+    monkeypatch.setattr(maya_s, "shutil", SimpleNamespace(**vars(maya_s.shutil)))
 
 
 @pytest.fixture
