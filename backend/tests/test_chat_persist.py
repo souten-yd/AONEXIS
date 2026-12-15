@@ -858,3 +858,42 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
     with admin_client.websocket_connect(endpoint) as ws:
         assert ws.receive_json()["type"] == "snapshot"
         assert ws.receive_json()["knowledge_sources"] == reply["meta"]["knowledge_sources"]
+
+
+@pytest.mark.parametrize("used, prompt, generated, limit", [
+    (54000, 54000, 80000, 66000),  # long tool run: cumulative output is not context
+    (64000, 63000, 1000, 66000),  # real near-limit usage keeps its numerator
+    (None, 2300, 400, 66000),     # ordinary chat uses prompt + generated
+])
+def test_context_usage_survives_live_websocket_events(admin_client, monkeypatch, used, prompt, generated, limit):
+    from types import SimpleNamespace
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    message_id = f"d11800abc456{generated:04x}"
+    with SessionLocal() as db:
+        db.add(ChatMessage(id=message_id, conversation_id=conv, role="assistant",
+                           content="", status="generating", job_id="context-meter-job"))
+        db.commit()
+
+    stats = dict(phase="thinking", detail="", tok_per_sec=26.8,
+                 gen_tokens=generated, prompt_tokens=prompt, context_max=limit, used_tokens=used)
+    job = SimpleNamespace(status="succeeded", error="", event_offset=0, event_sequence=1,
+                          events_since=lambda _: ([dict(message="stats", **stats)], 1, False))
+    monkeypatch.setattr(chat_persist.jobs, "get", lambda _: job)
+
+    async def wait_events(*_, **__):
+        return 1
+
+    monkeypatch.setattr(chat_persist.jobs, "wait_events", wait_events)
+    monkeypatch.setitem(chat_persist._latest_stats, message_id, dict(type="stats", **stats))
+    with admin_client.websocket_connect(f"/api/v1/chat/messages/{message_id}/stream") as ws:
+        # The snapshot used after reopening must not be correct only until the next live event.
+        assert ws.receive_json() == dict(type="stats", **stats)
+        assert ws.receive_json() == dict(type="stats", **stats)
+
+    with SessionLocal() as db:
+        db.delete(db.get(ChatMessage, message_id))
+        db.commit()
