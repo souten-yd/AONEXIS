@@ -21,7 +21,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -1323,7 +1323,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     try:
         secret = await asyncio.to_thread(_live_chat_state, conv_id, assistant_id, params)
     except asyncio.CancelledError:
-        await asyncio.to_thread(finish_if_pending, "canceled", "キャンセルされました")
+        await asyncio.to_thread(finish_if_pending, *jobs.chat_cancel_outcome(job))
         raise
     if secret is None:
         message = "元の会話とメッセージが確認できないため、実行を中止しました"
@@ -1344,7 +1344,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                 params = {**params, "base_url": base, "model": model}
             return await _run_chat_job_impl(job, assistant_id, conv_id, history, params)
     except asyncio.CancelledError:
-        await asyncio.to_thread(finish_if_pending, "canceled", "キャンセルされました")
+        await asyncio.to_thread(finish_if_pending, *jobs.chat_cancel_outcome(job))
         raise
     except Exception as exc:
         message = str(exc.detail) if isinstance(exc, HTTPException) else "応答の準備に失敗しました"
@@ -1998,7 +1998,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await autosave_turn(result["status"])
         except asyncio.CancelledError:
             expire_pending()
-            await asyncio.to_thread(checkpoint, True, "canceled", "キャンセルされました")
+            await asyncio.to_thread(checkpoint, True, *jobs.chat_cancel_outcome(job))
             raise
         except chat_server.ChatServerError as e:
             expire_pending()
@@ -2105,7 +2105,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 検索資料の抜粋は会話コレクションへ入れない（今の回の文脈にだけ使う）
             history = search_history
         except asyncio.CancelledError:
-            await asyncio.to_thread(checkpoint, True, "canceled", "キャンセルされました")
+            await asyncio.to_thread(checkpoint, True, *jobs.chat_cancel_outcome(job))
             raise
         except Exception as e:
             await asyncio.to_thread(checkpoint, True, "failed", f"{type(e).__name__}: {e}")
@@ -2535,7 +2535,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         if handing_off:
             raise
         await provider.cancel(request_id)
-        await asyncio.to_thread(checkpoint, True, "canceled", "キャンセルされました")
+        await asyncio.to_thread(checkpoint, True, *jobs.chat_cancel_outcome(job))
         raise
     except Exception as e:
         if handing_off:
@@ -3045,7 +3045,31 @@ async def send_message(
     return await _start_send(db, conv, body, user.id)
 
 
+class ChatUpdateBusy(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail="ControlDeckを更新しています。完了後に再送してください")
+
+
 async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None) -> dict:
+    """更新が始まったら、発言を保存する前に断る。ロックは受理した Job へ渡す。"""
+    from app.config import data_dir
+    from app.maintenance import update_gate
+
+    handle = update_gate.try_acquire(data_dir().resolve() / "updates")
+    if handle is None:
+        raise ChatUpdateBusy()
+    # Mutable owner so setup exceptions close the handle, but accepted jobs own it even if
+    # a later database write or the HTTP request itself fails.
+    guard = [handle]
+    try:
+        return await _start_send_guarded(db, conv, body, owner_user_id, guard)
+    finally:
+        if guard:
+            guard.pop().close()
+
+
+async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
+                              owner_user_id: int | None, guard: list[BinaryIO]) -> dict:
     """送信の本体（画面からの送信と、送信待ちの要望の自動送信で共通）。"""
     conv_id = conv.id
     allowed_modes = {"auto", "chat", "web", "academic", "deep", "research", "code"}
@@ -3173,7 +3197,7 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
     assistant_id = assistant.id
     try:
         return await _start_job(db, conv_id, body, owner_user_id, history, user_msg.id, assistant_id,
-                                sent_archives)
+                                sent_archives, guard)
     except BaseException as e:
         # 発言を書いた後で失敗したら「生成中」のまま残さない（残ると、この会話の送信待ちも OpenCode も止まる。
         # レビュー指摘 2026-11-18）
@@ -3187,7 +3211,7 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
 
 
 async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: int | None, history: list[dict],
-                     user_message_id: str, assistant_id: str, sent_archives: list[str]) -> dict:
+                     user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO]) -> dict:
 
     from app.models_mgmt.runtime_policy import get_policy, model_output_tokens
     from app.models_mgmt.runtime_provider import resolve_target
@@ -3258,6 +3282,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
         "chat.completion", f"{label}: {body.content[:40]}", run,
         owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
     )
+    job.chat_update_guard = guard.pop()
     # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
     db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
     db.commit()

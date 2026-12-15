@@ -813,7 +813,8 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
                 break
     assert during and not any(during)
     if route in {"denied", "failed", "stopped"}:
-        assert event["status"] in {"failed", "canceled", "cancelled"} and event["reply_completed"] is False
+        assert event["status"] == ("interrupted" if route == "stopped" else "failed")
+        assert event["reply_completed"] is False
         assert event["knowledge_sources"] == []
         restored = admin_client.get(f"{api}/{conv}/messages").json()["messages"][-1]
         assert "knowledge_sources" not in restored["meta"]

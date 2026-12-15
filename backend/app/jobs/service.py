@@ -26,7 +26,7 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, BinaryIO, Callable
 
 from app.resources.broker import BrokerError, ResourceBroker, broker as resource_broker
 from app.resources.leases import LeaseError
@@ -96,6 +96,8 @@ class Job:
     resumable: bool = False
     # 利用者の「停止」の要求（stop() が立てる。取り消しとは扱いを分ける）。
     pause_requested: bool = False
+    cancel_requested: bool = False
+    chat_update_guard: BinaryIO | None = field(default=None, repr=False)
     priority: int = 0
     revision: int = 0
     heartbeat_at: float = field(default_factory=time.time)
@@ -895,6 +897,22 @@ async def _cancel_resource_state(job: Job, broker: ResourceBroker = resource_bro
         job.resource_lease_id = None
 
 
+def _release_chat_update_guard(job: Job) -> None:
+    if job.chat_update_guard is not None:
+        job.chat_update_guard.close()
+        job.chat_update_guard = None
+
+
+def chat_cancel_outcome(job: Job) -> tuple[str, str]:
+    if job.cancel_requested:
+        return "canceled", "キャンセルされました"
+    from app.maintenance import shutdown
+
+    if shutdown.is_shutting_down():
+        return "interrupted", "ControlDeckの停止または再起動により中断しました"
+    return "interrupted", "実行が中断されました（手動停止ではありません）"
+
+
 def _dispatch() -> None:
     global _running_count
     while _running_count < MAX_CONCURRENT and _pending:
@@ -907,6 +925,8 @@ def _dispatch() -> None:
         _notify_job(job)
         _schedule_progress_db(job, force=True)  # DB の状態が queued のまま残らないように
         job.task = asyncio.create_task(_run_job(job, runner))
+        if job.kind == "chat.completion":
+            job.task.add_done_callback(lambda _task, j=job: _release_chat_update_guard(j))
 
 
 async def _heartbeat(job: Job) -> None:
@@ -937,6 +957,8 @@ async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
             # 次の起動で続きから再開できるよう記録を残す。
             job.error = "サーバーの停止により中断しました（次回の起動で続きから再開します）"
             job.log(job.error)
+        elif job.kind == "chat.completion":
+            job.status, job.error = chat_cancel_outcome(job)
         else:
             job.status = "canceled"
             job.error = "キャンセルされました"
@@ -1175,8 +1197,10 @@ def cancel(job_id: str) -> bool:
             job.resource_task.cancel()
         elif job.resource_request_id or job.resource_lease_id:
             asyncio.create_task(_cancel_resource_state(job, job.resource_broker or resource_broker))
+        _release_chat_update_guard(job)
         return True
     if job and job.status == "running" and job.task and not job.task.done():
+        job.cancel_requested = True
         job.task.cancel()
         return True
     if job and job.status == "running" and job.kind.startswith("addon.runtime."):

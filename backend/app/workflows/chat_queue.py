@@ -86,7 +86,7 @@ def _groups(items: list[ChatQueuedRequest]) -> list[list[ChatQueuedRequest]]:
     return groups
 
 
-async def dispatch_queue(conv_id: str) -> dict | None:
+async def dispatch_queue(conv_id: str, *, report_busy: bool = False) -> dict | None:
     """生成中でなければ、送信待ちの先頭のまとまりを送る。送れないまとまりは「送れなかった」にして次へ進む
     （先頭が送れないと後ろが永久に残っていた。レビュー指摘）。送ったら send の結果を返す。"""
     lock = _queue_locks.setdefault(conv_id, asyncio.Lock())
@@ -109,6 +109,11 @@ async def dispatch_queue(conv_id: str) -> dict | None:
                                                     "attachments": attachments, "mode_choice": "",
                                                     "research_depth": "", "agent_choice": "", "model_choice": ""})
                     result = await cp._start_send(db, conv, body, conv.owner_user_id)
+                except cp.ChatUpdateBusy:
+                    db.rollback()
+                    if report_busy:
+                        raise
+                    return None  # Leave it queued; the user can send it after the update.
                 except Exception as e:  # noqa: BLE001 - 送れないまとまりは印を付けて次へ
                     db.rollback()
                     detail = e.detail if isinstance(e, HTTPException) else f"{type(e).__name__}: {e}"
@@ -336,7 +341,7 @@ async def dispatch_queue_now(conv_id: str, user: User = Depends(require_permissi
         item.status = "queued"          # 失敗したものも送り直す
         item.error = ""
     db.commit()
-    result = await dispatch_queue(conv_id)
+    result = await dispatch_queue(conv_id, report_busy=True)
     if result is None:
         raise HTTPException(status_code=409, detail="送れませんでした（送信待ちが空か、送れない内容です）")
     return result

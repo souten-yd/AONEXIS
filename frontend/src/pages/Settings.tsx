@@ -847,7 +847,9 @@ interface ControlDeckUpdateStatus {
 const versionName = (tag: string | undefined, sha: string | undefined) =>
   tag ? tag.replace(/^ControlDeck_/, "") : sha ? `コミット ${sha.slice(0, 7)}` : "不明";
 const PHASE_LABELS: Record<string, string> = { scheduled: "開始待ち", running: "更新中", succeeded: "完了", failed: "失敗" };
-const STEP_LABELS: Record<string, string> = { fetch: "取得", build: "準備・ビルド", restart: "再起動・確認" };
+const STEP_LABELS: Record<string, string> = {
+  fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
+};
 
 interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[] }
 
@@ -899,7 +901,7 @@ function ControlDeckUpdateSection() {
       <h2 className="text-sm font-semibold">ControlDeck 本体の更新</h2>
       <p className="mt-1 text-xs leading-relaxed text-zinc-400">
         公式GitHubの正式Releaseへ更新します。未コミット変更がある場合は中止します。
-        依存導入・画面ビルド後にWebサービスを再起動し、画面・ゲートウェイまで確かめて、異常なら自動で前の版へ戻します。
+        会話・OpenCodeの作業が終わってから準備を始めます。ビルド後にWebサービスを再起動し、異常なら自動で前の版へ戻します。
       </p>
       {auto.data && (
         <div className="mt-3 space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/40">
