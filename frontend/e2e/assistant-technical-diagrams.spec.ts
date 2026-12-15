@@ -87,18 +87,25 @@ test("live diagrams require database completion; OpenCode uses one reply-wide bu
   await presetExpert(page, true);
   await page.addInitScript(id => localStorage.setItem("cd-chat-conversation", id), convId);
   const wave = fence("wavedrom", PWM);
-  const multi = Array(5).fill(wave).join("\n");
-  const timeline = Array.from({ length: 4 }, (_, i) => ({ k: "x", from: i * (wave.length + 1), to: i * (wave.length + 1) + wave.length }));
+  const nestedSignal = '{"signal":[{"name":"リスト内","wave":"01"}]}';
+  const nested = "- ```wavedrom\n  " + nestedSignal + "\n  ```\n\n";
+  const unit = wave + "\n\n";
+  const lastSignal = '{"signal":[{"name":"第五図","wave":"01"}]}';
+  const multi = unit.repeat(4) + nested + fence("wavedrom", lastSignal);
+  const timeline = Array.from({ length: 4 }, (_, i) => ({
+    k: "x", from: i * unit.length, to: (i + 1) * unit.length,
+  }));
   const oversized = wave + "\n" + "余".repeat(80001) + "\n";
   const cases = [
     { id: "11111aaaaaaabbbb", status: "generating", completed: true, content: multi, timeline },
     { id: "22222aaaaaaabbbb", status: "generating", completed: false, content: wave, timeline: [] },
     { id: "33333aaaaaaabbbb", status: "generating", content: wave, timeline: [] },
     { id: "44444aaaaaaabbbb", status: "completed", content: oversized, timeline: [{ k: "x", from: 0, to: wave.length }, { k: "x", from: wave.length, to: oversized.length }] },
+    { id: "55555aaaaaaabbbb", status: "completed", content: nested, timeline: [] },
   ];
   let active = cases[0];
   await page.route(`**/api/v1/chat/conversations/${convId}/messages`, route => route.fulfill({
-    json: { conversation: { id: convId, title: "完了状態の試験" }, messages: [active, cases[3]].map(c => ({
+    json: { conversation: { id: convId, title: "完了状態の試験" }, messages: [active, cases[3], cases[4]].map(c => ({
       role: "assistant", id: c.id, status: c.status, content: "", thinking: "",
       job_id: c.status === "generating" ? c.id : null, meta: { mode: "code", timeline: c.timeline },
       ...(c.status === "completed" ? { content: c.content } : {}),
@@ -117,7 +124,14 @@ test("live diagrams require database completion; OpenCode uses one reply-wide bu
     await page.goto("/assistant");
     await expect.poll(() => observed.has(c.id)).toBe(true);
     const cards = page.locator("[data-technical-diagram]");
-    if (c.completed) await expect(cards).toHaveCount(4);
+    if (c.completed) {
+      const segmented = page.locator("[data-code-text]").filter({ has: page.locator("[data-technical-diagram]") });
+      await expect(segmented).toHaveCount(4);
+      await expect(cards).toHaveCount(4);
+      await expect(page.locator("pre").filter({ hasText: nestedSignal })).toHaveCount(2);
+      await expect(page.locator("pre").filter({ hasText: lastSignal })).toBeVisible();
+      await expect(segmented.filter({ hasText: "第五図" })).toHaveCount(0);
+    }
     else {
       await expect.poll(() => page.locator("pre").filter({ hasText: PWM }).count()).toBeGreaterThanOrEqual(2);
       await expect(cards).toHaveCount(0);
