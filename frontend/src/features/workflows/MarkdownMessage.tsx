@@ -12,6 +12,8 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { DiagramCard } from "./technicalDiagrams/DiagramCard";
+import { closedDiagramFence, parseWave, validFlow } from "./technicalDiagrams/syntax";
 
 /** LLM がよく使う \( … \) と \[ … \] を、remark-math の $ … $ / $$ … $$ に直す。
  * - コード（``` / ~~~ のブロック、`…` と ``…`` のインライン）の中は触らない。
@@ -175,7 +177,21 @@ const components = {
 
 const BASE_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]] as never[];
 
-function MarkdownMessage({ text }: { text: string }) {
+function MarkdownMessage({ text, allowDiagrams = false }: { text: string; allowDiagrams?: boolean }) {
+  const markdown = normalizeMath(text);
+  const renderers: Components = useMemo(() => allowDiagrams ? {
+    ...components,
+    pre: ({ node, children }) => {
+      const language = blockLanguage(children);
+      const fallback = <CodeBlock>{children}</CodeBlock>;
+      if (language !== "mermaid" && language !== "wavedrom") return fallback;
+      const start = node?.position?.start.offset, end = node?.position?.end.offset;
+      if (start === undefined || end === undefined || !closedDiagramFence(markdown, start, end, language)) return fallback;
+      const source = nodeText(children).replace(/\n$/, "");
+      if (language === "mermaid" ? !validFlow(source) : !parseWave(source)) return fallback;
+      return <DiagramCard kind={language} source={source} fallback={fallback} />;
+    },
+  } : components, [allowDiagrams, markdown]);
   const cite = useCitations();
   const plugins = useMemo(() => (cite ? [...BASE_PLUGINS, remarkCitations({ known: cite.has, numbers: cite.numbers, numeric: cite.numeric })] : BASE_PLUGINS), [cite]);
   return (
@@ -183,9 +199,9 @@ function MarkdownMessage({ text }: { text: string }) {
       <ReactMarkdown
         remarkPlugins={plugins}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: "ignore" }]]}
-        components={components}
+        components={renderers}
       >
-        {normalizeMath(text)}
+        {markdown}
       </ReactMarkdown>
     </div>
   );

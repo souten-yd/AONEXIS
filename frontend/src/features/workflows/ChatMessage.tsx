@@ -251,7 +251,7 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
       blocks.push(
         <div key={`text-${i}`} data-code-text>
           <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{text}</p>}>
-            <MarkdownMessage text={text} />
+            <MarkdownMessage text={text} allowDiagrams={msg.role === "assistant" && !msg.streaming && msg.persistStatus === "completed"} />
           </Suspense>
         </div>,
       );
@@ -495,7 +495,7 @@ export function MessageBubble({
           <CitationScope sources={msg.sources} listId={msg.messageId ?? "live"}>
           <div>
             <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{restText}</p>}>
-              <MarkdownMessage text={restText} />
+              <MarkdownMessage text={restText} allowDiagrams={msg.role === "assistant" && !msg.streaming && msg.persistStatus === "completed"} />
             </Suspense>
             {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
           </div>

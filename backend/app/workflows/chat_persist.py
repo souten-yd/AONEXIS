@@ -50,6 +50,15 @@ REFERENCE_SYSTEM_GUIDANCE = (
 )
 
 
+DIAGRAM_SYSTEM_GUIDANCE = (
+    "図が依頼に役立つときだけ、構成図は mermaid のコード囲みで flowchart LR または TB と "
+    'A["入力"] --> B["処理"] のような単純な行（矢印の前後に空白）、タイミング図は wavedrom のコード囲みで '
+    '{"signal":[{"name":"PWM","wave":"01..0..."}]} のような厳密な JSON を使えます。'
+    "図に URL、HTML、画像、設定、click を入れず、囲みを必ず閉じてください。"
+    "確かめていない定格やタイミングは補完せず、仮の図には「概念図・実機仕様ではない」と明記してください。"
+)
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
@@ -1555,7 +1564,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             document_note, documents = await asyncio.to_thread(_install_documents, conv_id, project, fresh_session)
             if documents:
                 buf["meta"]["documents"] = [{"name": d["name"], "path": d["relative"], "pages": d["pages"]} for d in documents]
-            lead: list[str] = [TODO_GUIDE]
+            lead: list[str] = [TODO_GUIDE, DIAGRAM_SYSTEM_GUIDANCE]
             # 記憶は OpenCode（ネットワークのある箱）には既定で入れない。設定を入れたときだけ normal を入れる（memory/policy.py）
             from app.memory import policy as _memory_policy, service as _memory
 
@@ -2821,7 +2830,7 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         build_reference_context, extract_reference_ids, resolve_references,
     )
 
-    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE}]
+    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE + "\n\n" + DIAGRAM_SYSTEM_GUIDANCE}]
     if body.mode != "code" and any('"mode": "code"' in (m.meta_json or "") for m in past if m.role == "assistant"):
         # OpenCode の作業の履歴があると、道具の無いチャットでも呼び出しを文字で書いてしまう（2026-11-18 本番）
         history.append({"role": "system", "content": "この返答では道具やコマンドを実行できません。<tool_call> などの呼び出しを"
