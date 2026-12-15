@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import appdata, apps, diag, firmware, kgmap, llm, news, saves, service, talk, usb, voice
+from app.companion import appdata, apps, diag, elf_assets, firmware, kgmap, llm, news, saves, service, talk, usb, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -188,7 +188,8 @@ async def register_app(body: RepoBody, user: User = Depends(require_permission("
     """目録に登録する（確かめ直して登録簿へ足し、最初の取り込みも行う）。取り込みに失敗しても登録は残り、import_error に理由を返す。"""
     info = await asyncio.to_thread(apps.register, body.url, user.username)
     await asyncio.to_thread(_audit_app, user, info["id"], "companion.app.register",
-                            {"repo": info["repo"], "name": info["name"], "boards": info["boards"], "version": info["version"]})
+                            {"repo": info["repo"], "name": info["name"], "boards": info["boards"], "version": info["version"],
+                             **({"elf_boards": info["elf_boards"]} if info.get("elf_boards") else {})})
     out: dict = {"app": info, "imported": False, "import_error": ""}
     try:
         rep: dict = {}
@@ -197,7 +198,8 @@ async def register_app(body: RepoBody, user: User = Depends(require_permission("
         apps.note(info["id"], info["version"])
         await asyncio.to_thread(_audit_app, user, info["id"], "companion.app.import",
                                 {"version": info["version"], "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": "register",
-                                 **({"data": rep["data"]} if rep.get("data") else {})})
+                                 **({"data": rep["data"]} if rep.get("data") else {}),
+                                 **({"elf": {b: m["sha256"] for b, m in rep["elf"].items()}} if rep.get("elf") else {})})
     except HTTPException as exc:
         out["import_error"] = str(exc.detail)[:200]
         apps.note(info["id"], error=out["import_error"])
@@ -236,12 +238,16 @@ async def import_app(app_id: str, user: User = Depends(require_permission("setti
     except HTTPException as exc:
         await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import_failed", {"reason": str(exc.detail)[:200]})
         raise
-    meta = boards.get(firmware.BOARD) or next(iter(boards.values()))
+    elves = rep.get("elf", {})
+    meta = boards.get(firmware.BOARD) or next(iter(boards.values()), None)
+    if not meta:
+        meta = elves.get(firmware.BOARD) or next(iter(elves.values()))
     await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import",
                             {"version": meta["version"], "sha256": meta["sha256"],
                              "boards": {b: m["sha256"] for b, m in boards.items()},
-                             **({"data": rep["data"]} if rep.get("data") else {})})
-    return {"latest": meta, "boards": boards}
+                             **({"data": rep["data"]} if rep.get("data") else {}),
+                             **({"elf": {b: m["sha256"] for b, m in elves.items()}} if elves else {})})
+    return {"latest": meta, "boards": boards, **({"elf_boards": elves} if elves else {})}
 
 
 def _audit_app(user: User, app_id: str, action: str, metadata: dict) -> None:
@@ -605,13 +611,20 @@ def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_dev
 
 
 @router.get("/device/apps")
-def device_apps(board: str = Query(firmware.BOARD, max_length=32), ctx: service.DeviceContext = Depends(service.current_device)):
+def device_apps(board: str | None = Query(None, max_length=32), kind: str = Query("", max_length=16),
+                ctx: service.DeviceContext = Depends(service.current_device)):
     """ランチャーが取る目録（その機種の bin があるアプリだけ）。時計は GitHub と話さず、ここだけを見る。
     board を送らない古いランチャーは StopWatch 用。知らない機種には空の目録を返す。
     問い合わせのたびに、間隔の過ぎたアプリの新しい Release を取り込む（apps.refresh_on_query。待つのは数秒まで）。
     裏の仕事（確認・取り込み）が動いていれば updating=true・retry_after・（取り込み中は）update {id, version} を足す。機器は retry_after 秒ごとに問い合わせ直す。"""
-    status = apps.refresh_on_query(board, _audit_auto)
-    return {"apps": apps.catalog(board), **status}
+    if kind == "m5os" and board in firmware.BOARDS:
+        status = apps.refresh_on_query(board, _audit_auto, m5os=True)
+        return {"apps": apps.catalog(board, m5os=True), **status}
+    if kind:
+        return {"apps": [], "updating": False}
+    legacy_board = board if board is not None else firmware.BOARD
+    status = apps.refresh_on_query(legacy_board, _audit_auto)
+    return {"apps": apps.catalog(legacy_board), **status}
 
 
 def _audit_auto(app_id: str, action: str, metadata: dict) -> None:
@@ -632,6 +645,24 @@ def device_app_bin(app_id: str, board: str = Query(firmware.BOARD, max_length=32
                      metadata={"app": app_id, "board": board, "version": meta["version"]})
     return FileResponse(firmware.path(app_id, board), media_type="application/octet-stream",
                         headers={"Content-Length": str(meta["size"]), "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
+
+
+@router.get("/device/apps/{app_id}/elf")
+def device_app_elf(app_id: str, board: str = Query(..., max_length=32),
+                   sha256: str = Query(..., pattern=r"^[a-f0-9]{64}$"),
+                   ctx: service.DeviceContext = Depends(service.current_device)):
+    apps.sync()
+    spec = apps.APPS.get(app_id)
+    got = elf_assets.load(app_id, board, spec["repo"], sha256) if spec and spec["device"] else None
+    if got is None:
+        raise HTTPException(status_code=404, detail="この機種・版の M5OS ELF がありません")
+    meta, data = got
+    with SessionLocal() as db:
+        audit.record(db, "companion.firmware.download", username="(device)", resource_type="companion",
+                     resource_id=ctx.device.id, metadata={"app": app_id, "board": board, "version": meta["version"], "kind": "m5os"})
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "private, no-store",
+                             "Content-Encoding": "identity", "Content-Length": str(meta["size"])})
 
 
 @router.get("/device/launcher")
@@ -734,7 +765,7 @@ async def put_app_data(app_id: str, request: Request, user: User = Depends(requi
         body += part
         if len(body) > appdata.MAX_ZIP_BYTES:
             raise HTTPException(status_code=413, detail="包みが大きすぎます")
-    result = await asyncio.to_thread(appdata.import_zip, app_id, bytes(body))
+    result = await asyncio.to_thread(apps.import_admin_data, app_id, bytes(body))
     await asyncio.to_thread(_audit_app, user, app_id, "companion.app.data.import", result)
     return result
 

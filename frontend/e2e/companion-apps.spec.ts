@@ -1,6 +1,6 @@
 /**
- * 目的: 設定 › アカウント › コンパニオン機器の「時計のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。
- *       コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。PC 幅と 320px・ライトとダークで崩れない。
+ * 目的: 設定 › アカウント › コンパニオン機器の「配布中のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。
+ *       コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。M5OS ELF のみは従来の版と区別する。PC 幅と 320px・ライトとダークで崩れない。
  * 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。
  * 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。
  * 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
@@ -31,6 +31,8 @@ test("shows the app versions per board", async ({ page }) => {
       latest: fw("0.4.0", 2_100_000), boards: { stopwatch: fw("0.4.0", 2_100_000), cores3: fw("0.4.0", 2_300_000) } },
     { id: "splashbox", name: "SplashBox", repo: "souten-yd/SplashBox", importable: true, device: true,
       latest: fw("0.2.0", 2_225_456), boards: { stopwatch: fw("0.2.0", 2_225_456), cores3: null } },
+    { id: "m5elf", name: "M5OS専用", repo: "souten-yd/M5Example", importable: true, device: true, latest: null,
+      boards: {}, elf_boards: { cores3: fw("0.6.0", 1_584_672) } },
     { id: "oldform", name: "古い応答", repo: "x/y", importable: false, device: true, latest: fw("0.1.0", 70_000) },
     { id: "launcher", name: "ランチャー", repo: "", importable: false, device: false, latest: null, boards: {} },
   ] } }));
@@ -43,10 +45,14 @@ test("shows the app versions per board", async ({ page }) => {
   await page.goto("/settings/companion");
   const box = page.locator("[data-watch-apps]");
   await expect(box).toBeVisible();
+  await expect(box.getByRole("heading", { name: "配布中のアプリ" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "GitHub から目録に追加" })).toBeVisible();
   await expect(box.locator('[data-watch-app="chaoswatch"]')).toContainText("StopWatch 版 0.4.0");
   await expect(box.locator('[data-watch-app="chaoswatch"]')).toContainText("CoreS3 版 0.4.0");
   await expect(box.locator('[data-watch-app="splashbox"]')).toContainText("CoreS3 未登録");
   await expect(box.locator('[data-watch-app="companion"]')).not.toContainText("CoreS3");
+  await expect(box.locator('[data-watch-app="m5elf"]')).toContainText("CoreS3 M5OS 0.6.0");
+  await expect(box.locator('[data-watch-app="m5elf"]')).not.toContainText("StopWatch");
   await expect(box.locator('[data-watch-app="oldform"]')).toContainText("StopWatch 版 0.1.0");
   await expect(box.locator('[data-watch-app="launcher"]')).toContainText("記録のみ");
 

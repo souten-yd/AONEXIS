@@ -2,7 +2,7 @@
 
 置き場は firmware.py（kind ごと）。素材（data）は appdata.py。ここは「どのアプリを・どの repo から取り込めるか」の表と、取り込みの照合だけ。
 取り込みは管理者が画面で押したとき、と、機器が目録を問い合わせたとき（2026-12-07 利用者の指定。refresh_on_query・
-アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・版が変わったときだけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
+アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・未反映の Release だけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
 
 本体と素材は対で取り込む（2026-12-09）。manifest.json に最上位の `"data"`（file・size・sha256・root・files・bytes・catalogCrc）が
 あるアプリだけ、bin を全部取って照合 → 素材が今と同じでなければ zip を一時ファイルへ取って root の項目だけを一時の場所へ展開・照合
@@ -22,12 +22,13 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
 from pathlib import Path
 
-from app.companion import appdata, firmware, registry
+from app.companion import appdata, elf_assets, firmware, registry
 from app.web_collector import egress
 
 # 取り込める repo の初期値（2026-12-10 から登録簿 data/companion/registry.json が正本）。登録簿が無い初回の読み込みで、
@@ -55,13 +56,14 @@ _LAUNCHER = {"name": "ランチャー", "repo": "", "device": False, "boards": {
 
 # 生きている表（登録簿から sync() が作る。置き換えず中身だけ入れ替える）。
 _reg_lock = threading.RLock()
+_import_lock = threading.Lock()
 _reg_key: tuple | None = None
 _status: dict[str, dict] = {}      # id → {checked_at, version, error}（最後に GitHub を見た結果。メモリだけ）
 
 
 def _spec(entry: dict) -> dict:
     spec = {"name": entry["name"], "repo": entry["repo"], "device": True, "boards": dict(entry.get("boards") or {})}
-    for key in ("sd_root", "sd_last", "stem"):
+    for key in ("sd_root", "sd_last", "stem", "elf_boards"):
         if entry.get(key):
             spec[key] = entry[key]
     return spec
@@ -181,22 +183,33 @@ def _get(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
         raise HTTPException(status_code=502, detail=f"GitHub から取得できませんでした: {type(exc).__name__}") from exc
 
 
-def catalog(board: str = firmware.BOARD) -> list[dict]:
-    """機器へ配る目録（登録済みで device のもの・その機種の bin があるものだけ）。知らない機種には何も配らない。
-    各項目に board を入れる: 新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる。
-    ＝ board を知らない古い ControlDeck が StopWatch 用を CoreS3 へ返しても、CoreS3 は入れない。"""
+def catalog(board: str = firmware.BOARD, *, m5os: bool = False) -> list[dict]:
+    """旧ランチャーには本物の bin、M5OS には対象機種の ELF だけを返す。"""
     sync()
     if board not in firmware.BOARDS:
         return []
-    suffix = "" if board == firmware.BOARD else f"?board={board}"     # StopWatch は今までの URL のまま（古いランチャー）
+    suffix = "" if board == firmware.BOARD else f"?board={board}"
     out = []
-    for app_id, spec in APPS.items():
-        meta = firmware.info(app_id, board) if spec["device"] else None
-        if meta:
-            out.append({"id": app_id, "name": spec["name"], "board": board, "version": meta["version"], "size": meta["size"],
-                        "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"),
-                        "url": f"/api/v1/companion/device/apps/{app_id}/bin{suffix}", "notes": meta.get("notes", ""),
-                        **{k: meta[k] for k in ("icon", "color") if meta.get(k)}})
+    for app_id, spec in list(APPS.items()):
+        if not spec["device"]:
+            continue
+        elf = elf_assets.info(app_id, board, spec["repo"])
+        legacy = None if m5os else firmware.info(app_id, board)
+        meta = elf if m5os else legacy
+        if not meta:
+            continue
+        base = f"/api/v1/companion/device/apps/{app_id}"
+        entry = {"id": app_id, "name": spec["name"], "board": board, "version": meta["version"], "size": meta["size"],
+                 "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"), "notes": meta.get("notes", ""),
+                 **{k: meta[k] for k in ("icon", "color") if meta.get(k)}}
+        if legacy:
+            entry["url"] = f"{base}/bin{suffix}"
+        # M5OS 0.5.3 sends the old request; attach the same release's ELF to
+        # a real same-board bin, never turn an ELF into a legacy listing.
+        if elf and (m5os or elf["version"] == legacy["version"]):
+            entry["elf"] = {"url": f"{base}/elf?board={board}&sha256={elf['sha256']}",
+                            "size": elf["size"], "sha256": elf["sha256"]}
+        out.append(entry)
     return out
 
 
@@ -211,18 +224,21 @@ def listing() -> list[dict]:
     out = []
     for i, s in list(APPS.items()):
         boards = {b: firmware.info(i, b) for b in firmware.BOARDS if b in s["boards"] or firmware.info(i, b)}
+        elves = ({b: m for b in firmware.BOARDS if (m := elf_assets.info(i, b, s["repo"]))} if s["device"] else {})
         st = _status.get(i, {})
         out.append({"id": i, "name": s["name"], "repo": s["repo"], "importable": bool(s["repo"]), "device": s["device"],
-                    "latest": firmware.info(i), "boards": boards, "builtin": bool(entries.get(i, {}).get("builtin")),
+                    "latest": firmware.info(i), "boards": boards, "elf_boards": elves, "builtin": bool(entries.get(i, {}).get("builtin")),
                     "removable": bool(s["repo"]), "sd_root": sd_root(i) if s["device"] else "", "sd_last": sd_last(i),
                     "checked_at": st.get("checked_at", ""), "latest_release": st.get("version", ""), "error": st.get("error", "")})
     return out
 
 
-def _manifest(assets: dict, repo: str, app_id: str | None) -> dict | None:
+def _manifest(assets: dict, repo: str, app_id: str | None, *, identity: dict | None = None) -> dict | None:
     if MANIFEST not in assets:
         return None
     raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
+    if identity is not None:
+        identity["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
     try:
         manifest = json.loads(raw)
     except ValueError as exc:
@@ -308,7 +324,117 @@ def _data_spec(manifest: dict | None, assets: dict) -> dict | None:
             "files": _int(raw.get("files"), "files", 1), "bytes": _int(raw.get("bytes"), "bytes")}
 
 
-def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None) -> dict[str, dict]:
+def _elf_release_plans(manifest: dict | None, assets: dict, repo: str, app_id: str,
+                       release: dict, version: str) -> dict:
+    elf_plans = elf_assets.plans(manifest, assets, app_id)
+    if elf_plans:
+        # Bind the asset to this release, not just some path in its repository.
+        tag = str(release.get("tag_name") or "")
+        tag_version = _TAG_VERSION.search(tag)
+        if not tag_version or tag_version.group(1) != version:
+            raise HTTPException(status_code=422, detail="M5OS ELF の manifest と Release の版が違います")
+        for plan in elf_plans.values():
+            expected_url = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{plan['file']}"
+            if _asset_url(plan["asset"], repo) != expected_url:
+                raise HTTPException(status_code=422, detail="M5OS ELF がこの正式 Release の資産ではありません")
+    return elf_plans
+
+
+def _receipt_path(app_id: str) -> Path:
+    return registry.path().parent / "app-release-receipts" / f"{registry.check_id(app_id)}.json"
+
+
+def _read_receipt(path: Path) -> dict:
+    try:
+        with path.open("rb") as fp:
+            value = json.loads(fp.read(512))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _data_index_sha(app_id: str) -> str | None:
+    # Use the installed canonical file index, which is regenerated by staged swaps
+    # and admin data imports. Do not rehash potentially gigabytes every poll.
+    try:
+        return hashlib.sha256(appdata.get_index(app_id).encode("utf-8")).hexdigest()
+    except (HTTPException, OSError):
+        return None
+
+
+def _save_receipt(path: Path, identity: dict) -> None:
+    # A single small record per app; a failed import never marks a release complete.
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".receipt-", dir=path.parent) as scratch:
+            tmp = Path(scratch) / "receipt.json"
+            tmp.write_text(json.dumps(identity), encoding="ascii")
+            tmp.replace(path)
+    except OSError:
+        log.warning("時計のアプリの取り込み記録を保存できません: %s", path.stem)
+
+
+def import_admin_data(app_id: str, body: bytes) -> dict:
+    """Serialize explicit material replacements against Release imports."""
+    with _import_lock:
+        return appdata.import_zip(app_id, body)
+
+
+def _installed_bin_receipts(app_id: str) -> dict[str, dict]:
+    """Compare installed sidecars without trusting the availability or size of the binary."""
+    installed: dict[str, dict] = {}
+    for board in firmware.BOARDS:
+        binary = firmware.path(app_id, board)
+        try:
+            with binary.with_suffix(".json").open("rb") as fp:
+                meta = json.loads(fp.read(16_384))
+        except FileNotFoundError:
+            if not binary.exists():
+                continue
+            meta = None
+        except (OSError, ValueError):
+            meta = None
+        old = meta.get("version") if isinstance(meta, dict) else None
+        if (not isinstance(old, str) or not _TAG_VERSION.fullmatch(old)
+                or meta.get("kind") != app_id or meta.get("board") != board
+                or not _SHA.fullmatch(str(meta.get("sha256") or ""))):
+            raise HTTPException(status_code=409, detail="導入済み素材を保持しました。現在の機器版を確認できません")
+        installed[board] = meta
+    return installed
+
+
+def _retain_legacy_data(installed: dict[str, dict], version: str) -> bool:
+    versions = [firmware.version_tuple(m["version"]) for m in installed.values()]
+    if not installed:  # no previously installed BIN: ordinary first import
+        return False
+    if not _TAG_VERSION.fullmatch(version) or max(versions) > firmware.version_tuple(version):
+        raise HTTPException(status_code=409, detail="導入済み素材を保持しました。公開版が確定しないか現在より古い版です")
+    return max(versions) == firmware.version_tuple(version)
+
+
+def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | None:
+    try:
+        meta = firmware.info(app_id, board)
+        if not meta or meta.get("sha256") != sha or meta.get("version") != version:
+            return None
+        size = meta.get("size")
+        if type(size) is not int or not 0 < size <= firmware.MAX_BYTES:
+            return None
+        with firmware.path(app_id, board).open("rb") as fp:
+            payload = fp.read(size + 1)
+        return meta if len(payload) == size and hashlib.sha256(payload).hexdigest() == sha else None
+    except OSError:
+        return None
+
+
+def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None, *,
+                  on_import: Callable[[str], None] | None = None) -> dict[str, dict]:
+    with _import_lock:
+        return _import_latest(app_id, progress, report, on_import=on_import)
+
+
+def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: dict | None, *,
+                   on_import: Callable[[str], None] | None) -> dict[str, dict]:
     """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
 
     manifest の形は 2 つとも読む:
@@ -334,10 +460,15 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
     if m:
         version = m.group(1)
-    manifest = _manifest(assets, repo, app_id)
+    identity = {"repo": repo, "id": release.get("id"), "tag": release.get("tag_name")}
+    manifest = _manifest(assets, repo, app_id, identity=identity)
     if manifest and manifest.get("version"):
         version = str(manifest["version"])
+    elf_plans = _elf_release_plans(manifest, assets, repo, app_id, release, version)
+    elf_assets.check_version(app_id, repo, version, elf_plans)
     data_spec = _data_spec(manifest, assets)
+    if elf_plans and data_spec:
+        raise HTTPException(status_code=422, detail="M5OS ELF は内蔵素材のある単体の配信に限ります")
     # 配るのはランチャー用の bin。単体用（firmware.bin）は manifest が無い古い Release の StopWatch だけ。
     plans: list[tuple[str, dict, dict[str, str], dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256, ホームの絵と色)
     for board, default in spec["boards"].items():
@@ -370,20 +501,102 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
         if any(not _SHA.match(v) for v in expected.values()) or len(set(expected.values())) != 1:
             raise HTTPException(status_code=422, detail=f"Release の sha256 が食い違っています: {asset.get('name')}")
         plans.append((board, asset, expected, _look(app_id, entry if isinstance(entry, dict) else None, manifest)))
-    if not plans:
+    if not plans and not elf_plans:
         want = "・".join(spec["boards"].values())
         raise HTTPException(status_code=422, detail=f"Release に {want} がありません")
+    identity.update({
+        "bins": {b: next(iter(h.values())) for b, _, h, _ in plans},
+        "elf": {b: p["sha256"] for b, p in elf_plans.items()},
+        "data": data_spec["sha256"] if data_spec else None,
+        "asset_urls": [_asset_url(a, repo) for a in
+                       [*(a for _, a, _, _ in plans), *(p["asset"] for p in elf_plans.values()),
+                        *([data_spec["asset"]] if data_spec else [])]],
+    })
+    receipt = {"sha256": hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()}
+    receipt_path = _receipt_path(app_id)
+    if data_spec:
+        receipt["data_index_sha256"] = _data_index_sha(app_id)
+    if report is not None:
+        report["version"] = version
+    previous = _read_receipt(receipt_path)
+    index_sha = receipt.get("data_index_sha256")
+    if data_spec and not index_sha and appdata.root(app_id).exists():
+        raise HTTPException(status_code=409, detail="導入済み素材の目録を確認できないため上書きしません")
+    same_release = previous.get("sha256") == receipt["sha256"]
+    retain_data = False
+    exact_pair = False
+    if data_spec and index_sha:
+        installed = {} if same_release else _installed_bin_receipts(app_id)
+        retain_data = same_release or _retain_legacy_data(installed, version)
+        exact_pair = (previous.get("paired_zip_sha256") == data_spec["sha256"]
+                      and previous.get("paired_index_sha256") == index_sha)
+        if exact_pair:
+            receipt.update(paired_zip_sha256=data_spec["sha256"], paired_index_sha256=index_sha)
+        if retain_data and not same_release:
+            unproved_new_bin = any(
+                installed[b]["sha256"] != sha if b in installed else not exact_pair
+                for b, sha in identity["bins"].items()
+            )
+            changed_zip = bool(previous.get("declared_zip_sha256")
+                               and previous["declared_zip_sha256"] != data_spec["sha256"])
+            if unproved_new_bin or changed_zip:
+                raise HTTPException(status_code=409, detail="同じ版の本体または素材が変わりました。配布元で版番号を上げてください")
+    # The material tree is shared. A new manifest cannot omit a published
+    # board unless the incoming ZIP is proven identical to the installed tree.
+    if data_spec and any(
+        board not in identity["bins"] and any(path.exists() for path in (
+            firmware.path(app_id, board), firmware.path(app_id, board).with_suffix(".json")
+        ))
+        for board in firmware.BOARDS
+    ):
+        if not exact_pair and not (same_release and retain_data):
+            raise HTTPException(status_code=409, detail="配布済みの別機種が対象外で、現在の素材と一致することを確認できません")
+        retain_data = True
+    if data_spec:
+        receipt["declared_zip_sha256"] = data_spec["sha256"]
+    installed_data = not data_spec or retain_data
+    if (same_release or retain_data) and installed_data:
+        bins = {b: _verified_bin(app_id, b, version, sha) for b, sha in identity["bins"].items()}
+        elves = {b: (loaded[0] if (loaded := elf_assets.load(app_id, b, repo, sha)) else None)
+                 for b, sha in identity["elf"].items()}
+        if (all(bins.values())
+            and all(m and m.get("version") == version and m.get("sha256") == identity["elf"][b] for b, m in elves.items())):
+            if previous != receipt:
+                _save_receipt(receipt_path, receipt)
+            if report is not None:
+                report.update(unchanged=True, elf=elves)
+            return bins
+    if on_import is not None:
+        on_import(version)
     notes = str(release.get("name") or release.get("tag_name") or "")
-    got: list[tuple[str, bytes]] = []
+    # Validate every ELF before touching legacy firmware or companion material.
+    checked_elf = {}
+    for board, plan in elf_plans.items():
+        data = _get(_asset_url(plan["asset"], repo), egress.GITHUB_DOWNLOAD, plan["size"])
+        elf_assets.validate(app_id, board, data, plan)
+        checked_elf[board] = (data, _look(app_id, manifest))
+    got: list[tuple[str, bytes, dict]] = []
     for board, asset, expected, look in plans:
         data = _get(_asset_url(asset, repo), egress.GITHUB_DOWNLOAD, firmware.MAX_BYTES)
         if hashlib.sha256(data).hexdigest() != next(iter(expected.values())):
             raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
         firmware.check(version, data, app_id, board)
         got.append((board, data, look))
-    if data_spec is None:
-        return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
-    return _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
+    if data_spec is None or retain_data:
+        bins = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+    else:
+        data_report = report if report is not None else {}
+        bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, data_report)
+        if data_report["data"]["fetched"] and (installed_index := _data_index_sha(app_id)):
+            receipt.update(paired_zip_sha256=data_spec["sha256"], paired_index_sha256=installed_index)
+    elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
+    if data_spec:
+        receipt["data_index_sha256"] = _data_index_sha(app_id)
+    if not data_spec or receipt["data_index_sha256"] is not None:
+        _save_receipt(receipt_path, receipt)
+    if report is not None and elves:
+        report["elf"] = elves
+    return bins
 
 
 def _snapshot_bins(app_id: str, boards: list[str]) -> list[tuple[Path, bytes | None, Path, str | None]]:
@@ -438,9 +651,9 @@ def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[t
             raise HTTPException(status_code=422, detail="素材の大きさか sha256 が一致しません。登録しません")
         stage = appdata.stage_zip_file(app_id, zpath, prefix, spec["files"], spec["bytes"], crc)
         zpath.unlink(missing_ok=True)
+        saved = _snapshot_bins(app_id, [board for board, _, _ in got])
         old = appdata.swap_in(app_id, stage)
         stage = None
-        saved = _snapshot_bins(app_id, [board for board, _, _ in got])
         try:
             out = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
         except BaseException:
@@ -460,46 +673,39 @@ def note(app_id: str, version: str = "", error: str = "") -> None:
     _status[app_id] = {"checked_at": registry.now(), "version": version or prev.get("version", ""), "error": error[:200]}
 
 
-def _release_version(app_id: str) -> str:
-    """最新の正式 Release の版（tag の末尾の x.y.z）。軽い問い合わせだけで、bin は取らない。"""
-    release = json.loads(_get(f"https://api.github.com/repos/{APPS[app_id]['repo']}/releases/latest", egress.GITHUB_API, 2_000_000))
-    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-        return ""
-    m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
-    return m.group(1) if m else ""
-
-
 def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
-            progress: Callable[[str, str, str], None] | None = None) -> list[str]:
-    """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、登録した版と違えば取り込む。返すのは取り込んだ id。
-    失敗は記録して飛ばす（目録はそのまま返す）。manifest の版が tag と違う Release は、取り込んでも版が合わないので、
-    同じ間隔でしか見直さない。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
+            progress: Callable[[str, str, str], None] | None = None, *, m5os: bool = False) -> list[str]:
+    """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、取り込み済みの同じ資産なら再取得しない。返すのは取り込んだ id。
+    失敗は記録して飛ばす（目録はそのまま返す）。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
     sync()
     done: list[str] = []
     now = time.monotonic()
     for app_id, spec in list(APPS.items()):
-        if not spec["repo"] or board not in spec["boards"]:
+        if not spec["repo"] or (not m5os and board not in spec["boards"]):
             continue
         if now - _checked.get(app_id, -1e9) < REFRESH_SECONDS:
             continue
         _checked[app_id] = now
         try:
-            current = firmware.info(app_id, board)
             if progress:
                 progress("checking", app_id, "")
-            version = _release_version(app_id)
-            note(app_id, version)
-            if not version or (current and current.get("version") == version):
-                continue
-            if progress:
-                progress("importing", app_id, version)
             rep: dict = {}
-            boards = import_latest(app_id, (lambda ph: progress(ph, app_id, version)) if progress else None, rep)
+            def importing(version: str) -> None:
+                if progress:
+                    progress("importing", app_id, version)
+
+            boards = import_latest(app_id, (lambda ph: progress(ph, app_id, rep["version"])) if progress else None,
+                                   rep, on_import=importing)
+            version = rep.get("version", "")
+            note(app_id, version)
+            if rep.get("unchanged"):
+                continue
             done.append(app_id)
             if audit:
                 audit(app_id, "companion.app.auto_import",
                       {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": board,
-                       **({"data": rep["data"]} if rep.get("data") else {})})
+                       **({"data": rep["data"]} if rep.get("data") else {}),
+                       **({"elf": {b: m["sha256"] for b, m in rep["elf"].items()}} if rep.get("elf") else {})})
         except Exception as exc:     # 外の失敗で目録を止めない
             detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
             log.warning("時計のアプリの自動取り込みに失敗: %s %s", app_id, detail)
@@ -515,26 +721,25 @@ def check_all(audit: Callable[[str, str, dict], None] | None = None) -> list[dic
     sync()
     out: list[dict] = []
     for app_id, spec in list(APPS.items()):
-        if not spec["repo"] or not spec["boards"]:
+        if not spec["repo"] or not (spec["boards"] or spec.get("elf_boards")):
             continue
         item: dict = {"id": app_id, "version": "", "imported": False, "error": ""}
         out.append(item)
         _checked[app_id] = time.monotonic()
         try:
-            version = _release_version(app_id)
-            if not version:
-                raise HTTPException(status_code=422, detail="正式な Release がありません")
-            item["version"] = version
-            note(app_id, version)
-            if all((firmware.info(app_id, b) or {}).get("version") == version for b in spec["boards"]):
-                continue
             rep: dict = {}
             boards = import_latest(app_id, None, rep)
+            version = rep["version"]
+            item["version"] = version
+            note(app_id, version)
+            if rep.get("unchanged"):
+                continue
             item["imported"] = True
             if audit:
                 audit(app_id, "companion.app.auto_import",
                       {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": "check_now",
-                       **({"data": rep["data"]} if rep.get("data") else {})})
+                       **({"data": rep["data"]} if rep.get("data") else {}),
+                       **({"elf": {b: m["sha256"] for b, m in rep["elf"].items()}} if rep.get("elf") else {})})
         except Exception as exc:
             detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
             item["error"] = detail
@@ -558,7 +763,7 @@ def update_status() -> dict:
         return out
 
 
-def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None = None) -> dict:
+def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None = None, *, m5os: bool = False) -> dict:
     """機器の目録の問い合わせから呼ぶ。裏の仕事は同時に 1 本だけ。新しく起こしたときだけ WAIT_SECONDS 待つ（済めば新しい目録を返せる）。
     仕事が動いている間の問い合わせは何も起こさず待たず、状態（update_status）だけ返す＝問い合わせ直しが確認の間隔の判定を壊さない。
     固まった仕事（ABANDON_SECONDS 超）は見捨てて新しく起こす（古い仕事の報告は世代が違うので無視）。"""
@@ -582,7 +787,10 @@ def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None 
             def run() -> None:
                 global _job
                 try:
-                    refresh(board, audit, progress)
+                    if m5os:
+                        refresh(board, audit, progress, m5os=True)
+                    else:
+                        refresh(board, audit, progress)
                 finally:
                     with _state_lock:
                         if _job is not None and _job["gen"] == gen:
@@ -618,25 +826,28 @@ def inspect(text: str) -> dict:
     if manifest is None:
         raise HTTPException(status_code=422, detail="最新の Release に manifest.json がありません（アプリの作り方の docs/app-guide.md を参照）")
     app_id = registry.check_id(manifest.get("id"))
-    boards = registry.check_boards(manifest, app_id)
+    version = str(manifest.get("version") or "")
+    if not version:
+        t = _TAG_VERSION.search(str(release.get("tag_name") or ""))
+        version = t.group(1) if t else ""
+    elves = _elf_release_plans(manifest, assets, repo, app_id, release, version)
+    boards = registry.check_boards(manifest, app_id, allow_empty=bool(elves))
     for board, name in boards.items():
         if name not in assets:
             raise HTTPException(status_code=422, detail=f"Release に {name} がありません（{BOARD_NAMES.get(board, board)}）")
     data = manifest.get("data") if isinstance(manifest.get("data"), dict) else {}
     spec = _data_spec(manifest, assets)
+    if elves and spec:
+        raise HTTPException(status_code=422, detail="M5OS ELF は内蔵素材のある単体の配信に限ります")
     sroot = registry.check_sd_root(data.get("sd_root", manifest.get("sd_root")), app_id)
     slast = registry.check_sd_last(data.get("sd_last", manifest.get("sd_last")))
-    version = str(manifest.get("version") or "")
-    if not version:
-        t = _TAG_VERSION.search(str(release.get("tag_name") or ""))
-        version = t.group(1) if t else ""
     problems: list[str] = []
     try:
         registry.check_free(app_id, repo, {i: {"repo": s["repo"], "stem": s.get("stem")} for i, s in APPS.items() if s["repo"]})
     except HTTPException as exc:
         problems.append(str(exc.detail))
     return {"repo": repo, "id": app_id, "name": registry.check_name(manifest.get("name"), repo.split("/")[1]), "version": version,
-            "boards": boards, "sd_root": sroot or f"/apps/{app_id}/data", "sd_root_custom": sroot, "sd_last": slast,
+            "boards": boards, "elf_boards": list(elves), "sd_root": sroot or f"/apps/{app_id}/data", "sd_root_custom": sroot, "sd_last": slast,
             "data": {"root": spec["root"], "files": spec["files"], "bytes": spec["bytes"]} if spec else None,
             "problems": problems, "ok": not problems}
 
@@ -650,6 +861,8 @@ def register(text: str, user: str) -> dict:
         entries = registry.read() or {}
         registry.check_free(info["id"], info["repo"], entries)
         entry = {"name": info["name"], "repo": info["repo"], "boards": info["boards"], "added_at": registry.now(), "added_by": user}
+        if info["elf_boards"]:
+            entry["elf_boards"] = info["elf_boards"]
         if info["sd_root_custom"]:
             entry["sd_root"] = info["sd_root_custom"]
         if info["sd_last"]:
@@ -668,7 +881,7 @@ def unregister(app_id: str, purge: bool = False) -> dict:
         raise HTTPException(status_code=404, detail="登録されていないアプリです")
     registry.check_id(app_id)
     removed: list[str] = []
-    with _reg_lock:
+    with _import_lock, _reg_lock:
         entries = registry.read() or {}
         if app_id not in entries:
             raise HTTPException(status_code=404, detail="登録されていないアプリです")
@@ -679,12 +892,18 @@ def unregister(app_id: str, purge: bool = False) -> dict:
                     if f.is_file():
                         f.unlink()
                         removed.append(f.name)
+            if elf_assets.purge(app_id):
+                removed.append(f"elf/{app_id}")
             folder = appdata.root(app_id).parent
             if folder.is_dir():
                 shutil.rmtree(folder, ignore_errors=True)
                 removed.append(f"apps/{app_id}")
         entries.pop(app_id)
         registry.write(entries)
+        try:
+            _receipt_path(app_id).unlink(missing_ok=True)
+        except OSError:
+            log.warning("時計のアプリの取り込み記録を削除できません: %s", app_id)
         sync(force=True)
     _status.pop(app_id, None)
     _checked.pop(app_id, None)

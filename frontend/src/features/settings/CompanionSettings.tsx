@@ -184,11 +184,11 @@ function UsbSetup() {
 }
 
 interface WatchApp {
-  id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null; boards?: Record<string, Firmware | null>;
+  id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null; boards?: Record<string, Firmware | null>; elf_boards?: Record<string, Firmware | null>;
   builtin?: boolean; removable?: boolean; sd_root?: string; sd_last?: string[]; checked_at?: string; latest_release?: string; error?: string;
 }
 interface Inspect {
-  repo: string; id: string; name: string; version: string; boards: Record<string, string>; sd_root: string; sd_last: string[];
+  repo: string; id: string; name: string; version: string; boards: Record<string, string>; elf_boards?: string[]; sd_root: string; sd_last: string[];
   data: { root: string; files: number; bytes: number } | null; problems: string[]; ok: boolean;
 }
 
@@ -198,6 +198,9 @@ const BOARD_LABEL: Record<string, string> = { stopwatch: "StopWatch", cores3: "C
 function boardVersions(a: WatchApp) {
   const boards = a.boards ?? { stopwatch: a.latest };
   const parts = Object.entries(boards).map(([b, f]) => `${BOARD_LABEL[b] ?? b} ${f ? `版 ${f.version}・${(f.size / 1024).toFixed(0)} KiB` : "未登録"}`);
+  for (const [b, f] of Object.entries(a.elf_boards ?? {})) {
+    if (f) parts.push(`${BOARD_LABEL[b] ?? b} M5OS ${f.version}・${(f.size / 1024).toFixed(0)} KiB`);
+  }
   if (!parts.length) return "未登録";
   // 機種ごとに 1 かたまり（狭い幅では機種の切れ目で折り返す）
   return parts.map((p, i) => <span key={p} className="mr-2 inline-block whitespace-nowrap" data-watch-board>{p}{i < parts.length - 1 ? " /" : ""}</span>);
@@ -242,7 +245,7 @@ function AppRegistry({ apps }: { apps: WatchApp[] }) {
   return (
     <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-app-registry>
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="flex-1 text-sm font-semibold">アプリを登録する</h4>
+        <h4 className="flex-1 text-sm font-semibold">GitHub から目録に追加</h4>
         <button type="button" onClick={() => check.mutate()} disabled={check.isPending}
           className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm dark:border-zinc-700">{check.isPending ? "確かめ中…" : "今すぐ確かめる"}</button>
       </div>
@@ -256,7 +259,7 @@ function AppRegistry({ apps }: { apps: WatchApp[] }) {
       {seen && (
         <div className="mt-2 rounded-lg bg-zinc-50 p-2 text-xs leading-relaxed dark:bg-zinc-800/50" data-app-inspect>
           <div className="text-sm font-medium">{seen.name} <span className="font-normal text-zinc-500">({seen.id}・版 {seen.version})</span></div>
-          <div className="text-zinc-500">{seen.repo}・{Object.keys(seen.boards).map((b) => BOARD_LABEL[b] ?? b).join(" / ")}{seen.data ? `・素材 ${seen.data.files} 件` : ""}</div>
+          <div className="text-zinc-500">{seen.repo}・{[...Object.keys(seen.boards).map((b) => BOARD_LABEL[b] ?? b), ...(seen.elf_boards ?? []).map((b) => `${BOARD_LABEL[b] ?? b} (M5OS)`)].join(" / ")}{seen.data ? `・素材 ${seen.data.files} 件` : ""}</div>
           {expert && <div className="break-all text-zinc-500">置き場 {seen.sd_root}{seen.sd_last.length ? `・最後 ${seen.sd_last.join(", ")}` : ""}</div>}
           {seen.problems.map((p) => <div key={p} className="text-red-600">{p}</div>)}
           <button type="button" onClick={() => register.mutate()} disabled={!seen.ok || register.isPending}
@@ -295,7 +298,7 @@ function WatchApps() {
   });
   return (
     <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-watch-apps>
-      <h3 className="text-sm font-semibold">時計のアプリ</h3>
+      <h3 className="text-sm font-semibold">配布中のアプリ</h3>
       <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。時計には、その機種の版があるアプリだけが出ます。新しい Release は自動で取り込みます（時計が目録を見に来たとき）。押すと今すぐ取り込みます。</p>
       <ul className="mt-2 space-y-2">
         {(apps.data?.apps ?? []).map((a) => (

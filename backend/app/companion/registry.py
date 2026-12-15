@@ -72,7 +72,7 @@ def check_name(name, fallback: str) -> str:
     return text or fallback
 
 
-def check_boards(manifest: dict, app_id: str) -> dict[str, str]:
+def check_boards(manifest: dict, app_id: str, *, allow_empty: bool = False) -> dict[str, str]:
     """manifest から 機種 → bin のファイル名 を作る。`boards.<機種>.file`（無ければ `bin`）、上の段の file・bin は StopWatch 用。"""
     out: dict[str, str] = {}
     raw = manifest.get("boards")
@@ -86,7 +86,7 @@ def check_boards(manifest: dict, app_id: str) -> dict[str, str]:
         out[board] = _bin(entry.get("file") or entry.get("bin"), f"boards.{board}")
     if "stopwatch" not in out and (manifest.get("file") or manifest.get("bin")):
         out["stopwatch"] = _bin(manifest.get("file") or manifest.get("bin"), "file")
-    if not out:
+    if not out and not allow_empty:
         raise HTTPException(status_code=422, detail="manifest に機種ごとの bin（boards.<機種>.file）がありません")
     return out
 
@@ -163,6 +163,9 @@ def read() -> dict[str, dict] | None:
             if e.get("stem") is not None and not re.match(r"^[a-z0-9_-]{1,20}$", str(e["stem"])):
                 raise ValueError("stem")
             boards = {b: _bin(f, "boards") for b, f in (e.get("boards") or {}).items() if b in BOARDS}
+            elf = e.get("elf_boards") or []
+            if not isinstance(elf, list) or any(b not in BOARDS for b in elf):
+                raise ValueError("elf_boards")
             out[app_id] = {**e, "boards": boards, "sd_root": check_sd_root(e.get("sd_root"), app_id),
                            "sd_last": check_sd_last(e.get("sd_last")), "name": check_name(e.get("name"), app_id)}
         except (HTTPException, ValueError, AttributeError):
