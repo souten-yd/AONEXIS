@@ -765,7 +765,7 @@ async def put_app_data(app_id: str, request: Request, user: User = Depends(requi
         body += part
         if len(body) > appdata.MAX_ZIP_BYTES:
             raise HTTPException(status_code=413, detail="包みが大きすぎます")
-    result = await asyncio.to_thread(appdata.import_zip, app_id, bytes(body))
+    result = await asyncio.to_thread(apps.import_admin_data, app_id, bytes(body))
     await asyncio.to_thread(_audit_app, user, app_id, "companion.app.data.import", result)
     return result
 

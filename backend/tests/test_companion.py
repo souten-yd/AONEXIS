@@ -1411,6 +1411,39 @@ def test_paired_receipt_skips_legacy_zip_without_catalog_crc(admin_client, app_d
     assert (appdata.root("chaoshead") / "ChaosHead/img/a.bin").read_bytes() == b"A" * 100
 
 
+def test_same_release_bin_repair_preserves_admin_data_override(admin_client, app_data, fw_dir, monkeypatch):
+    import zipfile
+
+    from app.companion import appdata, apps, firmware
+
+    state, _ = _paired(app_data, monkeypatch, crc=None, bin_crc=1234)
+    root = "/api/v1/companion"
+    api = root + "/apps/chaoshead/import"
+    assert admin_client.post(api, headers=CSRF_HEADERS).status_code == 200
+    data_path = appdata.root("chaoshead") / "custom.bin"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("custom.bin", b"admin curated data")
+    assert admin_client.put(root + "/apps/chaoshead/data", content=buf.getvalue(), headers=CSRF_HEADERS).status_code == 200
+    assert data_path.read_bytes() == b"admin curated data"
+    monkeypatch.setattr(apps, "AUTO_REFRESH", True)
+    auth = _auth(_pair(admin_client)["key"])
+    poll = root + "/device/apps?board=stopwatch"
+    apps._checked.clear()
+    assert admin_client.get(poll, headers=auth).status_code == 200
+    assert state["zip_fetches"] == 1 and data_path.read_bytes() == b"admin curated data"
+    bin_path = firmware.path("chaoshead")
+    expected = bin_path.read_bytes()
+    bin_path.write_bytes(expected[:-1] + bytes([expected[-1] ^ 1]))
+    assert bin_path.stat().st_size == len(expected)
+    apps._checked.clear()
+    assert admin_client.get(poll, headers=auth).status_code == 200
+    assert bin_path.read_bytes() == expected
+    assert state["zip_fetches"] == 1 and data_path.read_bytes() == b"admin curated data"
+    assert admin_client.post(api, headers=CSRF_HEADERS).status_code == 200
+    assert state["zip_fetches"] == 1 and data_path.read_bytes() == b"admin curated data"
+
+
 @pytest.mark.parametrize("kw", [
     {"sha_ok": False}, {"files": 99}, {"total": 5}, {"json_crc": 7}, {"bin_crc": 7},
     {"extra": {"ChaosHead/../evil": b"x"}}, {"entries": {"ChaosHead/../../evil": b"x"}},

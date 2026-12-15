@@ -344,12 +344,13 @@ def _receipt_path(app_id: str) -> Path:
     return registry.path().parent / "app-release-receipts" / f"{registry.check_id(app_id)}.json"
 
 
-def _receipt_matches(path: Path, identity: dict) -> bool:
+def _read_receipt(path: Path) -> dict:
     try:
         with path.open("rb") as fp:
-            return json.loads(fp.read(256)) == identity
+            value = json.loads(fp.read(512))
+        return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
-        return False
+        return {}
 
 
 def _data_index_sha(app_id: str) -> str | None:
@@ -371,6 +372,34 @@ def _save_receipt(path: Path, identity: dict) -> None:
             tmp.replace(path)
     except OSError:
         log.warning("時計のアプリの取り込み記録を保存できません: %s", path.stem)
+
+
+def import_admin_data(app_id: str, body: bytes) -> dict:
+    """Keep a successful manual material replacement on the same applied release."""
+    with _import_lock:
+        result = appdata.import_zip(app_id, body)
+        path = _receipt_path(app_id)
+        old = _read_receipt(path)
+        if old.get("sha256"):
+            index_sha = _data_index_sha(app_id)
+            if index_sha is not None:
+                _save_receipt(path, {**old, "admin_data_index_sha256": index_sha})
+        return result
+
+
+def _verified_bin(app_id: str, board: str, version: str, sha: str) -> dict | None:
+    try:
+        meta = firmware.info(app_id, board)
+        if not meta or meta.get("sha256") != sha or meta.get("version") != version:
+            return None
+        size = meta.get("size")
+        if type(size) is not int or not 0 < size <= firmware.MAX_BYTES:
+            return None
+        with firmware.path(app_id, board).open("rb") as fp:
+            payload = fp.read(size + 1)
+        return meta if len(payload) == size and hashlib.sha256(payload).hexdigest() == sha else None
+    except OSError:
+        return None
 
 
 def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None, *,
@@ -464,13 +493,17 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
         receipt["data_index_sha256"] = _data_index_sha(app_id)
     if report is not None:
         report["version"] = version
-    if _receipt_matches(receipt_path, receipt):
-        bins = {b: firmware.info(app_id, b) for b in identity["bins"]}
+    previous = _read_receipt(receipt_path)
+    index_sha = receipt.get("data_index_sha256")
+    same_release = previous.get("sha256") == receipt["sha256"]
+    override = bool(data_spec and same_release and index_sha and previous.get("admin_data_index_sha256") == index_sha)
+    installed_data = not data_spec or bool(index_sha and (index_sha == previous.get("data_index_sha256") or override))
+    if same_release and installed_data:
+        bins = {b: _verified_bin(app_id, b, version, sha) for b, sha in identity["bins"].items()}
         elves = {b: (loaded[0] if (loaded := elf_assets.load(app_id, b, repo, sha)) else None)
                  for b, sha in identity["elf"].items()}
-        if (all(m and m.get("version") == version and m.get("sha256") == identity["bins"][b] for b, m in bins.items())
-            and all(m and m.get("version") == version and m.get("sha256") == identity["elf"][b] for b, m in elves.items())
-            and (not data_spec or receipt["data_index_sha256"] is not None)):
+        if (all(bins.values())
+            and all(m and m.get("version") == version and m.get("sha256") == identity["elf"][b] for b, m in elves.items())):
             if report is not None:
                 report.update(unchanged=True, elf=elves)
             return bins
@@ -490,13 +523,15 @@ def _import_latest(app_id: str, progress: Callable[[str], None] | None, report: 
             raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
         firmware.check(version, data, app_id, board)
         got.append((board, data, look))
-    if data_spec is None:
+    if data_spec is None or override:
         bins = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
     else:
         bins = _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
     elves = elf_assets.publish(app_id, repo, version, notes, checked_elf)
     if data_spec:
         receipt["data_index_sha256"] = _data_index_sha(app_id)
+        if override:
+            receipt["admin_data_index_sha256"] = index_sha
     if not data_spec or receipt["data_index_sha256"] is not None:
         _save_receipt(receipt_path, receipt)
     if report is not None and elves:
