@@ -50,6 +50,15 @@ REFERENCE_SYSTEM_GUIDANCE = (
 )
 
 
+DIAGRAM_SYSTEM_GUIDANCE = (
+    "図が依頼に役立つときだけ、構成図は mermaid のコード囲みで flowchart LR または TB と "
+    'A["入力"] --> B["処理"] のような単純な行（矢印の前後に空白）、タイミング図は wavedrom のコード囲みで '
+    '{"signal":[{"name":"PWM","wave":"01..0..."}]} のような厳密な JSON を使えます。'
+    "図に URL、HTML、画像、設定、click を入れず、囲みを必ず閉じてください。"
+    "確かめていない定格やタイミングは補完せず、仮の図には「概念図・実機仕様ではない」と明記してください。"
+)
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
@@ -1726,7 +1735,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 document_note += "\n\n## 今回選んだテキスト添付（参考資料）\n" + chosen
             if documents:
                 buf["meta"]["documents"] = [{"name": d["name"], "path": d["relative"], "pages": d["pages"]} for d in documents]
-            lead: list[str] = [TODO_GUIDE]
+            lead: list[str] = [TODO_GUIDE, DIAGRAM_SYSTEM_GUIDANCE]
             # 記憶は OpenCode（ネットワークのある箱）には既定で入れない。設定を入れたときだけ normal を入れる（memory/policy.py）
             from app.memory import policy as _memory_policy, service as _memory
 
@@ -3053,7 +3062,7 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         build_reference_context, extract_reference_ids, resolve_references,
     )
 
-    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE,
+    history = [{"role": "system", "content": body.system + "\n\n" + REFERENCE_SYSTEM_GUIDANCE + "\n\n" + DIAGRAM_SYSTEM_GUIDANCE,
                 "_handoff_snapshot": _handoff_snapshot_ids(past)}]
     if body.mode != "code" and any('"mode": "code"' in (m.meta_json or "") for m in past if m.role == "assistant"):
         # OpenCode の作業の履歴があると、道具の無いチャットでも呼び出しを文字で書いてしまう（2026-11-18 本番）
@@ -3297,8 +3306,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
         has_saved = bool(saved_content or saved_thinking or saved_timeline)
         saved_status = msg.status if msg else "failed"
         saved_error = (msg.error or "") if msg else ""
-        saved_images = (assistant_images.references(_meta_of(msg))
-                        if msg and msg.role == "assistant" and msg.status == "completed" else [])
+        saved_completed = bool(msg and msg.role == "assistant" and msg.status == "completed")
+        saved_images = assistant_images.references(_meta_of(msg)) if saved_completed else []
     finally:
         db.close()
     await websocket.accept()
@@ -3319,7 +3328,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
-                                              "output_images": saved_images, "conversation_id": msg.conversation_id},
+                                              "output_images": saved_images, "conversation_id": msg.conversation_id,
+                                              "reply_completed": saved_completed},
                                              ensure_ascii=False))
         await websocket.close()
         return
@@ -3391,12 +3401,14 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # 画面へ出す理由は発言に記録したもの（利用者向けの文）を優先する。
         final_error = ""
         final_images: list[dict[str, str]] = []
+        reply_completed = False
         with SessionLocal() as final_db:
             final = final_db.get(ChatMessage, message_id)
             final_conv = final_db.get(Conversation, final.conversation_id) if final else None
             if final is not None and final_conv is not None and final_conv.owner_user_id == user.id:
                 if final.role == "assistant" and final.status == "completed":
                     final_images = assistant_images.references(_meta_of(final))
+                    reply_completed = final.conversation_id == msg.conversation_id and final.job_id == job_id
                 final_error = final.error or ""
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
@@ -3404,7 +3416,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
-             "output_images": final_images, "conversation_id": msg.conversation_id}, ensure_ascii=False))
+             "output_images": final_images, "conversation_id": msg.conversation_id,
+             "reply_completed": reply_completed}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:

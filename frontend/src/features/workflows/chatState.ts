@@ -137,6 +137,7 @@ export interface Msg {
   streaming?: boolean;
   // 永続チャット（DB 会話）: assistant メッセージの ID と状態
   messageId?: string;
+  diagramReplyCompleted?: boolean; // authoritative terminal assistant DB state, not job status
   persistStatus?: string; // generating / completed / failed / interrupted / canceled
   /** 失敗・中断の理由（サーバーが記録したもの）。 */
   error?: string;
@@ -196,6 +197,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     thinking: m.thinking || undefined,
     messageId: m.id,
     persistStatus: m.status,
+    diagramReplyCompleted: m.role === "assistant" && m.status === "completed",
     error: m.error || undefined,
     streaming: m.status === "generating",
     sources: m.meta?.sources,

@@ -528,6 +528,7 @@ export default function AssistantChat() {
             flush();
             patchMsg((m) => ({
               ...m, streaming: false, persistStatus: settledStatus(d.status),
+              diagramReplyCompleted: m.role === "assistant" && d.reply_completed === true,
               outputImages: replyImages(String(d.conversation_id ?? ""), messageId, d.output_images) ?? m.outputImages,
               error: typeof d.error === "string" && d.error ? d.error : m.error, connectionState: "live",
             }));

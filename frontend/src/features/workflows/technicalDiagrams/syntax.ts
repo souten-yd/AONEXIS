@@ -1,0 +1,87 @@
+export type DiagramKind = "mermaid" | "wavedrom";
+export interface WaveSignal { name: string; wave: string; data?: string[] }
+export interface WaveInput { signal: WaveSignal[] }
+
+const MAX = 4096;
+export const MAX_DIAGRAM_REPLY = 80000;
+export const MAX_DIAGRAMS_PER_REPLY = 4;
+const DIAGRAM_OPEN = /^ {0,3}(`{3,8}|~{3,8})[ \t]*(mermaid|wavedrom)[ \t]*\r?$/i;
+
+export function diagramFenceCount(text: string): number {
+  // The Markdown pre-node may begin mid-line (for example immediately after a
+  // list marker). Match the actual whole opening line both here and at render.
+  return (text.match(new RegExp(DIAGRAM_OPEN.source, "gmi"))?.length ?? 0);
+}
+const LABEL = /^[\p{L}\p{N} _.+\-/%:、。・（）()]{1,64}$/u;
+const suspicious = /(?:https?:|data:|javascript:|\/\/|www\.)/i;
+const safeLabel = (text: unknown): text is string => typeof text === "string" && LABEL.test(text) && !suspicious.test(text);
+const id = "[A-Za-z][A-Za-z0-9_]{0,23}";
+const endpoint = new RegExp(`^(${id})(?:\\["([^"]+)"\\]|\\("([^"]+)"\\)|\\{"([^"]+)"\\})?$`);
+const reserved = /^(?:end|subgraph|direction|click|link|style|linkstyle|class|classdef|graph|flowchart)$/i;
+
+// Intentionally support one flowchart subset, not Mermaid directives, rich text or other grammars.
+export function validFlow(source: string): boolean {
+  if (source.length > MAX) return false;
+  const rows = source.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (rows.length < 2 || rows.length > 34 || !/^flowchart (LR|RL|TB|TD|BT)$/.test(rows[0])) return false;
+  const nodes = new Set<string>();
+  function node(raw: string): boolean {
+    const m = endpoint.exec(raw.trim());
+    if (!m || reserved.test(m[1])) return false;
+    nodes.add(m[1]);
+    const label = m[2] ?? m[3] ?? m[4];
+    return label === undefined || safeLabel(label);
+  }
+  let edges = 0;
+  for (const line of rows.slice(1)) {
+    // Whitelist, no comments, styling, HTML, image directives, or literal escaping.
+    const pieces = line.split(" --> ");
+    if (pieces.length === 1) {
+      if (!node(line) || !/["\]})]$/.test(line)) return false;
+      continue;
+    }
+    if (pieces.length !== 2 || !node(pieces[0])) return false;
+    const right = /^\|([^|]+)\|\s*(.+)$/.exec(pieces[1]);
+    if (right ? !safeLabel(right[1]) || !node(right[2]) : !node(pieces[1])) return false;
+    if (++edges > 24) return false;
+  }
+  return nodes.size > 0 && nodes.size <= 18;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype;
+}
+
+export function parseWave(source: string): WaveInput | null {
+  if (source.length > MAX) return null;
+  try {
+    const root: unknown = JSON.parse(source);
+    if (!record(root) || Object.keys(root).length !== 1 || !Object.prototype.hasOwnProperty.call(root, "signal") ||
+        !Array.isArray(root.signal) || root.signal.length < 1 || root.signal.length > 8) return null;
+    const signal: WaveSignal[] = [];
+    for (const lane of root.signal) {
+      if (!record(lane) || !Object.keys(lane).every(key => ["name", "wave", "data"].includes(key)) ||
+          !safeLabel(lane.name) || typeof lane.wave !== "string" ||
+          !/^[01pPnN=xz23456789hHlL][01.pPnN=xz23456789hHlL]{0,39}$/.test(lane.wave) ||
+          (lane.data !== undefined && (!Array.isArray(lane.data) || lane.data.length > 16 ||
+                                        !lane.data.every(safeLabel)))) return null;
+      signal.push({ name: lane.name, wave: lane.wave, ...(lane.data ? { data: [...lane.data] as string[] } : {}) });
+    }
+    return { signal };
+  } catch { return null; }
+}
+
+/** Match a closed top-level fence as well as the Markdown parser's code node. */
+export function closedDiagramFence(text: string, start: number, end: number, kind: DiagramKind, remaining: number): boolean {
+  if (remaining <= 0 || text.length > MAX_DIAGRAM_REPLY || end <= start || end - start > MAX + 80) return false;
+  const lineStart = start > 0 ? text.lastIndexOf("\n", start - 1) + 1 : 0;
+  if (!/^ {0,3}$/.test(text.slice(lineStart, start))) return false;
+  const raw = text.slice(lineStart, end);
+  const lines = raw.split(/\r?\n/);
+  const open = DIAGRAM_OPEN.exec(lines[0]);
+  if (!open || open[2].toLowerCase() !== kind || lines.length < 3) return false;
+  const close = /^ {0,3}(`{3,16}|~{3,16})[ \t]*$/.exec(lines[lines.length - 1]);
+  if (!close || close[1][0] !== open[1][0] || close[1].length < open[1].length) return false;
+  return diagramFenceCount(text.slice(0, lineStart)) < remaining;
+}
