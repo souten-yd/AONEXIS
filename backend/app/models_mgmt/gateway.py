@@ -26,7 +26,7 @@ import secrets
 import time
 import uuid
 from weakref import WeakValueDictionary
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 import httpx
 from app.http_tls import shared_ssl_context
@@ -192,7 +192,7 @@ def _selected_runtime() -> str:
         return ""
 
 
-def resolve_instance(model: str) -> dict:
+def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = None) -> dict:
     """モデル名(alias)から転送先インスタンスを決める。llama.cpp / Strata を区別しない。
 
     AUTO_MODEL・未指定・未登録のときは、Models で選んだランタイム（共通設定の
@@ -220,6 +220,8 @@ def resolve_instance(model: str) -> dict:
             # Maya-S is only woken when it is the selected runtime.
             and (i.get("runtime") != "maya-s" or i.get("loaded") or selected == "maya-s")
         ]
+        if eligible is not None:
+            llms = [i for i in llms if eligible(i)]
         preferred = [i for i in llms if i.get("runtime") == selected]
         from app.models_mgmt.runtime_policy import prefer_models
         preferred = prefer_models(preferred, selected)
