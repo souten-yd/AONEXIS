@@ -189,3 +189,26 @@ def test_dedupe_queries_by_embedding_and_lexical():
     hist2: list = []
     kept3, _ = run(rr.dedupe_queries(["python package manager comparison", "python package manager comparison"], hist2, None))
     assert len(kept3) == 1
+
+
+def test_user_selected_academic_only_is_not_removed_by_query_heuristic():
+    # This public question is scholarly despite not matching the built-in
+    # words, and the owner explicitly selected the academic-only source.
+    query = "Empirical studies comparing cross-company and within-company software effort and Web cost estimation"
+    from app.workflows.research_relevance import is_academic_question
+
+    assert not is_academic_question(query)
+    complete, _, academic, fetch = _harness([])
+    web_calls = []
+
+    async def unavailable_web(q, limit):
+        web_calls.append(q)
+        return []
+
+    result = run(run_deep_research(query, complete=complete, web_search=unavailable_web, academic_search=academic,
+                                  page_fetch=fetch, verify=False, search_mode=True,
+                                  requested_source_types=["academic"], max_rounds=2))
+    assert result["research"]["academic_gated"] is False
+    assert result["research"]["plan"]["source_types"] == ["academic"]
+    assert result["sources"] and {row["source"] for row in result["sources"]} == {"openalex"}
+    assert not web_calls
