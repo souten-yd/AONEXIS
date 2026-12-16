@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from app.workflows.research_scale import DEEP_CALLS
 from app.workflows.source_url import canonical_url
 
 Complete = Callable[..., Awaitable[str]]
@@ -600,7 +601,7 @@ async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
     progress: Progress | None = None,
-    max_rounds: int = 4, max_search_calls: int = 24,
+    max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None,
     initial_sources: list[dict] | None = None,
@@ -653,7 +654,7 @@ async def run_deep_research(
 
     from app.workflows.research_verify import BudgetLedger
 
-    ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
+    ledger = BudgetLedger(max_search_calls, verify=verify)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
     if search_mode and not plan_override and "web" in (requested_source_types or ["web"]):
@@ -906,7 +907,10 @@ async def run_deep_research(
             pending = [f"{query} limitations counter evidence", f"{query} implementation architecture integration"]
         if ledger.left(stage) <= 0:
             stop_reason = "search_budget"
-            coverage_limits.append(f"検索呼び出し上限 {max_search_calls}件へ到達（検証の段の予約 {sum(ledger.alloc[k] for k in ('gap_fill', 'contradiction'))}件を除く）")
+            reserved = max_search_calls - ledger.total_used
+            coverage_limits.append(
+                f"探索枠を使い切りました（探索で{ledger.total_used}回使用、検証用に{reserved}回確保、合計上限{max_search_calls}回）"
+            )
             break
 
     if not source_by_key:

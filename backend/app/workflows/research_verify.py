@@ -52,26 +52,29 @@ COLLECT_STAGES = ("overview", "quantitative", "origin")
 VERIFY_STAGES = ("gap_fill", "contradiction")
 
 
-def allocate_budget(total: int) -> dict[str, int]:
-    """合計 total を重みの比で分ける（最大剰余法。合計は必ず total）。total が小さいときは検証の段へ予約しない。"""
-    if total < 10:
+def allocate_budget(total: int, *, verify: bool = True) -> dict[str, int]:
+    """従来の配分を最大剰余法で求め、増枠分は収集に割り当てる。"""
+    if not verify or total < 10:
         pool = {k: 0 for k in BUDGET_WEIGHTS}
         pool["overview"] = max(0, total)
         return pool
     weight = sum(BUDGET_WEIGHTS.values())
-    raw = {k: total * v / weight for k, v in BUDGET_WEIGHTS.items()}
+    # 詳細48・徹底72では従来の24・36回分の検証枠を維持。24回以下は従来通り。
+    base = min(total, max(weight, total // 2))
+    raw = {k: base * v / weight for k, v in BUDGET_WEIGHTS.items()}
     out = {k: int(v) for k, v in raw.items()}
-    for k in sorted(raw, key=lambda k: raw[k] - out[k], reverse=True)[: total - sum(out.values())]:
+    for k in sorted(raw, key=lambda k: raw[k] - out[k], reverse=True)[: base - sum(out.values())]:
         out[k] += 1
+    out["overview"] += total - base  # 収集3段で共有
     return out
 
 
 class BudgetLedger:
     """検索の回数の台帳。収集の段は互いに貸し借りできるが、検証の段（不足の補完・矛盾と反証）の予約には手を付けない。"""
 
-    def __init__(self, total: int) -> None:
+    def __init__(self, total: int, *, verify: bool = True) -> None:
         self.total = total
-        self.alloc = allocate_budget(total)
+        self.alloc = allocate_budget(total, verify=verify)
         self.used = {k: 0 for k in BUDGET_WEIGHTS}
 
     def left(self, stage: str) -> int:

@@ -2220,9 +2220,9 @@ export default function AssistantChat() {
                     <span className="mb-1 block text-xs text-zinc-500">Deep Research 検索深度</span>
                     <select value={deepDepth} onChange={(event) => setDeepDepth(event.target.value)} className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm">
                       <option value="quick">クイック · 2周 / 8検索</option>
-                      <option value="standard">標準 · 3周 / 16検索</option>
-                      <option value="deep">詳細 · 4周 / 24検索</option>
-                      <option value="exhaustive">徹底 · 最大6周 / 36検索</option>
+                      <option value="standard">標準 · 3周 / 24検索</option>
+                      <option value="deep">詳細 · 4周 / 48検索</option>
+                      <option value="exhaustive">徹底 · 最大6周 / 72検索</option>
                     </select>
                   </label>
                   <label className="block">

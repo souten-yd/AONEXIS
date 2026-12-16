@@ -134,7 +134,7 @@ _ARRAY_KEYS = {"inputs", "extractors", "sources"}
 RECOMMENDED_CONFIG: dict[str, Any] = {
     "retry_count": 1, "retry_wait": 1, "node_timeout": 60, "on_error": "stop",
     "max_results": 8, "top_k": 4, "top_n": 5, "limit": 100,
-    "parallel": 3, "max_rounds": 3, "max_search_calls": 16,
+    "parallel": 3, "max_rounds": 3, "max_search_calls": 24,
 }
 
 EXECUTOR_DEFAULTS: dict[str, Any] = {

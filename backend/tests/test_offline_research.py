@@ -406,7 +406,7 @@ def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin
     secret_conv = _new_conversation(admin_client, confidential=True)["id"]
     started = []
 
-    async def fake_start_job(db, conv_id, body, owner, history, user_msg_id, assistant_id, archives):
+    async def fake_start_job(db, conv_id, body, owner, history, user_msg_id, assistant_id, archives, guard):
         started.append((body.base_url, body.model))
         return {"job_id": "x"}
 

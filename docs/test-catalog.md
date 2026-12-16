@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 457 ファイル、5233 テスト（目的の未記入 7 ファイル）
+- backend: 458 ファイル、5242 テスト（目的の未記入 7 ファイル）
 - E2E: 220 spec、572 テスト
 
 ## backend（backend/tests）
@@ -939,6 +939,18 @@
 - `test_auto_mode_lets_the_model_hand_work_to_opencode` — 「自動」では、作業の依頼かどうかを会話の LLM が判断し、OpenCode に任せる道具を呼んだら同じ回答の枠のまま
 - `test_hand_off_without_a_project_asks_the_user_to_choose_one` — 作業フォルダが決まっていなければ移らない（新しいプロジェクトを勝手に作らない）。選んで送り直すよう伝えさせる。
 - `test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice` — 添付や声は自動委譲しない。画像対応モデルへ添付する場合は本人がOpenCodeを明示して送る。
+
+### backend/tests/test_chat_update_gate.py
+
+目的: Synthetic chat admission and detached updater coverage; no real service actions.
+
+- `test_two_readers_exclude_a_different_process_until_both_finish`
+- `test_busy_update_never_changes_checkout_or_restarts`
+- `test_update_rejects_send_before_writing_and_preserves_queued_draft`
+- `test_shutdown_and_explicit_stop_have_different_messages`
+- `test_workers_forward_the_service_config`
+- `test_accepted_chat_keeps_updater_out_until_job_finishes`
+- `test_update_rechecks_checkout_after_wait_and_before_switch`
 
 ### backend/tests/test_chatflow.py
 
@@ -1932,6 +1944,8 @@
 - `test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report` — 弱い文があれば一度だけ直させ、弱い文が減ったときだけ採る。残りは末尾に並べる。
 - `test_synthesize_writes_sections_in_parallel_and_keeps_order` — 目的: 章の執筆が llm_parallel 本まで同時に走り、結果は入れた順に並び、1 章の失敗で全体が止まらない。
 - `test_synthesize_never_leaves_letter_citation_marks` — 目的: 実レポートに混じった [RD]・[RA]・[R12] のような英字の出典の印を、生成の後処理で直す（[n] の数字だけにする）。
+- `test_search_budget_preserves_followup_and_reports_actual_collection`
+- `test_exhaustive_search_budget_and_custom_limit`
 
 ### backend/tests/test_dev_check.py
 
@@ -9202,7 +9216,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 677・試験 5805・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 433）
+- 試験ファイル 678・試験 5814・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9259,7 +9273,7 @@
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
-| `features-registry` | 10 | 20 |
+| `features-registry` | 10 | 21 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
@@ -9276,7 +9290,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 105 |
+| `self-update` | 4 | 106 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9284,7 +9298,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 52 |
+| `workflows` | 35 | 53 |
 
 試験の無い機能: `memory`
 
