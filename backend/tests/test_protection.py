@@ -649,7 +649,7 @@ def test_cold_private_chat_cancel_leaves_terminal_row(client, monkeypatch):
 
     monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda _: Provider())
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(cp._run_chat_job(SimpleNamespace(id="job-fixture", owner_user_id=None), msg, conv, [], {
+        asyncio.run(cp._run_chat_job(SimpleNamespace(id="job-fixture", owner_user_id=None, cancel_requested=True), msg, conv, [], {
             "submitted_confidential": True, "base_url": LOCAL[0], "model": LOCAL[1]}))
     with SessionLocal() as db:
         assert db.get(ChatMessage, msg).status == "canceled"
