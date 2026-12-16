@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.diagnostics import journal, recorder, selftest, store
+from app.diagnostics import journal, recorder, research, selftest, store
 
 _KEYWORD = (r"(?:[\w.-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|apikey|auth|cookie|session|credential|"
             r"private[_-]?key|signature|key)[\w.-]*|sig)")
@@ -289,6 +289,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "malware_scan": _malware_scan(),
         "load": _load_summary(min(hours, 24.0)),
         "llm_usage": _llm_usage(min(hours, 24.0)),
+        "deep_research": research.summarize(events),
     }
     if include_tests:
         data["tests"] = selftest.run_tests()
@@ -441,6 +442,20 @@ def to_markdown(data: dict) -> str:
         if idle["releases"] or idle["reread_30m"]:
             out += ["", f"### アイドル解放の影（解放はそのまま。{idle['releases']} 回解放・うち伸ばすべきだった {idle['would_extend']} 回・"
                         f"5 分以内に読み直し {idle['reread_5m']} 回・30 分以内 {idle['reread_30m']} 回）"]
+    deep = data.get("deep_research")
+    if deep and deep["records"]:
+        out += ["", "## Deep Research 追加探索（内容なし）", "",
+                f"- 記録 {deep['records']} 件、追加の台帳消費 {deep['additional_calls']}、"
+                f"充足率改善 {deep['improved_runs']} 件"]
+        for title, field in (("実施結果", "dispositions"), ("資料種別", "source_kinds"),
+                             ("不足の種類", "gap_kinds")):
+            if deep[field]:
+                out.append(f"- {title}: " + "、".join(
+                    f"{key} {count}" for key, count in sorted(deep[field].items())))
+        for row in deep["recent"][:10]:
+            out.append(f"- {row['disposition']}: 充足率 {row['before_percent']}% → {row['after_percent'] if row['after_percent'] is not None else '未評価'}"
+                       f"、必須不足 {row['required_gaps']}、矛盾 {row['conflicts']}"
+                       f"、追加 {row['additional_calls']}")
     if data.get("tests"):
         t = data["tests"]
         out += ["", f"## テスト: {t.get('summary') or t.get('exit_code')}", ""] + [f"- {line}" for line in t.get("failed", [])[:20]]
