@@ -13,7 +13,13 @@ from pathlib import Path
 from app.security import malware_scan
 
 # Increment when the receipt can no longer be reused with the scan policy.
-SCAN_VERSION = 1
+SCAN_VERSION = 2
+# “Not inspected” is not “no findings”. Keep the rule local to registration.
+INCOMPLETE_RULES = frozenset({
+    "unreadable", "pickle-unreadable", "pickle-no-pickle", "pickle-too-large",
+    "pickle-unresolved-import", "pickle-partial", "safetensors-malformed",
+    "gguf-malformed", "gguf-template-large", "python-too-large", "python-unparseable",
+})
 MAX_ENTRIES = 4096
 
 
@@ -83,6 +89,8 @@ def _inventory(roots: tuple[Path, ...], visit: Callable[[Path, int], None] | Non
     for path in roots:
         with _root(path) as fd:
             walk(path, fd, 0)
+        if time.monotonic() > deadline:
+            raise RegistrationScanError("モデルフォルダの検査が時間上限を超えました")
     return digest.hexdigest(), files
 
 
@@ -104,7 +112,10 @@ def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict |
         def inspect(path: Path, fd: int) -> None:
             stable = Path(f"/proc/{os.getpid()}/fd/{fd}")
             results.append(malware_scan.scan_file(stable, label=path.name, clamav_timeout=10))
-            results[-1].path = str(path)
+            result = results[-1]
+            result.path = str(path)
+            if any(f.rule in INCOMPLETE_RULES for f in result.findings):
+                result.add("blocked", "registration-inspection-incomplete", "登録に必要な形式別検査を完了できませんでした")
 
         scanned, _ = _inventory(roots, inspect)
         current, _ = _inventory(roots)
@@ -114,10 +125,10 @@ def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict |
         raise RegistrationScanError("モデルフォルダを検査できません。内容と権限を確認してください") from exc
 
     malware_scan.record_local_registration(source, results)
-    failed = next((r for r in results if r.verdict == "blocked" or any(f.rule == "unreadable" for f in r.findings)), None)
+    failed = next((r for r in results if r.verdict == "blocked"), None)
     if failed:
         raise RegistrationScanError(
-            f"モデルを登録できませんでした: {failed.name} に危険な内容、または読み取れない箇所があります。"
+            f"モデルを登録できませんでした: {failed.name} は危険な内容を含むか、必要な検査を完了できませんでした。"
             "元のファイルは移動・削除していません。検査結果は診断で確認できます。")
     return {"version": SCAN_VERSION, "fingerprint": fingerprint, "files": len(results),
             "verdict": "warn" if any(r.verdict == "warn" for r in results) else "ok",

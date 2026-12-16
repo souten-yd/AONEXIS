@@ -78,3 +78,22 @@ def test_scan_reads_only_original_inode_after_path_swap(tmp_path, monkeypatch):
     with pytest.raises(model_intake.RegistrationScanError):
         model_intake.check_registration((model,), source="test")
     assert outside.read_text() == '{"unrelated":true}'
+
+
+@pytest.mark.parametrize("filename, content", [
+    ("weights.safetensors", b"not a safetensors header"),
+    ("weights.gguf", b"not a GGUF header"),
+    ("weights.pt", b"not a checkpoint"),
+    ("modeling_example.py", b"def incomplete("),
+])
+def test_uninspectable_model_file_is_not_accepted(tmp_path, monkeypatch, filename, content):
+    artifact = tmp_path / filename
+    artifact.write_bytes(content)
+    recorded = []
+    monkeypatch.setattr(malware_scan, "record_local_registration", lambda _, results: recorded.extend(results))
+    monkeypatch.setattr(malware_scan, "clamav_scan", lambda *_a, **_kw: ("not-installed", ""))
+    with pytest.raises(model_intake.RegistrationScanError, match="必要な検査"):
+        model_intake.check_registration((tmp_path,), source="test")
+    assert artifact.read_bytes() == content
+    assert recorded[0].verdict == "blocked"
+    assert any(f.rule == "registration-inspection-incomplete" for f in recorded[0].findings)
