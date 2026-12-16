@@ -522,3 +522,19 @@ def test_exhaustive_search_budget_and_custom_limit():
     assert BudgetLedger(72).left("overview") >= 55  # 下見 + 6周分
     assert BudgetLedger(72).left("gap_fill") == 13
     assert BudgetLedger(72).left("contradiction") == 3
+
+
+def test_synthesis_progress_does_not_count_truncated_drafts_as_complete():
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, _synthesize
+
+    async def incomplete(*_args, **_kwargs):
+        return "## 章\n\n出力継続が必要です。[1]"
+
+    observed = []
+    _, metrics = run(_synthesize(
+        "synthetic truncated", DeepPlan(objective="test", sub_questions=["a", "b"], search_queries=["q", "q2"]),
+        [{"title": "Public frozen source", "url": "https://example.test", "source": "web", "snippet": "synthetic evidence"}],
+        DeepAssessment(), [], incomplete, edit_pass=False, max_report_tokens=3072,
+        section_progress=lambda n, d: observed.append((n, d)),
+    ))
+    assert observed == [(0, 6)] and metrics["completed_sections"] == 0

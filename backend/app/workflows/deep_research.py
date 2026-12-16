@@ -441,21 +441,22 @@ async def _synthesize(
                 continuation_count += 1
         return merged, complete_marker, requested
 
-    sections_written = 0
+    completed_sections = 0
     if section_progress:
         section_progress(0, len(section_specs))
 
     async def safe_section(title: str, instruction: str) -> tuple[str, bool, int] | None:
         # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
-        nonlocal sections_written
+        nonlocal completed_sections
         for _ in range(2):
             try:
                 result = await write_section(title, instruction)
             except Exception:  # noqa: BLE001
                 continue
-            sections_written += 1
-            if section_progress:
-                section_progress(sections_written, len(section_specs))
+            if result[1]:  # A returned draft without the completion marker is still incomplete.
+                completed_sections += 1
+                if section_progress:
+                    section_progress(completed_sections, len(section_specs))
             return result
         return None
 
@@ -471,6 +472,9 @@ async def _synthesize(
             if again[1]:
                 results[0] = (again[0], True, results[0][2] + again[2])
                 summary_repaired = True
+                completed_sections += 1
+                if section_progress:
+                    section_progress(completed_sections, len(section_specs))
         except Exception:  # noqa: BLE001
             pass
     sections: list[str] = []

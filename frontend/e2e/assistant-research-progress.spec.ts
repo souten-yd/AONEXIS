@@ -45,7 +45,15 @@ for (const width of [320, 1280]) {
     await expect(card.locator('[data-research-stage="collection"]')).toContainText("6/24");
     await expect(card.locator('[data-research-stage="analysis"] progress')).toBeVisible();
     await expect(card.locator('[data-research-stage="analysis"] progress')).not.toHaveAttribute("value", /.+/);
+    send?.(JSON.stringify({ type: "progress", ...record("synthesize_sections",
+      { stage: "analysis", completed: 0, total: 6, unit: "sections", revision: 5 }) }));
+    await expect(card.locator('[data-research-stage="analysis"]')).toContainText("完結した章 0/6");
+    send?.(JSON.stringify({ type: "progress", ...record("verify_judged",
+      { stage: "verification", completed: 2, total: 3, unit: "claims", revision: 6 }) }));
+    await expect(card.locator('[data-research-stage="analysis"]')).toContainText("工程終了");
+    await expect(card.locator('[data-research-stage="verification"]')).toContainText("初回判定 2/3");
+    await expect(card).toContainText("根拠を確認できなかったものも含みます");
     send?.(JSON.stringify({ type: "done", status: "canceled" }));
-    await expect(card.locator('[data-research-stage="analysis"]')).toContainText("中断");
+    await expect(card.locator('[data-research-stage="verification"]')).toContainText("中断");
   });
 }

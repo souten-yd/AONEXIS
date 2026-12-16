@@ -13,6 +13,7 @@ const phases: Record<string, Stage> = {
   synthesize: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
 };
 const unitLabels: Record<string, string> = { steps: "工程", search_calls: "台帳単位", sections: "章", claims: "件" };
+const countPrefix: Record<string, string> = { search_calls: "探索枠 ", sections: "完結した章 ", claims: "初回判定 " };
 
 function revision(event: ResearchProgress): number {
   const raw = event.details?.research_progress as { revision?: unknown } | undefined;
@@ -65,17 +66,20 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
       <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>
+      {seen.get("verification")?.count && (
+        <p className="mt-0.5 text-[11px] text-zinc-500">判定数には、根拠を確認できなかったものも含みます。</p>
+      )}
       <ol className="mt-2 grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
         {STAGES.map(([id, label], idx) => {
           const value = seen.get(id);
           const done = Boolean(value?.complete || (value && (success || STAGES.findIndex(([x]) => x === current) > idx)));
           const active = current === id && Boolean(streaming) && !done;
           const count = value?.count;
-          const state = terminal && current === id && !done ? "中断" : done ? "完了" : active ? "実行中" : success ? "未実施" : current === undefined && idx === 0 && streaming ? "開始待ち" : "待機";
+          const state = terminal && current === id && !done ? "中断" : done ? (id === "analysis" || id === "verification" ? "工程終了" : "完了") : active ? "実行中" : success ? "未実施" : current === undefined && idx === 0 && streaming ? "開始待ち" : "待機";
           return (
             <li className="min-w-0" key={id} data-research-stage={id}>
               <div className="flex flex-wrap justify-between gap-x-2 text-[11px]"><span>{label}</span>
-                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{count ? `${count.unit === "search_calls" ? "探索枠 " : ""}${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</span>
+                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{count ? `${countPrefix[count.unit] ?? ""}${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</span>
               </div>
               {(count || active) && <progress aria-label={label} className="block h-1.5 w-full accent-accent-500 motion-reduce:transition-none"
                 value={count?.done} max={count?.total} />}

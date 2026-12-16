@@ -248,10 +248,15 @@ def test_time_budget_not_count_decides_not_checked_and_important_claims_go_first
 
 
 def test_uncited_and_unfetched_claims_are_decided_without_llm_even_over_budget():
+    progress = []
     out = run(rv.verify_report("この方式は一般に広く使われていると言われている。\n\nこの複合膜は 44 dB の遮蔽効果を示す。[1]", [{"title": "t", "url": "u", "snippet": "短い"}],
-                               complete=None, time_budget_s=0))
+                               complete=None, time_budget_s=0,
+                               emit=lambda phase, label, **details: progress.append((phase, details))))
     assert out["counts"][rv.NOT_CHECKED] == 0 and out["counts"]["not_found"] == 1 and out["counts"]["unverifiable"] == 1
     assert all(c["reasons"] and all(c["reasons"]) for c in out["claims"])
+    # The first-pass progress counts verdicts, not successful evidence matches.
+    assert ("verify_judged", {"claims_done": 2, "claims_total": 2}) in progress
+    assert out["counts"]["supported"] == 0
 
 
 def test_llm_failures_are_counted_marked_and_reach_gate_and_report():
