@@ -13,8 +13,8 @@ def test_reuse_only_unchanged_files(tmp_path, monkeypatch):
     config.write_text("{}")
     calls = []
     monkeypatch.setattr(malware_scan, "record_local_registration", lambda *_: None)
-    monkeypatch.setattr(malware_scan, "scan_file", lambda p: (
-        calls.append(p) or malware_scan.ScanResult(str(p), p.name)))
+    monkeypatch.setattr(malware_scan, "scan_file", lambda p, label, **_: (
+        calls.append(p.resolve()) or malware_scan.ScanResult(str(p), label)))
     initial = model_intake.check_registration((model,), source="test")
     assert model_intake.check_registration((model,), source="test", previous=initial) == initial
     assert calls == [config]
@@ -52,9 +52,29 @@ def test_does_not_follow_links(tmp_path):
 def test_denies_change_while_scanning(tmp_path, monkeypatch):
     p = tmp_path / "config.json"
     p.write_text("{}")
-    def scan(path):
+    def scan(path, **_):
         path.write_text('{"changed":true}')
         return malware_scan.ScanResult(str(path), path.name)
     monkeypatch.setattr(malware_scan, "scan_file", scan)
     with pytest.raises(model_intake.RegistrationScanError, match="検査中"):
         model_intake.check_registration((tmp_path,), source="test")
+
+
+def test_scan_reads_only_original_inode_after_path_swap(tmp_path, monkeypatch):
+    model = tmp_path / "model"
+    model.mkdir()
+    cfg = model / "config.json"
+    cfg.write_text('{"original":true}')
+    outside = tmp_path / "outside"
+    outside.write_text('{"unrelated":true}')
+
+    def scan(stable, **_):
+        cfg.rename(model / "moved")
+        cfg.symlink_to(outside)
+        assert stable.read_text() == '{"original":true}'
+        return malware_scan.ScanResult(str(stable), cfg.name)
+
+    monkeypatch.setattr(malware_scan, "scan_file", scan)
+    with pytest.raises(model_intake.RegistrationScanError):
+        model_intake.check_registration((model,), source="test")
+    assert outside.read_text() == '{"unrelated":true}'
