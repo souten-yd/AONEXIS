@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 458 ファイル、5242 テスト（目的の未記入 7 ファイル）
+- backend: 464 ファイル、5265 テスト（目的の未記入 7 ファイル）
 - E2E: 220 spec、572 テスト
 
 ## backend（backend/tests）
@@ -5755,6 +5755,26 @@
 - `test_stops_after_two_rounds_without_new_notes_ignoring_self_score`
 - `test_continuation_joins_mid_sentence_and_truncated_summary_is_rewritten`
 
+### backend/tests/test_research_coverage_policy.py
+
+目的: 目的: 追加探索の純粋判定を検証する。 評価: 証拠の有効性、境界値、探索枠、許可、停止条件を合成入力で確認。 対象: file:backend/app/workflows/research_coverage_policy.py 根拠: 2026-12-16 利用者依頼。運用前に概念検証し、際限のない追加調査を防ぐ。
+
+- `test_exact_threshold_and_no_document_floor`
+- `test_partial_and_duplicate_never_complete`
+- `test_essential_gap_even_when_aggregate_suffices`
+- `test_conflict_does_not_disappear_with_copies`
+- `test_hard_stops_no_calls`
+- `test_calls_bounded_by_round_and_exploration_ledger`
+- `test_invalid_inputs_fail`
+
+### backend/tests/test_research_diagnostics.py
+
+目的: 目的: Deep Research 診断の内容漏洩防止と一括抽出を確認する。 対象: file:backend/app/diagnostics/research.py
+
+- `test_record_uses_existing_bounded_store_only_for_explicit_nonprivate`
+- `test_report_summary_revalidates_each_event_drops_unexpected_fields_and_caps_samples`
+- `test_existing_admin_export_includes_redacted_research_json_and_markdown`
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -5788,6 +5808,39 @@
 - `test_stackexchange_site_names_key_and_read`
 - `test_xda_stays_on_searxng_and_confidential_conversations_do_not_connect`
 - `test_settings_group_save_test_and_delete`
+
+### backend/tests/test_research_gap_claim_prototype.py
+
+目的: 目的: 補足探索の永続単回予約を隔離 SQLite で検証。 対象: file:backend/app/workflows/research_gap_claim_prototype.py
+
+- `test_reconnect_retry_and_concurrent_workers_claim_only_once`
+- `test_cancel_expiry_foreign_and_invalid_time`
+- `test_ambiguous_db_and_nested_transaction_deny`
+
+### backend/tests/test_research_gap_diagnostics.py
+
+目的: 目的: 自動の補足探索と管理者向けの内容なし診断をつなぐ。 評価: 合成検索の前後比較、探索回数、保護時・情報源別の制約。 対象: file:backend/app/workflows/research_gap_diagnostics.py
+
+- `test_gap_then_diagnostic_uses_only_authorized_callbacks_and_keeps_no_raw_data`
+
+### backend/tests/test_research_gap_executor.py
+
+目的: 目的: 根拠不足を補う自動探索の上限・認可・停止を模擬経路で確認。 対象: file:backend/app/workflows/research_gap_executor.py
+
+- `test_private_and_budget_with_concurrency`
+- `test_revocation_mid_run`
+- `test_timeout_consumes_attempt_but_blocks_next`
+- `test_missing_route_and_existing_cancellation`
+- `test_public_label_alone_does_not_authorize_external_and_revocation_drops_output`
+- `test_unknown_fabricated_or_secondary_anchor`
+
+### backend/tests/test_research_gap_holdout.py
+
+目的: 目的: 架空の書庫で根拠評価・補足探索・診断の境界を検証。 対象: file:backend/app/workflows/research_gap_executor.py
+
+- `test_fixed_corpus`
+- `test_wrong_or_unknown_version_does_not_earn_partial_credit_or_fake_conflict`
+- `test_frozen_corpus_execution`
 
 ### backend/tests/test_research_linkage.py
 
@@ -9216,7 +9269,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 678・試験 5814・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
+- 試験ファイル 684・試験 5837・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9268,11 +9321,11 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 53 |
+| `assistant` | 7 | 58 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
-| `diagnostics` | 3 | 13 |
+| `diagnostics` | 3 | 14 |
 | `features-registry` | 10 | 21 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |

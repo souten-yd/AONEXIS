@@ -15,9 +15,9 @@ from app.workflows.research_verify import BudgetLedger, VERIFY_STAGES
 
 FACETS = (Facet("limit", 3, True), Facet("placement", 1))
 OLD = VisibleSource(1, "manual-r1", "Revision 1 permits a seven-unit load.", False)
-ABSTRACT = VisibleSource(2, "synopsis-r2", "The shield belongs on the inner bay.", False)
-MANUAL = VisibleSource(3, "manual-r2", "Revision 2 allows a five-unit load.", True)
-ERRATA = VisibleSource(4, "errata-r2", "Revision 2 permits only four units.", True)
+ABSTRACT = VisibleSource(2, "synopsis-r2", "The shield belongs on the inner bay.", False, frozenset({"placement"}))
+MANUAL = VisibleSource(3, "manual-r2", "Revision 2 allows a five-unit load.", True, frozenset({"limit"}))
+ERRATA = VisibleSource(4, "errata-r2", "Revision 2 permits only four units.", True, frozenset({"limit"}))
 
 
 def selected(*docs):
@@ -39,11 +39,17 @@ def test_fixed_corpus(docs, percent, required_gaps):
     assert bool(decision.conflicts) is (ERRATA in docs)
 
 
-def test_version_filter_is_callers_responsibility():
+def test_wrong_or_unknown_version_does_not_earn_partial_credit_or_fake_conflict():
     assert anchored_evidence(FACETS, (MANUAL,), selected(OLD)) is None
     mismatch = anchored_evidence(FACETS, (OLD,), selected(OLD))
     assert mismatch is not None
-    assert evaluate(FACETS, mismatch, Gate()).displayed_percent == 37
+    assert evaluate(FACETS, mismatch, Gate()).displayed_percent == 0
+    contested = anchored_evidence(FACETS, (OLD, MANUAL), (
+        Anchor("limit", OLD.ref, OLD.excerpt, "conflict"), *selected(MANUAL),
+    ))
+    assert contested is not None
+    decision = evaluate(FACETS, contested, Gate())
+    assert decision.displayed_percent == 75 and not decision.conflicts
 
 
 @pytest.mark.parametrize(("case", "expected", "spent"), [

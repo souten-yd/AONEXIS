@@ -142,6 +142,9 @@ class VisibleSource:
     lineage: str
     excerpt: str
     exact_primary: bool  # Derived by trusted caller; never supplied by the judge.
+    # Eligibility is claim-specific. Missing, stale or wrong-version proof
+    # must not be treated as secondary support or a real contradiction.
+    applicable_facets: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -164,7 +167,9 @@ def anchored_evidence(
         return None
     by_ref = {s.ref: s for s in sources}
     expected = {f.id for f in facets}
-    if len(sources) != len(by_ref):
+    if (len(sources) != len(by_ref)
+            or any(type(source.applicable_facets) is not frozenset
+                   or not source.applicable_facets <= expected for source in sources)):
         return None
     output = []
     from .research_coverage_policy import Support
@@ -175,6 +180,8 @@ def anchored_evidence(
                 or a.quote not in source.excerpt[:6000] or not a.quote.strip()
                 or a.verdict not in {"direct", "partial", "conflict"}):
             return None
+        if a.facet_id not in source.applicable_facets:
+            continue
         level = Support.DIRECT if a.verdict == "direct" and source.exact_primary is True else Support.PARTIAL
         output.append(Evidence(a.facet_id, source.lineage, level, a.verdict == "conflict"))
     return tuple(output)

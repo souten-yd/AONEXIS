@@ -128,7 +128,7 @@ class TestAnchors(unittest.TestCase):
 
         facets = (Facet("one", 3, True),)
         quote = "The synthetic example matches."
-        source = VisibleSource(1, "test-lineage", quote, False)
+        source = VisibleSource(1, "test-lineage", quote, False, frozenset({"one"}))
         self.assertIsNone(anchored_evidence(facets, (source,), (Anchor("one", 2, quote, "direct"),)))
         self.assertIsNone(anchored_evidence(facets, (source,), (Anchor("one", 1, "not in the source", "direct"),)))
         result = anchored_evidence(facets, (source,), (Anchor("one", 1, quote, "direct"),))
