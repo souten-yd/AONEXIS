@@ -28,7 +28,9 @@ def managed(monkeypatch, tmp_path):
     model = tmp_path / "Swift-model"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({"quantization_config": {"quant_method": "compressed-tensors"}}))
-    (model / "model-00001.safetensors").write_bytes(b"x" * 10)
+    header = b'{"sample":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+    header += b" " * (-len(header) % 8)
+    (model / "model-00001.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + b"\x00")
     drafter = tmp_path / "drafter"
     drafter.mkdir()
     (drafter / "config.json").write_text("{}")
@@ -123,7 +125,7 @@ def test_gpu_utilization_leaves_the_common_margin(managed):
 def test_inspect_folder_suggests_quantization(managed, tmp_path):
     model, _ = managed
     info = sly.inspect_folder(str(model))
-    assert info["safetensors_count"] == 1 and info["total_bytes"] == 10 and info["suggested_quantization"] == ""
+    assert info["safetensors_count"] == 1 and info["total_bytes"] == (model / "model-00001.safetensors").stat().st_size and info["suggested_quantization"] == ""
     quark = tmp_path / "quark"
     quark.mkdir()
     (quark / "config.json").write_text(json.dumps({"quantization_config": {"quant_method": "quark"}}))
