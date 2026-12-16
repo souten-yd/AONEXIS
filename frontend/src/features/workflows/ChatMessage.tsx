@@ -17,6 +17,7 @@ import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./Co
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
+import { ResearchProgressCard, isDeepPhase } from "./ResearchProgressCard";
 import { ClaimEvidence } from "./ClaimEvidence";
 import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
 
@@ -407,6 +408,8 @@ export function MessageBubble({
   }
   const replySources = [...(msg.sources ?? []), ...(!msg.streaming ? msg.knowledgeSources ?? [] : [])];
   const recommendations = onProceedRecommended && !msg.streaming ? extractPlanQuestions(msg.content) : [];
+  const showResearchProgress = (msg.answeredBy === "deep" || msg.plan?.mode === "deep" || isDeepPhase(msg.progress))
+    && (msg.streaming || msg.persistStatus === "canceled" || msg.persistStatus === "failed" || msg.persistStatus === "interrupted");
   const unsettled = !msg.streaming && (msg.persistStatus === "failed" || msg.persistStatus === "canceled" || msg.persistStatus === "interrupted")
     ? msg.persistStatus : null;
   const textEnd = msg.timeline?.length && msg.messageId ? inlineTextEnd(msg) : 0;
@@ -507,7 +510,8 @@ export function MessageBubble({
             )}
           </>
         )}
-        {msg.streaming && !msg.content && !msg.thinking && !msg.build && (
+        {showResearchProgress && <ResearchProgressCard events={msg.progress} status={msg.persistStatus} streaming={msg.streaming} />}
+        {!showResearchProgress && msg.streaming && !msg.content && !msg.thinking && !msg.build && (
           <p role="status" aria-label="回答を待っています" className="flex min-h-7 items-center gap-1">
             {msg.placeholder ? <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span> : [0, 1, 2].map((dot) => (
               <span key={dot} className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" style={{ animationDelay: `${dot * 180}ms` }} />
