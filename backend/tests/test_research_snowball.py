@@ -169,3 +169,69 @@ def test_integration_openalex_failure_does_not_fail_research():
 
     result = _run(snowball_mode=True, snowball_links=links)
     assert result["report"] and result["research"]["snowball"]["skipped_reason"] == "openalex_failed"
+
+
+def _policy(**overrides):
+    return rsn.policy_from_limits({f"dr_snowball_{k}": v for k, v in overrides.items()})
+
+
+def test_calibrated_profile_keeps_following_new_sources_even_with_high_overlap():
+    initial = _seeds(3)
+    known = _seeds(20)
+    calls = []
+    p = _policy(rounds=3, seeds=1, add=12, seed_budget=3, per_side=25)
+    async def links(doi, n):
+        calls.append((doi, n))
+        return {"backward": known + [_item(len(calls), "x")], "forward": []}
+
+    state = rsn.new_state()
+    for step in range(1, 4):
+        state, added = _once(known + initial, links, state, policy=p)
+        assert len(added) == 1
+        assert state["overlap"] > 0.7
+        assert not state["saturated"]
+        assert state["round_metrics"][-1]["added"] == 1
+    state, added = _once(known + initial, links, state, policy=p)
+    assert not added and state["skipped_reason"] == "round_budget"
+    assert len(calls) == state["seed_attempts"] == 3
+    assert all(n == 25 for _, n in calls)
+
+
+def test_calibrated_does_not_call_private_or_initial_seed_even_if_same_public_key():
+    calls = []
+    private = _seeds(1)[0]
+    result = _run(snowball_mode=True, snowball_policy=_policy(), snowball_links=_links(calls), initial_sources=[private])
+    assert result["research"]["snowball"] is not None
+    assert rsn.doi_of(private) not in calls
+    from app.security.offline import confidential_scope
+    with confidential_scope():
+        guarded = _run(snowball_mode=True, snowball_policy=_policy(seed_budget=40), snowball_links=_links(calls), initial_sources=[private])
+    assert guarded["research"]["snowball"]["skipped_reason"] == "protected"
+    assert rsn.doi_of(private) not in calls
+
+
+def test_calibrated_slow_branch_timeout_keeps_completed_results():
+    async def links(doi, n):
+        if doi.endswith("s0"):
+            return {"backward": [_item(1)], "forward": []}
+        await asyncio.sleep(5)
+        return {"backward": [], "forward": []}
+
+    p = rsn.Policy(3, 2, 10, 12, 15, 0.03)
+    state, added = _once(_seeds(2), links, policy=p)
+    assert len(added) == 1 and state["time_limited"] and state["seed_failures"] == 1
+    assert not state["saturated"]
+    state, added = _once(_seeds(2), links, state, policy=p)
+    assert not added and state["skipped_reason"] == "time_budget"
+
+
+def test_wider_range_is_bounded_and_override_takes_effect():
+    assert _policy(rounds=999, per_side=999, add=-9) == rsn.Policy(8, 5, 50, 1, 15, 60)
+    calls = []
+    async def links(doi, n):
+        calls.append(doi)
+        return {"backward": [_item(i) for i in range(12)], "forward": []}
+    state, added = _once(_seeds(9), links, policy=_policy(seeds=12, seed_budget=2, add=10))
+    assert len(calls) == 2 and len(added) == 10
+    state, added = _once(_seeds(9), links, state, policy=_policy(seeds=12, seed_budget=2, add=10))
+    assert not added and state["skipped_reason"] == "seed_budget"

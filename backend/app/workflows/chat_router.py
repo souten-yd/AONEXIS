@@ -316,7 +316,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
 
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
-    from app.workflows import research_keys
+    from app.workflows import research_keys, research_snowball
 
     limits = await asyncio.to_thread(research_keys.limits)
     # 段 5（dr_roles）: 段ごとのモデル。守る資料・秘密の会話ではローカルでないモデルは使わない。失敗したら今のモデルでやり直す
@@ -352,6 +352,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
             chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
+            snowball_policy=research_snowball.policy_from_limits(limits),
             snowball_mode=allow_public_sources and await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
             embed=_embed_texts if search_mode else None,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),

@@ -126,29 +126,40 @@ def _openalex_item(w: dict) -> dict:
 async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
     """OpenAlex の引用のたどり（Deep Research 段 2b・1 ホップ）。DOI の作品の後方（参考文献）と前方（被引用）を、
     それぞれ被引用数の多い順に最大 per_side 件。通信は _client（egress・秘密の会話では止まる）。キー不要。"""
+    from app.workflows.research_snowball import LinkBatch
+
     fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,abstract_inverted_index"
     base = "https://api.openalex.org/works"
     common = {"mailto": "research@example.com"}
+    out = LinkBatch(backward=[], forward=[])
     async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+        out.http_attempts += 1
         r = await client.get(base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
         if r.status_code >= 400:
             raise SearchError(f"OpenAlex エラー {r.status_code}")
         found = (r.json().get("results") or [None])[0]
         if not found:
-            return {"backward": [], "forward": []}
-        refs = [str(x).rsplit("/", 1)[-1] for x in (found.get("referenced_works") or [])][:50]
+            return out
+        raw_refs = found.get("referenced_works") or []
+        out.truncated_backward = len(raw_refs) > 50
+        refs = [str(x).rsplit("/", 1)[-1] for x in raw_refs[:50]]
         work_id = str(found.get("id") or "").rsplit("/", 1)[-1]
-        out: dict[str, list[dict]] = {"backward": [], "forward": []}
         if refs:
+            out.http_attempts += 1
             r = await client.get(base, params={"filter": "openalex:" + "|".join(refs), "sort": "cited_by_count:desc",
                                                "per-page": per_side, "select": fields, **common})
             if r.status_code < 400:
                 out["backward"] = [_openalex_item(w) for w in r.json().get("results", [])]
+            else:
+                out.provider_errors += 1
         if work_id:
+            out.http_attempts += 1
             r = await client.get(base, params={"filter": f"cites:{work_id}", "sort": "cited_by_count:desc",
                                                "per-page": per_side, "select": fields, **common})
             if r.status_code < 400:
                 out["forward"] = [_openalex_item(w) for w in r.json().get("results", [])]
+            else:
+                out.provider_errors += 1
     return out
 
 

@@ -12,6 +12,7 @@ import re
 
 from app.config import data_dir
 from app.security import keystore
+from app.workflows.research_snowball import POLICY_LIMITS
 
 FIELDS = ("reddit_client_id", "reddit_client_secret", "reddit_username", "stackexchange_key")
 
@@ -30,7 +31,7 @@ LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parall
           # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり（既定）・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
           "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
           "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0),
-          "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0)}   # dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）  # 名前: (最小, 最大, 既定)
+          "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0), **POLICY_LIMITS}   # dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）  # 名前: (最小, 最大, 既定)
 
 
 class ResearchKeyError(ValueError):

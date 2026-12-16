@@ -569,32 +569,42 @@ def _citation_view(outcome: dict) -> dict:
 
 
 async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, source_by_key: dict[str, dict], state: dict,
-                         links: Any, embed: Any, emit: Callable[..., None], round_number: int) -> None:
+                         links: Any, embed: Any, emit: Callable[..., None], round_number: int, *,
+                         policy: Any = None, eligible_keys: set[str] | None = None) -> int:
     """段 2b: 学術の問いか DOI つきの資料があるときだけ、引用をたどって関連する資料を加える（失敗しても調査は続ける）。"""
     from app.workflows import research_relevance as rr
     from app.workflows import research_snowball as rsn
 
+    from app.security import offline as _off
+    if _off.in_confidential_scope() or _off.external_research_blocked():
+        state["skipped_reason"] = "protected"
+        return 0
     sources = list(source_by_key.values())
     if not rsn.is_eligible(rr.is_academic_question(query), "academic" in plan.source_types and not academic_gated, sources):
         state["skipped_reason"] = "not_academic"
-        return
+        return 0
     if links is None:
         from app.workflows import external_search
 
         links = external_search.openalex_links
     emit("snowball", "引用をたどって関連する資料を探す", round_number)
     try:
-        items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key, embed=embed)
+        items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key, embed=embed,
+                                   policy=policy, eligible_keys=eligible_keys, source_slots=120-len(source_by_key))
     except Exception as exc:  # noqa: BLE001  たどりの失敗で調査全体を落とさない
         state["skipped_reason"] = f"error:{type(exc).__name__}"
-        return
+        return 0
     for item in items:
         if len(source_by_key) >= 120:
             break
         source = _normalize_source(item, "academic", query)
         source["source"] = "academic:OpenAlex 引用"
-        source_by_key[_source_key(source)] = source
+        key = _source_key(source)
+        source_by_key[key] = source
+        if eligible_keys is not None:
+            eligible_keys.add(key)
     emit("snowball_done", f"引用のたどり: {len(items)}件を追加（後方 {state['backward']}・前方 {state['forward']}・既知の割合 {state['overlap']}）", round_number)
+    return len(items)
 
 
 async def run_deep_research(
@@ -612,7 +622,7 @@ async def run_deep_research(
     scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
     plan_only: bool = False, plan_override: dict | None = None, role_notes: list[str] | None = None,
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
-    snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
+    snowball_mode: bool = False, snowball_policy: Any = None, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -684,6 +694,8 @@ async def run_deep_research(
         academic_gated = True
     # 段 2b: 引用のたどり（dr_snowball）。守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）
     snow = None
+    public_seed_keys: set[str] = set()
+    public_results: set[int] = set()
     if snowball_mode:
         from app.workflows import research_snowball as rsn
 
@@ -735,7 +747,10 @@ async def run_deep_research(
 
     async def safe_search(callback: Search, search_query: str, limit: int, provider: str) -> list[dict]:
         try:
-            return [_normalize_source(item, provider, search_query) for item in await callback(search_query, limit)]
+            results = [_normalize_source(item, provider, search_query) for item in await callback(search_query, limit)]
+            if snowball_mode and snowball_policy is not None and provider in {"web", "academic"}:
+                public_results.update(id(source) for source in results)
+            return results
         except Exception as exc:
             coverage_limits.append(f"{provider}検索「{search_query[:80]}」: {type(exc).__name__}")
             return []
@@ -790,10 +805,23 @@ async def run_deep_research(
             key = _source_key(source)
             if key and key not in source_by_key and len(source_by_key) < 120:
                 source_by_key[key] = source
+                if id(source) in public_results:
+                    public_seed_keys.add(key)
                 new_count += 1
+        public_results.clear()
 
         if snowball_mode and snow is not None and not snow["saturated"]:
-            await _snowball_step(query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number)
+            # Only rows actually inserted from a public search may be seeds.
+            # Continue a productive citation chain without requiring the LLM to
+            # invent another keyword query. This is not drawn from verification.
+            while True:
+                gained = await _snowball_step(
+                    query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number,
+                    policy=snowball_policy, eligible_keys=public_seed_keys if snowball_policy is not None else None,
+                )
+                new_count += gained if snowball_policy is not None else 0
+                if snowball_policy is None or snow["skipped_reason"] or not gained or snow["saturated"]:
+                    break
 
         # GitHub repositoryはmetadata/tree/主要コード/静的symbol索引まで展開する。
         from app.workflows.github_research import extract_repositories, inspect_repository

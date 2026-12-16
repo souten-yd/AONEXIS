@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass
 from typing import Any
 
 SEEDS = 5               # たどりの起点にする上位資料の数
@@ -25,6 +26,33 @@ PARALLEL = 3
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
 Links = Callable[[str, int], Awaitable[dict[str, list[dict]]]]
+
+
+# Provisional operator settings for opt-in citation search; unchanged when off.
+# A seed expansion uses at most three OpenAlex requests. Limits are per job.
+POLICY_LIMITS = {
+    "dr_snowball_rounds": (1, 8, 3),
+    "dr_snowball_seeds": (1, 12, 5),
+    "dr_snowball_per_side": (3, 50, 10),
+    "dr_snowball_add": (1, 40, 12),
+    "dr_snowball_seed_budget": (1, 40, 15),
+    "dr_snowball_seconds": (10, 180, 60),
+}
+
+
+@dataclass(frozen=True)
+class Policy:
+    rounds: int
+    seeds: int
+    per_side: int
+    max_add: int
+    seed_budget: int
+    seconds: int
+
+
+def policy_from_limits(limits: dict) -> Policy:
+    return Policy(*(max(lo, min(hi, int(limits.get(key, default))))
+                    for key, (lo, hi, default) in POLICY_LIMITS.items()))
 
 
 def doi_of(source: dict) -> str:
@@ -51,6 +79,13 @@ def new_state() -> dict[str, Any]:
             "overlap": None, "relevance_method": None, "seeded": set()}
 
 
+class LinkBatch(dict):
+    """Only non-sensitive counters on the transport result, not source data."""
+    http_attempts: int = 0
+    provider_errors: int = 0
+    truncated_backward: bool = False
+
+
 def record(state: dict) -> dict:
     """research.snowball に載せる形（集合は載せない）。"""
     return {k: v for k, v in state.items() if k != "seeded"}
@@ -58,22 +93,43 @@ def record(state: dict) -> dict:
 
 async def run_once(query: str, sources: list[dict], state: dict, *, links: Links, key_of: Callable[[dict], str],
                    embed=None, ranker=None, seeds: int = SEEDS, per_side: int = PER_SIDE, max_add: int = MAX_ADD,
-                   saturation: float = SATURATION, min_relevance: float = MIN_RELEVANCE) -> list[dict]:
+                   saturation: float = SATURATION, min_relevance: float = MIN_RELEVANCE,
+                   policy: Policy | None = None, eligible_keys: set[str] | None = None, source_slots: int = 120) -> list[dict]:
     """1 回のたどり。加える資料（正規化前の dict: title・snippet・url・meta）を返す。state を更新する。
     sources=今ある資料全部（既知の判定にも使う）・key_of=資料の同一性の key。失敗は skipped_reason に残して空を返す。"""
     from app.workflows import research_relevance as rr
 
     if state["saturated"] or state["skipped_reason"] == "openalex_failed":      # 飽和後・OpenAlex が全滅した後は動かさない
         return []
-    max_add -= state["added"]
+    if policy is not None:
+        state["policy"] = asdict(policy)
+        if state["runs"] >= policy.rounds:
+            state["skipped_reason"] = "round_budget"
+            return []
+        seeds = min(policy.seeds, policy.seed_budget - state.get("seed_attempts", 0))
+        if seeds <= 0:
+            state["skipped_reason"] = "seed_budget"
+            return []
+        seconds_left = policy.seconds - state.get("fetch_seconds", 0.0)
+        if seconds_left <= 0:
+            state["skipped_reason"] = "time_budget"
+            return []
+        per_side, max_add = policy.per_side, policy.max_add
+    max_add = min(max_add - state["added"], source_slots)
     if max_add <= 0:
-        state["skipped_reason"] = "max_added"
+        state["skipped_reason"] = "source_pool_capacity" if source_slots <= 0 else "max_added"
         return []
     known_keys: set[str] = set()
     for s in sources:
         known_keys |= {key_of(s), _title_key(s.get("title")), "doi:" + doi_of(s) if doi_of(s) else ""}
     known_keys.discard("")
-    with_doi = [s for s in sources if doi_of(s) and doi_of(s) not in state["seeded"]]
+    with_doi = []
+    unique_dois = set()
+    for s in sources:
+        doi = doi_of(s)
+        if doi and doi not in state["seeded"] and doi not in unique_dois and (eligible_keys is None or key_of(s) in eligible_keys):
+            unique_dois.add(doi)
+            with_doi.append(s)
     if not with_doi:
         state["skipped_reason"] = "no_new_seeds" if state["runs"] else "no_seeds"
         return []
@@ -92,12 +148,38 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
             except Exception:  # noqa: BLE001  OpenAlex の失敗（混雑・オフライン調査・404）は起点ごとに無視
                 return None
 
-    results = await asyncio.gather(*(fetch(s) for s in seed_list))
+    before = asyncio.get_running_loop().time()
+    if policy is None:
+        results = await asyncio.gather(*(fetch(s) for s in seed_list))
+    else:
+        jobs = [asyncio.create_task(fetch(s)) for s in seed_list]
+        state["seed_attempts"] = state.get("seed_attempts", 0) + len(jobs)
+        try:
+            done, pending = await asyncio.wait(jobs, timeout=seconds_left)
+            results = [task.result() if task in done else None for task in jobs]
+            if pending:
+                state["time_limited"] = True
+        finally:
+            for task in jobs:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+        state["fetch_seconds"] = state.get("fetch_seconds", 0.0) + (asyncio.get_running_loop().time() - before)
+    failures = sum(r is None for r in results)
+    state["seed_failures"] = state.get("seed_failures", 0) + failures
+    side_errors = sum(getattr(r, "provider_errors", 0) for r in results if r is not None)
+    state["provider_side_errors"] = state.get("provider_side_errors", 0) + side_errors
+    transport_measured = not failures and all(isinstance(r, LinkBatch) for r in results)
+    if transport_measured and state.get("http_attempts_known", True):
+        state["http_attempts"] = state.get("http_attempts", 0) + sum(r.http_attempts for r in results)
+    else:
+        state["http_attempts_known"] = False
+        state["http_attempts"] = None
     for s, r in zip(seed_list, results):
         if r is not None:
             state["seeded"].add(doi_of(s))
     if all(r is None for r in results):
-        state["skipped_reason"] = "openalex_failed"
+        state["skipped_reason"] = "time_budget" if state.get("time_limited") else "openalex_failed"
         return []
     state["ran"] = True
     state["runs"] += 1
@@ -126,10 +208,34 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
                 candidates.append(item)
     overlap = round(known / total, 3) if total else 0.0
     state["overlap"] = overlap
-    if state["runs"] >= 2 and total and overlap >= saturation:
+    state["unique_candidates"] = state.get("unique_candidates", 0) + total
+    state["new_candidates"] = state.get("new_candidates", 0) + len(candidates)
+    # High duplication is diagnostic only in calibrated mode. Index errors and
+    # result truncation must not masquerade as evidence of saturation.
+    if policy is None and state["runs"] >= 2 and total and overlap >= saturation:
         # The stop applies to future hops, not to new results already paid for.
         state["saturated"] = True
+    def finish(added_count: int, relevant_count: int) -> None:
+        if policy is None:
+            return
+        truncated = (any(getattr(r, "truncated_backward", False) for r in results)
+                     or any(len((r or {}).get(side, [])) >= per_side for r in results for side in ("forward", "backward")))
+        complete = not failures and not side_errors and not truncated
+        # Zero eligible results across two successful non-empty rounds is a
+        # marginal-yield signal, never proof no other sources exist.
+        stale = (state.get("zero_gain_rounds", 0) + 1) if complete and total and not added_count else 0
+        state["zero_gain_rounds"] = stale
+        state["saturated"] = stale >= 2
+        if state["saturated"]:
+            state["skipped_reason"] = "zero_marginal_gain"
+        state.setdefault("round_metrics", []).append({
+            "seeds_attempted": len(seed_list), "failed_seeds": failures, "provider_side_errors": side_errors, "unique_candidates": total,
+            "known_candidates": known, "new_candidates": len(candidates), "relevant_candidates": relevant_count,
+            "added": added_count, "possibly_truncated": truncated,
+        })
+
     if not candidates:
+        finish(0, 0)
         return []
     # 関連判定: 起点の資料と一緒に正規化し（候補だけだと最下位が必ず 0・最上位が必ず 1 になる）、候補だけを閾値で絞る
     pool = [dict(c) for c in candidates]
@@ -143,4 +249,5 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
         original = candidates[pool.index(c)]
         added.append({**original, "meta": {**original["meta"], "relevance": c.get("relevance"), "quality": c.get("quality")}})
     state["added"] += len(added)
+    finish(len(added), len(keep))
     return added
