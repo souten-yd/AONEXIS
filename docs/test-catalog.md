@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 458 ファイル、5248 テスト（目的の未記入 7 ファイル）
-- E2E: 220 spec、572 テスト
+- backend: 458 ファイル、5251 テスト（目的の未記入 7 ファイル）
+- E2E: 221 spec、573 テスト
 
 ## backend（backend/tests）
 
@@ -898,6 +898,7 @@
 - `test_diagram_readiness_comes_from_owned_reply_not_job`
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 - `test_context_usage_survives_live_websocket_events`
+- `test_deep_progress_available_in_message_snapshot_without_socket`
 
 ### backend/tests/test_chat_queue.py
 
@@ -1946,6 +1947,8 @@
 - `test_synthesize_never_leaves_letter_citation_marks` — 目的: 実レポートに混じった [RD]・[RA]・[R12] のような英字の出典の印を、生成の後処理で直す（[n] の数字だけにする）。
 - `test_search_budget_preserves_followup_and_reports_actual_collection`
 - `test_exhaustive_search_budget_and_custom_limit`
+- `test_synthesis_progress_does_not_count_truncated_drafts_as_complete`
+- `test_synthesis_progress_requires_body_and_standalone_final_marker_without_changing_report`
 
 ### backend/tests/test_dev_check.py
 
@@ -7834,6 +7837,12 @@
 
 - private reply images at ${width}px ${theme}
 
+### frontend/e2e/assistant-research-progress.spec.ts
+
+目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
+
+- restored deep research counters and cancellation (${width}px)
+
 ### frontend/e2e/assistant-restore-checkpoint.spec.ts
 
 目的: **未記入**
@@ -9222,7 +9231,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 678・試験 5820・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
+- 試験ファイル 679・試験 5824・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9274,7 +9283,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 54 |
+| `assistant` | 7 | 55 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
@@ -9304,7 +9313,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 53 |
+| `workflows` | 35 | 54 |
 
 試験の無い機能: `memory`
 
