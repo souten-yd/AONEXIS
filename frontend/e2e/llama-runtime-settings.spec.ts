@@ -79,10 +79,13 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   await expect(sheet.getByLabel("Deep Research 用の長さ（数値入力）", { exact: true })).toBeVisible();
   await expect(sheet.getByLabel("最大出力トークン（数値入力）", { exact: true })).toHaveValue("2048");
   await sheet.getByLabel("Deep Research 用の長さ（数値入力）", { exact: true }).fill("16384");
+  const placement = sheet.getByLabel("KV キャッシュの配置", { exact: true });
+  await expect(placement).toHaveValue("auto");
+  await placement.selectOption("ram");
   await sheet.getByTestId("runtime-settings-save").click();
   await expect.poll(() => submitted).not.toBeNull();
 
-  expect(submitted).toMatchObject({ ctx_size: 4096, deep_research_ctx_size: 16384, n_predict: 2048 });
+  expect(submitted).toMatchObject({ ctx_size: 4096, deep_research_ctx_size: 16384, n_predict: 2048, kv_placement: "ram" });
   for (const key of ["loaded", "runtime_status", "base_url", "unit", "last_used_at", "selected"]) {
     expect(submitted).not.toHaveProperty(key);
   }

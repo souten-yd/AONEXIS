@@ -1369,6 +1369,7 @@ interface LlamaInstanceConfig {
   n_predict: number;
   batch_size: number;
   ubatch_size: number;
+  kv_placement?: "auto" | "vram" | "ram";
   cache_type_k: string;
   cache_type_v: string;
   threads: number;
@@ -1440,7 +1441,7 @@ const LLAMA_INSTANCE_WRITE_KEYS = [
   "spec_draft_cache_type_k", "spec_draft_cache_type_v", "cpu_moe",
   "n_cpu_moe", "temperature", "top_k", "top_p", "min_p", "repeat_penalty", "seed",
   "think", "think_budget_tokens",
-  "kv_unified",
+  "kv_unified", "kv_placement",
 ] as const satisfies readonly (keyof LlamaInstanceConfig)[];
 
 const LLAMA_PARAMETER_WRITE_KEYS = [
@@ -1451,7 +1452,7 @@ const LLAMA_PARAMETER_WRITE_KEYS = [
   "spec_draft_cache_type_k", "spec_draft_cache_type_v", "cpu_moe",
   "n_cpu_moe", "temperature", "top_k", "top_p", "min_p", "repeat_penalty", "seed",
   "think", "think_budget_tokens",
-  "kv_unified",
+  "kv_unified", "kv_placement",
 ] as const satisfies readonly (keyof LlamaInstanceConfig)[];
 
 function llamaInstanceWriteBody(config: LlamaInstanceConfig, includeIdentity: boolean): Record<string, unknown> {
@@ -1799,6 +1800,14 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
       </p>
 
       {flags.has("--flash-attn") && <Toggle label="Flash Attention" hint="KVキャッシュ削減と速度改善。量子化KVでは有効化を推奨" value={cfg.flash_attn} onChange={(value) => set("flash_attn", value)} />}
+      {flags.has("--no-kv-offload") && <L label="KV キャッシュの配置">
+        <select aria-label="KV キャッシュの配置" className={input} value={cfg.kv_placement ?? "auto"}
+          onChange={(e) => set("kv_placement", e.target.value as LlamaInstanceConfig["kv_placement"])}>
+          <option value="auto">自動（既定）</option>
+          {flags.has("--kv-offload") && <option value="vram" disabled={cfg.n_gpu_layers === 0}>VRAM 優先</option>}
+          <option value="ram">RAM</option>
+        </select>
+      </L>}
       {(flags.has("--cache-type-k") || flags.has("--cache-type-v")) && <div className="grid grid-cols-2 gap-2">
         <L label="Kキャッシュ量子化"><CacheTypeSelect value={cfg.cache_type_k} onChange={(value) => set("cache_type_k", value)} input={input} /></L>
         <L label="Vキャッシュ量子化"><CacheTypeSelect value={cfg.cache_type_v} onChange={(value) => set("cache_type_v", value)} input={input} /></L>

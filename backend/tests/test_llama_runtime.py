@@ -6,6 +6,9 @@ import itertools
 """llama.cpp ランタイム管理のテスト（DL/GPU 不要のロジック部分）。"""
 from types import SimpleNamespace
 
+import pytest
+import shlex
+
 
 def test_backend_asset_matching():
     from app.models_mgmt import llama
@@ -855,3 +858,52 @@ def test_exclusive_preferred_boot_model_wins_across_endpoints_but_keeps_helpers(
     policy.coexistence = 'coexist'
     llama._sync_endpoint_units('first')
     assert enabled[llama.unit_name('first')] is True
+
+
+def test_live_kv_placement_switches_only_kv(tmp_path, monkeypatch):
+    auto = _spec_instance(tmp_path, monkeypatch, {})
+    ram = _spec_instance(tmp_path, monkeypatch, {"kv_placement": "ram"})
+    vram = _spec_instance(tmp_path, monkeypatch, {"kv_placement": "vram"})
+    assert "--kv-offload" not in auto and "--no-kv-offload" not in auto
+    assert "--no-kv-offload" in ram and "--kv-offload" in vram
+    def gpu_layers(unit):
+        args = shlex.split(unit.removeprefix("ExecStart="))
+        return args[args.index("--n-gpu-layers") + 1]
+
+    assert gpu_layers(auto) == gpu_layers(ram) == gpu_layers(vram)
+
+
+def test_live_kv_placement_rejects_cpu_only_vram(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="CPU 専用"):
+        _spec_instance(tmp_path, monkeypatch, {"kv_placement": "vram", "n_gpu_layers": 0})
+
+
+def test_live_kv_placement_checks_exact_installed_flag(monkeypatch):
+    from app.models_mgmt import llama
+
+    monkeypatch.setattr(llama, "is_installed", lambda: True)
+    monkeypatch.setattr(llama, "_help_text_sync", lambda: "--no-kv-offload")
+    assert llama._kv_placement_flag({"kv_placement": "ram"}) == "--no-kv-offload"
+    with pytest.raises(ValueError, match="対応していません"):
+        llama._kv_placement_flag({"kv_placement": "vram"})
+    assert llama._kv_placement_flag({}) == ""
+    assert llama._kv_fingerprint({}) == llama._kv_fingerprint({"kv_placement": "auto"})
+    assert llama._kv_fingerprint({}) != llama._kv_fingerprint({"kv_placement": "ram"})
+
+
+def test_live_kv_setting_contract():
+    from app.models_mgmt import runtime_settings
+    from app.models_mgmt.router import LlamaInstanceBody
+
+    candidates = runtime_settings.api_payload()["runtimes"]
+    for name, runtime in candidates.items():
+        fields = {f["id"]: f for section in runtime["sections"] for f in section["fields"]}
+        if name != "llama":
+            assert "kv_placement" not in fields
+        else:
+            assert fields["kv_placement"]["default"] == "auto"
+            assert fields["kv_placement"]["choices"] == ["auto", "vram", "ram"]
+            assert "kv_placement" in runtime["save_keys"]
+    assert LlamaInstanceBody(kv_placement="ram").model_dump()["kv_placement"] == "ram"
+    with pytest.raises(ValueError):
+        LlamaInstanceBody(kv_placement="ssd")
