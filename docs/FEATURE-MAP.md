@@ -24,7 +24,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| AI Assistant（`assistant`） | `/assistant` | 30 | 80 | 16 | 44 | 7 | 18 |
+| AI Assistant（`assistant`） | `/assistant` | 30 | 80 | 17 | 44 | 7 | 18 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 11 | 19 | 5 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
@@ -32,7 +32,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 162 | 66 | 23 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 82 | 98 | 22 | 10 | 20 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 67 | 23 | 12 | 0 | 5 | 30 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 67 | 23 | 11 | 0 | 5 | 30 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 21 | 0 | 2 | 1 |
 
 ## 情報
@@ -161,7 +161,7 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 - 画面: `/assistant`（`frontend/src/pages/Assistant.tsx`）
 - API（30 本）: `/chat/conversations`（25）、`/chat/opencode`（2）、`/chat/register-workflow`（1）、`/chat/route`（1）、`/chat/searxng-warmup`（1）
 - ファイル（80 件）: `backend/app/schemas/`（1）、`backend/app/workflows/`（39）、`frontend/src/features/workflows/`（32）、`frontend/src/features/workflows/technicalDiagrams/`（7）、`frontend/src/pages/`（1）
-- 試験（backend 16 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_context_budget.py`、`test_deep_research.py`、`test_research_context.py`、`test_research_writing.py`、`test_searxng_helper.py`、`test_source_url.py`
+- 試験（backend 17 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_context_budget.py`、`test_deep_research.py`、`test_research_context.py`、`test_research_search_stage.py`、`test_research_writing.py`、`test_searxng_helper.py`、`test_source_url.py`
 - E2E（44 件）: `assistant-ask-param.spec.ts`、`assistant-chat-list-workspace-badge.spec.ts`、`assistant-claude-layout.spec.ts`、`assistant-code-copy.spec.ts`、`assistant-code-run.spec.ts`、`assistant-data-diagrams.spec.ts`、`assistant-dev-targets.spec.ts`、`assistant-dev-workspace-diff-merge.spec.ts`、`assistant-dev-workspace-result.spec.ts`、`assistant-dev-workspace.spec.ts`、`assistant-diff-ask-review.spec.ts`、`assistant-ime.spec.ts`、`assistant-knowledge-citations.spec.ts`、`assistant-live-status.spec.ts`、`assistant-lock-sheet.spec.ts`、`assistant-mermaid-mobile.spec.ts`、`assistant-message-actions.spec.ts`、`assistant-mobile.spec.ts`、`assistant-model-picker.spec.ts`、`assistant-model-wait-phase.spec.ts`、`assistant-offline-research.spec.ts`、`assistant-opencode-progress.spec.ts`、`assistant-plan.spec.ts`、`assistant-plus-menu.spec.ts`、`assistant-question-buttons-model-pill.spec.ts`、`assistant-queue-voice.spec.ts`、`assistant-reply-images.spec.ts`、`assistant-restore-checkpoint.spec.ts`、`assistant-run-inline.spec.ts`、`assistant-secret-lock-topbar.spec.ts`、`assistant-secret-model-auto.spec.ts`、`assistant-team-conversation.spec.ts`、`assistant-technical-diagrams-japanese.spec.ts`、`assistant-technical-diagrams.spec.ts`、`assistant-usb-devices.spec.ts`、`assistant-voice-modes.spec.ts`、`assistant-workspace-header-and-plan-card.spec.ts`、`assistant-workspace-media.spec.ts`、`assistant-workspace-resume.spec.ts`、`chat-memory.spec.ts`、`citation-marks.spec.ts`、`dr-claim-evidence.spec.ts`、`project-lab-workspaces.spec.ts`、`settings-android-sdk.spec.ts`
 - 資料: `docs/design-ai-chat-auto-mode-asr.md`、`docs/design-ai-chat-reference-registry.md`、`docs/design-chat-memory.md`、`docs/design-context-budget.md`、`docs/design-deep-research-engine.md`、`docs/design-model-runtime-assistant.md`、`docs/design-parallel-roles.md`
 - ルートマップ（18 本）: `ui-api-chat`、`companion-device-web`、`search-unified`、`llm-gw-assistant`、`asst-opencode-serve`、`mcp-research`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-web`、`ws-auto-project`、`ext-research-search`、`ext-assistant-reply-images`、`ext-github-research`、`skills-serve-assistant`、`ext-hub-expand`、`notify-assistant`、`notify-workspace`、`sec-research-keys`
@@ -247,7 +247,7 @@ AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関�
 
 - API（67 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（4）、`/llm/v1`（9）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（9）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
 - ファイル（23 件）: `backend/app/`（1）、`backend/app/models_mgmt/`（15）、`frontend/src/api/`（3）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（3）
-- 試験（backend 12 件）: `test_addon_ai_residency_runtime.py`、`test_addon_runtime_ai.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_offline_research.py`
+- 試験（backend 11 件）: `test_addon_ai_residency_runtime.py`、`test_addon_runtime_ai.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
 - ルートマップ（30 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
 
