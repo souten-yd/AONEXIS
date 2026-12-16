@@ -3430,7 +3430,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 with SessionLocal() as snapshot_db:
                     current = snapshot_db.get(ChatMessage, message_id)
                     current_conv = snapshot_db.get(Conversation, current.conversation_id) if current else None
-                    if current is not None and current_conv is not None and current_conv.owner_user_id == user.id and current.job_id == job_id:
+                    if (current is not None and current_conv is not None and current_conv.owner_user_id == user.id
+                            and current.conversation_id == msg.conversation_id and current.job_id == job_id):
                         await websocket.send_text(json.dumps({
                             "type": "snapshot", "content": current.content,
                             "thinking": current.thinking or "", "timeline": _timeline_of(current), "changes": _changes_of(current),
@@ -3502,10 +3503,11 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     if reply_completed:
                         final_knowledge = _meta_of(final).get("knowledge_sources", [])
                 final_error = final.error or ""
+                same_job = final.conversation_id == msg.conversation_id and final.job_id == job_id
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
                     "thinking": final.thinking or "", "timeline": _timeline_of(final), "changes": _changes_of(final),
-                    "research_progress": _research_progress_snapshot(_meta_of(final)),
+                    **({"research_progress": _research_progress_snapshot(_meta_of(final))} if same_job else {}),
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
