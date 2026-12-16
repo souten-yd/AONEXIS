@@ -323,6 +323,7 @@ def _running(alias: str) -> bool:
 
 def _present(alias: str, cfg: dict) -> dict:
     loaded = _running(alias)
+    cfg = {key: value for key, value in cfg.items() if key != "_local_scan"}
     return {
         "alias": alias, **cfg, "runtime": RUNTIME, "role": "llm", "doc_vlm": str(cfg.get("doc_vlm") or ""),
         "base_url": f"http://127.0.0.1:{cfg['port']}/v1",
@@ -352,6 +353,39 @@ def _validate_engine_settings(value: dict | None) -> dict[str, str]:
                 or not _ENV_VALUE.fullmatch(item):
             raise SlyRadianceError("詳しい設定は RADIANCE_* / R4D_* の名前と、英数字・._,:+- の値だけです")
     return dict(value)
+
+
+def _register_checked(alias: str, wanted: dict, *, replace: bool) -> None:
+    from app.security import model_intake
+
+    def commit() -> None:
+        cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
+                    error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
+
+    with _registry_lock:
+        current = _read().get(alias)
+        if replace != (current is not None):
+            # Preserve the normal registration error without inspecting another tree.
+            commit()
+            return
+        if current and _running(alias):
+            # Lifecycle toggles must not re-scan a live model. Register rejects other edits.
+            if "_local_scan" in current:
+                wanted["_local_scan"] = current["_local_scan"]
+            commit()
+            return
+
+    roots = tuple(dict.fromkeys(Path(wanted[key]) for key in ("model_path", "drafter_path") if wanted[key]))
+    try:
+        wanted["_local_scan"] = model_intake.check_registration(
+            roots, source=f"sly-radiance:{alias}", previous=(current or {}).get("_local_scan"))
+    except model_intake.RegistrationScanError as exc:
+        raise SlyRadianceError(str(exc)) from exc
+
+    with _registry_lock:
+        if _read().get(alias) != current:
+            raise SlyRadianceError("検査中にモデル設定が変わりました。最新の設定を開き直してください")
+        commit()
 
 
 def save_instance(alias: str, *, model_path: str, port: int, drafter_path: str = "", context: int = 131072,
@@ -393,9 +427,7 @@ def save_instance(alias: str, *, model_path: str, port: int, drafter_path: str =
               "engine_settings": _validate_engine_settings(engine_settings),
               "on_demand_start": bool(on_demand_start), "idle_exclude": bool(idle_exclude),
               "auto_start": bool(auto_start)}
-    with _registry_lock:
-        cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
-                    error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
+    _register_checked(alias, wanted, replace=replace)
     return get_instance(alias)
 
 
@@ -417,9 +449,7 @@ def _save_doc_vlm(alias: str, doc_vlm: str, *, model_path: str, port: int, conte
               "reasoning_effort": "", "quantization": "", "engine_settings": _validate_engine_settings(engine_settings),
               "on_demand_start": bool(on_demand_start), "idle_exclude": bool(idle_exclude), "auto_start": bool(auto_start),
               "doc_vlm": doc_vlm}
-    with _registry_lock:
-        cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
-                    error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
+    _register_checked(alias, wanted, replace=replace)
     return get_instance(alias)
 
 
