@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1052 本、ファイル: 1071 件、資料: 116 件、オプション機能: 33 件、ルートマップのルート: 199 本
+- 機能: 36 件、画面: 31 本、API: 1053 本、ファイル: 1071 件、資料: 116 件、オプション機能: 33 件、ルートマップのルート: 199 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 16・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -29,7 +29,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 11 | 19 | 5 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 162 | 66 | 23 | 11 | 20 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 66 | 23 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 82 | 98 | 22 | 10 | 20 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 67 | 23 | 11 | 0 | 5 | 30 |
@@ -48,7 +48,7 @@
 |---|---|---|---|---|---|---|---|
 | Apps（`apps`） | `/apps` | 24 | 15 | 8 | 4 | 0 | 2 |
 | Logs（`logs`） | `/logs` | 4 | 4 | 1 | 1 | 0 | 0 |
-| Files（`files`） | `/files` | 25 | 6 | 6 | 2 | 0 | 2 |
+| Files（`files`） | `/files` | 25 | 6 | 5 | 2 | 0 | 2 |
 | Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 8 | 16 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
@@ -210,7 +210,7 @@ AI。AI に渡す技能（同梱・登録）
 AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
-- API（97 本）: `/knowledge/assets`（1）、`/knowledge/books`（3）、`/knowledge/collections`（17）、`/knowledge/defaults`（1）、`/knowledge/documents`（35）、`/knowledge/essences`（4）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/material-kinds`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（5）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
+- API（98 本）: `/knowledge/assets`（1）、`/knowledge/books`（4）、`/knowledge/collections`（17）、`/knowledge/defaults`（1）、`/knowledge/documents`（35）、`/knowledge/essences`（4）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/material-kinds`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（5）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
 - ファイル（162 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（76）、`backend/app/knowledge/reader/`（19）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（27）、`frontend/src/features/knowledge/library/`（8）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
 - 試験（backend 66 件）: `test_atlas_modern.py`、`test_atlas_queue.py`、`test_atlas_wave1.py`、`test_atlas_worker.py`、`test_book_detail_progress.py`、`test_chat_no_autosave_to_knowledge.py`、`test_dev_context.py`、`test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_collection_groups.py`、`test_knowledge_collection_trash.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_material_kinds.py`、`test_multi_noesis.py`、`test_nexarch_inputs_20261205.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_tools.py`、`test_ocw_push.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_pdfium_threads.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_rebuild_position.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_search_weights.py`、`test_settings_keys.py`、`test_simbench.py`、`test_simbench_push.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_two_column.py`、`test_unified_search.py`、`test_wiki_dump.py`
 - E2E（23 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-book-detail.spec.ts`、`knowledge-books.spec.ts`、`knowledge-collection-groups.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-materials.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge-ux-photos.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
@@ -311,7 +311,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/files`（`frontend/src/pages/Files.tsx`）
 - API（25 本）: `/files`（1）、`/files/archive`（2）、`/files/copy`（1）、`/files/directory`（1）、`/files/download`（1）、`/files/extract`（1）、`/files/list`（1）、`/files/move`（1）、`/files/presets`（1）、`/files/preview`（1）、`/files/rename`（1）、`/files/roots`（1）、`/files/text`（2）、`/files/trash`（4）、`/files/upload`（1）、`/files/uploads`（5）
 - ファイル（6 件）: `backend/app/files/`（4）、`frontend/src/features/files/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 6 件）: `test_egress_unify.py`、`test_files_api.py`、`test_files_data_roots.py`、`test_files_deny_list.py`、`test_knowledge_books.py`、`test_skill_sources.py`
+- 試験（backend 5 件）: `test_egress_unify.py`、`test_files_api.py`、`test_files_data_roots.py`、`test_files_deny_list.py`、`test_skill_sources.py`
 - E2E（2 件）: `file-archive-preview.spec.ts`、`files-mount-roots.spec.ts`
 - ルートマップ（2 本）: `ui-api-core`、`skills-folder-intake`
 

@@ -312,12 +312,13 @@ _BOOK_TITLE_SELECT = (
     "SELECT d.id, c.name, c.kind, d.collection_id, d.created, d.updated, d.sha256, d.meta, "
     "d.title, d.source, d.sensitivity, d.ai_use, "
     "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.policy') END AS policy, "
-    "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book.title') END AS book_title "
+    "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book.title') END AS book_title, "
+    "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, '$.book_display_title') END AS book_display_title "
 )
 
 
 def _book_title_result(row) -> dict:
-    return {"ref": f"general:{row['id']}", "title": row["book_title"] or row["title"] or row["source"],
+    return {"ref": f"general:{row['id']}", "title": row["book_display_title"] or row["book_title"] or row["title"] or row["source"],
             "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
             "policy": row["policy"], "score": 1.0, "best": 1.0, "hits": [], "relation": "title"}
 
@@ -384,7 +385,7 @@ def read_evidence_material(hit: dict, *, consumer: str, bound: Iterable[str],
             return None
         if row["kind"] == "conversation" and row["name"] not in bound:
             return None
-        current = {"ref": hit["ref"], "title": (row["book_title"] if title_hit else None) or row["title"] or row["source"],
+        current = {"ref": hit["ref"], "title": ((row["book_display_title"] or row["book_title"]) if title_hit else None) or row["title"] or row["source"],
                    "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
                    "policy": row["policy"], "relation": hit.get("relation", "match")}
         current.update({k: hit[k] for k in ("score", "best", "via", "from") if k in hit})

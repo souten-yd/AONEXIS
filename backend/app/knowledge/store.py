@@ -544,12 +544,20 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
             removed_docs = [int(d) for d in docs]
             conn.execute("DELETE FROM documents WHERE collection_id=?", (ref.id,))
         if ext_id is not None:
-            old = conn.execute("SELECT id, sha256 FROM documents WHERE collection_id=? AND ext_id=?",
+            old = conn.execute("SELECT id, sha256, meta FROM documents WHERE collection_id=? AND ext_id=?",
                                (ref.id, ext_id)).fetchone()
             if old is not None and sha256 and old["sha256"] == sha256 and not force:
                 conn.rollback()
                 return {"doc_id": int(old["id"]), "unchanged": True, "added_chunks": 0}
             if old is not None:
+                if ref.kind == "book":
+                    try:
+                        custom_title = json.loads(old["meta"] or "{}").get("book_display_title")
+                    except (ValueError, AttributeError):
+                        custom_title = None
+                    if isinstance(custom_title, str) and custom_title:
+                        title = custom_title
+                        meta = {**(meta or {}), "book_display_title": custom_title}
                 # AI の分析・人のレビューは新しい版へ持ち越す（版が違うので stale と表示される。古い承認は復活させない）
                 carried = conn.execute("SELECT kind, basis, review_status, content, source_revision, created "
                                        "FROM annotations WHERE doc_id=?", (old["id"],)).fetchall()
@@ -640,6 +648,31 @@ def list_documents(name: str) -> list[dict]:
                     "basis": row["basis"], "added_at": row["created"], "chunk_count": int(row["chunk_count"]),
                     "strategy": meta.get("strategy")})
     return out
+
+
+def set_book_title(shard: str, doc_id: int, title: str) -> bool:
+    """対象の確認と変更は同じトランザクション。ごみ箱や別分類への変更は通さない。"""
+    if shard != "general" or not shard_path(shard).exists() or not 0 < doc_id < 2**63:
+        raise KnowledgeError("変更できる本がありません")
+    conn = connect(shard)
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT d.title, d.meta FROM documents d JOIN collections c ON c.id=d.collection_id "
+                "WHERE d.id=? AND c.kind='book'", (doc_id,),
+            ).fetchone()
+            if row is None:
+                raise KnowledgeError("変更できる本がありません")
+            meta = json.loads(row["meta"] or "{}")
+            if row["title"] == title and meta.get("book_display_title") == title:
+                return False
+            meta["book_display_title"] = title
+            conn.execute("UPDATE documents SET title=?, meta=?, updated=? WHERE id=?",
+                         (title, json.dumps(meta, ensure_ascii=False), _now(), doc_id))
+        return True
+    finally:
+        conn.close()
 
 
 def update_meta(shard: str, doc_id: int, fn) -> dict:

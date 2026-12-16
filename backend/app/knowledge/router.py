@@ -18,10 +18,10 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
+from app.knowledge import books, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
-from app.security.deps import require_permission, user_permissions
+from app.security.deps import require_permission, require_permissions, user_permissions
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 VIEW = Depends(require_permission("workflows.run"))
@@ -110,6 +110,19 @@ async def delete_document(ref: str, request: Request, user: User = Depends(EDIT)
         raise HTTPException(status_code=404, detail="文書がありません")
     _audit_refs(db, user, request, "knowledge.documents_delete", [ref], out["trashed"])
     return {**out, "retention_days": trash.RETENTION_DAYS}
+
+
+class BookTitleBody(BaseModel):
+    title: str = Field(min_length=1, max_length=books.BOOK_TITLE_MAX)
+
+
+@router.patch("/books/{ref}/title")
+def rename_book(ref: str, body: BookTitleBody, request: Request,
+                user: User = Depends(require_permissions("workflows.run", "workflows.edit")), db=Depends(get_db)):
+    """本の表示名だけを変える。監査に題名は残さない。"""
+    out = _wrap(books.rename, ref, body.title)
+    _audit_refs(db, user, request, "knowledge.book_rename", [out["ref"]], [out["ref"]])
+    return out
 
 
 @router.get("/research/settings")

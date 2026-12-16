@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
-from app.knowledge import intake, store
+import re
+
+from app.knowledge import intake, search_index, store
 
 COLLECTION = "books"
 
@@ -23,3 +25,20 @@ def ensure_collection() -> store.CollectionRef:
     elif ref.kind != "book":
         raise store.KnowledgeError(f"資料集 {COLLECTION} は本の資料集ではありません（種類: {ref.kind}）")
     return ref
+
+
+BOOK_TITLE_MAX = 500
+
+
+def rename(ref: str, title: str) -> dict[str, str]:
+    """本の表示名を変える。書誌・原本・検索断片・参照の ID はそのまま。"""
+    title = title.strip()
+    if not title or len(title) > BOOK_TITLE_MAX or any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in title):
+        raise store.KnowledgeError("名前は1〜500文字の1行で入力してください")
+    if not re.fullmatch(r"general:[0-9]{1,19}", ref):
+        raise store.KnowledgeError("変更できる本がありません")
+    shard, _, number = ref.partition(":")
+    doc_id = int(number)
+    if store.set_book_title(shard, doc_id, title):
+        search_index.after_write(shard)
+    return {"ref": f"{shard}:{doc_id}", "title": title}

@@ -8,6 +8,7 @@
 - 本は常に機密・手元の LLM だけ（ai_use=local_only）。クラウド向けの検索（documents.allowed_for・store.search_all）は会話に結び付けても返さず、
   手元（local）は返す。LLM を呼ぶ前の関所（protection.is_protected_collection）は本の資料集を守る側として扱い、串刺し検索（unified_search）の
   手元の検索には出る。新しい関所は作らず、既存の方針の読み取りだけで効くこと。
+- 名前を付け直しても参照・本文・原本・方針は変わらず、端末内の検索に新しい名前が出る。閲覧のみでは変更できない。
 評価: 隔離した data に自作の小さな EPUB・PDF を入れる（利用者の本は使わない）。LLM・埋め込みは呼ばない。
 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:backend/app/knowledge/books.py
 根拠: 2026-12-04 利用者「DRM フリーの買った本の PDF があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？
@@ -160,3 +161,80 @@ def test_unified_search_returns_the_book_as_its_own_type_locally_but_not_to_clou
     U._rows_cache.update(at=0.0, rows={}, stamp=None)
     U._names_cache.update(at=0.0, names={}, stamp=None)
     U._result_cache.clear()
+
+
+def test_rename_book_updates_catalog_and_search_without_touching_source(admin_client, tmp_path, monkeypatch):
+    from app.knowledge import search_index, unified_search
+
+    ref = _ingest_book(tmp_path)
+    old = documents.get_document(ref)
+    old_text = documents.document_text(ref)
+    title = "幻想技術の手引き"
+    url = f"/api/v1/knowledge/books/{ref}/title"
+    queued = []
+    monkeypatch.setattr(search_index, "after_write", queued.append)
+
+    result = admin_client.patch(url, json={"title": f"  {title}  "}, headers=CSRF_HEADERS)
+    assert result.status_code == 200, result.text
+    assert result.json() == {"ref": ref, "title": title}
+    assert queued == ["general"]
+    new = documents.get_document(ref)
+    assert new["title"] == title
+    assert new["meta"]["book"] == old["meta"]["book"]
+    assert {k: v for k, v in new.items() if k not in {"meta", "title"}} == {
+        k: v for k, v in old.items() if k not in {"meta", "title"}
+    }
+    assert documents.document_text(ref) == old_text
+    assert library.browse(category="book", q=title)["items"][0]["title"] == title
+    assert documents.find_book_titles(title, consumer="local")[0]["ref"] == ref
+    assert documents.find_book_titles(old["meta"]["book"]["title"], consumer="local")[0]["title"] == title
+    assert documents.find_book_titles(title, consumer="cloud", bound=["books"]) == []
+    result = admin_client.get("/api/v1/search", params={"types": "book", "q": title})
+    assert result.status_code == 200
+    assert [(item["ref"], item["title"]) for item in result.json()["items"]] == [(ref, title)]
+    search_index.refresh(unified_search.rows_by_ref(), force=True)
+    assert title in search_index.field_text(ref, "title", 0)
+
+    assert admin_client.patch(url, json={"title": title}, headers=CSRF_HEADERS).status_code == 200
+    assert queued == ["general"]
+    assert admin_client.patch(url, json={"title": "  "}, headers=CSRF_HEADERS).status_code == 422
+    assert admin_client.patch(url, json={"title": "甲\n乙"}, headers=CSRF_HEADERS).status_code == 422
+    assert admin_client.patch(url, json={"title": "a" * 501}, headers=CSRF_HEADERS).status_code == 422
+    assert admin_client.patch(url, json={"title": "異なる名称"}).status_code == 403
+    assert documents.get_document(ref)["title"] == title
+
+
+def test_rename_book_checks_scope_and_permissions(admin_client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.knowledge import trash
+    from app.security.deps import get_current_user
+
+    ref = _ingest_book(tmp_path)
+    url = f"/api/v1/knowledge/books/{ref}/title"
+    args = {"json": {"title": "新しい名称"}, "headers": CSRF_HEADERS}
+    assert TestClient(app).patch(url, **args).status_code in (401, 403)
+    for permission in ("workflows.run", "workflows.edit"):
+        monkeypatch.setitem(app.dependency_overrides, get_current_user,
+                            lambda: SimpleNamespace(role=SimpleNamespace(permissions_json=f'["{permission}"]')))
+        assert admin_client.patch(url, **args).status_code == 403
+        monkeypatch.delitem(app.dependency_overrides, get_current_user)
+    store.create_collection("reports")
+    report = store.add_document("reports", [store.NewChunk("report")], title="Report")
+    assert admin_client.patch(f"/api/v1/knowledge/books/general:{report['doc_id']}/title", **args).status_code == 404
+    for invalid in ("general:9999999999999999999", "general:" + "9" * 4301, "general:²"):
+        assert admin_client.patch(f"/api/v1/knowledge/books/{invalid}/title", **args).status_code == 404
+    assert trash.trash([ref])["trashed"] == [ref]
+    assert admin_client.patch(url, **args).status_code == 404
+
+
+def test_book_display_name_survives_a_forced_reread():
+    books.ensure_collection()
+    seed = store.add_document("books", [store.NewChunk("Original")], ext_id="synthetic",
+                              meta={"book": {"title": "Original"}}, title="Original")
+    books.rename(f"general:{seed['doc_id']}", "Custom Book")
+    updated = store.add_document("books", [store.NewChunk("Rescanned")], ext_id="synthetic", force=True,
+                                 meta={"book": {"title": "Original"}}, title="Original")
+    assert documents.get_document(f"general:{updated['doc_id']}")["title"] == "Custom Book"
