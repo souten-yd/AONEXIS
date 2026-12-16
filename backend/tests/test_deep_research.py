@@ -538,3 +538,29 @@ def test_synthesis_progress_does_not_count_truncated_drafts_as_complete():
         section_progress=lambda n, d: observed.append((n, d)),
     ))
     assert observed == [(0, 6)] and metrics["completed_sections"] == 0
+
+
+def test_synthesis_progress_requires_body_and_standalone_final_marker_without_changing_report():
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, SECTION_COMPLETE, _synthesize
+
+    for output, progress_count in [
+        (SECTION_COMPLETE, 0),
+        ("## 章\n\n" + SECTION_COMPLETE, 0),
+        (SECTION_COMPLETE + "\n\n本文。[1]", 0),
+        ("前半。[1]\n\n" + SECTION_COMPLETE + "\n\n後半。[1]", 0),
+        ("本文。[1] " + SECTION_COMPLETE, 0),
+        ("## 章\n\n本文。[1]\n" + SECTION_COMPLETE + "\n\n", 6),
+    ]:
+        async def complete(*_args, **_kwargs):
+            return output
+
+        observed = []
+        report, legacy = run(_synthesize(
+            "synthetic completion", DeepPlan(objective="test", sub_questions=["a", "b"], search_queries=["q", "q2"]),
+            [{"title": "Public frozen source", "url": "https://example.test", "source": "web", "snippet": "synthetic evidence"}],
+            DeepAssessment(), [], complete, edit_pass=False, max_report_tokens=3072,
+            section_progress=lambda n, d: observed.append((n, d)),
+        ))
+        assert observed == [(n, 6) for n in range(progress_count + 1)], output
+        assert legacy["completed_sections"] == 6  # Legacy synthesis and its report are intentionally unchanged.
+        assert SECTION_COMPLETE not in report or legacy["revised"]

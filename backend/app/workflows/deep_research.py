@@ -290,6 +290,14 @@ def citation_metrics(report: str, source_count: int) -> dict:
 SECTION_COMPLETE = "<!-- CONTROLDECK_SECTION_COMPLETE -->"
 
 
+def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
+    """Progress requires chapter text and a standalone terminal marker, not mere occurrence."""
+    lines = last_output.rstrip().splitlines()
+    if not lines or lines[-1].strip() != SECTION_COMPLETE:
+        return False
+    return any(line.strip() and not re.match(r"^#{1,6}(?:\s|$)", line.lstrip()) for line in chapter.splitlines())
+
+
 def _merge_continuation(previous: str, continuation: str) -> str:
     """継続生成が末尾を繰り返した場合、最大400文字の重複を除いて結合する。"""
     next_text = continuation.replace(SECTION_COMPLETE, "").strip()
@@ -378,7 +386,7 @@ async def _synthesize(
     section_budget = max_report_tokens // min(len(section_specs), 6)   # 章が 7 になっても 1 章の予算を縮めない（要約が途切れる原因の 1 つ）
     gate = asyncio.Semaphore(max(1, int(llm_parallel)))
 
-    async def write_section(title: str, instruction: str) -> tuple[str, bool, int]:
+    async def write_section(title: str, instruction: str) -> tuple[str, bool, int, bool]:
         # 章どうしは依存しない（どれも根拠一式だけを入力にする）ので、空き枠の数だけ同時に書く。
         # 総予算を6章へ均等配分する。一章だけが使い切って後半章を欠落させない。
         # 128K設定では一章あたり約21Kまで継続できる。
@@ -419,6 +427,7 @@ async def _synthesize(
                 text = await complete(messages, max_tokens=initial_tokens)
             section_used = initial_tokens
             complete_marker = SECTION_COMPLETE in text
+            last_output = text
             merged = text.replace(SECTION_COMPLETE, "").strip()
             continuation_count = 0
             while not complete_marker and continuation_count < 8:
@@ -437,15 +446,16 @@ async def _synthesize(
                 requested += continuation_tokens
                 section_used += continuation_tokens
                 complete_marker = SECTION_COMPLETE in continuation
+                last_output = continuation
                 merged = _merge_continuation(merged, continuation)
                 continuation_count += 1
-        return merged, complete_marker, requested
+        return merged, complete_marker, requested, _chapter_progress_complete(merged, last_output)
 
     completed_sections = 0
     if section_progress:
         section_progress(0, len(section_specs))
 
-    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int] | None:
+    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int, bool] | None:
         # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
         nonlocal completed_sections
         for _ in range(2):
@@ -453,7 +463,7 @@ async def _synthesize(
                 result = await write_section(title, instruction)
             except Exception:  # noqa: BLE001
                 continue
-            if result[1]:  # A returned draft without the completion marker is still incomplete.
+            if result[3]:  # A stricter UI signal than the existing synthesis stop marker.
                 completed_sections += 1
                 if section_progress:
                     section_progress(completed_sections, len(section_specs))
@@ -470,11 +480,12 @@ async def _synthesize(
         try:
             again = await write_section(summary_title, section_specs[0][1] + "。簡潔に（800字以内）まとめ、必ず最後まで書き切る")
             if again[1]:
-                results[0] = (again[0], True, results[0][2] + again[2])
+                results[0] = (again[0], True, results[0][2] + again[2], again[3])
                 summary_repaired = True
-                completed_sections += 1
-                if section_progress:
-                    section_progress(completed_sections, len(section_specs))
+                if again[3]:
+                    completed_sections += 1
+                    if section_progress:
+                        section_progress(completed_sections, len(section_specs))
         except Exception:  # noqa: BLE001
             pass
     sections: list[str] = []
@@ -483,7 +494,7 @@ async def _synthesize(
             sections.append(f"## {title}\n\n（この章は生成に失敗したため省略しました）")
             incomplete.append(title)
             continue
-        merged, marker, requested = item
+        merged, marker, requested, _ = item
         requested_tokens += requested
         if not marker:
             incomplete.append(title)
