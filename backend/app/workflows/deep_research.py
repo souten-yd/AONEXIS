@@ -639,7 +639,7 @@ async def run_deep_research(
     progress: Progress | None = None,
     max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
-    requested_source_types: list[str] | None = None,
+    requested_source_types: list[str] | None = None, preserve_academic_only: bool = False,
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
@@ -720,8 +720,12 @@ async def run_deep_research(
         if selected_types:
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
     academic_gated = False
-    if search_mode and not plan_override and "academic" in plan.source_types and not rr.is_academic_question(query):
-        # 段 2: 学術系は問いが学術の物のときだけ（実務の問いで無関係な論文が先頭に出る悪化の主因）。利用者が直した計画（plan_override）は尊重する
+    # Only the owner-verified interactive chat route may override the language
+    # heuristic. A generic workflow/MCP source list cannot grant this.
+    academic_only = preserve_academic_only is True and set(requested_source_types or ()) == {"academic"}
+    if (search_mode and not plan_override and not academic_only
+            and "academic" in plan.source_types and not rr.is_academic_question(query)):
+        # 自動・複数情報源では、学術向きでない問いに無関係な論文を混ぜない。
         plan.source_types = [t for t in plan.source_types if t != "academic"] or ["web"]
         academic_gated = True
     # 段 2b: 引用のたどり（dr_snowball）。守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）
