@@ -1,3 +1,4 @@
+import { restoreResearchProgress } from "./ResearchProgressCard";
 /** AI アシスタント — チャット / Web・学術検索 / Deep サーチ / ワークフロー生成・実行。
  *
  * - チャット: ローカル LLM（OpenAI 互換）とストリーミング対話
@@ -482,6 +483,7 @@ export default function AssistantChat() {
             flush();
             patchMsg((m) => ({ ...m, content: d.content, thinking: d.thinking || undefined,
               timeline: Array.isArray(d.timeline) && d.timeline.length ? d.timeline : m.timeline,
+              progress: restoreResearchProgress(m.progress, d.research_progress),
               changes: Array.isArray(d.changes) && d.changes.length ? d.changes : m.changes }));
           } else if (d.type === "delta") {
             if (pendingThinking) flush();   // 種類が変わる所で区切る（思考と本文の順番を保つ）
@@ -1402,7 +1404,7 @@ export default function AssistantChat() {
           selectedMode === "research" ? "🧭 調査計画に沿って複数ソースを確認中..." :
           selectedMode === "web" || selectedMode === "academic" ? "🔎 検索中...（サーバー側で継続）" : "";
         ownRepliesRef.current.add(res.assistant_message_id);
-        append({ role: "assistant", content: "", placeholder: hint, streaming: true, messageId: res.assistant_message_id, persistStatus: "generating" });
+        append({ role: "assistant", content: "", placeholder: hint, answeredBy: selectedMode, streaming: true, messageId: res.assistant_message_id, persistStatus: "generating" });
         await streamMessage(res.assistant_message_id);
       } else if (selectedMode === "code") {
         // OpenCodeチャット実行: TUIへ遷移せず、サーバー側でheadless実行して

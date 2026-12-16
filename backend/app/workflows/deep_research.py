@@ -290,6 +290,14 @@ def citation_metrics(report: str, source_count: int) -> dict:
 SECTION_COMPLETE = "<!-- CONTROLDECK_SECTION_COMPLETE -->"
 
 
+def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
+    """Progress requires chapter text and a standalone terminal marker, not mere occurrence."""
+    lines = last_output.rstrip().splitlines()
+    if not lines or lines[-1].strip() != SECTION_COMPLETE:
+        return False
+    return any(line.strip() and not re.match(r"^#{1,6}(?:\s|$)", line.lstrip()) for line in chapter.splitlines())
+
+
 def _merge_continuation(previous: str, continuation: str) -> str:
     """継続生成が末尾を繰り返した場合、最大400文字の重複を除いて結合する。"""
     next_text = continuation.replace(SECTION_COMPLETE, "").strip()
@@ -315,6 +323,7 @@ async def _synthesize(
     max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
     context_mode: bool = False, fulltext: dict[str, str] | None = None, notes: list[dict] | None = None,
     search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, chunks_only: bool = False,
+    section_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[str, dict]:
     from app.workflows import research_context as rc
 
@@ -377,7 +386,7 @@ async def _synthesize(
     section_budget = max_report_tokens // min(len(section_specs), 6)   # 章が 7 になっても 1 章の予算を縮めない（要約が途切れる原因の 1 つ）
     gate = asyncio.Semaphore(max(1, int(llm_parallel)))
 
-    async def write_section(title: str, instruction: str) -> tuple[str, bool, int]:
+    async def write_section(title: str, instruction: str) -> tuple[str, bool, int, bool]:
         # 章どうしは依存しない（どれも根拠一式だけを入力にする）ので、空き枠の数だけ同時に書く。
         # 総予算を6章へ均等配分する。一章だけが使い切って後半章を欠落させない。
         # 128K設定では一章あたり約21Kまで継続できる。
@@ -418,6 +427,7 @@ async def _synthesize(
                 text = await complete(messages, max_tokens=initial_tokens)
             section_used = initial_tokens
             complete_marker = SECTION_COMPLETE in text
+            last_output = text
             merged = text.replace(SECTION_COMPLETE, "").strip()
             continuation_count = 0
             while not complete_marker and continuation_count < 8:
@@ -436,17 +446,28 @@ async def _synthesize(
                 requested += continuation_tokens
                 section_used += continuation_tokens
                 complete_marker = SECTION_COMPLETE in continuation
+                last_output = continuation
                 merged = _merge_continuation(merged, continuation)
                 continuation_count += 1
-        return merged, complete_marker, requested
+        return merged, complete_marker, requested, _chapter_progress_complete(merged, last_output)
 
-    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int] | None:
+    completed_sections = 0
+    if section_progress:
+        section_progress(0, len(section_specs))
+
+    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int, bool] | None:
         # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
+        nonlocal completed_sections
         for _ in range(2):
             try:
-                return await write_section(title, instruction)
+                result = await write_section(title, instruction)
             except Exception:  # noqa: BLE001
                 continue
+            if result[3]:  # A stricter UI signal than the existing synthesis stop marker.
+                completed_sections += 1
+                if section_progress:
+                    section_progress(completed_sections, len(section_specs))
+            return result
         return None
 
     summary_repaired = False
@@ -459,8 +480,12 @@ async def _synthesize(
         try:
             again = await write_section(summary_title, section_specs[0][1] + "。簡潔に（800字以内）まとめ、必ず最後まで書き切る")
             if again[1]:
-                results[0] = (again[0], True, results[0][2] + again[2])
+                results[0] = (again[0], True, results[0][2] + again[2], again[3])
                 summary_repaired = True
+                if again[3]:
+                    completed_sections += 1
+                    if section_progress:
+                        section_progress(completed_sections, len(section_specs))
         except Exception:  # noqa: BLE001
             pass
     sections: list[str] = []
@@ -469,7 +494,7 @@ async def _synthesize(
             sections.append(f"## {title}\n\n（この章は生成に失敗したため省略しました）")
             incomplete.append(title)
             continue
-        merged, marker, requested = item
+        merged, marker, requested, _ = item
         requested_tokens += requested
         if not marker:
             incomplete.append(title)
@@ -597,6 +622,28 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
     emit("snowball_done", f"引用のたどり: {len(items)}件を追加（後方 {state['backward']}・前方 {state['forward']}・既知の割合 {state['overlap']}）", round_number)
 
 
+def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
+    """Allowlist work counts; never substitute model confidence for evidence coverage."""
+    if phase in {"scale", "preview", "plan", "plan_ready"}:
+        return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
+    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
+        from app.workflows.research_verify import COLLECT_STAGES
+
+        budget = ledger.snapshot()
+        total = sum(budget["allocated"][stage] for stage in COLLECT_STAGES)
+        used = sum(budget["used"][stage] for stage in COLLECT_STAGES)
+        return {"stage": "collection", **({"completed": used, "total": total, "unit": "search_calls"} if total else {})}
+    if phase == "synthesize_sections":
+        return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
+    if phase == "synthesize":
+        return {"stage": "analysis"}
+    if (phase.startswith("verify") and phase != "verify") or phase == "links":
+        if details.get("claims_total"):
+            return {"stage": "verification", "completed": details["claims_done"], "total": details["claims_total"], "unit": "claims"}
+        return {"stage": "verification"}
+    return None
+
+
 async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
@@ -634,10 +681,16 @@ async def run_deep_research(
 
     c_search, c_extract, c_verify, c_write = (_counted(r, (roles or {}).get(r) or raw_complete) for r in ("search", "extract", "verify", "write"))
 
+    ledger = None
+
     def emit(phase: str, label: str, round_number: int = 0, **details: Any) -> None:
         stage_log.append({"phase": phase, "t": round(time.monotonic() - started, 1), "llm_calls": llm_stats["calls"]})
         if progress:
-            progress(phase, label, round_number, {**details, "llm_calls": llm_stats["calls"]})
+            metric = _research_progress(phase, ledger, details)
+            progress(phase, label, round_number, {
+                **details, "llm_calls": llm_stats["calls"],
+                **({"research_progress": metric} if metric is not None else {}),
+            })
 
     # 段 5: 問いの種類で規模を決める（語の規則だけ・LLM なし）
     scale = None
@@ -933,6 +986,7 @@ async def run_deep_research(
         llm_parallel=llm_parallel, weak_note=not verify,
         context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
         citation_mode=citation_mode, chunks_only=chunks_only_mode,
+        section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
     )
     verification: dict | None = None
     if verify:

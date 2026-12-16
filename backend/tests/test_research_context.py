@@ -203,6 +203,14 @@ def test_continuation_joins_mid_sentence_and_truncated_summary_is_rewritten():
             return "の続きだが印が無い"
         return await complete(messages, max_tokens=max_tokens, response_format=response_format)
 
+    completed = []
+
+    def progress(phase, _label, _round, details):
+        if phase == "synthesize_sections":
+            metric = details["research_progress"]
+            completed.append((metric["completed"], metric["total"]))
+
     result = run(run_deep_research("合金の透磁率", complete=complete3, web_search=web, academic_search=academic, page_fetch=fetch,
-                                   verify=False, context_mode=True, max_rounds=2))
+                                   verify=False, context_mode=True, max_rounds=2, progress=progress))
     assert "簡潔な結論" in result["report"] and result["research"]["citation_metrics"]["summary_repaired"] is True
+    assert completed == [(n, 6) for n in range(7)]

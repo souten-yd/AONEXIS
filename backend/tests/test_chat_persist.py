@@ -898,3 +898,43 @@ def test_context_usage_survives_live_websocket_events(admin_client, monkeypatch,
     with SessionLocal() as db:
         db.delete(db.get(ChatMessage, message_id))
         db.commit()
+
+
+def test_deep_progress_available_in_message_snapshot_without_socket(admin_client, monkeypatch):
+    from app.workflows import chat_router
+    import threading
+
+    release = threading.Event()
+    expected = {"stage": "collection", "unit": "search_calls", "completed": 2, "total": 8}
+
+    async def fake_report(_body, progress=None):
+        progress("search", "資料を調査中", 1, {"research_progress": expected, "query": "synthetic-raw-detail"})
+        await asyncio.to_thread(release.wait, 3)
+        return {"sources": [], "report": "架空の調査結果"}
+
+    monkeypatch.setattr(chat_router, "_deep_search", fake_report)
+    conv_id = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    sent = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
+                             json={"content": "架空の話題", "mode": "deep", "model": "test"})
+    assert sent.status_code == 201, sent.text
+    try:
+        for _ in range(30):
+            rows = admin_client.get(f"/api/v1/chat/conversations/{conv_id}/messages").json()["messages"]
+            row = next(r for r in rows if r["id"] == sent.json()["assistant_message_id"])
+            events = (row.get("meta") or {}).get("progress", [])
+            if events:
+                break
+            time.sleep(.03)
+        assert row["status"] == "generating", row
+        assert events[-1]["details"]["research_progress"] == {**expected, "revision": 1}
+        with admin_client.websocket_connect(f"/api/v1/chat/messages/{row['id']}/stream") as ws:
+            packet = ws.receive_json()
+            assert packet["type"] == "snapshot"
+            assert "synthetic-raw-detail" not in str(packet)
+            assert packet["research_progress"] == [{
+                "phase": "collection", "label": "", "iteration": 0,
+                "details": {"research_progress": {**expected, "revision": 1}},
+            }]
+            release.set()
+    finally:
+        release.set()

@@ -2641,8 +2641,11 @@ async def _server_search(
                        local_project_path=params.get("code_project_path", ""))
     # deep: 既存の Deep サーチ（分解→収集→引用付きレポート）をサーバー側で実行
     def deep_progress(phase: str, label: str, iteration: int, details: dict) -> None:
+        rows = buf.setdefault("meta", {}).setdefault("progress", [])
+        if isinstance(details.get("research_progress"), dict):
+            details = {**details, "research_progress": {**details["research_progress"], "revision": len(rows) + 1}}
         item = {"phase": phase, "label": label, "iteration": iteration, "details": details}
-        buf.setdefault("meta", {}).setdefault("progress", []).append(item)
+        rows.append(item)
         job.log("progress", **item)
         if checkpoint_fn is not None:
             checkpoint_fn()
@@ -3360,6 +3363,31 @@ router.include_router(_queue_router)
 # ---- 生成ストリーム購読（切断してもジョブは継続） ----
 
 
+def _research_progress_snapshot(meta: dict) -> list[dict]:
+    # Send only prior bounded work metrics, never search queries, labels or report material.
+    units = {"strategy": "steps", "collection": "search_calls", "analysis": "sections", "verification": "claims"}
+    latest: dict[str, dict] = {}
+    for item in meta.get("progress") or ():
+        details = item.get("details") or {} if isinstance(item, dict) else {}
+        metric = details.get("research_progress") if isinstance(details, dict) else None
+        if not isinstance(metric, dict):
+            continue
+        stage, revision = metric.get("stage"), metric.get("revision")
+        if not isinstance(stage, str) or stage not in units or type(revision) is not int or not 1 <= revision <= 100_000:
+            continue
+        if stage in latest and revision <= latest[stage]["details"]["research_progress"]["revision"]:
+            continue
+        value: dict = {"stage": stage, "revision": revision}
+        done, total = metric.get("completed"), metric.get("total")
+        if type(done) is int and type(total) is int and 1 <= total <= 100_000 and 0 <= done <= total and metric.get("unit") == units[stage]:
+            value.update(completed=done, total=total, unit=units[stage])
+        elif stage in latest:  # An indeterminate substage does not erase measured counts.
+            previous = latest[stage]["details"]["research_progress"]
+            value = {**previous, **value}
+        latest[stage] = {"phase": stage, "label": "", "iteration": 0, "details": {"research_progress": value}}
+    return sorted(latest.values(), key=lambda item: item["details"]["research_progress"]["revision"])
+
+
 @router.websocket("/messages/{message_id}/stream")
 async def stream_message(websocket: WebSocket, message_id: str):
     """assistant メッセージの生成をストリームする。job_id から購読を再開できる。"""
@@ -3377,6 +3405,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         saved_thinking = msg.thinking if msg else ""
         saved_timeline = _timeline_of(msg) if msg else []
         saved_changes = _changes_of(msg) if msg else []
+        saved_research = _research_progress_snapshot(_meta_of(msg)) if msg else []
         # 本文がまだ無くても、思考や並びがあれば今の内容を送る（送らないと最初からの出来事を重ねて流し、
         # 同じ思考が 2 つの窓に出る。レビュー指摘 2026-11-18）
         has_saved = bool(saved_content or saved_thinking or saved_timeline)
@@ -3394,9 +3423,10 @@ async def stream_message(websocket: WebSocket, message_id: str):
 
     # まず現在までの保存済み内容を送る（再接続時の即時復元）。snapshotを送った場合は
     # それ以前のdeltaを再送しない。最終snapshotでもDB内容へ必ず収束させる。
-    if has_saved:
+    if has_saved or saved_research:
         await websocket.send_text(json.dumps({"type": "snapshot", "content": saved_content, "thinking": saved_thinking,
-                                              "timeline": saved_timeline, "changes": saved_changes}))
+                                              "timeline": saved_timeline, "changes": saved_changes,
+                                              **({"research_progress": saved_research} if saved_research else {})}))
     if message_id in _latest_stats:     # 開き直しても、いまの段階をすぐ出す
         await websocket.send_text(json.dumps(_latest_stats[message_id], ensure_ascii=False))
 
@@ -3421,10 +3451,13 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 # 全文置換snapshotとして送り、古いdeltaの欠落/重複を解消する。
                 with SessionLocal() as snapshot_db:
                     current = snapshot_db.get(ChatMessage, message_id)
-                    if current is not None:
+                    current_conv = snapshot_db.get(Conversation, current.conversation_id) if current else None
+                    if (current is not None and current_conv is not None and current_conv.owner_user_id == user.id
+                            and current.conversation_id == msg.conversation_id and current.job_id == job_id):
                         await websocket.send_text(json.dumps({
                             "type": "snapshot", "content": current.content,
                             "thinking": current.thinking or "", "timeline": _timeline_of(current), "changes": _changes_of(current),
+                            "research_progress": _research_progress_snapshot(_meta_of(current)),
                         }, ensure_ascii=False))
                 cursor = next_cursor
                 continue
@@ -3492,9 +3525,11 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     if reply_completed:
                         final_knowledge = _meta_of(final).get("knowledge_sources", [])
                 final_error = final.error or ""
+                same_job = final.conversation_id == msg.conversation_id and final.job_id == job_id
                 await websocket.send_text(json.dumps({
                     "type": "snapshot", "content": final.content,
                     "thinking": final.thinking or "", "timeline": _timeline_of(final), "changes": _changes_of(final),
+                    **({"research_progress": _research_progress_snapshot(_meta_of(final))} if same_job else {}),
                 }, ensure_ascii=False))
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
