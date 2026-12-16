@@ -46,7 +46,7 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
     const rev = revision(event);
     if ((revisions.get(id) ?? 0) > rev) continue;
     revisions.set(id, rev);
-    if (rev >= latestRevision) {
+    if (rev >= latestRevision && STAGES.findIndex(([stage]) => stage === id) >= STAGES.findIndex(([stage]) => stage === current)) {
       current = id;
       latestRevision = rev;
     }
@@ -54,7 +54,10 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
     const count = typeof done === "number" && Number.isSafeInteger(done) && done >= 0
       && typeof total === "number" && Number.isSafeInteger(total) && total > 0 && done <= total
       && typeof unit === "string" && Object.prototype.hasOwnProperty.call(unitLabels, unit) ? { done, total, unit } : undefined;
-    seen.set(id, { count: count ?? seen.get(id)?.count, complete: event.phase === "plan_ready" || seen.get(id)?.complete });
+    const previous = seen.get(id);
+    const stableCount = previous?.count && count && previous.count.unit === count.unit && previous.count.total === count.total
+      ? { ...count, done: Math.max(count.done, previous.count.done) } : count ?? previous?.count;
+    seen.set(id, { count: stableCount, complete: event.phase === "plan_ready" || previous?.complete });
   }
   const terminal = status === "canceled" || status === "failed" || status === "interrupted";
   const success = !streaming && status === "completed";
@@ -72,7 +75,7 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
           return (
             <li className="min-w-0" key={id} data-research-stage={id}>
               <div className="flex flex-wrap justify-between gap-x-2 text-[11px]"><span>{label}</span>
-                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{count ? `${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</span>
+                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{count ? `${count.unit === "search_calls" ? "探索枠 " : ""}${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</span>
               </div>
               {(count || active) && <progress aria-label={label} className="block h-1.5 w-full accent-accent-500 motion-reduce:transition-none"
                 value={count?.done} max={count?.total} />}
