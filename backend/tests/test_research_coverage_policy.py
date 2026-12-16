@@ -10,7 +10,7 @@ from app.workflows.research_coverage_policy import Evidence, Facet, Gate, Stop, 
 
 
 PLAN = (Facet("required", 4, True), Facet("optional", 1))
-GATE = Gate(opted_in=True, scope_authorized=True, exploration_calls_left=7, fresh_candidate=True)
+GATE = Gate(automatic_enabled=True, scope_authorized=True, exploration_calls_left=7, fresh_candidate=True)
 DIRECT = Evidence("required", "original", Support.DIRECT)
 
 
@@ -45,7 +45,7 @@ class Coverage(unittest.TestCase):
 
     def test_hard_stops_no_calls(self):
         variants = (
-            ({"opted_in": False}, Stop.NOT_OPTED_IN),
+            ({"automatic_enabled": False}, Stop.AUTOMATIC_DISABLED),
             ({"scope_authorized": False}, Stop.NOT_AUTHORIZED),
             ({"scope_authorized": 1}, Stop.NOT_AUTHORIZED),
             ({"cancelled": True}, Stop.CANCELLED),

@@ -566,7 +566,10 @@ ROUTES: tuple[Route, ...] = (
           "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）。Deep の結果・OpenCode の依頼の前の調べ（_research_for_code）・MCP の精密調査（mcp-research）・ワークフローの Deep ノードも同じ入口（research.from_chat）で入る（ローカルの情報源 rag・local_code を使ったときは入れない）。主張には id（文の指紋 research.claim_id）を持たせ、検証の原子の sid（元の文の ID）と ID で結ぶ（文字列の近さは sid の無い古い結果だけ）。判定（workflows/research_verify.write_verdicts）は research.set_verdicts だけを通して書き、全ての主張に判定か not_checked（検証の時間の予算を超えた・対象にならなかった）を付ける。結び付き（checks: link・原子・根拠の id）も残す。診断は selftest の「調査の保存と紐付け」",
           tools=("control_deck.research_save", "control_deck.research_get")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
-          _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
+          _o("addons/agent_mcp.py", "diagnostics/report.py", "diagnostics/research.py"), "mcp",
+          "settings.manage が必要。既存の管理者向け JSON/Markdown と同じ診断集計。Deep Research 欄は公開扱いの調査だけ、"
+          "数・固定分類・充足率を集計し、検索語・本文・URL・利用者/会話 ID を持たない。自動探索試作は実行経路未接続。",
+          tools=("control_deck.diagnostics",)),
     Route("mcp-ops", "mcp", "host_systemd", "mcp",
           "本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・config・ジョブ・Add-on・ランタイムの読み取りと、unit の再起動・停止・起動・本体と Add-on の更新・前の版へ戻す・ランタイムの起動停止・ジョブを止める）。capability `ops`（読む + 操作）か `ops_read`（読むだけ）の箱だけ",
           ("auth", "approval", "audit", "no_secrets", "loopback", "content_fingerprint"),

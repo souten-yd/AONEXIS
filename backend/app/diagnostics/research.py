@@ -8,10 +8,10 @@ from app.diagnostics import store
 
 KIND = "deep_research_coverage"
 DISPOSITIONS = frozenset({
-    "satisfied", "not_authorized", "not_opted_in", "budget", "no_new_candidate",
+    "satisfied", "not_authorized", "automatic_disabled", "budget", "no_new_candidate",
     "cancelled", "deadline", "completed", "no_gain", "error", "assessment_unavailable",
 })
-SOURCE_KINDS = frozenset({"web", "academic", "local", "knowledge", "github", "paper", "rag", "local_code"})
+SOURCE_KINDS = frozenset({"web", "academic", "local", "knowledge", "github", "paper", "rag", "local_code", "patent", "market"})
 GAP_KINDS = frozenset({"missing", "partial", "wrong_scope", "stale", "conflicting", "unverified", "unknown"})
 
 

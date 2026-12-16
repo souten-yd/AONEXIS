@@ -26,7 +26,7 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Gate:
-    opted_in: bool = False
+    automatic_enabled: bool = False
     scope_authorized: bool = False
     cancelled: bool = False
     deadline_reached: bool = False
@@ -40,7 +40,7 @@ class Stop(str, Enum):
     CANCELLED = "cancelled"
     DEADLINE = "deadline"
     SATISFIED = "satisfied"
-    NOT_OPTED_IN = "not_opted_in"
+    AUTOMATIC_DISABLED = "automatic_disabled"
     NOT_AUTHORIZED = "not_authorized"
     BUDGET = "budget"
     NO_NEW_CANDIDATE = "no_new_candidate"
@@ -102,8 +102,8 @@ def evaluate(facets: tuple[Facet, ...], evidence: tuple[Evidence, ...], gate: Ga
         reason = Stop.DEADLINE
     elif 5 * earned >= 4 * possible and not essential and not conflicts:
         reason = Stop.SATISFIED
-    elif gate.opted_in is not True:
-        reason = Stop.NOT_OPTED_IN
+    elif gate.automatic_enabled is not True:
+        reason = Stop.AUTOMATIC_DISABLED
     elif gate.scope_authorized is not True:
         reason = Stop.NOT_AUTHORIZED
     elif gate.extra_rounds_used >= 1 or gate.extra_calls_used >= 3 or not gate.exploration_calls_left:

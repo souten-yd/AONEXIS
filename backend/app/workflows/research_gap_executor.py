@@ -2,7 +2,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 import time
 
 from .research_coverage_policy import Decision, Evidence, Facet, Gate, Stop, evaluate
@@ -16,6 +16,7 @@ class Ledger(Protocol):
 Search = Callable[[str, int], Awaitable[list[dict]]]
 _KINDS = frozenset({"web", "academic", "patent", "market", "rag", "local_code", "knowledge"})
 _LOCAL = frozenset({"rag", "local_code", "knowledge"})
+_MAX_FOLLOWUP_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,15 @@ class Candidate:
     facet_id: str
     source_kind: str
     query: str
+
+
+class RunOutcome(NamedTuple):
+    decision: Decision
+    records: list[dict]
+    calls: int
+    source_kinds: tuple[str, ...]
+    disposition: str
+    facets: tuple[Facet, ...]
 
 
 class SupplementalPass:
@@ -36,17 +46,22 @@ class SupplementalPass:
         candidates: tuple[Candidate, ...], routes: Mapping[str, Search],
         authorized_now: Callable[[str], bool], private: bool, seen: set[str],
         deadline: float, ledger: Ledger, cancelled: Callable[[], bool],
-    ) -> tuple[Decision, list[dict], int, tuple[str, ...]]:
+        external_allowed_now: Callable[[], bool] | None = None,
+    ) -> RunOutcome:
         # Callable rights checks are invoked even after an earlier scope denial.
         # The supplied route must also enforce policy at its own outbound boundary.
         def eligible(kind: str) -> bool:
-            if kind not in _KINDS or private is not False and kind not in _LOCAL:
+            if kind not in _KINDS or kind not in routes:
                 return False
-            return kind in routes and authorized_now(kind) is True
+            if kind not in _LOCAL and (private is not False or external_allowed_now is None
+                                      or external_allowed_now() is not True):
+                return False
+            return authorized_now(kind) is True
 
+        deadline = min(time.monotonic() + _MAX_FOLLOWUP_SECONDS, deadline)
         available = ledger.left("origin")
         stopped = evaluate(facets, evidence, Gate(exploration_calls_left=available,
-                                                 scope_authorized=True, opted_in=True))
+                                                 scope_authorized=True, automatic_enabled=True))
         pending: list[tuple[Candidate, str]] = []
         normalized_seen = {" ".join(q.split()).casefold() for q in seen}
         for candidate in candidates[:16]:
@@ -62,7 +77,7 @@ class SupplementalPass:
             pending.append((candidate, key))
 
         verdict = evaluate(facets, evidence, Gate(
-            opted_in=True, scope_authorized=any(eligible(kind) for kind in routes),
+            automatic_enabled=True, scope_authorized=any(eligible(kind) for kind in routes),
             cancelled=cancelled(), deadline_reached=time.monotonic() >= deadline,
             extra_rounds_used=int(self.started), exploration_calls_left=available,
             fresh_candidate=bool(pending),
@@ -71,31 +86,54 @@ class SupplementalPass:
         calls = 0
         kinds: list[str] = []
         if verdict.reason is not Stop.PROPOSE:
-            return verdict, records, calls, tuple(kinds)
+            return RunOutcome(verdict, records, calls, tuple(kinds), verdict.reason.value, facets)
         # No await before consuming the one-attempt token: concurrent callers
         # on the single job event loop cannot both enter.
         self.started = True
+        disposition = "completed"
+        retained: list[tuple[str, dict]] = []
         for candidate, key in pending:
             remaining = deadline - time.monotonic()
-            if calls >= verdict.max_ledger_calls or remaining <= 0 or cancelled():
+            if cancelled():
+                disposition = "cancelled"
+                retained.clear()
+                break
+            if remaining <= 0:
+                disposition = "deadline"
+                break
+            if calls >= verdict.max_ledger_calls:
                 break
             if not eligible(candidate.source_kind):
+                disposition = "not_authorized"
                 continue
             if not ledger.take("origin"):
+                disposition = "budget"
                 break
             calls += 1
             kinds.append(candidate.source_kind)
             seen.add(key)
             try:
                 batch = await asyncio.wait_for(routes[candidate.source_kind](candidate.query, 5), remaining)
-                records.extend(batch[:5])
+                if cancelled():
+                    disposition = "cancelled"
+                    retained.clear()
+                    break
+                if not eligible(candidate.source_kind):
+                    disposition = "not_authorized"
+                    continue
+                retained.extend((candidate.source_kind, row) for row in batch[:5])
             except asyncio.TimeoutError:
+                disposition = "deadline"
                 break
             except Exception:
                 # No error/query strings leave this layer. An attempted call
                 # does not refund its budget. CancelledError still propagates.
+                disposition = "error"
                 continue
-        return verdict, records, calls, tuple(dict.fromkeys(kinds))
+        records = [row for kind, row in retained if eligible(kind)] if not cancelled() else []
+        if disposition == "completed" and not records:
+            disposition = "no_gain"
+        return RunOutcome(verdict, records, calls, tuple(dict.fromkeys(kinds)), disposition, facets)
 
 
 @dataclass(frozen=True)

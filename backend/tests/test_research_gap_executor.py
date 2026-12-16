@@ -1,4 +1,6 @@
-"""Synthetic guarded callbacks only; verify supplemental budget and routing gates."""
+"""目的: 根拠不足を補う自動探索の上限・認可・停止を模擬経路で確認。
+対象: file:backend/app/workflows/research_gap_executor.py
+"""
 import asyncio
 import time
 import unittest
@@ -55,7 +57,8 @@ class TestSupplemental(unittest.IsolatedAsyncioTestCase):
             private=True, seen=set(), deadline=time.monotonic() + 5,
             cancelled=lambda: False, ledger=BudgetLedger(48),
         )
-        self.assertEqual(result[1], [{"synthetic": "q0"}])
+        self.assertEqual(result.records, [])
+        self.assertEqual(result.disposition, "not_authorized")
         self.assertEqual(result[2], 1)
 
     async def test_timeout_consumes_attempt_but_blocks_next(self):
@@ -73,6 +76,7 @@ class TestSupplemental(unittest.IsolatedAsyncioTestCase):
         result = await SupplementalPass().run(**args)
         self.assertEqual(result[2], 1)
         self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(result.disposition, "deadline")
 
     async def test_missing_route_and_existing_cancellation(self):
         async def never(*_):
@@ -91,6 +95,30 @@ class TestSupplemental(unittest.IsolatedAsyncioTestCase):
         args["cancelled"] = lambda: True
         verdict, *_ = await SupplementalPass().run(**args)
         self.assertEqual(verdict.reason, Stop.CANCELLED)
+
+
+    async def test_public_label_alone_does_not_authorize_external_and_revocation_drops_output(self):
+        calls = []
+        allow_external = True
+
+        async def fake(query, _):
+            nonlocal allow_external
+            calls.append(query)
+            allow_external = False
+            return [{"text": "synthetic-after-egress"}]
+
+        args = dict(
+            facets=(Facet("one", 3, True),), evidence=(),
+            candidates=(Candidate("one", "web", "one"), Candidate("one", "web", "two")),
+            routes={"web": fake}, authorized_now=lambda _: True, private=False, seen=set(),
+            deadline=time.monotonic() + 5, ledger=BudgetLedger(48), cancelled=lambda: False,
+        )
+        unbound = await SupplementalPass().run(**args)
+        self.assertEqual(unbound.disposition, "not_authorized")
+        self.assertFalse(calls)
+        stopped = await SupplementalPass().run(**args, external_allowed_now=lambda: allow_external)
+        self.assertEqual((stopped.disposition, stopped.calls, stopped.records), ("not_authorized", 1, []))
+        self.assertEqual(calls, ["one"])
 
 
 class TestAnchors(unittest.TestCase):

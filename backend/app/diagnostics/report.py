@@ -447,7 +447,7 @@ def to_markdown(data: dict) -> str:
         out += ["", "## Deep Research 追加探索（内容なし）", "",
                 f"- 記録 {deep['records']} 件、追加の台帳消費 {deep['additional_calls']}、"
                 f"充足率改善 {deep['improved_runs']} 件"]
-        for title, field in (("実施結果", "dispositions"), ("資料種別", "source_kinds"),
+        for title, field in (("実施結果", "dispositions"), ("検索を試した資料種別", "source_kinds"),
                              ("不足の種類", "gap_kinds")):
             if deep[field]:
                 out.append(f"- {title}: " + "、".join(
