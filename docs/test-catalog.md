@@ -5864,7 +5864,7 @@
 - `test_doi_of_and_eligibility`
 - `test_adds_only_relevant_and_respects_cap_and_seed_limit`
 - `test_unrelated_candidates_are_dropped_even_when_all_are_unrelated`
-- `test_known_sources_are_removed_and_saturation_stops_second_run`
+- `test_saturation_screens_last_new_candidate_then_stops`
 - `test_first_run_is_not_cut_by_saturation`
 - `test_openalex_failure_is_recorded_not_raised`
 - `test_integration_default_off_does_not_call_openalex`

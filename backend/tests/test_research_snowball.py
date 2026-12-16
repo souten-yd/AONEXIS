@@ -80,7 +80,8 @@ def test_unrelated_candidates_are_dropped_even_when_all_are_unrelated():
     assert added == [] and state["added"] == 0 and state["ran"]
 
 
-def test_known_sources_are_removed_and_saturation_stops_second_run():
+@pytest.mark.parametrize("relevant", [True, False])
+def test_saturation_screens_last_new_candidate_then_stops(relevant):
     seeds = _seeds(2)
     known = [{"title": f"relevant k{i}", "url": f"https://doi.org/10.9999/k{i}", "snippet": "k"} for i in range(8)]
 
@@ -92,12 +93,16 @@ def test_known_sources_are_removed_and_saturation_stops_second_run():
 
     async def mostly_known(doi, n):
         return {"backward": [{"title": f"relevant k{i}", "url": f"https://doi.org/10.9999/k{i}", "snippet": "", "meta": {}} for i in range(8)]
-                + [_item(99, "z")], "forward": []}
+                + [_item(99, "z", relevant=relevant)], "forward": []}
 
     more = [{"title": "relevant seed9", "url": "https://doi.org/10.1001/s9", "snippet": ""}]
     state, added2 = _once(seeds + known + more, mostly_known, state=state)    # 2 回目: 既知 8/9 ≥ 0.7
-    assert added2 == [] and state["saturated"] and state["overlap"] > 0.7
-    state, added3 = _once(seeds + known + more, fresh, state=state)           # 飽和後は動かない
+    assert [item["url"] for item in added2] == ([_item(99, "z")["url"]] if relevant else [])
+    assert state["saturated"] and state["overlap"] > 0.7
+    async def must_not_call(doi, n):
+        pytest.fail("citation expansion attempted after saturation")
+
+    state, added3 = _once(seeds + known + more, must_not_call, state=state)
     assert added3 == [] and state["runs"] == 2
 
 
