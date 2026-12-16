@@ -10,7 +10,7 @@ import asyncio
 import fcntl
 import contextlib
 from contextlib import contextmanager
-from functools import wraps
+from functools import lru_cache, wraps
 import json
 import logging
 import os
@@ -606,6 +606,14 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
     try:
         if record["legacy"]:
             _ensure_alias_port_available()
+        if record["family"] == "qwen4moe":
+            cfg = _read_config(Path(record["config"]))
+            selected = cfg.get("control_deck_q4_kv_pages")
+            if isinstance(selected, str) and selected in _Q4_KV_OVERRIDES and (
+                (cfg.get("env") or {}).get(_Q4_KV_RAM) != _Q4_KV_OVERRIDES[selected]
+                or not _q4_kv_available(cfg, list(cfg.get("args") or []))
+            ):
+                raise MayaError("KV ページの配置は現在のエンジンで使えません。個別設定で「自動」に戻してください")
         # One Maya model fills the card: stop the other one first.
         for other in _records():
             if other["alias"] != alias and _running(other["alias"]):
@@ -817,6 +825,49 @@ def _set_flag(args: list[str], flag: str, value: str | None) -> None:
         args.extend([flag, value])
 
 
+# Qwen4 MoE の KV ページだけを調整する。HIP で確認したエンジン以外は既定を変えない。
+_Q4_KV_RAM = "MAYA_Q4_GPU_KV_RAM"
+_Q4_KV_OVERRIDES = {"vram": "0", "ram": "1"}
+_Q4_KV_MARKERS = (b"MAYA_Q4_GPU_KV_RAM\0", b"libamdhip64.so.7\0", b"0.1.0-dev+v1.2.19\0")
+
+
+@lru_cache(maxsize=16)
+def _q4_kv_binary_support(path: Path, stamp: tuple[int, ...]) -> bool:
+    # No subprocess: inspect only the known managed binary, not config-selected commands.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if _q4_kv_stat(opened) != stamp or handle.read(4) != b"\x7fELF":
+            return False
+        needed = set(_Q4_KV_MARKERS)
+        overlap = b""
+        while needed and (chunk := handle.read(256 * 1024)):
+            window = overlap + chunk
+            needed = {marker for marker in needed if marker not in window}
+            overlap = window[-64:]
+        return not needed and _q4_kv_stat(os.fstat(handle.fileno())) == stamp
+
+
+def _q4_kv_stat(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _q4_kv_available(cfg: dict, args: list[str]) -> bool:
+    if cfg.get("backend") != "hip" or _flag(args, "--backend") != "hip":
+        return False
+    if (cfg.get("env") or {}).get("MAYA_Q4_GPU_KV_VRAM_CTX"):
+        return False
+    try:
+        managed = source().resolve()
+        binary = Path(str(cfg.get("exe") or "")).resolve(strict=True)
+        if not binary.is_relative_to(managed) or binary.name != "maya-qwen4moe":
+            return False
+        info = binary.stat()
+        return (stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 128 * 1024 * 1024
+                and bool(info.st_mode & 0o111) and _q4_kv_binary_support(binary, _q4_kv_stat(info)))
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def instance_settings(alias: str) -> dict:
     """登録したモデルの調整値（画面の「個別設定」）。最初のモデル（maya-s）は get_settings を使う。"""
     record = _record(alias)
@@ -842,6 +893,11 @@ def instance_settings(alias: str) -> dict:
         "auto_start": bool(shared.get("auto_start", False)),
         "running": _running(alias),
     }
+    if record["family"] == "qwen4moe":
+        raw = (cfg.get("env") or {}).get(_Q4_KV_RAM)
+        marker = cfg.get("control_deck_q4_kv_pages")
+        out["kv_pages_placement"] = marker if marker in ("vram", "ram") else {"0": "vram", "1": "ram"}.get(str(raw), "auto")
+        out["kv_pages_available"] = _q4_kv_available(cfg, args)
     if record["family"] == "deepseek":
         has_tower = _ds4_pack_has_vision(cfg)
         out.update({
@@ -868,6 +924,13 @@ def save_instance_settings(alias: str, values: dict) -> dict:
     # 何かを書く前に確かめる（断ったのに起動の設定だけ保存される、を防ぐ）
     if values.get("vision") == "on" and not current.get("vision_available"):
         raise MayaError("このモデルには画像の部品（vision tower）が入っていません。Maya の設定し直しで入れてください")
+    if "kv_pages_placement" in values:
+        placement = values["kv_pages_placement"]
+        if (record["family"] != "qwen4moe" or placement not in {"auto", *_Q4_KV_OVERRIDES}
+                or (placement != "auto" and not current.get("kv_pages_available"))):
+            raise MayaError("このエンジンは KV ページの配置変更に対応していません")
+        if current.get("kv_pages_placement") != placement and _running(alias):
+            raise MayaError("KV ページの配置変更は、モデルを停止してから保存してください")
     changed = {k for k, v in values.items() if k in current and current[k] != v}
     lifecycle = {k: values[k] for k in LIFECYCLE_KEYS if k in values and values[k] != current[k]}
     if lifecycle:
@@ -883,30 +946,48 @@ def save_instance_settings(alias: str, values: dict) -> dict:
     cfg = json.loads(path.read_text(encoding="utf-8"))
     args = list(cfg.get("args") or [])
     v = {**current, **values}
-    _set_flag(args, "--max-context", str(int(v["context"])))
-    _set_flag(args, "--parallel", str(int(v["parallel"])))
-    cfg["gpu"] = [int(v["gpu_index"])]
-    cfg["reasoning_effort"] = str(v["reasoning_effort"])
-    if int(v.get("thinking_budget") or 0) > 0:
-        cfg["thinking_budget"] = int(v["thinking_budget"])
-    else:
-        cfg.pop("thinking_budget", None)
-    cfg["sampling"] = {**(cfg.get("sampling") or {}), "temperature": float(v["temperature"]), "top_p": float(v["top_p"])}
-    if record["family"] == "deepseek":
-        _set_flag(args, "--dspark", str(v["dspark"]))
-        _set_flag(args, "--cpu-threads", str(int(v["cpu_threads"])) if int(v["cpu_threads"]) > 0 else None)
-        _set_flag(args, "--vram-experts", f"{float(v['vram_experts']):g}" if float(v["vram_experts"]) > 0 else None)
-        _set_flag(args, "--mmap-experts", None if v["mmap_experts"] == "auto" else str(v["mmap_experts"]))
-        _set_flag(args, "--ssd-cache", None if str(v["ssd_cache"]) == "off" else str(v["ssd_cache"]))
-        _set_flag(args, "--prefill-chunk", str(int(v["prefill_chunk"])) if int(v["prefill_chunk"]) > 0 else None)
-        # 入／切を選んだときだけ書く。ほかの項目の保存で、tower が無いための「off」を書き込まない
-        # （書くと、あとで tower を入れても切のまま残る。レビュー指摘 2026-11-18）
-        if "vision" in values:
-            _set_flag(args, "--vision", "off" if str(values["vision"]) == "off" else None)
+    if engine - {"kv_pages_placement"}:
+        _set_flag(args, "--max-context", str(int(v["context"])))
+        _set_flag(args, "--parallel", str(int(v["parallel"])))
+        cfg["gpu"] = [int(v["gpu_index"])]
+        cfg["reasoning_effort"] = str(v["reasoning_effort"])
+        if int(v.get("thinking_budget") or 0) > 0:
+            cfg["thinking_budget"] = int(v["thinking_budget"])
+        else:
+            cfg.pop("thinking_budget", None)
+        cfg["sampling"] = {**(cfg.get("sampling") or {}), "temperature": float(v["temperature"]), "top_p": float(v["top_p"])}
+        if record["family"] == "deepseek":
+            _set_flag(args, "--dspark", str(v["dspark"]))
+            _set_flag(args, "--cpu-threads", str(int(v["cpu_threads"])) if int(v["cpu_threads"]) > 0 else None)
+            _set_flag(args, "--vram-experts", f"{float(v['vram_experts']):g}" if float(v["vram_experts"]) > 0 else None)
+            _set_flag(args, "--mmap-experts", None if v["mmap_experts"] == "auto" else str(v["mmap_experts"]))
+            _set_flag(args, "--ssd-cache", None if str(v["ssd_cache"]) == "off" else str(v["ssd_cache"]))
+            _set_flag(args, "--prefill-chunk", str(int(v["prefill_chunk"])) if int(v["prefill_chunk"]) > 0 else None)
+            # 入／切を選んだときだけ書く。ほかの項目の保存で、tower が無いための「off」を書き込まない
+            # （書くと、あとで tower を入れても切のまま残る。レビュー指摘 2026-11-18）
+            if "vision" in values:
+                _set_flag(args, "--vision", "off" if str(values["vision"]) == "off" else None)
+    if "kv_pages_placement" in engine:
+        env = dict(cfg.get("env") or {})
+        if v["kv_pages_placement"] == "auto":
+            env.pop(_Q4_KV_RAM, None)
+            cfg.pop("control_deck_q4_kv_pages", None)
+        else:
+            env[_Q4_KV_RAM] = _Q4_KV_OVERRIDES[v["kv_pages_placement"]]
+            cfg["control_deck_q4_kv_pages"] = v["kv_pages_placement"]
+        if env:
+            cfg["env"] = env
+        else:
+            cfg.pop("env", None)
     cfg["args"] = args
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    # Maya configs can contain an API key; keep the replacement private.
+    fd, temp_name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(cfg, handle, indent=1)
+        os.replace(temp_name, path)
+    finally:
+        Path(temp_name).unlink(missing_ok=True)
     return instance_settings(alias)
 
 

@@ -776,3 +776,48 @@ def test_only_1214_in_deepseek_addition_catalog(monkeypatch):
     assert maya_s.addition_catalog()["quants"] == rows[1:]
     assert maya_s.addition_catalog("/models")["quants"] == rows[1:]
     assert maya_s.catalog()["quants"][0]["setup_id"] == "deepseek-maya-xs"
+
+
+def test_qwen4_kv_pages_only_for_known_managed_hip_engine(engine):
+    alias = "maya-qwen4moe-qa"
+    executable = engine.source / "build-hip" / "maya-qwen4moe"
+    executable.parent.mkdir()
+    # Probe reads markers; never runs this inert fixture.
+    executable.write_bytes(b"\x7fELF\0" + b"".join(maya_s._Q4_KV_MARKERS))
+    executable.chmod(0o700)
+    config = engine.source / "maya-qwen4moe-qa-hip.json"
+    base = {"exe": str(executable), "backend": "hip", "args": ["--backend", "hip", "--max-context", "8192"],
+            "env": {"MAYA_OTHER": "keep"}}
+    config.write_text(json.dumps(base))
+    maya_s._save_registry([{"alias": alias, "setup_id": "qa", "family": "qwen4moe",
+                            "tier": "QA", "config": config.name, "port": 8104}])
+    assert maya_s.instance_settings(alias)["kv_pages_available"]
+    assert maya_s.instance_settings(alias)["kv_pages_placement"] == "auto"
+    for value, setting in (("ram", "1"), ("vram", "0"), ("auto", None)):
+        assert maya_s.save_instance_settings(alias, {"kv_pages_placement": value})["kv_pages_placement"] == value
+        after = json.loads(config.read_text())
+        env = {"MAYA_OTHER": "keep"} | ({"MAYA_Q4_GPU_KV_RAM": setting} if setting else {})
+        marker = {"control_deck_q4_kv_pages": value} if setting else {}
+        assert after == {**base, "env": env, **marker}
+    assert all("is-active" in c for c in engine.calls)
+    engine.running.add(f"control-deck-{alias}.service")
+    with pytest.raises(maya_s.MayaError, match="停止"):
+        maya_s.save_instance_settings(alias, {"kv_pages_placement": "vram", "auto_start": True})
+    assert not (engine.source.parent / "settings.json").exists()
+    engine.running.clear()
+    config.write_text(json.dumps({**base, "control_deck_q4_kv_pages": "ram", "env": {"MAYA_Q4_GPU_KV_RAM": "1", "MAYA_OTHER": "keep"}}))
+    # An old engine after downgrade: disabled, but a stored override can be reset.
+    executable.write_bytes(b"\x7fELF\0" + b"".join(maya_s._Q4_KV_MARKERS[1:]))
+    assert not maya_s.instance_settings(alias)["kv_pages_available"]
+    engine.calls.clear()
+    ok, notice = maya_s.start_instance(alias)
+    assert not ok and "自動" in notice
+    assert all("is-active" in c for c in engine.calls)
+    with pytest.raises(maya_s.MayaError, match="対応していません"):
+        maya_s.save_instance_settings(alias, {"kv_pages_placement": "vram", "auto_start": True})
+    assert not (engine.source.parent / "settings.json").exists()
+    maya_s.save_instance_settings(alias, {"kv_pages_placement": "auto"})
+    assert json.loads(config.read_text()) == base
+    _register_row(engine)
+    with pytest.raises(maya_s.MayaError, match="対応していません"):
+        maya_s.save_instance_settings("maya-deepseek-xs", {"kv_pages_placement": "ram"})
