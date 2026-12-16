@@ -21,7 +21,7 @@ from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
 from app.security.deps import authenticate_websocket, require_permission
-from app.workflows import catalog, engine
+from app.workflows import catalog, engine, research_scale
 from app.security.offline import NOTICE as OFFLINE_NOTICE
 from app.security.offline import confidential_request_kwargs, confidential_scope, external_research_blocked
 from app.workflows import external_search as ext
@@ -131,7 +131,7 @@ class SearchBody(BaseModel):
     local_project_path: str = Field(default="", max_length=4096)
     conversation_id: str = Field(default="", max_length=64)   # 秘密の会話なら、外部の検索をしない
     max_rounds: int = Field(default=0, ge=0, le=6)
-    max_search_calls: int = Field(default=0, ge=0, le=48)
+    max_search_calls: int = Field(default=0, ge=0, le=research_scale.MAX_CALLS)
     max_evidence_chars: int = Field(default=0, ge=0, le=500000)
     max_report_tokens: int = Field(default=0, ge=0, le=262144)
     # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
@@ -222,9 +222,9 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         evidence, report = budget.research_evidence_chars, budget.research_report_tokens
     presets = {
         "quick": (2, 8, min(30_000, evidence), min(8_192, report)),
-        "standard": (3, 16, min(60_000, evidence), min(16_384, report)),
-        "deep": (4, 24, evidence, report),
-        "exhaustive": (6, 36, budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2),
+        "standard": (3, 24, min(60_000, evidence), min(16_384, report)),
+        "deep": (4, research_scale.DEEP_CALLS, evidence, report),
+        "exhaustive": (6, research_scale.MAX_CALLS, budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2),
                        budget.exhaustive_report_tokens if budget else min(131_072, report * 2)),
     }
     preset = presets.get(body.depth, presets["deep"])

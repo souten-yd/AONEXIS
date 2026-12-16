@@ -61,7 +61,7 @@ LLMへJSON Schemaを指定し、目的、4〜8個のサブ質問、初期検索�
 
 各ラウンド後に、coverage score、未解決の問い、矛盾、次の検索語をJSONで評価する。
 最低2ラウンドかつ12件以上の根拠が揃うまでは、LLMが十分と判定しても終了しない。
-終了条件は「十分」判定、最大4ラウンド、最大24検索呼び出し、または新規検索語がなくなった場合とする。
+終了条件は「十分」判定、ラウンド上限、探索枠の消化、または新規検索語がなくなった場合とする。
 
 ## 4. GitHub構造調査
 
@@ -91,7 +91,7 @@ IP単位のrate limitがあるため、1リポジトリあたりmetadata/treeの
 | 資源 | 上限 |
 |---|---:|
 | 探索ラウンド | 4（最低2） |
-| 検索呼び出し | 24 |
+| 検索枠 | 48（探索37、検証11） |
 | 発見候補 | 120 |
 | ページ本文取得 | 32 |
 | GitHub repository | 3 |
@@ -182,9 +182,12 @@ Ollama Qwen3.6-27B Q5_K_Mのモデル個別設定を`deep_research_num_ctx=26214
 ノードの存在だけで高品質な反復調査と誤認し得るため、この実装は廃止し、アシスタントの`run_deep_research`、
 LLM runtime provider、Deep Research専用CTX、SearXNG、本文/PDF取得、GitHub adapterをそのまま共有する。
 
-検索深度はquick（2 round/8 search）、standard（3/16）、deep（4/24）、exhaustive（最大6/36）を用意し、
+検索深度はquick（2 round/8 search）、standard（3/24）、deep（4/48）、exhaustive（最大6/72）を用意し、
 ノードではround、検索呼出し、根拠context、report tokenを有限範囲で個別上書きできる。アシスタントも同じ深度と
 source portfolioを設定画面で選択する。通常はstandardで入力・出力を確認してからdeep/exhaustiveへ上げる。
+
+検索枠は下見・探索・検証を合算し、個別指定の上限は72回。探索では検索先ごとに1回、検証の追加検索ではWebと学術を組み合わせた1つの検索語を1回と数える。HTTPリクエスト総数とは異なる。
+詳細では下見1回と4周分のWeb・学術（各周6＋3回）を確保し、従来の検証枠11回を保つ。徹底では探索56回、検証16回。検証を無効にした場合は全枠を探索に使える。数値の再検証には探索の余りも使える。自動調整が有効な場合は簡単な問いや概説で上限を下げる。
 
 source portfolioへ`rag`と`local_code`を追加する。アシスタントの添付PDF・文書は会話別RAG collectionへ登録済みのため、
 再アップロードせずDeep Researchの各roundから検索できる。ローカルprojectは`files.allowed_roots`を正とし、
