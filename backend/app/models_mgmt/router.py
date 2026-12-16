@@ -740,6 +740,7 @@ class LlamaInstanceBody(BaseModel):
     deep_research_ctx_size: int | None = Field(default=None, ge=0, le=1048576)
     n_parallel: int | None = Field(default=None, ge=1, le=64)
     kv_unified: bool | None = None
+    kv_placement: Literal["auto", "vram", "ram"] | None = None
     flash_attn: bool | None = None
     n_predict: int | None = Field(default=None, ge=-1, le=1048576)
     batch_size: int | None = Field(default=None, ge=32, le=65536)

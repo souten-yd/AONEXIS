@@ -179,6 +179,7 @@ DEFAULT_INSTANCE = {
         # 単一の共有KVバッファを全sequenceで使う。無効にすると各slotへ
         # ctx_size/n_parallel が固定割当てされ、1本で大きく使えなくなる。
         "kv_unified": True,
+        "kv_placement": "auto",
         "flash_attn": False,
         "n_predict": 2048,
         "batch_size": 2048,
@@ -546,6 +547,22 @@ def get_instance(alias: str | None = None) -> dict:
     return _with_effective_draft_max(cfg["instances"][selected])
 
 
+def _kv_placement_flag(instance: dict) -> str:
+    placement = instance.get("kv_placement", "auto")
+    if placement == "auto":
+        return ""
+    if placement not in ("vram", "ram"):
+        raise ValueError("KV キャッシュ配置は auto・vram・ram から指定してください")
+    if placement == "vram" and int(instance.get("n_gpu_layers", 999)) == 0:
+        raise ValueError("CPU 専用モデルでは KV キャッシュの VRAM 優先は使用できません")
+    flag = "--kv-offload" if placement == "vram" else "--no-kv-offload"
+    if is_installed():
+        flags = set(re.findall(r"--[a-z][a-z0-9-]+", _help_text_sync()))
+        if flag not in flags:
+            raise ValueError("現在の llama.cpp はこの KV キャッシュ配置に対応していません")
+    return flag
+
+
 def save_instance(alias: str, patch: dict) -> dict:
     """alias単位で型付き設定を保存する。
 
@@ -561,6 +578,7 @@ def save_instance(alias: str, patch: dict) -> dict:
     instance = dict(cfg["instances"].get(alias, DEFAULT_INSTANCE))
     instance.update({key: value for key, value in patch.items() if key in DEFAULT_INSTANCE})
     _store_draft_max(instance, patch)
+    _kv_placement_flag(instance)
     new_alias = str(instance.get("alias") or alias)
     if not ALIAS_RE.fullmatch(new_alias):
         raise ValueError("aliasは英数字・._:-の1〜128文字で指定してください")
@@ -1253,6 +1271,9 @@ def _kv_fingerprint(inst: dict) -> str:
         str(inst.get("cache_type_v", "f16")),
         str(inst.get("n_gpu_layers", 999)),
     ]
+    placement = inst.get("kv_placement", "auto")
+    if placement != "auto":
+        parts.append(str(placement))
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
@@ -1436,6 +1457,12 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
         if int(inst.get("n_gpu_layers", 999)) in (999, -1):
             args[args.index("--n-gpu-layers") + 1] = "auto"
         args += ["--fit", "on", "--fit-target", str(margin)]
+    try:
+        kv_placement_flag = _kv_placement_flag(inst)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    if kv_placement_flag:
+        args.append(kv_placement_flag)
     cache_ram = int(inst.get("cache_ram_mib") or 0)
     if cache_ram > 0:
         args += ["--cache-ram", str(cache_ram)]
