@@ -33,6 +33,7 @@ def test_explicit_never_uses_vector_or_graph(monkeypatch, tmp_path, mode):
         conn.execute("INSERT INTO chunks VALUES(1,1),(2,1)")
         conn.executemany("INSERT INTO chunks_fts(rowid,tok) VALUES(?,?)",[(1,"cpu"),(2,"cpu cuda")])
     monkeypatch.setattr(store,"find_collection",lambda n: SimpleNamespace(shard="general",id=1))
+    monkeypatch.setattr(store, "list_collections", lambda: [{"collection": "test", "kind": "general"}])
     monkeypatch.setattr(store,"connect",lambda s: sqlite3.connect(path))
     def forbidden(*a,**kw):
         pytest.fail("explicit query invoked expansion")
