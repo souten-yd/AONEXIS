@@ -38,7 +38,7 @@ for (const available of [true, false]) {
       await page.getByRole("button", { name: "保存", exact: true }).last().click();
       await expect.poll(() => saved).toEqual({ kv_pages_placement: "ram" });
     } else {
-      await expect(page.getByLabel(/コンテキスト長/)).toBeVisible();
+      await expect(page.getByLabel(`${name} コンテキスト長`, { exact: true })).toBeVisible();
       await expect(select).toHaveCount(0);
     }
   });
