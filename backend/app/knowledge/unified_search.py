@@ -647,6 +647,16 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
             if typ in want:
                 c = _add(cands, ref, typ, "exact", 1, rows.get(ref))
                 c.exact = True
+        # 本の表示名を保存した直後も、索引の非同期更新を待たずに書名の完全一致を見つける。
+        title_key = _title_key(p.q) if "book" in want and (not p.fields or "title" in p.fields) else ""
+        if title_key and not textproc.has_explicit_syntax(p.q):
+            for ref, row in rows_view.items():
+                if row.get("category") != "book" or not any(
+                    _title_key(row.get(field) or "") == title_key for field in ("title", "title_ja")
+                ):
+                    continue
+                c = _add(cands, ref, "book", "exact", 1, row)
+                c.exact = True
     if phase in ("all", "text", "en") and "news" in want and (not scope or "news" in scope) and not p.fields:
         # 訳した英語の語でもニュースの索引（前もって作る trigram の索引）を引く。日本語の問い→英語の記事の橋（評価 2026-12-03: ニュース R@10 0.78→0.86・日→英 0.54→0.69）
         for name, query in (("terms", p.q if phase != "en" else ""), ("terms_en", q_en if p.translate and phase != "text" else "")):

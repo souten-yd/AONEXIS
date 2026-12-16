@@ -33,7 +33,7 @@ FACET_LIMIT = 60
 _PATHS = ("category", "summary", "pub_number", "pub_date", "country", "title", "title_ja", "assignees", "inventors",
           "cpc", "ipc", "section", "legal_status", "publisher", "doc_number", "revision", "issue_date", "status",
           "biblio", "standard", "created_by", "evidence_count", "claims_count",
-          "book.title", "book.authors", "book.publisher", "book.year", "book.isbn")
+          "book_display_title", "book.title", "book.authors", "book.publisher", "book.year", "book.isbn")
 _SQL = ("SELECT d.id, d.title, d.source, d.sensitivity, d.ai_use, d.created, c.name AS collection, "
         "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, " + ", ".join(f"'$.{p}'" for p in _PATHS) + ") END AS m, "
         "CASE WHEN json_valid(d.meta) THEN json_array_length(d.meta, '$.book.toc') END AS book_chapters, c.kind AS ckind, "
@@ -123,7 +123,9 @@ def _row(shard: str, r) -> dict:
                    date=_text(m.get("issue_date")))
     elif category == "book":
         year = m.get("book.year") if isinstance(m.get("book.year"), int) else None
-        row.update(number=_text(m.get("book.isbn")), title=_text(m.get("book.title")) or stored, title_ja=_text(m.get("title_ja")),
+        custom_title = _text(m.get("book_display_title"))
+        row.update(number=_text(m.get("book.isbn")), title=custom_title or _text(m.get("book.title")) or stored,
+                   title_ja="" if custom_title else _text(m.get("title_ja")),
                    authors=_names(m.get("book.authors")), publisher=_text(m.get("book.publisher")),
                    chapters=int(r["book_chapters"] or 0), date=str(year) if year else "")
     elif category == "research":

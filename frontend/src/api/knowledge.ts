@@ -313,6 +313,7 @@ export const knowledgeApi = {
   chapters: (ref: string) => api<BookChapters>(`/knowledge/documents/${encodeURIComponent(ref)}/chapters`),
   bookFront: (refs: string[], force = false) => api<{ job_id: string }>("/knowledge/books/front", { method: "POST", json: { refs, force } }),
   /** textLimit: 載せる本文の長さ（既定は冒頭 20,000 字）。全文が要るとき（本文の中の探索）だけ大きくする。 */
+  renameBook: (ref: string, title: string) => api<{ ref: string; title: string }>(`/knowledge/books/${encodeURIComponent(ref)}/title`, { method: "PATCH", json: { title } }),
   document: (ref: string, textLimit?: number) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}${textLimit ? `?text_limit=${textLimit}` : ""}`),
   /** 端末で選んだファイルを送る（進み具合つき）。戻りの upload_id を、下の取り込みの path の代わりに渡す。 */
   upload: (file: File, onProgress: (ratio: number) => void) => uploadFile<UploadedFile>("/knowledge/uploads", file, onProgress),

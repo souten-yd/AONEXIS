@@ -45,6 +45,15 @@ async function stub(page: Page, opts: { missing?: boolean; noToc?: boolean; big?
   });
   await page.route("**/api/v1/jobs/rr1**", (route) => route.fulfill({ json: { status: "running", error: "", progress: { status: "（1/1）PDF を読んでいます（700/1409 ページ）", completed: 0, total: 5, stage: "text", page: 700, pages: 1409 } } }));
   let queued = false;
+  let renamed = "";
+  await page.route("**/api/v1/knowledge/books/*/title", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const body = route.request().postDataJSON();
+    posts.push({ url: route.request().url(), body });
+    if (body.title === "保存失敗") return route.fulfill({ status: 503, json: { detail: "synthetic" } });
+    renamed = body.title;
+    return route.fulfill({ json: { ref: "general:7", title: renamed } });
+  });
   await page.route("**/api/v1/knowledge/assets/**", (route) => route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" }));
   await page.route("**/api/v1/knowledge/translate-queue", (route) => {
     if (route.request().method() === "POST") {
@@ -83,7 +92,7 @@ async function stub(page: Page, opts: { missing?: boolean; noToc?: boolean; big?
     if (tail === "layout") return route.fulfill({ json: { layout: { engine: "light", page_count: 61, pages: Array.from({ length: 61 }, (_, k) => ({ n: k + 1, w: 595, h: 842, method: "text", tables: 0, figures: 0 })) } } });
     if (tail === "figures") return route.fulfill({ json: { figures: [], total: 0 } });
     if (tail === "tables") return route.fulfill({ json: { tables: [], total: 0 } });
-    const doc = BOOK();
+    const doc = BOOK(renamed ? { book_display_title: renamed } : {});
     if (opts.missing) doc.meta = { book: { title: "Made-up Power Conversion", authors: [], publisher: "", year: null, isbn: "", toc: [] } };
     return route.fulfill({ json: doc });
   });
@@ -274,5 +283,40 @@ for (const width of [1280, 320]) {
     const post = posts.find((p) => p.body && (p.body as { stages?: string[] }).stages);
     expect(post?.body).toMatchObject({ stages: ["text", "layout", "chunks", "tables"] });
     expect((post?.body as { refs?: string[] }).refs).toBeUndefined();               // 全体（1 冊に絞らない）
+  });
+}
+
+for (const width of [320, 1280]) {
+  test(`本の名前を変更して同じ参照で開ける（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    await presetExpert(page, width === 1280);
+    const posts = await stub(page);
+    await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    const doc = page.getByTestId("library-document");
+    await doc.getByRole("button", { name: "名前を変更" }).click();
+    const input = doc.getByRole("textbox", { name: "本の名前" });
+    await expect(input).toHaveValue("Made-up Power Conversion");
+    await noHorizontalOverflow(page);
+    await input.fill(" ");
+    await expect(doc.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+    await doc.getByRole("button", { name: "キャンセル" }).click();
+    expect(posts).toEqual([]);
+    await doc.getByRole("button", { name: "名前を変更" }).click();
+    await input.fill("保存失敗");
+    await input.press("Enter");
+    expect(posts).toEqual([]);
+    await doc.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(doc.getByRole("alert")).toBeVisible();
+    await expect(input).toHaveValue("保存失敗");
+    await input.fill("  架空の改訂表示名  ");
+    await doc.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(doc.getByRole("heading", { name: "架空の改訂表示名" })).toBeVisible();
+    expect(posts.at(-1)?.body).toEqual({ title: "架空の改訂表示名" });
+    await page.reload();
+    await expect(doc.getByRole("heading", { name: "架空の改訂表示名" })).toBeVisible();
+    await expect(doc.getByRole("link", { name: "原本の PDF" })).toHaveAttribute("href", "/x.pdf");
+    await noHorizontalOverflow(page);
   });
 }

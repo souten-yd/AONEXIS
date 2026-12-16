@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 458 ファイル、5251 テスト（目的の未記入 7 ファイル）
-- E2E: 221 spec、573 テスト
+- backend: 458 ファイル、5254 テスト（目的の未記入 7 ファイル）
+- E2E: 221 spec、574 テスト
 
 ## backend（backend/tests）
 
@@ -3129,7 +3129,7 @@
 
 ### backend/tests/test_knowledge_books.py
 
-目的: 本（購入した PDF・EPUB）の入口: 資料集 books・取り込みの口・書庫の「本」・守り（knowledge/books.py）。 目的: - 本の資料集（books。分野 general・種類 book・機密）が必要なときに 1 つだけ作られ、同名で種類の違うものがあれば断ること。 - POST /knowledge/books/pdf-jobs が本の資料集を作って既存の読み取り（reader/register.ingest_file）へ渡すこと（新しい読み取りの系統を作らない）。 ログインしていなければ 401/403。PDF・EPUB 以外は 422。 - 取り込んだ本が書庫の「本」に、題名・著者・出版社・年・章の数つきで並び、ほかの分類に混ざらないこと（counts・絞り込み・検索）。 - 本は常に機密・手元の LLM だけ（ai_use=local_only）。クラウド向けの検索（documents.allowed_for・store.search_all）は会話に結び付けても返さず、 手元（local）は返す。LLM を呼ぶ前の関所（protection.is_protected_collection）は本の資料集を守る側として扱い、串刺し検索（unified_search）の 手元の検索には出る。新しい関所は作らず、既存の方針の読み取りだけで効くこと。 評価: 隔離した data に自作の小さな EPUB・PDF を入れる（利用者の本は使わない）。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:backend/app/knowledge/books.py 根拠: 2026-12-04 利用者「DRM フリーの買った本の PDF があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？ データは調査、検索などのデータとして再利用したい」。
+目的: 本（購入した PDF・EPUB）の入口: 資料集 books・取り込みの口・書庫の「本」・守り（knowledge/books.py）。 目的: - 本の資料集（books。分野 general・種類 book・機密）が必要なときに 1 つだけ作られ、同名で種類の違うものがあれば断ること。 - POST /knowledge/books/pdf-jobs が本の資料集を作って既存の読み取り（reader/register.ingest_file）へ渡すこと（新しい読み取りの系統を作らない）。 ログインしていなければ 401/403。PDF・EPUB 以外は 422。 - 取り込んだ本が書庫の「本」に、題名・著者・出版社・年・章の数つきで並び、ほかの分類に混ざらないこと（counts・絞り込み・検索）。 - 本は常に機密・手元の LLM だけ（ai_use=local_only）。クラウド向けの検索（documents.allowed_for・store.search_all）は会話に結び付けても返さず、 手元（local）は返す。LLM を呼ぶ前の関所（protection.is_protected_collection）は本の資料集を守る側として扱い、串刺し検索（unified_search）の 手元の検索には出る。新しい関所は作らず、既存の方針の読み取りだけで効くこと。 - 名前を付け直しても参照・本文・原本・方針は変わらず、端末内の検索に新しい名前が出る。閲覧のみでは変更できない。 評価: 隔離した data に自作の小さな EPUB・PDF を入れる（利用者の本は使わない）。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:backend/app/knowledge/books.py 根拠: 2026-12-04 利用者「DRM フリーの買った本の PDF があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？ データは調査、検索などのデータとして再利用したい」。
 
 - `test_books_collection_is_created_once_as_confidential_book_kind`
 - `test_a_same_named_collection_of_another_kind_is_refused`
@@ -3138,6 +3138,9 @@
 - `test_ingested_book_is_listed_under_book_with_its_fields`
 - `test_book_is_local_only_for_search_and_never_returned_to_cloud`
 - `test_unified_search_returns_the_book_as_its_own_type_locally_but_not_to_cloud` — 目的: 本を一般から分けて type=book で返す（札・件数・種類の絞り込み）。手元には出て、クラウド向けには今どおり返らない。
+- `test_rename_book_updates_catalog_and_search_without_touching_source`
+- `test_rename_book_checks_scope_and_permissions`
+- `test_book_display_name_survives_a_forced_reread`
 
 ### backend/tests/test_knowledge_bulk.py
 
@@ -8217,6 +8220,7 @@
 - 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
+- 本の名前を変更して同じ参照で開ける（${width}px）
 
 ### frontend/e2e/knowledge-books.spec.ts
 
@@ -9231,7 +9235,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 679・試験 5824・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
+- 試験ファイル 679・試験 5828・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9289,7 +9293,7 @@
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 21 |
-| `files` | 2 | 6 |
+| `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 24 | 66 |

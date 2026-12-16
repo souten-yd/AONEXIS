@@ -9,12 +9,12 @@
  *  データが無い項目は出さない。取り出しの出どころ・座標・置き場所・参照はエキスパートの中。 */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentAsset, type DocumentDetail, type DocumentFigure, type DocumentTable } from "../../../api/knowledge";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
-import { useAuth } from "../../../stores";
+import { useAuth, useToasts } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
 import { DocTools } from "../DocTools";
 import { BiblioBlock, biblioNeedsCheck } from "../BiblioBlock";
@@ -53,8 +53,9 @@ function read(doc: DocumentDetail) {
   const number = category === "patent" ? str(m.pub_number) || patentId?.raw || patentId?.value || ""
     : category === "standard" ? str(m.doc_number) || str(std.designation) || doc.identifiers.find((i) => i.scheme === "standard")?.raw || ""
     : category === "book" ? str(bk.isbn) : "";
-  let title = (category === "book" ? str(bk.title) : "") || str(m.title) || str(biblio.title) || str(std.title) || doc.title;
-  if (number && title.startsWith(number)) title = title.slice(number.length).replace(/^[\s　:：-]+/, "") || title;
+  const customTitle = category === "book" ? str(m.book_display_title) : "";
+  let title = customTitle || (category === "book" ? str(bk.title) : "") || str(m.title) || str(biblio.title) || str(std.title) || doc.title;
+  if (!customTitle && number && title.startsWith(number)) title = title.slice(number.length).replace(/^[\s　:：-]+/, "") || title;
   const codes = [...list(m.cpc), ...list(m.ipc), ...list(biblio.ipc)];
   const section = (str(m.section) || codes[0] || "").slice(0, 1).toUpperCase();
   const claims: Claim[] = (Array.isArray(m.claims) ? m.claims : []).map((c) => obj(c))
@@ -63,7 +64,7 @@ function read(doc: DocumentDetail) {
   const independentNumbers = new Set((Array.isArray(m.independent_claims) ? m.independent_claims : []).map(Number));
   const source = typeof m.source === "string" ? { name: m.source, url: "" } : { name: str(obj(m.source).name) || str(obj(m.source).id), url: str(obj(m.source).url) };
   return {
-    category, number, title, titleJa: str(m.title_ja), section: SECTION_NAME[section] ? section : "",
+    category, number, title, titleJa: customTitle ? "" : str(m.title_ja), section: SECTION_NAME[section] ? section : "",
     summary: str(m.summary), summaryModel: str(m.summary_model), summaryAt: m.summary_at,
     problem: str(m.problem), solution: str(m.solution), effects: str(m.effects),
     claims, independent: claims.filter((c) => c.independent || independentNumbers.has(c.n)),
@@ -163,6 +164,8 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
           {original && <a className={link} href={original.url} target="_blank" rel="noreferrer">原本の PDF</a>}
           {(doc.url || info.source.url) && <a className={link} href={doc.url || info.source.url} target="_blank" rel="noreferrer">元のページ</a>}
           {inLibrary && <Link className={link} data-testid="doc-open-page" to={`/knowledge?tab=collections&doc=${encodeURIComponent(doc.ref)}`} onClick={onClose}>全画面で開く</Link>}
+          {!sheet && canDelete && doc.collection_kind === "book" && doc.ref.startsWith("general:") &&
+            <BookTitleEditor key={doc.ref} docRef={doc.ref} title={info.titleJa || info.title} />}
           {info.category === "book" && canDelete && !frontJob && (info.authors.length === 0 || !info.publisher || !info.bookYear) && (
             <button type="button" className={link} data-testid="book-front" onClick={() => { setFrontError(""); knowledgeApi.bookFront([docRef]).then((r) => setFrontJob(r.job_id)).catch((e) => setFrontError(e instanceof Error ? e.message : String(e))); }}>本の情報を補う</button>
           )}
@@ -297,6 +300,40 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
 }
 
 /** 読む: 章（本）・本文・原本・図と表。ある物だけを札に出し、1 つしか無ければ札を出さない。 */
+function BookTitleEditor({ docRef, title }: { docRef: string; title: string }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(title);
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const save = useMutation({
+    mutationFn: () => knowledgeApi.renameBook(docRef, value.trim()),
+    onSuccess: ({ title: saved }) => {
+      qc.setQueriesData<DocumentDetail>({ queryKey: ["knowledge-doc", docRef] }, (doc) =>
+        doc && { ...doc, title: saved, meta: { ...doc.meta, book_display_title: saved } });
+      setEditing(false);
+      show("本の名前を変更しました");
+      for (const key of ["knowledge-doc", "knowledge-doc-copies", "knowledge-library", "knowledge-search", "knowledge-search-overview"]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+  if (!editing) return <button type="button" className={link} onClick={() => { setValue(title); save.reset(); setEditing(true); }}>名前を変更</button>;
+  return (
+    <div className="my-2 ml-3 w-full min-w-0 space-y-2">
+      <label className="block text-sm font-medium">
+        本の名前
+        <input autoFocus type="text" required maxLength={500} value={value} disabled={save.isPending}
+          onChange={(e) => setValue(e.target.value)}
+          className="mt-1 block min-h-11 w-full rounded-lg border border-zinc-300 bg-transparent px-3 text-base dark:border-zinc-700" />
+      </label>
+      <button type="button" className={`${link} disabled:opacity-50`} disabled={!value.trim() || value.trim() === title || save.isPending}
+        onClick={() => save.mutate()}>{save.isPending ? "保存中…" : "保存"}</button>
+      <button type="button" className={link} disabled={save.isPending} onClick={() => setEditing(false)}>キャンセル</button>
+      {save.isError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">名前を保存できませんでした。もう一度お試しください。</p>}
+    </div>
+  );
+}
+
 function ReadArea({ doc, isBook, expert, focus, sheet, quiet }: { doc: DocumentDetail; isBook: boolean; expert: boolean; focus?: { quote: string; at?: number }; sheet: boolean; quiet: boolean }) {
   const can = useAuth((s) => s.can);
   const original = doc.assets.find((a) => a.role === "original");

@@ -112,7 +112,13 @@ def _doc_rows(shard: str, conn, d, rows_view: dict) -> list[tuple[str, int, int,
 
     ids = [r[0] for r in conn.execute("SELECT CASE WHEN raw<>'' THEN raw ELSE value END FROM identifiers WHERE doc_id=? AND own=1", (d["id"],))]
     add("number", " ".join([v.get("number") or "", *ids]))
-    add("title", " ".join([d["title"] or "", v.get("title") or "", v.get("title_ja") or ""]))
+    aliases = [d["title"] or "", v.get("title") or "", v.get("title_ja") or ""]
+    if v.get("category") == "book" and meta.get("book_display_title"):
+        book = meta.get("book")
+        for original in (book.get("title") if isinstance(book, dict) else None, meta.get("title_ja")):
+            if isinstance(original, str):
+                aliases.append(original)
+    add("title", " ".join(dict.fromkeys(aliases)))
     add("abstract", meta.get("summary"))
     for key in ("problem", "solution", "effects", "scope"):
         add(key, meta.get(key))
