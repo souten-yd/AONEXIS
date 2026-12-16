@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -129,22 +130,33 @@ async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
     fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,abstract_inverted_index"
     base = "https://api.openalex.org/works"
     common = {"mailto": "research@example.com"}
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=25, headers={"User-Agent": UA}, follow_redirects=False) as client:
         r = await client.get(base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
         if r.status_code >= 400:
             raise SearchError(f"OpenAlex エラー {r.status_code}")
         found = (r.json().get("results") or [None])[0]
         if not found:
             return {"backward": [], "forward": []}
-        refs = [str(x).rsplit("/", 1)[-1] for x in (found.get("referenced_works") or [])][:50]
+        refs = found.get("referenced_works") or []
         work_id = str(found.get("id") or "").rsplit("/", 1)[-1]
+        valid_work_id = re.fullmatch(r"W[0-9]+", work_id) is not None
         out: dict[str, list[dict]] = {"backward": [], "forward": []}
-        if refs:
-            r = await client.get(base, params={"filter": "openalex:" + "|".join(refs), "sort": "cited_by_count:desc",
+        # For wide lists have OpenAlex sort the full backward relation, not an
+        # arbitrary first-50 slice. This replaces one request; no retry/fallback.
+        backward_filter = ""
+        if len(refs) > 50:
+            if valid_work_id:
+                backward_filter = f"cited_by:{work_id}"
+        elif refs:
+            ids = [str(x).rsplit("/", 1)[-1] for x in refs]
+            if all(re.fullmatch(r"W[0-9]+", wid) for wid in ids):
+                backward_filter = "openalex:" + "|".join(ids)
+        if backward_filter:
+            r = await client.get(base, params={"filter": backward_filter, "sort": "cited_by_count:desc",
                                                "per-page": per_side, "select": fields, **common})
             if r.status_code < 400:
-                out["backward"] = [_openalex_item(w) for w in r.json().get("results", [])]
-        if work_id:
+                out["backward"] = [_openalex_item(w) for w in r.json().get("results", [])[:per_side]]
+        if valid_work_id:
             r = await client.get(base, params={"filter": f"cites:{work_id}", "sort": "cited_by_count:desc",
                                                "per-page": per_side, "select": fields, **common})
             if r.status_code < 400:
