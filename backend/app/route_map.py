@@ -201,7 +201,7 @@ ROUTES: tuple[Route, ...] = (
           _o("features/router.py", "addons/router.py"), "ui"),
     Route("ui-api-chat", "frontend", "assistant", "api", "チャットの発言・会話・添付・音声入力・ストリーム", ("auth", "confidential"),
           _o("workflows/chat_router.py", "workflows/chat_persist.py", "workflows/asr.py"), "ui",
-          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合し、クラウドなどへの転送・再送は行わない。鍵つきチャットは送信前にローカル宛先を確定し、外部を選んでいればローカル Auto、確定できなければ拒否する。画面上の表示同期とは別。現行の鍵つき OpenCode はサーバー側で拒否する。鍵つき Noesis の全許可資料への参照と隔離 OpenCode は docs/PROTECTED-KNOWLEDGE-ROUTES.md の未有効化の設計を参照"),
+          "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。確認済みの直接ローカル LLM は手動の鍵なしでも保護資料を検索でき、採用直前に自動で秘密（解除不可）にする。登録・provider・ポートの所有プロセスを security/chat_local.py で照合する。Radiance は管理サービス内の Podman 監視プロセスと、そのコンテナの待受を照合する。未検証の Sly-Radiance や外部を選んでいれば確認可能な同一ホストの Auto 候補だけに切り替え、確定できなければ拒否する。クラウドなどへの転送・再送は行わない。画面上の表示同期とは別。現行の鍵つき OpenCode はサーバー側で拒否する。鍵つき Noesis の全許可資料への参照と隔離 OpenCode は docs/PROTECTED-KNOWLEDGE-ROUTES.md の未有効化の設計を参照"),
     Route("ui-api-companion", "frontend", "backend", "api", "コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し", ("auth", "audit"),
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
