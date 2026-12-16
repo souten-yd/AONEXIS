@@ -249,11 +249,11 @@ def test_calibrated_only_admits_canonical_doi(url):
     assert not added and state["skipped_reason"] == "no_seeds"
 
 
-def test_calibrated_no_seed_from_web_or_preloaded_rows(monkeypatch):
+def test_calibrated_no_seed_from_web_or_preloaded_rows():
     async def search(*args):
         return [_item(42)]
     calls = []
-    plan = {"search_queries": ["topic"], "sub_questions": ["topic"], "source_types": ["web"]}
+    plan = {"objective": "topic", "search_queries": ["topic one", "topic two"], "sub_questions": ["one", "two"], "source_types": ["web"]}
     complete, _, academic, fetch = _harness([])
     result = run(run_deep_research(
         "topic", complete=complete, web_search=search, academic_search=academic, page_fetch=fetch,

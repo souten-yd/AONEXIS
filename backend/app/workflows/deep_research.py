@@ -588,11 +588,16 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
 
         links = external_search.openalex_links
     emit("snowball", "引用をたどって関連する資料を探す", round_number)
+
+    async def no_remote_rank(*_args):
+        return None  # Force the existing local lexical path for extra rounds.
+
     try:
         eligible_keys = ({key for key, row in public_rows.items() if source_by_key.get(key) is row}
                          if public_rows is not None else None)
-        items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key, embed=embed,
-                                   policy=policy, eligible_keys=eligible_keys, source_slots=120-len(source_by_key))
+        items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key,
+                                   embed=embed if policy is None else None,
+                                   ranker=None if policy is None else no_remote_rank, policy=policy, eligible_keys=eligible_keys, source_slots=120-len(source_by_key))
     except Exception as exc:  # noqa: BLE001  たどりの失敗で調査全体を落とさない
         state["skipped_reason"] = f"error:{type(exc).__name__}"
         return 0

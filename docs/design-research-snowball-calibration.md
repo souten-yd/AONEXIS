@@ -52,7 +52,8 @@ the ordinary keyword-search and verification quotas:
 | seed expansions per job | 15 | 1–40 |
 | active citation data fetch time (seconds) | 60 | 10–180 |
 
-No new destination or credentials. One seed expansion reserves at most three
+No new destination or credentials. Extra citation passes rank lexically on the
+host without calling the configured reranker or embedder. One seed expansion reserves at most three
 provider requests; no claim that every reservation is three actual requests.
 The existing provider only looks up the first 50 backward IDs for a seed and
 returns at most one returned page per direction. This is an explicit limitation
