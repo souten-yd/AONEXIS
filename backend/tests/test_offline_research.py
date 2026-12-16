@@ -450,3 +450,27 @@ def test_pressing_midway_cancels_running_generation(admin_client, monkeypatch):
     # 2 回目（すでに秘密）は何も止めず、何も変えない
     assert admin_client.post(f"/api/v1/chat/conversations/{conv}/confidential", headers=CSRF_HEADERS).status_code == 200
     assert canceled == ["job-of-1"]
+
+
+def test_deep_source_selection_is_not_an_owner_override_from_request_json(monkeypatch):
+    from app.workflows.chat_persist import SendBody
+
+    cr, captured = _deep_stubs(monkeypatch)
+    marker = {"preserve_academic_only": True, "_owner_academic_selection": [1, "fake-conversation"]}
+    parsed = SendBody.model_validate({"content": "q", "mode": "deep", "deep_sources": ["academic"], **marker})
+    assert parsed._owner_academic_selection is None
+    body = cr.SearchBody.model_validate({"query": "q", "mode": "deep", "source_types": ["academic"], **marker})
+    asyncio.run(cr._deep_search(body))
+    assert captured["requested_source_types"] == ["academic"]
+    assert captured["preserve_academic_only"] is False
+
+
+def test_locked_deep_research_discards_internal_academic_override(monkeypatch):
+    from app.security.offline import confidential_scope
+
+    cr, captured = _deep_stubs(monkeypatch)
+    with confidential_scope():
+        body = cr.SearchBody(query="q", mode="deep", source_types=["academic"])
+        asyncio.run(cr._deep_search(body, preserve_academic_only=True))
+    assert captured["requested_source_types"] == ["rag", "local_code"]
+    assert captured["preserve_academic_only"] is False

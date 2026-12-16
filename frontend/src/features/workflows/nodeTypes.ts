@@ -822,7 +822,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     desc: "AIアシスタントと同じ反復エンジンでWeb・PDF・論文・GitHub・RAG・ローカルコードを横断調査",
     fields: [
       { key: "topic", label: "調査テーマ", type: "textarea", hint: TEMPLATE_HINT },
-      { key: "depth", label: "検索深度", type: "select", options: [{ value: "quick", label: "クイック（2周・検索8回）" }, { value: "standard", label: "標準（3周・検索16回）" }, { value: "deep", label: "詳細（4周・検索24回）" }, { value: "exhaustive", label: "徹底（最大6周・検索36回）" }, { value: "custom", label: "カスタム" }] },
+      { key: "depth", label: "検索深度", type: "select", options: [{ value: "quick", label: "クイック（2周・検索8回）" }, { value: "standard", label: "標準（3周・検索24回）" }, { value: "deep", label: "詳細（4周・検索48回）" }, { value: "exhaustive", label: "徹底（最大6周・検索72回）" }, { value: "custom", label: "カスタム" }] },
       { key: "sources", label: "調査ソース", type: "text", placeholder: "web,academic,github,direct", hint: "web / academic / github / direct / rag / local_code / patent / market。arxiv・crossref・local は旧設定として自動移行" },
       { key: "web_engine", label: "Web エンジン", type: "select", options: [{ value: "searxng", label: "SearXNG（推奨・ローカル）" }, { value: "duckduckgo", label: "DuckDuckGo（予備）" }] },
       { key: "searxng_url", label: "SearXNG URL", type: "text", showIf: { key: "web_engine", value: "searxng" }, hint: "空ならローカル既定" },
@@ -833,7 +833,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "llm_model", label: "LLM モデル", type: "text", placeholder: "llama3.2" },
       { key: "api_key", label: "API キー（任意）", type: "text" },
       { key: "max_rounds", label: "最大探索ラウンド（任意）", type: "number", placeholder: "プリセット値" },
-      { key: "max_search_calls", label: "最大検索呼出し（任意）", type: "number", placeholder: "プリセット値" },
+      { key: "max_search_calls", label: "最大検索回数（検証込み・上限72回）", type: "number", placeholder: "プリセット値" },
       { key: "max_evidence_chars", label: "根拠コンテキスト文字数（任意）", type: "number", placeholder: "ランタイム設定値" },
       { key: "max_report_tokens", label: "レポートtoken上限（任意）", type: "number", placeholder: "ランタイム設定値" },
     ],
@@ -1287,7 +1287,7 @@ export const NODE_DOCS: Record<string, string> = {
   "web.search":
     "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。ControlDeck と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
   "research.deep":
-    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → 6章レポート生成 → 引用検証まで一体で行います。\n\n■ 検索深度\nクイック（2周/8検索）、標準（3周/16検索）、詳細（4周/24検索）、徹底（最大6周/36検索）を選べます。カスタム上限を指定した場合はそちらを優先します。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
+    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → 6章レポート生成 → 引用検証まで一体で行います。\n\n■ 検索深度（検証を含む上限）\nクイック（2周/8検索）、標準（3周/24検索）、詳細（4周/48検索）、徹底（最大6周/72検索）を選べます。カスタム上限を指定した場合はそちらを優先します。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
   "util.now": "現在日時を strftime 書式で取得。ファイル名（report_{{now.date}}.md）や通知メッセージに。",
   "http.request":
     "任意の HTTP API を呼び出します。\n\n■ 使い方\nGET でヘルスチェック、POST + JSON ボディで API 連携。期待ステータスを設定すると不一致で失敗扱いになり、条件分岐なしで異常検知できます。",

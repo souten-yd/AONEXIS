@@ -29,7 +29,8 @@ SCALE_TABLE: dict[str, tuple[int, float, int, float, float]] = {
     "controversy": (0, 1.0, 8, 1.0, 1.5),
 }
 MIN_ROUNDS, MAX_ROUNDS = 2, 6
-MIN_CALLS, MAX_CALLS = 8, 48
+DEEP_CALLS = 48  # 下見1回 + 4周 ×（Web6回 + 学術3回）+ 検証11回
+MIN_CALLS, MAX_CALLS = 8, 72
 MIN_SOURCES, MAX_SOURCES = 12, 48
 DEFAULT_FETCH = 8
 SIMPLE_MAX_CHARS = 24

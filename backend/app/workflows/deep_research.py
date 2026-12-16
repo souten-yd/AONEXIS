@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from app.workflows.research_scale import DEEP_CALLS
 from app.workflows.source_url import canonical_url
 
 Complete = Callable[..., Awaitable[str]]
@@ -600,9 +601,9 @@ async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
     progress: Progress | None = None,
-    max_rounds: int = 4, max_search_calls: int = 24,
+    max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
-    requested_source_types: list[str] | None = None,
+    requested_source_types: list[str] | None = None, preserve_academic_only: bool = False,
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
@@ -653,7 +654,7 @@ async def run_deep_research(
 
     from app.workflows.research_verify import BudgetLedger
 
-    ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
+    ledger = BudgetLedger(max_search_calls, verify=verify)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
     if search_mode and not plan_override and "web" in (requested_source_types or ["web"]):
@@ -677,8 +678,12 @@ async def run_deep_research(
         if selected_types:
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
     academic_gated = False
-    if search_mode and not plan_override and "academic" in plan.source_types and not rr.is_academic_question(query):
-        # 段 2: 学術系は問いが学術の物のときだけ（実務の問いで無関係な論文が先頭に出る悪化の主因）。利用者が直した計画（plan_override）は尊重する
+    # Only the owner-verified interactive chat route may override the language
+    # heuristic. A generic workflow/MCP source list cannot grant this.
+    academic_only = preserve_academic_only is True and set(requested_source_types or ()) == {"academic"}
+    if (search_mode and not plan_override and not academic_only
+            and "academic" in plan.source_types and not rr.is_academic_question(query)):
+        # 自動・複数情報源では、学術向きでない問いに無関係な論文を混ぜない。
         plan.source_types = [t for t in plan.source_types if t != "academic"] or ["web"]
         academic_gated = True
     # 段 2b: 引用のたどり（dr_snowball）。守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）
@@ -906,7 +911,10 @@ async def run_deep_research(
             pending = [f"{query} limitations counter evidence", f"{query} implementation architecture integration"]
         if ledger.left(stage) <= 0:
             stop_reason = "search_budget"
-            coverage_limits.append(f"検索呼び出し上限 {max_search_calls}件へ到達（検証の段の予約 {sum(ledger.alloc[k] for k in ('gap_fill', 'contradiction'))}件を除く）")
+            reserved = max_search_calls - ledger.total_used
+            coverage_limits.append(
+                f"探索枠を使い切りました（探索で{ledger.total_used}回使用、検証用に{reserved}回確保、合計上限{max_search_calls}回）"
+            )
             break
 
     if not source_by_key:

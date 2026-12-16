@@ -449,3 +449,65 @@ def test_synthesize_never_leaves_letter_citation_marks():
     ))
     assert "[RD]" not in report and "[R1]" not in report and "[1]" in report
     assert metrics["stray_citation_marks"] == 18 and "英字を混ぜた印は作らない" in prompts[0]
+
+
+def test_search_budget_preserves_followup_and_reports_actual_collection():
+    from app.workflows.deep_research import run_deep_research
+
+    async def simulate(**kwargs):
+        calls = []
+
+        def queries(n: int) -> list[str]:
+            return [f"topic {n} item {i}" for i in range(6)]
+
+        async def search(q, limit):
+            calls.append(q)
+            return [{"url": f"https://example.org/{len(calls)}", "title": q, "snippet": "example evidence " * 30}]
+
+        async def fetch(url, limit):
+            return "example evidence " * 50
+
+        async def complete(messages, *, max_tokens, response_format=None):
+            if (response_format or {}).get("name") == "deep_research_assessment":
+                return json.dumps({"sufficient": False, "coverage_score": 50, "gaps": ["more"],
+                                   "contradictions": [], "next_queries": queries(len(calls))})
+            return "根拠の説明です。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+
+        result = await run_deep_research(
+            "topic", complete=complete, web_search=search, academic_search=search, page_fetch=fetch,
+            plan_override={"objective": "topic", "sub_questions": ["a", "b"], "search_queries": queries(0),
+                           "source_types": ["web", "academic"]}, **kwargs)
+        research = result["research"]
+        assert len(calls) == research["search_calls"]
+        return research
+
+    old = run(simulate(max_search_calls=24))
+    assert old["rounds"] == 2 and old["search_calls"] == 13
+    assert any("探索で13回使用、検証用に11回確保、合計上限24回" in s for s in old["coverage_limits"])
+    deep = run(simulate())
+    assert deep["rounds"] == 4 and deep["search_calls"] == 36
+    assert deep["search_budget"]["total"] == 48 and deep["stop"]["reason"] == "max_rounds"
+    unverified = run(simulate(max_search_calls=24, verify=False))
+    assert unverified["search_calls"] == 24 and unverified["search_budget"]["allocated"]["gap_fill"] == 0
+
+
+def test_exhaustive_search_budget_and_custom_limit():
+    import pytest
+    from pydantic import ValidationError
+    from app.workflows.chat_router import SearchBody
+    from app.workflows.research_scale import decide
+    from app.workflows.research_verify import BudgetLedger
+
+    assert SearchBody(query="topic", max_search_calls=72).max_search_calls == 72
+    with pytest.raises(ValidationError):
+        SearchBody(query="topic", max_search_calls=73)
+    assert decide("MXene の遮蔽性能は何 dB ですか", 6, 72, 48).search_calls == 72
+    for total in range(73):
+        ledger = BudgetLedger(total)
+        assert sum(ledger.alloc.values()) == total
+        if 24 <= total <= 48:
+            assert ledger.left("overview") == total - 11
+            assert ledger.left("gap_fill") == 9 and ledger.left("contradiction") == 2
+    assert BudgetLedger(72).left("overview") >= 55  # 下見 + 6周分
+    assert BudgetLedger(72).left("gap_fill") == 13
+    assert BudgetLedger(72).left("contradiction") == 3

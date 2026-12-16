@@ -14,7 +14,7 @@ import json
 import pytest
 from sqlalchemy import delete
 
-from app.news import cpu_llm, reader
+from app.news import cpu_llm, home as news_home, reader
 from app.news import db as news_db
 from app.news.db import NewsItem, NewsReader
 from tests.conftest import CSRF_HEADERS
@@ -243,7 +243,7 @@ def test_reader_takes_turn_before_prep_and_prep_yields(monkeypatch):
     assert cpu_llm.priority_waiting() == 0
 
 
-def test_reader_failed_flag_only_for_failed_extraction(client):
+def test_reader_failed_flag_only_for_failed_extraction(client, monkeypatch):
     """目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
     根拠: 2026-11-24 利用者「取れなかったら、ページを挟まず、直リンクでよいです」。画面はこの印を見て元の記事へ直リンクにする。
@@ -259,6 +259,8 @@ def test_reader_failed_flag_only_for_failed_extraction(client):
     items = {i["id"]: i for i in client.get("/api/v1/news/items?view=latest&limit=50").json()["items"]}
     assert items[bad]["reader_failed"] is True
     assert all(items[i]["reader_failed"] is False for i in (good, fresh, llm_stopped))
+    build_home = news_home.build
+    monkeypatch.setattr(news_home, "build", lambda db, user_id: build_home(db, user_id, now=NOW))
     home = client.get("/api/v1/news/home").json()
     flat = [i for i in [home["onair"], *home["now"], *home["today"], *home["week"]] if i]
     assert flat and all(i["reader_failed"] is (i["id"] == bad) for i in flat)

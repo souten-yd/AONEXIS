@@ -21,7 +21,7 @@ from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
 from app.security.deps import authenticate_websocket, require_permission
-from app.workflows import catalog, engine
+from app.workflows import catalog, engine, research_scale
 from app.security.offline import NOTICE as OFFLINE_NOTICE
 from app.security.offline import confidential_request_kwargs, confidential_scope, external_research_blocked
 from app.workflows import external_search as ext
@@ -131,7 +131,7 @@ class SearchBody(BaseModel):
     local_project_path: str = Field(default="", max_length=4096)
     conversation_id: str = Field(default="", max_length=64)   # 秘密の会話なら、外部の検索をしない
     max_rounds: int = Field(default=0, ge=0, le=6)
-    max_search_calls: int = Field(default=0, ge=0, le=48)
+    max_search_calls: int = Field(default=0, ge=0, le=research_scale.MAX_CALLS)
     max_evidence_chars: int = Field(default=0, ge=0, le=500000)
     max_report_tokens: int = Field(default=0, ge=0, le=262144)
     # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
@@ -169,7 +169,7 @@ async def searxng_warmup(user: User = Depends(require_permission("workflows.run"
     return {"ok": True, "url": url}
 
 
-async def _deep_search(body: SearchBody, progress=None) -> dict:
+async def _deep_search(body: SearchBody, progress=None, *, preserve_academic_only: bool = False) -> dict:
     """守るコレクション（規格・自分のアイデア）を情報源にするなら、ローカルの LLM だけ（実行前に断る）。
     さらに外部の情報源は渡さず、通信の直前でも止まるよう秘密のスコープの中で動かす（knowledge/protection.py）。"""
     from app.knowledge import protection
@@ -181,10 +181,11 @@ async def _deep_search(body: SearchBody, progress=None) -> dict:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         with confidential_scope():
             return await _deep_search_impl(body, progress)
-    return await _deep_search_impl(body, progress)
+    opts = {"preserve_academic_only": True} if preserve_academic_only else {}
+    return await _deep_search_impl(body, progress, **opts)
 
 
-async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
+async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academic_only: bool = False) -> dict:
     """反復型Deep Research。検索実装とruntimeを共通engineへ注入する。
 
     秘密の会話のスコープの中なら、情報源は添付・RAG とローカルコードだけ（外部の情報源は渡さない）。
@@ -204,6 +205,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         # 空を検索エンジンへ渡して、モデルの選んだ情報源に戻さない。
         requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
     allow_public_sources = bool(public_types.intersection(requested_sources))
+    preserve_academic_only = preserve_academic_only and set(requested_sources) == {"academic"} and not external_research_blocked()
 
     settings = runtime_policy.get_policy().deep_research
     secrets = await asyncio.to_thread(_load_secrets)
@@ -222,9 +224,9 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         evidence, report = budget.research_evidence_chars, budget.research_report_tokens
     presets = {
         "quick": (2, 8, min(30_000, evidence), min(8_192, report)),
-        "standard": (3, 16, min(60_000, evidence), min(16_384, report)),
-        "deep": (4, 24, evidence, report),
-        "exhaustive": (6, 36, budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2),
+        "standard": (3, 24, min(60_000, evidence), min(16_384, report)),
+        "deep": (4, research_scale.DEEP_CALLS, evidence, report),
+        "exhaustive": (6, research_scale.MAX_CALLS, budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2),
                        budget.exhaustive_report_tokens if budget else min(131_072, report * 2)),
     }
     preset = presets.get(body.depth, presets["deep"])
@@ -266,6 +268,10 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     async def academic_search(query: str, limit: int) -> list[dict]:
         if "academic" not in requested_sources:
             return []
+        if preserve_academic_only:
+            from app.security.offline import ensure_external_allowed
+
+            ensure_external_allowed("チャットの学術調査")
         # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
         result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
         return result.get("results", [])[: max(12, limit * 3)]
@@ -349,7 +355,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             max_rounds=max_rounds, max_search_calls=max_search_calls,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
-            requested_source_types=requested_sources, llm_parallel=llm_parallel,
+            requested_source_types=requested_sources, preserve_academic_only=preserve_academic_only, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
             chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
             snowball_mode=allow_public_sources and await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
