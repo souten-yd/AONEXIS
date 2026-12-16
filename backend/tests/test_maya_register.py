@@ -22,6 +22,9 @@ class _ThreadScopedSubprocess:
     def __init__(self):
         object.__setattr__(self, "_owner", __import__("threading").get_ident())
         object.__setattr__(self, "_override", None)
+        # pytest 9.2 はインスタンスにない動的属性を後片付けで delattr する。
+        # 初期値を持たせ、差し替え前の dispatch に戻せるようにする。
+        object.__setattr__(self, "run", self._dispatch)
 
     def _dispatch(self, *args, **kwargs):
         override = object.__getattribute__(self, "_override")
@@ -30,8 +33,6 @@ class _ThreadScopedSubprocess:
         return subprocess.run(*args, **kwargs)
 
     def __getattr__(self, name):
-        if name == "run":
-            return self._dispatch
         return getattr(subprocess, name)
 
     def __setattr__(self, name, value):
@@ -44,6 +45,8 @@ class _ThreadScopedSubprocess:
 @pytest.fixture(autouse=True)
 def _thread_scoped_subprocess(monkeypatch):
     monkeypatch.setattr(maya_s, "subprocess", _ThreadScopedSubprocess())
+    # 空き容量の差し替えを標準ライブラリ全体に漏らさない。
+    monkeypatch.setattr(maya_s, "shutil", SimpleNamespace(**vars(maya_s.shutil)))
 
 
 @pytest.fixture
@@ -98,7 +101,7 @@ def test_first_model_keeps_its_identity_beside_registered_ones(engine):
     assert set(rows) == {"maya-s", "maya-minimax-s", "maya-deepseek-xs"}
     assert rows["maya-s"]["port"] == 8099 and rows["maya-s"]["display_name"] == "GLM-5.3-Flash · Maya-S"
     assert rows["maya-deepseek-xs"]["port"] == 8100
-    assert rows["maya-deepseek-xs"]["display_name"] == "DeepSeek-V4.1-Flash · Maya-XS"
+    assert rows["maya-deepseek-xs"]["display_name"] == "DeepSeek-V4.1-Flash-1017 · Maya-XS"
     assert rows["maya-deepseek-xs"]["ctx_size"] == 65536
     assert maya_s.residency_key(rows["maya-s"]) == "maya-s:glm-5.3-flash"
     assert maya_s.residency_key(rows["maya-deepseek-xs"]) == "maya-s:deepseek:maya-xs"
@@ -720,3 +723,56 @@ def test_new_family_aliases_are_accepted_and_labelled():
     for family in ("qwen", "ik2", "ling"):
         assert maya_s._NEW_ALIAS.fullmatch(maya_s._alias_for(family, "Small · IQ2_XXS-mix"))
         assert family in maya_s.FAMILY_LABEL
+
+
+def test_deepseek_1214_pinned_download(engine, monkeypatch):
+    """1214 は 1017 と別の登録名で、本体と補助ファイルを各配布元の固定版から取る。"""
+    import asyncio
+    from app.features.router import MayaDownloadBody, MayaRegisterBody
+    from app.models_mgmt import hf, maya_probe
+
+    key, setup = "1214-gguf-iq1_s", "deepseek-1214-ud-iq1_s"
+    folder = engine.root / "DeepSeek-V4.1-Flash-1214-GGUF"
+    folder.mkdir()
+    for body in (MayaDownloadBody, MayaRegisterBody):
+        assert body(setup_id=setup, folder=str(folder)).setup_id == setup
+    manifest = engine.root / "download_1214.json"
+    pin = [10, "a" * 64]
+    manifest.write_text(json.dumps({"unsloth": {
+        "repo": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF", "revision": "1" * 40,
+        "quants": {"UD-IQ1_S": {"memory_gb": 123, "table": "UD-IQ1_S/skip.gguf",
+                                "files": {"UD-IQ1_S/model.gguf": pin, "UD-IQ1_S/skip.gguf": pin}}},
+        "side": {"repo": "peasantsmith/side", "revision": "2" * 40,
+                 "tables": {"files": {"Maya-XS/t.gguf": pin}}, "drafter": {"files": {"dspark/d.bin": pin}},
+                 "vision": {"files": {"vision/v.bin": pin}}}}}))
+    maya = SimpleNamespace(DS4_1214_MANIFEST=manifest, DS4_QUANTS={key: "UD-IQ1_S"})
+    row = maya_probe.ds4_entry(maya, key, "UD-IQ1_S", setup, folder)
+    monkeypatch.setattr(maya_s, "_probe", lambda path: {"quants": [row]})
+    monkeypatch.setattr(maya_s, "_folder", Path)
+    item = maya_s.catalog(str(folder))["quants"][0]
+    assert item["alias"] == "maya-deepseek-1214-ud-iq1-s"
+    assert "1214" in maya_s.display_name(item)
+    seen = []
+
+    async def fake_file(job, client, url, destination, **kwargs):
+        seen.append((url.split("/resolve/")[1], destination.relative_to(folder).as_posix()))
+        destination.write_bytes(b"x" * 10)
+        return 10
+
+    monkeypatch.setattr(hf, "_download_file", fake_file)
+    monkeypatch.setattr(hf, "ensure_external_allowed", lambda *_a: None)
+    asyncio.run(maya_s._fetch_files(None, item, folder, {}))
+    assert seen == [("1" * 40 + "/UD-IQ1_S/model.gguf", "UD-IQ1_S/model.gguf"),
+                    ("2" * 40 + "/Maya-XS/t.gguf", "Engram-Q6_K/t.gguf"),
+                    ("2" * 40 + "/dspark/d.bin", "dspark/d.bin"),
+                    ("2" * 40 + "/vision/v.bin", "vision/v.bin")]
+
+
+def test_only_1214_in_deepseek_addition_catalog(monkeypatch):
+    rows = [{"family": "deepseek", "setup_id": "deepseek-maya-xs"},
+            {"family": "deepseek", "setup_id": "deepseek-1214-ud-iq1_s"},
+            {"family": "glm", "setup_id": "glm-maya-s"}]
+    monkeypatch.setattr(maya_s, "catalog", lambda folder="": {"quants": rows})
+    assert maya_s.addition_catalog()["quants"] == rows[1:]
+    assert maya_s.addition_catalog("/models")["quants"] == rows[1:]
+    assert maya_s.catalog()["quants"][0]["setup_id"] == "deepseek-maya-xs"

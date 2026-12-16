@@ -764,6 +764,8 @@ def hold_env(tmp_path, monkeypatch):
 
 def test_rollback_holds_the_latest_release_and_auto_update_skips_it(hold_env, monkeypatch):
     auto_update = hold_env
+    # 保留解除を検証するため、他の試験が残した実行中ジョブとは切り離す。
+    monkeypatch.setattr(auto_update, "job_reasons", lambda: [])
     started = []
     latest = {"release_tag": "ControlDeck_v0.224", "remote_sha": "b" * 40, "update_available": True, "job": {}}
     monkeypatch.setattr(self_update, "status", lambda *a, **k: dict(latest))

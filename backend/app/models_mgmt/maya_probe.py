@@ -10,7 +10,9 @@ download_gguf.json）をそのまま使い、ファイル名・大きさの食�
 
 フォルダの決まり（`hf download <repo> --local-dir <folder>` で取った形のまま）:
 - GLM-5.3-Flash: <folder>/<量子化のフォルダ>/*.gguf（例 Maya-S24/）。量子化のフォルダそのものでもよい
-- DeepSeek-V4.1-Flash: <folder> は DeepSeek-V4.1-Flash-1017-Maya-GGUF（Maya の n-gram 表をそこから
+- DeepSeek 1214: Unsloth は DeepSeek-V4.1-Flash-1214-GGUF/{UD-*,Engram-Q6_K,dspark,vision}。
+  Maya-XS は DeepSeek-V4.1-Flash-1214-Maya-GGUF。
+- DeepSeek 1017: <folder> は DeepSeek-V4.1-Flash-1017-Maya-GGUF（Maya の n-gram 表をそこから
   共有するため、この名前が要る）。<folder>/Maya-XS/ と <folder>/dspark/
 - MiniMax-M3.1-Flash: <folder>/Maya-XS/ など
 - Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air: <folder>/<Maya の既定のフォルダ名>/（GGUF が直下。
@@ -102,7 +104,51 @@ def glm_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> 
     return row
 
 
+def ds4_1214_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """1214 の UD は本体以外を Maya の別 revision から取得。Unsloth の表は使わない。"""
+    manifest = json.loads(maya.DS4_1214_MANIFEST.read_text(encoding="utf-8"))
+    sub = maya.DS4_QUANTS[key]
+    ud = key.startswith("1214-gguf-")
+    source = manifest["unsloth"] if ud else manifest
+    quant = source["quants"][sub]
+    side = source["side"] if ud else manifest
+    name = source["repo"].split("/")[-1]
+    files = []
+
+    def add(origin: dict, section: dict, what: str) -> None:
+        for remote, (size, digest) in section["files"].items():
+            if what == "model" and ud and remote == quant["table"]:
+                continue
+            local = Path(remote)
+            if what == "tables":
+                local = Path("Engram-Q6_K") / local.name
+            if local.is_absolute() or ".." in local.parts or not origin["revision"] or not digest:
+                raise ValueError("Invalid DeepSeek 1214 manifest")
+            files.append({"name": local.name, "remote": remote, "size": size, "sha256": digest,
+                          "repo": origin["repo"], "revision": origin["revision"], "what": what,
+                          "required": what in ("model", "tables"), "download": True})
+            if folder is not None:
+                files[-1].update(path=str(folder / local), present=_size_ok(folder / local, size))
+
+    add(source, quant, "model")
+    if ud:
+        add(side, side["tables"], "tables")
+    add(side, side["drafter"] if ud else quant["drafter"], "drafter")
+    add(side, side["vision"], "vision")
+    row = {"family": "deepseek", "setup_id": setup_id, "tier": tier, "quant": sub,
+           "revision": source["revision"], "repo": source["repo"], "folder_name": name, "subfolder": sub,
+           "size_gb": round(sum(f["size"] for f in files) / 1e9, 1), "memory_gb": quant["memory_gb"],
+           "published": True, "hf": ""}
+    if folder is not None:
+        row.update(model_dir=str(folder / sub), models_dir=str(folder.parent), repo_root=str(folder), files=files)
+        if folder.name != name:
+            row["folder_error"] = f"DeepSeek 1214 はフォルダ名を {name} にしてください"
+    return row
+
+
 def ds4_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    if key.startswith("1214-"):
+        return ds4_1214_entry(maya, key, tier, setup_id, folder)
     m = _quiet(maya.ds4_gguf_model, key) or {}
     man = json.loads(maya.DS4_GGUF_MANIFEST.read_text(encoding="utf-8"))
     my = man.get("maya") or {}
@@ -447,7 +493,9 @@ def main(argv: list[str]) -> int:
     build = {"maya": (engine / "build-hip" / "maya").is_file(),
              "maya-ds4": (engine / "build-hip" / "maya-ds4").is_file()}
     seen: set[str] = set()
-    for family, key, tier, setup_id in [*Q.QUANTS, *extra_quants(maya)]:
+    ud_order = {key: i for i, key in enumerate(getattr(maya, "DS4_1214_UD_LISTED", ()))}
+    ud = sorted(getattr(Q, "DS4_1214_UD_QUANTS", ()), key=lambda q: ud_order.get(q[1], len(ud_order)))
+    for family, key, tier, setup_id in [*Q.QUANTS, *ud, *extra_quants(maya)]:
         if setup_id in seen:
             continue                     # 本体の QUANTS と extra_quants の両方に出る行は 1 度だけ
         seen.add(setup_id)
@@ -461,6 +509,8 @@ def main(argv: list[str]) -> int:
         except Exception as exc:  # noqa: BLE001 - one damaged entry must not hide the others
             row = {"family": family, "setup_id": setup_id, "tier": tier, "quant": key, "error": str(exc)[:200]}
         row["model"] = FAMILY_LABEL.get(family, family)
+        if family == "deepseek":
+            row["model"] += "-1214" if key.startswith("1214-") else "-1017"
         row["blockers"] = blockers(family)
         if family in THINKING_LEVELS:
             row["notes"] = notes(family, row)

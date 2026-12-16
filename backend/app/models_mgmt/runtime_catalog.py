@@ -196,7 +196,7 @@ _STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "
 # Maya のモデルの説明（Maya 本体の docs/MODELS.md から）
 _MAYA_MODEL: dict[str, str] = {
     "GLM-5.3-Flash": "Z.ai の 321B MoE（有効 18B）。AMD では画像も読む",
-    "DeepSeek-V4.1-Flash": "DeepSeek の 748B MoE。使うエキスパートだけを GPU と RAM に置き、残りは SSD から読む",
+    "DeepSeek-V4.1-Flash-1214": "1214 版。UD は Unsloth の重みと Maya の 1214 専用 n-gram 表を使用",
     "MiniMax-M3.1-Flash": "MiniMax の MoE。Maya の量子化で 128 GB の PC に収まる",
     "Hy4-Flash": "Tencent の MoE。n-gram の表（63 GB）は SSD から読む",
     "Qwen4-35B-A3B": "Qwen の 35B（有効 3B）MoE。Maya v1.2.0〜。推奨の FITQ-4.0bpw は 1 つのファイル（約 30 GB）",

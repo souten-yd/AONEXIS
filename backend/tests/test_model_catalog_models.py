@@ -117,16 +117,34 @@ def test_every_uncensored_row_is_from_a_whitelisted_maker():
     assert wl.allowed(uncensored=False, repo="someone/plain-model")
 
 
-def test_maya_families_come_from_maya_itself(live):
-    """Maya は本体の probe から: GLM・DeepSeek・MiniMax・Hy4。Derisked は GLM の無検閲。未公開は選べない。登録済みを出す。"""
-    models = _by_name("maya")
-    assert set(models) == {"GLM-5.3-Flash", "DeepSeek-V4.1-Flash", "MiniMax-M3.1-Flash", "Hy4-Flash"}
+def test_maya_families_come_from_maya_itself(live, monkeypatch):
+    """古い probe の 1017 は追加に出さず、1214 が供給されたときだけその量子化を表示する。"""
+    from app.models_mgmt import maya_s
+
+    data = maya_s.catalog()
+    maya_s.clear_catalog_cache()
+    try:
+        assert set(_by_name("maya")) == {"GLM-5.3-Flash", "MiniMax-M3.1-Flash", "Hy4-Flash"}
+        data["quants"].extend([
+            {"model": "DeepSeek-V4.1-Flash-1214", "family": "deepseek", "tier": tier, "quant": tier,
+             "setup_id": "deepseek-1214-" + tier.lower(), "repo": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+             "memory_gb": memory, "size_gb": size, "published": published, "registered": registered}
+            for tier, memory, size, published, registered in (
+                ("UD-IQ1_S", 123, 288.9, True, "maya-deepseek-1214-ud-iq1-s"),
+                ("UD-IQ2_XXS", 166, 331.8, True, ""), ("UD-Q8_K_XL", 306, 0, False, ""))
+        ])
+        monkeypatch.setattr(maya_s, "catalog", lambda folder="": data)
+        maya_s.clear_catalog_cache()
+        models = _by_name("maya")
+    finally:
+        maya_s.clear_catalog_cache()
+    assert set(models) == {"GLM-5.3-Flash", "DeepSeek-V4.1-Flash-1214", "MiniMax-M3.1-Flash", "Hy4-Flash"}
     glm = models["GLM-5.3-Flash"]
     assert glm["has_uncensored"] and [v["label"] for v in glm["variants"] if v["uncensored"]] == ["Maya-M-Derisked"]
-    ds = {v["label"]: v for v in models["DeepSeek-V4.1-Flash"]["variants"]}
-    assert ds["Maya-M"]["supported"] is False                         # 未公開
-    assert ds["Maya-XS"]["state"] == "registered" and ds["Maya-XS"]["registered"] == "maya-deepseek-xs"
-    assert ds["Maya-S"]["fit"] == "slow"                              # 必要 186 GB > RAM+VRAM: SSD から読むので遅い
+    ds = {v["label"]: v for v in models["DeepSeek-V4.1-Flash-1214"]["variants"]}
+    assert ds["UD-Q8_K_XL"]["supported"] is False
+    assert ds["UD-IQ1_S"]["state"] == "registered" and ds["UD-IQ1_S"]["registered"] == "maya-deepseek-1214-ud-iq1-s"
+    assert ds["UD-IQ2_XXS"]["fit"] == "slow"
     assert all(v["acquire"] in ("maya", "none") for m in models.values() for v in m["variants"])
 
 

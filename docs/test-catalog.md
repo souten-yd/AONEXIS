@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 458 ファイル、5243 テスト（目的の未記入 7 ファイル）
+- backend: 458 ファイル、5251 テスト（目的の未記入 7 ファイル）
 - E2E: 221 spec、573 テスト
 
 ## backend（backend/tests）
@@ -1947,6 +1947,8 @@
 - `test_synthesize_never_leaves_letter_citation_marks` — 目的: 実レポートに混じった [RD]・[RA]・[R12] のような英字の出典の印を、生成の後処理で直す（[n] の数字だけにする）。
 - `test_search_budget_preserves_followup_and_reports_actual_collection`
 - `test_exhaustive_search_budget_and_custom_limit`
+- `test_synthesis_progress_does_not_count_truncated_drafts_as_complete`
+- `test_synthesis_progress_requires_body_and_standalone_final_marker_without_changing_report`
 
 ### backend/tests/test_dev_check.py
 
@@ -3876,6 +3878,8 @@
 - `test_selftest_warns_when_the_running_engine_and_the_vision_judgement_disagree` — 同じ食い違い（エンジンは読めるのに判定は読めない）が起きたら、自己診断で気付けるように。
 - `test_flat_families_download_by_their_repo_path_and_multi_repo_is_refused` — qwen・ik2・ling は手元ではファイル名だけで並ぶが、repo の中の道は違う（Mini は Maya-L/ の下）。取得は
 - `test_new_family_aliases_are_accepted_and_labelled`
+- `test_deepseek_1214_pinned_download` — 1214 は 1017 と別の登録名で、本体と補助ファイルを各配布元の固定版から取る。
+- `test_only_1214_in_deepseek_addition_catalog`
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -3996,7 +4000,7 @@
 - `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
 - `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
 - `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
-- `test_maya_families_come_from_maya_itself` — Maya は本体の probe から: GLM・DeepSeek・MiniMax・Hy4。Derisked は GLM の無検閲。未公開は選べない。登録済みを出す。
+- `test_maya_families_come_from_maya_itself` — 古い probe の 1017 は追加に出さず、1214 が供給されたときだけその量子化を表示する。
 - `test_radiance_lists_text_models_with_sizes` — Radiance は作者の文章の LLM（画像・動画・音楽は載せない）。大きさは HF の一覧の値・載るかは VRAM と比べる。
 - `test_user_text_has_no_developer_notes` — 利用者向けの文（系列名・説明・量子化の名前）に、引数・環境変数・内部の経路を出さない。
 - `test_catalog_payload_keeps_entries_and_adds_models` — 取得・登録の API は今までの行の id を使うので entries は残し、models の variant の id は entries と同じ。
@@ -4726,6 +4730,8 @@
 - `test_chat_web_mode_becomes_plain_chat_in_secret_conversation` — 明示の「Web」「学術」でも、秘密の会話は検索をせず普通の会話にして、止めていることを示す。
 - `test_send_in_secret_conversation_uses_local_model_and_refuses_opencode`
 - `test_pressing_midway_cancels_running_generation`
+- `test_deep_source_selection_is_not_an_owner_override_from_request_json`
+- `test_locked_deep_research_discards_internal_academic_override`
 
 ### backend/tests/test_ollama_base_url_guard.py
 
@@ -5845,6 +5851,8 @@
 - `test_ranking_is_quality_times_relevance_not_quality_alone`
 - `test_relevance_falls_back_to_embedding_then_lexical`
 - `test_dedupe_queries_by_embedding_and_lexical`
+- `test_user_selected_academic_only_is_not_removed_by_query_heuristic`
+- `test_noninteractive_source_list_does_not_override_the_heuristic`
 
 ### backend/tests/test_research_snowball.py
 
@@ -9223,7 +9231,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 679・試験 5816・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
+- 試験ファイル 679・試験 5824・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9275,7 +9283,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 54 |
+| `assistant` | 7 | 55 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
@@ -9285,7 +9293,7 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 24 | 66 |
-| `llm-gateway` | 4 | 9 |
+| `llm-gateway` | 4 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 106 |
