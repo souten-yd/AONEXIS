@@ -207,8 +207,25 @@ def test_user_selected_academic_only_is_not_removed_by_query_heuristic():
 
     result = run(run_deep_research(query, complete=complete, web_search=unavailable_web, academic_search=academic,
                                   page_fetch=fetch, verify=False, search_mode=True,
-                                  requested_source_types=["academic"], max_rounds=2))
+                                  requested_source_types=["academic"], preserve_academic_only=True, max_rounds=2))
     assert result["research"]["academic_gated"] is False
     assert result["research"]["plan"]["source_types"] == ["academic"]
     assert result["sources"] and {row["source"] for row in result["sources"]} == {"openalex"}
     assert not web_calls
+
+
+
+def test_noninteractive_source_list_does_not_override_the_heuristic():
+    query = "Empirical studies comparing cross-company and within-company software effort"
+    complete, web, _, fetch = _harness([])
+    academic_calls = []
+
+    async def forbidden_academic(q, limit):
+        academic_calls.append(q)
+        return []
+
+    result = run(run_deep_research(query, complete=complete, web_search=web, academic_search=forbidden_academic,
+                                  page_fetch=fetch, verify=False, search_mode=True,
+                                  requested_source_types=["academic"], max_rounds=2))
+    assert result["research"]["academic_gated"] is True
+    assert not academic_calls

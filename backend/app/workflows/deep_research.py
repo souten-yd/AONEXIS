@@ -603,7 +603,7 @@ async def run_deep_research(
     progress: Progress | None = None,
     max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
-    requested_source_types: list[str] | None = None,
+    requested_source_types: list[str] | None = None, preserve_academic_only: bool = False,
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
@@ -678,10 +678,9 @@ async def run_deep_research(
         if selected_types:
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
     academic_gated = False
-    # An explicitly academic-only source selection is stronger than the
-    # language heuristic. The router filters the requested types for a locked
-    # conversation before they get here; this does not grant an external route.
-    academic_only = set(requested_source_types or ()) == {"academic"}
+    # Only the owner-verified interactive chat route may override the language
+    # heuristic. A generic workflow/MCP source list cannot grant this.
+    academic_only = preserve_academic_only is True and set(requested_source_types or ()) == {"academic"}
     if (search_mode and not plan_override and not academic_only
             and "academic" in plan.source_types and not rr.is_academic_question(query)):
         # 自動・複数情報源では、学術向きでない問いに無関係な論文を混ぜない。
