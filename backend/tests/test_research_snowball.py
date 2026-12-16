@@ -2,11 +2,15 @@
 
 目的: dr_snowball（snowball_mode）が、学術の問いか DOI つきの資料があるときだけ動き、守る資料・秘密の会話では切れ、
 関連判定で無関係な候補を落とし、上限・飽和で止まり、OpenAlex の失敗で調査全体が落ちないこと。既定（snowball_mode=False）では何も変わらないこと。
+2026-12-16: 参考文献の先頭50件に入らない原典を、呼び出し増加なしで候補にできること。
 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-Imozuru-分析.md §4（Imozuru の考え方・MIT）。OpenAlex・関連判定は模擬（外へ出ない）。
 """
 import asyncio
 
+import httpx
 import pytest
+
+from app.workflows import external_search
 
 from app.workflows import research_relevance as rr
 from app.workflows import research_snowball as rsn
@@ -164,3 +168,56 @@ def test_integration_openalex_failure_does_not_fail_research():
 
     result = _run(snowball_mode=True, snowball_links=links)
     assert result["report"] and result["research"]["snowball"]["skipped_reason"] == "openalex_failed"
+
+
+@pytest.mark.parametrize(("n_refs", "status", "want_filter"), [
+    (0, 200, None), (50, 200, "openalex"), (65, 200, "cited_by"), (65, 429, "cited_by"),
+])
+def test_openalex_backward_top_is_selected_from_full_wide_relation(monkeypatch, n_refs, status, want_filter):
+    requests = []
+    refs = [f"https://openalex.org/W{i}" for i in range(1, n_refs + 1)]
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        assert req.method == "GET" and req.url.scheme == "https"
+        assert req.url.host == "api.openalex.org" and req.url.path == "/works"
+        q = req.url.params
+        flt = q["filter"]
+        requests.append(flt)
+        if flt.startswith("doi:"):
+            return httpx.Response(200, json={"results": [{"id": "https://openalex.org/W99", "referenced_works": refs}]})
+        assert q["per-page"] == "10" and q["sort"] == "cited_by_count:desc"
+        assert "cursor" not in q and "page" not in q
+        if flt == "cites:W99":
+            return httpx.Response(200, json={"results": []})
+        if status == 429:
+            return httpx.Response(429)
+        assert flt == ("cited_by:W99" if n_refs > 50
+                       else "openalex:" + "|".join(f"W{i}" for i in range(1, n_refs + 1)))
+        ids = range(n_refs, n_refs - 12, -1)
+        return httpx.Response(200, json={"results": [
+            {"title": f"Paper {i}", "doi": f"https://doi.org/10.1234/{i}"} for i in ids]})
+
+    def client(**kwargs):
+        assert kwargs["follow_redirects"] is False
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(external_search, "_client", client)
+    links = run(external_search.openalex_links("10.1001/seed"))
+    assert [f.split(":")[0] for f in requests] == (["doi", want_filter, "cites"] if want_filter else ["doi", "cites"])
+    assert len(links["backward"]) == (10 if want_filter and status == 200 else 0)
+    if n_refs == 65 and status == 200:
+        assert links["backward"][0]["url"] == "https://doi.org/10.1234/65"
+
+
+def test_openalex_malformed_parent_id_does_not_become_a_filter(monkeypatch):
+    requests = []
+    def respond(req: httpx.Request) -> httpx.Response:
+        requests.append(req.url.params["filter"])
+        return httpx.Response(200, json={"results": [{
+            "id": "https://openalex.org/W99|W100",
+            "referenced_works": [f"https://openalex.org/W{i}" for i in range(65)],
+        }]})
+
+    monkeypatch.setattr(external_search, "_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond), **kw))
+    assert run(external_search.openalex_links("10.1001/seed")) == {"backward": [], "forward": []}
+    assert requests == ["doi:https://doi.org/10.1001/seed"]
