@@ -29,16 +29,25 @@ A cap of six additions cannot recover eight; a fixed one-round cap misses the
 forward result. A third round in this case yielded no eligible increment.
 The default proposal is not an estimate of a universally optimum budget.
 
+Using the application's actual OpenAlex adapter, we then retrieved each of the
+11 eligible seeds with 50 results per direction (one live call to the adapter
+per seed), and replayed prefixes with the known eligible records as the oracle.
+At 10 results/direction with five seeds: 4/8 eligible records, regardless of
+whether the additions cap was six or twelve. At 25 results/direction with up to
+eight seeds: 8/8 (7 then 1). At 50 with up to twelve seeds: also 8/8. This tests
+joint settings, not their independent causal effects, and says nothing about
+the application's relevance ranking or full-text retrieval.
+
 ## Draft configuration
 
-Leave citation search off by default. When enabled, these are independent of
+Leave citation search off by default and require a separate experimental opt-in for the adjustable policy. These are independent of
 the ordinary keyword-search and verification quotas:
 
 | Control | Initial candidate | Admin range |
 | --- | ---: | ---: |
 | citation rounds | 3 | 1–8 |
-| seeds per round | 5 | 1–12 |
-| metadata items per seed and direction | 10 | 3–50 |
+| seeds per round | 8 | 1–12 |
+| metadata items per seed and direction | 25 | 3–50 |
 | candidates added to research | 12 | 1–40 |
 | seed expansions per job | 15 | 1–40 |
 | active citation data fetch time (seconds) | 60 | 10–180 |
@@ -53,7 +62,7 @@ candidate ranking, report evidence limits and original-text availability.
 High overlap is a diagnostic, not sufficient evidence of saturation. A
 productive chain can continue without a new keyword query. A stop on budget,
 failure, incomplete index response or a full page does not prove exhaustion.
-Use public search-provider rows actually admitted to the source pool as seeds;
+Use public academic-provider rows with a canonical HTTPS doi.org URL actually admitted to the source pool as seeds;
 input URLs and local/private Knowledge are not admitted as citation seeds. Keep
 the existing confidential and offline gates and egress policy.
 

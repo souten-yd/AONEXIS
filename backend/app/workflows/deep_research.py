@@ -570,7 +570,7 @@ def _citation_view(outcome: dict) -> dict:
 
 async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, source_by_key: dict[str, dict], state: dict,
                          links: Any, embed: Any, emit: Callable[..., None], round_number: int, *,
-                         policy: Any = None, eligible_keys: set[str] | None = None) -> int:
+                         policy: Any = None, public_rows: dict[str, dict] | None = None) -> int:
     """段 2b: 学術の問いか DOI つきの資料があるときだけ、引用をたどって関連する資料を加える（失敗しても調査は続ける）。"""
     from app.workflows import research_relevance as rr
     from app.workflows import research_snowball as rsn
@@ -589,6 +589,8 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
         links = external_search.openalex_links
     emit("snowball", "引用をたどって関連する資料を探す", round_number)
     try:
+        eligible_keys = ({key for key, row in public_rows.items() if source_by_key.get(key) is row}
+                         if public_rows is not None else None)
         items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key, embed=embed,
                                    policy=policy, eligible_keys=eligible_keys, source_slots=120-len(source_by_key))
     except Exception as exc:  # noqa: BLE001  たどりの失敗で調査全体を落とさない
@@ -601,8 +603,8 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
         source["source"] = "academic:OpenAlex 引用"
         key = _source_key(source)
         source_by_key[key] = source
-        if eligible_keys is not None:
-            eligible_keys.add(key)
+        if public_rows is not None:
+            public_rows[key] = source
     emit("snowball_done", f"引用のたどり: {len(items)}件を追加（後方 {state['backward']}・前方 {state['forward']}・既知の割合 {state['overlap']}）", round_number)
     return len(items)
 
@@ -694,7 +696,7 @@ async def run_deep_research(
         academic_gated = True
     # 段 2b: 引用のたどり（dr_snowball）。守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）
     snow = None
-    public_seed_keys: set[str] = set()
+    public_rows: dict[str, dict] = {}
     public_results: set[int] = set()
     if snowball_mode:
         from app.workflows import research_snowball as rsn
@@ -748,7 +750,7 @@ async def run_deep_research(
     async def safe_search(callback: Search, search_query: str, limit: int, provider: str) -> list[dict]:
         try:
             results = [_normalize_source(item, provider, search_query) for item in await callback(search_query, limit)]
-            if snowball_mode and snowball_policy is not None and provider in {"web", "academic"}:
+            if snowball_mode and snowball_policy is not None and provider == "academic":
                 public_results.update(id(source) for source in results)
             return results
         except Exception as exc:
@@ -806,7 +808,7 @@ async def run_deep_research(
             if key and key not in source_by_key and len(source_by_key) < 120:
                 source_by_key[key] = source
                 if id(source) in public_results:
-                    public_seed_keys.add(key)
+                    public_rows[key] = source
                 new_count += 1
         public_results.clear()
 
@@ -817,7 +819,7 @@ async def run_deep_research(
             while True:
                 gained = await _snowball_step(
                     query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number,
-                    policy=snowball_policy, eligible_keys=public_seed_keys if snowball_policy is not None else None,
+                    policy=snowball_policy, public_rows=public_rows if snowball_policy is not None else None,
                 )
                 new_count += gained if snowball_policy is not None else 0
                 if snowball_policy is None or snow["skipped_reason"] or not gained or snow["saturated"]:

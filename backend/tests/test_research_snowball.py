@@ -226,7 +226,7 @@ def test_calibrated_slow_branch_timeout_keeps_completed_results():
 
 
 def test_wider_range_is_bounded_and_override_takes_effect():
-    assert _policy(rounds=999, per_side=999, add=-9) == rsn.Policy(8, 5, 50, 1, 15, 60)
+    assert _policy(rounds=999, per_side=999, add=-9) == rsn.Policy(8, 8, 50, 1, 15, 60)
     calls = []
     async def links(doi, n):
         calls.append(doi)
@@ -235,3 +235,29 @@ def test_wider_range_is_bounded_and_override_takes_effect():
     assert len(calls) == 2 and len(added) == 10
     state, added = _once(_seeds(9), links, state, policy=_policy(seeds=12, seed_budget=2, add=10))
     assert not added and state["skipped_reason"] == "seed_budget"
+
+
+@pytest.mark.parametrize("url", [
+    "https://news.example/a/10.1000/private",
+    "https://doi.org.evil.example/10.1000/private",
+    "https://doi.org/10.1000/private?from=local",
+])
+def test_calibrated_only_admits_canonical_doi(url):
+    async def links(doi, n):
+        pytest.fail("non-canonical DOI reached citation provider")
+    state, added = _once([{"title": "x", "url": url}], links, policy=_policy())
+    assert not added and state["skipped_reason"] == "no_seeds"
+
+
+def test_calibrated_no_seed_from_web_or_preloaded_rows(monkeypatch):
+    async def search(*args):
+        return [_item(42)]
+    calls = []
+    plan = {"search_queries": ["topic"], "sub_questions": ["topic"], "source_types": ["web"]}
+    complete, _, academic, fetch = _harness([])
+    result = run(run_deep_research(
+        "topic", complete=complete, web_search=search, academic_search=academic, page_fetch=fetch,
+        verify=False, snowball_mode=True, snowball_policy=_policy(), snowball_links=_links(calls),
+        plan_override=plan,
+    ))
+    assert not calls and result["research"]["snowball"]["skipped_reason"] == "no_seeds"

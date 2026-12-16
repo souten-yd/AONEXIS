@@ -32,8 +32,8 @@ Links = Callable[[str, int], Awaitable[dict[str, list[dict]]]]
 # A seed expansion uses at most three OpenAlex requests. Limits are per job.
 POLICY_LIMITS = {
     "dr_snowball_rounds": (1, 8, 3),
-    "dr_snowball_seeds": (1, 12, 5),
-    "dr_snowball_per_side": (3, 50, 10),
+    "dr_snowball_seeds": (1, 12, 8),
+    "dr_snowball_per_side": (3, 50, 25),
     "dr_snowball_add": (1, 40, 12),
     "dr_snowball_seed_budget": (1, 40, 15),
     "dr_snowball_seconds": (10, 180, 60),
@@ -63,6 +63,19 @@ def doi_of(source: dict) -> str:
         if m:
             return m.group(0).rstrip(".,;)").lower()
     return ""
+
+
+def canonical_public_doi(source: dict) -> str:
+    """A DOI embedded in an unrelated link is not a seed in calibrated mode."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(source.get("url") or ""))
+        if u.scheme != "https" or u.netloc != "doi.org" or u.query or u.fragment:
+            return ""
+        candidate = u.path.removeprefix("/")
+        return candidate.lower() if DOI_RE.fullmatch(candidate) else ""
+    except ValueError:
+        return ""
 
 
 def _title_key(title: str) -> str:
@@ -126,7 +139,7 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
     with_doi = []
     unique_dois = set()
     for s in sources:
-        doi = doi_of(s)
+        doi = canonical_public_doi(s) if policy is not None else doi_of(s)
         if doi and doi not in state["seeded"] and doi not in unique_dois and (eligible_keys is None or key_of(s) in eligible_keys):
             unique_dois.add(doi)
             with_doi.append(s)
@@ -144,7 +157,7 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
     async def fetch(seed: dict) -> dict[str, list[dict]] | None:
         async with sem:
             try:
-                return await links(doi_of(seed), per_side)
+                return await links(canonical_public_doi(seed) if policy is not None else doi_of(seed), per_side)
             except Exception:  # noqa: BLE001  OpenAlex の失敗（混雑・オフライン調査・404）は起点ごとに無視
                 return None
 
@@ -177,7 +190,7 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
         state["http_attempts"] = None
     for s, r in zip(seed_list, results):
         if r is not None:
-            state["seeded"].add(doi_of(s))
+            state["seeded"].add(canonical_public_doi(s) if policy is not None else doi_of(s))
     if all(r is None for r in results):
         state["skipped_reason"] = "time_budget" if state.get("time_limited") else "openalex_failed"
         return []

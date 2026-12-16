@@ -138,7 +138,9 @@ def _research() -> list[dict]:
                      "configured": True, "plain": True},
                     {"name": "dr_chunks_only", "label": f"Deep Research: 資料の渡し方を「関連する塊のみ」にする（0 か 1。dr_context が 1 のときだけ効く。1 は学びのメモを作らず LLM 呼び出しが減る。「塊＋メモ」との測り分け用。今 {rk.limits()['dr_chunks_only']}）",
                      "configured": True, "plain": True},
-                    {"name": "dr_snowball", "label": f"Deep Research: 引用のたどり（0=切、1=入。公開検索で見つけた資料のみ。守る資料・秘密の会話では常に切。今 {rk.limits()['dr_snowball']}）",
+                    {"name": "dr_snowball", "label": f"Deep Research: 引用のたどり（0=切、1=入。守る資料・秘密の会話では常に切。今 {rk.limits()['dr_snowball']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_snowball_adaptive", "label": f"引用のたどり: 調整可能な探索（0=従来、1=試験。公開学術検索の正式な DOI のみ。今 {rk.limits()['dr_snowball_adaptive']}）",
                      "configured": True, "plain": True},
                     *[{"name": name, "label": f"引用のたどり: {label}（{rk.LIMITS[name][0]}〜{rk.LIMITS[name][1]}、今 {rk.limits()[name]}）", "configured": True, "plain": True}
                       for name, label in (("dr_snowball_rounds", "最大ラウンド数"), ("dr_snowball_seeds", "起点数/周"),

@@ -352,7 +352,8 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
             chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
-            snowball_policy=research_snowball.policy_from_limits(limits),
+            snowball_policy=(research_snowball.policy_from_limits(limits)
+                             if limits["dr_snowball_adaptive"] else None),
             snowball_mode=allow_public_sources and await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
             embed=_embed_texts if search_mode else None,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
