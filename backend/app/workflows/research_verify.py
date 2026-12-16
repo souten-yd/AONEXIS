@@ -1048,14 +1048,16 @@ async def verify_report(
     note = (lambda *a, **k: None) if emit is None else emit
     note("verify_atomize", "主張を 1 つの事実ずつに分けています")
     atoms = await atomize(report, complete, gate)
-    note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています")
+    note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています", claims_done=0, claims_total=len(atoms))
     # 全部の原子を記録する（先頭の件数で切らない）。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定する。
     # LLM の照合は重要度の高い順に time_budget_s（秒）まで・並列は parallel（モデルの空き枠）。残りは not_checked（決定論の検査は全件で済む）
     issues = citation_issues(report, len(sources))
     stats: dict = {}
     claims = await judge_all(atoms, sources, complete, gate, embed, parallel=parallel, time_budget_s=time_budget_s,
                              check_limit=check_limit, stats=stats)
-    note("verify_judged", f"根拠の判定 {verdict_counts(claims)}（重複 {stats['duplicates']} 件は写し・バッチ {stats['batches']} 回）")
+    counts = verdict_counts(claims)
+    note("verify_judged", f"根拠の判定 {counts}（重複 {stats['duplicates']} 件は写し・バッチ {stats['batches']} 回）",
+         claims_done=len(atoms)-counts[NOT_CHECKED], claims_total=len(atoms))
 
     # ⑤ 不足・矛盾・条件の欠けを、予約した予算で追加検索。根拠の無い数値（数値＋単位があり not_found・unverifiable・not_checked）を先に、
     #   数値と条件・出典の題名・DOI で狙いを絞って探す。予算は gap_fill を使い切ったら収集の段の残りを借りる。

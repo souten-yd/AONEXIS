@@ -13,6 +13,12 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
     assessments = 0
     specialized_calls: list[str] = []
     progress: list[tuple[str, int]] = []
+    metrics = []
+
+    def record(phase, label, round_number, details):
+        progress.append((phase, round_number))
+        if "research_progress" in details:
+            metrics.append(details["research_progress"])
 
     async def complete(messages, *, max_tokens, response_format=None):
         nonlocal assessments
@@ -62,7 +68,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
     result = run(run_deep_research(
         "topic", complete=complete, web_search=web, academic_search=academic,
         specialized_search=specialized, page_fetch=fetch,
-        progress=lambda phase, label, round_number, details: progress.append((phase, round_number)),
+        progress=record,
     ))
     assert result["research"]["rounds"] == 2
     assert result["research"]["sources_discovered"] >= 20
@@ -71,6 +77,11 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
     assert ("coverage", 1) in progress and ("coverage", 2) in progress
     assert result["research"]["citation_metrics"]["invalid_citations"] == []
     assert result["research"]["citation_metrics"]["completed_sections"] == 6
+    assert {"stage": "strategy", "completed": 1, "total": 1, "unit": "steps"} in metrics
+    budgets = [m for m in metrics if m.get("unit") == "search_calls"]
+    assert budgets and all(0 <= m["completed"] <= m["total"] == 37 for m in budgets)
+    assert {"stage": "analysis", "completed": 6, "total": 6, "unit": "sections"} in metrics
+    assert all(set(m) <= {"stage", "completed", "total", "unit"} for m in metrics)
 
 
 def test_deep_report_continues_sections_cut_by_output_limit():

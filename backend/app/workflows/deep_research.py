@@ -315,6 +315,7 @@ async def _synthesize(
     max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
     context_mode: bool = False, fulltext: dict[str, str] | None = None, notes: list[dict] | None = None,
     search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, chunks_only: bool = False,
+    section_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[str, dict]:
     from app.workflows import research_context as rc
 
@@ -440,13 +441,22 @@ async def _synthesize(
                 continuation_count += 1
         return merged, complete_marker, requested
 
+    sections_written = 0
+    if section_progress:
+        section_progress(0, len(section_specs))
+
     async def safe_section(title: str, instruction: str) -> tuple[str, bool, int] | None:
         # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
+        nonlocal sections_written
         for _ in range(2):
             try:
-                return await write_section(title, instruction)
+                result = await write_section(title, instruction)
             except Exception:  # noqa: BLE001
                 continue
+            sections_written += 1
+            if section_progress:
+                section_progress(sections_written, len(section_specs))
+            return result
         return None
 
     summary_repaired = False
@@ -597,6 +607,28 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
     emit("snowball_done", f"引用のたどり: {len(items)}件を追加（後方 {state['backward']}・前方 {state['forward']}・既知の割合 {state['overlap']}）", round_number)
 
 
+def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
+    """Allowlist work counts; never substitute model confidence for evidence coverage."""
+    if phase in {"scale", "preview", "plan", "plan_ready"}:
+        return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
+    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
+        from app.workflows.research_verify import COLLECT_STAGES
+
+        budget = ledger.snapshot()
+        total = sum(budget["allocated"][stage] for stage in COLLECT_STAGES)
+        used = sum(budget["used"][stage] for stage in COLLECT_STAGES)
+        return {"stage": "collection", **({"completed": used, "total": total, "unit": "search_calls"} if total else {})}
+    if phase == "synthesize_sections":
+        return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
+    if phase == "synthesize":
+        return {"stage": "analysis"}
+    if (phase.startswith("verify") and phase != "verify") or phase == "links":
+        if details.get("claims_total"):
+            return {"stage": "verification", "completed": details["claims_done"], "total": details["claims_total"], "unit": "claims"}
+        return {"stage": "verification"}
+    return None
+
+
 async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
@@ -634,10 +666,16 @@ async def run_deep_research(
 
     c_search, c_extract, c_verify, c_write = (_counted(r, (roles or {}).get(r) or raw_complete) for r in ("search", "extract", "verify", "write"))
 
+    ledger = None
+
     def emit(phase: str, label: str, round_number: int = 0, **details: Any) -> None:
         stage_log.append({"phase": phase, "t": round(time.monotonic() - started, 1), "llm_calls": llm_stats["calls"]})
         if progress:
-            progress(phase, label, round_number, {**details, "llm_calls": llm_stats["calls"]})
+            metric = _research_progress(phase, ledger, details)
+            progress(phase, label, round_number, {
+                **details, "llm_calls": llm_stats["calls"],
+                **({"research_progress": metric} if metric is not None else {}),
+            })
 
     # 段 5: 問いの種類で規模を決める（語の規則だけ・LLM なし）
     scale = None
@@ -929,6 +967,7 @@ async def run_deep_research(
         llm_parallel=llm_parallel, weak_note=not verify,
         context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
         citation_mode=citation_mode, chunks_only=chunks_only_mode,
+        section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
     )
     verification: dict | None = None
     if verify:
