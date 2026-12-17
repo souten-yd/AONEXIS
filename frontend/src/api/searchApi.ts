@@ -88,6 +88,8 @@ export interface SearchOverview {
   counts: Record<LibraryCategory, number>;
   total: number;
   recent: SearchHit[];
+  /** Noesis にだけある資料の件数の状態（loading のあいだは画面が数秒おきに取り直す） */
+  remote: "ready" | "loading" | "unavailable";
 }
 
 /** GET /api/v1/search の 1 件（使う項目だけ） */
@@ -226,6 +228,6 @@ export const searchApi = {
   /** 入口: 分類ごとの件数と、新しく入った資料の数件。 */
   async overview(recent = 5): Promise<SearchOverview> {
     const page = await knowledgeApi.library({ category: "all", sort: "newest", per_page: recent });
-    return { counts: page.counts, total: Object.values(page.counts).reduce((a, b) => a + b, 0), recent: page.items.map(fromLibrary) };
+    return { counts: page.counts, total: Object.values(page.counts).reduce((a, b) => a + b, 0), recent: page.items.map(fromLibrary), remote: page.remote ?? "ready" };
   },
 };

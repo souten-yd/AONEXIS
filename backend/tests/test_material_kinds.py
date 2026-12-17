@@ -75,7 +75,7 @@ def noesis(monkeypatch, fresh):
         {"ref": "k:software/2", "origin": "noesis", "category": "code_ref", "title": "ソルバの実装", "title_ja": "", "number": "", "ident": "simref:of:icoFoam", "source": "ref",
          "collection": "software", "date": "", "year": None, "created": 0, "sensitivity": "public", "ai_use": "allowed", "has_original": False, "has_summary": False, "summary_line": "", "local_only": False},
     ]
-    monkeypatch.setattr(noesis_catalog, "rows", lambda: [dict(r) for r in rows])
+    monkeypatch.setattr(noesis_catalog, "rows_nowait", lambda: ([dict(r) for r in rows], "ready"))
 
 
 def test_library_lists_noesis_materials_and_selects_several_kinds(noesis):
@@ -131,3 +131,66 @@ def test_frontend_definition_is_generated_from_the_table():
 
     path = Path(__file__).resolve().parents[2] / material_kinds.TS_PATH
     assert path.read_text(encoding="utf-8") == material_kinds.render_ts()
+
+
+def test_library_counts_do_not_wait_for_slow_or_dead_noesis(monkeypatch, fresh):
+    """目的: Noesis が応答しない・遅いときも、資料の件数の API（library.browse）は待たずに手元の件数を返す。
+    根拠: 2026-12-18 Knowledge を開くと件数が 28 秒かかった（Noesis の講座の一覧を直列で読み、落ちていると要求のたびに時間切れまで待っていた）。"""
+    import threading
+    import time
+
+    from app.knowledge import federated
+    from app.news import hub_link
+
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    noesis_catalog.forget()
+    release = threading.Event()
+    calls = []
+
+    def slow(method, path, **kw):
+        calls.append(kw["params"]["shard"])
+        release.wait(5)
+        raise TimeoutError("down")
+
+    monkeypatch.setattr(hub_link, "call", slow)
+    t0 = time.perf_counter()
+    out = library.browse(category="all")
+    assert time.perf_counter() - t0 < 1.0 and out["remote"] == "loading" and out["counts"]["lecture"] == 0
+    release.set()
+    for _ in range(100):      # 裏の読み込みが失敗で終わるまで待つ
+        if noesis_catalog.rows_nowait()[1] == "unavailable":
+            break
+        time.sleep(0.05)
+    n = len(calls)
+    assert library.browse(category="all")["remote"] == "unavailable"
+    assert len(calls) == n      # 失敗の間は問い直さない（要求のたびに待たない）
+    noesis_catalog.forget()
+
+
+def test_noesis_catalog_serves_stale_and_refreshes_in_background(monkeypatch):
+    """目的: 覚えが古くても件数の API は古い行をすぐ返し、裏で読み直す（覚えの無効化は forget）。"""
+    import time
+
+    from app.knowledge import federated
+    from app.news import hub_link
+
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    noesis_catalog.forget()
+    version = {"n": 1}
+
+    def call(method, path, **kw):
+        d = {"id": 1, "ident": "ocw:a", "title": f"v{version['n']}", "ai_use": "allowed", "sensitivity": "public"}
+        return {"changes": [{"op": "upsert", "id": 1, "data": d}] if kw["params"]["shard"] == "engineering" else [], "has_more": False, "cursor": 1}
+
+    monkeypatch.setattr(hub_link, "call", call)
+    assert noesis_catalog.rows()[0]["title"] == "v1"
+    version["n"] = 2
+    for shard, (at, rows) in list(noesis_catalog._cache.items()):
+        noesis_catalog._cache[shard] = (at - noesis_catalog.TTL - 1, rows)
+    assert noesis_catalog.rows_nowait()[0][0]["title"] == "v1"      # 古い行をすぐ返す
+    for _ in range(100):
+        if noesis_catalog.rows_nowait()[0][0]["title"] == "v2":
+            break
+        time.sleep(0.05)
+    assert noesis_catalog.rows_nowait()[0][0]["title"] == "v2"
+    noesis_catalog.forget()

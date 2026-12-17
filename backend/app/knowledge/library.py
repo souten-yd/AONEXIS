@@ -332,7 +332,7 @@ def browse(*, category: str | list[str] | tuple[str, ...] = "patent", section: s
         found = all_rows
     found = merge_same(found, all_rows)   # 同じ公報は 1 件に（件数・絞り込み・ページ送りもまとめた後の数）
     # Noesis にだけある資料（講座・参照コード・ベンチマーク）も同じ一覧に並べる。題・識別子・出どころの部分一致だけ（本文は読まない）
-    remote = noesis_catalog.rows()
+    remote, remote_state = noesis_catalog.rows_nowait()   # Noesis を待たない（読み込み中・落ちていても手元の一覧と件数は返す）
     if q:
         terms = [textproc.normalize(t) for t in textproc.query_terms(q)]
         remote = [{**r, "hit": {"field": "題名", "text": r["title"]}} for r in remote
@@ -367,5 +367,5 @@ def browse(*, category: str | list[str] | tuple[str, ...] = "patent", section: s
     start = (page - 1) * per_page
     return {"items": [_public(r) for r in picked[start:start + per_page]], "total": total, "page": page,
             "per_page": per_page, "pages": max(1, -(-total // per_page)), "category": ",".join(wanted), "categories": list(wanted), "sort": sort,
-            "match": match, "q": q, "counts": counts, "facets": facets, "sections": SECTIONS,
+            "match": match, "q": q, "counts": counts, "remote": remote_state, "facets": facets, "sections": SECTIONS,
             "top": [_public(r) for r in found[:TOP_LIMIT]] if q else []}

@@ -165,6 +165,8 @@ export interface LibraryPage {
   items: LibraryItem[]; total: number; page: number; per_page: number; pages: number;
   category: string; categories: LibraryCategory[]; sort: "newest" | "relevance"; match: "strict" | "broad"; q: string;
   counts: Record<LibraryCategory, number>;
+  /** Noesis にだけある資料（講座など）の件数の状態。loading＝裏で読み込み中（件数は後から出る）・unavailable＝読めない（件数は「—」） */
+  remote?: "ready" | "loading" | "unavailable";
   facets: { sections: Record<string, number>; assignees: LibraryFacet[]; years: LibraryFacet[]; publishers: LibraryFacet[]; statuses: LibraryFacet[] };
   sections: Record<string, string>; top: LibraryItem[];
 }
