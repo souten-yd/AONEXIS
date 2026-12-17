@@ -2,11 +2,11 @@
 
 ## Findings and decisions
 
-The current engine already has query decomposition and deduplication, source-quality weighting, a reranker → embedding → lexical fallback, a capped OpenAlex forward/backward traversal (opt-in), article fetch and post-draft verification. PR #1102 separately experiments with the coverage of applicable evidence and a bounded targeted follow-up. Do not introduce a second research loop or switch on search implicitly.
+The current engine already has query decomposition and deduplication, source-quality weighting, a reranker → embedding → lexical fallback, a capped OpenAlex forward/backward traversal (opt-in), article fetch and post-draft verification. PR #1102 (coverage of applicable evidence and a bounded follow-up) was closed on 2026-12-17 without merging: it was not wired to the runner; measure coverage against the rubric first. Do not introduce a second research loop or switch on search implicitly.
 
 | Method | Primary basis | What changes here |
 |---|---|---|
-| Iterative, evidence-led subqueries | [IRCoT](https://aclanthology.org/2023.acl-long.557/), [Self-RAG](https://arxiv.org/abs/2310.11511) | Consider only an outstanding required facet or a conflict; reuse #1102. No new model training and no unbounded self-reflection. |
+| Iterative, evidence-led subqueries | [IRCoT](https://aclanthology.org/2023.acl-long.557/), [Self-RAG](https://arxiv.org/abs/2310.11511) | Consider only an outstanding required facet or a conflict; rebuild only if the rubric shows coverage predicts quality. No new model training and no unbounded self-reflection. |
 | Exact / partial lexical retrieval and fusion | [BEIR](https://arxiv.org/abs/2104.08663), [RRF](https://doi.org/10.1145/1571941.1572114) | Word BM25 is the next lexical fallback candidate, not a replacement for the current reranker. Defer char-gram fusion until a Japanese test and candidate-pool replay justify it. |
 | Backward and forward citation search | [TARCiS](https://www.bmj.com/content/385/bmj-2023-078384), [OpenAlex limitations](https://help.openalex.org/data/works/citations/) | Check the original evidence and later citing work/replication as supplements to independent keyword retrieval. **Keep and rank novelty already returned in the terminal saturation round**; do not add hops or change thresholds. |
 | Corrections / retractions | [Crossref Crossmark](https://www.crossref.org/documentation/crossmark/version-control-corrections-and-retractions) | Later: distinguish a reprint, replacement version, correction and retraction. Citation links are navigation, never proof. Missing update metadata does not certify validity. No new external connector here. |
