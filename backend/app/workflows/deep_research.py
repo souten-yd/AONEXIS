@@ -1,6 +1,8 @@
 """反復型Deep Researchエンジン。検索/LLM/provider実装はcallbackで注入する。"""
 from __future__ import annotations
 
+from collections import Counter
+
 import asyncio
 import json
 import re
@@ -644,6 +646,17 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
     return None
 
 
+async def _oa_candidate_urls(paper: dict, resolve_oa) -> list[str]:
+    """論文の本文の取り先の候補（優先順）。検索元が持つ URL（PDF・OpenAlex の場所）→ 無ければ DOI から調べる（resolve_oa は文字列でもリストでも）。"""
+    meta = paper.get("meta") or {}
+    urls = [str(meta.get("pdf") or ""), *[str(u) for u in (meta.get("oa_urls") or [])], str(meta.get("oa") or "")]
+    urls = list(dict.fromkeys(u for u in urls if u.startswith("http")))
+    if not urls and "doi.org/" in str(paper.get("url") or ""):
+        found = await resolve_oa(paper["url"])
+        urls = [u for u in ([found] if isinstance(found, str) else list(found or [])) if u]
+    return urls
+
+
 async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
@@ -659,6 +672,7 @@ async def run_deep_research(
     scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
     plan_only: bool = False, plan_override: dict | None = None, role_notes: list[str] | None = None,
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
+    oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
@@ -842,6 +856,12 @@ async def run_deep_research(
                     search_calls += 1
         emit("search", f"{len(tasks)}件の検索を並列実行", round_number, search_calls=search_calls)
         batches = await asyncio.gather(*tasks)
+        if search_notes:   # 検索元の失敗（dblp のロボット確認・arXiv の混雑など）を数えて診断へ（同じ内容は 1 つ・回数つき）
+            for note, count in Counter(search_notes).items():
+                label = f"{note}（{count} 回）" if count > 1 else note
+                if not any(x.startswith(note) for x in coverage_limits):
+                    coverage_limits.append(label)
+            search_notes.clear()
         new_count = 0
         for source in (item for batch in batches for item in batch):
             key = _source_key(source)
@@ -903,19 +923,25 @@ async def run_deep_research(
 
         if search_mode and resolve_oa is not None:
             # 学術: 論文の本文（open access）を取る。書誌が持つ URL を先に、無ければ DOI から Unpaywall
-            papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:3]
+            papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:max(0, oa_fetch_per_round)]
             for paper in papers:
                 oa_done.add(paper["url"])
-                meta = paper.get("meta") or {}
-                oa_url = str(meta.get("pdf") or meta.get("oa") or "")
                 try:
-                    if not oa_url and "doi.org/" in paper["url"]:
-                        oa_url = await resolve_oa(paper["url"])
-                    text = await page_fetch(oa_url, rc.FETCH_CHARS) if oa_url else ""
+                    candidates = await _oa_candidate_urls(paper, resolve_oa)
                 except Exception as exc:  # noqa: BLE001
-                    coverage_limits.append(f"論文本文「{paper['url'][:100]}」: {type(exc).__name__}")
+                    coverage_limits.append(f"論文本文の場所「{paper['url'][:100]}」: {type(exc).__name__}")
                     continue
-                if text and len(text) > len(str(paper.get("snippet") or "")):
+                text = ""
+                for oa_url in candidates[:3]:   # 出版社の版が取れなければ次（arXiv の版・HTML）へ。出版元の壁は回避しない
+                    try:
+                        text = await page_fetch(oa_url, rc.FETCH_CHARS)
+                    except Exception as exc:  # noqa: BLE001
+                        coverage_limits.append(f"論文本文「{oa_url[:100]}」: {type(exc).__name__}")
+                        continue
+                    if text and len(text) > len(str(paper.get("snippet") or "")):
+                        break
+                    text = ""
+                if text:
                     paper["snippet"] = text[:12_000]
                     fulltext[_source_key(paper)] = text[: rc.FULLTEXT_KEEP]
                     paper["fulltext_from"] = "open_access"

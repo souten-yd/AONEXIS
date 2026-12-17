@@ -14,7 +14,39 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
-UA = "ControlDeck/1.0 (research; contact@example.com)"
+UA = "ControlDeck/1.0 (research)"   # 連絡先は送らない（設定の連絡先があるときだけ _headers が足す）
+RETRY_WAIT_S = 3.0   # OpenAlex の 429 のやり直しまでの間（試験で 0 にする）
+
+
+def contact() -> str:
+    """利用者が設定した連絡先（エキスパートの設定・既定は空）。空なら外部へ何も送らない。"""
+    try:
+        from app.workflows import research_keys
+
+        return research_keys.contact_email()
+    except Exception:  # noqa: BLE001 - 設定を読めないときは「連絡先なし」で動く
+        return ""
+
+
+def _headers() -> dict:
+    mail = contact()
+    return {"User-Agent": f"{UA[:-1]}; {mail})" if mail else UA}
+
+
+def _mailto(params: dict) -> dict:
+    mail = contact()
+    return {**params, "mailto": mail} if mail else params
+
+
+async def _get_retry(client, url: str, **kwargs):
+    """429（混雑）なら間をあけて 1 回だけやり直す。"""
+    import asyncio
+
+    r = await client.get(url, **kwargs)
+    if r.status_code == 429:
+        await asyncio.sleep(RETRY_WAIT_S)
+        r = await client.get(url, **kwargs)
+    return r
 
 
 class SearchError(Exception):
@@ -36,10 +68,15 @@ def _client(**kwargs) -> httpx.AsyncClient:
 async def arxiv(query: str, limit: int) -> list[dict]:
     params = {"search_query": f"all:{query}", "start": "0", "max_results": str(limit),
               "sortBy": "relevance", "sortOrder": "descending"}
-    async with _client(timeout=30, follow_redirects=True) as client:
-        r = await client.get("https://export.arxiv.org/api/query", params=params)
+    async with _client(timeout=30, follow_redirects=True, headers=_headers()) as client:
+        r = await _get_retry(client, "https://export.arxiv.org/api/query", params=params)
+    if r.status_code >= 400:
+        raise SearchError(f"arXiv エラー {r.status_code}（混雑・制限の可能性）")
     ns = {"a": "http://www.w3.org/2005/Atom"}
-    root = ET.fromstring(r.text)
+    try:
+        root = ET.fromstring(r.text)
+    except ET.ParseError as exc:
+        raise SearchError(f"arXiv が XML でない応答を返しました（HTTP {r.status_code}・先頭 {r.text[:40]!r}）") from exc
     out = []
     for e in root.findall("a:entry", ns):
         pdf = next((l.get("href", "") for l in e.findall("a:link", ns) if l.get("title") == "pdf"), "")
@@ -54,7 +91,7 @@ async def arxiv(query: str, limit: int) -> list[dict]:
 
 
 async def crossref(query: str, limit: int) -> list[dict]:
-    async with _client(timeout=30, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=30, headers=_headers()) as client:
         r = await client.get("https://api.crossref.org/works", params={"query": query, "rows": str(limit)})
     if r.status_code >= 400:
         raise SearchError(f"Crossref エラー {r.status_code}")
@@ -100,8 +137,8 @@ async def patent(query: str, limit: int, api_key: str) -> list[dict]:
 
 async def openalex(query: str, limit: int) -> list[dict]:
     """OpenAlex（2.5億件超・全分野・キー不要）。"""
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
-        r = await client.get("https://api.openalex.org/works", params={"search": query, "per-page": limit, "mailto": "research@example.com"})
+    async with _client(timeout=25, headers=_headers()) as client:
+        r = await _get_retry(client, "https://api.openalex.org/works", params=_mailto({"search": query, "per-page": limit}))
     if r.status_code >= 400:
         raise SearchError(f"OpenAlex エラー {r.status_code}")
     return [_openalex_item(w) for w in r.json().get("results", [])]
@@ -120,18 +157,83 @@ def _openalex_item(w: dict) -> dict:
         "url": w.get("doi") or w.get("id", ""),
         "meta": {"year": w.get("publication_year"), "cited_by": w.get("cited_by_count"),
                  "authors": [a.get("author", {}).get("display_name", "") for a in (w.get("authorships") or [])][:8],
-                 "oa": (w.get("open_access") or {}).get("oa_url", "")},
+                 "oa": (w.get("open_access") or {}).get("oa_url", ""),
+                 "oa_urls": oa_candidates(w)},
     }
+
+
+_ARXIV_ABS = re.compile(r"arxiv\.org/(?:abs|pdf)/([^\s?#]+?)(?:\.pdf)?(?:v\d+)?$", re.I)
+
+
+def _arxiv_pdf(url: str, doi: str = "") -> str:
+    m = _ARXIV_ABS.search(str(url or ""))
+    if m:
+        return f"https://arxiv.org/pdf/{m.group(1)}"
+    m = re.search(r"10\.48550/arxiv\.(\S+)$", str(doi or ""), re.I)
+    return f"https://arxiv.org/pdf/{m.group(1)}" if m else ""
+
+
+def oa_candidates(w: dict) -> list[str]:
+    """OpenAlex の作品から、本文（PDF か HTML）の取り先を優先順に（連絡先は要らない）。
+    出版社・リポジトリの OA の PDF → arXiv の版（locations の arXiv・DOI の 10.48550/arXiv.）→ OA の HTML（oa_url・landing page）。
+    OA でない場所（is_oa が偽の landing page）は入れない。重複は除く。"""
+    locs = [l for l in [w.get("best_oa_location"), *(w.get("locations") or [])] if isinstance(l, dict)]
+    open_access = w.get("open_access") or {}
+    pdfs: list[str] = []
+    arxiv: list[str] = []
+    html: list[str] = []
+    for loc in locs:
+        if not loc.get("is_oa"):
+            continue
+        landing = str(loc.get("landing_page_url") or "")
+        pdf = str(loc.get("pdf_url") or "")
+        ax = _arxiv_pdf(landing) or _arxiv_pdf(pdf)
+        if ax:
+            arxiv.append(ax)
+        elif pdf:
+            pdfs.append(pdf)
+        elif landing:
+            html.append(landing)
+    ax = _arxiv_pdf("", str(w.get("doi") or "").removeprefix("https://doi.org/"))
+    if ax:
+        arxiv.append(ax)
+    oa_url = str(open_access.get("oa_url") or "")
+    if oa_url:
+        (arxiv if _arxiv_pdf(oa_url) else html).append(_arxiv_pdf(oa_url) or oa_url)
+    return list(dict.fromkeys([*pdfs, *arxiv, *html]))
+
+
+async def oa_lookup(doi: str) -> list[str]:
+    """DOI から本文の取り先の候補を優先順に。OpenAlex の場所の情報（連絡先なし）→ 連絡先の設定があれば Unpaywall。
+    どちらも失敗・空なら空のリスト（調査は止めない）。"""
+    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi or "").strip())
+    if not re.match(r"^10\.\d{4,9}/\S+$", doi):
+        return []
+    out: list[str] = []
+    try:
+        async with _client(timeout=20, headers=_headers()) as client:
+            r = await _get_retry(client, "https://api.openalex.org/works", params=_mailto({
+                "filter": f"doi:https://doi.org/{doi}", "per-page": 1,
+                "select": "doi,open_access,best_oa_location,locations"}))
+        if r.status_code < 400:
+            out = oa_candidates((r.json().get("results") or [{}])[0])
+    except (httpx.HTTPError, ValueError):
+        pass
+    if contact():
+        url = await unpaywall_pdf(doi)
+        if url and url not in out:
+            out.append(url)
+    return out
 
 
 async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
     """OpenAlex の引用のたどり（Deep Research 段 2b・1 ホップ）。DOI の作品の後方（参考文献）と前方（被引用）を、
     それぞれ被引用数の多い順に最大 per_side 件。通信は _client（egress・秘密の会話では止まる）。キー不要。"""
-    fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,abstract_inverted_index"
+    fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,best_oa_location,locations,abstract_inverted_index"
     base = "https://api.openalex.org/works"
-    common = {"mailto": "research@example.com"}
-    async with _client(timeout=25, headers={"User-Agent": UA}, follow_redirects=False) as client:
-        r = await client.get(base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
+    common = _mailto({})
+    async with _client(timeout=25, headers=_headers(), follow_redirects=False) as client:
+        r = await _get_retry(client, base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
         if r.status_code >= 400:
             raise SearchError(f"OpenAlex エラー {r.status_code}")
         found = (r.json().get("results") or [None])[0]
@@ -166,7 +268,7 @@ async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
 
 async def semanticscholar(query: str, limit: int) -> list[dict]:
     """Semantic Scholar（キー不要・レート制限あり）。"""
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=25, headers=_headers()) as client:
         r = await client.get("https://api.semanticscholar.org/graph/v1/paper/search",
                              params={"query": query, "limit": limit, "fields": "title,abstract,url,year,authors,citationCount,openAccessPdf"})
     if r.status_code == 429:
@@ -188,7 +290,7 @@ async def semanticscholar(query: str, limit: int) -> list[dict]:
 
 async def europepmc(query: str, limit: int) -> list[dict]:
     """Europe PMC（生医学・ライフサイエンス中心・キー不要）。"""
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=25, headers=_headers()) as client:
         r = await client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",
                              params={"query": query, "format": "json", "pageSize": limit})
     if r.status_code >= 400:
@@ -209,7 +311,7 @@ async def doaj(query: str, limit: int) -> list[dict]:
     """DOAJ（オープンアクセス学術誌・キー不要）。"""
     from urllib.parse import quote
 
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=25, headers=_headers()) as client:
         r = await client.get(f"https://doaj.org/api/search/articles/{quote(query)}", params={"pageSize": limit})
     if r.status_code >= 400:
         raise SearchError(f"DOAJ エラー {r.status_code}")
@@ -229,11 +331,17 @@ async def doaj(query: str, limit: int) -> list[dict]:
 
 async def dblp(query: str, limit: int) -> list[dict]:
     """DBLP（計算機科学の書誌・キー不要）。"""
-    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=25, headers=_headers()) as client:
         r = await client.get("https://dblp.org/search/publ/api", params={"q": query, "format": "json", "h": limit})
     if r.status_code >= 400:
         raise SearchError(f"DBLP エラー {r.status_code}")
-    hits = r.json().get("result", {}).get("hits", {}).get("hit", [])
+    try:
+        body = r.json()
+    except ValueError as exc:
+        # dblp は Anubis のロボット確認（HTTP 202・HTML）を返す。回避しない（決まり）＝この検索元は使えないと診断に残す
+        robot = "robot" in r.text[:2000].lower() or "bot" in r.text[:400].lower()
+        raise SearchError("DBLP はロボット確認の応答（回避しない）" if robot else f"DBLP が JSON でない応答（HTTP {r.status_code}）") from exc
+    hits = body.get("result", {}).get("hits", {}).get("hit", [])
     out = []
     for h in hits:
         info = h.get("info", {})
@@ -252,7 +360,7 @@ async def dblp(query: str, limit: int) -> list[dict]:
 
 async def market(query: str, limit: int) -> list[dict]:
     """SEC EDGAR 全文検索（企業の開示文書＝市場/競合調査に有用）。"""
-    async with _client(timeout=30, headers={"User-Agent": UA}) as client:
+    async with _client(timeout=30, headers=_headers()) as client:
         r = await client.get("https://efts.sec.gov/LATEST/search-index", params={"q": query})
     if r.status_code >= 400:
         raise SearchError(f"SEC EDGAR エラー {r.status_code}")
@@ -283,14 +391,16 @@ FEDERATED_SOURCES = ["openalex", "crossref", "arxiv", "europepmc", "dblp", "doaj
 
 
 async def unpaywall_pdf(doi: str) -> str:
-    """DOI から open access の本文の URL（Unpaywall・キー不要。メールの欄は他の学術 API と同じ連絡先）。無ければ空。"""
+    """DOI から open access の本文の URL（Unpaywall・キー不要）。Unpaywall はメールの欄が必須なので、利用者が連絡先を設定したときだけ呼ぶ
+    （架空の宛先は 422 で拒まれるので送らない）。連絡先が空・見つからないときは空。"""
     import re as _re
 
     doi = _re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi or "").strip())
-    if not _re.match(r"^10\.\d{4,9}/\S+$", doi):
+    mail = contact()
+    if not mail or not _re.match(r"^10\.\d{4,9}/\S+$", doi):
         return ""
-    async with _client(timeout=20, headers={"User-Agent": UA}) as client:
-        r = await client.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": "research@example.com"})
+    async with _client(timeout=20, headers=_headers()) as client:
+        r = await client.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": mail})
     if r.status_code >= 400:
         return ""
     loc = r.json().get("best_oa_location") or {}
@@ -313,7 +423,7 @@ async def search(source: str, query: str, limit: int, api_key: str = "") -> list
         return await fn(query, limit)
     except httpx.HTTPError as e:
         raise SearchError(f"{source} 取得失敗: {e}")
-    except ET.ParseError as e:
+    except (ET.ParseError, ValueError) as e:
         raise SearchError(f"{source} 応答の解析に失敗: {e}")
 
 

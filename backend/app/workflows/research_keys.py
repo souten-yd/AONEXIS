@@ -30,7 +30,9 @@ LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parall
           # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり（既定）・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
           "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
           "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0),
-          "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0)}   # dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）  # 名前: (最小, 最大, 既定)
+          "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0),
+          "dr_oa_fetch": (0, 12, 3)}   # dr_oa_fetch: 1 周に論文の本文（OA）を取りに行く件数（既定 3・上限 12。エキスパートの設定）
+# 名前: (最小, 最大, 既定)。dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）
 
 
 class ResearchKeyError(ValueError):
@@ -112,6 +114,27 @@ def limits() -> dict[str, int]:
         except (TypeError, ValueError):
             out[name] = default
     return out
+
+
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$")
+
+
+def contact_email() -> str:
+    """学術 API（Unpaywall・OpenAlex）へ送る連絡先（利用者が任意に設定・既定は空）。空なら送らず、Unpaywall も呼ばない。"""
+    return str(_load().get("contact_email") or "")
+
+
+def set_contact_email(value: str) -> None:
+    text = str(value or "").strip()
+    if text and (not _EMAIL.match(text) or text.lower().endswith(("@example.com", "@example.org", "@example.net"))):
+        raise ResearchKeyError("実在するメールアドレスの形で入れてください（空にすると送りません）")
+    with _lock:
+        raw = _load()
+        if text:
+            raw["contact_email"] = text
+        else:
+            raw.pop("contact_email", None)
+        _save(raw)
 
 
 def flag(name: str) -> bool:
