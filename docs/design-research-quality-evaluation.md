@@ -12,26 +12,6 @@ The current engine already has query decomposition and deduplication, source-qua
 | Corrections / retractions | [Crossref Crossmark](https://www.crossref.org/documentation/crossmark/version-control-corrections-and-retractions) | Later: distinguish a reprint, replacement version, correction and retraction. Citation links are navigation, never proof. Missing update metadata does not certify validity. No new external connector here. |
 | Grounded-claim and citation evaluation | [FActScore](https://aclanthology.org/2023.emnlp-main.741/), [ALCE](https://arxiv.org/abs/2305.14627), [DeepResearch Bench II](https://arxiv.org/abs/2601.08536) | Score support and required-facet recall separately, on fixed rubrics. Report citations to actual passages and track contradiction handling. |
 
-## Offline retrieval: public BEIR SciFact
-
-BEIR test split, 300 labelled queries over 5,183 title+abstract documents from [SciFact](https://aclanthology.org/2020.emnlp-main.609/). Every method gets the same corpus and top 10 result budget; no live LLM, Web search, user data, or document processing. Corpus scan using ControlDeck's lexical fallback formula (indexing its term-presence counts for feasibility; parity checked against application code on 10 bounded batches) is the lexical baseline, **not the complete ControlDeck search pipeline**. BM25 k1=1.2, b=.75; character trigrams inside normalized words; 100 candidates per list and RRF k=60. Timings are local Python ranking only, not installation, downloading, model, indexing or report time.
-
-| Method | Macro recall@10 | nDCG@10 | Hit@10 | Ranking p50 ms (one run) |
-|---|---:|---:|---:|---:|
-| ControlDeck lexical formula | 69.58% | 55.95% | 71.00% | 1.77 |
-| Word BM25 | 79.09% | 66.17% | 81.00% | 2.70 |
-| Character-trigram BM25 | 80.04% | 66.38% | 81.33% | 23.30 |
-| RRF, word + character | 80.08% | 68.42% | 81.67% | 25.86 |
-
-The word-only fallback recovers most of the fusion recall gain with lower CPU time here. No inference about Japanese Power Electronics/EMC, web results, wrong versions, citation correctness, or end-to-end speed follows from this test. The current fallback tokenizes Japanese separately; do not replace that algorithm with the English results.
-
-Reproduce using an existing project venv; download the public dataset separately (not in test CI):
-```sh
-curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip -o /tmp/scifact.zip
-echo '536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165  /tmp/scifact.zip' | sha256sum -c -
-PYTHONPATH=backend .venv/bin/python tools/research-retrieval-eval.py /tmp/scifact.zip
-```
-
 ## Citation-trail correction and next gates
 
 - Reproduced on the old policy: second round contains eight already-known records and one new relevant record; the 70% overlap cutoff discards all nine. The change retains the one relevant record **through the existing quality ranking and document cap**, retains zero if irrelevant, and schedules no more citation traversal when saturated. The terminal relevance step can now do some work; no new OpenAlex request, source class, permission, authentication, or use of private data. No default changes.
