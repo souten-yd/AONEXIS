@@ -198,3 +198,12 @@ manifest/source/test/CIを優先して最大12ファイルだけ読み、コー�
 OpenAIの公開Deep Research guideが示すWeb/file/vector/MCP系の根拠探索、長時間background実行、tool trajectory、inline citation、
 tool call上限と同様に、ControlDeckではserver job、source portfolio、progress event、有限budget、引用検証へ対応付ける。
 外部仕様をコピーせず、ローカルLLM・SearXNG・RAG・許可rootコードというControlDeckの運用境界に合わせて実装する。
+
+## 2026-12-18 論文の本文の場所の取り方（一次資料への到達・第 1 弾）
+
+根拠: `~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md`。本文を取れない主因は、本文 URL が無いこと・本文を取る枠が 1 周 3 件だけなこと・Unpaywall が架空の連絡先で常に 422 だったこと。
+
+- 場所は連絡先なしで引ける OpenAlex の情報を使う。順は ①OA の PDF（出版社・リポジトリ）②arXiv の版（locations の arXiv・DOI `10.48550/arXiv.`）③OA の HTML（`oa_url`・landing page）。OA でない場所は入れない。検索結果の論文は `meta.oa_urls` に持ち、DOI しか無い論文は `external_search.oa_lookup` が OpenAlex を 1 回引く。
+- Unpaywall は利用者が連絡先（エキスパートの設定・既定は空）を入れたときだけ。空なら呼ばず、OpenAlex の `mailto` も付けない。架空の連絡先は送らず、保存もできない。
+- 取りに行く件数は `dr_oa_fetch`（既定 3・上限 12）。要旨で関連を絞った順の上位だけ本文を取る順は変えない。1 件につき最大 3 つの場所を試し、出版元の壁は回避しない。
+- 検索元の失敗は黙らず診断（取得上の制限）に残す。dblp は Anubis のロボット確認を返すため使えない（回避しない）。OpenAlex の 429 は 1 回だけやり直す。
