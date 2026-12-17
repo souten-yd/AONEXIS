@@ -1,5 +1,6 @@
 /** Only show denominators from the server, not timers or model confidence. */
-import type { ResearchProgress } from "./chatState";
+import type { DeepResearchResult, ResearchProgress } from "./chatState";
+import { useExpert } from "../../components/ExpertSwitch";
 
 const STAGES = [
   ["strategy", "戦略策定"], ["collection", "情報収集"],
@@ -60,12 +61,13 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
       ? { ...count, done: Math.max(count.done, previous.count.done) } : count ?? previous?.count;
     seen.set(id, { count: stableCount, complete: event.phase === "plan_ready" || previous?.complete });
   }
+  const expert = useExpert();
   const terminal = status === "canceled" || status === "failed" || status === "interrupted";
   const success = !streaming && status === "completed";
   return (
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
-      <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>
+      {expert && <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>}
       {seen.get("verification")?.count && (
         <p className="mt-0.5 text-[11px] text-zinc-500">判定数には、根拠を確認できなかったものも含みます。</p>
       )}
@@ -75,18 +77,54 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
           const done = Boolean(value?.complete || (value && (success || STAGES.findIndex(([x]) => x === current) > idx)));
           const active = current === id && Boolean(streaming) && !done;
           const count = value?.count;
+          // 「十分」判定などで枠を残して終えた収集は、途中停止に見えないよう理由を言葉にする
+          const early = id === "collection" && done && !terminal && count?.unit === "search_calls" && count.done < count.total;
           const state = terminal && current === id && !done ? "中断" : done ? (id === "analysis" || id === "verification" ? "工程終了" : "完了") : active ? "実行中" : success ? "未実施" : current === undefined && idx === 0 && streaming ? "開始待ち" : "待機";
           return (
             <li className="min-w-0" key={id} data-research-stage={id}>
               <div className="flex flex-wrap justify-between gap-x-2 text-[11px]"><span>{label}</span>
-                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{count ? `${countPrefix[count.unit] ?? ""}${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</span>
+                <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{early && count ? `十分な資料で終了（${count.done} 回）` : <>{count ? `${countPrefix[count.unit] ?? ""}${count.done}/${count.total} ${unitLabels[count.unit]} · ` : ""}{state}</>}</span>
               </div>
-              {(count || active) && <progress aria-label={label} className="block h-1.5 w-full accent-accent-500 motion-reduce:transition-none"
+              {(count || active) && !early && <progress aria-label={label} className="block h-1.5 w-full accent-accent-500 motion-reduce:transition-none"
                 value={count?.done} max={count?.total} />}
             </li>
           );
         })}
       </ol>
     </section>
+  );
+}
+
+const STAGE_LABEL: Record<Stage, string> = { strategy: "戦略策定", collection: "情報収集", analysis: "要約・分析", verification: "根拠検証" };
+
+/** 工程ごとの所要（秒）。stage_log の「段の開始からの秒」を、次の工程の開始までの差にする。 */
+export function stageSeconds(research: DeepResearchResult): { stage: Stage; seconds: number }[] {
+  const log = research.stage_log;
+  if (!Array.isArray(log) || !log.length) return [];
+  const starts = new Map<Stage, number>();
+  for (const row of log) {
+    const id = typeof row?.phase === "string" && Object.prototype.hasOwnProperty.call(phases, row.phase) ? phases[row.phase] : undefined;
+    if (id && typeof row.t === "number" && !starts.has(id)) starts.set(id, row.t);
+  }
+  const order = STAGES.map(([id]) => id).filter((id) => starts.has(id));
+  const end = typeof research.elapsed_s === "number" ? research.elapsed_s : log[log.length - 1]?.t ?? 0;
+  return order.map((id, i) => ({ stage: id, seconds: Math.max(0, (i + 1 < order.length ? starts.get(order[i + 1])! : end) - starts.get(id)!) }));
+}
+
+const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${Math.round(s)}秒`);
+
+/** 完了後に返信の下へ残す 1 行（開けば工程ごとの秒）。 */
+export function ResearchSummaryLine({ research }: { research?: DeepResearchResult }) {
+  if (!research) return null;
+  const rows = stageSeconds(research);
+  if (!rows.length) return null;
+  const total = typeof research.elapsed_s === "number" ? research.elapsed_s : rows.reduce((a, r) => a + r.seconds, 0);
+  return (
+    <details data-research-summary className="my-1 w-fit max-w-full rounded-lg border border-zinc-200 px-2.5 py-1 text-[11px] text-zinc-600 open:w-full dark:border-zinc-700 dark:text-zinc-300">
+      <summary className="cursor-pointer tabular-nums">調査 {fmt(total)} · 探索 {research.search_calls} 回{research.stop?.reason === "sufficient" ? "（十分な資料で終了）" : ""}</summary>
+      <ul className="mt-1 grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+        {rows.map((r) => <li key={r.stage} className="flex justify-between gap-2 tabular-nums"><span>{STAGE_LABEL[r.stage]}</span><span>{fmt(r.seconds)}</span></li>)}
+      </ul>
+    </details>
   );
 }

@@ -17,7 +17,7 @@ import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./Co
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
-import { ResearchProgressCard, isDeepPhase } from "./ResearchProgressCard";
+import { ResearchProgressCard, ResearchSummaryLine, isDeepPhase } from "./ResearchProgressCard";
 import { ClaimEvidence } from "./ClaimEvidence";
 import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
 
@@ -541,6 +541,7 @@ export function MessageBubble({
         )}
 
         {/* 失敗・停止・中断: 本文が無くても、何が起きたかと理由を必ず出す。 */}
+        {!msg.streaming && !unsettled && msg.persistStatus === "completed" && <ResearchSummaryLine research={msg.research} />}
         {unsettled && <UnsettledNotice status={unsettled} error={msg.error} partial={!!msg.content} onRetry={onRetry} />}
 
         {!msg.streaming && <ClaimEvidence claims={msg.research?.verification?.citation_stage?.claims} sources={msg.sources} />}

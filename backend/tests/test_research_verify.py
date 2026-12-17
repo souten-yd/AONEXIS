@@ -441,3 +441,12 @@ def test_same_source_jobs_run_consecutively_and_parallel_follows_caller():
         return json.dumps({"claims": []}) if response_format and response_format["name"] == "claim_atoms" else "{}"
     run(rv.verify_report(report, sources, complete=complete, parallel=1, time_budget_s=None))
     assert order == sorted(order) and active["max"] == 1   # 出典 1 の仕事が全部済んでから出典 2。呼び出し側の本数（1）を超えない
+
+
+def test_research_progress_tolerates_missing_counters():
+    # 目的: 通知の欠けで進捗の送出が落ちないこと（claims_done / sections_done が無くても工程だけ返す）。
+    from app.workflows.deep_research import _research_progress
+    assert _research_progress("verify_judged", None, {"claims_total": 3}) == {"stage": "verification"}
+    assert _research_progress("verify_judged", None, {"claims_done": 1, "claims_total": 3}) == \
+        {"stage": "verification", "completed": 1, "total": 3, "unit": "claims"}
+    assert _research_progress("synthesize_sections", None, {}) == {"stage": "analysis"}
