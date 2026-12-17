@@ -422,6 +422,15 @@ def test_token_of_another_addon_cannot_use_the_door(env):
     assert response.status_code == 401
 
 
+def test_url_caller_must_match_the_credential(env):
+    """目的: URL の呼ぶ側の Add-on と資格の Add-on が食い違う呼び出しを断る（資格だけを信じるが、食い違いは誤りか細工として閉じる）。
+    根拠: 2026-12-18 Opus のレビュー（URL の addon_id が使われずに無視されていた）。"""
+    job_id, token = env.job()
+    response = env.client.post(f"{BASE}/target-addon/delegate/target-addon/commands/cast",
+                               json={"job_id": job_id, "input": {}}, headers=headers(token, "caller-addon"))
+    assert response.status_code == 403, response.text
+
+
 # ---- ファイルの受け渡し ----
 
 def _grant(monkeypatch, tmp_path, addon_id: str, user_id: int, *, expires_in=3600) -> str:

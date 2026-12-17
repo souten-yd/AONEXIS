@@ -59,9 +59,12 @@ def _deny(status_code: int, code: str, message: str) -> HTTPException:
 
 @router.post("/{target}/{kind}/{contribution}")
 async def delegate(
-    target: str, kind: str, contribution: str,
+    addon_id: str, target: str, kind: str, contribution: str,
     body: DelegateRequest, request: Request, principal: DelegateAuth,
 ) -> dict:
+    if addon_id != principal.addon_id:
+        # URL の呼ぶ側と資格の Add-on が食い違う呼び出しは断る（資格の側だけを信じるが、食い違いは誤りか細工）
+        raise _deny(403, "delegation_caller_mismatch", "呼ぶ側の Add-on が資格と一致しません")
     if (re.fullmatch(PLUGIN_ID_PATTERN, target) is None or re.fullmatch(_KINDS, kind) is None
             or re.fullmatch(CONTRIBUTION_ID_PATTERN, contribution) is None):
         raise _deny(422, "invalid_delegation_target", "委譲先の指定が不正です")
