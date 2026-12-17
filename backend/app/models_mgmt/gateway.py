@@ -773,7 +773,7 @@ def _sse_usage(buffer: bytearray, chunk: bytes) -> dict | None:
 
 def _redaction_headers(request: Request) -> dict:
     """守りが要求の一部を伏せたとき、その数を返す（本文は無い）。呼び出し側（調査の進捗など）が「N か所伏せました」と出せる。"""
-    got = getattr(request.state, "content_guard_redacted", None)
+    got = getattr(getattr(request, "state", None), "content_guard_redacted", None)
     return {"X-Control-Deck-Redacted": f"spans={got[0]};chars={got[1]}"} if got else {}
 
 
