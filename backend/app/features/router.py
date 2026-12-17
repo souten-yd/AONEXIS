@@ -473,6 +473,7 @@ class MayaInstanceSettingsBody(BaseModel):
     prefill_chunk: int | None = Field(default=None, ge=0, le=65536)
     # 画像の読み取り（vision tower を入れたモデルだけ on にできる）
     vision: Literal["on", "off"] | None = None
+    kv_pages_placement: Literal["auto", "vram", "ram"] | None = None
 
 
 @router.get("/maya-s/models/{alias}/settings")

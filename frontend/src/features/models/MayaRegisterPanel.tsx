@@ -330,7 +330,7 @@ export function MayaRegisterPanel({ onDone }: { onDone: () => void }) {
 }
 
 interface MayaInstanceSettings {
-  family: MayaFamily;
+  family: MayaFamily | "qwen4moe";
   context: number; parallel: number; gpu_index: number;
   reasoning_effort: "low" | "medium" | "high" | "max"; thinking_budget: number;
   temperature: number; top_p: number; vram_reserve_mib: number;
@@ -339,6 +339,7 @@ interface MayaInstanceSettings {
   mmap_experts?: "auto" | "on" | "off"; ssd_cache?: string; prefill_chunk?: number;
   /** 画像の読み取り（vision tower を pack に入れたときだけ選べる） */
   vision?: "on" | "off"; vision_available?: boolean;
+  kv_pages_placement?: "auto" | "vram" | "ram"; kv_pages_available?: boolean;
 }
 
 const settingField = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900";
@@ -391,6 +392,16 @@ function MayaInstanceSettingsForm({ alias, title }: { alias: string; title: stri
           presets={[32768, 65536, 131072, 262144, 524288, 1048576].map((v) => ({ v, label: v.toLocaleString() }))}
           placeholder="65536" onChange={(v) => set("context", Math.max(8192, Math.min(1048576, Number(v ?? 65536))))} /></div>
       </label>
+      {draft.family === "qwen4moe" && (draft.kv_pages_available || (draft.kv_pages_placement && draft.kv_pages_placement !== "auto")) &&
+        <label className="block text-xs">KV ページの配置
+          <select aria-label="KV ページの配置" value={draft.kv_pages_placement ?? "auto"} disabled={locked}
+            onChange={(e) => set("kv_pages_placement", e.target.value as MayaInstanceSettings["kv_pages_placement"])} className={`mt-1 ${settingField}`}>
+            <option value="auto">自動（エンジン既定）</option>
+            <option value="vram" disabled={!draft.kv_pages_available}>VRAM</option>
+            <option value="ram" disabled={!draft.kv_pages_available}>RAM（GPU から直接参照）</option>
+          </select>
+          <span className="text-[11px] text-zinc-500">生成中の KV ページの配置です。モデルの重みや SSD キャッシュの指定ではありません。</span>
+        </label>}
     </SettingsGroup>
     <SettingsGroup title="起動と停止" description="Maya のモデル全体で共通（同時に動く Maya は 1 つ）">
       <Toggle label="使われたときに自動で起動" value={draft.on_demand_start} onChange={(v) => set("on_demand_start", v)}
