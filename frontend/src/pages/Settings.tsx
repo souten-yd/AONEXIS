@@ -28,7 +28,7 @@ import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, OpenCodeFeatureSetup, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
-import { addonLabel, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
+import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
@@ -1225,6 +1225,8 @@ function ExtensionsSection() {
   const [showInstall, setShowInstall] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; api: "v1" | "v2" } | null>(null);
   const [reviewing, setReviewing] = useState<InstalledAddon | null>(null);
+  const [reviewDelegations, setReviewDelegations] = useState<string[]>([]);
+  const expert = useExpert();
   const [selected, setSelected] = useState<string | null>(searchParams.get("extension"));
   const { data: plugins } = useQuery({ queryKey: ["plugins"], queryFn: () => api<PluginState[]>("/plugins") });
   const { data: extensions } = useInstalledAddons();
@@ -1267,10 +1269,30 @@ function ExtensionsSection() {
       show(error instanceof Error ? error.message : "拡張機能の操作に失敗しました", "error");
     }
   };
+  const openReview = (extension: InstalledAddon) => {
+    // 既に許可済みの分と、まだ許可していない分を、最初から選んだ状態で見せる（外せば許可しない）。
+    setReviewDelegations((extension.delegations ?? []).map(delegationKey));
+    setReviewing(extension);
+  };
+  const setDelegations = async (extension: InstalledAddon, approved: string[]) => {
+    try {
+      await api(`/addons/${extension.id}/delegations`, { method: "PUT", json: { approved } });
+      await qc.invalidateQueries({ queryKey: ["addons"] });
+      show(approved.length < (extension.approved_delegations ?? []).length ? "委譲の許可を取り消しました" : "委譲を許可しました");
+    } catch (error) {
+      show(error instanceof Error ? error.message : "委譲の許可を変更できませんでした", "error");
+    }
+  };
   const actV2 = async (extension: InstalledAddon, action: "enable" | "disable" | "recheck" | "uninstall") => {
     try {
       if (action === "enable") {
-        await api(`/addons/${extension.id}/enable`, { method: "POST", json: { granted_capabilities: extension.host_capabilities ?? [] } });
+        await api(`/addons/${extension.id}/enable`, {
+          method: "POST",
+          json: {
+            granted_capabilities: extension.host_capabilities ?? [],
+            approved_delegations: (extension.delegations ?? []).map(delegationKey).filter((key) => reviewDelegations.includes(key)),
+          },
+        });
       } else if (action === "uninstall") {
         await api(`/addons/${extension.id}`, { method: "DELETE" });
       } else {
@@ -1308,7 +1330,7 @@ function ExtensionsSection() {
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p></div>
             <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <button onClick={() => setSelected(extension.id)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">詳細</button>
-              {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => setReviewing(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
+              {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
               <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>
             </div>
           </div>
@@ -1323,13 +1345,16 @@ function ExtensionsSection() {
         </div>)}
         {plugins?.length === 0 && extensions?.length === 0 && <p className="text-xs text-zinc-400">登録済みの拡張機能はありません</p>}
       </div>
-      {reviewing && <BottomSheet title="要求する権限を確認" onClose={() => setReviewing(null)}><p className="text-sm text-zinc-500">{reviewing.name} は次のhost機能を要求しています。許可後もfile/projectは都度選択します。</p><ul className="my-4 space-y-2">{(reviewing.host_capabilities ?? []).map((capability) => <li key={capability} className="rounded-xl bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-950">{capability}</li>)}{reviewing.host_capabilities?.length === 0 && <li className="text-sm text-zinc-400">追加のhost権限は要求していません</li>}</ul><button onClick={() => void actV2(reviewing, "enable")} className="min-h-11 w-full rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white">許可して有効化</button></BottomSheet>}
+      {reviewing && <BottomSheet title="要求する権限を確認" onClose={() => setReviewing(null)}><p className="text-sm text-zinc-500">{reviewing.name} は次のhost機能を要求しています。許可後もfile/projectは都度選択します。</p><ul className="my-4 space-y-2">{(reviewing.host_capabilities ?? []).map((capability) => <li key={capability} className="rounded-xl bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-950">{capability}</li>)}{reviewing.host_capabilities?.length === 0 && <li className="text-sm text-zinc-400">追加のhost権限は要求していません</li>}</ul>{(reviewing.delegations ?? []).length > 0 && <div className="mb-4"><p className="text-sm font-medium">ほかの拡張機能の呼び出し</p><p className="mt-1 text-xs text-zinc-500">許可すると、{reviewing.name} が自分の実行中に次の機能を呼べます。呼ぶときの権限は、実行した利用者のものです。</p><ul className="mt-2 space-y-2">{(reviewing.delegations ?? []).map((item) => { const key = delegationKey(item); return <li key={key}><label className="flex min-h-11 items-start gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-950"><input type="checkbox" className="mt-1" checked={reviewDelegations.includes(key)} onChange={(event) => setReviewDelegations((current) => event.target.checked ? [...current, key] : current.filter((value) => value !== key))} /><span className="min-w-0"><span className="block break-all font-medium">{item.addon} / {item.contribution}</span><span className="block text-xs text-zinc-500">{item.reason}</span></span></label></li>; })}</ul></div>}<button onClick={() => void actV2(reviewing, "enable")} className="min-h-11 w-full rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white">許可して有効化</button></BottomSheet>}
       {selectedExtension && <BottomSheet title={selectedExtension.name} onClose={() => setSelected(null)} sideOnDesktop stable>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2"><AddonStatusChip state={selectedExtension.state} /><span className="text-xs text-zinc-400">v{selectedExtension.version} · {selectedExtension.publisher}</span></div>
           <p className="text-sm text-zinc-500">{selectedExtension.health?.message || selectedExtension.description || addonStateMessage(selectedExtension.state)}</p>
           {selectedExtension.health?.setup && selectedExtension.health.setup.length > 0 && <div><h3 className="text-xs font-semibold text-zinc-500">セットアップ</h3><div className="mt-2 space-y-2">{selectedExtension.health.setup.map((item) => <div key={item.id} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><p className="text-sm font-medium">{item.label} · {item.state}</p><p className="text-xs text-zinc-400">{item.detail || item.message}</p></div>)}</div></div>}
           <div><h3 className="text-xs font-semibold text-zinc-500">付与した権限</h3><div className="mt-2 flex flex-wrap gap-1.5">{selectedExtension.granted_capabilities.map((item) => <span key={item} className="rounded-full bg-zinc-100 px-2 py-1 text-[10px] dark:bg-zinc-800">{item}</span>)}{selectedExtension.granted_capabilities.length === 0 && <span className="text-xs text-zinc-400">未付与</span>}</div></div>
+          {(selectedExtension.delegations ?? []).length > 0 && <div><h3 className="text-xs font-semibold text-zinc-500">ほかの拡張機能の呼び出し</h3>
+            <p className="mt-2 text-xs text-zinc-500">許可 {(selectedExtension.approved_delegations ?? []).length} / {(selectedExtension.delegations ?? []).length}{(selectedExtension.pending_delegations ?? []).length > 0 && <span className="ml-2 font-medium text-amber-700 dark:text-amber-300">許可待ち {(selectedExtension.pending_delegations ?? []).length}</span>}</p>
+            {expert && <div className="mt-2 space-y-1.5">{(selectedExtension.delegations ?? []).map((item) => { const key = delegationKey(item); const approved = (selectedExtension.approved_delegations ?? []).includes(key); const next = approved ? (selectedExtension.approved_delegations ?? []).filter((value) => value !== key) : [...(selectedExtension.approved_delegations ?? []), key]; return <div key={key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-950"><span className="min-w-0"><span className="block break-all font-medium">{item.addon} / {item.kind} / {item.contribution}</span><span className="block text-zinc-500">{item.reason}</span></span><button onClick={() => void setDelegations(selectedExtension, next)} className={`min-h-11 shrink-0 rounded-xl px-3 font-medium ${approved ? "bg-zinc-100 dark:bg-zinc-800" : "bg-accent-600 text-white"}`}>{approved ? "取り消す" : "許可する"}</button></div>; })}</div>}</div>}
           {selectedExtension.warnings.length > 0 && <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">このhostでは未対応の宣言が {selectedExtension.warnings.length} 件あります。</div>}
           {(selectedExtension.contributions?.settings ?? []).length > 0 && <div><h3 className="text-xs font-semibold text-zinc-500">設定項目</h3><div className="mt-2 space-y-1">{selectedExtension.contributions?.settings?.map((item) => <button key={item.id} onClick={() => item.route && navigate(item.route)} className="min-h-11 w-full rounded-xl border border-zinc-200 px-3 text-left text-sm dark:border-zinc-700">{addonLabel(item.label)}</button>)}</div></div>}
           <div><h3 className="text-xs font-semibold text-zinc-500">最近のアクティビティ</h3><div className="mt-2 space-y-1">{(activity ?? []).slice(0, 10).map((item) => <div key={`${item.at}-${item.method}`} className="flex justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-950"><span className="truncate">{item.method}</span><span className="text-zinc-400">{item.result}</span></div>)}{activity?.length === 0 && <p className="text-xs text-zinc-400">記録はありません</p>}</div></div>

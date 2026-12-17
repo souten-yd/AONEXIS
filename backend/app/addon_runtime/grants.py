@@ -121,6 +121,31 @@ def load(grant_id: str, principal: RuntimePrincipal, *, kind: str | None = None)
     return value
 
 
+DELEGATED_GRANT_TTL_SECONDS = 10 * 60
+
+
+def derive_for_delegate(
+    grant_id: str, principal: RuntimePrincipal, *, target_addon_id: str, job_id: str,
+) -> str:
+    """呼ぶ側が持つ grant を、委譲先の Add-on 向けの短命な grant に写す（委譲の file 受け渡し）。
+
+    元の grant は呼ぶ側の本人・Add-on のものとして検査する（load）。写しは同じ対象・同じ種類・同じ
+    持ち主で、委譲先の id に結び、寿命は元の残りと 10 分の短いほう。元は変えない。"""
+    original = load(grant_id, principal)
+    now = time.time()
+    derived_id = str(uuid.uuid4())
+    value = dict(original)
+    value.update({
+        "id": derived_id,
+        "addon_id": target_addon_id,
+        "created_at": now,
+        "expires_at": min(float(original["expires_at"]), now + DELEGATED_GRANT_TTL_SECONDS),
+        "delegated_from": {"addon_id": principal.addon_id, "grant_id": f"grant:{original['id']}", "job_id": job_id},
+    })
+    _atomic_json(_root("addon-grants") / f"{derived_id}.json", value)
+    return f"grant:{derived_id}"
+
+
 def public_metadata(value: dict[str, Any]) -> dict[str, Any]:
     display_name = "".join(character for character in str(value["name"]) if ord(character) >= 32 and ord(character) != 127)
     return {

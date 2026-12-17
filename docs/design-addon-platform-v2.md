@@ -1687,3 +1687,49 @@ Add-onが処理を受理してからHTTPエラーを返した場合も、Hostと
 
 MediaForgeだけではHostのエラー変換で破棄される参照を復元できないため、汎用Host修正とする。
 Media固有のID接頭辞・モデル・API・依存は追加しない。
+
+
+## 委譲: Add-on が別の Add-on の機能を呼ぶ（2026-12-18）
+
+最初の使い手は TaleForge（小説→音声）が SonicForge の声の割り当て・音声生成を呼ぶこと。
+Add-on が相手の URL を知って直接呼ぶ道は作らず、Host を 1 本の関所にする。迷うときは閉じる。
+
+### 宣言（呼ぶ側の manifest）
+
+```json
+"delegations": [
+  {"addon": "sonicforge", "kind": "agent_tools", "contribution": "sonic.voice.cast",
+   "reason": "登場人物の声を割り当てます"}
+]
+```
+
+- `kind` は `commands` / `quick_actions` / `agent_tools` / `workflow_executors`。`context_actions` は利用者の画面の文脈に結ぶので委譲しない。
+- 自分自身は宣言できない。同じ組の重複・16 件超は manifest の検証で落ちる。理由は 1〜200 文字で、許可の画面に出る。
+
+### 許可の流れ
+
+1. 導入（`POST /addons`）・更新は宣言を登録するだけで、何も許可しない。更新では「宣言に残っている許可済みの分」だけが残り、増えた分は閉じ、消えた宣言の許可は落ちる。
+2. 有効化の画面が宣言の一覧（相手・機能・理由）を見せ、管理者が選んで許可する（`POST /addons/{id}/enable` の `approved_delegations`。省略は今のまま＝新規は 0 件）。
+3. 設定の Add-on の詳細に「許可 n / m・許可待ち k」の 1 行。個別の取り消し・許可はエキスパート（`PUT /addons/{id}/delegations` `{"approved": [...]}`。空で全部取り消し）。許可の変更は監査に残る。
+4. 許可は無効化しても消えない。削除すると消える。
+
+### 呼ぶ口と守り
+
+`POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}`、本文 `{job_id, input, grant_ids?, local_only?}`。呼ぶ側の service 資格で認証する。
+
+| 条件 | 断り方 |
+|---|---|
+| 宣言が無い／許可が無い／呼ぶ側が無効 | 403 `delegation_not_declared`／`delegation_not_approved`／`delegation_caller_unavailable` |
+| `job_id` が無い・別 Add-on の Job・他人の Job・終わった Job | 422／404／403／409（`host_job` の既存の検査） |
+| Job の持ち主が無効・機能の権限が無い | 403 `delegation_user_unavailable`／`delegation_permission_denied` |
+| 相手が無効・利用不可・schema 不一致・1 MiB 超 | 既存の `invoke` と同じ（409/404/422/413） |
+| 委譲された実行（資格の `delegated_by`）・委譲で作られた Job からの再委譲 | 403 `delegation_depth_exceeded` |
+| Add-on ごとに分 30 回を超える | 429 `delegation_rate_limited` |
+| 呼んだ後に許可・有効が失われた | 409（相手の結果は返さない） |
+
+- 主体は呼ぶ側 Add-on ではなく **Job の持ち主の利用者**。相手の資格は `subject=delegated:{caller}:{job_id}`・`actor_user_id=持ち主`・`delegated_by={caller}`。権限は 利用者 ∩ 宣言 ∩ 許可。
+- 1 段だけ: `delegated_by` は資格の更新・Job 作成・lease の更新で引き継がれ、Job 自体にも残る。作り直した資格でも Job の印で断る。
+- local_only: Job（`POST /jobs` の `local_only`）か呼び出しの `local_only` が立つと Job に立ち、下ろせない。相手には `X-Control-Deck-Local-Only: 1`・資格の `local_only`・correlation で渡り、相手の作る Job と AI 要求（`/addon-runtime/.../ai`）も手元の LLM だけになる。相手が自前で外へ送らないことは相手の実装に依る（相手へ印を渡すところまでが Host の保証）。
+- ファイル: `grant_ids` は呼ぶ側が持つ grant を検査し（持ち主・Add-on・期限）、相手向けの短命な写し（10 分以内）にして資格へ入れる。元は変えない。
+- 監査: `addon.delegate`（呼ぶ側）と `addon.delegated_in`（相手）に、呼ぶ側・相手・機能・利用者・Job・結果・local_only を残す。入力と出力の本文は残さない。
+- 試験: `backend/tests/test_addon_delegation.py`。地図: `route_map` の `addon-delegation`。

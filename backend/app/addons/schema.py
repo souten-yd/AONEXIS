@@ -244,6 +244,36 @@ class AddonContributions(BaseModel):
         return self
 
 
+DelegationKind: TypeAlias = Literal["commands", "quick_actions", "agent_tools", "workflow_executors"]
+
+
+class AddonDelegation(BaseModel):
+    """別の Add-on の機能を、実行中の Job から呼ぶ宣言（委譲）。
+
+    宣言だけでは呼べない。利用者（管理者）が許可して初めて開く（registry の approved_delegations）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    addon: str = Field(pattern=PLUGIN_ID_PATTERN)
+    kind: DelegationKind
+    contribution: str = Field(pattern=CONTRIBUTION_ID_PATTERN)
+    reason: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_reason(self) -> "AddonDelegation":
+        _clean_text(self.reason, "delegation.reason")
+        return self
+
+    @property
+    def key(self) -> str:
+        return delegation_key(self.addon, self.kind, self.contribution)
+
+
+def delegation_key(addon: str, kind: str, contribution: str) -> str:
+    return f"{addon}:{kind}:{contribution}"
+
+
 class AddonManifestV2(BaseModel):
     """Declarative contract for an isolated Add-on v2 service."""
 
@@ -259,10 +289,16 @@ class AddonManifestV2(BaseModel):
     runtime: AddonRuntime
     contributions: AddonContributions
     host_capabilities: list[HostCapability] = Field(default_factory=list, max_length=32)
+    delegations: list[AddonDelegation] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def validate_manifest(self) -> "AddonManifestV2":
         _clean_text(self.name, "name")
+        keys = [item.key for item in self.delegations]
+        if len(keys) != len(set(keys)):
+            raise ValueError("delegations を重複させることはできません")
+        if any(item.addon == self.id for item in self.delegations):
+            raise ValueError("delegations に自分自身は指定できません")
         if len(self.host_capabilities) != len(set(self.host_capabilities)):
             raise ValueError("host_capabilities を重複させることはできません")
         contribution_ids: set[str] = set()

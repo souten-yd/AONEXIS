@@ -9,6 +9,12 @@
 
 ---
 
+## [未対応] main でも落ちる既存の試験の失敗 6 件（急ぎ・2026-12-18）
+- **経緯**: 2026-12-18、委譲の口（feat/addon-delegation）の関門で、main と同じ失敗が 6 件あることを `tests run --base` で確かめた。どれも 12/16 以降の main に入った変更か環境による。
+- **状況**: `test_samplebook_chat::test_regression_batch_sample_executes_and_asserts_typed_output`（KeyError: 'batches'・隔離が期限切れ → 2026-12-25 まで延長）、`test_table_reading_fast` 3 件（Sly-Radiance のモデル登録の検査で model.safetensors を通さない）、`test_companion_usb` 1 件（IndexError）、`test_test_catalog`（`test_model_intake.py` に docstring が無い）。関門の新旧の判定では既存として扱われるが、毎回の関門の読み違いの元になる。
+- **次の手**: 1 件ずつ原因を調べて直す（担い手に回す）。直したら `tests fixed`。
+- **担当**: Claude
+
 ## [未対応] intake.admit が判定シート（policy_sheet.decide）を呼ばず、規格以外の本文の保存の可否だけ呼んでいる（根本・2026-12-11）
 - **経緯**: 技術の体系（docs/PLAN-knowledge-atlas.md）の棚卸し（§1.2）で分かった。種類 `public_domain` を判定シートへ足す際、AGENTS.md の「判定は判定シート 1 枚」と入口の実装がずれていることを確かめた。
 - **状況**: `intake.admit` は区分（`_decide_sensitivity`）・守る資料か（`protected_for`）・AI 利用を自前の規則（`KIND_RULES`・`KIND_AI_USE_DEFAULT`）で決め、`meta.policy`（v1）に書く。判定シートの `decide`（v2）は呼ばない。後の段は `policy_sheet.read` が v1 を「古い」と見て legacy に読み替える。2 か所の表（`KIND_RULES` と `policy_sheet.KINDS`・`CLASSIFY`）は `test_policy_sheet` の全組み合わせの一致の試験で同じ結果であることだけを守っている。

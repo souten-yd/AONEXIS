@@ -81,6 +81,8 @@ def issue(
     actor_user_id: int | None = None,
     grant_ids: list[str] | tuple[str, ...] | None = None,
     project_id: str | None = None,
+    delegated_by: str | None = None,
+    local_only: bool = False,
     ttl_seconds: int = TOKEN_TTL_SECONDS,
     now: int | None = None,
 ) -> str:
@@ -117,6 +119,10 @@ def issue(
         for value in delegated_grants
     ):
         raise AddonTokenError("delegated grant IDが不正です")
+    if delegated_by is not None and (
+        not isinstance(delegated_by, str) or not delegated_by or len(delegated_by) > 64
+    ):
+        raise AddonTokenError("delegated_byが不正です")
     claims: dict[str, Any] = {
         "aud": addon_id,
         "sub": subject,
@@ -131,6 +137,12 @@ def issue(
         claims["grant_ids"] = delegated_grants
     if project_id is not None:
         claims["project_id"] = project_id
+    # 委譲（別の Add-on から呼ばれた実行）の印。この印は更新・Job 作成で引き継がれ、
+    # 外せない。委譲の 2 段目を断る根拠と、local_only の持ち越しに使う。
+    if delegated_by is not None:
+        claims["delegated_by"] = delegated_by
+    if local_only:
+        claims["local_only"] = True
     payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
     encoded = _b64encode(payload)
     signature = _b64encode(

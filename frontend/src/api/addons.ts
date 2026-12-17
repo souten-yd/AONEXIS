@@ -70,6 +70,16 @@ export interface EffectiveAddons {
   contributions: Record<string, EffectiveContribution[]>;
 }
 
+/** manifest の delegations（別の Add-on の機能を呼ぶ宣言）。 */
+export interface AddonDelegation {
+  addon: string;
+  kind: string;
+  contribution: string;
+  reason: string;
+}
+
+export const delegationKey = (item: AddonDelegation) => `${item.addon}:${item.kind}:${item.contribution}`;
+
 export interface InstalledAddon {
   api_version: "2";
   id: string;
@@ -83,6 +93,10 @@ export interface InstalledAddon {
   requested_capabilities?: string[];
   host_capabilities?: string[];
   granted_capabilities: string[];
+  /** 呼ぶ宣言・管理者が許可した分・まだ許可していない分（"相手:種類:contribution"）。 */
+  delegations?: AddonDelegation[];
+  approved_delegations?: string[];
+  pending_delegations?: string[];
   warnings: string[];
   health: AddonHealth | null;
   health_checked_at: number | null;

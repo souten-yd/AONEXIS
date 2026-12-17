@@ -22,6 +22,7 @@ from app.addons.schema import (
     AddonHealthReport,
     AddonManifestV2,
     ParsedManifest,
+    delegation_key,
     parse_manifest,
 )
 from app.config import data_dir
@@ -183,12 +184,17 @@ def install(parsed: ParsedManifest) -> dict[str, Any]:
         _atomic_json(directory / MANIFEST_NAME, manifest.model_dump(mode="json"))
         state = _read_state()
         current = state.get(manifest.id, {})
+        declared = {item.key for item in manifest.delegations}
         state[manifest.id] = {
             "enabled": bool(current.get("enabled", False)),
             "granted_capabilities": [
                 item for item in current.get("granted_capabilities", []) if item in manifest.host_capabilities
             ],
             "warnings": list(parsed.warnings),
+            # 更新で宣言が増えても、許可済みの分だけが残る（増えた分は許可し直すまで閉じる）。
+            "approved_delegations": [
+                item for item in current.get("approved_delegations", []) if item in declared
+            ],
         }
         _write_state(state)
         _disable_pending.discard(manifest.id)
@@ -231,6 +237,12 @@ def installed_ids() -> set[str]:
         and directory.is_dir()
         and (directory / MANIFEST_NAME).is_file()
     }
+
+
+def _approved_delegations(stored: dict[str, Any], manifest: AddonManifestV2) -> list[str]:
+    declared = {item.key for item in manifest.delegations}
+    raw = stored.get("approved_delegations", [])
+    return [item for item in raw if isinstance(item, str) and item in declared] if isinstance(raw, list) else []
 
 
 def _state_name(enabled: bool, observation: HealthObservation | None) -> str:
@@ -282,6 +294,11 @@ def status(addon_id: str) -> dict[str, Any]:
                 item for item in stored.get("granted_capabilities", []) if item in manifest.host_capabilities
             ],
             "warnings": warnings if isinstance(warnings, list) else [],
+            "approved_delegations": _approved_delegations(stored, manifest),
+            "pending_delegations": [
+                item.key for item in manifest.delegations
+                if item.key not in _approved_delegations(stored, manifest)
+            ],
             "health": observation.report.model_dump(mode="json") if observation else None,
             "health_checked_at": observation.checked_at if observation else None,
         }
@@ -299,7 +316,10 @@ def list_addons() -> list[dict[str, Any]]:
     return result
 
 
-def set_enabled(addon_id: str, enabled: bool, grants: list[str] | None = None) -> dict[str, Any]:
+def set_enabled(
+    addon_id: str, enabled: bool, grants: list[str] | None = None,
+    approved_delegations: list[str] | None = None,
+) -> dict[str, Any]:
     with _LOCK:
         current = status(addon_id)
         if current["state"] == "incompatible":
@@ -317,11 +337,16 @@ def set_enabled(addon_id: str, enabled: bool, grants: list[str] | None = None) -
         selected = list(manifest.host_capabilities) if grants is None else list(dict.fromkeys(grants))
         if not set(selected).issubset(requested):
             raise AddonRegistryError("manifestが要求していないhost capabilityはgrantできません")
+        # 委譲の許可は None なら今のまま（新しく宣言された分は増えない）。指定したときだけ置き換える。
+        approved = current["approved_delegations"]
+        if approved_delegations is not None:
+            approved = _validated_delegation_keys(manifest, approved_delegations)
         state = _read_state()
         state[addon_id] = {
             "enabled": enabled,
             "granted_capabilities": selected if enabled else current["granted_capabilities"],
             "warnings": current["warnings"],
+            "approved_delegations": approved,
         }
         _write_state(state)
         _disable_pending.discard(addon_id)
@@ -329,6 +354,51 @@ def set_enabled(addon_id: str, enabled: bool, grants: list[str] | None = None) -
             _observations.pop(addon_id, None)
         _bump_revision()
         return status(addon_id)
+
+
+def _validated_delegation_keys(manifest: AddonManifestV2, keys: list[str]) -> list[str]:
+    declared = {item.key for item in manifest.delegations}
+    selected = list(dict.fromkeys(keys))
+    if not set(selected).issubset(declared):
+        raise AddonRegistryError("manifestが宣言していない委譲は許可できません")
+    return selected
+
+
+def set_approved_delegations(addon_id: str, keys: list[str]) -> dict[str, Any]:
+    """委譲の許可を置き換える（空にすれば全部取り消し）。有効・無効には触れない。"""
+    with _LOCK:
+        current = status(addon_id)
+        if current["state"] == "incompatible":
+            raise AddonRegistryError("互換性のない拡張機能の委譲は変更できません")
+        manifest = _load_path(_addon_dir(addon_id) / MANIFEST_NAME).manifest
+        approved = _validated_delegation_keys(manifest, keys)
+        state = _read_state()
+        entry = dict(state.get(addon_id, {}))
+        entry["approved_delegations"] = approved
+        state[addon_id] = entry
+        _write_state(state)
+        _bump_revision()
+        return status(addon_id)
+
+
+def delegation_state(caller_id: str, target_addon: str, kind: str, contribution: str) -> str:
+    """委譲の可否。"allowed" / "not_declared" / "not_approved" / "caller_unavailable"。
+
+    呼ぶ側が有効で、manifest が宣言し、利用者が許可した 3 つが揃ったときだけ "allowed"。"""
+    key = delegation_key(target_addon, kind, contribution)
+    with _LOCK:
+        try:
+            current = status(caller_id)
+        except AddonRegistryError:
+            return "caller_unavailable"
+        if not current["enabled"] or current["state"] in {"disable_pending", "incompatible"}:
+            return "caller_unavailable"
+        if not any(item.get("addon") == target_addon and item.get("kind") == kind
+                   and item.get("contribution") == contribution for item in current.get("delegations", [])):
+            return "not_declared"
+        if key not in current["approved_delegations"]:
+            return "not_approved"
+        return "allowed"
 
 
 def begin_disable(addon_id: str) -> dict[str, Any]:
