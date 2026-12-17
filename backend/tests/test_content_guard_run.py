@@ -89,6 +89,32 @@ def _generic_phrase_requests() -> list[str]:
     return out
 
 
+def _stopped(index, text: str) -> bool:
+    return index.assess(text).stop[0] > 0
+
+
+def _residual(index_docs, text: str) -> int:
+    """伏せた後の本文に残る、守る資料と連続 16 字（N）以上一致する窓の数。"""
+    import numpy as np
+
+    mine = cg.window_hashes(text)
+    theirs = np.unique(np.concatenate([cg.window_hashes(t) for _, t in index_docs]))
+    return int(np.isin(mine, theirs).sum())
+
+
+def _outcome(index, docs, text: str) -> str:
+    """"stop"（断る）/ "redacted"（伏せて送る。16 字以上の連続一致が残らない）/ "leak"（伏せても 16 字以上が残る）/ "pass"（当たらない）。"""
+    a = index.assess(text)
+    if a.stop[0]:
+        return "stop"
+    if not a.cluster[0]:
+        return "pass"
+    new, n, _chars = cg.redact_text(text, index)
+    if n and _residual(docs, new) == 0 and index.match(new)[0] == 0:
+        return "redacted"
+    return "leak"
+
+
 def _sweep(runs=(0, 32, 40, 44, 48), gaps=(cg.W, cg.N + cg.W)):
     docs, cases, fps = _docs(), _cases(), _generic_phrase_requests()
     index = cg.build_index(docs, builtin=False)
@@ -99,7 +125,7 @@ def _sweep(runs=(0, 32, 40, 44, 48), gaps=(cg.W, cg.N + cg.W)):
             cg.RUN_GAP = gap
             for m in runs:
                 cg.MIN_RUN = m
-                rows[(gap, m)] = ({k: sum(index.match(t)[0] > 0 for t in v) for k, v in cases.items()}, sum(index.match(t)[0] > 0 for t in fps))
+                rows[(gap, m)] = ({k: sum(_stopped(index, t) for t in v) for k, v in cases.items()}, sum(_stopped(index, t) for t in fps))
     finally:
         cg.MIN_RUN, cg.RUN_GAP = saved
     return cases, fps, rows
@@ -117,20 +143,51 @@ def test_print_threshold_table(sweep, capsys):
             print(f"\nGAP={gap} MIN_RUN={m}: " + " ".join(f"{k.split()[0]}={v}/{len(cases[k])}" for k, v in res.items()) + f" 一般句の誤検知={fp}/{len(fps)}")
 
 
-def test_chosen_threshold_loses_no_copy_that_the_old_rule_blocked(sweep):
+def test_every_copy_the_old_rule_blocked_is_stopped_or_redacted_without_16_char_runs():
+    """今の版（3 指紋のかたまり）で止まっていた写しは、断られるか、伏せられて 16 字以上の連続一致が残らない。厳しい改変（短い断片・語の長さが
+    変わる置換）も同じ。止めるのは連続一致 MIN_RUN 字以上、短い当たりは伏せる（守りを弱めない）。"""
+    docs, cases = _docs(), _cases()
+    index = cg.build_index(docs, builtin=False)
+    seen = {"stop": 0, "redacted": 0}
+    for k, texts in cases.items():
+        for t in texts:
+            if index.match(t)[0] == 0:
+                continue                         # 今の版が止めていないものは対象外
+            out = _outcome(index, docs, t)
+            assert out in ("stop", "redacted"), (k, out)
+            seen[out] += 1
+    assert seen["stop"] > 0 and seen["redacted"] > 0
+
+
+def test_core_copies_are_stopped_not_only_redacted(sweep):
     cases, fps, rows = sweep
-    old, new = rows[(cg.N + cg.W, 0)][0], rows[(cg.N + cg.W, CHOSEN)][0]
     for k in cases:
-        if k in HARD:
-            continue
-        assert old[k] > 0, k                       # 今の版は止める作り物になっている
-        assert new[k] == old[k], (k, old[k], new[k])
+        if k not in HARD:
+            assert rows[(cg.N + cg.W, cg.MIN_RUN)][0][k] == len(cases[k]), k
 
 
-def test_chosen_threshold_does_not_block_generic_phrases(sweep):
-    cases, fps, rows = sweep
-    assert rows[(cg.N + cg.W, 0)][1] > 0           # 今の版は誤検知する
-    assert rows[(cg.N + cg.W, CHOSEN)][1] == 0
+def test_generic_phrases_are_not_stopped_but_redacted_and_rechecked():
+    docs, fps = _docs(), _generic_phrase_requests()
+    index = cg.build_index(docs, builtin=False)
+    assert all(index.match(t)[0] > 0 for t in fps)       # 今の版は止める型
+    for t in fps:
+        assert not _stopped(index, t)
+        new, n, _chars = cg.redact_text(t, index)
+        assert n > 0 and index.match(new)[0] == 0        # 伏せた後にもう一度判定して、当たらない（孤立した短い一致は今までも通していた）
+
+
+def test_redaction_marks_the_span_and_keeps_the_rest():
+    docs = _docs()
+    index = cg.build_index(docs, builtin=False)
+    r = random.Random(3)
+    before, after = _prose(r, 60), _prose(r, 60)
+    piece = docs[0][1][5000:5030]                     # 短い写し（連続一致 40 字未満）
+    text = before + " " + piece + " " + after
+    index.assess(text)
+    new, n, chars = cg.redact_text(text, index)
+    if index.assess(text).stop[0] == 0 and n:
+        assert cg.REDACT_MARK in new and new.startswith(before[:100]) and new.endswith(after[-100:])
+        assert chars >= len(piece) - 2
 
 
 def test_min_run_is_the_chosen_value():

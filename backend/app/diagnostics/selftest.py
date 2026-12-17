@@ -461,6 +461,17 @@ def _search_health():
     return True, f"直近の検索で時間内に間に合った割合: {text}"
 
 
+def _guard_redactions():
+    """守る資料の関所が、クラウド行きの要求の一部を伏せて送った件数（起動以降・メモリだけ。本文は持たない）。
+    連続一致が短い当たり（一般句の集まり）は断らず伏せる。件数が多いときは索引の公開の差し引きを見直す材料。"""
+    from app.models_mgmt import content_guard
+
+    r = content_guard.redaction_summary()
+    if not r["requests"]:
+        return True, "起動以降、守りで伏せた要求はありません"
+    return True, f"守りで {r['spans']} か所（{r['chars']} 字）を伏せました（{r['requests']} 要求・起動以降）"
+
+
 # 目標超えがこの回数を超えたら警告（全力の始まりの 1 回ずつは起こりうるので、数回までは許す）
 DEVIATION_WARN = 3
 
@@ -475,7 +486,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
 
 
 _latest: dict | None = None

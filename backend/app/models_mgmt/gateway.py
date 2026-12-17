@@ -771,6 +771,12 @@ def _sse_usage(buffer: bytearray, chunk: bytes) -> dict | None:
     return usage
 
 
+def _redaction_headers(request: Request) -> dict:
+    """守りが要求の一部を伏せたとき、その数を返す（本文は無い）。呼び出し側（調査の進捗など）が「N か所伏せました」と出せる。"""
+    got = getattr(request.state, "content_guard_redacted", None)
+    return {"X-Control-Deck-Redacted": f"spans={got[0]};chars={got[1]}"} if got else {}
+
+
 async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
     from app.models_mgmt import cloud
@@ -837,7 +843,8 @@ async def _cloud_chat(request: Request, payload: dict):
             finally:
                 await client.aclose()
 
-        return StreamingResponse(relay(), media_type="text/event-stream", background=BackgroundTask(finish))
+        return StreamingResponse(relay(), media_type="text/event-stream", background=BackgroundTask(finish),
+                                 headers=_redaction_headers(request))
     try:
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(600, connect=20), follow_redirects=False) as client:
             response = await client.post(url, json=body, headers=headers)
@@ -857,7 +864,7 @@ async def _cloud_chat(request: Request, payload: dict):
     if response.status_code >= 400:
         raise HTTPException(status_code=502 if response.status_code >= 500 else response.status_code,
                             detail=f"外部のプロバイダがエラーを返しました（HTTP {response.status_code}）")
-    return JSONResponse(content=data)
+    return JSONResponse(content=data, headers=_redaction_headers(request))
 
 
 # 「いま前景で使われているか」を数える（Noesis など背景の利用者が、空いているときだけ流すため）。
