@@ -115,6 +115,10 @@ class Job:
     last_progress_notify_at: float = field(default=0.0, repr=False)
     last_progress_db_at: float = field(default=0.0, repr=False)
     external_addon_id: str | None = field(default=None, repr=False)
+    # 守る資料を扱う Job の印（Add-on が名乗る。立ったら下ろせない）と、別の Add-on から
+    # 委譲されて作られた Job の印（呼んだ側の id）。どちらも生きている間だけ（DB へは出さない）。
+    local_only: bool = field(default=False, repr=False)
+    delegated_by: str | None = field(default=None, repr=False)
     last_external_update_at: float = field(default=0.0, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
@@ -702,7 +706,10 @@ def create(
     return job
 
 
-def create_external(addon_id: str, title: str, *, owner_user_id: int) -> Job:
+def create_external(
+    addon_id: str, title: str, *, owner_user_id: int,
+    local_only: bool = False, delegated_by: str | None = None,
+) -> Job:
     """Create a host-visible job whose execution is owned by an Add-on service."""
     active = sum(
         1 for item in _jobs.values()
@@ -720,6 +727,8 @@ def create_external(addon_id: str, title: str, *, owner_user_id: int) -> Job:
         phase="starting",
         owner_user_id=owner_user_id,
         external_addon_id=addon_id,
+        local_only=local_only,
+        delegated_by=delegated_by,
     )
     _jobs[job.id] = job
     _db_write(job)

@@ -377,6 +377,9 @@ async def ai_release(request: Request, principal: AIAuth, body: AIReleaseRequest
 
 @router.post("/complete")
 async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAuth):
+    if principal.local_only and not body.local_only:
+        # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
+        body = body.model_copy(update={"local_only": True})
     try:
         target = await resolve_ai_target(body.capability)
         if body.local_only:
@@ -408,6 +411,9 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
 
 @router.post("/stream")
 async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth):
+    if principal.local_only and not body.local_only:
+        # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
+        body = body.model_copy(update={"local_only": True})
     if body.capability != "text.generate":
         raise HTTPException(status_code=400, detail="streaming currently supports text.generate only")
     try:

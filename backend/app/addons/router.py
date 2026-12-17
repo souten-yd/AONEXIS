@@ -29,6 +29,12 @@ async def _wait_for_disable_grace() -> None:
 
 class EnableAddonRequest(BaseModel):
     granted_capabilities: list[str] | None = Field(default=None, max_length=32)
+    # 委譲の許可（manifest の delegations の "相手:種類:contribution"）。None なら今の許可のまま。
+    approved_delegations: list[str] | None = Field(default=None, max_length=16)
+
+
+class DelegationApprovalRequest(BaseModel):
+    approved: list[str] = Field(default_factory=list, max_length=16)
 
 
 class AgentToolInvokeRequest(BaseModel):
@@ -380,13 +386,36 @@ async def enable_addon(
     db=Depends(get_db),
 ):
     try:
-        registry.set_enabled(addon_id, True, body.granted_capabilities)
+        registry.set_enabled(addon_id, True, body.granted_capabilities, body.approved_delegations)
         result = await health.recheck(addon_id)
     except registry.AddonRegistryError as exc:
         raise _registry_error(exc, 422) from exc
     audit.record(
         db, "addon.enable", user=user, resource_type="addon", resource_id=addon_id, request=request,
-        metadata={"granted_capability_count": len(result["granted_capabilities"]), "health_state": result["state"]},
+        metadata={"granted_capability_count": len(result["granted_capabilities"]), "health_state": result["state"],
+                  "approved_delegation_count": len(result["approved_delegations"])},
+    )
+    return result
+
+
+@router.put("/{addon_id}/delegations")
+def set_delegations(
+    addon_id: str,
+    body: DelegationApprovalRequest,
+    request: Request,
+    user: User = Depends(require_permission("settings.manage")),
+    db=Depends(get_db),
+):
+    """委譲の許可を置き換える。外す・空にすると取り消し（次の呼び出しから閉じる）。"""
+    try:
+        before = set(registry.status(addon_id)["approved_delegations"])
+        result = registry.set_approved_delegations(addon_id, body.approved)
+    except registry.AddonRegistryError as exc:
+        raise _registry_error(exc, 422) from exc
+    after = set(result["approved_delegations"])
+    audit.record(
+        db, "addon.delegations.set", user=user, resource_type="addon", resource_id=addon_id, request=request,
+        metadata={"added": sorted(after - before), "removed": sorted(before - after)},
     )
     return result
 

@@ -57,6 +57,8 @@ class RuntimeJobCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=300)
     detached: bool = False
+    # 守る資料（local_only）を扱う Job の印。立てたら下ろせず、委譲で相手へ渡る。
+    local_only: bool = False
 
     @field_validator("title")
     @classmethod

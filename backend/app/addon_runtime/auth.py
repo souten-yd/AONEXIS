@@ -17,6 +17,14 @@ class RuntimePrincipal:
     expires_at: int
     granted_capabilities: frozenset[str]
     active: bool
+    # 委譲された実行の印（呼んだ側の Add-on の id）。None なら利用者・Host が直接起こした実行。
+    delegated_by: str | None = None
+    # 守る資料を扱う実行の印。立ったら外せない（引き継がれる）。
+    local_only: bool = False
+
+    def token_claims(self) -> dict:
+        """この資格を更新・派生させるとき必ず引き継ぐ印。"""
+        return {"delegated_by": self.delegated_by, "local_only": self.local_only}
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -81,6 +89,9 @@ def authorize_runtime(
         )
     ):
         raise HTTPException(status_code=401, detail="Add-on service token grant scopeが不正です")
+    delegated_by = payload.get("delegated_by")
+    if delegated_by is not None and (not isinstance(delegated_by, str) or not delegated_by):
+        raise HTTPException(status_code=401, detail="Add-on service token delegationが不正です")
     try:
         current = registry.status(header_addon_id)
     except registry.AddonRegistryError as exc:
@@ -100,6 +111,8 @@ def authorize_runtime(
         expires_at=payload["exp"],
         granted_capabilities=granted,
         active=active,
+        delegated_by=delegated_by,
+        local_only=payload.get("local_only") is True,
     )
 
 

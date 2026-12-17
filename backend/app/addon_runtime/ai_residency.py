@@ -30,6 +30,7 @@ def _fresh_credential(principal: RuntimePrincipal) -> dict[str, str | int]:
         kind="service",
         actor_user_id=principal.actor_user_id,
         grant_ids=sorted(principal.grant_ids) if principal.grant_ids is not None else None,
+        **principal.token_claims(),
     )
     payload = tokens.verify(token, addon_id=principal.addon_id, kind="service")
     return {

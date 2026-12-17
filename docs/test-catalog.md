@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 458 ファイル、5254 テスト（目的の未記入 7 ファイル）
+- backend: 460 ファイル、5298 テスト（目的の未記入 8 ファイル）
 - E2E: 221 spec、574 テスト
 
 ## backend（backend/tests）
@@ -89,6 +89,40 @@
 - `test_v2_unknown_presentational_field_is_ignored_with_warning`
 - `test_ext_lint_cli_accepts_v2_and_reports_warnings`
 - `test_ext_lint_cli_rejects_invalid_and_unsafe_manifest_files`
+
+### backend/tests/test_addon_delegation.py
+
+目的: 目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。 評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
+
+- `test_delegation_calls_target_as_job_owner_and_audits_both_sides_without_body`
+- `test_agent_tool_delegation_validates_input_schema`
+- `test_limited_user_job_runs_as_that_user`
+- `test_undeclared_target_contribution_is_closed`
+- `test_declared_but_not_approved_is_closed`
+- `test_enable_without_approvals_field_approves_nothing`
+- `test_update_that_adds_a_declaration_keeps_old_open_and_new_closed`
+- `test_update_that_drops_a_declaration_drops_its_approval`
+- `test_revoking_approval_closes_the_door_and_undeclared_key_is_refused`
+- `test_disabled_target_is_closed`
+- `test_disabled_caller_cannot_delegate`
+- `test_job_id_is_required_and_unknown_job_is_refused`
+- `test_other_users_job_is_refused`
+- `test_other_addons_job_is_refused`
+- `test_finished_job_is_refused`
+- `test_user_without_permission_is_refused_even_if_declared_and_approved`
+- `test_inactive_job_owner_is_refused`
+- `test_second_level_delegation_is_refused_even_through_a_new_job`
+- `test_rate_limit_per_addon_per_minute`
+- `test_local_only_job_marks_target_call_and_what_target_creates`
+- `test_local_only_flag_in_request_is_sticky_for_the_job`
+- `test_target_disabled_during_call_fails_closed`
+- `test_approval_revoked_during_call_fails_closed`
+- `test_oversize_input_is_refused_like_invoke`
+- `test_invalid_kind_and_unknown_fields_are_refused`
+- `test_token_of_another_addon_cannot_use_the_door`
+- `test_grant_is_rewritten_for_target_with_short_lifetime`
+- `test_foreign_expired_or_other_users_grant_is_refused`
+- `test_manifest_rejects_self_duplicate_and_bad_kind`
 
 ### backend/tests/test_addon_device_sessions.py
 
@@ -824,6 +858,9 @@
 
 - `test_wire_id_is_checked_against_the_actual_managed_instance`
 - `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
+- `test_podman_listener_must_be_in_the_exact_running_container`
+- `test_unverified_manual_model_falls_back_to_managed_auto`
+- `test_auto_skips_ineligible_preferred_runtime`
 
 ### backend/tests/test_chat_memory.py
 
@@ -3588,6 +3625,10 @@
 - `test_existing_vision_instances_inherit_the_image_token_floor` — この鍵を持たない既存の instance も、読み込みのときに既定を拾う。
 - `test_boot_enablement_uses_preferred_model_on_shared_endpoint`
 - `test_exclusive_preferred_boot_model_wins_across_endpoints_but_keeps_helpers`
+- `test_live_kv_placement_switches_only_kv`
+- `test_live_kv_placement_rejects_cpu_only_vram`
+- `test_live_kv_placement_checks_exact_installed_flag`
+- `test_live_kv_setting_contract`
 
 ### backend/tests/test_llama_threads_aux.py
 
@@ -4058,6 +4099,17 @@
 - `test_refuses_a_symlink_parent_leading_outside`
 - `test_library_paths_must_be_inside_the_two_roots`
 - `test_download_job_makes_a_missing_folder_without_the_flag` — 更新前に開いた古い画面は create_folder を送らない。それでも取得先が無ければ作る（「存在しません」で止めない）。
+
+### backend/tests/test_model_intake.py
+
+目的: **未記入**
+
+- `test_reuse_only_unchanged_files`
+- `test_blocked_file_is_not_moved_and_registration_is_not_written`
+- `test_does_not_follow_links`
+- `test_denies_change_while_scanning`
+- `test_scan_reads_only_original_inode_after_path_swap`
+- `test_uninspectable_model_file_is_not_accepted`
 
 ### backend/tests/test_model_libraries.py
 
@@ -5859,7 +5911,7 @@
 
 ### backend/tests/test_research_snowball.py
 
-目的: Deep Research 段 2b（引用のたどり・飽和の判定）の試験。 目的: dr_snowball（snowball_mode）が、学術の問いか DOI つきの資料があるときだけ動き、守る資料・秘密の会話では切れ、 関連判定で無関係な候補を落とし、上限・飽和で止まり、OpenAlex の失敗で調査全体が落ちないこと。既定（snowball_mode=False）では何も変わらないこと。 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-Imozuru-分析.md §4（Imozuru の考え方・MIT）。OpenAlex・関連判定は模擬（外へ出ない）。
+目的: Deep Research 段 2b（引用のたどり・飽和の判定）の試験。 目的: dr_snowball（snowball_mode）が、学術の問いか DOI つきの資料があるときだけ動き、守る資料・秘密の会話では切れ、 関連判定で無関係な候補を落とし、上限・飽和で止まり、OpenAlex の失敗で調査全体が落ちないこと。既定（snowball_mode=False）では何も変わらないこと。 2026-12-16: 参考文献の先頭50件に入らない原典を、呼び出し増加なしで候補にできること。 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-Imozuru-分析.md §4（Imozuru の考え方・MIT）。OpenAlex・関連判定は模擬（外へ出ない）。
 
 - `test_doi_of_and_eligibility`
 - `test_adds_only_relevant_and_respects_cap_and_seed_limit`
@@ -5871,6 +5923,8 @@
 - `test_integration_on_adds_sources_and_records`
 - `test_integration_skipped_in_confidential_scope`
 - `test_integration_openalex_failure_does_not_fail_research`
+- `test_openalex_backward_top_is_selected_from_full_wide_relation`
+- `test_openalex_malformed_parent_id_does_not_become_a_filter`
 
 ### backend/tests/test_research_tools.py
 
@@ -9235,7 +9289,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 679・試験 5828・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 434）
+- 試験ファイル 681・試験 5872・目的の未記入 4（ラベル無しの従来の説明 194・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9282,7 +9336,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 17 |
+| `addons` | 26 | 17 |
 | `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
@@ -9300,7 +9354,7 @@
 | `llm-gateway` | 4 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 106 |
+| `models` | 15 | 107 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |

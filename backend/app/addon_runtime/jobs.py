@@ -83,7 +83,7 @@ async def reconcile_terminal(
 
 
 def _fresh_job_credential(
-    principal: RuntimePrincipal, *, subject: str | None = None
+    principal: RuntimePrincipal, *, subject: str | None = None, local_only: bool = False
 ) -> dict[str, str | int]:
     token = tokens.issue(
         principal.addon_id,
@@ -91,6 +91,7 @@ def _fresh_job_credential(
         kind="service",
         actor_user_id=principal.actor_user_id,
         grant_ids=sorted(principal.grant_ids) if principal.grant_ids is not None else None,
+        **{**principal.token_claims(), "local_only": principal.local_only or local_only},
     )
     payload = tokens.verify(token, addon_id=principal.addon_id, kind="service")
     return {
@@ -109,6 +110,8 @@ async def create_or_attach_job(
     if principal.subject.startswith("job:") and not body.detached:
         job = host_job(principal, principal.subject.removeprefix("job:"))
         created = False
+        if body.local_only:
+            job.local_only = True
     else:
         if principal.subject.startswith("job:"):
             parent = host_job(principal, principal.subject.removeprefix("job:"))
@@ -125,7 +128,14 @@ async def create_or_attach_job(
             if user is None or not user.is_active:
                 raise HTTPException(status_code=403, detail="service tokenのuserが有効ではありません")
         try:
-            job = jobs.create_external(principal.addon_id, body.title, owner_user_id=owner_user_id)
+            inherited_local_only = principal.local_only
+            if principal.subject.startswith("job:"):
+                inherited_local_only = inherited_local_only or parent.local_only
+            job = jobs.create_external(
+                principal.addon_id, body.title, owner_user_id=owner_user_id,
+                local_only=body.local_only or inherited_local_only,
+                delegated_by=principal.delegated_by,
+            )
         except RuntimeError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         created = True
@@ -138,7 +148,9 @@ async def create_or_attach_job(
     )
     result: dict[str, object] = {"created": created, "job": job.to_dict()}
     if created:
-        result.update(_fresh_job_credential(principal, subject=f"job:{job.id}"))
+        result.update(_fresh_job_credential(
+            principal, subject=f"job:{job.id}", local_only=job.local_only,
+        ))
     return result
 
 
@@ -156,7 +168,7 @@ async def refresh_job_credential(
     heartbeat does not turn an expired bearer token into a refresh token.
     """
     job = host_job(principal, host_job_id)
-    result = _fresh_job_credential(principal)
+    result = _fresh_job_credential(principal, local_only=job.local_only)
     audit_runtime(
         request,
         principal,

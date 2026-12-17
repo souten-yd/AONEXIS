@@ -172,6 +172,8 @@ def _headers(
     *,
     actor_user_id: int | None = None,
     grant_ids: tuple[str, ...] | None = None,
+    delegated_by: str | None = None,
+    local_only: bool = False,
 ) -> dict[str, str]:
     token = tokens.issue(
         addon_id,
@@ -179,13 +181,20 @@ def _headers(
         kind="service",
         actor_user_id=actor_user_id,
         grant_ids=grant_ids,
+        delegated_by=delegated_by,
+        local_only=local_only,
     )
-    return {
+    headers = {
         "Accept": "application/json",
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "X-Control-Deck-Addon-ID": addon_id,
     }
+    if delegated_by is not None:
+        headers["X-Control-Deck-Delegated-By"] = delegated_by
+    if local_only:
+        headers["X-Control-Deck-Local-Only"] = "1"
+    return headers
 
 
 def _decode_json(content: bytes, *, label: str, limit: int) -> dict[str, Any]:
@@ -249,6 +258,8 @@ async def invoke(
     grant_ids: tuple[str, ...] | None = None,
     permissions: set[str] | None = None,
     timeout: float = EXECUTION_TIMEOUT_SECONDS,
+    delegated_by: str | None = None,
+    local_only: bool = False,
 ) -> dict[str, Any]:
     contribution = (
         find_for_runtime(kind, addon_id, contribution_id)
@@ -269,6 +280,8 @@ async def invoke(
                     subject,
                     actor_user_id=actor_user_id,
                     grant_ids=grant_ids,
+                    delegated_by=delegated_by,
+                    local_only=local_only,
                 ),
                 content=encoded,
             )
@@ -303,7 +316,7 @@ async def invoke(
         try:
             registry.record_activity(
                 addon_id,
-                f"addon.{kind.rstrip('s')}.invoke",
+                f"addon.{kind.rstrip('s')}.{'delegated' if delegated_by else 'invoke'}",
                 result,
                 {
                     "duration_ms": int((time.monotonic() - started) * 1000),
@@ -1249,3 +1262,66 @@ def dry_run_workflow_node(node_type: str, config: dict[str, Any]) -> dict[str, A
 def reset_for_tests() -> None:
     _schema_cache.clear()
     _agent_tool_map.clear()
+    _delegation_calls.clear()
+
+
+DELEGATION_RATE_PER_MINUTE = 30
+_delegation_calls: dict[str, list[float]] = {}
+
+
+def delegation_rate_ok(caller_id: str, *, now: float | None = None) -> bool:
+    """呼ぶ側の Add-on ごと・分あたりの呼び出し上限。数えるのは認証と Job の確認を通った試行すべて。"""
+    current = time.monotonic() if now is None else now
+    recent = [t for t in _delegation_calls.get(caller_id, ()) if current - t < 60.0]
+    allowed = len(recent) < DELEGATION_RATE_PER_MINUTE
+    if allowed:
+        recent.append(current)
+    _delegation_calls[caller_id] = recent
+    return allowed
+
+
+async def invoke_delegated(
+    caller_id: str,
+    target_addon: str,
+    kind: str,
+    contribution_id: str,
+    input_value: dict[str, Any],
+    *,
+    owner_user_id: int,
+    permissions: set[str],
+    job_id: str,
+    local_only: bool,
+    grant_ids: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """別の Add-on の機能を、Job の持ち主の利用者の権限で呼ぶ（委譲）。
+
+    呼ぶ前に宣言・許可は route 側が確かめてある。ここは利用者の権限（find_for_user）・schema・
+    呼んだ後の再確認（invoke が行う）を担う。委譲された実行からさらに委譲はできない
+    （相手へ渡す資格に delegated_by が付き、route が断る）。"""
+    if kind not in {"commands", "quick_actions", "agent_tools", "workflow_executors"}:
+        raise AddonExecutionError("委譲できない種類です", code="invalid_contribution_kind", status_code=422)
+    find_for_user(kind, target_addon, contribution_id, permissions)
+    if kind == "agent_tools":
+        _reject_unscoped_host_paths(input_value)
+        validate(await agent_schema(target_addon, contribution_id, permissions=permissions), input_value,
+                 label="delegated agent tool input")
+    output_schema: dict[str, Any] | None = None
+    if kind == "workflow_executors":
+        input_schema, output_schema = await workflow_schemas(target_addon, contribution_id, permissions=permissions)
+        validate(input_schema, input_value, label="delegated workflow input")
+    output = await invoke(
+        kind, target_addon, contribution_id,
+        {"input": input_value, "correlation": {
+            "kind": kind, "contribution_id": contribution_id,
+            "delegated_by": caller_id, "job_id": job_id, "local_only": local_only,
+        }},
+        subject=f"delegated:{caller_id}:{job_id}",
+        actor_user_id=owner_user_id,
+        grant_ids=grant_ids,
+        permissions=permissions,
+        delegated_by=caller_id,
+        local_only=local_only,
+    )
+    if output_schema is not None:
+        validate(output_schema, output, label="delegated workflow output")
+    return output
