@@ -11,6 +11,9 @@ from dataclasses import dataclass
 
 STYLES = ("broad", "survey", "compare", "dig", "primary")
 LABEL = {"broad": "広く浅く", "survey": "標準", "compare": "比べる", "dig": "根っこまで掘る", "primary": "一次資料を掘る"}
+# 画面の「調べ方」の選択に出す 1 行（向く問い）と、結果の形。画面は生成物 frontend/src/api/researchStyles.generated.ts を読む（自前の表を持たない）
+FITS = {"broad": "見渡し・候補探し", "survey": "たいていの問い", "compare": "製品・方式・制度を同じ項目で並べる", "dig": "原理・仕組みを下の層までたどる", "primary": "確かめ・数値の出典"}
+RESULT = {"broad": "", "survey": "", "compare": "表", "dig": "つながりの図", "primary": "つながりの図"}
 MIN_ROUNDS, MAX_ROUNDS = 2, 6
 MIN_CALLS, MAX_CALLS = 8, 72
 MIN_SOURCES, MAX_SOURCES = 12, 48
@@ -66,3 +69,25 @@ def record(style: str, reason: str, before: dict, after: dict) -> dict:
     b = TABLE.get(style, TABLE["survey"])
     return {"style": style, "label": LABEL.get(style, style), "reason": reason, "breadth": b.breadth, "depth": b.deep, "sure": b.sure,
             "before": before, "after": {k: v for k, v in after.items() if k != "changed"}}
+
+
+TS_PATH = "frontend/src/api/researchStyles.generated.ts"
+
+
+def render_ts() -> str:
+    """frontend/src/api/researchStyles.generated.ts の中身。変えたら `python -m app.workflows.research_budget --write` で作り直す（試験が一致を確かめる）。"""
+    rows = ",\n".join(f'  {{ id: "{s}", label: "{LABEL[s]}", fits: "{FITS[s]}", result: "{RESULT[s]}", breadth: "{TABLE[s].breadth}", depth: "{TABLE[s].deep}", sure: "{TABLE[s].sure}" }}'
+                      for s in STYLES)
+    return ("// 生成物: backend/app/workflows/research_budget.py の表から作る。手で直さない（python -m app.workflows.research_budget --write）。\n"
+            f"export const RESEARCH_STYLES = [\n{rows},\n] as const;\n")
+
+
+if __name__ == "__main__":      # python -m app.workflows.research_budget --write | --check
+    import sys
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[3] / TS_PATH
+    if "--write" in sys.argv:
+        path.write_text(render_ts(), encoding="utf-8")
+    elif "--check" in sys.argv:
+        sys.exit(0 if path.exists() and path.read_text(encoding="utf-8") == render_ts() else 1)

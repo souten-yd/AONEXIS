@@ -1,4 +1,5 @@
 import { restoreResearchProgress } from "./ResearchProgressCard";
+import { ResearchStylePicker, validStyle, type ResearchStyleId } from "./ResearchShape";
 /** AI アシスタント — チャット / Web・学術検索 / Deep サーチ / ワークフロー生成・実行。
  *
  * - チャット: ローカル LLM（OpenAI 互換）とストリーミング対話
@@ -124,6 +125,8 @@ export default function AssistantChat() {
   const engine = "searxng";
   const searxngUrl = "";
   const [deepDepth, setDeepDepth] = useState<string>(saved.deepDepth || "deep");
+  // Deep Research の調べ方（"" は自動。自動は勧めるだけで、切り替えるのは利用者）
+  const [deepStyle, setDeepStyle] = useState<ResearchStyleId>(validStyle(saved.deepStyle));
   const [deepHistoryFor, setDeepHistoryFor] = useState<string | null>(null);
   const [deepSources, setDeepSources] = useState<string[]>(
     Array.isArray(saved.deepSources) ? saved.deepSources.filter((item: string) => item !== "rag") : ["web", "academic", "github", "direct"],
@@ -275,8 +278,8 @@ export default function AssistantChat() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(LS_KEY, JSON.stringify({ baseUrl, model, autoBase, deepDepth, deepSources, deepProjectPath }));
-  }, [baseUrl, model, autoBase, deepDepth, deepSources, deepProjectPath]);
+    localStorage.setItem(LS_KEY, JSON.stringify({ baseUrl, model, autoBase, deepDepth, deepStyle, deepSources, deepProjectPath }));
+  }, [baseUrl, model, autoBase, deepDepth, deepStyle, deepSources, deepProjectPath]);
 
   // SearXNG は基本停止・使う時だけ起動。検索系モード + SearXNG 選択時に先読み起動して
   // 実際の検索でコールドスタート（2〜3 秒）を待たずに済むようにする
@@ -557,6 +560,9 @@ export default function AssistantChat() {
               knowledgeSources: m.role === "assistant" && d.reply_completed === true ? knowledgeReplySources(d.knowledge_sources) : undefined,
               outputImages: replyImages(String(d.conversation_id ?? ""), messageId, d.output_images) ?? m.outputImages,
               error: typeof d.error === "string" && d.error ? d.error : m.error, connectionState: "live",
+              // Deep Research の調査の形・確認待ちの計画（読み直さなくても表・図・前提を出す）
+              shape: d.shape && typeof d.shape === "object" && d.reply_completed === true ? { ...d.shape, assumptions: d.shape.assumptions ?? [] } : m.shape,
+              deepPlan: d.deep_plan && typeof d.deep_plan === "object" ? d.deep_plan : m.deepPlan,
             }));
           } else if (d.type === "error") {
             receivedDone = true;
@@ -1245,7 +1251,9 @@ export default function AssistantChat() {
     }
   };
 
-  const send = async (providedText?: string, agentOverride?: "build" | "plan", modeOverride?: AssistantModeChoice) => {
+  /** deep: Deep Research として送る（自動の判定を通さない）。調べ直し・計画の確認の返事で、調べ方と直した前提を付ける */
+  const send = async (providedText?: string, agentOverride?: "build" | "plan", modeOverride?: AssistantModeChoice,
+    deep?: { style?: ResearchStyleId; assumptions?: string[] }) => {
     if (privacyPending || lockBusy) return;
     if (talkRef.current === "off") tts.stop();   // 次を送ったら前の読み上げは止める（利用者の操作のときだけ）
     const agent = agentOverride ?? codeAgent;
@@ -1283,6 +1291,8 @@ export default function AssistantChat() {
       researchFirst = SEARCH_MODES.includes(selectedMode);
       selectedMode = "code";
     } else if (planInOpenCode && choice === "code" && SEARCH_MODES.includes(decision.mode)) researchFirst = true;
+    if (deep) { selectedMode = "deep"; researchFirst = false; }
+    const deepFields = { deep_style: deep?.style ?? deepStyle, deep_assumptions: deep?.assumptions ?? [] };
     let selectedPlan: AssistantPlan | undefined;
     let routedSecretId: string | undefined;
     const selectedRunTarget = runTarget || decision.workflowId || "";
@@ -1330,8 +1340,8 @@ export default function AssistantChat() {
       const json = selectedMode === "code"
         ? { content: text, mode: "code", base_url: activeBase, model: activeModel, code_project: codeProjectName, code_project_path: codeFolder,
           attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
-        : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: activeBase, model: activeModel, engine,
-          searxng_url: searxngUrl, attachments: selectedMedia, deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
+        : { content: text, mode: deep ? "deep" : choice === "auto" ? "auto" : selectedMode, base_url: activeBase, model: activeModel, engine,
+          searxng_url: searxngUrl, attachments: selectedMedia, ...deepFields, deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
           code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
       try {
         await api(`/chat/conversations/${cid}/queue`, { method: "POST", json: { ...json, hold } });
@@ -1355,7 +1365,7 @@ export default function AssistantChat() {
     append(userMsg);
     try {
       const investigateAuto = choice === "investigate" && researchDepth === "auto" && selectedMode !== "code";
-      if ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto) {
+      if (!deep && ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto)) {
         setRouting(true);
         // 新しい鍵つき会話も、機密状態をサーバーが確認できる ID を先に作る。
         if (secret) routedSecretId = await ensureConversation();
@@ -1383,7 +1393,7 @@ export default function AssistantChat() {
           method: "POST",
           json: {
             content: text, mode: selectedMode, plan: selectedPlan, base_url: activeBase, model: activeModel,
-            engine, searxng_url: searxngUrl, attachments: selectedMedia,
+            engine, searxng_url: searxngUrl, attachments: selectedMedia, ...deepFields,
             deep_depth: deepDepth, deep_sources: deepSources, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
             code_project_path: deepSources.includes("local_code") ? deepProjectPath : "",
             // 自動で OpenCode に任せるときの作業フォルダ（既存のプロジェクトを選んでいるときだけ。新しくは作らない）
@@ -1850,6 +1860,8 @@ export default function AssistantChat() {
       ({ id: item.id, icon: item.icon, label: item.label, hint: item.short, tile: item.tile }));
   modeOptions.splice(1, 0, { id: "investigate", icon: "🔎", label: "調査", hint: "Web・論文を調べて根拠つきで回答（深さは自動か指定）" });
   const showDepth = modeChoice === "investigate";
+  // 調べ方は、Deep Research で調べるときだけ見せる（「調査」で深さを「深い」にした・自動で Deep と判定した・Deep を選んだ）
+  const showStyle = !secret && (modeChoice === "investigate" ? researchDepth === "deep" : effectiveMode === "deep");
   // OpenCode の会話（道具を使った回答がある）か、いま OpenCode で送るなら、権限の札を出す
   const showPermissionPill = opencodeAvailable && (effectiveMode === "code" || inCodeConversation);
   const currentPermission = PERMISSION_MODES.find((m) => m.id === permissionMode) ?? PERMISSION_MODES[0];
@@ -2325,6 +2337,12 @@ export default function AssistantChat() {
                     if (build) { setCodeAgent("build"); rememberPrefs({ agent: "build" }); }
                     void send(text, build ? "build" : m.agent, "code");
                   } : undefined}
+                onResearchRerun={!busy && !hasContent && m.role === "assistant" ? (opts) => {
+                  const query = opts.query || [...messages.slice(0, i)].reverse().find((x) => x.role === "user")?.content || "";
+                  if (query) void send(query, undefined, undefined, { style: opts.style ?? "", assumptions: opts.assumptions });
+                } : undefined}
+                onPlanReply={!busy && !hasContent && i === messages.length - 1 && m.deepPlan?.status === "awaiting"
+                  ? (go, style) => void send(go ? "続けて" : "やめて", undefined, undefined, { style }) : undefined}
                 editing={!!m.messageId && editingId === m.messageId}
                 actionsDisabled={busy}
                 onAction={(action) => void onMessageAction(m, action)}
@@ -2670,12 +2688,12 @@ export default function AssistantChat() {
               （iPhone で入力欄の下が空きすぎていた。2026-11-17） */}
           <div data-assistant-composer-status aria-live="polite"
             className={`min-w-0 items-center gap-2 px-3 text-[10px] leading-none text-zinc-500 ${
-              showComposerStatus || showDepth ? "flex h-8" : "hidden h-8 [@media(pointer:fine)]:flex"}`}>
+              showComposerStatus || showDepth || showStyle ? "flex h-8" : "hidden h-8 [@media(pointer:fine)]:flex"}`}>
             {showDepth && (
-              <label className="flex shrink-0 items-center gap-1">
-                <span>深さ</span>
+              <label className={`flex items-center gap-1 ${showStyle ? "min-w-0 shrink" : "shrink-0"}`}>
+                <span className="shrink-0">深さ</span>
                 <select aria-label="調べる深さ" value={researchDepth} onChange={(e) => { const depth = e.target.value as ResearchDepth; setResearchDepth(depth); rememberPrefs({ depth }); }}
-                  className="h-7 rounded-lg border border-zinc-300 bg-white px-1.5 text-[11px] text-zinc-700 outline-none focus:border-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+                  className="h-7 min-w-0 max-w-full rounded-lg border border-zinc-300 bg-white px-1.5 text-[11px] text-zinc-700 outline-none focus:border-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
                   <option value="auto">自動{researchDepth === "auto" && displayedDecision && SEARCH_MODES.includes(displayedDecision.mode) ? `（${MODES.find((m) => m.id === displayedDecision.mode)?.label}）` : ""}</option>
                   <option value="web">速い（Web）</option>
                   <option value="research">標準（Web と論文）</option>
@@ -2684,6 +2702,7 @@ export default function AssistantChat() {
                 </select>
               </label>
             )}
+            {showStyle && <ResearchStylePicker value={deepStyle} onChange={setDeepStyle} />}
             {showComposerStatus ? (talk !== "off" ? (
               <span className="min-w-0 truncate">{asr.phase === "installing" ? "初回の音声入力モデルを導入中…" : asr.phase === "permission" ? "マイクの許可を待っています…"
                 : talk === "listening" ? "会話モード: 話し終えて少し黙ると送ります · 停止で終わる" : talk === "thinking" ? "会話モード: 回答を待っています" : "会話モード: 読み上げ中（飛ばすとすぐ話せます）"}</span>
@@ -2697,7 +2716,7 @@ export default function AssistantChat() {
             )}
           </div>
           {/* 行を畳んだときは、ホームバーの帯の分だけ空ける（帯が無い・WebView が短いときは最小限） */}
-          {!(showComposerStatus || showDepth) && (
+          {!(showComposerStatus || showDepth || showStyle) && (
             <div aria-hidden className="assistant-composer-gap hidden [@media(pointer:coarse)]:block" />
           )}
           </div>

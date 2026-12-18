@@ -58,6 +58,27 @@ export interface DeepResearchResult {
   context_profile?: { enabled?: boolean; requested_tokens?: number; applied?: boolean; runtime?: string; reason?: string };
 }
 
+/** Deep Research の「調査の形」（サーバーの research_view が作る。発言の meta.shape）。 */
+export interface ShapeCite { ref: string; host: string; url: string }
+export type ShapeCell = { unknown: true } | ({ unknown?: false; value: string; unit: string; as_of: string; quote: string } & ShapeCite);
+export interface ShapeComparison {
+  attributes: { name: string; unit: string; compare: string }[];
+  rows: { name: string; cells: Record<string, ShapeCell> }[];
+  unknown: number; total: number;
+}
+export interface ShapeGraph {
+  root: string;
+  nodes: { name: string; level: number; parent: string; why: string;
+    link: ({ relation: string; label: string; sentence: string; explanation: string; supported: boolean; quote: string } & ShapeCite) | null;
+    facts: ({ kind: string; label: string; text: string; quote: string } & ShapeCite)[] }[];
+}
+export interface ShapeStyle { style: string; label: string; reason: string; suggested: string; suggested_label?: string; breadth?: string; depth?: string; sure?: string }
+export interface ResearchShape extends ShapeStyle {
+  query: string; assumptions: string[]; comparison: ShapeComparison | null; graph: ShapeGraph | null; skipped?: { compare?: string; dig?: string };
+}
+/** 計画の確認（dr_plan_confirm）で止まった回の記録（発言の meta.deep_plan）。 */
+export interface DeepPlanCard { status: string; query: string; plan?: { shape?: string; intent?: { assumptions?: string[]; questions?: string[] } }; style?: ShapeStyle }
+
 /** 届いた順の並び。t = 思考（thinking の from〜to 文字）、x = 本文（content の from〜to）、u = 道具（id） */
 export type TimelineSeg = { k: "t" | "x"; from: number; to: number } | { k: "u"; id: string } | { k: "n"; text: string };
 
@@ -80,7 +101,7 @@ export interface PersistMsg {
   /** 失敗・中断の理由（成功した回答では空）。 */
   error?: string;
   meta?: { changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
-    imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
+    imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; shape?: ResearchShape; deep_plan?: DeepPlanCard; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
     output_images?: { id: string; source: ReplyImageSource; reference_id?: string }[];
@@ -163,6 +184,9 @@ export interface Msg {
   plan?: AssistantPlan;
   progress?: ResearchProgress[];
   research?: DeepResearchResult;
+  /** Deep Research の調査の形（調べ方・前提・表・つながり）と、確認待ちの計画 */
+  shape?: ResearchShape;
+  deepPlan?: DeepPlanCard;
   /** この回答の前に古いやり取りを自動で要約した（会話の自動圧縮） */
   compaction?: CompactionNote;
 }
@@ -224,6 +248,8 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     plan: m.meta?.plan,
     progress: m.meta?.progress,
     research: m.meta?.research,
+    shape: m.role === "assistant" && m.status === "completed" && m.meta?.shape?.style ? { ...m.meta.shape, assumptions: m.meta.shape.assumptions ?? [] } : undefined,
+    deepPlan: m.meta?.deep_plan,
     compaction: m.meta?.compaction,
   };
 }
