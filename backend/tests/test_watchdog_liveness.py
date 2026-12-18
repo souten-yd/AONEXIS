@@ -62,3 +62,23 @@ def test_an_unhealthy_answer_still_stops_the_ping(monkeypatch):
 
     asyncio.run(scenario())
     assert sent == []
+
+
+def test_the_loop_ticker_arms_a_c_level_dump(monkeypatch):
+    """GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
+
+    Python の見張りは GIL が要るので、C の時限 dump を毎拍かけ直していることを確かめる。
+    秒は WatchdogSec（30 秒）より前・Python の見張りより後。
+    """
+    armed: list[float] = []
+    monkeypatch.setattr(watchdog.faulthandler, "dump_traceback_later",
+                        lambda timeout, **kw: armed.append(timeout))
+
+    async def scenario():
+        task = asyncio.create_task(watchdog._loop_ticker())
+        await asyncio.sleep(1.5)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert len(armed) >= 2
+    assert watchdog._STALL_SECONDS < armed[0] < 30
