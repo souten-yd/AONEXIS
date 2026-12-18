@@ -30,6 +30,7 @@ class DeepPlan(BaseModel):
     evaluation_criteria: list[str] = Field(default_factory=list, max_length=8)
     source_types: list[str] = Field(default_factory=lambda: ["web", "academic"], max_length=6)
     query_purposes: list[str] = Field(default_factory=list, max_length=8)   # 段 2: search_queries と同じ順の「何を知るためか」
+    shape: str = Field(default="survey", pattern="^(survey|compare)$")      # 問いの形: survey=読んでまとめる・compare=対象を並べて表にする（将来 concept）
 
 
 class DeepAssessment(BaseModel):
@@ -43,12 +44,13 @@ class DeepAssessment(BaseModel):
 
 PLAN_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["objective", "sub_questions", "search_queries", "evaluation_criteria", "source_types"],
+    "required": ["objective", "sub_questions", "search_queries", "evaluation_criteria", "source_types", "shape"],
     "properties": {
         "objective": {"type": "string", "maxLength": 500},
         "sub_questions": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"type": "string", "maxLength": 500}},
         "search_queries": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"type": "string", "maxLength": 500}},
         "evaluation_criteria": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 300}},
+        "shape": {"type": "string", "enum": ["survey", "compare"]},
         "source_types": {
             "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": True,
             "items": {"type": "string", "enum": ["web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"]},
@@ -104,7 +106,14 @@ def _fallback_plan(query: str) -> DeepPlan:
         search_queries=[query, f"{query} 仕組み 実装", f"{query} 比較 課題", f"{query} 論文 systematic review"],
         evaluation_criteria=["一次情報", "複数観点", "反証・限界", "実装またはデータの根拠"],
         source_types=["web", "academic", "github"],
+        shape=_guess_shape(query),
     )
+
+
+def _guess_shape(query: str) -> str:
+    from app.workflows.research_compare import guess_shape
+
+    return guess_shape(query)
 
 
 async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False) -> DeepPlan:
@@ -113,7 +122,8 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
         "限界・反証、実装や構造、統合可能性を検証できる問いへ分解します。GitHub URLやコード調査を含む場合は、"
         "repository構造、関数・変数、依存関係、テスト、CI、統合点も対象にします。"
         "source_typesは必要に応じweb/academic/github/patent/market/direct/rag/local_code/knowledgeから選びます（knowledgeは手元のナレッジ＝登録した資料・特許・規格・技術の本）。"
-        "技術・科学はacademic、発明・競合技術はpatent、企業動向はmarketを積極的に併用します。指定JSONだけを返してください。"
+        "技術・科学はacademic、発明・競合技術はpatent、企業動向はmarketを積極的に併用します。"
+        "shapeは、複数の対象（製品・企業・手法）を同じ項目で並べて比べる依頼ならcompare、それ以外はsurveyです。指定JSONだけを返してください。"
     )
     user = query
     if search_mode:
@@ -678,6 +688,7 @@ async def run_deep_research(
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
     oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
+    style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -1086,18 +1097,57 @@ async def run_deep_research(
                               "blocked": sum(v == "blocked" for v in states.values()), "alive": sum(v == "alive" for v in states.values())}
             if dead:
                 report += "\n\n> 到達できなかった出典（リンク切れの可能性）: " + "、".join(f"[{n}]" for n in dead)
+    # 比べる（表）の段: 利用者の明示（style=compare）が最優先。自動の判定（plan.shape）は勧めるだけで、compare_auto が入のときだけ動かす。
+    compare_record: dict | None = None
+    comparison: dict | None = None
+    final_style, style_reason = "survey", "default"
+    from app.workflows import research_compare as rcmp
+
+    final_style, style_reason = rcmp.decide_style(style, plan.shape, compare_auto)
+    compare_record = {"style": final_style, "reason": style_reason, "plan_shape": plan.shape, "ran": False}
+    if final_style == "compare":
+        if not compare_allowed:
+            compare_record["skipped_reason"] = "protected"
+        else:
+            try:
+                cres = await rcmp.run_compare(query, complete=c_search, web_search=web_search, page_fetch=page_fetch,
+                                              emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=compare_n,
+                                                  seed_queries=list(plan.search_queries))
+            except Exception as exc:  # noqa: BLE001  表の段の失敗で調査全体を落とさない
+                cres = {"skipped_reason": f"error:{type(exc).__name__}", "table": None, "sources": [], "stats": {}}
+            compare_record.update(skipped_reason=cres["skipped_reason"], stats=cres.get("stats"), scope=cres.get("scope"))
+            if cres["table"]:
+                number_of: dict[str, int] = {}
+                existing = {_source_key(s_): i for i, s_ in enumerate(selected, 1)}
+                for page in cres["sources"]:
+                    k = page["key"]
+                    if k in existing:
+                        number_of[k] = existing[k]
+                        continue
+                    src = _normalize_source({"title": page["title"], "url": page["url"], "snippet": page["text"]}, "web", query)
+                    src["source"] = "web:比べる（表）"
+                    selected.append(src)
+                    number_of[k] = existing[k] = len(selected)
+                comparison = cres["table"]
+                comparison["sources"] = {k: {"n": n_, "url": next((p["url"] for p in cres["sources"] if p["key"] == k), ""),
+                                             "title": next((p["title"] for p in cres["sources"] if p["key"] == k), "")} for k, n_ in number_of.items()}
+                review = await rcmp.assess(query, comparison, number_of, c_write)
+                report += "\n\n## 比べる（表）\n\n" + rcmp.render_markdown(comparison, number_of) + (f"\n\n### 用途別のおすすめと差の理由\n\n{review}" if review else "")
+                compare_record["ran"] = True
+    elif style_reason == "suggested":
+        emit("compare_suggest", "複数の対象を並べて比べる問いです。「比べる（表）」で調べ直すと、項目をそろえた表にできます", rounds)
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
         "mode": "deep", "report": report, "sources": selected,
-        "sub_questions": plan.sub_questions,
+        "sub_questions": plan.sub_questions, "comparison": comparison,
         "research": {
             "rounds": rounds, "search_calls": search_calls, "sources_discovered": len(source_by_key),
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
-            **extra, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
+            **extra, "compare": compare_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
             "notes": notes_stats if use_notes else None, "stop": {"reason": stop_reason, "stale_rounds": stale_rounds},
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
                     "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},

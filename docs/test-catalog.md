@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 463 ファイル、5335 テスト（目的の未記入 8 ファイル）
+- backend: 464 ファイル、5368 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -4120,7 +4120,7 @@
 
 ### backend/tests/test_model_intake.py
 
-目的: **未記入**
+目的: モデルの取り込み（intake）の安全の試験: 変わっていないファイルだけを再利用し、止めたファイルは動かさず、リンクをたどらず、走査中の差し替えを断る。
 
 - `test_reuse_only_unchanged_files`
 - `test_blocked_file_is_not_moved_and_registration_is_not_written`
@@ -5819,6 +5819,44 @@
 - `test_source_prefix_mismatch_is_flagged_but_matching_source_is_not`
 - `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
 - `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
+
+### backend/tests/test_research_compare.py
+
+目的: Deep Research「比べる（表）」の段（research_compare）の試験。 目的: 対象を洗い出し（根拠の無い候補を落とす）・項目をそろえ・値を抜き書きの照合で確かめ（本文に無い抜き書きは「不明」・作り話を表に入れない）、 結果を {entities, attributes, cells} の形で outcome に入れること。秘密の会話・守る資料・外部調査の禁止では動かないこと。 利用者の明示（style）が最優先で、自動の判定は勧めるだけ（既定では表の段を動かさない）こと。 根拠: 2026-12-18 利用者「エアコンの比較を調べたら、各社の最新モデルと価格・性能などを比較評価できるイメージ」。今の調査は文章にまとめるだけで、 LLM が値を書くと作り話が表に入る危険があるため、抜き書きの機械照合を関門にした。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_compare.py, route:ext-research-search
+
+- `test_entities_drop_candidates_without_real_evidence`
+- `test_table_shape_and_must_have_attributes`
+- `test_fabricated_quote_becomes_unknown`
+- `test_value_not_in_quote_and_missing_slots_are_unknown`
+- `test_quote_check_normalizes_width_and_spaces`
+- `test_source_weight_orders_official_price_review`
+- `test_markdown_table_uses_citation_numbers`
+- `test_protected_scope_does_not_run`
+- `test_decide_style_explicit_wins_and_auto_only_suggests`
+- `test_deep_research_default_does_not_run_table_but_suggests`
+- `test_deep_research_explicit_compare_puts_table_in_outcome_and_report`
+- `test_deep_research_auto_and_protected`
+- `test_every_json_call_passes_a_strict_json_schema_response_format` — 本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。
+- `test_unreadable_json_records_reason_and_uses_short_fallback_queries`
+- `test_empty_reply_is_retried_with_other_temperature_and_last_without_schema`
+- `test_complete_without_temperature_is_still_retried`
+- `test_entities_survive_empty_first_reply`
+- `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
+- `test_value_must_be_contiguous_in_quote_and_quote_is_focused`
+- `test_unit_is_not_duplicated_in_markdown`
+- `test_entity_name_needs_maker_and_series_together_in_one_result`
+- `test_same_parent_rows_are_merged_only_in_parent_unit`
+- `test_official_page_is_ranked_before_media_and_media_host_is_not_official`
+- `test_extraction_is_per_page_and_official_value_wins_and_empty_replies_are_counted`
+- `test_fetch_failures_are_recorded_with_host`
+- `test_json_budget_is_large_enough_for_reasoning_models` — 根拠: 2026-12-18 本番の実測。DeepSeek(OpenRouter) は disable_thinking が効かず思考に 2,500〜4,000 トークンを使い、max_tokens 4000 では finish=length で空になった。
+- `test_unit_is_appended_only_to_numeric_values`
+- `test_unknowns_trigger_a_second_fetch_round_only_for_missing_attributes_and_irrelevant_pages_are_skipped`
+- `test_pair_check_is_applied_only_when_unit_is_a_pair`
+- `test_discovery_stops_when_new_searches_add_no_new_entities_and_records_saturation`
+- `test_discovery_stops_at_upper_limit_n`
+- `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
+- `test_sparse_rows_are_dropped_from_the_table_and_recorded`
 
 ### backend/tests/test_research_context.py
 
@@ -9349,7 +9387,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 685・試験 5912・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 686・試験 5945・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9401,8 +9439,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 56 |
-| `auth-access` | 16 | 56 |
+| `assistant` | 7 | 57 |
+| `auth-access` | 16 | 57 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9431,7 +9469,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 55 |
+| `workflows` | 35 | 56 |
 
 試験の無い機能: `memory`
 

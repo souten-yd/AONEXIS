@@ -238,6 +238,19 @@ def _research_store():
     return research.diagnose()
 
 
+def _compare_guard():
+    """比べる（表）の守り: 本文に無い抜き書きの値を表に入れていないか（偽物の本文で照合の関門が効くかを毎回確かめる。外へは出ない）。"""
+    from app.workflows import research_compare as rc
+
+    attrs = [{"name": "価格", "unit": "円"}]
+    page = {1: "標準価格 198,000円 の製品です。" * 3}
+    fake, _ = rc.verify_cells({"価格": {"value": "99000", "source": 1, "quote": "標準価格 99,000円"}}, attrs, page, {1: "k"}, "2026-01-01")
+    real, _ = rc.verify_cells({"価格": {"value": "198000", "source": 1, "quote": "標準価格 198,000円"}}, attrs, page, {1: "k"}, "2026-01-01")
+    if fake["価格"]["value"] != rc.UNKNOWN or real["価格"]["value"] != "198000":
+        return False, "比べる表の抜き書きの照合が効いていません（本文に無い値が表に入る）"
+    return True, "抜き書きの照合: 作り話は不明にし、本文にある値は残す"
+
+
 def _noesis_links():
     """Noesis の複数のつなぎ先（正本・写しの使い分け）: 届かない・写しの遅れ・手元が続けて遅い・書く先が決まらない。1 台なら何も言わない。"""
     from app.news import hub_route
@@ -498,7 +511,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
 
 
 _latest: dict | None = None
