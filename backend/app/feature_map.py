@@ -90,7 +90,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "workflows/chat_*.py", _B + "workflows/assistant_planner.py", _B + "workflows/deep_research.py", _B + "workflows/local_research.py",
              _B + "workflows/github_research.py", _B + "workflows/code_structure.py", _B + "workflows/external_search.py", _B + "workflows/research_*.py",
              _B + "workflows/searxng.py", _B + "workflows/reference_registry.py", _B + "workflows/source_url.py", _B + "workflows/claim_check.py", _B + "workflows/routing_bench.py",
-             _B + "workflows/runtime_route.py", _B + "workflows/scrape_tools.py", _B + "schemas/assistant.py",
+             _B + "workflows/runtime_route.py", _B + "workflows/scrape_tools.py", _B + "schemas/assistant.py", _F + "api/researchStyles.generated.ts",
              _F + "pages/Assistant.tsx", _AW + "Assistant*", _AW + "Chat*", _AW + "Conversation*", _AW + "Dev*", _AW + "Diff*", _AW + "Info*",
              _AW + "Markdown*", _AW + "Memory*", _AW + "Message*", _AW + "Mode*", _AW + "Model*", _AW + "OpenCode*", _AW + "Plan*", _AW + "Plus*",
              _AW + "ProjectUsb.tsx", _AW + "Queued*", _AW + "Restore*", _AW + "RunCommand*", _AW + "Todo*", _AW + "Workspace*", _AW + "assistant*",
