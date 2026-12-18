@@ -115,19 +115,22 @@ def test_supertonic_is_never_updated_and_check_only_components_have_no_apply(env
     assert updates._check_supertonic()["available"] is False
     with pytest.raises(RuntimeError):
         _run(updates.apply_component("tts-supertonic-3"))
-    assert {i for i, c in updates.BY_ID.items() if c.apply} == {"asr-haas", "asr-parakeet", "asr-lid"}
+    assert {i for i, c in updates.BY_ID.items() if c.apply} == {i for i in updates.BY_ID if i != "tts-supertonic-3"}
 
 
 def test_sherpa_and_github_checks_compare_versions(env, monkeypatch):
     from app.speech import updates
 
     monkeypatch.setattr(updates, "_pypi_version", lambda name: "2.1.0")
+    monkeypatch.setattr(updates.engine_updates, "pypi_wheel_bytes", lambda package, version: 1000)
     assert updates._check_sherpa()["available"] is True
     monkeypatch.setattr(updates, "_pypi_version", lambda name: "2.0.1")
     assert updates._check_sherpa()["available"] is False
     monkeypatch.setattr(updates, "_github_tag", lambda repo: updates.asr.WHISPER_VERSION)
     monkeypatch.setattr(updates, "hf_diff", lambda *a, **k: {"changed": [], "bytes": 0})
     assert updates._check_whisper()["available"] is False
+    monkeypatch.setattr(updates, "_github_tag", lambda repo: "v9.9.9")
+    assert updates._check_whisper()["available"] is True
 
 
 def test_check_failure_is_reported_not_raised(env, monkeypatch):

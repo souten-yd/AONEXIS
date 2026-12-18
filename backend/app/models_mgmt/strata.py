@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 RELEASE_REPO = "Niko1221/Strata"
 INSTALLER_URL = "https://github.com/Niko1221/Strata/releases/latest/download/install.sh"
@@ -185,7 +185,7 @@ def _release_status() -> dict:
     state = {"installed_tag": current, "latest_tag": "", "update_available": False,
              "published_at": "", "error": ""}
     try:
-        metadata = json.loads(egress.pinned_get_sync(
+        metadata = json.loads(github_api.get_sync(
             LATEST_API, hosts=egress.GITHUB_API, limit=2_000_000,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Strata-Addon"}))
         tag = str(metadata.get("tag_name") or "")
@@ -196,8 +196,8 @@ def _release_status() -> dict:
         if current_versions and latest_versions:
             state["update_available"] = tuple(map(int, latest_versions[0].split("."))) > tuple(
                 map(int, current_versions[0].split(".")))
-    except Exception:
-        state["error"] = "GitHubのリリース情報を取得できません"
+    except Exception as exc:
+        state["error"] = "GitHubのリリース情報を取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")
     return state
 
 

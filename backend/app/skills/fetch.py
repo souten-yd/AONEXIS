@@ -20,7 +20,7 @@ import tarfile
 from pathlib import Path
 
 from app.security.offline import ExternalResearchBlocked
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
 MAX_MEMBERS = 20000
@@ -160,13 +160,13 @@ def parse_github_url(text: str) -> dict:
 def _api(path: str, *, accept: str = "application/vnd.github+json") -> bytes:
     url = f"https://api.github.com{path}"
     try:
-        return egress.pinned_get_sync(url, hosts=egress.GITHUB_API, limit=MAX_API_BYTES, timeout=30,
+        return github_api.get_sync(url, hosts=egress.GITHUB_API, limit=MAX_API_BYTES, timeout=30,
                                       headers={"User-Agent": USER_AGENT, "Accept": accept,
                                                "X-GitHub-Api-Version": "2022-11-28"})
     except egress.EgressRejected as exc:
         raise FetchError(f"取得できません: {exc}") from exc
     except OSError as exc:
-        hint = "（GitHub の API は認証なしだと 1 時間 60 回までです）" if "403" in str(exc) or "429" in str(exc) else ""
+        hint = "" if github_api.find_rate_limit(exc) else "（GitHub の API は認証なしだと 1 時間 60 回までです）" if "403" in str(exc) or "429" in str(exc) else ""
         raise FetchError(f"GitHub に問い合わせられませんでした: {exc}{hint}") from exc
     except ExternalResearchBlocked as exc:
         raise FetchError(str(exc)) from exc

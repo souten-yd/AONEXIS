@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 467 ファイル、5410 テスト（目的の未記入 7 ファイル）
+- backend: 469 ファイル、5435 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -2819,6 +2819,21 @@
 - `test_driver_merges_cleanly_when_only_one_side_changed`
 - `test_register_and_configured`
 - `test_gitattributes_points_every_generated_doc_at_the_driver`
+
+### backend/tests/test_github_api.py
+
+目的: 目的: api.github.com への問い合わせが共通の 1 か所（web_collector/github_api）を通り、(1) 同じ URL の返事を使い回して上限（認証なし 1 時間 60 回）を 減らし、(2) 上限の残りを記録して診断に出し、(3) 使い切ったら通信せず「何時に戻る」と名前つきで失敗し（古い返事があればそれで凌ぎ）、 (4) 設定のトークンは api.github.com にだけ付くこと。 評価: 偽物の GitHub（egress.pinned_fetch_sync の差し替え）だけを使い、本物へは出ない。使い回し・ETag の 304・403 の上限・戻る時刻・ 更新の確認の文面・release-check の原因表示・トークンの扱い・診断の判定を確かめる。 対象: file:backend/app/web_collector/github_api.py, file:backend/app/maintenance/release_check.py, file:backend/app/diagnostics/selftest.py 根拠: 2026-12-19 0 時ごろ、GitHub の認証なしの上限を使い切り、本体・Add-on・Strata・Maya-S・Sly-Radiance の更新の確認が一斉に EgressHttpError で 失敗した（`./deck.sh release-check` が 7 件不合格）。残りも原因も見えなかった。認証なしの 304 は上限に数えられることを実測した（認証つきだけ免除）。
+
+- `test_same_url_is_reused_within_ttl_and_across_processes`
+- `test_after_ttl_revalidates_with_etag_and_304_keeps_body`
+- `test_always_revalidate_for_release_check`
+- `test_rate_limit_is_recorded_and_exhaustion_is_named_with_reset_time`
+- `test_stale_response_is_served_when_exhausted`
+- `test_token_only_goes_to_github_api_and_has_own_budget`
+- `test_update_checks_show_the_named_reason`
+- `test_release_check_prints_the_cause_not_a_bare_http_error`
+- `test_diagnostic_warns_on_exhaustion_and_low_remaining`
+- `test_check_token_reports_without_exposing_value`
 
 ### backend/tests/test_gitrepos.py
 
@@ -6948,6 +6963,26 @@
 - `test_same_result_as_the_registry_had`
 - `test_both_callers_use_the_one_function`
 
+### backend/tests/test_speech_engine_updates.py
+
+目的: 目的: ASR・TTS の実行部品（sherpa-onnx・whisper.cpp・irodori-cpu・Irodori-MF のモデル）の更新が、現行と新しい版に同じ入力を通す評価に 合格したときだけ切り替え、落ちた版は入れず（理由を残し）、切り替え後に動かなければ元へ戻し、前の版へ巻き戻せること。 評価: 取得・ビルド・署名・音声合成・聞き取りは全て偽物（実際の取得・ビルド・本番のモデルは使わない）。評価の判定（CER の悪化・遅さ・無音・長さ）、 合格したときの印（pins）と固定値の切り替え、評価に落ちたとき置き場所が残らないこと、動作確認の失敗で元へ戻ること、巻き戻し、 壊れた印が使われないこと、自動の更新が評価に落ちた版を繰り返さないことを確かめる。 対象: file:backend/app/speech/engine_updates.py, file:backend/app/speech/evaluate.py, file:backend/app/speech/pins.py, file:backend/app/speech/irodori_native.py, file:backend/app/speech/irodori_files.py 根拠: 2026-12-19 利用者「TTS とエンジンの部品も、ボタンと自動更新で入れ替えられるように。手元で評価してから切り替える」。部品はビルド・署名・venv と対で、 差し替えるだけでは音が壊れても気づけないので、評価に合格しない版は入れないことを守る。
+
+- `test_judge_asr_passes_equal_and_rejects_regression_slow_and_empty`
+- `test_judge_tts_checks_silence_length_cer_speed_and_load`
+- `test_wav_stats_and_cer_use_existing_yardstick`
+- `test_broken_pins_are_ignored`
+- `test_sherpa_update_accepts_good_candidate_and_rolls_back`
+- `test_sherpa_update_rejected_by_evaluation_leaves_nothing`
+- `test_sherpa_update_reverts_when_smoke_after_switch_fails`
+- `test_whisper_update_builds_new_version_dir_and_switches_then_rolls_back`
+- `test_whisper_update_rejected_removes_new_version_dir`
+- `test_irodori_cpu_update_verifies_signature_switches_and_rolls_back`
+- `test_irodori_cpu_update_rejected_or_failing_smoke_keeps_old`
+- `test_irodori_cpu_voice_incompatibility_is_reported_as_reason`
+- `test_irodori_mf_update_swaps_model_dir_keeps_previous_and_rolls_back`
+- `test_irodori_mf_update_rejected_changes_nothing`
+- `test_scheduled_run_skips_version_already_rejected_but_manual_retries`
+
 ### backend/tests/test_speech_engines.py
 
 目的: Supertonic 3（TTS）の保管庫・導入・合成と、機能追加の「音声エンジン」の扱いを守る。 根拠: 2026-11-19 利用者「Supertonic 3 を TTS として使いたい。開発中止・サポート終了で更新も消去もありうるので、 リポジトリを丸ごとアーカイブとして ControlDeck に保存し、機能追加から導入できるように。導入時は音声モデルも」。 - 保管庫は一度取ったものを取り直さない（上流が消えた・書き換えられた後に失わない） - アンインストールで消すのは実行環境だけで、保管庫は残す - 機能追加では「更新」が無く、導入＝利用可能（有効化・再読み込みを求めない） 実際の取得・合成は外部と重い計算なのでここでは模擬し、実機の確認は PR に記録する。
@@ -9444,7 +9479,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 689・試験 5987・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 691・試験 6012・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9500,7 +9535,7 @@
 | `auth-access` | 16 | 59 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
-| `diagnostics` | 3 | 13 |
+| `diagnostics` | 3 | 14 |
 | `features-registry` | 10 | 22 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
@@ -9518,15 +9553,15 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 107 |
+| `self-update` | 4 | 108 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 5 |
+| `speech` | 1 | 6 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
-| `web-egress` | 0 | 10 |
-| `workflows` | 35 | 58 |
+| `web-egress` | 0 | 11 |
+| `workflows` | 35 | 59 |
 
 試験の無い機能: `memory`
 

@@ -54,6 +54,7 @@ HAAS_FILES = {
     "LICENSE": (11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
     "NOTICE": (783, "279784164ddd8a16f0b42aff954d34bc10485c0064a96c7a852419d95eca5cad"),
 }
+HAAS_VENV = "venv"                    # sherpa-onnx の venv の置き場所の名前（更新で版ごとの名前 venv-<版> へ向ける。既定は従来の venv）
 HAAS_THREADS = 4
 _haas_gate = asyncio.Semaphore(1)     # 1 回 約 0.86〜1.5 GiB。同時に動かさない
 
@@ -99,6 +100,10 @@ INSTALL_RETRY_SECONDS = 6 * 3600.0
 PIN_TARGETS = {"asr-haas": ("HAAS_FILES", "HAAS_REPO"), "asr-parakeet": ("PARAKEET_FILES", "PARAKEET_REPO"),
                "asr-lid": ("LID_FILES", "LID_REPO")}
 _PIN_DEFAULTS = {key: (dict(globals()[files]), globals()[repo]) for key, (files, repo) in PIN_TARGETS.items()}
+# 実行部品の既定（コードに書いた固定値）。asr-sherpa は sherpa-onnx の版と venv の名前、asr-whisper は whisper.cpp の版・コミット・モデル。
+_RUNTIME_DEFAULTS = {"venv": HAAS_VENV, "packages": HAAS_PACKAGES, "whisper": WHISPER_VERSION, "model_bytes": MODEL_BYTES,
+                     "model_sha256": MODEL_SHA256, "model_url": MODEL_URL}
+WHISPER_COMMIT = ""                   # 更新で採用した版のコミット（空は既定の固定タグ。ビルドのとき上流のタグの指す先と照合する）
 
 
 def apply_pins() -> None:
@@ -117,25 +122,52 @@ def apply_pins() -> None:
         table.clear()
         table.update(files)
         globals()[repo_name] = repo
+    _apply_runtime_pins(pinned)
 
 
-def runtime_root() -> Path:
-    root = (data_dir() / "runtimes" / "whisper.cpp" / WHISPER_VERSION).resolve()
+def _apply_runtime_pins(pinned: dict) -> None:
+    """実行部品（sherpa-onnx の venv・whisper.cpp）の採用した版を反映する。上書きが無ければ既定へ戻る。"""
+    global HAAS_VENV, HAAS_PACKAGES, WHISPER_VERSION, MODEL_BYTES, MODEL_SHA256, MODEL_URL, WHISPER_COMMIT
+    defaults = _RUNTIME_DEFAULTS
+    HAAS_VENV, HAAS_PACKAGES = defaults["venv"], defaults["packages"]
+    WHISPER_VERSION, MODEL_BYTES, MODEL_SHA256, MODEL_URL = (defaults["whisper"], defaults["model_bytes"],
+                                                             defaults["model_sha256"], defaults["model_url"])
+    WHISPER_COMMIT = ""
+    sherpa = pinned.get("asr-sherpa")
+    if sherpa and re.fullmatch(r"venv-[0-9A-Za-z.]{1,20}", str(sherpa["data"].get("venv", ""))) \
+            and isinstance(sherpa["data"].get("packages"), list) and sherpa["data"]["packages"]:
+        HAAS_VENV, HAAS_PACKAGES = sherpa["data"]["venv"], tuple(str(item) for item in sherpa["data"]["packages"])
+    whisper = pinned.get("asr-whisper")
+    if whisper and re.fullmatch(r"v[0-9]+(\.[0-9]+){1,3}", whisper["version"]):
+        WHISPER_VERSION, WHISPER_COMMIT = whisper["version"], str(whisper["data"].get("commit") or "")
+        model = whisper["data"].get("model")
+        if isinstance(model, dict) and type(model.get("size")) is int and re.fullmatch(r"[0-9a-f]{64}", str(model.get("sha256"))) \
+                and str(model.get("url", "")).startswith("https://huggingface.co/"):
+            MODEL_BYTES, MODEL_SHA256, MODEL_URL = model["size"], model["sha256"], model["url"]
+
+
+def runtime_root(version: str | None = None) -> Path:
+    """whisper.cpp の置き場所。版ごとに別の場所（更新で新しい版を並べて置き、前の版は残す）。"""
+    root = (data_dir() / "runtimes" / "whisper.cpp" / (version or WHISPER_VERSION)).resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
-def binary_path() -> Path:
-    return runtime_root() / "bin" / "whisper-cli"
+def _root(version: str | None) -> Path:
+    return runtime_root(version) if version else runtime_root()
 
 
-def model_path() -> Path:
-    return runtime_root() / "models" / f"ggml-{MODEL_NAME}.bin"
+def binary_path(version: str | None = None) -> Path:
+    return _root(version) / "bin" / "whisper-cli"
 
 
-def _binary_ready() -> bool:
-    binary = binary_path()
-    marker = runtime_root() / "install-revision"
+def model_path(version: str | None = None) -> Path:
+    return _root(version) / "models" / f"ggml-{MODEL_NAME}.bin"
+
+
+def _binary_ready(version: str | None = None) -> bool:
+    binary = binary_path(version)
+    marker = _root(version) / "install-revision"
     try:
         return (binary.is_file() and os.access(binary, os.X_OK)
                 and marker.read_text(encoding="utf-8").strip() == INSTALL_REVISION)
@@ -157,13 +189,18 @@ def haas_root() -> Path:
 
 
 def haas_python() -> Path:
-    return haas_root() / "venv" / "bin" / "python"
+    return haas_root() / HAAS_VENV / "bin" / "python"
+
+
+def sherpa_marker(venv: str | None = None) -> Path:
+    """venv ができあがっていることの印（中に入れた版の一覧）。既定の venv は従来どおり venv-ready。"""
+    return haas_root() / f"{venv or HAAS_VENV}-ready"
 
 
 def haas_ready() -> bool:
     root = haas_root()
     try:
-        return (haas_python().is_file() and (root / "venv-ready").read_text().strip() == ",".join(HAAS_PACKAGES)
+        return (haas_python().is_file() and sherpa_marker().read_text().strip() == ",".join(HAAS_PACKAGES)
                 and all((root / "model" / name).stat().st_size == size for name, (size, _) in HAAS_FILES.items()))
     except OSError:
         return False
@@ -184,7 +221,7 @@ def filter_root() -> Path:
 def sherpa_ready() -> bool:
     """sherpa-onnx の専用 venv（Haas と Parakeet と入力フィルターで共用）"""
     try:
-        return haas_python().is_file() and (haas_root() / "venv-ready").read_text().strip() == ",".join(HAAS_PACKAGES)
+        return haas_python().is_file() and sherpa_marker().read_text().strip() == ",".join(HAAS_PACKAGES)
     except OSError:
         return False
 
@@ -365,18 +402,35 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
         raise
 
 
+async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None) -> None:
+    """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
+    （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。"""
+    root = haas_root()
+    marker = sherpa_marker(venv)
+    python = root / venv / "bin" / "python"
+    wanted = ",".join(packages)
+    if python.is_file() and marker.is_file() and marker.read_text().strip() == wanted:
+        return
+    job.set_progress("音声認識の実行環境を準備中", 0, 2)
+    marker.unlink(missing_ok=True)   # 作り直しに失敗したら「準備できた」に見せない
+    await _run(job, sys.executable, "-m", "venv", "--clear", str(root / venv), cwd=root, timeout=180)
+    install = [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check"]
+    if hashes:
+        lines = [f"{item} " + " ".join(f"--hash=sha256:{digest}" for digest in hashes[item.split("==", 1)[0]]) for item in packages]
+        requirements = root / f"{venv}-requirements.txt"
+        requirements.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            await _run(job, *install, "--only-binary=:all:", "--require-hashes", "-r", str(requirements), cwd=root, timeout=900)
+        finally:
+            requirements.unlink(missing_ok=True)
+    else:
+        await _run(job, *install, *packages, cwd=root, timeout=900)
+    marker.write_text(wanted + "\n", encoding="utf-8")
+
+
 async def ensure_sherpa(job: jobs.Job) -> None:
     """sherpa-onnx の専用 venv（Haas・Parakeet・入力フィルターで共用）。"""
-    root = haas_root()
-    marker = root / "venv-ready"
-    wanted = ",".join(HAAS_PACKAGES)
-    if not (haas_python().is_file() and marker.is_file() and marker.read_text().strip() == wanted):
-        job.set_progress("音声認識の実行環境を準備中", 0, 2)
-        marker.unlink(missing_ok=True)   # 作り直しに失敗したら「準備できた」に見せない
-        await _run(job, sys.executable, "-m", "venv", "--clear", str(root / "venv"), cwd=root, timeout=180)
-        await _run(job, str(haas_python()), "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
-                   *HAAS_PACKAGES, cwd=root, timeout=900)
-        marker.write_text(wanted + "\n", encoding="utf-8")
+    await build_sherpa_venv(job, HAAS_VENV, HAAS_PACKAGES)
 
 
 async def _fetch_files(job: jobs.Job, label: str, base: str, files: dict, target_dir: Path, root: Path) -> None:
@@ -487,6 +541,45 @@ async def install(job: jobs.Job) -> dict:
     return status()
 
 
+async def build_whisper(job: jobs.Job, version: str, expect_commit: str = "") -> None:
+    """固定タグの whisper.cpp をソースからビルドして、版ごとの置き場所（runtimes/whisper.cpp/<版>/bin）へ置く。
+    expect_commit があれば、取得したタグの指すコミットと照合する（更新のとき。上流のタグの付け替えを拒む）。"""
+    root = runtime_root(version)
+    git = shutil.which("git")
+    cmake = shutil.which("cmake")
+    if not git or not cmake:
+        raise RuntimeError("ASR導入にはgitとcmakeが必要です")
+    source_tmp = _inside(root / "source.part", root)
+    if source_tmp.exists():
+        shutil.rmtree(source_tmp)
+    job.set_progress("whisper.cppを取得中", 0, 3)
+    await _run(job, git, "clone", "--depth", "1", "--branch", version, WHISPER_REPO, str(source_tmp), cwd=root, timeout=180)
+    if expect_commit:
+        head = await _exec_capture(git, "-C", str(source_tmp), "rev-parse", "HEAD", cwd=root, timeout=30)
+        if head[0] != 0 or head[1].strip() != expect_commit:
+            shutil.rmtree(source_tmp, ignore_errors=True)
+            raise RuntimeError("取得した whisper.cpp のコミットが、上流のタグの指す先と一致しません")
+    build = _inside(source_tmp / "build", root)
+    job.set_progress("whisper.cppを構成中", 1, 3)
+    await _run(job, cmake, "-S", str(source_tmp), "-B", str(build),
+               "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
+               "-DWHISPER_BUILD_TESTS=OFF",
+               cwd=root, timeout=300)
+    job.set_progress("whisper.cppをビルド中", 1, 3)
+    await _run(job, cmake, "--build", str(build), "--config", "Release",
+               "--target", "whisper-cli", "-j", str(min(os.cpu_count() or 2, 8)),
+               cwd=root, timeout=1200)
+    built = _inside(build / "bin" / "whisper-cli", root)
+    if not built.is_file():
+        raise RuntimeError("ビルド済みwhisper-cliが見つかりません")
+    binary = binary_path(version)
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, binary)
+    binary.chmod(0o755)
+    (root / "install-revision").write_text(INSTALL_REVISION + "\n", encoding="utf-8")
+    shutil.rmtree(source_tmp)
+
+
 async def install_whisper(job: jobs.Job) -> dict:
     """固定タグのwhisper.cppと固定hashの多言語baseモデルを導入する（控え）。"""
     root = runtime_root()
@@ -502,30 +595,7 @@ async def install_whisper(job: jobs.Job) -> dict:
         raise RuntimeError("ASR導入にはgitとcmakeが必要です")
 
     if not _binary_ready():
-        source_tmp = _inside(root / "source.part", root)
-        if source_tmp.exists():
-            shutil.rmtree(source_tmp)
-        job.set_progress("whisper.cppを取得中", 0, 3)
-        await _run(job, git, "clone", "--depth", "1", "--branch", WHISPER_VERSION,
-                   WHISPER_REPO, str(source_tmp), cwd=root, timeout=180)
-        build = _inside(source_tmp / "build", root)
-        job.set_progress("whisper.cppを構成中", 1, 3)
-        await _run(job, cmake, "-S", str(source_tmp), "-B", str(build),
-                   "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
-                   "-DWHISPER_BUILD_TESTS=OFF",
-                   cwd=root, timeout=300)
-        job.set_progress("whisper.cppをビルド中", 1, 3)
-        await _run(job, cmake, "--build", str(build), "--config", "Release",
-                   "--target", "whisper-cli", "-j", str(min(os.cpu_count() or 2, 8)),
-                   cwd=root, timeout=1200)
-        built = _inside(build / "bin" / "whisper-cli", root)
-        if not built.is_file():
-            raise RuntimeError("ビルド済みwhisper-cliが見つかりません")
-        binary.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(built, binary)
-        binary.chmod(0o755)
-        (root / "install-revision").write_text(INSTALL_REVISION + "\n", encoding="utf-8")
-        shutil.rmtree(source_tmp)
+        await build_whisper(job, WHISPER_VERSION, WHISPER_COMMIT)
 
     if not model.is_file() or model.stat().st_size != MODEL_BYTES:
         model.parent.mkdir(parents=True, exist_ok=True)
@@ -586,11 +656,11 @@ def _sherpa_request(engine: str | None, wav: Path) -> dict:
     }
 
 
-async def _spawn_sherpa(request: dict, cwd: Path) -> dict:
+async def _spawn_sherpa(request: dict, cwd: Path, python: Path | None = None) -> dict:
     """worker を 1 回動かして最後の行の JSON を返す（同時に 1 つの門 _haas_gate は呼び出し側が持つ）。"""
     worker = Path(__file__).with_name("asr_sherpa_worker.py")
     process = await asyncio.create_subprocess_exec(
-        str(haas_python()), "-I", str(worker), cwd=str(cwd),
+        str(python or haas_python()), "-I", str(worker), cwd=str(cwd),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(json.dumps(request).encode("utf-8")), timeout=90)
@@ -630,6 +700,14 @@ async def smoke_sherpa(engine: str, cwd: Path) -> None:
         await _spawn_sherpa(smoke_request(engine, wav), cwd)
     finally:
         wav.unlink(missing_ok=True)
+
+
+async def listen(engine: str, wav: Path, cwd: Path, python: Path | None = None) -> str:
+    """評価用の聞き取り: 入力フィルターを通さず、指定のエンジンで 16 kHz・16 bit・1 ch の WAV を文字にする（更新の評価が使う）。
+    1 回ずつ _haas_gate の中で動かす（本物の入力と同じく同時に 1 つ）。python を渡すと、その venv の sherpa-onnx で動かす。"""
+    async with _haas_gate:
+        result = await _spawn_sherpa(smoke_request(engine, wav), cwd, python)
+    return str(result.get("text") or "").strip()
 
 
 async def _transcribe_sherpa(engine: str, wav: Path, cwd: Path, meta: dict | None = None) -> str:

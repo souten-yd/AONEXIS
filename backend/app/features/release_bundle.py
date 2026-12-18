@@ -28,7 +28,7 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -167,7 +167,7 @@ def _bounded_get(url: str, *, allowed_hosts: set[str], limit: int) -> bytes:
         raise ReleaseBundleError("catalog URL host is not trusted")
     # 出口は egress の 1 か所: 検査済みの IP へ接続し、リダイレクトの各段も https・許可ホストだけ（以前は最後の URL だけ見ていた）
     try:
-        return egress.pinned_get_sync(url, hosts=tuple(allowed_hosts), limit=limit, timeout=30,
+        return github_api.get_sync(url, hosts=tuple(allowed_hosts), limit=limit, timeout=30,
                                       headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck"})
     except egress.EgressRejected as exc:
         raise ReleaseBundleError("download redirected outside trusted hosts or exceeds catalog size limit") from exc
@@ -181,7 +181,7 @@ def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
             limit=MAX_METADATA_BYTES,
         ))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        raise ReleaseBundleError("release metadata could not be loaded") from exc
+        raise ReleaseBundleError("release metadata could not be loaded" + (f" ({github_api.note(exc)})" if github_api.note(exc) else "")) from exc
     if not isinstance(value, dict) or not isinstance(value.get("assets"), list):
         raise ReleaseBundleError("release metadata is invalid")
     return value

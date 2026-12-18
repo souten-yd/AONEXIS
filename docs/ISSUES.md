@@ -479,3 +479,12 @@
 - **試験**: `backend/tests/test_stalled_chat_jobs.py`。
 - **残る危険**: 動いているが返らない道具（今回の取得）は自動では止めず、更新は待ち続ける（診断の「要対応」と待ちの理由の経過で人が気づく）。
 - **担当**: Claude
+
+## [対応済み] GitHub API の認証なし上限（1 時間 60 回）を使い切り、更新の確認が一斉に失敗した（急ぎ）
+- **経緯**: 2026-12-19 0 時ごろ、`./deck.sh release-check` が 7 件不合格（本体の更新の確認・Add-on media-forge/sonic-forge/tale-forge の Release・Strata/Maya-S/Sly-Radiance の更新の確認がいずれも EgressHttpError）。`api.github.com/rate_limit` は remaining 0/60 で、約 3 分後に戻った。
+- **状況**: 本番の自動更新・Add-on の確認・ランタイムの確認・v0.405 の音声（ASR・TTS）の更新の確認が同じ 60 回を分け合っていた。使い切ると更新の確認が黙って失敗し、利用者には「更新なし」と見えうる。残りも原因も、どこにも出なかった。
+- **調べた結果**: GitHub の文書は「304 は上限に数えない」のは **認証つきの場合だけ**。認証なしで実測すると 304 でも remaining が 1 減った。よって ETag だけでは認証なしの節約にならない。
+- **対処**: api.github.com への問い合わせを `web_collector/github_api.get_sync` の 1 か所へ（本体・Add-on・Strata・Maya-S・Sly-Radiance・音声・スキル取得・Companion）。同じ URL の返事をディスクで使い回す（認証なし 10 分）・ETag で再確認・残りと戻る時刻を記録・使い切ったら通信せず「GitHub の問い合わせの上限に当たりました。HH:MM に戻ります」と名前つきで失敗（古い返事があれば 6 時間まで凌ぐ）・設定「GitHub のトークン（任意）」があれば Authorization（上限 5000）。release-check は使い回しをせず原因を表示。診断「GitHub の問い合わせの上限」。
+- **残り**: async の経路（llama の release_assets・ニュース・調査・data_api）は未統合（使い回しは各自。残りの記録に載らない）。
+- **試験**: `backend/tests/test_github_api.py`。
+- **担当**: Claude
