@@ -5,6 +5,11 @@
 - 呼ぶ側の manifest に `delegations`（相手・種類・contribution・理由）を宣言し、管理者が有効化の画面で許可して初めて開く。更新で宣言が増えても、許可し直すまで増えた分は閉じる。許可は設定の Add-on の詳細（エキスパート）で取り消せる。
 - 口は `POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}`。Host の Job の中からだけ。主体は Job の持ち主の利用者で、相手の機能の権限を持たなければ断る。委譲は 1 段だけ（資格と Job の印が更新・Job 作成を越えて残る）。分あたり 30 回。local_only の Job は相手の資格・Job・AI 要求へ引き継がれ下ろせない。ファイルは呼ぶ側の grant の短命な写し（10 分）。監査は両側（本文なし）。
 - 試験 `backend/tests/test_addon_delegation.py`。本番の Add-on（TaleForge・SonicForge）は未接続。相手の Add-on 側が `X-Control-Deck-Local-Only` を守ること自体は相手の実装に依る。設計は docs/design-addon-platform-v2.md「委譲」。
+## 2026-12-18 Knowledge の件数が Noesis を待たない
+
+- 原因: 入口の件数（GET /knowledge/documents の counts）が、Noesis の講座・参照コード・ベンチマーク約 1 万件の一覧を同期で順に読んでいた。落ちていると読めなかった分野を覚えず、要求のたびに時間切れまで待った（本番データで冷え 28.4 秒。手元の DB 側は 0.03 秒）。
+- 直し: `noesis_catalog.rows_nowait()`（覚えを古くてもすぐ返し、裏スレッドで読み直す。読めない分野は 60 秒問い直さない）。応答に `remote: ready/loading/unavailable`。画面は手元の件数を先に出し、Noesis 側は「…」（3 秒おきに取り直し）か「—」。
+- 前後: 件数の API 冷え 約 28 秒 → 0.009 秒、失敗後 毎回時間切れ待ち → 0.005 秒。試験は test_material_kinds.py と e2e knowledge-counts（320・1280px）。
 
 ## 2026-12-16 引用の後方探索で先頭50件の切り捨てを回避（候補）
 

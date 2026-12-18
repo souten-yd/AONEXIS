@@ -55,8 +55,77 @@ def _read_shard(shard: str) -> list[dict]:
     return list(rows.values())
 
 
+FAIL_TTL = 60.0   # 読めなかった分野は、この間は問い直さない（落ちている Noesis を要求のたびに待たない）
+_inflight: set[str] = set()
+_failed: dict[str, float] = {}
+
+
+def _load(shard: str) -> bool:
+    """1 分野を読んで覚える。読めなければ失敗を覚える（古い覚えがあればそのまま残す）。"""
+    try:
+        got = _read_shard(shard)
+    except Exception as exc:  # noqa: BLE001 - Noesis が答えなくても手元の一覧は返す
+        logger.info("Noesis の資料の一覧を読めませんでした（%s）: %s", shard, type(exc).__name__)
+        with _lock:
+            _failed[shard] = time.monotonic()
+        return False
+    with _lock:
+        _cache[shard] = (time.monotonic(), got)
+        _failed.pop(shard, None)
+    return True
+
+
+def _refresh_bg(shard: str) -> None:
+    with _lock:
+        if shard in _inflight:
+            return
+        _inflight.add(shard)
+
+    def run() -> None:
+        try:
+            _load(shard)
+        finally:
+            with _lock:
+                _inflight.discard(shard)
+
+    threading.Thread(target=run, name=f"noesis-catalog-{shard}", daemon=True).start()
+
+
+def rows_nowait() -> tuple[list[dict], str]:
+    """画面用: 待たずに今ある行を返す。(行, 状態)。状態は ready（全分野の覚えがある）・loading（裏で読み込み中）・unavailable（読めなかった・つながっていない）。
+    覚えが古ければ古いまま返して裏で読み直す。読めない分野は FAIL_TTL の間は問い直さない。"""
+    from app.knowledge import federated
+
+    if not federated.enabled():
+        return [], "unavailable"
+    out: list[dict] = []
+    state = "ready"
+    now = time.monotonic()
+    for shard in _shards():
+        with _lock:
+            hit = _cache.get(shard)
+            failed = _failed.get(shard)
+            busy = shard in _inflight
+        recently_failed = bool(failed and now - failed < FAIL_TTL)
+        if hit:
+            out += hit[1]
+            if now - hit[0] >= TTL and not busy and not recently_failed:
+                _refresh_bg(shard)
+            continue
+        if busy:
+            part = "loading"
+        elif recently_failed:
+            part = "unavailable"
+        else:
+            _refresh_bg(shard)
+            part = "loading"
+        if state != "unavailable":
+            state = part
+    return out, state
+
+
 def rows() -> list[dict]:
-    """Noesis の講座・参照コード・ベンチマークの全部の軽い行。つながっていない・失敗は空。"""
+    """Noesis の講座・参照コード・ベンチマークの全部の軽い行（読み終わるまで待つ版。画面は rows_nowait）。つながっていない・失敗は空。"""
     from app.knowledge import federated
 
     if not federated.enabled():
@@ -65,22 +134,22 @@ def rows() -> list[dict]:
     for shard in _shards():
         with _lock:
             hit = _cache.get(shard)
+            failed = _failed.get(shard)
         if hit and time.monotonic() - hit[0] < TTL:
             out += hit[1]
             continue
-        try:
-            got = _read_shard(shard)
-        except Exception as exc:  # noqa: BLE001 - Noesis が答えなくても手元の一覧は返す
-            logger.info("Noesis の資料の一覧を読めませんでした（%s）: %s", shard, type(exc).__name__)
+        if failed and time.monotonic() - failed < FAIL_TTL:
             if hit:
                 out += hit[1]
             continue
-        with _lock:
-            _cache[shard] = (time.monotonic(), got)
-        out += got
+        if _load(shard):
+            out += _cache[shard][1]
+        elif hit:
+            out += hit[1]
     return out
 
 
 def forget() -> None:
     with _lock:
         _cache.clear()
+        _failed.clear()

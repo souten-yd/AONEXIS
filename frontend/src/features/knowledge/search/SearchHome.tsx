@@ -458,8 +458,10 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
 }) {
   const expert = useExpert();
   const recent = useRecentSearches();
-  const overview = useQuery({ queryKey: ["knowledge-search-overview"], queryFn: () => searchApi.overview(8), staleTime: 60_000 });
+  const overview = useQuery({ queryKey: ["knowledge-search-overview"], queryFn: () => searchApi.overview(8), staleTime: 60_000,
+    refetchInterval: (q) => (q.state.data?.remote === "loading" ? 3_000 : false) });   // 講座などの件数（Noesis）は裏で読む。出来次第取り直す
   const data = overview.data;
+  const pendingRemote = (id: LibraryCategory) => data && data.remote !== "ready" && NOESIS_ONLY.includes(id as MaterialKind) && !data.counts[id];
   // 例の番号は、手元に実在する番号へ差し替える（押して 0 件にならないように）
   const real = (kind: "patent" | "standard") => data?.recent.find((hit) => hit.kind === kind && hit.number)?.number;
   const examples = EXAMPLES.map((ex) => (ex.kind === "word" ? ex : { ...ex, query: real(ex.kind) ?? ex.query }))
@@ -509,12 +511,13 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
           </p>
         ) : (
           <ul className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            {CATEGORIES.filter(([id]) => !data || data.total === 0 || data.counts[id] > 0).map(([id, label]) => (
+            {CATEGORIES.filter(([id]) => !data || data.total === 0 || data.counts[id] > 0 || pendingRemote(id)).map(([id, label]) => (
               <li key={id}>
                 <button type="button" onClick={() => onBrowse(id)} aria-label={data ? `${label} ${data.counts[id] ?? 0} 件の一覧を開く` : `${label}の一覧を開く`}
                   className={`flex min-h-12 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-left transition hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 ${data && !data.counts[id] ? "opacity-60" : ""}`}>
                   <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
-                  {data ? <span className="num text-base font-semibold">{(data.counts[id] ?? 0).toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
+                  {pendingRemote(id) ? <span data-testid={`count-pending-${id}`} className="num text-base font-semibold text-zinc-400">{data?.remote === "loading" ? "…" : "—"}</span>
+                    : data ? <span className="num text-base font-semibold">{(data.counts[id] ?? 0).toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
                   <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
                 </button>
               </li>
