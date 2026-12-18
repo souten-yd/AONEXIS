@@ -457,24 +457,26 @@ OWNER_SCHEMA = _obj({"items": {"type": "array", "maxItems": MAX_N, "items": _obj
     "name": {"type": "string", "maxLength": 80}, "owner": {"type": "string", "maxLength": 80},
     "domains": {"type": "array", "maxItems": 2, "items": {"type": "string", "maxLength": 80}},
     "type": {"type": "string", "enum": list(SOURCE_TYPES)},
-    "paper_query": {"type": "string", "maxLength": 100}}, ["name", "owner", "domains", "type", "paper_query"])}}, ["items"])
+    "paper_query": {"type": "string", "maxLength": 100},
+    "terms": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 30}}}, ["name", "owner", "domains", "type", "paper_query", "terms"])}}, ["items"])
 OWNER_SYSTEM = (
     "表に並べる各対象について、その事実を最も確かに載せている原典（一次資料）の持ち主と、その公式サイトのドメインを答える。"
     "型の考え方: 製品・サービス=作った会社の公式サイト／法令・制度=制定した政府・規制当局・官報／論文・研究=出版元・arXiv・DOI の置き場／"
     "ソフトウェア・規格=公式の文書サイトか github.com の公式の組織。報道・比較サイト・販売店・個人のブログは原典ではない。"
     "owner=持ち主の名前、domains=ドメイン（host か host/path・最大 2 個・https:// は付けない。知らない・自信が無いときは空配列。作らない）、"
     "type=product|law|paper|software|other。方式・手法・理論・現象のように特定の持ち主が無い対象は type=paper（原典は論文）にし、domains は空にする。"
-    "paper_query=type が paper のとき、論文の検索（arXiv・OpenAlex）に使う英語の検索語（対象と問いの分野を含め 8 語以内）。それ以外は空。対象の名前は与えた通りに name へ写す。"
-    'JSON だけ: {"items":[{"name":"","owner":"","domains":[""],"type":"product","paper_query":""}]}'
+    "paper_query=type が paper のとき、論文の検索（arXiv・OpenAlex）に使う英語の検索語（対象と問いの分野を含め 8 語以内）。それ以外は空。"
+    "terms=原典の本文に出る言語（英語の原典なら英語）での、与えた比べる項目に当たる語や言い回し（各 1〜3 語・最大 10 個。長い原典から該当箇所を探すのに使う。原典が日本語なら項目名のままでよい）。対象の名前は与えた通りに name へ写す。"
+    'JSON だけ: {"items":[{"name":"","owner":"","domains":[""],"type":"product","paper_query":"","terms":[""]}]}'
 )
 
 
-async def resolve_owners(query: str, entities: list[dict], kind: str, complete: Complete, errors: list[str]) -> dict:
+async def resolve_owners(query: str, entities: list[dict], kind: str, complete: Complete, errors: list[str], attributes: list[dict] | None = None) -> dict:
     """対象ごとに原典の持ち主・ドメイン・種類を決め、entity["official"]・["owner"]・["source_type"] に入れる（1 回の LLM 呼び出し）。
     ドメインは LLM の推定にすぎない。当たっているかは、そのドメインに絞った検索（site:）に結果が返るかで fill_entity が確かめる。"""
     stats = {"resolved": 0, "with_domain": 0}
     listing = "\n".join(f"- {e['name']}" for e in entities)
-    data = await call_json(complete, "compare_owner", OWNER_SCHEMA, OWNER_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n対象:\n{listing}", JSON_TOKENS, errors)
+    data = await call_json(complete, "compare_owner", OWNER_SCHEMA, OWNER_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n比べる項目: {'・'.join(a['name'] for a in attributes or [])}\n対象:\n{listing}", JSON_TOKENS, errors)
     by_name = {_norm(str(i.get("name"))): i for i in (data.get("items", []) if isinstance(data, dict) and isinstance(data.get("items"), list) else []) if isinstance(i, dict)}
     for e in entities:
         item = by_name.get(_norm(e["name"]))
@@ -485,6 +487,7 @@ async def resolve_owners(query: str, entities: list[dict], kind: str, complete: 
         e["owner"] = str(item.get("owner") or "")[:80]
         e["source_type"] = item.get("type") if item.get("type") in SOURCE_TYPES else "other"
         e["paper_query"] = str(item.get("paper_query") or "").strip()[:100]
+        e["terms"] = [str(t)[:30] for t in item.get("terms", []) if isinstance(t, str) and t.strip()][:10]
         e["official"] = list(dict.fromkeys(d.strip().casefold() for d in item.get("domains", []) if isinstance(d, str) and domain_host(d)))[:2]
         stats["with_domain"] += bool(e["official"])
     return stats
@@ -642,8 +645,11 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
     official = [d for d in entity.get("official", []) if domain_host(d)]
     owner = entity.get("owner", "")
     # 原典を先に探す: ①持ち主のドメインに絞った検索（site:）②持ち主の名前を入れた一般の検索。当たらなければ従来の語へ戻る
-    queries = [f"site:{domain_host(d)} {name} {specs}" for d in official[:1]]
-    queries += [f"{owner} {name} 公式 {specs}".replace("  ", " ") if owner else f"{name} 公式 {specs}", f"{name} {rest or specs}"]
+    # 「日本」「EU」のように名前だけでは主題が決まらない対象（国・手法など）のため、問いの絞りの語（無ければ問いの冒頭）を足す。名前に含まれていれば足さない
+    topic = (constraint or re.split(r"[。\n]", query.strip(), 1)[0])[:30]
+    topic = "" if topic and topic in name else topic
+    queries = [f"site:{domain_host(d)} {name} {topic} {specs}".replace("  ", " ") for d in official[:1]]
+    queries += [f"{owner} {name} {topic} 公式 {specs}".replace("  ", " ") if owner else f"{name} {topic} 公式 {specs}".replace("  ", " "), f"{name} {rest or specs}"]
     queries = queries[:PER_ENTITY_QUERIES + (1 if official else 0)]
     results: list[dict] = list(entity["evidence"])
     for q, batch in zip(queries, await asyncio.gather(*(_safe(web_search, q, 6) for q in queries))):
@@ -681,7 +687,7 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
             if sum(p["weight"] >= 4 for p in [*pages, *got]) >= MAX_OFFICIAL_PAGES and source_weight(entity, r) >= 4:
                 continue        # 原典の資料で枠を使い切らない（長い法令・仕様書の冒頭だけを読んで、ほかの資料を取り逃がさないため）
             try:
-                text = best_window(await fetch(str(r["url"]), PAGE_CHARS * FETCH_WINDOW), [name, *[a["name"] for a in attributes]], PAGE_CHARS)
+                text = best_window(await fetch(str(r["url"]), PAGE_CHARS * FETCH_WINDOW), [name, *entity.get("terms", []), *[a["name"] for a in attributes]], PAGE_CHARS)
             except Exception as exc:  # noqa: BLE001
                 out["errors"].append(f"{name}: 本文の取得に失敗 {host}（{type(exc).__name__}）")
                 continue
@@ -810,7 +816,7 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
         return {"skipped_reason": "no_entities", "table": None, "sources": [], "stats": stats, "scope": scope}
     emit("compare_attrs", f"比べる項目を決める（対象 {len(entities)} 件）", entities=[e["name"] for e in entities])
     attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"], scope.get("unit", ""), criteria)
-    stats["owners"] = await resolve_owners(query, entities, scope["kind"], complete, stats["errors"])
+    stats["owners"] = await resolve_owners(query, entities, scope["kind"], complete, stats["errors"], attributes)
     sem = asyncio.Semaphore(PARALLEL)
     done = 0
 

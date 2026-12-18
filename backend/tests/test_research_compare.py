@@ -558,7 +558,7 @@ def test_owner_domain_is_searched_first_with_site_and_official_page_wins_over_me
     stats = run(rc.resolve_owners("q", entities, "製品", _owner_complete([{"name": "ダイキン", "owner": "ダイキン工業", "domains": ["https://daikin.test/", "bad domain"], "type": "product"}]), []))
     assert stats == {"resolved": 1, "with_domain": 1} and entities[0]["official"] == ["https://daikin.test/"] and entities[0]["source_type"] == "product"
     res = _fill(entities[0], web2, fetch2)
-    assert qs[0] == "site:daikin.test ダイキン 冷房能力 APF" and "ダイキン工業" in qs[1]
+    assert qs[0].startswith("site:daikin.test ダイキン ") and "冷房能力 APF" in qs[0] and "ダイキン工業" in qs[1]
     assert fetched[0] == "https://www.daikin.test/spec"           # 持ち主のサイトを先に取る（報道より前）
 
 
@@ -592,8 +592,9 @@ def test_law_and_paper_use_the_same_rule_and_papers_use_academic_search():
     res = _fill(paper, web2, fetch2, academic_search=acad)
     assert any(s.startswith("academic:") for s in seen) and res["search_calls"] >= 3
     law = [{"name": "EU AI Act", "aliases": [], "evidence": []}]
-    run(rc.resolve_owners("q", law, "法令", _owner_complete([{"name": "EU AI Act", "owner": "欧州委員会", "domains": ["eur-lex.europa.eu"], "type": "law"}]), []))
+    run(rc.resolve_owners("q", law, "法令", _owner_complete([{"name": "EU AI Act", "owner": "欧州委員会", "domains": ["eur-lex.europa.eu"], "type": "law", "terms": ["penalties", "fines", "entry into force"]}]), []))
     assert law[0]["official"] == ["eur-lex.europa.eu"] and law[0]["source_type"] == "law"
+    assert law[0]["terms"] == ["penalties", "fines", "entry into force"]       # 英語の原典から該当箇所を探す語
 
 
 def test_run_compare_reports_official_cells_and_domains():
@@ -639,3 +640,19 @@ def test_official_pages_do_not_use_up_all_fetch_slots():
     e = {"name": "日本", "aliases": [], "evidence": [], "official": ["gov.test"], "source_type": "law"}
     _fill(e, web2, fetch2)
     assert sum("gov.test" in u for u in fetched[:3]) <= rc.MAX_OFFICIAL_PAGES and "https://media.test/a" in fetched[:3]
+
+
+def test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it():
+    """名前が「日本」だけだと、公式サイトの検索が民法などへ流れた（2026-12-18 実測）。問いの絞りの語を足す。"""
+    qs = []
+
+    async def web2(q, limit):
+        qs.append(q)
+        return []
+
+    async def fetch2(url, limit):
+        return ""
+
+    e = {"name": "日本", "aliases": [], "evidence": [], "official": ["elaws.test"], "source_type": "law"}
+    _fill(e, web2, fetch2, constraint="日本・米国・EUの生成AI規制")
+    assert qs[0].startswith("site:elaws.test 日本 日本・米国・EUの生成AI規制")
