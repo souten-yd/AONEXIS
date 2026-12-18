@@ -21,8 +21,8 @@ from app.addons import execution
 
 SONIC = "sonic-forge"
 MEDIA = "media-forge"
-SONIC_ASSET = "/addon/v1/assets/{id}/content"
-MEDIA_ASSET = "/api/v1/assets/{id}/content"
+SONIC_ASSET = execution.ASSET_CONTENT_PATHS[SONIC]
+MEDIA_ASSET = execution.ASSET_CONTENT_PATHS[MEDIA]
 
 
 def availability(permissions: set[str], *, image: bool = False) -> str | None:

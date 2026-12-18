@@ -31,6 +31,9 @@ FETCH_PER_ENTITY = 3
 PAGE_CHARS = 6000
 PARALLEL = 4
 UNKNOWN = "不明"
+# 一般の Web の検索エンジン（ニュース・学術を含めない）。2026-12-18 実測: 既定の general は duckduckgo（CAPTCHA・時間切れ）と google cse
+# （Google の上限で「Suspended: too many requests」）だけで、止まると 0 件になる。bing・yahoo は名指しすれば止まらず、持ち主の公式ページが出た。
+GENERAL_ENGINES = "bing,yahoo"
 MIN_QUOTE, MAX_QUOTE = 4, 240
 
 Complete = Callable[..., Awaitable[str]]
@@ -134,10 +137,33 @@ REVIEW_WORDS = ("レビュー", "review", "評価", "口コミ", "比較")
 OFFICIAL_WORDS = ("公式", "official", "製品情報", "仕様", "specification", "spec")
 
 
+# 種類を問わず原典になりやすいホスト（政府・国際機関・大学・論文の置き場）。分野の決め打ちではなく、ホスト名の型だけで見る
+PRIMARY_HOST_RE = re.compile(r"(\.gov(\.[a-z]{2})?|\.go\.[a-z]{2}|\.lg\.jp|\.europa\.eu|\.int|\.edu|\.ac\.[a-z]{2})$|^(arxiv\.org|doi\.org|eur-lex\.europa\.eu|github\.com|openalex\.org)$")
+
+
+def domain_host(domain: str) -> str:
+    """LLM が挙げた原典の場所（host か host/path）から host だけ取り出す。形が違えば空。"""
+    d = re.sub(r"^https?://", "", str(domain or "").strip().casefold()).split("/")[0].strip(".")
+    return d if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d) else ""
+
+
+def is_owner_host(host: str, official: list[str]) -> bool:
+    """持ち主の域名（サブドメインを含む）に当たるホストか。"""
+    host = str(host or "").casefold()
+    return bool(host) and any(host == h or host.endswith("." + h) for h in map(domain_host, official) if h)
+
+
+def is_official_host(host: str, official: list[str]) -> bool:
+    """原典のホストか: 持ち主の域名に当たる、または政府・論文など原典の型のホスト。"""
+    return is_owner_host(host, official) or PRIMARY_HOST_RE.search(str(host or "").casefold()) is not None
+
+
 def source_weight(entity: dict, result: dict) -> int:
-    """公式の仕様ページ(3)・価格の比較(2)・レビュー(1)・その他(0) の順に重みを付ける。"""
+    """持ち主・原典のホスト(4)・公式の仕様ページ(3)・価格の比較(2)・レビュー(1)・その他(0) の順に重みを付ける。"""
     url, host = str(result.get("url") or ""), _host(result.get("url"))
     text = f"{result.get('title') or ''} {result.get('snippet') or ''}".casefold()
+    if is_official_host(host, entity.get("official") or []):
+        return 4
     names = [_norm(x) for x in [entity.get("name", ""), *entity.get("aliases", [])] if len(_norm(x)) >= 2]
     ascii_tokens = [t for t in (re.sub(r"[^a-z0-9]", "", x) for x in names) if len(t) >= 3]
     # 公式: ホスト名に対象の英字名が入る、または「公式・仕様」の語と対象名が同じ題・要約に出る
@@ -424,6 +450,49 @@ async def decide_attributes(query: str, kind: str, complete: Complete, errors: l
     return attrs
 
 
+# ---- 2b. 原典の持ち主の特定（種類を問わない汎用の規則） ----
+
+SOURCE_TYPES = ("product", "law", "paper", "software", "other")
+OWNER_SCHEMA = _obj({"items": {"type": "array", "maxItems": MAX_N, "items": _obj({
+    "name": {"type": "string", "maxLength": 80}, "owner": {"type": "string", "maxLength": 80},
+    "domains": {"type": "array", "maxItems": 2, "items": {"type": "string", "maxLength": 80}},
+    "type": {"type": "string", "enum": list(SOURCE_TYPES)},
+    "paper_query": {"type": "string", "maxLength": 100},
+    "terms": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 30}}}, ["name", "owner", "domains", "type", "paper_query", "terms"])}}, ["items"])
+OWNER_SYSTEM = (
+    "表に並べる各対象について、その事実を最も確かに載せている原典（一次資料）の持ち主と、その公式サイトのドメインを答える。"
+    "型の考え方: 製品・サービス=作った会社の公式サイト／法令・制度=制定した政府・規制当局・官報／論文・研究=出版元・arXiv・DOI の置き場／"
+    "ソフトウェア・規格=公式の文書サイトか github.com の公式の組織。報道・比較サイト・販売店・個人のブログは原典ではない。"
+    "owner=持ち主の名前、domains=ドメイン（host か host/path・最大 2 個・https:// は付けない。知らない・自信が無いときは空配列。作らない）、"
+    "type=product|law|paper|software|other。方式・手法・理論・現象のように特定の持ち主が無い対象は type=paper（原典は論文）にし、domains は空にする。"
+    "paper_query=type が paper のとき、論文の検索（arXiv・OpenAlex）に使う英語の検索語（対象と問いの分野を含め 8 語以内）。それ以外は空。"
+    "terms=原典の本文に出る言語（英語の原典なら英語）での、与えた比べる項目に当たる語や言い回し（各 1〜3 語・最大 10 個。長い原典から該当箇所を探すのに使う。原典が日本語なら項目名のままでよい）。対象の名前は与えた通りに name へ写す。"
+    'JSON だけ: {"items":[{"name":"","owner":"","domains":[""],"type":"product","paper_query":"","terms":[""]}]}'
+)
+
+
+async def resolve_owners(query: str, entities: list[dict], kind: str, complete: Complete, errors: list[str], attributes: list[dict] | None = None) -> dict:
+    """対象ごとに原典の持ち主・ドメイン・種類を決め、entity["official"]・["owner"]・["source_type"] に入れる（1 回の LLM 呼び出し）。
+    ドメインは LLM の推定にすぎない。当たっているかは、そのドメインに絞った検索（site:）に結果が返るかで fill_entity が確かめる。"""
+    stats = {"resolved": 0, "with_domain": 0}
+    listing = "\n".join(f"- {e['name']}" for e in entities)
+    data = await call_json(complete, "compare_owner", OWNER_SCHEMA, OWNER_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n比べる項目: {'・'.join(a['name'] for a in attributes or [])}\n対象:\n{listing}", JSON_TOKENS, errors)
+    by_name = {_norm(str(i.get("name"))): i for i in (data.get("items", []) if isinstance(data, dict) and isinstance(data.get("items"), list) else []) if isinstance(i, dict)}
+    for e in entities:
+        item = by_name.get(_norm(e["name"]))
+        e.setdefault("official", [])
+        if not item:
+            continue
+        stats["resolved"] += 1
+        e["owner"] = str(item.get("owner") or "")[:80]
+        e["source_type"] = item.get("type") if item.get("type") in SOURCE_TYPES else "other"
+        e["paper_query"] = str(item.get("paper_query") or "").strip()[:100]
+        e["terms"] = [str(t)[:30] for t in item.get("terms", []) if isinstance(t, str) and t.strip()][:10]
+        e["official"] = list(dict.fromkeys(d.strip().casefold() for d in item.get("domains", []) if isinstance(d, str) and domain_host(d)))[:2]
+        stats["with_domain"] += bool(e["official"])
+    return stats
+
+
 # ---- 3. 枠を埋める ----
 
 EXTRACT_SYSTEM = (
@@ -500,6 +569,47 @@ def verify_cells(raw_cells: dict, attributes: list[dict], texts: dict[int, str],
     return cells, count
 
 
+def general_only(web_search: Search) -> Search:
+    """検索エンジンを一般の Web 用（GENERAL_ENGINES）に絞って探す検索に包む（2026-12-18 実測: 既定の general,science,news ではニュース・
+    プレスリリースが上位を占め、公式の仕様ページが出ない。ニュースを外した一般の Web なら同じ語で持ち主の公式サイトが上位に出た）。
+    engines を受け取れる検索（chat_router の web_search）にだけ渡す。受け取れない検索はそのまま使う。"""
+    import inspect
+
+    try:
+        accepts = "engines" in inspect.signature(web_search).parameters
+    except (TypeError, ValueError):
+        accepts = False
+    if not accepts:
+        return web_search
+
+    async def search(query: str, limit: int) -> list[dict]:
+        return await web_search(query, limit, engines=GENERAL_ENGINES)   # type: ignore[call-arg]
+
+    return search
+
+
+async def _default_academic(query: str, limit: int) -> list[dict]:
+    """論文の対象の学術検索。調査の学術検索と同じ入口（external_search.federated: arXiv・OpenAlex）を使う。"""
+    from app.workflows import external_search as ext
+
+    return (await ext.federated(query, limit)).get("results", [])
+
+
+def best_window(text: str, terms: list[str], size: int) -> str:
+    """長い本文から、項目の語（項目名・対象名）が最も多く出る size 字の範囲を選ぶ（先頭は目次・前文のことが多い）。語が 1 つも出なければ先頭。"""
+    if len(text) <= size:
+        return text
+    norm_terms = [t for t in dict.fromkeys(_norm(x) for x in terms) if len(t) >= 2]
+    step = max(size // 3, 1)
+    best, best_score = 0, -1
+    for start in range(0, len(text) - size + step, step):
+        chunk = _norm(text[start:start + size])
+        score = sum(chunk.count(t) for t in norm_terms)
+        if score > best_score:
+            best, best_score = start, score
+    return text[best:best + size] if best_score > 0 else text[:size]
+
+
 async def _safe(fn, *args) -> list[dict]:
     try:
         return [r for r in await fn(*args) if isinstance(r, dict)]
@@ -519,10 +629,13 @@ def merge_page_cells(per_page: list[dict], attributes: list[dict]) -> dict:
 MIN_FILLED = 2            # 表に残す行は、少なくともこの数の枠が埋まっていること
 MAX_UNKNOWN = 0.4          # 不明の割合がこれを超えるあいだ、次の資料を取り寄せて足りない項目だけ抜き直す
 FETCH_ROUNDS = 2
+FETCH_TIMEOUT = 60         # 1 資料の取得の上限（秒）。大きな PDF・応答しないサイトで調べ全体が止まらないように
+MAX_OFFICIAL_PAGES = 2     # 1 つの対象で本文を取る原典の資料の上限（残りの枠は他の資料）
+FETCH_WINDOW = 5           # 取得する長さ（PAGE_CHARS の倍数）。長い資料は、項目の語が多く出る一続きの範囲を抜き取りに渡す
 
 
 async def fill_entity(entity: dict, attributes: list[dict], query: str, complete: Complete, web_search: Search, fetch: Fetch, today: str,
-                      constraint: str = "") -> dict:
+                      constraint: str = "", academic_search: Search | None = None) -> dict:
     """1 つの対象の枠を埋める。公式の資料を優先して本文を取り、1 ページずつ抜き取って（空の返事・長い入力を避ける）合わせる。
     不明が多いあいだは次の資料を取り寄せ、足りない項目だけを抜き直す（最大 FETCH_ROUNDS 回）。対象の名前が本文に無い資料は使わない。
     返す: {cells, sources:[{key,title,url,text}], count, search_calls, errors}。"""
@@ -530,10 +643,23 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
     constraint_note = f"絞り: {constraint}\n" if constraint else ""
     specs = " ".join(a["name"] for a in attributes[:3])
     rest = " ".join(a["name"] for a in attributes[3:6])
-    queries = [f"{name} 公式 {specs}", f"{name} {rest or specs}", f"{name} 比較 解説 最新"][:PER_ENTITY_QUERIES]
+    official = [d for d in entity.get("official", []) if domain_host(d)]
+    owner = entity.get("owner", "")
+    # 原典を先に探す: ①持ち主のドメインに絞った検索（site:）②持ち主の名前を入れた一般の検索。当たらなければ従来の語へ戻る
+    # 「日本」「EU」のように名前だけでは主題が決まらない対象（国・手法など）のため、問いの絞りの語（無ければ問いの冒頭）を足す。名前に含まれていれば足さない
+    topic = (constraint or re.split(r"[。\n]", query.strip(), 1)[0])[:30]
+    topic = "" if topic and topic in name else topic
+    queries = [f"site:{domain_host(d)} {name} {topic} {specs}".replace("  ", " ") for d in official[:1]]
+    queries += [f"{owner} {name} {topic} 公式 {specs}".replace("  ", " ") if owner else f"{name} {topic} 公式 {specs}".replace("  ", " "), f"{name} {rest or specs}"]
+    queries = queries[:PER_ENTITY_QUERIES + (1 if official else 0)]
     results: list[dict] = list(entity["evidence"])
-    for batch in await asyncio.gather(*(_safe(web_search, q, 6) for q in queries)):
+    for q, batch in zip(queries, await asyncio.gather(*(_safe(web_search, q, 6) for q in queries))):
         results.extend(batch)
+    if official and not any(is_official_host(_host(r.get("url")), official[:1]) for r in results if r not in entity["evidence"]):
+        entity["official"] = []         # site: に当たりが 1 件も無い（ドメインの推定が外れた）。公式とは扱わない
+    if entity.get("source_type") == "paper" and academic_search is not None:
+        # 論文は学術検索（OpenAlex など）の入口を使う。題と要約は英語が多く対象の日本語名が本文に無いので、名前の照合は免除する（検索語で選んだ論文）
+        results.extend({**r, "_academic": True} for r in await _safe(academic_search, entity.get("paper_query") or f"{name} {specs}", 5))
     ranked: list[dict] = []
     seen: set[str] = set()
     for r in sorted(results, key=lambda r: -source_weight(entity, r)):
@@ -542,9 +668,12 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
             seen.add(k)
             ranked.append(r)
     out = {"cells": {a["name"]: unknown_cell() for a in attributes}, "sources": [], "count": {"kept": 0, "unknown": len(attributes), "dropped_fabricated": 0},
-           "search_calls": len(queries), "errors": [], "hosts": [], "empty_replies": 0}
+           "search_calls": len(queries) + (1 if entity.get("source_type") == "paper" and academic_search else 0), "errors": [], "hosts": [], "empty_replies": 0}
     # 本文に対象の名前（先頭の 1 語・名前全体・別名のどれか）が出る資料だけを使う
     keys = [k for k in (maker_of(name), _norm(name), *[_norm(a) for a in entity.get("aliases", [])]) if k]
+    # 法令・論文・方式などの原典は、対象の名前（日本・EU など）が原典の言語（Japan・European Union など）では本文に出ない。
+    # 持ち主のドメインの資料に限り名前の照合を免除する（製品・ソフトウェアは型番違いの別の物を混ぜないため免除しない。値は抜き書きの照合が守る）
+    relaxed = entity.get("source_type") in ("law", "paper", "other")
     cursor = 0
     pages: list[dict] = []
     per_page: list[dict] = []
@@ -556,8 +685,10 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
             r = ranked[cursor]
             cursor += 1
             host = _host(r["url"])
+            if sum(p["weight"] >= 4 for p in [*pages, *got]) >= MAX_OFFICIAL_PAGES and source_weight(entity, r) >= 4:
+                continue        # 原典の資料で枠を使い切らない（長い法令・仕様書の冒頭だけを読んで、ほかの資料を取り逃がさないため）
             try:
-                text = await fetch(str(r["url"]), PAGE_CHARS)
+                text = best_window(await asyncio.wait_for(fetch(str(r["url"]), PAGE_CHARS * FETCH_WINDOW), FETCH_TIMEOUT), [name, *entity.get("terms", []), *[a["name"] for a in attributes]], PAGE_CHARS)
             except Exception as exc:  # noqa: BLE001
                 out["errors"].append(f"{name}: 本文の取得に失敗 {host}（{type(exc).__name__}）")
                 continue
@@ -565,7 +696,7 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
                 out["errors"].append(f"{name}: 本文なし {host}（拒否・ログイン・JS だけのページの可能性）")
             elif len(text) < 80:
                 out["errors"].append(f"{name}: 本文が短い {host}（{len(text)} 字・JS だけの可能性）")
-            elif keys and not any(k in _norm(text) for k in keys):
+            elif keys and not r.get("_academic") and not (relaxed and is_owner_host(host, entity.get("official", []))) and not any(k in _norm(text) for k in keys):
                 out["errors"].append(f"{name}: 本文に対象の名前が無い {host}（使わない）")
             else:
                 got.append({"key": _src_key(r["url"]), "title": str(r.get("title") or r["url"])[:300], "url": str(r["url"]), "text": text,
@@ -668,7 +799,7 @@ def blocked(label: str = "比べる（表）の調査") -> str:
 
 async def run_compare(query: str, *, complete: Complete, web_search: Search, page_fetch: Fetch, emit: Emit | None = None,
                       n: int = DEFAULT_N, today: str | None = None, seed_queries: list[str] | None = None,
-                      criteria: list[str] | None = None, assumptions: list[str] | None = None) -> dict:
+                      criteria: list[str] | None = None, assumptions: list[str] | None = None, academic_search: Search | None = None) -> dict:
     """比べる段の本体。返す: {skipped_reason, table, sources, entities_stats, assessment_input...}。
     table が None なら表は作れなかった（理由は skipped_reason）。"""
     emit = emit or (lambda *a, **k: None)
@@ -677,19 +808,23 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
     reason = blocked()
     if reason:
         return {"skipped_reason": reason, "table": None, "sources": [], "stats": {}}
+    web_search = general_only(web_search)
+    if academic_search is None:
+        academic_search = _default_academic
     emit("compare_scope", "対象を洗い出す")
     entities, scope, stats = await pick_entities(query, complete, web_search, n, emit, seed_queries, assumptions)
     if not entities:
         return {"skipped_reason": "no_entities", "table": None, "sources": [], "stats": stats, "scope": scope}
     emit("compare_attrs", f"比べる項目を決める（対象 {len(entities)} 件）", entities=[e["name"] for e in entities])
     attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"], scope.get("unit", ""), criteria)
+    stats["owners"] = await resolve_owners(query, entities, scope["kind"], complete, stats["errors"], attributes)
     sem = asyncio.Semaphore(PARALLEL)
     done = 0
 
     async def one(entity: dict) -> dict:
         nonlocal done
         async with sem:
-            res = await fill_entity(entity, attributes, query, complete, web_search, page_fetch, today, scope.get("constraint", ""))
+            res = await fill_entity(entity, attributes, query, complete, web_search, page_fetch, today, scope.get("constraint", ""), academic_search)
         done += 1
         emit("compare_fill", f"{entity['name']}を調べる（{done}/{len(entities)}）", done=done, total=len(entities))
         return res
@@ -713,5 +848,8 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
         stats["empty_replies"] = stats.get("empty_replies", 0) + f.get("empty_replies", 0)
     stats["errors"] = stats["errors"][:40]
     stats.update(totals)
+    # 原典から取れた値の数（持ち主のドメイン・政府・論文などの型のホスト）。診断・評価で「原典に届いたか」を見る
+    stats["official_cells"] = sum(is_official_host(_host(c["source_key"]), e.get("official", [])) for e, f in zip(entities, filled) for c in f["cells"].values() if c["source_key"])
+    stats["official_domains"] = {e["name"]: e.get("official", []) for e in entities}
     table = {"entities": [e["name"] for e in entities], "attributes": attributes, "cells": cells}
     return {"skipped_reason": "", "table": table, "sources": list(sources.values()), "stats": stats, "scope": scope}

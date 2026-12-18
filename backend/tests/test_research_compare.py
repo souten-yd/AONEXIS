@@ -494,3 +494,181 @@ def test_sparse_rows_are_dropped_from_the_table_and_recorded():
 
     res = run(rc.run_compare("q", complete=complete, web_search=web4, page_fetch=fetch4))
     assert res["table"]["entities"] == ["A国", "B国"] and res["stats"]["dropped_sparse_entities"] == ["C国"]
+
+
+# ---- 原典（持ち主のドメイン）へ届く（2026-12-18 利用者「原典に届かず不明が多い」・製品に限らず法令・論文・ソフトウェアでも効くこと） ----
+
+def test_official_host_rule_is_by_host_shape_not_by_field():
+    assert rc.domain_host("https://www.ac.daikin.co.jp/x") == "www.ac.daikin.co.jp" and rc.domain_host("github.com/org") == "github.com"
+    assert rc.domain_host("not a domain") == "" and rc.domain_host("") == ""
+    assert rc.is_official_host("www.ac.daikin.co.jp", ["daikin.co.jp"])          # 持ち主の域名（サブドメイン込み）
+    assert not rc.is_official_host("evildaikin.co.jp", ["daikin.co.jp"])          # 文字列の部分一致では通さない
+    assert rc.is_official_host("eur-lex.europa.eu", []) and rc.is_official_host("www.meti.go.jp", []) and rc.is_official_host("arxiv.org", [])
+    assert not rc.is_official_host("kaden.watch.impress.co.jp", ["daikin.co.jp"])
+    assert rc.source_weight({"name": "X", "aliases": [], "official": ["maker.test"]}, {"url": "https://spec.maker.test/a", "title": "", "snippet": ""}) == 4
+
+
+def test_general_only_passes_categories_only_to_searches_that_accept_it():
+    got = []
+
+    async def with_cat(q, limit, categories="", engines=""):
+        got.append(engines)
+        return []
+
+    async def without(q, limit):
+        got.append("plain")
+        return []
+
+    run(rc.general_only(with_cat)("q", 3))
+    run(rc.general_only(without)("q", 3))
+    assert got == [rc.GENERAL_ENGINES, "plain"]            # ニュースを外し、止まりにくい一般の Web の検索エンジンを名指しする
+
+
+def _owner_complete(items):
+    inner = make_complete()
+
+    async def complete(messages, **kw):
+        if messages[0]["content"] == rc.OWNER_SYSTEM:
+            return json.dumps({"items": items})
+        return await inner(messages, **kw)
+    return complete
+
+
+def _fill(entity, web_fn, fetch_fn, **kw):
+    attrs = [{"name": "冷房能力", "unit": "kW", "compare": "higher_better"}, {"name": "APF", "unit": "", "compare": "higher_better"}]
+    return run(rc.fill_entity(entity, attrs, "q", make_complete(), web_fn, fetch_fn, "2026-12-18", **kw))
+
+
+def test_owner_domain_is_searched_first_with_site_and_official_page_wins_over_media():
+    qs = []
+
+    async def web2(q, limit):
+        qs.append(q)
+        if q.startswith("site:daikin.test"):
+            return [{"title": "仕様", "url": "https://www.daikin.test/spec", "snippet": "ダイキン"}]
+        return [{"title": "ニュース ダイキン 新製品", "url": "https://news.test/a", "snippet": "ダイキン"}]
+
+    fetched = []
+
+    async def fetch2(url, limit):
+        fetched.append(url)
+        return ("ダイキン うるさらX 冷房能力 2.8kW APF 7.6。" + "補足。" * 30)[:limit]
+
+    entities = [{"name": "ダイキン", "aliases": [], "evidence": []}]
+    stats = run(rc.resolve_owners("q", entities, "製品", _owner_complete([{"name": "ダイキン", "owner": "ダイキン工業", "domains": ["https://daikin.test/", "bad domain"], "type": "product"}]), []))
+    assert stats == {"resolved": 1, "with_domain": 1} and entities[0]["official"] == ["https://daikin.test/"] and entities[0]["source_type"] == "product"
+    res = _fill(entities[0], web2, fetch2)
+    assert qs[0].startswith("site:daikin.test ダイキン ") and "冷房能力 APF" in qs[0] and "ダイキン工業" in qs[1]
+    assert fetched[0] == "https://www.daikin.test/spec"           # 持ち主のサイトを先に取る（報道より前）
+
+
+def test_unverified_owner_domain_is_dropped_when_site_search_returns_nothing():
+    async def web2(q, limit):
+        return [] if q.startswith("site:") else [{"title": "ダイキン", "url": "https://media.test/a", "snippet": "ダイキン"}]
+
+    async def fetch2(url, limit):
+        return "ダイキン 冷房能力 2.8kW APF 7.6。" + "補足。" * 30
+
+    e = {"name": "ダイキン", "aliases": [], "evidence": [], "official": ["hallucinated.test"]}
+    _fill(e, web2, fetch2)
+    assert e["official"] == []                    # LLM の推定が外れたドメインを公式扱いにしない（当たりは site: の結果で確かめる）
+
+
+def test_law_and_paper_use_the_same_rule_and_papers_use_academic_search():
+    seen = []
+
+    async def web2(q, limit):
+        seen.append(q)
+        return []
+
+    async def acad(q, limit):
+        seen.append("academic:" + q)
+        return [{"title": "量子 論文", "url": "https://doi.test/x", "snippet": "量子"}]
+
+    async def fetch2(url, limit):
+        return "量子 忠実度 99.9% を達成した。冷房能力 なし。" + "補足。" * 30
+
+    paper = {"name": "量子", "aliases": [], "evidence": [], "official": [], "source_type": "paper"}
+    res = _fill(paper, web2, fetch2, academic_search=acad)
+    assert any(s.startswith("academic:") for s in seen) and res["search_calls"] >= 3
+    law = [{"name": "EU AI Act", "aliases": [], "evidence": []}]
+    run(rc.resolve_owners("q", law, "法令", _owner_complete([{"name": "EU AI Act", "owner": "欧州委員会", "domains": ["eur-lex.europa.eu"], "type": "law", "terms": ["penalties", "fines", "entry into force"]}]), []))
+    assert law[0]["official"] == ["eur-lex.europa.eu"] and law[0]["source_type"] == "law"
+    assert law[0]["terms"] == ["penalties", "fines", "entry into force"]       # 英語の原典から該当箇所を探す語
+
+
+def test_run_compare_reports_official_cells_and_domains():
+    res = _run(_owner_complete([{"name": "東芝", "owner": "東芝", "domains": ["toshiba.test"], "type": "product"}]))
+    assert res["stats"]["official_domains"]["東芝"] == ["toshiba.test"] and res["stats"]["official_cells"] >= 1 and res["stats"]["owners"]["resolved"] == 1
+
+
+def test_name_check_is_waived_only_for_official_pages_of_law_but_not_for_product_models():
+    """法令の原典は「Japan」と書き「日本」と書かない。持ち主のドメインの資料は名前の照合を免除する。製品の型番違いは免除しない。"""
+    async def web2(q, limit):
+        return [{"title": "Law", "url": "https://elaws.test/ai", "snippet": ""}]
+
+    async def fetch2(url, limit):
+        return "The Act on AI. Penalties: none. " * 10
+
+    law = {"name": "日本", "aliases": [], "evidence": [], "official": ["elaws.test"], "source_type": "law"}
+    assert not any("対象の名前が無い" in e for e in _fill(law, web2, fetch2)["errors"])
+    product = {"name": "XZ-100", "aliases": [], "evidence": [], "official": ["elaws.test"], "source_type": "product"}
+    assert any("対象の名前が無い" in e for e in _fill(product, web2, fetch2)["errors"])
+
+
+def test_long_page_window_is_chosen_by_attribute_terms_and_short_page_is_kept():
+    text = "前文。" * 3000 + "罰則 は 最大 3,500万ユーロ。施行時期 は 2026年。罰則 施行時期" + "後記。" * 3000
+    win = rc.best_window(text, ["罰則", "施行時期"], 600)
+    assert "罰則" in win and len(win) == 600
+    assert rc.best_window("短い本文", ["罰則"], 600) == "短い本文"
+    assert rc.best_window(text, ["存在しない語"], 600) == text[:600]
+
+
+def test_official_pages_do_not_use_up_all_fetch_slots():
+    """長い法令の冒頭だけで枠を使い切って、ほかの資料を取り逃がした（2026-12-18 生成 AI 規制の比較で不明 100%）。"""
+    fetched = []
+
+    async def web2(q, limit):
+        if q.startswith("site:"):
+            return [{"title": f"原典{i}", "url": f"https://gov.test/{i}", "snippet": "日本"} for i in range(4)]
+        return [{"title": "解説", "url": "https://media.test/a", "snippet": "日本"}]
+
+    async def fetch2(url, limit):
+        fetched.append(url)
+        return "日本の制度の説明。" * 20
+
+    e = {"name": "日本", "aliases": [], "evidence": [], "official": ["gov.test"], "source_type": "law"}
+    _fill(e, web2, fetch2)
+    assert sum("gov.test" in u for u in fetched[:3]) <= rc.MAX_OFFICIAL_PAGES and "https://media.test/a" in fetched[:3]
+
+
+def test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it():
+    """名前が「日本」だけだと、公式サイトの検索が民法などへ流れた（2026-12-18 実測）。問いの絞りの語を足す。"""
+    qs = []
+
+    async def web2(q, limit):
+        qs.append(q)
+        return []
+
+    async def fetch2(url, limit):
+        return ""
+
+    e = {"name": "日本", "aliases": [], "evidence": [], "official": ["elaws.test"], "source_type": "law"}
+    _fill(e, web2, fetch2, constraint="日本・米国・EUの生成AI規制")
+    assert qs[0].startswith("site:elaws.test 日本 日本・米国・EUの生成AI規制")
+
+
+def test_a_page_that_never_answers_is_skipped_after_the_fetch_timeout(monkeypatch):
+    monkeypatch.setattr(rc, "FETCH_TIMEOUT", 0.05)
+
+    async def web2(q, limit):
+        return [{"title": "遅い", "url": "https://slow.test/a", "snippet": "日本"}, {"title": "速い", "url": "https://fast.test/a", "snippet": "日本"}]
+
+    async def fetch2(url, limit):
+        if "slow" in url:
+            await asyncio.sleep(5)
+        return "日本の制度の説明。" * 20
+
+    e = {"name": "日本", "aliases": [], "evidence": []}
+    res = _fill(e, web2, fetch2)
+    assert any("slow.test" in x and "取得に失敗" in x for x in res["errors"]) and res["sources"] is not None

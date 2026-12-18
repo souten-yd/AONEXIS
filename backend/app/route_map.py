@@ -358,7 +358,8 @@ ROUTES: tuple[Route, ...] = (
           "相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。"
           "委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。"
           "local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。"
-          "監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す"),
+          "監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。"
+          "成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
@@ -837,6 +838,8 @@ ROUTES: tuple[Route, ...] = (
           "段「比べる（表）」（2026-12-18・research_compare・チャットで調べ方=比べるを選ぶか、設定 dr_compare_auto=1 で計画が比べる問いと判定したとき）: 対象の洗い出し・対象ごとの仕様・価格の検索と本文の取得。"
           "新しい通信先は作らず、呼び出し側が渡す web_search・page_fetch（検索エンジン・Web 収集の egress）だけを使い、始める前に ensure_external_allowed を通る。"
           "秘密の会話・守る資料・外部調査の禁止では動かさない。LLM が抜いた値は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ不明にする。"
+          "原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
+          "ドメインへ直接つなぐ通信は足さない（検索結果の URL を既存の取得 egress で読むだけ・robots・拒否は回避しない）。論文の対象は既存の学術検索（external_search.federated）を使う。新しい通信先なし。"
           "段「求めていることのブレスト」（2026-12-18・research_brainstorm・設定 dr_intent・既定 切）: 計画の前に、LLM が意図の仮説を広げ（1 回）、人が気にしている点を裏づける短い検索を最大 2 本（「<主題> よくある質問」「<主題> 注意点」）と LLM 1 回で足す。"
           "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。段「根っこまで掘る」（2026-12-18・research_concepts・調べ方=dig（チャットの明示か設定 dr_style=3）または設定 dr_dig_auto=1 で計画が仕組みを掘る問いと判定したとき）: 鍵の概念（ブレストの concepts と、集めた資料から LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2 本・学術 1 本）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（設定 dr_dig_depth・1〜2）と概念の数（dr_dig_concepts）で上限を持ち、同じ概念には 2 度降りない。調べ方ごとの予算は research_budget が配り直す（比べる・掘る・一次資料を掘るは、ふつうの周回・検索・検証の時間を減らして段の分を空ける）。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
@@ -881,7 +884,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
-          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "web_collector/egress.py"), "external",
+          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "web_collector/egress.py"), "external",
+          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。自動は使われていない間だけ（busy_reasons）。"
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
           "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
     Route("skills-fetch", "backend", "github", "egress",

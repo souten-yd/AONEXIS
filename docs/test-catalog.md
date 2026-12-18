@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 466 ファイル、5386 テスト（目的の未記入 7 ファイル）
+- backend: 467 ファイル、5410 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -92,7 +92,7 @@
 
 ### backend/tests/test_addon_delegation.py
 
-目的: 目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。 評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
+目的: 目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。 評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。呼ぶ側が相手の成果物（asset）を受け取る口は、同じ Job の委譲の結果に現れた asset だけを返し、別の Job・出ていない asset・許可の取り消し・終わった Job・他の Add-on の資格は閉じる。 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
 
 - `test_delegation_calls_target_as_job_owner_and_audits_both_sides_without_body`
 - `test_agent_tool_delegation_validates_input_schema`
@@ -123,6 +123,10 @@
 - `test_url_caller_must_match_the_credential` — 目的: URL の呼ぶ側の Add-on と資格の Add-on が食い違う呼び出しを断る（資格だけを信じるが、食い違いは誤りか細工として閉じる）。
 - `test_grant_is_rewritten_for_target_with_short_lifetime`
 - `test_foreign_expired_or_other_users_grant_is_refused`
+- `test_asset_made_by_the_delegation_is_received_through_the_host`
+- `test_asset_not_made_by_this_jobs_delegation_is_closed`
+- `test_asset_fetch_needs_a_live_job_approval_and_a_known_target`
+- `test_asset_fetch_is_refused_for_unsupported_target_and_other_addons_token`
 - `test_manifest_rejects_self_duplicate_and_bad_kind`
 
 ### backend/tests/test_addon_device_sessions.py
@@ -5871,6 +5875,17 @@
 - `test_discovery_stops_at_upper_limit_n`
 - `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
 - `test_sparse_rows_are_dropped_from_the_table_and_recorded`
+- `test_official_host_rule_is_by_host_shape_not_by_field`
+- `test_general_only_passes_categories_only_to_searches_that_accept_it`
+- `test_owner_domain_is_searched_first_with_site_and_official_page_wins_over_media`
+- `test_unverified_owner_domain_is_dropped_when_site_search_returns_nothing`
+- `test_law_and_paper_use_the_same_rule_and_papers_use_academic_search`
+- `test_run_compare_reports_official_cells_and_domains`
+- `test_name_check_is_waived_only_for_official_pages_of_law_but_not_for_product_models` — 法令の原典は「Japan」と書き「日本」と書かない。持ち主のドメインの資料は名前の照合を免除する。製品の型番違いは免除しない。
+- `test_long_page_window_is_chosen_by_attribute_terms_and_short_page_is_kept`
+- `test_official_pages_do_not_use_up_all_fetch_slots` — 長い法令の冒頭だけで枠を使い切って、ほかの資料を取り逃がした（2026-12-18 生成 AI 規制の比較で不明 100%）。
+- `test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it` — 名前が「日本」だけだと、公式サイトの検索が民法などへ流れた（2026-12-18 実測）。問いの絞りの語を足す。
+- `test_a_page_that_never_answers_is_skipped_after_the_fetch_timeout`
 
 ### backend/tests/test_research_concepts.py
 
@@ -5885,6 +5900,7 @@
 - `test_budget_table_redistributes_not_adds`
 - `test_deep_research_dig_puts_section_in_report_and_cuts_rounds`
 - `test_deep_research_default_and_protected_do_not_dig`
+- `test_concept_without_relation_in_sources_is_not_in_graph`
 
 ### backend/tests/test_research_context.py
 
@@ -6947,6 +6963,19 @@
 - `test_meanflow_is_local_and_independent` — GPU 生成中の会話向け。Supertonic の声・速さ・品質・リモート経路を流用しない。
 - `test_meanflow_copies_cast_sample` — 確認済みの採用音声を独立保存。元の差し替えや解除で相手のファイルを変更しない。
 - `test_meanflow_reinstall_invalidates_readiness_after_preflight` — 目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
+
+### backend/tests/test_speech_updates.py
+
+目的: 目的: ASR・TTS の更新（確認・更新・巻き戻し・自動更新）が、検証できたときだけ入れ替え、動かなければ元へ戻すこと。 評価: 上流（HF・GitHub・PyPI）は偽物の応答で置き換え、実際の取得・本番のモデルは使わない。新しい版の判定（LFS の oid・サイズ・タグ・PyPI の版）、 Supertonic 3（archived）は更新対象にしないこと、更新で新しい版が入り採用した版が保存されること、動作確認に失敗したら元のファイルと版へ戻ること、 巻き戻し、使われている間は自動更新を始めないことを確かめる。 対象: file:backend/app/speech/updates.py, file:backend/app/speech/pins.py, api:GET /api/v1/speech/updates, api:POST /api/v1/speech/updates/check, api:POST /api/v1/speech/updates/run-jobs 根拠: 2026-12-18 利用者「Models にある ASR と TTS の更新機能と自動更新機能を追加して」。自動で入れ替えるので、壊れた更新が音声入力を止めないことを守る。
+
+- `test_hf_diff_detects_only_changed_lfs_files`
+- `test_apply_installs_new_version_and_records_pin`
+- `test_apply_rolls_back_when_smoke_test_fails`
+- `test_supertonic_is_never_updated_and_check_only_components_have_no_apply`
+- `test_sherpa_and_github_checks_compare_versions`
+- `test_check_failure_is_reported_not_raised`
+- `test_auto_update_waits_while_busy_and_starts_when_idle`
+- `test_api_check_view_and_run`
 
 ### backend/tests/test_stalled_chat_jobs.py
 
@@ -9415,7 +9444,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 688・試験 5963・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 689・試験 5987・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9493,7 +9522,7 @@
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 4 |
+| `speech` | 1 | 5 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |

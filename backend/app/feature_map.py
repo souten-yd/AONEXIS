@@ -170,7 +170,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("addons", "Add-on", "system", "Add-on の実行環境・契約・Add-on 用の API・プラグイン",
        api=["/addons", "/addon-runtime", "/addon-frame", "/plugins"],
        code=[_B + "addons/**", _B + "addon_runtime/**", _B + "plugins/**", _F + "features/addons/**", _F + "pages/AddonHost.tsx", _F + "api/addon*.ts"],
-       docs=["addon-*.md", "design-addon-platform-v2.md", "plugin-sdk.md", "PLAN-agent-production-tools.md"], addons=["media-forge", "sonic-forge"]),
+       docs=["addon-*.md", "design-addon-platform-v2.md", "plugin-sdk.md", "PLAN-agent-production-tools.md"], addons=["media-forge", "sonic-forge", "tale-forge"]),
     _f("diagnostics", "Diagnostics", "system", "不調の診断・負荷の履歴・自己診断", api=["/diagnostics"],
        code=[_B + "diagnostics/**", _F + "pages/Diagnostics.tsx", _F + "features/diagnostics/**"], docs=["diagnostics.md"]),
     _f("route-map", "ルートマップ・機能マップ", "system", "情報の流れの地図と、機能の置き場の地図（コードから作る）", api=["/route-map", "/feature-map"],
