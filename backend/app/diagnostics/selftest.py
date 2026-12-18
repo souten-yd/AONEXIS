@@ -224,6 +224,26 @@ def _voice_input():
                   if dropped or gate["passed"] else f"{flt['preset']}"))
 
 
+def _speech_updates():
+    """音声の更新: 直近の自動更新の失敗（元へ戻した）・確認の失敗・新しい版の放置。確認は保存した結果を読むだけ（外へ問い合わせない）。"""
+    from app.speech import updates
+
+    state = updates._read(updates._state_path())
+    failed = [row for row in state.get("results", []) if row.get("status") == "failed"]
+    if failed:
+        return "warn", "音声モデルの更新に失敗しました（元の版で動いています）: " + "、".join(f"{r['name']}（{r['message'][:80]}）" for r in failed)
+    view = updates.view()
+    errors = [row["label"] for row in view["components"] if row["error"]]
+    if errors:
+        return "warn", f"新しい版の確認に失敗しました: {'、'.join(errors)}"
+    stale = view["checked_at"] and time.time() - view["checked_at"] > 3 * updates.CHECK_MAX_AGE
+    news = [row["label"] for row in view["components"] if row["available"]]
+    suffix = "（確認が 3 日以上前です）" if stale else ""
+    if news:
+        return True, f"新しい版があります: {'、'.join(news)}。自動更新は " + ("入" if view["auto"]["enabled"] else "切") + suffix
+    return True, "音声モデルは最新です" + suffix if view["checked_at"] else "音声モデルの更新は未確認です"
+
+
 def _noesis_replica():
     """Noesis の PC の写し: 守る資料の写しが平文で置かれていないか・同期の失敗・遅れ・大きさの上限（既定は切で何もしない）。"""
     from app.knowledge import noesis_replica
@@ -510,7 +530,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("OpenCode の裏のエージェント", _opencode_background),
           ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
-          ("音声合成", _speech_output),
+          ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates),
           ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
 
 

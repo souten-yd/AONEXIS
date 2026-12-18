@@ -11,6 +11,8 @@ export interface SpeechEngine {
   ready: boolean; installed: boolean; installing: boolean; job_id: string | null; language?: string;
   runtime: string; model: string; model_bytes: number; storage: string; error: string;
   reference?: boolean;
+  /** 新しい版があるときだけ（保存した確認の結果） */
+  update?: { available: boolean; bytes: number; components: { id: string; label: string; apply_supported: boolean; bytes: number }[] } | null;
   voices?: string[]; languages?: string[]; license?: string; archive?: SpeechArchive;
 }
 /** 音声入力のフィルター（Models の TTS / ASR → ASR の設定） */
@@ -85,3 +87,24 @@ export const uploadIrodoriReference = (file: File, native = false) => {
   body.append("rights_confirmed", "true");
   return api<SpeechEngines>(`/speech/${native ? "irodori-cpu" : "irodori"}/reference`, { method: "POST", body });
 };
+
+/** ASR・TTS の更新（部品ごとの確認・更新・巻き戻し・自動更新）。 */
+export interface SpeechUpdateComponent {
+  id: string; label: string; kind: SpeechKind; engines: string[]; source: string;
+  installed: boolean; apply_supported: boolean; checked: boolean; available: boolean;
+  current: string; latest: string; bytes: number; note: string; error: string; can_rollback: boolean;
+}
+export interface SpeechUpdateResult { id: string; name: string; before: string; after: string; status: "updated" | "current" | "failed"; message: string }
+export interface SpeechUpdates {
+  checked_at: number; components: SpeechUpdateComponent[];
+  auto: { enabled: boolean; time: string; running: boolean;
+    last: { started_at?: number; finished_at?: number | null; trigger?: string; results?: SpeechUpdateResult[] } };
+}
+export const getSpeechUpdates = () => api<SpeechUpdates>("/speech/updates");
+export const checkSpeechUpdates = () => api<SpeechUpdates>("/speech/updates/check", { method: "POST", json: {} });
+export const runSpeechUpdates = (components?: string[]) =>
+  api<{ job_id: string }>("/speech/updates/run-jobs", { method: "POST", json: components ? { components } : {} });
+export const rollbackSpeechUpdate = (id: string) =>
+  api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/rollback`, { method: "POST", json: {} });
+export const saveSpeechAutoUpdate = (patch: { enabled?: boolean; time?: string }) =>
+  api<SpeechUpdates>("/speech/updates/auto", { method: "PUT", json: patch });

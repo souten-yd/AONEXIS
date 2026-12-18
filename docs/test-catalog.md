@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 465 ファイル、5381 テスト（目的の未記入 7 ファイル）
+- backend: 466 ファイル、5400 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -5875,6 +5875,17 @@
 - `test_discovery_stops_at_upper_limit_n`
 - `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
 - `test_sparse_rows_are_dropped_from_the_table_and_recorded`
+- `test_official_host_rule_is_by_host_shape_not_by_field`
+- `test_general_only_passes_categories_only_to_searches_that_accept_it`
+- `test_owner_domain_is_searched_first_with_site_and_official_page_wins_over_media`
+- `test_unverified_owner_domain_is_dropped_when_site_search_returns_nothing`
+- `test_law_and_paper_use_the_same_rule_and_papers_use_academic_search`
+- `test_run_compare_reports_official_cells_and_domains`
+- `test_name_check_is_waived_only_for_official_pages_of_law_but_not_for_product_models` — 法令の原典は「Japan」と書き「日本」と書かない。持ち主のドメインの資料は名前の照合を免除する。製品の型番違いは免除しない。
+- `test_long_page_window_is_chosen_by_attribute_terms_and_short_page_is_kept`
+- `test_official_pages_do_not_use_up_all_fetch_slots` — 長い法令の冒頭だけで枠を使い切って、ほかの資料を取り逃がした（2026-12-18 生成 AI 規制の比較で不明 100%）。
+- `test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it` — 名前が「日本」だけだと、公式サイトの検索が民法などへ流れた（2026-12-18 実測）。問いの絞りの語を足す。
+- `test_a_page_that_never_answers_is_skipped_after_the_fetch_timeout`
 
 ### backend/tests/test_research_context.py
 
@@ -6937,6 +6948,19 @@
 - `test_meanflow_is_local_and_independent` — GPU 生成中の会話向け。Supertonic の声・速さ・品質・リモート経路を流用しない。
 - `test_meanflow_copies_cast_sample` — 確認済みの採用音声を独立保存。元の差し替えや解除で相手のファイルを変更しない。
 - `test_meanflow_reinstall_invalidates_readiness_after_preflight` — 目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
+
+### backend/tests/test_speech_updates.py
+
+目的: 目的: ASR・TTS の更新（確認・更新・巻き戻し・自動更新）が、検証できたときだけ入れ替え、動かなければ元へ戻すこと。 評価: 上流（HF・GitHub・PyPI）は偽物の応答で置き換え、実際の取得・本番のモデルは使わない。新しい版の判定（LFS の oid・サイズ・タグ・PyPI の版）、 Supertonic 3（archived）は更新対象にしないこと、更新で新しい版が入り採用した版が保存されること、動作確認に失敗したら元のファイルと版へ戻ること、 巻き戻し、使われている間は自動更新を始めないことを確かめる。 対象: file:backend/app/speech/updates.py, file:backend/app/speech/pins.py, api:GET /api/v1/speech/updates, api:POST /api/v1/speech/updates/check, api:POST /api/v1/speech/updates/run-jobs 根拠: 2026-12-18 利用者「Models にある ASR と TTS の更新機能と自動更新機能を追加して」。自動で入れ替えるので、壊れた更新が音声入力を止めないことを守る。
+
+- `test_hf_diff_detects_only_changed_lfs_files`
+- `test_apply_installs_new_version_and_records_pin`
+- `test_apply_rolls_back_when_smoke_test_fails`
+- `test_supertonic_is_never_updated_and_check_only_components_have_no_apply`
+- `test_sherpa_and_github_checks_compare_versions`
+- `test_check_failure_is_reported_not_raised`
+- `test_auto_update_waits_while_busy_and_starts_when_idle`
+- `test_api_check_view_and_run`
 
 ### backend/tests/test_stalled_chat_jobs.py
 
@@ -9405,7 +9429,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 687・試験 5958・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 688・試験 5977・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9483,7 +9507,7 @@
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 4 |
+| `speech` | 1 | 5 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |

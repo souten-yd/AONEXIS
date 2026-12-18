@@ -14,7 +14,7 @@ from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
-from app.speech import irodori, irodori_native, settings, supertonic
+from app.speech import irodori, irodori_native, settings, supertonic, updates
 from app.speech.dispatch import IRODORI_ENGINES
 from app.workflows import asr
 
@@ -70,9 +70,13 @@ def _asr_engine(engine: str) -> dict:
 def engines() -> dict:
     tts = supertonic.status()
     tts["summary"] = "31 言語の多言語 TTS。CPU で実時間の十数倍速。上流は開発終了のため保管庫から導入する"
+    rows = [_asr_engine("haas"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()]
+    badges = updates.engine_badges()
+    for row in rows:
+        row["update"] = badges.get(row["id"])    # 新しい版があるときだけ（保存した確認の結果。画面の印）
     return {
         "selected": settings.load(),
-        "engines": [_asr_engine("haas"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()],
+        "engines": rows,
         "active_asr": (asr.engine_order() or [None])[0],
         "filter": {"ready": asr.filter_ready(), "gate": dict(asr.gate_counts),
                    "presets": settings.FILTER_PRESETS, "ranges": settings.FILTER_RANGES},
@@ -82,6 +86,75 @@ def engines() -> dict:
 @router.get("/engines")
 def list_engines(user: User = Depends(require_permission("workflows.run"))):
     return engines()
+
+
+@router.get("/updates")
+def get_updates(user: User = Depends(require_permission("workflows.run"))):
+    """ASR・TTS の更新の状況（部品ごとの現在・最新・大きさ、自動更新の設定と前回の結果）。"""
+    return updates.view()
+
+
+@router.post("/updates/check")
+async def check_updates(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """上流に新しい版があるかを確かめる（読むだけの問い合わせ。何も取得・適用しない）。"""
+    await asyncio.to_thread(updates.check_all)
+    audit.record(db, "speech.update.check", user=user, resource_type="runtime", resource_id="speech", request=request)
+    return updates.view()
+
+
+class UpdateRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    components: list[str] | None = Field(default=None, max_length=16)   # 省略は更新できるもの全部
+
+
+@router.post("/updates/run-jobs", status_code=201)
+async def run_updates(body: UpdateRun, request: Request, user: User = Depends(require_permission("settings.manage")),
+                      db=Depends(get_db)):
+    """新しい版へ更新する Job を始める。取得が済んで検証できてから入れ替え、動かなければ元に戻す。"""
+    if body.components is not None and any(item not in updates.BY_ID or not updates.BY_ID[item].apply for item in body.components):
+        raise HTTPException(status_code=422, detail="ボタンで更新できない部品です")
+    if updates.running():
+        raise HTTPException(status_code=409, detail="更新はすでに実行中です")
+    if reason := updates._blocked():
+        raise HTTPException(status_code=409, detail=reason)
+    job = updates.start_job(user.id, trigger="manual", only=body.components)
+    audit.record(db, "speech.update.run", user=user, resource_type="runtime", resource_id="speech", request=request,
+                 metadata={"job_id": job.id, "components": body.components})
+    return {"job_id": job.id}
+
+
+@router.post("/updates/{component_id}/rollback")
+async def rollback_update(component_id: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                          db=Depends(get_db)):
+    if component_id not in updates.BY_ID:
+        raise HTTPException(status_code=404, detail="未知の部品です")
+    if updates.running():
+        raise HTTPException(status_code=409, detail="更新の実行中は戻せません")
+    try:
+        await updates.rollback_component(component_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await asyncio.to_thread(updates.check_all)
+    audit.record(db, "speech.update.rollback", user=user, resource_type="runtime", resource_id=component_id, request=request)
+    return updates.view()
+
+
+class AutoUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    time: str | None = None
+
+
+@router.put("/updates/auto")
+def save_auto_update(body: AutoUpdateBody, request: Request, user: User = Depends(require_permission("settings.manage")),
+                     db=Depends(get_db)):
+    try:
+        values = updates.save_settings(body.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "speech.update.auto_settings", user=user, resource_type="settings", resource_id="speech-update",
+                 request=request, metadata=values)
+    return updates.view()
 
 
 class EngineSelection(BaseModel):

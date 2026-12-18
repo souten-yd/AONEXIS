@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import wave
 import sys
 import time
 import uuid
@@ -91,6 +92,31 @@ fallback_worked = False               # そのとき whisper で文字にでき�
 last_install_error = ""               # 裏の導入に失敗した理由
 _install_retry_at = 0.0               # 裏の導入を次に試してよい時刻（失敗を繰り返さない）
 INSTALL_RETRY_SECONDS = 6 * 3600.0
+
+
+# 更新（speech/updates.py）で採用した版の上書き。部品の id → (ファイル表の変数名, 取得先の変数名)。
+# コードに書いた固定値は既定として控えておき、上書きが無ければ（消せば）そこへ戻る。
+PIN_TARGETS = {"asr-haas": ("HAAS_FILES", "HAAS_REPO"), "asr-parakeet": ("PARAKEET_FILES", "PARAKEET_REPO"),
+               "asr-lid": ("LID_FILES", "LID_REPO")}
+_PIN_DEFAULTS = {key: (dict(globals()[files]), globals()[repo]) for key, (files, repo) in PIN_TARGETS.items()}
+
+
+def apply_pins() -> None:
+    """採用した版（data/updates/speech-pins.json）をモデルのファイル表・取得先へ反映する。表は同じ辞書の中身を入れ替える
+    （他のモジュールが持つ参照も変わる）。名前の集合が既定と違う上書きは使わない（使うファイル名はコードが決める）。"""
+    from app.speech import pins
+
+    pinned = pins.load()
+    for key, (files_name, repo_name) in PIN_TARGETS.items():
+        files, repo = _PIN_DEFAULTS[key]
+        entry = pinned.get(key)
+        if entry and set(entry["files"]) == set(files):
+            files = {name: (int(item[0]), str(item[1])) for name, item in entry["files"].items()}
+            repo = repo.rsplit("/", 1)[0] + "/" + entry["revision"]
+        table = globals()[files_name]
+        table.clear()
+        table.update(files)
+        globals()[repo_name] = repo
 
 
 def runtime_root() -> Path:
@@ -307,7 +333,9 @@ async def _run(job: jobs.Job, *args: str, cwd: Path, timeout: float) -> None:
         raise RuntimeError(f"{Path(args[0]).name} が終了コード {process.returncode} で失敗しました")
 
 
-async def _download(url: str, target: Path, size: int, sha256: str, root: Path, on_chunk) -> None:
+async def _download(url: str, target: Path, size: int, sha256: str, root: Path, on_chunk) -> str:
+    """固定の取得先から 1 ファイルを取り、サイズと SHA-256 を照合して置く。計算した SHA-256 を返す。
+    sha256 が空のときは SHA-256 を照合しない（更新で上流の LFS 以外のファイルを取るとき。サイズだけ照合し、計算値を呼び出し側が記録する）。"""
     part = _inside(target.with_name(target.name + ".part"), root)
     part.unlink(missing_ok=True)
     digest = hashlib.sha256()
@@ -328,9 +356,10 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
                         await asyncio.to_thread(store, chunk)
                         received += len(chunk)
                         on_chunk(len(chunk))
-        if received != size or digest.hexdigest() != sha256:
+        if received != size or (sha256 and digest.hexdigest() != sha256):
             raise RuntimeError(f"{target.name} のサイズまたは SHA-256 が一致しません")
         part.replace(target)
+        return digest.hexdigest()
     except BaseException:
         part.unlink(missing_ok=True)
         raise
@@ -516,19 +545,34 @@ async def install_whisper(job: jobs.Job) -> dict:
     return status()
 
 
+def _model_paths() -> dict[str, dict]:
+    haas_base, parakeet_base = haas_root() / "model", parakeet_root() / "model"
+    return {
+        "haas": {"encoder": str(haas_base / "encoder.quantized.onnx"), "decoder": str(haas_base / "decoder.onnx"),
+                 "joiner": str(haas_base / "joiner.onnx"), "tokens": str(haas_base / "tokens.txt"), "feature_dim": 128},
+        "parakeet-en": {"encoder": str(parakeet_base / "encoder.int8.onnx"), "decoder": str(parakeet_base / "decoder.int8.onnx"),
+                        "joiner": str(parakeet_base / "joiner.int8.onnx"), "tokens": str(parakeet_base / "tokens.txt")},
+    }
+
+
+def smoke_request(engine: str, wav: Path) -> dict:
+    """更新の動作確認の指示（無音の WAV を、入力フィルターを通さず本物のモデルで読み込んで認識する）。"""
+    models = _model_paths()
+    route = None
+    if engine == "auto-ja-en":
+        route = {"lid": {"encoder": str(lid_root() / "tiny-encoder.int8.onnx"), "decoder": str(lid_root() / "tiny-decoder.int8.onnx")},
+                 "ja": models["haas"], "en": models["parakeet-en"]}
+    return {"audio": str(wav), "threads": HAAS_THREADS, "model": models.get(engine), "route": route,
+            "vad": None, "denoise": None, "min_level_db": -200.0}
+
+
 def _sherpa_request(engine: str | None, wav: Path) -> dict:
     """worker への指示。入力フィルターの設定（Models の TTS / ASR）を載せる。"""
     from app.speech import settings
 
     flt = settings.input_filter()
     use = bool(flt["enabled"]) and filter_ready()
-    haas_base, parakeet_base = haas_root() / "model", parakeet_root() / "model"
-    models = {
-        "haas": {"encoder": str(haas_base / "encoder.quantized.onnx"), "decoder": str(haas_base / "decoder.onnx"),
-                 "joiner": str(haas_base / "joiner.onnx"), "tokens": str(haas_base / "tokens.txt"), "feature_dim": 128},
-        "parakeet-en": {"encoder": str(parakeet_base / "encoder.int8.onnx"), "decoder": str(parakeet_base / "decoder.int8.onnx"),
-                        "joiner": str(parakeet_base / "joiner.int8.onnx"), "tokens": str(parakeet_base / "tokens.txt")},
-    }
+    models = _model_paths()
     route = None
     if engine == "auto-ja-en":
         route = {"lid": {"encoder": str(lid_root() / "tiny-encoder.int8.onnx"), "decoder": str(lid_root() / "tiny-decoder.int8.onnx")},
@@ -542,30 +586,50 @@ def _sherpa_request(engine: str | None, wav: Path) -> dict:
     }
 
 
-async def _run_sherpa(engine: str | None, wav: Path, cwd: Path) -> dict:
+async def _spawn_sherpa(request: dict, cwd: Path) -> dict:
+    """worker を 1 回動かして最後の行の JSON を返す（同時に 1 つの門 _haas_gate は呼び出し側が持つ）。"""
     worker = Path(__file__).with_name("asr_sherpa_worker.py")
-    request = json.dumps(_sherpa_request(engine, wav)).encode("utf-8")
-    async with _haas_gate:
-        process = await asyncio.create_subprocess_exec(
-            str(haas_python()), "-I", str(worker), cwd=str(cwd),
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(request), timeout=90)
-        except TimeoutError:
-            raise RuntimeError("音声認識が時間内に完了しませんでした")
-        finally:
-            if process.returncode is None:   # 時間切れ・取り消しでも残さない（同時に 1 つを守る）
-                process.kill()
-                await process.wait()
+    process = await asyncio.create_subprocess_exec(
+        str(haas_python()), "-I", str(worker), cwd=str(cwd),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(json.dumps(request).encode("utf-8")), timeout=90)
+    except TimeoutError:
+        raise RuntimeError("音声認識が時間内に完了しませんでした")
+    finally:
+        if process.returncode is None:   # 時間切れ・取り消しでも残さない（同時に 1 つを守る）
+            process.kill()
+            await process.wait()
     if process.returncode != 0:
         raise RuntimeError(stderr.decode("utf-8", errors="replace")[-300:] or "音声認識が失敗しました")
-    result = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
+    return json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
+
+
+async def _run_sherpa(engine: str | None, wav: Path, cwd: Path) -> dict:
+    request = _sherpa_request(engine, wav)
+    async with _haas_gate:
+        result = await _spawn_sherpa(request, cwd)
     rejected = result.get("rejected")
     gate_counts[rejected if rejected in gate_counts else "passed"] += 1
     if rejected:
         # 声の無い・小さすぎる区切り。文字にしない（雑音から「うん。」などを作って送らない）
         raise HTTPException(status_code=422, detail="音声を認識できませんでした")
     return result
+
+
+async def smoke_sherpa(engine: str, cwd: Path) -> None:
+    """更新の動作確認: 無音の 1 秒を、いま置いてあるモデルで読み込んで認識させる（読み込めなければ例外）。
+    呼び出し側が _haas_gate を持っている前提（門の中で呼ぶ）。"""
+    wav = cwd / ".update-smoke.wav"
+    try:
+        with wave.open(str(wav), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(b"\0\0" * 16000)
+        await _spawn_sherpa(smoke_request(engine, wav), cwd)
+    finally:
+        wav.unlink(missing_ok=True)
 
 
 async def _transcribe_sherpa(engine: str, wav: Path, cwd: Path, meta: dict | None = None) -> str:
@@ -749,3 +813,6 @@ async def transcribe_local(audio: UploadFile):
     finally:
         await audio.close()
         shutil.rmtree(request_dir, ignore_errors=True)
+
+
+apply_pins()

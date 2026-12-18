@@ -81,6 +81,7 @@ async def lifespan(app: FastAPI):
     from app.maintenance.service import maintenance_loop
     from app.maintenance.auto_update import auto_update_loop
     from app.features.auto_update import feature_auto_update_loop
+    from app.speech.updates import speech_auto_update_loop
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
     from app.news.service import news_loop
@@ -208,6 +209,7 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(auto_update_loop()),
             # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
             asyncio.create_task(feature_auto_update_loop()),
+            asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
             asyncio.create_task(project_run_watch_loop()),
             # 使われていない OpenCode の会話サーバー（箱）を止める（前は次の会話を始めたときだけ止めていた）。
