@@ -31,9 +31,10 @@ class EgressRejected(Exception):
 class EgressHttpError(OSError):
     """固定ホストの取得（pinned_get_sync）が 4xx・5xx を返した。以前の urlopen の HTTPError（OSError）と同じ扱いで捕まえられる。"""
 
-    def __init__(self, status: int):
+    def __init__(self, status: int, headers=None):
         super().__init__(f"HTTP {status}")
         self.status = status
+        self.headers = dict(headers or {})    # 応答のヘッダー（小文字のキー）。上限の残り（GitHub の x-ratelimit-*）などを読むため
 
 
 # リダイレクトの応答の状態。各所で同じ集合を持たず、ここの redirect_target だけが判定する
@@ -361,7 +362,7 @@ def pinned_stream_sync(url: str, *, hosts: Iterable[str], headers: dict | None =
                 nxt = redirect_target(current, response)
                 if nxt is None:
                     if response.status_code >= 400:
-                        raise EgressHttpError(response.status_code)
+                        raise EgressHttpError(response.status_code, {k.lower(): v for k, v in response.headers.items()})
                     # 閉じるのは外の stack（呼び出し側が読み終えるまで開けておく）。pop_all() の返す入れ物は必ず外の stack に
                     # 入れて持つ。捨てると client.stream の後始末（generator）が回収されたときに応答が閉じられ、本文を読めない
                     # （2026-11-29 本番: Release の確認が 200 なのに StreamClosed で「確認できません」）。
@@ -372,10 +373,9 @@ def pinned_stream_sync(url: str, *, hosts: Iterable[str], headers: dict | None =
         raise EgressRejected("リダイレクトが多すぎます")
 
 
-def pinned_get_sync(url: str, *, hosts: Iterable[str], limit: int, headers: dict | None = None,
-                    timeout: float = 20, max_redirects: int = 5) -> bytes:
-    """固定ホストの同期の取得（urlopen の代わり）。本文は limit まで。許可の外・内部のアドレス・上限超過 → EgressRejected。
-    4xx・5xx → EgressHttpError（OSError）。"""
+def pinned_fetch_sync(url: str, *, hosts: Iterable[str], limit: int, headers: dict | None = None,
+                      timeout: float = 20, max_redirects: int = 5) -> tuple[int, dict, bytes]:
+    """pinned_get_sync と同じ取得で、(状態, 小文字キーのヘッダー, 本文) を返す（条件付き要求の 304 や上限のヘッダーを読む呼び出し側用）。"""
     with pinned_stream_sync(url, hosts=hosts, headers=headers, timeout=timeout, max_redirects=max_redirects) as response:
         if int(response.headers.get("content-length") or 0) > limit:
             raise EgressRejected(f"取得が上限（{limit} バイト）を超えました")
@@ -385,4 +385,11 @@ def pinned_get_sync(url: str, *, hosts: Iterable[str], limit: int, headers: dict
             if size > limit:
                 raise EgressRejected(f"取得が上限（{limit} バイト）を超えました")
             chunks.append(chunk)
-        return b"".join(chunks)
+        return response.status_code, {k.lower(): v for k, v in response.headers.items()}, b"".join(chunks)
+
+
+def pinned_get_sync(url: str, *, hosts: Iterable[str], limit: int, headers: dict | None = None,
+                    timeout: float = 20, max_redirects: int = 5) -> bytes:
+    """固定ホストの同期の取得（urlopen の代わり）。本文は limit まで。許可の外・内部のアドレス・上限超過 → EgressRejected。
+    4xx・5xx → EgressHttpError（OSError）。"""
+    return pinned_fetch_sync(url, hosts=hosts, limit=limit, headers=headers, timeout=timeout, max_redirects=max_redirects)[2]

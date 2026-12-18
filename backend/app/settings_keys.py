@@ -13,6 +13,7 @@ Workflow のシークレットは Workflow の画面で管理する。
 """
 from __future__ import annotations
 
+import asyncio
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -83,6 +84,8 @@ def _dev() -> list[dict]:
 REDDIT_NOTE = ("AI アシスタントの調査で Reddit を検索・読むときに使う（r/LocalLLaMA など）。https://www.reddit.com/prefs/apps で「script」か「web app」を作り、"
                "Client ID（アプリ名の下の文字列）と secret を入れる。Reddit の承認（API の利用の申請）が要る場合があるので、保存したら「つながりを確かめる」で確認する。"
                "キーが無い・使えないときは、キーなしの経路（検索エンジン）で探す")
+GITHUB_NOTE = ("GitHub の API は認証なしだと 1 時間 60 回までで、更新の確認が使い切ると失敗する（2026-12-19）。個人用のトークン（Fine-grained で権限なしでよい）を入れると 1 時間 5000 回になる。"
+               "トークンは api.github.com にだけ送り、更新の確認以外には使わない。無くても動く")
 SE_NOTE = ("Stack Overflow などの検索・読み取りに使う。無くても 1 日 300 件まで使える。stackapps.com でアプリを登録すると 1 日 10,000 件になる")
 
 
@@ -102,6 +105,10 @@ def _research() -> list[dict]:
          "configured": bool(rk.secret("stackexchange_key")), "hint": rk.hint("stackexchange_key"), "testable": True,
          "fields": [{"name": "stackexchange_key", "label": "API キー", "configured": bool(rk.secret("stackexchange_key"))}],
          "used_by": "AI アシスタントの調査（Stack Overflow・Super User・Server Fault・Ask Ubuntu・*.stackexchange.com）", "manage": ""},
+        {"id": "research:github", "group": "research", "name": "GitHub のトークン（任意）", "note": GITHUB_NOTE, "signup": "https://github.com/settings/tokens",
+         "configured": bool(rk.secret("github_token")), "hint": rk.hint("github_token"), "testable": True,
+         "fields": [{"name": "github_token", "label": "トークン（権限なしの個人用でよい）", "configured": bool(rk.secret("github_token"))}],
+         "used_by": "更新の確認（本体・Add-on・Strata・Maya-S・Sly-Radiance・音声）と Release の取得。無くても動く（1 時間 60 回まで）", "manage": ""},
         {"id": "research:forums", "group": "research", "name": "Discourse のフォーラム（追加）",
          "note": "キー不要。次のフォーラムは最初から調べられる: " + "、".join(rk.DEFAULT_FORUMS) + "。足したいフォーラムのドメインをカンマで区切って入れる"
                  + (f"（今足してあるもの: {'、'.join(extra)}）" if extra else "") + "。XDA など API の無いサイトは検索エンジン経由で探す",
@@ -239,7 +246,7 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
         from app.workflows import research_keys as rk
 
         allowed = {"reddit": {"reddit_client_id", "reddit_client_secret", "reddit_username"},
-                   "stackexchange": {"stackexchange_key"}, "forums": {"domains"},
+                   "stackexchange": {"stackexchange_key"}, "github": {"github_token"}, "forums": {"domains"},
                    "limits": set(rk.LIMITS), "roles": {f"role_{r}" for r in rk.ROLES},
                    "expert": {"dr_oa_fetch", "contact_email"}}.get(name)
         if allowed is None or set(values) - allowed:
@@ -342,12 +349,15 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
 @router.post("/{key_id}/test")
 async def test_key(key_id: str, user: User = MANAGE):
     """「つながりを確かめる」: 保存したキーで 1 回だけ問い合わせて、結果を平易な 1 行で返す（キーの値は返さない）。"""
+    from app.web_collector import github_api
     from app.workflows import research_tools
 
     if key_id == "research:reddit":
         ok, message = await research_tools.check_reddit()
     elif key_id == "research:stackexchange":
         ok, message = await research_tools.check_stackexchange()
+    elif key_id == "research:github":
+        ok, message = await asyncio.to_thread(github_api.check_token)
     elif key_id == "gpu:runpod":
         from app.models_mgmt import runpod
 

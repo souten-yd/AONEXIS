@@ -26,7 +26,7 @@ from app.http_tls import shared_ssl_context
 from app.config import data_dir
 from app.models_mgmt import container_runtime as cr
 from app.models_mgmt import vram_gate
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 _FETCH_LIMIT = 2_000_000   # リリースの情報の本文の上限（バイト）
 
@@ -150,11 +150,11 @@ def _version_key(tag: str) -> tuple[int, int, int]:
 def _latest_tag() -> str:
     """The newest GitHub Release `vX.Y.Z` as the image tag `X.Y.Z-rocm10.1`."""
     try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
-        body = egress.pinned_get_sync(_RELEASE, hosts=egress.GITHUB_API, limit=_FETCH_LIMIT,
+        body = github_api.get_sync(_RELEASE, hosts=egress.GITHUB_API, limit=_FETCH_LIMIT,
                                       headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-SlyRadiance"})
         name = str(json.loads(body).get("tag_name") or "")
     except (OSError, ValueError, AttributeError, egress.EgressRejected) as exc:
-        raise SlyRadianceError("Sly-Radianceのリリースを取得できません") from exc
+        raise SlyRadianceError("Sly-Radianceのリリースを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
     match = _RELEASE_TAG.fullmatch(name)
     if not match:
         raise SlyRadianceError("Sly-Radianceのリリースタグが見つかりません")

@@ -13,7 +13,7 @@ import re
 from app.config import data_dir
 from app.security import keystore
 
-FIELDS = ("reddit_client_id", "reddit_client_secret", "reddit_username", "stackexchange_key")
+FIELDS = ("reddit_client_id", "reddit_client_secret", "reddit_username", "stackexchange_key", "github_token")
 
 DEFAULT_FORUMS = (
     "forum.level1techs.com", "discuss.huggingface.co", "discuss.pytorch.org", "discourse.ubuntu.com",

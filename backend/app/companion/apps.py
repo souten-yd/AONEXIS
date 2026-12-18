@@ -29,7 +29,7 @@ from fastapi import HTTPException
 from pathlib import Path
 
 from app.companion import appdata, elf_assets, firmware, registry
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 # 取り込める repo の初期値（2026-12-10 から登録簿 data/companion/registry.json が正本）。登録簿が無い初回の読み込みで、
 # ここの 5 つをそのまま書き写す（既存の置き場・版・動きを変えない）。以後は登録簿だけが決める（管理者が URL で足す・外す）。
@@ -145,7 +145,7 @@ _gen = 0
 
 def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
     """外への取得の唯一の出口（試験はここを差し替える）。固定ホスト・https・リダイレクトの各段を検査。"""
-    return egress.pinned_get_sync(url, hosts=hosts, limit=limit,
+    return github_api.get_sync(url, hosts=hosts, limit=limit,
                                   headers={"Accept": "application/vnd.github+json, application/octet-stream",
                                            "User-Agent": "ControlDeck-Companion"})
 
