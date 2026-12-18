@@ -1,5 +1,5 @@
 """目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。
-評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。
+評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。呼ぶ側が相手の成果物（asset）を受け取る口は、同じ Job の委譲の結果に現れた asset だけを返し、別の Job・出ていない asset・許可の取り消し・終わった Job・他の Add-on の資格は閉じる。
 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
 """
 from __future__ import annotations
@@ -62,6 +62,10 @@ class Env:
             self.seen.append(request)
             if self.on_target is not None:
                 self.on_target(request)
+            if request.url.path.startswith("/addon/v1/assets/"):
+                return httpx.Response(200, content=b"RIFFfake-wav-bytes")
+            if request.url.path == "/agent/batch":
+                return httpx.Response(200, json={"items": [{"index": 0, "asset_id": "asset:abc-1", "status": "succeeded"}]})
             return httpx.Response(200, json={"ok": True, "path": request.url.path})
 
         from app.addons import execution
@@ -70,6 +74,8 @@ class Env:
             lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout, follow_redirects=False),
         )
         execution.reset_for_tests()
+        from app.addon_runtime import delegate
+        delegate.reset_for_tests()
 
     def install(self, manifest: dict, *, enable=True, approved=None, caps=None):
         assert self.client.post("/api/v1/addons", json=manifest, headers=CSRF_HEADERS).status_code == 201
@@ -474,6 +480,86 @@ def test_foreign_expired_or_other_users_grant_is_refused(env, monkeypatch, tmp_p
         response = env.delegate(token, job_id, grant_ids=[gid])
         assert response.status_code == 403 and _code(response) == "delegation_grant_denied"
     assert not env.seen
+
+
+# ---- 成果物（asset）の受け取り ----
+
+def _fetch(env, token, job_id, asset="asset:abc-1", target="target-addon", addon_id="caller-addon"):
+    return env.client.get(f"{BASE}/{addon_id}/delegate/{target}/assets/{asset}/content", params={"job_id": job_id},
+                          headers=headers(token, addon_id))
+
+
+@pytest.fixture()
+def asset_env(runtime_api, monkeypatch):
+    """相手が sonic-forge。呼ぶ側 caller-addon が agent_tools の batch を宣言・許可している。"""
+    client, registry, tokens, _broker, user_id = runtime_api
+    e = Env(client, registry, tokens, user_id, monkeypatch)
+    e.install(_manifest("sonic-forge", 9140, contributions=TARGET_CONTRIBUTIONS))
+    declared = [{"addon": "sonic-forge", "kind": "agent_tools", "contribution": "batch", "reason": "音声を作ります"}]
+    e.install(_manifest("caller-addon", 9150, delegations=declared), approved=["sonic-forge:agent_tools:batch"])
+    return e
+
+
+def _produce(e, token, job_id):
+    response = e.delegate(token, job_id, target="sonic-forge", kind="agent_tools", contribution="batch")
+    assert response.status_code == 200, response.text
+
+
+def test_asset_made_by_the_delegation_is_received_through_the_host(asset_env):
+    e = asset_env
+    job_id, token = e.job(local_only=True)
+    _produce(e, token, job_id)
+    got = _fetch(e, token, job_id, target="sonic-forge")
+    assert got.status_code == 200, got.text
+    assert got.content == b"RIFFfake-wav-bytes"
+    assert e.seen[-1].url.path == "/addon/v1/assets/asset:abc-1/content"
+    claims = e.tokens.verify(e.seen[-1].headers["authorization"].split()[1], addon_id="sonic-forge", kind="service")
+    assert claims["actor_user_id"] == e.user_id and claims["sub"] == f"delegated:caller-addon:{job_id}"
+    ok = [x for x in e.audit("addon.delegate.asset") if x["result"] == "success"]
+    assert ok and ok[0]["metadata"]["bytes"] == len(b"RIFFfake-wav-bytes")
+    assert "RIFF" not in json.dumps(ok[0])
+
+
+def test_asset_not_made_by_this_jobs_delegation_is_closed(asset_env):
+    e = asset_env
+    job_id, token = e.job()
+    _produce(e, token, job_id)
+    other_job, other_token = e.job()
+    for job, tok, asset in ((job_id, token, "asset:other"), (other_job, other_token, "asset:abc-1")):
+        before = len(e.seen)
+        got = _fetch(e, tok, job, asset=asset, target="sonic-forge")
+        assert got.status_code == 404 and _code(got) == "asset_not_delegated"
+        assert len(e.seen) == before
+
+
+def test_asset_fetch_needs_a_live_job_approval_and_a_known_target(asset_env):
+    e = asset_env
+    job_id, token = e.job()
+    _produce(e, token, job_id)
+    assert _fetch(e, token, "no-such-job", target="sonic-forge").status_code == 404
+    assert _fetch(e, token, job_id, target="media-forge").status_code in (403, 404)  # 宣言も許可も無い相手
+    e.client.put("/api/v1/addons/caller-addon/delegations", json={"approved": []}, headers=CSRF_HEADERS)
+    got = _fetch(e, token, job_id, target="sonic-forge")
+    assert got.status_code == 403 and _code(got) == "delegation_not_approved"
+    e.client.put("/api/v1/addons/caller-addon/delegations", json={"approved": ["sonic-forge:agent_tools:batch"]},
+                 headers=CSRF_HEADERS)
+    e.client.post(f"{BASE}/caller-addon/jobs/{job_id}", headers=headers(token, "caller-addon"))
+    from app.jobs import service as jobs
+    jobs.update_external(jobs.get(job_id), addon_id="caller-addon", phase="done", completed=None, total=None,
+                         message=None, wait_reason=None, terminal_status="succeeded", result=None, error=None)
+    assert _fetch(e, token, job_id, target="sonic-forge").status_code == 409  # 終わった Job は受け取れない
+
+
+def test_asset_fetch_is_refused_for_unsupported_target_and_other_addons_token(asset_env):
+    e = asset_env
+    job_id, token = e.job()
+    _produce(e, token, job_id)
+    other = e.tokens.issue("sonic-forge", subject=str(e.user_id), kind="service", actor_user_id=e.user_id)
+    got = e.client.get(f"{BASE}/caller-addon/delegate/sonic-forge/assets/asset:abc-1/content",
+                       params={"job_id": job_id}, headers=headers(other, "sonic-forge"))
+    assert got.status_code in (401, 403)
+    bad = _fetch(e, token, job_id, asset="asset:../x", target="sonic-forge")
+    assert bad.status_code in (404, 422)
 
 
 # ---- manifest ----

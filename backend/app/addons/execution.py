@@ -330,6 +330,11 @@ async def invoke(
 
 
 _ASSET_ID_PATTERN = re.compile(r"^(asset[_:][A-Za-z0-9._:-]{1,128})$")
+# Add-on が作った asset の読み出し口（{id} を 1 つ含む）。Host が取り出せる相手と口の一覧。
+ASSET_CONTENT_PATHS = {
+    "sonic-forge": "/addon/v1/assets/{id}/content",
+    "media-forge": "/api/v1/assets/{id}/content",
+}
 
 
 async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subject: str,
