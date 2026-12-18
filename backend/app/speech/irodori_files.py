@@ -18,3 +18,36 @@ FILES = {
         "44_1_khz/73999_iteration/hparams.yaml": (1474, "27735fd4db0c00c29fef7af872ad1e5efe854e48d530a86c75beac2b87f09ce3"),
     },
 }
+
+
+# ---- 更新（speech/updates.py）で採用した版の上書き（部品 tts-irodori-mf。モデルの 3 つのリポジトリのコミットとファイル表） ----
+# 形: {"version": モデル本体のコミット 8 桁, "data": {"repos": [{"repo", "revision", "files": {名前: [サイズ, sha256]}}, ...]}}。
+# 表は同じ辞書の中身を入れ替える（他のモジュールの参照も変わる）。上書きを消せば既定へ戻る。
+_DEFAULT_FILES = {key: dict(value) for key, value in FILES.items()}
+_DEFAULT_REVISION = REVISION
+
+
+def apply_pins() -> None:
+    import re
+
+    from app.speech import pins
+
+    global REVISION
+    table, revision = _DEFAULT_FILES, _DEFAULT_REVISION
+    entry = pins.load().get("tts-irodori-mf")
+    try:
+        if entry and "version" in entry:
+            built = {(row["repo"], row["revision"]): {name: (int(item[0]), str(item[1])) for name, item in row["files"].items()}
+                     for row in entry["data"]["repos"]}
+            same_names = ({key[0]: set(files) for key, files in built.items()}
+                          == {key[0]: set(files) for key, files in _DEFAULT_FILES.items()})
+            if same_names and all(re.fullmatch(r"[0-9a-f]{40}", key[1]) for key in built):
+                table, revision = built, next(key[1] for key in built if key[0] == MODEL)
+    except (KeyError, TypeError, ValueError, AttributeError, StopIteration):
+        table, revision = _DEFAULT_FILES, _DEFAULT_REVISION
+    FILES.clear()
+    FILES.update({key: dict(value) for key, value in table.items()})
+    REVISION = revision
+
+
+apply_pins()

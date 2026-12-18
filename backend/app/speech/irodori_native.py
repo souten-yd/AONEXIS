@@ -7,6 +7,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import tarfile
 import tempfile
@@ -27,8 +28,11 @@ MODEL = "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf"
 REVISION = "6b7f6db8ff613a2c176af66abca74abef3164246"
 MODEL_SIZE = 1647491296
 MODEL_HASH = "4f490910588f6ca63165a397c822f7435d438830bbcbb68b36682c96b163d507"
-MODEL_URL = f"https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/resolve/{REVISION}/{MODEL}"
+MODEL_REPO = "sakasegawa/Irodori-TTS-v5-Small-MF-GGUF"
+MODEL_URL = f"https://huggingface.co/{MODEL_REPO}/resolve/{REVISION}/{MODEL}"
 RELEASE = f"https://github.com/nyosegawa/irodori-cpu/releases/download/v{VERSION}"
+BINARY_NAME = ENGINE_ID      # 実行ファイルの置き場所の名前。更新で版ごとの名前（irodori-cpu-<版>）へ向ける
+MODEL_FILE = MODEL           # モデルの置き場所の名前。モデルが変わる更新では版ごとの名前（<コミット8桁>-<名前>）へ向ける
 ARTIFACTS = {
     f"{PACKAGE}.tar.gz": (958063, "1fd4b117b2c5c277c0718bf95c0a5dcb26f217a52681f4abe41afa9c761bcad9"),
     "SHA256SUMS": (101, "5fc4dc83eb2d65a91ef8294a00fc7a7271623847944d4162cd1d3920551e81e0"),
@@ -58,6 +62,14 @@ def root() -> Path:
     if path.resolve() != path:
         raise ValueError("irodori-cpu の保存先が不正です")
     return path
+
+
+def binary() -> Path:
+    return _path(BINARY_NAME)
+
+
+def model_file() -> Path:
+    return _path(MODEL_FILE)
 
 
 def _path(name: str) -> Path:
@@ -93,8 +105,8 @@ def _compatible() -> bool:
 
 
 def ready() -> bool:
-    return (_compatible() and _marker().is_file() and supertonic._size_ok(_path(ENGINE_ID), BINARY_SIZE)
-            and supertonic._size_ok(_path(MODEL), MODEL_SIZE))
+    return (_compatible() and _marker().is_file() and supertonic._size_ok(binary(), BINARY_SIZE)
+            and supertonic._size_ok(model_file(), MODEL_SIZE))
 
 
 def installing() -> bool:
@@ -133,25 +145,54 @@ async def _run(*args: str, payload: bytes | None = None, timeout: float = 90) ->
             await child.wait()
 
 
-def _extract(archive: Path, dest: Path) -> None:
+MAX_BINARY = 64 * 1024 * 1024
+
+
+def _extract(archive: Path, dest: Path, package: str = "", size: int | None = BINARY_SIZE, digest: str | None = BINARY_HASH) -> str:
+    """配布の tar から実行ファイル 1 つだけを取り出す。size・digest が None のとき（更新。tar は署名つきの表で照合済み）は、
+    大きさの上限だけ見て、取り出したものの SHA-256 を返す（呼び出し側が採用した版として記録する）。"""
+    package = package or PACKAGE
     with tarfile.open(archive, "r:gz") as tar:
-        choices = [m for m in tar if m.name == f"{PACKAGE}/{ENGINE_ID}"]
-        if len(choices) != 1 or not choices[0].isfile() or choices[0].size != BINARY_SIZE:
+        choices = [m for m in tar if m.name == f"{package}/{ENGINE_ID}"]
+        if len(choices) != 1 or not choices[0].isfile() or choices[0].size != (size if size is not None else choices[0].size) \
+                or not 0 < choices[0].size <= MAX_BINARY:
             raise RuntimeError("実行ファイルの形式が不正です")
         stream = tar.extractfile(choices[0])
         if stream is None:
             raise RuntimeError("実行ファイルを取得できません")
         with stream, dest.open("xb") as output:
             shutil.copyfileobj(stream, output)
-    if supertonic._sha256(dest) != BINARY_HASH:
+    actual = supertonic._sha256(dest)
+    if digest is not None and actual != digest:
         raise RuntimeError("実行ファイルの署名内容と一致しません")
     dest.chmod(0o700)
+    return actual
+
+
+def signed_hashes(sums: bytes) -> dict[str, str]:
+    """署名で確かめた SHA256SUMS を「ファイル名 → SHA-256」にする（複数の機種の行があってよい）。"""
+    table: dict[str, str] = {}
+    for line in sums.decode("utf-8", errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+            table[parts[1].lstrip("*")] = parts[0]
+    return table
+
+
+async def verify_signature(stage: Path, sums: bytes) -> None:
+    """SHA256SUMS を、コードに固定した公開鍵（KEYS）で検証する。鍵はこのファイルにだけあり、更新でも変えない。"""
+    ssh_keygen = shutil.which("ssh-keygen")
+    if not ssh_keygen:
+        raise RuntimeError("署名の確認に ssh-keygen が必要です")
+    signers = stage / "allowed_signers"
+    signers.write_text("".join(f'irodori-cpu namespaces="irodori-cpu-release" ecdsa-sha2-nistp256 {k}\n' for k in KEYS))
+    await _run(ssh_keygen, "-Y", "verify", "-f", str(signers), "-I", ENGINE_ID, "-n", "irodori-cpu-release",
+               "-s", str(stage / "SHA256SUMS.sig"), payload=sums)
 
 
 async def _prepare(job: jobs.Job) -> None:
     ensure_external_allowed("irodori-cpu")
-    ssh_keygen = shutil.which("ssh-keygen")
-    if not _compatible() or not ssh_keygen:
+    if not _compatible() or not shutil.which("ssh-keygen"):
         raise RuntimeError("Linux x86-64（glibc 2.34 以降）と ssh-keygen が必要です")
     r = root()
     r.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -164,19 +205,16 @@ async def _prepare(job: jobs.Job) -> None:
         async with egress.pinned_client(egress.GITHUB_DOWNLOAD, timeout=60) as client:
             for name, (size, digest) in ARTIFACTS.items():
                 await supertonic._download(client, f"{RELEASE}/{name}", stage / name, size, digest, r, lambda _: None)
-        signers = stage / "allowed_signers"
-        signers.write_text("".join(f'irodori-cpu namespaces="irodori-cpu-release" ecdsa-sha2-nistp256 {k}\n' for k in KEYS))
         sums = (stage / "SHA256SUMS").read_bytes()
-        await _run(ssh_keygen, "-Y", "verify", "-f", str(signers), "-I", ENGINE_ID, "-n", "irodori-cpu-release",
-                   "-s", str(stage / "SHA256SUMS.sig"), payload=sums)
+        await verify_signature(stage, sums)
         archive = f"{PACKAGE}.tar.gz"
-        if sums.split() != [ARTIFACTS[archive][1].encode(), archive.encode()]:
+        if signed_hashes(sums).get(archive) != ARTIFACTS[archive][1]:
             raise RuntimeError("リリースの公開ハッシュと署名内容が一致しません")
-        binary = stage / ENGINE_ID
-        await asyncio.to_thread(_extract, stage / archive, binary)
-        binary.replace(_path(ENGINE_ID))
+        staged = stage / ENGINE_ID
+        await asyncio.to_thread(_extract, stage / archive, staged)
+        staged.replace(binary())
     job.set_progress("GGUF モデルを取得・検証中", 1, 3)
-    model = _path(MODEL)
+    model = model_file()
     if not supertonic._size_ok(model, MODEL_SIZE) or await asyncio.to_thread(supertonic._sha256, model) != MODEL_HASH:
         async with egress.pinned_client(egress.HF_HOSTS, timeout=120) as client:
             await supertonic._download(client, MODEL_URL, model, MODEL_SIZE, MODEL_HASH, r, lambda _: None)
@@ -211,7 +249,7 @@ async def uninstall() -> None:
     async with _gate:
         _clean_voice_stages()
         _marker().unlink(missing_ok=True)
-        _path(ENGINE_ID).unlink(missing_ok=True)
+        binary().unlink(missing_ok=True)
 
 
 def _new_request() -> int:
@@ -231,7 +269,7 @@ async def save_reference(source: Path | BinaryIO) -> None:
         with tempfile.TemporaryDirectory(dir=root(), prefix=VOICE_STAGE) as temp:
             sample, voice = Path(temp) / "reference.wav", Path(temp) / "next.voice.gguf"
             irodori.copy_reference(source, sample)
-            await _run(str(_path(ENGINE_ID)), "voice", str(sample), str(voice), "--model", str(_path(MODEL)))
+            await _run(str(binary()), "voice", str(sample), str(voice), "--model", str(model_file()))
             if voice.is_symlink() or not voice.is_file() or not 4 < voice.stat().st_size <= MAX_VOICE:
                 raise RuntimeError("見本音声を変換できませんでした")
             with voice.open("rb") as stream:
@@ -266,8 +304,9 @@ def _precision() -> str:
 
 
 async def _speak(text: str, speed: float, steps: int, style: str, use_reference: bool,
-                 *, staged_voice: Path | None = None) -> bytes:
-    args = [str(_path(ENGINE_ID)), "worker", str(_path(MODEL)), "--threads", "4", "--precision", _precision()]
+                 *, staged_voice: Path | None = None, exe: Path | None = None, model: Path | None = None) -> bytes:
+    """exe・model を渡すと、そのファイルで合成する（更新の評価が、入れ替える前の版を試すのに使う）。"""
+    args = [str(exe or binary()), "worker", str(model or model_file()), "--threads", "4", "--precision", _precision()]
     voice = "none"
     voice_file = staged_voice or (reference() if use_reference and reference().is_file() else None)
     if voice_file is not None:
@@ -327,3 +366,48 @@ async def synthesize(text: str, *, speed: float, steps: int, style: str) -> byte
         if not ready():
             raise RuntimeError("irodori-cpu の導入が必要です")
         return await _speak(text.strip(), speed, steps, style, True)
+
+
+# ---- 更新（speech/updates.py）で採用した版の上書き ----
+# 部品 tts-irodori-cpu の採用した版は data/updates/speech-pins.json の {"version", "data"}。実行ファイルとモデルは版ごとの
+# 別の名前で置くので、前の版のファイルはそのまま残り、上書きを消せば（または前の版へ向ければ）戻る。
+_DEFAULTS = {name: globals()[name] for name in (
+    "VERSION", "PACKAGE", "RELEASE", "ARTIFACTS", "BINARY_SIZE", "BINARY_HASH", "REVISION", "MODEL_SIZE", "MODEL_HASH",
+    "MODEL_URL", "BINARY_NAME", "MODEL_FILE")}
+
+
+def apply_pins() -> None:
+    from app.speech import pins
+
+    global VERSION, PACKAGE, RELEASE, ARTIFACTS, BINARY_SIZE, BINARY_HASH, REVISION, MODEL_SIZE, MODEL_HASH, MODEL_URL
+    global BINARY_NAME, MODEL_FILE
+    for name, value in _DEFAULTS.items():
+        globals()[name] = value
+    entry = pins.load().get("tts-irodori-cpu")
+    if not entry or "version" not in entry:
+        return
+    data = entry["data"]
+    try:
+        version = str(data["tool"])
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", version):
+            return
+        artifacts = {str(name): (int(item[0]), str(item[1])) for name, item in data["artifacts"].items()}
+        binary_size, binary_hash = int(data["binary_size"]), str(data["binary_hash"])
+        if not (re.fullmatch(r"[0-9a-f]{64}", binary_hash) and artifacts and all(re.fullmatch(r"[0-9a-f]{64}", h) for _, h in artifacts.values())):
+            return
+        VERSION, PACKAGE = version, f"irodori-cpu-{version}-linux-x64"
+        RELEASE = f"https://github.com/nyosegawa/irodori-cpu/releases/download/v{version}"
+        ARTIFACTS, BINARY_SIZE, BINARY_HASH, BINARY_NAME = artifacts, binary_size, binary_hash, f"{ENGINE_ID}-{version}"
+        model = data.get("model")
+        if isinstance(model, dict) and re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision"))) \
+                and re.fullmatch(r"[0-9a-f]{64}", str(model.get("sha256"))) and type(model.get("size")) is int:
+            REVISION, MODEL_SIZE, MODEL_HASH = model["revision"], model["size"], model["sha256"]
+            MODEL_URL = f"https://huggingface.co/{MODEL_REPO}/resolve/{REVISION}/{MODEL}"
+            if REVISION != _DEFAULTS["REVISION"]:
+                MODEL_FILE = f"{REVISION[:8]}-{MODEL}"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        for name, value in _DEFAULTS.items():     # 壊れた上書きは使わず既定へ
+            globals()[name] = value
+
+
+apply_pins()
