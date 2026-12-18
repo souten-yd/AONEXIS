@@ -516,3 +516,46 @@ def test_strata_ai_target_uses_preference_after_capability_and_loaded_filters(mo
     rows[0]['loaded'] = False
     rows[1]['vision'] = 'off'
     assert ai_gateway._strata_target('vision.analyze').model == 'first'
+
+
+@pytest.mark.parametrize('endpoint', ['complete', 'stream'])
+def test_provenance_selection_waits_for_ensure_ready_when_model_is_stopped(runtime_ai_api, monkeypatch, endpoint):
+    """目的: 止まっているモデル（Strata の起動の記録がまだ無い等）で configured が先に失敗しても、
+    モデルを起こす処理（ensure_ready）まで進み、起こしたあとで構成を取り直して証明を返すこと。
+    根拠: 2026-12-19 configured が最初に断るため、モデルが起こされず常に 502（LLM が応答しません）だった。"""
+    from app.addon_runtime import ai
+    from app.models_mgmt import gateway, local_llm
+    from app.models_mgmt.ai_gateway import AITargetUnavailable
+    from app.models_mgmt.runtime_provider import RuntimeChunk
+    client, headers, provider = runtime_ai_api
+    target = AITarget('http://127.0.0.1:18080/v1', 'private-alias', True)
+    monkeypatch.setattr(ai, 'resolve_ai_target', lambda _: asyncio.sleep(0, result=target))
+    monkeypatch.setattr(ai, 'require_local_target', lambda _: None)
+    started = []
+
+    def configured(_):
+        if not started:
+            raise AITargetUnavailable('Strata launch record does not exist yet')
+        return 'selected'
+    monkeypatch.setattr(ai.generation_provenance, 'configured', configured)
+    proof = dict(model_ref='a'*64, runtime_ref='b'*64, execution_policy='local_only', revision_kind='host_process_file_metadata_v1')
+    monkeypatch.setattr(ai.generation_provenance, 'capture', lambda target, expected: proof if expected == 'selected' else 1 / 0)
+
+    async def acquire(*args): return object(), 'lease', object()
+    async def release(*args): pass
+    async def ensure_ready(*a, **kw):
+        started.append(True)
+        return True
+    async def stream(request):
+        provider.requests.append(request)
+        yield RuntimeChunk('content', content='synthetic answer')
+    monkeypatch.setattr(gateway, '_acquire_gateway_lease', acquire)
+    monkeypatch.setattr(gateway, '_release_gateway_lease', release)
+    monkeypatch.setattr(local_llm, 'ensure_ready', ensure_ready)
+    provider.stream_chat = stream
+    response = client.post(f'/api/v1/addon-runtime/fake-addon/ai/{endpoint}', headers=headers,
+        json={'capability': 'text.generate', 'local_only': True, 'require_provenance': True,
+              'messages': [{'role': 'user', 'content': 'private synthetic input'}]})
+    assert started == [True] and response.status_code == 200
+    if endpoint == 'complete':
+        assert response.json()['provenance'] == proof

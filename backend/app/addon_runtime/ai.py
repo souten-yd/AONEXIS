@@ -149,6 +149,20 @@ def _is_outside_server() -> bool:
     return not broker.devices.list()
 
 
+async def _early_provenance(target, require_provenance: bool):
+    """起動前の「選んだ構成」の記録。モデルが止まっている（起動の記録がまだ無い・設定が変わった）ときは
+    ここで断らず、受け入れと ensure_ready のあとで取り直す（止まったモデルを起こせなくなる 502 を防ぐ）。
+    ゲートウェイ管理でない・サーバーの外から呼ぶ道は、起こす処理を通らないので従来どおりここで断る。"""
+    if not require_provenance:
+        return None
+    try:
+        return await asyncio.to_thread(generation_provenance.configured, target)
+    except AITargetUnavailable:
+        if target.gateway_managed and not _is_outside_server():
+            return None
+        raise
+
+
 async def _complete_via_server_gateway(target, runtime_request: RuntimeChatRequest, provider, selected):
     """CLI など、サーバーの外から呼ばれたとき: GPU の調停はサーバーだけが持つので、同じ要求を手元のサーバーの
     AI ゲートウェイ（loopback）へ HTTP で送る。行き先の保証は落とさない:
@@ -185,7 +199,7 @@ async def _complete_with_host_admission(
     request: Request,
     require_provenance: bool = False,
 ) -> tuple[str, dict[str, str] | None]:
-    selected = await asyncio.to_thread(generation_provenance.configured, target) if require_provenance else None
+    selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
         return await provider.complete(runtime_request), None
@@ -223,6 +237,8 @@ async def _complete_with_host_admission(
         runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
+        if require_provenance and selected is None:
+            selected = await asyncio.to_thread(generation_provenance.configured, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
         content = await provider.complete(runtime_request)
         if proof is not None and await asyncio.to_thread(generation_provenance.capture, target, selected) != proof:
@@ -274,7 +290,7 @@ async def _stream_with_host_admission(
     caller disconnects/cancels or the provider finishes. Add-ons never receive
     provider/model identity or a raw provider credential.
     """
-    selected = await asyncio.to_thread(generation_provenance.configured, target) if require_provenance else None
+    selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
         async for chunk in provider.stream_chat(runtime_request):
@@ -302,6 +318,8 @@ async def _stream_with_host_admission(
         runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
+        if require_provenance and selected is None:
+            selected = await asyncio.to_thread(generation_provenance.configured, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
         async for chunk in provider.stream_chat(runtime_request):
             yield chunk
