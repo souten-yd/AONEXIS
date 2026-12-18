@@ -5,7 +5,7 @@
 
 - 検索で得た学術の上位資料（DOI あり・質×関連の上位 SEEDS 件）から、OpenAlex で後方（参考文献）・前方（被引用）を各 PER_SIDE 件（1 ホップ）。
 - 既知（URL・DOI・題名）を除き、research_relevance の関連判定を必ず通す。通った上位 MAX_ADD 件だけ資料に加える（LLM は増えない）。
-- 飽和: 2 回目以降の実行で、候補のうち既知の割合が SATURATION 以上なら加えず、以後も実行しない。
+- 飽和: 2 回目以降の実行で、候補のうち既知の割合が SATURATION 以上なら、取得済みの新規候補だけを審査して以後は実行しない。
 - 守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）。呼び出し側（deep_research）が検査する。
 - OpenAlex の失敗で調査全体は落とさない（skipped_reason に残す）。
 """
@@ -127,8 +127,8 @@ async def run_once(query: str, sources: list[dict], state: dict, *, links: Links
     overlap = round(known / total, 3) if total else 0.0
     state["overlap"] = overlap
     if state["runs"] >= 2 and total and overlap >= saturation:
-        state["saturated"] = True      # 2 回目以降で、新しい物がほとんど無い＝たどりきった
-        return []
+        # The stop applies to future hops, not to new results already paid for.
+        state["saturated"] = True
     if not candidates:
         return []
     # 関連判定: 起点の資料と一緒に正規化し（候補だけだと最下位が必ず 0・最上位が必ず 1 になる）、候補だけを閾値で絞る
