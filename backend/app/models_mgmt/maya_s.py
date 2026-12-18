@@ -26,7 +26,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 logger = logging.getLogger(__name__)
 
@@ -214,11 +214,11 @@ def _exec(argv: list[str], *, cwd: Path | None = None, timeout: int = 120,
 
 def _latest_release() -> str:
     try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
-        meta = json.loads(egress.pinned_get_sync(
+        meta = json.loads(github_api.get_sync(
             _RELEASE, hosts=egress.GITHUB_API, limit=2_000_000,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
     except (OSError, ValueError, egress.EgressRejected) as exc:
-        raise MayaError("Project MayaのGitHub Releaseを取得できません") from exc
+        raise MayaError("Project MayaのGitHub Releaseを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
     tag = meta.get("tag_name")
     if not isinstance(tag, str) or not _TAG.fullmatch(tag):
         raise MayaError("Project Mayaのリリースタグが不正です")

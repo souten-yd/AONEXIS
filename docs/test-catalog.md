@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 467 ファイル、5410 テスト（目的の未記入 7 ファイル）
+- backend: 468 ファイル、5420 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -2819,6 +2819,21 @@
 - `test_driver_merges_cleanly_when_only_one_side_changed`
 - `test_register_and_configured`
 - `test_gitattributes_points_every_generated_doc_at_the_driver`
+
+### backend/tests/test_github_api.py
+
+目的: 目的: api.github.com への問い合わせが共通の 1 か所（web_collector/github_api）を通り、(1) 同じ URL の返事を使い回して上限（認証なし 1 時間 60 回）を 減らし、(2) 上限の残りを記録して診断に出し、(3) 使い切ったら通信せず「何時に戻る」と名前つきで失敗し（古い返事があればそれで凌ぎ）、 (4) 設定のトークンは api.github.com にだけ付くこと。 評価: 偽物の GitHub（egress.pinned_fetch_sync の差し替え）だけを使い、本物へは出ない。使い回し・ETag の 304・403 の上限・戻る時刻・ 更新の確認の文面・release-check の原因表示・トークンの扱い・診断の判定を確かめる。 対象: file:backend/app/web_collector/github_api.py, file:backend/app/maintenance/release_check.py, file:backend/app/diagnostics/selftest.py 根拠: 2026-12-19 0 時ごろ、GitHub の認証なしの上限を使い切り、本体・Add-on・Strata・Maya-S・Sly-Radiance の更新の確認が一斉に EgressHttpError で 失敗した（`./deck.sh release-check` が 7 件不合格）。残りも原因も見えなかった。認証なしの 304 は上限に数えられることを実測した（認証つきだけ免除）。
+
+- `test_same_url_is_reused_within_ttl_and_across_processes`
+- `test_after_ttl_revalidates_with_etag_and_304_keeps_body`
+- `test_always_revalidate_for_release_check`
+- `test_rate_limit_is_recorded_and_exhaustion_is_named_with_reset_time`
+- `test_stale_response_is_served_when_exhausted`
+- `test_token_only_goes_to_github_api_and_has_own_budget`
+- `test_update_checks_show_the_named_reason`
+- `test_release_check_prints_the_cause_not_a_bare_http_error`
+- `test_diagnostic_warns_on_exhaustion_and_low_remaining`
+- `test_check_token_reports_without_exposing_value`
 
 ### backend/tests/test_gitrepos.py
 
@@ -9444,7 +9459,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 689・試験 5987・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 690・試験 5997・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9500,7 +9515,7 @@
 | `auth-access` | 16 | 59 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
-| `diagnostics` | 3 | 13 |
+| `diagnostics` | 3 | 14 |
 | `features-registry` | 10 | 22 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
@@ -9518,14 +9533,14 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 107 |
+| `self-update` | 4 | 108 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 5 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
-| `web-egress` | 0 | 10 |
+| `web-egress` | 0 | 11 |
 | `workflows` | 35 | 58 |
 
 試験の無い機能: `memory`

@@ -535,6 +535,28 @@ def _stalled_jobs():
     return "warn", f"要対応: {names}。自動更新は、OpenCode が動いていなければ自動で閉じます（利用者の許可待ちは閉じません）"
 
 
+def _github_rate():
+    """GitHub の API の上限（認証なし 1 時間 60 回）。残りが少ない・使い切って古い返事で凌いだ・使い切って失敗した、を出す。記録を読むだけ（外へ問い合わせない）。
+    2026-12-19、更新の確認（本体・Add-on・ランタイム・音声）が同じ 60 回を使い切り、一斉に失敗した。"""
+    from app.web_collector import github_api
+
+    state = github_api.status()
+    problems, notes = [], []
+    for mode, row in state["modes"].items():
+        label = "トークンあり" if mode == "token" else "認証なし"
+        if row["limited"]:
+            problems.append(f"{label}の上限に当たりました（{row['reset_at']} に戻ります"
+                            + ("。古い返事で凌いでいます" if row["stale_served"] else "。更新の確認は失敗します") + "）")
+        elif row["live"] and row["remaining"] is not None and row["remaining"] <= github_api.LOW_REMAINING:
+            problems.append(f"{label}の残りが {row['remaining']}/{row['limit']} 回です（{row['reset_at']} に戻ります）")
+        elif row["live"]:
+            notes.append(f"{label} 残り {row['remaining']}/{row['limit']}")
+    if problems:
+        hint = "" if state["has_token"] else "。設定の「GitHub のトークン」を入れると 1 時間 5000 回になります"
+        return "warn", "GitHub の問い合わせ: " + "、".join(problems) + hint
+    return True, "GitHub の問い合わせの上限は余裕があります" + (f"（{'・'.join(notes)}）" if notes else "（まだ記録なし）")
+
+
 CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
@@ -545,7 +567,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("OpenCode の裏のエージェント", _opencode_background),
           ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
-          ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates),
+          ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
           ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
 
 

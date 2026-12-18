@@ -33,7 +33,7 @@ from pathlib import Path
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
 from app.speech import irodori, irodori_files, irodori_native, pins, supertonic
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 from app.workflows import asr
 
 logger = logging.getLogger("control_deck.speech.updates")
@@ -76,9 +76,9 @@ BY_ID = {item.id: item for item in COMPONENTS}
 
 def _get_json(url: str, hosts: tuple[str, ...], limit: int = 4_000_000):
     try:
-        return json.loads(egress.pinned_get_sync(url, hosts=hosts, limit=limit, headers=_HEADERS))
+        return json.loads(github_api.get_sync(url, hosts=hosts, limit=limit, headers=_HEADERS))   # api.github.com 以外は pinned_get_sync と同じ
     except (OSError, ValueError, egress.EgressRejected) as exc:
-        raise RuntimeError(f"{url.split('/')[2]} へ問い合わせできません（{type(exc).__name__}）") from exc
+        raise RuntimeError(github_api.note(exc) or f"{url.split('/')[2]} へ問い合わせできません（{type(exc).__name__}）") from exc
 
 
 def _vkey(tag: str) -> tuple[int, ...]:

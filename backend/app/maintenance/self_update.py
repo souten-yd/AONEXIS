@@ -20,7 +20,7 @@ from typing import Any, BinaryIO
 
 from app.config import REPO_ROOT, data_dir
 from app.maintenance import update_gate
-from app.web_collector import egress
+from app.web_collector import egress, github_api
 
 _ORIGINS = {
     "https://github.com/souten-yd/ControlDeck",
@@ -141,7 +141,7 @@ def _preflight() -> str:
 
 def _remote_release() -> tuple[str, str]:
     try:   # 取得先は GitHub API だけ（egress の固定ホストの取得。リダイレクトの各段も検査する）
-        metadata = json.loads(egress.pinned_get_sync(
+        metadata = json.loads(github_api.get_sync(
             "https://api.github.com/repos/souten-yd/ControlDeck/releases/latest", hosts=egress.GITHUB_API, limit=2_000_000,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Updater"}))
         tag = metadata.get("tag_name", "")
@@ -149,7 +149,7 @@ def _remote_release() -> tuple[str, str]:
                 or not re.fullmatch(r"ControlDeck_v[0-9]+\.[0-9]+(?:\.[0-9]+)?", tag)):
             raise ValueError()
     except Exception as exc:
-        raise SelfUpdateError("公式の正式Releaseを確認できません") from exc
+        raise SelfUpdateError("公式の正式Releaseを確認できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
     ref = "refs/tags/" + tag
     lines = _git("ls-remote", "origin", ref, ref + "^{}", timeout=30).splitlines()
     refs = dict((parts[1], parts[0]) for line in lines if len(parts := line.split()) == 2)

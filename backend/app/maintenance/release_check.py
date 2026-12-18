@@ -86,13 +86,17 @@ def run(items: list[Probe]) -> tuple[str, bool]:
     """各確認を呼び、1 件ずつ日本語で出す。例外は握りつぶさず「不合格」に型名つきで書く（本文・秘密は出さない）。"""
     lines: list[str] = []
     failed = 0
+    from app.web_collector import github_api
+
     for name, probe in items:
         try:
-            lines.append(f"[合格] {name}: {probe()}")
+            with github_api.always_revalidate():    # 使い回しを使わず本物の通信の形を試す（ETag の再確認は通る）
+                lines.append(f"[合格] {name}: {probe()}")
         except Exception as exc:    # noqa: BLE001 - どの失敗も不合格として並べる
             failed += 1
             cause = f" <- {type(exc.__cause__).__name__}" if exc.__cause__ else ""
-            lines.append(f"[不合格] {name}: {type(exc).__name__}: {exc}{cause}")
+            limited = github_api.note(exc)
+            lines.append(f"[不合格] {name}: {type(exc).__name__}: {exc}{cause}" + (f"\n    原因: {limited}（Release の不具合ではない。戻ってからやり直す）" if limited else ""))
     lines.append("")
     lines.append(f"不合格（{failed} 件。Release しない）" if failed else "合格")
     return "\n".join(lines), not failed
