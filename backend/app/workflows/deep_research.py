@@ -30,6 +30,7 @@ class DeepPlan(BaseModel):
     evaluation_criteria: list[str] = Field(default_factory=list, max_length=8)
     source_types: list[str] = Field(default_factory=lambda: ["web", "academic"], max_length=6)
     query_purposes: list[str] = Field(default_factory=list, max_length=8)   # 段 2: search_queries と同じ順の「何を知るためか」
+    intent: dict = Field(default_factory=dict)      # ブレスト（dr_intent）で採ったもの: goal・criteria・assumptions・concepts・questions・shape。計画の確認の往復でも保つ
     shape: str = Field(default="survey", pattern="^(survey|compare)$")      # 問いの形: survey=読んでまとめる・compare=対象を並べて表にする（将来 concept）
 
 
@@ -94,6 +95,15 @@ def _json_object(text: str) -> dict:
     raise ValueError("有効なJSON objectがありません")
 
 
+def _intent_outcome(rec: dict | None, plan: "DeepPlan") -> dict:
+    """outcome の intent。この回でブレストしたなら候補・採ったもの・検索の有無・呼び出し回数、確認済みの計画で再開したなら採ったものだけ。"""
+    from app.workflows import research_brainstorm as rb
+
+    if rec is not None:
+        return {**rb.outcome_record(rec), "in_plan": plan.intent}
+    return {"resumed": True, "in_plan": plan.intent}
+
+
 def _fallback_plan(query: str) -> DeepPlan:
     return DeepPlan(
         objective=query,
@@ -116,7 +126,7 @@ def _guess_shape(query: str) -> str:
     return guess_shape(query)
 
 
-async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False) -> DeepPlan:
+async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False, intent_hint: str = "") -> DeepPlan:
     prompt = (
         "複雑な依頼を深く調査する計画を作ってください。単なる言い換えではなく、事実、仕組み、比較、"
         "限界・反証、実装や構造、統合可能性を検証できる問いへ分解します。GitHub URLやコード調査を含む場合は、"
@@ -133,6 +143,8 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
         )
         if preview:
             user = f"{query}\n\n下見の検索結果（計画の手がかり。ここにある語・主体・用語を使って、的を絞った検索語にする）:\n{preview}"
+    if intent_hint:
+        user += "\n\n" + intent_hint
     try:
         raw = await complete(
             [{"role": "system", "content": prompt}, {"role": "user", "content": user}],
@@ -151,11 +163,24 @@ async def revise_plan(plan: dict, instruction: str, complete: Complete) -> dict 
         "次の調査計画を、利用者の指示に沿って直してください。指示に無い部分は変えません。"
         "検索語・問い・情報源の種類は指示に関わるものだけ足す・消す・言い換える。指定JSONだけを返してください。"
     )
-    user = f"現在の計画:\n{json.dumps(plan, ensure_ascii=False)}\n\n利用者の指示:\n{instruction[:1500]}"
+    intent = plan.get("intent") if isinstance(plan.get("intent"), dict) else {}
+    schema = PLAN_SCHEMA
+    if intent.get("assumptions"):     # ブレストの前提も指示で直せる（直した前提は計画の intent へ戻す）
+        prompt += "計画の assumptions（前提）も、指示が前提に触れるときは直す（触れなければそのまま返す）。"
+        schema = json.loads(json.dumps(PLAN_SCHEMA))
+        schema["required"] = [*schema["required"], "assumptions"]
+        schema["properties"]["assumptions"] = {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 200}}
+    shown = {**{k: v for k, v in plan.items() if k != "intent"}, **({"assumptions": intent["assumptions"]} if intent.get("assumptions") else {})}
+    user = f"現在の計画:\n{json.dumps(shown, ensure_ascii=False)}\n\n利用者の指示:\n{instruction[:1500]}"
     try:
         raw = await complete([{"role": "system", "content": prompt}, {"role": "user", "content": user}], max_tokens=1400,
-                             response_format={"type": "json_schema", "name": "deep_research_plan", "schema": PLAN_SCHEMA, "strict": True})
-        return DeepPlan.model_validate(_json_object(raw)).model_dump()
+                             response_format={"type": "json_schema", "name": "deep_research_plan", "schema": schema, "strict": True})
+        data = _json_object(raw)
+        assumptions = data.pop("assumptions", None)
+        revised = DeepPlan.model_validate(data).model_dump()
+        if intent:
+            revised["intent"] = {**intent, **({"assumptions": [str(x)[:200] for x in assumptions if str(x).strip()][:5]} if isinstance(assumptions, list) else {})}
+        return revised
     except Exception:  # noqa: BLE001
         return None
 
@@ -636,7 +661,7 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
 
 def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
     """Allowlist work counts; never substitute model confidence for evidence coverage."""
-    if phase in {"scale", "preview", "plan", "plan_ready"}:
+    if phase in {"scale", "preview", "intent", "plan", "plan_ready"}:
         return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
     if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
         from app.workflows.research_verify import COLLECT_STAGES
@@ -689,6 +714,7 @@ async def run_deep_research(
     oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
     style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
+    intent_mode: bool = False,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -749,11 +775,28 @@ async def run_deep_research(
                 preview = "\n".join(f"- {str(r.get('title') or '')[:120]}: {str(r.get('snippet') or '')[:200]}" for r in found[:6])
             except Exception:  # noqa: BLE001  下見の失敗で調査は止めない
                 preview = ""
+    # 求めていることのブレスト（dr_intent）: 計画の前。確認済みの計画（plan_override）には結果が入っているので、やり直さない
+    intent_rec: dict | None = None
+    intent_hint = ""
+    if intent_mode and not plan_override:
+        from app.workflows import research_brainstorm as rb
+
+        emit("intent", "求めていることを整理しています")
+        try:
+            intent_rec = await rb.brainstorm(query, complete=c_search, web_search=web_search, searchable=compare_allowed and "web" in (requested_source_types or ["web"]))
+        except Exception as exc:  # noqa: BLE001  ブレストの失敗で調査は止めない
+            intent_rec = {"ok": False, "errors": [f"error:{type(exc).__name__}"]}
+        if intent_rec.get("ok"):
+            intent_hint = rb.plan_hint(intent_rec["adopted"])
     emit("plan", "調査計画を作成中")
     if plan_override:
         plan = DeepPlan.model_validate(plan_override)
     else:
-        plan = await _make_plan(query, c_search, preview, search_mode)
+        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint)
+        if intent_rec and intent_rec.get("ok"):
+            plan.intent = rb.plan_record(intent_rec)
+            if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan.search_queries == _fallback_plan(query).search_queries:
+                plan.shape = "compare"      # 計画の LLM が使えず固定の計画になったときだけ、ブレストの勧めで形を決める
     if requested_source_types:
         allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"}
         selected_types = [value for value in requested_source_types if value in allowed]
@@ -1112,7 +1155,8 @@ async def run_deep_research(
             try:
                 cres = await rcmp.run_compare(query, complete=c_search, web_search=web_search, page_fetch=page_fetch,
                                               emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=compare_n,
-                                                  seed_queries=list(plan.search_queries))
+                                                  seed_queries=list(plan.search_queries),
+                                                  criteria=plan.intent.get("criteria"), assumptions=plan.intent.get("assumptions"))
             except Exception as exc:  # noqa: BLE001  表の段の失敗で調査全体を落とさない
                 cres = {"skipped_reason": f"error:{type(exc).__name__}", "table": None, "sources": [], "stats": {}}
             compare_record.update(skipped_reason=cres["skipped_reason"], stats=cres.get("stats"), scope=cres.get("scope"))
@@ -1136,6 +1180,10 @@ async def run_deep_research(
                 compare_record["ran"] = True
     elif style_reason == "suggested":
         emit("compare_suggest", "複数の対象を並べて比べる問いです。「比べる（表）」で調べ直すと、項目をそろえた表にできます", rounds)
+    if plan.intent.get("assumptions"):      # 前提を置いて進めた（または利用者が確認した）ときは、報告の冒頭に書く
+        from app.workflows import research_brainstorm as rb2
+
+        report = rb2.assumptions_section(plan.intent) + "\n\n" + report
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
@@ -1147,7 +1195,8 @@ async def run_deep_research(
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
-            **extra, "compare": compare_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
+            **extra, "intent": _intent_outcome(intent_rec, plan) if (intent_rec or plan.intent) else None,
+            "compare": compare_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
             "notes": notes_stats if use_notes else None, "stop": {"reason": stop_reason, "stale_rounds": stale_rounds},
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
                     "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},

@@ -19,6 +19,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.workflows.research_llm import JSON_TOKENS, call_json, obj, parse_json  # noqa: F401  共通の部品（ほかの段・試験もここから使う）
 from app.workflows.source_url import canonical_url
 
 STYLES = ("survey", "compare")
@@ -93,18 +94,8 @@ def unknown_cell() -> dict:
     return {"value": UNKNOWN, "unit": "", "source_key": "", "quote": "", "as_of": ""}
 
 
-def _json(text: str) -> Any:
-    decoder = json.JSONDecoder()
-    for m in re.finditer(r"[\{\[]", text or ""):
-        try:
-            return decoder.raw_decode(text[m.start():])[0]
-        except json.JSONDecodeError:
-            continue
-    raise ValueError("JSON がありません")
-
-
-def _obj(props: dict, required: list[str]) -> dict:
-    return {"type": "object", "additionalProperties": False, "required": required, "properties": props}
+_json = parse_json
+_obj = obj
 
 
 _STR = {"type": "string"}
@@ -125,40 +116,6 @@ EXTRACT_SCHEMA = _obj({"cells": {"type": "array", "maxItems": MAX_ATTRS, "items"
     "attribute": {"type": "string", "maxLength": 40}, "value": {"type": "string", "maxLength": 200}, "unit": {"type": "string", "maxLength": 20},
     "source": {"type": "integer"}, "quote": {"type": "string", "maxLength": MAX_QUOTE}, "as_of": {"type": "string", "maxLength": 40}},
     ["attribute", "value", "unit", "source", "quote", "as_of"])}}, ["cells"])
-JSON_TOKENS = 12000     # 思考を切れないモデル（OpenRouter の DeepSeek は disable_thinking が効かず思考に 2,500〜4,000 トークンを使う）でも、
-                        # 思考で使い切って返事が空（finish=length）にならない余裕。2026-12-18 本番の実測: 4000 では抜き取りの約半分が空だった
-
-
-async def call_json(complete: Complete, name: str, schema: dict, system: str, user: str, max_tokens: int, errors: list[str] | None = None) -> Any:
-    """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は付いたときだけ思考を切る）。
-    空・読めない返事・呼び出しの失敗は最大 2 回再試行する（上流の返事が確率的に空になる: 2026-12-18 本番の試し）。
-    再試行では temperature を変え、2 回目は max_tokens を 1.5 倍、最後は response_format なしで 2 倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
-    rf = {"type": "json_schema", "name": name, "schema": schema, "strict": True}
-    plans = ((None, rf, max_tokens), (0.7, rf, int(max_tokens * 1.5)), (1.0, None, max_tokens * 2))     # 思考で使い切った空には、枠を広げて再試行
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    for attempt, (temperature, fmt, tokens) in enumerate(plans, 1):
-        kwargs: dict[str, Any] = {"max_tokens": tokens, "response_format": fmt}
-        if temperature is not None:
-            kwargs["temperature"] = temperature
-        try:
-            try:
-                raw = await complete(messages, **kwargs)
-            except TypeError:       # temperature を受け取らない complete は、そのまま呼び直す
-                kwargs.pop("temperature", None)
-                raw = await complete(messages, **kwargs)
-        except Exception as exc:  # noqa: BLE001
-            if errors is not None:
-                errors.append(f"{name}: {attempt} 回目 LLM の呼び出しに失敗（{type(exc).__name__}）")
-            continue
-        try:
-            return _json(raw)
-        except ValueError:
-            if errors is not None:
-                what = "空の返事" if not str(raw or "").strip() else f"JSON を読めませんでした（返事の先頭: {str(raw)[:80]!r}）"
-                errors.append(f"{name}: {attempt} 回目 {what}")
-    return None
-
-
 # ---- 資料の扱い ----
 
 def _src_key(url: str) -> str:
@@ -302,13 +259,13 @@ def fallback_queries(query: str, seeds: list[str] | None) -> list[str]:
 
 
 async def pick_entities(query: str, complete: Complete, web_search: Search, n: int, emit: Emit,
-                        seeds: list[str] | None = None) -> tuple[list[dict], dict, dict]:
+                        seeds: list[str] | None = None, assumptions: list[str] | None = None) -> tuple[list[dict], dict, dict]:
     """対象を洗い出す。(entities, scope, stats)。行の単位は問いから LLM が決める（scope に単位・理由・絞りを残す）。
     検索→名寄せを、新しい対象が増えなくなる（飽和）か上限 n 件か MAX_DISCOVERY_ROUNDS 回まで繰り返す。
     根拠（示した結果に名前が実在）の無い候補は落とす。stats に errors・rounds・saturated・new_per_round を残す。"""
     stats: dict[str, Any] = {"candidates": 0, "dropped_no_evidence": 0, "search_calls": 0, "errors": [], "rounds": 0, "new_per_round": [],
                              "saturated": False, "stopped_by": ""}
-    scope = await call_json(complete, "compare_scope", SCOPE_SCHEMA, SCOPE_SYSTEM, query, JSON_TOKENS, stats["errors"])
+    scope = await call_json(complete, "compare_scope", SCOPE_SCHEMA, SCOPE_SYSTEM, query + (("\n依頼の前提・条件（constraint と検索語の絞りに反映する）: " + " / ".join(assumptions[:4])) if assumptions else ""), JSON_TOKENS, stats["errors"])
     info = {"kind": query[:200], "unit": "", "unit_reason": "", "constraint": "", "paired": False, "one_per_parent": False, "queries": []}
     if isinstance(scope, dict):
         for k in ("kind", "unit", "unit_reason", "constraint"):
@@ -439,8 +396,9 @@ _PRICE_RE = re.compile(r"価格|値段|price|円")
 COMPARES = ("higher_better", "lower_better", "neutral", "text")
 
 
-async def decide_attributes(query: str, kind: str, complete: Complete, errors: list[str] | None = None, unit: str = "") -> list[dict]:
-    data = await call_json(complete, "compare_attributes", ATTR_SCHEMA, ATTR_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n行の単位: {unit or '（問いから判断）'}", JSON_TOKENS, errors)
+async def decide_attributes(query: str, kind: str, complete: Complete, errors: list[str] | None = None, unit: str = "", criteria: list[str] | None = None) -> list[dict]:
+    note = ("\n依頼者が気にしていそうな判断の基準（項目の候補。値を抜けるものだけ採る）: " + " / ".join(criteria[:6])) if criteria else ""
+    data = await call_json(complete, "compare_attributes", ATTR_SCHEMA, ATTR_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n行の単位: {unit or '（問いから判断）'}{note}", JSON_TOKENS, errors)
     attrs: list[dict] = []
     include = True
     try:
@@ -695,21 +653,22 @@ async def assess(query: str, table: dict, number_of: dict[str, int], complete: C
     return re.sub(r"\[(\d{1,3})\]", lambda m: m.group(0) if int(m.group(1)) in valid else "", str(text)).strip()
 
 
-def blocked() -> str:
+def blocked(label: str = "比べる（表）の調査") -> str:
     """動かさない理由（動かせるなら空）。秘密の会話・外部調査の禁止では動かさない。"""
     from app.security import offline
 
     if offline.in_confidential_scope() or offline.external_research_blocked():
         return "protected"
     try:
-        offline.ensure_external_allowed("比べる（表）の調査")
+        offline.ensure_external_allowed(label)
     except Exception:  # noqa: BLE001  ExternalResearchBlocked・外部調査の許可の確認
         return "protected"
     return ""
 
 
 async def run_compare(query: str, *, complete: Complete, web_search: Search, page_fetch: Fetch, emit: Emit | None = None,
-                      n: int = DEFAULT_N, today: str | None = None, seed_queries: list[str] | None = None) -> dict:
+                      n: int = DEFAULT_N, today: str | None = None, seed_queries: list[str] | None = None,
+                      criteria: list[str] | None = None, assumptions: list[str] | None = None) -> dict:
     """比べる段の本体。返す: {skipped_reason, table, sources, entities_stats, assessment_input...}。
     table が None なら表は作れなかった（理由は skipped_reason）。"""
     emit = emit or (lambda *a, **k: None)
@@ -719,11 +678,11 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
     if reason:
         return {"skipped_reason": reason, "table": None, "sources": [], "stats": {}}
     emit("compare_scope", "対象を洗い出す")
-    entities, scope, stats = await pick_entities(query, complete, web_search, n, emit, seed_queries)
+    entities, scope, stats = await pick_entities(query, complete, web_search, n, emit, seed_queries, assumptions)
     if not entities:
         return {"skipped_reason": "no_entities", "table": None, "sources": [], "stats": stats, "scope": scope}
     emit("compare_attrs", f"比べる項目を決める（対象 {len(entities)} 件）", entities=[e["name"] for e in entities])
-    attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"], scope.get("unit", ""))
+    attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"], scope.get("unit", ""), criteria)
     sem = asyncio.Semaphore(PARALLEL)
     done = 0
 

@@ -29,7 +29,7 @@ LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parall
           "verify_minutes": (1, 120, 20),
           # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり（既定）・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
           "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
-          "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0),
+          "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0), "dr_intent": (0, 1, 0),   # dr_intent: 計画の前に「求めていること」をブレストする（research_brainstorm）
           "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0),
           "dr_oa_fetch": (0, 12, 3),
           # 「比べる（表）」の段（research_compare）。dr_style: 既定の調べ方（0=指定なし・1=調べる・2=比べる。チャットの明示が優先）。

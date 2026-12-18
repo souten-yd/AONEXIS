@@ -1,0 +1,62 @@
+"""Deep Research の LLM 呼び出しの共通部品（JSON の返事を確実に得る）。
+
+research_compare（比べる表）と research_brainstorm（求めていることのブレスト）が使う。
+OpenRouter の DeepSeek は思考を切れず、返事の上限を思考で使い切って空の返事（finish=length）を返すことがある。
+そのため max_tokens を大きく取り、空・読めない返事は枠を広げて再試行する。
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+Complete = Callable[..., Awaitable[str]]
+
+
+def parse_json(text: str) -> Any:
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"[\{\[]", text or ""):
+        try:
+            return decoder.raw_decode(text[m.start():])[0]
+        except json.JSONDecodeError:
+            continue
+    raise ValueError("JSON がありません")
+
+
+def obj(props: dict, required: list[str]) -> dict:
+    return {"type": "object", "additionalProperties": False, "required": required, "properties": props}
+
+
+JSON_TOKENS = 12000     # 思考を切れないモデル（OpenRouter の DeepSeek は disable_thinking が効かず思考に 2,500〜4,000 トークンを使う）でも、
+                        # 思考で使い切って返事が空（finish=length）にならない余裕。2026-12-18 本番の実測: 4000 では抜き取りの約半分が空だった
+
+
+async def call_json(complete: Complete, name: str, schema: dict, system: str, user: str, max_tokens: int, errors: list[str] | None = None) -> Any:
+    """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は付いたときだけ思考を切る）。
+    空・読めない返事・呼び出しの失敗は最大 2 回再試行する（上流の返事が確率的に空になる: 2026-12-18 本番の試し）。
+    再試行では temperature を変え、2 回目は max_tokens を 1.5 倍、最後は response_format なしで 2 倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
+    rf = {"type": "json_schema", "name": name, "schema": schema, "strict": True}
+    plans = ((None, rf, max_tokens), (0.7, rf, int(max_tokens * 1.5)), (1.0, None, max_tokens * 2))     # 思考で使い切った空には、枠を広げて再試行
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    for attempt, (temperature, fmt, tokens) in enumerate(plans, 1):
+        kwargs: dict[str, Any] = {"max_tokens": tokens, "response_format": fmt}
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        try:
+            try:
+                raw = await complete(messages, **kwargs)
+            except TypeError:       # temperature を受け取らない complete は、そのまま呼び直す
+                kwargs.pop("temperature", None)
+                raw = await complete(messages, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if errors is not None:
+                errors.append(f"{name}: {attempt} 回目 LLM の呼び出しに失敗（{type(exc).__name__}）")
+            continue
+        try:
+            return parse_json(raw)
+        except ValueError:
+            if errors is not None:
+                what = "空の返事" if not str(raw or "").strip() else f"JSON を読めませんでした（返事の先頭: {str(raw)[:80]!r}）"
+                errors.append(f"{name}: {attempt} 回目 {what}")
+    return None

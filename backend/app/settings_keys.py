@@ -146,6 +146,8 @@ def _research() -> list[dict]:
                      "configured": True, "plain": True},
                     {"name": "dr_compare_n", "label": f"Deep Research: 比べる表に並べる対象の上限（{rk.LIMITS['dr_compare_n'][0]}〜{rk.LIMITS['dr_compare_n'][1]}。今 {rk.limits()['dr_compare_n']}）",
                      "configured": True, "plain": True},
+                    {"name": "dr_intent", "label": f"Deep Research: 計画の前に「求めていること」をブレストする（0 か 1。判断の基準・前提・答えの形・掘る概念を広げて計画へ入れる。LLM 2 回以内・検索 2 本以内が増える。守る資料・秘密の会話では検索しない。今 {rk.limits()['dr_intent']}）",
+                     "configured": True, "plain": True},
                     {"name": "dr_plan_confirm", "label": f"Deep Research: 調査の前に計画をチャットで見せ、続ける・直す・やめるを選べる（0 か 1。0 は確認なしで続ける。今 {rk.limits()['dr_plan_confirm']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
