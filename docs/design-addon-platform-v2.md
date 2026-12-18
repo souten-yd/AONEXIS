@@ -1732,4 +1732,5 @@ Add-on が相手の URL を知って直接呼ぶ道は作らず、Host を 1 本
 - local_only: Job（`POST /jobs` の `local_only`）か呼び出しの `local_only` が立つと Job に立ち、下ろせない。相手には `X-Control-Deck-Local-Only: 1`・資格の `local_only`・correlation で渡り、相手の作る Job と AI 要求（`/addon-runtime/.../ai`）も手元の LLM だけになる。相手が自前で外へ送らないことは相手の実装に依る（相手へ印を渡すところまでが Host の保証）。
 - ファイル: `grant_ids` は呼ぶ側が持つ grant を検査し（持ち主・Add-on・期限）、相手向けの短命な写し（10 分以内）にして資格へ入れる。元は変えない。
 - 監査: `addon.delegate`（呼ぶ側）と `addon.delegated_in`（相手）に、呼ぶ側・相手・機能・利用者・Job・結果・local_only を残す。入力と出力の本文は残さない。
+- 成果物の受け取り（2026-12-18・TaleForge が SonicForge の音声を受け取るため）: `GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=`。相手の URL は渡さず、Host が相手の読み出し口（`execution.ASSET_CONTENT_PATHS`。いまは sonic-forge・media-forge）から取って返す（1 件 64 MiB まで）。受け取れるのは**同じ Job の委譲の結果に現れた asset だけ**（メモリに覚える。Host が再起動すれば Job も終わるので閉じる側）。条件は委譲の口と同じ（呼ぶ側が有効・相手向けの許可・Job が実行中・持ち主の権限 `workflows.run`・委譲された実行は受け取れない）。監査は `addon.delegate.asset`（本文・バイト列は残さず、大きさだけ）。
 - 試験: `backend/tests/test_addon_delegation.py`。地図: `route_map` の `addon-delegation`。
