@@ -49,6 +49,10 @@ _locks: dict[str, asyncio.Lock] = {}
 # いま発言を処理中のサーバー（このプロセス内）。掃除の対象から外す。
 _active: dict[str, int] = {}
 TOUCH_SECONDS = 60
+# 何もイベントが来ないまま、この秒数たったら、serve の「動いているセッション」で実際の状態を確かめる。
+# 終わりのイベントを取りこぼして接続は生きたまま、というとき、これが無いと Job が running のまま残り
+# 本番の自動更新を止める（2026-12-18 の調査）。serve が動いていると答えるかぎり待ち続ける
+SILENT_RECONCILE_SECONDS = 300.0
 
 
 class ChatServerError(RuntimeError):
@@ -872,6 +876,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     tools: dict[str, dict] = {}
     family = {session_id}          # このセッションと、そこから作られた子
     last_touch = time.monotonic()
+    last_event = time.monotonic()   # 最後に本物のイベントが届いた時刻（__tick は数えない）
     # 裏で動く子エージェント（レビューなど）。親のターンは依頼した時点で一度終わり、子が終わると親が続きを動かす。
     # 親の 1 回目の終わりで聞くのをやめると、続き（レビューの結果）が画面に届かなかった（2026-11-18 本番）
     background: dict[str, str] = {}     # 子のセッション ID → 道具の ID
@@ -1012,7 +1017,14 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                     return {"status": "succeeded", "error": "", "message_id": message_id}  # 切れている間に終わっていた
                 continue
             if kind == "__tick":
+                now = time.monotonic()
+                if parent_running and now - last_event >= SILENT_RECONCILE_SECONDS and now - last_check >= SILENT_RECONCILE_SECONDS:
+                    await reconcile()
+                    if finished_waiting():
+                        logger.warning("OpenCode のセッション %s は、終わりの知らせが届かないまま終わっていました", session_id)
+                        return {"status": "succeeded", "error": "", "message_id": message_id}
                 continue
+            last_event = time.monotonic()
             data = event.get("data") if isinstance(event.get("data"), dict) else {}
             sid = data.get("sessionID")
             if kind == "session.created" and data.get("parentID") in family and data.get("id"):

@@ -470,3 +470,12 @@
 - **対処**: `team_leader.worker_tools_note` が、橋が実際に渡るとき（`tools_mcp_for` が非 None＝作成者あり・MCP の口あり）に限り、リーダーの説明へ「書ける担い手には Add-on の道具が付く・無くても担い手に呼ばせる・explore／review は書く道具を断られる」と、道具の名前（最大 12 件）を足す。橋が無いときは何も足さない（コンテキストを増やさない）。
 - **試験**: `backend/tests/test_commander_team_capabilities.py`（`test_leader_prompt_tells_about_worker_addon_tools_only_when_bridge_mounts`・`test_worker_addon_tool_names_are_capped_and_failure_safe`）。
 - **担当**: Claude
+
+## [対応済み] 長い OpenCode の回が自動更新を何時間も待たせる・DB では「止まった Job」に見える（誤診を含む）
+- **経緯**: 2026-12-18、Job `eb98c43e3ab5`（chat.completion・「OpenCode: Go」）が running のまま残り、自動更新（v0.396〜0.399）が「実行中の Job」で待った。DB の `events_json` は作成時のまま・`updated_at` も動かず、「11 時間止まった」と見えた。2026-11-17 にも同じ型（queued で 2 時間）があった。
+- **調べた結果**: (1) **DB の時刻は UTC、journalctl は JST**。Job の作成 `2026-12-17 23:01 UTC` は 12/18 08:01 JST で、実際に止まっていたのは 08:18〜09:53 JST の約 1 時間半（待ちのログは 08:18 に始まる）。11 時間ではない。(2) ControlDeck 本体は再起動していない（main PID 827070 が 12/18 09:54 の更新まで同じ）。23:01 の Noesis 再起動・メモリ不足は JST 12/17 の出来事で、この Job（08:01 JST 開始）より前。(3) Job は実際に動いていた（イベント約 13000 件・生成 52000 トークン）。終わりの 7 分前から shell の道具（chromium の取得）が返らず、その間イベントが無かった。interrupt でその道具が failed になり Job が閉じた。(4) DB が「空・動かない」に見えたのは、`job.log` だけを呼ぶ Job（OpenCode のチャット）は `set_progress` を呼ばず、心拍（15 秒）が `control.heartbeat_at` しか更新しなかったため。実行中は `events_json`・`updated_at` が作成時のままになる。
+- **原因**: 「送信が失敗した」「再起動で消えた」ではなく、(a) 長い（1 時間以上の）回・返らない道具が正当に自動更新を待たせる、(b) 終わりの知らせを取りこぼしても `run_turn` は接続が生きている限り `__tick` で待ち続け、`reconcile`（serve の動いているセッションとの突き合わせ）は裏の子を待つときと再接続のときしか呼ばれない、(c) DB から止まりが見分けられず、待ちの理由が「実行中の Job」だけで何が待たせているか分からない。
+- **対処**: `jobs/service.py` の心拍が、イベントが増えていれば DB へ全部写す（`db_event_sequence`）。`chat_server.run_turn` はイベントが 5 分無く serve が動いていると言わなければ終えて閉じる（`SILENT_RECONCILE_SECONDS`）。`auto_update.reap_stalled_chat_jobs`（安全網）: 更新を判断する各回に、chat.completion のうち (A) serve が「動いていない」と答え 10 分以上イベントが無いものはそのまま閉じ、(B) serve が「動いている」が 60 分以上イベントが無いものは serve へ interrupt してから閉じる。許可・質問の答え待ち（`waiting_user`）・状態不明・プローブの無い Job・他の種類の Job は閉じない（迷えば待つ）。待ちの理由は Job の名前・経過・最後の動きからの時間つき。診断「止まったように見える Job」（1 時間以上イベントなしで要対応）。
+- **試験**: `backend/tests/test_stalled_chat_jobs.py`。
+- **残る危険**: 動いているが 60 分以上何も出さない正当な道具（巨大なビルド・取得）は中断される（その間は自動更新も待つので、60 分を超えて更新を止めるより安いと判断）。1 時間未満の無音の回は、安全網では閉じず更新は待つ。
+- **担当**: Claude

@@ -120,7 +120,22 @@ class Job:
     local_only: bool = field(default=False, repr=False)
     delegated_by: str | None = field(default=None, repr=False)
     last_external_update_at: float = field(default=0.0, repr=False)
+    # 動いている間に最後に DB へ書いた時のイベント番号（イベントだけが増える Job を心拍で DB へ写すため）
+    db_event_sequence: int = field(default=0, repr=False)
+    # 止まっていないかを実際の相手（OpenCode serve など）へ問う関数。"active" / "idle" / "waiting_user" を返す。
+    # 自動更新の安全網だけが使う（chat.completion が登録する。生きている間だけ・DB へは出さない）
+    stall_probe: Any = field(default=None, repr=False)
+    stall_interrupt: Any = field(default=None, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+
+    def last_activity_at(self) -> float:
+        """最後にイベントが出た時刻（無ければ作成時刻）。「止まったように見える」かの判定に使う。"""
+        if self.events:
+            try:
+                return float(self.events[-1].get("t") or self.created_at)
+            except (TypeError, ValueError):
+                return self.created_at
+        return self.created_at
 
     def log(self, message: str, **extra: Any) -> None:
         self.emit({"t": time.time(), "message": message, **extra})
@@ -324,6 +339,7 @@ def _db_write(job: Job, finished: bool = False) -> None:
         row.wait_reason = job.wait_reason
         row.progress_json = json.dumps(job.progress, ensure_ascii=False, default=str)
         row.events_json = json.dumps(job.events[-DB_EVENT_SNAPSHOT:], ensure_ascii=False, default=str)
+        job.db_event_sequence = job.event_sequence
         row.error = (job.error or "")[:2000]
         if job.result is not None:
             row.result_json = _result_snapshot(job.result)
@@ -943,7 +959,14 @@ async def _heartbeat(job: Job) -> None:
         await asyncio.sleep(15)
         if job.status == "running":
             _notify_job(job)
-            await asyncio.to_thread(_db_touch_control, job)
+            if job.event_sequence != job.db_event_sequence:
+                # イベントだけが増える Job（OpenCode のチャットなど）は set_progress を呼ばないので、DB の
+                # events_json・updated_at が作成時のまま残り、DB だけ見ると「何時間も動かない Job」に見えた
+                # （2026-12-18。UTC の DB を JST と読み違えた誤診の元）。心拍のたびに差があれば写す
+                job.db_event_sequence = job.event_sequence
+                await asyncio.to_thread(_db_write, job)
+            else:
+                await asyncio.to_thread(_db_touch_control, job)
 
 
 async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:

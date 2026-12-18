@@ -116,21 +116,93 @@ def _prompt_requested(release_tag: str) -> bool:
     return value.get("release_tag") == release_tag and time.time() - float(value.get("at") or 0) < 86400
 
 
+# 安全網: 実際の相手（OpenCode serve）に問い、止まっていると確かめられた chat.completion だけを閉じる。
+# serve が「動いていない」と答える Job は 10 分、「動いている」が何も出ない Job は 60 分、イベントが無いときに対象にする。
+# 利用者の許可・質問の答えを待っている回、状態が分からない回、プローブの無い Job は対象にしない（迷えば待つ）
+STALLED_IDLE_SECONDS = 600.0
+STALLED_ACTIVE_SECONDS = 3600.0
+
+
+def _span(seconds: float) -> str:
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes // 60} 時間 {minutes % 60} 分" if minutes >= 60 else f"{minutes} 分"
+
+
 def job_reasons() -> list[str]:
     """動いている・順番待ちの Job があるか（強制の更新でも待つ理由。2026-12-04）。
 
     強制（force）は「LLM の推論中・OpenCode が開いている」などの使用中を待たない設定だが、Job は別。
     取り込み・取得・生成の Job は再起動で途中が消える（再開できる種類でも、途中の 1 手分は失われる）。
     利用者が手で押した更新ではなく自動で再起動する以上、Job が動いている間は必ず待つ。
+    理由には Job の名前・経過・最後の動きからの時間を添える（画面の「待っている理由」で何が止めているか分かるように）。
     """
     try:
         from app.jobs import service as jobs
 
-        if any(job.status in ("queued", "running") for job in list(jobs._jobs.values())):
-            return ["実行中の Job"]
+        now = time.time()
+        waiting = [job for job in list(jobs._jobs.values()) if job.status in ("queued", "running")]
+        if waiting:
+            shown = "・".join(
+                f"{job.title}（{_span(now - job.created_at)}・最後の動き {_span(now - job.last_activity_at())}前）"
+                if job.status == "running" else f"{job.title}（順番待ち）"
+                for job in waiting[:3])
+            return [f"実行中の Job: {shown}" + (f" ほか {len(waiting) - 3} 件" if len(waiting) > 3 else "")]
     except Exception:  # noqa: BLE001 - 判定できないものは待つ
         return ["Job の状態を確認できない"]
     return []
+
+
+def stalled_chat_jobs(now: float | None = None, min_silent: float = STALLED_IDLE_SECONDS) -> list[tuple[str, str, str]]:
+    """止まったように見える chat.completion（Job の ID・名前・経過の説明）。診断と画面が使う。
+    イベントが min_silent 秒以上無い running の chat.completion（相手の状態は問わない。閉じてよいかは reap_stalled_chat_jobs が決める）。"""
+    now = time.time() if now is None else now
+    try:
+        from app.jobs import service as jobs
+
+        return [(job.id, job.title, _span(now - job.last_activity_at()))
+                for job in list(jobs._jobs.values())
+                if job.kind == "chat.completion" and job.status == "running"
+                and now - job.last_activity_at() >= STALLED_IDLE_SECONDS]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+async def reap_stalled_chat_jobs(now: float | None = None) -> list[str]:
+    """更新を待たせている、止まった chat.completion を閉じる。閉じた Job の ID を返す。"""
+    from app.jobs import service as jobs
+
+    now = time.time() if now is None else now
+    closed: list[str] = []
+    for job in list(jobs._jobs.values()):
+        if job.kind != "chat.completion" or job.status != "running" or job.stall_probe is None:
+            continue
+        silent = now - job.last_activity_at()
+        if silent < STALLED_IDLE_SECONDS:
+            continue
+        try:
+            state = await job.stall_probe()
+        except Exception:  # noqa: BLE001 - 確かめられなければ待つ
+            continue
+        if state == "idle":
+            pass                                   # serve が動かしていない: 終わりを見失った Job
+        elif state == "active" and silent >= STALLED_ACTIVE_SECONDS:
+            try:
+                if job.stall_interrupt is not None:
+                    await job.stall_interrupt()    # serve 側の回を止める（Job の取り消しでも止まるが先に）
+            except Exception:  # noqa: BLE001
+                logger.warning("止まった OpenCode の回（Job %s）の中断を伝えられませんでした", job.id)
+                continue
+        else:
+            continue                               # waiting_user・unknown・まだ待てる
+        if job.status != "running":
+            continue                               # 確かめている間に終わった
+        job.log(f"自動更新の安全網: {_span(silent)}動きが無く、OpenCode も動いていないため閉じました"
+                if state == "idle" else f"自動更新の安全網: {_span(silent)}動きが無いため中断しました")
+        if jobs.cancel(job.id):
+            closed.append(job.id)
+            logger.warning("自動更新を止めていた Job を閉じました: %s（%s・%s動きなし・OpenCode=%s）",
+                           job.id, job.title, _span(silent), state)
+    return closed
 
 
 def busy_reasons() -> list[str]:
@@ -227,6 +299,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
                         current.get("release_tag"))
             return None
         clear_hold()          # 新しい Release が出た・保留を使わない設定: 保留を解く
+    await reap_stalled_chat_jobs()      # 止まった chat.completion だけ閉じる（条件は reap_stalled_chat_jobs）
     if settings["force"]:
         # 強制でも Job が動いている間は待つ（2026-12-04 本の取り込みが更新の再起動で中断された）
         waiting = await asyncio.to_thread(job_reasons)
