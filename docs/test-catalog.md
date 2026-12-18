@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 463 ファイル、5335 テスト（目的の未記入 8 ファイル）
+- backend: 464 ファイル、5347 テスト（目的の未記入 8 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -5820,6 +5820,23 @@
 - `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
 - `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
 
+### backend/tests/test_research_compare.py
+
+目的: Deep Research「比べる（表）」の段（research_compare）の試験。 目的: 対象を洗い出し（根拠の無い候補を落とす）・項目をそろえ・値を抜き書きの照合で確かめ（本文に無い抜き書きは「不明」・作り話を表に入れない）、 結果を {entities, attributes, cells} の形で outcome に入れること。秘密の会話・守る資料・外部調査の禁止では動かないこと。 利用者の明示（style）が最優先で、自動の判定は勧めるだけ（既定では表の段を動かさない）こと。 根拠: 2026-12-18 利用者「エアコンの比較を調べたら、各社の最新モデルと価格・性能などを比較評価できるイメージ」。今の調査は文章にまとめるだけで、 LLM が値を書くと作り話が表に入る危険があるため、抜き書きの機械照合を関門にした。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_compare.py, route:ext-research-search
+
+- `test_entities_drop_candidates_without_real_evidence`
+- `test_table_shape_and_must_have_attributes`
+- `test_fabricated_quote_becomes_unknown`
+- `test_value_not_in_quote_and_missing_slots_are_unknown`
+- `test_quote_check_normalizes_width_and_spaces`
+- `test_source_weight_orders_official_price_review`
+- `test_markdown_table_uses_citation_numbers`
+- `test_protected_scope_does_not_run`
+- `test_decide_style_explicit_wins_and_auto_only_suggests`
+- `test_deep_research_default_does_not_run_table_but_suggests`
+- `test_deep_research_explicit_compare_puts_table_in_outcome_and_report`
+- `test_deep_research_auto_and_protected`
+
 ### backend/tests/test_research_context.py
 
 目的: Deep Research 段 1（資料の渡し方）の回帰試験。 目的: 本文の先頭 6,000 字切りをやめ、関連する塊・学びのメモ・章ごとの渡し分け・文脈超過の切り詰め・探索の停止が働くこと、 および context_mode=False では従来の挙動のままであること（段ごとに入・切で物差しを比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 1（OSS 調査 1・2・3・6）。模擬の LLM・取得だけを使い、外へは出ない。
@@ -9349,7 +9366,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 685・試験 5912・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 686・試験 5924・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9401,8 +9418,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 56 |
-| `auth-access` | 16 | 56 |
+| `assistant` | 7 | 57 |
+| `auth-access` | 16 | 57 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9431,7 +9448,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 55 |
+| `workflows` | 35 | 56 |
 
 試験の無い機能: `memory`
 

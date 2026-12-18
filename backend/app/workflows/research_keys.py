@@ -31,7 +31,10 @@ LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parall
           "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
           "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0),
           "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0),
-          "dr_oa_fetch": (0, 12, 3)}   # dr_oa_fetch: 1 周に論文の本文（OA）を取りに行く件数（既定 3・上限 12。エキスパートの設定）
+          "dr_oa_fetch": (0, 12, 3),
+          # 「比べる（表）」の段（research_compare）。dr_style: 既定の調べ方（0=指定なし・1=調べる・2=比べる。チャットの明示が優先）。
+          # dr_compare_auto: 計画が「比べる問い」と判定したとき自動で表の段を動かす（0=勧めるだけ・既定）。dr_compare_n: 並べる対象の上限
+          "dr_style": (0, 2, 0), "dr_compare_auto": (0, 1, 0), "dr_compare_n": (2, 15, 8)}   # dr_oa_fetch: 1 周に論文の本文（OA）を取りに行く件数（既定 3・上限 12。エキスパートの設定）
 # 名前: (最小, 最大, 既定)。dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）
 
 
