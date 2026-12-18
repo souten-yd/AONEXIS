@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { IconChevronRight } from "../../components/icons";
 import { api } from "../../api/client";
+import { getLlmSuccessors } from "../../api/models";
 import { useToasts } from "../../stores";
 import { useExpert } from "../commander/TeamRoles";
 import {
@@ -308,6 +309,10 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
   // 系列 → 検閲あり／無検閲 → 量子化（2026-11-28 利用者「大きな種類を選ばせ、検閲・無検閲、量子化を選べるように」）
   const both = !!model.has_uncensored && !!model.has_censored;
   const [mode, setMode] = useState<"censored" | "uncensored">(preferUncensored && model.has_uncensored ? "uncensored" : "censored");
+  // 新しい世代・無検閲版の印（1 日 1 回の確認の結果。取得・入れ替えは自動ではしない。取得は下の既存の登録から利用者が行う）
+  const { data: successors } = useQuery({ queryKey: ["llm-successors"], queryFn: getLlmSuccessors, staleTime: 10 * 60_000, retry: false });
+  const successorOf = (repo?: string) => (repo ? successors?.items[`${runtime}|${repo}`]?.candidates ?? [] : []);
+  const cardSuccessors = model.variants.flatMap((v) => successorOf(v.repo));
   const canFetchSomething = model.variants.some((v) => v.acquire === "hf" && v.supported);
   const { data: details, isFetching, isError } = useQuery({
     queryKey: ["runtime-catalog-details", runtime, model.id],
@@ -427,6 +432,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
             {(model.tags ?? []).filter((t) => t !== "画像も読む" || runtime !== "strata").map((t) => <Tag key={t}>{t}</Tag>)}
             {model.has_uncensored && !model.uncensored && <Tag tone="amber">無検閲あり</Tag>}
             {anyDownloaded && <Tag tone="accent">取得済み</Tag>}
+            {cardSuccessors.length > 0 && <Tag tone="amber">新しい世代あり</Tag>}
           </span>
           {subtitle && <span className="mt-0.5 block text-[11px] text-zinc-400 dark:text-zinc-500" data-catalog-subtitle>{subtitle}</span>}
           {summary(model) && <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{summary(model)}</span>}
@@ -494,6 +500,17 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
               );
             })}
           </div>
+          {successorOf(variant?.repo).length > 0 && (
+            <ul className="space-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300" data-catalog-successors>
+              {successorOf(variant?.repo).slice(0, expert ? 3 : 1).map((c) => (
+                <li key={c.repo} className="break-words">
+                  新しい世代 {c.version}（{c.owner}{c.uncensored ? "・無検閲" : ""}）があります。
+                  {c.same_format === false ? "このランタイムでは使えません。" : "自動では取得しません。"}
+                  {expert && <span className="break-all font-mono"> {c.repo} — {c.reason}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           {!expert && shown.length > 3 && (
             <button type="button" onClick={() => setShowAll(!showAll)} aria-expanded={showAll} data-testid="catalog-show-all"
               className="min-h-11 w-full rounded-xl border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800/50">

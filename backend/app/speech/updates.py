@@ -34,6 +34,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
+from app.models_mgmt import successors
 from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, supertonic
 from app.web_collector import egress, github_api
 from app.workflows import asr
@@ -139,10 +140,37 @@ def _split_repo(url: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def _hf_component(repo_url: str, files: dict) -> dict:
+# 新しい世代（別のリポジトリ）を探してよい作り手（元の作者・既知の変換者）。表の外の作り手は返さない（models_mgmt/successors）。
+# 形式が同じか（= 必要なファイル名がそろうか）は、部品のファイル表の名前で調べる。同じなら評価に合格したときだけ自動で入れ替える。
+SUCCESSOR_OWNERS: dict[str, tuple[str, ...]] = {
+    "asr-haas": ("oboroge0", "third-intelligence"),
+    "asr-parakeet": ("csukuangfj", "nvidia"),
+    "asr-lid": ("csukuangfj",),
+    "tts-irodori-mf": ("Aratako",),
+}
+_AUTO_SUCCESSOR = {"asr-haas", "asr-parakeet", "asr-lid"}      # 形式が同じとき評価つきで自動に入れ替えられる部品（TTS は確認と印だけ）
+
+
+def _successor(component_id: str, repo: str, required: list[str] | None) -> dict | None:
+    """新しい世代の確認（読むだけ）。失敗しても同じリポジトリの確認は止めない（None）。"""
+    try:
+        found = successors.scan(repo, SUCCESSOR_OWNERS[component_id], required)
+    except Exception as exc:  # noqa: BLE001
+        logger.info("新しい世代の確認に失敗しました %s: %s", component_id, exc)
+        return None
+    if not found:
+        return None
+    auto = next((c for c in found if c.same_format), None) if component_id in _AUTO_SUCCESSOR else None
+    return {"newest": found[0].row(), "auto": auto.row() if auto else None, "others": [c.row() for c in found[1:3]]}
+
+
+def _hf_component(repo_url: str, files: dict, component_id: str = "") -> dict:
     repo, revision = _split_repo(repo_url)
     diff = hf_diff(repo, revision, files)
-    return _hf_summary(diff, revision)
+    out = _hf_summary(diff, revision)
+    if component_id:
+        out["successor"] = _successor(component_id, repo, list(files))
+    return out
 
 
 def _hf_summary(diff: dict, current: str) -> dict:
@@ -155,15 +183,15 @@ def _hf_summary(diff: dict, current: str) -> dict:
 
 
 def _check_haas() -> dict:
-    return _hf_component(asr.HAAS_REPO, asr.HAAS_FILES)
+    return _hf_component(asr.HAAS_REPO, asr.HAAS_FILES, "asr-haas")
 
 
 def _check_parakeet() -> dict:
-    return _hf_component(asr.PARAKEET_REPO, asr.PARAKEET_FILES)
+    return _hf_component(asr.PARAKEET_REPO, asr.PARAKEET_FILES, "asr-parakeet")
 
 
 def _check_lid() -> dict:
-    return _hf_component(asr.LID_REPO, asr.LID_FILES)
+    return _hf_component(asr.LID_REPO, asr.LID_FILES, "asr-lid")
 
 
 def _check_sherpa() -> dict:
@@ -194,7 +222,8 @@ def _check_irodori_mf() -> dict:
             total += diff["bytes"]
         latest = latest or diff["latest"][:8]
     return {"current": irodori_files.REVISION[:8], "latest": latest, "available": bool(changed), "bytes": total,
-            "note": f"新しい版: {'・'.join(changed)}" if changed else ""}
+            "note": f"新しい版: {'・'.join(changed)}" if changed else "",
+            "successor": _successor("tts-irodori-mf", irodori_files.MODEL, None)}
 
 
 def _check_irodori_cpu() -> dict:
@@ -271,7 +300,33 @@ def component_view(item: Component, checks: dict) -> dict:
         "note": (row or {}).get("note", ""), "error": (row or {}).get("error", ""),
         "can_rollback": bool(pinned and pinned.get("previous")),
         "evaluation": _evaluation_view(item.id),
+        "successor": _successor_view((row or {}).get("successor")),
+        "versions": kept_versions(item.id) if installed and item.id in _HF_APPLY else [],
     }
+
+
+_ENGINE_FOR_REPO = {"third-intelligence/haas-ja-v1.5-onnx": "haas-v15"}      # 専用のエンジンがある世代（speech/haas15.py）
+
+
+def _successor_view(raw: dict | None) -> dict | None:
+    """画面へ出す「新しい世代があります」。形式が違う・確かめられないものは自動では入れない（説明に理由を書く）。"""
+    if not raw or not raw.get("newest"):
+        return None
+    top = raw["newest"]
+    auto = raw.get("auto")
+    # 形式が違っても、専用のエンジンとして入れられる世代（Haas-ja v1.5 の公式 ONNX）は、そのエンジンのカードへ案内する
+    engine = next((_ENGINE_FOR_REPO[c["repo"].casefold()] for c in [top, *(raw.get("others") or [])] if c["repo"].casefold() in _ENGINE_FOR_REPO), "")
+    if engine and not auto:
+        c = next(c for c in [top, *(raw.get("others") or [])] if c["repo"].casefold() in _ENGINE_FOR_REPO)
+        return {"text": f"新しい世代 {c['version']}（{c['owner']}）は形式が違うので入れ替えではなく、別のエンジン「Haas-ja {c['version']}」として入れられます。"
+                        "自動では入れません", "auto": False, "newest": c, "others": [], "engine": engine}
+    if auto:
+        text = f"新しい世代 {auto['version']}（{auto['owner']}）があります。形式が同じなので、評価に合格したときだけ自動で入れます"
+    elif top.get("same_format") is None:
+        text = f"新しい世代 {top['version']}（{top['owner']}）があります。形式を確かめていないので自動では入れません"
+    else:
+        text = f"新しい世代があります（{top['version']}・{top['owner']}・形式が違うので自動では入れません）"
+    return {"text": text, "auto": bool(auto), "newest": top, "others": raw.get("others") or []}
 
 
 def _evaluation_view(component_id: str) -> dict | None:
@@ -288,10 +343,15 @@ def engine_badges() -> dict[str, dict]:
     badges: dict[str, dict] = {}
     for item in COMPONENTS:
         view = component_view(item, checks)
+        if view["successor"]:       # 新しい世代（別のリポジトリ）。同じリポジトリの更新とは別の印
+            for engine in item.engines:
+                badges.setdefault(engine, {"available": False, "bytes": 0, "components": []}).setdefault("successors", []).append(
+                    {"id": item.id, "label": item.label, "text": view["successor"]["text"], "auto": view["successor"]["auto"]})
         if not view["available"]:
             continue
         for engine in item.engines:
             badge = badges.setdefault(engine, {"available": True, "bytes": 0, "components": []})
+            badge["available"] = True
             badge["components"].append({"id": item.id, "label": item.label, "apply_supported": item.apply, "bytes": view["bytes"]})
             badge["bytes"] += view["bytes"]
     return badges
@@ -429,13 +489,15 @@ async def apply_component(component_id: str, job=None) -> dict:
             new_files = {name: [files[name][0], files[name][1]] for name in files}
             for name in names:
                 new_files[name] = [diff["entries"][name][0], digests[name]]
-            return await _swap_and_verify(component_id, spec, stage, prev, names, revision, files, diff["latest"], new_files, job)
+            result = await _swap_and_verify(component_id, spec, stage, prev, names, revision, files, diff["latest"], new_files, job)
+            _keep_old(directory, prev, names, repo, revision, files)      # 旧版は消さずに残す（画面で選べる）
+            return result
         finally:
             shutil.rmtree(stage, ignore_errors=True)
 
 
 async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path, names: list[str], old_revision: str,
-                           old_files: dict, new_revision: str, new_files: dict, job) -> dict:
+                           old_files: dict, new_revision: str, new_files: dict, job, *, new_repo: str | None = None) -> dict:
     directory = spec.directory()
     pinned = pins.load()
     old_entry = pinned.get(component_id)
@@ -443,8 +505,12 @@ async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path
         job.set_progress("入れ替えと動作確認", 0, 1)
     async with asr._haas_gate:      # 推論の合間に入れ替える（読んでいる途中のファイルを差し替えない）
         _swap_in(directory, stage, prev, names)
+        old_repo = _split_repo(spec.repo())[0]
         pinned[component_id] = {"revision": new_revision, "files": new_files,
-                                "previous": {"revision": old_revision, "files": {k: list(v) for k, v in old_files.items()}, "names": names}}
+                                "previous": {"revision": old_revision, "files": {k: list(v) for k, v in old_files.items()}, "names": names,
+                                             "repo": old_repo}}
+        if new_repo:
+            pinned[component_id]["repo"] = new_repo
         pins.save(pinned)
         engine_updates.apply_all_pins()
         try:
@@ -461,6 +527,83 @@ async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path
             logger.warning("音声モデル %s の更新後の確認に失敗したので元へ戻しました: %s", component_id, exc)
             raise RuntimeError(f"更新後の動作確認に失敗したので元の版へ戻しました（{str(exc)[:200]}）") from exc
     return {"status": "updated", "before": old_revision[:8], "after": new_revision[:8]}
+
+
+async def activate_version(component_id: str, key: str) -> dict:
+    """残してある旧版（versions/）を使う版にする。いまの版も残す。動かなければ元へ戻す。"""
+    from app.speech import model_versions
+
+    spec = _HF_APPLY.get(component_id)
+    if spec is None:
+        raise RuntimeError("この部品は版を選べません")
+    async with _apply_lock:
+        directory = spec.directory()
+        meta = model_versions.get(directory, key)
+        names = list(meta["files"])
+        cur_repo, cur_rev = _split_repo(spec.repo())
+        cur_files = dict(spec.table())
+        if (meta["repo"], meta["revision"]) == (cur_repo, cur_rev):
+            return {"status": "current"}
+        pinned = pins.load()
+        old_entry = pinned.get(component_id)
+        tmp = directory / ".update-undo"
+        shutil.rmtree(tmp, ignore_errors=True)
+        async with asr._haas_gate:
+            model_versions.swap_in(directory, key, names, tmp)
+            default_repo, default_rev = _split_repo(asr._PIN_DEFAULTS[component_id][1])
+            if (meta["repo"], meta["revision"]) == (default_repo, default_rev):
+                pinned.pop(component_id, None)
+            else:
+                pinned[component_id] = {"revision": meta["revision"], "repo": meta["repo"], "files": meta["files"]}
+            pins.save(pinned)
+            engine_updates.apply_all_pins()
+            try:
+                await _verify(spec)
+            except Exception as exc:  # noqa: BLE001
+                _swap_back(directory, tmp, names)
+                restored = pins.load()
+                if old_entry:
+                    restored[component_id] = old_entry
+                else:
+                    restored.pop(component_id, None)
+                pins.save(restored)
+                engine_updates.apply_all_pins()
+                raise RuntimeError(f"選んだ版の動作確認に失敗したので元へ戻しました（{str(exc)[:200]}）") from exc
+        model_versions.keep(directory, tmp, names, cur_repo, cur_rev, cur_files)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {"status": "activated", "after": f"{meta['repo']}@{meta['revision'][:8]}"}
+
+
+def kept_versions(component_id: str) -> list[dict]:
+    """残してある旧版と、いま使っている版（画面の「版」の欄）。"""
+    from app.speech import model_versions
+
+    spec = _HF_APPLY.get(component_id)
+    if spec is None:
+        return []
+    try:
+        repo, revision = _split_repo(spec.repo())
+        directory = spec.directory()
+    except RuntimeError:
+        return []
+    rows = model_versions.listing(directory, (repo, revision))
+    if not any(r["active"] for r in rows):
+        rows.insert(0, {"key": "", "repo": repo, "revision": revision[:8], "active": True, "bytes": 0, "kept_at": 0})
+    default_repo, default_rev = _split_repo(asr._PIN_DEFAULTS[component_id][1])
+    for row in rows:
+        row["default"] = row["repo"] == default_repo and row["revision"] == default_rev[:8]
+        row["evaluation"] = _evaluation_view(component_id) if row["active"] else None
+    return rows
+
+
+def delete_version(component_id: str, key: str) -> None:
+    from app.speech import model_versions
+
+    spec = _HF_APPLY.get(component_id)
+    if spec is None:
+        raise RuntimeError("この部品は版を選べません")
+    repo, revision = _split_repo(spec.repo())
+    model_versions.delete(spec.directory(), key, (repo, revision))
 
 
 async def rollback_component(component_id: str) -> dict:
@@ -488,7 +631,8 @@ async def rollback_component(component_id: str) -> dict:
             if _is_default(component_id, previous):
                 pinned.pop(component_id, None)
             else:
-                pinned[component_id] = {"revision": previous["revision"], "files": previous["files"]}
+                pinned[component_id] = {"revision": previous["revision"], "files": previous["files"],
+                                        **({"repo": previous["repo"]} if previous.get("repo") else {})}
             pins.save(pinned)
             engine_updates.apply_all_pins()
             try:
@@ -505,8 +649,90 @@ async def rollback_component(component_id: str) -> dict:
 
 def _is_default(component_id: str, entry: dict) -> bool:
     files, repo = asr._PIN_DEFAULTS[component_id]
-    return (repo.rsplit("/", 1)[-1] == entry["revision"]
+    return (repo.rsplit("/", 1)[-1] == entry["revision"] and (entry.get("repo") or _split_repo(repo)[0]) == _split_repo(repo)[0]
             and {k: tuple(v) for k, v in entry["files"].items()} == {k: tuple(v) for k, v in files.items()})
+
+
+# ---- 新しい世代（別のリポジトリ。形式が同じときだけ・評価に合格したときだけ入れる。旧版は消さない） ----
+
+_SUCCESSOR_ENGINES = {"asr-haas": ["haas"], "asr-parakeet": ["parakeet-en"], "asr-lid": ["auto-ja-en"]}
+_SUCCESSOR_KEY = {"asr-haas": "haas", "asr-parakeet": "parakeet-en", "asr-lid": "lid"}
+
+
+def successor_version(candidate: dict) -> str:
+    """評価の記録・自動の見送りの判断に使う版の名前（リポジトリ）。落ちた世代を自動では毎日やり直さない（手動は再評価できる）。"""
+    return str(candidate["repo"])
+
+
+def _kept_name(repo: str, revision: str) -> str:
+    return f"{repo.replace('/', '__')}@{revision[:8]}"
+
+
+async def apply_successor(component_id: str, candidate_repo: str, job=None) -> dict:
+    """別のリポジトリの新しい世代へ。取得 → 同じ入力で現行と比べる評価（judge_asr）→ 合格したら入れ替え、動かなければ戻す。
+    評価に落ちたら入れない（evaluate.Rejected）。入れ替えた旧版は消さず versions/ に残す（ディスクを使わないハードリンク）。"""
+    spec = _HF_APPLY.get(component_id)
+    if spec is None or component_id not in _AUTO_SUCCESSOR:
+        raise RuntimeError("この部品は新しい世代へ自動では更新できません")
+    if not BY_ID[component_id].installed():
+        raise RuntimeError("導入されていません")
+    async with _apply_lock:
+        old_repo, old_revision = _split_repo(spec.repo())
+        files = dict(spec.table())
+        diff = await asyncio.to_thread(hf_diff, candidate_repo, None, files)
+        if diff["missing"]:
+            raise RuntimeError(f"新しい世代に無いファイルがあるため入れません: {', '.join(diff['missing'])}")
+        wanted = list(files)
+        need = sum(diff["entries"][name][0] for name in wanted)
+        directory, root = spec.directory(), spec.root()
+        if shutil.disk_usage(directory).free < need + FREE_MARGIN_BYTES:
+            raise RuntimeError(f"空き容量が足りません（{need // 1024 ** 2} MB の取得が要ります。旧版は消しません）")
+        stage, prev = directory / ".update-stage", directory / ".update-prev"
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.rmtree(prev, ignore_errors=True)
+        stage.mkdir(parents=True)
+        try:
+            done = 0
+
+            def advance(count: int) -> None:
+                nonlocal done
+                done += count
+                if job:
+                    job.set_progress(f"{BY_ID[component_id].label} の新しい世代を取得中", done, need)
+
+            new_files: dict[str, list] = {}
+            for name in wanted:
+                size, sha, _lfs = diff["entries"][name]
+                digest = await asr._download(f"https://huggingface.co/{candidate_repo}/resolve/{diff['latest']}/{name}",
+                                             stage / name, size, sha, root, advance)
+                new_files[name] = [size, digest]
+            engines = [e for e in _SUCCESSOR_ENGINES[component_id] if e != "auto-ja-en" or asr.auto_ready()]
+            if job:
+                job.set_progress("現行と新しい世代で聞き取りを評価中", 0, 1)
+            try:
+                audio = await engine_updates._asr_audio()
+            except evaluate.EvalUnavailable as exc:
+                raise RuntimeError(str(exc)) from exc
+            base = await engine_updates._listen_all(engines, audio, None)
+            try:
+                cand = await engine_updates._listen_all(engines, audio, None, {_SUCCESSOR_KEY[component_id]: stage})
+                verdict = evaluate.judge_asr(base, cand, strict=True)     # 世代をまたぐ入れ替えは「現行より悪くならない」が条件
+            except RuntimeError as exc:
+                verdict = evaluate.Verdict(False, [f"新しい世代が動きません: {str(exc)[:200]}"])
+            engine_updates._reject(component_id, successor_version({"repo": candidate_repo}), verdict)
+            result = await _swap_and_verify(component_id, spec, stage, prev, wanted, old_revision, files, diff["latest"], new_files,
+                                            job, new_repo=candidate_repo)
+            _keep_old(directory, prev, wanted, old_repo, old_revision, files)
+            return {**result, "before": f"{old_repo}@{old_revision[:8]}", "after": f"{candidate_repo}@{diff['latest'][:8]}"}
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def _keep_old(directory: Path, prev: Path, names: list[str], repo: str, revision: str, files: dict) -> None:
+    """入れ替えた旧版を versions/ へ残す（利用者が画面から消すまで）。ハードリンクなので追加のディスクは要らない。"""
+    from app.speech import model_versions
+
+    model_versions.keep(directory, prev, names, repo, revision, files)
 
 
 # ---- まとめて更新（ボタン・自動） ----
@@ -539,7 +765,28 @@ async def run_all(job=None, *, trigger: str = "manual", only: list[str] | None =
         results.append(entry)
         state["results"] = results
         _write(_state_path(), state)
-    if targets:
+    # 新しい世代（形式が同じで、前に評価で落としていないものだけ。落ちた版は自動では毎日やり直さない）
+    succ_targets = []
+    for item in COMPONENTS:
+        auto = ((checks["items"].get(item.id) or {}).get("successor") or {}).get("auto")
+        if (auto and item.id in _AUTO_SUCCESSOR and (only is None or item.id in only) and item.id not in {t.id for t in targets}
+                and not (trigger == "schedule" and evaluate.rejected(item.id, successor_version(auto)))):
+            succ_targets.append((item, auto))
+    for item, auto in succ_targets:
+        if job:
+            job.set_progress(f"{item.label} の新しい世代を確認中", 0, 1)
+        entry = {"id": item.id, "name": item.label, "before": "", "after": "", "status": "failed", "message": ""}
+        try:
+            entry.update(await apply_successor(item.id, auto["repo"], job))
+        except evaluate.Rejected as exc:
+            entry.update(status="rejected", message=str(exc)[:300])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("音声モデル %s の新しい世代への更新に失敗しました: %s", item.id, exc)
+            entry["message"] = str(exc)[:300]
+        results.append(entry)
+        state["results"] = results
+        _write(_state_path(), state)
+    if targets or succ_targets:
         await asyncio.to_thread(check_all)      # 更新した部品の印を消す
     state["finished_at"] = time.time()
     state["results"] = results
@@ -610,6 +857,9 @@ async def speech_auto_update_loop() -> None:
         await asyncio.sleep(60)
         try:
             await refresh_if_stale()
+            from app.models_mgmt import successor_scan
+
+            await successor_scan.refresh_if_stale()      # LLM の新しい世代の印（1 日 1 回・読むだけ。取得はしない）
             await tick(datetime.now())
         except Exception:  # noqa: BLE001 - 判断の失敗で service を止めない
             logger.exception("ASR・TTS の自動更新の判断に失敗しました")

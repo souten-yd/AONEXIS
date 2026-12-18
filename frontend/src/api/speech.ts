@@ -14,6 +14,9 @@ export interface SpeechEngine {
   /** 新しい版があるときだけ（保存した確認の結果） */
   update?: { available: boolean; bytes: number; components: { id: string; label: string; apply_supported: boolean; bytes: number }[] } | null;
   voices?: string[]; languages?: string[]; license?: string; archive?: SpeechArchive;
+  /** ASR の版の選択（旧版の保管・直近の評価・既定の印）。版のカードはエンジンのカードに集めている */
+  component?: string | null; versions?: SpeechModelVersion[];
+  evaluation?: { version: string; ok: boolean; reasons: string[]; at: number } | null; is_default?: boolean;
 }
 /** 音声入力のフィルター（Models の TTS / ASR → ASR の設定） */
 export interface InputFilter {
@@ -31,6 +34,8 @@ export interface SpeechSettings {
   irodori_cpu_speed: number; irodori_cpu_steps: number; irodori_cpu_style: string;
   tts_voice: string; tts_speed: number; tts_steps: number; tts_language: "auto" | "ja" | "en";
   whisper_language: "ja" | "en" | "auto";
+  /** Haas-ja v1.5 の出力: verbatim は聞こえたまま・intended は言いたかった形に整える */
+  haas15_mode: "verbatim" | "intended";
   input_filter: InputFilter;
 }
 export interface SpeechEngines {
@@ -95,6 +100,17 @@ export interface SpeechUpdateComponent {
   current: string; latest: string; bytes: number; note: string; error: string; can_rollback: boolean;
   /** 直近の手元の評価（落ちた版は入れず、理由を出す） */
   evaluation: { version: string; ok: boolean; reasons: string[]; at: number } | null;
+  /** 新しい世代（別のリポジトリ）。形式が同じ物だけ評価つきで自動に入れる。違う物は印だけ */
+  successor: { text: string; auto: boolean; newest: SuccessorCandidate; others: SuccessorCandidate[] } | null;
+  /** 入っている版（旧版は消さずに残す。選べる） */
+  versions: SpeechModelVersion[];
+}
+export interface SuccessorCandidate {
+  repo: string; version: string; owner: string; updated: string; same_format: boolean | null; reason: string; uncensored: boolean; newest: boolean;
+}
+export interface SpeechModelVersion {
+  key: string; repo: string; revision: string; active: boolean; default: boolean; bytes: number; kept_at: number;
+  evaluation: { version: string; ok: boolean; reasons: string[]; at: number } | null;
 }
 export interface SpeechUpdateResult { id: string; name: string; before: string; after: string; status: "updated" | "current" | "failed" | "rejected"; message: string }
 export interface SpeechUpdates {
@@ -110,3 +126,9 @@ export const rollbackSpeechUpdate = (id: string) =>
   api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/rollback`, { method: "POST", json: {} });
 export const saveSpeechAutoUpdate = (patch: { enabled?: boolean; time?: string }) =>
   api<SpeechUpdates>("/speech/updates/auto", { method: "PUT", json: patch });
+export const activateSpeechVersion = (id: string, key: string) =>
+  api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}/activate`, { method: "POST", json: {} });
+export const deleteSpeechVersion = (id: string, key: string) =>
+  api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}`, { method: "DELETE" });
+/** Haas-ja v1.5 を v1.0 と同じ入力で比べて評価する（結果は v1.5 のカードに出る） */
+export const evaluateHaas15 = () => api<{ job_id: string }>("/speech/engines/haas-v15/evaluate-jobs", { method: "POST", json: {} });

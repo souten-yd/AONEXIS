@@ -158,8 +158,10 @@ def _speed_reason(label: str, base_seconds: float, cand_seconds: float, count: i
     return ""
 
 
-def judge_asr(base: list[Sample], cand: list[Sample]) -> Verdict:
-    """聞き取りの評価。同じ音を現行と新しい版に通した結果を比べる。"""
+def judge_asr(base: list[Sample], cand: list[Sample], *, strict: bool = False) -> Verdict:
+    """聞き取りの評価。同じ音を現行と新しい版に通した結果を比べる。
+    strict は世代をまたぐ入れ替え（別のリポジトリ）用: 現行より悪くならないこと（新しい版の CER ≤ 現行）。
+    例: Parakeet v3 は多言語版で英語は v2 の方が良い（実測）。同じリポジトリの更新は 0.05 までの劣化を許す。"""
     reasons: list[str] = []
     for old, new in zip(base, cand, strict=True):
         name = new.label or new.lang
@@ -167,7 +169,7 @@ def judge_asr(base: list[Sample], cand: list[Sample]) -> Verdict:
             reasons.append(f"{name}: 何も聞き取れませんでした")
         elif new.cer > CER_FLOOR:
             reasons.append(f"{name}: 聞き取りの誤りが {new.cer:.0%} です（上限 {CER_FLOOR:.0%}）")
-        elif new.cer > old.cer + CER_REGRESSION:
+        elif new.cer > old.cer + (0.0 if strict else CER_REGRESSION):
             reasons.append(f"{name}: 現行（{old.cer:.0%}）より聞き取りが悪くなります（{new.cer:.0%}）")
     if slow := _speed_reason("聞き取り", sum(s.seconds for s in base), sum(s.seconds for s in cand), len(base)):
         reasons.append(slow)

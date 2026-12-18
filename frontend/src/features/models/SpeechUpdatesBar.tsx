@@ -57,6 +57,8 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
   const results = data.auto.last?.results ?? [];
   const failed = results.filter((r) => r.status === "failed");
   // 手元の評価に落ちて入れていない新しい版（理由つき。普段の画面にも出す）
+  // 新しい世代（別のリポジトリ）。形式が違う物は自動では入れないので、印と理由だけ出す
+  const successors = data.components.filter((c) => c.installed && c.successor);
   const rejected = data.components.filter((c) => c.available && c.evaluation && !c.evaluation.ok && c.evaluation.version === c.latest);
 
   const check = async () => {
@@ -118,6 +120,13 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
           {rejected.map((c) => `${c.label}（${c.evaluation!.reasons.join("、")}）`).join("、")}
         </p>
       )}
+      {successors.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300" data-speech-successors>
+          {successors.map((c) => (
+            <li key={c.id} className="break-words"><span className="font-medium">{c.label}</span>: {c.successor!.text}</li>
+          ))}
+        </ul>
+      )}
       {failed.length > 0 && !running && (
         <p className="mt-2 break-words text-[11px] text-amber-700 dark:text-amber-300">
           前回の更新に失敗しました（元の版で動いています）: {failed.map((r) => `${r.name}（${r.message}）`).join("、")}
@@ -142,6 +151,7 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
                 {c.error && <span className="text-amber-700 dark:text-amber-300">確認できません: {c.error}</span>}
                 {c.note && <span className="break-words">{c.note}</span>}
                 {c.evaluation && c.evaluation.ok && <span className="text-emerald-700 dark:text-emerald-400">評価に合格（{c.evaluation.version}・{when(c.evaluation.at)}）</span>}
+                {c.successor && expert && <span className="break-all">新しい世代: {c.successor.newest.repo}（{c.successor.newest.reason}）</span>}
                 {canManage && c.can_rollback && !running && (
                   <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void rollback(c.id)}>前の版へ戻す</button>
                 )}
