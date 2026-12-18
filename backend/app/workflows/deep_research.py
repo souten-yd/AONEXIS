@@ -715,6 +715,8 @@ async def run_deep_research(
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
     style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
     intent_mode: bool = False,
+    dig_auto: bool = False, dig_depth: int = 1, dig_max_concepts: int = 4,
+    academic_for_dig: bool = True,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -821,6 +823,25 @@ async def run_deep_research(
 
         if _off.in_confidential_scope() or _off.external_research_blocked():
             snow["skipped_reason"], snowball_mode = "protected", False
+    # 調べ方ごとの予算の配り直し（設計 §4）: 比べる・掘る・一次資料を掘るは、ふつうの周回を減らして段の分を空ける（上乗せしない）
+    from app.workflows import research_budget as rbud
+
+    final_style, style_reason = rbud.decide(style, plan.shape, str(plan.intent.get("shape") or ""), compare_auto, dig_auto)
+    before_budget = {"rounds": max_rounds, "calls": max_search_calls, "sources": max_sources, "verify_s": verify_time_budget_s}
+    if verify_time_budget_s is None and final_style != "survey":
+        from app.workflows import research_keys as _rk
+
+        verify_time_budget_s = 60.0 * _rk.limits()["verify_minutes"]
+        before_budget["verify_s"] = verify_time_budget_s
+    budget_new = rbud.apply(final_style if compare_allowed else "survey", max_rounds, max_search_calls, max_sources, verify_time_budget_s)
+    if budget_new["changed"]:
+        taken_preview = ledger.total_used
+        max_rounds, max_search_calls, max_sources, verify_time_budget_s = budget_new["rounds"], budget_new["calls"], budget_new["sources"], budget_new["verify_s"]
+        ledger = BudgetLedger(max_search_calls, verify=verify)
+        for _ in range(taken_preview):
+            ledger.take("overview")
+        oa_fetch_per_round += rbud.TABLE[final_style].oa_extra
+    budget_record = rbud.record(final_style, style_reason, before_budget, budget_new)
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
         return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [],
@@ -1073,6 +1094,26 @@ async def run_deep_research(
         citation_mode=citation_mode, chunks_only=chunks_only_mode,
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
     )
+    # 根っこまで掘る段: 検証と並べて走らせる（報告の本文が出来た時点で鍵の概念を拾える。検証の時間を待たせない）。守る資料・秘密の会話・外部調査の禁止では動かない
+    dig_task: "asyncio.Task | None" = None
+    dig_record: dict | None = None
+    dig_depth_used = 0
+    if final_style in ("dig", "primary"):
+        if not compare_allowed:
+            dig_record = {"ran": False, "skipped_reason": "protected"}
+        else:
+            from app.workflows import research_concepts as rcon
+
+            dig_depth_used = rcon.clamp_depth(dig_depth) if final_style == "dig" else rbud.TABLE[final_style].depth
+            cap_used = rcon.clamp_max(dig_max_concepts)
+            if rbud.TABLE[final_style].concept_cap:
+                cap_used = min(cap_used, rbud.TABLE[final_style].concept_cap)
+            dig_task = asyncio.ensure_future(rcon.run_dig(
+                query, complete=c_search, web_search=web_search, academic_search=academic_search if academic_for_dig else None, page_fetch=page_fetch,
+                emit=lambda phase, label, **d: emit(phase, label, rounds, **d), digest=rcon.digest_of(report, notes),
+                seeds=list(plan.intent.get("concepts") or []), depth=dig_depth_used, max_concepts=cap_used))
+    elif final_style == "survey" and style_reason == "suggested_dig":
+        emit("dig_suggest", "仕組み・原理を問う問いです。「根っこまで掘る」で調べ直すと、鍵の概念とそのつながりを図にできます", rounds)
     verification: dict | None = None
     if verify:
         from app.workflows.research_verify import verify_report
@@ -1143,10 +1184,8 @@ async def run_deep_research(
     # 比べる（表）の段: 利用者の明示（style=compare）が最優先。自動の判定（plan.shape）は勧めるだけで、compare_auto が入のときだけ動かす。
     compare_record: dict | None = None
     comparison: dict | None = None
-    final_style, style_reason = "survey", "default"
     from app.workflows import research_compare as rcmp
 
-    final_style, style_reason = rcmp.decide_style(style, plan.shape, compare_auto)
     compare_record = {"style": final_style, "reason": style_reason, "plan_shape": plan.shape, "ran": False}
     if final_style == "compare":
         if not compare_allowed:
@@ -1180,6 +1219,25 @@ async def run_deep_research(
                 compare_record["ran"] = True
     elif style_reason == "suggested":
         emit("compare_suggest", "複数の対象を並べて比べる問いです。「比べる（表）」で調べ直すと、項目をそろえた表にできます", rounds)
+    if dig_task is not None:
+        try:
+            dres = await dig_task
+        except Exception as exc:  # noqa: BLE001  掘る段の失敗で調査全体を落とさない
+            dres = {"skipped_reason": f"error:{type(exc).__name__}", "graph": None, "sources": [], "stats": {}}
+        dig_record = rcon.record(dres)
+        if dres["graph"]:
+            number_of_d: dict[str, int] = {}
+            existing_d = {_source_key(s_): i for i, s_ in enumerate(selected, 1)}
+            for page in dres["sources"]:
+                k = page["key"]
+                if k not in existing_d:
+                    src = _normalize_source({"title": page["title"], "url": page["url"], "snippet": page["text"]}, "web", query)
+                    src["source"] = "web:根っこまで掘る"
+                    selected.append(src)
+                    existing_d[k] = len(selected)
+                number_of_d[k] = existing_d[k]
+            report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
+            dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
     if plan.intent.get("assumptions"):      # 前提を置いて進めた（または利用者が確認した）ときは、報告の冒頭に書く
         from app.workflows import research_brainstorm as rb2
 
@@ -1196,7 +1254,7 @@ async def run_deep_research(
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
             **extra, "intent": _intent_outcome(intent_rec, plan) if (intent_rec or plan.intent) else None,
-            "compare": compare_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
+            "compare": compare_record, "dig": dig_record, "budget": budget_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
             "notes": notes_stats if use_notes else None, "stop": {"reason": stop_reason, "stale_rounds": stale_rounds},
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
                     "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},
