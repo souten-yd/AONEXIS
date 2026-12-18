@@ -140,13 +140,14 @@ def _sherpa_engines() -> list[str]:
 _ENGINE_LANG = {"haas": "ja", "parakeet-en": "en", "auto-ja-en": "ja"}
 
 
-async def _listen_all(engines: list[str], audio: dict, python: Path | None) -> list[evaluate.Sample]:
+async def _listen_all(engines: list[str], audio: dict, python: Path | None, overrides: dict[str, Path] | None = None) -> list[evaluate.Sample]:
     samples = []
     for engine in engines:
         lang = _ENGINE_LANG[engine]
         for text, wav in audio.get(lang, []):
             started = time.monotonic()
-            heard = await asr.listen(engine, wav, asr.haas_root(), python)
+            heard = await (asr.listen(engine, wav, asr.haas_root(), python, overrides) if overrides
+                           else asr.listen(engine, wav, asr.haas_root(), python))
             seconds = time.monotonic() - started
             samples.append(evaluate.Sample(lang, text, heard=heard, cer=evaluate.cer(text, heard), seconds=seconds,
                                            label=f"{engine}・{text[:10]}"))

@@ -118,6 +118,8 @@ def apply_pins() -> None:
         if entry and set(entry["files"]) == set(files):
             files = {name: (int(item[0]), str(item[1])) for name, item in entry["files"].items()}
             repo = repo.rsplit("/", 1)[0] + "/" + entry["revision"]
+            if entry.get("repo"):      # 別のリポジトリの新しい世代（models_mgmt/successors）を採用したとき
+                repo = f"https://huggingface.co/{entry['repo']}/resolve/{entry['revision']}"
         table = globals()[files_name]
         table.clear()
         table.update(files)
@@ -615,8 +617,11 @@ async def install_whisper(job: jobs.Job) -> dict:
     return status()
 
 
-def _model_paths() -> dict[str, dict]:
-    haas_base, parakeet_base = haas_root() / "model", parakeet_root() / "model"
+def _model_paths(overrides: dict[str, Path] | None = None) -> dict[str, dict]:
+    """エンジン → モデルのパス。overrides（"haas"・"parakeet-en" → ファイルの置き場）は、入れ替える前の候補を評価するとき用。"""
+    overrides = overrides or {}
+    haas_base = overrides.get("haas") or haas_root() / "model"
+    parakeet_base = overrides.get("parakeet-en") or parakeet_root() / "model"
     return {
         "haas": {"encoder": str(haas_base / "encoder.quantized.onnx"), "decoder": str(haas_base / "decoder.onnx"),
                  "joiner": str(haas_base / "joiner.onnx"), "tokens": str(haas_base / "tokens.txt"), "feature_dim": 128},
@@ -625,12 +630,14 @@ def _model_paths() -> dict[str, dict]:
     }
 
 
-def smoke_request(engine: str, wav: Path) -> dict:
-    """更新の動作確認の指示（無音の WAV を、入力フィルターを通さず本物のモデルで読み込んで認識する）。"""
-    models = _model_paths()
+def smoke_request(engine: str, wav: Path, overrides: dict[str, Path] | None = None) -> dict:
+    """更新の動作確認の指示（無音の WAV を、入力フィルターを通さず本物のモデルで読み込んで認識する）。
+    overrides は、入れ替える前の候補のモデルを置いた場所（"haas"・"parakeet-en"・"lid"）。"""
+    models = _model_paths(overrides)
     route = None
     if engine == "auto-ja-en":
-        route = {"lid": {"encoder": str(lid_root() / "tiny-encoder.int8.onnx"), "decoder": str(lid_root() / "tiny-decoder.int8.onnx")},
+        lid = (overrides or {}).get("lid") or lid_root()
+        route = {"lid": {"encoder": str(lid / "tiny-encoder.int8.onnx"), "decoder": str(lid / "tiny-decoder.int8.onnx")},
                  "ja": models["haas"], "en": models["parakeet-en"]}
     return {"audio": str(wav), "threads": HAAS_THREADS, "model": models.get(engine), "route": route,
             "vad": None, "denoise": None, "min_level_db": -200.0}
@@ -702,11 +709,11 @@ async def smoke_sherpa(engine: str, cwd: Path) -> None:
         wav.unlink(missing_ok=True)
 
 
-async def listen(engine: str, wav: Path, cwd: Path, python: Path | None = None) -> str:
+async def listen(engine: str, wav: Path, cwd: Path, python: Path | None = None, overrides: dict[str, Path] | None = None) -> str:
     """評価用の聞き取り: 入力フィルターを通さず、指定のエンジンで 16 kHz・16 bit・1 ch の WAV を文字にする（更新の評価が使う）。
     1 回ずつ _haas_gate の中で動かす（本物の入力と同じく同時に 1 つ）。python を渡すと、その venv の sherpa-onnx で動かす。"""
     async with _haas_gate:
-        result = await _spawn_sherpa(smoke_request(engine, wav), cwd, python)
+        result = await _spawn_sherpa(smoke_request(engine, wav, overrides), cwd, python)
     return str(result.get("text") or "").strip()
 
 

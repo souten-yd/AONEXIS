@@ -95,6 +95,17 @@ export interface SpeechUpdateComponent {
   current: string; latest: string; bytes: number; note: string; error: string; can_rollback: boolean;
   /** 直近の手元の評価（落ちた版は入れず、理由を出す） */
   evaluation: { version: string; ok: boolean; reasons: string[]; at: number } | null;
+  /** 新しい世代（別のリポジトリ）。形式が同じ物だけ評価つきで自動に入れる。違う物は印だけ */
+  successor: { text: string; auto: boolean; newest: SuccessorCandidate; others: SuccessorCandidate[] } | null;
+  /** 入っている版（旧版は消さずに残す。選べる） */
+  versions: SpeechModelVersion[];
+}
+export interface SuccessorCandidate {
+  repo: string; version: string; owner: string; updated: string; same_format: boolean | null; reason: string; uncensored: boolean; newest: boolean;
+}
+export interface SpeechModelVersion {
+  key: string; repo: string; revision: string; active: boolean; default: boolean; bytes: number; kept_at: number;
+  evaluation: { version: string; ok: boolean; reasons: string[]; at: number } | null;
 }
 export interface SpeechUpdateResult { id: string; name: string; before: string; after: string; status: "updated" | "current" | "failed" | "rejected"; message: string }
 export interface SpeechUpdates {
@@ -110,3 +121,7 @@ export const rollbackSpeechUpdate = (id: string) =>
   api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/rollback`, { method: "POST", json: {} });
 export const saveSpeechAutoUpdate = (patch: { enabled?: boolean; time?: string }) =>
   api<SpeechUpdates>("/speech/updates/auto", { method: "PUT", json: patch });
+export const activateSpeechVersion = (id: string, key: string) =>
+  api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}/activate`, { method: "POST", json: {} });
+export const deleteSpeechVersion = (id: string, key: string) =>
+  api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}`, { method: "DELETE" });

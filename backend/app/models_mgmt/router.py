@@ -1934,6 +1934,24 @@ def models_catalog(user: User = Depends(require_permission("workflows.run"))):
     return runtime_catalog.api_payload()
 
 
+@router.get("/successors")
+def models_successors(user: User = Depends(require_permission("workflows.run"))):
+    """LLM の目録の「新しい世代・無検閲版」の印（1 日 1 回の確認の結果。自動の取得・入れ替えはしない）。"""
+    from app.models_mgmt import successor_scan
+    return successor_scan.view()
+
+
+@router.post("/successors/check")
+async def models_successors_check(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """今すぐ確かめる（HF の API を読むだけ。1 日 1 回の覚えは強制で読み直す）。"""
+    import asyncio
+
+    from app.models_mgmt import successor_scan
+    await asyncio.to_thread(successor_scan.scan_all, True)
+    audit.record(db, "models.successors.check", user=user, resource_type="runtime", resource_id="llm-catalog", request=request)
+    return successor_scan.view()
+
+
 @router.get("/catalog/{runtime}/details")
 async def models_catalog_details(
     runtime: str, model: str = Query(min_length=1, max_length=300),

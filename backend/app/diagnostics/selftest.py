@@ -240,6 +240,14 @@ def _speech_updates():
                 if row["available"] and row["evaluation"] and not row["evaluation"]["ok"] and row["evaluation"]["version"] == row["latest"]]
     if rejected:
         return "warn", "新しい版は手元の評価に落ちたので入れていません（元の版で動いています）: " + "、".join(rejected)
+    # 別のリポジトリの新しい世代（2026-12-19）: 形式が同じ世代が評価に落ちたまま・旧版の保管が大きいときに知らせる
+    failed_gen = [row["label"] for row in view["components"] if (row.get("successor") or {}).get("auto") and row["evaluation"]
+                  and not row["evaluation"]["ok"] and row["evaluation"]["version"] == row["successor"]["newest"]["repo"]]
+    if failed_gen:
+        return "warn", "新しい世代は手元の評価に落ちたので入れていません（元の版で動いています）: " + "、".join(failed_gen)
+    kept = sum(v["bytes"] for row in view["components"] for v in row.get("versions", []) if not v["active"])
+    if kept > 20 * 1024 ** 3:
+        return "warn", f"残してある旧版が {kept // 1024 ** 3} GB あります。要らなければ Models の「この版を消す」で消せます"
     stale = view["checked_at"] and time.time() - view["checked_at"] > 3 * updates.CHECK_MAX_AGE
     news = [row["label"] for row in view["components"] if row["available"]]
     suffix = "（確認が 3 日以上前です）" if stale else ""

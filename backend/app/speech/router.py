@@ -145,6 +145,38 @@ class AutoUpdateBody(BaseModel):
     time: str | None = None
 
 
+@router.post("/updates/{component_id}/versions/{key}/activate")
+async def activate_version(component_id: str, key: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                           db=Depends(get_db)):
+    """残してある旧版（または新しい世代）を使う版にする。いまの版も残す。動かなければ元へ戻す。"""
+    if component_id not in updates.BY_ID:
+        raise HTTPException(status_code=404, detail="未知の部品です")
+    if updates.running():
+        raise HTTPException(status_code=409, detail="更新の実行中は版を切り替えられません")
+    try:
+        await updates.activate_version(component_id, key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:300]) from exc
+    audit.record(db, "speech.version.activate", user=user, resource_type="runtime", resource_id=component_id, request=request,
+                 metadata={"key": key})
+    return updates.view()
+
+
+@router.delete("/updates/{component_id}/versions/{key}")
+async def delete_version(component_id: str, key: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                         db=Depends(get_db)):
+    """残してある旧版を消す（使っている版は消せない）。消すのは利用者がこの操作をしたときだけ。"""
+    if component_id not in updates.BY_ID:
+        raise HTTPException(status_code=404, detail="未知の部品です")
+    try:
+        updates.delete_version(component_id, key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:300]) from exc
+    audit.record(db, "speech.version.delete", user=user, resource_type="runtime", resource_id=component_id, request=request,
+                 metadata={"key": key})
+    return updates.view()
+
+
 @router.put("/updates/auto")
 def save_auto_update(body: AutoUpdateBody, request: Request, user: User = Depends(require_permission("settings.manage")),
                      db=Depends(get_db)):

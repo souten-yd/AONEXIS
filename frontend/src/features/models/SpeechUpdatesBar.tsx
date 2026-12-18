@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import {
-  checkSpeechUpdates, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates, saveSpeechAutoUpdate,
+  activateSpeechVersion, checkSpeechUpdates, deleteSpeechVersion, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates, saveSpeechAutoUpdate,
   type SpeechUpdates,
 } from "../../api/speech";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -57,6 +57,8 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
   const results = data.auto.last?.results ?? [];
   const failed = results.filter((r) => r.status === "failed");
   // 手元の評価に落ちて入れていない新しい版（理由つき。普段の画面にも出す）
+  // 新しい世代（別のリポジトリ）。形式が違う物は自動では入れないので、印と理由だけ出す
+  const successors = data.components.filter((c) => c.installed && c.successor);
   const rejected = data.components.filter((c) => c.available && c.evaluation && !c.evaluation.ok && c.evaluation.version === c.latest);
 
   const check = async () => {
@@ -77,6 +79,14 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
       set(next);
       show(next.auto.enabled ? `毎日 ${next.auto.time} から、使われていないときに自動で更新します` : "自動更新を止めました");
     } catch (e) { show(e instanceof Error ? e.message : "保存できませんでした", "error"); }
+  };
+  const activate = async (id: string, key: string) => {
+    try { set(await activateSpeechVersion(id, key)); show("選んだ版へ切り替えました"); }
+    catch (e) { show(e instanceof Error ? e.message : "切り替えられませんでした", "error"); }
+  };
+  const removeVersion = async (id: string, key: string) => {
+    try { set(await deleteSpeechVersion(id, key)); show("旧版を消しました"); }
+    catch (e) { show(e instanceof Error ? e.message : "消せませんでした", "error"); }
   };
   const rollback = async (id: string) => {
     try { set(await rollbackSpeechUpdate(id)); show("前の版へ戻しました"); }
@@ -118,6 +128,13 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
           {rejected.map((c) => `${c.label}（${c.evaluation!.reasons.join("、")}）`).join("、")}
         </p>
       )}
+      {successors.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300" data-speech-successors>
+          {successors.map((c) => (
+            <li key={c.id} className="break-words"><span className="font-medium">{c.label}</span>: {c.successor!.text}</li>
+          ))}
+        </ul>
+      )}
       {failed.length > 0 && !running && (
         <p className="mt-2 break-words text-[11px] text-amber-700 dark:text-amber-300">
           前回の更新に失敗しました（元の版で動いています）: {failed.map((r) => `${r.name}（${r.message}）`).join("、")}
@@ -142,6 +159,26 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
                 {c.error && <span className="text-amber-700 dark:text-amber-300">確認できません: {c.error}</span>}
                 {c.note && <span className="break-words">{c.note}</span>}
                 {c.evaluation && c.evaluation.ok && <span className="text-emerald-700 dark:text-emerald-400">評価に合格（{c.evaluation.version}・{when(c.evaluation.at)}）</span>}
+                {c.successor && expert && <span className="break-all">新しい世代: {c.successor.newest.repo}（{c.successor.newest.reason}）</span>}
+                {c.versions.length > 1 && (
+                  <ul className="basis-full space-y-1 pl-3" data-speech-versions={c.id}>
+                    {c.versions.map((v) => (
+                      <li key={v.key || "current"} className="flex flex-wrap items-center gap-x-2">
+                        <span className="break-all font-mono">{v.repo}@{v.revision}</span>
+                        {v.default && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] dark:bg-zinc-800">既定</span>}
+                        {v.active && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">使用中</span>}
+                        {v.evaluation && <span>{v.evaluation.ok ? "評価に合格" : "評価に落ちた"}</span>}
+                        {v.bytes > 0 && <span>{mb(v.bytes)}</span>}
+                        {canManage && !running && v.key && !v.active && (
+                          <>
+                            <button type="button" className="min-h-10 px-2 text-xs text-accent-700 hover:underline dark:text-accent-300" onClick={() => void activate(c.id, v.key)}>この版を使う</button>
+                            <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void removeVersion(c.id, v.key)}>この版を消す</button>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {canManage && c.can_rollback && !running && (
                   <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void rollback(c.id)}>前の版へ戻す</button>
                 )}
