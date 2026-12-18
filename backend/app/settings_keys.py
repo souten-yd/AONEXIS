@@ -151,6 +151,16 @@ def _research() -> list[dict]:
                     for r, label in (("search", "検索の語の生成（計画・不足の評価）のモデル"), ("extract", "資料の抜き出し（学びのメモ）のモデル"),
                                      ("verify", "照合（主張の検証・引用の段）のモデル"), ("write", "執筆（章・編集）のモデル"))],
          "used_by": "Deep Research", "manage": ""},
+        {"id": "research:expert", "group": "research", "name": "Deep Research の論文本文の取得（エキスパート）",
+         "note": "論文の本文（open access）を 1 周に何件取りに行くか（既定 3）。連絡先は空が既定で、空のあいだは Unpaywall を呼ばず、OpenAlex にも連絡先を付けません"
+                 "（本文の場所は連絡先なしで OpenAlex の情報から取ります）。入れるとその連絡先が Unpaywall・OpenAlex の問い合わせに付き、Unpaywall も使えます。あなた自身のアドレスを入れたときだけ送られます",
+         "signup": "", "configured": bool(rk.contact_email()) or rk.limits()["dr_oa_fetch"] != rk.LIMITS["dr_oa_fetch"][2],
+         "hint": f"本文 {rk.limits()['dr_oa_fetch']} 件/周" + ("・連絡先あり" if rk.contact_email() else ""),
+         "fields": [{"name": "dr_oa_fetch", "label": f"1 周に論文の本文を取りに行く件数（{rk.LIMITS['dr_oa_fetch'][0]}〜{rk.LIMITS['dr_oa_fetch'][1]}。今 {rk.limits()['dr_oa_fetch']}）",
+                     "configured": True, "plain": True},
+                    {"name": "contact_email", "label": f"学術 API へ付ける連絡先メール（空なら付けない。今 {rk.contact_email() or '空'}）",
+                     "configured": bool(rk.contact_email()), "plain": True}],
+         "used_by": "Deep Research（学術の本文の取得）", "manage": ""},
     ]
 
 
@@ -216,7 +226,8 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
 
         allowed = {"reddit": {"reddit_client_id", "reddit_client_secret", "reddit_username"},
                    "stackexchange": {"stackexchange_key"}, "forums": {"domains"},
-                   "limits": set(rk.LIMITS), "roles": {f"role_{r}" for r in rk.ROLES}}.get(name)
+                   "limits": set(rk.LIMITS), "roles": {f"role_{r}" for r in rk.ROLES},
+                   "expert": {"dr_oa_fetch", "contact_email"}}.get(name)
         if allowed is None or set(values) - allowed:
             raise HTTPException(status_code=422 if allowed else 404, detail="この項目は保存できません" if allowed else "知らないキーです")
         try:
@@ -226,6 +237,11 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
                 rk.set_limits(values)
             elif name == "roles":
                 rk.set_roles({k.removeprefix("role_"): v for k, v in values.items()})
+            elif name == "expert":
+                if "contact_email" in values:
+                    rk.set_contact_email(values["contact_email"])
+                if "dr_oa_fetch" in values:
+                    rk.set_limits({"dr_oa_fetch": values["dr_oa_fetch"]})
             else:
                 rk.set_keys(values)
         except rk.ResearchKeyError as exc:
@@ -282,7 +298,7 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
         from app.workflows import research_keys as rk
 
         fields = {"reddit": ("reddit_client_id", "reddit_client_secret", "reddit_username"), "stackexchange": ("stackexchange_key",),
-                  "forums": (), "limits": (), "roles": ()}.get(name)
+                  "forums": (), "limits": (), "roles": (), "expert": ()}.get(name)
         if fields is None:
             raise HTTPException(status_code=404, detail="知らないキーです")
         rk.set_keys({f: "" for f in fields})
@@ -292,6 +308,9 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
             rk.reset_limits()
         elif name == "roles":
             rk.reset_roles()
+        elif name == "expert":
+            rk.set_contact_email("")
+            rk.set_limits({"dr_oa_fetch": str(rk.LIMITS["dr_oa_fetch"][2])})
     elif key_id == "gpu:runpod":
         from app.models_mgmt import runpod
 

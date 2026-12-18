@@ -830,7 +830,7 @@ ROUTES: tuple[Route, ...] = (
           "チャットから明示した学術のみの選択は、公開・所有者を確認済みで添付等のない対話送信に限り、質問語句による学術除外を上書きする。"
           "ジョブの所有者・会話を照合し、検索前に現在の鍵と外部調査許可を再確認。OpenCode・MCP・ワークフローからはこの例外を設定できない。"
           "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、"
-          "DOI から open access の本文の URL を引く Unpaywall（api.unpaywall.org・キー不要・DOI の形だけ送る）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。"
+          "DOI から open access の本文の場所を引く OpenAlex の works（api.openalex.org・best_oa_location・locations。連絡先なし・DOI の形だけ送る）と、利用者が設定の連絡先（既定は空）を入れたときだけ Unpaywall（api.unpaywall.org・空なら呼ばず、OpenAlex の mailto も付けない。架空の連絡先は送らない）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。"
           "最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 切・環境変数 CD_DR_SEARCH=1 で入。旧:  CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外。"
           "段 2b（引用のたどり・設定 dr_snowball・既定 切・CD_DR_SNOWBALL=1）: 上位の学術資料の DOI を api.openalex.org へ送り、参考文献・被引用を取る（external_search.openalex_links・_client 経由）。"
           "守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。"

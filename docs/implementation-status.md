@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-18 Deep Research 一次資料への到達（第 1 弾）
+
+- 論文の本文の場所は、連絡先の要らない OpenAlex の `best_oa_location`・`locations`・`open_access.oa_url` から選ぶ（`external_search.oa_candidates`）。順は OA の PDF → arXiv の版（locations の arXiv・DOI の `10.48550/arXiv.`）→ OA の HTML。検索結果の `meta.oa_urls` に載り、DOI だけの論文は `oa_lookup`（OpenAlex の照会）で引く。取りに行く側（`deep_research`）は 1 件につき最大 3 つの場所を順に試し、出版元の壁（403・ロボット確認）は回避せず次へ進む。
+- 連絡先は設定（エキスパートの「Deep Research の論文本文の取得」・既定は空）。空のとき Unpaywall は呼ばず、OpenAlex の `mailto` も付けない。架空の宛先（`example.*`）は保存できず、User-Agent にも入れない。
+- 1 周に論文の本文を取る件数は設定 `dr_oa_fetch`（既定 3・上限 12）。
+- 検索元の失敗を診断（`coverage_limits`）に残す。dblp は Anubis のロボット確認（HTTP 202・HTML）を返すので回避せず「使えない」と記録する。arXiv の非 XML 応答・HTTP エラーは原因つきで記録。OpenAlex の 429 は 3 秒あけて 1 回だけやり直す。
+- 試験 `backend/tests/test_research_primary_reach.py`。計測は `~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md` の追記。
+
 ## 2026-12-18 Add-on が別の Add-on の機能を呼ぶ口（委譲）
 
 - 呼ぶ側の manifest に `delegations`（相手・種類・contribution・理由）を宣言し、管理者が有効化の画面で許可して初めて開く。更新で宣言が増えても、許可し直すまで増えた分は閉じる。許可は設定の Add-on の詳細（エキスパート）で取り消せる。

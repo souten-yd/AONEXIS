@@ -265,6 +265,8 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
 
     search_mode = await asyncio.to_thread(research_keys.flag, "dr_search")
 
+    search_notes: list[str] = []
+
     async def academic_search(query: str, limit: int) -> list[dict]:
         if "academic" not in requested_sources:
             return []
@@ -274,6 +276,8 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             ensure_external_allowed("チャットの学術調査")
         # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
         result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
+        for src, message in (result.get("errors") or {}).items():   # 黙って落とさず、調査の診断（取得上の制限）へ残す
+            search_notes.append(f"学術の検索元 {src}: {message}")
         return result.get("results", [])[: max(12, limit * 3)]
 
     async def specialized_search(source_type: str, query: str, limit: int) -> list[dict]:
@@ -362,7 +366,8 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             embed=_embed_texts if search_mode else None,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
-            search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode and "academic" in requested_sources else None,
+            search_mode=search_mode, resolve_oa=ext.oa_lookup if search_mode and "academic" in requested_sources else None,
+            oa_fetch_per_round=limits["dr_oa_fetch"], search_notes=search_notes,
             check_links=_link_checker if search_mode and allow_public_sources else None,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
             verify_parallel=lambda: parallel_slots.free_slots(body.base_url, verify_model, limits["llm_parallel"], limits["llm_reserve"]),

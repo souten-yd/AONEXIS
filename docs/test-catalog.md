@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 460 ファイル、5298 テスト（目的の未記入 8 ファイル）
-- E2E: 221 spec、574 テスト
+- backend: 462 ファイル、5323 テスト（目的の未記入 8 ファイル）
+- E2E: 222 spec、575 テスト
 
 ## backend（backend/tests）
 
@@ -120,6 +120,7 @@
 - `test_oversize_input_is_refused_like_invoke`
 - `test_invalid_kind_and_unknown_fields_are_refused`
 - `test_token_of_another_addon_cannot_use_the_door`
+- `test_url_caller_must_match_the_credential` — 目的: URL の呼ぶ側の Add-on と資格の Add-on が食い違う呼び出しを断る（資格だけを信じるが、食い違いは誤りか細工として閉じる）。
 - `test_grant_is_rewritten_for_target_with_short_lifetime`
 - `test_foreign_expired_or_other_users_grant_is_refused`
 - `test_manifest_rejects_self_duplicate_and_bad_kind`
@@ -1859,6 +1860,8 @@
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
 - `test_public_text_inside_protected_data_is_not_blocked` — 守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
 - `test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are` — 年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。
+- `test_public_us_gov_standard_is_not_protected_but_purchased_standards_and_books_are` — 判定シート（入口の方針）が public・AI 利用可と決めた公開の米国政府の規格（FAA・DoD 配布区分 A）は守る対象から外す。
+- `test_gateway_redacts_a_short_hit_and_still_blocks_a_long_copy` — 連続一致が MIN_RUN 字に満たない当たり（短い一般句の集まり）は、断らず当たった範囲を ［伏せ］ にして送る。伏せた後にもう一度判定し、
 
 ### backend/tests/test_content_guard_eval.py
 
@@ -1867,6 +1870,17 @@
 - `test_print_table`
 - `test_after_fix_does_not_lose_detection_of_real_copies` — 直した後の取りこぼし（止められなかった件数）は、直す前より増えない。写し・書式違い・参考文献・ラベル付き表・数値データ行は全部止める。
 - `test_after_fix_has_fewer_false_positives`
+
+### backend/tests/test_content_guard_run.py
+
+目的: 連続一致の長さの条件（content_guard.MIN_RUN）が、守りを弱めていないことの評価（2026-12-18）。 目的: - 今までの条件（3 指紋が 60 字以内。MIN_RUN=0 で再現）で止まっていた「改変した写し」が、連続一致の条件を足した版でも止まる。 (a) そのままの写し 100〜300 字 (b) 語順の小さな入れ替え・句読点の変更・1〜2 語の置換 (c) 表の数値の行・式 (d) 長い要求（約 1.2 万字）の中に埋めた短い写し（120 字）。 - 公開の文の一般句（連続一致が 18〜30 字）を 3 つ集めただけの要求は止まらない。 - 閾値ごとの「止まらなくなった写しの数」と「誤検知の数」の表は `pytest -s tests/test_content_guard_run.py` で出す。 根拠: 2026-12-18 調査（Deep Research）がクラウドの書き手で守りに止められる誤検知（7 問中 7 問）。守る資料の本文は使わない。 乱数で作った語（互いに衝突しない）だけを使う。
+
+- `test_print_threshold_table`
+- `test_every_copy_the_old_rule_blocked_is_stopped_or_redacted_without_16_char_runs` — 今の版（3 指紋のかたまり）で止まっていた写しは、断られるか、伏せられて 16 字以上の連続一致が残らない。厳しい改変（短い断片・語の長さが
+- `test_core_copies_are_stopped_not_only_redacted`
+- `test_generic_phrases_are_not_stopped_but_redacted_and_rechecked`
+- `test_redaction_marks_the_span_and_keeps_the_rest`
+- `test_min_run_is_the_chosen_value`
 
 ### backend/tests/test_context_budget.py
 
@@ -3873,6 +3887,8 @@
 - `test_noesis_catalog_lists_by_ident_and_hides_other_docs`
 - `test_consumers_see_lecture_by_their_own_range` — consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。
 - `test_frontend_definition_is_generated_from_the_table` — 画面（frontend/src/api/materialKinds.generated.ts）は表から作った 1 つの定義だけを読む。表を変えたら `python -m app.knowledge.material_kinds --write` で作り直す。
+- `test_library_counts_do_not_wait_for_slow_or_dead_noesis` — 目的: Noesis が応答しない・遅いときも、資料の件数の API（library.browse）は待たずに手元の件数を返す。
+- `test_noesis_catalog_serves_stale_and_refreshes_in_background` — 目的: 覚えが古くても件数の API は古い行をすぐ返し、裏で読み直す（覚えの無効化は forget）。
 
 ### backend/tests/test_maya_probe.py
 
@@ -5861,6 +5877,25 @@
 - `test_unverified_run_marks_every_saved_claim_not_checked_with_reason`
 - `test_every_research_route_saves_through_from_chat` — OpenCode の前の調べ・MCP の精密調査・ワークフローも調査として保存する。ローカルの情報源を使ったときは保存しない。
 - `test_diagnose_reports_counts_and_warns_about_unjudged_claims`
+
+### backend/tests/test_research_primary_reach.py
+
+目的: Deep Research 一次資料への到達（第 1 弾）の回帰試験。 目的: 論文の本文の場所を OpenAlex の情報（連絡先なし）から選ぶこと・連絡先が空なら Unpaywall を呼ばず mailto も付けないこと・ 本文を取る枠が設定値であること・検索元の失敗が診断に残ること・OpenAlex の 429 を 1 回だけやり直すこと。 根拠: ~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md（Unpaywall が架空の連絡先で 422・本文を取る枠が先頭 3 件だけ）。外へは出ない（模擬）。
+
+- `test_oa_pdf_is_first_then_arxiv_then_html`
+- `test_html_only_oa_is_used`
+- `test_arxiv_doi_gives_arxiv_pdf`
+- `test_nothing_when_no_location`
+- `test_empty_contact_never_calls_unpaywall_and_sends_no_mailto`
+- `test_contact_enables_unpaywall_and_mailto`
+- `test_fake_contact_is_rejected`
+- `test_openalex_429_retried_once`
+- `test_openalex_429_twice_is_an_error`
+- `test_dblp_robot_check_and_arxiv_bad_xml_are_recorded_as_search_errors`
+- `test_limit_is_a_setting_with_cap`
+- `test_oa_fetch_quota_follows_setting`
+- `test_falls_back_to_arxiv_when_publisher_fails`
+- `test_search_notes_reach_coverage_limits_with_count`
 
 ### backend/tests/test_research_quality.py
 
@@ -8292,6 +8327,12 @@
 - エキスパートでは内部の名前が小さく出る
 - 消す確認が件数と種類を出し、決まった置き場は中身だけ・自分の置き場は削除になる
 
+### frontend/e2e/knowledge-counts.spec.ts
+
+目的: Knowledge の入口の件数: Noesis にだけある資料（講座など）の件数は後から出る。読み込み中は「…」、読めないときは「—」。手元の件数と画面は待たない。 目的: 件数の API の応答が Noesis を待たない約束（remote=loading|unavailable）のとき、画面が先に出て、手元の件数は即出ること。 loading の間は数秒おきに取り直し、読み終われば件数に置き換わること。320px と 1280px で横にはみ出さないこと。 評価: GET /knowledge/documents の応答を差し替える。本物の API の速さは backend の test_material_kinds.py（Noesis が遅くても待たない）が見る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-18 利用者「knowledge を開いたあと、各項目の件数が出るが、めちゃ重い」。 */
+
+- Knowledge の件数: Noesis の件数は後から出る・読めなければ「—」（${width}px）
+
 ### frontend/e2e/knowledge-delete.spec.ts
 
 目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・30 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
@@ -9289,7 +9330,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 681・試験 5872・目的の未記入 4（ラベル無しの従来の説明 194・対象を書いていない 435）
+- 試験ファイル 684・試験 5898・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9341,7 +9382,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 55 |
+| `assistant` | 7 | 56 |
 | `auth-access` | 16 | 56 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
@@ -9350,11 +9391,11 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 24 | 66 |
+| `knowledge` | 25 | 67 |
 | `llm-gateway` | 4 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 107 |
+| `models` | 15 | 108 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9371,7 +9412,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 54 |
+| `workflows` | 35 | 55 |
 
 試験の無い機能: `memory`
 
