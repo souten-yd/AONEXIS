@@ -41,8 +41,8 @@ RESULTS = 8
 MIN_QUOTE, MAX_QUOTE = 4, 240
 
 # 辺の向きは、上の層（from）から下の層（to）へ。種類は上の層から見た言い方。
-RELATIONS = {"uses": "使う", "rests_on": "の上に成り立つ", "limited_by": "が限界を決める", "explained_by": "で説明される"}
-SENTENCE = {"uses": "{a}は{b}を使う", "rests_on": "{a}は{b}の上に成り立つ", "limited_by": "{b}が{a}の限界を決める", "explained_by": "{a}は{b}で説明される"}
+RELATIONS = {"uses": "使う", "rests_on": "の上に成り立つ", "limited_by": "が限界を決める", "explained_by": "で説明される", "caused_by": "によって起こる"}
+SENTENCE = {"uses": "{a}は{b}を使う", "rests_on": "{a}は{b}の上に成り立つ", "limited_by": "{b}が{a}の限界を決める", "explained_by": "{a}は{b}で説明される", "caused_by": "{a}は{b}によって起こる"}
 KIND_LABEL = {"definition": "定義", "mechanism": "仕組み", "role": "上の層での効き方"}
 
 _STR = {"type": "string", "maxLength": 250}
@@ -72,7 +72,7 @@ NOTE_SYSTEM = (
     "text は本文の内容を言い直した 1 文、quote は根拠になる本文中の語句を、一字も変えずにそのまま抜き書きしたもの（4〜240 字）、source=その本文の番号。"
     "本文に書かれていないことは書かない（推測で足さない）。"
     "link=上の層（親の概念）との関係を 1 つ。related=資料の本文に、この概念と上の層の関係が書かれているなら true・書かれていない（別の意味の語・無関係な分野の話）なら false（false のときは他の欄を空にしてよい）。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
-    "limited_by（この概念が上の層の限界を決める）・explained_by（上の層の挙動はこの概念で説明される）のどれか。"
+    "limited_by（この概念が上の層の限界を決める）・explained_by（上の層の挙動はこの概念で説明される）・caused_by（上の層の現象はこの概念によって起こる。原因を問う問いで使う）のどれか。最も近い 1 つを選ぶ。"
     "explanation=上の層とこの概念のつながりを 1 文で（『上の層』『この概念』の名前を使う）、quote と source は同じく本文からの抜き書きと番号。"
     "children=資料の本文が、この概念の前提・土台として挙げている概念（0〜3・無ければ空。本文に出てこない概念を足さない。既に挙がっている概念は除く）。JSON だけを返す。"
 )
