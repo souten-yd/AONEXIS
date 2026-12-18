@@ -236,7 +236,9 @@ def test_new_rows_carry_source_and_checked_date(monkeypatch):
     assert {e.quantization or e.label.split("（")[0] for e in rad} == {"IQ3R", "IQ4R", "IQ5R", "IQ6R-S"}
     assert not any("qwen4-35b-a3b-iq8r-v4" in e.id for e in rc.entries_for("radiance"))           # 1 枚に載らないので足さない
     llama = rc.entries_for("llama")
-    strata = [e for e in rc.entries_for("strata") if e.quantization.startswith("gsq-rco") and e.family == "qwen4-35b-a3b"]
+    # 12-12 の 3 行（12-19 に K 量子などを足したので、確認日が 12-12 の ISTA の 3 行だけを見る）
+    strata = [e for e in rc.entries_for("strata") if e.family == "qwen4-35b-a3b"
+              and e.quantization in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")]
     assert len(llama) == 3 and len(strata) == 3
     for entry in [*rad, *llama, *strata]:
         row = entry.api_row("unknown")
@@ -249,7 +251,8 @@ def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(monkeypatch):
     """目的: 足した Strata の量子化が決まり（GSQ-RCO・UD-*・Q8_0）の名前で、Strata 本体が検証できる id であること。
 
     根拠: Strata 0.2.29 README「GSQ-RCO builds in the app」の IQ2_S・IQ3_XXS・IQ3_S（id は Inkling の gsq-rco-iq3_s と同じ綴り）。
-    必要メモリは公式に無いので None（判定は不明）で、ダウンロード量で「載る」と言わない。
+    12-19 の更新: 上流の表（qwen4_family.py）のファイルの大きさから、必要メモリ = 1 つ目のファイル + PLE の Q8_0 の表、
+    ダウンロード = それ + 画像の部品で出した（以前の 13.4・メモリ None は 1 つ目のファイルだけの値で、表の分が抜けていた）。
     """
     from app.models_mgmt import strata_catalog, strata_live
 
@@ -259,8 +262,7 @@ def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(monkeypatch):
         assert strata_catalog.is_valid("qwen4-35b-a3b", quant)
     assert not strata_catalog.is_valid("qwen4-35b-a3b", "q4_k_m")
     rows = {e.quantization: e for e in rc.entries_for("strata") if e.family == "qwen4-35b-a3b"}
-    assert rows["gsq-rco-iq2_s"].size_gib == 13.4 and rows["gsq-rco-iq2_s"].memory_gib is None
-    assert rows["gsq-rco-iq2_s"].fit == "unknown"
+    assert rows["gsq-rco-iq2_s"].size_gib == 36.0 and rows["gsq-rco-iq2_s"].memory_gib == 35.1
 
 
 def test_llama_uncensored_row_only_when_atomicchat_is_whitelisted(monkeypatch):
