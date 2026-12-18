@@ -369,6 +369,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             style=body.style or {1: "survey", 2: "compare"}.get(limits["dr_style"], ""),
             compare_auto=bool(limits["dr_compare_auto"]), compare_n=limits["dr_compare_n"],
             compare_allowed=allow_public_sources and "web" in requested_sources and not external_research_blocked(),
+            intent_mode=await asyncio.to_thread(research_keys.flag, "dr_intent"),
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
             search_mode=search_mode, resolve_oa=ext.oa_lookup if search_mode and "academic" in requested_sources else None,
