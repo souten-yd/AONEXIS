@@ -358,7 +358,8 @@ ROUTES: tuple[Route, ...] = (
           "相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。"
           "委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。"
           "local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。"
-          "監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す"),
+          "監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。"
+          "成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
