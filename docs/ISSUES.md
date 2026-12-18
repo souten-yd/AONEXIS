@@ -9,6 +9,13 @@
 
 ---
 
+## [対応中] 本体が GIL を握ったまま止まり、stack を残さず watchdog に ABRT される（根本・2026-12-19）
+- 経緯: 2026-12-18 23:27:33 と 23:38:24 に `control-deck-web` が `Watchdog timeout (limit 30s)` で ABRT。終了処理中ではなく稼働中。
+- 分かったこと: 23:27 は 12 秒で動くはずの Python の見張り（`_stall_watcher`）が 24.3 秒後にやっと記録し、stack は出なかった。23:38 は見張りの記録も出ていない。見張りの thread が GIL を取れなかった＝主 thread が C の処理の中で GIL を握ったまま止まっていた、と見る。どちらも直前に USB（cdc_acm）の抜き差しがあったが、抜き差しは他にも 10 回あって落ちていないので原因とは決めない。
+- 手当て（診断）: `_loop_ticker` が毎拍 `faulthandler.dump_traceback_later(20 秒)` をかけ直す。C の thread が GIL なしで全 thread の stack を書くので、次に起きれば止まった場所が journal に残る。
+- 次: 次の停止で journal の `Timeout (0:00:20)!` の後の stack を読み、塞いでいる処理を直す。
+- 関連（同じ夜の観察）: Deep Research の比べる表の段の LLM 呼び出しに時間の上限がない。中継が止まると長く待つ。次に調査の段を直すときに上限を付ける。
+
 ## [未対応] main でも落ちる既存の試験の失敗 6 件（急ぎ・2026-12-18）
 - **経緯**: 2026-12-18、委譲の口（feat/addon-delegation）の関門で、main と同じ失敗が 6 件あることを `tests run --base` で確かめた。どれも 12/16 以降の main に入った変更か環境による。
 - **状況**: `test_samplebook_chat::test_regression_batch_sample_executes_and_asserts_typed_output`（KeyError: 'batches'・隔離が期限切れ → 2026-12-25 まで延長）、`test_table_reading_fast` 3 件（Sly-Radiance のモデル登録の検査で model.safetensors を通さない）、`test_companion_usb` 1 件（IndexError）、`test_test_catalog`（`test_model_intake.py` に docstring が無い）。関門の新旧の判定では既存として扱われるが、毎回の関門の読み違いの元になる。

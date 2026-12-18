@@ -125,11 +125,25 @@ _loop_tick = time.monotonic()
 _STALL_SECONDS = 12.0
 
 
+# C の見張り（faulthandler の時限 dump）の秒。Python の見張りより後・WatchdogSec（30 秒）より前に出す。
+_C_DUMP_SECONDS = 20.0
+
+
 async def _loop_ticker() -> None:
-    """event loop が回っている限り、印を更新し続ける。"""
+    """event loop が回っている限り、印を更新し続ける。
+
+    あわせて faulthandler の時限 dump を毎秒かけ直す。Python の見張り（_stall_watcher）は
+    GIL が取れないと動けず、C の処理が GIL を握ったまま止まると何も残せない（2026-12-18 23:27 は
+    12 秒の見張りが 24 秒後にやっと動き stack は出ず、23:38 は見張りの記録すら出ないまま落とされた）。
+    時限 dump は C の thread で GIL なしに書くので、その場合も止まった場所が残る。
+    """
     global _loop_tick
     while True:
         _loop_tick = time.monotonic()
+        try:
+            faulthandler.dump_traceback_later(_C_DUMP_SECONDS, repeat=False, file=sys.stderr, exit=False)
+        except (RuntimeError, ValueError, OSError):  # stderr が無い起動など。見張りが無いだけで本体は止めない
+            pass
         await asyncio.sleep(1.0)
 
 
