@@ -234,7 +234,7 @@ def test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya(tmp_path):
 
 
 def test_every_family_has_a_maker_and_the_new_ones_get_notes(tmp_path):
-    assert {"glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling", "qwen4moe"} == set(maya_probe.MAKERS)
+    assert {"glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling", "qwen4moe", "nemochonk"} == set(maya_probe.MAKERS)
     maya = _new_engine(tmp_path)
     row = maya_probe.ik2_entry(maya, "maya-l", "Mini · Maya-L", "inkling-2-mini-maya-l", None)
     notes = maya_probe.notes("ik2", row)
@@ -292,3 +292,57 @@ def test_qwen4moe_gguf_rows_span_repos_and_the_catalog_says_so(tmp_path):
 
 def test_qwen4moe_without_manifest_adds_nothing(tmp_path):
     assert maya_probe.qwen4moe_quants(SimpleNamespace(ROOT=tmp_path)) == []        # Maya 1.1.x にはこの manifest が無い
+
+
+# ---- Maya v1.2.23〜 の Mistral 5 Nano（NemoChonk-Nano-95B-A7B-Preview・maya-nemochonk）。2026-12-19。
+# 目的: この系列が unknown_families に落ちず（Models の Maya の目録に Mistral が出る）、3 サイズの大きさ・メモリ・
+# 取得先（1 つの repo の <Maya-S|M|L>/）が Maya 本体の manifest と同じになること。ファイルを持たないサイズは未公開。
+# 根拠: 2026-12-19 利用者「最近出た mistral なども」。Maya v1.2.29 の tools/nemochonk/download.json（値は上流の写し・sha256 は短縮）
+# と maya.py の nemochonk_entry（memory_gb = ファイルの合計 ÷ 1024³、download_gb = ÷ 1e9）。本番の 1.2.24 の probe では
+# unknown_families に ["nemochonk"] が残っていた。
+# 対象: file:backend/app/models_mgmt/maya_probe.py
+
+def _nemochonk_engine(tmp_path: Path, *, with_files: bool = True) -> SimpleNamespace:
+    manifest = tmp_path / "tools" / "nemochonk" / "download.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    quants = {
+        "NemoChonk-Nano-95B-A7B-Preview-Maya-S": {"folder": "Maya-S", "files": {
+            "NemoChonk-Nano-95B-A7B-Preview-Maya-S-IQ2_M.gguf": [38628042176, "s"]}},
+        "NemoChonk-Nano-95B-A7B-Preview-Maya-M": {"folder": "Maya-M", "files": {
+            "NemoChonk-Nano-95B-A7B-Preview-Maya-M-IQ3_S-00001-of-00002.gguf": [44439694368, "m1"],
+            "NemoChonk-Nano-95B-A7B-Preview-Maya-M-IQ3_S-00002-of-00002.gguf": [1486456320, "m2"]}},
+        "NemoChonk-Nano-95B-A7B-Preview-Maya-L": {"folder": "Maya-L", "files": {
+            "NemoChonk-Nano-95B-A7B-Preview-Maya-L-MXFP4-00001-of-00002.gguf": [44087605248, "l1"],
+            "NemoChonk-Nano-95B-A7B-Preview-Maya-L-MXFP4-00002-of-00002.gguf": [15873604288, "l2"]}},
+    }
+    if not with_files:
+        quants["NemoChonk-Nano-95B-A7B-Preview-Maya-S"]["files"] = {}
+        quants["NemoChonk-Nano-95B-A7B-Preview-Maya-M"]["files"] = {}
+    manifest.write_text(json.dumps({
+        "repo": "peasantsmith/NemoChonk-Nano-95B-A7B-Preview-Maya-GGUF", "revision": "f8440a01",
+        "license": "Mistral 5 Ecosystem Open-Weight License", "quants": quants}), encoding="utf-8")
+    return SimpleNamespace(ROOT=tmp_path, Q=SimpleNamespace(MODEL_DEFAULTS={
+        "nemochonk": ({"temperature": 1.0, "top_p": 1.0, "min_p": 0.005}, "high")}))
+
+
+def test_nemochonk_rows_are_known_and_read_sizes_and_memory_like_maya(tmp_path):
+    maya = _nemochonk_engine(tmp_path)
+    assert maya_probe.MAKERS["nemochonk"] is maya_probe.nemochonk_entry      # unknown_families に落ちない
+    assert maya_probe.FAMILY_LABEL["nemochonk"] == "Mistral 5 Nano"
+    rows = {s: maya_probe.nemochonk_entry(maya, k, t, s, None) for k, t, s in (
+        ("maya-s", "Maya-S", "nemochonk-maya-s"), ("maya-m", "Maya-M", "nemochonk-maya-m"),
+        ("maya-l", "Maya-L", "nemochonk-maya-l"))}
+    assert [rows[s]["size_gb"] for s in ("nemochonk-maya-s", "nemochonk-maya-m", "nemochonk-maya-l")] == [38.6, 45.9, 60.0]
+    assert [rows[s]["memory_gb"] for s in ("nemochonk-maya-s", "nemochonk-maya-m", "nemochonk-maya-l")] == [36, 43, 56]
+    assert all(r["published"] and r["repo"].endswith("NemoChonk-Nano-95B-A7B-Preview-Maya-GGUF") for r in rows.values())
+    assert rows["nemochonk-maya-m"]["subfolder"] == "Maya-M" and '--include "Maya-M/' in rows["nemochonk-maya-m"]["hf"]
+    assert rows["nemochonk-maya-l"]["thinking"]["levels"] == ["low", "high", "max"]
+    assert rows["nemochonk-maya-l"]["thinking"]["default"] == "high"
+    assert any("maya-nemochonk" in n for n in maya_probe.notes("nemochonk", rows["nemochonk-maya-l"]))
+
+
+def test_nemochonk_sizes_without_files_are_not_published(tmp_path):
+    """本番の Maya 1.2.24 は Maya-L の分だけ manifest にある。ファイルの無いサイズは「まだ公開されていません」。"""
+    maya = _nemochonk_engine(tmp_path, with_files=False)
+    assert maya_probe.nemochonk_entry(maya, "maya-s", "Maya-S", "nemochonk-maya-s", None)["published"] is False
+    assert maya_probe.nemochonk_entry(maya, "maya-l", "Maya-L", "nemochonk-maya-l", None)["published"] is True

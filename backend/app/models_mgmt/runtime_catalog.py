@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 logger = logging.getLogger("control_deck.models.runtime_catalog")
 
@@ -173,8 +173,26 @@ _STRATA_UNCENSORED: tuple[tuple, ...] = (
 # 2026-12-12 に追加した Strata の行の出典。本体（live）の行にも手の表の行にも付ける。
 # GSQ-RCO は Strata 0.2.29 の README「GSQ-RCO builds in the app」と docs/QWEN4_35B.md 14 節（ISTA-DASLab）。
 _STRATA_ISTA_QWEN4 = "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
+_STRATA_QWEN4_DOC = "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata"      # .strata の 3 段の置き場（Strata の README）
+_STRATA_UNSLOTH_QWEN4 = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"
+_STRATA_UKIS_QWEN4 = "https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF"
+_STRATA_SC117_QWEN4 = "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF"
+_STRATA_HY4_GGUF = "https://huggingface.co/AngelSlim/Hy4-flash-GGUF"
+_STRATA_CATALOG_CHECKED = "2026-12-19"   # Strata 0.2.34 の README・docs・terminal/strata_control の表で確かめた日
 _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
-    ("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, "2026-12-12") for q in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")}
+    **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, "2026-12-12") for q in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")},
+    **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, _STRATA_CATALOG_CHECKED)
+       for q in ("gsq-rco-q3_k_xxs", "gsq-rco-q3_k", "gsq-rco-q3_k_xl", "gsq-rco-q4_k_s")},
+    **{("qwen4-35b-a3b", q): (_STRATA_UNSLOTH_QWEN4, _STRATA_CATALOG_CHECKED)
+       for q in ("ud-q4_k_m", "ud-q5_k_xl", "ud-q6_k_xl", "ud-q8_k_xl")},
+    **{("qwen4-35b-a3b", q): (_STRATA_UKIS_QWEN4, _STRATA_CATALOG_CHECKED)
+       for q in ("ukisai-gsq-rco-iq2_s", "ukisai-gsq-rco-iq3_xxs", "ukisai-gsq-rco-iq3_s")},
+    **{("qwen4-35b-a3b", q): (_STRATA_SC117_QWEN4, _STRATA_CATALOG_CHECKED)
+       for q in ("gsq-rco-iq3_xxs-abliterated", "gsq-rco-iq2_s-abliterated")},
+    **{("qwen4-35b-a3b", q): (_STRATA_QWEN4_DOC, _STRATA_CATALOG_CHECKED) for q in ("compact", "balanced", "ultra")},
+    **{("hy4-flash", q): (_STRATA_HY4_GGUF, _STRATA_CATALOG_CHECKED)
+       for q in ("q4_k_m_mtp_q8_0", "q4_k_m_mtp_q8_0_prune25")},
+}
 
 # Strata の系列の画面の名前と説明（Strata の題は英語なので、ここで言い換える）
 _STRATA_MODEL: dict[str, tuple[str, str]] = {
@@ -187,8 +205,8 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
     "ornith": ("Ornith-1.5-35B-A3B", "Qwen3.6-35B-A3B と同じ形の 35B MoE"),
     "hy4-flash": ("Tencent Hy4-Flash", "Tencent の MoE。n-gram の表は SSD から読む"),
     "inkling-2-mini": ("Inkling-2-Mini", "Thinking Machines の 26B MoE（有効 3.4B）。画像も読む・思考なし"),
-    "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段・Unsloth の GGUF・"
-                      "ISTA-DASLab の GSQ-RCO（Strata 0.2.29〜でアプリの一覧に出る）"),
+    "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段（Compact・Balanced は v3）・"
+                      "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
 }
 _STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "disk": "tight", "unknown": "unknown"}
@@ -200,6 +218,8 @@ _MAYA_MODEL: dict[str, str] = {
     "MiniMax-M3.1-Flash": "MiniMax の MoE。Maya の量子化で 128 GB の PC に収まる",
     "Hy4-Flash": "Tencent の MoE。n-gram の表（63 GB）は SSD から読む",
     "Qwen4-35B-A3B": "Qwen の 35B（有効 3B）MoE。Maya v1.2.0〜。推奨の FITQ-4.0bpw は 1 つのファイル（約 30 GB）",
+    "Mistral 5 Nano": "Mistral AI の 95B（有効 7B）MoE（NemoChonk-Nano-95B-A7B-Preview）。画像も読む・MTP 内蔵。"
+                      "Maya v1.2.23〜。Maya-L は無劣化（60 GB）、Maya-M（IQ3_S・45.9 GB）・Maya-S（IQ2_M・38.6 GB）は v1.2.25〜",
 }
 _RADIANCE_MODEL: dict[str, str] = {
     "radiance:qwen4-35b-a3b": "IQR-V4 の各段は Radiance 2.6.0 以上が必要（IQ8R は 1 枚の GPU に載らないので載せていません）",
@@ -286,6 +306,8 @@ def _strata_entries() -> list[Entry]:
             if not strata_catalog.visible(family, nvidia):
                 continue                                    # NVIDIA だけの系列
             quant = str(row["model"]).casefold()
+            if not strata_catalog.quant_visible(family, quant, nvidia):
+                continue        # 目録が知っていて出さない行（提供を終えた・NVIDIA の要る・白名単の外の無検閲）。知らない行は従来どおり出す
             name, _desc = _STRATA_MODEL.get(family, (str(row.get("family_title") or family), ""))
             tags = tuple(t for t, on in (("画像も読む", row.get("images")), ("試験的", row.get("experimental"))) if on)
             entry = Entry(
@@ -296,6 +318,9 @@ def _strata_entries() -> list[Entry]:
                 acquire="runtime", family=family, group=f"strata:{family}", group_name=name, label=str(row["model"]),
                 fit=_STRATA_FIT.get(str(row.get("verdict") or ""), "unknown"), recommended=bool(row.get("recommended")),
                 tags=tags)
+            known = strata_catalog.get_quant(family, quant)
+            if known is not None and known.uncensored:
+                entry = replace(entry, uncensored=True, maker=known.maker)     # 白名単の作り手の無検閲だけがここへ来る
             entry = _with_source(entry)
             out.append(entry)
             official[(family, quant)] = entry
@@ -305,11 +330,14 @@ def _strata_entries() -> list[Entry]:
                 continue
             name, _desc = _STRATA_MODEL.get(family.id, (family.short_name, ""))
             for quant in family.quantizations:
+                if not strata_catalog.quant_visible(family.id, quant.id, nvidia):
+                    continue                                # 提供を終えた行・NVIDIA の要る行・白名単の外の無検閲
                 entry = Entry(
                     runtime="strata", id=f"{family.id}/{quant.id}", name=f"{name} · {quant.label}",
                     format="strata-quant", repo=STRATA_GSQ_REPO if family.id == "qwen" else "",
                     quantization=quant.id, size_gib=quant.download_gib, memory_gib=quant.memory_gib,
-                    uncensored=family.uncensored, note=family.note, acquire="runtime", family=family.id,
+                    uncensored=family.uncensored or quant.uncensored, maker=quant.maker, note=family.note,
+                    acquire="runtime", family=family.id,
                     group=f"strata:{family.id}", group_name=name, label=quant.label,
                     # 判定はダウンロード量でなく必要メモリで 1 か所（strata_catalog.fit。本体の判定と同じ考え）
                     fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"))

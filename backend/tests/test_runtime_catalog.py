@@ -663,3 +663,29 @@ def test_new_registration_rejects_outside_paths_even_with_wide_files_config(
                                 json={"alias": "old", "model_path": changed},
                                 headers=CSRF_HEADERS)
     assert response.status_code == 422, response.text
+
+
+def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch):
+    """目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1・Inkling の提供終了の 9 種・
+    NVIDIA の無い PC の Hy4 の GGUF・白名単の外の SC117）を出さず、足した行に出典 URL と確認日が付くこと。Maya の Mistral 5 Nano に説明が付くこと。
+
+    根拠: 2026-12-19 利用者「Models の LLM 目録を更新」。上流の docs/DEEPSEEK41.md・inkling_fit.py・hy4_gguf.py・docs/QWEN4_35B.md。
+    対象: file:backend/app/models_mgmt/runtime_catalog.py
+    """
+    from app.models_mgmt import runtime_catalog as rc
+    from app.models_mgmt import strata_catalog, strata_live
+
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
+    monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
+    monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (96.0, 32.0))
+    rows = {(e.family, e.quantization): e for e in rc.entries_for("strata")}
+    assert not any(family == "deepseek41" for family, _ in rows)
+    assert ("inkling-2-mini", "ud-q8_k_xl") not in rows and ("inkling-2-mini", "sq-20") in rows
+    assert ("hy4-flash", "q4_k_m_mtp_q8_0") not in rows and ("hy4-flash", "sq-64") in rows
+    assert ("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated") not in rows
+    for quant in ("ud-q8_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq3_s", "compact"):
+        row = rows[("qwen4-35b-a3b", quant)].api_row("unknown")
+        assert row["checked"] == "2026-12-19" and row["source_url"].startswith("https://huggingface.co/"), quant
+    assert rows[("qwen4-35b-a3b", "compact")].memory_gib is None and rows[("qwen4-35b-a3b", "compact")].fit == "unknown"
+    assert rows[("qwen4-35b-a3b", "ud-q8_k_xl")].fit == "fits"            # 62.3GB に 96 + 32GB
+    assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り

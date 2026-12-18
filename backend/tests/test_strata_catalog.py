@@ -29,7 +29,7 @@ def test_catalog_is_complete_and_ids_do_not_collide():
         assert all(q.id == q.id.lower() and q.label for q in row.quantizations)
     # 既存の登録を壊さない id と、0.2.22 で増えた系列が両方ある。
     for family, model in (("qwen", "iq2_xs"), ("unsloth", "ud-iq4_xs"),
-                          ("deepseek41", "ista-das-coder"), ("inkling-2-mini", "sq-20"),
+                          ("inkling-2-mini", "sq-20"),
                           ("gyro", "gyro-s"), ("qwen36", "ud-q4_k_xl"),
                           ("hy4-flash", "sq-64"), ("coder", "iq1_m"), ("swift", "iq3_s")):
         assert strata_catalog.is_valid(family, model)
@@ -40,7 +40,7 @@ def test_catalog_is_complete_and_ids_do_not_collide():
 
 def test_catalog_engine_and_thinking_flags():
     """Qwen 用引数を渡さない系列と、0.2.22 で思考を持つ系列を間違えない。"""
-    assert strata_catalog.is_other_engine("deepseek41")
+    assert strata_catalog.is_other_engine("deepseek41")        # 動かさない系列でも、保存済みの設定を読む側の判定は残す
     assert strata_catalog.is_other_engine("inkling-2-mini")
     assert strata_catalog.is_other_engine("qwen36")
     assert not strata_catalog.is_other_engine("qwen")
@@ -116,3 +116,76 @@ def test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden(
     assert strata_catalog.is_other_engine("qwen4-35b-a3b")          # Qwen3.8 用の引数を渡さない
     assert not strata_catalog.visible("orca", nvidia=False)
     assert strata_catalog.visible("qwen4-35b-a3b", nvidia=False)
+
+
+# ---- 2026-12-19: Strata 0.2.30〜0.2.34 への更新。出典は上流 Niko1221/Strata の読み取り（docs/QWEN4_35B.md・
+# terminal/strata_control/qwen4_fit.py・qwen4_family.py・inkling_fit.py・hy4_gguf.py・docs/DEEPSEEK41.md・リリースノート）。
+# 対象: file:backend/app/models_mgmt/strata_catalog.py
+
+def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
+    """目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
+    大きさが「1 つ目のファイル + PLE の表」の計算（既存の UD-Q4_K_XL の 38.1・36.2GB と同じ）で出ていること。
+
+    根拠: 2026-12-19 利用者「Models の LLM 目録を更新」。上流の GGUF_QUANTS のファイルの大きさ（バイト）から計算した値。
+    推測で埋めない: Compact・Balanced は 0.2.30 から v3（15.26・24.87GB）で必要メモリの公式値が無いので None。
+    """
+    ple = {"iq4_nl": 11_520_258_240, "q5_1": 15_360_344_256, "q8_0": 21_760_487_616}
+    shard1 = {"ud-q4_k_xl": (24_719_106_144, "iq4_nl"), "ud-q4_k_m": (23_664_328_800, "iq4_nl"),
+              "ud-q5_k_xl": (27_838_636_640, "q5_1"), "ud-q6_k_xl": (30_450_999_392, "q8_0"),
+              "ud-q8_k_xl": (40_530_169_952, "q8_0"), "gsq-rco-q4_k_s": (20_924_383_520, "q8_0"),
+              "gsq-rco-iq3_s": (16_613_949_728, "q8_0"), "ukisai-gsq-rco-iq2_s": (13_386_391_776, "q8_0")}
+    for quant, (size, table) in shard1.items():
+        row = next(q for q in strata_catalog.quantizations("qwen4-35b-a3b") if q.id == quant)
+        assert row.memory_gib == round((size + ple[table]) / 1e9, 1), quant
+        extra = (902_822_144 + (923 * 2 ** 20 if quant.startswith("ud-") else 0)) / 1e9      # 画像の部品（+ UD は MTP の部品）
+        assert row.download_gib == round((size + ple[table]) / 1e9 + extra, 1), quant
+    for quant in ("ud-q4_k_m", "ud-q5_k_xl", "ud-q6_k_xl", "ud-q8_k_xl", "gsq-rco-q3_k_xxs", "gsq-rco-q3_k",
+                  "gsq-rco-q3_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq2_s", "ukisai-gsq-rco-iq3_xxs",
+                  "ukisai-gsq-rco-iq3_s"):
+        assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
+    assert not strata_catalog.is_valid("qwen4-35b-a3b", "gsq-rco-q2_k_xl")        # 上流は Intel Arc だけの行
+    tiers = {q.id: q for q in strata_catalog.quantizations("qwen4-35b-a3b")}
+    assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib is None      # v3（0.2.30〜）
+    assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib is None
+    assert tiers["ultra"].download_gib == 40.0 and tiers["ultra"].memory_gib == 44.1          # Ultra は v2 のまま
+
+
+def test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable(monkeypatch):
+    """目的: SC117 の無検閲 GSQ-RCO は Strata 本体の目録にあるが、白名単の外なので画面にも登録にも出ない。白名単に足せば出る。
+
+    根拠: 2026-12-05 利用者「無検閲は有名どころの白名単だけ」（SC117 は外した）・2026-12-19 の更新で行だけ先に持つ。
+    """
+    from app.models_mgmt import uncensored_whitelist
+
+    quant = "gsq-rco-iq3_xxs-abliterated"
+    assert not strata_catalog.is_valid("qwen4-35b-a3b", quant)
+    assert not strata_catalog.quant_visible("qwen4-35b-a3b", quant)
+    assert quant not in {q["id"] for row in strata_catalog.api_payload()["families"]
+                         if row["id"] == "qwen4-35b-a3b" for q in row["quantizations"]}
+    monkeypatch.setitem(uncensored_whitelist.WHITELIST, "sc117", {"name": "SC117", "kind": "community", "url": "", "note": ""})
+    assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
+
+
+def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkeypatch):
+    """目的: DeepSeek V4.1（Strata 0.2.13 まで）は新しく登録できず画面に出ない。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
+    画面に出ないが、入れてある物は動くので登録の検査は通す。NVIDIA 専用の Hy4 の GGUF は NVIDIA の無い PC で出ない。
+
+    根拠: 上流 docs/DEEPSEEK41.md「Strata no longer runs DeepSeek V4.1-Flash」・inkling_fit.py の LEGACY_UNSLOTH_ORDER・
+    hy4_gguf.py の ENGINE_NOTE。「動かない物を目録に出さない」。
+    """
+    assert not strata_catalog.visible("deepseek41", nvidia=True)
+    assert not strata_catalog.is_valid("deepseek41", "ista-das-coder")
+    assert strata_catalog.is_valid("inkling-2-mini", "ud-q8_k_xl")
+    assert not strata_catalog.quant_visible("inkling-2-mini", "ud-q8_k_xl")
+    for quant in ("sq-20", "sq-15", "sq-10", "ud-q4_k_xl", "gsq-rco-iq3_s"):
+        assert strata_catalog.quant_visible("inkling-2-mini", quant), quant
+    assert not strata_catalog.quant_visible("hy4-flash", "q4_k_m_mtp_q8_0", nvidia=False)
+    assert strata_catalog.quant_visible("hy4-flash", "q4_k_m_mtp_q8_0", nvidia=True)
+    assert strata_catalog.quant_visible("hy4-flash", "sq-64", nvidia=False)
+    monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
+    monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (64.0, 16.0))
+    rows = {row["id"]: row for row in strata_catalog.api_payload()["families"]}
+    assert rows["deepseek41"]["visible"] is False
+    assert {q["id"] for q in rows["inkling-2-mini"]["quantizations"]} == {
+        "sq-20", "sq-15", "sq-10", "ud-q4_k_xl", "gsq-rco-iq3_s"}
+    assert "q4_k_m_mtp_q8_0" not in {q["id"] for q in rows["hy4-flash"]["quantizations"]}
