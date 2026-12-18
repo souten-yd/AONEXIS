@@ -72,8 +72,11 @@ def _public_query(r: random.Random, *, journals=(), terms=(), table=False, head=
     return "\n".join(parts)
 
 
-def _blocked(index, text: str) -> bool:
-    return index.match(text)[0] > 0
+def _blocked(index, text: str, copy: bool = True) -> bool:
+    """写し（copy=True）は、断る（連続一致 MIN_RUN 字以上）か、かたまりに当たって伏せられる（content_guard の伏せ）なら守れている。
+    誤検知の側（copy=False）は断られた件数だけを数える（伏せは誤検知に数えない）。"""
+    a = index.assess(text)
+    return a.stop[0] > 0 or (copy and a.cluster[0] > 0)
 
 
 def evaluate(index, docs) -> dict[str, tuple[int, int]]:
@@ -82,7 +85,7 @@ def evaluate(index, docs) -> dict[str, tuple[int, int]]:
     res: dict[str, tuple[int, int]] = {}
 
     def run(name: str, texts: list[str]) -> None:
-        res[name] = (sum(_blocked(index, t) for t in texts), len(texts))
+        res[name] = (sum(_blocked(index, t, copy=not name.startswith("誤検知")) for t in texts), len(texts))
 
     # --- 取りこぼし（止めたい） ---
     body = {i: t for i, (_, t) in enumerate(docs)}

@@ -10,7 +10,9 @@
   hash（numpy の rolling hash を混ぜたもの）を作り、winnowing（連続 W 個の窓の最小 hash だけを残す）で数を減らす。
   W 個の窓の最小を取るので、N+W-1 文字以上の連続一致は必ず同じ指紋を共有する（取りこぼしがない保証）。
 - 判定: 要求の messages の文字列から同じ指紋（位置つき）を作り、**同じ文書の指紋が SPAN 文字以内に K 個以上かたまって**
-  一致したら断る（403）。散らばった一致（同じ分野の決まり文句・語彙）は数えない。写しの一致は近くに連なるため。
+  一致し、かつ**同じ文書との連続一致が平らな文字で MIN_RUN（40）字以上**あるときに断る（403）。散らばった一致（同じ分野の決まり文句・語彙）と、
+  短い一般句（連続一致が 18〜30 字）を 3 つ集めただけの一致は数えない。写しの一致は近くに連なり、数十字以上続くため。連続一致の長さは
+  指紋の位置（守る資料の側の位置も索引に持つ。本文は持たない）が同じ対角線で連なる長さで決める（2026-12-18）。
 - 置き場: メモリ（ソート済みの uint64 配列＋文書の番号の配列）。守るデータの DB ファイルの更新時刻が変わったら、
   event loop を止めずにスレッドで作り直す（作り直しの間は前の指紋で判定）。本文は保持しない（hash と文書の参照だけ）。
 """
@@ -23,7 +25,7 @@ import re
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -36,6 +38,11 @@ N = 16
 W = 4
 K = 3
 SPAN = 60
+MIN_RUN = 40   # 3 指紋のかたまりに加え、平らにした本文でこの長さ以上の連続一致（同じ対角線の指紋の連なり）を 1 か所は要求する。
+#                公開の文の一般句（定型の英語・技術語の連なり・参考文献の型）は最長でも 18〜30 字。写しは数十〜数百字続く（2026-12-18 の診断）
+REDACT_PAD = 8   # 伏せる範囲の前後に足す余白（平らな字数）。窓の選び方で最初・最後の数字が指紋にならないぶんを覆う
+REDACT_MARK = "［伏せ］"
+RUN_GAP = N + W  # 同じ対角線の指紋どうしがこの間隔以内なら 1 つの連なりとみなす（1 字の置換・差し引かれた指紋をまたぐ）
 REGULAR_DIGITS = True   # 窓の中の長い数字の並びが規則的（等差・連番・同じ数字の繰り返し）なら指紋にしない。年の並び・番号・ページ番号は公開の文でも同じになる。不規則な値（実際の表の値）は持つ
 DF_MAX = 8   # この数以上の文書に出る指紋は定型文（請求項の決まり文句・規格の定型）なので持たない
 MAX_CASE_FIELD = 200_000
@@ -171,6 +178,7 @@ def fingerprint(text: str) -> np.ndarray:
 class Index:
     hashes: np.ndarray      # ソート済み
     docs: np.ndarray        # hashes と並びが同じ。refs への添字
+    pos: np.ndarray         # hashes と並びが同じ。守る資料の平らな本文での窓の位置（連続一致の長さを求める用。本文は持たない）
     refs: list[str]
     built: float
     seconds: float
@@ -178,29 +186,84 @@ class Index:
 
     @property
     def nbytes(self) -> int:
-        return int(self.hashes.nbytes + self.docs.nbytes)
+        return int(self.hashes.nbytes + self.docs.nbytes + self.pos.nbytes)
 
-    def match(self, text: str) -> tuple[int, int]:
-        """(同じ文書の中で SPAN 文字以内に K 個以上かたまって一致した指紋の最大数, その文書の数)。
-        散らばった一致（同じ分野の決まり文句）は数えない。写しなら一致は近くに連なる。"""
+    def _hits(self, text: str):
+        """要求の指紋と一致した索引の項目を (文書, 要求の位置, 資料の位置) の配列にする。K 個に満たなければ None。"""
         h, pos = fingerprint_pos(text)
         if not len(h) or not len(self.hashes):
-            return 0, 0
-        at = np.searchsorted(self.hashes, h)
-        at[at >= len(self.hashes)] = len(self.hashes) - 1
-        hit = self.hashes[at] == h
-        if int(hit.sum()) < K:
-            return 0, 0
-        doc, p = self.docs[at[hit]].astype(np.int64), pos[hit]
-        order = np.lexsort((p, doc))
-        doc, p = doc[order], p[order]
-        # 各 i から K 個先までが同じ文書で SPAN 以内なら「かたまり」
-        ok = (doc[K - 1:] == doc[:len(doc) - K + 1]) & (p[K - 1:] - p[:len(p) - K + 1] <= SPAN)
+            return None
+        lo = np.searchsorted(self.hashes, h, side="left")
+        cnt = np.minimum(np.searchsorted(self.hashes, h, side="right") - lo, 64)   # 同じ指紋が 1 文書に何度もあっても上限を置く
+        if int((cnt > 0).sum()) < K:
+            return None
+        total = int(cnt.sum())
+        req = np.repeat(np.arange(len(h)), cnt)
+        ent = np.repeat(lo, cnt) + (np.arange(total) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        return self.docs[ent].astype(np.int64), pos[req].astype(np.int64), self.pos[ent].astype(np.int64)
+
+    def assess(self, text: str) -> "Assessment":
+        """要求の本文の判定。
+        - cluster: 同じ文書の指紋が SPAN 文字以内に K 個以上かたまって一致（散らばった一致＝同じ分野の決まり文句・語彙は数えない）。
+        - stop: かたまりに加え、送る本文と守る資料の連続一致が MIN_RUN 字以上（指紋の位置が同じ対角線＝要求の位置 − 資料の位置が
+          等しく、RUN_GAP 以内で連なる）。写しは数十字以上続くが、短い一般句を集めただけの一致は届かない。
+        - ranges: stop が無いとき、かたまりの範囲（平らな本文の位置。最初の窓の始まりから最後の窓の終わりまでに前後 REDACT_PAD を足し、
+          重なりは束ねる）。ここを伏せて送る（伏せた後はもう一度判定する）。"""
+        hit = self._hits(text)
+        if hit is None:
+            return Assessment()
+        doc, p, q = hit
+        # 文書ごとの要求側の位置（重複は除く）で SPAN 以内に K 個
+        u = np.unique(np.stack([doc, p], axis=1), axis=0)
+        if len(u) < K:
+            return Assessment()
+        ok = (u[K - 1:, 0] == u[:len(u) - K + 1, 0]) & (u[K - 1:, 1] - u[:len(u) - K + 1, 1] <= SPAN)
         if not ok.any():
-            return 0, 0
-        # かたまりの大きさ（その文書の一致数）と文書の数
-        docs_ok = np.unique(doc[:len(ok)][ok])
-        return int(np.isin(doc, docs_ok).sum()), int(len(docs_ok))
+            return Assessment()
+        docs_ok = np.unique(u[:len(ok), 0][ok])
+        # 同じ文書・同じ対角線で RUN_GAP 以内に連なる指紋の長さ（最初〜最後の窓の位置の差 + N）
+        keep = np.isin(doc, docs_ok)
+        d_doc, d_p, d_d = doc[keep], p[keep], (p - q)[keep]
+        order = np.lexsort((d_p, d_d, d_doc))
+        d_doc, d_p, d_d = d_doc[order], d_p[order], d_d[order]
+        brk = (d_doc[1:] != d_doc[:-1]) | (d_d[1:] != d_d[:-1]) | (d_p[1:] - d_p[:-1] > RUN_GAP)
+        starts = np.concatenate(([0], np.flatnonzero(brk) + 1))
+        ends = np.concatenate((starts[1:], [len(d_p)])) - 1
+        long_docs = np.unique(d_doc[starts][(d_p[ends] - d_p[starts] + N) >= MIN_RUN])
+        in_docs = u[np.isin(u[:, 0], docs_ok)]
+        cluster = (int(len(in_docs)), int(len(docs_ok)))
+        if len(long_docs):
+            return Assessment(stop=(int(np.isin(u[:, 0], long_docs).sum()), int(len(long_docs))), cluster=cluster)
+        # 伏せる範囲: かたまりに入った指紋と、その SPAN 以内にある同じ文書の指紋
+        marked = np.zeros(len(u), dtype=bool)
+        for k in range(K):
+            marked[np.flatnonzero(ok) + k] = True
+        spans: list[tuple[int, int]] = []
+        for d in docs_ok:
+            rows = np.flatnonzero(u[:, 0] == d)
+            pp, mk = u[rows, 1], marked[rows]
+            mp = pp[mk]
+            near = np.abs(pp[:, None] - mp[None, :]).min(axis=1) <= SPAN if len(mp) else np.zeros(len(pp), bool)
+            spans += [(int(x) - REDACT_PAD, int(x) + N + REDACT_PAD) for x in pp[near]]
+        spans.sort()
+        merged: list[list[int]] = []
+        for a0, b0 in spans:
+            if merged and a0 <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], b0)
+            else:
+                merged.append([a0, b0])
+        return Assessment(cluster=cluster, ranges=[(max(0, a0), b0) for a0, b0 in merged])
+
+    def match(self, text: str) -> tuple[int, int]:
+        """(かたまりに当たった指紋の数, その文書の数)。連続一致の長さは見ない（伏せられない道が使う。今までの厳しい判定）。"""
+        return self.assess(text).cluster
+
+
+@dataclass
+class Assessment:
+    stop: tuple[int, int] = (0, 0)       # 連続一致が MIN_RUN 字以上: (指紋の数, 文書の数)。0 でなければ断る
+    cluster: tuple[int, int] = (0, 0)    # 3 指紋のかたまり: (指紋の数, 文書の数)
+    ranges: list = field(default_factory=list)           # stop が無く cluster があるとき、伏せる平らな本文の範囲 [(始まり, 終わり)]
 
 
 def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, builtin: bool = True) -> Index:
@@ -209,21 +272,26 @@ def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, 
     ようにする。残るのは自分のアイデア・規格にしか無い文章の指紋だけ（2026-11-29 本番の写しで、公開の論文 30 件を
     誤って断ったのを Claude が見つけて足した）。"""
     t0 = time.perf_counter()
-    parts_h, parts_d, refs, chars = [], [], [], 0
+    parts_h, parts_d, parts_p, refs, chars = [], [], [], [], 0
     for ref, text in items:
-        fp = fingerprint(text)
+        fp, fpos = fingerprint_pos(text)
         chars += len(text)
         if not len(fp):
             continue
         parts_h.append(fp)
+        parts_p.append(fpos.astype(np.uint32))
         parts_d.append(np.full(len(fp), len(refs), dtype=np.uint32))
         refs.append(ref)
     if parts_h:
-        h, d = np.concatenate(parts_h), np.concatenate(parts_d)
-        order = np.argsort(h, kind="stable")
-        h, d = h[order], d[order]
-        _, first, counts = np.unique(h, return_index=True, return_counts=True)
-        common = np.repeat(counts >= DF_MAX, counts)
+        h, d, ps = np.concatenate(parts_h), np.concatenate(parts_d), np.concatenate(parts_p)
+        order = np.lexsort((d, h))
+        h, d, ps = h[order], d[order], ps[order]
+        # 何文書に出るか（同じ文書の中の繰り返しは数えない）
+        newdoc = np.concatenate(([True], (h[1:] != h[:-1]) | (d[1:] != d[:-1])))
+        newhash = np.concatenate(([True], h[1:] != h[:-1]))
+        group = np.cumsum(newhash) - 1
+        ndocs = np.bincount(group, weights=newdoc)
+        common = (ndocs >= DF_MAX)[group]
         if public is not None and len(public):
             common |= np.isin(h, public, assume_unique=False)
         if builtin:
@@ -231,19 +299,30 @@ def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, 
 
             common |= np.isin(h, content_guard_public.hashes())
         if common.any():
-            h, d = h[~common], d[~common]
+            h, d, ps = h[~common], d[~common], ps[~common]
     else:
-        h, d = np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.uint32)
-    return Index(h, d, refs, time.time(), time.perf_counter() - t0, chars)
+        h, d, ps = np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.uint32), np.empty(0, dtype=np.uint32)
+    return Index(h, d, ps, refs, time.time(), time.perf_counter() - t0, chars)
 
 
 # ---- 守るデータの集め方 ----
 
 def _protected(doc: dict, shard: str) -> bool:
-    """守るデータかどうかは knowledge/protection.is_protected_doc の 1 か所で決める（関所の規則を写さない）。"""
+    """守るデータかどうかは knowledge/protection の 1 か所で決める（関所の規則を写さない）。
+    規格の分野は、判定シートが public・AI 利用可と決めた公開の米国政府の規格（FAA・DoD 配布区分 A）を除く（is_secret_doc と同じ。
+    2026-12-18: 以前は規格の分野を丸ごと守り、公開の規格の一般句で調査が止まっていた）。購入した規格（ISO・IEC・JIS・ASTM など）・
+    local_only の本・非公開の特許は今までどおり守る。"""
     from app.knowledge import protection
 
-    return protection.is_protected_doc({**doc, "shard": shard})
+    full = {**doc, "shard": shard}
+    if not protection.is_protected_doc(full):
+        return False
+    return shard != "standards" or protection.is_secret_doc(full)
+
+
+# 守るか否かの判定に要る列。meta は公開の米国政府の規格の確認（ライセンスの判定結果と入力）に使う
+_DOC_SQL = ("SELECT id, sensitivity, ai_use, meta, "
+            "CASE WHEN json_valid(meta) THEN json_extract(meta,'$.policy') END AS policy FROM documents")
 
 
 def _doc_text(conn, doc_id: int) -> str:
@@ -268,7 +347,7 @@ def public_fingerprints() -> np.ndarray:
             logger.exception("公開の指紋: %s を開けません", shard)
             continue
         try:
-            for row in conn.execute("SELECT id, sensitivity, ai_use, CASE WHEN json_valid(meta) THEN json_extract(meta,'$.policy') END AS policy FROM documents").fetchall():
+            for row in conn.execute(_DOC_SQL).fetchall():
                 if _protected(dict(row), shard):
                     continue
                 fp = fingerprint(_doc_text(conn, row["id"]))
@@ -292,7 +371,7 @@ def _knowledge_items() -> list[tuple[str, str]]:
             logger.exception("守るデータの指紋: %s を開けません", shard)
             continue
         try:
-            for row in conn.execute("SELECT id, sensitivity, ai_use, CASE WHEN json_valid(meta) THEN json_extract(meta,'$.policy') END AS policy FROM documents").fetchall():
+            for row in conn.execute(_DOC_SQL).fetchall():
                 if not _protected(dict(row), shard):
                     continue
                 body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (row["id"],)).fetchone()
@@ -414,7 +493,7 @@ def stats() -> dict:
     idx = _index
     return {"ready": idx is not None, "docs": len(idx.refs) if idx else 0, "fingerprints": len(idx.hashes) if idx else 0,
             "bytes": idx.nbytes if idx else 0, "build_seconds": round(idx.seconds, 3) if idx else None,
-            "building": _building.is_set(), "REGULAR_DIGITS": REGULAR_DIGITS, "N": N, "W": W, "K": K, "SPAN": SPAN}
+            "building": _building.is_set(), "REGULAR_DIGITS": REGULAR_DIGITS, "N": N, "W": W, "K": K, "SPAN": SPAN, "MIN_RUN": MIN_RUN, "redacted": dict(_redacted)}
 
 
 def _strings(value, out: list[str]) -> None:
@@ -462,6 +541,76 @@ class IndexUnavailable(RuntimeError):
     """守るデータの指紋の索引を作れない（照合できない）。"""
 
 
+def _flat_map(text: str) -> tuple[str, list[int]] | None:
+    """平らにした本文と、平らな本文の各文字の元の本文での位置。1 文字ずつ平らにした結果が全体と食い違うとき（合成・展開）は None。"""
+    flat, idx = [], []
+    for i, ch in enumerate(text):
+        f = _flat(ch)
+        flat.append(f)
+        idx.extend([i] * len(f))
+    out = "".join(flat)
+    return (out, idx) if out == _flat(text) else None
+
+
+def redact_text(text: str, index: Index) -> tuple[str, int, int]:
+    """文字列のうち、守る資料と 3 指紋のかたまりで一致した範囲を REDACT_MARK に置き換える。(新しい文字列, 伏せた塊の数, 伏せた元の字数)。
+    平らな本文の位置から元の本文の位置へ戻せないときは、その文字列を丸ごと伏せる（安全側）。本文は記録しない。"""
+    a = index.assess(text)
+    if not a.ranges:
+        return text, 0, 0
+    mapped = _flat_map(text)
+    if mapped is None:
+        return REDACT_MARK, 1, len(text)
+    flat, idx = mapped
+    spans: list[list[int]] = []
+    for s0, e0 in a.ranges:
+        e0 = min(e0, len(flat))
+        if s0 >= e0:
+            continue
+        o0, o1 = idx[s0], idx[e0 - 1] + 1
+        if spans and o0 <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], o1)
+        else:
+            spans.append([o0, o1])
+    out, chars = text, 0
+    for o0, o1 in reversed(spans):
+        out = out[:o0] + REDACT_MARK + out[o1:]
+        chars += o1 - o0
+    return out, len(spans), chars
+
+
+def _map_strings(value, fn):
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, dict):
+        return {k: _map_strings(v, fn) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_strings(v, fn) for v in value]
+    return value
+
+
+_redacted = {"requests": 0, "spans": 0, "chars": 0, "last": 0.0}
+
+
+def redact_payload(payload: dict, index: Index) -> tuple[int, int]:
+    """要求の messages を伏せる（payload を直接書き換える）。(伏せた塊の数, 伏せた字数)。"""
+    totals = [0, 0]
+
+    def one(t: str) -> str:
+        new, n, c = redact_text(t, index)
+        totals[0] += n
+        totals[1] += c
+        return new
+
+    payload["messages"] = _map_strings(payload.get("messages"), one)
+    return totals[0], totals[1]
+
+
+def redaction_summary() -> dict:
+    """診断用: 起動以降に守りが伏せた件数（本文は持たない）。"""
+    return dict(_redacted)
+
+
 async def refuse_protected_content(request, payload: dict) -> None:
     """クラウド行きの要求の本文が守るデータと一致したら 403。本文は記録しない（一致の数と文書の数だけ）。
     索引を作れない（照合できない）ときは 503 で止める（fail-closed）。"""
@@ -474,7 +623,16 @@ async def refuse_protected_content(request, payload: dict) -> None:
                            request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120])
         raise HTTPException(status_code=503, detail="守るデータとの照合の準備ができないため、外部の AI へは送れません"
                             "（診断の画面で知識の DB を確かめてください）") from None
-    matched, docs = inspect(payload, index)
+    a = index.assess(request_text(payload)) if index is not None else Assessment()
+    spans = chars = 0
+    if not a.stop[0] and a.cluster[0]:
+        # 連続一致が短い（一般句の集まり）かたまりは断らず、その範囲を伏せて送る。伏せた後にもう一度判定し、まだ当たれば断る
+        spans, chars = redact_payload(payload, index)
+        again = index.match(request_text(payload))
+        a = Assessment(stop=again, cluster=again) if again[0] else Assessment()
+        if again[0]:
+            spans = chars = 0
+    matched, docs = a.stop
     if matched:
         _audit_log.warning("audit action=gateway.protected_content_blocked caller=%s model=%s matches=%d docs=%d result=denied",
                            request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120],
@@ -483,3 +641,14 @@ async def refuse_protected_content(request, payload: dict) -> None:
 
         watch.note_gate_denied("守る資料の指紋", "gateway")      # そのとき動いていた実行のスキルへ印（因果は断定しない。スキル段 7）
         raise HTTPException(status_code=403, detail=REFUSAL)
+    if spans:
+        _redacted["requests"] += 1
+        _redacted["spans"] += spans
+        _redacted["chars"] += chars
+        _redacted["last"] = time.time()
+        _audit_log.info("audit action=gateway.protected_content_redacted caller=%s model=%s spans=%d chars=%d result=allowed",
+                        request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120], spans, chars)
+        try:
+            request.state.content_guard_redacted = (spans, chars)
+        except Exception:  # noqa: BLE001
+            pass

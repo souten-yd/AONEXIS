@@ -214,3 +214,49 @@ def test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are():
     r = random.Random(3)
     irregular = " ".join(str(r.randint(100, 999)) for _ in range(40))
     assert len(cg.fingerprint(irregular)) > 0
+
+
+# ---- 守る対象の規則: 公開の米国政府の規格は外す（is_secret_doc と同じ）。購入した規格などは今までどおり ----
+
+def test_public_us_gov_standard_is_not_protected_but_purchased_standards_and_books_are(knowledge):
+    """判定シート（入口の方針）が public・AI 利用可と決めた公開の米国政府の規格（FAA・DoD 配布区分 A）は守る対象から外す。
+    購入した規格（ISO など）・列だけ public の規格・local_only の本・非公開の特許は守る。
+    根拠: 2026-12-18 調査の守りの誤検知。公開の規格の一般句で止まっていた。is_secret_doc は元から除いていた（食い違いの解消）。"""
+    import asyncio
+
+    from app.knowledge import standards
+
+    asyncio.run(standards.register(designation="AC 20-115D", title="Airborne Software", instrument="us_gov_public",
+                                   text=_japanese(71, 400)))
+    assert cg._knowledge_items() == []                                       # 公開の米国政府の規格だけが入っている → 守る資料は無い
+    iso = {"sensitivity": "confidential", "ai_use": "prohibited", "meta": {}}
+    assert cg._protected(iso, "standards")                                   # 購入した規格（本文を持たない・持つ場合も）
+    assert cg._protected({"sensitivity": "public", "ai_use": "allowed", "meta": {}}, "standards")   # 列だけ public にしても方針が無ければ守る
+    assert cg._protected({"sensitivity": "confidential", "ai_use": "local_only", "meta": {}}, "general")   # local_only の本
+    assert cg._protected({"sensitivity": "confidential", "ai_use": "allowed", "meta": {}}, "patents")      # 非公開の特許
+    from app.knowledge import protection
+
+    for shard, doc in (("standards", iso), ("general", {"sensitivity": "confidential", "ai_use": "local_only", "meta": {}})):
+        assert cg._protected(doc, shard) == protection.is_protected_doc({**doc, "shard": shard})
+
+
+def test_gateway_redacts_a_short_hit_and_still_blocks_a_long_copy(knowledge, cloud_store, client, caplog):
+    """連続一致が MIN_RUN 字に満たない当たり（短い一般句の集まり）は、断らず当たった範囲を ［伏せ］ にして送る。伏せた後にもう一度判定し、
+    伏せた数を応答の見出しと監査（本文なし）に残す。40 字以上の連続一致（写し）は今までどおり 403。
+    根拠: 2026-12-18 調査の守りの誤検知。守りを弱めず（短い断片も外へ出さず）止まる件数を減らす。"""
+    secret = _japanese(81, 600)
+    _add("standards", "std", secret)
+    short = secret[200:226]                                    # 26 字: 3 指紋のかたまりにはなるが連続一致は 40 字未満
+    before = _japanese(82, 120)
+    with caplog.at_level("INFO", logger="control_deck.audit"):
+        ok = _post(client, _request("次を要約して", before + short + _japanese(83, 120)))
+    assert ok.status_code == 200 and len(cloud_store) == 1
+    sent = cloud_store[0].content.decode()
+    assert cg.REDACT_MARK in sent, "mark"
+    assert short not in sent, "short"
+    assert before[:90] in sent, "before"
+    assert ok.headers["x-control-deck-redacted"].startswith("spans=1;chars=")
+    assert "protected_content_redacted" in caplog.text and short not in caplog.text
+    assert cg.redaction_summary()["spans"] >= 1
+    blocked = _post(client, _request(secret[120:300]))
+    assert blocked.status_code == 403 and len(cloud_store) == 1
