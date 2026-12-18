@@ -117,10 +117,10 @@ def _prompt_requested(release_tag: str) -> bool:
 
 
 # 安全網: 実際の相手（OpenCode serve）に問い、止まっていると確かめられた chat.completion だけを閉じる。
-# serve が「動いていない」と答える Job は 10 分、「動いている」が何も出ない Job は 60 分、イベントが無いときに対象にする。
+# serve が「動いていない」と答え、10 分以上イベントが無い Job だけを閉じる。serve が動いていると答える回は、どれだけ無音でも閉じない。
 # 利用者の許可・質問の答えを待っている回、状態が分からない回、プローブの無い Job は対象にしない（迷えば待つ）
 STALLED_IDLE_SECONDS = 600.0
-STALLED_ACTIVE_SECONDS = 3600.0
+STALLED_ACTIVE_SECONDS = 3600.0   # 診断が「要対応」に出す無音の長さ（閉じる条件ではない）
 
 
 def _span(seconds: float) -> str:
@@ -183,21 +183,11 @@ async def reap_stalled_chat_jobs(now: float | None = None) -> list[str]:
             state = await job.stall_probe()
         except Exception:  # noqa: BLE001 - 確かめられなければ待つ
             continue
-        if state == "idle":
-            pass                                   # serve が動かしていない: 終わりを見失った Job
-        elif state == "active" and silent >= STALLED_ACTIVE_SECONDS:
-            try:
-                if job.stall_interrupt is not None:
-                    await job.stall_interrupt()    # serve 側の回を止める（Job の取り消しでも止まるが先に）
-            except Exception:  # noqa: BLE001
-                logger.warning("止まった OpenCode の回（Job %s）の中断を伝えられませんでした", job.id)
-                continue
-        else:
-            continue                               # waiting_user・unknown・まだ待てる
+        if state != "idle":
+            continue                               # active（どれだけ長くても待つ）・waiting_user・unknown は閉じない
         if job.status != "running":
             continue                               # 確かめている間に終わった
-        job.log(f"自動更新の安全網: {_span(silent)}動きが無く、OpenCode も動いていないため閉じました"
-                if state == "idle" else f"自動更新の安全網: {_span(silent)}動きが無いため中断しました")
+        job.log(f"自動更新の安全網: {_span(silent)}動きが無く、OpenCode も動いていないため閉じました")
         if jobs.cancel(job.id):
             closed.append(job.id)
             logger.warning("自動更新を止めていた Job を閉じました: %s（%s・%s動きなし・OpenCode=%s）",

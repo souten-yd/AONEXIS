@@ -2,7 +2,7 @@
 
 目的: (1) 終わりの知らせを取りこぼしても run_turn が serve の状態から終わりを見つけること、
 (2) イベントだけが増える Job が DB へも写ること（DB を見て「何時間も動かない」と誤診しない）、
-(3) 自動更新の安全網は、serve が動いていないと確かめられた Job・長く無音の Job だけを閉じ、
+(3) 自動更新の安全網は、serve が動いていないと確かめられた Job・動いていない Job だけを閉じ、
     利用者の許可待ち・状態不明・プローブ無し・まだ待てる Job は閉じないこと。
 根拠: 2026-12-18 08:01〜09:53（JST）の Job eb98c43e3ab5 が 1 時間 52 分 running のまま自動更新を待たせ、
 DB の events_json・updated_at が作成時のままで止まって見えた（心拍が set_progress の無い Job を DB へ写していなかった）。
@@ -59,13 +59,11 @@ def test_idle_serve_closes_a_silent_job_but_not_a_recent_one(jobs_env, monkeypat
     assert canceled == [old.id]
 
 
-def test_active_serve_is_interrupted_only_after_the_long_silence(jobs_env, monkeypatch):
-    monkeypatch.setattr(jobs_env, "cancel", lambda job_id: True)
+def test_active_serve_is_never_closed_however_long_it_is_silent(jobs_env, monkeypatch):
+    monkeypatch.setattr(jobs_env, "cancel", lambda job_id: pytest.fail("動いている会話を閉じてはいけない"))
     interrupts = []
-    _chat_job(jobs_env, "active", silent=auto_update.STALLED_ACTIVE_SECONDS - 60, interrupts=interrupts)
-    assert run(auto_update.reap_stalled_chat_jobs()) == [] and interrupts == []     # 59 分: 長い道具かもしれない
-    long = _chat_job(jobs_env, "active", silent=auto_update.STALLED_ACTIVE_SECONDS + 60, interrupts=interrupts)
-    assert run(auto_update.reap_stalled_chat_jobs()) == [long.id] and interrupts == [long.id]
+    _chat_job(jobs_env, "active", silent=7200, interrupts=interrupts)
+    assert run(auto_update.reap_stalled_chat_jobs()) == [] and interrupts == []
 
 
 @pytest.mark.parametrize("state", ["waiting_user", "unknown"])
