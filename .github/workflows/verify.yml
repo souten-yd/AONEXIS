@@ -23,6 +23,14 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      # Backend tests execute the OpenCode permission plugin and use real PDF/font tooling.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend verification prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-noto-cjk
       - name: Install requirements
         run: python -m pip install -r backend/requirements.txt
       - name: Test backend
