@@ -636,12 +636,16 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
         used = sum(budget["used"][stage] for stage in COLLECT_STAGES)
         return {"stage": "collection", **({"completed": used, "total": total, "unit": "search_calls"} if total else {})}
     if phase == "synthesize_sections":
-        return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
+        if isinstance(details.get("sections_done"), int) and details.get("sections_total"):
+            return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
+        return {"stage": "analysis"}
     if phase == "synthesize":
         return {"stage": "analysis"}
     if (phase.startswith("verify") and phase != "verify") or phase == "links":
         if details.get("claims_total"):
-            return {"stage": "verification", "completed": details["claims_done"], "total": details["claims_total"], "unit": "claims"}
+            done = details.get("claims_done")
+            if isinstance(done, int) and not isinstance(done, bool):
+                return {"stage": "verification", "completed": done, "total": details["claims_total"], "unit": "claims"}
         return {"stage": "verification"}
     return None
 
@@ -984,6 +988,7 @@ async def run_deep_research(
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
         )
         if not objective_stop and round_number >= 2 and len(current_sources) >= 12 and assessment.sufficient:
+            stop_reason = "sufficient"
             break
         pending = assessment.next_queries
         if not pending and round_number < 2:

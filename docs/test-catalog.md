@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 462 ファイル、5323 テスト（目的の未記入 8 ファイル）
-- E2E: 222 spec、575 テスト
+- backend: 462 ファイル、5324 テスト（目的の未記入 8 ファイル）
+- E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
 
@@ -6025,6 +6025,7 @@
 - `test_structure_facts_runs_after_judging_not_alongside`
 - `test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed`
 - `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
+- `test_research_progress_tolerates_missing_counters`
 
 ### backend/tests/test_research_writing.py
 
@@ -7931,9 +7932,11 @@
 
 ### frontend/e2e/assistant-research-progress.spec.ts
 
-目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
+目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
 
 - restored deep research counters and cancellation (${width}px)
+- expert view shows the unmeasured coverage note
+- finished research keeps a one-line summary (${width}px)
 
 ### frontend/e2e/assistant-restore-checkpoint.spec.ts
 
@@ -9330,7 +9333,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 684・試験 5898・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 437）
+- 試験ファイル 684・試験 5901・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
