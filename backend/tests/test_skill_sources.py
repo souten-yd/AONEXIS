@@ -38,6 +38,8 @@ class FakeGithub:
         self.trees = {REF: ["skills/demo/SKILL.md", "skills/demo/a.md", "README.md", "SKILL.md"],
                       REF2: ["skills/demo/SKILL.md", "skills/other/SKILL.md"]}
         monkeypatch.setattr(fetch.egress, "pinned_get_sync", self._get)
+        # API は共通の口（github_api.get_sync・cache つき）を通る。そこも差し替えないと本物の GitHub へ出て 404 になる
+        monkeypatch.setattr(fetch.github_api, "get_sync", self._get)
 
     def _get(self, url, *, hosts, limit, headers=None, timeout=20, max_redirects=5):
         self.calls.append((url, tuple(hosts)))
