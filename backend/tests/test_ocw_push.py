@@ -57,6 +57,7 @@ class FakeNoesis:
     def call(self, method, path, *, json_body=None, params=None, **_kw):
         if method == "GET" and path.startswith("/knowledge/manifest/"):      # 目録は読むだけ（書く道 calls には数えない）。2 件ずつのページで返す
             self.reads.append(path)
+            assert (params or {}).get("light") == "true"     # 本体を読まない軽い形で問う（Noesis 0.2.34〜・QNAP の読み書きを減らす）
             idents = sorted(self.docs)
             after = int((params or {}).get("after_id") or 0)
             page = idents[after:after + 2]

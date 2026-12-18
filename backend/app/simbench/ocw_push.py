@@ -322,7 +322,7 @@ def load_ingested(source: str = SOURCE, fetch: Callable[..., dict] | None = None
     out: set[str] = set()
     after = 0
     while True:
-        r = call("GET", f"/knowledge/manifest/{SHARD}", params={"after_id": after, "limit": MANIFEST_PAGE}, timeout=120)
+        r = call("GET", f"/knowledge/manifest/{SHARD}", params={"after_id": after, "limit": MANIFEST_PAGE, "light": "true"}, timeout=120)   # light: 本体を読まない（Noesis 0.2.34〜。古い版は無視して全部返す）
         for d in r.get("docs") or []:
             ident = str(d.get("ident") or "")
             if ident.startswith(prefix):
