@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 464 ファイル、5368 テスト（目的の未記入 7 ファイル）
+- backend: 465 ファイル、5381 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -92,7 +92,7 @@
 
 ### backend/tests/test_addon_delegation.py
 
-目的: 目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。 評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
+目的: 目的: Add-on が別の Add-on の機能を Job の中から呼ぶ口（委譲）が、宣言・許可・利用者の権限・1 段・上限・local_only を守ること。 評価: 正しい宣言と許可で相手が呼ばれ、主体は Job の持ち主の利用者になる。宣言なし・許可なし・宣言が増えて未許可・相手が無効・Job なし・他人の Job・他の Add-on の Job・終わった Job・権限なし・2 段目・上限超え・呼んだ後の無効化・取り消しは閉じる。local_only の印が相手と相手の作る Job に渡り、監査が両側に残る（本文は残さない）。呼ぶ側が相手の成果物（asset）を受け取る口は、同じ Job の委譲の結果に現れた asset だけを返し、別の Job・出ていない asset・許可の取り消し・終わった Job・他の Add-on の資格は閉じる。 対象: feature:addons, file:backend/app/addon_runtime/delegate.py, file:backend/app/addons/registry.py
 
 - `test_delegation_calls_target_as_job_owner_and_audits_both_sides_without_body`
 - `test_agent_tool_delegation_validates_input_schema`
@@ -123,6 +123,10 @@
 - `test_url_caller_must_match_the_credential` — 目的: URL の呼ぶ側の Add-on と資格の Add-on が食い違う呼び出しを断る（資格だけを信じるが、食い違いは誤りか細工として閉じる）。
 - `test_grant_is_rewritten_for_target_with_short_lifetime`
 - `test_foreign_expired_or_other_users_grant_is_refused`
+- `test_asset_made_by_the_delegation_is_received_through_the_host`
+- `test_asset_not_made_by_this_jobs_delegation_is_closed`
+- `test_asset_fetch_needs_a_live_job_approval_and_a_known_target`
+- `test_asset_fetch_is_refused_for_unsupported_target_and_other_addons_token`
 - `test_manifest_rejects_self_duplicate_and_bad_kind`
 
 ### backend/tests/test_addon_device_sessions.py
@@ -5797,6 +5801,20 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_brainstorm.py
+
+目的: Deep Research「求めていることのブレスト」（research_brainstorm・設定 dr_intent）の試験。 目的: 計画の前に意図の仮説（基準・前提・形・概念・聞きたいこと）を広げ、重要度の上位だけを計画へ流し込むこと。LLM は 2 回以内・検索は 2 本以内で、 空の返事は再試行すること。守る資料・秘密の会話・外部調査の禁止では検索しないこと。前提は計画の確認に出し、報告の冒頭に書くこと。切（既定）なら何も変わらないこと。 根拠: 2026-12-18 利用者「一旦ユーザが求めていることをブレストして、それに対して調査をかける」（docs/design-research-shape.md §2.5）。LLM・検索は偽物。 対象: file:backend/app/workflows/research_brainstorm.py, file:backend/app/workflows/research_llm.py, route:ext-research-search
+
+- `test_brainstorm_adopts_top_by_importance_and_stays_within_budget`
+- `test_empty_reply_is_retried_with_larger_budget`
+- `test_protected_scope_does_not_search_but_still_hypothesizes`
+- `test_no_hypothesis_means_not_ok_and_falls_back`
+- `test_default_off_changes_nothing`
+- `test_on_flows_into_plan_report_and_outcome`
+- `test_protected_on_run_skips_search`
+- `test_plan_confirm_shows_assumptions_and_resume_does_not_redo_brainstorm`
+- `test_revise_plan_can_edit_assumptions_and_keeps_intent`
+
 ### backend/tests/test_research_citation_stage.py
 
 目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
@@ -9387,7 +9405,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 686・試験 5945・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 687・試験 5958・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9439,8 +9457,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 57 |
-| `auth-access` | 16 | 57 |
+| `assistant` | 7 | 58 |
+| `auth-access` | 16 | 58 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9469,7 +9487,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 56 |
+| `workflows` | 35 | 57 |
 
 試験の無い機能: `memory`
 

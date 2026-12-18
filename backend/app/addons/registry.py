@@ -401,6 +401,21 @@ def delegation_state(caller_id: str, target_addon: str, kind: str, contribution:
         return "allowed"
 
 
+def delegation_allowed_to(caller_id: str, target_addon: str) -> bool:
+    """呼ぶ側が有効で、相手向けの宣言のうち管理者が許可したものが 1 つでもあるか（成果物の受け取りの前提）。"""
+    with _LOCK:
+        try:
+            current = status(caller_id)
+        except AddonRegistryError:
+            return False
+        if not current["enabled"] or current["state"] in {"disable_pending", "incompatible"}:
+            return False
+        approved = set(current["approved_delegations"])
+        return any(item.get("addon") == target_addon
+                   and delegation_key(target_addon, item.get("kind", ""), item.get("contribution", "")) in approved
+                   for item in current.get("delegations", []))
+
+
 def begin_disable(addon_id: str) -> dict[str, Any]:
     """Expose a transient effective state so open views can prepare to close."""
     with _LOCK:
