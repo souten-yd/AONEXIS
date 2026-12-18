@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 464 ファイル、5368 テスト（目的の未記入 7 ファイル）
+- backend: 466 ファイル、5386 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -5797,6 +5797,20 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_brainstorm.py
+
+目的: Deep Research「求めていることのブレスト」（research_brainstorm・設定 dr_intent）の試験。 目的: 計画の前に意図の仮説（基準・前提・形・概念・聞きたいこと）を広げ、重要度の上位だけを計画へ流し込むこと。LLM は 2 回以内・検索は 2 本以内で、 空の返事は再試行すること。守る資料・秘密の会話・外部調査の禁止では検索しないこと。前提は計画の確認に出し、報告の冒頭に書くこと。切（既定）なら何も変わらないこと。 根拠: 2026-12-18 利用者「一旦ユーザが求めていることをブレストして、それに対して調査をかける」（docs/design-research-shape.md §2.5）。LLM・検索は偽物。 対象: file:backend/app/workflows/research_brainstorm.py, file:backend/app/workflows/research_llm.py, route:ext-research-search
+
+- `test_brainstorm_adopts_top_by_importance_and_stays_within_budget`
+- `test_empty_reply_is_retried_with_larger_budget`
+- `test_protected_scope_does_not_search_but_still_hypothesizes`
+- `test_no_hypothesis_means_not_ok_and_falls_back`
+- `test_default_off_changes_nothing`
+- `test_on_flows_into_plan_report_and_outcome`
+- `test_protected_on_run_skips_search`
+- `test_plan_confirm_shows_assumptions_and_resume_does_not_redo_brainstorm`
+- `test_revise_plan_can_edit_assumptions_and_keeps_intent`
+
 ### backend/tests/test_research_citation_stage.py
 
 目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
@@ -5857,6 +5871,20 @@
 - `test_discovery_stops_at_upper_limit_n`
 - `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
 - `test_sparse_rows_are_dropped_from_the_table_and_recorded`
+
+### backend/tests/test_research_concepts.py
+
+目的: Deep Research「根っこまで掘る」の段（research_concepts）と、調べ方ごとの予算の配り直し（research_budget）の試験。 目的: 鍵の概念を拾い、概念ごとに調べ、上の層とのつながりを「根拠つきの有向の辺」にして報告の節「## 根っこまで（つながり）」（Mermaid の図つき）に出すこと。 抜き書きが取得した本文に無い事実は捨て、辺は「出典未確認」の印を付けること。深さ・概念の数の上限を守り、同じ概念に 2 度降りないこと。 守る資料・秘密の会話・外部調査の禁止では動かないこと。比べる・掘る・一次資料を掘るでは、ふつうの周回を減らして配り直し（上乗せしない）、自動は勧めるだけであること。 根拠: 2026-12-18 利用者「量子コンピュータを調べたら、トンネル効果について深く調査して、どういうつながりかを示したい」。設計 docs/design-research-shape.md §3.3・§3.4・§4。 比べる段が通常の調査 約 17 分の後に足されて約 22 分かかっていた。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_budget.py, route:ext-research-search
+
+- `test_dig_builds_cited_graph_and_drops_fabricated_quotes`
+- `test_unsupported_link_is_kept_but_marked`
+- `test_depth_two_descends_once_per_concept_and_respects_cap`
+- `test_render_has_mermaid_edges_and_citation_numbers`
+- `test_textbook_sources_are_read_first`
+- `test_dig_blocked_when_external_research_forbidden`
+- `test_budget_table_redistributes_not_adds`
+- `test_deep_research_dig_puts_section_in_report_and_cuts_rounds`
+- `test_deep_research_default_and_protected_do_not_dig`
 
 ### backend/tests/test_research_context.py
 
@@ -9387,7 +9415,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 686・試験 5945・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 688・試験 5963・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9439,8 +9467,8 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 57 |
-| `auth-access` | 16 | 57 |
+| `assistant` | 7 | 59 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
@@ -9469,7 +9497,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 56 |
+| `workflows` | 35 | 58 |
 
 試験の無い機能: `memory`
 

@@ -519,14 +519,14 @@ def test_research_limits_are_clamped_and_saved(monkeypatch, tmp_path):
     from app.workflows import research_keys as rk
 
     monkeypatch.setattr(rk, "data_dir", lambda: tmp_path)
-    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0}
+    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 1, "dr_dig_concepts": 4}
     rk.set_limits({"read_per_aspect": "8", "max_sources": "30"})
-    assert rk.limits() == {"read_per_aspect": 8, "max_sources": 30, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0}
+    assert rk.limits() == {"read_per_aspect": 8, "max_sources": 30, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 1, "dr_dig_concepts": 4}
     for bad in ({"read_per_aspect": "1"}, {"max_sources": "99"}, {"read_per_aspect": "abc"}, {"x": "3"}):
         with pytest.raises(rk.ResearchKeyError):
             rk.set_limits(bad)
     rk.reset_limits()
-    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0}
+    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 1, "dr_dig_concepts": 4}
 
 
 
