@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 464 ファイル、5349 テスト（目的の未記入 8 ファイル）
+- backend: 464 ファイル、5353 テスト（目的の未記入 8 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -5838,6 +5838,10 @@
 - `test_deep_research_auto_and_protected`
 - `test_every_json_call_passes_a_strict_json_schema_response_format` — 本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。
 - `test_unreadable_json_records_reason_and_uses_short_fallback_queries`
+- `test_empty_reply_is_retried_with_other_temperature_and_last_without_schema`
+- `test_complete_without_temperature_is_still_retried`
+- `test_entities_survive_empty_first_reply`
+- `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
 
 ### backend/tests/test_research_context.py
 
@@ -9368,7 +9372,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 686・試験 5926・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 686・試験 5930・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

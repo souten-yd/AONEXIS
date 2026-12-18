@@ -44,8 +44,10 @@ async def fetch(url, limit):
     return PAGES.get(url, "エアコン比較の一覧ページ。東芝とダイキンが人気。" * 10)[:limit]
 
 
-def make_complete(*, bad_quote=False, ghost=True, calls=None, formats=None, unreadable=()):
-    async def complete(messages, *, max_tokens=0, response_format=None):
+def make_complete(*, bad_quote=False, ghost=True, calls=None, formats=None, unreadable=(), empty_first=0):
+    state = {"empty": empty_first}
+
+    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
         kw = {}
         if formats is not None:
             formats.append(response_format)
@@ -53,7 +55,10 @@ def make_complete(*, bad_quote=False, ghost=True, calls=None, formats=None, unre
         user = messages[-1]["content"]
         if calls is not None:
             calls.append(sysmsg[:12])
-        if response_format and response_format.get("name") in unreadable:
+        if response_format and response_format.get("name") == "compare_entities" and state["empty"] > 0:
+            state["empty"] -= 1
+            return ""                                  # 上流が確率的に空を返す（2026-12-18 本番）
+        if ("compare_scope" in unreadable and sysmsg == rc.SCOPE_SYSTEM) or ("compare_entities" in unreadable and sysmsg.startswith("検索結果の一覧から")):
             return "考え中…（思考だけで JSON が出ない返事）"
         if sysmsg == rc.SCOPE_SYSTEM:
             return json.dumps({"kind": "国内の家庭用エアコン", "queries": ["家庭用エアコン 比較 2026", "エアコン メーカー 最新"]})
@@ -63,6 +68,8 @@ def make_complete(*, bad_quote=False, ghost=True, calls=None, formats=None, unre
                 ents.append({"name": "幻電機", "aliases": [], "evidence": [1]})      # 一覧に名前が出てこない＝実在の根拠なし
                 ents.append({"name": "無根拠社", "aliases": [], "evidence": []})
             return json.dumps({"entities": ents})
+        if sysmsg.startswith("候補の一覧から"):
+            return json.dumps({"entities": [{"name": "東芝", "aliases": [], "evidence": [1]}, {"name": "ダイキン", "aliases": [], "evidence": [2]}]})
         if sysmsg == rc.ATTR_SYSTEM:
             return json.dumps({"attributes": [{"name": "冷房能力", "unit": "kW", "compare": "higher_better"},
                                               {"name": "APF", "unit": "", "compare": "higher_better"}], "include_date_price": True})
@@ -161,7 +168,7 @@ def _deep(style="", auto=False, allowed=True, shape="compare"):
             body = json.loads(await base(messages, max_tokens=max_tokens, response_format=response_format))
             body["shape"] = shape
             return json.dumps(body)
-        if messages[0]["content"] in (rc.SCOPE_SYSTEM, rc.ATTR_SYSTEM, rc.EXTRACT_SYSTEM) or messages[0]["content"].startswith(("検索結果の一覧から", "比較表を基に")):
+        if messages[0]["content"] in (rc.SCOPE_SYSTEM, rc.ATTR_SYSTEM, rc.EXTRACT_SYSTEM) or messages[0]["content"].startswith(("検索結果の一覧から", "候補の一覧から", "比較表を基に")):
             return await inner(messages)
         return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
@@ -214,3 +221,56 @@ def test_unreadable_json_records_reason_and_uses_short_fallback_queries():
     assert any("compare_scope" in e and "JSON を読めませんでした" in e for e in res["stats"]["errors"])
     assert any("compare_entities" in e for e in res["stats"]["errors"])
     assert "家庭用エアコン 最新モデル 比較" in seen and all(len(x) <= 100 for x in seen)      # 問いの全文を検索語にしない
+
+
+def test_empty_reply_is_retried_with_other_temperature_and_last_without_schema():
+    seen = []
+
+    async def complete(messages, *, max_tokens, response_format=None, temperature=None):
+        seen.append((temperature, response_format is not None, max_tokens))
+        return "" if len(seen) < 3 else '{"x": 1}'
+
+    errors = []
+    assert run(rc.call_json(complete, "t", {"type": "object"}, "s", "u", 100, errors)) == {"x": 1}
+    assert seen == [(None, True, 100), (0.7, True, 100), (1.0, False, 200)]       # 3 回目は schema なし・max_tokens 倍
+    assert len(errors) == 2 and all("空の返事" in e for e in errors)
+
+
+def test_complete_without_temperature_is_still_retried():
+    n = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        n.append(1)
+        return "" if len(n) == 1 else '{"ok": true}'
+
+    assert run(rc.call_json(complete, "t", {"type": "object"}, "s", "u", 10)) == {"ok": True}
+
+
+def test_entities_survive_empty_first_reply():
+    res = _run(make_complete(empty_first=2))        # 最初の 2 回の空でも、再試行で対象が出る
+    assert res["table"]["entities"] == ["東芝", "ダイキン"]
+    assert any("空の返事" in e for e in res["stats"]["errors"])
+
+
+def test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything():
+    chunks = []
+
+    async def big_web(q, limit):
+        return [{"title": f"ページ{i}", "url": f"https://s{i}.test/{abs(hash(q)) % 999}", "snippet": f"メーカー{i} の製品"} for i in range(8)]
+
+    async def complete(messages, *, max_tokens, response_format=None, temperature=None):
+        sysmsg, user = messages[0]["content"], messages[-1]["content"]
+        if sysmsg == rc.SCOPE_SYSTEM:
+            return json.dumps({"kind": "k", "queries": ["a b", "c d", "e f"]})
+        if sysmsg.startswith("検索結果の一覧から"):
+            first = int(user.split("[")[1].split("]")[0])
+            chunks.append(first)
+            if first == 1:
+                return ""                                # 1 つの塊は 3 回とも空
+            return json.dumps({"entities": [{"name": f"メーカー{(first - 1) % 8}", "aliases": [], "evidence": [first]}]})
+        return "{}"
+
+    entities, _scope, stats = run(rc.pick_entities("q", complete, big_web, 8, lambda *a, **k: None))
+    assert len(set(chunks)) >= 2 and max(chunks) > rc.MERGE_CHUNK        # 24 件が 12 行ずつに分かれて呼ばれる
+    assert entities                                                       # 1 つの塊が空でも 0 件にならない
+    assert any("compare_entities" in e for e in stats["errors"])

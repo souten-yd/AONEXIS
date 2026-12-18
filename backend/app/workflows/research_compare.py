@@ -126,20 +126,32 @@ JSON_TOKENS = 4000      # 思考を出すモデルでも JSON が切れない余
 
 async def call_json(complete: Complete, name: str, schema: dict, system: str, user: str, max_tokens: int, errors: list[str] | None = None) -> Any:
     """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は付いたときだけ思考を切る）。
-    読めなければ None を返し、理由を errors に残す（後で research.compare から分かるように）。"""
-    try:
-        raw = await complete([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens,
-                             response_format={"type": "json_schema", "name": name, "schema": schema, "strict": True})
-    except Exception as exc:  # noqa: BLE001
-        if errors is not None:
-            errors.append(f"{name}: LLM の呼び出しに失敗（{type(exc).__name__}）")
-        return None
-    try:
-        return _json(raw)
-    except ValueError:
-        if errors is not None:
-            errors.append(f"{name}: JSON を読めませんでした（返事の先頭: {str(raw or '')[:80]!r}）")
-        return None
+    空・読めない返事・呼び出しの失敗は最大 2 回再試行する（上流の返事が確率的に空になる: 2026-12-18 本番の試し）。
+    再試行では temperature を変え、最後は response_format なしで max_tokens を倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
+    rf = {"type": "json_schema", "name": name, "schema": schema, "strict": True}
+    plans = ((None, rf, max_tokens), (0.7, rf, max_tokens), (1.0, None, max_tokens * 2))
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    for attempt, (temperature, fmt, tokens) in enumerate(plans, 1):
+        kwargs: dict[str, Any] = {"max_tokens": tokens, "response_format": fmt}
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        try:
+            try:
+                raw = await complete(messages, **kwargs)
+            except TypeError:       # temperature を受け取らない complete は、そのまま呼び直す
+                kwargs.pop("temperature", None)
+                raw = await complete(messages, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if errors is not None:
+                errors.append(f"{name}: {attempt} 回目 LLM の呼び出しに失敗（{type(exc).__name__}）")
+            continue
+        try:
+            return _json(raw)
+        except ValueError:
+            if errors is not None:
+                what = "空の返事" if not str(raw or "").strip() else f"JSON を読めませんでした（返事の先頭: {str(raw)[:80]!r}）"
+                errors.append(f"{name}: {attempt} 回目 {what}")
+    return None
 
 
 # ---- 資料の扱い ----
@@ -190,6 +202,43 @@ MERGE_SYSTEM = (
 )
 
 
+MERGE_CHUNK = 12
+
+
+def _verified(items: list[dict], pool: list[dict], stats: dict, recount: bool = True) -> list[dict]:
+    """名寄せの結果を機械で確かめる。実在の根拠: 示した結果に、対象の名前（か別名）が実際に出てくること。無ければ落とす。同じ名前は 1 つに。"""
+    out: list[dict] = []
+    for item in items:
+        name = str(item.get("name") or "").strip()[:80]
+        if not name:
+            continue
+        if recount:
+            stats["candidates"] += 1
+        aliases = [str(a).strip()[:80] for a in item.get("aliases", []) if str(a).strip()][:5] if isinstance(item.get("aliases"), list) else []
+        evidence = []
+        for idx in item.get("evidence", []) if isinstance(item.get("evidence"), list) else []:
+            if isinstance(idx, dict):          # 2 回目の名寄せで束ねた根拠（結果そのもの）
+                evidence.append(idx)
+                continue
+            try:
+                r = pool[int(idx) - 1]
+            except (ValueError, TypeError, IndexError):
+                continue
+            if any(_norm(x) and _norm(x) in _norm(_result_text(r)) for x in (name, *aliases)) and r not in evidence:
+                evidence.append(r)
+        if not evidence:
+            if recount:
+                stats["dropped_no_evidence"] += 1
+            continue
+        same = next((o for o in out if _norm(o["name"]) == _norm(name) or _norm(name) in {_norm(a) for a in o["aliases"]}), None)
+        if same:
+            same["evidence"] += [r for r in evidence if r not in same["evidence"]]
+            same["aliases"] = list(dict.fromkeys([*same["aliases"], *aliases]))[:5]
+            continue
+        out.append({"name": name, "aliases": aliases, "evidence": evidence})
+    return out
+
+
 def fallback_queries(query: str, seeds: list[str] | None) -> list[str]:
     """LLM が使えないときの検索語。計画の検索語があればそれ、無ければ問いの最初の文を短くした語（問いの全文は検索に向かない）。"""
     out = [str(x).strip()[:100] for x in (seeds or []) if str(x).strip()]
@@ -228,39 +277,41 @@ async def pick_entities(query: str, complete: Complete, web_search: Search, n: i
     if not pool:
         stats["errors"].append("検索結果が 0 件でした")
         return [], {"kind": kind, "queries": queries}, stats
-    listing = "\n".join(f"[{i}] {str(r.get('title') or '')[:120]} | {str(r.get('snippet') or '')[:220]}" for i, r in enumerate(pool, 1))
-    data = await call_json(complete, "compare_entities", MERGE_SCHEMA, MERGE_SYSTEM.replace("N 件", f"{n} 件"),
-                           f"問い: {query}\n対象の種類: {kind}\n\n検索結果:\n{listing}", JSON_TOKENS, stats["errors"])
-    items = data.get("entities", []) if isinstance(data, dict) else []
-    out: list[dict] = []
-    names: set[str] = set()
-    for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "").strip()[:80]
-        if not name:
-            continue
-        stats["candidates"] += 1
-        aliases = [str(a).strip()[:80] for a in item.get("aliases", []) if str(a).strip()][:5] if isinstance(item.get("aliases"), list) else []
-        evidence = []
-        for idx in item.get("evidence", []) if isinstance(item.get("evidence"), list) else []:
-            try:
-                r = pool[int(idx) - 1]
-            except (ValueError, TypeError, IndexError):
-                continue
-            # 実在の根拠: 示した結果に、対象の名前（か別名）が実際に出てくること
-            if any(_norm(x) and _norm(x) in _norm(_result_text(r)) for x in (name, *aliases)) and r not in evidence:
-                evidence.append(r)
-        if not evidence:
-            stats["dropped_no_evidence"] += 1
-            continue
-        nkey = _norm(name)
-        if nkey in names:
-            continue
-        names.add(nkey)
-        out.append({"name": name, "aliases": aliases, "evidence": evidence})
-        if len(out) >= n:
-            break
+    # 名寄せは 12 行ずつに分け（1 回の空・長い入力で全体が 0 件にならないように）、候補を合わせてもう一度名寄せする
+    sem = asyncio.Semaphore(PARALLEL)
+
+    async def merge_chunk(start: int) -> list[dict]:
+        part = pool[start:start + MERGE_CHUNK]
+        listing = "\n".join(f"[{start + i}] {str(r.get('title') or '')[:120]} | {str(r.get('snippet') or '')[:220]}" for i, r in enumerate(part, 1))
+        async with sem:
+            data = await call_json(complete, "compare_entities", MERGE_SCHEMA, MERGE_SYSTEM.replace("N 件", f"{n} 件"),
+                                   f"問い: {query}\n対象の種類: {kind}\n\n検索結果:\n{listing}", JSON_TOKENS, stats["errors"])
+        items = data.get("entities", []) if isinstance(data, dict) else []
+        return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+    raw_items: list[dict] = [x for part in await asyncio.gather(*(merge_chunk(i) for i in range(0, len(pool), MERGE_CHUNK))) for x in part]
+    merged = _verified(raw_items, pool, stats)
+    stats["chunk_candidates"] = len(merged)
+    out = merged
+    if len(merged) > 1:         # 合わせてもう一度名寄せ（表記ゆれの統合と上位 N 件）。失敗しても合わせた結果を使う
+        listing = "\n".join(f"[{i}] {e['name']}（別名: {'・'.join(e['aliases']) or '-'}）根拠 {len(e['evidence'])} 件" for i, e in enumerate(merged, 1))
+        data = await call_json(complete, "compare_entities", MERGE_SCHEMA, MERGE2_SYSTEM.replace("N 件", f"{n} 件"),
+                               f"問い: {query}\n対象の種類: {kind}\n\n候補:\n{listing}", JSON_TOKENS, stats["errors"])
+        picked = []
+        for item in (data.get("entities", []) if isinstance(data, dict) and isinstance(data.get("entities"), list) else []):
+            ids = [int(i) for i in item.get("evidence", []) if isinstance(i, int) and 1 <= i <= len(merged)] if isinstance(item, dict) else []
+            if ids:
+                group = [merged[i - 1] for i in ids]
+                ev = [r for g in group for r in g["evidence"]]
+                picked.append({"name": str(item.get("name") or group[0]["name"]).strip()[:80] or group[0]["name"],
+                               "aliases": list(dict.fromkeys(a for g in group for a in [g["name"], *g["aliases"]]))[:5],
+                               "evidence": [r for i, r in enumerate(ev) if r not in ev[:i]]})
+        picked = _verified(picked, pool, stats, recount=False)
+        if picked:
+            out = picked
+        else:
+            stats["errors"].append("compare_entities: 2 回目の名寄せが使えなかったため、分けた結果をそのまま使います")
+    out = sorted(out, key=lambda e: -len(e["evidence"]))[:n] if out is merged else out[:n]
     if not out and not stats["errors"]:
         stats["errors"].append(f"対象の候補 {stats['candidates']} 件のうち、根拠のあるものが 0 件でした")
     return out, {"kind": kind, "queries": queries}, stats
@@ -268,6 +319,11 @@ async def pick_entities(query: str, complete: Complete, web_search: Search, n: i
 
 # ---- 2. 項目の決定 ----
 
+MERGE2_SYSTEM = (
+    "候補の一覧から、問いが比べるべき対象を名寄せして最大 N 件に絞る（同じ物・別名は 1 つにまとめ、重要度の高い順）。"
+    "各対象に、まとめた候補の番号を evidence に入れる（一覧の番号だけ）。"
+    'JSON だけ: {"entities":[{"name":"対象名","aliases":[],"evidence":[1,2]}]}'
+)
 ATTR_SYSTEM = (
     f"比べる問いに対して、全対象に共通して比べる項目を {MIN_ATTRS}〜{MAX_ATTRS} 個決める。"
     '各項目: name（短く）・unit（単位。無ければ空）・compare（higher_better=大きいほど良い・lower_better=小さいほど良い・neutral・text=文章で比べる）。'
