@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
 from app.addon_runtime.service import audit_runtime
-from app.models_mgmt.ai_gateway import AITargetUnavailable, capability_available, resolve_ai_target, local_capability_available, require_local_target
+from app.models_mgmt.ai_gateway import AIModelRejected, AITargetUnavailable, addon_selectable_models, resolve_addon_model, capability_available, resolve_ai_target, local_capability_available, require_local_target
 from app.models_mgmt import generation_provenance, llm_admission, llm_trace
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
@@ -51,6 +51,8 @@ class RuntimeAIRequest(BaseModel):
     thinking: StrictBool = False
     local_only: StrictBool = False
     require_provenance: StrictBool = False
+    # 任意: ControlDeck に登録された手元の LLM の alias（GET …/ai/models の alias）。無ければ既定の選択。
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "RuntimeAIRequest":
@@ -114,6 +116,23 @@ def _runtime_request(body: RuntimeAIRequest, target) -> RuntimeChatRequest:
         timeout_seconds=body.timeout_seconds,
         local_only=body.local_only,
     )
+
+
+async def _target_for(body: RuntimeAIRequest):
+    """既定の選択か、Add-on が名指ししたモデル（登録済み・手元のものだけ。それ以外は 400/403）。"""
+    if not body.model:
+        return await resolve_ai_target(body.capability)
+    try:
+        return await asyncio.to_thread(resolve_addon_model, body.model, body.capability)
+    except AIModelRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+
+
+@router.get("/models")
+async def ai_models(principal: AIAuth):
+    """Add-on が `model` に指定できる手元の LLM の一覧（表示名・alias・runtime・起動中か・思考と画像の対応・文脈の長さ）。"""
+    del principal
+    return {"models": await asyncio.to_thread(addon_selectable_models)}
 
 
 @router.get("/capabilities")
@@ -399,7 +418,7 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
         # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
         body = body.model_copy(update={"local_only": True})
     try:
-        target = await resolve_ai_target(body.capability)
+        target = await _target_for(body)
         if body.local_only:
             await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:
@@ -435,7 +454,7 @@ async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth)
     if body.capability != "text.generate":
         raise HTTPException(status_code=400, detail="streaming currently supports text.generate only")
     try:
-        target = await resolve_ai_target(body.capability)
+        target = await _target_for(body)
         if body.local_only:
             await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:

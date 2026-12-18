@@ -250,7 +250,63 @@ async def capability_available(capability: AICapability) -> bool:
     return True
 
 
-_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "strata", "maya-s"})
+class AIModelRejected(AITargetUnavailable):
+    """An Add-on named a model it may not use. `status` is the HTTP status; `reason` is safe to show (alias only)."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status, self.reason = status, reason
+
+
+def _vision_capable(item: dict) -> bool:
+    return bool(item.get("mmproj_path")) or (item.get("vision") not in (None, False, "", "off"))
+
+
+def _thinking_capable(item: dict) -> bool:
+    if item.get("runtime") == "strata":
+        from app.models_mgmt import strata_gateway
+        return item.get("family") not in strata_gateway.NO_THINKING_FAMILIES
+    return any(item.get(key) not in (None, "") for key in ("think", "reasoning_effort", "thinking_budget"))
+
+
+def addon_selectable_models() -> list[dict]:
+    """Add-on が `model` で選べる手元のモデル（登録済み・Host 管理・LLM）。パス・PID・ポートは含めない。"""
+    from app.models_mgmt import local_llm
+
+    rows = []
+    for item in local_llm.list_instances(role="llm"):
+        if item.get("doc_vlm") or not item.get("alias"):
+            continue
+        rows.append({
+            "alias": str(item["alias"]),
+            "display_name": str(item.get("display_name") or item["alias"]),
+            "runtime": str(item.get("runtime") or ""),
+            "loaded": bool(item.get("loaded")),
+            "thinking": _thinking_capable(item),
+            "vision": _vision_capable(item),
+            "context_tokens": int(item["ctx_size"]) if isinstance(item.get("ctx_size"), (int, float)) else None,
+        })
+    return sorted(rows, key=lambda row: row["alias"])
+
+
+def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
+    """Add-on が名指しした alias を、登録済み・手元・Host 管理のものだけ通す（クラウドや未登録は断る）。"""
+    from app.models_mgmt import local_llm
+
+    item = local_llm.find(alias)
+    if not item or item.get("role", "llm") != "llm" or item.get("doc_vlm"):
+        raise AIModelRejected(400, f"モデル {alias} は ControlDeck に登録された手元の LLM ではありません")
+    if capability == "vision.analyze" and not _vision_capable(item):
+        raise AIModelRejected(400, f"モデル {alias} は画像入力に対応していません")
+    target = AITarget(base_url=str(item["base_url"]), model=alias, gateway_managed=True)
+    try:
+        require_local_target(target)
+    except AITargetUnavailable as exc:
+        raise AIModelRejected(403, f"モデル {alias} は手元の Host 管理として確認できません") from exc
+    return target
+
+
+_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "sly-radiance", "strata", "maya-s"})
 
 
 def require_local_target(target: AITarget) -> None:
