@@ -28,7 +28,7 @@ SCOPE_QUERIES = (3, 5)           # 洗い出しの検索の本数（下限・上
 PER_ENTITY_QUERIES = 3
 FETCH_PER_ENTITY = 3
 PAGE_CHARS = 6000
-PARALLEL = 3
+PARALLEL = 4
 UNKNOWN = "不明"
 MIN_QUOTE, MAX_QUOTE = 4, 240
 
@@ -108,7 +108,11 @@ def _obj(props: dict, required: list[str]) -> dict:
 
 
 _STR = {"type": "string"}
-SCOPE_SCHEMA = _obj({"kind": {"type": "string", "maxLength": 200}, "queries": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string", "maxLength": 100}}}, ["kind", "queries"])
+SCOPE_SCHEMA = _obj({"kind": {"type": "string", "maxLength": 200}, "unit": {"type": "string", "maxLength": 80}, "unit_reason": {"type": "string", "maxLength": 200},
+                     "constraint": {"type": "string", "maxLength": 100}, "paired": {"type": "boolean"}, "one_per_parent": {"type": "boolean"},
+                     "queries": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string", "maxLength": 100}}},
+                    ["kind", "unit", "unit_reason", "constraint", "paired", "one_per_parent", "queries"])
+NEWQ_SCHEMA = _obj({"queries": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 100}}}, ["queries"])
 MERGE_SCHEMA = _obj({"entities": {"type": "array", "maxItems": MAX_N, "items": _obj({
     "name": {"type": "string", "maxLength": 80}, "aliases": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 80}},
     "evidence": {"type": "array", "maxItems": 5, "items": {"type": "integer"}}}, ["name", "aliases", "evidence"])}}, ["entities"])
@@ -121,15 +125,16 @@ EXTRACT_SCHEMA = _obj({"cells": {"type": "array", "maxItems": MAX_ATTRS, "items"
     "attribute": {"type": "string", "maxLength": 40}, "value": {"type": "string", "maxLength": 200}, "unit": {"type": "string", "maxLength": 20},
     "source": {"type": "integer"}, "quote": {"type": "string", "maxLength": MAX_QUOTE}, "as_of": {"type": "string", "maxLength": 40}},
     ["attribute", "value", "unit", "source", "quote", "as_of"])}}, ["cells"])
-JSON_TOKENS = 4000      # 思考を出すモデルでも JSON が切れない余裕（response_format があれば本番の complete は思考を切る）
+JSON_TOKENS = 12000     # 思考を切れないモデル（OpenRouter の DeepSeek は disable_thinking が効かず思考に 2,500〜4,000 トークンを使う）でも、
+                        # 思考で使い切って返事が空（finish=length）にならない余裕。2026-12-18 本番の実測: 4000 では抜き取りの約半分が空だった
 
 
 async def call_json(complete: Complete, name: str, schema: dict, system: str, user: str, max_tokens: int, errors: list[str] | None = None) -> Any:
     """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は付いたときだけ思考を切る）。
     空・読めない返事・呼び出しの失敗は最大 2 回再試行する（上流の返事が確率的に空になる: 2026-12-18 本番の試し）。
-    再試行では temperature を変え、最後は response_format なしで max_tokens を倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
+    再試行では temperature を変え、2 回目は max_tokens を 1.5 倍、最後は response_format なしで 2 倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
     rf = {"type": "json_schema", "name": name, "schema": schema, "strict": True}
-    plans = ((None, rf, max_tokens), (0.7, rf, max_tokens), (1.0, None, max_tokens * 2))
+    plans = ((None, rf, max_tokens), (0.7, rf, int(max_tokens * 1.5)), (1.0, None, max_tokens * 2))     # 思考で使い切った空には、枠を広げて再試行
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     for attempt, (temperature, fmt, tokens) in enumerate(plans, 1):
         kwargs: dict[str, Any] = {"max_tokens": tokens, "response_format": fmt}
@@ -164,6 +169,9 @@ def _host(url: str) -> str:
     return (urlsplit(str(url or "")).hostname or "").casefold()
 
 
+MEDIA_HOSTS = ("my-best.com", "kakakumag.com", "kakaku.com", "mybest", "note.com", "hatena", "youtube.com", "wikipedia.org", "ameblo.jp", "twitter.com",
+               "x.com", "5ch", "price.com", "yahoo.co.jp", "amazon.", "rakuten.", "yodobashi.com", "biccamera.com", "joshin.co.jp", "nojima.co.jp",
+               "blog", "news", "matome", "kaden", "navi")
 PRICE_HOSTS = ("kakaku.com", "price.com", "amazon.", "rakuten.", "yodobashi.com", "biccamera.com", "joshin.co.jp", "yahoo.co.jp")
 REVIEW_WORDS = ("レビュー", "review", "評価", "口コミ", "比較")
 OFFICIAL_WORDS = ("公式", "official", "製品情報", "仕様", "specification", "spec")
@@ -176,7 +184,10 @@ def source_weight(entity: dict, result: dict) -> int:
     names = [_norm(x) for x in [entity.get("name", ""), *entity.get("aliases", [])] if len(_norm(x)) >= 2]
     ascii_tokens = [t for t in (re.sub(r"[^a-z0-9]", "", x) for x in names) if len(t) >= 3]
     # 公式: ホスト名に対象の英字名が入る、または「公式・仕様」の語と対象名が同じ題・要約に出る
-    if any(t in host.replace("-", "").replace(".", "") for t in ascii_tokens) or (any(w in text for w in OFFICIAL_WORDS) and any(t in _norm(text) for t in names)):
+    media = any(h in host for h in MEDIA_HOSTS)
+    maker = maker_of(entity.get("name", ""))
+    if any(t in host.replace("-", "").replace(".", "") for t in ascii_tokens) or (
+            not media and maker and maker in _norm(text) and (any(w in text for w in OFFICIAL_WORDS) or "/product" in url or "/lineup" in url or "/spec" in url)):
         return 3
     if any(h in host for h in PRICE_HOSTS) or "価格" in text:
         return 2
@@ -192,21 +203,63 @@ def _result_text(r: dict) -> str:
 # ---- 1. 対象の洗い出し ----
 
 SCOPE_SYSTEM = (
-    "比べる問いから、並べる対象の種類と、候補を集める検索語を決める。JSON だけを返す。"
-    '{"kind":"並べる対象の種類（例: 国内で売られる家庭用エアコンのメーカーと最新の主力機種）","queries":["検索語",...3〜5本]}'
+    "比べる問いから、表の「行」にする並べる単位を決める。単位は問いから決める（例: 会社・製品の系列・機種・国・手法・論文・ソフトウェア・政策・時代）。"
+    "unit=単位の名前、unit_reason=なぜその単位かの 1 文、constraint=問いにある絞り（「最新」「主力」「2020 年以降」など。無ければ空）。"
+    "paired=行の名前が「親の名 子の名」の組（会社名とシリーズ名など）なら true。one_per_parent=親ごとに 1 行にしたい（各社の主力 1 つなど）なら true。"
+    "単位が国・手法・論文・政策などで組でなければ paired=false。queries は短い検索語（各 40 字以内）3〜5 本。JSON だけを返す。"
+    '{"kind":"並べる対象の種類","unit":"","unit_reason":"","constraint":"","paired":false,"one_per_parent":false,"queries":["検索語"]}'
 )
 MERGE_SYSTEM = (
-    "検索結果の一覧から、問いが比べるべき対象を名寄せして挙げる（同じ物の表記ゆれ・別名は 1 つにする）。"
+    "検索結果の一覧から、問いが比べるべき対象（行の単位は与える）を名寄せして挙げる（同じ物の表記ゆれ・別名は 1 つにする）。"
     "各対象に、その実在を示す検索結果の番号 evidence（1 つ以上）を必ず付ける。番号は与えた一覧にある物だけ。一覧に根拠が無い物は挙げない。"
-    '重要度（市場の大きさ・知名度・問いへの合致）の高い順に最大 N 件。JSON だけ: {"entities":[{"name":"対象名","aliases":["別名"],"evidence":[1,2]}]}'
+    "問いの絞り（最新・主力など）があれば合う物だけにする。"
+    "名前の形は指示に従う（組なら「親の名 子の名」で、親の名は 1 語で先頭。他の親の子の名を付けない。親と子の名は同じ検索結果に一緒に出てくる物だけ）。"
+    '重要度（規模・知名度・問いへの合致）の高い順に最大 N 件。JSON だけ: {"entities":[{"name":"対象名","aliases":["別名"],"evidence":[1,2]}]}'
 )
-
-
+NEWQ_SYSTEM = (
+    "表に並べる対象を探している。すでに見つけた対象の一覧を見て、まだ出ていない対象を見つけるための新しい検索語を 3 本出す"
+    "（各 40 字以内。すでに使った検索語と違う切り口で）。JSON だけ: "
+    '{"queries":["検索語"]}'
+)
+MAX_DISCOVERY_ROUNDS = 3
 MERGE_CHUNK = 12
 
 
-def _verified(items: list[dict], pool: list[dict], stats: dict, recount: bool = True) -> list[dict]:
-    """名寄せの結果を機械で確かめる。実在の根拠: 示した結果に、対象の名前（か別名）が実際に出てくること。無ければ落とす。同じ名前は 1 つに。"""
+def maker_of(name: str) -> str:
+    """名前の先頭の 1 語（組の名前なら親の名）。"""
+    return _norm(str(name).split()[0]) if str(name).split() else ""
+
+
+def _named_in(name: str, aliases: list[str], result: dict, paired: bool = False) -> bool:
+    """対象の名前が検索結果に実在するか。組（paired）は、親の名と子の名の両方が同じ結果の題・要約に一緒に出ること
+    （他の親の子の名をくっつけた組・架空の組を落とす）。組でなければ名前の一致（別名でも可）。"""
+    text = _norm(_result_text(result))
+    parts = [_norm(x) for x in str(name).split() if _norm(x)]
+    if paired and parts and all(x in text for x in parts):
+        return True
+    if not paired and _norm(name) and _norm(name) in text:
+        return True
+    return any(_norm(a) and _norm(a) in text for a in aliases)
+
+
+def dedupe_parents(entities: list[dict]) -> list[dict]:
+    """親ごとに 1 行にする（親の名が同じ行をまとめる。根拠の多い方を残し、別名と根拠を足す）。"""
+    out: list[dict] = []
+    for e in entities:
+        m = maker_of(e["name"])
+        same = next((o for o in out if m and maker_of(o["name"]) == m), None)
+        if not same:
+            out.append(e)
+            continue
+        keep, drop = (e, same) if len(e["evidence"]) > len(same["evidence"]) else (same, e)
+        keep["aliases"] = list(dict.fromkeys([*keep["aliases"], drop["name"], *drop["aliases"]]))[:5]
+        keep["evidence"] = keep["evidence"] + [r for r in drop["evidence"] if r not in keep["evidence"]]
+        out[out.index(same)] = keep
+    return out
+
+
+def _verified(items: list[dict], pool: list[dict], stats: dict, recount: bool = True, paired: bool = False) -> list[dict]:
+    """名寄せの結果を機械で確かめる。実在の根拠: 示した結果に、対象の名前が実際に出てくること。無ければ落とす。同じ名前は 1 つに。"""
     out: list[dict] = []
     for item in items:
         name = str(item.get("name") or "").strip()[:80]
@@ -224,7 +277,7 @@ def _verified(items: list[dict], pool: list[dict], stats: dict, recount: bool = 
                 r = pool[int(idx) - 1]
             except (ValueError, TypeError, IndexError):
                 continue
-            if any(_norm(x) and _norm(x) in _norm(_result_text(r)) for x in (name, *aliases)) and r not in evidence:
+            if _named_in(name, aliases, r, paired) and r not in evidence:
                 evidence.append(r)
         if not evidence:
             if recount:
@@ -250,71 +303,121 @@ def fallback_queries(query: str, seeds: list[str] | None) -> list[str]:
 
 async def pick_entities(query: str, complete: Complete, web_search: Search, n: int, emit: Emit,
                         seeds: list[str] | None = None) -> tuple[list[dict], dict, dict]:
-    """対象の候補を返す。(entities, scope, stats)。entities の各要素: {name, aliases, evidence:[結果 dict]}。根拠の無い候補は落とす。
-    stats["errors"] に失敗の理由（JSON を読めなかった等）を残す。"""
-    stats: dict[str, Any] = {"candidates": 0, "dropped_no_evidence": 0, "search_calls": 0, "errors": []}
+    """対象を洗い出す。(entities, scope, stats)。行の単位は問いから LLM が決める（scope に単位・理由・絞りを残す）。
+    検索→名寄せを、新しい対象が増えなくなる（飽和）か上限 n 件か MAX_DISCOVERY_ROUNDS 回まで繰り返す。
+    根拠（示した結果に名前が実在）の無い候補は落とす。stats に errors・rounds・saturated・new_per_round を残す。"""
+    stats: dict[str, Any] = {"candidates": 0, "dropped_no_evidence": 0, "search_calls": 0, "errors": [], "rounds": 0, "new_per_round": [],
+                             "saturated": False, "stopped_by": ""}
     scope = await call_json(complete, "compare_scope", SCOPE_SCHEMA, SCOPE_SYSTEM, query, JSON_TOKENS, stats["errors"])
-    kind, queries = query[:200], []
+    info = {"kind": query[:200], "unit": "", "unit_reason": "", "constraint": "", "paired": False, "one_per_parent": False, "queries": []}
     if isinstance(scope, dict):
-        kind = str(scope.get("kind") or query)[:200]
-        queries = [str(x)[:100] for x in scope.get("queries", []) if isinstance(x, str) and x.strip()]
-    queries = list(dict.fromkeys(queries))[:SCOPE_QUERIES[1]]
+        for k in ("kind", "unit", "unit_reason", "constraint"):
+            info[k] = str(scope.get(k) or info[k])[:200]
+        info["paired"] = scope.get("paired") is True
+        info["one_per_parent"] = info["paired"] and scope.get("one_per_parent") is True
+        info["queries"] = [str(x)[:100] for x in scope.get("queries", []) if isinstance(x, str) and x.strip()]
+    paired, kind = info["paired"], info["kind"]
+    unit_note = f"行の単位: {info['unit'] or '（問いから判断）'}。絞り: {info['constraint'] or 'なし'}。名前の形: " + ("「親の名 子の名」の組" if paired else "対象の名前だけ")
+    queries = list(dict.fromkeys(info["queries"]))[:SCOPE_QUERIES[1]]
     for extra in fallback_queries(query, seeds):    # 3 本に満たなければ補う
         if len(queries) >= SCOPE_QUERIES[0]:
             break
         if extra not in queries:
             queries.append(extra)
+    used_queries = list(queries)
     pool: list[dict] = []
     seen: set[str] = set()
-    for batch in await asyncio.gather(*(_safe(web_search, q, 8) for q in queries)):
-        stats["search_calls"] += 1
-        for r in batch:
-            key = _src_key(r.get("url", "")) or _norm(r.get("title", ""))
-            if key and key not in seen and (r.get("url") or r.get("title")):
-                seen.add(key)
-                pool.append(r)
-    pool = pool[:40]
-    if not pool:
-        stats["errors"].append("検索結果が 0 件でした")
-        return [], {"kind": kind, "queries": queries}, stats
-    # 名寄せは 12 行ずつに分け（1 回の空・長い入力で全体が 0 件にならないように）、候補を合わせてもう一度名寄せする
+    entities: list[dict] = []
     sem = asyncio.Semaphore(PARALLEL)
 
-    async def merge_chunk(start: int) -> list[dict]:
-        part = pool[start:start + MERGE_CHUNK]
+    async def merge_chunk(start: int, end: int) -> list[dict]:
+        part = pool[start:end]
         listing = "\n".join(f"[{start + i}] {str(r.get('title') or '')[:120]} | {str(r.get('snippet') or '')[:220]}" for i, r in enumerate(part, 1))
         async with sem:
             data = await call_json(complete, "compare_entities", MERGE_SCHEMA, MERGE_SYSTEM.replace("N 件", f"{n} 件"),
-                                   f"問い: {query}\n対象の種類: {kind}\n\n検索結果:\n{listing}", JSON_TOKENS, stats["errors"])
+                                   f"問い: {query}\n対象の種類: {kind}\n{unit_note}\n\n検索結果:\n{listing}", JSON_TOKENS, stats["errors"])
         items = data.get("entities", []) if isinstance(data, dict) else []
         return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
 
-    raw_items: list[dict] = [x for part in await asyncio.gather(*(merge_chunk(i) for i in range(0, len(pool), MERGE_CHUNK))) for x in part]
-    merged = _verified(raw_items, pool, stats)
-    stats["chunk_candidates"] = len(merged)
-    out = merged
-    if len(merged) > 1:         # 合わせてもう一度名寄せ（表記ゆれの統合と上位 N 件）。失敗しても合わせた結果を使う
-        listing = "\n".join(f"[{i}] {e['name']}（別名: {'・'.join(e['aliases']) or '-'}）根拠 {len(e['evidence'])} 件" for i, e in enumerate(merged, 1))
+    for round_no in range(1, MAX_DISCOVERY_ROUNDS + 1):
+        stats["rounds"] = round_no
+        start = len(pool)
+        async def search(q: str) -> list[dict]:
+            try:
+                got = [r for r in await web_search(q, 8) if isinstance(r, dict)]
+            except Exception as exc:  # noqa: BLE001  1 本の失敗で止めない。理由は残す
+                stats["errors"].append(f"検索「{q[:40]}」に失敗（{type(exc).__name__}）")
+                return []
+            if not got:
+                stats["errors"].append(f"検索「{q[:40]}」は 0 件")
+            return got
+
+        for batch in await asyncio.gather(*(search(q) for q in queries)):
+            stats["search_calls"] += 1
+            for r in batch:
+                key = _src_key(r.get("url", "")) or _norm(r.get("title", ""))
+                if key and key not in seen and (r.get("url") or r.get("title")):
+                    seen.add(key)
+                    pool.append(r)
+        pool = pool[:80]
+        if len(pool) <= start:
+            if round_no == 1:
+                stats["errors"].append("検索結果が 0 件でした")
+            stats["new_per_round"].append(0)
+            stats["saturated"], stats["stopped_by"] = round_no > 1, "no_new_results"
+            break
+        # 新しい結果だけを 12 行ずつに分けて名寄せ（1 回の空・長い入力で全体が 0 件にならないように）
+        parts = await asyncio.gather(*(merge_chunk(i, min(i + MERGE_CHUNK, len(pool))) for i in range(start, len(pool), MERGE_CHUNK)))
+        found = _verified([x for part in parts for x in part], pool, stats, paired=paired)
+        before = len(entities)
+        merged = _verified([*entities, *found], pool, stats, recount=False, paired=paired)
+        if info["one_per_parent"]:
+            merged = dedupe_parents(merged)
+        entities = merged
+        new = len(entities) - before
+        stats["new_per_round"].append(new)
+        emit("compare_scope", f"対象を洗い出す（{round_no} 回目: 新しい対象 {new} 件・計 {len(entities)} 件）")
+        if len(entities) >= n:
+            stats["stopped_by"] = "max_n"
+            break
+        if round_no > 1 and new == 0:                  # 新しい検索で新しい対象が増えなくなった
+            stats["saturated"], stats["stopped_by"] = True, "saturated"
+            break
+        if round_no == MAX_DISCOVERY_ROUNDS:
+            stats["stopped_by"] = "max_rounds"
+            break
+        more = await call_json(complete, "compare_newqueries", NEWQ_SCHEMA, NEWQ_SYSTEM,
+                               f"問い: {query}\n{unit_note}\n見つけた対象: {'・'.join(e['name'] for e in entities) or 'まだ無い'}\nすでに使った検索語: {' / '.join(used_queries[-8:])}",
+                               JSON_TOKENS, stats["errors"])
+        queries = [str(x)[:100] for x in (more.get("queries", []) if isinstance(more, dict) else []) if isinstance(x, str) and x.strip() and x not in used_queries][:3]
+        if not queries:                                  # 新しい検索語を作れなければ、問いの言い換えで 1 回だけ広げる
+            queries = [q for q in [f"{fallback_queries(query, None)[0]} {w}" for w in ("一覧", "主要 比較", "最新 動向")] if q not in used_queries][:3]
+        used_queries.extend(queries)
+    stats["chunk_candidates"] = len(entities)
+    if len(entities) > 1:         # 合わせてもう一度名寄せ（表記ゆれの統合と上位 N 件）。失敗しても合わせた結果を使う
+        listing = "\n".join(f"[{i}] {e['name']}（別名: {'・'.join(e['aliases']) or '-'}）根拠 {len(e['evidence'])} 件" for i, e in enumerate(entities, 1))
         data = await call_json(complete, "compare_entities", MERGE_SCHEMA, MERGE2_SYSTEM.replace("N 件", f"{n} 件"),
-                               f"問い: {query}\n対象の種類: {kind}\n\n候補:\n{listing}", JSON_TOKENS, stats["errors"])
+                               f"問い: {query}\n対象の種類: {kind}\n{unit_note}\n\n候補:\n{listing}", JSON_TOKENS, stats["errors"])
         picked = []
         for item in (data.get("entities", []) if isinstance(data, dict) and isinstance(data.get("entities"), list) else []):
-            ids = [int(i) for i in item.get("evidence", []) if isinstance(i, int) and 1 <= i <= len(merged)] if isinstance(item, dict) else []
+            ids = [int(i) for i in item.get("evidence", []) if isinstance(i, int) and 1 <= i <= len(entities)] if isinstance(item, dict) else []
             if ids:
-                group = [merged[i - 1] for i in ids]
+                group = [entities[i - 1] for i in ids]
                 ev = [r for g in group for r in g["evidence"]]
                 picked.append({"name": str(item.get("name") or group[0]["name"]).strip()[:80] or group[0]["name"],
                                "aliases": list(dict.fromkeys(a for g in group for a in [g["name"], *g["aliases"]]))[:5],
                                "evidence": [r for i, r in enumerate(ev) if r not in ev[:i]]})
-        picked = _verified(picked, pool, stats, recount=False)
+        picked = _verified(picked, pool, stats, recount=False, paired=paired)
         if picked:
-            out = picked
+            entities = dedupe_parents(picked) if info["one_per_parent"] else picked
         else:
             stats["errors"].append("compare_entities: 2 回目の名寄せが使えなかったため、分けた結果をそのまま使います")
-    out = sorted(out, key=lambda e: -len(e["evidence"]))[:n] if out is merged else out[:n]
-    if not out and not stats["errors"]:
+            entities = sorted(entities, key=lambda e: -len(e["evidence"]))
+    entities = entities[:n]
+    if not entities and not stats["errors"]:
         stats["errors"].append(f"対象の候補 {stats['candidates']} 件のうち、根拠のあるものが 0 件でした")
-    return out, {"kind": kind, "queries": queries}, stats
+    info["queries"] = used_queries
+    return entities, info, stats
 
 
 # ---- 2. 項目の決定 ----
@@ -325,9 +428,10 @@ MERGE2_SYSTEM = (
     'JSON だけ: {"entities":[{"name":"対象名","aliases":[],"evidence":[1,2]}]}'
 )
 ATTR_SYSTEM = (
-    f"比べる問いに対して、全対象に共通して比べる項目を {MIN_ATTRS}〜{MAX_ATTRS} 個決める。"
+    f"比べる問いに対して、全対象に共通して比べる項目を決める。問いが挙げた項目を最優先で入れ、足りなければ他の項目を足して {MIN_ATTRS}〜7 個にする（多すぎると不明が増える）。"
     '各項目: name（短く）・unit（単位。無ければ空）・compare（higher_better=大きいほど良い・lower_better=小さいほど良い・neutral・text=文章で比べる）。'
-    "発表日・年式と価格は、問いに合うなら必ず含める。JSON だけ: "
+    "発表日・年式と価格は、製品・サービスの比較で問いに合うなら必ず含める（include_date_price を true。製品でなければ false）。対象の名前から分かる項目（名前・親の名・系列名）は入れない。"
+    "公式ページ・一次資料・解説に載っていて値を抜ける項目に限る（実測しないと分からない項目・使い方で変わる項目は避ける）。JSON だけ: "
     '{"attributes":[{"name":"","unit":"","compare":"higher_better"}],"include_date_price":true}'
 )
 _DATE_RE = re.compile(r"発表|発売|年式|release|発売日")
@@ -335,8 +439,8 @@ _PRICE_RE = re.compile(r"価格|値段|price|円")
 COMPARES = ("higher_better", "lower_better", "neutral", "text")
 
 
-async def decide_attributes(query: str, kind: str, complete: Complete, errors: list[str] | None = None) -> list[dict]:
-    data = await call_json(complete, "compare_attributes", ATTR_SCHEMA, ATTR_SYSTEM, f"問い: {query}\n対象の種類: {kind}", JSON_TOKENS, errors)
+async def decide_attributes(query: str, kind: str, complete: Complete, errors: list[str] | None = None, unit: str = "") -> list[dict]:
+    data = await call_json(complete, "compare_attributes", ATTR_SCHEMA, ATTR_SYSTEM, f"問い: {query}\n対象の種類: {kind}\n行の単位: {unit or '（問いから判断）'}", JSON_TOKENS, errors)
     attrs: list[dict] = []
     include = True
     try:
@@ -366,10 +470,45 @@ async def decide_attributes(query: str, kind: str, complete: Complete, errors: l
 
 EXTRACT_SYSTEM = (
     "対象について、与えた資料の本文から各項目の値を抜く。本文に書いてある値だけ。推測・補完・計算で作らない。"
-    "各項目に: value（本文どおりの値）・unit・source（資料の番号）・quote（その値が書かれている本文の一節を一字一句そのまま。短く）・as_of（資料に書かれた時点・発表日。無ければ空）。"
-    "本文に無い項目は value を空文字にする（source は 0）。同じ対象の最新の主力機種の値を使い、型番が違う値を混ぜない。"
+    "各項目に: value（本文どおりの値。quote の中にある連続した一続きの文字列をそのまま写し、単位は unit へ。関係の無い数字を混ぜない）・unit・source（資料の番号）・"
+    "quote（その値が書かれている本文の一節を一字一句そのまま。値を含む最小の範囲で 40 字以内が望ましい）・as_of（資料に書かれた時点・発表日。無ければ空）。"
+    "本文に無い項目は value を空文字にする（source は 0）。対象と別の物（型番・版・国・方式が違う物）の値を混ぜない。問いの絞り（最新・主力など）に合う値を使う。"
     'JSON だけ: {"cells":[{"attribute":"項目名","value":"","unit":"","source":1,"quote":"","as_of":""}]}'
 )
+
+
+def _nmap(text: str) -> tuple[str, list[int]]:
+    """値の照合用に正規化（NFKC・大小・空白と桁区切りのカンマを除く）し、各文字の元の位置を返す。"""
+    chars, idx = [], []
+    for i, ch in enumerate(str(text or "")):
+        for c in unicodedata.normalize("NFKC", ch).casefold():
+            if not c.isspace() and c not in ",，、":
+                chars.append(c)
+                idx.append(i)
+    return "".join(chars), idx
+
+
+def strip_unit(value: str, unit: str) -> str:
+    """値の末尾に単位が付いていれば外す（表示で「2.2kW kW」と二重にしない）。"""
+    nv, nu = _nmap(value)[0], _nmap(unit)[0]
+    if nu and nv.endswith(nu) and len(nv) > len(nu):
+        raw = str(value).rstrip()
+        for k in range(len(raw)):
+            if _nmap(raw[:k + 1])[0] == nv[:len(nv) - len(nu)]:
+                return raw[:k + 1].strip()
+    return str(value).strip()
+
+
+def focus_quote(value: str, quote: str, width: int = 28) -> str | None:
+    """値が抜き書きの中の連続した一続きであることを確かめ、値の前後だけの短い抜き書きにする（関係の無い数字を持ち込まない）。
+    連続していなければ None。"""
+    nv, _ = _nmap(value)
+    nq, idx = _nmap(quote)
+    pos = nq.find(nv) if nv else -1
+    if pos < 0:
+        return None
+    start, end = idx[pos], idx[pos + len(nv) - 1] + 1
+    return quote[max(0, start - width):end + width].strip()
 
 
 def verify_cells(raw_cells: dict, attributes: list[dict], texts: dict[int, str], keys: dict[int, str], today: str) -> tuple[dict, dict]:
@@ -390,12 +529,15 @@ def verify_cells(raw_cells: dict, attributes: list[dict], texts: dict[int, str],
         except (TypeError, ValueError):
             sid = -1
         value, quote = str(c.get("value")).strip()[:200], str(c.get("quote") or "")
-        if sid not in texts or not quote_in_text(quote, texts[sid]) or not value_supported(value, quote):
+        unit = str(c.get("unit") or attr.get("unit") or "")[:20]
+        value = strip_unit(value, unit)
+        focused = focus_quote(value, quote) if sid in texts and quote_in_text(quote, texts[sid]) and value_supported(value, quote) else None
+        if focused is None or not quote_in_text(focused, texts[sid]):
             cells[name] = unknown_cell()
             count["dropped_fabricated"] += 1
             continue
-        cells[name] = {"value": value, "unit": str(c.get("unit") or attr.get("unit") or "")[:20], "source_key": keys[sid],
-                       "quote": quote.strip()[:MAX_QUOTE], "as_of": str(c.get("as_of") or "").strip()[:40] or f"取得日 {today}"}
+        cells[name] = {"value": value, "unit": unit, "source_key": keys[sid],
+                       "quote": focused[:MAX_QUOTE], "as_of": str(c.get("as_of") or "").strip()[:40] or f"取得日 {today}"}
         count["kept"] += 1
     return cells, count
 
@@ -407,11 +549,30 @@ async def _safe(fn, *args) -> list[dict]:
         return []
 
 
-async def fill_entity(entity: dict, attributes: list[dict], query: str, complete: Complete, web_search: Search, fetch: Fetch, today: str) -> dict:
-    """1 つの対象の枠を埋める。返す: {cells, sources:[{key,title,url,text}], count, search_calls}。"""
+def merge_page_cells(per_page: list[dict], attributes: list[dict]) -> dict:
+    """ページごとの照合済みのセルを合わせる。重みの高いページ（公式）の値を先に採る。"""
+    out = {}
+    for a in attributes:
+        found = (p["cells"].get(a["name"]) for p in per_page)
+        out[a["name"]] = next((c for c in found if c and c["value"] != UNKNOWN), unknown_cell())
+    return out
+
+
+MIN_FILLED = 2            # 表に残す行は、少なくともこの数の枠が埋まっていること
+MAX_UNKNOWN = 0.4          # 不明の割合がこれを超えるあいだ、次の資料を取り寄せて足りない項目だけ抜き直す
+FETCH_ROUNDS = 2
+
+
+async def fill_entity(entity: dict, attributes: list[dict], query: str, complete: Complete, web_search: Search, fetch: Fetch, today: str,
+                      constraint: str = "") -> dict:
+    """1 つの対象の枠を埋める。公式の資料を優先して本文を取り、1 ページずつ抜き取って（空の返事・長い入力を避ける）合わせる。
+    不明が多いあいだは次の資料を取り寄せ、足りない項目だけを抜き直す（最大 FETCH_ROUNDS 回）。対象の名前が本文に無い資料は使わない。
+    返す: {cells, sources:[{key,title,url,text}], count, search_calls, errors}。"""
     name = entity["name"]
-    attr_names = "・".join(a["name"] for a in attributes)
-    queries = [f"{name} 公式 仕様", f"{name} 価格 比較 最新", f"{name} レビュー 評価"][:PER_ENTITY_QUERIES]
+    constraint_note = f"絞り: {constraint}\n" if constraint else ""
+    specs = " ".join(a["name"] for a in attributes[:3])
+    rest = " ".join(a["name"] for a in attributes[3:6])
+    queries = [f"{name} 公式 {specs}", f"{name} {rest or specs}", f"{name} 比較 解説 最新"][:PER_ENTITY_QUERIES]
     results: list[dict] = list(entity["evidence"])
     for batch in await asyncio.gather(*(_safe(web_search, q, 6) for q in queries)):
         results.extend(batch)
@@ -422,33 +583,73 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
         if r.get("url") and k not in seen:
             seen.add(k)
             ranked.append(r)
-    pages: list[dict] = []
-    for r in ranked[:FETCH_PER_ENTITY]:
-        try:
-            text = await fetch(str(r["url"]), PAGE_CHARS)
-        except Exception:  # noqa: BLE001
-            text = ""
-        if text and len(text) >= 80:
-            pages.append({"key": _src_key(r["url"]), "title": str(r.get("title") or r["url"])[:300], "url": str(r["url"]), "text": text, "weight": source_weight(entity, r)})
     out = {"cells": {a["name"]: unknown_cell() for a in attributes}, "sources": [], "count": {"kept": 0, "unknown": len(attributes), "dropped_fabricated": 0},
-           "search_calls": len(queries), "errors": []}
+           "search_calls": len(queries), "errors": [], "hosts": [], "empty_replies": 0}
+    # 本文に対象の名前（先頭の 1 語・名前全体・別名のどれか）が出る資料だけを使う
+    keys = [k for k in (maker_of(name), _norm(name), *[_norm(a) for a in entity.get("aliases", [])]) if k]
+    cursor = 0
+    pages: list[dict] = []
+    per_page: list[dict] = []
+
+    async def next_pages() -> list[dict]:
+        nonlocal cursor
+        got: list[dict] = []
+        while cursor < len(ranked) and len(got) < FETCH_PER_ENTITY and cursor < FETCH_PER_ENTITY * 4:     # 取れなかった分は次の候補で補う（取得の制限は回避しない）
+            r = ranked[cursor]
+            cursor += 1
+            host = _host(r["url"])
+            try:
+                text = await fetch(str(r["url"]), PAGE_CHARS)
+            except Exception as exc:  # noqa: BLE001
+                out["errors"].append(f"{name}: 本文の取得に失敗 {host}（{type(exc).__name__}）")
+                continue
+            if not text:
+                out["errors"].append(f"{name}: 本文なし {host}（拒否・ログイン・JS だけのページの可能性）")
+            elif len(text) < 80:
+                out["errors"].append(f"{name}: 本文が短い {host}（{len(text)} 字・JS だけの可能性）")
+            elif keys and not any(k in _norm(text) for k in keys):
+                out["errors"].append(f"{name}: 本文に対象の名前が無い {host}（使わない）")
+            else:
+                got.append({"key": _src_key(r["url"]), "title": str(r.get("title") or r["url"])[:300], "url": str(r["url"]), "text": text,
+                            "weight": source_weight(entity, r)})
+        return got
+
+    async def one(page: dict, need: list[dict]) -> dict:
+        errors: list[str] = []
+        data = await call_json(complete, "compare_extract", EXTRACT_SCHEMA, EXTRACT_SYSTEM,
+                               f"問い: {query}\n{constraint_note}対象: {name}\n項目: {'・'.join(a['name'] for a in need)}\n\n[資料1] {page['title']} ({page['url']})\n{page['text'][:PAGE_CHARS]}",
+                               JSON_TOKENS, errors)
+        res = {"page": page, "errors": [f"{name}: {_host(page['url'])} {e}" for e in errors], "empty": sum("空の返事" in e for e in errors),
+               "cells": {}, "fabricated": 0}
+        if isinstance(data, dict):
+            cells_in = data.get("cells", [])
+            raw = ({str(c.get("attribute")): c for c in cells_in if isinstance(c, dict)} if isinstance(cells_in, list) else cells_in)
+            res["cells"], count = verify_cells(raw, need, {1: page["text"]}, {1: page["key"]}, today)
+            res["fabricated"] = count["dropped_fabricated"]
+        return res
+
+    cells = out["cells"]
+    for _ in range(FETCH_ROUNDS):
+        need = [a for a in attributes if cells[a["name"]]["value"] == UNKNOWN]
+        if not need or (len(need) / len(attributes) <= MAX_UNKNOWN and pages):
+            break
+        batch = await next_pages()
+        if not batch:
+            break
+        pages.extend(batch)
+        per_page.extend(await asyncio.gather(*(one(p, need) for p in batch)))
+        per_page.sort(key=lambda x: -x["page"]["weight"])
+        cells = merge_page_cells(per_page, attributes)
     if not pages:
         out["errors"].append(f"{name}: 本文を取得できた資料がありません")
         return out
-    texts = {i: p["text"] for i, p in enumerate(pages, 1)}
-    keys = {i: p["key"] for i, p in enumerate(pages, 1)}
-    body = "\n\n".join(f"[資料{i}] {p['title']} ({p['url']})\n{p['text'][:PAGE_CHARS]}" for i, p in enumerate(pages, 1))
-    errors: list[str] = []
-    data = await call_json(complete, "compare_extract", EXTRACT_SCHEMA, EXTRACT_SYSTEM,
-                           f"問い: {query}\n対象: {name}\n項目: {attr_names}\n\n{body}", JSON_TOKENS, errors)
-    out["errors"] = [f"{name}: {e}" for e in errors]
-    if not isinstance(data, dict):
-        return out
-    cells_in = data.get("cells", [])
-    raw_cells = ({str(c.get("attribute")): c for c in cells_in if isinstance(c, dict)} if isinstance(cells_in, list) else cells_in)
-    cells, count = verify_cells(raw_cells, attributes, texts, keys, today)
+    for r in per_page:
+        out["errors"].extend(r["errors"])
+    out["empty_replies"] = sum(r["empty"] for r in per_page)
+    kept = sum(c["value"] != UNKNOWN for c in cells.values())
+    out["count"] = {"kept": kept, "unknown": len(attributes) - kept, "dropped_fabricated": sum(r["fabricated"] for r in per_page)}
     used = {c["source_key"] for c in cells.values() if c["source_key"]}
-    out.update(cells=cells, count=count, sources=[p for p in pages if p["key"] in used])
+    out.update(cells=cells, sources=[p for p in pages if p["key"] in used], hosts=[_host(p["url"]) for p in pages])
     return out
 
 
@@ -458,7 +659,8 @@ def _cell_text(cell: dict, number_of: dict[str, int]) -> str:
     if cell["value"] == UNKNOWN:
         return UNKNOWN
     unit = cell.get("unit") or ""
-    value = cell["value"] if (not unit or unit in cell["value"]) else f"{cell['value']} {unit}"
+    numeric = re.fullmatch(r"[\d.,\-〜~～\s]+", str(cell["value"])) is not None      # 数だけの値にだけ単位を付ける（文章・複数の単位の値に付けない）
+    value = f"{cell['value']} {unit}" if (unit and numeric) else cell["value"]
     n = number_of.get(cell["source_key"])
     return f"{value} [{n}]".replace("|", "／") if n else value.replace("|", "／")
 
@@ -521,19 +723,24 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
     if not entities:
         return {"skipped_reason": "no_entities", "table": None, "sources": [], "stats": stats, "scope": scope}
     emit("compare_attrs", f"比べる項目を決める（対象 {len(entities)} 件）", entities=[e["name"] for e in entities])
-    attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"])
+    attributes = await decide_attributes(query, scope["kind"], complete, stats["errors"], scope.get("unit", ""))
     sem = asyncio.Semaphore(PARALLEL)
     done = 0
 
     async def one(entity: dict) -> dict:
         nonlocal done
         async with sem:
-            res = await fill_entity(entity, attributes, query, complete, web_search, page_fetch, today)
+            res = await fill_entity(entity, attributes, query, complete, web_search, page_fetch, today, scope.get("constraint", ""))
         done += 1
         emit("compare_fill", f"{entity['name']}を調べる（{done}/{len(entities)}）", done=done, total=len(entities))
         return res
 
-    filled = await asyncio.gather(*(one(e) for e in entities))
+    filled = list(await asyncio.gather(*(one(e) for e in entities)))
+    # ほとんど埋まらなかった行（2 枠未満）は表から外し、名前を残す（空の行で表を埋めない）。2 行以上残るときだけ外す
+    good = [(e, f) for e, f in zip(entities, filled) if f["count"]["kept"] >= MIN_FILLED]
+    if len(good) >= 2 and len(good) < len(entities):
+        stats["dropped_sparse_entities"] = [e["name"] for e, f in zip(entities, filled) if f["count"]["kept"] < MIN_FILLED]
+        entities, filled = [e for e, _ in good], [f for _, f in good]
     cells = {e["name"]: f["cells"] for e, f in zip(entities, filled)}
     sources: dict[str, dict] = {}
     totals = {"kept": 0, "unknown": 0, "dropped_fabricated": 0}
@@ -544,7 +751,8 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
             sources.setdefault(p["key"], p)
         stats["search_calls"] += f["search_calls"]
         stats["errors"].extend(f.get("errors", []))
-    stats["errors"] = stats["errors"][:30]
+        stats["empty_replies"] = stats.get("empty_replies", 0) + f.get("empty_replies", 0)
+    stats["errors"] = stats["errors"][:40]
     stats.update(totals)
     table = {"entities": [e["name"] for e in entities], "attributes": attributes, "cells": cells}
     return {"skipped_reason": "", "table": table, "sources": list(sources.values()), "stats": stats, "scope": scope}

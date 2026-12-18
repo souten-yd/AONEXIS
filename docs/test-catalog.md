@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 464 ファイル、5353 テスト（目的の未記入 8 ファイル）
+- backend: 464 ファイル、5368 テスト（目的の未記入 8 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -5842,6 +5842,21 @@
 - `test_complete_without_temperature_is_still_retried`
 - `test_entities_survive_empty_first_reply`
 - `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
+- `test_value_must_be_contiguous_in_quote_and_quote_is_focused`
+- `test_unit_is_not_duplicated_in_markdown`
+- `test_entity_name_needs_maker_and_series_together_in_one_result`
+- `test_same_parent_rows_are_merged_only_in_parent_unit`
+- `test_official_page_is_ranked_before_media_and_media_host_is_not_official`
+- `test_extraction_is_per_page_and_official_value_wins_and_empty_replies_are_counted`
+- `test_fetch_failures_are_recorded_with_host`
+- `test_json_budget_is_large_enough_for_reasoning_models` — 根拠: 2026-12-18 本番の実測。DeepSeek(OpenRouter) は disable_thinking が効かず思考に 2,500〜4,000 トークンを使い、max_tokens 4000 では finish=length で空になった。
+- `test_unit_is_appended_only_to_numeric_values`
+- `test_unknowns_trigger_a_second_fetch_round_only_for_missing_attributes_and_irrelevant_pages_are_skipped`
+- `test_pair_check_is_applied_only_when_unit_is_a_pair`
+- `test_discovery_stops_when_new_searches_add_no_new_entities_and_records_saturation`
+- `test_discovery_stops_at_upper_limit_n`
+- `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
+- `test_sparse_rows_are_dropped_from_the_table_and_recorded`
 
 ### backend/tests/test_research_context.py
 
@@ -9372,7 +9387,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 686・試験 5930・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 686・試験 5945・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

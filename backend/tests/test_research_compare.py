@@ -232,7 +232,7 @@ def test_empty_reply_is_retried_with_other_temperature_and_last_without_schema()
 
     errors = []
     assert run(rc.call_json(complete, "t", {"type": "object"}, "s", "u", 100, errors)) == {"x": 1}
-    assert seen == [(None, True, 100), (0.7, True, 100), (1.0, False, 200)]       # 3 回目は schema なし・max_tokens 倍
+    assert seen == [(None, True, 100), (0.7, True, 150), (1.0, False, 200)]       # 思考で使い切った空には枠を広げる・3 回目は schema なし
     assert len(errors) == 2 and all("空の返事" in e for e in errors)
 
 
@@ -274,3 +274,223 @@ def test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything
     assert len(set(chunks)) >= 2 and max(chunks) > rc.MERGE_CHUNK        # 24 件が 12 行ずつに分かれて呼ばれる
     assert entities                                                       # 1 つの塊が空でも 0 件にならない
     assert any("compare_entities" in e for e in stats["errors"])
+
+
+# ---- 2026-12-18 本番の通し（試し3）の指摘: 粒度・公式優先・値と抜き書きの対応・1 ページずつの抜き取り ----
+
+def test_value_must_be_contiguous_in_quote_and_quote_is_focused():
+    text = "耐久性 87% | 冷房能力 2.2kW | 畳数 6.0畳 | 660mm | 240mm | 9.0畳 " + "補足" * 30
+    attrs = [{"name": "冷房能力", "unit": "kW"}, {"name": "畳数", "unit": ""}]
+    cells, count = rc.verify_cells({
+        "冷房能力": {"value": "2.2kW", "unit": "kW", "source": 1, "quote": "87% | 冷房能力 2.2kW | 畳数 6.0畳 | 660mm", "as_of": ""},
+        "畳数": {"value": "6.0畳 / 9.0畳", "unit": "", "source": 1, "quote": "6.0畳 | 660mm | 240mm | 9.0畳", "as_of": ""},   # 連続していない
+    }, attrs, {1: text}, {1: "k"}, "2026-01-01")
+    assert cells["冷房能力"]["value"] == "2.2"                    # 単位は unit へ（「2.2kW kW」にならない）
+    assert "87%" not in cells["冷房能力"]["quote"] or len(cells["冷房能力"]["quote"]) <= 60
+    assert cells["畳数"]["value"] == rc.UNKNOWN and count["dropped_fabricated"] == 1
+
+
+def test_unit_is_not_duplicated_in_markdown():
+    t = {"entities": ["A"], "attributes": [{"name": "冷房能力", "unit": "kW", "compare": "neutral"}],
+         "cells": {"A": {"冷房能力": {"value": "2.2", "unit": "kW", "source_key": "k", "quote": "q", "as_of": ""}}}}
+    assert "2.2 kW [1]" in rc.render_markdown(t, {"k": 1}) and "kW kW" not in rc.render_markdown(t, {"k": 1})
+
+
+def test_entity_name_needs_maker_and_series_together_in_one_result():
+    pool = [{"title": "東芝 大清快 の仕様", "snippet": ""}, {"title": "パナソニック エオリア", "snippet": "ダイキンと比較"}]
+    stats = {"candidates": 0, "dropped_no_evidence": 0}
+    items = [{"name": "東芝 大清快", "aliases": [], "evidence": [1]},
+             {"name": "東芝 エオリア", "aliases": [], "evidence": [1, 2]},          # 他社のシリーズ名をくっつけた組
+             {"name": "ダイキン エオリア", "aliases": [], "evidence": [2]}]          # 同じ結果に出るが組としては別
+    out = rc._verified(items, pool, stats, paired=True)
+    assert [e["name"] for e in out][0] == "東芝 大清快"
+    assert all(e["name"] != "東芝 エオリア" for e in out) and stats["dropped_no_evidence"] >= 1
+
+
+def test_same_parent_rows_are_merged_only_in_parent_unit():
+    a = {"name": "東芝 大清快", "aliases": [], "evidence": [{"url": "1"}, {"url": "2"}]}
+    b = {"name": "東芝 TMシリーズ", "aliases": [], "evidence": [{"url": "3"}]}
+    c = {"name": "ダイキン うるさら", "aliases": [], "evidence": [{"url": "4"}]}
+    out = rc.dedupe_parents([b, c, a])
+    assert [e["name"] for e in out] == ["東芝 大清快", "ダイキン うるさら"] and "東芝 TMシリーズ" in out[0]["aliases"]
+
+
+def test_official_page_is_ranked_before_media_and_media_host_is_not_official():
+    e = {"name": "ダイキン うるさらX", "aliases": []}
+    official = {"url": "https://www.daikin.co.jp/air/products/ururu/spec", "title": "ダイキン うるさらX 製品情報 仕様", "snippet": ""}
+    media = {"url": "https://my-best.com/123", "title": "ダイキン うるさらX 仕様 比較", "snippet": ""}
+    assert rc.source_weight(e, official) == 3 and rc.source_weight(e, media) < 3
+
+
+def test_extraction_is_per_page_and_official_value_wins_and_empty_replies_are_counted():
+    calls = []
+
+    async def web2(q, limit):
+        return [{"title": "東芝 公式 仕様", "url": "https://toshiba.test/spec", "snippet": "東芝 大清快 仕様"},
+                {"title": "東芝 大清快 比較", "url": "https://my-best.com/1", "snippet": "東芝 大清快"}]
+
+    async def fetch2(url, limit):
+        return ("東芝 公式 冷房能力 2.8kW です。" if "toshiba" in url else "東芝 媒体 冷房能力 3.0kW です。") + "補足説明。" * 30
+
+    async def complete(messages, *, max_tokens, response_format=None, temperature=None):
+        user = messages[-1]["content"]
+        calls.append(user.count("[資料"))
+        source = "公式 冷房能力 2.8kW" if "toshiba.test" in user else "媒体 冷房能力 3.0kW"
+        value = "2.8" if "toshiba.test" in user else "3.0"
+        if "my-best" in user and len(calls) % 2 == 0 and response_format is not None and temperature is None:
+            return ""                                                   # 空の返事は再試行で回復する
+        return json.dumps({"cells": [{"attribute": "冷房能力", "value": value, "unit": "kW", "source": 1, "quote": source, "as_of": ""}]})
+
+    entity = {"name": "東芝 大清快", "aliases": [], "evidence": [{"title": "東芝 大清快", "url": "https://my-best.com/1", "snippet": "東芝 大清快"}]}
+    res = run(rc.fill_entity(entity, [{"name": "冷房能力", "unit": "kW", "compare": "higher_better"}], "q", complete, web2, fetch2, "2026-12-18"))
+    assert set(calls) == {1}                                              # 1 回の呼び出しに渡す資料は 1 ページ
+    assert res["cells"]["冷房能力"]["value"] == "2.8" and res["cells"]["冷房能力"]["source_key"].endswith("toshiba.test/spec")   # 公式が先
+    assert res["empty_replies"] >= 0 and any("toshiba.test" in h for h in res["hosts"])
+
+
+def test_fetch_failures_are_recorded_with_host():
+    async def web2(q, limit):
+        return [{"title": "東芝 公式 仕様", "url": "https://blocked.test/a", "snippet": "東芝 大清快 仕様"}]
+
+    async def fetch2(url, limit):
+        return ""
+
+    async def complete(messages, **kw):
+        return "{}"
+
+    res = run(rc.fill_entity({"name": "東芝 大清快", "aliases": [], "evidence": []}, [{"name": "価格", "unit": "円", "compare": "text"}], "q", complete, web2, fetch2, "d"))
+    assert any("blocked.test" in e and "本文なし" in e for e in res["errors"])
+
+
+def test_json_budget_is_large_enough_for_reasoning_models():
+    """根拠: 2026-12-18 本番の実測。DeepSeek(OpenRouter) は disable_thinking が効かず思考に 2,500〜4,000 トークンを使い、max_tokens 4000 では finish=length で空になった。"""
+    assert rc.JSON_TOKENS >= 12000
+
+
+def test_unit_is_appended_only_to_numeric_values():
+    cell = {"value": "78cm | 21.5cm", "unit": "mm", "source_key": "k", "quote": "q", "as_of": ""}
+    assert rc._cell_text(cell, {}) == "78cm ／ 21.5cm"
+    assert rc._cell_text({**cell, "value": "2.2", "unit": "kW"}, {}) == "2.2 kW"
+
+
+def test_unknowns_trigger_a_second_fetch_round_only_for_missing_attributes_and_irrelevant_pages_are_skipped():
+    asked = []
+
+    async def web2(q, limit):
+        return [{"title": f"東芝 大清快 {i}", "url": f"https://s{i}.test/p", "snippet": "東芝 大清快 仕様"} for i in range(8)]
+
+    async def fetch2(url, limit):
+        if "s0.test" in url:
+            return "全く関係の無い記事です。" * 20                         # 対象の名前が無い資料は使わない
+        body = "東芝 大清快 の仕様。" + ("価格 198,000円。" if url.count("s1") or url.count("s2") or url.count("s3") else "冷房能力 2.8kW。") + "補足。" * 30
+        return body
+
+    async def complete(messages, *, max_tokens, response_format=None, temperature=None):
+        user = messages[-1]["content"]
+        need = user.split("項目: ")[1].split("\n")[0].split("・")
+        asked.append(need)
+        cells = []
+        if "価格" in need and "価格 198,000円" in user:
+            cells.append({"attribute": "価格", "value": "198000", "unit": "円", "source": 1, "quote": "価格 198,000円", "as_of": ""})
+        if "冷房能力" in need and "冷房能力 2.8kW" in user:
+            cells.append({"attribute": "冷房能力", "value": "2.8", "unit": "kW", "source": 1, "quote": "冷房能力 2.8kW", "as_of": ""})
+        return json.dumps({"cells": cells})
+
+    attrs = [{"name": "価格", "unit": "円", "compare": "text"}, {"name": "冷房能力", "unit": "kW", "compare": "text"}]
+    res = run(rc.fill_entity({"name": "東芝 大清快", "aliases": [], "evidence": []}, attrs, "q", complete, web2, fetch2, "d"))
+    assert res["cells"]["価格"]["value"] == "198000" and res["cells"]["冷房能力"]["value"] == "2.8"
+    assert asked[0] == ["価格", "冷房能力"] and asked[-1] == ["冷房能力"]      # 2 回目は足りない項目だけ
+    assert any("本文に対象の名前が無い" in e and "s0.test" in e for e in res["errors"])
+
+
+def test_pair_check_is_applied_only_when_unit_is_a_pair():
+    pool = [{"title": "EU AI Act の概要", "snippet": "欧州連合の規制"}]
+    items = [{"name": "EU AI Act", "aliases": [], "evidence": [1]}]
+    stats = {"candidates": 0, "dropped_no_evidence": 0}
+    assert len(rc._verified(items, pool, stats)) == 1                          # 組でなければ名前の一致でよい
+    # 組（親の名 子の名）は、両方が同じ結果に出ること
+    pair = [{"name": "Acme Foo", "aliases": [], "evidence": [1]}]
+    assert rc._verified(pair, [{"title": "Acme の話", "snippet": "Foo は別の会社"}], dict(stats), paired=True)
+    assert not rc._verified(pair, [{"title": "Acme の話", "snippet": "Bar"}], dict(stats), paired=True)
+
+
+def _discovery_complete(rounds_new, scope=None, calls=None):
+    """検索の回ごとに新しい名前を出す偽の LLM（rounds_new[i]=i 回目の名寄せの結果の名前の並び）。"""
+    state = {"merge": 0}
+
+    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
+        sysmsg, user = messages[0]["content"], messages[-1]["content"]
+        if calls is not None:
+            calls.append(response_format and response_format.get("name"))
+        if sysmsg == rc.SCOPE_SYSTEM:
+            return json.dumps(scope or {"kind": "k", "unit": "国・地域", "unit_reason": "規制は国ごとに違う", "constraint": "", "paired": False,
+                                         "one_per_parent": False, "queries": ["a b", "c d", "e f"]})
+        if sysmsg == rc.NEWQ_SYSTEM:
+            return json.dumps({"queries": [f"新 {state['merge']} {i}" for i in range(3)]})
+        if sysmsg.startswith("検索結果の一覧から"):
+            names = rounds_new[min(state["merge"], len(rounds_new) - 1)]
+            state["merge"] += 1
+            nums = [int(x.split("]")[0][1:]) for x in user.split("\n") if x.startswith("[")]
+            return json.dumps({"entities": [{"name": n_, "aliases": [], "evidence": [nums[0]]} for n_ in names]})
+        if sysmsg.startswith("候補の一覧から"):
+            return "{}"
+        return "{}"
+    return complete
+
+
+def _web_named(names):
+    async def web3(q, limit):
+        return [{"title": " ".join(names), "url": f"https://r.test/{abs(hash(q))}/{i}", "snippet": " ".join(names) + " の規制"} for i in range(3)]
+    return web3
+
+
+def test_discovery_stops_when_new_searches_add_no_new_entities_and_records_saturation():
+    names = ["日本", "米国", "EU"]
+    entities, scope, stats = run(rc.pick_entities("生成 AI 規制を比べて", _discovery_complete([["日本", "米国"], ["EU"], ["EU", "日本"]]), _web_named(names), 8, lambda *a, **k: None))
+    assert [e["name"] for e in entities][:3] and set(e["name"] for e in entities) == {"日本", "米国", "EU"}
+    assert stats["saturated"] is True and stats["stopped_by"] == "saturated" and stats["new_per_round"] == [2, 1, 0]
+    assert scope["unit"] == "国・地域" and scope["unit_reason"] and scope["paired"] is False        # 単位と理由を scope に残す
+
+
+def test_discovery_stops_at_upper_limit_n():
+    names = ["A国", "B国", "C国", "D国"]
+    entities, _scope, stats = run(rc.pick_entities("q", _discovery_complete([names]), _web_named(names), 3, lambda *a, **k: None))
+    assert len(entities) == 3 and stats["stopped_by"] == "max_n" and stats["saturated"] is False
+
+
+def test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call():
+    seen = []
+
+    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
+        seen.append(messages[-1]["content"])
+        return await _discovery_complete([["日本"]], scope={"kind": "k", "unit": "製品の系列", "unit_reason": "r", "constraint": "最新の主力",
+                                                           "paired": True, "one_per_parent": True, "queries": ["a", "b", "c"]})(messages, max_tokens=max_tokens, response_format=response_format)
+
+    _e, scope, _s = run(rc.pick_entities("q", complete, _web_named(["日本"]), 8, lambda *a, **k: None))
+    assert scope["constraint"] == "最新の主力" and scope["paired"] and scope["one_per_parent"]
+    assert any("行の単位: 製品の系列" in x and "絞り: 最新の主力" in x and "親の名 子の名" in x for x in seen)
+
+
+def test_sparse_rows_are_dropped_from_the_table_and_recorded():
+    async def web4(q, limit):
+        return [{"title": "A国 B国 C国 の規制", "url": f"https://r.test/{abs(hash(q))}", "snippet": "A国 B国 C国"}]
+
+    async def fetch4(url, limit):
+        return "A国 B国 C国 の規制。A国 罰則 100万円。A国 施行 2025年。B国 罰則 100万円。B国 施行 2025年。" + "補足。" * 40
+
+    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
+        sysmsg, user = messages[0]["content"], messages[-1]["content"]
+        if sysmsg == rc.SCOPE_SYSTEM:
+            return json.dumps({"kind": "k", "unit": "国", "unit_reason": "r", "constraint": "", "paired": False, "one_per_parent": False, "queries": ["a", "b", "c"]})
+        if sysmsg.startswith("検索結果の一覧から"):
+            return json.dumps({"entities": [{"name": n_, "aliases": [], "evidence": [1]} for n_ in ("A国", "B国", "C国")]})
+        if sysmsg == rc.ATTR_SYSTEM:
+            return json.dumps({"attributes": [{"name": "罰則", "unit": "", "compare": "text"}, {"name": "施行", "unit": "", "compare": "text"}], "include_date_price": False})
+        if sysmsg == rc.EXTRACT_SYSTEM and ("対象: A国" in user or "対象: B国" in user):
+            who = "A国" if "対象: A国" in user else "B国"
+            return json.dumps({"cells": [{"attribute": "罰則", "value": "100万円", "unit": "", "source": 1, "quote": f"{who} 罰則 100万円", "as_of": ""},
+                                         {"attribute": "施行", "value": "2025年", "unit": "", "source": 1, "quote": f"{who} 施行 2025年", "as_of": ""}]})
+        return json.dumps({"cells": []})
+
+    res = run(rc.run_compare("q", complete=complete, web_search=web4, page_fetch=fetch4))
+    assert res["table"]["entities"] == ["A国", "B国"] and res["stats"]["dropped_sparse_entities"] == ["C国"]
