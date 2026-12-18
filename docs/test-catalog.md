@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 464 ファイル、5368 テスト（目的の未記入 8 ファイル）
+- backend: 464 ファイル、5368 テスト（目的の未記入 7 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -4120,7 +4120,7 @@
 
 ### backend/tests/test_model_intake.py
 
-目的: **未記入**
+目的: モデルの取り込み（intake）の安全の試験: 変わっていないファイルだけを再利用し、止めたファイルは動かさず、リンクをたどらず、走査中の差し替えを断る。
 
 - `test_reuse_only_unchanged_files`
 - `test_blocked_file_is_not_moved_and_registration_is_not_written`
@@ -9387,7 +9387,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 686・試験 5945・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 686・試験 5945・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
