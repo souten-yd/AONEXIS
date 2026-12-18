@@ -635,7 +635,7 @@ def _unwrap_ddg(href: str) -> str:
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
-                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False) -> list[dict]:
+                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
@@ -652,6 +652,8 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         params: dict = {"q": query, "format": "json"}
         if categories:
             params["categories"] = categories
+        if engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
+            params["engines"] = engines
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         if pageno > 1:
