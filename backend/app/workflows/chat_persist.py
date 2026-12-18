@@ -1908,6 +1908,22 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                  user_ids=[job.owner_user_id] if job.owner_user_id else [], cooldown=3600)
 
             _steer_targets[assistant_id] = steer
+
+            async def stall_probe() -> str:
+                """自動更新の安全網へ、この回の本当の状態を答える（active=serve が動かしている・idle=動いていない・
+                waiting_user=利用者の許可や答えを待っている・unknown=分からない）。分からない・待っているときは中断させない。"""
+                if any(p.get("status") == "pending" for p in permissions) \
+                        or any(t.get("name") == "question" and t.get("status") == "running" for t in tools):
+                    return "waiting_user"
+                try:
+                    return "active" if await chat_server.session_is_active(server, session_id) else "idle"
+                except Exception:  # noqa: BLE001 - 確かめられなければ待つ
+                    return "unknown"
+
+            async def stall_interrupt() -> None:
+                await chat_server.interrupt(server, session_id)
+
+            job.stall_probe, job.stall_interrupt = stall_probe, stall_interrupt
             # 添付した画像は OpenCode の発言に付ける（OpenCode が画像を読めるモデルへそのまま渡す）
             await check_code_owner()
             image_files = await asyncio.to_thread(_image_files, conv_id, selected_attachments,

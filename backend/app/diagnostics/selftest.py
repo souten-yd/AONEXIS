@@ -476,6 +476,17 @@ def _guard_redactions():
 DEVIATION_WARN = 3
 
 
+def _stalled_jobs():
+    """止まったように見える Job（1 時間以上イベントが無い OpenCode のチャット）。本番の自動更新を待たせる（2026-12-18）。"""
+    from app.maintenance import auto_update
+
+    found = auto_update.stalled_chat_jobs(min_silent=auto_update.STALLED_ACTIVE_SECONDS)
+    if not found:
+        return True, "止まったように見える Job なし"
+    names = "・".join(f"{title}（{span}イベント無し）" for _, title, span in found[:3])
+    return "warn", f"要対応: {names}。自動更新は、OpenCode が動いていなければ自動で閉じます（利用者の許可待ちは閉じません）"
+
+
 CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
@@ -484,6 +495,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("道具の呼び出しの文字", _chat_tool_text),
           ("OpenCode のアクションリスト", _opencode_todos),
           ("OpenCode の裏のエージェント", _opencode_background),
+          ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
           ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
