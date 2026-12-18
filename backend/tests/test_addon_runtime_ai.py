@@ -516,3 +516,131 @@ def test_strata_ai_target_uses_preference_after_capability_and_loaded_filters(mo
     rows[0]['loaded'] = False
     rows[1]['vision'] = 'off'
     assert ai_gateway._strata_target('vision.analyze').model == 'first'
+
+
+@pytest.mark.parametrize('endpoint', ['complete', 'stream'])
+def test_provenance_selection_waits_for_ensure_ready_when_model_is_stopped(runtime_ai_api, monkeypatch, endpoint):
+    """目的: 止まっているモデル（Strata の起動の記録がまだ無い等）で configured が先に失敗しても、
+    モデルを起こす処理（ensure_ready）まで進み、起こしたあとで構成を取り直して証明を返すこと。
+    根拠: 2026-12-19 configured が最初に断るため、モデルが起こされず常に 502（LLM が応答しません）だった。"""
+    from app.addon_runtime import ai
+    from app.models_mgmt import gateway, local_llm
+    from app.models_mgmt.ai_gateway import AITargetUnavailable
+    from app.models_mgmt.runtime_provider import RuntimeChunk
+    client, headers, provider = runtime_ai_api
+    target = AITarget('http://127.0.0.1:18080/v1', 'private-alias', True)
+    monkeypatch.setattr(ai, 'resolve_ai_target', lambda _: asyncio.sleep(0, result=target))
+    monkeypatch.setattr(ai, 'require_local_target', lambda _: None)
+    started = []
+
+    def configured(_):
+        if not started:
+            raise AITargetUnavailable('Strata launch record does not exist yet')
+        return 'selected'
+    monkeypatch.setattr(ai.generation_provenance, 'configured', configured)
+    proof = dict(model_ref='a'*64, runtime_ref='b'*64, execution_policy='local_only', revision_kind='host_process_file_metadata_v1')
+    monkeypatch.setattr(ai.generation_provenance, 'capture', lambda target, expected: proof if expected == 'selected' else 1 / 0)
+
+    async def acquire(*args): return object(), 'lease', object()
+    async def release(*args): pass
+    async def ensure_ready(*a, **kw):
+        started.append(True)
+        return True
+    async def stream(request):
+        provider.requests.append(request)
+        yield RuntimeChunk('content', content='synthetic answer')
+    monkeypatch.setattr(gateway, '_acquire_gateway_lease', acquire)
+    monkeypatch.setattr(gateway, '_release_gateway_lease', release)
+    monkeypatch.setattr(local_llm, 'ensure_ready', ensure_ready)
+    provider.stream_chat = stream
+    response = client.post(f'/api/v1/addon-runtime/fake-addon/ai/{endpoint}', headers=headers,
+        json={'capability': 'text.generate', 'local_only': True, 'require_provenance': True,
+              'messages': [{'role': 'user', 'content': 'private synthetic input'}]})
+    assert started == [True] and response.status_code == 200
+    if endpoint == 'complete':
+        assert response.json()['provenance'] == proof
+
+
+# ---- Add-on がモデルを選ぶ口（model・GET /ai/models）----
+_PICK = [
+    dict(alias='maya-x', runtime='maya-s', role='llm', loaded=False, base_url='http://127.0.0.1:18103/v1', port=18103,
+         model_path='/secret/path/maya', ctx_size=65536, display_name='Maya X'),
+    dict(alias='strata-q', runtime='strata', role='llm', loaded=True, base_url='http://127.0.0.1:18151/v1', port=18151,
+         model_path='/secret/path/q', ctx_size=262144, family='qwen4-35b-a3b', vision='on'),
+    dict(alias='table-vlm', runtime='sly-radiance', role='llm', doc_vlm=True, base_url='http://127.0.0.1:18140/v1', port=18140,
+         model_path='/secret/path/t', ctx_size=16384),
+]
+
+
+def _call(client, headers, path, **json):
+    return client.post(f'/api/v1/addon-runtime/fake-addon/ai/{path}', headers=headers,
+                       json={'capability': 'text.generate', 'messages': [{'role': 'user', 'content': 'x'}], **json})
+
+
+def test_models_list_exposes_no_path_pid_or_port(runtime_ai_api, monkeypatch):
+    """目的: Add-on へ渡す一覧に、表示名・alias・runtime・起動中か・思考/画像の対応・文脈だけを出し、パス・PID・ポートを漏らさない。
+    根拠: 利用者「ControlDeck で使える LLM はなんでも使えるように」（2026-12-19）。内部の置き場所は Add-on に要らない。"""
+    from app.models_mgmt import local_llm
+    client, headers, _ = runtime_ai_api
+    monkeypatch.setattr(local_llm, 'list_instances', lambda **kw: [dict(i) for i in _PICK])
+    response = client.get('/api/v1/addon-runtime/fake-addon/ai/models', headers=headers)
+    assert response.status_code == 200
+    rows = response.json()['models']
+    assert [r['alias'] for r in rows] == ['maya-x', 'strata-q']          # 文書専用の VLM は出さない
+    assert rows[1]['loaded'] is True and rows[1]['vision'] is True and rows[1]['thinking'] is True
+    assert rows[0]['display_name'] == 'Maya X' and rows[1]['context_tokens'] == 262144
+    assert '/secret' not in response.text and '18103' not in response.text and 'port' not in response.text
+
+
+def test_chosen_alias_is_started_and_called(runtime_ai_api, monkeypatch):
+    """目的: model で選んだ alias が、既定の選択ではなくそのモデルで、既存の受け入れ（ensure_ready）を通って呼ばれる。"""
+    from app.models_mgmt import gateway, local_llm
+    from app.models_mgmt import ai_gateway
+    client, headers, provider = runtime_ai_api
+    monkeypatch.setattr(local_llm, 'find', lambda alias: next((dict(i) for i in _PICK if i['alias'] == alias), None))
+    monkeypatch.setattr(ai_gateway, 'require_local_target', lambda target: None)
+    from app.addon_runtime import ai as addon_ai
+    monkeypatch.setattr(addon_ai, 'require_local_target', lambda t: None)
+    started = []
+    async def acquire(*a): return object(), 'lease', object()
+    async def release(*a): pass
+    async def ensure_ready(alias, **kw):
+        started.append(alias)
+        return True
+    monkeypatch.setattr(gateway, '_acquire_gateway_lease', acquire)
+    monkeypatch.setattr(gateway, '_release_gateway_lease', release)
+    monkeypatch.setattr(local_llm, 'ensure_ready', ensure_ready)
+    response = _call(client, headers, 'complete', model='maya-x')
+    assert response.status_code == 200, response.text
+    assert started == ['maya-x'] and provider.requests[-1].model == 'maya-x'
+    assert provider.requests[-1].base_url == 'http://127.0.0.1:18103/v1'
+
+
+@pytest.mark.parametrize('alias,status', [('cloud:gpt', 400), ('no-such', 400), ('table-vlm', 400)])
+def test_unregistered_cloud_or_doc_alias_is_refused(runtime_ai_api, monkeypatch, alias, status):
+    from app.models_mgmt import local_llm
+    client, headers, provider = runtime_ai_api
+    monkeypatch.setattr(local_llm, 'find', lambda a: next((dict(i) for i in _PICK if i['alias'] == a), None))
+    n = len(provider.requests)
+    response = _call(client, headers, 'complete', model=alias)
+    assert response.status_code == status and alias in response.text
+    assert len(provider.requests) == n
+
+
+def test_alias_not_verifiable_as_local_is_403(runtime_ai_api, monkeypatch):
+    from app.models_mgmt import local_llm
+    client, headers, provider = runtime_ai_api
+    monkeypatch.setattr(local_llm, 'find', lambda a: next((dict(i) for i in _PICK if i['alias'] == a), None))
+    response = _call(client, headers, 'complete', model='maya-x')   # /secret/path/maya は実在しない
+    assert response.status_code == 403 and 'maya-x' in response.text and '/secret' not in response.text
+
+
+def test_vision_needs_a_vision_model(runtime_ai_api, monkeypatch):
+    from app.models_mgmt import local_llm
+    client, headers, _ = runtime_ai_api
+    monkeypatch.setattr(local_llm, 'find', lambda a: next((dict(i) for i in _PICK if i['alias'] == a), None))
+    png = 'data:image/png;base64,' + __import__('base64').b64encode(b'x').decode()
+    response = client.post('/api/v1/addon-runtime/fake-addon/ai/complete', headers=headers, json={
+        'capability': 'vision.analyze', 'model': 'maya-x',
+        'messages': [{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': png}}]}]})
+    assert response.status_code == 400

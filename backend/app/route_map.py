@@ -338,7 +338,9 @@ ROUTES: tuple[Route, ...] = (
           "識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ"),
     Route("llm-addon-ai", "addons", "ai_gateway", "api", "Add-on からの AI 利用（ローカル専用・Add-on のトークン）",
           ("auth", "local_only", "loopback"),
-          _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py"), "llm",
+          _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py", "models_mgmt/generation_provenance.py", "models_mgmt/unit_provenance.py", "models_mgmt/strata_provenance.py"), "llm",
+          "Add-on は GET …/ai/models で選べる手元の LLM（表示名・alias・runtime・起動中か・思考と画像の対応・文脈。パス・PID・ポートは出さない）を引き、complete・stream の任意の model（alias）で名指しできる。登録済み・手元（require_local_target）・Host 管理だけ通し、未登録・クラウドは 400、手元と確認できないものは 403。起動は既定の選択と同じ admission・ensure_ready。"
+          "生成の証明（require_provenance）は系列・ランタイムごとの表（llama.cpp・Strata は argv まで、Maya-S・Radiance・Sly-Radiance は unit の cgroup・LISTEN・ファイルのダイジェスト＝revision_kind host_unit_file_metadata_v1、models_mgmt/unit_provenance.py）。"
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"

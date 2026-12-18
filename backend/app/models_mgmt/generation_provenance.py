@@ -49,6 +49,9 @@ def _configured(target: AITarget) -> ConfiguredIdentity:
     if target.model in strata_gateway._read():
         from app.models_mgmt import strata_provenance
         return strata_provenance.configured(target)
+    from app.models_mgmt import unit_provenance
+    if unit_provenance.handles(target.model):
+        return unit_provenance.configured(target)
     require_local_target(target)
     instance = llama.get_instance(target.model)
     files = {'--model': _file(instance['model_path'], gguf=True), '--executable': _file(llama.server_path())}
@@ -90,6 +93,9 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None = None) -> dic
         if target.model in strata_gateway._read():
             from app.models_mgmt import strata_provenance
             return strata_provenance.capture(target, expected)
+        from app.models_mgmt import unit_provenance
+        if unit_provenance.handles(target.model):
+            return unit_provenance.capture(target, expected)
         current = configured(target)
         if expected is not None and current != expected:
             raise AITargetUnavailable('local generation configuration changed')

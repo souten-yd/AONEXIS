@@ -9,6 +9,13 @@
 
 ---
 
+## [解決] Strata の既定モデル（Qwen4 など）で local_only＋provenance が必ず 502 になる（急ぎ・2026-12-19）
+- 経緯: TaleForge が local_only かつ provenance 必須で ai.inference を呼ぶと、既定の LLM（qwen4-strata-balanced）で必ず 502（利用者には「LLM が応答しません」）。
+- 原因: `strata_provenance.configured` が `family != 'qwen'` を断る（Qwen4・Inkling・Unsloth など旧 qwen 以外は全て）。かつ `ai.py` が admission・ensure_ready より前に configured を呼ぶため、止まったモデルが起こされなかった。
+- 対処: 対象のファイルとエンジンを、系列の決め打ちをやめて Strata の起動の記録（launch/cd-<alias>.json）と engine-component.json（components/engine と shapes/<shape>/engine）から解決。capture は起動の記録が宣言した各パスと実行中の argv の一致、記録に無いパスを開いていないこと、ループバックの LISTEN、unit の cgroup を確かめる。起動の記録がまだ無い・古いときは、ensure_ready の後で構成を取り直す。診断「生成の証明（Strata）」を追加。
+- 次の手: 初回起動前のモデルでは、一度起動するまで記録が無い（起動後に取れる。診断は警告にしない）。
+- 担当: Claude
+
 ## [対応中] 本体が GIL を握ったまま止まり、stack を残さず watchdog に ABRT される（根本・2026-12-19）
 - 経緯: 2026-12-18 23:27:33 と 23:38:24 に `control-deck-web` が `Watchdog timeout (limit 30s)` で ABRT。終了処理中ではなく稼働中。
 - 分かったこと: 23:27 は 12 秒で動くはずの Python の見張り（`_stall_watcher`）が 24.3 秒後にやっと記録し、stack は出なかった。23:38 は見張りの記録も出ていない。見張りの thread が GIL を取れなかった＝主 thread が C の処理の中で GIL を握ったまま止まっていた、と見る。どちらも直前に USB（cdc_acm）の抜き差しがあったが、抜き差しは他にも 10 回あって落ちていないので原因とは決めない。
