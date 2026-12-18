@@ -62,5 +62,34 @@
     "publisher_keys": [
       "g4c486WbOPjVYuwtkMLxqriGlolip0Tfen2E262+PC0="
     ]
+  },
+  "tale-forge": {
+    "name": "TaleForge",
+    "kind": "release-bundle",
+    "route_gated": true,
+    "summary": "文字の小説を、ナレーターの声で章つきの音声ブック（M4B）にするControlDeck Add-on。本は手元の機械の外へ出さない",
+    "release_metadata_url": "https://api.github.com/repos/souten-yd/ControlDeckTaleForge/releases/latest",
+    "artifact_name": "control-deck-tale-forge-{version}-{platform}-{arch}.tar.gz",
+    "addon_id": "tale-forge",
+    "allowed_host_capabilities": [
+      "context.read",
+      "theme.read",
+      "route.open",
+      "files.pick",
+      "files.export",
+      "jobs.read",
+      "jobs.write",
+      "notifications.show",
+      "ai.inference"
+    ],
+    "max_download_bytes": 536870912,
+    "max_expanded_bytes": 1073741824,
+    "smoke_timeout_sec": 120,
+    "provision_timeout_sec": 600,
+    "retain_versions": 2,
+    "preview": false,
+    "publisher_keys": [
+      "Vh8t6qlzwVy9qujYYIBldXQIeo7FSPwke3HCryQ2zwI="
+    ]
   }
 }

@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1055 本、ファイル: 1076 件、資料: 120 件、オプション機能: 33 件、ルートマップのルート: 200 本
+- 機能: 36 件、画面: 31 本、API: 1055 本、ファイル: 1076 件、資料: 120 件、オプション機能: 34 件、ルートマップのルート: 200 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 20・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -378,7 +378,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 試験（backend 36 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_delegation.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_llm_admission.py`、`test_localhost_access.py`、`test_opencode_dev_tools.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_project_lab_cast.py`、`test_runpod_lifecycle.py`
 - 資料: `docs/PLAN-agent-production-tools.md`、`docs/addon-agent-tool-writing.md`、`docs/addon-failure-job-context-20260923.md`、`docs/addon-local-only-ai.md`、`docs/addon-local-retrieval-ai.md`、`docs/addon-ux-guidelines.md`、`docs/design-addon-platform-v2.md`、`docs/plugin-sdk.md`
 - ルートマップ（28 本）: `ui-api-features`、`llm-addon-ai`、`project-lab-cast-addons`、`addon-delegation`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-board`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-project-cast`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-box-inputs`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
-- オプション機能: `media-forge`、`sonic-forge`
+- オプション機能: `media-forge`、`sonic-forge`、`tale-forge`
 
 ### Diagnostics（`diagnostics`）
 
