@@ -10,6 +10,7 @@ import { projectLabApi } from "../../api/projectLab";
 import { uploadIrodoriReference, setIrodoriReference, getSpeechEngines, installSpeechEngine, uninstallSpeechEngine, saveSpeechSettings, selectSpeechEngine, synthesizeSpeech,
   type InputFilter, type SpeechEngine, type SpeechEngines, type SpeechKind, type SpeechSettings } from "../../api/speech";
 import { Toggle } from "./formControls";
+import { SpeechUpdatesBar } from "./SpeechUpdatesBar";
 import { useAuth, useToasts } from "../../stores";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
 
@@ -76,6 +77,7 @@ export function SpeechEnginesPanel() {
       <p className="px-0.5 text-xs leading-relaxed text-zinc-500">
         AI チャットの音声入力（ASR）と読み上げ（TTS）に使うエンジンです。どちらも CPU で動き、GPU は使いません。
       </p>
+      <SpeechUpdatesBar canManage={manage} />
       {(["asr", "tts"] as const).map((kind) => {
         const engines = data.engines.filter((e) => e.kind === kind);
         const chosen = data.selected[kind];
@@ -132,6 +134,10 @@ function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }
         <div className="min-w-0 flex-1 basis-40">
           <p className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
             <span className="min-w-0 break-words">{engine.name}</span>
+            {engine.update && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                title={engine.update.components.map((c) => c.label).join("、")} data-speech-update-badge>新しい版</span>
+            )}
             {chosen && <span className="rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300">使用中</span>}
           </p>
           <p className="text-xs text-zinc-500">{engine.summary}</p>
