@@ -51,13 +51,13 @@ def make_complete(calls=None, bad_quote=False, children=True):
         if name == "research_concepts_note":
             if "調べる概念: ジョセフソン接合" in user:
                 return json.dumps({"facts": [{"kind": "mechanism", "text": "超伝導体の間の薄い絶縁体をクーパー対が通り抜ける", "source": 1,
-                                              "quote": "クーパー対がトンネル効果で絶縁層を通り抜ける" if not bad_quote else "存在しない文です"},
+                                              "quote": "クーパー対がトンネル効果で絶縁層を通り抜ける"},
                                              {"kind": "definition", "text": "作り話の事実", "source": 1, "quote": "本文に無い抜き書き"}],
-                                   "link": {"relation": "uses", "explanation": "量子コンピュータの量子ビットはジョセフソン接合を使う", "source": 1,
+                                   "link": {"related": True, "relation": "uses", "explanation": "量子コンピュータの量子ビットはジョセフソン接合を使う", "source": 1,
                                             "quote": "薄い絶縁体を挟んだ構造" if not bad_quote else "でたらめな引用"},
                                    "children": ["トンネル効果", "ジョセフソン接合"] if children else []})
             return json.dumps({"facts": [{"kind": "definition", "text": "障壁を確率的に通り抜ける現象", "source": 1, "quote": "一定の確率で通り抜ける現象である"}],
-                               "link": {"relation": "explained_by", "explanation": "接合の動作はトンネル効果で説明される", "source": 1, "quote": "波動関数のしみ出しにより"},
+                               "link": {"related": True, "relation": "explained_by", "explanation": "接合の動作はトンネル効果で説明される", "source": 1, "quote": "波動関数のしみ出しにより"},
                                "children": ["波動関数"]})
         return "{}"
     return complete
@@ -166,3 +166,15 @@ def test_deep_research_default_and_protected_do_not_dig():
     prot = _deep(style="dig", allowed=False)
     assert prot["research"]["dig"]["skipped_reason"] == "protected" and "根っこまで" not in prot["report"]
     assert prot["research"]["budget"]["after"]["rounds"] == prot["research"]["budget"]["before"]["rounds"]       # 動かさないなら周回も減らさない
+
+
+def test_concept_without_relation_in_sources_is_not_in_graph():
+    base = make_complete()
+
+    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
+        if "調べる概念: トンネル効果" in messages[-1]["content"]:
+            return json.dumps({"facts": [], "link": {"related": False, "relation": "uses", "explanation": "", "source": 1, "quote": ""}, "children": []})
+        return await base(messages, max_tokens=max_tokens, response_format=response_format)
+
+    res = _dig(complete=complete, depth=2, max_concepts=3)
+    assert [n["name"] for n in res["graph"]["nodes"]] == ["ジョセフソン接合"] and res["stats"]["unrelated"] == ["トンネル効果"]

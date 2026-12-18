@@ -42,6 +42,7 @@ MIN_QUOTE, MAX_QUOTE = 4, 240
 
 # 辺の向きは、上の層（from）から下の層（to）へ。種類は上の層から見た言い方。
 RELATIONS = {"uses": "使う", "rests_on": "の上に成り立つ", "limited_by": "が限界を決める", "explained_by": "で説明される"}
+SENTENCE = {"uses": "{a}は{b}を使う", "rests_on": "{a}は{b}の上に成り立つ", "limited_by": "{b}が{a}の限界を決める", "explained_by": "{a}は{b}で説明される"}
 KIND_LABEL = {"definition": "定義", "mechanism": "仕組み", "role": "上の層での効き方"}
 
 _STR = {"type": "string", "maxLength": 250}
@@ -54,8 +55,8 @@ NOTE_SCHEMA = obj({
     "facts": {"type": "array", "maxItems": 5, "items": obj({
         "kind": {"type": "string", "enum": list(KIND_LABEL)}, "text": _STR, "source": {"type": "integer"},
         "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["kind", "text", "source", "quote"])},
-    "link": obj({"relation": {"type": "string", "enum": list(RELATIONS)}, "explanation": _STR, "source": {"type": "integer"},
-                 "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["relation", "explanation", "source", "quote"]),
+    "link": obj({"related": {"type": "boolean"}, "relation": {"type": "string", "enum": list(RELATIONS)}, "explanation": _STR, "source": {"type": "integer"},
+                 "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["related", "relation", "explanation", "source", "quote"]),
     "children": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 40}},
 }, ["facts", "link", "children"])
 
@@ -70,10 +71,10 @@ NOTE_SYSTEM = (
     "facts=その概念の定義・仕組み・上の層でどう効いているか（kind=definition・mechanism・role。各 1 文・合わせて 2〜5 件）。"
     "text は本文の内容を言い直した 1 文、quote は根拠になる本文中の語句を、一字も変えずにそのまま抜き書きしたもの（4〜240 字）、source=その本文の番号。"
     "本文に書かれていないことは書かない（推測で足さない）。"
-    "link=上の層（親の概念）との関係を 1 つ。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
+    "link=上の層（親の概念）との関係を 1 つ。related=資料の本文に、この概念と上の層の関係が書かれているなら true・書かれていない（別の意味の語・無関係な分野の話）なら false（false のときは他の欄を空にしてよい）。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
     "limited_by（この概念が上の層の限界を決める）・explained_by（上の層の挙動はこの概念で説明される）のどれか。"
     "explanation=上の層とこの概念のつながりを 1 文で（『上の層』『この概念』の名前を使う）、quote と source は同じく本文からの抜き書きと番号。"
-    "children=この概念を理解するのにさらに下の層で掘る価値のある概念（0〜3・無ければ空。既に挙がっている概念は除く）。JSON だけを返す。"
+    "children=資料の本文が、この概念の前提・土台として挙げている概念（0〜3・無ければ空。本文に出てこない概念を足さない。既に挙がっている概念は除く）。JSON だけを返す。"
 )
 
 PREFERRED_WORDS = re.compile(r"教科書|解説|総説|入門|講義|レビュー|基礎|原理|仕組み|とは|tutorial|textbook|review|introduction|overview|lecture|explained|primer|survey|handbook|encyclop", re.I)
@@ -259,7 +260,9 @@ async def research_concept(concept: dict, parent: str, root: str, query: str, ta
             else:
                 rec["unsupported"] += 1
     link = note.get("link")
-    if isinstance(link, dict) and link.get("relation") in RELATIONS and _clean(link.get("explanation")):
+    if isinstance(link, dict) and link.get("related") is False:
+        stats["unrelated"].append(name)         # 資料が上の層との関係を書いていない（別の意味の語など）。図に入れない
+    elif isinstance(link, dict) and link.get("relation") in RELATIONS and _clean(link.get("explanation")):
         supported = ok(link)
         rec["link"] = {"relation": link["relation"], "explanation": _clean(link["explanation"], 250), "supported": supported,
                        "key": pages[link["source"] - 1]["key"] if supported else "", "quote": _clean(link.get("quote"), MAX_QUOTE) if supported else ""}
@@ -279,7 +282,7 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
     emit = emit or (lambda *a, **k: None)
     depth, cap = clamp_depth(depth), clamp_max(max_concepts)
     started = time.monotonic()
-    stats: dict[str, Any] = {"llm_calls": 0, "search_calls": 0, "fetches": 0, "unsupported": 0, "errors": [], "no_sources": [], "note_failed": [],
+    stats: dict[str, Any] = {"llm_calls": 0, "search_calls": 0, "fetches": 0, "unsupported": 0, "errors": [], "no_sources": [], "note_failed": [], "unrelated": [],
                              "depth": depth, "max_concepts": cap, "levels": []}
     reason = blocked()
     if reason:
@@ -331,7 +334,7 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
         if n["link"]:
             edges.append({"from": n["parent"], "to": n["name"], **n["link"]})
     # 事実に引いた資料も出典に入れる（link の根拠と同じ資料が多いので setdefault で重ねない）
-    nodes = [n for n in nodes if n["facts"] or n["link"]]      # 何も取れなかった概念は図に出さない（名前は stats.no_sources / note_failed に残る）
+    nodes = [n for n in nodes if n["link"] and (n["facts"] or n["link"]["supported"])]      # 上の層につながらない・何も取れなかった概念は図に出さない（名前は stats.no_sources / note_failed / unrelated に残る）
     stats["concepts"] = len(nodes)
     stats["elapsed_s"] = round(time.monotonic() - started, 1)
     stats["errors"] = stats["errors"][:30]
@@ -373,7 +376,7 @@ def render_markdown(graph: dict, number_of: dict[str, int], depth: int) -> str:
            "点線の矢印は、根拠となる抜き書きを本文で確かめられなかったつながりです。", "", render_mermaid(graph), "", "### つなぎ目の説明", ""]
     for e in graph["edges"]:
         cite = _cite(e["key"], number_of) if e["supported"] else "（出典未確認）"
-        out.append(f"- **{e['from']} → {e['to']}**（{e['from']}は{e['to']}{RELATIONS[e['relation']]}）: {e['explanation']}{cite}")
+        out.append(f"- **{e['from']} → {e['to']}**（{SENTENCE[e['relation']].format(a=e['from'], b=e['to'])}）: {e['explanation']}{cite}")
     out += ["", "### 各層の要点", ""]
     for n in graph["nodes"]:
         facts = [f for f in n["facts"] if _cite(f["key"], number_of)]
@@ -391,4 +394,4 @@ def record(res: dict) -> dict:
     return {"ran": bool(g), "skipped_reason": res.get("skipped_reason", ""), "root": g.get("root", ""),
             "concepts": [{"name": n["name"], "level": n["level"], "parent": n["parent"]} for n in g.get("nodes", [])],
             "edges": [{k: e[k] for k in ("from", "to", "relation", "supported")} for e in g.get("edges", [])],
-            "stats": {k: st.get(k) for k in ("llm_calls", "search_calls", "fetches", "unsupported", "elapsed_s", "depth", "max_concepts", "levels", "no_sources", "note_failed", "errors")}}
+            "stats": {k: st.get(k) for k in ("llm_calls", "search_calls", "fetches", "unsupported", "elapsed_s", "depth", "max_concepts", "levels", "no_sources", "note_failed", "unrelated", "errors")}}
