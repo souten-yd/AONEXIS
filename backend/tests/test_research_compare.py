@@ -44,12 +44,17 @@ async def fetch(url, limit):
     return PAGES.get(url, "エアコン比較の一覧ページ。東芝とダイキンが人気。" * 10)[:limit]
 
 
-def make_complete(*, bad_quote=False, ghost=True, calls=None):
-    async def complete(messages, **kw):
+def make_complete(*, bad_quote=False, ghost=True, calls=None, formats=None, unreadable=()):
+    async def complete(messages, *, max_tokens=0, response_format=None):
+        kw = {}
+        if formats is not None:
+            formats.append(response_format)
         sysmsg = messages[0]["content"]
         user = messages[-1]["content"]
         if calls is not None:
             calls.append(sysmsg[:12])
+        if response_format and response_format.get("name") in unreadable:
+            return "考え中…（思考だけで JSON が出ない返事）"
         if sysmsg == rc.SCOPE_SYSTEM:
             return json.dumps({"kind": "国内の家庭用エアコン", "queries": ["家庭用エアコン 比較 2026", "エアコン メーカー 最新"]})
         if sysmsg.startswith("検索結果の一覧から"):
@@ -184,3 +189,28 @@ def test_deep_research_auto_and_protected():
     prot = _deep(style="compare", allowed=False)
     assert prot["comparison"] is None and prot["research"]["compare"]["skipped_reason"] == "protected"
     assert _deep(style="survey", auto=True)["comparison"] is None      # 明示の survey が優先
+
+
+def test_every_json_call_passes_a_strict_json_schema_response_format():
+    """本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。"""
+    formats = []
+    _run(make_complete(formats=formats))
+    named = [f for f in formats if f]
+    assert {f["name"] for f in named} >= {"compare_scope", "compare_entities", "compare_attributes", "compare_extract"}
+    assert all(f["type"] == "json_schema" and f["strict"] is True and f["schema"]["additionalProperties"] is False for f in named)
+
+
+def test_unreadable_json_records_reason_and_uses_short_fallback_queries():
+    seen = []
+
+    async def spy_web(q, limit):
+        seen.append(q)
+        return await web(q, limit)
+
+    q = "日本で買える家庭用エアコン（6〜8畳）を東芝・ダイキンなど各社の最新主力機種で比較して。発売年・価格・冷房能力・省エネ性能・特徴を表で"
+    res = run(rc.run_compare(q, complete=make_complete(unreadable=("compare_scope", "compare_entities")), web_search=spy_web, page_fetch=fetch,
+                             seed_queries=["家庭用エアコン 最新モデル 比較"]))
+    assert res["skipped_reason"] == "no_entities"
+    assert any("compare_scope" in e and "JSON を読めませんでした" in e for e in res["stats"]["errors"])
+    assert any("compare_entities" in e for e in res["stats"]["errors"])
+    assert "家庭用エアコン 最新モデル 比較" in seen and all(len(x) <= 100 for x in seen)      # 問いの全文を検索語にしない

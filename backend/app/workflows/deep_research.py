@@ -1111,7 +1111,8 @@ async def run_deep_research(
         else:
             try:
                 cres = await rcmp.run_compare(query, complete=c_search, web_search=web_search, page_fetch=page_fetch,
-                                              emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=compare_n)
+                                              emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=compare_n,
+                                                  seed_queries=list(plan.search_queries))
             except Exception as exc:  # noqa: BLE001  表の段の失敗で調査全体を落とさない
                 cres = {"skipped_reason": f"error:{type(exc).__name__}", "table": None, "sources": [], "stats": {}}
             compare_record.update(skipped_reason=cres["skipped_reason"], stats=cres.get("stats"), scope=cres.get("scope"))
