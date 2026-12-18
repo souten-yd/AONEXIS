@@ -7,13 +7,29 @@
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from app.commander import resume, status
 
 TOKYO = ZoneInfo("Asia/Tokyo")
 NOW = datetime(2026, 11, 27, 20, 0, tzinfo=TOKYO)
+
+
+@pytest.fixture
+def tokyo_host_timezone(monkeypatch):
+    """CLI notices without an explicit timezone follow the system timezone."""
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "Asia/Tokyo")
+            time.tzset()
+            yield
+    finally:
+        # Exiting the context restores TZ; also restore libc's cached timezone.
+        time.tzset()
 
 
 def test_parse_claude_and_codex_reset_times():
@@ -32,7 +48,7 @@ def test_parse_claude_and_codex_reset_times():
     assert resume.parse_reset("rate limit exceeded", NOW) is None
 
 
-def test_parse_codex_time_only():
+def test_parse_codex_time_only(tokyo_host_timezone):
     """2026-12-07: Codex の「try again at 10:19 AM」（日付なし）が読めず、30 分ごとの再試行の予定（08:37）になっていた。"""
     assert resume.parse_reset("■ You've hit your usage limit. Upgrade to Pro … or try again at 10:19 PM.", NOW) == \
         datetime(2026, 11, 27, 22, 19, tzinfo=TOKYO)
@@ -192,7 +208,7 @@ def test_resume_message_console_then_global_then_default(admin_client, monkeypat
     assert commander_settings.resume_message() == "続けてください"
 
 
-def test_time_only_reset_still_sends_after_the_reset_passes(monkeypatch):
+def test_time_only_reset_still_sends_after_the_reset_passes(monkeypatch, tokyo_host_timezone):
     """目的: 「resets 2:50am」は、戻る時刻＋猶予を過ぎた見回りで送る（翌日へ延ばさない）。
     根拠: 2026-11-29 利用者「5 時間の上限が戻ったら自動で再開する機能が効いていなかった」。送る時刻に読み直すと
     「1 分前より前なら翌日」で翌日の 2:50 になり、Claude は一度も自動で再開できていなかった。"""
