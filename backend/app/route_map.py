@@ -884,8 +884,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
-          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "web_collector/egress.py"), "external",
-          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。自動は使われていない間だけ（busy_reasons）。"
+          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "web_collector/egress.py"), "external",
+          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。"
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
           "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
     Route("skills-fetch", "backend", "github", "egress",

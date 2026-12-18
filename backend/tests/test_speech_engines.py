@@ -286,7 +286,7 @@ def test_meanflow_reinstall_invalidates_readiness_after_preflight(speech_data, m
     from app.speech import irodori, supertonic
 
     root = irodori.root()
-    marker = root / f"verified-{irodori.SOURCE}-{irodori.REVISION}"
+    marker = root / f"verified-{irodori.SOURCE}-{irodori.irodori_files.REVISION}"
     for path in (root / "venv/bin/python", root / "mf/irodori_tts/inference_runtime.py", marker):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()

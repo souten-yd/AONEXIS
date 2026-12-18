@@ -16,7 +16,8 @@ from app.config import data_dir
 from app.jobs import service as jobs
 from app.security.offline import ensure_external_allowed
 from app.speech import supertonic
-from app.speech.irodori_files import FILES, MODEL, REVISION
+from app.speech import irodori_files
+from app.speech.irodori_files import FILES, MODEL
 from app.web_collector import egress
 
 ENGINE_ID = "irodori-mf"
@@ -46,7 +47,7 @@ def _targets() -> Iterator[tuple[Path, int, str, str]]:
 def ready() -> bool:
     r = root()
     return ((r / "venv/bin/python").is_file() and (r / "mf/irodori_tts/inference_runtime.py").is_file()
-            and (r / f"verified-{SOURCE}-{REVISION}").is_file()
+            and (r / f"verified-{SOURCE}-{irodori_files.REVISION}").is_file()
             and all(supertonic._size_ok(path, size) for path, size, _, _ in _targets()))
 
 
@@ -89,14 +90,49 @@ async def _stop() -> None:
         await process.wait()
 
 
-async def _start(r: Path) -> asyncio.subprocess.Process:
-    env = {"PATH": os.defpath, "HOME": str(r), "HF_HOME": str(r / "hf"), "HF_HUB_OFFLINE": "1",
+async def _start(r: Path, *, cwd: Path | None = None, hf: Path | None = None) -> asyncio.subprocess.Process:
+    """worker を起こす。cwd・hf は更新の評価のとき（入れ替える前の新しいモデルを、並べて置いた場所から試す）だけ渡す。"""
+    env = {"PATH": os.defpath, "HOME": str(r), "HF_HOME": str(hf or r / "hf"), "HF_HUB_OFFLINE": "1",
            "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "",
            "OMP_NUM_THREADS": "6", "TOKENIZERS_PARALLELISM": "false"}
     return await asyncio.create_subprocess_exec(
         str(r / "venv/bin/python"), "-I", str(Path(__file__).with_name("irodori_worker.py").resolve()),
-        cwd=r, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        cwd=cwd or r, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL)
+
+
+async def evaluate_synthesize(texts: list[str], *, cwd: Path, hf: Path, steps: int = 4) -> tuple[float, list[tuple[bytes, float]]]:
+    """更新の評価: 新しく起こした worker（cwd・hf の指す場所のモデル）で、文を順に合成する。実際の読み上げの worker
+    （_worker）とは別のプロセスで、終わったら止める。返す: (読み込み＋最初の 1 文の秒, [(WAV, 合成にかかった秒), ...])。
+    最初の文は読み込みを含むので別に数える（速さの比べには 2 文目以降を使う）。"""
+    r = root()
+    process = await _start(r, cwd=cwd, hf=hf)
+    out: list[tuple[bytes, float]] = []
+    try:
+        assert process.stdin and process.stdout
+        with tempfile.TemporaryDirectory(dir=r) as tmp:
+            for index, text in enumerate(["こんにちは。", *texts]):
+                output = Path(tmp) / f"{index}.wav"
+                request = {"text": text, "speed": 1.0, "steps": steps, "style": "", "output": str(output)}
+                started = time.monotonic()
+                async with asyncio.timeout(600):
+                    process.stdin.write(json.dumps(request).encode() + b"\n")
+                    await process.stdin.drain()
+                    if await process.stdout.readline() != b"ok\n" or not output.is_file():
+                        raise RuntimeError("Irodori の合成に失敗しました")
+                took = time.monotonic() - started
+                if index == 0:
+                    load = took
+                else:
+                    out.append((await asyncio.to_thread(output.read_bytes), took))
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await process.wait()
+    return load, out
 
 
 async def _generate(text: str, speed: float, steps: int, style: str, use_reference: bool) -> bytes:
@@ -154,7 +190,7 @@ async def _prepare(job: jobs.Job) -> None:
             raise ValueError("Irodori の保存先が不正です")
     # A previous verification no longer covers this runtime once setup starts
     # changing it. Keep the marker for preflight failures only.
-    marker = r / f"verified-{SOURCE}-{REVISION}"
+    marker = r / f"verified-{SOURCE}-{irodori_files.REVISION}"
     marker.unlink(missing_ok=True)
     if not (r / "mf/.git").exists():
         await run(None, "git", "init", "mf", cwd=r, timeout=30)
@@ -214,7 +250,7 @@ def start_install_job(owner: int) -> jobs.Job:
 async def uninstall() -> None:
     async with _gate:
         await _stop()
-        (root() / f"verified-{SOURCE}-{REVISION}").unlink(missing_ok=True)
+        (root() / f"verified-{SOURCE}-{irodori_files.REVISION}").unlink(missing_ok=True)
         runtime = root() / "venv"
         if runtime.exists():
             await asyncio.to_thread(shutil.rmtree, runtime)

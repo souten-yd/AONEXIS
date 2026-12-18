@@ -236,6 +236,10 @@ def _speech_updates():
     errors = [row["label"] for row in view["components"] if row["error"]]
     if errors:
         return "warn", f"新しい版の確認に失敗しました: {'、'.join(errors)}"
+    rejected = [f"{row['label']}（{(row['evaluation']['reasons'] or ['評価に落ちた'])[0][:80]}）" for row in view["components"]
+                if row["available"] and row["evaluation"] and not row["evaluation"]["ok"] and row["evaluation"]["version"] == row["latest"]]
+    if rejected:
+        return "warn", "新しい版は手元の評価に落ちたので入れていません（元の版で動いています）: " + "、".join(rejected)
     stale = view["checked_at"] and time.time() - view["checked_at"] > 3 * updates.CHECK_MAX_AGE
     news = [row["label"] for row in view["components"] if row["available"]]
     suffix = "（確認が 3 日以上前です）" if stale else ""
