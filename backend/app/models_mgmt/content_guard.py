@@ -40,6 +40,8 @@ K = 3
 SPAN = 60
 MIN_RUN = 40   # 3 指紋のかたまりに加え、平らにした本文でこの長さ以上の連続一致（同じ対角線の指紋の連なり）を 1 か所は要求する。
 #                公開の文の一般句（定型の英語・技術語の連なり・参考文献の型）は最長でも 18〜30 字。写しは数十〜数百字続く（2026-12-18 の診断）
+MIN_RUN_KNOWLEDGE = 60   # 自分の案件（case:）以外の守る資料（買った本・規格など）は、これ未満の連続一致なら断らず伏せて送る。検証の段が送る公開の本文（論文・企業の FAQ）が、守る本の定義文と 40〜46 字だけ重なって 502 になった（2026-12-18 実測）。伏せるので守る資料の本文は外へ出ない
+STRICT_PREFIX = "case:"   # 自分のアイデア・案件。常に MIN_RUN（40 字）で断る
 REDACT_PAD = 8   # 伏せる範囲の前後に足す余白（平らな字数）。窓の選び方で最初・最後の数字が指紋にならないぶんを覆う
 REDACT_MARK = "［伏せ］"
 RUN_GAP = N + W  # 同じ対角線の指紋どうしがこの間隔以内なら 1 つの連なりとみなす（1 字の置換・差し引かれた指紋をまたぐ）
@@ -205,7 +207,8 @@ class Index:
     def assess(self, text: str) -> "Assessment":
         """要求の本文の判定。
         - cluster: 同じ文書の指紋が SPAN 文字以内に K 個以上かたまって一致（散らばった一致＝同じ分野の決まり文句・語彙は数えない）。
-        - stop: かたまりに加え、送る本文と守る資料の連続一致が MIN_RUN 字以上（指紋の位置が同じ対角線＝要求の位置 − 資料の位置が
+        - stop: かたまりに加え、送る本文と守る資料の連続一致が MIN_RUN 字以上（自分の案件 case: 以外は MIN_RUN_KNOWLEDGE 字以上。
+          その間の長さは断らず伏せる）（指紋の位置が同じ対角線＝要求の位置 − 資料の位置が
           等しく、RUN_GAP 以内で連なる）。写しは数十字以上続くが、短い一般句を集めただけの一致は届かない。
         - ranges: stop が無いとき、かたまりの範囲（平らな本文の位置。最初の窓の始まりから最後の窓の終わりまでに前後 REDACT_PAD を足し、
           重なりは束ねる）。ここを伏せて送る（伏せた後はもう一度判定する）。"""
@@ -229,7 +232,10 @@ class Index:
         brk = (d_doc[1:] != d_doc[:-1]) | (d_d[1:] != d_d[:-1]) | (d_p[1:] - d_p[:-1] > RUN_GAP)
         starts = np.concatenate(([0], np.flatnonzero(brk) + 1))
         ends = np.concatenate((starts[1:], [len(d_p)])) - 1
-        long_docs = np.unique(d_doc[starts][(d_p[ends] - d_p[starts] + N) >= MIN_RUN])
+        run_len = d_p[ends] - d_p[starts] + N
+        strict = np.fromiter((self.refs[int(x)].startswith(STRICT_PREFIX) for x in d_doc[starts]), dtype=bool, count=len(starts))
+        need = np.where(strict, MIN_RUN, max(MIN_RUN, MIN_RUN_KNOWLEDGE))
+        long_docs = np.unique(d_doc[starts][run_len >= need])
         in_docs = u[np.isin(u[:, 0], docs_ok)]
         cluster = (int(len(in_docs)), int(len(docs_ok)))
         if len(long_docs):

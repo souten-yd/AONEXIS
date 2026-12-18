@@ -260,3 +260,36 @@ def test_gateway_redacts_a_short_hit_and_still_blocks_a_long_copy(knowledge, clo
     assert cg.redaction_summary()["spans"] >= 1
     blocked = _post(client, _request(secret[120:300]))
     assert blocked.status_code == 403 and len(cloud_store) == 1
+
+
+def test_verification_text_with_a_short_overlap_is_redacted_but_a_case_copy_or_long_copy_is_refused():
+    """検証の段は引用先の公開の本文を長く送る。それが守る本（買った本・規格）の定義文と 40〜59 字だけ重なっても断らず、その範囲を伏せて送る。
+    止めるもの: 自分の案件（case:）は 40 字から・守る本・規格も 60 字以上の連続一致は断る。何も当たらない本文は素通し。
+    根拠: 2026-12-18 評価（質 AB）。公開の企業 FAQ（46 字）と論文（40 字）が守る本と重なり、検証の段が 502 → LLM なしの判定に落ちた。"""
+    secret = _japanese(91, 600)
+    index = cg.build_index([("standards:1", secret), ("case:1", _japanese(92, 600))], builtin=False)
+    case_text = _japanese(92, 600)
+    public = _japanese(93, 300)
+    for n, expect_refused_for_book in ((48, False), (80, True)):
+        book = public[:100] + secret[100:100 + n] + public[100:200]
+        a = index.assess(book)
+        assert bool(a.stop[0]) is expect_refused_for_book, n
+        if not expect_refused_for_book:
+            assert a.ranges, "伏せる範囲がある"
+            new, spans, _chars = cg.redact_text(book, index)
+            assert spans and secret[100:100 + n] not in new
+            assert index.match(new)[0] == 0, "伏せた後にもう一度判定して当たらない"
+    # 自分の案件は 48 字の連続一致でも断る
+    assert index.assess(public[:100] + case_text[100:148] + public[100:200]).stop[0]
+    # 公開の文だけ（検証の段の通常の要求）は素通し
+    assert index.assess(public + _japanese(94, 4000)) == cg.Assessment()
+
+
+def test_gateway_sends_public_text_with_a_48_char_overlap_redacted(knowledge, cloud_store, client):
+    """検証の段の型: 公開の本文が守る資料と 48 字だけ重なる要求は 200 で、重なった範囲だけ伏せて送る（以前は 403 → 502）。"""
+    secret = _japanese(95, 600)
+    _add("standards", "std", secret)
+    overlap = secret[200:248]
+    ok = _post(client, _request("この出典で検証して", _japanese(96, 150) + overlap + _japanese(97, 150)))
+    assert ok.status_code == 200 and len(cloud_store) == 1
+    assert overlap not in cloud_store[0].content.decode() and cg.REDACT_MARK in cloud_store[0].content.decode()

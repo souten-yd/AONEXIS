@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 463 ファイル、5333 テスト（目的の未記入 8 ファイル）
+- backend: 463 ファイル、5335 テスト（目的の未記入 8 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -1862,6 +1862,8 @@
 - `test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are` — 年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。
 - `test_public_us_gov_standard_is_not_protected_but_purchased_standards_and_books_are` — 判定シート（入口の方針）が public・AI 利用可と決めた公開の米国政府の規格（FAA・DoD 配布区分 A）は守る対象から外す。
 - `test_gateway_redacts_a_short_hit_and_still_blocks_a_long_copy` — 連続一致が MIN_RUN 字に満たない当たり（短い一般句の集まり）は、断らず当たった範囲を ［伏せ］ にして送る。伏せた後にもう一度判定し、
+- `test_verification_text_with_a_short_overlap_is_redacted_but_a_case_copy_or_long_copy_is_refused` — 検証の段は引用先の公開の本文を長く送る。それが守る本（買った本・規格）の定義文と 40〜59 字だけ重なっても断らず、その範囲を伏せて送る。
+- `test_gateway_sends_public_text_with_a_48_char_overlap_redacted` — 検証の段の型: 公開の本文が守る資料と 48 字だけ重なる要求は 200 で、重なった範囲だけ伏せて送る（以前は 403 → 502）。
 
 ### backend/tests/test_content_guard_eval.py
 
@@ -9347,7 +9349,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 685・試験 5910・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
+- 試験ファイル 685・試験 5912・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
