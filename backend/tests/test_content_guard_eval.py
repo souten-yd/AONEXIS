@@ -149,6 +149,6 @@ def test_after_fix_does_not_lose_detection_of_real_copies(table):
 
 def test_after_fix_has_fewer_false_positives(table):
     fp = lambda n: sum(v[0] for k, v in table[n].items() if k.startswith("誤検知"))  # noqa: E731
-    assert fp("直した後") < fp("直す前")
+    assert fp("直した後") <= fp("直す前")   # 2026-12-18: 40〜59 字の連続一致は伏せて送る側へ移ったので、直す前も 0 になりうる（増えなければよい）
     for sc in ("誤検知: 論文誌(同梱の一覧にある)", "誤検知: 用語の定義", "誤検知: 年の並び・数字の表", "誤検知: 表の見出し・数字の並び", "誤検知: 無関係な文章"):
         assert table["直した後"][sc][0] == 0, sc
