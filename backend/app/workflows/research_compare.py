@@ -629,6 +629,7 @@ def merge_page_cells(per_page: list[dict], attributes: list[dict]) -> dict:
 MIN_FILLED = 2            # 表に残す行は、少なくともこの数の枠が埋まっていること
 MAX_UNKNOWN = 0.4          # 不明の割合がこれを超えるあいだ、次の資料を取り寄せて足りない項目だけ抜き直す
 FETCH_ROUNDS = 2
+FETCH_TIMEOUT = 60         # 1 資料の取得の上限（秒）。大きな PDF・応答しないサイトで調べ全体が止まらないように
 MAX_OFFICIAL_PAGES = 2     # 1 つの対象で本文を取る原典の資料の上限（残りの枠は他の資料）
 FETCH_WINDOW = 5           # 取得する長さ（PAGE_CHARS の倍数）。長い資料は、項目の語が多く出る一続きの範囲を抜き取りに渡す
 
@@ -687,7 +688,7 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
             if sum(p["weight"] >= 4 for p in [*pages, *got]) >= MAX_OFFICIAL_PAGES and source_weight(entity, r) >= 4:
                 continue        # 原典の資料で枠を使い切らない（長い法令・仕様書の冒頭だけを読んで、ほかの資料を取り逃がさないため）
             try:
-                text = best_window(await fetch(str(r["url"]), PAGE_CHARS * FETCH_WINDOW), [name, *entity.get("terms", []), *[a["name"] for a in attributes]], PAGE_CHARS)
+                text = best_window(await asyncio.wait_for(fetch(str(r["url"]), PAGE_CHARS * FETCH_WINDOW), FETCH_TIMEOUT), [name, *entity.get("terms", []), *[a["name"] for a in attributes]], PAGE_CHARS)
             except Exception as exc:  # noqa: BLE001
                 out["errors"].append(f"{name}: 本文の取得に失敗 {host}（{type(exc).__name__}）")
                 continue

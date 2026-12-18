@@ -656,3 +656,19 @@ def test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it():
     e = {"name": "日本", "aliases": [], "evidence": [], "official": ["elaws.test"], "source_type": "law"}
     _fill(e, web2, fetch2, constraint="日本・米国・EUの生成AI規制")
     assert qs[0].startswith("site:elaws.test 日本 日本・米国・EUの生成AI規制")
+
+
+def test_a_page_that_never_answers_is_skipped_after_the_fetch_timeout(monkeypatch):
+    monkeypatch.setattr(rc, "FETCH_TIMEOUT", 0.05)
+
+    async def web2(q, limit):
+        return [{"title": "遅い", "url": "https://slow.test/a", "snippet": "日本"}, {"title": "速い", "url": "https://fast.test/a", "snippet": "日本"}]
+
+    async def fetch2(url, limit):
+        if "slow" in url:
+            await asyncio.sleep(5)
+        return "日本の制度の説明。" * 20
+
+    e = {"name": "日本", "aliases": [], "evidence": []}
+    res = _fill(e, web2, fetch2)
+    assert any("slow.test" in x and "取得に失敗" in x for x in res["errors"]) and res["sources"] is not None
