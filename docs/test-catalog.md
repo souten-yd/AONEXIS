@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 470 ファイル、5443 テスト（目的の未記入 7 ファイル）
+- backend: 471 ファイル、5447 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -1938,6 +1938,14 @@
 
 - `test_password_change_reauthenticates_revokes_sessions_and_audits`
 - `test_totp_verify_and_disable_have_shared_user_endpoint_limits`
+
+### backend/tests/test_crypto_fernet_compat.py
+
+目的: Fernet's public API must preserve existing ControlDeck digest and token formats.
+
+- `test_fernet_fixed_legacy_vectors_use_only_public_api`
+- `test_fernet_process_loads_one_shared_credential`
+- `test_fernet_malformed_credential_fails_closed`
 
 ### backend/tests/test_data_perms.py
 
@@ -7498,6 +7506,7 @@
 - `test_the_health_check_does_not_share_the_default_executor` — 共有プールが埋まっても確認は動く。
 - `test_a_slow_check_does_not_kill_the_process` — 確認が返らないだけで落とさない。この loop が動けている＝生きている。
 - `test_an_unhealthy_answer_still_stops_the_ping` — 本当に駄目なときは従来どおり黙り、systemd の再起動へ委ねる。
+- `test_the_loop_ticker_arms_a_c_level_dump` — GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
 
 ### backend/tests/test_web_browser.py
 
@@ -9502,7 +9511,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 693・試験 6025・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 694・試験 6029・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9555,7 +9564,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 61 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 60 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 14 |
