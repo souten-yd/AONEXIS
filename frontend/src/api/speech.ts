@@ -93,8 +93,10 @@ export interface SpeechUpdateComponent {
   id: string; label: string; kind: SpeechKind; engines: string[]; source: string;
   installed: boolean; apply_supported: boolean; checked: boolean; available: boolean;
   current: string; latest: string; bytes: number; note: string; error: string; can_rollback: boolean;
+  /** 直近の手元の評価（落ちた版は入れず、理由を出す） */
+  evaluation: { version: string; ok: boolean; reasons: string[]; at: number } | null;
 }
-export interface SpeechUpdateResult { id: string; name: string; before: string; after: string; status: "updated" | "current" | "failed"; message: string }
+export interface SpeechUpdateResult { id: string; name: string; before: string; after: string; status: "updated" | "current" | "failed" | "rejected"; message: string }
 export interface SpeechUpdates {
   checked_at: number; components: SpeechUpdateComponent[];
   auto: { enabled: boolean; time: string; running: boolean;

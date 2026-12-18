@@ -9,11 +9,13 @@
 
 部品（Component）ごとの更新の元と、更新の扱い（2026-12-18 実物で確かめた）:
   asr-haas / asr-parakeet / asr-lid   Hugging Face のリポジトリ（コミットとファイルの LFS oid）  確認も更新もできる
-  asr-sherpa                          PyPI の sherpa-onnx                                         確認だけ（実行環境は評価してから版を上げる）
-  asr-whisper                         GitHub の whisper.cpp のタグ + HF のモデル                 確認だけ（ソースのビルドを伴う）
-  tts-irodori-mf / tts-irodori-cpu    HF のモデル群 + GitHub の irodori-cpu の Release             確認だけ（ソース・署名鍵・venv と対）
+  asr-sherpa                          PyPI の sherpa-onnx（版ごとの別の venv へ --require-hashes で入れる）  確認も更新もできる（評価つき）
+  asr-whisper                         GitHub の whisper.cpp のタグ（ソースをビルド。タグの指すコミットと照合） 確認も更新もできる（評価つき）
+  tts-irodori-mf                      HF のモデル群（コードと venv は固定のまま）                          確認も更新もできる（評価つき）
+  tts-irodori-cpu                     GitHub Release（署名つき）+ HF の GGUF                               確認も更新もできる（評価つき）
   tts-supertonic-3                    上流は archived。保管庫が唯一の入手元                        確認も更新もしない（保管庫を消さない・上書きしない）
-確認だけの部品は「新しい版がある」印を出し、ControlDeck の版（固定の値）を評価してから上げる。
+実行部品（上の 4 つ。`speech/engine_updates.py`）は、現行と新しい版に同じ入力を通す評価（`speech/evaluate.py`）に合格したときだけ切り替える。
+Supertonic 3 は「確認のみ」で、更新の印も出さない。
 
 自動更新は本体の自動更新・オプション機能の自動更新と同じ判断（`maintenance.auto_update.busy_reasons`）: 使われていない間
 （推論・Job・OpenCode・Add-on の GPU）だけ始め、使われていれば待つ。1 日 1 回、決めた時刻を過ぎたら。"""
@@ -32,7 +34,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
-from app.speech import irodori, irodori_files, irodori_native, pins, supertonic
+from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, supertonic
 from app.web_collector import egress, github_api
 from app.workflows import asr
 
@@ -63,10 +65,10 @@ COMPONENTS: tuple[Component, ...] = (
     Component("asr-haas", "Haas-ja のモデル", "asr", ("haas", "auto-ja-en"), "Hugging Face", True, lambda: asr.haas_ready()),
     Component("asr-parakeet", "Parakeet のモデル", "asr", ("parakeet-en", "auto-ja-en"), "Hugging Face", True, lambda: asr.parakeet_ready()),
     Component("asr-lid", "言語判定モデル（Whisper tiny）", "asr", ("auto-ja-en",), "Hugging Face", True, lambda: asr.lid_ready()),
-    Component("asr-sherpa", "sherpa-onnx（ASR の実行環境）", "asr", ("haas", "parakeet-en", "auto-ja-en"), "PyPI", False, lambda: asr.sherpa_ready()),
-    Component("asr-whisper", "whisper.cpp とモデル", "asr", ("whisper",), "GitHub・Hugging Face", False, lambda: asr.whisper_ready()),
-    Component("tts-irodori-mf", "Irodori-TTS（MF）のモデル群", "tts", ("irodori-mf",), "Hugging Face", False, lambda: irodori.ready()),
-    Component("tts-irodori-cpu", "irodori-cpu とモデル", "tts", ("irodori-cpu",), "GitHub・Hugging Face", False, lambda: irodori_native.ready()),
+    Component("asr-sherpa", "sherpa-onnx（ASR の実行環境）", "asr", ("haas", "parakeet-en", "auto-ja-en"), "PyPI", True, lambda: asr.sherpa_ready()),
+    Component("asr-whisper", "whisper.cpp とモデル", "asr", ("whisper",), "GitHub・Hugging Face", True, lambda: asr.whisper_ready()),
+    Component("tts-irodori-mf", "Irodori-TTS（MF）のモデル群", "tts", ("irodori-mf",), "Hugging Face", True, lambda: irodori.ready()),
+    Component("tts-irodori-cpu", "irodori-cpu とモデル", "tts", ("irodori-cpu",), "GitHub・Hugging Face", True, lambda: irodori_native.ready()),
     Component("tts-supertonic-3", "Supertonic 3", "tts", ("supertonic-3",), "上流は開発終了（保管庫のみ）", False, lambda: supertonic.ready()),
 )
 BY_ID = {item.id: item for item in COMPONENTS}
@@ -167,16 +169,20 @@ def _check_lid() -> dict:
 def _check_sherpa() -> dict:
     current = next(item.split("==", 1)[1] for item in asr.HAAS_PACKAGES if item.startswith("sherpa-onnx=="))
     latest = _pypi_version("sherpa-onnx")
-    return {"current": current, "latest": latest, "available": _vkey(latest) > _vkey(current), "bytes": 0, "note": ""}
+    newer = _vkey(latest) > _vkey(current)
+    size = engine_updates.pypi_wheel_bytes("sherpa-onnx-core", latest) + engine_updates.pypi_wheel_bytes("sherpa-onnx", latest) if newer else 0
+    return {"current": current, "latest": latest, "available": newer, "bytes": size,
+            "note": "新しい版を別の venv へ入れ、現行と聞き取りを比べて合格したら切り替えます" if newer else ""}
 
 
 def _check_whisper() -> dict:
     tag = _github_tag("ggml-org/whisper.cpp")
     model = hf_diff("ggerganov/whisper.cpp", None, {f"ggml-{asr.MODEL_NAME}.bin": (asr.MODEL_BYTES, asr.MODEL_SHA256)})
     newer = _vkey(tag) > _vkey(asr.WHISPER_VERSION)
-    parts = (["whisper.cpp"] if newer else []) + (["モデル"] if model["changed"] else [])
-    return {"current": asr.WHISPER_VERSION, "latest": tag, "available": bool(parts), "bytes": model["bytes"],
-            "note": f"新しい版: {'・'.join(parts)}" if parts else ""}
+    note = "ソースを取ってビルドし（数分）、現行と聞き取りを比べて合格したら切り替えます。モデルは引き継ぎます" if newer else ""
+    if model["changed"]:
+        note += "（上流のモデルの置き場も変わっていますが、固定のハッシュのまま使い、取り替えません）"
+    return {"current": asr.WHISPER_VERSION, "latest": tag, "available": newer, "bytes": 0, "note": note}
 
 
 def _check_irodori_mf() -> dict:
@@ -192,13 +198,10 @@ def _check_irodori_mf() -> dict:
 
 
 def _check_irodori_cpu() -> dict:
-    tag = _github_tag("nyosegawa/irodori-cpu")
-    model = hf_diff("sakasegawa/Irodori-TTS-v5-Small-MF-GGUF", irodori_native.REVISION,
-                    {irodori_native.MODEL: (irodori_native.MODEL_SIZE, irodori_native.MODEL_HASH)})
-    newer = _vkey(tag) > _vkey(irodori_native.VERSION)
-    parts = (["irodori-cpu"] if newer else []) + (["モデル"] if model["changed"] else [])
-    return {"current": f"v{irodori_native.VERSION}", "latest": tag, "available": bool(parts), "bytes": model["bytes"],
-            "note": f"新しい版: {'・'.join(parts)}" if parts else ""}
+    plan = engine_updates.irodori_cpu_plan()
+    parts = (["irodori-cpu"] if plan["newer"] else []) + (["モデル"] if plan["model_changed"] else [])
+    return {"current": f"v{irodori_native.VERSION}", "latest": plan["tag"], "available": bool(parts), "bytes": plan["bytes"],
+            "note": f"新しい版: {'・'.join(parts)}。署名を確かめ、現行と読み上げを比べて合格したら切り替えます" if parts else ""}
 
 
 def _check_supertonic() -> dict:
@@ -267,7 +270,16 @@ def component_view(item: Component, checks: dict) -> dict:
         "latest": (row or {}).get("latest", ""), "bytes": int((row or {}).get("bytes") or 0),
         "note": (row or {}).get("note", ""), "error": (row or {}).get("error", ""),
         "can_rollback": bool(pinned and pinned.get("previous")),
+        "evaluation": _evaluation_view(item.id),
     }
+
+
+def _evaluation_view(component_id: str) -> dict | None:
+    """直近の評価（画面の「評価」。落ちた版は理由を出す）。測った値の全文は出さず、合否と理由だけ。"""
+    row = evaluate.last(component_id)
+    if not row:
+        return None
+    return {"version": row.get("version", ""), "ok": bool(row.get("ok")), "reasons": list(row.get("reasons") or []), "at": row.get("at", 0)}
 
 
 def engine_badges() -> dict[str, dict]:
@@ -370,6 +382,9 @@ async def _verify(spec: _Hf) -> None:
 
 async def apply_component(component_id: str, job=None) -> dict:
     """1 部品を最新へ更新する。変わっていなければ何もしない。失敗は元に戻して例外にする（呼び出し側が結果へ入れる）。"""
+    if component_id in engine_updates.APPLY and BY_ID[component_id].installed():
+        async with _apply_lock:     # 実行部品（取得・ビルド・評価・切り替え。評価に落ちたら evaluate.Rejected）
+            return await engine_updates.APPLY[component_id](job)
     spec = _HF_APPLY.get(component_id)
     if spec is None:
         raise RuntimeError("この部品はボタンでは更新できません（確認だけです）")
@@ -431,7 +446,7 @@ async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path
         pinned[component_id] = {"revision": new_revision, "files": new_files,
                                 "previous": {"revision": old_revision, "files": {k: list(v) for k, v in old_files.items()}, "names": names}}
         pins.save(pinned)
-        asr.apply_pins()
+        engine_updates.apply_all_pins()
         try:
             await _verify(spec)
         except Exception as exc:  # noqa: BLE001 - どの失敗も元へ戻す
@@ -442,7 +457,7 @@ async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path
             else:
                 restored.pop(component_id, None)
             pins.save(restored)
-            asr.apply_pins()
+            engine_updates.apply_all_pins()
             logger.warning("音声モデル %s の更新後の確認に失敗したので元へ戻しました: %s", component_id, exc)
             raise RuntimeError(f"更新後の動作確認に失敗したので元の版へ戻しました（{str(exc)[:200]}）") from exc
     return {"status": "updated", "before": old_revision[:8], "after": new_revision[:8]}
@@ -450,6 +465,9 @@ async def _swap_and_verify(component_id: str, spec: _Hf, stage: Path, prev: Path
 
 async def rollback_component(component_id: str) -> dict:
     """直前の更新を取り消して、前の版へ戻す（前の版のファイルは更新のとき残してある）。"""
+    if component_id in engine_updates.ROLLBACK:
+        async with _apply_lock:
+            return await engine_updates.ROLLBACK[component_id]()
     spec = _HF_APPLY.get(component_id)
     entry = pins.load().get(component_id)
     previous = entry.get("previous") if entry else None
@@ -472,14 +490,14 @@ async def rollback_component(component_id: str) -> dict:
             else:
                 pinned[component_id] = {"revision": previous["revision"], "files": previous["files"]}
             pins.save(pinned)
-            asr.apply_pins()
+            engine_updates.apply_all_pins()
             try:
                 await _verify(spec)
             except Exception as exc:  # noqa: BLE001
                 _swap_back(directory, keep, names)
                 pinned[component_id] = current_pin
                 pins.save(pinned)
-                asr.apply_pins()
+                engine_updates.apply_all_pins()
                 raise RuntimeError(f"前の版の動作確認に失敗したので取り消しました（{str(exc)[:200]}）") from exc
             shutil.rmtree(keep, ignore_errors=True)
     return {"status": "rolled_back"}
@@ -503,13 +521,18 @@ async def run_all(job=None, *, trigger: str = "manual", only: list[str] | None =
     checks = await asyncio.to_thread(check_all)
     results: list[dict] = []
     targets = [item for item in COMPONENTS if checks["items"].get(item.id, {}).get("available")
-               and item.apply and (only is None or item.id in only)]
+               and item.apply and (only is None or item.id in only)
+               # 自動のときは、前に評価で落とした版を毎日やり直さない（手動の更新は再評価できる）
+               and not (trigger == "schedule" and evaluate.rejected(item.id, str(checks["items"][item.id].get("latest") or "")))]
     for index, item in enumerate(targets):
         if job:
             job.set_progress(f"{item.label} を更新中", index, len(targets))
         entry = {"id": item.id, "name": item.label, "before": "", "after": "", "status": "failed", "message": ""}
         try:
             entry.update(await apply_component(item.id, job))
+        except evaluate.Rejected as exc:      # 評価に落ちた（元の版のまま。理由は評価の記録にも残る）
+            logger.info("音声部品 %s の新しい版は評価に落ちました: %s", item.id, exc)
+            entry.update(status="rejected", message=str(exc)[:300])
         except Exception as exc:  # noqa: BLE001 - 1 つの失敗で残りを止めない
             logger.warning("音声モデル %s の更新に失敗しました: %s", item.id, exc)
             entry["message"] = str(exc)[:300]
@@ -527,12 +550,12 @@ async def run_all(job=None, *, trigger: str = "manual", only: list[str] | None =
 
 async def _report(results: list[dict], trigger: str) -> None:
     updated = [r for r in results if r["status"] == "updated"]
-    failed = [r for r in results if r["status"] == "failed"]
+    failed = [r for r in results if r["status"] in ("failed", "rejected")]
     if not updated and not failed:
         return
     from app.maintenance.auto_update import notify
 
-    lines = [f"{r['name']}: {r['before']} → {r['after']}" for r in updated] + [f"{r['name']}: 失敗（{r['message']}）" for r in failed]
+    lines = [f"{r['name']}: {r['before']} → {r['after']}" for r in updated] + [f"{r['name']}: " + ("評価に落ちたので入れませんでした" if r["status"] == "rejected" else "失敗") + f"（{r['message']}）" for r in failed]
     title = "音声モデルを更新しました" if not failed else "音声モデルの更新で失敗がありました（元の版で動いています）"
     await notify(("（自動）" if trigger == "schedule" else "") + title, "\n".join(lines))
 

@@ -4,7 +4,12 @@ ASR のモデルは、コードに書いた版（Hugging Face のコミット）
 新しい版を取って検証できたときだけ、ここへ「この版・このファイル表を使う」と書く。コードの固定値は既定として残り、
 上書きを消せばいつでも戻る（`workflows/asr.apply_pins` が読み込み時と更新・巻き戻しの直後に反映する）。
 
-形: {部品の id: {"revision": 40桁, "files": {名前: [サイズ, sha256]}, "previous": {"revision", "files", "names"} | なし}}
+形は 2 つ。
+  モデルのファイル（asr-haas / asr-parakeet / asr-lid）:
+    {部品の id: {"revision": 40桁, "files": {名前: [サイズ, sha256]}, "previous": {"revision", "files", "names"} | なし}}
+  実行部品（asr-sherpa / asr-whisper / tts-irodori-cpu / tts-irodori-mf。2026-12-19 利用者「TTS とエンジンの部品も更新できるように」）:
+    {部品の id: {"version": 版の文字列, "data": {部品ごとの固定値}, "previous": {"version", "data"} | なし}}
+  実行部品は版ごとに別の場所（venv-<版>・v<版>/・irodori-cpu-<版>）へ置くので、前の版はそのまま残り、戻すのは「この印を前の版へ向ける」だけ。
 ここには標準ライブラリと設定の場所だけを持ち、asr や updates を読み込まない（循環を避ける）。"""
 from __future__ import annotations
 
@@ -36,12 +41,26 @@ def valid_entry(entry: object) -> bool:
             and bool(_REVISION.fullmatch(entry["revision"])) and valid_files(entry.get("files")))
 
 
+def valid_release(entry: object) -> bool:
+    if not isinstance(entry, dict) or not isinstance(entry.get("version"), str) or not 0 < len(entry["version"]) <= 80:
+        return False
+    if not isinstance(entry.get("data"), dict):
+        return False
+    previous = entry.get("previous")
+    return previous is None or (isinstance(previous, dict) and isinstance(previous.get("version"), str)
+                                and isinstance(previous.get("data"), dict))
+
+
+def valid_any(entry: object) -> bool:
+    return valid_entry(entry) or valid_release(entry)
+
+
 def load() -> dict[str, dict]:
     try:
         raw = json.loads(path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {key: value for key, value in raw.items() if isinstance(raw, dict) and valid_entry(value)} if isinstance(raw, dict) else {}
+    return {key: value for key, value in raw.items() if isinstance(raw, dict) and valid_any(value)} if isinstance(raw, dict) else {}
 
 
 def save(pins: dict[str, dict]) -> None:

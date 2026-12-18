@@ -56,6 +56,8 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
   const running = jobId !== null || data.auto.running;
   const results = data.auto.last?.results ?? [];
   const failed = results.filter((r) => r.status === "failed");
+  // 手元の評価に落ちて入れていない新しい版（理由つき。普段の画面にも出す）
+  const rejected = data.components.filter((c) => c.available && c.evaluation && !c.evaluation.ok && c.evaluation.version === c.latest);
 
   const check = async () => {
     setChecking(true);
@@ -85,7 +87,7 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
     <section className="rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900" data-speech-updates>
       {confirming && (
         <ConfirmDialog title="新しい版へ更新しますか？" danger={false} confirmLabel="更新する"
-          message={`${appliable.map((c) => c.label).join("、")} を更新します（取得 約 ${mb(bytes)}）。取得と動作確認が済んでから入れ替え、動かなければ元の版へ戻します。音声入力・読み上げは止めません。`}
+          message={`${appliable.map((c) => c.label).join("、")} を更新します（取得 約 ${mb(bytes)}）。取得が済んでから、現行と新しい版を同じ入力で比べる評価を行い、合格したときだけ入れ替えます（落ちたら入れず、動かなければ元の版へ戻します）。音声入力・読み上げは止めません。`}
           onConfirm={() => void run()} onClose={() => setConfirming(false)} />
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -110,6 +112,12 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
         )}
       </div>
       {running && <p className="mt-2 animate-pulse text-[11px] text-zinc-400">{job?.progress?.status || "更新中"} — サーバー側で実行中。この画面を閉じても継続します</p>}
+      {rejected.length > 0 && !running && (
+        <p className="mt-2 break-words text-[11px] text-amber-700 dark:text-amber-300" data-speech-update-rejected>
+          新しい版は手元の評価に落ちたので入れていません（元の版で動いています）:{" "}
+          {rejected.map((c) => `${c.label}（${c.evaluation!.reasons.join("、")}）`).join("、")}
+        </p>
+      )}
       {failed.length > 0 && !running && (
         <p className="mt-2 break-words text-[11px] text-amber-700 dark:text-amber-300">
           前回の更新に失敗しました（元の版で動いています）: {failed.map((r) => `${r.name}（${r.message}）`).join("、")}
@@ -130,9 +138,10 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
               <li key={c.id} className="flex flex-wrap items-center gap-x-2">
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">{c.label}</span>
                 <span className="num">{c.current || "?"}{c.latest && c.latest !== c.current ? ` → ${c.latest}` : ""}</span>
-                <span>（{c.source}{c.available && c.bytes ? `・${mb(c.bytes)}` : ""}{!c.apply_supported && c.available ? "・確認のみ。ControlDeck の更新で取り込みます" : ""}）</span>
+                <span>（{c.source}{c.available && c.bytes ? `・${mb(c.bytes)}` : ""}{!c.apply_supported && c.available ? "・確認のみ" : ""}）</span>
                 {c.error && <span className="text-amber-700 dark:text-amber-300">確認できません: {c.error}</span>}
                 {c.note && <span className="break-words">{c.note}</span>}
+                {c.evaluation && c.evaluation.ok && <span className="text-emerald-700 dark:text-emerald-400">評価に合格（{c.evaluation.version}・{when(c.evaluation.at)}）</span>}
                 {canManage && c.can_rollback && !running && (
                   <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void rollback(c.id)}>前の版へ戻す</button>
                 )}
@@ -142,7 +151,7 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
           {data.auto.last?.finished_at && (
             <p>前回 {when(data.auto.last.finished_at)}（{data.auto.last.trigger === "schedule" ? "自動" : "手動"}）:{" "}
               {results.length === 0 ? "更新するものはありませんでした"
-                : results.map((r) => `${r.name} ${r.status === "updated" ? `${r.before} → ${r.after}` : r.status === "current" ? "最新" : "失敗"}`).join("、")}</p>
+                : results.map((r) => `${r.name} ${r.status === "updated" ? `${r.before} → ${r.after}` : r.status === "current" ? "最新" : r.status === "rejected" ? "評価に落ちて見送り" : "失敗"}`).join("、")}</p>
           )}
         </div>
       )}
