@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 462 ファイル、5324 テスト（目的の未記入 8 ファイル）
+- backend: 463 ファイル、5333 テスト（目的の未記入 8 ファイル）
 - E2E: 222 spec、577 テスト
 
 ## backend（backend/tests）
@@ -6880,6 +6880,20 @@
 - `test_meanflow_copies_cast_sample` — 確認済みの採用音声を独立保存。元の差し替えや解除で相手のファイルを変更しない。
 - `test_meanflow_reinstall_invalidates_readiness_after_preflight` — 目的: 再導入が途中で失敗しても以前の検証を使い続けない。評価: 事前拒否だけは有効な導入を保つ。
 
+### backend/tests/test_stalled_chat_jobs.py
+
+目的: 止まったように見える OpenCode の chat.completion（2026-12-18 の調査）。 目的: (1) 終わりの知らせを取りこぼしても run_turn が serve の状態から終わりを見つけること、 (2) イベントだけが増える Job が DB へも写ること（DB を見て「何時間も動かない」と誤診しない）、 (3) 自動更新の安全網は、serve が動いていないと確かめられた Job・動いていない Job だけを閉じ、 利用者の許可待ち・状態不明・プローブ無し・まだ待てる Job は閉じないこと。 根拠: 2026-12-18 08:01〜09:53（JST）の Job eb98c43e3ab5 が 1 時間 52 分 running のまま自動更新を待たせ、 DB の events_json・updated_at が作成時のままで止まって見えた（心拍が set_progress の無い Job を DB へ写していなかった）。
+
+- `test_idle_serve_closes_a_silent_job_but_not_a_recent_one`
+- `test_active_serve_is_never_closed_however_long_it_is_silent`
+- `test_user_wait_unknown_and_missing_probe_are_never_closed`
+- `test_probe_error_waits`
+- `test_reasons_name_the_job_and_elapsed_time`
+- `test_tick_closes_a_stalled_job_then_updates`
+- `test_heartbeat_writes_events_for_a_job_that_only_logs`
+- `test_run_turn_ends_when_serve_says_the_session_is_not_running`
+- `test_run_turn_keeps_waiting_while_serve_says_it_is_running`
+
 ### backend/tests/test_standards_license.py
 
 目的: Purpose: keep standards licence decisions fail-closed and explainable. Basis: docs/standards-license-policy.md (moved from ResearchDataHub on 2026-11-19 when it was merged into ControlDeck). ISO/IEC/JSA/ASTM terms checked on 2026-11-19 forbid AI input of purchased standards; JSA also forbids LAN/network use. A wrong "allowed" here would send licensed text to embeddings or LLMs, so every path that can open AI use is pinned by a test.
@@ -9333,7 +9347,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 684・試験 5901・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 437）
+- 試験ファイル 685・試験 5910・目的の未記入 4（ラベル無しの従来の説明 195・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9390,7 +9404,7 @@
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
-| `features-registry` | 10 | 21 |
+| `features-registry` | 10 | 22 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
@@ -9401,13 +9415,13 @@
 | `models` | 15 | 108 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 30 |
+| `opencode` | 3 | 31 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 0 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 106 |
+| `self-update` | 4 | 107 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
