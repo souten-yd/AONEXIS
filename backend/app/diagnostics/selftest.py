@@ -271,6 +271,21 @@ def _compare_guard():
     return True, "抜き書きの照合: 作り話は不明にし、本文にある値は残す"
 
 
+def _dig_guard():
+    """根っこまで掘る（概念の調査）の守り: 本文に無い抜き書きの事実・辺が通っていないか、調べ方ごとの予算が上乗せでなく配り直しか（偽物で毎回確かめる。外へは出ない）。"""
+    from app.workflows import research_budget as rb
+    from app.workflows import research_concepts as rcon
+
+    text = "トンネル効果とは、粒子が障壁を一定の確率で通り抜ける現象である。"
+    if rcon.quote_in_text("本文に無い文", text) or not rcon.quote_in_text("一定の確率で通り抜ける現象", text):
+        return False, "根っこまで掘るの抜き書きの照合が効いていません（本文に無い事実・つながりが通る）"
+    for style in ("compare", "dig", "primary"):
+        a = rb.apply(style, 4, 48, 36, 1200.0)
+        if not (a["rounds"] < 4 and a["calls"] < 48 and a["verify_s"] <= 1440.0):
+            return False, f"調べ方「{style}」の予算が、ふつうの周回を減らす配り直しになっていません（上乗せは時間が 1.5 倍を超える）"
+    return True, "掘る段の抜き書きの照合: 本文に無いものは捨てる／比べる・掘る・一次資料を掘るは周回を減らして配り直す"
+
+
 def _noesis_links():
     """Noesis の複数のつなぎ先（正本・写しの使い分け）: 届かない・写しの遅れ・手元が続けて遅い・書く先が決まらない。1 台なら何も言わない。"""
     from app.news import hub_route
@@ -531,7 +546,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
 
 
 _latest: dict | None = None
