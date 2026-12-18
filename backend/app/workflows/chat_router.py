@@ -139,6 +139,8 @@ class SearchBody(BaseModel):
     plan_override: dict | None = None
     # 調べ方（Deep Research）: "" は指定なし（設定 dr_style・自動の判定は勧めるだけ）・survey=標準・compare=比べる（表）・dig=根っこまで掘る・broad=広く浅く・primary=一次資料を掘る
     style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
+    # 報告の「前提」を直して調べ直すとき（ブレストが置いた前提の代わりに使う）
+    assumptions: list[str] = Field(default_factory=list, max_length=5)
 
 
 async def _web_results(body: SearchBody, query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
@@ -370,7 +372,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             compare_auto=bool(limits["dr_compare_auto"]), compare_n=limits["dr_compare_n"],
             dig_auto=bool(limits["dr_dig_auto"]), dig_depth=limits["dr_dig_depth"], dig_max_concepts=limits["dr_dig_concepts"],
             compare_allowed=allow_public_sources and "web" in requested_sources and not external_research_blocked(),
-            intent_mode=await asyncio.to_thread(research_keys.flag, "dr_intent"),
+            intent_mode=await asyncio.to_thread(research_keys.flag, "dr_intent"), assumptions=body.assumptions,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
             search_mode=search_mode, resolve_oa=ext.oa_lookup if search_mode and "academic" in requested_sources else None,

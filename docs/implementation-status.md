@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-19 Deep Research「調査の形」の画面
+
+- 入力欄の下に「調べ方」のボタン（Deep Research で調べるときだけ）。押した指の位置にメニューが出て、自動・広く浅く・標準・比べる（表）・根っこまで掘る（つながりの図）・一次資料を掘るから選ぶ。広さ・深さ・確かさはエキスパートだけ。チャットの送信に `deep_style` を足した（これまでチャットからは設定 `dr_style` でしか選べなかった）。
+- 自動は勧めるだけ。計画ができた時点の進捗の出来事 `style` で勧めを出し、止めた後・終わった後・計画の確認の帯から選び直せる。
+- 報告の上の帯（使った調べ方・置いた前提の件数・「前提を直して調べ直す」）。直した前提は `deep_assumptions` で送り、ブレストが置いた前提より優先する。
+- 比べる（表）: 並べ替え・不明の印・引用番号・値を押すと抜き書きと出典（ホスト）。根っこまで（つながり）: つながりの種類・出典・出典未確認の印・押すと説明と抜き書き。どちらも報告のその節の所へ差し込む。
+- 画面は発言の `meta.shape`（`backend/app/workflows/research_view.py`）を読むだけ。調べ方の一覧は `research_budget.py` の表から生成（`frontend/src/api/researchStyles.generated.ts`）。
+- 試験 `backend/tests/test_research_view.py`、E2E `frontend/e2e/assistant-research-shape.spec.ts`（320px・1280px、エキスパートの切と入）。設計 `docs/design-research-shape.md` §7。実モデルでの通しは未確認。
+
 ## 2026-12-18 Deep Research 一次資料への到達（第 1 弾）
 
 - 論文の本文の場所は、連絡先の要らない OpenAlex の `best_oa_location`・`locations`・`open_access.oa_url` から選ぶ（`external_search.oa_candidates`）。順は OA の PDF → arXiv の版（locations の arXiv・DOI の `10.48550/arXiv.`）→ OA の HTML。検索結果の `meta.oa_urls` に載り、DOI だけの論文は `oa_lookup`（OpenAlex の照会）で引く。取りに行く側（`deep_research`）は 1 件につき最大 3 つの場所を順に試し、出版元の壁（403・ロボット確認）は回避せず次へ進む。

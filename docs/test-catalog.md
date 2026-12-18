@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 469 ファイル、5435 テスト（目的の未記入 7 ファイル）
-- E2E: 222 spec、577 テスト
+- backend: 470 ファイル、5443 テスト（目的の未記入 7 ファイル）
+- E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
 
@@ -6126,6 +6126,19 @@
 - `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
 - `test_research_progress_tolerates_missing_counters`
 
+### backend/tests/test_research_view.py
+
+目的: Deep Research の「調査の形」を画面に渡す写し（research_view）と、チャットから渡す調べ方・直した前提の試験。 目的: 調査の結果から発言の meta.shape（使った調べ方と勧め・置いた前提・表・つながり）を作り、出典を会話の引用番号とホストで持つこと。 不明の値は不明の印だけにし（値・抜き書きを作らない）、出典未確認のつながりに引用番号を付けないこと。自動は勧めるだけであること。 利用者が直した前提が、ブレストの置いた前提より優先され、計画への入力と報告の冒頭に出ること。計画ができた時点で調べ方を画面へ知らせること。 根拠: 2026-12-18 利用者「エアコンの比較なら、各社の最新モデルと価格・性能を比較評価」「深く調べてつながりを示す」「一旦求めていることをブレストしてから調べる」。 画面が無く、利用者が調べ方を選べず、結果も文章の中の表と図でしか見られなかった。設計 docs/design-research-shape.md §7。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_view.py, file:backend/app/workflows/chat_persist.py, route:ext-research-search
+
+- `test_comparison_view_has_reference_ids_hosts_quotes_and_unknown_marks`
+- `test_graph_view_links_carry_relation_source_and_facts`
+- `test_unsupported_link_has_no_citation`
+- `test_auto_only_suggests_and_plain_run_has_no_table_or_graph`
+- `test_fixed_assumptions_replace_brainstormed_ones_in_plan_and_report`
+- `test_fixed_assumptions_work_without_brainstorm_and_plan_only_returns_budget`
+- `test_send_body_carries_style_and_assumptions_to_search_body`
+- `test_frontend_style_table_is_generated_from_the_budget_table` — 画面の「調べ方」の選択は、表から作った 1 つの定義だけを読む。表を変えたら `python -m app.workflows.research_budget --write` で作り直す。
+
 ### backend/tests/test_research_writing.py
 
 目的: Deep Research 段 3（書き方）の回帰試験。 目的: 問いの種類の判定・種類ごとの章の指示・必須の章（限界と反対の見方・洞察）・構造の診断が働くこと、 writing_mode=False では従来の 6 章のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 3（製品 7・8・9、コミュニティ 7、OSS 9）。模擬の LLM だけを使い、外へは出ない。
@@ -8084,6 +8097,16 @@
 - expert view shows the unmeasured coverage note
 - finished research keeps a one-line summary (${width}px)
 
+### frontend/e2e/assistant-research-shape.spec.ts
+
+目的: 目的: Deep Research の「調査の形」の画面。調べ方を 1 つのボタンで選べ（細かい値はエキスパートだけ）、送信に調べ方が載ること。 比べる（表）は並べ替えられ、不明の印・引用番号が見え、値を押すと抜き書きと出典（ホスト）が指の位置に出ること。 つながりは種類・出典・出典未確認の印が見え、開くと説明と抜き書きが出ること。置いた前提を直して調べ直せること。 自動は勧めるだけ（計画の確認・止めた調査・終わった調査で、勧めから選び直せる）。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-18 利用者「エアコンの比較なら、各社の最新モデルと価格・性能を比較評価」「深く調べてつながりを示す」「一旦求めていることをブレストしてから調べる」。 裏側（v0.402〜v0.406）に画面が無く、利用者が調べ方を選べず、結果も文章の中の表と図でしか見られなかった。設計 docs/design-research-shape.md §7。 対象: file:frontend/src/features/workflows/ResearchShape.tsx, file:backend/app/workflows/research_view.py
+
+- compare table sorts, marks unknown and shows quote with source (${width}px)
+- concept links show relation, source and unsupported mark (${width}px)
+- style picker opens at the finger and the choice rides on send (${width}px)
+- auto only suggests: plan confirm, stopped run and finished run let the user switch
+- streaming run shows the suggestion as words only and expert sees the budget split
+
 ### frontend/e2e/assistant-restore-checkpoint.spec.ts
 
 目的: **未記入**
@@ -9479,7 +9502,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 691・試験 6012・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
+- 試験ファイル 693・試験 6025・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9531,7 +9554,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 59 |
+| `assistant` | 7 | 61 |
 | `auth-access` | 16 | 59 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
@@ -9561,7 +9584,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 59 |
+| `workflows` | 35 | 60 |
 
 試験の無い機能: `memory`
 

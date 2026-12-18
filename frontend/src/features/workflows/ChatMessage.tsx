@@ -18,6 +18,7 @@ import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
 import { ResearchProgressCard, ResearchSummaryLine, isDeepPhase } from "./ResearchProgressCard";
+import { ComparisonTable, ConceptGraph, PlanConfirmBar, ShapeStrip, splitShape, type Rerun, type ResearchStyleId } from "./ResearchShape";
 import { ClaimEvidence } from "./ClaimEvidence";
 import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
 
@@ -334,6 +335,8 @@ export function MessageBubble({
   onAnswerPermission,
   onBuildFromPlan,
   onProceedRecommended,
+  onResearchRerun,
+  onPlanReply,
   editing = false,
   actionsDisabled = false,
   onAction,
@@ -355,6 +358,10 @@ export function MessageBubble({
   onBuildFromPlan?: () => void;
   /** 本文の「決めてもらいたいこと」への答えを送る（build=true はビルドへ切り替える。違えば同じ会話・同じ agent） */
   onProceedRecommended?: (text: string, build: boolean) => void;
+  /** Deep Research: 勧められた調べ方・直した前提で調べ直す */
+  onResearchRerun?: Rerun;
+  /** Deep Research の計画の確認: 進める（選んだ調べ方）・やめる */
+  onPlanReply?: (go: boolean, style: ResearchStyleId) => void;
   resendDisabled?: boolean;
   editing?: boolean;
   actionsDisabled?: boolean;
@@ -410,6 +417,7 @@ export function MessageBubble({
   const recommendations = onProceedRecommended && !msg.streaming ? extractPlanQuestions(msg.content) : [];
   const showResearchProgress = (msg.answeredBy === "deep" || msg.plan?.mode === "deep" || isDeepPhase(msg.progress))
     && (msg.streaming || msg.persistStatus === "canceled" || msg.persistStatus === "failed" || msg.persistStatus === "interrupted");
+  const shape = !msg.streaming && msg.persistStatus === "completed" && msg.shape?.style ? msg.shape : undefined;
   const unsettled = !msg.streaming && (msg.persistStatus === "failed" || msg.persistStatus === "canceled" || msg.persistStatus === "interrupted")
     ? msg.persistStatus : null;
   const textEnd = msg.timeline?.length && msg.messageId ? inlineTextEnd(msg) : 0;
@@ -510,7 +518,8 @@ export function MessageBubble({
             )}
           </>
         )}
-        {showResearchProgress && <ResearchProgressCard events={msg.progress} status={msg.persistStatus} streaming={msg.streaming} />}
+        {showResearchProgress && <ResearchProgressCard events={msg.progress} status={msg.persistStatus} streaming={msg.streaming} onRerun={onResearchRerun} />}
+        {shape && <ShapeStrip shape={shape} onRerun={onResearchRerun} />}
         {!showResearchProgress && msg.streaming && !msg.content && !msg.thinking && !msg.build && (
           <p role="status" aria-label="回答を待っています" className="flex min-h-7 items-center gap-1">
             {msg.placeholder ? <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span> : [0, 1, 2].map((dot) => (
@@ -522,7 +531,12 @@ export function MessageBubble({
         {restText && (
           <div>
             <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{restText}</p>}>
-              <MarkdownMessage text={restText} diagramBudget={restDiagramBudget} />
+              {/* 表とつながりは、報告のその節の所へ差し込む（Markdown の表・箇条書きの代わり） */}
+              {(shape?.comparison || shape?.graph ? splitShape(restText, shape) : [{ kind: "md" as const, text: restText }]).map((seg, i) => (
+                seg.kind === "md" ? <MarkdownMessage key={i} text={seg.text} diagramBudget={restDiagramBudget} />
+                  : seg.kind === "table" ? <ComparisonTable key={i} table={shape!.comparison!} />
+                    : <ConceptGraph key={i} graph={shape!.graph!} />
+              ))}
             </Suspense>
             {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
           </div>
@@ -540,6 +554,9 @@ export function MessageBubble({
             canRevert={canRevertChanges} onReverted={() => onChangesReverted?.(msg.messageId!)} />
         )}
 
+        {!msg.streaming && msg.deepPlan?.status === "awaiting" && onPlanReply && (
+          <PlanConfirmBar plan={msg.deepPlan} onGo={(style) => onPlanReply(true, style)} onCancel={() => onPlanReply(false, "")} />
+        )}
         {/* 失敗・停止・中断: 本文が無くても、何が起きたかと理由を必ず出す。 */}
         {!msg.streaming && !unsettled && msg.persistStatus === "completed" && <ResearchSummaryLine research={msg.research} />}
         {unsettled && <UnsettledNotice status={unsettled} error={msg.error} partial={!!msg.content} onRetry={onRetry} />}

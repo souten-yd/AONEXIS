@@ -21,7 +21,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from typing import Any, BinaryIO, Literal
+from typing import Annotated, Any, BinaryIO, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 from sqlalchemy import select
@@ -515,6 +515,9 @@ class SendBody(BaseModel):
         default_factory=lambda: ["web", "academic", "github", "direct"], max_length=8,
     )
     deep_conversation_materials: bool = False  # 今回だけ過去資料を検索する
+    # Deep Research の調べ方（"" は自動＝設定の既定。自動の判定は勧めるだけ）と、直した前提（「前提を直して調べ直す」）
+    deep_style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
+    deep_assumptions: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=5)
     system: str = "あなたは Control Deck の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
     # 会話モード（声）で送った発言の回答傾向（voice_style.STYLES）。空なら通常の文字の会話
@@ -2568,6 +2571,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             wait_watch.cancel()
 
 
+def _deep_view(meta: dict) -> dict:
+    """Deep Research の画面用の記録（調査の形・確認待ちの計画）。終わりの知らせ（done）に載せ、画面が読み直さなくても表・図・前提を出せるようにする。"""
+    return {key: meta[key] for key in ("shape", "deep_plan") if isinstance(meta.get(key), dict)}
+
+
 def _pending_deep_plan(conv_id: str, assistant_id: str) -> dict | None:
     """この回より前の、いちばん近い assistant メッセージが「調査計画の確認待ち」ならその計画（{query, plan}）。"""
     from app.workflows import research_plan_confirm as rpc
@@ -2621,7 +2629,9 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
     opts = {"preserve_academic_only": True} if preserve_academic_only else {}
     res = await cr._deep_search(sb, progress=progress, **opts)
     plan = res["plan"]
-    return show(rpc.render(query, plan, res.get("scale")), {"status": "awaiting", "query": query, "plan": plan})
+    from app.workflows import research_view as rv
+
+    return show(rpc.render(query, plan, res.get("scale")), {"status": "awaiting", "query": query, "plan": plan, "style": rv.style_view(res.get("budget"))})
 
 
 async def _server_search(
@@ -2652,6 +2662,7 @@ async def _server_search(
                        searxng_url=params.get("searxng_url", ""),
                        base_url=params["base_url"], model=params["model"],
                        depth=params.get("deep_depth", "deep"),
+                       style=params.get("deep_style") or "", assumptions=list(params.get("deep_assumptions") or []),
                        source_types=sources,
                        rag_collection=conversation_collection(conv_id) if allow_history else "",
                        local_project_path=params.get("code_project_path", ""))
@@ -2677,6 +2688,8 @@ async def _server_search(
     opts = {"preserve_academic_only": True} if preserve_academic_only else {}
     if await _deep_plan_step(job, buf, query, params, sb, deep_progress, **opts):
         return None
+    from app.workflows import research_view as rv
+
     res = await cr._deep_search(sb, progress=deep_progress, **opts)
     raw_sources = res.get("sources", [])
     sources = await asyncio.to_thread(_register_conversation_sources, conv_id, raw_sources)
@@ -2688,6 +2701,7 @@ async def _server_search(
     buf["meta"] = {
         **buf.get("meta", {}), "mode": "deep", "sources": sources,
         "research": res.get("research", {}),
+        "shape": rv.build(str((buf.get("meta") or {}).get("deep_query") or query), res, sources),
     }
     job.log("delta", delta=report)
     job.log("sources", sources=sources)
@@ -3269,6 +3283,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "engine": body.engine, "searxng_url": body.searxng_url,
               "deep_depth": body.deep_depth, "deep_sources": body.deep_sources,
               "deep_conversation_materials": body.deep_conversation_materials,
+              "deep_style": body.deep_style, "deep_assumptions": body.deep_assumptions,
               "owner_academic_selection": body._owner_academic_selection if not submitted_confidential else None,
               # 未指定ならモデル個別設定へ委ねる（共通設定で一律に縛らない）
               # 会話モードは待たせないため、思考を指定していなければ切る（声の会話で数十秒黙らない）
@@ -3452,6 +3467,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
                                               "output_images": saved_images, "conversation_id": msg.conversation_id,
                                               "knowledge_sources": _meta_of(msg).get("knowledge_sources", []) if saved_completed else [],
+                                              **(_deep_view(_meta_of(msg)) if saved_completed else {}),
                                               "reply_completed": saved_completed},
                                              ensure_ascii=False))
         await websocket.close()
@@ -3528,6 +3544,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         # journal切詰めがあっても表示をDBの正本へ収束させる。
         # 画面へ出す理由は発言に記録したもの（利用者向けの文）を優先する。
         final_error = ""
+        final_deep: dict = {}
         final_images: list[dict[str, str]] = []
         reply_completed = False
         final_knowledge = []
@@ -3540,6 +3557,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     reply_completed = final.conversation_id == msg.conversation_id and final.job_id == job_id
                     if reply_completed:
                         final_knowledge = _meta_of(final).get("knowledge_sources", [])
+                        final_deep = _deep_view(_meta_of(final))
                 final_error = final.error or ""
                 same_job = final.conversation_id == msg.conversation_id and final.job_id == job_id
                 await websocket.send_text(json.dumps({
@@ -3550,7 +3568,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
              "output_images": final_images, "conversation_id": msg.conversation_id,
-             "reply_completed": reply_completed, "knowledge_sources": final_knowledge}, ensure_ascii=False))
+             "reply_completed": reply_completed, "knowledge_sources": final_knowledge, **final_deep}, ensure_ascii=False))
     except WebSocketDisconnect:
         return  # 切断してもジョブは継続（DB に保存され続ける）
     except Exception:

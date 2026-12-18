@@ -1,6 +1,7 @@
 /** Only show denominators from the server, not timers or model confidence. */
 import type { DeepResearchResult, ResearchProgress } from "./chatState";
 import { useExpert } from "../../components/ExpertSwitch";
+import { LiveStyleLine, type Rerun } from "./ResearchShape";
 
 const STAGES = [
   ["strategy", "戦略策定"], ["collection", "情報収集"],
@@ -8,7 +9,7 @@ const STAGES = [
 ] as const;
 type Stage = (typeof STAGES)[number][0];
 const phases: Record<string, Stage> = {
-  preview: "strategy", plan: "strategy", plan_ready: "strategy",
+  preview: "strategy", plan: "strategy", style: "strategy", plan_ready: "strategy",
   round: "collection", search: "collection", fetch: "collection", github: "collection",
   notes: "collection", assess: "collection", coverage: "collection", snowball: "collection", snowball_done: "collection",
   synthesize: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
@@ -33,8 +34,10 @@ export function isDeepPhase(events: readonly ResearchProgress[] = []) {
   return events.some((e) => e.phase === "plan_ready" || e.phase === "verify_claims" || e.details?.research_progress != null);
 }
 
-export function ResearchProgressCard({ events = [], status, streaming }: {
+export function ResearchProgressCard({ events = [], status, streaming, onRerun }: {
   events?: readonly ResearchProgress[]; status?: string; streaming?: boolean;
+  /** 止めた・失敗した調査を、勧められた調べ方で調べ直す */
+  onRerun?: Rerun;
 }) {
   const stages = new Set(STAGES.map(([id]) => id));
   const seen = new Map<Stage, { count?: { done: number; total: number; unit: string }; complete?: boolean }>();
@@ -67,6 +70,7 @@ export function ResearchProgressCard({ events = [], status, streaming }: {
   return (
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
+      <LiveStyleLine events={events} streaming={streaming} onRerun={onRerun} />
       {expert && <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>}
       {seen.get("verification")?.count && (
         <p className="mt-0.5 text-[11px] text-zinc-500">判定数には、根拠を確認できなかったものも含みます。</p>

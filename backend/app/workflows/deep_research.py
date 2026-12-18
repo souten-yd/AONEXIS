@@ -661,7 +661,7 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
 
 def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
     """Allowlist work counts; never substitute model confidence for evidence coverage."""
-    if phase in {"scale", "preview", "intent", "plan", "plan_ready"}:
+    if phase in {"scale", "preview", "intent", "plan", "style", "plan_ready"}:
         return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
     if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
         from app.workflows.research_verify import COLLECT_STAGES
@@ -714,7 +714,7 @@ async def run_deep_research(
     oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
     style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
-    intent_mode: bool = False,
+    intent_mode: bool = False, assumptions: list[str] | None = None,
     dig_auto: bool = False, dig_depth: int = 1, dig_max_concepts: int = 4,
     academic_for_dig: bool = True,
 ) -> dict:
@@ -780,6 +780,8 @@ async def run_deep_research(
     # 求めていることのブレスト（dr_intent）: 計画の前。確認済みの計画（plan_override）には結果が入っているので、やり直さない
     intent_rec: dict | None = None
     intent_hint = ""
+    # 報告の「前提」を利用者が直して調べ直すとき（画面の「前提を直して調べ直す」）。確認済みの計画では計画の中の前提が正
+    fixed_assumptions = [" ".join(str(a).split())[:200] for a in (assumptions or []) if str(a).strip()][:5]
     if intent_mode and not plan_override:
         from app.workflows import research_brainstorm as rb
 
@@ -789,7 +791,11 @@ async def run_deep_research(
         except Exception as exc:  # noqa: BLE001  ブレストの失敗で調査は止めない
             intent_rec = {"ok": False, "errors": [f"error:{type(exc).__name__}"]}
         if intent_rec.get("ok"):
+            if fixed_assumptions:     # 利用者が直した前提は、ブレストが置いた前提より優先する
+                intent_rec["adopted"]["assumptions"] = [{"text": a} for a in fixed_assumptions]
             intent_hint = rb.plan_hint(intent_rec["adopted"])
+    if fixed_assumptions and not intent_hint and not plan_override:
+        intent_hint = "利用者が確認した前提・条件（検索語と絞りに反映する）: " + " / ".join(fixed_assumptions)
     emit("plan", "調査計画を作成中")
     if plan_override:
         plan = DeepPlan.model_validate(plan_override)
@@ -799,6 +805,8 @@ async def run_deep_research(
             plan.intent = rb.plan_record(intent_rec)
             if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan.search_queries == _fallback_plan(query).search_queries:
                 plan.shape = "compare"      # 計画の LLM が使えず固定の計画になったときだけ、ブレストの勧めで形を決める
+        if fixed_assumptions:
+            plan.intent = {**plan.intent, "assumptions": fixed_assumptions}
     if requested_source_types:
         allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"}
         selected_types = [value for value in requested_source_types if value in allowed]
@@ -842,9 +850,11 @@ async def run_deep_research(
             ledger.take("overview")
         oa_fetch_per_round += rbud.TABLE[final_style].oa_extra
     budget_record = rbud.record(final_style, style_reason, before_budget, budget_new)
+    # 調べ方と勧めを、計画ができた時点で画面へ知らせる（勧めを調査の終わりまで待たせない）
+    emit("style", f"調べ方: {budget_record['label']}", style={k: budget_record[k] for k in ("style", "label", "reason")})
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
-        return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [],
+        return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [], "budget": budget_record,
                 "llm": {"calls": llm_stats["calls"], "by_role": llm_stats["by_role"]}}
     pending = list(plan.search_queries)
     purposes: dict[str, str] = {}      # 検索語 → 何を知るためか（段 2）
@@ -1184,6 +1194,7 @@ async def run_deep_research(
     # 比べる（表）の段: 利用者の明示（style=compare）が最優先。自動の判定（plan.shape）は勧めるだけで、compare_auto が入のときだけ動かす。
     compare_record: dict | None = None
     comparison: dict | None = None
+    dig_graph: dict | None = None
     from app.workflows import research_compare as rcmp
 
     compare_record = {"style": final_style, "reason": style_reason, "plan_shape": plan.shape, "ran": False}
@@ -1237,6 +1248,7 @@ async def run_deep_research(
                     existing_d[k] = len(selected)
                 number_of_d[k] = existing_d[k]
             report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
+            dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
     if plan.intent.get("assumptions"):      # 前提を置いて進めた（または利用者が確認した）ときは、報告の冒頭に書く
         from app.workflows import research_brainstorm as rb2
@@ -1246,7 +1258,7 @@ async def run_deep_research(
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
         "mode": "deep", "report": report, "sources": selected,
-        "sub_questions": plan.sub_questions, "comparison": comparison,
+        "sub_questions": plan.sub_questions, "comparison": comparison, "dig_graph": dig_graph,
         "research": {
             "rounds": rounds, "search_calls": search_calls, "sources_discovered": len(source_by_key),
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
