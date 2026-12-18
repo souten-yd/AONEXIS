@@ -305,12 +305,21 @@ def component_view(item: Component, checks: dict) -> dict:
     }
 
 
+_ENGINE_FOR_REPO = {"third-intelligence/haas-ja-v1.5-onnx": "haas-v15"}      # 専用のエンジンがある世代（speech/haas15.py）
+
+
 def _successor_view(raw: dict | None) -> dict | None:
     """画面へ出す「新しい世代があります」。形式が違う・確かめられないものは自動では入れない（説明に理由を書く）。"""
     if not raw or not raw.get("newest"):
         return None
     top = raw["newest"]
     auto = raw.get("auto")
+    # 形式が違っても、専用のエンジンとして入れられる世代（Haas-ja v1.5 の公式 ONNX）は、そのエンジンのカードへ案内する
+    engine = next((_ENGINE_FOR_REPO[c["repo"].casefold()] for c in [top, *(raw.get("others") or [])] if c["repo"].casefold() in _ENGINE_FOR_REPO), "")
+    if engine and not auto:
+        c = next(c for c in [top, *(raw.get("others") or [])] if c["repo"].casefold() in _ENGINE_FOR_REPO)
+        return {"text": f"新しい世代 {c['version']}（{c['owner']}）は形式が違うので入れ替えではなく、別のエンジン「Haas-ja {c['version']}」として入れられます。"
+                        "自動では入れません", "auto": False, "newest": c, "others": [], "engine": engine}
     if auto:
         text = f"新しい世代 {auto['version']}（{auto['owner']}）があります。形式が同じなので、評価に合格したときだけ自動で入れます"
     elif top.get("same_format") is None:
@@ -707,7 +716,7 @@ async def apply_successor(component_id: str, candidate_repo: str, job=None) -> d
             base = await engine_updates._listen_all(engines, audio, None)
             try:
                 cand = await engine_updates._listen_all(engines, audio, None, {_SUCCESSOR_KEY[component_id]: stage})
-                verdict = evaluate.judge_asr(base, cand)
+                verdict = evaluate.judge_asr(base, cand, strict=True)     # 世代をまたぐ入れ替えは「現行より悪くならない」が条件
             except RuntimeError as exc:
                 verdict = evaluate.Verdict(False, [f"新しい世代が動きません: {str(exc)[:200]}"])
             engine_updates._reject(component_id, successor_version({"repo": candidate_repo}), verdict)

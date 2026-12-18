@@ -11,6 +11,8 @@ import { uploadIrodoriReference, setIrodoriReference, getSpeechEngines, installS
   type InputFilter, type SpeechEngine, type SpeechEngines, type SpeechKind, type SpeechSettings } from "../../api/speech";
 import { Toggle } from "./formControls";
 import { SpeechUpdatesBar } from "./SpeechUpdatesBar";
+import { useExpert } from "../../components/ExpertSwitch";
+import { activateSpeechVersion, deleteSpeechVersion, evaluateHaas15 } from "../../api/speech";
 import { useAuth, useToasts } from "../../stores";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
 
@@ -122,10 +124,55 @@ export function SpeechEnginesPanel() {
   );
 }
 
+const whenText = (seconds: number) => new Date(seconds * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** 入っている版（旧版は消さずに残してある）。選び直す・消すはここだけ（エキスパート）。 */
+function VersionList({ engine, canManage }: { engine: SpeechEngine; canManage: boolean }) {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const rows = engine.versions ?? [];
+  const component = engine.component;
+  if (!component || rows.length < 2) return null;
+  const run = async (action: () => Promise<unknown>, done: string) => {
+    try { await action(); show(done); void qc.invalidateQueries({ queryKey: ["speech-engines"] }); void qc.invalidateQueries({ queryKey: ["speech-updates"] }); }
+    catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); }
+  };
+  return (
+    <ul className="mt-2 space-y-1 text-[11px] text-zinc-500" data-speech-versions={engine.id}>
+      {rows.map((v) => (
+        <li key={v.key || "current"} className="flex flex-wrap items-center gap-x-2">
+          <span className="break-all font-mono">{v.repo}@{v.revision}</span>
+          {v.default && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] dark:bg-zinc-800">既定</span>}
+          {v.active && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">使用中</span>}
+          {v.evaluation && <span>{v.evaluation.ok ? "評価に合格" : "評価に落ちた"}</span>}
+          {canManage && v.key && !v.active && (
+            <>
+              <button type="button" className="min-h-10 px-2 text-xs text-accent-700 hover:underline dark:text-accent-300"
+                onClick={() => void run(() => activateSpeechVersion(component, v.key), "選んだ版へ切り替えました")}>この版を使う</button>
+              <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline"
+                onClick={() => void run(() => deleteSpeechVersion(component, v.key), "旧版を消しました")}>この版を消す</button>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }: {
   engine: SpeechEngine; chosen: boolean; canInstall: boolean; starting: boolean; onInstall: () => void; onRemove: () => void;
 }) {
   const archive = engine.archive;
+  const expert = useExpert();
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const evaluate = async () => {
+    try {
+      await evaluateHaas15();
+      show("v1.0 と比べる評価を始めました（サーバー側で継続）", "info");
+      window.setTimeout(() => void qc.invalidateQueries({ queryKey: ["speech-engines"] }), 20000);
+    } catch (e) { show(e instanceof Error ? e.message : "評価を始められませんでした", "error"); }
+  };
   return (
     <div className={`rounded-xl border p-3 ${chosen ? "border-accent-400 dark:border-accent-700" : "border-zinc-200 dark:border-zinc-700"}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -138,6 +185,7 @@ function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }
               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                 title={engine.update.components.map((c) => c.label).join("、")} data-speech-update-badge>新しい版</span>
             )}
+            {engine.is_default && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">既定</span>}
             {chosen && <span className="rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300">使用中</span>}
           </p>
           <p className="text-xs text-zinc-500">{engine.summary}</p>
@@ -171,6 +219,18 @@ function EngineRow({ engine, chosen, canInstall, starting, onInstall, onRemove }
           </>
         )}
       </dl>
+      {engine.evaluation && (
+        <p className={`mt-2 break-words text-[11px] ${engine.evaluation.ok ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`} data-engine-evaluation>
+          評価（{engine.evaluation.version}・{whenText(engine.evaluation.at)}）: {engine.evaluation.ok ? "合格" : `落ちました — ${engine.evaluation.reasons.join("、")}`}
+        </p>
+      )}
+      {engine.id === "haas-v15" && engine.ready && canInstall && (
+        <button type="button" onClick={() => void evaluate()}
+          className="mt-2 min-h-10 rounded-xl border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">
+          v1.0 と比べて評価
+        </button>
+      )}
+      {expert && <VersionList engine={engine} canManage={canInstall} />}
       {engine.installing && <p className="mt-2 animate-pulse text-[11px] text-zinc-400">導入中 — サーバー側で実行中。この画面を閉じても継続します</p>}
       {engine.error && <p className="mt-2 break-words text-[11px] text-amber-700 dark:text-amber-300">{engine.error}</p>}
       {archive?.error && <p className="mt-1 break-words text-[11px] text-amber-700 dark:text-amber-300">{archive.error}</p>}
@@ -209,7 +269,7 @@ function NumberField({ label, hint, value, min, max, step, disabled, onCommit, s
   );
 }
 
-const ASR_LANGUAGE: Record<string, string> = { haas: "日本語（固定）", "parakeet-en": "英語（固定）", "auto-ja-en": "日本語・英語（区切りごとに自動判定）" };
+const ASR_LANGUAGE: Record<string, string> = { haas: "日本語（固定）", "haas-v15": "日本語（固定）", "parakeet-en": "英語（固定）", "auto-ja-en": "日本語・英語（区切りごとに自動判定）" };
 
 function AsrSettings({ chosen, data, canEdit, save }: { chosen: string; data: SpeechEngines; canEdit: boolean; save: Save }) {
   const name = data.engines.find((e) => e.id === chosen)?.name ?? chosen;
@@ -227,6 +287,15 @@ function AsrSettings({ chosen, data, canEdit, save }: { chosen: string; data: Sp
           </label>
         ) : (
           <p className="text-xs text-zinc-500">聞く言語: {ASR_LANGUAGE[chosen] ?? "-"}</p>
+        )}
+        {chosen === "haas-v15" && (
+          <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+            <span className="min-w-0 flex-1">出力のモード<span className="block text-[11px] text-zinc-400">聞こえたまま／言いたかった形に整える</span></span>
+            <select value={data.selected.haas15_mode} disabled={!canEdit} aria-label="Haas-ja v1.5 の出力のモード"
+              onChange={(event) => void save({ haas15_mode: event.target.value as SpeechSettings["haas15_mode"] })} className={fieldClass}>
+              <option value="verbatim">聞こえたまま（verbatim）</option><option value="intended">言いたかった形（intended）</option>
+            </select>
+          </label>
         )}
       </div>
       <InputFilterSettings filter={data.selected.input_filter} meta={data.filter} canEdit={canEdit}

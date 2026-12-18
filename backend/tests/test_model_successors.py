@@ -78,11 +78,25 @@ def test_find_returns_only_allowed_exact_owners_and_newer_versions(hf):
 def test_find_rejects_uncensored_from_non_whitelisted_owner_but_allows_whitelisted(hf):
     from app.models_mgmt import successors
 
-    hf["search"] = {"nobody": ["nobody/Qwen4-35B-Uncensored-GGUF"], "huihui-ai": ["huihui-ai/Qwen4-35B-abliterated"],
-                    "unsloth": ["unsloth/Qwen4-35B-GGUF", "unsloth/Qwen4-72B-GGUF"]}
+    hf["search"] = {"nobody": ["nobody/Qwen4-35B-Uncensored-GGUF"], "huihui-ai": ["huihui-ai/Qwen4-35B-A3B-abliterated"],
+                    "unsloth": ["unsloth/Qwen4-35B-A3B-GGUF", "unsloth/Qwen4-72B-GGUF"]}
     found = successors.find("unsloth/Qwen3.6-35B-A3B-GGUF", ["unsloth", "nobody", "huihui-ai"])
-    assert sorted(c.repo for c in found) == ["huihui-ai/Qwen4-35B-abliterated", "unsloth/Qwen4-35B-GGUF"]   # 大きさが違う 72B は別の系列
+    assert sorted(c.repo for c in found) == ["huihui-ai/Qwen4-35B-A3B-abliterated", "unsloth/Qwen4-35B-A3B-GGUF"]   # 大きさが違う 72B は別の系列
     assert next(c for c in found if c.owner == "huihui-ai").uncensored
+
+
+def test_only_same_skeleton_is_a_new_generation(hf):
+    """骨格（版と量子化の印を除く名前）が同じ物だけ。別の骨格・別の名前の付いた派生物は出さない。"""
+    from app.models_mgmt import successors
+
+    hf["search"] = {"unsloth": ["unsloth/Qwen4-35B-A3B-GGUF", "unsloth/Qwen4-35B-A3B-Aoi-GGUF", "unsloth/Qwen4-35B-A3B-Korean-i1-GGUF"],
+                    "ISTA-DASLab": ["ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "ISTA-DASLab/Qwen4-Flash-Next-GSQ-RCO-GGUF"]}
+    owners = ["unsloth", "ISTA-DASLab"]
+    ok = sorted(c.repo for c in successors.find("unsloth/Qwen3.6-35B-A3B-GGUF", owners))
+    assert ok == ["ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "unsloth/Qwen4-35B-A3B-GGUF"]           # 例 1: 骨格が同じ（接尾辞は外れる）
+    flash = successors.find("ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF", owners)
+    assert [c.repo for c in flash] == ["ISTA-DASLab/Qwen4-Flash-Next-GSQ-RCO-GGUF"]                    # 例 2: 骨格が違う Qwen4-35B-A3B は出ない
+    assert not any("Aoi" in c.repo or "Korean" in c.repo for c in successors.find("unsloth/Qwen3.6-35B-A3B-GGUF", owners))  # 例 3: 派生物
 
 
 def test_results_are_remembered_for_a_day(hf):
@@ -174,8 +188,12 @@ def test_haas_v15_with_different_format_is_shown_but_never_auto_applied(speech, 
     hf["trees"] = {"third-intelligence/Haas-ja-v1.5-ONNX": ["Haas-ja-v1.5-int8/encoder.onnx", "README.md"]}
     result = updates._successor("asr-haas", "oboroge0/Haas-ja-v1.0-onnx-quantized", ["encoder.quantized.onnx", "tokens.txt"])
     assert result["auto"] is None and result["newest"]["same_format"] is False
-    text = updates._successor_view(result)["text"]
-    assert "v1.5" in text and "third-intelligence" in text and "形式が違うので自動では入れません" in text
+    view = updates._successor_view(result)
+    assert view["engine"] == "haas-v15" and "別のエンジン" in view["text"] and "自動では入れません" in view["text"]
+    # 専用のエンジンが無い世代は、形式が違うので入れないと出すだけ
+    row = {"repo": "third-intelligence/Haas-ja-v1.5-CoreML", "version": "v1.5", "owner": "third-intelligence", "same_format": False}
+    other = updates._successor_view({"newest": row, "auto": None, "others": []})
+    assert "engine" not in other and "形式が違うので自動では入れません" in other["text"]
 
 
 def test_same_format_successor_applies_after_passing_evaluation_and_keeps_old_version(speech, hf, monkeypatch):
@@ -215,6 +233,18 @@ def test_same_format_successor_that_fails_evaluation_is_not_installed(speech, hf
     assert evaluate.rejected("asr-haas", "third-intelligence/Haas-ja-v1.5-same")   # 自動は毎日やり直さない
 
 
+def test_cross_generation_evaluation_is_strict():
+    """世代をまたぐ入れ替えは現行より悪くならないこと。同じリポジトリの更新は 0.05 までの劣化を許す。"""
+    from app.speech import evaluate
+
+    def sample(heard):
+        return [evaluate.Sample("ja", "あいうえおかきくけこ", heard=heard, cer=evaluate.cer("あいうえおかきくけこ", heard), seconds=1.0, label="x")]
+
+    base, cand = sample("あいうえおかきくけこ"), sample("あいうえおかきくけ")        # CER 0.1
+    assert evaluate.judge_asr(base, sample("あいうえおかきくけこ")[:], strict=True).ok
+    assert not evaluate.judge_asr(base, cand, strict=True).ok
+
+
 def test_pin_with_repo_is_validated():
     from app.speech import pins
 
@@ -242,8 +272,96 @@ def test_llm_scan_stores_marks_without_fetching_models(hf, monkeypatch, tmp_path
     entry = runtime_catalog.Entry("llama", "x", "X", repo="unsloth/Qwen3.6-35B-A3B-GGUF")
     monkeypatch.setattr(runtime_catalog, "RUNTIMES", ({"id": "llama"},))
     monkeypatch.setattr(runtime_catalog, "entries_for", lambda rt: [entry])
-    hf["search"] = {"unsloth": ["unsloth/Qwen4-35B-GGUF"]}
+    hf["search"] = {"unsloth": ["unsloth/Qwen4-35B-A3B-GGUF"]}
     saved = successor_scan.scan_all()
     row = saved["items"]["llama|unsloth/Qwen3.6-35B-A3B-GGUF"]["candidates"][0]
-    assert row["repo"] == "unsloth/Qwen4-35B-GGUF" and row["same_format"] is True
+    assert row["repo"] == "unsloth/Qwen4-35B-A3B-GGUF" and row["same_format"] is True
     assert "llama|unsloth/Qwen3.6-35B-A3B-GGUF" in successor_scan.view()["items"]
+
+
+# ---- Haas-ja v1.5 のエンジン（公式の ONNX の道） ----
+
+@pytest.fixture()
+def h15(monkeypatch, tmp_path):
+    from app.speech import haas15, settings
+
+    monkeypatch.setattr(haas15, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)
+    return haas15
+
+
+def test_haas15_is_not_ready_until_everything_is_in_place_and_pins_are_fixed(h15):
+    assert h15.ready() is False
+    assert h15.CODE_COMMIT == "b4c7a4febb51c91ca8ec9d11e1851ae61022866c" and len(h15.REVISION) == 40
+    assert all(len(sha) == 64 for _, sha in {**h15.HAAS15_FILES, **h15.HAAS15_CODE}.values())
+    assert "speaker.onnx" not in h15.HAAS15_FILES            # 使わないファイルは取らない（声紋）
+    # 取得先は固定のホストだけ（出口は asr._download の egress）。取得は画面の導入ボタンからだけ
+    assert h15.REPO.startswith("third-intelligence/")
+
+
+def test_haas15_install_fetches_pinned_code_and_model_only(h15, monkeypatch):
+    from app.workflows import asr
+
+    calls = []
+
+    async def venv(job, name, packages, hashes=None, base=None):
+        calls.append(("venv", packages, base))
+
+    async def fetch(job, label, base, files, target_dir, root):
+        calls.append(("fetch", base, sorted(files), target_dir))
+
+    monkeypatch.setattr(asr, "build_sherpa_venv", venv)
+    monkeypatch.setattr(asr, "_fetch_files", fetch)
+    asyncio.run(h15.install(object()))
+    assert calls[0][1] == h15.PACKAGES
+    assert calls[1][1] == f"https://raw.githubusercontent.com/third-intelligence/Haas-ASR/{h15.CODE_COMMIT}"
+    assert calls[2][1].endswith(f"/resolve/{h15.REVISION}/Haas-ja-v1.5-int8")
+
+
+def test_haas15_transcribe_passes_the_chosen_mode_to_a_separate_process(h15, monkeypatch, tmp_path):
+    from app.speech import settings
+
+    seen = {}
+
+    async def spawn(payload, cwd):
+        seen.update(payload)
+        return {"text": " こんにちは。 "}
+
+    monkeypatch.setattr(h15, "_spawn", spawn)
+    assert asyncio.run(h15.transcribe(tmp_path / "a.wav", tmp_path)) == "こんにちは。"
+    assert seen["mode"] == "verbatim" and seen["code_dir"].endswith(h15.CODE_COMMIT[:8])      # 既定は verbatim
+    settings.save({"haas15_mode": "intended"})
+    asyncio.run(h15.transcribe(tmp_path / "a.wav", tmp_path))
+    assert seen["mode"] == "intended"
+    with pytest.raises(ValueError):
+        settings.save({"haas15_mode": "creative"})
+
+
+def test_haas15_engine_falls_back_to_v10_when_selected(h15, monkeypatch):
+    from app.speech import settings
+    from app.workflows import asr
+
+    monkeypatch.setattr(asr, "engine_ready", lambda engine: engine in ("haas", "haas-v15"))
+    settings.save({"asr": "haas-v15"})
+    assert asr.engine_order() == ["haas-v15", "haas"]
+
+
+def test_haas15_evaluation_is_recorded_and_strict(h15, monkeypatch, tmp_path):
+    from app.speech import engine_updates, evaluate
+    from app.workflows import asr
+
+    monkeypatch.setattr(evaluate, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(h15, "ready", lambda: True)
+    monkeypatch.setattr(asr, "haas_ready", lambda: True)
+
+    async def audio():
+        return {"ja": [("あいうえおかきくけこ", None)]}
+
+    async def listen(engines, aud, python, overrides=None):
+        heard = "あいうえおかきくけこ" if engines == ["haas"] else "あいうえおかきくけ"      # v1.5 の方が悪い
+        return [evaluate.Sample("ja", "あいうえおかきくけこ", heard=heard, cer=evaluate.cer("あいうえおかきくけこ", heard), seconds=1.0, label="x")]
+
+    monkeypatch.setattr(engine_updates, "_asr_audio", audio)
+    monkeypatch.setattr(engine_updates, "_listen_all", listen)
+    result = asyncio.run(h15.evaluate_job())
+    assert result["ok"] is False and evaluate.last("asr-haas15")["ok"] is False

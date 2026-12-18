@@ -137,7 +137,7 @@ def _sherpa_engines() -> list[str]:
     return [engine for engine, ready in (("haas", asr.haas_ready), ("parakeet-en", asr.parakeet_ready), ("auto-ja-en", asr.auto_ready)) if ready()]
 
 
-_ENGINE_LANG = {"haas": "ja", "parakeet-en": "en", "auto-ja-en": "ja"}
+_ENGINE_LANG = {"haas-v15": "ja", "haas": "ja", "parakeet-en": "en", "auto-ja-en": "ja"}
 
 
 async def _listen_all(engines: list[str], audio: dict, python: Path | None, overrides: dict[str, Path] | None = None) -> list[evaluate.Sample]:

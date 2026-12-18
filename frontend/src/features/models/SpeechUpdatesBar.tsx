@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import {
-  activateSpeechVersion, checkSpeechUpdates, deleteSpeechVersion, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates, saveSpeechAutoUpdate,
+  checkSpeechUpdates, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates, saveSpeechAutoUpdate,
   type SpeechUpdates,
 } from "../../api/speech";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -79,14 +79,6 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
       set(next);
       show(next.auto.enabled ? `毎日 ${next.auto.time} から、使われていないときに自動で更新します` : "自動更新を止めました");
     } catch (e) { show(e instanceof Error ? e.message : "保存できませんでした", "error"); }
-  };
-  const activate = async (id: string, key: string) => {
-    try { set(await activateSpeechVersion(id, key)); show("選んだ版へ切り替えました"); }
-    catch (e) { show(e instanceof Error ? e.message : "切り替えられませんでした", "error"); }
-  };
-  const removeVersion = async (id: string, key: string) => {
-    try { set(await deleteSpeechVersion(id, key)); show("旧版を消しました"); }
-    catch (e) { show(e instanceof Error ? e.message : "消せませんでした", "error"); }
   };
   const rollback = async (id: string) => {
     try { set(await rollbackSpeechUpdate(id)); show("前の版へ戻しました"); }
@@ -160,25 +152,6 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
                 {c.note && <span className="break-words">{c.note}</span>}
                 {c.evaluation && c.evaluation.ok && <span className="text-emerald-700 dark:text-emerald-400">評価に合格（{c.evaluation.version}・{when(c.evaluation.at)}）</span>}
                 {c.successor && expert && <span className="break-all">新しい世代: {c.successor.newest.repo}（{c.successor.newest.reason}）</span>}
-                {c.versions.length > 1 && (
-                  <ul className="basis-full space-y-1 pl-3" data-speech-versions={c.id}>
-                    {c.versions.map((v) => (
-                      <li key={v.key || "current"} className="flex flex-wrap items-center gap-x-2">
-                        <span className="break-all font-mono">{v.repo}@{v.revision}</span>
-                        {v.default && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] dark:bg-zinc-800">既定</span>}
-                        {v.active && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">使用中</span>}
-                        {v.evaluation && <span>{v.evaluation.ok ? "評価に合格" : "評価に落ちた"}</span>}
-                        {v.bytes > 0 && <span>{mb(v.bytes)}</span>}
-                        {canManage && !running && v.key && !v.active && (
-                          <>
-                            <button type="button" className="min-h-10 px-2 text-xs text-accent-700 hover:underline dark:text-accent-300" onClick={() => void activate(c.id, v.key)}>この版を使う</button>
-                            <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void removeVersion(c.id, v.key)}>この版を消す</button>
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
                 {canManage && c.can_rollback && !running && (
                   <button type="button" className="min-h-10 px-2 text-xs text-red-600 hover:underline" onClick={() => void rollback(c.id)}>前の版へ戻す</button>
                 )}

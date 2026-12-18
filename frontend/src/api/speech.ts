@@ -14,6 +14,9 @@ export interface SpeechEngine {
   /** 新しい版があるときだけ（保存した確認の結果） */
   update?: { available: boolean; bytes: number; components: { id: string; label: string; apply_supported: boolean; bytes: number }[] } | null;
   voices?: string[]; languages?: string[]; license?: string; archive?: SpeechArchive;
+  /** ASR の版の選択（旧版の保管・直近の評価・既定の印）。版のカードはエンジンのカードに集めている */
+  component?: string | null; versions?: SpeechModelVersion[];
+  evaluation?: { version: string; ok: boolean; reasons: string[]; at: number } | null; is_default?: boolean;
 }
 /** 音声入力のフィルター（Models の TTS / ASR → ASR の設定） */
 export interface InputFilter {
@@ -31,6 +34,8 @@ export interface SpeechSettings {
   irodori_cpu_speed: number; irodori_cpu_steps: number; irodori_cpu_style: string;
   tts_voice: string; tts_speed: number; tts_steps: number; tts_language: "auto" | "ja" | "en";
   whisper_language: "ja" | "en" | "auto";
+  /** Haas-ja v1.5 の出力: verbatim は聞こえたまま・intended は言いたかった形に整える */
+  haas15_mode: "verbatim" | "intended";
   input_filter: InputFilter;
 }
 export interface SpeechEngines {
@@ -125,3 +130,5 @@ export const activateSpeechVersion = (id: string, key: string) =>
   api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}/activate`, { method: "POST", json: {} });
 export const deleteSpeechVersion = (id: string, key: string) =>
   api<SpeechUpdates>(`/speech/updates/${encodeURIComponent(id)}/versions/${encodeURIComponent(key)}`, { method: "DELETE" });
+/** Haas-ja v1.5 を v1.0 と同じ入力で比べて評価する（結果は v1.5 のカードに出る） */
+export const evaluateHaas15 = () => api<{ job_id: string }>("/speech/engines/haas-v15/evaluate-jobs", { method: "POST", json: {} });

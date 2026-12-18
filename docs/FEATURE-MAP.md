@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1065 本、ファイル: 1090 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 200 本
+- 機能: 36 件、画面: 31 本、API: 1066 本、ファイル: 1092 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 200 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 30 | 87 | 22 | 46 | 7 | 18 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
-| 音声（入力・読み上げ）（`speech`） | - | 18 | 24 | 8 | 0 | 4 | 2 |
+| 音声（入力・読み上げ）（`speech`） | - | 19 | 26 | 8 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 67 | 24 | 11 | 20 |
@@ -180,8 +180,8 @@ AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ
 
 AI。音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU・irodori-cpu）
 
-- API（18 本）: `/chat/asr`（3）、`/speech/engines`（4）、`/speech/tts`（1）、`/speech/updates`（7）、`/speech/{voice_engine}`（3）
-- ファイル（24 件）: `backend/app/speech/`（15）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）、`frontend/src/features/workflows/`（3）
+- API（19 本）: `/chat/asr`（3）、`/speech/engines`（5）、`/speech/tts`（1）、`/speech/updates`（7）、`/speech/{voice_engine}`（3）
+- ファイル（26 件）: `backend/app/speech/`（17）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）、`frontend/src/features/workflows/`（3）
 - 試験（backend 8 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_irodori_native.py`、`test_model_successors.py`、`test_speech_engine_updates.py`、`test_speech_engines.py`、`test_speech_updates.py`
 - 資料: `docs/irodori-cpu.md`、`docs/plan-tts-engine-swap.md`、`docs/plan-tts-latency.md`、`docs/speech-input-filter.md`
 - ルートマップ（2 本）: `ui-api-chat`、`ext-runtime-fetch`

@@ -19,7 +19,8 @@ from app.config import data_dir
 
 logger = logging.getLogger("control_deck.speech")
 
-ASR_ENGINES = ("haas", "parakeet-en", "auto-ja-en", "whisper")
+ASR_ENGINES = ("haas", "haas-v15", "parakeet-en", "auto-ja-en", "whisper")
+HAAS15_MODES = ("verbatim", "intended")     # Haas-ja v1.5 の出力の形（verbatim は聞こえたまま・intended は言いたかった形に整える）
 TTS_ENGINES = ("supertonic-3", "irodori-mf", "irodori-cpu")
 TTS_VOICES = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
 VoiceGender = Literal["unspecified", "female", "male"]
@@ -65,7 +66,7 @@ DEFAULTS: dict[str, object] = {
     "irodori_cpu_speed": 1.0, "irodori_cpu_steps": 4, "irodori_cpu_style": "",
     **dict.fromkeys(IRODORI_GENDER_KEYS.values(), "unspecified"),
     # ASR（whisper だけ言語を選べる。Haas は日本語、Parakeet は英語に固定）
-    "whisper_language": "ja",
+    "whisper_language": "ja", "haas15_mode": "verbatim",
     "input_filter": {"enabled": True, "preset": "recommended", **FILTER_PRESETS["recommended"]},
 }
 
@@ -108,6 +109,7 @@ def _valid(kind: str, value: object) -> bool:
         "tts_steps": lambda v: isinstance(v, int) and not isinstance(v, bool) and 2 <= v <= 32,
         "tts_language": lambda v: v in TTS_LANGUAGES,
         "whisper_language": lambda v: v in WHISPER_LANGUAGES,
+        "haas15_mode": lambda v: v in HAAS15_MODES,
         "input_filter": _valid_filter,
     }
     return kind in checks and bool(checks[kind](value))

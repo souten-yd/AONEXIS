@@ -6,7 +6,8 @@
 - 音声（`speech/updates.py`）: asr-haas・asr-parakeet・asr-lid は、形式が同じ世代だけ、取得 → 現行と同じ入力で評価（`judge_asr`）→ 合格なら入れ替え（落ちたら入れず、自動は毎日やり直さない）。ピン（`speech/pins.py`）にリポジトリ（`repo`）も記録。形式が違う世代（Haas-ja v1.5 の公式 ONNX など）と tts-irodori-mf は「新しい世代があります（形式が違うので自動では入れません）」の印だけ。
 - 旧版は消さない（`speech/model_versions.py`）: 入れ替えで退いた版を `.versions/` へハードリンクで残し（追加のディスクなし・今の置き場は動かさない）、Models の音声の欄（エキスパート）から「この版を使う」「この版を消す」。使っている版は消せない。
 - LLM（`models_mgmt/successor_scan.py`）: 目録の HF のリポジトリごとに 1 日 1 回、新しい世代と白名単の作り手の無検閲版を探し、目録のカードに「新しい世代あり」の印。**自動の取得・入れ替えはしない**。ランタイムが読めない形式（Strata は GSQ-RCO・Unsloth UD-*・Q8_0 だけ など）は「このランタイムでは使えません」。`GET /models/successors`。
-- 試験 `backend/tests/test_model_successors.py`（HF は偽物。conftest が本物への通信を止める）。診断「音声モデルの更新」に、世代の評価落ちと旧版の保管量を足した。未実装: Haas-ja v1.5 を別エンジンとして動かす実行（公式の Haas-ASR・専用 venv）と、「使うエンジン」で版を選ぶカード。
+- 試験 `backend/tests/test_model_successors.py`（HF は偽物。conftest が本物への通信を止める）。診断「音声モデルの更新」に、世代の評価落ちと旧版の保管量を足した。
+- 続き（同日）: Haas-ja v1.5 の公式 ONNX を別のエンジン `haas-v15`（`speech/haas15.py`・`haas15_worker.py`）として追加。Haas-ASR のコミット `b4c7a4f` 固定・専用 venv・取得は「導入」ボタンだけ・モードは設定 `haas15_mode`（verbatim 既定 / intended）。ASR の「使うエンジン」のカードに版（Haas-ja v1.0 / v1.5）・評価の結果・既定の印を出し、旧版の一覧（この版を使う／消す）はエンジンのカードへ統合（更新の欄からは外した）。「v1.0 と比べて評価」で同じ入力に通して記録する。世代をまたぐ自動の入れ替えは「現行より悪くならない」（`judge_asr(strict=True)`）が条件。LLM の候補は骨格（版と量子化の接尾辞を除く名前）が同じ物だけ。
 
 ## 2026-12-19 Deep Research「調査の形」の画面
 

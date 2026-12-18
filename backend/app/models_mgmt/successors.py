@@ -41,6 +41,19 @@ _SIZE = re.compile(r"^\d+(?:\.\d+)?[bBmM]$")                  # 0.6b・35B・82M
 _NOT_VERSION_PREFIX = {"q", "iq", "int", "uint", "fp", "bf", "f", "ud", "tq", "mxfp", "nvfp", "i", "a", "k", "w", "gptq", "awq", "bit"}
 
 
+# 骨格から外してよい接尾辞（量子化・形式・作り手の付ける印）。これ以外の語（Aoi・Korean・Coder・Flash など）が付く物は別の系列
+_IGNORABLE = {"gguf", "gsq", "rco", "uncensored", "abliterated", "heretic", "derisked", "decensored", "i1", "ud", "onnx", "quantized",
+              "int8", "int4", "fp8", "fp16", "fp32", "bf16", "bnb", "awq", "gptq", "exl2", "exl3", "mlx", "mxfp4", "nvfp4", "imatrix",
+              "unsloth", "safetensors", "rad", "iqr"}
+_IGNORABLE_RE = re.compile(r"^(i?q\d\w*|\d+bpw|\d+bit|v\d+)$")
+
+
+def skeleton(parsed: "Parsed") -> tuple[str, ...]:
+    """版より後ろの名前から、量子化・形式・作り手の接尾辞を外した残り（大きさ 35b・a3b などは残る）。
+    これが同じものだけが「同じ系列の新しい世代」（Qwen3.6-35B-A3B → Qwen4-35B-A3B は可・派生物 Aoi や別の骨格は不可）。"""
+    return tuple(t for t in parsed.suffix.split("-") if t and t not in _IGNORABLE and not _IGNORABLE_RE.match(t))
+
+
 @dataclass(frozen=True)
 class Parsed:
     prefix: str                  # 版より前の名前（小文字・区切りは "-"）。探す・照合する鍵
@@ -191,7 +204,7 @@ def find(repo: str, owners: Iterable[str], *, force: bool = False) -> list[Candi
             parsed = parse_name(rid)
             if parsed is None or parsed.prefix != current.prefix or parsed.version <= current.version:
                 continue
-            if current.sizes and parsed.sizes != current.sizes:         # 別の大きさは別の系列
+            if skeleton(parsed) != skeleton(current):                   # 骨格（版と量子化の印を除く名前）が同じ物だけ。派生物・別の大きさは出さない
                 continue
             uncensored = uncensored_whitelist.looks_uncensored(rid)
             if uncensored and not uncensored_whitelist.is_whitelisted(rid):
