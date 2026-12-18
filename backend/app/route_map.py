@@ -837,6 +837,8 @@ ROUTES: tuple[Route, ...] = (
           "段「比べる（表）」（2026-12-18・research_compare・チャットで調べ方=比べるを選ぶか、設定 dr_compare_auto=1 で計画が比べる問いと判定したとき）: 対象の洗い出し・対象ごとの仕様・価格の検索と本文の取得。"
           "新しい通信先は作らず、呼び出し側が渡す web_search・page_fetch（検索エンジン・Web 収集の egress）だけを使い、始める前に ensure_external_allowed を通る。"
           "秘密の会話・守る資料・外部調査の禁止では動かさない。LLM が抜いた値は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ不明にする。"
+          "原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
+          "ドメインへ直接つなぐ通信は足さない（検索結果の URL を既存の取得 egress で読むだけ・robots・拒否は回避しない）。論文の対象は既存の学術検索（external_search.federated）を使う。新しい通信先なし。"
           "段「求めていることのブレスト」（2026-12-18・research_brainstorm・設定 dr_intent・既定 切）: 計画の前に、LLM が意図の仮説を広げ（1 回）、人が気にしている点を裏づける短い検索を最大 2 本（「<主題> よくある質問」「<主題> 注意点」）と LLM 1 回で足す。"
           "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"

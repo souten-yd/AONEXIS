@@ -141,10 +141,10 @@ class SearchBody(BaseModel):
     style: str = Field(default="", pattern="^(|survey|compare)$")
 
 
-async def _web_results(body: SearchBody, query: str, limit: int) -> list[dict]:
+async def _web_results(body: SearchBody, query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
     config = {
         "query": query, "engine": body.engine, "searxng_url": body.searxng_url,
-        "categories": body.categories, "max_results": limit,
+        "categories": categories or body.categories, "engines": engines, "max_results": limit,
     }
     out = await node_web_search(config, {})
     return out["results"]
@@ -258,10 +258,10 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
 
     complete = make_complete(body.model)
 
-    async def web_search(query: str, limit: int) -> list[dict]:
+    async def web_search(query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
         if "web" not in requested_sources:
             return []
-        return await _web_results(body, query, limit)
+        return await _web_results(body, query, limit, categories, engines)
 
     from app.workflows import research_keys
 
