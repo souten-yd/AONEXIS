@@ -14,7 +14,7 @@ from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
-from app.speech import irodori, irodori_native, settings, supertonic, updates
+from app.speech import evaluate, haas15, irodori, irodori_native, settings, supertonic, updates
 from app.speech.dispatch import IRODORI_ENGINES
 from app.workflows import asr
 
@@ -34,6 +34,17 @@ def _asr_engine(engine: str) -> dict:
             "model_bytes": sum(size for size, _ in asr.HAAS_FILES.values()), "storage": str(asr.haas_root()),
             "summary": "日本語。whisper より約 8 倍速く、句読点も付く（既定）",
             "error": asr.last_install_error if not ready else "",
+        }
+    if engine == "haas-v15":
+        ready = haas15.ready()
+        return {
+            "id": "haas-v15", "name": "Haas-ja v1.5", "kind": "asr", "ready": ready, "installed": ready,
+            "installing": installing, "job_id": job.id if installing and job else None,
+            "runtime": f"onnxruntime（公式の Haas-ASR {haas15.CODE_COMMIT[:7]}・CPU）", "model": "Haas-ja-v1.5（int8・公式 ONNX）",
+            "language": "ja", "model_bytes": haas15.model_bytes(), "storage": str(haas15.root()),
+            "summary": "日本語。公式の ONNX 版。形式が v1.0 と違うので別のエンジン。出力は「聞こえたまま／言いたかった形」を選べる。"
+                       "手元の評価では v1.0 の方が誤りが少なかった（取得はボタンから）",
+            "error": "", "license": "Apache-2.0",
         }
     if engine == "parakeet-en":
         ready = asr.parakeet_ready()
@@ -67,13 +78,32 @@ def _asr_engine(engine: str) -> dict:
     }
 
 
+# エンジン → 版・評価を持つ更新の部品（speech/updates.py）
+ENGINE_COMPONENT = {"haas": "asr-haas", "parakeet-en": "asr-parakeet", "auto-ja-en": "asr-lid"}
+
+
+def _eval_view(component_id: str) -> dict | None:
+    row = evaluate.last(component_id)
+    return {"version": row.get("version", ""), "ok": bool(row.get("ok")), "reasons": list(row.get("reasons") or []),
+            "at": row.get("at", 0)} if row else None
+
+
 def engines() -> dict:
     tts = supertonic.status()
     tts["summary"] = "31 言語の多言語 TTS。CPU で実時間の十数倍速。上流は開発終了のため保管庫から導入する"
-    rows = [_asr_engine("haas"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()]
+    rows = [_asr_engine("haas"), _asr_engine("haas-v15"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()]
     badges = updates.engine_badges()
+    view = updates.view()
+    by_component = {c["id"]: c for c in view["components"]}
     for row in rows:
         row["update"] = badges.get(row["id"])    # 新しい版があるときだけ（保存した確認の結果。画面の印）
+        # 版の選択（旧版の保管・新しい世代・評価）は、エンジンのカードに 1 か所へ集める（同じ機能に 2 つの道を作らない）
+        component = by_component.get(ENGINE_COMPONENT.get(row["id"], ""))
+        row["component"] = component["id"] if component else None
+        row["versions"] = component["versions"] if component else []
+        row["successor"] = component["successor"] if component else None
+        row["evaluation"] = (component["evaluation"] if component else None) if row["id"] != "haas-v15" else _eval_view(haas15.EVAL_ID)
+        row["is_default"] = row["id"] == settings.DEFAULTS["asr"]
     return {
         "selected": settings.load(),
         "engines": rows,
@@ -145,6 +175,38 @@ class AutoUpdateBody(BaseModel):
     time: str | None = None
 
 
+@router.post("/updates/{component_id}/versions/{key}/activate")
+async def activate_version(component_id: str, key: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                           db=Depends(get_db)):
+    """残してある旧版（または新しい世代）を使う版にする。いまの版も残す。動かなければ元へ戻す。"""
+    if component_id not in updates.BY_ID:
+        raise HTTPException(status_code=404, detail="未知の部品です")
+    if updates.running():
+        raise HTTPException(status_code=409, detail="更新の実行中は版を切り替えられません")
+    try:
+        await updates.activate_version(component_id, key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:300]) from exc
+    audit.record(db, "speech.version.activate", user=user, resource_type="runtime", resource_id=component_id, request=request,
+                 metadata={"key": key})
+    return updates.view()
+
+
+@router.delete("/updates/{component_id}/versions/{key}")
+async def delete_version(component_id: str, key: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                         db=Depends(get_db)):
+    """残してある旧版を消す（使っている版は消せない）。消すのは利用者がこの操作をしたときだけ。"""
+    if component_id not in updates.BY_ID:
+        raise HTTPException(status_code=404, detail="未知の部品です")
+    try:
+        updates.delete_version(component_id, key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:300]) from exc
+    audit.record(db, "speech.version.delete", user=user, resource_type="runtime", resource_id=component_id, request=request,
+                 metadata={"key": key})
+    return updates.view()
+
+
 @router.put("/updates/auto")
 def save_auto_update(body: AutoUpdateBody, request: Request, user: User = Depends(require_permission("settings.manage")),
                      db=Depends(get_db)):
@@ -174,6 +236,7 @@ class EngineSelection(BaseModel):
     tts_steps: int | None = Field(default=None, ge=2, le=32)
     tts_language: Literal[settings.TTS_LANGUAGES] | None = None  # type: ignore[valid-type]
     whisper_language: Literal[settings.WHISPER_LANGUAGES] | None = None  # type: ignore[valid-type]
+    haas15_mode: Literal[settings.HAAS15_MODES] | None = None  # type: ignore[valid-type]
     # 入力フィルター: 変える項目だけ送る（プリセットを選ぶとその値に揃う。細かい値を変えるとカスタム）
     input_filter: dict[str, object] | None = None
 
@@ -200,13 +263,17 @@ async def install_engine(engine_id: str, request: Request,
         job = irodori.start_install_job(user.id)
     elif engine_id == irodori_native.ENGINE_ID:
         job = irodori_native.start_install_job(user.id)
-    elif engine_id in ("haas", "whisper", "parakeet-en", "auto-ja-en"):
+    elif engine_id in ("haas", "haas-v15", "whisper", "parakeet-en", "auto-ja-en"):
         current = jobs.get(_asr_jobs[engine_id]) if engine_id in _asr_jobs else None
         if current and current.status in ("queued", "running"):
             return {"job_id": current.id, "reused": True}
 
         async def run(job: jobs.Job) -> dict:
-            if engine_id == "haas":
+            if engine_id == "haas-v15":
+                await haas15.install(job)
+                if not haas15.ready():
+                    raise RuntimeError("Haas-ja v1.5 の導入後の確認に失敗しました")
+            elif engine_id == "haas":
                 await asr.install_haas(job)
                 if not asr.haas_ready():
                     raise RuntimeError("Haas-ja の導入後の確認に失敗しました")
@@ -222,7 +289,7 @@ async def install_engine(engine_id: str, request: Request,
                 await asr.install_whisper(job)
             return _asr_engine(engine_id)
 
-        label = {"haas": "Haas-ja（ASR）", "parakeet-en": "Parakeet（英語 ASR）", "auto-ja-en": "日英自動（ASR）",
+        label = {"haas-v15": "Haas-ja v1.5（ASR）", "haas": "Haas-ja（ASR）", "parakeet-en": "Parakeet（英語 ASR）", "auto-ja-en": "日英自動（ASR）",
                  "whisper": "whisper.cpp（ASR）"}[engine_id]
         job = jobs.create("speech.install", f"{label}を導入", run, owner_user_id=user.id, priority=-5)
         _asr_jobs[engine_id] = job.id
@@ -231,6 +298,21 @@ async def install_engine(engine_id: str, request: Request,
     audit.record(db, "speech.install", user=user, resource_type="runtime", resource_id=engine_id,
                  request=request, metadata={"job_id": job.id})
     return {"job_id": job.id, "reused": False}
+
+
+@router.post("/engines/haas-v15/evaluate-jobs", status_code=201)
+async def evaluate_haas15(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """Haas-ja v1.5 を v1.0 と同じ入力で比べる（現行より悪くならないことが合格の条件。結果はカードに出る）。"""
+    if not (haas15.ready() and asr.haas_ready()):
+        raise HTTPException(status_code=409, detail="比べるには Haas-ja v1.0 と v1.5 の両方の導入が要ります")
+
+    async def run(job: jobs.Job) -> dict:
+        return await haas15.evaluate_job(job)
+
+    job = jobs.create("speech.evaluate", "Haas-ja v1.5 を v1.0 と比べて評価", run, owner_user_id=user.id, priority=-5)
+    audit.record(db, "speech.evaluate", user=user, resource_type="runtime", resource_id="haas-v15", request=request,
+                 metadata={"job_id": job.id})
+    return {"job_id": job.id}
 
 
 @router.post("/engines/{engine_id}/uninstall")
@@ -247,7 +329,7 @@ async def uninstall_engine(engine_id: str, request: Request,
         if irodori_native.installing():
             raise HTTPException(status_code=409, detail="irodori-cpu を導入中です")
         await irodori_native.uninstall()
-    elif engine_id in ("haas", "whisper", "parakeet-en", "auto-ja-en"):
+    elif engine_id in ("haas", "haas-v15", "whisper", "parakeet-en", "auto-ja-en"):
         current = jobs.get(_asr_jobs[engine_id]) if engine_id in _asr_jobs else None
         if current and current.status in ("queued", "running"):
             raise HTTPException(status_code=409, detail="導入中は外せません")

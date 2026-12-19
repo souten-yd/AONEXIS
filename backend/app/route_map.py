@@ -338,7 +338,9 @@ ROUTES: tuple[Route, ...] = (
           "識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ"),
     Route("llm-addon-ai", "addons", "ai_gateway", "api", "Add-on からの AI 利用（ローカル専用・Add-on のトークン）",
           ("auth", "local_only", "loopback"),
-          _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py"), "llm",
+          _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py", "models_mgmt/generation_provenance.py", "models_mgmt/unit_provenance.py", "models_mgmt/strata_provenance.py"), "llm",
+          "Add-on は GET …/ai/models で選べる手元の LLM（表示名・alias・runtime・起動中か・思考と画像の対応・文脈。パス・PID・ポートは出さない）を引き、complete・stream の任意の model（alias）で名指しできる。登録済み・手元（require_local_target）・Host 管理だけ通し、未登録・クラウドは 400、手元と確認できないものは 403。起動は既定の選択と同じ admission・ensure_ready。"
+          "生成の証明（require_provenance）は系列・ランタイムごとの表（llama.cpp・Strata は argv まで、Maya-S・Radiance・Sly-Radiance は unit の cgroup・LISTEN・ファイルのダイジェスト＝revision_kind host_unit_file_metadata_v1、models_mgmt/unit_provenance.py）。"
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
@@ -353,13 +355,16 @@ ROUTES: tuple[Route, ...] = (
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",
           ("auth", "approval", "audit", "local_only"),
-          _o("addon_runtime/delegate.py", "addons/execution.py", "addons/registry.py", "addons/schema.py", "addon_runtime/grants.py"), "ui",
+          _o("addon_runtime/delegate.py", "addons/execution.py", "addons/registry.py", "addons/schema.py", "addon_runtime/grants.py", "addon_runtime/files.py"), "ui",
           "POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}。呼べるのは、呼ぶ側の manifest の delegations に宣言があり、管理者が許可し（approved_delegations）、"
           "相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。"
           "委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。"
           "local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。"
           "監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。"
-          "成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）"),
+          "成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）。"
+          "Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。"
+          "委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。"
+          "別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし）"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
@@ -838,10 +843,10 @@ ROUTES: tuple[Route, ...] = (
           "段「比べる（表）」（2026-12-18・research_compare・チャットで調べ方=比べるを選ぶか、設定 dr_compare_auto=1 で計画が比べる問いと判定したとき）: 対象の洗い出し・対象ごとの仕様・価格の検索と本文の取得。"
           "新しい通信先は作らず、呼び出し側が渡す web_search・page_fetch（検索エンジン・Web 収集の egress）だけを使い、始める前に ensure_external_allowed を通る。"
           "秘密の会話・守る資料・外部調査の禁止では動かさない。LLM が抜いた値は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ不明にする。"
-          "原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
+          "問いが名指しした対象（LLM が挙げ、問いの文に実在すると機械で確認）は必ず行に入れ、埋まらなくても外さず、不明の枠と外した行に理由を残す（2026-12-19）。原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
           "ドメインへ直接つなぐ通信は足さない（検索結果の URL を既存の取得 egress で読むだけ・robots・拒否は回避しない）。論文の対象は既存の学術検索（external_search.federated）を使う。新しい通信先なし。"
           "段「求めていることのブレスト」（2026-12-18・research_brainstorm・設定 dr_intent・既定 切）: 計画の前に、LLM が意図の仮説を広げ（1 回）、人が気にしている点を裏づける短い検索を最大 2 本（「<主題> よくある質問」「<主題> 注意点」）と LLM 1 回で足す。"
-          "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。段「根っこまで掘る」（2026-12-18・research_concepts・調べ方=dig（チャットの明示か設定 dr_style=3）または設定 dr_dig_auto=1 で計画が仕組みを掘る問いと判定したとき）: 鍵の概念（ブレストの concepts と、集めた資料から LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2 本・学術 1 本）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（設定 dr_dig_depth・1〜2）と概念の数（dr_dig_concepts）で上限を持ち、同じ概念には 2 度降りない。調べ方ごとの予算は research_budget が配り直す（比べる・掘る・一次資料を掘るは、ふつうの周回・検索・検証の時間を減らして段の分を空ける）。"
+          "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。段「根っこまで掘る」（2026-12-18・research_concepts・調べ方=dig（チャットの明示か設定 dr_style=3）または設定 dr_dig_auto=1 で計画が仕組みを掘る問いと判定したとき）: 鍵の概念（ブレストの concepts と、集めた資料から LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2〜3 本・学術 1 本。Web は一般の Web 用の検索エンジン（bing・yahoo）に絞り、英語の学術用語があれば教科書・百科を探す 1 本を足す。報道・プレスリリースの資料は後回し）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（設定 dr_dig_depth・1〜2・既定 2）と概念の数（dr_dig_concepts・既定 6）で上限を持ち、同じ概念には 2 度降りない。調べ方ごとの予算は research_budget が配り直す（比べる・掘る・一次資料を掘るは、ふつうの周回・検索・検証の時間を減らして段の分を空ける）。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-assistant-reply-images", "assistant", "web", "egress",
@@ -884,8 +889,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
-          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "web_collector/egress.py"), "external",
-          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。"
+          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "models_mgmt/successors.py", "models_mgmt/successor_scan.py", "speech/haas15.py", "web_collector/egress.py"), "external",
+          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。新しい世代（別のリポジトリ。Haas-ja v1.0→v1.5・Parakeet v2→v3 など。models_mgmt/successors.py）は、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中を HF の API（読むだけ・egress.HF_HOSTS・1 日 1 回・ディスクに覚える）で探し、形式が同じ ASR だけ評価（judge_asr）に合格したときに入れ替える（旧版は versions/ に残す・画面から消す）。形式が違う物と LLM（models_mgmt/successor_scan.py）は印だけで、自動の取得・入れ替えはしない。Haas-ja v1.5（公式 ONNX）は別のエンジン haas-v15（speech/haas15.py）で、画面の「導入」ボタンのときだけ、公式のコード（third-intelligence/Haas-ASR のコミット固定・raw.githubusercontent.com の固定ファイルをサイズと SHA-256 で照合）と HF のモデル（リビジョン固定）を取り、専用の venv（onnxruntime・numpy。PyPI）で別プロセスのワーカーとして動かす。"
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
           "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
     Route("skills-fetch", "backend", "github", "egress",

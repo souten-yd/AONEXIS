@@ -86,7 +86,7 @@ LID_FILES = {
     "tiny-encoder.int8.onnx": (12937772, "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434"),
     "tiny-decoder.int8.onnx": (89855401, "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925"),
 }
-ENGINE_LANGUAGE = {"haas": "ja", "parakeet-en": "en", "auto-ja-en": "ja+en"}
+ENGINE_LANGUAGE = {"haas-v15": "ja", "haas": "ja", "parakeet-en": "en", "auto-ja-en": "ja+en"}
 gate_counts = {"passed": 0, "no_speech": 0, "too_quiet": 0}   # 入力フィルターで捨てた区切り（起動してから）
 last_fallback = ""                    # Haas が失敗した理由（自己診断）
 fallback_worked = False               # そのとき whisper で文字にできたか
@@ -118,6 +118,8 @@ def apply_pins() -> None:
         if entry and set(entry["files"]) == set(files):
             files = {name: (int(item[0]), str(item[1])) for name, item in entry["files"].items()}
             repo = repo.rsplit("/", 1)[0] + "/" + entry["revision"]
+            if entry.get("repo"):      # 別のリポジトリの新しい世代（models_mgmt/successors）を採用したとき
+                repo = f"https://huggingface.co/{entry['repo']}/resolve/{entry['revision']}"
         table = globals()[files_name]
         table.clear()
         table.update(files)
@@ -267,7 +269,7 @@ def whisper_ready() -> bool:
 
 
 def is_ready() -> bool:
-    return haas_ready() or whisper_ready() or parakeet_ready() or auto_ready()
+    return haas_ready() or whisper_ready() or parakeet_ready() or auto_ready() or haas15_ready()
 
 
 def uninstall_engine(engine: str) -> None:
@@ -275,7 +277,9 @@ def uninstall_engine(engine: str) -> None:
 
     sherpa-onnx の venv は Haas・Parakeet・言語判定・入力フィルターで共用なので残す。日英自動を外すと言語判定のモデル
     だけを消し、Haas と Parakeet はそれぞれのエンジンとして残る（2026-11-20 利用者「TTS と ASR にもアンインストールを」）。"""
-    targets = {"haas": haas_root() / "model", "parakeet-en": parakeet_root(), "auto-ja-en": lid_root(),
+    from app.speech import haas15
+
+    targets = {"haas-v15": haas15.root(), "haas": haas_root() / "model", "parakeet-en": parakeet_root(), "auto-ja-en": lid_root(),
                "whisper": runtime_root()}
     if engine not in targets:
         raise ValueError(f"未知の ASR エンジンです: {engine}")
@@ -286,8 +290,14 @@ def uninstall_engine(engine: str) -> None:
         shutil.rmtree(target)
 
 
+def haas15_ready() -> bool:
+    from app.speech import haas15
+
+    return haas15.ready()
+
+
 def engine_ready(engine: str) -> bool:
-    return {"haas": haas_ready, "whisper": whisper_ready, "parakeet-en": parakeet_ready, "auto-ja-en": auto_ready}[engine]()
+    return {"haas-v15": haas15_ready, "haas": haas_ready, "whisper": whisper_ready, "parakeet-en": parakeet_ready, "auto-ja-en": auto_ready}[engine]()
 
 
 def selected_engine() -> str:
@@ -315,6 +325,8 @@ def engine_order() -> list[str]:
     elif chosen == "auto-ja-en":
         # 日英を聞けるのは whisper の自動判定だけ。日本語・英語だけのエンジンには回さない
         candidates = ["auto-ja-en"] + (["whisper"] if whisper_language() == "auto" else [])
+    elif chosen == "haas-v15":
+        candidates = [chosen, "haas", "whisper"]      # 同じ日本語の v1.0 を控えにする
     else:
         candidates = [chosen, "whisper"]
     return [engine for engine in candidates if engine_ready(engine)]
@@ -402,11 +414,12 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
         raise
 
 
-async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None) -> None:
+async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,
+                            base: Path | None = None) -> None:
     """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
     （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。"""
-    root = haas_root()
-    marker = sherpa_marker(venv)
+    root = base or haas_root()          # base: 別の専用 venv（Haas-ja v1.5 の onnxruntime）を作るときの置き場
+    marker = root / f"{venv}-ready" if base else sherpa_marker(venv)
     python = root / venv / "bin" / "python"
     wanted = ",".join(packages)
     if python.is_file() and marker.is_file() and marker.read_text().strip() == wanted:
@@ -447,6 +460,7 @@ async def _fetch_files(job: jobs.Job, label: str, base: str, files: dict, target
         size, sha256 = item[0], item[1]
         url = item[2] if len(item) > 2 else f"{base}/{name}"
         target = _inside(target_dir / name, root)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_file() and target.stat().st_size == size:
             advance(size)
             continue
@@ -615,8 +629,11 @@ async def install_whisper(job: jobs.Job) -> dict:
     return status()
 
 
-def _model_paths() -> dict[str, dict]:
-    haas_base, parakeet_base = haas_root() / "model", parakeet_root() / "model"
+def _model_paths(overrides: dict[str, Path] | None = None) -> dict[str, dict]:
+    """エンジン → モデルのパス。overrides（"haas"・"parakeet-en" → ファイルの置き場）は、入れ替える前の候補を評価するとき用。"""
+    overrides = overrides or {}
+    haas_base = overrides.get("haas") or haas_root() / "model"
+    parakeet_base = overrides.get("parakeet-en") or parakeet_root() / "model"
     return {
         "haas": {"encoder": str(haas_base / "encoder.quantized.onnx"), "decoder": str(haas_base / "decoder.onnx"),
                  "joiner": str(haas_base / "joiner.onnx"), "tokens": str(haas_base / "tokens.txt"), "feature_dim": 128},
@@ -625,12 +642,14 @@ def _model_paths() -> dict[str, dict]:
     }
 
 
-def smoke_request(engine: str, wav: Path) -> dict:
-    """更新の動作確認の指示（無音の WAV を、入力フィルターを通さず本物のモデルで読み込んで認識する）。"""
-    models = _model_paths()
+def smoke_request(engine: str, wav: Path, overrides: dict[str, Path] | None = None) -> dict:
+    """更新の動作確認の指示（無音の WAV を、入力フィルターを通さず本物のモデルで読み込んで認識する）。
+    overrides は、入れ替える前の候補のモデルを置いた場所（"haas"・"parakeet-en"・"lid"）。"""
+    models = _model_paths(overrides)
     route = None
     if engine == "auto-ja-en":
-        route = {"lid": {"encoder": str(lid_root() / "tiny-encoder.int8.onnx"), "decoder": str(lid_root() / "tiny-decoder.int8.onnx")},
+        lid = (overrides or {}).get("lid") or lid_root()
+        route = {"lid": {"encoder": str(lid / "tiny-encoder.int8.onnx"), "decoder": str(lid / "tiny-decoder.int8.onnx")},
                  "ja": models["haas"], "en": models["parakeet-en"]}
     return {"audio": str(wav), "threads": HAAS_THREADS, "model": models.get(engine), "route": route,
             "vad": None, "denoise": None, "min_level_db": -200.0}
@@ -702,11 +721,15 @@ async def smoke_sherpa(engine: str, cwd: Path) -> None:
         wav.unlink(missing_ok=True)
 
 
-async def listen(engine: str, wav: Path, cwd: Path, python: Path | None = None) -> str:
+async def listen(engine: str, wav: Path, cwd: Path, python: Path | None = None, overrides: dict[str, Path] | None = None) -> str:
     """評価用の聞き取り: 入力フィルターを通さず、指定のエンジンで 16 kHz・16 bit・1 ch の WAV を文字にする（更新の評価が使う）。
     1 回ずつ _haas_gate の中で動かす（本物の入力と同じく同時に 1 つ）。python を渡すと、その venv の sherpa-onnx で動かす。"""
+    if engine == "haas-v15":      # 公式の ONNX の道（専用の venv。haas15.transcribe が門を持つ）
+        from app.speech import haas15
+
+        return await haas15.transcribe(wav, cwd)
     async with _haas_gate:
-        result = await _spawn_sherpa(smoke_request(engine, wav), cwd, python)
+        result = await _spawn_sherpa(smoke_request(engine, wav, overrides), cwd, python)
     return str(result.get("text") or "").strip()
 
 
@@ -778,6 +801,15 @@ def clean_transcript(text: str) -> str:
 
 async def _transcribe_with(engine: str, wav: Path, request_dir: Path, output: Path, meta: dict | None = None) -> str:
     """1 つのエンジンで文字にする。認識できない（無音など・フィルターで捨てた）は 422、エンジンの失敗は例外。"""
+    if engine == "haas-v15":
+        from app.speech import haas15
+
+        if sherpa_ready() and filter_ready():
+            await _run_sherpa(None, wav, request_dir)   # 入力フィルターの門だけ通す（声の無い区切りは 422）
+        text = clean_transcript(await haas15.transcribe(wav, request_dir))
+        if not text:
+            raise HTTPException(status_code=422, detail="音声を認識できませんでした")
+        return text
     if engine in ("haas", "parakeet-en", "auto-ja-en"):
         text = clean_transcript(await _transcribe_sherpa(engine, wav, request_dir, meta))
         if not text:
@@ -883,7 +915,7 @@ async def transcribe_local(audio: UploadFile):
                 last_fallback, fallback_worked = "", False
             else:
                 fallback_worked = True
-            models = {"haas": "Haas-ja-v1.0", "parakeet-en": "Parakeet-TDT-0.6B-v2", "whisper": MODEL_NAME,
+            models = {"haas-v15": "Haas-ja-v1.5", "haas": "Haas-ja-v1.0", "parakeet-en": "Parakeet-TDT-0.6B-v2", "whisper": MODEL_NAME,
                       "auto-ja-en": "Haas-ja-v1.0" if meta.get("language") != "en" else "Parakeet-TDT-0.6B-v2"}
             language = meta.get("language") or ENGINE_LANGUAGE.get(engine, whisper_language())
             return {"text": text, "language": language, "model": models[engine]}

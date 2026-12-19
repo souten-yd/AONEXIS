@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 471 ファイル、5447 テスト（目的の未記入 7 ファイル）
+- backend: 476 ファイル、5521 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -301,6 +301,12 @@
 - `test_provenance_is_strict_opt_in_local_only`
 - `test_provenance_stream_cancellation_releases_without_attesting`
 - `test_strata_ai_target_uses_preference_after_capability_and_loaded_filters`
+- `test_provenance_selection_waits_for_ensure_ready_when_model_is_stopped` — 目的: 止まっているモデル（Strata の起動の記録がまだ無い等）で configured が先に失敗しても、
+- `test_models_list_exposes_no_path_pid_or_port` — 目的: Add-on へ渡す一覧に、表示名・alias・runtime・起動中か・思考/画像の対応・文脈だけを出し、パス・PID・ポートを漏らさない。
+- `test_chosen_alias_is_started_and_called` — 目的: model で選んだ alias が、既定の選択ではなくそのモデルで、既存の受け入れ（ensure_ready）を通って呼ばれる。
+- `test_unregistered_cloud_or_doc_alias_is_refused`
+- `test_alias_not_verifiable_as_local_is_403`
+- `test_vision_needs_a_vision_model`
 
 ### backend/tests/test_addon_runtime_auth.py
 
@@ -363,6 +369,23 @@
 - `test_host_bytes_without_host_in_preferred_devices_is_refused`
 - `test_a_request_without_host_bytes_still_works`
 - `test_lease_inspection_retains_owner_scope_and_terminal_states`
+
+### backend/tests/test_addon_staged.py
+
+目的: 目的: Add-on が Host の Job の中で自分の小さなデータ（参照音声）を預け、その Job の委譲先だけが読める短命の grant を受け取る口が、範囲に閉じること。 評価: 預けられるのはその Job の資格を持つ本人だけ（利用者の資格・委譲された実行・別の Job は不可）。委譲で入力の元の grant id が相手向けの写しに置き換わり、相手が中身を読める。別の Job・別の Add-on・承認外の相手・期限切れ・Job の終了後は読めず、実体は消える。大きさ・種類・中身の食い違い・件数の上限で断る。監査に残り、中身は監査にもログにも出ない。再起動の掃除と診断の数が働く。 対象: feature:addons, api:PUT /api/v1/addon-runtime/{addon_id}/jobs/{job_id}/staged, file:backend/app/addon_runtime/grants.py, file:backend/app/addon_runtime/delegate.py 根拠: 2026-12-19 TaleForge の CV スタジオが参照音声を SonicForge の sonic.voice.create（clone）へ渡す道が無かった（TF-I10）。
+
+- `test_stage_delegate_and_target_reads_content_only_via_swapped_grant`
+- `test_only_the_job_key_owner_can_stage`
+- `test_other_job_and_other_addon_cannot_read_or_delegate`
+- `test_unapproved_target_gets_nothing`
+- `test_expired_is_unreadable_and_swept`
+- `test_job_end_removes_data_and_grant`
+- `test_startup_sweep_removes_leftovers_of_dead_jobs`
+- `test_limits_type_sniff_and_count`
+- `test_ttl_is_thirty_minutes_and_content_not_in_logs`
+- `test_delete_by_owner`
+- `test_selftest_reports_leftovers`
+- `test_probe_for_the_route_is_refused_without_404` — Add-on が口の有無を確かめる方法を固定する（404 は「この ControlDeck に口が無い」の意味に使われる）。
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -3935,6 +3958,8 @@
 - `test_qwen4moe_rows_are_known_and_fitq_is_recommended_single_repo`
 - `test_qwen4moe_gguf_rows_span_repos_and_the_catalog_says_so`
 - `test_qwen4moe_without_manifest_adds_nothing`
+- `test_nemochonk_rows_are_known_and_read_sizes_and_memory_like_maya`
+- `test_nemochonk_sizes_without_files_are_not_published` — 本番の Maya 1.2.24 は Maya-L の分だけ manifest にある。ファイルの無いサイズは「まだ公開されていません」。
 
 ### backend/tests/test_maya_register.py
 
@@ -4184,6 +4209,30 @@
 - `test_folder_with_junk_config_json_is_not_safetensors` — 目的: config.json の中身が読める JSON オブジェクトでないなら safetensors と
 - `test_config_json_fifo_does_not_hang_inspect` — 目的: config.json が名前付きパイプ（FIFO）でも inspect が止まらないこと。
 - `test_folder_size_is_bounded_and_ignores_symlinked_children` — 目的: フォルダの大きさの走査が子の symlink を数えず、件数の上限で止まること。
+
+### backend/tests/test_model_successors.py
+
+目的: 目的: HF のモデルの「新しい世代」（別のリポジトリとして出る後継）を、探してよい作り手の中からだけ見つけ、 形式が同じものだけを評価に合格したときに音声へ自動で入れ、LLM は印だけ出し、旧版は消さないこと。 評価: HF の API は偽物（successors._fetch）で置き換え、本物の通信・モデルの取得・本番の操作はしない（conftest が本物への通信を止める）。 名前の版の取り出し（大きさ・量子化は版ではない）、作り手の完全一致（似た名前の別人・白名単の外の無検閲版を通さない）、 1 日 1 回の覚え、形式の判定（ファイル名の組）、Haas-ja v1.5 のように形式が違う世代は自動で入れないこと、 形式が同じ世代は評価に落ちたら入れず・合格したら入れてリポジトリをピンに記録し旧版を残すこと、旧版へ切り替え・消去ができること、 LLM のランタイムが読めない形式を「使えない」と示すことを確かめる。 対象: file:backend/app/models_mgmt/successors.py, file:backend/app/models_mgmt/successor_scan.py, file:backend/app/speech/model_versions.py, file:backend/app/speech/updates.py, file:backend/app/speech/pins.py 根拠: 2026-12-19 利用者「Haas-ja などの HuggingFace のモデルも新しいのがあるので更新してほしいし、自動更新できないか？」。 同日の実測で Haas-ja v1.5 は手元のデータで v1.0 より悪かった（かな CER 0.7%→1.2%）ので、版の数字が大きいだけでは入れない。
+
+- `test_parse_name_extracts_version_but_not_sizes_or_quants`
+- `test_parse_name_ignores_quant_and_build_numbers`
+- `test_find_returns_only_allowed_exact_owners_and_newer_versions`
+- `test_find_rejects_uncensored_from_non_whitelisted_owner_but_allows_whitelisted`
+- `test_only_same_skeleton_is_a_new_generation` — 骨格（版と量子化の印を除く名前）が同じ物だけ。別の骨格・別の名前の付いた派生物は出さない。
+- `test_results_are_remembered_for_a_day`
+- `test_scan_marks_same_format_by_file_names`
+- `test_haas_v15_with_different_format_is_shown_but_never_auto_applied`
+- `test_same_format_successor_applies_after_passing_evaluation_and_keeps_old_version`
+- `test_same_format_successor_that_fails_evaluation_is_not_installed`
+- `test_cross_generation_evaluation_is_strict` — 世代をまたぐ入れ替えは現行より悪くならないこと。同じリポジトリの更新は 0.05 までの劣化を許す。
+- `test_pin_with_repo_is_validated`
+- `test_llm_runtime_that_cannot_read_the_format_says_so`
+- `test_llm_scan_stores_marks_without_fetching_models`
+- `test_haas15_is_not_ready_until_everything_is_in_place_and_pins_are_fixed`
+- `test_haas15_install_fetches_pinned_code_and_model_only`
+- `test_haas15_transcribe_passes_the_chosen_mode_to_a_separate_process`
+- `test_haas15_engine_falls_back_to_v10_when_selected`
+- `test_haas15_evaluation_is_recorded_and_strict`
 
 ### backend/tests/test_model_thinking.py
 
@@ -4950,6 +4999,7 @@
 - `test_external_sites_only_when_allowed`
 - `test_no_server_when_off_or_missing`
 - `test_the_browser_tools_go_to_the_subagent_only` — 道具の説明だけで数万トークンになる。主の会話には載せない。
+- `test_code_mode_primer_and_tool_descriptions_give_return_shape_hints` — 目的: Code Mode の LLM が返り値の形を推測して書き損じないよう、primer に形の読み方を、よく使う道具の説明に主な鍵を 1 行で書く。
 - `test_report_takes_its_screenshots_with_it`
 - `test_reports_are_private_to_their_owner`
 - `test_screenshot_names_cannot_escape`
@@ -5880,6 +5930,8 @@
 - `test_every_json_call_passes_a_strict_json_schema_response_format` — 本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。
 - `test_unreadable_json_records_reason_and_uses_short_fallback_queries`
 - `test_empty_reply_is_retried_with_other_temperature_and_last_without_schema`
+- `test_call_json_times_out_hung_llm_and_moves_on` — 目的: 応答しない LLM（中継が止まった）を 1 回ごとに時間で打ち切り、再試行の後 None を返して調査を先へ進める。
+- `test_hung_llm_in_table_stage_leaves_unknown_not_a_stall` — 目的: 表の段の全 LLM 呼び出しが応答しなくても run_compare が返り、表は空（対象なし）で理由が残る。調査全体は止まらない。
 - `test_complete_without_temperature_is_still_retried`
 - `test_entities_survive_empty_first_reply`
 - `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
@@ -6019,6 +6071,23 @@
 - `test_band_only_and_absence_sentences_are_not_evidence_numbers`
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
+
+### backend/tests/test_research_realrun_fixes.py
+
+目的: Deep Research の調べ方（比べる・掘る・検証）の実走（2026-12-19）で見つかった不具合の再発防止の試験。検索・LLM は偽物（外へ出ない）。 目的: 1. 比べる表: 問いが名指しした対象は、洗い出し・埋まり具合によらず必ず行に入る。表から外す対象は理由が表に残る。不明の枠は理由（note）が残る。 原典の持ち主の場所は、洗い出しで拾った無関係の論文などより先に読まれる。 2. 掘る段: 既定の深さが 2 段・概念 6 件で、実際に 2 段目へ降りる。検索は一般の Web に絞り、英語の学術用語の検索を足し、報道の資料を後回しにする。 3. 検証: 内容の誤りが無く検証の道具（LLM）の失敗が多いだけのときは「重大な誤りの疑い」と書かない。照合の返事の枠が思考で尽きても、やり直しで枠を広げる。 根拠: 実走 ~/ControlDeck-評価/DeepResearch-物差し/runs/2026-12-19-調べ方-*。問い「Qdrant・Milvus・Weaviate・pgvector など」の表の行が Qdrant・LanceDB・Marqo・Vald になり、 名指しの 3 つが「埋まらない」ことを理由に外れた。掘る段は既定 1 段・報道（PR TIMES・日経）だけ。3 問とも冒頭が「重大な誤りの疑い」だったが blocker は LLM の失敗の多さだけだった。 対象: file:backend/app/workflows/research_compare.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_keys.py
+
+- `test_guess_named_reads_the_parenthesis_list_and_named_in_query_rejects_invented_names`
+- `test_ensure_named_adds_missing_and_puts_named_first`
+- `test_named_targets_stay_in_table_even_when_nothing_is_filled_and_reasons_are_kept`
+- `test_sparse_unnamed_row_is_dropped_with_reason_in_table`
+- `test_unknown_cell_reasons`
+- `test_owner_pages_are_read_before_unrelated_primary_type_hosts` — 洗い出しで拾った arXiv 論文（原典の型のホスト）が、持ち主の公式ページより先に原典の 2 枠を使い切らない。
+- `test_dig_defaults_are_two_levels_and_six_concepts_and_really_descend`
+- `test_news_and_press_sources_rank_below_textbook_sources`
+- `test_banner_says_serious_error_only_for_content_blockers`
+- `test_ask_retry_widens_the_reply_budget` — 思考で枠を使い切った空の返事は、同じ枠でやり直しても空になる。2 回目は枠を 2 倍にする。
+- `test_related_false_with_explanation_is_kept_and_without_is_dropped` — related=false でも関係の説明を書いているなら、鍵の概念を図から消さない（実走で 6 件中 4 件が消えた）。説明が空の false は別の意味の語として落とす。
+- `test_version_and_release_attributes_count_as_the_date_attribute` — 問いが「最新版」「リリース日」を挙げたら、「発表日・年式」を重ねて足さない（同じ項目が 2〜3 列並んだ）。
 
 ### backend/tests/test_research_scale_roles.py
 
@@ -6483,6 +6552,7 @@
 - `test_all_five_runtimes_can_start_the_common_hf_job` — 目的: 全 5 ランタイムが共通の取得 Job を始め、停止・再開・取消の道に載ること。
 - `test_catalog_files_endpoint_lists_only_the_selected_quantization` — 目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 - `test_new_registration_rejects_outside_paths_even_with_wide_files_config` — 目的: 新規登録 API が Files の許可ルートを広く設定しても 2 ルート外を断ること。
+- `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1・Inkling の提供終了の 9 種・
 
 ### backend/tests/test_runtime_policy.py
 
@@ -7078,6 +7148,9 @@
 - `test_fit_compares_memory_estimate_with_ram_plus_vram` — 「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。
 - `test_api_payload_shape_and_sync_endpoint` — 目録 API が画面に必要な形を返し、同期 endpoint で event loop を塞がない。
 - `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
+- `test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule` — 目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
+- `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は Strata 本体の目録にあるが、白名単の外なので画面にも登録にも出ない。白名単に足せば出る。
+- `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: DeepSeek V4.1（Strata 0.2.13 まで）は新しく登録できず画面に出ない。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
 
 ### backend/tests/test_strata_gateway.py
 
@@ -7130,6 +7203,19 @@
 - `test_strata_rejects_unknown_family_and_port`
 - `test_strata_update_refuses_to_stop_active_model`
 - `test_strata_uninstall_only_managed_cli_and_engine`
+
+### backend/tests/test_strata_provenance.py
+
+目的: 目的: Strata の生成の証明（require_provenance）が、系列（Qwen4・Inkling・旧 Qwen など）に依らず、 Strata の起動の記録（launch/cd-<alias>.json）とエンジンの実行ファイルから、対象のファイルとプロセスを照合できること。 根拠: 2026-12-19 TaleForge が local_only＋provenance で既定の LLM（Qwen4・alias qwen4-strata-balanced）を呼ぶと、 configured が「family が qwen でない」と断って必ず 502 になり、モデルを起こす処理（ensure_ready）にも進めず 「LLM が応答しません」と見えた。系列ごとの決め打ちをやめ、起動の記録の経路を全部照合する形へ直した。 評価: Qwen4 の置き方で configured と capture が通る・ファイルが変わったら断る・エンジンの argv が違えば断る・ 記録に無いファイルを開いていれば断る・旧 Qwen（単一 GGUF）が従来どおり通る・起動前の記録が無いときは待つ（診断は fail にしない）。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/strata_provenance.py
+
+- `test_qwen4_layout_is_attested`
+- `test_changed_model_file_is_refused`
+- `test_engine_argv_with_other_path_is_refused`
+- `test_engine_opening_undeclared_file_is_refused`
+- `test_wrong_context_is_refused`
+- `test_missing_launch_record_is_pending_not_a_crash`
+- `test_diagnose_flags_unresolvable_engine`
+- `test_old_qwen_single_gguf_still_passes` — 旧 qwen（pack なしの単一 GGUF・分割 GGUF）も、同じ規則で通る。
 
 ### backend/tests/test_swap_scheduler.py
 
@@ -7438,6 +7524,19 @@
 - `test_rerank_over_budget_keeps_running_in_the_background`
 - `test_search_health_rates_and_diagnostic_warns_when_a_stage_keeps_missing`
 - `test_tech_scope_picks_noesis_tech_docs_deeply_and_filters_kinds` — 目的: 画面の「技術」の分野（types=tech）が、Noesis の講座（ocw:）・ベンチマーク（simbench:）・参照の実装（simref:）だけを文書の行で深く取り、
+
+### backend/tests/test_unit_provenance.py
+
+目的: 目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）と Ollama でも、local_only の生成の証明が 取れ、しかもずれたら断ること。証明の強さは llama.cpp/Strata と違う（argv の照合ではなく、登録の設定とモデルのファイルの ダイジェスト・unit の cgroup の中のプロセス・ループバックの LISTEN）ので、revision_kind で区別する。 根拠: 2026-12-19 利用者「ControlDeck で使える LLM だとなんでも使えるように」。Strata 以外は証明の道が無く、local_only の要求が すべて断られていた。実行中の本番はこの時点で Strata だけなので、他のランタイムは偽の unit・プロセスで確かめる。 評価: 各ランタイムで通る・モデルのファイルが変われば断る・設定が変われば断る・unit が止まっていれば断る・ LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る・Ollama はダイジェストが変われば断る。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/unit_provenance.py
+
+- `test_dispatch_and_proof_pass`
+- `test_model_file_change_is_refused`
+- `test_setting_change_is_refused`
+- `test_stopped_unit_is_refused`
+- `test_listener_outside_the_unit_is_refused`
+- `test_file_newer_than_the_unit_is_refused`
+- `test_missing_model_files_cannot_be_attested`
+- `test_ollama_digest_and_listener`
 
 ### backend/tests/test_validation.py
 
@@ -9511,7 +9610,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 694・試験 6029・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
+- 試験ファイル 699・試験 6103・目的の未記入 3（ラベル無しの従来の説明 198・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9558,7 +9657,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 26 | 17 |
+| `addons` | 27 | 17 |
 | `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
@@ -9573,23 +9672,23 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 67 |
-| `llm-gateway` | 4 | 8 |
+| `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 108 |
+| `models` | 17 | 109 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 31 |
+| `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 0 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 108 |
+| `self-update` | 4 | 107 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 6 |
+| `speech` | 1 | 7 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |

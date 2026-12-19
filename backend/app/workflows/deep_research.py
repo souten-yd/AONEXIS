@@ -715,7 +715,7 @@ async def run_deep_research(
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
     style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
     intent_mode: bool = False, assumptions: list[str] | None = None,
-    dig_auto: bool = False, dig_depth: int = 1, dig_max_concepts: int = 4,
+    dig_auto: bool = False, dig_depth: int = 2, dig_max_concepts: int = 6,
     academic_for_dig: bool = True,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える

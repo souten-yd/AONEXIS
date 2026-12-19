@@ -32,14 +32,16 @@ from pathlib import Path
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
                 "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air",
-                "qwen4moe": "Qwen4-35B-A3B"}
+                "qwen4moe": "Qwen4-35B-A3B", "nemochonk": "Mistral 5 Nano"}
 
 # 新しい系列（qwen・ik2・ling）の思考の段階。Maya 本体 v1.1.94 の見方:
 #   qwen: maya.py の QWEN の注記「thinking always on, reasoning effort low / medium / xhigh」
 #   ik2:  docs/SETTINGS.md「none / low / medium / high / max」（thinkingmachines の template が名前で受ける）
 #   ling: serve/frontend.py の thinking_levels（Hy4 と同じ none / high の 2 段）
 THINKING_LEVELS = {"qwen": ["low", "medium", "xhigh"], "ik2": ["none", "low", "medium", "high", "max"],
-                   "ling": ["none", "high"]}
+                   "ling": ["none", "high"],
+                   # Mistral 5 Nano（maya-nemochonk）: maya.py の nemochonk_about「reasoning efforts low / high / max」（v1.2.24）
+                   "nemochonk": ["low", "high", "max"]}
 
 
 def _quiet(fn, *args):
@@ -399,6 +401,26 @@ def qwen4moe_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None
     return row
 
 
+def nemochonk_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """Mistral 5 Nano（NemoChonk-Nano-95B-A7B-Preview・エンジン maya-nemochonk・Maya v1.2.23〜）: tools/nemochonk/download.json から読む。
+
+    Maya-L（MXFP4＋BF16 の無劣化・60.0GB）・Maya-M（IQ3_S・45.9GB）・Maya-S（IQ2_M・38.6GB）。1 つの repo
+    （peasantsmith/NemoChonk-Nano-95B-A7B-Preview-Maya-GGUF）に入っていて、ファイルは <Maya-S|M|L>/ の下。
+    memory_gb は Maya 本体の nemochonk_entry と同じ（ファイルの合計 ÷ 1024³）。画像の部品（mmproj・3.34GB）は別の
+    commit なので行に入れない（登録は --no-vision）。Maya の拒否抑制（ablate）は本体の設定の任意の切り替えで、この行は変えない。"""
+    man = _read(maya, "tools", "nemochonk", "download.json")
+    table = next((n for n in (man.get("quants") or {}) if n.casefold().endswith("-" + key.casefold())), None)
+    own = (man.get("quants") or {}).get(table or "")
+    if own is None:
+        raise ValueError(f"manifest に {key} がありません")
+    prefix = str(own.get("folder") or "")
+    files = {(f"{prefix}/{k}" if prefix else k): v for k, v in (own.get("files") or {}).items()}
+    memory = sum(v[0] for v in files.values() if isinstance(v, list) and v) / 1024 ** 3
+    return _flat_row(maya, "nemochonk", key, tier, setup_id, folder, sub=prefix or tier,
+                     man={"revision": man.get("revision"), "repo": man.get("repo"), "license": man.get("license") or ""},
+                     files=files, memory_gb=memory, model_key="nemochonk")
+
+
 # 目録に追加で出す行（maya_quants.QUANTS に無い系列・量子化）を、Maya 自身の manifest から数える。
 # qwen・ik2 は Maya 本体の目録（QUANTS）に載らず、setup の id（--model）で指す系列。
 def qwen4moe_quants(maya) -> list[tuple]:
@@ -460,6 +482,9 @@ def notes(family: str, row: dict) -> list[str]:
         out.append("エンジン maya-ik2（NVIDIA か AMD RDNA 3 以降・Linux）。メモリは RAM と VRAM の合計の下限")
     elif family == "ling":
         out.append("エンジン maya-ling。置けないエキスパートは CPU が計算する")
+    elif family == "nemochonk":
+        out.append("エンジン maya-nemochonk（NVIDIA は Volta 以降・AMD・Intel Arc）。文脈は最大 1M・MTP の下書きは内蔵。"
+                   "拒否の抑制（ablate）は Maya の設定で任意に入れる（既定は切）")
     if row.get("multi_repo"):
         out.append("ファイルが複数の repo にあるため、この画面から取得できません: " + "、".join(row["multi_repo"]))
     return out
@@ -478,7 +503,8 @@ def blockers(family: str) -> list[str]:
 
 
 MAKERS = {"glm": glm_entry, "deepseek": ds4_entry, "minimax": mm3_entry, "hy4": hy4_entry,
-          "qwen": qwen_entry, "ik2": ik2_entry, "ling": ling_entry, "qwen4moe": qwen4moe_entry}
+          "qwen": qwen_entry, "ik2": ik2_entry, "ling": ling_entry, "qwen4moe": qwen4moe_entry,
+          "nemochonk": nemochonk_entry}
 
 
 def main(argv: list[str]) -> int:

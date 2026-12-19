@@ -236,6 +236,35 @@ def test_empty_reply_is_retried_with_other_temperature_and_last_without_schema()
     assert len(errors) == 2 and all("空の返事" in e for e in errors)
 
 
+def test_call_json_times_out_hung_llm_and_moves_on():
+    """目的: 応答しない LLM（中継が止まった）を 1 回ごとに時間で打ち切り、再試行の後 None を返して調査を先へ進める。
+    根拠: 2026-12-18 の評価で、表の段の LLM 呼び出しに上限が無く中継が止まると長く待った（docs/ISSUES.md）。偽物の LLM のみ。"""
+    calls = []
+
+    async def hung(messages, *, max_tokens, response_format=None, temperature=None):
+        calls.append(max_tokens)
+        await asyncio.sleep(3600)
+
+    errors = []
+    assert run(rc.call_json(hung, "t", {"type": "object"}, "s", "u", 100, errors, timeout=0.05)) is None
+    assert len(calls) == 3 and len(errors) == 3 and all("秒以内" in e for e in errors)
+
+
+def test_hung_llm_in_table_stage_leaves_unknown_not_a_stall(monkeypatch):
+    """目的: 表の段の全 LLM 呼び出しが応答しなくても run_compare が返り、表は空（対象なし）で理由が残る。調査全体は止まらない。"""
+    monkeypatch.setattr("app.workflows.research_llm.LLM_CALL_TIMEOUT", 0.05)
+
+    async def hung(messages, **kw):
+        await asyncio.sleep(3600)
+
+    async def fetch(url):
+        return PAGES.get(url, "")
+
+    res = run(asyncio.wait_for(rc.run_compare("エアコンを表で比較", complete=hung, web_search=web, page_fetch=fetch, seed_queries=["エアコン 比較"]), 20))
+    assert res["skipped_reason"] == "no_entities"
+    assert any("秒以内" in e for e in res["stats"]["errors"])
+
+
 def test_complete_without_temperature_is_still_retried():
     n = []
 
@@ -505,7 +534,7 @@ def test_official_host_rule_is_by_host_shape_not_by_field():
     assert not rc.is_official_host("evildaikin.co.jp", ["daikin.co.jp"])          # 文字列の部分一致では通さない
     assert rc.is_official_host("eur-lex.europa.eu", []) and rc.is_official_host("www.meti.go.jp", []) and rc.is_official_host("arxiv.org", [])
     assert not rc.is_official_host("kaden.watch.impress.co.jp", ["daikin.co.jp"])
-    assert rc.source_weight({"name": "X", "aliases": [], "official": ["maker.test"]}, {"url": "https://spec.maker.test/a", "title": "", "snippet": ""}) == 4
+    assert rc.source_weight({"name": "X", "aliases": [], "official": ["maker.test"]}, {"url": "https://spec.maker.test/a", "title": "", "snippet": ""}) == 5      # 持ち主の場所は原典の型のホスト（4）より先
 
 
 def test_general_only_passes_categories_only_to_searches_that_accept_it():

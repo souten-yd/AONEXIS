@@ -195,6 +195,23 @@ def _fresh_feature_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hf_successor_lookup():
+    """新しい世代の探索（models_mgmt/successors）が、試験の中で本物の huggingface.co へ出ないようにする
+    （2026-12-19 に共通の GitHub の口を差し替え忘れて本物へ出た事故の再発防止）。確かめる試験は自分で _fetch を差し替える。
+    monkeypatch は使わない（上と同じ理由）。"""
+    from app.models_mgmt import successors
+
+    original = successors._fetch
+
+    def blocked(url, limit=0):
+        raise RuntimeError("試験は本物の通信をしない（successors._fetch を差し替えてください）")
+
+    successors._fetch = blocked
+    yield
+    successors._fetch = original
+
+
+@pytest.fixture(autouse=True)
 def _no_companion_auto_refresh():
     """時計の目録の問い合わせで GitHub へ取りに行かない（確かめる試験だけ有効にする）。"""
     from app.companion import apps

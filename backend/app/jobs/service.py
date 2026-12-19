@@ -317,6 +317,10 @@ async def _flush_resource_progress(job: Job, delay: float) -> None:
 
 
 def _db_write(job: Job, finished: bool = False) -> None:
+    if finished:
+        # Job に閉じた預かり物（Add-on が預けた音声など）を、Job の終わりで消す
+        from app.addon_runtime import grants as _runtime_grants
+        _runtime_grants.on_job_finished(job.id)
     from app.database import SessionLocal
     from app.models import Job as JobRow, JobControl
     from app.models import utcnow

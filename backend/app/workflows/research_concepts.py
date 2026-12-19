@@ -31,8 +31,8 @@ Search = Callable[[str, int], Awaitable[list[dict]]]
 Fetch = Callable[[str, int], Awaitable[str]]
 Emit = Callable[..., None]
 
-DEFAULT_DEPTH, MAX_DEPTH = 1, 2
-DEFAULT_MAX, MIN_MAX, MAX_MAX = 4, 1, 8
+DEFAULT_DEPTH, MAX_DEPTH = 2, 2     # 既定 2 段（2026-12-19 実走: 既定 1 段では「上の層とのつながり」の 1 段しか出ず、掘ったことにならなかった）
+DEFAULT_MAX, MIN_MAX, MAX_MAX = 6, 1, 8
 FETCH_PER_CONCEPT = 3
 PAGE_CHARS = 6000
 MIN_PAGE = 200
@@ -49,7 +49,7 @@ _STR = {"type": "string", "maxLength": 250}
 PICK_SCHEMA = obj({
     "root": {"type": "string", "maxLength": 60},
     "concepts": {"type": "array", "maxItems": MAX_MAX, "items": obj({
-        "name": {"type": "string", "maxLength": 40}, "why": {"type": "string", "maxLength": 160}}, ["name", "why"])},
+        "name": {"type": "string", "maxLength": 40}, "en": {"type": "string", "maxLength": 60}, "why": {"type": "string", "maxLength": 160}}, ["name", "en", "why"])},
 }, ["root", "concepts"])
 NOTE_SCHEMA = obj({
     "facts": {"type": "array", "maxItems": 5, "items": obj({
@@ -63,7 +63,7 @@ NOTE_SCHEMA = obj({
 PICK_SYSTEM = (
     "調査の問いと、集めた内容の抜粋を読み、理解に欠かせない「鍵の概念」を選ぶ。鍵の概念とは、これを知らないと上の層の主張（問いの答え）が"
     "なぜ成り立つか説明できない、原理・仕組み・基礎概念である。製品名・企業名・年表の出来事・一般的すぎる語は選ばない。分野を決め打ちしない。"
-    "root=問いの主題を表す短い名詞句（20 字程度）。concepts=鍵の概念（名前は短い名詞句、why=その概念が上の層のどの主張を支えているか 1 文）。重要な順に、"
+    "root=問いの主題を表す短い名詞句（20 字程度）。concepts=鍵の概念（名前は短い名詞句、en=その概念の英語の学術用語（教科書・論文での呼び名。英語なら同じ語。無ければ空）、why=その概念が上の層のどの主張を支えているか 1 文）。重要な順に、"
     "指定された件数以内。「候補」が渡されたら、鍵の概念として妥当なものは採り、妥当でないものは外してよい。抜粋に無いが理解に欠かせない基礎概念を足してよい。JSON だけを返す。"
 )
 NOTE_SYSTEM = (
@@ -71,7 +71,7 @@ NOTE_SYSTEM = (
     "facts=その概念の定義・仕組み・上の層でどう効いているか（kind=definition・mechanism・role。各 1 文・合わせて 2〜5 件）。"
     "text は本文の内容を言い直した 1 文、quote は根拠になる本文中の語句を、一字も変えずにそのまま抜き書きしたもの（4〜240 字）、source=その本文の番号。"
     "本文に書かれていないことは書かない（推測で足さない）。"
-    "link=上の層（親の概念）との関係を 1 つ。related=資料の本文に、この概念と上の層の関係が書かれているなら true・書かれていない（別の意味の語・無関係な分野の話）なら false（false のときは他の欄を空にしてよい）。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
+    "link=上の層（親の概念）との関係を 1 つ。related=資料が、この概念を上の層と同じ分野・同じ意味の概念として説明していれば true（上の層との関係が本文に直接書かれていなくてもよい）・別の意味の語・無関係な分野の話なら false（false のときは他の欄を空にしてよい）。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
     "limited_by（この概念が上の層の限界を決める）・explained_by（上の層の挙動はこの概念で説明される）・caused_by（上の層の現象はこの概念によって起こる。原因を問う問いで使う）のどれか。最も近い 1 つを選ぶ。"
     "explanation=上の層とこの概念のつながりを 1 文で（『上の層』『この概念』の名前を使う）、quote と source は同じく本文からの抜き書きと番号。"
     "children=資料の本文が、この概念の前提・土台として挙げている概念（0〜3・無ければ空。本文に出てこない概念を足さない。既に挙がっている概念は除く）。JSON だけを返す。"
@@ -81,6 +81,9 @@ PREFERRED_WORDS = re.compile(r"教科書|解説|総説|入門|講義|レビュ�
 PREFERRED_HOSTS = (".edu", ".ac.jp", ".ac.uk", ".gov", "wikipedia.org", "britannica.com", "arxiv.org", "nature.com", "sciencedirect.com", "libretexts", "khanacademy",
                    "kotobank", "jstage", "nii.ac.jp", "ocw.", "springer.com", "iop.org", "aps.org", "acs.org", "ieee.org")
 AVOID_HOSTS = ("note.com", "ameblo", "youtube.com", "youtu.be", "x.com", "twitter.com", "amazon.", "rakuten.", "reddit.com", "5ch", "hatenablog", "pinterest", "facebook.com")
+# 報道・プレスリリース・株の速報は、概念の定義・仕組みの原典ではない（2026-12-19 実走: 掘る資料が PR TIMES・日経・株探だけで、教科書・総説に届かなかった）
+NEWS_HOSTS = ("prtimes.jp", "nikkei.com", "kabutan.jp", "zaikei.co.jp", "news.", "newswire", "press", "businesswire", "reuters.com", "bloomberg.", "itmedia.co.jp", "impress.co.jp")
+NEWS_WORDS = re.compile(r"プレスリリース|発表しました|発表|決算|株価|提携|開発に成功|press release|announces?\b|stock|shares\b", re.I)
 
 
 def clamp_depth(value: Any) -> int:
@@ -137,6 +140,10 @@ def source_score(result: dict) -> int:
         score += 2
     if any(h in host for h in AVOID_HOSTS):
         score -= 3
+    if any(h in host for h in NEWS_HOSTS):
+        score -= 3
+    if NEWS_WORDS.search(title) and not PREFERRED_WORDS.search(title):
+        score -= 1
     return score
 
 
@@ -148,10 +155,15 @@ def split_levels(cap: int, depth: int) -> tuple[int, int]:
     return first, cap - first
 
 
-def _queries(concept: str, parent: str, cjk: bool) -> list[str]:
+def _queries(concept: str, parent: str, cjk: bool, en: str = "") -> list[str]:
+    """概念の検索語。報道ではなく、教科書・総説・大学・百科の解説に届く語（とは・原理・講義・総説・Wikipedia）を使う。
+    英語の学術用語（en）があれば、英語の教科書・総説を探す 1 本を足す（日本語の検索は報道・企業の発表が上位を占めやすい）。"""
     if cjk:
-        return [f"{concept} とは 仕組み 原理 解説", f"{concept} {parent} 関係 なぜ"]
-    return [f"{concept} explained mechanism textbook review", f"{concept} {parent} role why"]
+        qs = [f"{concept} とは 仕組み 原理 解説 大学 講義", f"{concept} {parent} 関係 なぜ"]
+        if en:
+            qs.append(f"{en} wikipedia textbook review lecture notes")
+        return qs
+    return [f"{concept} explained mechanism textbook review", f"{concept} {parent} role why", f"{concept} wikipedia lecture notes"]
 
 
 def digest_of(report: str, notes: list[dict] | None, limit: int = 5000) -> str:
@@ -176,7 +188,7 @@ async def pick_concepts(query: str, digest: str, seeds: list[str], limit: int, c
         name = _clean(c.get("name") if isinstance(c, dict) else "", 40)
         if name and _norm(name) not in seen:
             seen.add(_norm(name))
-            out.append({"name": name, "why": _clean(c.get("why"), 160), "seed": any(_norm(s) == _norm(name) for s in seeds)})
+            out.append({"name": name, "en": _clean(c.get("en"), 60), "why": _clean(c.get("why"), 160), "seed": any(_norm(s) == _norm(name) for s in seeds)})
     for s in seeds:       # LLM が外した種は、枠が余っているときだけ足す（ブレストの勧めを黙って捨てない）
         name = _clean(s, 40)
         if name and _norm(name) not in seen and len(out) < limit:
@@ -199,10 +211,11 @@ async def research_concept(concept: dict, parent: str, root: str, query: str, ta
             stats["errors"].append(f"検索「{q[:40]}」: {type(exc).__name__}")
             return []
 
-    qs = _queries(name, parent, cjk)
+    en = _clean(concept.get("en"), 60)
+    qs = _queries(name, parent, cjk, en)
     tasks = [safe(web_search, q) for q in qs]
     if academic_search is not None:
-        tasks.append(safe(academic_search, f"{name} review" if not cjk else f"{name} review 総説"))
+        tasks.append(safe(academic_search, f"{en} review" if en else (f"{name} review" if not cjk else f"{name} review 総説")))
     batches = await asyncio.gather(*tasks)
     web = [r for b in batches[:len(qs)] for r in b]
     academic = batches[len(qs)] if academic_search is not None else []
@@ -260,7 +273,9 @@ async def research_concept(concept: dict, parent: str, root: str, query: str, ta
             else:
                 rec["unsupported"] += 1
     link = note.get("link")
-    if isinstance(link, dict) and link.get("related") is False:
+    if isinstance(link, dict) and link.get("related") is False and not _clean(link.get("explanation")):
+        # 関係の説明まで書いていない false だけを「別の意味の語」として落とす（2026-12-19 実走: 鍵の概念そのもの「固体電解質のイオン伝導機構」まで、
+        # 説明と抜き書きを付けたうえで related=false と返され、6 件中 4 件が図から消えた。説明があれば残し、辺は抜き書きの照合で実線・点線を決める）
         stats["unrelated"].append(name)         # 資料が上の層との関係を書いていない（別の意味の語など）。図に入れない
     elif isinstance(link, dict) and link.get("relation") in RELATIONS and _clean(link.get("explanation")):
         supported = ok(link)
@@ -280,6 +295,9 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
                   digest: str = "", seeds: list[str] | None = None, depth: int = DEFAULT_DEPTH, max_concepts: int = DEFAULT_MAX) -> dict:
     """掘る段の本体。返す: {skipped_reason, graph: {root, nodes, edges}, sources, stats}。graph が None なら作れなかった（理由は skipped_reason）。"""
     emit = emit or (lambda *a, **k: None)
+    from app.workflows.research_compare import general_only
+
+    web_search = general_only(web_search)      # 一般の Web に絞る（既定の general,science,news ではニュース・プレスリリースが上位を占める）
     depth, cap = clamp_depth(depth), clamp_max(max_concepts)
     started = time.monotonic()
     stats: dict[str, Any] = {"llm_calls": 0, "search_calls": 0, "fetches": 0, "unsupported": 0, "errors": [], "no_sources": [], "note_failed": [], "unrelated": [],
@@ -297,16 +315,15 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
         return {"skipped_reason": "no_concepts", "graph": None, "sources": [], "stats": stats}
     visited: set[str] = {_norm(root)} | {_norm(c["name"]) for c in picked}      # 同じ概念には 2 度降りない
     sem = asyncio.Semaphore(PARALLEL)
-    done = 0
+    done_by_level: dict[int, int] = {}
     nodes: list[dict] = []
     pages: dict[str, dict] = {}
 
     async def one(c: dict, parent: str, level: int, total: int) -> dict:
-        nonlocal done
         async with sem:
             res = await research_concept(c, parent, root, query, sorted(visited), complete=complete, web_search=web_search,
                                          academic_search=academic_search, page_fetch=page_fetch, cjk=cjk, stats=stats)
-        done += 1
+        done = done_by_level[level] = done_by_level.get(level, 0) + 1      # 段ごとに数える（2 段目が「5/2」と出た）
         emit("dig_concept", f"概念「{c['name']}」を調べる（{done}/{total}）", done=done, total=total, level=level)
         res["level"] = level
         return res

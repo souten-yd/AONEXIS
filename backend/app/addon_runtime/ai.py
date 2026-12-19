@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
 from app.addon_runtime.service import audit_runtime
-from app.models_mgmt.ai_gateway import AITargetUnavailable, capability_available, resolve_ai_target, local_capability_available, require_local_target
+from app.models_mgmt.ai_gateway import AIModelRejected, AITargetUnavailable, addon_selectable_models, resolve_addon_model, capability_available, resolve_ai_target, local_capability_available, require_local_target
 from app.models_mgmt import generation_provenance, llm_admission, llm_trace
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
@@ -51,6 +51,8 @@ class RuntimeAIRequest(BaseModel):
     thinking: StrictBool = False
     local_only: StrictBool = False
     require_provenance: StrictBool = False
+    # 任意: ControlDeck に登録された手元の LLM の alias（GET …/ai/models の alias）。無ければ既定の選択。
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "RuntimeAIRequest":
@@ -116,6 +118,23 @@ def _runtime_request(body: RuntimeAIRequest, target) -> RuntimeChatRequest:
     )
 
 
+async def _target_for(body: RuntimeAIRequest):
+    """既定の選択か、Add-on が名指ししたモデル（登録済み・手元のものだけ。それ以外は 400/403）。"""
+    if not body.model:
+        return await resolve_ai_target(body.capability)
+    try:
+        return await asyncio.to_thread(resolve_addon_model, body.model, body.capability)
+    except AIModelRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+
+
+@router.get("/models")
+async def ai_models(principal: AIAuth):
+    """Add-on が `model` に指定できる手元の LLM の一覧（表示名・alias・runtime・起動中か・思考と画像の対応・文脈の長さ）。"""
+    del principal
+    return {"models": await asyncio.to_thread(addon_selectable_models)}
+
+
 @router.get("/capabilities")
 async def ai_capabilities(principal: AIAuth):
     del principal
@@ -147,6 +166,20 @@ def _is_outside_server() -> bool:
     from app.resources.broker import broker
 
     return not broker.devices.list()
+
+
+async def _early_provenance(target, require_provenance: bool):
+    """起動前の「選んだ構成」の記録。モデルが止まっている（起動の記録がまだ無い・設定が変わった）ときは
+    ここで断らず、受け入れと ensure_ready のあとで取り直す（止まったモデルを起こせなくなる 502 を防ぐ）。
+    ゲートウェイ管理でない・サーバーの外から呼ぶ道は、起こす処理を通らないので従来どおりここで断る。"""
+    if not require_provenance:
+        return None
+    try:
+        return await asyncio.to_thread(generation_provenance.configured, target)
+    except AITargetUnavailable:
+        if target.gateway_managed and not _is_outside_server():
+            return None
+        raise
 
 
 async def _complete_via_server_gateway(target, runtime_request: RuntimeChatRequest, provider, selected):
@@ -185,7 +218,7 @@ async def _complete_with_host_admission(
     request: Request,
     require_provenance: bool = False,
 ) -> tuple[str, dict[str, str] | None]:
-    selected = await asyncio.to_thread(generation_provenance.configured, target) if require_provenance else None
+    selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
         return await provider.complete(runtime_request), None
@@ -223,6 +256,8 @@ async def _complete_with_host_admission(
         runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
+        if require_provenance and selected is None:
+            selected = await asyncio.to_thread(generation_provenance.configured, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
         content = await provider.complete(runtime_request)
         if proof is not None and await asyncio.to_thread(generation_provenance.capture, target, selected) != proof:
@@ -274,7 +309,7 @@ async def _stream_with_host_admission(
     caller disconnects/cancels or the provider finishes. Add-ons never receive
     provider/model identity or a raw provider credential.
     """
-    selected = await asyncio.to_thread(generation_provenance.configured, target) if require_provenance else None
+    selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
         async for chunk in provider.stream_chat(runtime_request):
@@ -302,6 +337,8 @@ async def _stream_with_host_admission(
         runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
+        if require_provenance and selected is None:
+            selected = await asyncio.to_thread(generation_provenance.configured, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
         async for chunk in provider.stream_chat(runtime_request):
             yield chunk
@@ -381,7 +418,7 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
         # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
         body = body.model_copy(update={"local_only": True})
     try:
-        target = await resolve_ai_target(body.capability)
+        target = await _target_for(body)
         if body.local_only:
             await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:
@@ -417,7 +454,7 @@ async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth)
     if body.capability != "text.generate":
         raise HTTPException(status_code=400, detail="streaming currently supports text.generate only")
     try:
-        target = await resolve_ai_target(body.capability)
+        target = await _target_for(body)
         if body.local_only:
             await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:

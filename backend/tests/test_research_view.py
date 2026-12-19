@@ -33,7 +33,7 @@ def test_comparison_view_has_reference_ids_hosts_quotes_and_unknown_marks():
     n = out["comparison"]["sources"][out["comparison"]["cells"]["東芝"]["APF"]["source_key"]]["n"]
     assert cell["value"] == "7.2" and cell["ref"] == f"R{n}" and cell["host"] == "toshiba.test" and cell["quote"] and cell["as_of"]
     unknown = [c for r in table["rows"] for c in r["cells"].values() if c.get("unknown")]
-    assert len(unknown) == table["unknown"] and all(c == {"unknown": True} for c in unknown)
+    assert len(unknown) == table["unknown"] and all(c["unknown"] is True and c["note"] for c in unknown)   # 不明の理由（note）が付く
     assert shape["graph"] is None
 
 

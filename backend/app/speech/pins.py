@@ -36,9 +36,14 @@ def valid_files(files: object) -> bool:
                     for name, item in files.items()))
 
 
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 def valid_entry(entry: object) -> bool:
+    """"repo"（作り手/名前）は、別のリポジトリの新しい世代を採用したときだけ付く（models_mgmt/successors。省略は既定のリポジトリ）。"""
     return (isinstance(entry, dict) and isinstance(entry.get("revision"), str)
-            and bool(_REVISION.fullmatch(entry["revision"])) and valid_files(entry.get("files")))
+            and bool(_REVISION.fullmatch(entry["revision"])) and valid_files(entry.get("files"))
+            and (entry.get("repo") is None or (isinstance(entry["repo"], str) and bool(_REPO.fullmatch(entry["repo"])))))
 
 
 def valid_release(entry: object) -> bool:

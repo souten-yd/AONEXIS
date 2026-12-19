@@ -119,14 +119,17 @@ def classify_gguf(repo: str, files: list[dict]) -> dict:
             "deepseek41" if "gsq-rco" in kinds else "unsloth")
         if "inkling" in repo.casefold():
             family = "inkling-2-mini"      # Strata 0.2.22 の strata-inkling（SQ-* と Unsloth の UD-* を読む）
+        if "qwen4" in repo.casefold():
+            family = "qwen4-35b-a3b"       # Qwen3.8-Flash-Next の qwen・unsloth とは別の系列（0.2.26〜の専用エンジン）
     else:
         family = ""
     registerable: list[str] = []
     if family:
         from app.models_mgmt import strata_catalog
 
-        allowed = strata_catalog.quant_ids(family)
-        registerable = [b["quant"] for b in basis if b["quant"].casefold() in allowed]
+        # 上流が動かさなくなった系列（DeepSeek V4.1）と白名単の外の無検閲は「登録できる」に入れない（is_valid が断る）。
+        # 提供を終えた行（legacy）は入れてある物が動くので、この道（ファイルを取って登録）では通す。
+        registerable = [b["quant"] for b in basis if strata_catalog.is_valid(family, b["quant"].casefold())]
     return {"gguf": True, "quants": sorted(quants.values(), key=lambda q: q["quant"]), "strata": bool(basis),
             "strata_basis": basis, "strata_family": family, "strata_registerable": registerable, "llama_cpp": True}
 
