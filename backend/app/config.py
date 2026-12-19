@@ -266,6 +266,52 @@ class EgressConfig(BaseModel):
         return list(dict.fromkeys(out))
 
 
+class ModelShareConfig(BaseModel):
+    """モデルのフォルダの読み取り専用の共有（app/model_share。既定は止めておく別プロセス）。
+
+    ここは config.yaml の既定。画面（設定 › AI › モデルの共有）で変えた値は data/model-share/settings.json に残り、そちらが上書きする。
+    roots・exclude・hidden・allowed_peers は要求のたびに読み直す（再起動なしで効く）。host・port は起動時だけ。"""
+
+    enabled: bool = False
+    host: str = "0.0.0.0"
+    port: int = Field(default=8789, ge=1024, le=65535)
+    roots: list[str] = Field(default_factory=lambda: ["/data2tb/LLM", "/data1tb/LLM", "@strata"], max_length=16)
+    exclude: list[str] = Field(default_factory=list, max_length=64)
+    # 公開しないモデルのフォルダ。"<根の名前>/<フォルダ名>"（glob 可）。refusal-directions は利用者の判断が要るので既定で非公開
+    hidden: list[str] = Field(default_factory=lambda: ["*/refusal-directions"], max_length=512)
+    allowed_peers: list[str] = Field(
+        default_factory=lambda: ["127.0.0.0/8", "192.168.68.0/22", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
+
+    @field_validator("allowed_peers")
+    @classmethod
+    def _peers(cls, value: list[str]) -> list[str]:
+        import ipaddress
+
+        out: list[str] = []
+        for entry in value:
+            try:
+                out.append(str(ipaddress.ip_network(str(entry).strip(), strict=False)))
+            except ValueError as exc:
+                raise ValueError(f"model_share.allowed_peersに不正な値があります: {str(entry)[:60]}") from exc
+        return list(dict.fromkeys(out))
+
+    @field_validator("exclude", "hidden")
+    @classmethod
+    def _globs(cls, value: list[str]) -> list[str]:
+        out = [str(v).strip() for v in value if str(v).strip()]
+        if any(len(v) > 200 or "\x00" in v for v in out):
+            raise ValueError("glob が長すぎるか不正です")
+        return list(dict.fromkeys(out))
+
+    @field_validator("roots")
+    @classmethod
+    def _roots(cls, value: list[str]) -> list[str]:
+        out = [str(v).strip() for v in value if str(v).strip()]
+        if any(not (v.startswith("/") or v == "@strata") or "\x00" in v or len(v) > 500 for v in out):
+            raise ValueError("model_share.roots は絶対パスで書いてください")
+        return list(dict.fromkeys(out))
+
+
 class Config(BaseModel):
     server: ServerConfig = ServerConfig()
     security: SecurityConfig = SecurityConfig()
@@ -280,6 +326,7 @@ class Config(BaseModel):
     applications: ApplicationsConfig = ApplicationsConfig()
     addons: AddonsConfig = AddonsConfig()
     egress: EgressConfig = EgressConfig()
+    model_share: ModelShareConfig = ModelShareConfig()
     data_dir: str = "~/.local/share/control-deck"
     # GitHub 管理でクローンするリポジトリの格納先
     git_apps_dir: str = "~/ControlDeckApps"

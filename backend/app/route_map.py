@@ -31,6 +31,7 @@ GUARDS = {
     "no_secrets": "鍵・トークンの値を読まない・返さない・ログに出さない（暗号化して保存）",
     "ssrf_guard": "ネットワーク宛先の検査（DNS・IP・許した URL・リダイレクトなど。適用範囲はルートごと）",
     "destination_policy": "LLM の機密・ローカル専用・オフライン方針に従う接続先の制限（一般の DNS・IP 検査ではない）",
+    "peer_allowlist": "接続元の IP を許可した範囲（家の LAN・Tailscale・ループバック）だけに絞る。外れたらすぐ閉じる",
     "loopback": "同じ機械（127.0.0.1）の中だけ",
     "content_fingerprint": "要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所）",
 }
@@ -135,6 +136,7 @@ NODES: tuple[Node, ...] = (
     Node("sly", "Sly-Radiance"),
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
     Node("runpod", "RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"),
+    Node("model_files", "モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体）"),
     Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。別のリポジトリ souten-yd/ControlDeckNode。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
@@ -452,6 +454,18 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
           "宛先は登録時と通信のたびに nodes.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
           "手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない"),
+    Route("model-share-http", "inference_nodes", "model_files", "api",
+          "推論ノード（ゲーム用 PC など）が、推論 PC のモデルのフォルダを借りる（GET /models.json・/files/<根>/<相対>・/sha256/<根>/<相対>。Range・HEAD 対応）。別プロセスの小さな HTTP サーバー（既定 8789・systemd --user の control-deck-model-share・既定は止まっている）",
+          ("peer_allowlist", "path_check", "audit"), ("backend/app/model_share/server.py", "backend/app/model_share/policy.py", "backend/app/model_share/auditlog.py"), "llm",
+          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.68.0/22・Tailscale。外れたら応答せず閉じる）と、"
+          "出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。"
+          "パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。"
+          "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),
+    Route("model-share-settings", "frontend", "model_files", "api",
+          "モデルの共有の設定（Settings › AI › モデルの共有）: 入・切（systemd --user の start・stop）・根・除外・接続元・口・フォルダごとの公開と非公開（GET・PATCH /api/v1/model-share・POST /folders）",
+          ("auth", "audit", "path_check"), ("backend/app/model_share/api.py", "backend/app/model_share/policy.py", "backend/app/model_share/settings.py"), "llm",
+          "settings.manage だけ。設定は data/model-share/settings.json（config.yaml の model_share を上書き）。サーバーは要求のたびに読み直すので、根・除外・フォルダの公開は再起動なしで効く。"
+          "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・ControlDeck の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",

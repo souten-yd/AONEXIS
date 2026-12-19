@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1063 本、ファイル: 1100 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 203 本
+- 機能: 36 件、画面: 31 本、API: 1066 本、ファイル: 1110 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 205 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -32,7 +32,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 67 | 24 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 78 | 89 | 105 | 22 | 10 | 23 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 76 | 24 | 12 | 0 | 5 | 34 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 79 | 34 | 13 | 0 | 5 | 36 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
 
 ## 情報
@@ -245,11 +245,11 @@ AI。ローカル LLM の登録・起動・設定（llama・Strata・Radiance・
 
 AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関所・本文の照合）
 
-- API（76 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/pair`（3）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（11）、`/llm/v1`（9）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（8）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
-- ファイル（24 件）: `backend/app/`（1）、`backend/app/models_mgmt/`（16）、`frontend/src/api/`（3）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（3）
-- 試験（backend 12 件）: `test_addon_ai_residency_runtime.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_strata_provenance.py`、`test_unit_provenance.py`
+- API（79 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/pair`（3）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（11）、`/llm/v1`（9）、`/model-share`（2）、`/model-share/folders`（1）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（8）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
+- ファイル（34 件）: `backend/app/`（1）、`backend/app/model_share/`（8）、`backend/app/models_mgmt/`（16）、`frontend/src/api/`（4）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（4）
+- 試験（backend 13 件）: `test_addon_ai_residency_runtime.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_model_share.py`、`test_strata_provenance.py`、`test_unit_provenance.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
-- ルートマップ（34 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-steamos-node`、`node-agent-ops`、`node-pair`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
+- ルートマップ（36 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-steamos-node`、`node-agent-ops`、`node-pair`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`model-share-http`、`model-share-settings`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
 
 ### AI リソース仲介（`ai-resources`）
 

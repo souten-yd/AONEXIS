@@ -1,5 +1,17 @@
 # 実装状況
 
+## 2026-12-19 モデルのフォルダの読み取り専用の共有（feat/model-share）
+- 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。新しい LLM も自動で」「公開を取りやめたり公開したり設定できるように」。ゲーム用 PC などの推論ノードが、推論 PC のモデルを curl で借りる（sudo 不要）。
+- 別プロセスの小さな HTTP サーバー（標準ライブラリ。`backend/app/model_share/`・systemd --user の control-deck-model-share・MemoryMax 128M・既定は止まっている・口 8789）。`GET /models.json`（根ごと・モデルのフォルダごとのファイル・大きさ・mtime）・`GET /files/<根>/<相対>`（Range 206/416・複数範囲は 200・HEAD・ETag=大きさ＋mtime・If-Range・If-None-Match・sendfile で少しずつ）・`GET /sha256/<根>/<相対>`（隣の .sha256 か計算済みキャッシュ。無ければ 404）。
+- 根は設定 `model_share.roots`（既定 /data2tb/LLM・/data1tb/LLM・`@strata`＝Strata のモデルの置き場 data_dir/models/strata/models（名前は `strata`・`.done` と main/<量子化>/ の派生も出す。根の検査の例外はこの 1 か所だけ）。名前は `data2tb-LLM`・`data1tb-LLM`＝同じ名前が重なると「親-名前」）。一覧は要求のたびにディスクを見る（5 秒だけ覚える）ので、新しいフォルダは何もしなくても出る。
+- 除外（一覧にも取得にも）: どの深さでも `.` 始まり・`*.log`・`*.incomplete`・`*.part`・`*.tmp`・`__pycache__`・venv（pyvenv.cfg）、根の直下の `_` 始まり、根の外へ出るリンク・特殊ファイル、設定 `exclude`（glob）、利用者が非公開にしたフォルダ（`hidden`。既定は `*/refusal-directions`）。パスは .. ・%2e・NUL・絶対・/ ・\ を断り、realpath が根の下か確かめる。
+- 接続元は `allowed_peers`（既定 loopback・192.168.68.0/22・100.64.0.0/10・fd7a:115c:a1e0::/48）。外れたら応答せず閉じる。認証は無し（利用者の決定）。同時 16 接続（超えたら 503）・60 秒の無通信で切る・切れた接続は静かに捨てる。
+- 監査は 1 要求 1 行（接続元・パス・状態・送った量。同じ接続元・パスは 1 分に 1 行へ集約）を data/logs/model-share/audit.log と journal へ。設定 API の変更は ControlDeck の audit へ。
+- 設定: config.yaml の `model_share` を既定に、画面で変えた値は data/model-share/settings.json が上書き（要求のたびに読み直す＝再起動なしで roots・exclude・フォルダの公開・接続元が効く。口だけ再起動）。API は `GET・PATCH /api/v1/model-share`・`POST /api/v1/model-share/folders`（settings.manage）。根は存在するディレクトリだけで、/・/home・ホーム・~/.ssh など・ControlDeck の data と config・リンクは断る。enabled で unit を start・stop。
+- 画面: 設定 › AI › 計算の場所 ›「モデルの共有」（入・切・状態と URL・フォルダごとの公開。エキスパートで根・除外・接続元・口）。
+- 命令: `./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <sha256sum 形式>`（hash は nice 19・ionice idle。`--import` は大きさと mtime を記録し、計算の後で変わったファイルは取り込まない）。unit の書き込みは本番の置き場からだけ。
+- ルートマップ: `model-share-http`・`model-share-settings`・新しい守り `peer_allowlist`。試験: `backend/tests/test_model_share.py`（実サーバーで一覧・除外・パス攻撃・Range・HEAD・接続元・切れた接続・上限・取り込み・設定 API）。
+- 未確認: 実機のゲーム用 PC からの取得・大きなファイル（36GB）の全体の転送・SteamOS の curl。画面の実描画（320px・PC 幅）は、借りた node_modules に mermaid が無く `npm run build` が通らないため未確認（型検査は mermaid 以外の誤りなし）。
 ## 2026-12-19 別の機械を 6 桁でつなぐ（feat/node-pin-pairing）
 - 利用者「登録を簡単に。6 桁の数字を入れるだけ」。お手本は Noesis の「ControlDeck とつなぐ」。約束は controldeck-node-pair/1（代理は別のリポジトリ ControlDeckNode が同時に作る。ここは ControlDeck 側だけ）。ゲーム用 PC は一例で、どのノードの代理にも使える形。
 - 流れ: 探す（`tailscale status --json` のオンラインの相手と、手で足した宛先の 8791 へ `GET /pair/info`・TLS 検証なし・2 秒・並列）→ 選ぶ → 6 桁（6 桁で自動で次へ）→ `POST /pair` → 握手の証明書の sha256 と応答の cert_sha256 を照らす（違えば中止）→ 指紋の短い形を大きく出して「相手の画面と同じ／違う」→ 同じなら登録（ピン留め・steamos は on_demand）して `POST /pair/confirm`。confirm が失敗したら登録を消す。新しい鍵はサーバーのメモリに保留で 10 分だけ持ち、画面・応答・監査に出さない。403・404・429・不一致・期限切れは分かる日本語で返し、監査に結果だけ残す（鍵・番号の値は出さない）。

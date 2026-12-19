@@ -41,6 +41,7 @@ import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSetting
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
 import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide, useOpenCodePath } from "../features/settings/AiGuides";
@@ -359,6 +360,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "compute": return <LocalComputeGuide />;
     // カードの中身（推論の機械）は InferenceNodesSettings が持つ。ここは置き場所だけ。
     case "nodes": return <InferenceNodesSettings />;
+    case "modelshare": return <ModelShareSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <CloudComputeGuide />;
 

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5532 テスト（目的の未記入 7 ファイル）
-- E2E: 224 spec、584 テスト
+- backend: 478 ファイル、5538 テスト（目的の未記入 7 ファイル）
+- E2E: 224 spec、583 テスト
 
 ## backend（backend/tests）
 
@@ -4224,6 +4224,31 @@
 - `test_config_json_fifo_does_not_hang_inspect` — 目的: config.json が名前付きパイプ（FIFO）でも inspect が止まらないこと。
 - `test_folder_size_is_bounded_and_ignores_symlinked_children` — 目的: フォルダの大きさの走査が子の symlink を数えず、件数の上限で止まること。
 
+### backend/tests/test_model_share.py
+
+目的: モデルのフォルダの読み取り専用の共有（app/model_share）の一覧・除外・パスの検査・Range・接続元・設定 API・監査の集約。 目的: 推論ノード（ゲーム用 PC など）が推論 PC のモデルを借りる口で、 (1) 新しく置いたフォルダが何もせずに一覧へ出る (2) `_`・`.` 始まり・log・venv・incomplete・根の外のリンク・利用者が非公開にしたフォルダは、一覧からも取得からも出ない (3) `..`・%2e・絶対・NUL・リンクで根の外へ出られない (4) Range（206・416・複数範囲は 200）・HEAD・ETag が合う (5) 許可した接続元以外はすぐ閉じる (6) 設定 API は管理者だけで、危ない根を断り、enabled で unit を動かし、フォルダごとの非公開が一覧と取得の両方に効く 根拠: 2026-12-19 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。今後も新しい LLM が追加されるので自動対応」 「公開を取りやめたり、公開したり設定できるように」。認証が無い口なので、除外と根の外へ出さないことが唯一の守り。 対象: file:backend/app/model_share/policy.py, file:backend/app/model_share/server.py, file:backend/app/model_share/api.py, api:PATCH /api/v1/model-share 評価: 実際の ThreadingHTTPServer を 127.0.0.1 の空きポートで起こし、http.client の生の要求で確かめる。
+
+- `test_listing_new_folder_appears_automatically_and_exclusions`
+- `test_excluded_and_missing_are_404`
+- `test_path_attacks_are_refused`
+- `test_absolute_target_and_non_path_refused`
+- `test_get_head_etag_and_methods`
+- `test_range`
+- `test_sha256_sidecar_cache_and_404`
+- `test_peer_restriction_closes_connection`
+- `test_hidden_folder_hides_from_listing_and_download`
+- `test_custom_exclude_glob`
+- `test_audit_collapses_same_peer_and_path`
+- `test_root_validation`
+- `test_root_names_disambiguate`
+- `test_api_requires_admin`
+- `test_api_roots_validation_and_folders`
+- `test_api_default_refusal_directions_hidden_and_can_be_shown`
+- `test_api_enabled_runs_unit_and_audits`
+- `test_dropped_and_silent_connections_do_not_leak_threads`
+- `test_connection_cap_returns_503`
+- `test_import_sha256_and_invalidation`
+
 ### backend/tests/test_model_successors.py
 
 目的: 目的: HF のモデルの「新しい世代」（別のリポジトリとして出る後継）を、探してよい作り手の中からだけ見つけ、 形式が同じものだけを評価に合格したときに音声へ自動で入れ、LLM は印だけ出し、旧版は消さないこと。 評価: HF の API は偽物（successors._fetch）で置き換え、本物の通信・モデルの取得・本番の操作はしない（conftest が本物への通信を止める）。 名前の版の取り出し（大きさ・量子化は版ではない）、作り手の完全一致（似た名前の別人・白名単の外の無検閲版を通さない）、 1 日 1 回の覚え、形式の判定（ファイル名の組）、Haas-ja v1.5 のように形式が違う世代は自動で入れないこと、 形式が同じ世代は評価に落ちたら入れず・合格したら入れてリポジトリをピンに記録し旧版を残すこと、旧版へ切り替え・消去ができること、 LLM のランタイムが読めない形式を「使えない」と示すことを確かめる。 対象: file:backend/app/models_mgmt/successors.py, file:backend/app/models_mgmt/successor_scan.py, file:backend/app/speech/model_versions.py, file:backend/app/speech/updates.py, file:backend/app/speech/pins.py 根拠: 2026-12-19 利用者「Haas-ja などの HuggingFace のモデルも新しいのがあるので更新してほしいし、自動更新できないか？」。 同日の実測で Haas-ja v1.5 は手元のデータで v1.0 より悪かった（かな CER 0.7%→1.2%）ので、版の数字が大きいだけでは入れない。
@@ -4688,25 +4713,6 @@
 - `test_cli_calls_the_right_ops`
 - `test_api_power_and_audit`
 - `test_selftest_reports_node_alerts`
-
-### backend/tests/test_node_pair.py
-
-目的: 別の機械（ノードの代理）の 6 桁のペアリング（探す → 選ぶ → 6 桁 → 指紋 → つなぐ）の試験。 目的: 約束 controldeck-node-pair/1 の ControlDeck 側が、(1) 握手の証明書と応答の cert_sha256 が違えば中止する (2) 403・404・429 を分かる日本語で返す (3) 新しい鍵は保留（メモリ 10 分）に置き画面・応答・監査へ出さない (4) 「同じ」で登録（steamos は on_demand・ピン留めつき）→ confirm、confirm の失敗では登録を消す (5) 「違う」・期限切れでは登録しない (6) tailscale が無い・宛先が許可されていないときは探さず空で返す。 評価: 偽の代理（127.0.0.1 の自己署名 TLS の小さなサーバー。/pair/info・/pair・/pair/confirm）へ本物の通信路（検証なし TLS＋証明書の取得）で送り、 届いた要求・登録の結果・監査を見る。実機・tailscale・本番の data には触れない。 根拠: 2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」。同じ観点の試験は無い（test_node_ops は登録済みの代理の操作）。 対象: feature:inference-nodes, route:node-pair, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/nodes_api.py
-
-- `test_short_fingerprint_is_first_8_bytes`
-- `test_discover_finds_agent_and_skips_disallowed`
-- `test_tailscale_missing_returns_empty`
-- `test_tailscale_reads_online_ipv4_only`
-- `test_pair_success_registers_pinned_node_and_confirms`
-- `test_role_and_client_id_are_saved_and_non_primary_cannot_manage`
-- `test_primary_role_can_manage`
-- `test_non_steamos_is_not_on_demand`
-- `test_cert_mismatch_aborts_and_holds_nothing`
-- `test_agent_refusals_become_japanese`
-- `test_confirm_failure_removes_registration`
-- `test_pending_expires_and_discard`
-- `test_bad_inputs_and_disallowed_destination`
-- `test_api_flow_and_audit_has_no_secrets`
 
 ### backend/tests/test_node_status.py
 
@@ -9266,7 +9272,6 @@
 
 - Settings: 推論の機械（${width}px・エキスパートの切と入）
 - Settings: 推論の機械の Wake-on-LAN（${width}px）
-- Settings: 別の機械を 6 桁でつなぐ（${width}px）
 
 ### frontend/e2e/settings-keys-research.spec.ts
 
@@ -9638,8 +9643,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 702・試験 6116・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
-- 対象が消えた試験（統廃合の候補）: 43 件
+- 試験ファイル 702・試験 6121・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
+- 対象が消えた試験（統廃合の候補）: 42 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9670,7 +9675,6 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9707,16 +9711,16 @@
 | `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 109 |
+| `models` | 19 | 108 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 1 |
+| `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 107 |
+| `self-update` | 4 | 106 |
 | `settings` | 2 | 16 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

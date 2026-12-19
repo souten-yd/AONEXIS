@@ -1,0 +1,21 @@
+[Unit]
+Description=Control Deck model share (read-only model folder server for the LAN and Tailscale)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@/backend
+# 待受ホスト/ポート・根・接続元は config.yaml の model_share と data/model-share/settings.json から読む（認証は無し・接続元で絞る）
+ExecStart=@REPO_ROOT@/.venv/bin/python -m app.model_share serve
+Restart=on-failure
+RestartSec=5
+# 読むだけの小さなサーバー。メモリは小さく、ほかの仕事（LLM・Web）を邪魔しない
+MemoryMax=128M
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

@@ -27,6 +27,7 @@
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
 #   ./deck.sh ocw plan|push [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N] [--ocr [--ocr-device gpu|cpu] [--ocr-max-docs N]] [--full] [--dry-run]  大学の公開講座の写し（/data2tb/archives/tudelft-ocw・mit-ocw・読むだけ）を Noesis（分野 engineering・種類 lecture・区分 public・手元の LLM だけ）へ段の順に送る。--ocr は文字の取れない PDF を手元の VLM で読んで入れる（既定は切）。plan は送らずに数える（docs/PLAN-sim-knowledge.md「S3 の道具」）
+#   ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <ファイル>  モデルのフォルダの読み取り専用の共有（設定 model_share・既定は止まっている。認証なし・接続元は allowed_peers）。hash は sha256 を低い優先度（nice・ionice）で計算してキャッシュへ（--import は sha256sum 形式の写しを取り込む）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -836,6 +837,41 @@ cmd_node_agent() {
   exec gh "${rargs[@]}"
 }
 
+MODEL_SHARE_UNIT="control-deck-model-share.service"
+
+cmd_model_share() {
+  check_root
+  local sub="${1:-}"; shift || true
+  local py
+  case "$sub" in
+    install|start)
+      local prod; prod="$(production_root)"
+      if [ -n "$prod" ] && [ "$REPO_ROOT" != "$prod" ]; then
+        die "共有の起動設定は本番の置き場（$prod）からだけ書きます（作業場所の unit は、消したとき止まるため）"
+      fi
+      local unit_dir="$HOME/.config/systemd/user" tmp
+      mkdir -p "$unit_dir"
+      tmp="$(mktemp "$unit_dir/.model-share.XXXXXX")"
+      sed -e "s|@REPO_ROOT@|$REPO_ROOT|g" "$REPO_ROOT/deploy/systemd/control-deck-model-share.service.in" > "$tmp"
+      chmod 0644 "$tmp"; mv "$tmp" "$unit_dir/$MODEL_SHARE_UNIT"
+      systemctl --user daemon-reload
+      if [ "$sub" = start ]; then systemctl --user restart "$MODEL_SHARE_UNIT" && sleep 1 && systemctl --user --no-pager --lines=5 status "$MODEL_SHARE_UNIT" || true; fi ;;
+    stop) systemctl --user stop "$MODEL_SHARE_UNIT" ;;
+    status) systemctl --user --no-pager --lines=8 status "$MODEL_SHARE_UNIT" || true ;;
+    serve|list)
+      py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+      cd "$REPO_ROOT/backend"; exec "$py" -m app.model_share "$sub" ;;
+    hash)
+      [ $# -ge 1 ] || die "使い方: ./deck.sh model-share hash <パス…> | hash --import <sha256sum 形式のファイル>"
+      py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+      cd "$REPO_ROOT/backend"
+      if [ "$1" = "--import" ]; then exec "$py" -m app.model_share hash "$@"; fi
+      # 重い読み出し。CPU もディスクも低い優先度で（LLM・Web を邪魔しない）
+      exec nice -n 19 ionice -c3 "$py" -m app.model_share hash "$@" ;;
+    *) die "使い方: ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>" ;;
+  esac
+}
+
 cmd_route_map() {
   check_root
   run_dev_tool app.route_map "$@"
@@ -1199,6 +1235,7 @@ case "${1:-start}" in
   bench) shift; cmd_bench "$@" ;;
   node-agent) shift; cmd_node_agent "$@" ;;
   node) shift; cmd_node "$@" ;;
+  model-share) shift; cmd_model_share "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   simbench) shift; cmd_simbench "$@" ;;
   devctx) shift; cmd_devctx "$@" ;;

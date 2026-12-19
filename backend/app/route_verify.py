@@ -44,6 +44,7 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "path_check": ("realpath", "is_relative_to", "resolve("),
     # 「値を持たない」という否定の主張は静的には証明できない。暗号化・0600・伏せ字の実装が在ることだけを裏付けにする
     "no_secrets": ("secretbox", "crypto", "settings_keys", "keystore", "0600", "chmod", "redact", "mask_secret"),
+    "peer_allowlist": ("peer_allowed", "allowed_peers", "ip_network"),
     "loopback": ("127.0.0.1", "is_loopback", "require_loopback", "localhost"),
     # 許可・設定・承認は実装が多様（外部送信の許可・権限・Add-on の許可など）。広い目印で「何か無いか」だけ見る
     "approval": ("ensure_external_allowed", "require_permission", "require_admin", "approv", "allowed_origins",
