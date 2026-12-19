@@ -16,11 +16,29 @@ from __future__ import annotations
 import re
 
 
+def _flatten(items) -> list:
+    """入れ子の router（app/addon_runtime/router.py が 9 つの router を中に持つなど）も中まで開く。
+    1 段だけ開いていた間（2026-12-19 まで）、Add-on の実行の口など約 100 の口が検査の外だった。"""
+    out = []
+    for item in items:
+        if type(item).__name__ == "_IncludedRouter":
+            out += _flatten(item.effective_candidates())
+        elif hasattr(item, "path_regex"):
+            out.append(item)
+    return out
+
+
 def _routes():
     from app.main import app
 
-    return [x for ir in app.routes if type(ir).__name__ == "_IncludedRouter"
-            for x in ir.effective_candidates() if hasattr(x, "path_regex")]
+    return _flatten(app.routes)
+
+
+def test_nested_routers_are_checked():
+    """Add-on の実行の口（入れ子の router の中）も検査の対象に入っていること。"""
+    paths = {r.path for r in _routes()}
+    assert "/api/v1/addon-runtime/{addon_id}/jobs/{job_id}/staged" in paths
+    assert "/api/v1/addon-runtime/{addon_id}/ai/models" in paths
 
 
 def _literals(path: str) -> int:
