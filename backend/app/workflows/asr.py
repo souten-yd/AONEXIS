@@ -415,9 +415,10 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
 
 
 async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,
-                            base: Path | None = None) -> None:
+                            base: Path | None = None, *, only_binary: bool = False) -> None:
     """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
-    （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。"""
+    （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。
+    only_binary: ハッシュが無いときも wheel だけを入れる（sdist のビルドの台本を、入れるときに動かさない）。"""
     root = base or haas_root()          # base: 別の専用 venv（Haas-ja v1.5 の onnxruntime）を作るときの置き場
     marker = root / f"{venv}-ready" if base else sherpa_marker(venv)
     python = root / venv / "bin" / "python"
@@ -437,7 +438,7 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
         finally:
             requirements.unlink(missing_ok=True)
     else:
-        await _run(job, *install, *packages, cwd=root, timeout=900)
+        await _run(job, *install, *(["--only-binary=:all:"] if only_binary else []), *packages, cwd=root, timeout=900)
     marker.write_text(wanted + "\n", encoding="utf-8")
 
 
