@@ -9,6 +9,14 @@
 - 守り: 再開は通常の送信（_start_send）を通るので、秘密の会話のローカル限定・OpenCode 拒否は元と同じ。記録に本文・秘密値は残さない。
 - 自動更新の待ち: chat.completion の Job は auto_update.job_reasons の「動いている Job」に含まれ、通常・強制どちらの自動更新も待つ（止まった回だけ安全網が閉じる）。手動更新・watchdog・クラッシュの再起動は待たないので、この再開が効く。変更なし。
 - 試験: backend test_chat_resume.py 9 件、E2E assistant-auto-resume.spec.ts（320px・1280px）。
+## 2026-12-19 別の機械を「家のハブ（QnapHomeHub）の SwitchBot」で起こす（feat/node-wake-homehub）
+- 利用者「ゲーム用 PC は Wi-Fi だけで WoL では切った状態から起こせない。SwitchBot で電源ボタンを押して起こす」。ゲーム用 PC は一例で、どの機械・どのハブの機器にも使える形。
+- ハブのつなぎ（`models_mgmt/homehub.py`・設定に 1 回）: 宛先（http の LAN の住所。`nodes.validate_base_url` ＝ lan_allowed_hosts か loopback）と鍵（hh_…）。保存の前に `GET /api/devices` で鍵と機器の一覧を確かめ、通らなければ保存しない。鍵は暗号化して data/nodes.json の settings.homehub へ。画面・API・監査・ログへ出さない。API は `GET・PUT・DELETE /inference-nodes/homehub`・`POST /homehub/refresh`（settings.manage・監査 home_hub.*）。通信は `nodes.http_client`（egress の守り・リダイレクトを辿らない）。401・403・429・つながらない・時間切れは日本語の案内。
+- 機械ごとの起こし方: power.wake に `homehub` を足し、`homehub_device`（ハブの機器 id）・`wake_order`（既定 homehub_first / wol_first）。mac_address もあれば両方を順に試す（先の方法は待ち時間の半分で見切る）。起こす流れ（node_wake.py）: ①押す前に機械が応答しないか確かめ、応答していれば押さない ②`POST /api/devices/{id}/power` を 1 回だけ ③応答するまで wake_timeout_s 待つ ④起きなければ押し直さず失敗（出来事 wake_failed・失敗の直後の自動の起こしは 5 分控える）。forceOff・長押し・on・off・press は送らない。眠らせる・切るは代理のまま。自動の起こし（auto_wake）の既定は切のまま。`nodes.can_wake` で asleep 判定・板の候補・自動で眠らせる判定を wol と homehub に共通化。
+- 監査・出来事: `inference_node.wake` に method（homehub・wol・none）、板の woke・wake_failed に method（DETAIL_KEYS に追加）。
+- 画面: エキスパートに「家のハブ（QnapHomeHub）」のカード（宛先・鍵・つないで確かめる・機器を読み直す・外す）。機械の起こし方は「起こさない / Wake-on-LAN / 家のハブ」の選択に（ハブの機器は電源の操作を許した物だけ並ぶ）。6 桁でつないだ後の完了の画面に、ハブがつながっていれば機械の名前に似た機器を初期値にした「SwitchBot で起こす」の選択、つながっていなければ案内だけ（confirm の応答に homehub_suggest）。
+- route_map に Node home_hub・Route llm-node-homehub を追加し、ROUTE-MAP・FEATURE-MAP・test-catalog を作り直した。
+- 試験: backend test_node_wake_homehub.py（偽のハブ。鍵の確かめ・401/403/429・応答中は押さない・1 回だけ押す・起きなければ失敗で押し直さない・両方の順・鍵が応答/監査/ログに出ない）、E2E settings-inference-nodes.spec.ts（1280/320px）。実際の QnapHomeHub・SwitchBot・実機の起こしは未確認。
 
 ## 2026-12-19 機械の追加を「選ぶ → 6 桁 → 完了」にし、必要な情報を自動で入れる（feat/node-pair-auto）
 - 利用者「機械を追加を押す → どの機械か選ぶ → ピンコード。Wake-on-LAN の MAC など必要な情報は全部自動で」。ゲーム用 PC は一例で、Mac mini・Linux の推論 PC も同じ。

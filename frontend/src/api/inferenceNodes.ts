@@ -50,7 +50,9 @@ export interface InferenceNode {
   /** 代理が申告した電源の能力（true / false / "unknown"）。電源メニューの表示の判断に使う（false の操作は出さない）。古い代理・手で登録した機械は null。 */
   agent_power?: { can_suspend: boolean | "unknown"; can_poweroff: boolean | "unknown"; can_reboot: boolean | "unknown"; mem_sleep: string } | null;
   /** 6 桁でつないだとき自動で入れた項目の記録（値は持たない。MAC は power にある）。 */
-  pair_auto?: { fields: string[]; wake: "none" | "wol"; wake_interface: string; wake_reason: string; wake_reason_text: string; network_reported: boolean } | null;
+  pair_auto?: { fields: string[]; wake: "none" | "wol" | "homehub"; wake_interface: string; wake_reason: string; wake_reason_text: string; network_reported: boolean } | null;
+  /** つないだ直後の応答だけ: ハブがつながっていれば、機械の名前に似た電源つきの機器の id（無ければ空）。 */
+  homehub_suggest?: string;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
   /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
   remote?: NodeRemote;
@@ -73,14 +75,23 @@ export interface NodeModelInfo {
 }
 
 export interface NodePower {
-  wake: "none" | "wol"; mac_address: string; broadcast: string; wake_port: number; wake_timeout_s: number; auto_wake: boolean;
+  /** none = 起こさない・wol = Wake-on-LAN・homehub = 家のハブ（QnapHomeHub）の SwitchBot が電源ボタンを押す（切った状態からも起こせる）。 */
+  wake: "none" | "wol" | "homehub"; mac_address: string; broadcast: string; wake_port: number; wake_timeout_s: number; auto_wake: boolean;
   can_suspend: boolean; idle_suspend_min: number;
+  /** homehub のときのハブの機器の id。mac_address もあれば両方を試す（wake_order の順）。 */
+  homehub_device?: string; wake_order?: "homehub_first" | "wol_first";
 }
+
+/** 家のハブ（QnapHomeHub）の機器。actions に power があれば、電源ボタンを押せる。 */
+export interface HubDevice { id: string; name: string; deviceType: string; mode: string; controlProfile: string; actions: string[] }
+/** 家のハブへの接続（鍵の値は返ってこない）。 */
+export interface HubView { id: string; connected: boolean; base_url: string; has_key: boolean; devices: HubDevice[]; checked_at: string }
 
 export interface InferenceNodesState {
   local: InferenceNode;
   nodes: InferenceNode[];
   settings: { chat_main_node: string };
+  homehub?: HubView;
   decisions: { at: string; model: string; chosen?: string; skipped?: string; confidential?: boolean }[];
 }
 
@@ -106,6 +117,9 @@ export const deleteNode = (id: string) => api(`/inference-nodes/${encodeURICompo
 export const probeNode = (id: string) => api(`/inference-nodes/${encodeURIComponent(id)}/probe`, { method: "POST" });
 export const setChatMain = (chat_main_node: string) =>
   api<{ chat_main_node: string }>("/inference-nodes/settings", { method: "PUT", json: { chat_main_node } });
+export const connectHub = (base_url: string, api_key: string) => api<HubView>("/inference-nodes/homehub", { method: "PUT", json: { base_url, api_key } });
+export const refreshHub = () => api<HubView>("/inference-nodes/homehub/refresh", { method: "POST" });
+export const disconnectHub = () => api<HubView>("/inference-nodes/homehub", { method: "DELETE" });
 export const wakeNode = (id: string) => api<InferenceNode>(`/inference-nodes/${encodeURIComponent(id)}/wake`, { method: "POST" });
 
 // ---- 代理（node-agent）の遠隔操作（2026-12-19）。すべて settings.manage。鍵の値は扱わない。 ----

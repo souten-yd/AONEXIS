@@ -271,7 +271,7 @@ async def after_probe(node: dict, parsed: dict) -> None:
 
 # ---------------------------------------------------------------- 使われていないときの自動の眠り（既定は切）
 def idle_candidates(now: float | None = None) -> list[dict]:
-    """自動で眠らせてよいノード（純粋に近い判定。試験で使う）: power.can_suspend・起こせる（wol）・ペア済み・代理・起きていて busy でない・
+    """自動で眠らせてよいノード（純粋に近い判定。試験で使う）: power.can_suspend・起こせる（wol・homehub）・ペア済み・代理・起きていて busy でない・
     推論なし・最後に使ってから idle_suspend_min 分。起きてから一度も使われていなければ、起きた（初めて見た）時刻から数える。"""
     now = time.monotonic() if now is None else now
     out = []
@@ -279,7 +279,7 @@ def idle_candidates(now: float | None = None) -> list[dict]:
         if not node.get("enabled", True):
             continue
         power = nodes.normalize_power(None, node.get("power"))
-        if not power["can_suspend"] or power["wake"] != "wol" or not paired(node)[0] or not is_agent(node):
+        if not power["can_suspend"] or not nodes.can_wake(power) or not paired(node)[0] or not is_agent(node):
             _idle_since.pop(node["id"], None)
             continue
         view = nodes.view(node)

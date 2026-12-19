@@ -24,7 +24,7 @@ EVENTS = ("woke", "wake_failed", "power_suspend", "power_poweroff", "power_reboo
           "update_requested", "update_ok", "update_rolled_back", "update_failed", "loop_rollback", "loop_no_lkg", "start_limit",
           "child_restart", "child_giveup", "memory_low", "agent_start", "lkg", "model_added", "model_removed")
 DETAIL_KEYS = ("reason", "from", "to", "crashes", "app_id", "action", "model", "abnormal", "restarts", "available_mb", "lkg", "version",
-               "force", "dev", "waited_s")
+               "force", "dev", "waited_s", "method")
 
 
 def _enabled() -> bool:
@@ -82,6 +82,6 @@ def task_candidates(protected: bool, *, nodes_list: list[dict] | None = None) ->
         view = nodes.view(node)
         if view["status"] == "up":
             up.append(node)
-        elif view["status"] in ("asleep", "waking") and view["power"]["wake"] == "wol":
+        elif view["status"] in ("asleep", "waking") and nodes.can_wake(view["power"]):
             asleep.append(node)
     return up + asleep
