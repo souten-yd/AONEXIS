@@ -31,7 +31,7 @@
 
 ## [解決] Deep Research の LLM 呼び出しに時間の上限がなかった（2026-12-18）
 - 経緯: 比べる表の段（research_compare）などの LLM 呼び出し（research_llm.call_json）に時間の上限が無く、ControlDeck の中継が止まると長く待った。
-- 対処: call_json の 1 回ごとに `asyncio.wait_for`（既定 `LLM_CALL_TIMEOUT` 180 秒。ほかの段の 90・60 秒は 500〜900 トークンの短い返事なので、12,000 トークン級のこの部品は 2 倍）。超えたら、その 1 回を失敗として既存の再試行（最大 3 回）・打ち切り（None）に乗せ、理由を errors に残す。調査全体は止まらず、表の欄が「不明」になるだけ。compare・dig・brainstorm・concepts の全段に効く。試験は応答しない偽の LLM。
+- 対処: call_json の 1 回ごとに `asyncio.wait_for`（既定 `LLM_CALL_TIMEOUT` 600 秒。思考つきで最大 24,000 トークン＝手元の Qwen4 で約 340 秒かかるので、正常な長い返事を切らない値）。超えたら、その 1 回を失敗として既存の再試行（最大 3 回）・打ち切り（None）に乗せ、理由を errors に残す。調査全体は止まらず、表の欄が「不明」になるだけ。compare・dig・brainstorm・concepts の全段に効く。試験は応答しない偽の LLM。
 - 担当: Claude
 
 ## [未対応] main でも落ちる既存の試験の失敗 6 件（急ぎ・2026-12-18）
