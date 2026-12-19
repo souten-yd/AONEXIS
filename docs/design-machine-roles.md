@@ -55,7 +55,7 @@
 | P19 | `fan-control`（AMD ファン） | 温度・ファン | sysfs・helper（特権） | **同機**・GPU のある Linux のみ（Mac は無関係） | 小 | 低 | design-amd-smart-fan |
 | P20 | `auto-update`（本体・機能の自動更新） | 版を上げる | core | 機械ごと。**司令塔が管理する機械では司令塔が版を指示し、自走の更新は止める**（3.4） | 小 | 低 | 点検 |
 | P21 | `os-server-mode`（デスクトップ停止・常駐の整理・MALLOC） | OS の RAM を空ける | helper（特権）・Linux | **同機**・推論 PC 向け（Mac は使わない） | 数百 MB を空ける | 0 | design-server-mode |
-| P22 | `node-agent`（ゲーム用 PC 向けの代理） | ゲーム中・配信中（SteamShine）の中断・llama-swap・遠隔の操作（電源・更新・戻し・ログ・診断・モデル）・自己回復（watchdog・ループで lkg へ戻す） | なし（標準ライブラリだけ） | SteamOS のゲーム用 PC（代理を入れた Linux ならどれでも） | 芯 VmRSS 約 25 MB（うち専有 RssAnon 約 12.5 MB・2026-12-19 実測）。操作は必要時起動の別プロセス | 低 | node-agent/README・CONTRACT.md |
+| P22 | `node-agent`（別のリポジトリ ControlDeckNode・ゲーム用 PC 向けの代理） | ゲーム中・配信中（SteamShine）の中断・llama-swap・遠隔の操作（電源・更新・戻し・ログ・診断・モデル）・自己回復（watchdog・ループで lkg へ戻す） | なし（標準ライブラリだけ） | SteamOS のゲーム用 PC（代理を入れた Linux ならどれでも） | 芯 VmRSS 約 25 MB（うち専有 RssAnon 約 12.5 MB・2026-12-19 実測）。操作は必要時起動の別プロセス | 低 | ControlDeckNode の README・CONTRACT.md |
 | P23 | `power`（WoL の送信・サスペンド・電源を切る・再起動） | 起こす・眠らせる | 同一 LAN の中継（WoL）・代理の `/control/power`（利用者の権限の systemctl。helper も sudo も使わない） | WoL は**司令塔側**・電源は**対象機械側の代理**（2026-12-19 実装。使われていないときの自動の眠りは can_suspend・既定は切） | 小 | 0 | 点検 §4（2026-12-19 に代理で実装。実機は未確認装） |
 
 ### 1.3 依存の読み方（機能が使う能力）
@@ -369,7 +369,7 @@ S7 は独立で、利用者の優先に応じていつでも。
 ## 推論ノードの代理（node-agent）の遠隔操作・自己回復・連携（2026-12-19）
 
 根拠: 利用者 2026-12-19「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」「Noesis の掲示板を共有して」「超軽量だが高機能とし、自動起動や、異常時自動リセットや、ループに入ると以前動いていたバージョンに完全復帰して異常状態を上位サーバーへ通知する」「メモリ利用率を低く」「SteamShine と競合しないように」「必要機能以下は最低限の起動」。
-約束（API・鍵・証明書・出来事・診断の形）の正本は `node-agent/CONTRACT.md`。代理は段 1 のマージ後に souten-yd/ControlDeckNode へ移す（ControlDeck に残るのはノードの管理・画面・`./deck.sh node`・route_map）。
+約束（API・鍵・証明書・出来事・診断の形）の正本は ControlDeckNode（souten-yd/ControlDeckNode）の `CONTRACT.md`。代理は移した（ControlDeck に残るのはノードの管理・画面・`./deck.sh node`・route_map）。
 
 ### 段の範囲
 | 段 | 中身 | 状態 |
@@ -404,7 +404,7 @@ S7 は独立で、利用者の優先に応じていつでも。
 - 電源・更新・戻し・ログ・診断・モデルの管理は、要求のたびに `agentops.py` を別のプロセスで起こし、終われば閉じる（同時に 2 本まで）。更新・戻しの入れ替えは systemd-run の一時の unit（代理の外）。
 - import は芯に要る物だけ（http.server・http.client・dataclasses・pathlib・argparse を読まない。ssl・hashlib は要るとき）。
 
-### 自己回復（SteamShine の unit に倣い、違う所は理由つき。node-agent/README「常駐の作り」）
+### 自己回復（SteamShine の unit に倣い、違う所は理由つき。ControlDeckNode の README「常駐の作り」）
 - `Type=notify`・`WatchdogSec=60`・`Restart=on-failure`・`StartLimitIntervalSec=600`・`StartLimitBurst=5`・`OnFailure=controldeck-node-recover.service`・`MemoryHigh=64M`・`MemoryMax=128M`。
 - `ExecStartPre=guard.sh pre`: 前の回が異常で止まった（印が残る）回数を版ごとに数え、10 分に 3 回で最後に正常だった版へ設定の控えごと戻し、悪い版の印を付ける。guard.sh は版のフォルダの外にあり壊れた版のコードを読まない。
 - 推論の子は自分の scope（代理の MemoryMax が効かない）。応答なし・落ちた・メモリの枯渇で子だけ起こし直す。

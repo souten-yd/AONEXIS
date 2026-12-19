@@ -1,4 +1,4 @@
-"""推論ノードの代理（node-agent）の遠隔の操作と、約束（node-agent/CONTRACT.md）どおりに ControlDeck 側が動くかの試験。
+"""推論ノードの代理（node-agent）の遠隔の操作と、約束（ControlDeckNode の CONTRACT.md）どおりに ControlDeck 側が動くかの試験。
 
 目的: ペア済みでないノード・鍵違い・証明書違いへは操作を送らない／断る。決まった操作（電源・更新・戻し・ログ・診断・モデル）だけを
   約束の形で送り、代理の断り（ゲーム中・配信中）をそのまま利用者へ返す。出来事を拾って掲示板（送り箱）と通知へ出し、位置を覚える。
@@ -200,7 +200,7 @@ def test_update_sends_package_with_headers(agent, tmp_path, monkeypatch):
     dist = tmp_path / "dist" / "node-agent-dev"
     dist.mkdir(parents=True)
     (dist / "controldeck-node-agent-0.2.0-dev.20261219.tar.gz").write_bytes(b"PKG")
-    monkeypatch.setattr(node_ops, "REPO_ROOT", tmp_path)
+    monkeypatch.setenv("CONTROLDECK_NODE_REPO", str(tmp_path))   # パッケージは ControlDeckNode の写しの dist/ から送る
     res = run(node_ops.update(node, dev=True))
     sent = [s for s in a.seen if s["path"] == "/control/update"][-1]
     assert res["sent_version"] == "0.2.0-dev.20261219" and sent["body"] == b"PKG" and sent["headers"]["X-Dev"] == "1"
@@ -248,14 +248,6 @@ def test_contract_status_is_parsed():
     assert busy["busy"] is True and busy["reason"] == "streaming"
     assert set(CONTRACT["alert_kinds"]) == set(node_ops.ALERT_KINDS)
     assert tuple(CONTRACT["power_actions"]) == node_ops.POWER_ACTIONS
-
-
-def test_contract_examples_match_agent_copy():
-    """同じリポジトリにある間は、代理側の見本と同じ中身か（移した後は代理のリポジトリの試験が持つ）。"""
-    other = Path(__file__).resolve().parents[2] / "node-agent" / "tests" / "contract_examples.json"
-    if not other.exists():
-        pytest.skip("代理は別のリポジトリ")
-    assert json.loads(other.read_text(encoding="utf-8")) == CONTRACT
 
 
 def test_events_go_to_board_and_alerts_and_position_is_saved(agent, board, notified):

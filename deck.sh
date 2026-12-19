@@ -21,8 +21,8 @@
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh tests catalog|dupes|orphans|coverage 試験の目録（目的・評価・対象）の一覧・重複の候補・対象の消えた試験・機能との対応
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
-#   ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--dev は開発用（版に dev の印・署名なし・dist/node-agent-dev）。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
-#   ./deck.sh node list|<名前> status|diag|wake|suspend|poweroff|reboot [--force]|logs [--source S] [--lines N]|deploy [--version X] [--dev]|rollback|models [list|add|remove|load|unload] [--json]  ペア済みの推論ノード（代理）を遠隔で操作する（任意のシェルは無い。約束は node-agent/CONTRACT.md）
+#   ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を ControlDeckNode（別のリポジトリ。手元の写しは CONTROLDECK_NODE_REPO・既定 /data1tb/ControlDeck/ControlDeckNode）の dist/node-agent へ作る。--dev は開発用（版に dev の印・署名なし・dist/node-agent-dev）。--release は ControlDeckNode の Release v<版> へ添える（署名ありだけ）。ControlDeckNode の README.md
+#   ./deck.sh node list|<名前> status|diag|wake|suspend|poweroff|reboot [--force]|logs [--source S] [--lines N]|deploy [--version X] [--dev]|rollback|models [list|add|remove|load|unload] [--json]  ペア済みの推論ノード（代理）を遠隔で操作する（任意のシェルは無い。約束は ControlDeckNode の CONTRACT.md）
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
@@ -796,12 +796,14 @@ cmd_bench() {
   esac
 }
 
-# ノードの代理（node-agent/）の配布。署名の鍵は NODE_AGENT_SIGNING_KEY（既定 ~/.keys/node-agent-release.pem）。無ければ署名なしで作り、警告する。
+# ノードの代理（別のリポジトリ souten-yd/ControlDeckNode の手元の写し。CONTROLDECK_NODE_REPO で変える・既定 /data1tb/ControlDeck/ControlDeckNode）の配布。パッケージは写しの dist/ へ作り、node deploy もそこから送る。署名の鍵は NODE_AGENT_SIGNING_KEY（既定 ~/.keys/node-agent-release.pem）。無ければ署名なしで作り、警告する。
 cmd_node_agent() {
   check_root
   local sub="${1:-}"; shift || true
   [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]"
-  local py version="" release=0 dry=0 notes="" out="$REPO_ROOT/dist/node-agent" dev=0
+  local py version="" release=0 dry=0 notes="" node_repo="${CONTROLDECK_NODE_REPO:-/data1tb/ControlDeck/ControlDeckNode}" dev=0
+  [ -f "$node_repo/packaging/package.py" ] || die "ControlDeckNode の手元の写しがありません: $node_repo（git clone https://github.com/souten-yd/ControlDeckNode で取るか、環境変数 CONTROLDECK_NODE_REPO で場所を指す）"
+  local out="$node_repo/dist/node-agent"
   py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -810,7 +812,7 @@ cmd_node_agent() {
       --dry-run) dry=1; shift ;;
       --notes) notes="${2:-}"; [ -f "$notes" ] || die "ノートのファイルがありません: $notes"; shift 2 ;;
       --out-dir) out="${2:-}"; shift 2 ;;
-      --dev) dev=1; out="$REPO_ROOT/dist/node-agent-dev"; shift ;;
+      --dev) dev=1; out="$node_repo/dist/node-agent-dev"; shift ;;
       *) die "知らない引数です: $1" ;;
     esac
   done
@@ -819,15 +821,15 @@ cmd_node_agent() {
   [ "$dev" = 0 ] || args+=(--dev)
   [ -z "$version" ] || args+=(--version "$version")
   [ "$release" = 0 ] || args+=(--require-signature)
-  "$py" -I "$REPO_ROOT/node-agent/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
+  "$py" -I "$node_repo/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
   [ "$release" = 1 ] || return 0
-  [ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || die "コミットされていない変更があります。コミットしてから Release を作ってください"
+  [ -z "$(git -C "$node_repo" status --porcelain)" ] || die "コミットされていない変更があります。コミットしてから Release を作ってください"
   local ver tar rargs
-  ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$REPO_ROOT/node-agent/nodeagent.py" | head -n 1)"
+  ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$node_repo/nodeagent.py" | head -n 1)"
   tar="$out/controldeck-node-agent-$ver.tar.gz"
-  # ControlDeck 本体の「最新の Release」を奪わない（自動更新は releases/latest を見る）ので --latest=false
-  rargs=(release create "node-agent-v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
-         -R souten-yd/ControlDeck --latest=false --title "ノードの代理 $ver")
+  # ControlDeckNode の Release（タグは v<版>）。ControlDeck 本体の Release とは別のリポジトリ
+  rargs=(release create "v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
+         -R souten-yd/ControlDeckNode --title "ノードの代理 $ver")
   if [ -n "$notes" ]; then rargs+=(--notes-file "$notes"); else rargs+=(--notes "ノードの代理（node-agent）$ver"); fi
   if [ "$dry" = 1 ]; then echo "（dry-run）gh ${rargs[*]}"; return 0; fi
   command -v gh >/dev/null || die "gh が要ります"

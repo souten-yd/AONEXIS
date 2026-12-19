@@ -135,7 +135,7 @@ NODES: tuple[Node, ...] = (
     Node("sly", "Sly-Radiance"),
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
     Node("runpod", "RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"),
-    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
+    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。別のリポジトリ souten-yd/ControlDeckNode。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
     Node("companion", "コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi）"),
@@ -398,23 +398,22 @@ ROUTES: tuple[Route, ...] = (
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-steamos-node", "gateway", "steam_node", "gateway",
           "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
-          ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
+          ("auth", "no_secrets", "loopback"), _o("models_mgmt/nodes.py"), "llm",
           "別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。"
           "代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。"
           "ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、"
           "走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。"
-          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status）"),
+          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は ControlDeckNode の README.md の /status。代理の実装 nodeagent.py・gamedetect.py は別のリポジトリ souten-yd/ControlDeckNode にあり、この地図の owner は ControlDeck 側の転送だけ）"),
     Route("node-agent-dist", "github", "steam_node", "file",
-          "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を Release node-agent-v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
-          ("no_secrets",), ("node-agent/packaging/package.py", "node-agent/install.sh"), "llm",
+          "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を ControlDeckNode（souten-yd/ControlDeckNode）の Release v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
+          ("no_secrets",), ("deck.sh",), "llm",
           "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
-          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false）"),
+          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は ControlDeck 本体とは別のリポジトリ（旧: ControlDeck の node-agent-v<版> は消さずに残す）"),
     Route("node-agent-ops", "backend", "steam_node", "egress",
           "ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・"
           "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の推論の機械）・./deck.sh node・使われていないときの自動の眠り",
           ("auth", "audit", "no_secrets", "ssrf_guard", "approval", "path_check"),
-          _o("models_mgmt/node_ops.py", "models_mgmt/nodes_api.py", "models_mgmt/node_cli.py", "models_mgmt/nodes.py")
-          + ("node-agent/nodeagent.py", "node-agent/agentops.py", "node-agent/install.sh", "node-agent/guard.sh"), "llm",
+          _o("models_mgmt/node_ops.py", "models_mgmt/nodes_api.py", "models_mgmt/node_cli.py", "models_mgmt/nodes.py"), "llm",
           "ペア済み（鍵あり・https は証明書の sha256 のピン留め・http は Tailscale・WireGuard・loopback の中だけ）のノードだけ。RunPod は対象外。通信は nodes.http_client（ピン留めの照合と egress の検査）だけ。"
           "代理は決まった操作の名前だけを受け、任意のシェルを動かす口は無い（開発のシェルは利用者が用意する SSH）。重い操作は代理の芯でなく必要時起動の agentops.py（別のプロセス）。"
           "更新は代理が、いま入っている版の install.sh に固定した Ed25519 の公開鍵で署名・manifest・中身（../・リンク）を確かめ、systemd-run で代理の外から入れ替え、起きなければ前の版へ戻す。"
