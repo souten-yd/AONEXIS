@@ -402,11 +402,6 @@ export default function AssistantChat() {
   const activeBase = protectedView ? secretBase ?? "" : baseUrl;
   const autoTarget = endpoints?.find((ep) => ep.base_url === activeBase)?.auto_resolves_to ?? null;
   const modelPill = activeModel === "auto" && autoTarget ? `auto（${autoTarget.name}）` : activeModel;
-  // Maya の拒否の除去（この会話の入／切）。そのモデルが対応するときだけ出す。null はモデルの既定に従う。モデルを替えたら戻す
-  const ablateInfo = choices?.ablate?.[activeModel === "auto" ? autoTarget?.alias ?? "" : activeModel];
-  const [ablateOverride, setAblateOverride] = useState<boolean | null>(null);
-  useEffect(() => { setAblateOverride(null); }, [activeModel]);
-  const ablateOn = ablateOverride ?? ablateInfo?.default ?? false;
   const modelExplicit = secret || modelPicked || messages.some((m) => m.role === "user");
   const defaultChoice = defaultChoiceId(choices);
   const codeEffective = protectedView ? activeModel : codeModel || (modelExplicit ? model : defaultChoice);
@@ -1330,9 +1325,7 @@ export default function AssistantChat() {
     // 発言に記録するのは利用者の選択（1 回だけの調査や「このプランで作る」の送り先ではない）
     const sentPrefs = { mode_choice: secret ? choice : returnChoiceRef.current ?? storedChoice, research_depth: researchDepth, agent_choice: agent,
       // 会話のモデルの選び方（会話に残し、モードを切り替えても同じモデルで続ける）
-      model_choice: modelExplicit ? activeModel : "", code_model: codeEffective, model_explicit: modelExplicit,
-      // 拒否の除去は、対応するモデルで利用者が切り替えたときだけ送る（送らなければモデルの既定）
-      ...(ablateInfo && ablateOverride !== null ? { ablate: ablateOverride } : {}) };
+      model_choice: modelExplicit ? activeModel : "", code_model: codeEffective, model_explicit: modelExplicit };
     if (busy) {
       // 生成中は送信待ちへ（サーバーが持ち、回答が終わったら送る。2026-11-18 利用者の依頼）
       if (selectedMode === "gen" || selectedMode === "run") {
@@ -2188,18 +2181,6 @@ export default function AssistantChat() {
               )}
             </label>
             {showPermissionPill && <RoleModels />}
-            {ablateInfo && effectiveMode !== "code" && (
-              <label data-ablate-chat className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900">
-                <span className="min-w-0">
-                  <span className="block font-medium text-zinc-800 dark:text-zinc-100">拒否の除去</span>
-                  <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">
-                    この会話で Maya の拒否を取り除きます（モデルの既定: {ablateInfo.default ? "入" : "切"}）
-                  </span>
-                </span>
-                <input type="checkbox" role="switch" aria-label="拒否の除去" checked={ablateOn}
-                  onChange={(e) => setAblateOverride(e.target.checked)} className="h-5 w-5 shrink-0" />
-              </label>
-            )}
             <div>
               <label htmlFor="assistant-voice-style" className="mb-1 block text-xs text-zinc-500">会話モードの回答傾向</label>
               <select id="assistant-voice-style" value={talkStyle} onChange={(e) => chooseTalkStyle(e.target.value)} aria-label="会話モードの回答傾向"

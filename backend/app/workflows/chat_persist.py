@@ -520,8 +520,6 @@ class SendBody(BaseModel):
     deep_assumptions: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=5)
     system: str = "あなたは Control Deck の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
-    # Maya の拒否の除去（この会話の入／切。省略はモデルの既定）。対応しないモデルへは送らない（Maya の provider だけが読む）
-    ablate: bool | None = None
     # 会話モード（声）で送った発言の回答傾向（voice_style.STYLES）。空なら通常の文字の会話
     voice_style: str = Field(default="", max_length=24)
     # 画像添付（/attachments でアップロード済みのID）。VLM有効モデルで画像入力に使う
@@ -2249,7 +2247,6 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 max_tokens=max_output_tokens, thinking=think, reasoning_effort=think_spec.reasoning_effort,
                 disable_thinking=think is False, keep_alive=_keep_alive(),
                 tools=tool_defs if with_tools and tool_defs else None,
-                ablate=params["ablate"] if isinstance(params.get("ablate"), bool) else None,
                 **_offline.confidential_request_kwargs(),
             )
         # 生成統計（フェーズ / tok/s / コンテキスト使用量）。1チャンク≒1トークンとして
@@ -3290,7 +3287,6 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "owner_academic_selection": body._owner_academic_selection if not submitted_confidential else None,
               # 未指定ならモデル個別設定へ委ねる（共通設定で一律に縛らない）
               # 会話モードは待たせないため、思考を指定していなければ切る（声の会話で数十秒黙らない）
-              "ablate": body.ablate,
               "thinking": body.thinking or ("off" if body.voice_style and body.mode != "code" else ""),
               "voice_style": body.voice_style if body.mode != "code" else "",
               "max_output_tokens": model_output_tokens(body.base_url, body.model),

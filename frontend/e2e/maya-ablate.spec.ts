@@ -80,44 +80,4 @@ const CHOICES = {
 };
 
 for (const width of [320, 1280]) {
-  test(`AI chat: the per-conversation switch shows only for a model that supports it (${width}px)`, async ({ page, context }) => {
-    test.skip(!hasSession(), "E2E credentials required");
-    await page.setViewportSize({ width, height: 800 });
-    await establishSession(page, context);
-    await page.evaluate(() => { localStorage.setItem("cd-chat-conversation", "m1"); localStorage.setItem("control-deck:commander-expert", "0"); });
-    const sent: Record<string, unknown>[] = [];
-    await page.route(/\/api\/v1\/workflows\/llm-endpoints$/, (route) => route.fulfill({ json: [{
-      base_url: CHOICES.base_url, managed: true, selected: true, selected_runtime: "maya-s", models: ["auto", GLM, "qwen"],
-      model_labels: {}, auto_resolves_to: { alias: "qwen", name: "Qwen3", runtime: "strata", loaded: true } }] }));
-    await page.route(/\/api\/v1\/workflows\/model-choices/, (route) => route.fulfill({ json: CHOICES }));
-    await page.route(/\/api\/v1\/chat\/conversations\/m1\/messages$/, (route) => route.fulfill({ json: {
-      conversation: { id: "m1", title: "会話" }, messages: [
-        { id: "u0", role: "user", content: "こんにちは", thinking: "", status: "completed", job_id: null, model: "", error: "",
-          meta: { mode_choice: "chat", model_choice: GLM }, created_at: "2026-12-19T00:00:00Z" },
-        { id: "a0", role: "assistant", content: "こんにちは。", thinking: "", status: "completed", job_id: null, model: "", error: "", meta: {}, created_at: "2026-12-19T00:00:00Z" }] } }));
-    await page.route(/\/api\/v1\/chat\/conversations\/m1\/send$/, (route) => {
-      sent.push(route.request().postDataJSON() as Record<string, unknown>);
-      return route.fulfill({ status: 201, json: { user_message_id: "u1", assistant_message_id: "a1", job_id: "j1", status: "generating" } });
-    });
-    await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, () => undefined);
-    await page.goto("/assistant");
-    const shell = page.locator("[data-assistant-shell]");
-    await expect(shell.getByText("こんにちは。")).toBeVisible();
-    await shell.locator("[data-model-pill]").click();
-    const sw = shell.locator("[data-ablate-chat] input");
-    await expect(sw).toBeVisible();
-    await expect(sw).not.toBeChecked();
-    await page.screenshot({ path: `test-results/maya-ablate-chat-${width}.png` });
-    // 対応しないモデルでは出ない
-    await shell.locator("[data-model-picker] select").selectOption("qwen");
-    await expect(shell.locator("[data-ablate-chat]")).toHaveCount(0);
-    await shell.locator("[data-model-picker] select").selectOption(GLM);
-    await expect(sw).toBeVisible();
-    await sw.check();
-    await shell.locator("textarea").fill("テスト");
-    await shell.locator("textarea").press("Enter");
-    await expect.poll(() => sent.length).toBeGreaterThan(0);
-    expect(sent[0]).toMatchObject({ model: GLM, ablate: true });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-  });
 }

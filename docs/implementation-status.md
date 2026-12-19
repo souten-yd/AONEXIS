@@ -8079,4 +8079,6 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - Maya 1.2.x の `ablate`（方向のファイルを投影で除く）を ControlDeck から使えるようにした。既定は切。対応するのは、方向のファイルがあり系列が対応するモデル（DeepSeek・MiniMax・GLM・Inkling-2-Mini・Qwen4-35B-A3B）だけ。取得は Maya の setup が固定の版で行う（ControlDeck は取らない）。
 - モデルの既定: Models の個別設定に「拒否の除去」のスイッチ（`PUT /features/maya-s/models/{alias}/ablate`・config の `ablate.default`・監査 `maya-s.ablate_default`）。入のモデルは一覧に「拒否除去」の印。方向のファイルが無いモデルは押せず理由を出し、系列が対応しないモデルには出さない。
 - 要求ごと: ゲートウェイ（`gateway._route_ablate`）と内部の直結（`MayaRuntimeProvider`）が、`ablate` を Maya にだけ通す（ほかのランタイム・クラウドへは落とす）。対応するモデルには要求の指定、無ければモデルの既定を明示して送る（エンジンの既定が古くても切り替えがすぐ効く）。対応しないモデルへの入は 400。AI チャットの設定に会話ごとの入／切（対応するモデルを選んだときだけ・押したときだけ `ablate` を送る）。
+- 会話ごとのスイッチは作らない（利用者「チャットごとの設定は不要」）。入／切は Models の個別設定（モデルの既定）だけ。既定は全部の処理（AI チャット・ワークフロー・特許など）に効く（利用者「全ての処理に適用して良い」）。API の要求の `ablate` は通す。
+- あわせて AI チャットの会話の設定パネルの行が中身より詰められて欄が重なっていたのを直した（`auto-rows-max`）。
 - 試験: backend は test_maya_register.py（既定の書き込み・要求の値・ゲートウェイの振り分け・Maya の provider の payload・API と監査）、e2e は maya-ablate.spec.ts（Models と AI チャットを 320px・1280px）。route-map・feature-map・test-catalog を再生成。
