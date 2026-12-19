@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-20 Radiance・Sly-Radiance の目録を最新にし、Qwen4-35B-A3B の全段を足す（feat/radiance-qwen4-catalog）
+- 利用者「推論 PC の Radiance・Sly-Radiance も目録を最新に。Qwen4 を Q6 相当で（ゲーム PC は Q6、無理なら Q5・Q4）」。
+- 目録: Radiance の Qwen4 を IQR-V4 の全 15 段（IQ2R 〜 IQ8R・`StillDeadcode/qwen4-35b-a3b-iqr-v4`）にした。ファイル名は `-1215` 付き（旧 4 段の名前は実在せず取得できなかった）、大きさは HF の tree の GiB、PLE（19.07 GiB・ディスクから流す）を除いた VRAM の目安は README の表。IQ6R-S を 32 GB 向けのおすすめにした。IQ8R-RTN の行のファイル名も `-1215` に直した。
+- 載るかの判断: `runtime_catalog.fit_detail` が Qwen4 の行を、ファイル全体でなく PLE を除いた VRAM の目安（`model_fit.judge_by_size(..., margin=1.0)`）で判定する。32 GB は fits、16 GB は expert_tiered 前提で RAM へあふれて slow。
+- 登録の既定（`radiance.py`）: Qwen4 のファイルには `ngram-placement: disk`、1M は元の文脈なので YaRN を付けない。「RAM への退避」は Qwen4 では `placement: expert_tiered`＋`host-pool-mib: 11264`。思考は Qwen4 の段（xhigh/high/low/off）に合わせ `reasoning-effort-map: medium=high,max=xhigh`、`high` を選択肢に追加。memory_saver（delta-net の state・vision の RAM）は Qwen4 では出さない（効くか未確認）。
+- 版: Radiance の PINNED_TAG を 2.0.0 → 2.11.0（Docker Hub の最新・2026-12-19）、Sly-Radiance を 1.13.4 → 1.15.7-rocm10.1（GitHub の最新 v1.15.7・2026-12-04）。像は取得していない。Sly は Qwen4 に未対応（リリースに記載も配布物も無い）なので目録に「未対応・Qwen4 は Radiance で」の行を足した。
+- 既存の Qwen3.8-27B などの repo 名・ファイル名は HF の tree で全行を照合し、すべて実在（Qwen4 以外の名前の違いは無し）。大きさは従来どおり GB（10 進）のまま（Qwen4 だけ GiB）。
+- 試験: test_runtime_catalog・test_catalog_audit_20261212・test_radiance_runtime（Qwen4 の設定 3 件を追加）・test_sly_radiance ほか関連 8 ファイル合格。route_map・feature_map は変更なし。
+- 確かめていないこと: 実機での取得・起動（2.11.0 の像・Qwen4 の登録）、expert_tiered・ngram-placement の実効、非公式の無検閲版（kr4ckhe4d/huihui-qwen4-35b-a3b-abliterated-iq8r-dflash2-radiance）は作り手が白名単の外なので載せていない。
+
 ## 2026-12-20 モデルごとの「この PC では動かさない（別の機械のノードだけで使う）」（feat/model-node-only）
 - 利用者「TaleForge の作業をゲーム PC 側へ委譲したい。メイン PC（推論 PC）は別で使いたい」。従来はノードがゲーム中・応答なしで外れると推論 PC へ落ち、Strata を自動で載せて GPU を使った。
 - 調べた事実: TaleForge は Host AI（`/api/v1/addon-runtime/tale-forge/ai/complete`・job credential・`model` はユーザーが選んだ alias、既定は Host 任せ・local_only と来歴を必須・並列は run の設定 `parallel`＝既定 2・1〜8・503/502/504 は再試行 2 回・待ち 3 秒×回数）。**この道は node_router を通らず、この PC の実インスタンスを直に叩き、停止中なら ensure_ready で起動していた**（ノードが載っていても使われない）。

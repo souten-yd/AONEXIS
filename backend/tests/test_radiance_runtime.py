@@ -137,7 +137,7 @@ def test_thinking_defaults_reach_the_server(managed):
     text = radiance.config_yaml("r", radiance._read()["r"])
     assert "    reasoning-effort: medium\n" in text and "    thinking-token-budget: 8192\n" in text
     with pytest.raises(radiance.RadianceError):
-        radiance.save_instance("s", model_path=str(managed), port=8102, reasoning_effort="high")
+        radiance.save_instance("s", model_path=str(managed), port=8102, reasoning_effort="max")
 
 
 def test_starting_strata_frees_a_resident_llama_chat_model(monkeypatch):
@@ -175,3 +175,51 @@ def test_long_context_uses_yarn_and_memory_options(managed):
     assert "rope-scaling" not in radiance.config_yaml("short", radiance._read()["short"])
     with pytest.raises(radiance.RadianceError):
         radiance.save_instance("old", model_path=str(managed), port=8103, kv_cache="k6_v4")
+
+
+# ---- 2026-12-20: Qwen4-35B-A3B（IQR-V4）の登録の既定と目録 ------------------------------------------------
+
+def _qwen4_cfg(**over):
+    cfg = {"model_path": "/data2tb/LLM/q/qwen4-35b-a3b-iq6r-s-v4-df2-1215.rad", "port": 8200, "context": 1_048_576,
+           "kv_cache": "i8", "max_num_seqs": 4, "speculative_tokens": 3, "gpu_headroom_mib": 1024,
+           "reasoning_effort": "", "thinking_budget": 0, "memory_saver": False, "ram_offload": False}
+    cfg.update(over)
+    return cfg
+
+
+def test_qwen4_config_streams_ple_from_disk_without_yarn():
+    """目的: Qwen4 は PLE の表（19 GiB）をディスクから流し（VRAM に載らない）、1M は元の文脈なので YaRN を付けない。
+    根拠: HF README「ngram-placement: disk」の例・max-model-len 1048576。"""
+    from app.models_mgmt import radiance
+
+    text = radiance.config_yaml("qwen4", _qwen4_cfg())
+    assert "ngram-placement: disk" in text and "rope-scaling" not in text and "placement: expert_tiered" not in text
+    assert 'reasoning-effort-map: "medium=high,max=xhigh"' in text
+    other = radiance.config_yaml("q38", _qwen4_cfg(model_path="/d/qwen3.8-27b-iq6r-s-v4.rad"))
+    assert "ngram-placement" not in other and "rope-scaling" in other and "high=xhigh" in other
+
+
+def test_qwen4_ram_offload_means_expert_tiered():
+    """目的: 16 GB の機械向け。Qwen4 の RAM への退避は expert_tiered（host pool 11264 MiB）で、layer_offload にしない。"""
+    from app.models_mgmt import radiance
+
+    text = radiance.config_yaml("qwen4", _qwen4_cfg(ram_offload=True))
+    assert "placement: expert_tiered" in text and "host-pool-mib: 11264" in text and "layer_offload" not in text
+
+
+def test_qwen4_catalog_has_all_tiers_and_fit_ignores_ple(monkeypatch):
+    """目的: 15 段が実在のファイル名（-1215 付き）で並び、載るかは PLE を除いた VRAM の目安で判定される。
+    根拠: README の est. VRAM（iq6r-s 約 26.4 GiB）。ファイル全体 45.5 GiB で判定すると 32 GB の GPU でも載らない扱いになる。"""
+    from app.models_mgmt import runtime_catalog as rc
+
+    rows = {e.id: e for e in rc.entries_for("radiance") if e.id.endswith("-v4-df2")}
+    assert len(rows) == 15 and all(e.files[0].endswith("-v4-df2-1215.rad") for e in rows.values())
+    top = rows["radiance-qwen4-35b-a3b-iq6r-s-v4-df2"]
+    assert top.recommended and top.memory_gib == 26.4
+    assert rc.fit_detail(top, 64.0, 32.0)["fit"] == "fits"           # 32 GB の 1 枚
+    assert rc.fit_detail(top, 64.0, 16.0)["fit"] == "slow"           # 16 GB は expert_tiered 前提（RAM へあふれる）
+    assert rc.fit_detail(top, 16.0, 16.0)["fit"] == "no"
+    assert "Qwen4 は Radiance で" in rc._RADIANCE_MODEL["radiance:qwen4-35b-a3b"]
+    from app.models_mgmt import sly_radiance_catalog as sc
+
+    assert sc.get("qwen4-35b-a3b").supported is False

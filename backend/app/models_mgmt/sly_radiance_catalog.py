@@ -1,6 +1,6 @@
 """Sly-Radiance の使えるモデルの目録（唯一の情報源）。
 
-出典: SlyBase/vllm-sly-radiance の README「Tech stack」と「Other checkpoints」（2026-11-27 に確認）。
+出典: SlyBase/vllm-sly-radiance の README「Tech stack」と「Other checkpoints」（2026-11-27 に確認。2026-12-20 に最新リリースが v1.15.7（2026-12-04）のままで Qwen4 の対応が無いことを確認）。
 大きさは README に書かれているものだけ（他は None＝未確認）。AutoRound・escha は具体的な repo が
 README に無いので載せない。MiniCPM-V 4.7 は別の attention backend と多くの引数が違うので、
 目録には「未対応」として載せるだけで、登録・取得には使えない。
@@ -39,6 +39,8 @@ ENTRIES: tuple[Entry, ...] = (
           note="vllm-sly-radiance 1.15.7 以上。先読み DFlash2 を同梱（1 回の取得で足りる）。2026-12-04 公開・Apache-2.0"),
     Entry("dflash2", "syvai/Qwen3.8-27B-DFlash2-W4A16", "先読み DFlash2（W4A16）", "drafter", "", 1.3,
           note="上のどのモデルとも使える先読みモデル（drafter）"),
+    Entry("qwen4-35b-a3b", "", "Qwen4-35B-A3B", "model", "", None, supported=False,
+          note="未対応（1.15.7 のリリースに Qwen4 の記載も配布物も無い。Sly は HF の safetensors の量子化だけを読む）。Qwen4 は Radiance の IQR-V4 で（2026-12-20 確認）"),
     Entry("minicpm-v", "", "MiniCPM-V 4.7", "model", "", None, supported=False,
           note="未対応（別の attention backend と RADIANCE_MINICPMV4_7=1 など引数が違う）"),
 )
