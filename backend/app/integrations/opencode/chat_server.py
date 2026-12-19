@@ -43,6 +43,7 @@ logger = logging.getLogger("control_deck.opencode.chat_server")
 PORT_BASE = 18300
 PORT_SPAN = 100
 IDLE_SECONDS = 30 * 60
+RECENT_USE_SECONDS = 120.0   # この間に使われたサーバーは、版の違いだけでは作り直さない
 START_TIMEOUT = 60.0
 TOOL_OUTPUT_LIMIT = 4000
 _locks: dict[str, asyncio.Lock] = {}
@@ -53,6 +54,8 @@ TOUCH_SECONDS = 60
 # 終わりのイベントを取りこぼして接続は生きたまま、というとき、これが無いと Job が running のまま残り
 # 本番の自動更新を止める（2026-12-18 の調査）。serve が動いていると答えるかぎり待ち続ける
 SILENT_RECONCILE_SECONDS = 300.0
+RECONCILE_RETRY_SECONDS = 30.0   # 確認が届かなかったとき、次に確かめるまで
+UNREACHABLE_LIMIT = 3            # これだけ続けて届かなければ回を失敗で終える
 
 
 class ChatServerError(RuntimeError):
@@ -139,6 +142,8 @@ def _busy(key: str) -> bool:
     from app.database import SessionLocal
     from app.models import ChatMessage
 
+    if _active.get(key, 0) > 0:
+        return True    # この本体が今動かしている回がある（発言の meta に server_key が入る前でも、回の途中でも見える）
     try:
         with SessionLocal() as db:
             return db.query(ChatMessage.id).filter(
@@ -507,10 +512,22 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     async with lock:
         await asyncio.to_thread(reap_idle, keep=key)
         server = await asyncio.to_thread(load, key)
-        if server is not None and stale(server) and not await asyncio.to_thread(_busy, key):
+        if (server is not None and stale(server) and time.time() - server.last_used > RECENT_USE_SECONDS
+                and not await asyncio.to_thread(_busy, key)):
+            # 版の違いだけで作り直すのは、回が無く、しばらく使われていないときだけ。回の途中・始まる直前
+            # （ensure から run_turn の間は _busy にも見えない）で止めると、その回が Job ごと消えて発言が残る
             logger.info("本体が更新されたので、会話の OpenCode のサーバー %s を作り直します", key)
             await asyncio.to_thread(stop, key)
             server = None
+        if server is not None and not await _healthy(server) and (key in _active or await asyncio.to_thread(_busy, key)):
+            # 回の途中の一時的な応答の遅れ（読み込みの重さなど）で作り直さない。数回確かめ直し、それでも応じなければ作り直す
+            # （その回は run_turn が「イベントが途切れた」で終わり、発言は failed で締まる。回の途中で作り直すのは最後の手段）
+            for _ in range(3):
+                await asyncio.sleep(2)
+                if await _healthy(server):
+                    break
+            else:
+                logger.warning("回の途中の OpenCode のサーバー %s が応じないので作り直します", key)
         if server is not None and await _healthy(server):
             await asyncio.to_thread(touch, server)
             if box is not None:
@@ -886,6 +903,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     background_since = 0.0
     last_check = 0.0
     parent_running = False
+    unreachable = 0                     # 続けて OpenCode に届かなかった確認の回数
     resumed = False
     needs_break = False
     phase = ""
@@ -939,12 +957,16 @@ async def run_turn(server: Server, session_id: str, text: str, *,
 
     async def reconcile() -> None:
         """イベントを取りこぼしても、実際に動いているセッションから状態を合わせる。"""
-        nonlocal parent_running, follow_up_until, last_check
+        nonlocal parent_running, follow_up_until, last_check, unreachable
         last_check = time.monotonic()
         try:
             active = json.dumps(await _call(server, "GET", "/api/session/active"))
         except ChatServerError:
+            # 届かないことを数える。黙って待ち続けると、サーバーが起こし直された後に回が永久に終わらない
+            unreachable += 1
+            last_check = time.monotonic() - SILENT_RECONCILE_SECONDS + RECONCILE_RETRY_SECONDS
             return
+        unreachable = 0
         for child in list(background):
             if child not in active:
                 await child_ended(child, "session.execution.succeeded")
@@ -1020,6 +1042,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 now = time.monotonic()
                 if parent_running and now - last_event >= SILENT_RECONCILE_SECONDS and now - last_check >= SILENT_RECONCILE_SECONDS:
                     await reconcile()
+                    if unreachable >= UNREACHABLE_LIMIT:
+                        await stop_children("OpenCode に届かなくなったので止めました")
+                        return {"status": "failed", "error": "OpenCode のサーバーに届かなくなりました（再起動された可能性があります）",
+                                "message_id": message_id}
                     if finished_waiting():
                         logger.warning("OpenCode のセッション %s は、終わりの知らせが届かないまま終わっていました", session_id)
                         return {"status": "succeeded", "error": "", "message_id": message_id}

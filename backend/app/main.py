@@ -176,6 +176,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(jobs_service.resume_after_startup()),
         # 再起動で中断した AI アシスタントの回を、利用者の設定（既定は入）に従って裏で再開する（workflows/chat_resume.py）
         asyncio.create_task(chat_resume.resume_after_startup()),
+        # Job が無いのに generating のまま残った発言を 60 秒おきに探して締める（再開の記録があれば再開へ渡す）
+        asyncio.create_task(chat_resume.orphan_watch_loop()),
         # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
         asyncio.create_task(project_cast_recover()),
         asyncio.create_task(collector.run()),

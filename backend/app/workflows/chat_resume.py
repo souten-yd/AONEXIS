@@ -385,8 +385,9 @@ async def resume_after_startup(delay: float | None = None) -> list[tuple[str, st
         records = await asyncio.to_thread(list_records)
     except Exception:  # noqa: BLE001
         logger.exception("再起動からの再開の記録を読めませんでした")
-        return []
+        records = []
     if not records:
+        await _startup_sweep()
         return []
     from app.maintenance.restarts import planned_update_restart
 
@@ -400,7 +401,67 @@ async def resume_after_startup(delay: float | None = None) -> list[tuple[str, st
     done = [r for r in results if r[1] == "resumed"]
     if done:
         logger.info("再起動で中断した AI アシスタントの回を %d 件、自動で再開しました", len(done))
+    await _startup_sweep()
     return results
+
+
+async def _startup_sweep() -> None:
+    """記録の無い孤立（記録を始める前の版の回など）も、起動のときに締める。"""
+    try:
+        await sweep_orphans(confirm=False)
+    except Exception:  # noqa: BLE001
+        logger.exception("起動時の孤立した発言の見回りに失敗しました")
+
+
+# ---- 見張り: Job が無いのに generating のまま残った発言を締める（2026-12-20 本番） ----
+
+ORPHAN_WATCH_SECONDS = 60.0
+_orphan_seen: set[str] = set()   # 前の見回りでも孤立していた発言（1 回だけ見えたものは、Job を作る途中かもしれないので待つ）
+
+
+def _find_and_settle_orphans(only_ids: set[str] | None) -> list[str]:
+    with SessionLocal() as db:
+        ids = cp.orphan_candidates(db)
+        if only_ids is not None:
+            now_seen = set(ids)
+            ids = [i for i in ids if i in only_ids]
+            _orphan_seen.clear()
+            _orphan_seen.update(now_seen - set(ids))
+        rows = [row for row in (db.get(ChatMessage, i) for i in ids) if row is not None]
+        return cp.settle_orphans(db, rows)
+
+
+async def sweep_orphans(*, confirm: bool = True) -> list[tuple[str, str]]:
+    """孤立した generating の発言を interrupted として締め、再開の記録があれば自動の再開の流れへ渡す。
+
+    confirm=True（定期の見回り）は、2 回続けて孤立していた発言だけ締める。起動直後は Job がメモリに 1 つも無いので
+    confirm=False で、見つけたその場で締める。再開の記録が無い発言（記録を始める前の版の回など）は締めるだけ。"""
+    seen = set(_orphan_seen)
+    closed = await asyncio.to_thread(_find_and_settle_orphans, seen if confirm else None)
+    if not confirm:
+        _orphan_seen.clear()
+    results: list[tuple[str, str]] = []
+    for message_id in closed:
+        rec = await asyncio.to_thread(load_record, message_id)
+        if rec is None:
+            results.append((message_id, "closed"))
+            continue
+        try:
+            results.append((message_id, await _handle(rec, False)))
+        except Exception:  # noqa: BLE001 - 1 件の失敗で他を止めない
+            logger.exception("孤立した発言の再開の判断に失敗しました")
+            results.append((message_id, "error"))
+    return results
+
+
+async def orphan_watch_loop() -> None:
+    """定期（60 秒おき）に孤立した generating の発言を探して締める。見張りが落ちても会話を止めない。"""
+    while True:
+        await asyncio.sleep(ORPHAN_WATCH_SECONDS)
+        try:
+            await sweep_orphans()
+        except Exception:  # noqa: BLE001
+            logger.exception("孤立した発言の見回りに失敗しました")
 
 
 # ---- 利用者の確認の後の再開（「止まりました。再開しますか」→「再開する」） ----

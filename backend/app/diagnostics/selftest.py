@@ -633,6 +633,19 @@ def _inference_nodes():
     return True, f"推論ノード {len(rows)} 台に異常の記録なし"
 
 
+def _orphan_generating():
+    """Job が無いのに generating のまま残った AI アシスタントの発言（2026-12-20 本番: 画面が生成中のまま・次の送信が断られた）。
+    見張り（chat_resume.orphan_watch_loop）が 60 秒おきに締めるので、残っていれば見張りが動いていない。"""
+    from app.database import SessionLocal
+    from app.workflows import chat_persist
+
+    with SessionLocal() as db:
+        ids = chat_persist.orphan_candidates(db)
+    if not ids:
+        return True, "孤立した生成中の発言なし"
+    return "warn", f"Job が無いまま生成中の発言が {len(ids)} 件（見張りが 1〜2 分で締めます）: {', '.join(ids[:3])}"
+
+
 CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
@@ -641,6 +654,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("道具の呼び出しの文字", _chat_tool_text),
           ("OpenCode のアクションリスト", _opencode_todos),
           ("OpenCode の裏のエージェント", _opencode_background),
+          ("孤立した生成中の発言", _orphan_generating),
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),

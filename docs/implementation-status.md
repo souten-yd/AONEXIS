@@ -8157,3 +8157,8 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 会話ごとのスイッチは作らない（利用者「チャットごとの設定は不要」）。入／切は Models の個別設定（モデルの既定）だけ。既定は全部の処理（AI チャット・ワークフロー・特許など）に効く（利用者「全ての処理に適用して良い」）。API の要求の `ablate` は通す。
 - あわせて AI チャットの会話の設定パネルの行が中身より詰められて欄が重なっていたのを直した（`auto-rows-max`）。
 - 試験: backend は test_maya_register.py（既定の書き込み・要求の値・ゲートウェイの振り分け・Maya の provider の payload・API と監査）、e2e は maya-ablate.spec.ts（Models と AI チャットを 320px・1280px）。route-map・feature-map・test-catalog を再生成。
+
+## 2026-12-20 Job が無いまま generating で残る発言の根本修正
+- 孤立した generating を締める見張り（起動時・60 秒おき・2 回続けて見えたものだけ）。再開の記録があれば chat_resume の自動再開へ渡す。OpenCode の会話の「作業中です」は Job が死んでいれば締めて送れる。WS 購読・Job の終わり（finally 相当）でも確定。checkpoint は締められた発言を生成中へ戻さない。
+- OpenCode の serve は回の途中・直近 120 秒に使われたものを版の違いで作り直さない。応答しないときも回の途中なら確かめ直す。run_turn は serve に届かなくなったら failed で終える。診断「孤立した生成中の発言」を追加。
+- 試験: test_chat_resume.py・test_opencode_chat_server.py。経緯・原因は docs/ISSUES.md。画面（frontend）は変更なし（WS が interrupted を返すため生成中の表示は終わる）。
