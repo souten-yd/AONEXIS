@@ -23,7 +23,8 @@ def _flatten(items) -> list:
     for item in items:
         if type(item).__name__ == "_IncludedRouter":
             out += _flatten(item.effective_candidates())
-        elif hasattr(item, "path_regex"):
+        elif hasattr(item, "path_regex") and getattr(item, "methods", None):
+            # 口だけ（静的ファイルの置き場 Mount は methods を持たない。frontend/dist があるときだけ現れる。2026-12-19）
             out.append(item)
     return out
 
