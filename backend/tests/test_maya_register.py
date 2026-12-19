@@ -776,3 +776,17 @@ def test_only_1214_in_deepseek_addition_catalog(monkeypatch):
     assert maya_s.addition_catalog()["quants"] == rows[1:]
     assert maya_s.addition_catalog("/models")["quants"] == rows[1:]
     assert maya_s.catalog()["quants"][0]["setup_id"] == "deepseek-maya-xs"
+
+
+def test_maya_never_opens_a_desktop_browser(engine):
+    """ControlDeck が裏で起動する Maya は、デスクトップでブラウザのページを開かない。
+
+    根拠: 2026-12-19 利用者「Maya を起動するとデスクトップの方でブラウザが開かれるのを止めてほしい」。
+    Maya の maya.py は DISPLAY があると --open を付け、準備ができたらブラウザを開く。systemd の利用者のサービスは
+    デスクトップの環境（DISPLAY）を引き継ぐので開いていた。Maya 自身の止め方 MAYA_NO_OPEN=1 を起動の環境に渡す。
+    """
+    _register_row(engine)
+    assert maya_s.start_instance("maya-deepseek-xs") == (True, "")
+    run = next(c for c in engine.calls if c[:2] == ["systemd-run", "--user"])
+    assert "--setenv=MAYA_NO_OPEN=1" in run
+    assert run.index("--setenv=MAYA_NO_OPEN=1") < run.index("bash")   # systemd-run の引数（命令の前）

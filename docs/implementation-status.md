@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-19 Maya の起動でデスクトップにブラウザが開くのを止める
+- 利用者「Maya を起動するとデスクトップの方でブラウザが開かれるのを止めてほしい」。Maya の maya.py は DISPLAY があると `--open` を付け、準備ができたらブラウザでページを開く。systemd の利用者のサービスはデスクトップの環境を引き継ぐので開いていた。
+- `maya_s.start_instance` の `systemd-run` に `--setenv=MAYA_NO_OPEN=1`（Maya 自身の止め方）。試験 `test_maya_register.py::test_maya_never_opens_a_desktop_browser`。
+
 ## 2026-12-19 HF モデルの「新しい世代」の確認と音声の自動更新・旧版の保管
 
 - 共通の部品 `backend/app/models_mgmt/successors.py`: 名前から版（v1.0・V4.1・3.6）を取り出し（大きさ 0.6b・35B と int8・Q4 は版でない）、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中から、同じ前置きで版が大きいリポジトリを HF の API（読むだけ・`egress.HF_HOSTS`・1 日 1 回・ディスクに覚える）で探す。形式が同じか（必要なファイル名の組）も調べて、候補・版・作り手・更新日・形式・理由を返す。
