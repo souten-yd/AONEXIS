@@ -301,6 +301,20 @@ def _llama_entries() -> list[Entry]:
     rows.append(Entry(id="llama-qwen4-35b-a3b-uncensored-ad-iq4_xs", name="Qwen4-35B-A3B 無検閲 AD-IQ4_XS", repo=atomic,
                       quantization="AD-IQ4_XS", size_gib=35.4, label="AD-IQ4_XS", maker="AtomicChat", uncensored=True,
                       files=tuple(f"Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-0000{i}-of-00002.gguf" for i in (1, 2)), **base))
+    # 2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」: 白名単の OpenUncensored（作り手）と、その再量子化の bartowski。
+    # 大きさは HF の tree の lfs.size（GiB・2026-12-19）。単一ファイルの物だけ。画像用 mmproj・MTP は別ファイルなので載せない。
+    base = dict(base, checked="2026-12-19")
+    for maker, repo, prefix, quants in (
+        ("OpenUncensored", "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF", "Qwen4-35B-A3B-Uncensored-",
+         (("Q4_K_M", 33.53), ("Q6_K", 47.51), ("Q8_0", 55.32))),
+        ("bartowski", "bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF", "OpenUncensored_Qwen4-35B-A3B-Uncensored-",
+         (("IQ3_M", 29.3), ("IQ4_XS", 30.01), ("Q4_K_M", 34.75), ("Q6_K", 49.68))),
+    ):
+        for quant, gb in quants:
+            rows.append(Entry(id=f"llama-qwen4-35b-a3b-uncensored-{maker.lower()}-{quant.lower()}",
+                              name=f"Qwen4-35B-A3B 無検閲 {quant}（{maker}）", repo=repo, quantization=quant, size_gib=gb,
+                              label=quant, maker=maker, uncensored=True, files=(f"{prefix}{quant}.gguf",),
+                              source_url=f"https://huggingface.co/{repo}", **base))
     return rows
 
 
@@ -483,7 +497,7 @@ def entries_for(runtime: str) -> list[Entry]:
     """目録の行。無検閲の行は作り手（repo の先頭）が白名単にあるものだけ（2026-12-05 利用者）。"""
     from app.models_mgmt import uncensored_whitelist
 
-    return [e for e in _raw_entries(runtime) if uncensored_whitelist.allowed(uncensored=e.uncensored, repo=e.repo)]
+    return [e for e in _raw_entries(runtime) if uncensored_whitelist.allowed(uncensored=e.uncensored, repo=e.repo or e.maker)]   # repo の無い行（Strata 本体の取得）は作り手で照合
 
 
 def get_entry(runtime: str, entry_id: str) -> Entry | None:

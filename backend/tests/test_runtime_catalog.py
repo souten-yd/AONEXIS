@@ -682,10 +682,41 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch)
     assert not any(family == "deepseek41" for family, _ in rows)
     assert ("inkling-2-mini", "ud-q8_k_xl") not in rows and ("inkling-2-mini", "sq-20") in rows
     assert ("hy4-flash", "q4_k_m_mtp_q8_0") not in rows and ("hy4-flash", "sq-64") in rows
-    assert ("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated") not in rows
+    assert ("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated") in rows                # 2026-12-19 に SC117 を白名単へ
+    assert rows[("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated")].uncensored and rows[("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated")].maker == "SC117"
     for quant in ("ud-q8_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq3_s", "compact"):
         row = rows[("qwen4-35b-a3b", quant)].api_row("unknown")
         assert row["checked"] == "2026-12-19" and row["source_url"].startswith("https://huggingface.co/"), quant
     assert rows[("qwen4-35b-a3b", "compact")].memory_gib == 31.3 and rows[("qwen4-35b-a3b", "compact")].fit_basis == "estimate"
     assert rows[("qwen4-35b-a3b", "ud-q8_k_xl")].fit == "fits"            # 62.3GB に 96 + 32GB
     assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り
+
+
+def test_uncensored_catalog_rows_come_only_from_whitelisted_makers(monkeypatch):
+    """目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
+
+    根拠: 2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」・2026-12-05 白名単の決まり（名前が似ているだけの別人は通さない）。
+    対象: file:backend/app/models_mgmt/uncensored_whitelist.py
+    """
+    from dataclasses import replace
+
+    from app.models_mgmt import runtime_catalog as rc
+    from app.models_mgmt import strata_catalog, strata_live, uncensored_whitelist
+
+    assert uncensored_whitelist.is_whitelisted("SC117/x") and uncensored_whitelist.is_whitelisted("OpenUncensored/x")
+    assert not uncensored_whitelist.is_whitelisted("SC1170/x") and not uncensored_whitelist.is_whitelisted("OpenUncensor/x")
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
+    monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (96.0, 32.0))
+    llama = {e.id: e for e in rc.entries_for("llama")}
+    ou = [e for e in llama.values() if e.maker in ("OpenUncensored", "bartowski")]
+    assert len(ou) == 7 and all(e.uncensored and e.files and e.size_gib for e in ou)
+    assert llama["llama-qwen4-35b-a3b-uncensored-openuncensored-q4_k_m"].size_gib == 33.53
+    assert "llama-qwen4-35b-a3b-uncensored-ad-iq4_xs" in llama
+    assert any(e.uncensored and e.maker == "SC117" for e in rc.entries_for("strata"))
+    # 作り手を白名単から外すと同じ行が消え、似た名前の作り手の行は元から通らない
+    monkeypatch.delitem(uncensored_whitelist.WHITELIST, "openuncensored")
+    monkeypatch.delitem(uncensored_whitelist.WHITELIST, "sc117")
+    assert not any(e.maker == "OpenUncensored" for e in rc.entries_for("llama"))
+    assert not any(e.maker == "SC117" for e in rc.entries_for("strata"))
+    assert not uncensored_whitelist.allowed(uncensored=True, repo="OpenUncensored-fake/Qwen4-Uncensored-GGUF")
+    assert replace(llama["llama-qwen4-35b-a3b-uncensored-bartowski-q4_k_m"]).repo.startswith("bartowski/")

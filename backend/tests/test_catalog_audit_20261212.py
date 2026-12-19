@@ -235,7 +235,7 @@ def test_new_rows_carry_source_and_checked_date(monkeypatch):
     rad = [e for e in rc.entries_for("radiance") if e.id.startswith("radiance-qwen4-35b-a3b-iq") and e.id.endswith("-v4-df2")]
     assert {e.quantization or e.label.split("（")[0] for e in rad} == {"IQ3R", "IQ4R", "IQ5R", "IQ6R-S"}
     assert not any("qwen4-35b-a3b-iq8r-v4" in e.id for e in rc.entries_for("radiance"))           # 1 枚に載らないので足さない
-    llama = rc.entries_for("llama")
+    llama = [e for e in rc.entries_for("llama") if not e.uncensored or e.maker == "AtomicChat"]   # 12-19 の OpenUncensored・bartowski の行は除く
     # 12-12 の 3 行（12-19 に K 量子などを足したので、確認日が 12-12 の ISTA の 3 行だけを見る）
     strata = [e for e in rc.entries_for("strata") if e.family == "qwen4-35b-a3b"
               and e.quantization in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")]

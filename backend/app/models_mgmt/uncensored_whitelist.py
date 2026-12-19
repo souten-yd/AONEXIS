@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-WHITELIST_VERSION = "2026-12-05"
+WHITELIST_VERSION = "2026-12-19"
 
 # 組織名（小文字）→ {表示名・分類・根拠の URL・確認した数値（2026-12-05・HF API の約 30 日の downloads）}
 WHITELIST: dict[str, dict] = {
@@ -22,6 +22,13 @@ WHITELIST: dict[str, dict] = {
     "atomicchat": {"name": "Atomic Chat", "kind": "community", "url": "https://huggingface.co/AtomicChat",
                    "note": "HF 認証済み。フォロワー 2,052・代表モデルの DL 約 200 万。作成は 2026-04 ごろで新しい。"
                            "拒否率などの数値は本人の申告で未検証（使う前に 1 モデルずつ実測）"},
+    # 2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」で追加（HF API で確認）。
+    "sc117": {"name": "SC117（Scorpio117）", "kind": "community", "url": "https://huggingface.co/SC117",
+              "note": "フォロワー 1,585・Qwen4-35B-A3B-abliterated-UD-GGUF の DL 約 830 万・GSQ-RCO-GGUF の DL 約 78 万（いいね 198）。"
+                      "Strata の公式 docs/QWEN4_35B.md「Abliterated (uncensored) versions by SC117」が案内し、Strata 本体の目録（0.1.84）にも載る。確認 2026-12-19"},
+    "openuncensored": {"name": "OpenUncensored", "kind": "community", "url": "https://huggingface.co/OpenUncensored",
+                       "note": "フォロワー 1,054・Qwen4-35B-A3B-Uncensored-GGUF の DL 約 780 万（いいね 689）。bartowski が量子化し直す元の作り手。"
+                               "公開は 2026-12-04 と新しいが DL・再配布の実績が大きい。確認 2026-12-19"},
     "davidau": {"name": "DavidAU", "kind": "community", "url": "https://huggingface.co/DavidAU",
                 "note": "heretic 系の多作。フォロワー 12,991。他者のモデルへ独自の調整を重ねる名前が多く品質に差。元が分かる物だけ"},
     "dphn": {"name": "Dolphin（dphn・旧 cognitivecomputations）", "kind": "community", "url": "https://huggingface.co/dphn",
