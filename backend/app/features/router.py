@@ -241,6 +241,21 @@ async def install_model_tier_job(
     return {"job_id": job.id}
 
 
+# Maya のモデル登録の削除は、汎用の段のモデルの口（/{feature_id}/models/{tier}）より前に置く。後ろに置くと汎用の口に
+# 取られて「この機能には段ごとのモデルがありません」で必ず断られた（2026-12-19 利用者の報告。11/24 の汎用の口の追加から）。
+@router.delete("/maya-s/models/{alias}")
+def maya_unregister(alias: str, request: Request, delete_files: bool = False,
+                    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.models_mgmt import maya_s
+    try:
+        state = maya_s.unregister(alias, delete_files=delete_files)
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "maya-s.unregister", user=user, resource_type="feature", resource_id=alias, request=request,
+                 metadata={"delete_files": delete_files, "deleted_files": state.get("deleted_files", 0)})
+    return state
+
+
 @router.delete("/{feature_id}/models/{tier}")
 def remove_model_tier(
     feature_id: str, tier: str, request: Request,
@@ -584,19 +599,6 @@ async def maya_register(request: Request, body: MayaRegisterBody,
     audit.record(db, "maya-s.register", user=user, resource_type="feature", resource_id=item["alias"],
                  request=request, metadata={"job_id": job.id, "setup_id": body.setup_id})
     return {"job_id": job.id, "alias": item["alias"]}
-
-
-@router.delete("/maya-s/models/{alias}")
-def maya_unregister(alias: str, request: Request, delete_files: bool = False,
-                    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
-    from app.models_mgmt import maya_s
-    try:
-        state = maya_s.unregister(alias, delete_files=delete_files)
-    except maya_s.MayaError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "maya-s.unregister", user=user, resource_type="feature", resource_id=alias, request=request,
-                 metadata={"delete_files": delete_files, "deleted_files": state.get("deleted_files", 0)})
-    return state
 
 
 class MayaDownloadBody(BaseModel):

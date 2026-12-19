@@ -790,3 +790,51 @@ def test_maya_never_opens_a_desktop_browser(engine):
     run = next(c for c in engine.calls if c[:2] == ["systemd-run", "--user"])
     assert "--setenv=MAYA_NO_OPEN=1" in run
     assert run.index("--setenv=MAYA_NO_OPEN=1") < run.index("bash")   # systemd-run の引数（命令の前）
+
+
+def test_unregister_with_file_deletion_works_when_the_files_are_already_gone(engine, tmp_path):
+    """元のファイルを先に消したモデルでも、「ファイルも削除する」つきで登録を消せる。
+
+    根拠: 2026-12-19 利用者「LLM の元ファイルを消したら Models の登録を消せなくなった。ファイルがなくても消せるようにして」。
+    フォルダが無いと「モデルのフォルダが見つからないため、ファイルは消せません」で登録の削除ごと断っていた。
+    """
+    _register_row(engine)
+    rows = maya_s._registry()
+    rows[-1]["folder"] = str(tmp_path / "消したフォルダ")      # もう無い
+    maya_s._save_registry(rows)
+    result = maya_s.unregister("maya-deepseek-xs", delete_files=True)
+    assert result["removed"] and result["deleted_files"] == 0
+    assert [row["alias"] for row in maya_s.list_instances()] == ["maya-s"]
+
+
+def test_unregister_with_file_deletion_still_refuses_a_symlinked_folder(engine, tmp_path):
+    """消す物が無いときは通すが、symlink の先（フォルダの外）は従来どおり消さない。"""
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    _register_row(engine)
+    rows = maya_s._registry()
+    rows[-1]["folder"] = str(link)
+    maya_s._save_registry(rows)
+    with pytest.raises(maya_s.MayaError, match="通常のフォルダでない"):
+        maya_s.unregister("maya-deepseek-xs", delete_files=True)
+
+
+def test_delete_route_reaches_the_maya_handler_not_the_tier_route(admin_client, monkeypatch):
+    """DELETE /features/maya-s/models/{alias} は Maya の登録の削除に届く。
+
+    根拠: 汎用の段のモデルの口 /{feature_id}/models/{tier}（2026-11-24）が先に登録されていて、Maya の削除が
+    「この機能には段ごとのモデルがありません」で必ず断られていた（2026-12-19 利用者の報告）。
+    """
+    seen = {}
+
+    def fake_unregister(alias, *, delete_files=False):
+        seen.update(alias=alias, delete_files=delete_files)
+        return {"alias": alias, "removed": True, "deleted_files": 0}
+
+    monkeypatch.setattr(maya_s, "unregister", fake_unregister)
+    response = admin_client.delete("/api/v1/features/maya-s/models/maya-hy4-l?delete_files=true",
+                                    headers={"X-Requested-With": "ControlDeck"})
+    assert response.status_code == 200, response.text
+    assert seen == {"alias": "maya-hy4-l", "delete_files": True}
