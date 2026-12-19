@@ -17,6 +17,9 @@ const errMsg = (e: unknown, fallback = "操作できませんでした") => (e i
 
 /** 操作できる代理か（ペア済みで代理が応答している）。 */
 export const isRemoteReady = (n: InferenceNode) => !!n.remote?.paired && !!n.remote.agent;
+/** 設定・モデル・電源・更新をしてよい鍵か（役割が primary か不明のとき）。 */
+export const canManage = (n: InferenceNode) => n.remote?.can_manage !== false;
+const ROLE: Record<string, string> = { primary: "主の司令塔", controller: "司令塔の候補", user: "使うだけ" };
 
 const POWER: Record<PowerAction, { menu: string; title: string; message: string; done: string; confirm: string }> = {
   suspend: { menu: "眠らせる", title: "眠らせますか", message: "スリープさせます。起こすには Wake-on-LAN が要ります。", done: "眠らせています", confirm: "眠らせる" },
@@ -34,6 +37,7 @@ export function RemoteMarks({ node }: { node: InferenceNode }) {
       {reason === "gaming" && <span className={`${chip} bg-amber-500/15 text-amber-700 dark:text-amber-300`}>ゲーム中</span>}
       {reason === "streaming" && <span className={`${chip} bg-amber-500/15 text-amber-700 dark:text-amber-300`}>配信中</span>}
       {reason === "power" && <span className={`${chip} bg-sky-500/15 text-sky-700 dark:text-sky-300`}>電源の操作中</span>}
+      {r.role && <span className={`${chip} bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300`} data-testid={`remote-role-${node.id}`}>この機器の役割: {ROLE[r.role] ?? r.role}</span>}
       {r.agent_version && <span className={`${chip} bg-zinc-100 font-mono text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300`}>代理 {r.agent_version}</span>}
       {r.alerts > 0 && <span className={`${chip} bg-red-500/15 text-red-700 dark:text-red-300`}>要対応 {r.alerts}</span>}
     </span>
@@ -59,6 +63,7 @@ export function RemotePowerMenu({ node, onChanged }: { node: InferenceNode; onCh
     },
   });
   if (["asleep", "waking", "disabled"].includes(node.status)) return null;
+  if (!canManage(node)) return <span className="max-w-full text-xs text-zinc-500" data-testid={`power-disabled-${node.id}`}>電源の操作は使えません（{ROLE[node.remote?.role ?? ""] ?? "主ではない"}の鍵です）</span>;
   const items = (["suspend", "reboot", "poweroff"] as PowerAction[]).map((a) => ({ label: POWER[a].menu, danger: true, onSelect: () => setPending(a) }));
   return (
     <>
@@ -101,8 +106,12 @@ export function RemoteExpert({ node }: { node: InferenceNode }) {
       <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">代理（node-agent）</p>
       <Section title="診断"><DiagPanel node={node} /></Section>
       <Section title="ログ"><LogsPanel node={node} /></Section>
-      <Section title="更新と戻す"><UpdatePanel node={node} /></Section>
-      <Section title="モデル"><ModelsPanel node={node} /></Section>
+      {canManage(node)
+        ? <>
+            <Section title="更新と戻す"><UpdatePanel node={node} /></Section>
+            <Section title="モデル"><ModelsPanel node={node} /></Section>
+          </>
+        : <p className="text-xs text-amber-700 dark:text-amber-300" data-testid={`manage-disabled-${node.id}`}>更新・モデルの操作は使えません: {r.manage_reason || "この機器の鍵は主の司令塔ではありません"}</p>}
     </div>
   );
 }

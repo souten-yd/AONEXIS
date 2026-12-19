@@ -128,7 +128,7 @@ FEATURES: tuple[Feature, ...] = (
        api=["/llm", "/models/providers", "/models/cloud", "/models/cloud-usage", "/models/cloud-summary", "/models/llm-gateway", "/models/embedding-endpoints", "/inference-nodes", "/runpod"],
        code=[_B + "models_mgmt/gateway.py", _B + "models_mgmt/runtime_provider.py", _B + "models_mgmt/provider_adapters.py", _B + "models_mgmt/providers.py",
              _B + "models_mgmt/ai_gateway.py", _B + "models_mgmt/cloud.py", _B + "models_mgmt/content_guard.py", _B + "models_mgmt/strata_gateway.py",
-             _B + "models_mgmt/nodes.py", _B + "models_mgmt/nodes_api.py", _B + "models_mgmt/node_router.py", _B + "models_mgmt/runpod.py", _B + "models_mgmt/runpod_api.py", _B + "models_mgmt/runpod_lifecycle.py", _B + "models_mgmt/runpod_auto.py", _B + "latency_stats.py",
+             _B + "models_mgmt/nodes.py", _B + "models_mgmt/nodes_api.py", _B + "models_mgmt/node_pair.py", _B + "models_mgmt/node_router.py", _B + "models_mgmt/runpod.py", _B + "models_mgmt/runpod_api.py", _B + "models_mgmt/runpod_lifecycle.py", _B + "models_mgmt/runpod_auto.py", _B + "latency_stats.py",
              _F + "api/runpod.ts", _F + "features/settings/RunpodSettings.tsx", _F + "features/settings/RunpodLifecycle.tsx",
              _F + "api/inferenceNodes.ts", _F + "features/settings/InferenceNodesSettings.tsx", _F + "api/cloudModels.ts", _F + "features/models/FrontierModelsPanel.tsx"],
        docs=["PLAN-llm-gateway-unification.md", "design-llm-route-optimization.md", "PLAN-frontier-models.md", "design-addon-ai-gateway.md", "design-generic-ai-media-gateway.md"]),

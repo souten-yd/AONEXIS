@@ -197,7 +197,7 @@ def _gpu() -> list[dict]:
     return [{"id": "gpu:runpod", "group": "gpu", "name": "RunPod", "note": RUNPOD_NOTE, "signup": "https://www.runpod.io/console/user/settings",
              "configured": cfg["key_set"], "hint": f"1 日の上限 {limit:g} ドル" if limit else "1 日の上限が未設定", "testable": True,
              "fields": [{"name": "api_key", "label": "API キー", "configured": cfg["key_set"]}],
-             "used_by": "推論の機械（外部）・Nexarch の RunPod・AI チーム（閉じたチームを除く）", "manage": "/settings/runpod"}]
+             "used_by": "別の機械（外部）・Nexarch の RunPod・AI チーム（閉じたチームを除く）", "manage": "/settings/runpod"}]
 
 
 @router.get("")
