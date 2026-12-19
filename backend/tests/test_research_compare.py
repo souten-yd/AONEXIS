@@ -534,7 +534,7 @@ def test_official_host_rule_is_by_host_shape_not_by_field():
     assert not rc.is_official_host("evildaikin.co.jp", ["daikin.co.jp"])          # 文字列の部分一致では通さない
     assert rc.is_official_host("eur-lex.europa.eu", []) and rc.is_official_host("www.meti.go.jp", []) and rc.is_official_host("arxiv.org", [])
     assert not rc.is_official_host("kaden.watch.impress.co.jp", ["daikin.co.jp"])
-    assert rc.source_weight({"name": "X", "aliases": [], "official": ["maker.test"]}, {"url": "https://spec.maker.test/a", "title": "", "snippet": ""}) == 4
+    assert rc.source_weight({"name": "X", "aliases": [], "official": ["maker.test"]}, {"url": "https://spec.maker.test/a", "title": "", "snippet": ""}) == 5      # 持ち主の場所は原典の型のホスト（4）より先
 
 
 def test_general_only_passes_categories_only_to_searches_that_accept_it():

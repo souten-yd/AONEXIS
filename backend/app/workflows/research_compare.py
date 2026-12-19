@@ -93,8 +93,68 @@ def value_supported(value: str, quote: str) -> bool:
     return all(d.replace(",", "") in qd for d in ds)
 
 
-def unknown_cell() -> dict:
-    return {"value": UNKNOWN, "unit": "", "source_key": "", "quote": "", "as_of": ""}
+def unknown_cell(note: str = "") -> dict:
+    """値の無い枠。note は「なぜ不明か」（資料が取れなかった・資料に記述なし・抜き書きが本文と合わず不採用、など）。空なら note の鍵は付けない。"""
+    cell = {"value": UNKNOWN, "unit": "", "source_key": "", "quote": "", "as_of": ""}
+    if note:
+        cell["note"] = note
+    return cell
+
+
+NOTE_NO_PAGES = "本文を取得できた資料がありません"
+NOTE_NOT_STATED = "取得した資料に記述なし"
+NOTE_NOT_VERIFIED = "抜き書きが本文と照合できず不採用"
+
+
+# ---- 名指しの対象（問いが挙げた物は必ず行にする） ----
+
+_NAMED_SPLIT = re.compile(r"[・、,，/／]|\s+(?:や|と|、)\s+")
+_NAMED_TAIL = re.compile(r"(など|等|その他|ほか|他|\.\.\.|…)+$")
+
+
+def named_in_query(query: str, names: Any) -> list[str]:
+    """LLM が「問いに名前が書かれている」と挙げた対象のうち、問いの文に実際に書かれているものだけ（作り話・言い換えを外す）。順は挙げた順で重複なし。"""
+    nq = _norm(query)
+    out: list[str] = []
+    for x in names if isinstance(names, list) else []:
+        name = str(x or "").strip()[:80]
+        if name and _norm(name) in nq and _norm(name) not in {_norm(o) for o in out}:
+            out.append(name)
+    return out[:MAX_N]
+
+
+def guess_named(query: str) -> list[str]:
+    """LLM が使えないときの規則: 問いの括弧の中に「・」「、」で並んだ名前（「（A・B・C など）」）を拾う。"""
+    for m in re.finditer(r"[（(]([^（）()]{3,160})[）)]", str(query or "")):
+        parts = [_NAMED_TAIL.sub("", p.strip()).strip() for p in _NAMED_SPLIT.split(m.group(1))]
+        parts = [p for p in parts if 1 < len(p) <= 40 and not re.search(r"[。:：]", p)]
+        if len(parts) >= 2:
+            return list(dict.fromkeys(parts))[:MAX_N]
+    return []
+
+
+def _same_entity(name: str, e: dict) -> bool:
+    """行の対象 e が、問いの名指し name に当たるか（表記ゆれ・「pgvector（PostgreSQL 拡張）」のような補足つきも含む）。"""
+    n = _norm(name)
+    cands = [_norm(e["name"]), *[_norm(a) for a in e.get("aliases", [])]]
+    return bool(n) and any(c and (c == n or n in c or (len(c) >= 3 and c in n)) for c in cands)
+
+
+def ensure_named(entities: list[dict], named: list[str], pool: list[dict], n: int) -> list[dict]:
+    """名指しの対象を必ず行に入れ（先頭に並べ）、残りの枠を洗い出した対象で埋める。名指しが洗い出しに無ければ、検索結果に名前が出るものを根拠に足す
+    （問いに書かれていること自体が実在の根拠。根拠の検索結果が無くても行は作る）。"""
+    front: list[dict] = []
+    rest = list(entities)
+    for name in named:
+        hit = next((e for e in rest if _same_entity(name, e)), None)
+        if hit:
+            rest.remove(hit)
+            hit["named"] = True
+            front.append(hit)
+        elif not any(_same_entity(name, e) for e in front):
+            ev = [r for r in pool if _norm(name) in _norm(_result_text(r))][:5]
+            front.append({"name": name, "aliases": [], "evidence": ev, "named": True})
+    return (front + rest)[:max(n, len(front))]
 
 
 _json = parse_json
@@ -104,8 +164,9 @@ _obj = obj
 _STR = {"type": "string"}
 SCOPE_SCHEMA = _obj({"kind": {"type": "string", "maxLength": 200}, "unit": {"type": "string", "maxLength": 80}, "unit_reason": {"type": "string", "maxLength": 200},
                      "constraint": {"type": "string", "maxLength": 100}, "paired": {"type": "boolean"}, "one_per_parent": {"type": "boolean"},
+                     "named": {"type": "array", "maxItems": MAX_N, "items": {"type": "string", "maxLength": 80}},
                      "queries": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string", "maxLength": 100}}},
-                    ["kind", "unit", "unit_reason", "constraint", "paired", "one_per_parent", "queries"])
+                    ["kind", "unit", "unit_reason", "constraint", "paired", "one_per_parent", "named", "queries"])
 NEWQ_SCHEMA = _obj({"queries": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 100}}}, ["queries"])
 MERGE_SCHEMA = _obj({"entities": {"type": "array", "maxItems": MAX_N, "items": _obj({
     "name": {"type": "string", "maxLength": 80}, "aliases": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 80}},
@@ -158,10 +219,29 @@ def is_official_host(host: str, official: list[str]) -> bool:
     return is_owner_host(host, official) or PRIMARY_HOST_RE.search(str(host or "").casefold()) is not None
 
 
+def is_owner_url(url: str, official: list[str]) -> bool:
+    """持ち主の場所（host か host/path）に当たる URL か。path を挙げた持ち主（github.com/org/repo など）は path の前方一致も見る
+    （host だけだと github.com の無関係なリポジトリ・論文まで持ち主扱いになる）。"""
+    parts = urlsplit(str(url or ""))
+    host, path = (parts.hostname or "").casefold(), (parts.path or "/").casefold()
+    for d in official:
+        h = domain_host(d)
+        if not h or not (host == h or host.endswith("." + h)):
+            continue
+        want = re.sub(r"^https?://", "", str(d).strip().casefold()).partition("/")[2].strip("/")
+        if not want or path.strip("/").startswith(want):
+            return True
+    return False
+
+
 def source_weight(entity: dict, result: dict) -> int:
-    """持ち主・原典のホスト(4)・公式の仕様ページ(3)・価格の比較(2)・レビュー(1)・その他(0) の順に重みを付ける。"""
+    """持ち主の場所(5)・原典のホスト(4)・公式の仕様ページ(3)・価格の比較(2)・レビュー(1)・その他(0) の順に重みを付ける。
+    持ち主を原典の型のホスト（arXiv・GitHub 全体など）より先にする（2026-12-19 実測: 洗い出しの検索で拾った無関係の論文が同じ重みで先に並び、
+    原典の 2 枠を使い切って持ち主の公式ページを 1 つも読まなかった）。"""
     url, host = str(result.get("url") or ""), _host(result.get("url"))
     text = f"{result.get('title') or ''} {result.get('snippet') or ''}".casefold()
+    if is_owner_url(url, entity.get("official") or []):
+        return 5
     if is_official_host(host, entity.get("official") or []):
         return 4
     names = [_norm(x) for x in [entity.get("name", ""), *entity.get("aliases", [])] if len(_norm(x)) >= 2]
@@ -189,8 +269,10 @@ SCOPE_SYSTEM = (
     "比べる問いから、表の「行」にする並べる単位を決める。単位は問いから決める（例: 会社・製品の系列・機種・国・手法・論文・ソフトウェア・政策・時代）。"
     "unit=単位の名前、unit_reason=なぜその単位かの 1 文、constraint=問いにある絞り（「最新」「主力」「2020 年以降」など。無ければ空）。"
     "paired=行の名前が「親の名 子の名」の組（会社名とシリーズ名など）なら true。one_per_parent=親ごとに 1 行にしたい（各社の主力 1 つなど）なら true。"
-    "単位が国・手法・論文・政策などで組でなければ paired=false。queries は短い検索語（各 40 字以内）3〜5 本。JSON だけを返す。"
-    '{"kind":"並べる対象の種類","unit":"","unit_reason":"","constraint":"","paired":false,"one_per_parent":false,"queries":["検索語"]}'
+    "単位が国・手法・論文・政策などで組でなければ paired=false。"
+    "named=問いの文に名前が書かれている行の対象（「A・B・C など」の A・B・C。「など」の前に挙がった物は全部。問いの表記のまま。無ければ空）。"
+    "queries は短い検索語（各 40 字以内）3〜5 本。JSON だけを返す。"
+    '{"kind":"並べる対象の種類","unit":"","unit_reason":"","constraint":"","paired":false,"one_per_parent":false,"named":["名前"],"queries":["検索語"]}'
 )
 MERGE_SYSTEM = (
     "検索結果の一覧から、問いが比べるべき対象（行の単位は与える）を名寄せして挙げる（同じ物の表記ゆれ・別名は 1 つにする）。"
@@ -292,13 +374,17 @@ async def pick_entities(query: str, complete: Complete, web_search: Search, n: i
     stats: dict[str, Any] = {"candidates": 0, "dropped_no_evidence": 0, "search_calls": 0, "errors": [], "rounds": 0, "new_per_round": [],
                              "saturated": False, "stopped_by": ""}
     scope = await call_json(complete, "compare_scope", SCOPE_SCHEMA, SCOPE_SYSTEM, query + (("\n依頼の前提・条件（constraint と検索語の絞りに反映する）: " + " / ".join(assumptions[:4])) if assumptions else ""), JSON_TOKENS, stats["errors"])
-    info = {"kind": query[:200], "unit": "", "unit_reason": "", "constraint": "", "paired": False, "one_per_parent": False, "queries": []}
+    info = {"kind": query[:200], "unit": "", "unit_reason": "", "constraint": "", "paired": False, "one_per_parent": False, "queries": [], "named": []}
     if isinstance(scope, dict):
         for k in ("kind", "unit", "unit_reason", "constraint"):
             info[k] = str(scope.get(k) or info[k])[:200]
         info["paired"] = scope.get("paired") is True
         info["one_per_parent"] = info["paired"] and scope.get("one_per_parent") is True
         info["queries"] = [str(x)[:100] for x in scope.get("queries", []) if isinstance(x, str) and x.strip()]
+        info["named"] = named_in_query(query, scope.get("named"))
+    info["named"] = info.get("named") or guess_named(query)      # LLM が挙げなければ（使えなければ）括弧の中の並びを規則で拾う
+    named = info["named"]
+    n = max(n, min(len(named), MAX_N))                           # 名指しの数が上限より多くても、名指しは全部行にする
     paired, kind = info["paired"], info["kind"]
     unit_note = f"行の単位: {info['unit'] or '（問いから判断）'}。絞り: {info['constraint'] or 'なし'}。名前の形: " + ("「親の名 子の名」の組" if paired else "対象の名前だけ")
     queries = list(dict.fromkeys(info["queries"]))[:SCOPE_QUERIES[1]]
@@ -307,6 +393,9 @@ async def pick_entities(query: str, complete: Complete, web_search: Search, n: i
             break
         if extra not in queries:
             queries.append(extra)
+    for nm in named:             # 名指しの対象は、それぞれを名指しで探す検索を必ず 1 本入れる（洗い出しの検索に名前が無ければ補う）
+        if not any(_norm(nm) in _norm(q) for q in queries):
+            queries.append(f"{nm} 公式 概要"[:100])
     used_queries = list(queries)
     pool: list[dict] = []
     seen: set[str] = set()
@@ -396,7 +485,9 @@ async def pick_entities(query: str, complete: Complete, web_search: Search, n: i
         else:
             stats["errors"].append("compare_entities: 2 回目の名寄せが使えなかったため、分けた結果をそのまま使います")
             entities = sorted(entities, key=lambda e: -len(e["evidence"]))
-    entities = entities[:n]
+    entities = ensure_named(entities, named, pool, n) if named else entities[:n]
+    stats["named"] = named
+    stats["named_without_evidence"] = [e["name"] for e in entities if e.get("named") and not e["evidence"]]
     if not entities and not stats["errors"]:
         stats["errors"].append(f"対象の候補 {stats['candidates']} 件のうち、根拠のあるものが 0 件でした")
     info["queries"] = used_queries
@@ -417,7 +508,7 @@ ATTR_SYSTEM = (
     "公式ページ・一次資料・解説に載っていて値を抜ける項目に限る（実測しないと分からない項目・使い方で変わる項目は避ける）。JSON だけ: "
     '{"attributes":[{"name":"","unit":"","compare":"higher_better"}],"include_date_price":true}'
 )
-_DATE_RE = re.compile(r"発表|発売|年式|release|発売日")
+_DATE_RE = re.compile(r"発表|発売|年式|release|発売日|リリース|公開日|最新版|バージョン")   # 「最新版」「リリース日」と「発表日・年式」が二重に並んだ（2026-12-19 実走）
 _PRICE_RE = re.compile(r"価格|値段|price|円")
 COMPARES = ("higher_better", "lower_better", "neutral", "text")
 
@@ -548,7 +639,7 @@ def verify_cells(raw_cells: dict, attributes: list[dict], texts: dict[int, str],
         name = attr["name"]
         c = raw_cells.get(name)
         if not isinstance(c, dict) or c.get("value") in (None, "", UNKNOWN):
-            cells[name] = unknown_cell()
+            cells[name] = unknown_cell(NOTE_NOT_STATED)
             count["unknown"] += 1
             continue
         try:
@@ -560,7 +651,7 @@ def verify_cells(raw_cells: dict, attributes: list[dict], texts: dict[int, str],
         value = strip_unit(value, unit)
         focused = focus_quote(value, quote) if sid in texts and quote_in_text(quote, texts[sid]) and value_supported(value, quote) else None
         if focused is None or not quote_in_text(focused, texts[sid]):
-            cells[name] = unknown_cell()
+            cells[name] = unknown_cell(NOTE_NOT_VERIFIED)
             count["dropped_fabricated"] += 1
             continue
         cells[name] = {"value": value, "unit": unit, "source_key": keys[sid],
@@ -621,8 +712,13 @@ def merge_page_cells(per_page: list[dict], attributes: list[dict]) -> dict:
     """ページごとの照合済みのセルを合わせる。重みの高いページ（公式）の値を先に採る。"""
     out = {}
     for a in attributes:
-        found = (p["cells"].get(a["name"]) for p in per_page)
-        out[a["name"]] = next((c for c in found if c and c["value"] != UNKNOWN), unknown_cell())
+        found = [p["cells"].get(a["name"]) for p in per_page]
+        known = next((c for c in found if c and c["value"] != UNKNOWN), None)
+        if known:
+            out[a["name"]] = known
+            continue
+        notes = [c.get("note", "") for c in found if c]      # 不明の理由: 照合で落とした抜き書きがあればそれ、無ければ「資料に記述なし」
+        out[a["name"]] = unknown_cell(NOTE_NOT_VERIFIED if NOTE_NOT_VERIFIED in notes else NOTE_NOT_STATED)
     return out
 
 
@@ -667,7 +763,7 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
         if r.get("url") and k not in seen:
             seen.add(k)
             ranked.append(r)
-    out = {"cells": {a["name"]: unknown_cell() for a in attributes}, "sources": [], "count": {"kept": 0, "unknown": len(attributes), "dropped_fabricated": 0},
+    out = {"cells": {a["name"]: unknown_cell(NOTE_NO_PAGES) for a in attributes}, "sources": [], "count": {"kept": 0, "unknown": len(attributes), "dropped_fabricated": 0},
            "search_calls": len(queries) + (1 if entity.get("source_type") == "paper" and academic_search else 0), "errors": [], "hosts": [], "empty_replies": 0}
     # 本文に対象の名前（先頭の 1 語・名前全体・別名のどれか）が出る資料だけを使う
     keys = [k for k in (maker_of(name), _norm(name), *[_norm(a) for a in entity.get("aliases", [])]) if k]
@@ -746,7 +842,7 @@ async def fill_entity(entity: dict, attributes: list[dict], query: str, complete
 
 def _cell_text(cell: dict, number_of: dict[str, int]) -> str:
     if cell["value"] == UNKNOWN:
-        return UNKNOWN
+        return f"{UNKNOWN}（{cell['note']}）" if cell.get("note") else UNKNOWN
     unit = cell.get("unit") or ""
     numeric = re.fullmatch(r"[\d.,\-〜~～\s]+", str(cell["value"])) is not None      # 数だけの値にだけ単位を付ける（文章・複数の単位の値に付けない）
     value = f"{cell['value']} {unit}" if (unit and numeric) else cell["value"]
@@ -762,6 +858,8 @@ def render_markdown(table: dict, number_of: dict[str, int]) -> str:
     for e in table["entities"]:
         cells = table["cells"].get(e, {})
         rows.append(f"| {e} | " + " | ".join(_cell_text(cells.get(a) or unknown_cell(), number_of) for a in attrs) + " |")
+    if table.get("dropped"):
+        rows += ["", "表から外した対象: " + "、".join(f"{d['name']}（{d['reason']}）" for d in table["dropped"])]
     return "\n".join(rows)
 
 
@@ -830,26 +928,33 @@ async def run_compare(query: str, *, complete: Complete, web_search: Search, pag
         return res
 
     filled = list(await asyncio.gather(*(one(e) for e in entities)))
-    # ほとんど埋まらなかった行（2 枠未満）は表から外し、名前を残す（空の行で表を埋めない）。2 行以上残るときだけ外す
-    good = [(e, f) for e, f in zip(entities, filled) if f["count"]["kept"] >= MIN_FILLED]
-    if len(good) >= 2 and len(good) < len(entities):
-        stats["dropped_sparse_entities"] = [e["name"] for e, f in zip(entities, filled) if f["count"]["kept"] < MIN_FILLED]
-        entities, filled = [e for e, _ in good], [f for _, f in good]
-    cells = {e["name"]: f["cells"] for e, f in zip(entities, filled)}
-    sources: dict[str, dict] = {}
+    # 数え上げは外す前の全部で（2026-12-19: 外した行の「資料なし・照合落ち」が統計から消え、原因が見えなくなった）
     totals = {"kept": 0, "unknown": 0, "dropped_fabricated": 0}
     for f in filled:
         for k in totals:
             totals[k] += f["count"][k]
-        for p in f["sources"]:
-            sources.setdefault(p["key"], p)
-        stats["search_calls"] += f["search_calls"]
         stats["errors"].extend(f.get("errors", []))
         stats["empty_replies"] = stats.get("empty_replies", 0) + f.get("empty_replies", 0)
+        stats["search_calls"] += f["search_calls"]
+    # ほとんど埋まらなかった行（2 枠未満）は表から外し、名前と理由を残す（空の行で表を埋めない）。2 行以上残るときだけ外す。
+    # ただし問いが名指しした対象は外さない（利用者が比べたいと書いた物。埋まらなくても「不明」と理由を行に残す）
+    good = [(e, f) for e, f in zip(entities, filled) if f["count"]["kept"] >= MIN_FILLED or e.get("named")]
+    dropped: list[dict] = []
+    if len(good) >= 2 and len(good) < len(entities):
+        dropped = [{"name": e["name"], "reason": f"埋まった枠が {f['count']['kept']} 件（{MIN_FILLED} 件未満）で、表から外した"}
+                   for e, f in zip(entities, filled) if not (f["count"]["kept"] >= MIN_FILLED or e.get("named"))]
+        stats["dropped_sparse_entities"] = [d["name"] for d in dropped]
+        entities, filled = [e for e, _ in good], [f for _, f in good]
+    cells = {e["name"]: f["cells"] for e, f in zip(entities, filled)}
+    sources: dict[str, dict] = {}
+    for f in filled:
+        for p in f["sources"]:
+            sources.setdefault(p["key"], p)
     stats["errors"] = stats["errors"][:40]
     stats.update(totals)
     # 原典から取れた値の数（持ち主のドメイン・政府・論文などの型のホスト）。診断・評価で「原典に届いたか」を見る
     stats["official_cells"] = sum(is_official_host(_host(c["source_key"]), e.get("official", [])) for e, f in zip(entities, filled) for c in f["cells"].values() if c["source_key"])
     stats["official_domains"] = {e["name"]: e.get("official", []) for e in entities}
-    table = {"entities": [e["name"] for e in entities], "attributes": attributes, "cells": cells}
+    table = {"entities": [e["name"] for e in entities], "attributes": attributes, "cells": cells,
+             "named": [e["name"] for e in entities if e.get("named")], "dropped": dropped}
     return {"skipped_reason": "", "table": table, "sources": list(sources.values()), "stats": stats, "scope": scope}
