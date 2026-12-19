@@ -207,3 +207,125 @@ def test_later_conversation_is_not_resumed(admin_client, monkeypatch):
         db.commit()
     assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "needs_confirm" and not seen
 pytestmark = pytest.mark.usefixtures("registered_default_model")
+
+
+# ---- 孤立した generating の発言（2026-12-20 本番: Job が消えて発言だけ残り、画面が生成中のまま・送れない） ----
+# 目的: Job が無いのに generating のまま残った発言を、見張り・「作業中です」の断り・WS の購読が interrupted として締める。
+# 根拠: 2026-12-19 22:42 の再起動で Job が interrupted になったが、発言（8d8c2717bf094c91）は generating のまま残った。
+
+def _orphan(client, *, job_id="deadjob00001", meta=None, age=0.0):
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    conv = client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    with SessionLocal() as db:
+        db.add(ChatMessage(id="u" + conv[:8], conversation_id=conv, role="user", content="やって", status="completed"))
+        db.flush()
+        time.sleep(0.01)
+        db.add(ChatMessage(id="a" + conv[:8], conversation_id=conv, role="assistant", content="途中", status="generating",
+                           job_id=job_id, meta_json=json.dumps(meta or {})))
+        db.commit()
+    return conv, "a" + conv[:8]
+
+
+def test_sweep_closes_orphan_only_after_two_sightings_and_ends_running_tools(admin_client):
+    from app.workflows import chat_resume
+
+    chat_resume._orphan_seen.clear()  # noqa: SLF001
+    meta = {"mode": "code", "tools": [{"id": "t1", "name": "subagent", "status": "running", "output": ""}],
+            "permissions": [{"id": "p1", "status": "pending"}]}
+    _, aid = _orphan(admin_client, meta=meta)
+    assert aid not in dict(_run(chat_resume.sweep_orphans()))   # 1 回目: まだ締めない（Job を作る途中かもしれない）
+    assert _row(aid)[0] == "generating"
+    assert dict(_run(chat_resume.sweep_orphans()))[aid] == "closed"   # 2 回目: 締める（再開の記録は無い）
+    status, saved = _row(aid)
+    assert status == "interrupted"
+    assert saved["tools"][0]["status"] == "failed" and saved["permissions"][0]["status"] == "expired"
+
+
+def test_startup_sweep_closes_at_once_and_hands_record_to_resume(admin_client, monkeypatch):
+    from app.workflows import chat_resume
+
+    seen: list = []
+    _fake_done(monkeypatch, seen)
+    conv, aid = _make_turn(admin_client, status="generating")   # 再開の記録つき・Job は無い
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    with SessionLocal() as db:
+        db.get(ChatMessage, aid).job_id = "deadjob00002"
+        db.commit()
+    results = dict(_run(chat_resume.sweep_orphans(confirm=False)))
+    assert results[aid] == "resumed"
+    for _ in range(100):
+        if _row(aid)[0] == "completed":
+            break
+        time.sleep(0.05)
+    assert _row(aid)[0] == "completed"
+
+
+def test_live_job_is_not_an_orphan(admin_client):
+    from app.jobs import service as jobs
+    from app.workflows import chat_resume
+
+    async def go():
+        async def runner(job):
+            await asyncio.sleep(5)
+        job = jobs.create("chat.completion", "t", runner, owner_user_id=None)
+        _, aid = _orphan(admin_client, job_id=job.id)
+        chat_resume._orphan_seen.clear()  # noqa: SLF001
+        await chat_resume.sweep_orphans(confirm=False)
+        job.task and job.task.cancel()
+        return aid
+
+    aid = _run(go())
+    assert _row(aid)[0] == "generating"
+
+
+def test_job_less_young_message_gets_grace(admin_client):
+    from app.workflows import chat_resume
+
+    _, aid = _orphan(admin_client, job_id=None)    # Job を作る前の直後
+    assert aid not in dict(_run(chat_resume.sweep_orphans(confirm=False)))
+    assert _row(aid)[0] == "generating"
+
+
+def test_send_to_code_conversation_with_dead_job_is_not_refused(admin_client):
+    """OpenCode の会話に generating があっても Job が死んでいれば断らず締める。生きていれば今までどおり断る。"""
+    from app.jobs import service as jobs
+    from app.workflows import chat_persist
+
+    conv, aid = _orphan(admin_client)
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    with SessionLocal() as db:
+        rows = db.query(ChatMessage).filter(ChatMessage.conversation_id == conv, ChatMessage.role == "assistant").all()
+        chat_persist.settle_orphans(db, rows)
+    assert _row(aid)[0] == "interrupted"
+
+    async def go():
+        async def runner(job):
+            await asyncio.sleep(5)
+        job = jobs.create("chat.completion", "t", runner, owner_user_id=None)
+        conv2, aid2 = _orphan(admin_client, job_id=job.id)
+        with SessionLocal() as db:
+            rows2 = db.query(ChatMessage).filter(ChatMessage.conversation_id == conv2, ChatMessage.role == "assistant").all()
+            closed = chat_persist.settle_orphans(db, rows2)
+        job.task and job.task.cancel()
+        return aid2, closed
+
+    aid2, closed = _run(go())
+    assert closed == [] and _row(aid2)[0] == "generating"
+
+
+def test_checkpoint_does_not_resurrect_settled_message_and_job_end_settles_leftover(admin_client):
+    from app.workflows import chat_persist
+
+    conv, aid = _orphan(admin_client, job_id="jobx")
+    chat_persist._settle_after_job(aid, "jobx", RuntimeError("x"))  # noqa: SLF001
+    status, _ = _row(aid)
+    assert status == "failed"
+    conv, aid = _orphan(admin_client, job_id="joby")
+    chat_persist._settle_after_job(aid, "joby", asyncio.CancelledError())  # noqa: SLF001
+    assert _row(aid)[0] == "interrupted"

@@ -564,3 +564,12 @@
 - **残り**: async の経路（llama の release_assets・ニュース・調査・data_api）は未統合（使い回しは各自。残りの記録に載らない）。
 - **試験**: `backend/tests/test_github_api.py`。
 - **担当**: Claude
+
+## [対応済み] Job が無いのに発言が generating のまま残り、画面が生成中のまま・OpenCode の会話へ送れなくなる（根本・急ぎ）
+- **経緯**: 2026-12-19〜20 本番。発言 `8d8c2717bf094c91`（job `1d20f8feade6`・22:15 開始）と `67a31ef4a0f34ea7`（job `ae5241fe4bc2`・23:25 開始）が generating のまま残り、「OpenCode が作業中です。終わるか止めてから送ってください」で送れず、子エージェントの行も running のままだった。
+- **調べた結果（journal・DB・状態ファイル）**: (1) 1 件目: 22:42:32 に watchdog が再起動し、22:42:38 に `recover_on_startup` が「1 件の実行中ジョブを interrupted としてマーク」した。**Job の行だけを interrupted にし、発言（ChatMessage）は触らない**。再開の記録（chat_resume）は v0.422 から作られるため、v0.421 で始めた回には無く、以後の再起動（22:44・22:51・23:12）でも誰も締めなかった。(2) 23:11:13 に reap_idle が使われていない serve（8064bc0d88e7）を止めた（`_active` が空）。(3) 2 件目（23:25 開始）はこの本体の再起動（23:12）より後の回で、本体は 00:05 までそのまま動いており、DB の job 行は heartbeat で更新され続けた（`chat_servers/8064bc0d88e7.json` の last_used も 00:04 に更新）。つまり 2 件目は「Job が消えた」のではなく、serve が 23:25〜26 に起こし直された後の回が **イベントも終わりの知らせも来ないまま動き続けた**可能性が高い。run_turn の黙っている間の確認（reconcile）は `ChatServerError` を握り潰して戻るだけで、serve に届かなくなっても永久に待った。断定はできない（その時の serve の内部は残っていない）。(4) 手で canceled にした発言が generating に戻っていた: 生きた Job の途中保存（checkpoint）が status を無条件に generating で書き戻す。
+- **原因（直したもの）**: ① 起動時の回復が Job の行しか直さず、発言が孤立する。見張りが無い。② `ensure()` の版の違いの作り直しが、`_busy()`（発言の meta の server_key を見る）だけで判定しており、回の途中・始まる直前（ensure から run_turn の間は meta にも `_active` にも出ない）に作り直せた。応答しない serve もすぐ作り直した。③ run_turn の reconcile が届かない状態を数えず、永久に待つ。④ checkpoint が締められた発言を生成中へ戻す。⑤ Job の終わり方のどれかで発言の確定が漏れても、最後の砦が無い。
+- **対処**: `chat_persist.settle_orphans`（Job が生きていない generating を interrupted にし、running の道具・待ちの許可も終わらせる）。`chat_resume.sweep_orphans`＋`orphan_watch_loop`（起動時と 60 秒おき。定期は 2 回続けて孤立したものだけ締める。再開の記録があれば自動再開の流れ `_handle` へ渡す＝設定・確認待ち・回数の上限はそのまま）。送信の断り（「作業中です」）は Job が死んでいれば締めて送れる（生きていれば従来どおり 409）。WS の購読は Job が無く generating なら締めて interrupted を返す（画面が完了と読み違えない）。`run()` が Job の終わり（例外・キャンセル・戻り）で発言が generating なら確定（`_settle_after_job`）。checkpoint は締められた発言を戻さない。`ensure()` は回の途中（`_active`）・直近 120 秒に使われた serve を版の違いで作り直さず、応答しない serve も回の途中なら 3 回確かめ直す。run_turn は serve に 3 回続けて届かなければ failed で終える。診断「孤立した生成中の発言」を追加。
+- **試験**: `backend/tests/test_chat_resume.py`（孤立の見張り・起動時・生きた Job・猶予・送信の断り・Job の終わりの確定）、`test_opencode_chat_server.py`（回の途中は作り直さない）。
+- **残る危険**: 2 件目の「動き続けた回」の真因は断定できていない。run_turn が届かなさを検知して終える安全網を足したが、serve に届くのに終わりが来ない型は従来の reconcile（5 分）のまま。
+- **担当**: Claude

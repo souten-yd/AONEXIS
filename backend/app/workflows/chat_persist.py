@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 
@@ -266,6 +267,73 @@ def _still_generating(m: ChatMessage) -> bool:
         return False
     job = jobs.get(m.job_id) if m.job_id else None
     return job is not None and job.status in ("queued", "running")
+
+
+ORPHAN_NO_JOB_GRACE_SECONDS = 120.0   # Job を持たない生成中の発言を孤立とみなすまでの、作られてからの猶予
+
+
+def _job_alive(job_id: str | None) -> bool:
+    job = jobs.get(job_id) if job_id else None
+    return job is not None and job.status in ("queued", "running")
+
+
+def _is_orphan_generating(m: ChatMessage, *, now: datetime | None = None) -> bool:
+    """generating のまま、それを動かす生きた Job が無い発言か（2026-12-20 本番: 再起動などで Job が消えると発言だけ残り、
+    画面は生成中のまま・次の送信は「OpenCode が作業中です」で断られた）。
+    Job の ID がまだ無い発言は、作られた直後（Job を作る前）かもしれないので猶予を置く。"""
+    if m.role != "assistant" or m.status != "generating" or _job_alive(m.job_id):
+        return False
+    if m.job_id:
+        return True
+    created = m.created_at
+    if created is None:
+        return True
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - created).total_seconds() > ORPHAN_NO_JOB_GRACE_SECONDS
+
+
+def _settle_orphan_row(m: ChatMessage, reason: str) -> None:
+    """孤立した generating の発言を interrupted として締める。進行中の道具（子エージェントの行を含む）と
+    答え待ちの許可も、動いていないものとして終わらせる（画面が生成中の表示を続けないように）。"""
+    m.status, m.error = "interrupted", reason
+    meta = _meta_of(m)
+    if meta:
+        changed = False
+        for tool in meta.get("tools") or []:
+            if isinstance(tool, dict) and tool.get("status") in ("running", "pending"):
+                tool.update(status="failed", output=str(tool.get("output") or "") or "中断しました")
+                tool.setdefault("ended_at", time.time())
+                changed = True
+        for item in meta.get("permissions") or []:
+            if isinstance(item, dict) and item.get("status") == "pending":
+                item["status"] = "expired"
+                changed = True
+        if changed:
+            m.meta_json = json.dumps(meta, ensure_ascii=False)
+
+
+ORPHAN_REASON = "動かしていた Job が無くなったため、中断として終わらせました（ControlDeck・OpenCode の再起動など）"
+
+
+def settle_orphans(db: Session, rows: list[ChatMessage], reason: str = ORPHAN_REASON) -> list[str]:
+    """rows のうち孤立した generating を締めて commit する。締めた発言の ID を返す。"""
+    now = datetime.now(timezone.utc)
+    closed = [m for m in rows if _is_orphan_generating(m, now=now)]
+    for m in closed:
+        _settle_orphan_row(m, reason)
+    if closed:
+        db.commit()
+        logger.warning("Job が無いまま生成中だった発言を中断として締めました: %s", ", ".join(m.id for m in closed))
+    return [m.id for m in closed]
+
+
+def orphan_candidates(db: Session) -> list[str]:
+    """孤立した generating の発言の ID（見張りが 2 回続けて見つけたものだけを締めるための下調べ）。"""
+    rows = db.execute(select(ChatMessage).where(
+        ChatMessage.role == "assistant", ChatMessage.status == "generating")).scalars().all()
+    now = datetime.now(timezone.utc)
+    return [m.id for m in rows if _is_orphan_generating(m, now=now)]
 
 
 def _copy_attachments(source_conv: str, target_conv: str, ids: list[str]) -> list[str]:
@@ -1414,6 +1482,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             m = db.get(ChatMessage, assistant_id)
             if m is None:
                 return
+            if not final and m.status != "generating":
+                return   # 別の道で締められた発言（孤立の片付け・利用者の取り消し）を、途中の保存で生成中へ戻さない
             m.content = buf["content"]
             m.thinking = buf["thinking"]
             m.status = status
@@ -3153,12 +3223,18 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         await asyncio.to_thread(memory_store.set_flags, conv_id, conv.owner_user_id, patent=True)
     if body.mode == "code" and conv_id in _reverting:
         raise HTTPException(status_code=409, detail="変更を取り消しています。終わってから送ってください")
-    if body.mode == "code" and db.query(ChatMessage).filter(
-        ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
-        ChatMessage.status == "generating",
-    ).first() is not None:
-        # 同じセッションのイベントを 2 つの発言が取り合わないように
-        raise HTTPException(status_code=409, detail="OpenCode が作業中です。終わるか止めてから送ってください")
+    if body.mode == "code":
+        running = db.query(ChatMessage).filter(
+            ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
+            ChatMessage.status == "generating",
+        ).all()
+        if running:
+            # Job が死んでいる発言は、断らずに中断として締めてから送る（締めた発言は自動で再開しない。
+            # 利用者が今この会話へ送ろうとしているので、直前の回の再開より新しい発言を優先する）
+            settle_orphans(db, running)
+            if any(m.status == "generating" for m in running):
+                # 同じセッションのイベントを 2 つの発言が取り合わないように
+                raise HTTPException(status_code=409, detail="OpenCode が作業中です。終わるか止めてから送ってください")
     if body.mode == "code" and not body.code_project and not body.code_project_path:
         # 作業フォルダの指定が空なら、この会話で最後に OpenCode が動いたプロジェクトで続ける
         # （画面を開き直すと選択が外れていた。2026-11-18 利用者の依頼）
@@ -3286,6 +3362,32 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         raise
 
 
+def _settle_after_job(assistant_id: str, job_id: str, exc: BaseException | None) -> None:
+    """Job の終わりに、この Job が持つ発言がまだ generating なら終わりの状態へ確定する。
+    締める経路（_run_chat_job の各 except・checkpoint）が漏らしたときの最後の砦。
+    exc が None は「例外なく戻ったのに generating のまま」で、完了とは断定できないので failed にする。"""
+    try:
+        job = jobs.get(job_id)
+        if isinstance(exc, asyncio.CancelledError):
+            status, error = jobs.chat_cancel_outcome(job) if job is not None else ("interrupted", "中断しました")
+        elif exc is None:
+            status, error = "failed", "終わりの記録が残っていませんでした"
+        else:
+            status, error = "failed", (str(exc.detail) if isinstance(exc, HTTPException) else "応答の処理に失敗しました")
+        with SessionLocal() as db:
+            rows = db.query(ChatMessage).filter(
+                ChatMessage.id == assistant_id, ChatMessage.status == "generating", ChatMessage.job_id == job_id,
+            ).all()
+            for m in rows:
+                logger.warning("Job %s が終わったのに発言 %s が generating のままでした。%s にします", job_id, m.id, status)
+                _settle_orphan_row(m, error)
+                m.status = status
+            if rows:
+                db.commit()
+    except Exception:  # noqa: BLE001 - 締めの確認に失敗しても Job の終わり方は変えない
+        logger.exception("Job の終わりの発言の確定に失敗しました")
+
+
 async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: int | None, history: list[dict],
                      user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO],
                      *, resume: dict | None = None) -> dict:
@@ -3339,6 +3441,8 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
         try:
             result = await _run_chat_job(j, assistant_id, conv_id, history, params)
         except BaseException as exc:
+            # どんな終わり方でも発言を generating のまま残さない（各経路が締め忘れても、ここで確定する）
+            await asyncio.shield(asyncio.to_thread(_settle_after_job, assistant_id, j.id, exc))
             # 再起動（停止）の最中でなければ、再開の記録は要らない。最中なら残し、次の起動が再開を判断する
             if not jobs.is_shutting_down():
                 await asyncio.to_thread(chat_resume.discard, assistant_id)
@@ -3349,6 +3453,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
             raise
         finally:
             _latest_stats.pop(assistant_id, None)
+        await asyncio.to_thread(_settle_after_job, assistant_id, j.id, None)
         await asyncio.to_thread(chat_resume.discard, assistant_id)
         await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
                                 failed=False, seconds=time.monotonic() - started)
@@ -3504,6 +3609,18 @@ async def stream_message(websocket: WebSocket, message_id: str):
         await websocket.send_text(json.dumps(_latest_stats[message_id], ensure_ascii=False))
 
     job = jobs.get(job_id) if job_id else None
+    if job is None and saved_status == "generating":
+        # Job が無いのに generating のまま = 再起動などで消えた。締めてから最終状態を返す
+        # （締めずに返すと、画面は「完了」と読み違えるか、生成中のまま残る）
+        def settle_now() -> tuple[str, str]:
+            with SessionLocal() as settle_db:
+                row = settle_db.get(ChatMessage, message_id)
+                if row is not None:
+                    settle_orphans(settle_db, [row])
+                    return row.status, row.error or ""
+            return saved_status, saved_error
+
+        saved_status, saved_error = await asyncio.to_thread(settle_now)
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,

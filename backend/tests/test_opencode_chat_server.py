@@ -617,6 +617,9 @@ def test_code_mode_rejects_a_second_message_while_working_and_never_stays_genera
     with SessionLocal() as db:                        # 作業中の発言があれば、次は 409
         db.get(ChatMessage, aid).status = "generating"
         db.commit()
+    from app.workflows import chat_persist
+
+    monkeypatch.setattr(chat_persist, "_job_alive", lambda _job_id: True)   # 動いている Job がある発言は断る
     second = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send",
                                json={"content": "y", "mode": "code", "model": "t", "code_project": "demo"},
                                headers=CSRF_HEADERS)
@@ -968,3 +971,18 @@ def test_stale_server_is_rebuilt_only_when_idle(monkeypatch):
     monkeypatch.setattr(chat_server, "app_version", lambda: "")
     server.app_version = "old"
     assert not chat_server.stale(server)          # 版が読めなければ作り直さない
+
+
+def test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt(monkeypatch):
+    """目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
+    根拠: 2026-12-19〜20 本番。回の途中・始まる直前に作り直すと Job ごと消えて発言が generating のまま残った。"""
+    import time
+    from app.integrations.opencode import chat_server
+
+    monkeypatch.setattr(chat_server, "_active", {"abcdef012345": 1})
+    assert chat_server._busy("abcdef012345")  # noqa: SLF001
+    monkeypatch.setattr(chat_server, "_active", {})
+    assert chat_server.RECENT_USE_SECONDS > 0
+    server = chat_server.Server(key="abcdef012345", port=1, password="x", unit="u", config="c", project="p",
+                                permission_file="f", started_at=0, last_used=time.time(), app_version="old")
+    assert time.time() - server.last_used <= chat_server.RECENT_USE_SECONDS
