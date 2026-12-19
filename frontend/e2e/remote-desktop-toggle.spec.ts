@@ -30,7 +30,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 320, height: 700 
     await login(page);
     const remoteLink = () => page.getByRole("link", { name: "Remote", exact: true });
 
-    await page.goto("/settings/features");
+    await page.goto("/settings/machine");
     const toggle = page.getByRole("switch", { name: "リモートデスクトップを有効にする" });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(page.getByText("オフにすると、この PC のリモートデスクトップのサーバー（xrdp）を止め")).toBeVisible();
@@ -55,7 +55,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 320, height: 700 
     const blocked = await page.request.get("/api/v1/remote/connections");
     expect(blocked.status()).toBe(403);
 
-    await page.goto("/settings/features");
+    await page.goto("/settings/machine");
     await page.getByRole("switch", { name: "リモートデスクトップを有効にする" }).click();
     await expect(page.getByRole("switch", { name: "リモートデスクトップを有効にする" })).toHaveAttribute("aria-checked", "true");
     await openMenu(page, viewport.width);

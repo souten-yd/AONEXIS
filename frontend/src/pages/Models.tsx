@@ -805,7 +805,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
         )}
         {runtimeEnv.runtimes.some((item) => !item.installed && item.addon_id) && (
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            未導入のランタイムは <Link to="/settings/features" className="text-accent-600 underline dark:text-accent-400">設定 → 機能と拡張</Link> から導入・更新します。
+            未導入のランタイムは <Link to="/settings/features?kind=runtime" className="text-accent-600 underline dark:text-accent-400">設定 → 機能と拡張</Link> から導入・更新します。
           </p>
         )}
       </SettingsGroup>
@@ -853,7 +853,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
           { label: "アシスタントの名前・会話の自動圧縮・記憶", where: "設定 › 機能ごとの AI › チャットと記憶", to: "/settings/usage" },
           { label: "Deep Research の上限・調べる量", where: "設定 › 機能ごとの AI › 調査", to: "/settings/research" },
           { label: "GPU の電力・静音・クロック・ファン", where: "設定 › GPU とファン", to: "/settings/gpu" },
-          { label: "ランタイムの導入・更新", where: "設定 › 機能と拡張", to: "/settings/features" },
+          { label: "ランタイムの導入・更新", where: "設定 › 機能と拡張", to: "/settings/features?kind=runtime" },
         ].map((item) => (
           <Link key={item.to} to={item.to} className="flex min-h-11 flex-wrap items-center gap-x-2 rounded-lg px-1 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
             <span className="min-w-0 flex-1 basis-40">{item.label}</span>

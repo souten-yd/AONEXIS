@@ -13,7 +13,7 @@ export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
 export type CategoryId = "account" | "companion" | "appearance" | "news" | "models" | "compute" | "keys" | "usage" | "guard"
   | "notifications" | "gpu" | "features" | "users" | "system";
-export type FaceId = CategoryId | "nodes" | "modelshare" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware";
+export type FaceId = CategoryId | "nodes" | "modelshare" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware" | "machine" | "extensions" | "skills";
 export type IconName = "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
 export interface SettingsFace {
@@ -99,9 +99,18 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { id: "gpu", label: "性能と電力", summary: "発熱を抑えるクロック・電圧、電力・静音", allowed: (can) => can("settings.manage") || can("workflows.edit") },
       { id: "hardware", label: "ファンと温度", summary: "ファンの制御・温度の上限・Home に出す CPU ファン", allowed: manage },
     ] },
-  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、サーバーモード・画面表示（RAM の解放）、リモートデスクトップ、拡張機能、スキル", icon: "plugin",
-    keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新", "サーバーモード"],
-    allowed: manage },
+  // 2026-12-20 利用者「オプション機能が散乱してきたので、整理して。別のタブを作ってもいい」: 4 つの面に分けた。
+  //   オプション機能＝導入する物（分類と状態で絞れる）／この PC の動き＝入・切だけの機械の設定／拡張機能／スキル。
+  //   前の URL（/settings/features?tab=skills・?tab=extensions・/settings?extension=…）は pages/Settings.tsx が新しい面へ回す。
+  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、この PC の動き（サーバーモード・画面表示・リモートデスクトップ）、拡張機能、スキル", icon: "plugin",
+    keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "TaleForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新", "サーバーモード"],
+    allowed: manage,
+    faces: [
+      { id: "features", label: "オプション機能", summary: "あとから入れる機能・エンジン・道具です。分類と状態で絞り、札から導入・更新・入切・その機能の設定へ進めます。", allowed: manage },
+      { id: "machine", label: "この PC の動き", summary: "この PC そのものの入・切です。サーバーモード（RAM を空ける）・画面表示・リモートデスクトップ。", allowed: manage },
+      { id: "extensions", label: "拡張機能", summary: "manifest で足す拡張機能（Add-on）の導入・権限・状態です。", allowed: manage },
+      { id: "skills", label: "スキル", summary: "AI に持たせるスキルの追加・更新・だれに使わせるかです。", allowed: manage },
+    ] },
   { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限", icon: "users",
     keywords: ["ユーザー", "ロール", "権限", "管理者", "アカウント追加"], allowed: (can) => can("users.manage") },
   { id: "system", group: "system", label: "更新とバックアップ", summary: "本体の更新・バックアップ・監査ログ", icon: "update",
@@ -190,7 +199,6 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 
   // AI › 計算の場所
   { label: "この PC の GPU をアドオンへ譲る（画像・音楽の生成）", to: "/models?settings=1", screen: "Models › LLM 共通設定", was: "Add-on への GPU の譲り方", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
-  { label: "サーバーモード（RAM を空ける）", to: "/settings/features", screen: "機能と拡張", keywords: ["サーバーモード", "RAM", "画面表示"] },
   { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす", "6 桁", "ペアリング", "つなぐ"] },
   { label: "モデルを他の機械へ公開する", face: "modelshare", anchor: "[data-testid='model-share']", keywords: ["モデルの共有", "公開", "ゲーム用 PC", "借りる", "curl", "LAN", "Tailscale", "8789", "読み取り専用", "非公開", "フォルダ"] },
   { label: "公開する根・除外・接続元・口", face: "modelshare", expert: true, keywords: ["根", "除外", "glob", "接続元", "CIDR", "allowed_peers"] },
@@ -236,10 +244,19 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "GPU のクロック・電圧・電力・静音", face: "gpu", was: "GPU 設定", keywords: ["周波数", "アンダーボルト", "電力"] },
   { label: "ファンの制御・温度の上限", face: "hardware", was: "温度管理", keywords: ["ファン", "温度", "回転数", "カーブ"] },
   { label: "ファンの効き具合（Kp・Ti）", face: "hardware", expert: true, keywords: ["PID", "Kp", "Ti"] },
-  { label: "オプション機能の導入・更新・自動更新", face: "features", keywords: ["アドオン", "導入", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge"] },
-  { label: "リモートデスクトップ・画面表示", face: "features", keywords: ["RDP", "gdm", "ディスプレイ"] },
-  { label: "スキル（追加・更新）", to: "/settings/features?tab=skills", screen: "機能と拡張 › スキル", keywords: ["スキル", "推奨"] },
-  { label: "拡張機能", to: "/settings/features?tab=extensions", screen: "機能と拡張 › 拡張機能", keywords: ["拡張", "manifest", "権限"] },
+  { label: "オプション機能の導入・更新・自動更新", face: "features", keywords: ["アドオン", "導入", "毎日", "今すぐすべて更新", "まとめて導入"] },
+  { label: "アプリ（MediaForge・SonicForge・TaleForge）の導入・更新", to: "/settings/features?kind=addon", screen: "機能と拡張 › オプション機能 › アプリ", keywords: ["拡張アプリ", "アドオン", "Add-on", "MediaForge", "SonicForge", "TaleForge", "画像", "音楽", "朗読"] },
+  { label: "LLM ランタイム（llama.cpp・Strata・Maya・Radiance）の導入・更新", to: "/settings/features?kind=runtime", screen: "機能と拡張 › オプション機能 › ランタイム", keywords: ["ランタイム", "エンジン", "llama.cpp", "Strata", "Maya", "Radiance", "Sly-Radiance", "GPU", "セットアップ"] },
+  { label: "OpenCode と開発の道具の導入・更新", to: "/settings/features?kind=opencode", screen: "機能と拡張 › オプション機能 › 開発", keywords: ["OpenCode", "Superpowers", "Adversarial Review", "Auto Advisor", "Playwright MCP", "Context7", "ast-grep", "プラグイン"] },
+  { label: "AI の CLI（Claude Code・Codex・Gemini）・Android SDK・Lean の導入・更新", to: "/settings/features?kind=cli", screen: "機能と拡張 › オプション機能 › AI の CLI", keywords: ["Claude Code", "Codex", "Gemini", "CLI", "Nexarch", "Android SDK", "Lean", "形式検証", "箱の Playwright"] },
+  { label: "音声のエンジン（Supertonic）の導入", to: "/settings/features?kind=speech", screen: "機能と拡張 › オプション機能 › 音声", keywords: ["TTS", "ASR", "音声合成", "Supertonic"] },
+  { label: "検索と収集の道具（本文抽出・SearXNG・ブラウザ）の導入・更新", to: "/settings/features?kind=search", screen: "機能と拡張 › オプション機能 › 検索", keywords: ["Trafilatura", "Protego", "robots.txt", "SearXNG", "Chrome", "Playwright のブラウザ", "Web 収集", "OCR", "tesseract"] },
+  { label: "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入", to: "/settings/features?kind=tools", screen: "機能と拡張 › オプション機能 › 道具", keywords: ["ニュースの画像生成", "下ごしらえ", "CPU の LLM", "アプリビルド", "単一バイナリ", "PyInstaller", "gh", "zstd", "マザーボードのファン"] },
+  { label: "サーバーモード（RAM を空ける）", face: "machine", anchor: "[data-server-mode]", was: "機能と拡張 › オプション機能", keywords: ["サーバーモード", "RAM", "デスクトップを止める", "推論 PC"] },
+  { label: "画面表示（RAM の解放）", face: "machine", was: "機能と拡張 › オプション機能", keywords: ["画面表示", "ディスプレイ", "gdm", "gnome-shell", "RAM を解放"] },
+  { label: "リモートデスクトップ", face: "machine", was: "機能と拡張 › オプション機能", keywords: ["RDP", "xrdp", "リモート"] },
+  { label: "スキル（追加・更新）", face: "skills", was: "機能と拡張 › オプション機能のタブ", keywords: ["スキル", "推奨", "SKILL.md"] },
+  { label: "拡張機能", face: "extensions", was: "機能と拡張 › オプション機能のタブ", keywords: ["拡張", "manifest", "権限", "Add-on"] },
   { label: "ユーザーの追加・ロール・権限", face: "users", keywords: ["管理者", "ロール"] },
   { label: "本体の更新・バックアップ", face: "system", keywords: ["アップデート", "リリース", "復元"] },
   { label: "監査ログ", face: "system", expert: true, keywords: ["ログ", "だれが"] },

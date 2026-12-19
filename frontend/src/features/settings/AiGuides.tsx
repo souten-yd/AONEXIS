@@ -67,7 +67,7 @@ export function LocalComputeGuide() {
           value={mode ? (ADDON_GPU[mode] ?? mode) : undefined} where="Models › LLM 共通設定" to="/models?settings=1" />
         {(manage || can("workflows.edit")) && <GuideRow label="GPU の性能・電力・静音" hint="発熱を抑えるクロックと電圧、電力の上限" where="GPU とファン" to="/settings/gpu" />}
         {manage && <GuideRow label="ファンと温度" where="GPU とファン › ファンと温度" to="/settings/hardware" />}
-        {manage && <GuideRow label="サーバーモード" hint="画面表示を止めて、AI に使える RAM を増やします" where="機能と拡張" to="/settings/features" />}
+        {manage && <GuideRow label="サーバーモード" hint="画面表示を止めて、AI に使える RAM を増やします" where="機能と拡張 › この PC の動き" to="/settings/machine" />}
       </SettingRows>
     </SettingsCard>
   );

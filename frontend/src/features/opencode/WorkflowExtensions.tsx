@@ -94,7 +94,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         onChange={(v) => onChange({ ...value, isolation: v ? "box" : "host" })} />
       {missing.length > 0 && (
         <p className="rounded-xl bg-zinc-50 px-3 py-2 text-[11px] text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">
-          未導入の拡張は選べません。導入・更新・削除は <Link to="/settings/features" className="text-accent-600 underline dark:text-accent-400">設定 → オプション機能</Link> で行います。
+          未導入の拡張は選べません。導入・更新・削除は <Link to="/settings/features?kind=opencode" className="text-accent-600 underline dark:text-accent-400">設定 → オプション機能</Link> で行います。
         </p>
       )}
       <Toggle label="計画とテスト駆動の進め方（Superpowers）"
