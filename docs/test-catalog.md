@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 475 ファイル、5518 テスト（目的の未記入 7 ファイル）
+- backend: 475 ファイル、5519 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -3986,6 +3986,7 @@
 - `test_new_family_aliases_are_accepted_and_labelled`
 - `test_deepseek_1214_pinned_download` — 1214 は 1017 と別の登録名で、本体と補助ファイルを各配布元の固定版から取る。
 - `test_only_1214_in_deepseek_addition_catalog`
+- `test_maya_never_opens_a_desktop_browser` — ControlDeck が裏で起動する Maya は、デスクトップでブラウザのページを開かない。
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -9602,7 +9603,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 698・試験 6100・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 試験ファイル 698・試験 6101・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

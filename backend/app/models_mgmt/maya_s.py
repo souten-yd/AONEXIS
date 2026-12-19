@@ -614,9 +614,11 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
         if _port_busy(record["port"]):
             raise MayaError(f"127.0.0.1:{record['port']}が別のサーバーに使用されています")
         launch_config = _apply_vram_margin(record)
+        # MAYA_NO_OPEN: Maya は DISPLAY のある機械で動くと、準備ができたらブラウザでページを開く（maya.py の --open）。
+        # ControlDeck が裏で起動する Maya は画面を持たないので開かせない（2026-12-19 利用者「デスクトップでブラウザが開くのを止めて」）
         _exec(["systemd-run", "--user", "--collect", "--unit",
                _unit(alias).removesuffix(".service"), "--working-directory", str(source()),
-               "bash", str(entrypoint()), "--config", str(launch_config), "--port",
+               "--setenv=MAYA_NO_OPEN=1", "bash", str(entrypoint()), "--config", str(launch_config), "--port",
                str(record["port"]), "--host", "127.0.0.1"], cwd=source(), timeout=45)
     except (MayaError, OSError, ValueError) as exc:
         return False, str(exc)
