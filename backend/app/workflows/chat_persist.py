@@ -811,7 +811,14 @@ def _resumed_reason(row) -> str:
 @router.post("/conversations/{conv_id}/opencode/resume", status_code=201)
 async def opencode_resume(conv_id: str, body: ResumeBody,
                           user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
+    return await resume_opencode_turn(conv_id, body, user, db)
+
+
+async def resume_opencode_turn(conv_id: str, body: ResumeBody, user: User, db: Session, *,
+                               ctx: dict | None = None) -> dict:
     """中断・止めた OpenCode の回を「続きから」再開する。
+
+    ctx は再起動からの自動再開（chat_resume.py）が渡す: {"chain", "attempts", "marker"}。画面の「続きから」は None。
 
     同じ OpenCode のセッションへ「前回は中断されました（理由）。git log・git status と ToDo を確かめて、
     残りを続けてください」を送る。セッションが見つからなければ新しいセッションで同じ文と、直前の会話の
@@ -867,7 +874,7 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
         content += "\n\n## 前回の ToDo\n" + "\n".join(todo_lines)
     send = SendBody(content=content, mode="code", code_project_path=str(meta["project_path"]))
     await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
-    result = await _start_send(db, conv, send, user.id)
+    result = await _start_send(db, conv, send, user.id, resume=({**ctx, "reuse": False} if ctx else None))
 
     def mark_resumed() -> None:
         """再開し終えた回へ印を付ける（画面が「続きから」を二重に出さないため）。"""
@@ -880,6 +887,8 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
             except ValueError:
                 saved = {}
             saved["resumed"] = True
+            if ctx and ctx.get("marker"):
+                saved["auto_resume"] = {**ctx["marker"], "to": result.get("assistant_message_id", "")}
             target.meta_json = json.dumps(saved, ensure_ascii=False)
             session.commit()
 
@@ -1414,6 +1423,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
             meta = {**buf["meta"]}
+            if params.get("resume_marker"):
+                meta["auto_resume"] = params["resume_marker"]   # 再起動からの再開の印を、回の途中の保存で消さない
             if final and status == "completed" and knowledge_sources:
                 meta["knowledge_sources"] = knowledge_sources
             # An unsuccessful terminal checkpoint must remove any earlier display
@@ -3089,8 +3100,12 @@ class ChatUpdateBusy(HTTPException):
         super().__init__(status_code=503, detail="ControlDeckを更新しています。完了後に再送してください")
 
 
-async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None) -> dict:
-    """更新が始まったら、発言を保存する前に断る。ロックは受理した Job へ渡す。"""
+async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None,
+                      *, resume: dict | None = None) -> dict:
+    """更新が始まったら、発言を保存する前に断る。ロックは受理した Job へ渡す。
+
+    resume は再起動で中断した回の再開（chat_resume.py）: {"chain", "attempts", "reuse", "user_message_id",
+    "assistant_id", "marker"}。reuse なら同じ発言・同じ返答の枠でやり直す（発言を重ねて作らない）。"""
     from app.config import data_dir
     from app.maintenance import update_gate
 
@@ -3101,14 +3116,14 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
     # a later database write or the HTTP request itself fails.
     guard = [handle]
     try:
-        return await _start_send_guarded(db, conv, body, owner_user_id, guard)
+        return await _start_send_guarded(db, conv, body, owner_user_id, guard, resume=resume)
     finally:
         if guard:
             guard.pop().close()
 
 
 async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
-                              owner_user_id: int | None, guard: list[BinaryIO]) -> dict:
+                              owner_user_id: int | None, guard: list[BinaryIO], *, resume: dict | None = None) -> dict:
     """送信の本体（画面からの送信と、送信待ちの要望の自動送信で共通）。"""
     conv_id = conv.id
     allowed_modes = {"auto", "chat", "web", "academic", "deep", "research", "code"}
@@ -3150,6 +3165,13 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     past = db.execute(
         select(ChatMessage).where(ChatMessage.conversation_id == conv_id).order_by(ChatMessage.created_at)
     ).scalars().all()
+    reuse = bool(resume and resume.get("reuse"))
+    if reuse:
+        # 再開: 中断した発言より前だけを履歴にする（中断した回・それ以降は含めない）
+        cut = next((m for m in past if m.id == resume["user_message_id"]), None)
+        if cut is None:
+            raise HTTPException(status_code=404, detail="再開する発言が見つかりません")
+        past = [m for m in past if m.created_at < cut.created_at]
     from app.workflows.reference_registry import (
         build_reference_context, extract_reference_ids, resolve_references,
     )
@@ -3193,8 +3215,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
             history.append({"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id})
     history.append({"role": "user", "content": body.content})
 
-    user_msg = ChatMessage(id=_new_id(), conversation_id=conv_id, role="user",
-                           content=body.content, status="completed")
+    user_msg = (db.get(ChatMessage, resume["user_message_id"]) if reuse else None) or ChatMessage(
+        id=_new_id(), conversation_id=conv_id, role="user", content=body.content, status="completed")
     sent_images = [a for a in body.attachments
                    if _ATTACHMENT_ID_RE.fullmatch(a) and (_attachment_root(conv_id) / a).is_file()]
     archive_rows = await asyncio.to_thread(_sent_archives, conv_id, list(body.attachments))
@@ -3223,12 +3245,21 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["attachments"] = sent_images
     if sent_archives:
         user_meta["archives"] = archive_rows
-    if user_meta:
+    if user_meta and not reuse:
         user_msg.meta_json = json.dumps(user_meta, ensure_ascii=False)
-    assistant = ChatMessage(id=_new_id(), conversation_id=conv_id, role="assistant",
-                            content="", status="generating", model=body.model)
-    db.add(user_msg)
-    db.add(assistant)
+    if reuse:
+        # 同じ返答の枠をやり直す（印は meta の auto_resume。回の途中の保存でも残す）
+        assistant = db.get(ChatMessage, resume["assistant_id"])
+        if assistant is None or assistant.conversation_id != conv_id or assistant.role != "assistant":
+            raise HTTPException(status_code=404, detail="再開する返答が見つかりません")
+        assistant.content, assistant.thinking, assistant.status = "", "", "generating"
+        assistant.error, assistant.job_id, assistant.model = "", None, body.model
+        assistant.meta_json = json.dumps({"auto_resume": resume.get("marker") or {}}, ensure_ascii=False)
+    else:
+        assistant = ChatMessage(id=_new_id(), conversation_id=conv_id, role="assistant",
+                                content="", status="generating", model=body.model)
+        db.add(user_msg)
+        db.add(assistant)
     if conv.title == "新しい会話":
         conv.title = quick_title(body.content)   # 話し始めたらすぐ付ける（回答が終わるまで「新しい会話」のままだった）
     conv.updated_at = utcnow()
@@ -3236,7 +3267,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     assistant_id = assistant.id
     try:
         return await _start_job(db, conv_id, body, owner_user_id, history, user_msg.id, assistant_id,
-                                sent_archives, guard)
+                                sent_archives, guard, resume=resume)
     except BaseException as e:
         # 発言を書いた後で失敗したら「生成中」のまま残さない（残ると、この会話の送信待ちも OpenCode も止まる。
         # レビュー指摘 2026-11-18）
@@ -3250,7 +3281,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
 
 
 async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: int | None, history: list[dict],
-                     user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO]) -> dict:
+                     user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO],
+                     *, resume: dict | None = None) -> dict:
 
     from app.models_mgmt.runtime_policy import get_policy, model_output_tokens
     from app.models_mgmt.runtime_provider import resolve_target
@@ -3287,22 +3319,31 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "code_research_depth": body.code_research_depth,
               "code_agent": body.code_agent if body.mode == "code" else "build",
               "code_team": bool(body.code_team and body.mode == "code"),
-              "plan": body.plan.model_dump() if body.plan is not None else None}
+              "plan": body.plan.model_dump() if body.plan is not None else None,
+              # 再起動からの再開の印（chat_resume.py）。回の途中の保存で meta へ残す
+              "resume_marker": (resume or {}).get("marker") if (resume or {}).get("reuse") else None}
     label = {"auto": "自動判定", "chat": "チャット生成", "web": "Web検索", "academic": "学術検索",
              "deep": "Deepサーチ", "research": "複合調査", "code": "OpenCode"}.get(body.mode, "生成")
     async def run(j: jobs.Job) -> dict:
         from app.alerts import chat_events
 
         started = time.monotonic()
+        from app.workflows import chat_resume
+
         try:
             result = await _run_chat_job(j, assistant_id, conv_id, history, params)
-        except Exception:
-            # 回が失敗して終わった（止めた・キャンセルは本人の操作なので知らせない）
-            await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
-                                    failed=True, seconds=time.monotonic() - started)
+        except BaseException as exc:
+            # 再起動（停止）の最中でなければ、再開の記録は要らない。最中なら残し、次の起動が再開を判断する
+            if not jobs.is_shutting_down():
+                await asyncio.to_thread(chat_resume.discard, assistant_id)
+            if isinstance(exc, Exception):
+                # 回が失敗して終わった（止めた・キャンセルは本人の操作なので知らせない）
+                await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
+                                        failed=True, seconds=time.monotonic() - started)
             raise
         finally:
             _latest_stats.pop(assistant_id, None)
+        await asyncio.to_thread(chat_resume.discard, assistant_id)
         await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
                                 failed=False, seconds=time.monotonic() - started)
         # 正常に終わったら、送信待ちの要望を送る（止めた・失敗したときは送らずに保留する）
@@ -3327,6 +3368,11 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
     # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
     db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
     db.commit()
+    # 再起動で中断されたら、次の起動が続きから再開できるように、この回の送り方を残す（本文・秘密は残さない）
+    from app.workflows import chat_resume
+
+    await asyncio.to_thread(chat_resume.save_record, assistant_id, conv_id=conv_id, user_message_id=user_message_id,
+                            owner_user_id=owner_user_id, body=body, resume=resume)
     return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating"}
 
 
@@ -3373,6 +3419,11 @@ from app.workflows.chat_queue import (  # noqa: E402,F401
 from app.workflows.chat_queue import router as _queue_router  # noqa: E402
 
 router.include_router(_queue_router)
+
+# ---- 再起動で中断した回の自動再開: chat_resume.py ----
+from app.workflows import chat_resume as _chat_resume  # noqa: E402
+
+router.include_router(_chat_resume.router)
 
 
 

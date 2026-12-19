@@ -1072,9 +1072,21 @@ export default function AssistantChat() {
       if (busy) return;
       try {
         const cid = await ensureConversation();
-        const res = await api<{ assistant_message_id: string; user_message_id?: string; job_id?: string }>(
-          `/chat/conversations/${cid}/opencode/resume`, { method: "POST", json: { message_id: msg.messageId } });
+        // 再起動で止まった回（確認待ち・上限）は、サーバーの resume-turn が OpenCode の続きからも、チャットの
+        // 「依頼をもう一度」も引き受ける。後者は同じ返答の枠を作り直す（新しい回を足さない）
+        const viaTurn = !!msg.autoResume || msg.answeredBy !== "code";
+        const res = await api<{ assistant_message_id: string; user_message_id?: string; job_id?: string; reused?: boolean }>(
+          viaTurn ? `/chat/conversations/${cid}/resume-turn` : `/chat/conversations/${cid}/opencode/resume`,
+          { method: "POST", json: { message_id: msg.messageId } });
         setBusy(true);
+        if (res.reused) {
+          ownRepliesRef.current.add(res.assistant_message_id);
+          setMessages((prev) => prev.map((m) => (m.messageId === msg.messageId
+            ? { ...m, content: "", streaming: true, persistStatus: "generating", jobId: res.job_id ?? null,
+                autoResume: { state: "resumed", manual: true, how: "rerun" } } : m)));
+          await streamMessage(res.assistant_message_id);
+          return;
+        }
         // 再開した回は「続きから」を引っ込める（サーバーも resumed を覚える。二重に再開させない）
         setMessages((prev) => prev.map((m) => (m.messageId === msg.messageId ? { ...m, resumed: true } : m)));
         ownRepliesRef.current.add(res.assistant_message_id);
@@ -1163,6 +1175,22 @@ export default function AssistantChat() {
     staleTime: 60_000,
   });
   const permissionMode: PermissionMode = permissionModeData?.mode ?? "auto";
+  // 更新・再起動で中断した回を自動で再開するか（利用者ごとの既定。サーバーに保存する。既定は入）
+  const { data: autoResumeData } = useQuery({
+    queryKey: ["chat-auto-resume"],
+    queryFn: () => api<{ enabled: boolean }>("/chat/auto-resume"),
+    staleTime: 60_000,
+  });
+  const autoResumeOn = autoResumeData?.enabled ?? true;
+  const changeAutoResume = async (enabled: boolean) => {
+    qc.setQueryData(["chat-auto-resume"], { enabled });
+    try {
+      await api("/chat/auto-resume", { method: "PUT", json: { enabled } });
+    } catch (e) {
+      show(e instanceof Error ? e.message : "保存できませんでした", "error");
+      await qc.invalidateQueries({ queryKey: ["chat-auto-resume"] });
+    }
+  };
   const canChangePermissionMode = can("settings.manage");
   const permissionChainRef = useRef<Promise<void>>(Promise.resolve());
   const changePermissionMode = async (mode: PermissionMode) => {
@@ -2225,6 +2253,15 @@ export default function AssistantChat() {
               <label className="flex min-h-11 min-w-0 items-center gap-2">
                 <input type="checkbox" checked={memFlags.no_save} onChange={(e) => void setMemFlag("no_save", e.target.checked)} className="h-5 w-5 shrink-0" />
                 <span className="min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-100">この会話を記憶に残さない</span>
+              </label>
+            </div>
+            <div data-auto-resume-setting className="min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-900 sm:col-span-2">
+              <label className="flex min-h-11 min-w-0 items-center gap-2">
+                <input type="checkbox" checked={autoResumeOn} onChange={(e) => void changeAutoResume(e.target.checked)} className="h-5 w-5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">更新・再起動の後に自動で再開する</span>
+                  <span className="block text-zinc-500 dark:text-zinc-400">止まった作業を続きから再開します。書き換えの途中だったときは確認します（全会話の設定）。</span>
+                </span>
               </label>
             </div>
             {effectiveMode === "deep" && (

@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-19 更新・再起動で中断した AI アシスタントの回を自動で再開する（feat/assistant-auto-resume）
+- 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、AI アシスタント上部の設定で選べるように」。
+- 原因: 返答は chat.completion の Job（メモリ上）。再起動で Job が消え、返答は「中断」（停止の合図）か「生成中のまま」（強制終了）で残り、続きを始める所が無かった（Job の resume= はチャットに付いていなかった。OpenCode の回の手動「続きから」だけあった）。
+- 作り（backend/app/workflows/chat_resume.py）: 回の開始時に送り方（本文・system を除く SendBody）を data/chat_resume/records/<返答 ID>.json へ残し、普通に終わる・止める・再起動と無関係に失敗したら消す。再起動の最中に終わった回だけが残る。起動 20 秒後に読み、利用者の設定（既定は入）に従って再開する。OpenCode の回は既存の「続きから」（同じセッションへ git/ToDo を確かめて残りを続ける）。チャット・調査は直前の発言をもう一度実行（同じ発言・同じ返答の枠。道具は読むだけ）。
+- 確認待ち: OpenCode の読むだけでない道具の実行中・許可/質問待ち、OpenCode への引き継ぎ・画像生成を済ませた回は自動では再開せず、会話に「止まりました。再開しますか」（POST /chat/conversations/{id}/resume-turn）。上限は同じ回 2 回（計画した更新の再起動は数えず、全体 6 回）。24 時間より古い・その後にやり取りが続いた回は自動では再開しない。
+- 設定: GET/PUT /chat/auto-resume（利用者ごと・data/chat_resume/prefs.json・監査 chat.auto_resume_setting）。画面は AI 設定の「更新・再起動の後に自動で再開する」。印は meta.auto_resume（「更新のため中断 → 自動で再開しました」）。
+- 守り: 再開は通常の送信（_start_send）を通るので、秘密の会話のローカル限定・OpenCode 拒否は元と同じ。記録に本文・秘密値は残さない。
+- 自動更新の待ち: chat.completion の Job は auto_update.job_reasons の「動いている Job」に含まれ、通常・強制どちらの自動更新も待つ（止まった回だけ安全網が閉じる）。手動更新・watchdog・クラッシュの再起動は待たないので、この再開が効く。変更なし。
+- 試験: backend test_chat_resume.py 9 件、E2E assistant-auto-resume.spec.ts（320px・1280px）。
 ## 2026-12-19 別の機械を「家のハブ（QnapHomeHub）の SwitchBot」で起こす（feat/node-wake-homehub）
 - 利用者「ゲーム用 PC は Wi-Fi だけで WoL では切った状態から起こせない。SwitchBot で電源ボタンを押して起こす」。ゲーム用 PC は一例で、どの機械・どのハブの機器にも使える形。
 - ハブのつなぎ（`models_mgmt/homehub.py`・設定に 1 回）: 宛先（http の LAN の住所。`nodes.validate_base_url` ＝ lan_allowed_hosts か loopback）と鍵（hh_…）。保存の前に `GET /api/devices` で鍵と機器の一覧を確かめ、通らなければ保存しない。鍵は暗号化して data/nodes.json の settings.homehub へ。画面・API・監査・ログへ出さない。API は `GET・PUT・DELETE /inference-nodes/homehub`・`POST /homehub/refresh`（settings.manage・監査 home_hub.*）。通信は `nodes.http_client`（egress の守り・リダイレクトを辿らない）。401・403・429・つながらない・時間切れは日本語の案内。
