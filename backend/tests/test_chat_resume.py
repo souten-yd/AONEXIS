@@ -106,21 +106,16 @@ def test_record_kept_only_for_interrupted_run(admin_client, monkeypatch):
     assert chat_resume.load_record(aid) is None     # 普通に終われば記録は残らない
 
 
-def test_enabled_reruns_same_request_without_duplicating_user_message(admin_client, monkeypatch):
+def test_enabled_holds_at_startup_until_manual_confirmation(admin_client, monkeypatch):
     from app.workflows import chat_resume
 
     seen: list = []
     _fake_done(monkeypatch, seen)
     conv, aid = _make_turn(admin_client)
     before = _count(conv)
-    assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "resumed"
-    for _ in range(100):
-        if _row(aid)[0] == "completed":
-            break
-        time.sleep(0.05)
-    status, meta = _row(aid)
-    assert status == "completed" and meta["auto_resume"]["state"] == "resumed" and meta["auto_resume"]["attempts"] == 1
-    assert seen[0]["last"] == "調べて" and _count(conv) == before     # 発言を重ねて作らない
+    assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "needs_confirm"
+    assert _row(aid)[0] == "interrupted" and not seen and _count(conv) == before
+    assert _row(aid)[1]["auto_resume"]["state"] == "needs_confirm"
 
 
 def test_disabled_leaves_interrupted(admin_client, monkeypatch):
@@ -137,13 +132,13 @@ def test_disabled_leaves_interrupted(admin_client, monkeypatch):
     assert _row(aid)[0] == "interrupted" and not seen and chat_resume.load_record(aid) is None
 
 
-def test_generating_left_by_a_hard_kill_is_resumed(admin_client, monkeypatch):
+def test_generating_left_by_a_hard_kill_holds(admin_client, monkeypatch):
     from app.workflows import chat_resume
 
     seen: list = []
     _fake_done(monkeypatch, seen)
     conv, aid = _make_turn(admin_client, status="generating")
-    assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "resumed"
+    assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "needs_confirm"
 
 
 def test_side_effect_in_progress_waits_for_confirmation(admin_client, monkeypatch):
@@ -160,10 +155,10 @@ def test_side_effect_in_progress_waits_for_confirmation(admin_client, monkeypatc
         {"id": "t1", "name": "bash", "status": "running"}]})
     assert dict(_run(chat_resume.resume_after_startup(0)))[aid] == "needs_confirm"
     assert not called and _row(aid)[1]["auto_resume"]["state"] == "needs_confirm"
-    # 読むだけの道具の途中なら、続きから再開する
+    # 読むだけに見えても、現在のセッションを検証するまでは自動再開しない
     conv2, aid2 = _make_turn(admin_client, mode="code", meta={"mode": "code", "tools": [
         {"id": "t1", "name": "read", "status": "running"}, {"id": "t2", "name": "edit", "status": "completed"}]})
-    assert dict(_run(chat_resume.resume_after_startup(0)))[aid2] == "resumed" and called == [1]
+    assert dict(_run(chat_resume.resume_after_startup(0)))[aid2] == "needs_confirm" and not called
 
 
 def test_chat_turn_that_already_handed_off_waits(admin_client, monkeypatch):
@@ -243,6 +238,24 @@ def test_sweep_closes_orphan_only_after_two_sightings_and_ends_running_tools(adm
     assert saved["tools"][0]["status"] == "failed" and saved["permissions"][0]["status"] == "expired"
 
 
+def test_periodic_sweep_holds_recorded_turn_after_two_sightings(admin_client, monkeypatch):
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_resume
+
+    seen: list = []
+    _fake_done(monkeypatch, seen)
+    chat_resume._orphan_seen.clear()
+    _, aid = _make_turn(admin_client, status="generating")
+    with SessionLocal() as db:
+        db.get(ChatMessage, aid).job_id = "deadjob00003"
+        db.commit()
+    assert aid not in dict(_run(chat_resume.sweep_orphans()))
+    assert _row(aid)[0] == "generating" and not seen
+    assert dict(_run(chat_resume.sweep_orphans()))[aid] == "needs_confirm"
+    assert _row(aid)[0] == "interrupted" and not seen
+
+
 def test_startup_sweep_closes_at_once_and_hands_record_to_resume(admin_client, monkeypatch):
     from app.workflows import chat_resume
 
@@ -256,12 +269,9 @@ def test_startup_sweep_closes_at_once_and_hands_record_to_resume(admin_client, m
         db.get(ChatMessage, aid).job_id = "deadjob00002"
         db.commit()
     results = dict(_run(chat_resume.sweep_orphans(confirm=False)))
-    assert results[aid] == "resumed"
-    for _ in range(100):
-        if _row(aid)[0] == "completed":
-            break
-        time.sleep(0.05)
-    assert _row(aid)[0] == "completed"
+    assert results[aid] == "needs_confirm"
+    assert _row(aid)[0] == "interrupted" and not seen
+
 
 
 def test_live_job_is_not_an_orphan(admin_client):

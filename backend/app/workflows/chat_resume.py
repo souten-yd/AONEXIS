@@ -1,26 +1,8 @@
-"""再起動（更新・停止）で中断した AI アシスタントの回を、起動後に自動で再開する（2026-12-19 利用者の依頼）。
+"""AI アシスタントの中断を整理し、利用者が続けられるようにする。
 
-何が止まっていたか: AI アシスタントの 1 回の返答は chat.completion の Job（メモリ上）で動く。ControlDeck が
-再起動すると Job は消え、返答は「中断」（停止の合図で止まったとき）か「生成中のまま」（強制終了のとき）で残る。
-Job の自動再開（jobs/service.py の resume=）はチャットの Job には付いておらず、誰も続きを始めなかった。
-
-作り（既存の仕組みの再利用）
-- 回を始めるとき、送り方（SendBody から本文を除いたもの）を data/chat_resume/records/<返答の ID>.json に残す
-  （chat_persist._start_job）。回が終わった・止めた・再起動と無関係に失敗した、のどれでも消す（discard）。
-  再起動の最中に終わった回だけが残る = 残っている記録は「再起動で中断した回」。
-- 起動後（START_DELAY 秒のあと）に resume_after_startup が記録を読み、利用者の設定（既定は入）に従って再開する。
-  - OpenCode の回（mode=code）: 既存の「続きから」（chat_persist.resume_opencode_turn）。同じセッションへ
-    「git log・git status と ToDo を確かめて残りを続けて」と送るので、済んだ操作を二重に実行しない。
-  - それ以外（チャット・調査）: 続きから出来ないので、直前の利用者の発言をもう一度実行する（同じ発言・同じ返答の枠。
-    発言を重ねて作らない）。道具は読むだけ（検索・資料・ページの読み取り）なので二重に実行しても副作用は無い。
-  - 副作用のある操作の途中（OpenCode の書き換え・コマンド・許可待ち、OpenCode への引き継ぎ・画像生成を済ませた回）は
-    自動では再開せず、会話に「止まりました。再開しますか」を出して利用者の確認を待つ（POST .../resume-turn）。
-- 回数の上限: 同じ回は自動で 2 回まで（MAX_AUTO_ATTEMPTS）。計画した更新の再起動は数えない（jobs と同じ扱い。
-  ただし全体で MAX_TOTAL まで）。上限なら止めて、確認を待つ。
-- 印: 中断した返答の meta.auto_resume（state=resumed / needs_confirm / gave_up）。画面が短い一行で出す。
-- 守る資料・送り先の決まりは元の送信と同じ道（chat_persist._start_send）を通るので変わらない（秘密の会話はローカルへ落ち、
-  OpenCode へは行かない）。記録に本文・秘密値は残さない。
-- 設定: 利用者ごとの「更新・再起動の後に自動で再開する」。サーバーに保存する（data/chat_resume/prefs.json）。
+起動時と定期見回りは孤立した応答を中断として整理する。
+保存された記録だけで処理を再開せず、利用者の確認と認可がある
+POST .../resume-turn の経路に限定する。既存の設定・記録形式は維持する。
 """
 from __future__ import annotations
 
@@ -254,7 +236,7 @@ def _ctx(rec: dict, marker: dict, *, reuse: bool, attempts: int, total: int) -> 
 
 async def _run_resume(db: Session, row: ChatMessage, rec: dict | None, owner: User, *, marker: dict,
                       attempts: int, total: int) -> dict:
-    """1 つの回を再開する（自動・利用者の確認のどちらも）。戻り値は send と同じ形。"""
+    """利用者の確認後に 1 つの回を再開する。戻り値は send と同じ形。"""
     meta = cp._meta_of(row)
     mode = str((rec or {}).get("body", {}).get("mode") or meta.get("mode") or "chat")
     if mode == "code" or meta.get("mode") == "code":
@@ -276,8 +258,8 @@ async def _run_resume(db: Session, row: ChatMessage, rec: dict | None, owner: Us
                                 resume=_ctx(rec, marker, reuse=True, attempts=attempts, total=total))
 
 
-async def _handle(rec: dict, planned: bool) -> str:
-    """1 件の記録を判断して再開する。戻り値は結果の短い語（試験・ログ用）。"""
+async def _handle(rec: dict) -> str:
+    """1 件の記録を判断し、確認なしには再開しない。戻り値は結果の短い語（試験・ログ用）。"""
     assistant_id = rec["assistant_id"]
 
     def read() -> dict | None:
@@ -322,64 +304,23 @@ async def _handle(rec: dict, planned: bool) -> str:
         await asyncio.to_thread(discard, assistant_id)
         return "off"            # 設定が切: interrupted のまま（印も付けない）
 
-    mode = str((rec.get("body") or {}).get("mode") or state["meta"].get("mode") or "chat")
-    attempts, total = int(rec.get("attempts") or 0), int(rec.get("total") or 0)
-    base = {"at": _now_iso(), "attempts": attempts}
+    # Fail closed at the shared background entry. There is no authenticated current
+    # request here and saved mode/tool metadata cannot establish replay safety.
+    # Preserve the interruption and the existing explicit, permission-checked route.
+    attempts = int(rec.get("attempts") or 0)
+    total = int(rec.get("total") or 0)
+    marker = {"at": _now_iso(), "attempts": attempts, "state": "needs_confirm",
+              "reason": "中断した作業の内容を確認してから再開してください"}
     if attempts >= MAX_AUTO_ATTEMPTS or total >= MAX_TOTAL:
-        await asyncio.to_thread(_set_marker, assistant_id, {**base, "state": "gave_up",
-                                "reason": f"自動の再開を {attempts} 回試しても止まったので、止めました"})
-        await asyncio.to_thread(_mark_handled, rec)
-        return "gave_up"
-    safe, reason = classify(mode, state["meta"])
-    if not safe:
-        await asyncio.to_thread(_set_marker, assistant_id, {**base, "state": "needs_confirm", "reason": reason})
-        await asyncio.to_thread(_mark_handled, rec)
-        return "needs_confirm"
-
-    marker = {**base, "state": "resumed", "attempts": attempts + 1, "how": "continue" if mode == "code" else "rerun"}
-
-    def load_owner() -> User | None:
-        with SessionLocal() as db:
-            user = db.get(User, owner_id)
-            if user is not None:
-                db.expunge(user)
-            return user
-
-    owner = await asyncio.to_thread(load_owner)
-    if owner is None or not getattr(owner, "enabled", True):
-        await asyncio.to_thread(discard, assistant_id)
-        return "no_owner"
-    try:
-        with SessionLocal() as db:
-            await _run_resume(db, _row_snapshot(db, assistant_id), rec, owner, marker=marker,
-                              attempts=attempts + (0 if planned else 1), total=total + 1)
-            audit.record(db, "chat.auto_resume", username="system", resource_type="conversation",
-                         resource_id=rec["conv_id"], metadata={"message_id": assistant_id, "mode": mode,
-                                                               "attempt": attempts + 1})
-    except cp.ChatUpdateBusy:
-        return "busy"           # 更新の最中。次の起動まで記録を残す
-    except HTTPException as exc:
-        await asyncio.to_thread(_set_marker, assistant_id, {**base, "state": "needs_confirm", "reason": str(exc.detail)[:200]})
-        await asyncio.to_thread(_mark_handled, rec)
-        return "needs_confirm"
-    except Exception:  # noqa: BLE001 - 1 件の失敗で他の再開を止めない
-        logger.exception("再起動からの自動再開に失敗しました")
-        await asyncio.to_thread(_set_marker, assistant_id, {**base, "state": "needs_confirm",
-                                "reason": "自動で再開できませんでした"})
-        await asyncio.to_thread(_mark_handled, rec)
-        return "failed"
-    return "resumed"
-
-
-def _row_snapshot(db: Session, message_id: str) -> ChatMessage:
-    row = db.get(ChatMessage, message_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="メッセージが見つかりません")
-    return row
+        marker["state"] = "gave_up"
+        marker["reason"] = "自動再開の上限に達しました。内容を確認してから再開してください"
+    await asyncio.to_thread(_set_marker, assistant_id, marker)
+    await asyncio.to_thread(_mark_handled, rec)
+    return marker["state"]
 
 
 async def resume_after_startup(delay: float | None = None) -> list[tuple[str, str]]:
-    """起動の後に裏で、再起動で中断した回を再開する（lifespan が task として起こす。起動は待たせない）。"""
+    """起動の後に裏で、再起動で中断した回を整理する（lifespan が task として起こす。起動は待たせない）。"""
     await asyncio.sleep(START_DELAY_SECONDS if delay is None else delay)
     try:
         records = await asyncio.to_thread(list_records)
@@ -389,18 +330,12 @@ async def resume_after_startup(delay: float | None = None) -> list[tuple[str, st
     if not records:
         await _startup_sweep()
         return []
-    from app.maintenance.restarts import planned_update_restart
-
-    planned = planned_update_restart()
     results: list[tuple[str, str]] = []
     for rec in records:
         try:
-            results.append((rec["assistant_id"], await _handle(rec, planned)))
+            results.append((rec["assistant_id"], await _handle(rec)))
         except Exception:  # noqa: BLE001
             logger.exception("再起動からの再開の判断に失敗しました")
-    done = [r for r in results if r[1] == "resumed"]
-    if done:
-        logger.info("再起動で中断した AI アシスタントの回を %d 件、自動で再開しました", len(done))
     await _startup_sweep()
     return results
 
@@ -432,7 +367,7 @@ def _find_and_settle_orphans(only_ids: set[str] | None) -> list[str]:
 
 
 async def sweep_orphans(*, confirm: bool = True) -> list[tuple[str, str]]:
-    """孤立した generating の発言を interrupted として締め、再開の記録があれば自動の再開の流れへ渡す。
+    """孤立した generating の発言を interrupted として締め、再開の記録があれば利用者の確認待ちにする。
 
     confirm=True（定期の見回り）は、2 回続けて孤立していた発言だけ締める。起動直後は Job がメモリに 1 つも無いので
     confirm=False で、見つけたその場で締める。再開の記録が無い発言（記録を始める前の版の回など）は締めるだけ。"""
@@ -447,7 +382,7 @@ async def sweep_orphans(*, confirm: bool = True) -> list[tuple[str, str]]:
             results.append((message_id, "closed"))
             continue
         try:
-            results.append((message_id, await _handle(rec, False)))
+            results.append((message_id, await _handle(rec)))
         except Exception:  # noqa: BLE001 - 1 件の失敗で他を止めない
             logger.exception("孤立した発言の再開の判断に失敗しました")
             results.append((message_id, "error"))

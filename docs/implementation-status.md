@@ -21,6 +21,11 @@
 - 「止める」は会話の生成全体（ジョブの cancel）を止め、stop_children で子も止まる。子だけを止める道は未実装（OpenCode v2 の POST /api/session/{子}/interrupt は chat_server.interrupt で使える）。当面、ボタンを「会話ごと止める」にし、親の作業も止まると文に書いた。
 - 試験: backend test_opencode_chat_server.py（背景の子は completed を流さず last_active_at が単調）、frontend/src/features/workflows/openCodeToolMerge.test.mjs（node --test。古い値・無い値・終わった後の running）。E2E assistant-live-status.spec.ts のボタン名を更新。
 
+## AI アシスタントの中断を自動実行せず確認待ちにする
+- 起動時と定期点検で、再開可能な中断を確認待ちにする。復旧処理だけでは生成・ツール実行を呼ばない。設定がオフなら確認を追加しない。過去の再開記録は変更しない。
+- 既存の認証・権限で守られる手動「再開する」と設定 API の形は維持。既定のバックグラウンド復旧を止める変更で、手動の再開方法や他のジョブの復旧は変更しない。
+- 下記の旧実装で説明している自動実行は、この変更によって AI アシスタントの背景復旧では行わない。
+
 ## 2026-12-19 更新・再起動で中断した AI アシスタントの回を自動で再開する（feat/assistant-auto-resume）
 - 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、AI アシスタント上部の設定で選べるように」。
 - 原因: 返答は chat.completion の Job（メモリ上）。再起動で Job が消え、返答は「中断」（停止の合図）か「生成中のまま」（強制終了）で残り、続きを始める所が無かった（Job の resume= はチャットに付いていなかった。OpenCode の回の手動「続きから」だけあった）。
