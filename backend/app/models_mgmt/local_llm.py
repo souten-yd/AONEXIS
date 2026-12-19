@@ -202,6 +202,10 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
     if item is None:
         return False
     if not item.get("loaded"):
+        from app.models_mgmt import node_only
+
+        if node_only.is_on(alias):
+            return False        # 「この PC では動かさない」: 要求による自動起動をしない（別の機械のノードへ回す）
         # Add-on へ GPU を貸している間は起こさない。生成中の隣へ載ると両方落ちる。
         from app.models_mgmt.resource_provider import provider
 

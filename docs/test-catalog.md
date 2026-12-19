@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 480 ファイル、5576 テスト（目的の未記入 7 ファイル）
-- E2E: 224 spec、587 テスト
+- backend: 482 ファイル、5605 テスト（目的の未記入 7 ファイル）
+- E2E: 226 spec、589 テスト
 
 ## backend（backend/tests）
 
@@ -986,6 +986,26 @@
 - `test_reference_registry_uses_short_base36_ids_and_deduplicates`
 - `test_send_expands_only_explicitly_requested_references`
 - `test_reference_parser_accepts_compact_user_notation`
+
+### backend/tests/test_chat_resume.py
+
+目的: AI アシスタント: 再起動（更新）で中断した回を、起動後に自動で再開する（2026-12-19 利用者の依頼）。 目的: 更新の後、動いていた AI アシスタントの回が止まったまま残っていた。設定（既定は入）が入なら起動後に再開し、 切なら interrupted のまま。副作用のある操作の途中は確認待ち、同じ回は自動で 2 回まで、済んだ道具は二重に実行しない （OpenCode は続きから・チャットは読むだけの道具なので発言をもう一度実行）。 根拠: 実機の観察（更新の再起動で chat.completion の Job が消え、返答が interrupted / generating のまま残る）。
+
+- `test_setting_defaults_on_and_is_saved`
+- `test_record_kept_only_for_interrupted_run`
+- `test_enabled_reruns_same_request_without_duplicating_user_message`
+- `test_disabled_leaves_interrupted`
+- `test_generating_left_by_a_hard_kill_is_resumed`
+- `test_side_effect_in_progress_waits_for_confirmation`
+- `test_chat_turn_that_already_handed_off_waits`
+- `test_attempt_limit_gives_up_and_user_can_resume`
+- `test_later_conversation_is_not_resumed`
+- `test_sweep_closes_orphan_only_after_two_sightings_and_ends_running_tools`
+- `test_startup_sweep_closes_at_once_and_hands_record_to_resume`
+- `test_live_job_is_not_an_orphan`
+- `test_job_less_young_message_gets_grace`
+- `test_send_to_code_conversation_with_dead_job_is_not_refused` — OpenCode の会話に generating があっても Job が死んでいれば断らず締める。生きていれば今までどおり断る。
+- `test_checkpoint_does_not_resurrect_settled_message_and_job_end_settles_leftover`
 
 ### backend/tests/test_chat_tools.py
 
@@ -4212,6 +4232,22 @@
 - `test_unconfigured_policy_synthesizes_builtin_library` — 未設定環境では従来の data_dir/models/gguf が既定になる（後方互換）。
 - `test_library_api_routes`
 
+### backend/tests/test_model_node_only.py
+
+目的: モデルごとの設定「この PC では動かさない（別の機械のノードだけで使う）」。 目的: (1) 入のモデルは、ゲートウェイの振り分けがこの PC のインスタンスを候補に入れず、自動でも載せない（local_llm.ensure_ready が起こさない）こと (2) ノードがゲーム中・外れている・持っていないとき、この PC へ落ちずに 503 + Retry-After（あとで再試行）を返すこと (3) ノードの枠（並列数）が埋まっているときは、断らず枠が空くまで待つこと（上限を超えたら 503 + Retry-After） (4) 切（既定）のモデルは今までどおり（ノードが外れたらこの PC へ落ちる）こと。守る資料（is_hand）の決まりは変えないこと (5) Add-on 用 AI（TaleForge など）も、この PC の受け入れ・起動を通さずノードへ回り、来歴にどのノードが答えたかが入ること 根拠: 2026-12-20 利用者「ゲーム PC 側へ委譲したい。メイン PC（推論 PC）は別で使いたい」。従来はノードが外れると推論 PC で Strata を自動で載せ、 GPU を使っていた。Add-on 用 AI は実インスタンスを直に叩くため、ノードがあっても通らなかった。 対象: feature:ai-gateway, api:PUT /api/v1/models/node-only/{alias}, file:backend/app/models_mgmt/node_only.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。
+
+- `test_off_keeps_local_as_fallback_and_on_removes_it`
+- `test_on_never_falls_back_to_local_when_node_is_gaming_or_down`
+- `test_on_without_any_node_is_503_not_local`
+- `test_dispatch_goes_to_node_and_busy_answer_is_retry_later_not_local`
+- `test_full_slots_wait_for_a_free_slot_then_go`
+- `test_full_slots_over_the_wait_limit_is_503_retry_after`
+- `test_off_does_not_wait_on_full_slots`
+- `test_ensure_ready_does_not_start_a_node_only_model`
+- `test_internal_generation_goes_through_gateway_for_node_only`
+- `test_api_toggle_validates_audits_and_lists`
+- `test_addon_ai_goes_to_hand_node_with_provenance_and_waits_503_when_gaming`
+
 ### backend/tests/test_model_paths_bounds.py
 
 目的: 登録前の読み取り（model_paths）が読む量・件数・型・子の symlink を厳密に守ることの試験。 目的: 新規選択の検証と登録前の読み取り（app/models_mgmt/model_paths.py）が、細工した・ 壊れたファイル・フォルダで長く回ったり、選んだフォルダの外を実体として読んだりしないこと。 量・件数・型の上限と、子（フォルダの中のファイル）の symlink の拒否を確かめる。 inspect は同期 endpoint の threadpool で動くので、1 件が長く止まると他の要求まで遅れる。 根拠: Nexarch #20（2026-11-28）のレビュー残件（P1）。 - config.json が子 symlink でもそのまま開いていた（resolve したフォルダの外を読める）。 - フォルダの大きさの走査（glob・stat）に件数の上限が無く、symlink も追いかけていた。 - GGUF の文字列配列は件数（count）だけのループで、総読取の上限が各要素の間に効いて いなかった（大きなファイルで長時間止められた）。 - .rad と config.json は名前だけで形式を認定していた。 同じ観点の既存の試験は test-catalog で探して無いことを確認した（test_runtime_catalog.py は 正しい入力の読み取りと、選択のルートの外・上位の symlink の拒否だけを確かめている）。
@@ -4996,7 +5032,10 @@
 - `test_switching_agent_also_switches_the_session_model_to_the_role` — 役割ごとのモデル: プランへ切り替えたら計画のモデル、ビルドへ戻したら開発のモデルへ、セッションのモデルも切り替える。
 - `test_child_activity_is_stamped_on_the_running_task_row_at_most_every_ten_seconds` — 目的: 裏の子エージェントが動いている印（最後に動いた時刻）を道具の行に載せ、送りすぎない。
 - `test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity` — 目的: task の道具の行に、係のモデル（設定の agents.<係>.model）と子の最後に動いた時刻が付く。
+- `test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active` — 目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
+- `test_child_activity_never_moves_last_active_backwards` — 目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。
 - `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
+- `test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt` — 目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -8065,6 +8104,12 @@
 - ?ask= puts the question in the composer of a new conversation and does not send it (${width}px)
 - ?ask= is cut at the length limit
 
+### frontend/e2e/assistant-auto-resume.spec.ts
+
+目的: 目的: AI アシスタントの上部の設定に「更新・再起動の後に自動で再開する」のスイッチがあり、切り替えがサーバーへ保存されること。 再起動で中断して自動で再開した回に「更新のため中断 → 自動で再開しました」の印が出ること。副作用の途中で止めた回は 「止まりました。再開しますか」と確認を待ち、押すと再開の API を呼ぶこと。320px と PC 幅ではみ出さないこと。 根拠: 2026-12-19 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、上部の設定で選べるように」。 API・WebSocket は模擬する（LLM を動かさない）。
+
+- auto resume setting, marker and confirm card (${width}px)
+
 ### frontend/e2e/assistant-chat-list-workspace-badge.spec.ts
 
 目的: 目的: 会話の一覧に、作業場を使う OpenCode の会話の状態の小さな印（作業中・質問待ち・完了・中断）が出る。 作業場を使わない会話には印が無い。320px でも題が読め（横にはみ出さない）、ライト・ダークで印が読める。 根拠: 2026-11-23 ROADMAP「AI 開発環境の UX 改善」U9。Project Lab の作業場の一覧（#560）と同じ API （/opencode/workspaces/progress）・中断は #561 の interrupted を使う。API は page.route で模擬する。
@@ -8879,6 +8924,12 @@
 目的: モデルの表示名: Models の個別設定で名前を付けると、一覧の名前が変わる。ゲートウェイでの名前（alias）は変えない。 根拠: 2026-11-21 利用者「モデルが同じ名前になるので分かりにくい。任意の名前に変えれるようにしたい」。 検証用インスタンスには Strata のモデルが無いので、一覧と登録の応答だけ差し替える（表示名の保存は本物の API）。 */
 
 - Models: 表示名を付ける
+
+### frontend/e2e/model-node-only.spec.ts
+
+目的: モデルごとの「この PC では動かさない（別の機械だけで使う）」: エキスパートで開き、入にすると一覧に札が付く。入のときはエキスパートが切でも設定が見える。 根拠: 2026-12-20 利用者「ゲーム PC 側へ委譲したい。メイン PC（推論 PC）は別で使いたい」。 検証用インスタンスには Strata のモデルが無いので、一覧・登録・node-only の応答を差し替える（模擬）。 */
+
+- Models: この PC では動かさない（${width}px）
 
 ### frontend/e2e/models-catalog-polish.spec.ts
 
@@ -9695,8 +9746,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 704・試験 6163・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
-- 対象が消えた試験（統廃合の候補）: 44 件
+- 試験ファイル 708・試験 6194・目的の未記入 3（ラベル無しの従来の説明 198・対象を書いていない 437）
+- 対象が消えた試験（統廃合の候補）: 45 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9714,6 +9765,7 @@
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -9752,7 +9804,7 @@
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 61 |
+| `assistant` | 7 | 62 |
 | `auth-access` | 16 | 58 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
@@ -9762,10 +9814,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 67 |
-| `llm-gateway` | 6 | 9 |
+| `llm-gateway` | 6 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 110 |
+| `models` | 19 | 112 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9774,7 +9826,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 108 |
+| `self-update` | 4 | 109 |
 | `settings` | 2 | 16 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9782,7 +9834,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 62 |
+| `workflows` | 35 | 63 |
 
 試験の無い機能: `memory`
 

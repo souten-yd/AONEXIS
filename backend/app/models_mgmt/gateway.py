@@ -292,7 +292,9 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
         return base, model
     from app.models_mgmt import nodes as inference_nodes
 
-    if model and inference_nodes.has_remote_alias(model) and not _local_has(model):
+    from app.models_mgmt import node_only
+
+    if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
     instance = resolve_instance(model)
@@ -1098,15 +1100,7 @@ async def _gateway_chat(request: Request):
         # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
         await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     intent = node_router.intent_of(request)
-    try:
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
-    except HTTPException:
-        # 持っているのが asleep（応答なし・起こせる）ノードだけのとき、auto_wake が入なら Wake-on-LAN で起こして待ってから振り直す。
-        # 他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、ここへ来ない
-        asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
-        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep, confidential=confidential):
-            raise
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
+    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class)
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)

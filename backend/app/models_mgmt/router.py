@@ -192,6 +192,36 @@ def put_display_name(runtime: str, alias: str, body: DisplayNameBody, request: R
     return {"runtime": runtime, "alias": alias, "name": name}
 
 
+class NodeOnlyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+@router.get("/node-only")
+def get_node_only(user: User = Depends(require_permission("workflows.run"))):
+    """「この PC では動かさない（別の機械のノードだけで使う）」が入のモデル名の一覧（models_mgmt/node_only.py）。"""
+    from app.models_mgmt import node_only
+
+    return {"aliases": node_only.aliases()}
+
+
+@router.put("/node-only/{alias}")
+def put_node_only(alias: str, body: NodeOnlyBody, request: Request,
+                  user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    """モデルごとに「この PC では動かさない」を入／切にする。入のモデルはゲートウェイがこの PC へ回さず、自動でも載せない。"""
+    from app.models_mgmt import local_llm, node_only
+
+    if local_llm.find(alias) is None:
+        raise HTTPException(status_code=404, detail="登録されたモデルではありません")
+    try:
+        node_only.set_flag(alias, body.enabled)
+    except node_only.NodeOnlyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "model.node_only", user=user, resource_type="model", resource_id=alias, request=request,
+                 metadata={"enabled": body.enabled})
+    return {"alias": alias, "enabled": body.enabled}
+
+
 @router.get("/providers/{provider_id}/models")
 async def provider_models(provider_id: str, user: User = Depends(require_permission("workflows.run"))):
     from app.models_mgmt import provider_adapters

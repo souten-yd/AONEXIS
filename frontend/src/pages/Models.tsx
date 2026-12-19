@@ -1,6 +1,7 @@
 /** LLMモデル管理。runtime選択、取得/登録、ロード、モデル個別設定を一つの画面に統合する。
  * 取得・ローカル登録はサーバー側ジョブで実行され、ブラウザを閉じても継続する。 */
 import { DisplayNameField } from "../features/models/DisplayNameField";
+import { NodeOnlyField, useNodeOnlyAliases } from "../features/models/NodeOnlyField";
 import { useEffect, useState } from "react";
 import { CTX_PRESETS, CopyText, FileName, LifecycleAlwaysOn, ModelStatusSummary, ThinkingDefaults, PresetOrCustom, SettingsGroup, SheetActions, Toggle, primaryButton, secondaryButton } from "../features/models/formControls";
 import { Link, useSearchParams } from "react-router-dom";
@@ -282,6 +283,7 @@ export default function ModelsPage() {
   const [reordering, setReordering] = useState(false);
   const [swapConfirm, setSwapConfirm] = useState<{ id: string; running: string } | null>(null);
   const expert = useExpert();
+  const nodeOnly = useNodeOnlyAliases();
 
   const { data: runtimeEnv } = useQuery({ queryKey: ["runtime-environment"], queryFn: () => api<RuntimeEnvironment>("/models/runtime-environment") });
   const selectedRuntime = runtimeEnv?.policy.selected_runtime ?? "llama.cpp";
@@ -520,6 +522,12 @@ export default function ModelsPage() {
                     {shared && (
                       <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                         :{endpoint!.port} 共有
+                      </span>
+                    )}
+                    {nodeOnly.includes(id) && (
+                      <span title="この PC では動かさない（別の機械のノードだけで使う）" data-node-only-badge
+                        className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                        別の機械だけ
                       </span>
                     )}
                     {m.update_available && (
@@ -1029,7 +1037,7 @@ function LlamaDetailSheet({ alias, onClose }: { alias: string; onClose: () => vo
   return (
     <BottomSheet title={`${alias} · 個別設定`} onClose={onClose} wide>
       {!instance ? <p className="text-xs text-zinc-400">読み込み中...</p> : (<>
-        <div className="mb-3"><DisplayNameField runtime="llama.cpp" alias={alias} /></div>
+        <div className="mb-3 space-y-3"><DisplayNameField runtime="llama.cpp" alias={alias} /><NodeOnlyField alias={alias} /></div>
         <div className="mb-3"><ModelStatusSummary running={!!instance.loaded} rows={[
           ["ランタイム", `llama.cpp${st?.backend ? ` / ${BACKEND_LABEL[st.backend] ?? st.backend}` : ""}`],
           ["モデル", <FileName path={instance.model_path} />],
@@ -1970,6 +1978,7 @@ function StrataDetailSheet({ alias, onClose }: { alias: string; onClose: () => v
   return <BottomSheet title={`${alias} · 個別設定`} onClose={onClose} wide>
     {item ? <div className="space-y-3">
       <DisplayNameField runtime="strata" alias={alias} />
+      <NodeOnlyField alias={alias} />
       <ModelStatusSummary running={!!item.loaded} lockedNote={item.loaded ? "稼働中は「起動と停止」と「思考」だけ変更できます。ほかはアンロードしてから変更してください。" : undefined} rows={[
         ["ランタイム", "Strata"],
         ["モデル", item.model_path ? <FileName path={item.model_path} /> : `${item.family} / ${item.model}（初回ロード時に取得）`],

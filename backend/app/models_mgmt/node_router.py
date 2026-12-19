@@ -8,7 +8,9 @@
 失敗は**ストリームの開始前だけ**次の候補へ回す。クライアントへ送り始めた後に切れたら再送せず、「中断」を返して終える。
 busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒を待たずに即座にそのノードを外す。
 
-この機械（local）は候補の 1 つ。先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
+この機械（local）は候補の 1 つ。ただしモデルが「この PC では動かさない」（node_only）なら候補に入れない。ノードが全部使えない・
+枠が埋まったまま待ち切れないときは 503 + Retry-After（あとで再試行）を返し、この機械へは落とさない・自動で載せない。
+先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
 （この機械の「呼ばれたらロードする」動きは変えない）。守る資料の仕事で手元の候補が全部落ちていたら、クラウドへ逃がさず失敗させる。
 """
 from __future__ import annotations
@@ -27,12 +29,14 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.models_mgmt import nodes
+from app.models_mgmt import node_only, nodes
 
 logger = logging.getLogger("control_deck.models.node_router")
 _audit_log = logging.getLogger("control_deck.audit")
 
 INTENT_HEADER = "x-llm-intent"
+NODE_ONLY_WAIT_S = 120.0                 # node_only のモデルで、ノードの枠が空くまで待つ上限（超えたら 503 + Retry-After）
+NODE_ONLY_POLL_S = 0.25
 LOCAL_SWITCH_COST_MS = 30000.0           # この機械で未ロードのモデルを起こす費用の見積り（既存の「呼ばれたらロード」）
 DEFAULT_SWITCH_COST_MS = 30000.0
 _ABORT_RE = re.compile(rb'"(?:code|type)"\s*:\s*"(node_busy|node_aborted)"')
@@ -189,8 +193,12 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
     if role == "llm" and (not model or model == "auto"):
         return None
     serving = nodes.nodes_serving(model) if role == "llm" else nodes.nodes_serving_role(model, role)
-    local = _local_role_candidate(model, role)
+    only_nodes = role == "llm" and node_only.is_on(model)      # 「この PC では動かさない」: この機械の候補を作らない
+    local = None if only_nodes else _local_role_candidate(model, role)
     if not serving:
+        if only_nodes:
+            raise HTTPException(status_code=503, detail=f"モデル {model} は別の機械でだけ使う設定ですが、持っているノードがありません",
+                                headers={"Retry-After": "30"})
         return None
     if role == "embedding" and expect_dim:
         # 次元の違うノードへは振らない（索引のベクトルが壊れる）。申告が無い（0）ものは返ってきた長さで確かめる
@@ -243,9 +251,36 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
             _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
             raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
                                 headers={"Retry-After": "30"})
+        suffix = "。この PC へは回しません（別の機械だけで使う設定）。あとで再試行してください" if only_nodes else ""
         raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードが使えません"
-                                                     f"（{excluded_unhealthy} 台が外れています）", headers={"Retry-After": "30"})
+                                                     f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
     return order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
+
+
+async def plan_with_wake(model: str, intent: str, confidential: bool, data_class: str = "") -> list[Candidate] | None:
+    """plan_sync に、asleep（応答なし・起こせる）ノードだけが持つモデルを Wake-on-LAN で起こして待ってから振り直す処理を足したもの
+    （ゲートウェイと Add-on 用 AI が同じ入口を使う）。他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、起こすのは最後の手段。"""
+    try:
+        return await asyncio.to_thread(plan_sync, model, intent, confidential, data_class)
+    except HTTPException:
+        asleep = await asyncio.to_thread(nodes.asleep_nodes, model)
+        if not asleep or not await wake_asleep(model, asleep, confidential=confidential):
+            raise
+        return await asyncio.to_thread(plan_sync, model, intent, confidential, data_class)
+
+
+async def _wait_for_slot(node: dict, model: str) -> None:
+    """node_only のモデルだけ: ノードの枠（並列数）が埋まっているあいだ待つ。断って再試行させるより、空き次第すぐ流す方が速い
+    （枠を超えて送るとノード側の待ちになり、時間切れ・中断の原因になる）。待っているあいだにノードが外れたら _Retry、上限を超えたら 503。
+    最後の確認から _relay の inflight 加算までの間に await は無いので、同時の要求が同じ枠を取り合うことはない。"""
+    deadline = time.monotonic() + NODE_ONLY_WAIT_S
+    while nodes.slots_busy(node) >= nodes.slots_total(node):
+        if not nodes.is_available(node):
+            raise _Retry
+        if time.monotonic() >= deadline:
+            raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードの枠が埋まっています。あとで再試行してください",
+                                headers={"Retry-After": "10"})
+        await asyncio.sleep(NODE_ONLY_POLL_S)
 
 
 async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *, confidential: bool):
@@ -256,6 +291,8 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
             _record(model=model, chosen=nodes.LOCAL_ID, confidential=confidential)
             return None
         try:
+            if node_only.is_on(model):
+                await _wait_for_slot(cand.node, model)
             response = await _relay(cand.node, payload)
         except _Retry:
             _record(model=model, skipped=cand.id, confidential=confidential)
@@ -263,6 +300,8 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
         _last_node[model] = cand.id
         nodes.state(cand.id).chosen += 1
         _record(model=model, chosen=cand.id, confidential=confidential)
+        if request is not None:
+            request.state.node_chosen = cand.id      # Add-on 用 AI が、どのノードが答えたかを来歴に書くため
         return response
     detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
               else f"モデル {model} を持つノードが全部使えません")
