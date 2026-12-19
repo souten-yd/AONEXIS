@@ -670,7 +670,7 @@ def child_activity(tool: dict | None, now: float) -> bool:
     last = float(tool.get("last_active_at") or 0)
     if last and now - last < CHILD_TOUCH_SECONDS:
         return False
-    tool["last_active_at"] = now
+    tool["last_active_at"] = max(last, now)   # 戻さない（古い時刻で上書きしない）
     return True
 
 
@@ -1105,6 +1105,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                     background_since = background_since or time.monotonic()
                     tool["status"] = "running"          # 裏で動いている間は実行中のまま見せる
                     tool.pop("ended_at", None)
+                    # 裏で動き出した今を「最後に動いた」の起点にする（無いと started_at から数え、最初の子のイベントまで
+                    # 一瞬「止まっているかも」が出うる）
+                    tool["last_active_at"] = max(float(tool.get("last_active_at") or 0), time.time())
                 await on_tool(tool)
                 await status("waiting", "モデルの応答を待っています", force=True)
             elif kind == "permission.asked" and data.get("id"):

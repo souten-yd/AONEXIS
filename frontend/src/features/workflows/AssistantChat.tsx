@@ -52,7 +52,7 @@ import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
 import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
 import {
-  PERMISSION_MODES, StopContext,
+  PERMISSION_MODES, StopContext, mergeTool,
   type OpenCodePermission, type OpenCodeTool, type PermissionMode,
 } from "./OpenCodeActivity";
 
@@ -529,7 +529,7 @@ export default function AssistantChat() {
               const base = m.timeline?.length ? m.timeline
                 : [...(m.thinking ? [{ k: "t" as const, from: 0, to: m.thinking.length }] : []),
                   ...(m.content ? [{ k: "x" as const, from: 0, to: m.content.length }] : [])];
-              return { ...m, answeredBy: "code", tools: known ? tools.map((t) => (t.id === tool.id ? { ...t, ...tool } : t)) : [...tools, tool],
+              return { ...m, answeredBy: "code", tools: known ? tools.map((t) => (t.id === tool.id ? mergeTool(t, tool) : t)) : [...tools, tool],
                 timeline: known ? (m.timeline ?? base) : [...base, { k: "u", id: tool.id }] };
             });
           }

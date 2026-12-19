@@ -904,6 +904,54 @@ def test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity(monkeyp
     assert any(t.get("last_active_at") for t in tools)
 
 
+def test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active(monkeypatch, tmp_path):
+    """目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
+    「最後に動いた」は裏で動き出した時点で入り、後から戻らない。子が終わって初めて completed。
+    根拠: 2026-12-19 利用者のスマホで「N 分動きがありません［止める］」が出たり消えたりした。"""
+    from app.integrations.opencode import chat_server
+
+    sid, child = "ses_parent", "ses_child1"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.created", "data": {"id": child, "parentID": sid}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "c1", "name": "subagent"}},
+              {"type": "session.tool.called", "data": {"sessionID": sid, "id": "c1", "input": {"subagent_type": "reviewer"}}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "c1", "content": [
+                  {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+              {"type": "session.text.delta", "data": {"sessionID": child, "delta": "a"}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": child}}]
+    _fake_events(monkeypatch, events, [])
+    monkeypatch.setattr(chat_server, "FOLLOW_UP_SECONDS", 0.2)
+    monkeypatch.setattr(chat_server, "BACKGROUND_CHECK_SECONDS", 0.0)
+    seen: list = []
+
+    async def noop(_):
+        return None
+
+    async def keep(item):
+        seen.append(json.loads(json.dumps(item)))
+
+    asyncio.run(asyncio.wait_for(chat_server.run_turn(
+        _server(tmp_path), sid, "x", on_text=noop, on_reasoning=noop, on_tool=keep, on_permission=noop), 5))
+    rows = [t for t in seen if t["id"] == "c1"]
+    final = next(i for i, t in enumerate(rows) if t["status"] == "completed")
+    assert all(t["status"] == "running" for t in rows[:final])      # 完了より前は一度も completed が出ない
+    assert rows[final] is rows[-1] or all(t["status"] == "completed" for t in rows[final:])   # 戻らない
+    with_active = [t["last_active_at"] for t in rows if t.get("last_active_at")]
+    assert with_active and with_active == sorted(with_active)      # 入ったら単調増加
+    background_start = next(t for t in rows if "background" in t.get("output", ""))
+    assert background_start.get("last_active_at")                  # 裏で動き出した時点で入っている
+
+
+def test_child_activity_never_moves_last_active_backwards():
+    """目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。"""
+    from app.integrations.opencode.chat_server import child_activity
+
+    tool = {"status": "running", "last_active_at": 500.0}
+    child_activity(tool, 100.0)
+    assert tool["last_active_at"] == 500.0
+
+
 def test_stale_server_is_rebuilt_only_when_idle(monkeypatch):
     """目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
     （道具の一覧が古い）。生成中の回があれば、その回を切らないよう使い回す。版が読めなければ判定しない。

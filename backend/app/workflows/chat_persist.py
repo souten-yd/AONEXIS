@@ -1628,7 +1628,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 tools.append(dict(tool))
                 timeline.append({"k": "u", "id": tool["id"]})
             else:
+                previous_active = float(entry.get("last_active_at") or 0)
+                previous_status = entry.get("status")
                 entry.update(tool)
+                if previous_active > float(entry.get("last_active_at") or 0):
+                    entry["last_active_at"] = previous_active     # 古い値で戻さない
+                if previous_status in ("completed", "failed") and entry.get("status") == "running":
+                    entry["status"] = previous_status             # 終わった行を実行中へ戻さない
             if (job.owner_user_id is not None and tool.get("status") == "completed"
                     and tool.get("name") in ("controldeck_addons_media_generate",
                                               "controldeck_addons_media_forge_media_generate")

@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-19 子エージェントの「N 分動きがありません」が出たり消えたりするのを直す（fix/subagent-stall-flicker）
+- 利用者のスマホ: Task（reviewer）の行の「14 分動きがありません［止める］」が出たり消えたりした。
+- 原因（コードから特定。本番ログでの再現は未確認）: 背景の子の行は親の部分が成功で返っても backend が completed を流さず running のままで、状態の行き来ではなかった。当たったのは「最後に動いた時刻（last_active_at）」の扱い。① 裏で動き出した時点では未設定で、最初の子のイベントまで started_at から数えた。② 画面は届いた更新を `{...t, ...tool}` で重ねるだけで、再接続の読み直し・順序の入れ替わりで古い時刻が新しい時刻を上書きでき、止まって見える状態と消える状態を行き来した。③ chat_persist の保存側も同じ上書き。
+- 直し: backend は裏で動き出した時点で last_active_at を入れ、child_activity・保存側も古い値で戻さない（終わった行を running に戻さない）。画面は `mergeTool`（openCodeToolMerge.ts）で時刻は大きいほうを残し、終わった行を running に戻さない。
+- 「止める」は会話の生成全体（ジョブの cancel）を止め、stop_children で子も止まる。子だけを止める道は未実装（OpenCode v2 の POST /api/session/{子}/interrupt は chat_server.interrupt で使える）。当面、ボタンを「会話ごと止める」にし、親の作業も止まると文に書いた。
+- 試験: backend test_opencode_chat_server.py（背景の子は completed を流さず last_active_at が単調）、frontend/src/features/workflows/openCodeToolMerge.test.mjs（node --test。古い値・無い値・終わった後の running）。E2E assistant-live-status.spec.ts のボタン名を更新。
+
 ## 2026-12-19 更新・再起動で中断した AI アシスタントの回を自動で再開する（feat/assistant-auto-resume）
 - 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、AI アシスタント上部の設定で選べるように」。
 - 原因: 返答は chat.completion の Job（メモリ上）。再起動で Job が消え、返答は「中断」（停止の合図）か「生成中のまま」（強制終了）で残り、続きを始める所が無かった（Job の resume= はチャットに付いていなかった。OpenCode の回の手動「続きから」だけあった）。
