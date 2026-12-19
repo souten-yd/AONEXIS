@@ -314,6 +314,7 @@ async def _relay(node: dict, payload: dict):
         timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
     st.inflight += 1
+    st.last_used = time.monotonic()
     handed_over = False
     if managed and node.get("pod_id"):
         runpod.touch_pod(str(node["pod_id"]))        # 使われた時刻（idle_stop_min の起点）
@@ -456,6 +457,7 @@ async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict
     started = time.monotonic()
     client = nodes.http_client(node, base, timeout=httpx.Timeout(600, connect=10))
     st.inflight += 1
+    st.last_used = time.monotonic()
     try:
         try:
             response = await client.post(base + path, headers=nodes.auth_headers(node), json=json_body, data=data, files=files)

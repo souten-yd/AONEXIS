@@ -21,7 +21,8 @@
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh tests catalog|dupes|orphans|coverage 試験の目録（目的・評価・対象）の一覧・重複の候補・対象の消えた試験・機能との対応
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
-#   ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
+#   ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--dev は開発用（版に dev の印・署名なし・dist/node-agent-dev）。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
+#   ./deck.sh node list|<名前> status|diag|wake|suspend|poweroff|reboot [--force]|logs [--source S] [--lines N]|deploy [--version X] [--dev]|rollback|models [list|add|remove|load|unload] [--json]  ペア済みの推論ノード（代理）を遠隔で操作する（任意のシェルは無い。約束は node-agent/CONTRACT.md）
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
@@ -799,8 +800,8 @@ cmd_bench() {
 cmd_node_agent() {
   check_root
   local sub="${1:-}"; shift || true
-  [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]"
-  local py version="" release=0 dry=0 notes="" out="$REPO_ROOT/dist/node-agent"
+  [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]"
+  local py version="" release=0 dry=0 notes="" out="$REPO_ROOT/dist/node-agent" dev=0
   py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -809,10 +810,13 @@ cmd_node_agent() {
       --dry-run) dry=1; shift ;;
       --notes) notes="${2:-}"; [ -f "$notes" ] || die "ノートのファイルがありません: $notes"; shift 2 ;;
       --out-dir) out="${2:-}"; shift 2 ;;
+      --dev) dev=1; out="$REPO_ROOT/dist/node-agent-dev"; shift ;;
       *) die "知らない引数です: $1" ;;
     esac
   done
+  [ "$dev" = 0 ] || [ "$release" = 0 ] || die "--dev は Release に使えません"
   local args=(--out-dir "$out")
+  [ "$dev" = 0 ] || args+=(--dev)
   [ -z "$version" ] || args+=(--version "$version")
   [ "$release" = 0 ] || args+=(--require-signature)
   "$py" -I "$REPO_ROOT/node-agent/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
@@ -884,6 +888,12 @@ cmd_dev_check() {
 }
 
 # つまずきの台帳（掲示板 段 2）。ingest＝関門・試験の台帳・訂正の出来事を指紋つきで Noesis へ送る（--dry-run で件数だけ・--github でマージ後の直しも）／hint＝誤りの文から既知の直し方を引く／rate＝再発率。
+# ペア済みの推論ノード（node-agent）の遠隔の操作（app/models_mgmt/node_cli.py。Web の API と同じ部品・監査つき）
+cmd_node() {
+  check_root
+  run_dev_tool app.models_mgmt.node_cli "$@"
+}
+
 cmd_pitfalls() {
   check_root
   run_dev_tool app.board.pitfalls "$@"
@@ -1186,6 +1196,7 @@ case "${1:-start}" in
   test-catalog) shift; cmd_test_catalog "$@" ;;
   bench) shift; cmd_bench "$@" ;;
   node-agent) shift; cmd_node_agent "$@" ;;
+  node) shift; cmd_node "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   simbench) shift; cmd_simbench "$@" ;;
   devctx) shift; cmd_devctx "$@" ;;

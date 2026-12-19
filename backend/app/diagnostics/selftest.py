@@ -612,6 +612,27 @@ def _github_rate():
     return True, "GitHub の問い合わせの上限は余裕があります" + (f"（{'・'.join(notes)}）" if notes else "（まだ記録なし）")
 
 
+def _inference_nodes():
+    """推論ノード（ゲーム用 PC などの代理）の異常: 最近の異常の出来事（再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・
+    電源の操作を断られた）と、証明書が違う・鍵が違う（2026-12-19 利用者「異常状態を上位サーバーへ通知する」）。記録を読むだけ（代理へ問い合わせない）。"""
+    from app.models_mgmt import node_ops, nodes
+
+    rows = [n for n in nodes.list_nodes() if n.get("enabled", True) and not n.get("provider")]
+    if not rows:
+        return True, "登録した推論ノードなし"
+    problems = []
+    for n in rows:
+        v = nodes.view(n)
+        alerts = node_ops.recent_alerts(n["id"])
+        if alerts:
+            problems.append(f"{v['name']}: {alerts[-1]['text']}（24 時間で {len(alerts)} 件）")
+        elif v["last_error"] in ("証明書が違う", "鍵が受け付けられません"):
+            problems.append(f"{v['name']}: {v['last_error']}")
+    if problems:
+        return "warn", "要対応: " + "、".join(problems[:3]) + "。詳細は ./deck.sh node <名前> diag"
+    return True, f"推論ノード {len(rows)} 台に異常の記録なし"
+
+
 CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
@@ -623,7 +644,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
 
 
 _latest: dict | None = None

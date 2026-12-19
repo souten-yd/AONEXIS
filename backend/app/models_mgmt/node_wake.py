@@ -161,6 +161,9 @@ async def _run(node: dict) -> dict:
         else:
             _failed_until.pop(node_id, None)
         _audit_log.warning("audit action=inference_node.wake node=%s result=%s", node_id, "ok" if result["ok"] else "failed")
+        from app.models_mgmt import node_board
+
+        node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0)})
     return result
 
 

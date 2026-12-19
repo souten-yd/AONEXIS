@@ -1,0 +1,306 @@
+"""推論ノードの代理（node-agent）を、メインサーバーから遠隔で操作する（2026-12-19 利用者「メインサーバーと事前に接続済みの場合は、
+WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」）。
+
+約束（API の形・鍵・証明書・出来事・診断の形）は node-agent/CONTRACT.md。ここはその約束の ControlDeck 側。
+- **ペア済みのノードだけ**: 鍵があり、https は証明書の sha256 のピン留めがある（http は Tailscale・WireGuard・loopback の中だけ）。RunPod は対象外。
+  通信は nodes.http_client（ピン留めの照合・egress の検査つき）だけを使う。鍵の値はログ・応答・監査に出さない。
+- **決まった操作だけ**: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る）・戻し・ログの末尾・診断・モデルの一覧・登録・消去・
+  載せる・外す・出来事。任意のシェルを動かす口は代理にも、ここにも無い（開発でシェルが要るときは利用者が自分で用意する SSH を使う）。
+- 出来事（代理の /control/events）は健康確認のたびに拾い（メインサーバーから代理へ。代理がメインサーバーへ出られなくても届く）、
+  掲示板（node_board・送り箱）と通知（node_alert）へ出す。代理の出来事はディスクに残るので、メインサーバーが止まっていても後で拾える。
+- 使われていないノードを自動で眠らせる（power.can_suspend・idle_suspend_min。既定は切。起こせる wake=wol のノードだけ）。
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+from app.models_mgmt import nodes
+
+logger = logging.getLogger("control_deck.models.node_ops")
+_audit_log = logging.getLogger("control_deck.audit")
+
+POWER_ACTIONS = ("suspend", "poweroff", "reboot")
+LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PKG = "controldeck-node-agent"
+# 知らせる（通知・要対応）出来事。ほかは掲示板の記録だけ
+ALERT_KINDS = ("child_giveup", "loop_rollback", "loop_no_lkg", "start_limit", "update_rolled_back", "update_failed", "power_failed",
+               "memory_low")
+ALERT_TEXT = {
+    "child_giveup": "推論の子が繰り返し止まったので、しばらく起こしません",
+    "loop_rollback": "代理が再起動を繰り返したので、最後に正常だった版へ戻しました",
+    "loop_no_lkg": "代理が再起動を繰り返していますが、戻す版がありません",
+    "start_limit": "代理が起動の上限に達して止まりました",
+    "update_rolled_back": "更新した版が起きなかったので、前の版へ戻しました",
+    "update_failed": "更新に失敗しました",
+    "power_failed": "電源の操作が断られました",
+    "memory_low": "メモリが足りないので、モデルを外しました",
+}
+_recent: dict[str, list[dict]] = {}          # ノードごとの最近の異常（診断・selftest 用。メモリだけ）
+_idle_since: dict[str, float] = {}
+
+
+class OpsError(Exception):
+    def __init__(self, status: int, message: str, code: str = "") -> None:
+        super().__init__(message)
+        self.status, self.message, self.code = status, message, code
+
+
+def paired(node: dict) -> tuple[bool, str]:
+    """遠隔の操作をしてよいノードか（ペア済み）。(可否, 理由)。"""
+    if node.get("provider"):
+        return False, "外部の GPU（RunPod）は遠隔の操作の対象外です"
+    if not node.get("key"):
+        return False, "鍵がありません（ペアしていません）"
+    try:
+        base = nodes.normalize_url(node["base_url"])
+    except ValueError as exc:
+        return False, f"宛先が許可されていません: {exc}"
+    if base.startswith("https://"):
+        if not node.get("tls_fingerprint"):
+            return False, "証明書の指紋（sha256）を固定していません（ペアしていません）"
+        return True, ""
+    if nodes.secure_transport(node):
+        return True, ""
+    return False, "暗号化した通信ではありません（https と証明書の固定、または Tailscale・WireGuard の中だけ）"
+
+
+def is_agent(node: dict) -> bool:
+    return bool((nodes.state(node["id"]).info or {}).get("agent_version"))
+
+
+def _root(node: dict) -> str:
+    return nodes._root(nodes.normalize_url(node["base_url"]))  # noqa: SLF001
+
+
+async def call(node: dict, method: str, path: str, *, json_body: Any = None, content: bytes | None = None,
+               headers: dict | None = None, timeout: float = 20.0) -> tuple[int, Any]:
+    """代理へ 1 回の要求（ペア済みだけ・ピン留めの照合つき）。(状態, 本文)。届かなければ OpsError(502)。"""
+    ok, why = paired(node)
+    if not ok:
+        raise OpsError(409, why, "not_paired")
+    hdrs = {**nodes.auth_headers(node), **(headers or {})}
+    try:
+        async with nodes.http_client(node, _root(node), timeout=timeout) as client:
+            resp = await client.request(method, _root(node) + path, json=json_body, content=content, headers=hdrs)
+    except Exception as exc:  # noqa: BLE001 - httpx・ピン留めの失敗をまとめて
+        msg = nodes.note_connect_error(node, exc) if nodes.PIN_MISMATCH in str(exc) else exc.__class__.__name__
+        code = "tls_mismatch" if msg == "証明書が違う" else "unreachable"
+        raise OpsError(502, f"代理に届きません（{msg}）", code) from None
+    try:
+        body = resp.json()
+    except ValueError:
+        body = {}
+    if resp.status_code == 401:
+        raise OpsError(502, "代理が鍵を受け付けません（鍵が違う）", "bad_key")
+    return resp.status_code, body
+
+
+def _check(status: int, body: Any, ok=(200, 202)) -> dict:
+    if status in ok:
+        return body if isinstance(body, dict) else {}
+    err = (body or {}).get("error") if isinstance(body, dict) else None
+    msg = (err or {}).get("message") if isinstance(err, dict) else ""
+    raise OpsError(status if 400 <= status < 600 else 502, str(msg or f"代理が HTTP {status} を返しました")[:300],
+                   str((err or {}).get("code") or "") if isinstance(err, dict) else "")
+
+
+# ---------------------------------------------------------------- 操作
+async def power(node: dict, action: str, force: bool = False) -> dict:
+    if action not in POWER_ACTIONS:
+        raise OpsError(400, "action は suspend・poweroff・reboot のどれかです", "bad_action")
+    body = _check(*await call(node, "POST", "/control/power", json_body={"action": action, "force": bool(force)}))
+    _audit_log.warning("audit action=inference_node.power node=%s power=%s force=%s result=accepted", node["id"], action, bool(force))
+    from app.models_mgmt import node_board
+
+    node_board.emit(node, f"power_{action}", {"force": bool(force)})
+    _idle_since.pop(node["id"], None)
+    return body
+
+
+async def diag(node: dict) -> dict:
+    return _check(*await call(node, "GET", "/diag", timeout=40.0), ok=(200,))
+
+
+async def logs(node: dict, source: str = "agent", lines: int = 200) -> dict:
+    if source not in LOG_SOURCES:
+        raise OpsError(400, f"source は {'・'.join(LOG_SOURCES)} のどれかです", "bad_source")
+    lines = max(1, min(500, int(lines)))
+    return _check(*await call(node, "GET", f"/control/logs?source={source}&lines={lines}", timeout=40.0), ok=(200,))
+
+
+async def rollback(node: dict) -> dict:
+    body = _check(*await call(node, "POST", "/control/rollback"))
+    _audit_log.warning("audit action=inference_node.agent_rollback node=%s result=accepted", node["id"])
+    return body
+
+
+def package_files(version: str | None = None, dev: bool = False, root: Path | None = None) -> dict:
+    """送るパッケージ（deck.sh node-agent package が dist/node-agent に、--dev は dist/node-agent-dev に作った物）。
+    署名つきは manifest と署名が揃う物だけ。開発用は版に dev の印がある物だけ。"""
+    folder = (root or REPO_ROOT) / "dist" / ("node-agent-dev" if dev else "node-agent")
+    if version:
+        tar = folder / f"{PKG}-{version}.tar.gz"
+    else:
+        cands = sorted(folder.glob(f"{PKG}-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        tar = cands[0] if cands else folder / "（なし）"
+    if not tar.is_file():
+        raise OpsError(404, f"パッケージがありません: {tar}（./deck.sh node-agent package{' --dev' if dev else ''} で作る）", "no_package")
+    ver = tar.name[len(PKG) + 1:-len(".tar.gz")]
+    out = {"path": tar, "version": ver, "manifest_b64": "", "sig_b64": "", "dev": dev}
+    if dev:
+        if "dev" not in ver:
+            raise OpsError(400, "開発用として送れるのは版に dev を含む物だけです", "not_dev_version")
+        return out
+    manifest, sig = Path(str(tar) + ".manifest.json"), Path(str(tar) + ".manifest.sig")
+    if not (manifest.is_file() and sig.is_file()):
+        raise OpsError(400, "署名つきの manifest と署名がありません（署名の鍵で作り直す。開発中の版は --dev）", "unsigned")
+    out["manifest_b64"] = base64.b64encode(manifest.read_bytes()).decode()
+    out["sig_b64"] = sig.read_text().strip()
+    return out
+
+
+async def update(node: dict, version: str | None = None, dev: bool = False, allow_bad: bool = False) -> dict:
+    pkg = await asyncio.to_thread(package_files, version, dev)
+    data = await asyncio.to_thread(pkg["path"].read_bytes)
+    headers = {"Content-Type": "application/gzip", "X-Manifest": pkg["manifest_b64"], "X-Signature": pkg["sig_b64"]}
+    if dev:
+        headers["X-Dev"] = "1"
+    if allow_bad:
+        headers["X-Allow-Bad"] = "1"
+    body = _check(*await call(node, "POST", "/control/update", content=data, headers=headers, timeout=120.0))
+    _audit_log.warning("audit action=inference_node.agent_update node=%s version=%s dev=%s result=accepted", node["id"], pkg["version"], dev)
+    from app.models_mgmt import node_board
+
+    node_board.emit(node, "update_requested", {"to": pkg["version"], "dev": dev})
+    return {**body, "sent_version": pkg["version"]}
+
+
+async def models(node: dict, action: str, args: dict | None = None) -> dict:
+    """モデルの一覧・登録・消去・載せる・外す（代理の /control/models/*）。"""
+    if action == "list":
+        return _check(*await call(node, "GET", "/control/models", timeout=60.0), ok=(200,))
+    if action not in ("add", "remove", "load", "unload"):
+        raise OpsError(400, "action は list・add・remove・load・unload のどれかです", "bad_action")
+    args = dict(args or {})
+    if action in ("add", "remove") and not args.get("alias") and args.get("model"):
+        args["alias"] = args.pop("model")          # 画面は名前を model で送る。代理の add・remove は alias で受ける
+    if action == "add" and not args.get("alias") and args.get("file"):
+        args["alias"] = Path(str(args["file"])).name.removesuffix(".gguf")[:64]     # 名前が無ければファイル名から
+    body = _check(*await call(node, "POST", f"/control/models/{action}", json_body=args, timeout=60.0))
+    _audit_log.warning("audit action=inference_node.models node=%s op=%s result=ok", node["id"], action)
+    return body
+
+
+# ---------------------------------------------------------------- 出来事（健康確認のたびに拾う）
+async def pull_events(node: dict) -> list[dict]:
+    """代理の出来事を拾う（前回の位置より後）。板と通知へ出し、位置を保存する。"""
+    after = int(node.get("agent_events_after") or 0)
+    status, body = await call(node, "GET", f"/control/events?after={after}", timeout=10.0)
+    if status != 200 or not isinstance(body, dict):
+        return []
+    events = [e for e in body.get("events") or [] if isinstance(e, dict) and isinstance(e.get("ts"), int)]
+    if not events:
+        return []
+    from app.models_mgmt import node_board
+
+    for ev in events:
+        kind = str(ev.get("kind") or "")[:40]
+        node_board.emit(node, kind, {k: ev[k] for k in ("reason", "from", "to", "crashes", "app_id", "name", "action", "model", "abnormal",
+                                                          "restarts", "available_mb", "lkg", "version") if k in ev},
+                        uid=f"node-{node['id']}-{ev['ts']}")
+        if kind in ALERT_KINDS or (kind == "agent_start" and ev.get("abnormal")):
+            _alert(node, kind, ev)
+    await asyncio.to_thread(nodes.remember, node["id"], "agent_events_after", max(e["ts"] for e in events))
+    return events
+
+
+def _alert(node: dict, kind: str, ev: dict) -> None:
+    text = ALERT_TEXT.get(kind, "代理が異常で再起動しました")
+    detail = "・".join(f"{k}={ev[k]}" for k in ("from", "to", "reason", "action") if ev.get(k))
+    row = {"at": ev.get("at") or time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": kind, "text": text, "detail": detail[:200]}
+    _recent.setdefault(node["id"], []).append(row)
+    _recent[node["id"]] = _recent[node["id"]][-20:]
+    _audit_log.warning("audit action=inference_node.alert node=%s event=%s", node["id"], kind)
+    try:
+        from app.alerts.events import notify_event
+
+        notify_event("node_alert", title=f"{node.get('name') or node['id']}: {text}", body=detail[:120], url="/settings",
+                     tag=f"node-{node['id']}-{kind}", permission="settings.manage", cooldown=600)
+    except Exception:  # noqa: BLE001 - 通知の失敗で健康確認を止めない
+        logger.exception("ノードの異常を通知できませんでした")
+
+
+def recent_alerts(node_id: str | None = None, within_s: float = 86400) -> list[dict]:
+    now = time.time()
+    rows = [dict(r, node=n) for n, lst in _recent.items() if node_id in (None, n) for r in lst]
+    out = []
+    for r in rows:
+        try:
+            at = time.mktime(time.strptime(r["at"][:19], "%Y-%m-%dT%H:%M:%S"))
+        except (ValueError, TypeError):
+            at = now
+        if now - at <= within_s:
+            out.append(r)
+    return out
+
+
+async def after_probe(node: dict, parsed: dict) -> None:
+    """健康確認のあと（代理のノードだけ）: 出来事を拾う。ペア済みでなければ何もしない。失敗は握らずログだけ（健康確認は続ける）。"""
+    if not paired(node)[0]:
+        return
+    try:
+        await pull_events(node)
+    except OpsError as exc:
+        logger.info("代理の出来事を拾えませんでした（%s）: %s", node["id"], exc.message[:120])
+    except Exception:  # noqa: BLE001
+        logger.exception("代理の出来事の取り込みに失敗しました（%s）", node["id"])
+
+
+# ---------------------------------------------------------------- 使われていないときの自動の眠り（既定は切）
+def idle_candidates(now: float | None = None) -> list[dict]:
+    """自動で眠らせてよいノード（純粋に近い判定。試験で使う）: power.can_suspend・起こせる（wol）・ペア済み・代理・起きていて busy でない・
+    推論なし・最後に使ってから idle_suspend_min 分。起きてから一度も使われていなければ、起きた（初めて見た）時刻から数える。"""
+    now = time.monotonic() if now is None else now
+    out = []
+    for node in nodes.list_nodes():
+        if not node.get("enabled", True):
+            continue
+        power = nodes.normalize_power(None, node.get("power"))
+        if not power["can_suspend"] or power["wake"] != "wol" or not paired(node)[0] or not is_agent(node):
+            _idle_since.pop(node["id"], None)
+            continue
+        view = nodes.view(node)
+        st = nodes.state(node["id"])
+        if view["status"] != "up" or st.inflight or view["slots_busy"]:
+            _idle_since.pop(node["id"], None)
+            continue
+        since = max(st.last_used, _idle_since.setdefault(node["id"], now))
+        if now - since >= power["idle_suspend_min"] * 60:
+            out.append(node)
+    return out
+
+
+async def idle_tick() -> None:
+    for node in idle_candidates():
+        try:
+            await power(node, "suspend", force=False)
+            logger.info("使われていないので眠らせました: %s", node["id"])
+        except OpsError as exc:
+            _idle_since[node["id"]] = time.monotonic()      # 断られたら（ゲーム中など）また idle_suspend_min 待つ
+            logger.info("自動の眠りを断られました（%s）: %s", node["id"], exc.message[:120])
+
+
+def reset() -> None:
+    _recent.clear()
+    _idle_since.clear()
+
+
+def _json(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False)

@@ -409,6 +409,22 @@ ROUTES: tuple[Route, ...] = (
           ("no_secrets",), ("node-agent/packaging/package.py", "node-agent/install.sh"), "llm",
           "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
           "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false）"),
+    Route("node-agent-ops", "backend", "steam_node", "egress",
+          "ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・"
+          "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の推論の機械）・./deck.sh node・使われていないときの自動の眠り",
+          ("auth", "audit", "no_secrets", "ssrf_guard", "approval", "path_check"),
+          _o("models_mgmt/node_ops.py", "models_mgmt/nodes_api.py", "models_mgmt/node_cli.py", "models_mgmt/nodes.py")
+          + ("node-agent/nodeagent.py", "node-agent/agentops.py", "node-agent/install.sh", "node-agent/guard.sh"), "llm",
+          "ペア済み（鍵あり・https は証明書の sha256 のピン留め・http は Tailscale・WireGuard・loopback の中だけ）のノードだけ。RunPod は対象外。通信は nodes.http_client（ピン留めの照合と egress の検査）だけ。"
+          "代理は決まった操作の名前だけを受け、任意のシェルを動かす口は無い（開発のシェルは利用者が用意する SSH）。重い操作は代理の芯でなく必要時起動の agentops.py（別のプロセス）。"
+          "更新は代理が、いま入っている版の install.sh に固定した Ed25519 の公開鍵で署名・manifest・中身（../・リンク）を確かめ、systemd-run で代理の外から入れ替え、起きなければ前の版へ戻す。"
+          "開発用の署名なしは、代理の設定 remote_ops.allow_dev_unsigned を入にした機械だけ。電源は利用者の権限の systemctl（sudo を使わない）で、ゲーム中は force が要り、配信中（SteamShine）は断る。"
+          "鍵の値は応答・ログ・監査に出さない。操作は両側の監査（メインサーバーの audit・代理の audit.jsonl）に残す"),
+    Route("node-board-events", "backend", "news_hub", "file",
+          "推論ノードの出来事（起きた・眠らせた・ゲーム・配信の始まりと終わり・更新・戻し・ループの戻し・異常の再起動）を、メインサーバーが代わりに掲示板（Noesis）へ書く。送り箱（board/outbox）で Noesis に届くまで残る",
+          ("no_secrets", "confidential"), _o("models_mgmt/node_board.py", "board/outbox.py", "board/guard.py"), "llm",
+          "kind=machine の状態の札だけ（事象の名前・ノードの名前と id・版・短い理由の符号）。守る資料・プロンプト・ログの本体は載せない。区分は public。秘密らしい値は guard で落とす。"
+          "代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。段 2（板の仕事をノードが claim）は node_board.task_candidates の土台だけで未配線"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）",
           ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
@@ -1094,6 +1110,8 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-news", "news", "notify_core", "notify", "日刊・週刊のまとめ", ("approval",), _o("news/digest.py"), "notify", kinds=("news_digest",)),
     Route("notify-model", "gateway", "notify_core", "notify", "モデルの読み込みの失敗（管理者）", ("auth",),
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
+    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
+          _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),
     Route("notify-alert", "backend", "notify_core", "notify", "アラートルールの発火", ("approval",), _o("alerts/engine.py"), "notify", kinds=("alert",)),

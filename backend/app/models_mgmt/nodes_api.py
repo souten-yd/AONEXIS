@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import node_router, node_wake, nodes
+from app.models_mgmt import node_ops, node_router, node_wake, nodes
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/inference-nodes", tags=["inference-nodes"])
@@ -52,6 +52,30 @@ class NodePatch(BaseModel):
     enabled: bool | None = None
     power: dict | None = None
     tls_fingerprint: str | None = Field(default=None, max_length=120)
+
+
+class PowerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str = Field(pattern="^(suspend|poweroff|reboot)$")
+    force: bool = False
+
+
+class UpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(default="", max_length=60, pattern=r"^[0-9A-Za-z.-]*$")
+    dev: bool = False
+    allow_bad: bool = False
+
+
+class ModelArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alias: str = Field(default="", max_length=64)
+    model: str = Field(default="", max_length=64)
+    file: str = Field(default="", max_length=300)
+    ctx: int | None = Field(default=None, ge=512, le=1 << 20)
+    parallel: int | None = Field(default=None, ge=1, le=64)
+    ngl: int | None = Field(default=None, ge=0, le=999)
+    delete_file: bool = False
 
 
 class NodeSettings(BaseModel):
@@ -162,3 +186,84 @@ async def put_settings(body: NodeSettings, request: Request, db: Session = Depen
     audit.record(db, "inference_node.settings", user=user, resource_type="inference_node", request=request,
                  metadata={"chat_main_node": saved["chat_main_node"]})
     return saved
+
+
+# ---- 代理（node-agent）の遠隔の操作（ペア済みのノードだけ。約束は node-agent/CONTRACT.md）----
+
+async def _node_or_404(node_id: str) -> dict:
+    node = await asyncio.to_thread(nodes.get, node_id)
+    if node is None:
+        raise HTTPException(status_code=404, detail="登録されていないノードです")
+    return node
+
+
+async def _ops(db: Session, request: Request, user: User, node: dict, action: str, coro, metadata: dict | None = None):
+    """操作を走らせ、結果を監査に残す（鍵・本文は残さない）。失敗は代理の言葉のまま返す。"""
+    try:
+        result = await coro
+    except node_ops.OpsError as exc:
+        audit.record(db, action, user=user, resource_type="inference_node", resource_id=node["id"], result="denied", request=request,
+                     metadata={**(metadata or {}), "reason": exc.code or exc.message[:120]})
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Node-Op-Code": exc.code or "error"}) from exc
+    audit.record(db, action, user=user, resource_type="inference_node", resource_id=node["id"], request=request, metadata=metadata or {})
+    return result
+
+
+@router.post("/{node_id}/power", status_code=202)
+async def power(node_id: str, body: PowerBody, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """眠らせる・電源を切る・再起動する（代理が利用者の権限で systemctl。ゲーム中は force が要り、配信中は断る）。"""
+    node = await _node_or_404(node_id)
+    return await _ops(db, request, user, node, "inference_node.power", node_ops.power(node, body.action, body.force),
+                      {"action": body.action, "force": body.force})
+
+
+@router.get("/{node_id}/agent/diag")
+async def agent_diag(node_id: str, user: User = MANAGE):
+    node = await _node_or_404(node_id)
+    try:
+        return {"diag": await node_ops.diag(node), "alerts": node_ops.recent_alerts(node_id)}
+    except node_ops.OpsError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Node-Op-Code": exc.code or "error"}) from exc
+
+
+@router.get("/{node_id}/agent/logs")
+async def agent_logs(node_id: str, request: Request, source: str = "agent", lines: int = 200, db: Session = Depends(get_db),
+                     user: User = MANAGE):
+    node = await _node_or_404(node_id)
+    return await _ops(db, request, user, node, "inference_node.agent_logs", node_ops.logs(node, source, lines), {"source": source})
+
+
+@router.post("/{node_id}/agent/update", status_code=202)
+async def agent_update(node_id: str, body: UpdateBody, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """署名つきのパッケージ（開発用は dev。版に dev の印・代理が許可したときだけ）を送る。代理が確かめ、失敗したら前の版へ戻す。"""
+    node = await _node_or_404(node_id)
+    return await _ops(db, request, user, node, "inference_node.agent_update",
+                      node_ops.update(node, body.version or None, body.dev, body.allow_bad),
+                      {"version": body.version or "latest", "dev": body.dev, "allow_bad": body.allow_bad})
+
+
+@router.post("/{node_id}/agent/rollback", status_code=202)
+async def agent_rollback(node_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    node = await _node_or_404(node_id)
+    return await _ops(db, request, user, node, "inference_node.agent_rollback", node_ops.rollback(node))
+
+
+@router.get("/{node_id}/agent/models")
+async def agent_models(node_id: str, user: User = MANAGE):
+    node = await _node_or_404(node_id)
+    try:
+        return await node_ops.models(node, "list")
+    except node_ops.OpsError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Node-Op-Code": exc.code or "error"}) from exc
+
+
+@router.post("/{node_id}/agent/models/{action}")
+async def agent_models_action(node_id: str, action: str, body: ModelArgs, request: Request, db: Session = Depends(get_db),
+                              user: User = MANAGE):
+    node = await _node_or_404(node_id)
+    args = body.model_dump(exclude_none=True)
+    result = await _ops(db, request, user, node, f"inference_node.models_{action}", node_ops.models(node, action, args),
+                        {"model": args.get("alias") or args.get("model") or "", "delete_file": bool(args.get("delete_file"))})
+    if action in ("add", "remove", "load", "unload"):
+        await nodes.probe(node)
+    return result
