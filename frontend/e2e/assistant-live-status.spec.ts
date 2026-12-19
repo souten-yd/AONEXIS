@@ -48,7 +48,7 @@ for (const width of [320, 1280]) {
       await expect(sub.locator("[data-subagent-role]")).toHaveText("reviewer");
       await expect(sub.locator("[data-subagent-model]")).toContainText("very-slow-local-model");
       await expect(sub.locator("[data-subagent-stalled]")).toContainText("止まっているかもしれません");
-      await expect(sub.getByRole("button", { name: "止める" })).toBeVisible();
+      await expect(sub.getByRole("button", { name: "会話ごと止める" })).toBeVisible();
       await page.screenshot({ path: `test-results/live-status-${width}-${scheme}.png` });
     });
 

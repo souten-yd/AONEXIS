@@ -3,6 +3,7 @@
  * OpenCode v2 のサーバー（opencode serve）から流れてくる道具の実行と許可の問い合わせを、
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
+export { mergeTool } from "./openCodeToolMerge";
 
 export interface OpenCodeTool {
   id: string;
@@ -51,11 +52,11 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
       </p>
       {stalled && (
         <p data-subagent-stalled role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-amber-800 dark:text-amber-200">
-          <span>{Math.floor(idle / 60)} 分動きがありません。止まっているかもしれません。</span>
+          <span>{Math.floor(idle / 60)} 分動きがありません。止まっているかもしれません。（止めると親の作業も止まります）</span>
           {stop && (
             <button type="button" onClick={stop}
               className="min-h-11 rounded-lg border border-amber-400 px-3 text-xs font-semibold hover:bg-amber-50 dark:border-amber-600 dark:hover:bg-amber-950/40">
-              止める
+              会話ごと止める
             </button>
           )}
         </p>
