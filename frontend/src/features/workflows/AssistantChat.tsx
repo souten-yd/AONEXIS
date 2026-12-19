@@ -2136,7 +2136,7 @@ export default function AssistantChat() {
 
         {/* 設定パネル */}
         {showSettings && (
-          <div className="grid max-h-[50dvh] min-w-0 shrink-0 gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-zinc-200 bg-zinc-50/60 px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900/60 sm:grid-cols-2">
+          <div className="grid max-h-[50dvh] min-w-0 shrink-0 auto-rows-max gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-zinc-200 bg-zinc-50/60 px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900/60 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs text-zinc-500">LLM モデル</span>
               {protectedView ? (
