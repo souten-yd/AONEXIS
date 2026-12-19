@@ -82,31 +82,82 @@ for (const width of [1280, 320]) {
   });
 }
 
-/** 6 桁でつなぐ（2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」）: 探す → 選ぶ → 6 桁（6 桁で自動で次へ）→ 指紋を見比べる → つなぐ。
+/** 機械を選んで 6 桁だけでつなぐ（2026-12-19 利用者「機械を追加を押す → どの機械か選ぶ → ピンコード。必要な情報は全部自動で」）。
+ *  押したらすぐ探す → 一覧（つなぐ窓が閉じている機械・登録済みの機械を含む）→ 窓が閉じている機械の案内と、開いたときの表示替え → 6 桁 → 指紋 → 完了の画面の自動の内容。
  *  API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。鍵は画面に出ない。1280px と 320px で横にはみ出さない。 */
 for (const width of [1280, 320]) {
-  test(`Settings: 別の機械を 6 桁でつなぐ（${width}px）`, async ({ page, context }) => {
+  test(`Settings: 機械を選んで 6 桁でつなぐ・自動の内容（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
     await establishSession(page, context);
     await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
     const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
-    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({
-      found: [{ host: "100.64.0.5", label: "pc", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.3.0", pairing_open: true, registered: false }],
-      skipped: [], tailscale: "ok", tried: 1 })));
-    let started = 0; let confirmed: unknown = null;
-    await page.route("**/api/v1/inference-nodes/pair/start", (r) => { started += 1; r.fulfill(body({ pending_id: "p1", fingerprint: "AB:CD:EF:01:23:45:67:89", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.3.0", expires_in: 600 })); });
-    await page.route("**/api/v1/inference-nodes/pair/confirm", (r) => { confirmed = r.request().postDataJSON(); r.fulfill(body({ cancelled: true })); });
+    const game = { host: "100.64.0.5", label: "pc", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.5.0", pairing_open: false, registered: false };
+    let discovered = 0; let infoCalls = 0; let started = 0; let confirmed: unknown = null; let patched: unknown = null;
+    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => { discovered += 1; r.fulfill(body({
+      found: [game, { ...game, host: "100.64.0.9", name: "Mac mini", kind: "mac", profile: "mac", pairing_open: true },
+        { ...game, host: "100.64.0.7", name: "登録済みの PC", registered: true }], skipped: [], tailscale: "ok", tried: 3 })); });
+    await page.route("**/api/v1/inference-nodes/pair/info", (r) => { infoCalls += 1; r.fulfill(body({ found: { ...game, pairing_open: infoCalls >= 2 } })); });
+    await page.route("**/api/v1/inference-nodes/pair/start", (r) => { started += 1; r.fulfill(body({ pending_id: "p1", fingerprint: "AB:CD:EF:01:23:45:67:89", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.5.0", expires_in: 600, network_reported: true })); });
+    const node = { id: "game-pc", name: "ゲーム PC", base_url: "https://100.64.0.5:8791/v1", kind: "linux", trust: "external", on_demand: true, status: "up",
+      power: { wake: "wol", mac_address: "aa:bb:cc:dd:ee:ff", broadcast: "192.168.1.255", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: false, idle_suspend_min: 20 },
+      pair_auto: { fields: ["name", "base_url", "power.mac_address"], wake: "wol", wake_interface: "enp5s0", wake_reason: "", wake_reason_text: "", network_reported: true },
+      models: [], slots: 0, has_key: true, enabled: true };
+    await page.route("**/api/v1/inference-nodes/pair/confirm", (r) => { confirmed = r.request().postDataJSON(); r.fulfill(body(node)); });
+    await page.route("**/api/v1/inference-nodes/game-pc", (r) => { patched = r.request().postDataJSON(); r.fulfill(body({ ...node, trust: "home_lan" })); });
     await page.goto("/settings/nodes");
     await page.getByRole("button", { name: "機械を追加" }).click();
-    await page.getByRole("button", { name: /ゲーム PC/ }).click();
+    await expect(page.getByTestId("pair-found")).toBeVisible();                       // 押したらすぐ探して一覧が出る
+    expect(discovered).toBeGreaterThanOrEqual(1);
+    await expect(page.getByText("「つなぐ」を押して待っています")).toBeVisible();
+    await expect(page.getByText("相手で「つなぐ」を押してください")).toBeVisible();
+    await expect(page.getByRole("button", { name: /登録済みの PC/ })).toBeDisabled();
+    await page.screenshot({ path: `test-results/settings-nodes-pair-list-${width}.png`, fullPage: true });
+    await page.getByRole("button", { name: /ゲーム PC/ }).click();                    // 窓が閉じている機械
+    await expect(page.getByTestId("pair-window-closed")).toContainText("相手の機械で「つなぐ」を押して");
+    await page.screenshot({ path: `test-results/settings-nodes-pair-closed-${width}.png`, fullPage: true });
+    await expect(page.getByTestId("pair-window-open")).toBeVisible({ timeout: 15000 });   // 数秒おきの読み直しで、開いたら表示が変わる
     await page.getByLabel("つなぐ番号").fill("123456");                              // 6 桁で自動で次へ
     await expect(page.getByTestId("pair-fingerprint")).toHaveText("AB:CD:EF:01:23:45:67:89");
     expect(started).toBe(1);
+    await page.screenshot({ path: `test-results/settings-nodes-pair-fingerprint-${width}.png`, fullPage: true });
+    await page.getByRole("button", { name: "相手の画面と同じ" }).click();
+    expect(confirmed).toEqual({ pending_id: "p1", match: true });
+    const summary = page.getByTestId("pair-auto-summary");
+    await expect(summary).toContainText("https://100.64.0.5:8791/v1");
+    await expect(summary).toContainText("aa:bb:cc:dd:ee:ff");
+    await expect(summary).toContainText("enp5s0");
+    await expect(page.getByRole("checkbox", { name: "自分の機械" })).not.toBeChecked();   // 既定は切
+    await page.getByRole("checkbox", { name: "自分の機械" }).click();
+    await expect.poll(() => patched).toEqual({ trust: "home_lan", trust_ack: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: `test-results/settings-nodes-pair-${width}.png`, fullPage: true });
-    await page.getByRole("button", { name: "違う" }).click();
-    await expect.poll(() => confirmed).toEqual({ pending_id: "p1", match: false });
+    await page.screenshot({ path: `test-results/settings-nodes-pair-done-${width}.png`, fullPage: true });
   });
 }
+
+/** 古い代理（network を返さない）と Wi-Fi だけの機械: 完了の画面に理由を出す。 */
+test("Settings: 電源の情報が無い・使えないときの理由（320px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await establishSession(page, context);
+  await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
+  const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+  await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({
+    found: [{ host: "100.64.0.5", label: "pc", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.4.1", pairing_open: true, registered: false }], skipped: [], tailscale: "ok", tried: 1 })));
+  await page.route("**/api/v1/inference-nodes/pair/start", (r) => r.fulfill(body({ pending_id: "p2", fingerprint: "AB:CD:EF:01:23:45:67:89", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.4.1", expires_in: 600, network_reported: false })));
+  await page.route("**/api/v1/inference-nodes/pair/confirm", (r) => r.fulfill(body({
+    id: "game-pc", name: "ゲーム PC", base_url: "https://100.64.0.5:8791/v1", kind: "linux", trust: "external", on_demand: true, status: "up",
+    power: { wake: "none", mac_address: "", broadcast: "", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: false, idle_suspend_min: 20 },
+    pair_auto: { fields: ["name"], wake: "none", wake_interface: "", wake_reason: "network_not_reported", wake_reason_text: "この代理は電源の情報を送りません（代理を更新すると自動で入ります）", network_reported: false },
+    models: [], slots: 0, has_key: true, enabled: true })));
+  await page.goto("/settings/nodes");
+  await page.getByRole("button", { name: "機械を追加" }).click();
+  await page.getByRole("button", { name: /ゲーム PC/ }).click();
+  await page.getByLabel("つなぐ番号").fill("123456");
+  await page.getByRole("button", { name: "相手の画面と同じ" }).click();
+  await expect(page.getByTestId("pair-no-network")).toContainText("代理を更新すると自動で入ります");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: "test-results/settings-nodes-pair-old-agent-320.png", fullPage: true });
+});

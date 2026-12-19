@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-19 機械の追加を「選ぶ → 6 桁 → 完了」にし、必要な情報を自動で入れる（feat/node-pair-auto）
+- 利用者「機械を追加を押す → どの機械か選ぶ → ピンコード。Wake-on-LAN の MAC など必要な情報は全部自動で」。ゲーム用 PC は一例で、Mac mini・Linux の推論 PC も同じ。
+- 画面（NodePairing.tsx）: 「機械を追加」を押したらすぐ探して一覧（名前・種類・版・「つなぐを押して待っています」／「相手で『つなぐ』を押してください」・登録済みは選べない）。窓が閉じた機械を選ぶと案内を出し、`POST /pair/info`（新設・読むだけ）を 3 秒おきに読み直して、開いたら表示を変える。6 桁 → 指紋 → 完了の画面に自動で入った内容（名前・宛先・種類・使えるときだけ使う・電源 or 使えない理由）と「自分の機械として使う」スイッチ（既定は切・押すと PATCH trust=home_lan）。手入力はエキスパートの中のまま。
+- backend（node_pair.py）: `start` で代理の `network` を保留に持ち（sanitize_network）、`confirm` で `plan_registration` が決める。宛先は tailscale_ipv4 → 相手の LAN の ipv4（preferred_wake の NIC → 有線 → 繋がっている NIC。仮想・Tailscale は除く）→ つないだ宛先の順で、nodes.validate_base_url（egress）を通ったものだけ。電源は preferred_wake があれば wol（mac・broadcast・wake_port 9）を nodes.normalize_power の検査に通し、落ちたら none＋理由 invalid。無ければ none＋理由（wifi_only・wakeup_disabled・unknown・network_not_reported）。名前は重なれば -2。種類は kind、無効なら profile から（steamos → linux）。
+- 保存: 登録に `agent_power`（can_suspend・can_poweroff・can_reboot・mem_sleep。true/false/"unknown"）と `pair_auto`（自動で入れた項目の名前と理由。値は持たない）を足した。電源メニュー（NodeRemote.tsx）は false と分かっている操作を出さない。自動で眠らせる `power.can_suspend` は既定の切のまま。
+- 古い代理（network 無し）は電源を空で登録し、完了の画面に「この代理は電源の情報を送らない（代理を更新すると自動で入ります）」。
+- 監査 `inference_node.pair_confirm` に auto_filled（項目の名前）と wake を残す。MAC の値は出さない。
+- 試験: backend test_node_pair.py（network の有無・有線・Wi-Fi だけ・wakeup 無効・tailscale 有無・egress・不正な broadcast・名前の重なり・監査）、E2E settings-inference-nodes.spec.ts（1280/320px）。network の項目名（preferred_wake の理由の符号の置き場など）は代理側の確定版と突き合わせが要る（preferred_wake_reason / wake_reason / preferred_wake.reason のどれでも読む）。
+
 ## 2026-12-19 モデルのフォルダの読み取り専用の共有（feat/model-share）
 - 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。新しい LLM も自動で」「公開を取りやめたり公開したり設定できるように」。ゲーム用 PC などの推論ノードが、推論 PC のモデルを curl で借りる（sudo 不要）。
 - 別プロセスの小さな HTTP サーバー（標準ライブラリ。`backend/app/model_share/`・systemd --user の control-deck-model-share・MemoryMax 128M・既定は止まっている・口 8789）。`GET /models.json`（根ごと・モデルのフォルダごとのファイル・大きさ・mtime）・`GET /files/<根>/<相対>`（Range 206/416・複数範囲は 200・HEAD・ETag=大きさ＋mtime・If-Range・If-None-Match・sendfile で少しずつ）・`GET /sha256/<根>/<相対>`（隣の .sha256 か計算済みキャッシュ。無ければ 404）。

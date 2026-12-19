@@ -64,7 +64,10 @@ export function RemotePowerMenu({ node, onChanged }: { node: InferenceNode; onCh
   });
   if (["asleep", "waking", "disabled"].includes(node.status)) return null;
   if (!canManage(node)) return <span className="max-w-full text-xs text-zinc-500" data-testid={`power-disabled-${node.id}`}>電源の操作は使えません（{ROLE[node.remote?.role ?? ""] ?? "主ではない"}の鍵です）</span>;
-  const items = (["suspend", "reboot", "poweroff"] as PowerAction[]).map((a) => ({ label: POWER[a].menu, danger: true, onSelect: () => setPending(a) }));
+  const caps = node.agent_power;     // 6 桁でつないだとき代理が申告した能力。false と分かっている操作は出さない（unknown・無いときは出す）
+  const can = (a: PowerAction) => !caps || caps[a === "suspend" ? "can_suspend" : a === "reboot" ? "can_reboot" : "can_poweroff"] !== false;
+  const items = (["suspend", "reboot", "poweroff"] as PowerAction[]).filter(can).map((a) => ({ label: POWER[a].menu, danger: true, onSelect: () => setPending(a) }));
+  if (items.length === 0) return null;
   return (
     <>
       <DropdownMenu ariaLabel={`${node.name} のその他の操作`} trigger="⋯" items={items} />

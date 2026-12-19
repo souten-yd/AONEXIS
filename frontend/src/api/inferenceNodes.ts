@@ -47,6 +47,10 @@ export interface InferenceNode {
   /** 電源の情報。wake=wol で Wake-on-LAN（broadcast 空 = ノードの /24）。auto_wake は寝ていたら振り分けから自動で起こす。この機械は can_suspend=false 固定。 */
   power: NodePower;
   /** 直近の Wake-on-LAN の結果（無ければ空のオブジェクト）。 */
+  /** 代理が申告した電源の能力（true / false / "unknown"）。電源メニューの表示の判断に使う（false の操作は出さない）。古い代理・手で登録した機械は null。 */
+  agent_power?: { can_suspend: boolean | "unknown"; can_poweroff: boolean | "unknown"; can_reboot: boolean | "unknown"; mem_sleep: string } | null;
+  /** 6 桁でつないだとき自動で入れた項目の記録（値は持たない。MAC は power にある）。 */
+  pair_auto?: { fields: string[]; wake: "none" | "wol"; wake_interface: string; wake_reason: string; wake_reason_text: string; network_reported: boolean } | null;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
   /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
   remote?: NodeRemote;
@@ -166,8 +170,10 @@ export interface PairFound {
   host: string; label: string; name: string; kind: string; profile: string; version: string; pairing_open: boolean; registered: boolean;
 }
 export interface PairDiscovery { found: PairFound[]; skipped: { host: string; reason: string }[]; tailscale: "ok" | "missing" | "error"; tried: number }
-export interface PairStarted { pending_id: string; fingerprint: string; name: string; kind: string; profile: string; version: string; role: string; expires_in: number }
+export interface PairStarted { pending_id: string; fingerprint: string; name: string; kind: string; profile: string; version: string; role: string; expires_in: number; network_reported?: boolean }
 export const discoverPair = (hosts: string[]) => api<PairDiscovery>("/inference-nodes/pair/discover", { method: "POST", json: { hosts } });
+/** 1 台の窓の状態を読み直す（開いたかを数秒おきに見る）。見つからなければ found は null。 */
+export const infoPair = (host: string) => api<{ found: PairFound | null }>("/inference-nodes/pair/info", { method: "POST", json: { host } });
 export const startPair = (host: string, code: string) => api<PairStarted>("/inference-nodes/pair/start", { method: "POST", json: { host, code } });
 export const confirmPair = (pending_id: string, match: boolean) =>
   api<InferenceNode | { cancelled: true }>("/inference-nodes/pair/confirm", { method: "POST", json: { pending_id, match } });

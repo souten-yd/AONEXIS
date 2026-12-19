@@ -53,6 +53,7 @@ class FakeAgent:
         self.reported_sha = self.sha     # 応答に入れる cert_sha256（違う値にすると割り込みを表す）
         self.profile = "steamos"
         self.role = "primary"
+        self.network: dict | None = None   # 応答の network（None = 古い代理 0.4.x で、何も足さない）
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -81,8 +82,11 @@ class FakeAgent:
                 if self.path == "/pair":
                     if outer.pair_status != 200:
                         return self._send(outer.pair_status, {"error": "bad_code"})
-                    return self._send(200, {"api_key": NEW_KEY, "cert_sha256": outer.reported_sha, "node_id": "n1", "name": "ゲーム PC",
-                                            "kind": "linux", "profile": outer.profile, "version": "0.3.0", "client_id": "c-1", "role": outer.role})
+                    resp = {"api_key": NEW_KEY, "cert_sha256": outer.reported_sha, "node_id": "n1", "name": "ゲーム PC",
+                            "kind": "linux", "profile": outer.profile, "version": "0.3.0", "client_id": "c-1", "role": outer.role}
+                    if outer.network is not None:
+                        resp["network"] = outer.network
+                    return self._send(200, resp)
                 if self.path == "/pair/confirm":
                     if self.headers.get("authorization") != f"Bearer {NEW_KEY}":
                         return self._send(401, {"error": "unauthorized"})
@@ -113,6 +117,9 @@ def agent(mocks, tmp_path):  # noqa: F811
     yield a
     a.close()
     node_pair.reset()
+
+
+sanitize = node_pair.sanitize_network
 
 
 def run(coro):
@@ -203,6 +210,101 @@ def test_cert_mismatch_aborts_and_holds_nothing(agent):
     with pytest.raises(node_pair.PairError) as e:
         run(node_pair.start(agent.host, "123456"))
     assert e.value.code == "cert_mismatch" and node_pair.pending_count() == 0 and nodes.list_nodes() == []
+
+
+@pytest.mark.parametrize("status,code,word", [(403, "bad_code", "番号が違"), (404, "window_closed", "窓が開いていません"), (429, "rate_limited", "待って")])
+def _net(*, wired=True, tailscale="100.64.0.5", wake=True, reason="", can_suspend=True):
+    ifaces = [{"name": "wlan0", "mac": "11:22:33:44:55:66", "ipv4": "192.168.1.60/24", "broadcast": "192.168.1.255", "carrier": True, "wired": False, "speed": None}]
+    if wired:
+        ifaces.insert(0, {"name": "enp5s0", "mac": "AA:BB:CC:DD:EE:FF", "ipv4": "192.168.1.50/24", "broadcast": "192.168.1.255", "carrier": True, "wired": True, "speed": 1000})
+    pw = {"interface": "enp5s0", "mac": "AA:BB:CC:DD:EE:FF", "broadcast": "192.168.1.255"} if wired and wake else None
+    return {"interfaces": ifaces, "tailscale_ipv4": tailscale, "wol": [], "preferred_wake": pw, "preferred_wake_reason": reason,
+            "power": {"can_suspend": can_suspend, "can_poweroff": True, "can_reboot": True, "mem_sleep": "deep"}}
+
+
+def _register(agent, network):
+    agent.network = network
+    out = run(node_pair.start(agent.host, "123456"))
+    assert out["network_reported"] is (network is not None) and "AA:BB" not in json.dumps(out)
+    return nodes.get(run(node_pair.confirm(out["pending_id"]))["id"])
+
+
+def test_old_agent_without_network_registers_with_empty_power(agent):
+    node = _register(agent, None)
+    assert node["power"]["wake"] == "none" and node["power"]["mac_address"] == "" and node["agent_power"] is None
+    assert node["pair_auto"]["wake_reason"] == "network_not_reported" and node["pair_auto"]["network_reported"] is False
+    assert node["base_url"].startswith(f"https://127.0.0.1:{agent.port}")
+
+
+def test_wired_with_wake_fills_wol_from_network(agent):
+    node = _register(agent, _net(tailscale=""))
+    p = node["power"]
+    assert (p["wake"], p["mac_address"], p["broadcast"], p["wake_port"], p["can_suspend"]) == ("wol", "aa:bb:cc:dd:ee:ff", "192.168.1.255", 9, False)
+    assert node["agent_power"] == {"can_suspend": True, "can_poweroff": True, "can_reboot": True, "mem_sleep": "deep"}
+    assert "power.mac_address" in node["pair_auto"]["fields"] and "aa:bb" not in json.dumps(node["pair_auto"]) and node["pair_auto"]["wake_interface"] == "enp5s0"
+
+
+def test_wifi_only_gives_none_with_reason(agent):
+    node = _register(agent, _net(wired=False, reason="wifi_only"))
+    assert node["power"]["wake"] == "none" and node["pair_auto"]["wake_reason"] == "wifi_only" and "Wi-Fi" in node["pair_auto"]["wake_reason_text"]
+
+
+def test_wakeup_disabled_and_unknown_reasons(agent):
+    node = _register(agent, _net(wake=False, reason="wakeup_disabled"))
+    assert node["power"]["wake"] == "none" and node["pair_auto"]["wake_reason"] == "wakeup_disabled"
+    nodes.delete(node["id"])
+    node_pair.reset()
+    node = _register(agent, _net(wake=False, reason="something_new"))
+    assert node["pair_auto"]["wake_reason"] == "unknown"
+
+
+def test_address_prefers_tailscale_then_lan_and_respects_egress(agent, monkeypatch):
+    item = {"host": ("127.0.0.1", 8791), "url": "https://127.0.0.1:8791", "name": "x", "kind": "linux", "profile": "", "network": sanitize(_net())}
+    allowed = []
+
+    def fake_check(host, port):
+        allowed.append(host)
+        if host != "100.64.0.5":
+            raise node_pair.PairError(422, "destination_not_allowed", "x")
+        return f"https://{host}:{port}"
+    monkeypatch.setattr(node_pair, "check_destination", fake_check)
+    assert node_pair.plan_registration(item)["base_url"] == "https://100.64.0.5:8791"
+    item["network"] = sanitize(_net(tailscale=""))          # tailscale 無し: LAN の ipv4（検査に落ちれば、つないだ宛先のまま）
+    assert node_pair.plan_registration(item)["base_url"] == "https://127.0.0.1:8791" and "192.168.1.50" in allowed
+
+
+def test_lan_ipv4_used_when_no_tailscale(agent, monkeypatch):
+    monkeypatch.setattr(node_pair, "check_destination", lambda h, p: f"https://{h}:{p}")
+    item = {"host": ("127.0.0.1", 8791), "url": "https://127.0.0.1:8791", "name": "x", "kind": "linux", "profile": "", "network": sanitize(_net(tailscale=""))}
+    assert node_pair.plan_registration(item)["base_url"] == "https://192.168.1.50:8791"
+    item["network"] = sanitize(_net(wired=False, tailscale=""))
+    assert node_pair.plan_registration(item)["base_url"] == "https://192.168.1.60:8791"
+
+
+def test_bad_broadcast_falls_back_to_none_and_name_is_unique(agent):
+    net = _net()
+    net["preferred_wake"]["broadcast"] = "8.8.8.8"          # 外の宛先は WoL の検査（nodes.normalize_power）で断られる
+    node = _register(agent, net)
+    assert node["power"]["wake"] == "none" and node["pair_auto"]["wake_reason"] == "invalid"
+    assert node_pair._unique_name("ゲーム PC") == "ゲーム PC-2"          # 同じ名前は -2
+
+
+def test_api_confirm_audit_lists_field_names_without_mac(admin_client, agent):
+    from tests.conftest import CSRF_HEADERS
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    agent.network = _net(tailscale="")
+    url = "/api/v1/inference-nodes/pair"
+    assert admin_client.post(f"{url}/info", headers=CSRF_HEADERS, json={"host": agent.host}).json()["found"]["pairing_open"] is True
+    started = admin_client.post(f"{url}/start", headers=CSRF_HEADERS, json={"host": agent.host, "code": "654321"}).json()
+    done = admin_client.post(f"{url}/confirm", headers=CSRF_HEADERS, json={"pending_id": started["pending_id"], "match": True})
+    assert done.status_code == 200 and done.json()["pair_auto"]["wake"] == "wol" and done.json()["power"]["mac_address"] == "aa:bb:cc:dd:ee:ff"
+    with SessionLocal() as db:
+        meta = db.execute(select(AuditLog.metadata_json).where(AuditLog.action == "inference_node.pair_confirm")).scalars().all()[-1]
+    assert "power.mac_address" in meta and "aa:bb:cc" not in meta.lower() and NEW_KEY not in meta
 
 
 @pytest.mark.parametrize("status,code,word", [(403, "bad_code", "番号が違"), (404, "window_closed", "窓が開いていません"), (429, "rate_limited", "待って")])

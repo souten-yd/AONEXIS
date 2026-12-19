@@ -313,10 +313,12 @@ async def start(host_text: str, code: str, *, client_name: str = "ControlDeck") 
                             "name": str(body.get("name") or host)[:60], "kind": kind if kind in nodes.KINDS else "linux",
                             "profile": str(body.get("profile") or "")[:30], "version": str(body.get("version") or "")[:30],
                             "client_id": str(body.get("client_id") or "")[:64],
-                            "role": str(body.get("role") or "") if str(body.get("role") or "") in nodes.PAIR_ROLES else ""}
+                            "role": str(body.get("role") or "") if str(body.get("role") or "") in nodes.PAIR_ROLES else "",
+                            "network": sanitize_network(body.get("network"))}
     return {"pending_id": pending_id, "fingerprint": short_fingerprint(cert), "name": _pending[pending_id]["name"],
             "kind": _pending[pending_id]["kind"], "profile": _pending[pending_id]["profile"],
-            "version": _pending[pending_id]["version"], "role": _pending[pending_id]["role"], "expires_in": int(PENDING_TTL)}
+            "version": _pending[pending_id]["version"], "role": _pending[pending_id]["role"], "expires_in": int(PENDING_TTL),
+            "network_reported": _pending[pending_id]["network"] is not None}
 
 
 def discard(pending_id: str) -> bool:
@@ -330,14 +332,15 @@ async def confirm(pending_id: str, *, username: str = "") -> dict:
     item = _pending.pop(pending_id, None)         # 1 回きり（失敗しても保留は戻さない。やり直しは新しい番号で）
     if item is None:
         raise PairError(410, "expired", "保留の有効期限（10 分）が切れました。もう一度、新しい番号でつないでください")
-    on_demand = item["profile"] == "steamos"
-    name = item["name"]
+    plan = plan_registration(item)
+    name = plan["name"]
     node = None
     for attempt in range(3):
         try:
-            node = nodes.create(name=name, base_url=item["url"], api_key=item["api_key"], kind=item["kind"], trust="external",
-                                on_demand=on_demand, tls_fingerprint=item["cert_sha256"], username=username,
-                                pair_client_id=item["client_id"], pair_role=item["role"],
+            node = nodes.create(name=name, base_url=plan["base_url"], api_key=item["api_key"], kind=plan["kind"], trust="external",
+                                on_demand=plan["on_demand"], tls_fingerprint=item["cert_sha256"], username=username,
+                                pair_client_id=item["client_id"], pair_role=item["role"], power=plan["power"],
+                                agent_power=plan["agent_power"], pair_auto=plan["summary"],
                                 node_id=(f"{_slug(name)}-{secrets.token_hex(2)}" if attempt else ""))
             break
         except nodes.NodeError as exc:
@@ -346,8 +349,8 @@ async def confirm(pending_id: str, *, username: str = "") -> dict:
             raise PairError(409 if "同じ URL" in str(exc) else 422, "register_failed", str(exc)) from exc
     assert node is not None
     try:
-        async with nodes.http_client(node, item["url"], timeout=PAIR_TIMEOUT) as client:
-            res = await client.post(f"{item['url']}/pair/confirm", headers=nodes.auth_headers(node), timeout=PAIR_TIMEOUT)
+        async with nodes.http_client(node, plan["base_url"], timeout=PAIR_TIMEOUT) as client:
+            res = await client.post(f"{plan['base_url']}/pair/confirm", headers=nodes.auth_headers(node), timeout=PAIR_TIMEOUT)
         ok = 200 <= res.status_code < 300
         status = res.status_code
     except Exception as exc:  # noqa: BLE001 - 失敗の種類だけ残す
@@ -356,6 +359,124 @@ async def confirm(pending_id: str, *, username: str = "") -> dict:
         nodes.delete(node["id"])
         raise PairError(502, "confirm_failed", f"相手の機械が確定を受けませんでした（{status}）。登録は取り消しました。新しい番号でやり直してください")
     return node
+
+
+# ---- 自動で入れる内容（代理の network から決める） ----
+
+_UNKNOWN = "unknown"
+_SKIP_IFACE_PREFIX = ("lo", "tailscale", "docker", "veth", "br-", "virbr", "zt", "wg", "utun")
+WAKE_REASONS = {
+    "wifi_only": "Wi-Fi だけのため、電源を切った状態からは起こせない見込みです。有線をつなぐと自動で使えます",
+    "wakeup_disabled": "この機械の Wake-on-LAN が無効のため起こせません（相手の機械で有効にすると、つなぎ直さずに設定から使えます）",
+    "unknown": "相手の機械が Wake-on-LAN の可否を判定できませんでした",
+    "no_interface": "有線のネットワーク機器が見つからないため、起こせません",
+    "network_not_reported": "この代理は電源の情報を送りません（代理を更新すると自動で入ります）",
+    "invalid": "送られてきた電源の情報が正しくないため、電源は空で登録しました（詳細から手で入れられます）",
+}
+
+
+def _tri(value: Any) -> Any:
+    """true / false / "unknown" だけにする。"""
+    return value if isinstance(value, bool) else _UNKNOWN
+
+
+def sanitize_network(raw: Any) -> dict | None:
+    """代理が送る network（約束の形）を、使う項目だけ・型を揃えて持つ。送られなければ None（古い代理）。値は長さを抑える。"""
+    if not isinstance(raw, dict):
+        return None
+    ifaces: list[dict] = []
+    for item in (raw.get("interfaces") or [])[:16] if isinstance(raw.get("interfaces"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        ifaces.append({"name": str(item.get("name") or "")[:32], "mac": str(item.get("mac") or "")[:20], "ipv4": str(item.get("ipv4") or "")[:40],
+                       "broadcast": str(item.get("broadcast") or "")[:20], "carrier": bool(item.get("carrier")), "wired": bool(item.get("wired")),
+                       "speed": item.get("speed") if isinstance(item.get("speed"), (int, float)) else None})
+    pref = raw.get("preferred_wake")
+    pref_out = None
+    if isinstance(pref, dict) and pref.get("mac"):
+        pref_out = {"interface": str(pref.get("interface") or "")[:32], "mac": str(pref.get("mac") or "")[:20], "broadcast": str(pref.get("broadcast") or "")[:20]}
+    reason = str(raw.get("preferred_wake_reason") or raw.get("wake_reason") or (pref.get("reason") if isinstance(pref, dict) else "") or "")[:40]
+    power = raw.get("power") if isinstance(raw.get("power"), dict) else {}
+    ts = str(raw.get("tailscale_ipv4") or "")[:40]
+    return {"interfaces": ifaces, "tailscale_ipv4": ts, "preferred_wake": pref_out, "wake_reason": reason,
+            "power": {"can_suspend": _tri(power.get("can_suspend")), "can_poweroff": _tri(power.get("can_poweroff")),
+                      "can_reboot": _tri(power.get("can_reboot")), "mem_sleep": str(power.get("mem_sleep") or "")[:30]}}
+
+
+def _ipv4_of(value: str) -> str:
+    try:
+        return str(ipaddress.ip_interface(str(value).strip()).ip) if ipaddress.ip_interface(str(value).strip()).version == 4 else ""
+    except ValueError:
+        return ""
+
+
+def _lan_ipv4(network: dict) -> str:
+    """相手の LAN の ipv4: 起こす NIC → 有線で繋がっている → 繋がっている、の順（仮想・Tailscale の NIC は除く）。"""
+    ifaces = [i for i in network["interfaces"] if not i["name"].startswith(_SKIP_IFACE_PREFIX) and _ipv4_of(i["ipv4"])]
+    pref = network.get("preferred_wake") or {}
+    order = ([i for i in ifaces if pref and i["name"] == pref.get("interface")] + [i for i in ifaces if i["wired"] and i["carrier"]]
+             + [i for i in ifaces if i["carrier"]] + ifaces)
+    return _ipv4_of(order[0]["ipv4"]) if order else ""
+
+
+def _unique_name(name: str) -> str:
+    taken = {n["name"].lower() for n in nodes.list_nodes()}
+    if name.lower() not in taken:
+        return name
+    for i in range(2, 100):
+        if f"{name}-{i}".lower() not in taken:
+            return f"{name}-{i}"
+    return f"{name}-{secrets.token_hex(2)}"
+
+
+def plan_registration(item: dict) -> dict:
+    """保留の内容（握手の応答）から、登録に入れる値を決める。入力は利用者に求めない。
+    宛先: tailscale_ipv4（DHCP で変わらない）→ 相手の LAN の ipv4 → つないだ宛先。検査（nodes.validate_base_url ＝ egress）を通らないものは使わない。
+    電源: preferred_wake があれば wol（mac・送り先・既定ポート）。無い・検査に落ちるときは none と理由。能力（can_suspend など）は agent_power へ（自動で眠らせる power.can_suspend は既定の切のまま）。"""
+    network = item.get("network")
+    host, port = item["host"]
+    base_url, auto = item["url"], ["name", "base_url", "kind", "on_demand", "tls_fingerprint"]
+    if network:
+        for cand in (_ipv4_of(network["tailscale_ipv4"]), _lan_ipv4(network)):
+            if cand and cand != host:
+                try:
+                    base_url = check_destination(cand, port)
+                    break
+                except PairError:
+                    continue
+            elif cand == host:
+                break
+    power: dict = {"wake": "none"}
+    reason, wake_info = "", {"interface": "", "mac_set": False}
+    if network is None:
+        reason = "network_not_reported"
+    elif network["preferred_wake"]:
+        pw = network["preferred_wake"]
+        candidate = {"wake": "wol", "mac_address": pw["mac"], "broadcast": pw["broadcast"], "wake_port": 9}
+        try:
+            power = nodes.normalize_power(candidate)
+            wake_info = {"interface": pw["interface"], "mac_set": True}
+            auto += ["power.wake", "power.mac_address", "power.broadcast", "power.wake_port"]
+        except nodes.NodeError:
+            power, reason = {"wake": "none"}, "invalid"
+    else:
+        reason = network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else ("no_interface" if not network["interfaces"] else _UNKNOWN)
+    agent_power = None
+    if network:
+        agent_power = dict(network["power"])
+        auto.append("agent_power")
+    kind = item["kind"] if item["kind"] in nodes.KINDS else ("mac" if item["profile"] in ("mac", "macos") else "linux")
+    summary = {"fields": auto, "wake": power["wake"], "wake_interface": wake_info["interface"], "wake_reason": reason,
+               "wake_reason_text": WAKE_REASONS.get(reason, ""), "network_reported": network is not None}
+    return {"name": _unique_name(item["name"]), "base_url": base_url, "kind": kind, "on_demand": item["profile"] == "steamos",
+            "power": power, "agent_power": agent_power, "summary": summary}
+
+
+async def info_one(host_text: str) -> dict | None:
+    """1 台だけの `GET /pair/info`（窓が開いたかを数秒おきに見直す用）。宛先の検査は探すときと同じ。"""
+    host, port = parse_host(host_text)
+    check_destination(host, port)
+    return await _info(host, port, "")
 
 
 def _slug(name: str) -> str:

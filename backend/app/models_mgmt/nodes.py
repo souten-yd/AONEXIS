@@ -343,7 +343,7 @@ def can_manage(node: dict) -> bool:
 def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
            trust_ack: bool = False, slots: int = 0, on_demand: bool = False, tunnel: str = "",
            node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "",
-           pair_client_id: str = "", pair_role: str = "") -> dict:
+           pair_client_id: str = "", pair_role: str = "", agent_power: dict | None = None, pair_auto: dict | None = None) -> dict:
     from app.security.crypto import encrypt_text
 
     if kind not in KINDS:
@@ -369,6 +369,8 @@ def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", 
         "on_demand": bool(on_demand), "models": [], "enabled": True, "power": normalize_power(power),
         "tls_fingerprint": _fp(tls_fingerprint),
         "pair_client_id": str(pair_client_id or "")[:64], "pair_role": pair_role if pair_role in PAIR_ROLES else "",
+        "agent_power": dict(agent_power) if isinstance(agent_power, dict) else None,      # 代理が申告した電源の能力（true/false/"unknown"）。電源メニューの表示の判断用
+        "pair_auto": dict(pair_auto) if isinstance(pair_auto, dict) else None,           # 6 桁でつないだとき自動で入れた項目の記録（値は持たない）
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     with _lock:
@@ -1021,6 +1023,7 @@ def view(node: dict) -> dict:
         "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
         "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
         "loaded": st.loaded, "switching": st.switching, "power": power, "remote": _remote_view(node, st),
+        "agent_power": node.get("agent_power"), "pair_auto": node.get("pair_auto"),
     }
 
 
