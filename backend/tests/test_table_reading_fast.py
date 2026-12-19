@@ -292,7 +292,10 @@ def managed(monkeypatch, tmp_path):
     model = tmp_path / "MinerU2.5-2509-1.2B"
     model.mkdir()
     (model / "config.json").write_text("{}")
-    (model / "model.safetensors").write_bytes(b"x")
+    # Exercise the real model-intake scanner with one valid, inert U8 tensor.
+    header = b'{"fixture":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+    header += b" " * (-len(header) % 8)
+    (model / "model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes(1))
     monkeypatch.setattr(files, "resolve", lambda value: Path(value))
     monkeypatch.setattr(local_llm, "find", lambda alias: None)
     monkeypatch.setattr(local_llm, "port_taken_by_other_runtime", lambda *a: "")
