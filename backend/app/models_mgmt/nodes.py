@@ -331,9 +331,19 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
             "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
 
 
+PAIR_ROLES = ("primary", "controller", "user")     # 代理の機器ごとの鍵の役割（約束 controldeck-node-pair/1 の追記）
+MANAGE_DENIED_REASON = "この機器の鍵は主の司令塔（primary）ではないので、設定・モデル・電源・更新はできません（相手の機械の画面で主を切り替えます）"
+
+
+def can_manage(node: dict) -> bool:
+    """設定・モデル・電源・更新をしてよい鍵か。役割が分からない（手で登録・古い代理）か primary のときだけ。"""
+    return str(node.get("pair_role") or "primary") == "primary"
+
+
 def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
            trust_ack: bool = False, slots: int = 0, on_demand: bool = False, tunnel: str = "",
-           node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "") -> dict:
+           node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "",
+           pair_client_id: str = "", pair_role: str = "") -> dict:
     from app.security.crypto import encrypt_text
 
     if kind not in KINDS:
@@ -358,6 +368,7 @@ def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", 
         "tunnel": "wireguard" if tunnel == "wireguard" else "", "slots": _bounded_int(slots, 0, 64),
         "on_demand": bool(on_demand), "models": [], "enabled": True, "power": normalize_power(power),
         "tls_fingerprint": _fp(tls_fingerprint),
+        "pair_client_id": str(pair_client_id or "")[:64], "pair_role": pair_role if pair_role in PAIR_ROLES else "",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     with _lock:
@@ -1020,7 +1031,9 @@ def _remote_view(node: dict, st: State) -> dict:
     ok, why = node_ops.paired(node)
     info = st.info or {}
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
-            "alerts": len(node_ops.recent_alerts(node["id"]))}
+            "alerts": len(node_ops.recent_alerts(node["id"])),
+            "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
+            "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 
 
 def local_view() -> dict:

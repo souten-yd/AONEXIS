@@ -52,7 +52,11 @@ export interface InferenceNode {
   remote?: NodeRemote;
 }
 
-export interface NodeRemote { paired: boolean; reason: string; agent: boolean; agent_version: string; alerts: number }
+export interface NodeRemote {
+  paired: boolean; reason: string; agent: boolean; agent_version: string; alerts: number;
+  /** 代理が、この ControlDeck の鍵に付けた役割（primary・controller・user。手で登録した機械は空）。primary でなければ設定・モデル・電源・更新はできない。 */
+  role?: string; client_id?: string; can_manage?: boolean; manage_reason?: string;
+}
 
 export interface NodeGpu {
   vendor?: string | null; name?: string | null; busy_percent?: number | null;
@@ -156,3 +160,14 @@ export const rollbackNodeAgent = (id: string) => api(`/inference-nodes/${nid(id)
 export const fetchNodeModels = (id: string) => api<NodeAgentModels>(`/inference-nodes/${nid(id)}/agent/models`);
 export const nodeModelOp = (id: string, op: "add" | "remove" | "load" | "unload", json: NodeModelBody) =>
   api(`/inference-nodes/${nid(id)}/agent/models/${op}`, { method: "POST", json });
+
+// ---- 6 桁でつなぐ（2026-12-19 約束 controldeck-node-pair/1）。新しい鍵は backend のメモリに保留で持ち、画面へは来ない。 ----
+export interface PairFound {
+  host: string; label: string; name: string; kind: string; profile: string; version: string; pairing_open: boolean; registered: boolean;
+}
+export interface PairDiscovery { found: PairFound[]; skipped: { host: string; reason: string }[]; tailscale: "ok" | "missing" | "error"; tried: number }
+export interface PairStarted { pending_id: string; fingerprint: string; name: string; kind: string; profile: string; version: string; role: string; expires_in: number }
+export const discoverPair = (hosts: string[]) => api<PairDiscovery>("/inference-nodes/pair/discover", { method: "POST", json: { hosts } });
+export const startPair = (host: string, code: string) => api<PairStarted>("/inference-nodes/pair/start", { method: "POST", json: { host, code } });
+export const confirmPair = (pending_id: string, match: boolean) =>
+  api<InferenceNode | { cancelled: true }>("/inference-nodes/pair/confirm", { method: "POST", json: { pending_id, match } });

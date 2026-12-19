@@ -12,6 +12,14 @@ for (const width of [1280, 320]) {
     await page.goto("/settings/nodes");
     await expect(page.getByTestId("node-local")).toBeVisible();
     await page.getByRole("button", { name: "機械を追加" }).click();
+    await expect(page.getByTestId("node-pairing")).toBeVisible();                 // 普段は 6 桁でつなぐ画面（探す→選ぶ→6 桁→指紋）
+    await expect(page.getByLabel("宛先（OpenAI 互換）")).toHaveCount(0);           // 手入力の欄はエキスパートの中
+    await page.getByRole("switch", { name: "エキスパート" }).first().click();
+    await expect(page.getByLabel("宛先（OpenAI 互換）")).toBeVisible();
+    await page.getByRole("switch", { name: "エキスパート" }).first().click();
+    await page.getByTestId("inference-nodes").getByRole("button", { name: "閉じる", exact: true }).click();
+    await page.getByRole("button", { name: "機械を追加" }).click();
+    await page.getByRole("switch", { name: "エキスパート" }).first().click();
     const secret = `node-key-${width}-zzzz`;
     await page.getByLabel("名前").fill(`E2E-${width}`);
     await page.getByLabel("宛先（OpenAI 互換）").fill(`http://127.0.0.1:${59000 + (width % 100)}/v1`);
@@ -19,6 +27,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "登録して確かめる" }).click();
     const row = page.locator("li", { hasText: `E2E-${width}` });
     await expect(row).toBeVisible();
+    await page.getByRole("switch", { name: "エキスパート" }).first().click();     // 普段の画面へ戻す
     await expect(row.getByText("応答なし")).toBeVisible();          // 外れている状態は切のままでも見える
     await expect(page.getByText(secret)).toHaveCount(0);             // 鍵は出ない
     await expect(row.getByText("http://127.0.0.1")).toHaveCount(0);   // 宛先はエキスパートの中
@@ -70,5 +79,34 @@ for (const width of [1280, 320]) {
     await row.getByRole("button", { name: "削除" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "削除" }).click();
     await expect(row).toHaveCount(0);
+  });
+}
+
+/** 6 桁でつなぐ（2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」）: 探す → 選ぶ → 6 桁（6 桁で自動で次へ）→ 指紋を見比べる → つなぐ。
+ *  API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。鍵は画面に出ない。1280px と 320px で横にはみ出さない。 */
+for (const width of [1280, 320]) {
+  test(`Settings: 別の機械を 6 桁でつなぐ（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await establishSession(page, context);
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
+    const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({
+      found: [{ host: "100.64.0.5", label: "pc", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.3.0", pairing_open: true, registered: false }],
+      skipped: [], tailscale: "ok", tried: 1 })));
+    let started = 0; let confirmed: unknown = null;
+    await page.route("**/api/v1/inference-nodes/pair/start", (r) => { started += 1; r.fulfill(body({ pending_id: "p1", fingerprint: "AB:CD:EF:01:23:45:67:89", name: "ゲーム PC", kind: "linux", profile: "steamos", version: "0.3.0", expires_in: 600 })); });
+    await page.route("**/api/v1/inference-nodes/pair/confirm", (r) => { confirmed = r.request().postDataJSON(); r.fulfill(body({ cancelled: true })); });
+    await page.goto("/settings/nodes");
+    await page.getByRole("button", { name: "機械を追加" }).click();
+    await page.getByRole("button", { name: /ゲーム PC/ }).click();
+    await page.getByLabel("つなぐ番号").fill("123456");                              // 6 桁で自動で次へ
+    await expect(page.getByTestId("pair-fingerprint")).toHaveText("AB:CD:EF:01:23:45:67:89");
+    expect(started).toBe(1);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/settings-nodes-pair-${width}.png`, fullPage: true });
+    await page.getByRole("button", { name: "違う" }).click();
+    await expect.poll(() => confirmed).toEqual({ pending_id: "p1", match: false });
   });
 }

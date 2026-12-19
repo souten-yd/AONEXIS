@@ -228,11 +228,14 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-def guarded_transport(policy: Policy = DEFAULT_POLICY) -> httpx.AsyncHTTPTransport:
+def guarded_transport(policy: Policy = DEFAULT_POLICY, *, ssl_context: Any = None, backend: Any = None, wrap: Any = None) -> httpx.AsyncHTTPTransport:
+    """検査つきの transport。ssl_context・backend・wrap は、自己署名の代理へつなぐ呼び出し側（node_pair）が握手の証明書を取るためのもの。
+    backend を渡さなければ GuardedBackend（検査済みの IP へ固定）。wrap は backend を包む関数。"""
     transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
+    network = backend or GuardedBackend(policy)
     transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない
-        ssl_context=httpx.create_ssl_context(trust_env=False), max_connections=10, http1=True, http2=False,
-        retries=0, network_backend=GuardedBackend(policy))
+        ssl_context=ssl_context or httpx.create_ssl_context(trust_env=False), max_connections=10, http1=True, http2=False,
+        retries=0, network_backend=wrap(network) if wrap else network)
     return transport
 
 

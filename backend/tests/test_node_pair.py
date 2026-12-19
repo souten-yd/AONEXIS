@@ -1,0 +1,266 @@
+"""別の機械（ノードの代理）の 6 桁のペアリング（探す → 選ぶ → 6 桁 → 指紋 → つなぐ）の試験。
+
+目的: 約束 controldeck-node-pair/1 の ControlDeck 側が、(1) 握手の証明書と応答の cert_sha256 が違えば中止する (2) 403・404・429 を分かる日本語で返す
+  (3) 新しい鍵は保留（メモリ 10 分）に置き画面・応答・監査へ出さない (4) 「同じ」で登録（steamos は on_demand・ピン留めつき）→ confirm、confirm の失敗では登録を消す
+  (5) 「違う」・期限切れでは登録しない (6) tailscale が無い・宛先が許可されていないときは探さず空で返す。
+評価: 偽の代理（127.0.0.1 の自己署名 TLS の小さなサーバー。/pair/info・/pair・/pair/confirm）へ本物の通信路（検証なし TLS＋証明書の取得）で送り、
+  届いた要求・登録の結果・監査を見る。実機・tailscale・本番の data には触れない。
+根拠: 2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」。同じ観点の試験は無い（test_node_ops は登録済みの代理の操作）。
+対象: feature:inference-nodes, route:node-pair, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/nodes_api.py
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime
+import hashlib
+import json
+import ssl
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from app.models_mgmt import node_pair, nodes
+from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
+
+NEW_KEY = "new-agent-key-abcdef123456"
+
+
+def _cert(tmp_path):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "node")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(__import__("ipaddress").ip_address("127.0.0.1"))]), critical=False)
+            .sign(key, hashes.SHA256()))
+    cf, kf = tmp_path / "c.pem", tmp_path / "k.pem"
+    cf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    kf.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return cf, kf, hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+class FakeAgent:
+    def __init__(self, tmp_path) -> None:
+        cf, kf, self.sha = _cert(tmp_path)
+        self.seen: list[dict] = []
+        self.pair_status = 200           # /pair の応答（200 / 403 / 404 / 429）
+        self.confirm_status = 204
+        self.reported_sha = self.sha     # 応答に入れる cert_sha256（違う値にすると割り込みを表す）
+        self.profile = "steamos"
+        self.role = "primary"
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body=None):
+                data = json.dumps(body).encode() if body is not None else b""
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                outer.seen.append({"m": "GET", "p": self.path})
+                if self.path == "/pair/info":
+                    return self._send(200, {"schema": "controldeck-node-pair/1", "name": "ゲーム PC", "kind": "linux", "profile": outer.profile,
+                                            "version": "0.3.0", "pairing_open": True})
+                self._send(404, {"error": "not_found"})
+
+            def do_POST(self):
+                n = int(self.headers.get("content-length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+                outer.seen.append({"m": "POST", "p": self.path, "body": body, "auth": self.headers.get("authorization")})
+                if self.path == "/pair":
+                    if outer.pair_status != 200:
+                        return self._send(outer.pair_status, {"error": "bad_code"})
+                    return self._send(200, {"api_key": NEW_KEY, "cert_sha256": outer.reported_sha, "node_id": "n1", "name": "ゲーム PC",
+                                            "kind": "linux", "profile": outer.profile, "version": "0.3.0", "client_id": "c-1", "role": outer.role})
+                if self.path == "/pair/confirm":
+                    if self.headers.get("authorization") != f"Bearer {NEW_KEY}":
+                        return self._send(401, {"error": "unauthorized"})
+                    return self._send(outer.confirm_status, None if outer.confirm_status == 204 else {"error": "x"})
+                self._send(404, {})
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cf, kf)
+        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.port = self.httpd.server_address[1]
+        self.host = f"127.0.0.1:{self.port}"
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def paths(self):
+        return [(s["m"], s["p"]) for s in self.seen]
+
+
+@pytest.fixture()
+def agent(mocks, tmp_path):  # noqa: F811
+    node_pair.reset()
+    a = FakeAgent(tmp_path)
+    yield a
+    a.close()
+    node_pair.reset()
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_short_fingerprint_is_first_8_bytes():
+    assert node_pair.short_fingerprint("ab" * 32) == ":".join(["AB"] * 8)
+
+
+def test_discover_finds_agent_and_skips_disallowed(agent, monkeypatch):
+    async def no_ts():
+        return [], "missing"
+
+    monkeypatch.setattr(node_pair, "tailscale_peers", no_ts)
+    out = run(node_pair.discover([agent.host, "8.8.8.8", "bad host/x"]))
+    assert out["tailscale"] == "missing" and out["tried"] == 1
+    assert out["found"][0]["name"] == "ゲーム PC" and out["found"][0]["pairing_open"] is True and out["found"][0]["profile"] == "steamos"
+    reasons = {s["host"] for s in out["skipped"]}
+    assert "8.8.8.8" in reasons and len(out["skipped"]) == 2
+    assert agent.paths() == [("GET", "/pair/info")]
+
+
+def test_tailscale_missing_returns_empty(monkeypatch):
+    monkeypatch.setattr(node_pair.shutil, "which", lambda name: None)
+    assert run(node_pair.tailscale_peers()) == ([], "missing")
+
+
+def test_tailscale_reads_online_ipv4_only(monkeypatch, tmp_path):
+    fake = tmp_path / "tailscale"
+    fake.write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps({"Peer": {
+        "a": {"HostName": "pc", "Online": True, "TailscaleIPs": ["fd7a::1", "100.64.0.5"], "OS": "linux"},
+        "b": {"HostName": "off", "Online": False, "TailscaleIPs": ["100.64.0.6"]}}}) + "\nEOF\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(node_pair.shutil, "which", lambda name: str(fake))
+    peers, state = run(node_pair.tailscale_peers())
+    assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux"}]
+
+
+def test_pair_success_registers_pinned_node_and_confirms(agent):
+    out = run(node_pair.start(agent.host, "123456"))
+    assert out["fingerprint"] == node_pair.short_fingerprint(agent.sha) and NEW_KEY not in json.dumps(out)
+    assert agent.seen[-1]["body"]["code"] == "123456" and nodes.list_nodes() == []      # 「同じ」までは登録しない
+    node = run(node_pair.confirm(out["pending_id"], username="admin"))
+    assert agent.paths() == [("POST", "/pair"), ("POST", "/pair/confirm")]
+    assert agent.seen[-1]["auth"] == f"Bearer {NEW_KEY}"
+    saved = nodes.get(node["id"])
+    assert saved["tls_fingerprint"] == agent.sha and saved["on_demand"] is True and saved["kind"] == "linux"
+    assert nodes.api_key_of(saved) == NEW_KEY and NEW_KEY not in json.dumps(nodes.view(saved))
+    with pytest.raises(node_pair.PairError) as e:                   # 保留は 1 回きり
+        run(node_pair.confirm(out["pending_id"]))
+    assert e.value.status == 410
+
+
+def test_role_and_client_id_are_saved_and_non_primary_cannot_manage(agent, admin_client):
+    from tests.conftest import CSRF_HEADERS
+
+    agent.role = "user"
+    out = run(node_pair.start(agent.host, "123456"))
+    assert out["role"] == "user"
+    node = run(node_pair.confirm(out["pending_id"]))
+    saved = nodes.get(node["id"])
+    assert saved["pair_client_id"] == "c-1" and saved["pair_role"] == "user"
+    remote = nodes.view(saved)["remote"]
+    assert remote["role"] == "user" and remote["client_id"] == "c-1" and remote["can_manage"] is False and remote["manage_reason"]
+    res = admin_client.post(f"/api/v1/inference-nodes/{node['id']}/power", headers=CSRF_HEADERS, json={"action": "reboot"})
+    assert res.status_code == 403 and res.headers["X-Node-Op-Code"] == "not_primary"
+    assert not any(p == "/control/power" for _, p in agent.paths())
+    nodes.update(node["id"], {"name": "x"})
+    assert nodes.get(node["id"])["pair_role"] == "user"          # 更新で役割は消えない
+
+
+def test_primary_role_can_manage(agent):
+    out = run(node_pair.start(agent.host, "123456"))
+    node = run(node_pair.confirm(out["pending_id"]))
+    assert nodes.view(nodes.get(node["id"]))["remote"]["can_manage"] is True
+
+
+def test_non_steamos_is_not_on_demand(agent):
+    agent.profile = "generic"
+    out = run(node_pair.start(agent.host, "123456"))
+    node = run(node_pair.confirm(out["pending_id"]))
+    assert nodes.get(node["id"])["on_demand"] is False
+
+
+def test_cert_mismatch_aborts_and_holds_nothing(agent):
+    agent.reported_sha = "0" * 64
+    with pytest.raises(node_pair.PairError) as e:
+        run(node_pair.start(agent.host, "123456"))
+    assert e.value.code == "cert_mismatch" and node_pair.pending_count() == 0 and nodes.list_nodes() == []
+
+
+@pytest.mark.parametrize("status,code,word", [(403, "bad_code", "番号が違"), (404, "window_closed", "窓が開いていません"), (429, "rate_limited", "待って")])
+def test_agent_refusals_become_japanese(agent, status, code, word):
+    agent.pair_status = status
+    with pytest.raises(node_pair.PairError) as e:
+        run(node_pair.start(agent.host, "123456"))
+    assert e.value.code == code and word in e.value.message and node_pair.pending_count() == 0
+
+
+def test_confirm_failure_removes_registration(agent):
+    agent.confirm_status = 500
+    out = run(node_pair.start(agent.host, "123456"))
+    with pytest.raises(node_pair.PairError) as e:
+        run(node_pair.confirm(out["pending_id"]))
+    assert e.value.code == "confirm_failed" and nodes.list_nodes() == []
+
+
+def test_pending_expires_and_discard(agent, monkeypatch):
+    out = run(node_pair.start(agent.host, "123456"))
+    assert node_pair.discard(out["pending_id"]) and nodes.list_nodes() == []
+    out = run(node_pair.start(agent.host, "123456"))
+    real = node_pair.time.monotonic
+    monkeypatch.setattr(node_pair.time, "monotonic", lambda: real() + node_pair.PENDING_TTL + 1)
+    with pytest.raises(node_pair.PairError) as e:
+        run(node_pair.confirm(out["pending_id"]))
+    assert e.value.status == 410 and nodes.list_nodes() == []
+
+
+def test_bad_inputs_and_disallowed_destination(agent):
+    with pytest.raises(node_pair.PairError):
+        run(node_pair.start(agent.host, "12345"))
+    with pytest.raises(node_pair.PairError) as e:
+        run(node_pair.start("8.8.8.8", "123456"))
+    assert e.value.code == "destination_not_allowed"
+
+
+def test_api_flow_and_audit_has_no_secrets(admin_client, agent):
+    from tests.conftest import CSRF_HEADERS
+
+    url = "/api/v1/inference-nodes/pair"
+    found = admin_client.post(f"{url}/discover", headers=CSRF_HEADERS, json={"hosts": [agent.host]})
+    assert found.status_code == 200 and found.json()["found"]
+    bad = admin_client.post(f"{url}/start", headers=CSRF_HEADERS, json={"host": agent.host, "code": "12ab56"})
+    assert bad.status_code == 422
+    agent.pair_status = 403
+    res = admin_client.post(f"{url}/start", headers=CSRF_HEADERS, json={"host": agent.host, "code": "654321"})
+    assert res.status_code == 422 and res.headers["X-Pair-Code"] == "bad_code"
+    agent.pair_status = 200
+    started = admin_client.post(f"{url}/start", headers=CSRF_HEADERS, json={"host": agent.host, "code": "654321"}).json()
+    assert NEW_KEY not in json.dumps(started)
+    done = admin_client.post(f"{url}/confirm", headers=CSRF_HEADERS, json={"pending_id": started["pending_id"], "match": True})
+    assert done.status_code == 200 and done.json()["has_key"] is True and NEW_KEY not in done.text
+    again = admin_client.post(f"{url}/start", headers=CSRF_HEADERS, json={"host": agent.host, "code": "111111"})
+    assert again.status_code == 409
+    from app.models import AuditLog  # noqa: PLC0415
+    from app.database import SessionLocal  # noqa: PLC0415
+
+    with SessionLocal() as db:
+        text = " ".join(f"{r.action} {r.metadata_json}" for r in db.query(AuditLog).filter(AuditLog.action.like("inference_node.pair%")).all())
+    assert "pair_start" in text and "pair_confirm" in text and NEW_KEY not in text and "654321" not in text

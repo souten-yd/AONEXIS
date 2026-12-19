@@ -12,6 +12,14 @@
 - 命令: `./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <sha256sum 形式>`（hash は nice 19・ionice idle。`--import` は大きさと mtime を記録し、計算の後で変わったファイルは取り込まない）。unit の書き込みは本番の置き場からだけ。
 - ルートマップ: `model-share-http`・`model-share-settings`・新しい守り `peer_allowlist`。試験: `backend/tests/test_model_share.py`（実サーバーで一覧・除外・パス攻撃・Range・HEAD・接続元・切れた接続・上限・取り込み・設定 API）。
 - 未確認: 実機のゲーム用 PC からの取得・大きなファイル（36GB）の全体の転送・SteamOS の curl。画面の実描画（320px・PC 幅）は、借りた node_modules に mermaid が無く `npm run build` が通らないため未確認（型検査は mermaid 以外の誤りなし）。
+## 2026-12-19 別の機械を 6 桁でつなぐ（feat/node-pin-pairing）
+- 利用者「登録を簡単に。6 桁の数字を入れるだけ」。お手本は Noesis の「ControlDeck とつなぐ」。約束は controldeck-node-pair/1（代理は別のリポジトリ ControlDeckNode が同時に作る。ここは ControlDeck 側だけ）。ゲーム用 PC は一例で、どのノードの代理にも使える形。
+- 流れ: 探す（`tailscale status --json` のオンラインの相手と、手で足した宛先の 8791 へ `GET /pair/info`・TLS 検証なし・2 秒・並列）→ 選ぶ → 6 桁（6 桁で自動で次へ）→ `POST /pair` → 握手の証明書の sha256 と応答の cert_sha256 を照らす（違えば中止）→ 指紋の短い形を大きく出して「相手の画面と同じ／違う」→ 同じなら登録（ピン留め・steamos は on_demand）して `POST /pair/confirm`。confirm が失敗したら登録を消す。新しい鍵はサーバーのメモリに保留で 10 分だけ持ち、画面・応答・監査に出さない。403・404・429・不一致・期限切れは分かる日本語で返し、監査に結果だけ残す（鍵・番号の値は出さない）。
+- 役割（追記）: `/pair` の応答の `client_id`・`role`（primary・controller・user）を登録に保存し、画面に「この機器の役割」を出す。primary でなければ、電源・更新・モデルの操作は画面で無効にして理由を出し、API も 403（`X-Node-Op-Code: not_primary`）で送らずに断る。手で登録した機械（役割なし）は従来どおり。
+- 手入力の登録欄は「エキスパート」の中（「手で入力して登録」）へ移した。名前を「別の機械」にそろえた（カードの見出し・エラー文・ルートマップ・設定のヘルプ）。
+- コード: `backend/app/models_mgmt/node_pair.py`・`nodes_api.py`（`/inference-nodes/pair/discover|start|confirm`）・`nodes.py`（pair_client_id・pair_role・can_manage）・画面 `features/settings/NodePairing.tsx`。route_map `node-pair`。
+- 試験: `backend/tests/test_node_pair.py`（偽の代理は 127.0.0.1 の自己署名 TLS。成功・指紋の不一致・403/404/429・confirm 失敗で登録を消す・保留の期限と「違う」・tailscale が無い／オンラインの IPv4 だけ・許可されない宛先・役割と電源の拒否・監査に鍵と番号が無い）。E2E `frontend/e2e/settings-inference-nodes.spec.ts`（模擬 API で 6 桁の流れ・1280/320px）は書いたが、この環境では未実行。
+- 未確認: 実機の代理（相手側が未完成）・実画面（E2E 未実行）・`npm run build` の vite（共有 node_modules に mermaid が無く、既存の `technicalDiagrams/render.ts` で止まる。tsc は自分の差分に誤りなし）。
 
 ## 2026-12-19 推論ノードの代理（node-agent 0.2.0）の遠隔操作・自己回復・診断・掲示板（feat/node-remote-ops）
 - 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」ほか同日の追加（掲示板・自己回復とループの完全復帰と通知・診断・メモリ・SteamShine と競合しない・必要時起動・モデルの管理）。段の範囲と洗い出しは `docs/design-machine-roles.md`「推論ノードの代理」、約束は `node-agent/CONTRACT.md`。
