@@ -6,10 +6,10 @@
   配信中（SteamShine の headless gamescope・serverinfo）はゲーム中と同じ扱い。子の見張り（応答なし・落ちた・メモリの枯渇で子だけ）。llama-swap の ttl 600 秒・startPort 5800。
 - 自己回復: unit を Type=notify・WatchdogSec・StartLimit・OnFailure（recover）・MemoryHigh/Max・ExecStartPre=guard.sh に。guard.sh（版の外・bash だけ）が 10 分に 3 回の異常で lkg へ設定ごと戻し悪い版の印。install.sh apply（systemd-run で代理の外）が入れ替えて 90 秒で起きなければ戻す。linger は既定で使わない（SteamShine と同じ）。
 - ControlDeck: `models_mgmt/node_ops.py`（ペア済みだけ・決まった操作・出来事の取り込み・自動の眠り）・`node_board.py`（出来事を kind=machine で板へ。段 2 の task_candidates）・`node_cli.py`＋`./deck.sh node`・API `/inference-nodes/{id}/power|agent/*`・通知 `node_alert`・selftest「推論ノード」・route_map（node-agent-ops・node-board-events・notify-node）。画面は Settings「推論の機械」の行（主操作 1 個＋メニュー・エキスパートで診断・ログ・更新・モデル）。
-- 試験: 代理は `python3 -m unittest discover -s node-agent/tests -t node-agent`（133 本・標準ライブラリだけ・backend の test_node_agent*.py から移した）。ControlDeck 側は `backend/tests/test_node_ops.py`（約束の見本で偽の代理）・e2e `frontend/e2e/settings-node-remote.spec.ts`。
-- 未確認: 実機（ゲーム用 PC）。SteamOS で user のサービスから systemctl suspend が通るか（調べた範囲では Game Mode の active なセッションなら通る見込み・ゲーム中は Steam の抑止で通らない見込み）。手順は node-agent/README「実機で確かめる手順」。
+- 試験: 代理は ControlDeckNode の `python3 -m unittest discover -s tests -t .`（133 本・標準ライブラリだけ）。ControlDeck 側は `backend/tests/test_node_ops.py`（約束の見本で偽の代理）・e2e `frontend/e2e/settings-node-remote.spec.ts`。
+- 未確認: 実機（ゲーム用 PC）。SteamOS で user のサービスから systemctl suspend が通るか（調べた範囲では Game Mode の active なセッションなら通る見込み・ゲーム中は Steam の抑止で通らない見込み）。手順は ControlDeckNode の README「実機で確かめる手順」。
 - 段 3（設計だけ）: ランタイムの導入と更新・モデルの転送・板の仕事の claim の配線・API サーバー優先（gamescope）。API サーバー優先は SteamShine の drop-in と衝突するので代理では作らない（SteamShine 側で作るかは利用者の判断）。
-- 代理は段 1 のマージ後に souten-yd/ControlDeckNode へ移す（`node-agent/AGENTS.md` が決まりの下書き）。
+- 代理は souten-yd/ControlDeckNode へ移した（2026-12-19。`git subtree split` で変更の記録ごと入れた。開発の決まりは ControlDeckNode の AGENTS.md・未確認の点は docs/ISSUES.md・Release のタグは `v<版>`。ControlDeck の `node-agent/` は消した。旧 Release `node-agent-v0.1.0` は ControlDeck に残してある）。
 
 ## 2026-12-19 Ollama のランタイムを撤去（chore/remove-ollama）
 - 本番で `ollama` コマンド・サービス・11434 の待ち受けが無く、登録モデルは 0 件、選択中のランタイムは strata だった。利用者「ランタイムとしても不要なので消したい」。

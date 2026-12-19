@@ -188,7 +188,7 @@ async def put_settings(body: NodeSettings, request: Request, db: Session = Depen
     return saved
 
 
-# ---- 代理（node-agent）の遠隔の操作（ペア済みのノードだけ。約束は node-agent/CONTRACT.md）----
+# ---- 代理（node-agent）の遠隔の操作（ペア済みのノードだけ。約束は ControlDeckNode の CONTRACT.md）----
 
 async def _node_or_404(node_id: str) -> dict:
     node = await asyncio.to_thread(nodes.get, node_id)

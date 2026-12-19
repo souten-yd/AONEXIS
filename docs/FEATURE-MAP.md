@@ -32,7 +32,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 67 | 24 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 78 | 89 | 104 | 22 | 10 | 23 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 73 | 23 | 12 | 0 | 5 | 32 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 73 | 23 | 12 | 0 | 5 | 33 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
 
 ## 情報
@@ -249,7 +249,7 @@ AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関�
 - ファイル（23 件）: `backend/app/`（1）、`backend/app/models_mgmt/`（15）、`frontend/src/api/`（3）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（3）
 - 試験（backend 12 件）: `test_addon_ai_residency_runtime.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_strata_provenance.py`、`test_unit_provenance.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
-- ルートマップ（32 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`node-agent-ops`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
+- ルートマップ（33 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-steamos-node`、`node-agent-ops`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
 
 ### AI リソース仲介（`ai-resources`）
 

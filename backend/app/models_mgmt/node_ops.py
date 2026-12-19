@@ -1,7 +1,7 @@
 """推論ノードの代理（node-agent）を、メインサーバーから遠隔で操作する（2026-12-19 利用者「メインサーバーと事前に接続済みの場合は、
 WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」）。
 
-約束（API の形・鍵・証明書・出来事・診断の形）は node-agent/CONTRACT.md。ここはその約束の ControlDeck 側。
+約束（API の形・鍵・証明書・出来事・診断の形）は ControlDeckNode の CONTRACT.md。ここはその約束の ControlDeck 側。
 - **ペア済みのノードだけ**: 鍵があり、https は証明書の sha256 のピン留めがある（http は Tailscale・WireGuard・loopback の中だけ）。RunPod は対象外。
   通信は nodes.http_client（ピン留めの照合・egress の検査つき）だけを使う。鍵の値はログ・応答・監査に出さない。
 - **決まった操作だけ**: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る）・戻し・ログの末尾・診断・モデルの一覧・登録・消去・
@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ _audit_log = logging.getLogger("control_deck.audit")
 
 POWER_ACTIONS = ("suspend", "poweroff", "reboot")
 LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
-REPO_ROOT = Path(__file__).resolve().parents[3]
+NODE_REPO_DEFAULT = "/data1tb/ControlDeck/ControlDeckNode"
 PKG = "controldeck-node-agent"
 # 知らせる（通知・要対応）出来事。ほかは掲示板の記録だけ
 ALERT_KINDS = ("child_giveup", "loop_rollback", "loop_no_lkg", "start_limit", "update_rolled_back", "update_failed", "power_failed",
@@ -141,10 +142,15 @@ async def rollback(node: dict) -> dict:
     return body
 
 
+def node_repo() -> Path:
+    """ControlDeckNode（別のリポジトリ souten-yd/ControlDeckNode）の手元の写し。deck.sh node-agent package が dist/ へ作る。環境変数 CONTROLDECK_NODE_REPO で変える。"""
+    return Path(os.environ.get("CONTROLDECK_NODE_REPO") or NODE_REPO_DEFAULT)
+
+
 def package_files(version: str | None = None, dev: bool = False, root: Path | None = None) -> dict:
-    """送るパッケージ（deck.sh node-agent package が dist/node-agent に、--dev は dist/node-agent-dev に作った物）。
+    """送るパッケージ（deck.sh node-agent package が ControlDeckNode の写しの dist/node-agent に、--dev は dist/node-agent-dev に作った物）。
     署名つきは manifest と署名が揃う物だけ。開発用は版に dev の印がある物だけ。"""
-    folder = (root or REPO_ROOT) / "dist" / ("node-agent-dev" if dev else "node-agent")
+    folder = (root or node_repo()) / "dist" / ("node-agent-dev" if dev else "node-agent")
     if version:
         tar = folder / f"{PKG}-{version}.tar.gz"
     else:

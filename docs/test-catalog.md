@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 477 ファイル、5519 テスト（目的の未記入 7 ファイル）
+- backend: 477 ファイル、5518 テスト（目的の未記入 7 ファイル）
 - E2E: 224 spec、583 テスト
 
 ## backend（backend/tests）
@@ -4670,7 +4670,7 @@
 
 ### backend/tests/test_node_ops.py
 
-目的: 推論ノードの代理（node-agent）の遠隔の操作と、約束（node-agent/CONTRACT.md）どおりに ControlDeck 側が動くかの試験。 目的: ペア済みでないノード・鍵違い・証明書違いへは操作を送らない／断る。決まった操作（電源・更新・戻し・ログ・診断・モデル）だけを 約束の形で送り、代理の断り（ゲーム中・配信中）をそのまま利用者へ返す。出来事を拾って掲示板（送り箱）と通知へ出し、位置を覚える。 使われていないノードの自動の眠りは can_suspend・wol・ペア済みのときだけ。./deck.sh node の命令が正しい口を呼ぶ。selftest がノードの異常を出す。 評価: 偽の代理（127.0.0.1 の HTTP。約束の見本 tests/fixtures/node_agent_contract.json を返す）へ本物の nodes.http_client で送り、 届いた要求（道・本文・ヘッダ・鍵）と、ControlDeck 側の結果・監査・送り箱・通知を見る。実機・WoL のパケット・電源には触れない。 根拠: 2026-12-19 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、 メインサーバーからの操作もできるようにして」「Noesis の掲示板を共有して」「異常状態を上位サーバーへ通知する」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は WoL、test_inference_nodes は振り分け・健康確認）。 対象: feature:inference-nodes, route:node-agent-ops, route:node-board-events, route:notify-node, file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/node_board.py, file:backend/app/models_mgmt/node_cli.py
+目的: 推論ノードの代理（node-agent）の遠隔の操作と、約束（ControlDeckNode の CONTRACT.md）どおりに ControlDeck 側が動くかの試験。 目的: ペア済みでないノード・鍵違い・証明書違いへは操作を送らない／断る。決まった操作（電源・更新・戻し・ログ・診断・モデル）だけを 約束の形で送り、代理の断り（ゲーム中・配信中）をそのまま利用者へ返す。出来事を拾って掲示板（送り箱）と通知へ出し、位置を覚える。 使われていないノードの自動の眠りは can_suspend・wol・ペア済みのときだけ。./deck.sh node の命令が正しい口を呼ぶ。selftest がノードの異常を出す。 評価: 偽の代理（127.0.0.1 の HTTP。約束の見本 tests/fixtures/node_agent_contract.json を返す）へ本物の nodes.http_client で送り、 届いた要求（道・本文・ヘッダ・鍵）と、ControlDeck 側の結果・監査・送り箱・通知を見る。実機・WoL のパケット・電源には触れない。 根拠: 2026-12-19 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、 メインサーバーからの操作もできるようにして」「Noesis の掲示板を共有して」「異常状態を上位サーバーへ通知する」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は WoL、test_inference_nodes は振り分け・健康確認）。 対象: feature:inference-nodes, route:node-agent-ops, route:node-board-events, route:notify-node, file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/node_board.py, file:backend/app/models_mgmt/node_cli.py
 
 - `test_paired_rules`
 - `test_unpaired_node_is_refused_without_sending`
@@ -4680,7 +4680,6 @@
 - `test_update_sends_package_with_headers`
 - `test_logs_diag_rollback_models_use_contract_paths`
 - `test_contract_status_is_parsed`
-- `test_contract_examples_match_agent_copy` — 同じリポジトリにある間は、代理側の見本と同じ中身か（移した後は代理のリポジトリの試験が持つ）。
 - `test_events_go_to_board_and_alerts_and_position_is_saved`
 - `test_board_post_only_fixed_events_and_no_secrets`
 - `test_board_disabled_without_noesis`
@@ -9619,7 +9618,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 701・試験 6102・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
+- 試験ファイル 701・試験 6101・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 42 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
