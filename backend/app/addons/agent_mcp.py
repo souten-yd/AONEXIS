@@ -606,7 +606,7 @@ def _knowledge_tool() -> dict[str, Any]:
         "name": KNOWLEDGE_TOOL,
         "description": (
             "資料の串刺し検索（ニュース・特許・規格・論文・一般＋Noesis の物・出来事）。番号・語・言い換え・日本語で英語の資料も。件数＋最大 5 行（種類・日付・題・番号・ref）と上位の骨格。"
-            "公開・AI 利用可だけ（機密は返らない）。Noesis の ref は noesis_read で読む。"
+            "公開・AI 利用可だけ（機密は返らない）。Noesis の ref は noesis_read で読む。返り値: {count, shown, lines[], text, sources[], noesis_status}。"
         ),
         "inputSchema": {
             "type": "object", "additionalProperties": False, "required": ["query"],
@@ -734,7 +734,7 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
             "description": (
                 "Noesis（ニュース・技術動向の蓄積）を探す。最近の出来事・記事・物（製品・組織・技術）を日本語・英語で引く最初の入口。"
                 "短い一覧を返す: 各行は「ref 日付 出どころ | 題 — 要点」。ref は記事 d123・物 t45・出来事 e6・文書（公開の特許・規格）k:patents_public/12。続きは noesis_read に ref を渡して掘る。変化・数値は noesis_changes。"
-                "since は 7d・2w・2026-11-20 の形。誤りのときは is_error と fix（直し方）が返る。公開の区分だけ。"
+                "since は 7d・2w・2026-11-20 の形。誤りのときは is_error と fix（直し方）が返る。公開の区分だけ。返り値: {count, text（一覧）, truncated}。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["query"],
@@ -752,7 +752,7 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
             "description": (
                 "noesis_search などが返した ref の中身を読む。記事 d123=要約・URL・物・出来事・主張（detailed で本文の頭）、物 t45=カード（概要・別名・関係・主張）、出来事 e6=要約と記事の一覧。"
                 "記事は日本語の訳があれば訳文を返す（lang=ja が既定・原文は lang=orig）。長い本文は detailed で頭の 4000 字、続きは前回の応答の next_offset を offset に渡して読む。k:分野/id=特許・規格などの文書。"
-                "ref の形が違うと is_error と正しい例が返る。detail=concise（既定・短い）か detailed（長い）。公開の区分だけ。"
+                "ref の形が違うと is_error と正しい例が返る。detail=concise（既定・短い）か detailed（長い）。公開の区分だけ。返り値: {ref, text, truncated, next_offset?}。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["ref"],
@@ -767,7 +767,7 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
             "description": (
                 "物（製品・組織・技術）の「いつから何が変わったか」と「出どころによって言うことが食い違っていないか」を引く: 新しい主張・数値の変化・関係・版・出来事・変化点、"
                 "および食い違い（同じ指標で近い時期に別の文書が別の値を述べた組。件数＋最大 5 行。どちらが正しいかは言わない）。since 省略は変化が 7 日前から・食い違いは全期間。"
-                "metric（例 tok/s・stars）か cond（例 hw:R9700,quant:Q4_K_M）を渡すと条件つきの数値の比較も付く（条件違いは平均しない）。物は名前か t45。公開の区分だけ。"
+                "metric（例 tok/s・stars）か cond（例 hw:R9700,quant:Q4_K_M）を渡すと条件つきの数値の比較も付く（条件違いは平均しない）。物は名前か t45。公開の区分だけ。返り値: {thing, name, text, conflicts, numbers?, next}。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["thing"],
