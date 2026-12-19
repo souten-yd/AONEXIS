@@ -87,6 +87,17 @@ def test_the_browser_tools_go_to_the_subagent_only(installed):
     assert {"action": "playwright_*", "resource": "*", "effect": "deny"} in v2["agents"]["build"]["permissions"]
 
 
+def test_code_mode_primer_and_tool_descriptions_give_return_shape_hints():
+    """目的: Code Mode の LLM が返り値の形を推測して書き損じないよう、primer に形の読み方を、よく使う道具の説明に主な鍵を 1 行で書く。
+    根拠: 2026-12-18 の調査（arXiv 2611.19123: 戻り値の形のヒントで弱いエージェントが最大 39.5 ポイント変わる）。文脈は増やしすぎない。"""
+    from app.addons import agent_mcp
+
+    assert "返り値の形は推測せず" in provider.CODE_MODE_PRIMER and "JSON.stringify" in provider.CODE_MODE_PRIMER
+    tools = {t["name"]: t for t in agent_mcp._noesis_tool_definitions()} | {agent_mcp.KNOWLEDGE_TOOL: agent_mcp._knowledge_tool()}
+    assert len(tools) == 4
+    assert all("返り値: {" in t["description"] for t in tools.values())
+
+
 @pytest.fixture
 def report_root(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "data_dir", lambda: tmp_path / "data")

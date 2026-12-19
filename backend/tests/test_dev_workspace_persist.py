@@ -158,9 +158,8 @@ def test_disk_floor_is_configurable(box):
 
 
 def test_changes_report_disk_free_and_low_watermark(box, external):  # noqa: F811
-    info = workspaces.changes(box)
-    assert info["disk_free_gib"] > 0 and info["disk_low"] is False, "テストの tmp は空きがある"
-    monkeypatch_disk = None
+    # 機械の実際の空きに左右されない（2026-12-19、/ の空きが 29.8 GiB になり「30 GiB 以上ある」前提で落ちた）
+    monkeypatch_disk = 100.0
     original = workspaces.disk_free_gib
 
     def low():  # noqa: F811 - ローカル関数
@@ -168,6 +167,8 @@ def test_changes_report_disk_free_and_low_watermark(box, external):  # noqa: F81
 
     workspaces.disk_free_gib = low  # type: ignore[assignment]
     try:
+        info = workspaces.changes(box)
+        assert info["disk_free_gib"] > 0 and info["disk_low"] is False, "空きが十分なら注意しない"
         workspaces._update_meta(box.name, main_progress={"at": 1.0, "behind": 0})  # fetch をさせない
         monkeypatch_disk = 8.0
         info = workspaces.changes(box)

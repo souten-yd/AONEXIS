@@ -40,6 +40,14 @@
 - 検索元の失敗を診断（`coverage_limits`）に残す。dblp は Anubis のロボット確認（HTTP 202・HTML）を返すので回避せず「使えない」と記録する。arXiv の非 XML 応答・HTTP エラーは原因つきで記録。OpenAlex の 429 は 3 秒あけて 1 回だけやり直す。
 - 試験 `backend/tests/test_research_primary_reach.py`。計測は `~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md` の追記。
 
+## 2026-12-19 Add-on が Job に閉じた小さな入力を預ける口（staged）
+
+- 目的: Add-on の持つ参照音声など小さなデータを、委譲先（SonicForge の `sonic.voice.create` clone など）へ渡す。音声は例で、Job に閉じた小さな入力一般の口。TaleForge 側の記録は ControlDeckTaleForge の docs/06 §4.2・ISSUES TF-I10。
+- 口は `PUT /addon-runtime/{caller}/jobs/{job_id}/staged`（本文は音声、Content-Type 必須）。返すのは read grant（`grant_id`・`expires_at`）。預けられるのは Job の資格（`job:<id>`）を持つ Add-on 本人だけ（利用者の資格・委譲された実行・別の Job の鍵は 403）。wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。宣言と先頭バイトが食い違えば 422。`DELETE .../staged/{grant_id}` で本人が消せる。
+- 渡し方は既存の委譲の `grant_ids`。Host が相手向けの写し（同じ Job だけ・10 分）にし、委譲の入力の中の元の grant id（文字列）を写しの id に置き換える。相手は既存の `GET /addon-runtime/{target}/grants/{id}/content` で読む（新しい読み口は無い）。
+- 守り: 預かり物は Job が実行中の間だけ読め、その Job の本人と委譲先の資格だけが読める（別の Job・別の Add-on・承認外の相手は不可）。期限は 30 分か Job の終わりの早い方。終端（`_db_write`）・期限・起動時の掃除で実体と写しを消す。実体は `data/addon-staged/`（0600）。監査 `addon.runtime.staged.put/delegate/delete/purge` と、相手の読みは `addon.runtime.file.grant.read`（staged・delegated の印）。中身は監査にもログにも出さない。local_only の印は grant に残り、外へ出る口は無い。
+- 診断「Add-on の預かり物」（残りの数・大きさ・期限切れ）。試験 `backend/tests/test_addon_staged.py`。実 Host での TaleForge→SonicForge の通しは未確認。
+
 ## 2026-12-18 Add-on が別の Add-on の機能を呼ぶ口（委譲）
 
 - 呼ぶ側の manifest に `delegations`（相手・種類・contribution・理由）を宣言し、管理者が有効化の画面で許可して初めて開く。更新で宣言が増えても、許可し直すまで増えた分は閉じる。許可は設定の Add-on の詳細（エキスパート）で取り消せる。
@@ -8024,3 +8032,7 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 ### Deep Research 工程進捗（隔離ドラフト）
 - 計画の完了、探索台帳の消費、書けた章、未照合を除いた主張数を、既存の進捗イベントへ追加。探索枠・照合件数は根拠充足率ではないため、モデルの従来の推定値を新しいバーに使わない。
 - 既存のメッセージスナップショットで、所有者に最新4工程の数値・固定区分・順番のみ返す。検索語・元のイベント文を再送しない。認証や外部送信経路に変更なし。
+
+## 2026-12-19 Deep Research の LLM 呼び出しの時間の上限・Code Mode の返り値の形のヒント
+- research_llm.call_json に 1 回ごとの時間の上限（既定 600 秒。思考つき 24,000 トークンでも切らない値・`LLM_CALL_TIMEOUT`）。超えた 1 回を失敗として既存の再試行・打ち切りへ。compare・dig・brainstorm・concepts の全段に効く。docs/ISSUES.md の該当を解決に。
+- Code Mode の `CODE_MODE_PRIMER` に返り値の形の読み方（先に 1 回形を見る・鍵を指定して絞る）、よく使う 4 道具（noesis_search・noesis_read・noesis_changes・knowledge 検索）の説明に「返り値: {主な鍵}」を 1 行足した。調査 docs（~/ControlDeck-評価/2026-12-18-MCPとCodeModeの調査.md）の最優先の候補。効果の測定（20 課題の A/B）は未実施。

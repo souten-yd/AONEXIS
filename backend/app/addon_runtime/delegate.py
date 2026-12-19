@@ -90,6 +90,27 @@ def reset_for_tests() -> None:
         _produced.clear()
 
 
+def _swap_grants(value: Any, swaps: dict[str, str], depth: int = 0) -> Any:
+    if depth > 16:
+        return value
+    if isinstance(value, str):
+        return swaps.get(value, value)
+    if isinstance(value, dict):
+        return {key: _swap_grants(item, swaps, depth + 1) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_swap_grants(item, swaps, depth + 1) for item in value]
+    return value
+
+
+def _audit_staged_delegate(request: Request, principal: RuntimePrincipal, target: str, job_id: str,
+                           count: int, local_only: bool) -> None:
+    with SessionLocal() as db:
+        audit.record(db, "addon.runtime.staged.delegate", username=f"addon:{principal.addon_id}",
+                     resource_type="addon", resource_id=target, request=request,
+                     metadata={"caller": principal.addon_id, "target": target, "job_id": job_id,
+                               "count": count, "local_only": local_only})
+
+
 def _audit(request: Request, principal: RuntimePrincipal, target: str, kind: str, contribution: str,
            *, user_id: int | None, job_id: str, result: str, code: str, local_only: bool) -> None:
     """両側に残す。本文（input・output）は記録しない。"""
@@ -158,15 +179,25 @@ async def delegate(
     if local_only and not job.local_only:
         job.local_only = True  # 立てたら下ろさない
     derived: list[str] = []
+    swaps: dict[str, str] = {}
+    staged_count = 0
     try:
         for grant_id in body.grant_ids:
-            derived.append(runtime_grants.derive_for_delegate(
-                grant_id, principal, target_addon_id=target, job_id=job.id))
+            new_id = runtime_grants.derive_for_delegate(
+                grant_id, principal, target_addon_id=target, job_id=job.id)
+            derived.append(new_id)
+            swaps[f"grant:{grant_id.removeprefix('grant:')}"] = new_id
+            if runtime_grants.is_staged(new_id):
+                staged_count += 1
     except runtime_grants.GrantError as exc:
         raise refuse(403, "delegation_grant_denied", str(exc)) from exc
+    # 呼ぶ側は写しの id を知らない。入力の中の元の grant id を、相手向けの写しの id に置き換えて渡す。
+    delegated_input = _swap_grants(body.input, swaps) if swaps else body.input
+    if staged_count:
+        _audit_staged_delegate(request, principal, target, job.id, staged_count, local_only)
     try:
         output = await execution.invoke_delegated(
-            principal.addon_id, target, kind, contribution, body.input,
+            principal.addon_id, target, kind, contribution, delegated_input,
             owner_user_id=user_id, permissions=permissions, job_id=job.id,
             local_only=local_only, grant_ids=tuple(derived),
         )

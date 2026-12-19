@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import Annotated, AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -13,6 +13,7 @@ from app.addon_runtime.service import audit_runtime, host_job
 
 router = APIRouter(prefix="/{addon_id}")
 ReadAuth = Annotated[RuntimePrincipal, Depends(require_runtime_capability("files.pick"))]
+StageAuth = Annotated[RuntimePrincipal, Depends(require_runtime_capability("jobs.write"))]
 WriteAuth = Annotated[RuntimePrincipal, Depends(require_runtime_capability("files.export"))]
 
 
@@ -35,6 +36,64 @@ class OutputCreate(BaseModel):
 
 def _grant_error(exc: grants.GrantError, status_code: int = 404) -> HTTPException:
     return HTTPException(status_code=status_code, detail=str(exc))
+
+
+@router.put("/jobs/{job_id}/staged", status_code=201)
+async def stage_job_data(
+    job_id: str, request: Request, principal: StageAuth,
+    content_type: Annotated[str | None, Header()] = None,
+):
+    """Job の中で、Add-on が自分の小さなデータ（参照音声など）を預け、その Job に閉じた短命の grant を受け取る。
+
+    預けられるのは、その Job の資格（job:<id>）を持つ Add-on 本人だけ。委譲された実行・利用者の資格は不可。
+    読めるのはその Job と、その Job の委譲（grant_ids）で承認済みの相手だけ。Job の終わり・30 分で消える。"""
+    if principal.delegated_by is not None or principal.subject != f"job:{job_id}":
+        raise HTTPException(status_code=403, detail="預けられるのは、その Job の資格を持つ Add-on 本人だけです")
+    job = host_job(principal, job_id)
+    declared = content_type or ""
+
+    def audit_fail(code: str) -> None:
+        audit_runtime(request, principal, "addon.runtime.staged.put", "job", job.id, {"result_code": code})
+
+    length = request.headers.get("content-length")
+    if length is not None and length.isdigit() and int(length) > grants.STAGED_MAX_BYTES:
+        audit_fail("too_large")
+        raise HTTPException(status_code=413, detail="預けられる大きさの上限（50 MB）を超えています")
+    if declared.split(";")[0].strip().lower() not in grants.STAGED_AUDIO_TYPES:
+        audit_fail("unsupported_type")
+        raise HTTPException(status_code=415, detail="預けられる種類は wav / flac / mp3 / m4a / ogg / webm の音声だけです")
+    try:
+        result = await grants.stage(
+            principal, job_id=job.id, owner_user_id=job.owner_user_id, local_only=bool(job.local_only or principal.local_only),
+            content_type=declared, chunks=request.stream(),
+        )
+    except grants.StagedTooLarge as exc:
+        audit_fail("too_large")
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except grants.GrantError as exc:
+        audit_fail("rejected")
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit_runtime(request, principal, "addon.runtime.staged.put", "job", job.id, {
+        "grant_id": result["grant_id"], "size": result["size"], "local_only": bool(job.local_only),
+        "result_code": "ok",
+    })
+    return result
+
+
+@router.delete("/jobs/{job_id}/staged/{grant_id}")
+async def delete_staged(job_id: str, grant_id: str, request: Request, principal: StageAuth):
+    if principal.delegated_by is not None or principal.subject != f"job:{job_id}":
+        raise HTTPException(status_code=403, detail="消せるのは、その Job の資格を持つ Add-on 本人だけです")
+    host_job(principal, job_id)
+    try:
+        value = grants.load(grant_id, principal, kind="read")
+    except grants.GrantError as exc:
+        raise _grant_error(exc) from exc
+    if not value.get("staged") or value.get("job_id") != job_id:
+        raise HTTPException(status_code=404, detail="grantが見つかりません")
+    grants.discard_staged(value)
+    audit_runtime(request, principal, "addon.runtime.staged.delete", "job", job_id, {"grant_id": grant_id})
+    return {"deleted": True}
 
 
 @router.get("/grants/{grant_id}")
@@ -67,6 +126,8 @@ def grant_content(grant_id: str, request: Request, principal: ReadAuth):
 
     audit_runtime(request, principal, "addon.runtime.file.grant.read", "addon_grant", grant_id, {
         "content": True, "size": value["size"],
+        **({"staged": True, "job_id": value.get("job_id"), "delegated": "delegated_from" in value}
+           if value.get("staged") else {}),
     })
     return StreamingResponse(
         content(),

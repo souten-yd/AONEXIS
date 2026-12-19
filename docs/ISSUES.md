@@ -9,6 +9,12 @@
 
 ---
 
+## [解決] Add-on が持つデータ（参照音声）を委譲先へ渡す道が無い（急ぎ・2026-12-19）
+- 経緯: TaleForge の CV スタジオで参照音声から声を作るには、SonicForge の `sonic.voice.create`（clone）へ `reference_grant` を渡す必要がある。TaleForge は自分の録音を持つだけで、Host の grant を作る口が無かった（TaleForge 側 TF-I10）。
+- 対処: `PUT /addon-runtime/{caller}/jobs/{job_id}/staged`。Job の鍵を持つ本人が預け、Job に閉じた read grant を受け取る。委譲の `grant_ids` で相手向けの写しにし、入力の元の id を写しの id へ置き換える。Job の終わり・30 分・起動時に掃除。詳細は implementation-status「Job に閉じた小さな入力を預ける口」。
+- 次の手: 実 Host で TaleForge→SonicForge の通し（TaleForge が PUT・`grant_ids` と `reference_grant` に同じ id を渡す）。
+- 担当: Claude
+
 ## [解決] Strata の既定モデル（Qwen4 など）で local_only＋provenance が必ず 502 になる（急ぎ・2026-12-19）
 - 経緯: TaleForge が local_only かつ provenance 必須で ai.inference を呼ぶと、既定の LLM（qwen4-strata-balanced）で必ず 502（利用者には「LLM が応答しません」）。
 - 原因: `strata_provenance.configured` が `family != 'qwen'` を断る（Qwen4・Inkling・Unsloth など旧 qwen 以外は全て）。かつ `ai.py` が admission・ensure_ready より前に configured を呼ぶため、止まったモデルが起こされなかった。
@@ -21,7 +27,12 @@
 - 分かったこと: 23:27 は 12 秒で動くはずの Python の見張り（`_stall_watcher`）が 24.3 秒後にやっと記録し、stack は出なかった。23:38 は見張りの記録も出ていない。見張りの thread が GIL を取れなかった＝主 thread が C の処理の中で GIL を握ったまま止まっていた、と見る。どちらも直前に USB（cdc_acm）の抜き差しがあったが、抜き差しは他にも 10 回あって落ちていないので原因とは決めない。
 - 手当て（診断）: `_loop_ticker` が毎拍 `faulthandler.dump_traceback_later(20 秒)` をかけ直す。C の thread が GIL なしで全 thread の stack を書くので、次に起きれば止まった場所が journal に残る。
 - 次: 次の停止で journal の `Timeout (0:00:20)!` の後の stack を読み、塞いでいる処理を直す。
-- 関連（同じ夜の観察）: Deep Research の比べる表の段の LLM 呼び出しに時間の上限がない。中継が止まると長く待つ。次に調査の段を直すときに上限を付ける。
+- 関連（同じ夜の観察）: Deep Research の比べる表の段の LLM 呼び出しに時間の上限がなかった → 下の「[解決] Deep Research の LLM 呼び出しに時間の上限がなかった」で解決。
+
+## [解決] Deep Research の LLM 呼び出しに時間の上限がなかった（2026-12-18）
+- 経緯: 比べる表の段（research_compare）などの LLM 呼び出し（research_llm.call_json）に時間の上限が無く、ControlDeck の中継が止まると長く待った。
+- 対処: call_json の 1 回ごとに `asyncio.wait_for`（既定 `LLM_CALL_TIMEOUT` 600 秒。思考つきで最大 24,000 トークン＝手元の Qwen4 で約 340 秒かかるので、正常な長い返事を切らない値）。超えたら、その 1 回を失敗として既存の再試行（最大 3 回）・打ち切り（None）に乗せ、理由を errors に残す。調査全体は止まらず、表の欄が「不明」になるだけ。compare・dig・brainstorm・concepts の全段に効く。試験は応答しない偽の LLM。
+- 担当: Claude
 
 ## [未対応] main でも落ちる既存の試験の失敗 6 件（急ぎ・2026-12-18）
 - **経緯**: 2026-12-18、委譲の口（feat/addon-delegation）の関門で、main と同じ失敗が 6 件あることを `tests run --base` で確かめた。どれも 12/16 以降の main に入った変更か環境による。

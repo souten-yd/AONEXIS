@@ -76,6 +76,13 @@ async def lifespan(app: FastAPI):
 
     jobs_service.begin_startup()
     jobs_service.recover_on_startup()
+    # 再起動前に預かった Add-on のデータ（Job は再起動で消える）を消す
+    from app.addon_runtime import grants as addon_runtime_grants
+
+    try:
+        addon_runtime_grants.sweep_staged(force=True)
+    except Exception:
+        logger.warning("staged sweep at startup failed")
     from app.monitoring.fan_control import run as fan_control_loop
     from app.alerts.engine import alert_loop
     from app.maintenance.service import maintenance_loop
