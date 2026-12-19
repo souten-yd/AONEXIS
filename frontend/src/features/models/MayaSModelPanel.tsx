@@ -17,6 +17,7 @@ import { FilePicker } from "../../components/FilePicker";
 import { IconFolder } from "../../components/icons";
 import { useExpert } from "../commander/TeamRoles";
 import { CopyText, FileName, ModelStatusSummary, SettingsGroup } from "./formControls";
+import { MayaAblateSwitch } from "./MayaAblateSwitch";
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
@@ -105,7 +106,7 @@ export function MayaSDetailSheet({ onClose }: { onClose: () => void }) {
   const { data: status } = useMayaStatus();
   return (
     <BottomSheet title="GLM-5.3-Flash · Maya-S · 個別設定" onClose={onClose} wide>
-      {status ? <div className="space-y-3"><DisplayNameField runtime="maya-s" alias="maya-s" /><MayaSettingsForm status={status} onDone={onClose} /></div>
+      {status ? <div className="space-y-3"><DisplayNameField runtime="maya-s" alias="maya-s" /><MayaAblateSwitch alias="maya-s" title="GLM-5.3-Flash · Maya-S" /><MayaSettingsForm status={status} onDone={onClose} /></div>
         : <p className="text-sm text-zinc-500">状態を読み込み中です</p>}
     </BottomSheet>
   );

@@ -380,6 +380,24 @@ async def _admit(alias: str, port: int, payload: dict[str, Any]) -> dict:
     )
 
 
+def _route_ablate(payload: dict[str, Any], instance: dict) -> None:
+    """拒否の除去（`ablate`）は Maya にだけ通す。ほかのランタイムへは送らず落とす。
+    Maya では、対応するモデルなら要求の指定（無ければモデルの既定）を明示して載せる。対応しないモデルで入を求められたら 400。"""
+    if "ablate" not in payload and instance.get("runtime") != "maya-s":
+        return
+    requested = payload.pop("ablate", None)
+    if instance.get("runtime") != "maya-s":
+        return
+    from app.models_mgmt import maya_s
+
+    try:
+        flag = maya_s.ablate_for_request(instance, requested)
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if flag is not None:
+        payload["ablate"] = flag
+
+
 async def _fit_maya_output(payload: dict[str, Any], port: int) -> None:
     """Maya-S rejects prompt + output over its context; shrink only the output budget.
 
@@ -1039,6 +1057,7 @@ async def _gateway_chat(request: Request):
         if chain is not None:
             chain.done = True        # 外部への転送は鎖の記録の対象外（クラウドの使用は cloud-usage.jsonl）
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
+        payload.pop("ablate", None)          # 拒否の除去は手元の Maya だけ（クラウドへは送らない）
         return await _cloud_chat(request, payload)
     # 推論ノード（登録した別の機械）へ振る（models_mgmt/node_router.py）。先頭の候補がこの機械なら従来の経路へ進む。
     # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
@@ -1089,6 +1108,7 @@ async def _gateway_chat(request: Request):
         with llm_trace.stage("admit"):
             await _admit(alias, port, payload)
             payload["model"] = "strata" if instance.get("runtime") == "strata" else alias
+            _route_ablate(payload, instance)
             if instance.get("runtime") == "maya-s":
                 await _fit_maya_output(payload, port)
             elif instance.get("runtime") == "sly-radiance":

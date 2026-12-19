@@ -82,9 +82,21 @@ async def build_model_choices(secret: bool = False) -> dict:
     base = str((gate or {}).get("base_url") or gateway.base_url())
     result = model_choice.groups(local_models=local, labels=labels, auto_name=(target or {}).get("name", ""),
                                  gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret)
+    result["ablate"] = await asyncio.to_thread(_ablate_map)
     result["default_model"] = "" if secret else await asyncio.to_thread(model_choice.default_model)
     result["secret"] = secret
     return result
+
+
+def _ablate_map() -> dict[str, dict]:
+    """拒否の除去に対応する Maya のモデル（alias → {default}）。会話の入／切の表示の出し分けに使う。"""
+    from app.models_mgmt import maya_s
+
+    try:
+        return {str(i["alias"]): {"default": bool(i["ablate"]["default"])}
+                for i in maya_s.list_instances() if (i.get("ablate") or {}).get("available")}
+    except Exception:  # noqa: BLE001 - 表示の出し分けのための情報。取れなければ出さない
+        return {}
 
 
 def _conversation_is_secret(conversation_id: str, user_id: int) -> bool:

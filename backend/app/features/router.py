@@ -513,6 +513,39 @@ def maya_instance_settings_save(alias: str, body: MayaInstanceSettingsBody, requ
     return result
 
 
+class MayaAblateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.get("/maya-s/models/{alias}/ablate")
+def maya_ablate_state(alias: str, user: User = Depends(require_permission("settings.manage"))):
+    """拒否の除去: このモデルで使えるか（方向のファイル・対応する系列）と、モデルの既定の入／切。"""
+    from app.models_mgmt import maya_s
+    try:
+        item = maya_s.get_instance(alias)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="登録したモデルが見つかりません") from exc
+    return {"alias": alias, **item["ablate"], "running": bool(item.get("loaded"))}
+
+
+@router.put("/maya-s/models/{alias}/ablate")
+def maya_ablate_save(alias: str, body: MayaAblateBody, request: Request,
+                     user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """拒否の除去のモデルの既定を入／切にする（config の ablate.default。稼働中でも効く）。"""
+    from app.models_mgmt import maya_s
+    try:
+        before = maya_s.get_instance(alias)["ablate"]
+        state = maya_s.set_ablate_default(alias, body.on)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="登録したモデルが見つかりません") from exc
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "maya-s.ablate_default", user=user, resource_type="model", resource_id=alias,
+                 request=request, metadata={"on": bool(body.on), "before": bool(before.get("default"))})
+    return {"alias": alias, **state}
+
+
 @router.post("/maya-s/model/build-jobs", status_code=201)
 async def maya_build(request: Request,
                user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):

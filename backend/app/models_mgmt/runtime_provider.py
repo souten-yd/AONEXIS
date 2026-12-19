@@ -76,6 +76,8 @@ class RuntimeChatRequest:
     extra_body: dict[str, Any] | None = None
     # 呼び出し側（Add-on 用 AI ゲートウェイ）が、すでに llm_admission で受け入れ済み（二重に数えない）。
     pre_admitted: bool = False
+    # Maya の拒否の除去（要求ごとの入／切。None はモデルの既定）。Maya の provider だけが読む（ほかのランタイムへは送らない）
+    ablate: bool | None = None
     # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
     prepared_ms: float = 0.0
 
@@ -804,8 +806,15 @@ class MayaRuntimeProvider(OpenAICompatibleRuntimeProvider):
             raise RuntimeProviderError("Maya のモデル登録が変更されたため、入力を送りません")
         if not await maya_s.ensure_ready(alias):
             raise RuntimeProviderError("Mayaが起動していないか、読み込み中です。Modelsで起動してください")
-        port = next((int(item["port"]) for item in await asyncio.to_thread(maya_s.list_instances)
-                     if item["alias"] == alias), maya_s._PORT)
+        instances = await asyncio.to_thread(maya_s.list_instances)
+        port = next((int(item["port"]) for item in instances if item["alias"] == alias), maya_s._PORT)
+        instance = next((item for item in instances if item["alias"] == alias), {})
+        try:
+            flag = maya_s.ablate_for_request(instance, request.ablate)
+        except maya_s.MayaError as exc:
+            raise RuntimeProviderError(str(exc)) from exc
+        if flag is not None:
+            request.extra_body = {**(request.extra_body or {}), "ablate": flag}
         await _verify_managed_listener(request, port=port)
         counted = await maya_s.prompt_room(request.messages, port=port)
         if counted is None:

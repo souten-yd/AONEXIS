@@ -788,7 +788,8 @@ def get_instance(alias: str) -> dict:
                 "loaded": _running(), "model_path": get_settings()["model_path"],
                 "ctx_size": get_settings()["context"],
                 "configured": True, "n_parallel": 1, "vision": _vision_configured(),
-                "family": "glm", "tier": "Maya-S", "display_name": display_name(record)}
+                "family": "glm", "tier": "Maya-S", "display_name": display_name(record),
+                "ablate": ablate_state(record["config"], "glm")}
     return {"alias": alias, "runtime": "maya-s", "role": "llm", "model": record["setup_id"],
             "port": int(record["port"]), "base_url": f"http://127.0.0.1:{record['port']}/v1",
             "loaded": _running(alias), "model_path": str(record.get("model_dir") or ""),
@@ -799,7 +800,92 @@ def get_instance(alias: str) -> dict:
             and _ds4_pack_has_vision(_read_config(record["config"])),
             "size_gb": record.get("size_gb"), "display_name": display_name(record),
             "update_available": bool(record.get("update_available")), "update_gb": record.get("update_gb") or 0,
-            "setup_id": record["setup_id"], "folder": str(_row_folder(record) or "")}
+            "setup_id": record["setup_id"], "folder": str(_row_folder(record) or ""),
+            "ablate": ablate_state(record["config"], str(record["family"]))}
+
+
+# ---- 拒否の除去（refusal ablation・Maya 1.2.x の `ablate`） ----
+# 方向のファイル（Maya の setup が固定の版で取る）をエンジンが読み込み、要求ごと・モデルの既定ごとに入／切できる。
+# 設定の置き場所は Maya の Models 画面と同じ config の `ablate.default`（再起動なしで効くのはエンジン側。ControlDeck は
+# 要求ごとに入／切を明示して送るので、稼働中でも切り替えがすぐ効く）。対応する系列はエンジンの ABLATE_FAMILIES と同じ。
+_ABLATE_FAMILIES = ("deepseek", "minimax", "glm", "ik2", "qwen4moe", "nemochonk")
+_ABLATE_QWEN4MOE_BACKENDS = ("cpu", "cuda", "hip", "intel", "sycl")
+
+
+def ablate_state(config: Path | str | None, family: str) -> dict:
+    """{available, supported, default, why}（supported=False は系列が対応しない: 画面はスイッチを出さない）: 画面と要求がこのモデルで拒否の除去を使えるか（エンジンの ablate_choice と同じ規則）。
+    読むだけ。方向のファイルが無い・対応しない系列・条件に合わないときは available=False と理由を返す。"""
+    cfg = _read_config(config)
+    section = cfg.get("ablate") if isinstance(cfg.get("ablate"), dict) else {}
+    default = section.get("default") is True or (cfg.get("sampling") or {}).get("ablate") is True
+    args = [str(x) for x in cfg.get("args") or []]
+    backend = str(cfg.get("backend") or "")
+    if family not in _ABLATE_FAMILIES:
+        return {"available": False, "supported": False, "default": False, "why": "このモデルの系列は拒否の除去に対応していません"}
+    if family == "glm" and backend == "metal":
+        return {"available": False, "supported": True, "default": False, "why": "Mac のエンジンでは使えません"}
+    if family == "qwen4moe" and (backend or "cuda") not in _ABLATE_QWEN4MOE_BACKENDS:
+        return {"available": False, "supported": True, "default": False, "why": "このバックエンドでは使えません（CPU・CUDA・HIP・SYCL で対応）"}
+    file = section.get("file") or _flag(args, "--ablate")
+    try:
+        found = bool(file) and Path(str(file)).expanduser().is_file()
+    except OSError:
+        found = False
+    if not found:
+        return {"available": False, "supported": True, "default": False,
+                "why": "方向のファイルがありません（Maya の設定し直しで取得します。このモデルの repo にまだ無いこともあります）"}
+    if family == "minimax":
+        tp = _flag(args, "--tp")
+        if tp and tp.isdigit() and int(tp) > 0:
+            return {"available": False, "supported": True, "default": False, "why": "テンソル並列（--tp）の分割では使えません"}
+    return {"available": True, "supported": True, "default": default, "why": ""}
+
+
+@_serialized
+def set_ablate_default(alias: str, on: bool) -> dict:
+    """モデルの既定（要求が ablate を省いたときの値）を config の ablate.default へ書く。稼働中でも書ける
+    （効くのは要求ごとの明示で、エンジンの再起動は要らない）。入にできるのは対応するモデルだけ。"""
+    record = _record(alias)
+    if record is None:
+        raise MayaError("登録したモデルが見つかりません")
+    path = Path(record["config"])
+    state = ablate_state(path, str(record["family"]))
+    if on and not state["available"]:
+        raise MayaError("拒否の除去を入にできません: " + state["why"])
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    section = cfg.get("ablate") if isinstance(cfg.get("ablate"), dict) else None
+    if on:
+        if section is None:
+            section = cfg["ablate"] = {"file": _flag([str(x) for x in cfg.get("args") or []], "--ablate")}
+        section["default"] = True
+    else:
+        if section is not None:
+            section.pop("default", None)
+        if isinstance(cfg.get("sampling"), dict):
+            cfg["sampling"].pop("ablate", None)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        from app.models_mgmt import local_llm
+
+        local_llm.invalidate_instances()      # 使い回している一覧に古い既定が残らないように
+    except Exception:  # noqa: BLE001 - 一覧の更新の失敗で保存を無かったことにしない
+        logger.warning("拒否の除去の既定を保存しましたが、一覧の更新に失敗しました", exc_info=True)
+    return ablate_state(path, str(record["family"]))
+
+
+def ablate_for_request(instance: dict, requested: object) -> bool | None:
+    """要求に載せる `ablate` の値。対応するモデルなら要求の指定（無ければモデルの既定）を必ず明示して返す
+    （エンジンの既定が古くても、ControlDeck の既定がそのまま効く）。対応しないモデルで入を求められたら MayaError。
+    対応しないモデルで切・省略なら None（何も送らない）。"""
+    state = instance.get("ablate") if isinstance(instance.get("ablate"), dict) else {}
+    wanted = requested if isinstance(requested, bool) else None
+    if not state.get("available"):
+        if wanted is True:
+            raise MayaError("このモデルでは拒否の除去を使えません: " + str(state.get("why") or "方向のファイルがありません"))
+        return None
+    return wanted if wanted is not None else bool(state.get("default"))
 
 
 # ---- 追加で登録したモデル（DS-XS など）の設定。エンジンの設定ファイル（args・config）へ直接書く ----
