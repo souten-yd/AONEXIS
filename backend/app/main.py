@@ -102,6 +102,7 @@ async def lifespan(app: FastAPI):
         start_stall_watcher,
         watchdog_loop,
     )
+    from app.workflows import chat_resume
     from app.workflows.engine import pause_recovery_loop, scheduler_loop, system_event_loop
     from app.workflows.business_events import delivery_loop as business_event_delivery_loop
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
@@ -173,6 +174,8 @@ async def lifespan(app: FastAPI):
         # 再起動で中断された取得などの Job を、起動後に裏で続きから作り直す
         # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
         asyncio.create_task(jobs_service.resume_after_startup()),
+        # 再起動で中断した AI アシスタントの回を、利用者の設定（既定は入）に従って裏で再開する（workflows/chat_resume.py）
+        asyncio.create_task(chat_resume.resume_after_startup()),
         # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
         asyncio.create_task(project_cast_recover()),
         asyncio.create_task(collector.run()),

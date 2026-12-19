@@ -448,6 +448,24 @@ export function MessageBubble({
           </p>
         )}
         {msg.autoConfidential && <AutoLockNotice reason={msg.autoConfidential} />}
+        {msg.autoResume?.state === "resumed" && (
+          <p data-auto-resume="resumed" role="status" className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            🔄 {msg.autoResume.manual ? "確認のうえ" : "更新のため中断 → 自動で"}再開しました
+            {msg.autoResume.how === "rerun" ? "（依頼をもう一度実行）" : "（続きから）"}
+          </p>
+        )}
+        {!msg.streaming && msg.messageId && !msg.resumed && unsettled && msg.autoResume
+          && (msg.autoResume.state === "needs_confirm" || msg.autoResume.state === "gave_up") && (
+          <div data-auto-resume={msg.autoResume.state} role="status"
+            className="min-w-0 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+            <p className="font-medium">止まりました。再開しますか</p>
+            {msg.autoResume.reason && <p className="mt-0.5 break-words">{msg.autoResume.reason}</p>}
+            <button type="button" disabled={actionsDisabled} onClick={() => onAction("resume")}
+              className="mt-1.5 min-h-11 rounded-lg border border-amber-400 bg-white px-3 text-sm font-medium hover:bg-amber-100 disabled:opacity-50 dark:border-amber-600 dark:bg-zinc-900 dark:hover:bg-amber-950">
+              再開する
+            </button>
+          </div>
+        )}
         {msg.confidentialAnswer && <OfflineAnswerNotice />}
         {msg.agent === "plan" && (
           <p data-plan-answer className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold leading-5 text-sky-800 dark:border-sky-700 dark:bg-sky-950/50 dark:text-sky-200">

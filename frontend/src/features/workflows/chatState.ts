@@ -100,7 +100,7 @@ export interface PersistMsg {
   model: string;
   /** 失敗・中断の理由（成功した回答では空）。 */
   error?: string;
-  meta?: { changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
+  meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; shape?: ResearchShape; deep_plan?: DeepPlanCard; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
@@ -133,6 +133,8 @@ export interface Msg {
   reverted?: boolean;
   /** 中断・止めた・失敗した OpenCode の回を「続きから」で再開し終えた（ボタンを二重に出さない） */
   resumed?: boolean;
+  /** 再起動（更新）で中断した回の自動再開の印（resumed=再開した / needs_confirm=確認待ち / gave_up=上限で止めた） */
+  autoResume?: AutoResume;
   /** 自動保存の時点（「この時点に戻す」の戻し先） */
   checkpoint?: { sha: string; count: number; workspace: string };
   /** この回に撮った画面・動画（作業場の画面の記録） */
@@ -202,6 +204,15 @@ export interface GenStats {
   usedTokens?: number | null;
 }
 
+/** 再起動で中断した回の自動再開の印（サーバーの chat_resume.py が meta.auto_resume に書く） */
+export type AutoResume = {
+  state: "resumed" | "needs_confirm" | "gave_up";
+  reason?: string;
+  attempts?: number;
+  manual?: boolean;
+  how?: "continue" | "rerun";
+};
+
 export function settledStatus(status: unknown): string {
   if (status === "failed" || status === "canceled" || status === "interrupted") return status;
   if (status === "cancelled") return "canceled";
@@ -222,6 +233,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     changes: m.meta?.changes,
     reverted: m.meta?.reverted,
     resumed: m.meta?.resumed,
+    autoResume: m.meta?.auto_resume,
     checkpoint: m.meta?.checkpoint,
     media: m.meta?.media,
     permissions: m.meta?.permissions,
