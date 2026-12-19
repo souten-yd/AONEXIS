@@ -122,7 +122,13 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
       {step === "compare" && started && (
         <div role="group" aria-label="指紋の確認" className="space-y-3 rounded-xl border border-amber-600/40 bg-amber-500/10 p-3" data-testid="pair-compare">
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">相手の機械の画面の指紋と見比べてください（途中のなりすましを防ぐのは、この確認だけです）</p>
-          <p className="break-all text-center font-mono text-lg font-semibold tabular-nums tracking-wide sm:text-2xl" data-testid="pair-fingerprint">{started.fingerprint}</p>
+          {/* 狭い画面でも 2 桁の組の途中では折り返さない（折り返すのはコロンの後だけ） */}
+          <p className="text-center font-mono text-lg font-semibold tabular-nums tracking-wide sm:text-2xl" data-testid="pair-fingerprint"
+            aria-label={started.fingerprint}>
+            {started.fingerprint.split(":").map((part, i, all) => (
+              <span key={i} className="inline-block whitespace-nowrap">{part}{i < all.length - 1 ? ":" : ""}</span>
+            ))}
+          </p>
           <p className={settingsHintClass}>{started.name} の画面に出ている指紋と同じなら「同じ」を押します。違うときは「違う」を押してください（何も登録しません）。</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} disabled={confirm.isPending} onClick={() => confirm.mutate(true)}>{confirm.isPending ? "つないでいます…" : "相手の画面と同じ"}</button>

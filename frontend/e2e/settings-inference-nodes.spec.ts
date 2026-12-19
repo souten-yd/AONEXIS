@@ -17,7 +17,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("switch", { name: "エキスパート" }).first().click();
     await expect(page.getByLabel("宛先（OpenAI 互換）")).toBeVisible();
     await page.getByRole("switch", { name: "エキスパート" }).first().click();
-    await page.getByRole("button", { name: "閉じる" }).click();
+    await page.getByTestId("inference-nodes").getByRole("button", { name: "閉じる", exact: true }).click();
     await page.getByRole("button", { name: "機械を追加" }).click();
     await page.getByRole("switch", { name: "エキスパート" }).first().click();
     const secret = `node-key-${width}-zzzz`;
