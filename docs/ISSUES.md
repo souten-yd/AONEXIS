@@ -20,7 +20,8 @@
   - 口の並び順の試験 `test_route_order.py` が入れ子の router の中を開いておらず、Add-on の実行の口など約 100 の口が検査の外だった（907→1009 口）。中まで開くようにし、外れていないことの試験を足した。開いた後も取り違えは見つからなかった。
   - Haas-ja v1.5 の専用 venv の pip が、版は固定でもハッシュも wheel の限定も無く、sdist ならビルドの台本が動く状態だった。`--only-binary=:all:` にした（試験 `test_model_successors.py::test_dedicated_venv_without_hashes_installs_wheels_only`）。
 - 残り（提案。設計の判断が要る）:
-  1. （中）Haas-ja v1.5 の venv（onnxruntime・numpy）と sherpa-onnx の初回の venv は `--require-hashes` でない（更新の道だけハッシュつき）。版の表と SHA-256 を `engine_updates` と同じ形で持たせる。ハッシュの値は PyPI から取る必要があるので利用者の了承の後で。
+  1. （解決・2026-12-19）Haas-ja v1.5 の venv と sherpa-onnx の初回の venv を、依存も含む全部の版とハッシュの lock（`speech/venv_locks.py`。CPython 3.12・linux x86_64 の wheel・PyPI の JSON の sha256）で `pip install --require-hashes --only-binary=:all: --no-deps -r` にした。試験 `test_speech_venv_locks.py`。版を上げるときは `scripts/gen_venv_lock.py` で行を作り、固定の版と一緒に直す。
+     - 残り（低）: (a) 更新で採った sherpa の版（asr-sherpa の上書き）は、更新のときは上流の表のハッシュで入れるが、あとで venv を作り直すと lock に無い版は wheel だけ・ハッシュ無しへ落ちる。(b) 同じ形の未対応: `speech/supertonic.py`（RUNTIME_PACKAGES の初回の PyPI 道はハッシュ無し。保管庫の `--no-index` 道が主）、`workflows/cpu_reranker.py`（RUNTIME_PACKAGES・GPU_RUNTIME_PACKAGES・変換用の BUILD_TORCH・BUILD_PACKAGES はハッシュ無し・--only-binary 無し）、`models_mgmt/maya_s.py`（tokenizers==0.23.3 を venv へ直 pip）、`speech/irodori.py`（uv==0.13.13 は --only-binary のみ・ハッシュ無し。本体は `uv sync --frozen` で uv.lock）、`features/registry.py`（kind=pip は版固定でない `pip install --upgrade`）。
   2. （低）`asr._fetch_files` と `haas15.ready()` は、置き場に同じ大きさのファイルがあれば SHA-256 を照合しない（途中で入れ替わったファイルを見逃す）。初回の導入の後は大きさだけで足りるが、導入の再開のときだけでもハッシュを照合する案。
   3. （低）預かり物（staged）の 1 Job 4 件・合計 512 MB の数え方が、鍵の外で数えてから書くので、同時の PUT で少し超えうる（中身の境界は破れない）。
   4. （低）生成の証明（Maya-S・Radiance・Sly-Radiance の `unit_provenance`）は、モデルのフォルダの直下のファイルだけを数え、下の階層（Maya の dspark/ など）は数えない。種類の名前 `host_unit_file_metadata_v1` のとおり中身のハッシュではなくメタデータ。

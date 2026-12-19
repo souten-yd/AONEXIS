@@ -5,14 +5,14 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1069 本、ファイル: 1094 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 200 本
+- 機能: 36 件、画面: 31 本、API: 1069 本、ファイル: 1095 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 200 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 46 | 74 | 19 | 4 | 6 |
+| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 46 | 75 | 19 | 4 | 6 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 14 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 30 | 87 | 22 | 46 | 7 | 18 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
-| 音声（入力・読み上げ）（`speech`） | - | 19 | 26 | 8 | 0 | 4 | 2 |
+| 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 9 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 67 | 24 | 11 | 20 |
@@ -78,7 +78,7 @@
 - 画面: `/workflows`（`frontend/src/pages/Workflows.tsx`）、`/runner`（`frontend/src/pages/WorkflowRunner.tsx`）、`/workflows/:id`（`frontend/src/pages/Workflows.tsx`）
 - API（60 本）: `/hooks/{token}`（1）、`/workflow-artifacts/{artifact_id}`（1）、`/workflow-executions`（1）、`/workflow-executions/{execution_id}`（5）、`/workflow-runner`（1）、`/workflow-runner/executions`（3）、`/workflow-runner/{workflow_id}`（3）、`/workflows`（2）、`/workflows-secrets`（1）、`/workflows-secrets/{name}`（2）、`/workflows/llm-endpoints`（1）、`/workflows/model-choices`（1）、`/workflows/node-catalog`（1）、`/workflows/samples`（2）、`/workflows/scrape`（2）、`/workflows/test-node`（1）、`/workflows/{workflow_id}`（32）
 - ファイル（46 件）: `backend/app/workflows/`（25）、`frontend/src/features/workflows/`（19）、`frontend/src/pages/`（2）
-- 試験（backend 74 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_assistant_image_sources.py`、`test_chat_asr.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_tools.py`、`test_chat_update_gate.py`、`test_chatflow.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_dev_context.py`、`test_engine_v2.py`、`test_gateway_infer.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_model_successors.py`、`test_news_channels.py`、`test_offline_research.py`、`test_opencode_confidential_boundary.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_brainstorm.py`、`test_research_citation_stage.py`、`test_research_citations.py`、`test_research_compare.py`、`test_research_concepts.py`、`test_research_context.py`、`test_research_forums.py`、`test_research_linkage.py`、`test_research_primary_reach.py`、`test_research_quality.py`、`test_research_realrun_fixes.py`、`test_research_scale_roles.py`、`test_research_search_stage.py`、`test_research_snowball.py`、`test_research_tools.py`、`test_research_verify.py`、`test_research_view.py`、`test_research_writing.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_speech_engine_updates.py`、`test_validation.py`、`test_web_collector.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
+- 試験（backend 75 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_assistant_image_sources.py`、`test_chat_asr.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_tools.py`、`test_chat_update_gate.py`、`test_chatflow.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_dev_context.py`、`test_engine_v2.py`、`test_gateway_infer.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_model_successors.py`、`test_news_channels.py`、`test_offline_research.py`、`test_opencode_confidential_boundary.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_brainstorm.py`、`test_research_citation_stage.py`、`test_research_citations.py`、`test_research_compare.py`、`test_research_concepts.py`、`test_research_context.py`、`test_research_forums.py`、`test_research_linkage.py`、`test_research_primary_reach.py`、`test_research_quality.py`、`test_research_realrun_fixes.py`、`test_research_scale_roles.py`、`test_research_search_stage.py`、`test_research_snowball.py`、`test_research_tools.py`、`test_research_verify.py`、`test_research_view.py`、`test_research_writing.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_speech_engine_updates.py`、`test_speech_venv_locks.py`、`test_validation.py`、`test_web_collector.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
 - E2E（19 件）: `addon-v2-execution.spec.ts`、`navigation-layout.spec.ts`、`workflow-business-event.spec.ts`、`workflow-control-nodes.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-event-stream.spec.ts`、`workflow-guided-config.spec.ts`、`workflow-intelligence.spec.ts`、`workflow-large-flow.spec.ts`、`workflow-llm-skills.spec.ts`、`workflow-preview.spec.ts`、`workflow-resilience.spec.ts`、`workflow-runner.spec.ts`、`workflow-samplebook-phase6.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/PLAN-power-jobs-runtime.md`、`docs/design-workflow-dry-run-metadata.md`、`docs/design-workflow-integrated-ide.md`、`docs/design-workflow-node-catalog.md`
 - ルートマップ（6 本）: `ui-api-workflows`、`llm-gw-workflows`、`mcp-research-store`、`ext-research-search`、`ext-assistant-reply-images`、`skills-serve-workflow`
@@ -181,8 +181,8 @@ AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ
 AI。音声入力（ASR）と読み上げ（TTS・Supertonic・Irodori MeanFlow CPU・irodori-cpu）
 
 - API（19 本）: `/chat/asr`（3）、`/speech/engines`（5）、`/speech/tts`（1）、`/speech/updates`（7）、`/speech/{voice_engine}`（3）
-- ファイル（26 件）: `backend/app/speech/`（17）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）、`frontend/src/features/workflows/`（3）
-- 試験（backend 8 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_irodori_native.py`、`test_model_successors.py`、`test_speech_engine_updates.py`、`test_speech_engines.py`、`test_speech_updates.py`
+- ファイル（27 件）: `backend/app/speech/`（18）、`backend/app/workflows/`（3）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）、`frontend/src/features/workflows/`（3）
+- 試験（backend 9 件）: `test_chat_asr.py`、`test_chat_queue.py`、`test_companion_voice.py`、`test_irodori_native.py`、`test_model_successors.py`、`test_speech_engine_updates.py`、`test_speech_engines.py`、`test_speech_updates.py`、`test_speech_venv_locks.py`
 - 資料: `docs/irodori-cpu.md`、`docs/plan-tts-engine-swap.md`、`docs/plan-tts-latency.md`、`docs/speech-input-filter.md`
 - ルートマップ（2 本）: `ui-api-chat`、`ext-runtime-fetch`
 - オプション機能: `supertonic-3`

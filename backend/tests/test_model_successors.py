@@ -304,7 +304,7 @@ def test_haas15_install_fetches_pinned_code_and_model_only(h15, monkeypatch):
 
     calls = []
 
-    async def venv(job, name, packages, hashes=None, base=None, *, only_binary=False):
+    async def venv(job, name, packages, hashes=None, base=None, *, only_binary=False, lock=None):
         calls.append(("venv", packages, base, only_binary))
 
     async def fetch(job, label, base, files, target_dir, root):

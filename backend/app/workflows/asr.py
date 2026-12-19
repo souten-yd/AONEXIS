@@ -415,10 +415,12 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
 
 
 async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,
-                            base: Path | None = None, *, only_binary: bool = False) -> None:
+                            base: Path | None = None, *, only_binary: bool = False, lock: str | None = None) -> None:
     """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
     （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。
-    only_binary: ハッシュが無いときも wheel だけを入れる（sdist のビルドの台本を、入れるときに動かさない）。"""
+    only_binary: ハッシュが無いときも wheel だけを入れる（sdist のビルドの台本を、入れるときに動かさない）。
+    lock: speech/venv_locks.py の名前。あれば、依存も含む全部を版とハッシュ付きで `--require-hashes --only-binary=:all: --no-deps` で入れる
+    （初回の導入。2026-12-19 点検）。packages は「準備できた」の印の値で、lock の中に含まれていなければならない。"""
     root = base or haas_root()          # base: 別の専用 venv（Haas-ja v1.5 の onnxruntime）を作るときの置き場
     marker = root / f"{venv}-ready" if base else sherpa_marker(venv)
     python = root / venv / "bin" / "python"
@@ -429,7 +431,20 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
     marker.unlink(missing_ok=True)   # 作り直しに失敗したら「準備できた」に見せない
     await _run(job, sys.executable, "-m", "venv", "--clear", str(root / venv), cwd=root, timeout=180)
     install = [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check"]
-    if hashes:
+    if lock:
+        from app.speech import venv_locks
+
+        pins = venv_locks.lock_pins(lock)
+        missing = [item for item in packages if item not in pins]
+        if missing:
+            raise RuntimeError(f"lock {lock} に無い部品があります: {missing}")
+        requirements = root / f"{venv}-requirements.txt"
+        requirements.write_text(venv_locks.lock_text(lock), encoding="utf-8")
+        try:
+            await _run(job, *install, "--only-binary=:all:", "--require-hashes", "--no-deps", "-r", str(requirements), cwd=root, timeout=900)
+        finally:
+            requirements.unlink(missing_ok=True)
+    elif hashes:
         lines = [f"{item} " + " ".join(f"--hash=sha256:{digest}" for digest in hashes[item.split("==", 1)[0]]) for item in packages]
         requirements = root / f"{venv}-requirements.txt"
         requirements.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -444,7 +459,12 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
 
 async def ensure_sherpa(job: jobs.Job) -> None:
     """sherpa-onnx の専用 venv（Haas・Parakeet・入力フィルターで共用）。"""
-    await build_sherpa_venv(job, HAAS_VENV, HAAS_PACKAGES)
+    from app.speech import venv_locks
+
+    # 既定の版のときは lock（全部の部品をハッシュで照合）。更新で採った版（asr-sherpa の上書き）は、更新のときに上流の表のハッシュで
+    # 入れ済み。作り直しで lock に無い版になったときだけ、ハッシュ無し（wheel だけ）へ落ちる（ISSUES.md に残課題）
+    lock = "sherpa" if set(HAAS_PACKAGES) <= set(venv_locks.lock_pins("sherpa")) else None
+    await build_sherpa_venv(job, HAAS_VENV, HAAS_PACKAGES, only_binary=lock is None, lock=lock)
 
 
 async def _fetch_files(job: jobs.Job, label: str, base: str, files: dict, target_dir: Path, root: Path) -> None:

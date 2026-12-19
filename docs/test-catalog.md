@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 477 ファイル、5536 テスト（目的の未記入 7 ファイル）
+- backend: 478 ファイル、5541 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -7123,6 +7123,16 @@
 - `test_auto_update_waits_while_busy_and_starts_when_idle`
 - `test_api_check_view_and_run`
 
+### backend/tests/test_speech_venv_locks.py
+
+目的: 音声の専用 venv の lock（speech/venv_locks.py）。初回の導入が --require-hashes で、全部の部品を版とハッシュで固定することを見る。 目的: 取り違い・差し替え・依存の混入を初回でも拒む（2026-12-19 点検の提案 1）。pip は動かさない（偽の _run）。
+
+- `test_every_lock_line_has_version_and_sha256`
+- `test_pinned_versions_match_lock`
+- `test_install_command_requires_hashes_with_lock`
+- `test_lock_missing_package_is_refused`
+- `test_ensure_sherpa_and_haas15_install_pass_lock`
+
 ### backend/tests/test_stalled_chat_jobs.py
 
 目的: 止まったように見える OpenCode の chat.completion（2026-12-18 の調査）。 目的: (1) 終わりの知らせを取りこぼしても run_turn が serve の状態から終わりを見つけること、 (2) イベントだけが増える Job が DB へも写ること（DB を見て「何時間も動かない」と誤診しない）、 (3) 自動更新の安全網は、serve が動いていないと確かめられた Job・動いていない Job だけを閉じ、 利用者の許可待ち・状態不明・プローブ無し・まだ待てる Job は閉じないこと。 根拠: 2026-12-18 08:01〜09:53（JST）の Job eb98c43e3ab5 が 1 時間 52 分 running のまま自動更新を待たせ、 DB の events_json・updated_at が作成時のままで止まって見えた（心拍が set_progress の無い Job を DB へ写していなかった）。
@@ -9630,7 +9640,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 700・試験 6118・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 438）
+- 試験ファイル 701・試験 6123・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9709,11 +9719,11 @@
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 7 |
+| `speech` | 1 | 8 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 61 |
+| `workflows` | 35 | 62 |
 
 試験の無い機能: `memory`
 
