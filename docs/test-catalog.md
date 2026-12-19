@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5541 テスト（目的の未記入 7 ファイル）
+- backend: 478 ファイル、5542 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -6573,6 +6573,7 @@
 - `test_catalog_files_endpoint_lists_only_the_selected_quantization` — 目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 - `test_new_registration_rejects_outside_paths_even_with_wide_files_config` — 目的: 新規登録 API が Files の許可ルートを広く設定しても 2 ルート外を断ること。
 - `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1・Inkling の提供終了の 9 種・
+- `test_uncensored_catalog_rows_come_only_from_whitelisted_makers` — 目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
 ### backend/tests/test_runtime_policy.py
 
@@ -7179,7 +7180,7 @@
 - `test_api_payload_shape_and_sync_endpoint` — 目録 API が画面に必要な形を返し、同期 endpoint で event loop を塞がない。
 - `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
 - `test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule` — 目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
-- `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は Strata 本体の目録にあるが、白名単の外なので画面にも登録にも出ない。白名単に足せば出る。
+- `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
 - `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: DeepSeek V4.1（Strata 0.2.13 まで）は新しく登録できず画面に出ない。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
 
 ### backend/tests/test_strata_gateway.py
@@ -9640,7 +9641,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 701・試験 6123・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
+- 試験ファイル 701・試験 6124・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
