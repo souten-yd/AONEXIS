@@ -7,6 +7,11 @@
 - 試験 `test_maya_register.py` に 3 件。
 - 同じ種類の取り違えで、ruri（reranker）の読み込み・アンロード `POST /models/retrieval/cpu/{id}/{load|unload}` が Ollama の何でも受ける口 `/models/{model:path}/load` に取られ、動いていない Ollama へつないで 500 になっていた（利用者の報告）。Ollama の `{model:path}` の口 6 つを router の最後へ移した。
 - 全部の口の並びを確かめる `tests/test_route_order.py`（より大まかな口が先に当たって細かい口の要求を取るものを不合格）。直す前のコードで不合格になることを確かめた。
+## 2026-12-19 目録の最新化と「載るか」の判断・GPU の受け入れの見積り（fix/catalog-fit-admission）
+- 受け入れの不具合（空の GPU で Qwen4・Maya が載らない）の原因と直しは `docs/ISSUES.md` 2026-12-19。CPU だけの llama.cpp は GPU の見積り・予約 0、大きなランタイムにも下限、見積りの元は model_fit の順（ランタイムの判定 → 実測 → 目安）、実測は `data/llm-gpu-measured.json`、診断「GPU の受け入れ」。
+- 画面: 目録の判定に根拠（fit_basis）と RAM・VRAM の別（need_ram_gib・need_vram_gib）、Strata の disk の扱い（メモリは mem_verdict）、新しい版あり（update）、エキスパートに根拠を表示。RAM は /proc/meminfo。
+- 目録: Strata の手の表（本体が読めないときだけ使う）を 0.1.84 の本体の値へ（Qwen3.8 系・Unsloth・Inkling・Hy4・Qwen3.6・Gyro・Coder の必要メモリとダウンロード量、Qwen4 の Compact・Balanced・Ultra の必要メモリ）。Radiance・Sly・llama.cpp は HF の一覧と突き合わせて漏れなし。
+- 試験 `test_model_fit_admission.py`（11 件）。既存の目録の試験は新しい値へ更新。
 
 ## 2026-12-19 Maya の起動でデスクトップにブラウザが開くのを止める
 - 利用者「Maya を起動するとデスクトップの方でブラウザが開かれるのを止めてほしい」。Maya の maya.py は DISPLAY があると `--open` を付け、準備ができたらブラウザでページを開く。systemd の利用者のサービスはデスクトップの環境を引き継ぐので開いていた。

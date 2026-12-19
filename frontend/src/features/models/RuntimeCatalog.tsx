@@ -214,6 +214,10 @@ export function AcquireJobCard({ jobId, title, restored, onFinished, onResumed, 
   </>;
 }
 
+const FIT_BASIS: Record<string, string> = {
+  runtime: "ランタイムの判定", measured: "実測", estimate: "目安", unknown: "不明",
+};
+
 function FitPill({ fit }: { fit: string }) {
   const info = FIT[fit];
   if (!info) return null;
@@ -480,6 +484,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
                       </span>
                       {v.uncensored && !model.uncensored && !both && <Tag tone="amber">無検閲</Tag>}
                       {v.id === recommendedId && shown.length > 1 && v.fit === "fits" && <Tag>この PC 向け</Tag>}
+                      {v.update && <Tag>新しい版あり</Tag>}
                       {v.state === "downloaded" && <Tag tone="accent">取得済み</Tag>}
                       {v.state === "registered" && <Tag tone="accent">登録済み</Tag>}
                     </span>
@@ -580,6 +585,14 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
               {model.note_expert && <p>{model.note_expert}</p>}
               <p className="font-mono">{variant?.id}</p>
               {variant?.memory_gib != null && <p>必要メモリの目安 {gib(variant.memory_gib)}</p>}
+              {variant?.fit_basis && (
+                <p data-catalog-fit-basis>
+                  載るかの根拠: {FIT_BASIS[variant.fit_basis] ?? variant.fit_basis}
+                  {variant.need_vram_gib != null && <> · VRAM {gib(variant.need_vram_gib)}</>}
+                  {variant.need_ram_gib != null && <> · RAM {gib(variant.need_ram_gib)}</>}
+                  {variant.disk_short && <> · ディスクの空きが足りません</>}
+                </p>
+              )}
               {entryOf(variant?.id)?.source_url && (
                 <p>出典 <a href={entryOf(variant?.id)?.source_url ?? undefined} target="_blank" rel="noreferrer"
                   className="break-all font-mono text-accent-700 underline dark:text-accent-300" data-catalog-source>

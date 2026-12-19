@@ -1247,6 +1247,11 @@ def catalog_cached(*, refresh: bool = False) -> dict:
     return data
 
 
+def catalog_peek() -> dict | None:
+    """メモリに覚えた Maya の目録（probe）。無ければ None（読みに行かない。待てない所が使う）。"""
+    return _catalog_cache["data"]
+
+
 def _free_port() -> int:
     from app.models_mgmt import local_llm
     used = {int(row.get("port") or 0) for row in _registry()}

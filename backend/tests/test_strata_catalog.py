@@ -71,12 +71,12 @@ def test_nvidia_only_family_is_hidden_without_nvidia(monkeypatch):
 
 def test_fit_compares_memory_estimate_with_ram_plus_vram():
     """「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。"""
-    # qwen/q2_0 のメモリ目安は 37.6GB。
+    # qwen/q2_0 のメモリ目安は 35.0GB（2026-12-19 に本番の Strata 本体 0.1.84 の値へ更新）。
     assert strata_catalog.fit("qwen", "q2_0", 91.0, 32.0) == strata_catalog.FITS
-    assert strata_catalog.fit("qwen", "q2_0", 37.6, 0.0) == strata_catalog.TIGHT
+    assert strata_catalog.fit("qwen", "q2_0", 35.0, 0.0) == strata_catalog.TIGHT
     assert strata_catalog.fit("qwen", "q2_0", 16.0, 0.0) == strata_catalog.NO_FIT
     # 目安が未確認の量子化は「載らない」と決めつけない。
-    assert strata_catalog.fit("unsloth", "ud-iq1_m", 1.0, 0.0) == strata_catalog.UNKNOWN
+    assert strata_catalog.fit("deepseek41", "ista-das-coder", 1.0, 0.0) == strata_catalog.UNKNOWN
     # この PC の RAM を読めないとき（0・None）も「載らない」と決めつけない。
     assert strata_catalog.fit("qwen", "q2_0", 0.0, 32.0) == strata_catalog.UNKNOWN
 
@@ -94,7 +94,7 @@ def test_api_payload_shape_and_sync_endpoint(monkeypatch):
     qwen = rows["qwen"]
     assert qwen["engine"] == "qwen" and qwen["thinking"] is True and qwen["visible"] is True
     quant = next(item for item in qwen["quantizations"] if item["id"] == "q2_0")
-    assert quant["download_gib"] == 66.0 and quant["memory_gib"] == 37.6
+    assert quant["download_gib"] == 66.4 and quant["memory_gib"] == 35.0
     assert quant["fit"] == strata_catalog.FITS
     assert rows["nvfp4"]["visible"] is False
     orca = rows["orca"]
@@ -145,8 +145,8 @@ def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
         assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
     assert not strata_catalog.is_valid("qwen4-35b-a3b", "gsq-rco-q2_k_xl")        # 上流は Intel Arc だけの行
     tiers = {q.id: q for q in strata_catalog.quantizations("qwen4-35b-a3b")}
-    assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib is None      # v3（0.2.30〜）
-    assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib is None
+    assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib == 31.3      # v3（0.2.30〜）
+    assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib == 40.9
     assert tiers["ultra"].download_gib == 40.0 and tiers["ultra"].memory_gib == 44.1          # Ultra は v2 のまま
 
 

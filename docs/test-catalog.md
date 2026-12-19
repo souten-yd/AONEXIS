@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 476 ファイル、5523 テスト（目的の未記入 7 ファイル）
+- backend: 477 ファイル、5534 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -4165,6 +4165,22 @@
 - `test_refuses_a_symlink_parent_leading_outside`
 - `test_library_paths_must_be_inside_the_two_roots`
 - `test_download_job_makes_a_missing_folder_without_the_flag` — 更新前に開いた古い画面は create_folder を送らない。それでも取得先が無ければ作る（「存在しません」で止めない）。
+
+### backend/tests/test_model_fit_admission.py
+
+目的: 「載るか」の判断と GPU の受け入れの見積りを、ランタイムの判定 → 実測 → 目安の順に 1 か所（model_fit）で持つことを守る。 目的: 2026-12-19、空の GPU で Qwen4（Strata）が「GPU resource admission failed」で断られ続けた。見積り 31.8GiB が総量 31.9GiB と ほぼ同じで、CPU だけの埋め込みモデル bge-m3（1.08GiB）の重みの大きさが「GPU の予約」に数えられて 30.8GiB しか空かなかった。 (1) CPU だけの llama.cpp モデルは GPU を使わない（見積り 0・予約 0）。 (2) 大きなランタイムにも下限（minimum_bytes）が付き、見積りが総量と同じでも予約に阻まれず載る。 (3) 見積りの順: ランタイムの判定 > 実測 > 目安。利用者の上書きは実測より強い。 (4) 画面: Strata の verdict=disk はメモリの判定ではない（mem_verdict を使う）。判断の根拠と RAM・VRAM の別を出す。 (5) 診断が「下限が総量を超える」「GPU を使わないモデルが GPU を塞ぐ」を見つける。 根拠: 本番のログ（見積り 31.8GiB・総量 31.9GiB）と、実測した bge-m3-FP16.gguf の大きさ（1,157,671,200 バイト）。
+
+- `test_cpu_only_llama_model_holds_no_gpu` — CPU だけ（n_gpu_layers=0）の llama.cpp モデルは GPU の見積り 0。登録の上書きがあれば従う。
+- `test_cpu_only_model_reservation_is_zero`
+- `test_strata_request_has_a_floor_that_fits_beside_a_cpu_model` — 空の GPU でも、見積り（総量そのもの）の隣で下限は総量 − 1.1GiB に収まる。以前は下限 = 見積り = 総量だった。
+- `test_old_shape_was_blocked_by_cpu_model_reservation` — 回帰: 空の GPU・CPU だけの bge が居ても Qwen4（Strata）は broker に受け入れられる。
+- `test_runtime_judgment_beats_measured_beats_estimate`
+- `test_measured_is_recorded_only_with_spacing_and_persisted`
+- `test_strata_disk_verdict_is_not_a_memory_verdict` — verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。
+- `test_fallback_table_is_used_only_when_runtime_rows_are_unreadable`
+- `test_judgment_split_ram_and_vram`
+- `test_meminfo_reads_proc`
+- `test_admission_report_finds_impossible_floor`
 
 ### backend/tests/test_model_intake.py
 
@@ -9612,7 +9628,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 699・試験 6105・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 試験ファイル 700・試験 6116・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9661,7 +9677,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 27 | 17 |
-| `ai-resources` | 9 | 12 |
+| `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
@@ -9678,7 +9694,7 @@
 | `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 17 | 109 |
+| `models` | 17 | 110 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
