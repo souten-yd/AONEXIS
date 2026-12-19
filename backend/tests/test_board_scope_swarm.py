@@ -18,6 +18,8 @@ import pytest
 from app.board import guard, heartbeat, outbox, run_record, scope_guard, scope_hook, settings, swarm_claim, tools
 from app.news import hub_link
 
+# Resolve using the parent PATH (setup-node), not the restricted child environment.
+NODE_EXE = str(Path(node).absolute()) if (node := shutil.which("node")) else None
 PLUGIN = Path(__file__).resolve().parents[1] / "app" / "integrations" / "opencode" / "plugins" / "controldeck-permission" / "index.mjs"
 
 
@@ -150,7 +152,7 @@ def test_claim_tool_registers_scope_and_heartbeat(monkeypatch):
     assert scope_guard.lookup("abc123def456") is None      # 手放せば範囲も消える
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+@pytest.mark.skipif(NODE_EXE is None, reason="node が無い")
 def test_opencode_plugin_blocks_and_warns(tmp_path):
     d = tmp_path / "sd"
     d.mkdir()
@@ -161,7 +163,7 @@ def test_opencode_plugin_blocks_and_warns(tmp_path):
       r.in = [inScope(["src"], "src/a.py"), inScope(["src"], "srcx/a.py"), inScope([".github/*"], ".github/ci.yml"), inScope([], "x")];
       console.log(JSON.stringify(r));
     """
-    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
+    out = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
     assert json.loads(out.stdout)["in"] == [True, False, True, True]
     for mode, want in (("block", "deny"), ("warn", "warn"), ("off", None)):
         (d / "config.json").write_text(json.dumps({"mode": mode}))
@@ -170,13 +172,13 @@ def test_opencode_plugin_blocks_and_warns(tmp_path):
           const v = scopeCheck("edit", ["docs/a.md", "src/ok.py", "/etc/hosts"], {json.dumps(str(tmp_path))}, {json.dumps(str(d))});
           console.log(JSON.stringify(v));
         """
-        res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
+        res = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
         got = json.loads(res.stdout)
         assert (got["effect"] if got else None) == want
         if got:
             assert "docs/a.md" in got["message"] and "src/ok.py" not in got["message"] and "hosts" not in got["message"]
     script = f"""import {{ scopeCheck }} from {json.dumps(PLUGIN.as_uri())}; console.log(JSON.stringify(scopeCheck("shell", ["x"], "/", {json.dumps(str(d))})));"""
-    assert subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=True).stdout.strip() == "null"
+    assert subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=True).stdout.strip() == "null"
 
 
 # ---- 2. swarm を板の取得へ ----

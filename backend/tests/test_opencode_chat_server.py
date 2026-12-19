@@ -13,12 +13,14 @@ from tests.conftest import CSRF_HEADERS
 # 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
 pytestmark = pytest.mark.usefixtures("registered_default_model")
 
+# Resolve using the parent PATH (setup-node), not the restricted child environment.
+NODE_EXE = str(Path(node).absolute()) if (node := shutil.which("node")) else None
 PLUGIN = Path(__file__).resolve().parents[1] / "app" / "integrations" / "opencode" / "plugins" / "controldeck-permission"
 
 
 # ---- 権限プラグイン（node で直接呼ぶ） ----
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+@pytest.mark.skipif(NODE_EXE is None, reason="node が無い")
 def test_permission_plugin_auto_allows_safe_work_and_asks_for_danger(tmp_path):
     mode_file = tmp_path / "mode.json"
     mode_file.write_text(json.dumps({"mode": "auto"}))
@@ -47,7 +49,7 @@ def test_permission_plugin_auto_allows_safe_work_and_asks_for_danger(tmp_path):
       out.hook = [e1.effect, e2.effect, e3.effect, e1.message];
       console.log(JSON.stringify(out));
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "PATH": "/usr/bin:/bin"},
                             timeout=30, check=True)
     out = json.loads(result.stdout)
@@ -67,7 +69,7 @@ def test_permission_plugin_auto_allows_safe_work_and_asks_for_danger(tmp_path):
     assert out["hook"][:3] == ["allow", "deny", "allow"] and out["hook"][3].startswith("Auto")
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+@pytest.mark.skipif(NODE_EXE is None, reason="node が無い")
 def test_permission_plugin_asks_for_every_command_outside_the_box(tmp_path):
     """箱の外（host）では境界が無いので、Auto でもコマンドは確認（編集は自動のまま）。"""
     mode_file = tmp_path / "mode.json"
@@ -76,19 +78,19 @@ def test_permission_plugin_asks_for_every_command_outside_the_box(tmp_path):
       import {{ decide }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
       console.log(JSON.stringify([decide("auto", "shell", ["ls"]).effect, decide("auto", "edit", ["a"]).effect]));
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "CONTROLDECK_ISOLATION": "host",
                                  "PATH": "/usr/bin:/bin"}, timeout=30, check=True)
     assert json.loads(result.stdout) == ["ask", "allow"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+@pytest.mark.skipif(NODE_EXE is None, reason="node が無い")
 def test_permission_plugin_falls_back_to_ask_when_the_mode_file_is_unreadable(tmp_path):
     script = f"""
       import {{ currentMode }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
       console.log(currentMode());
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(tmp_path / "missing.json"), "PATH": "/usr/bin:/bin"},
                             timeout=30, check=True)
     assert result.stdout.strip() == "ask"
@@ -645,7 +647,7 @@ def test_japanese_project_directory_is_sent_url_encoded(tmp_path):
         == "/data1tb/CodeDEV/my-app"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+@pytest.mark.skipif(NODE_EXE is None, reason="node が無い")
 def test_plan_agent_changes_nothing_even_in_auto_mode(tmp_path):
     """プラン（plan エージェント）では何も変えない。2026-11-18 利用者「プランの際はビルドモードではないことが明確に」。
     レビュー指摘（同日）: 規則で allow に決まったもの（ビルドで「いつも許可」）・子のエージェント・書ける読むだけ風の
@@ -685,7 +687,7 @@ def test_plan_agent_changes_nothing_even_in_auto_mode(tmp_path):
           out.build = build.effect;
           console.log(JSON.stringify(out));
         """
-        result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+        result = subprocess.run([NODE_EXE, "--input-type=module", "-e", script], capture_output=True, text=True,
                                 env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "PATH": "/usr/bin:/bin"},
                                 timeout=30, check=True)
         results[mode] = json.loads(result.stdout)

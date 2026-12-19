@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 482 ファイル、5605 テスト（目的の未記入 7 ファイル）
-- E2E: 226 spec、589 テスト
+- backend: 483 ファイル、5614 テスト（目的の未記入 7 ファイル）
+- E2E: 227 spec、590 テスト
 
 ## backend（backend/tests）
 
@@ -1981,6 +1981,14 @@
 
 - `test_password_change_reauthenticates_revokes_sessions_and_audits`
 - `test_totp_verify_and_disable_have_shared_user_endpoint_limits`
+
+### backend/tests/test_crypto_fernet_compat.py
+
+目的: Fernet's public API must preserve existing ControlDeck digest and token formats.
+
+- `test_fernet_fixed_legacy_vectors_use_only_public_api`
+- `test_fernet_process_loads_one_shared_credential`
+- `test_fernet_malformed_credential_fails_closed`
 
 ### backend/tests/test_data_perms.py
 
@@ -5036,12 +5044,18 @@
 - `test_child_activity_never_moves_last_active_backwards` — 目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。
 - `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
 - `test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt` — 目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
+- `test_sync_subagent_tools_text_and_todos_land_in_the_parent_task_child` — 目的: 親を待たせる子（同期の Task）の道具・文章・todo が、親の Task の行の child に入る。孫は 1 行。
+- `test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_end` — 目的: 裏で動く子の動きも同じ child に入り、子が終わるまで Task の行は running のまま、終わると steps も閉じる。
+- `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
+- `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
+- `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
 目的: AI アシスタントの OpenCode: 思考・道具・本文を届いた順に記録する／作業フォルダを会話で続ける／箱ごとの /tmp。 目的: 2026-11-18 利用者の依頼。 - 「思考が全部 1 つの窓に入っている。Bash などの操作の前後で分かれるはず」→ 届いた順の並び（timeline）を記録する （思考・本文は文字の位置、道具は ID）。画面はそれで思考を道具の前後に分けて出す - 「AI アシスタントを開き直すと作業フォルダの設定が外れる」→ 指定が空なら、その会話で最後に OpenCode が 動いたプロジェクトで続ける - 「proto1〜3 が Project Lab に無い」→ 箱の /tmp は全部の箱で共有されていた。プロジェクトごとに別の、 箱の外に残る場所へつなぐ
 
 - `test_thinking_tools_and_text_are_recorded_in_arrival_order`
+- `test_subagent_child_is_saved_with_the_task_row_and_not_rolled_back` — 目的: 子エージェントの child（steps・text・todos）が会話の meta.tools に保存され、再読み込みで同じ形で返る。
 - `test_changing_the_project_starts_a_new_session_and_hands_over` — 2026-11-18 本番: mokei を選んでも conv のセッションのまま、箱の中の空の conv で作業していた。
 - `test_the_chosen_mode_is_kept_on_the_sent_message` — 別の端末や開き直しでも、機能の固定を送った発言から戻せる。
 - `test_changes_are_recorded_and_the_latest_turn_can_be_reverted` — 回答ごとの変更・差分・取り消し。取り消せるのは最新の回だけ。
@@ -9516,6 +9530,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/subagent-child-steps.spec.ts
+
+目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。
+
+- subagent steps nested under the Task row open and close (${width}px)
+
 ### frontend/e2e/terminal-attachment.spec.ts
 
 目的: 目的: ターミナルの画像ボタンが、→ と ^C の間に並び、保存先のパスを挿入する。 評価: 画像ボタンが指定の位置にあり、隠し input は画像だけを受け、選ぶと保存されたパスが挿入される（自分 で作ったセッションで試し、最後に片付ける）。 対象: feature:terminal, route:ui-terminal-ws
@@ -9746,7 +9766,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 708・試験 6194・目的の未記入 3（ラベル無しの従来の説明 198・対象を書いていない 437）
+- 試験ファイル 710・試験 6204・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 45 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9804,8 +9824,8 @@
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 62 |
-| `auth-access` | 16 | 58 |
+| `assistant` | 7 | 63 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |

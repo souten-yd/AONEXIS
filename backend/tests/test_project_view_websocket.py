@@ -23,6 +23,11 @@ from app.models import ProjectRun
 from app.project_lab import runs
 
 
+# Inject the synthetic cookie only into the request under test. A failing preview setup
+# must not leave it in the shared session client's cookie jar.
+PREVIEW_HEADERS = {"origin": "null", "cookie": "cd_session=secret-session"}
+
+
 class _Upstream:
     """小さな上流（WebSocket の echo）。受けた握手の頭と path を控える。"""
 
@@ -96,9 +101,8 @@ def live_runs(monkeypatch):
 def test_websocket_relays_messages_subprotocol_and_close(client, live_runs):
     with _Upstream() as upstream:
         run_id = _make_run(upstream.port)
-        client.cookies.set("cd_session", "secret-session")
         with client.websocket_connect(_url(run_id, "?token=hmr"), subprotocols=["vite-hmr"],
-                                      headers={"origin": "null"}) as ws:
+                                      headers=PREVIEW_HEADERS) as ws:
             assert ws.accepted_subprotocol == "vite-hmr"
             ws.send_text("hello")
             assert ws.receive_text() == "hello"
@@ -108,7 +112,6 @@ def test_websocket_relays_messages_subprotocol_and_close(client, live_runs):
             with pytest.raises(WebSocketDisconnect) as closed:
                 ws.receive_text()
             assert closed.value.code == 4001
-        client.cookies.clear()
     seen = upstream.requests[0]
     assert seen["path"] == "/?token=hmr"              # 接頭辞を外し、query はそのまま
     assert seen["subprotocol"] == "vite-hmr"
@@ -166,9 +169,7 @@ def test_token_http_route_needs_no_cookie_and_allows_null_origin(client, live_ru
     thread.start()
     try:
         run_id = _make_run(server.server_address[1])
-        client.cookies.set("cd_session", "secret-session")
-        response = client.get(_url(run_id, "src/main.js"), headers={"origin": "null"})
-        client.cookies.clear()
+        response = client.get(_url(run_id, "src/main.js"), headers=PREVIEW_HEADERS)
         assert response.status_code == 200 and response.text == "export const ok = 1;"
         # 生まれが null の module script が読めるように。上流の CORS 頭は置き換える
         assert response.headers["access-control-allow-origin"] == "*"
