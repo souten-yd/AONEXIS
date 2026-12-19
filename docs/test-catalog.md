@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5528 テスト（目的の未記入 7 ファイル）
-- E2E: 223 spec、581 テスト
+- backend: 477 ファイル、5519 テスト（目的の未記入 7 ファイル）
+- E2E: 224 spec、583 テスト
 
 ## backend（backend/tests）
 
@@ -4659,42 +4659,6 @@
 - `test_done_result_lists_outputs_without_changing_summary`
 - `test_project_lab_output_file_only_from_listing`
 
-### backend/tests/test_node_agent.py
-
-目的: SteamOS ゲーム用 PC の「ノードの代理」（node-agent/）の試験。この機械で模擬（/proc・/sys の木・模擬の上流）。 目的: ゲーム中を取り違えない（Steam の画面・ダウンロード・Steam の道具は「ゲーム中」ではない）こと、ゲーム中は busy（gaming）にして新しい依頼を 503 で断り、走っている依頼を中断して llama-swap を止めること、終わって resume_delay の後に復帰すること、 鍵の無い要求を断ること、/status・/health の形（ゲートウェイの班と合わせた契約）、モデルの切り替えの保つ時間と待ち、 ゲーム中は切り替えないこと。 根拠: 利用者 2026-12-03「steamOS を積んだ推論 PC を API 化。ゲーム中を判断して利用をやめたり、中断してほしい」「モデルの切り替え機能は必要」。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・node-agent は新規）。実機（ゲーム用 PC）には触れない。
-
-- `test_reaper_means_gaming_and_steam_ui_does_not`
-- `test_steam_tools_zombies_and_names`
-- `test_extra_patterns_and_fdinfo`
-- `test_read_gpu_amd`
-- `test_gaming_flow_stop_wait_and_resume`
-- `test_manual_disable_file_and_api`
-- `test_no_switch_during_gaming`
-- `test_switch_hold_time`
-- `test_swap_yaml_lists_all_models`
-- `test_requests_without_key_are_refused`
-- `test_status_and_health_shape`
-- `test_busy_gaming_refuses_new_requests`
-- `test_switch_blocked_within_hold_returns_busy_switching`
-- `test_running_stream_is_aborted_when_game_starts`
-- `test_plain_http_only_on_loopback_or_tunnel`
-
-### backend/tests/test_node_agent_package.py
-
-目的: ノードの代理（node-agent/）の「配れる形」（パッケージ・署名・入れる側）の試験。一時のホームで模擬し、実機（SteamOS）・本番・外へは触れない。 目的: (1) パッケージに実行に要るものだけが入り（試験・packaging・開発のファイルは入らない）、同じ入力から同じ sha256 になること (2) SHA256SUMS と署名（Ed25519）が正しく、改ざん・別の鍵・署名なしは入れる側が断ること（公開鍵の無い install.sh は署名なしを黙って通さない） (3) install-pkg が版ごとのフォルダ＋current のリンクへ展開し、前の版を 1 つだけ残し、設定・鍵の sha256・証明書を版が変わっても残し、動いていれば起こし直すこと (4) rollback で前の版へ戻れる（もう一度で元へ）・uninstall が代理だけ消し設定を残す（--purge で全部）こと。 根拠: 利用者 2026-12-03「steamOS 用の軽量 API サーバーは…パッケージになってる？」→ 署名つきで配り、入れる・戻す・消すを 1 つの台本で。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・test_node_agent.py は代理の動作で、配布は見ない）。
-
-- `test_package_has_only_what_runs_and_is_reproducible`
-- `test_sha256sums_and_unsigned_warning`
-- `test_version_has_one_source_and_mismatch_is_refused`
-- `test_signature_matches_embedded_key_and_wrong_key_is_refused`
-- `test_empty_public_key_in_installer_refuses_to_sign`
-- `test_verify_accepts_good_and_refuses_tamper_and_missing_signature`
-- `test_installer_without_public_key_refuses_unless_explicitly_allowed`
-- `test_install_layout_keeps_config_key_cert_and_restarts_when_running`
-- `test_not_running_and_nothing_to_serve_does_not_start`
-- `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
-- `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
-
 ### backend/tests/test_node_base_url_guard.py
 
 目的: 推論ノード・内部の宛先（base_url）の検証 models_mgmt/nodes.validate_base_url。 目的: ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。宛先を外部の URL に書き換えられると守るデータが 外へ出るので、loopback か管理者が許した LAN の宛先だけを受ける。 根拠: 2026-11-29 全体の監査 §2.5。この検査は Ollama の宛先の検査（ollama.py）として作られ、Ollama の撤去（2026-12-19）で 推論ノードの登録（nodes.normalize_url）が使う 1 か所として models_mgmt/nodes.py へ移した。検査の規則を変えず、同じ試験で固定する。 対象: feature:models, file:backend/app/models_mgmt/nodes.py
@@ -4703,6 +4667,28 @@
 - `test_external_and_odd_urls_are_rejected`
 - `test_lan_only_when_admin_allowed`
 - `test_normalize_url_goes_through_the_same_check`
+
+### backend/tests/test_node_ops.py
+
+目的: 推論ノードの代理（node-agent）の遠隔の操作と、約束（node-agent/CONTRACT.md）どおりに ControlDeck 側が動くかの試験。 目的: ペア済みでないノード・鍵違い・証明書違いへは操作を送らない／断る。決まった操作（電源・更新・戻し・ログ・診断・モデル）だけを 約束の形で送り、代理の断り（ゲーム中・配信中）をそのまま利用者へ返す。出来事を拾って掲示板（送り箱）と通知へ出し、位置を覚える。 使われていないノードの自動の眠りは can_suspend・wol・ペア済みのときだけ。./deck.sh node の命令が正しい口を呼ぶ。selftest がノードの異常を出す。 評価: 偽の代理（127.0.0.1 の HTTP。約束の見本 tests/fixtures/node_agent_contract.json を返す）へ本物の nodes.http_client で送り、 届いた要求（道・本文・ヘッダ・鍵）と、ControlDeck 側の結果・監査・送り箱・通知を見る。実機・WoL のパケット・電源には触れない。 根拠: 2026-12-19 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、 メインサーバーからの操作もできるようにして」「Noesis の掲示板を共有して」「異常状態を上位サーバーへ通知する」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は WoL、test_inference_nodes は振り分け・健康確認）。 対象: feature:inference-nodes, route:node-agent-ops, route:node-board-events, route:notify-node, file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/node_board.py, file:backend/app/models_mgmt/node_cli.py
+
+- `test_paired_rules`
+- `test_unpaired_node_is_refused_without_sending`
+- `test_wrong_key_is_reported_as_bad_key`
+- `test_pin_mismatch_is_refused`
+- `test_power_sends_fixed_action_and_returns_refusals`
+- `test_update_sends_package_with_headers`
+- `test_logs_diag_rollback_models_use_contract_paths`
+- `test_contract_status_is_parsed`
+- `test_contract_examples_match_agent_copy` — 同じリポジトリにある間は、代理側の見本と同じ中身か（移した後は代理のリポジトリの試験が持つ）。
+- `test_events_go_to_board_and_alerts_and_position_is_saved`
+- `test_board_post_only_fixed_events_and_no_secrets`
+- `test_board_disabled_without_noesis`
+- `test_task_candidates_protected_only_hand`
+- `test_idle_candidates_need_can_suspend_wol_and_idle`
+- `test_cli_calls_the_right_ops`
+- `test_api_power_and_audit`
+- `test_selftest_reports_node_alerts`
 
 ### backend/tests/test_node_status.py
 
@@ -9289,6 +9275,13 @@
 - ニュースの画像生成: 精度の選択（${width}px）
 - ニュースの画像生成: 機能と拡張で段ごとに導入（${width}px）
 
+### frontend/e2e/settings-node-remote.spec.ts
+
+目的: 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。 (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送 (d) エキスパートで診断の要約 (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx 根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
+
+- 印・電源メニュー・強行・未ペア
+- エキスパートで診断の要約・未ペアは理由
+
 ### frontend/e2e/settings-noesis-link.spec.ts
 
 目的: 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。 根拠: 2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
@@ -9626,8 +9619,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 701・試験 6109・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 40 件
+- 試験ファイル 701・試験 6102・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
+- 対象が消えた試験（統廃合の候補）: 42 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9657,6 +9650,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9667,6 +9661,7 @@
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
 
@@ -9676,14 +9671,14 @@
 |---|---|---|
 | `addons` | 27 | 17 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 11 |
+| `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 61 |
 | `auth-access` | 16 | 58 |
-| `board` | 0 | 4 |
+| `board` | 0 | 5 |
 | `companion` | 0 | 8 |
-| `diagnostics` | 3 | 14 |
+| `diagnostics` | 3 | 15 |
 | `features-registry` | 10 | 23 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
@@ -9692,7 +9687,7 @@
 | `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 107 |
+| `models` | 19 | 108 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9702,7 +9697,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 4 | 106 |
-| `settings` | 2 | 15 |
+| `settings` | 2 | 16 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 8 |

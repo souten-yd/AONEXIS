@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1053 本、ファイル: 1094 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 199 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
+- 機能: 36 件、画面: 31 本、API: 1060 本、ファイル: 1098 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 202 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -31,15 +31,15 @@
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 98 | 162 | 67 | 24 | 11 | 20 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
-| Models（`models`） | `/models` | 78 | 86 | 103 | 22 | 10 | 20 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 66 | 23 | 12 | 0 | 5 | 31 |
+| Models（`models`） | `/models` | 78 | 89 | 104 | 22 | 10 | 23 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 73 | 23 | 12 | 0 | 5 | 32 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
 
 ## 情報
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 13 | 4 | 0 | 2 | 3 |
+| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 13 | 5 | 0 | 2 | 4 |
 | News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 60 | 71 | 27 | 9 | 1 | 12 |
 
 ## 管理
@@ -55,11 +55,11 @@
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 38 | 109 | 0 | 10 | 24 |
 | オプション機能の導入（`features-registry`） | - | 30 | 17 | 30 | 0 | 1 | 11 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 37 | 0 | 8 | 28 |
-| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 12 | 4 | 1 | 6 |
+| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 1 | 1 | 3 | 1 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 19 | 0 | 17 | 0 | 1 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 20 | 0 | 18 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 36 | 40 | 33 | 1 | 5 |
-| 通知（`alerts`） | - | 21 | 12 | 12 | 0 | 1 | 8 |
+| 通知（`alerts`） | - | 21 | 12 | 13 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 58 | 1 | 0 | 3 | 0 |
 
 ## 基盤
@@ -234,22 +234,22 @@ AI。ローカル LLM の登録・起動・設定（llama・Strata・Radiance・
 
 - 画面: `/models`（`frontend/src/pages/Models.tsx`）
 - API（78 本）: `/models/acquire-jobs`（1）、`/models/catalog`（3）、`/models/display-names`（1）、`/models/hf`（5）、`/models/instances`（1）、`/models/libraries`（3）、`/models/llama`（25）、`/models/radiance`（7）、`/models/register`（1）、`/models/retrieval`（6）、`/models/runtime-environment`（1）、`/models/runtime-policy`（1）、`/models/settings`（1）、`/models/sly-radiance`（8）、`/models/storage`（1）、`/models/strata`（10）、`/models/successors`（2）、`/models/swap-queue`（1）
-- ファイル（86 件）: `backend/app/models_mgmt/`（62）、`backend/app/schemas/`（1）、`frontend/src/api/`（1）、`frontend/src/features/models/`（21）、`frontend/src/pages/`（1）
-- 試験（backend 103 件）: `test_addon_gpu_lending.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_amd_gpu_profiles.py`、`test_assistant_auto_model.py`、`test_catalog_audit_20261212.py`、`test_chat_local.py`、`test_cli_vlm_via_gateway.py`、`test_cloud_models.py`、`test_commander_team_swarm.py`、`test_commander_team_t3b.py`、`test_commander_team_zen.py`、`test_compaction.py`、`test_confidential_local_only.py`、`test_content_guard.py`、`test_content_guard_eval.py`、`test_content_guard_run.py`、`test_context_budget.py`、`test_event_loop_offload.py`、`test_gateway_cloud_stream_cleanup.py`、`test_gateway_infer.py`、`test_gateway_status.py`、`test_generation_provenance.py`、`test_gguf_lazy_footprint.py`、`test_gpu_runtime_addon.py`、`test_hf_download.py`、`test_hf_search.py`、`test_idle_adaptive_extend.py`、`test_inference_nodes.py`、`test_large_model_lifecycle.py`、`test_live_stats.py`、`test_llama_idle_external_clients.py`、`test_llama_kv_capacity.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llama_runtime.py`、`test_llama_threads_aux.py`、`test_llama_update.py`、`test_llm_adapters.py`、`test_llm_admission.py`、`test_llm_chokepoint.py`、`test_llm_gateway.py`、`test_llm_last_seen.py`、`test_llm_providers.py`、`test_llm_trace.py`、`test_local_llm_gateway.py`、`test_malware_scan.py`、`test_maya_probe.py`、`test_maya_register.py`、`test_maya_s_addon.py`、`test_mirror_llm_upstream.py`、`test_model_catalog_models.py`、`test_model_display_names.py`、`test_model_download_progress.py`、`test_model_download_root.py`、`test_model_fit_admission.py`、`test_model_intake.py`、`test_model_libraries.py`、`test_model_paths_bounds.py`、`test_model_successors.py`、`test_model_thinking.py`、`test_model_wait_phase.py`、`test_models_local_register.py`、`test_news_hub_link.py`、`test_node_base_url_guard.py`、`test_node_status.py`、`test_node_wake.py`、`test_notify_events.py`、`test_opencode_confidential_boundary.py`、`test_opencode_workflow.py`、`test_ops_tools.py`、`test_parallel_slots.py`、`test_perf_diag_fixes.py`、`test_playwright_browsers_feature.py`、`test_radiance_runtime.py`、`test_radiance_vram_gate.py`、`test_release_assets.py`、`test_release_check.py`、`test_runpod.py`、`test_runpod_auto.py`、`test_runpod_catalog.py`、`test_runpod_engines.py`、`test_runpod_eval.py`、`test_runpod_lifecycle.py`、`test_runtime_catalog.py`、`test_runtime_policy.py`、`test_runtime_provider.py`、`test_selection_only_explicit.py`、`test_server_mode.py`、`test_settings_keys.py`、`test_skill_checks.py`、`test_sly_radiance.py`、`test_strata_catalog.py`、`test_strata_gateway.py`、`test_strata_memory.py`、`test_strata_optional.py`、`test_strata_provenance.py`、`test_swap_scheduler.py`、`test_table_reading_fast.py`、`test_unit_provenance.py`、`test_vram_margin.py`、`test_workflow_intelligence.py`、`test_workflow_llm_autoload.py`
+- ファイル（89 件）: `backend/app/models_mgmt/`（65）、`backend/app/schemas/`（1）、`frontend/src/api/`（1）、`frontend/src/features/models/`（21）、`frontend/src/pages/`（1）
+- 試験（backend 104 件）: `test_addon_gpu_lending.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_amd_gpu_profiles.py`、`test_assistant_auto_model.py`、`test_catalog_audit_20261212.py`、`test_chat_local.py`、`test_cli_vlm_via_gateway.py`、`test_cloud_models.py`、`test_commander_team_swarm.py`、`test_commander_team_t3b.py`、`test_commander_team_zen.py`、`test_compaction.py`、`test_confidential_local_only.py`、`test_content_guard.py`、`test_content_guard_eval.py`、`test_content_guard_run.py`、`test_context_budget.py`、`test_event_loop_offload.py`、`test_gateway_cloud_stream_cleanup.py`、`test_gateway_infer.py`、`test_gateway_status.py`、`test_generation_provenance.py`、`test_gguf_lazy_footprint.py`、`test_gpu_runtime_addon.py`、`test_hf_download.py`、`test_hf_search.py`、`test_idle_adaptive_extend.py`、`test_inference_nodes.py`、`test_large_model_lifecycle.py`、`test_live_stats.py`、`test_llama_idle_external_clients.py`、`test_llama_kv_capacity.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llama_runtime.py`、`test_llama_threads_aux.py`、`test_llama_update.py`、`test_llm_adapters.py`、`test_llm_admission.py`、`test_llm_chokepoint.py`、`test_llm_gateway.py`、`test_llm_last_seen.py`、`test_llm_providers.py`、`test_llm_trace.py`、`test_local_llm_gateway.py`、`test_malware_scan.py`、`test_maya_probe.py`、`test_maya_register.py`、`test_maya_s_addon.py`、`test_mirror_llm_upstream.py`、`test_model_catalog_models.py`、`test_model_display_names.py`、`test_model_download_progress.py`、`test_model_download_root.py`、`test_model_fit_admission.py`、`test_model_intake.py`、`test_model_libraries.py`、`test_model_paths_bounds.py`、`test_model_successors.py`、`test_model_thinking.py`、`test_model_wait_phase.py`、`test_models_local_register.py`、`test_news_hub_link.py`、`test_node_base_url_guard.py`、`test_node_ops.py`、`test_node_status.py`、`test_node_wake.py`、`test_notify_events.py`、`test_opencode_confidential_boundary.py`、`test_opencode_workflow.py`、`test_ops_tools.py`、`test_parallel_slots.py`、`test_perf_diag_fixes.py`、`test_playwright_browsers_feature.py`、`test_radiance_runtime.py`、`test_radiance_vram_gate.py`、`test_release_assets.py`、`test_release_check.py`、`test_runpod.py`、`test_runpod_auto.py`、`test_runpod_catalog.py`、`test_runpod_engines.py`、`test_runpod_eval.py`、`test_runpod_lifecycle.py`、`test_runtime_catalog.py`、`test_runtime_policy.py`、`test_runtime_provider.py`、`test_selection_only_explicit.py`、`test_server_mode.py`、`test_settings_keys.py`、`test_skill_checks.py`、`test_sly_radiance.py`、`test_strata_catalog.py`、`test_strata_gateway.py`、`test_strata_memory.py`、`test_strata_optional.py`、`test_strata_provenance.py`、`test_swap_scheduler.py`、`test_table_reading_fast.py`、`test_unit_provenance.py`、`test_vram_margin.py`、`test_workflow_intelligence.py`、`test_workflow_llm_autoload.py`
 - E2E（22 件）: `assistant-model-picker.spec.ts`、`frontier-models.spec.ts`、`llama-runtime-settings.spec.ts`、`maya-ablate.spec.ts`、`maya-ds4-vision.spec.ts`、`maya-new-families.spec.ts`、`maya-register.spec.ts`、`model-add.spec.ts`、`model-display-name.spec.ts`、`models-catalog-polish.spec.ts`、`models-runtime-common.spec.ts`、`models-settings-ux.spec.ts`、`models-swap-queue.spec.ts`、`models-tabs-scroll.spec.ts`、`resource-load-profile-ui.spec.ts`、`runpod-catalog.spec.ts`、`runtime-preferred-model.spec.ts`、`sly-radiance.spec.ts`、`speech-engines.spec.ts`、`strata-catalog.spec.ts`、`strata-memory-settings.spec.ts`、`vram-margin.spec.ts`
 - 資料: `docs/HANDOFF-model-catalog.md`、`docs/HANDOVER-model-management-v2.md`、`docs/PLAN-model-catalog.md`、`docs/design-llama-multi-instance.md`、`docs/design-llm-runtime-chat-contract.md`、`docs/design-local-llm-runtimes.md`、`docs/design-maya-s-optional-addon.md`、`docs/design-model-management-v2.md`、`docs/design-opencode-extended-stack.md`、`docs/strata-r9700-acceptance.md`
-- ルートマップ（20 本）: `ui-api-models`、`llm-addon-ai`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-local-radiance`、`llm-local-sly`、`llm-gw-infer`、`llm-node-wake`、`runpod-catalog`、`nexarch-runpod-server`、`llm-trace-record`、`nx-team-swarm-capacity`、`ext-hf-search`、`ext-hf-catalog-details`、`ext-hf-download`、`ext-runtime-fetch`、`ext-release-update`、`sec-research-keys`
+- ルートマップ（23 本）: `ui-api-models`、`llm-addon-ai`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-local-radiance`、`llm-local-sly`、`node-agent-ops`、`node-board-events`、`llm-gw-infer`、`llm-node-wake`、`runpod-catalog`、`nexarch-runpod-server`、`llm-trace-record`、`nx-team-swarm-capacity`、`ext-hf-search`、`ext-hf-catalog-details`、`ext-hf-download`、`ext-runtime-fetch`、`ext-release-update`、`notify-node`、`sec-research-keys`
 - オプション機能: `llama-cpp`、`maya-s`、`radiance`、`sly-radiance`、`strata`
 
 ### LLM ゲートウェイ（`llm-gateway`）
 
 AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関所・本文の照合）
 
-- API（66 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（4）、`/llm/v1`（9）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（8）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
+- API（73 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（11）、`/llm/v1`（9）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（8）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
 - ファイル（23 件）: `backend/app/`（1）、`backend/app/models_mgmt/`（15）、`frontend/src/api/`（3）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（3）
 - 試験（backend 12 件）: `test_addon_ai_residency_runtime.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_strata_provenance.py`、`test_unit_provenance.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
-- ルートマップ（31 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
+- ルートマップ（32 本）: `llm-search-translate`、`llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`node-agent-ops`、`llm-node-gateway`、`llm-gw-infer`、`llm-node-egress`、`llm-node-wake`、`llm-node-registry`、`runpod-inference`、`runpod-auto`、`runpod-egress`、`runpod-catalog`、`nexarch-runpod-server`、`runpod-settings`、`runpod-lifecycle`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
 
 ### AI リソース仲介（`ai-resources`）
 
@@ -266,9 +266,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim・つまずきの台帳（出来事の指紋・1 日 1 回の送り・関門の添え書き・再発率と添え書きの効果。board/pitfalls.py）。板の正本は Noesis
 
 - ファイル（13 件）: `backend/app/board/`（13）
-- 試験（backend 4 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_skill_ledger.py`
+- 試験（backend 5 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_node_ops.py`、`test_skill_ledger.py`
 - 資料: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`
-- ルートマップ（3 本）: `mcp-board`、`skills-ledger`、`ext-news-hub-link`
+- ルートマップ（4 本）: `node-board-events`、`mcp-board`、`skills-ledger`、`ext-news-hub-link`
 
 ### News（`news`）
 
@@ -387,7 +387,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/diagnostics`（`frontend/src/pages/Diagnostics.tsx`）
 - API（14 本）: `/diagnostics/client`（1）、`/diagnostics/llm-usage`（1）、`/diagnostics/load`（3）、`/diagnostics/malware-scan`（1）、`/diagnostics/report`（1）、`/diagnostics/selftest`（1）、`/diagnostics/skills`（1）、`/diagnostics/summary`（1）、`/diagnostics/test-catalog`（1）、`/diagnostics/test-ledger`（2）、`/diagnostics/tests`（1）
 - ファイル（16 件）: `backend/app/diagnostics/`（12）、`frontend/src/features/diagnostics/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 12 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_llm_trace.py`、`test_load_history.py`、`test_perf_diag_fixes.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_testledger.py`
+- 試験（backend 13 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_llm_trace.py`、`test_load_history.py`、`test_node_ops.py`、`test_perf_diag_fixes.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_testledger.py`
 - E2E（4 件）: `diagnostics-load.spec.ts`、`diagnostics.spec.ts`、`skill-watch.spec.ts`、`test-ledger.spec.ts`
 - 資料: `docs/diagnostics.md`
 - ルートマップ（6 本）: `ui-api-monitor`、`llm-trace-record`、`mcp-research-store`、`mcp-diagnostics`、`skills-watch-ui`、`dev-test-ledger-read`
@@ -410,8 +410,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（4 本）: `/settings/keys`（4）
-- ファイル（19 件）: `backend/app/`（1）、`frontend/src/features/settings/`（13）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（17 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`
+- ファイル（20 件）: `backend/app/`（1）、`frontend/src/features/settings/`（14）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
+- E2E（18 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）
@@ -432,7 +432,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（21 本）: `/alert-channels`（2）、`/alert-channels/{channel_id}`（2）、`/alert-events`（1）、`/alert-events/dismiss`（1）、`/alert-rules`（2）、`/alert-rules/{rule_id}`（2）、`/home-notices`（1）、`/home-notices/dismiss`（1）、`/notification-settings`（2）、`/push/public-key`（1）、`/push/receipts`（1）、`/push/subscriptions`（4）、`/push/test`（1）
 - ファイル（12 件）: `backend/app/alerts/`（9）、`frontend/src/features/alerts/`（3）
-- 試験（backend 12 件）: `test_alerts.py`、`test_commander_team_summary.py`、`test_commander_team_watch.py`、`test_egress_unify.py`、`test_home_notice.py`、`test_noesis_watch.py`、`test_notify_events.py`、`test_security_small_holes.py`、`test_shutdown_hang.py`、`test_team_notify_kinds.py`、`test_testledger.py`、`test_web_push.py`
+- 試験（backend 13 件）: `test_alerts.py`、`test_commander_team_summary.py`、`test_commander_team_watch.py`、`test_egress_unify.py`、`test_home_notice.py`、`test_node_ops.py`、`test_noesis_watch.py`、`test_notify_events.py`、`test_security_small_holes.py`、`test_shutdown_hang.py`、`test_team_notify_kinds.py`、`test_testledger.py`、`test_web_push.py`
 - 資料: `docs/design-notification-kinds.md`
 - ルートマップ（8 本）: `ui-api-monitor`、`skills-watch-ui`、`dev-test-ledger-read`、`notify-assistant`、`notify-alert`、`notify-webpush`、`notify-channels`、`sec-vapid`
 
@@ -470,5 +470,5 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 ## 持ち主が決まらないもの（不合格にはしない）
 
 - 資料（21）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/LIVE-KV-PLACEMENT.md`、`docs/LOCAL-MODEL-REGISTRATION.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/design-deep-research-stage-progress.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-research-quality-evaluation.md`、`docs/design-research-shape.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/project-lab-cast.md`、`docs/speech-engine-updates.md`
-- backend の試験（`app.` を import していない）（13）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_node_agent.py`、`test_node_agent_package.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
+- backend の試験（`app.` を import していない）（11）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（31）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

@@ -48,7 +48,11 @@ export interface InferenceNode {
   power: NodePower;
   /** 直近の Wake-on-LAN の結果（無ければ空のオブジェクト）。 */
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
+  /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
+  remote?: NodeRemote;
 }
+
+export interface NodeRemote { paired: boolean; reason: string; agent: boolean; agent_version: string; alerts: number }
 
 export interface NodeGpu {
   vendor?: string | null; name?: string | null; busy_percent?: number | null;
@@ -95,3 +99,60 @@ export const probeNode = (id: string) => api(`/inference-nodes/${encodeURICompon
 export const setChatMain = (chat_main_node: string) =>
   api<{ chat_main_node: string }>("/inference-nodes/settings", { method: "PUT", json: { chat_main_node } });
 export const wakeNode = (id: string) => api<InferenceNode>(`/inference-nodes/${encodeURIComponent(id)}/wake`, { method: "POST" });
+
+// ---- 代理（node-agent）の遠隔操作（2026-12-19）。すべて settings.manage。鍵の値は扱わない。 ----
+const nid = (id: string) => encodeURIComponent(id);
+
+export type PowerAction = "suspend" | "poweroff" | "reboot";
+/** 電源の操作の失敗。code は X-Node-Op-Code（gaming・streaming・inference_running・not_paired・bad_key・tls_mismatch など）。 */
+export class NodeOpError extends Error {
+  status: number; code: string;
+  constructor(status: number, message: string, code: string) { super(message); this.status = status; this.code = code; }
+}
+export async function powerNode(id: string, action: PowerAction, force = false): Promise<void> {
+  const res = await fetch(`/api/v1/inference-nodes/${nid(id)}/power`, {
+    method: "POST", credentials: "same-origin",
+    headers: { "X-Requested-With": "ControlDeck", "Content-Type": "application/json" },
+    body: JSON.stringify({ action, force }),
+  });
+  if (res.ok) return;
+  let detail = `エラー (${res.status})`;
+  try { const b = await res.json(); if (typeof b.detail === "string") detail = b.detail; } catch { /* JSON でない */ }
+  throw new NodeOpError(res.status, detail, res.headers.get("X-Node-Op-Code") ?? "");
+}
+
+export interface NodeDiag {
+  schema?: string; version?: string; current?: string; previous?: string; lkg?: string; bad_versions?: string[];
+  restarts?: { starts_24h?: number; crashes_24h?: number; child?: unknown[]; recent?: unknown[] };
+  child?: { state?: string; pid?: number; loaded?: string[]; available?: string[]; slots?: number; last_error?: string };
+  gpu?: { vendor?: string; busy_percent?: number | null; vram_used_mb?: number | null; vram_total_mb?: number | null; temp_c?: number | null };
+  disk?: { path: string; free_gb: number; total_gb: number }[];
+  memory?: { available_mb?: number; total_mb?: number; core_rss_kb?: number; ops_rss_kb?: number; unit?: { current?: number; high?: number; max?: number } };
+  parts?: { name: string; pid?: number; rss_kb?: number; always?: boolean; model?: string }[];
+  gaming?: boolean; busy?: boolean; reason?: string; game?: { app_id?: string; name?: string | null; source?: string } | null;
+  errors?: { last_error?: string; recent?: { kind: string; at?: string | number; [k: string]: unknown }[]; update?: unknown };
+  clock?: { time?: number; ntp_synced?: boolean | null };
+  cert?: { not_after?: string };
+  warnings?: string[]; ops?: unknown[];
+}
+export interface NodeAlert { at: string; kind: string; text: string; detail?: unknown }
+export interface NodeDiagResponse { diag: NodeDiag; alerts: NodeAlert[] }
+export type NodeLogSource = "agent" | "server" | "audit" | "events" | "starts";
+export interface NodeAgentModel {
+  id: string; file?: string; size_mb?: number; quant?: string; ctx?: number; parallel?: number; ngl?: number; loaded: boolean; source?: string; fits_vram?: boolean;
+}
+export interface NodeAgentModels { models: NodeAgentModel[]; disk?: { free_gb: number; total_gb: number }; vram_total_mb?: number }
+export interface NodeModelBody { alias?: string; model?: string; file?: string; ctx?: number; parallel?: number; ngl?: number; delete_file?: boolean }
+
+export const nodeDiagKey = (id: string) => ["inference-nodes", id, "diag"];
+export const nodeLogsKey = (id: string, source: string, lines: number) => ["inference-nodes", id, "logs", source, lines];
+export const nodeModelsKey = (id: string) => ["inference-nodes", id, "models"];
+export const fetchNodeDiag = (id: string) => api<NodeDiagResponse>(`/inference-nodes/${nid(id)}/agent/diag`);
+export const fetchNodeLogs = (id: string, source: NodeLogSource, lines = 200) =>
+  api<{ source: string; lines: string[] }>(`/inference-nodes/${nid(id)}/agent/logs?source=${source}&lines=${lines}`);
+export const updateNodeAgent = (id: string, json: { version?: string; dev?: boolean; allow_bad?: boolean }) =>
+  api<{ accepted: boolean; version: string; sent_version: string }>(`/inference-nodes/${nid(id)}/agent/update`, { method: "POST", json });
+export const rollbackNodeAgent = (id: string) => api(`/inference-nodes/${nid(id)}/agent/rollback`, { method: "POST" });
+export const fetchNodeModels = (id: string) => api<NodeAgentModels>(`/inference-nodes/${nid(id)}/agent/models`);
+export const nodeModelOp = (id: string, op: "add" | "remove" | "load" | "unload", json: NodeModelBody) =>
+  api(`/inference-nodes/${nid(id)}/agent/models/${op}`, { method: "POST", json });

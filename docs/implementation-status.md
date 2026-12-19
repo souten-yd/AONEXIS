@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-19 推論ノードの代理（node-agent 0.2.0）の遠隔操作・自己回復・診断・掲示板（feat/node-remote-ops）
+- 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」ほか同日の追加（掲示板・自己回復とループの完全復帰と通知・診断・メモリ・SteamShine と競合しない・必要時起動・モデルの管理）。段の範囲と洗い出しは `docs/design-machine-roles.md`「推論ノードの代理」、約束は `node-agent/CONTRACT.md`。
+- 代理: 芯を 1 本の selectors の輪＋見張りの 1 本に作り直した（http.server・http.client・dataclasses・pathlib を読まない）。VmRSS 26.7→24.1 MB（専有の RssAnon 約 12 MB）。操作（電源・更新・戻し・ログ・診断・モデル）は必要時起動の `agentops.py`。
+  配信中（SteamShine の headless gamescope・serverinfo）はゲーム中と同じ扱い。子の見張り（応答なし・落ちた・メモリの枯渇で子だけ）。llama-swap の ttl 600 秒・startPort 5800。
+- 自己回復: unit を Type=notify・WatchdogSec・StartLimit・OnFailure（recover）・MemoryHigh/Max・ExecStartPre=guard.sh に。guard.sh（版の外・bash だけ）が 10 分に 3 回の異常で lkg へ設定ごと戻し悪い版の印。install.sh apply（systemd-run で代理の外）が入れ替えて 90 秒で起きなければ戻す。linger は既定で使わない（SteamShine と同じ）。
+- ControlDeck: `models_mgmt/node_ops.py`（ペア済みだけ・決まった操作・出来事の取り込み・自動の眠り）・`node_board.py`（出来事を kind=machine で板へ。段 2 の task_candidates）・`node_cli.py`＋`./deck.sh node`・API `/inference-nodes/{id}/power|agent/*`・通知 `node_alert`・selftest「推論ノード」・route_map（node-agent-ops・node-board-events・notify-node）。画面は Settings「推論の機械」の行（主操作 1 個＋メニュー・エキスパートで診断・ログ・更新・モデル）。
+- 試験: 代理は `python3 -m unittest discover -s node-agent/tests -t node-agent`（133 本・標準ライブラリだけ・backend の test_node_agent*.py から移した）。ControlDeck 側は `backend/tests/test_node_ops.py`（約束の見本で偽の代理）・e2e `frontend/e2e/settings-node-remote.spec.ts`。
+- 未確認: 実機（ゲーム用 PC）。SteamOS で user のサービスから systemctl suspend が通るか（調べた範囲では Game Mode の active なセッションなら通る見込み・ゲーム中は Steam の抑止で通らない見込み）。手順は node-agent/README「実機で確かめる手順」。
+- 段 3（設計だけ）: ランタイムの導入と更新・モデルの転送・板の仕事の claim の配線・API サーバー優先（gamescope）。API サーバー優先は SteamShine の drop-in と衝突するので代理では作らない（SteamShine 側で作るかは利用者の判断）。
+- 代理は段 1 のマージ後に souten-yd/ControlDeckNode へ移す（`node-agent/AGENTS.md` が決まりの下書き）。
+
 ## 2026-12-19 Ollama のランタイムを撤去（chore/remove-ollama）
 - 本番で `ollama` コマンド・サービス・11434 の待ち受けが無く、登録モデルは 0 件、選択中のランタイムは strata だった。利用者「ランタイムとしても不要なので消したい」。
 - 消したもの: `models_mgmt/ollama.py`（取得・登録・ロード・設定・アイドル解放のループ）、`/models` の Ollama の口（status・一覧・running・settings・ollama-env・options-spec・hf-search・pull-jobs・register-jobs・gguf-scan・WebSocket register／pull、`/{model:path}/config|show|load|unload` と `DELETE /{model:path}`）、`/providers/{id}/pull-jobs`、`provider_adapters` の Ollama の分岐と `pull_model`、`OllamaRuntimeProvider`（native /api/chat・keep_alive）、`OllamaAdapter`、`unit_provenance` の Ollama の証明、ゲートウェイの AI の Ollama の宛先、`llm.chat` ノードの Ollama native の経路（think・keep_alive）、ルートマップの `llm-local-ollama`。

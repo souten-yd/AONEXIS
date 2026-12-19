@@ -299,7 +299,7 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 def normalize_power(value: Any, current: dict | None = None) -> dict:
     """電源の情報。wake=none/wol（Wake-on-LAN。起こす処理は node_wake.py）・mac_address・broadcast（空 = ノードの /24 の broadcast）・
     wake_port（既定 9）・wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
-    can_suspend（既定 false。眠らせる処理は未実装）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
+    can_suspend（使われていなければ自動で眠らせる。既定 false。眠らせる処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
             "can_suspend": False, "idle_suspend_min": 20}
     base.update(current or {})
@@ -496,7 +496,7 @@ def auth_headers(node: dict) -> dict[str, str]:
 
 class State:
     __slots__ = ("stat", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
-                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified")
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -519,6 +519,7 @@ class State:
         self.switching = False                  # busy_switching: モデルを切り替え中（避ける）
         self.switch_cost_ms = 0.0               # 切り替えの費用の見積り（ms。遅延に足して比べる）
         self.ca_verified = False                # ピン留めなしの https で、CA の検証つきの接続が成功した（健康確認）
+        self.last_used = 0.0                    # 最後に要求を振った時刻（monotonic。使われていないときの自動の眠りの起点。node_ops.idle_tick）
 
 
 _states: dict[str, State] = {}
@@ -766,6 +767,11 @@ async def probe(node: dict) -> dict:
                 st.slots_busy_remote = sum(1 for s in sl_body if isinstance(s, dict) and s.get("is_processing"))
     st.last_checked = time.time()
     result: dict = {"ok": False, "ms": round(m_ms, 1), "busy": False}
+    if (parsed.get("info") or {}).get("agent_version"):
+        st.info = parsed.get("info")
+        from app.models_mgmt import node_ops
+
+        await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
     if parsed.get("busy"):
         report_busy(node, parsed.get("reason") or "busy")
         result.update(busy=True, reason=st.busy_reason)
@@ -861,6 +867,20 @@ def first_serving_role(role: str, *, hand_only: bool) -> tuple[str, dict] | None
     return None
 
 
+def remember(node_id: str, key: str, value: Any) -> None:
+    """ノードの記録の 1 項目を保存する（代理の出来事の取り込みの位置など。鍵・宛先・信頼には使わない）。"""
+    if key in ("key", "base_url", "trust", "trust_confirmed_at", "trust_confirmed_by", "tls_fingerprint", "id", "provider"):
+        raise NodeError("この項目は remember で変えられません")
+    with _lock:
+        data = _load()
+        for node in data["nodes"]:
+            if node["id"] == node_id:
+                if node.get(key) != value:
+                    node[key] = value
+                    _save(data)
+                return
+
+
 def _remember_models(node_id: str, models: list[str]) -> None:
     with _lock:
         data = _load()
@@ -881,6 +901,9 @@ async def health_loop() -> None:
     while True:
         try:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
+            from app.models_mgmt import node_ops
+
+            await node_ops.idle_tick()  # 使われていないノードを眠らせる（power.can_suspend のノードだけ。既定は切）
             await asyncio.sleep(PROBE_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             raise
@@ -986,8 +1009,18 @@ def view(node: dict) -> dict:
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
         "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
         "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
-        "loaded": st.loaded, "switching": st.switching, "power": power,
+        "loaded": st.loaded, "switching": st.switching, "power": power, "remote": _remote_view(node, st),
     }
+
+
+def _remote_view(node: dict, st: State) -> dict:
+    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ電源・更新・診断を出す。"""
+    from app.models_mgmt import node_ops
+
+    ok, why = node_ops.paired(node)
+    info = st.info or {}
+    return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
+            "alerts": len(node_ops.recent_alerts(node["id"]))}
 
 
 def local_view() -> dict:

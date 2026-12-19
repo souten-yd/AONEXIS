@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 199 本、ノード: 57 個
+- ルート: 202 本、ノード: 57 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1301 件: 合格 1301・既知の不合格 0・新しい不合格 0
+- 検査 1323 件: 合格 1323・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,11 +18,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 27 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 511 | 0 | 0 |
+| `guard` | 520 | 0 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
-| `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 638 | 0 | 0 |
+| `notify_kind_exists` | 25 | 0 | 0 |
+| `owner_exists` | 650 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -110,7 +110,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（38 本）
+### LLM（ゲートウェイ・ローカル・外部）（40 本）
 
 ```mermaid
 flowchart LR
@@ -134,6 +134,7 @@ flowchart LR
   sly["Sly-Radiance"]
   steam_node["ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"]
   github["GitHub"]
+  news_hub["Noesis"]
   inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
   frontend["画面（frontend / React）"]
   runpod["RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"]
@@ -160,6 +161,8 @@ flowchart LR
   gateway -->|"llm-local-sly (gateway)"| sly
   gateway -->|"llm-steamos-node (gateway)"| steam_node
   github -->|"node-agent-dist (file)"| steam_node
+  backend -->|"node-agent-ops (egress)"| steam_node
+  backend -->|"node-board-events (file)"| news_hub
   gateway -->|"llm-node-gateway (gateway)"| inference_nodes
   gateway -->|"llm-gw-infer (gateway)"| inference_nodes
   backend -->|"llm-node-egress (egress)"| inference_nodes
@@ -202,6 +205,8 @@ flowchart LR
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
 | `llm-steamos-node` | LLM ゲートウェイ（/api/v1/llm/v1） | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | gateway | SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える | `auth` `no_secrets` `loopback` | `node-agent/nodeagent.py`<br>`node-agent/gamedetect.py` | 別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status） |
 | `node-agent-dist` | GitHub | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | file | ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を Release node-agent-v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手） | `no_secrets` | `node-agent/packaging/package.py`<br>`node-agent/install.sh` | 署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false） |
+| `node-agent-ops` | backend（FastAPI） | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | egress | ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の推論の機械）・./deck.sh node・使われていないときの自動の眠り | `auth` `audit` `no_secrets` `ssrf_guard` `approval` `path_check` | `backend/app/models_mgmt/node_ops.py`<br>`backend/app/models_mgmt/nodes_api.py`<br>`backend/app/models_mgmt/node_cli.py`<br>`backend/app/models_mgmt/nodes.py`<br>`node-agent/nodeagent.py`<br>`node-agent/agentops.py`<br>`node-agent/install.sh`<br>`node-agent/guard.sh` | ペア済み（鍵あり・https は証明書の sha256 のピン留め・http は Tailscale・WireGuard・loopback の中だけ）のノードだけ。RunPod は対象外。通信は nodes.http_client（ピン留めの照合と egress の検査）だけ。代理は決まった操作の名前だけを受け、任意のシェルを動かす口は無い（開発のシェルは利用者が用意する SSH）。重い操作は代理の芯でなく必要時起動の agentops.py（別のプロセス）。更新は代理が、いま入っている版の install.sh に固定した Ed25519 の公開鍵で署名・manifest・中身（../・リンク）を確かめ、systemd-run で代理の外から入れ替え、起きなければ前の版へ戻す。開発用の署名なしは、代理の設定 remote_ops.allow_dev_unsigned を入にした機械だけ。電源は利用者の権限の systemctl（sudo を使わない）で、ゲーム中は force が要り、配信中（SteamShine）は断る。鍵の値は応答・ログ・監査に出さない。操作は両側の監査（メインサーバーの audit・代理の audit.jsonl）に残す |
+| `node-board-events` | backend（FastAPI） | Noesis | file | 推論ノードの出来事（起きた・眠らせた・ゲーム・配信の始まりと終わり・更新・戻し・ループの戻し・異常の再起動）を、メインサーバーが代わりに掲示板（Noesis）へ書く。送り箱（board/outbox）で Noesis に届くまで残る | `no_secrets` `confidential` | `backend/app/models_mgmt/node_board.py`<br>`backend/app/board/outbox.py`<br>`backend/app/board/guard.py` | kind=machine の状態の札だけ（事象の名前・ノードの名前と id・版・短い理由の符号）。守る資料・プロンプト・ログの本体は載せない。区分は public。秘密らしい値は guard で落とす。代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。段 2（板の仕事をノードが claim）は node_board.task_candidates の土台だけで未配線 |
 | `llm-node-gateway` | LLM ゲートウェイ（/api/v1/llm/v1） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | gateway | ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/node_router.py`<br>`backend/app/models_mgmt/gateway.py` | 守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ |
 | `llm-gw-infer` | LLM ゲートウェイ（/api/v1/llm/v1） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | gateway | ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う） | `auth` `confidential` `audit` | `backend/app/models_mgmt/gateway_infer.py`<br>`backend/app/models_mgmt/node_router.py`<br>`backend/app/models_mgmt/gateway.py` | 鍵はゲートウェイと同じ Bearer。この機械で動かすときは llm_admission（調停・GPU の借り受け・起動の確認）を通る（呼ばれたらロードする方式のまま）。振り分けはチャットと同じ node_router（plan_sync の role 付き）。守る資料（機密の印・守る区分）と音声（中身を照合できない）は手元のノードだけ。埋め込みは次元の違うノードへ振らない（覚えた次元と申告・返ってきた長さで確かめる。索引が壊れるため）。ノードの対応は GET /v1/models?kind=infer を健康確認のときに読む。内部の呼び出し側（rag の埋め込み・rerank、会話の音声入力 asr.transcribe_local、時計・TTS）はこの機械で使えるときは今までの道（HTTP を経ない）で、使えないときだけ gateway_infer.remote_* で手元のノードへ |
 | `llm-node-egress` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | 推論ノードへの通信（要求の中継・30 秒ごとの健康確認 /v1/models・/health・/status・/slots）。鍵はノードごとの Bearer | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/node_router.py` | 宛先は登録時と通信のたびに nodes.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない |
@@ -508,7 +513,7 @@ flowchart LR
 | `ext-news-hub-llm` | Noesis | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
 
-### 通知（14 本）
+### 通知（15 本）
 
 ```mermaid
 flowchart LR
@@ -532,6 +537,7 @@ flowchart LR
   addons -->|"notify-media (notify)"| notify_core
   news -->|"notify-news (notify)"| notify_core
   gateway -->|"notify-model (notify)"| notify_core
+  backend -->|"notify-node (notify)"| notify_core
   backend -->|"notify-update (notify)"| notify_core
   backend -->|"notify-alert (notify)"| notify_core
   news_hub -->|"notify-noesis-watch (notify)"| notify_core
@@ -550,6 +556,7 @@ flowchart LR
 | `notify-media` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 画像・音楽・3D の生成の完了・失敗 | `approval` | `backend/app/addons/execution.py` |  |
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
+| `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ） | `auth` | `backend/app/models_mgmt/node_ops.py` |  |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |
 | `notify-noesis-watch` | Noesis | 通知の入口（notify_event） | notify | Noesis の見張りの新しい変化・食い違い（1 日 1 回・件数だけの 1 行。物の名前を載せない・LLM なし） | `confidential` `no_secrets` | `backend/app/knowledge/noesis_watch.py` | 見張りの一覧と好みはローカルだけ（案 H）。通知の文は件数だけ〔Web Push は Apple・Google の中継を通る〕。名前を含む中身は手元の noesis-watch.json〔0600〕と管理権限の GET /api/news/hub/watch だけ。同じ項目は 1 度だけ・新しい項目が 0 なら送らない |
@@ -762,6 +769,7 @@ flowchart LR
 | `media_done` | `notify-media` |
 | `news_digest` | `notify-news` |
 | `model_error` | `notify-model` |
+| `node_alert` | `notify-node` |
 | `update` | `notify-update` |
 | `alert` | `notify-alert` |
 | `noesis_watch` | `notify-noesis-watch` |

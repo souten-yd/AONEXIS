@@ -9,6 +9,7 @@ import {
   type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
+import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
 import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
@@ -145,11 +146,13 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         <p className="min-w-0 flex-1 text-sm font-semibold">
           {node.name}
           <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
-          {node.busy_reason && node.status === "busy" && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
+          <RemoteMarks node={node} />
+          {node.busy_reason && node.status === "busy" && !node.remote?.agent && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
         </p>
         {!isLocal && (
           <div className="flex flex-wrap gap-2">
             <WakeButton node={node} onChanged={onChanged} />
+            {isRemoteReady(node) && <RemotePowerMenu node={node} onChanged={onChanged} />}
             <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => probe.mutate()} disabled={probe.isPending}>今すぐ確認</button>
             {expert && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => enable.mutate()}>{node.enabled ? "無効にする" : "有効にする"}</button>}
             <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => setRemoving(true)}>削除</button>
@@ -178,6 +181,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
             hint="宛先か鍵を変えると取り消されます" />
           <WakeSettings node={node} onChanged={onChanged} />
+          <RemoteExpert node={node} />
         </div>
       )}
       {removing && <ConfirmDialog title={`${node.name} を削除しますか`} message="登録だけを消します。機械そのものには何もしません。" confirmLabel="削除" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setRemoving(false)} />}
