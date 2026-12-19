@@ -37,6 +37,7 @@ from typing import Any
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.integrations.opencode import child_steps
 
 logger = logging.getLogger("control_deck.opencode.chat_server")
 
@@ -902,6 +903,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     ended_children: set[str] = set()    # 道具の結果より先に終わった子
     background_since = 0.0
     last_check = 0.0
+    tracks: dict[str, child_steps.ChildTrack] = {}   # 子のセッション ID → 子の動き（親の Task の行の child）
+    root_children: set[str] = set()                 # 親のセッションの直下の子（孫は子の道具の 1 行にする）
     parent_running = False
     unreachable = 0                     # 続けて OpenCode に届かなかった確認の回数
     resumed = False
@@ -945,6 +948,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         tool = tools.get(background.pop(child, ""), None)
         if tool is not None:
             ok = kind.endswith("succeeded")
+            if child in tracks:
+                tracks[child].finish(ok, time.time())
+                tracks[child].export(time.time())
             tool["status"] = "completed" if ok else "failed"
             tool["output"] = "裏のエージェントが終わりました" if ok else "裏のエージェントが途中で止まりました"
             tool["ended_at"] = time.time()
@@ -974,6 +980,31 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         if was_running and not parent_running and follow_up_due:
             follow_up_until = time.monotonic() + FOLLOW_UP_SECONDS
 
+    def track_for(sid: str) -> child_steps.ChildTrack | None:
+        """子のセッションの動きの入れ物。直下の子だけ。親の Task の道具のうち、まだ子が付いていない一番古い行へ結ぶ
+        （裏で動く子は、道具の結果で正しい行へ結び直す）。"""
+        if sid in tracks:
+            return tracks[sid]
+        if sid not in root_children:
+            return None
+        taken = {id(t.tool) for t in tracks.values()}
+        free = [t for t in tools.values() if t.get("name") in child_steps.SUBAGENT_TOOLS
+                and t.get("status") == "running" and id(t) not in taken]
+        if not free:
+            return None
+        tracks[sid] = child_steps.ChildTrack(min(free, key=lambda t: t.get("started_at") or 0))
+        return tracks[sid]
+
+    async def flush_children(*, force: bool = False) -> None:
+        now = time.time()
+        for track in list(tracks.values()):
+            if track.dirty and (force or track.due(now)):
+                track.export(now)
+                await on_tool(track.tool)
+
+    def children_dirty() -> bool:
+        return any(track.dirty for track in tracks.values())
+
     async def stop_children(reason: str) -> None:
         for child, tool_id in list(background.items()):
             try:
@@ -982,6 +1013,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 logger.warning("裏のエージェントの中断を伝えられませんでした")
             tool = tools.get(tool_id)
             if tool is not None:
+                if child in tracks:
+                    tracks[child].finish(False, time.time())
+                    tracks[child].export(time.time())
                 tool.update(status="failed", output=reason, ended_at=time.time())
                 await on_tool(tool)
         background.clear()
@@ -1012,7 +1046,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         while True:
             waiting_background = not parent_running and bool(background or follow_up_until)
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=2.0 if waiting_background else TOUCH_SECONDS)
+                event = await asyncio.wait_for(queue.get(), timeout=(2.0 if waiting_background else TOUCH_SECONDS)
+                                               if not children_dirty() else child_steps.FLUSH_SECONDS)
             except asyncio.TimeoutError:
                 event = {"type": "__tick"}
             waiting_background = not parent_running and bool(background or follow_up_until)
@@ -1030,6 +1065,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             if event is None:
                 return {"status": "failed", "error": "OpenCode のイベントが途切れました", "message_id": message_id}
             kind = str(event.get("type") or "")
+            if tracks:
+                await flush_children()      # 子の動きが止んでも、溜まった分は 1 秒以内に画面へ出す
             if kind == "__reconnected":
                 was_running = parent_running
                 await reconcile()
@@ -1055,6 +1092,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             sid = data.get("sessionID")
             if kind == "session.created" and data.get("parentID") in family and data.get("id"):
                 family.add(str(data["id"]))
+                if data.get("parentID") == session_id:
+                    root_children.add(str(data["id"]))
                 continue
             if sid != session_id and sid in family and kind in ("session.execution.succeeded", "session.execution.failed",
                                                                 "session.execution.interrupted"):
@@ -1062,6 +1101,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                     await child_ended(str(sid), kind)
                 else:
                     ended_children.add(str(sid))
+                    if sid in tracks:      # 親を待たせる子: 親の道具の結果が届くまでに、動いた道具の行を閉じる
+                        tracks[sid].finish(kind.endswith("succeeded"), time.time())
+                        await flush_children(force=True)
                 continue
             if sid != session_id and sid in background and child_activity(tools.get(background[sid]), time.time()):
                 await on_tool(tools[background[sid]])
@@ -1069,7 +1111,12 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if sid not in family:
                     continue
             elif sid not in (None, session_id):
-                continue  # 子エージェントの本文・道具は段階 2 で出す
+                # 子エージェントの道具・文章・todo は、親の Task の行の child へまとめる（孫は子の道具の 1 行）
+                track = track_for(str(sid)) if sid in family else None
+                if track is not None:
+                    track.on_event(kind, data, time.time())
+                    await flush_children()
+                continue
             if kind == "session.execution.started":
                 parent_running, follow_up_until, follow_up_due = True, 0.0, False
                 needs_break = resumed
@@ -1123,6 +1170,17 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if kind.endswith("failed"):
                     tool["output"] = str((data.get("error") or {}).get("message") or "失敗しました")
                 child = _background_child(tool) if kind.endswith("success") else None
+                if child and child not in tracks and tool["name"] in child_steps.SUBAGENT_TOOLS:
+                    owned = next((c for c, t in tracks.items() if t.tool is tool), None)
+                    if owned:          # 結び付けが推測だった: 結果に書かれた子へ結び直す
+                        tracks[child] = tracks.pop(owned)
+                    elif child in root_children:
+                        tracks[child] = child_steps.ChildTrack(tool)
+                if not child:
+                    for track in tracks.values():   # 親を待たせた子の Task が終わった
+                        if track.tool is tool:
+                            track.finish(tool["status"] == "completed", tool["ended_at"])
+                            track.export(tool["ended_at"])
                 if child and child in ended_children:
                     follow_up_due = True                # 結果の知らせより先に終わっていた
                 elif child:
