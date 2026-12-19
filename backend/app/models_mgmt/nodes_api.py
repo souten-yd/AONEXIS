@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import node_ops, node_router, node_wake, nodes
+from app.models_mgmt import node_ops, node_pair, node_router, node_wake, nodes
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/inference-nodes", tags=["inference-nodes"])
@@ -78,6 +78,23 @@ class ModelArgs(BaseModel):
     delete_file: bool = False
 
 
+class PairDiscover(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hosts: list[str] = Field(default_factory=list, max_length=24)
+
+
+class PairStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    host: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$", repr=False)
+
+
+class PairConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pending_id: str = Field(min_length=1, max_length=80)
+    match: bool
+
+
 class NodeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     chat_main_node: str = Field(default="", max_length=31)
@@ -100,6 +117,45 @@ async def list_all(user: User = VIEW):
 async def capacity(user: User = VIEW):
     """ノードごとの空き枠 {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。"""
     return {"nodes": await asyncio.to_thread(nodes.capacity)}
+
+
+@router.post("/pair/discover")
+async def pair_discover(body: PairDiscover, user: User = MANAGE):
+    """探す: tailscale の相手と手で足した宛先の 8791 へ /pair/info（読むだけ）。"""
+    return await node_pair.discover(body.hosts)
+
+
+@router.post("/pair/start")
+async def pair_start(body: PairStart, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """6 桁でつなぐ。新しい鍵は保留（メモリ 10 分）に置き、返すのは指紋の短い形だけ。番号・鍵は監査に残さない。"""
+    try:
+        out = await node_pair.start(body.host, body.code)
+    except node_pair.PairError as exc:
+        audit.record(db, "inference_node.pair_start", user=user, resource_type="inference_node", result="denied", request=request,
+                     metadata={"host": body.host[:80], "code": exc.code})
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
+    audit.record(db, "inference_node.pair_start", user=user, resource_type="inference_node", request=request,
+                 metadata={"host": body.host[:80], "name": out["name"]})
+    return out
+
+
+@router.post("/pair/confirm")
+async def pair_confirm(body: PairConfirm, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """同じ: 登録して代理へ確定を送る（失敗なら登録を消す）。違う: 保留を捨てる。"""
+    if not body.match:
+        node_pair.discard(body.pending_id)
+        audit.record(db, "inference_node.pair_cancel", user=user, resource_type="inference_node", request=request, metadata={})
+        return {"cancelled": True}
+    try:
+        node = await node_pair.confirm(body.pending_id, username=user.username)
+    except node_pair.PairError as exc:
+        audit.record(db, "inference_node.pair_confirm", user=user, resource_type="inference_node", result="denied", request=request,
+                     metadata={"code": exc.code})
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
+    audit.record(db, "inference_node.pair_confirm", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
+                 metadata={"base_url": node["base_url"], "kind": node["kind"], "on_demand": node["on_demand"]})
+    await nodes.probe(node)
+    return nodes.view(nodes.get(node["id"]) or node)
 
 
 @router.post("", status_code=201)
@@ -209,10 +265,17 @@ async def _ops(db: Session, request: Request, user: User, node: dict, action: st
     return result
 
 
+def _need_primary(node: dict) -> None:
+    """設定・モデル・電源・更新は、代理の主の司令塔（role=primary）の鍵だけが許される。主でなければ送らずに断る。"""
+    if not nodes.can_manage(node):
+        raise HTTPException(status_code=403, detail=nodes.MANAGE_DENIED_REASON, headers={"X-Node-Op-Code": "not_primary"})
+
+
 @router.post("/{node_id}/power", status_code=202)
 async def power(node_id: str, body: PowerBody, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """眠らせる・電源を切る・再起動する（代理が利用者の権限で systemctl。ゲーム中は force が要り、配信中は断る）。"""
     node = await _node_or_404(node_id)
+    _need_primary(node)
     return await _ops(db, request, user, node, "inference_node.power", node_ops.power(node, body.action, body.force),
                       {"action": body.action, "force": body.force})
 
@@ -237,6 +300,7 @@ async def agent_logs(node_id: str, request: Request, source: str = "agent", line
 async def agent_update(node_id: str, body: UpdateBody, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """署名つきのパッケージ（開発用は dev。版に dev の印・代理が許可したときだけ）を送る。代理が確かめ、失敗したら前の版へ戻す。"""
     node = await _node_or_404(node_id)
+    _need_primary(node)
     return await _ops(db, request, user, node, "inference_node.agent_update",
                       node_ops.update(node, body.version or None, body.dev, body.allow_bad),
                       {"version": body.version or "latest", "dev": body.dev, "allow_bad": body.allow_bad})
@@ -245,6 +309,7 @@ async def agent_update(node_id: str, body: UpdateBody, request: Request, db: Ses
 @router.post("/{node_id}/agent/rollback", status_code=202)
 async def agent_rollback(node_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     node = await _node_or_404(node_id)
+    _need_primary(node)
     return await _ops(db, request, user, node, "inference_node.agent_rollback", node_ops.rollback(node))
 
 
@@ -261,6 +326,7 @@ async def agent_models(node_id: str, user: User = MANAGE):
 async def agent_models_action(node_id: str, action: str, body: ModelArgs, request: Request, db: Session = Depends(get_db),
                               user: User = MANAGE):
     node = await _node_or_404(node_id)
+    _need_primary(node)
     args = body.model_dump(exclude_none=True)
     result = await _ops(db, request, user, node, f"inference_node.models_{action}", node_ops.models(node, action, args),
                         {"model": args.get("alias") or args.get("model") or "", "delete_file": bool(args.get("delete_file"))})

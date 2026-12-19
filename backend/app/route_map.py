@@ -411,7 +411,7 @@ ROUTES: tuple[Route, ...] = (
           "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は ControlDeck 本体とは別のリポジトリ（旧: ControlDeck の node-agent-v<版> は消さずに残す）"),
     Route("node-agent-ops", "backend", "steam_node", "egress",
           "ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・"
-          "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の推論の機械）・./deck.sh node・使われていないときの自動の眠り",
+          "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の別の機械）・./deck.sh node・使われていないときの自動の眠り",
           ("auth", "audit", "no_secrets", "ssrf_guard", "approval", "path_check"),
           _o("models_mgmt/node_ops.py", "models_mgmt/nodes_api.py", "models_mgmt/node_cli.py", "models_mgmt/nodes.py"), "llm",
           "ペア済み（鍵あり・https は証明書の sha256 のピン留め・http は Tailscale・WireGuard・loopback の中だけ）のノードだけ。RunPod は対象外。通信は nodes.http_client（ピン留めの照合と egress の検査）だけ。"
@@ -419,6 +419,15 @@ ROUTES: tuple[Route, ...] = (
           "更新は代理が、いま入っている版の install.sh に固定した Ed25519 の公開鍵で署名・manifest・中身（../・リンク）を確かめ、systemd-run で代理の外から入れ替え、起きなければ前の版へ戻す。"
           "開発用の署名なしは、代理の設定 remote_ops.allow_dev_unsigned を入にした機械だけ。電源は利用者の権限の systemctl（sudo を使わない）で、ゲーム中は force が要り、配信中（SteamShine）は断る。"
           "鍵の値は応答・ログ・監査に出さない。操作は両側の監査（メインサーバーの audit・代理の audit.jsonl）に残す"),
+    Route("node-pair", "frontend", "steam_node", "egress",
+          "別の機械（ノードの代理）を 6 桁でつなぐ（2026-12-19 約束 controldeck-node-pair/1）: 探す（この機械の tailscale status --json の読み取りと、Tailscale の相手・手で足した宛先の 8791 への GET /pair/info）→ 選ぶ → 6 桁（POST /pair）→ 指紋の見比べ → 同じ（登録して POST /pair/confirm）。画面（Settings の別の機械の「機械を追加」）",
+          ("auth", "audit", "no_secrets", "ssrf_guard", "approval"),
+          _o("models_mgmt/node_pair.py", "models_mgmt/nodes_api.py"), "llm",
+          "settings.manage だけ。宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で通信の前に検査し、loopback 以外は egress.GuardedBackend（lan_policy）で固定の IP へ。"
+          "この通信だけ TLS の検証をしない（自己署名）。代わりに握手の証明書の sha256 を取り、POST /pair の応答の cert_sha256 と違えば中止する。登録後はピン留め（nodes.http_client）。"
+          "tailscale は読むだけ（引数は status --json・shell=False・5 秒・無ければ空）。新しい鍵はサーバーのメモリに保留で 10 分だけ持ち、画面・応答・ログ・監査へ出さない。"
+          "同じ（利用者が指紋を見比べて押す）まで登録せず、confirm が失敗したら登録を消す。違う・期限切れは保留を捨てるだけ。6 桁・鍵の値は監査に残さず、結果（成否・断りの種類）だけ残す。"
+          "番号の誤りの上限（同じ窓 5 回・同じ IP 10 分に 8 回）は代理の側が持つ"),
     Route("node-board-events", "backend", "news_hub", "file",
           "推論ノードの出来事（起きた・眠らせた・ゲーム・配信の始まりと終わり・更新・戻し・ループの戻し・異常の再起動）を、メインサーバーが代わりに掲示板（Noesis）へ書く。送り箱（board/outbox）で Noesis に届くまで残る",
           ("no_secrets", "confidential"), _o("models_mgmt/node_board.py", "board/outbox.py", "board/guard.py"), "llm",
@@ -450,7 +459,7 @@ ROUTES: tuple[Route, ...] = (
           "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
-          "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「推論の機械」）",
+          "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),

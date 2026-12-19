@@ -190,7 +190,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   // AI › 計算の場所
   { label: "この PC の GPU をアドオンへ譲る（画像・音楽の生成）", to: "/models?settings=1", screen: "Models › LLM 共通設定", was: "Add-on への GPU の譲り方", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
   { label: "サーバーモード（RAM を空ける）", to: "/settings/features", screen: "機能と拡張", keywords: ["サーバーモード", "RAM", "画面表示"] },
-  { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす"] },
+  { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす", "6 桁", "ペアリング", "つなぐ"] },
   { label: "チャットの主の機械", face: "nodes", keywords: ["主の機械", "優先"] },
   { label: "直近の振り分け", face: "nodes", expert: true, keywords: ["振り分け", "履歴"] },
   { label: "RunPod のお任せ・全部止める", face: "runpod", anchor: "[data-testid='runpod-summary']", keywords: ["RunPod", "お任せ", "緊急停止"] },

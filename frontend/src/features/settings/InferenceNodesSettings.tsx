@@ -1,4 +1,4 @@
-/** Settings →「推論の機械」: ゲートウェイが振り分け先にできる別の機械（Mac mini・ゲーム用 PC など）の登録（2026-12-03）。
+/** Settings →「別の機械」: ゲートウェイが振り分け先にできる別の機械（Mac mini・ゲーム用 PC など）の登録（2026-12-03）。
  *  普段は一覧と状態だけ。宛先・信頼の詳細・枠・遅延・直近の振り分けはエキスパートで開く。鍵は暗号化して保存し、画面には出さない。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import {
   type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
+import { NodePairing } from "./NodePairing";
 import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
 import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
@@ -44,13 +45,13 @@ export function InferenceNodesSettings() {
     onError: fail,
   });
   const main = useMutation({ mutationFn: (id: string) => setChatMain(id), onSuccess: refresh, onError: fail });
-  if (isError) return <p className="text-sm text-zinc-500">推論の機械の一覧を読み込めませんでした。</p>;
+  if (isError) return <p className="text-sm text-zinc-500">別の機械の一覧を読み込めませんでした。</p>;
   if (!data) return <Skeleton className="h-48 rounded-2xl" />;
   const all = [data.local, ...data.nodes];
   const set = (patch: Partial<NodeCreateBody>) => setForm((f) => ({ ...f, ...patch }));
   return (
     <div className="space-y-4" data-testid="inference-nodes">
-      <SettingsCard title="推論の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
+      <SettingsCard title="別の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
         action={<button type="button" className={`${btn} bg-accent-600 text-white`} onClick={() => setAdding((v) => !v)}>{adding ? "閉じる" : "機械を追加"}</button>}>
         <ul className="space-y-2">
           {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} />)}
@@ -58,7 +59,12 @@ export function InferenceNodesSettings() {
         {data.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`}>まだ別の機械は登録されていません。今は、この機械のモデルだけを使っています。</p>}
       </SettingsCard>
       {adding && (
-        <SettingsCard title="機械を追加" testId="inference-node-form">
+        <SettingsCard title="機械を追加" testId="inference-node-form" description="相手の機械で「つなぐ」を押して出る 6 桁の番号を入れるだけです。指紋を見比べて、つなぎます。">
+          <NodePairing onDone={() => setAdding(false)} />
+        </SettingsCard>
+      )}
+      {adding && expert && (
+        <SettingsCard title="手で入力して登録" testId="inference-node-manual" badge={<ExpertBadge />} description="6 桁でつなげない機械（Mac mini の llama-server など）を、宛先と鍵を直接入れて登録します。">
           <SettingRows>
             <SettingRow label="名前" htmlFor="node-name"><input id="node-name" className={settingsInputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Mac mini" /></SettingRow>
             <SettingRow label="宛先（OpenAI 互換）" htmlFor="node-url" hint="https://… か Tailscale の住所。設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ受けます">
@@ -101,7 +107,7 @@ export function InferenceNodesSettings() {
       <p className={settingsHintClass} data-runpod-link>
         RunPod（外部の GPU）の API キー・1 日の上限は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/runpod">外部の GPU（RunPod）</Link> の設定で。
       </p>
-      <ExpertHint items={["宛先・信頼の詳細・枠・遅延・Wake-on-LAN の設定（MAC・送り先・自動の起こし）・直近の振り分け"]} />
+      <ExpertHint items={["手で入力して登録（宛先・鍵・ピン）・宛先・信頼の詳細・枠・遅延・Wake-on-LAN の設定（MAC・送り先・自動の起こし）・直近の振り分け"]} />
     </div>
   );
 }
