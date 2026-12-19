@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 474 ファイル、5502 テスト（目的の未記入 7 ファイル）
+- backend: 474 ファイル、5506 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -385,6 +385,7 @@
 - `test_ttl_is_thirty_minutes_and_content_not_in_logs`
 - `test_delete_by_owner`
 - `test_selftest_reports_leftovers`
+- `test_probe_for_the_route_is_refused_without_404` — Add-on が口の有無を確かめる方法を固定する（404 は「この ControlDeck に口が無い」の意味に使われる）。
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -4990,6 +4991,7 @@
 - `test_external_sites_only_when_allowed`
 - `test_no_server_when_off_or_missing`
 - `test_the_browser_tools_go_to_the_subagent_only` — 道具の説明だけで数万トークンになる。主の会話には載せない。
+- `test_code_mode_primer_and_tool_descriptions_give_return_shape_hints` — 目的: Code Mode の LLM が返り値の形を推測して書き損じないよう、primer に形の読み方を、よく使う道具の説明に主な鍵を 1 行で書く。
 - `test_report_takes_its_screenshots_with_it`
 - `test_reports_are_private_to_their_owner`
 - `test_screenshot_names_cannot_escape`
@@ -5920,6 +5922,8 @@
 - `test_every_json_call_passes_a_strict_json_schema_response_format` — 本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。
 - `test_unreadable_json_records_reason_and_uses_short_fallback_queries`
 - `test_empty_reply_is_retried_with_other_temperature_and_last_without_schema`
+- `test_call_json_times_out_hung_llm_and_moves_on` — 目的: 応答しない LLM（中継が止まった）を 1 回ごとに時間で打ち切り、再試行の後 None を返して調査を先へ進める。
+- `test_hung_llm_in_table_stage_leaves_unknown_not_a_stall` — 目的: 表の段の全 LLM 呼び出しが応答しなくても run_compare が返り、表は空（対象なし）で理由が残る。調査全体は止まらない。
 - `test_complete_without_temperature_is_still_retried`
 - `test_entities_survive_empty_first_reply`
 - `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
@@ -9581,7 +9585,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 697・試験 6084・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
+- 試験ファイル 697・試験 6088・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9649,13 +9653,13 @@
 | `models` | 17 | 109 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 31 |
+| `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 0 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 108 |
+| `self-update` | 4 | 107 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -9663,7 +9667,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 60 |
+| `workflows` | 35 | 59 |
 
 試験の無い機能: `memory`
 
