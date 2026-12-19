@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 477 ファイル、5518 テスト（目的の未記入 7 ファイル）
+- backend: 478 ファイル、5538 テスト（目的の未記入 7 ファイル）
 - E2E: 224 spec、583 テスト
 
 ## backend（backend/tests）
@@ -4223,6 +4223,31 @@
 - `test_folder_with_junk_config_json_is_not_safetensors` — 目的: config.json の中身が読める JSON オブジェクトでないなら safetensors と
 - `test_config_json_fifo_does_not_hang_inspect` — 目的: config.json が名前付きパイプ（FIFO）でも inspect が止まらないこと。
 - `test_folder_size_is_bounded_and_ignores_symlinked_children` — 目的: フォルダの大きさの走査が子の symlink を数えず、件数の上限で止まること。
+
+### backend/tests/test_model_share.py
+
+目的: モデルのフォルダの読み取り専用の共有（app/model_share）の一覧・除外・パスの検査・Range・接続元・設定 API・監査の集約。 目的: 推論ノード（ゲーム用 PC など）が推論 PC のモデルを借りる口で、 (1) 新しく置いたフォルダが何もせずに一覧へ出る (2) `_`・`.` 始まり・log・venv・incomplete・根の外のリンク・利用者が非公開にしたフォルダは、一覧からも取得からも出ない (3) `..`・%2e・絶対・NUL・リンクで根の外へ出られない (4) Range（206・416・複数範囲は 200）・HEAD・ETag が合う (5) 許可した接続元以外はすぐ閉じる (6) 設定 API は管理者だけで、危ない根を断り、enabled で unit を動かし、フォルダごとの非公開が一覧と取得の両方に効く 根拠: 2026-12-19 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。今後も新しい LLM が追加されるので自動対応」 「公開を取りやめたり、公開したり設定できるように」。認証が無い口なので、除外と根の外へ出さないことが唯一の守り。 対象: file:backend/app/model_share/policy.py, file:backend/app/model_share/server.py, file:backend/app/model_share/api.py, api:PATCH /api/v1/model-share 評価: 実際の ThreadingHTTPServer を 127.0.0.1 の空きポートで起こし、http.client の生の要求で確かめる。
+
+- `test_listing_new_folder_appears_automatically_and_exclusions`
+- `test_excluded_and_missing_are_404`
+- `test_path_attacks_are_refused`
+- `test_absolute_target_and_non_path_refused`
+- `test_get_head_etag_and_methods`
+- `test_range`
+- `test_sha256_sidecar_cache_and_404`
+- `test_peer_restriction_closes_connection`
+- `test_hidden_folder_hides_from_listing_and_download`
+- `test_custom_exclude_glob`
+- `test_audit_collapses_same_peer_and_path`
+- `test_root_validation`
+- `test_root_names_disambiguate`
+- `test_api_requires_admin`
+- `test_api_roots_validation_and_folders`
+- `test_api_default_refusal_directions_hidden_and_can_be_shown`
+- `test_api_enabled_runs_unit_and_audits`
+- `test_dropped_and_silent_connections_do_not_leak_threads`
+- `test_connection_cap_returns_503`
+- `test_import_sha256_and_invalidation`
 
 ### backend/tests/test_model_successors.py
 
@@ -9618,7 +9643,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 701・試験 6101・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
+- 試験ファイル 702・試験 6121・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
 - 対象が消えた試験（統廃合の候補）: 42 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9691,7 +9716,7 @@
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 1 |
+| `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |

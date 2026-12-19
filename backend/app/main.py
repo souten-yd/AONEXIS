@@ -427,6 +427,7 @@ from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
 from app.models_mgmt.router import router as models_router  # noqa: E402
 from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
+from app.model_share.api import router as model_share_router  # noqa: E402
 from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
@@ -498,6 +499,7 @@ app.include_router(hooks_router, prefix=API)
 app.include_router(jobs_router, prefix=API)
 app.include_router(models_router, prefix=API)
 app.include_router(inference_nodes_router, prefix=API)
+app.include_router(model_share_router, prefix=API)
 app.include_router(runpod_router, prefix=API)
 app.include_router(features_router, prefix=API)
 from app.diagnostics.router import router as diagnostics_router  # noqa: E402

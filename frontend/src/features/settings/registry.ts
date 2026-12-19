@@ -13,7 +13,7 @@ export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
 export type CategoryId = "account" | "companion" | "appearance" | "news" | "models" | "compute" | "keys" | "usage" | "guard"
   | "notifications" | "gpu" | "features" | "users" | "system";
-export type FaceId = CategoryId | "nodes" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware";
+export type FaceId = CategoryId | "nodes" | "modelshare" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware";
 export type IconName = "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
 export interface SettingsFace {
@@ -68,6 +68,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     faces: [
       { id: "compute", label: "この PC", summary: "この PC の GPU で動かすときの設定の場所です。", allowed: manageOrRuns },
       { id: "nodes", label: "別の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械", allowed: manage },
+      { id: "modelshare", label: "モデルの共有", summary: "この PC のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する。入・切とフォルダごとの公開", allowed: manage },
       { id: "runpod", label: "外部の GPU（RunPod）", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止・接続の確認", allowed: manage },
       { id: "cloud", label: "クラウドの AI", summary: "OpenRouter など、外の会社の AI を使うかどうかと、その状態", allowed: manage },
     ] },
@@ -191,6 +192,8 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "この PC の GPU をアドオンへ譲る（画像・音楽の生成）", to: "/models?settings=1", screen: "Models › LLM 共通設定", was: "Add-on への GPU の譲り方", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
   { label: "サーバーモード（RAM を空ける）", to: "/settings/features", screen: "機能と拡張", keywords: ["サーバーモード", "RAM", "画面表示"] },
   { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす"] },
+  { label: "モデルを他の機械へ公開する", face: "modelshare", anchor: "[data-testid='model-share']", keywords: ["モデルの共有", "公開", "ゲーム用 PC", "借りる", "curl", "LAN", "Tailscale", "8789", "読み取り専用", "非公開", "フォルダ"] },
+  { label: "公開する根・除外・接続元・口", face: "modelshare", expert: true, keywords: ["根", "除外", "glob", "接続元", "CIDR", "allowed_peers"] },
   { label: "チャットの主の機械", face: "nodes", keywords: ["主の機械", "優先"] },
   { label: "直近の振り分け", face: "nodes", expert: true, keywords: ["振り分け", "履歴"] },
   { label: "RunPod のお任せ・全部止める", face: "runpod", anchor: "[data-testid='runpod-summary']", keywords: ["RunPod", "お任せ", "緊急停止"] },
