@@ -1,5 +1,28 @@
 # 実装状況
 
+## 2026-12-19 HF モデルの「新しい世代」の確認と音声の自動更新・旧版の保管
+
+- 共通の部品 `backend/app/models_mgmt/successors.py`: 名前から版（v1.0・V4.1・3.6）を取り出し（大きさ 0.6b・35B と int8・Q4 は版でない）、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中から、同じ前置きで版が大きいリポジトリを HF の API（読むだけ・`egress.HF_HOSTS`・1 日 1 回・ディスクに覚える）で探す。形式が同じか（必要なファイル名の組）も調べて、候補・版・作り手・更新日・形式・理由を返す。
+- 音声（`speech/updates.py`）: asr-haas・asr-parakeet・asr-lid は、形式が同じ世代だけ、取得 → 現行と同じ入力で評価（`judge_asr`）→ 合格なら入れ替え（落ちたら入れず、自動は毎日やり直さない）。ピン（`speech/pins.py`）にリポジトリ（`repo`）も記録。形式が違う世代（Haas-ja v1.5 の公式 ONNX など）と tts-irodori-mf は「新しい世代があります（形式が違うので自動では入れません）」の印だけ。
+- 旧版は消さない（`speech/model_versions.py`）: 入れ替えで退いた版を `.versions/` へハードリンクで残し（追加のディスクなし・今の置き場は動かさない）、Models の音声の欄（エキスパート）から「この版を使う」「この版を消す」。使っている版は消せない。
+- LLM（`models_mgmt/successor_scan.py`）: 目録の HF のリポジトリごとに 1 日 1 回、新しい世代と白名単の作り手の無検閲版を探し、目録のカードに「新しい世代あり」の印。**自動の取得・入れ替えはしない**。ランタイムが読めない形式（Strata は GSQ-RCO・Unsloth UD-*・Q8_0 だけ など）は「このランタイムでは使えません」。`GET /models/successors`。
+- 試験 `backend/tests/test_model_successors.py`（HF は偽物。conftest が本物への通信を止める）。診断「音声モデルの更新」に、世代の評価落ちと旧版の保管量を足した。
+- 続き（同日）: Haas-ja v1.5 の公式 ONNX を別のエンジン `haas-v15`（`speech/haas15.py`・`haas15_worker.py`）として追加。Haas-ASR のコミット `b4c7a4f` 固定・専用 venv・取得は「導入」ボタンだけ・モードは設定 `haas15_mode`（verbatim 既定 / intended）。ASR の「使うエンジン」のカードに版（Haas-ja v1.0 / v1.5）・評価の結果・既定の印を出し、旧版の一覧（この版を使う／消す）はエンジンのカードへ統合（更新の欄からは外した）。「v1.0 と比べて評価」で同じ入力に通して記録する。世代をまたぐ自動の入れ替えは「現行より悪くならない」（`judge_asr(strict=True)`）が条件。LLM の候補は骨格（版と量子化の接尾辞を除く名前）が同じ物だけ。
+## 2026-12-19 Add-on が ControlDeck の手元の LLM を選べる・全ランタイムの生成の証明
+- `GET /addon-runtime/{addon}/ai/models` と、complete・stream の任意の `model`（alias）を追加。登録済み・Host 管理の手元の LLM だけ通し、未登録・クラウド・文書専用は 400、手元と確認できないものは 403。起動は既定と同じ admission・ensure_ready。一覧にパス・PID・ポートは出さない。
+- `require_local_target` が Sly-Radiance を通すようにした（これまで .gguf でなく断られていた）。
+- 生成の証明をランタイムごとの表へ: `models_mgmt/unit_provenance.py`（Maya-S・Radiance・Sly-Radiance。登録の設定とモデルのファイルのダイジェスト・unit の cgroup のプロセス・ループバックの LISTEN（unit の子孫も可）・起動後のファイル変更の拒否。revision_kind `host_unit_file_metadata_v1`）。Ollama の証明関数（モデルのダイジェスト＋ループバックの持ち主。`host_loopback_listener_digest_v1`）は用意したが、Ollama は Host 管理（gateway_managed）でないので require_local_target が従来どおり断り、まだ選択の道へは繋いでいない。
+- 本番（読むだけ）: 登録された Maya 4・Radiance 1・Sly 2 は configured が全て成功。今動いているのは Strata だけなので、capture の実プロセス照合は偽物の試験のみ（unit の cgroup の読み取りは稼働中の control-deck-web で確認）。
+- 試験: `test_unit_provenance.py`、`test_addon_runtime_ai.py` の model 選択。
+
+## 2026-12-19 Strata の生成の証明を系列に依らない形へ（fix/strata-provenance-families）
+- 変更: `strata_provenance.configured/capture` を、Strata の起動の記録（launch/cd-<alias>.json）と engine-component.json から解決する形にした（Qwen4・Inkling・Unsloth・旧 Qwen を同じ規則で）。エンジンは `component:<id>` から components/engine・shapes/<shape>/engine の最新版を解決。capture は宣言された各パスと実行中の argv の一致・宣言に無いパスを断る・ループバック LISTEN・unit の cgroup。
+- `addon_runtime/ai.py`: モデルが止まっていて configured が先に失敗するときは断らず、admission・ensure_ready の後で取り直す（非管理・サーバー外の道は従来どおり即断る）。
+- 診断: selftest「生成の証明（Strata）」。docs/diagnostics.md に追記。
+- 試験: `test_strata_provenance.py`（Qwen4 配置・ファイル変更・argv 不一致・未宣言ファイル・旧 qwen）、`test_addon_runtime_ai.py`（止まったモデルでも起こしてから証明）。
+- 本番の読むだけの確認: qwen4-strata-balanced で configured（21 ファイル）・capture とも成功。他 2 登録も configured 成功。
+- 問題の台帳に「解決」で記録。
+
 ## 2026-12-19 Deep Research「調査の形」の画面
 
 - 入力欄の下に「調べ方」のボタン（Deep Research で調べるときだけ）。押した指の位置にメニューが出て、自動・広く浅く・標準・比べる（表）・根っこまで掘る（つながりの図）・一次資料を掘るから選ぶ。広さ・深さ・確かさはエキスパートだけ。チャットの送信に `deep_style` を足した（これまでチャットからは設定 `dr_style` でしか選べなかった）。

@@ -40,7 +40,17 @@ Authenticated service tokens may then call:
 ```text
 GET  /api/v1/addon-runtime/{addon_id}/ai/capabilities
 POST /api/v1/addon-runtime/{addon_id}/ai/complete
+GET  /api/v1/addon-runtime/{addon_id}/ai/models      (2026-12-19)
 ```
+
+`GET ai/models` lists the local LLMs an Add-on may name: `alias`, `display_name`, `runtime`, `loaded`,
+`thinking`, `vision`, `context_tokens`. No path, PID or port. `complete`/`stream` accept an optional
+`model` (one of those aliases). Without it the host's selected model is used. A named model must be a
+registered, Host-managed local LLM (`require_local_target`): unknown, cloud or document-only aliases
+get 400, one that cannot be verified as local gets 403. The model is started through the same
+admission / `ensure_ready` path as the default one. `require_provenance` works for llama.cpp and Strata
+(file and argv checks), and for Maya-S, Radiance and Sly-Radiance (unit cgroup, loopback LISTEN and
+model-file digest; `revision_kind = host_unit_file_metadata_v1`, a weaker proof than the argv one).
 
 `complete` accepts only:
 

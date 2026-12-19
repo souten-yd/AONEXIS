@@ -459,3 +459,10 @@ export const resumeModelJob = (jobId: string) =>
 
 export const cancelModelJob = (jobId: string) =>
   api<{ ok: boolean }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+
+/** LLM の「新しい世代・無検閲版」の印（1 日 1 回の確認の結果。取得・入れ替えは自動ではしない）。キーは "ランタイム|repo" */
+export interface LlmSuccessor {
+  repo: string; version: string; owner: string; updated: string; same_format: boolean | null; reason: string; uncensored: boolean; newest: boolean;
+}
+export interface LlmSuccessors { checked_at: number; items: Record<string, { candidates: LlmSuccessor[]; error: string }> }
+export const getLlmSuccessors = () => api<LlmSuccessors>("/models/successors");

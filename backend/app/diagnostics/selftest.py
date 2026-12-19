@@ -240,6 +240,14 @@ def _speech_updates():
                 if row["available"] and row["evaluation"] and not row["evaluation"]["ok"] and row["evaluation"]["version"] == row["latest"]]
     if rejected:
         return "warn", "新しい版は手元の評価に落ちたので入れていません（元の版で動いています）: " + "、".join(rejected)
+    # 別のリポジトリの新しい世代（2026-12-19）: 形式が同じ世代が評価に落ちたまま・旧版の保管が大きいときに知らせる
+    failed_gen = [row["label"] for row in view["components"] if (row.get("successor") or {}).get("auto") and row["evaluation"]
+                  and not row["evaluation"]["ok"] and row["evaluation"]["version"] == row["successor"]["newest"]["repo"]]
+    if failed_gen:
+        return "warn", "新しい世代は手元の評価に落ちたので入れていません（元の版で動いています）: " + "、".join(failed_gen)
+    kept = sum(v["bytes"] for row in view["components"] for v in row.get("versions", []) if not v["active"])
+    if kept > 20 * 1024 ** 3:
+        return "warn", f"残してある旧版が {kept // 1024 ** 3} GB あります。要らなければ Models の「この版を消す」で消せます"
     stale = view["checked_at"] and time.time() - view["checked_at"] > 3 * updates.CHECK_MAX_AGE
     news = [row["label"] for row in view["components"] if row["available"]]
     suffix = "（確認が 3 日以上前です）" if stale else ""
@@ -513,6 +521,19 @@ def _search_health():
     return True, f"直近の検索で時間内に間に合った割合: {text}"
 
 
+def _strata_provenance():
+    """生成の証明（require_provenance）を取れない Strata の登録モデルが無いか（読むだけ）。
+    系列ごとの置き方に依らず、Strata の起動の記録から対象のファイルとエンジンを解決できるかを見る。
+    一度も起動していないモデルは「起動後に取れる」ので警告にしない。"""
+    from app.models_mgmt import strata_provenance
+
+    rows = strata_provenance.diagnose()
+    bad = [f"{alias}（{reason}）" for alias, state, reason in rows if state == "fail"]
+    if bad:
+        return "warn", "証明を取れないモデル: " + "、".join(bad)
+    return True, f"有効な {len(rows)} 件のうち、証明を取れない登録はありません"
+
+
 def _guard_redactions():
     """守る資料の関所が、クラウド行きの要求の一部を伏せて送った件数（起動以降・メモリだけ。本文は持たない）。
     連続一致が短い当たり（一般句の集まり）は断らず伏せる。件数が多いときは索引の公開の差し引きを見直す材料。"""
@@ -572,7 +593,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance)]
 
 
 _latest: dict | None = None

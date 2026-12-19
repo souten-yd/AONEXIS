@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 470 ファイル、5450 テスト（目的の未記入 7 ファイル）
+- backend: 473 ファイル、5491 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -301,6 +301,12 @@
 - `test_provenance_is_strict_opt_in_local_only`
 - `test_provenance_stream_cancellation_releases_without_attesting`
 - `test_strata_ai_target_uses_preference_after_capability_and_loaded_filters`
+- `test_provenance_selection_waits_for_ensure_ready_when_model_is_stopped` — 目的: 止まっているモデル（Strata の起動の記録がまだ無い等）で configured が先に失敗しても、
+- `test_models_list_exposes_no_path_pid_or_port` — 目的: Add-on へ渡す一覧に、表示名・alias・runtime・起動中か・思考/画像の対応・文脈だけを出し、パス・PID・ポートを漏らさない。
+- `test_chosen_alias_is_started_and_called` — 目的: model で選んだ alias が、既定の選択ではなくそのモデルで、既存の受け入れ（ensure_ready）を通って呼ばれる。
+- `test_unregistered_cloud_or_doc_alias_is_refused`
+- `test_alias_not_verifiable_as_local_is_403`
+- `test_vision_needs_a_vision_model`
 
 ### backend/tests/test_addon_runtime_auth.py
 
@@ -4179,6 +4185,30 @@
 - `test_config_json_fifo_does_not_hang_inspect` — 目的: config.json が名前付きパイプ（FIFO）でも inspect が止まらないこと。
 - `test_folder_size_is_bounded_and_ignores_symlinked_children` — 目的: フォルダの大きさの走査が子の symlink を数えず、件数の上限で止まること。
 
+### backend/tests/test_model_successors.py
+
+目的: 目的: HF のモデルの「新しい世代」（別のリポジトリとして出る後継）を、探してよい作り手の中からだけ見つけ、 形式が同じものだけを評価に合格したときに音声へ自動で入れ、LLM は印だけ出し、旧版は消さないこと。 評価: HF の API は偽物（successors._fetch）で置き換え、本物の通信・モデルの取得・本番の操作はしない（conftest が本物への通信を止める）。 名前の版の取り出し（大きさ・量子化は版ではない）、作り手の完全一致（似た名前の別人・白名単の外の無検閲版を通さない）、 1 日 1 回の覚え、形式の判定（ファイル名の組）、Haas-ja v1.5 のように形式が違う世代は自動で入れないこと、 形式が同じ世代は評価に落ちたら入れず・合格したら入れてリポジトリをピンに記録し旧版を残すこと、旧版へ切り替え・消去ができること、 LLM のランタイムが読めない形式を「使えない」と示すことを確かめる。 対象: file:backend/app/models_mgmt/successors.py, file:backend/app/models_mgmt/successor_scan.py, file:backend/app/speech/model_versions.py, file:backend/app/speech/updates.py, file:backend/app/speech/pins.py 根拠: 2026-12-19 利用者「Haas-ja などの HuggingFace のモデルも新しいのがあるので更新してほしいし、自動更新できないか？」。 同日の実測で Haas-ja v1.5 は手元のデータで v1.0 より悪かった（かな CER 0.7%→1.2%）ので、版の数字が大きいだけでは入れない。
+
+- `test_parse_name_extracts_version_but_not_sizes_or_quants`
+- `test_parse_name_ignores_quant_and_build_numbers`
+- `test_find_returns_only_allowed_exact_owners_and_newer_versions`
+- `test_find_rejects_uncensored_from_non_whitelisted_owner_but_allows_whitelisted`
+- `test_only_same_skeleton_is_a_new_generation` — 骨格（版と量子化の印を除く名前）が同じ物だけ。別の骨格・別の名前の付いた派生物は出さない。
+- `test_results_are_remembered_for_a_day`
+- `test_scan_marks_same_format_by_file_names`
+- `test_haas_v15_with_different_format_is_shown_but_never_auto_applied`
+- `test_same_format_successor_applies_after_passing_evaluation_and_keeps_old_version`
+- `test_same_format_successor_that_fails_evaluation_is_not_installed`
+- `test_cross_generation_evaluation_is_strict` — 世代をまたぐ入れ替えは現行より悪くならないこと。同じリポジトリの更新は 0.05 までの劣化を許す。
+- `test_pin_with_repo_is_validated`
+- `test_llm_runtime_that_cannot_read_the_format_says_so`
+- `test_llm_scan_stores_marks_without_fetching_models`
+- `test_haas15_is_not_ready_until_everything_is_in_place_and_pins_are_fixed`
+- `test_haas15_install_fetches_pinned_code_and_model_only`
+- `test_haas15_transcribe_passes_the_chosen_mode_to_a_separate_process`
+- `test_haas15_engine_falls_back_to_v10_when_selected`
+- `test_haas15_evaluation_is_recorded_and_strict`
+
 ### backend/tests/test_model_thinking.py
 
 目的: 思考（reasoning）のモデル個別設定。
@@ -7129,6 +7159,19 @@
 - `test_strata_update_refuses_to_stop_active_model`
 - `test_strata_uninstall_only_managed_cli_and_engine`
 
+### backend/tests/test_strata_provenance.py
+
+目的: 目的: Strata の生成の証明（require_provenance）が、系列（Qwen4・Inkling・旧 Qwen など）に依らず、 Strata の起動の記録（launch/cd-<alias>.json）とエンジンの実行ファイルから、対象のファイルとプロセスを照合できること。 根拠: 2026-12-19 TaleForge が local_only＋provenance で既定の LLM（Qwen4・alias qwen4-strata-balanced）を呼ぶと、 configured が「family が qwen でない」と断って必ず 502 になり、モデルを起こす処理（ensure_ready）にも進めず 「LLM が応答しません」と見えた。系列ごとの決め打ちをやめ、起動の記録の経路を全部照合する形へ直した。 評価: Qwen4 の置き方で configured と capture が通る・ファイルが変わったら断る・エンジンの argv が違えば断る・ 記録に無いファイルを開いていれば断る・旧 Qwen（単一 GGUF）が従来どおり通る・起動前の記録が無いときは待つ（診断は fail にしない）。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/strata_provenance.py
+
+- `test_qwen4_layout_is_attested`
+- `test_changed_model_file_is_refused`
+- `test_engine_argv_with_other_path_is_refused`
+- `test_engine_opening_undeclared_file_is_refused`
+- `test_wrong_context_is_refused`
+- `test_missing_launch_record_is_pending_not_a_crash`
+- `test_diagnose_flags_unresolvable_engine`
+- `test_old_qwen_single_gguf_still_passes` — 旧 qwen（pack なしの単一 GGUF・分割 GGUF）も、同じ規則で通る。
+
 ### backend/tests/test_swap_scheduler.py
 
 目的: モデルの載せ替えの調停役（models_mgmt/swap_scheduler.py）の振る舞い。 目的: ローカル LLM の載せ替えを 1 か所で決め、(1) 実行中の要求を切らない、(2) 待たせても 503 にしない、 (3) 載せ替えの回数を到着順より減らす、(4) 待ち時間で優先度が上がり必ず実行される、(5) 二重のロックで 行き詰まらない、ことを守る。 根拠: 2026-11-22、箱の OpenCode が開発（Strata）と調査（Maya）を交互に呼ぶと、要求ごとに別々のモデルが互いを 降ろそうとし、解放の見送り・Strata の操作ロックの取り合いで、待てば通る要求が 300〜660 秒待って 503 だった。 利用者の指示（同日）: 並列は Radiance だけ（登録の数まで）・それ以外は 1 本ずつ。断ると要求が消えるので、 待ち時間で点数が上がる方式にする。 載せ替えはモックの loader（時間を制御）、載っている状態は注入した snapshot で模す。
@@ -7436,6 +7479,19 @@
 - `test_rerank_over_budget_keeps_running_in_the_background`
 - `test_search_health_rates_and_diagnostic_warns_when_a_stage_keeps_missing`
 - `test_tech_scope_picks_noesis_tech_docs_deeply_and_filters_kinds` — 目的: 画面の「技術」の分野（types=tech）が、Noesis の講座（ocw:）・ベンチマーク（simbench:）・参照の実装（simref:）だけを文書の行で深く取り、
+
+### backend/tests/test_unit_provenance.py
+
+目的: 目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）と Ollama でも、local_only の生成の証明が 取れ、しかもずれたら断ること。証明の強さは llama.cpp/Strata と違う（argv の照合ではなく、登録の設定とモデルのファイルの ダイジェスト・unit の cgroup の中のプロセス・ループバックの LISTEN）ので、revision_kind で区別する。 根拠: 2026-12-19 利用者「ControlDeck で使える LLM だとなんでも使えるように」。Strata 以外は証明の道が無く、local_only の要求が すべて断られていた。実行中の本番はこの時点で Strata だけなので、他のランタイムは偽の unit・プロセスで確かめる。 評価: 各ランタイムで通る・モデルのファイルが変われば断る・設定が変われば断る・unit が止まっていれば断る・ LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る・Ollama はダイジェストが変われば断る。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/unit_provenance.py
+
+- `test_dispatch_and_proof_pass`
+- `test_model_file_change_is_refused`
+- `test_setting_change_is_refused`
+- `test_stopped_unit_is_refused`
+- `test_listener_outside_the_unit_is_refused`
+- `test_file_newer_than_the_unit_is_refused`
+- `test_missing_model_files_cannot_be_attested`
+- `test_ollama_digest_and_listener`
 
 ### backend/tests/test_validation.py
 
@@ -9509,7 +9565,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 693・試験 6032・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
+- 試験ファイル 696・試験 6073・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9571,10 +9627,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 67 |
-| `llm-gateway` | 4 | 8 |
+| `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 108 |
+| `models` | 17 | 109 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 31 |
@@ -9587,7 +9643,7 @@
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 6 |
+| `speech` | 1 | 7 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
