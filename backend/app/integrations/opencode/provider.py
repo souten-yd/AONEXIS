@@ -933,6 +933,10 @@ def _model_limits(model: str) -> dict[str, int] | None:
     try:
         from app.models_mgmt import local_llm
 
+        # OpenCode の session のモデルは「controldeck/<alias>」の形で来る。前置きを外して alias で引く
+        # （外さないと実在のモデルでも auto 扱いになり、2026-12-19 に 128K の DeepSeek が 64K と表示・圧縮されていた）。
+        if model.startswith("controldeck/"):
+            model = model[len("controldeck/"):]
         match = next(
             (i for i in local_llm.list_instances() if str(i.get("alias") or "") == model), None)
         if match is not None:
@@ -945,8 +949,12 @@ def _model_limits(model: str) -> dict[str, int] | None:
             candidates = local_llm.llm_instances()
             selected = gateway._selected_runtime()
             mine = [i for i in candidates if str(i.get("runtime") or "") == selected]
-            windows = [w for w in map(_window_of, mine or candidates) if w > 0]
-            context = min(windows) if windows else 0
+            pool = mine or candidates
+            # gateway は起動中のモデルを先に選ぶ。起動中のものがあれば、その窓に合わせる
+            # （設定した窓を使い切れるように）。無いときだけ、どこへ回っても溢れない最も狭い窓。
+            running = [w for w in map(_window_of, [i for i in pool if i.get("loaded")]) if w > 0]
+            windows = [w for w in map(_window_of, pool) if w > 0]
+            context = (min(running) if running else (min(windows) if windows else 0))
         if context <= 0:
             return None
         output = max(1024, context // OPENCODE_OUTPUT_SHARE)
