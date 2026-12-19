@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 475 ファイル、5522 テスト（目的の未記入 7 ファイル）
+- backend: 476 ファイル、5523 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -6378,6 +6378,12 @@
 - `test_llm_runtime_callers_of_the_real_tree_are_all_mapped`
 - `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
 
+### backend/tests/test_route_order.py
+
+目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、Ollama の /models/{model:path}/load に 取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
+
+- `test_no_broad_route_steals_a_narrower_one`
+
 ### backend/tests/test_runpod.py
 
 目的: RunPod（外部の GPU）の組み込み: 鍵を出さない・external 固定・守る資料が渡らない・費用の上限・冷えた起動の待ち。 目的: (1) API キーは暗号化して保存し、API・画面・監査・ログへ中身を出さない（「設定済み」だけ） (2) RunPod の endpoint は trust=external・on_demand の推論ノードになり、昇格できず、守る資料・秘密の仕事は振られない （守るデータの指紋と一致した本文も外へは出ない） (3) 1 日の上限が未設定なら何も起動せず「上限を決めてください」、上限に達したら新しい要求を断り ControlDeck が起動した Pod を止める (4) 冷えた起動の間、要求は待って流れ（エラーにしない）、待つ間は「起動中」と見える (5) health の確認は worker を起こさない（/openai/v1/models を叩かない） 根拠: 2026-12-03 利用者の決定（RunPod は公開の重みの LLM だけ・家の秘密は渡さない・通信は家から始めるだけ）と最終計画 3.5 節。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:PUT /api/v1/runpod/settings, file:backend/app/models_mgmt/runpod.py, file:backend/app/models_mgmt/runpod_api.py
@@ -9606,8 +9612,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 698・試験 6104・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
-- 対象が消えた試験（統廃合の候補）: 39 件
+- 試験ファイル 699・試験 6105・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9638,6 +9644,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9676,7 +9683,7 @@
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 0 |
+| `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
