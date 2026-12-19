@@ -157,7 +157,7 @@ def test_only_llamacpp_retries_on_capacity():
 
     assert rp.LlamaCppRuntimeProvider()._capacity_retries() > 0
     assert rp.OpenAICompatibleRuntimeProvider()._capacity_retries() == 0
-    assert rp.OllamaRuntimeProvider()._capacity_retries() == 0
+    assert rp.StrataRuntimeProvider()._capacity_retries() == 0
 
 
 def test_capacity_api_aggregates_running_endpoints(admin_client, monkeypatch):

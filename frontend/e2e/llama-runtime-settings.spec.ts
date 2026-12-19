@@ -1,6 +1,6 @@
 /** 目的: llama.cpp の個別設定（共通 RuntimeSettings）で保存すると、読み取り専用の状態項目
  *        （loaded・runtime_status・base_url など）を除いた本文だけが PUT されること。
- *        422 の詳細が画面に出ること。Ollama のロード状態が表示とライフサイクルボタンに反映されること。
+ *        422 の詳細が画面に出ること。
  *  根拠: 状態項目を送ると保存 API が extra inputs で 422 になる不具合の回帰確認。
  *        レビュー #25 / 2026-11-28 の要修正: 旧個別パネルの「詳細」見出し・旧ラベルは共通
  *        RuntimeSettings の「エキスパート」（capability の expert 欄）へ置き換わったので追随した。
@@ -25,7 +25,7 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   await page.route("**/api/v1/models/llama/status", route => route.fulfill({ json: {
     installed: true, backend: "rocm", selected_alias: instance.alias, instances: [instance],
   } }));
-  // 一覧は選択中のランタイムで切り替わる。隔離環境の既定は Ollama なので llama.cpp へ寄せる。
+  // 一覧は選択中のランタイムで切り替わる。隔離環境で選ばれていても確実に llama.cpp になるよう寄せる。
   await page.route("**/api/v1/models/runtime-environment", async route => {
     const env = await (await route.fetch()).json();
     env.policy = { ...env.policy, selected_runtime: "llama.cpp", selected_backend: "rocm" };
@@ -101,45 +101,4 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   const reopened = page.getByRole("dialog", { name: `${alias} · 個別設定`, exact: true });
   await reopened.getByTestId("runtime-settings-save").click();
   await expect(page.getByText("deep_research_ctx_size: 入力値を確認してください")).toBeVisible();
-});
-
-test("Ollama running state updates the indicator and lifecycle button", async ({ page }) => {
-  test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
-
-  await page.goto("/models");
-  await page.getByLabel("ユーザー名").fill(username!);
-  await page.getByLabel("パスワード").fill(password!);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByLabel("ユーザー名")).toBeHidden();
-
-  let loaded = false;
-  await page.route("**/api/v1/models/runtime-environment", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ policy: { selected_runtime: "ollama", selected_backend: "rocm" }, runtimes: [] }),
-  }));
-  await page.route("**/api/v1/models/status", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ available: true, version: "test", base_url: "http://127.0.0.1:11434" }),
-  }));
-  await page.route("**/api/v1/models/running", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify(loaded ? [{ model: "qwen3.6-27b-q5_k_m", digest: "abc", size_vram: 123 }] : []),
-  }));
-  await page.route("**/api/v1/models", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify([{ name: "qwen3.6-27b-q5_k_m:latest", digest: "abc", size: 456, loaded: false, parameter_size: "27B", quantization: "Q5", family: "qwen", expires_at: null, vram: null }]),
-  }));
-
-  await page.goto("/models");
-  const row = page.getByRole("listitem").filter({ hasText: "qwen3.6-27b" });
-  await expect(row.locator('[title="未ロード"]')).toBeVisible();
-  await expect(row.getByRole("button", { name: "ロード", exact: true })).toBeVisible();
-
-  loaded = true;
-  await expect(row.locator('[title="ロード中"]')).toBeVisible({ timeout: 5_000 });
-  await expect(row.getByRole("button", { name: "アンロード", exact: true })).toBeVisible();
-
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(row.locator('[title="ロード中"]')).toBeVisible();
-  await expect(row.getByRole("button", { name: "アンロード", exact: true })).toBeVisible();
 });

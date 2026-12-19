@@ -111,9 +111,7 @@ def test_scan_marks_registered_and_orphan_files(tmp_path, monkeypatch):
     monkeypatch.setattr(
         libraries, "_referenced_paths", lambda: {str(used): ["alias-a"]},
     )
-    from app.models_mgmt import ollama
-
-    monkeypatch.setattr(ollama, "scan_gguf", lambda p: [
+    monkeypatch.setattr(libraries, "scan_gguf", lambda p: [
         {"name": "used.gguf", "path": str(used), "size": 10},
         {"name": "orphan.gguf", "path": str(orphan), "size": 20},
     ])

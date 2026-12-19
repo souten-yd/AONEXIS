@@ -266,7 +266,7 @@ def test_addon_ai_release_reports_the_freed_residency(runtime_ai_api, monkeypatc
 
 
 def test_addon_ai_release_does_not_touch_an_unmanaged_runtime(runtime_ai_api):
-    """gateway 管理外の runtime（Ollama 等）には手を出さない。"""
+    """gateway 管理外の runtimeには手を出さない。"""
     client, headers, _provider = runtime_ai_api
     response = client.post("/api/v1/addon-runtime/fake-addon/ai/release", headers=headers)
 

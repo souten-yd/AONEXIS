@@ -42,42 +42,36 @@ def test_default_model_ref_is_dropped_from_policy(tmp_path, monkeypatch):
     assert loaded == policy
 
 
-def test_apply_exclusive_llama_unloads_ollama(monkeypatch):
-    from app.models_mgmt import llama, ollama, runtime_policy
+def test_removed_runtimes_in_old_policy_are_read_as_the_default_runtime(tmp_path, monkeypatch):
+    """目的: Ollama（と撤去済みの Lucebox）を選んだままの古い設定ファイルが、エラーにならず既定のランタイムとして読めること。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。selected_runtime が Literal から消えたので、読み替えが無いと
+    古い設定の読み込みが失敗し、設定が既定へ戻って他の設定（同時ロード上限・アイドルなど）まで失われる。
+    評価: selected_runtime は llama.cpp へ、preferred_models の撤去済みの名前の鍵は捨て、ほかの設定は残る。"""
+    import json
 
-    monkeypatch.setattr(llama, "installed_backends", lambda: ["vulkan"])
-    monkeypatch.setattr(llama, "get_config", lambda: {"backend": "vulkan"})
+    from app.models_mgmt import runtime_policy
 
-    unloaded = []
-
-    async def running_models():
-        return [{"name": "qwen:latest"}, {"model": "gemma:latest"}]
-
-    async def unload(name):
-        unloaded.append(name)
-
-    monkeypatch.setattr(ollama, "running_models", running_models)
-    monkeypatch.setattr(ollama, "unload", unload)
-    policy = runtime_policy.RuntimePolicy(
-        selected_runtime="llama.cpp", selected_backend="vulkan", coexistence="exclusive"
-    )
-
-    asyncio.run(runtime_policy.apply_selection(policy))
-    assert unloaded == ["qwen:latest", "gemma:latest"]
+    monkeypatch.setattr(runtime_policy, "_path", lambda: tmp_path / "policy.json")
+    for retired in ("ollama", "lucebox"):
+        (tmp_path / "policy.json").write_text(json.dumps({
+            "selected_runtime": retired, "selected_backend": "vulkan", "max_loaded_models": 3,
+            "preferred_models": {retired: "old-model", "strata": "keep-me"},
+        }), encoding="utf-8")
+        loaded = runtime_policy.get_policy()
+        assert loaded.selected_runtime == "llama.cpp" and loaded.selected_backend == ""
+        assert loaded.max_loaded_models == 3
+        assert loaded.preferred_models == {"strata": "keep-me"}
+    # API の本文など、ファイルを経ない入力でも同じ（画面の古いタブが ollama を送っても 422 にしない）
+    assert runtime_policy.RuntimePolicy.model_validate({"selected_runtime": "ollama"}).selected_runtime == "llama.cpp"
 
 
-def test_apply_exclusive_ollama_stops_llama(monkeypatch):
-    from app.models_mgmt import llama, runtime_policy
+def test_runtime_environment_lists_no_ollama(monkeypatch):
+    """目的: 実行環境の一覧（Models の「ランタイム」の選択肢）に Ollama が出ないこと。"""
+    from app.models_mgmt import runtime_policy
 
-    async def healthy():
-        return {"ok": True}
-
-    stopped = []
-    monkeypatch.setattr(llama, "health", healthy)
-    monkeypatch.setattr(llama, "stop_instance", lambda: stopped.append(True))
-
-    asyncio.run(runtime_policy.apply_selection(runtime_policy.RuntimePolicy(selected_runtime="ollama")))
-    assert stopped == [True]
+    monkeypatch.setattr(runtime_policy, "_probe_local_runtimes", lambda: ({}, [], {"installed": False, "instances": []}, False))
+    env = asyncio.run(runtime_policy.environment())
+    assert all("ollama" not in str(item).lower() for item in env["runtimes"])
 
 
 def test_runtime_policy_rejects_invalid_limits():
@@ -92,19 +86,9 @@ def test_runtime_policy_rejects_invalid_limits():
         raise AssertionError("invalid max_report_tokens was accepted")
 
 
-def test_model_output_tokens_uses_ollama_model_config(monkeypatch):
-    from app.models_mgmt import llama, ollama, runtime_policy
-
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config", lambda model: {"num_predict": 131072})
-    monkeypatch.setattr(llama, "list_instances", lambda: [])
-    assert runtime_policy.model_output_tokens("http://127.0.0.1:11434/v1", "qwen") == 131072
-
-
 def test_model_output_tokens_uses_llama_instance_and_caps_unlimited(monkeypatch):
-    from app.models_mgmt import llama, ollama, runtime_policy
+    from app.models_mgmt import llama, runtime_policy
 
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
     monkeypatch.setattr(llama, "list_instances", lambda: [{"port": 8080, "n_predict": -1}])
     assert runtime_policy.model_output_tokens("http://127.0.0.1:8080/v1", "m") == 262144
     assert runtime_policy.model_output_tokens("https://external.example/v1", "m") == 8192

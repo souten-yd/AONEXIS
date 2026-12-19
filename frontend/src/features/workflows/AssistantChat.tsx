@@ -111,7 +111,7 @@ export default function AssistantChat() {
     setTalkStyle(id);
     try { localStorage.setItem(LS_VOICE_STYLE, id); } catch { /* 保存できなくても今は使える */ }
   };
-  const [baseUrl, setBaseUrl] = useState<string>(saved.baseUrl || "http://127.0.0.1:11434/v1");
+  const [baseUrl, setBaseUrl] = useState<string>(saved.baseUrl || "http://127.0.0.1:8765/api/v1/llm/v1");
   const [model, setModel] = useState<string>(saved.model || "");
   // 会話のモデルの選び方（ふつうのチャットも OpenCode も同じ札。ModelPicker.tsx）。
   // codeModel: OpenCode でだけ使うモデル（Zen など）。空なら会話のモデルを OpenCode でも使う。
@@ -2170,7 +2170,7 @@ export default function AssistantChat() {
                 </select>
               ) : (
                 <div className="flex min-w-0 gap-1.5">
-                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:11434/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
+                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                   <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                 </div>
               )}

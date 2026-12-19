@@ -4,12 +4,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from pathlib import Path
 
 from app.models_mgmt import display_names
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, ollama, providers, strata_catalog, strata_gateway
+from app.models_mgmt import llama, local_llm, model_names, providers, strata_catalog, strata_gateway
 
 
 class ProviderError(RuntimeError):
@@ -49,57 +49,14 @@ async def _provider(provider_id: str) -> dict:
 async def ensure_operation(provider_id: str, operation: str) -> dict:
     """操作開始前にcapabilityとControl Deck管理対象かを確認する。"""
     provider = await _provider(provider_id)
-    labels = {"pull": "モデル取得", "configure": "モデル設定"}
+    labels = {"configure": "モデル設定"}
     label = labels.get(operation, operation)
     if operation not in provider["capabilities"]:
         raise UnsupportedOperation(f"このproviderは{label}に対応していません")
-    if operation in {"pull", "configure"} and not provider.get("managed"):
+    if operation == "configure" and not provider.get("managed"):
         raise UnsupportedOperation(f"このproviderはControl Deckからの{label}に対応していません")
     return provider
 
-
-def _validate_ollama_config(patch: dict) -> None:
-    unknown = sorted(set(patch) - ollama.MODEL_CONFIG_KEYS)
-    if unknown:
-        raise InvalidConfiguration(f"Ollamaで設定できない項目です: {', '.join(unknown)}")
-    for key, value in patch.items():
-        if value is None or value == "":
-            continue
-        if key in ollama.OPT_INT or key == "deep_research_num_ctx":
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise InvalidConfiguration(f"{key}は整数で指定してください")
-            if key == "deep_research_num_ctx" and not 0 < value <= 1_048_576:
-                raise InvalidConfiguration("deep_research_num_ctxは1〜1048576で指定してください")
-        elif key in ollama.OPT_FLOAT:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise InvalidConfiguration(f"{key}は数値で指定してください")
-        elif key in {"idle_exclude", "vlm_enabled"}:
-            if not isinstance(value, bool):
-                raise InvalidConfiguration(f"{key}はbooleanで指定してください")
-        elif key == "keep_alive":
-            if isinstance(value, bool) or not isinstance(value, (str, int)):
-                raise InvalidConfiguration("keep_aliveは期間文字列または整数で指定してください")
-        elif key == "think" and str(value).lower() not in {*ollama.THINK_VALUES, "auto"}:
-            raise InvalidConfiguration(f"thinkはautoまたは{', '.join(ollama.THINK_VALUES)}で指定してください")
-
-
-def _ensure_ollama_model(provider: dict, model_id: str) -> None:
-    requested = ollama.normalize_model_name(model_id)
-    known = {ollama.normalize_model_name(str(item)) for item in provider.get("models", [])}
-    if not requested or requested not in known:
-        raise ProviderNotFound("Ollamaモデルが見つかりません")
-
-
-def _ollama_model(model: dict) -> dict:
-    return {
-        "id": model["name"], "name": model["name"],
-        "size_bytes": model.get("size", 0), "modified_at": model.get("modified_at", ""),
-        "loaded": bool(model.get("loaded")),
-        "details": {
-            "family": model.get("family", ""), "parameter_size": model.get("parameter_size", ""),
-            "quantization": model.get("quantization", ""), "vram_bytes": model.get("vram"),
-        },
-    }
 
 logger = logging.getLogger("control_deck.provider_adapters")
 
@@ -133,14 +90,11 @@ async def _enforce_load_limit(provider_kind: str, model_id: str) -> None:
         target = await asyncio.to_thread(local_llm.find, model_id)
         if target is not None and str(target.get("role", "llm")) != "llm":
             return
-    ollama_running = await ollama.running_models()
-    ollama_names = {str(item.get("name") or item.get("model") or "") for item in ollama_running}
     llama_running = {str(item["alias"]) for item in llm_instances if item.get("loaded")}
-    already = model_id in (ollama_names if provider_kind == "ollama" else llama_running)
-    if already or (provider_kind, model_id) in _inflight:
+    if model_id in llama_running or (provider_kind, model_id) in _inflight:
         return
-    others = {item for item in _inflight if item[1] not in ollama_names | llama_running}
-    loaded = len(ollama_names) + len(llama_running) + len(others)
+    others = {item for item in _inflight if item[1] not in llama_running}
+    loaded = len(llama_running) + len(others)
     limit = get_policy().max_loaded_models
     if loaded >= limit:
         raise ProviderError(
@@ -150,11 +104,6 @@ async def _enforce_load_limit(provider_kind: str, model_id: str) -> None:
 
 async def list_models(provider_id: str) -> list[dict]:
     provider = await _provider(provider_id)
-    if provider["provider"] == "ollama" and provider["managed"]:
-        try:
-            return [_ollama_model(model) for model in await ollama.list_models()]
-        except ollama.OllamaError as e:
-            raise ProviderError(str(e)) from e
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         backend = (await asyncio.to_thread(llama.get_config)).get("backend", "")
         # embedding/rerankerはLLM一覧に混ぜない（Embed/Rerankerタブで管理）
@@ -342,7 +291,7 @@ async def _settle_other_starts(kind: str, model_id: str, on_conflict: str,
         await asyncio.sleep(START_CONFLICT_POLL_SECONDS)
 
 
-async def load_model(provider_id: str, model_id: str, keep_alive: str | int | None = None, *,
+async def load_model(provider_id: str, model_id: str, *,
                      on_conflict: str = "wait", progress: Callable[[str], None] | None = None) -> dict:
     provider = await _provider(provider_id)
     if "load" not in provider["capabilities"]:
@@ -371,11 +320,6 @@ async def load_model(provider_id: str, model_id: str, keep_alive: str | int | No
         held = reservation not in _inflight
         _inflight.add(reservation)
     try:
-        if kind == "ollama":
-            try:
-                return await ollama.load(model_id, keep_alive)
-            except ollama.OllamaError as e:
-                raise ProviderError(str(e)) from e
         if await asyncio.to_thread(local_llm.find, model_id) is None:
             raise ProviderNotFound(f"設定中の{kind}モデルと一致しません")
         if kind in CONTAINER_RUNTIMES:
@@ -400,11 +344,6 @@ async def unload_model(provider_id: str, model_id: str) -> dict:
     provider = await _provider(provider_id)
     if "unload" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのアンロード操作に対応していません")
-    if provider["provider"] == "ollama":
-        try:
-            return await ollama.unload(model_id)
-        except ollama.OllamaError as e:
-            raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
     if await asyncio.to_thread(local_llm.find, model_id) is None:
         raise ProviderNotFound(f"設定中の{kind}モデルと一致しません")
@@ -437,29 +376,11 @@ async def delete_model(provider_id: str, model_id: str) -> None:
             return
         except KeyError as e:
             raise ProviderNotFound(str(e)) from e
-    try:
-        await ollama.delete(model_id)
-    except ollama.OllamaError as e:
-        raise ProviderError(str(e)) from e
-
-
-async def pull_model(provider_id: str, model_id: str) -> AsyncIterator[dict]:
-    """Provider capabilityに従ってモデル取得進捗を共通形式で返す。"""
-    provider = await ensure_operation(provider_id, "pull")
-    if provider["provider"] != "ollama" or not provider["managed"]:
-        raise UnsupportedOperation("このproviderはControl Deckからのモデル取得に対応していません")
-    try:
-        async for item in ollama.pull_stream(model_id):
-            yield item
-    except ollama.OllamaError as exc:
-        raise ProviderError(str(exc)) from exc
+    raise UnsupportedOperation("このproviderはモデル削除に対応していません")
 
 
 async def get_model_config(provider_id: str, model_id: str) -> dict:
     provider = await ensure_operation(provider_id, "configure")
-    if provider["provider"] == "ollama" and provider["managed"]:
-        _ensure_ollama_model(provider, model_id)
-        return ollama.get_model_config(model_id)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         try:
             instance = await asyncio.to_thread(llama.get_instance, model_id)
@@ -472,10 +393,6 @@ async def get_model_config(provider_id: str, model_id: str) -> dict:
 async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
     """モデルの識別子・path・portを変更しない共通設定境界。"""
     provider = await ensure_operation(provider_id, "configure")
-    if provider["provider"] == "ollama" and provider["managed"]:
-        _ensure_ollama_model(provider, model_id)
-        _validate_ollama_config(patch)
-        return ollama.set_model_config(model_id, patch)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         unknown = sorted(set(patch) - _LLAMA_CONFIG_KEYS)
         if unknown:
@@ -494,12 +411,6 @@ async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
 
 async def provider_health(provider_id: str) -> dict:
     provider = await _provider(provider_id)
-    if provider["provider"] == "ollama" and provider["managed"]:
-        try:
-            state = await ollama.status()
-            return {"ok": bool(state.get("available")), "provider": "ollama", "instances": []}
-        except ollama.OllamaError as exc:
-            raise ProviderError(str(exc)) from exc
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         instances = await asyncio.to_thread(llama.list_instances)
         states = await asyncio.gather(*(llama.health(str(item["alias"])) for item in instances))

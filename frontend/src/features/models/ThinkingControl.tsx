@@ -1,4 +1,4 @@
-/** 思考（reasoning）のモデル個別設定。llama.cpp / Ollama / 外部endpoint 共通。
+/** 思考（reasoning）のモデル個別設定。llama.cpp / 外部endpoint 共通。
  *
  * レベルはプリセットで、選ぶとバジェット入力に対応値が入りそのまま微調整できる。
  * 自動/オフではバジェット欄を隠す（意味を持たないため）。 */
@@ -19,7 +19,7 @@ export function ThinkingControl({ mode, budget, onChange, runtime, disabled }: {
   budget: number;
   onChange: (mode: ThinkMode, budget: number) => void;
   /** バジェット非対応ランタイムでは注記を出す。 */
-  runtime?: "llama.cpp" | "ollama" | "external";
+  runtime?: "llama.cpp" | "external";
   disabled?: boolean;
 }) {
   const current = MODES.find((m) => m.value === mode) ?? MODES[0];
@@ -61,11 +61,6 @@ export function ThinkingControl({ mode, budget, onChange, runtime, disabled }: {
             placeholder="例: 8192（0 で無制限）"
             className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
         </label>
-      )}
-      {runtime === "ollama" && mode !== "auto" && mode !== "off" && (
-        <p className="text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
-          Ollama はトークン上限に対応していないため、最も近いレベル（低・中・高）として反映されます。
-        </p>
       )}
       {runtime === "llama.cpp" && mode !== "auto" && (
         <p className="text-[11px] leading-relaxed text-zinc-400">

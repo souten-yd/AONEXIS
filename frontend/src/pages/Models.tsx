@@ -11,12 +11,11 @@ import { liveStats } from "../lib/liveStats";
 import { useAuth, useToasts } from "../stores";
 import { BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, SegmentedTabs, Skeleton } from "../components/ui";
 import { FilePicker } from "../components/FilePicker";
-import { IconDots, IconFolder, IconPlay, IconPlus, IconSearch, IconSettings, IconStop, IconTrash } from "../components/icons";
+import { IconDots, IconFolder, IconPlay, IconPlus, IconSettings, IconStop } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ModelLibraryPanel } from "../features/models/ModelLibraryPanel";
 import { DOWNLOAD_KINDS, DownloadsPanel } from "../features/models/DownloadsPanel";
 import { ThinkingControl } from "../features/models/ThinkingControl";
-import { HuggingFaceDownload } from "../features/models/HuggingFaceDownload";
 import { CapacityWidget } from "../features/models/CapacityWidget";
 import { SwapQueueNotice } from "../features/models/SwapQueueNotice";
 import { SpeechEnginesPanel } from "../features/models/SpeechEnginesPanel";
@@ -46,12 +45,11 @@ interface Model {
   loaded: boolean;
   expires_at: string | null;
   vram: number | null;
-  digest?: string;
   vision_enabled?: boolean;
   /** Maya: 拒否の除去が入（モデルの既定）。対応するモデルだけ true になりうる */
   ablate_on?: boolean;
   /** どのランタイムが載せるモデルか。一覧の印と操作先の振り分けに使う。 */
-  runtime?: LocalRuntime | "ollama";
+  runtime?: LocalRuntime;
   /** ROCm 10 / Vulkan のような、そのランタイム内でのビルド種別。 */
   backend_label?: string;
   port?: number;
@@ -70,19 +68,10 @@ import {
 } from "../features/models/runtimePolicy";
 /** 補足文の1項目（「18.6 GB」など）の途中で折り返さない。折り返しは項目の区切りでだけ起こす。 */
 const nowrap = (text: string) => text.replace(/ /g, "\u00a0");
-interface RunningModel { name?: string; model?: string; digest?: string; size_vram?: number; expires_at?: string }
-interface OllamaStatus { available: boolean; version: string; base_url: string }
 
 
 function gb(n: number): string {
   return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(0)} MB`;
-}
-
-function ollamaModelKey(value?: string): string {
-  const name = (value ?? "").trim().toLowerCase();
-  if (!name) return "";
-  const leaf = name.split("/").pop() ?? name;
-  return leaf.includes(":") ? name : `${name}:latest`;
 }
 
 interface JobInfo {
@@ -277,10 +266,8 @@ export default function ModelsPage() {
   // TTS / ASR は ControlDeck 本体のエンジン（2026-11-19 利用者の依頼で 1 つのタブにまとめた）。以前の ?tab=tts もここへ。
   const requestedTab = params.get("tab") === "tts" ? "speech" : (params.get("tab") ?? "llm");
   const tab = (["llm", "embed", "speech", "frontier", "runpod"].includes(requestedTab) ? requestedTab : "llm") as "llm" | "embed" | "speech" | "frontier" | "runpod";
-  const [pulling, setPulling] = useState(false);
   // ?settings=1 で共通設定を開いた状態にする（設定 →「モデル」「計算の場所」の案内の行から直接開く）。
   const [settingsOpen, setSettingsOpen] = useState(() => params.get("settings") === "1");
-  const [detail, setDetail] = useState<string | null>(null);
   const [llamaDetail, setLlamaDetail] = useState<string | null>(null);
   const [strataDetail, setStrataDetail] = useState<string | null>(null);
   const [radianceDetail, setRadianceDetail] = useState<string | null>(null);
@@ -288,7 +275,6 @@ export default function ModelsPage() {
   const [mayaDetail, setMayaDetail] = useState(false);
   const [mayaModel, setMayaModel] = useState<{ alias: string; title: string; update?: { gb: number; setupId: string; folder: string } } | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
-  const [deleting, setDeleting] = useState<string | null>(null);
   const [localDeleting, setLocalDeleting] = useState<{ alias: string; runtime: LocalRuntime } | null>(null);
   const [deleteFile, setDeleteFile] = useState(false);
   const [duplicating, setDuplicating] = useState<string | null>(null);
@@ -297,15 +283,11 @@ export default function ModelsPage() {
   const [swapConfirm, setSwapConfirm] = useState<{ id: string; running: string } | null>(null);
   const expert = useExpert();
 
-  const { data: status } = useQuery({ queryKey: ["ollama-status"], queryFn: () => api<OllamaStatus>("/models/status"), refetchInterval: 15000 });
   const { data: runtimeEnv } = useQuery({ queryKey: ["runtime-environment"], queryFn: () => api<RuntimeEnvironment>("/models/runtime-environment") });
-  const selectedRuntime = runtimeEnv?.policy.selected_runtime ?? "ollama";
-  const isLocal = selectedRuntime !== "ollama";
-  const selectedProvider: "ollama" | "local" = isLocal ? "local" : "ollama";
+  const selectedRuntime = runtimeEnv?.policy.selected_runtime ?? "llama.cpp";
   const { data: models, isLoading } = useQuery({
-    queryKey: ["models", selectedProvider],
+    queryKey: ["models", "local"],
     queryFn: async (): Promise<Model[]> => {
-      if (!isLocal) return api<Model[]>("/models");
       const fetched = await Promise.all((["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"] as const).map(async (runtime) => {
         try {
           const common = await api<Array<{ id: string; name: string; size_bytes: number; loaded: boolean | null; details: Record<string, unknown> }>>(
@@ -333,37 +315,16 @@ export default function ModelsPage() {
       return fetched.flat();
     },
     refetchInterval: 15000,
-    enabled: !!runtimeEnv && (isLocal || status?.available !== false),
-  });
-  // チャット等からOllamaが暗黙ロードされるため、重いmodel一覧とは別に軽量な/api/psを追跡する。
-  // これがないと最大15秒、インジケータと操作ボタンがロード前のまま残る。
-  const { data: runningModels } = useQuery({
-    queryKey: ["ollama-running"],
-    queryFn: () => api<RunningModel[]>("/models/running"),
-    enabled: !isLocal && status?.available !== false,
-    refetchInterval: 2_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: "always",
-  });
-  const liveModels = models?.map((model) => {
-    if (isLocal || runningModels === undefined) return model;
-    const key = ollamaModelKey(model.name);
-    const digest = model.digest?.toLowerCase();
-    const active = runningModels.find((item) =>
-      ollamaModelKey(item.name ?? item.model) === key
-      || (!!digest && item.digest?.toLowerCase() === digest),
-    );
-    return { ...model, loaded: !!active, expires_at: active?.expires_at ?? null, vram: active?.size_vram ?? null };
+    enabled: !!runtimeEnv,
   });
   const { data: endpoints } = useQuery({
     queryKey: ["llama-endpoints"], queryFn: listLlamaEndpoints,
-    enabled: isLocal, refetchInterval: 15000,
+    refetchInterval: 15000,
   });
   const refresh = async () => {
     await Promise.all([
-      qc.invalidateQueries({ queryKey: ["models", selectedProvider] }),
+      qc.invalidateQueries({ queryKey: ["models", "local"] }),
       qc.invalidateQueries({ queryKey: ["llama-endpoints"] }),
-      isLocal ? Promise.resolve() : qc.invalidateQueries({ queryKey: ["ollama-running"] }),
     ]);
   };
 
@@ -372,9 +333,9 @@ export default function ModelsPage() {
    * 同一llama.cppランタイムのモデルだけを並べ替える。
    */
   const move = async (model: Model, offset: -1 | 1) => {
-    if (!liveModels || model.runtime !== "llama.cpp") return;
+    if (!models || model.runtime !== "llama.cpp") return;
     const runtime = model.runtime;
-    const siblings = liveModels.filter((item) => item.runtime === runtime);
+    const siblings = models.filter((item) => item.runtime === runtime);
     const index = siblings.findIndex((item) => (item.id ?? item.name) === (model.id ?? model.name));
     const target = index + offset;
     if (index < 0 || target < 0 || target >= siblings.length) return;
@@ -428,7 +389,7 @@ export default function ModelsPage() {
     }
     setActing(id);
     try {
-      const provider = runtime ?? (isLocal ? "llama.cpp" : "ollama");
+      const provider = runtime ?? "llama.cpp";
       if (provider === "maya-s") {
         if (action === "load") {
           const started = await api<{job_id: string}>("/features/maya-s/model/start-jobs",
@@ -468,11 +429,6 @@ export default function ModelsPage() {
       } else {
         await api(`/models/providers/${provider}/models/${encodeURIComponent(id)}/${action}`, { method: "POST", json: {} });
       }
-      if (!isLocal) {
-        qc.setQueryData<RunningModel[]>(["ollama-running"], (current = []) => action === "load"
-          ? [...current.filter((item) => ollamaModelKey(item.name ?? item.model) !== ollamaModelKey(id)), { name: id, model: id }]
-          : current.filter((item) => ollamaModelKey(item.name ?? item.model) !== ollamaModelKey(id)));
-      }
       show(action === "load" ? "ロードしました" : "アンロードしました");
       await refresh();
     } catch (e) {
@@ -481,20 +437,14 @@ export default function ModelsPage() {
       setActing(null);
     }
   };
-  const del = useMutation({
-    mutationFn: (name: string) => api(`/models/providers/ollama/models/${encodeURIComponent(name)}`, { method: "DELETE" }),
-    onSuccess: () => { show("削除しました"); setDeleting(null); refresh(); },
-    onError: (e) => show(e instanceof Error ? e.message : "削除失敗", "error"),
-  });
-
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-6">
       <PageHeader title="Models" actions={can("workflows.edit") && <>
           <IconButton label="LLM 共通設定" onClick={() => setSettingsOpen(true)}><IconSettings /></IconButton>
           {/* ローカルのモデルを足す操作。外部（フロンティア）のタブでは使わない。 */}
           {tab !== "frontier" && tab !== "speech" && tab !== "runpod" && (
-            <IconButton variant="primary" label={isLocal ? "モデル登録" : "モデル取得"}
-              onClick={() => isLocal ? setRegisterOpen(true) : setPulling(true)}><IconPlus /></IconButton>
+            <IconButton variant="primary" label="モデル登録"
+              onClick={() => setRegisterOpen(true)}><IconPlus /></IconButton>
           )}
         </>} />
       {/* 走っているモデルの取得（今の量・速度・何個目のファイルか）。無ければ出さない（2026-11-28） */}
@@ -514,12 +464,9 @@ export default function ModelsPage() {
       {tab === "llm" && (
       <div className="mb-2 flex items-center justify-between gap-3 px-0.5" data-models-status>
         <p className="min-w-0 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-          既定のランタイム: <span className="font-medium text-zinc-700 dark:text-zinc-200">{isLocal
-            ? `${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
-              ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`
-            : "Ollama"}</span>
-          {!isLocal && status?.available && expert && ` · Ollama ${status.version}`}
-          {isLocal && expert && "。登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
+          既定のランタイム: <span className="font-medium text-zinc-700 dark:text-zinc-200">{`${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
+              ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`}</span>
+          {expert && "。登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
         </p>
         {/* 細かい設定（従来の登録・数値の調整など）を開く切り替え。Nexarch・Settings と同じ値。 */}
         <ExpertSwitch />
@@ -535,29 +482,15 @@ export default function ModelsPage() {
       {tab === "frontier" && can("settings.manage") && <FrontierModelsGroup />}
       {tab === "runpod" && can("settings.manage") && <RunpodCatalogPanel />}
       {tab === "llm" && (<>
-      {!isLocal && status && !status.available ? (
-        <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 sm:p-5" data-ollama-unavailable>
-          <p className="font-medium">Ollama に接続できません</p>
-          <p className="mt-1 text-xs leading-relaxed">
-            既定のランタイムが Ollama になっていますが、この PC で Ollama が動いていません。ほかのランタイム（llama.cpp・Strata など）を使うときは、既定のランタイムを選び直してください。
-            {expert && <> 接続先: <span className="font-mono">{status.base_url}</span>（<span className="font-mono">ollama serve</span> で起動します）</>}
-          </p>
-          {can("workflows.edit") && (
-            <button type="button" onClick={() => setSettingsOpen(true)}
-              className="mt-3 min-h-11 rounded-xl border border-amber-400 bg-white px-4 text-sm font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-transparent dark:text-amber-200 dark:hover:bg-amber-900/30">
-              既定のランタイムを選ぶ
-            </button>
-          )}
-        </div>
-      ) : isLoading ? (
+      {isLoading ? (
         <Skeleton className="h-24" />
-      ) : !liveModels || liveModels.length === 0 ? (
+      ) : !models || models.length === 0 ? (
         <EmptyState>まだモデルがありません。右上の「＋」から登録できます。</EmptyState>
       ) : (
         <ul className="space-y-2">
-          {liveModels.map((m) => {
+          {models.map((m) => {
             const id = m.id ?? m.name;
-            const runtime = m.runtime === "ollama" ? undefined : m.runtime;
+            const runtime = m.runtime;
             const isLlama = runtime === "llama.cpp";
             const endpoint = isLlama ? endpoints?.find((e) => e.aliases.includes(id)) : undefined;
             // 同じエンドポイントを共有する行は、ロードすると同居モデルが止まることを明示する。
@@ -570,7 +503,6 @@ export default function ModelsPage() {
               else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
                 update: m.update_available && m.setup_id && m.folder ? { gb: m.update_gb ?? 0, setupId: m.setup_id, folder: m.folder } : undefined });
               else if (isLlama) setLlamaDetail(id);
-              else setDetail(m.name);
             };
             return (
             <li key={id} className={`rounded-2xl border bg-white py-2 pl-3.5 pr-2 shadow-sm transition-colors dark:bg-zinc-900 sm:pl-4 ${m.loaded
@@ -579,11 +511,11 @@ export default function ModelsPage() {
               <div className="flex items-center gap-2 sm:gap-3">
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${m.loaded ? "bg-emerald-500 ring-4 ring-emerald-500/15" : "bg-zinc-300 dark:bg-zinc-600"}`} title={m.loaded ? "ロード中" : "未ロード"} />
                 <button onClick={openDetail}
-                  aria-label={isLocal ? `${id}の個別設定を開く` : `${m.name}の詳細を開く`}
+                  aria-label={`${id}の個別設定を開く`}
                   className="min-h-11 min-w-0 flex-1 py-0.5 text-left">
                   {/* 名前は 1 行をまるごと使う。札（共有・新しい版・VISION）は、入り切らなければ次の行へ回る（携帯で名前が数文字に縮んでいた） */}
                   <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-semibold leading-5">
-                    <span className="min-w-0 max-w-full truncate" title={isLocal ? `ゲートウェイでの名前: ${id}` : undefined}>{isLocal ? (m.display_name || id) : m.name}</span>
+                    <span className="min-w-0 max-w-full truncate" title={`ゲートウェイでの名前: ${id}`}>{m.display_name || id}</span>
                     {/* どのランタイムが載せるモデルかを一覧で見分けられるようにする。 */}
                     {shared && (
                       <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
@@ -608,13 +540,10 @@ export default function ModelsPage() {
                     )}
                   </p>
                   <p className="num mt-0.5 line-clamp-2 text-xs leading-4 text-zinc-500 sm:truncate">
-                    {isLocal
-                      // どのランタイムでも「ランタイム · 量子化 · サイズ」の順にそろえる。
-                      ? [runtime === "llama.cpp" && m.backend_label ? `llama.cpp（${m.backend_label.replace(/（.*?）|\(.*?\)/g, "").trim()}）` : RUNTIME_LABEL[runtime ?? "ollama"],
-                         m.quantization, m.size ? gb(m.size) : "",
-                         m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")
-                      : [m.parameter_size, m.quantization, m.size ? gb(m.size) : "",
-                         m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
+                    {/* どのランタイムでも「ランタイム · 量子化 · サイズ」の順にそろえる。 */}
+                    {[runtime === "llama.cpp" && m.backend_label ? `llama.cpp（${m.backend_label.replace(/（.*?）|\(.*?\)/g, "").trim()}）` : runtime ? RUNTIME_LABEL[runtime] : "",
+                       m.quantization, m.size ? gb(m.size) : "",
+                       m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
                   </p>
                 </button>
                 {can("workflows.edit") && (
@@ -633,21 +562,21 @@ export default function ModelsPage() {
                         </button>
                       );
                     })()}
-                    {isLocal && runtime === "maya-s" ? (
+                    {runtime === "maya-s" ? (
                       <DropdownMenu ariaLabel={`${id}の操作`} trigger={<IconDots />}
                         items={[{ label: "個別設定", onSelect: openDetail },
                           ...(m.update_available && id !== "maya-s"
                             ? [{ label: `更新（ダウンロード ${m.update_gb ?? 0} GB）`, onSelect: openDetail }] : []),
                           { label: "削除", danger: true, separated: true,
                             onSelect: () => setLocalDeleting({ alias: id, runtime }) }]} />
-                    ) : isLocal && runtime ? (
+                    ) : runtime ? (
                       <DropdownMenu
                         ariaLabel={`${m.name}の操作`}
                         trigger={<IconDots />}
                         items={[
                           { label: "個別設定", onSelect: openDetail },
                           // 優先度（同じランタイム内の並び）。一覧の小さな矢印をやめてメニューへ。
-                          ...(isLlama && !reordering && liveModels.filter((item) => item.runtime === runtime).length > 1
+                          ...(isLlama && !reordering && models.filter((item) => item.runtime === runtime).length > 1
                             ? [{ label: "上へ移動", onSelect: () => move(m, -1) }, { label: "下へ移動", onSelect: () => move(m, 1) }] : []),
                           // 複製はエンドポイント共有が前提の機能なので llama.cpp だけ。
                           ...(isLlama ? [{ label: "複製", onSelect: () => setDuplicating(id) }] : []),
@@ -655,9 +584,7 @@ export default function ModelsPage() {
                             onSelect: () => setLocalDeleting({ alias: id, runtime }) },
                         ]}
                       />
-                    ) : (
-                      <IconButton variant="ghost" label="削除" onClick={() => setDeleting(m.name)} className="hover:!text-red-600"><IconTrash /></IconButton>
-                    )}
+                    ) : null}
                   </>
                 )}
               </div>
@@ -670,9 +597,7 @@ export default function ModelsPage() {
 
       </>)}
 
-      {pulling && <PullSheet onClose={() => setPulling(false)} onDone={refresh} />}
       {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
-      {detail && <DetailSheet model={detail} onClose={() => setDetail(null)} />}
       {llamaDetail && <LlamaDetailSheet alias={llamaDetail} onClose={() => setLlamaDetail(null)} />}
       {strataDetail && <StrataDetailSheet alias={strataDetail} onClose={() => setStrataDetail(null)} />}
       {radianceDetail && <RadianceDetailSheet alias={radianceDetail} onClose={() => setRadianceDetail(null)} />}
@@ -680,9 +605,6 @@ export default function ModelsPage() {
       {mayaDetail && <MayaSDetailSheet onClose={() => setMayaDetail(false)} />}
       {mayaModel && <MayaModelSheet alias={mayaModel.alias} title={mayaModel.title} update={mayaModel.update} onClose={() => setMayaModel(null)} />}
       {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }} />}
-      {deleting && (
-        <ConfirmDialog title={`「${deleting}」を削除しますか？`} message="モデルファイルが削除されます。取り消せません。" confirmLabel="削除する" busy={del.isPending} onConfirm={() => del.mutate(deleting)} onClose={() => setDeleting(null)} />
-      )}
       {localDeleting && (
         <ConfirmDialog
           title={`「${localDeleting.alias}」を削除しますか？`}
@@ -759,290 +681,6 @@ function DuplicateDialog({ alias, busy, onConfirm, onClose }: {
   );
 }
 
-function PullSheet({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const show = useToasts((s) => s.show);
-  const [tab, setTab] = useState<"registry" | "hf" | "local">("registry");
-  const [hfMode, setHfMode] = useState<"direct" | "ollama">("direct");
-  const [model, setModel] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const { data: job } = useJob(jobId);
-  const running = job?.status === "running";
-
-  useEffect(() => {
-    if (!job || job.status === "running") return;
-    if (job.status === "succeeded") { show(`${job.title} が完了しました`); onDone(); }
-    else if (job.status === "failed") show(job.error, "error");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.status]);
-
-  const start = async (name: string) => {
-    const target = name.trim();
-    if (!target || running) return;
-    try {
-      const r = await api<{ job_id: string }>("/models/providers/ollama/pull-jobs", { method: "POST", json: { model: target } });
-      setJobId(r.job_id);
-    } catch (e) {
-      show(e instanceof Error ? e.message : "開始に失敗しました", "error");
-    }
-  };
-
-  return (
-    <BottomSheet title="モデル取得" onClose={onClose} wide>
-      <SegmentedTabs className="mb-3" value={tab} onChange={setTab}
-        tabs={[["registry", "Ollama レジストリ"], ["hf", "HuggingFace (GGUF)"], ["local", "ローカル登録"]] as const} />
-
-      {tab === "registry" ? (
-        <div className="space-y-2">
-          <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="例: llama3.2  /  qwen2.5:7b  /  nomic-embed-text" className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-          <button onClick={() => start(model)} disabled={running || !model.trim()} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
-            {running ? "取得中..." : "取得"}
-          </button>
-        </div>
-      ) : tab === "hf" ? (
-        <div className="space-y-3">
-          {/* llama.cpp はGGUFを直接置く。Ollamaは自分でpullする。取得経路が違うので分ける。 */}
-          <SegmentedTabs value={hfMode} onChange={setHfMode}
-            tabs={[["direct", "GGUFを直接取得"], ["ollama", "Ollamaへpull"]] as const} />
-          {hfMode === "direct"
-            ? <HuggingFaceDownload onStarted={setJobId} />
-            : <HFSearch onPull={start} running={running} />}
-        </div>
-      ) : (
-        <LocalRegister onDone={onDone} />
-      )}
-
-      {tab !== "local" && job && <div className="mt-3"><JobProgress job={job} /></div>}
-    </BottomSheet>
-  );
-}
-
-/** ローカルにダウンロード済みの GGUF を Ollama モデルとして登録する。 */
-function LocalRegister({ onDone }: { onDone: () => void }) {
-  const show = useToasts((s) => s.show);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [dir, setDir] = useState("");
-  const [files, setFiles] = useState<{ name: string; path: string; size: number; suggest_name: string }[] | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState("");
-  const [selected, setSelected] = useState<string>("");
-  const [name, setName] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const { data: job } = useJob(jobId);
-  const running = job?.status === "running";
-
-  useEffect(() => {
-    if (!job || job.status === "running") return;
-    if (job.status === "succeeded") { show(`${job.title} が完了しました`); onDone(); }
-    else if (job.status === "failed") show(job.error, "error");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.status]);
-
-  const scan = async (path: string) => {
-    setDir(path);
-    setScanning(true);
-    setScanError("");
-    setFiles(null);
-    setSelected("");
-    try {
-      const r = await api<{ files: { name: string; path: string; size: number; suggest_name: string }[] }>(
-        `/models/gguf-scan?path=${encodeURIComponent(path)}`,
-      );
-      setFiles(r.files);
-      if (r.files.length === 1) {
-        setSelected(r.files[0].path);
-        setName(r.files[0].suggest_name);
-      }
-    } catch (e) {
-      setScanError(e instanceof Error ? e.message : "スキャンに失敗しました");
-    } finally {
-      setScanning(false);
-    }
-  };
-
-  const register = async () => {
-    if (!selected || !name.trim() || running) return;
-    try {
-      const r = await api<{ job_id: string }>("/models/register-jobs", {
-        method: "POST",
-        json: { name: name.trim(), path: selected },
-      });
-      setJobId(r.job_id);
-    } catch (e) {
-      show(e instanceof Error ? e.message : "開始に失敗しました", "error");
-    }
-  };
-
-  return (
-    <div className="space-y-2.5">
-      <p className="text-[11px] text-zinc-400">
-        ダウンロード済みの GGUF ファイルを Ollama に登録します（元ファイルは変更されません）。
-        選択できるのは許可ルート（設定 files.allowed_roots）配下のみです。
-      </p>
-
-      {/* フォルダ選択 */}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => setPickerOpen(true)}
-          className="flex shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-        >
-          <IconFolder className="h-4 w-4 text-amber-500" /> フォルダを選択
-        </button>
-        <p className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">{dir || "未選択"}</p>
-      </div>
-
-      {scanning && <p className="text-xs text-zinc-400">スキャン中...</p>}
-      {scanError && <p className="text-xs text-red-500">{scanError}</p>}
-      {files && files.length === 0 && (
-        <p className="rounded-xl border border-dashed border-zinc-300 p-4 text-center text-xs text-zinc-400 dark:border-zinc-700">
-          このフォルダに GGUF ファイルは見つかりませんでした（サブフォルダは 3 階層まで検索）
-        </p>
-      )}
-
-      {/* GGUF 一覧 */}
-      {files && files.length > 0 && (
-        <ul className="max-h-56 space-y-1.5 overflow-y-auto">
-          {files.map((f) => (
-            <li key={f.path}>
-              <label className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 ${selected === f.path ? "border-accent-500 bg-accent-50/50 dark:bg-accent-600/10" : "border-zinc-200 dark:border-zinc-700"}`}>
-                <input
-                  type="radio"
-                  name="gguf"
-                  checked={selected === f.path}
-                  onChange={() => { setSelected(f.path); setName(f.suggest_name); }}
-                  className="accent-current"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-xs">{f.name}</p>
-                  <p className="num text-[11px] text-zinc-400">{gb(f.size)}</p>
-                </div>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* モデル名 + 登録 */}
-      {selected && (
-        <>
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-zinc-500">登録名（Ollama モデル名。タグは : で指定）</span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例: qwen2.5-7b-instruct-q4_k_m"
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900"
-            />
-          </label>
-          <button
-            onClick={register}
-            disabled={running || !name.trim()}
-            className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40"
-          >
-            {running ? "登録中..." : "Ollama に登録"}
-          </button>
-        </>
-      )}
-
-      {job && <JobProgress job={job} />}
-
-      {pickerOpen && (
-        <FilePicker
-          mode="dir"
-          title="GGUF のあるフォルダを選択"
-          initialPath={dir || undefined}
-          onSelect={(p) => { setPickerOpen(false); scan(p); }}
-          onClose={() => setPickerOpen(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-function HFSearch({ onPull, running }: { onPull: (m: string) => void; running: boolean }) {
-  const [q, setQ] = useState("");
-  const search = useMutation({
-    mutationFn: () => api<{ repo: string; downloads: number; likes: number; pull_hint: string }[]>(`/models/hf-search?q=${encodeURIComponent(q)}`),
-  });
-  return (
-    <div className="space-y-2">
-      <div className="flex gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && q.trim() && search.mutate()} placeholder="HuggingFace で GGUF を検索（例: llama 3 gguf）" className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-        <button onClick={() => search.mutate()} disabled={!q.trim() || search.isPending} className="shrink-0 rounded-xl bg-accent-600 px-3 text-white disabled:opacity-40"><IconSearch /></button>
-      </div>
-      <p className="text-[11px] text-zinc-400">量子化違いは <code className="font-mono">:Q4_K_M</code> 等を末尾に付けて取得できます。</p>
-      {search.data && (
-        <ul className="max-h-72 space-y-1.5 overflow-y-auto">
-          {search.data.map((m) => (
-            <li key={m.repo} className="flex items-center gap-2 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-mono text-xs">{m.repo}</p>
-                <p className="num text-[11px] text-zinc-400">⬇ {m.downloads.toLocaleString()} · ♥ {m.likes}</p>
-              </div>
-              <button onClick={() => onPull(m.pull_hint)} disabled={running} className="shrink-0 rounded-lg bg-zinc-100 px-2.5 py-1 text-xs font-medium disabled:opacity-40 dark:bg-zinc-800">取得</button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-interface ModelConfig {
-  keep_alive?: string;
-  idle_exclude?: boolean;
-  vlm_enabled?: boolean;
-  think?: string;
-  think_budget_tokens?: number;
-  num_ctx?: number;
-  deep_research_num_ctx?: number;
-  num_predict?: number;
-  num_gpu?: number;
-  num_batch?: number;
-  temperature?: number;
-  top_k?: number;
-  top_p?: number;
-  min_p?: number;
-  repeat_penalty?: number;
-  seed?: number;
-  [k: string]: string | number | boolean | undefined;
-}
-
-
-function DetailSheet({ model, onClose }: { model: string; onClose: () => void }) {
-  const { data, isLoading } = useQuery({
-    queryKey: ["model-show", model],
-    queryFn: () => api<{ parameters: string; details: Record<string, string>; license: string; context_length: number | null; capabilities: string[] }>(`/models/${encodeURIComponent(model)}/show`),
-  });
-  return (
-    <BottomSheet title={model} onClose={onClose} wide>
-      {isLoading || !data ? (
-        <Skeleton className="h-24" />
-      ) : (
-        <div className="space-y-3 text-sm">
-          <ModelConfigSection model={model} />
-          <dl className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {data.context_length && <Row k="コンテキスト長" v={data.context_length.toLocaleString()} />}
-            {data.capabilities?.length > 0 && <Row k="機能" v={data.capabilities.join(", ")} />}
-            {Object.entries(data.details || {}).map(([k, v]) => <Row key={k} k={k} v={String(v)} />)}
-          </dl>
-          {data.parameters && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-zinc-500">既定パラメータ</p>
-              <pre className="max-h-40 overflow-auto rounded-lg bg-zinc-50 p-2 font-mono text-[11px] dark:bg-zinc-950">{data.parameters}</pre>
-            </div>
-          )}
-          {data.license && (
-            <details>
-              <summary className="cursor-pointer text-xs font-medium text-zinc-500">ライセンス</summary>
-              <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-zinc-50 p-2 text-[11px] dark:bg-zinc-950">{data.license}</pre>
-            </details>
-          )}
-        </div>
-      )}
-    </BottomSheet>
-  );
-}
-
 const PREDICT_PRESETS = [
   { v: -1, label: "無制限 (-1)" }, { v: -2, label: "文脈まで (-2)" },
   { v: 256, label: "256" }, { v: 512, label: "512" }, { v: 1024, label: "1024" },
@@ -1056,115 +694,6 @@ const TOPP_PRESETS = [0.5, 0.8, 0.9, 0.95, 1.0].map((v) => ({ v, label: v.toFixe
 const MINP_PRESETS = [0, 0.02, 0.05, 0.1].map((v) => ({ v, label: v.toFixed(2) }));
 const REPEAT_PRESETS = [1.0, 1.05, 1.1, 1.2].map((v) => ({ v, label: v.toFixed(2) }));
 const GPU_PRESETS = [{ v: -1, label: "全部 (-1)" }, { v: 0, label: "CPUのみ (0)" }, { v: 16, label: "16層" }, { v: 32, label: "32層" }, { v: 48, label: "48層" }];
-const KEEPALIVE_PRESETS = [
-  { v: "5m", label: "5分" }, { v: "30m", label: "30分" }, { v: "1h", label: "1時間" },
-  { v: "4h", label: "4時間" }, { v: "-1", label: "無期限 (-1)" }, { v: "0", label: "使用後すぐ解放 (0)" },
-];
-
-/** モデルごとの詳細設定（生成/ロードパラメータ一式）。 */
-function ModelConfigSection({ model }: { model: string }) {
-  const show = useToasts((s) => s.show);
-  const can = useAuth((s) => s.can);
-  const qc = useQueryClient();
-  const { data } = useQuery({
-    queryKey: ["model-config", model],
-    queryFn: () => api<ModelConfig>(`/models/providers/ollama/models/${encodeURIComponent(model)}/config`),
-  });
-  const { data: caps } = useQuery({
-    queryKey: ["model-show", model],
-    queryFn: () => api<{ capabilities: string[] }>(`/models/${encodeURIComponent(model)}/show`),
-  });
-  const [cfg, setCfg] = useState<ModelConfig | null>(null);
-  const [open, setOpen] = useState(false);
-  const eff = cfg ?? data ?? null;
-  const set = (k: keyof ModelConfig, v: number | string | boolean | undefined) => setCfg({ ...(eff ?? {}), [k]: v });
-
-  const saveMut = useMutation({
-    mutationFn: (reload: boolean) =>
-      api(`/models/providers/ollama/models/${encodeURIComponent(model)}/config?reload=${reload}`, { method: "PUT", json: eff }),
-    onSuccess: (_d, reload) => {
-      show(reload ? "保存して新しい設定でロードしました" : "モデル設定を保存しました");
-      qc.invalidateQueries({ queryKey: ["model-config", model] });
-      qc.invalidateQueries({ queryKey: ["models"] });
-    },
-    onError: (e) => show(e instanceof Error ? e.message : "保存失敗", "error"),
-  });
-  if (!eff || !can("workflows.edit")) return null;
-  const hasThinking = (caps?.capabilities ?? []).includes("thinking");
-  // MTP（Multi-Token Prediction）対応判定: capabilities に completion 以外の特殊機能があるかで簡易判定
-  const hasMtp = (caps?.capabilities ?? []).some((c) => /mtp|speculat/i.test(c));
-
-  return (
-    <div className="rounded-xl border border-zinc-200 dark:border-zinc-700">
-      <p className="px-3 py-2.5 text-xs font-semibold text-zinc-500">このモデルの個別設定</p>
-      <div className="space-y-2.5 px-3 pb-3">
-        {/* よく使う */}
-        <L label="常駐時間 keep_alive"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.keep_alive} presets={KEEPALIVE_PRESETS} numeric={false} placeholder="30m / 1h" onChange={(v) => set("keep_alive", v)} /></L>
-        <L label="コンテキスト長 num_ctx（大きいほどVRAM増）"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.num_ctx} presets={CTX_PRESETS} placeholder="8192" onChange={(v) => set("num_ctx", v)} /></L>
-        <L label="Deep Research専用CTX">
-          <PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.deep_research_num_ctx} presets={CTX_PRESETS} placeholder="例: 262144" onChange={(v) => set("deep_research_num_ctx", v)} />
-        </L>
-        <p className="text-[11px] leading-relaxed text-zinc-400">
-          未設定なら通常CTXをそのまま使用します。異なる場合はDeep Research中だけrequestへ適用し、完了後に通常CTXへ戻します。
-        </p>
-        <L label="出力長 num_predict（最大生成トークン）"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.num_predict} presets={PREDICT_PRESETS} placeholder="512" onChange={(v) => set("num_predict", v)} /></L>
-        {hasThinking && (
-          <ThinkingControl
-            runtime="ollama"
-            mode={(eff.think as ThinkMode) ?? "auto"}
-            budget={eff.think_budget_tokens ?? 0}
-            onChange={(mode, budget) => setCfg({ ...(eff ?? {}), think: mode, think_budget_tokens: budget })}
-          />
-        )}
-        <label className="flex items-center justify-between rounded-xl border border-zinc-200 px-3 py-2.5 dark:border-zinc-700">
-          <span className="text-xs">アイドル自動アンロードから除外<span className="block text-[11px] text-zinc-400">常駐させ再ロード待ちをなくす</span></span>
-          <input type="checkbox" checked={!!eff.idle_exclude} onChange={(e) => set("idle_exclude", e.target.checked)} className="h-4 w-4" />
-        </label>
-        {(caps?.capabilities ?? []).includes("vision") && (
-          <label className="flex items-center justify-between rounded-xl border border-violet-200 bg-violet-50/40 px-3 py-2.5 dark:border-violet-900 dark:bg-violet-950/20">
-            <span className="text-xs">VLM（画像入力）を有効化<span className="block text-[11px] text-zinc-400">チャットの📎から画像を添付できるようにする</span></span>
-            <input type="checkbox" checked={!!eff.vlm_enabled} onChange={(e) => set("vlm_enabled", e.target.checked)} className="h-4 w-4" />
-          </label>
-        )}
-
-        {/* 詳細（折りたたみ） */}
-        <button type="button" onClick={() => setOpen((v) => !v)} className="text-xs font-medium text-accent-600 dark:text-accent-400">
-          {open ? "▾ 詳細パラメータを隠す" : "▸ 詳細パラメータ（生成品質・ハードウェア）"}
-        </button>
-        {open && (
-          <div className="space-y-2.5 border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-            <L label="温度 temperature（低=堅実 / 高=多様）"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.temperature} presets={TEMP_PRESETS} placeholder="0.7" onChange={(v) => set("temperature", v)} /></L>
-            <L label="top_k"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.top_k} presets={TOPK_PRESETS} placeholder="40" onChange={(v) => set("top_k", v)} /></L>
-            <L label="top_p"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.top_p} presets={TOPP_PRESETS} placeholder="0.9" onChange={(v) => set("top_p", v)} /></L>
-            <L label="min_p"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.min_p} presets={MINP_PRESETS} placeholder="0.05" onChange={(v) => set("min_p", v)} /></L>
-            <L label="繰り返し抑制 repeat_penalty"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.repeat_penalty} presets={REPEAT_PRESETS} placeholder="1.1" onChange={(v) => set("repeat_penalty", v)} /></L>
-            <L label="GPU オフロード層数 num_gpu"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.num_gpu} presets={GPU_PRESETS} placeholder="-1" onChange={(v) => set("num_gpu", v)} /></L>
-            <L label="乱数シード seed（再現性・空=毎回ランダム）">
-              <input type="number" value={eff.seed ?? ""} onChange={(e) => set("seed", e.target.value === "" ? undefined : Number(e.target.value))} placeholder="例: 42" className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-            </L>
-            <p className="rounded-lg bg-zinc-50 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-400 dark:bg-zinc-800/60">
-              KV キャッシュ量子化（メモリ削減）は⚙全体設定にあります（Ollama サーバー環境変数）。
-              {hasThinking && " 思考(think)はチャット/LLMノードに反映されます（Ollama 直結時）。"}
-              {hasMtp
-                ? " このモデルは MTP/推測デコードに対応しています（Ollama が自動適用）。"
-                : " MTP（Multi-Token Prediction）は対応モデルで Ollama が自動適用します。個別 API 設定はありません。"}
-            </p>
-          </div>
-        )}
-
-        <div className="flex gap-1.5">
-          <button onClick={() => saveMut.mutate(false)} disabled={saveMut.isPending} className="flex-1 rounded-xl bg-zinc-100 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-300">
-            保存のみ
-          </button>
-          <button onClick={() => saveMut.mutate(true)} disabled={saveMut.isPending} className="flex-1 rounded-xl bg-accent-600 py-2 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-40">
-            {saveMut.isPending ? "適用中..." : "保存してロード（反映）"}
-          </button>
-        </div>
-        <p className="text-[11px] text-zinc-400">num_ctx / num_gpu 等はロード時に確定します。「保存してロード」で即反映されます。</p>
-      </div>
-    </div>
-  );
-}
 
 /** LLM 共通設定。モデルの「動かし方」だけを置く（どのランタイムを使うか・いつ止めるか・GPU をどう譲るか）。
  *
@@ -1201,10 +730,8 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
     setPolicyCfg({
       ...policy,
       selected_runtime: item.runtime,
-      // ollama以外は「同じランタイム内のどのビルドか」を backend に持たせる
-      // （llama.cpp は rocm/vulkan）。
-      selected_backend: item.runtime === "ollama"
-        ? "" : item.backend as RuntimePolicy["selected_backend"],
+      // 「同じランタイム内のどのビルドか」を backend に持たせる（llama.cpp は rocm/vulkan）。
+      selected_backend: item.backend as RuntimePolicy["selected_backend"],
     });
   };
   const exclusiveRuntime = runtimeEnv.runtimes.find((item) => item.selected)?.coexist === false;
@@ -1222,7 +749,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
       <SettingsGroup title="既定のランタイム" description="モデルを指定しない要求が使うランタイムです。モデル名を指定した要求は、そのモデルのランタイムへ自動で切り替わります">
         <div className="grid gap-2 sm:grid-cols-3">
           {runtimeEnv.runtimes.filter((r) => r.available || r.installed).map((item) => {
-            const selected = policy.selected_runtime === item.runtime && (item.runtime === "ollama" || policy.selected_backend === item.backend);
+            const selected = policy.selected_runtime === item.runtime && policy.selected_backend === item.backend;
             const models = (runtimeEnv.startup_models ?? []).filter((m) => m.runtime === item.runtime);
             const model = policy.preferred_models?.[item.runtime] ?? "";
             return (
@@ -1304,9 +831,6 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
               onChange={(e) => setPolicyCfg({ ...policy, vram_margin_gib: Number(e.target.value) })} />
           </L>
           <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">デスクトップや他の GPU 処理のために空けておく目安です。RAM の余裕とは別です。Strata・Maya・Radiance・llama.cpp の起動に自動で使い、モデルごとにもっと大きな予約があればそちらを使います。llama.cpp は GPU 層数を自動（999）にしたときだけ効きます。実際の空きを保証するものではありません。</p>
-          {policy.selected_runtime === "ollama" && (
-            <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">Ollama は ControlDeck の外で動くため、Ollama のサービスの環境変数に <span className="font-mono">OLLAMA_GPU_OVERHEAD={Math.ceil((policy.vram_margin_gib ?? 3) * 1024) * 1024 * 1024}</span>（バイト）を設定して再起動してください。</p>
-          )}
         </SettingsGroup>
         <SwapSchedulerSettingsGroup policy={policy}
           onChange={(swap_scheduler) => setPolicyCfg({ ...policy, swap_scheduler })} />
@@ -1338,14 +862,6 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
 }
 
 
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex gap-4 py-2">
-      <dt className="w-32 shrink-0 text-zinc-400">{k}</dt>
-      <dd className="num min-w-0 break-all">{v}</dd>
-    </div>
-  );
-}
 /** このシートが持つ項目だけを送る。GPU の電力・静音（設定 →「GPU とファン」）と、AI アシスタントの名前・圧縮・
  *  Deep Research（設定 →「機能ごとの AI」）は別の画面で変えるので、ここから古い値で上書きしない。 */
 function sheetPatch(policy: RuntimePolicy): Partial<RuntimePolicy> {

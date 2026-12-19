@@ -1082,7 +1082,18 @@ async def node_file_glob(config: dict, ctx: dict) -> dict:
     return {"matches": matches, "paths": [item["path"] for item in matches], "count": len(matches)}
 
 
-# ---- LLM（OpenAI 互換 Chat Completions: Ollama / vLLM / llama.cpp / OpenAI 等） ----
+# ---- LLM（OpenAI 互換 Chat Completions: vLLM / llama.cpp / OpenAI 等） ----
+
+
+def default_llm_url() -> str:
+    """宛先を書かないノードの既定の LLM の宛先。ControlDeck のゲートウェイ（Models で選んだランタイムへ解決される）。
+    書き出した単体のアプリ（models_mgmt を含まない）では、本体の既定のアドレスを返す（宛先は設定で書く）。"""
+    try:
+        from app.models_mgmt.gateway import default_llm_url as _gateway_url
+
+        return _gateway_url()
+    except ImportError:
+        return "http://127.0.0.1:8765/api/v1/llm/v1"
 
 
 def _strip_json_fences(text: str) -> str:
@@ -1178,7 +1189,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
-    base_url = render_template(str(config.get("base_url", "http://127.0.0.1:11434/v1")), ctx).strip().rstrip("/")
+    base_url = render_template(str(config.get("base_url", default_llm_url())), ctx).strip().rstrip("/")
     model = render_template(str(config.get("model", "llama3")), ctx).strip()
     if not base_url.startswith(("http://", "https://")) or not model:
         raise NodeError("LLM runtime routeが不正です", code="LLM_ROUTE_INVALID", retryable=False)
@@ -1204,7 +1215,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
             await ensure_chat_model_ready(
                 base_url,
                 model,
-                keep_alive=config.get("keep_alive"),
                 timeout_seconds=float(config.get("startup_timeout") or 240),
             )
         except (RuntimeStartupError, ValueError) as exc:
@@ -1228,16 +1238,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         "temperature": float(config.get("temperature", 0.7)),
         "stream": False,
     }
-    # モデル常駐時間（大型モデルの都度ロード＝数十秒を防ぐ）。設定値、ノードで上書き可
-    ka = config.get("keep_alive")
-    if not ka:
-        try:
-            from app.models_mgmt import ollama
-
-            ka = ollama.get_settings().get("default_keep_alive")
-        except Exception:
-            ka = "30m"
-    payload["keep_alive"] = ka or "30m"
     # 無指定でも有限にする。reasoning modelが回答なしでcontext上限まで走るのを防ぐ。
     payload["max_tokens"] = int(config.get("max_tokens") or 2048)
     # 構造化出力（OpenAI 互換 response_format。非対応サーバーはエラーを返すので
@@ -1258,31 +1258,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
             "json_schema": {"name": "output", "schema": schema_obj, "strict": True},
         }
     timeout = min(float(config.get("timeout", 120)), 600)
-
-    # think(推論表示/オフ): 指定あり & Ollama ネイティブ & 構造化出力なし の場合に適用。
-    # OpenAI 互換 API では think が効かないためネイティブ /api/chat を使う
-    think = None
-    try:
-        from app.models_mgmt import ollama as _ol
-
-        tc = config.get("think")
-        think = _ol.normalize_think(tc) if tc not in (None, "") else _ol.effective_think(model)
-    except Exception:
-        think = None
-    if think is not None and not response_format and base_url.endswith("/v1"):
-        opts: dict = {"temperature": payload["temperature"]}
-        opts["num_predict"] = payload["max_tokens"]
-        try:
-            r = await _llm_post(_llm_request(base_url, model, api_key, ctx, timeout=timeout), "/api/chat", {
-                "model": model, "messages": messages, "stream": False,
-                "think": think, "keep_alive": payload["keep_alive"], "options": opts},
-                timeout=timeout, base=base_url[:-3])
-        except httpx.HTTPError as e:
-            raise NodeError(f"LLM 接続失敗: {e}")
-        if r.status_code >= 400:
-            raise NodeError(f"LLM エラー {r.status_code}: {r.text[:200]}")
-        msg = r.json().get("message", {})
-        return {"content": msg.get("content", ""), "thinking": msg.get("thinking", "") or "", "model": model}
 
     llm_request = _llm_request(base_url, model, api_key, ctx, timeout=timeout)
 
@@ -1334,7 +1309,7 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     operation = str(config.get("operation") or "embedding")
     if operation not in {"embedding", "rerank", "judge"}:
         raise NodeError(f"未対応のAI補助操作です: {operation}")
-    base_url = render_template(str(config.get("base_url") or "http://127.0.0.1:11434/v1"), ctx).rstrip("/")
+    base_url = render_template(str(config.get("base_url") or default_llm_url()), ctx).rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         raise NodeError("base_urlはhttp(s) URLで指定してください")
     model = render_template(str(config.get("model") or ""), ctx).strip()
@@ -2254,7 +2229,7 @@ async def node_rag_build(config: dict, ctx: dict) -> dict:
     for k in ("strategy", "size", "overlap", "parent_mode", "parent_size", "search_mode"):
         if config.get(k) not in (None, ""):
             override[k] = config[k]
-    override["embed_base_url"] = str(config.get("base_url", "http://127.0.0.1:11434/v1"))
+    override["embed_base_url"] = str(config.get("base_url", default_llm_url()))
     override["embed_model"] = str(config.get("embed_model", "nomic-embed-text"))
     try:
         if not rag.collection_exists(collection):
@@ -2305,7 +2280,7 @@ async def _rag_query_run(config: dict, question: str, mode, hyde: bool, mq: int)
                 question=question, top_k=int(config.get("top_k", 4)),
                 api_key=str(config.get("api_key", "")), mode_override=mode,
                 hyde=hyde, multi_query=mq,
-                llm_base_url=str(config.get("llm_base_url", "http://127.0.0.1:11434/v1")),
+                llm_base_url=str(config.get("llm_base_url", default_llm_url())),
                 llm_model=str(config.get("llm_model", "llama3.2")),
             )
         return await rag.search(
@@ -2380,7 +2355,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
         engine=str(config.get("web_engine") or "searxng"),
         searxng_url=str(config.get("searxng_url") or ""),
         categories=str(config.get("categories") or "general,science,news"),
-        base_url=str(config.get("llm_base_url") or "http://127.0.0.1:11434/v1"),
+        base_url=str(config.get("llm_base_url") or default_llm_url()),
         model=str(config.get("llm_model") or "llama3.2"),
         api_key=render_template(str(config.get("api_key") or ""), ctx),
         depth=str(config.get("depth") or "deep"), source_types=source_types,

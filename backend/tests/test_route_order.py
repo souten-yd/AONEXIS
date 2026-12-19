@@ -4,8 +4,8 @@
 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった:
   - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口
     /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。
-  - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、Ollama の /models/{model:path}/load に
-    取られ、動いていない Ollama へつないで 500。
+  - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、/models/{model:path}/load
+    （Ollama の何でも受ける口。同日に Ollama ごと撤去した）に取られ、動いていない Ollama へつないで 500。
 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が
 その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。
 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。

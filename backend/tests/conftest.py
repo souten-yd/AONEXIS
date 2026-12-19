@@ -360,3 +360,17 @@ def pytest_sessionfinish(session, exitstatus):
     （残り物は `./deck.sh tests sweep` が古いものから消す）。根拠: 2026-12-01 /tmp に cd-test-* が 172 個たまっていた。"""
     if exitstatus == 0:
         shutil.rmtree(_tmp, ignore_errors=True)
+
+
+@pytest.fixture()
+def registered_default_model(monkeypatch):
+    """既定のランタイムに登録モデルが 1 つある状態にする（実機のとおり）。
+
+    宛先を指定しない要求の既定の宛先は ControlDeck のゲートウェイで、そこで選んだランタイムのモデルへ解決される。
+    以前の既定は Ollama の 127.0.0.1:11434 で、モデルが無くても素通しされた（Ollama の撤去・2026-12-19）。モデルを登録していない
+    試験環境では、その既定の宛先が「転送先のモデルが登録されていません」で 404 になるので、宛先を指定しない送信をする試験はこれを使う。
+    """
+    from app.models_mgmt import gateway
+
+    monkeypatch.setattr(gateway, "resolve_instance", lambda model="", **_kw: {
+        "alias": model or "test", "runtime": "llama.cpp", "port": 8123})

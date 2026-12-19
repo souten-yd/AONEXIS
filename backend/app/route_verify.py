@@ -68,8 +68,6 @@ GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pi
 POLICY_EGRESS_CALLS = {
     ("backend/app/models_mgmt/runtime_provider.py", "post_json"),
     ("backend/app/models_mgmt/runtime_provider.py", "OpenAICompatibleRuntimeProvider._stream_lines"),
-    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._complete_impl"),
-    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._stream_impl"),
 }
 
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
@@ -94,7 +92,6 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/models_mgmt/llama.py": "宛先は 127.0.0.1:ポート（llama-server の health・slots）",
     "backend/app/models_mgmt/ai_gateway.py": "上流は loopback の中継だけ（ip_address(...).is_loopback の検査）",
     "backend/app/models_mgmt/providers.py": "宛先は 127.0.0.1 のローカルの LLM の探索",
-    "backend/app/models_mgmt/ollama.py": "宛先は設定の Ollama の base_url（既定は 127.0.0.1:11434。settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、監査に残る）。Hugging Face の検索は hf.search_models（guarded）へ寄せた",
     "backend/app/models_mgmt/gateway.py": "宛先は登録済みのランタイムとミラーの上流（利用者の設定）。外部モデルは cloud.py の経路",
     "backend/app/models_mgmt/gateway_infer.py": "宛先は管理下の埋め込み・reranker のランタイム（127.0.0.1 のポート。登録の instance から決める）だけ。ノードへは node_router の http_client",
     "backend/app/integrations/opencode/chat_server.py": "宛先は 127.0.0.1 の OpenCode serve・ゲートウェイ（trust_env=False）",

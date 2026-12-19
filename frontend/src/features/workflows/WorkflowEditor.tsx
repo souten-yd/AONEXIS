@@ -1969,7 +1969,7 @@ function LlmEndpointDetect({ onPick }: { onPick: (baseUrl: string, model?: strin
       </div>
       {results !== null && (
         results.length === 0 ? (
-          <p className="mt-1.5 text-xs text-zinc-400">見つかりませんでした（Ollama / llama.cpp / LM Studio 等の稼働を確認）</p>
+          <p className="mt-1.5 text-xs text-zinc-400">見つかりませんでした（llama.cpp / LM Studio 等の稼働を確認）</p>
         ) : (
           <div className="mt-1.5 space-y-1.5">
             {results.map((r) => (

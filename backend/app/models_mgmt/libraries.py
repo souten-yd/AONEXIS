@@ -199,22 +199,66 @@ def _referenced_paths() -> dict[str, list[str]]:
     return used
 
 
+_SCAN_MAX_DEPTH = 3
+_SCAN_MAX_FILES = 200
+
+
+def scan_gguf(dir_path: str) -> list[dict]:
+    """許可ルート配下のフォルダから GGUF ファイルを探す（深さ・件数制限あり）。"""
+    from app.files import service as files_service
+
+    root = files_service.resolve(dir_path)
+    if not root.is_dir():
+        raise ValueError("フォルダを指定してください")
+    out: list[dict] = []
+
+    def walk(d: Path, depth: int) -> None:
+        if depth > _SCAN_MAX_DEPTH or len(out) >= _SCAN_MAX_FILES:
+            return
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for p in entries:
+            if len(out) >= _SCAN_MAX_FILES:
+                return
+            if p.is_symlink():
+                continue
+            if p.is_dir():
+                walk(p, depth + 1)
+            elif p.suffix.lower() == ".gguf":
+                try:
+                    out.append({"name": p.name, "path": str(p), "size": p.stat().st_size})
+                except OSError:
+                    continue
+
+    walk(root, 0)
+    return out
+
+
+def suggest_model_name(filename: str) -> str:
+    """GGUF ファイル名から別名の候補を作る。"""
+    import re
+
+    stem = Path(filename).stem
+    name = re.sub(r"[^a-zA-Z0-9._-]+", "-", stem).strip("-._").lower()
+    return name or "local-model"
+
+
 def scan_library(library_id: str) -> dict:
     """ライブラリ内の GGUF を列挙し、登録済み／未登録（孤児）を仕分ける。"""
-    from app.models_mgmt import ollama
-
     root = library_path(library_id)
     if not root.is_dir():
         return {"id": library_id, "path": str(root), "files": []}
     used = _referenced_paths()
     files = []
-    for found in ollama.scan_gguf(str(root)):
+    for found in scan_gguf(str(root)):
         aliases = used.get(found["path"], [])
         files.append({
             **found,
             "used_by": aliases,
             "registered": bool(aliases),
-            "suggest_alias": ollama.suggest_model_name(found["name"]),
+            "suggest_alias": suggest_model_name(found["name"]),
         })
     files.sort(key=lambda f: (f["registered"], f["name"].lower()))
     return {"id": library_id, "path": str(root), "files": files}
@@ -222,8 +266,6 @@ def scan_library(library_id: str) -> dict:
 
 def list_libraries() -> list[dict]:
     """UI 表示用に、各ライブラリの実効パス・接続状態・容量を返す。"""
-    from app.models_mgmt import ollama
-
     used = _referenced_paths()
     result = []
     for entry in _configured():
@@ -244,7 +286,7 @@ def list_libraries() -> list[dict]:
                 pass
             if item["exists"]:
                 try:
-                    found = ollama.scan_gguf(resolved)
+                    found = scan_gguf(resolved)
                 except Exception:  # noqa: BLE001 - 一覧表示をスキャン失敗で落とさない
                     found = []
                 item["gguf_count"] = len(found)

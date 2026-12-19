@@ -205,3 +205,9 @@ def test_turn_meta_media_lists_only_this_turns_files_up_to_12(admin_client, monk
     assert media["workspace"] == server.workspace and len(media["items"]) == 12
     assert media["items"][0] == {"path": ".controldeck/media/0.png", "kind": "image", "size": 5}
     assert seen["since"] <= time.time()
+
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("registered_default_model")

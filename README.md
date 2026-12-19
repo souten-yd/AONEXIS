@@ -80,7 +80,7 @@ starts it on demand, and queues requests when the KV pool is full, so three tabs
 
 | Runtime | Notes |
 |---|---|
-| llama.cpp / Ollama / any OpenAI-compatible endpoint | One systemd unit per GGUF with its own context, KV cache, GPU offload, sampling |
+| llama.cpp / any OpenAI-compatible endpoint | One systemd unit per GGUF with its own context, KV cache, GPU offload, sampling |
 | Strata | Opt-in engine for large mixture-of-experts GGUFs on a single GPU, installed in user space |
 | Maya | Opt-in add-on for very large models (a ~96 GB GGUF); weights are never downloaded at install |
 | Radiance / Sly-Radiance | Opt-in, run as rootless podman containers on AMD GPUs; weights are yours to supply |

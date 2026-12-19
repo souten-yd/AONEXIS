@@ -525,7 +525,7 @@ def test_vision_requests_reach_maya_once_its_encoder_is_set_up(managed, monkeypa
 
 def test_start_lowers_ondemand_helpers_but_refuses_other_llms(admin_client, monkeypatch):
     """資料検索の補助（埋め込み・並べ替え）は Maya の起動を塞がず、先に降ろす。本物の LLM は 409。"""
-    from app.models_mgmt import llama, maya_s, ollama, radiance, strata_gateway
+    from app.models_mgmt import llama, maya_s, radiance, strata_gateway
 
     instances = [{"alias": "embed-bge-m3", "role": "embedding", "loaded": True},
                  {"alias": "rerank-qwen3-4b", "role": "reranker", "loaded": True}]
@@ -536,10 +536,6 @@ def test_start_lowers_ondemand_helpers_but_refuses_other_llms(admin_client, monk
     monkeypatch.setattr(strata_gateway, "list_instances", lambda: [])
     monkeypatch.setattr(radiance, "installed", lambda: False)
 
-    async def none():
-        return []
-
-    monkeypatch.setattr(ollama, "running_models", none)
     monkeypatch.setattr(maya_s, "start_instance", lambda alias: (True, ""))
 
     async def ready(**kw):

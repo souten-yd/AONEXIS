@@ -263,3 +263,9 @@ def test_groups_respect_the_attachment_budget():
 
     groups = _groups([item(1, 4), item(2, 4), item(3, 4)])
     assert [[i.id for i in g] for g in groups] == [["g1", "g2"], ["g3"]]
+
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("registered_default_model")

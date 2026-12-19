@@ -104,7 +104,6 @@ async def lifespan(app: FastAPI):
     )
     from app.workflows.engine import pause_recovery_loop, scheduler_loop, system_event_loop
     from app.workflows.business_events import delivery_loop as business_event_delivery_loop
-    from app.models_mgmt.ollama import idle_unload_loop as ollama_idle_unload_loop
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
     from app.models_mgmt import large_model_lifecycle
     from app.models_mgmt import nodes as inference_nodes
@@ -208,7 +207,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
             asyncio.create_task(alert_loop()),
-            asyncio.create_task(ollama_idle_unload_loop()),
             asyncio.create_task(llama_idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.autostart()),

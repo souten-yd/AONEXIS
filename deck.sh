@@ -660,7 +660,7 @@ cmd_test() {
 # これまでの E2E は既定で本番（8765）へ繋いでいた。利用者の設定を変える spec（権限・
 # パスワード・TOTP）を本番へ当てるのは危険で、AI が画面を確かめる用途にも使えなかった。
 # ここでは一時ディレクトリに data を作り、別ポートで ControlDeck を起こし、使い捨ての
-# 管理者で入って spec を流し、終わったら片付ける。ファン制御・通知・Ollama や LLM の
+# 管理者で入って spec を流し、終わったら片付ける。ファン制御・通知・LLM の
 # 管理など機械全体に効く処理は CONTROL_DECK_ISOLATED=1 で起動しない。
 cmd_e2e() {
   check_root; check_python; ensure_venv

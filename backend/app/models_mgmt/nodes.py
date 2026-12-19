@@ -139,16 +139,61 @@ def set_chat_main(node_id: str) -> dict:
     return settings()
 
 
-# ---- 宛先の検査（Ollama と同じ仕組みを使い回す: loopback か egress.lan_allowed_hosts の宛先だけ） ----
+# ---- 宛先の検査（loopback か egress.lan_allowed_hosts の宛先だけ） ----
+
+def validate_base_url(value: str) -> str:
+    """ローカル LLM ランタイムの宛先として受けてよい URL を返す。受けられなければ ValueError。
+
+    受けるのは loopback（127.0.0.1・::1・localhost）か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ。
+    ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。外部の URL を設定できると、守るデータが
+    外へ出る（2026-11-29 安全の監査 4）。
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    from app.config import get_config
+    from app.web_collector.egress import _is_lan
+
+    text = str(value or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("URL の形が正しくありません") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("http:// か https:// で始まる URL にしてください")
+    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+        raise ValueError("認証情報・パス・クエリは付けられません（ホストとポートだけ）")
+    host = parts.hostname.lower().rstrip(".")
+    if host == "localhost":
+        return text
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and ip.is_loopback:
+        return text
+    allowed = [str(item).strip().lower() for item in get_config().egress.lan_allowed_hosts]
+    if ip is None:
+        if host in allowed:
+            return text
+    elif _is_lan(host):
+        for entry in allowed:
+            try:
+                if ip in ipaddress.ip_network(entry, strict=False):
+                    return text
+            except ValueError:
+                continue
+    del port
+    raise ValueError("宛先は loopback か、設定 egress.lan_allowed_hosts に書いた LAN の宛先だけです")
+
 
 def normalize_url(value: str) -> str:
-    """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は ollama.validate_base_url と同じ規則で検査する。"""
-    from app.models_mgmt import ollama
-
+    """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は validate_base_url で検査する。"""
     text = str(value or "").strip().rstrip("/")
     if text.endswith("/v1"):
         text = text[:-3].rstrip("/")
-    root = ollama.validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
+    root = validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
     return root.rstrip("/") + "/v1"
 
 
@@ -632,7 +677,7 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
 
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
     """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
-    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（Ollama と同じ許可の仕組みを使い回す。リダイレクトは辿らない）。
+    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
     https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
     ピン留めが無い https は CA の検証（従来どおり）。"""
     from app.config import get_config

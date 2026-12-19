@@ -173,3 +173,9 @@ def test_llm_plan_can_choose_deep(monkeypatch):
     monkeypatch.setattr(planner, "_llm", fake_llm)
     plan = asyncio.run(planner.decide("電気自動車の市場と研究の進展をまとめたい", "http://local/v1", "test"))
     assert plan.mode == "deep" and plan.depth == "deep" and plan.decided_by == "llm"
+
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("registered_default_model")
