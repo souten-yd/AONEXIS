@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-12-19 音声の専用 venv を版とハッシュの lock で入れる（fix/speech-venv-hashes）
+- Haas-ja v1.5 の venv（onnxruntime・numpy・flatbuffers・packaging・protobuf）と sherpa-onnx の初回の venv（sherpa-onnx・core・numpy）を、`speech/venv_locks.py` の lock で `--require-hashes --only-binary=:all: --no-deps` にした（CPython 3.12・linux x86_64 の wheel。値は PyPI の JSON）。`scripts/gen_venv_lock.py` が版上げ用の行を作る。試験 `test_speech_venv_locks.py`。実際の pip での導入は未実施。同じ形の残りは ISSUES.md の該当項目。
+
 ## 2026-12-19 ルートマップの最新化と安全点検
 - `./deck.sh route-map` で地図はずれなし、`./deck.sh route-verify` は検査 1303 件・新しい不合格 0。当日の変更（Add-on の LLM の選択と生成の証明・Job の預かり物・HF の新しい世代と音声の自動更新・Haas-ja v1.5・Deep Research の調べ方・Maya の起動と削除・口の並び順）を読んで、地図の記述と守りが一致することを確かめた。
 - 口の並び順の試験が入れ子の router を開いておらず、約 100 の口（Add-on の実行の口など）が検査の外だった。中まで開いた（取り違えは 0）。
