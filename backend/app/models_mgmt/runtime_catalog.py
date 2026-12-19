@@ -93,14 +93,21 @@ class Entry:
 # ---------------------------------------------------------------- Radiance（StillDeadcode の .rad・文章の LLM）
 # 大きさは HF のファイル一覧（2026-11-28）。動く版は README の「Needs radiance」と本番の 2.3.0 で確認。
 _R = "StillDeadcode/"
-_QWEN4_RADIANCE_CHECKED = "2026-12-12"   # Qwen4 の IQR-V4（HF の tree の lfs.size を GB に丸めた）
+_QWEN4_RADIANCE_CHECKED = "2026-12-20"   # Qwen4 の IQR-V4（HF の tree の lfs.size を GiB に丸めた・README の表の VRAM の目安）
+# PLE（n-gram の表）は 19.07 GiB で、ngram-placement: disk なら VRAM に載らず、ディスクから流す
+QWEN4_PLE_GIB = 19.07
+_QWEN4_IQR_V4 = (("iq2r", 32.42, 13.4), ("iq2r-l", 33.95, 14.9), ("iq3r-s", 36.83, 17.8), ("iq3r", 37.95, 18.9),
+                 ("iq3r-l", 39.40, 20.3), ("iq4r-s", 39.65, 20.6), ("iq4r", 40.52, 21.5), ("iq4r-l", 41.77, 22.7),
+                 ("iq5r-s", 43.02, 24.0), ("iq5r", 44.26, 25.2), ("iq6r-s", 45.51, 26.4), ("iq6r", 46.75, 27.7),
+                 ("iq6r-l", 48.00, 28.9), ("iq7r", 49.91, 30.8), ("iq8r", 54.50, 35.4))
+RADIANCE_LATEST_TAG = "2.11.0"        # Docker Hub stilldeadcode/radiance の最新（2026-12-19）
 _RADIANCE_CHECKED = "2026-11-28"     # HF のファイル一覧で大きさを確かめた日
 _SLY_CHECKED = "2026-11-27"          # sly_radiance_catalog.py の冒頭の確認日
 _STRATA_UNCENSORED_CHECKED = "2026-12-05"   # 白名単と量子化の作り・大きさを確かめた日
 _IQR_V4 = (("iq2r", 10.9), ("iq2r-l", 12.0), ("iq3r-s", 13.2), ("iq3r", 14.3), ("iq3r-l", 15.4),
            ("iq4r-s", 16.5), ("iq4r", 17.6), ("iq4r-l", 18.7), ("iq5r-s", 19.6), ("iq5r", 20.9),
            ("iq6r-s", 23.0), ("iq6r", 24.2), ("iq6r-l", 25.9), ("iq7r", 27.5), ("iq8r", 29.6))
-# (id, group, 系列名, 量子化の名前, repo, file, GB, 無検閲, tags)
+# (id, group, 系列名, 量子化の名前, repo, file, GB, 無検閲, tags[, 確認日[, VRAM の目安 GiB（PLE を除く）]])
 _RADIANCE: tuple[tuple, ...] = (
     *[(f"radiance-qwen38-27b-{q}-v4", "qwen38-27b", "Qwen3.8-27B", f"{q.upper()}（IQR-V4）",
        _R + "qwen3.8-27b-iqr-v4", f"qwen3.8-27b-{q}-v4.rad", gb, False, ()) for q, gb in _IQR_V4],
@@ -137,10 +144,13 @@ _RADIANCE: tuple[tuple, ...] = (
     ("radiance-inkling2-mini-iq4r-v4", "inkling-2-mini", "Inkling-2-Mini", "IQ4R-V4", _R + "inkling-2-mini-iq4r-v4",
      "inkling-2-mini-iq4r-v4.rad", 15.5, False, ("画像も読む",)),
     ("radiance-qwen4-35b-a3b-iq8r-df2", "qwen4-35b-a3b", "Qwen4-35B-A3B", "IQ8R（RTN）＋先読み（DFlash2）",
-     _R + "qwen4-35b-a3b-iq8r-rtn", "qwen4-35b-a3b-iq8r-df2.rad", 58.2, False, ("画像も読む", "Radiance 2.5.0〜")),
+     _R + "qwen4-35b-a3b-iq8r-rtn", "qwen4-35b-a3b-iq8r-df2-1215.rad", 54.2, False, ("画像も読む", "Radiance 2.5.0〜"),
+     _QWEN4_RADIANCE_CHECKED, 35.1),
+    # IQR-V4 の 15 段（ファイル名は -1215 付き）。(段, 大きさ GiB, PLE を除いた VRAM の目安 GiB)。出典は HF の README の表と tree
     *[(f"radiance-qwen4-35b-a3b-{q}-v4-df2", "qwen4-35b-a3b", "Qwen4-35B-A3B", f"{q.upper()}（IQR-V4）＋先読み（DFlash2）",
-       _R + "qwen4-35b-a3b-iqr-v4", f"qwen4-35b-a3b-{q}-v4-df2.rad", gb, False, ("画像も読む", "Radiance 2.6.0〜"),
-       _QWEN4_RADIANCE_CHECKED) for q, gb in (("iq3r", 40.7), ("iq4r", 43.5), ("iq5r", 47.5), ("iq6r-s", 48.9))],
+       _R + "qwen4-35b-a3b-iqr-v4", f"qwen4-35b-a3b-{q}-v4-df2-1215.rad", gib, False,
+       ("画像も読む", "Radiance 2.6.0〜", *(("32 GB の 1 枚向けのおすすめ",) if q == "iq6r-s" else ())),
+       _QWEN4_RADIANCE_CHECKED, vram) for q, gib, vram in _QWEN4_IQR_V4],
     ("radiance-gemma4-26b-a4b-dflash-fp8", "gemma4-26b", "Gemma4-26B-A4B", "FP8＋先読み（DFlash）",
      _R + "gemma4-26b-a4b-dflash-fp8", "gemma4-26b-a4b-dflash-fp8.rad", 36.4, False, ()),
     ("radiance-gemma4-26b-a4b-dflash-i8", "gemma4-26b", "Gemma4-26B-A4B", "I8＋先読み（DFlash）",
@@ -241,7 +251,9 @@ _MAYA_MODEL: dict[str, str] = {
                       "Maya v1.2.23〜。Maya-L は無劣化（60 GB）、Maya-M（IQ3_S・45.9 GB）・Maya-S（IQ2_M・38.6 GB）は v1.2.25〜",
 }
 _RADIANCE_MODEL: dict[str, str] = {
-    "radiance:qwen4-35b-a3b": "IQR-V4 の各段は Radiance 2.6.0 以上が必要（IQ8R は 1 枚の GPU に載らないので載せていません）",
+    "radiance:qwen4-35b-a3b": "IQR-V4 の 15 段（Radiance 2.6.0 以上）。大きさの 19 GB は PLE の表でディスクから流す（VRAM には載らない）。"
+                              "32 GB の 1 枚は IQ6R-S がおすすめ（IQ5R まで楽に載る）。16 GB は expert_tiered（エキスパートを RAM に置く）が前提。"
+                              "Sly-Radiance は Qwen4 に未対応なので、Qwen4 は Radiance で",
 }
 
 
@@ -251,6 +263,7 @@ def _radiance_entries() -> list[Entry]:
         size_gib=row[6], uncensored=row[7], acquire="hf", source="hf", files=(row[5],),
         group=f"radiance:{row[1]}", group_name=row[2], label=row[3], tags=row[8],
         checked=row[9] if len(row) > 9 else _RADIANCE_CHECKED,
+        memory_gib=row[10] if len(row) > 10 else None, recommended=row[0].endswith("qwen4-35b-a3b-iq6r-s-v4-df2"),
     ) for row in _RADIANCE]
 
 
@@ -524,6 +537,9 @@ def fit_detail(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> d
             gib = round(measured / model_fit.GIB, 1)
             return {"fit": "fits" if gib <= vram_gib else "slow", "basis": model_fit.BASIS_MEASURED,
                     "need_vram_gib": gib, "need_ram_gib": None}
+    if entry.runtime == "radiance" and entry.memory_gib:
+        # PLE をディスクに置く前提の目安（README の est. VRAM）。KV は含むので余裕の 1.15 倍は掛けない
+        return model_fit.judge_by_size(entry.memory_gib, ram_gib, vram_gib, margin=1.0)
     return model_fit.judge_by_size(entry.size_gib, ram_gib, vram_gib)
 
 

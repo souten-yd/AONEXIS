@@ -54,8 +54,8 @@ def test_catalog_has_every_runtime_and_no_guessed_sizes():
     blocks = {block["id"]: block for block in payload["runtimes"]}
     assert list(blocks) == ["llama", "radiance", "sly-radiance", "strata", "maya"]
     assert {e["name"].split()[0] for e in blocks["llama"]["entries"]} == {"Qwen4-35B-A3B"}   # 2026-12-12 に Qwen4 だけ足した
-    assert len(blocks["radiance"]["entries"]) == 44
-    assert len(blocks["sly-radiance"]["entries"]) == 7
+    assert len(blocks["radiance"]["entries"]) == 55
+    assert len(blocks["sly-radiance"]["entries"]) == 8
     for runtime, block in blocks.items():
         ids = [row["id"] for row in block["entries"]]
         assert len(ids) == len(set(ids)), runtime

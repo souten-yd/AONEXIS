@@ -252,12 +252,12 @@ def admission_need(instance: dict, device_total: int, *, heuristic: int, large: 
 FIT_ORDER = ("fits", "slow", "tight", "no")
 
 
-def judge_by_size(size_gib: float | None, ram_gib: float | None, vram_gib: float | None) -> dict:
+def judge_by_size(size_gib: float | None, ram_gib: float | None, vram_gib: float | None, *, margin: float = 1.15) -> dict:
     """重みを GPU に置くランタイム（Radiance・Sly・llama.cpp）の目安。大きさ×1.15 を VRAM に置き、あふれは RAM へ。
     VRAM に収まれば fits、RAM と合わせて収まれば slow、足りなければ no。VRAM の総量が読めなければ unknown。"""
     if not size_gib or not vram_gib:
         return {"fit": "unknown", "basis": BASIS_UNKNOWN, "need_vram_gib": None, "need_ram_gib": None}
-    need = float(size_gib) * 1.15
+    need = float(size_gib) * margin
     on_gpu = min(need, float(vram_gib))
     spill = max(0.0, need - on_gpu)
     if spill == 0:

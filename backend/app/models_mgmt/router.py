@@ -1328,7 +1328,7 @@ class RadianceModelBody(BaseModel):
     speculative_tokens: int | None = Field(default=None, ge=0, le=15)
     gpu_headroom_mib: int = Field(default=1024, ge=96, le=16384)
     # Default thinking for requests that name none ("" = the template's own, xhigh) and its cap (0 = none).
-    reasoning_effort: Literal["", "none", "low", "medium", "xhigh"] = ""
+    reasoning_effort: Literal["", "none", "low", "medium", "high", "xhigh"] = ""
     thinking_budget: int = Field(default=0, ge=0, le=262144)
     # More VRAM for the cache (delta-net state f16, vision tower in RAM); weights may leave the card (slow).
     memory_saver: bool = False
