@@ -9,6 +9,12 @@
 
 ---
 
+## [解決] Add-on が持つデータ（参照音声）を委譲先へ渡す道が無い（急ぎ・2026-12-19）
+- 経緯: TaleForge の CV スタジオで参照音声から声を作るには、SonicForge の `sonic.voice.create`（clone）へ `reference_grant` を渡す必要がある。TaleForge は自分の録音を持つだけで、Host の grant を作る口が無かった（TaleForge 側 TF-I10）。
+- 対処: `PUT /addon-runtime/{caller}/jobs/{job_id}/staged`。Job の鍵を持つ本人が預け、Job に閉じた read grant を受け取る。委譲の `grant_ids` で相手向けの写しにし、入力の元の id を写しの id へ置き換える。Job の終わり・30 分・起動時に掃除。詳細は implementation-status「Job に閉じた小さな入力を預ける口」。
+- 次の手: 実 Host で TaleForge→SonicForge の通し（TaleForge が PUT・`grant_ids` と `reference_grant` に同じ id を渡す）。
+- 担当: Claude
+
 ## [解決] Strata の既定モデル（Qwen4 など）で local_only＋provenance が必ず 502 になる（急ぎ・2026-12-19）
 - 経緯: TaleForge が local_only かつ provenance 必須で ai.inference を呼ぶと、既定の LLM（qwen4-strata-balanced）で必ず 502（利用者には「LLM が応答しません」）。
 - 原因: `strata_provenance.configured` が `family != 'qwen'` を断る（Qwen4・Inkling・Unsloth など旧 qwen 以外は全て）。かつ `ai.py` が admission・ensure_ready より前に configured を呼ぶため、止まったモデルが起こされなかった。

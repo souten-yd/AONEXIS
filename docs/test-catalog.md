@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 473 ファイル、5491 テスト（目的の未記入 7 ファイル）
+- backend: 474 ファイル、5502 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -369,6 +369,22 @@
 - `test_host_bytes_without_host_in_preferred_devices_is_refused`
 - `test_a_request_without_host_bytes_still_works`
 - `test_lease_inspection_retains_owner_scope_and_terminal_states`
+
+### backend/tests/test_addon_staged.py
+
+目的: 目的: Add-on が Host の Job の中で自分の小さなデータ（参照音声）を預け、その Job の委譲先だけが読める短命の grant を受け取る口が、範囲に閉じること。 評価: 預けられるのはその Job の資格を持つ本人だけ（利用者の資格・委譲された実行・別の Job は不可）。委譲で入力の元の grant id が相手向けの写しに置き換わり、相手が中身を読める。別の Job・別の Add-on・承認外の相手・期限切れ・Job の終了後は読めず、実体は消える。大きさ・種類・中身の食い違い・件数の上限で断る。監査に残り、中身は監査にもログにも出ない。再起動の掃除と診断の数が働く。 対象: feature:addons, api:PUT /api/v1/addon-runtime/{addon_id}/jobs/{job_id}/staged, file:backend/app/addon_runtime/grants.py, file:backend/app/addon_runtime/delegate.py 根拠: 2026-12-19 TaleForge の CV スタジオが参照音声を SonicForge の sonic.voice.create（clone）へ渡す道が無かった（TF-I10）。
+
+- `test_stage_delegate_and_target_reads_content_only_via_swapped_grant`
+- `test_only_the_job_key_owner_can_stage`
+- `test_other_job_and_other_addon_cannot_read_or_delegate`
+- `test_unapproved_target_gets_nothing`
+- `test_expired_is_unreadable_and_swept`
+- `test_job_end_removes_data_and_grant`
+- `test_startup_sweep_removes_leftovers_of_dead_jobs`
+- `test_limits_type_sniff_and_count`
+- `test_ttl_is_thirty_minutes_and_content_not_in_logs`
+- `test_delete_by_owner`
+- `test_selftest_reports_leftovers`
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -9565,7 +9581,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 696・試験 6073・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
+- 試験ファイル 697・試験 6084・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9612,7 +9628,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 26 | 17 |
+| `addons` | 27 | 17 |
 | `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
