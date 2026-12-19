@@ -45,7 +45,7 @@ test("renders v2 contributions and state without a host reload", async ({ page, 
   await login(page);
   await deleteFakeAddon(page);
   await page.goto("/settings/features");
-  await page.getByRole("tab", { name: "拡張機能" }).click();
+  await page.locator("[data-settings-faces]").getByRole("link", { name: "拡張機能" }).click();   // 2026-12-20: 拡張機能は面（/settings/extensions）になった
 
   await page.getByRole("button", { name: "manifest登録" }).click();
   await page.getByLabel("Extension manifest JSON").fill(manifest);

@@ -316,7 +316,7 @@ CATEGORIES = {
     "opencode": "OpenCode（開発）",
     "cli": "AI の CLI（Nexarch）",
     "runtime": "LLM ランタイム（GPU）",
-    "addon": "拡張アプリ",
+    "addon": "アプリ（Add-on）",
     "speech": "音声（TTS / ASR）",
     "search": "検索と収集",
     "tools": "その他の道具",

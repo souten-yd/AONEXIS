@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 482 ファイル、5605 テスト（目的の未記入 7 ファイル）
-- E2E: 226 spec、589 テスト
+- backend: 482 ファイル、5614 テスト（目的の未記入 7 ファイル）
+- E2E: 228 spec、593 テスト
 
 ## backend（backend/tests）
 
@@ -5036,12 +5036,18 @@
 - `test_child_activity_never_moves_last_active_backwards` — 目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。
 - `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
 - `test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt` — 目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
+- `test_sync_subagent_tools_text_and_todos_land_in_the_parent_task_child` — 目的: 親を待たせる子（同期の Task）の道具・文章・todo が、親の Task の行の child に入る。孫は 1 行。
+- `test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_end` — 目的: 裏で動く子の動きも同じ child に入り、子が終わるまで Task の行は running のまま、終わると steps も閉じる。
+- `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
+- `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
+- `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
 目的: AI アシスタントの OpenCode: 思考・道具・本文を届いた順に記録する／作業フォルダを会話で続ける／箱ごとの /tmp。 目的: 2026-11-18 利用者の依頼。 - 「思考が全部 1 つの窓に入っている。Bash などの操作の前後で分かれるはず」→ 届いた順の並び（timeline）を記録する （思考・本文は文字の位置、道具は ID）。画面はそれで思考を道具の前後に分けて出す - 「AI アシスタントを開き直すと作業フォルダの設定が外れる」→ 指定が空なら、その会話で最後に OpenCode が 動いたプロジェクトで続ける - 「proto1〜3 が Project Lab に無い」→ 箱の /tmp は全部の箱で共有されていた。プロジェクトごとに別の、 箱の外に残る場所へつなぐ
 
 - `test_thinking_tools_and_text_are_recorded_in_arrival_order`
+- `test_subagent_child_is_saved_with_the_task_row_and_not_rolled_back` — 目的: 子エージェントの child（steps・text・todos）が会話の meta.tools に保存され、再読み込みで同じ形で返る。
 - `test_changing_the_project_starts_a_new_session_and_hands_over` — 2026-11-18 本番: mokei を選んでも conv のセッションのまま、箱の中の空の conv で作業していた。
 - `test_the_chosen_mode_is_kept_on_the_sent_message` — 別の端末や開き直しでも、機能の固定を送った発言から戻せる。
 - `test_changes_are_recorded_and_the_latest_turn_can_be_reverted` — 回答ごとの変更・差分・取り消し。取り消せるのは最新の回だけ。
@@ -5788,6 +5794,9 @@
 - `test_thinking_defaults_reach_the_server`
 - `test_starting_strata_frees_a_resident_llama_chat_model` — Strata does not fit beside Qwen3.8-27B on the R9700: its start must free it too.
 - `test_long_context_uses_yarn_and_memory_options` — Past the training context YaRN is set; i8 / memory saver / RAM offload reach the file.
+- `test_qwen4_config_streams_ple_from_disk_without_yarn` — 目的: Qwen4 は PLE の表（19 GiB）をディスクから流し（VRAM に載らない）、1M は元の文脈なので YaRN を付けない。
+- `test_qwen4_ram_offload_means_expert_tiered` — 目的: 16 GB の機械向け。Qwen4 の RAM への退避は expert_tiered（host pool 11264 MiB）で、layer_offload にしない。
+- `test_qwen4_catalog_has_all_tiers_and_fit_ignores_ple` — 目的: 15 段が実在のファイル名（-1215 付き）で並び、載るかは PLE を除いた VRAM の目安で判定される。
 
 ### backend/tests/test_radiance_vram_gate.py
 
@@ -8581,7 +8590,7 @@
 
 ### frontend/e2e/display-settings.spec.ts
 
-目的: 目的: 設定 → 機能と拡張 →「画面表示（RAM の解放）」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／ 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+目的: 目的: 設定 → 機能と拡張 → この PC の動き →「画面表示（RAM の解放）」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／ 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - display settings: setup note and switch (${label}, ${scheme})
 
@@ -9344,7 +9353,7 @@
 
 ### frontend/e2e/server-mode.spec.ts
 
-目的: 目的: 設定 → 機能と拡張 →「サーバーモード」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+目的: 目的: 設定 → 機能と拡張 → この PC の動き →「サーバーモード」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
 - server mode: Home RAM tile shows the mark
@@ -9364,6 +9373,14 @@
 - 機能と拡張: 箱の Python の Playwright の導入（${width}px）
 - 機能と拡張: 版の差分を見せてから更新する。版と sha256 はエキスパートだけ
 - 機能と拡張: 入っているものは無効化できる
+
+### frontend/e2e/settings-features-tidy.spec.ts
+
+目的: 設定「機能と拡張」の整理（4 つの面・絞り込み・前の URL・検索）。 目的: 機能と拡張が「オプション機能／この PC の動き／拡張機能／スキル」の 4 つの面に分かれ、 前の URL（?tab=skills・?tab=extensions・#feature-<id>）と設定の検索から、移した項目へ行けること。 オプション機能の一覧は、状態と分類の札で絞れ、札に状態が言葉で出ること。 評価: 面の並び・面ごとの中身・前の URL の行き先・絞り込み後に残る分類の見出し・検索結果の場所の表示。 320px で横にはみ出さないこと。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts 根拠: 2026-12-20 利用者「設定の機能と拡張画面のオプション機能が散乱してきたので、整理して。別のタブを作ってもいい」。 */
+
+- 機能と拡張: 4 つの面と前の URL（${width}px）
+- 機能と拡張: 状態と分類で絞る・札に状態が出る・絞り込み中でも #feature-<id> へ行ける
+- 機能と拡張: 設定の検索で、移した項目と分類へ行ける
 
 ### frontend/e2e/settings-inference-nodes.spec.ts
 
@@ -9515,6 +9532,12 @@
 
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
+
+### frontend/e2e/subagent-child-steps.spec.ts
+
+目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。
+
+- subagent steps nested under the Task row open and close (${width}px)
 
 ### frontend/e2e/terminal-attachment.spec.ts
 
@@ -9746,8 +9769,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 708・試験 6194・目的の未記入 3（ラベル無しの従来の説明 198・対象を書いていない 437）
-- 対象が消えた試験（統廃合の候補）: 45 件
+- 試験ファイル 710・試験 6207・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 438）
+- 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9791,6 +9814,7 @@
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -9804,7 +9828,7 @@
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 63 |
 | `auth-access` | 16 | 58 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
@@ -9827,7 +9851,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 4 | 109 |
-| `settings` | 2 | 16 |
+| `settings` | 2 | 17 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 8 |

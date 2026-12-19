@@ -1,5 +1,18 @@
 # 実装状況
 
+## 2026-12-20 設定「機能と拡張」を 4 つの面に整理（feat/settings-features-tidy）
+- 利用者「設定の機能と拡張画面のオプション機能が散乱してきたので、整理して。別のタブを作ってもいいので、整理して分かりやすくして」。
+- 前の姿: タブ「オプション機能」に、機械のスイッチ 3 枚（サーバーモード・画面表示・リモートデスクトップ）→ 毎日の自動更新 → 7 分類 33 枚の札が 1 本の縦長の面に並び、状態は色の点だけ。機能の個別の設定は Models・ニュース・AI チーム・OpenCode の設定に分かれていて、札からは行けなかった。
+- 分け方（何をする場所か）: 機能と拡張を、設定のふつうの面（URL を持つ）4 つにした。オプション機能 `/settings/features`（導入する物）／この PC の動き `/settings/machine`（サーバーモード・画面表示・リモートデスクトップ）／拡張機能 `/settings/extensions`／スキル `/settings/skills`。
+- オプション機能の一覧: 先頭に絞り込みの札（状態＝すべて・要対応・更新あり・利用中／分類＝開発・AI の CLI・ランタイム・アプリ・音声・検索・道具。件数つき。要対応・更新ありは、あるときだけ出る）。絞り込みは URL の `?kind=` に持ち、Models・モデルの案内・OpenCode の設定からはその分類へ直接リンクする。札の状態は言葉（要対応・利用中・切）で出す。設定が別の画面にある機能は、札に行き先の名前のリンクを出す（ランタイム → Models の LLM 共通設定、音声 → Models の TTS / ASR、OpenCode の拡張 → OpenCode の設定、AI の CLI → AI チーム、ニュースの画像生成・下ごしらえ → ニュース）。毎日の自動更新は一覧の下へ。分類「拡張アプリ」は「拡張機能」と紛れるので「アプリ（Add-on）」に改名（backend の `CATEGORIES` も）。
+- 要対応の印: 導入済みで壊れている（修復・復旧が要る）機能があると、左の一覧の「機能と拡張」と面の札「オプション機能」にも印が出る（`useFeatureAttention`。一覧と同じ `GET /features` を使い回す）。
+- 前の道: `/settings/features?tab=skills`・`?tab=extensions`・`/settings?extension=…` は新しい面を開く。`#feature-<id>` は絞り込み中でも外して移動する。前の場所（オプション機能の面の末尾）に「前はここにあった設定 → この PC の動き」の案内。検索の目録は、移した 5 項目に `was` を付け、分類ごとの項目 7 件を足した。
+- 採らなかった案: 分類ごとに面を分ける（面が 8 つ以上・320px で札が画面の外・`#feature-<id>` の行き先が分類で変わる）／未導入の機能を畳む（初めて入れるときに 1 手増える）。
+- 設計は `docs/design-settings-ux.md`「機能と拡張の整理（2026-12-20）」。
+- 試験: `frontend/e2e/settings-features-tidy.spec.ts` を追加（4 つの面と前の URL を 1280・320px、絞り込みと `#feature-<id>`、検索から移した項目へ。4 件合格）。行き先を直した既存の spec: server-mode・display-settings・remote-desktop-toggle（`/settings/machine`）、addon-v2-ui（面のリンク）。検証用インスタンスで settings-*・skill-*・server-mode・remote-desktop-toggle・release-bundle-settings・speech-engines・sly-radiance・a11y・display-settings・feature-auto-update・addon-v2-ui・commander の「AI の CLI」を流して合格。backend は test_feature_map・test_cli_features・test_route_map 合格。`npx vite build` 合格。実画面は 1280px と 320px・エキスパート切／入で撮って確かめ、横のはみ出しは 0。
+- 既存の失敗（今回の差分と無関係・未修正）: settings-ux「AI は 5 つのカテゴリ…」（計算の場所に「モデルの共有」の面が増えたのに期待値が古い）、models-settings-ux の 2 件（「コンパニオン機器」が増えたのに期待値が古い）、addon-update（`#feature-opencode` は v1 の id で、もう無い）。
+- 確かめていないこと: 本番（実データ・導入済みの機能が多い状態）での見え方、ダークの配色（撮影はライトだけ）、「要対応」「更新あり」「切」の札が実際に出た状態（検証用インスタンスには該当が無く、コードと型だけで確かめた）、E2E の全体実行。
+
 ## 2026-12-20 Radiance・Sly-Radiance の目録を最新にし、Qwen4-35B-A3B の全段を足す（feat/radiance-qwen4-catalog）
 - 利用者「推論 PC の Radiance・Sly-Radiance も目録を最新に。Qwen4 を Q6 相当で（ゲーム PC は Q6、無理なら Q5・Q4）」。
 - 目録: Radiance の Qwen4 を IQR-V4 の全 15 段（IQ2R 〜 IQ8R・`StillDeadcode/qwen4-35b-a3b-iqr-v4`）にした。ファイル名は `-1215` 付き（旧 4 段の名前は実在せず取得できなかった）、大きさは HF の tree の GiB、PLE（19.07 GiB・ディスクから流す）を除いた VRAM の目安は README の表。IQ6R-S を 32 GB 向けのおすすめにした。IQ8R-RTN の行のファイル名も `-1215` に直した。
