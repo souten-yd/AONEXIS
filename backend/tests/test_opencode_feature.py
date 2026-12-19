@@ -362,6 +362,13 @@ def test_runtime_config_declares_the_window_even_for_the_auto_model(monkeypatch,
         "context": 32768, "output": 16384, "input": fire + provider.OPENCODE_COMPACTION_RESERVED}
     # alias が実在するときはそのモデルの窓。embedding は候補に入れない。
     assert provider._model_limits("Wide")["context"] == 131072
+    # OpenCode の session の参照（controldeck/<alias>）でも、そのモデルの窓（2026-12-19: 128K が 64K と出ていた）。
+    assert provider._model_limits("controldeck/Wide")["context"] == 131072
+    assert provider.model_context_window("controldeck/Wide") == 131072
+    # auto は gateway が起動中のモデルを先に選ぶので、起動中のものがあればその窓（設定した窓を使い切る）。
+    instances[1]["loaded"] = True
+    assert provider._model_limits("auto")["context"] == 131072
+    instances[1].pop("loaded")
     # 共有KVを切っていると ctx_size は slot へ固定配分される。1 request の
     # 取り分はその割り算のあと。総量を宣言すると届く前に転送先が溢れる。
     instances.append(
