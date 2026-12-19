@@ -370,14 +370,25 @@ WAKE_REASONS = {
     "wakeup_disabled": "この機械の Wake-on-LAN が無効のため起こせません（相手の機械で有効にすると、つなぎ直さずに設定から使えます）",
     "unknown": "相手の機械が Wake-on-LAN の可否を判定できませんでした",
     "no_interface": "有線のネットワーク機器が見つからないため、起こせません",
+    # 代理（ControlDeckNode 0.5.0 の network.wake_issue）の符号
+    "no_nic": "ネットワーク機器が見つからないため、起こせません",
+    "no_carrier": "有線の口はありますが、ケーブルがつながっていません。有線をつなぐと自動で使えます",
+    "wol_unsupported": "この機械のネットワーク機器は Wake-on-LAN に対応していません",
     "network_not_reported": "この代理は電源の情報を送りません（代理を更新すると自動で入ります）",
     "invalid": "送られてきた電源の情報が正しくないため、電源は空で登録しました（詳細から手で入れられます）",
 }
 
 
 def _tri(value: Any) -> Any:
-    """true / false / "unknown" だけにする。"""
-    return value if isinstance(value, bool) else _UNKNOWN
+    """true / false / "unknown" だけにする。代理は logind の値（yes・no・challenge・na）を送る。challenge は認証が要る＝遠隔からは使えない扱い。"""
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text == "yes":
+        return True
+    if text in ("no", "na", "challenge"):
+        return False
+    return _UNKNOWN
 
 
 def sanitize_network(raw: Any) -> dict | None:
@@ -395,12 +406,14 @@ def sanitize_network(raw: Any) -> dict | None:
     pref_out = None
     if isinstance(pref, dict) and pref.get("mac"):
         pref_out = {"interface": str(pref.get("interface") or "")[:32], "mac": str(pref.get("mac") or "")[:20], "broadcast": str(pref.get("broadcast") or "")[:20]}
-    reason = str(raw.get("preferred_wake_reason") or raw.get("wake_reason") or (pref.get("reason") if isinstance(pref, dict) else "") or "")[:40]
+    # 約束の名前は wake_issue（ControlDeckNode 0.5.0）。ほかの名前は古い形の読み替え
+    reason = str(raw.get("wake_issue") or raw.get("preferred_wake_reason") or raw.get("wake_reason")
+                 or (pref.get("reason") if isinstance(pref, dict) else "") or "")[:40]
     power = raw.get("power") if isinstance(raw.get("power"), dict) else {}
     ts = str(raw.get("tailscale_ipv4") or "")[:40]
     return {"interfaces": ifaces, "tailscale_ipv4": ts, "preferred_wake": pref_out, "wake_reason": reason,
             "power": {"can_suspend": _tri(power.get("can_suspend")), "can_poweroff": _tri(power.get("can_poweroff")),
-                      "can_reboot": _tri(power.get("can_reboot")), "mem_sleep": str(power.get("mem_sleep") or "")[:30]}}
+                      "can_reboot": _tri(power.get("can_reboot")), "mem_sleep": str(power.get("sleep_type") or power.get("mem_sleep") or "")[:30]}}
 
 
 def _ipv4_of(value: str) -> str:

@@ -366,3 +366,21 @@ def test_api_flow_and_audit_has_no_secrets(admin_client, agent):
     with SessionLocal() as db:
         text = " ".join(f"{r.action} {r.metadata_json}" for r in db.query(AuditLog).filter(AuditLog.action.like("inference_node.pair%")).all())
     assert "pair_start" in text and "pair_confirm" in text and NEW_KEY not in text and "654321" not in text
+
+
+# 代理の約束の見本（ControlDeckNode の tests/contract_examples.json の写し）の network を、そのまま読めること。
+# 根拠: 2026-12-19 に代理 0.5.0 の実際の名前（wake_issue・sleep_type・logind の yes/no）と、ControlDeck 側の読み方が食い違っていた。
+def test_sanitize_network_reads_agent_contract_example():
+    import json
+    from pathlib import Path
+    from app.models_mgmt import node_pair
+    ex = json.loads((Path(__file__).parent / "fixtures" / "node_agent_contract.json").read_text(encoding="utf-8"))
+    net = node_pair.sanitize_network(ex["pair_ok"]["network"])
+    assert net["preferred_wake"]["mac"] == ex["pair_ok"]["network"]["preferred_wake"]["mac"]
+    assert net["power"]["can_suspend"] is True and net["power"]["can_poweroff"] is True
+    assert net["power"]["mem_sleep"] == "deep"
+    for code in ex["network_wake_issues"]:
+        assert code in node_pair.WAKE_REASONS, f"代理の wake_issue の符号 {code} に、画面の説明がありません"
+    raw = dict(ex["pair_ok"]["network"], preferred_wake=None, wake_issue="no_carrier", power={"can_suspend": "challenge"})
+    net2 = node_pair.sanitize_network(raw)
+    assert net2["wake_reason"] == "no_carrier" and net2["power"]["can_suspend"] is False
