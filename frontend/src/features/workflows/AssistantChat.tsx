@@ -1175,7 +1175,7 @@ export default function AssistantChat() {
     staleTime: 60_000,
   });
   const permissionMode: PermissionMode = permissionModeData?.mode ?? "auto";
-  // 更新・再起動で中断した回を自動で再開するか（利用者ごとの既定。サーバーに保存する。既定は入）
+  // 更新・再起動で中断した回に再開確認を表示するか（利用者ごとの設定。自動実行はしない）
   const { data: autoResumeData } = useQuery({
     queryKey: ["chat-auto-resume"],
     queryFn: () => api<{ enabled: boolean }>("/chat/auto-resume"),
@@ -2259,8 +2259,8 @@ export default function AssistantChat() {
               <label className="flex min-h-11 min-w-0 items-center gap-2">
                 <input type="checkbox" checked={autoResumeOn} onChange={(e) => void changeAutoResume(e.target.checked)} className="h-5 w-5 shrink-0" />
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">更新・再起動の後に自動で再開する</span>
-                  <span className="block text-zinc-500 dark:text-zinc-400">止まった作業を続きから再開します。書き換えの途中だったときは確認します（全会話の設定）。</span>
+                  <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">中断した作業に再開の確認を表示する</span>
+                  <span className="block text-zinc-500 dark:text-zinc-400">再開できる中断が見つかったら確認を表示します。自動では再開しません（全会話の設定）。</span>
                 </span>
               </label>
             </div>

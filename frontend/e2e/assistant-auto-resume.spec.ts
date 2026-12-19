@@ -1,4 +1,4 @@
-// 目的: AI アシスタントの上部の設定に「更新・再起動の後に自動で再開する」のスイッチがあり、切り替えがサーバーへ保存されること。
+// 目的: AI アシスタントの上部の設定に「中断した作業に再開の確認を表示する」のスイッチがあり、切り替えがサーバーへ保存されること。
 //       再起動で中断して自動で再開した回に「更新のため中断 → 自動で再開しました」の印が出ること。副作用の途中で止めた回は
 //       「止まりました。再開しますか」と確認を待ち、押すと再開の API を呼ぶこと。320px と PC 幅ではみ出さないこと。
 // 根拠: 2026-12-19 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、上部の設定で選べるように」。
@@ -16,6 +16,7 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
     const calls: string[] = [];
+    const resumeBodies: unknown[] = [];
     let enabled = true;
     await page.route(/\/api\/v1\/chat\/auto-resume$/, (route) => {
       const req = route.request();
@@ -35,6 +36,8 @@ for (const width of [320, 1280]) {
       ] } }));
     await page.route(/\/api\/v1\/chat\/conversations\/r1\/resume-turn$/, (route) => {
       calls.push("POST resume-turn");
+      expect(route.request().method()).toBe("POST");
+      resumeBodies.push(route.request().postDataJSON());
       return route.fulfill({ status: 201, json: { assistant_message_id: "a3", job_id: "j3", status: "generating" } });
     });
     await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, (ws) => {
@@ -54,6 +57,8 @@ for (const width of [320, 1280]) {
     const box = setting.getByRole("checkbox");
     await firstRead;      // 最初の読み込みが済んでから操作する（途中の返事で切り替えが戻らないように）
     await expect(box).toBeChecked();
+    await expect(box).toHaveAccessibleName(/中断した作業に再開の確認を表示する/);
+    await expect(setting).toContainText("自動では再開しません");
     await box.click();
     await expect(box).not.toBeChecked();
     await expect.poll(() => calls).toContain("PUT false");
@@ -64,7 +69,8 @@ for (const width of [320, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
     await shell.getByRole("button", { name: "AI設定を閉じる" }).click();
+    expect(calls).not.toContain("POST resume-turn");
     await card.getByRole("button", { name: "再開する" }).click();
-    await expect.poll(() => calls).toContain("POST resume-turn");
+    await expect.poll(() => resumeBodies).toEqual([{ message_id: "a2" }]);
   });
 }
