@@ -57,7 +57,7 @@ def comparison_view(table: dict | None, sources: list[dict]) -> dict | None:
             known = bool(c.get("source_key")) and c.get("value") != rcmp.UNKNOWN
             if not known:
                 unknown += 1
-                cells[attr["name"]] = {"unknown": True}
+                cells[attr["name"]] = {"unknown": True, "note": str(c.get("note") or "")}
                 continue
             cells[attr["name"]] = {"value": str(c.get("value") or ""), "unit": str(c.get("unit") or ""), "as_of": str(c.get("as_of") or ""),
                                    "quote": str(c.get("quote") or ""), **_cite(c["source_key"], index, sources)}

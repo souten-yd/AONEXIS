@@ -149,7 +149,14 @@ JUDGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["v
                                "reason": {"type": "string", "maxLength": 300}}}
 
 
-async def _ask(complete: Complete, system: str, user: str, name: str, schema: dict, max_tokens: int = 1500) -> dict:
+# 照合の返事の枠。OpenRouter の DeepSeek は思考を切れず、思考で 1,000 トークン以上を使うことがある。2026-12-19 の実測: 700 では
+# 実際の主張・出典 8 件のうち 3 件が空の返事（finish=length）になり、やり直しも同じ枠で空になって LLM なしの判定へ落ちた（4000 でも 1 件が空）。
+# 枠は上限であり、使った分だけの費用・時間（手元のモデルは思考を切るので影響しない）
+JUDGE_TOKENS = 8000
+BATCH_BASE_TOKENS = 8000
+
+
+async def _ask(complete: Complete, system: str, user: str, name: str, schema: dict, max_tokens: int = JUDGE_TOKENS) -> dict:
     raw = await complete([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens,
                          response_format={"type": "json_schema", "name": name, "schema": schema, "strict": True})
     return _json(raw)
@@ -294,7 +301,7 @@ async def structure_facts(sources: list[dict], complete: Complete | None, gate: 
                 data = await _ask(complete, "あなたは資料から事実を構造化する器です。本文に書かれたことだけを取り出す。",
                                   "次の本文から、数値を伴う事実を 1 つずつ取り出してください。claim は 1 つの事実、value と unit は数値と単位、"
                                   "conditions は本文にある測定条件（thickness・frequency・method・sample）だけ、quote は本文からの一字一句の引用。"
-                                  "本文に無い条件は入れない。指定 JSON だけを返す。\n\n本文:\n" + text, "fact_extract", FACT_SCHEMA, 2000)
+                                  "本文に無い条件は入れない。指定 JSON だけを返す。\n\n本文:\n" + text, "fact_extract", FACT_SCHEMA, JUDGE_TOKENS)
             llm = []
             for f in data.get("facts", []):
                 if not quote_in(str(f.get("quote", "")), text):
@@ -424,7 +431,7 @@ async def _to_english(text: str, complete: Complete | None, gate: asyncio.Semaph
         async with gate:
             out = await complete([{"role": "system", "content": "You are a precise technical translator."}, {"role": "user", "content":
                 "Translate into English. Keep every number, unit, symbol and proper noun exactly. Output only the translation.\n\n" + text}],
-                max_tokens=300)
+                max_tokens=3000)
         return out.strip()[:600]
     except Exception:
         return ""
@@ -443,12 +450,13 @@ BATCH_SYSTEM = JUDGE_SYSTEM + "複数の主張が番号つきで渡される。�
 FALLBACK_NOTE = "（LLM の呼び出しか JSON が失敗したため LLM なしの判定に落ちた）"
 
 
-async def _ask_retry(complete: Complete, system: str, user: str, name: str, schema: dict, max_tokens: int = 1500) -> dict:
-    """LLM の 1 回の失敗（通信・壊れた JSON）は 1 回だけやり直す。2 回続けて失敗したら例外（呼び出し側が fallback の印を付ける）。"""
+async def _ask_retry(complete: Complete, system: str, user: str, name: str, schema: dict, max_tokens: int = JUDGE_TOKENS) -> dict:
+    """LLM の 1 回の失敗（通信・壊れた JSON）は 1 回だけやり直す。2 回続けて失敗したら例外（呼び出し側が fallback の印を付ける）。
+    やり直しは返事の枠を 2 倍にする（思考を切れないモデルは、思考で枠を使い切って空の返事になる。同じ枠で繰り返しても同じく空になる）。"""
     try:
         return await _ask(complete, system, user, name, schema, max_tokens)
     except Exception:
-        return await _ask(complete, system, user, name, schema, max_tokens)
+        return await _ask(complete, system, user, name, schema, max_tokens * 2)
 
 
 async def _nli(claim: dict, english: str, passages: str, full: str, complete: Complete | None, gate: asyncio.Semaphore):
@@ -461,7 +469,7 @@ async def _nli(claim: dict, english: str, passages: str, full: str, complete: Co
         async with gate:
             data = await _ask_retry(complete, JUDGE_SYSTEM,
                                     f"引用先の本文（抜粋）:\n{passages}\n\n"   # 本文を先に置く（同じ出典の続きの呼び出しでプレフィックスを使い回せる）
-                                    f"主張:\n{text}\n" + (f"（英訳: {english}）\n" if english else "") + "\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, 700)
+                                    f"主張:\n{text}\n" + (f"（英訳: {english}）\n" if english else "") + "\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, JUDGE_TOKENS)
         v = data.get("verdict") if data.get("verdict") in ("supported", "partially_supported", "contradicted", "inferred", "not_found") else "not_found"
         return v, str(data.get("quote", "")), str(data.get("reason", "")), list(data.get("missing_conditions") or []), False
     except Exception:
@@ -638,7 +646,7 @@ async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dic
             data = await _ask_retry(complete, BATCH_SYSTEM,
                                     f"引用先の本文（抜粋）:\n{body}\n\n主張（番号つき）:\n{listing}\n" + (f"（英訳: {english}）\n" if english else "") +
                                     "\n全部の番号の判定を results に入れた指定 JSON だけを返す。",
-                                    "claim_judge_batch", BATCH_SCHEMA, 320 * len(sub) + 300)
+                                    "claim_judge_batch", BATCH_SCHEMA, BATCH_BASE_TOKENS + 320 * len(sub))
         out = {}
         for row in data.get("results") or []:
             try:
@@ -968,6 +976,19 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
     for c in fixed[:20]:
         extra.append({"kind": "contradicted_fixed", "id": c["id"], "detail": c["text"][:120] + "（誤りと判定・直すか削った）"})
     return {"status": status or ("needs_review" if uniq else "passed"), "blockers": uniq[:30], "warnings": extra + warnings}
+
+
+INFRA_BLOCKERS = ("llm_fallback_many",)     # 内容の誤りではなく、検証の道具（LLM の呼び出し）の失敗が多いことを示す blocker
+
+
+def review_banner(blockers: list[dict]) -> str:
+    """報告の冒頭の「要確認」の文。内容の誤りの疑い（誤りと判定・架空の引用・数値の食い違いなど）があるときだけ「重大な誤りの疑い」と書く。
+    blocker が検証の道具の失敗（INFRA_BLOCKERS）だけなら、誤りが見つかったとは書かず、判定が粗い主張がある旨を書く（2026-12-19: 3 問とも
+    blocker は LLM の失敗の多さだけだったのに、冒頭は「重大な誤りの疑い」になった）。"""
+    if any(b["kind"] not in INFRA_BLOCKERS for b in blockers):
+        return "> 要確認: 検証で重大な誤りの疑いが残っています。末尾の「要確認」を確かめるまで結論として使わないでください。\n\n"
+    return ("> 要確認: 検証の LLM の呼び出しが一部失敗し、その主張は語・数値の一致だけの粗い判定のままです（誤りが見つかったわけではありません）。"
+            "末尾の「要確認」の件数を見て、重要な主張は出典で確かめてください。\n\n")
 
 
 def verdict_counts(claims: list[dict]) -> dict:
@@ -1323,7 +1344,7 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     if gate["status"] in ("needs_review", "unverified"):
         block += ["### 要確認（このレポートは確定していません）", ""] + [f"- [{b['kind']}] {b['detail']}" for b in gate["blockers"][:10]] + [""]
         if gate["status"] == "needs_review":
-            out = "> 要確認: 検証で重大な誤りの疑いが残っています。末尾の「要確認」を確かめるまで結論として使わないでください。\n\n" + out
+            out = review_banner(gate["blockers"]) + out
     if gate["warnings"]:
         block += ["足りない根拠・条件:"] + [f"- {w['detail']}（{w['kind']}）" for w in gate["warnings"][:8]] + [""]
     out += "\n".join(block)
