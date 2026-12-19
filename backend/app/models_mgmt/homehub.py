@@ -1,0 +1,186 @@
+"""家のハブ（QnapHomeHub）への接続: SwitchBot が機械の電源ボタンを押して起こす（2026-12-19 利用者）。
+
+- ゲーム用 PC のように Wi-Fi だけの機械は、電源を切った状態から Wake-on-LAN では起こせない。ハブの SwitchBot が電源ボタンを物理的に押せば、
+  切った状態・眠った状態のどちらからも起こせる。起こす処理の流れは node_wake.py（ここは「ハブへの 1 本の通信」だけを持つ）。
+- 設定は 1 つ（宛先 = LAN の http の住所・鍵 hh_…）。data/nodes.json の settings.homehub へ、鍵は暗号化して保存する（画面・API・監査・ログへ出さない）。
+  後で複数にできるよう、設定は id（今は "home" 固定）を持つ。
+- 鍵は「機器と操作を絞った物」（QnapHomeHub の管理画面で作る）。使う API は 3 つだけ:
+  GET /api/devices（保存時に鍵と機器の一覧を確かめる）・POST /api/devices/{id}/power（電源ボタンの短押し）。
+  **forceOff・長押し・on・off・press はどこからも送らない**（電源の操作は power だけ。眠らせる・切るは代理の機能）。
+- 通信は nodes.http_client（loopback 以外は egress の guarded_client＝設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ・リダイレクトは辿らない）。
+  宛先は保存の前に nodes.validate_base_url で検査する。
+- 失敗は日本語で返す: 401 鍵が違う・403 許していない操作・429 誤りが続いて一時停止・つながらない・時間切れ。
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from app.models_mgmt import nodes
+
+logger = logging.getLogger("control_deck.models.homehub")
+
+HUB_ID = "home"                      # 今は 1 つだけ（設定は id を持つので、後で増やせる）
+SETTING = "homehub"
+KEY_RE = re.compile(r"^hh_[A-Za-z0-9_\-]{8,200}$")
+TIMEOUT_S = 8.0
+POWER_ACTION = "power"               # 送ってよい操作はこれだけ（forceOff・on・off・press は使わない）
+
+
+class HubError(ValueError):
+    """ハブとの通信の失敗（message は利用者向けの日本語。鍵の値は入れない）。"""
+
+    def __init__(self, message: str, *, code: str = "error", status: int = 502) -> None:
+        super().__init__(message)
+        self.message, self.code, self.status = message, code, status
+
+
+def _stored() -> dict:
+    return nodes.raw_setting(SETTING)
+
+
+def configured() -> bool:
+    cfg = _stored()
+    return bool(cfg.get("base_url") and cfg.get("key"))
+
+
+def _key(cfg: dict) -> str:
+    from app.security.crypto import decrypt_text
+
+    token = str(cfg.get("key") or "")
+    if not token:
+        return ""
+    try:
+        return decrypt_text(token)
+    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし
+        return ""
+
+
+def normalize_devices(raw: Any) -> list[dict]:
+    """GET /api/devices の応答から、使う項目だけを取り出す（id・name・deviceType・mode・controlProfile・actions）。"""
+    items = raw.get("devices") if isinstance(raw, dict) else raw
+    out: list[dict] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        device_id = str(item.get("id") or "").strip()
+        if not nodes._DEVICE_ID_RE.match(device_id):  # noqa: SLF001 - 機器の id の形の検査は 1 か所（normalize_power と同じ）
+            continue
+        actions = item.get("actions")
+        out.append({
+            "id": device_id, "name": str(item.get("name") or device_id)[:80],
+            "deviceType": str(item.get("deviceType") or "")[:40], "mode": str(item.get("mode") or "")[:40],
+            "controlProfile": str(item.get("controlProfile") or "")[:40],
+            "actions": [str(a)[:20] for a in actions][:12] if isinstance(actions, list) else [],
+        })
+    return out
+
+
+def view() -> dict:
+    """画面・API へ返す形。鍵の値は返さない（has_key だけ）。"""
+    cfg = _stored()
+    devices = cfg.get("devices") if isinstance(cfg.get("devices"), list) else []
+    return {"id": HUB_ID, "connected": configured(), "base_url": str(cfg.get("base_url") or ""), "has_key": bool(cfg.get("key")),
+            "devices": devices, "checked_at": str(cfg.get("checked_at") or "")}
+
+
+def _explain(status: int) -> HubError:
+    if status == 401:
+        return HubError("ハブの鍵が違います。QnapHomeHub の管理画面で作った鍵（hh_…）を確かめてください", code="unauthorized", status=422)
+    if status == 403:
+        return HubError("この鍵では許されていない操作です。QnapHomeHub の管理画面で、その機器の電源（power）の操作を許した鍵を作ってください",
+                        code="forbidden", status=422)
+    if status == 429:
+        return HubError("鍵の誤りが続いたため、QnapHomeHub が一時的に受け付けません（10 分ほど待ってからやり直してください）",
+                        code="rate_limited", status=429)
+    if status == 404:
+        return HubError("ハブにその機器がありません（機器の選び直しが要ります）", code="not_found", status=422)
+    return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="hub_error")
+
+
+async def _request(method: str, base_url: str, key: str, path: str) -> Any:
+    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。"""
+    url = base_url.rstrip("/") + path
+    try:
+        async with nodes.http_client({}, base_url, timeout=TIMEOUT_S) as client:
+            response = await client.request(method, url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    except httpx.TimeoutException as exc:
+        raise HubError("ハブの応答がありません（時間切れ）", code="timeout") from exc
+    except httpx.HTTPError as exc:
+        # 例外の文には宛先が入ることがあるが、鍵は入らない（ヘッダーは出さない）。種類だけ記録する
+        logger.info("ハブへつながりません: %s", exc.__class__.__name__)
+        raise HubError("ハブへつながりません（宛先・LAN・egress.lan_allowed_hosts を確かめてください）", code="unreachable") from exc
+    if response.status_code >= 400:
+        raise _explain(response.status_code)
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+async def connect(base_url: str, key: str) -> dict:
+    """宛先と鍵を確かめて（GET /api/devices）保存する。確かめに通らなければ保存しない。"""
+    text = str(base_url or "").strip().rstrip("/")
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        root = nodes.validate_base_url(text)
+    except ValueError as exc:
+        raise HubError(str(exc), code="bad_url", status=422) from exc
+    token = str(key or "").strip()
+    if not KEY_RE.match(token):
+        raise HubError("鍵は hh_ で始まる文字列です（QnapHomeHub の管理画面で作った鍵を貼ってください）", code="bad_key", status=422)
+    devices = normalize_devices(await _request("GET", root, token, "/api/devices"))
+    from app.security.crypto import encrypt_text
+
+    nodes.put_raw_setting(SETTING, {"id": HUB_ID, "base_url": root, "key": encrypt_text(token), "devices": devices,
+                                    "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    return view()
+
+
+async def refresh() -> dict:
+    """保存した鍵で機器の一覧を読み直す（画面の「確かめる」）。"""
+    cfg = _stored()
+    if not configured():
+        raise HubError("家のハブがつながっていません", code="not_configured", status=422)
+    devices = normalize_devices(await _request("GET", str(cfg["base_url"]), _key(cfg), "/api/devices"))
+    nodes.put_raw_setting(SETTING, {**cfg, "devices": devices, "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    return view()
+
+
+def disconnect() -> None:
+    nodes.put_raw_setting(SETTING, None)
+
+
+async def press_power(device_id: str) -> None:
+    """機器の電源ボタンを短押しする（POST /api/devices/{id}/power を 1 本だけ。再送しない）。失敗は HubError。"""
+    cfg = _stored()
+    if not configured():
+        raise HubError("家のハブがつながっていません（設定の「別の機械」でハブをつないでください）", code="not_configured", status=422)
+    if not nodes._DEVICE_ID_RE.match(str(device_id or "")):  # noqa: SLF001
+        raise HubError("ハブの機器の指定が正しくありません", code="bad_device", status=422)
+    await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}")
+
+
+def suggest(machine_name: str, devices: list[dict]) -> str:
+    """機械の名前に似た機器の id（無ければ空）。電源の操作（power）を持つ機器だけ。名前の一致 → 名前を含む、の順。"""
+    def norm(text: str) -> str:
+        return re.sub(r"[\s_\-]+", "", str(text or "").lower())
+
+    want = norm(machine_name)
+    if not want:
+        return ""
+    cands = [d for d in devices if "power" in (d.get("actions") or [])]
+    for d in cands:
+        if norm(d["name"]) == want or norm(d["id"]) == want:
+            return d["id"]
+    for d in cands:
+        name = norm(d["name"])
+        if name and (name in want or want in name):
+            return d["id"]
+    return ""

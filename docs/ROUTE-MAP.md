@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 205 本、ノード: 58 個
+- ルート: 206 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1336 件: 合格 1336・既知の不合格 0・新しい不合格 0
+- 検査 1344 件: 合格 1344・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,11 +18,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 27 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 531 | 0 | 0 |
+| `guard` | 536 | 0 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
-| `owner_exists` | 652 | 0 | 0 |
+| `owner_exists` | 655 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -111,7 +111,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（43 本）
+### LLM（ゲートウェイ・ローカル・外部）（44 本）
 
 ```mermaid
 flowchart LR
@@ -139,6 +139,7 @@ flowchart LR
   news_hub["Noesis"]
   inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
   model_files["モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体）"]
+  home_hub["家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物）"]
   runpod["RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"]
   mcp["ControlDeck の MCP サーバー"]
   openrouter["外部 LLM（OpenRouter ほか）"]
@@ -172,6 +173,7 @@ flowchart LR
   inference_nodes -->|"model-share-http (api)"| model_files
   frontend -->|"model-share-settings (api)"| model_files
   backend -->|"llm-node-wake (egress)"| inference_nodes
+  backend -->|"llm-node-homehub (egress)"| home_hub
   frontend -->|"llm-node-registry (api)"| inference_nodes
   gateway -->|"runpod-inference (gateway)"| runpod
   gateway -->|"runpod-auto (gateway)"| runpod
@@ -219,6 +221,7 @@ flowchart LR
 | `model-share-http` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | api | 推論ノード（ゲーム用 PC など）が、推論 PC のモデルのフォルダを借りる（GET /models.json・/files/<根>/<相対>・/sha256/<根>/<相対>。Range・HEAD 対応）。別プロセスの小さな HTTP サーバー（既定 8789・systemd --user の control-deck-model-share・既定は止まっている） | `peer_allowlist` `path_check` `audit` | `backend/app/model_share/server.py`<br>`backend/app/model_share/policy.py`<br>`backend/app/model_share/auditlog.py` | 認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.68.0/22・Tailscale。外れたら応答せず閉じる）と、出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない） |
 | `model-share-settings` | 画面（frontend / React） | モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | api | モデルの共有の設定（Settings › AI › モデルの共有）: 入・切（systemd --user の start・stop）・根・除外・接続元・口・フォルダごとの公開と非公開（GET・PATCH /api/v1/model-share・POST /folders） | `auth` `audit` `path_check` | `backend/app/model_share/api.py`<br>`backend/app/model_share/policy.py`<br>`backend/app/model_share/settings.py` | settings.manage だけ。設定は data/model-share/settings.json（config.yaml の model_share を上書き）。サーバーは要求のたびに読み直すので、根・除外・フォルダの公開は再起動なしで効く。根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・ControlDeck の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す |
 | `llm-node-wake` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | 寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし） | `approval` `audit` `ssrf_guard` | `backend/app/models_mgmt/node_wake.py`<br>`backend/app/models_mgmt/node_router.py` | 送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す |
+| `llm-node-homehub` | backend（FastAPI） | 家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物） | egress | 別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し） | `approval` `audit` `auth` `no_secrets` `ssrf_guard` | `backend/app/models_mgmt/homehub.py`<br>`backend/app/models_mgmt/node_wake.py`<br>`backend/app/models_mgmt/nodes_api.py` | 宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で保存の前に検査し、通信は nodes.http_client（egress.guarded_client・リダイレクトは辿らない）。鍵（hh_…）は暗号化して data/nodes.json の settings へ保存し、返さない・監査・ログに出さない。送る操作は power だけ（forceOff・長押し・on・off・press は送らない）。押す前に機械が応答しないことを確かめ（応答していれば押さない）、押すのは 1 回だけ（起きなくても押し直さない。失敗として出来事と通知に出す）。WoL と両方あるときの順は power.wake_order（既定 homehub が先）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能 |
 | `llm-node-registry` | 画面（frontend / React） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | api | 推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」） | `auth` `audit` `no_secrets` `ssrf_guard` | `backend/app/models_mgmt/nodes_api.py`<br>`backend/app/models_mgmt/nodes.py` | settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形） |
 | `runpod-inference` | LLM ゲートウェイ（/api/v1/llm/v1） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | gateway | RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る | `confidential` `local_only` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/runpod.py`<br>`backend/app/models_mgmt/node_router.py`<br>`backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/gateway.py` | 公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない。Pod の宛先は「ControlDeck が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る |
 | `runpod-auto` | LLM ゲートウェイ（/api/v1/llm/v1） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | gateway | 仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から | `confidential` `local_only` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/runpod_auto.py`<br>`backend/app/models_mgmt/runpod_lifecycle.py`<br>`backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/node_router.py`<br>`backend/app/models_mgmt/runpod.py` | 要求が自分で区分（ヘッダ x-control-deck-data-class）を public・open・dev と名乗るときだけ。区分を付けない経路（OpenCode・アシスタント・外部のクライアント）は「分からない」として RunPod へ回さず 403（決まり「分からない区分は断る」）。守る区分を名乗る要求は機密と同じく手元だけ。費用の守り（1 日の上限・同時の Pod 数・お任せの設定）は prepare の中で必ず通る。準備の間は「起動中」。Pod は idle_stop_min で止めて削除・借りた期限（見込みの 1.5 倍＋15 分）を過ぎても削除・推論の最中は止めない。Serverless は worker 0 なので endpoint は残す |
@@ -804,6 +807,7 @@ flowchart LR
 | `inference_nodes` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） |
 | `runpod` | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） |
 | `model_files` | モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） |
+| `home_hub` | 家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物） |
 | `steam_node` | ノードの代理（SteamOS のゲーム用 PC。別のリポジトリ souten-yd/ControlDeckNode。ゲーム中は busy を返し、推論を中断して GPU を空ける） |
 | `openrouter` | 外部 LLM（OpenRouter ほか） |
 | `assistant` | AI アシスタント（チャット） |

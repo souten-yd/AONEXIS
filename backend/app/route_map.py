@@ -137,6 +137,7 @@ NODES: tuple[Node, ...] = (
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
     Node("runpod", "RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"),
     Node("model_files", "モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体）"),
+    Node("home_hub", "家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物）"),
     Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。別のリポジトリ souten-yd/ControlDeckNode。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
@@ -472,6 +473,13 @@ ROUTES: tuple[Route, ...] = (
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
           "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
+    Route("llm-node-homehub", "backend", "home_hub", "egress",
+          "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
+          ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",
+          "宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で保存の前に検査し、通信は nodes.http_client（egress.guarded_client・リダイレクトは辿らない）。"
+          "鍵（hh_…）は暗号化して data/nodes.json の settings へ保存し、返さない・監査・ログに出さない。送る操作は power だけ（forceOff・長押し・on・off・press は送らない）。"
+          "押す前に機械が応答しないことを確かめ（応答していれば押さない）、押すのは 1 回だけ（起きなくても押し直さない。失敗として出来事と通知に出す）。"
+          "WoL と両方あるときの順は power.wake_order（既定 homehub が先）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
           "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",

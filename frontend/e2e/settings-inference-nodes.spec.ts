@@ -60,7 +60,7 @@ for (const width of [1280, 320]) {
     await page.getByLabel("名前").fill(name);
     await page.getByLabel("宛先（OpenAI 互換）").fill(`http://127.0.0.1:${58000 + (width % 100)}/v1`);
     await page.getByLabel("鍵（Bearer）").fill("k-wol");
-    await page.getByRole("checkbox", { name: "Wake-on-LAN" }).click();
+    await page.getByLabel("起こし方").selectOption("wol");
     await page.getByLabel("MAC アドレス").fill("aa:bb:cc:dd:ee:ff");
     await page.getByLabel("送り先（broadcast）").fill("8.8.8.8");           // 外の宛先は断る
     await page.getByRole("button", { name: "登録して確かめる" }).click();
@@ -161,3 +161,98 @@ test("Settings: 電源の情報が無い・使えないときの理由（320px�
   expect(overflow).toBeLessThanOrEqual(0);
   await page.screenshot({ path: "test-results/settings-nodes-pair-old-agent-320.png", fullPage: true });
 });
+
+/** 家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19 利用者「ゲーム用 PC は WoL では切った状態から起こせない」）。
+ *  エキスパート: ハブをつなぐ（宛先と鍵・鍵は画面に出ない）→ 機械の起こし方で「家のハブ」を選び、機器を選んで保存。
+ *  普段の画面: 6 桁でつないだ後の完了の画面に、推しの機器を初期値に「SwitchBot で起こす」の選択が出る（ハブが未接続なら案内だけ）。
+ *  API は page.route の模擬（本物のハブ・SwitchBot へは何も送らない）。1280px と 320px で横にはみ出さない。 */
+for (const width of [1280, 320]) {
+  test(`Settings: 家のハブ（SwitchBot）で起こす（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await establishSession(page, context);
+    const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+    const secret = "hh_SECRET0123456789abcdef";
+    const devices = [
+      { id: "SteamMachine", name: "SteamMachine", deviceType: "Bot", mode: "press", controlProfile: "pc-power", actions: ["power", "press"] },
+      { id: "lamp", name: "照明", deviceType: "Plug", mode: "", controlProfile: "", actions: ["on", "off"] },
+    ];
+    let hub: unknown = { id: "home", connected: false, base_url: "", has_key: false, devices: [], checked_at: "" };
+    let hubBody: unknown = null; let patched: unknown = null;
+    const power = { wake: "none", mac_address: "", broadcast: "", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: false, idle_suspend_min: 20, homehub_device: "", wake_order: "homehub_first" };
+    let node: Record<string, unknown> = { id: "steam", name: "SteamMachine", base_url: "https://100.64.0.5:8791/v1", kind: "linux", trust: "external", effective_trust: "external",
+      trust_reason: "", on_demand: true, status: "asleep", power, models: [], slots: 0, slots_total: 1, slots_busy: 0, has_key: true, enabled: true, secure_transport: true, latency_ms: null };
+    const local = { id: "local", name: "この機械", kind: "linux", trust: "local", effective_trust: "local", status: "up", power, models: [], slots: 0, slots_total: 1, slots_busy: 0, has_key: false, enabled: true, base_url: "", on_demand: false, secure_transport: true, latency_ms: null };
+    await page.route("**/api/v1/inference-nodes", (r) => r.request().method() === "GET"
+      ? r.fulfill(body({ local, nodes: [node], settings: { chat_main_node: "" }, decisions: [], homehub: hub })) : r.fallback());
+    await page.route("**/api/v1/inference-nodes/homehub", (r) => { hubBody = r.request().postDataJSON();
+      hub = { id: "home", connected: true, base_url: "http://192.168.68.57:8787", has_key: true, devices, checked_at: "2026-12-19T22:00:00" }; r.fulfill(body(hub)); });
+    await page.route("**/api/v1/inference-nodes/steam", (r) => { patched = r.request().postDataJSON(); node = { ...node, power: { ...power, ...(patched as { power: object }).power } }; r.fulfill(body(node)); });
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "1"));
+    await page.goto("/settings/nodes");
+    const card = page.getByTestId("homehub-card");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("つなぐと、機械の起こし方に");
+    await page.getByLabel("ハブの宛先").fill("http://192.168.68.57:8787");
+    await page.getByLabel("ハブの鍵（hh_…）").fill(secret);
+    await page.screenshot({ path: `test-results/settings-nodes-hub-form-${width}.png`, fullPage: true });
+    await page.getByRole("button", { name: "つないで確かめる" }).click();
+    await expect(page.getByTestId("homehub-status")).toContainText("SteamMachine");
+    expect(hubBody).toEqual({ base_url: "http://192.168.68.57:8787", api_key: secret });
+    await expect(page.getByText(secret)).toHaveCount(0);                              // 鍵は画面に残らない
+    await expect(page.getByTestId("homehub-status")).not.toContainText("照明");        // 電源を押せない機器は選択に出さない
+    const row = page.locator("li", { hasText: "SteamMachine" }).first();
+    await row.getByLabel("起こし方").selectOption("homehub");
+    await row.getByLabel("ハブの機器").selectOption("SteamMachine");
+    await expect(row.getByRole("option", { name: "照明" })).toHaveCount(0);
+    await page.screenshot({ path: `test-results/settings-nodes-hub-wake-${width}.png`, fullPage: true });
+    await row.getByRole("button", { name: "電源の設定を保存" }).click();
+    await expect.poll(() => patched).toMatchObject({ power: { wake: "homehub", homehub_device: "SteamMachine" } });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+
+  test(`Settings: つないだ後に SwitchBot で起こす（${width}px・普段の画面）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await establishSession(page, context);
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
+    const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+    const power = { wake: "none", mac_address: "", broadcast: "", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: false, idle_suspend_min: 20 };
+    const devices = [{ id: "lamp", name: "照明", deviceType: "Plug", mode: "", controlProfile: "", actions: ["on", "off"] },
+      { id: "SteamMachine", name: "SteamMachine", deviceType: "Bot", mode: "press", controlProfile: "pc-power", actions: ["power", "press"] }];
+    for (const connected of [false, true]) {
+      await page.unroute("**/api/v1/inference-nodes").catch(() => undefined);
+      const local = { id: "local", name: "この機械", kind: "linux", trust: "local", effective_trust: "local", status: "up", power, models: [], slots: 0, slots_total: 1, slots_busy: 0, has_key: false, enabled: true, base_url: "", on_demand: false, secure_transport: true, latency_ms: null };
+      const hub = { id: "home", connected, base_url: connected ? "http://192.168.68.57:8787" : "", has_key: connected, devices: connected ? devices : [], checked_at: "" };
+      await page.route("**/api/v1/inference-nodes", (r) => r.fulfill(body({ local, nodes: [], settings: { chat_main_node: "" }, decisions: [], homehub: hub })));
+      await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({
+        found: [{ host: "100.64.0.5", label: "pc", name: "SteamMachine", kind: "linux", profile: "steamos", version: "0.5.0", pairing_open: true, registered: false }], skipped: [], tailscale: "ok", tried: 1 })));
+      await page.route("**/api/v1/inference-nodes/pair/start", (r) => r.fulfill(body({ pending_id: "p1", fingerprint: "AB:CD:EF:01:23:45:67:89", name: "SteamMachine", kind: "linux", profile: "steamos", version: "0.5.0", expires_in: 600, network_reported: true })));
+      const node = { id: "steam", name: "SteamMachine", base_url: "https://100.64.0.5:8791/v1", kind: "linux", trust: "external", on_demand: true, status: "up", power, pair_auto: { fields: ["name"], wake: "none", wake_interface: "", wake_reason: "no_interface", wake_reason_text: "Wi-Fi だけの機械です", network_reported: true },
+        models: [], slots: 0, has_key: true, enabled: true, homehub_suggest: connected ? "SteamMachine" : "" };
+      await page.route("**/api/v1/inference-nodes/pair/confirm", (r) => r.fulfill(body(node)));
+      let patched: unknown = null;
+      await page.route("**/api/v1/inference-nodes/steam", (r) => { patched = r.request().postDataJSON(); r.fulfill(body({ ...node, power: { ...power, wake: "homehub", homehub_device: "SteamMachine" } })); });
+      await page.goto("/settings/nodes");
+      await page.getByRole("button", { name: "機械を追加" }).click();
+      await page.getByRole("button", { name: /SteamMachine/ }).click();
+      await page.getByLabel("つなぐ番号").fill("123456");
+      await page.getByRole("button", { name: "相手の画面と同じ" }).click();
+      if (!connected) {
+        await expect(page.getByTestId("pair-hub-hint")).toContainText("家のハブをつなぐと、電源を切った状態からも起こせます");
+        await page.screenshot({ path: `test-results/settings-nodes-pair-hub-hint-${width}.png`, fullPage: true });
+      } else {
+        const select = page.getByLabel("SwitchBot で起こす（電源を切った状態からも起こせます）");
+        await expect(select).toHaveValue("SteamMachine");                                // 推しの機器が初期値
+        await expect(select.locator("option", { hasText: "照明" })).toHaveCount(0);
+        await page.screenshot({ path: `test-results/settings-nodes-pair-hub-select-${width}.png`, fullPage: true });
+        await page.getByRole("button", { name: "SwitchBot で起こす", exact: true }).click();
+        await expect.poll(() => patched).toEqual({ power: { wake: "homehub", homehub_device: "SteamMachine" } });
+        await expect(page.getByTestId("pair-hub-set")).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+      }
+    }
+  });
+}
