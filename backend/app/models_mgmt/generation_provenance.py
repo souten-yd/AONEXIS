@@ -136,3 +136,15 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None = None) -> dic
                 'model_ref': current.model_ref, 'runtime_ref': _digest([pid, started, argv, current.model_ref])}
     except (OSError, KeyError, ValueError, TypeError, RuntimeError, psutil.Error) as exc:
         raise AITargetUnavailable('local generation provenance is unavailable') from exc
+
+
+NODE_REVISION_KIND = 'hand_node_v1'
+
+
+def node_proof(node_id: str, model: str) -> dict[str, str]:
+    """「この PC では動かさない」のモデルを別の機械（手元のノード）が答えたときの来歴。
+    この PC のプロセスを調べられないので、どのノードのどのモデル名が答えたか（登録の事実）だけを示す。重みの同一性は示さない。
+    手元でないノード（外部）は node_router が守る資料の要求では候補にしないので、ここへは手元のノードしか来ない。"""
+    ref = _digest([NODE_REVISION_KIND, node_id, model])
+    return {'execution_policy': 'local_only', 'revision_kind': NODE_REVISION_KIND, 'model_ref': ref,
+            'runtime_ref': _digest([ref, 'node'])}

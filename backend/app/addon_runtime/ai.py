@@ -212,12 +212,42 @@ async def _complete_via_server_gateway(target, runtime_request: RuntimeChatReque
     return content, proof
 
 
+async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, request: Request) -> tuple[str, dict[str, str] | None]:
+    """「この PC では動かさない」（models_mgmt/node_only.py）のモデル: この PC の受け入れ・起動を通さず、ゲートウェイと同じ振り分け
+    （node_router）で別の機械のノードへ送る。ノードが使えなければ 503 + Retry-After（HTTPException のまま通す。この PC へは落とさない）。
+    守る資料（local_only）は手元のノードだけ。来歴は node_proof（どのノードが答えたか）。"""
+    from app.models_mgmt import gateway as llm_gateway
+    from app.models_mgmt import node_router
+
+    confidential = bool(runtime_request.local_only or runtime_request.confidential)
+    payload = provider_for_base_url(llm_gateway.base_url())._payload(runtime_request, stream=False)  # noqa: SLF001 - ゲートウェイ宛と同じ本文の形
+    payload["model"] = target.model
+    plan = await node_router.plan_with_wake(target.model, "batch", confidential, "")
+    plan = await node_router.guard_external(request, payload, plan)
+    response = await node_router.dispatch(request, payload, plan or [], confidential=confidential)
+    if response is None:        # node_only なら plan に手元の機械は入らない。入ったら設計の誤り（この PC へは落とさない）
+        raise HTTPException(status_code=503, detail="別の機械のノードが使えません（この PC へは回しません）", headers={"Retry-After": "30"})
+    try:
+        if response.status_code >= 300:
+            raise RuntimeProviderError(f"ノードがエラーを返しました（{response.status_code}）")
+        body = json.loads(response.body)
+        content = str(body["choices"][0]["message"].get("content") or "")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise RuntimeProviderError("ノードの応答の形式が不正です") from exc
+    chosen = str(getattr(request.state, "node_chosen", "") or "")
+    return content, generation_provenance.node_proof(chosen, target.model) if chosen else None
+
+
 async def _complete_with_host_admission(
     target,
     runtime_request: RuntimeChatRequest,
     request: Request,
     require_provenance: bool = False,
 ) -> tuple[str, dict[str, str] | None]:
+    from app.models_mgmt import node_only
+
+    if node_only.is_on(target.model):
+        return await _complete_via_nodes(target, runtime_request, request)
     selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
@@ -309,6 +339,15 @@ async def _stream_with_host_admission(
     caller disconnects/cancels or the provider finishes. Add-ons never receive
     provider/model identity or a raw provider credential.
     """
+    from app.models_mgmt import node_only
+
+    if node_only.is_on(target.model):
+        # 別の機械のノードへは 1 回の応答として受け、1 つの塊で返す（ノードのストリームを中継する道は Add-on 用 AI には無い）
+        content, proof = await _complete_via_nodes(target, runtime_request, request)
+        yield RuntimeChunk("content", content)
+        if proof is not None:
+            yield ProvenanceChunk(proof)
+        return
     selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
@@ -481,6 +520,9 @@ async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth)
                     payload["usage"] = chunk.usage
                 yield "data: " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n\n"
             yield 'data: {"type":"done"}\n\n'
+        except HTTPException:
+            result = "node_unavailable"        # 「この PC では動かさない」のモデルで、別の機械のノードが使えない（あとで再試行）
+            yield 'data: {"type":"error","code":"node_unavailable"}\n\n'
         except (RuntimeProviderError, AITargetUnavailable, OSError):
             result = "provider_error"
             yield 'data: {"type":"error","code":"generation_failed"}\n\n'

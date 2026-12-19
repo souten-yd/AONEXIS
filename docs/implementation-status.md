@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-20 モデルごとの「この PC では動かさない（別の機械のノードだけで使う）」（feat/model-node-only）
+- 利用者「TaleForge の作業をゲーム PC 側へ委譲したい。メイン PC（推論 PC）は別で使いたい」。従来はノードがゲーム中・応答なしで外れると推論 PC へ落ち、Strata を自動で載せて GPU を使った。
+- 調べた事実: TaleForge は Host AI（`/api/v1/addon-runtime/tale-forge/ai/complete`・job credential・`model` はユーザーが選んだ alias、既定は Host 任せ・local_only と来歴を必須・並列は run の設定 `parallel`＝既定 2・1〜8・503/502/504 は再試行 2 回・待ち 3 秒×回数）。**この道は node_router を通らず、この PC の実インスタンスを直に叩き、停止中なら ensure_ready で起動していた**（ノードが載っていても使われない）。
+- 作り: `models_mgmt/node_only.py`（data/model-node-only.json）。入のモデルは ①node_router.plan_sync がこの PC の候補を作らず、ノードが無い・全部外れていれば 503 + Retry-After ②local_llm.ensure_ready が自動起動しない ③gateway.resolve_internal_target がゲートウェイ（ノード）経由 ④Add-on 用 AI（complete/stream）が `_complete_via_nodes` でノードへ回し、来歴は `hand_node_v1`（どのノードが答えたか。重みの同一性は示さない）。守る資料（local_only）は手元のノードだけ（is_hand の決まりは不変）。stream は 1 塊で返す。
+- 枠: node_only のモデルだけ、ノードの枠（並列数）が埋まっているあいだ空くまで待つ（上限 120 秒、超えたら 503 + Retry-After 10）。切は従来どおり（待たずに送る）。ノード側の溢れ時の挙動は未確認。plan_sync の Wake-on-LAN 再計画は `plan_with_wake` に 1 本化（ゲートウェイと共通）。
+- 画面: Models の個別設定（llama.cpp・Strata）にエキスパートの設定「この PC では動かさない」。入のときは一覧に「別の機械だけ」の札を出し、設定は切でも見える。API: GET /models/node-only・PUT /models/node-only/{alias}（監査 model.node_only）。
+- 試験: backend test_model_node_only.py 11 件、E2E model-node-only.spec.ts（1280px・320px）。関連 156 件合格。診断は未追加。
 ## 2026-12-20 子エージェントの動き（道具・文章・todo）を Task の行の下に出す（feat/subagent-steps）
 - 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。従来は子のセッションのイベントを `last_active_at` の更新以外は捨てていた。
 - backend: `integrations/opencode/child_steps.py`（ChildTrack）が子のイベントを親の Task の道具の `child`（steps 最後 30 件・steps_dropped・text 末尾 400 字・thinking の印だけ・todos 20 件）にまとめる。chat_server.run_turn は直下の子を、まだ子が付いていない一番古い running の Task 行へ結び、裏で動く子は道具の結果の sessionID で結び直す。孫は子の道具の 1 行（孫のイベントは追わない）。流すのは 1 秒に 1 回（イベントが止んでも 1 秒以内に残りを流す）。題・文章は diagnostics.report.redact に通し、出力の本文は持たない。同期の子も last_active_at が入る。保存は既存の on_tool（meta.tools）のまま。

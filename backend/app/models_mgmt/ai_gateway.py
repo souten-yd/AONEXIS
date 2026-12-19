@@ -226,14 +226,18 @@ def addon_selectable_models() -> list[dict]:
     from app.models_mgmt import local_llm
 
     rows = []
+    from app.models_mgmt import node_only, nodes
+
     for item in local_llm.list_instances(role="llm"):
         if item.get("doc_vlm") or not item.get("alias"):
             continue
+        only_nodes = node_only.is_on(str(item["alias"]))      # この PC では動かさない: 載っているかはノード側で見る
         rows.append({
             "alias": str(item["alias"]),
             "display_name": str(item.get("display_name") or item["alias"]),
             "runtime": str(item.get("runtime") or ""),
-            "loaded": bool(item.get("loaded")),
+            "loaded": any(nodes.has_loaded(n, str(item["alias"])) for n in nodes.nodes_serving(str(item["alias"]))) if only_nodes
+            else bool(item.get("loaded")),
             "thinking": _thinking_capable(item),
             "vision": _vision_capable(item),
             "context_tokens": int(item["ctx_size"]) if isinstance(item.get("ctx_size"), (int, float)) else None,
