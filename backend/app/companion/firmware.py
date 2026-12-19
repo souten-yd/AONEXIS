@@ -97,7 +97,7 @@ def publish(version: str, data: bytes, kind: str = KIND, notes: str = "", board:
     folder.mkdir(parents=True, exist_ok=True)
     meta = {"kind": kind, "board": board, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": notes[:300], "published_at": datetime.now(timezone.utc).isoformat()}
-    meta.update({k: v for k, v in (look or {}).items() if k in ("icon", "color")})     # ホームの絵（apps.py が形を確かめたものだけ）
+    meta.update({k: v for k, v in (look or {}).items() if k in ("icon", "color", "stack", "save")})     # ホームの絵・起動のスタック・セーブの同期（apps.py が形を確かめたものだけ）
     tmp = folder / f"{name}.bin.tmp"
     tmp.write_bytes(data)
     tmp.replace(path(kind, board))

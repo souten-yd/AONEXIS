@@ -279,6 +279,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 
 正式 Release の `manifest.json` に `"elf":{"stopwatch":{"file":"companion-stopwatch.elf","size":...,"sha256":"..."},"cores3":{...}}` を加えられる。登録済み GitHub リポジトリの同じ公開 Release の資産だけを取り込む。ファイル名と 4 MiB 上限、全長、manifest の SHA-256（GitHub の digest もあれば両方）、Xtensa ELF32 と実行入口、ELF の読み込み領域にある機種印 `M5OS-APP:1|<id>|<board>|` を検査する。互換性のため旧 bin と別置きし、ELF 配信では埋め込んだ素材を使う（従来の共有素材 ZIP と混在させない）。
 
+- manifest（上の段か機種ごとの段）の `stack`（4096〜131072 の 1024 の倍数）と `save`（`{"sync":bool,"exclude":[NVS の鍵 15 字まで・32 件まで]}`、M5BootLoader docs/savesync.md）は、icon・color と同じく形を確かめて目録の `apps[]` の直下に出す。M5OS は目録から入れる・その場で起動するとき、置き場の app.json と同じスタックとセーブの同期で動かす。
 - 従来ランチャーは従来どおり `/device/apps?board=<機種>`（board 省略時は StopWatch）。本物の bin がある行だけ。M5OS 0.5.3 はこの要求を使うため、同じ版・同じ機種の ELF があれば `elf:{url,size,sha256}` を追加する。
 - M5OS 対応版の `/device/apps?board=<機種>&kind=m5os` は同じ機種の ELF がある行だけ返す。ELF だけの行から bin を合成しない。機器は自身の鍵で `/device/apps/<id>/elf?board=<機種>&sha256=<sha>` から受け取り、保存と起動の前にも照合する。
 - 現行 OS の正式経路は Wi-Fi 受信 → CoreS3 の SD（または内蔵 FAT）／StopWatch の内蔵 FAT に保存 → 起動。保存しない Wi-Fi 起動はここでは提供しない。
