@@ -8068,3 +8068,10 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 ## 2026-12-19 Deep Research の LLM 呼び出しの時間の上限・Code Mode の返り値の形のヒント
 - research_llm.call_json に 1 回ごとの時間の上限（既定 600 秒。思考つき 24,000 トークンでも切らない値・`LLM_CALL_TIMEOUT`）。超えた 1 回を失敗として既存の再試行・打ち切りへ。compare・dig・brainstorm・concepts の全段に効く。docs/ISSUES.md の該当を解決に。
 - Code Mode の `CODE_MODE_PRIMER` に返り値の形の読み方（先に 1 回形を見る・鍵を指定して絞る）、よく使う 4 道具（noesis_search・noesis_read・noesis_changes・knowledge 検索）の説明に「返り値: {主な鍵}」を 1 行足した。調査 docs（~/ControlDeck-評価/2026-12-18-MCPとCodeModeの調査.md）の最優先の候補。効果の測定（20 課題の A/B）は未実施。
+
+## 2026-12-19 無検閲モデルの目録への追加
+- 利用者「無検閲のモデルも目録に加えてほしい」。白名単（uncensored_whitelist.py・版 2026-12-19）に SC117（フォロワー 1,585・Strata 公式 docs が案内）と OpenUncensored（フォロワー 1,054・Qwen4 GGUF の DL 約 780 万）を足した。名前の似た別人は通さない決まりは変えない。
+- Strata: SC117 の Qwen4 GSQ-RCO abliterated 2 行（IQ3_XXS・IQ2_S）が出る（本体の目録にも手の表にもあった行）。repo の無い行は作り手で白名単を照合する（entries_for）。
+- llama.cpp: Qwen4-35B-A3B の無検閲を 7 行足した（OpenUncensored の Q4_K_M・Q6_K・Q8_0、bartowski 再量子化の IQ3_M・IQ4_XS・Q4_K_M・Q6_K）。大きさは HF の tree。
+- Radiance・Sly は作者の無検閲版が既に載っており追加なし。Maya は別ブランチ（feat/maya-ablate）の扱いで触らない。
+- 試験: test_uncensored_catalog_rows_come_only_from_whitelisted_makers ほか既存の目録試験を更新。

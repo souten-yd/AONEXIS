@@ -151,19 +151,20 @@ def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
 
 
 def test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable(monkeypatch):
-    """目的: SC117 の無検閲 GSQ-RCO は Strata 本体の目録にあるが、白名単の外なので画面にも登録にも出ない。白名単に足せば出る。
+    """目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
 
-    根拠: 2026-12-05 利用者「無検閲は有名どころの白名単だけ」（SC117 は外した）・2026-12-19 の更新で行だけ先に持つ。
+    根拠: 2026-12-05 利用者「無検閲は有名どころの白名単だけ」・2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」
+    （SC117 は Strata 公式 docs/QWEN4_35B.md が案内する作り手）。
     """
     from app.models_mgmt import uncensored_whitelist
 
     quant = "gsq-rco-iq3_xxs-abliterated"
+    assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
+    monkeypatch.delitem(uncensored_whitelist.WHITELIST, "sc117")
     assert not strata_catalog.is_valid("qwen4-35b-a3b", quant)
     assert not strata_catalog.quant_visible("qwen4-35b-a3b", quant)
     assert quant not in {q["id"] for row in strata_catalog.api_payload()["families"]
                          if row["id"] == "qwen4-35b-a3b" for q in row["quantizations"]}
-    monkeypatch.setitem(uncensored_whitelist.WHITELIST, "sc117", {"name": "SC117", "kind": "community", "url": "", "note": ""})
-    assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
 
 
 def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkeypatch):
