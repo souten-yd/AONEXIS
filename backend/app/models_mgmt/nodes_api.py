@@ -83,6 +83,11 @@ class PairDiscover(BaseModel):
     hosts: list[str] = Field(default_factory=list, max_length=24)
 
 
+class PairInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    host: str = Field(min_length=1, max_length=200)
+
+
 class PairStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     host: str = Field(min_length=1, max_length=200)
@@ -125,6 +130,16 @@ async def pair_discover(body: PairDiscover, user: User = MANAGE):
     return await node_pair.discover(body.hosts)
 
 
+@router.post("/pair/info")
+async def pair_info(body: PairInfo, user: User = MANAGE):
+    """1 台の窓の状態を読み直す（「つなぐ」が開いたかを画面が数秒おきに見る）。読むだけ。"""
+    try:
+        found = await node_pair.info_one(body.host)
+    except node_pair.PairError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
+    return {"found": found}
+
+
 @router.post("/pair/start")
 async def pair_start(body: PairStart, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """6 桁でつなぐ。新しい鍵は保留（メモリ 10 分）に置き、返すのは指紋の短い形だけ。番号・鍵は監査に残さない。"""
@@ -153,7 +168,9 @@ async def pair_confirm(body: PairConfirm, request: Request, db: Session = Depend
                      metadata={"code": exc.code})
         raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
     audit.record(db, "inference_node.pair_confirm", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
-                 metadata={"base_url": node["base_url"], "kind": node["kind"], "on_demand": node["on_demand"]})
+                 metadata={"base_url": node["base_url"], "kind": node["kind"], "on_demand": node["on_demand"],
+                           "auto_filled": list((node.get("pair_auto") or {}).get("fields") or []),
+                           "wake": (node.get("pair_auto") or {}).get("wake", "none")})      # 項目の名前だけ（MAC の値は残さない）
     await nodes.probe(node)
     return nodes.view(nodes.get(node["id"]) or node)
 

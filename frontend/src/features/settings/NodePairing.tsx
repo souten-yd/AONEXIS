@@ -1,16 +1,17 @@
-/** 設定 → 別の機械 →「機械を追加」: 探す → 選ぶ → 6 桁 → 指紋を見比べる → つなぐ（2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」）。
+/** 設定 → 別の機械 →「機械を追加」: 押したらすぐ探す → 機械を選ぶ → 6 桁 → 指紋を見比べる → 完了（2026-12-19 利用者「機械を選んで 6 桁だけ。必要な情報は全部自動で」）。
+ *  宛先・鍵・証明書のピン・種類・名前・電源（Wake-on-LAN の MAC など）は backend が代理の応答から自動で入れ、完了の画面に短く出す。手入力は上のエキスパートの中。
  *  お手本は Noesis の「ControlDeck とつなぐ」。新しい鍵は backend のメモリに保留で持ち、この画面には来ない。 */
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
-import { type PairFound, type PairStarted, confirmPair, discoverPair, nodesKey, startPair } from "../../api/inferenceNodes";
-import { settingsHintClass, settingsInputClass } from "./primitives";
+import { type InferenceNode, type PairFound, type PairStarted, confirmPair, discoverPair, infoPair, nodesKey, patchNode, startPair } from "../../api/inferenceNodes";
+import { SettingRows, SwitchRow, settingsHintClass, settingsInputClass } from "./primitives";
 
 const btn = "min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-medium disabled:opacity-40";
 const primary = `${btn} bg-accent-600 text-white`;
 const ghost = `${btn} bg-zinc-100 dark:bg-zinc-800`;
 
-type Step = "find" | "code" | "compare";
+type Step = "find" | "code" | "compare" | "done";
 
 export function NodePairing({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient();
@@ -22,6 +23,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [started, setStarted] = useState<PairStarted | null>(null);
+  const [done, setDone] = useState<InferenceNode | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const message = (e: unknown) => (e instanceof Error ? e.message : "操作できませんでした");
 
@@ -33,14 +35,30 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
   });
   const confirm = useMutation({
     mutationFn: (match: boolean) => confirmPair(started!.pending_id, match),
-    onSuccess: (_r, match) => {
+    onSuccess: (r, match) => {
       qc.invalidateQueries({ queryKey: nodesKey });
-      show(match ? `${started?.name ?? "機械"} をつなぎました` : "つなぎをやめました");
-      onDone();
+      if (!match || !("id" in r)) { show("つなぎをやめました"); onDone(); return; }
+      show(`${r.name} をつなぎました`);
+      setDone(r); setStep("done");
     },
     onError: (e) => { setError(message(e)); setStep("find"); setStarted(null); setCode(""); },
   });
-  useEffect(() => { discover.mutate([]); /* 開いたら 1 回探す */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const own = useMutation({
+    mutationFn: (v: boolean) => patchNode(done!.id, v ? { trust: "home_lan", trust_ack: true } : { trust: "external" }),
+    onSuccess: (n) => { setDone(n); qc.invalidateQueries({ queryKey: nodesKey }); },
+    onError: (e) => show(message(e), "error"),
+  });
+  // 窓が閉じている機械を選んだら、数秒おきに読み直して、開いたら表示を変える
+  useQuery({
+    queryKey: ["pair-info", target?.host], enabled: step === "code" && !!target && !target.pairing_open && !start.isPending,
+    refetchInterval: 3000, retry: false,
+    queryFn: async () => {
+      const r = await infoPair(target!.host);
+      if (r.found?.pairing_open) setTarget((t) => (t ? { ...t, ...r.found!, pairing_open: true } : t));
+      return r;
+    },
+  });
+  useEffect(() => { discover.mutate([]); /* 「機械を追加」を押したらすぐ探す */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (step === "code") codeRef.current?.focus(); }, [step]);
 
   const pick = (f: PairFound) => { setTarget(f); setCode(""); setError(""); setStep("code"); };
@@ -61,7 +79,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
   return (
     <div className="space-y-3" data-testid="node-pairing">
       <ol className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500" aria-label="つなぐ手順">
-        {[["find", "1 探す・選ぶ"], ["code", "2 6 桁"], ["compare", "3 指紋を見比べる"]].map(([id, label]) => (
+        {[["find", "1 機械を選ぶ"], ["code", "2 6 桁"], ["compare", "3 指紋を見比べる"], ["done", "4 完了"]].map(([id, label]) => (
           <li key={id} className={step === id ? "font-semibold text-accent-700 dark:text-accent-400" : ""} aria-current={step === id ? "step" : undefined}>{label}</li>
         ))}
       </ol>
@@ -69,7 +87,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
 
       {step === "find" && (
         <div className="space-y-3">
-          <p className={settingsHintClass}>相手の機械の画面（か <code>nodeagent.py pair</code>）で「つなぐ」を押すと、6 桁の番号が出ます。つなぎたい機械を選んでください。</p>
+          <p className={settingsHintClass}>つなぎたい機械を選んでください。宛先・鍵・名前・電源の情報は、自動で入ります。</p>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={ghost} disabled={discover.isPending} onClick={() => discover.mutate(extras)}>{discover.isPending ? "探しています…" : "もう一度探す"}</button>
           </div>
@@ -89,7 +107,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
                     <span className="block font-semibold">{f.name} <span className="font-normal text-zinc-500">{f.kind === "mac" ? "Mac" : "Linux"}{f.version && `・v${f.version}`}</span></span>
                     <span className="block break-all font-mono text-xs text-zinc-500">{f.host}</span>
                     <span className={`block text-xs ${f.registered ? "text-zinc-500" : f.pairing_open ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
-                      {f.registered ? "登録済み" : f.pairing_open ? "つなぐ窓が開いています" : "つなぐ窓が閉じています（相手の画面で開いてください）"}
+                      {f.registered ? "登録済み（入れ直しはエキスパートで）" : f.pairing_open ? "「つなぐ」を押して待っています" : "相手で「つなぐ」を押してください"}
                     </span>
                   </button>
                 </li>
@@ -109,6 +127,10 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
       {step === "code" && target && (
         <div className="space-y-3" data-testid="pair-code-step">
           <p className="text-sm"><b>{target.name}</b> <span className="break-all font-mono text-xs text-zinc-500">{target.host}</span></p>
+          {target.pairing_open
+            ? <p className={`${settingsHintClass} text-emerald-700 dark:text-emerald-400`} role="status" data-testid="pair-window-open">「つなぐ」の窓が開いています。</p>
+            : <p className="rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" role="status" data-testid="pair-window-closed">
+                相手の機械で「つなぐ」を押して、出た 6 桁を入れてください。窓が開くと、この表示が変わります。</p>}
           <label className="block text-xs text-zinc-500">相手の画面に出ている 6 桁の番号（10 分有効）
             <input ref={codeRef} aria-label="つなぐ番号" inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" maxLength={6} placeholder="000000"
               value={code} disabled={start.isPending} onChange={(e) => onCode(e.target.value)}
@@ -136,6 +158,43 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
           </div>
         </div>
       )}
+
+      {step === "done" && done && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} />}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { linux: "Linux", mac: "Mac" };
+
+/** 完了の画面: 自動で入った内容を短く出す（詳細はエキスパートの中の行から直せる）。 */
+function PairDone({ node, ownBusy, onOwn, onClose }: { node: InferenceNode; ownBusy: boolean; onOwn: (v: boolean) => void; onClose: () => void }) {
+  const auto = node.pair_auto;
+  const power = node.power;
+  const rows: [string, string][] = [
+    ["名前", node.name], ["宛先", node.base_url], ["種類", KIND_LABEL[node.kind] ?? node.kind],
+    ["使えるときだけ使う", node.on_demand ? "入" : "切"],
+    ["電源", power.wake === "wol"
+      ? `Wake-on-LAN で起こせます（MAC ${power.mac_address}${auto?.wake_interface ? `・${auto.wake_interface}` : ""}）`
+      : (auto?.wake_reason_text || "起こす設定はありません")],
+  ];
+  return (
+    <div className="space-y-3" data-testid="pair-done">
+      <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">{node.name} をつなぎました。次の内容を自動で入れました。</p>
+      <dl className="space-y-1.5 text-sm" data-testid="pair-auto-summary">
+        {rows.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-2">
+            <dt className="text-xs text-zinc-500">{k}</dt>
+            <dd className="break-all">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {auto && !auto.network_reported && <p className={settingsHintClass} data-testid="pair-no-network">この代理は電源の情報を送らない（代理を更新すると自動で入ります）。</p>}
+      <SettingRows>
+        <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} disabled={ownBusy} onChange={onOwn} ariaLabel="自分の機械"
+          hint="家の LAN にある自分の機械だけ。既定は切です。鍵と暗号化した通信が無いときは、入れても外部扱いのままです" />
+      </SettingRows>
+      <p className={settingsHintClass}>入れた内容は、エキスパートの詳細から直せます。</p>
+      <button type="button" className={primary} onClick={onClose}>完了</button>
     </div>
   );
 }
