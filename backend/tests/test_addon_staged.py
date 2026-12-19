@@ -176,3 +176,16 @@ def test_selftest_reports_leftovers(env):
     jobs._jobs.pop(job_id)
     status, detail = selftest._addon_staged()
     assert status == "warn" and "1 件" in detail
+
+
+def test_probe_for_the_route_is_refused_without_404(env):
+    """Add-on が口の有無を確かめる方法を固定する（404 は「この ControlDeck に口が無い」の意味に使われる）。
+
+    TaleForge 0.2.2 の CvService は、Job を開かずに `PUT …/jobs/probe/staged`（空の本文・中継の鍵）を送り、
+    404/405 なら「口が無い」、それ以外なら「ある」と判定する。資格の検査を Job の検索より先に行う順序が
+    変わって 404 を返すようになると、新しい ControlDeck でも参照音声の道が閉じる。
+    """
+    user_token = env.tokens.issue("caller-addon", subject=str(env.user_id), kind="service", actor_user_id=env.user_id)
+    response = put(env, user_token, "probe", body=b"")
+    assert response.status_code not in (404, 405), response.status_code
+    assert response.status_code in (401, 403)
