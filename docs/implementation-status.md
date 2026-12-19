@@ -8032,3 +8032,7 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 ### Deep Research 工程進捗（隔離ドラフト）
 - 計画の完了、探索台帳の消費、書けた章、未照合を除いた主張数を、既存の進捗イベントへ追加。探索枠・照合件数は根拠充足率ではないため、モデルの従来の推定値を新しいバーに使わない。
 - 既存のメッセージスナップショットで、所有者に最新4工程の数値・固定区分・順番のみ返す。検索語・元のイベント文を再送しない。認証や外部送信経路に変更なし。
+
+## 2026-12-19 Deep Research の LLM 呼び出しの時間の上限・Code Mode の返り値の形のヒント
+- research_llm.call_json に 1 回ごとの時間の上限（既定 600 秒。思考つき 24,000 トークンでも切らない値・`LLM_CALL_TIMEOUT`）。超えた 1 回を失敗として既存の再試行・打ち切りへ。compare・dig・brainstorm・concepts の全段に効く。docs/ISSUES.md の該当を解決に。
+- Code Mode の `CODE_MODE_PRIMER` に返り値の形の読み方（先に 1 回形を見る・鍵を指定して絞る）、よく使う 4 道具（noesis_search・noesis_read・noesis_changes・knowledge 検索）の説明に「返り値: {主な鍵}」を 1 行足した。調査 docs（~/ControlDeck-評価/2026-12-18-MCPとCodeModeの調査.md）の最優先の候補。効果の測定（20 課題の A/B）は未実施。
