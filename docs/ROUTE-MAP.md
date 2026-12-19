@@ -10,7 +10,7 @@
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1304 件: 合格 1304・既知の不合格 0・新しい不合格 0
+- 検査 1306 件: 合格 1306・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -22,7 +22,7 @@
 | `llm_call_is_mapped` | 17 | 0 | 0 |
 | `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 638 | 0 | 0 |
+| `owner_exists` | 640 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -199,7 +199,7 @@ flowchart LR
 | `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先） | gateway | 内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない） | `loopback` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/models_mgmt/llm_adapters.py`<br>`backend/app/models_mgmt/llm_admission.py`<br>`backend/app/workflows/rag_graph.py` | 宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）。P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） | llama.cpp | gateway | ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み） | `loopback` `audit` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/gateway_infer.py`<br>`backend/app/models_mgmt/llama.py` | 呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
 | `llm-local-strata` | LLM ゲートウェイ（/api/v1/llm/v1） | Strata | gateway | Strata への転送 | `loopback` | `backend/app/models_mgmt/strata_gateway.py`<br>`backend/app/models_mgmt/strata.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
-| `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
+| `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py`<br>`backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/runtime_provider.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）。拒否の除去（要求の ablate）: 要求の ablate は Maya にだけ通す（gateway._route_ablate・内部の直結は MayaRuntimeProvider。ほかのランタイム・クラウドへは送らず落とす）。対応するモデル（方向のファイルがあり系列が対応）では要求の指定、無ければモデルの既定（config の ablate.default。Models と PUT /features/maya-s/models/{alias}/ablate で切り替え・監査 maya-s.ablate_default）を必ず明示して載せる。対応しないモデルで入を求められたら 400。既定は切 |
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） | Radiance | gateway | Radiance（podman のコンテナ）への転送 | `loopback` | `backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/container_runtime.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` | アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない） |
 | `llm-steamos-node` | LLM ゲートウェイ（/api/v1/llm/v1） | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | gateway | SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える | `auth` `no_secrets` `loopback` | `node-agent/nodeagent.py`<br>`node-agent/gamedetect.py` | 別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status） |

@@ -211,7 +211,9 @@ async def list_models(provider_id: str) -> list[dict]:
                             "update_available": bool(item.get("update_available")),
                             "update_gb": item.get("update_gb") or 0,
                             "setup_id": str(item.get("setup_id") or ""),
-                            "folder": str(item.get("folder") or "")}}
+                            "folder": str(item.get("folder") or ""),
+                            # 拒否の除去（対応するモデルだけ available。一覧の「入」の印に使う）
+                            "ablate": item.get("ablate") or {"available": False, "supported": False, "default": False, "why": ""}}}
         return [maya_row(item) for item in await asyncio.to_thread(maya_s.list_instances)]
     if provider["provider"] == "strata" and provider["managed"]:
         def strata_name(item: dict) -> tuple[str, str]:

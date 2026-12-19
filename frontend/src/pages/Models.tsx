@@ -48,6 +48,8 @@ interface Model {
   vram: number | null;
   digest?: string;
   vision_enabled?: boolean;
+  /** Maya: 拒否の除去が入（モデルの既定）。対応するモデルだけ true になりうる */
+  ablate_on?: boolean;
   /** どのランタイムが載せるモデルか。一覧の印と操作先の振り分けに使う。 */
   runtime?: LocalRuntime | "ollama";
   /** ROCm 10 / Vulkan のような、そのランタイム内でのビルド種別。 */
@@ -314,6 +316,8 @@ export default function ModelsPage() {
             display_name: String(m.details.display_name ?? "") || undefined,
             family: "", loaded: !!m.loaded, expires_at: null, vram: null,
             vision_enabled: m.details.vision_enabled === true,
+            ablate_on: (m.details.ablate as { available?: boolean; default?: boolean } | undefined)?.available === true
+              && (m.details.ablate as { default?: boolean }).default === true,
             runtime, backend_label: String(m.details.backend_label ?? ""),
             port: typeof m.details.port === "number" ? m.details.port : undefined,
             update_available: m.details.update_available === true,
@@ -589,6 +593,12 @@ export default function ModelsPage() {
                     {m.update_available && (
                       <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                         新しい版あり
+                      </span>
+                    )}
+                    {m.ablate_on && (
+                      <span title="拒否の除去が入（モデルの既定）" data-ablate-badge
+                        className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                        拒否除去
                       </span>
                     )}
                     {m.vision_enabled && (

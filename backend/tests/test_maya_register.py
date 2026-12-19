@@ -1,6 +1,13 @@
 """More Maya models beside the first: own alias, port, unit and config; registered from files on disk only.
 
 No engine, GPU, systemd or network: the setup and systemctl are replaced.
+
+目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ
+書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。
+根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の
+docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。
+評価: 偽の config とファイルだけ（エンジン・GPU 無し）。
+対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
 """
 from __future__ import annotations
 
@@ -838,3 +845,135 @@ def test_delete_route_reaches_the_maya_handler_not_the_tier_route(admin_client, 
                                     headers={"X-Requested-With": "ControlDeck"})
     assert response.status_code == 200, response.text
     assert seen == {"alias": "maya-hy4-l", "delete_files": True}
+
+
+# ---- 拒否の除去（ablate） ----
+
+def _direction(engine) -> Path:
+    path = engine.root / "direction.gguf"
+    path.write_bytes(b"GGUF")
+    return path
+
+
+def _glm_with_direction(engine, alias="maya-glm-m"):
+    config = "maya-glm-m-hip.json"
+    (engine.source / config).write_text(json.dumps({
+        "args": ["--max-context", "65536", "--ablate", str(_direction(engine)), "--ablate-default", "off"],
+        "ablate": {"file": str(engine.root / "direction.gguf"), "model": "GLM-5.3-Flash"}}))
+    maya_s._save_registry(maya_s._registry() + [{"alias": alias, "setup_id": "glm-maya-m", "family": "glm",
+                                                 "tier": "Maya-M", "config": config, "port": 8104, "size_gb": 116.0}])
+    return engine.source / config
+
+
+def test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists(engine):
+    config = _glm_with_direction(engine)
+    _register_row(engine)                       # DeepSeek: 方向のファイル無し
+    assert maya_s.get_instance("maya-glm-m")["ablate"] == {"available": True, "supported": True, "default": False, "why": ""}
+    blocked = maya_s.get_instance("maya-deepseek-xs")["ablate"]
+    assert blocked["available"] is False and "方向のファイル" in blocked["why"]
+    state = maya_s.set_ablate_default("maya-glm-m", True)
+    assert state["default"] is True
+    assert json.loads(config.read_text())["ablate"]["default"] is True
+    assert maya_s.get_instance("maya-glm-m")["ablate"]["default"] is True
+    maya_s.set_ablate_default("maya-glm-m", False)
+    assert "default" not in json.loads(config.read_text())["ablate"]
+    with pytest.raises(maya_s.MayaError, match="入にできません"):
+        maya_s.set_ablate_default("maya-deepseek-xs", True)
+    maya_s.set_ablate_default("maya-deepseek-xs", False)     # 切にするのはいつでもできる
+
+
+def test_ablate_request_value_follows_request_then_model_default(engine):
+    _glm_with_direction(engine)
+    _register_row(engine)
+    glm, ds = maya_s.get_instance("maya-glm-m"), maya_s.get_instance("maya-deepseek-xs")
+    assert maya_s.ablate_for_request(glm, None) is False        # 既定は切（明示して送る）
+    assert maya_s.ablate_for_request(glm, True) is True
+    maya_s.set_ablate_default("maya-glm-m", True)
+    glm = maya_s.get_instance("maya-glm-m")
+    assert maya_s.ablate_for_request(glm, None) is True
+    assert maya_s.ablate_for_request(glm, False) is False       # 要求の切が既定に勝つ
+    assert maya_s.ablate_for_request(ds, None) is None and maya_s.ablate_for_request(ds, False) is None
+    with pytest.raises(maya_s.MayaError):
+        maya_s.ablate_for_request(ds, True)                     # 対応しないモデルで入を求めたら断る
+
+
+def test_gateway_passes_ablate_to_maya_only(engine):
+    from fastapi import HTTPException
+    from app.models_mgmt import gateway
+
+    _glm_with_direction(engine)
+    _register_row(engine)
+    glm, ds = maya_s.get_instance("maya-glm-m"), maya_s.get_instance("maya-deepseek-xs")
+    payload = {"ablate": True}
+    gateway._route_ablate(payload, glm)
+    assert payload["ablate"] is True
+    payload = {}
+    gateway._route_ablate(payload, glm)
+    assert payload["ablate"] is False                           # 省略はモデルの既定を明示
+    payload = {"ablate": True}
+    gateway._route_ablate(payload, {"runtime": "llama.cpp", "alias": "x"})
+    assert "ablate" not in payload                               # ほかのランタイムへは送らない
+    payload = {"ablate": True}
+    with pytest.raises(HTTPException) as err:
+        gateway._route_ablate(payload, ds)
+    assert err.value.status_code == 400
+    payload = {"ablate": False}
+    gateway._route_ablate(payload, ds)
+    assert "ablate" not in payload
+
+
+def test_ablate_endpoint_toggles_default_and_leaves_an_audit(engine, admin_client):
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    config = _glm_with_direction(engine)
+    _register_row(engine)
+    url = "/api/v1/features/maya-s/models/{}/ablate"
+    got = admin_client.get(url.format("maya-glm-m")).json()
+    assert got["available"] is True and got["default"] is False
+    from tests.conftest import CSRF_HEADERS as csrf
+    ok = admin_client.put(url.format("maya-glm-m"), json={"on": True}, headers=csrf)
+    assert ok.status_code == 200 and ok.json()["default"] is True
+    assert json.loads(config.read_text())["ablate"]["default"] is True
+    refused = admin_client.put(url.format("maya-deepseek-xs"), json={"on": True}, headers=csrf)
+    assert refused.status_code == 422
+    with SessionLocal() as db:
+        rows = db.query(AuditLog).filter(AuditLog.action == "maya-s.ablate_default", AuditLog.resource_id == "maya-glm-m").all()
+    assert rows and "true" in str(rows[-1].metadata_json).lower()
+
+
+def test_maya_provider_sends_ablate_in_the_payload_only_for_models_that_support_it(engine, monkeypatch):
+    import asyncio
+    from app.models_mgmt import runtime_provider as rp
+
+    _glm_with_direction(engine)
+    _register_row(engine)
+
+    async def ready(_alias, **_kw):
+        return True
+
+    async def room(*_a, **_kw):
+        return None
+
+    async def listener(*_a, **_kw):
+        return None
+
+    async def noop(self, request):
+        return None
+
+    monkeypatch.setattr(maya_s, "ensure_ready", ready)
+    monkeypatch.setattr(maya_s, "prompt_room", room)
+    monkeypatch.setattr(rp, "_verify_managed_listener", listener)
+    monkeypatch.setattr(rp.OpenAICompatibleRuntimeProvider, "_prepare", noop)
+    provider = rp.MayaRuntimeProvider()
+
+    def payload(model, ablate):
+        request = rp.RuntimeChatRequest(base_url="http://127.0.0.1:8104/v1", model=model, messages=[], ablate=ablate)
+        asyncio.run(provider._prepare(request))
+        return provider._payload(request, stream=False)
+
+    assert payload("maya-glm-m", True)["ablate"] is True
+    assert payload("maya-glm-m", None)["ablate"] is False
+    assert "ablate" not in payload("maya-deepseek-xs", None)
+    with pytest.raises(rp.RuntimeProviderError):
+        payload("maya-deepseek-xs", True)

@@ -388,8 +388,10 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
           _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
-    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm",
-          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py", "models_mgmt/gateway.py", "models_mgmt/runtime_provider.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）。"
+          "拒否の除去（要求の ablate）: 要求の ablate は Maya にだけ通す（gateway._route_ablate・内部の直結は MayaRuntimeProvider。ほかのランタイム・クラウドへは送らず落とす）。"
+          "対応するモデル（方向のファイルがあり系列が対応）では要求の指定、無ければモデルの既定（config の ablate.default。Models と PUT /features/maya-s/models/{alias}/ablate で切り替え・監査 maya-s.ablate_default）を必ず明示して載せる。対応しないモデルで入を求められたら 400。既定は切"),
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
           _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),

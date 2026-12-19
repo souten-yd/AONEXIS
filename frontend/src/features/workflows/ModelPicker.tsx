@@ -13,7 +13,11 @@ export interface ModelChoice {
   detail: string;
 }
 export interface ModelChoiceGroup { id: string; label: string; models: ModelChoice[] }
-export interface ModelChoices { base_url: string; groups: ModelChoiceGroup[]; default_model: string; secret: boolean }
+export interface ModelChoices {
+  base_url: string; groups: ModelChoiceGroup[]; default_model: string; secret: boolean;
+  /** 拒否の除去（Maya）に対応するモデル（alias → モデルの既定）。載っていないモデルには入／切を出さない */
+  ablate?: Record<string, { default: boolean }>;
+}
 
 export const MODEL_CHOICES_KEY = "model-choices";
 
