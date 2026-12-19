@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5538 テスト（目的の未記入 7 ファイル）
-- E2E: 224 spec、583 テスト
+- backend: 480 ファイル、5576 テスト（目的の未記入 7 ファイル）
+- E2E: 224 spec、587 テスト
 
 ## backend（backend/tests）
 
@@ -4248,6 +4248,7 @@
 - `test_dropped_and_silent_connections_do_not_leak_threads`
 - `test_connection_cap_returns_503`
 - `test_import_sha256_and_invalidation`
+- `test_strata_root_is_the_single_exception_and_serves_done_markers`
 
 ### backend/tests/test_model_successors.py
 
@@ -4714,6 +4715,34 @@
 - `test_api_power_and_audit`
 - `test_selftest_reports_node_alerts`
 
+### backend/tests/test_node_pair.py
+
+目的: 別の機械（ノードの代理）の 6 桁のペアリング（探す → 選ぶ → 6 桁 → 指紋 → つなぐ）の試験。 目的: 約束 controldeck-node-pair/1 の ControlDeck 側が、(1) 握手の証明書と応答の cert_sha256 が違えば中止する (2) 403・404・429 を分かる日本語で返す (3) 新しい鍵は保留（メモリ 10 分）に置き画面・応答・監査へ出さない (4) 「同じ」で登録（steamos は on_demand・ピン留めつき）→ confirm、confirm の失敗では登録を消す (5) 「違う」・期限切れでは登録しない (6) tailscale が無い・宛先が許可されていないときは探さず空で返す。 評価: 偽の代理（127.0.0.1 の自己署名 TLS の小さなサーバー。/pair/info・/pair・/pair/confirm）へ本物の通信路（検証なし TLS＋証明書の取得）で送り、 届いた要求・登録の結果・監査を見る。実機・tailscale・本番の data には触れない。 根拠: 2026-12-19 利用者「登録を簡単に。6 桁の数字を入れるだけ」。同じ観点の試験は無い（test_node_ops は登録済みの代理の操作）。 対象: feature:inference-nodes, route:node-pair, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/nodes_api.py
+
+- `test_short_fingerprint_is_first_8_bytes`
+- `test_discover_finds_agent_and_skips_disallowed`
+- `test_tailscale_missing_returns_empty`
+- `test_tailscale_reads_online_ipv4_only`
+- `test_pair_success_registers_pinned_node_and_confirms`
+- `test_role_and_client_id_are_saved_and_non_primary_cannot_manage`
+- `test_primary_role_can_manage`
+- `test_non_steamos_is_not_on_demand`
+- `test_cert_mismatch_aborts_and_holds_nothing`
+- `test_old_agent_without_network_registers_with_empty_power`
+- `test_wired_with_wake_fills_wol_from_network`
+- `test_wifi_only_gives_none_with_reason`
+- `test_wakeup_disabled_and_unknown_reasons`
+- `test_address_prefers_tailscale_then_lan_and_respects_egress`
+- `test_lan_ipv4_used_when_no_tailscale`
+- `test_bad_broadcast_falls_back_to_none_and_name_is_unique`
+- `test_api_confirm_audit_lists_field_names_without_mac`
+- `test_agent_refusals_become_japanese`
+- `test_confirm_failure_removes_registration`
+- `test_pending_expires_and_discard`
+- `test_bad_inputs_and_disallowed_destination`
+- `test_api_flow_and_audit_has_no_secrets`
+- `test_sanitize_network_reads_agent_contract_example`
+
 ### backend/tests/test_node_status.py
 
 目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
@@ -4744,6 +4773,25 @@
 - `test_gateway_503_when_auto_wake_off_or_wake_fails`
 - `test_confidential_does_not_wake_external_node`
 - `test_wake_api`
+
+### backend/tests/test_node_wake_homehub.py
+
+目的: 別の機械を「家のハブ（QnapHomeHub）の SwitchBot が電源ボタンを押して」起こす（wake=homehub）の試験。 目的: Wi-Fi だけで Wake-on-LAN が効かない機械を、電源を切った状態からも起こせること。同時に、動いている機械を押して切らないこと。 (1) 鍵と宛先を保存する前に GET /api/devices で確かめ、機器の一覧を得る。鍵は暗号化して保存し、応答・監査・ログへ出さない (2) 401・403・429・つながらない を分かる日本語で返す。宛先は LAN（lan_allowed_hosts）か loopback だけ (3) 機械が応答しているときは押さない（押すと眠る・切れる） (4) 押すのは 1 回だけ。起きたら成功。起きなければ失敗で、押し直さない (5) 送る操作は power だけ（forceOff・長押し・on・off・press は送らない） (6) WoL と両方あるときは order の順（既定は homehub を先）。先が起こせれば後は試さない (7) ペアの直後に、機械の名前に似た機器を初期値として返す 根拠: 2026-12-19 利用者「ゲーム用 PC は Wi-Fi だけで WoL では切った状態から起こせない。SwitchBot で電源ボタンを押して起こす」。 対象: feature:inference-nodes, route:llm-node-homehub, file:backend/app/models_mgmt/homehub.py, file:backend/app/models_mgmt/node_wake.py 評価: 偽のハブ（127.0.0.1 の小さな HTTP サーバー）と模擬のノード。本物のハブ・SwitchBot・パケットへは何も送らない。
+
+- `test_connect_checks_devices_and_stores_key_encrypted`
+- `test_connect_explains_hub_errors_and_does_not_save`
+- `test_connect_refuses_outside_lan_and_bad_key`
+- `test_unreachable_hub_message`
+- `test_does_not_press_when_machine_already_responds`
+- `test_presses_once_and_waits_until_up`
+- `test_failure_does_not_press_again`
+- `test_hub_errors_during_press_are_failures_in_japanese`
+- `test_both_methods_default_homehub_first`
+- `test_wol_first_then_hub_pressed_once`
+- `test_homehub_without_connection_is_refused`
+- `test_power_validation`
+- `test_suggest_prefers_name_match_and_power_devices`
+- `test_api_connect_audit_and_secret_never_leaks`
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -9272,6 +9320,10 @@
 
 - Settings: 推論の機械（${width}px・エキスパートの切と入）
 - Settings: 推論の機械の Wake-on-LAN（${width}px）
+- Settings: 機械を選んで 6 桁でつなぐ・自動の内容（${width}px）
+- Settings: 電源の情報が無い・使えないときの理由（320px）
+- Settings: 家のハブ（SwitchBot）で起こす（${width}px）
+- Settings: つないだ後に SwitchBot で起こす（${width}px・普段の画面）
 
 ### frontend/e2e/settings-keys-research.spec.ts
 
@@ -9643,8 +9695,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 702・試験 6121・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
-- 対象が消えた試験（統廃合の候補）: 42 件
+- 試験ファイル 704・試験 6163・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 434）
+- 対象が消えた試験（統廃合の候補）: 44 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9675,7 +9727,9 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9708,19 +9762,19 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 67 |
-| `llm-gateway` | 6 | 8 |
+| `llm-gateway` | 6 | 9 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 108 |
+| `models` | 19 | 110 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 2 |
+| `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 106 |
+| `self-update` | 4 | 108 |
 | `settings` | 2 | 16 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

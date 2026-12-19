@@ -127,6 +127,24 @@ def settings() -> dict:
     return {"chat_main_node": str(stored.get("chat_main_node") or "")}
 
 
+def raw_setting(name: str) -> dict:
+    """nodes.json の settings の 1 項目（辞書。無ければ空）。家のハブなど、ノードに属さない設定の置き場（鍵は暗号化したまま）。"""
+    with _lock:
+        value = _load()["settings"].get(name)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def put_raw_setting(name: str, value: dict | None) -> None:
+    """settings の 1 項目を書く（None で消す）。ほかの項目・ノードは変えない。"""
+    with _lock:
+        data = _load()
+        if value is None:
+            data["settings"].pop(name, None)
+        else:
+            data["settings"][name] = dict(value)
+        _save(data)
+
+
 def set_chat_main(node_id: str) -> dict:
     """チャットの主のノード（空なら指定なし＝この機械）。将来 Mac。"""
     node_id = str(node_id or "").strip()
@@ -296,22 +314,42 @@ def _fp(value: Any) -> str:
 _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 
 
+WAKE_METHODS = ("none", "wol", "homehub")
+WAKE_ORDERS = ("homehub_first", "wol_first")
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+
+
+def can_wake(power: dict) -> bool:
+    """起こせる設定か（Wake-on-LAN か、家のハブ＝SwitchBot の電源ボタン）。"""
+    return str((power or {}).get("wake") or "none") in ("wol", "homehub")
+
+
 def normalize_power(value: Any, current: dict | None = None) -> dict:
-    """電源の情報。wake=none/wol（Wake-on-LAN。起こす処理は node_wake.py）・mac_address・broadcast（空 = ノードの /24 の broadcast）・
-    wake_port（既定 9）・wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
+    """電源の情報。wake=none/wol/homehub（起こす処理は node_wake.py）。
+    wol = Wake-on-LAN（mac_address・broadcast（空 = ノードの /24 の broadcast）・wake_port（既定 9））。
+    homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
+    homehub で mac_address もあれば、wake_order（homehub_first = 既定 / wol_first）の順で両方を試す。
+    wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
     can_suspend（使われていなければ自動で眠らせる。既定 false。眠らせる処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
-            "can_suspend": False, "idle_suspend_min": 20}
+            "can_suspend": False, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "homehub_first"}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
-    if base["wake"] not in ("none", "wol"):
-        raise NodeError("power.wake は none か wol です")
+    if base["wake"] not in WAKE_METHODS:
+        raise NodeError("power.wake は none・wol・homehub のどれかです")
     mac = str(base["mac_address"] or "").strip()
     if mac and not _MAC_RE.match(mac):
         raise NodeError("power.mac_address は aa:bb:cc:dd:ee:ff の形です")
     if base["wake"] == "wol" and not mac:
         raise NodeError("Wake-on-LAN には power.mac_address が要ります")
+    device = str(base["homehub_device"] or "").strip()
+    if device and not _DEVICE_ID_RE.match(device):
+        raise NodeError("power.homehub_device はハブの機器の id の形ではありません")
+    if base["wake"] == "homehub" and not device:
+        raise NodeError("家のハブで起こすには power.homehub_device（ハブの機器）が要ります")
+    if base["wake_order"] not in WAKE_ORDERS:
+        raise NodeError("power.wake_order は homehub_first か wol_first です")
     broadcast = str(base["broadcast"] or "").strip()
     if broadcast:
         from app.models_mgmt import node_wake
@@ -328,7 +366,8 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
+            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
+            "homehub_device": device, "wake_order": base["wake_order"]}
 
 
 PAIR_ROLES = ("primary", "controller", "user")     # 代理の機器ごとの鍵の役割（約束 controldeck-node-pair/1 の追記）
@@ -954,7 +993,7 @@ def nodes_serving(model: str) -> list[dict]:
 
 def asleep_nodes(model: str) -> list[dict]:
     """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。起こしている最中（waking）も含める（同時の要求が合流できるように）。"""
-    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and view(n)["power"]["wake"] == "wol"]
+    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and can_wake(view(n)["power"])]
 
 
 def has_loaded(node: dict, model: str) -> bool:
@@ -995,7 +1034,7 @@ def view(node: dict) -> dict:
     from app.models_mgmt import node_wake
 
     waking = node_wake.is_waking(node["id"])
-    if status == "down" and power["wake"] == "wol":
+    if status == "down" and can_wake(power):
         status = "asleep"        # 応答が無いが、起こせる（Wake-on-LAN）印
     provider = str(node.get("provider") or "")
     warming = False
@@ -1046,7 +1085,8 @@ def local_view() -> dict:
     instances = local_llm.llm_instances()
     return {"id": LOCAL_ID, "name": "この機械", "kind": "linux", "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
-                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20},   # 司令塔が載っているので眠らせない（固定）
+                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
+                      "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）
             "models": [str(i["alias"]) for i in instances],
             "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
             max([parallel_slots.slots_of(i) for i in instances] or [1]),

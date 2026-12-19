@@ -6,12 +6,12 @@ import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import {
-  type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
+  type HubView, type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
 import { NodePairing } from "./NodePairing";
 import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
-import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
+import { HomeHubSettings, WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
@@ -54,7 +54,7 @@ export function InferenceNodesSettings() {
       <SettingsCard title="別の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
         action={<button type="button" className={`${btn} bg-accent-600 text-white`} onClick={() => setAdding((v) => !v)}>{adding ? "閉じる" : "機械を追加"}</button>}>
         <ul className="space-y-2">
-          {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} />)}
+          {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} hub={data.homehub} />)}
         </ul>
         {data.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`}>まだ別の機械は登録されていません。今は、この機械のモデルだけを使っています。</p>}
       </SettingsCard>
@@ -85,8 +85,14 @@ export function InferenceNodesSettings() {
             <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={form.trust_ack} onChange={(v) => set({ trust_ack: v })} ariaLabel="自分の機械"
               hint="家の LAN にある自分の機械だけ。鍵と暗号化した通信が無いときは、チェックしても外部扱いのままです" />
           </SettingRows>
-          {expert && <div className="mt-3"><WakeFields value={form.power ?? {}} onChange={(power) => set({ power })} idPrefix="node-new" /></div>}
+          {expert && <div className="mt-3"><WakeFields value={form.power ?? {}} onChange={(power) => set({ power })} idPrefix="node-new" hub={data.homehub} /></div>}
           <button type="button" className={`${btn} mt-3 bg-accent-600 text-white`} disabled={!form.name.trim() || !form.base_url.trim() || create.isPending} onClick={() => create.mutate()}>登録して確かめる</button>
+        </SettingsCard>
+      )}
+      {expert && (
+        <SettingsCard title="家のハブ（QnapHomeHub）" testId="homehub-card" badge={<ExpertBadge />}
+          description="ハブの SwitchBot が機械の電源ボタンを押して起こします。Wi-Fi だけで Wake-on-LAN が効かない機械も、電源を切った状態から起こせます。設定に 1 回つなぐだけです。">
+          <HomeHubSettings hub={data.homehub} onChanged={refresh} />
         </SettingsCard>
       )}
       <SettingsCard title="チャットの主の機械" description="会話はここを優先します。重い一括の仕事（調査・取り出し）は空いている機械へ振り、主の機械の最後の 1 枠は会話に残します。">
@@ -107,7 +113,7 @@ export function InferenceNodesSettings() {
       <p className={settingsHintClass} data-runpod-link>
         RunPod（外部の GPU）の API キー・1 日の上限は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/runpod">外部の GPU（RunPod）</Link> の設定で。
       </p>
-      <ExpertHint items={["手で入力して登録（宛先・鍵・ピン）・宛先・信頼の詳細・枠・遅延・Wake-on-LAN の設定（MAC・送り先・自動の起こし）・直近の振り分け"]} />
+      <ExpertHint items={["手で入力して登録（宛先・鍵・ピン）・宛先・信頼の詳細・枠・遅延・起こし方の設定（Wake-on-LAN・家のハブ・MAC・送り先・自動の起こし）・家のハブのつなぎ・直近の振り分け"]} />
     </div>
   );
 }
@@ -133,7 +139,7 @@ function NodeGpuLine({ gpu, loaded }: { gpu?: NodeGpu | null; loaded?: string[] 
   );
 }
 
-function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boolean; onChanged: () => void }) {
+function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert: boolean; onChanged: () => void; hub?: HubView }) {
   const show = useToasts((s) => s.show);
   const [removing, setRemoving] = useState(false);
   const isLocal = node.id === "local";
@@ -186,7 +192,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
           )}
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
             hint="宛先か鍵を変えると取り消されます" />
-          <WakeSettings node={node} onChanged={onChanged} />
+          <WakeSettings node={node} onChanged={onChanged} hub={hub} />
           <RemoteExpert node={node} />
         </div>
       )}

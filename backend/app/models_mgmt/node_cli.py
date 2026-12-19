@@ -75,7 +75,7 @@ async def run(argv: list[str]) -> tuple[int, Any]:
         if op == "diag":
             return 0, {"diag": await node_ops.diag(node), "alerts": node_ops.recent_alerts(nid)}
         if op == "wake":
-            node_wake.target_of(node)
+            node_wake.validate(node)
             _audit("inference_node.wake", nid)
             return 0, await node_wake.wake(node)
         if op in node_ops.POWER_ACTIONS:

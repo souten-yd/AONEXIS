@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
-import { type InferenceNode, type PairFound, type PairStarted, confirmPair, discoverPair, infoPair, nodesKey, patchNode, startPair } from "../../api/inferenceNodes";
-import { SettingRows, SwitchRow, settingsHintClass, settingsInputClass } from "./primitives";
+import { type InferenceNode, type PairFound, type PairStarted, confirmPair, discoverPair, fetchNodes, infoPair, nodesKey, patchNode, startPair } from "../../api/inferenceNodes";
+import { powerDevices } from "./NodeWake";
+import { SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const btn = "min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-medium disabled:opacity-40";
 const primary = `${btn} bg-accent-600 text-white`;
@@ -159,21 +160,52 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
         </div>
       )}
 
-      {step === "done" && done && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} />}
+      {step === "done" && done && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} onNode={(n) => { setDone({ ...n, homehub_suggest: done.homehub_suggest }); qc.invalidateQueries({ queryKey: nodesKey }); }} />}
     </div>
   );
 }
 
 const KIND_LABEL: Record<string, string> = { linux: "Linux", mac: "Mac" };
 
+/** ハブがつながっていれば「SwitchBot で起こす」の選択（機械の名前に似た機器が初期値）。つながっていなければ案内だけ。 */
+function PairHubWake({ node, onNode }: { node: InferenceNode; onNode: (n: InferenceNode) => void }) {
+  const show = useToasts((s) => s.show);
+  const { data } = useQuery({ queryKey: nodesKey, queryFn: fetchNodes });
+  const hub = data?.homehub;
+  const devices = powerDevices(hub);
+  const [device, setDevice] = useState(node.homehub_suggest ?? "");
+  const save = useMutation({
+    mutationFn: () => patchNode(node.id, { power: { wake: "homehub", homehub_device: device } }),
+    onSuccess: (n) => { onNode(n); show("SwitchBot で起こす設定にしました"); },
+    onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
+  });
+  if (node.power.wake === "homehub") return <p className={settingsHintClass} data-testid="pair-hub-set">SwitchBot（ハブの機器 {node.power.homehub_device}）で電源ボタンを押して起こします。</p>;
+  if (!hub?.connected) return <p className={settingsHintClass} data-testid="pair-hub-hint">家のハブをつなぐと、電源を切った状態からも起こせます（エキスパートの「家のハブ（QnapHomeHub）」）。</p>;
+  if (devices.length === 0) return null;
+  return (
+    <div className="space-y-2" data-testid="pair-hub-wake">
+      <label className="block text-xs text-zinc-500" htmlFor="pair-hub-device">SwitchBot で起こす（電源を切った状態からも起こせます）</label>
+      <div className="space-y-2">
+        <select id="pair-hub-device" className={`${settingsSelectClass} w-full`} value={device} onChange={(e) => setDevice(e.target.value)}>
+          <option value="">使わない</option>
+          {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <button type="button" className={ghost} disabled={!device || save.isPending} onClick={() => save.mutate()}>SwitchBot で起こす</button>
+      </div>
+    </div>
+  );
+}
+
 /** 完了の画面: 自動で入った内容を短く出す（詳細はエキスパートの中の行から直せる）。 */
-function PairDone({ node, ownBusy, onOwn, onClose }: { node: InferenceNode; ownBusy: boolean; onOwn: (v: boolean) => void; onClose: () => void }) {
+function PairDone({ node, ownBusy, onOwn, onClose, onNode }: { node: InferenceNode; ownBusy: boolean; onOwn: (v: boolean) => void; onClose: () => void; onNode: (n: InferenceNode) => void }) {
   const auto = node.pair_auto;
   const power = node.power;
   const rows: [string, string][] = [
     ["名前", node.name], ["宛先", node.base_url], ["種類", KIND_LABEL[node.kind] ?? node.kind],
     ["使えるときだけ使う", node.on_demand ? "入" : "切"],
-    ["電源", power.wake === "wol"
+    ["電源", power.wake === "homehub"
+      ? `家のハブの SwitchBot で電源ボタンを押して起こせます（機器 ${power.homehub_device}）`
+      : power.wake === "wol"
       ? `Wake-on-LAN で起こせます（MAC ${power.mac_address}${auto?.wake_interface ? `・${auto.wake_interface}` : ""}）`
       : (auto?.wake_reason_text || "起こす設定はありません")],
   ];
@@ -189,6 +221,7 @@ function PairDone({ node, ownBusy, onOwn, onClose }: { node: InferenceNode; ownB
         ))}
       </dl>
       {auto && !auto.network_reported && <p className={settingsHintClass} data-testid="pair-no-network">この代理は電源の情報を送らない（代理を更新すると自動で入ります）。</p>}
+      <PairHubWake node={node} onNode={onNode} />
       <SettingRows>
         <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} disabled={ownBusy} onChange={onOwn} ariaLabel="自分の機械"
           hint="家の LAN にある自分の機械だけ。既定は切です。鍵と暗号化した通信が無いときは、入れても外部扱いのままです" />

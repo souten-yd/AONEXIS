@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import node_ops, node_pair, node_router, node_wake, nodes
+from app.models_mgmt import homehub, node_ops, node_pair, node_router, node_wake, nodes
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/inference-nodes", tags=["inference-nodes"])
@@ -100,6 +100,12 @@ class PairConfirm(BaseModel):
     match: bool
 
 
+class HubConnect(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str = Field(min_length=1, max_length=300)
+    api_key: str = Field(min_length=1, max_length=300, repr=False)
+
+
 class NodeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     chat_main_node: str = Field(default="", max_length=31)
@@ -110,7 +116,7 @@ def _out() -> dict:
     local.update({"status": "up", "has_key": False, "enabled": True, "base_url": "", "effective_trust": "local",
                   "trust_reason": "", "on_demand": False, "slots": 0, "secure_transport": True, "latency_ms": None})
     return {"local": local, "nodes": [nodes.view(n) for n in nodes.list_nodes()], "settings": nodes.settings(),
-            "decisions": node_router.decisions()}
+            "decisions": node_router.decisions(), "homehub": homehub.view()}
 
 
 @router.get("")
@@ -122,6 +128,46 @@ async def list_all(user: User = VIEW):
 async def capacity(user: User = VIEW):
     """ノードごとの空き枠 {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。"""
     return {"nodes": await asyncio.to_thread(nodes.capacity)}
+
+
+# ---- 家のハブ（QnapHomeHub）。鍵は暗号化して保存し、返さない・監査にも残さない ----
+
+def _hub_denied(db: Session, request: Request, user: User, action: str, exc: homehub.HubError) -> HTTPException:
+    audit.record(db, action, user=user, resource_type="home_hub", resource_id=homehub.HUB_ID, result="denied", request=request,
+                 metadata={"code": exc.code})
+    return HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Hub-Code": exc.code})
+
+
+@router.get("/homehub")
+async def hub_get(user: User = MANAGE):
+    return await asyncio.to_thread(homehub.view)
+
+
+@router.put("/homehub")
+async def hub_connect(body: HubConnect, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """宛先と鍵を確かめて（GET /api/devices）保存する。確かめに通らなければ保存しない。機器の一覧を返す。"""
+    try:
+        out = await homehub.connect(body.base_url, body.api_key)
+    except homehub.HubError as exc:
+        raise _hub_denied(db, request, user, "home_hub.connect", exc) from exc
+    audit.record(db, "home_hub.connect", user=user, resource_type="home_hub", resource_id=homehub.HUB_ID, request=request,
+                 metadata={"base_url": out["base_url"], "devices": len(out["devices"])})     # 鍵は残さない
+    return out
+
+
+@router.post("/homehub/refresh")
+async def hub_refresh(request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    try:
+        return await homehub.refresh()
+    except homehub.HubError as exc:
+        raise _hub_denied(db, request, user, "home_hub.refresh", exc) from exc
+
+
+@router.delete("/homehub")
+async def hub_disconnect(request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    await asyncio.to_thread(homehub.disconnect)
+    audit.record(db, "home_hub.disconnect", user=user, resource_type="home_hub", resource_id=homehub.HUB_ID, request=request)
+    return homehub.view()
 
 
 @router.post("/pair/discover")
@@ -172,7 +218,10 @@ async def pair_confirm(body: PairConfirm, request: Request, db: Session = Depend
                            "auto_filled": list((node.get("pair_auto") or {}).get("fields") or []),
                            "wake": (node.get("pair_auto") or {}).get("wake", "none")})      # 項目の名前だけ（MAC の値は残さない）
     await nodes.probe(node)
-    return nodes.view(nodes.get(node["id"]) or node)
+    out = nodes.view(nodes.get(node["id"]) or node)
+    hub = homehub.view()           # つないだ直後の画面で「SwitchBot で起こす」の初期値にする機器（機械の名前に似た物。無ければ空）
+    out["homehub_suggest"] = homehub.suggest(out["name"], hub["devices"]) if hub["connected"] else ""
+    return out
 
 
 @router.post("", status_code=201)
@@ -232,7 +281,7 @@ async def probe_now(node_id: str, user: User = MANAGE):
 
 @router.post("/{node_id}/wake", status_code=202)
 async def wake_now(node_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
-    """Wake-on-LAN で起こす（待たずに 202 を返し、起きるまでの確認は裏で続ける。画面は status=waking を見る）。"""
+    """Wake-on-LAN か家のハブ（SwitchBot）で起こす（待たずに 202 を返し、起きるまでの確認は裏で続ける。画面は status=waking を見る）。"""
     node = await asyncio.to_thread(nodes.get, node_id)
     if node is None:
         raise HTTPException(status_code=404, detail="登録されていないノードです")
@@ -240,12 +289,13 @@ async def wake_now(node_id: str, request: Request, db: Session = Depends(get_db)
     if view["status"] == "up":
         raise HTTPException(status_code=409, detail="すでに起きています")
     try:
-        node_wake.target_of(node)          # MAC・送り先の検査（通らなければここで 422）
+        methods = node_wake.validate(node)          # MAC・送り先・ハブの検査（通らなければここで 422）
     except node_wake.WakeError as exc:
         audit.record(db, "inference_node.wake", user=user, resource_type="inference_node", resource_id=node_id,
                      result="denied", request=request, metadata={"reason": str(exc)})
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "inference_node.wake", user=user, resource_type="inference_node", resource_id=node_id, request=request)
+    audit.record(db, "inference_node.wake", user=user, resource_type="inference_node", resource_id=node_id, request=request,
+                 metadata={"methods": methods})
     node_wake.start(node)
     return nodes.view(nodes.get(node_id) or node)
 
