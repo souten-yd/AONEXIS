@@ -100,6 +100,30 @@ def test_thinking_tools_and_text_are_recorded_in_arrival_order(admin_client, mon
     assert thinking[0:5] == "まず見る。" and thinking[5:14] == "a.py を直す。"
 
 
+def test_subagent_child_is_saved_with_the_task_row_and_not_rolled_back(admin_client, monkeypatch, tmp_path):
+    """目的: 子エージェントの child（steps・text・todos）が会話の meta.tools に保存され、再読み込みで同じ形で返る。
+    終わった行を running の古い更新で戻さない。根拠: 2026-12-20 利用者「AI アシスタントのレビュー状況が出ない」。"""
+    from app.integrations.opencode import chat_server
+
+    _fake_opencode(monkeypatch, tmp_path, [])
+    child = {"steps": [{"id": "c1", "name": "read", "title": "/a.py", "status": "completed", "started_at": 1.0, "ended_at": 2.0}],
+             "steps_dropped": 3, "text": "指摘あり", "thinking": False, "todos": [{"content": "見る", "status": "pending"}]}
+
+    async def turn(srv, sid, text, *, on_text, on_reasoning, on_tool, on_permission, agent="build", on_status=None, **_kw):
+        await on_tool({"id": "t1", "name": "subagent", "status": "running", "input": {"subagent_type": "reviewer"}, "child": child})
+        await on_tool({"id": "t1", "name": "subagent", "status": "completed", "output": "ok", "ended_at": 9.0, "child": child})
+        await on_tool({"id": "t1", "name": "subagent", "status": "running", "child": child})   # 古い更新が後から届く
+        return {"status": "succeeded", "error": ""}
+
+    monkeypatch.setattr(chat_server, "run_turn", turn)
+    conv_id = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
+                          json={"content": "見て", "mode": "code", "model": "test", "code_project": "demo"})
+    final = _wait_done(admin_client, conv_id, r.json()["assistant_message_id"])
+    row = next(t for t in final["meta"]["tools"] if t["id"] == "t1")
+    assert row["status"] == "completed" and row["child"] == child
+
+
 def test_changing_the_project_starts_a_new_session_and_hands_over(admin_client, monkeypatch, tmp_path):
     """2026-11-18 本番: mokei を選んでも conv のセッションのまま、箱の中の空の conv で作業していた。"""
     import io

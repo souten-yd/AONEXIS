@@ -3,6 +3,7 @@
  * OpenCode v2 のサーバー（opencode serve）から流れてくる道具の実行と許可の問い合わせを、
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
+import type { ChildActivity, ChildStep } from "./openCodeToolMerge";
 export { mergeTool } from "./openCodeToolMerge";
 
 export interface OpenCodeTool {
@@ -16,6 +17,8 @@ export interface OpenCodeTool {
   /** 子エージェント（task）だけ。会話サーバーが子のイベントを受けた最後の時刻と、係のモデル */
   last_active_at?: number;
   model?: string;
+  /** 子エージェント（task）だけ。子の道具の実行・今の文章・todo（会話サーバーが 1 秒に 1 回まとめて流す） */
+  child?: ChildActivity;
 }
 
 /** 「止めるかもしれません」から出す、既存の停止（会話の生成を止める）。AI アシスタントの画面が渡す */
@@ -65,6 +68,92 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
   );
 }
 
+/** 子の最新の行数（普段はここまで。残りは「ほか N 件」を押して開く） */
+export const CHILD_STEPS_SHOWN = 3;
+
+function ChildStepLine({ step }: { step: ChildStep }) {
+  const running = step.status === "running";
+  const failed = step.status === "failed";
+  return (
+    <li data-child-step={step.status} className="flex min-h-5 min-w-0 items-start gap-2 leading-5">
+      <span className="flex h-5 w-2 shrink-0 items-center justify-center">
+        <span role="img" aria-label={running ? "実行中" : failed ? "失敗" : "完了"}
+          className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" : failed ? "bg-red-500" : "bg-emerald-500"}`} />
+      </span>
+      <span className="flex min-w-0 flex-1">
+        <span className="shrink-0 font-bold text-zinc-800 dark:text-zinc-100">{TOOL_LABEL[step.name] ?? (step.name || "道具")}</span>
+        {step.title && (
+          <>
+            <span className="shrink-0 text-zinc-500 dark:text-zinc-400">(</span>
+            <span className="min-w-0 truncate text-zinc-600 dark:text-zinc-300">{step.title}</span>
+            <span className="shrink-0 text-zinc-500 dark:text-zinc-400">)</span>
+          </>
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** Task の行の下に入れ子で出す、子の動き。普段は最新 3 行と「ほか N 件」・文章の 1〜2 行。押すと全部開く。
+ *  2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？」 */
+function SubagentChild({ tool }: { tool: OpenCodeTool }) {
+  const [allSteps, setAllSteps] = useState(false);
+  const [fullText, setFullText] = useState(false);
+  const child = tool.child;
+  if (!child) return null;
+  const running = tool.status === "running";
+  const steps = child.steps ?? [];
+  const visible = allSteps ? steps : steps.slice(-CHILD_STEPS_SHOWN);
+  const hidden = steps.length - visible.length + (child.steps_dropped ?? 0);
+  const text = (child.text ?? "").trim();
+  const todos = child.todos ?? [];
+  const done = todos.filter((t) => t.status === "completed").length;
+  const thinking = running && child.thinking && !text;
+  if (!steps.length && !text && !thinking && !todos.length) return null;
+  return (
+    <div data-subagent-child className="min-w-0 pb-2 pl-7 pr-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+      <div className="min-w-0 border-l border-zinc-200 pl-2.5 dark:border-zinc-700/80">
+        {steps.length > 0 && (
+          <ul data-child-steps className="min-w-0 space-y-0.5">
+            {visible.map((step) => <ChildStepLine key={step.id} step={step} />)}
+          </ul>
+        )}
+        {(hidden > 0 || allSteps) && steps.length > CHILD_STEPS_SHOWN && (
+          <button type="button" data-child-more onClick={() => setAllSteps((v) => !v)} aria-expanded={allSteps}
+            className="flex min-h-11 w-full min-w-0 items-center text-left text-zinc-500 hover:text-zinc-800 focus:outline-none focus-visible:underline dark:text-zinc-400 dark:hover:text-zinc-100">
+            {allSteps ? "最新だけにたたむ" : `ほか ${hidden} 件を開く`}
+          </button>
+        )}
+        {(text || thinking) && (
+          <button type="button" data-child-text onClick={() => setFullText((v) => !v)} aria-expanded={fullText}
+            className="flex min-h-11 w-full min-w-0 items-center text-left font-sans text-xs leading-snug text-zinc-700 focus:outline-none focus-visible:underline dark:text-zinc-300">
+            {thinking ? (
+              <span className="animate-pulse text-zinc-500">考えています…</span>
+            ) : (
+              <span className={`min-w-0 whitespace-pre-wrap break-words ${fullText ? "" : "line-clamp-2"}`}>{text}</span>
+            )}
+          </button>
+        )}
+        {todos.length > 0 && (
+          <details data-child-todos className="min-w-0">
+            <summary className="flex min-h-11 cursor-pointer items-center text-zinc-500 dark:text-zinc-400">
+              todo {done}/{todos.length} 完了
+            </summary>
+            <ul className="space-y-0.5 pb-1">
+              {todos.map((item, index) => (
+                <li key={index} className="flex min-w-0 gap-2 leading-5">
+                  <span aria-hidden className="shrink-0">{item.status === "completed" ? "✓" : item.status === "in_progress" ? "▸" : "·"}</span>
+                  <span className="min-w-0 break-words">{item.content}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const clock = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString("ja-JP", { hour12: false });
 
 export function formatDuration(seconds: number): string {
@@ -93,7 +182,7 @@ export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string
 /** OpenCode の道具名 → Claude Code 風の表示名。 */
 const TOOL_LABEL: Record<string, string> = {
   shell: "Bash", edit: "Edit", write: "Write", read: "Read", grep: "Grep", glob: "Glob", webfetch: "Fetch",
-  websearch: "Search", subagent: "Task", execute: "MCP", skill: "Skill", question: "Ask",
+  websearch: "Search", subagent: "Task", task: "Task", execute: "MCP", skill: "Skill", question: "Ask",
 };
 
 /** 道具の入力を 1 行にまとめる（コマンド・ファイル・検索語）。 */
@@ -161,6 +250,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
         )}
       </button>
       {isSubagent(tool) && <SubagentInfo tool={tool} />}
+      {isSubagent(tool) && <SubagentChild tool={tool} />}
       {open && (
         <div className="pb-2.5 pl-7 pr-3 font-mono text-[11px] leading-snug">
           {tool.started_at && (

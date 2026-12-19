@@ -7,6 +7,12 @@
 - 枠: node_only のモデルだけ、ノードの枠（並列数）が埋まっているあいだ空くまで待つ（上限 120 秒、超えたら 503 + Retry-After 10）。切は従来どおり（待たずに送る）。ノード側の溢れ時の挙動は未確認。plan_sync の Wake-on-LAN 再計画は `plan_with_wake` に 1 本化（ゲートウェイと共通）。
 - 画面: Models の個別設定（llama.cpp・Strata）にエキスパートの設定「この PC では動かさない」。入のときは一覧に「別の機械だけ」の札を出し、設定は切でも見える。API: GET /models/node-only・PUT /models/node-only/{alias}（監査 model.node_only）。
 - 試験: backend test_model_node_only.py 11 件、E2E model-node-only.spec.ts（1280px・320px）。関連 156 件合格。診断は未追加。
+## 2026-12-20 子エージェントの動き（道具・文章・todo）を Task の行の下に出す（feat/subagent-steps）
+- 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。従来は子のセッションのイベントを `last_active_at` の更新以外は捨てていた。
+- backend: `integrations/opencode/child_steps.py`（ChildTrack）が子のイベントを親の Task の道具の `child`（steps 最後 30 件・steps_dropped・text 末尾 400 字・thinking の印だけ・todos 20 件）にまとめる。chat_server.run_turn は直下の子を、まだ子が付いていない一番古い running の Task 行へ結び、裏で動く子は道具の結果の sessionID で結び直す。孫は子の道具の 1 行（孫のイベントは追わない）。流すのは 1 秒に 1 回（イベントが止んでも 1 秒以内に残りを流す）。題・文章は diagnostics.report.redact に通し、出力の本文は持たない。同期の子も last_active_at が入る。保存は既存の on_tool（meta.tools）のまま。
+- frontend: OpenCodeActivity の SubagentChild（普段は最新 3 行＋「ほか N 件を開く」・文章 2 行・todo 件数。押すと全部）。mergeTool に child の合わせ方（steps は id で合わせ終わった物を戻さない・古い更新で文章を戻さない）。
+- 試験: backend test_opencode_chat_server.py（同期・裏・まとめ・上限と伏せ・取り違え）、test_opencode_chat_timeline.py（保存と戻らない）、openCodeToolMerge.test.mjs、E2E frontend/e2e/subagent-child-steps.spec.ts（320・1280px）。
+- 未確認: 本番の実イベントでの結び付け（並列の Task は「一番古い未結合」の推測で、順序が入れ替わると取り違えうる）。
 
 ## 2026-12-19 子エージェントの「N 分動きがありません」が出たり消えたりするのを直す（fix/subagent-stall-flicker）
 - 利用者のスマホ: Task（reviewer）の行の「14 分動きがありません［止める］」が出たり消えたりした。
