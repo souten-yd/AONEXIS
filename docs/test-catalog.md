@@ -1709,6 +1709,7 @@
 - `test_chaoshead_is_in_catalog_per_board` — ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_karaage_is_in_catalog_per_board` — 唐揚げダンジョンは目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_apps_catalog_carries_icon_and_color_only_when_valid` — manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
+- `test_apps_catalog_carries_stack_and_save_only_when_valid` — manifest の stack・save（app.json と同じ形）は、形が合うものだけ目録の apps[] に付く。M5OS が目録から入れる・その場で起動するときのスタックとセーブの同期。
 - `test_apps_catalog_query_imports_new_release` — 機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
 - `test_apps_catalog_reports_updating_while_importing` — 取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
 - `test_apps_catalog_not_updating_when_no_new_version` — 確認だけで新しい版が無ければ、WAIT の内に済んで updating=false（待たされない）。

@@ -975,6 +975,42 @@ def test_apps_catalog_carries_icon_and_color_only_when_valid(admin_client, fake_
     assert got["color"] == "#222222"
 
 
+def test_apps_catalog_carries_stack_and_save_only_when_valid(admin_client, fake_github, fw_dir):
+    """manifest の stack・save は、形が合うものだけ目録の apps[] に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
+    目的: 目録から入れる・その場で起動する M5OS が、置き場の app.json と同じ起動のスタックとセーブの同期で動けるようにする
+    （無いと ChaosDiving が loop の 16KB で動き、セーブの同期も外れた。2026-12-19 0d の実測）。
+    根拠: M5BootLoader docs/savesync.md（save は {sync, exclude}・exclude は 15 字までの NVS の鍵を 32 件まで）、app.json の stack。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py, file:backend/app/companion/firmware.py"""
+    key = _pair(admin_client)["key"]
+    sw, s3 = _image(300_000), _image(310_000)
+
+    def run(manifest_extra):
+        files = _board_release("souten-yd/ChaosHead", sw, s3, app_id="chaoshead", sw_name="chaoshead-stopwatch-launcher.bin")
+        url = "https://github.com/souten-yd/ChaosHead/releases/download/v1.3.0/manifest.json"
+        files[url] = json.dumps({**json.loads(files[url]), **manifest_extra}).encode()
+        fake_github["files"] = files
+        assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+        return admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json()["apps"][0]
+
+    got = run({})
+    assert "stack" not in got and "save" not in got
+    got = run({"stack": 32768, "save": {"sync": True, "exclude": ["sound", "gfx", "gfxc"]}})
+    assert got["stack"] == 32768 and got["save"] == {"sync": True, "exclude": ["sound", "gfx", "gfxc"]}
+    got = run({"save": {"sync": False}})
+    assert got["save"] == {"sync": False, "exclude": []}
+    # 形が違う（範囲外・1024 の倍数でない・型・知らない鍵・長すぎる鍵・重複）は捨てる。取り込み（200）は止まらない
+    for bad in ({"stack": 1024}, {"stack": 32769}, {"stack": "32768"}, {"stack": True},
+                {"save": {"sync": "yes"}}, {"save": {"sync": True, "other": 1}},
+                {"save": {"sync": True, "exclude": ["a" * 16]}}, {"save": {"sync": True, "exclude": ["a", "a"]}},
+                {"save": {"sync": True, "exclude": ["k%d" % i for i in range(33)]}}):
+        got = run(bad)
+        assert "stack" not in got and "save" not in got, bad
+    # 機種ごとの段が上の段より優先
+    got = run({"stack": 16384, "boards": {"cores3": {"file": "chaoshead-cores3-launcher.bin", "stack": 32768},
+                                          "stopwatch": {"file": "chaoshead-stopwatch-launcher.bin"}}})
+    assert got["stack"] == 32768
+
+
 def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monkeypatch):
     """機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
     目的: 管理者が押さなくても時計のアプリが最新になること・同じ版は取り直さないこと・間隔の内は GitHub を見ないこと・
