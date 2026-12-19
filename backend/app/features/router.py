@@ -375,7 +375,7 @@ async def maya_s_start_model(
     db=Depends(get_db),
 ):
     from app.models_mgmt import maya_s
-    from app.models_mgmt import llama, strata_gateway, ollama
+    from app.models_mgmt import llama, strata_gateway
 
     alias = body.alias if body else maya_s.ALIAS
     if not any(item["alias"] == alias for item in await asyncio.to_thread(maya_s.list_instances)):
@@ -385,7 +385,6 @@ async def maya_s_start_model(
     others = await asyncio.gather(
         asyncio.to_thread(llama.list_instances),
         asyncio.to_thread(strata_gateway.list_instances),
-        ollama.running_models(),
         asyncio.to_thread(lambda: [item for module in (radiance, sly_radiance) if module.installed()
                                    for item in module.list_instances()]),
     )
@@ -395,8 +394,7 @@ async def maya_s_start_model(
     llms = [item for item in others[0] if item.get("loaded") and item.get("role") not in _ONDEMAND_HELPER_ROLES]
     busy = [str(item.get("alias") or "") for item in llms]
     busy += [str(item.get("alias") or "") for item in others[1] if item.get("loaded")]
-    busy += [str(row.get("name") or row.get("model") or "ollama") if isinstance(row, dict) else str(row) for row in (others[2] or [])]
-    busy += [str(item.get("alias") or "") for item in others[3] if item.get("loaded")]
+    busy += [str(item.get("alias") or "") for item in others[2] if item.get("loaded")]
     if busy:
         raise HTTPException(status_code=409, detail=(
             f"別のローカルLLMが稼働中です（{', '.join(filter(None, busy))[:120]}）。止めてから起動してください"))

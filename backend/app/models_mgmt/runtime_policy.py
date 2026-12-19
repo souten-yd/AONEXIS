@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -113,8 +112,12 @@ class SwapSchedulerSettings(BaseModel):
     prefetch: bool = True
 
 
+# 撤去したランタイム。古い設定に残っていても読み替える（RuntimePolicy._retire_removed_runtimes）。
+RETIRED_RUNTIMES = ("ollama", "lucebox")
+
+
 class RuntimePolicy(BaseModel):
-    selected_runtime: Literal["ollama", "llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"] = "ollama"
+    selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"] = "llama.cpp"
     # llama.cppのみROCm/Vulkanを選択。Strataは任意導入の専用ランタイム。
     selected_backend: Literal["rocm", "vulkan", ""] = ""
     coexistence: Literal["exclusive", "coexist"] = "exclusive"
@@ -143,7 +146,7 @@ class RuntimePolicy(BaseModel):
     # 既定モデルの指定は selected_runtime + preferred_models（ランタイム別の優先モデル）で持つ。
     # 単一の default_model_ref は gateway.resolve_instance のフォールバック（起動中 → 優先 → 登録順）で
     # 置き換わったため未使用。旧 model-runtime-policy.json に残っても pydantic が読み捨てる。
-    preferred_models: dict[Literal["ollama", "llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"],
+    preferred_models: dict[Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"],
                            Annotated[str, Field(max_length=512)]] = Field(default_factory=dict)
     assistant_name: str = Field(default="AIアシスタント", min_length=1, max_length=64)
     chat: ChatDefaults = Field(default_factory=ChatDefaults)
@@ -154,6 +157,25 @@ class RuntimePolicy(BaseModel):
     amd_gpu: AmdGpuSettings = Field(default_factory=AmdGpuSettings)
     # 空なら libraries.py が data_dir/models/gguf の既定1件を合成する（後方互換）。
     model_libraries: list[ModelLibrary] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _retire_removed_runtimes(cls, raw):
+        """撤去したランタイム（Ollama・Lucebox）の古い設定を、既定のランタイムへ読み替える。
+
+        selected_runtime が撤去済みの名前なら既定（llama.cpp）へ、preferred_models の撤去済みの名前の鍵は捨てる。
+        ほかの設定（モデルの上限・共存・アイドルなど）は残す。エラーにしない。
+        """
+        if not isinstance(raw, dict):
+            return raw
+        raw = dict(raw)
+        if raw.get("selected_runtime") in RETIRED_RUNTIMES:
+            raw["selected_runtime"] = "llama.cpp"
+            raw["selected_backend"] = ""
+        preferred = raw.get("preferred_models")
+        if isinstance(preferred, dict):
+            raw["preferred_models"] = {k: v for k, v in preferred.items() if k not in RETIRED_RUNTIMES}
+        return raw
 
 
 def _path() -> Path:
@@ -179,11 +201,7 @@ def get_policy() -> RuntimePolicy:
     if path.exists():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            if raw.get("selected_runtime") == "lucebox":
-                # Preserve unrelated policy settings when retiring Lucebox.
-                raw["selected_runtime"] = "ollama"
-                raw["selected_backend"] = ""
-            elif raw.get("selected_backend") in ("rocm10", "rocm7"):
+            if raw.get("selected_backend") in ("rocm10", "rocm7"):
                 raw["selected_backend"] = ""
             return RuntimePolicy.model_validate(raw)
         except (OSError, ValueError):
@@ -249,19 +267,13 @@ def prefer_models(items: list[dict], runtime: str, policy: RuntimePolicy | None 
 
 
 async def startup_models() -> list[dict]:
-    from app.models_mgmt import local_llm, ollama
+    from app.models_mgmt import local_llm
 
     items = await asyncio.to_thread(local_llm.llm_instances)
     rows = [{"runtime": i["runtime"], "alias": str(i["alias"]),
              "name": str(i.get("name") or i["alias"]),
              "ready": i.get("runtime") != "strata" or bool(i.get("activated"))}
             for i in items]
-    try:
-        rows += [{"runtime": "ollama", "alias": str(i.get("name") or i.get("model") or ""),
-                  "name": str(i.get("name") or i.get("model") or ""), "ready": True}
-                 for i in await ollama.list_models()]
-    except ollama.OllamaError:
-        logging.getLogger(__name__).debug("Ollama startup-model choices are unavailable")
     return rows
 
 
@@ -285,51 +297,36 @@ def model_output_tokens(base_url: str, model: str) -> int:
     """runtime/model個別の出力上限を解決する。外部・未設定だけ内部既定へ戻す。"""
     from urllib.parse import urlsplit
 
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
 
-    normalized = base_url.rstrip("/")
-    if normalized.endswith("/v1"):
-        normalized = normalized[:-3].rstrip("/")
     configured: int | None = None
-    if normalized == ollama.base_url().rstrip("/"):
-        try:
-            value = ollama.get_model_config(model).get("num_predict")
-            configured = int(value) if value is not None else None
-        except (TypeError, ValueError):
-            configured = None
-    else:
-        parsed = urlsplit(base_url)
-        if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
-            instance = llama.instance_for_port(parsed.port) if parsed.port else None
-            if instance is not None:
-                try:
-                    configured = int(instance.get("n_predict"))
-                except (TypeError, ValueError):
-                    configured = None
-    # Ollamaの-1/-2、llama.cppの-1は実質無制限なのでplatform安全上限へ正規化。
+    parsed = urlsplit(base_url)
+    if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+        instance = llama.instance_for_port(parsed.port) if parsed.port else None
+        if instance is not None:
+            try:
+                configured = int(instance.get("n_predict"))
+            except (TypeError, ValueError):
+                configured = None
+    # llama.cppの-1は実質無制限なのでplatform安全上限へ正規化。
     if configured is not None and configured <= 0:
         return MAX_OUTPUT_TOKENS
     return min(MAX_OUTPUT_TOKENS, max(64, configured or DEFAULT_OUTPUT_TOKENS))
 
 
 async def environment() -> dict:
-    from app.models_mgmt import amd_gpu, llama, ollama, strata, strata_gateway
+    from app.models_mgmt import amd_gpu, llama, strata, strata_gateway
 
     policy = get_policy()
     windows = await asyncio.to_thread(_compaction_windows)
     # ldconfig・systemctl・ファイル走査を含むので、まとめて event loop の外で走らせる
     detected, installed_list, llama_status, strata_installed = await asyncio.to_thread(_probe_local_runtimes)
     installed = set(installed_list)
-    ollama_status = await ollama.status()
     health_states = await asyncio.gather(*(
         llama.health(str(item["alias"])) for item in llama_status.get("instances", [])
     )) if llama_status["installed"] else []
     any_llama_running = any(state.get("ok") for state in health_states)
-    runtimes = [{
-        "id": "ollama", "runtime": "ollama", "backend": "auto", "label": "Ollama",
-        "available": bool(ollama_status.get("available")), "installed": True,
-        "selected": policy.selected_runtime == "ollama", "coexist": True,
-    }]
+    runtimes = []
     for backend, label in (("rocm", f"llama.cpp / ROCm {llama.ROCM_SERIES_MAJOR}"),
                            ("vulkan", "llama.cpp / Vulkan")):
         if not detected.get(backend) and backend not in installed:
@@ -498,13 +495,7 @@ def normalize_gpu_profile(policy: RuntimePolicy) -> RuntimePolicy:
 
 async def apply_selection(policy: RuntimePolicy) -> None:
     """排他モードのruntime切替。サービス削除はせず、競合モデルだけ解放する。"""
-    from app.models_mgmt import llama, ollama, strata, strata_gateway
-
-    async def _release_ollama() -> None:
-        for model in await ollama.running_models():
-            name = str(model.get("name") or model.get("model") or "")
-            if name:
-                await ollama.unload(name)
+    from app.models_mgmt import llama, strata, strata_gateway
 
     def _release_llama() -> None:
         instances = llama.list_instances()
@@ -538,7 +529,6 @@ async def apply_selection(policy: RuntimePolicy) -> None:
         if not module.installed():
             raise ValueError(f"{policy.selected_runtime}は未導入です。オプション機能から導入してください")
         if policy.coexistence == "exclusive":
-            await _release_ollama()
             await asyncio.to_thread(_release_llama)
             await asyncio.to_thread(_release_strata)
             await asyncio.to_thread(_release_containers, policy.selected_runtime)
@@ -553,7 +543,6 @@ async def apply_selection(policy: RuntimePolicy) -> None:
         if not maya_s.installed():
             raise ValueError("Maya-Sは未導入です")
         if policy.coexistence == "exclusive":
-            await _release_ollama()
             await asyncio.to_thread(_release_llama)
             await asyncio.to_thread(_release_strata)
         return  # Selection never loads or downloads Maya weights.
@@ -566,7 +555,6 @@ async def apply_selection(policy: RuntimePolicy) -> None:
         if not strata.installed():
             raise ValueError("Strataは未導入です。オプション機能から導入してください")
         if policy.coexistence == "exclusive":
-            await _release_ollama()
             _release_llama()
         return
 
@@ -584,7 +572,6 @@ async def apply_selection(policy: RuntimePolicy) -> None:
                 if not ok:
                     raise RuntimeError(detail or f"backend切替後の起動に失敗しました: {alias}")
         if policy.coexistence == "exclusive":
-            await _release_ollama()
             await asyncio.to_thread(_release_strata)
     elif policy.coexistence == "exclusive":
         instances = llama.list_instances()
@@ -608,7 +595,7 @@ async def prepare_deep_research_context(base_url: str, model: str) -> dict:
     """モデル個別のDeep Research CTXを適用し、復元に必要な状態を返す。"""
     from urllib.parse import urlsplit
 
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
 
     result = {
         "enabled": False,
@@ -622,38 +609,6 @@ async def prepare_deep_research_context(base_url: str, model: str) -> dict:
         "was_loaded": False,
         "reason": "",
     }
-    normalized = base_url.rstrip("/")
-    if normalized.endswith("/v1"):
-        normalized = normalized[:-3].rstrip("/")
-    if normalized == ollama.base_url().rstrip("/"):
-        config = ollama.get_model_config(model)
-        requested = int(config.get("deep_research_num_ctx") or 0)
-        normal = int(config.get("num_ctx") or 0)
-        result.update({"runtime": "ollama", "requested_tokens": requested or None,
-                       "previous_tokens": normal or None})
-        if requested <= 0:
-            result.update({
-                "applied": normal > 0, "request_context_tokens": normal or None,
-                "reason": "専用CTX未設定のためモデル個別の通常CTXを使用",
-            })
-            return result
-        if requested == normal:
-            result.update({
-                "enabled": True, "applied": True, "request_context_tokens": requested,
-                "reason": "通常CTXと同じため切替不要",
-            })
-            return result
-        running = await ollama.running_models()
-        result["was_loaded"] = any(
-            str(item.get("name") or item.get("model") or "") == model for item in running
-        )
-        result.update({
-            "enabled": True, "applied": True, "request_context_tokens": requested,
-            "changed": requested != normal,
-            "reason": "モデル個別Deep Research CTXをOllama requestへ適用",
-        })
-        return result
-
     parsed = urlsplit(base_url)
     if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
         result["reason"] = "外部OpenAI互換runtimeはrequest単位CTX変更を保証できません"
@@ -698,19 +653,12 @@ async def prepare_deep_research_context(base_url: str, model: str) -> dict:
 
 async def restore_deep_research_context(state: dict) -> dict:
     """Deep ResearchでCTXを変更した場合だけ、実行前の通常モデル状態へ戻す。"""
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
 
     restored = {"restored": False, "restore_reason": "変更なし"}
     if not state.get("changed"):
         return restored
     try:
-        if state.get("runtime") == "ollama":
-            model = str(state.get("model") or "")
-            await ollama.unload(model)
-            if state.get("was_loaded"):
-                await ollama.load(model, options=ollama.effective_options(model))
-            restored.update({"restored": True, "restore_reason": "通常モデルCTXへ復元"})
-            return restored
         if state.get("runtime") == "llama.cpp":
             alias = str(state.get("model") or "")
             previous = int(state.get("previous_tokens") or 0)

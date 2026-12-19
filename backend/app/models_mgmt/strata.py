@@ -104,7 +104,7 @@ def runtime_status() -> dict:
         "reason": "" if supported else "Strata Terminalの管理導入はLinux x86_64のみ対応です",
         "cli_path": str(_binary()) if state else "",
         "models_dir": str(data_dir().resolve() / "models" / "strata"),
-        "warning": "モデルの取得・起動は明示操作が必要です。既存のllama.cpp/Ollamaは変更しません。",
+        "warning": "モデルの取得・起動は明示操作が必要です。既存のllama.cppは変更しません。",
     }
 
 
@@ -208,7 +208,7 @@ async def available_update() -> dict:
 def uninstall() -> dict:
     from app.models_mgmt.runtime_policy import get_policy
     if get_policy().selected_runtime == "strata":
-        raise StrataError("Strataを削除する前に共通設定でOllamaまたはllama.cppへ切り替えてください")
+        raise StrataError("Strataを削除する前に共通設定でllama.cppなどへ切り替えてください")
     if not installed():
         raise StrataError("ControlDeck管理のStrataがありません")
     result = _run(["launch", "--status", "--output", "json"], timeout=30)

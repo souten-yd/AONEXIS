@@ -107,8 +107,6 @@ def test_runtime_environment_probes_run_off_loop(monkeypatch):
     monkeypatch.setattr(runtime_policy, "_probe_local_runtimes", probe)
 
     async def go():
-        from app.models_mgmt import ollama
-        monkeypatch.setattr(ollama, "status", _async_value({"available": False}))
         return await runtime_policy.environment()
 
     _, ticks = asyncio.run(_ticks_while(go(), seconds=0.3))

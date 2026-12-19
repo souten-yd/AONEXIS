@@ -49,14 +49,13 @@ class ThinkSpec:
         return None
 
     @property
-    def ollama_think(self) -> bool | str | None:
-        """Ollama native /api/chat の think。バジェットは非対応なのでレベルへ落とす。"""
+    def chat_thinking(self) -> bool | str | None:
+        """RuntimeChatRequest.thinking へ渡す値。auto は None（指定しない）、off は False、それ以外は強度の文字列。"""
         if self.mode == "auto":
             return None
         if self.mode == "off":
             return False
         level = self.mode if self.mode in THINK_LEVELS else nearest_level(self.budget_tokens)
-        # Ollama が解釈できるのは low/medium/high のみ。xhigh は high へ寄せる。
         return "high" if level == "xhigh" else level
 
 
@@ -113,15 +112,9 @@ def resolve(base_url: str, model: str) -> ThinkSpec:
     """
     from urllib.parse import urlsplit
 
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
 
-    normalized = base_url.rstrip("/")
-    if normalized.endswith("/v1"):
-        normalized = normalized[:-3].rstrip("/")
     try:
-        if normalized == ollama.base_url().rstrip("/"):
-            config = ollama.get_model_config(model)
-            return spec(config.get("think"), config.get("think_budget_tokens"))
         parsed = urlsplit(base_url)
         if parsed.hostname in ("127.0.0.1", "localhost", "::1") and parsed.port:
             # 同一ポートに複数モデルが載るため、モデル名（=alias）優先で引く。
@@ -144,7 +137,7 @@ def migrate_shared_reasoning() -> dict:
     """
     import json as _json
 
-    from app.models_mgmt import llama, ollama, runtime_policy
+    from app.models_mgmt import llama, runtime_policy
 
     path = runtime_policy._path()
     try:
@@ -166,13 +159,6 @@ def migrate_shared_reasoning() -> dict:
                 llama.save_instance(str(instance["alias"]), {"think": mode})
                 touched.append(f"llama.cpp:{instance['alias']}")
         except Exception:  # noqa: BLE001 - 移行失敗で起動を止めない
-            pass
-        try:
-            for model, config in (ollama.get_settings().get("model_configs") or {}).items():
-                if normalize_mode(config.get("think")) == "auto":
-                    ollama.set_model_config(model, {"think": mode})
-                    touched.append(f"ollama:{model}")
-        except Exception:  # noqa: BLE001
             pass
     raw.get("chat", {}).pop("reasoning", None)
     try:

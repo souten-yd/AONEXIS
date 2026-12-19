@@ -19,7 +19,7 @@ from app.jobs.service import Job
 OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 DEFAULT_SETTINGS = {
-    "base_url": "http://127.0.0.1:11434/v1",
+    "base_url": "",   # 空なら ControlDeck のゲートウェイ（get_settings が補う）
     "model": "llama3.2",
     "project_path": "",
     # OpenCode が使う既定のモデル（`provider/モデル`。Models の「フロンティアモデル」で選ぶ）。空＝従来どおり
@@ -139,6 +139,11 @@ def get_settings() -> dict:
             settings.update({key: raw[key] for key in settings if key in raw})
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         pass
+    # 空・撤去した Ollama の宛先（127.0.0.1:11434）は、ゲートウェイへ読み替える。
+    from app.models_mgmt import gateway
+
+    if not str(settings.get("base_url") or "").strip() or gateway.is_retired_runtime_url(str(settings["base_url"])):
+        settings["base_url"] = gateway.base_url()
     return _migrate_role_models(settings)
 
 

@@ -1177,7 +1177,7 @@ async def create_session(
 
     # opencodeは外部クライアントでControl Deck内部のondemand起動hookを通らないため、
     # セッション開始時に対象LLM endpoint（llama.cpp instance）を裏で起動しておく。
-    # TUIを待たせないようfire-and-forget（Ollamaはリクエスト時に自動ロードされる）。
+    # TUIを待たせないようfire-and-forget。
     endpoint = (body.base_url or opencode.get_settings()["base_url"]).strip().rstrip("/")
     from app.models_mgmt import local_llm
 

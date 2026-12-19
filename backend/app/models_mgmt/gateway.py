@@ -118,6 +118,28 @@ def base_url() -> str:
     return f"http://127.0.0.1:{int(get_config().server.port)}{API_PATH}"
 
 
+# 撤去したランタイム（Ollama）の既定の宛先。古いワークフロー・会話の設定・保存済みの画面の値に残っていても、
+# ControlDeck 内部の生成ではゲートウェイ（Models で選んだランタイム）へ読み替える。
+RETIRED_LOCAL_PORTS = frozenset({11434})
+
+
+def is_retired_runtime_url(url: str) -> bool:
+    """撤去したランタイムの loopback の宛先（既定は 127.0.0.1:11434）か。"""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url or ""))
+        port = parts.port
+    except ValueError:
+        return False
+    return (parts.hostname or "").lower() in ("127.0.0.1", "localhost", "::1") and port in RETIRED_LOCAL_PORTS
+
+
+def default_llm_url() -> str:
+    """設定が無いときの LLM の宛先。ゲートウェイ（Models で選んだランタイムへ解決される）。"""
+    return base_url()
+
+
 def is_gateway_url(url: str) -> bool:
     return API_PATH in str(url or "")
 
@@ -255,6 +277,8 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     直接叩く。往復のホップを増やさずに、受け入れ制御・thinking・キャンセルといった
     provider側の既存処理をそのまま効かせるため。
     """
+    if is_retired_runtime_url(base):
+        base = base_url()   # 撤去した Ollama の宛先は、ゲートウェイ（既定のランタイム）へ読み替える
     if not is_gateway_url(base):
         return base, model
     upstream = upstream_base()

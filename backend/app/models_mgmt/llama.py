@@ -3,10 +3,10 @@
 - 指定リリースから backend（Vulkan/ROCm/CUDA）を選んで導入。
 - systemd ユーザーユニットで llama-server を常駐（Web プロセスの子にしない）。
 - OpenAI 互換エンドポイント（http://127.0.0.1:<port>/v1）として登録し、
-  既存のチャット/ワークフロー/RAG から Ollama と同じインターフェースで使える。
+  既存のチャット/ワークフロー/RAG から OpenAI 互換の口で使える。
 
 方針: バグ取りは深追いしない。バイナリが起動しない環境では experimental として
-明示し、他機能（Ollama 等）に影響を与えない。
+明示し、他機能に影響を与えない。
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ BACKEND_PATTERNS = {
     "rocm": re.compile(r"linux.*rocm.*\.tar\.gz$", re.I),
     "cuda": re.compile(r"linux.*cuda.*\.tar\.gz$", re.I),
 }
-# llama.cpp としてユーザーに提示するバックエンド。CUDA(NVIDIA)は当面 Ollama を使う方針のため除外。
+# llama.cpp としてユーザーに提示するバックエンド。CUDA(NVIDIA)は当面対象外。
 SELECTABLE_BACKENDS = ("rocm", "vulkan")
 # ROCm ビルドは ROCm 10 系へ統一した（llama-builder の linux-rocm-r9700 は
 # amdrocm-core-dev10.0-gfx1201 でビルドされる）。ホストの ROCm ユーザースペースが
@@ -350,7 +350,6 @@ def save_endpoint(endpoint_id: str, patch: dict) -> dict:
     for other_id, other in cfg["endpoints"].items():
         if other_id != endpoint_id and int(other.get("port", 0)) == port:
             raise ValueError(f"ポート {port} はエンドポイント '{other_id}' が使用中です")
-    _ensure_port_free_for_other_runtimes(port)
     endpoint["label"] = str(endpoint.get("label") or f"ポート {port}")
     cfg["endpoints"][endpoint_id] = endpoint
     for instance in cfg["instances"].values():
@@ -358,25 +357,6 @@ def save_endpoint(endpoint_id: str, patch: dict) -> dict:
             instance["port"] = port
     _write_config(cfg)
     return endpoint
-
-
-def _ensure_port_free_for_other_runtimes(port: int) -> None:
-    """llama.cpp 以外の管理対象と衝突していないか確認する。
-
-    従来は llama instance 同士しか見ておらず、Ollama のポートを指定しても
-    保存は通り、起動して初めて失敗していた。
-    """
-    from urllib.parse import urlsplit
-
-    from app.models_mgmt import ollama
-
-    try:
-        ollama_port = urlsplit(ollama.base_url()).port
-    except ValueError:
-        ollama_port = None
-    if ollama_port and int(ollama_port) == int(port):
-        raise ValueError(f"ポート {port} は Ollama が使用しています")
-
 
 
 def delete_endpoint(endpoint_id: str) -> None:
@@ -600,7 +580,6 @@ def save_instance(alias: str, patch: dict) -> dict:
                 raise ValueError(f"エンドポイントは最大{MAX_ENDPOINTS}件です")
             if not 1024 <= port <= 65535:
                 raise ValueError("ポートは1024〜65535で指定してください")
-            _ensure_port_free_for_other_runtimes(port)
             endpoint_id = _endpoint_id_for_port(port)
             cfg["endpoints"][endpoint_id] = {**DEFAULT_ENDPOINT, "id": endpoint_id,
                                              "label": f"ポート {port}", "port": port}
@@ -994,7 +973,7 @@ def runtime_status() -> dict:
     detected = detect_backends()
     installed = installed_backends()
     # 選択肢: rocm/vulkan のうち検出された（=このマシンで動く）+ 導入済み。
-    # CUDA(NVIDIA) は当面 Ollama 利用のため llama.cpp の選択肢に出さない。
+    # CUDA(NVIDIA) は当面 llama.cpp の選択肢に出さない。
     selectable = sorted(
         {b for b in SELECTABLE_BACKENDS if detected.get(b)} | {b for b in installed if b in SELECTABLE_BACKENDS}
     )
@@ -1825,7 +1804,7 @@ async def _reclaim_gpu_before_load(alias: str) -> None:
 async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
     """instanceを必要ならオンデマンド起動し、/health 200（モデル読込完了）まで待つ。
 
-    チャット・埋め込み・再ランクの全経路で共通に使う（Ollamaの暗黙ロード相当）。
+    チャット・埋め込み・再ランクの全経路で共通に使う（要求による自動ロード）。
     """
     import asyncio
 

@@ -5,7 +5,7 @@
 内部の直結 = 管理ポートへの chat の数 − ゲートウェイが受けてローカルへ転送した数（受けた 200 − 外部へ出した数）
 """
 import re,sys,collections
-MANAGED=set(range(8090,8121))|{11434}
+MANAGED=set(range(8090,8121))
 out=collections.defaultdict(collections.Counter)   # day -> key -> n
 rx_out=re.compile(r'^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d).*HTTP Request: (POST|GET) (\S+) "HTTP/1.[01] (\d+)')
 rx_in=re.compile(r'^(\d{4}-\d\d-\d\d)T.*"(POST|GET) (/api/v1/(?:llm|addon-runtime)\S*) HTTP/1.1" (\d+)')

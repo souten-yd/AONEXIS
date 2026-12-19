@@ -1,7 +1,7 @@
 """Capability-based AI target resolution for generic host consumers.
 
 This module is deliberately inside ControlDeck. Callers such as add-ons ask for a
-text or vision capability and never select Ollama, llama.cpp, a port, or a model.
+text or vision capability and never select llama.cpp, a port, or a model.
 ControlDeck owns that policy and may change provider implementations without
 changing the add-on contract.
 """
@@ -130,52 +130,6 @@ def _table_target() -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
-async def _ollama_target(capability: AICapability) -> AITarget:
-    from app.models_mgmt import ollama
-
-    try:
-        models = await ollama.list_models()
-        running = await ollama.running_models()
-    except ollama.OllamaError as exc:
-        raise AITargetUnavailable("Ollama AI runtime を利用できません") from exc
-
-    running_names = {
-        ollama.normalize_model_name(str(item.get("name") or item.get("model") or ""))
-        for item in running
-    }
-    from app.models_mgmt.runtime_policy import get_policy
-    default_name = ollama.normalize_model_name(str(get_policy().preferred_models.get("ollama")
-                                                  or ollama.get_settings().get("default_model") or ""))
-    candidates: list[tuple[dict, dict]] = []
-    for item in models:
-        name = str(item.get("name") or item.get("model") or "").strip()
-        if not name:
-            continue
-        config = ollama.get_model_config(name)
-        if capability == "vision.analyze" and config.get("vlm_enabled") is not True:
-            continue
-        candidates.append((item, config))
-    if not candidates:
-        raise AITargetUnavailable(f"{capability} に対応する Ollama モデルがありません")
-
-    def key(entry: tuple[dict, dict]) -> tuple[bool, bool, int, str]:
-        item, config = entry
-        name = str(item.get("name") or item.get("model") or "")
-        normalized = ollama.normalize_model_name(name)
-        return (
-            normalized not in running_names,
-            normalized != default_name,
-            _order(config.get("order")),
-            normalized,
-        )
-
-    selected, _config = min(candidates, key=key)
-    model = str(selected.get("name") or selected.get("model") or "").strip()
-    if not model:
-        raise AITargetUnavailable("Ollama AI target の設定が不完全です")
-    return AITarget(base_url=f"{ollama.base_url().rstrip('/')}/v1", model=model)
-
-
 def _upstream() -> str:
     from app.models_mgmt import gateway
 
@@ -237,8 +191,6 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
                 raise AITargetUnavailable("設定で画像の読み取りを入にしたあと、まだ起動し直していません（停止して起動してください）")
             raise AITargetUnavailable("Mayaの画像入力が設定されていません（再セットアップで有効になります）")
         return AITarget(base_url=instance["base_url"], model=instance["alias"], gateway_managed=True)
-    if runtime == "ollama":
-        return await _ollama_target(capability)
     raise AITargetUnavailable(f"選択中 runtime {runtime!r} は AI gateway に未対応です")
 
 

@@ -530,7 +530,6 @@ def _spec_instance(tmp_path, monkeypatch, patch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     alias = f"m{next(_SPEC_INSTANCE_SEQ)}"
     llama.save_instance(alias, {"model_path": "/m/target.gguf", "alias": alias, **patch})
     return next(line for line in llama._unit_content(alias).splitlines()
@@ -571,7 +570,6 @@ def test_the_draft_max_you_set_is_the_one_that_runs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     llama.save_config({"backend": "rocm"})
     llama.save_instance("m", {
         "model_path": "/m/target.gguf", "alias": "m",
@@ -602,7 +600,6 @@ def test_the_other_backend_keeps_its_own_draft_max(tmp_path, monkeypatch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     llama.save_config({"backend": "rocm"})
     llama.save_instance("m", {
         "model_path": "/m/target.gguf", "alias": "m",

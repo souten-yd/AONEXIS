@@ -60,7 +60,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     keywords: ["ニュース", "チャンネル", "検索テーマ", "RSS", "ソース", "放送局", "紙面", "コンパクト", "テロップ", "ON AIR", "ミュート", "おすすめ", "アーカイブ", "書き出し", "Google ニュース"], allowed: () => true },
 
   { id: "models", group: "ai", label: "モデル", summary: "どの AI を使うか。会話・検索・声のモデルと、起動と停止のしかた", icon: "sparkle",
-    keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "Ollama", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード"],
+    keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード"],
     allowed: manageOrRuns },
   { id: "compute", group: "ai", label: "計算の場所", summary: "AI をどこで動かすか。この PC・別の機械・外部の GPU・クラウドの AI", icon: "chip",
     keywords: ["計算", "場所", "GPU", "推論", "機械", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "RunPod", "ランポッド", "Pod", "Serverless", "クラウド", "Frontier", "フロンティア", "OpenRouter", "ゲートウェイ", "サーバーモード", "VRAM"],
@@ -183,7 +183,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "会話と画像を読むモデル（LLM / VLM）", face: "models", keywords: ["LLM", "VLM", "ロード", "登録", "GGUF", "量子化", "コンテキスト", "CTX", "思考", "reasoning", "KV", "VISION", "投機デコード"] },
   { label: "検索に使うモデル（埋め込み・並べ替え）", face: "models", keywords: ["Embed", "Reranker", "埋め込み", "reranker", "ruri"] },
   { label: "声のモデル（読み上げ・聞き取り）", face: "models", keywords: ["TTS", "ASR", "音声", "マイク", "雑音除去", "入力フィルター", "Parakeet", "Supertonic", "whisper"] },
-  { label: "既定のランタイム・起動するモデル", to: "/models?settings=1", screen: "Models › LLM 共通設定", keywords: ["ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "Ollama", "既定"] },
+  { label: "既定のランタイム・起動するモデル", to: "/models?settings=1", screen: "Models › LLM 共通設定", keywords: ["ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "既定"] },
   { label: "使っていないモデルを自動で止める", to: "/models?settings=1", screen: "Models › LLM 共通設定", was: "アイドル時に自動アンロード", keywords: ["アイドル", "自動アンロード", "自動停止"] },
   { label: "モデルの保存場所・載せ替え・VRAM マージン", to: "/models?settings=1", screen: "Models › LLM 共通設定", expert: true, keywords: ["保存場所", "載せ替え", "VRAM マージン", "同時にロード", "排他"] },
 

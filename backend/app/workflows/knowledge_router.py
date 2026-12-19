@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.knowledge import collection_groups
 from app.models import Conversation, User
+from app.models_mgmt.gateway import default_llm_url
 from app.security.deps import require_permission
 from app.workflows import rag
 
@@ -324,7 +325,7 @@ async def search(
 
 
 class GraphBuildBody(BaseModel):
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     api_key: str = ""
     max_chunks: int = Field(default=200, ge=1, le=1000)

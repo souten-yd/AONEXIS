@@ -347,11 +347,11 @@ def test_assistant_model_list_includes_cloud_models_only_when_allowed(store, mon
     assert listed["selected"] is True
 
 
-def test_assistant_gets_a_gateway_entry_for_cloud_models_under_ollama(store, monkeypatch):
+def test_assistant_gets_a_gateway_entry_for_cloud_models_under_an_unmanaged_runtime(store, monkeypatch):
     _configure()
-    assert _providers_listing(monkeypatch, runtime="ollama", local=[]) == []
+    assert _providers_listing(monkeypatch, runtime="unmanaged", local=[]) == []
     cloud.save_egress({"assistant": True})
-    listed = _providers_listing(monkeypatch, runtime="ollama", local=[])
+    listed = _providers_listing(monkeypatch, runtime="unmanaged", local=[])
     assert [item["id"] for item in listed] == ["control-deck-gateway"]
     # 既定の接続先にはしない（外部への送信は利用者が自分で選んだときだけ）。
     assert listed[0]["selected"] is False and listed[0]["models"] == ["cloud:openrouter/anthropic/claude-x"]

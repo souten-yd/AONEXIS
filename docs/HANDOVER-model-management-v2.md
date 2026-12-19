@@ -1,5 +1,7 @@
 # モデル管理 v2 引き継ぎ資料
 
+> **撤去（2026-12-19）**: Ollama のランタイムは ControlDeck から撤去した（本番で未使用・登録モデル 0 件）。この文書の Ollama の記述は設計当時の履歴で、いまのコードにはない。古い設定（選択中のランタイムが Ollama）は既定のランタイム（llama.cpp）へ読み替える。
+
 最終更新: 2026-08-18
 設計本体: `docs/design-model-management-v2.md`
 ブランチ: `feature/model-management-v2`

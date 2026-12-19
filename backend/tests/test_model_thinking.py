@@ -40,21 +40,21 @@ def test_levels_map_to_budgets():
 
 
 def test_custom_budget_rounds_to_nearest_level_for_level_only_runtimes():
-    """Ollama / OpenAI互換はバジェット非対応なので、最も近いレベルへ落とす。"""
+    """OpenAI互換はバジェット非対応なので、最も近いレベルへ落とす。"""
     assert thinking.spec("custom", 1100).reasoning_effort == "low"
     assert thinking.spec("custom", 5000).reasoning_effort == "medium"
     assert thinking.spec("custom", 30000).reasoning_effort == "xhigh"
-    # Ollama は xhigh を解釈しないので high へ寄せる
-    assert thinking.spec("xhigh").ollama_think == "high"
-    assert thinking.spec("custom", 30000).ollama_think == "high"
+    # チャットの思考の指定（thinking）は xhigh を持たないので high へ寄せる
+    assert thinking.spec("xhigh").chat_thinking == "high"
+    assert thinking.spec("custom", 30000).chat_thinking == "high"
 
 
 def test_auto_sends_nothing_and_off_disables():
     assert thinking.spec("auto").enabled is None
-    assert thinking.spec("auto").ollama_think is None
+    assert thinking.spec("auto").chat_thinking is None
     assert thinking.spec("auto").reasoning_effort is None
     assert thinking.spec("off").enabled is False
-    assert thinking.spec("off").ollama_think is False
+    assert thinking.spec("off").chat_thinking is False
     # off に思考強度は無い（強度を送ると有効化と矛盾する）
     assert thinking.spec("off").reasoning_effort is None
 
@@ -113,17 +113,6 @@ def test_resolve_reads_llama_instance_by_model_name(monkeypatch, tmp_path):
                               "think": "xhigh"})
     assert thinking.resolve("http://127.0.0.1:9402/v1", "a").mode == "low"
     assert thinking.resolve("http://127.0.0.1:9402/v1", "b").mode == "xhigh"
-
-
-def test_resolve_reads_ollama_model_config(monkeypatch):
-    from app.models_mgmt import ollama
-
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config",
-                        lambda model: {"think": "custom", "think_budget_tokens": 3000})
-    resolved = thinking.resolve("http://127.0.0.1:11434/v1", "qwen")
-    assert resolved.mode == "custom"
-    assert resolved.budget_tokens == 3000
 
 
 def test_resolve_unknown_endpoint_defaults_to_auto():
@@ -193,7 +182,7 @@ def test_migration_moves_shared_reasoning_to_each_model(tmp_path, monkeypatch):
     """共通設定を消しただけだと体感が変わるので、旧値を個別未設定のモデルへ落とす。"""
     import json
 
-    from app.models_mgmt import llama, ollama, runtime_policy
+    from app.models_mgmt import llama, runtime_policy
 
     policy_path = tmp_path / "model-runtime-policy.json"
     policy_path.write_text(json.dumps({"chat": {"reasoning": "off", "timeout_seconds": 300}}),
@@ -201,14 +190,12 @@ def test_migration_moves_shared_reasoning_to_each_model(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_policy, "_path", lambda: policy_path)
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama.json")
     monkeypatch.setattr(llama, "is_installed", lambda: False)
-    monkeypatch.setattr(ollama, "_settings_path", lambda: tmp_path / "ollama.json")
 
     llama.save_instance("plain", {"alias": "plain", "model_path": "/m/a.gguf", "port": 9500})
     llama.save_instance("tuned", {"alias": "tuned", "model_path": "/m/b.gguf", "port": 9501,
                                   "think": "xhigh"})
     llama.save_instance("embed", {"alias": "embed", "model_path": "/m/e.gguf", "port": 9502,
                                   "role": "embedding"})
-    ollama.set_model_config("qwen", {"num_ctx": 8192})
 
     result = thinking.migrate_shared_reasoning()
     assert result["migrated"] is True
@@ -218,7 +205,6 @@ def test_migration_moves_shared_reasoning_to_each_model(tmp_path, monkeypatch):
     assert cfg["instances"]["plain"]["think"] == "off"      # 未設定は旧共通値を継ぐ
     assert cfg["instances"]["tuned"]["think"] == "xhigh"    # 個別設定は尊重する
     assert cfg["instances"]["embed"]["think"] == "auto"     # embedding は対象外
-    assert ollama.get_model_config("qwen")["think"] == "off"
 
     # 旧キーは取り除かれ、2回目は何もしない
     assert "reasoning" not in json.loads(policy_path.read_text(encoding="utf-8"))["chat"]

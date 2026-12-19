@@ -13,7 +13,11 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from tests.conftest import CSRF_HEADERS
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+pytestmark = pytest.mark.usefixtures("registered_default_model")
 
 
 AGENTS: list[str] = []   # 偽の OpenCode が受け取ったエージェント

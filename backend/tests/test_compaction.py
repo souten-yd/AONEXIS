@@ -106,12 +106,12 @@ def test_next_turn_resumes_from_the_stored_summary():
     assert chat_compaction.resume_point(rows[:4]) == ("", 0)
 
 
-def test_only_llama_and_ollama_can_coexist(monkeypatch):
+def test_only_llama_can_coexist_and_ollama_is_gone(monkeypatch):
     from app.models_mgmt import runtime_policy
 
     env = asyncio.run(runtime_policy.environment())
     flags = {item["runtime"]: item.get("coexist") for item in env["runtimes"]}
-    assert flags.get("ollama") is True
+    assert "ollama" not in flags
     for runtime in ("strata", "maya-s", "radiance"):
         assert flags.get(runtime, False) is False
     assert "compaction_windows" in env and env["policy"]["compaction"]["mode"] == "auto"

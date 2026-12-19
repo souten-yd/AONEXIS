@@ -1,10 +1,10 @@
-"""目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）と Ollama でも、local_only の生成の証明が
+"""目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）でも、local_only の生成の証明が
 取れ、しかもずれたら断ること。証明の強さは llama.cpp/Strata と違う（argv の照合ではなく、登録の設定とモデルのファイルの
 ダイジェスト・unit の cgroup の中のプロセス・ループバックの LISTEN）ので、revision_kind で区別する。
 根拠: 2026-12-19 利用者「ControlDeck で使える LLM だとなんでも使えるように」。Strata 以外は証明の道が無く、local_only の要求が
 すべて断られていた。実行中の本番はこの時点で Strata だけなので、他のランタイムは偽の unit・プロセスで確かめる。
 評価: 各ランタイムで通る・モデルのファイルが変われば断る・設定が変われば断る・unit が止まっていれば断る・
-LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る・Ollama はダイジェストが変われば断る。
+LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る。
 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/unit_provenance.py
 """
 from __future__ import annotations
@@ -110,17 +110,3 @@ def test_missing_model_files_cannot_be_attested(world):
     world.item['model_path'] = '/nonexistent/model'
     with pytest.raises((AITargetUnavailable, OSError)):
         up.configured(world.target)
-
-
-def test_ollama_digest_and_listener(monkeypatch):
-    monkeypatch.setattr(up.psutil, 'net_connections', lambda kind: [SimpleNamespace(
-        status=up.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=11434), pid=7)])
-    monkeypatch.setattr(up.psutil, 'Process', lambda pid: SimpleNamespace(
-        pid=pid, create_time=lambda: 1.0, exe=lambda: '/usr/local/bin/ollama'))
-    identity = up.ollama_identity('http://127.0.0.1:11434/v1', 'llama3:8b', 'sha256:abc')
-    proof = up.ollama_capture(identity, 'sha256:abc')
-    assert proof['revision_kind'] == up.OLLAMA_REVISION_KIND
-    with pytest.raises(AITargetUnavailable):
-        up.ollama_capture(identity, 'sha256:changed')
-    with pytest.raises(AITargetUnavailable):
-        up.ollama_identity('http://203.0.113.5:11434/v1', 'llama3:8b', 'sha256:abc')

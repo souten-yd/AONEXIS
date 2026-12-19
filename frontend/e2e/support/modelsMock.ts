@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 /** Models の画面を「ランタイムが 3 つ・モデルが 4 つ登録済み」の状態にする差し替え（外部へは何も取りに行かない）。
- *  検証用インスタンスは Ollama が既定で、つながらない知らせしか出ないため、一覧と共通設定を確かめる spec はこれを使う。
+ *  検証用インスタンスにはランタイムもモデルも無いため、一覧と共通設定を確かめる spec はこれを使う。
  *  保存（runtime-policy の PUT）は受け取った値を policy へ重ねて返し、送られた本文を puts に残す。 */
 export async function mockModelsWorld(page: Page): Promise<{ puts: Record<string, unknown>[] }> {
   const puts: Record<string, unknown>[] = [];

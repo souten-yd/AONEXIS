@@ -34,7 +34,8 @@ from app.models import ChatMessage, ChatQueuedRequest, ChatReference, Conversati
 from app.models import utcnow
 from app.schemas.assistant import AssistantPlan, ResearchStep
 from app.security.deps import authenticate_websocket, require_permission
-from app.workflows.chat_router import _keep_alive, resolve_think
+from app.models_mgmt.gateway import default_llm_url
+from app.workflows.chat_router import resolve_think
 from app.workflows import research_tools
 
 logger = logging.getLogger("control_deck.chat_persist")
@@ -69,30 +70,14 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
-# モデル最大コンテキストのキャッシュ（Ollama /api/show は毎回呼ばない）
-_CTX_CACHE: dict[str, int] = {}
-
-
 async def _context_max(base_url: str, model: str) -> int | None:
-    """生成統計表示用の最大コンテキスト。llama.cppは/slotsのn_ctx（parallel分割後の実値）、
-    Ollamaはモデル個別num_ctx → モデル上限の順で解決する。外部endpointはNone。"""
+    """生成統計表示用の最大コンテキスト。llama.cppは/slotsのn_ctx（parallel分割後の実値）。外部endpointはNone。"""
     import httpx
     from app.http_tls import shared_ssl_context
 
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
 
-    normalized = base_url.rstrip("/").removesuffix("/v1").rstrip("/")
     try:
-        if normalized == ollama.base_url().rstrip("/"):
-            num_ctx = ollama.get_model_config(model).get("num_ctx")
-            if num_ctx:
-                return int(num_ctx)
-            key = f"ollama:{model}"
-            if key not in _CTX_CACHE:
-                shown = await ollama.show(model)
-                if shown.get("context_length"):
-                    _CTX_CACHE[key] = int(shown["context_length"])
-            return _CTX_CACHE.get(key)
         from urllib.parse import urlsplit
 
         port = urlsplit(base_url).port
@@ -506,7 +491,7 @@ class SendBody(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
     mode: str = "chat"  # auto / chat / web / academic / deep / research
     plan: AssistantPlan | None = None
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     engine: str = "searxng"  # web/deep 用（SearXNG既定）
     searxng_url: str = ""
@@ -906,7 +891,7 @@ class RouteBody(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
     conversation_id: str = Field(default="", max_length=64)
     attachments: list[str] = Field(default_factory=list, max_length=8)   # 今回の資料名だけを判定材料にする
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
 
 
@@ -1405,7 +1390,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.models_mgmt.runtime_provider import RuntimeChatRequest, ToolsUnsupported, provider_for_base_url
     from app.workflows import assistant_image_sources, chat_tools
     think_spec = resolve_think(base_url, model, thinking_mode or None)
-    think = think_spec.ollama_think
+    think = think_spec.chat_thinking
     # 元のユーザー発話（検索モードではhistoryが差し替わるため先に控える）
     user_query = str(history[-1].get("content") or "") if history else ""
     original_history = list(history)   # OpenCode へ引き継ぐとき用（チャットの回で資料などを足す前）
@@ -2245,7 +2230,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 # 会話はモデル側の推奨サンプリングに任せる（一律 0.4 だと思考モデルの推奨 0.6〜1.0 から外れる）。
                 temperature=None,
                 max_tokens=max_output_tokens, thinking=think, reasoning_effort=think_spec.reasoning_effort,
-                disable_thinking=think is False, keep_alive=_keep_alive(),
+                disable_thinking=think is False,
                 tools=tool_defs if with_tools and tool_defs else None,
                 **_offline.confidential_request_kwargs(),
             )

@@ -1,22 +1,20 @@
-"""Model（Ollama）管理 API。"""
+"""Model 管理 API。"""
 from __future__ import annotations
 
 import asyncio
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.database import SessionLocal, get_db
+from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
-from app.models_mgmt import ollama
 from app.models_mgmt import resume as model_resume
 from app.schemas.models import AcquireBody
-from app.security.deps import authenticate_websocket, require_permission
+from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -163,13 +161,7 @@ async def scan_model_library(
 
 
 class ProviderLoadBody(BaseModel):
-    keep_alive: str | int | None = None
-
-
-class ProviderPullBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    model: str = Field(min_length=1, max_length=300)
+    """ロードの本文。空でよい（撤去した Ollama の keep_alive を送る古いクライアントのキーは読み捨てる）。"""
 
 
 @router.get("/providers")
@@ -212,39 +204,6 @@ async def provider_models(provider_id: str, user: User = Depends(require_permiss
         raise HTTPException(status_code=502, detail=str(e)) from e
 
 
-@router.post("/providers/{provider_id}/pull-jobs", status_code=201)
-async def provider_pull(
-    provider_id: str, body: ProviderPullBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """Capability付きprovider adapter経由でdurable pull jobを開始する。"""
-    from app.models_mgmt import provider_adapters
-
-    target = body.model.strip()
-    if not target:
-        raise HTTPException(status_code=422, detail="モデル名を入力してください")
-    try:
-        await provider_adapters.ensure_operation(provider_id, "pull")
-    except provider_adapters.ProviderNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except provider_adapters.UnsupportedOperation as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    async def run(job: jobs.Job):
-        async for chunk in provider_adapters.pull_model(provider_id, target):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "取得中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"provider": provider_id, "model": target}
-
-    job = jobs.create("model.pull", f"モデル取得: {target}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.pull", user=user, resource_type="model", resource_id=target,
-                 request=request, metadata={"provider": provider_id, "job_id": job.id})
-    return {"job_id": job.id}
-
-
 @router.get("/providers/{provider_id}/health")
 async def provider_health(provider_id: str, user: User = Depends(require_permission("workflows.run"))):
     from app.models_mgmt import provider_adapters
@@ -263,7 +222,7 @@ async def provider_load(provider_id: str, model_id: str, body: ProviderLoadBody,
     from app.models_mgmt import provider_adapters
 
     try:
-        result = await provider_adapters.load_model(provider_id, model_id, body.keep_alive)
+        result = await provider_adapters.load_model(provider_id, model_id)
     except provider_adapters.ProviderNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except provider_adapters.UnsupportedOperation as e:
@@ -362,255 +321,6 @@ async def provider_model_config_put(
     return response
 
 
-@router.get("/status")
-async def status(user: User = Depends(require_permission("workflows.run"))):
-    return await ollama.status()
-
-
-@router.get("")
-async def list_models(user: User = Depends(require_permission("workflows.run"))):
-    try:
-        return await ollama.list_models()
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.get("/running")
-async def running(user: User = Depends(require_permission("workflows.run"))):
-    return await ollama.running_models()
-
-
-@router.get("/settings")
-def get_settings(user: User = Depends(require_permission("workflows.run"))):
-    return ollama.get_settings()
-
-
-class SettingsBody(BaseModel):
-    base_url: str | None = None
-    # idle_unload_enabled / idle_unload_minutes は ⚙️共通設定（RuntimePolicy）側で持つ。
-    # ollama-settings.json 側のキーは効かないため、ここから書けるふりをしない。
-    default_keep_alive: str | None = None
-    default_model: str | None = None
-    kv_cache_type: str | None = None
-    flash_attention: bool | None = None
-
-
-@router.put("/settings")
-def put_settings(body: SettingsBody, request: Request, db: Session = Depends(get_db),
-                 user: User = Depends(require_permission("settings.manage"))):
-    """Ollama の設定。宛先（base_url）は守るデータの出口になりうるので settings.manage で、検証して監査に残す。"""
-    patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    if "kv_cache_type" in patch and patch["kv_cache_type"] not in ollama.KV_CACHE_TYPES:
-        raise HTTPException(status_code=422, detail=f"kv_cache_type は {ollama.KV_CACHE_TYPES} のいずれか")
-    try:
-        saved = ollama.save_settings(patch)
-    except ValueError as exc:
-        audit.record(db, "ollama.settings", user=user, resource_type="ollama", result="denied", request=request,
-                     metadata={"base_url": str(patch.get("base_url", ""))[:200], "reason": str(exc)})
-        raise HTTPException(status_code=422, detail=f"base_url: {exc}") from exc
-    audit.record(db, "ollama.settings", user=user, resource_type="ollama", request=request,
-                 metadata={"keys": sorted(patch), **({"base_url": saved.get("base_url")} if "base_url" in patch else {})})
-    return saved
-
-
-@router.get("/ollama-env")
-def ollama_env(user: User = Depends(require_permission("workflows.run"))):
-    """稼働中 Ollama の KV キャッシュ/Flash Attention 環境変数の実際の状態（診断用）。"""
-    return ollama.runtime_env()
-
-
-@router.get("/options-spec")
-def options_spec(user: User = Depends(require_permission("workflows.run"))):
-    """UI がフォームを描くための、設定可能な options キー一覧。"""
-    return {"int": sorted(ollama.OPT_INT), "float": sorted(ollama.OPT_FLOAT),
-            "kv_cache_types": list(ollama.KV_CACHE_TYPES), "think_values": list(ollama.THINK_VALUES)}
-
-
-# モデル個別設定は自由キー（options 群）。ollama 側で許可キー・型を検証する
-class ModelConfigBody(BaseModel):
-    model_config = {"extra": "allow"}
-
-
-
-
-
-
-@router.get("/hf-search")
-async def hf_search(q: str, user: User = Depends(require_permission("workflows.edit"))):
-    if not q.strip():
-        return []
-    try:
-        return await ollama.hf_search(q.strip())
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-class PullJobBody(BaseModel):
-    model: str = Field(min_length=1, max_length=300)
-
-
-@router.post("/pull-jobs", status_code=201)
-async def start_pull_job(
-    body: PullJobBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """モデル取得をサーバー側ジョブとして開始する（ブラウザを閉じても継続）。"""
-    target = body.model.strip()
-
-    async def run(job: jobs.Job):
-        async for chunk in ollama.pull_stream(target):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "取得中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"model": target}
-
-    job = jobs.create("model.pull", f"モデル取得: {target}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.pull", user=user, resource_type="model", resource_id=target,
-                 request=request, metadata={"job_id": job.id})
-    return {"job_id": job.id}
-
-
-class RegisterJobBody(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    path: str = Field(min_length=1, max_length=1024)
-
-
-@router.post("/register-jobs", status_code=201)
-async def start_register_job(
-    body: RegisterJobBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """ローカル GGUF 登録をサーバー側ジョブとして開始する（ブラウザを閉じても継続）。"""
-    name, path = body.name.strip(), body.path.strip()
-
-    async def run(job: jobs.Job):
-        async for chunk in ollama.register_gguf_stream(name, path):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "処理中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"model": name}
-
-    job = jobs.create("model.register", f"ローカル登録: {name}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.register", user=user, resource_type="model", resource_id=name,
-                 request=request, metadata={"job_id": job.id, "path": path})
-    return {"job_id": job.id}
-
-
-@router.get("/gguf-scan")
-async def gguf_scan(path: str, user: User = Depends(require_permission("workflows.edit"))):
-    """フォルダ内の GGUF ファイル一覧（ローカル登録用）。許可ルート配下のみ。"""
-    try:
-        files = await asyncio.to_thread(ollama.scan_gguf, path)
-    except (PermissionError, FileNotFoundError) as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    return {
-        "path": path,
-        "files": [{**f, "suggest_name": ollama.suggest_model_name(f["name"])} for f in files],
-    }
-
-
-@router.websocket("/register")
-async def register_local(websocket: WebSocket):
-    """ローカル GGUF を Ollama モデルとして登録する。最初のメッセージ {name, path}。
-
-    進捗（ハッシュ計算 → 転送 → 作成）を逐次返す。
-    """
-    db = SessionLocal()
-    try:
-        user = await authenticate_websocket(websocket, db, "workflows.edit")
-        if user is None:
-            return
-        username = user.username
-    finally:
-        db.close()
-    await websocket.accept()
-    try:
-        first = json.loads(await asyncio.wait_for(websocket.receive_text(), timeout=15))
-        name = str(first.get("name", "")).strip()
-        path = str(first.get("path", "")).strip()
-    except (asyncio.TimeoutError, json.JSONDecodeError):
-        await websocket.close(code=4400)
-        return
-    if not name or not path:
-        await websocket.send_text(json.dumps({"type": "error", "message": "モデル名とファイルパスが必要です"}))
-        await websocket.close()
-        return
-    try:
-        async for chunk in ollama.register_gguf_stream(name, path):
-            await websocket.send_text(json.dumps({"type": "progress", **chunk}, ensure_ascii=False))
-        db2 = SessionLocal()
-        try:
-            audit.record(db2, "model.register", username=username, resource_type="model",
-                         resource_id=name, metadata={"path": path})
-        finally:
-            db2.close()
-        await websocket.send_text(json.dumps({"type": "done", "model": name}))
-    except (PermissionError, FileNotFoundError, ollama.OllamaError) as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False))
-    except Exception as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
-    finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
-
-
-
-
-class KeepAliveBody(BaseModel):
-    keep_alive: str | int | None = None
-
-
-
-
-
-
-
-
-@router.websocket("/pull")
-async def pull(websocket: WebSocket):
-    """モデル取得をストリーミングする。最初のメッセージ {model}。進捗を逐次返す。
-    HuggingFace は model に hf.co/user/repo[:quant] を指定。"""
-    db = SessionLocal()
-    try:
-        user = await authenticate_websocket(websocket, db, "workflows.edit")
-        if user is None:
-            return
-    finally:
-        db.close()
-    await websocket.accept()
-    try:
-        first = await asyncio.wait_for(websocket.receive_text(), timeout=15)
-        model = json.loads(first).get("model", "").strip()
-    except (asyncio.TimeoutError, json.JSONDecodeError):
-        await websocket.close(code=4400)
-        return
-    if not model:
-        await websocket.send_text(json.dumps({"type": "error", "message": "モデル名が空です"}))
-        await websocket.close()
-        return
-    try:
-        async for chunk in ollama.pull_stream(model):
-            await websocket.send_text(json.dumps({"type": "progress", **chunk}, ensure_ascii=False))
-        await websocket.send_text(json.dumps({"type": "done"}))
-    except ollama.OllamaError as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False))
-    except Exception as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
-    finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
-
-
 # ---- llama.cpp ランタイム（第一級プロバイダー） ----
 
 
@@ -635,7 +345,7 @@ async def llama_assets(user: User = Depends(require_permission("workflows.edit")
 
 
 class LlamaInstallBody(BaseModel):
-    backend: str = Field(pattern="^(vulkan|rocm)$")  # CUDA は Ollama 利用のため対象外
+    backend: str = Field(pattern="^(vulkan|rocm)$")  # CUDA は対象外
 
 
 @router.post("/llama/install-jobs", status_code=201)
@@ -1208,11 +918,8 @@ async def llama_stop(
 async def embedding_endpoints(user: User = Depends(require_permission("workflows.run"))):
     """RAG設定用の埋め込みモデル候補（管理済みモデルから選択できるようにする）。
 
-    role=embedding のllama.cpp instance（自動起動対応）と、Ollamaの埋め込み系
-    モデル（名前ヒューリスティック）を返す。
+    role=embedding のllama.cpp instance（自動起動対応）を返す。
     """
-    import re as _re
-
     from app.models_mgmt import llama
 
     endpoints = []
@@ -1222,15 +929,6 @@ async def embedding_endpoints(user: User = Depends(require_permission("workflows
                 "label": f"{item['alias']}（llama.cpp・自動起動）",
                 "base_url": str(item["base_url"]), "model": str(item["alias"]),
             })
-    try:
-        for m in await ollama.list_models():
-            if _re.search(r"embed|bge|e5|gte|minilm", str(m["name"]), _re.I):
-                endpoints.append({
-                    "label": f"{m['name']}（Ollama）",
-                    "base_url": ollama.base_url() + "/v1", "model": str(m["name"]),
-                })
-    except ollama.OllamaError:
-        pass
     return {"endpoints": endpoints}
 
 
@@ -2224,67 +1922,3 @@ async def cloud_summary(user: User = Depends(require_permission("settings.manage
     from app.models_mgmt import cloud
 
     return await cloud.summary_for_home()
-
-
-# ---- Ollama の何でも受ける口（/{model:path}/…）は最後に置く ----
-# path の値は「/」も含むので、前に置くと /retrieval/cpu/{id}/load などの細かい口の要求を取ってしまう
-# （2026-12-19: ruri の読み込み・アンロードが Ollama の口へ行き 500。test_route_order.py が並びを確かめる）。
-
-
-@router.get("/{model:path}/config")
-def get_model_config(model: str, user: User = Depends(require_permission("workflows.run"))):
-    return ollama.get_model_config(model)
-
-
-@router.put("/{model:path}/config")
-async def put_model_config(
-    model: str, body: dict,
-    reload: bool = False,
-    user: User = Depends(require_permission("workflows.edit")),
-):
-    """モデル個別設定を保存。reload=true なら新しい設定で即ロードして反映する。"""
-    cfg = ollama.set_model_config(model, body)
-    result: dict = {"config": cfg}
-    if reload:
-        try:
-            result["loaded"] = await ollama.load(model)
-        except ollama.OllamaError as e:
-            result["reload_error"] = str(e)
-    return result
-
-
-@router.get("/{model:path}/show")
-async def show(model: str, user: User = Depends(require_permission("workflows.run"))):
-    try:
-        return await ollama.show(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.post("/{model:path}/load")
-async def load(model: str, body: KeepAliveBody, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.load(model, body.keep_alive)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.post("/{model:path}/unload")
-async def unload(model: str, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.unload(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.delete("/{model:path}")
-async def delete(
-    model: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    try:
-        await ollama.delete(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    audit.record(db, "model.delete", user=user, resource_type="model", resource_id=model, request=request)
-    return {"ok": True}

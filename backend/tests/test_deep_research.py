@@ -177,55 +177,22 @@ def test_github_adapter_reads_tree_key_files_and_static_index(monkeypatch):
     assert "run(value)" in static["snippet"] and "LIMIT" in static["snippet"]
 
 
-def test_deep_context_profile_applies_ollama_request_num_ctx(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
+def test_deep_context_profile_ignores_removed_ollama(monkeypatch):
+    """目的: 撤去した Ollama の宛先（127.0.0.1:11434）や、古い状態（runtime=ollama）が残っていても、Deep Research が落ちず何も変えないこと。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。古い設定・実行途中の状態が残っていても、管理外の宛先として素通しにする。"""
+    from app.models_mgmt import llama, runtime_policy
 
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config", lambda model: {
-        "num_ctx": 32768, "deep_research_num_ctx": 262144,
-    })
-
-    async def running(): return [{"name": "m"}]
-    monkeypatch.setattr(ollama, "running_models", running)
+    monkeypatch.setattr(llama, "instance_for_port", lambda port: None)
     result = run(runtime_policy.prepare_deep_research_context("http://127.0.0.1:11434/v1", "m"))
-    assert result["applied"] is True
-    assert result["request_context_tokens"] == 262144
-    assert result["previous_tokens"] == 32768 and result["changed"] is True
-
-
-def test_deep_context_profile_unset_uses_model_normal_context(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
-
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config", lambda model: {"num_ctx": 65536})
-    result = run(runtime_policy.prepare_deep_research_context("http://127.0.0.1:11434/v1", "m"))
-    assert result["applied"] is True and result["changed"] is False
-    assert result["request_context_tokens"] == 65536
-    assert "通常CTX" in result["reason"]
-
-
-def test_deep_context_profile_restores_ollama_normal_options(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
-
-    calls = []
-    monkeypatch.setattr(ollama, "effective_options", lambda model: {"num_ctx": 32768})
-
-    async def unload(model): calls.append(("unload", model))
-    async def load(model, options=None): calls.append(("load", model, options))
-    monkeypatch.setattr(ollama, "unload", unload)
-    monkeypatch.setattr(ollama, "load", load)
-    restored = run(runtime_policy.restore_deep_research_context({
-        "changed": True, "runtime": "ollama", "model": "m", "was_loaded": True,
-    }))
-    assert restored["restored"] is True
-    assert calls == [("unload", "m"), ("load", "m", {"num_ctx": 32768})]
+    assert result["applied"] is False and result["changed"] is False
+    restored = run(runtime_policy.restore_deep_research_context({"changed": True, "runtime": "ollama", "model": "m"}))
+    assert restored["restored"] is False
 
 
 def test_deep_context_profile_resizes_managed_llamacpp(monkeypatch):
-    from app.models_mgmt import llama, ollama, runtime_policy
+    from app.models_mgmt import llama, runtime_policy
 
     changes: list[int] = []
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
     monkeypatch.setattr(llama, "list_instances", lambda: [{
         "alias": "m", "port": 8080, "ctx_size": 32768,
         "deep_research_ctx_size": 262144, "loaded": True,

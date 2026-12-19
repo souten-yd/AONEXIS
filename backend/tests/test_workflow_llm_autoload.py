@@ -1,5 +1,5 @@
-"""目的: 停止中の管理下の runtime（Strata・Maya・Radiance・Ollama）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。
-評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。管理下の Ollama はロードしてから生成する。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。
+"""目的: 停止中の管理下の runtime（Strata・Maya・Radiance）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。
+評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。撤去した Ollama の宛先（127.0.0.1:11434）は管理外として素通しする。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。
 対象: feature:models, feature:workflows, file:backend/app/workflows/nodes.py
 根拠: 以前の ensure_chat_model_ready は llama.cpp 専用で、Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
 """
@@ -11,48 +11,27 @@ from app.models_mgmt import runtime_lifecycle
 from app.workflows import nodes
 
 
-def test_managed_ollama_model_is_loaded_before_generation(monkeypatch):
-    calls: list[tuple] = []
-
+def test_removed_ollama_endpoint_is_passed_through_as_external(monkeypatch):
+    """目的: 撤去した Ollama の宛先（127.0.0.1:11434）を、起動もロードもせず素通しすること（古いワークフローが残っていても落とさない）。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。以前はこの宛先へモデルのロードを要求していた。"""
     async def llama_ready(base_url: str, *, timeout_seconds: int = 240) -> bool:
-        calls.append(("llama-check", base_url, timeout_seconds))
         return True
-
-    async def provider_load(provider: str, model: str, keep_alive=None):
-        calls.append(("provider-load", provider, model, keep_alive))
-        return {"loaded": True}
 
     monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port", lambda port: None)
     monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", llama_ready)
-    monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(runtime_lifecycle.provider_adapters, "load_model", provider_load)
-
-    result = asyncio.run(runtime_lifecycle.ensure_chat_model_ready(
-        "http://localhost:11434/v1", "local-model", keep_alive="45m", timeout_seconds=90,
-    ))
-
-    assert result == {"managed": True, "runtime": "ollama", "ready": True}
-    assert ("provider-load", "ollama", "local-model", "45m") in calls
+    result = asyncio.run(runtime_lifecycle.ensure_chat_model_ready("http://localhost:11434/v1", "local-model", timeout_seconds=90))
+    assert result == {"managed": False, "runtime": "external", "ready": True}
 
 
 def test_external_endpoint_is_not_started_or_loaded(monkeypatch):
-    loaded = False
-
     async def llama_ready(base_url: str, *, timeout_seconds: int = 240) -> bool:
         return True
 
-    async def provider_load(provider: str, model: str, keep_alive=None):
-        nonlocal loaded
-        loaded = True
-
     monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port", lambda port: None)
     monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", llama_ready)
-    monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(runtime_lifecycle.provider_adapters, "load_model", provider_load)
 
     result = asyncio.run(runtime_lifecycle.ensure_chat_model_ready("https://llm.example/v1", "remote"))
     assert result["managed"] is False
-    assert loaded is False
 
 
 def test_llm_node_reports_managed_runtime_start_failure(monkeypatch):
@@ -63,7 +42,7 @@ def test_llm_node_reports_managed_runtime_start_failure(monkeypatch):
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: None)
 
     with pytest.raises(nodes.NodeError, match="LLM準備失敗: モデルロード失敗"):
-        asyncio.run(nodes.node_llm({"model": "local", "prompt": "hello"}, {}))
+        asyncio.run(nodes.node_llm({"base_url": "http://127.0.0.1:8123/v1", "model": "local", "prompt": "hello"}, {}))
 
 
 # （上のファイルの目的を参照）停止中の Strata・Maya・Radiance を、ワークフローの LLM・AI 補助ノードが起動して答えられること。
@@ -79,7 +58,6 @@ def test_stopped_strata_is_started_through_local_llm(monkeypatch):
     monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port",
                         lambda port: {"alias": "strata-a", "runtime": "strata", "port": port})
     monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", ready)
-    monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
 
     asyncio.run(runtime_lifecycle.ensure_chat_model_ready("http://127.0.0.1:8123/v1", "m"))
     assert started == ["http://127.0.0.1:8123/v1"]

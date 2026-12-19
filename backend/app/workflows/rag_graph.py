@@ -4,7 +4,7 @@ LLM でチャンクから (主語, 関係, 目的語) のトリプルを抽出�
 クエリの起点エンティティから隣接ノードを辿って関連事実を文脈に加える。
 
 - グラフはコレクションごとの別ファイル（data_dir/knowledge/graphs/{collection}.sqlite3）の triples に保存
-- 抽出は OpenAI 互換 Chat Completions（Ollama 等）を使用
+- 抽出は OpenAI 互換 Chat Completions（llama.cpp 等）を使用
 - graph_search: 起点エンティティ一致 → 1〜2ホップ近傍のトリプルを文脈化
 """
 from __future__ import annotations
@@ -57,7 +57,7 @@ async def _extract(text: str, base_url: str, model: str, api_key: str) -> list[d
         "max_tokens": 2048,
         "response_format": {"type": "json_object"},
         # 思考モデルが推論だけでmax_tokensを使い切りcontentが空になるのを防ぐ
-        # （llama.cppのjinjaテンプレート/Ollama互換とも未対応サーバーでは無視される）
+        # （llama.cppのjinjaテンプレートに未対応のサーバーでは無視される）
         "chat_template_kwargs": {"enable_thinking": False},
     }
     try:

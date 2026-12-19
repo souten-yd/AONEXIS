@@ -75,7 +75,7 @@ TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 @dataclass
 class Job:
     id: str
-    kind: str  # model.pull / model.register / workflow.build / chat.completion など
+    kind: str  # model.hf_download / workflow.build / chat.completion など
     title: str
     status: str = "queued"  # queued / running / succeeded / failed / canceled / interrupted
     phase: str | None = None

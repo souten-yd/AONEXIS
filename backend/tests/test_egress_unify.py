@@ -378,16 +378,6 @@ def test_private_ok_policy_is_not_external_but_public_is_stopped_in_secret_scope
             egress.resolve_public_sync("8.8.8.8", 443, egress.PRIVATE_OK_POLICY)
 
 
-def test_ollama_hf_search_goes_through_hf(monkeypatch):
-    from app.models_mgmt import hf, ollama
-
-    async def fake(query, limit=20):
-        return [{"repo": "a/b", "downloads": 3, "likes": 2, "gated": False}]
-
-    monkeypatch.setattr(hf, "search_models", fake)
-    assert run(ollama.hf_search("q")) == [{"repo": "a/b", "downloads": 3, "likes": 2, "pull_hint": "hf.co/a/b"}]
-
-
 def test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers(monkeypatch):
     """本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
     根拠: 2026-11-29 本番。後始末の入れ物を捨てて応答が閉じられ、GitHub の Release の確認が 200 なのに StreamClosed で失敗し、

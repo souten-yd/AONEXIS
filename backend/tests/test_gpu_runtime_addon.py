@@ -59,7 +59,7 @@ def test_install_llama_targets_detected_backends_and_prefers_rocm(monkeypatch):
     monkeypatch.setattr(llama, "backend_warning", lambda _backend: "")
 
     result = asyncio.run(gpu_runtime.install("llama-cpp", None))
-    # CUDA は llama.cpp の選択肢から外れている（Ollama を使う方針）。
+    # CUDA は llama.cpp の選択肢から外れている。
     assert calls == [("rocm", "llama-gpu-b10687"), ("vulkan", "llama-gpu-b10687")]
     assert result["active_backend"] == "rocm"
     assert result["version"] == "llama-gpu-b10687"

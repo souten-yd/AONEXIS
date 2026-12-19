@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-19 Ollama のランタイムを撤去（chore/remove-ollama）
+- 本番で `ollama` コマンド・サービス・11434 の待ち受けが無く、登録モデルは 0 件、選択中のランタイムは strata だった。利用者「ランタイムとしても不要なので消したい」。
+- 消したもの: `models_mgmt/ollama.py`（取得・登録・ロード・設定・アイドル解放のループ）、`/models` の Ollama の口（status・一覧・running・settings・ollama-env・options-spec・hf-search・pull-jobs・register-jobs・gguf-scan・WebSocket register／pull、`/{model:path}/config|show|load|unload` と `DELETE /{model:path}`）、`/providers/{id}/pull-jobs`、`provider_adapters` の Ollama の分岐と `pull_model`、`OllamaRuntimeProvider`（native /api/chat・keep_alive）、`OllamaAdapter`、`unit_provenance` の Ollama の証明、ゲートウェイの AI の Ollama の宛先、`llm.chat` ノードの Ollama native の経路（think・keep_alive）、ルートマップの `llm-local-ollama`。
+- 画面: Models から「モデル取得」（Ollama レジストリ・HF の pull・ローカル登録）・Ollama の個別設定・「Ollama に接続できません」の知らせを削除。ボタンは常に「モデル登録」。`HuggingFaceDownload.tsx`（取得のシートだけが使っていた）も削除。ワークフローの LLM ノードの「思考 think（Ollama直結時）」を削除。
+- 残したもの: ニュースの情報源（Ollama のブログ・GitHub・Reddit。ニュースの読み物であってランタイムではない）、`rag.DEFAULT_CONFIG` の旧既定の目印（保存済みの設定との比較に使う）、`samplebook` の旧既定の宛先の目印（コピー時に差し替え）。
+- 古い設定の読み替え: `RuntimePolicy` が `selected_runtime` が ollama・lucebox なら llama.cpp へ、`preferred_models` の ollama の鍵は捨てる（ほかの設定は残す）。loopback の 11434 の宛先は、内部の生成（`gateway.resolve_internal_target`）と OpenCode の設定（`get_settings`）でゲートウェイへ読み替える。各所の既定の宛先は `gateway.default_llm_url()` へ。
+- 共有の部品の移動: `validate_base_url` は `models_mgmt/nodes.py`、`scan_gguf`・`suggest_model_name` は `models_mgmt/libraries.py` へ。
+- 試験: `test_ollama_base_url_guard.py` は宛先の検査（`validate_base_url`）の試験として `test_node_base_url_guard.py` へ移した（規則は変えていない）。Ollama 専用だった設定の PUT・監査の試験は口ごと削除。読み替えの試験は `test_runtime_policy.py`・`test_llm_gateway.py`。E2E は Ollama 専用 2 本を削除し、Models に Ollama の表示が無いことを確かめる 1 本を足した。
+
 ## 2026-12-19 音声の専用 venv を版とハッシュの lock で入れる（fix/speech-venv-hashes）
 - Haas-ja v1.5 の venv（onnxruntime・numpy・flatbuffers・packaging・protobuf）と sherpa-onnx の初回の venv（sherpa-onnx・core・numpy）を、`speech/venv_locks.py` の lock で `--require-hashes --only-binary=:all: --no-deps` にした（CPython 3.12・linux x86_64 の wheel。値は PyPI の JSON）。`scripts/gen_venv_lock.py` が版上げ用の行を作る。試験 `test_speech_venv_locks.py`。実際の pip での導入は未実施。同じ形の残りは ISSUES.md の該当項目。
 

@@ -101,7 +101,7 @@ def collection_exists(collection: str) -> bool:
 def _managed_embed_defaults() -> dict:
     """管理中の埋め込みモデル（role=embedding instance）を既定として動的解決する。
 
-    レガシー既定（nomic-embed-text@Ollama）はモデル未導入だと機能しないため、
+    レガシー既定（nomic-embed-text@127.0.0.1:11434。撤去した Ollama の旧既定）はモデル未導入だと機能しないため、
     明示設定されていないコレクションはModel画面で管理する推奨埋め込みへ自動追従する。
     """
     try:

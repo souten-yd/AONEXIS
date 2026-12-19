@@ -39,7 +39,7 @@ router = APIRouter(tags=["workflows"])
 async def llm_endpoints(user: User = Depends(require_permission("workflows.edit"))):
     """ローカルで稼働中の OpenAI 互換 LLM サーバーを検出する。
 
-    管理アプリの待受ポート + 代表的な LLM ポート（Ollama/llama.cpp/LM Studio 等）へ
+    管理アプリの待受ポート + 代表的な LLM ポート（llama.cpp/LM Studio 等）へ
     GET /v1/models を試し、応答したものをモデル一覧付きで返す。
     """
     from app.models_mgmt.providers import list_providers

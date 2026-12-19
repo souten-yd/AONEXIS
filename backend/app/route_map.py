@@ -125,7 +125,7 @@ NODES: tuple[Node, ...] = (
     Node("gateway", "LLM ゲートウェイ（/api/v1/llm/v1）"),
     Node("ai_gateway", "Add-on 用 AI ゲートウェイ（ローカル専用）"),
     Node("runtime_provider", "内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"),
-    Node("local_runtimes", "ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先）"),
+    Node("local_runtimes", "ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance。内部の直結の宛先）"),
     Node("cpu_llm", "CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"),
     Node("load_store", "負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"),
     Node("llama", "llama.cpp"),
@@ -133,7 +133,6 @@ NODES: tuple[Node, ...] = (
     Node("maya", "Maya"),
     Node("radiance", "Radiance"),
     Node("sly", "Sly-Radiance"),
-    Node("ollama", "Ollama"),
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
     Node("runpod", "RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"),
     Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
@@ -377,9 +376,9 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-direct-local", "runtime_provider", "local_runtimes", "gateway",
           "内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない）",
           ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py", "models_mgmt/llm_admission.py", "workflows/rag_graph.py"), "llm",
-          "宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
+          "宛先は llama.cpp・Strata・Maya・Radiance・Sly の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
           "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
-          "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
+          "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly へも同じ形。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）。"
           "P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ"
           "（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える"),
@@ -410,8 +409,6 @@ ROUTES: tuple[Route, ...] = (
           ("no_secrets",), ("node-agent/packaging/package.py", "node-agent/install.sh"), "llm",
           "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
           "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false）"),
-    Route("llm-local-ollama", "runtime_provider", "ollama", "gateway", "Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない）", ("loopback", "audit"), _o("models_mgmt/ollama.py"), "llm",
-          "宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）",
           ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
@@ -429,7 +426,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-node-egress", "backend", "inference_nodes", "egress",
           "推論ノードへの通信（要求の中継・30 秒ごとの健康確認 /v1/models・/health・/status・/slots）。鍵はノードごとの Bearer",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
-          "宛先は登録時と通信のたびに ollama.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
+          "宛先は登録時と通信のたびに nodes.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
           "手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
@@ -498,7 +495,7 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit"), _o("models_mgmt/cloud.py"), "llm",
           "送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud）"),
     Route("llm-provider-egress", "backend", "openrouter", "egress",
-          "LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
+          "LLM の出口 runtime_provider（chat・embeddings・rerank）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
           ("confidential", "local_only", "approval", "destination_policy"), _o("models_mgmt/runtime_provider.py"), "llm",
           "送る前に check_destination: 機密・ローカル専用では cloud: を断ち、この機械または検証済み手元ノードだけ。外部宛は秘密の会話のスコープで止める。任意 URL の DNS/IP/リダイレクト一般の検証ではない。"
           "Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る"),
@@ -870,8 +867,8 @@ ROUTES: tuple[Route, ...] = (
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
     Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
           _o("workflows/github_research.py"), "external"),
-    Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた）", ("confidential", "ssrf_guard"),
-          _o("models_mgmt/hf_search.py", "models_mgmt/hf.py", "models_mgmt/ollama.py"), "external",
+    Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索", ("confidential", "ssrf_guard"),
+          _o("models_mgmt/hf_search.py", "models_mgmt/hf.py"), "external",
           "出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True）"),
     Route("ext-hf-catalog-details", "models_mgmt", "hf", "egress", "Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える）", ("confidential", "ssrf_guard"),
           _o("models_mgmt/catalog_details.py", "models_mgmt/hf.py"), "external", "出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる"),

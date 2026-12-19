@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5547 テスト（目的の未記入 7 ファイル）
-- E2E: 224 spec、583 テスト
+- backend: 478 ファイル、5528 テスト（目的の未記入 7 ファイル）
+- E2E: 223 spec、581 テスト
 
 ## backend（backend/tests）
 
@@ -287,7 +287,7 @@
 - `test_ai_gateway_llama_vision_requires_mmproj_and_prefers_loaded`
 - `test_addon_ai_release_is_refused_while_another_consumer_is_using_the_model` — ControlDeck chat / OpenCode / 他 add-on を横取りしないこと。
 - `test_addon_ai_release_reports_the_freed_residency`
-- `test_addon_ai_release_does_not_touch_an_unmanaged_runtime` — gateway 管理外の runtime（Ollama 等）には手を出さない。
+- `test_addon_ai_release_does_not_touch_an_unmanaged_runtime` — gateway 管理外の runtimeには手を出さない。
 - `test_addon_ai_release_requires_a_valid_service_token` — 認証されていない要求で共有モデルを降ろさせない。
 - `test_an_open_opencode_session_does_not_block_an_explicit_release` — OpenCode から add-on へ生成を頼む経路を殺さないための境界。
 - `test_a_live_stream_still_blocks_an_explicit_release`
@@ -945,7 +945,6 @@
 - `test_checkpoint_saves_partial_on_cancel` — 生成中にキャンセルされても、それまでの部分出力が DB に残る（切断で回答が消えない）。
 - `test_run_chat_job_emits_generation_stats` — 生成中に stats イベント（フェーズ/tok/s/コンテキスト）が流れ、最終値は実測usageで確定する。
 - `test_upload_attachment_image_and_document` — 📎添付: 画像は保存されID返却、文書は会話コレクションへRAG登録される。
-- `test_ollama_native_messages_converts_image_content` — OpenAI互換のcontent配列がOllama native形式（content+images）へ変換される。
 - `test_rag_ingest_job_endpoint` — RAG取り込みはサーバー側ジョブとして開始される（未存在コレクションは404）。
 - `test_sent_image_is_kept_on_the_message_served_and_removed_with_the_conversation` — 送った画像は発言の meta に残り、本人だけが取得でき、会話を消すと一緒に消える。
 - `test_unsupported_image_type_is_rejected_clearly` — HEIC など対応していない画像は、文書として読もうとせず理由を返す。
@@ -998,7 +997,7 @@
 - `test_models_without_tools_fall_back_to_the_keyword_rule` — 道具を受け付けないモデルでは、道具の案内を外し、従来どおり発言が資料を指すときだけ探して抜粋を入れる。
 - `test_chat_job_lets_the_model_search_materials_then_answers` — 大きい資料の会話: 道具を渡し、モデルが呼んだら探して結果を渡し、続きを生成する。前もっては探さない。
 - `test_chat_job_falls_back_when_the_model_cannot_use_tools` — tools を受け付けないモデル: 覚えて、言い方の判定で探して道具なしで生成し直す。次の発言からは最初から道具を渡さない。
-- `test_unverified_runtimes_keep_the_keyword_rule` — 道具を確かめていない runtime（Ollama・外部など）には道具を渡さず、従来どおり言い方の判定で探す。
+- `test_unverified_runtimes_keep_the_keyword_rule` — 道具を確かめていない runtime（外部など）には道具を渡さず、従来どおり言い方の判定で探す。
 - `test_auto_mode_lets_the_model_search_the_web_and_cites_sources` — 機能の選択が「自動」なら Web 検索も道具で渡す。呼ばれたら検索して出典を登録し、[R番号] 付きの結果を渡す。
 - `test_route_skips_the_llm_decision_for_tool_capable_models` — 道具を使えるモデルでは、曖昧な依頼を LLM で判定しない（送信ごとに 1〜1.5 秒かかっていた）。対話として送り、
 - `test_final_round_turns_tool_exchanges_into_plain_notes` — 上限まで呼んだ後の最後の回: 道具のやり取りを普通の資料にまとめる。残したままだと Radiance が 3 回中 2 回、
@@ -1087,7 +1086,7 @@
 - `test_other_providers_do_not_get_openrouter_only_fields`
 - `test_models_for_a_caller_follow_the_egress_switch`
 - `test_assistant_model_list_includes_cloud_models_only_when_allowed`
-- `test_assistant_gets_a_gateway_entry_for_cloud_models_under_ollama`
+- `test_assistant_gets_a_gateway_entry_for_cloud_models_under_an_unmanaged_runtime`
 - `test_internal_generation_keeps_cloud_models_on_the_gateway`
 - `test_assistant_requests_name_their_caller_to_the_gateway` — チャット・構造化生成・Deep Research はどれも runtime provider を通る。ヘッダはそこで 1 回付ける。
 - `test_gateway_refusal_reaches_the_assistant_as_a_readable_message`
@@ -1660,7 +1659,7 @@
 - `test_short_conversation_or_unknown_window_is_left_alone`
 - `test_a_failed_summary_keeps_the_conversation`
 - `test_next_turn_resumes_from_the_stored_summary`
-- `test_only_llama_and_ollama_can_coexist`
+- `test_only_llama_can_coexist_and_ollama_is_gone`
 - `test_history_bigger_than_the_window_is_summarized_in_pieces` — A conversation carried over from a wider model: no part of it is cut out.
 
 ### backend/tests/test_companion.py
@@ -1709,7 +1708,7 @@
 - `test_chaoshead_is_in_catalog_per_board` — ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_karaage_is_in_catalog_per_board` — 唐揚げダンジョンは目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_apps_catalog_carries_icon_and_color_only_when_valid` — manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
-- `test_apps_catalog_carries_stack_and_save_only_when_valid` — manifest の stack・save（app.json と同じ形）は、形が合うものだけ目録の apps[] に付く。M5OS が目録から入れる・その場で起動するときのスタックとセーブの同期。
+- `test_apps_catalog_carries_stack_and_save_only_when_valid` — manifest の stack・save は、形が合うものだけ目録の apps[] に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
 - `test_apps_catalog_query_imports_new_release` — 機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
 - `test_apps_catalog_reports_updating_while_importing` — 取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
 - `test_apps_catalog_not_updating_when_no_new_version` — 確認だけで新しい版が無ければ、WAIT の内に済んで updating=false（待たされない）。
@@ -2014,9 +2013,7 @@
 - `test_deep_report_continues_sections_cut_by_output_limit`
 - `test_code_structure_indexes_functions_variables_routes_and_integrations`
 - `test_github_adapter_reads_tree_key_files_and_static_index`
-- `test_deep_context_profile_applies_ollama_request_num_ctx`
-- `test_deep_context_profile_unset_uses_model_normal_context`
-- `test_deep_context_profile_restores_ollama_normal_options`
+- `test_deep_context_profile_ignores_removed_ollama` — 目的: 撤去した Ollama の宛先（127.0.0.1:11434）や、古い状態（runtime=ollama）が残っていても、Deep Research が落ちず何も変えないこと。
 - `test_deep_context_profile_resizes_managed_llamacpp`
 - `test_requested_local_sources_skip_web_search`
 - `test_sources_without_urls_deduplicate_by_title_not_root_path`
@@ -2427,7 +2424,6 @@
 - `test_hf_search_client_is_pinned_to_hugging_face` — 検索の「次のページ」の URL が別のホストでも、トークンつきの要求は出ない。
 - `test_private_ok_policy_for_hub_and_health_blocks_only_metadata`
 - `test_private_ok_policy_is_not_external_but_public_is_stopped_in_secret_scope`
-- `test_ollama_hf_search_goes_through_hf`
 - `test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers` — 本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
 
 ### backend/tests/test_electricity.py
@@ -3709,9 +3705,9 @@
 
 ### backend/tests/test_llm_adapters.py
 
-目的: ローカル LLM ランタイムの Adapter（登録表）が、散らばっていた決め打ちと同じ値を返すことを守る。 目的: 統合の計画の段 2（docs/PLAN-llm-gateway-unification.md）は「既存を包むだけ・振る舞いを変えない」。 (1) GPU の抱え量（28GiB の決め打ち 3 か所を Adapter へ寄せた）が以前の値と一致する。 (2) 実エンドポイントの形（Strata だけ上流のモデル名が "strata"）が gateway の以前の規則と一致する。 (3) ゲートウェイが出力を縮める（prompt_room）のは Maya-S と Sly-Radiance だけ、のまま。 (4) 管理外の宛先の扱いの違い（local_llm は False、llama は True、runtime_lifecycle は素通し）を固定する。 根拠: 2026-11-29 の棚卸し（ランタイム 1 つを足すのに 14〜16 か所、28GiB が 3〜4 か所）と、段 1 の 「管理外の扱いの違いを呼び出し側で揃える」注意。揃え方が黙って変わると、停止中の Strata・Maya を起こす道や 管理外（Ollama・クラウド）を素通しする道が壊れる。
+目的: ローカル LLM ランタイムの Adapter（登録表）が、散らばっていた決め打ちと同じ値を返すことを守る。 目的: 統合の計画の段 2（docs/PLAN-llm-gateway-unification.md）は「既存を包むだけ・振る舞いを変えない」。 (1) GPU の抱え量（28GiB の決め打ち 3 か所を Adapter へ寄せた）が以前の値と一致する。 (2) 実エンドポイントの形（Strata だけ上流のモデル名が "strata"）が gateway の以前の規則と一致する。 (3) ゲートウェイが出力を縮める（prompt_room）のは Maya-S と Sly-Radiance だけ、のまま。 (4) 管理外の宛先の扱いの違い（local_llm は False、llama は True、runtime_lifecycle は素通し）を固定する。 根拠: 2026-11-29 の棚卸し（ランタイム 1 つを足すのに 14〜16 か所、28GiB が 3〜4 か所）と、段 1 の 「管理外の扱いの違いを呼び出し側で揃える」注意。揃え方が黙って変わると、停止中の Strata・Maya を起こす道や 管理外（クラウド）を素通しする道が壊れる。
 
-- `test_registry_covers_every_managed_runtime_and_ollama_is_unmanaged`
+- `test_registry_covers_every_managed_runtime`
 - `test_large_runtimes_keep_the_old_28gib_value`
 - `test_llama_and_unknown_footprint_is_the_weight_file_size`
 - `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
@@ -3777,6 +3773,7 @@
 - `test_stream_failure_is_reported_instead_of_an_empty_ok_stream` — 転送先の失敗を 200 の空ストリームにしない。
 - `test_upstream_error_keeps_the_reason_and_bounds_the_body` — 転送先の本文はそのまま渡すが、上限は付ける（文法全体が返ることがある）。
 - `test_gateway_endpoint_reports_the_selected_runtime` — ゲートウェイのアドレスはランタイムを変えても同じ。画面が選択の変化に気づけるよう返す。
+- `test_retired_ollama_address_is_read_as_the_gateway` — 目的: 撤去した Ollama の宛先（loopback の 11434）が、古いワークフロー・OpenCode の設定・会話の記録に残っていても、
 
 ### backend/tests/test_llm_last_seen.py
 
@@ -3792,12 +3789,12 @@
 
 ### backend/tests/test_llm_providers.py
 
-目的: 目的: LLM の provider の共通 API とライフサイクル（ロード・切替・同時ロード上限）が、管理下の接続先を隠して矛盾なく動くこと。 評価: 共通の経路と正規化（llama・Ollama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。 対象: feature:models, file:backend/app/models_mgmt/providers.py
+目的: 目的: LLM の provider の共通 API とライフサイクル（ロード・切替・同時ロード上限）が、管理下の接続先を隠して矛盾なく動くこと。 評価: 共通の経路と正規化（llama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。 対象: feature:models, file:backend/app/models_mgmt/providers.py
 
 - `test_provider_catalog_normalizes_available_and_managed_unavailable`
 - `test_detected_provider_ids_include_endpoint_but_managed_ids_are_stable`
 - `test_provider_api_and_workflow_compatibility`
-- `test_ollama_adapter_normalizes_models_and_lifecycle`
+- `test_removed_ollama_provider_is_not_found` — 目的: 撤去した Ollama の provider（id=ollama）を、画面や古いクライアントが操作しても落ちずに「見つからない」で返ること。
 - `test_llama_adapter_lists_and_controls_each_catalog_instance`
 - `test_external_provider_rejects_mutation`
 - `test_llama_common_config_rejects_identity_changes`
@@ -3808,7 +3805,6 @@
 - `test_concurrent_loads_cannot_exceed_the_limit` — 判定と、判定の前提になる状態の変更が別々だと、両方が「空きがある」を見る。
 - `test_a_failed_load_gives_its_slot_back` — 返さないと、以後その分だけ上限が目減りする。
 - `test_reloading_a_model_that_is_already_loaded_is_allowed`
-- `test_ollama_provider_orders_preferred_registered_model_first`
 - `test_load_waits_for_another_models_start_then_proceeds` — 別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。
 - `test_load_switch_cancels_the_other_start` — 利用者が切り替えを選んだら、先の起動を止めてすぐ進む。
 
@@ -4260,12 +4256,11 @@
 - `test_normalize_mode_accepts_current_and_legacy_vocabulary`
 - `test_budget_only_applies_to_custom`
 - `test_levels_map_to_budgets`
-- `test_custom_budget_rounds_to_nearest_level_for_level_only_runtimes` — Ollama / OpenAI互換はバジェット非対応なので、最も近いレベルへ落とす。
+- `test_custom_budget_rounds_to_nearest_level_for_level_only_runtimes` — OpenAI互換はバジェット非対応なので、最も近いレベルへ落とす。
 - `test_auto_sends_nothing_and_off_disables`
 - `test_llama_unit_args_reflect_per_model_think` — llama.cpp では instance の CLI 引数になる。
 - `test_embedding_role_does_not_get_reasoning_args`
 - `test_resolve_reads_llama_instance_by_model_name` — 同一ポートに複数モデルが載るため、モデル名（alias）優先で引く。
-- `test_resolve_reads_ollama_model_config`
 - `test_resolve_unknown_endpoint_defaults_to_auto`
 - `test_shared_policy_no_longer_carries_reasoning` — 共通設定から think を外した。旧キーが残ったJSONもそのまま読める。
 - `test_openai_payload_carries_reasoning_effort`
@@ -4283,20 +4278,11 @@
 
 ### backend/tests/test_models_local_register.py
 
-目的: ローカル GGUF 登録（スキャン・名前提案・API）のテスト。
+目的: 目的: ローカル GGUF のスキャンと別名の提案（models_mgmt/libraries.py）が、許可ルートの中だけを、深さと件数を限って探すこと。 根拠: Ollama の撤去（2026-12-19）で、モデルのライブラリ（libraries.py）が使う共有の部品を ollama.py から libraries.py へ移した。 移したあとも、許可ルートの外・ファイル指定を断る安全の決まりが変わらないことを固定する。 対象: feature:models, file:backend/app/models_mgmt/libraries.py
 
 - `test_scan_gguf_finds_files_with_depth_limit`
 - `test_scan_gguf_rejects_outside_roots_and_files`
 - `test_suggest_model_name`
-- `test_list_models_matches_running_alias_and_digest` — tagsとpsの表記差があってもロード状態を失わない。
-- `test_gguf_scan_endpoint`
-- `test_register_rejects_bad_name_and_non_gguf`
-- `test_model_config_crud` — モデル個別設定（keep_alive/idle_exclude）の保存・取得・クリア。
-- `test_model_options_typed_and_effective` — 生成/ロードパラメータが型検証され、effective_options が options だけ返す。
-- `test_kv_cache_settings_and_env`
-- `test_ollama_settings_has_no_dead_idle_unload_keys` — ollama-settings.json に idle アンロードの死んだキーを持たせない。
-- `test_think_normalize_and_config` — think の正規化と個別設定の保存/クリア。
-- `test_native_base_helper`
 
 ### backend/tests/test_multi_noesis.py
 
@@ -4709,6 +4695,15 @@
 - `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
 - `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
 
+### backend/tests/test_node_base_url_guard.py
+
+目的: 推論ノード・内部の宛先（base_url）の検証 models_mgmt/nodes.validate_base_url。 目的: ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。宛先を外部の URL に書き換えられると守るデータが 外へ出るので、loopback か管理者が許した LAN の宛先だけを受ける。 根拠: 2026-11-29 全体の監査 §2.5。この検査は Ollama の宛先の検査（ollama.py）として作られ、Ollama の撤去（2026-12-19）で 推論ノードの登録（nodes.normalize_url）が使う 1 か所として models_mgmt/nodes.py へ移した。検査の規則を変えず、同じ試験で固定する。 対象: feature:models, file:backend/app/models_mgmt/nodes.py
+
+- `test_loopback_is_accepted`
+- `test_external_and_odd_urls_are_rejected`
+- `test_lan_only_when_admin_allowed`
+- `test_normalize_url_goes_through_the_same_check`
+
 ### backend/tests/test_node_status.py
 
 目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
@@ -4900,17 +4895,6 @@
 - `test_pressing_midway_cancels_running_generation`
 - `test_deep_source_selection_is_not_an_owner_override_from_request_json`
 - `test_locked_deep_research_discards_internal_academic_override`
-
-### backend/tests/test_ollama_base_url_guard.py
-
-目的: Ollama の宛先（base_url）の検証。 目的: Ollama は「ローカル」とみなされ、守るデータの LLM 呼び出しがここへ向かう。宛先を外部の URL に 書き換えられると守るデータが外へ出るので、loopback か管理者が許した LAN の宛先だけを受け、 変更は settings.manage で監査に残す。根拠: 2026-11-29 全体の監査 §2.5。
-
-- `test_loopback_is_accepted`
-- `test_external_and_odd_urls_are_rejected`
-- `test_lan_only_when_admin_allowed`
-- `test_stored_bad_url_falls_back_to_default`
-- `test_put_settings_requires_manage_validates_and_audits`
-- `test_settings_endpoint_permission_is_settings_manage`
 
 ### backend/tests/test_opencode_box_git_worktree.py
 
@@ -6403,7 +6387,7 @@
 
 ### backend/tests/test_route_order.py
 
-目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、Ollama の /models/{model:path}/load に 取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
+目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、/models/{model:path}/load （Ollama の何でも受ける口。同日に Ollama ごと撤去した）に取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
 
 - `test_nested_routers_are_checked` — Add-on の実行の口（入れ子の router の中）も検査の対象に入っていること。
 - `test_no_broad_route_steals_a_narrower_one`
@@ -6587,22 +6571,19 @@
 
 - `test_runtime_policy_roundtrip`
 - `test_default_model_ref_is_dropped_from_policy` — RuntimePolicy から未使用の default_model_ref を消し、古い設定ファイルも読める。
-- `test_apply_exclusive_llama_unloads_ollama`
-- `test_apply_exclusive_ollama_stops_llama`
+- `test_removed_runtimes_in_old_policy_are_read_as_the_default_runtime` — 目的: Ollama（と撤去済みの Lucebox）を選んだままの古い設定ファイルが、エラーにならず既定のランタイムとして読めること。
+- `test_runtime_environment_lists_no_ollama` — 目的: 実行環境の一覧（Models の「ランタイム」の選択肢）に Ollama が出ないこと。
 - `test_runtime_policy_rejects_invalid_limits`
-- `test_model_output_tokens_uses_ollama_model_config`
 - `test_model_output_tokens_uses_llama_instance_and_caps_unlimited`
 - `test_preferred_models_are_per_runtime_and_survive_restart`
 - `test_preference_save_does_not_start_stop_or_change_gpu`
 
 ### backend/tests/test_runtime_provider.py
 
-目的: 目的: LLM の runtime provider（OpenAI 互換・Ollama・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。 評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。Ollama は native 形式・深い ctx の窓を使う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。 対象: feature:models, file:backend/app/models_mgmt
+目的: 目的: LLM の runtime provider（OpenAI 互換・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。 評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。撤去した Ollama の宛先は汎用の OpenAI 互換として扱う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。 対象: feature:models, file:backend/app/models_mgmt
 
 - `test_openai_stream_normalizes_content_thinking_and_usage`
-- `test_ollama_native_stream_normalizes_json_lines`
-- `test_ollama_structured_output_uses_native_format_and_disables_thinking`
-- `test_ollama_native_request_applies_deep_context_window`
+- `test_removed_ollama_port_is_a_generic_openai_endpoint` — 目的: 撤去した Ollama の宛先（127.0.0.1:11434）は専用の native 経路（/api/chat）を持たず、汎用の OpenAI 互換として扱われること。
 - `test_complete_structured_output_uses_generic_dialect_fallbacks`
 - `test_llama_cpp_structured_output_uses_openai_schema_without_backend_dependency`
 - `test_structured_dialect_error_does_not_retry_server_failure`
@@ -7564,7 +7545,7 @@
 
 ### backend/tests/test_unit_provenance.py
 
-目的: 目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）と Ollama でも、local_only の生成の証明が 取れ、しかもずれたら断ること。証明の強さは llama.cpp/Strata と違う（argv の照合ではなく、登録の設定とモデルのファイルの ダイジェスト・unit の cgroup の中のプロセス・ループバックの LISTEN）ので、revision_kind で区別する。 根拠: 2026-12-19 利用者「ControlDeck で使える LLM だとなんでも使えるように」。Strata 以外は証明の道が無く、local_only の要求が すべて断られていた。実行中の本番はこの時点で Strata だけなので、他のランタイムは偽の unit・プロセスで確かめる。 評価: 各ランタイムで通る・モデルのファイルが変われば断る・設定が変われば断る・unit が止まっていれば断る・ LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る・Ollama はダイジェストが変われば断る。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/unit_provenance.py
+目的: 目的: Maya-S・Radiance・Sly-Radiance（systemd の user unit で動く手元の LLM）でも、local_only の生成の証明が 取れ、しかもずれたら断ること。証明の強さは llama.cpp/Strata と違う（argv の照合ではなく、登録の設定とモデルのファイルの ダイジェスト・unit の cgroup の中のプロセス・ループバックの LISTEN）ので、revision_kind で区別する。 根拠: 2026-12-19 利用者「ControlDeck で使える LLM だとなんでも使えるように」。Strata 以外は証明の道が無く、local_only の要求が すべて断られていた。実行中の本番はこの時点で Strata だけなので、他のランタイムは偽の unit・プロセスで確かめる。 評価: 各ランタイムで通る・モデルのファイルが変われば断る・設定が変われば断る・unit が止まっていれば断る・ LISTEN が unit の外なら断る・起動後にファイルが変わっていれば断る。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/unit_provenance.py
 
 - `test_dispatch_and_proof_pass`
 - `test_model_file_change_is_refused`
@@ -7573,7 +7554,6 @@
 - `test_listener_outside_the_unit_is_refused`
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
-- `test_ollama_digest_and_listener`
 
 ### backend/tests/test_validation.py
 
@@ -7800,9 +7780,9 @@
 
 ### backend/tests/test_workflow_llm_autoload.py
 
-目的: 目的: 停止中の管理下の runtime（Strata・Maya・Radiance・Ollama）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。 評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。管理下の Ollama はロードしてから生成する。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。 対象: feature:models, feature:workflows, file:backend/app/workflows/nodes.py 根拠: 以前の ensure_chat_model_ready は llama.cpp 専用で、Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
+目的: 目的: 停止中の管理下の runtime（Strata・Maya・Radiance）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。 評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。撤去した Ollama の宛先（127.0.0.1:11434）は管理外として素通しする。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。 対象: feature:models, feature:workflows, file:backend/app/workflows/nodes.py 根拠: 以前の ensure_chat_model_ready は llama.cpp 専用で、Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
 
-- `test_managed_ollama_model_is_loaded_before_generation`
+- `test_removed_ollama_endpoint_is_passed_through_as_external` — 目的: 撤去した Ollama の宛先（127.0.0.1:11434）を、起動もロードもせず素通しすること（古いワークフローが残っていても落とさない）。
 - `test_external_endpoint_is_not_started_or_loaded`
 - `test_llm_node_reports_managed_runtime_start_failure`
 - `test_stopped_strata_is_started_through_local_llm`
@@ -8775,10 +8755,9 @@
 
 ### frontend/e2e/llama-runtime-settings.spec.ts
 
-目的: 目的: llama.cpp の個別設定（共通 RuntimeSettings）で保存すると、読み取り専用の状態項目 （loaded・runtime_status・base_url など）を除いた本文だけが PUT されること。 422 の詳細が画面に出ること。Ollama のロード状態が表示とライフサイクルボタンに反映されること。 根拠: 状態項目を送ると保存 API が extra inputs で 422 になる不具合の回帰確認。 レビュー #25 / 2026-11-28 の要修正: 旧個別パネルの「詳細」見出し・旧ラベルは共通 RuntimeSettings の「エキスパート」（capability の expert 欄）へ置き換わったので追随した。 隔離環境には llama.cpp の登録が無いため、ステータスは page.route で模擬して skip せず実行する。 */
+目的: 目的: llama.cpp の個別設定（共通 RuntimeSettings）で保存すると、読み取り専用の状態項目 （loaded・runtime_status・base_url など）を除いた本文だけが PUT されること。 422 の詳細が画面に出ること。 根拠: 状態項目を送ると保存 API が extra inputs で 422 になる不具合の回帰確認。 レビュー #25 / 2026-11-28 の要修正: 旧個別パネルの「詳細」見出し・旧ラベルは共通 RuntimeSettings の「エキスパート」（capability の expert 欄）へ置き換わったので追随した。 隔離環境には llama.cpp の登録が無いため、ステータスは page.route で模擬して skip せず実行する。 */
 
 - llama.cpp instance save excludes read-only status fields
-- Ollama running state updates the indicator and lifecycle button
 
 ### frontend/e2e/log-redaction.spec.ts
 
@@ -8843,12 +8822,6 @@
 
 - Models: 表示名を付ける
 
-### frontend/e2e/model-provider-common.spec.ts
-
-目的: 目的: Ollama のモデル取得と個別設定の保存が、共通プロバイダ経由の API だけを呼ぶこと。 320px / PC 幅で横にはみ出さないこと。API は page.route で差し替え、実取得・実保存は行わない。 根拠: 共通プロバイダ整備（Nexarch #5 以降）で旧個別ルートが廃されたことの回帰確認。 #24: 11 spec を調査したが、この spec は共通 UI の現在のラベルと一致しており変更不要（回帰のみ）。 レビュー #25 / 2026-11-28: 目的と根拠を明示し、共通プロバイダの回帰として実際に実行して通す （安易な skip はしない）。 */
-
-- uses the common provider routes for pull and model configuration
-
 ### frontend/e2e/models-catalog-polish.spec.ts
 
 目的: 目的: Models の目録の磨き（2026-12-12）を確かめる。 (1) おすすめを先頭に目立たせ、並びは おすすめ → 載る → 遅い → 載らない／不明 (2) 量子化は普段 3 つ＋「すべての量子化」・エキスパートは全部で出典と確認日も (3) 取れない行は理由を出して押せない (4) ランタイムの注記 (5) 不明の印・検索（タグ・作り手・無検閲）・390px で量子化の名前が印と重ならない・GiB 表記 (6) 同じ名前のカードは副題で見分ける。 根拠: 2026-12-12 の点検（models-catalog-audit.md C1〜C6・10 番）。AGENTS.md「普段使うものだけ見せ、詳細はエキスパートで開く」。 データ: fixtures/model-catalog-20261212.json（backend の api_payload。Maya は probe の行を差し込んだもの）。
@@ -8880,7 +8853,7 @@
 - Settings: 320px ではみ出さず、後ろの方のカテゴリを直接開いても選んでいる札が見える
 - エキスパート: 切では細かい設定を隠して 1 行で知らせ、その場で開ける。値は Settings と Models で同じ
 - Models: LLM 共通設定は普段 3 枠だけ。チャットと調査の設定は Settings の 1 か所にあり、保存は互いの項目を送らない
-- Models: Ollama につながらないときは知らせが 1 つで、そこから既定のランタイムを選べる
+- Models: Ollama の表示・操作が無い（つながらない知らせ・モデル取得を含む）
 - 写し: Models と Settings（${width}px・${theme}・エキスパート${expert ?
 
 ### frontend/e2e/models-swap-queue.spec.ts
@@ -9653,7 +9626,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 702・試験 6130・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
+- 試験ファイル 701・試験 6109・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9707,11 +9680,11 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 61 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 58 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 14 |
-| `features-registry` | 10 | 22 |
+| `features-registry` | 10 | 23 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
@@ -9719,7 +9692,7 @@
 | `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 17 | 111 |
+| `models` | 19 | 107 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
@@ -9728,7 +9701,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 107 |
+| `self-update` | 4 | 106 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

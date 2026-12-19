@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
+from app.models_mgmt.gateway import default_llm_url
 from app.security.deps import authenticate_websocket, require_permission
 from app.workflows import catalog, engine, research_scale
 from app.security.offline import NOTICE as OFFLINE_NOTICE
@@ -31,33 +32,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 OFFLINE_SOURCES = ("rag", "local_code")   # オフライン調査中に Deep Research が使ってよい情報源
-
-
-def _keep_alive() -> str:
-    """モデル常駐時間。設定の default_keep_alive を使い、頻繁な再ロード（大型モデルは
-    数十秒のロードが都度発生）を防ぐ。Ollama 以外の OpenAI 互換サーバーは無視するだけ。"""
-    try:
-        from app.models_mgmt import ollama
-
-        return str(ollama.get_settings().get("default_keep_alive") or "30m")
-    except Exception:
-        return "30m"
-
-
-def _native_base(base_url: str) -> str | None:
-    """OpenAI 互換 URL(.../v1) から Ollama ネイティブ API のベースを導く。
-    think(思考オフ/レベル)は OpenAI 互換 API では効かず、ネイティブ /api でのみ効く。"""
-    b = base_url.rstrip("/")
-    if b.endswith("/v1"):
-        candidate = b[:-3].rstrip("/")
-        try:
-            from app.models_mgmt import ollama
-
-            if candidate == ollama.base_url().rstrip("/"):
-                return candidate
-        except Exception:
-            pass
-    return None
 
 
 def resolve_think(base_url: str, model: str, requested: object = None):
@@ -79,7 +53,7 @@ async def _llm(
     disable_thinking: bool = False, response_format: dict | None = None,
     context_window: int | None = None, timeout_seconds: int = 300,
 ) -> str:
-    """OpenAI互換/Ollama共通の有限生成。
+    """OpenAI互換の有限生成。
 
     reasoning modelが回答を出さないままcontext上限まで走らないよう、全呼び出しに
     max tokenを設定する。構造化生成ではthinkingを止め、schemaを優先する。
@@ -91,14 +65,14 @@ async def _llm(
     # thinking もモデル個別設定なので、解決後のエンドポイント/aliasで引く。
     base_url, model = resolve_target(base_url, model)
     think_spec = resolve_think(base_url, model)
-    think = False if disable_thinking else think_spec.ollama_think
+    think = False if disable_thinking else think_spec.chat_thinking
     request = RuntimeChatRequest(
         client="assistant",
         base_url=base_url, model=model, messages=messages, api_key=api_key,
         temperature=temperature, max_tokens=max_tokens,
         thinking=think, disable_thinking=disable_thinking,
         reasoning_effort=None if disable_thinking else think_spec.reasoning_effort,
-        response_format=response_format, keep_alive=_keep_alive(), context_window=context_window,
+        response_format=response_format, context_window=context_window,
         timeout_seconds=timeout_seconds, **confidential_request_kwargs(),
     )
     try:
@@ -122,7 +96,7 @@ class SearchBody(BaseModel):
     categories: str = "general,science,news"
     max_results: int = 8
     # deep 用 LLM
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     api_key: str = ""
     depth: str = "deep"  # quick | standard | deep | exhaustive | custom
@@ -575,7 +549,7 @@ async def _run_build_job(job, req: dict, user_id: int) -> dict:
             job.set_progress(str(payload.get("phase", "")))
 
     goal = str(req.get("goal", "")).strip()
-    base_url = str(req.get("base_url") or "http://127.0.0.1:11434/v1")
+    base_url = str(req.get("base_url") or default_llm_url())
     model = str(req.get("model") or "llama3.2")
     api_key = str(req.get("api_key") or "")
     name = str(req.get("name") or "").strip()
