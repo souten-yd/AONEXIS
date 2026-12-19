@@ -40,3 +40,28 @@ test("alternating stale and fresh updates never make the idle time jump back", (
   }
   assert.deepEqual(seen, [1000, 1000, 1010, 1010, 1010, 1020]);
 });
+
+const step = (id, status, started_at, extra = {}) => ({ id, name: "read", title: id, status, started_at, ...extra });
+
+test("child steps merge by id and a finished step is never reopened", () => {
+  const prev = { ...base, last_active_at: 10, child: { steps: [step("a", "completed", 1, { ended_at: 2 }), step("b", "running", 3)], text: "古い" } };
+  const next = { ...base, last_active_at: 20, child: { steps: [step("a", "running", 1), step("b", "completed", 3, { ended_at: 4 }), step("c", "running", 5)], text: "新しい", steps_dropped: 2 } };
+  const merged = mergeTool(prev, next).child;
+  assert.deepEqual(merged.steps.map((s) => [s.id, s.status]), [["a", "completed"], ["b", "completed"], ["c", "running"]]);
+  assert.equal(merged.text, "新しい");
+  assert.equal(merged.steps_dropped, 2);
+});
+
+test("an older update does not roll back the child text or steps", () => {
+  const prev = { ...base, last_active_at: 20, child: { steps: [step("a", "completed", 1, { ended_at: 2 })], text: "新しい", todos: [{ content: "x", status: "pending" }] } };
+  const next = { ...base, last_active_at: 10, child: { steps: [step("a", "running", 1)], text: "古い" } };
+  const merged = mergeTool(prev, next).child;
+  assert.equal(merged.text, "新しい");
+  assert.equal(merged.steps[0].status, "completed");
+  assert.equal(merged.todos.length, 1);
+});
+
+test("an update without child keeps the known child", () => {
+  const prev = { ...base, child: { steps: [step("a", "running", 1)], text: "t" } };
+  assert.equal(mergeTool(prev, { ...base }).child.text, "t");
+});
