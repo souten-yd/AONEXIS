@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 478 ファイル、5542 テスト（目的の未記入 7 ファイル）
-- E2E: 223 spec、582 テスト
+- backend: 478 ファイル、5547 テスト（目的の未記入 7 ファイル）
+- E2E: 224 spec、583 テスト
 
 ## backend（backend/tests）
 
@@ -3955,7 +3955,7 @@
 
 ### backend/tests/test_maya_register.py
 
-目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced.
+目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced. 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。 対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
 
 - `test_first_model_keeps_its_identity_beside_registered_ones`
 - `test_starting_one_model_stops_the_other_first`
@@ -3990,6 +3990,11 @@
 - `test_unregister_with_file_deletion_works_when_the_files_are_already_gone` — 元のファイルを先に消したモデルでも、「ファイルも削除する」つきで登録を消せる。
 - `test_unregister_with_file_deletion_still_refuses_a_symlinked_folder` — 消す物が無いときは通すが、symlink の先（フォルダの外）は従来どおり消さない。
 - `test_delete_route_reaches_the_maya_handler_not_the_tier_route` — DELETE /features/maya-s/models/{alias} は Maya の登録の削除に届く。
+- `test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists`
+- `test_ablate_request_value_follows_request_then_model_default`
+- `test_gateway_passes_ablate_to_maya_only`
+- `test_ablate_endpoint_toggles_default_and_leaves_an_audit`
+- `test_maya_provider_sends_ablate_in_the_payload_only_for_models_that_support_it`
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -8780,6 +8785,12 @@
 
 - never renders application log secrets at mobile or desktop widths
 
+### frontend/e2e/maya-ablate.spec.ts
+
+目的: 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で 切り替えられること。方向のファイルが無いモデルでは押せず理由が出ること、系列が対応しないモデルでは何も出ないこと。 入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。 320px と PC 幅で横にはみ出さないこと。 根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。 API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
+
+- Models: the refusal-ablation default switch and its badge at ${width}px
+
 ### frontend/e2e/maya-ds4-vision.spec.ts
 
 目的: 目的: DeepSeek（DS-XS）の画像の読み取りが、モデル一覧の「VISION」の印と、個別設定の入／切に出ること。 画像の部品（vision tower）が無いモデルでは入／切を選べず、案内が出ること。320px と PC 幅で横にはみ出さないこと。 根拠: 2026-11-18 利用者「vision の設定 ON/OFF は ControlDeck の設定として入るようになっているか」 「（モデル画面で）Vision 表示になっていない」。API は page.route で模擬する（実機のモデルを動かさない）。 更新: Nexarch #24。個別設定には「表示名の保存」（無効）と下端の「保存」が並ぶため、 目的の設定保存は .last() で指定する（曖昧な「保存」単体では strict mode 違反）。 レビュー #25 / 2026-11-28: 目的と根拠を明示し、Maya の個別設定が共通 UI になっても 画像の読み取りだけが保存される回帰を実際に実行して通す。 */
@@ -9641,7 +9652,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 701・試験 6124・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
+- 試験ファイル 702・試験 6130・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9707,7 +9718,7 @@
 | `llm-gateway` | 6 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 17 | 110 |
+| `models` | 17 | 111 |
 | `news` | 2 | 34 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
