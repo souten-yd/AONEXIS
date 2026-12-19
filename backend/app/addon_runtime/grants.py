@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import stat
+import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 from app.addon_runtime.auth import RuntimePrincipal
 from app.addon_runtime.service import RuntimeAuthorityError, principal_user_id
@@ -21,8 +23,35 @@ MAX_TRANSFER_BYTES = 1024 * 1024 * 1024
 _INLINE_RASTER_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 
 
+logger = logging.getLogger(__name__)
+
+
 class GrantError(RuntimeError):
     pass
+
+
+class StagedTooLarge(GrantError):
+    pass
+
+
+# --- Job に閉じた預かり物（staged）。Add-on が自分の小さなデータ（音声など）を Host に預け、その Job と、
+# Job の中で承認済みの委譲先だけが読める短命の read grant を受け取る。中身は addon-staged/ に 0600 で置く。
+STAGED_MAX_BYTES = 50 * 1024 * 1024
+STAGED_TTL_SECONDS = 30 * 60
+STAGED_MAX_PER_JOB = 4
+STAGED_MAX_TOTAL_BYTES = 512 * 1024 * 1024
+STAGED_ORPHAN_SECONDS = 60 * 60
+# 宣言の種類 -> (先頭バイトの検査, 拡張子)。宣言と中身が食い違えば断る。
+STAGED_AUDIO_TYPES: dict[str, str] = {
+    "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav",
+    "audio/flac": "flac", "audio/x-flac": "flac",
+    "audio/mpeg": "mp3", "audio/mp3": "mp3",
+    "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "m4a",
+    "audio/ogg": "ogg", "audio/webm": "webm",
+}
+_STAGED_LOCK = threading.Lock()
+_staged_jobs: set[str] = set()
+_last_sweep = 0.0
 
 
 def _root(name: str) -> Path:
@@ -118,7 +147,32 @@ def load(grant_id: str, principal: RuntimePrincipal, *, kind: str | None = None)
         raise GrantError("grantの有効期限が切れています")
     if kind is not None and value.get("kind") != kind:
         raise GrantError("grant kindが一致しません")
+    if value.get("staged"):
+        _check_staged_scope(value, principal)
     return value
+
+
+def _principal_job_id(principal: RuntimePrincipal) -> str | None:
+    if principal.subject.startswith("job:"):
+        return principal.subject.removeprefix("job:")
+    if principal.subject.startswith("delegated:"):
+        # delegated:{呼ぶ側}:{Host Job}。相手 Add-on の実行は呼ぶ側の Job の名前で動く
+        return principal.subject.rsplit(":", 1)[-1]
+    return None
+
+
+def _job_active(job_id: str) -> bool:
+    job = jobs.get(job_id)
+    return job is not None and job.status in {"queued", "running"}
+
+
+def _check_staged_scope(value: dict[str, Any], principal: RuntimePrincipal) -> None:
+    """預かり物は、その Job の資格（本人の Job 鍵・その Job の委譲先）だけが読める。Job が終われば読めない。"""
+    job_id = value.get("job_id")
+    if not isinstance(job_id, str) or _principal_job_id(principal) != job_id:
+        raise GrantError("grantが見つかりません")
+    if not _job_active(job_id):
+        raise GrantError("grantの有効期限が切れています")
 
 
 DELEGATED_GRANT_TTL_SECONDS = 10 * 60
@@ -132,6 +186,8 @@ def derive_for_delegate(
     元の grant は呼ぶ側の本人・Add-on のものとして検査する（load）。写しは同じ対象・同じ種類・同じ
     持ち主で、委譲先の id に結び、寿命は元の残りと 10 分の短いほう。元は変えない。"""
     original = load(grant_id, principal)
+    if original.get("staged") and original.get("job_id") != job_id:
+        raise GrantError("grantが見つかりません")
     now = time.time()
     derived_id = str(uuid.uuid4())
     value = dict(original)
@@ -146,6 +202,13 @@ def derive_for_delegate(
     return f"grant:{derived_id}"
 
 
+def is_staged(grant_id: str) -> bool:
+    try:
+        return bool(_read(_root("addon-grants") / f"{_id(grant_id)}.json").get("staged"))
+    except GrantError:
+        return False
+
+
 def public_metadata(value: dict[str, Any]) -> dict[str, Any]:
     display_name = "".join(character for character in str(value["name"]) if ord(character) >= 32 and ord(character) != 127)
     return {
@@ -157,7 +220,25 @@ def public_metadata(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _staged_path(value: dict[str, Any]) -> Path:
+    """預かり物の実体。addon-staged/ の中の通常ファイルで、作ったときの dev・inode・大きさと一致するものだけ。"""
+    root = _root("addon-staged")
+    path = Path(str(value.get("path", "")))
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise GrantError("grant対象を安全に解決できません") from exc
+    if (
+        path.parent != root or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+        or info.st_dev != value["device"] or info.st_ino != value["inode"] or info.st_size != value["size"]
+    ):
+        raise GrantError("grant対象が選択後に変更されました")
+    return path
+
+
 def resolved_grant(value: dict[str, Any]) -> Path:
+    if value.get("staged"):
+        return _staged_path(value)
     try:
         resolved = files.resolve(value["path"])
         info = resolved.stat()
@@ -359,3 +440,178 @@ def committed_image_receipt(
     name = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127)
     return {"asset_id": asset_id, "job_id": job_id, "name": name or "image",
             "size": size, "content_type": content_type}
+
+
+def _staged_sniff(declared: str, head: bytes) -> bool:
+    ext = STAGED_AUDIO_TYPES[declared]
+    if ext == "wav":
+        return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if ext == "flac":
+        return head[:4] == b"fLaC"
+    if ext == "mp3":
+        return head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+    if ext == "m4a":
+        return head[4:8] == b"ftyp"
+    if ext == "ogg":
+        return head[:4] == b"OggS"
+    return head[:4] == b"\x1a\x45\xdf\xa3"  # webm (EBML)
+
+
+def _staged_metas() -> list[tuple[Path, dict[str, Any]]]:
+    found: list[tuple[Path, dict[str, Any]]] = []
+    for meta_path in _root("addon-grants").glob("*.json"):
+        try:
+            value = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(value, dict) and value.get("staged"):
+            found.append((meta_path, value))
+    return found
+
+
+def _audit_staged(action: str, addon_id: str, job_id: str, metadata: dict[str, Any], result: str = "success") -> None:
+    """中身は記録しない。件数・大きさ・理由だけ。"""
+    try:
+        from app.audit import service as audit
+        from app.database import SessionLocal
+        with SessionLocal() as db:
+            audit.record(db, action, username=f"addon:{addon_id}", resource_type="addon_staged",
+                         resource_id=job_id, result=result, metadata={"job_id": job_id, **metadata})
+    except Exception:  # 監査の失敗で掃除を止めない
+        logger.warning("staged audit failed: %s", action)
+
+
+def purge_staged(*, job_id: str | None = None, reason: str = "expired") -> int:
+    """預かり物（と、その委譲先向けの写し）を消す。job_id なしなら、期限切れ・Job が終わったものすべて。"""
+    removed = 0
+    now = time.time()
+    paths: dict[str, tuple[str, str]] = {}
+    with _STAGED_LOCK:
+        for meta_path, value in _staged_metas():
+            vjob = str(value.get("job_id", ""))
+            if job_id is not None and vjob != job_id:
+                continue
+            if job_id is None and float(value.get("expires_at", 0)) > now and _job_active(vjob):
+                continue
+            meta_path.unlink(missing_ok=True)
+            if value.get("path"):
+                paths[str(value["path"])] = (str(value.get("addon_id", "")), vjob)
+            if "delegated_from" not in value:
+                removed += 1
+        for path, (addon_id, vjob) in paths.items():
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("staged file could not be removed")
+            _audit_staged("addon.runtime.staged.purge", addon_id, vjob, {"reason": reason})
+        if job_id is not None:
+            _staged_jobs.discard(job_id)
+        else:
+            keep = {str(v.get("path")) for _p, v in _staged_metas()}
+            for orphan in _root("addon-staged").glob("*"):
+                try:
+                    if str(orphan) not in keep and now - orphan.stat().st_mtime > STAGED_ORPHAN_SECONDS:
+                        orphan.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return removed
+
+
+def discard_staged(value: dict[str, Any]) -> None:
+    """預かり物の元の grant と、その写し（委譲先向け）と実体を消す。"""
+    with _STAGED_LOCK:
+        for meta_path, other in _staged_metas():
+            if other.get("path") == value.get("path"):
+                meta_path.unlink(missing_ok=True)
+        try:
+            Path(str(value["path"])).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("staged file could not be removed")
+
+
+def on_job_finished(job_id: str) -> None:
+    """Job が終わったら、その Job の預かり物を消す（jobs の終端から呼ぶ。失敗しても Job は止めない）。"""
+    if job_id in _staged_jobs:
+        try:
+            purge_staged(job_id=job_id, reason="job_finished")
+        except Exception:
+            logger.warning("staged purge on job end failed")
+
+
+def sweep_staged(*, force: bool = False) -> int:
+    global _last_sweep
+    now = time.monotonic()
+    if not force and now - _last_sweep < 30:
+        return 0
+    _last_sweep = now
+    return purge_staged(reason="sweep")
+
+
+def staged_stats() -> dict[str, int]:
+    """診断用: 残っている預かり物の数と大きさ（元の grant だけ数える）。"""
+    count = size = expired = 0
+    now = time.time()
+    for _path, value in _staged_metas():
+        if "delegated_from" in value:
+            continue
+        count += 1
+        size += int(value.get("size") or 0)
+        if float(value.get("expires_at", 0)) <= now or not _job_active(str(value.get("job_id", ""))):
+            expired += 1
+    return {"count": count, "bytes": size, "stale": expired}
+
+
+async def stage(
+    principal: RuntimePrincipal, *, job_id: str, owner_user_id: int, local_only: bool,
+    content_type: str, chunks: AsyncIterator[bytes],
+) -> dict[str, Any]:
+    """Job の資格を持つ本人が預けたデータを、その Job に閉じた read grant にする。"""
+    declared = content_type.split(";")[0].strip().lower()
+    if declared not in STAGED_AUDIO_TYPES:
+        raise GrantError("預けられる種類は wav / flac / mp3 / m4a / ogg / webm の音声だけです")
+    sweep_staged()
+    root = _root("addon-staged")
+    mine = [v for _p, v in _staged_metas()
+            if v.get("job_id") == job_id and v.get("addon_id") == principal.addon_id and "delegated_from" not in v]
+    if len(mine) >= STAGED_MAX_PER_JOB:
+        raise GrantError("この Job に預けられる数の上限です")
+    total = sum(int(v.get("size") or 0) for _p, v in _staged_metas() if "delegated_from" not in v)
+    stage_id = str(uuid.uuid4())
+    path = root / f"{stage_id}.{STAGED_AUDIO_TYPES[declared]}"
+    received = 0
+    head = b""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            async for chunk in chunks:
+                received += len(chunk)
+                if received > STAGED_MAX_BYTES:
+                    raise StagedTooLarge("預けられる大きさの上限（50 MB）を超えています")
+                if total + received > STAGED_MAX_TOTAL_BYTES:
+                    raise GrantError("預かり物の合計の上限です")
+                if len(head) < 16:
+                    head += chunk[: 16 - len(head)]
+                stream.write(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if received == 0 or not _staged_sniff(declared, head):
+            raise GrantError("宣言した種類と中身が一致しません")
+        info = path.stat()
+        now = time.time()
+        # 預けている間に Job が終わっていたら残さない
+        if not _job_active(job_id):
+            raise GrantError("Job はすでに終了しています")
+        value = {
+            "id": stage_id, "addon_id": principal.addon_id, "owner_user_id": owner_user_id, "kind": "read",
+            "path": str(path), "name": f"staged.{STAGED_AUDIO_TYPES[declared]}", "size": info.st_size,
+            "device": info.st_dev, "inode": info.st_ino, "mtime_ns": info.st_mtime_ns,
+            "created_at": now, "expires_at": now + STAGED_TTL_SECONDS,
+            "staged": True, "job_id": job_id, "local_only": local_only, "content_type": declared,
+        }
+        with _STAGED_LOCK:
+            _atomic_json(_root("addon-grants") / f"{stage_id}.json", value)
+            _staged_jobs.add(job_id)
+        return public_metadata(value)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise

@@ -560,6 +560,17 @@ def _stalled_jobs():
     return "warn", f"要対応: {names}。自動更新は、OpenCode が動いていなければ自動で閉じます（利用者の許可待ちは閉じません）"
 
 
+def _addon_staged():
+    """Add-on が Job の中で預けたデータ（参照音声など）の残り。Job の終わり・30 分で消える。残りは掃除の漏れ（2026-12-19）。"""
+    from app.addon_runtime import grants
+
+    stats = grants.staged_stats()
+    mib = round(stats["bytes"] / (1024 * 1024), 1)
+    if stats["stale"]:
+        return "warn", f"期限切れ・Job の終わった預かり物が {stats['stale']} 件残っています（{mib} MiB）。次の掃除で消えます"
+    return True, f"Add-on の預かり物 {stats['count']} 件（{mib} MiB）"
+
+
 def _github_rate():
     """GitHub の API の上限（認証なし 1 時間 60 回）。残りが少ない・使い切って古い返事で凌いだ・使い切って失敗した、を出す。記録を読むだけ（外へ問い合わせない）。
     2026-12-19、更新の確認（本体・Add-on・ランタイム・音声）が同じ 60 回を使い切り、一斉に失敗した。"""
@@ -590,7 +601,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("道具の呼び出しの文字", _chat_tool_text),
           ("OpenCode のアクションリスト", _opencode_todos),
           ("OpenCode の裏のエージェント", _opencode_background),
-          ("止まったように見える Job", _stalled_jobs),
+          ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
           ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance)]
