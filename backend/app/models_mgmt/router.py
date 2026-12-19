@@ -431,26 +431,8 @@ class ModelConfigBody(BaseModel):
     model_config = {"extra": "allow"}
 
 
-@router.get("/{model:path}/config")
-def get_model_config(model: str, user: User = Depends(require_permission("workflows.run"))):
-    return ollama.get_model_config(model)
 
 
-@router.put("/{model:path}/config")
-async def put_model_config(
-    model: str, body: dict,
-    reload: bool = False,
-    user: User = Depends(require_permission("workflows.edit")),
-):
-    """モデル個別設定を保存。reload=true なら新しい設定で即ロードして反映する。"""
-    cfg = ollama.set_model_config(model, body)
-    result: dict = {"config": cfg}
-    if reload:
-        try:
-            result["loaded"] = await ollama.load(model)
-        except ollama.OllamaError as e:
-            result["reload_error"] = str(e)
-    return result
 
 
 @router.get("/hf-search")
@@ -580,45 +562,16 @@ async def register_local(websocket: WebSocket):
             pass
 
 
-@router.get("/{model:path}/show")
-async def show(model: str, user: User = Depends(require_permission("workflows.run"))):
-    try:
-        return await ollama.show(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
 
 
 class KeepAliveBody(BaseModel):
     keep_alive: str | int | None = None
 
 
-@router.post("/{model:path}/load")
-async def load(model: str, body: KeepAliveBody, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.load(model, body.keep_alive)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
 
 
-@router.post("/{model:path}/unload")
-async def unload(model: str, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.unload(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
 
 
-@router.delete("/{model:path}")
-async def delete(
-    model: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    try:
-        await ollama.delete(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    audit.record(db, "model.delete", user=user, resource_type="model", resource_id=model, request=request)
-    return {"ok": True}
 
 
 @router.websocket("/pull")
@@ -2271,3 +2224,67 @@ async def cloud_summary(user: User = Depends(require_permission("settings.manage
     from app.models_mgmt import cloud
 
     return await cloud.summary_for_home()
+
+
+# ---- Ollama の何でも受ける口（/{model:path}/…）は最後に置く ----
+# path の値は「/」も含むので、前に置くと /retrieval/cpu/{id}/load などの細かい口の要求を取ってしまう
+# （2026-12-19: ruri の読み込み・アンロードが Ollama の口へ行き 500。test_route_order.py が並びを確かめる）。
+
+
+@router.get("/{model:path}/config")
+def get_model_config(model: str, user: User = Depends(require_permission("workflows.run"))):
+    return ollama.get_model_config(model)
+
+
+@router.put("/{model:path}/config")
+async def put_model_config(
+    model: str, body: dict,
+    reload: bool = False,
+    user: User = Depends(require_permission("workflows.edit")),
+):
+    """モデル個別設定を保存。reload=true なら新しい設定で即ロードして反映する。"""
+    cfg = ollama.set_model_config(model, body)
+    result: dict = {"config": cfg}
+    if reload:
+        try:
+            result["loaded"] = await ollama.load(model)
+        except ollama.OllamaError as e:
+            result["reload_error"] = str(e)
+    return result
+
+
+@router.get("/{model:path}/show")
+async def show(model: str, user: User = Depends(require_permission("workflows.run"))):
+    try:
+        return await ollama.show(model)
+    except ollama.OllamaError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{model:path}/load")
+async def load(model: str, body: KeepAliveBody, user: User = Depends(require_permission("workflows.edit"))):
+    try:
+        return await ollama.load(model, body.keep_alive)
+    except ollama.OllamaError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{model:path}/unload")
+async def unload(model: str, user: User = Depends(require_permission("workflows.edit"))):
+    try:
+        return await ollama.unload(model)
+    except ollama.OllamaError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.delete("/{model:path}")
+async def delete(
+    model: str, request: Request,
+    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
+):
+    try:
+        await ollama.delete(model)
+    except ollama.OllamaError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    audit.record(db, "model.delete", user=user, resource_type="model", resource_id=model, request=request)
+    return {"ok": True}

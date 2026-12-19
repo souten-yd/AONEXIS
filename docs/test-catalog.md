@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 475 ファイル、5519 テスト（目的の未記入 7 ファイル）
+- backend: 476 ファイル、5523 テスト（目的の未記入 7 ファイル）
 - E2E: 223 spec、582 テスト
 
 ## backend（backend/tests）
@@ -3987,6 +3987,9 @@
 - `test_deepseek_1214_pinned_download` — 1214 は 1017 と別の登録名で、本体と補助ファイルを各配布元の固定版から取る。
 - `test_only_1214_in_deepseek_addition_catalog`
 - `test_maya_never_opens_a_desktop_browser` — ControlDeck が裏で起動する Maya は、デスクトップでブラウザのページを開かない。
+- `test_unregister_with_file_deletion_works_when_the_files_are_already_gone` — 元のファイルを先に消したモデルでも、「ファイルも削除する」つきで登録を消せる。
+- `test_unregister_with_file_deletion_still_refuses_a_symlinked_folder` — 消す物が無いときは通すが、symlink の先（フォルダの外）は従来どおり消さない。
+- `test_delete_route_reaches_the_maya_handler_not_the_tier_route` — DELETE /features/maya-s/models/{alias} は Maya の登録の削除に届く。
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -6374,6 +6377,12 @@
 - `test_verify_flags_an_llm_call_outside_the_map_and_accepts_owners_and_allowed`
 - `test_llm_runtime_callers_of_the_real_tree_are_all_mapped`
 - `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
+
+### backend/tests/test_route_order.py
+
+目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、Ollama の /models/{model:path}/load に 取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
+
+- `test_no_broad_route_steals_a_narrower_one`
 
 ### backend/tests/test_runpod.py
 
@@ -9603,8 +9612,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 698・試験 6101・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
-- 対象が消えた試験（統廃合の候補）: 39 件
+- 試験ファイル 699・試験 6105・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 対象が消えた試験（統廃合の候補）: 40 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9635,6 +9644,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9673,7 +9683,7 @@
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 0 |
+| `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |

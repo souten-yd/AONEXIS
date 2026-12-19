@@ -1764,12 +1764,20 @@ def _mark(alias: str, **fields) -> None:
 def _delete_model_files(setup_id: str, folder: Path | None, alias: str) -> list[str]:
     """Delete the manifest's files of one quant inside its folder. Files another registered model
     lists (shared n-gram tables) and anything outside the folder or behind a symlink are left."""
-    if folder is None or not folder.is_dir() or folder.is_symlink():
-        raise MayaError("モデルのフォルダが見つからないため、ファイルは消せません")
+    # フォルダやファイルがもう無い（利用者が先に消した）ときは、消す物が無いだけ。登録の削除は止めない
+    # （2026-12-19 利用者「LLM の元ファイルを消したら Models の登録を消せなくなった。ファイルがなくても消せるようにして」）。
+    # symlink の先は従来どおり断る（フォルダの外を消さない）。
+    if folder is None or not folder.exists():
+        return []
+    if not folder.is_dir() or folder.is_symlink():
+        raise MayaError("モデルのフォルダが通常のフォルダでないため、ファイルは消せません")
     base = folder.resolve()
-    item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == setup_id), None)
+    try:
+        item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == setup_id), None)
+    except MayaError:
+        item = None
     if item is None:
-        raise MayaError("Mayaの量子化が見つかりません")
+        return []
     others: set[str] = set()
     for row in _registry():
         if row["alias"] == alias:

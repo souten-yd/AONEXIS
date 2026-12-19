@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-19 元のファイルを消した Maya のモデルの登録を消せるように
+- 利用者「LLM の元ファイルを消したら、Models の登録を消せなくなった。ファイルがなくても消せるようにして」。
+- 原因 1: 汎用の段のモデルの口 `DELETE /features/{feature_id}/models/{tier}`（11/24）が `DELETE /features/maya-s/models/{alias}` より先に登録され、Maya の削除が「この機能には段ごとのモデルがありません」で必ず断られていた（ファイルの有無と無関係）。Maya の口を前へ移した。
+- 原因 2: 「ファイルも削除する」つきで、フォルダが無いと「フォルダが見つからないため、ファイルは消せません」で登録の削除ごと止まった。消す物が無ければ 0 件として登録だけ消す（symlink のフォルダは従来どおり断る）。
+- 試験 `test_maya_register.py` に 3 件。
+- 同じ種類の取り違えで、ruri（reranker）の読み込み・アンロード `POST /models/retrieval/cpu/{id}/{load|unload}` が Ollama の何でも受ける口 `/models/{model:path}/load` に取られ、動いていない Ollama へつないで 500 になっていた（利用者の報告）。Ollama の `{model:path}` の口 6 つを router の最後へ移した。
+- 全部の口の並びを確かめる `tests/test_route_order.py`（より大まかな口が先に当たって細かい口の要求を取るものを不合格）。直す前のコードで不合格になることを確かめた。
+
 ## 2026-12-19 Maya の起動でデスクトップにブラウザが開くのを止める
 - 利用者「Maya を起動するとデスクトップの方でブラウザが開かれるのを止めてほしい」。Maya の maya.py は DISPLAY があると `--open` を付け、準備ができたらブラウザでページを開く。systemd の利用者のサービスはデスクトップの環境を引き継ぐので開いていた。
 - `maya_s.start_instance` の `systemd-run` に `--setenv=MAYA_NO_OPEN=1`（Maya 自身の止め方）。試験 `test_maya_register.py::test_maya_never_opens_a_desktop_browser`。
