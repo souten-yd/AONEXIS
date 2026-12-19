@@ -37,7 +37,7 @@ from app.models_mgmt import router as models_router
 _ROW_KEYS = {
     "id", "name", "kind", "format", "repo", "quantization", "size_gib", "memory_gib",
     "uncensored", "supported", "note", "acquire", "source", "fit", "family", "files",
-    "reason", "source_url", "checked",
+    "reason", "source_url", "checked", "fit_basis", "need_vram_gib", "need_ram_gib", "disk_short", "update",
 }
 
 
@@ -686,6 +686,6 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch)
     for quant in ("ud-q8_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq3_s", "compact"):
         row = rows[("qwen4-35b-a3b", quant)].api_row("unknown")
         assert row["checked"] == "2026-12-19" and row["source_url"].startswith("https://huggingface.co/"), quant
-    assert rows[("qwen4-35b-a3b", "compact")].memory_gib is None and rows[("qwen4-35b-a3b", "compact")].fit == "unknown"
+    assert rows[("qwen4-35b-a3b", "compact")].memory_gib == 31.3 and rows[("qwen4-35b-a3b", "compact")].fit_basis == "estimate"
     assert rows[("qwen4-35b-a3b", "ud-q8_k_xl")].fit == "fits"            # 62.3GB に 96 + 32GB
     assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り

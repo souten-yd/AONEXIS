@@ -101,6 +101,13 @@ class LlamaAdapter(_BaseAdapter):
             override = 0.0
         if override > 0:
             return int(override * 1024**3)
+        # CPU だけで動かす（n_gpu_layers=0・--device none）モデルは GPU を使わない。重みの大きさを GPU の予約に数えると、
+        # 空の GPU でも「他が使っている」ことになり、総量ぎりぎりの要求が通らなくなる（2026-12-19 の bge-m3 1.08GiB）。
+        try:
+            if int(instance.get("n_gpu_layers", 999)) == 0:
+                return 0
+        except (TypeError, ValueError):
+            pass
         from app.models_mgmt import gguf_tensors
         total = file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
         path = str(instance.get("model_path") or "")

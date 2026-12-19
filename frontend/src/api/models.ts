@@ -204,6 +204,11 @@ export interface RuntimeCatalogEntry {
   files?: string[];
   /** 取得・登録できない理由（supported=false のとき。日本語で短く） */
   reason?: string;
+  fit_basis?: string;
+  need_vram_gib?: number | null;
+  need_ram_gib?: number | null;
+  disk_short?: boolean;
+  update?: boolean;
   /** 出典の URL（HF の repo など）。分からなければ null */
   source_url?: string | null;
   /** 行を確かめた日 YYYY-MM-DD。分からなければ null */
@@ -234,6 +239,16 @@ export interface RuntimeCatalogVariant {
   maker?: string;
   /** ランタイム本体のおすすめ（Strata） */
   recommended?: boolean;
+  /** 載るかの判断の根拠（runtime=ランタイムの判定・measured=実測・estimate=目安・unknown=不明） */
+  fit_basis?: "runtime" | "measured" | "estimate" | "unknown" | string;
+  /** VRAM・RAM に置く量（GiB。RAM と分けて数える）。分からなければ null */
+  need_vram_gib?: number | null;
+  need_ram_gib?: number | null;
+  /** メモリには載るが取得に要るディスクの空きが足りない（Strata） */
+  disk_short?: boolean;
+  /** 登録済みのモデルに新しい版がある（Strata） */
+  update?: boolean;
+  update_hint?: string;
   /** 登録済みの名前（Maya） */
   registered?: string;
   /** Maya の取得先のフォルダ名 */

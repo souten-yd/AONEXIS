@@ -534,6 +534,25 @@ def _strata_provenance():
     return True, f"有効な {len(rows)} 件のうち、証明を取れない登録はありません"
 
 
+def _gpu_admission():
+    """GPU の受け入れが永久に通らない形（見積りが総量を超える・CPU だけのモデルの予約が GPU を塞ぐ・残った lease）になっていないか。"""
+    from app.models_mgmt import resource_provider
+
+    r = resource_provider.admission_report()
+    bad = []
+    if r["never_fits"]:
+        bad.append("下限が GPU の総量を超える: " + "、".join(r["never_fits"]))
+    if r["blocked"]:
+        bad.append("GPU を使わないモデルの予約で載せられない: " + "、".join(r["blocked"]))
+    if r["cpu_reserved"]:
+        bad.append("GPU を使わないのに予約がある: " + "、".join(r["cpu_reserved"]))
+    if r["stale_lease"]:
+        bad.append("載っていないモデルの lease が残っている: " + "、".join(r["stale_lease"]))
+    if bad:
+        return "warn", "。".join(bad) + "（「モデルの載せ替えに失敗」が続くときの原因。docs/ISSUES.md 2026-12-19）"
+    return True, f"登録のモデル {r['checked']} 件の受け入れの下限は、いずれも GPU の総量に収まります"
+
+
 def _guard_redactions():
     """守る資料の関所が、クラウド行きの要求の一部を伏せて送った件数（起動以降・メモリだけ。本文は持たない）。
     連続一致が短い当たり（一般句の集まり）は断らず伏せる。件数が多いときは索引の公開の差し引きを見直す材料。"""
@@ -604,7 +623,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission)]
 
 
 _latest: dict | None = None

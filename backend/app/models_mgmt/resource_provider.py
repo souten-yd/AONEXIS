@@ -17,7 +17,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from app.models_mgmt import llm_adapters, local_llm
+from app.models_mgmt import llm_adapters, local_llm, model_fit
 from app.models_mgmt.llm_adapters import LARGE_RUNTIME_BYTES
 from app.models_mgmt.runtime_policy import get_policy
 from app.resources.devices import DeviceCollection
@@ -106,15 +106,33 @@ class LocalLlmCapacityProvider(ResourceProvider):
         # テンソルを差し引く・#934）ので、稼働の一覧（find）の runtime で補ってから渡す（2026-12-05: 補わずに一般の
         # 計算へ回り、Qwen4 を 34.4GiB と見積もって総量 31.9GiB の GPU で断り続けた）。
         typed = {**instance, "runtime": current.get("runtime") or instance.get("runtime") or ""}
-        model_bytes = llm_adapters.gpu_footprint(typed)
+        heuristic = llm_adapters.gpu_footprint(typed)
         device = self._devices.get("gpu0")
+        runtime_name = str(typed.get("runtime") or "")
+        large = llm_adapters.is_large(runtime_name)
+        # 見積りの元は ランタイムの判定 → 実測 → 目安 の順（model_fit。画面の「載るか」と同じ順）。
+        need = model_fit.admission_need(typed, device.total_bytes if device is not None else 0,
+                                        heuristic=heuristic, large=large)
+        model_bytes = need["footprint"]
         headroom = 0 if loaded else 512 * 1024 * 1024
-        peak = 0 if loaded else llm_adapters.cold_load_peak(typed, model_bytes)
+        if loaded:
+            peak = 0
+        elif large and need["basis"] == model_fit.BASIS_RUNTIME:
+            peak = need["wanted"]
+        elif need["basis"] == model_fit.BASIS_MEASURED:
+            peak = need["wanted"] + max(2 * 1024**3, int(need["wanted"] * 0.15))
+        else:
+            peak = llm_adapters.cold_load_peak(typed, model_bytes)
         if device is not None:
             peak = min(
                 peak,
                 max(0, device.total_bytes - device.observed_used_bytes - headroom),
             )
+        # 下限 = 載る量 + headroom。ピークの見積りが総量を超える・空きに合わせて頭打ちになって総量と同じになっても、
+        # 重みが載るなら断らず一度は載せてみる（空きに合わせて他を退かせる。足りずに落ちたら oom_recommendation が次の下限を上げる）。
+        # 大きなランタイム（Strata・Maya・コンテナ系）にも付ける: 以前は付けておらず、空の GPU で見積りが総量そのものになり、
+        # CPU だけの埋め込みモデルの予約 1.08GiB が入るだけで永久に通らなかった（2026-12-19）。
+        floor = need["floor"] + headroom
         return ResourceRequest.model_validate({
             "owner": f"llm:{alias}",
             "job_id": job_id,
@@ -124,10 +142,8 @@ class LocalLlmCapacityProvider(ResourceProvider):
                 "execution_peak_bytes": peak,
                 "cold_load_peak_bytes": peak,
                 "headroom_bytes": headroom,
-                # 下限 = 載る量 + headroom。ピークの見積りが総量を超えても、重みが載るなら断らず一度は載せてみる
-                # （空きに合わせて他を退かせる。足りずに落ちたら oom_recommendation が次の下限を上げる）。
-                **({} if loaded or llm_adapters.is_large(str(current.get("runtime") or instance.get("runtime") or "")) else {"minimum_bytes": model_bytes + headroom}),
-                "confidence": "measured" if loaded else "low",
+                **({} if loaded else {"minimum_bytes": floor}),
+                "confidence": "measured" if (loaded or need["basis"] == model_fit.BASIS_MEASURED) else "low",
             },
             "compute_mode": "endpoint-managed",
             "priority": 100,
@@ -195,18 +211,27 @@ class LocalLlmCapacityProvider(ResourceProvider):
         for item in running:
             # Disk-streamed MoE GGUF size is not GPU residency（大きなランタイムは Adapter の固定の目安）。
             size = llm_adapters.gpu_footprint(item, include_mmproj=False)
+            measured = model_fit.measured_bytes(item) if size > 0 else None
+            if measured is not None and not float(item.get("gpu_footprint_gb") or 0) > 0:
+                size = measured                     # 載せたときの実測が、固定の目安より正しい
             if llm_adapters.is_large(str(item.get("runtime"))) and device:
                 size = min(size, device.total_bytes)
             sizes.append(size)
+        # GPU に載っているモデルがちょうど 1 つ、Add-on の貸し出しも専有も無いときだけ、観測した使用量を実測として覚える。
+        gpu_models = [item for item, size in zip(running, sizes, strict=True) if size > 0]
+        if (len(gpu_models) == 1 and observed > 0 and not self.lending()
+                and self._clock() - self._resident_since.get(str(gpu_models[0].get("alias") or "llama"), now) >= 60):
+            try:
+                model_fit.observe(gpu_models[0], observed)
+            except Exception:  # noqa: BLE001 - 実測を覚えられなくても予約は返す
+                logger.debug("GPU の実測を覚えられませんでした", exc_info=True)
         total_size = sum(sizes)
         reserved_total = max(observed, total_size)
         values = []
         for item, size in zip(running, sizes, strict=True):
             alias = str(item.get("alias") or "llama")
-            share = (
-                int(reserved_total * size / total_size)
-                if total_size > 0 else int(reserved_total / len(running))
-            )
+            # GPU を使わない（CPU だけの）モデルには GPU の予約を持たせない。観測した使用量はそれのものではない。
+            share = int(reserved_total * size / total_size) if total_size > 0 else 0
             values.append(ProviderReservation(
                 provider_id=self.id,
                 device_id="gpu0",
@@ -586,3 +611,56 @@ def provider() -> LocalLlmCapacityProvider:
 
         _provider = LocalLlmCapacityProvider(broker.devices, broker.telemetry)
     return _provider
+
+
+def admission_report(*, lease_grace_sec: float = 1200.0) -> dict:
+    """GPU の受け入れが「永久に通らない形」になっていないかを読むだけで確かめる（診断「GPU の受け入れ」）。
+
+    2026-12-19 の不具合（見積りが総量と同じ・CPU だけのモデルの予約が総量から引かれて、空の GPU でも載せられない）を
+    直したあとも、同じ形が別の原因で起きたら検知できるようにする。見つけるもの:
+      never_fits   登録のモデルの下限（floor）が GPU の総量を超える（断られ続ける）
+      blocked      下限が「総量 − GPU を使わないモデルの予約」を超える（予約が誤って GPU を塞いでいる）
+      cpu_reserved GPU を使わない（見積り 0）のに予約を持っているモデル
+      stale_lease  載っていないモデルの lease が猶予（既定 1200 秒。Strata の起動は最長 900 秒かかる）を過ぎても残っている
+    """
+    from app.resources.broker import broker
+
+    device = broker.devices.get("gpu0")
+    result: dict = {"checked": 0, "never_fits": [], "blocked": [], "cpu_reserved": [], "stale_lease": []}
+    if device is None or device.total_bytes <= 0:
+        return result
+    prov = provider()
+    instances = local_llm.list_instances()
+    loaded = {str(item.get("alias") or "") for item in instances if item.get("loaded")}
+    cpu_hold = 0
+    try:
+        for reservation in prov.reservations():
+            alias = reservation.owner.removeprefix("llm:")
+            item = next((i for i in instances if str(i.get("alias") or "llama") == alias), None)
+            if item is not None and reservation.reserved_bytes > 0 and llm_adapters.gpu_footprint(item, include_mmproj=False) <= 0:
+                result["cpu_reserved"].append(alias)
+                cpu_hold += reservation.reserved_bytes
+    except Exception:  # noqa: BLE001 - 診断は読むだけ
+        logger.debug("reservation check failed", exc_info=True)
+    for item in instances:
+        alias = str(item.get("alias") or "")
+        if not alias or item.get("loaded") or str(item.get("role", "llm")) != "llm":
+            continue
+        try:
+            request = prov.resource_request(alias, "diag-admission")
+        except Exception:  # noqa: BLE001
+            continue
+        result["checked"] += 1
+        floor = request.vram.floor_bytes
+        if floor > device.total_bytes:
+            result["never_fits"].append(alias)
+        elif floor > device.total_bytes - cpu_hold:
+            result["blocked"].append(alias)
+    now = time.time()
+    for lease in broker.leases.current():
+        alias = lease.owner.removeprefix("llm:")
+        if lease.owner.startswith("llm:") and alias not in loaded and now - lease.granted_at > lease_grace_sec \
+                and lease.expires_at > now:
+            # 更新され続けている lease は起動の途中の可能性がある。granted_at が古いのに更新されて残るものだけ数える。
+            result["stale_lease"].append(alias)
+    return result

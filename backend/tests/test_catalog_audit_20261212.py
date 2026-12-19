@@ -175,7 +175,7 @@ def test_strata_hand_table_fit_boundaries(monkeypatch):
 
     monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
-    for ram, vram, expected in ((37.6 * 1.1, 0.0, "fits"), (37.6, 0.0, "tight"), (37.5, 0.0, "no")):
+    for ram, vram, expected in ((35.0 * 1.1, 0.0, "fits"), (35.0, 0.0, "tight"), (34.9, 0.0, "no")):
         monkeypatch.setattr(strata_catalog, "machine_gib", lambda r=ram, v=vram: (r, v))
         row = next(e for e in rc.entries_for("strata") if e.id == "qwen/q2_0")
         assert row.fit == expected, (ram, expected)
