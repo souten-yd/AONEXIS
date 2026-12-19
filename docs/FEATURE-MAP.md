@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1076 本、ファイル: 1115 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 206 本
+- 機能: 36 件、画面: 31 本、API: 1076 本、ファイル: 1116 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 206 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -17,14 +17,14 @@
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 14 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 54 | 51 | 37 | 11 | 3 | 44 |
-| OpenCode（`opencode`） | - | 50 | 22 | 29 | 3 | 6 | 25 |
+| OpenCode（`opencode`） | - | 50 | 23 | 29 | 3 | 6 | 25 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
 ## AI
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| AI Assistant（`assistant`） | `/assistant` | 33 | 88 | 22 | 47 | 7 | 18 |
+| AI Assistant（`assistant`） | `/assistant` | 33 | 88 | 22 | 48 | 7 | 18 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 9 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
@@ -137,7 +137,7 @@
 開発。OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）
 
 - API（50 本）: `/opencode/default-model`（2）、`/opencode/devices`（2）、`/opencode/projects`（6）、`/opencode/reports`（4）、`/opencode/roles`（1）、`/opencode/run`（1）、`/opencode/sessions`（3）、`/opencode/settings`（1）、`/opencode/status`（1）、`/opencode/tools`（1）、`/opencode/workflow`（2）、`/opencode/workspaces`（24）、`/opencode/workspaces-media`（2）
-- ファイル（22 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（16）、`frontend/src/features/opencode/`（4）
+- ファイル（23 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（17）、`frontend/src/features/opencode/`（4）
 - 試験（backend 29 件）: `test_addon_agent_mcp.py`、`test_android_sdk.py`、`test_auto_projects.py`、`test_box_playwright.py`、`test_cli_box.py`、`test_commander_consoles.py`、`test_commander_team_t3b.py`、`test_commander_workdir.py`、`test_dev_context.py`、`test_dev_sandbox.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_llama_idle_external_clients.py`、`test_model_choice.py`、`test_opencode_box_git_worktree.py`、`test_opencode_chat_server.py`、`test_opencode_chat_timeline.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_opencode_roles.py`、`test_opencode_tui_resume.py`、`test_opencode_workflow.py`、`test_opencode_workspace_persist.py`、`test_runpod_catalog.py`、`test_skills.py`、`test_stalled_chat_jobs.py`、`test_workspace_media.py`
 - E2E（3 件）: `opencode-focus.spec.ts`、`opencode-resume.spec.ts`、`opencode-roles.spec.ts`
 - 資料: `docs/HANDOFF-opencode-dev-environment.md`、`docs/PLAN-opencode-dev-environment.md`、`docs/design-device-dev.md`、`docs/design-opencode-feature.md`、`docs/opencode-recovery-20260923.md`、`docs/opencode-revive-nonblocking-20260923.md`
@@ -162,7 +162,7 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 - API（33 本）: `/chat/auto-resume`（2）、`/chat/conversations`（26）、`/chat/opencode`（2）、`/chat/register-workflow`（1）、`/chat/route`（1）、`/chat/searxng-warmup`（1）
 - ファイル（88 件）: `backend/app/schemas/`（1）、`backend/app/workflows/`（46）、`frontend/src/api/`（1）、`frontend/src/features/workflows/`（32）、`frontend/src/features/workflows/technicalDiagrams/`（7）、`frontend/src/pages/`（1）
 - 試験（backend 22 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_context_budget.py`、`test_deep_research.py`、`test_research_brainstorm.py`、`test_research_compare.py`、`test_research_concepts.py`、`test_research_context.py`、`test_research_primary_reach.py`、`test_research_search_stage.py`、`test_research_view.py`、`test_research_writing.py`、`test_searxng_helper.py`、`test_source_url.py`
-- E2E（47 件）: `assistant-ask-param.spec.ts`、`assistant-auto-resume.spec.ts`、`assistant-chat-list-workspace-badge.spec.ts`、`assistant-claude-layout.spec.ts`、`assistant-code-copy.spec.ts`、`assistant-code-run.spec.ts`、`assistant-data-diagrams.spec.ts`、`assistant-dev-targets.spec.ts`、`assistant-dev-workspace-diff-merge.spec.ts`、`assistant-dev-workspace-result.spec.ts`、`assistant-dev-workspace.spec.ts`、`assistant-diff-ask-review.spec.ts`、`assistant-ime.spec.ts`、`assistant-knowledge-citations.spec.ts`、`assistant-live-status.spec.ts`、`assistant-lock-sheet.spec.ts`、`assistant-mermaid-mobile.spec.ts`、`assistant-message-actions.spec.ts`、`assistant-mobile.spec.ts`、`assistant-model-picker.spec.ts`、`assistant-model-wait-phase.spec.ts`、`assistant-offline-research.spec.ts`、`assistant-opencode-progress.spec.ts`、`assistant-plan.spec.ts`、`assistant-plus-menu.spec.ts`、`assistant-question-buttons-model-pill.spec.ts`、`assistant-queue-voice.spec.ts`、`assistant-reply-images.spec.ts`、`assistant-research-progress.spec.ts`、`assistant-research-shape.spec.ts`、`assistant-restore-checkpoint.spec.ts`、`assistant-run-inline.spec.ts`、`assistant-secret-lock-topbar.spec.ts`、`assistant-secret-model-auto.spec.ts`、`assistant-team-conversation.spec.ts`、`assistant-technical-diagrams-japanese.spec.ts`、`assistant-technical-diagrams.spec.ts`、`assistant-usb-devices.spec.ts`、`assistant-voice-modes.spec.ts`、`assistant-workspace-header-and-plan-card.spec.ts`、`assistant-workspace-media.spec.ts`、`assistant-workspace-resume.spec.ts`、`chat-memory.spec.ts`、`citation-marks.spec.ts`、`dr-claim-evidence.spec.ts`、`project-lab-workspaces.spec.ts`、`settings-android-sdk.spec.ts`
+- E2E（48 件）: `assistant-ask-param.spec.ts`、`assistant-auto-resume.spec.ts`、`assistant-chat-list-workspace-badge.spec.ts`、`assistant-claude-layout.spec.ts`、`assistant-code-copy.spec.ts`、`assistant-code-run.spec.ts`、`assistant-data-diagrams.spec.ts`、`assistant-dev-targets.spec.ts`、`assistant-dev-workspace-diff-merge.spec.ts`、`assistant-dev-workspace-result.spec.ts`、`assistant-dev-workspace.spec.ts`、`assistant-diff-ask-review.spec.ts`、`assistant-ime.spec.ts`、`assistant-knowledge-citations.spec.ts`、`assistant-live-status.spec.ts`、`assistant-lock-sheet.spec.ts`、`assistant-mermaid-mobile.spec.ts`、`assistant-message-actions.spec.ts`、`assistant-mobile.spec.ts`、`assistant-model-picker.spec.ts`、`assistant-model-wait-phase.spec.ts`、`assistant-offline-research.spec.ts`、`assistant-opencode-progress.spec.ts`、`assistant-plan.spec.ts`、`assistant-plus-menu.spec.ts`、`assistant-question-buttons-model-pill.spec.ts`、`assistant-queue-voice.spec.ts`、`assistant-reply-images.spec.ts`、`assistant-research-progress.spec.ts`、`assistant-research-shape.spec.ts`、`assistant-restore-checkpoint.spec.ts`、`assistant-run-inline.spec.ts`、`assistant-secret-lock-topbar.spec.ts`、`assistant-secret-model-auto.spec.ts`、`assistant-team-conversation.spec.ts`、`assistant-technical-diagrams-japanese.spec.ts`、`assistant-technical-diagrams.spec.ts`、`assistant-usb-devices.spec.ts`、`assistant-voice-modes.spec.ts`、`assistant-workspace-header-and-plan-card.spec.ts`、`assistant-workspace-media.spec.ts`、`assistant-workspace-resume.spec.ts`、`chat-memory.spec.ts`、`citation-marks.spec.ts`、`dr-claim-evidence.spec.ts`、`project-lab-workspaces.spec.ts`、`settings-android-sdk.spec.ts`、`subagent-child-steps.spec.ts`
 - 資料: `docs/design-ai-chat-auto-mode-asr.md`、`docs/design-ai-chat-reference-registry.md`、`docs/design-chat-memory.md`、`docs/design-context-budget.md`、`docs/design-deep-research-engine.md`、`docs/design-model-runtime-assistant.md`、`docs/design-parallel-roles.md`
 - ルートマップ（18 本）: `ui-api-chat`、`companion-device-web`、`search-unified`、`llm-gw-assistant`、`asst-opencode-serve`、`mcp-research`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-web`、`ws-auto-project`、`ext-research-search`、`ext-assistant-reply-images`、`ext-github-research`、`skills-serve-assistant`、`ext-hub-expand`、`notify-assistant`、`notify-workspace`、`sec-research-keys`
 
