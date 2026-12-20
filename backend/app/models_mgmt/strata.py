@@ -74,7 +74,7 @@ def installed() -> bool:
 
 def _run(args: list[str], *, timeout: int) -> subprocess.CompletedProcess:
     if not installed():
-        raise StrataError("ControlDeck管理のStrataは導入されていません")
+        raise StrataError("AONEXIS管理のStrataは導入されていません")
     try:
         return subprocess.run([str(_binary()), *args], env=_env(), capture_output=True,
                               text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
@@ -210,7 +210,7 @@ def uninstall() -> dict:
     if get_policy().selected_runtime == "strata":
         raise StrataError("Strataを削除する前に共通設定でllama.cppなどへ切り替えてください")
     if not installed():
-        raise StrataError("ControlDeck管理のStrataがありません")
+        raise StrataError("AONEXIS管理のStrataがありません")
     result = _run(["launch", "--status", "--output", "json"], timeout=30)
     # Refuse destructive cleanup unless a reliable machine-readable status is available.
     if result.returncode != 0:

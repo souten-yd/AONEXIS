@@ -92,7 +92,7 @@ def _deny_roots(*, write: bool = False) -> list[Path]:
 def _check_denied(candidates: list[Path], *, write: bool) -> None:
     for target in candidates:
         if _in_data_dir_unlisted(target):
-            raise FileAccessError(f"アクセスが拒否されています（ControlDeck の data）: {target}")
+            raise FileAccessError(f"アクセスが拒否されています（AONEXIS の data）: {target}")
     for deny in _deny_roots(write=write):
         for target in candidates:
             if target == deny or is_within(target, deny):

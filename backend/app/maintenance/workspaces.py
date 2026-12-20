@@ -39,9 +39,9 @@ CONTROLDECK_REF = "origin/main"
 PRESETS: dict[str, dict] = {
     "app": {"label": "普通の開発", "short": "普通の開発", "capabilities": ["tools"], "adopt": "branch"},
     "llm_app": {"label": "ローカル LLM を使うアプリ", "short": "LLM アプリ", "capabilities": ["llm", "tools"], "adopt": "branch"},
-    "controldeck": {"label": "ControlDeck 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
+    "controldeck": {"label": "AONEXIS 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
 }
-CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "ControlDeck の道具", "mirror": "ControlDeck の複製",
+CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "AONEXIS の道具", "mirror": "AONEXIS の複製",
                      "gpu": "GPU を借りる", "ops": "本番の道具（読む + 操作）", "ops_read": "本番の道具（読むだけ）"}
 # 作るのに settings.manage が要る機能と開発対象。ほかは今の OpenCode の権限（terminal.use）
 MANAGE_CAPABILITIES = frozenset({"gpu", "ops", "ops_read"})
@@ -154,7 +154,7 @@ def summary(box: Sandbox) -> dict:
     source = str(box.meta.get("workspace_source") or "")
     return {
         "name": box.name, "source": source or "box",
-        "source_label": "ControlDeck 本体" if source == CONTROLDECK
+        "source_label": "AONEXIS 本体" if source == CONTROLDECK
         else source[len(CODEDEV_PREFIX):] if source.startswith(CODEDEV_PREFIX) else Path(str(box.meta.get("source") or "")).name,
         "origin": str(box.meta.get("origin") or ""), "branch": branch,
         "dirty": state["dirty"], "unpushed": state["unpushed"],

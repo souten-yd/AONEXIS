@@ -34,7 +34,7 @@ _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,200}$")
 _PORT_RE = re.compile(r"^\d{2,5}/(http|tcp)$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _SECRET_ENV_RE = re.compile(r"(?i)(control_?deck|gateway|commander|passw|secret|private|api_?key|_key$|token|credential|cookie)")
-_ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が ControlDeck の鍵なら断る
+_ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が AONEXIS の鍵なら断る
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 
 VLLM_POD_IMAGE = "vllm/vllm-openai:latest"
@@ -86,9 +86,9 @@ def check_env(env: dict | None) -> dict[str, str]:
         if not _ENV_KEY_RE.match(key) or len(value) > 4000:
             raise RunpodError(f"環境変数 {key[:30]} の形が正しくありません")
         if key not in _ENV_ALLOWED and _SECRET_ENV_RE.search(key):
-            raise RunpodError(f"環境変数 {key[:30]} は鍵・秘密に見えるので RunPod へは渡せません（ControlDeck の鍵は外へ出しません）")
+            raise RunpodError(f"環境変数 {key[:30]} は鍵・秘密に見えるので RunPod へは渡せません（AONEXIS の鍵は外へ出しません）")
         if any(secret and secret in value for secret in secrets):
-            raise RunpodError(f"環境変数 {key[:30]} の値に ControlDeck の鍵が含まれています。RunPod へは渡せません")
+            raise RunpodError(f"環境変数 {key[:30]} の値に AONEXIS の鍵が含まれています。RunPod へは渡せません")
         out[key] = value
     return out
 
@@ -107,7 +107,7 @@ def ensure_public_data(data_class: str | None) -> None:
 
 def _foreign_guard(item_id: str, force_foreign: bool, label: str) -> None:
     if not runpod.is_created(item_id) and not force_foreign:
-        raise RunpodError(f"その {label} は ControlDeck が作った物ではありません。消すには force_foreign=true の明示と画面の確認が要ります")
+        raise RunpodError(f"その {label} は AONEXIS が作った物ではありません。消すには force_foreign=true の明示と画面の確認が要ります")
 
 
 async def _ensure_spend() -> None:

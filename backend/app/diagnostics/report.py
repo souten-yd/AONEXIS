@@ -298,7 +298,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
 
 def to_markdown(data: dict) -> str:
     v = data["version"]
-    out = [f"# ControlDeck 診断レポート（{_fmt(data['generated_at'])}、直近 {data['hours']:.0f} 時間）", "",
+    out = [f"# AONEXIS 診断レポート（{_fmt(data['generated_at'])}、直近 {data['hours']:.0f} 時間）", "",
            f"- 版: {v.get('describe')}（{v.get('branch')} {v.get('commit')}）、Python {v.get('python')}、kernel {v.get('kernel')}", ""]
     st = data["selftest"]
     out += [f"## 自己診断: {st['overall']}", ""]

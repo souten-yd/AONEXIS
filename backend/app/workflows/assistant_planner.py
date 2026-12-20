@@ -128,7 +128,7 @@ async def decide(query: str, base_url: str, model: str, api_key: str = "", conte
     if immediate is not None:
         return immediate
     system = (
-        "あなたはControl Deckの処理ルーターです。利用者の依頼を分類してください。"
+        "あなたはAONEXISの処理ルーターです。利用者の依頼を分類してください。"
         "単なる説明・相談はchat、現在の公開情報や店・場所・製品などを調べるならweb、論文中心ならacademic、"
         "Webと学術の併用や複数観点の調査ならresearch、多数の出典を集めて比較・網羅するレポートが要る"
         "深い調査ならdeepです。researchだけ具体的な検索手順をstepsへ入れ、"

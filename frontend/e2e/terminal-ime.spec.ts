@@ -1005,7 +1005,7 @@ test.describe("terminal mobile IME and geometry", () => {
           && textareaRect.bottom <= hostRect.bottom + 1,
       };
     });
-    // SIGWINCH後のcursor moveによるxterm標準同期は許可し、ControlDeck独自のfixed/transformは使わない。
+    // SIGWINCH後のcursor moveによるxterm標準同期は許可し、AONEXIS独自のfixed/transformは使わない。
     expect(textareaLayout.position).toBe("absolute");
     expect(textareaLayout.transform).toBe("none");
     expect(textareaLayout.insideHost).toBe(true);

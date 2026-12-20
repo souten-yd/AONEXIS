@@ -328,7 +328,7 @@ export function RecommendedSkills() {
       {removing && (
         <ConfirmDialog
           title="スキルを削除しますか？"
-          message="Control Deckが導入した手順書だけを削除します。使わなくなっただけなら、無効化すればファイルは残ります。"
+          message="AONEXISが導入した手順書だけを削除します。使わなくなっただけなら、無効化すればファイルは残ります。"
           confirmLabel="削除する"
           onConfirm={() => {
             const target = removing;

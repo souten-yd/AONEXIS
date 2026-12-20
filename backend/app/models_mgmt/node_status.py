@@ -97,7 +97,7 @@ def build(usage: dict | None = None) -> dict:
         "schema": SCHEMA,
         "node": {"id": socket.gethostname(), "name": socket.gethostname(), "kind": "controldeck", "os": f"{platform.system().lower()} {platform.release()}".strip(),
                  "version": _app_version(), "roles": sorted(set(kinds) | {"chat"})},
-        "busy": False, "reason": None,        # フルの ControlDeck は代理のように使わせない状態（ゲーム中など）を持たない
+        "busy": False, "reason": None,        # フルの AONEXIS は代理のように使わせない状態（ゲーム中など）を持たない
         "gpu": gpu_section(),
         "server": {"state": "running", "loaded": loaded, "available": sorted(m["id"] for m in models), "slots": slots_section(models)},
         "models": models,

@@ -138,7 +138,7 @@ def delete_logs(
     app = _get_app(db, app_id)
     selected = source or stream
     if selected == "journal":
-        raise HTTPException(status_code=409, detail="systemd journalはControl Deckから削除できません")
+        raise HTTPException(status_code=409, detail="systemd journalはAONEXISから削除できません")
     targets = [logs.log_path(app_id, item) for item in logs.STREAMS] if selected == "all" else [_source_path(app, selected)]
     for path in targets:
         if path.exists():

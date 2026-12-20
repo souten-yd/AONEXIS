@@ -189,7 +189,7 @@ async def install_stream(job=None) -> dict:
 @_serialized
 def _update() -> dict:
     if not installed():
-        raise SlyRadianceError("ControlDeckが導入したSly-Radianceがありません")
+        raise SlyRadianceError("AONEXISが導入したSly-Radianceがありません")
     if any(_running(alias) for alias in _read()):
         raise SlyRadianceError("Sly-Radianceのモデルを停止してから更新してください")
     tag = _latest_tag()
@@ -224,7 +224,7 @@ async def available_update() -> dict:
 @_serialized
 def uninstall() -> dict:
     if not installed():
-        raise SlyRadianceError("ControlDeck管理のSly-Radianceがありません")
+        raise SlyRadianceError("AONEXIS管理のSly-Radianceがありません")
     if any(_running(alias) for alias in _read()):
         raise SlyRadianceError("モデル稼働中は削除できません。停止してください")
     # The image only: registrations, model folders and the compile caches stay.

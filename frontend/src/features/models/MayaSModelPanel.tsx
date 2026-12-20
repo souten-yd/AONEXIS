@@ -5,7 +5,7 @@
  *  設定・目録・ファイルからの登録は共通部品（RuntimeSettings / RuntimeCatalog /
  *  RuntimeRegisterFromFile）へ。既存の probe/catalog/job と保存 API は壊さない。
  *  準備・保存ではモデルを起動しない。起動は一覧の「ロード」、または個別設定の
- *  「要求時に自動起動」「ControlDeck起動時に自動起動」による（llama.cpp と同じ）。
+ *  「要求時に自動起動」「AONEXIS起動時に自動起動」による（llama.cpp と同じ）。
  */
 import { DisplayNameField } from "./DisplayNameField";
 import { useEffect, useRef, useState } from "react";
@@ -37,7 +37,7 @@ export interface MayaSettings {
   reasoning_effort: "low" | "medium" | "high" | "max";
 }
 
-/** ControlDeck側だけの設定。稼働中でも変更できる（Maya の設定ファイルは変わらない）。 */
+/** AONEXIS側だけの設定。稼働中でも変更できる（Maya の設定ファイルは変わらない）。 */
 const LIFECYCLE_KEYS = ["on_demand_start", "idle_exclude", "auto_start"] as const;
 
 export interface MayaStatus {

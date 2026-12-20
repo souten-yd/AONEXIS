@@ -66,7 +66,7 @@ ASYNC_TOOLS = (OPS_LOGS_TOOL, OPS_JOBS_TOOL, OPS_ADDON_UPDATE_TOOL, OPS_RUNTIME_
 WEB_UNIT = "control-deck-web.service"
 NOESIS_UNIT = "noesis.service"
 # 再起動してよい unit（固定）と、Add-on の常駐（cdapp-*）。更新・戻しの一時ジョブ・Project の実行・箱の中継は含めない。
-RESTART_UNITS = {WEB_UNIT: "ControlDeck 本体", NOESIS_UNIT: "Noesis"}
+RESTART_UNITS = {WEB_UNIT: "AONEXIS 本体", NOESIS_UNIT: "Noesis"}
 _CDAPP = re.compile(r"^cdapp-[A-Za-z0-9_.-]{1,80}\.service$")
 _LOG_UNIT = re.compile(r"^(control-deck-|cdapp-|cd-)[\w.@-]{1,100}\.(service|scope)$")
 _SECONDS_LIMIT = 24 * 60
@@ -793,9 +793,9 @@ _CONFIRMED = {"type": "boolean", "description": "危険な操作は、利用者�
 
 def tool_definitions() -> list[dict[str, Any]]:
     return [
-        {"name": OPS_STATUS_TOOL, "description": "本番の全体の状態: ControlDeck の版・管理下の unit（ControlDeck・Noesis・Add-on・ランタイム）の稼働と再起動回数・待ち受けポート・止まっている unit。不調のときの最初の一手。",
+        {"name": OPS_STATUS_TOOL, "description": "本番の全体の状態: AONEXIS の版・管理下の unit（AONEXIS・Noesis・Add-on・ランタイム）の稼働と再起動回数・待ち受けポート・止まっている unit。不調のときの最初の一手。",
          "inputSchema": _schema({})},
-        {"name": OPS_HEALTH_TOOL, "description": "内部の健康確認（ControlDeck の health・meta・画面・Noesis の health。宛先は 127.0.0.1 の固定）。",
+        {"name": OPS_HEALTH_TOOL, "description": "内部の健康確認（AONEXIS の health・meta・画面・Noesis の health。宛先は 127.0.0.1 の固定）。",
          "inputSchema": _schema({})},
         {"name": OPS_LOGS_TOOL, "description": "管理下の unit のログ（journal）。期間・行数・文字・重大度で絞る。鍵・トークンは伏せる。守る資料の中身が見えても写さない。",
          "inputSchema": _schema({"unit": {"type": "string", "description": "例: control-deck-web.service / noesis.service / cdapp-*.service"},
@@ -812,7 +812,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         {"name": OPS_BACKUP_LIST_TOOL, "description": "バックアップの一覧（名前・大きさ・時刻だけ。中身は返さない）。", "inputSchema": _schema({})},
         {"name": OPS_BACKUP_CREATE_TOOL, "description": "バックアップを作る（DB・設定・暗号鍵・unit）。戻せる操作。大きな操作の前に使う。",
          "inputSchema": _schema({"reason": _REASON}, ["reason"])},
-        {"name": OPS_RESTART_TOOL, "description": "許可した unit の再起動（ControlDeck 本体・Noesis・Add-on の常駐）。原因が分かってから使う。本体は約 3 秒後に再起動する。",
+        {"name": OPS_RESTART_TOOL, "description": "許可した unit の再起動（AONEXIS 本体・Noesis・Add-on の常駐）。原因が分かってから使う。本体は約 3 秒後に再起動する。",
          "inputSchema": _schema({"unit": {"type": "string"}, "reason": _REASON}, ["unit", "reason"])},
         {"name": OPS_UPDATE_TOOL, "description": "本体を最新の正式 Release へ更新する（バックアップ → 更新 → 健康確認 → 失敗なら自動で元の版へ）。dry_run で入る版を先に確かめる。",
          "inputSchema": _schema({"reason": _REASON, "expected_release": {"type": "string", "description": "ControlDeck_vX.Y。最新がこれでなければ断る"}, "dry_run": _DRY}, ["reason"])},

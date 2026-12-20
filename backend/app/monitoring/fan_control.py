@@ -313,7 +313,7 @@ def _validate(settings: FanSettings, device: dict) -> list[dict]:
     if not device["curve_supported"]:
         raise FanControlError("GPUドライバが安全な5点fan_curve/OD_RANGEを公開していません")
     if not HELPER.is_file():
-        raise FanControlError("ControlDeck特権helperが未導入です（./deck.sh serviceで登録）")
+        raise FanControlError("AONEXIS特権helperが未導入です（./deck.sh serviceで登録）")
     sensors = device["sensors"]
     if not sensors or any(s["value_c"] is None or s["max_limit_c"] < 50 for s in sensors):
         raise FanControlError("温度センサーの一部が取得できないため制御を開始できません")

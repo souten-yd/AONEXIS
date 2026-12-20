@@ -206,7 +206,7 @@ function AmdGpuProfilePanel({ env, gpu, onChange }: {
             </div>
           )}
           {!env.helper_installed && <p className="text-[10px] text-amber-700 dark:text-amber-300">適用helperが未登録です。サーバーで ./deck.sh service を実行すると登録されます。</p>}
-          <p className="text-[10px] text-zinc-400">設定はサーバーへ保存され、Control Deck経由のチャット・ワークフロー・手動/自動モデル起動前に適用されます。</p>
+          <p className="text-[10px] text-zinc-400">設定はサーバーへ保存され、AONEXIS経由のチャット・ワークフロー・手動/自動モデル起動前に適用されます。</p>
         </>
       )}
     </div>

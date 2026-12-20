@@ -49,7 +49,7 @@ export default function AddonHostPage() {
   const requested = search.get("command") || search.get("action");
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
-      <PageHeader title={addon.name} description="Control Deckが描画する拡張機能の状態ページ" />
+      <PageHeader title={addon.name} description="AONEXISが描画する拡張機能の状態ページ" />
       <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex items-start gap-3">
           <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-accent-50 text-accent-700 dark:bg-accent-600/15 dark:text-accent-300"><IconGrid /></div>

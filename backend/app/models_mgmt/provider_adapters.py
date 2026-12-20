@@ -54,7 +54,7 @@ async def ensure_operation(provider_id: str, operation: str) -> dict:
     if operation not in provider["capabilities"]:
         raise UnsupportedOperation(f"このproviderは{label}に対応していません")
     if operation == "configure" and not provider.get("managed"):
-        raise UnsupportedOperation(f"このproviderはControl Deckからの{label}に対応していません")
+        raise UnsupportedOperation(f"このproviderはAONEXISからの{label}に対応していません")
     return provider
 
 
@@ -415,7 +415,7 @@ async def get_model_config(provider_id: str, model_id: str) -> dict:
         except KeyError as exc:
             raise ProviderNotFound("設定中のllama.cppモデルと一致しません") from exc
         return {key: instance.get(key) for key in sorted(_LLAMA_CONFIG_KEYS) if key in instance}
-    raise UnsupportedOperation("このproviderはControl Deckからのモデル設定に対応していません")
+    raise UnsupportedOperation("このproviderはAONEXISからのモデル設定に対応していません")
 
 
 async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
@@ -434,7 +434,7 @@ async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
             raise ProviderNotFound("設定中のllama.cppモデルと一致しません") from exc
         except ValueError as exc:
             raise InvalidConfiguration(str(exc)) from exc
-    raise UnsupportedOperation("このproviderはControl Deckからのモデル設定に対応していません")
+    raise UnsupportedOperation("このproviderはAONEXISからのモデル設定に対応していません")
 
 
 async def provider_health(provider_id: str) -> dict:

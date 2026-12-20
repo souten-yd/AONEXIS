@@ -470,7 +470,7 @@ SAMPLES: list[dict] = [
         "category": "運用・自動化",
         "desc": "ディスク使用率アラートを公開済みフローで受け、型付きの監視結果を残す安全な雛形。",
         "usage": (
-            "ControlDeckの監視イベントから自動起動する最小構成です。\n\n"
+            "AONEXISの監視イベントから自動起動する最小構成です。\n\n"
             "■ 動かし方\n"
             "1. アラートで disk_percent のルールを作成します\n"
             "2. このフローを公開し、自動起動を有効にします\n"
@@ -529,14 +529,14 @@ SAMPLES: list[dict] = [
         "desc": "稼働中model、context、loaded状態、空きVRAMから実行経路を選び、LLMへ動的接続する。",
         "usage": (
             "AI Runtime RouteをLLMの直前に置き、{{route.base_url}}と{{route.model}}を設定へ渡します。"
-            "候補を空欄にするとControlDeckが検出したllama.cpp・Strata等からBalanced戦略で選択します。\n\n"
+            "候補を空欄にするとAONEXISが検出したllama.cpp・Strata等からBalanced戦略で選択します。\n\n"
             "■ Failure injection\nmin_contextを利用可能modelより大きくし、AI_RUNTIME_UNAVAILABLEとerror routeを確認します。\n\n"
             "■ Recovery\n条件を緩めるか候補JSONへ別runtimeを追加します。VRAM sensorがN/AでもVRAM条件が0なら実行できます。"
         ),
         "definition": {
             "nodes": [
                 _n("trigger", "trigger", "質問", {"mode": "manual", "inputs": [
-                    {"key": "message", "label": "質問", "type": "paragraph", "required": True, "sample": "ControlDeckとは？"},
+                    {"key": "message", "label": "質問", "type": "paragraph", "required": True, "sample": "AONEXISとは？"},
                 ]}, 40),
                 _n("route", "ai.route", "Runtime自動選択", {
                     "strategy": "balanced", "min_context": 0, "min_free_vram_mb": 0, "allow_unavailable": False,
@@ -556,7 +556,7 @@ SAMPLES: list[dict] = [
         "title": "PC State Recovery — 再起動を越える進捗",
         "icon": "◆",
         "category": "Workflow IDE",
-        "desc": "型付き永続stateとdurable delayを組み合わせ、ControlDeck再起動後も同じ実行から進捗を回復する。",
+        "desc": "型付き永続stateとdurable delayを組み合わせ、AONEXIS再起動後も同じ実行から進捗を回復する。",
         "usage": (
             "stateを初期化し、durable delayでcheckpointを保存した後、counterを原子的に加算します。"
             "Delay待機中にcontrol-deck-webを再起動すると、同じexecution IDで処理が再開します。\n\n"

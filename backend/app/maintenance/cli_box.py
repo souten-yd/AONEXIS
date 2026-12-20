@@ -400,7 +400,7 @@ class Run:
             if _connectable(sock):
                 return
             time.sleep(0.25)
-        raise BoxError(f"ControlDeck の中継が起動しませんでした（journalctl --user -u {self.relay_unit}）")
+        raise BoxError(f"AONEXIS の中継が起動しませんでした（journalctl --user -u {self.relay_unit}）")
 
     def skills_dir(self) -> Path:
         """この CLI がスキルを読む実行ごとの置き場。Claude は設定フォルダの skills、Codex は HOME の .agents/skills（公式の文書）。"""
@@ -680,7 +680,7 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
             except OSError:
                 time.sleep(0.25)
         else:
-            raise BoxError(f"ControlDeck の中継が起動しませんでした: {_unit_tail(assistant_unit(link.name))}")
+            raise BoxError(f"AONEXIS の中継が起動しませんでした: {_unit_tail(assistant_unit(link.name))}")
         if gate:
             link.egress_port = _free_port()
             _systemd_run(assistant_egress_unit(link.name),

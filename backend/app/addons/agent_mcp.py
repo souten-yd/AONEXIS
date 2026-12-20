@@ -83,7 +83,7 @@ def _research_tool() -> dict[str, Any] | None:
         "name": RESEARCH_TOOL,
         "description": (
             "根拠付きの精密調査（AONEXIS の Deep Research）。計画→検索→再評価→反証→引用検証を繰り返し、"
-            f"出典付きのレポートを返す。{reach}。数分かかる。結果は ControlDeck の画面にも残る。"
+            f"出典付きのレポートを返す。{reach}。数分かかる。結果は AONEXIS の画面にも残る。"
         ),
         "inputSchema": execution.model_facing_schema(RESEARCH_SCHEMA),
     }
@@ -912,7 +912,7 @@ def _runpod_tool_definitions() -> list[dict[str, Any]]:
               "cpu_id": _STR, "disk_gb": {"type": "integer", "minimum": 10, "maximum": 2000},
               "expected_hours": {"type": "number", "minimum": 0.05, "maximum": 72}, "dry_run": {"type": "boolean"},
               "ports": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-              "serve_model": {"type": "string", "maxLength": 200, "description": "vLLM の推論 Pod にする（Hugging Face の 組織/名前）。鍵は ControlDeck が作り、推論ノードへ自動登録"}},
+              "serve_model": {"type": "string", "maxLength": 200, "description": "vLLM の推論 Pod にする（Hugging Face の 組織/名前）。鍵は AONEXIS が作り、推論ノードへ自動登録"}},
              ["name", "image"]),
         tool(RUNPOD_POD_ACTION_TOOL, "RunPod の Pod を止める・起動する。", {"pod_id": _STR, "action": {"type": "string", "enum": ["start", "stop"]}},
              ["pod_id", "action"]),
@@ -1318,7 +1318,7 @@ def _save_report(arguments: dict[str, Any], user: User, claims: dict[str, Any], 
                  resource_id=record["id"], request=request,
                  metadata={"kind": body.kind, "verdict": body.verdict, "findings": len(body.findings)})
     return {"id": record["id"], "missing_images": record["missing_images"],
-            "message": "ControlDeck の OpenCode 画面の「結果」に表示しました"}
+            "message": "AONEXIS の OpenCode 画面の「結果」に表示しました"}
 
 
 async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str, Any], db: Session, request: Request) -> dict:
@@ -1562,7 +1562,7 @@ def _project_output_tool(project_id: object, permissions: set[str]) -> dict[str,
         return None
     return {
         "name": PROJECT_OUTPUT_GRANT_TOOL,
-        "description": "現在のControl Deck project内に、選択したAdd-on用の短期output grantを作成します。",
+        "description": "現在のAONEXIS project内に、選択したAdd-on用の短期output grantを作成します。",
         # Add-on由来のtoolと同じく、制約付きデコーダが展開できない長さ制約は落とす。
         # 実際の上限は _resolve_project_directory が引き続き強制する。
         "inputSchema": execution.model_facing_schema({
@@ -1603,7 +1603,7 @@ def _project_input_tool(project_id: object, permissions: set[str]) -> dict[str, 
     return {
         "name": PROJECT_INPUT_GRANT_TOOL,
         "description": (
-            "現在のControl Deck project内のfileを、選択したAdd-onに読ませるための短期grantを"
+            "現在のAONEXIS project内のfileを、選択したAdd-onに読ませるための短期grantを"
             "作成します。返ったgrant_idは、そのAdd-onのtoolで参照画像などとして渡せます。"
         ),
         "inputSchema": execution.model_facing_schema({

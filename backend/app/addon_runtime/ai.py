@@ -476,7 +476,7 @@ def _complete_failure(exc: Exception) -> HTTPException:
         headers: dict[str, str] = {}
         if status == 429:
             headers["Retry-After"] = str(getattr(exc, "retry_after", "") or "5")
-        detail: dict[str, Any] = {"message": "ControlDeck AI gatewayで生成に失敗しました（上流が断りました）", "upstream_status": status, **upstream}
+        detail: dict[str, Any] = {"message": "AONEXIS AI gatewayで生成に失敗しました（上流が断りました）", "upstream_status": status, **upstream}
         if status == 429:
             detail.setdefault("code", "upstream_busy")
         return HTTPException(status_code=status, detail=detail, headers=headers or None)

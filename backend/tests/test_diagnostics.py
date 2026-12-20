@@ -150,7 +150,7 @@ def test_api_requires_admin_and_returns_report(admin_client, monkeypatch):
     monkeypatch.setattr(selftest, "_failed_units", lambda: (True, "なし"))
     r = admin_client.get("/api/v1/diagnostics/report?format=md")
     assert r.status_code == 200, r.text
-    assert "# ControlDeck 診断レポート" in r.text and "## 自己診断" in r.text
+    assert "# AONEXIS 診断レポート" in r.text and "## 自己診断" in r.text
     assert admin_client.post("/api/v1/diagnostics/selftest", headers=CSRF_HEADERS).json()["overall"] in ("ok", "warn", "fail")
     assert admin_client.post("/api/v1/diagnostics/tests", json={"selection": "tests/x.py; rm -rf /"},
                              headers=CSRF_HEADERS).status_code == 422

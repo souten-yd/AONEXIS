@@ -87,7 +87,7 @@ AREAS = {
     "ui": "利用者・画面・API",
     "llm": "LLM（ゲートウェイ・ローカル・外部）",
     "assistant": "AI アシスタントと OpenCode",
-    "mcp": "ControlDeck の MCP の道具",
+    "mcp": "AONEXIS の MCP の道具",
     "nexarch": "Nexarch（AI Commander・チーム）",
     "external": "外部への通信の出口",
     "notify": "通知",

@@ -143,7 +143,7 @@ class PodCreate(BaseModel):
     cloud: str = Field(default="SECURE", pattern="^(SECURE|COMMUNITY)$")
     expected_hours: float = Field(default=1.0, ge=0.05, le=72)
     dry_run: bool = False
-    serve_model: str = Field(default="", max_length=200)      # vLLM の推論 Pod にする（鍵は ControlDeck が作る・推論ノードへ自動登録）
+    serve_model: str = Field(default="", max_length=200)      # vLLM の推論 Pod にする（鍵は AONEXIS が作る・推論ノードへ自動登録）
 
 
 class RunModelBody(BaseModel):

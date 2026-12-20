@@ -181,7 +181,7 @@ async def install_stream(job=None) -> dict:
 @_serialized
 def _update() -> dict:
     if not installed():
-        raise RadianceError("ControlDeckが導入したRadianceがありません")
+        raise RadianceError("AONEXISが導入したRadianceがありません")
     if any(_running(alias) for alias in _read()):
         raise RadianceError("Radianceのモデルを停止してから更新してください")
     tag = _latest_tag()
@@ -216,7 +216,7 @@ async def available_update() -> dict:
 @_serialized
 def uninstall() -> dict:
     if not installed():
-        raise RadianceError("ControlDeck管理のRadianceがありません")
+        raise RadianceError("AONEXIS管理のRadianceがありません")
     if any(_running(alias) for alias in _read()):
         raise RadianceError("モデル稼働中は削除できません。停止してください")
     # The image only: registrations and .rad model files stay.

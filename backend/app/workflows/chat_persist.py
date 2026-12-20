@@ -3208,7 +3208,7 @@ async def send_message(
 
 class ChatUpdateBusy(HTTPException):
     def __init__(self) -> None:
-        super().__init__(status_code=503, detail="ControlDeckを更新しています。完了後に再送してください")
+        super().__init__(status_code=503, detail="AONEXISを更新しています。完了後に再送してください")
 
 
 async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None,

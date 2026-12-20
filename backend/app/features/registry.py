@@ -1162,7 +1162,7 @@ def update(feature_id: str) -> dict:
     if FEATURES[feature_id]["kind"] == "system-packages":
         raise FeatureError(f"{name}は OS のパッケージです。ターミナルで sudo apt update && sudo apt upgrade してください")
     if not _managed_executable(feature_id).is_file():
-        raise FeatureError(f"Control Deckが導入した{name}のみ更新できます")
+        raise FeatureError(f"AONEXISが導入した{name}のみ更新できます")
     previous = status(feature_id)["version"]
     if FEATURES[feature_id]["kind"] == "release-bundle":
         from app.features import release_bundle

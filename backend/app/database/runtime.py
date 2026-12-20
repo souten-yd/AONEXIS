@@ -27,7 +27,7 @@ def validate_database_url(raw: str) -> URL:
     if any(component and any(marker in component for marker in ("\x00", "\n", "\r")) for component in decoded):
         raise ValueError("database URLの構成要素に不正な制御文字を含んでいます")
     if backend not in _SUPPORTED_BACKENDS:
-        raise ValueError("Control Deck本体DBはSQLiteまたはPostgreSQLだけを利用できます")
+        raise ValueError("AONEXIS本体DBはSQLiteまたはPostgreSQLだけを利用できます")
     if backend == "postgresql" and url.drivername not in {"postgresql", "postgresql+psycopg"}:
         raise ValueError("PostgreSQL driverはpsycopgだけを利用できます")
     if backend == "postgresql" and not url.database:

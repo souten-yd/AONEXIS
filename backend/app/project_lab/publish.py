@@ -249,7 +249,7 @@ def _empty_branch(full_name: str, branch: str) -> None:
         (workdir / ".nojekyll").write_text("", encoding="utf-8")
         steps = [
             (["git", "init", "-q", "-b", branch], "リポジトリの初期化"),
-            (["git", "config", "user.name", "Control Deck"], "コミット情報の設定"),
+            (["git", "config", "user.name", "AONEXIS"], "コミット情報の設定"),
             (["git", "config", "user.email", "control-deck@localhost"], "コミット情報の設定"),
             (["git", "add", "-A"], "ファイルの追加"),
             (["git", "commit", "-q", "-m", "Unpublish"], "コミット"),
@@ -392,10 +392,10 @@ def publish(project_id: str, project: Path, *, directory: str | None,
         _stage(target, export_plan, workdir)
         steps = [
             (["git", "init", "-q", "-b", branch], "リポジトリの初期化"),
-            (["git", "config", "user.name", "Control Deck"], "コミット情報の設定"),
+            (["git", "config", "user.name", "AONEXIS"], "コミット情報の設定"),
             (["git", "config", "user.email", "control-deck@localhost"], "コミット情報の設定"),
             (["git", "add", "-A"], "ファイルの追加"),
-            (["git", "commit", "-q", "-m", f"Publish {project_id} from Control Deck"], "コミット"),
+            (["git", "commit", "-q", "-m", f"Publish {project_id} from AONEXIS"], "コミット"),
             (["git", "remote", "add", "origin", f"https://github.com/{full_name}.git"], "リモートの設定"),
         ]
         for args, label in steps:

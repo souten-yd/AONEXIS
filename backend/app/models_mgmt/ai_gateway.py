@@ -297,7 +297,7 @@ def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
                 raise AIModelRejected(403, f"モデル {alias} は手元の Host 管理として確認できません") from exc
             return target
     if not item or item.get("role", "llm") != "llm" or item.get("doc_vlm"):
-        raise AIModelRejected(400, f"モデル {alias} は ControlDeck に登録された手元の LLM ではありません")
+        raise AIModelRejected(400, f"モデル {alias} は AONEXIS に登録された手元の LLM ではありません")
     if capability == "vision.analyze" and not _vision_capable(item):
         raise AIModelRejected(400, f"モデル {alias} は画像入力に対応していません")
     target = AITarget(base_url=str(item["base_url"]), model=alias, gateway_managed=True)

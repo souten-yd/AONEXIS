@@ -93,7 +93,7 @@ def reload_platform(
     )
     if not ok:
         logger.warning("platform reload schedule failed: %s", error)
-        raise HTTPException(status_code=502, detail="Control Deckの再読み込みを予約できませんでした")
+        raise HTTPException(status_code=502, detail="AONEXISの再読み込みを予約できませんでした")
     return {"ok": True, "reload_after_ms": 1000}
 
 
