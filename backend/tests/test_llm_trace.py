@@ -174,7 +174,7 @@ def test_local_llm_list_instances_is_counted(monkeypatch):
     monkeypatch.setattr(local_llm, "_strata_instances", lambda: [])
     monkeypatch.setattr(local_llm, "_maya_s_instances", lambda: [])
     monkeypatch.setattr(local_llm, "_container_instances", lambda runtime: [])
-    assert local_llm.list_instances() == [{"alias": "a"}]
+    assert [i["alias"] for i in local_llm.list_instances()] == ["a"]   # 重みの印（weights_*）が付くので alias で見る
     assert local_llm.find("a") == {"alias": "a"}            # find も list_instances を引く
     assert llm_trace.drain_load_metrics()["llm.list_instances.calls"] == 2
 
