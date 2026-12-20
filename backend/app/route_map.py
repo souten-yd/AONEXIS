@@ -297,6 +297,14 @@ ROUTES: tuple[Route, ...] = (
           "守る資料の出し方は資料の関所 knowledge/access_gate の 1 か所（2026-12-20。規則は access_rules.json の表＝資料の区分 public / protected / patent_idea × 呼び手の区分 human / local / external × 会話の鍵。呼び手の区分は security/caller_tier）: 画面（human）は全部・ローカル（この PC・home_lan）は守る資料も無制限（ai_use=prohibited も。読んだ会話には鍵が付く）・外部のモデルは守る資料を引けない・自分の案件とアイデア（patent_idea）は鍵のある会話のローカルだけ。検索語は検査しない。Noesis へ問うかは用途 noesis_query の表（既定は全部 allow。federated.noesis_allowed）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"
           "欄の索引の更新は取り込みの後段（knowledge/intake.write・ニュースの取り込み → search_index.after_write・少し待ってまとめて差分だけ）。検索のときは分野の DB の印を比べるだけ。意味の検索（埋め込み）は 0.35 秒まで待ち、間に合わなければ語の結果を先に返して埋め込みは覚える。上位の文書から書誌の関係を 1 段だけ足せる（related。特許の「公報」・Flow の「資料」が使う）。訳した英語の語は欄の索引・手元の FTS・ニュースの索引（terms_en・重み 0.7）にも引く（日→英の橋・2026-12-03 評価）。題名が問いと同じ候補（名指しの物・製品名）は 1 位ぶん加点する（NAME_BOOST・完全一致だけ。2026-12-03 段 2 評価で物の MRR 0.14→0.90）。会話の置き場（chat-<会話ID>・kind=conversation）は横断検索・一般の分野の検索へ出さない（include_conversations も無効。今の会話の添付だけ bound で引ける）。会話の答え・検索の資料・Deep のレポートは会話コレクションへ自動登録しない（2026-12-05・添付だけ。Deep・調べた答えは「調査」へ）。溜まった自動の物は deck.sh knowledge-chat-autosave（dry-run 既定・--apply でごみ箱）。問いの語で種類の重みを変える。"
           "外部（consumer=cloud＝MCP・Nexarch のリーダー）は access_gate（documents.allowed_for はその窓口）で守る資料・機密を外す。鍵つき AI 会話で Noesis の全許可資料を横断できるという意味ではない。鍵つき会話向け経路は docs/PROTECTED-KNOWLEDGE-ROUTES.md に別記し、一般検索と共用しない。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
+    Route("knowledge-access-categories", "frontend", "knowledge", "api",
+          "資料の区分の表（設定の守りと費用›資料の区分）。GET・PUT・DELETE /api/v1/knowledge/access-rules（settings.manage）。資料のカテゴリ（分野・種類・資料集・公開の区分・AI 利用・守る資料か・自分の案件か）→区分"
+          "（public / protected / patent_idea / license_prohibited）の行の表 access_rules.json の categories を、管理者が画面で読み・変える。当てはめ（classify）は資料の関所 access_gate の 1 か所だけが行い、"
+          "画面・API は表を読み書きするだけ（route-verify の knowledge-gate:categories が、関所の外が表を読む・当てはめることを不合格にする）。保存は検査に通らなければ 422、AI 利用不可（license_prohibited）を緩める変更は"
+          "理由つきの確認が無いと 409、通れば上書き data/knowledge/access_rules.json へ書いて再起動なしで効き、監査 knowledge.access_rules.change に変わった項目だけ残す（DELETE は上書きを消して既定へ・knowledge.access_rules.reset）。"
+          "資料集の単位の関所（is_protected_collection）も同じ表で決める。件数は事実の組ごとの GROUP BY で数える（文書を 1 件ずつ読まない）",
+          ("auth", "audit"), _o("knowledge/router.py", "knowledge/access_gate.py"), "ui",
+          "既定の行（上から当て、最初に当たった行が勝つ）: ai_use=prohibited→license_prohibited／自分の案件の印→patent_idea／守る資料→protected／それ以外→public。判定の本体は PROTECTED-KNOWLEDGE-ROUTES.md"),
     Route("llm-search-translate", "knowledge", "runtime_provider", "gateway", "検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない）",
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),

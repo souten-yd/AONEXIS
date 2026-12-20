@@ -3,14 +3,14 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 485 ファイル、5653 テスト（目的の未記入 7 ファイル）
-- E2E: 228 spec、595 テスト
+- backend: 485 ファイル、5661 テスト（目的の未記入 7 ファイル）
+- E2E: 229 spec、597 テスト
 
 ## backend（backend/tests）
 
 ### backend/tests/test_access_gate_scenes.py
 
-目的: 守る資料の関所（利用者の決まり R1〜R4）× 知識の入口の場面の試験。 目的: - 決まり R1（ローカルは無制限・prohibited も）・R2（外部は守る資料を引けない）・R4（自分の特許の案件とアイデアは鍵があるときだけ）を、 知識の入口（串刺し検索・チャットの検索道具＝context.search_and_build・MCP の knowledge_search・Deep Research の情報源・ Nexarch のリーダー・特許の AI 支援）ごとに、同じ資料の組で確かめる。 - 資料の区分（public / protected / patent_idea）× 呼び手の区分（human / local / external）× 会話の鍵（無し / 有り）の表を 1 か所（access_rules.json＝表）が決めること、表を差し替えたら判定が変わること。 根拠: 2026-12-20 利用者の決まり（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。棚卸し D-protection.md。 「今の動きを固めてから寄せる」ため、最初の版は今の動きを書き、決まりと食い違う所は xfail(strict) で記録した。寄せたあとは外している。 対象: file:backend/app/knowledge/access_gate.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/context.py, file:backend/app/knowledge/protection.py
+目的: 守る資料の関所（利用者の決まり R1〜R4）× 知識の入口の場面の試験。 目的: - 決まり R1（ローカルは無制限・prohibited も）・R2（外部は守る資料を引けない）・R4（自分の特許の案件とアイデアは鍵があるときだけ）を、 知識の入口（串刺し検索・チャットの検索道具＝context.search_and_build・MCP の knowledge_search・Deep Research の情報源・ Nexarch のリーダー・特許の AI 支援）ごとに、同じ資料の組で確かめる。 - 資料の区分（public / protected / patent_idea）× 呼び手の区分（human / local / external）× 会話の鍵（無し / 有り）の表を 1 か所（access_rules.json＝表）が決めること、表を差し替えたら判定が変わること。 根拠: 2026-12-20 利用者の決まり（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。棚卸し D-protection.md。 「今の動きを固めてから寄せる」ため、最初の版は今の動きを書き、決まりと食い違う所は xfail(strict) で記録した。寄せたあとは外している。 - カテゴリの表（資料 → 区分。access_rules.json の categories・管理者が設定で変える）: 既定の表が今までの判定と同じこと、行を変えると区分と検索の結果が変わること、 AI 利用不可を緩める変更は確認が要ること、不正な表は 422、変更は監査に残ること（2026-12-20 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるように」）。 対象: api:GET /knowledge/access-rules, api:PUT /knowledge/access-rules, api:DELETE /knowledge/access-rules, file:backend/app/knowledge/access_gate.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/context.py, file:backend/app/knowledge/protection.py
 
 - `test_human_sees_everything`
 - `test_r2_external_sees_only_public`
@@ -31,6 +31,14 @@
 - `test_migration_marks_existing_patents_screen_documents_only_when_applied`
 - `test_license_prohibited_is_its_own_class_denied_to_local_and_vector_index_but_changeable_by_table` — ライセンスで AI 利用が禁じられた資料（ai_use=prohibited）は、ローカルにも出さず埋め込みも作らない。人は画面で読める。
 - `test_license_prohibited_only_for_the_licence_verdict_and_manual_marks` — license_prohibited に入るのは、規格のライセンスの判定（standards_license.evaluate が入口 intake で決めた ai_use=prohibited）と、
+- `test_default_category_table_keeps_todays_classification` — 既定のカテゴリの表は、表にする前の判定（policy_sheet.access_class）と同じ区分を返す。
+- `test_default_categories_end_with_catch_all_and_use_known_facts`
+- `test_changing_a_category_row_changes_class_and_search` — 行の区分を変えると、区分と検索の結果が変わる（コードは変えない）。買った本（protected）を「自分の案件」にすると、鍵の無い会話では出なくなる。
+- `test_patents_private_rows_can_be_made_patent_idea_by_table` — 例（特許の公開でない資料を全部「自分の案件」にする）は、表の行を足すだけで効く。ほかの分野・区分でも同じ仕組み。
+- `test_invalid_category_tables_are_rejected_and_fall_back_to_defaults`
+- `test_unmatched_document_is_protected_not_public`
+- `test_access_rules_api_requires_admin_validates_confirms_and_audits`
+- `test_route_verify_categories_check_passes_and_catches_a_stray_reader` — route-verify の knowledge-gate:categories が、今の木で合格し、関所の外が表を読む・判定の部品を呼ぶ木では不合格になる。
 
 ### backend/tests/test_access_management.py
 
@@ -8726,6 +8734,13 @@
 
 - GPU settings apply only on request (${width}px)
 
+### frontend/e2e/guard-categories.spec.ts
+
+目的: 設定「守りと費用」の「資料の区分」（資料のカテゴリごとに、公開・守る資料・自分の案件・AI 利用不可を選ぶ）の受け入れ E2E。 目的: - ふだん（エキスパート切）は、カテゴリの行ごとに区分を選ぶ・件数が出る・保存と既定へ戻すだけ。条件・順番・行の追加は出ない。 - 区分を変えて保存すると表が変わり（再読み込みしても残る）、既定へ戻せる。 - AI 利用不可（ライセンスで AI 利用が禁じられた資料）を別の区分へ緩める保存は、理由と確認が出て、確認するまで保存されない。 - エキスパートでは条件・順番・行の追加が出る。320px・1280px ではみ出さない。 評価: 検証用インスタンスの実 API（GET/PUT/DELETE /knowledge/access-rules）を通して、画面の表示・確認・保存を確かめる。 対象: route:/settings, api:GET /knowledge/access-rules, api:PUT /knowledge/access-rules, api:DELETE /knowledge/access-rules, file:frontend/src/features/settings/AccessCategories.tsx, file:frontend/src/features/settings/GuardSettings.tsx 根拠: 2026-12-20 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるように」。決まりは AGENTS.md「UI ルール」。 検証用インスタンスの架空のデータだけを使う。SETTINGS_SHOT_DIR があれば写しを残す。 */
+
+- 資料の区分: 選んで保存・確認・既定へ戻す（${width}px）
+- 資料の区分: エキスパートでは条件・順番・行の追加が出て、足した行を保存できる
+
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
 目的: ホームのテロップを「実機のモバイルに近い条件」（390x844・DPR 3・タッチ・CPU を遅く）で 15 秒測る。API・WebSocket はモック。 目的: 3 秒ごとのメトリクス更新と重なっても、①テロップの DOM が 1 件も作り直されない（mutation 0・animate の付け直し 0） ②長いコマ（> 33ms）の数と最大が小さい ③transform が流れの途中で巻き戻らない。結果は test-results/home-marquee-mobile-*.json。 根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
@@ -9825,9 +9840,12 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 713・試験 6248・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 46 件
+- 試験ファイル 714・試験 6258・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 436）
+- 対象が消えた試験（統廃合の候補）: 53 件
 
+  - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -9868,6 +9886,10 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
