@@ -15,7 +15,7 @@ const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium di
 const chip = "rounded-full px-2 py-0.5 text-[11px] font-normal tabular-nums";
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : "操作できませんでした");
 export const gbText = (bytes?: number | null) => (typeof bytes === "number" ? `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB` : "-");
-const PAUSE: Record<string, string> = { gaming: "ゲーム中", streaming: "配信中", power: "電源の操作中", manual: "手動で停止中", core_silent: "代理が応答しません", no_core: "代理が応答しません" };
+const PAUSE: Record<string, string> = { gaming: "ゲーム中", streaming: "配信中", power: "電源の操作中", manual: "手動で停止中", inference: "推論の依頼が走っている", core_silent: "代理が応答しません", no_core: "代理が応答しません" };
 
 export function fetchPercent(f?: { bytes_done?: number | null; bytes_total?: number | null } | null): number | null {
   if (!f || !f.bytes_total) return null;
@@ -90,13 +90,14 @@ export function NodeCachePanel({ node }: { node: InferenceNode }) {
             <p className="break-all font-mono text-[11px]">{it.name}
               {it.loaded && <span className={`${chip} ml-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300`}>使用中</span>}
               {it.pinned && <span className={`${chip} ml-1 bg-zinc-500/15`}>{it.origin === "manual" ? "手で置いた" : "固定"}</span>}
+              {it.in_use && <span className={`${chip} ml-1 bg-sky-500/15 text-sky-700 dark:text-sky-300`}>設定が使っています</span>}
               {it.verified === false && <span className={`${chip} ml-1 bg-amber-500/15 text-amber-700 dark:text-amber-300`}>照合なし</span>}
             </p>
             <p className="tabular-nums text-zinc-500">{gbText(it.size)}・最後に使った {agoText(it.last_used_at)}</p>
             {it.origin === "share" && d.can_manage && (
               <div className="mt-1 flex flex-wrap gap-2">
                 <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} disabled={busy} onClick={() => op.mutate({ action: "pin", body: { id: it.id, pinned: !it.pinned } })}>{it.pinned ? "固定を外す" : "固定する"}</button>
-                {!it.loaded && <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} disabled={busy} onClick={() => setDel(it.id)}>消す</button>}
+                {!it.loaded && !it.in_use && <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} disabled={busy} onClick={() => setDel(it.id)}>消す</button>}
               </div>
             )}
           </li>
@@ -135,7 +136,7 @@ export function NodeCachePanel({ node }: { node: InferenceNode }) {
               {remote.isError && <li className="text-red-600">{errMsg(remote.error)}</li>}
               {remote.data?.units.map((u: NodeShareUnit) => (
                 <li key={`${u.root}/${u.kind}/${u.label}`} className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 p-2 dark:border-zinc-800">
-                  <span className="min-w-0 break-all">{u.label}<span className="ml-1 text-zinc-500">{gbText(u.size)}{u.kind === "folder" ? "・フォルダ" : ""}</span></span>
+                  <span className="min-w-0 break-all">{u.label}<span className="ml-1 text-zinc-500">{gbText(u.size)}{u.kind === "folder" ? "・フォルダ" : u.kind === "file" ? "・1 ファイル（共通の物つき）" : ""}</span></span>
                   <button type="button" className={`${btn} shrink-0 bg-zinc-100 dark:bg-zinc-800`} disabled={busy}
                     onClick={() => op.mutate({ action: "fetch", body: u.kind === "folder" ? { root: u.root, dir: u.dir } : { root: u.root, paths: u.paths }, done: `${u.label} の取得を頼みました` })}>取る</button>
                 </li>
