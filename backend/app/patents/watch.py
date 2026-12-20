@@ -185,8 +185,13 @@ async def run_watch(job, watch_id: int) -> dict:
         new_refs = {d["ref"]: d["title"] for d in result["documents"] if d["new"]}
         job.set_progress("案件に近い順に並べています", 2, 3)
         case = await asyncio.to_thread(pstore.get_case, int(row["case_id"]))
-        ranked = await asyncio.to_thread(documents.search_documents, _case_query(case), consumer="local",
-                                         mode="fulltext", limit=200, expand=False)
+        from app.knowledge import access_gate
+
+        def _ranked():
+            with access_gate.locked_scope(True):      # 案件の画面の本人の作業。R4 の鍵のある扱い
+                return documents.search_documents(_case_query(case), consumer="local", mode="fulltext", limit=200, expand=False)
+
+        ranked = await asyncio.to_thread(_ranked)
         score = {d["ref"]: d["score"] for d in ranked}
         now = time.time()
         conn = connect()

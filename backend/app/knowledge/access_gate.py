@@ -38,6 +38,23 @@ LOCAL_ONLY_AI_USE = intake.LOCAL_ONLY_AI_USE
 NEED_LOCK_NOTICE = "自分の案件・アイデアの資料があります。会話に鍵をかけると検索できます"
 EXTERNAL_NOTICE = "守る資料は外部のモデルには出しません"
 
+PROTECTED_SHARDS = intake.PROTECTED_SHARDS
+
+# 要求が名乗る資料の区分の語（data_class ヘッダ。RunPod・ゲートウェイの入口が読む）。語から区分（public / protected）を決める 1 か所。
+# 名乗りは自己申告なので、公開と読める語だけを public とし、ほか（分からない・空）は守る側として扱う。
+PROTECTED_CLASS_NAMES = frozenset({"confidential", "local_only", "prohibited", "protected", "secret", "standard", "standards",
+                                   "patent", "patents", "unpublished", "patent_idea"})
+PUBLIC_CLASS_NAMES = frozenset({"public", "open", "dev"})
+
+
+def class_of_name(name: str) -> str:
+    """要求が名乗る区分の語 → public / protected / unknown。"""
+    cls = str(name or "").strip().lower()
+    if cls in PROTECTED_CLASS_NAMES:
+        return "protected"
+    return "public" if cls in PUBLIC_CLASS_NAMES else "unknown"
+
+
 # ---- 鍵（会話の confidential_at）の読み方。明示の指定（locked_scope）があればそれ、無ければ会話の秘密のスコープ ----
 _locked: contextvars.ContextVar[bool | None] = contextvars.ContextVar("access_gate_locked", default=None)
 _lock_after: contextvars.ContextVar[list | None] = contextvars.ContextVar("access_gate_lock_after", default=None)

@@ -1057,7 +1057,10 @@ def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), **kwa
     bound_set = set(bound)
     names = [c["collection"] for c in list_collections() if c["kind"] != "conversation" or c["collection"] in bound_set]
     if consumer == "local":
-        return search(names, question, **kwargs)
+        from app.knowledge import access_gate
+
+        # 資料の関所: 自分の案件・アイデアは鍵のある扱いのときだけ（R4）。それ以外のローカルは無制限（R1）
+        return [h for h in search(names, question, **kwargs) if access_gate.allowed(h, "local")]
     others = [n for n in names if n not in bound_set]
     mine = [n for n in names if n in bound_set]
     merged = search(mine, question, **kwargs) + search(others, question, exclude_confidential=True, **kwargs)

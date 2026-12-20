@@ -68,7 +68,8 @@ TOOL_SEARCH_KNOWLEDGE = {
 
 
 async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_chars: int,
-                        exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1) -> tuple[str, dict]:
+                        exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1,
+                        locked: bool | None = None) -> tuple[str, dict]:
     """ナレッジの横断検索を 1 回。cloud のモデルへは機密・AI 利用の許されない規格を渡さない。"""
     from app.knowledge import context
 
@@ -78,7 +79,7 @@ async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_char
     try:
         built, ranked = await context.search_and_build(query, consumer=consumer, budget_chars=max_chars, bound=bound,
                                                        exclude_protected=exclude_protected, lexical_only=lexical_only,
-                                                       first_label=first_label)
+                                                       first_label=first_label, locked=locked)
     except Exception as exc:  # noqa: BLE001 - 検索の失敗は文にしてモデルへ返す
         logger.warning("ナレッジの検索に失敗しました: %s", exc)
         return "ナレッジの検索に失敗しました。ナレッジなしで答えるか、その旨を伝えてください。", {

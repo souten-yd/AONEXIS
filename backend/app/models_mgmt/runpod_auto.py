@@ -22,8 +22,7 @@ from fastapi import HTTPException
 
 from app.models_mgmt import runpod
 from app.models_mgmt.runpod import RunpodError
-from app.models_mgmt.runpod_lifecycle import _PROTECTED_CLASSES as PROTECTED_CLASSES  # noqa: PLC2701 - 区分の一覧は 1 か所（ensure_public_data と同じ）
-from app.models_mgmt.runpod_lifecycle import _PUBLIC_CLASSES as PUBLIC_CLASSES
+from app.knowledge import access_gate      # 区分の語の読み方は資料の関所 1 か所（runpod_lifecycle.ensure_public_data と同じ）
 
 logger = logging.getLogger("control_deck.runpod.auto")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -40,11 +39,11 @@ def class_of(headers: Any) -> str:
 
 
 def is_public(data_class: str) -> bool:
-    return (data_class or "").strip().lower() in PUBLIC_CLASSES
+    return access_gate.class_of_name(data_class) == "public"
 
 
 def is_protected(data_class: str) -> bool:
-    return (data_class or "").strip().lower() in PROTECTED_CLASSES
+    return access_gate.class_of_name(data_class) == "protected"
 
 
 def _local_vram_gb() -> float | None:

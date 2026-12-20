@@ -54,8 +54,29 @@ def _unit_for(base_url: str, model: str) -> str | None:
     return binding.unit if binding else None
 
 
+def _hand_remote(base_url: str, model: str) -> bool:
+    """この PC の外にある、手元と確認できた機械（home_lan のノード）の宛先か。ループバックは含めない（それは登録の確認が要る）。
+    ノードの本人確認は models_mgmt/nodes.effective_trust（鍵・暗号化・利用者の明示）が 1 か所で決める。"""
+    from fastapi import HTTPException
+
+    from app.models_mgmt import gateway, nodes
+    from app.models_mgmt.runtime_provider import resolve_target
+    from app.security import caller_tier
+
+    try:
+        url, name = resolve_target(base_url, model)
+    except HTTPException:
+        return False
+    host = (urlsplit(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1") and not nodes.is_hand_url(url) and not gateway.is_gateway_url(url):
+        return False
+    return caller_tier.tier_of_target(base_url, model) == caller_tier.LOCAL and (
+        nodes.is_hand_url(url) or (gateway.is_gateway_url(url) and nodes.hand_serves(str(name))))
+
+
 def registered(base_url: str, model: str) -> bool:
-    return _binding_for(base_url, model) is not None
+    """確認済みのローカルか（この PC の登録済みのユニット、または手元と確認できた home_lan のノード）。"""
+    return _binding_for(base_url, model) is not None or _hand_remote(base_url, model)
 
 
 def _cgroup(pid: int) -> str:
@@ -94,7 +115,7 @@ def serving(base_url: str, model: str) -> bool:
 
     binding = _binding_for(base_url, model)
     if not binding:
-        return False
+        return _hand_remote(base_url, model)      # home_lan のノードは、ノードの本人確認（鍵・暗号化・利用者の明示）が実行元の確認
     try:
         port = urlsplit(base_url).port
         listeners = [c for c in psutil.net_connections("tcp")
@@ -108,6 +129,31 @@ def serving(base_url: str, model: str) -> bool:
         return all(binding.unit in _cgroup(c.pid).split("/") for c in listeners)
     except (OSError, psutil.Error, ValueError, subprocess.SubprocessError):
         return False
+
+
+def require_local_choice(base_url: str, model: str) -> tuple[str, str]:
+    """鍵の会話の送り先。外部のモデル（cloud:・外部の URL・手元と確認できない機械）を選んでいたら、置き換えずに断る（R3）。
+    選べない物（名前が解決できない）と auto は、ローカルの中だけで選ぶ（target）。"""
+    from fastapi import HTTPException
+
+    from app.models_mgmt.runtime_provider import resolve_target
+    from app.security import caller_tier
+    from app.security.offline import EXTERNAL_MODEL_REFUSAL, ExternalModelRefused
+
+    if str(model or "").startswith("cloud:"):
+        raise ExternalModelRefused(EXTERNAL_MODEL_REFUSAL)
+    try:
+        resolve_target(base_url, model)
+    except HTTPException:
+        return target(base_url, model)      # 解決できない名前は外部へ出ない。ローカルの auto へ
+    if caller_tier.tier_of_target(base_url, model) == caller_tier.EXTERNAL:
+        from app.models_mgmt import gateway
+
+        # 自分のゲートウェイの auto は、ローカルの中で選ぶ。ゲートウェイでない外部の宛先・手元でない機械は断る
+        resolved = resolve_target(base_url, model)
+        if not gateway.is_gateway_url(resolved[0]) or model not in ("", gateway.AUTO_MODEL):
+            raise ExternalModelRefused(EXTERNAL_MODEL_REFUSAL)
+    return target(base_url, model)
 
 
 def target(base_url: str, model: str) -> tuple[str, str]:

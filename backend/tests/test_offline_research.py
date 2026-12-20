@@ -406,17 +406,21 @@ def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin
     secret_conv = _new_conversation(admin_client, confidential=True)["id"]
     started = []
 
-    async def fake_start_job(db, conv_id, body, owner, history, user_msg_id, assistant_id, archives, guard):
+    async def fake_start_job(db, conv_id, body, owner, history, user_msg_id, assistant_id, archives, guard, **_kw):
         started.append((body.base_url, body.model))
         return {"job_id": "x"}
 
     monkeypatch.setattr(cp, "_start_job", fake_start_job)
     monkeypatch.setattr(chat_local, "target", lambda b, m: ("http://127.0.0.1:8081/v1", "local-default"))
     url = f"/api/v1/chat/conversations/{secret_conv}/send"
+    # R3（2026-12-20）: 鍵の会話は外部のモデルを黙って置き換えず、理由を付けて断る。ローカルの選択はそのまま通る
     r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "base_url": "http://127.0.0.1:1/api/v1",
                                      "model": "cloud:openrouter/x"}, headers=CSRF_HEADERS)
+    assert r.status_code == 409 and "外部のモデルは使えません" in r.json()["detail"] and started == []
+    r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "base_url": "http://127.0.0.1:8081/v1",
+                                     "model": "local-default"}, headers=CSRF_HEADERS)
     assert r.status_code == 201, r.text
-    assert started == [("http://127.0.0.1:8081/v1", "local-default")]     # 外部のモデルを選んでも、ローカルへ送られる
+    assert started == [("http://127.0.0.1:8081/v1", "local-default")]
     r = admin_client.post(url, json={"content": "直して", "mode": "code"}, headers=CSRF_HEADERS)
     assert r.status_code == 409 and "次の版で対応します" in r.json()["detail"]
 
@@ -424,7 +428,7 @@ def test_send_in_secret_conversation_uses_local_model_and_refuses_opencode(admin
         raise offline.LocalModelUnavailable(offline.NO_LOCAL_MODEL)
 
     monkeypatch.setattr(chat_local, "target", none)       # ローカルのモデルが無ければ、外部へ流さずエラー
-    r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "model": "cloud:x"}, headers=CSRF_HEADERS)
+    r = admin_client.post(url, json={"content": "こんにちは", "mode": "chat", "base_url": "http://127.0.0.1:8081/v1", "model": "local-default"}, headers=CSRF_HEADERS)
     assert r.status_code == 409 and "ローカルのモデルが使えないため答えられません" in r.json()["detail"]
     assert len(started) == 1
 

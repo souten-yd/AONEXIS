@@ -1007,7 +1007,7 @@ async def route_message(
     if secret:
         try:
             from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return AssistantPlan(mode="chat", reason="秘密の会話は管理下のローカル LLM で続けます",
@@ -1407,7 +1407,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.security import chat_local
                 from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
-                base, model = await asyncio.to_thread(chat_local.target, params["base_url"], params["model"])
+                base, model = await asyncio.to_thread(chat_local.require_local_choice, params["base_url"], params["model"])
                 if not await asyncio.to_thread(chat_local.serving, base, model):
                     provider = await asyncio.to_thread(provider_for_base_url, base)
                     await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
@@ -2390,6 +2390,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if await asyncio.to_thread(kstore.has_shared_collections):
                 from app.models_mgmt.runtime_provider import resolve_target
 
+                # 守る資料を渡す呼び手は、実行元を確認できたローカル（この PC の登録済みのユニット・手元と確認できた home_lan のノード。
+                # chat_local.registered。決まり R1）。ループバックなら何でも、とはしない（別のプロセスの偽装を許さない）
                 resolved = resolve_target(base_url, model)
                 managed = resolved == (base_url, model) and await asyncio.to_thread(
                     chat_local.registered, base_url, model)
@@ -2523,7 +2525,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
                         max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"],
-                        lexical_only=knowledge_tool["full_scope"], first_label=len(knowledge_sources) + 1)
+                        locked=_offline.in_confidential_scope(), first_label=len(knowledge_sources) + 1)
                     from app.knowledge import protection
 
                     if record.get("hidden_protected"):
@@ -3213,7 +3215,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
             raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
         try:
             from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if body.patent_case_id is not None and conv.owner_user_id is not None:

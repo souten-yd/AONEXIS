@@ -1246,6 +1246,11 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
                                    fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
     found = await unified_search.search(params)
+    if (found.get("access") or {}).get("lock_after"):
+        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
+        from app.security import offline
+
+        offline.enter_confidential()
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}

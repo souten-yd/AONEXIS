@@ -345,8 +345,12 @@ def test_managed_model_reads_matched_knowledge_and_locks_only_when_protected(cli
         pytest.fail("public web tool must not run in a batch that used protected Knowledge")
     monkeypatch.setattr(research_tools, "run_search_tool", never_search)
     async def never_embed(question):
-        raise AssertionError("local protected lookup must not send even a query to an embedding provider")
+        raise AssertionError("an external embedding provider must not receive the query of a local protected lookup")
     monkeypatch.setattr("app.knowledge.context.query_vector", never_embed)
+
+    async def embedding_is_external():      # R1（2026-12-20）: ローカルの埋め込みなら意味検索も使う。外部の埋め込みなら使わない
+        return False
+    monkeypatch.setattr("app.knowledge.context.embedding_is_local", embedding_is_external)
     job = _run(cp, conv, msg)
     assert job.status == "succeeded", job.error
     assert "REF487" in json.dumps(requests[1].messages, ensure_ascii=False)

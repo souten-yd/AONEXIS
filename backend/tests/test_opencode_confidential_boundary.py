@@ -384,9 +384,10 @@ def test_preflight_late_lock_is_checked_at_actual_model_transport(admin_client, 
         raise offline.LocalModelUnavailable("no verified local runtime")
 
     monkeypatch.setattr(chat_local, "target", unavailable)
-    assert admin_client.post(url, headers=CSRF_HEADERS, json=body).status_code == 409
+    local_body = {**body, "base_url": "http://127.0.0.1:9/v1"}
+    assert admin_client.post(url, headers=CSRF_HEADERS, json=local_body).status_code == 409
     monkeypatch.setattr(chat_local, "target", lambda *args: ("http://127.0.0.1:9/v1", "fixture"))
-    private = admin_client.post(url, headers=CSRF_HEADERS, json=body)
+    private = admin_client.post(url, headers=CSRF_HEADERS, json=local_body)
     assert private.status_code == 200 and private.json()["mode"] == "chat"
     assert prepared == [True] and not externally_sent
 
