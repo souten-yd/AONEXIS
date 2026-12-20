@@ -128,26 +128,33 @@ const CHILD_MODES: { key: "parent" | "model" | "auto"; label: string; hint: stri
   { key: "auto", label: "自動", hint: "親のモデルが同時 1 のときだけ、空いている別のモデルへ子を回します。回せなければ 1 つずつ順に動かします" },
 ];
 
+type ChildChoice = NonNullable<Workflow["child_choices"]>[number];
+const KIND_GROUP: Record<ChildChoice["kind"], string> = {
+  local: "この PC", node: "別の機械（登録ノード）", runpod: "RunPod（費用あり・外部）", cloud: "外部のクラウド（費用あり・外部）", zen: "OpenCode Go（定額の枠・外部）",
+};
+/** 行き先の印: 手元／外部、費用あり。色だけに頼らず言葉で出す */
+export const childMarks = (c: ChildChoice) => [c.tier === "external" ? "外部" : "手元", ...(c.cost === "paid" ? ["費用あり"] : [])].join("・");
+
 /** 子エージェントのモデル。ふだんは 1 つの選択で済ませ、使えないときの動きと自動の候補はエキスパートで開く。
- * 役割ごとに選んだモデル（上の一覧）が先で、ここは選んでいない子にだけ効く。 */
+ * 役割ごとに選んだモデル（上の一覧）が先で、ここは選んでいない子にだけ効く。
+ * 外部の行き先は選べるが、秘密の会話・守る条件のある作業では使われず親のモデルへ戻る（判定は caller_tier の 1 か所）。 */
 function ChildModelSection({ value, onChange, editable, field }: {
   value: Workflow; onChange: (next: Workflow) => void; editable: boolean; field: string;
 }) {
   const mode = value.child_mode ?? "parent";
-  const nodes = value.node_models ?? [];
-  const local = value.models ?? [];
+  const choices = value.child_choices ?? [];
   const current = CHILD_MODES.find((m) => m.key === mode) ?? CHILD_MODES[0];
-  const label = (alias: string) => {
-    const node = nodes.find((n) => n.alias === alias);
-    return node ? `${alias}（${node.machine}${node.hand ? "" : "・外部のため秘密では使わない"}）` : alias;
-  };
+  const first = choices.find((c) => c.kind === "node") ?? choices[0];
   const pick = (next: "parent" | "model" | "auto") =>
-    onChange({ ...value, child_mode: next, child_model: next === "model" ? value.child_model || nodes[0]?.alias || local[0]?.alias || "" : value.child_model });
+    onChange({ ...value, child_mode: next, child_model: next === "model" ? value.child_model || first?.alias || "" : value.child_model });
+  const kinds = (Object.keys(KIND_GROUP) as ChildChoice["kind"][]).filter((k) => choices.some((c) => c.kind === k));
+  const order: ChildChoice["kind"][] = ["node", ...kinds.filter((k) => k !== "node")];   // 別の機械を先頭に
+  const external = choices.some((c) => c.tier === "external");
   return (
     <section aria-label="子エージェントのモデル" data-child-model className="space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50">
       <div>
         <h4 className="text-xs font-semibold">子エージェントのモデル</h4>
-        <p className="text-[11px] text-zinc-500">reviewer・ui-verifier などの子は裏で動きます。同時 1 のモデルだと親と取り合うので、別の機械のモデルへ回せます。</p>
+        <p className="text-[11px] text-zinc-500">reviewer・ui-verifier などの子は裏で動きます。同時 1 のモデルだと親と取り合うので、別の機械や外部のモデルへ回せます。</p>
       </div>
       <label className="block text-xs">選び方
         <select aria-label="子エージェントのモデルの選び方" value={mode} disabled={!editable}
@@ -160,16 +167,21 @@ function ChildModelSection({ value, onChange, editable, field }: {
         <label className="block text-xs">子のモデル
           <select aria-label="子のモデル" value={value.child_model ?? ""} disabled={!editable}
             onChange={(e) => onChange({ ...value, child_model: e.target.value })} className={field}>
-            {nodes.length > 0 && (
-              <optgroup label="別の機械（登録ノード）">
-                {nodes.map((n) => <option key={`n-${n.alias}`} value={n.alias}>{label(n.alias)}</option>)}
+            {[...new Set(order)].map((kind) => (
+              <optgroup key={kind} label={KIND_GROUP[kind]}>
+                {choices.filter((c) => c.kind === kind).map((c) => (
+                  <option key={c.alias} value={c.alias}>{c.label}{c.kind === "local" ? "" : `（${c.machine}）`}［{childMarks(c)}］</option>
+                ))}
               </optgroup>
-            )}
-            <optgroup label="この PC">
-              {local.map((m) => <option key={m.alias} value={m.alias}>{m.alias}{m.runtime ? `（${m.runtime}）` : ""}</option>)}
-            </optgroup>
+            ))}
           </select>
         </label>
+      )}
+      {mode !== "parent" && external && (
+        <p data-child-locked role="note" className="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          「外部」の行き先へは、子に渡す内容が外へ出ます。秘密の会話・守る条件のある作業では使われず、親のモデルへ戻ります（守る資料は、子のモデルがどこでも出ません）。
+          「費用あり」の行き先は、自動では使わず、下の候補に入れたものだけを使います。
+        </p>
       )}
       {mode !== "parent" && (
         <details className="text-xs">
@@ -182,11 +194,12 @@ function ChildModelSection({ value, onChange, editable, field }: {
             </select>
           </label>
           {mode === "auto" && (
-            <label className="mt-2 block">自動の候補（上から順に使えるものを選びます。空なら登録ノードのモデルを順に）
+            <label className="mt-2 block">自動の候補（上から順に使えるものを選びます。空なら手元の無料のノードだけ。外部・費用ありは入れたものだけ）
               <input aria-label="自動の候補" value={(value.child_candidates ?? []).join(", ")} disabled={!editable}
-                placeholder={nodes.map((n) => n.alias).join(", ") || "モデル名をカンマで区切る"}
+                placeholder={choices.filter((c) => c.kind === "node" && c.tier === "local").map((c) => c.alias).join(", ") || "モデル名をカンマで区切る"}
                 onChange={(e) => onChange({ ...value, child_candidates: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })}
                 className={field} />
+              <span className="text-[11px] text-zinc-500">選べるもの: {choices.map((c) => `${c.alias}［${childMarks(c)}］`).join("、") || "なし"}</span>
             </label>
           )}
         </details>

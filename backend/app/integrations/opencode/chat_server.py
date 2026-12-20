@@ -712,13 +712,17 @@ def _child_agent_models(server: Server) -> tuple[str, dict[str, str]]:
     return "", {}
 
 
-def child_machine(model: str) -> str:
+def child_card_info(server: Server, ref: dict) -> dict:
+    """子のカードの機械名・外部の印・親へ戻した理由（child_models.card_info）。表示だけなので失敗しても空。"""
     from app.integrations.opencode import child_models
 
     try:
-        return child_models.machine_of(model)
-    except Exception:  # noqa: BLE001 - 表示だけ
-        return ""
+        parent = _child_agent_models(server)[0]
+        model = f"{ref['providerID']}/{ref['id']}"
+        value = ref["id"] if ref["providerID"] == "controldeck" else model     # Zen は provider 付きのまま
+        return child_models.card_info(value, parent)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def publish_child_state(server: Server, running: dict[str, int] | None = None) -> None:
@@ -1245,9 +1249,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 ref = await asyncio.to_thread(_agent_model_ref, server, role) if role else None
                 if ref:
                     tools[data["id"]]["model"] = f"{ref['providerID']}/{ref['id']}"
-                    machine = await asyncio.to_thread(child_machine, ref["id"])
-                    if machine:
-                        tools[data["id"]]["machine"] = machine
+                    info = await asyncio.to_thread(child_card_info, server, ref)
+                    tools[data["id"]].update({k: v for k, v in info.items() if v})
                 await on_tool(tools[data["id"]])
             elif kind in ("session.tool.success", "session.tool.failed") and data.get("id") in tools:
                 tool = tools[data["id"]]

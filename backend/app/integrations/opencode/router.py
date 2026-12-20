@@ -1283,7 +1283,7 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
         "models": [{"alias": str(item["alias"]), "runtime": str(item.get("runtime") or "")}
                    for item in local_llm.llm_instances()],
         # 子のモデルに選べる、別の機械（登録ノード）のモデル。手元（hand）でないものは秘密の会話では使われない
-        "node_models": child_models.node_model_choices(),
+        "child_choices": child_models.choices(),
         # 役割に選べる外部モデル（OpenCode からの外部送信を許可したときだけ）。
         **opencode.cloud_choices(),
         # 拡張ごとのプラグインが導入済みか。導入・更新・削除は 設定 → オプション機能。

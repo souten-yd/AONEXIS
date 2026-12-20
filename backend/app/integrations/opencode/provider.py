@@ -13,6 +13,7 @@ from typing import Any
 from app.config import data_dir
 from app.features import registry
 from app.files import service as files
+from app.integrations.opencode import model_choice
 from app.integrations.opencode import roles as roles_mod
 from app.jobs.service import Job
 
@@ -287,7 +288,7 @@ def save_workflow(patch: dict) -> dict:
     from app.integrations.opencode import child_models
 
     known = ({str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
-             | {c["alias"] for c in child_models.node_model_choices()})
+             | {c["alias"] for c in child_models.choices()})
 
     def check_model(value: str, saved: tuple[str, ...] = ()) -> str:
         """役割に選ぶモデルの検査。保存済みの値をそのまま送り返してきただけなら通す（外部送信の許可を後から
@@ -432,7 +433,7 @@ def _developer_agent(model: str | None) -> dict:
             "何を作るか、対象のファイルや範囲、完了の条件、守ること（触らない場所）を渡す。"
         ),
         "prompt": _agent_prompt("developer"),
-        **({"model": f"controldeck/{model}"} if model else {}),
+        **({"model": model_choice.ref_of(model)} if model else {}),
     }
 
 
@@ -576,7 +577,7 @@ def review_tool_bin() -> Path | None:
 def _reviewer_agent(model: str | None = None) -> dict:
     has_ast_grep = review_tool_bin() is not None
     return {
-        **({"model": f"controldeck/{model}"} if model else {}),
+        **({"model": model_choice.ref_of(model)} if model else {}),
         "mode": "subagent",
         "description": (
             "コードレビューの係。差分を読み、変えた関数・設定の呼び出し側まで影響を追い"
@@ -613,7 +614,7 @@ def _role_agent(role: str, model: str | None) -> dict:
         "description": descriptions[role],
         "prompt": _agent_prompt(roles_mod.SUBAGENT_NAMES[role]),
         "tools": {**heavy, **denied},
-        **({"model": f"controldeck/{model}"} if model else {}),
+        **({"model": model_choice.ref_of(model)} if model else {}),
     }
 
 
@@ -651,7 +652,7 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     if settings.get("adversarial_review") and specs.get("adversarial_review"):
         plugins.append(specs["adversarial_review"])
         for name in ("adversarial-reviewer", "constructive-reviewer"):
-            agents[name] = {"model": f"controldeck/{review}"}
+            agents[name] = {"model": model_choice.ref_of(review)}
     mode = str(settings.get("auto_advisor") or "off")
     if mode != "off" and specs.get("auto_advisor"):
         plugins.append(specs["auto_advisor"])
@@ -1223,7 +1224,7 @@ def _config_payload(
         except Exception:  # noqa: BLE001 - 一覧が読めなくても session は止めない
             logger.warning("RunPod のモデルの一覧を読めませんでした")
     for extra in workflow["models"]:
-        if extra.startswith(CLOUD_PREFIX):
+        if extra.startswith(CLOUD_PREFIX) or model_choice.is_zen(extra):
             # 外部モデルは上で並べ済み（名前に「外部」と付く）。ローカル用の項目で上書きしない。
             continue
         payload["provider"]["controldeck"]["models"][extra] = {
@@ -1266,7 +1267,7 @@ def _config_payload(
                 "検証したい URL と、確かめたい流れを渡す。"
             ),
             "prompt": _ui_verifier_prompt(),
-            **({"model": f"controldeck/{workflow['child_plan']['model']}"} if (workflow.get("child_plan") or {}).get("model") else {}),
+            **({"model": model_choice.ref_of(workflow["child_plan"]["model"])} if (workflow.get("child_plan") or {}).get("model") else {}),
             "tools": {UI_VERIFY_TOOLS: True, **{name: False for name in UI_VERIFY_DENIED}},
         }
         payload["agent"].setdefault("build", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False

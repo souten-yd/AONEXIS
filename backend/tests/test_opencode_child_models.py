@@ -32,11 +32,17 @@ def world(monkeypatch):
     monkeypatch.setattr(child_models, "_is_local_instance", lambda a: a == "maya")
     monkeypatch.setattr(child_models, "slots_for", lambda m: state["slots"].get(str(m).removeprefix("controldeck/"), 1))
     monkeypatch.setattr(child_models, "usable_now", lambda m: m in state["up"] or m == "maya")
-    monkeypatch.setattr(child_models, "node_model_choices", lambda: [
-        {"alias": "radiance-x", "machine": "game", "hand": True, "node_id": "n1"},
-        {"alias": "far-x", "machine": "far", "hand": False, "node_id": "n2"}])
+    rows = [
+        {"alias": "maya", "label": "maya", "kind": "local", "machine": "この PC", "cost": "free", "tier": "local"},
+        {"alias": "radiance-x", "label": "radiance-x", "kind": "node", "machine": "game", "cost": "free", "tier": "local"},
+        {"alias": "far-x", "label": "far-x", "kind": "node", "machine": "far", "cost": "free", "tier": "external"},
+        {"alias": "pod-x", "label": "pod-x", "kind": "runpod", "machine": "RunPod", "cost": "paid", "tier": "external"},
+        {"alias": "cloud:openrouter/x/y", "label": "x/y", "kind": "cloud", "machine": "openrouter", "cost": "paid", "tier": "external"}]
+    monkeypatch.setattr(child_models, "choices", lambda: rows)
     monkeypatch.setattr(child_models, "machine_of", lambda m: "この PC" if m in ("maya", "") else "game")
-    monkeypatch.setattr(child_models, "_hand_only", lambda m: m != "far-x")
+    monkeypatch.setattr(child_models, "_tier", lambda m: next((r["tier"] for r in rows if r["alias"] == m), "external"))
+    state["rows"] = rows
+    state["up"].update({"pod-x", "cloud:openrouter/x/y"})
     return state
 
 
@@ -79,7 +85,68 @@ def test_confidential_never_picks_external_machine(world):
     got = child_models.plan({"child_mode": "auto", "child_candidates": ["far-x", "radiance-x"]}, "maya", confidential=True)
     assert got["model"] == "radiance-x"
     got = child_models.plan({"child_mode": "model", "child_model": "far-x"}, "maya", confidential=True)
-    assert got["model"] == ""
+    assert got["model"] == "" and got["fallback"] and "親のモデルへ戻しました" in got["reason"]
+    for external in ("pod-x", "cloud:openrouter/x/y"):       # RunPod・クラウドも鍵の会話では断る
+        got = child_models.plan({"child_mode": "model", "child_model": external}, "maya", confidential=True)
+        assert got["model"] == "" and got["locked"]
+    got = child_models.plan({"child_mode": "model", "child_model": "radiance-x"}, "maya", confidential=True)
+    assert got["model"] == "radiance-x"                       # home_lan の手元のノードは選べる
+
+
+def test_without_key_any_destination_can_be_specified(world):
+    world["up"].add("far-x")
+    for target in ("pod-x", "cloud:openrouter/x/y", "far-x"):
+        got = child_models.plan({"child_mode": "model", "child_model": target}, "maya", confidential=False)
+        assert got["model"] == target and not got["fallback"], target
+
+
+def test_auto_never_uses_paid_destinations_unless_the_user_listed_them(world):
+    world["up"].update({"pod-x", "cloud:openrouter/x/y", "radiance-x"})
+    # 候補を空にすると、既定は手元の無料のノードだけ（RunPod・クラウドは入らない）
+    assert child_models.plan({"child_mode": "auto"}, "maya")["model"] == "radiance-x"
+    world["up"].discard("radiance-x")
+    got = child_models.plan({"child_mode": "auto"}, "maya")
+    assert got["model"] == "" and got["fallback"]             # 手元が使えなくても有料へ勝手に出ない
+    # 利用者が候補に入れたときだけ使う
+    assert child_models.plan({"child_mode": "auto", "child_candidates": ["pod-x"]}, "maya")["model"] == "pod-x"
+
+
+def test_choices_label_each_destination_with_tier_and_cost(monkeypatch):
+    from app.integrations.opencode import provider
+    from app.models_mgmt import local_llm, nodes, runpod
+
+    monkeypatch.setattr(local_llm, "llm_instances", lambda: [{"alias": "maya"}])
+    monkeypatch.setattr(nodes, "list_nodes", lambda: [
+        {"id": "g", "name": "ゲーム用 PC", "models": ["radiance-x"], "enabled": True},
+        {"id": "p", "name": "RunPod", "models": ["pod-x"], "enabled": True, "provider": runpod.PROVIDER}])
+    monkeypatch.setattr(provider, "_cloud_models_for_opencode", lambda: [{"id": "cloud:or/x", "name": "x", "provider": "openrouter"}])
+    monkeypatch.setattr(child_models, "_tier", lambda m: "local" if m in ("maya", "radiance-x") else "external")
+    from app.integrations.opencode import zen
+    monkeypatch.setattr(zen, "configured", lambda: True)
+    got = {c["alias"]: (c["kind"], c["tier"], c["cost"]) for c in child_models.choices()}
+    assert got["maya"] == ("local", "local", "free")
+    assert got["radiance-x"] == ("node", "local", "free")
+    assert got["pod-x"] == ("runpod", "external", "paid")
+    assert got["cloud:or/x"] == ("cloud", "external", "paid")
+    assert got["opencode-go/glm-5.3"] == ("zen", "external", "paid")
+
+
+def test_external_child_gets_no_protected_material_through_opencode_tools():
+    """OpenCode から ControlDeck の知識の道具を呼ぶ側は、子のモデルが手元でも外でも常に cloud（外部）として関所へ渡る。"""
+    import re
+    from app.knowledge import access_gate
+    from app.addons import agent_mcp
+
+    source = Path(agent_mcp.__file__).read_text(encoding="utf-8")
+    assert len(re.findall(r'consumer="cloud"', source)) >= 3 and 'consumer="local"' not in source
+    protected = {"classification": "local_only"}
+    assert access_gate.allowed(protected, "cloud") is False
+
+
+def test_child_models_judges_nothing_itself():
+    """区分の判定は caller_tier の 1 か所。child_models に cloud/手元の判定を書かない（tier の比較だけ）。"""
+    text = Path(child_models.__file__).read_text(encoding="utf-8")
+    assert "tier_of_target" in text and "_hand_http" not in text and "is_hand(" not in text.split("def choices")[0]
 
 
 def test_apply_to_roles_respects_explicit_roles(world):

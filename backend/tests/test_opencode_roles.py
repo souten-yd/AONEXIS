@@ -229,7 +229,9 @@ def test_child_mode_routes_unspecified_children_to_another_machine(isolated, mon
     ノードのモデルは session のモデル一覧にも載る（親の GPU を取り合わない）。"""
     from app.integrations.opencode import child_models
 
-    monkeypatch.setattr(child_models, "node_model_choices", lambda: [{"alias": "radiance-x", "machine": "game", "hand": True, "node_id": "n"}])
+    monkeypatch.setattr(child_models, "choices", lambda: [
+        {"alias": "radiance-x", "label": "radiance-x", "kind": "node", "machine": "game", "cost": "free", "tier": "local"}])
+    monkeypatch.setattr(child_models, "_tier", lambda m: "local")
     monkeypatch.setattr(child_models, "usable_now", lambda m: True)
     monkeypatch.setattr(child_models, "machine_of", lambda m: "game" if m == "radiance-x" else "この PC")
     provider.save_workflow({"child_mode": "model", "child_model": "radiance-x", "roles": {"final_check": "maya-s"}})
@@ -243,3 +245,41 @@ def test_child_mode_routes_unspecified_children_to_another_machine(isolated, mon
         provider.save_workflow({"child_mode": "model", "child_model": "no-such"})
     with pytest.raises(ValueError):
         provider.save_workflow({"child_mode": "bogus"})
+
+
+def _external_world(monkeypatch):
+    from app.integrations.opencode import child_models
+
+    rows = [{"alias": "pod-x", "label": "pod-x", "kind": "runpod", "machine": "RunPod", "cost": "paid", "tier": "external"},
+            {"alias": "cloud:openrouter/x/y", "label": "x/y", "kind": "cloud", "machine": "openrouter", "cost": "paid", "tier": "external"},
+            {"alias": "opencode-go/glm-5.3", "label": "GLM", "kind": "zen", "machine": "OpenCode Go/Zen", "cost": "paid", "tier": "external"}]
+    monkeypatch.setattr(child_models, "choices", lambda: rows)
+    monkeypatch.setattr(child_models, "_tier", lambda m: "external")
+    monkeypatch.setattr(child_models, "usable_now", lambda m: True)
+    monkeypatch.setattr(provider, "_cloud_usable", lambda m: True)
+
+
+@pytest.mark.parametrize("target", ["pod-x", "cloud:openrouter/x/y", "opencode-go/glm-5.3"])
+def test_child_can_run_on_runpod_cloud_or_zen_without_a_key(isolated, monkeypatch, target):
+    """鍵の無い会話では、RunPod・クラウド・OpenCode Go も子のモデルに指定でき、session の設定に入る
+    （Zen は provider 付きの参照のまま、それ以外はゲートウェイ経由）。"""
+    _external_world(monkeypatch)
+    provider.save_workflow({"child_mode": "model", "child_model": target})
+    payload, _ = _v2(isolated, model="qwen-flash-next")
+    ref = target if target.startswith("opencode-go/") else f"controldeck/{target}"
+    assert payload["agents"]["researcher"]["model"] == ref
+    assert payload["agents"]["reviewer"]["model"] == ref
+    assert payload["agents"]["build"]["model"] == "controldeck/qwen-flash-next", "親は変えない"
+
+
+def test_locked_work_never_sends_children_outside(isolated, monkeypatch):
+    """守る条件のある作業（Nexarch の local_only・未公開の箱など、呼び出し側が local_only を立てる）では、
+    外部が指定されていても子は親のモデルのまま。"""
+    from app.integrations.opencode import child_models
+
+    _external_world(monkeypatch)
+    provider.save_workflow({"child_mode": "model", "child_model": "pod-x"})
+    decision = child_models.plan(provider.get_settings(), "qwen-flash-next", confidential=True)
+    assert decision["model"] == "" and decision["locked"]
+    workflow = provider._workflow("v2", "qwen-flash-next", local_only=True)
+    assert workflow["child_plan"]["locked"] and workflow["agents"]["researcher"]["model"] == "controldeck/qwen-flash-next"

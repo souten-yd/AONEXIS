@@ -15,7 +15,11 @@ OpenCode v2 の子（subagent）は常に裏で動き、同時数を決める設
   child_candidates  自動の候補の順番（モデル名の並び。空なら登録ノードのモデルを順に）
   child_unavailable "parent"（既定。使えなければ親のモデルへ戻す）/ "wait"（そのモデルが空くのを待つ）
 役割ごとの指定（roles）があればそれが先。ここで決めるのは、指定の無い子（調査・簡易検証・最終検証・評価・ui-verifier）だけ。
-守り: 秘密の会話は手元（この PC と手元と確認できたノード）のモデルだけ。caller_tier.tier_of_target で見る。
+守り（判定は caller_tier の 1 か所。ここでは書かない）: 秘密の会話・守る条件のある作業（local_only）は、区分が local（この PC と
+手元と確認できたノード）のモデルだけ。外部（RunPod・cloud:・OpenCode Go/Zen・手元と確認できない機械）は候補から外し、指定されていても
+親のモデルへ戻して理由を出す。鍵の無い会話では全ての行き先を選べる。守る資料は、OpenCode からの ControlDeck の道具
+（agent_mcp）が呼び手を常に cloud（外部）として関所へ渡すので、子のモデルがどこでも出ない。
+自動は費用のかかる行き先（RunPod・有料のクラウド・Zen）を勝手に使わない。使うのは利用者が候補に入れたものだけ。既定の候補は手元の無料のもの。
 """
 from __future__ import annotations
 
@@ -31,22 +35,60 @@ LOCAL_MACHINE = "この PC"
 _USABLE_STATUS = ("up", "unknown")
 
 
-def node_model_choices() -> list[dict]:
-    """画面に出す、登録ノードのモデル（alias・どの機械か）。外部（手元でない）ノードは守りの印を付ける。"""
-    from app.models_mgmt import nodes
+def _tier(model: str) -> str:
+    """そのモデルの行き先の区分（local / external）。判定は caller_tier の 1 か所。分からないものは external。"""
+    from app.security import caller_tier
+
+    try:
+        return caller_tier.tier_of_target("", str(model or "").removeprefix("controldeck/"))
+    except Exception:  # noqa: BLE001 - 判定できないものは守る側
+        return caller_tier.EXTERNAL
+
+
+def choices() -> list[dict]:
+    """子のモデルに選べる行き先の全部。{alias, label, kind, machine, tier, cost}。
+
+    kind: local（この PC）/ node（登録ノード）/ runpod / cloud（cloud:）/ zen（OpenCode Go・Zen）。
+    cost: free / paid（RunPod・外部のクラウド・Zen は費用か定額の枠を使う）。tier は caller_tier の区分。
+    源は役割の選択肢と同じ（local_llm・登録ノード・provider._cloud_models_for_opencode・model_choice.ZEN_MODELS）。"""
+    from app.integrations.opencode import model_choice, provider, zen
+    from app.models_mgmt import local_llm, nodes, runpod
 
     out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(alias: str, label: str, kind: str, machine: str, cost: str) -> None:
+        if alias and alias not in seen:
+            seen.add(alias)
+            out.append({"alias": alias, "label": label, "kind": kind, "machine": machine, "cost": cost, "tier": _tier(alias)})
+
     try:
-        rows = nodes.list_nodes()
-    except Exception:  # noqa: BLE001 - ノードの設定が読めなくても設定画面は開く
-        return out
-    for node in rows:
-        if not node.get("enabled", True):
-            continue
-        for alias in node.get("models") or []:
-            out.append({"alias": str(alias), "node_id": str(node.get("id") or ""), "machine": str(node.get("name") or ""),
-                        "hand": bool(nodes.is_hand(node))})
+        for item in local_llm.llm_instances():
+            add(str(item["alias"]), str(item["alias"]), "local", LOCAL_MACHINE, "free")
+    except Exception:  # noqa: BLE001 - 設定が読めなくても画面は開く
+        logger.exception("ローカルのモデルの一覧を読めませんでした")
+    try:
+        for node in nodes.list_nodes():
+            if not node.get("enabled", True):
+                continue
+            paid = runpod.is_runpod_node(node)
+            for alias in node.get("models") or []:
+                add(str(alias), str(alias), "runpod" if paid else "node", str(node.get("name") or node.get("id") or ""),
+                    "paid" if paid else "free")
+    except Exception:  # noqa: BLE001
+        logger.exception("ノードのモデルの一覧を読めませんでした")
+    for item in provider._cloud_models_for_opencode():
+        add(str(item["id"]), str(item.get("name") or item["id"]), "cloud", str(item.get("provider") or "外部"), "paid")
+    if zen.configured():
+        for alias, (label, _) in model_choice.ZEN_MODELS.items():
+            add(alias, label, "zen", "OpenCode Go/Zen", "paid")
     return out
+
+
+def node_model_choices() -> list[dict]:
+    """（互換）登録ノードのモデルだけ。"""
+    return [{"alias": c["alias"], "node_id": "", "machine": c["machine"], "hand": c["tier"] == "local"}
+            for c in choices() if c["kind"] in ("node", "runpod")]
 
 
 def machine_of(model: str) -> str:
@@ -54,6 +96,10 @@ def machine_of(model: str) -> str:
     from app.models_mgmt import nodes
 
     value = str(model or "").removeprefix("controldeck/")
+    if value.startswith("cloud:"):
+        return "外部のクラウド"
+    if value.startswith(("opencode-go/", "opencode/")):
+        return "OpenCode Go/Zen"
     try:
         if value and not _is_local_instance(value):
             serving = nodes.nodes_serving(value)
@@ -85,6 +131,8 @@ def shared_limit(model: str) -> int:
     """同じモデルに同時に動かしてよい子の数。会話の親に 1 つ残す（スロットが 1 なら、親が待つ前提で 1 本）。"""
     from app.models_mgmt import parallel_slots
 
+    if str(model or "").startswith(("cloud:", "opencode-go/", "opencode/")):
+        return parallel_slots.EXTERNAL_DEFAULT      # 外部の API はスロットを持たない（従来の本数）
     return parallel_slots.helper_slots(slots_for(model))
 
 
@@ -95,6 +143,14 @@ def usable_now(model: str) -> bool:
     value = str(model or "").removeprefix("controldeck/")
     if not value or value == "auto" or _is_local_instance(value):
         return True
+    if value.startswith("cloud:"):
+        from app.integrations.opencode import provider
+
+        return provider._cloud_usable(value)
+    if value.startswith(("opencode-go/", "opencode/")):
+        from app.integrations.opencode import zen
+
+        return zen.configured()
     try:
         serving = nodes.nodes_serving(value)
         if not serving:
@@ -102,16 +158,6 @@ def usable_now(model: str) -> bool:
         return any(nodes.view(n)["status"] in _USABLE_STATUS for n in serving)
     except Exception:  # noqa: BLE001 - 状態が読めないときは使えるとみなす（親へ戻して止めない）
         return True
-
-
-def _hand_only(model: str) -> bool:
-    """秘密の会話で使ってよいか（手元のモデルだけ）。"""
-    from app.security import caller_tier
-
-    try:
-        return caller_tier.tier_of_target("", str(model or "").removeprefix("controldeck/")) == caller_tier.LOCAL
-    except Exception:  # noqa: BLE001 - 判定できないものは守る側
-        return False
 
 
 def plan(settings: dict, parent_model: str, *, confidential: bool = False) -> dict:
@@ -128,14 +174,18 @@ def plan(settings: dict, parent_model: str, *, confidential: bool = False) -> di
     if mode == "parent":
         return base
 
+    from app.security import caller_tier
+
     def allowed(model: str) -> bool:
-        return bool(model) and (not confidential or _hand_only(model))
+        return bool(model) and (not confidential or _tier(model) == caller_tier.LOCAL)
+
+    locked = "秘密の会話（または守る条件のある作業）では手元のモデルだけを使うため、"
 
     if mode == "model":
         target = str(settings.get("child_model") or "").strip()
         if not allowed(target):
-            return {**base, "reason": "子のモデルが未設定、または秘密の会話では使えない機械のため、親と同じモデルにしました"
-                    if target else ""}
+            return {**base, "fallback": bool(target), "locked": bool(target),
+                    "reason": f"{locked}外部の {target} は使わず、親のモデルへ戻しました" if target else ""}
         if target == parent or usable_now(target):
             return {**base, "model": target, "machine": machine_of(target), "reason": f"子は {target} で動きます"}
         if policy == "wait":
@@ -148,7 +198,8 @@ def plan(settings: dict, parent_model: str, *, confidential: bool = False) -> di
         return {**base, "reason": "親のモデルに空きの枠があるため、子も親と同じモデルです"}
     names = [str(m).strip() for m in settings.get("child_candidates") or [] if str(m).strip()]
     if not names:
-        names = [c["alias"] for c in node_model_choices()]
+        # 既定の候補は手元の無料のものだけ。費用のかかる行き先は、利用者が候補に入れたときだけ使う
+        names = [c["alias"] for c in choices() if c["kind"] == "node" and c["tier"] == caller_tier.LOCAL]
     for name in names:
         if name == parent or not allowed(name) or not usable_now(name):
             continue
@@ -202,3 +253,19 @@ def waiting_state(model: str) -> dict | None:
     if waiting <= 0:
         return None
     return {"slots": slots, "busy": busy, "waiting": waiting}
+
+
+def card_info(model: str, parent_model: str) -> dict:
+    """子のカードに出す、機械・外部の印・親へ戻した理由。{machine, external, note}。"""
+    from app.integrations.opencode import provider
+    from app.security import caller_tier
+
+    value = str(model or "").removeprefix("controldeck/")
+    info = {"machine": machine_of(value), "external": _tier(value) != caller_tier.LOCAL, "note": ""}
+    try:
+        decision = plan(provider.get_settings(), parent_model, confidential=provider._confidential())
+        if decision.get("fallback"):
+            info["note"] = decision["reason"]
+    except Exception:  # noqa: BLE001 - 表示だけ
+        pass
+    return info

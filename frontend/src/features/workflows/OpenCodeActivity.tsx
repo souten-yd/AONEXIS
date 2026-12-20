@@ -20,6 +20,10 @@ export interface OpenCodeTool {
   model?: string;
   /** 子が動く機械の名前（この PC・ノード名）。モデルを別の機械へ回したときに分かるようにする */
   machine?: string;
+  /** 子のモデルが外部（RunPod・クラウド・OpenCode Go・手元でない機械）。子に渡す内容が外へ出る */
+  external?: boolean;
+  /** 子のモデルを親のモデルへ戻した理由（鍵の会話で外部を指定されたなど） */
+  note?: string;
   /** 子がモデルの順番待ちをしている（同時 slots・他に waiting 件）。待ちなら「止まっているかも」とは出さない */
   waiting?: { slots: number; busy: number; waiting: number };
   /** 子エージェント（task）だけ。子の道具の実行・今の文章・todo（会話サーバーが 1 秒に 1 回まとめて流す） */
@@ -73,9 +77,11 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
         <span className="num flex min-w-0 flex-wrap items-center gap-x-2 text-zinc-500 dark:text-zinc-400">
           {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
           {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.machine ? `${tool.machine}・` : ""}{tool.model}</span>}
+          {tool.external && <span data-subagent-external className="shrink-0 rounded border border-zinc-300 px-1 text-[10px] font-semibold text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">外部</span>}
           {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
         </span>
       </p>
+      {tool.note && <p data-subagent-note className="min-w-0 text-zinc-500 dark:text-zinc-400">{tool.note}</p>}
       {queued && (
         <p data-subagent-queued role="status" className="min-w-0 text-amber-800 dark:text-amber-200">
           モデルの順番待ちです（同時 {queued.slots}・他に {queued.waiting} 件）。止まってはいません。順番が来るまで、文脈の読み直しに時間がかかることがあります。

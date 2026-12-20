@@ -65,8 +65,9 @@ export interface Workflow {
   child_candidates?: string[];
   /** 子のモデルが使えないとき: parent＝親のモデルへ戻す／wait＝空くのを待つ */
   child_unavailable?: "parent" | "wait";
-  /** 別の機械（登録ノード）のモデル。hand でないものは秘密の会話では使われない */
-  node_models?: { alias: string; machine: string; hand: boolean; node_id: string }[];
+  /** 子のモデルに選べる行き先の全部（この PC・登録ノード・RunPod・外部のクラウド・OpenCode Go）。tier が external のものは、
+   * 秘密の会話・守る条件のある作業では使われず、親のモデルへ戻る。cost が paid のものは費用（または定額の枠）を使う。 */
+  child_choices?: { alias: string; label: string; kind: "local" | "node" | "runpod" | "cloud" | "zen"; machine: string; tier: "local" | "external"; cost: "free" | "paid" }[];
   /** 拡張ごとのプラグインが導入済みか（オプション機能で入れる）。 */
   installed?: Partial<Record<ExtensionKey, boolean>>;
   /** 拡張に対応するオプション機能の id。 */

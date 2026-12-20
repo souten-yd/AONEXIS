@@ -15,7 +15,12 @@ const workflow = {
   research_tool: true, research_external: false, context7: false, github_cli: false, isolation: "box",
   child_mode: "parent", child_model: "", child_candidates: [], child_unavailable: "parent",
   models: [{ alias: "maya-ds4", runtime: "maya-s" }],
-  node_models: [{ alias: "radiance-game", machine: "ゲーム用 PC", hand: true, node_id: "n1" }, { alias: "far-model", machine: "外部", hand: false, node_id: "n2" }],
+  child_choices: [
+    { alias: "maya-ds4", label: "maya-ds4", kind: "local", machine: "この PC", tier: "local", cost: "free" },
+    { alias: "radiance-game", label: "radiance-game", kind: "node", machine: "ゲーム用 PC", tier: "local", cost: "free" },
+    { alias: "pod-qwen", label: "pod-qwen", kind: "runpod", machine: "RunPod", tier: "external", cost: "paid" },
+    { alias: "cloud:openrouter/x/y", label: "OpenRouter / x/y", kind: "cloud", machine: "openrouter", tier: "external", cost: "paid" },
+    { alias: "opencode-go/glm-5.3", label: "GLM-5.3", kind: "zen", machine: "OpenCode Go/Zen", tier: "external", cost: "paid" }],
   cloud_models: [], cloud_blocked: false, installed: {}, features: {}, browser: false, review_tool: false,
   github: { installed: false, configured: false }, isolation_effective: "box",
 };
@@ -37,7 +42,10 @@ for (const width of [320, 1280]) {
     await mode.selectOption("model");
     const model = section.getByLabel("子のモデル", { exact: true });
     await expect(model.locator("option").first()).toContainText("ゲーム用 PC");   // 別の機械が先頭
-    await expect(model.locator("option", { hasText: "far-model" })).toContainText("外部のため秘密では使わない");
+    await expect(model.locator("option", { hasText: "radiance-game" })).toContainText("手元");
+    for (const [name, marks] of [["pod-qwen", "外部・費用あり"], ["OpenRouter", "外部・費用あり"], ["GLM-5.3", "外部・費用あり"]])
+      await expect(model.locator("option", { hasText: name })).toContainText(marks);       // 外部・費用ありは言葉で出す
+    await expect(section.locator("[data-child-locked]")).toContainText("秘密の会話");           // 鍵の会話で外部を使わない理由
     await model.selectOption("radiance-game");
     await section.getByText("エキスパート: 使えないとき・自動の候補").click();
     await expect(section.getByLabel("子のモデルが使えないときの動き")).toHaveValue("parent");   // 既定は親のモデルへ戻す
@@ -59,7 +67,8 @@ for (const width of [320, 1280]) {
     const now = Date.now() / 1000;
     const tools = [{ id: "t1", name: "subagent", status: "running", input: { agent: "reviewer", description: "差分を確認" }, output: "",
       started_at: now - 3600, last_active_at: now - 1200, model: "controldeck/maya-ds4", machine: "この PC",
-      waiting: { slots: 1, busy: 3, waiting: 2 } }];
+      waiting: { slots: 1, busy: 3, waiting: 2 }, external: true,
+      note: "秘密の会話では手元のモデルだけを使うため、外部の pod-qwen は使わず、親のモデルへ戻しました" }];
     await page.route(new RegExp(`/api/v1/chat/conversations/${id}/messages$`), (route) => route.fulfill({ json: {
       conversation: { id, title: "状態" },
       messages: [user, { id: "a", role: "assistant", thinking: "", model: "", error: "", created_at: "2026-11-23T00:00:01Z", job_id: "j", status: "generating",
@@ -73,6 +82,8 @@ for (const width of [320, 1280]) {
     await expect(queued).toContainText("モデルの順番待ち");
     await expect(queued).toContainText("同時 1");
     await expect(queued).toContainText("他に 2 件");
+    await expect(page.locator("[data-subagent-external]")).toHaveText("外部");
+    await expect(page.locator("[data-subagent-note]")).toContainText("親のモデルへ戻しました");
     await expect(page.locator("[data-subagent-stalled]")).toHaveCount(0);          // 20 分動きがなくても、待ちなら止まっているとは言わない
     await expect(page.locator("[data-subagent-model]")).toContainText("この PC・controldeck/maya-ds4");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
