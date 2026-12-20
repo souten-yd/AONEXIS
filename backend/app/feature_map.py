@@ -81,7 +81,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["*ai-commander*.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
     _f("opencode", "OpenCode", "dev", "OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）",
        api=["/opencode"], code=[_B + "integrations/**", _F + "features/opencode/**"],
-       docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "playwright-mcp", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),
+       docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),
     _f("github", "GitHub", "dev", "Git リポジトリの一覧・操作", api=["/gitrepos"],
        code=[_B + "gitrepos/**", _F + "pages/GitHub.tsx"]),
     # ---------------------------------------------------------------- AI
