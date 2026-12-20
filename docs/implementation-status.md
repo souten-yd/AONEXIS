@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-20 OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）
+- S3: OpenCode をチームリーダーの候補から外した（任命・既定の保存を断る・設定が OpenCode の既存のチームは Codex へ替えて画面に理由・hard 役の引き継ぎ先からも外す・MCP つきの OpenCode 起動は断る）。箱へ移す設計は docs/ISSUES.md。
+- S4: OpenCode の箱の外向きの関所を「チームごと（設定「OpenCode の外向きの関所」・全体に従う／入／切）」と「全体 pod_egress_gate（既定は切のまま）」に分けた。許可リストは opencode.ai だけ。
+- S5: 設定フォルダ runtime-config-v2-team-*（MCP の鍵入り）を終わったら消し、掃除（メンテナンス sweep_opencode_configs・`./deck.sh opencode-cleanup [--dry-run] [--all-stale]`）で残りを消す。動いている実行の物は残す。
+- 地図: nx-team-leader-run・nx-team-zen・sbx-assistant-pod を更新。試験: tests/test_guard_opencode_box.py ほか。
+
 ## 2026-12-20 子の作業に、種類ごとの色と印（feat/work-kind-accents）
 - 利用者「AI アシスタントでこの作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」「スタイリッシュにデザインを考慮して使いやすくカッコよくして」。目的は、管理者が「いまどの子が何をしているか」を一目で見分けること。
 - 色と印の表は 1 か所: `frontend/src/features/workflows/workKinds.tsx`。種類は 5 つ（調べる＝シアン・虫眼鏡／作る＝紫・`</>`／確かめる＝赤紫・目またはチェック／指揮・難所＝墨・旗（リーダーは星・難所は稲妻）／汎用＝枠だけ・丸）。役の名前（OpenCode の子 explore・researcher・developer・reviewer・evaluator・quick-checker・ui-verifier・sculptor・sound・general・plan、Nexarch の段 explore・implement・review・hard・prove と担い手の役）を種類と短い札へ引く。知らない名前（利用者が足した役・新しい子）は語から種類を当て、当たらなければ汎用の見た目で名前をそのまま出す。

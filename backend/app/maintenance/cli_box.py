@@ -629,6 +629,7 @@ class AssistantLink:
     name: str
     relay_port: int
     mcp_token: str = ""
+    gate: bool | None = None      # この実行だけの関所の入切（None = 設定 pod_egress_gate に従う。チームごとの試験用）
     egress_port: int = 0          # pod を関所（許可リスト proxy）に通す設定のときだけ。pod の中の HTTPS_PROXY の先（-T で届く）
 
     def box_base(self, path: str) -> str:

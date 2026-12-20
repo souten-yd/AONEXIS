@@ -510,8 +510,11 @@ def test_leader_resolution_team_then_default_then_installed(env):
     assert team_roles.leader_endpoint(team)["cli"] == "claude"
     settings.set_team_defaults(EP("codex"), None)
     assert team_roles.leader_endpoint(team)["cli"] == "codex"
-    teams.set_leader(team["id"], EP("opencode"))
-    assert team_roles.leader_endpoint(get_team(team["id"]))["cli"] == "opencode"
+    # OpenCode のリーダーは箱の外で動くので任命できない（2026-12-20。test_guard_opencode_box.py）
+    with pytest.raises(teams.TeamError):
+        teams.set_leader(team["id"], EP("opencode"))
+    teams.set_leader(team["id"], EP("claude"))
+    assert team_roles.leader_endpoint(get_team(team["id"]))["cli"] == "claude"
     teams.set_leader(team["id"], None)
     assert get_team(team["id"])["leader"] is None
     with pytest.raises(teams.TeamError):

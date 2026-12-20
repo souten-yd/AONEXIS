@@ -28,6 +28,7 @@
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
 #   ./deck.sh ocw plan|push [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N] [--ocr [--ocr-device gpu|cpu] [--ocr-max-docs N]] [--full] [--dry-run]  大学の公開講座の写し（/data2tb/archives/tudelft-ocw・mit-ocw・読むだけ）を Noesis（分野 engineering・種類 lecture・区分 public・手元の LLM だけ）へ段の順に送る。--ocr は文字の取れない PDF を手元の VLM で読んで入れる（既定は切）。plan は送らずに数える（docs/PLAN-sim-knowledge.md「S3 の道具」）
 #   ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <ファイル>  モデルのフォルダの読み取り専用の共有（設定 model_share・既定は止まっている。認証なし・接続元は allowed_peers）。hash は sha256 を低い優先度（nice・ionice）で計算してキャッシュへ（--import は sha256sum 形式の写しを取り込む）
+#   ./deck.sh opencode-cleanup [--dry-run] [--all-stale]  使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を消す
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -988,6 +989,13 @@ cmd_knowledge_storage() {
   exec "$VENV/bin/python" -m app.knowledge.storage_cli "$@"
 }
 
+cmd_opencode_cleanup() {
+  # 使い終わった Nexarch の OpenCode 設定フォルダ（期限の短い MCP の鍵入り）を消す。動いている実行の物は残す。--dry-run / --all-stale
+  check_root; check_python; ensure_venv
+  cd "$REPO_ROOT/backend"
+  exec "$VENV/bin/python" -m app.integrations.opencode.provider "$@"
+}
+
 cmd_knowledge_chat_autosave() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
@@ -1237,6 +1245,7 @@ case "${1:-start}" in
   node) shift; cmd_node "$@" ;;
   model-share) shift; cmd_model_share "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
+  opencode-cleanup) shift; cmd_opencode_cleanup "$@" ;;
   simbench) shift; cmd_simbench "$@" ;;
   devctx) shift; cmd_devctx "$@" ;;
   simrefs) shift; cmd_simrefs "$@" ;;

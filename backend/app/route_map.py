@@ -705,7 +705,7 @@ ROUTES: tuple[Route, ...] = (
     Route("nx-team-zen", "secret_store", "opencode", "file",
           "AI チームの担い手が OpenCode（Zen・Go）のモデル（opencode-go/glm-5.3 など）のとき、Zen の鍵を OpenCode へ渡し、OpenCode が opencode.ai へ直接つなぐ",
           ("no_secrets",), _o("commander/team_runner.py", "integrations/opencode/zen.py"), "nexarch",
-          "ゲートウェイを通らない（外部へ直結）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。"
+          "ゲートウェイを通らない（外部へ直結。外向きの関所はチームごとに入・切できる＝チームの opencode_egress・全体の設定 pod_egress_gate は切のまま。入なら opencode.ai だけ）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。"
           "コンソール（TUI）では断る（鍵を渡す道が無い）。2026-11-28 本番で GLM をチームに当てようとして欠けが分かった"),
     Route("nx-team-box", "backend", "cli_box", "subprocess",
           "Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く）",
@@ -755,9 +755,10 @@ ROUTES: tuple[Route, ...] = (
           ("audit",), _o("commander/team_dispatch.py", "commander/teams.py"), "nexarch",
           "同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ"),
     Route("nx-team-leader-run", "backend", "workdir", "subprocess",
-          "「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開",
+          "「頼む」（一文）: 任命されたチームリーダー（claude・codex。OpenCode は箱の外で動くので候補から外した）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開",
           ("audit", "path_check", "no_secrets"), _o("commander/team_leader.py", "commander/team_runner.py"), "nexarch",
-          "token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない"),
+          "token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars）。本文・出力・token はログに出さない。"
+          "OpenCode のリーダーは host network で動き 127.0.0.1 の口へ鍵なしで届くので、任命・既定の保存を断り、設定が OpenCode の既存のチームは Codex へ替えて画面に理由を出す（2026-12-20。build_launch も MCP つきの OpenCode を断る）"),
     Route("nx-team-leader-mcp", "mcp_bridge", "board", "mcp",
           "チームリーダーが nexarch_team の道具で Nexarch の板を動かす（計画・振り分け・待つ・結果・確認・統合・質問・終わり）。token は実行ごと・チームに縛る・期限つき・loopback だけ",
           ("auth", "loopback", "audit", "no_secrets"), _o("commander/leader_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
@@ -1168,7 +1169,9 @@ ROUTES: tuple[Route, ...] = (
     Route("sbx-assistant-pod", "sandbox_box", "sandbox_relay", "relay",
           "AI アシスタントの OpenCode の箱は pod（pasta）で動き、本番のゲートウェイ・MCP へは実行ごと（会話サーバーごと）の中継の 1 ポートだけ届く（`--network host` をやめた）。設定には鍵も本物の token も置かない",
           ("loopback", "no_secrets", "approval"), _o("maintenance/cli_box.py", "integrations/opencode/provider.py", "integrations/opencode/chat_server.py"), "sandbox",
-          "ゲートウェイ宛の設定だけ中継に載せる。チームリーダーの別の口・ゲートウェイ以外の直結のエンドポイント・TUI（ターミナル）は従来の host network のまま"),
+          "ゲートウェイ宛の設定だけ中継に載せる。ゲートウェイ以外の直結のエンドポイント・TUI（ターミナル）は従来の host network のまま（チームリーダーは OpenCode を候補から外した）。"
+          "外向きの関所（許可リスト proxy）は pod_egress_gate（全体・既定は切）とチームごとの opencode_egress（on/off/全体に従う）で入・切。"
+          "実行が終わると設定のフォルダ（期限の短い MCP の鍵入り）を消し、起動後と 1 時間ごとの掃除（sweep_opencode_configs・./deck.sh opencode-cleanup）で残りを消す。動いている実行の物は残す"),
     Route("sbx-lifecycle", "backend", "host_systemd", "subprocess", "箱（作業場）の作成・起動・停止・取り込み・マージ（systemd・podman・git）",
           ("auth", "audit", "path_check", "approval"),
           _o("maintenance/sandbox.py", "maintenance/workspaces.py", "maintenance/dev_check.py", "maintenance/change_policy.py"), "sandbox"),

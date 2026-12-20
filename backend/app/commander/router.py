@@ -563,6 +563,8 @@ class _TeamUpdate(BaseModel):
     data_class: str | None = Field(default=None, max_length=10)
     runpod: dict[str, Any] | None = None
     autonomy: str | None = Field(default=None, max_length=10)
+    # OpenCode の担い手の箱の外向きの関所（許可リスト）。default = 全体の設定に従う・on・off（このチームだけ）
+    opencode_egress: str | None = Field(default=None, max_length=10)
     # スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。上限は検証（teams.py）
     swarm: bool | None = None
     swarm_max: int | None = None
@@ -762,7 +764,7 @@ def put_team_defaults(
     from app.commander import team_roles
 
     def work():
-        leader_ep = team_roles.clean_endpoint_or_none(body.default_leader, "既定のチームリーダー")
+        leader_ep = team_roles.clean_leader_or_none(body.default_leader, "既定のチームリーダー")
         roles = None if body.default_roles is None else team_roles.clean_roles(body.default_roles)
         extra: dict = {}
         if "default_leader" in body.model_fields_set:
