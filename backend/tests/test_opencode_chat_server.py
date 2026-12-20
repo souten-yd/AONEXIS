@@ -1072,6 +1072,26 @@ def test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_en
     assert all(t["status"] == "completed" for t in rows[first_done:])
 
 
+def test_background_child_without_session_created_still_shows_its_steps(monkeypatch, tmp_path):
+    """目的: 裏で動く子の session.created を受けていなくても、結果に書かれた子の ID で行に結び、子の道具が child に入る。
+    根拠: 2026-12-20 本番。レビュー係（裏で動く subagent）の last_active_at は動くのに、子の道具・文章が 1 件も出なかった
+    （session.created を受けた子だけを受け付けていた）。"""
+    sid, child = "ses_p", "ses_c"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "t1", "name": "subagent"}},
+              {"type": "session.tool.called", "data": {"sessionID": sid, "id": "t1", "input": {"subagent_type": "reviewer"}}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": [
+                  {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+              {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c1", "name": "read"}},
+              {"type": "session.tool.called", "data": {"sessionID": child, "id": "c1", "input": {"filePath": "src/web.py"}}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": child}}]
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    with_steps = [t for t in rows if (t.get("child") or {}).get("steps")]
+    assert with_steps, "子の道具が child に入っていない"
+    assert with_steps[-1]["child"]["steps"][0]["name"] == "read"
+
+
 def test_child_updates_are_throttled_to_about_once_a_second(monkeypatch, tmp_path):
     """目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
     根拠: 同上（2026-12-20 依頼の量の抑え）。"""
