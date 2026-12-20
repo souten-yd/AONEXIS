@@ -33,17 +33,11 @@ class SettingsBody(AgentTargetBody):
 
 class WorkflowBody(BaseModel):
     superpowers: bool | None = None
-    adversarial_review: bool | None = None
     auto_review: bool | None = None
-    auto_advisor: str | None = Field(default=None, max_length=16)
     review_model: str | None = Field(default=None, max_length=200)
-    advisor_model: str | None = Field(default=None, max_length=200)
-    developer_agent: bool | None = None
-    developer_model: str | None = Field(default=None, max_length=200)
-    # 役割ごとのモデル {plan, build, research, quick_check, final_check, evaluate, advise}（空＝既定）。roles.py
+    # 役割ごとのモデル {plan, build, final_check, evaluate}（空＝既定）。roles.py
     roles: dict[str, str] | None = None
-    ui_verify: bool | None = None
-    ui_verify_allow_external: bool | None = None
+    ui_check: bool | None = None
     workspace_media_auto_delete: bool | None = None
     research_tool: bool | None = None
     research_external: bool | None = None
@@ -62,9 +56,8 @@ class RolesCheckBody(BaseModel):
     roles: dict[str, str] = Field(default_factory=dict)
 
 
-WORKFLOW_KEYS = ("superpowers", "adversarial_review", "auto_review", "auto_advisor", "review_model", "advisor_model",
-                 "developer_agent", "developer_model", "roles",
-                 "ui_verify", "ui_verify_allow_external", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
+WORKFLOW_KEYS = ("superpowers", "auto_review", "review_model", "roles",
+                 "ui_check", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
                  "context7", "github_cli", "isolation",
                  "child_mode", "child_model", "child_candidates", "child_unavailable")
 
@@ -1307,14 +1300,6 @@ def put_workflow(body: WorkflowBody, user: User = Depends(require_permission("se
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {**{key: settings[key] for key in WORKFLOW_KEYS}, "roles": _roles_for_screen(settings),
             "role_info": _role_info(settings, _roles_for_screen(settings))}
-
-
-@router.post("/tools/ui-verify/diagnose")
-async def diagnose_ui_verify(user: User = Depends(require_permission("settings.manage"))):
-    """UI 検証の道具（Playwright MCP）を session と同じ指定で起こし、どこまで動くかを返す。"""
-    from app.integrations.opencode.diagnose import diagnose_ui_verify as run
-
-    return await run()
 
 
 # ---- 作業の結果（UI 検証・精密調査・レビュー） ----

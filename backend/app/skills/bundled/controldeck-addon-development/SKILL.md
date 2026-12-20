@@ -77,6 +77,7 @@ install → enable（capability の grant と health）を通った contribution
 コードを書いただけでは完成ではない。
 
 1. health が 200 を返し、lint が通る。
-2. 開発サーバーを起こし、OpenCode の子エージェント **ui-verifier** に URL と主な流れを渡して実画面で確かめる
-   （幅 320/390/768/1280、ダーク、処理中・失敗・空の状態）。結果は ControlDeck の OpenCode 画面「結果」に出る。
+2. 開発サーバーを起こし、ControlDeck の道具 **control_deck.ui_check** に URL を渡して実画面で確かめる
+   （幅 320/390/768/1280、ダーク。はみ出し・小さいボタン・console のエラーなどを数秒で判定する）。問題が出たら自分で直して、もう一度 ui_check を呼ぶ。
+   処理中・失敗・空の状態は、steps（クリック・入力）でその状態にしてから撮る。結果は ControlDeck の OpenCode 画面「結果」にも出る。
 3. critical / major の指摘が残っていない。残すなら理由を利用者に伝える。

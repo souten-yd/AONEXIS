@@ -10,8 +10,8 @@ import { openOpenCode } from "./support/opencode";
 import { establishSession, hasSession } from "./support/session";
 
 const workflow = {
-  superpowers: false, adversarial_review: false, auto_review: true, auto_advisor: "off",
-  developer_agent: false, roles: {}, ui_verify: false, ui_verify_allow_external: false,
+  superpowers: false, auto_review: true,
+  roles: {}, ui_check: true,
   research_tool: true, research_external: false, context7: false, github_cli: false, isolation: "box",
   child_mode: "parent", child_model: "", child_candidates: [], child_unavailable: "parent",
   models: [{ alias: "maya-ds4", runtime: "maya-s" }],

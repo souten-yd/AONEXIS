@@ -150,16 +150,16 @@ def test_child_models_judges_nothing_itself():
 
 
 def test_apply_to_roles_respects_explicit_roles(world):
-    roles = {"research": "maya", "quick_check": "maya", "final_check": "gpt", "evaluate": "maya", "plan": "maya", "build": "maya"}
+    roles = {"final_check": "gpt", "evaluate": "maya", "plan": "maya", "build": "maya"}
     out = child_models.apply_to_roles(roles, {"final_check"}, {"model": "radiance-x"})
-    assert out["research"] == out["quick_check"] == out["evaluate"] == "radiance-x"
+    assert out["evaluate"] == "radiance-x"
     assert out["final_check"] == "gpt" and out["build"] == "maya"
 
 
 def test_limits_group_agents_by_model(world, monkeypatch):
     monkeypatch.setattr(child_models, "shared_limit", lambda m: 1 if m == "maya" else 3)
-    state = child_models.limits_for({"reviewer": "radiance-x", "ui-verifier": "", "researcher": "maya"}, "maya")
-    assert state["agents"] == {"reviewer": "radiance-x", "ui-verifier": "maya", "researcher": "maya"}
+    state = child_models.limits_for({"reviewer": "radiance-x", "developer": "", "researcher": "maya"}, "maya")
+    assert state["agents"] == {"reviewer": "radiance-x", "developer": "maya", "researcher": "maya"}
     assert state["limits"] == {"maya": 1, "radiance-x": 3}
 
 
@@ -172,19 +172,19 @@ def test_shared_limit_follows_parallel_slots(monkeypatch):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
 def test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine():
-    children = {"agents": {"reviewer": "maya", "ui-verifier": "maya", "evaluator": "radiance-x"},
+    children = {"agents": {"reviewer": "maya", "developer": "maya", "evaluator": "radiance-x"},
                 "limits": {"maya": 1, "radiance-x": 3}, "running": {}, "updated_at": 0}
     script = f"""
       import {{ childLimit }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
       const c = {json.dumps(children)}; const pending = [];
       const out = [];
       out.push(childLimit("reviewer", c, 1000, pending));              // 1 本目: 通す
-      out.push(childLimit("ui-verifier", c, 1500, pending)?.effect);   // 同じモデルの 2 本目: 断る
+      out.push(childLimit("developer", c, 1500, pending)?.effect);   // 同じモデルの 2 本目: 断る
       out.push(childLimit("evaluator", c, 1600, pending));             // 別の機械のモデル: 通す
       c.running = {{ reviewer: 1 }}; c.updated_at = 2;                 // ControlDeck が 1 本動いていると知らせた後
-      out.push(childLimit("ui-verifier", c, 3000, pending)?.effect);
+      out.push(childLimit("developer", c, 3000, pending)?.effect);
       c.running = {{}}; c.updated_at = 40;                              // 終わった後は通す
-      out.push(childLimit("ui-verifier", c, 40000, pending));
+      out.push(childLimit("developer", c, 40000, pending));
       console.log(JSON.stringify(out));
     """
     assert json.loads(_node(script)) == [None, "deny", None, "deny", None]

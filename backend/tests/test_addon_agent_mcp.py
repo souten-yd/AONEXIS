@@ -296,7 +296,7 @@ def test_project_output_grant_tool_is_project_scoped_and_opaque(admin_client, mo
     listed = local_client.get("/api/v1/addons/agent-mcp/tools", headers=headers)
     assert listed.status_code == 200
     # 結果を渡す道具（control_deck.report）は project に関係なく常にある。
-    assert [tool["name"] for tool in listed.json()["tools"]] == [agent_mcp.PROJECT_OUTPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
+    assert [tool["name"] for tool in listed.json()["tools"] if tool["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.PROJECT_OUTPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
     created = local_client.post(
         "/api/v1/addons/agent-mcp/call",
         headers=headers,
@@ -326,7 +326,7 @@ def test_project_output_grant_tool_is_project_scoped_and_opaque(admin_client, mo
 
     unscoped = agent_mcp.issue_opencode_token(user.id, "no-project")
     unscoped_headers = {"Authorization": f"Bearer {unscoped}", "X-Requested-With": "ControlDeck"}
-    assert [t["name"] for t in local_client.get("/api/v1/addons/agent-mcp/tools", headers=unscoped_headers).json()["tools"]] == [agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS]
+    assert [t["name"] for t in local_client.get("/api/v1/addons/agent-mcp/tools", headers=unscoped_headers).json()["tools"] if t["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS]
     denied = local_client.post(
         "/api/v1/addons/agent-mcp/call",
         headers=unscoped_headers,
@@ -386,7 +386,7 @@ def test_project_input_grant_tool_reads_only_files_inside_the_project(admin_clie
     headers = {"Authorization": f"Bearer {scoped}", "X-Requested-With": "ControlDeck"}
     listed = local_client.get("/api/v1/addons/agent-mcp/tools", headers=headers)
     # 結果を渡す道具（control_deck.report）は project に関係なく常にある。
-    assert [tool["name"] for tool in listed.json()["tools"]] == [agent_mcp.PROJECT_INPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
+    assert [tool["name"] for tool in listed.json()["tools"] if tool["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.PROJECT_INPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
 
     def call(path):
         return local_client.post(
@@ -411,7 +411,7 @@ def test_project_input_grant_tool_reads_only_files_inside_the_project(admin_clie
 
     unscoped = agent_mcp.issue_opencode_token(user.id, "no-project")
     unscoped_headers = {"Authorization": f"Bearer {unscoped}", "X-Requested-With": "ControlDeck"}
-    assert [t["name"] for t in local_client.get("/api/v1/addons/agent-mcp/tools", headers=unscoped_headers).json()["tools"]] == [agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS]
+    assert [t["name"] for t in local_client.get("/api/v1/addons/agent-mcp/tools", headers=unscoped_headers).json()["tools"] if t["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS]
     denied = local_client.post(
         "/api/v1/addons/agent-mcp/call",
         headers=unscoped_headers,
@@ -939,7 +939,8 @@ def test_the_session_is_told_how_to_spend_its_context(monkeypatch, tmp_path):
     payload = config
     # 文脈の使い方が先頭。自動レビュー（既定オン）の手順がその後に続く。
     assert payload["instructions"][0] == str(notes)
-    assert payload["instructions"][1:] == [str(notes.with_name("auto-review.md"))]
+    # 同時 1 のモデルでは reviewer を子で起こさない形（auto-review-solo.md）。余裕のあるモデルは auto-review.md
+    assert payload["instructions"][1:] in ([str(notes.with_name("auto-review.md"))], [str(notes.with_name("auto-review-solo.md"))])
 
 
 def test_the_contract_description_is_published_once_not_twice(monkeypatch):

@@ -68,6 +68,7 @@ CONTRACT_TOOL = "control_deck.tool_contract"
 REPORT_TOOL = "control_deck.report"
 # ControlDeck の Deep Research を OpenCode から呼ぶ道具。既定はローカル（コード・RAG）だけ。
 RESEARCH_TOOL = "control_deck.research"
+UI_CHECK_TOOL = "control_deck.ui_check"
 
 
 def _research_tool() -> dict[str, Any] | None:
@@ -1158,6 +1159,102 @@ def _diagnostics_tool() -> dict[str, Any]:
     }
 
 
+def _ui_check_tool() -> dict[str, Any] | None:
+    """画面の機械検査（LLM を使わない台本）。設定で切れる・Chrome が無ければ出さない。"""
+    from app.integrations.opencode import provider as opencode
+    from app.integrations.opencode import ui_check
+
+    if not opencode.get_settings().get("ui_check") or not ui_check._chrome():  # noqa: SLF001
+        return None
+    return {
+        "name": UI_CHECK_TOOL,
+        "description": (
+            "開発中の画面（手元の URL）を 320・390・768・1280 とダークで撮影し、機械で判定できる検査を一度に行う: "
+            "横スクロール・はみ出し・小さい押せる要素・切れた文字・文字の重なり・console の error・失敗した要求・"
+            "alt の無い画像・ダークのコントラスト。LLM を使わないので数秒で終わる。結果は短い要約（上位 5 件）で、"
+            "全件と画面写真は ControlDeck の画面の「結果」に報告として残る。画面を変えたら、これを呼んで結果を読み、"
+            "問題があれば自分で直してもう一度呼ぶ。ダイアログを開く・フォームに入れるなど撮る前の操作は steps で渡す。"
+            "箱で動いている会話は自動で箱の中から検査するので、箱の中の開発サーバーの URL（127.0.0.1:ポート）をそのまま渡せばよい。"
+        ),
+        "inputSchema": execution.model_facing_schema(ui_check_schema()),
+    }
+
+
+def ui_check_schema() -> dict[str, Any]:
+    from app.integrations.opencode.ui_check import UI_CHECK_SCHEMA
+
+    return UI_CHECK_SCHEMA
+
+
+_UI_CHECK_LOCK: Any = None
+
+
+def _ui_check_pod(claims: dict[str, Any]) -> tuple[str, set[int]]:
+    """呼んだ会話が箱（podman の pod）で動いていれば、その pod の名前と開けないポート。ホストで動く会話は ("", 空)。
+
+    AI アシスタントの箱は設定フォルダから決まる名前（cli_box.assistant_name）、開発の作業場（sandbox）は claims の
+    `opencode:sandbox-<名前>`。pod が動いていなければホスト扱い（箱のつもりで見つからないときは、ホストの画面だけを検査する）。"""
+    import shutil
+    import subprocess
+
+    from app.integrations.opencode import provider
+    from app.maintenance import cli_box, sandbox
+
+    subject = str(claims.get("sub") or "").removeprefix("opencode:")
+    pod, blocked = "", set()
+    if subject.startswith("sandbox-"):
+        try:
+            box = sandbox.load(subject[len("sandbox-"):], verify=False)
+        except Exception:  # noqa: BLE001 - 箱が見つからなければホスト扱い
+            return "", set()
+        pod, blocked = sandbox.pod_name(box), {box.gateway_port, box.serve_port}
+    elif subject and provider.isolation_mode() == "box":
+        pod = cli_box.assistant_pod(cli_box.assistant_name(provider._config_dir_for(subject)))  # noqa: SLF001
+    if not pod:
+        return "", set()
+    podman = shutil.which("podman")
+    if not podman:
+        return "", set()
+    running = subprocess.run([podman, "ps", "-q", "--filter", f"pod={pod}"], capture_output=True, text=True, timeout=20, check=False)
+    return (pod, blocked) if running.returncode == 0 and running.stdout.strip() else ("", set())
+
+
+async def _run_ui_check(arguments: dict[str, Any], user: User, claims: dict[str, Any], db: Session, request: Request) -> dict:
+    import asyncio
+
+    from app.config import get_config
+    from app.integrations.opencode import provider as opencode
+    from app.integrations.opencode import reports, ui_check
+
+    global _UI_CHECK_LOCK
+    if not opencode.get_settings().get("ui_check"):
+        raise HTTPException(status_code=404, detail="ui_check toolが見つかりません")
+    session = str(claims.get("sub") or "").removeprefix("opencode:")
+    port = int(get_config().server.port)
+    out_dir = opencode.ui_verify_dir(session or "session")
+    if _UI_CHECK_LOCK is None:
+        _UI_CHECK_LOCK = asyncio.Semaphore(2)      # Chrome を何本も起こさない
+    pod, extra_blocked = _ui_check_pod(claims)
+    try:
+        async with _UI_CHECK_LOCK:
+            if pod:      # 箱の会話: 開発サーバーは箱の 127.0.0.1 にある。同じ pod の中で検査する（ホストの口は広げない）
+                done = await ui_check.run_in_pod(arguments, out_dir, pod=pod,
+                                                 blocked_ports=ui_check.box_blocked_ports({port, *extra_blocked}))
+            else:
+                done = await ui_check.run(arguments, out_dir, blocked_ports={port})
+    except ui_check.UiCheckRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=f"画面の検査が {ui_check.TOTAL_TIMEOUT_S} 秒で終わりませんでした") from exc
+    body = reports.ReportBody.model_validate(ui_check.report_body(
+        done["agg"], urls=done["planned"]["urls"], title=done["planned"]["title"], elapsed=done["elapsed"]))
+    record = reports.save(body, owner_user_id=user.id, session=session, images_from=out_dir)
+    audit.record(db, "opencode.ui_check", user=user, resource_type="opencode_report", resource_id=record["id"],
+                 request=request, metadata={"verdict": body.verdict, "pages": len(done["planned"]["urls"]),
+                                            "findings": len(body.findings), "seconds": round(done["elapsed"], 1)})
+    return ui_check.short_result(done["agg"], report_id=record["id"], screenshots=done["screenshots"], elapsed=done["elapsed"])
+
+
 def _report_tool() -> dict[str, Any]:
     from app.integrations.opencode.reports import REPORT_SCHEMA
 
@@ -1629,6 +1726,9 @@ async def list_tools(
     if threshold > 0 and tools:
         tools.append(_contract_tool())
     tools.append(_report_tool())
+    ui_check_tool = None if readonly_worker else _ui_check_tool()
+    if ui_check_tool is not None:
+        tools.append(ui_check_tool)
     research = _research_tool()
     if research is not None:
         tools.append(research)
@@ -1734,6 +1834,10 @@ async def call_tool(
         return {"name": requested, "inputSchema": contract}
     if body.name == REPORT_TOOL:
         return _save_report(body.arguments, user, claims, db, request)
+    if body.name == UI_CHECK_TOOL:
+        if scope and scope["readonly"]:
+            raise HTTPException(status_code=404, detail="ui_check toolが見つかりません")
+        return await _run_ui_check(body.arguments, user, claims, db, request)
     if body.name in ops_tools.OPS_TOOLS:
         return await _call_ops(body, user, permissions, claims, db, request)
     if body.name == DIAGNOSTICS_TOOL:

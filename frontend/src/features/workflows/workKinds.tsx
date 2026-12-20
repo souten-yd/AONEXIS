@@ -112,7 +112,6 @@ const ROLES: Record<string, RoleDef> = {
   reviewer: { kind: "check", label: "レビュー" },
   evaluator: { kind: "check", label: "評価", Icon: WorkIcon.check },
   "quick-checker": { kind: "check", label: "確認", Icon: WorkIcon.check },
-  "ui-verifier": { kind: "check", label: "画面確認", Icon: WorkIcon.check },
   plan: { kind: "lead", label: "計画" },
   general: { kind: "general", label: "汎用" },
   // Nexarch の段（tier）と、担い手の役

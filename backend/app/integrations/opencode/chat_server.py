@@ -666,7 +666,7 @@ async def _session_active(server: Server, session_id: str) -> bool:
 AGENTS = ("build", "plan")
 FOLLOW_UP_SECONDS = 20.0   # 親のターンが終わってから、裏の子の結果で続きを始めるまで待つ長さ
 BACKGROUND_CHECK_SECONDS = 15.0   # イベントを取りこぼしても止まらないよう、裏の子の状態を確かめる間隔
-BACKGROUND_MAX_SECONDS = 4 * 3600.0   # 裏の子を待つ上限
+BACKGROUND_MAX_SECONDS = 60 * 60.0   # 裏の子を待つ上限（2026-12-20 に 4 時間から 60 分へ。固まった子が親を最大 4 時間止めた）
 CHILD_TOUCH_SECONDS = 10.0   # 子のイベントを受けても、画面へ「最後に動いた時刻」を送る間隔の下限
 _BACKGROUND_RE = re.compile(r"working in the background \(sessionID:\s*(ses_[A-Za-z0-9]+)\)")
 
@@ -1142,7 +1142,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if finished_waiting():
                     return {"status": "succeeded", "error": "", "message_id": message_id}
                 if background and time.monotonic() - background_since > BACKGROUND_MAX_SECONDS:
-                    await stop_children("待ち時間の上限で止めました")
+                    await stop_children(f"裏の子が {int(BACKGROUND_MAX_SECONDS // 60)} 分たっても終わらないため、止めました。結果は届いていません（続けるなら、範囲を小さくして頼み直すか、自分でやってください）")
                     return {"status": "succeeded", "error": "", "message_id": message_id}
             if time.monotonic() - last_touch >= TOUCH_SECONDS:
                 last_touch = time.monotonic()

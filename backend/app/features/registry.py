@@ -76,26 +76,6 @@ FEATURES: dict[str, dict] = {
         "summary": "計画→テスト駆動→実装→レビューの進め方をスキルとして使う。使うかどうかは OpenCode の設定で選ぶ",
         "requires": "opencode-v2",
     },
-    "opencode-adversarial-review": {
-        "name": "Adversarial Review（OpenCode v2 プラグイン）",
-        "kind": "opencode-plugin",
-        "package": "@capybearista/opencode-adversarial-review@2.0.2",
-        "latest_package": "@capybearista/opencode-adversarial-review@latest",
-        "module": "@capybearista/opencode-adversarial-review",
-        "route_gated": False,
-        "summary": "会話を持たない別の文脈で差分をレビューする。使うかどうかとレビューのモデルは OpenCode の設定で選ぶ",
-        "requires": "opencode-v2",
-    },
-    "opencode-auto-advisor": {
-        "name": "Auto Advisor（OpenCode v2 プラグイン）",
-        "kind": "opencode-plugin",
-        "package": "@capybearista/opencode-auto-advisor@2.1.1",
-        "latest_package": "@capybearista/opencode-auto-advisor@latest",
-        "module": "@capybearista/opencode-auto-advisor",
-        "route_gated": False,
-        "summary": "行き詰まった場面で別のモデルに相談する。使い方と相談先のモデルは OpenCode の設定で選ぶ",
-        "requires": "opencode-v2",
-    },
     # OpenCode v2 に足す MCP サーバー。プラグインと同じく管理領域へ npm で版固定して入れ、
     # 使う作業（UI 検証など）を選んだ session にだけ、専用の子エージェントの道具として載せる。
     # 主の会話には載せない（道具の説明だけで数万トークンを使うため）。

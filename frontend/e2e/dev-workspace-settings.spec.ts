@@ -8,7 +8,7 @@ for (const width of [320, 1280]) {
     test.skip(!hasSession(), "E2E credentials required");
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
-    const workflow = { auto_review: true, isolation: "box", isolation_effective: "box", roles: { plan: "strata-plan", build: "qwen-build" }, auto_advisor: "off" };
+    const workflow = { auto_review: true, isolation: "box", isolation_effective: "box", roles: { plan: "strata-plan", build: "qwen-build" } };
     let workflowPut: any;
     let settingsPut: any;
     await page.route("**/api/v1/opencode/workflow", async (route) => {

@@ -80,7 +80,7 @@ def test_podman_mounts_only_the_box_writable(repo, monkeypatch):
 def test_opencode_plugins_visible_readonly_without_exposing_other_features(repo, monkeypatch):
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
     features = sandbox._data_dir() / "features"
-    names = ("opencode-superpowers", "opencode-adversarial-review", "opencode-auto-advisor")
+    names = ("opencode-superpowers",)
     for name in (*names, "unrelated-addon"):
         (features / name / "node_modules").mkdir(parents=True)
     box = sandbox.create("plugins", str(repo))

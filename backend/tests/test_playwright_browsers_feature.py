@@ -67,12 +67,6 @@ def test_mcp_environment_points_to_its_own_store(monkeypatch, tmp_path):
     monkeypatch.setattr(pb, "_data", lambda: tmp_path)
     assert pb.mcp_browsers_path() == tmp_path.resolve() / "cache" / "ms-playwright-mcp"
     assert pb.python_browsers_path() == tmp_path.resolve() / "cache" / "ms-playwright-py"
-    monkeypatch.setattr(provider, "get_settings", lambda: {"ui_verify": True})
-    monkeypatch.setattr(provider.registry, "mcp_entry", lambda feature_id: tmp_path / "index.js")
-    monkeypatch.setattr(provider, "_browser_executable", lambda: "/usr/bin/google-chrome")
-    monkeypatch.setattr(provider, "ui_verify_dir", lambda job_id: tmp_path / "shots")
-    server = provider.ui_verify_server("job1")
-    assert server["environment"] == {"PLAYWRIGHT_BROWSERS_PATH": str(tmp_path.resolve() / "cache" / "ms-playwright-mcp")}
 
 
 def test_status_lists_what_is_missing_then_complete(world):

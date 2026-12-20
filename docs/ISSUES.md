@@ -9,6 +9,12 @@
 
 ---
 
+## [解決] 子に頼む仕組みが本番で効かず、時間だけ取っていた（根本・2026-12-20）
+- 経緯: 利用者が ui-verifier の遅さを指摘。棚卸し（~/ControlDeck-評価/ の F-subagents、本番の OpenCode の DB の 11/29〜12/20）で、子 reviewer 52 件のうち完了 33・失敗 8・中断 7、完了のうち minor/info だけの 17 件が時間の 25%、Maya の時間の約 5〜6 割が子、ui-verifier は 9 件中失敗 6・中央値 39 分、Auto Advisor の自動判定は 472 回すべて UnsupportedModelError で助言 0 件、Adversarial Review・調査・簡易検証・開発担当はほぼ 0 件。
+- 対処（feat/ui-check-tool）: ui-verifier を廃止し、機械で判定できる画面の検査は `control_deck.ui_check`（LLM なし・数秒）へ。Auto Advisor・Adversarial Review・調査/簡易検証/開発担当を廃止。reviewer は大きい・重要な変更だけ・同時 1 では子を起こさない。裏の子の待ち上限を 60 分へ。
+- 残り: playwright-mcp のオプション項目と playwright_browsers の mcp の置き場（未使用）。本番の自動更新後に、設定ファイルに残る旧の値が読み捨てられることを実機で見る。
+- 担当: Claude。
+
 ## [対応中] 親と裏の子がモデルのスロットを取り合い、毎回読み直した（根本・急ぎ・2026-12-20）
 - 現象: AI アシスタント（OpenCode v2）で親が reviewer・ui-verifier を裏で 2 つ動かした。モデルは同時 1 の Maya（DeepSeek）。20 分で要求 11 回、会話が替わるたびにプレフィックスの再利用が 0 になり 3.5〜4.5 万トークンを毎回読み直した（1 回 70〜90 秒。maya-deepseek-1214-ud-iq1_s-hip.log の「prompt N tokens = 0 reused」は 477 件）。子は 99 分経っても終わらず「16 分動きなし」と出た。
 - 原因（確かめた事実）: (1) OpenCode v2 の subagent は常に裏で動き、同時数を決める設定が無い（実行ファイルの定義で確認。`subagent_join` は別物）。(2) ControlDeck はモデルのスロット数を子の起動に使っていなかった（調査の並列だけが parallel_slots を使っていた）。(3) Maya の DeepSeek エンジンは会話を 1 つしか持たず、別の会話に取られると 0 から読み直す。`MAYA_DS4_SLOT_KEEP=1`（Maya 1.2.30 に実装済み・既定は切）で会話を取っておけるが、使っていなかった。(4) 子の「N 分動きなし」は順番待ちと見分けがつかなかった。

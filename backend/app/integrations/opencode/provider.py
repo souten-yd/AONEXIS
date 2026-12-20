@@ -33,30 +33,21 @@ DEFAULT_SETTINGS = {
     "runtime": "v2",
     # 開発ワークフローの拡張（ControlDeck から起動した session にだけ効く）。
     "superpowers": False,
-    "adversarial_review": False,
-    # 自動レビュー: コードを変えたら、完了の前に子エージェント reviewer で確かめ、行き詰まったら
-    # advisor() で相談する、という手順を session の指示に足す（auto-review.md）。
+    # 自動レビュー: 差分が大きいとき・認証や権限やデータの移行・削除・秘密に触れる変更のときだけ、完了の前に子エージェント
+    # reviewer で確かめる手順を session の指示に足す（auto-review.md。2026-12-20 に条件付きへ）。それ以外は親が git diff を自分で読む。
+    # 旧設定 adversarial_review・auto_advisor・advisor_model・developer_agent・developer_model（廃止）は、ファイルに値が残っていても読み捨てる。
     "auto_review": True,
-    # Auto Advisor: off / observe（判断だけ記録）/ active（必要な場面で相談）。v2 のみ。
-    "auto_advisor": "off",
     # レビュー・相談に使うモデル（ゲートウェイの名前）。空ならセッションと同じモデル。
     # 別のモデルを指定すると、ゲートウェイが要求に合わせて載せ替える。
     # 旧設定。最終検証（roles.final_check）の指定として読む。roles を保存したら空にする（移行）。
     "review_model": "",
-    # 旧設定。読むときに roles.advise へ移す（保存で空になる）。
-    "advisor_model": "",
-    # 役割ごとのモデル（roles.py）。{plan, build, research, quick_check, final_check, evaluate, advise}、空＝既定。
-    "roles": {},
-    # 開発担当（実装を任せる子エージェント developer）。モデルは役割「開発」（roles.build）と同じ。
+    # 役割ごとのモデル（roles.py）。{plan, build, final_check, evaluate}、空＝既定。
     # 役割には外部モデル（cloud:<プロバイダ>/<モデル>）も選べるが、
     # 利用者が OpenCode からの外部送信を許可し、そのモデルを有効にしているときだけ使う。
-    "developer_agent": False,
-    # 旧設定。読むときに roles.build が空なら build へ移す（保存で空になる）。
-    "developer_model": "",
-    # UI 検証（Playwright MCP）。導入済みなら、子エージェント ui-verifier の道具として載せる。
-    "ui_verify": True,
-    # UI 検証のブラウザに外部サイトへの通信を許すか。既定は手元（loopback）だけ。
-    "ui_verify_allow_external": False,
+    "roles": {},
+    # 画面の機械検査の道具 control_deck.ui_check（台本・LLM なし）。親が自分で呼び、結果を読んで直す。
+    # 旧設定 ui_verify（Playwright MCP を子 ui-verifier に載せる）は 2026-12-20 に廃止。設定ファイルに値が残っていても読み捨てる。
+    "ui_check": True,
     # 作業場の画面の記録（撮影・動画）を、取り込み（PR）・マージの後に自動で消すか。容量を取るので任意（既定は切）。
     "workspace_media_auto_delete": False,
     # 精密調査（ControlDeck の Deep Research を道具として渡す）。外部検索は別に許可が要る。
@@ -98,26 +89,20 @@ BOX_SECRET_ENV = frozenset({"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENT
 # OpenCode には管理領域のパスを file:// で渡し、実行時に取りに行かせない。
 WORKFLOW_FEATURES = {
     "superpowers": "opencode-superpowers",
-    "adversarial_review": "opencode-adversarial-review",
-    "auto_advisor": "opencode-auto-advisor",
 }
-AUTO_ADVISOR_MODES = ("off", "observe", "active")
 # 作業の道具（MCP サーバー）とそれを持つオプション機能。
 WORKFLOW_MCP_FEATURES = {
-    "ui_verify": "playwright-mcp",
     "context7": "context7-mcp",
 }
+# Superpowers の skill のうち、子エージェントを起こして並べるもの（親のモデルが同時 1 のときは無効にする）。
+SUPERPOWERS_PARALLEL_SKILLS = ("subagent-driven-development", "dispatching-parallel-agents")
+# reviewer を促す差分の大きさの目安（行）。auto-review.md の数字と同じ（試験が一致を確かめる）。
+REVIEW_DIFF_LINES = 200
 # レビューの影響範囲を構文で探す道具（MCP ではなく session の PATH に足す CLI）。
 REVIEW_TOOL_FEATURE = "ast-grep"
 CONTEXT7_SERVER = "context7"
 # レビューの子エージェントはファイルを変えない。
 REVIEWER_DENIED = ("edit", "write", "patch")
-# UI 検証の子エージェントが持つ道具。OpenCode は MCP の道具名に server 名を前置する。
-UI_VERIFY_SERVER = "playwright"
-UI_VERIFY_TOOLS = f"{UI_VERIFY_SERVER}_*"
-# ブラウザでコードを任意に走らせる道具は使わせない（検証には要らない）。
-UI_VERIFY_DENIED = (f"{UI_VERIFY_SERVER}_browser_run_code_unsafe",)
-UI_VERIFY_VIEWPORT = "1280x800"
 
 # OpenCode ランタイムと、それを持つアドオン（feature）の対応。v2 だけ。
 RUNTIME_FEATURES = {"v2": "opencode-v2"}
@@ -154,19 +139,11 @@ def get_settings() -> dict:
 
 
 def _migrate_role_models(settings: dict) -> dict:
-    """古い設定の developer_model・advisor_model を、役割の表（roles）へ移す（読むときに移す。保存で空になる）。
+    """廃止した役割（調査・簡易検証・相談）の値を読み飛ばし、旧設定 developer_model・advisor_model は捨てる。
 
-    developer_model は roles.build が空のときだけ build へ（選んである開発のモデルを上書きしない）。
-    advisor_model は roles.advise が空のときだけ advise へ。古い設定は読むたびに同じ結果になるので動き続ける。
-    """
+    roles の値は resolve が ROLES の物だけを読む。ここで落としておくと、保存し直したときに残らない。"""
     stored = settings.get("roles") if isinstance(settings.get("roles"), dict) else {}
-    migrated = dict(stored)
-    for old, role in (("developer_model", "build"), ("advisor_model", "advise")):
-        value = str(settings.get(old) or "").strip()
-        if value and not str(migrated.get(role) or "").strip():
-            migrated[role] = value
-        settings[old] = ""
-    settings["roles"] = migrated
+    settings["roles"] = {role: value for role, value in stored.items() if role in roles_mod.ROLES}
     return settings
 
 
@@ -268,8 +245,8 @@ def save_workflow(patch: dict) -> dict:
     from app.models_mgmt import local_llm
 
     settings = get_settings()
-    for key in ("superpowers", "adversarial_review", "ui_verify", "ui_verify_allow_external",
-                "research_tool", "research_external", "context7", "github_cli", "developer_agent",
+    for key in ("superpowers", "ui_check",
+                "research_tool", "research_external", "context7", "github_cli",
                 "auto_review", "workspace_media_auto_delete", "pod_egress_gate"):
         if key in patch:
             settings[key] = bool(patch[key])
@@ -277,10 +254,6 @@ def save_workflow(patch: dict) -> dict:
         if patch["isolation"] not in ("box", "host"):
             raise ValueError("isolation は box / host のどちらかです")
         settings["isolation"] = patch["isolation"]
-    if "auto_advisor" in patch:
-        if patch["auto_advisor"] not in AUTO_ADVISOR_MODES:
-            raise ValueError("Auto Advisor は off / observe / active のいずれかです")
-        settings["auto_advisor"] = patch["auto_advisor"]
     if "chat_permission_mode" in patch:
         if patch["chat_permission_mode"] not in CHAT_PERMISSION_MODES:
             raise ValueError("権限モードは auto / ask のどちらかです")
@@ -334,27 +307,12 @@ def save_workflow(patch: dict) -> dict:
             if value:
                 clean[role] = value
         settings["review_model"] = ""   # 最終検証へ移行済み
-    # 古い API の値（review_model・advisor_model・developer_model）は役割へ移す（壊さない）。
-    #   review_model → 旧設定のまま保つ（最終検証として読む）、advisor_model → advise（画面が advise を送ってこなければ上書き）、
-    #   developer_model → build（空のときだけ。選んである開発のモデルを上書きしない）
-    incoming_roles = patch["roles"] if isinstance(patch.get("roles"), dict) else {}
+    # 古い API の値 review_model は旧設定のまま保つ（最終検証として読む）。advisor_model・developer_model は廃止（読み捨て）
     if "review_model" in patch and "roles" not in patch:
         # 旧設定のまま保つ（最終検証の指定として読まれる。roles を保存したら空になる）
         settings["review_model"] = check_model(patch["review_model"], (str(settings.get("review_model") or ""),))
-    if "advisor_model" in patch and "advise" not in incoming_roles:
-        value = check_model(patch["advisor_model"], (str(saved_roles.get("advise") or ""),))
-        if value:
-            clean["advise"] = value
-        else:
-            clean.pop("advise", None)
-    if "developer_model" in patch:
-        value = check_model(patch["developer_model"], (str(saved_roles.get("build") or ""),))
-        if value and not clean.get("build"):
-            clean["build"] = value
     if clean != saved_roles or "roles" in patch:
         settings["roles"] = clean
-    settings["developer_model"] = ""
-    settings["advisor_model"] = ""
     if "roles" in patch:
         # 役割の保存では検査を通す（作る設定でも同じ検査を通る）
         role_resolution(settings, str(settings.get("model") or ""), strict=True)
@@ -424,19 +382,6 @@ def cloud_choices() -> dict:
     return {"cloud_models": allowed, "cloud_blocked": blocked}
 
 
-def _developer_agent(model: str | None) -> dict:
-    return {
-        "mode": "subagent",
-        "description": (
-            "開発担当。決まった方針に沿って、まとまった実装（機能の追加・修正・テスト）を自分の文脈で行い、"
-            "変えたファイル・実行した確認・残った課題を短く返す。"
-            "何を作るか、対象のファイルや範囲、完了の条件、守ること（触らない場所）を渡す。"
-        ),
-        "prompt": _agent_prompt("developer"),
-        **({"model": model_choice.ref_of(model)} if model else {}),
-    }
-
-
 def workflow_plugin_specs() -> dict[str, str]:
     """拡張ごとの OpenCode プラグイン指定（file://…）。未導入の拡張は含めない。"""
     specs: dict[str, str] = {}
@@ -483,51 +428,12 @@ def _browser_executable() -> str:
     return ""
 
 
-def ui_verify_server(safe_job_id: str) -> dict | None:
-    """UI 検証の MCP サーバー（Playwright MCP）。使わない・未導入・ブラウザが無いなら None。"""
-    settings = get_settings()
-    if not settings.get("ui_verify"):
-        return None
-    entry = registry.mcp_entry(WORKFLOW_MCP_FEATURES["ui_verify"])
-    node = shutil.which("node")
-    browser = _browser_executable()
-    if entry is None or not node or not browser:
-        return None
-    output = ui_verify_dir(safe_job_id)
-    output.mkdir(parents=True, exist_ok=True)
-    command = [
-        node, str(entry),
-        "--browser", "chrome", "--executable-path", browser,
-        # 使い捨てのプロファイル。利用者の Chrome のログイン状態や履歴を持ち込まない。
-        "--headless", "--isolated",
-        "--viewport-size", UI_VERIFY_VIEWPORT,
-        "--output-dir", str(output),
-        # 操作テストの動画（browser_start_video / browser_stop_video）。作業場では出力先が repo/.controldeck/media になる
-        "--caps=devtools",
-        "--console-level", "warning",
-        "--blocked-origins", ";".join(_blocked_origins()),
-    ]
-    if not settings.get("ui_verify_allow_external"):
-        # 安全境界ではない（Playwright MCP 自身の注意書き）。外へ出さないための既定。
-        command += ["--allowed-origins", ";".join(LOOPBACK_ORIGINS)]
-    # 録画（browser_start_video）が要る ffmpeg は、この MCP の版専用の置き場から読む。E2E・本体の Python の置き場とは
-    # 別（同じ置き場だと、版の違う playwright install が互いのブラウザを消す。2026-11-23）。
-    from app.features import playwright_browsers
-
-    return {"type": "local", "command": command, "enabled": True, "timeout": 600_000,
-            "environment": {"PLAYWRIGHT_BROWSERS_PATH": str(playwright_browsers.mcp_browsers_path())}}
-
-
 def _agent_prompt(name: str) -> str:
     path = Path(__file__).with_name("agents") / f"{name}.md"
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
-
-
-def _ui_verifier_prompt() -> str:
-    return _agent_prompt("ui-verifier")
 
 
 def context7_server() -> dict | None:
@@ -591,17 +497,8 @@ def _reviewer_agent(model: str | None = None) -> dict:
 
 
 def _role_agent(role: str, model: str | None) -> dict:
-    """役割の子エージェント（調査・簡易検証・評価）。道具は主（build）と同じ範囲で、編集はしない。"""
+    """役割の子エージェント（評価。調査・簡易検証・開発担当は 2026-12-20 に廃止）。道具は主（build）と同じ範囲で、編集はしない。"""
     descriptions = {
-        "research": (
-            "調査の係。コードや資料を読む・探す。どこに何があるか、どう動いているか、関係する決まりは何かを調べ、"
-            "根拠（ファイルと行）つきで短く返す。ファイルは変更しない。調べたいことと、探す範囲を渡す。"
-        ),
-        "quick_check": (
-            "簡易検証の係。変更の直後に、関係するテストと関門（型・lint・dev-check など）を流し、"
-            "通ったか・落ちた項目・直すべき所を返す。ファイルは変更しない。変えたファイルと流すコマンドを渡す。"
-            "最終の確認は reviewer が行う。これは作業の合間の確かめ。"
-        ),
         "evaluate": (
             "評価の係。完成した物（差分・画面・出力）を、利用者の目的に照らして評価する。"
             "目的を満たした点・足りない点・次に直す点を、根拠つきで返す。ファイルは変更しない。目的と評価する物を渡す。"
@@ -625,7 +522,6 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     plugins: list[str] = []
     models: list[str] = []
     agents: dict[str, Any] = {}
-    advisor: dict | None = None
     if settings.get("superpowers") and specs.get("superpowers"):
         plugins.append(specs["superpowers"])
     # 役割ごとのモデル（roles.py）。秘密なら全部ローカル。どの組み合わせでもよい（制限しない）。
@@ -646,30 +542,16 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
         agents[roles_mod.SUBAGENT_NAMES[role]] = _role_agent(role, role_models[role])
     models.extend(m for m in role_models.values() if m != model)
     if child_plan["model"] and child_plan["model"] != model:
-        models.append(child_plan["model"])   # ui-verifier が使う
+        models.append(child_plan["model"])   # 子が使う
     review = role_models["final_check"]
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
-    if settings.get("adversarial_review") and specs.get("adversarial_review"):
-        plugins.append(specs["adversarial_review"])
-        for name in ("adversarial-reviewer", "constructive-reviewer"):
-            agents[name] = {"model": model_choice.ref_of(review)}
-    mode = str(settings.get("auto_advisor") or "off")
-    if mode != "off" and specs.get("auto_advisor"):
-        plugins.append(specs["auto_advisor"])
-        target = role_models["advise"]   # 役割「相談」（空ならセッションと同じ。秘密ならローカル）
-        if target != model:
-            models.append(target)
-        advisor = {
-            "advisor": {"models": [f"controldeck/{target}"]},
-            # 判断（毎回の要否判定）はセッションと同じモデルで行う。別のモデルに
-            # すると判定のたびに載せ替えが起きる。
-            "routing": {"mode": mode, "models": [f"controldeck/{model}"]},
-        }
-    if settings.get("developer_agent"):
-        # 開発担当は役割「開発」（build）のモデルで動く（別のモデルの選択は持たない）
-        agents["developer"] = _developer_agent(role_models["build"])
-    return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents, "advisor": advisor,
-            "child_plan": child_plan, "reviewer_model": reviewer_model, "auto_review": bool(settings.get("auto_review", True)),
+    parent = str(model or "").removeprefix("controldeck/")
+    # 子が親と同じ同時 1 のモデルで動くか（子のモデルの設定が別のモデルを指していない・親が同時 1）。そうなら子を起こすと親が待たされる
+    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.shared_limit(parent) <= 1
+    reviewer_solo = str(review).removeprefix("controldeck/") == parent and children_contend
+    return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents,
+            "child_plan": child_plan, "reviewer_model": reviewer_model, "reviewer_solo": reviewer_solo, "children_contend": children_contend,
+            "auto_review": bool(settings.get("auto_review", True)),
             "roles": resolved}
 
 
@@ -1236,8 +1118,6 @@ def _config_payload(
         payload["plugin"] = workflow["plugins"]
     for agent_name, spec in workflow["agents"].items():
         payload["agent"].setdefault(agent_name, {}).update(spec)   # build・plan は道具の設定へ model を足す
-    if workflow["advisor"]:
-        payload["_auto_advisor"] = workflow["advisor"]
     skill_paths = _skill_paths(skill_ids, run=safe_job_id, context=skill_context)
     if skill_paths:
         payload["skills"] = {"paths": skill_paths}
@@ -1248,30 +1128,18 @@ def _config_payload(
     # 桁が変わる。プロジェクト側の AGENTS.md は残したまま、こちらを足す。
     notes = Path(__file__).with_name("agent-notes.md")
     instructions = [str(notes)] if notes.exists() else []
-    review_notes = Path(__file__).with_name("auto-review.md")
+    # 親のモデルが同時 1 で reviewer も同じモデルなら、reviewer を子で起こさない（取り合うと親が止まる）。親が git diff を自分で読む。
+    review_notes = Path(__file__).with_name("auto-review-solo.md" if workflow.get("reviewer_solo") else "auto-review.md")
     if workflow.get("auto_review") and review_notes.exists():
-        # 完了の前に reviewer、行き詰まったら advisor()。拡張は道具を足すだけなので、
-        # 「いつ使うか」をここで決めて自動で回るようにする。
         instructions.append(str(review_notes))
     if instructions:
         payload["instructions"] = instructions
-    payload["agent"]["reviewer"] = _reviewer_agent(workflow.get("reviewer_model"))
+    if not workflow.get("reviewer_solo"):
+        payload["agent"]["reviewer"] = _reviewer_agent(workflow.get("reviewer_model"))
+    if workflow.get("children_contend") and any("superpowers" in str(p) for p in workflow["plugins"]):
+        # 子を並べて起こす skill は、同時 1 のモデルでは親と取り合うだけ。無効にする（プラグインに設定は無いので、権限の規則で拒む）
+        payload["permission"].setdefault("skill", {}).update({name: "deny" for name in SUPERPOWERS_PARALLEL_SKILLS})
     docs_server = context7_server()
-    browser = ui_verify_server(safe_job_id)
-    if browser is not None:
-        payload["agent"]["ui-verifier"] = {
-            "mode": "subagent",
-            "description": (
-                "UI 検証の係。開発中の画面（localhost の URL）を実ブラウザで開き、幅 320/390/768/1280 と"
-                "ダークで撮影・操作して、問題を重大度つきで ControlDeck へ報告する。コードは直さない。"
-                "検証したい URL と、確かめたい流れを渡す。"
-            ),
-            "prompt": _ui_verifier_prompt(),
-            **({"model": model_choice.ref_of(workflow["child_plan"]["model"])} if (workflow.get("child_plan") or {}).get("model") else {}),
-            "tools": {UI_VERIFY_TOOLS: True, **{name: False for name in UI_VERIFY_DENIED}},
-        }
-        payload["agent"].setdefault("build", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
-        payload["agent"].setdefault("plan", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
     if owner_user_id is not None:
         from app.addons.agent_mcp import MCP_CLIENT_TIMEOUT_MS, issue_opencode_token
         from app.config import get_config
@@ -1295,8 +1163,6 @@ def _config_payload(
                 },
             }
         }
-    if browser is not None:
-        payload.setdefault("mcp", {})[UI_VERIFY_SERVER] = browser
     if docs_server is not None:
         # 道具は 2 つで小さいので主にも持たせる（版を確かめながら書く場面は主にある）。
         payload.setdefault("mcp", {})[CONTEXT7_SERVER] = docs_server
@@ -1613,13 +1479,7 @@ def _write_v2_config(safe_job_id: str, payload: dict) -> Path:
     temp.write_text(json.dumps(v2, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(temp, 0o600)
     os.replace(temp, path)
-    # Auto Advisor は $XDG_CONFIG_HOME/opencode/auto-advisor.json を読む。
-    advisor_path = config_dir / "auto-advisor.json"
-    if payload.get("_auto_advisor"):
-        advisor_path.write_text(json.dumps(payload["_auto_advisor"], ensure_ascii=False, indent=2), encoding="utf-8")
-        os.chmod(advisor_path, 0o600)
-    else:
-        advisor_path.unlink(missing_ok=True)
+    (config_dir / "auto-advisor.json").unlink(missing_ok=True)   # 廃止した Auto Advisor の設定が残っていたら消す
     _link_cli_config(config_dir)
     return root
 
