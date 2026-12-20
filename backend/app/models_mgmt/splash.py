@@ -68,7 +68,8 @@ def model() -> dict | None:
     service = host.login_service(SERVICE)
     return {"alias": str(alias), "runtime": RUNTIME, "name": short_name(str(alias)), "quantization": quantization(str(alias)),
             "node_id": item["id"], "port": port_of(item), "slots": nodes.slots_total(item),
-            "controllable": bool(service.get("installed")), "autostart": bool(service.get("autostart")),
+            "registered": bool(service.get("installed")), "controllable": bool(service.get("installed") and service.get("operable")),
+            "autostart": bool(service.get("autostart")),
             # 常駐に登録していない（手で動かしている）ときは、健康確認の結果で見る
             "loaded": bool(service.get("running")) if service.get("installed") else nodes.is_available(item)}
 
@@ -162,7 +163,7 @@ async def set_running(alias: str, running: bool) -> None:
     if item is None or item["alias"] != alias:
         raise SplashError("この Splash のモデルは登録されていません")
     if not item["controllable"]:
-        raise SplashError("自動起動に登録していない Splash は、ここから起動・停止できません")
+        raise SplashError("この環境からは Splash を起動・停止できません（自動起動に登録していないか、ControlDeck が隔離した環境で動いています）")
     ok, error = await asyncio.to_thread(host.login_service_run, SERVICE, running)
     if not ok:
         raise SplashError(error or "Splash を操作できませんでした")
@@ -184,7 +185,7 @@ async def set_running(alias: str, running: bool) -> None:
 
 async def set_autostart(enabled: bool) -> None:
     item = await asyncio.to_thread(model)
-    if item is None or not item["controllable"]:
+    if item is None or not item["registered"]:
         raise SplashError("自動起動に登録していない Splash です")
     ok, error = await asyncio.to_thread(host.login_service_autostart, SERVICE, enabled)
     if not ok:

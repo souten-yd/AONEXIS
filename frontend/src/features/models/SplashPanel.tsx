@@ -8,7 +8,7 @@ import { CopyText, ModelStatusSummary, SettingsGroup, Toggle } from "./formContr
 
 interface SplashDetail {
   alias: string; name: string; quantization: string; port: number; slots: number;
-  loaded: boolean; controllable: boolean; autostart: boolean; selected: boolean;
+  loaded: boolean; registered: boolean; controllable: boolean; autostart: boolean; selected: boolean;
   status: { context?: number; memory_bytes?: number; memory_limit_bytes?: number; idle_release_seconds?: number; released?: boolean };
 }
 
@@ -37,10 +37,11 @@ export function SplashDetailSheet({ onClose }: { onClose: () => void }) {
       ]} />
       <SettingsGroup title="起動と停止" description={status.idle_release_seconds
         ? `${Math.round(status.idle_release_seconds / 60)} 分使わないと、動かしたままメモリだけを空けます` : undefined}>
-        {data.controllable
+        {data.registered
           ? <Toggle label="Mac の起動と一緒に動かす" hint="ログインしたときに自動で起動します。切にしても、今動いているものは止まりません"
             value={data.autostart} disabled={save.isPending || !can("workflows.edit")} onChange={(v) => save.mutate(v)} />
-          : <p className="text-[11px] text-zinc-500">この Splash は自動起動に登録されていないため、ここから起動・停止できません。</p>}
+          : <p className="text-[11px] text-zinc-500">この Splash は自動起動に登録されていません。</p>}
+        {!data.controllable && <p className="text-[11px] text-zinc-500">今の ControlDeck の動かし方では、ここからロード・アンロードできません。</p>}
       </SettingsGroup>
     </div> : <p className="text-sm text-zinc-500">読み込み中です</p>}
   </BottomSheet>;

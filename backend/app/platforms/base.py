@@ -66,8 +66,10 @@ class HostPlatform:
         return None
 
     def login_service(self, name: str) -> dict[str, Any]:
-        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, running, pid, autostart}。"""
-        return {"installed": False, "running": False, "pid": None, "autostart": False}
+        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart}。
+
+        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。"""
+        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False}
 
     def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
         """今すぐ起動・停止する（次のログインで起動するかは変えない）。(成否, 理由)。"""

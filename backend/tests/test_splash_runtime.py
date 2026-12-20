@@ -29,7 +29,7 @@ class FakeHost:
     name, has_login_services = "macos", True
 
     def __init__(self):
-        self.state = {"installed": True, "running": True, "pid": 1, "autostart": True}
+        self.state = {"installed": True, "operable": True, "running": True, "pid": 1, "autostart": True}
         self.error = ""
 
     def login_service(self, name):
@@ -108,6 +108,11 @@ def test_models_list_load_unload_and_autostart(engine, host, admin_client):
     assert admin_client.post(path + "/load", json={}, headers=CSRF_HEADERS).status_code == 200 and host.state["running"]
     body = admin_client.put("/api/v1/models/splash", json={"autostart": False}, headers=CSRF_HEADERS).json()
     assert body["autostart"] is False and body["loaded"] is True
+    host.state["operable"] = False          # 起動し直せない環境では、止めることも受け付けない
+    with pytest.raises(provider_adapters.ProviderError, match="起動・停止できません"):
+        asyncio.run(provider_adapters.unload_model("splash", ALIAS))
+    assert host.state["running"] and splash.model()["registered"] and not splash.model()["controllable"]
+    host.state["operable"] = True
     host.error = "起動しませんでした"
     with pytest.raises(provider_adapters.ProviderError, match="起動しませんでした"):
         asyncio.run(provider_adapters.load_model("splash", ALIAS))
@@ -186,13 +191,18 @@ def test_mac_service_control_only_touches_controldeck_parts(monkeypatch, tmp_pat
 
     monkeypatch.setattr(macos, "_agent", agent)
     monkeypatch.setattr(macos, "_run", run)
+    monkeypatch.setattr(macos, "_isolated", lambda: False)
     mac = macos.MacPlatform()
-    assert mac.login_service("llm") == {"installed": True, "running": False, "pid": None, "autostart": False}
+    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": False, "pid": None, "autostart": False}
     assert mac.login_service_run("llm", True) == (True, "")
     assert calls == ["enable", "bootstrap", "disable"]        # 今だけ動かし、自動起動は切のまま
-    assert mac.login_service("llm") == {"installed": True, "running": True, "pid": 42, "autostart": False}
+    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": True, "pid": 42, "autostart": False}
     assert mac.login_service_autostart("llm", True) == (True, "") and mac.login_service("llm")["autostart"]
     assert mac.login_service_run("llm", False) == (True, "") and mac.login_service("llm")["autostart"]
+    assert mac.login_service_run("llm", True) == (True, "")
+    monkeypatch.setattr(macos, "_isolated", lambda: True)
+    assert mac.login_service_run("llm", False)[0] is False and mac.login_service("llm")["running"]
+    monkeypatch.setattr(macos, "_isolated", lambda: False)
     assert mac.login_service("other")["installed"] is False and mac.login_service_run("other", True)[0] is False
     for bad in ("../x", "com.apple.x", "", "A"):
         with pytest.raises(ValueError):

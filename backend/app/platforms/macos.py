@@ -28,6 +28,16 @@ def _run(*argv: str, timeout: float = 5.0) -> tuple[int, str]:
     return done.returncode, (done.stdout or done.stderr).decode("utf-8", "replace")
 
 
+def _isolated() -> bool:
+    """このプロセスが隔離（sandbox）の中か。中からは launchd へ登録できず、止めたものを起動し直せない。"""
+    try:
+        check = ctypes.CDLL(None).sandbox_check
+    except (OSError, AttributeError):
+        return False
+    check.restype = ctypes.c_int
+    return check(os.getpid(), None, 0) != 0
+
+
 def _agent(name: str) -> tuple[str, str, Path]:
     """(利用者の領域, 登録の名前, 設定ファイル)。"""
     if not _NAME.fullmatch(name):
@@ -98,7 +108,7 @@ class MacPlatform(HostPlatform):
         code, out = _run("/bin/launchctl", "print", f"{domain}/{label}")
         pid = re.search(r"^\tpid = (\d+)", out, re.MULTILINE) if code == 0 else None
         _, disabled = _run("/bin/launchctl", "print-disabled", domain)
-        return {"installed": True, "running": pid is not None, "pid": int(pid.group(1)) if pid else None,
+        return {"installed": True, "operable": not _isolated(), "running": pid is not None, "pid": int(pid.group(1)) if pid else None,
                 "autostart": f'"{label}" => disabled' not in disabled}
 
     def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
@@ -108,6 +118,8 @@ class MacPlatform(HostPlatform):
             return False, "自動起動に登録されていません"
         if before["running"] == running:
             return True, ""
+        if not before["operable"]:
+            return False, "ControlDeck が隔離した環境で動いているため、起動・停止できません"
         target = f"{domain}/{label}"
         if not running:
             _run("/bin/launchctl", "bootout", target, timeout=75)
