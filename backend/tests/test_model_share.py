@@ -245,7 +245,7 @@ def test_root_validation(tmp_path):
     link = tmp_path / "ln"
     link.symlink_to(ok)
     for bad in ["/", "/home", str(os.path.expanduser("~")), os.path.expanduser("~/.ssh"), "/etc", "relative/x", str(tmp_path / "nope"),
-                str(link), "/data1tb/ControlDeck/wt-modelshare/config", str(settings.settings_path().parent.parent)]:
+                str(link), str(settings.settings_path().parent), str(settings.settings_path().parent.parent)]:
         with pytest.raises(ValueError):
             policy.validate_root(bad)
 

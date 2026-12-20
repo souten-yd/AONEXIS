@@ -37,6 +37,10 @@ export interface InferenceNode {
   latency_ms: number | null;
   p95_ms?: number | null;
   loaded?: string[] | null;
+  /** モデルの取得中の進み具合（代理 0.7.0〜の /status の fetch。順番待ちも作業も無ければ null）。 */
+  fetch?: NodeFetchStatus | null;
+  /** 使いたいモデルをどのノードも持たないとき、共有から取らせてよいか（既定は取らない）。 */
+  auto_fetch?: boolean;
   switching?: boolean;
   /** ノードの GPU（node-agent と ControlDeck の /node が同じ語で返す。計測が無い機械は各値が null・ノード自体が古いと null）。 */
   gpu?: NodeGpu | null;
@@ -178,6 +182,35 @@ export const rollbackNodeAgent = (id: string) => api(`/inference-nodes/${nid(id)
 export const fetchNodeModels = (id: string) => api<NodeAgentModels>(`/inference-nodes/${nid(id)}/agent/models`);
 export const nodeModelOp = (id: string, op: "add" | "remove" | "load" | "unload", json: NodeModelBody) =>
   api(`/inference-nodes/${nid(id)}/agent/models/${op}`, { method: "POST", json });
+
+// ---- モデルの取得と保存（ControlDeckNode 0.7.0。推論 PC の model-share から取る）----
+export interface NodeFetchStatus {
+  queued: number; running: boolean; state?: string | null; target?: string | null; bytes_done?: number | null; bytes_total?: number | null;
+  speed_bps?: number | null; eta_s?: number | null; paused_reason?: string | null; message?: string | null;
+}
+export interface NodeCacheItem {
+  id: string; name: string; size: number; origin: "share" | "manual"; pinned: boolean; fetched_at?: number | null; last_used_at?: number | null;
+  loaded: boolean; verified?: boolean | null; files: number; source: string;
+}
+export interface NodeCacheSettings {
+  share_url: string; max_gb: number; reserve_gb: number; auto_evict: boolean; fetch_while_gaming: boolean; gaming_limit_mbps: number; limit_mbps: number;
+}
+export interface NodeCacheState {
+  settings: NodeCacheSettings; limit_bytes: number; limit_source: "auto" | "manual"; managed_bytes: number;
+  disk: { free_bytes: number; total_bytes: number } | null; items: NodeCacheItem[];
+  queue: { id: string; root: string; paths?: string[] | null; dir?: string | null }[];
+  job: { state?: string; bytes_done?: number; bytes_total?: number; target?: string; message?: string; paused_reason?: string; error?: { code: string; message: string } };
+  history: { result: string; model?: string; message?: string; verified?: boolean }[];
+  expected_share_url: string; problems: string[]; auto_fetch: boolean; can_manage: boolean;
+}
+export interface NodeShareUnit { kind: "gguf" | "folder"; root: string; model: string; label: string; size: number; paths?: string[]; dir?: string; files: number }
+export const nodeCacheKey = (id: string) => ["inference-nodes", id, "cache"];
+export const nodeCacheRemoteKey = (id: string) => ["inference-nodes", id, "cache-remote"];
+export const fetchNodeCache = (id: string) => api<NodeCacheState>(`/inference-nodes/${nid(id)}/agent/cache`);
+export const fetchNodeCacheRemote = (id: string) => api<{ share_url: string; units: NodeShareUnit[] }>(`/inference-nodes/${nid(id)}/agent/cache/remote`);
+export const nodeCacheOp = (id: string, action: "settings" | "fetch" | "cancel" | "pin" | "remove", json: Record<string, unknown>) =>
+  api(`/inference-nodes/${nid(id)}/agent/cache/${action}`, { method: "POST", json });
+export const pushNodeShareUrl = (id: string) => api<{ ok: boolean; share_url: string; problems: string[] }>(`/inference-nodes/${nid(id)}/agent/cache/push-share-url`, { method: "POST" });
 
 // ---- 6 桁でつなぐ（2026-12-19 約束 controldeck-node-pair/1）。新しい鍵は backend のメモリに保留で持ち、画面へは来ない。 ----
 export interface PairFound {

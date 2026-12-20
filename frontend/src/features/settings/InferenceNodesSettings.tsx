@@ -10,6 +10,7 @@ import {
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
 import { NodePairing } from "./NodePairing";
+import { NodeFetchLine } from "./NodeCache";
 import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
 import { HomeHubSettings, WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
@@ -176,6 +177,7 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
         {node.effective_trust === "external" && !isLocal && <span className="ml-1 text-amber-700 dark:text-amber-300">・守る資料には使いません</span>}
       </p>
       <NodeGpuLine gpu={node.gpu} loaded={node.loaded} />
+      <NodeFetchLine fetch={node.fetch} />
       {node.last_error && node.status !== "up" && node.status !== "waking" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
       <WakeFailure node={node} />
       {expert && !isLocal && (
