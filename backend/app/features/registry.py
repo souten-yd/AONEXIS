@@ -197,7 +197,7 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "箱の中の python3 で `from playwright.sync_api import sync_playwright` を使えるようにする（ローカルの HTML の撮影など）。"
                    "版・sha256 固定の wheel とヘッドレスのブラウザを data/tools/box-playwright へ入れ、箱へ読み取り専用で渡す（取得は約 170MB・展開後は約 400MB）。"
-                   "画面確認 ui-verify（Node の Playwright MCP）とは別で、E2E のブラウザには触れない",
+                   "画面の機械検査（control_deck.ui_check）とは別で、E2E のブラウザには触れない",
     },
     # Android SDK（コマンドライン）。OpenCode の箱で Android アプリのビルド・adb・fastboot を使うための管理領域の道具。
     # 外部（Google の公式）から取得するので、導入は利用者のボタン操作（ライセンスへの同意つき）のときだけ（自動更新にも入れない）。

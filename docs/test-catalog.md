@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 492 ファイル、5745 テスト（目的の未記入 7 ファイル）
+- backend: 493 ファイル、5746 テスト（目的の未記入 7 ファイル）
 - E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
@@ -7293,6 +7293,12 @@
 - `test_the_runtime_config_only_carries_enabled_skills`
 - `test_external_subpaths_exist_in_the_pinned_tree` — 取り出す場所を間違えると、導入そのものが失敗する。
 
+### backend/tests/test_skills_ledger_write_race.py
+
+目的: 技能の台帳の JSON は、同時に書いても落ちない。 目的: 2 つの要求が同じ名前の一時ファイル（ledger-cache.json.tmp）を使い、片方の os.replace が FileNotFoundError で 500 になっていた（2026-12-20 本番）。書き手ごとに一時ファイルを分ける。
+
+- `test_concurrent_writes_do_not_fail_and_leave_no_tmp`
+
 ### backend/tests/test_sly_radiance.py
 
 目的: Sly-Radiance（vLLM 改造版）のランタイム: 登録の検証・起動の引数・目録・フォルダの読み取り・共通部品との結びつき。 目的: `vllm serve` の引数が配列で組まれ（shell 不使用）、127.0.0.1 だけに待ち受け、モデル・先読みのフォルダが read-only で渡り、先読み 0 や先読みモデル無しでは speculative を付けず、量子化の切り替え・追加の環境変数が 検証を通ったものだけ渡ること。GPU の使用率が共通の VRAM の余裕を超えないこと。他のランタイム（Radiance）と 同じ扱い（載せ替え・並列の枠・ゲートウェイ・一覧）に入っていること。 根拠: 2026-11-27 利用者「Sly-Radiance を導入し、Radiance と同様のメニューや導入方法・他のランタイムと同様に利用」。 起動の引数は公式 README の Quickstart（2026-11-27 確認）。実機の起動は別に確かめる（ここは全部モック）。
@@ -9976,7 +9982,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 723・試験 6349・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 438）
+- 試験ファイル 724・試験 6350・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 439）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10069,7 +10075,7 @@
 | `self-update` | 5 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
-| `skills` | 1 | 8 |
+| `skills` | 1 | 9 |
 | `speech` | 1 | 8 |
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
