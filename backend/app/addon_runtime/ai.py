@@ -246,7 +246,7 @@ async def _complete_with_host_admission(
 ) -> tuple[str, dict[str, str] | None]:
     from app.models_mgmt import node_only
 
-    if node_only.is_on(target.model):
+    if node_only.via_nodes(target.model):
         return await _complete_via_nodes(target, runtime_request, request)
     selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
@@ -341,7 +341,7 @@ async def _stream_with_host_admission(
     """
     from app.models_mgmt import node_only
 
-    if node_only.is_on(target.model):
+    if node_only.via_nodes(target.model):
         # 別の機械のノードへは 1 回の応答として受け、1 つの塊で返す（ノードのストリームを中継する道は Add-on 用 AI には無い）
         content, proof = await _complete_via_nodes(target, runtime_request, request)
         yield RuntimeChunk("content", content)
