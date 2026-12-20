@@ -128,18 +128,25 @@ def test_orchestrator_roles_tool_and_request_roles(monkeypatch):
     out = agent_mcp._run_nexarch(agent_mcp.NEXARCH_ROLES_TOOL, {"team_id": "t0123abcd",
                                  "changes": [{"op": "add_secondary", "role": "explore", "endpoint": CLAUDE}]}, claims, perms)
     assert out["changed"] and any(r["name"] == "explore" and "Claude Code" in r["chain"][-1] for r in out["roles"])   # 司令塔は新しい CLI も可
-    assert agent_mcp.NEXARCH_ROLES_TOOL in agent_mcp.NEXARCH_ORCHESTRATOR_TOOLS and agent_mcp.NEXARCH_ROLES_TOOL not in agent_mcp.NEXARCH_TOOLS and agent_mcp.NEXARCH_ROLES_TOOL in agent_mcp.NEXARCH_MUTATING_TOOLS
+    assert agent_mcp.NEXARCH_ROLES_TOOL in agent_mcp.NEXARCH_ORCHESTRATOR_TOOLS and agent_mcp.NEXARCH_ROLES_TOOL in agent_mcp.NEXARCH_TOOLS and agent_mcp.NEXARCH_ROLES_TOOL in agent_mcp.NEXARCH_MUTATING_TOOLS
     names = {t["name"] for t in agent_mcp._nexarch_tools(None, perms, orchestrator=True)}
     assert agent_mcp.NEXARCH_ROLES_TOOL in names
     request = next(t for t in agent_mcp._nexarch_tools(None, perms, orchestrator=True) if t["name"] == agent_mcp.NEXARCH_REQUEST_TOOL)
     assert "roles" in request["inputSchema"]["properties"]
-    # 会話の鍵（司令塔でない）には道具が出ず、呼んでも 404
+    # 会話の鍵（司令塔でない）にも道具が出る（2026-12-20 利用者「AI アシスタントで全ての制御を」）。ただし利用者の確認の 2 段が要る
     plain = {t["name"] for t in agent_mcp._nexarch_tools("p1", perms)}
-    assert agent_mcp.NEXARCH_ROLES_TOOL not in plain
+    assert agent_mcp.NEXARCH_ROLES_TOOL in plain
+    chat = {"sub": "opencode:chat-1", "project_id": "p1", "actor_user_id": 1}
+    change = {"team_id": "t0123abcd", "changes": [{"op": "add_role", "role": "polish", "primary": CODEX}]}
+    before = [dict(r) for r in team["roles"]]
+    preview = agent_mcp._run_nexarch(agent_mcp.NEXARCH_ROLES_TOOL, change, chat, perms)
+    assert preview["needs_confirmation"] and preview["changes"] and team["roles"] == before   # 確認なしでは何も変えない
+    done = agent_mcp._run_nexarch(agent_mcp.NEXARCH_ROLES_TOOL, {**change, "confirmed_by_user": True}, chat, perms)
+    assert done["changed"]
     from fastapi import HTTPException
 
-    with pytest.raises(HTTPException) as exc:
-        agent_mcp._run_nexarch(agent_mcp.NEXARCH_ROLES_TOOL, {"team_id": "t0123abcd", "changes": []}, {"sub": "x", "project_id": "p1"}, perms)
+    with pytest.raises(HTTPException) as exc:        # チームの担い手の鍵は触れない
+        agent_mcp._run_nexarch(agent_mcp.NEXARCH_ROLES_TOOL, change, {"sub": "opencode:team-t0123abcd-1", "project_id": "p1"}, perms)
     assert exc.value.status_code == 404
     # 依頼の roles は create_and_start へ渡る
     got = {}
