@@ -489,6 +489,16 @@ ROUTES: tuple[Route, ...] = (
           "出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。"
           "パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。"
           "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),
+    Route("node-model-fetch", "inference_nodes", "model_files", "egress",
+          "ノードの代理（ControlDeckNode 0.7.0〜）が model-share からモデルを取りに行き、容量の上限の中で保存する（ノード → 推論 PC の model-share の GET /models.json・/files〔Range・再開〕・/sha256。"
+          "住所・設定・取得の依頼・取り消し・固定・消去は ControlDeck → 代理の POST /control/cache/*。画面は Settings › AI › 各ノード › モデルの保存と取得）",
+          ("auth", "approval", "audit", "path_check"), _o("models_mgmt/node_cache.py", "models_mgmt/nodes_api.py", "models_mgmt/node_router.py"), "llm",
+          "向きはノード → 共有（読み取りだけ・認証なしは model-share-http と同じ決定）。代理が持つのは共有の住所だけで、ゲートウェイの住所・鍵は持たない（CONTRACT.md 7 節の例外）。"
+          "住所は ControlDeck が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決めて送る（ペアのあと・住所を送り直すとき。家の中の LAN・Tailscale だけ。代理も公開の IP を断る）。"
+          "依頼・設定は主の司令塔の鍵（role=primary）だけ・監査に残す。取るのは models_dir の中だけ（.. ・リンク・絶対パスを断る）。.part へ書き、大きさと sha256（共有に計算済みがあれば）を照合してから置き換える。"
+          "ゲーム中・配信中は止める（既定。設定でゲーム中も帯域を絞って取れる）。上限を超えたら固定・使用中・手で置いた物を除き古い順に消す。作った機械の絶対パスが入った派生（台帳 #33）は取らない。"
+          "node_router は、node_only のモデルをどのノードも持たず、利用者がそのノードで「必要なら取る」（auto_fetch。既定は切）を許しているときだけ取得を頼み、503 + Retry-After + X-Model-Fetch で取得中と知らせる。"
+          "共有が出すのはモデルの重みだけ（知識・守る資料は出さない）"),
     Route("model-share-settings", "frontend", "model_files", "api",
           "モデルの共有の設定（Settings › AI › モデルの共有）: 入・切（systemd --user の start・stop）・根・除外・接続元・口・フォルダごとの公開と非公開（GET・PATCH /api/v1/model-share・POST /folders）",
           ("auth", "audit", "path_check"), ("backend/app/model_share/api.py", "backend/app/model_share/policy.py", "backend/app/model_share/settings.py"), "llm",

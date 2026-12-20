@@ -9,6 +9,7 @@ import {
   type InferenceNode, type NodeDiag, type NodeLogSource, type PowerAction, NodeOpError,
   fetchNodeDiag, fetchNodeLogs, fetchNodeModels, nodeDiagKey, nodeLogsKey, nodeModelOp, nodeModelsKey, nodesKey, powerNode, rollbackNodeAgent, updateNodeAgent,
 } from "../../api/inferenceNodes";
+import { NodeCachePanel } from "./NodeCache";
 import { settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
@@ -113,6 +114,7 @@ export function RemoteExpert({ node }: { node: InferenceNode }) {
         ? <>
             <Section title="更新と戻す"><UpdatePanel node={node} /></Section>
             <Section title="モデル"><ModelsPanel node={node} /></Section>
+            <Section title="モデルの保存と取得（共有から）"><NodeCachePanel node={node} /></Section>
           </>
         : <p className="text-xs text-amber-700 dark:text-amber-300" data-testid={`manage-disabled-${node.id}`}>更新・モデルの操作は使えません: {r.manage_reason || "この機器の鍵は主の司令塔ではありません"}</p>}
     </div>

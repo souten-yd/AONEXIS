@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import homehub, node_ops, node_pair, node_router, node_wake, nodes
+from app.models_mgmt import homehub, node_cache, node_ops, node_pair, node_router, node_wake, nodes
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/inference-nodes", tags=["inference-nodes"])
@@ -50,6 +50,7 @@ class NodePatch(BaseModel):
     on_demand: bool | None = None
     tunnel: str | None = Field(default=None, max_length=20)
     enabled: bool | None = None
+    auto_fetch: bool | None = None
     power: dict | None = None
     tls_fingerprint: str | None = Field(default=None, max_length=120)
 
@@ -218,6 +219,8 @@ async def pair_confirm(body: PairConfirm, request: Request, db: Session = Depend
                            "auto_filled": list((node.get("pair_auto") or {}).get("fields") or []),
                            "wake": (node.get("pair_auto") or {}).get("wake", "none")})      # 項目の名前だけ（MAC の値は残さない）
     await nodes.probe(node)
+    if node_ops.paired(node)[0] and nodes.can_manage(node):
+        await node_cache.push_share_url(node)       # モデルの共有の住所を渡す（失敗しても登録は成立。画面の「住所を送り直す」で再試行）
     out = nodes.view(nodes.get(node["id"]) or node)
     hub = homehub.view()           # つないだ直後の画面で「SwitchBot で起こす」の初期値にする機器（機械の名前に似た物。無ければ空）
     out["homehub_suggest"] = homehub.suggest(out["name"], hub["devices"]) if hub["connected"] else ""
@@ -399,4 +402,73 @@ async def agent_models_action(node_id: str, action: str, body: ModelArgs, reques
                         {"model": args.get("alias") or args.get("model") or "", "delete_file": bool(args.get("delete_file"))})
     if action in ("add", "remove", "load", "unload"):
         await nodes.probe(node)
+    return result
+
+
+# ---- モデルの取得と保存（ControlDeckNode 0.7.0。約束は CONTRACT.md 2.3 節。推論 PC の model-share から取る）----
+
+def _cache_error(exc: node_ops.OpsError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Node-Op-Code": exc.code or "error"})
+
+
+@router.get("/{node_id}/agent/cache")
+async def agent_cache(node_id: str, user: User = MANAGE):
+    """保存しているモデル・容量の上限・取得の進み具合・設定（代理の GET /control/cache）と、ControlDeck が決めた共有の住所。"""
+    node = await _node_or_404(node_id)
+    try:
+        st = await node_cache.state(node)
+    except node_ops.OpsError as exc:
+        raise _cache_error(exc) from exc
+    url, problems = await asyncio.to_thread(node_cache.share_url_for, node)
+    return {**st, "expected_share_url": url, "problems": problems, "auto_fetch": bool(node.get("auto_fetch")), "can_manage": nodes.can_manage(node)}
+
+
+@router.get("/{node_id}/agent/cache/remote")
+async def agent_cache_remote(node_id: str, user: User = MANAGE):
+    """代理から見た共有の一覧（取れる単位）。共有に届かなければ 502。"""
+    node = await _node_or_404(node_id)
+    try:
+        return await node_cache.remote(node)
+    except node_ops.OpsError as exc:
+        raise _cache_error(exc) from exc
+
+
+class CacheArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    share_url: str | None = Field(default=None, max_length=200)
+    max_gb: float | None = Field(default=None, ge=0, le=100000)
+    reserve_gb: float | None = Field(default=None, ge=0, le=100000)
+    auto_evict: bool | None = None
+    fetch_while_gaming: bool | None = None
+    gaming_limit_mbps: float | None = Field(default=None, ge=0, le=100000)
+    limit_mbps: float | None = Field(default=None, ge=0, le=100000)
+    root: str | None = Field(default=None, max_length=64)
+    paths: list[str] | None = Field(default=None, max_length=64)
+    dir: str | None = Field(default=None, max_length=500)
+    load: str | None = Field(default=None, max_length=128)
+    item_id: str | None = Field(default=None, max_length=32)
+    id: str | None = Field(default=None, max_length=500)
+    pinned: bool | None = None
+
+
+@router.post("/{node_id}/agent/cache/push-share-url")
+async def agent_cache_push(node_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """ControlDeck が決めた共有の住所をノードへ送り直す。"""
+    node = await _node_or_404(node_id)
+    _need_primary(node)
+    res = await node_cache.push_share_url(node)
+    audit.record(db, "inference_node.cache_share_url", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
+                 result="ok" if res["ok"] else "denied", metadata={"share_url": res.get("share_url", "")})
+    return res
+
+
+@router.post("/{node_id}/agent/cache/{action}")
+async def agent_cache_action(node_id: str, action: str, body: CacheArgs, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """settings・fetch・cancel・pin・remove（主の司令塔の鍵だけ）。住所は家の中だけ（代理が断る）。"""
+    node = await _node_or_404(node_id)
+    _need_primary(node)
+    args = body.model_dump(exclude_none=True)
+    result = await _ops(db, request, user, node, f"inference_node.cache_{action}", node_cache.act(node, action, args),
+                        {k: v for k, v in args.items() if k in ("share_url", "root", "dir", "id", "max_gb", "auto_evict", "fetch_while_gaming")})
+    await nodes.probe(node)
     return result

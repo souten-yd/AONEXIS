@@ -29,7 +29,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.models_mgmt import node_only, nodes
+from app.models_mgmt import node_cache, node_only, nodes
 
 logger = logging.getLogger("control_deck.models.node_router")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -262,7 +262,13 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
     （ゲートウェイと Add-on 用 AI が同じ入口を使う）。他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、起こすのは最後の手段。"""
     try:
         return await asyncio.to_thread(plan_sync, model, intent, confidential, data_class)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 503 and node_only.is_on(model) and not await asyncio.to_thread(nodes.nodes_serving, model):
+            # 別の機械でだけ使う設定のモデルを、どのノードも持っていない: 取ってよいノードがあれば共有から取らせて「取得中」と知らせる
+            fetching = await node_cache.ensure(model)
+            if fetching is not None:
+                raise HTTPException(status_code=503, detail=fetching["message"],
+                                    headers={"Retry-After": "30", "X-Model-Fetch": fetching["state"], "X-Model-Fetch-Node": fetching["node"]}) from exc
         asleep = await asyncio.to_thread(nodes.asleep_nodes, model)
         if not asleep or not await wake_asleep(model, asleep, confidential=confidential):
             raise

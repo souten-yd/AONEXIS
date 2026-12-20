@@ -97,6 +97,19 @@ class FakeAgent:
         return [(s["method"], s["path"].split("?")[0]) for s in self.seen]
 
 
+@pytest.fixture(autouse=True)
+def _contract_day(monkeypatch):
+    """見本の知らせ（node_agent_contract.json）は 2026-12-19 の日時。recent_alerts は 24 時間以内だけを見るので、
+    試験の時計を見本の日に固定する（日が過ぎると落ちる試験にしない）。"""
+    import time as _time
+    from types import SimpleNamespace
+
+    fixed = _time.mktime(_time.strptime("2026-12-19T12:00:00", "%Y-%m-%dT%H:%M:%S"))
+    fake = SimpleNamespace(**{k: getattr(_time, k) for k in dir(_time) if not k.startswith("__")})
+    fake.time = lambda: fixed
+    monkeypatch.setattr(node_ops, "time", fake)
+
+
 @pytest.fixture()
 def agent(mocks):  # noqa: F811
     a = FakeAgent()
