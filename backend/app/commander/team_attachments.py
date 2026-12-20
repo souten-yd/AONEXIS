@@ -173,10 +173,13 @@ def classify(raw: object) -> list[Item]:
     return items
 
 
-def require_local_for(items: list[Item], local_only: bool) -> None:
-    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。"""
+def require_closed_team(items: list[Item], local_only: bool) -> None:
+    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。
+    判定は資料の関所（access_gate.attachments_refused）。ここは断りの文を作るだけ。"""
+    from app.knowledge import access_gate
+
     bad = [i for i in items if i.protected]
-    if bad and not local_only:
+    if access_gate.attachments_refused([i.source.name for i in bad], local_only):
         raise teams.TeamError("守る資料（規格・非公開の特許など）はローカル LLM だけのチーム（local_only）にだけ渡せます: "
                               + ", ".join(i.source.name for i in bad[:3]))
 

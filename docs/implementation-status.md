@@ -9,6 +9,8 @@
 - R4: 自分の案件とアイデア（`patent_idea`）は鍵のある会話のローカルだけ。入口（`intake` の種類 idea / case・特許の画面の取り込み）が印を付ける。特許の画面・案件の判定・知識の横断は `locked_scope(True)`。
 - 地図: `LOCK_GATES` の protected-search を `knowledge-access-gate` に置き換え（関所は 5 つのまま）・Route を 4 本足した（asst-knowledge-tools・asst-memory・news-knowledge-write・wf-rag-nodes）・route-verify に知識の入口の構文木の検査（`knowledge-gate:calls`・`knowledge-gate:consumer`）。
 - 試験: `tests/test_access_gate_scenes.py`・`tests/test_caller_tier_and_locked_models.py`、`tests/test_route_map.py`。Noesis へ問うかを結果の中身で止めていた試験は、表で決まる形に直した（既定は問う。表で deny にすると止まる）。
+- 変更（同日・利用者）: `ai_use=prohibited`（規格のライセンスの判定が AI 利用を禁じた資料。本番は 0 件）は別の区分 `license_prohibited` として **ローカルにも出さず埋め込みも作らない**（R1 の prohibited は取り消し）。local_only の本・公開の規格（FAA・DoD）は入らない。
+- 判定を関所 1 か所へ（同日・利用者）: standards_license の evaluate / allowed・protection・documents.allowed_for・intake.protected_for は access_gate の中へ。route-verify に `knowledge-gate:judge`（関所の外の呼び出しを構文木で不合格）。関所の外に残るのは KNOWN_GAPS に理由つき（実行元の本人確認 chat_local・機器の会話の offline.local_target・Nexarch の Zen・Go の名前の判定）。
 - 確かめていないこと: 本番（実モデル・実データ・home_lan の実機）での通し。既存の文書の印の移行（本番で命令を流す）。Deep Research の鍵の会話への自動の鍵づけ（秘密のスコープへ入るまで）。
 
 ## 2026-12-20 OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）

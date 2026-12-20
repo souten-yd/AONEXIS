@@ -60,7 +60,7 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
         texts[ref] = evidence_material[ref][1] if ref in evidence_material else documents.document_text(ref)
         total += len(texts[doc["ref"]]) + 80
     sources = [{"label": f"D{first_label + i - 1}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
-                "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d), "book": _book_of(d)}
+                "relation": d.get("relation", "match"), "protected": access_gate.is_protected_doc(d), "book": _book_of(d)}
                for i, d in enumerate(docs, 1)]
     if total <= budget_chars:
         body = "\n\n".join(f"{_header(first_label + i - 1, d)}\n{texts[d['ref']]}" for i, d in enumerate(docs, 1))
@@ -150,7 +150,7 @@ def _build_book_lookup(ranked: list[dict], budget_chars: int, *, consumer: str, 
         left -= len(parts[-1]) + 2
         sources.append({"label": f"D{i}", "ref": doc["ref"], "title": doc["title"],
                         "collection": doc["collection"], "relation": "title",
-                        "protected": protection.is_protected_doc(doc), "book": {}})
+                        "protected": access_gate.is_protected_doc(doc), "book": {}})
         verified.append({k: v for k, v in doc.items() if k != "_book_version"})
     built = Built(preamble + "\n\n".join(parts), "outline", sources, reply_excerpts=excerpts) if parts else Built("", "empty")
     return built, verified

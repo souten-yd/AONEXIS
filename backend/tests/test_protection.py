@@ -38,7 +38,7 @@ def fresh(monkeypatch):
     storage._cache = None
     store._schema_ready.clear()
     # 接続先がローカルかは URL で決める（実機の GGUF の登録に依らない）
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:18080"))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:18080"))
     yield
     store._schema_ready.clear()
 

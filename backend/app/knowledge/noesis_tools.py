@@ -11,7 +11,7 @@
 
 守る資料（AGENTS.md「守るデータ」・案 H）: MCP の相手のモデルは分からない（cloud とみなす）ので、3 本とも **公開の区分だけ**（`confidential: false`）。
 見張り（`/watch` の一覧）・好み・調査の記録（`/research`）・金庫の分野は **出さない**（次の段で「ローカル LLM のときだけ」を作る）。`noesis_changes` は必ず物を指定して呼び、
-見張りの一覧を引かない。返す前に、行ごとに区分を見て（public 以外は落とす）`protection.is_protected_doc` を通す。ハブへは読む API だけ・LAN（hub_link.call）。
+見張りの一覧を引かない。返す前に、行ごとに区分を見て（public 以外は落とす）`access_gate.is_protected_doc` を通す。ハブへは読む API だけ・LAN（hub_link.call）。
 エラーは例外にせず `{"is_error": true, "error", "fix"}`（MCP の橋は HTTP エラーを握りつぶすので、直せる文を本文で返す）。
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ def public_row(row: dict) -> bool:
     sensitivity = str(row.get("sensitivity") or "public")
     if sensitivity != "public":
         return False
-    return not protection.is_protected_doc({"sensitivity": sensitivity, "ai_use": str(row.get("ai_use") or "allowed")})
+    return not access_gate.is_protected_doc({"sensitivity": sensitivity, "ai_use": str(row.get("ai_use") or "allowed")})
 
 
 # ---- 入力の読み取り ----

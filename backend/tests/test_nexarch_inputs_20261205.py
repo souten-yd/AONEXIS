@@ -133,8 +133,8 @@ def test_protected_blob_only_goes_to_local_only_team(env, monkeypatch):  # noqa:
     items = att.classify([str(blob)])
     assert items[0].protected
     with pytest.raises(teams.TeamError, match="local_only"):
-        att.require_local_for(items, False)
-    att.require_local_for(items, True)
+        att.require_closed_team(items, False)
+    att.require_closed_team(items, True)
     # 判定できない blob も守る側（fail-closed）
     monkeypatch.setattr(store, "blob_info", lambda sha: None)
     assert att.classify([str(blob)])[0].protected

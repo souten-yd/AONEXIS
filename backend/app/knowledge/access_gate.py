@@ -33,7 +33,7 @@ logger = logging.getLogger("control_deck.knowledge.access_gate")
 CLASSES = policy_sheet.ACCESS_CLASSES
 TIERS = caller_tier.TIERS
 ACTIONS = ("allow", "allow_and_lock", "require_lock", "deny")
-PURPOSES = ("llm_context", "vector_index", "noesis_query", "export")
+PURPOSES = ("llm_context", "vector_index", "noesis_query", "export", "store", "fts")
 LOCAL_ONLY_AI_USE = intake.LOCAL_ONLY_AI_USE
 NEED_LOCK_NOTICE = "自分の案件・アイデアの資料があります。会話に鍵をかけると検索できます"
 EXTERNAL_NOTICE = "守る資料は外部のモデルには出しません"
@@ -262,7 +262,7 @@ def facts_of(doc: Mapping) -> tuple[bool, bool]:
         return True, idea
     if policy is not None:
         return bool(policy["protected"]) or idea, idea
-    return intake.protected_for(shard, str(doc.get("sensitivity") or ""), ai_use), False
+    return protected_for(shard, str(doc.get("sensitivity") or ""), ai_use), False
 
 
 def collection_doc(name: str) -> dict:
@@ -365,3 +365,204 @@ def filter_hits(hits: Iterable[Mapping], *, tier: str, locked: bool | None = Non
 def lock_needed(docs: Iterable[Mapping]) -> bool:
     """読んだ（または返す）資料に、鍵を付けるべきもの（守る資料・案件・アイデア）があるか。"""
     return any(classify(d) != "public" for d in docs)
+
+
+# ======================================================================================================
+# 守る資料の判定の本体（旧 knowledge/protection.py から移した。protection.py は同じ名前を再公開する窓口）
+# ======================================================================================================
+REFUSAL = "規格・自分のアイデアのコレクションはローカル LLM だけで使えます"
+EXPORT_REFUSAL = ("規格・自分のアイデア（特許の分野の非公開の文書）を含むコレクションは、外へ出す書き出しができません"
+                  "（ローカルのバックアップを使ってください）")
+AUTO_LOCK_NOTICE = "保護された資料を使ったため、この会話は以後ローカル LLM 専用です"
+
+
+class ProtectedLocalOnly(Exception):
+    """守るデータを、ローカルでない接続先へ渡そうとした。実行前に断る。"""
+
+
+def protected_for(shard: str, sensitivity: str, ai_use: str) -> bool:
+    """守る資料か（外へ出さない・ローカル LLM だけ）。方針を作るとき（intake.admit）・方針の無い古い文書・資料集の単位の判定が同じ規則を使う。"""
+    if ai_use in LOCAL_ONLY_AI_USE:
+        return True
+    if shard == "standards":
+        return True
+    return shard == "patents" and sensitivity != "public"
+
+
+def is_protected_doc(doc: Mapping) -> bool:
+    """この文書を、ローカル LLM 以外へ渡してはならないか（区分が public 以外）。"""
+    return classify(doc) != "public"
+
+
+def is_noesis_vault_shard(shard_id: str) -> bool:
+    """Noesis（QNAP）の分野の名前が守る資料（金庫）か。Noesis の決まり（`_vault` で終わる・standards は常に金庫）と ControlDeck の
+    守る分野名（PROTECTED_SHARDS）。PC の写し（knowledge/noesis_replica）が、Noesis の申告が無くても金庫として扱うために使う（fail-closed）。"""
+    name = str(shard_id or "")
+    return name.endswith("_vault") or name == "standards" or name in PROTECTED_SHARDS
+
+
+# 家の中の道（Noesis）を止める理由になる「秘密」の種類。守る対象はアイデア・案件と規格だけ（2026-11-29 の定義）。
+SECRET_KINDS = ("idea", "case")
+
+
+def is_secret_doc(doc: dict) -> bool:
+    """家の中の道（Noesis への問い）を止める理由になる文書か。is_protected_doc より狭い。
+    - 守る: 規格の分野（米国政府の公開規格を除く）・特許の分野の非公開（案件・アイデア）・種類が idea / case の文書。
+    - 止める理由にしない: 購入した本などの local_only。これは中身をクラウドの LLM へ出さない印で、問いの言葉を家の Noesis へ送ることは止めない。
+      本の中身を外へ出さない守り（is_protected_doc）は変えない。
+    根拠: 2026-12-12 利用者「無駄に止めなくて良い。必要な防御のみ徹底して」。購入した本が結果にあるだけで、技術の問いの横断検索が Noesis を問わなくなっていた。"""
+    shard = shard_of(doc)
+    if shard == "standards":
+        return not is_public_us_gov_standard(doc)
+    if shard == "patents":
+        return is_protected_doc(doc)
+    policy = intake.policy_of(doc)
+    return bool(policy is not None and policy.get("kind") in SECRET_KINDS)
+
+
+def is_secret_collection(name: str) -> bool:
+    """範囲に指定された資料集が、家の中の道を止める理由になるか（規格・特許の分野の守る資料集だけ。本の資料集は数えない）。"""
+    if not name or not is_protected_collection(name):
+        return False
+    return collection_shard(str(name)) in ("standards", "patents")
+
+
+def is_public_us_gov_standard(doc: dict) -> bool:
+    """規格の分野の文書のうち、**米国政府の公開文書**（FAA の AC・Order、DoD 配布区分 A。著作権の対象でなく AI 利用も可と判定されたもの）を、Noesis の公開の分野へ送ってよいか。
+    is_protected_doc は規格の分野を常に守る側に保つ（これは変えない）。この関数は送る道（noesis_migrate の standards）だけが呼ぶ **唯一の例外**で、全部が揃うときだけ真:
+    規格の分野・区分 public・ai_use allowed・方針の protected が偽（方針あり）・入口の判定の道具が us_gov_public・判定の結果が AI 利用可で保存可・DoD は配布区分 A。足りない・壊れているものは偽（守る側）。"""
+    if shard_of(doc) != "standards" or str(doc.get("sensitivity") or "") != "public" or str(doc.get("ai_use") or "") != "allowed":
+        return False
+    policy = intake.policy_of(doc)
+    if policy is None or policy.get("protected") is not False or policy.get("sensitivity") != "public" or policy.get("ai_use") != "allowed":
+        return False
+    meta = doc.get("meta")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta or "{}")
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(meta, dict):
+        return False
+    given = meta.get("license_input") if isinstance(meta.get("license_input"), dict) else {}
+    decided = meta.get("license") if isinstance(meta.get("license"), dict) else {}
+    if given.get("instrument") != "us_gov_public" or decided.get("instrument") != "us_gov_public":
+        return False
+    if decided.get("ai_use") != "allowed" or decided.get("storage") != "shared_server" or policy.get("store_fulltext") is not True:
+        return False
+    if str(decided.get("publisher") or "") == "dod" and str(given.get("distribution") or "").strip().upper() != "A":
+        return False
+    return str(decided.get("publisher") or "") in ("faa", "dod")
+
+
+def is_protected_collection(name: str) -> bool:
+    """このコレクションの内容を LLM へ渡すとき、ローカルだけに限るか。standards の分野は常に。patents の分野は、
+    公開のコレクション（公式 API・フィードから取った公報だけを入れる patent-sources など）を除いて守る。"""
+    if not name:
+        return False
+    try:
+        ref = store.find_collection(str(name))
+    except store.KnowledgeError:
+        return False
+    if ref is None:
+        return False
+    # 種類の既定が守る側（本＝local_only）の資料集は、文書を読む前の関所（LLM を呼ぶ前の断り）でも守る側として扱う
+    return protected_for(ref.shard, ref.sensitivity, intake.KIND_AI_USE_DEFAULT.get(ref.kind, "allowed"))
+
+
+def protected_collections(names) -> list[str]:
+    return [n for n in dict.fromkeys(names or []) if is_protected_collection(n)]
+
+
+def sources_protected(sources) -> bool:
+    """知識の道具が返した出典（context.build の sources）のうち、守るデータが 1 つでもあるか。"""
+    return any(bool(s.get("protected")) or is_protected_collection(str(s.get("collection") or ""))
+               for s in sources or [] if isinstance(s, dict))
+
+
+def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
+    """書き出しを断る判定。standards の分野、または patents の分野に公開でない文書があれば True。
+    （ai_use だけが local_only の一般の文書は、利用者が自分で決めた区分なので書き出しは今までどおり）"""
+    if protected_for(ref.shard, "public", "allowed"):
+        return True      # 区分に関係なく守る分野（規格）
+    if not protected_for(ref.shard, "confidential", "allowed"):
+        return False     # 区分で決まる分野（特許）以外は、ai_use だけの文書を書き出しから除く対象にしない
+    conn = store.connect(ref.shard)
+    try:
+        return conn.execute("SELECT 1 FROM documents WHERE collection_id=? AND sensitivity!='public' LIMIT 1",
+                            (ref.id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def is_local_endpoint(base_url: str, model: str) -> bool:
+    """接続先がローカル（この PC・home_lan の手元のノード）か。判定は security/caller_tier の 1 か所。解決できない・分からないものは False（守る側）。"""
+    from app.security import caller_tier
+
+    return caller_tier.is_local_target(base_url, model)
+
+
+def require_local_endpoint(base_url: str, model: str) -> None:
+    """守るデータを渡す接続先がローカルでなければ ProtectedLocalOnly。"""
+    if not is_local_endpoint(base_url, model):
+        raise ProtectedLocalOnly(REFUSAL)
+
+
+def require_local_for(collections, base_url: str, model: str) -> None:
+    """collections のどれかが守るコレクションなら、接続先がローカルでなければ実行前に断る（ProtectedLocalOnly）。
+    守るコレクションが無ければ何もしない（今までどおり）。"""
+    if protected_collections(collections):
+        require_local_endpoint(base_url, model)
+
+
+def refuse_external_model(base_url: str, model: str) -> str:
+    """鍵の会話で選ばれたモデルが外部なら断りの理由（空なら通す）。外部の区分は caller_tier（cloud:・外部 URL・手元と確認できない機械）。
+    自分のゲートウェイの auto と、解決できない名前は断らない（ローカルの中だけで選ぶ）。"""
+    from fastapi import HTTPException
+
+    from app.models_mgmt import gateway
+    from app.models_mgmt.runtime_provider import resolve_target
+
+    reason = "守る資料を含む会話なので、外部のモデルは使えません。この PC か手元の機械（home_lan）のモデルを選んでください"
+    if str(model or "").startswith("cloud:"):
+        return reason
+    try:
+        resolved = resolve_target(base_url, model)
+    except HTTPException:
+        return ""
+    if caller_tier.tier_of_target(base_url, model) == caller_tier.EXTERNAL:
+        if not gateway.is_gateway_url(resolved[0]) or model not in ("", gateway.AUTO_MODEL):
+            return reason
+    return ""
+
+
+def attachments_refused(protected_names: list[str], local_only: bool) -> bool:
+    """Nexarch の依頼に添える資料に守る資料があるとき、閉じたチーム（local_only）でなければ断るか。呼び手＝担い手の区分は external
+    （クラウドの CLI の担い手）で、閉じたチームは担い手がすべてローカルのときだけ。"""
+    return bool(protected_names) and not local_only
+
+
+# ---- 規格のライセンスの判定（standards_license）は、この関所の中でだけ使う部品 ----
+def license_decision(record):
+    """入手経路・許諾の記録 → 保存・AI 利用の判定（standards_license.evaluate。365 日の再確認の期限を含む）。判定の窓口はここだけ。"""
+    from app.knowledge import standards_license as sl
+
+    return sl.evaluate(record)
+
+
+def license_instruments() -> dict:
+    from app.knowledge import standards_license as sl
+
+    return sl.INSTRUMENTS
+
+
+_LICENSE_OPERATION = {"store": "fulltext_store", "fts": "fulltext_search", "vector_index": "embed", "llm_context": "local_llm"}
+
+
+def decide_license(decision, purpose: str, tier: str = "local") -> bool:
+    """ライセンスの判定（license_decision の結果）が、この用途を許すか。store=本文の保存・fts=全文検索への登録・
+    vector_index=埋め込み・llm_context=LLM への受け渡し（external は cloud_llm）。取り込み・検索・LLM の「してよいか」の根拠。"""
+    from app.knowledge import standards_license as sl
+
+    op = "cloud_llm" if (purpose == "llm_context" and tier == "external") else _LICENSE_OPERATION.get(purpose)
+    return bool(op) and sl.allowed(decision, op)

@@ -1066,8 +1066,9 @@ def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), **kwa
     merged = search(mine, question, **kwargs) + search(others, question, exclude_confidential=True, **kwargs)
     # 守るデータ（規格・自分のアイデア）は、会話に結び付けたコレクションでもクラウド向けには返さない
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    merged = [m for m in merged if not protection.is_protected_doc(m)]
+    merged = [m for m in merged if not access_gate.is_protected_doc(m)]
     merged.sort(key=lambda m: -m["score"])
     return merged[:int(kwargs.get("limit", 80))]
 

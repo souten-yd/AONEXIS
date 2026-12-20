@@ -11,7 +11,7 @@ ON/OFF で持ち、よく使う分野だけ選んで置く。正本は常に Noe
 - **上限**: 大きさ（GB）を超えたら、使っていない分野（最後に読まれた・選ばれた時刻が古い順）から外す（LRU）。N 日使わない分野も外す。外した分野は選択からも消え、
   画面に「外した理由」を残す（選び直せば取り直す）。
 - **守る資料（金庫の分野）**: 選ぶときに確認が要り、Noesis の連携の鍵に vault が無いと選べない。写しの本文は **1 行ずつ暗号化**（security/crypto の Fernet）して置き、
-  読む関数は **ローカル LLM の接続先を名乗ったときだけ**返す（knowledge/protection.require_local_endpoint。名乗らない・クラウドなら ProtectedLocalOnly）。
+  読む関数は **ローカル LLM の接続先を名乗ったときだけ**返す（knowledge/access_gate.require_local_endpoint。名乗らない・クラウドなら ProtectedLocalOnly）。
 - **読み出しへのつなぎ口（N7 が使う）**: `readable_shards()`・`get_document()`・`list_documents()`。ここでは ControlDeck の読み出しを切り替えない。
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from app.config import data_dir
 from app.jsonfile import write_json
 from app.knowledge import protection
+from app.knowledge import access_gate
 from app.news import hub_link
 from app.security.crypto import decrypt_text, encrypt_text
 
@@ -129,7 +130,7 @@ def _age_days(stamp: str) -> float:
 
 
 def _shard_state(shard: str) -> dict:
-    return {"label": shard, "vault": protection.is_noesis_vault_shard(shard), "cursor": 0, "latest": 0, "docs": 0, "bytes": 0, "selected_at": _now(),
+    return {"label": shard, "vault": access_gate.is_noesis_vault_shard(shard), "cursor": 0, "latest": 0, "docs": 0, "bytes": 0, "selected_at": _now(),
             "last_used_at": "", "last_sync_at": "", "last_ok_at": "", "error": "", "over_limit": False}
 
 
@@ -152,7 +153,7 @@ def _connect(shard: str) -> sqlite3.Connection:
 def _is_vault(shard: str, state: dict | None = None) -> bool:
     """金庫か。Noesis の印・保存した印・名前の決まりのどれかが金庫なら金庫（下げない。fail-closed）。"""
     st = (state or load_state())["shards"].get(shard) or {}
-    return bool(st.get("vault")) or protection.is_noesis_vault_shard(shard)
+    return bool(st.get("vault")) or access_gate.is_noesis_vault_shard(shard)
 
 
 def _encode(vault: bool, data: dict) -> str:
@@ -228,7 +229,7 @@ def available() -> dict:
         size = None
         if isinstance(r.get("index_bytes"), int) and isinstance(r.get("body_bytes"), int):
             size = r["index_bytes"] + r["body_bytes"]
-        out.append({"id": r["id"], "label": str(r.get("label") or r["id"]), "vault": bool(r.get("vault")) or protection.is_noesis_vault_shard(r["id"]),
+        out.append({"id": r["id"], "label": str(r.get("label") or r["id"]), "vault": bool(r.get("vault")) or access_gate.is_noesis_vault_shard(r["id"]),
                     "state": str(r.get("state") or ""), "docs": r.get("docs"), "latest_seq": r.get("latest_seq"), "size_bytes": size})
     return {"vault_permitted": permitted, "shards": out}
 
@@ -288,7 +289,7 @@ def configure(patch: dict, *, confirm_vault: list[str] | None = None, confirm_de
         info = {r["id"]: r for r in listing["shards"]}
         for shard in added:
             row = info.get(shard)
-            vault = protection.is_noesis_vault_shard(shard) or bool(row and row["vault"])
+            vault = access_gate.is_noesis_vault_shard(shard) or bool(row and row["vault"])
             if row is None:
                 if vault:
                     raise ReplicaError(VAULT_HELP, 403)
@@ -481,8 +482,8 @@ def _gate(shard: str, llm_target: tuple[str, str] | None) -> bool:
     vault = _is_vault(shard)
     if vault:
         if llm_target is None:
-            raise protection.ProtectedLocalOnly(protection.REFUSAL)
-        protection.require_local_endpoint(*llm_target)
+            raise access_gate.ProtectedLocalOnly(access_gate.REFUSAL)
+        access_gate.require_local_endpoint(*llm_target)
     return vault
 
 

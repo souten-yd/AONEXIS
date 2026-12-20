@@ -608,10 +608,11 @@ def graph_db(collection: str) -> sqlite3.Connection:
 def _require_local_llm(collections, base_url: str, model: str) -> None:
     """守るコレクションを使う LLM の呼び出しは、接続先がローカルでなければ実行前に RagError で断る（knowledge/protection.py）。"""
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
     try:
-        protection.require_local_for(collections, base_url, model)
-    except protection.ProtectedLocalOnly as exc:
+        access_gate.require_local_for(collections, base_url, model)
+    except access_gate.ProtectedLocalOnly as exc:
         raise RagError(str(exc)) from exc
 
 

@@ -151,11 +151,12 @@ async def _deep_search(body: SearchBody, progress=None, *, preserve_academic_onl
     """守るコレクション（規格・自分のアイデア）を情報源にするなら、ローカルの LLM だけ（実行前に断る）。
     さらに外部の情報源は渡さず、通信の直前でも止まるよう秘密のスコープの中で動かす（knowledge/protection.py）。"""
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    if body.rag_collection and protection.is_protected_collection(body.rag_collection):
+    if body.rag_collection and access_gate.is_protected_collection(body.rag_collection):
         try:
-            protection.require_local_for([body.rag_collection], body.base_url, body.model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_for([body.rag_collection], body.base_url, body.model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         with confidential_scope():
             return await _deep_search_impl(body, progress)
@@ -316,9 +317,10 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     role_stats: dict = {}
     if await asyncio.to_thread(research_keys.flag, "dr_roles"):
         from app.knowledge import protection as _protection
+        from app.knowledge import access_gate
         from app.security import offline as _offline
 
-        local_only = bool(body.rag_collection and _protection.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
+        local_only = bool(body.rag_collection and access_gate.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
         role_models, role_notes = await asyncio.to_thread(
             research_roles.usable_roles, await asyncio.to_thread(research_keys.roles), body.base_url, body.model, local_only=local_only)
         for role, name in role_models.items():

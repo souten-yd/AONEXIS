@@ -16,6 +16,7 @@ Complete = Callable[..., Awaitable[str]]
 def usable_roles(configured: dict[str, str], base_url: str, model: str, *, local_only: bool) -> tuple[dict[str, str], list[str]]:
     """今のモデルと違う指定だけを残す。local_only のときはローカルでないものを外す。返り値は (使う役割, 外した理由)。"""
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
     out: dict[str, str] = {}
     notes: list[str] = []
@@ -23,7 +24,7 @@ def usable_roles(configured: dict[str, str], base_url: str, model: str, *, local
         name = str(configured.get(role) or "").strip()
         if not name or name == model:
             continue
-        if local_only and not protection.is_local_endpoint(base_url, name):
+        if local_only and not access_gate.is_local_endpoint(base_url, name):
             notes.append(f"{role}: {name} はローカルのモデルではないため、今のモデルを使います")
             continue
         out[role] = name

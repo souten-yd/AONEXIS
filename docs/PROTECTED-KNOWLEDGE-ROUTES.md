@@ -7,7 +7,7 @@
 
 | # | 決まり |
 |---|---|
-| R1 | ローカルの LLM（この PC と home_lan の推論の機械）は資料を無制限に引ける。`ai_use=prohibited` も含む（利用者が選んだ） |
+| R1 | ローカルの LLM（この PC と home_lan の推論の機械）は資料を無制限に引ける。**ただし規格のライセンスの判定が AI 利用を禁じた資料（`ai_use=prohibited`）は別の区分 `license_prohibited` で、ローカルにも出さない**（利用者 2026-12-20 の変更。後から契約で許されたら表で変える） |
 | R2 | 外部のモデル（`cloud:`・RunPod などの VPS・手元と確認できない機械・クラウドの CLI の担い手）は守る資料を引けない |
 | R3 | 鍵の会話は外部のモデルに切り替えられない。黙って置き換えず、選べないようにして理由を出す。送られても断る（409） |
 | R4 | 自分の特許の案件とアイデアだけは、会話に鍵があるときだけ検索できる |
@@ -22,7 +22,7 @@
 ```
 
 - **呼び手の区分**（`security/caller_tier.py`・唯一の源）: `tier_of_target(base_url, model)` は `local`（この PC のランタイム・`nodes.is_hand` の home_lan のノード）か `external`（`cloud:`・RunPod・手元と確認できない機械・外部 URL・解決できないもの）。`tier_of_actor` は人（human）・Nexarch のクラウドの CLI・MCP の外部の呼び手（external）。「ローカルか」の旧い判定（`context.is_local_model`・`protection.is_local_endpoint`・`offline._is_local`・`chat_local.registered`）はこれを呼ぶ窓口。
-- **資料の区分**（`access_gate.classify`・表は `policy_sheet.ACCESS_CLASS`）: `public`（守らない）・`protected`（規格・local_only の本・`ai_use` が local_only / prohibited・他人の未公開の特許文書）・`patent_idea`（自分の案件とアイデア。入口が `meta.policy.patent_idea` の印を付ける。種類 `idea` / `case` と、特許の画面から入れた公開でない資料）。
+- **資料の区分**（`access_gate.classify`・表は `policy_sheet.ACCESS_CLASS`）: `license_prohibited`（規格のライセンスの判定 `standards_license.evaluate` が AI 利用を禁じた資料と、利用者が資料ごとに手で付けた「AI 利用不可」）・`public`（守らない）・`protected`（規格・local_only の本・`ai_use` が local_only / prohibited・他人の未公開の特許文書）・`patent_idea`（自分の案件とアイデア。入口が `meta.policy.patent_idea` の印を付ける。種類 `idea` / `case` と、特許の画面から入れた公開でない資料）。
 - **規則の表**（`knowledge/access_rules.json`・管理者の上書きは `data/knowledge/access_rules.json`）:
 
   | 区分 | human | local | external |
@@ -30,8 +30,10 @@
   | public | allow | allow | allow |
   | protected | allow | allow_and_lock | deny |
   | patent_idea | allow | require_lock | deny |
+  | license_prohibited | allow（人が画面で読むだけ） | deny | deny |
 
-  `allow_and_lock` は出して、読んだ会話に鍵を付ける。`require_lock` は鍵のある会話だけに出す。用途（`llm_context`・`vector_index`・`noesis_query`・`export`）ごとの上書きがある（`noesis_query` は既定で全部 allow）。起動時に検査し（知らない値・欠けた列は既定へ戻して警告）、`save_override` で変えたら監査（`knowledge.access_rules.change`）に残す。表の画面は次の段。
+  `allow_and_lock` は出して、読んだ会話に鍵を付ける。`require_lock` は鍵のある会話だけに出す。用途（`llm_context`・`vector_index`・`noesis_query`・`export`・`store`・`fts`）ごとの上書き（`vector_index` も license_prohibited は deny＝埋め込みを作らない。ライセンスの判定を用途に写す `decide_license`）がある（`noesis_query` は既定で全部 allow）。起動時に検査し（知らない値・欠けた列は既定へ戻して警告）、`save_override` で変えたら監査（`knowledge.access_rules.change`）に残す。表の画面は次の段。
+- **判定は関所 1 か所**（2026-12-20 利用者「一箇所のゲートウェイにて全ての判定を行う」）: `standards_license`（`evaluate`・`allowed`・365 日の期限）は access_gate の中の部品（`license_decision`・`decide_license`）。「守る資料か・ローカルか・出してよいか」の旧い窓口（`protection.*`・`documents.allowed_for`・`intake.protected_for`）は access_gate へ移し、呼び出しは `access_gate.*` に替えた（`protection.py` は名前の再公開だけ）。外部のモデルを断る判定は `access_gate.refuse_external_model`、Nexarch の添付は `attachments_refused`、RunPod の区分の語は `class_of_name`。`route-verify` の `knowledge-gate:judge` が、関所・`caller_tier` 以外でこれらの名前を呼ぶと不合格にする。関所の外に残るもの（実行元の本人確認など）は `route_verify.KNOWN_GAPS` に理由つき。
 - **関所**（`knowledge/access_gate.py`）: `decide(doc, tier=, locked=, purpose=, bound=)` と `filter_hits(...)`。`documents.allowed_for`・`context` の `exclude_protected`・`protection.is_protected_doc`・`federated.noesis_allowed`・`noesis_tools.doc_visible`・`store.search_all`・`unified_search` の権限の段・RunPod の区分の語（`class_of_name`）・`team_attachments` の分野は、すべてこの関所を読む。
 - **鍵**（`workflows/chat_persist.py`）: 会話の `confidential_at` が唯一の鍵。`locked_scope(True)` で、会話に結び付かない本人の作業（特許の画面・案件の判定・知識の横断）は鍵のある扱いにする。守る資料を読んだら自動で鍵を付ける（既存）。
 

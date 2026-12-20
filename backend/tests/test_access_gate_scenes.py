@@ -275,3 +275,33 @@ def test_license_prohibited_is_its_own_class_denied_to_local_and_vector_index_bu
         assert access_gate.decide(doc, tier="local", locked=False).visible is True
     finally:
         access_gate.set_rules_for_test(None)
+
+
+def test_license_prohibited_only_for_the_licence_verdict_and_manual_marks(corpus):
+    """license_prohibited に入るのは、規格のライセンスの判定（standards_license.evaluate が入口 intake で決めた ai_use=prohibited）と、
+    利用者が資料ごとに手で付けた「AI 利用不可」だけ。購入した本（local_only）・公開の規格（FAA・判定で allowed）は入らない。
+    根拠: 2026-12-20 利用者「規格だけですよね？」。本番の今は prohibited が 0 件（standards は allowed 11）。"""
+    import asyncio
+
+    from app.knowledge import access_gate, intake, standards, store
+
+    standards.ensure_collection()
+    asyncio.run(standards.register(designation="ISO 26262-6:2018", title="functional safety software", instrument="purchase", text="ISO の購入品の本文 " + WORD))
+    asyncio.run(standards.register(designation="AC 20-115D", title="Airborne Software", instrument="us_gov_public", text="公開の規格の本文 " + WORD * 40))
+    conn = store.connect("standards")
+    rows = {r["title"]: dict(r) for r in conn.execute("SELECT * FROM documents")}
+    conn.close()
+    iso = next(v for k, v in rows.items() if "26262" in k or "safety" in k)
+    faa = next(v for k, v in rows.items() if "20-115" in k or "Airborne" in k)
+    assert iso["ai_use"] == "prohibited" and access_gate.classify({**iso, "shard": "standards"}) == "license_prohibited"
+    assert faa["ai_use"] == "allowed"
+    assert access_gate.classify({**faa, "shard": "standards"}) != "license_prohibited"
+    assert access_gate.decide({**faa, "shard": "standards"}, tier="local", locked=True).visible is True
+    assert access_gate.decide({**iso, "shard": "standards"}, tier="local", locked=True).visible is False
+    book = {"ai_use": "local_only", "sensitivity": "confidential", "shard": "general"}
+    assert access_gate.classify(book) == "protected"
+    assert access_gate.decide(book, tier="local", locked=False).visible is True
+    assert access_gate.classify({"ai_use": "prohibited", "sensitivity": "confidential", "shard": "general"}) == "license_prohibited"      # 手で付けた「AI 利用不可」
+    # ライセンスの判定は関所の用途で読む（本文の保存・埋め込み）
+    dec = access_gate.license_decision(__import__("app.knowledge.standards_license", fromlist=["x"]).LicenseRecord("ISO 26262-6:2018", "purchase"))
+    assert access_gate.decide_license(dec, "vector_index") is False

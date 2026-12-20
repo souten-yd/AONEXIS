@@ -121,7 +121,7 @@ def test_roles_route_calls_to_the_chosen_models_and_fall_back():
 def test_usable_roles_drop_non_local_for_protected(monkeypatch):
     from app.knowledge import protection
 
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda base, model: model.startswith("local"))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda base, model: model.startswith("local"))
     cfg = {"search": "local-fast", "extract": "cloud:x", "verify": "", "write": "main"}
     ok, notes = research_roles.usable_roles(cfg, "http://gw/v1", "main", local_only=True)
     assert ok == {"search": "local-fast"} and len(notes) == 1 and "extract" in notes[0]

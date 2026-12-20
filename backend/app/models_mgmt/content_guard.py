@@ -3,7 +3,7 @@
 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」。呼び出し側の機密の印（ヘッダ）に頼らず、どの道から来た要求でも、
 本文に守るデータの文章が写されていれば止める。AI の判断・指示文には頼らない。
 
-- 守るデータ: 知識の文書のうち `protection.is_protected_doc` に当たるもの（patents の分野の非公開・standards の分野・
+- 守るデータ: 知識の文書のうち `access_gate.is_protected_doc` に当たるもの（patents の分野の非公開・standards の分野・
   ai_use が local_only / prohibited）の本文と、`app/patents/` の案件（請求項・ヒアリング・課題・解決手段・効果・実施形態・メモ）。
   公開の文書・API から取った公報は対象外（誤検知を避ける）。`knowledge/protection.py` が main に入るまでは同じ規則を `_protected` に写している。
 - 指紋: 本文を patents/egress.py と同じ正規化（judge._flat: NFKC・小文字・空白と句読点を除く）で平らにし、連続 N 文字の窓の
@@ -319,11 +319,12 @@ def _protected(doc: dict, shard: str) -> bool:
     2026-12-18: 以前は規格の分野を丸ごと守り、公開の規格の一般句で調査が止まっていた）。購入した規格（ISO・IEC・JIS・ASTM など）・
     local_only の本・非公開の特許は今までどおり守る。"""
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
     full = {**doc, "shard": shard}
-    if not protection.is_protected_doc(full):
+    if not access_gate.is_protected_doc(full):
         return False
-    return shard != "standards" or protection.is_secret_doc(full)
+    return shard != "standards" or access_gate.is_secret_doc(full)
 
 
 # 守るか否かの判定に要る列。meta は公開の米国政府の規格の確認（ライセンスの判定結果と入力）に使う

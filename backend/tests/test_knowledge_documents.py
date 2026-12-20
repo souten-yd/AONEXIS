@@ -191,7 +191,7 @@ def test_every_write_goes_through_intake_and_standards_need_license_input(admin_
                 "knowledge/intake.py", "news/rag.py"):
             writers.append(rel)
         if re.search(r"\bsl\.evaluate\(|standards_license\.evaluate\(", text) and rel not in (
-                "knowledge/intake.py", "knowledge/standards_license.py", "knowledge/policy_sheet.py"):
+                "knowledge/access_gate.py", "knowledge/standards_license.py"):      # ライセンスの判定は資料の関所（2026-12-20）の中だけ
             judges.append(rel)
     assert writers == [] and judges == [], (writers, judges)
 

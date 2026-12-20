@@ -132,27 +132,14 @@ def serving(base_url: str, model: str) -> bool:
 
 
 def require_local_choice(base_url: str, model: str) -> tuple[str, str]:
-    """鍵の会話の送り先。外部のモデル（cloud:・外部の URL・手元と確認できない機械）を選んでいたら、置き換えずに断る（R3）。
-    選べない物（名前が解決できない）と auto は、ローカルの中だけで選ぶ（target）。"""
-    from fastapi import HTTPException
+    """鍵の会話の送り先。外部のモデルを選んでいたら、置き換えずに断る（R3）。断るかの判定は資料の関所 access_gate.refuse_external_model
+    （呼び手の区分は caller_tier）。ここは断りの例外にして、ローカルの実行元（target）を返すだけ。"""
+    from app.knowledge import access_gate
+    from app.security.offline import ExternalModelRefused
 
-    from app.models_mgmt.runtime_provider import resolve_target
-    from app.security import caller_tier
-    from app.security.offline import EXTERNAL_MODEL_REFUSAL, ExternalModelRefused
-
-    if str(model or "").startswith("cloud:"):
-        raise ExternalModelRefused(EXTERNAL_MODEL_REFUSAL)
-    try:
-        resolve_target(base_url, model)
-    except HTTPException:
-        return target(base_url, model)      # 解決できない名前は外部へ出ない。ローカルの auto へ
-    if caller_tier.tier_of_target(base_url, model) == caller_tier.EXTERNAL:
-        from app.models_mgmt import gateway
-
-        # 自分のゲートウェイの auto は、ローカルの中で選ぶ。ゲートウェイでない外部の宛先・手元でない機械は断る
-        resolved = resolve_target(base_url, model)
-        if not gateway.is_gateway_url(resolved[0]) or model not in ("", gateway.AUTO_MODEL):
-            raise ExternalModelRefused(EXTERNAL_MODEL_REFUSAL)
+    reason = access_gate.refuse_external_model(base_url, model)
+    if reason:
+        raise ExternalModelRefused(reason)
     return target(base_url, model)
 
 

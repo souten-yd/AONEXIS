@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import books, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
+from app.knowledge import access_gate, books, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, require_permissions, user_permissions
@@ -893,13 +893,13 @@ class StandardBody(DecideBody):
 @router.get("/standards")
 def list_standards(user: User = VIEW):
     return {"standards": _wrap(standards.list_standards),
-            "instruments": {k: v for k, v in sl.INSTRUMENTS.items() if k != "unknown"}}
+            "instruments": {k: v for k, v in access_gate.license_instruments().items() if k != "unknown"}}
 
 
 @router.post("/standards/decide")
 def decide(body: DecideBody, user: User = VIEW):
     """登録する前に、保存・AI 利用の判定と理由を見る（保存しない）。"""
-    if body.instrument not in sl.INSTRUMENTS:
+    if body.instrument not in access_gate.license_instruments():
         raise HTTPException(status_code=422, detail="入手経路が不正です")
     return standards.decide(body.designation, body.instrument, permission_ref=body.permission_ref,
                             reviewer=body.reviewer, reviewed_on=body.reviewed_on, storage=body.granted_storage,
@@ -911,7 +911,7 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
 
-    if body.instrument not in sl.INSTRUMENTS:
+    if body.instrument not in access_gate.license_instruments():
         raise HTTPException(status_code=422, detail="入手経路が不正です")
     pdf_path = ""
     if body.pdf_upload_id:

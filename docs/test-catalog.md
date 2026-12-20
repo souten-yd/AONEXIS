@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 485 ファイル、5650 テスト（目的の未記入 7 ファイル）
+- backend: 485 ファイル、5653 テスト（目的の未記入 7 ファイル）
 - E2E: 228 spec、595 テスト
 
 ## backend（backend/tests）
@@ -14,7 +14,7 @@
 
 - `test_human_sees_everything`
 - `test_r2_external_sees_only_public`
-- `test_r1_local_with_lock_sees_all_incl_prohibited_and_idea`
+- `test_r1_local_with_lock_sees_all_except_license_prohibited_and_includes_idea`
 - `test_r4_local_without_lock_does_not_see_patent_idea`
 - `test_r2_external_never_sees_even_with_lock`
 - `test_chat_tool_local_full_scope_reaches_protected_without_lock`
@@ -29,6 +29,8 @@
 - `test_override_file_wins_and_change_is_audited`
 - `test_intake_marks_idea_and_patents_screen_documents_and_refuses_public_idea`
 - `test_migration_marks_existing_patents_screen_documents_only_when_applied`
+- `test_license_prohibited_is_its_own_class_denied_to_local_and_vector_index_but_changeable_by_table` — ライセンスで AI 利用が禁じられた資料（ai_use=prohibited）は、ローカルにも出さず埋め込みも作らない。人は画面で読める。
+- `test_license_prohibited_only_for_the_licence_verdict_and_manual_marks` — license_prohibited に入るのは、規格のライセンスの判定（standards_license.evaluate が入口 intake で決めた ai_use=prohibited）と、
 
 ### backend/tests/test_access_management.py
 
@@ -5599,6 +5601,7 @@
 - `test_no_new_self_made_judgement_outside_the_sheet`
 - `test_public_for_noesis_is_true_only_for_public_ai_allowed_sources` — 目的: Noesis の公開の分野へ送ってよいかを、決定の読み方を自前で書かずに Decision.public_for_noesis で読む（simbench の送り込みが使う）。
 - `test_noncommercial_open_is_public_but_local_only_and_never_cloud` — 目的: 非営利に限って再利用できる公開資料（CC BY-NC-SA の公開講座など。noncommercial_open）は、区分 public・ai_use local_only・本文を持つ・Noesis の公開の分野へ可、
+- `test_idea_and_case_intake_defaults_match_the_policy_sheet` — 目的: 入口（intake）が種類 idea / case を受けるようになった（2026-12-20・自分の案件とアイデアの印）。区分・ai_use・守る資料かは判定シートと同じ。
 
 ### backend/tests/test_power_schedule.py
 
@@ -9822,7 +9825,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 713・試験 6245・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
+- 試験ファイル 713・試験 6248・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9882,7 +9885,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 58 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -9895,7 +9898,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 19 | 113 |
-| `news` | 2 | 34 |
+| `news` | 2 | 33 |
 | `nexarch` | 6 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
@@ -9903,7 +9906,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 110 |
+| `self-update` | 4 | 109 |
 | `settings` | 2 | 17 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

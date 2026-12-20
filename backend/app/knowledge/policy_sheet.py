@@ -248,7 +248,11 @@ def _inherit(f: Facts) -> tuple[str, bool]:
 
 
 def _license_decision(f: Facts) -> sl.Decision | None:
-    return sl.evaluate(f.license) if f.license is not None else None
+    if f.license is None:
+        return None
+    from app.knowledge import access_gate      # 規格のライセンスの判定は資料の関所の中の部品（判定の窓口は 1 か所）
+
+    return access_gate.license_decision(f.license)
 
 
 def _derive(f: Facts) -> dict[str, Any]:
@@ -385,8 +389,9 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
     shard = str(doc.get("shard") or "")
     level = str(doc.get("sensitivity") or "")
     ai_use = str(doc.get("ai_use") or "allowed")
-    if ai_use not in AI_USE:
-        ai_use = "prohibited"
+    unknown_ai_use = ai_use not in AI_USE
+    if unknown_ai_use:
+        ai_use = "prohibited"      # 知らない値は守る側へ倒す安全策（理由は reasons に出す）
     if level not in SENSITIVITY:
         level = "confidential"
     shard_known = shard if shard in SHARDS else ("general" if not shard else "unknown")   # 分野が分からない（空）文書は今までどおり ai_use だけで判定
@@ -394,7 +399,7 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
              "us_gov_open": False, "collection_sensitivity": "confidential", "collection_kind": ""}
     protect: dict[str, Any] = {}
     use: dict[str, Any] = {}
-    why = ["legacy"]
+    why = ["legacy"] + (["legacy-unknown-ai-use（ai_use の値が不明なため、守る側として扱います）"] if unknown_ai_use else [])
     _run(PROTECT, state, {}, protect, why)
     state["protected"] = protect.get("protected", True)
     _run(USE, state, {}, use, why)

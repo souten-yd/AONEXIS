@@ -244,6 +244,7 @@ def seed_conversations(user_id: int) -> int:
     """アシスタントの会話の見本。ふつうの会話と、守る資料を読んで鍵（秘密）になった会話。user_id の持ち物として入れる。"""
     from app.database import SessionLocal
     from app.knowledge import protection
+    from app.knowledge import access_gate
     from app.models import ChatMessage, Conversation
 
     now = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
@@ -265,7 +266,7 @@ def seed_conversations(user_id: int) -> int:
                                 confidential_at=now if locked else None))
             db.flush()
             for n, (role, content) in enumerate(messages):
-                meta = {"auto_confidential": protection.AUTO_LOCK_NOTICE} if locked and role == "assistant" else {}
+                meta = {"auto_confidential": access_gate.AUTO_LOCK_NOTICE} if locked and role == "assistant" else {}
                 db.add(ChatMessage(id=_conv_id(f"{cid}:{n}"), conversation_id=cid, role=role, content=content,
                                    status="completed", model="demo-model" if role == "assistant" else "",
                                    meta_json=json.dumps(meta, ensure_ascii=False),

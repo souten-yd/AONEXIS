@@ -6,7 +6,7 @@
 - tier_of_actor(kind): 呼び手の種類 → ``human`` | ``local`` | ``external``。
 - 資料の関所（knowledge/access_gate）は consumer（human / local / cloud）ではなくこの区分で判定する。
   旧 consumer 語彙との対応は ``tier_of_consumer``（cloud は external の旧名）。
-既存の「ローカルか」の判定（chat_local.registered・offline.is_local_endpoint・context.is_local_model・protection.is_local_endpoint・
+既存の「ローカルか」の判定（chat_local.registered・offline.is_local_endpoint・context.is_local_model・access_gate.is_local_endpoint・
 runtime_provider._hand_http）は、この関数を呼ぶ窓口にする。
 """
 from __future__ import annotations

@@ -1175,10 +1175,11 @@ async def _with_skills(system: str, config: dict, base_url: str, model: str) -> 
     if not selected:
         return system
     from app.knowledge import protection
+    from app.knowledge import access_gate
     from app.skills import serve
 
     try:
-        text = await serve.workflow_system_text(selected, local=protection.is_local_endpoint(base_url, model))
+        text = await serve.workflow_system_text(selected, local=access_gate.is_local_endpoint(base_url, model))
     except serve.ServeError as exc:
         raise NodeError(str(exc), code="SKILL_UNAVAILABLE", retryable=False) from exc
     return f"{system}\n\n{text}" if system else text
@@ -1199,10 +1200,11 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     if ctx_protected(ctx):
         # このフローは守るデータ（規格・自分のアイデア）を読んでいる。プロンプトに入りうるので、ローカルの LLM だけ
         from app.knowledge import protection
+        from app.knowledge import access_gate
 
         try:
-            protection.require_local_endpoint(base_url, model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_endpoint(base_url, model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
     try:
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
@@ -1320,10 +1322,11 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     base_url, model = resolve_target(base_url, model)
     if ctx_protected(ctx):     # 守るデータを読んだあとの埋め込み・並べ替え・判定は、ローカルの接続先だけ
         from app.knowledge import protection
+        from app.knowledge import access_gate
 
         try:
-            protection.require_local_endpoint(base_url, model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_endpoint(base_url, model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
     api_key = str(config.get("api_key") or "sk-no-key")
     timeout = max(5.0, min(float(config.get("timeout") or 120), 300.0))
@@ -1488,12 +1491,13 @@ async def _agent_call_tool(name: str, args: dict, ctx: dict) -> str:
                 for x in fed["results"][:8]) or "(結果なし)"
         if name == "rag_query":
             from app.knowledge import protection
+            from app.knowledge import access_gate
 
             endpoint = ctx.get("__llm_endpoint__")
             if endpoint is not None:   # エージェントの LLM がローカルでなければ、守るコレクションは引かせない
                 try:
-                    protection.require_local_for([str(args.get("collection", "docs") or "docs")], *endpoint)
-                except protection.ProtectedLocalOnly as exc:
+                    access_gate.require_local_for([str(args.get("collection", "docs") or "docs")], *endpoint)
+                except access_gate.ProtectedLocalOnly as exc:
                     return f"ツールエラー: {exc}"
             out = await node_rag_query({"collection": str(args.get("collection", "docs") or "docs"),
                                         "question": str(args.get("question", ""))}, ctx)
@@ -2263,8 +2267,9 @@ async def node_rag_query(config: dict, ctx: dict) -> dict:
     collection_name = str(config.get("collection", "default"))
     result = await _rag_query_run(config, question, mode, hyde, mq)
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    if protection.is_protected_collection(collection_name):
+    if access_gate.is_protected_collection(collection_name):
         # 守るデータの印。後ろの LLM ノード・エージェントはローカルだけに限る（ctx_protected）
         result = {**result, "protected": True}
     return result
