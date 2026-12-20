@@ -64,10 +64,11 @@ def _model_row(item: dict) -> dict:
 
 
 def models_section() -> list[dict]:
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, weights
 
     try:
-        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias")]
+        # 重みのファイルが無い登録は、他の機械へ「使えるモデル」として知らせない
+        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
     except Exception:  # noqa: BLE001 - 設定の破損で口を落とさない
         logger.warning("モデルの一覧が読めません", exc_info=True)
         return []

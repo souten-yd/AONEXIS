@@ -48,6 +48,7 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import HTTPException
 
+from app.models_mgmt import weights
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
 
 logger = logging.getLogger("control_deck.swap_scheduler")
@@ -91,6 +92,7 @@ class ModelInfo:
     cold_seconds: float | None = None
     recently_unloaded: bool = False
     starting: bool = False  # 起動の途中（Job・プロセス・unit が動いているが、まだ応答できない）
+    weights_missing: bool = False  # 重みのファイルが無い（載せ替え・先読みの対象にしない。weights.usable と同じ）
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,8 @@ def default_snapshot() -> Snapshot:
             except (TypeError, ValueError):
                 parallel = 1
         models[alias] = ModelInfo(alias, runtime, role, loaded, parallel, str(item.get("model_path") or ""),
-                                  warm, cold, unloaded, starting)
+                                  warm, cold, unloaded, starting,
+                                  weights_missing=not weights.usable(item))
     snap = Snapshot(models, large)
     _snapshot_cache = (now, snap)
     return snap
@@ -264,6 +267,8 @@ def weight_files(model_path: str, *, limit: int = 512) -> list[Path]:
 
 def plan_prefetch(model_path: str, available: int | None) -> tuple[list[Path], int, str]:
     """先読みするファイル・合計の大きさ・しない理由（空ならする）。"""
+    if weights.state(model_path):
+        return [], 0, "重みのファイルが見つかりません"
     files = weight_files(model_path)
     if not files:
         return [], 0, "重みのファイルが見つかりません"
@@ -406,14 +411,14 @@ class SwapScheduler:
             self._running[ticket.alias] = self._running.get(ticket.alias, 0) + 1
         ticket.fut.set_result(None)
 
-    def _fail(self, ticket: Ticket, detail: str, *, retry_after: int = 10) -> None:
+    def _fail(self, ticket: Ticket, detail: str, *, retry_after: int = 10, status: int = 503) -> None:
         if ticket in self._waiters:
             self._waiters.remove(ticket)
         if ticket.fut.done():
             return
-        logger.warning("切り替え待ちの要求に 503 を返します: model=%s 理由=%s", ticket.alias, detail)
-        ticket.fut.set_exception(HTTPException(
-            status_code=503, detail=detail, headers={"Retry-After": str(retry_after)}))
+        logger.warning("切り替え待ちの要求に %d を返します: model=%s 理由=%s", status, ticket.alias, detail)
+        headers = {"Retry-After": str(retry_after)} if status >= 500 else None
+        ticket.fut.set_exception(HTTPException(status_code=status, detail=detail, headers=headers))
 
     # ── 駆動 ─────────────────────────────────────────────
 
@@ -516,6 +521,11 @@ class SwapScheduler:
         for ticket in list(self._waiters):
             if snap.bypass(ticket.alias):
                 self._grant(ticket, count=False, needs_load=ticket.kind == "load")
+        # 重みのファイルが無いモデルは載せない（待っていた要求には理由つきの 409。載せ替えも先読みもしない）。
+        for ticket in list(self._waiters):
+            info = snap.models.get(ticket.alias)
+            if info is not None and info.weights_missing and not info.loaded:
+                self._fail(ticket, f"モデル {ticket.alias}: {weights.MISSING_MESSAGE}", status=409)
         if self._swapping is not None or not self._waiters:
             if not self._waiters:
                 self._next = None
@@ -663,7 +673,7 @@ class SwapScheduler:
     # ── 先読み ───────────────────────────────────────────
 
     def _maybe_prefetch(self, info: ModelInfo, settings: Settings) -> None:
-        if not settings.prefetch or self._prefetch_task is not None:
+        if not settings.prefetch or self._prefetch_task is not None or info.weights_missing:
             return
         now = self._clock()
         if now - self._prefetch_tried.get(info.alias, -1e18) <= WARM_WINDOW_SECONDS:
