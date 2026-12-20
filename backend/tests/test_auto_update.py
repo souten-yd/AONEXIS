@@ -40,7 +40,7 @@ def test_waits_for_the_idle_period_then_starts(env):
     assert env["started"] == []
     assert run(auto_update.tick(since, 1000.0 + 10 * 60)) is None
     assert env["started"] == [("a" * 40, {"automatic": True, "release_tag": "ControlDeck_v0.13"})]
-    assert env["notified"] == ["ControlDeck を自動更新します"]
+    assert env["notified"] == ["AONEXIS を自動更新します"]
 
 
 def test_activity_resets_the_idle_clock(env):
@@ -74,7 +74,7 @@ def test_result_is_reported_once(env, monkeypatch):
     monkeypatch.setattr(self_update, "_write_state", lambda value: saved.update(value))
     run(auto_update.report_result_once())
     run(auto_update.report_result_once())
-    assert env["notified"] == ["ControlDeck の自動更新に失敗しました"]
+    assert env["notified"] == ["AONEXIS の自動更新に失敗しました"]
     assert saved["reported"] is True
 
 
