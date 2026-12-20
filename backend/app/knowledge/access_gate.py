@@ -212,7 +212,7 @@ def save_override(table: dict, *, db=None, user=None) -> list[str]:
                for cls in CLASSES for tier in TIERS if before["rules"][cls][tier] != clean["rules"][cls][tier]]
     logger.warning("守る資料の規則の表を変えました: %s", changed or "（用途の上書きのみ）")
     if db is not None:
-        from app import audit
+        from app.audit import service as audit
 
         audit.record(db, "knowledge.access_rules.change", user=user, resource_type="knowledge", resource_id="access_rules",
                      metadata={"changed": changed, "problems": found})

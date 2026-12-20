@@ -245,13 +245,14 @@ async def _embed_batched(texts: list[str], cfg: dict, api_key: str) -> list[np.n
 async def add_document(
     collection: str, text: str, source: str, api_key: str = "",
     config_override: dict | None = None, reset: bool = False, basis: str = "source_fact",
-    strategy: str | None = None, kind: str = "document", public: bool = False,
+    strategy: str | None = None, kind: str = "document", public: bool = False, patent_idea: bool = False,
 ) -> dict:
     """文書を取り込む。コレクション設定のチャンク戦略で分割し、埋め込み+全文索引に登録する。
 
     basis: 原文の事実（source_fact）か、AI の回答（model_inference）か。AI の回答を根拠として扱わないため（計画 §10.2）。
     kind: 入口の種類（intake.KIND_RULES。会話の資料は conversation・ノードは workflow・特許文献は patent_literature）。
-    public: 公開済みの資料として登録する（区分は入口が決める。機密の資料集へは public を明示したときだけ入る）。"""
+    public: 公開済みの資料として登録する（区分は入口が決める。機密の資料集へは public を明示したときだけ入る）。
+    patent_idea: 自分の特許の案件・アイデアの資料の印（入口が meta.policy に付ける。鍵のある会話のローカルだけが検索できる）。"""
     ref = await asyncio.to_thread(_ensure, collection)
     cfg = _merged(ref.config if ref else {})
     if config_override:
@@ -260,7 +261,7 @@ async def add_document(
         await asyncio.to_thread(set_config, collection, cfg)
     try:   # 入口の判定（埋め込みの前に。規格などは license_input の無いこの口からは入れない）
         admission = await asyncio.to_thread(
-            lambda: intake.admit(collection, kind=kind, public=public))
+            lambda: intake.admit(collection, kind=kind, public=public, patent_idea=patent_idea))
     except store.KnowledgeError as exc:
         raise RagError(str(exc)) from exc
     # strategy: この文書だけの分け方（コレクションの設定は変えない）。Web の取り込みは見出しで分ける

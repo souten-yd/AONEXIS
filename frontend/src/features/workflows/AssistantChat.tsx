@@ -2202,6 +2202,11 @@ export default function AssistantChat() {
                   <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                 </div>
               )}
+              {protectedView && (
+                <span role="note" data-secret-model-reason className="mt-1 block min-w-0 break-words rounded-lg bg-zinc-100 px-2 py-1.5 text-[11px] leading-relaxed text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                  {choices?.secret_reason || "守る資料を含む会話なので、外部のモデルは使えません。この PC か手元の機械（home_lan）のモデルを選んでください"}
+                </span>
+              )}
               {externalSelected && (
                 <span role="note" className="mt-1 block rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
                   外部へ送信: 会話・添付・検索や道具の結果が {externalSelected.label.replace(/^外部｜/, "").split(" / ")[0]} へ送られます。秘密の情報を扱う会話ではローカルのモデルを選んでください。

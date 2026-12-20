@@ -187,3 +187,70 @@ def test_rule_table_override_changes_decision(corpus, tmp_path, monkeypatch):
         assert access_gate.decide({"ai_use": "local_only", "sensitivity": "confidential"}, tier="external", locked=False).visible is True
     finally:
         access_gate.set_rules_for_test(None)
+
+
+# ---- 表の検査・上書き・監査（R5） ----
+
+def test_validate_returns_defaults_and_problems_for_bad_tables():
+    from app.knowledge import access_gate
+
+    bad = {"rules": {"protected": {"external": "maybe", "local": "allow"}, "weird": {"local": "allow"}}, "purposes": {"zzz": "inherit"}}
+    table, problems = access_gate.validate(bad)
+    assert table["rules"]["protected"]["external"] == "deny" and table["rules"]["protected"]["local"] == "allow"      # 知らない値は既定へ・正しい値は採る
+    assert any("maybe" in p for p in problems) and any("weird" in p for p in problems) and any("zzz" in p for p in problems)
+    assert any("patent_idea" in p and "欠け" in p for p in problems)
+    assert access_gate.validate(None) == (access_gate.default_rules(), [])
+
+
+def test_override_file_wins_and_change_is_audited(corpus, client):
+    from app.database import SessionLocal
+    from app.knowledge import access_gate
+    from app.models import AuditLog
+
+    rules = access_gate.default_rules()
+    rules["rules"]["patent_idea"]["local"] = "allow"
+    with SessionLocal() as db:
+        problems = access_gate.save_override(rules, db=db)
+        rows = db.query(AuditLog).filter(AuditLog.action == "knowledge.access_rules.change").all()
+    try:
+        assert problems == [] and rows
+        assert access_gate.action_for("patent_idea", "local") == "allow"
+        assert _names(corpus, _search("local", locked=False)) >= {"idea"}      # 表だけで R4 が外れる
+    finally:
+        access_gate.override_path().unlink(missing_ok=True)
+        access_gate.reload()
+    assert access_gate.action_for("patent_idea", "local") == "require_lock"
+
+
+# ---- 入口が印を付ける ----
+
+def test_intake_marks_idea_and_patents_screen_documents_and_refuses_public_idea(corpus):
+    from app.knowledge import access_gate, intake, store
+
+    store.create_collection("ideas", shard="patents", kind="patent", sensitivity="confidential")
+    out = intake.intake("ideas", [store.NewChunk("新しい冷却の発想")], kind="idea", title="冷却のアイデア")
+    doc = store.connect("patents").execute("SELECT * FROM documents WHERE id=?", (out["doc_id"],)).fetchone()
+    assert access_gate.classify({**dict(doc), "shard": "patents"}) == "patent_idea" and doc["ai_use"] == "local_only"
+    out = intake.intake("ideas", [store.NewChunk("画面の文書")], kind="patent_literature", patent_idea=True, title="案件の文書")
+    doc = store.connect("patents").execute("SELECT * FROM documents WHERE id=?", (out["doc_id"],)).fetchone()
+    assert access_gate.classify({**dict(doc), "shard": "patents"}) == "patent_idea"
+    with pytest.raises(store.KnowledgeError):
+        intake.admit("ideas", kind="idea", public=True)
+
+
+def test_migration_marks_existing_patents_screen_documents_only_when_applied(corpus):
+    from app.knowledge import access_gate, patent_idea_migrate as mig, store
+
+    store.create_collection("patent-literature", shard="patents", kind="patent", sensitivity="confidential")
+    r = store.add_document("patent-literature", [store.NewChunk("古い案件の文書")], title="古い", ai_use="allowed", identifiers=[])
+    ref = f"patents:{r['doc_id']}"
+
+    def klass():
+        row = store.connect("patents").execute("SELECT * FROM documents WHERE id=?", (r["doc_id"],)).fetchone()
+        return access_gate.classify({**dict(row), "shard": "patents"})
+
+    assert klass() == "protected"
+    assert mig.run()["targets"] == 1 and klass() == "protected"          # 既定は確認だけ
+    assert mig.run(apply=True)["applied"] == 1 and klass() == "patent_idea"
+    assert mig.run(apply=True)["targets"] == 0                           # 冪等
+    assert ref not in _search("local", locked=False)

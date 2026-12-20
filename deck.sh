@@ -31,6 +31,7 @@
 #   ./deck.sh opencode-cleanup [--dry-run] [--all-stale]  使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を消す
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
+#   ./deck.sh access-gate-migrate [--apply]  既存の特許の画面の文書へ「自分の案件・アイデア」の印を付ける（既定は件数の表示だけ。冪等）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
 #   ./deck.sh git-setup  生成物の docs（目録・ルートマップ・機能マップ）のぶつかりを自動で解く git の合流の設定を登録する（clone・worktree ごとに 1 回）
 #   ./deck.sh release-check  Release の前に、新しい版のコードで更新の確認が本物の GitHub に対して通るかを読むだけで試す（失敗したら Release しない）
@@ -915,6 +916,11 @@ cmd_release_check() {
   run_dev_tool app.maintenance.release_check "$@"
 }
 
+cmd_access_gate_migrate() {
+  check_root
+  run_dev_tool app.knowledge.patent_idea_migrate "$@"
+}
+
 cmd_route_verify() {
   check_root
   run_dev_tool app.route_verify "$@"
@@ -1252,6 +1258,7 @@ case "${1:-start}" in
   ocw) shift; cmd_ocw "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
+  access-gate-migrate) shift; cmd_access_gate_migrate "$@" ;;
   git-setup) shift; cmd_git_setup "$@" ;;
   release-check) shift; cmd_release_check "$@" ;;
   dev-check) shift; cmd_dev_check "$@" ;;
