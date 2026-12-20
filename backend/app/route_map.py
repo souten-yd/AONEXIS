@@ -465,10 +465,12 @@ ROUTES: tuple[Route, ...] = (
           "kind=machine の状態の札だけ（事象の名前・ノードの名前と id・版・短い理由の符号）。守る資料・プロンプト・ログの本体は載せない。区分は public。秘密らしい値は guard で落とす。"
           "代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。段 2（板の仕事をノードが claim）は node_board.task_candidates の土台だけで未配線"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
-          "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）",
-          ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
+          "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）。用途（X-LLM-Usage・識別ヘッダ・Add-on の id）ごとの割り当て（models_mgmt/usage_placement.py。自動・この PC・機械を優先・機械だけ）は、この振り分けの候補の順番だけを変える（別の経路は作らない）",
+          ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py", "models_mgmt/usage_placement.py"), "llm",
           "守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。"
-          "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ"),
+          "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
+          "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
+          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
           "OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）",

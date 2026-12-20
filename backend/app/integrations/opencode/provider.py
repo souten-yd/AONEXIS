@@ -915,6 +915,7 @@ def _runtime_config(
     skill_context: dict | None = None,
     data_class: str = "",
     egress_gate: bool | None = None,
+    usage: str = "",
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -936,7 +937,7 @@ def _runtime_config(
         link.gate = egress_gate        # None なら設定 pod_egress_gate（全体の既定）に従う
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
-                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class)
+                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage)
     if chat_server:
         payload["_chat_server"] = True
     if extra_mcp:
@@ -986,6 +987,7 @@ def _config_payload(
     skill_ids: set[str] | None = None,
     skill_context: dict | None = None,
     data_class: str = "",
+    usage: str = "",
 ) -> dict:
     """設定の中身（書き込み前）。形は旧来の OpenCode 形式で、_v2_payload が v2 へ読み替える。
 
@@ -1012,7 +1014,9 @@ def _config_payload(
                     # OpenCodeが起こすときは投機デコード優先で常駐させる。
                     "headers": {gateway_client_header(): "opencode",
                                 # RunPod の API サーバーを担い手にするチームだけ、資料の区分を名乗る（ゲートウェイが public・open・dev の要求だけ RunPod へ振る）
-                                **({"x-control-deck-data-class": data_class} if data_class else {})},
+                                **({"x-control-deck-data-class": data_class} if data_class else {}),
+                                # 用途ごとの「どの機械で動かすか」（models_mgmt/usage_placement）。Nexarch の担い手だけ名乗る
+                                **({"x-llm-usage": usage} if usage else {})},
                 },
                 # 画像を送らせるには attachment と modalities の両方が要る。
                 # attachment だけだと OpenCode は画像を text に落として送り、モデルは

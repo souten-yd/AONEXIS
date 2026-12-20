@@ -519,6 +519,19 @@ def delete(node_id: str) -> None:
             raise NodeError("登録されていないノードです")
         if data["settings"].get("chat_main_node") == node_id:
             data["settings"]["chat_main_node"] = ""
+        placed = data["settings"].get("usage_placement")
+        if isinstance(placed, dict) and isinstance(placed.get("usages"), dict):
+            # 消した機械を指す用途の割り当ては auto（今の動き）へ戻す
+            kept = {}
+            for key, row in placed["usages"].items():
+                if not isinstance(row, dict) or row.get("node") == node_id:
+                    continue
+                if isinstance(row.get("chain"), list):
+                    row = {**row, "chain": [c for c in row["chain"] if not (isinstance(c, dict) and c.get("node") == node_id)]}
+                kept[key] = row
+            placed["usages"] = kept
+            if not placed["usages"]:
+                data["settings"].pop("usage_placement", None)
         _save(data)
     _states.pop(node_id, None)
 

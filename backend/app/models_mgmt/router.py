@@ -249,6 +249,38 @@ def put_node_only(alias: str, body: NodeOnlyBody, request: Request,
     return {"alias": alias, "enabled": body.enabled}
 
 
+class UsagePlacementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = ""                     # かんたんな指定（auto・local・prefer・only）。chain を渡すなら不要
+    node: str = ""
+    model: str = ""
+    chain: list[dict] | None = None    # 代わりの順番 [{node, model, when: [条件の id]}]
+    last: str = "auto"                 # 最後の手段（auto・local・wait・refuse）
+
+
+@router.get("/usage-placement")
+def get_usage_placement(user: User = Depends(require_permission("workflows.run"))):
+    """用途ごとの「どの機械で動かすか」の表（models_mgmt/usage_placement.py）。用途・現在の割り当て・選べる機械とそのモデル。"""
+    from app.models_mgmt import usage_placement
+
+    return usage_placement.listing()
+
+
+@router.put("/usage-placement/{usage}")
+def put_usage_placement(usage: str, body: UsagePlacementBody, request: Request,
+                        user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """用途の割り当てを書く（auto・local・prefer・only）。経路は増やさず、ゲートウェイの候補の順番だけが変わる。"""
+    from app.models_mgmt import usage_placement
+
+    try:
+        row = (usage_placement.set_chain(usage, body.chain, body.last) if body.chain is not None
+               else usage_placement.set_placement(usage, body.mode or "auto", body.node, body.model))
+    except usage_placement.PlacementError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "model.usage_placement", user=user, resource_type="usage", resource_id=usage, request=request, metadata=row)
+    return {"usage": usage, **row}
+
+
 @router.get("/providers/{provider_id}/models")
 async def provider_models(provider_id: str, user: User = Depends(require_permission("workflows.run"))):
     from app.models_mgmt import provider_adapters

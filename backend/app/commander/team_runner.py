@@ -145,7 +145,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
             job_id or f"team-{secrets.token_hex(4)}", endpoint, config_model,
             owner_user_id=owner_user_id or None, project_id=provider._managed_project_id(cwd), runtime=runtime,
             extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
-            skill_context=use_context, data_class=data_class, egress_gate=egress_gate)  # noqa: SLF001
+            skill_context=use_context, data_class=data_class, egress_gate=egress_gate, usage="nexarch")  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
