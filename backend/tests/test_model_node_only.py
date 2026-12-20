@@ -182,3 +182,40 @@ def test_addon_ai_goes_to_hand_node_with_provenance_and_waits_503_when_gaming(mo
     with pytest.raises(HTTPException) as exc:
         asyncio.run(ai._complete_via_nodes(target, req, _request()))                 # noqa: SLF001
     assert exc.value.status_code == 503 and exc.value.headers["Retry-After"]
+
+
+def test_addon_can_name_a_model_only_a_hand_node_has(mocks, monkeypatch):
+    """目的: この PC に登録が無く、手元のノードだけが持つモデル（ゲーム PC の Radiance 版）を Add-on が alias で選べ、
+    ノードへ回ること（以前は 400 で選べず、既定の選択へ落ちていた）。手元でないノードのモデルは選べない。
+    対象: file:backend/app/models_mgmt/ai_gateway.py, file:backend/app/models_mgmt/node_only.py, file:backend/app/addon_runtime/ai.py"""
+    from app.addon_runtime import ai
+    from app.models_mgmt import ai_gateway, local_llm
+    from app.models_mgmt.ai_gateway import AIModelRejected
+    from app.models_mgmt.runtime_provider import RuntimeChatRequest
+
+    monkeypatch.setattr(local_llm, "find", lambda alias: None)
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [])
+    m = mocks()
+    _register(m, "game", on_demand=True)
+    assert node_only.via_nodes("mock-m") and not node_only.is_on("mock-m")
+    assert [r["alias"] for r in ai_gateway.addon_selectable_models()] == ["mock-m"]
+    target = ai_gateway.resolve_addon_model("mock-m", "text.generate")
+    assert target.model == "mock-m" and target.gateway_managed
+    with pytest.raises(AIModelRejected):
+        ai_gateway.resolve_addon_model("nothing-here", "text.generate")
+    req = RuntimeChatRequest(base_url=target.base_url, model="mock-m", messages=[{"role": "user", "content": "hi"}],
+                             local_only=True, thinking=False, disable_thinking=True)
+    content, proof = asyncio.run(ai._complete_with_host_admission(target, req, _request()))   # noqa: SLF001
+    assert content == "from-mock" and m.hits == 1 and proof["revision_kind"] == "hand_node_v1"
+
+
+def test_addon_cannot_name_a_model_of_a_non_hand_node(mocks, monkeypatch):
+    from app.models_mgmt import ai_gateway, local_llm
+    from app.models_mgmt.ai_gateway import AIModelRejected
+
+    monkeypatch.setattr(local_llm, "find", lambda alias: None)
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [])
+    _register(mocks(), "far", trust="external", key="")
+    assert not node_only.via_nodes("mock-m") and ai_gateway.addon_selectable_models() == []
+    with pytest.raises(AIModelRejected):
+        ai_gateway.resolve_addon_model("mock-m", "text.generate")

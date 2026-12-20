@@ -44,6 +44,18 @@ def is_on(model: str) -> bool:
     return bool(model) and model in _read()
 
 
+def via_nodes(model: str) -> bool:
+    """この PC の実インスタンスを通さず、ノード（ゲートウェイの振り分け）へ回すモデルか。
+    node-only を入にした登録済みモデルに加え、この PC に登録が無く手元のノードだけが持つモデル（例: ゲーム PC の Radiance 版）。"""
+    if not model:
+        return False
+    if is_on(model):
+        return True
+    from app.models_mgmt import local_llm, nodes
+
+    return local_llm.find(model) is None and nodes.hand_serves(model)
+
+
 def aliases() -> list[str]:
     return sorted(_read())
 
