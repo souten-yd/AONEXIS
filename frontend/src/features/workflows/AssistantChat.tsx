@@ -50,7 +50,8 @@ import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatM
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
 import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
-import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
+import { ConversationTeams } from "./ConversationTeams";
+import { WaitingTeams } from "./WaitingTeams";
 import {
   PERMISSION_MODES, StopContext, mergeTool,
   type OpenCodePermission, type OpenCodeTool, type PermissionMode,
@@ -242,9 +243,10 @@ export default function AssistantChat() {
         if (!id) {
           return; // 空の下書きは送信されるまでDBへ登録しない
         }
-        const data = await api<{ conversation?: { confidential?: boolean }; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
+        const data = await api<{ conversation?: { confidential?: boolean; code_team?: boolean }; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
         if (cancelled || convIdRef.current !== id) return;
         if (!data.conversation) throw new Error("会話が見つかりません");
+        setTeamMode(!!data.conversation.code_team);
         rememberConversationLock(id, !!data.conversation.confidential);
         setKnownPrivacyId(id);
         const fetchedAt = performance.now();
@@ -356,11 +358,15 @@ export default function AssistantChat() {
   const lastCodeIndex = messages.reduce((last, m, i) => (isCodeAnswer(m) ? i : last), -1);
   const inCodeConversation = lastCodeIndex >= 0;
   const [teamMode, setTeamMode] = useState(false);
+  // ＋の Nexarch の入切は会話に持つ（別の端末で開いても同じ。2026-12-20）。会話がまだ無いうちは手元だけ、最初の送信で保存される
   const setTeamModeFor = (on: boolean) => {
     setTeamMode(on);
-    if (convId) saveTeamMode(convId, on);
+    if (convId) {
+      void api(`/chat/conversations/${convId}`, { method: "PATCH", json: { code_team: on } })
+        .catch(() => show("Nexarch の入切を保存できませんでした", "error"));
+    }
   };
-  useEffect(() => { setTeamMode(convId ? loadTeamMode(convId) : false); }, [convId]);
+  useEffect(() => { if (!convId) setTeamMode(false); }, [convId]);
   const pendingHandoff = messages.slice(lastCodeIndex + 1).some((m) => m.role === "assistant" && !m.streaming && m.content.trim());
   const conversationContext = { inCodeConversation, hasAnswers: pendingHandoff };
   const archiveWaiting = attachments.some((a) => a.kind === "archive" && a.status === "ready");
@@ -2151,6 +2157,7 @@ export default function AssistantChat() {
           >
             {confidential || (!convId && newSecret) ? <IconLock /> : <IconLockOpen />}
           </button>
+          <WaitingTeams currentConversation={convId} busy={busy} onOpen={(id) => void openConversation(id)} />
           {shell?.extras}
         </div>
         </div>

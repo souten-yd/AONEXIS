@@ -533,6 +533,15 @@ export interface TeamRoom {
   finished_at: number;
   tokens: number;
   cost_usd: number;
+  /** 作った会話（無ければ空）。会話のカードが自分の会話のチームだけを選ぶのに使う。 */
+  conversation_id: string;
+  /** 一番新しい動きの 1 行（進行の行だけ・担い手の報告は入らない）。 */
+  last: string;
+  /** 結果の要約（終わったチーム）。 */
+  summary: string;
+  can_land: boolean;
+  /** 依頼書の下書きの本文（下書きのときだけ。無ければ空）。 */
+  draft: string;
 }
 
 export interface Team {
@@ -638,8 +647,17 @@ export async function fetchTeamsSummary(): Promise<Team[]> {
   return (await api<{ teams: Team[] }>("/commander/teams?summary=true")).teams;
 }
 /** ナビの印: 人を待っているチームの数（軽い口。tmux を見ない）。 */
-export async function fetchTeamsAttention(): Promise<{ teams: number; items: { team_id: string; name: string; kind: string; count: number }[] }> {
+export interface TeamsAttention { teams: number; items: { team_id: string; name: string; kind: string; count: number; conversation_id?: string }[] }
+export async function fetchTeamsAttention(): Promise<TeamsAttention> {
   return api("/commander/teams/attention");
+}
+/** 止まった・直したい仕事を、指示つきでもう一度やらせる（AI アシスタントの nexarch_team_task redo と同じ処理）。 */
+export async function redoTask(id: string, task: number, note: string): Promise<void> {
+  await api(`${taskUrl(id, task)}/redo`, { method: "POST", json: { note } });
+}
+/** 仕事を取り下げる（nexarch_team_task drop と同じ処理）。 */
+export async function dropTask(id: string, task: number, reason = ""): Promise<void> {
+  await api(`${taskUrl(id, task)}/drop`, { method: "POST", json: { reason } });
 }
 export async function createTeam(name: string): Promise<Team> {
   return api<Team>("/commander/teams", { method: "POST", json: { name } });
