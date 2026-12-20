@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 485 ファイル、5661 テスト（目的の未記入 7 ファイル）
+- backend: 485 ファイル、5663 テスト（目的の未記入 7 ファイル）
 - E2E: 229 spec、597 テスト
 
 ## backend（backend/tests）
@@ -33,12 +33,14 @@
 - `test_license_prohibited_only_for_the_licence_verdict_and_manual_marks` — license_prohibited に入るのは、規格のライセンスの判定（standards_license.evaluate が入口 intake で決めた ai_use=prohibited）と、
 - `test_default_category_table_keeps_todays_classification` — 既定のカテゴリの表は、表にする前の判定（policy_sheet.access_class）と同じ区分を返す。
 - `test_default_categories_end_with_catch_all_and_use_known_facts`
+- `test_default_concrete_categories_equal_the_old_four_way_rule_for_every_fact_combination` — 既定の細かいカテゴリの行は、表にする前の判定（禁止→案件→守る→公開）と、事実のすべての組み合わせで同じ区分を返す。
 - `test_changing_a_category_row_changes_class_and_search` — 行の区分を変えると、区分と検索の結果が変わる（コードは変えない）。買った本（protected）を「自分の案件」にすると、鍵の無い会話では出なくなる。
 - `test_patents_private_rows_can_be_made_patent_idea_by_table` — 例（特許の公開でない資料を全部「自分の案件」にする）は、表の行を足すだけで効く。ほかの分野・区分でも同じ仕組み。
 - `test_invalid_category_tables_are_rejected_and_fall_back_to_defaults`
 - `test_unmatched_document_is_protected_not_public`
 - `test_access_rules_api_requires_admin_validates_confirms_and_audits`
 - `test_route_verify_categories_check_passes_and_catches_a_stray_reader` — route-verify の knowledge-gate:categories が、今の木で合格し、関所の外が表を読む・判定の部品を呼ぶ木では不合格になる。
+- `test_export_refusal_is_decided_by_the_category_table_and_export_purpose` — 書き出しの可否は、資料集の中の文書の区分（表）× 用途 export の表で決まる（collection_has_protected_docs）。
 
 ### backend/tests/test_access_management.py
 
@@ -9840,7 +9842,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 714・試験 6258・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 436）
+- 試験ファイル 714・試験 6260・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 53 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -333,8 +333,33 @@ def test_default_categories_end_with_catch_all_and_use_known_facts():
     from app.knowledge import access_gate
 
     rows = access_gate.default_categories()
-    assert [r["id"] for r in rows] == ["license-prohibited", "own-idea-case", "protected", "public"]
-    assert rows[-1]["when"] == {} and access_gate.validate_categories(rows)[1] == []
+    assert [r["id"] for r in rows][:3] == ["license-prohibited", "own-idea-case", "patent-screen-private"]      # ライセンスで禁止は一番上
+    assert rows[-1]["id"] == "public" and rows[-1]["when"] == {} and access_gate.validate_categories(rows)[1] == []
+    assert all(r["label"] and r["why"] for r in rows)
+
+
+def test_default_concrete_categories_equal_the_old_four_way_rule_for_every_fact_combination():
+    """既定の細かいカテゴリの行は、表にする前の判定（禁止→案件→守る→公開）と、事実のすべての組み合わせで同じ区分を返す。
+    根拠: 2026-12-20 司令塔「既定の値は今と同じ判定になるように」。行を足し・分けても、既定の動きを変えない。"""
+    import itertools
+
+    from app.knowledge import access_gate
+
+    cats = access_gate.default_categories()
+    n = 0
+    for shard, kind, coll, sens, ai, prot, idea in itertools.product(
+            ("general", "patents", "standards", "news", ""), ("", "idea", "case", "book", "patent_literature"),
+            ("patent-literature", "books", "x"), ("public", "confidential"), ("allowed", "local_only", "prohibited"),
+            (True, False), (True, False)):
+        facts = {"shard": shard, "kind": kind, "collection": coll, "sensitivity": sens, "ai_use": ai, "protected": prot, "patent_idea": idea}
+        old = "license_prohibited" if ai == "prohibited" else "patent_idea" if (idea or kind in ("idea", "case")) else "protected" if prot else "public"
+        got = access_gate.match_category(facts, cats)
+        # 種類が idea / case のとき patent_idea の事実も真になる（入口の方針が同じ）。facts_of と同じ前提で比べる
+        if kind in ("idea", "case"):
+            facts["patent_idea"] = True
+        assert got is not None and got["class"] == old, (facts, got and got["id"], old)
+        n += 1
+    assert n == 5 * 5 * 3 * 2 * 3 * 2 * 2
 
 
 def test_changing_a_category_row_changes_class_and_search(corpus):
@@ -415,8 +440,11 @@ def test_access_rules_api_requires_admin_validates_confirms_and_audits(corpus, a
     assert c.get("/api/v1/knowledge/access-rules").status_code == 200
     rep = c.get("/api/v1/knowledge/access-rules").json()
     by_id = {r["id"]: r["count"] for r in rep["categories"]}
-    assert by_id == {"license-prohibited": 1, "own-idea-case": 1, "protected": 3, "public": 1} and rep["total"] == 6
+    assert by_id["license-prohibited"] == 1 and by_id["own-idea-case"] == 1 and by_id["standards-allowed"] == 1 and by_id["books-local-only"] == 1
+    assert by_id["patents-private-other"] == 1 and by_id["general-public"] == 1 and by_id["news"] == 0 and by_id["public"] == 0      # 件数 0 の行も出る
+    assert sum(by_id.values()) == 6 and rep["total"] == 6 and len(rep["categories"]) == 14
     assert [x["id"] for x in rep["classes"]] == ["public", "protected", "patent_idea", "license_prohibited"] and rep["override"] is False
+    assert [x["label"] for x in rep["classes"]] == ["公開", "守る資料", "自分の案件", "AI 利用不可"] and all(x["hint"] for x in rep["classes"])
 
     def put(cats, **extra):
         return c.put("/api/v1/knowledge/access-rules", json={"categories": cats, **extra}, headers=CSRF_HEADERS)
@@ -429,6 +457,7 @@ def test_access_rules_api_requires_admin_validates_confirms_and_audits(corpus, a
         # 守る資料の本を公開にする（AI 利用不可は緩めない）→ 通る・件数が動く・監査
         moved = [{**r} for r in cats]
         moved.insert(0, {"id": "books-open", "label": "本", "when": {"collection": "books", "ai_use": "local_only"}, "class": "patent_idea"})
+        assert len(moved) == 15
         ok = put(moved)
         assert ok.status_code == 200, ok.text
         assert {r["id"]: r["count"] for r in ok.json()["categories"]}["books-open"] == 1 and ok.json()["override"] is True
@@ -472,3 +501,23 @@ def test_route_verify_categories_check_passes_and_catches_a_stray_reader(tmp_pat
     found = {f.check: f for f in rv.check_categories_in_gate(root)}
     assert found["knowledge-gate:categories-reader"].ok is False
     assert rv.judge_calls_outside_gate(root / "backend" / "app" / "stray.py")
+
+
+def test_export_refusal_is_decided_by_the_category_table_and_export_purpose(corpus):
+    """書き出しの可否は、資料集の中の文書の区分（表）× 用途 export の表で決まる（collection_has_protected_docs）。
+    今の動きからの変更: 一般の分野で local_only / prohibited の文書だけを含む資料集も、書き出しを断る（買った本の中身を外へ出さないため）。
+    空の規格の資料集は、文書が無いので断らない。表を変えれば結果が変わる。"""
+    from app.knowledge import access_gate, store
+
+    store.create_collection("empty-std", shard="standards", kind="standard", sensitivity="confidential")
+    refused = {name: access_gate.collection_has_protected_docs(store.find_collection(name)) for name in ("pub", "books", "mine", "others", "std", "empty-std")}
+    assert refused == {"pub": False, "books": True, "mine": True, "others": True, "std": True, "empty-std": False}
+    cats = access_gate.default_categories()
+    cats.insert(0, {"id": "books-open", "label": "本", "when": {"collection": "books"}, "class": "public"})
+    rules = access_gate.default_rules()
+    rules["categories"] = cats
+    access_gate.set_rules_for_test(rules)
+    try:
+        assert access_gate.collection_has_protected_docs(store.find_collection("books")) is False
+    finally:
+        access_gate.set_rules_for_test(None)

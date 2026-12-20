@@ -22,7 +22,6 @@ const VALUE_LABEL: Record<string, string> = {
   confidential: "非公開", public: "公開", allowed: "可", local_only: "手元の AI だけ", prohibited: "不可", true: "はい", false: "いいえ",
   general: "一般", patents: "特許", standards: "規格", news: "ニュース",
 };
-const SHORT: Record<AccessClass, string> = { public: "公開", protected: "守る資料", patent_idea: "自分の案件", license_prohibited: "AI 利用不可" };
 const CLASS_TONE: Record<AccessClass, string> = {
   public: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
   protected: "bg-sky-500/15 text-sky-800 dark:text-sky-300",
@@ -44,6 +43,7 @@ export function describeWhen(when: Record<string, AccessWhenValue>): string {
 }
 
 type Draft = AccessCategory[];
+const classLabel = (data: AccessRulesReport, id: AccessClass) => data.classes.find((c) => c.id === id)?.label ?? id;
 
 export function AccessCategories() {
   const qc = useQueryClient();
@@ -86,12 +86,20 @@ export function AccessCategories() {
 
   return (
     <SettingsCard title="資料の区分" testId="guard-categories" badge={data.override ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-normal text-amber-700 dark:text-amber-300">変更あり</span> : undefined}
-      description="資料のカテゴリごとに、どの区分として扱うかを選びます。公開は誰にでも出し、守る資料は手元の AI だけ（読んだ会話に鍵）、自分の案件は鍵のある会話の手元の AI だけ、AI 利用不可は人が画面で読むだけです。上の行から順に当てはめ、最初に当たった行が決めます。">
+      description="資料のカテゴリごとに、どの区分として扱うかを選びます。区分の意味は下の凡例のとおりです。上の行から順に当てはめ、最初に当たった行が決めます。">
       {data.problems.length > 0 && (
         <p role="status" className="mb-2 rounded-xl border border-amber-300 bg-amber-50/70 p-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
           保存された表に問題があったため、既定の表で動いています: {data.problems.join(" / ")}
         </p>
       )}
+      <dl className="mb-3 space-y-1.5 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/40" aria-label="区分の説明" data-testid="categories-legend">
+        {data.classes.map((c) => (
+          <div key={c.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <dt className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${CLASS_TONE[c.id]}`}>{c.label}</dt>
+            <dd className={`min-w-0 flex-1 basis-48 ${settingsHintClass}`}>{c.hint}</dd>
+          </div>
+        ))}
+      </dl>
       <ul className="divide-y divide-zinc-100 dark:divide-zinc-800" aria-label="資料のカテゴリと区分" data-testid="categories-list">
         {rows.map((r, i) => (
           <li key={r.id} className="py-3 first:pt-0 last:pb-0" data-category-row={r.id}>
@@ -104,7 +112,7 @@ export function AccessCategories() {
                 {expert && <p className={`mt-0.5 break-words ${settingsHintClass}`} data-category-when>{describeWhen(r.when)}</p>}
               </div>
               <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-[11px] ${CLASS_TONE[r.class]}`} data-category-badge>{SHORT[r.class]}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] ${CLASS_TONE[r.class]}`} data-category-badge>{classLabel(data, r.class)}</span>
                 <select aria-label={`${r.label || r.id}の区分`} value={r.class} onChange={(e) => setClass(r.id, e.target.value as AccessClass)} className={settingsSelectClass}>
                   {data.classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 </select>

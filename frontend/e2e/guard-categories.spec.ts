@@ -35,8 +35,12 @@ for (const width of [1280, 320]) {
     await card.scrollIntoViewIfNeeded();
     await expect(card.getByRole("heading", { name: /資料の区分/ })).toBeVisible();
     const rows = card.locator("[data-category-row]");
-    await expect(rows).toHaveCount(4);
-    await expect(rows.nth(0)).toContainText("ライセンスで AI 利用が禁じられた資料");
+    await expect(rows).toHaveCount(14);
+    await expect(rows.nth(0)).toContainText("ライセンスで AI 利用が禁じられた資料");       // ライセンスで禁止は一番上
+    await expect(card.locator("[data-category-row='news']")).toContainText("ニュース");
+    await expect(card.locator("[data-category-row='news'] [data-category-count]")).toContainText("件が当てはまります");   // 件数 0 の行も出る
+    await expect(card.getByTestId("categories-legend")).toContainText("人が画面で読むだけ");     // 区分の説明は凡例に 1 回
+    expect(await rows.nth(0).getByRole("combobox").locator("option").allTextContents()).toEqual(["公開", "守る資料", "自分の案件", "AI 利用不可"]);
     await expect(rows.nth(0).locator("[data-category-count]")).toContainText("件が当てはまります");
     await expect(card.locator("[data-category-when]")).toHaveCount(0);        // 条件はエキスパートだけ
     await expect(card.getByTestId("categories-add")).toHaveCount(0);
@@ -44,13 +48,14 @@ for (const width of [1280, 320]) {
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     await shot(page, `${width}-1-ふだん`);
 
-    // 守る資料の行を「自分の案件」へ → 保存 → 再読み込みしても残る
-    await rows.nth(2).getByRole("combobox").selectOption("patent_idea");
-    await expect(rows.nth(2).locator("[data-category-badge]")).toHaveText("自分の案件");
+    // 買った本の行を「自分の案件」へ → 保存 → 再読み込みしても残る
+    const books = card.locator("[data-category-row='books-local-only']");
+    await books.getByRole("combobox").selectOption("patent_idea");
+    await expect(books.locator("[data-category-badge]")).toHaveText("自分の案件");
     await card.getByTestId("categories-save").click();
     await expect(card.getByTestId("categories-reset")).toBeVisible();
     await page.reload();
-    await expect(page.getByTestId("guard-categories").locator("[data-category-row]").nth(2).locator("[data-category-badge]")).toHaveText("自分の案件");
+    await expect(page.getByTestId("guard-categories").locator("[data-category-row='books-local-only'] [data-category-badge]")).toHaveText("自分の案件");
     await shot(page, `${width}-2-保存後`);
 
     // AI 利用不可を緩める → 確認が出る（確認するまで保存されない）
@@ -60,7 +65,7 @@ for (const width of [1280, 320]) {
     const confirm = again.getByTestId("categories-confirm");
     await expect(confirm).toBeVisible();
     await expect(confirm).toContainText("AI 利用不可の資料の扱いを緩める変更です");
-    await expect(confirm).toContainText("が「守る資料");
+    await expect(confirm).toContainText("が「守る資料」に当たるようになります");
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     await shot(page, `${width}-3-確認`);
     await confirm.getByRole("button", { name: "やめる" }).click();
@@ -70,7 +75,7 @@ for (const width of [1280, 320]) {
 
     // 既定へ戻す
     await page.getByTestId("guard-categories").getByTestId("categories-reset").click();
-    await expect(page.getByTestId("guard-categories").locator("[data-category-row]").nth(2).locator("[data-category-badge]")).toHaveText("守る資料");
+    await expect(page.getByTestId("guard-categories").locator("[data-category-row='books-local-only'] [data-category-badge]")).toHaveText("守る資料");
     await expect(page.getByTestId("guard-categories").getByTestId("categories-reset")).toHaveCount(0);
   });
 }
@@ -90,11 +95,11 @@ test("資料の区分: エキスパートでは条件・順番・行の追加が
   await card.getByLabel("区分", { exact: true }).selectOption("public");
   await card.getByTestId("categories-add-button").click();
   const rows = card.locator("[data-category-row]");
-  await expect(rows).toHaveCount(5);
-  await expect(rows.nth(3)).toContainText("分野がニュース");        // 最後の「どれにも当たらない」行の前に入る
+  await expect(rows).toHaveCount(15);
+  await expect(rows.nth(13)).toContainText("分野がニュース");        // 最後の「どれにも当たらない」行の前に入る
   await shot(page, "1280-4-エキスパート");
   await card.getByTestId("categories-save").click();
   await expect(card.getByTestId("categories-reset")).toBeVisible();
   await card.getByTestId("categories-reset").click();
-  await expect(card.locator("[data-category-row]")).toHaveCount(4);
+  await expect(card.locator("[data-category-row]")).toHaveCount(14);
 });

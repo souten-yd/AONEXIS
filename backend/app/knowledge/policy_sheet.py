@@ -212,8 +212,11 @@ USE: tuple[Row, ...] = (
 # 4. 資料の区分（class）の名前。資料がどの区分に当たるかの表（カテゴリの表）は knowledge/access_rules.json の categories が持ち、
 #    当てはめは knowledge/access_gate.classify の 1 か所（管理者が設定で変えられる。2026-12-20 利用者）。ここは区分の名前だけ。
 ACCESS_CLASSES = ("public", "protected", "patent_idea", "license_prohibited")
-ACCESS_CLASS_LABELS = {"public": "公開（誰にでも出す）", "protected": "守る資料（ローカルだけ・読んだら鍵）",
-                       "patent_idea": "自分の案件（鍵のある会話だけ）", "license_prohibited": "AI 利用不可（人だけ）"}
+ACCESS_CLASS_LABELS = {"public": "公開", "protected": "守る資料", "patent_idea": "自分の案件", "license_prohibited": "AI 利用不可"}
+ACCESS_CLASS_HINTS = {"public": "誰にでも出す（機密の一般資料は、外部へは会話に結び付けたものだけ）",
+                      "protected": "手元の AI だけ。読んだ会話に鍵が付く。外部には出さない・書き出さない",
+                      "patent_idea": "鍵のある会話の手元の AI だけ。外部には出さない・書き出さない",
+                      "license_prohibited": "人が画面で読むだけ。手元の AI にも出さず、埋め込みも作らない"}
 IDEA_KINDS = ("idea", "case")
 
 

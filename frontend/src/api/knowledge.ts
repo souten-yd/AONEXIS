@@ -412,7 +412,7 @@ export interface AccessCategory {
   id: string; label: string; when: Record<string, AccessWhenValue>; class: AccessClass; why: string; basis: string;
 }
 export interface AccessRulesReport {
-  classes: { id: AccessClass; label: string }[];
+  classes: { id: AccessClass; label: string; hint: string }[];
   tiers: string[];
   facts: { shard: string[]; kind: string[]; sensitivity: string[]; ai_use: string[] };
   categories: (AccessCategory & { count: number })[];

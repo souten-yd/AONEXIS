@@ -382,37 +382,47 @@ def reset_override(*, db=None, user=None) -> dict:
     return report()
 
 
+def _doc_groups(shard: str, collection_id: int | None = None) -> list[tuple[dict, int]]:
+    """分野（と資料集）の文書を、判定に効く事実の組ごとにまとめた (文書の形の辞書, 件数)。ごみ箱を除く。文書を 1 件ずつ読まない。"""
+    try:
+        if not store.shard_path(shard).exists():
+            return []
+        conn = store.connect(shard)
+    except store.KnowledgeError:
+        return []
+    try:
+        groups = conn.execute(
+            "SELECT col.name AS collection, d.sensitivity AS sensitivity, d.ai_use AS ai_use, "
+            "json_extract(d.jm,'$.policy.protected') AS p_protected, json_extract(d.jm,'$.policy.kind') AS p_kind, "
+            "json_extract(d.jm,'$.policy.patent_idea') AS p_idea, json_extract(d.jm,'$.policy.sensitivity') AS p_sens, "
+            "json_extract(d.jm,'$.policy.ai_use') AS p_ai, COUNT(*) AS n "
+            "FROM (SELECT *, CASE WHEN json_valid(meta) THEN meta ELSE '{}' END AS jm FROM documents) d "
+            "JOIN collections col ON col.id=d.collection_id WHERE col.kind!='trash' "
+            + ("AND col.id=? " if collection_id is not None else "") + "GROUP BY 1,2,3,4,5,6,7,8",
+            (collection_id,) if collection_id is not None else ()).fetchall()
+    finally:
+        conn.close()
+    out: list[tuple[dict, int]] = []
+    for g in groups:
+        doc = {"shard": shard, "collection": g["collection"], "sensitivity": g["sensitivity"], "ai_use": g["ai_use"]}
+        if g["p_protected"] is not None:
+            doc["policy"] = {"protected": bool(g["p_protected"]), "kind": g["p_kind"] or "", "patent_idea": bool(g["p_idea"]),
+                             "sensitivity": g["p_sens"], "ai_use": g["p_ai"]}
+        out.append((doc, g["n"]))
+    return out
+
+
 def category_counts(categories: list | None = None) -> tuple[dict[str, int], int]:
-    """カテゴリの行ごとに「最初に当たる」資料の件数と総数（ごみ箱を除く）。文書を 1 件ずつ見ず、事実の組ごとに数えて当てはめる。"""
+    """カテゴリの行ごとに「最初に当たる」資料の件数と総数（ごみ箱を除く）。"""
     cats = rules()["categories"] if categories is None else categories
     counts = {r["id"]: 0 for r in cats}
     total = 0
     for shard in store.SHARDS:
-        try:
-            if not store.shard_path(shard).exists():
-                continue
-            conn = store.connect(shard)
-        except store.KnowledgeError:
-            continue
-        try:
-            groups = conn.execute(
-                "SELECT col.name AS collection, d.sensitivity AS sensitivity, d.ai_use AS ai_use, "
-                "json_extract(d.meta,'$.policy.protected') AS p_protected, json_extract(d.meta,'$.policy.kind') AS p_kind, "
-                "json_extract(d.meta,'$.policy.patent_idea') AS p_idea, json_extract(d.meta,'$.policy.sensitivity') AS p_sens, "
-                "json_extract(d.meta,'$.policy.ai_use') AS p_ai, COUNT(*) AS n "
-                "FROM documents d JOIN collections col ON col.id=d.collection_id WHERE col.kind!='trash' AND json_valid(d.meta) "
-                "GROUP BY 1,2,3,4,5,6,7,8").fetchall()
-        finally:
-            conn.close()
-        for g in groups:
-            doc = {"shard": shard, "collection": g["collection"], "sensitivity": g["sensitivity"], "ai_use": g["ai_use"]}
-            if g["p_protected"] is not None:
-                doc["policy"] = {"protected": bool(g["p_protected"]), "kind": g["p_kind"] or "", "patent_idea": bool(g["p_idea"]),
-                                 "sensitivity": g["p_sens"], "ai_use": g["p_ai"]}
+        for doc, n in _doc_groups(shard):
             row = match_category(category_facts(doc), cats)
-            total += g["n"]
+            total += n
             if row:
-                counts[row["id"]] += g["n"]
+                counts[row["id"]] += n
     return counts, total
 
 
@@ -420,7 +430,7 @@ def report() -> dict:
     """設定の画面が読む表の全体: 区分の名前・カテゴリの行（当てはまる件数つき）・規則の表・既定のカテゴリ・上書きの有無・検査の問題。"""
     table = rules()
     counts, total = category_counts(table["categories"])
-    return {"classes": [{"id": c, "label": policy_sheet.ACCESS_CLASS_LABELS.get(c, c)} for c in CLASSES], "tiers": list(TIERS),
+    return {"classes": [{"id": c, "label": policy_sheet.ACCESS_CLASS_LABELS.get(c, c), "hint": policy_sheet.ACCESS_CLASS_HINTS.get(c, "")} for c in CLASSES], "tiers": list(TIERS),
             "facts": {"shard": list(store.SHARDS), "kind": list(policy_sheet.KINDS), "sensitivity": list(policy_sheet.SENSITIVITY),
                       "ai_use": list(policy_sheet.AI_USE)},
             "categories": [{**r, "count": counts.get(r["id"], 0)} for r in table["categories"]], "total": total,
@@ -712,18 +722,9 @@ def sources_protected(sources) -> bool:
 
 
 def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
-    """書き出しを断る判定。standards の分野、または patents の分野に公開でない文書があれば True。
-    （ai_use だけが local_only の一般の文書は、利用者が自分で決めた区分なので書き出しは今までどおり）"""
-    if protected_for(ref.shard, "public", "allowed"):
-        return True      # 区分に関係なく守る分野（規格）
-    if not protected_for(ref.shard, "confidential", "allowed"):
-        return False     # 区分で決まる分野（特許）以外は、ai_use だけの文書を書き出しから除く対象にしない
-    conn = store.connect(ref.shard)
-    try:
-        return conn.execute("SELECT 1 FROM documents WHERE collection_id=? AND sensitivity!='public' LIMIT 1",
-                            (ref.id,)).fetchone() is not None
-    finally:
-        conn.close()
+    """書き出しを断る判定。資料集の中の文書の区分を classify（カテゴリの表）で決め、用途 export の表で外部（書き出した先）へ出せない区分
+    （守る資料・自分の案件・AI 利用不可）の文書が 1 件でもあれば True。判定は表だけが決める（2026-12-20）。"""
+    return any(action_for(classify(doc), caller_tier.EXTERNAL, "export") == "deny" for doc, _ in _doc_groups(ref.shard, ref.id))
 
 
 def is_local_endpoint(base_url: str, model: str) -> bool:
