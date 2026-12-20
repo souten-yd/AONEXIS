@@ -1388,8 +1388,8 @@ def recover_interrupted() -> int:
                 run["ended_at"] = teams._now()
                 teams.runs_close(task, "interrupted")
                 task["status"] = "todo"
-                task["resume_note"] = team_dispatch.resume_text(team, task, "ControlDeck の再起動で実行が中断されました")
-                teams._event(task, "実行が中断された（ControlDeck の再起動）", "Nexarch")
+                task["resume_note"] = team_dispatch.resume_text(team, task, "AONEXIS の再起動で実行が中断されました")
+                teams._event(task, "実行が中断された（AONEXIS の再起動）", "Nexarch")
                 count += 1
         if count:
             teams._save(all_teams)

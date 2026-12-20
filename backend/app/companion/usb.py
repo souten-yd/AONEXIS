@@ -321,7 +321,7 @@ def provision(port: str, name: str | None, key: str, taken: list[str] | None = N
     name が空（None）なら機種から自動で決める（taken は使える機器の名前。決めた名前は返事の name）。"""
     ssid, password, url = _wifi_secret()
     if not ssid or not url:
-        raise HTTPException(status_code=409, detail="先に家の Wi-Fi と ControlDeck の住所を保存してください")
+        raise HTTPException(status_code=409, detail="先に家の Wi-Fi と AONEXIS の住所を保存してください")
     found = {p.path: p for p in list_ports()}
     if port not in found:
         raise HTTPException(status_code=404, detail="その USB の機器が見つかりません")

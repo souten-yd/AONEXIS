@@ -70,7 +70,7 @@ async def _write(kind: str, args: dict, body: dict, *, thread: str = "") -> dict
 
     work = str(args.get("work") or "").strip()
     if work and not WORK_RE.match(work):
-        return error_result(f"work の形が正しくありません: {work[:40]}", "まとめの鍵は 種類:名前（pr:ControlDeck#964・branch:feat/x・team:t0001・work:任意）。1 つの開発の書き込みに同じ鍵を付けると、板で 1 つのスレッドにまとまります")
+        return error_result(f"work の形が正しくありません: {work[:40]}", "まとめの鍵は 種類:名前（pr:AONEXIS#964・branch:feat/x・team:t0001・work:任意）。1 つの開発の書き込みに同じ鍵を付けると、板で 1 つのスレッドにまとまります")
     task_uid = str(args.get("task") or "") or None
     heartbeat.touch(task_uid, args.get("token"))      # 書き込みも「生きている」印（自動の延長を続ける根拠）
     material = args.get("material") or outbox.class_of(task_uid)

@@ -82,7 +82,7 @@ def check_url(raw: Any, blocked_ports: set[int]) -> str:
         raise UiCheckRefused("手元（localhost / 127.0.0.1）の画面だけ検査できます")
     effective = port or (443 if parts.scheme == "https" else 80)
     if effective in blocked_ports:
-        raise UiCheckRefused("ControlDeck 本体の画面は開けません（開発中の画面の URL を渡してください）")
+        raise UiCheckRefused("AONEXIS 本体の画面は開けません（開発中の画面の URL を渡してください）")
     return text
 
 

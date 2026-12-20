@@ -12,7 +12,7 @@ const REPO_A = "/data/sandboxes/ws-a/work/repo";
 
 function wsProgress(name: string, extra: object = {}) {
   return {
-    name, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${name}`,
+    name, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${name}`,
     dirty: false, unpushed: 0, created_at: NOW - 3600, last_used: NOW - 300,
     repo_path: `/data/sandboxes/${name}/work/repo`, target: "controldeck", target_label: "本体",
     capabilities: ["llm", "tools", "mirror"], adopt: "pr", progress: null, ...extra,
@@ -67,7 +67,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
       if (width < 768) {
         await page.getByRole("button", { name: "Project Lab" }).click();
       }
-      // 1 つの一覧（2026-11-28）: プロジェクトの下に「ControlDeck の改修（本体の複製）」の小見出しで作業場が並ぶ
+      // 1 つの一覧（2026-11-28）: プロジェクトの下に「AONEXIS の改修（本体の複製）」の小見出しで作業場が並ぶ
       await expect(page.getByText(/ControlDeck の改修（本体の複製）/).first()).toBeVisible();
       // 一覧: 進み具合の短い印と ToDo の n/m（320px の一覧は header の Popover の中）
       const rows = width < 768
@@ -84,7 +84,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
       await expect(card).toBeVisible();
       await expect(card).toContainText("ws-a");
       await expect(card).toContainText("作業場・本体");
-      await expect(card).toContainText("元: ControlDeck 本体");
+      await expect(card).toContainText("元: AONEXIS 本体");
       await expect(page.getByTestId("workspace-progress-state")).toHaveText(/完了/);
       await expect(card).toContainText("ToDo 2/3");
       await expect(card).toContainText(/最後に動いた: /);
@@ -119,7 +119,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
       });
       await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [{ name: "app", path: "/CodeDEV/app", git: true }] } }));
       await page.route(/\/api\/v1\/opencode\/workspaces(\?.*)?$/, (route) => route.fulfill({ json: { workspaces: [
-        { name: "ws-a", source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: "sandbox/ws-a",
+        { name: "ws-a", source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: "sandbox/ws-a",
           dirty: false, unpushed: 0, created_at: NOW - 3600, last_used: NOW - 300, repo_path: REPO_A,
           target: "controldeck", target_label: "本体", capabilities: ["llm", "tools"], adopt: "pr" },
       ] } }));
@@ -141,12 +141,12 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
       // 選択の組: CodeDEV のプロジェクト（残る）と作業場（一時）が分かれる
       const groups = await select.locator("optgroup").evaluateAll((els) => els.map((el) => el.getAttribute("label")));
       expect(groups).toEqual(["CodeDEV のプロジェクト", "作業場（一時）"]);
-      await expect(select.selectOption({ label: "🧪 ws-a（ControlDeck 本体・本体）" })).resolves.toBeTruthy();
+      await expect(select.selectOption({ label: "🧪 ws-a（AONEXIS 本体・本体）" })).resolves.toBeTruthy();
       await expect(select).toHaveValue("ws:ws-a");
       // 入口は選択欄の中の「➕ 新規作成」のすぐ下（外の別のボタンは無い）。その下に optgroup
       const values = await select.locator(":scope > option").evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value));
       expect(values).toEqual(["__new__", "__ws_new__"]);
-      await expect(select.locator(":scope > option").nth(1)).toHaveText("🧪 ＋ 新しい作業場（ControlDeck を直す・試す）");
+      await expect(select.locator(":scope > option").nth(1)).toHaveText("🧪 ＋ 新しい作業場（AONEXIS を直す・試す）");
       await expect(shell.getByTestId("workspace-new-button")).toHaveCount(0);
       const selectBox = (await select.boundingBox())!;
       expect(selectBox.height).toBeGreaterThanOrEqual(36);
@@ -160,7 +160,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
 }
 
 // 目的: 作業場の「動かす」欄で、動かす → 起動を待つ → 待ち受け中（preview の iframe）→ 止める が一通りでき、
-//       320px でも崩れない。iframe は allow-same-origin なし（箱の中のアプリが ControlDeck の API に触れない）。
+//       320px でも崩れない。iframe は allow-same-origin なし（箱の中のアプリが AONEXIS の API に触れない）。
 // 根拠: ROADMAP U12。箱（podman）は動かさず API を模擬する。撮影は test-results/ に残す。
 for (const [width, height] of [[1280, 900], [320, 700]] as const) {
   test(`workspace lab runs, listens and stops (${width}px)`, async ({ page, context }) => {
@@ -191,7 +191,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
 
     await page.goto("/project-lab");
     if (width < 768) await page.getByRole("button", { name: "Project Lab" }).click();
-    // 一覧の下の「ControlDeck の改修（本体の複製）」から作業場を選ぶ（タブは 2026-11-28 に無くした）
+    // 一覧の下の「AONEXIS の改修（本体の複製）」から作業場を選ぶ（タブは 2026-11-28 に無くした）
     const rows = width < 768
       ? page.getByRole("dialog", { name: "プロジェクト" }).getByTestId("workspace-row")
       : page.getByTestId("workspace-row");

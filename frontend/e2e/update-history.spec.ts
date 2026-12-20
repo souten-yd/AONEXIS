@@ -29,10 +29,10 @@ for (const width of [320, 1280]) {
     await page.addInitScript(() => { if (!sessionStorage.getItem("cleared")) { localStorage.removeItem("control-deck-auto-update-seen"); sessionStorage.setItem("cleared", "1"); } });
 
     await page.goto("/");
-    await expect(page.getByText("ControlDeck を v0.97 に自動で更新しました")).toBeVisible();
+    await expect(page.getByText("AONEXIS を v0.97 に自動で更新しました")).toBeVisible();
     await page.reload();
     await page.waitForTimeout(1500);
-    await expect(page.getByText("ControlDeck を v0.97 に自動で更新しました")).toHaveCount(0);   // 一度だけ
+    await expect(page.getByText("AONEXIS を v0.97 に自動で更新しました")).toHaveCount(0);   // 一度だけ
 
     await page.goto("/settings/system");
     const list = page.locator("[data-update-history]");

@@ -366,7 +366,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
           {policy && (
             <fieldset disabled={busy} className="text-xs">
               <legend className="font-medium">データの扱い</legend>
-              <p className="text-[11px] leading-relaxed text-zinc-500">{p.name} がどの提供元へ回してよいか。ControlDeck がすべての要求に付けます。</p>
+              <p className="text-[11px] leading-relaxed text-zinc-500">{p.name} がどの提供元へ回してよいか。AONEXIS がすべての要求に付けます。</p>
               <div className="mt-1 space-y-1.5">
                 {POLICIES.map((o) => (
                   <label key={o.id} className={`flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 ${o.id === p.data_policy
@@ -387,8 +387,8 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
 
           {p.configured && (
             <form onSubmit={submitBudget} className="text-xs">
-              <label htmlFor={`${panelId}-budget`} className="font-medium">{hasAccount ? "ControlDeck の月の上限（USD）" : "月の上限（USD）"}</label>
-              {hasAccount && <p className="text-[11px] leading-relaxed text-zinc-500">ControlDeck が数えた使用額で送信を止める上限です。{p.name} の残高とは別に働きます。</p>}
+              <label htmlFor={`${panelId}-budget`} className="font-medium">{hasAccount ? "AONEXIS の月の上限（USD）" : "月の上限（USD）"}</label>
+              {hasAccount && <p className="text-[11px] leading-relaxed text-zinc-500">AONEXIS が数えた使用額で送信を止める上限です。{p.name} の残高とは別に働きます。</p>}
               <div className="mt-1 flex gap-2">
                 <input id={`${panelId}-budget`} type="number" inputMode="decimal" min={0} max={100000} step="any" value={budget}
                   onChange={(e) => setBudget(e.target.value)} placeholder="上限なし" className={`${field} num`} />

@@ -6,7 +6,7 @@
 
 | 問題 | 実例 |
 |---|---|
-| 失敗の放置 | ControlDeck の E2E で main でも落ちる試験が 5 件 → 直した後も 23 件以上（端末・ワークフロー・アプリの組み立て）が落ちたまま。毎回「main でも落ちるか」を手で比べていた |
+| 失敗の放置 | AONEXIS の E2E で main でも落ちる試験が 5 件 → 直した後も 23 件以上（端末・ワークフロー・アプリの組み立て）が落ちたまま。毎回「main でも落ちるか」を手で比べていた |
 | 止まった試験の放置 | pytest が 22.7 時間止まったまま。試験の補助（egress_proxy）12 本・MediaForge の試験の子 10 本・待ちの loop が 2 日残った。止める合図を無視するものもあった |
 | ポートの取り合い | 検証用インスタンスのポートが使用中で E2E が起きない（並べて走らせると毎回） |
 | 「本当に自分の変更のせいか」の判定が手作業 | 全体で落ちる → 単独で流す → main で流す、を毎回人（Claude）が行った |
@@ -25,7 +25,7 @@
 | TestRail・Kiwi TCMS（試験の管理） | 目的・評価の項目・対象を試験ごとに持ち、機能との対応表を作る | 手で書く試験の管理の画面（コードの docstring を正にする） |
 | systemd の cgroup（`systemd-run --user --scope`） | 試験の実行をまとめて囲み、終わったら子孫を全部止める（止める合図を無視するものも） | — |
 
-## 2. 作るもの（ControlDeck の中に。ほかのリポジトリも同じ道具で）
+## 2. 作るもの（AONEXIS の中に。ほかのリポジトリも同じ道具で）
 
 ### 2.1 実行の囲い（`./deck.sh tests run …`）
 - 試験（pytest・Playwright・Noesis の `hub.sh check/e2e`・MediaForge・SonicForge）を**同じ入口**から流す。リポジトリごとの差は `testharness.toml`（流し方・JUnit の出し方・成果物の置き場）に書く。
@@ -47,7 +47,7 @@
 3. 同じ誤りの指紋の失敗をまとめる（1 つの原因で 20 件落ちたら 1 行）。
 
 失敗の台帳の状態: `new`（新しい）→ `triaged`（原因が分かった・担当あり）→ `quarantined`（隔離。**期限つき・既定 7 日**）→ `fixed`（直した PR）。
-- **放置させない仕組み**: 新しい失敗・期限切れの隔離・3 日動かない失敗は ControlDeck の要対応に出す。Claude のセッションの始まりにも「直していない失敗 N 件」を出す（`docs/ISSUES.md` と同じ「Claude が責任を持って直す」の決まり）。
+- **放置させない仕組み**: 新しい失敗・期限切れの隔離・3 日動かない失敗は AONEXIS の要対応に出す。Claude のセッションの始まりにも「直していない失敗 N 件」を出す（`docs/ISSUES.md` と同じ「Claude が責任を持って直す」の決まり）。
 - **関門の判定**: マージの関門は「全部合格」ではなく「**新しく落ちた試験が 0**・揺れの新顔が 0」。前からの失敗は台帳にあり期限内なら通す（関門を形だけにしないため、期限切れの隔離があると不合格）。
 
 ### 2.4 試験の目録（目的・評価の項目・対象）
@@ -64,14 +64,14 @@
 
 ### 2.5 見る所
 - `./deck.sh tests report`（端末）: 最新の実行・新しい失敗・揺れの上位・遅い試験の上位・期限の近い隔離。
-- ControlDeck の画面（診断 → 試験）: 同じ中身。失敗を押すとログ・trace・画面写真。
+- AONEXIS の画面（診断 → 試験）: 同じ中身。失敗を押すとログ・trace・画面写真。
 - 毎日の要約を `~/ControlDeck-評価/` には書かない（台帳と画面で十分）。
 
 ## 3. 段
 
 | 段 | 中身 |
 |---|---|
-| T1 | 実行の囲い（scope・時間の上限・ポート・残り物の掃除）＋結果の台帳（JUnit の取り込み）＋`tests run/report`。ControlDeck の pytest と E2E |
+| T1 | 実行の囲い（scope・時間の上限・ポート・残り物の掃除）＋結果の台帳（JUnit の取り込み）＋`tests run/report`。AONEXIS の pytest と E2E |
 | T2 | 失敗の振り分け（流し直し・main と比べる・指紋）＋失敗の台帳＋要対応＋関門の判定 |
 | T3（済み） | 目録の形（目的・評価・対象）・対象の照合・機能との対応表・重複の候補・未記入の解消 |
 | T4（済み） | Noesis・MediaForge・SonicForge を同じ入口に（`testharness.toml`。§9）。画面は診断の「試験（台帳）」欄のまま |
@@ -85,14 +85,14 @@
 
 ## 5. 汎用の作り（2026-12-01 利用者「汎用的に使えるようにして。いろんなテストを再設計なしでできるようにして」）
 
-道具は ControlDeck に依存しない。
+道具は AONEXIS に依存しない。
 
 - **置き場**: `tools/testharness/`（Python の標準ライブラリだけ・ControlDeck の `app` を import しない・pip しない）。CLI は `python -m testharness …`（`PYTHONPATH=<道具の置き場>`）か `python <道具の置き場> …`。`./deck.sh tests …` は ControlDeck の `testharness.toml` を渡して呼ぶ薄い包み。Noesis・MediaForge・SonicForge・新しいプロジェクトは、コードを写さず `python /path/to/ControlDeck/tools/testharness run --config ./testharness.toml` で同じ道具を呼ぶ。
-- **リポジトリごとの設定 `testharness.toml`**: 試験の種類（`[suite.<名前>]`）を宣言するだけ。キー: `command`（配列。`{python}` `{root}` `{out}` `{tmp}` `{run_id}` `{case_timeout}` が置き換わる）・`cwd`・`env`（`unset = […]` で外す・ほかのキーは追加）・`result`（`junit:<glob>`・`tap[:<glob>]`・`exit-code`）・`timeout`（分）・`ports`（空いた番号を入れる環境変数の名前）・`artifacts`（失敗のとき集める glob）・`strip_prefix`・`dump_on_timeout`・`rerun`（`mode = ids|grep|whole`。T2 で使う）・`sweep.match`（掃除の対象にしてよい形の追加）。全体は `[harness]`（`repo`・`store`・`timeout`・`case_timeout`・`scope_prefix`・`tmp_prefix`・`protect`・`env_path_keys`）と `[[sweep.shape]]`。書式の正は `tools/testharness/testharness/config.py` の冒頭。ControlDeck の backend（pytest）・e2e（Playwright）は `testharness.toml` の 2 つの suite で、コードに埋め込まない。
+- **リポジトリごとの設定 `testharness.toml`**: 試験の種類（`[suite.<名前>]`）を宣言するだけ。キー: `command`（配列。`{python}` `{root}` `{out}` `{tmp}` `{run_id}` `{case_timeout}` が置き換わる）・`cwd`・`env`（`unset = […]` で外す・ほかのキーは追加）・`result`（`junit:<glob>`・`tap[:<glob>]`・`exit-code`）・`timeout`（分）・`ports`（空いた番号を入れる環境変数の名前）・`artifacts`（失敗のとき集める glob）・`strip_prefix`・`dump_on_timeout`・`rerun`（`mode = ids|grep|whole`。T2 で使う）・`sweep.match`（掃除の対象にしてよい形の追加）。全体は `[harness]`（`repo`・`store`・`timeout`・`case_timeout`・`scope_prefix`・`tmp_prefix`・`protect`・`env_path_keys`）と `[[sweep.shape]]`。書式の正は `tools/testharness/testharness/config.py` の冒頭。AONEXIS の backend（pytest）・e2e（Playwright）は `testharness.toml` の 2 つの suite で、コードに埋め込まない。
 - **結果の読み手は差し替えられる**（`readers.py`）: JUnit XML・TAP・終了コードの 3 つ。JUnit なら pytest・Playwright・jest（jest-junit）・vitest・go（go-junit-report）・cargo-nextest がそのまま読める。新しい形式は `register_reader(名前, 関数)` を 1 つ足すだけ。
-- **台帳の置き場は設定**: `[harness] store`、既定は `~/.local/share/testharness/<リポジトリ名>/`（ControlDeck の data_dir に固定しない）。
+- **台帳の置き場は設定**: `[harness] store`、既定は `~/.local/share/testharness/<リポジトリ名>/`（AONEXIS の data_dir に固定しない）。
 - **目録（目的・評価・対象）の読み手の口**（`catalog.py`。T3 で使用中）: Python の docstring・JS/TS のコメント・横の `*.test.toml` を `CatalogEntry` へ。`register_catalog_reader(拡張子, 関数)` で足せる。
-- **確かめ方**: ControlDeck 以外の見本（pytest だけ・Node の `node --test`（TAP）・終了コードだけのシェル）を、一時の置き場の小さなリポジトリに toml だけで流す試験（`backend/tests/test_testharness.py`）。
+- **確かめ方**: AONEXIS 以外の見本（pytest だけ・Node の `node --test`（TAP）・終了コードだけのシェル）を、一時の置き場の小さなリポジトリに toml だけで流す試験（`backend/tests/test_testharness.py`）。
 
 ## 6. T1 の実装の状況（2026-12-01）
 
@@ -112,7 +112,7 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 
 ## 7. T2 の実装の状況（2026-12-01）
 
-実装済み（`feat/test-harness-t2`）。道具（`tools/testharness/testharness/triage.py`・`cli.py`・`ledger.py`）は汎用のまま（標準ライブラリだけ・ControlDeck の `app` を import しない）。
+実装済み（`feat/test-harness-t2`）。道具（`tools/testharness/testharness/triage.py`・`cli.py`・`ledger.py`）は汎用のまま（標準ライブラリだけ・AONEXIS の `app` を import しない）。
 
 **振り分けの規則**（`tests run` の終わりに自動。失敗した試験ごと）:
 1. **流し直し 1 回**: 失敗した試験だけを suite の `rerun` で 1 回流す（`ids`＝pytest の node id へ直して引数・`grep`＝`--grep`・無指定＝丸ごと）。通れば `flaky`（揺れ）。流し直しの実行は台帳に `kind=rerun` で残り、最新の実行には数えない。
@@ -126,8 +126,8 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 
 **要約**: `tests status [--json]`（最新の実行・新しい失敗・揺れの上位・期限の近い／切れた隔離・3 日動かない失敗・main の待ち）。
 
-**ControlDeck**:
-- 診断の「試験（台帳）」欄（`GET /diagnostics/test-ledger`・管理者）。台帳の置き場は設定 `testharness_store`（既定 `~/.local/share/testharness/ControlDeck/`。ControlDeck の data_dir ではない）を **読み取り専用**で開く（`diagnostics/testledger.py`。道具の `triage.status` を使い、台帳の更新時刻が変わるか 15 秒で作り直す）。失敗を押すとログ・trace・画面写真のパス。ログの本文は `GET /diagnostics/test-ledger/artifacts/<id>` が、台帳に載り成果物の置き場の下にあるファイルだけ返す（外は 403）。要対応（新しい失敗・期限切れ・放置）は既定で出し、揺れの上位・期限の近い隔離・main の待ちはエキスパート。
+**AONEXIS**:
+- 診断の「試験（台帳）」欄（`GET /diagnostics/test-ledger`・管理者）。台帳の置き場は設定 `testharness_store`（既定 `~/.local/share/testharness/ControlDeck/`。AONEXIS の data_dir ではない）を **読み取り専用**で開く（`diagnostics/testledger.py`。道具の `triage.status` を使い、台帳の更新時刻が変わるか 15 秒で作り直す）。失敗を押すとログ・trace・画面写真のパス。ログの本文は `GET /diagnostics/test-ledger/artifacts/<id>` が、台帳に載り成果物の置き場の下にあるファイルだけ返す（外は 403）。要対応（新しい失敗・期限切れ・放置）は既定で出し、揺れの上位・期限の近い隔離・main の待ちはエキスパート。
 - ホームの要対応（`tests:` の行）: 「この変更で新しく落ちた」（エラー）・「期限切れの隔離」（警告）・「3 日動かない失敗」（注意）を、診断と同じ台帳から `home_notice._collect` が足す（settings.manage の持ち主だけ・要約の attention 区画のキャッシュに乗る）。**出す・出さないは端末ごとの設定**（設定 → 表示と操作 → 新しいホーム「試験の失敗をホームに出す」・既定は入）で、画面が `tests:` の行と件数を外す。
 - 検証用インスタンス（`./deck.sh e2e`）は `testharness_store` を作業場所へ向け、spec 名に `test-ledger` を含めて流すときだけ見本の台帳（`devdata.seed_test_ledger`）を入れる（ほかの spec のホームの要対応を増やさないため）。
 
@@ -138,7 +138,7 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 実装済み（`feat/test-harness-t3`）。道具は汎用のまま（標準ライブラリだけ）。リポジトリ固有のことは `testharness.toml` の `[catalog]` だけ。
 
 - **目録の形**: 試験ファイル 1 つが 1 行。ファイル先頭の docstring（Python）・先頭のコメント（JS/TS）・横の `<名前>.test.toml`（`purpose`・`evaluation`・`targets`・`basis`）から `目的:`・`評価:`・`対象:`・`根拠:` を読む（`catalog.py`。ラベルの次の行から空行・次のラベルまでは同じ項目の続き。横の toml が先）。ラベルの無い従来の説明（先頭の段落）は「形式外」の目的として数え、何も無いものが「未記入」。関数の docstring にあるラベルも足す。対象は `feature:<id>`・`route:<id>`・`api:<METHOD /path>`・`file:<パス>`（パスだけでも可）。
-- **照合の元**: `[catalog] ids_command` が JSON（`{"ids": {kind: [...]}, "inferred": {"feature:<id>": [試験のパス]}}`）を出す。ControlDeck は `backend/app/maintenance/test_ids.py`（feature_map・route_map・FastAPI の経路。推定は feature_map がコードから作る機能ごとの試験）。一覧の無い kind は照合しない（「照合できなかった対象」として数える）。他のリポジトリは `tests` の glob だけでも目録・未記入・重複が使え、`ids_command` を足すと照合・対応表が使える。
+- **照合の元**: `[catalog] ids_command` が JSON（`{"ids": {kind: [...]}, "inferred": {"feature:<id>": [試験のパス]}}`）を出す。AONEXIS は `backend/app/maintenance/test_ids.py`（feature_map・route_map・FastAPI の経路。推定は feature_map がコードから作る機能ごとの試験）。一覧の無い kind は照合しない（「照合できなかった対象」として数える）。他のリポジトリは `tests` の glob だけでも目録・未記入・重複が使え、`ids_command` を足すと照合・対応表が使える。
 - **コマンド**（`./deck.sh tests …`・`python -m testharness …`）: `catalog [--filter 語] [--target feature:x] [--unfilled] [--informal] [--long] [--json]`・`orphans [--strict]`（対象が消えた試験＝統廃合の候補）・`dupes [--top N]`（重複の候補。同じ宣言の対象なら目的の文の近さのしきい値を 0.6 倍、推定の機能が同じなら 0.7 倍に緩め、評価の文が近いときも候補。文字の 2 つ組の Jaccard。候補だけで消すのは人）・`coverage [--missing]`（機能ごとの宣言・推定の試験の数・試験の無い機能）。
 - **既存の目録との統合**: `./deck.sh test-catalog`（`docs/test-catalog.md`。手書きの説明の引き継ぎ・dev-check の検査はそのまま）の末尾に「集計」の節（未記入・対象の消えた試験・機能ごとの試験・重複の上位 10）を、同じ読み手の集計で載せる。別の仕組みは作らない。
 - **新しい試験の関門**: dev-check の「新しいテスト」は従来から目的・根拠が無いと不合格。T3 で、評価・対象が無いと**警告**（合格のまま）を足した。既存の未記入は `test_test_catalog.py` の一覧で減らす一方。
@@ -147,7 +147,7 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 
 ## 9. T4 の実装の状況（2026-12-02）
 
-実装済み（`feat/test-harness-t4`・各リポジトリは `feat/testharness-toml`）。**道具の本体は ControlDeck の `tools/testharness/` のまま**。各リポジトリは `testharness.toml` と薄い呼び出し口だけを持つ（コードは写さない）。
+実装済み（`feat/test-harness-t4`・各リポジトリは `feat/testharness-toml`）。**道具の本体は AONEXIS の `tools/testharness/` のまま**。各リポジトリは `testharness.toml` と薄い呼び出し口だけを持つ（コードは写さない）。
 
 | リポジトリ | 呼び出し口 | suite | 備考 |
 |---|---|---|---|
@@ -155,10 +155,10 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 | MediaForge | `./mf.sh tests …` | backend（pytest）・node（`node --test` の TAP） | GPU を使う試験は無い。時間待ちの 3 件は台帳で `quarantine`（期限つき・理由つき） |
 | SonicForge | `./sf.sh tests …` | backend（pytest） | GPU を使う試験は無い |
 
-- 道具の場所は環境変数 `TESTHARNESS_TOOL`（既定: 常駐の ControlDeck の `tools/testharness`）。python は各リポジトリの `.venv`（ControlDeck の `deck.sh tests` と同じく venv を作らない・PyPI へ取りに行かない）。
-- 台帳は `~/.local/share/testharness/<リポジトリ名>/`（Noesis・MediaForge・SonicForge・ControlDeck で別）。
+- 道具の場所は環境変数 `TESTHARNESS_TOOL`（既定: 常駐の AONEXIS の `tools/testharness`）。python は各リポジトリの `.venv`（AONEXIS の `deck.sh tests` と同じく venv を作らない・PyPI へ取りに行かない）。
+- 台帳は `~/.local/share/testharness/<リポジトリ名>/`（Noesis・MediaForge・SonicForge・AONEXIS で別）。
 - **本体の直し**: 結果が無い実行（収集の失敗・時間切れ・中断）で、最後の行が `判定: 合格` と出ていた（終了コードは 1）。結果の無い実行では `判定: 不合格（実行が最後まで終わっていません…）` を出す。
-- 診断の「試験（台帳）」欄は `testharness_store` を 1 つだけ読む（既定 ControlDeck の台帳）。ほかのリポジトリの台帳は、その置き場を `testharness_store` に指定すれば同じ欄で読める（複数を同時に並べる画面は未実装）。
+- 診断の「試験（台帳）」欄は `testharness_store` を 1 つだけ読む（既定 AONEXIS の台帳）。ほかのリポジトリの台帳は、その置き場を `testharness_store` に指定すれば同じ欄で読める（複数を同時に並べる画面は未実装）。
 
 
 ## 10. T5: 変更に関係する試験だけを流す（2026-12-02）
@@ -180,8 +180,8 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
   ```
   Release の前にも同じ口（`tests run --full --nightly`）で全部を流して記録を新しくする。**ローカル LLM の静かな時間（利用者の指定）と重なる夜は時刻をずらす**。
 
-### 10.2 選び方（方式は toml の `strategy`。評価の結果、ControlDeck の既定は simple＋推定なし。§10.5）
-- **ブロック**: 機能かモジュールの単位。`[[affected.block]] id/paths` と `map_command` の `blocks`（ControlDeck は feature_map の `FEATURES.code`＝`feature:<id>`）で切る。当たらないコードは `module:<フォルダ>`。試験側のファイル（試験・conftest）は入れない。目録の「対象」の `feature:` はこの単位。
+### 10.2 選び方（方式は toml の `strategy`。評価の結果、AONEXIS の既定は simple＋推定なし。§10.5）
+- **ブロック**: 機能かモジュールの単位。`[[affected.block]] id/paths` と `map_command` の `blocks`（AONEXIS は feature_map の `FEATURES.code`＝`feature:<id>`）で切る。当たらないコードは `module:<フォルダ>`。試験側のファイル（試験・conftest）は入れない。目録の「対象」の `feature:` はこの単位。
 - **1 次（常に流す）**: 変えたブロックを直接確かめる試験（目録の対象 `feature:`・`route:`・`api:`・`file:`／機能の地図の推定／変えたブロックのファイルを import している試験）・変えた試験ファイルそのもの・`always`。ブロックの外のファイル（データ・試験の補助）は、読む試験を import の逆向きで全部。
 - **2 次以降**: 前の段のブロックを使う側のブロック（import の逆向きを 1 段ずつ）の試験。広げる条件（どれにも当たらなければその段で止め、止めた理由を `--explain` に出す）:
   - (a) 変更が外への口に及ぶ（Python は ast で公開の関数・クラスの引数・戻り・デコレータ＝API の経路・クラスの属性＝DB の表と設定の項目、JS/TS は `export` の形が前と違う／ファイルを消した／コード以外の形式）→ 使う側を全部。
@@ -209,5 +209,5 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 | staged・記録あり（推定あり） | 0/21 | 4/10 | 97% | 100% |
 | staged・記録あり・推定なし | 0/21 | 4/10 | 77% | 88% |
 
-見逃しはどの方式も 0 だが、**この ControlDeck では選んだ割合が高く（約 7〜10 割）、短くなる時間は 1 割余り**。理由: 試験の多くが `app` 全体を通す統合の試験で、conftest・共通のモジュールの変更が頻繁（4/10 が全部へ倒れた）。staged は段 1 の機能の推定・対象の試験が広く、記録が有効でも simple より選ぶ数が減らなかった。
+見逃しはどの方式も 0 だが、**この AONEXIS では選んだ割合が高く（約 7〜10 割）、短くなる時間は 1 割余り**。理由: 試験の多くが `app` 全体を通す統合の試験で、conftest・共通のモジュールの変更が頻繁（4/10 が全部へ倒れた）。staged は段 1 の機能の推定・対象の試験が広く、記録が有効でも simple より選ぶ数が減らなかった。
 記録（`block_passes`）は毎晩の全部の実行で厚くなるほど効くので、設置後の台帳でもう一度測る。**見逃しが 2% 以下（0/21。標本が小さい）なので関門に使ってよいが、時間の短縮が小さいので「関門の既定」にする前に毎晩の全部の実行を設置し、1〜2 週間後に再評価する**。

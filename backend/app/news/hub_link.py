@@ -504,7 +504,7 @@ def send_openrouter_key(link_id: str | None = None) -> dict:
         raise HubError("ハブとつながっていないか、指紋の確認が済んでいません", 409)
     value = cloud.api_key("openrouter")
     if not value:
-        raise HubError("ControlDeck に OpenRouter の鍵が入っていません（設定 → API キー）", 409)
+        raise HubError("AONEXIS に OpenRouter の鍵が入っていません（設定 → API キー）", 409)
     sent: list[str] = []
     failed: list[dict] = []
     try:

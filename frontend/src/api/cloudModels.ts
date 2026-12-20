@@ -68,7 +68,7 @@ export interface CloudRemoteModel {
   reasoning?: boolean;
 }
 
-/** プロバイダ側の残高と使用額（OpenRouter だけ）。ControlDeck が数えた使用額とは別物。 */
+/** プロバイダ側の残高と使用額（OpenRouter だけ）。AONEXIS が数えた使用額とは別物。 */
 export type CloudAccount =
   | { supported: false }
   | {
@@ -101,7 +101,7 @@ export interface CloudUsageRow {
   cost_usd: number | null;
 }
 
-/** Home の LLM カード用のまとめ（ControlDeck が中継した呼び出しから数える。本文は含まない）。 */
+/** Home の LLM カード用のまとめ（AONEXIS が中継した呼び出しから数える。本文は含まない）。 */
 export interface CloudRunningCall {
   provider: string;
   model: string;

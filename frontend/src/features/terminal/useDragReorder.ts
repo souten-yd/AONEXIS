@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 /** つまんで並べ替える。
  *
  * HTML5 の drag and drop は touch で発火しないので、pointer event で組む。
- * ControlDeck は携帯から使う画面が主なので、touch で動かないものは入れない意味がない。
+ * AONEXIS は携帯から使う画面が主なので、touch で動かないものは入れない意味がない。
  *
  * つまんでいる間だけ全体の選択とスクロールを止める。止めないと、指で動かすと
  * カードではなくページが動く。

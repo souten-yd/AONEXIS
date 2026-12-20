@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 500 ファイル、5797 テスト（目的の未記入 7 ファイル）
+- backend: 501 ファイル、5800 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -495,6 +495,14 @@
 - `test_install_api_requires_consent`
 - `test_devices_api_reports_host_adb_only_with_android_device`
 - `test_stop_host_adb_api_runs_kill_server`
+
+### backend/tests/test_aonexis_name.py
+
+目的: 製品名 AONEXIS（旧 Ubuntu Control Deck）。 目的: 人の目に触れる名前は AONEXIS になり、識別子は旧名のまま残ること。 根拠: 2026-12-21 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。 対象: 画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。 評価: 識別子を変えると、旧名のまま動いている本番（推論 PC）の自動更新・常駐・画面の送信が壊れる。名前と識別子を別々に確かめる。
+
+- `test_people_see_the_new_name`
+- `test_updates_reach_both_the_renamed_and_the_old_repository` — 本番の取得元は旧名のまま（GitHub が転送する）。新しい名前へ直しても更新を断らない。
+- `test_identifiers_keep_the_old_name` — Release のタグ・画面から API への合言葉は、本番の旧い版と話が通じるよう変えない。
 
 ### backend/tests/test_api_rate_limit.py
 
@@ -8441,7 +8449,7 @@
 
 ### frontend/e2e/assistant-dev-targets.spec.ts
 
-目的: 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／ControlDeck 本体）と機能の一覧を確かめる。 作業場を作るときは選べて（作る API に target・capabilities が渡る）、作業場を選んでいるときは表示だけ。 「詳しく」で機能の一覧（gpu は「準備中」で押せない）。モードと権限は半分の幅で左右に並べた 1 行で、既存の動き（PUT permission-mode）は同じ。 メニューはコンパクト（320px で画面の高さの 60% 以下・押せる範囲 44px 以上・はみ出さない）。作業場の札に開発対象が出る。 根拠: 2026-11-22 利用者「開発対象を＋ボタンのところに記載して選択できるように。プラン/ビルド・権限もトグルで、 表示面積を小さくして＋メニューをコンパクトに」。API は page.route で模擬する（箱・OpenCode は動かさない）。 同日の追加依頼: モード・権限はフラットアイコンのみ（svg がある・aria-label が残る）、メニュー幅 288px（≤300px で確かめる）、 機能タイルはアイコンとラベルの横並び 1 行（中心 y が同じ）。
+目的: 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／AONEXIS 本体）と機能の一覧を確かめる。 作業場を作るときは選べて（作る API に target・capabilities が渡る）、作業場を選んでいるときは表示だけ。 「詳しく」で機能の一覧（gpu は「準備中」で押せない）。モードと権限は半分の幅で左右に並べた 1 行で、既存の動き（PUT permission-mode）は同じ。 メニューはコンパクト（320px で画面の高さの 60% 以下・押せる範囲 44px 以上・はみ出さない）。作業場の札に開発対象が出る。 根拠: 2026-11-22 利用者「開発対象を＋ボタンのところに記載して選択できるように。プラン/ビルド・権限もトグルで、 表示面積を小さくして＋メニューをコンパクトに」。API は page.route で模擬する（箱・OpenCode は動かさない）。 同日の追加依頼: モード・権限はフラットアイコンのみ（svg がある・aria-label が残る）、メニュー幅 288px（≤300px で確かめる）、 機能タイルはアイコンとラベルの横並び 1 行（中心 y が同じ）。
 
 - plus menu shows the dev target, details and compact toggles (${width}px ${scheme})
 - the new workspace is only a copy of ControlDeck; CodeDEV projects are chosen directly
@@ -8904,7 +8912,7 @@
 
 ### frontend/e2e/files-mount-roots.spec.ts
 
-目的: 目的: Files の開始位置に /data1tb・/data2tb（あるものだけ）が選べ、選ぶとその中が開く。ControlDeck の data は開けず 403 になる。 根拠: 利用者の依頼（2026-11-30）「Files にて /data1tb、/data2tb をルートとして選択できるように」。守る資料の置き場・DB・鍵は拒否のまま。 検証用インスタンスの data は一時の場所なので、本番の data には触れない。この機械に /data1tb が無ければ skip。撮影: E2E_SHOT_DIR。
+目的: 目的: Files の開始位置に /data1tb・/data2tb（あるものだけ）が選べ、選ぶとその中が開く。AONEXIS の data は開けず 403 になる。 根拠: 利用者の依頼（2026-11-30）「Files にて /data1tb、/data2tb をルートとして選択できるように」。守る資料の置き場・DB・鍵は拒否のまま。 検証用インスタンスの data は一時の場所なので、本番の data には触れない。この機械に /data1tb が無ければ skip。撮影: E2E_SHOT_DIR。
 
 - files: data disk roots are selectable (${label})
 
@@ -9035,7 +9043,7 @@
 
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
-目的: 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。 2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を ControlDeck にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
+目的: 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。 2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を AONEXIS にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
 
 - Knowledge: 知識の横断で探して種類ごとに比較する（${width}px）
 - Knowledge: 知識の横断で何も見つからないときは案内する（${width}px）
@@ -9068,7 +9076,7 @@
 
 ### frontend/e2e/knowledge-map.spec.ts
 
-目的: 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。 目的: - 知識マップ: 1 つの文献を中心に 1〜2 hop の文献と承認済みの知識を SVG の放射図で見ること。 hop の切り替えで広がりが変わり、上限に達したら打ち切りの印が出ること。 ノード（四角=文献・円=知識）を押すとその文献を開くこと。 - 技術仮説のリンク: 承認済みのエッセンスのカードから「別の文献の知識と結ぶ」で 相手を検索して選び、理由を書いて結ぶこと。作っただけでは未確認で、 「知識のつながり」の一覧に承認・却下の別操作が出ること。 - 1280 と 320 で横に崩れず、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容は ControlDeck にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md の K3 の行。backend は map.py・links.py）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/map.py・links.py・essence.py） ----
+目的: 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。 目的: - 知識マップ: 1 つの文献を中心に 1〜2 hop の文献と承認済みの知識を SVG の放射図で見ること。 hop の切り替えで広がりが変わり、上限に達したら打ち切りの印が出ること。 ノード（四角=文献・円=知識）を押すとその文献を開くこと。 - 技術仮説のリンク: 承認済みのエッセンスのカードから「別の文献の知識と結ぶ」で 相手を検索して選び、理由を書いて結ぶこと。作っただけでは未確認で、 「知識のつながり」の一覧に承認・却下の別操作が出ること。 - 1280 と 320 で横に崩れず、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容は AONEXIS にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md の K3 の行。backend は map.py・links.py）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/map.py・links.py・essence.py） ----
 
 - Knowledge: 知識マップで関係を見て、技術仮説のリンクを結んで承認する（${width}px）
 
@@ -9329,7 +9337,7 @@
 
 ### frontend/e2e/news-noesis.spec.ts
 
-目的: 目的: News を「Noesis の窓」として作り直した画面（/news）を確かめる。API は page.route の模擬（本物の Noesis の応答の形・点 10,000 の地図）。外へ通信しない・本番の Noesis に触れない。 守ること: ①今日＝Noesis の札・変化と食い違いの 1 行・分野ごとの今週の流れ・放送局が続く ②記事の板（訳・原文・関係する物）→ 物の板（関係・最近の記事）→ 地図へ・同じものを Noesis で開く道 ③変化＝件数・食い違いの組（どちらが正しいかは言わない）・タブの印・古い Noesis では断り書き ④地図＝点と線の数が Noesis の応答と同じ（間引かない）・見え方 4 つ・点を押すと記事と関係へ・探すと寄る ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／ControlDeck）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る ⑦PC 幅・390px・320px で横にあふれない・ライトとダーク。写真は ~/ControlDeck-評価/2026-12-02-Newsの改修-写真/。 評価: 見える文言・testid・地図の入れ物の data-nodes／data-edges（描いた数）・リンクの href。 対象: feature:news, file:frontend/src/pages/News.tsx, file:frontend/src/features/news/noesis/NoesisPanels.tsx, file:frontend/src/features/news/noesis/MapCanvas.tsx, file:frontend/src/features/news/noesis/Sheets.tsx 根拠: 2026-12-02 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」・AGENTS.md「UI ルール」（320px・ダーク／ライト・不要な表示は隠す）。 */
+目的: 目的: News を「Noesis の窓」として作り直した画面（/news）を確かめる。API は page.route の模擬（本物の Noesis の応答の形・点 10,000 の地図）。外へ通信しない・本番の Noesis に触れない。 守ること: ①今日＝Noesis の札・変化と食い違いの 1 行・分野ごとの今週の流れ・放送局が続く ②記事の板（訳・原文・関係する物）→ 物の板（関係・最近の記事）→ 地図へ・同じものを Noesis で開く道 ③変化＝件数・食い違いの組（どちらが正しいかは言わない）・タブの印・古い Noesis では断り書き ④地図＝点と線の数が Noesis の応答と同じ（間引かない）・見え方 4 つ・点を押すと記事と関係へ・探すと寄る ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／AONEXIS）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る ⑦PC 幅・390px・320px で横にあふれない・ライトとダーク。写真は ~/ControlDeck-評価/2026-12-02-Newsの改修-写真/。 評価: 見える文言・testid・地図の入れ物の data-nodes／data-edges（描いた数）・リンクの href。 対象: feature:news, file:frontend/src/pages/News.tsx, file:frontend/src/features/news/noesis/NoesisPanels.tsx, file:frontend/src/features/news/noesis/MapCanvas.tsx, file:frontend/src/features/news/noesis/Sheets.tsx 根拠: 2026-12-02 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」・AGENTS.md「UI ルール」（320px・ダーク／ライト・不要な表示は隠す）。 */
 
 - News（Noesis の窓）: 今日・記事の板・物の板・地図への行き来（${width}px）
 - News（Noesis の窓）: 変化と食い違い（${width}px）
@@ -9444,7 +9452,7 @@
 
 ### frontend/e2e/node-status.spec.ts
 
-目的: 推論の機械（別のノード）の GPU・VRAM・空き・読み込み済みモデルの表示（2026-12-05 ノードの自己紹介と状態の口）。 目的: 司令塔の画面が、ノードの /node（フルの ControlDeck）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と 読み込み済みのモデルを、普段の画面（エキスパートでなくても）の各ノードの行に出すこと。計測が無いノードは行を出さないこと。 PC 幅と 320px で横にはみ出さないこと。 評価: API（/inference-nodes）を差し替えた状態を実画面で見る。NODE_SHOT_DIR があれば写しを残す。 対象: route:/settings/nodes, file:frontend/src/features/settings/InferenceNodesSettings.tsx 根拠: docs/implementation-status.md「ノードの自己紹介と状態の口」。外部へは何も取りに行かない。 */
+目的: 推論の機械（別のノード）の GPU・VRAM・空き・読み込み済みモデルの表示（2026-12-05 ノードの自己紹介と状態の口）。 目的: 司令塔の画面が、ノードの /node（フルの AONEXIS）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と 読み込み済みのモデルを、普段の画面（エキスパートでなくても）の各ノードの行に出すこと。計測が無いノードは行を出さないこと。 PC 幅と 320px で横にはみ出さないこと。 評価: API（/inference-nodes）を差し替えた状態を実画面で見る。NODE_SHOT_DIR があれば写しを残す。 対象: route:/settings/nodes, file:frontend/src/features/settings/InferenceNodesSettings.tsx 根拠: docs/implementation-status.md「ノードの自己紹介と状態の口」。外部へは何も取りに行かない。 */
 
 - 推論の機械: GPU・VRAM・空き・読み込み済みが行に出る（${label}）
 
@@ -9637,7 +9645,7 @@
 
 ### frontend/e2e/runpod-lifecycle.spec.ts
 
-目的: RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、ControlDeck が作った物に印が付く (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
+目的: RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、AONEXIS が作った物に印が付く (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
 
 - RunPod お任せ ${label}px: 普段は要約だけ・全部止めるは確認つき
 - RunPod 手動 ${label}px: エキスパートで GPU を選び、見込み額を確かめて作り、他人の物の削除は確認つき
@@ -10074,12 +10082,13 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 732・試験 6402・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
-- 対象が消えた試験（統廃合の候補）: 58 件
+- 試験ファイル 733・試験 6405・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 対象が消えた試験（統廃合の候補）: 59 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -10167,7 +10176,7 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 6 | 110 |
+| `self-update` | 6 | 111 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |

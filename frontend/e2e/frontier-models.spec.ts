@@ -119,7 +119,7 @@ test("OpenRouter の費用・入力の扱い・残高が見え、並べ替えと
   const card = page.locator("li", { has: page.getByRole("button", { name: /^OpenRouter/ }) });
   await expect(card.getByRole("button", { name: /^OpenRouter/ })).toContainText("学習する提供元を除外");
 
-  // 残高は OpenRouter 側の数字。ControlDeck の上限とは別のものとして並ぶ。
+  // 残高は OpenRouter 側の数字。AONEXIS の上限とは別のものとして並ぶ。
   const balance = card.getByRole("region", { name: "OpenRouter の残高" });
   await expect(balance).toContainText("$3.07");
   await expect(balance).toContainText("アカウントの残高");
@@ -129,7 +129,7 @@ test("OpenRouter の費用・入力の扱い・残高が見え、並べ替えと
   await expect(balance).toContainText("このキー 累計$31.25");
   await expect(balance).toContainText("今日はあと 950 回");
   await expect(balance.getByRole("button", { name: "残高を更新（OpenRouter）" })).toBeEnabled();
-  await expect(card.getByLabel("ControlDeck の月の上限（USD）")).toBeVisible();
+  await expect(card.getByLabel("AONEXIS の月の上限（USD）")).toBeVisible();
 
   // 選んだモデルにも費用と入力の扱いが付く。
   const chosen = card.getByRole("list", { name: "OpenRouter で使うモデル" });

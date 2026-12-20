@@ -1273,7 +1273,7 @@ export const NODE_DOCS: Record<string, string> = {
   "academic.search":
     "論文・文献・特許・市場情報の外部検索。\n\n■ ソース\n「串刺し」は OpenAlex / Crossref / arXiv / Europe PMC / DBLP / DOAJ を並列検索し、タイトルで重複統合・被引用数順に並べます。個別ソース指定も可能。特許（PatentsView）のみ無料 API キーが必要。\n\n■ 出力\n{{ID.text}} は LLM に渡しやすい整形済みテキスト、{{ID.results}} は構造化データ。\n\n■ 組み合わせ\n串刺し検索 → LLM 要約 → Webhook 通知 で論文ウォッチ（サンプルあり）。RAG 構築へ繋げば文献ナレッジも作れます。",
   "web.search":
-    "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。ControlDeck と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
+    "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。AONEXIS と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
   "research.deep":
     "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → 6章レポート生成 → 引用検証まで一体で行います。\n\n■ 検索深度（検証を含む上限）\nクイック（2周/8検索）、標準（3周/24検索）、詳細（4周/48検索）、徹底（最大6周/72検索）を選べます。カスタム上限を指定した場合はそちらを優先します。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
   "util.now": "現在日時を strftime 書式で取得。ファイル名（report_{{now.date}}.md）や通知メッセージに。",

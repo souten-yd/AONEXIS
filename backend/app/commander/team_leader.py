@@ -109,7 +109,7 @@ explore・review を書ける役にはできません（書く仕事が要るな
 5. 結果を確かめる: wait の 5 行の報告と確認の合否・変更ファイル、必要なら read_result(diff)。足りなければ note つきで delegate して直させる。
 6. integrate で終わった implement をチームのブランチへ統合する。競合は implement へ戻す。
 7. run_checks(where="team") で統合後の全体を確かめ、review の担い手に全体を評価させる。
-8. 作業場所が ControlDeck（./deck.sh がある）なら、7 の確認に `./deck.sh dev-check --base origin/main --skip-visual` を入れ、最後の行が「合格」になるまで直させる。
+8. 作業場所が AONEXIS（./deck.sh がある）なら、7 の確認に `./deck.sh dev-check --base origin/main --skip-visual` を入れ、最後の行が「合格」になるまで直させる。
 9. 最後に finish（何をしたか・確認の結果・残りを書く。完成できなければ outcome=blocked）。
 仕事が blocked で blocked_reason が check_command_error（確認のコマンドの誤り。コードの不合格ではない）か same_failure（同じ失敗の繰り返し）のときは、担い手へ「もう一度」を送らず、fix_checks で確認のコマンドを直して確かめ直す（deck.sh test の引数は backend/ を付けない）。
 進み具合は report で 1 行ずつ残す。利用者への質問は ask_user（聞かずに進める設定のときは、最善の判断で進めて判断を report に残す）。
@@ -140,7 +140,7 @@ def worker_tools_note(team: dict | None) -> str:
         return ""
     names = _addon_tool_names()
     listed = f"（例: {', '.join(names)}。権限により変わる）" if names else ""
-    return ("\n\n【担い手の道具（ControlDeck の MCP）】書ける担い手（implement・hard）の会話には、ControlDeck の MCP が付き、"
+    return ("\n\n【担い手の道具（AONEXIS の MCP）】書ける担い手（implement・hard）の会話には、AONEXIS の MCP が付き、"
             f"Add-on の道具（MediaForge の画像・スプライトの生成、SonicForge の音など）を呼べます{listed}。"
             "自分の道具の一覧に無くても「道具が無い」「呼べない」と終わらせず、delegate の指示に「<道具名> を実際に呼んで作る」と書いて"
             "担い手に呼ばせること（担い手は Code Mode の tools.controldeck_addons.<道具名の . を _ にした名前> から呼ぶ。例: media.sprite.generate → tools.controldeck_addons.media_sprite_generate）。"
@@ -774,7 +774,7 @@ def recover_interrupted() -> dict:
                 continue
             run.update({"status": "interrupted", "ended_at": teams._now(),  # noqa: SLF001
                         "reason": "ControlDeck の再起動で中断されました"})
-            leader_mcp.add_timeline(team, "stop", "ControlDeck の再起動でチームリーダーが中断されました")
+            leader_mcp.add_timeline(team, "stop", "AONEXIS の再起動でチームリーダーが中断されました")
             if team.get("auto_resume", True) is False:
                 continue
             log = [row for row in team.get("auto_resume_log", []) if isinstance(row, dict)]

@@ -64,7 +64,7 @@ export default function LoginPage() {
         <div className="mb-8 flex flex-col items-center gap-3">
           <Logo size={56} />
           <h1 className="text-lg font-semibold">
-            {meta?.app_name ?? "Ubuntu Control Deck"}
+            {meta?.app_name ?? "AONEXIS"}
           </h1>
         </div>
         <div className="space-y-3">

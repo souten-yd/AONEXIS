@@ -58,7 +58,7 @@ export function OpenCodeFeatureSetup({ featureId }: { featureId: string }) {
       <p className="text-xs font-semibold">初期設定</p>
       <Toggle label="OpenCode で使う"
         hint={key === "context7" ? "ライブラリ名と調べたい内容が外部（context7.com）へ送られます。未公開の情報を扱うプロジェクトでは使わないでください"
-          : "ControlDeck から開く OpenCode のセッションに足します"}
+          : "AONEXIS から開く OpenCode のセッションに足します"}
         value={Boolean(workflow[key])} disabled={busy}
         onChange={(v) => save.mutate({ [key]: v })} />
       <p className="text-[11px] text-zinc-500">

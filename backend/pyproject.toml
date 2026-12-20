@@ -1,7 +1,7 @@
 [project]
 name = "control-deck"
 version = "0.1.0"
-description = "Ubuntu Control Deck — self-hosted web control center for Ubuntu"
+description = "AONEXIS — self-hosted web control center for Linux and macOS"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.111",

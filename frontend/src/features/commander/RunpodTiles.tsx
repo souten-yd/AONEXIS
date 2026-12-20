@@ -65,7 +65,7 @@ function PodTile({ pod, onChanged, blocked }: { pod: RunpodPod; onChanged: () =>
       <Header name={pod.name} state={pod.status} badge="RunPod・Pod" />
       <p className="mt-1 min-w-0 truncate text-[11px] text-zinc-500 dark:text-zinc-400">{pod.gpu || "GPU 不明"}・{pod.cost_per_hr != null ? `${usd(pod.cost_per_hr)}/時` : "単価不明"}・今日 {usd(pod.spend_today)}</p>
       {left !== null && running && <p className="mt-0.5 text-[11px] text-zinc-500">あと約 {left} 分で自動停止</p>}
-      {!pod.managed && running && <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400">ControlDeck の管理外（自動停止しません）</p>}
+      {!pod.managed && running && <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400">AONEXIS の管理外（自動停止しません）</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         {running ? (
           <>

@@ -41,7 +41,7 @@ export function SplashDetailSheet({ onClose }: { onClose: () => void }) {
           ? <Toggle label="Mac の起動と一緒に動かす" hint="ログインしたときに自動で起動します。切にしても、今動いているものは止まりません"
             value={data.autostart} disabled={save.isPending || !can("workflows.edit")} onChange={(v) => save.mutate(v)} />
           : <p className="text-[11px] text-zinc-500">この Splash は自動起動に登録されていません。</p>}
-        {!data.controllable && <p className="text-[11px] text-zinc-500">今の ControlDeck の動かし方では、ここからロード・アンロードできません。</p>}
+        {!data.controllable && <p className="text-[11px] text-zinc-500">今の AONEXIS の動かし方では、ここからロード・アンロードできません。</p>}
       </SettingsGroup>
     </div> : <p className="text-sm text-zinc-500">読み込み中です</p>}
   </BottomSheet>;

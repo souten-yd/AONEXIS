@@ -274,7 +274,7 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
         if gpu_type_id is None:
             raise RunpodError("推論の Pod には GPU が要ります")
         if any("--api-key" in str(c) for c in (cmd or [])):
-            raise RunpodError("--api-key は ControlDeck が Pod ごとに作ります（渡さないでください）")
+            raise RunpodError("--api-key は AONEXIS が Pod ごとに作ります（渡さないでください）")
         pod_key = runpod.new_pod_key()
         model = model or serve_model
         if f"{runpod.POD_SERVE_PORT}/http" not in port_list:
@@ -838,7 +838,7 @@ async def release(item_id: str) -> dict:
     """お任せで作った物の片付け（Pod は削除・endpoint は削除して推論ノードの登録も外す）。ControlDeck が作った物だけ。"""
     rec = runpod.created_items().get(item_id)
     if rec is None:
-        raise RunpodError("ControlDeck が作った物ではありません（RunPod の物は触りません）")
+        raise RunpodError("AONEXIS が作った物ではありません（RunPod の物は触りません）")
     if rec.get("kind") == "pod":
         out = await delete_pod(item_id)
     elif rec.get("kind") == "endpoint":

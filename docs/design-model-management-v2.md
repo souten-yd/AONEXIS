@@ -1,6 +1,6 @@
 # Model 機能 再設計（モデル管理 v2）詳細設計
 
-> **撤去（2026-12-19）**: Ollama のランタイムは ControlDeck から撤去した（本番で未使用・登録モデル 0 件）。この文書の Ollama の記述は設計当時の履歴で、いまのコードにはない。古い設定（選択中のランタイムが Ollama）は既定のランタイム（llama.cpp）へ読み替える。
+> **撤去（2026-12-19）**: Ollama のランタイムは AONEXIS から撤去した（本番で未使用・登録モデル 0 件）。この文書の Ollama の記述は設計当時の履歴で、いまのコードにはない。古い設定（選択中のランタイムが Ollama）は既定のランタイム（llama.cpp）へ読み替える。
 
 最終更新: 2026-08-18
 
@@ -305,7 +305,7 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 | マウント | デバイス | 容量 | 空き | 状況 |
 |---|---|---|---|---|
 | `/` | SATA SSD (TOSHIBA 240GB) | 218G | **29G (87%使用)** | OS + ホーム。`~/ドキュメント/LLM` に **36GB の GGUF**、`~/.local/share/control-deck/models` に 3.5GB |
-| `/data1tb` | **NVMe (SanDisk 1TB)** | 916G | **775G (11%使用)** | `/data1tb/LLM` に **96GB のモデル**（Qwen3.6-27B / 35B-A3B / Qwen3.8-27B）があるが **ControlDeck からは見えない** |
+| `/data1tb` | **NVMe (SanDisk 1TB)** | 916G | **775G (11%使用)** | `/data1tb/LLM` に **96GB のモデル**（Qwen3.6-27B / 35B-A3B / Qwen3.8-27B）があるが **AONEXIS からは見えない** |
 
 原因は `config/config.yaml` の `files.allowed_roots` が `/home/souten` だけで、**`/data1tb` が許可ルート外**のため。`files.resolve()` を通る FilePicker・GGUF スキャン・instance 登録・HF ダウンロードのすべてが NVMe に触れない。結果として、空きが逼迫している `/` 側の `~/ドキュメント/LLM` だけが使われている（登録中の `llama` / `Qwen3.8-27B` はいずれもこちら）。
 
@@ -352,9 +352,9 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 
 ---
 
-## G. ControlDeck 本体と資産の NVMe 移設
+## G. AONEXIS 本体と資産の NVMe 移設
 
-**「NVMe 側の ControlDeck が初期起動するようにできるか」→ できる。** 条件は既に揃っている。
+**「NVMe 側の AONEXIS が初期起動するようにできるか」→ できる。** 条件は既に揃っている。
 
 - `/data1tb` は `/etc/fstab` に UUID 指定・ext4・`defaults,noatime`・pass 2 で登録済み → **起動時に自動マウントされる**（手動/automount ではない）。
 - `loginctl show-user souten` が `Linger=yes` → ログインなしで boot 時に user manager が起動する。
@@ -437,7 +437,7 @@ $VOL/
 
 > OpenCode は `XDG_DATA_HOME` / `XDG_CONFIG_HOME` を使う。**これらを `environment.d` で全体に設定するのは避ける** — 他のすべてのアプリのデータ位置まで変わってしまい、影響範囲が読めない。データ側の 1 ディレクトリだけを移動してシンボリックリンクで元の場所に見せる方が安全で、切り戻しも容易。
 
-ControlDeck の管理外で `/` を食っているもの（**移設対象にしない**。ユーザーが必要と判断したときだけ）: `~/ダウンロード` 7.8G、`~/llama.cpp`（手動 clone）1.3G、`~/.cache/google-chrome` 1.1G。
+AONEXIS の管理外で `/` を食っているもの（**移設対象にしない**。ユーザーが必要と判断したときだけ）: `~/ダウンロード` 7.8G、`~/llama.cpp`（手動 clone）1.3G、`~/.cache/google-chrome` 1.1G。
 
 ### 環境変数で「戻ってこない」ようにする
 

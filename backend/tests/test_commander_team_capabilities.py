@@ -149,7 +149,7 @@ def test_leader_prompt_tells_about_worker_addon_tools_only_when_bridge_mounts(mo
     monkeypatch.setattr(team_leader, "_addon_tool_names", lambda: ["media.sprite.generate", "sonic.generate"])
     monkeypatch.setattr(team_runner, "_agent_mcp_mounted", lambda: True)
     text = team_leader.build_prompt("画像を作る", resume=False, follow_up=False, team=team)
-    assert "【担い手の道具（ControlDeck の MCP）】" in text and "media.sprite.generate" in text
+    assert "【担い手の道具（AONEXIS の MCP）】" in text and "media.sprite.generate" in text
     assert "実際に呼んで" in text and "explore・review" in text
     assert text.index("【担い手の道具") < text.index("【依頼】")
 

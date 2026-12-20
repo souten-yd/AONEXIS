@@ -72,7 +72,7 @@ def test_start_replace_and_stop_for_real(tmp_path, monkeypatch):
         first = _until(units, name, "active")
         for _ in range(50):
             command = subprocess.run(["/bin/ps", "-o", "command=", "-p", first["MainPID"]], capture_output=True, text=True, check=True).stdout
-            if not command.startswith("/bin/sh"):
+            if command.strip() == "/bin/sleep 300":   # 起動の途中は xpcproxy や間に入る sh が見える
                 break
             time.sleep(0.1)
         assert command.strip() == "/bin/sleep 300"       # 間に入る sh は残らず、同じ pid が本体になる

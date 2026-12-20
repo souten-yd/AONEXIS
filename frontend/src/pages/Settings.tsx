@@ -889,7 +889,7 @@ function ControlDeckUpdateSection() {
 
   return (
     <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
-      <h2 className="text-sm font-semibold">ControlDeck 本体の更新</h2>
+      <h2 className="text-sm font-semibold">AONEXIS 本体の更新</h2>
       <p className="mt-1 text-xs leading-relaxed text-zinc-400">
         公式GitHubの正式Releaseへ更新します。未コミット変更がある場合は中止します。
         会話・OpenCodeの作業が終わってから準備を始めます。ビルド後にWebサービスを再起動し、異常なら自動で前の版へ戻します。

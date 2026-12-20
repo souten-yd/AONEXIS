@@ -4,7 +4,7 @@
  * - どの画面でも上部に「承認 N」（ApprovalsCenter、AppLayout に置く）
  * - まだこのブラウザで見ていない依頼が来たら、ポップアップで開く
  * - 通知からは `/?approvals=1` で直接開く
- * 中身は差分ではなく、平易な要約と「なぜ承認が要るか」。承認すると ControlDeck が PR を
+ * 中身は差分ではなく、平易な要約と「なぜ承認が要るか」。承認すると AONEXIS が PR を
  * マージする（依頼の後に PR が変わっていればマージしない）。管理者にだけ見える。 */
 import { liveInterval } from "../../lib/debugFlags";
 import { useEffect, useState } from "react";

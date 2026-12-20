@@ -379,7 +379,7 @@ function NewsBadge({ label = "ニュース" }: { label?: string }) {
   return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{label}</span>;
 }
 
-/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = 第二の脳（家の NAS の知識基盤）。守る資料は外へ出さない。 */
+/** 出どころと扱いの印（1 件ごと）。手元 = この AONEXIS の DB。Noesis = 第二の脳（家の NAS の知識基盤）。守る資料は外へ出さない。 */
 function OriginMarks({ hit }: { hit: SearchHit }) {
   const mark = "inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium";
   return (

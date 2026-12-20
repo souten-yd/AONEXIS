@@ -1,6 +1,6 @@
 /** 設定 → 別の機械 →「機械を追加」: 押したらすぐ探す → 機械を選ぶ → 6 桁 → 指紋を見比べる → 完了（2026-12-19 利用者「機械を選んで 6 桁だけ。必要な情報は全部自動で」）。
  *  宛先・鍵・証明書のピン・種類・名前・電源（Wake-on-LAN の MAC など）は backend が代理の応答から自動で入れ、完了の画面に短く出す。手入力は上のエキスパートの中。
- *  お手本は Noesis の「ControlDeck とつなぐ」。新しい鍵は backend のメモリに保留で持ち、この画面には来ない。 */
+ *  お手本は Noesis の「AONEXIS とつなぐ」。新しい鍵は backend のメモリに保留で持ち、この画面には来ない。 */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";

@@ -1,6 +1,6 @@
 # ControlDeckローカルLLMランタイム設計（2026-11-12）
 
-> **撤去（2026-12-19）**: Ollama のランタイムは ControlDeck から撤去した（本番で未使用・登録モデル 0 件）。この文書の Ollama の記述は設計当時の履歴で、いまのコードにはない。古い設定（選択中のランタイムが Ollama）は既定のランタイム（llama.cpp）へ読み替える。
+> **撤去（2026-12-19）**: Ollama のランタイムは AONEXIS から撤去した（本番で未使用・登録モデル 0 件）。この文書の Ollama の記述は設計当時の履歴で、いまのコードにはない。古い設定（選択中のランタイムが Ollama）は既定のランタイム（llama.cpp）へ読み替える。
 
 ## 概要と実装境界
 
@@ -12,7 +12,7 @@ Strataは独立した**オプトインのTerminal型ランタイム**として `
 | 機能 | Ollama | llama.cpp | Strata |
 |---|---|---|---|
 | インストール | 外部サービスとして扱う | GPUランタイム機能 | オプション機能 `strata` |
-| モデル管理 | Ollama API | ControlDeck alias/endpoint | ControlDeckで明示登録、初回起動はジョブ経由 |
+| モデル管理 | Ollama API | AONEXIS alias/endpoint | ControlDeckで明示登録、初回起動はジョブ経由 |
 | 推論経路 | 既存provider | `/api/v1/llm/v1` | 初回起動後は共通ゲートウェイ `/api/v1/llm/v1` からループバックのStrataへ接続 |
 | 自動起動 | 既存設定 | 既存設定 | 初回起動の明示操作後は登録モデルのオンデマンド再起動が可能 |
 | 更新 | Ollama自身の管理 | `llama-builder` | `strata update --yes` |

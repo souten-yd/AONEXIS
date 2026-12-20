@@ -1867,14 +1867,14 @@ export default function AssistantChat() {
   };
 
   const currentMode = MODES.find((m) => m.id === effectiveMode)!;
-  // 管理下のモデルは接続先を意識させない（どのポートで動くかは ControlDeck が決める）。
+  // 管理下のモデルは接続先を意識させない（どのポートで動くかは AONEXIS が決める）。
   // 外部エンドポイントだけ、区別が付くようURLを添える。
   const modelOptions =
     endpoints?.flatMap((ep) => ep.models.map((m) => {
       const external = ep.external_models?.find((item) => item.id === m);
       return {
         base: ep.base_url, model: m, managed: !!ep.managed, external: !!external,
-        // auto は特定モデルを固定しない仮想モデル。転送先は ControlDeck が決める。
+        // auto は特定モデルを固定しない仮想モデル。転送先は AONEXIS が決める。
         label: external ? `外部｜${external.name}`
           : m === "auto" ? `自動（Models で選んだランタイム${ep.auto_resolves_to ? `・今は ${ep.auto_resolves_to.name}` : ""}）`
           : ep.managed ? (ep.model_labels?.[m] ? `${ep.model_labels[m]}（${m}）` : m) : `${m} — ${ep.base_url}`,
@@ -2450,7 +2450,7 @@ export default function AssistantChat() {
                 {/* 入口は「➕ 新規作成」のすぐ下（2026-11-22 利用者の決定。選択欄の外に別のボタンは作らない）。
                     CodeDEV は残るプロジェクト、作業場は一時の写しで寿命が違うので optgroup で分ける */}
                 <option value="__new__">➕ 新規作成</option>
-                <option value={WS_NEW}>🧪 ＋ 新しい作業場（ControlDeck を直す・試す）</option>
+                <option value={WS_NEW}>🧪 ＋ 新しい作業場（AONEXIS を直す・試す）</option>
                 <optgroup label="CodeDEV のプロジェクト">
                   {(codeProjects?.projects ?? []).map((p) => (
                     <option key={p.name} value={p.name}>📚 {p.name}</option>

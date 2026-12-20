@@ -159,7 +159,7 @@ FEATURES: tuple[Feature, ...] = (
              _B + "monitoring/psu.py", _B + "power/**", _B + "maintenance/fan_plant_fit.py", _F + "features/settings/CpuFanSettings.tsx",
              _F + "features/settings/FanCharts.tsx", _F + "features/settings/FanControlSettings.tsx"],
        docs=["design-amd-smart-fan.md"], addons=["system-nct6775"]),
-    _f("self-update", "ControlDeck の更新・保守", "system", "本体の更新・バックアップ・watchdog・承認・開発の関門（dev-check・サンドボックス）",
+    _f("self-update", "AONEXIS の更新・保守", "system", "本体の更新・バックアップ・watchdog・承認・開発の関門（dev-check・サンドボックス）",
        api=["/system/control-deck-update", "/system/self-status", "/system/backup", "/system/platform", "/system/approvals"],
        code=[_B + "maintenance/**", _B + "database/**", _F + "features/approvals/**", _F + "features/settings/UpdateHistory.tsx"],
        docs=["development-release-policy.md", "POLICY-autonomous-development.md", "runbook-service-hangs.md", "feature-boot-restore-*.md", "ROADMAP.md",

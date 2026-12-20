@@ -202,7 +202,7 @@ async def _complete_via_server_gateway(target, runtime_request: RuntimeChatReque
     except (OSError, httpx.TransportError) as exc:
         raise AITargetUnavailable(
             "このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）。"
-            "サーバーも応答しないため実行できません。ControlDeck のサーバーを起動してください") from exc
+            "サーバーも応答しないため実行できません。AONEXIS のサーバーを起動してください") from exc
     except RuntimeProviderError as exc:
         if "connect" in str(exc).lower() or "接続" in str(exc):
             raise AITargetUnavailable(
@@ -480,7 +480,7 @@ def _complete_failure(exc: Exception) -> HTTPException:
         if status == 429:
             detail.setdefault("code", "upstream_busy")
         return HTTPException(status_code=status, detail=detail, headers=headers or None)
-    return HTTPException(status_code=502, detail="ControlDeck AI gatewayで生成に失敗しました")
+    return HTTPException(status_code=502, detail="AONEXIS AI gatewayで生成に失敗しました")
 
 
 @router.post("/complete")

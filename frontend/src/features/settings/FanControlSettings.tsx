@@ -627,10 +627,10 @@ export function FanControlSettings() {
           <div className="py-3">
             <p className="mb-2 text-sm font-medium">PC起動時の動作</p>
             <Choice name="PC起動時の動作" value={draft.startup_mode} onChange={(startup_mode) => update({ startup_mode })} options={[
-              { id: "apply_saved", label: "保存した設定で制御", hint: "ControlDeck が起動したら自動で制御を始める" },
+              { id: "apply_saved", label: "保存した設定で制御", hint: "AONEXIS が起動したら自動で制御を始める" },
               { id: "firmware", label: "GPU標準のまま（デフォルト）", hint: "起動後にファンカーブを書かない。GPU の標準の自動制御で動く" },
             ]} />
-            <p className={"mt-1 " + muted}>ControlDeck だけを再起動したときは、どちらでも制御を続けます。</p>
+            <p className={"mt-1 " + muted}>AONEXIS だけを再起動したときは、どちらでも制御を続けます。</p>
           </div>
         </div>
         <p className={"mt-2 " + muted}>{data.warning}</p>

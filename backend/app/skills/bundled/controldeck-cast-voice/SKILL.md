@@ -1,9 +1,9 @@
 ---
 name: controldeck-cast-voice
-description: Use when creating character voices (and standing portraits) for a story or game with ControlDeck Project Lab "声と立ち絵". Triggers on "キャラクターの声", "声を作って", "キャスト", "登場人物の声", "cast", project_cast_*. Write the characters and lines first, import them, request voices, hand the screen link to the user to listen and adopt, then build all lines.
+description: Use when creating character voices (and standing portraits) for a story or game with AONEXIS Project Lab "声と立ち絵". Triggers on "キャラクターの声", "声を作って", "キャスト", "登場人物の声", "cast", project_cast_*. Write the characters and lines first, import them, request voices, hand the screen link to the user to listen and adopt, then build all lines.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 

@@ -1130,7 +1130,7 @@ async def update_stream(job, tag: str = ""):
     active = str(get_config().get("backend") or "")
     targets = [b for b in installed_backends(previous) if b in SELECTABLE_BACKENDS] if previous else []
     if not targets:
-        raise RuntimeError("Control Deck が導入した llama.cpp がありません")
+        raise RuntimeError("AONEXIS が導入した llama.cpp がありません")
     resolved_tag = tag or await latest_tag()
     if resolved_tag == previous:
         return {"backend": active, "tag": previous, "version": previous,

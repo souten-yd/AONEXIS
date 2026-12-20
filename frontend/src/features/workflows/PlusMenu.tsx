@@ -133,13 +133,13 @@ function DevTargetSection({ state, detail, onDetail }: { state: DevTargetState; 
   const info = targetInfo(state.target);
   const caps = new Set(state.capabilities);
   const targetReason = (id: string): string => {
-    if (id === "controldeck" && !state.isBody) return "元が ControlDeck 本体のときだけ選べます";
-    if (id === "controldeck" && !state.canManage) return "ControlDeck 本体の作業場には設定の権限（settings.manage）が要ります";
+    if (id === "controldeck" && !state.isBody) return "元が AONEXIS 本体のときだけ選べます";
+    if (id === "controldeck" && !state.canManage) return "AONEXIS 本体の作業場には設定の権限（settings.manage）が要ります";
     return "";
   };
   const capReason = (id: string): string => {
     if (id === "gpu") return "準備中";
-    if (id === "mirror" && !state.isBody) return "元が ControlDeck 本体のときだけ";
+    if (id === "mirror" && !state.isBody) return "元が AONEXIS 本体のときだけ";
     return "";
   };
   return (

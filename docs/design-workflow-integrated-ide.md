@@ -6,7 +6,7 @@
 
 ## 1. 目的
 
-ControlDeck のワークフローを、ノードを配置して実行する画面から、次の反復ループを一画面で完結できるローカル AI / 自動化統合開発環境へ発展させる。
+AONEXIS のワークフローを、ノードを配置して実行する画面から、次の反復ループを一画面で完結できるローカル AI / 自動化統合開発環境へ発展させる。
 
 > 入力を与える → 全体または 1 ノードを試す → 入出力を見る → 値を修正する → 任意地点から再実行する → 問題を特定する → 公開する
 
@@ -239,7 +239,7 @@ issue は `{code,severity,message,node_id,path,details,autofix}`、severity は 
 
 score は issue と独立した説明値とし、publish 可否は `blocking.length === 0` と publish policy で判定する。
 
-## 14. New nodes / ControlDeck differentiators
+## 14. New nodes / AONEXIS differentiators
 
 Phase 3 は output.render、human.approval/form、control.merge/try/delay、data.template/filter/aggregate/queue/cache/state、event.emit、flow.return/error/note/map、trigger.webhook/file/system/email boundary を優先する。`output.render`、`human.approval`／`human.form`のDB-backed durable pause／JSON Schema入力／再起動継続、`control.merge`の5方式、`data.template/filter/aggregate`、typed error/timeout route、終端専用`flow.return`、非retryの`flow.error`／`test.assert`、副作用なし`flow.note`、durable `control.delay`、公開済みサブフローをsuccess/errorへ分ける`control.try`、GPU／VRAM／disk／llama-server／systemd／fileのsystem trigger、Workflow単位のdurable FIFO `data.queue`、TTL付き`data.cache`、期限なし型付き`data.state`、durable business event、version-pinned `flow.map`は実装済み。承認／Form／Delay待機はDB checkpointを共有し、editor／公開アプリ共通の型付きcontractと同一execution復元を使用する。`human.form`は最大20項目のtext／paragraph／number／boolean／select／multi-select／date／datetime／JSON object／JSON array／key-valueを扱い、Secret入力とfile uploadは受理しない。`data.queue`はenqueue／dequeue／peek／size、10,000件・1 item 256KiB上限、Secret永続化前redact、監査metadata、Workflow削除時清掃を持つ。`data.cache`はset／get／delete／size、1秒〜30日のTTL、Workflowあたり10,000 key・1 value 256KiB上限、期限切れのlazy清掃、Secret値redact・Secret key拒否、本文なし監査を持つ。`data.state`はget／set／delete／increment、初回値で固定するJSON型、単調version、expected version CAS、内部CAS retry、Workflowあたり10,000 key・1 value 256KiB上限、Secret安全性と本文なし監査を持ち、実行内`var.set`・memory-only client state・期限付きcacheと責務を分ける。`event.emit`は64KiB object payloadをDB outboxへ先行保存し、最新published definitionかつenabledの同名custom event triggerへat-least-once配送する。event ID、最大3回再送、100 subscriber、8 hop、lineage cycle拒否、10,000 event、7日保持を境界とし、Secretは保存前redact、監査には本文や例外本文を含めない。`flow.map`は最大100 item・並列1〜5で、開始時の同一published versionへitem／index／totalを型付き入力し、入力順の結果、成功・失敗数、子execution IDを返す。stop／collect失敗方針、3段depth上限に加えてlineage cycleを起動前に拒否し、Map監査にはpayloadを含めない。Tryの共通後処理はsuccess/errorをmergeし、暗黙finallyは持たない。schedule／Webhook／system eventは最新published definitionだけを選択・実行し、Webhook tokenは不可逆hashだけを公開版へ保持する。
 

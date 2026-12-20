@@ -318,7 +318,7 @@ for (const width of [1280, 320]) {
 
     // 見出しを開くと open を記録する
     const link = page.getByTestId("section-local-llm").getByRole("link", { name: /Qwen の新しいモデル/ }).first();
-    await link.click();      // 外へ飛ばず、ControlDeck の中のリーダー（/news/read/<id>）が開く
+    await link.click();      // 外へ飛ばず、AONEXIS の中のリーダー（/news/read/<id>）が開く
     await expect(page).toHaveURL(/\/news\/read\/1$/);
     await expect.poll(() => opened).toContain(1);
     await page.goBack();

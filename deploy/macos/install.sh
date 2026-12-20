@@ -1,5 +1,5 @@
 #!/bin/bash
-# ControlDeck を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
+# AONEXIS を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
 #   deploy/macos/install.sh [--root <導入先>] [--port <番号>] [--name <名前>] [--no-service]
 #   deploy/macos/install.sh --uninstall [--name <名前>]     自動起動だけを外す（データ・設定は残す）
 # 既定: 導入先 ~/ControlDeck・ポート 8765・名前 web。待ち受けはこの Mac の中だけ（127.0.0.1）。
@@ -104,13 +104,13 @@ fi
 if [ ! -f "$config" ]; then
   info "設定を作っています: $config"
   cat > "$config" <<YAML
-# ControlDeck（Mac）の設定。書ける項目の一覧はソースの config/config.example.yaml
+# AONEXIS（Mac）の設定。書ける項目の一覧はソースの config/config.example.yaml
 server:
   host: 127.0.0.1   # この Mac の中だけ。LAN へ開くなら 0.0.0.0（先に Tailscale か HTTPS を検討する）
   port: ${port:-8765}
 data_dir: "$root/data"
 ui:
-  app_name: "Control Deck"
+  app_name: "AONEXIS"
 YAML
 elif [ -n "$port" ]; then
   echo "注意: 設定が既にあるので --port は使いません（$config を直してください）" >&2

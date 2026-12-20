@@ -14,7 +14,7 @@ export interface CommanderCli {
   installed: boolean;
   /** アカウントを分けられる CLI か（gemini は false）。 */
   multi_account: boolean;
-  /** "controldeck-opencode" は ControlDeck の OpenCode を OpenCode 画面の API 設定で開く。 */
+  /** "controldeck-opencode" は AONEXIS の OpenCode を OpenCode 画面の API 設定で開く。 */
   connector?: string;
 }
 
@@ -98,7 +98,7 @@ export interface CommanderConsole {
   /** 5 時間・週の上限の使用率（Claude・Codex）。 */
   commander_usage?: CommanderUsage;
   commander_created_by?: string;
-  /** ロック中は ControlDeck の画面から閉じられない（外から消されたら検知して開き直す）。 */
+  /** ロック中は AONEXIS の画面から閉じられない（外から消されたら検知して開き直す）。 */
   commander_locked?: boolean;
 }
 
@@ -573,7 +573,7 @@ export interface Team {
   swarm_task_tokens?: number;
   swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean; provider?: string }[];
     day_tokens: number; spawned: number; reaped: number; active: number; last?: { at: number; text: string } | null } | null;
-  /** ControlDeck の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
+  /** AONEXIS の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
   auto_resume?: boolean;
   /** 送る前に担当の会話をリセットする（既定 true）。 */
   reset_before_dispatch?: boolean;

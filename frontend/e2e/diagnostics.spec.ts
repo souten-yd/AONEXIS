@@ -27,7 +27,7 @@ for (const width of [1280, 390]) {
       .map((el) => el.getBoundingClientRect()).filter((r) => r.right > w + 0.5).length, width);
     expect(overflow).toBe(0);
     const report = await page.evaluate(async () => (await fetch("/api/v1/diagnostics/report?format=md", { credentials: "same-origin" })).text());
-    expect(report).toContain("# ControlDeck 診断レポート");
+    expect(report).toContain("# AONEXIS 診断レポート");
     expect(report).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
     if (shots) await page.screenshot({ path: `${shots}/diagnostics-${width}.png`, fullPage: true });
   });

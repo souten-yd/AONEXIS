@@ -82,7 +82,7 @@ def _research_tool() -> dict[str, Any] | None:
     return {
         "name": RESEARCH_TOOL,
         "description": (
-            "根拠付きの精密調査（ControlDeck の Deep Research）。計画→検索→再評価→反証→引用検証を繰り返し、"
+            "根拠付きの精密調査（AONEXIS の Deep Research）。計画→検索→再評価→反証→引用検証を繰り返し、"
             f"出典付きのレポートを返す。{reach}。数分かかる。結果は ControlDeck の画面にも残る。"
         ),
         "inputSchema": execution.model_facing_schema(RESEARCH_SCHEMA),
@@ -901,7 +901,7 @@ _STR = {"type": "string", "maxLength": 200}
 
 def _runpod_tool_definitions() -> list[dict[str, Any]]:
     def tool(name: str, text: str, props: dict, required: list[str] | None = None) -> dict[str, Any]:
-        return {"name": name, "description": text + " 費用は 1 日の上限・同時の数・見込み額で ControlDeck が守る（超えると断られる）。",
+        return {"name": name, "description": text + " 費用は 1 日の上限・同時の数・見込み額で AONEXIS が守る（超えると断られる）。",
                 "inputSchema": {"type": "object", "additionalProperties": False, "required": required or [], "properties": props}}
 
     return [
@@ -916,7 +916,7 @@ def _runpod_tool_definitions() -> list[dict[str, Any]]:
              ["name", "image"]),
         tool(RUNPOD_POD_ACTION_TOOL, "RunPod の Pod を止める・起動する。", {"pod_id": _STR, "action": {"type": "string", "enum": ["start", "stop"]}},
              ["pod_id", "action"]),
-        tool(RUNPOD_DELETE_TOOL, "ControlDeck が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
+        tool(RUNPOD_DELETE_TOOL, "AONEXIS が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
              {"kind": {"type": "string", "enum": ["pod", "endpoint"]}, "id": _STR}, ["kind", "id"]),
         tool(RUNPOD_CREATE_ENDPOINT_TOOL, "RunPod の Serverless endpoint を vLLM の既製イメージとモデル名（Hugging Face）で作る。worker の最小は常に 0。推論ノードへ自動登録。",
              {"name": _STR, "model": _STR, "gpu_id": _STR, "workers_max": {"type": "integer", "minimum": 1, "maximum": 3},
@@ -1146,10 +1146,10 @@ def _diagnostics_tool() -> dict[str, Any]:
     return {
         "name": DIAGNOSTICS_TOOL,
         "description": (
-            "ControlDeck 自身の診断レポート（Markdown、秘密は伏せ済み）を返す。自己診断の結果、本体の再起動と"
+            "AONEXIS 自身の診断レポート（Markdown、秘密は伏せ済み）を返す。自己診断の結果、本体の再起動と"
             "その理由、OOM で強制終了されたプロセス、管理下の常駐の異常終了、event loop の詰まり（塞いだ関数の"
             "stack つき）、遅い API、警告・エラーのまとめ（traceback つき）、メモリ、失敗したジョブ。"
-            "ControlDeck の不具合や遅さ・落ちる原因を調べるときに最初に呼ぶ。"
+            "AONEXIS の不具合や遅さ・落ちる原因を調べるときに最初に呼ぶ。"
         ),
         "inputSchema": {
             "type": "object", "additionalProperties": False,
@@ -1172,7 +1172,7 @@ def _ui_check_tool() -> dict[str, Any] | None:
             "開発中の画面（手元の URL）を 320・390・768・1280 とダークで撮影し、機械で判定できる検査を一度に行う: "
             "横スクロール・はみ出し・小さい押せる要素・切れた文字・文字の重なり・console の error・失敗した要求・"
             "alt の無い画像・ダークのコントラスト。LLM を使わないので数秒で終わる。結果は短い要約（上位 5 件）で、"
-            "全件と画面写真は ControlDeck の画面の「結果」に報告として残る。画面を変えたら、これを呼んで結果を読み、"
+            "全件と画面写真は AONEXIS の画面の「結果」に報告として残る。画面を変えたら、これを呼んで結果を読み、"
             "問題があれば自分で直してもう一度呼ぶ。ダイアログを開く・フォームに入れるなど撮る前の操作は steps で渡す。"
             "箱で動いている会話は自動で箱の中から検査するので、箱の中の開発サーバーの URL（127.0.0.1:ポート）をそのまま渡せばよい。"
         ),
@@ -1261,8 +1261,8 @@ def _report_tool() -> dict[str, Any]:
     return {
         "name": REPORT_TOOL,
         "description": (
-            "UI 検証・精密調査・コードレビューの結果を ControlDeck の画面へ渡す。作業の最後に 1 回呼ぶ。"
-            "画面写真は撮ったときのファイル名で指す（ControlDeck が取り込む）。返り値の id を利用者へ伝える。"
+            "UI 検証・精密調査・コードレビューの結果を AONEXIS の画面へ渡す。作業の最後に 1 回呼ぶ。"
+            "画面写真は撮ったときのファイル名で指す（AONEXIS が取り込む）。返り値の id を利用者へ伝える。"
         ),
         "inputSchema": execution.model_facing_schema(REPORT_SCHEMA),
     }

@@ -626,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
     fx = sub.add_parser("fixed", parents=[common], help="直した（fixed）")
     fx.add_argument("id", type=int)
     fx.add_argument("--commit", default="")
-    st = sub.add_parser("status", parents=[common], help="要約（ControlDeck が読む）")
+    st = sub.add_parser("status", parents=[common], help="要約（AONEXIS が読む）")
     st.add_argument("--json", action="store_true")
     sub.add_parser("gate", parents=[common], help="最新の実行の関門を判定し直す（main を流した後など）")
     sw = sub.add_parser("sweep", parents=[common], help="前の実行の残り物を止める")

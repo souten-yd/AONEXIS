@@ -1,6 +1,6 @@
 // 作業場の「動かす」欄。箱（podman）の中でアプリを動かし、待ち受けたら preview を出す。
 // 箱の外へ出るのは pod の公開ポートだけなので、箱の中では {host}（0.0.0.0）で待たせる。
-// iframe は Project Lab の preview と同じ sandbox（allow-same-origin なし）。ControlDeck の API・Cookie には触れない。
+// iframe は Project Lab の preview と同じ sandbox（allow-same-origin なし）。AONEXIS の API・Cookie には触れない。
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../api/client";

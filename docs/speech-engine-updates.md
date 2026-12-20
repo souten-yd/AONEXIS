@@ -43,7 +43,7 @@ TTS（Irodori-MF・irodori-cpu）と ASR のエンジンの部品（whisper.cpp�
 
 ## 実機で確かめる手順（Opus が行う。自動の試験は偽物の取得・ビルドだけ）
 
-前提: 本番の ControlDeck に載ってから（マージ・Release・本番の自動更新）。実際の取得・ビルドを伴うので、利用者のいない時間に、他の評価・推論が無いことを確かめてから。
+前提: 本番の AONEXIS に載ってから（マージ・Release・本番の自動更新）。実際の取得・ビルドを伴うので、利用者のいない時間に、他の評価・推論が無いことを確かめてから。
 
 1. 画面: Models → TTS / ASR で「更新を確認」。whisper.cpp v1.9.6・irodori-cpu v0.2.0・sherpa-onnx 2.0.4 に「新しい版」と大きさが出ること。エキスパートで部品ごとの現行・最新が見えること。
 2. 部品を 1 つずつ（`POST /api/v1/speech/updates/run-jobs` の `components`、または画面の「更新」。全部まとめず、1 本ずつ）:

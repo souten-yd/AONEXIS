@@ -25,11 +25,11 @@ async function mock(page: Page, opts: { tier: "L1" | "L2"; problems?: string[] }
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 1, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
   await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
     base: "abc1234567", head: "def7654321", file_count: 3, added: 30, removed: 4, dirty: false,
-    files: [], commits: [{ sha: "def7654321", author: "ControlDeck Sandbox", at: 1, subject: "x を直す" }], commit_count: 1,
+    files: [], commits: [{ sha: "def7654321", author: "AONEXIS Sandbox", at: 1, subject: "x を直す" }], commit_count: 1,
     check: { passed: true, stale: false, at: 1, head: "def7654321", items: [{ status: "ok", name: "テスト", message: "3 件" }] },
     adopted: { kind: "pr", branch: `ws/${NAME}`, pr_url: PR, head: "def7654321" },
     merged: state.merged ? { at: 1, by: "e2e-admin", pr_url: PR, tier: opts.tier } : null,

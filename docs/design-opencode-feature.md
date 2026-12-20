@@ -137,7 +137,7 @@ runtime config は v1 の形で組み立ててから機械的に読み替える�
 
 ### ゲートウェイ／MCP／llamaサーバー
 
-いずれも v1 と同じ経路を使う。provider は ControlDeck の OpenAI 互換ゲートウェイ
+いずれも v1 と同じ経路を使う。provider は AONEXIS の OpenAI 互換ゲートウェイ
 （`/api/v1/llm/v1`）を指し、APIキーは既存の発行済みキー、モデルは仮想モデル `auto`。
 llama.cppの起動保証（`ensure_ready_by_base_url`）、KVの受け入れ制御、
 アイドル判定も従来どおり通る。Add-on の MCP は既存の `addon_mcp_bridge.py` を
@@ -173,9 +173,9 @@ prop だけが違う。ナビ・コマンドパレット・クイックアクシ
 ### TUI の設定（keybind / theme）は1枚へ集約する
 
 v2 は TUI 側の設定を config directory の `cli.json` から読む（v1 の層状 `tui.json` から
-変わった）。ControlDeck は job ごとに config directory を作り替えるので、そのままだと
+変わった）。AONEXIS は job ごとに config directory を作り替えるので、そのままだと
 keybind を変えても次の起動で消える。`data/integrations/opencode/cli.json` を**共有の1枚**と
-し、生成した directory からはそこへ symlink する。ControlDeck は最初に既定を書いた後、
+し、生成した directory からはそこへ symlink する。AONEXIS は最初に既定を書いた後、
 このファイルの中身を触らない。TUI が設定画面から symlink を実体ファイルへ置き換えた
 場合も、そちらを尊重して触らない。
 
@@ -212,14 +212,14 @@ v2 の既定は 2,000 行 / 51,200 バイト。51,200 バイトは約 14,600 ト
 
 削っても情報は失われない。v2 は全文を data directory の `tool-output/` へ落とし、
 その directory を読む権限を既定で開けている。必要な行は agent が grep で拾える
-——ControlDeck が MCP bridge で手作りした形（`RESULT_INLINE_LIMIT`）と同じである。
+——AONEXIS が MCP bridge で手作りした形（`RESULT_INLINE_LIMIT`）と同じである。
 
 `formatter: true` は編集のあとに整形を通す。差分が整形だけで膨らむのを防ぎ、
 lint との往復を 1 往復ぶん減らす。
 
 ### 役割ごとのモデル（2026-11-22）
 
-OpenCode の設定（`opencode.json` ではなく ControlDeck 側の設定）に `roles: {plan, build, research, quick_check, final_check, evaluate, advise}`（空＝既定）。v2 の `agent.<名前>.model` へ展開する（plan・build は組み込み、researcher・quick-checker・evaluator は子エージェント、final_check は reviewer・adversarial-reviewer・constructive-reviewer）。旧 `review_model` は final_check として読む。`advise` は Auto Advisor の相談先。開発担当（developer）は build のモデルで動く。古い `developer_model`（build が空のときだけ）・`advisor_model` は読むときに roles へ移し、保存で空にする（2026-11-22）。モデルを選ぶ場所は「既定のモデル」と役割の表だけ。
+OpenCode の設定（`opencode.json` ではなく AONEXIS 側の設定）に `roles: {plan, build, research, quick_check, final_check, evaluate, advise}`（空＝既定）。v2 の `agent.<名前>.model` へ展開する（plan・build は組み込み、researcher・quick-checker・evaluator は子エージェント、final_check は reviewer・adversarial-reviewer・constructive-reviewer）。旧 `review_model` は final_check として読む。`advise` は Auto Advisor の相談先。開発担当（developer）は build のモデルで動く。古い `developer_model`（build が空のときだけ）・`advisor_model` は読むときに roles へ移し、保存で空にする（2026-11-22）。モデルを選ぶ場所は「既定のモデル」と役割の表だけ。
 
 ### 道具の出し入れ
 

@@ -299,7 +299,7 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
       <section data-skill-origin className="text-xs text-zinc-500">
         <h3 className="text-xs font-semibold">出どころ</h3>
         <p className="mt-1 break-all">
-          {scan.repository ? scan.repository.replace("https://github.com/", "") : "ControlDeck に同梱"} · 版 {scan.version}
+          {scan.repository ? scan.repository.replace("https://github.com/", "") : "AONEXIS に同梱"} · 版 {scan.version}
           {scan.ref ? ` · commit ${scan.ref.slice(0, 12)}` : ""}{scan.license ? ` · ${scan.license}` : ""}
         </p>
         <p className="mt-0.5">人気や公式らしさは安全の印ではありません。検査の結果と中身で決めてください。</p>

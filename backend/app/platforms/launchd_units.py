@@ -217,7 +217,7 @@ class Units:
         if verb == "show" and not _NAME.fullmatch(name):
             return 0, "LoadState=not-found\nActiveState=inactive\n", ""
         if not _NAME.fullmatch(name):
-            return 1, "", "macOS では ControlDeck が作った常駐（.service）だけを操作できます"
+            return 1, "", "macOS では AONEXIS が作った常駐（.service）だけを操作できます"
         if verb == "show":
             wanted = next((item.partition("=")[2].split(",") for item in args if item.startswith("--property=")), None)
             return 0, "".join(f"{key}={value}\n" for key, value in self.show(name).items() if wanted is None or key in wanted), ""

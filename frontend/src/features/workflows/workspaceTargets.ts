@@ -8,14 +8,14 @@ export const TARGETS: { id: TargetId; label: string; short: string; badge: strin
     note: "ローカル LLM は借りません（普通の開発）" },
   { id: "llm_app", label: "ローカル LLM を使うアプリ", short: "LLM アプリ", badge: "LLM アプリ", capabilities: ["llm", "tools"],
     note: "PC のローカル LLM を AI とアプリが借ります" },
-  { id: "controldeck", label: "ControlDeck 本体", short: "本体", badge: "本体", capabilities: ["llm", "tools", "mirror"],
+  { id: "controldeck", label: "AONEXIS 本体", short: "本体", badge: "本体", capabilities: ["llm", "tools", "mirror"],
     note: "本体の複製で確かめ、GitHub の PR で取り込み" },
 ];
 
 export const CAPABILITIES: { id: CapabilityId; label: string; note: string }[] = [
   { id: "llm", label: "ローカル LLM を借りる", note: "メイン PC のモデルを使う" },
-  { id: "tools", label: "ControlDeck の道具", note: "MCP の道具を呼べる" },
-  { id: "mirror", label: "ControlDeck の複製", note: "本体の複製を中で動かす" },
+  { id: "tools", label: "AONEXIS の道具", note: "MCP の道具を呼べる" },
+  { id: "mirror", label: "AONEXIS の複製", note: "本体の複製を中で動かす" },
   { id: "gpu", label: "GPU を借りる", note: "準備中" },
 ];
 
@@ -38,7 +38,7 @@ export type DevTargetState = {
   mode: "create" | "view";
   target: string;
   capabilities: string[];
-  isBody: boolean;          // 元が ControlDeck 本体か（controldeck と mirror の条件）
+  isBody: boolean;          // 元が AONEXIS 本体か（controldeck と mirror の条件）
   canManage: boolean;       // settings.manage（controldeck の作成の条件）
   onTarget: (id: TargetId) => void;
   onCapability: (id: CapabilityId, on: boolean) => void;

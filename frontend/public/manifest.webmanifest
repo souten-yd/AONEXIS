@@ -1,7 +1,7 @@
 {
-  "name": "Ubuntu Control Deck",
-  "short_name": "Control Deck",
-  "description": "Ubuntu PC を Web から一元管理するコントロールセンター",
+  "name": "AONEXIS",
+  "short_name": "AONEXIS",
+  "description": "Linux と Mac を Web から一元管理するコントロールセンター",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

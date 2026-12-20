@@ -1,8 +1,8 @@
-# ControlDeck Add-on Platform v2 / AI Resource Broker — 改訂実装計画（UX主導版）
+# AONEXIS Add-on Platform v2 / AI Resource Broker — 改訂実装計画（UX主導版）
 
 Status: Revised plan (rev.2) / supersedes the previous implementation instruction
 Date: 2026-08-20
-Scope: ControlDeck host side only（Media Forge本体の実装は含まない）
+Scope: AONEXIS host side only（Media Forge本体の実装は含まない）
 
 **確定済み前提**
 
@@ -18,7 +18,7 @@ Related:
 
 - `ControlDeckMediaForge/docs/controldeck-integration-plan.md`（add-on側 normative）
 - `ControlDeckMediaForge/docs/base-plan.md`
-- ControlDeck `docs/plugin-sdk.md` / `docs/architecture.md`
+- AONEXIS `docs/plugin-sdk.md` / `docs/architecture.md`
 
 ---
 
@@ -111,7 +111,7 @@ VRAMが足りない
 
 ### C2. Embedded View の origin 設計 — **決定済み**
 
-**前提（確定）**: ControlDeck は **HTTPS 配信**。
+**前提（確定）**: AONEXIS は **HTTPS 配信**。
 
 これにより選択肢は1つに絞られる。`http://127.0.0.1:9130` を iframe `src` に
 直接指定する構成は **mixed content でブラウザがブロックし、そもそも描画されない**。
@@ -121,7 +121,7 @@ manifest の `source` を「iframeが直接読むURL」として扱う設計は�
 
 ```text
 iframe src  = https://deck.example/addon-frame/{addon_id}/{path}
-              ControlDeck が受け、session cookie で閲覧可否を判定
+              AONEXIS が受け、session cookie で閲覧可否を判定
               → Cookie ヘッダを剥奪
               → 短命 add-on token を付与
               → http://127.0.0.1:9130/{path} へ proxy
@@ -144,7 +144,7 @@ iframe 内 JS は opaque origin となり `document.cookie` / `localStorage` /
 したがって「sandbox したから Cookie は渡っていない」は誤り。
 **proxy 層で明示的に `Cookie` / `Authorization` ヘッダを削除してから
 upstream へ渡す**実装が必須。ここを落とすと Media Forge が
-ControlDeck の session cookie を平文で受け取る。
+AONEXIS の session cookie を平文で受け取る。
 
 必須ルール:
 
@@ -218,7 +218,7 @@ health は「見た目の状態」を変えるが「存在」は変えない。
 
 **問題**
 前版 §24 は「residency は broker が認識、load/unload は runtime/worker 側」と書くが、
-現行の llama-server は **ControlDeck 外の常駐プロセス**で、VRAMを起動時から掴む。
+現行の llama-server は **AONEXIS 外の常駐プロセス**で、VRAMを起動時から掴む。
 この状態で「大型video modelのため exclusive-required」を要求しても、
 broker は待つことしかできず、**永久に granted されない**。
 
@@ -254,8 +254,8 @@ R9700 32GB において Qwen3系 resident 14〜20GB / video系 20GB超 という
 |---|---|---|
 | `external` | ユーザ | 0（固定予約） |
 | `observed` | ユーザ | 0〜2（KV admission のみ） |
-| **`managed`（採用）** | ControlDeck | 0〜4 |
-| `owned` | ControlDeck（モデル選択まで） | 0〜4（今回は不採用） |
+| **`managed`（採用）** | AONEXIS | 0〜4 |
+| `owned` | AONEXIS（モデル選択まで） | 0〜4（今回は不採用） |
 
 **`managed` の前提条件（これが崩れると危険）**
 
@@ -550,7 +550,7 @@ ETAは**信頼度ラベル必須**。外れる推定を断定形で出さない�
 
 ### 3.3 最悪ケースはホストが描画する
 
-以下は add-on ではなく **ControlDeck が描く**:
+以下は add-on ではなく **AONEXIS が描く**:
 
 ```text
 読み込み中（skeleton）
@@ -783,7 +783,7 @@ setup_required  青 「セットアップが必要」
 
 ### 7.2 origin / isolation（確定仕様 — HTTPS前提）
 
-ControlDeck は HTTPS 配信で確定。したがって **loopback を iframe src に
+AONEXIS は HTTPS 配信で確定。したがって **loopback を iframe src に
 直接指定する構成は採らない**（mixed content でブロックされる）。
 
 #### 7.2.1 経路
@@ -792,7 +792,7 @@ ControlDeck は HTTPS 配信で確定。したがって **loopback を iframe sr
 browser
   └─ iframe src = https://deck.example/addon-frame/{addon_id}/{path}
         │
-        ├─ [1] ControlDeck session cookie で閲覧可否を判定
+        ├─ [1] AONEXIS session cookie で閲覧可否を判定
         ├─ [2] add-on が effective か / capability があるかを判定
         ├─ [3] Cookie / Authorization ヘッダを削除          ★必須
         ├─ [4] 短命 add-on token を付与
@@ -886,7 +886,7 @@ motion_reduced      bool
 token_version       "1.0"
 ```
 
-- ControlDeck の private React component は公開しない（前版 §11.1 維持）
+- AONEXIS の private React component は公開しない（前版 §11.1 維持）
 - `motion_reduced` を追加（アクセシビリティ）
 - handshake 完了前は host が背景色付き skeleton を描画（§3.7）
 
@@ -1447,7 +1447,7 @@ KV near-full waits / slot busy waits / capacity unavailable handling
 Media Forge名称の core routing への hard-code
 /media の core 直接登録
 FLUX / Qwen / Wan / Blender 依存追加
-PyTorch を ControlDeck 本体 dependency 化
+PyTorch を AONEXIS 本体 dependency 化
 ComfyUI 依存
 plugin Python import / plugin React module import
 CSSのみでの disable
@@ -1509,7 +1509,7 @@ LLM Gateway 稼働中に KV admission が従来通り動作。
 ### Scenario F — disable
 navigation / command / workflow executor / agent tool が全消滅。
 開いていた embedded view が状態ページへ置換。
-ControlDeck 本体と LLM Gateway は継続。既存データは保持。
+AONEXIS 本体と LLM Gateway は継続。既存データは保持。
 
 ### Scenario G — degraded（新規）
 fake add-on の video executor だけ unavailable にする。
@@ -1595,7 +1595,7 @@ UX原則（§3）が docs に無いと、次の実装者が必ず policy 任せ�
 
 > かつ、add-on が **未起動・劣化・GPU待ち・セットアップ未完了**のいずれの状態にあっても、
 > ユーザが「何が起きているか」と「次に何ができるか」を、
-> ControlDeck が描画する一貫したUIから常に把握できること。
+> AONEXIS が描画する一貫したUIから常に把握できること。
 >
 > add-on の障害が、ユーザから見て「ControlDeckの不具合」として現れないこと。
 
@@ -1640,7 +1640,7 @@ UX原則（§3）が docs に無いと、次の実装者が必ず policy 任せ�
 
 | # | 項目 | 決定 | 影響先 |
 |---|---|---|---|
-| 1 | ControlDeck 配信方式 | **HTTPS** | §7.2 を host-mediated proxy + opaque origin で確定 |
+| 1 | AONEXIS 配信方式 | **HTTPS** | §7.2 を host-mediated proxy + opaque origin で確定 |
 | 2 | LLM supervision | **`managed`** | §8.7 を確定。yield level 0〜4 を有効化 |
 | 3 | モデル配置 | **ローカル NVMe** | §8.7.4 の cold_load_cost 実測が成立 |
 

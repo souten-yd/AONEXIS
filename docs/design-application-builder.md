@@ -1,4 +1,4 @@
-# ControlDeck Application Builder 詳細実装仕様
+# AONEXIS Application Builder 詳細実装仕様
 
 最終更新: 2026-07-21
 状態: Phase A、F1〜F3.7、B1〜B3 C# Console／隔離build、C1〜C2 ASP.NET API／schema／background job、D1〜D2 Entity、E1〜E7 Blazor GUI／CRUD／browser session／Workflow form／typed client state／Entity・API query／filter／sort／pagination／Secret／bounded side-effect source、Workflow契約ベース自動アプリ化を実装・検証完了

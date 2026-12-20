@@ -20,7 +20,7 @@ interface Summary {
 }
 
 const RANGES = [["1", "1時間"], ["24", "24時間"], ["168", "7日"], ["720", "30日"]] as const;
-const GROUP_LABEL: Record<string, string> = { controldeck: "ControlDeck 本体", llm: "LLM ランタイム", opencode: "OpenCode", noesis: "Noesis", newshub: "Noesis（改名前の記録）", browser: "ブラウザ", addon: "Add-on", other: "その他" };
+const GROUP_LABEL: Record<string, string> = { controldeck: "AONEXIS 本体", llm: "LLM ランタイム", opencode: "OpenCode", noesis: "Noesis", newshub: "Noesis（改名前の記録）", browser: "ブラウザ", addon: "Add-on", other: "その他" };
 const EVENT_LABEL: Record<string, string> = { restart: "本体の起動", model_start: "モデル起動", model_stop: "モデル停止", job: "Job" };
 // 色は種類に付ける（並びでは変えない）。ライト/ダークの両方で読める組
 const COLORS = ["stroke-[#2a78d6] dark:stroke-[#3987e5]", "stroke-[#eb6834] dark:stroke-[#d95926]", "stroke-[#1baf7a] dark:stroke-[#199e70]", "stroke-[#9a5fd1] dark:stroke-[#b07be0]"];

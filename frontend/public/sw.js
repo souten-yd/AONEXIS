@@ -1,4 +1,4 @@
-/* Ubuntu Control Deck Service Worker
+/* AONEXIS Service Worker
  * 方針: アプリシェル（HTML/JS/CSS/アイコン）のみをキャッシュしオフライン起動を可能にする。
  * API レスポンス・ログ・ファイル内容など機密になりうるデータは一切キャッシュしない。 */
 const CACHE = "control-deck-shell-v24";
@@ -99,7 +99,7 @@ self.addEventListener("notificationclick", (event) => {
   if (target.origin !== self.location.origin) return;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    // 開いている ControlDeck があれば、それをその画面へ移して前に出す
+    // 開いている AONEXIS があれば、それをその画面へ移して前に出す
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
       try {
