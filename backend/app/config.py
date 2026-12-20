@@ -145,11 +145,21 @@ class KnowledgeConfig(BaseModel):
     max_upload_mb: int = 1024
 
 
+# 2026-12-21 利用者の指示で製品名を AONEXIS へ変えた。旧名は、既存の config.yaml に見本から写されたまま残っている。
+RETIRED_APP_NAMES = frozenset({"Ubuntu Control Deck", "Control Deck", "ControlDeck"})
+
+
 class UIConfig(BaseModel):
     app_name: str = "AONEXIS"
     accent_color: str = "#3b82f6"
     default_theme: str = "system"
     metric_refresh_seconds: int = 2
+
+    @field_validator("app_name")
+    @classmethod
+    def _renamed(cls, value: str) -> str:
+        """改名前の既定値（設定の見本と Mac の導入が書いた物）は新しい名前として読む。利用者が選んだ名前はそのまま。"""
+        return "AONEXIS" if value.strip() in RETIRED_APP_NAMES else value
 
 
 class HealthCommandDefinition(BaseModel):

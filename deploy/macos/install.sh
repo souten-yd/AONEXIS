@@ -110,7 +110,7 @@ server:
   port: ${port:-8765}
 data_dir: "$root/data"
 ui:
-  app_name: "Control Deck"
+  app_name: "AONEXIS"
 YAML
 elif [ -n "$port" ]; then
   echo "注意: 設定が既にあるので --port は使いません（$config を直してください）" >&2

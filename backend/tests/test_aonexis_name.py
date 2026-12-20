@@ -23,6 +23,15 @@ def test_people_see_the_new_name():
     assert "AONEXIS" in (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()[2]
 
 
+def test_old_default_names_in_existing_settings_read_as_the_new_name():
+    """推論 PC と Mac の config.yaml には、見本から写した旧名が書いてある。そのままだとログイン画面に旧名が残る。"""
+    from app.config import UIConfig
+
+    for old in ("Ubuntu Control Deck", "Control Deck", "ControlDeck"):
+        assert UIConfig(app_name=old).app_name == "AONEXIS"
+    assert UIConfig(app_name="うちのサーバ").app_name == "うちのサーバ"
+
+
 def test_updates_reach_both_the_renamed_and_the_old_repository():
     """本番の取得元は旧名のまま（GitHub が転送する）。新しい名前へ直しても更新を断らない。"""
     for repo in ("AONEXIS", "ControlDeck"):
