@@ -1,4 +1,5 @@
 /** AssistantChat の発言まわりの表示部品（吹き出し・思考・作業の並び・統計など）。 */
+import { Loader } from "../../components/Loader";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -549,10 +550,9 @@ export function MessageBubble({
         {showResearchProgress && <ResearchProgressCard events={msg.progress} status={msg.persistStatus} streaming={msg.streaming} onRerun={onResearchRerun} />}
         {shape && <ShapeStrip shape={shape} onRerun={onResearchRerun} />}
         {!showResearchProgress && msg.streaming && !msg.content && !msg.thinking && !msg.build && (
-          <p role="status" aria-label="回答を待っています" className="flex min-h-7 items-center gap-1">
-            {msg.placeholder ? <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span> : [0, 1, 2].map((dot) => (
-              <span key={dot} className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" style={{ animationDelay: `${dot * 180}ms` }} />
-            ))}
+          <p role="status" aria-label="回答を待っています" className="flex min-h-8 items-center gap-2.5">
+            <Loader size={28} tone="violet" motion="breathe" />
+            {msg.placeholder && <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span>}
           </p>
         )}
         <CitationScope sources={replySources} listId={msg.messageId ?? "live"}>
@@ -566,11 +566,11 @@ export function MessageBubble({
                     : <ConceptGraph key={i} graph={shape!.graph!} />
               ))}
             </Suspense>
-            {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
+            {msg.streaming && <Loader size={18} tone="violet" motion="turn" className="ml-1 inline-block align-middle" />}
           </div>
         )}
         {/* 本文を作業の間に出した後も、続いていることが分かるように（道具の後で長く考えている間など） */}
-        {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block h-3.5 w-1.5 animate-pulse bg-accent-500" />}
+        {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block"><Loader size={18} tone="violet" motion="turn" /></span>}
 
         {!msg.streaming && msg.messageId && msg.answeredBy === "code" && !unsettled && (
           <CodeDoneCard content={msg.content} todos={msg.todos} changeCount={msg.changes?.length ?? 0} />
