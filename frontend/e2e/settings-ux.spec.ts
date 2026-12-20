@@ -209,9 +209,9 @@ for (const width of [1280, 390, 320]) {
     await expect(egress.getByTestId("guard-egress-edit")).toHaveAttribute("href", "/models?tab=frontier");
     await expect(egress.getByRole("link", { name: /送った内容の扱い（OpenRouter）/ })).toContainText("学習に使う提供元へは送らない");
 
-    // 守る資料: 切り替えは無い。扱える機械はこの PC だけ。
+    // 守る資料: 資料ごとの区分の変更は下の「資料の区分」の 1 か所（この枠には切り替えを置かない）。扱える機械はこの PC だけ。
     const guarded = page.getByTestId("guard-protected");
-    await expect(guarded).toContainText("ここに切り替えはありません");
+    await expect(guarded).toContainText("下の「資料の区分」で変えられます");
     await expect(guarded.getByRole("checkbox")).toHaveCount(0);
     await expect(guarded.getByRole("link", { name: /守る資料を扱える別の機械/ })).toHaveAttribute("href", "/settings/nodes");
 

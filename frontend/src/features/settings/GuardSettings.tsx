@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CLOUD_QUERY_KEY, getCloudState, type CloudDataPolicy, type CloudState } from "../../api/cloudModels";
 import { fetchNodes, nodesKey, type InferenceNodesState } from "../../api/inferenceNodes";
 import { fetchRunpod, runpodKey, type RunpodSettings } from "../../api/runpod";
+import { AccessCategories } from "./AccessCategories";
 import { AttentionMark, GuideRow, SettingRows, SettingsCard, settingsHintClass } from "./primitives";
 import type { Can, FaceId } from "./registry";
 
@@ -100,7 +101,7 @@ export function GuardSettings() {
     <SettingsCard title="守る資料" testId="guard-protected"
       description="規格・未公開の特許・自分のアイデアなどの守る資料は、クラウドの AI・外部の GPU・外部扱いの機械へ送りません。">
       <p className={settingsHintClass}>
-        どの資料を守るかは、資料を登録したときに 1 枚の決まりの表（判定シート）が決めます。ここに切り替えはありません（設定の間違いで外へ出ないようにするため）。
+        資料を登録したときに、1 枚の決まりの表（判定シート）が守る資料かどうかを決めます。そのあと、どの区分として出すかは、下の「資料の区分」で変えられます（判定は資料の関所 1 か所）。
       </p>
       <div className="mt-2">
         <SettingRows>
@@ -113,6 +114,8 @@ export function GuardSettings() {
         </SettingRows>
       </div>
     </SettingsCard>
+
+    <AccessCategories />
 
     <SettingsCard title="費用の上限" testId="guard-cost" description="お金がかかるのは、クラウドの AI と外部の GPU（RunPod）だけです。手元の AI は無料です。">
       <SettingRows>

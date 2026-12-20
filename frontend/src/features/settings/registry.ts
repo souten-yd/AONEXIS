@@ -87,7 +87,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { id: "team", label: "AI チーム（Nexarch）", summary: "チームリーダーと役割の既定・同時に動かす数・上限で止まったときの動き", allowed: runs },
     ] },
   { id: "guard", group: "ai", label: "守りと費用", summary: "外の AI へ何を送ってよいか・守る資料・費用の上限を 1 枚で見渡します", icon: "shield",
-    keywords: ["守り", "守る資料", "判定シート", "規格", "未公開", "機密", "秘密", "プライバシー", "外部への送信", "送ってよい", "学習", "ZDR", "費用", "上限", "ドル", "予算", "残高", "月の上限", "1 日の上限"],
+    keywords: ["守り", "守る資料", "資料の区分", "判定シート", "規格", "未公開", "機密", "秘密", "プライバシー", "外部への送信", "送ってよい", "学習", "ZDR", "費用", "上限", "ドル", "予算", "残高", "月の上限", "1 日の上限"],
     allowed: manage },
 
   { id: "notifications", group: "system", label: "通知", summary: "通知チャンネルとアラートルール", icon: "bell",
@@ -237,6 +237,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "外の AI へ送ってよい機能", face: "guard", anchor: "[data-testid='guard-egress']", was: "Models › Frontier › 外部への送信", keywords: ["外部への送信", "送信", "OpenCode", "Workflow", "ニュース"] },
   { label: "送った内容の扱い（保存しない・学習に使わせない）", face: "guard", anchor: "[data-testid='guard-egress']", was: "Models › Frontier › データの扱い", keywords: ["ZDR", "学習", "保存しない", "データの扱い"] },
   { label: "守る資料（規格・未公開の特許・自分のアイデア）", face: "guard", anchor: "[data-testid='guard-protected']", keywords: ["判定シート", "規格", "未公開", "機密", "手元の AI だけ"] },
+  { label: "資料の区分（公開・守る資料・自分の案件・AI 利用不可をカテゴリごとに変える）", face: "guard", anchor: "[data-testid='guard-categories']", keywords: ["公開", "非公開", "カテゴリ", "区分", "自分の案件", "AI 利用不可", "関所", "判定"] },
   { label: "費用の上限（クラウドの AI・RunPod）", face: "guard", anchor: "[data-testid='guard-cost']", keywords: ["月の上限", "1 日の上限", "ドル", "予算", "残高", "使用額"] },
 
   // この PC の管理

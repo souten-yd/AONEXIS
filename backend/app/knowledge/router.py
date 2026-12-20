@@ -890,6 +890,56 @@ class StandardBody(DecideBody):
     note: str = Field(default="", max_length=2000)
 
 
+# ---- 資料の区分の表（カテゴリ → 区分・区分 × 呼び手の扱い）。判定は資料の関所（access_gate）1 か所、ここは管理者が表を読む・変える口だけ ----
+MANAGE = Depends(require_permission("settings.manage"))
+
+
+class AccessCategory(BaseModel):
+    id: str = Field(max_length=60)
+    label: str = Field(default="", max_length=200)
+    when: dict = Field(default_factory=dict)
+    class_: str = Field(alias="class", max_length=40)
+    why: str = Field(default="", max_length=600)
+    basis: str = Field(default="", max_length=600)
+
+    model_config = {"populate_by_name": True}
+
+
+class AccessRulesBody(BaseModel):
+    categories: list[AccessCategory] | None = Field(default=None, max_length=access_gate.MAX_CATEGORY_ROWS)
+    rules: dict | None = None
+    confirm_license_downgrade: bool = False        # AI 利用不可（license_prohibited）を緩める変更を、理由を見て確かめた
+
+
+@router.get("/access-rules")
+def get_access_rules(user: User = MANAGE):
+    """資料の区分の表: カテゴリの行（当てはまる資料の件数つき）・区分 × 呼び手の扱い・既定のカテゴリ・検査の問題。"""
+    return access_gate.report()
+
+
+@router.put("/access-rules")
+def put_access_rules(body: AccessRulesBody, user: User = MANAGE, db=Depends(get_db)):
+    """表を保存する（管理者・検査に通らなければ 422・AI 利用不可を緩めるなら confirm_license_downgrade が無いと 409・監査 knowledge.access_rules.change）。"""
+    patch: dict = {}
+    if body.categories is not None:
+        patch["categories"] = [c.model_dump(by_alias=True) for c in body.categories]
+    if body.rules is not None:
+        patch["rules"] = body.rules
+    try:
+        return access_gate.save_table(patch, db=db, user=user, confirm_license=body.confirm_license_downgrade)
+    except access_gate.AccessRulesError as exc:
+        raise HTTPException(status_code=422, detail={"message": "表が検査に通りません", "problems": exc.problems}) from exc
+    except access_gate.NeedConfirmation as exc:
+        raise HTTPException(status_code=409, detail={"message": "AI 利用不可の資料の扱いを緩める変更です。確かめてから保存してください",
+                                                     "need_confirmation": True, "reasons": exc.reasons}) from exc
+
+
+@router.delete("/access-rules")
+def reset_access_rules(user: User = MANAGE, db=Depends(get_db)):
+    """上書きを消して既定の表へ戻す（監査 knowledge.access_rules.reset）。"""
+    return access_gate.reset_override(db=db, user=user)
+
+
 @router.get("/standards")
 def list_standards(user: User = VIEW):
     return {"standards": _wrap(standards.list_standards),
