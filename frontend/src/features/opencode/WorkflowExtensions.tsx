@@ -58,6 +58,16 @@ export interface Workflow {
   /** このPCに Chrome が見つかったか。 */
   browser?: boolean;
   models?: { alias: string; runtime: string }[];
+  /** 子エージェントのモデル。parent＝親と同じ／model＝child_model／auto＝親の枠が足りないとき別のモデルへ */
+  child_mode?: "parent" | "model" | "auto";
+  child_model?: string;
+  /** 自動の候補の順番（空なら登録ノードのモデルを順に） */
+  child_candidates?: string[];
+  /** 子のモデルが使えないとき: parent＝親のモデルへ戻す／wait＝空くのを待つ */
+  child_unavailable?: "parent" | "wait";
+  /** 子のモデルに選べる行き先の全部（この PC・登録ノード・RunPod・外部のクラウド・OpenCode Go）。tier が external のものは、
+   * 秘密の会話・守る条件のある作業では使われず、親のモデルへ戻る。cost が paid のものは費用（または定額の枠）を使う。 */
+  child_choices?: { alias: string; label: string; kind: "local" | "node" | "runpod" | "cloud" | "zen"; machine: string; tier: "local" | "external"; cost: "free" | "paid" }[];
   /** 拡張ごとのプラグインが導入済みか（オプション機能で入れる）。 */
   installed?: Partial<Record<ExtensionKey, boolean>>;
   /** 拡張に対応するオプション機能の id。 */
@@ -67,6 +77,8 @@ export interface Workflow {
 export function workflowBody(value: Workflow) {
   return { superpowers: value.superpowers, adversarial_review: value.adversarial_review, auto_review: value.auto_review ?? true,
     auto_advisor: value.auto_advisor, roles: value.roles ?? {},
+    child_mode: value.child_mode ?? "parent", child_model: value.child_model ?? "",
+    child_candidates: value.child_candidates ?? [], child_unavailable: value.child_unavailable ?? "parent",
     developer_agent: value.developer_agent ?? false,
     ui_verify: value.ui_verify ?? false, ui_verify_allow_external: value.ui_verify_allow_external ?? false,
     research_tool: value.research_tool ?? true, research_external: value.research_external ?? false,
