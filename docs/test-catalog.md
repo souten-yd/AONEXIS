@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 497 ファイル、5773 テスト（目的の未記入 7 ファイル）
+- backend: 497 ファイル、5774 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -5474,6 +5474,7 @@
 - `test_notes_that_forget_an_os_fail`
 - `test_mac_can_only_be_in_preparation_until_it_can_be_installed`
 - `test_notes_cannot_say_no_change_when_there_is_one`
+- `test_no_two_files_differ_only_in_letter_case` — 大文字小文字だけが違う名前を作らない。macOS の標準のディスクは区別せず、RuntimeSettings.tsx と runtimeSettings.ts の
 
 ### backend/tests/test_parallel_slots.py
 
@@ -10035,7 +10036,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 729・試験 6378・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
+- 試験ファイル 729・試験 6379・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
