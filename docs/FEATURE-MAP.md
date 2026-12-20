@@ -28,7 +28,7 @@
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 9 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
-| Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
+| Skills（`skills`） | - | 35 | 26 | 10 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 101 | 164 | 68 | 24 | 11 | 24 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 80 | 92 | 111 | 23 | 10 | 24 |
@@ -201,7 +201,7 @@ AI。AI に渡す技能（同梱・登録）
 
 - API（35 本）: `/skills`（1）、`/skills/check-updates`（1）、`/skills/custom`（1）、`/skills/kill-switch`（1）、`/skills/ledger`（4）、`/skills/libraries`（4）、`/skills/sources`（2）、`/skills/watch`（3）、`/skills/{skill_id}`（18）
 - ファイル（26 件）: `backend/app/skills/`（16）、`backend/app/skills/scan/`（6）、`frontend/src/features/settings/`（4）
-- 試験（backend 9 件）: `test_box_playwright.py`、`test_skill_assets.py`、`test_skill_checks.py`、`test_skill_execution.py`、`test_skill_ledger.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_sources.py`、`test_skills.py`
+- 試験（backend 10 件）: `test_box_playwright.py`、`test_skill_assets.py`、`test_skill_checks.py`、`test_skill_execution.py`、`test_skill_ledger.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_sources.py`、`test_skills.py`、`test_skills_ledger_write_race.py`
 - 資料: `docs/design-skill-system.md`
 - ルートマップ（17 本）: `skills-ledger`、`skills-watch-egress`、`skills-watch-gate`、`skills-watch-ui`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`skills-folder-intake`、`skills-scan-llm`、`skills-scan-box`、`skills-deliver-box`、`skills-deliver-opencode`、`skills-serve-assistant`、`skills-serve-mcp`、`skills-serve-workflow`、`skills-deep-check`、`sbx-box-playwright`
 
