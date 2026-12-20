@@ -5,6 +5,7 @@ import base64
 import binascii
 import dataclasses
 import json
+import logging
 
 import httpx
 from collections.abc import AsyncIterator
@@ -22,6 +23,7 @@ from app.models_mgmt import generation_provenance, llm_admission, llm_trace
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
 
+_log = logging.getLogger(__name__)
 router = APIRouter(prefix="/{addon_id}/ai")
 AIAuth = Annotated[RuntimePrincipal, Depends(require_runtime_capability("ai.inference"))]
 
@@ -229,7 +231,10 @@ async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, reque
         raise HTTPException(status_code=503, detail="別の機械のノードが使えません（この PC へは回しません）", headers={"Retry-After": "30"})
     try:
         if response.status_code >= 300:
-            raise RuntimeProviderError(f"ノードがエラーを返しました（{response.status_code}）")
+            fields = upstream_error_fields(_json_body(response.body))
+            raise RuntimeProviderError(fields.get("message") or f"ノードがエラーを返しました（{response.status_code}）",
+                                       status=response.status_code if 400 <= response.status_code < 500 else 0,
+                                       upstream=fields or None, retry_after=str(response.headers.get("retry-after") or ""))
         body = json.loads(response.body)
         content = str(body["choices"][0]["message"].get("content") or "")
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
@@ -451,6 +456,33 @@ async def ai_release(request: Request, principal: AIAuth, body: AIReleaseRequest
     return {"released": released, "reason": reason, "freed_bytes": freed}
 
 
+def _json_body(content: bytes) -> Any:
+    try:
+        return json.loads(content)
+    except (ValueError, TypeError):
+        return None
+
+
+def _complete_failure(exc: Exception) -> HTTPException:
+    """生成の失敗を Add-on へ返す形にする。上流（ランタイム・ノード）が 4xx を返したときは 502 にまとめず、同じ状態で
+    code・message・n_prompt_tokens・n_ctx を渡す（context_length_exceeded は 400 のまま。429 は Retry-After つきの「混んでいる」）。
+    記録にもこの項目だけを残す（入力の本文・秘密は出さない）。"""
+    status = int(getattr(exc, "status", 0) or 0)
+    upstream = getattr(exc, "upstream", None) or {}
+    if 400 <= status < 500:
+        _log.warning("addon ai complete: 上流が %s を返しました code=%s n_prompt_tokens=%s n_ctx=%s message=%s", status,
+                     upstream.get("code"), upstream.get("n_prompt_tokens"), upstream.get("n_ctx"),
+                     str(upstream.get("message") or "")[:200])
+        headers: dict[str, str] = {}
+        if status == 429:
+            headers["Retry-After"] = str(getattr(exc, "retry_after", "") or "5")
+        detail: dict[str, Any] = {"message": "ControlDeck AI gatewayで生成に失敗しました（上流が断りました）", "upstream_status": status, **upstream}
+        if status == 429:
+            detail.setdefault("code", "upstream_busy")
+        return HTTPException(status_code=status, detail=detail, headers=headers or None)
+    return HTTPException(status_code=502, detail="ControlDeck AI gatewayで生成に失敗しました")
+
+
 @router.post("/complete")
 async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAuth):
     if principal.local_only and not body.local_only:
@@ -467,7 +499,7 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
     try:
         content, proof = await _complete_with_host_admission(target, runtime_request, request, body.require_provenance)
     except (RuntimeProviderError, AITargetUnavailable, OSError) as exc:
-        raise HTTPException(status_code=502, detail="ControlDeck AI gatewayで生成に失敗しました") from exc
+        raise _complete_failure(exc) from exc
 
     audit_runtime(
         request,

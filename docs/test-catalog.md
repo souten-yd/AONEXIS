@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 494 ファイル、5753 テスト（目的の未記入 7 ファイル）
+- backend: 495 ファイル、5757 テスト（目的の未記入 7 ファイル）
 - E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
@@ -6054,6 +6054,15 @@
 - `test_flow_mode_has_no_position_attributes`
 - `test_original_line_rects_do_not_overlap` — 利用者の合格基準（行どうし・段どうしが重ならない）。元の bbox が重ならないので、bbox に収めれば重ならない。
 
+### backend/tests/test_relay_upstream_errors.py
+
+目的: 目的: ノード・ランタイムが返した 4xx（長さ超過 400・混雑 429）を、502 にまとめず code・message つきで Add-on まで渡すこと。 評価: context_length_exceeded は 400 のまま n_prompt_tokens・n_ctx を持つ。429 は Retry-After つき。5xx 相当・形不明は従来どおり 502。入力の本文は返さない。 根拠: 2026-12-20 本番で TaleForge の話者判定が 32 回 502 で断られ、理由が記録に残らず同じ要求を再送し続けた。 対象: feature:addons, feature:llm-gateway, file:backend/app/addon_runtime/ai.py, file:backend/app/models_mgmt/node_router.py
+
+- `test_upstream_error_fields_keeps_only_safe_items`
+- `test_complete_failure_passes_400_with_code`
+- `test_complete_failure_429_has_retry_after_and_others_stay_502`
+- `test_node_relay_keeps_4xx_body_and_retry_after`
+
 ### backend/tests/test_release_assets.py
 
 目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
@@ -9994,7 +10003,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 725・試験 6357・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 440）
+- 試験ファイル 726・試験 6361・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 440）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10057,7 +10066,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 27 | 19 |
+| `addons` | 28 | 19 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
@@ -10072,10 +10081,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 68 |
-| `llm-gateway` | 6 | 10 |
+| `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 116 |
+| `models` | 19 | 117 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
