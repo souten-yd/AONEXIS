@@ -260,7 +260,8 @@ def listing() -> dict:
     def row_of(key: str) -> dict:
         row = rows.get(key) or {"chain": [], "last": "auto"}
         effective = resolve(key)
-        return {**row, "mode": mode_of(row), "effective_from": effective["from"]}
+        head = row["chain"][0] if row["chain"] else {"node": "", "model": ""}
+        return {**row, "mode": mode_of(row), "node": head["node"], "model": head["model"], "effective_from": effective["from"]}
 
     usages = [{"id": u["id"], "parent": u.get("parent", ""), "label": u["label"], "description": u["description"], "expert": u["expert"], "group": "main",
                "placement": row_of(u["id"])} for u in USAGES]
