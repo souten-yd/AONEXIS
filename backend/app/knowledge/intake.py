@@ -67,9 +67,12 @@ KIND_RULES: dict[str, str] = {
     # 保護期間満了の公開資料（docs/PLAN-knowledge-atlas.md §4.3）。区分は常に公開。
     # 許諾・裁定の資料は admit(bibliography_only=True) で書誌だけ持つ（本文の保存の可否は判定シートの事実から決まる）
     "public_domain": "public",
+    # 自分の特許の案件・アイデア（2026-12-20 R4）。常に機密・手元の LLM だけ（c-idea-case）。資料の区分は patent_idea（鍵のある会話のローカルだけが検索できる）
+    "idea": "confidential",
+    "case": "confidential",
 }
 # 種類ごとの AI 利用の既定（呼び出し元が指定しなかったとき）。無い種類は allowed。
-KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only"}
+KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only", "idea": "local_only", "case": "local_only"}
 
 
 @dataclass(frozen=True)
@@ -92,13 +95,16 @@ class Admission:
 
 
 def protected_for(shard: str, sensitivity: str, ai_use: str) -> bool:
-    """守る資料か（外へ出さない・ローカル LLM だけ）。方針を作るとき（admit）と、方針の無い古い文書の読み出し
-    （protection.py）が同じ規則を使う＝この規則はここだけ。"""
-    if ai_use in LOCAL_ONLY_AI_USE:
-        return True
-    if shard == "standards":
-        return True
-    return shard == "patents" and sensitivity != "public"
+    """守る資料か。規則の本体は資料の関所（knowledge/access_gate.protected_for）。ここは入口が方針を書くための窓口。"""
+    from app.knowledge import access_gate
+
+    return access_gate.protected_for(shard, sensitivity, ai_use)
+
+
+def _gate_protected_for(shard: str, sensitivity: str, ai_use: str) -> bool:
+    from app.knowledge import access_gate
+
+    return access_gate.protected_for(shard, sensitivity, ai_use)
 
 
 def policy_of(doc: dict) -> dict | None:
@@ -139,12 +145,14 @@ def effective_policy(doc: dict) -> dict:
     level = str(doc.get("sensitivity") or "")
     shard = str(doc.get("shard") or "")
     return {"v": 0, "legacy": True, "kind": "", "shard": shard, "sensitivity": level, "ai_use": ai_use,
-            "protected": protected_for(shard, level, ai_use), "store_fulltext": True, "decided_by": "legacy"}
+            "protected": _gate_protected_for(shard, level, ai_use), "store_fulltext": True, "decided_by": "legacy"}
 
 
 def evaluate_license(record: LicenseInput) -> sl.Decision:
     """ライセンスの判定（画面の「登録前の試算」も同じ関数。判定はここだけ）。"""
-    return sl.evaluate(record)
+    from app.knowledge import access_gate
+
+    return access_gate.license_decision(record)
 
 
 def license_from_meta(meta: dict) -> LicenseInput | None:
@@ -176,7 +184,7 @@ def _decide_sensitivity(ref: store.CollectionRef, kind: str, requested: str | No
 
 def admit(collection: str, license_input: LicenseInput | None = None, *, kind: str = "document",
           sensitivity: str | None = None, ai_use: str | None = None, allow_public: bool = False,
-          public: bool = False, bibliography_only: bool = False) -> Admission:
+          public: bool = False, bibliography_only: bool = False, patent_idea: bool = False) -> Admission:
     """書き込んでよいかと、区分・保存・AI 利用の範囲（方針）を決める（同期。スレッドで呼んでもよい）。
 
     kind: 種類（KIND_RULES）。sensitivity / ai_use: 利用者・呼び出し元の指定（規則で上書きされうる）。
@@ -198,7 +206,9 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
             raise store.KnowledgeError(STANDARDS_ENTRY_MESSAGE)
         decided = evaluate_license(license_input)
         decision = decided.to_dict()
-        store_fulltext = decided.storage == "shared_server"
+        from app.knowledge import access_gate
+
+        store_fulltext = access_gate.decide_license(decided, "store")      # 本文を保存してよいかも関所の用途 store で決める
         ai_use = decided.ai_use          # 規格の利用は判定の値（呼び出し元の指定は効かない）
         meta = {"license": decision,
                 "license_input": {"instrument": license_input.instrument, "permission_ref": license_input.permission_ref,
@@ -220,8 +230,12 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
     level, kept = _decide_sensitivity(ref, kind, sensitivity, allow_public)
     ai_use = ai_use or KIND_AI_USE_DEFAULT.get(kind, "allowed")
     policy = {"v": POLICY_VERSION, "kind": kind, "shard": ref.shard, "sensitivity": level, "ai_use": ai_use,
-              "protected": protected_for(ref.shard, level, ai_use) and not us_public, "store_fulltext": store_fulltext,
+              "protected": _gate_protected_for(ref.shard, level, ai_use) and not us_public, "store_fulltext": store_fulltext,
               "sensitivity_kept": kept, "decided_by": "intake"}
+    if patent_idea or kind in ("idea", "case"):
+        policy["patent_idea"] = True      # 自分の案件・アイデアの印。資料の区分（access_gate.classify）が読む。公開は不可（機密のまま）
+        if public:
+            raise store.KnowledgeError("自分の案件・アイデアの資料は公開にできません")
     return Admission(collection=collection, shard=ref.shard, store_fulltext=store_fulltext, ai_use=ai_use,
                      meta={**meta, "policy": policy}, decision=decision, kind=kind, sensitivity=level, policy=policy)
 
@@ -273,10 +287,10 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
 
 def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,
            kind: str = "document", sensitivity: str | None = None, ai_use: str | None = None,
-           allow_public: bool = False, **kwargs) -> dict:
+           allow_public: bool = False, patent_idea: bool = False, **kwargs) -> dict:
     """判定して書く（分割・埋め込みの前後に判定の値が要らない経路の入口）。"""
     return write(admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
-                       allow_public=allow_public), chunks, **kwargs)
+                       allow_public=allow_public, patent_idea=patent_idea), chunks, **kwargs)
 
 
 async def aintake(collection: str, chunks: list[store.NewChunk], **kwargs) -> dict:

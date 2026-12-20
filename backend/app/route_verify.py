@@ -145,6 +145,21 @@ _PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_cli
 _ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
 _ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
 KNOWN_GAPS: dict[tuple[str, str], Gap] = {
+    # --- 判定は関所へ集めた（access_gate・caller_tier）。次は「関所の外に残る呼び出し」で、判定ではなく実行元の本人確認・LLM の出口・
+    #     Nexarch の閉じたチームの名前の判定。理由と次の手を書いて残す（2026-12-20）
+    ("backend/app/workflows/chat_persist.py", "knowledge-gate:judge-exception"): Gap(
+        "chat_local.registered / serving / require_local_choice（実行元の本人確認＝この PC のユニットのリスナーの確認と、鍵の会話で外部を断る例外化）。断るかの判定は access_gate.refuse_external_model、区分は caller_tier",
+        "段 B: 本人確認を caller_tier の verify へ移す", "低"),
+    ("backend/app/models_mgmt/runtime_provider.py", "knowledge-gate:judge-exception"): Gap(
+        "chat_local.serving（managed_chat の要求の送信前の本人確認）。LLM の出口の検査 check_destination は関所 llm-destination（送信の直前の検査。区分の規則は caller_tier と同じ）",
+        "段 B: check_destination の区分を caller_tier へ寄せる", "低"),
+    ("backend/app/companion/talk.py", "knowledge-gate:judge-exception"): Gap(
+        "offline.local_target（機器の会話の既定の行き先を手元の LLM にする）", "段 B: 機器の会話も 409 と理由にそろえる", "低"),
+    ("backend/app/memory/service.py", "knowledge-gate:judge-exception"): Gap(
+        "offline.local_target・chat_local.registered（記憶を作る LLM が確認済みのローカルか。記憶は知識の入口ではない）", "段 B: caller_tier の verify へ", "低"),
+    ("backend/app/commander/teams.py", "knowledge-gate:judge-exception"): Gap(
+        "local_model_problem（Nexarch の閉じたチームで使えるモデルの名前の判定。Zen・Go のモデルは接続先の URL を持たず caller_tier の接続先の区分で決められない）。CLI の種類の区分は caller_tier.tier_of_actor",
+        "段 B: Zen・Go のモデルを caller_tier の外部として表に持つ", "中"),
     # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
     # --- 守りの主張が裏付けられないもの
 }
@@ -536,6 +551,149 @@ def actual_name_sets() -> dict[str, set[str]]:
     }
 
 
+# ------------------------------------------------------------ 知識の入口が資料の関所（access_gate）を呼んでいるか（AST）
+# 利用者の決まり（2026-12-20）: 守る資料の判定は knowledge/access_gate の 1 か所。入口のファイルが関所を **呼んでいる**ことを、
+# 文字列でなく構文木の呼び出しで確かめる（語がコメントや文字列にあるだけでは合格にしない）。
+# キー: 入口のファイル。値: そのファイルが呼ぶべき access_gate の関数（どれか 1 つでよい）。
+KNOWLEDGE_ENTRANCES: dict[str, tuple[str, ...]] = {
+    "backend/app/knowledge/unified_search.py": ("decide", "allowed"),      # 串刺し検索（画面・MCP・Deep Research・開発の文脈）
+    "backend/app/knowledge/documents.py": ("allowed",),                    # 文書の検索（チャット・特許・Nexarch のリーダー）
+    "backend/app/knowledge/context.py": ("locked_scope", "classify"),      # LLM へ渡す資料の組み立て
+    "backend/app/knowledge/store.py": ("allowed",),                        # 全分野の横断
+    "backend/app/knowledge/federated.py": ("decide",),                     # Noesis へ問うか
+    "backend/app/knowledge/noesis_tools.py": ("allowed",),                 # Noesis の行を渡してよいか（MCP・画面）
+}
+# 知識を LLM の文脈へ取り出す関数。呼び出しは必ず consumer（呼び手の区分）を名乗る（名乗りを省ける既定値で外部へ出さない）
+ENTRANCE_CALLS = {"search_and_build", "search_documents", "search_all"}
+
+
+def calls_access_gate(source: str, names) -> bool:
+    """構文木に ``access_gate.<名>(…)``（または from import した名の呼び出し）があるか。"""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    wanted = set(names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            dotted = _dotted(node.func)
+            if dotted.startswith("access_gate.") and dotted.split(".", 1)[1] in wanted:
+                return True
+    return False
+
+
+def entrance_calls_without_consumer(path: Path) -> list[tuple[int, str]]:
+    """consumer を名乗らない知識の取り出し（search_and_build・search_documents・search_all）の呼び出し。"""
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    bad: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func).rsplit(".", 1)[-1]
+            if name in ENTRANCE_CALLS and not any(k.arg == "consumer" for k in node.keywords) and not any(k.arg is None for k in node.keywords):
+                bad.append((node.lineno, name))
+    return bad
+
+
+def check_knowledge_gate(root: Path = REPO) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel, names in KNOWLEDGE_ENTRANCES.items():
+        ok = calls_access_gate(_read(root / rel), names)
+        findings.append(Finding(rel, "knowledge-gate:calls", ok,
+                                "資料の関所 access_gate を呼んでいる" if ok else f"access_gate.{'/'.join(names)} を呼んでいません（判定を自前で書かず関所を通す）",
+                                rel))
+    app_dir = root / "backend" / "app"
+    for path in sorted(app_dir.rglob("*.py")):
+        rel = _rel(path, root)
+        if rel.startswith("backend/app/knowledge/") and path.name in ("documents.py", "context.py", "store.py"):
+            continue      # 定義の側（呼び出しの形は関数の内部）
+        for line, name in entrance_calls_without_consumer(path):
+            findings.append(Finding(rel, "knowledge-gate:consumer", False, f"{name} を consumer なしで呼んでいます（呼び手の区分を名乗る）", f"{rel}:{line}"))
+    return findings
+
+
+# ------------------------------------------------------------ 判定の論理が関所の外に残っていないか（AST）
+# 利用者の決定（2026-12-20）「一箇所のゲートウェイにて全ての判定を行う」: 「守る資料か・ローカルか・出してよいか」の判定は
+# knowledge/access_gate と security/caller_tier にだけ置き、各所は結果を読むだけにする。次の名前の関数を、関所・呼び手の区分
+# （access_gate.・caller_tier.）以外の接頭辞で呼んでいたら不合格（旧い窓口 protection.・documents.allowed_for・intake.protected_for・
+# standards_license の evaluate / allowed を直に呼ぶ所）。例外は KNOWN_GAPS に理由つきで書く。
+JUDGE_NAMES = {"allowed_for", "protected_for", "is_local_model", "is_local_endpoint", "is_protected_doc", "is_protected_collection",
+               "require_local_for", "require_local_endpoint", "is_secret_doc", "is_secret_collection", "is_public_us_gov_standard",
+               "protected_collections", "sources_protected"}
+JUDGE_PREFIXES_OK = {"access_gate", "caller_tier"}
+JUDGE_LICENSE_PREFIXES = {"sl", "standards_license"}
+JUDGE_HOME_FILES = {"backend/app/knowledge/access_gate.py", "backend/app/security/caller_tier.py", "backend/app/knowledge/protection.py",
+                    "backend/app/knowledge/standards_license.py"}
+
+
+def judge_calls_outside_gate(path: Path) -> list[tuple[int, str]]:
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    out: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        dotted = _dotted(node.func)
+        if "." not in dotted:
+            continue
+        prefix, name = dotted.rsplit(".", 1)
+        head = prefix.split(".")[-1]
+        if name in JUDGE_NAMES and head not in JUDGE_PREFIXES_OK:
+            out.append((node.lineno, dotted))
+        elif name in ("evaluate", "allowed") and head in JUDGE_LICENSE_PREFIXES:
+            out.append((node.lineno, dotted))
+    return out
+
+
+# 判定そのものではなく「実行元の本人確認」「LLM の出口の検査」など、関所の外に残る呼び出し。KNOWN_GAPS に理由つきで書く
+JUDGE_EXCEPTION_CALLS = {("chat_local", "registered"), ("chat_local", "serving"), ("chat_local", "require_local_choice"),
+                         ("chat_local", "target"), ("offline", "local_target"), ("teams", "local_model_problem")}
+
+
+def judge_exception_files(root: Path = REPO) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES:
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):      # 関数をそのまま渡す（to_thread(chat_local.registered, …)）使い方も数える
+                parts = _dotted(node).split(".")
+                if len(parts) >= 2 and (parts[-2], parts[-1]) in JUDGE_EXCEPTION_CALLS:
+                    out.setdefault(rel, []).append(f"{parts[-2]}.{parts[-1]}")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "local_model_problem":
+                out.setdefault(rel, []).append("local_model_problem")
+    return out
+
+
+def check_judge_in_gate(root: Path = REPO) -> list[Finding]:
+    findings: list[Finding] = []
+    app_dir = root / "backend" / "app"
+    bad_files: dict[str, list[str]] = {}
+    for path in sorted(app_dir.rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES:
+            continue
+        for line, dotted in judge_calls_outside_gate(path):
+            bad_files.setdefault(rel, []).append(f"{dotted}@{line}")
+    for rel, items in bad_files.items():
+        findings.append(Finding(rel, "knowledge-gate:judge", False, "判定を関所の外で呼んでいます: " + ", ".join(items[:4]), rel))
+    if not bad_files:
+        findings.append(Finding("backend/app", "knowledge-gate:judge", True, "判定の呼び出しは access_gate・caller_tier だけ", ""))
+    for rel, names in judge_exception_files(root).items():
+        findings.append(Finding(rel, "knowledge-gate:judge-exception", False,
+                                "関所の外に残る呼び出し: " + ", ".join(sorted(set(names))), rel))
+    return findings
+
+
 def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
     seen: set[tuple[str, str]] = set()
     for f in findings:
@@ -559,6 +717,8 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_egress_claims(routes)
     findings += check_llm_calls(routes, root)
     findings += check_tmux(routes, root)
+    findings += check_knowledge_gate(root)
+    findings += check_judge_in_gate(root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 
 

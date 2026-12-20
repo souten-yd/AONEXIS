@@ -200,7 +200,7 @@ def verify_cells(rows: list[list[str]], page_text: str) -> list[list[int]]:
 
 def vlm_permitted(admission, meta: dict | None = None) -> bool:
     """この文書の画像を VLM へ渡してよいか。判定は documents.allowed_for と入口（intake）の方針の値だけを読む。
-    - ai_use=allowed で守る資料でない: 従来どおり（クラウドへ渡せる文書は渡してよい）。例外は protection.is_public_us_gov_standard。
+    - ai_use=allowed で守る資料でない: 従来どおり（クラウドへ渡せる文書は渡してよい）。例外は access_gate.is_public_us_gov_standard。
     - ai_use=local_only（買った本・ライセンス不明の論文・機密の特許の公報。2026-12-04 利用者の決定）: 本文を保存してよいときだけ、
       **手元の VLM にだけ**渡す。行き先が手元のモデルだけであることは pdf_ingest.vlm_ask が保証する（require_local_target・local_only=True）。
     - ai_use=prohibited（購入した規格）・本文を保存できない文書: どの段でも渡さない。
@@ -234,10 +234,11 @@ def vlm_permitted_doc(doc: dict) -> bool:
 
 def _doc_permitted(doc: dict) -> bool:
     from app.knowledge import documents, protection
+    from app.knowledge import access_gate
 
-    if documents.allowed_for(doc, "cloud", bound=[doc.get("collection")]):
+    if access_gate.allowed(doc, "cloud", bound=[doc.get("collection")]):
         return True
-    return protection.is_public_us_gov_standard(doc)
+    return access_gate.is_public_us_gov_standard(doc)
 
 
 def passage(vlm: dict, page: int) -> str:

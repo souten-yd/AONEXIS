@@ -1226,16 +1226,15 @@ KNOWLEDGE_SEARCH = "knowledge_search"
 
 
 def knowledge_consumer(base_url: str, model: str) -> str:
-    """手元の Knowledge を調査の資料に使うとき、誰に見せる扱いにするか（守りの判定は既存の consumer の 3 値に任せる）。
-    手元の管理モデルで、しかも秘密の会話の範囲（ロック済み）のときだけ local。それ以外（公開範囲・クラウドのモデル）は cloud ＝
-    機密・AI 利用の許されない資料は結果に入らない（chat_persist の search_knowledge が「公開範囲では守るデータを外す」のと同じ向き）。"""
-    from app.knowledge import context as kcontext
-    from app.security import offline
+    """手元の Knowledge を調査の資料に使うとき、誰に見せる扱いにするか（資料の関所 access_gate の入力）。
+    呼び手の区分は security/caller_tier が決める（この PC・home_lan の手元のモデルは local、cloud: など外部は cloud＝外部）。
+    守る資料は local へ出し（allow_and_lock）、自分の案件・アイデアは鍵があるときだけ出る（R4。鍵は会話のスコープで決まる）。"""
+    from app.security import caller_tier
 
-    return "local" if offline.in_confidential_scope() and kcontext.is_local_model(base_url, model) else "cloud"
+    return caller_tier.consumer_of_tier(caller_tier.tier_of_target(base_url, model))
 
 
-async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "") -> list[dict]:
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None) -> list[dict]:
     """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
     （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
     consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
@@ -1244,9 +1243,14 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     query = " ".join(str(query or "").split())[:500]
     if not query:
         return []
-    params = unified_search.Params(q=query, consumer=consumer, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
+    params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
                                    fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
     found = await unified_search.search(params)
+    if (found.get("access") or {}).get("lock_after"):
+        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
+        from app.security import offline
+
+        offline.enter_confidential()
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}

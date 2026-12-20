@@ -116,7 +116,7 @@ def test_node_llm_goes_through_the_chokepoint_as_workflows(monkeypatch):
 def test_node_llm_after_protected_data_stays_local_only_and_marks_the_request(monkeypatch):
     from app.knowledge import protection
 
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:9999"))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:9999"))
     recorded = _spy_post_json(monkeypatch)
     ctx = {"rag": {"output": {"protected": True}}}
     asyncio.run(nodes.node_llm({"base_url": "http://127.0.0.1:9999/v1", "model": "m", "prompt": "hi",
@@ -158,7 +158,7 @@ def test_ai_utility_embedding_and_agent_use_the_chokepoint(monkeypatch):
     # 守るデータのあとは外部の宛先を断る（関門が残る）
     from app.knowledge import protection
 
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:9999"))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda base_url, model: base_url.startswith("http://127.0.0.1:9999"))
     recorded.clear()
     with pytest.raises(NodeError) as err:
         asyncio.run(nodes.node_ai_utility({"operation": "embedding", "base_url": "https://api.example.com/v1",

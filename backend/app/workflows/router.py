@@ -78,12 +78,26 @@ async def build_model_choices(secret: bool = False) -> dict:
     labels = await asyncio.to_thread(_model_labels)
     external = {item["id"] for item in (gate or {}).get("external_models", [])}
     local = [m for m in (gate or {}).get("models", []) if m not in external]
+    hidden_external = 0
+    if secret:
+        # 鍵の会話の選択肢には、手元（この PC・home_lan の手元と確認できた機械）のモデルだけを出す（R3。区分は caller_tier 1 か所）
+        from app.security import caller_tier
+
+        gate_base = str((gate or {}).get("base_url") or gateway.base_url())
+        tiers = await asyncio.gather(*(asyncio.to_thread(caller_tier.tier_of_target, gate_base, m) for m in local))
+        hidden_external = sum(1 for t in tiers if t != caller_tier.LOCAL)
+        local = [m for m, t in zip(local, tiers) if t == caller_tier.LOCAL]
     target = await asyncio.to_thread(_auto_target, labels) if gate else None
     base = str((gate or {}).get("base_url") or gateway.base_url())
     result = model_choice.groups(local_models=local, labels=labels, auto_name=(target or {}).get("name", ""),
                                  gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret)
     result["default_model"] = "" if secret else await asyncio.to_thread(model_choice.default_model)
     result["secret"] = secret
+    if secret:
+        from app.security import offline
+
+        result["secret_reason"] = offline.EXTERNAL_MODEL_REFUSAL
+        result["hidden_external"] = hidden_external
     return result
 
 

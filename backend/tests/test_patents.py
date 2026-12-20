@@ -121,7 +121,7 @@ def test_assist_runs_local_only_and_is_saved_as_unreviewed_inference(monkeypatch
 
     from app.knowledge import context as kcontext
 
-    async def built(question, *, consumer, budget_chars, bound=(), names=None, max_docs=8):
+    async def built(question, *, consumer, budget_chars, bound=(), names=None, max_docs=8, **_kw):
         sent["consumer"] = consumer
         return kcontext.Built("[D1] 公報A\n本文", "full",
                               [{"label": "D1", "ref": "patents:1", "title": "公報A", "collection": "c"}]), []

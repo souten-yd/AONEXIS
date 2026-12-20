@@ -96,6 +96,11 @@ for (const [name, storedModel, code] of [["cloud", CLOUD, ""], ["unknown", "reti
     const picker = page.getByLabel("モデル", { exact: true });
     await expect(picker).toHaveValue(expected);
     await expect(picker.locator('[value^="cloud:"], [value^="opencode-go/"]')).toHaveCount(0);
+    // R3（2026-12-20）: 外部のモデルが選べない理由を、選択肢の近くに出す（スマホの幅でもはみ出さない）
+    const reason = page.locator("[data-secret-model-reason]");
+    await expect(reason).toContainText("外部のモデルは使えません");
+    const box = await reason.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= (page.viewportSize()?.width ?? 0)).toBe(true);
     await page.reload();
     await expect(lock(page)).toHaveAttribute("data-secret-lock", "locked");
     await expect(pill(page)).toContainText(expected);

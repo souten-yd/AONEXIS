@@ -1,5 +1,18 @@
 # 実装状況
 
+## 2026-12-20 守る資料の関所を 1 か所に（段 A・feat/knowledge-access-gate）
+- 利用者の決まり R1〜R5（ローカルは無制限・外部は守る資料を引けない・鍵の会話は外部のモデルを選べない・自分の案件とアイデアは鍵のある会話だけ・判定は関所 1 か所・検索語は検査しない）。設計 `~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md`。形は `docs/PROTECTED-KNOWLEDGE-ROUTES.md`。
+- 新規: `security/caller_tier.py`（呼び手の区分の唯一の源）・`knowledge/access_rules.json`（資料の区分 × 呼び手 × 鍵の表。上書き・起動時の検査・監査）・`knowledge/access_gate.py`（classify・decide・filter_hits）・`policy_sheet.ACCESS_CLASS`（資料の区分の表）・`knowledge/patent_idea_migrate.py`（`./deck.sh access-gate-migrate [--apply]`）。
+- 寄せた古い判定: `documents.allowed_for`・`context` の `exclude_protected`・`protection.is_protected_doc`・`protection.is_local_endpoint`・`context.is_local_model`・`offline._is_local`・`federated.noesis_allowed`・`noesis_tools.doc_visible`・`store.search_all`・`unified_search` の権限の段・`runpod_lifecycle` の区分の語・`team_attachments` の分野・`teams.local_model_problem` の CLI。
+- R1 の穴: home_lan の会話を local に（`chat_local.registered/serving`）・`lexical_only` をやめ意味検索も（ローカルの埋め込みのときだけ）・`prohibited` をローカルへ出す・Deep Research の呼び手を `caller_tier` で決める。判定シートの「手元の LLM が中身を処理してよいか」（`local_llm`）は検索で出すかと別に残す（essence・クレームチャートは prohibited を処理しない）。
+- R3: 鍵の会話で外部のモデルを選ぶと置き換えず 409（`ExternalModelRefused`）。選択肢 API は手元のモデルだけと理由を返し、画面が理由を出す（320・1280px）。
+- R4: 自分の案件とアイデア（`patent_idea`）は鍵のある会話のローカルだけ。入口（`intake` の種類 idea / case・特許の画面の取り込み）が印を付ける。特許の画面・案件の判定・知識の横断は `locked_scope(True)`。
+- 地図: `LOCK_GATES` の protected-search を `knowledge-access-gate` に置き換え（関所は 5 つのまま）・Route を 4 本足した（asst-knowledge-tools・asst-memory・news-knowledge-write・wf-rag-nodes）・route-verify に知識の入口の構文木の検査（`knowledge-gate:calls`・`knowledge-gate:consumer`）。
+- 試験: `tests/test_access_gate_scenes.py`・`tests/test_caller_tier_and_locked_models.py`、`tests/test_route_map.py`。Noesis へ問うかを結果の中身で止めていた試験は、表で決まる形に直した（既定は問う。表で deny にすると止まる）。
+- 変更（同日・利用者）: `ai_use=prohibited`（規格のライセンスの判定が AI 利用を禁じた資料。本番は 0 件）は別の区分 `license_prohibited` として **ローカルにも出さず埋め込みも作らない**（R1 の prohibited は取り消し）。local_only の本・公開の規格（FAA・DoD）は入らない。
+- 判定を関所 1 か所へ（同日・利用者）: standards_license の evaluate / allowed・protection・documents.allowed_for・intake.protected_for は access_gate の中へ。route-verify に `knowledge-gate:judge`（関所の外の呼び出しを構文木で不合格）。関所の外に残るのは KNOWN_GAPS に理由つき（実行元の本人確認 chat_local・機器の会話の offline.local_target・Nexarch の Zen・Go の名前の判定）。
+- 確かめていないこと: 本番（実モデル・実データ・home_lan の実機）での通し。既存の文書の印の移行（本番で命令を流す）。Deep Research の鍵の会話への自動の鍵づけ（秘密のスコープへ入るまで）。
+
 ## 2026-12-20 OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）
 - S3: OpenCode をチームリーダーの候補から外した（任命・既定の保存を断る・設定が OpenCode の既存のチームは Codex へ替えて画面に理由・hard 役の引き継ぎ先からも外す・MCP つきの OpenCode 起動は断る）。箱へ移す設計は docs/ISSUES.md。
 - S4: OpenCode の箱の外向きの関所を「チームごと（設定「OpenCode の外向きの関所」・全体に従う／入／切）」と「全体 pod_egress_gate（既定は切のまま）」に分けた。許可リストは opencode.ai だけ。

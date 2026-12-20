@@ -95,8 +95,11 @@ def test_folding_and_typos_and_claim_numbers():
     assert U.Params(q="x").fields == ()
 
 
-def test_protected_docs_are_not_sent_to_noesis(monkeypatch):
-    from app.knowledge import federated, store, unified_search as U
+def test_noesis_query_is_decided_by_the_gate_table_not_by_the_search_words(monkeypatch):
+    """Noesis へ問うかは、関所の表（access_rules.json の purposes.noesis_query）で決まる。既定は全部 allow
+    （2026-12-20 利用者「検索語は検査しない。守るのは Noesis・knowledge から出ていく中身」。以前は結果の上位に守る資料があると問わなかった）。
+    表で守る資料を deny にすれば、以前と同じく問わない（表を差し替えると判定が変わる）。"""
+    from app.knowledge import access_gate, federated, store, unified_search as U
 
     monkeypatch.setattr(federated, "enabled", lambda: True)
     asked = []
@@ -109,14 +112,23 @@ def test_protected_docs_are_not_sent_to_noesis(monkeypatch):
     store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
     _patent("mine", "JP1A", "秘密のインバータ", sensitivity="confidential")
     out = asyncio.run(U.search(U.Params(q="秘密のインバータ", rerank=False, translate=False), noesis_fn=fake, use_cache=False))
-    assert asked == [] and any("守る資料" in n for n in out["notes"])
+    assert asked == ["秘密のインバータ"]
     assert out["items"][0]["protected"] is True                      # 手元の結果には出る
-    pub = _patent("pub", "US2A", "冷却ファン")
-    out = asyncio.run(U.search(U.Params(q="冷却ファン", rerank=False, translate=False), noesis_fn=fake, use_cache=False))
-    assert asked == ["冷却ファン"] and out["items"][0]["local_ref"] == pub
-    asked.clear()      # 範囲に守るコレクションを指定したら、結果が公開でも問わない
-    asyncio.run(U.search(U.Params(q="冷却ファン", rerank=False, translate=False, collections=("mine",)), noesis_fn=fake, use_cache=False))
-    assert asked == []
+    rules = access_gate.default_rules()
+    rules["purposes"]["noesis_query"] = {"protected": {"human": "deny", "local": "deny", "external": "deny"}}
+    access_gate.set_rules_for_test(rules)
+    try:
+        asked.clear()
+        out = asyncio.run(U.search(U.Params(q="秘密のインバータ", rerank=False, translate=False), noesis_fn=fake, use_cache=False))
+        assert asked == [] and any("守る資料" in n for n in out["notes"])
+        pub = _patent("pub", "US2A", "冷却ファン")
+        out = asyncio.run(U.search(U.Params(q="冷却ファン", rerank=False, translate=False), noesis_fn=fake, use_cache=False))
+        assert asked == ["冷却ファン"] and out["items"][0]["local_ref"] == pub
+        asked.clear()      # 範囲に守るコレクションを指定したら、結果が公開でも問わない（表で deny のとき）
+        asyncio.run(U.search(U.Params(q="冷却ファン", rerank=False, translate=False, collections=("mine",)), noesis_fn=fake, use_cache=False))
+        assert asked == []
+    finally:
+        access_gate.set_rules_for_test(None)
 
 
 def test_cloud_consumer_never_gets_protected_or_confidential():

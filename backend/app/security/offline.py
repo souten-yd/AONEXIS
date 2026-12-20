@@ -101,16 +101,22 @@ class LocalModelUnavailable(Exception):
     pass
 
 
+EXTERNAL_MODEL_REFUSAL = "守る資料を含む会話なので、外部のモデルは使えません。この PC か手元の機械（home_lan）のモデルを選んでください"
+
+
+class ExternalModelRefused(LocalModelUnavailable):
+    """鍵の会話で外部のモデルが選ばれた（R3）。置き換えず、理由を付けて断る。"""
+
+
 def _is_local(url: str, name: str) -> bool:
-    """接続先（解決済み）がこの機械のループバックか。cloud: ・ゲートウェイ経由・外部ホストは False。"""
-    from urllib.parse import urlsplit
-
+    """接続先（解決済み）がローカルか（この PC のランタイム・手元と確認できたノード）。判定は security/caller_tier の 1 か所。
+    cloud: ・ゲートウェイ経由（解決前）・外部ホストは False。"""
     from app.models_mgmt import gateway
+    from app.security import caller_tier
 
-    if str(name or "").startswith("cloud:"):
+    if str(name or "").startswith("cloud:") or gateway.is_gateway_url(url):
         return False
-    host = (urlsplit(url).hostname or "").lower()
-    return host in ("127.0.0.1", "localhost", "::1") and not gateway.is_gateway_url(url)
+    return caller_tier.tier_of_endpoint(url, name) == caller_tier.LOCAL
 
 
 def is_local_endpoint(base_url: str, model: str) -> bool:

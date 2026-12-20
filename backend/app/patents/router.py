@@ -622,7 +622,8 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
         job.set_progress("分割・埋め込み中", 1, 3)
         out = await rag.add_document(LITERATURE_COLLECTION, text, source or "document",
                                      strategy="markdown" if body.url else None, kind="patent_literature",
-                                     public=body.public)   # 公開の区分は入口が決める（後から SQL で書き換えない）
+                                     public=body.public,   # 公開の区分は入口が決める（後から SQL で書き換えない）
+                                     patent_idea=not body.public)   # 特許の画面から入れた公開でない資料は自分の案件の資料（鍵のある会話だけが検索できる）
         job.set_progress("完了", 3, 3)
         return out
 

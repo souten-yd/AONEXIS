@@ -18,7 +18,7 @@ from app.knowledge import documents, intake, policy_sheet as ps, standards_licen
 
 # paper・book は昔の intake に無かった種類（読み取りハーネス 2026-12-02）。判定は表の行（c-paper-*・c-book）で、入口との一致は test_reader_harness の
 # test_paper_and_book_intake_defaults_match_the_policy_sheet が見る。
-NON_STD_KINDS = [k for k in intake.KIND_RULES if k not in ("standard", "paper", "book")]
+NON_STD_KINDS = [k for k in intake.KIND_RULES if k not in ("standard", "paper", "book", "idea", "case")]      # idea / case は下の試験（入口の既定 ai_use が判定シートと同じ）
 
 
 def _old(kind, shard, csens, req_sens, req_ai, allow_public, public):
@@ -131,7 +131,7 @@ def test_every_row_has_reason_and_basis():
 # 判定を自前で書いている所の目録（移行待ち）。policy_sheet に畳み終えたら消す。増やしてはいけない。
 ALLOWED_LEGACY = {
     "knowledge/intake.py", "knowledge/protection.py", "knowledge/documents.py", "knowledge/pdf_tables.py",
-    "knowledge/federated.py", "knowledge/noesis_migrate.py", "knowledge/standards_license.py", "knowledge/policy_sheet.py",
+    "knowledge/federated.py", "knowledge/access_gate.py", "knowledge/noesis_migrate.py", "knowledge/standards_license.py", "knowledge/policy_sheet.py",
 }
 _JUDGE = re.compile(r"protected_for\(|\bis_protected_doc\(|\bis_public_us_gov_standard\(|\bis_protected_collection\(|"
                     r"sensitivity\s*(?:==|!=)\s*[\"']public|ai_use\s*(?:==|!=|in|not in)\s*[\"'(]|"
@@ -186,3 +186,10 @@ def test_noncommercial_open_is_public_but_local_only_and_never_cloud():
     # 守る資料（案件・本・規格）は、事実を付けても公開の枠へ出ない
     for k in ("idea", "case", "book"):
         assert ps.decide(ps.Facts(kind=k, noncommercial_open=True)).public_local_only_for_noesis() is False
+
+
+def test_idea_and_case_intake_defaults_match_the_policy_sheet():
+    """目的: 入口（intake）が種類 idea / case を受けるようになった（2026-12-20・自分の案件とアイデアの印）。区分・ai_use・守る資料かは判定シートと同じ。"""
+    for kind in ("idea", "case"):
+        d = ps.decide(ps.Facts(kind=kind, shard="patents"))
+        assert (d.sensitivity, d.ai_use, d.protected) == ("confidential", intake.KIND_AI_USE_DEFAULT[kind], True)

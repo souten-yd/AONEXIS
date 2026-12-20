@@ -1,7 +1,7 @@
 """ControlDeck の一般（公開）の知識を Noesis の公開の分野へ移す道具（計画 N4。docs/PLAN-integrated-knowledge.md 1.6）。
 
 利用者の決まり（2026-11-30）: 移すのは **一般（公開）の分野だけ**。特許・規格・自分のアイデア・守る資料（protected・prohibited・区分が公開でないもの）は **読まない・移さない**。
-- 守るかどうかの判定は ControlDeck の関所（knowledge/protection.is_protected_doc・intake.effective_policy）をそのまま使う。**新しい判定を書かない**。
+- 守るかどうかの判定は ControlDeck の関所（knowledge/access_gate.is_protected_doc・intake.effective_policy）をそのまま使う。**新しい判定を書かない**。
   区分が公開でない文書は SQL の段階で読まない（件数だけ数える）。会話の資料（kind=conversation）・ai_use が allowed でないものも移さない。
 - 移すもの: 文書（題・URL・出どころ）・本文（保存が許されたもの）・分割（チャンクと位置）・方針（policy）・段の版（doc_stages）。埋め込みは、**全チャンクが指定のモデル
   （--embed-model）と同じなら持ち込み**、違えば Noesis 側で作り直す印（meta.controldeck.embed.state=rebuild）だけを付けて持ち込まない。
@@ -19,13 +19,13 @@
 
 特許・規格（2026-12-02 利用者「公開の特許・規格を Noesis へ同期し、横断検索」。--domain patents / standards）:
 - **公開のものだけ**。patents → Noesis の patents_public（公報。案件・アイデア・未公開は移さない）、standards → standards_public（米国政府の公開規格 FAA・DoD 配布区分 A だけ。
-  購入した規格・判定が公開でないものは移さない。ControlDeck の規格の分野は protection.is_protected_doc が常に守る側なので、ここでは protection.is_public_us_gov_standard の厳しい例外 1 つだけを通す）。
+  購入した規格・判定が公開でないものは移さない。ControlDeck の規格の分野は access_gate.is_protected_doc が常に守る側なので、ここでは access_gate.is_public_us_gov_standard の厳しい例外 1 つだけを通す）。
 - 文書の meta の形（/data1tb/ControlDeck/doc-schema-20261202.md の要約・分類・項目）は meta.controldeck.doc にそのまま運ぶ（大きすぎれば請求項の本文・引用の番号から順に削る）。要約と課題・解決手段・適用範囲は Noesis の abstract にも入れる
   （Noesis の検索の索引は題と要旨。日本語の問いで課題・解決手段に当たる）。コレクションの区分が公開でないものも読まない。
 - 定期の同期は knowledge/noesis_docs_sync（設定 news.hub.features.docs_sync）が同じ run() を呼ぶ。
 
 機密（confidential）の文書は **金庫の分野（既定 general_vault）へ** 移す（利用者の決定 2026-11-30。--sensitivity confidential）。
-- 会話の添付（collection chat-*。kind=conversation を含む）も移す（meta.controldeck.conversation に会話の印）。守る資料（protection.is_protected_doc が真。ai_use が allowed でないものを含む）は
+- 会話の添付（collection chat-*。kind=conversation を含む）も移す（meta.controldeck.conversation に会話の印）。守る資料（access_gate.is_protected_doc が真。ai_use が allowed でないものを含む）は
   公開と同じく **読まない・移さない**（件数だけ報告）。区分と方針は intake.effective_policy をそのまま渡し、Noesis の入口が金庫の決まり（confidential・ai_use は local_only 以上）で受ける。
 - 金庫の分野は Noesis の管理者が先に足す（id が _vault で終わる分野は常に金庫）。連携の鍵に vault の範囲（つなぐ前に Noesis の設定 link.allow_vault を入）が要る。無ければ plan・apply が理由つきで断る。
 - purge: この道具が入れた文書（識別子 controldeck:）だけを宛先の分野から消す（戻し方。元は触らない）。
@@ -45,6 +45,7 @@ from urllib.parse import quote
 import numpy as np
 
 from app.knowledge import intake, protection, store
+from app.knowledge import access_gate
 from app.news import hub_link
 
 SOURCE_SHARD = "general"       # N4 の対象は一般の分野だけ（特許・規格は N5・N6）
@@ -150,7 +151,7 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 def classify(row: sqlite3.Row, sensitivity: str = "public", domain: str = "general") -> str | None:
     """移してよいか。None は移してよい、文字列は移さない理由。判定は ControlDeck の関所（protection・intake）に任せる。
     公開の移行は会話の資料（kind=conversation）を移さない。機密の移行（金庫へ）は、利用者の決定（2026-11-30）で会話の添付（collection chat-*）も移す。
-    守る資料（protection.is_protected_doc。ai_use が allowed でないものを含む）はどちらも移さない。"""
+    守る資料（access_gate.is_protected_doc。ai_use が allowed でないものを含む）はどちらも移さない。"""
     if sensitivity == "public" and row["ckind"] == "conversation":
         return "conversation"
     if row["sensitivity"] != sensitivity:
@@ -167,8 +168,8 @@ def classify(row: sqlite3.Row, sensitivity: str = "public", domain: str = "gener
             return "conversation"
     if dom.name == "standards":
         # 規格の分野は is_protected_doc が常に守る側。通すのは「米国政府の公開文書（FAA・DoD 配布区分 A）で、判定が公開・AI 利用可・保存可」と読める文書だけ
-        return None if protection.is_public_us_gov_standard(doc) else "standard_not_public"
-    if protection.is_protected_doc(doc):
+        return None if access_gate.is_public_us_gov_standard(doc) else "standard_not_public"
+    if access_gate.is_protected_doc(doc):
         return "protected"
     return None
 

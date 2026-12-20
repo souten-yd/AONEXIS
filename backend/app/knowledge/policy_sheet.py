@@ -209,6 +209,29 @@ USE: tuple[Row, ...] = (
      "機密で AI 利用可（守る資料でない）は手元の LLM・会話に結び付けたときだけクラウド・Noesis の金庫の分野へ", B_1202),
 )
 
+# 4. 資料の区分（class）。守る資料の関所（knowledge/access_gate）が読む。上から順・最初に当たった行が勝つ。
+#    事実: patent_idea（自分の案件・アイデアの印＝種類 idea / case、または入口が付けた own_case）・protected（上の PROTECT の結果）。
+ACCESS_CLASS: tuple[Row, ...] = (
+    ("k-license-prohibited", {"prohibited": True}, {"class": "license_prohibited"},
+     "ライセンスで AI の入力・利用全般が禁じられた資料（購入した規格など。standards_license.evaluate の結果＝ai_use=prohibited）は、手元の LLM にも出さず埋め込みも作らない。"
+     "人が画面で読むだけ（利用者 2026-12-20「ゲートウェイにて止めて良い」。後から契約などで許されたら、規則の表で変える）", "2026-12-20 利用者の決定の変更（規格の規約は AI への入力・利用全般を禁じる）"),
+    ("k-patent-idea", {"patent_idea": True}, {"class": "patent_idea"},
+     "自分の特許の案件・アイデアは、鍵のある会話のローカルだけが検索できる（鍵が無いと引けない）", "2026-12-20 利用者の決まり 4"),
+    ("k-protected", {"protected": True}, {"class": "protected"},
+     "守る資料（規格・local_only の本・ai_use が local_only / prohibited・他人の未公開の特許・守る資料集）はローカルが引ける。外部は引けない", "2026-12-20 利用者の決まり 1・2"),
+    ("k-public", {}, {"class": "public"}, "守らない資料（一般・公開の特許・ニュースなど）", B_1129),
+)
+ACCESS_CLASSES = ("public", "protected", "patent_idea", "license_prohibited")
+IDEA_KINDS = ("idea", "case")
+
+
+def access_class(*, protected: bool, patent_idea: bool, prohibited: bool = False) -> str:
+    """資料の区分（public / protected / patent_idea）。表 ACCESS_CLASS を上から当てる（判定は表だけが決める）。"""
+    out: dict[str, Any] = {}
+    _run(ACCESS_CLASS, {"protected": bool(protected), "patent_idea": bool(patent_idea), "prohibited": bool(prohibited)}, {}, out, [])
+    return str(out.get("class", "protected"))
+
+
 # 既定は守る側: どの行にも当たらない項目はこの値（全部不可）。
 DENY: dict[str, Any] = {"protected": True, "embed": False, "local_llm": False, "local_vlm": False, "cloud_llm": "no",
                         "noesis_sync": "no", "noesis_query": False, "export": False}
@@ -225,7 +248,11 @@ def _inherit(f: Facts) -> tuple[str, bool]:
 
 
 def _license_decision(f: Facts) -> sl.Decision | None:
-    return sl.evaluate(f.license) if f.license is not None else None
+    if f.license is None:
+        return None
+    from app.knowledge import access_gate      # 規格のライセンスの判定は資料の関所の中の部品（判定の窓口は 1 か所）
+
+    return access_gate.license_decision(f.license)
 
 
 def _derive(f: Facts) -> dict[str, Any]:
@@ -324,7 +351,7 @@ def decide(facts: Facts) -> Decision:
 def rows() -> list[dict]:
     """表の全行（画面・診断・試験が読む）。"""
     return [{"table": name, "id": r[0], "when": r[1], "set": r[2], "why": r[3], "basis": r[4]}
-            for name, table in (("classify", CLASSIFY), ("protect", PROTECT), ("use", USE)) for r in table]
+            for name, table in (("classify", CLASSIFY), ("protect", PROTECT), ("use", USE), ("access_class", ACCESS_CLASS)) for r in table]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -362,8 +389,9 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
     shard = str(doc.get("shard") or "")
     level = str(doc.get("sensitivity") or "")
     ai_use = str(doc.get("ai_use") or "allowed")
-    if ai_use not in AI_USE:
-        ai_use = "prohibited"
+    unknown_ai_use = ai_use not in AI_USE
+    if unknown_ai_use:
+        ai_use = "prohibited"      # 知らない値は守る側へ倒す安全策（理由は reasons に出す）
     if level not in SENSITIVITY:
         level = "confidential"
     shard_known = shard if shard in SHARDS else ("general" if not shard else "unknown")   # 分野が分からない（空）文書は今までどおり ai_use だけで判定
@@ -371,7 +399,7 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
              "us_gov_open": False, "collection_sensitivity": "confidential", "collection_kind": ""}
     protect: dict[str, Any] = {}
     use: dict[str, Any] = {}
-    why = ["legacy"]
+    why = ["legacy"] + (["legacy-unknown-ai-use（ai_use の値が不明なため、守る側として扱います）"] if unknown_ai_use else [])
     _run(PROTECT, state, {}, protect, why)
     state["protected"] = protect.get("protected", True)
     _run(USE, state, {}, use, why)

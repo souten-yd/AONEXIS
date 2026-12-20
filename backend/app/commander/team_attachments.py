@@ -78,7 +78,7 @@ def _data_place(path: Path) -> bool:
 def _knowledge_blob_protected(path: Path) -> bool:
     """knowledge の原本（blobs/<xx>/<sha256>）が守る資料か。判定は文書の方針（intake が書いた meta.policy）を読む
     knowledge/policy_sheet.read。blob が分からない・分野が守る側・読めないときは守る側（fail-closed）。"""
-    from app.knowledge import policy_sheet, store
+    from app.knowledge import access_gate, store
 
     sha = path.name
     if not store.SHA256_RE.match(sha):
@@ -90,8 +90,10 @@ def _knowledge_blob_protected(path: Path) -> bool:
     if info is None:
         return True
     shard = info[0]
-    if shard in ("patents", "standards"):
-        return True      # 守る分野（intake.PROTECTED_SHARDS と同じ。判定シートが分野ごとに守る側）
+    from app.knowledge import access_gate
+
+    if shard in access_gate.PROTECTED_SHARDS:
+        return True      # 守る分野（資料の関所の定義）
     try:
         conn = store.connect(shard)
         try:
@@ -103,7 +105,7 @@ def _knowledge_blob_protected(path: Path) -> bool:
         return True
     if not rows:
         return True
-    return any(policy_sheet.read({**dict(row), "shard": shard})["protected"] for row in rows)
+    return any(access_gate.classify({**dict(row), "shard": shard}) != "public" for row in rows)
 
 
 def _measure(path: Path) -> tuple[int, int]:
@@ -171,10 +173,13 @@ def classify(raw: object) -> list[Item]:
     return items
 
 
-def require_local_for(items: list[Item], local_only: bool) -> None:
-    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。"""
+def require_closed_team(items: list[Item], local_only: bool) -> None:
+    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。
+    判定は資料の関所（access_gate.attachments_refused）。ここは断りの文を作るだけ。"""
+    from app.knowledge import access_gate
+
     bad = [i for i in items if i.protected]
-    if bad and not local_only:
+    if access_gate.attachments_refused([i.source.name for i in bad], local_only):
         raise teams.TeamError("守る資料（規格・非公開の特許など）はローカル LLM だけのチーム（local_only）にだけ渡せます: "
                               + ", ".join(i.source.name for i in bad[:3]))
 

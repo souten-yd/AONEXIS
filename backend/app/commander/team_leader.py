@@ -546,7 +546,7 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
     items = team_attachments.classify(inputs)
     if items:
         from app.commander import team_defaults
-        team_attachments.require_local_for(items, bool(local_only) or bool(team_defaults.new_team_values().get("local_only")))
+        team_attachments.require_closed_team(items, bool(local_only) or bool(team_defaults.new_team_values().get("local_only")))
     team = teams.create_team(title, workdir_path=path, owner_user_id=owner_user_id)
     try:
         if merged is not None:

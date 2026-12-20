@@ -13,7 +13,7 @@ import json
 import re
 from typing import Iterable
 
-from app.knowledge import protection, store, textproc
+from app.knowledge import access_gate, protection, store, textproc
 
 CONSUMERS = ("human", "local", "cloud")
 MAX_RELATED = 6
@@ -27,18 +27,8 @@ def parse_ref(ref: str) -> tuple[str, int]:
 
 
 def allowed_for(doc: dict, consumer: str, bound: Iterable[str] = ()) -> bool:
-    """human は画面での閲覧（規格の本文の表示は保存の許可で決まる）。local / cloud は LLM へ渡す場合。"""
-    if consumer == "human":
-        return True
-    ai_use = doc.get("ai_use", "allowed")
-    if consumer == "local":
-        return ai_use in ("local_only", "allowed")
-    if ai_use != "allowed":
-        return False
-    # 守るデータ（規格・自分のアイデア）は、会話に結び付けた例外（bound）でもクラウドへ渡さない（protection.py）
-    if protection.is_protected_doc(doc):
-        return False
-    return doc.get("sensitivity") == "public" or doc.get("collection") in set(bound)
+    """答えを作るモデル（local / cloud＝外部 / human）に渡してよい文書か。判定は knowledge/access_gate の 1 か所（規則は access_rules.json）。"""
+    return access_gate.allowed(doc, consumer, bound)
 
 
 def get_document(ref: str, *, include_trash: bool = False) -> dict:
@@ -354,7 +344,7 @@ def find_book_titles(question: str, *, names: Iterable[str] | None = None, consu
             if scope is not None and row["name"] not in scope:
                 continue
             result = _book_title_result(row)
-            if allowed_for(result, consumer, bound):
+            if access_gate.allowed(result, consumer, bound):
                 if snapshot:
                     result["_book_version"] = _book_title_version(row)
                 out.append(result)
@@ -389,7 +379,7 @@ def read_evidence_material(hit: dict, *, consumer: str, bound: Iterable[str],
                    "collection": row["name"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
                    "policy": row["policy"], "relation": hit.get("relation", "match")}
         current.update({k: hit[k] for k in ("score", "best", "via", "from") if k in hit})
-        if not allowed_for(current, consumer, bound) or (exclude_protected and protection.is_protected_doc(current)):
+        if not access_gate.allowed(current, consumer, bound) or (exclude_protected and access_gate.is_protected_doc(current)):
             return None
         body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (doc_id,)).fetchone()
         chunks = _chunks_in(conn, doc_id)
@@ -442,7 +432,7 @@ def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[
     if row is None:
         return None
     current = _book_title_result(row)
-    if not allowed_for(current, consumer, bound) or (exclude_protected and protection.is_protected_doc(current)):
+    if not access_gate.allowed(current, consumer, bound) or (exclude_protected and access_gate.is_protected_doc(current)):
         return None
     if _book_title_version(row) != hit.get("_book_version"):
         return None
@@ -512,7 +502,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
     for hit in hits:
         # Hydration can follow a replaced chunk ID. Reapply the exact requested collection set.
         if (hit["collection"] not in allowed_names or not in_scope(hit["collection"])
-                or not allowed_for(hit, consumer, bound)):
+                or not access_gate.allowed(hit, consumer, bound)):
             continue
         entry = docs.setdefault(hit["doc_ref"], {
             "ref": hit["doc_ref"], "title": hit["title"] or hit["source"], "collection": hit["collection"],
@@ -552,7 +542,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
             continue
         if doc["collection"] not in allowed_names:
             continue
-        if not allowed_for(doc, consumer, bound):
+        if not access_gate.allowed(doc, consumer, bound):
             continue
         ranked.insert(0, {**(doc if evidence_snapshot else {}), "ref": ref, "title": doc["title"],
                           "collection": doc["collection"], "sensitivity": doc["sensitivity"],
@@ -573,7 +563,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         for doc in ranked[:3]:
             for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names,
                                          **({"evidence_snapshot": True} if evidence_snapshot else {})):
-                if rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", "")) or not allowed_for(rel, consumer, bound):
+                if rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", "")) or not access_gate.allowed(rel, consumer, bound):
                     continue
                 have.add(rel["ref"])
                 extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],

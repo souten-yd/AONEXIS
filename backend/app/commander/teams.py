@@ -315,7 +315,9 @@ def local_model_problem(cli: str, account: str, model: str) -> str:
     from app.commander import accounts
     from app.integrations.opencode import model_choice
 
-    if cli != "opencode":
+    from app.security import caller_tier
+
+    if cli != "opencode" and caller_tier.tier_of_actor("nexarch_cli") != caller_tier.LOCAL:      # クラウドの CLI は外部の呼び手（呼び手の区分は 1 か所）
         return f"閉じたチームでは {cli} は使えません（ローカル LLM のみ）"
     resolved = str(model or "")
     if not resolved:

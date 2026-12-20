@@ -51,6 +51,13 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
         logger.warning("アカウントの名前の掃除に失敗しました")
 
+    try:   # 守る資料の関所の規則の表の検査（知らない値・欠けた列は既定へ戻して警告。2026-12-20）
+        from app.knowledge import access_gate
+
+        access_gate.check_on_startup()
+    except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
+        logger.warning("守る資料の規則の表の検査に失敗しました")
+
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す

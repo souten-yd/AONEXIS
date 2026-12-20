@@ -160,13 +160,13 @@ def _claim_version(case: dict) -> int:
 
 
 def start(case_id: int, claim_no: int, doc_ref: str) -> int:
-    from app.knowledge import documents
+    from app.knowledge import documents, policy_sheet
 
     case = pstore.get_case(case_id)
     if not any(c["no"] == int(claim_no) for c in case["claim_elements"]):
         raise pstore.PatentError(f"請求項{claim_no}がありません。先に請求項を保存してください")
     doc = documents.get_document(doc_ref)
-    if not documents.allowed_for(doc, "local"):
+    if not policy_sheet.read(doc)["local_llm"]:      # 手元の LLM が中身を処理してよいか（判定シート。検索で出すか＝関所とは別）
         raise pstore.PatentError("この文献は AI に渡せません（規格の利用条件など）")
     now = _now()
     conn = connect()
@@ -295,7 +295,10 @@ def _document_for(doc_ref: str, claim_text: str, budget: int) -> tuple[str, str]
     if len(text) <= budget:
         return text, "full"
     query = " ".join(domain.keywords(claim_text)[:12]) or claim_text[:80]
-    hits = documents.search_documents(query, consumer="local", mode="fulltext", limit=20)
+    from app.knowledge import access_gate
+
+    with access_gate.locked_scope(True):      # 案件の画面の本人の作業（local_only の LLM だけ）。R4 の鍵のある扱い
+        hits = documents.search_documents(query, consumer="local", mode="fulltext", limit=20)
     chunk_ids = [h["chunk_id"] for d in hits if d["ref"] == doc_ref for h in d.get("hits", [])]
     return documents.document_outline(doc_ref, chunk_ids, limit=budget), "outline"
 

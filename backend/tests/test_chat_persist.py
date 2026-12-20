@@ -741,9 +741,7 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
             {"title": "Chapter two protected evidence", "page": 8}]}})
 
     async def reject_embedding(*_):
-        if route == "cloud":  # synthetic model and no actual external embedding
-            return None, ""
-        raise AssertionError("verified local requests must remain lexical")
+        return None, ""      # 合成の模型。実際の外部の埋め込みは使わない（R1: ローカルの呼び手も意味検索を使えるが、この試験は全文だけで確かめる）
 
     async def context_limit(*_):
         return 32768

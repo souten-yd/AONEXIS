@@ -1007,7 +1007,7 @@ async def route_message(
     if secret:
         try:
             from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return AssistantPlan(mode="chat", reason="秘密の会話は管理下のローカル LLM で続けます",
@@ -1315,6 +1315,13 @@ async def _materials_without_tools(messages: list[dict], material_tool: dict | N
     return [*kept[:head], {"role": "system", "content": note}, *kept[head:]]
 
 
+def _is_local_target(base_url: str, model: str) -> bool:
+    """このモデルの接続先がローカルか。呼び手の区分は security/caller_tier の 1 か所。"""
+    from app.security import caller_tier
+
+    return caller_tier.is_local_target(base_url, model)
+
+
 def _auto_confidential(conv_id: str, owner_user_id) -> bool:
     """会話に秘密の印（confidential_at・解除不可）を付ける。新しく付けたら True、すでに秘密なら False。監査に残す（本文は残さない）。"""
     with SessionLocal() as db:
@@ -1407,7 +1414,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.security import chat_local
                 from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
-                base, model = await asyncio.to_thread(chat_local.target, params["base_url"], params["model"])
+                base, model = await asyncio.to_thread(chat_local.require_local_choice, params["base_url"], params["model"])
                 if not await asyncio.to_thread(chat_local.serving, base, model):
                     provider = await asyncio.to_thread(provider_for_base_url, base)
                     await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
@@ -2298,7 +2305,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
     memory_used = await _memory.prepare(
         conv_id, params.get("owner_user_id"), query=user_query, secret=_offline.in_confidential_scope(),
-        external=not _offline.is_local_endpoint(base_url, model))
+        external=not _is_local_target(base_url, model))
     # 検索語・道具の引数へ記憶の言葉が写されていないかを見るときの「会話に元からある言葉」
     known_text = "\n".join(str(m.get("content")) for m in history if isinstance(m.get("content"), str))
     if memory_used:
@@ -2390,6 +2397,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if await asyncio.to_thread(kstore.has_shared_collections):
                 from app.models_mgmt.runtime_provider import resolve_target
 
+                # 守る資料を渡す呼び手は、実行元を確認できたローカル（この PC の登録済みのユニット・手元と確認できた home_lan のノード。
+                # chat_local.registered。決まり R1）。ループバックなら何でも、とはしない（別のプロセスの偽装を許さない）
                 resolved = resolve_target(base_url, model)
                 managed = resolved == (base_url, model) and await asyncio.to_thread(
                     chat_local.registered, base_url, model)
@@ -2407,7 +2416,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             from app.knowledge import context as kcontext_s
 
             if await asyncio.to_thread(chat_tools.skills_offered, True):
-                skill_tool = {"local": await asyncio.to_thread(kcontext_s.is_local_model, base_url, model)}
+                skill_tool = {"local": await asyncio.to_thread(_is_local_target, base_url, model)}
         if web_tool and not _offline.external_research_blocked():
             # 調べ方の指示と今の日時（天気などで今日がいつか分からず過去を調べるのを防ぐ）。最初の system の直後に置く
             head = 1 if messages and messages[0].get("role") == "system" else 0
@@ -2516,22 +2525,23 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     from app.knowledge import context as kcontext_p
 
                     result, record = await chat_tools.run_patent(
-                        call, consumer="local" if await asyncio.to_thread(kcontext_p.is_local_model, base_url, model) else "cloud")
+                        call, consumer="local" if await asyncio.to_thread(_is_local_target, base_url, model) else "cloud")
                 elif call["name"] == chat_tools.SEARCH_KNOWLEDGE and knowledge_tool is not None:
                     job.log("stats", phase="retrieve", detail=f"ナレッジを探しています: {query}", tok_per_sec=0,
                             gen_tokens=0, prompt_tokens=None, context_max=None)
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
                         max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"],
-                        lexical_only=knowledge_tool["full_scope"], first_label=len(knowledge_sources) + 1)
+                        locked=_offline.in_confidential_scope(), first_label=len(knowledge_sources) + 1)
                     from app.knowledge import protection
+                    from app.knowledge import access_gate
 
                     if record.get("hidden_protected"):
                         # 公開範囲で外した守るデータがあった合図（件数だけ。中身はモデルにも画面にも渡さない）
                         buf["meta"]["protected_hidden"] = int(buf["meta"].get("protected_hidden") or 0) + int(record["hidden_protected"])
                         job.log("protected_hidden", count=buf["meta"]["protected_hidden"])   # 画面が読み直さなくても、その回答の下に出せるように
 
-                    if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
+                    if knowledge_tool["consumer"] == "local" and access_gate.sources_protected(record.get("sources")):
                         # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
                         # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
                         if not await asyncio.to_thread(chat_local.serving, base_url, model):
@@ -2549,8 +2559,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                 from app.memory import store as _memory_store
 
                                 await asyncio.to_thread(_memory_store.protect_by_source, owner, conv_id)
-                            buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
-                            job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
+                            buf["meta"]["auto_confidential"] = access_gate.AUTO_LOCK_NOTICE
+                            job.log("auto_confidential", notice=access_gate.AUTO_LOCK_NOTICE)
                     # These sources are precisely the evidence accepted by context.build, not
                     # the broader ranking candidates or model-proposed IDs. Publish only
                     # after the same protected-evidence checks that gate delivery to the model.
@@ -2560,7 +2570,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         knowledge_sources.append({
                             "reference_id": label, "kind": "document", "title": evidence["title"],
                             "source": "Knowledge", "url": "",
-                            "protected_doc": protection.sources_protected([evidence]),
+                            "protected_doc": access_gate.sources_protected([evidence]),
                             "excerpt": excerpts.get(label, ""),
                         })
                     if await asyncio.to_thread(_used_patent_collection, record):
@@ -3213,7 +3223,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
             raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
         try:
             from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if body.patent_case_id is not None and conv.owner_user_id is not None:

@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Iterator
 
 from app.knowledge import biblio, documents, ingest, intake, protection, store
+from app.knowledge import access_gate
 
 logger = logging.getLogger(__name__)
 
@@ -391,8 +392,8 @@ def refuse_export(ref: store.CollectionRef) -> None:
     """書き出し（外へ出す操作）を断る。規格、または守るデータ（patents の分野の非公開の文書・ai_use が外へ出せない文書）を
     含むコレクションは、文書を除くのではなくコレクションごと断る（分かりやすさ優先。2026-11-29 利用者の決定）。"""
     _refuse_standards(ref)
-    if protection.collection_has_protected_docs(ref):
-        raise BulkError(protection.EXPORT_REFUSAL)
+    if access_gate.collection_has_protected_docs(ref):
+        raise BulkError(access_gate.EXPORT_REFUSAL)
 
 
 def _parse_all(text: str, fmt: str) -> list[tuple[int, dict | None, str, str]]:

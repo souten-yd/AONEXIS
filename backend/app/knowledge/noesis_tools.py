@@ -11,7 +11,7 @@
 
 守る資料（AGENTS.md「守るデータ」・案 H）: MCP の相手のモデルは分からない（cloud とみなす）ので、3 本とも **公開の区分だけ**（`confidential: false`）。
 見張り（`/watch` の一覧）・好み・調査の記録（`/research`）・金庫の分野は **出さない**（次の段で「ローカル LLM のときだけ」を作る）。`noesis_changes` は必ず物を指定して呼び、
-見張りの一覧を引かない。返す前に、行ごとに区分を見て（public 以外は落とす）`protection.is_protected_doc` を通す。ハブへは読む API だけ・LAN（hub_link.call）。
+見張りの一覧を引かない。返す前に、行ごとに区分を見て（public 以外は落とす）`access_gate.is_protected_doc` を通す。ハブへは読む API だけ・LAN（hub_link.call）。
 エラーは例外にせず `{"is_error": true, "error", "fix"}`（MCP の橋は HTTP エラーを握りつぶすので、直せる文を本文で返す）。
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-from app.knowledge import protection
+from app.knowledge import access_gate, protection
 from app.news import hub_link, hub_route
 
 logger = logging.getLogger("control_deck.knowledge.noesis_tools")
@@ -99,7 +99,7 @@ def public_row(row: dict) -> bool:
     sensitivity = str(row.get("sensitivity") or "public")
     if sensitivity != "public":
         return False
-    return not protection.is_protected_doc({"sensitivity": sensitivity, "ai_use": str(row.get("ai_use") or "allowed")})
+    return not access_gate.is_protected_doc({"sensitivity": sensitivity, "ai_use": str(row.get("ai_use") or "allowed")})
 
 
 # ---- 入力の読み取り ----
@@ -230,9 +230,9 @@ def doc_visible(d: dict, consumer: str = "cloud") -> bool:
     human（画面）・local（手元の LLM だけが読む道）は、公開の分野の ai_use=local_only（非営利の公開講座など。家の中だけ）も通す。
     区分が public でないもの・prohibited は誰にも通さない（Noesis の金庫は連携の鍵の範囲の外で、ここへは来ない）。
     根拠: documents.allowed_for と同じ consumer の決まり・2026-12-13 利用者「講座は推奨から順に全部入れて」（入れた講座を家の中の道で引けるように）。"""
-    if consumer in ("human", "local"):
-        return str(d.get("sensitivity") or "public") == "public" and str(d.get("ai_use") or "allowed") in ("allowed", "local_only")
-    return public_row(d) and str(d.get("ai_use") or "allowed") == "allowed"
+    # 区分は公開の行だけ（Noesis の金庫は連携の鍵の範囲の外）。出してよいかは資料の関所 access_gate の 1 か所（2026-12-20）
+    doc = {"sensitivity": str(d.get("sensitivity") or "public"), "ai_use": str(d.get("ai_use") or "allowed"), "collection": ""}
+    return doc["sensitivity"] == "public" and access_gate.allowed(doc, consumer)
 
 
 def interleave_by_shard(hits: list) -> list:

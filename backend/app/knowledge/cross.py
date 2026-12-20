@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from app.knowledge import documents, essence, store
+from app.knowledge import documents, essence, policy_sheet, store
 
 logger = logging.getLogger("control_deck.knowledge.cross")
 
@@ -40,7 +40,12 @@ def search(q: str, kind: str = "", limit: int = MAX_ITEMS, cursor: int = 0) -> d
     cursor = max(0, min(int(cursor), MAX_CURSOR))
     # 1 hop の関係広げはしない: 当たりの文献だけを見る（走査の上限を守りやすくするため）。
     # +1 件だけ多く取って、未見の文献がまだあるか（next_cursor を出すか）を判断する。
-    docs = documents.search_documents(q, consumer="local", limit=cursor + SCAN_DOCS + 1, expand=False)
+    from app.knowledge import access_gate
+
+    with access_gate.locked_scope(True):      # ローカル専用の AI の推論（会話に結び付かない）。R4 の鍵のある扱い
+        docs = documents.search_documents(q, consumer="local", limit=cursor + SCAN_DOCS + 1, expand=False)
+    # 検索で出せる（関所）のと、手元の LLM が中身を処理してよい（判定シート）は別。AI 利用が禁止の文献は知識の対象にしない
+    docs = [d for d in docs if policy_sheet.read({**d, "shard": str(d["ref"]).split(":")[0]})["local_llm"]]
     items: list[dict] = []
     consumed = 0
     for doc in docs[cursor:cursor + SCAN_DOCS]:
@@ -99,7 +104,7 @@ def compare(refs: list[str]) -> dict:
     docs = []
     for ref in refs:
         doc = documents.get_document(ref)
-        if not documents.allowed_for(doc, "local"):
+        if not policy_sheet.read(doc)["local_llm"]:      # 手元の LLM が中身を処理してよいか（判定シート。検索で出すか＝関所とは別）
             raise store.KnowledgeError("利用条件により AI に使えない文献は比較できません")
         docs.append({"ref": ref, "title": doc["title"], "items": _approved_items(ref)})
     rows = []
