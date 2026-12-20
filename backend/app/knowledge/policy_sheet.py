@@ -209,27 +209,12 @@ USE: tuple[Row, ...] = (
      "機密で AI 利用可（守る資料でない）は手元の LLM・会話に結び付けたときだけクラウド・Noesis の金庫の分野へ", B_1202),
 )
 
-# 4. 資料の区分（class）。守る資料の関所（knowledge/access_gate）が読む。上から順・最初に当たった行が勝つ。
-#    事実: patent_idea（自分の案件・アイデアの印＝種類 idea / case、または入口が付けた own_case）・protected（上の PROTECT の結果）。
-ACCESS_CLASS: tuple[Row, ...] = (
-    ("k-license-prohibited", {"prohibited": True}, {"class": "license_prohibited"},
-     "ライセンスで AI の入力・利用全般が禁じられた資料（購入した規格など。standards_license.evaluate の結果＝ai_use=prohibited）は、手元の LLM にも出さず埋め込みも作らない。"
-     "人が画面で読むだけ（利用者 2026-12-20「ゲートウェイにて止めて良い」。後から契約などで許されたら、規則の表で変える）", "2026-12-20 利用者の決定の変更（規格の規約は AI への入力・利用全般を禁じる）"),
-    ("k-patent-idea", {"patent_idea": True}, {"class": "patent_idea"},
-     "自分の特許の案件・アイデアは、鍵のある会話のローカルだけが検索できる（鍵が無いと引けない）", "2026-12-20 利用者の決まり 4"),
-    ("k-protected", {"protected": True}, {"class": "protected"},
-     "守る資料（規格・local_only の本・ai_use が local_only / prohibited・他人の未公開の特許・守る資料集）はローカルが引ける。外部は引けない", "2026-12-20 利用者の決まり 1・2"),
-    ("k-public", {}, {"class": "public"}, "守らない資料（一般・公開の特許・ニュースなど）", B_1129),
-)
+# 4. 資料の区分（class）の名前。資料がどの区分に当たるかの表（カテゴリの表）は knowledge/access_rules.json の categories が持ち、
+#    当てはめは knowledge/access_gate.classify の 1 か所（管理者が設定で変えられる。2026-12-20 利用者）。ここは区分の名前だけ。
 ACCESS_CLASSES = ("public", "protected", "patent_idea", "license_prohibited")
+ACCESS_CLASS_LABELS = {"public": "公開（誰にでも出す）", "protected": "守る資料（ローカルだけ・読んだら鍵）",
+                       "patent_idea": "自分の案件（鍵のある会話だけ）", "license_prohibited": "AI 利用不可（人だけ）"}
 IDEA_KINDS = ("idea", "case")
-
-
-def access_class(*, protected: bool, patent_idea: bool, prohibited: bool = False) -> str:
-    """資料の区分（public / protected / patent_idea）。表 ACCESS_CLASS を上から当てる（判定は表だけが決める）。"""
-    out: dict[str, Any] = {}
-    _run(ACCESS_CLASS, {"protected": bool(protected), "patent_idea": bool(patent_idea), "prohibited": bool(prohibited)}, {}, out, [])
-    return str(out.get("class", "protected"))
 
 
 # 既定は守る側: どの行にも当たらない項目はこの値（全部不可）。
@@ -351,7 +336,7 @@ def decide(facts: Facts) -> Decision:
 def rows() -> list[dict]:
     """表の全行（画面・診断・試験が読む）。"""
     return [{"table": name, "id": r[0], "when": r[1], "set": r[2], "why": r[3], "basis": r[4]}
-            for name, table in (("classify", CLASSIFY), ("protect", PROTECT), ("use", USE), ("access_class", ACCESS_CLASS)) for r in table]
+            for name, table in (("classify", CLASSIFY), ("protect", PROTECT), ("use", USE)) for r in table]
 
 
 # ---------------------------------------------------------------------------------------------

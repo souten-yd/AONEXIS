@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。",
+  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。 categories は資料がどの区分に当たるかの表（上から当てて最初に当たった行が勝つ。最後は条件なしの行）。when の事実: shard（分野）・kind（種類）・collection（資料集）・sensitivity・ai_use・protected・patent_idea。値は 1 つか配列（どれか）か {\"not\": 値}。",
   "rules": {
     "public": {
       "human": "allow",
@@ -23,6 +23,46 @@
       "external": "deny"
     }
   },
+  "categories": [
+    {
+      "id": "license-prohibited",
+      "label": "ライセンスで AI 利用が禁じられた資料",
+      "when": {
+        "ai_use": "prohibited"
+      },
+      "class": "license_prohibited",
+      "why": "規格の規約は AI への入力・利用全般を禁じる（standards_license.evaluate の結果＝ai_use=prohibited、または資料ごとに手で付けた「AI 利用不可」）。手元の LLM にも出さず埋め込みも作らない。人が画面で読むだけ。後から契約などで許されたら、この行か規則の表で変える",
+      "basis": "2026-12-20 利用者の決定の変更（ゲートウェイにて止めて良い）"
+    },
+    {
+      "id": "own-idea-case",
+      "label": "自分の特許の案件・アイデア",
+      "when": {
+        "patent_idea": true
+      },
+      "class": "patent_idea",
+      "why": "種類 idea / case、または入口が付けた案件の印（特許の画面から入れた公開でない資料）。鍵のある会話のローカルだけが検索できる",
+      "basis": "2026-12-20 利用者の決まり 4"
+    },
+    {
+      "id": "protected",
+      "label": "守る資料（規格・買った本・未公開の特許など）",
+      "when": {
+        "protected": true
+      },
+      "class": "protected",
+      "why": "規格・local_only の本・ai_use が local_only の資料・他人の未公開の特許・守る資料集。ローカルは引ける（読んだら鍵）。外部は引けない",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "public",
+      "label": "それ以外（一般・公開の特許・ニュースなど）",
+      "when": {},
+      "class": "public",
+      "why": "守らない資料。最後の行は条件なしで、どれにも当たらない資料を受ける",
+      "basis": "2026-11-29 利用者"
+    }
+  ],
   "purposes": {
     "llm_context": "inherit",
     "vector_index": {

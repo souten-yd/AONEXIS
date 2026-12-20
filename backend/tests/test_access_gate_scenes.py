@@ -8,7 +8,9 @@
   1 か所（access_rules.json＝表）が決めること、表を差し替えたら判定が変わること。
 根拠: 2026-12-20 利用者の決まり（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。棚卸し D-protection.md。
   「今の動きを固めてから寄せる」ため、最初の版は今の動きを書き、決まりと食い違う所は xfail(strict) で記録した。寄せたあとは外している。
-対象: file:backend/app/knowledge/access_gate.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/context.py,
+- カテゴリの表（資料 → 区分。access_rules.json の categories・管理者が設定で変える）: 既定の表が今までの判定と同じこと、行を変えると区分と検索の結果が変わること、
+  AI 利用不可を緩める変更は確認が要ること、不正な表は 422、変更は監査に残ること（2026-12-20 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるように」）。
+対象: api:GET /knowledge/access-rules, api:PUT /knowledge/access-rules, api:DELETE /knowledge/access-rules, file:backend/app/knowledge/access_gate.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/context.py,
   file:backend/app/knowledge/protection.py
 """
 from __future__ import annotations
@@ -305,3 +307,168 @@ def test_license_prohibited_only_for_the_licence_verdict_and_manual_marks(corpus
     # ライセンスの判定は関所の用途で読む（本文の保存・埋め込み）
     dec = access_gate.license_decision(__import__("app.knowledge.standards_license", fromlist=["x"]).LicenseRecord("ISO 26262-6:2018", "purchase"))
     assert access_gate.decide_license(dec, "vector_index") is False
+
+
+# ---- カテゴリの表（資料 → 区分）。管理者が設定で変える（2026-12-20） ----
+
+def _classes(corpus) -> dict[str, str]:
+    from app.knowledge import access_gate, store
+
+    out = {}
+    for name, ref in corpus.items():
+        shard, _, doc_id = ref.partition(":")
+        row = store.connect(shard).execute(
+            "SELECT d.*, col.name AS collection FROM documents d JOIN collections col ON col.id=d.collection_id WHERE d.id=?", (int(doc_id),)).fetchone()
+        out[name] = access_gate.classify({**dict(row), "shard": shard})
+    return out
+
+
+def test_default_category_table_keeps_todays_classification(corpus):
+    """既定のカテゴリの表は、表にする前の判定（policy_sheet.access_class）と同じ区分を返す。"""
+    assert _classes(corpus) == {"public": "public", "book": "protected", "prohibited": "license_prohibited", "standard": "protected",
+                                "foreign_patent": "protected", "idea": "patent_idea"}
+
+
+def test_default_categories_end_with_catch_all_and_use_known_facts():
+    from app.knowledge import access_gate
+
+    rows = access_gate.default_categories()
+    assert [r["id"] for r in rows] == ["license-prohibited", "own-idea-case", "protected", "public"]
+    assert rows[-1]["when"] == {} and access_gate.validate_categories(rows)[1] == []
+
+
+def test_changing_a_category_row_changes_class_and_search(corpus):
+    """行の区分を変えると、区分と検索の結果が変わる（コードは変えない）。買った本（protected）を「自分の案件」にすると、鍵の無い会話では出なくなる。"""
+    from app.knowledge import access_gate
+
+    assert "book" in _names(corpus, _search("local", locked=False))
+    cats = access_gate.default_categories()
+    cats.insert(0, {"id": "books-mine", "label": "買った本を案件扱い", "when": {"collection": "books", "ai_use": "local_only"}, "class": "patent_idea"})
+    cats.insert(0, {"id": "pub-closed", "label": "公開の資料集を守る側へ", "when": {"collection": "pub"}, "class": "protected"})
+    rules = access_gate.default_rules()
+    rules["categories"] = cats
+    access_gate.set_rules_for_test(rules)
+    try:
+        assert _classes(corpus)["book"] == "patent_idea" and _classes(corpus)["prohibited"] == "license_prohibited"
+        assert "book" not in _names(corpus, _search("local", locked=False)) and "book" in _names(corpus, _search("local", locked=True))
+        assert access_gate.is_protected_collection("pub")      # 資料集の単位の関所（LLM を呼ぶ前）も同じ表で決まる
+    finally:
+        access_gate.set_rules_for_test(None)
+    assert _classes(corpus)["book"] == "protected" and "book" in _names(corpus, _search("local", locked=False))
+    assert not access_gate.is_protected_collection("pub")
+
+
+def test_patents_private_rows_can_be_made_patent_idea_by_table(corpus):
+    """例（特許の公開でない資料を全部「自分の案件」にする）は、表の行を足すだけで効く。ほかの分野・区分でも同じ仕組み。"""
+    from app.knowledge import access_gate
+
+    cats = access_gate.default_categories()
+    cats.insert(1, {"id": "patents-private", "label": "特許の公開でない資料", "when": {"shard": "patents", "sensitivity": {"not": "public"}}, "class": "patent_idea"})
+    rules = access_gate.default_rules()
+    rules["categories"] = cats
+    access_gate.set_rules_for_test(rules)
+    try:
+        assert _classes(corpus)["foreign_patent"] == "patent_idea"
+        assert "foreign_patent" not in _names(corpus, _search("local", locked=False))
+        assert "foreign_patent" in _names(corpus, _search("local", locked=True))
+    finally:
+        access_gate.set_rules_for_test(None)
+
+
+def test_invalid_category_tables_are_rejected_and_fall_back_to_defaults():
+    from app.knowledge import access_gate
+
+    ok = access_gate.default_categories()
+    bad_tables = {
+        "unknown class": [{"id": "a", "when": {}, "class": "secret"}],
+        "unknown fact": [{"id": "a", "when": {"colour": "red"}, "class": "public"}] + ok[-1:],
+        "unknown value": [{"id": "a", "when": {"shard": "zzz"}, "class": "public"}] + ok[-1:],
+        "no catch-all": ok[:-1],
+        "duplicate id": [ok[0], ok[0]] + ok[-1:],
+        "empty": [],
+        "flag not bool": [{"id": "a", "when": {"protected": "yes"}, "class": "public"}] + ok[-1:],
+    }
+    for name, rows in bad_tables.items():
+        assert access_gate.validate_categories(rows)[1], name
+        table, problems = access_gate.validate({**access_gate.default_rules(), "categories": rows})
+        assert problems and table["categories"] == ok, name       # 1 つでも問題があれば表ごと既定へ（抜けた行で公開に倒さない）
+
+
+def test_unmatched_document_is_protected_not_public():
+    from app.knowledge import access_gate
+
+    only = [{"id": "x", "when": {"shard": "news"}, "class": "public"}]
+    assert access_gate.match_category({"shard": "general"}, only) is None
+    rules = access_gate.default_rules()
+    rules["categories"] = only
+    table, problems = access_gate.validate(rules)
+    assert problems and table["categories"] == access_gate.default_categories()
+
+
+def test_access_rules_api_requires_admin_validates_confirms_and_audits(corpus, admin_client):
+    from app.database import SessionLocal
+    from app.knowledge import access_gate
+    from app.models import AuditLog
+    from tests.conftest import CSRF_HEADERS
+
+    c = admin_client
+    assert c.get("/api/v1/knowledge/access-rules").status_code == 200
+    rep = c.get("/api/v1/knowledge/access-rules").json()
+    by_id = {r["id"]: r["count"] for r in rep["categories"]}
+    assert by_id == {"license-prohibited": 1, "own-idea-case": 1, "protected": 3, "public": 1} and rep["total"] == 6
+    assert [x["id"] for x in rep["classes"]] == ["public", "protected", "patent_idea", "license_prohibited"] and rep["override"] is False
+
+    def put(cats, **extra):
+        return c.put("/api/v1/knowledge/access-rules", json={"categories": cats, **extra}, headers=CSRF_HEADERS)
+
+    try:
+        cats = rep["categories"]
+        bad = put([{"id": "x", "when": {"shard": "zzz"}, "class": "public"}])
+        assert bad.status_code == 422 and bad.json()["detail"]["problems"]
+        assert not access_gate.override_path().exists()
+        # 守る資料の本を公開にする（AI 利用不可は緩めない）→ 通る・件数が動く・監査
+        moved = [{**r} for r in cats]
+        moved.insert(0, {"id": "books-open", "label": "本", "when": {"collection": "books", "ai_use": "local_only"}, "class": "patent_idea"})
+        ok = put(moved)
+        assert ok.status_code == 200, ok.text
+        assert {r["id"]: r["count"] for r in ok.json()["categories"]}["books-open"] == 1 and ok.json()["override"] is True
+        with SessionLocal() as db:
+            row = db.query(AuditLog).filter(AuditLog.action == "knowledge.access_rules.change").order_by(AuditLog.id.desc()).first()
+        assert row is not None and "books-open" in str(row.__dict__)
+        # AI 利用不可を緩める（license_prohibited の行を protected に）→ 確認が無いと 409、確認つきで通る
+        lowered = [{**r, "class": "protected"} if r["id"] == "license-prohibited" else r for r in moved]
+        refused = put(lowered)
+        assert refused.status_code == 409 and refused.json()["detail"]["need_confirmation"] and refused.json()["detail"]["reasons"]
+        assert access_gate.classify({"ai_use": "prohibited", "sensitivity": "confidential"}) == "license_prohibited"
+        assert put(lowered, confirm_license_downgrade=True).status_code == 200
+        assert access_gate.classify({"ai_use": "prohibited", "sensitivity": "confidential"}) == "protected"
+        # 規則の表の側（license_prohibited の local を allow）も同じく確認が要る
+        rules = rep["rules"]
+        loose = {**rules, "license_prohibited": {**rules["license_prohibited"], "local": "allow"}}
+        assert c.put("/api/v1/knowledge/access-rules", json={"rules": loose}, headers=CSRF_HEADERS).status_code == 409
+    finally:
+        r = c.delete("/api/v1/knowledge/access-rules", headers=CSRF_HEADERS)
+        assert r.status_code == 200 and r.json()["override"] is False
+        access_gate.reload()
+    assert access_gate.classify({"ai_use": "prohibited", "sensitivity": "confidential"}) == "license_prohibited"
+
+
+def test_route_verify_categories_check_passes_and_catches_a_stray_reader(tmp_path):
+    """route-verify の knowledge-gate:categories が、今の木で合格し、関所の外が表を読む・判定の部品を呼ぶ木では不合格になる。"""
+    import shutil
+    from pathlib import Path
+
+    from app import route_verify as rv
+
+    assert all(f.ok for f in rv.check_categories_in_gate())
+    repo = Path(rv.REPO)
+    root = tmp_path / "repo"
+    (root / "backend" / "app" / "knowledge").mkdir(parents=True)
+    for rel in ("knowledge/access_rules.json", "knowledge/policy_sheet.py"):
+        shutil.copy(repo / "backend" / "app" / rel, root / "backend" / "app" / rel)
+    (root / "backend" / "app" / "stray.py").write_text(
+        'import json\nfrom app.knowledge import mine\nROW = json.load(open("access_rules.json"))\n'
+        'def f(d):\n    return mine.match_category(d)\n', encoding="utf-8")
+    found = {f.check: f for f in rv.check_categories_in_gate(root)}
+    assert found["knowledge-gate:categories-reader"].ok is False
+    assert rv.judge_calls_outside_gate(root / "backend" / "app" / "stray.py")
