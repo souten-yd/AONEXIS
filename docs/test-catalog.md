@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 493 ファイル、5742 テスト（目的の未記入 7 ファイル）
+- backend: 495 ファイル、5757 テスト（目的の未記入 7 ファイル）
 - E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
@@ -1961,6 +1961,8 @@
 - `test_collect_takes_only_protected_documents`
 - `test_collect_takes_patent_cases`
 - `test_index_rebuilds_when_protected_data_changes`
+- `test_public_fingerprints_keep_only_what_the_index_subtracts` — 公開側は守る側に出る指紋だけ持つ（全部溜めると本体のメモリが 2〜3 GB に膨らむ。2026-12-20 Mac）。結果は全部持つときと同じ。
+- `test_the_first_index_is_built_only_once` — 起動時の裏の作成と最初の要求が重なっても、作るのは 1 回（2 回作るとメモリも待ち時間も倍になる）。
 - `test_gateway_blocks_a_copy_without_any_confidential_mark`
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
@@ -4276,7 +4278,7 @@
 - `test_strata_disk_verdict_is_not_a_memory_verdict` — verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。
 - `test_fallback_table_is_used_only_when_runtime_rows_are_unreadable`
 - `test_judgment_split_ram_and_vram`
-- `test_meminfo_reads_proc`
+- `test_meminfo_reads_this_machine`
 - `test_admission_report_finds_impossible_floor`
 
 ### backend/tests/test_model_intake.py
@@ -5435,6 +5437,18 @@
 - `test_auto_update_settings_api_accepts_hold_flag`
 - `test_selftest_warns_when_a_rollback_hold_lingers` — 戻した版の保留が 3 日以上続くと診断が警告する（気づかないと本番が古い版のまま残る）。
 
+### backend/tests/test_os_scope.py
+
+目的: 変更の OS の区分（共通・Linux・Mac）と、Release ノートの検査。 目的: どの変更がどの OS に効くかが機械的に決まり、片方の OS を忘れた Release が止まること。 評価: 場所の区分・OS 固有の語の指摘・ノートの不足の指摘が期待どおりであること。 対象: feature:self-update, file:backend/app/maintenance/os_scope.py 根拠: 2026-12-20 利用者「Mac 用・共通用・Linux 用の変更がわかるようにし、リリースも Linux と Mac で」。
+
+- `test_files_are_sorted_by_place`
+- `test_a_change_shows_every_os_it_touches_and_points_out_os_words_in_common_code`
+- `test_moving_os_words_out_of_common_code_is_not_pointed_out`
+- `test_notes_for_both_os_pass`
+- `test_notes_that_forget_an_os_fail`
+- `test_mac_can_only_be_in_preparation_until_it_can_be_installed`
+- `test_notes_cannot_say_no_change_when_there_is_one`
+
 ### backend/tests/test_parallel_slots.py
 
 目的: ローカル LLM の並列のスロット数から調査の同時実行数を決める部分のテスト（LLM・GPU・通信はすべてモック）。 目的: ランタイムの種類・設定の上書き・読めないときの安全側の値を固定し、調査で LLM を呼ぶ処理がスロット由来の本数を超えず、LLM を使わないページ読み取りはスロットに縛られないことを守る。 根拠: 2026-11-23 利用者「並列数が 5 並列なら、1 並列でメインの会話を継続して、あとの 4 並列で調査の要約など。並列数は事前に設定した ものを読み取って。並列 1 の場合は従来通り」。2026-11-15 の実測: Radiance・llama.cpp は並列で伸び、Strata は伸びず、Maya-S は並列で起動しない。
@@ -5642,6 +5656,17 @@
 - `test_no_unshared_ssl_client_left_in_backend`
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
+
+### backend/tests/test_platforms.py
+
+目的: OS との窓口（app/platforms）。どの OS でも同じ形で答え、使えない口は例外でなく「無い」を返す。
+
+- `test_the_running_os_is_selected`
+- `test_memory_is_readable_on_supported_systems`
+- `test_a_broken_cpu_clock_does_not_stop_monitoring` — macOS 27 の psutil は cpu_freq で SystemError を投げ、監視の全体が止まっていた（2026-12-20）。
+- `test_services_report_failure_where_there_is_no_manager`
+- `test_linux_runs_systemctl_without_a_shell`
+- `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
 
 ### backend/tests/test_playwright_browsers_feature.py
 
@@ -9978,7 +10003,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 724・試験 6346・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 439）
+- 試験ファイル 726・試験 6361・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 440）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10068,12 +10093,12 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 110 |
+| `self-update` | 5 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
 | `speech` | 1 | 8 |
-| `system` | 4 | 12 |
+| `system` | 4 | 13 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
 | `workflows` | 35 | 64 |
