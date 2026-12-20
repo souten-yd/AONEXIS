@@ -166,6 +166,8 @@ def _chain(team: dict) -> list[dict]:
     keys = {team_roles.endpoint_key(first)}
     for ep in team_roles.chain(hard) if hard else []:
         ep = {**ep, "kind": "headless"}
+        if team_roles.leader_blocked(ep):     # OpenCode は箱の外で動くのでリーダーの引き継ぎ先にも使わない
+            continue
         if team_roles.endpoint_key(ep) not in keys:
             keys.add(team_roles.endpoint_key(ep))
             out.append(ep)
@@ -180,6 +182,7 @@ def _begin(team_id: str, goal: str, *, resume: bool, ep: dict, carry: dict | Non
         run = team.get("leader_run") if isinstance(team.get("leader_run"), dict) else {}
         n = int(run.get("n") or 0) + 1
         team["leader_run"] = {**run, "status": "running", "n": n, "goal": goal[:GOAL_MAX], "endpoint": team_roles.endpoint_label(ep), "model_label": teams.model_label(ep.get("cli", ""), ep.get("account", ""), ep.get("model", "")),
+                              "notice": team_roles.leader_resolution(team)[1],
                               "started_at": run.get("started_at") if resume and run.get("started_at") else teams._now(),  # noqa: SLF001
                               "attempt_started_at": teams._now(), "resumes": int((carry or run).get("resumes") or 0),  # noqa: SLF001
                               "crashes": int((carry or run).get("crashes") or 0), "finish": None if not resume else run.get("finish")}
@@ -509,6 +512,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
             team["inputs"] = rows
         team["leader_run"] = {"status": "running", "n": int((run or {}).get("n") or 0), "goal": goal_text,  # noqa: SLF001
                               "started_at": teams._now(), "endpoint": team_roles.endpoint_label(ep), "model_label": teams.model_label(ep.get("cli", ""), ep.get("account", ""), ep.get("model", "")),
+                              "notice": team_roles.leader_resolution(team)[1],
                               "resumes": 0, "crashes": 0, "finish": None}
         team.pop("result", None)
         if not resume:

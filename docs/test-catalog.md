@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 482 ファイル、5614 テスト（目的の未記入 7 ファイル）
-- E2E: 228 spec、594 テスト
+- backend: 483 ファイル、5626 テスト（目的の未記入 7 ファイル）
+- E2E: 228 spec、595 テスト
 
 ## backend（backend/tests）
 
@@ -2924,6 +2924,22 @@
 - `test_previous_values_do_not_survive_a_reboot`
 - `test_api_requires_an_admin_and_maps_errors`
 
+### backend/tests/test_guard_opencode_box.py
+
+目的: OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5。2026-12-20）。 目的: ①OpenCode のチームリーダーは host network（箱の外）で動き、127.0.0.1 の ControlDeck の口へ鍵なしで届く （docs/ISSUES.md 残り①）ので、箱へ移せるまで候補から外す ②OpenCode の箱にも Claude・Codex と同じ許可リストの関所を チームごとに入・切できるようにする（全体の既定は切のまま） ③使い終わった設定のフォルダ（期限の短い MCP の鍵入り）が 48 個残っていたので、終わったら消し、掃除で古い物だけ消す（動いている物は残す）。 評価: S3 は任命・既定の保存が断られ、設定が OpenCode のチームは Codex に替わり理由が出て、MCP つきの OpenCode 起動は断られる。 S4 はチームの on/off が箱の起動の指定になり、無指定は全体の設定に従う。S5 は動いている物・生きた持ち主・作ったばかりを残し、 死んだ持ち主の物・印のない古い物を消す。 根拠: 利用者の決定（2026-12-20）・B-nexarch.md の候補 2・3・15。 対象: feature:nexarch, file:backend/app/commander/team_roles.py, file:backend/app/integrations/opencode/provider.py
+
+- `test_opencode_cannot_be_named_leader`
+- `test_existing_opencode_leader_is_replaced_with_notice`
+- `test_leader_chain_skips_opencode_in_hard_role`
+- `test_build_launch_refuses_opencode_with_leader_mcp`
+- `test_team_override_maps_to_gate`
+- `test_team_setting_validated_and_saved`
+- `test_runtime_config_passes_gate_to_link`
+- `test_opencode_profile_allows_only_zen_host`
+- `test_discard_removes_token_file_and_dir`
+- `test_sweep_removes_stale_keeps_running`
+- `test_sweep_is_a_maintenance_task`
+
 ### backend/tests/test_hf_download.py
 
 目的: HuggingFace からの GGUF 取得。 目的（Nexarch #19 で追加）: 量子化ごとにサブフォルダが分かれた repo でも、選んだ量子化の 分割全片だけを列挙・取得し、repo 全体の他量子化を落とさないこと。取得後の登録は既存の 5 ランタイムの保存 API へ渡すこと。根拠: docs/PLAN-model-catalog.md「目録候補」の Unsloth / ISTA-DASLab / Maya の GGUF は Q2_0/ や UD-Q4_K_XL/ などのサブフォルダに分割片が 置かれており、旧 list_model_files（最上位だけ）では 1 片も見つからなかった。 充分な取得・停止・再開の回帰は test_jobs_persistence.py が担う（ここでは偽 HF のみ）。 目的（レビュー #25 / 2026-11-28 で追加）: HF の API が報告した大きさより多い応答を 受け取っても書き込まず、秘密の会話ではファイル一覧の取得が 500 ではなく 403 で 断られること。根拠: 報告値を超える応答でディスクを埋められることと、 ensure_external_allowed の ExternalResearchBlocked が HfError でないため 500 に なっていたこと。
@@ -5038,6 +5054,7 @@
 - `test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt` — 目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
 - `test_sync_subagent_tools_text_and_todos_land_in_the_parent_task_child` — 目的: 親を待たせる子（同期の Task）の道具・文章・todo が、親の Task の行の child に入る。孫は 1 行。
 - `test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_end` — 目的: 裏で動く子の動きも同じ child に入り、子が終わるまで Task の行は running のまま、終わると steps も閉じる。
+- `test_background_child_without_session_created_still_shows_its_steps` — 目的: 裏で動く子の session.created を受けていなくても、結果に書かれた子の ID で行に結び、子の道具が child に入る。
 - `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
@@ -9131,6 +9148,7 @@
 - Nexarch の設定 ${label}px: 全体の既定を歯車で決める。届き方が書いてあり、守りを外す向きは確かめる
 - Nexarch の設定 1280px エキスパート入: 上限と並列・スウォームの上限を既定にできる。チームの設定にも上限が出る
 - Nexarch の設定の比較画像（前）${width}px
+- OpenCode の守り ${label}px: リーダーが OpenCode のチームは替えた理由が出る・関所はチームごとに入切できる
 
 ### frontend/e2e/nexarch-room.spec.ts
 
@@ -9770,7 +9788,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 710・試験 6208・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 試験ファイル 711・試験 6221・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9844,14 +9862,14 @@
 | `memory` | 0 | 0 |
 | `models` | 19 | 112 |
 | `news` | 2 | 34 |
-| `nexarch` | 5 | 43 |
+| `nexarch` | 6 | 43 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 109 |
+| `self-update` | 4 | 110 |
 | `settings` | 2 | 17 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

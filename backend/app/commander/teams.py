@@ -560,6 +560,14 @@ def apply_fields(team: dict, fields: dict) -> list[str]:
         why = runpod_problem(team)
         if why:   # RunPod の担い手がいるチームを、守る資料・区分不明・閉じたチームにはできない（先に担い手を外す）
             raise TeamError(why + "。先に RunPod の担い手を外してください")
+    if fields.get("opencode_egress") is not None:
+        # OpenCode の担い手の箱の外向きを許可リストの関所に絞るか（このチームだけ）。default は全体の設定 pod_egress_gate に従う
+        if fields["opencode_egress"] not in ("default", "on", "off"):
+            raise TeamError("OpenCode の外向きの関所は default・on・off のどれかにしてください")
+        if fields["opencode_egress"] == "default":
+            team.pop("opencode_egress", None)
+        else:
+            team["opencode_egress"] = fields["opencode_egress"]
     if fields.get("autonomy") is not None:
         if fields["autonomy"] not in ("high", "ask"):
             raise TeamError("自律の度合いは high か ask にしてください")
@@ -916,7 +924,7 @@ def set_leader(team_id: str, leader: object) -> dict:
     """チームリーダーの任命。null なら既定のチームリーダーに戻す。"""
     from app.commander import team_roles
 
-    ep = team_roles.clean_endpoint_or_none(leader, "チームリーダー")
+    ep = team_roles.clean_leader_or_none(leader, "チームリーダー")
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
@@ -1337,10 +1345,10 @@ def list_teams() -> list[dict]:
         out.append({**team, "overrides": team_defaults.overrides_of(team), "result": result_shape(team.get("result"), team),
                     "usage_total": leader_mcp.usage_total(team), "members": members, "tasks": tasks, "parallel": parallel_summary(team),
                     "roles": team_roles.role_views(team), "leader": team.get("leader"),
-                    "leader_effective": team_roles.leader_endpoint(team), "limits": team.get("limits", {}),
+                    "leader_effective": team_roles.leader_endpoint(team), "leader_notice": team_roles.leader_resolution(team)[1], "limits": team.get("limits", {}),
                     "on_limit": team.get("on_limit", "handoff"), "fallback": team.get("fallback", []),
                     "max_parallel": team.get("max_parallel", 3), "local_parallel": team.get("local_parallel", 1),
-                    "auto_run": team.get("auto_run", True),
+                    "auto_run": team.get("auto_run", True), "opencode_egress": team.get("opencode_egress", "default"),
                     "swarm": bool(team.get("swarm")), "swarm_max": team.get("swarm_max", 6),
                     "swarm_day_tokens": team.get("swarm_day_tokens", 3_000_000),
                     "swarm_task_tokens": team.get("swarm_task_tokens", 600_000),

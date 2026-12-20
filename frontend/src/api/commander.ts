@@ -584,11 +584,15 @@ export interface Team {
   /** 任命されたチームリーダー。無ければ既定のチームリーダー（leader_effective）。 */
   leader?: Endpoint | null;
   leader_effective?: Endpoint;
+  /** 設定のリーダーが使えず別の CLI に替えたときの理由（無ければ空）。 */
+  leader_notice?: string;
   leader_run?: {
     status: "running" | "done" | "failed" | "blocked" | "stopped"; started_at?: number; endpoint?: string; tasks?: number; reason?: string;
     dropped?: string[]; goal?: string; resumes?: number; n?: number;
     finish?: { summary: string; outcome: "done" | "blocked"; at?: number } | null;
     model_label?: string;
+    /** 設定のリーダー（OpenCode）を替えて動かした理由 */
+    notice?: string;
   };
   created_by?: string;
   /** T3c */
@@ -606,6 +610,8 @@ export interface Team {
   /** 作った会話（CT1）。会話の画面のカードと、チームの画面の「会話を開く」に使う。 */
   origin?: { conversation_id?: string };
   autonomy?: "high" | "ask";
+  /** OpenCode の担い手の箱の関所（このチームだけ）。default = 全体の設定に従う */
+  opencode_egress?: "default" | "on" | "off";
   web_research?: boolean;
   git_init?: boolean;
 }
@@ -686,7 +692,7 @@ export async function updateTeam(
   fields: {
     name?: string; brief?: string; reset_before_dispatch?: boolean; on_limit?: OnLimit; fallback?: string[];
     max_parallel?: number; local_parallel?: number; auto_run?: boolean;
-    autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
+    autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean; opencode_egress?: "default" | "on" | "off";
     local_only?: boolean; auto_resume?: boolean;
     data_class?: string; runpod?: Partial<TeamRunpodConfig>;
     swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;

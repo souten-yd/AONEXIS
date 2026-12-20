@@ -339,6 +339,9 @@ export function TeamView({
           </span>
         </div>
       )}
+      {team.leader_notice && (
+        <p data-leader-notice className="mb-3 rounded-md bg-amber-50 p-2 text-xs leading-relaxed text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{team.leader_notice}</p>
+      )}
       <RolesPanel team={team} expert={expert} onEdit={() => setRolesSheet(true)} />
       <SwarmPanel team={team} expert={expert} />
 

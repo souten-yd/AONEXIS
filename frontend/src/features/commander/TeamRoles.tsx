@@ -95,9 +95,11 @@ function ModelChoiceSelect({
 }
 
 export function EndpointPicker({
-  value, onChange, expert, withKind = true, idPrefix = "ep",
+  value, onChange, expert, withKind = true, idPrefix = "ep", leaderOnly = false,
 }: {
   value: Endpoint; onChange: (value: Endpoint) => void; expert: boolean; withKind?: boolean; idPrefix?: string;
+  /** チームリーダーの選択: OpenCode は箱の外で動くので選択肢から外す（箱へ移せるまで）。 */
+  leaderOnly?: boolean;
 }) {
   const accounts = useQuery({
     queryKey: ["commander-accounts", value.cli], queryFn: () => fetchAccounts(value.cli), enabled: expert,
@@ -111,7 +113,8 @@ export function EndpointPicker({
   const chosen = info?.models.find((m) => m.id === value.model);
   const efforts = chosen && chosen.efforts.length ? chosen.efforts : info?.efforts ?? [];
   const set = (patch: Partial<Endpoint>) => onChange({ ...value, ...patch });
-  const choiceList = choices.data?.choices ?? [];
+  const choiceList = (choices.data?.choices ?? []).filter((c) => !leaderOnly || c.endpoint.cli !== "opencode");
+  const cliOptions = CLI_OPTIONS.filter(([id]) => !leaderOnly || id !== "opencode");
   return (
     <div data-endpoint-picker>
       <fieldset data-endpoint-model className={groupClass}>
@@ -163,7 +166,7 @@ export function EndpointPicker({
             id={`${idPrefix}-cli`} value={value.cli}
             onChange={(e) => set({ cli: e.target.value, account: "default", model: "", effort: "" })} className={inputClass}
           >
-            {CLI_OPTIONS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            {cliOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
           <label className={fieldLabel} htmlFor={`${idPrefix}-account`}>アカウント・接続</label>
           <select id={`${idPrefix}-account`} value={value.account} onChange={(e) => set({ account: e.target.value, model: "", effort: "" })} className={inputClass}>
@@ -400,7 +403,7 @@ export function TeamRootBlock({ expert }: { expert: boolean }) {
 
 export function LeaderSheet({ team, expert, onClose, onSaved }: { team: Team; expert: boolean; onClose: () => void; onSaved: () => void }) {
   const show = useToasts((s) => s.show);
-  const [value, setValue] = useState<Endpoint>(team.leader ?? team.leader_effective ?? emptyEndpoint());
+  const [value, setValue] = useState<Endpoint>(team.leader && team.leader.cli !== "opencode" ? team.leader : team.leader_effective ?? emptyEndpoint());
   const [busy, setBusy] = useState(false);
   const save = async (leader: Endpoint | null) => {
     setBusy(true);
@@ -419,7 +422,8 @@ export function LeaderSheet({ team, expert, onClose, onSaved }: { team: Team; ex
       <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
         目標を計画してタスクを配る AI です。一文で頼まれると、画面なし（ヘッドレス）で長く動き、MCP の道具で調べ・計画し・段ごとに担い手へ振ります。任命しなければ既定のチームリーダーを使います（今: {endpointText(team.leader_effective)}）。
       </p>
-      <EndpointPicker value={value} onChange={setValue} expert={expert} withKind={false} idPrefix="leader" />
+      {team.leader_notice && <p data-leader-notice className="mt-2 rounded-md bg-amber-50 p-2 text-xs leading-relaxed text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{team.leader_notice}</p>}
+      <EndpointPicker value={value} onChange={setValue} expert={expert} withKind={false} idPrefix="leader" leaderOnly />
       <TeamRootBlock expert={expert} />
       <button type="button" disabled={busy} onClick={() => void save(value)} className={`mt-4 w-full ${primaryButtonClass}`}>任命する</button>
       {team.leader && <button type="button" disabled={busy} onClick={() => void save(null)} className={`mt-2 w-full ${secondaryButtonClass}`}>既定のチームリーダーに戻す</button>}
@@ -453,7 +457,12 @@ export function TeamDefaultsSheet({ expert, onClose }: { expert: boolean; onClos
         新しいチームはここから始まります。既定のチームリーダーは、チームごとに任命し直せます。
       </p>
       <h4 className={`${groupTitle} mt-3`}>既定のチームリーダー{data?.default_leader ? `（今: ${endpointText(data.default_leader)}）` : "（未設定: 導入済みの CLI を使います）"}</h4>
-      <EndpointPicker value={shownLeader} onChange={setLeader} expert={expert} withKind={false} idPrefix="default-leader" />
+      {data?.default_leader?.cli === "opencode" && (
+        <p data-leader-notice className="mb-2 rounded-md bg-amber-50 p-2 text-xs leading-relaxed text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          OpenCode のチームリーダーは箱の外で動くため、箱へ移せるまで使えません。いまは Codex などに替えて動かしています。
+        </p>
+      )}
+      <EndpointPicker value={shownLeader} onChange={setLeader} expert={expert} withKind={false} idPrefix="default-leader" leaderOnly />
       <div className="mt-2 flex gap-2">
         <button type="button" disabled={busy} onClick={() => void save({ default_leader: { ...shownLeader, kind: "headless" } }, "既定のチームリーダーを保存しました")} className={`flex-1 ${primaryButtonClass}`}>既定のチームリーダーにする</button>
         {data?.default_leader && (

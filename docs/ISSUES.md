@@ -240,6 +240,16 @@
 - **状況**: Nexarch の担い手・リーダーの Claude・Codex は箱の外（`danger-full-access`）、AI アシスタントの OpenCode の箱は `--network host`（本番のゲートウェイへ鍵なしで届く）だった。
 - **対処**: `feat/cli-box`。Claude・Codex は `--network none` の箱＋許可リスト proxy＋実行ごとの中継（`maintenance/cli_box.py`）。AI アシスタントの OpenCode は pod＋中継。詳細は `docs/HANDOFF-opencode-dev-environment.md`「CLI の箱」。
 - **残り**: ① チームリーダーが OpenCode のとき・ゲートウェイ以外の直結のエンドポイント・ターミナルの TUI は host network のまま（中継に載らない／ターミナルは制限しない決定）。② IdleWatch が箱の中の CPU を数えられない（出力が止まって 30 分で止める）。③ 箱の中の git は `.git` が読み取りなのでコミットはホスト側。④ AI アシスタントの OpenCode の箱は外へ直接出られる（Zen・Go の API のため。Claude・Codex のような許可リスト化は未了）。
+- **2026-12-20 追記（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）**:
+  - 残り①のうちチームリーダー: **OpenCode を候補から外した**（利用者の決定）。任命・既定の保存は断り、設定が OpenCode の既存のチームは実行時に Codex（無ければ Claude）へ替えて、画面（チーム・チームの既定）に理由を出す。`build_launch` も MCP つきの OpenCode を断る（最後の砦）。リーダーの引き継ぎ先（hard 役の chain）からも外す。
+  - 残り④: 関所の部品（`egress_proxy` の opencode の許可リスト・`cli_box.start_assistant(gate=)`）は既にあった。**チームごとの入・切**（チーム設定 `opencode_egress`: 全体に従う／on／off）と全体の `pod_egress_gate`（**既定は切のまま**）に分けた。試す 1 チームを on にする。入にすると外へ出られるのは opencode.ai（Zen・Go）だけ。
+  - 設定フォルダの鍵: `runtime-config-v2-team-*`（期限の短い MCP の鍵入り）を、終わったら消す（起動に失敗した経路も）。掃除 `sweep_opencode_configs`（起動後 5 分と 1 時間ごと）と `./deck.sh opencode-cleanup [--dry-run] [--all-stale]`。動いている実行の物（このプロセスの使用中・生きた持ち主・作って 10 分以内・印なしは 7 時間以内）は残す。
+  - **次の段（設計だけ。未実装）— リーダーの MCP を中継に載せて OpenCode のリーダーを箱の中へ**:
+    1. いまリーダーの MCP は `extra_mcp`（`nexarch_team`＝`addon_mcp_bridge.py` を stdio で起動し `CONTROL_DECK_ADDON_MCP_URL/TOKEN` を渡す）で、`provider._runtime_config` の `not extra_mcp` 条件のため中継（link）が作られず `_launch` が `--network host` になる。
+    2. 直す形: `extra_mcp` があっても link を作る。中継は `cli_box.start_assistant` の `sandbox_gateway --allow-tools --any-tool`（Claude・Codex のリーダーが使う any_tool 中継と同じ）で、リーダーの MCP の token（`leader_mcp.issue_token`）は中継の env-file にだけ置く。設定の `nexarch_team` は URL を中継（`link.box_base("/api/v1/commander/leader-mcp")`）へ・token は偽の値（"box"）にする（cli_box の Claude・Codex と同じ）。中継は `/api/v1/commander/leader-mcp` を通す許可の追加が要る（`sandbox_gateway` の許可の道）。
+    3. `_launch` の中継の判定を「ゲートウェイ宛か」ではなく「中継に載る口だけか」に変え、載らないもの（ゲートウェイ以外の直結のエンドポイント）だけ host に残す。Zen・Go のモデルは `opencode.ai` へ直結なので、関所（上の `opencode_egress` を on）と組み合わせる。
+    4. 試験: リーダーを OpenCode にした実行の argv に `--network host` が無いこと・箱の中から 127.0.0.1 の ControlDeck の口（8765 など）へ届かないこと（実機 podman）・`test_commander_team_t3c` の launch 試験。通ったら `LEADER_BLOCKED_CLIS` を空にして候補へ戻す。
+    5. 危険: 中継の許可を広げるので、中継は leader-mcp の 1 本だけ・チームの token だけにする。
 - **担当**: Claude。
 
 ## [対応済み・一部残り] 秘密・本番の起動設定・セッションの守りが薄かった（全体の監査 2〜7・根本・急ぎ）（2026-11-29）

@@ -296,20 +296,54 @@ def chain(role: dict) -> list[dict]:
     return ([role["primary"]] if role.get("primary") else []) + list(role.get("secondary") or [])
 
 
-def leader_endpoint(team: dict) -> dict:
-    """チームリーダーの担い手: チームのチームリーダー → 既定のチームリーダー → 導入済みの最初の CLI（claude・codex・opencode の順）。"""
-    from app.commander import settings as commander_settings
+# チームリーダーにできない CLI（2026-12-20 利用者の決定）: OpenCode のリーダーは箱の外（host network）で動く
+# （リーダーの MCP が中継に載らない。docs/ISSUES.md「残り①」）。箱へ移せるまで候補から外す。
+LEADER_BLOCKED_CLIS = frozenset({"opencode"})
+LEADER_BLOCKED_REASON = ("OpenCode のチームリーダーは、箱の外（推論 PC のネットワーク）で動くため、箱の中へ移せるまで使えません。"
+                         "Codex など箱の中で動くリーダーを選んでください")
+LEADER_FALLBACK_CLIS = ("codex", "claude")       # 設定のリーダーが OpenCode だったときの替え先（既定のリーダーは Codex）
+LEADER_AUTO_CLIS = ("claude", "codex")           # 何も設定が無いときに、導入済みの最初を選ぶ順（従来どおり。OpenCode は含めない）
 
-    for ep in (team.get("leader"), commander_settings.default_leader()):
-        if ep:
-            return {**ep, "kind": "headless"}
-    for cli in teams.HEADLESS_CLIS:
+
+def leader_blocked(ep: object) -> bool:
+    return isinstance(ep, dict) and str(ep.get("cli") or "") in LEADER_BLOCKED_CLIS
+
+
+def clean_leader_or_none(item: object, label: str = "チームリーダー") -> dict | None:
+    """チームリーダーの検証。OpenCode は断る（箱の外で動くため）。"""
+    ep = clean_endpoint_or_none(item, label)
+    if ep is not None and leader_blocked(ep):
+        raise teams.TeamError(LEADER_BLOCKED_REASON)
+    return ep
+
+
+def _installed_leader_cli(order: tuple[str, ...] = LEADER_AUTO_CLIS) -> dict:
+    for cli in order:
         try:
             if accounts.is_installed(accounts.CLIS[cli]):
                 return {"kind": "headless", "cli": cli, "account": accounts.DEFAULT_ACCOUNT, "model": "", "effort": ""}
         except Exception:  # noqa: BLE001
             continue
-    return {"kind": "headless", "cli": "claude", "account": accounts.DEFAULT_ACCOUNT, "model": "", "effort": ""}
+    return {"kind": "headless", "cli": order[0], "account": accounts.DEFAULT_ACCOUNT, "model": "", "effort": ""}
+
+
+def leader_resolution(team: dict) -> tuple[dict, str]:
+    """（実際に使うチームリーダー, 替えた理由）。理由は、設定のリーダーが OpenCode だったとき替えたことを画面へ出す文（無ければ空）。
+    設定: チームのチームリーダー → 既定のチームリーダー → 導入済みの最初の CLI（codex・claude の順。OpenCode は含めない）。"""
+    from app.commander import settings as commander_settings
+
+    for ep in (team.get("leader"), commander_settings.default_leader()):
+        if ep:
+            if leader_blocked(ep):
+                used = _installed_leader_cli(LEADER_FALLBACK_CLIS)
+                return used, f"設定のチームリーダー（{endpoint_label(ep)}）は使えないので {endpoint_label(used)} で動かします。{LEADER_BLOCKED_REASON}"
+            return {**ep, "kind": "headless"}, ""
+    return _installed_leader_cli(), ""
+
+
+def leader_endpoint(team: dict) -> dict:
+    """チームリーダーの担い手（OpenCode は選ばない。設定が OpenCode なら Codex などへ替える）。"""
+    return leader_resolution(team)[0]
 
 
 # ---------------------------------------------------------------- 回復の時刻（止まった endpoint は使わない）

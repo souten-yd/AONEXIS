@@ -634,8 +634,10 @@ def test_launch_args_pass_mcp_without_token_in_argv(env, monkeypatch):
 
     monkeypatch.setattr(team_runner, "_opencode_launch", fake_launch)
     monkeypatch.setattr(accounts_mod(), "opencode_connection", lambda account: {"model": "m"})
-    team_runner.build_launch({"cli": "opencode", "account": "default"}, "本文", env.work, env.tmp / "last", mcp=mcp)
-    assert seen["extra_mcp"]["nexarch_team"]["environment"]["CONTROL_DECK_ADDON_MCP_TOKEN"] == "SECRET-TOKEN" and seen["readonly"] is True
+    # OpenCode のリーダー（MCP つき）は箱の外（host network）で動くので断る（2026-12-20。docs/ISSUES.md「残り①」）
+    with pytest.raises(team_runner.LaunchError):
+        team_runner.build_launch({"cli": "opencode", "account": "default"}, "本文", env.work, env.tmp / "last", mcp=mcp)
+    assert not seen
 
 
 def accounts_mod():

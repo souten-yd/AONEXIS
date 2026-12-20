@@ -993,6 +993,7 @@ def _runtime_config(
     skill_ids: set[str] | None = None,
     skill_context: dict | None = None,
     data_class: str = "",
+    egress_gate: bool | None = None,
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -1011,6 +1012,7 @@ def _runtime_config(
         from app.maintenance import cli_box
 
         link = cli_box.new_assistant_link(_config_dir_for(safe_job_id))
+        link.gate = egress_gate        # None なら設定 pod_egress_gate（全体の既定）に従う
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
                               skill_ids=skill_ids, skill_context=skill_context, data_class=data_class)
@@ -1523,6 +1525,19 @@ def _config_dir_for(safe_job_id: str) -> Path:
     return _integration_dir() / f"runtime-config-v2-{safe_job_id}"
 
 
+def egress_gate_enabled(override: bool | None = None) -> bool:
+    """OpenCode の箱の外向きを許可リストの関所（egress_proxy）だけに絞るか。
+    実行ごと（チームごと）の指定 override があればそれ、無ければ全体の設定 pod_egress_gate（既定は切）。"""
+    if override is not None:
+        return bool(override)
+    return bool(get_settings().get("pod_egress_gate"))
+
+
+def team_egress_override(value: object) -> bool | None:
+    """チームの設定（"on" / "off" / それ以外＝全体に従う）を、箱の起動の指定（True / False / None）へ。"""
+    return {"on": True, "off": False}.get(str(value or ""))
+
+
 # 箱の外の中継につなぐ設定（設定フォルダ → 中継）。_launch が pod と中継を起こし、_discard_runtime_config が止める
 _BOX_LINKS: dict = {}
 
@@ -1545,6 +1560,11 @@ def _write_v2_config(safe_job_id: str, payload: dict) -> Path:
     config_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(root, 0o700)
     os.chmod(config_dir, 0o700)
+    # 掃除（sweep_team_configs）が「動いている実行の物」を見分ける印: 作ったプロセスの pid と、このプロセスの使用中の一覧
+    marker = root / OWNER_MARKER
+    marker.write_text(str(os.getpid()), encoding="utf-8")
+    os.chmod(marker, 0o600)
+    _LIVE_CONFIGS.add(str(root))
     path = config_dir / "opencode.json"
     temp = path.with_suffix(".tmp")
     v2 = _v2_payload(payload)
@@ -1758,7 +1778,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
 
         serve_port = int(command[command.index("--port") + 1]) if "serve" in command and "--port" in command else None
         try:
-            pod = cli_box.start_assistant(link, serve_port=serve_port, gate=bool(get_settings().get("pod_egress_gate")))
+            pod = cli_box.start_assistant(link, serve_port=serve_port, gate=egress_gate_enabled(link.gate))
         except cli_box.BoxError as exc:
             raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
     if link is not None and link.egress_port:
@@ -1775,10 +1795,90 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     return argv, {}
 
 
+OWNER_MARKER = ".owner-pid"
+TEAM_CONFIG_PREFIX = "runtime-config-v2-team-"
+# このプロセスが作って、まだ使っている設定フォルダ（_discard_runtime_config で外す）
+_LIVE_CONFIGS: set[str] = set()
+
+
 def _discard_runtime_config(runtime: str, config: Path) -> None:
-    """job 別の runtime config（v2 は directory）をまとめて消す。箱の外の中継と pod もここで止める。"""
+    """job 別の runtime config（v2 は directory）をまとめて消す。箱の外の中継と pod もここで止める。
+    期限の短い MCP の鍵は opencode.json にあるので、フォルダごと消す前に先にそのファイルを消す。"""
     release_box(config)
+    _LIVE_CONFIGS.discard(str(config))
+    (config / "opencode" / "opencode.json").unlink(missing_ok=True)
     shutil.rmtree(config, ignore_errors=True)
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_team_configs(*, min_age: float = 600.0, legacy_age: float = 7 * 3600.0, live_max_age: float = 8 * 3600.0, now: float | None = None,
+                       dry_run: bool = False) -> dict:
+    """使い終わった Nexarch の設定フォルダ（runtime-config-v2-team-*。期限の短い MCP の鍵が入る）を消す。
+
+    動いている実行の物は消さない:
+    - このプロセスが使用中の物（_LIVE_CONFIGS。ただし 8 時間を超えた物は外し忘れとして消す）。ほかのプロセスが作って、その pid がまだ生きている物。
+    - 作って min_age 秒たっていない物（作った直後・起動の途中）。
+    - 作ったプロセスが分からない物（印なし。古い版が作った）は、チームリーダーの上限（6 時間）を超えた legacy_age 秒後から。
+    作ったプロセスが死んでいる物は、止まった実行の残りなので消す。
+    """
+    import time as _time
+
+    current = now if now is not None else _time.time()
+    removed: list[str] = []
+    kept = {"live": 0, "owner_alive": 0, "young": 0, "legacy_young": 0}
+    for path in sorted(_integration_dir().glob(f"{TEAM_CONFIG_PREFIX}*")):
+        if not path.is_dir() or path.is_symlink():
+            continue
+        try:
+            mtimes = [path.stat().st_mtime] + [p.stat().st_mtime for p in path.glob("opencode/opencode.json")]
+        except OSError:
+            continue
+        age = current - max(mtimes)
+        if str(path) in _LIVE_CONFIGS:
+            if age < live_max_age:
+                kept["live"] += 1
+                continue
+            _LIVE_CONFIGS.discard(str(path))    # 8 時間（リーダーの上限 6 時間より長い）たった使用中は、外し忘れの残り
+        try:
+            owner = int((path / OWNER_MARKER).read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            owner = 0
+        if owner:
+            if owner != os.getpid() and _pid_alive(owner):
+                kept["owner_alive"] += 1
+                continue
+            if age < min_age:
+                kept["young"] += 1
+                continue
+        elif age < legacy_age:
+            kept["legacy_young"] += 1
+            continue
+        removed.append(path.name)
+        if not dry_run:
+            (path / "opencode" / "opencode.json").unlink(missing_ok=True)
+            shutil.rmtree(path, ignore_errors=True)
+    return {"removed": len(removed), "names": removed[:100], "kept": kept, "dry_run": dry_run}
+
+
+if __name__ == "__main__":     # ./deck.sh opencode-cleanup [--dry-run]
+    import argparse
+
+    parser = argparse.ArgumentParser(description="使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を掃除する")
+    parser.add_argument("--dry-run", action="store_true", help="消さずに、消す物を表示する")
+    parser.add_argument("--all-stale", action="store_true",
+                        help="印の無い古い物も、作って 1 分たっていれば消す（ControlDeck を止めた後・再起動の後に）")
+    args = parser.parse_args()
+    result = sweep_team_configs(dry_run=args.dry_run, legacy_age=60.0 if args.all_stale else 7 * 3600.0)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def _run_argv(runtime: str, binary: Path, message: str, model: str, project: Path) -> list[str]:
