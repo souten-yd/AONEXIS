@@ -63,7 +63,8 @@ def scope(repo: str | Path, base: str, head: str = "HEAD", rules: dict | None = 
     for path, lines in sorted(_added(Path(repo), base, head).items()):
         area = area_of(rules, path)
         areas[area].append(path)
-        if area == COMMON and path.endswith(_CODE) and "/tests/" not in path and not path.startswith("tools/"):
+        # 窓口そのもの（app/platforms の口）は、閉じ込める相手の名前を説明に書くので見ない。
+        if area == COMMON and path.endswith(_CODE) and "/tests/" not in path and not path.startswith(("tools/", "backend/app/platforms/")):
             text = "\n".join(lines)
             leaks += [f"{path}（{HEADINGS[name]}）" for name, words in rules["_words"].items() if words.search(text)]
     return {"areas": areas, "leaks": leaks, "label": "".join(f"[{HEADINGS[n]}]" for n, paths in areas.items() if paths)}
