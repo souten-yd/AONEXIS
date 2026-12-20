@@ -1,7 +1,8 @@
 """macOS。
 
-常駐は、deploy/macos/service.sh が登録した ControlDeck の部品（com.controldeck.<名前>）だけを扱う。登録そのものは作らない・消さない。
-systemctl の形の操作（service）は持たず、base の「未対応」を返す。
+常駐は 2 種類ある。
+- login_service*: deploy/macos/service.sh が登録した ControlDeck の部品（com.controldeck.<名前>）。登録そのものは作らない・消さない。
+- service: アプリや llama.cpp のために ControlDeck が書いた指示書。launchd への読み替えは launchd_units.py。
 """
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ def _agent(name: str) -> tuple[str, str, Path]:
 class MacPlatform(HostPlatform):
     name = "macos"
     has_login_services = True
+    gpu_api = "metal"
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）
 
     def memory(self) -> Memory | None:
@@ -100,6 +102,26 @@ class MacPlatform(HostPlatform):
         return {"name": model if isinstance(model, str) else "Apple GPU", "utilization_percent": num("Device Utilization %"),
                 "vram_used_bytes": num("In use system memory"), "vram_total_bytes": psutil.virtual_memory().total,
                 **dict.fromkeys(("temperature_c", "hotspot_c", "power_watts", "power_cap_watts", "fan_percent", "fan_rpm", "clock_mhz"))}
+
+    def unit_dir(self) -> Path:
+        from app.config import data_dir
+
+        return data_dir() / "services"
+
+    def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
+        from app.applications.systemd import user_unit_dir
+        from app.platforms.launchd_units import Units
+
+        argv = ["service", *args]
+        if not user:
+            return subprocess.CompletedProcess(argv, 1, "", "macOS では機械全体の常駐は扱いません")
+        if args[0] in ("start", "restart", "stop", "kill") and _isolated():
+            return subprocess.CompletedProcess(argv, 1, "", "ControlDeck が隔離した環境で動いているため、起動・停止できません")
+        try:
+            units = Units(user_unit_dir(), _agent("web")[2].parent)
+            return subprocess.CompletedProcess(argv, *units.command(*args))
+        except (OSError, ValueError) as exc:
+            return subprocess.CompletedProcess(argv, 1, "", str(exc))
 
     def login_service(self, name: str) -> dict[str, Any]:
         domain, label, plist = _agent(name)

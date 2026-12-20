@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-21 [共通][Mac] Mac で llama.cpp を使えるようにする（feat/mac-llama）
+- 利用者「MACOS用のllama.cppは llama-builder で作って入れて」。`llama-builder` に macOS（Apple シリコン・Metal）版を足し、ControlDeck は `metal` を 3 つ目の種類として扱う（導入・更新・切り替え・既定のランタイム）。
+- Linux の常駐の指示書を、Mac では launchd へ読み替えて動かす（`platforms/launchd_units.py`）。llama.cpp の引数の組み立て・起動・停止・同じポートの切り替えは共通のまま。登録したアプリの起動も同じ口を通る。
+- 指示書と状態は ControlDeck のデータの中（`services/`）に置く。`~/Library/LaunchAgents` に置くのは自動起動を入にしたものだけで、切にすると消える。timer（予約起動など）は未対応のまま。
+- 会話の KV を RAM に預ける置き場所は Mac に無いので、SSD へ代わりに書かず、預けない。
+- 試験: `tests/test_launchd_units.py`（実際の launchd での起動・入れ替え・停止・異常終了を含む）。試験が本物の常駐に触れないよう、`conftest.py` で launchctl も分けた。
+
 ## 2026-12-21 [共通] 新しいマークと、待ち時間の表示（feat/brand-mark）
 - 利用者が選んだ A 案（重なる枠）を、左上・ログイン・ホーム画面のアイコン・ブラウザのタブに使う。PNG は `scripts/brand-icons.py` で作る。名前の変更は未決で、今回は変えていない。
 - 利用者「C、D をくるくる回したりしてローディング画面などに」「会話の待ちとかにも」。`components/Loader.tsx`（編んだ星）を、画面の読み込み・会話の待ち・書いている途中の印に使う。青は読み込み、紫は AI が考えている間。

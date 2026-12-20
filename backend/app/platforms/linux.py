@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import signal
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from app.platforms.base import HostPlatform, Memory, SignalOrigin
@@ -21,6 +22,7 @@ def _libc():
 
 class LinuxPlatform(HostPlatform):
     name = "linux"
+    ram_dir = Path("/dev/shm")
 
     @staticmethod
     def _meminfo() -> dict[str, int]:

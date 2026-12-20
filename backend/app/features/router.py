@@ -32,7 +32,7 @@ class FeatureJobRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    backends: list[Literal["rocm", "vulkan"]] | None = None
+    backends: list[Literal["rocm", "vulkan", "metal"]] | None = None
     # Android SDK だけ: 画面でライセンスへの同意にチェックを入れたときだけ true（同意なしでは取得しない）
     accept_licenses: bool = False
     # Android SDK だけ: 目録（android_sdk.CATALOG）の範囲の中から選ぶ。空なら既定

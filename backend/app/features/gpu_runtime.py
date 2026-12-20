@@ -149,7 +149,7 @@ async def _install_llama(job: Any, options: dict) -> dict:
     requested = [b for b in options.get("backends", []) if b in llama.SELECTABLE_BACKENDS]
     targets = requested or [b for b in llama.SELECTABLE_BACKENDS if detected.get(b)]
     if not targets:
-        raise GpuRuntimeError("ROCm / Vulkanのいずれも検出できませんでした")
+        raise GpuRuntimeError("この機械で使える GPU（ROCm / Vulkan / Metal）を検出できませんでした")
     tag = await llama.latest_tag()
     results = []
     for backend in targets:
