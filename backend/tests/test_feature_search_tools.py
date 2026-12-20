@@ -67,7 +67,7 @@ def test_update_check_compares_with_pypi(monkeypatch):
     out = asyncio.run(package_updates.release_status("web-extract"))
     assert out["update_available"] and out["latest_tag"] == "2.4.0" and out["installed_tag"] == "2.3.1"
     assert package_updates._npm_name({"package": "@ast-grep/cli@0.51.0"}) == "@ast-grep/cli"
-    assert package_updates._npm_name({"latest_package": "@playwright/mcp@latest"}) == "@playwright/mcp"
+    assert package_updates._npm_name({"latest_package": "@upstash/context7-mcp@latest"}) == "@upstash/context7-mcp"
     assert package_updates._npm_name({"latest_package": "superpowers@git+https://github.com/obra/superpowers.git"}) == ""
     assert not package_updates._newer("2.3.1", "2.3.1") and package_updates._newer("2.10.0", "2.9.9")
 

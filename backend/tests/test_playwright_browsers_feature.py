@@ -1,10 +1,10 @@
-"""機能と拡張: Playwright のブラウザ（3 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。
+"""機能と拡張: Playwright のブラウザ（2 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。
 
 目的:
-- E2E（frontend）・本体の Python・Playwright MCP が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う
-  `playwright install` が互いのブラウザを消す。2026-11-23 に MCP で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。
+- E2E（frontend）・本体の Python が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う
+  `playwright install` が互いのブラウザを消す。2026-11-23 に別の版で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。
 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。
-- 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走り、MCP が未導入なら飛ばすこと。実際には走らせない（run はモック）。
+- 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走ること（Playwright MCP の部品は 2026-12-20 に廃止）。実際には走らせない（run はモック）。
 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。
 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
 """
@@ -44,28 +44,27 @@ def world(tmp_path):
     return {"repo_root": repo, "python_driver": driver}, data
 
 
-def test_three_versions_use_separate_stores(tmp_path):
+def test_two_versions_use_separate_stores(tmp_path):
     data = tmp_path / "data"
     stores = {c.id: c.store for c in pb.components(data, python_driver=None)}
-    assert stores["e2e"].name == "ms-playwright" and stores["python"].name == "ms-playwright-py" and stores["mcp"].name == "ms-playwright-mcp"
-    assert len(set(stores.values())) == 3 and all(p.parent == data.resolve() / "cache" for p in stores.values())
+    assert stores["e2e"].name == "ms-playwright" and stores["python"].name == "ms-playwright-py"
+    assert set(stores) == {"e2e", "python"}, "Playwright MCP の部品は廃止（2026-12-20）"
+    assert len(set(stores.values())) == 2 and all(p.parent == data.resolve() / "cache" for p in stores.values())
 
 
-def test_sandbox_sees_e2e_and_mcp_stores_read_only(tmp_path, monkeypatch):
+def test_sandbox_sees_only_the_e2e_store_read_only(tmp_path, monkeypatch):
     from app.maintenance import sandbox
 
     monkeypatch.setattr(sandbox, "_data_dir", lambda: tmp_path)
     for store in ("ms-playwright", "ms-playwright-mcp", "ms-playwright-py"):
         (tmp_path / "cache" / store).mkdir(parents=True)
     names = {p.name for p in sandbox._tool_dirs()}
-    assert {"ms-playwright", "ms-playwright-mcp"} <= names and "ms-playwright-py" not in names
+    assert "ms-playwright" in names and not ({"ms-playwright-mcp", "ms-playwright-py"} & names), "廃止した MCP の置き場は箱へ渡さない"
 
 
-def test_mcp_environment_points_to_its_own_store(monkeypatch, tmp_path):
-    from app.integrations.opencode import provider
-
+def test_python_store_path(monkeypatch, tmp_path):
     monkeypatch.setattr(pb, "_data", lambda: tmp_path)
-    assert pb.mcp_browsers_path() == tmp_path.resolve() / "cache" / "ms-playwright-mcp"
+    assert not hasattr(pb, "mcp_browsers_path")
     assert pb.python_browsers_path() == tmp_path.resolve() / "cache" / "ms-playwright-py"
 
 
@@ -74,8 +73,6 @@ def test_status_lists_what_is_missing_then_complete(world):
     first = pb.overview(data, **kwargs)
     assert first["available"] and not first["complete"]
     assert pb.e2e_missing(data, **kwargs) == ["chromium-1228", "chromium-headless-shell-1228", "webkit-2311", "ffmpeg-1011"]
-    mcp = next(c for c in first["components"] if c["id"] == "mcp")
-    assert not mcp["applicable"]   # MCP が未導入なら比べない
     for name, rev in (("chromium", "1228"), ("chromium_headless_shell", "1228"), ("webkit", "2311"), ("ffmpeg", "1011")):
         _installed(data / "cache" / "ms-playwright", name, rev)
     _installed(data / "cache" / "ms-playwright-py", "chromium", "1234")
@@ -92,7 +89,6 @@ def test_old_revision_counts_as_missing_after_version_bump(world):
 
 def test_install_runs_each_version_into_its_own_store_without_shell(world, monkeypatch):
     kwargs, data = world
-    _core(data / "features/playwright-mcp/node_modules/playwright-core", {"ffmpeg": "1013"})
     calls = []
 
     def fake_run(argv, **options):
@@ -100,19 +96,12 @@ def test_install_runs_each_version_into_its_own_store_without_shell(world, monke
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setenv("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
-    assert pb.install_missing(data, run=fake_run, **kwargs) == ["e2e", "python", "mcp"]
+    assert pb.install_missing(data, run=fake_run, **kwargs) == ["e2e", "python"]
     by_store = {Path(o["env"]["PLAYWRIGHT_BROWSERS_PATH"]).name: a for a, o in calls}
     assert by_store["ms-playwright"][2:] == ["install", *pb.E2E_BROWSERS] and by_store["ms-playwright"][1].endswith("frontend/node_modules/playwright-core/cli.js")
     assert by_store["ms-playwright-py"][1:] == ["-m", "playwright", "install", "chromium"]
-    assert by_store["ms-playwright-mcp"][2:] == ["install", "ffmpeg"] and "playwright-mcp" in by_store["ms-playwright-mcp"][1]
+    assert set(by_store) == {"ms-playwright", "ms-playwright-py"}
     assert all(isinstance(a, list) and not o.get("shell") and "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD" not in o["env"] for a, o in calls)
-
-
-def test_install_skips_mcp_when_not_installed_and_complete_parts(world):
-    kwargs, data = world
-    calls = []
-    pb.install_missing(data, run=lambda argv, **o: calls.append(o["env"]["PLAYWRIGHT_BROWSERS_PATH"]) or subprocess.CompletedProcess(argv, 0, "", ""), **kwargs)
-    assert [Path(c).name for c in calls] == ["ms-playwright", "ms-playwright-py"]
 
 
 def test_install_failure_is_reported_in_japanese(world):
