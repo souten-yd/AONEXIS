@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 497 ファイル、5774 テスト（目的の未記入 7 ファイル）
+- backend: 498 ファイル、5779 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -931,6 +931,16 @@
 - `test_english_choice_never_falls_back_to_a_japanese_engine` — 英語（Parakeet）を選んだら、日本語専用の Haas へは回さない（英語を片仮名の意味の無い文にして送らない）。
 - `test_filter_rejects_segments_without_speech_and_does_not_fall_back` — 入力フィルター（Silero VAD）で声が無いとされた区切りは文字にせず、控えのエンジンにも回さない。
 - `test_auto_ja_en_routes_each_segment_by_detected_language` — 日英自動: 区切りごとに言語を判定し、日本語は Haas、英語は Parakeet に渡す。応答の言語・モデルも判定に従う。
+
+### backend/tests/test_chat_hand_node_models.py
+
+目的: この機械にモデルが無くても、手元のノード（別の機械・別口の推論サーバー）のモデルで会話できること。 目的: (1) 会話のモデルの一覧に、手元のノードだけが持つモデルと「自動」が並ぶこと（名前は配布元と -GGUF を除いた短い形） (2) 「自動」は、この機械に使えるモデルが無いときだけ手元のノードのモデルになること（あるときは今までどおり） (3) 手元でないノード・外れているノードのモデルは、一覧にも「自動」にも出さないこと（外へ黙って送らない） (4) ゲートウェイへ「自動」で送った要求が、そのノードまで届くこと 根拠: 2026-12-20 Mac mini への移行。LLM（Splash）を home_lan のノードとして登録した Mac で、AI アシスタントの一覧が空になり、 「自動」で送ると 404「転送先のモデルが登録されていません」になっていた。 対象: feature:ai-gateway, api:GET /api/v1/workflows/model-choices, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/providers.py 評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。この機械の登録は空に差し替える。
+
+- `test_hand_node_model_is_listed_and_becomes_auto`
+- `test_auto_is_unchanged_when_this_machine_has_a_model`
+- `test_untrusted_or_down_node_is_never_chosen`
+- `test_gateway_auto_request_reaches_the_node`
+- `test_names_are_short`
 
 ### backend/tests/test_chat_local.py
 
@@ -10036,12 +10046,13 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 729・試験 6379・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
-- 対象が消えた試験（統廃合の候補）: 55 件
+- 試験ファイル 730・試験 6384・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
+- 対象が消えた試験（統廃合の候補）: 56 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -10105,7 +10116,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 60 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -10117,7 +10128,7 @@
 | `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 20 | 118 |
+| `models` | 20 | 119 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10134,7 +10145,7 @@
 | `system` | 4 | 13 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 64 |
+| `workflows` | 35 | 65 |
 
 試験の無い機能: `memory`
 
@@ -10142,6 +10153,7 @@
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
+- 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
@@ -10149,5 +10161,4 @@
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
-- 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 
