@@ -115,6 +115,9 @@ def _auto_target(labels: dict[str, str]) -> dict | None:
     from app.models_mgmt import gateway
 
     try:
+        settled = gateway.settle_auto(gateway.AUTO_MODEL)
+        if settled != gateway.AUTO_MODEL:      # この機械に使えるモデルが無く、手元のノードのモデルになる
+            return {"alias": settled, "name": labels.get(settled, settled), "runtime": "node", "loaded": True}
         item = gateway.resolve_instance(gateway.AUTO_MODEL)
     except HTTPException:
         return None
@@ -124,9 +127,10 @@ def _auto_target(labels: dict[str, str]) -> dict | None:
 
 
 def _model_labels() -> dict[str, str]:
-    from app.models_mgmt import display_names, local_llm, model_names
+    from app.models_mgmt import display_names, local_llm, model_names, nodes
 
-    out = {}
+    # 手元のノードのモデルは「配布元/名前-GGUF:量子化」の形が多いので、会話の一覧では名前と量子化だけにする
+    out = {m: m.rsplit("/", 1)[-1].replace("-GGUF", "").replace(":", " ") for m in nodes.hand_models()}
     for item in local_llm.list_instances():
         alias, runtime = str(item.get("alias") or ""), str(item.get("runtime") or "llama.cpp")
         name = display_names.get(runtime, alias)
