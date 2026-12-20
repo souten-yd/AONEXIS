@@ -190,10 +190,11 @@ export interface NodeFetchStatus {
 }
 export interface NodeCacheItem {
   id: string; name: string; size: number; origin: "share" | "manual"; pinned: boolean; fetched_at?: number | null; last_used_at?: number | null;
-  loaded: boolean; verified?: boolean | null; files: number; source: string;
+  loaded: boolean; verified?: boolean | null; files: number; source: string; in_use?: boolean;
 }
 export interface NodeCacheSettings {
   share_url: string; max_gb: number; reserve_gb: number; auto_evict: boolean; fetch_while_gaming: boolean; gaming_limit_mbps: number; limit_mbps: number;
+  infer_policy?: "wait" | "throttle"; infer_limit_mbps?: number;
 }
 export interface NodeCacheState {
   settings: NodeCacheSettings; limit_bytes: number; limit_source: "auto" | "manual"; managed_bytes: number;
@@ -203,7 +204,7 @@ export interface NodeCacheState {
   history: { result: string; model?: string; message?: string; verified?: boolean }[];
   expected_share_url: string; problems: string[]; auto_fetch: boolean; can_manage: boolean;
 }
-export interface NodeShareUnit { kind: "gguf" | "folder"; root: string; model: string; label: string; size: number; paths?: string[]; dir?: string; files: number }
+export interface NodeShareUnit { kind: "gguf" | "folder" | "file"; root: string; model: string; label: string; size: number; paths?: string[]; dir?: string; files: number }
 export const nodeCacheKey = (id: string) => ["inference-nodes", id, "cache"];
 export const nodeCacheRemoteKey = (id: string) => ["inference-nodes", id, "cache-remote"];
 export const fetchNodeCache = (id: string) => api<NodeCacheState>(`/inference-nodes/${nid(id)}/agent/cache`);
