@@ -151,21 +151,101 @@ def validate(raw: Mapping | None) -> tuple[dict, list[str]]:
                 purposes[name] = clean_matrix(value, default, f"purposes.{name}")
     elif given is not None:
         problems.append("purposes: 辞書ではありません")
+    presets_out = default_presets()
+    if "presets" in raw:
+        given_presets, found_presets = validate_presets(raw.get("presets"))
+        problems += found_presets
+        if not found_presets:
+            presets_out = given_presets
     categories = default_categories()
     if "categories" in raw:
         given_rows, found_rows = validate_categories(raw.get("categories"))
         problems += found_rows
         if not found_rows:
             categories = given_rows      # 1 つでも問題があれば表ごと既定へ戻す（行だけ落とすと、後ろの行が公開に倒す抜けになるため）
-    return {"version": int(raw.get("version") or 1), "rules": rules, "categories": categories, "purposes": purposes}, problems
+    return {"version": int(raw.get("version") or 1), "rules": rules, "presets": presets_out, "categories": categories, "purposes": purposes}, problems
 
 
 # ---- カテゴリの表（資料 → 区分）。行は上から当て、最初に当たった行が勝つ。最後は条件なしの行 ----
-CATEGORY_FACTS = ("shard", "kind", "collection", "sensitivity", "ai_use", "protected", "patent_idea")
-_FACT_VALUES = {"shard": store.SHARDS, "kind": policy_sheet.KINDS, "sensitivity": policy_sheet.SENSITIVITY, "ai_use": policy_sheet.AI_USE}
-_BOOL_FACTS = ("protected", "patent_idea")
+CATEGORY_FACTS = ("shard", "kind", "collection", "sensitivity", "ai_use", "protected", "patent_idea", "store_fulltext", "us_gov_open",
+                  "noncommercial_open", "bound", "collection_kind", "collection_sensitivity")
+_FACT_VALUES = {"shard": store.SHARDS, "kind": policy_sheet.KINDS, "sensitivity": policy_sheet.SENSITIVITY, "ai_use": policy_sheet.AI_USE,
+                "collection_sensitivity": policy_sheet.SENSITIVITY}
+_BOOL_FACTS = ("protected", "patent_idea", "store_fulltext", "us_gov_open", "noncommercial_open", "bound")
 MAX_CATEGORY_ROWS = 60
 _ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
+# 取得の処理（資料を取り込んだ・使うときの処理の入切と範囲）。区分ごとの雛形（presets）を、行の processing が項目ごとに上書きする。
+PROCESSING_KEYS = ("store_fulltext", "fts", "embed", "local_vlm", "noesis_sync", "noesis_query")
+PROCESSING_BOOL = ("store_fulltext", "fts", "embed", "local_vlm", "noesis_query")
+NOESIS_SYNC = ("no", "auto", "public", "vault")      # auto: 資料の公開の区分で、公開の分野／金庫の分野を選ぶ
+PROCESSING_LABELS = {"store_fulltext": "本文を保存する", "fts": "全文検索に入れる", "embed": "埋め込みを作る", "local_vlm": "手元の VLM で図表を読む",
+                     "noesis_sync": "Noesis へ同期する範囲", "noesis_query": "Noesis から問える"}
+
+
+def _clean_processing(raw, where: str, problems: list[str]) -> dict:
+    out: dict = {}
+    if not isinstance(raw, Mapping):
+        problems.append(f"{where}: processing が辞書ではありません")
+        return out
+    for key, value in raw.items():
+        if key not in PROCESSING_KEYS:
+            problems.append(f"{where}: 知らない取得の処理 {key}（{list(PROCESSING_KEYS)}）")
+        elif key in PROCESSING_BOOL and not isinstance(value, bool):
+            problems.append(f"{where}.{key}: true / false で書きます")
+        elif key == "noesis_sync" and value not in NOESIS_SYNC:
+            problems.append(f"{where}.{key}: 知らない値 {value!r}（{list(NOESIS_SYNC)}）")
+        else:
+            out[key] = value
+    return out
+
+
+def _clean_protection(raw, where: str, problems: list[str]) -> dict:
+    out: dict = {}
+    if not isinstance(raw, Mapping):
+        problems.append(f"{where}: protection が辞書ではありません")
+        return out
+    for purpose, row in raw.items():
+        if purpose not in PURPOSES:
+            problems.append(f"{where}: 知らない用途 {purpose}（{list(PURPOSES)}）")
+        elif not isinstance(row, Mapping):
+            problems.append(f"{where}.{purpose}: 辞書ではありません")
+        else:
+            for tier, action in row.items():
+                if tier not in TIERS:
+                    problems.append(f"{where}.{purpose}: 知らない呼び手 {tier}")
+                elif action not in ACTIONS:
+                    problems.append(f"{where}.{purpose}.{tier}: 知らない値 {action!r}（{list(ACTIONS)}）")
+                else:
+                    out.setdefault(purpose, {})[tier] = action
+    return out
+
+
+def default_presets() -> dict:
+    return copy.deepcopy(json.loads(_RULES_FILE.read_text(encoding="utf-8")).get("presets") or {})
+
+
+def validate_presets(raw) -> tuple[dict, list[str]]:
+    """区分ごとの取得の処理の雛形の検査。全区分・全項目がそろっていること。"""
+    problems: list[str] = []
+    if not isinstance(raw, Mapping):
+        return {}, ["presets: 辞書ではありません"]
+    out: dict = {}
+    for cls in CLASSES:
+        row = raw.get(cls)
+        if not isinstance(row, Mapping):
+            problems.append(f"presets: 区分 {cls} が欠けています")
+            continue
+        clean = _clean_processing(row, f"presets.{cls}", problems)
+        missing = [k for k in PROCESSING_KEYS if k not in clean]
+        if missing:
+            problems.append(f"presets.{cls}: 項目が欠けています {missing}")
+        out[cls] = clean
+    for cls in raw:
+        if cls not in CLASSES:
+            problems.append(f"presets: 知らない区分 {cls}")
+    return out, problems
 
 
 def default_categories() -> list[dict]:
@@ -187,7 +267,7 @@ def _clean_when(when, where: str, problems: list[str]) -> dict:
             problems.append(f"{where}.{fact}: 値が空か入れ子です")
         elif fact in _BOOL_FACTS and any(not isinstance(v, bool) for v in values):
             problems.append(f"{where}.{fact}: true / false で書きます")
-        elif fact == "collection" and any(not isinstance(v, str) or not v.strip() for v in values):
+        elif fact in ("collection", "collection_kind") and any(not isinstance(v, str) or not v.strip() for v in values):
             problems.append(f"{where}.{fact}: 資料集の名前（文字）で書きます")
         elif fact in _FACT_VALUES and any(v not in _FACT_VALUES[fact] for v in values):
             problems.append(f"{where}.{fact}: 知らない値 {[v for v in values if v not in _FACT_VALUES[fact]]}（{list(_FACT_VALUES[fact])}）")
@@ -221,7 +301,9 @@ def validate_categories(raw) -> tuple[list[dict], list[str]]:
             problems.append(f"{where}: 知らない区分 {cls!r}（{list(CLASSES)}）")
         text = {k: str(row.get(k) or "")[:600] for k in ("label", "why", "basis")}
         rows.append({"id": rid, "label": text["label"] or rid, "when": _clean_when(row.get("when", {}), where, problems),
-                     "class": cls, "why": text["why"], "basis": text["basis"]})
+                     "class": cls, "processing": _clean_processing(row.get("processing") or {}, f"{where}.processing", problems),
+                     "protection": _clean_protection(row.get("protection") or {}, f"{where}.protection", problems),
+                     "why": text["why"], "basis": text["basis"]})
     if rows and not problems and rows[-1]["when"]:
         problems.append("categories: 最後の行は条件なし（when が空）にしてください。どれにも当たらない資料を受ける行です")
     return rows, problems
@@ -333,19 +415,44 @@ class NeedConfirmation(Exception):
 _PROBE_PROHIBITED = {"ai_use": "prohibited", "sensitivity": "confidential"}
 
 
+_RANK = {"deny": 0, "require_lock": 1, "allow_and_lock": 2, "allow": 3}
+
+
 def license_downgrades(before: Mapping, after: Mapping) -> list[str]:
-    """表の変更が「AI 利用不可」を緩めるなら、その理由（空なら緩めない）。ライセンスで禁じられた資料（ai_use=prohibited）が別の区分に
-    当たるようになる／license_prohibited の「ローカル・外部に出さない」が外れる、のどちらか。"""
+    """表の変更が、規約や秘密に関わる守りを緩めるなら、その理由（空なら緩めない。理由を見せて確認してから保存する）。
+    - ライセンスで禁じられた資料（ai_use=prohibited）が別の区分に当たるようになる。
+    - 同じ id の行で、区分が守る側（守る資料・自分の案件・AI 利用不可）から公開へ変わる／外部（や AI 利用不可の資料の手元）へ出せる範囲が広がる。
+    - 同じ id の行で、守る側の行の埋め込み・手元の VLM・Noesis への同期が入になる。
+    禁止はしない。利用者が決める。"""
     out: list[str] = []
     row = match_category(category_facts(_PROBE_PROHIBITED), after["categories"])
     now = str(row["class"]) if row else "protected"
     if now != "license_prohibited":
         out.append(f"ライセンスで AI 利用が禁じられた資料が「{policy_sheet.ACCESS_CLASS_LABELS.get(now, now)}」に当たるようになります")
-    for purpose in ("llm_context", "vector_index"):
-        for tier in (caller_tier.LOCAL, caller_tier.EXTERNAL):
-            if action_for("license_prohibited", tier, purpose, before) == "deny" and action_for("license_prohibited", tier, purpose, after) != "deny":
-                out.append(f"AI 利用不可の資料を {tier} へ出せるようになります（{purpose}）")
-    return out
+    old_rows = {r["id"]: r for r in before["categories"]}
+    for new in after["categories"]:
+        old = old_rows.get(new["id"])
+        if old is None:
+            continue
+        name = new.get("label") or new["id"]
+        if old["class"] != "public" and new["class"] == "public":
+            out.append(f"「{name}」が守る区分から公開に変わります（外部のモデルにも出せるようになります）")
+        for purpose in ("llm_context", "vector_index", "export"):
+            for tier in (caller_tier.LOCAL, caller_tier.EXTERNAL):
+                if tier == caller_tier.LOCAL and old["class"] != "license_prohibited":
+                    continue
+                a = _RANK[effective_action(old["class"], tier, purpose, old, before)]
+                b = _RANK[effective_action(new["class"], tier, purpose, new, after)]
+                if b > a and not (old["class"] != "public" and new["class"] == "public"):
+                    out.append(f"「{name}」を {tier} へ出せる範囲が広がります（{purpose}）")
+        if new["class"] != "public":
+            was, now_p = effective_processing(old, old["class"]), effective_processing(new, new["class"])
+            for key in ("embed", "local_vlm"):
+                if now_p[key] and not was[key]:
+                    out.append(f"「{name}」で {PROCESSING_LABELS[key]} が入になります")
+            if now_p["noesis_sync"] != "no" and was["noesis_sync"] == "no":
+                out.append(f"「{name}」が Noesis へ同期されるようになります")
+    return list(dict.fromkeys(out))
 
 
 def save_table(body: Mapping, *, db=None, user=None, confirm_license: bool = False) -> dict:
@@ -395,10 +502,13 @@ def _doc_groups(shard: str, collection_id: int | None = None) -> list[tuple[dict
             "SELECT col.name AS collection, d.sensitivity AS sensitivity, d.ai_use AS ai_use, "
             "json_extract(d.jm,'$.policy.protected') AS p_protected, json_extract(d.jm,'$.policy.kind') AS p_kind, "
             "json_extract(d.jm,'$.policy.patent_idea') AS p_idea, json_extract(d.jm,'$.policy.sensitivity') AS p_sens, "
-            "json_extract(d.jm,'$.policy.ai_use') AS p_ai, COUNT(*) AS n "
+            "json_extract(d.jm,'$.policy.ai_use') AS p_ai, json_extract(d.jm,'$.policy.store_fulltext') AS p_store, "
+            "json_extract(d.jm,'$.license.instrument') AS l_instr, json_extract(d.jm,'$.license.ai_use') AS l_ai, "
+            "json_extract(d.jm,'$.license.storage') AS l_storage, json_extract(d.jm,'$.license.publisher') AS l_pub, "
+            "json_extract(d.jm,'$.license_input.instrument') AS li_instr, json_extract(d.jm,'$.license_input.distribution') AS li_dist, COUNT(*) AS n "
             "FROM (SELECT *, CASE WHEN json_valid(meta) THEN meta ELSE '{}' END AS jm FROM documents) d "
             "JOIN collections col ON col.id=d.collection_id WHERE col.kind!='trash' "
-            + ("AND col.id=? " if collection_id is not None else "") + "GROUP BY 1,2,3,4,5,6,7,8",
+            + ("AND col.id=? " if collection_id is not None else "") + "GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15",
             (collection_id,) if collection_id is not None else ()).fetchall()
     finally:
         conn.close()
@@ -408,6 +518,11 @@ def _doc_groups(shard: str, collection_id: int | None = None) -> list[tuple[dict
         if g["p_protected"] is not None:
             doc["policy"] = {"protected": bool(g["p_protected"]), "kind": g["p_kind"] or "", "patent_idea": bool(g["p_idea"]),
                              "sensitivity": g["p_sens"], "ai_use": g["p_ai"]}
+            if g["p_store"] is not None:
+                doc["policy"]["store_fulltext"] = bool(g["p_store"])
+        if shard == "standards" and g["l_instr"]:
+            doc["meta"] = {"license": {"instrument": g["l_instr"], "ai_use": g["l_ai"], "storage": g["l_storage"], "publisher": g["l_pub"]},
+                           "license_input": {"instrument": g["li_instr"], "distribution": g["li_dist"]}}
         out.append((doc, g["n"]))
     return out
 
@@ -426,15 +541,23 @@ def category_counts(categories: list | None = None) -> tuple[dict[str, int], int
     return counts, total
 
 
+def _class_matrix(cls: str, table: Mapping) -> dict:
+    return {p: {t: action_for(cls, t, p, table) for t in TIERS} for p in PURPOSES}
+
+
 def report() -> dict:
     """設定の画面が読む表の全体: 区分の名前・カテゴリの行（当てはまる件数つき）・規則の表・既定のカテゴリ・上書きの有無・検査の問題。"""
     table = rules()
     counts, total = category_counts(table["categories"])
+    defaults = {r["id"]: r for r in default_categories()}
     return {"classes": [{"id": c, "label": policy_sheet.ACCESS_CLASS_LABELS.get(c, c), "hint": policy_sheet.ACCESS_CLASS_HINTS.get(c, "")} for c in CLASSES], "tiers": list(TIERS),
             "facts": {"shard": list(store.SHARDS), "kind": list(policy_sheet.KINDS), "sensitivity": list(policy_sheet.SENSITIVITY),
                       "ai_use": list(policy_sheet.AI_USE)},
-            "categories": [{**r, "count": counts.get(r["id"], 0)} for r in table["categories"]], "total": total,
-            "default_categories": default_categories(), "rules": table["rules"], "purposes": table["purposes"],
+            "categories": [{**r, "count": counts.get(r["id"], 0), "custom": r != defaults.get(r["id"])} for r in table["categories"]], "total": total,
+            "presets": {c: {"processing": table["presets"].get(c, {}), "protection": _class_matrix(c, table)} for c in CLASSES},
+            "processing_keys": [{"id": k, "label": PROCESSING_LABELS[k], "kind": "bool" if k in PROCESSING_BOOL else "sync"} for k in PROCESSING_KEYS],
+            "noesis_sync_values": list(NOESIS_SYNC), "purposes": list(PURPOSES), "actions": list(ACTIONS),
+            "default_categories": default_categories(), "rules": table["rules"],
             "override": bool(_state["override"]), "problems": problems()}
 
 
@@ -468,7 +591,7 @@ def facts_of(doc: Mapping) -> tuple[bool, bool]:
     shard = shard_of(doc)
     policy = intake.policy_of(dict(doc))
     idea = bool(policy is not None and (policy.get("kind") in policy_sheet.IDEA_KINDS or policy.get("patent_idea")))
-    if ai_use in LOCAL_ONLY_AI_USE or ai_use not in ("allowed",) or shard == "standards":
+    if ai_use in LOCAL_ONLY_AI_USE or ai_use not in ("allowed",) or (shard == "standards" and not is_public_us_gov_standard(doc)):
         return True, idea
     if policy is not None:
         return bool(policy["protected"]) or idea, idea
@@ -488,12 +611,17 @@ def collection_doc(name: str) -> dict:
 
 
 def category_facts(doc: Mapping) -> dict:
-    """カテゴリの表が読む、資料の事実（分野・種類・資料集・区分・AI 利用・守る資料か・自分の案件か）。"""
+    """カテゴリの表が読む、資料の事実（分野・種類・資料集・区分・AI 利用・守る資料か・自分の案件か・本文を保存しているか・
+    米国政府の公開規格か・非営利の公開資料か・守る側に結び付いた調査か・資料集の種類と区分）。"""
     protected, idea = facts_of(doc)
-    policy = intake.policy_of(dict(doc))
-    return {"shard": shard_of(doc), "kind": str((policy or {}).get("kind") or ""), "collection": str(doc.get("collection") or ""),
+    policy = intake.policy_of(dict(doc)) or {}
+    shard = shard_of(doc)
+    return {"shard": shard, "kind": str(policy.get("kind") or ""), "collection": str(doc.get("collection") or ""),
             "sensitivity": str(doc.get("sensitivity") or ""), "ai_use": str(doc.get("ai_use") or "allowed"),
-            "protected": bool(protected), "patent_idea": bool(idea)}
+            "protected": bool(protected), "patent_idea": bool(idea), "store_fulltext": policy.get("store_fulltext") is not False,
+            "us_gov_open": bool(shard == "standards" and is_public_us_gov_standard(dict(doc))),
+            "noncommercial_open": bool(policy.get("noncommercial_open")), "bound": bool(policy.get("bound")),
+            "collection_kind": str(doc.get("collection_kind") or ""), "collection_sensitivity": str(doc.get("collection_sensitivity") or "")}
 
 
 def match_category(facts: Mapping, categories: list | None = None) -> dict | None:
@@ -511,6 +639,50 @@ def classify(doc: Mapping) -> str:
     return str(row["class"]) if row else "protected"
 
 
+def presets() -> dict:
+    return rules()["presets"]
+
+
+def effective_processing(row: Mapping | None, cls: str) -> dict:
+    """この行（と区分）の取得の処理: 区分の雛形に、行の processing を項目ごとに重ねたもの。"""
+    return {**presets().get(cls, {}), **((row or {}).get("processing") or {})}
+
+
+def effective_action(cls: str, tier: str, purpose: str, row: Mapping | None = None, table: Mapping | None = None) -> str:
+    """呼び手 × 用途の扱い: 区分の表（rules・purposes）に、行の protection を項目ごとに重ねたもの。"""
+    override = (((row or {}).get("protection") or {}).get(purpose) or {}).get(tier)
+    return str(override or action_for(cls, tier, purpose, table))
+
+
+def resolve(facts: Mapping, categories: list | None = None) -> tuple[str, dict | None]:
+    """事実 → (区分, 当たった行)。どの行にも当たらなければ守る側。"""
+    row = match_category(facts, categories)
+    return (str(row["class"]) if row else "protected"), row
+
+
+def use_for(facts: Mapping) -> dict:
+    """事実 → 使い道（判定シートの Decision が読む）。取得の処理は行の設定、LLM・書き出しは呼び手 × 用途の表。使い道の表は他に無い。
+    本文を保存しないなら、埋め込み・図表の読み・全文検索はできない（保存する資料だけが次へ進める）。"""
+    cls, row = resolve(facts)
+    proc = effective_processing(row, cls)
+    stored = bool(facts.get("store_fulltext", True)) and bool(proc["store_fulltext"])
+    sync = str(proc["noesis_sync"])
+    if sync == "auto":
+        sync = "public" if facts.get("sensitivity") == "public" else "vault"
+    external = effective_action(cls, caller_tier.EXTERNAL, "llm_context", row)
+    return {"class": cls, "row": (row or {}).get("id", ""), "store_fulltext": stored, "fts": stored and bool(proc["fts"]),
+            "embed": stored and bool(proc["embed"]), "local_vlm": stored and bool(proc["local_vlm"]),
+            "local_llm": effective_action(cls, caller_tier.LOCAL, "llm_context", row) != "deny",
+            "cloud_llm": "no" if external == "deny" else ("yes" if facts.get("sensitivity") == "public" else "bound"),
+            "noesis_sync": sync, "noesis_query": bool(proc["noesis_query"]),
+            "export": effective_action(cls, caller_tier.EXTERNAL, "export", row) != "deny"}
+
+
+def processing_of(doc: Mapping) -> dict:
+    """この資料の取得の処理（本文を保存・全文検索・埋め込み・手元の VLM・Noesis へ同期・Noesis から問える）。後の段が読む唯一の口。"""
+    return use_for(category_facts(doc))
+
+
 def category_changes(before: list, after: list) -> list[str]:
     """カテゴリの表の変更の要約（監査用。資料の中身は含めない）。"""
     old = {r["id"]: r for r in before}
@@ -519,6 +691,18 @@ def category_changes(before: list, after: list) -> list[str]:
     out += [f"categories.{i}: 削除" for i in old if i not in new]
     out += [f"categories.{i}: {old[i]['class']}->{r['class']}" for i, r in new.items() if i in old and old[i]["class"] != r["class"]]
     out += [f"categories.{i}: 条件を変更" for i, r in new.items() if i in old and old[i]["when"] != r["when"]]
+    for i, r in new.items():
+        if i not in old:
+            continue
+        for key in sorted(set(old[i].get("processing") or {}) | set(r.get("processing") or {})):
+            a, b = (old[i].get("processing") or {}).get(key), (r.get("processing") or {}).get(key)
+            if a != b:
+                out.append(f"categories.{i}.processing.{key}: {a}->{b}")
+        for purpose in sorted(set(old[i].get("protection") or {}) | set(r.get("protection") or {})):
+            for tier in TIERS:
+                a, b = ((old[i].get("protection") or {}).get(purpose) or {}).get(tier), ((r.get("protection") or {}).get(purpose) or {}).get(tier)
+                if a != b:
+                    out.append(f"categories.{i}.protection.{purpose}.{tier}: {a}->{b}")
     if [r["id"] for r in before if r["id"] in new] != [r["id"] for r in after if r["id"] in old]:
         out.append("categories: 順番を変更")
     return out
@@ -547,8 +731,8 @@ def decide(doc: Mapping, *, tier: str, locked: bool | None = None, purpose: str 
     if purpose not in PURPOSES:
         raise ValueError(f"purpose は {list(PURPOSES)}")
     locked = current_locked() if locked is None else bool(locked)
-    cls = classify(doc)
-    action = action_for(cls, tier, purpose)
+    cls, row = resolve(category_facts(doc))
+    action = effective_action(cls, tier, purpose, row)
     rule = f"{cls}/{tier}/{purpose}"
     if action == "deny":
         return Decision(False, False, False, EXTERNAL_NOTICE if tier == caller_tier.EXTERNAL else "この用途では出せません", rule, cls)
@@ -724,7 +908,11 @@ def sources_protected(sources) -> bool:
 def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
     """書き出しを断る判定。資料集の中の文書の区分を classify（カテゴリの表）で決め、用途 export の表で外部（書き出した先）へ出せない区分
     （守る資料・自分の案件・AI 利用不可）の文書が 1 件でもあれば True。判定は表だけが決める（2026-12-20）。"""
-    return any(action_for(classify(doc), caller_tier.EXTERNAL, "export") == "deny" for doc, _ in _doc_groups(ref.shard, ref.id))
+    for doc, _ in _doc_groups(ref.shard, ref.id):
+        cls, row = resolve(category_facts(doc))
+        if effective_action(cls, caller_tier.EXTERNAL, "export", row) == "deny":
+            return True
+    return False
 
 
 def is_local_endpoint(base_url: str, model: str) -> bool:

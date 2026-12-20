@@ -168,9 +168,14 @@ def classify(row: sqlite3.Row, sensitivity: str = "public", domain: str = "gener
             return "conversation"
     if dom.name == "standards":
         # 規格の分野は is_protected_doc が常に守る側。通すのは「米国政府の公開文書（FAA・DoD 配布区分 A）で、判定が公開・AI 利用可・保存可」と読める文書だけ
-        return None if access_gate.is_public_us_gov_standard(doc) else "standard_not_public"
-    if access_gate.is_protected_doc(doc):
+        if not access_gate.is_public_us_gov_standard(doc):
+            return "standard_not_public"
+    elif access_gate.is_protected_doc(doc):
         return "protected"
+    # 資料の区分の表の「Noesis へ同期する範囲」（行ごとの設定）。切の行・移す先と合わない範囲の行は移さない
+    sync = access_gate.processing_of(doc)["noesis_sync"]
+    if sync == "no" or (sync == "public" and sensitivity != "public") or (sync == "vault" and sensitivity == "public"):
+        return "noesis_sync_off"
     return None
 
 

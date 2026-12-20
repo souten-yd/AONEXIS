@@ -898,6 +898,8 @@ class AccessCategory(BaseModel):
     id: str = Field(max_length=60)
     label: str = Field(default="", max_length=200)
     when: dict = Field(default_factory=dict)
+    processing: dict = Field(default_factory=dict)        # 取得の処理（区分の雛形を項目ごとに上書き）
+    protection: dict = Field(default_factory=dict)        # 保護の方針（用途 → 呼び手 → 扱い を項目ごとに上書き）
     class_: str = Field(alias="class", max_length=40)
     why: str = Field(default="", max_length=600)
     basis: str = Field(default="", max_length=600)

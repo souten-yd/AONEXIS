@@ -623,7 +623,8 @@ JUDGE_NAMES = {"allowed_for", "protected_for", "is_local_model", "is_local_endpo
                "require_local_for", "require_local_endpoint", "is_secret_doc", "is_secret_collection", "is_public_us_gov_standard",
                "protected_collections", "sources_protected",
                # カテゴリの表（資料 → 区分）の当てはめ。表を読んで区分を決めるのは関所だけ（管理者の画面・API は report・save_table を通る）
-               "match_category", "category_facts", "row_matches", "default_categories", "validate_categories"}
+               "match_category", "category_facts", "row_matches", "default_categories", "validate_categories", "use_for", "processing_of",
+               "effective_processing", "effective_action"}
 JUDGE_PREFIXES_OK = {"access_gate", "caller_tier"}
 JUDGE_LICENSE_PREFIXES = {"sl", "standards_license"}
 JUDGE_HOME_FILES = {"backend/app/knowledge/access_gate.py", "backend/app/security/caller_tier.py", "backend/app/knowledge/protection.py",
@@ -710,15 +711,21 @@ def check_categories_in_gate(root: Path = REPO) -> list[Finding]:
     except (OSError, ValueError):
         rows = None
     classes = ("public", "protected", "patent_idea", "license_prohibited")
+    try:
+        presets = json.loads(rules_path.read_text(encoding="utf-8")).get("presets")
+    except (OSError, ValueError):
+        presets = None
+    keys = {"store_fulltext", "fts", "embed", "local_vlm", "noesis_sync", "noesis_query"}
     ok = (isinstance(rows, list) and bool(rows) and rows[-1].get("when") == {} and all(r.get("class") in classes for r in rows)
-          and len({r.get("id") for r in rows}) == len(rows))
+          and len({r.get("id") for r in rows}) == len(rows)
+          and isinstance(presets, dict) and all(isinstance(presets.get(c), dict) and set(presets[c]) == keys for c in classes))
     findings.append(Finding("backend/app/knowledge/access_rules.json", "knowledge-gate:categories", ok,
-                            "カテゴリの表は最後が条件なしの行・区分名が既知・id が重ならない" if ok else "カテゴリの表が壊れています（最後の行は when が空・class は既知・id は一意）",
+                            "カテゴリの表は最後が条件なしの行・区分名が既知・id が重ならない・区分ごとの取得の処理の雛形がそろう" if ok else "カテゴリの表が壊れています（最後の行は when が空・class は既知・id は一意・presets は全区分×6 項目）",
                             "backend/app/knowledge/access_rules.json"))
     sheet = _read(root / "backend" / "app" / "knowledge" / "policy_sheet.py")
-    back = bool(re.search(r"^def access_class\(|^ACCESS_CLASS\b\s*[:=]", sheet, re.M))
+    back = bool(re.search(r"^def access_class\(|^ACCESS_CLASS\b\s*[:=]|^USE\b\s*[:=]|^OLD_USE\b", sheet, re.M))
     findings.append(Finding("backend/app/knowledge/policy_sheet.py", "knowledge-gate:categories-sheet", not back,
-                            "区分を決める表は access_rules.json の categories だけ" if not back else "policy_sheet に区分を決める表・関数が戻っています（access_gate.classify だけが決める）",
+                            "区分・使い道（取得の処理と保護の方針）は access_rules.json の categories・presets だけ" if not back else "policy_sheet に区分・使い道を決める表・関数（ACCESS_CLASS・USE など）が戻っています（access_gate が決める）",
                             "backend/app/knowledge/policy_sheet.py"))
     stray: list[str] = []
     for path in sorted((root / "backend" / "app").rglob("*.py")):
