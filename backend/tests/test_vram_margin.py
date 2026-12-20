@@ -88,7 +88,8 @@ def test_maya_native_flags_and_decreasing_margin(policy, family, flag, value, de
     target = maya_s._apply_vram_margin(record)
     cfg = json.loads(target.read_text())
     assert cfg['args'][-2:] == [flag, value]
-    assert cfg['env'] == original['env']
+    expected = {'MAYA_DS4_SLOT_KEEP': '1', **original['env']} if family == 'deepseek' else original['env']
+    assert cfg['env'] == expected
     assert target == source
     assert cfg["control_deck_vram_margin"]["original"] == original["args"][-1]
     rp.save_policy(rp.RuntimePolicy(vram_margin_gib=2))
@@ -220,3 +221,16 @@ def test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib(policy):
     ling.write_text(json.dumps({'args': ['--reserve-gb', '0.5']}))
     cfg = json.loads(maya_s._apply_vram_margin({'alias': 't', 'config': ling, 'family': 'ling'}).read_text())
     assert cfg['args'][-2:] == ['--reserve-gb', '3']
+
+
+def test_deepseek_keeps_conversations_unless_user_turned_it_off(policy):
+    """親と裏の子が 1 つの DeepSeek を取り合っても、会話を取っておいて読み直しを避ける（2026-12-20 本番の 70〜90 秒の読み直し）。"""
+    from app.models_mgmt import maya_s
+
+    path = policy / 'ds.json'
+    path.write_text(json.dumps({'args': ['--reserve-mib', '700']}))
+    maya_s._apply_vram_margin({'alias': 'ds', 'family': 'deepseek', 'config': path})
+    assert json.loads(path.read_text())['env']['MAYA_DS4_SLOT_KEEP'] == '1'
+    path.write_text(json.dumps({'args': ['--reserve-mib', '700'], 'env': {'MAYA_DS4_SLOT_KEEP': '0'}}))
+    maya_s._apply_vram_margin({'alias': 'ds', 'family': 'deepseek', 'config': path})
+    assert json.loads(path.read_text())['env']['MAYA_DS4_SLOT_KEEP'] == '0'

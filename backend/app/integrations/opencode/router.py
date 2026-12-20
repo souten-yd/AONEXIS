@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from app.audit import service as audit
 from app.database import get_db
 from app.features import registry
-from app.integrations.opencode import model_choice
+from app.integrations.opencode import child_models, model_choice
 from app.integrations.opencode import provider as opencode
 from app.integrations.opencode import tui_history as opencode_tui_history
 from app.jobs import service as jobs
@@ -51,6 +51,11 @@ class WorkflowBody(BaseModel):
     context7: bool | None = None
     github_cli: bool | None = None
     isolation: str | None = Field(default=None, max_length=8)
+    # 子エージェントのモデル（child_models.py）。parent / model / auto
+    child_mode: str | None = Field(default=None, max_length=8)
+    child_model: str | None = Field(default=None, max_length=200)
+    child_candidates: list[str] | None = Field(default=None, max_length=16)
+    child_unavailable: str | None = Field(default=None, max_length=8)
 
 
 class RolesCheckBody(BaseModel):
@@ -60,7 +65,8 @@ class RolesCheckBody(BaseModel):
 WORKFLOW_KEYS = ("superpowers", "adversarial_review", "auto_review", "auto_advisor", "review_model", "advisor_model",
                  "developer_agent", "developer_model", "roles",
                  "ui_verify", "ui_verify_allow_external", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
-                 "context7", "github_cli", "isolation")
+                 "context7", "github_cli", "isolation",
+                 "child_mode", "child_model", "child_candidates", "child_unavailable")
 
 
 class RunBody(AgentTargetBody):
@@ -1276,6 +1282,8 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
         # 選べるモデル（ゲートウェイの名前）。別のモデルへは要求に合わせて載せ替える。
         "models": [{"alias": str(item["alias"]), "runtime": str(item.get("runtime") or "")}
                    for item in local_llm.llm_instances()],
+        # 子のモデルに選べる、別の機械（登録ノード）のモデル。手元（hand）でないものは秘密の会話では使われない
+        "node_models": child_models.node_model_choices(),
         # 役割に選べる外部モデル（OpenCode からの外部送信を許可したときだけ）。
         **opencode.cloud_choices(),
         # 拡張ごとのプラグインが導入済みか。導入・更新・削除は 設定 → オプション機能。

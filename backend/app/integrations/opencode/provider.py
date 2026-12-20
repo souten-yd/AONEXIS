@@ -82,6 +82,11 @@ DEFAULT_SETTINGS = {
     # auto: 編集・読むだけ・テスト/ビルドは自動、危ない操作と判断できないものは確認。
     # ask: 判断させる操作（shell・edit・write・webfetch・execute）はすべて確認。
     "chat_permission_mode": "auto",
+    # 子エージェントのモデル（child_models.py）。parent: 親と同じ／model: child_model／auto: 親の枠が足りないとき別のモデルへ。
+    "child_mode": "parent",
+    "child_model": "",
+    "child_candidates": [],
+    "child_unavailable": "parent",
 }
 CHAT_PERMISSION_MODES = ("auto", "ask")
 # 箱（インターネットへ出られる）の環境へ持ち込まない認証情報の変数
@@ -279,7 +284,10 @@ def save_workflow(patch: dict) -> dict:
         if patch["chat_permission_mode"] not in CHAT_PERMISSION_MODES:
             raise ValueError("権限モードは auto / ask のどちらかです")
         settings["chat_permission_mode"] = patch["chat_permission_mode"]
-    known = {str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
+    from app.integrations.opencode import child_models
+
+    known = ({str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
+             | {c["alias"] for c in child_models.node_model_choices()})
 
     def check_model(value: str, saved: tuple[str, ...] = ()) -> str:
         """役割に選ぶモデルの検査。保存済みの値をそのまま送り返してきただけなら通す（外部送信の許可を後から
@@ -294,6 +302,23 @@ def save_workflow(patch: dict) -> dict:
             elif value not in known:
                 raise ValueError(f"登録されていないモデルです: {value}")
         return value
+
+    if "child_mode" in patch:
+        if patch["child_mode"] not in child_models.CHILD_MODES:
+            raise ValueError("子のモデルの選び方は parent / model / auto のいずれかです")
+        settings["child_mode"] = patch["child_mode"]
+    if "child_unavailable" in patch:
+        if patch["child_unavailable"] not in child_models.UNAVAILABLE_POLICIES:
+            raise ValueError("使えないときの動きは parent / wait のどちらかです")
+        settings["child_unavailable"] = patch["child_unavailable"]
+    if "child_model" in patch:
+        settings["child_model"] = check_model(patch["child_model"], (str(settings.get("child_model") or ""),))
+    if "child_candidates" in patch:
+        incoming = patch["child_candidates"] if isinstance(patch["child_candidates"], list) else []
+        settings["child_candidates"] = [check_model(m, tuple(settings.get("child_candidates") or ())) for m in incoming[:16]
+                                        if str(m or "").strip()]
+    if settings.get("child_mode") == "model" and not settings.get("child_model"):
+        raise ValueError("子のモデルを選んでください")
 
     saved_roles = dict(settings.get("roles") or {})
     clean = dict(saved_roles)
@@ -358,6 +383,12 @@ def role_resolution(settings: dict, session_model: str, *, strict: bool = False,
 
 
 CLOUD_PREFIX = "cloud:"
+
+
+def _confidential() -> bool:
+    from app.security import offline
+
+    return bool(offline.in_confidential_scope())
 
 
 def _cloud_usable(model: str) -> bool:
@@ -600,7 +631,12 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     resolved = role_resolution(settings, model, local_only=local_only)
     for note in resolved.notes:
         logger.info("OpenCode の役割: %s", note)
-    role_models = resolved.models
+    # 子のモデル（指定の無い子だけ。別の機械のモデルへ回せる）。秘密の会話は手元のモデルだけ
+    from app.integrations.opencode import child_models
+
+    child_plan = child_models.plan(settings, model, confidential=local_only or _confidential())
+    logger.info("OpenCode の子のモデル: %s", child_plan["reason"] or "親と同じ")
+    role_models = child_models.apply_to_roles(resolved.models, resolved.explicit, child_plan)
     # 全ての役割にモデルを明示する（空だと子エージェントは呼んだ側のモデルを引き継ぐ。計画から調査を呼ぶと
     # 調査が計画のモデルで動いてしまう）。主のエージェントは chat_server.switch_agent がセッションのモデルも切り替える
     for name in ("plan", "build"):
@@ -608,6 +644,8 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     for role in roles_mod.SUBAGENT_NAMES:
         agents[roles_mod.SUBAGENT_NAMES[role]] = _role_agent(role, role_models[role])
     models.extend(m for m in role_models.values() if m != model)
+    if child_plan["model"] and child_plan["model"] != model:
+        models.append(child_plan["model"])   # ui-verifier が使う
     review = role_models["final_check"]
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
     if settings.get("adversarial_review") and specs.get("adversarial_review"):
@@ -630,7 +668,7 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
         # 開発担当は役割「開発」（build）のモデルで動く（別のモデルの選択は持たない）
         agents["developer"] = _developer_agent(role_models["build"])
     return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents, "advisor": advisor,
-            "reviewer_model": reviewer_model, "auto_review": bool(settings.get("auto_review", True)),
+            "child_plan": child_plan, "reviewer_model": reviewer_model, "auto_review": bool(settings.get("auto_review", True)),
             "roles": resolved}
 
 
@@ -1228,6 +1266,7 @@ def _config_payload(
                 "検証したい URL と、確かめたい流れを渡す。"
             ),
             "prompt": _ui_verifier_prompt(),
+            **({"model": f"controldeck/{workflow['child_plan']['model']}"} if (workflow.get("child_plan") or {}).get("model") else {}),
             "tools": {UI_VERIFY_TOOLS: True, **{name: False for name in UI_VERIFY_DENIED}},
         }
         payload["agent"].setdefault("build", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False

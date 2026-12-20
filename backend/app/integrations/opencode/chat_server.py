@@ -678,6 +678,9 @@ def _background_child(tool: dict) -> str | None:
     return found.group(1) if found else None
 
 
+WAITING_CHECK_SECONDS = 15.0     # 裏の子がモデルの順番待ちか確かめる間隔
+
+
 def child_activity(tool: dict | None, now: float) -> bool:
     """子エージェントのイベントを受けたとき、道具の行に「最後に動いた時刻」を書く。書いたら True（画面へ送る）。
 
@@ -690,6 +693,48 @@ def child_activity(tool: dict | None, now: float) -> bool:
         return False
     tool["last_active_at"] = max(last, now)   # 戻さない（古い時刻で上書きしない）
     return True
+
+
+def _child_agent_models(server: Server) -> tuple[str, dict[str, str]]:
+    """（親のモデル名, {子エージェント名: モデル名}）。session の設定（opencode.json）から読む。"""
+    base = Path(server.config)
+    for path in (base / "opencode" / "opencode.json", base / "opencode.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        parent = str(data.get("model") or "").removeprefix("controldeck/")
+        agents = data.get("agents") or data.get("agent") or {}
+        out = {name: str(spec.get("model") or "").removeprefix("controldeck/") or parent
+               for name, spec in (agents.items() if isinstance(agents, dict) else ())
+               if isinstance(spec, dict) and spec.get("mode") == "subagent"}
+        return parent, out
+    return "", {}
+
+
+def child_machine(model: str) -> str:
+    from app.integrations.opencode import child_models
+
+    try:
+        return child_models.machine_of(model)
+    except Exception:  # noqa: BLE001 - 表示だけ
+        return ""
+
+
+def publish_child_state(server: Server, running: dict[str, int] | None = None) -> None:
+    """権限プラグインへ、子ごとのモデルと同時数の上限・今動いている子の数を知らせる（child_models）。
+    同じモデルを取り合う子は、モデルのスロット数までしか起こさない（親が待つ前提で、同時 1 なら 1 本ずつ）。"""
+    from app.integrations.opencode import child_models
+
+    try:
+        parent, agent_models = _child_agent_models(server)
+        state = child_models.limits_for(agent_models, parent)
+    except Exception:  # noqa: BLE001 - 上限が決められなくても会話は止めない（プラグインは上限なしで動く）
+        logger.exception("子の同時数の上限を決められませんでした")
+        return
+    state["running"] = dict(running or {})
+    state["updated_at"] = time.time()
+    _update_permission_file(server, lambda data: {**data, "children": state})
 
 
 def _agent_model_ref(server: Server, agent: str, follow: str = "") -> dict | None:
@@ -903,6 +948,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     ended_children: set[str] = set()    # 道具の結果より先に終わった子
     background_since = 0.0
     last_check = 0.0
+    last_wait_check = 0.0
     tracks: dict[str, child_steps.ChildTrack] = {}   # 子のセッション ID → 子の動き（親の Task の行の child）
     root_children: set[str] = set()                 # 親のセッションの直下の子（孫は子の道具の 1 行にする）
     parent_running = False
@@ -943,9 +989,37 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     def finished_waiting() -> bool:
         return not background and not parent_running and time.monotonic() >= follow_up_until
 
+    async def publish_children() -> None:
+        running: dict[str, int] = {}
+        for tool_id in background.values():
+            spec = (tools.get(tool_id) or {}).get("input")
+            name = str((spec or {}).get("agent") or (spec or {}).get("subagent_type") or "") if isinstance(spec, dict) else ""
+            if name:
+                running[name] = running.get(name, 0) + 1
+        await asyncio.to_thread(publish_child_state, server, running)
+
+    async def refresh_waiting() -> None:
+        """裏の子がモデルの順番待ちをしていれば、道具の行に印を付ける（「止まっているかも」と見分けるため）。"""
+        from app.integrations.opencode import child_models
+
+        parent_model = (await asyncio.to_thread(_child_agent_models, server))[0]
+        for tool_id in set(background.values()):
+            tool = tools.get(tool_id)
+            if tool is None or tool.get("status") != "running":
+                continue
+            model = str(tool.get("model") or "").partition("/")[2] or parent_model
+            state = await asyncio.to_thread(child_models.waiting_state, model)
+            if state != tool.get("waiting"):
+                if state:
+                    tool["waiting"] = state
+                else:
+                    tool.pop("waiting", None)
+                await on_tool(tool)
+
     async def child_ended(child: str, kind: str) -> None:
         nonlocal follow_up_due, follow_up_until
         tool = tools.get(background.pop(child, ""), None)
+        await publish_children()
         if tool is not None:
             ok = kind.endswith("succeeded")
             if child in tracks:
@@ -1029,6 +1103,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     message_id = ""
     try:
         await asyncio.wait_for(ready.wait(), timeout=15)
+        await publish_children()   # 子の同時数の上限をプラグインへ（今動いている子は background の分）
         # 毎回そろえる（前の発言がプランでも、今回がビルドならビルドで動く）
         await switch_agent(server, session_id, agent)
         # セッションのモデルの窓（コンテキストの上限。分からなければ None = 送らない）。1 回だけ読む。
@@ -1083,6 +1158,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 continue
             if kind == "__tick":
                 now = time.monotonic()
+                if background and now - last_wait_check >= WAITING_CHECK_SECONDS:
+                    last_wait_check = now
+                    await refresh_waiting()
                 if parent_running and now - last_event >= SILENT_RECONCILE_SECONDS and now - last_check >= SILENT_RECONCILE_SECONDS:
                     await reconcile()
                     if unreachable >= UNREACHABLE_LIMIT:
@@ -1163,10 +1241,13 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             elif kind == "session.tool.called" and data.get("id") in tools:
                 tools[data["id"]]["input"] = data.get("input") or {}
                 spec = tools[data["id"]]["input"]
-                role = str(spec.get("subagent_type") or "") if isinstance(spec, dict) and tools[data["id"]]["name"] in ("subagent", "task") else ""
+                role = str(spec.get("agent") or spec.get("subagent_type") or "") if isinstance(spec, dict) and tools[data["id"]]["name"] in ("subagent", "task") else ""
                 ref = await asyncio.to_thread(_agent_model_ref, server, role) if role else None
                 if ref:
                     tools[data["id"]]["model"] = f"{ref['providerID']}/{ref['id']}"
+                    machine = await asyncio.to_thread(child_machine, ref["id"])
+                    if machine:
+                        tools[data["id"]]["machine"] = machine
                 await on_tool(tools[data["id"]])
             elif kind in ("session.tool.success", "session.tool.failed") and data.get("id") in tools:
                 tool = tools[data["id"]]
@@ -1192,6 +1273,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 elif child:
                     family.add(child)
                     background[child] = tool["id"]
+                    await publish_children()
                     background_since = background_since or time.monotonic()
                     tool["status"] = "running"          # 裏で動いている間は実行中のまま見せる
                     tool.pop("ended_at", None)

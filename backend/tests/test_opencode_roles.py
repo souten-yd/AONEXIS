@@ -222,3 +222,24 @@ def test_box_lists_every_local_role_model(repo):  # noqa: F811
         "quick_check": "controldeck/qwen-flash-next-uc"}).read_text())
     listed = set(config["providers"]["controldeck"]["models"])
     assert {"qwen-flash-next", "maya-deepseek-xs", "qwen-flash-next-uc"} <= listed
+
+
+def test_child_mode_routes_unspecified_children_to_another_machine(isolated, monkeypatch):
+    """子のモデルの指定（child_mode=model）は、役割で選ばなかった子だけに効き、親（build・plan）は変えない。
+    ノードのモデルは session のモデル一覧にも載る（親の GPU を取り合わない）。"""
+    from app.integrations.opencode import child_models
+
+    monkeypatch.setattr(child_models, "node_model_choices", lambda: [{"alias": "radiance-x", "machine": "game", "hand": True, "node_id": "n"}])
+    monkeypatch.setattr(child_models, "usable_now", lambda m: True)
+    monkeypatch.setattr(child_models, "machine_of", lambda m: "game" if m == "radiance-x" else "この PC")
+    provider.save_workflow({"child_mode": "model", "child_model": "radiance-x", "roles": {"final_check": "maya-s"}})
+    payload, _ = _v2(isolated, model="qwen-flash-next")
+    agents = payload["agents"]
+    assert agents["build"]["model"] == "controldeck/qwen-flash-next"
+    assert agents["researcher"]["model"] == agents["quick-checker"]["model"] == agents["evaluator"]["model"] == "controldeck/radiance-x"
+    assert agents["reviewer"]["model"] == "controldeck/maya-s", "役割で選んだ子は変えない"
+    assert "radiance-x" in payload["providers"]["controldeck"]["models"]
+    with pytest.raises(ValueError):
+        provider.save_workflow({"child_mode": "model", "child_model": "no-such"})
+    with pytest.raises(ValueError):
+        provider.save_workflow({"child_mode": "bogus"})

@@ -15,10 +15,10 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 const FILE = process.env.CONTROLDECK_PERMISSION_FILE || "";
 // 箱の外（host）で動くときは境界が無いので、Auto でもコマンドは自動にしない
 const HOST = process.env.CONTROLDECK_ISOLATION === "host";
-let cache = { stamp: "", mode: "auto", plan: new Set() };
+let cache = { stamp: "", mode: "auto", plan: new Set(), children: null };
 
 function readState() {
-  if (!FILE) return { mode: "auto", plan: new Set() };
+  if (!FILE) return { mode: "auto", plan: new Set(), children: null };
   try {
     // 同じ時刻の刻みの中で 2 回書かれても読み直せるように、inode と大きさも見る（置き換えで inode が変わる）
     const info = statSync(FILE);
@@ -26,11 +26,12 @@ function readState() {
     if (stamp !== cache.stamp) {
       const data = JSON.parse(readFileSync(FILE, "utf8"));
       cache = { stamp, mode: data.mode === "ask" ? "ask" : "auto",
-        plan: new Set(Array.isArray(data.plan_sessions) ? data.plan_sessions.map(String) : []) };
+        plan: new Set(Array.isArray(data.plan_sessions) ? data.plan_sessions.map(String) : []),
+        children: data.children && typeof data.children === "object" ? data.children : null };
     }
   } catch {
     // 読めなければ安全側（確認）に倒す
-    return { mode: "ask", plan: cache.plan };
+    return { mode: "ask", plan: cache.plan, children: cache.children };
   }
   return cache;
 }
@@ -80,6 +81,35 @@ export function scopeCheck(action, resources, cwd, dir = SCOPE_DIR) {
   if (!outside.length) return null;
   return { effect: mode === "block" ? "deny" : "warn",
     message: `この仕事の担当範囲（${paths.slice(0, 6).join(", ")}）の外です: ${outside.slice(0, 4).join(", ")}。範囲を広げるなら board_post で理由を書き、配り手に頼んでください` };
+}
+
+// ---- 子エージェントの同時数（同じモデルを取り合わない）----
+// 子は常に裏で動く。同時 1 のモデルへ親と子 2 つが要求を出すと、会話が替わるたびに先頭の再利用が 0 になり、
+// 毎回 3〜4 万トークンを読み直した（2026-12-20 本番）。同じモデルで動く子は、そのモデルのスロット数までにする。
+// ControlDeck が children（{agents: 名前→モデル, limits: モデル→上限, running: 名前→動いている数}）を書く。
+// 起こした直後は running にまだ載らないので、ここでも直近 PENDING_MS の起動を数える（同じ回答で 2 つ頼まれた場合）。
+const PENDING_MS = 20_000;
+const pendingStarts = [];   // [{model, at}]
+
+export function childLimit(agent, children, now = Date.now(), pending = pendingStarts) {
+  if (!children || !children.agents || !agent) return null;
+  const model = children.agents[agent];
+  if (!model) return null;
+  const limit = Number((children.limits || {})[model]);
+  if (!Number.isFinite(limit) || limit < 1) return null;
+  const sameModel = Object.entries(children.agents).filter(([, m]) => m === model).map(([name]) => name);
+  const running = sameModel.reduce((sum, name) => sum + Number((children.running || {})[name] || 0), 0);
+  for (let i = pending.length - 1; i >= 0; i--) if (now - pending[i].at >= PENDING_MS) pending.splice(i, 1);
+  const stamp = Number(children.updated_at || 0) * 1000;
+  // ControlDeck の数に、その後に起こした分を足す（数えた後の起動だけ）
+  const fresh = pending.filter((p) => p.model === model && p.at > stamp && now - p.at < PENDING_MS).length;
+  const used = running + fresh;
+  if (used >= limit) {
+    return { effect: "deny", model, limit,
+      message: `モデル ${model} は同時 ${limit} 本までです（いま ${used} 本が動いています）。先の子の結果が届いてから、この子を起こしてください。待つ間はモデルへ要求を出さず、「結果を待つ」と短く伝えて終わってください` };
+  }
+  pending.push({ model, at: now });
+  return null;
 }
 
 export function currentMode() {
@@ -243,6 +273,14 @@ export default {
         return;
       }
       const state = readState();
+      if (event.action === "subagent" || event.action === "task") {
+        const verdict = childLimit(String((event.resources || [])[0] || ""), state.children);
+        if (verdict) {
+          event.effect = verdict.effect;
+          event.message = verdict.message;
+          return;
+        }
+      }
       if (isPlanEvent(event, state)) {
         // プランは allow で決まったものも見直す（止めるだけ。ask を allow にするのは読むだけのコマンドだけ）
         const verdict = decidePlan(event.action, event.resources, state.mode);
