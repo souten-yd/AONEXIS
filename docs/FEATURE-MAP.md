@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1084 本、ファイル: 1127 件、資料: 121 件、オプション機能: 31 件、ルートマップのルート: 214 本
+- 機能: 36 件、画面: 31 本、API: 1084 本、ファイル: 1132 件、資料: 121 件、オプション機能: 31 件、ルートマップのルート: 214 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 32 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -50,9 +50,9 @@
 | Logs（`logs`） | `/logs` | 4 | 4 | 1 | 1 | 0 | 0 |
 | Files（`files`） | `/files` | 25 | 6 | 5 | 2 | 0 | 2 |
 | Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
-| System（`system`） | `/system` | 5 | 8 | 16 | 0 | 0 | 1 |
+| System（`system`） | `/system` | 5 | 8 | 17 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
-| ControlDeck の更新・保守（`self-update`） | - | 10 | 38 | 113 | 0 | 10 | 24 |
+| ControlDeck の更新・保守（`self-update`） | - | 10 | 39 | 114 | 0 | 10 | 24 |
 | オプション機能の導入（`features-registry`） | - | 30 | 17 | 30 | 0 | 1 | 11 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 40 | 0 | 8 | 29 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
@@ -66,7 +66,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 18 | 2 | 0 | 6 | 2 |
 | 外への取得（Web 収集）（`web-egress`） | - | 7 | 19 | 11 | 0 | 3 | 12 |
 
 ## 機能ごと
@@ -333,7 +333,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/system`（`frontend/src/pages/System.tsx`）
 - API（5 本）: `/system/disk`（1）、`/system/metrics`（1）、`/system/network`（1）、`/system/overview`（1）、`/system/processes`（1）
 - ファイル（8 件）: `backend/app/monitoring/`（5）、`frontend/src/features/settings/`（1）、`frontend/src/hooks/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 16 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_resource_devices.py`
+- 試験（backend 17 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_platforms.py`、`test_resource_devices.py`
 - ルートマップ（1 本）: `ui-api-monitor`
 
 ### ファン・GPU 調整・電源（`hardware-tuning`）
@@ -352,8 +352,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。本体の更新・バックアップ・watchdog・承認・開発の関門（dev-check・サンドボックス）
 
 - API（10 本）: `/system/approvals`（2）、`/system/backup`（1）、`/system/control-deck-update`（5）、`/system/platform`（1）、`/system/self-status`（1）
-- ファイル（38 件）: `backend/app/database/`（6）、`backend/app/maintenance/`（30）、`frontend/src/features/approvals/`（1）、`frontend/src/features/settings/`（1）
-- 試験（backend 113 件）: `test_access_management.py`、`test_alerts.py`、`test_android_sdk.py`、`test_approvals.py`、`test_assistant_image_sources.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_auto_projects.py`、`test_auto_update.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_bootstrap_retired_app.py`、`test_box_playwright.py`、`test_change_policy.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_resume.py`、`test_chat_update_gate.py`、`test_cli_box.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_teams.py`、`test_commander_workdir.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_saves.py`、`test_companion_usb.py`、`test_companion_voice.py`、`test_context_budget.py`、`test_control_deck_self_update.py`、`test_credential_security.py`、`test_database_runtime.py`、`test_dev_check.py`、`test_dev_metrics.py`、`test_dev_workspace_adopt.py`、`test_dev_workspace_devices.py`、`test_dev_workspace_merge.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspace_visual_override.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_egress_proxy_lifecycle.py`、`test_fan_plant.py`、`test_feature_auto_update.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_git_merge_driver.py`、`test_github_api.py`、`test_guard_opencode_box.py`、`test_home_notice.py`、`test_home_summary.py`、`test_jobs_persistence.py`、`test_knowledge_upload.py`、`test_lab_mcp_tools.py`、`test_maintenance.py`、`test_memory_guard.py`、`test_metrics_history.py`、`test_migrations.py`、`test_mirror_llm_upstream.py`、`test_model_download_progress.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_node_pair.py`、`test_node_wake_homehub.py`、`test_notify_events.py`、`test_opencode_box_git_worktree.py`、`test_opencode_recovery.py`、`test_opencode_workspace_persist.py`、`test_ops_tools.py`、`test_perf_diag_fixes.py`、`test_project_lab.py`、`test_project_tmp_cleanup.py`、`test_project_view_websocket.py`、`test_release_check.py`、`test_remote_desktop_toggle.py`、`test_runpod.py`、`test_runpod_lifecycle.py`、`test_sandbox_gateway.py`、`test_session_lifetime.py`、`test_shutdown_hang.py`、`test_signal_origin.py`、`test_skill_checks.py`、`test_skill_delivery.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_watch.py`、`test_stalled_chat_jobs.py`、`test_terminal_run.py`、`test_test_catalog.py`、`test_test_catalog_preserve.py`、`test_testharness.py`、`test_testledger.py`、`test_totp.py`、`test_totp_policy.py`、`test_ui_check.py`、`test_visual_review.py`、`test_visual_review_in_box.py`、`test_watchdog_liveness.py`、`test_web_push.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_events.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_runner.py`、`test_workflow_state.py`、`test_workspace_lab.py`、`test_workspace_media.py`
+- ファイル（39 件）: `backend/app/database/`（6）、`backend/app/maintenance/`（31）、`frontend/src/features/approvals/`（1）、`frontend/src/features/settings/`（1）
+- 試験（backend 114 件）: `test_access_management.py`、`test_alerts.py`、`test_android_sdk.py`、`test_approvals.py`、`test_assistant_image_sources.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_auto_projects.py`、`test_auto_update.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_bootstrap_retired_app.py`、`test_box_playwright.py`、`test_change_policy.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_resume.py`、`test_chat_update_gate.py`、`test_cli_box.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_teams.py`、`test_commander_workdir.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_saves.py`、`test_companion_usb.py`、`test_companion_voice.py`、`test_context_budget.py`、`test_control_deck_self_update.py`、`test_credential_security.py`、`test_database_runtime.py`、`test_dev_check.py`、`test_dev_metrics.py`、`test_dev_workspace_adopt.py`、`test_dev_workspace_devices.py`、`test_dev_workspace_merge.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspace_visual_override.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_egress_proxy_lifecycle.py`、`test_fan_plant.py`、`test_feature_auto_update.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_git_merge_driver.py`、`test_github_api.py`、`test_guard_opencode_box.py`、`test_home_notice.py`、`test_home_summary.py`、`test_jobs_persistence.py`、`test_knowledge_upload.py`、`test_lab_mcp_tools.py`、`test_maintenance.py`、`test_memory_guard.py`、`test_metrics_history.py`、`test_migrations.py`、`test_mirror_llm_upstream.py`、`test_model_download_progress.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_node_pair.py`、`test_node_wake_homehub.py`、`test_notify_events.py`、`test_opencode_box_git_worktree.py`、`test_opencode_recovery.py`、`test_opencode_workspace_persist.py`、`test_ops_tools.py`、`test_os_scope.py`、`test_perf_diag_fixes.py`、`test_project_lab.py`、`test_project_tmp_cleanup.py`、`test_project_view_websocket.py`、`test_release_check.py`、`test_remote_desktop_toggle.py`、`test_runpod.py`、`test_runpod_lifecycle.py`、`test_sandbox_gateway.py`、`test_session_lifetime.py`、`test_shutdown_hang.py`、`test_signal_origin.py`、`test_skill_checks.py`、`test_skill_delivery.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_watch.py`、`test_stalled_chat_jobs.py`、`test_terminal_run.py`、`test_test_catalog.py`、`test_test_catalog_preserve.py`、`test_testharness.py`、`test_testledger.py`、`test_totp.py`、`test_totp_policy.py`、`test_ui_check.py`、`test_visual_review.py`、`test_visual_review_in_box.py`、`test_watchdog_liveness.py`、`test_web_push.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_events.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_runner.py`、`test_workflow_state.py`、`test_workspace_lab.py`、`test_workspace_media.py`
 - 資料: `docs/ISSUES.md`、`docs/POLICY-autonomous-development.md`、`docs/ROADMAP.md`、`docs/design-test-harness.md`、`docs/development-release-policy.md`、`docs/feature-boot-restore-20261018.md`、`docs/implementation-status.md`、`docs/requirements.md`、`docs/runbook-service-hangs.md`、`docs/test-catalog.md`
 - ルートマップ（24 本）: `llm-visual-review`、`mcp-ops`、`sbx-ops-level`、`nx-team-box`、`box-egress`、`skills-watch-egress`、`box-relay-cli`、`nx-team-box-outputs`、`nx-team-box-inputs`、`skills-scan-box`、`skills-deliver-box`、`skills-deep-check`、`ext-release-update`、`sbx-lean-check`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-update`、`sbx-relay-llm`、`sbx-relay-mcp`、`sbx-assistant-pod`、`sbx-lifecycle`、`sbx-usb-devices`、`sbx-usb-muxd`
 
@@ -451,7 +451,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI
 
 - API（2 本）: `/health`（1）、`/meta`（1）
-- ファイル（14 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/schemas/`（4）
+- ファイル（18 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/platforms/`（4）、`backend/app/schemas/`（4）
 - 試験（backend 2 件）: `test_addon_relay_tasks.py`、`test_route_order.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（2 本）: `ui-browser`、`ui-api-core`

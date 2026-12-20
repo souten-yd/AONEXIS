@@ -4,7 +4,6 @@
 根拠: 2026-11-17 DS-XS（Maya）でモデル約 75GiB をメモリに映して RAM をほぼ使い切っていたのに、psutil の
 percent（キャッシュを数えない）で 15% と出ていた（利用者「正味の利用量を出して欲しい」）。
 """
-import io
 from types import SimpleNamespace
 
 MEMINFO = """MemTotal:       96304120 kB
@@ -18,10 +17,13 @@ SReclaimable:     954532 kB
 """
 
 
-def test_mapped_model_files_count_as_used_but_idle_cache_does_not(monkeypatch):
+def test_mapped_model_files_count_as_used_but_idle_cache_does_not(monkeypatch, tmp_path):
     from app.monitoring import collector
+    from app.platforms import linux
 
-    monkeypatch.setattr(collector, "open", lambda *a, **k: io.StringIO(MEMINFO), raising=False)
+    (tmp_path / "meminfo").write_text(MEMINFO, encoding="ascii")
+    monkeypatch.setattr(linux, "MEMINFO", str(tmp_path / "meminfo"))
+    monkeypatch.setattr(collector, "host", linux.LinuxPlatform())
     mem = SimpleNamespace(used=14_000_000_000, percent=15.2)
     result = collector.net_memory(mem)
     # 全体は搭載量 96GiB（91.8GiB を 8GiB 単位へ切り上げ）、差の約 4.2GiB は常に使っている分
@@ -34,12 +36,11 @@ def test_mapped_model_files_count_as_used_but_idle_cache_does_not(monkeypatch):
     assert result["used_by_programs"] == 14_000_000_000
 
 
-def test_falls_back_to_psutil_when_meminfo_is_unreadable(monkeypatch):
+def test_falls_back_to_psutil_when_meminfo_is_unreadable(monkeypatch, tmp_path):
     from app.monitoring import collector
+    from app.platforms import linux
 
-    def broken(*args, **kwargs):
-        raise OSError("no proc")
-
-    monkeypatch.setattr(collector, "open", broken, raising=False)
+    monkeypatch.setattr(linux, "MEMINFO", str(tmp_path / "missing"))
+    monkeypatch.setattr(collector, "host", linux.LinuxPlatform())
     result = collector.net_memory(SimpleNamespace(total=10, used=5, percent=1.0))
     assert result["used"] == 5 and result["percent"] == 1.0 and result["mapped_files"] is None

@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-20 変更を共通・Linux・Mac に分け、両方の OS でリリースする決まりと関門（feat/os-release-rule）
+- 利用者「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」。
+- 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
+- 試験: `tests/test_os_scope.py`。
+- 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
 ## 2026-12-20 使われなくなったオプション機能 playwright-mcp を撤去（chore/drop-playwright-mcp）
 - 利用者「無駄な機能を排除して」。ui-verifier の廃止（v0.438）のあと、Playwright MCP（@playwright/mcp・data/features/playwright-mcp・20MB）は呼ぶ者が無いのに残っていた。
 - 外した物: registry の項目 `playwright-mcp`（毎回の自動更新の npm 問い合わせ・機能の画面の項目も消える）・sandbox の `_tool_dirs` の playwright-mcp と ms-playwright-mcp・provider の ms-playwright-mcp の読み取りマウント・`playwright_browsers` の MCP の部品（mcp_browsers_path・MCP_STORE・MCP_BROWSERS・Component "mcp"）・機能名の「画面確認係・録画」・feature_map の addons・FEATURE-MAP。機能「Playwright のブラウザ」は E2E と Python の 2 つの置き場になった。

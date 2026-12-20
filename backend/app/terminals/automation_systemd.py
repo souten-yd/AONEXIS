@@ -14,6 +14,7 @@ from pathlib import Path
 from app.applications.systemd import _escape_exec_arg
 from app.config import REPO_ROOT
 from app.models import TerminalAutomationSchedule, TerminalCommandRun
+from app.platforms import host
 
 UNIT_PREFIX = "control-deck-terminal-automation-"
 UNIT_RE = re.compile(r"^control-deck-terminal-automation-(?:schedule|run)-[1-9][0-9]*\.(?:service|timer)$")
@@ -35,9 +36,7 @@ def _unit_dir() -> Path:
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["systemctl", "--user", *args], capture_output=True, text=True, timeout=30,
-    )
+    return host.service(*args)
 
 
 def _write_atomic(path: Path, content: str) -> None:

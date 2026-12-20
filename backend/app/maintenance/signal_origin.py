@@ -22,6 +22,8 @@ import os
 import signal
 import threading
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.signals")
 
 WATCHED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -89,19 +91,14 @@ def _origin(pid: int) -> str:
 
 def _watch(signals: frozenset[int]) -> None:
     try:
-        while True:
-            try:
-                received = signal.sigwaitinfo(signals)
-            except InterruptedError:
-                continue
-            name = signal.Signals(received.si_signo).name
-            logger.warning(
-                "%s を受け取りました。送り主: uid=%s %s",
-                name, received.si_uid, _origin(received.si_pid),
-            )
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {received.si_signo})
-            signal.raise_signal(received.si_signo)
-            return
+        received = host.wait_signal(signals)
+        if received.pid is None:
+            sender = "不明（この OS は送り主を教えない）"
+        else:
+            sender = f"uid={received.uid} {_origin(received.pid)}"
+        logger.warning("%s を受け取りました。送り主: %s", signal.Signals(received.signo).name, sender)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {received.signo})
+        signal.raise_signal(received.signo)
     except BaseException:  # noqa: BLE001 - 見張りの失敗で停止不能にしない
         logger.exception("停止の合図の見張りが落ちました。以後は素通しします")
     finally:
