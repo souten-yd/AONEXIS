@@ -481,6 +481,9 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])
             changed.append("enabled")
+        if patch.get("auto_fetch") is not None:      # 使いたいモデルが無いとき、このノードへ共有から取らせてよいか（既定は取らない）
+            node["auto_fetch"] = bool(patch["auto_fetch"])
+            changed.append("auto_fetch")
         if patch.get("tunnel") is not None:
             tunnel = "wireguard" if patch["tunnel"] == "wireguard" else ""
             if tunnel != node.get("tunnel"):
@@ -547,11 +550,12 @@ def auth_headers(node: dict) -> dict[str, str]:
 # ---- 状態（メモリ。健康確認と要求の結果で更新する） ----
 
 class State:
-    __slots__ = ("stat", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
+    __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
                  "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used")
 
     def __init__(self) -> None:
         self.stat = Stat()
+        self.fetch: dict | None = None          # 代理の /status の fetch（モデルの取得中の進み具合。無ければ None）
         self.healthy: bool | None = None      # None = まだ確かめていない（最初の確認までは使ってよい）
         self.fails = 0
         self.cooldown_until = 0.0
@@ -666,6 +670,10 @@ def parse_status(body: Any) -> dict:
     for key in ("gpu", "vram", "models", "slots"):
         if key in body:
             out[key] = body[key]
+    if "fetch" in body:
+        f = body["fetch"]
+        out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
+                        if isinstance(f, dict) else None)
     return out
 
 
@@ -850,6 +858,7 @@ async def probe(node: dict) -> dict:
             st.info = parsed.get("info")
             st.model_info = parsed["models"] if isinstance(parsed.get("models"), list) else None
             st.loaded = parsed.get("loaded")
+            st.fetch = parsed.get("fetch")
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
         for extra in parsed.get("available") or []:
@@ -1061,7 +1070,7 @@ def view(node: dict) -> dict:
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
         "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
         "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
-        "loaded": st.loaded, "switching": st.switching, "power": power, "remote": _remote_view(node, st),
+        "loaded": st.loaded, "fetch": st.fetch, "auto_fetch": bool(node.get("auto_fetch")), "switching": st.switching, "power": power, "remote": _remote_view(node, st),
         "agent_power": node.get("agent_power"), "pair_auto": node.get("pair_auto"),
     }
 

@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-20 ノードがモデルを共有（model-share）から取り、容量の上限の中で保存する（feat/node-model-cache・ControlDeckNode 0.7.0）
+- 利用者「モデルはサーバー立てて貸出を行い、容量が一定以内であれば保存しておく…別推論 API PC で実行できるように」「推論 PC の LLM フォルダを共有し、自由に読み取りのみできるようにして」。言い直し: 既存の model-share（読み取りだけ）を、ノードが自分で取りに行く。取った物は上限の中で保ち、手作業の写しをなくす。ゲーム PC は例の 1 つで、登録した全ノードで同じ。
+- 作った物: ControlDeckNode 0.7.0（`modelcache.py`。Range 再開・sha256 照合・.part から置換・上限と古い順の追い出し・固定・ゲーム中は止める・絶対パス入りの派生〔#33〕は断る・手元の Web 画面・`?kind=infer`）。ControlDeck 側は `models_mgmt/node_cache.py`・`/inference-nodes/{id}/agent/cache*`・node_router の「必要なら取る」（`auto_fetch`・既定は切。取得を頼んで 503 + Retry-After + X-Model-Fetch）・設定 › 計算の場所 › 各ノードの「モデルの保存と取得」（普段は取得中の 1 行だけ・詳細はエキスパート）・route_map `node-model-fetch`。共有の住所は ControlDeck が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決め、ペア確定のあと・「住所を送り直す」で代理へ送る。
+- 試験: ControlDeckNode `tests/test_modelcache.py`（再開・sha 不一致・上限の追い出し・固定・ゲーム中の停止・住所の検査など 25 件）。ControlDeck `tests/test_node_cache.py`（4 件）・E2E `settings-node-cache`（1280・320px）。約束の見本（fixture）は両方で更新。
+- 確かめていないこと: 実機のゲーム PC への実際の取得（0.7.0 の導入はゲーム PC の担当のセッションと調整してから）・共有に sha256 が未計算のモデルは「照合なし」になる（`./deck.sh model-share hash` が要る）。`test_node_ops` の 2 件は固定の日付（2026-12-19）が 24 時間を過ぎて落ちる既存の不具合（この変更とは無関係）。
+
 ## 2026-12-20 子エージェントがモデルのスロットを取り合う問題と、子を別の機械のモデルで動かす（fix/subagent-slot-contention）
 - 利用者「直して良い」「別の推論 API PC を使って子の動作ができるようにしてほしい（例: ゲーム用 PC に任せる）」。要求の言い直し: 同時にさばける数より多い会話（親＋裏の子）を同じモデルへ流さない。流せないなら別の機械のモデルへ回せるようにする。例（Maya・ゲーム用 PC）は一例で、スロット数は parallel_slots、機械は登録ノードの一般の仕組み。
 - 調べた事実: 本番 14:00〜14:30 の Maya の記録は 2 つの会話（約 7〜9 万トークンと約 3〜4.6 万トークン）が交互に来て、毎回 `0 reused`。OpenCode v2 の子は常に裏（同時数の設定なし）。Maya DeepSeek は会話を 1 つしか持たない（`MAYA_DS4_SLOT_KEEP=1` で取っておける）。
