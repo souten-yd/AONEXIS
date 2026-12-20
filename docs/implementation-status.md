@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-20 子エージェントがモデルのスロットを取り合う問題と、子を別の機械のモデルで動かす（fix/subagent-slot-contention）
+- 利用者「直して良い」「別の推論 API PC を使って子の動作ができるようにしてほしい（例: ゲーム用 PC に任せる）」。要求の言い直し: 同時にさばける数より多い会話（親＋裏の子）を同じモデルへ流さない。流せないなら別の機械のモデルへ回せるようにする。例（Maya・ゲーム用 PC）は一例で、スロット数は parallel_slots、機械は登録ノードの一般の仕組み。
+- 調べた事実: 本番 14:00〜14:30 の Maya の記録は 2 つの会話（約 7〜9 万トークンと約 3〜4.6 万トークン）が交互に来て、毎回 `0 reused`。OpenCode v2 の子は常に裏（同時数の設定なし）。Maya DeepSeek は会話を 1 つしか持たない（`MAYA_DS4_SLOT_KEEP=1` で取っておける）。
+- 直した中身: `child_models.py` 新設。設定 `child_mode`（parent/model/auto）・`child_model`・`child_candidates`・`child_unavailable`（既定は親のモデルへ戻す）。指定の無い子（調査・簡易検証・最終検証・評価・ui-verifier）にだけ効く。権限プラグインが同じモデルの子をスロット数までに断る。Maya DeepSeek の起動で `MAYA_DS4_SLOT_KEEP=1`（利用者が 0 にしていれば尊重）。子のカードに機械名と順番待ちの表示。設定画面に「子エージェントのモデル」（エキスパートに使えないとき・自動の候補）。
+- 試験: `tests/test_opencode_child_models.py`（13 件・スロット 1 で子が並ばない・8 では今のまま・別の機械の子は並ぶ・秘密は手元だけ・503 相当で親へ戻す/待つ・順番待ち）、`test_opencode_roles.py`・`test_vram_margin.py` に追加、`openCodeToolMerge.test.mjs`、E2E `opencode-child-model.spec.ts`（320/1280px・画面写真を確認）。
+- 確かめていないこと: 本番・実機（GPU が別の仕事で使用中）。SLOT_KEEP の効果の実測。ゲート経由でノードが 503 のときの実通し（登録ノードの状態は nodes.view の status を使う作り）。
+
 ## 2026-12-20 資料の区分の行ごとに「取得の処理」と「保護の方針」を設定できるように（feat/access-categories・続き）
 - 利用者「規格は初期設定を適切に。データ取得処理と保護方針を設定で変えられるように。本や特許も部類ごとに詳細設定を制限なく」。区分は詳しい値の雛形（presets＝取得の処理・既存の rules/purposes＝保護の方針）、行の `processing`・`protection` が項目ごとに上書き。画面は行を開くと 6 つの取得の処理と、呼び手 × 用途の表。「カスタム」の印・行ごとに既定へ戻す・緩める変更は確認（409）・監査は変わった項目だけ。
 - 使い道の表（`policy_sheet.USE`）を廃止し、`access_gate.use_for` が行の設定から決める（二重の表なし。旧 USE の写しは `tests/old_policy_sheet_reference.py`＝試験専用）。既定の行は 20 行（docs/PROTECTED-KNOWLEDGE-ROUTES.md）。規格以外は、事実の全組み合わせ（約 4.6 万通り）と legacy の読み替えで旧 USE と同じ結果（試験）。

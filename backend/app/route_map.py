@@ -593,7 +593,10 @@ ROUTES: tuple[Route, ...] = (
           _o("integrations/opencode/chat_server.py", "integrations/opencode/model_choice.py", "workflows/chat_persist.py"),
           "assistant", "サーバーはプロジェクト×利用者ごと。パスワードは環境変数ファイル（0600）で渡し argv に載せない。権限は controldeck-permission プラグイン。"
           "会話のモデルは OpenCode のセッションのモデルへそのまま渡す（使えなければ Models の既定）。外部のモデルは OpenCode への外部送信の許可があるときだけ。"
-          "秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る"),
+          "秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る。"
+          "子エージェントは常に裏で動くので、同じモデルへ流す子は parallel_slots のスロット数までに権限プラグインが断る（child_models。同時 1 の Maya を親と子が取り合って毎回読み直した 2026-12-20 の対策）。"
+          "子のモデルは設定（child_mode=親と同じ・指定・自動）で別の機械（登録ノード）のモデルへ回せる。経路はゲートウェイ→node_router のまま、秘密は手元のモデルだけ（caller_tier）。"
+          "順番待ちは live_stats・ノードの使用中数から見てカードに出す"),
     Route("asst-opencode-tui", "opencode_tui", "terminal", "tmux", "OpenCode の TUI を tmux のセッションで開く（--standalone。閉じたら記録だけ残す）",
           ("auth", "path_check"), _o("integrations/opencode/tui_history.py", "integrations/opencode/router.py"), "assistant"),
     Route("asst-run-inline", "assistant", "terminal", "tmux",

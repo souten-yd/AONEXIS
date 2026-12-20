@@ -65,3 +65,10 @@ test("an update without child keeps the known child", () => {
   const prev = { ...base, child: { steps: [step("a", "running", 1)], text: "t" } };
   assert.equal(mergeTool(prev, { ...base }).child.text, "t");
 });
+
+test("モデルの順番待ちの印は付き、次の更新で無くなれば消える（待ちが終わったのに「待ち」と出し続けない）", () => {
+  const waiting = { slots: 1, busy: 3, waiting: 2 };
+  const queued = mergeTool({ ...base }, { ...base, waiting });
+  assert.deepEqual(queued.waiting, waiting);
+  assert.equal(mergeTool(queued, { ...base }).waiting, undefined);
+});

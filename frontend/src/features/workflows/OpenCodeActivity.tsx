@@ -18,6 +18,10 @@ export interface OpenCodeTool {
   /** 子エージェント（task）だけ。会話サーバーが子のイベントを受けた最後の時刻と、係のモデル */
   last_active_at?: number;
   model?: string;
+  /** 子が動く機械の名前（この PC・ノード名）。モデルを別の機械へ回したときに分かるようにする */
+  machine?: string;
+  /** 子がモデルの順番待ちをしている（同時 slots・他に waiting 件）。待ちなら「止まっているかも」とは出さない */
+  waiting?: { slots: number; busy: number; waiting: number };
   /** 子エージェント（task）だけ。子の道具の実行・今の文章・todo（会話サーバーが 1 秒に 1 回まとめて流す） */
   child?: ChildActivity;
 }
@@ -55,7 +59,8 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
   const started = tool.started_at;
   const elapsed = started ? Math.max(0, (tool.ended_at ?? now) - started) : null;
   const idle = running ? now - (tool.last_active_at ?? started ?? now) : 0;
-  const stalled = running && idle >= SUBAGENT_STALL_SECONDS;
+  const queued = running ? tool.waiting : undefined;
+  const stalled = running && idle >= SUBAGENT_STALL_SECONDS && !queued;
   if (!role && !tool.model && elapsed === null) return null;
   const state = SUBAGENT_STATE[stalled ? "stalled" : tool.status];
   return (
@@ -67,10 +72,15 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
         </span>
         <span className="num flex min-w-0 flex-wrap items-center gap-x-2 text-zinc-500 dark:text-zinc-400">
           {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
-          {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.model}</span>}
+          {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.machine ? `${tool.machine}・` : ""}{tool.model}</span>}
           {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
         </span>
       </p>
+      {queued && (
+        <p data-subagent-queued role="status" className="min-w-0 text-amber-800 dark:text-amber-200">
+          モデルの順番待ちです（同時 {queued.slots}・他に {queued.waiting} 件）。止まってはいません。順番が来るまで、文脈の読み直しに時間がかかることがあります。
+        </p>
+      )}
       {stalled && (
         <p data-subagent-stalled role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-amber-800 dark:text-amber-200">
           <span>{Math.floor(idle / 60)} 分動きがありません。止まっているかもしれません。（止めると親の作業も止まります）</span>

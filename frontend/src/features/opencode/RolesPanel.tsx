@@ -109,6 +109,7 @@ export function RolesPanel({ value, onChange, editable, onProblem }: {
           })}
         </section>
       ))}
+      <ChildModelSection value={value} onChange={onChange} editable={editable} field={field} />
       <p className="text-[11px] text-zinc-500">秘密の会話・特許の流れでは、自動でローカルのモデルだけを使います。</p>
       <div aria-live="polite" className="space-y-2">
         {(check.data?.notes ?? []).filter((n) => n.includes("載せ替え") || n.includes("別の目")).map((note) => (
@@ -118,5 +119,78 @@ export function RolesPanel({ value, onChange, editable, onProblem }: {
         ))}
       </div>
     </SettingsGroup>
+  );
+}
+
+const CHILD_MODES: { key: "parent" | "model" | "auto"; label: string; hint: string }[] = [
+  { key: "parent", label: "親と同じ", hint: "子も親と同じモデルで動きます。同じモデルを使う子は、モデルの同時数までしか並びません" },
+  { key: "model", label: "指定する", hint: "子（調査・簡易検証・最終検証・評価・UI 検証）を、選んだモデルで動かします。別の機械のモデルにすると、親の GPU を取り合いません" },
+  { key: "auto", label: "自動", hint: "親のモデルが同時 1 のときだけ、空いている別のモデルへ子を回します。回せなければ 1 つずつ順に動かします" },
+];
+
+/** 子エージェントのモデル。ふだんは 1 つの選択で済ませ、使えないときの動きと自動の候補はエキスパートで開く。
+ * 役割ごとに選んだモデル（上の一覧）が先で、ここは選んでいない子にだけ効く。 */
+function ChildModelSection({ value, onChange, editable, field }: {
+  value: Workflow; onChange: (next: Workflow) => void; editable: boolean; field: string;
+}) {
+  const mode = value.child_mode ?? "parent";
+  const nodes = value.node_models ?? [];
+  const local = value.models ?? [];
+  const current = CHILD_MODES.find((m) => m.key === mode) ?? CHILD_MODES[0];
+  const label = (alias: string) => {
+    const node = nodes.find((n) => n.alias === alias);
+    return node ? `${alias}（${node.machine}${node.hand ? "" : "・外部のため秘密では使わない"}）` : alias;
+  };
+  const pick = (next: "parent" | "model" | "auto") =>
+    onChange({ ...value, child_mode: next, child_model: next === "model" ? value.child_model || nodes[0]?.alias || local[0]?.alias || "" : value.child_model });
+  return (
+    <section aria-label="子エージェントのモデル" data-child-model className="space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50">
+      <div>
+        <h4 className="text-xs font-semibold">子エージェントのモデル</h4>
+        <p className="text-[11px] text-zinc-500">reviewer・ui-verifier などの子は裏で動きます。同時 1 のモデルだと親と取り合うので、別の機械のモデルへ回せます。</p>
+      </div>
+      <label className="block text-xs">選び方
+        <select aria-label="子エージェントのモデルの選び方" value={mode} disabled={!editable}
+          onChange={(e) => pick(e.target.value as "parent" | "model" | "auto")} className={field}>
+          {CHILD_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+        </select>
+        <span className="text-[11px] text-zinc-500">{current.hint}</span>
+      </label>
+      {mode === "model" && (
+        <label className="block text-xs">子のモデル
+          <select aria-label="子のモデル" value={value.child_model ?? ""} disabled={!editable}
+            onChange={(e) => onChange({ ...value, child_model: e.target.value })} className={field}>
+            {nodes.length > 0 && (
+              <optgroup label="別の機械（登録ノード）">
+                {nodes.map((n) => <option key={`n-${n.alias}`} value={n.alias}>{label(n.alias)}</option>)}
+              </optgroup>
+            )}
+            <optgroup label="この PC">
+              {local.map((m) => <option key={m.alias} value={m.alias}>{m.alias}{m.runtime ? `（${m.runtime}）` : ""}</option>)}
+            </optgroup>
+          </select>
+        </label>
+      )}
+      {mode !== "parent" && (
+        <details className="text-xs">
+          <summary className="min-h-11 cursor-pointer py-3 font-medium">エキスパート: 使えないとき・自動の候補</summary>
+          <label className="block">そのモデルが使えない（眠っている・応答が無い）とき
+            <select aria-label="子のモデルが使えないときの動き" value={value.child_unavailable ?? "parent"} disabled={!editable}
+              onChange={(e) => onChange({ ...value, child_unavailable: e.target.value as "parent" | "wait" })} className={field}>
+              <option value="parent">親のモデルへ戻す（既定）</option>
+              <option value="wait">空くのを待つ</option>
+            </select>
+          </label>
+          {mode === "auto" && (
+            <label className="mt-2 block">自動の候補（上から順に使えるものを選びます。空なら登録ノードのモデルを順に）
+              <input aria-label="自動の候補" value={(value.child_candidates ?? []).join(", ")} disabled={!editable}
+                placeholder={nodes.map((n) => n.alias).join(", ") || "モデル名をカンマで区切る"}
+                onChange={(e) => onChange({ ...value, child_candidates: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })}
+                className={field} />
+            </label>
+          )}
+        </details>
+      )}
+    </section>
   );
 }
