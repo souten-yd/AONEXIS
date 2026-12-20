@@ -190,7 +190,7 @@ def test_judgment_split_ram_and_vram():
     assert total["fit"] == "fits" and total["need_vram_gib"] == 34.2 and total["need_ram_gib"] == 81.8
 
 
-def test_meminfo_reads_proc():
+def test_meminfo_reads_this_machine():
     info = model_fit.meminfo()
     assert info["total"] > 0 and 0 < info["available"] <= info["total"]
 

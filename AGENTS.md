@@ -80,6 +80,17 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **Release の前に `./deck.sh release-check`**（出す予定のコミットの新しいコードで、本物の GitHub へ読むだけの通信をし、本体の更新の確認・Add-on の Release の情報・Strata/Maya-S/Radiance/Sly-Radiance の更新の確認が通るかを試す。何もダウンロード・適用しない。失敗したら Release しない。2026-11-29 v0.223 で更新の確認そのものが壊れ、模擬の試験では見逃した）。
 - **clone・worktree ごとに `./deck.sh git-setup` を 1 回**: 生成物の docs（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）のぶつかりを merge driver が自動で解く（main 側を取る）。解いた後は dev-check の「生成物が古くない」が作り直しを促す（`./deck.sh test-catalog`・`route-map`・`feature-map`）。`implementation-status.md`・`ISSUES.md` は `merge=union`（両方を残す）。未登録は dev-check が案内する。
 
+## 変更は共通・Linux・Mac に分け、両方の OS でリリースする（必須・2026-12-20 利用者）
+
+利用者の決まり（2026-12-20）。「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」「Linuxと共通の部分とMac独自の部分をインターフェースとして分離し、極力開発した項目は共通の機能として反映できるように」。
+
+- **まず共通で作る**: 機能は共通のコードに書く。OS で違う所だけを `backend/app/platforms/`（`base.py` が口、`linux.py`・`macos.py` が中身）へ置く。機能の側に `sys.platform` の分岐や、`/proc`・`systemctl`・`launchctl` の直の呼び出しを増やさない。片方の OS に無いものは、使えないことが分かる値を返し、画面で理由を言う。
+- **区分を見せる**: コミットと PR の題の頭に `[共通]`・`[Linux]`・`[Mac]` を付ける（またがるものは並べる）。PR の本文に `./deck.sh os-scope` の出力を貼る。区分は場所で決まる（規則 `config/os-scope.json`。OS 専用のファイルを足したらここへも足す）。「共通のコードに OS 固有の語」と出たら、窓口へ移せないかを見る。
+- **リリースは 1 つの版で両方**: 同じコミット・同じタグ（`ControlDeck_vX.Y`）を Linux と Mac の版とする。OS ごとに別のタグや版の番号を作らない（本体の更新は最新の正式 Release を見るので、片方だけの版があるともう片方へ誤って届く）。ノートは「## 共通」「## Linux」「## Mac」の 3 節を必ず持ち、変更の無い OS も「変更なし」と書く。
+- **両方の実機で確かめる**: Linux と Mac の節に「- 検証: …」を書く。共通の変更は両方の OS に効くので、両方で試験と起動を確かめる。片方で確かめていない版は Release しない。
+- **関門**: Release の前に `./deck.sh os-scope --base <前の Release のタグ> --notes <ノート>`。不合格なら Release しない。
+- **Mac の準備の間だけの扱い**: Mac の導入の仕組み（`deploy/macos/install.sh`）ができるまでは、Mac の節に「準備中」と書いて Linux を Release してよい。できた時点で、この扱いは自動で終わる（関門が「準備中」を断る）。
+
 ## 不具合・診断・テストの決まり（必須）
 
 利用者の決まり（2026-11-17）。同じ不具合が起きたら、次はすぐ見つけられるようにする。

@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 from app.web_collector import egress, github_api
 
 logger = logging.getLogger(__name__)
@@ -1227,13 +1228,8 @@ _OFFLINE_ENV = {**{key: "http://127.0.0.1:9" for key in (
 
 def memory() -> dict:
     """RAM and the largest card's VRAM in GB: what a Maya model's files are compared with."""
-    ram = vram = 0.0
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemTotal:"):
-                ram = int(line.split()[1]) * 1024 / 1e9
-    except (OSError, ValueError, IndexError):
-        pass
+    mem = host.memory()
+    ram, vram = (mem.total / 1e9 if mem else 0.0), 0.0
     for path in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total"):
         try:
             vram = max(vram, int(path.read_text(encoding="utf-8").strip()) / 1e9)

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from app.config import isolated
+from app.platforms import host
 
 HELPER_PATH = Path("/usr/local/libexec/control-deck-hw-helper")
 SUDO_PATH = Path("/usr/bin/sudo")
@@ -148,15 +149,9 @@ def vram() -> list[dict]:
 
 
 def ram() -> dict:
-    values: dict[str, int] = {}
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            key, _, rest = line.partition(":")
-            if key in ("MemTotal", "MemAvailable"):
-                values[key] = int(rest.split()[0])
-    except (OSError, ValueError):
-        pass
-    return {"total_mb": round(values.get("MemTotal", 0) / 1024), "available_mb": round(values.get("MemAvailable", 0) / 1024)}
+    mem = host.memory()
+    return {"total_mb": round(mem.total / 1024 ** 2) if mem else 0,
+            "available_mb": round(mem.available / 1024 ** 2) if mem else 0}
 
 
 def status() -> dict:

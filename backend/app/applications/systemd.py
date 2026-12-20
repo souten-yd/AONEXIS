@@ -12,6 +12,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.platforms import host
+
 UNIT_PREFIX = "cdapp-"
 UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9@_.\-]+\.service$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -116,19 +118,12 @@ def build_unit_content(
     return "\n".join(lines)
 
 
-def _systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return _systemctl_scope(True, *args, check=check)
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    return host.service(*args)
 
 
-def _systemctl_scope(user_scope: bool, *args: str, check: bool = False) -> subprocess.CompletedProcess:
-    prefix = ["systemctl", "--user"] if user_scope else ["systemctl"]
-    return subprocess.run(
-        [*prefix, *args],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=check,
-    )
+def _systemctl_scope(user_scope: bool, *args: str) -> subprocess.CompletedProcess:
+    return host.service(*args, user=user_scope)
 
 
 def write_unit(unit_name: str, content: str) -> Path:
