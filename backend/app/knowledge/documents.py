@@ -13,7 +13,7 @@ import json
 import re
 from typing import Iterable
 
-from app.knowledge import protection, store, textproc
+from app.knowledge import access_gate, protection, store, textproc
 
 CONSUMERS = ("human", "local", "cloud")
 MAX_RELATED = 6
@@ -27,18 +27,8 @@ def parse_ref(ref: str) -> tuple[str, int]:
 
 
 def allowed_for(doc: dict, consumer: str, bound: Iterable[str] = ()) -> bool:
-    """human は画面での閲覧（規格の本文の表示は保存の許可で決まる）。local / cloud は LLM へ渡す場合。"""
-    if consumer == "human":
-        return True
-    ai_use = doc.get("ai_use", "allowed")
-    if consumer == "local":
-        return ai_use in ("local_only", "allowed")
-    if ai_use != "allowed":
-        return False
-    # 守るデータ（規格・自分のアイデア）は、会話に結び付けた例外（bound）でもクラウドへ渡さない（protection.py）
-    if protection.is_protected_doc(doc):
-        return False
-    return doc.get("sensitivity") == "public" or doc.get("collection") in set(bound)
+    """答えを作るモデル（local / cloud＝外部 / human）に渡してよい文書か。判定は knowledge/access_gate の 1 か所（規則は access_rules.json）。"""
+    return access_gate.allowed(doc, consumer, bound)
 
 
 def get_document(ref: str, *, include_trash: bool = False) -> dict:

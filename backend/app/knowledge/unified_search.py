@@ -27,7 +27,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
-from app.knowledge import documents, federated, library, material_kinds, search_index, search_weights, store, textproc
+from app.knowledge import access_gate, documents, federated, library, material_kinds, search_index, search_weights, store, textproc
 
 logger = logging.getLogger("control_deck.knowledge.unified_search")
 
@@ -451,6 +451,7 @@ class Params:
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
     intent_weights: bool | None = None     # 問いの性格による資料の種類の重み（search_weights）。None＝AI の道（consumer が local・cloud）だけ入。画面（human）は人が分野を選ぶので入れない（2026-12-13 利用者）
+    locked: bool | None = None             # 会話に鍵があるか（None＝会話の秘密のスコープに従う）。資料の関所（access_gate）の入力
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
@@ -758,25 +759,28 @@ def _link_duplicates(local: dict[str, Cand], noesis: dict[str, Cand]) -> dict[st
     return out
 
 
-# ---- 判定の呼び口（1 か所）。検索はここでしか「見せてよいか・Noesis へ問うか・守る資料か」を判定しない ----
-# 判定そのものは既存の部品を読むだけ（documents.allowed_for・federated.noesis_allowed・protection.is_protected_doc・meta.policy）。
-# 判定シート（全部の資料が通る 1 部品）ができたら、この 3 つの中身だけを置き換える。
+# ---- 判定の呼び口（1 か所）。検索は「見せてよいか・Noesis へ問うか・守る資料か」を access_gate でしか判定しない ----
+# 判定の中身は knowledge/access_gate（規則の表 access_rules.json）。ここは検索の形（consumer・鍵）を関所の入力へ写すだけ。
+
+def _tier(p: Params) -> str:
+    from app.security import caller_tier
+
+    return caller_tier.tier_of_consumer(p.consumer)
+
 
 def judge_visible(doc: dict, consumer: str, bound=()) -> bool:
-    """この文書を consumer（human・local・cloud）に見せてよいか。"""
-    return documents.allowed_for(doc, consumer, bound)
+    """この文書を consumer（human・local・cloud＝外部）に見せてよいか。"""
+    return access_gate.allowed(doc, consumer, bound)
 
 
-def judge_noesis(guard_docs: list[dict], names) -> bool:
-    """Noesis へ問いを出してよいか（結果の上位・範囲に守る資料があれば出さない）。"""
-    return federated.noesis_allowed(guard_docs, names)
+def judge_noesis(guard_docs: list[dict], names, tier: str = "external") -> bool:
+    """Noesis へ問いを出してよいか（用途 noesis_query の規則）。検索語は検査しない。表で止める設定のときだけ止まる。"""
+    return federated.noesis_allowed(guard_docs, names, tier)
 
 
 def judge_protected(doc: dict) -> bool:
     """守る資料か（画面の印のため。結果から外すかどうかには使わない）。"""
-    from app.knowledge import policy_sheet
-
-    return bool(policy_sheet.read(doc)["protected"])
+    return access_gate.classify(doc) != "public"
 
 
 def _doc_view(ref: str) -> dict:
@@ -974,7 +978,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.noesis_kinds)
+            p.consumer, p.locked, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.noesis_kinds)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -1084,17 +1088,27 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         timing["local"] = round((time.monotonic() - t1) * 1000, 1)
         timing["index"] = info.get("idx_ms", 0.0)
         timing["fts"] = info.get("shards_ms", 0.0)
-    # 権限（cloud・local の consumer）: 守る資料・機密を外す。画面（human）は全部見える
+    # 資料の関所（access_gate）: 呼び手の区分と会話の鍵で、守る資料・自分の案件・アイデアを外す。画面（human）は全部見える
     pre_filter = dict(local)
-    if p.consumer != "human":
+    tier = _tier(p)
+    locked = access_gate.current_locked() if p.locked is None else p.locked
+    access: dict = {"tier": tier, "locked": locked, "need_lock": False, "lock_after": False, "hidden": 0}
+    if tier != "human":
         def check() -> None:
             for ref, c in list(local.items()):
                 if c.type == "news":
                     continue
                 full = _doc_view(ref)
-                if not full or not judge_visible({**full, "collection": full.get("collection")}, p.consumer, p.bound):
+                d = access_gate.decide({**full, "collection": full.get("collection")}, tier=tier, locked=locked, bound=p.bound) if full else None
+                if d is None or not d.visible:
                     local.pop(ref)
+                    access["hidden"] += 1
+                    access["need_lock"] = access["need_lock"] or bool(d and d.need_lock)
+                elif d.lock_after:
+                    access["lock_after"] = True
         await asyncio.to_thread(check)
+        if access["need_lock"]:
+            notes.append(access_gate.NEED_LOCK_NOTICE)
     _rrf(local)
     _rrf(pre_filter)
 
@@ -1111,7 +1125,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         if not federated.enabled():
             noesis_state = "not_linked"
             notes.append("Noesis には問いませんでした（つないでいない・設定が切）")
-        elif not await asyncio.to_thread(judge_noesis, guard, names):
+        elif not await asyncio.to_thread(judge_noesis, guard, names, tier):
             noesis_state = "guarded"
             notes.append("Noesis には問いませんでした（守る資料が結果か範囲にあるため。手元の結果だけです）")
         else:
@@ -1229,7 +1243,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         rows = rows_by_ref()
         for c in [c for c in page if c.ref.split(":")[0] in store.SHARDS and c.type != "news" and "local" in c.origin][:3]:
             for rel in documents.related_documents(c.ref, limit=3):
-                if rel["ref"] in have or not judge_visible(rel, p.consumer, p.bound):
+                if rel["ref"] in have or not access_gate.decide(rel, tier=tier, locked=locked, bound=p.bound).visible:
                     continue
                 have.add(rel["ref"])
                 row = rows.get(rel["ref"]) or {"title": rel["title"], "collection": rel["collection"], "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"]}
@@ -1251,7 +1265,33 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             "facets": _facets(pool), "took_ms": round((time.monotonic() - started) * 1000, 1), "notes": notes,
             "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked, "noesis": noesis_state,
                       "noesis_used": bool(noesis) or any(c for c in local.values() if "noesis" in c.origin)},
-            "timing_ms": timing, "related": related, "_degraded": degraded, "_cands": pool}
+            "timing_ms": timing, "related": related, "access": access, "_degraded": degraded, "_cands": pool}
+
+
+async def noesis_section(question: str, *, consumer: str, locked: bool | None, bound=(), first_label: int = 1, budget: int = 2500):
+    """LLM の文脈（context.search_and_build）へ足す Noesis の行。入口は search() 1 本（Noesis を引くのも関所を通る）。
+    つないでいない・答えが無い・予算が無いときは None。戻りは (本文, 出典の一覧, 画面に出す抜粋)。"""
+    if budget < 200 or not federated.enabled():
+        return None
+    try:
+        found = await search(Params(q=question, source="noesis", consumer=consumer, locked=locked, bound=tuple(bound), per_page=4,
+                                    rerank=False, translate=False), use_cache=True)
+    except Exception:  # noqa: BLE001 - Noesis が答えなくても手元の結果は返す
+        return None
+    parts, sources, excerpts, used = [], [], {}, 0
+    for it in found.get("items", []):
+        if not it.get("noesis_ref") or it.get("local_ref"):
+            continue
+        label = f"D{first_label + len(sources)}"
+        piece = f"[{label}] {it['title']}（Noesis）\n{str(it.get('excerpt') or '')[:600]}"
+        if used + len(piece) > budget:
+            break
+        used += len(piece)
+        parts.append(piece)
+        sources.append({"label": label, "ref": it["noesis_ref"], "title": it["title"], "collection": "Noesis", "relation": "noesis",
+                        "protected": False, "book": {}})
+        excerpts[label] = str(it.get("excerpt") or "")[:500]
+    return ("\n\n".join(parts), sources, excerpts) if parts else None
 
 
 # ---- 検索の段が間に合っているか（診断「検索の速さ」）。メモリだけ・直近 HEALTH_N 回 ----

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。",
+  "rules": {
+    "public":      {"human": "allow", "local": "allow",          "external": "allow"},
+    "protected":   {"human": "allow", "local": "allow_and_lock", "external": "deny"},
+    "patent_idea": {"human": "allow", "local": "require_lock",   "external": "deny"}
+  },
+  "purposes": {
+    "llm_context":  "inherit",
+    "vector_index": {
+      "public":      {"human": "allow", "local": "allow", "external": "allow"},
+      "protected":   {"human": "allow", "local": "allow", "external": "deny"},
+      "patent_idea": {"human": "allow", "local": "allow", "external": "deny"}
+    },
+    "noesis_query": {
+      "public":      {"human": "allow", "local": "allow", "external": "allow"},
+      "protected":   {"human": "allow", "local": "allow", "external": "allow"},
+      "patent_idea": {"human": "allow", "local": "allow", "external": "allow"}
+    },
+    "export": {
+      "public":      {"human": "allow", "local": "allow", "external": "allow"},
+      "protected":   {"human": "allow", "local": "deny",  "external": "deny"},
+      "patent_idea": {"human": "allow", "local": "deny",  "external": "deny"}
+    }
+  }
+}

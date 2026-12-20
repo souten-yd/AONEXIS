@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 
-from app.knowledge import intake, store
+from app.knowledge import access_gate, intake, store
 
 PROTECTED_SHARDS = intake.PROTECTED_SHARDS
 LOCAL_ONLY_AI_USE = intake.LOCAL_ONLY_AI_USE
@@ -33,25 +33,11 @@ class ProtectedLocalOnly(Exception):
 
 
 def _shard_of(doc: dict) -> str:
-    """文書（または断片）の分野。参照（`shard:id`）の接頭辞を先に見る（DB を引かない）。無ければコレクション名から。"""
-    shard = str(doc.get("shard") or "")
-    if not shard:
-        for key in ("ref", "doc_ref", "chunk_ref"):
-            head, sep, _ = str(doc.get(key) or "").partition(":")
-            if sep and head in store.SHARDS:
-                shard = head
-                break
-    if not shard and doc.get("collection"):
-        shard = _collection_shard(str(doc["collection"]))
-    return shard
+    return access_gate.shard_of(doc)
 
 
 def _collection_shard(name: str) -> str:
-    try:
-        ref = store.find_collection(name)
-    except store.KnowledgeError:
-        return ""    # 名前が不正＝存在しない。守る対象ではない
-    return ref.shard if ref is not None else ""
+    return access_gate.collection_shard(name)
 
 
 def is_noesis_vault_shard(shard_id: str) -> bool:
@@ -62,18 +48,8 @@ def is_noesis_vault_shard(shard_id: str) -> bool:
 
 
 def is_protected_doc(doc: dict) -> bool:
-    """この文書を、ローカル LLM 以外へ渡してはならないか。入口（intake）が書いた方針（meta.policy）の protected を読む。
-    方針の無い古い文書・方針と列が食い違う文書は、従来どおり分野・区分から推測する（同じ規則 intake.protected_for。安全側）。
-    分野が分からない文書は ai_use だけで判定する。"""
-    if str(doc.get("ai_use") or "allowed") in LOCAL_ONLY_AI_USE:
-        return True      # 列が外へ出すなと言っているものは、方針が何と言っていても守る（二重の守り）
-    if _shard_of(doc) == "standards":
-        return True      # 規格の分野は方針の値に関係なく常に守る（方針が壊れても漏らさない。2026-11-30 Claude のレビュー）
-    policy = intake.policy_of(doc)
-    if policy is not None:
-        return bool(policy["protected"])
-    # patents の分野は、公開と明示された文書だけ守らない（欠けていたら守る側）
-    return intake.protected_for(_shard_of(doc), str(doc.get("sensitivity") or ""), str(doc.get("ai_use") or "allowed"))
+    """この文書を、ローカル LLM 以外へ渡してはならないか（区分が public 以外）。判定の中身は knowledge/access_gate.classify の 1 か所。"""
+    return access_gate.classify(doc) != "public"
 
 
 # 家の中の道（Noesis）を止める理由になる「秘密」の種類。守る対象はアイデア・案件と規格だけ（2026-11-29 の定義）。
@@ -171,22 +147,10 @@ def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
 
 
 def is_local_endpoint(base_url: str, model: str) -> bool:
-    """接続先が ControlDeck の管理するローカルの LLM か（local-only の契約 require_local_target と同じ判定）。
-    ゲートウェイ宛・cloud: は実エンドポイントへ解決してから見る。解決できない・分からないものは False（守る側）。"""
-    from fastapi import HTTPException
+    """接続先がローカル（この PC・home_lan の手元のノード）か。判定は security/caller_tier の 1 か所。解決できない・分からないものは False（守る側）。"""
+    from app.security import caller_tier
 
-    from app.knowledge import context
-    from app.models_mgmt.runtime_provider import resolve_target
-
-    if str(model or "").startswith("cloud:"):
-        return False
-    try:
-        resolved_url, resolved_model = resolve_target(base_url, model)
-    except HTTPException:
-        return False
-    if str(resolved_model or "").startswith("cloud:"):
-        return False
-    return context.is_local_model(resolved_url, resolved_model)
+    return caller_tier.is_local_target(base_url, model)
 
 
 def require_local_endpoint(base_url: str, model: str) -> None:

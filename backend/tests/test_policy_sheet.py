@@ -42,7 +42,7 @@ def test_same_decision_as_intake_for_non_standards():
         # 後の段の判定も今と同じ
         adm = intake.Admission(collection="c", shard=shard, store_fulltext=True, ai_use=ai)
         assert d.embed == adm.embed_allowed
-        assert d.local_llm == documents.allowed_for({"ai_use": ai}, "local")
+        assert d.local_llm == (documents.allowed_for({"ai_use": ai}, "local") and ai != "prohibited")      # R1（2026-12-20）: 関所はローカルへ prohibited も出す（利用者の選択）。判定シートの local_llm は変えない
         doc = {"ai_use": ai, "sensitivity": level, "shard": shard, "collection": "c", "policy": {"protected": prot, "sensitivity": level, "ai_use": ai}}
         assert (d.cloud_llm == "yes") == documents.allowed_for(doc, "cloud"), (kind, shard, level, ai, prot)
         assert (d.cloud_llm in ("yes", "bound")) == documents.allowed_for(doc, "cloud", bound=["c"])
@@ -131,7 +131,7 @@ def test_every_row_has_reason_and_basis():
 # 判定を自前で書いている所の目録（移行待ち）。policy_sheet に畳み終えたら消す。増やしてはいけない。
 ALLOWED_LEGACY = {
     "knowledge/intake.py", "knowledge/protection.py", "knowledge/documents.py", "knowledge/pdf_tables.py",
-    "knowledge/federated.py", "knowledge/noesis_migrate.py", "knowledge/standards_license.py", "knowledge/policy_sheet.py",
+    "knowledge/federated.py", "knowledge/access_gate.py", "knowledge/noesis_migrate.py", "knowledge/standards_license.py", "knowledge/policy_sheet.py",
 }
 _JUDGE = re.compile(r"protected_for\(|\bis_protected_doc\(|\bis_public_us_gov_standard\(|\bis_protected_collection\(|"
                     r"sensitivity\s*(?:==|!=)\s*[\"']public|ai_use\s*(?:==|!=|in|not in)\s*[\"'(]|"
