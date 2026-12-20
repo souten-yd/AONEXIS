@@ -109,11 +109,30 @@ def state(team: dict, waiting: list[dict] | None = None) -> str:
     return "idle"
 
 
+_ACTIVITY_KINDS = ("progress", "integrate", "delegate", "checks", "resume", "decision", "ask", "answer", "note")
+
+
+def latest_activity(team: dict) -> str:
+    """一番新しい動きの 1 行（進行の行だけ。担い手の報告・引き継ぎは入れない）。会話のカードの 2 行目に出す。"""
+    for row in reversed(team.get("timeline") or []):
+        if isinstance(row, dict) and row.get("kind") in _ACTIVITY_KINDS and row.get("text"):
+            return _short(row["text"], 120)
+    return ""
+
+
+def conversation_id(team: dict) -> str:
+    origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
+    return str(origin.get("conversation_id") or "")
+
+
 def summarize(team: dict, usage: dict | None = None) -> dict:
-    """一覧の 1 行。usage は `leader_mcp.usage_total(team)`（呼び出し側が持っていれば渡す）。"""
+    """一覧の 1 行。usage は `leader_mcp.usage_total(team)`（呼び出し側が持っていれば渡す）。
+    会話のカード（ConversationTeams）も同じ要約を読む: conversation_id・last（最新の動き 1 行）・summary（結果の要約）・
+    can_land・draft（下書きの本文。下書きのときだけ）・tasks の止まった理由は一覧側が持つ。"""
     waiting = attention(team)
     run = team.get("leader_run") if isinstance(team.get("leader_run"), dict) else {}
     result = team.get("result") if isinstance(team.get("result"), dict) else {}
+    draft = team.get("draft") if isinstance(team.get("draft"), dict) else None
     requests = [r for r in team.get("requests") or [] if isinstance(r, dict)]
     usage = usage or {}
     return {
@@ -125,6 +144,9 @@ def summarize(team: dict, usage: dict | None = None) -> dict:
         "started_at": float(run.get("started_at") or 0), "finished_at": float(result.get("finished_at") or 0),
         "tokens": int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
         "cost_usd": float(usage.get("cost_usd") or 0),
+        "conversation_id": conversation_id(team), "last": latest_activity(team),
+        "summary": _short(result.get("summary"), 400), "can_land": bool(result.get("can_land")),
+        "draft": str(draft.get("text") or "")[:20000] if draft else "",
     }
 
 
@@ -134,7 +156,8 @@ def waiting_count(teams: list[dict]) -> dict:
     for team in teams:
         waiting = attention(team)
         if waiting:
-            rows.append({"team_id": team.get("id"), "name": team.get("name"), "kind": waiting[0]["kind"], "count": len(waiting)})
+            rows.append({"team_id": team.get("id"), "name": team.get("name"), "kind": waiting[0]["kind"], "count": len(waiting),
+                         "conversation_id": conversation_id(team)})
     return {"teams": len(rows), "items": rows}
 
 
@@ -162,3 +185,33 @@ def notices(teams: list[dict]) -> list[dict]:
                         "at": float(item.get("at") or team.get("updated_at") or team.get("created_at") or 0)})
             break
     return out
+
+
+# 会話に出す知らせは、人を待つ 5 種（attention）と完了だけ。進行の行・担い手の報告・引き継ぎは会話へ流さない
+KIND_LABEL = {"question": "質問", "stopped": "リーダー停止", "stuck": "仕事の停止", "draft": "下書きの確認待ち", "land": "取り込み待ち"}
+
+
+def conversation_brief(teams: list[dict], conversation: str) -> str:
+    """その会話から頼んだチームの「いま待っている件数と種類」を短い文にする（会話の LLM へ回ごとに差す）。
+    待っているものが無ければ空（LLM へ余計な文を足さない）。チーム 5 つまで。"""
+    if not conversation:
+        return ""
+    lines: list[str] = []
+    for team in teams:
+        if conversation_id(team) != conversation:
+            continue
+        waiting = attention(team)
+        if not waiting:
+            continue
+        counts: dict[str, int] = {}
+        for item in waiting:
+            counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+        kinds = "・".join(f"{KIND_LABEL.get(k, k)} {n}" for k, n in counts.items())
+        lines.append(f"- 「{_short(team.get('name'), 40)}」（{team.get('id')}）: {kinds}")
+        for item in waiting:
+            if item["kind"] == "question":
+                lines.append(f"  - 質問 {item['id']}: {_short(item['text'], 80)}")
+    if not lines:
+        return ""
+    return ("## この会話のチームが利用者の判断を待っています\n" + "\n".join(lines[:12])
+            + "\n利用者が話題にしたら nexarch_team_status で詳しく見て案内する（答えは利用者が言ったときだけ送る）。")

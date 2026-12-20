@@ -127,7 +127,8 @@ class ConversationOut(BaseModel):
 
 def _conv_out(c: Conversation) -> dict:
     return {"id": c.id, "title": c.title, "updated_at": c.updated_at.isoformat() if c.updated_at else "",
-            "archived": c.archived_at is not None, "confidential": c.confidential_at is not None}
+            "archived": c.archived_at is not None, "confidential": c.confidential_at is not None,
+            "code_team": bool(c.code_team)}
 
 
 class ConversationCreate(BaseModel):
@@ -220,6 +221,8 @@ class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     # True でアーカイブ、False で戻す（一覧の左右スワイプ）
     archived: bool | None = None
+    # ＋の Nexarch（AI チームに任せる）の入切。会話に持つので、別の端末で開いても同じ
+    code_team: bool | None = None
 
 
 @router.patch("/conversations/{conv_id}")
@@ -230,8 +233,13 @@ def update_conversation(
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:
         raise HTTPException(status_code=404, detail="会話が見つかりません")
-    if body.title is None and body.archived is None:
+    if body.title is None and body.archived is None and body.code_team is None:
         raise HTTPException(status_code=422, detail="変える項目がありません")
+    action = "chat.conversation.update"
+    if body.code_team is not None:
+        # 入切は更新時刻を変えない（並びを動かさない）
+        conv.code_team = body.code_team
+        action = "chat.conversation.code_team"
     if body.title is not None:
         conv.title = body.title.strip()
         conv.updated_at = utcnow()
@@ -620,8 +628,23 @@ NEXARCH_TEAM_NOTE = (
     "- 止まった・やり直したい仕事は `nexarch_team_status` の tasks（blocked_reason・failed_check）で理由を見て、"
     "`nexarch_team_task`（redo・drop・fix_checks・reassign・stop）で直す。利用者が頼んだことだけ。\n"
     "- 元のブランチへの取り込み・チームを閉じるのは `nexarch_team_finish`。まず confirmed_by_user なしで呼んで内容を利用者に見せ、"
-    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。"
+    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。\n"
+    "- チームの設定（自走度・並列と上限・通知・ローカルだけ・リーダーのモデル・メンバー）は `nexarch_team_settings`、"
+    "役割の担い手は `nexarch_team_roles`。どちらも、まず confirmed_by_user なしで呼んで変わる内容を利用者に見せ、"
+    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。断られたら理由をそのまま伝える（守りは画面と同じ）。\n"
+    "- 利用者の判断を待っているチームがあれば、下に「この会話のチームが利用者の判断を待っています」と出る。話題にしたときに案内する。"
 )
+
+
+def team_waiting_note(conv_id: str) -> str:
+    """この会話のチームが待っている件数と種類（`commander/team_summary.conversation_brief`）。回ごとに差す。無ければ空。"""
+    try:
+        from app.commander import team_summary, teams
+
+        return team_summary.conversation_brief(teams.load_all(), conv_id)
+    except Exception:  # noqa: BLE001 - 読めなくても会話は続ける（知らせが付かないだけ）
+        logger.exception("チームの待ちを読めませんでした")
+        return ""
 
 
 # ---- 添付: chat_attachments.py へ移した（元の名前はここからも使える） ----
@@ -1863,6 +1886,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     lead.append(f"## コードを戻しました\n{note}")
             if params.get("code_team"):
                 lead.append(NEXARCH_TEAM_NOTE)
+                if waiting := await asyncio.to_thread(team_waiting_note, conv_id):
+                    lead.append(waiting)
             if params.get("code_agent") == "plan":
                 lead.append("## プラン\nいまはプランです。ファイルの編集や変更を伴うコマンドはせず、read・grep・glob・"
                             "webfetch で調べ、実装の手順をまとめて利用者の確認を求めてください。")
@@ -3328,6 +3353,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["agent_choice"] = body.agent_choice
     if body.code_team and body.mode == "code":
         user_meta["code_team"] = True
+    if body.mode == "code" and bool(conv.code_team) != bool(body.code_team) and not reuse:
+        conv.code_team = bool(body.code_team)   # ＋の Nexarch の入切は会話に持つ（別の端末でも同じ）
     if body.model_choice:
         user_meta["model_choice"] = body.model_choice
         if body.code_model:

@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-20 Nexarch の全ての制御を AI アシスタントで（feat/nexarch-in-assistant）
+- 利用者「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。基本は AI アシスタントで始めたらそこと同期」。調査は E（Nexarch と AI アシスタントの操作・知らせの洗い出し）。正本は teams.json のまま、画面・道具・カードが同じ関数を呼ぶ（新しい経路は作らない）。
+- 会話のカード（`ConversationTeams.tsx`）: 再開・取り込み（2 段の確認）・閉じる（2 段）・止まった仕事のやり直し/外す を追加。終わったチームでも取り込み・閉じるができる。閉じた状態は 2 行（名前・札・最新の 1 行）。読み取りは一覧の要約（`?summary=true`・ETag/304。待ちがあれば 8 秒・無ければ 20 秒）。要約の `room` に conversation_id・last・summary・can_land・draft を足した。
+- 会話に出す知らせ: 人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）と完了だけ。カードの上に「あなたの判断待ち N 件」（選択肢の質問はその場で答える）。進行の行・担い手の報告・引き継ぎは会話へ流さない。源は `team_summary.attention`。
+- 会話の LLM: `NEXARCH_TEAM_NOTE` に設定・役割の道具の説明を足し、`team_summary.conversation_brief` で待っている件数と種類を回ごとに差す（待ちが無ければ何も差さない）。
+- 道具: `nexarch_team_settings`（設定・リーダー・メンバー。`teams.update_team` 等を呼ぶ・confirmed_by_user の 2 段・断りは画面と同じ）。`nexarch_team_roles` は会話の鍵でも使える（同じ 2 段。司令塔の鍵は確認なし）。担い手の鍵は 404。やり直し・取り下げは `commander/team_actions.py` に 1 本化し、画面 API（`POST /teams/{id}/tasks/{n}/redo|drop`）と道具が共用。
+- ＋の Nexarch の入切は会話に持つ（`conversations.code_team`・alembic d7a3b9e1c4f8・PATCH /chat/conversations/{id}）。端末ごとの localStorage をやめた。
+- 上の行の「判断待ち」の印（`WaitingTeams.tsx`・全チーム横断・`/teams/attention` に conversation_id を足した）。
+- `agent_mcp.py` の古いコメント（取り込みは道具にしない）を直した。route_map に `nx-team-conversation-card` を足し `nx-team-assistant-request` を更新。
+- 試験: `tests/test_nexarch_in_assistant_20261220.py`（13 件）・E2E `assistant-team-conversation.spec.ts`（320/1280px・6 件）。
 ## 2026-12-20 資料の区分をカテゴリごとに設定で変えられるように（feat/access-categories）
 - 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるようにし、一箇所のゲートウェイに集約すること」。資料のカテゴリ（分野・種類・資料集・公開の区分・AI 利用・守る資料か・自分の案件か）→区分（public / protected / patent_idea / license_prohibited）を、表（データ）で持ち、管理者が設定で変える。当てはめは関所 `access_gate.classify` の 1 か所だけ（コードに区分の決め打ちを置かない）。
 - 表: `knowledge/access_rules.json` の `categories`（行 = id・label・when・class・why・basis。上から当て、最初に当たった行が勝つ。最後は条件なしの行・どの行にも当たらなければ protected）。`policy_sheet.ACCESS_CLASS`・`access_class` は廃止し、既定の 14 行（カテゴリの単位。禁止の規格・自分のアイデア・特許の画面の文献・規格・特許のその他・買った本・一般・ニュース・それ以外）へ移した。今までの 4 区分の判定と事実の全組み合わせで同じ区分（試験）。行の一覧は docs/PROTECTED-KNOWLEDGE-ROUTES.md。検査 `validate_categories`（知らない事実・値・区分・id の重なり・最後が条件なしでない→1 つでも問題があれば表ごと既定へ戻す。行だけ落とすと後ろの行で公開に倒す抜けになるため）。資料集の単位の関所 `is_protected_collection` も同じ表（`classify(collection_doc)`）。

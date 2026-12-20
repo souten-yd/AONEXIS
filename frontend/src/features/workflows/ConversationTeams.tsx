@@ -1,58 +1,55 @@
-/** 会話から頼んだ AI チームのカード（CT1・2026-11-29）。
+/** 会話から頼んだ AI チームのカード（CT1・2026-11-29 → 全操作を会話で・2026-12-20）。
  *
- *  利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか、AI チームに依頼するかを選べる。
- *  AI チームを選んだら、AI アシスタントで進捗・結果の説明・質疑・修正依頼ができると良い」。
- *  - 下書き: アシスタントが会話から書いた依頼書を読んで直し、「この内容で任せる」で始める（押すまで走らない）。
- *  - 走っている: 今の進み具合・チームからの質問にその場で答える・チームリーダーへ伝える。
- *  - 終わった: まとめ・「変更を説明して」（会話へ）・「直してほしいこと」（入力欄へ）。取り込みはチームの画面で。
- *  計画は docs/PLAN-nexarch-team.md「2026-11-29 会話からチームへ」。
+ *  利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか、AI チームに依頼するかを選べる」（11/29）
+ *  「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。最終的にはネクサークで設定すれば良いが、
+ *   基本は AI アシスタントで始めたらそこと同期してほしい」（12/20）。
+ *  - 閉じた状態は 2 行（チーム名・状態の札・最新の 1 行）。開くと操作が出る。会話の流れには行を足さない。
+ *  - 人の判断が要る物（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）があるカードを上に並べ、
+ *    閉じた状態にその件の一文と、答えられる物（選択肢のある質問・下書きの「任せる」）のボタンを出す（開かずに済む）。
+ *    全体の件数は上の行の Nexarch の印（WaitingTeams）だけで、会話には束ねの箱を置かない。
+ *    進行の行・担い手の報告・引き継ぎは流さず、カードの最新の 1 行と「Nexarch で開く」に留める。
+ *  - 操作は AI アシスタントの道具と同じ能力: 答える・伝える・止める・再開・やり直す/外す・取り込む・閉じる。
+ *    取り込む・閉じるは道具と同じ 2 段の確認。どれも Nexarch の画面と同じ API（同じ関数）で、正本は teams.json。
+ *  - 読み取りは一覧の要約（ETag・304）。待ちがあるときは短め、無いときは長めの間隔で取り直す。SSE は使わない。
+ *  計画は docs/PLAN-nexarch-team.md「2026-11-29 会話からチームへ」「2026-12-20 AI アシスタントで全ての制御」。
  */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  answerLeaderQuestion, discardTeamDraft, fetchTeams, noteLeader, startTeamDraft, stopLeader, type Team,
+  answerLeaderQuestion, closeTeam, discardTeamDraft, dropTask, fetchTeamsSummary, landTeam, noteLeader, redoTask,
+  resumeLeader, startTeamDraft, stopLeader, type RoomAttention, type Team,
 } from "../../api/commander";
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { IconCommander } from "../../navigation";
 import { TeamWorkChip } from "./workKinds";
 
-/** ＋の Nexarch のトグルの状態（会話ごと・この端末で覚える）。 */
-const TEAM_MODE_KEY = "cd-chat-team-mode";
-export function loadTeamMode(conversationId: string): boolean {
-  try { return Boolean((JSON.parse(localStorage.getItem(TEAM_MODE_KEY) || "{}") as Record<string, boolean>)[conversationId]); }
-  catch { return false; }
-}
-export function saveTeamMode(conversationId: string, on: boolean): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(TEAM_MODE_KEY) || "{}") as Record<string, boolean>;
-    if (on) all[conversationId] = true; else delete all[conversationId];
-    const keys = Object.keys(all).slice(-200);
-    localStorage.setItem(TEAM_MODE_KEY, JSON.stringify(Object.fromEntries(keys.map((k) => [k, true]))));
-  } catch { /* 覚えられなくても、この画面では効く */ }
-}
-
-const RUNNING_KINDS = ["progress", "integrate", "delegate", "checks", "resume", "decision", "ask", "answer", "note"];
+/** 取り直しの間隔（ミリ秒）。待ちがあるとき 8 秒・無いとき 20 秒（要約は ETag で変わらなければ 304）。 */
+export const POLL_WAITING_MS = 8_000;
+export const POLL_QUIET_MS = 20_000;
 
 type Phase = "draft" | "running" | "finished" | "idle";
+const attentionOf = (team: Team): RoomAttention[] => team.room?.attention ?? [];
+const pendingOf = (team: Team) => attentionOf(team).filter((a): a is Extract<RoomAttention, { kind: "question" }> => a.kind === "question");
 
 function phaseOf(team: Team): Phase {
-  if (team.draft) return "draft";
-  const status = team.leader_run?.status;
-  if (status === "running") return "running";
-  if (status) return "finished";
+  const room = team.room;
+  if (attentionOf(team).some((a) => a.kind === "draft") || room?.draft) return "draft";
+  if (room?.leader_status === "running") return "running";
+  if (room?.leader_status) return "finished";
   return "idle";
-}
-
-function lastProgress(team: Team): string {
-  const row = [...(team.timeline ?? [])].reverse().find((r) => RUNNING_KINDS.includes(r.kind));
-  return row?.text ?? "";
 }
 
 const OUTCOME: Record<string, string> = {
   done: "終わりました", blocked: "止まりました（続けられません）", failed: "失敗しました", stopped: "止めました",
 };
+
+const ORDER: RoomAttention["kind"][] = ["question", "stopped", "stuck", "land", "draft"];
+
+function waitSignature(team: Team): string {
+  return attentionOf(team).map((a) => `${a.kind}:${"id" in a ? a.id : "task" in a ? a.task : ""}`).sort().join(",");
+}
 
 export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
   conversationId: string;
@@ -62,33 +59,37 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
   onDraftInput: (text: string) => void;
 }) {
   const { data } = useQuery({
-    queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 15_000, retry: false,
-    enabled: Boolean(conversationId),
+    queryKey: ["commander-teams", "summary"], queryFn: fetchTeamsSummary, retry: false, enabled: Boolean(conversationId),
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => ((query.state.data ?? []).some((t) => t.room?.conversation_id === conversationId && attentionOf(t).length)
+      ? POLL_WAITING_MS : POLL_QUIET_MS),
   });
   const [showAll, setShowAll] = useState(false);
   const show = useToasts((s) => s.show);
-  const mine = (data ?? []).filter((t) => t.origin?.conversation_id === conversationId)
+  const mine = (data ?? []).filter((t) => t.room?.conversation_id === conversationId)
     .sort((a, b) => a.created_at - b.created_at);
-  // 会話を開いている間の出来事（CT2・2026-11-29）: 新しい質問・終わりを知らせ、その札を開く。
+  // 会話を開いている間の出来事: 新しく人を待つ物が出たら知らせ、その札を開く。終わったときも 1 回。
   // 最初に読んだときの状態は知らせない（開き直すたびに鳴らない）。
-  const seen = useRef<Map<string, string> | null>(null);
+  const seen = useRef<Map<string, { phase: Phase; wait: string[] }> | null>(null);
   const [opened, setOpened] = useState<Record<string, number>>({});
-  const signature = mine.map((t) => `${t.id}:${phaseOf(t)}:${(t.questions ?? []).filter((q) => q.answer === null).map((q) => q.id).join(",")}`).join("|");
+  const signature = mine.map((t) => `${t.id}:${phaseOf(t)}:${waitSignature(t)}`).join("|");
   useEffect(() => {
-    const now = new Map(mine.map((t) => [t.id, `${phaseOf(t)}:${(t.questions ?? []).filter((q) => q.answer === null).map((q) => q.id).join(",")}`]));
+    const now = new Map(mine.map((t) => [t.id, { phase: phaseOf(t), wait: waitSignature(t).split(",").filter(Boolean) }]));
     const before = seen.current;
     seen.current = now;
     if (!before) return;
     for (const team of mine) {
       const prev = before.get(team.id);
-      if (prev === undefined) continue;
-      const [prevPhase, prevQs] = prev.split(":");
-      const pending = (team.questions ?? []).filter((q) => q.answer === null && !prevQs.split(",").includes(q.id));
-      if (pending.length) {
-        show(`AI チーム「${team.name}」から質問があります`, "info");
+      if (!prev) continue;
+      const fresh = attentionOf(team).filter((a) => a.kind !== "draft" && !prev.wait.includes(`${a.kind}:${"id" in a ? a.id : "task" in a ? a.task : ""}`));
+      const first = ORDER.map((k) => fresh.find((a) => a.kind === k)).find(Boolean);
+      const text = first?.kind === "question" ? "から質問があります" : first?.kind === "stopped" ? "のチームリーダーが止まりました"
+        : first?.kind === "stuck" ? "の仕事が止まっています" : first?.kind === "land" ? "が終わりました（取り込み待ち）" : "";
+      if (text) {
+        show(`AI チーム「${team.name}」${text}`, "info");
         setOpened((o) => ({ ...o, [team.id]: Date.now() }));
-      } else if (prevPhase === "running" && phaseOf(team) === "finished") {
-        show(`AI チーム「${team.name}」が${team.leader_run?.status === "done" ? "終わりました" : "止まりました"}`, "info");
+      } else if (prev.phase === "running" && phaseOf(team) === "finished") {
+        show(`AI チーム「${team.name}」が${team.room?.leader_status === "done" ? "終わりました" : "止まりました"}`, "info");
         setOpened((o) => ({ ...o, [team.id]: Date.now() }));
       }
     }
@@ -100,7 +101,12 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
   const live = mine.filter((t) => ["draft", "running"].includes(phaseOf(t)));
   const done = mine.filter((t) => !["draft", "running"].includes(phaseOf(t)));
   const shownDone = showAll ? done : done.slice(-1);
-  const hidden = done.length - shownDone.length;
+  // 終わっていても人を待っている（取り込み待ち・止まった）チームは隠さない
+  const needing = done.filter((t) => !shownDone.includes(t) && attentionOf(t).length);
+  // 判断待ちのあるカードを上に（全体の件数は上の行の Nexarch の印だけ。ここでは束ねない）
+  const all = [...shownDone, ...needing, ...live];
+  const shown = [...all.filter((t) => attentionOf(t).length), ...all.filter((t) => !attentionOf(t).length)];
+  const hidden = done.length - shownDone.length - needing.length;
   return (
     <div data-conversation-teams className="mb-2 grid gap-2">
       {hidden > 0 && (
@@ -108,7 +114,7 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
           この会話のチーム ほか {hidden} 件
         </button>
       )}
-      {[...shownDone, ...live].map((team) => (
+      {shown.map((team) => (
         <TeamCard key={team.id} team={team} onAsk={onAsk} onDraftInput={onDraftInput} openAt={opened[team.id] ?? 0} />
       ))}
     </div>
@@ -116,47 +122,96 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
 }
 
 const LINK = "text-xs font-semibold text-accent-700 underline dark:text-accent-300";
+const DANGER = "text-xs font-semibold text-red-600 underline disabled:opacity-50 dark:text-red-400";
+/** 押しやすさ（320px の指）: 小さな文字のリンクでも縦 44px 以上の当たりを持たせる */
+const HIT = "inline-flex min-h-11 items-center";
 
-/** 1 行の札（状態・質問の数・仕事の数）。たたんだ行に出す。 */
+/** 1 行の札（状態・待ちの種類）。たたんだ行に出す。待ちの種類が状態より優先。 */
 function chipOf(team: Team): { text: string; tone: string } {
   const phase = phaseOf(team);
-  const pending = (team.questions ?? []).filter((q) => q.answer === null).length;
+  const waits = attentionOf(team);
+  const amber = "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-100";
+  const red = "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200";
   if (phase === "draft") return { text: "確認待ち", tone: "bg-accent-100 text-accent-800 dark:bg-accent-950/60 dark:text-accent-200" };
-  if (pending) return { text: `質問 ${pending}`, tone: "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-100" };
+  const pending = pendingOf(team).length;
+  if (pending) return { text: `質問 ${pending}`, tone: amber };
+  if (waits.some((a) => a.kind === "stopped")) return { text: "止まった", tone: red };
+  const stuck = waits.filter((a) => a.kind === "stuck").length;
+  if (stuck) return { text: `仕事の停止 ${stuck}`, tone: amber };
+  if (waits.some((a) => a.kind === "land")) return { text: "取り込み待ち", tone: amber };
   if (phase === "running") {
-    const tasks = (team.tasks ?? []).filter((t) => t.status !== "dropped");
-    const done = tasks.filter((t) => t.status === "done").length;
-    return { text: tasks.length ? `進行中 ${done}/${tasks.length}` : "進行中", tone: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100" };
+    const { done, total } = team.room?.progress ?? { done: 0, total: 0 };
+    return { text: total ? `進行中 ${done}/${total}` : "進行中", tone: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100" };
   }
-  const status = team.leader_run?.status;
+  const status = team.room?.leader_status;
   return status === "done"
-    ? { text: team.result?.landed ? "取り込み済み" : "終わった", tone: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100" }
-    : { text: "止まった", tone: "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200" };
+    ? { text: team.room?.landed ? "取り込み済み" : "終わった", tone: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100" }
+    : { text: "止まった", tone: red };
+}
+
+/** たたんだカードの 2 行目: いま一番知りたい 1 行（待ちの内容 → 最新の動き → 結果の要約）。 */
+function secondLine(team: Team): string {
+  const first = ORDER.map((k) => attentionOf(team).find((a) => a.kind === k)).find(Boolean);
+  if (first && first.kind !== "draft" && "text" in first && first.text) return first.text;
+  return team.room?.last || team.room?.summary || "";
 }
 
 function TeamCard({ team, onAsk, onDraftInput, openAt = 0 }: {
   team: Team; onAsk: (text: string) => void; onDraftInput: (text: string) => void;
-  /** 新しい質問・終わりで開いた時刻（変わったら開く） */
+  /** 新しい待ち・終わりで開いた時刻（変わったら開く） */
   openAt?: number;
 }) {
-  // 既定はたたむ（320px で会話が隠れないように）。開閉はこの端末で覚えない（質問・下書きは札で気づける）
+  // 既定はたたむ（320px で会話が隠れないように）。開閉はこの端末で覚えない
   const [open, setOpen] = useState(false);
   useEffect(() => { if (openAt) setOpen(true); }, [openAt]);
   const chip = chipOf(team);
   const phase = phaseOf(team);
+  const waiting = attentionOf(team).some((a) => a.kind !== "draft");
+  const line = secondLine(team);
   return (
-    <section data-conversation-team={team.id} data-team-phase={phase}
-      className={`rounded-2xl border bg-white text-sm shadow-sm dark:bg-zinc-900 ${chip.text.startsWith("質問") ? "border-amber-300 dark:border-amber-700" : phase === "draft" ? "border-accent-300 dark:border-accent-700" : "border-zinc-200 dark:border-zinc-700"}`}>
+    <section data-conversation-team={team.id} data-team-phase={phase} data-team-state={team.room?.state}
+      className={`rounded-2xl border bg-white text-sm shadow-sm dark:bg-zinc-900 ${waiting ? "border-amber-300 dark:border-amber-700" : phase === "draft" ? "border-accent-300 dark:border-accent-700" : "border-zinc-200 dark:border-zinc-700"}`}>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-conversation-team-toggle
-        className="flex min-h-11 w-full items-center gap-2 rounded-2xl px-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40">
-        {phase === "running" && <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent-500" aria-hidden />}
-        <TeamWorkChip icon={<IconCommander />} />
-        <span className="min-w-0 flex-1 truncate font-semibold">{team.name}</span>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${chip.tone}`}>{chip.text}</span>
-        <span className={`shrink-0 text-xs text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden>▾</span>
+        className="block min-h-11 w-full rounded-2xl px-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40">
+        <span className="flex items-center gap-2">
+          {phase === "running" && <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent-500" aria-hidden />}
+          <TeamWorkChip icon={<IconCommander />} />
+          <span className="min-w-0 flex-1 truncate font-semibold">{team.name}</span>
+          <span data-team-chip className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${chip.tone}`}>{chip.text}</span>
+          <span className={`shrink-0 text-xs text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden>▾</span>
+        </span>
+        {!open && line && <span data-team-last className="mt-0.5 block truncate text-xs text-zinc-500 dark:text-zinc-400">{line}</span>}
       </button>
+      {!open && <QuickActions team={team} />}
       {open && <div className="px-3 pb-3"><TeamBody team={team} onAsk={onAsk} onDraftInput={onDraftInput} /></div>}
     </section>
+  );
+}
+
+/** 閉じたままでできる返事: 選択肢のある質問のボタン・下書きの「この内容で任せる」。開かずに済む。 */
+function QuickActions({ team }: { team: Team }) {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const [busy, setBusy] = useState(false);
+  const q = pendingOf(team).find((x) => x.options.length > 0 && x.options.length <= 4);
+  const isDraft = phaseOf(team) === "draft";
+  if (!q && !isDraft) return null;
+  const run = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try { await fn(); show(done); void qc.invalidateQueries({ queryKey: ["commander-teams"] }); }
+    catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); } finally { setBusy(false); }
+  };
+  return (
+    <div data-conversation-team-quick className="flex flex-wrap gap-1.5 px-3 pb-2.5">
+      {q?.options.map((o) => (
+        <button key={o} type="button" disabled={busy} className={secondaryButtonClass} data-team-quick-option
+          onClick={() => void run(() => answerLeaderQuestion(team.id, q.id, o), "答えました")}>{o}</button>
+      ))}
+      {isDraft && (
+        <button type="button" disabled={busy} className={primaryButtonClass} data-team-quick-start
+          onClick={() => void run(() => startTeamDraft(team.id, ""), "AI チームに任せました")}>この内容で任せる</button>
+      )}
+    </div>
   );
 }
 
@@ -175,43 +230,171 @@ function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: str
   const teamLink = `/commander?view=team&team=${encodeURIComponent(team.id)}`;
   const label = `チーム「${team.name}」（${team.id}）`;
   if (phase === "draft") return <DraftCard team={team} busy={busy} act={act} />;
-  const pending = (team.questions ?? []).filter((q) => q.answer === null);
-  const tasks = (team.tasks ?? []).filter((t) => t.status !== "dropped");
-  const doneTasks = tasks.filter((t) => t.status === "done").length;
+  const room = team.room;
+  const waits = attentionOf(team);
+  const status = room?.leader_status ?? "";
+  const stopped = waits.find((a) => a.kind === "stopped");
+  const stuck = waits.filter((a): a is Extract<RoomAttention, { kind: "stuck" }> => a.kind === "stuck");
+  const land = waits.find((a): a is Extract<RoomAttention, { kind: "land" }> => a.kind === "land");
+  const [noting, setNoting] = useState(false);
+  const canResume = phase !== "running" && ["failed", "blocked", "stopped"].includes(status);
   return (
     <div data-conversation-team-body>
       <p className="text-xs text-zinc-600 dark:text-zinc-300" role="status">
         {phase === "running"
-          ? <>進めています{tasks.length ? `・仕事 ${doneTasks}/${tasks.length} 済み` : ""}{lastProgress(team) ? `・${lastProgress(team).slice(0, 120)}` : ""}</>
-          : OUTCOME[team.leader_run?.status ?? ""] ?? "止まっています"}
+          ? <>進めています{room?.progress.total ? `・仕事 ${room.progress.done}/${room.progress.total} 済み` : ""}{room?.last ? `・${room.last}` : ""}</>
+          : OUTCOME[status] ?? "止まっています"}
       </p>
-      {phase === "finished" && team.result?.summary && (
-        <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-xs text-zinc-700 dark:text-zinc-200">{team.result.summary}</p>
+      {phase === "finished" && room?.summary && (
+        <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-xs text-zinc-700 dark:text-zinc-200">{room.summary}</p>
       )}
-      {pending.map((q) => <QuestionRow key={q.id} team={team} questionId={q.id} question={q.question} options={q.options ?? []} />)}
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      {pendingOf(team).map((q) => <QuestionRow key={q.id} team={team} questionId={q.id} question={q.text} options={q.options} />)}
+      {stopped && stopped.kind === "stopped" && (
+        <div data-conversation-team-stopped className="mt-2 rounded-xl bg-red-50 p-2 text-xs dark:bg-red-950/40">
+          <p className="font-semibold text-red-800 dark:text-red-200">チームリーダーが止まりました</p>
+          {stopped.text && <p className="mt-0.5 whitespace-pre-wrap break-words">{stopped.text}</p>}
+        </div>
+      )}
+      {stuck.map((s) => <StuckRow key={s.task} team={team} item={s} />)}
+      {land && <LandRow team={team} item={land} />}
+      <div className="relative mt-1 flex flex-wrap items-center gap-x-3 gap-y-0">
         {phase === "running" ? (
-          <>
-            <button type="button" className={LINK} onClick={() => onAsk(`${label}の進み具合を説明してください。`)}>進み具合を説明して</button>
-            <NoteButton team={team} />
-            <button type="button" disabled={busy} className="text-xs font-semibold text-red-600 underline disabled:opacity-50 dark:text-red-400"
-              onClick={() => void act(() => stopLeader(team.id), "チームを止めました")}>止める</button>
-          </>
+          <button type="button" disabled={busy} className={`${DANGER} ${HIT}`}
+            onClick={() => void act(() => stopLeader(team.id), "チームを止めました")}>止める</button>
         ) : (
           <>
-            <button type="button" className={LINK} onClick={() => onAsk(`${label}の結果と、何を変えたか（変更したファイルと要点）を説明してください。`)}>変更を説明して</button>
-            <button type="button" className={LINK} onClick={() => onDraftInput(`${label}に、続けて直してほしいこと: `)}>直してほしいこと</button>
-            {!team.result?.landed && <Link to={teamLink} className={LINK}>チームの画面で取り込む</Link>}
+            {canResume && <button type="button" disabled={busy} className={`${LINK} ${HIT}`} data-team-resume
+              onClick={() => void act(() => resumeLeader(team.id), "続きから進めます")}>再開</button>}
+            {!room?.landed && <CloseButton team={team} />}
           </>
         )}
-        <Link to={teamLink} className={`${LINK} ml-auto`}>チームの画面</Link>
+        <MoreMenu items={phase === "running"
+          ? [{ label: "進み具合を説明して", run: () => onAsk(`${label}の進み具合を説明してください。`) },
+             { label: "チームリーダーに伝える", run: () => setNoting(true) }]
+          : [{ label: "変更を説明して", run: () => onAsk(`${label}の結果と、何を変えたか（変更したファイルと要点）を説明してください。`) },
+             { label: "直してほしいこと", run: () => onDraftInput(`${label}に、続けて直してほしいこと: `) }]} />
+        <Link to={teamLink} className={`${LINK} ${HIT} ml-auto`}>Nexarch で開く</Link>
+      </div>
+      {noting && phase === "running" && <NoteInput team={team} onClose={() => setNoting(false)} />}
+    </div>
+  );
+}
+
+/** 説明・伝言などの副の操作をまとめる「…」のメニュー（主な操作を前に出すため）。 */
+function MoreMenu({ items }: { items: { label: string; run: () => void }[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="inline-block">
+      <button type="button" aria-label="そのほかの操作" aria-expanded={open} aria-haspopup="menu" data-team-more
+        className="grid min-h-11 min-w-11 place-items-center rounded-lg text-base font-bold text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+        onClick={() => setOpen((v) => !v)}>…</button>
+      {open && (
+        <div role="menu" className="absolute left-0 top-full z-20 mt-1 w-56 max-w-full rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+          {items.map((it) => (
+            <button key={it.label} type="button" role="menuitem" className="block min-h-11 w-full rounded-lg px-3 text-left text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              onClick={() => { setOpen(false); it.run(); }}>{it.label}</button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** 2 段の確認つきのボタン（道具の confirmed_by_user と同じ。1 回目は内容を見せるだけで何も変えない）。 */
+function Confirm({ trigger, title, detail, confirmLabel, danger, disabled, onConfirm, testId }: {
+  trigger: string; title: string; detail?: string; confirmLabel: string; danger?: boolean; disabled?: boolean;
+  onConfirm: () => Promise<void>; testId: string;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!asking) {
+    return <button type="button" disabled={disabled} className={`${danger ? DANGER : LINK} ${HIT}`} data-team-confirm={testId}
+      onClick={() => setAsking(true)}>{trigger}</button>;
+  }
+  return (
+    <div className="mt-1 w-full rounded-xl bg-zinc-100 p-2 text-xs dark:bg-zinc-800" data-team-confirm-panel={testId} role="alertdialog" aria-label={title}>
+      <p className="font-semibold">{title}</p>
+      {detail && <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-600 dark:text-zinc-300">{detail}</p>}
+      <div className="mt-1.5 flex justify-end gap-2">
+        <button type="button" disabled={busy} className={secondaryButtonClass} onClick={() => setAsking(false)}>やめる</button>
+        <button type="button" disabled={busy} className={primaryButtonClass} data-team-confirm-go={testId}
+          onClick={() => { setBusy(true); void onConfirm().then(() => setAsking(false), () => undefined).finally(() => setBusy(false)); }}>{confirmLabel}</button>
       </div>
     </div>
   );
 }
 
+function useTeamAction() {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  return async (fn: () => Promise<unknown>, done: string) => {
+    try { await fn(); show(done); void qc.invalidateQueries({ queryKey: ["commander-teams"] }); }
+    catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); throw e; }
+  };
+}
+
+function LandRow({ team, item }: { team: Team; item: Extract<RoomAttention, { kind: "land" }> }) {
+  const run = useTeamAction();
+  const checks = item.checks === "passed" ? "確認は通っています" : item.checks ? `確認の結果: ${item.checks}` : "確認はまだです";
+  return (
+    <div data-conversation-team-land className="mt-2 rounded-xl bg-amber-50 p-2 dark:bg-amber-950/40">
+      <p className="text-xs font-semibold text-amber-900 dark:text-amber-100">取り込み待ち</p>
+      <p className="mt-0.5 text-xs">{item.changes} 件の変更・{checks}</p>
+      <Confirm trigger="取り込む" title="元のブランチへ取り込みます" confirmLabel="取り込む" testId="land"
+        detail={`${item.changes} 件の変更が元のブランチへ入ります。${checks}。`}
+        onConfirm={() => run(() => landTeam(team.id), "取り込みました")} />
+    </div>
+  );
+}
+
+function CloseButton({ team }: { team: Team }) {
+  const run = useTeamAction();
+  return (
+    <Confirm trigger="閉じる" title="チームを完了にして閉じます" confirmLabel="閉じる" testId="close"
+      detail="残った仕事は取り下げになります。取り込みはしません（取り込みは別に行います）。"
+      onConfirm={() => run(() => closeTeam(team.id), "チームを閉じました")} />
+  );
+}
+
+function StuckRow({ team, item }: { team: Team; item: Extract<RoomAttention, { kind: "stuck" }> }) {
+  const run = useTeamAction();
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
+  const wrap = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try { await run(fn, done); setAsking(false); } catch { /* run が知らせる */ } finally { setBusy(false); }
+  };
+  const teamLink = `/commander?view=team&team=${encodeURIComponent(team.id)}`;
+  return (
+    <div data-conversation-team-stuck={item.task} className="mt-2 rounded-xl bg-amber-50 p-2 text-xs dark:bg-amber-950/40">
+      <p className="font-semibold text-amber-900 dark:text-amber-100">仕事 #{item.task} が止まっています</p>
+      <p className="mt-0.5 break-words">{item.text}{item.reason === "no_handoff" ? "（引き継ぎ先がありません）" : ""}</p>
+      {asking ? (
+        <div className="mt-1.5 flex gap-1.5">
+          <label htmlFor={`redo-${team.id}-${item.task}`} className="sr-only">やり直しの指示</label>
+          <input id={`redo-${team.id}-${item.task}`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} autoFocus
+            placeholder="直してほしい点（空なら「もう一度」）" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs dark:border-zinc-600 dark:bg-zinc-950" />
+          <button type="button" disabled={busy} className={primaryButtonClass}
+            onClick={() => void wrap(() => redoTask(team.id, item.task, note.trim() || "もう一度やり直してください"), "やり直しを頼みました")}>頼む</button>
+          <button type="button" className={secondaryButtonClass} onClick={() => setAsking(false)}>やめる</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-3">
+          {item.reason === "no_handoff"
+            ? <Link to={teamLink} className={`${LINK} ${HIT}`}>担い手を選ぶ（Nexarch）</Link>
+            : <button type="button" disabled={busy} className={`${LINK} ${HIT}`} data-team-redo onClick={() => setAsking(true)}>やり直す</button>}
+          <Confirm trigger="外す" title={`仕事 #${item.task} を取り下げます`} confirmLabel="外す" danger testId={`drop-${item.task}`}
+            detail="取り下げた仕事は段の数と警告から外れます。"
+            onConfirm={() => run(() => dropTask(team.id, item.task, "会話から取り下げ"), "取り下げました")} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DraftCard({ team, busy, act }: { team: Team; busy: boolean; act: (fn: () => Promise<unknown>, done: string) => Promise<void> }) {
-  const original = team.draft?.text ?? "";
+  const original = team.room?.draft ?? "";
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(original);
   const edited = text.trim() !== original.trim();
@@ -231,11 +414,11 @@ function DraftCard({ team, busy, act }: { team: Team; busy: boolean; act: (fn: (
           data-team-draft-text>
           {text.split("\n").map((line, i) => line.startsWith("## ")
             ? <p key={i} className="mt-1.5 font-semibold first:mt-0">{line.slice(3)}</p>
-            : <p key={i} className="whitespace-pre-wrap">{line || "\u00a0"}</p>)}
+            : <p key={i} className="whitespace-pre-wrap">{line || " "}</p>)}
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        <button type="button" disabled={busy} className="mr-auto text-xs font-semibold text-zinc-600 underline dark:text-zinc-300"
+        <button type="button" disabled={busy} className="mr-auto min-h-11 text-xs font-semibold text-zinc-600 underline dark:text-zinc-300"
           onClick={() => setEditing((v) => !v)}>{editing ? "直し終える" : "直す"}</button>
         <button type="button" disabled={busy} className={secondaryButtonClass}
           onClick={() => void act(() => discardTeamDraft(team.id), "依頼をやめました")}>やめる</button>
@@ -283,26 +466,24 @@ function QuestionRow({ team, questionId, question, options }: { team: Team; ques
   );
 }
 
-function NoteButton({ team }: { team: Team }) {
+function NoteInput({ team, onClose }: { team: Team; onClose: () => void }) {
   const show = useToasts((s) => s.show);
-  const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!open) return <button type="button" className={LINK} onClick={() => setOpen(true)}>チームリーダーに伝える</button>;
   const send = async () => {
     if (!text.trim()) return;
     setBusy(true);
-    try { await noteLeader(team.id, text.trim()); show("チームリーダーへ伝えました"); setText(""); setOpen(false); }
+    try { await noteLeader(team.id, text.trim()); show("チームリーダーへ伝えました"); setText(""); onClose(); }
     catch (e) { show(e instanceof Error ? e.message : "伝えられませんでした", "error"); } finally { setBusy(false); }
   };
   return (
-    <div className="flex w-full gap-1.5" data-conversation-team-note>
+    <div className="mt-1 flex w-full gap-1.5" data-conversation-team-note>
       <label htmlFor={`note-${team.id}`} className="sr-only">チームリーダーに伝える</label>
       <input id={`note-${team.id}`} value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} autoFocus
         placeholder="指示・直してほしい点" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs dark:border-zinc-600 dark:bg-zinc-950"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void send(); }} />
       <button type="button" disabled={busy || !text.trim()} onClick={() => void send()} className={primaryButtonClass}>伝える</button>
-      <button type="button" onClick={() => setOpen(false)} className={secondaryButtonClass}>やめる</button>
+      <button type="button" onClick={onClose} className={secondaryButtonClass}>やめる</button>
     </div>
   );
 }

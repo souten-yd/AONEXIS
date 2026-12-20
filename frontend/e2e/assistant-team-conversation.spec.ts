@@ -3,6 +3,8 @@
 //       - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。
 //       - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。
 //       ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。
+//       2026-12-20: 全操作を会話で（再開・取り込み・閉じる・止まった仕事のやり直し/外す）。取り込み・閉じるは 2 段の確認。
+//       人を待つ 5 種だけをカードの上の「あなたの判断待ち」に出す。読み取りは一覧の要約（room）。入切（code_team）は会話に持つ。
 // 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。
 //       AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
 import { expect, test, type Page } from "@playwright/test";
@@ -16,19 +18,30 @@ const msg = (id: string, role: "user" | "assistant", content: string, meta: Reco
   created_at: "2026-11-29T00:00:00Z",
 });
 
-const base = { members: [], tasks: [], timeline: [], questions: [], created_at: 1 };
-const DRAFT = { ...base, id: "t0000000a", name: "ログインを作る", origin: { conversation_id: "tc1" },
-  draft: { text: "## 目的\nログインを作る\n\n## 受け入れ条件\npytest が通る", at: 1 } };
-const RUNNING = { ...base, id: "t0000000b", name: "検索を速くする", created_at: 2, origin: { conversation_id: "tc1" },
-  leader_run: { status: "running" },
+const room = (extra: Record<string, unknown>) => ({
+  state: "running", attention: [], phase: "implement", progress: { done: 0, total: 0 }, active: 0, leader_status: "", outcome: "",
+  landed: false, request: "", started_at: 1, finished_at: 0, tokens: 0, cost_usd: 0, conversation_id: "tc1", last: "", summary: "",
+  can_land: false, draft: "", ...extra,
+});
+const base = { tasks: [], created_at: 1 };
+const DRAFT = { ...base, id: "t0000000a", name: "ログインを作る", room: room({
+  state: "attention", leader_status: "", attention: [{ kind: "draft", conversation_id: "tc1" }],
+  draft: "## 目的\nログインを作る\n\n## 受け入れ条件\npytest が通る" }) };
+const RUNNING = { ...base, id: "t0000000b", name: "検索を速くする", created_at: 2,
   tasks: [{ id: 1, title: "a", status: "done" }, { id: 2, title: "b", status: "doing" }],
-  timeline: [{ at: 1, kind: "integrate", text: "仕事 #1 を統合しました" }],
-  questions: [{ id: "q1", question: "索引はどれにしますか", options: ["FTS5", "trigram"], asked_at: 1, answer: null, answered_at: null }] };
-const DONE = { ...base, id: "t0000000c", name: "画面を直す", created_at: 0, origin: { conversation_id: "tc1" },
-  leader_run: { status: "done" }, result: { summary: "画面のはみ出しを直しました。試験 12 件合格。", landed: false } };
-const OTHER = { ...DONE, id: "t0000000d", name: "別の会話", origin: { conversation_id: "zz" } };
+  room: room({ state: "attention", leader_status: "running", progress: { done: 1, total: 2 }, last: "仕事 #1 を統合しました",
+    attention: [{ kind: "question", id: "q1", text: "索引はどれにしますか", options: ["FTS5", "trigram"], at: 1 }] }) };
+const DONE = { ...base, id: "t0000000c", name: "画面を直す", created_at: 0, room: room({
+  state: "attention", leader_status: "done", summary: "画面のはみ出しを直しました。試験 12 件合格。", can_land: true,
+  attention: [{ kind: "land", text: "画面のはみ出しを直しました", changes: 3, checks: "passed" }] }) };
+const STUCK = { ...base, id: "t0000000e", name: "検索の索引", created_at: 3, tasks: [{ id: 7, title: "索引を作る", status: "blocked" }],
+  room: room({ state: "attention", leader_status: "running", last: "仕事 #7 が止まりました",
+    attention: [{ kind: "stuck", task: 7, text: "索引を作る", reason: "blocked" }] }) };
+const STOPPED = { ...base, id: "t0000000f", name: "夜の集計", created_at: 4, room: room({
+  state: "attention", leader_status: "failed", attention: [{ kind: "stopped", status: "failed", text: "担い手が全部上限です" }] }) };
+const OTHER = { ...DONE, id: "t0000000d", name: "別の会話", room: { ...DONE.room, conversation_id: "zz" } };
 
-async function openAssistant(page: Page) {
+async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
   const calls: { url: string; body: unknown }[] = [];
   const sent: string[] = [];
   await page.route(/\/api\/v1\/meta$/, async (route) => {
@@ -48,7 +61,7 @@ async function openAssistant(page: Page) {
       return route.fulfill({ status: 503, json: { detail: "E2E では送らない" } });
     }
     return route.fulfill({ json: {
-      conversation: { id: "tc1", title: "チームに頼む" },
+      conversation: { id: "tc1", title: "チームに頼む", code_team: opts.codeTeam ?? false },
       messages: [msg("u1", "user", "ログインを作りたい"), msg("a1", "assistant", "依頼書の下書きを作りました。", { mode: "code", project_path: REPO, agent: "build" })],
     } });
   });
@@ -58,9 +71,17 @@ async function openAssistant(page: Page) {
   });
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/queue$/, (route) =>
     route.fulfill({ json: { items: [], generating_message_id: null, held: false } }));
-  const board = { teams: [DRAFT, RUNNING, DONE, OTHER] as Record<string, unknown>[] };
-  await page.route(/\/api\/v1\/commander\/teams$/, (route) => route.fulfill({ json: board }));
-  await page.route(/\/api\/v1\/commander\/teams\/t\w+\/(draft\/start|draft|questions\/q1\/answer)$/, (route) => {
+  const board = { teams: [DRAFT, RUNNING, DONE, STUCK, STOPPED, OTHER] as Record<string, unknown>[] };
+  await page.route(/\/api\/v1\/commander\/teams\?summary=true$/, (route) => route.fulfill({ json: board }));
+  await page.route(/\/api\/v1\/commander\/teams\/attention$/, (route) => route.fulfill({ json: {
+    teams: 2, items: [{ team_id: "t0000000b", name: "検索を速くする", kind: "question", count: 1, conversation_id: "tc1" },
+      { team_id: "t0000000x", name: "別の会話の件", kind: "land", count: 1, conversation_id: "zz" }] } }));
+  await page.route(/\/api\/v1\/chat\/conversations\/tc1$/, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    calls.push({ url: `conversation:${route.request().method()}`, body: route.request().postDataJSON() });
+    return route.fulfill({ json: { id: "tc1", title: "チームに頼む", code_team: true } });
+  });
+  await page.route(/\/api\/v1\/commander\/teams\/t\w+\/(draft\/start|draft|questions\/q1\/answer|leader\/land|leader\/resume|close|tasks\/\d+\/(redo|drop))$/, (route) => {
     calls.push({ url: route.request().url().replace(/^.*\/teams\//, ""), body: route.request().postDataJSON() });
     return route.fulfill({ json: { ok: true } });
   });
@@ -71,22 +92,37 @@ async function openAssistant(page: Page) {
 }
 
 for (const width of [320, 1280]) {
-  test(`会話のチームのカード: 下書き・走っている・終わった（${width}px）`, async ({ page, context }) => {
+  test(`会話のチームのカード: 判断待ち・下書き・質問・取り込み・止まった仕事（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E 資格情報がありません");
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
     const { calls } = await openAssistant(page);
     const teams = page.locator("[data-conversation-teams]");
     await expect(teams).toBeVisible();
-    await expect(page.locator("[data-conversation-team]")).toHaveCount(3);              // 別の会話のチームは出さない
+    await expect(page.locator("[data-conversation-team]")).toHaveCount(5);              // 別の会話のチームは出さない
     await expect(page.locator('[data-conversation-team="t0000000d"]')).toHaveCount(0);
 
-    // たたんだ 1 行に札（下書き・質問・終わった）。会話を隠さない
+    // 判断待ちを束ねる箱は置かない（件数は上の行の Nexarch の印だけ）。判断待ちのあるカードが上に並ぶ
+    await expect(page.locator("[data-conversation-waiting]")).toHaveCount(0);
+    const order = await page.locator("[data-conversation-team]").evaluateAll((els) => els.map((e) => e.getAttribute("data-conversation-team")));
+    expect(order.slice(0, 5).sort()).toEqual(["t0000000a", "t0000000b", "t0000000c", "t0000000e", "t0000000f"]);
+    // 選択肢の質問・下書きの「任せる」は、カードを開かずその場で答えられる
+    const quick = page.locator('[data-conversation-team="t0000000b"] [data-team-quick-option]');
+    await expect(quick).toHaveCount(2);
+    await quick.filter({ hasText: "trigram" }).click();
+    await expect.poll(() => calls.find((c) => c.url.endsWith("questions/q1/answer"))?.body).toEqual({ answer: "trigram" });
+    await expect(page.locator('[data-conversation-team="t0000000a"] [data-team-quick-start]')).toBeVisible();
+
+    // たたんだ行: 札（確認待ち・質問・取り込み待ち・仕事の停止・止まった）＋ 2 行目に最新の 1 行
     await expect(page.locator('[data-conversation-team="t0000000a"]')).toContainText("確認待ち");
     await expect(page.locator('[data-conversation-team="t0000000b"]')).toContainText("質問 1");
-    await expect(page.locator('[data-conversation-team="t0000000c"]')).toContainText("終わった");
+    await expect(page.locator('[data-conversation-team="t0000000b"] [data-team-last]')).toHaveText("索引はどれにしますか");
+    await expect(page.locator('[data-conversation-team="t0000000c"] [data-team-chip]')).toHaveText("取り込み待ち");
+    await expect(page.locator('[data-conversation-team="t0000000e"] [data-team-chip]')).toHaveText("仕事の停止 1");
+    await expect(page.locator('[data-conversation-team="t0000000f"] [data-team-chip]')).toHaveText("止まった");
     await expect(page.locator("[data-conversation-team-body]")).toHaveCount(0);
     await expect(page.getByText("依頼書の下書きを作りました。")).toBeVisible();
+    await expect(page.getByText("答えました")).toHaveCount(0, { timeout: 8000 });   // トーストは 1 つだけ・消えてから撮る
     await page.screenshot({ path: `test-results/assistant-team-rows-${width}.png`, fullPage: false });
 
     // 下書き: 開く → 読む → 直す → 直した文で任せる
@@ -100,23 +136,84 @@ for (const width of [320, 1280]) {
     await draft.getByRole("button", { name: "この内容で任せる" }).click();
     await expect.poll(() => calls.find((c) => c.url.endsWith("draft/start"))?.body).toEqual({ text: "## 目的\nログインを作る（メールで）" });
 
-    // 走っている: 質問に選択肢で答える
+    // 走っている: 開くと進み・最新の動き・質問。選択肢で答える
     const running = page.locator('[data-conversation-team="t0000000b"]');
     await running.locator("[data-conversation-team-toggle]").click();
     await expect(running).toContainText("仕事 1/2 済み");
-    await expect(running).toContainText("索引はどれにしますか");
+    await expect(running).toContainText("仕事 #1 を統合しました");
     await running.getByRole("button", { name: "FTS5" }).click();
-    await expect.poll(() => calls.find((c) => c.url.endsWith("questions/q1/answer"))?.body).toEqual({ answer: "FTS5" });
+    await expect.poll(() => calls.filter((c) => c.url.endsWith("questions/q1/answer")).at(-1)?.body).toEqual({ answer: "FTS5" });
 
-    // 終わった: まとめ・直してほしいことは入力欄へ・チームの画面へのリンク
+    // 終わった: まとめ・取り込みは 2 段の確認（1 回目は何も送らない）・閉じるも同じ
     const done = page.locator('[data-conversation-team="t0000000c"]');
     await done.locator("[data-conversation-team-toggle]").click();
     await expect(done).toContainText("画面のはみ出しを直しました");
-    await expect(done.getByRole("link", { name: "チームの画面で取り込む" })).toHaveAttribute("href", /view=team&team=t0000000c/);
-    await done.getByRole("button", { name: "直してほしいこと" }).click();
+    await expect(done.getByRole("link", { name: "Nexarch で開く" })).toHaveAttribute("href", /view=team&team=t0000000c/);
+    await done.getByRole("button", { name: "取り込む" }).first().click();
+    await expect(done.locator('[data-team-confirm-panel="land"]')).toContainText("3 件の変更が元のブランチへ入ります");
+    expect(calls.find((c) => c.url.endsWith("leader/land"))).toBeUndefined();
+    await page.screenshot({ path: `test-results/assistant-team-land-confirm-${width}.png`, fullPage: false });
+    await done.locator('[data-team-confirm-go="land"]').click();
+    await expect.poll(() => calls.some((c) => c.url.endsWith("leader/land"))).toBe(true);
+    await done.getByRole("button", { name: "閉じる" }).click();
+    expect(calls.find((c) => c.url.endsWith("/close"))).toBeUndefined();
+    await done.locator('[data-team-confirm-go="close"]').click();
+    await expect.poll(() => calls.some((c) => c.url.endsWith("/close"))).toBe(true);
+    await done.locator("[data-team-more]").click();
+    await done.getByRole("menuitem", { name: "直してほしいこと" }).click();
     await expect(page.locator("textarea").last()).toHaveValue(/チーム「画面を直す」（t0000000c）に、続けて直してほしいこと: /);
+
+    // 止まった仕事: 指示つきでやり直す・外す（2 段）
+    const stuck = page.locator('[data-conversation-team="t0000000e"]');
+    await stuck.locator("[data-conversation-team-toggle]").click();
+    await stuck.locator("[data-team-redo]").click();
+    await stuck.getByLabel("やり直しの指示").fill("索引を FTS5 で");
+    await stuck.getByRole("button", { name: "頼む" }).click();
+    await expect.poll(() => calls.find((c) => c.url.endsWith("tasks/7/redo"))?.body).toEqual({ note: "索引を FTS5 で" });
+    await stuck.getByRole("button", { name: "外す" }).first().click();
+    expect(calls.find((c) => c.url.endsWith("tasks/7/drop"))).toBeUndefined();
+    await stuck.locator('[data-team-confirm-go="drop-7"]').click();
+    await expect.poll(() => calls.some((c) => c.url.endsWith("tasks/7/drop"))).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+    // リーダーが止まった: 理由と「再開」
+    const stopped = page.locator('[data-conversation-team="t0000000f"]');
+    await stopped.locator("[data-conversation-team-toggle]").click();
+    await expect(stopped).toContainText("担い手が全部上限です");
+    await stopped.locator("[data-team-resume]").click();
+    await expect.poll(() => calls.some((c) => c.url.endsWith("leader/resume"))).toBe(true);
+    await stopped.locator("[data-team-more]").click();
+    await teams.screenshot({ path: `test-results/assistant-team-open-${width}.png` });
+    await page.screenshot({ path: `test-results/assistant-team-open-view-${width}.png` });
   });
 }
+
+// 目的: 全チーム横断の「判断待ち」の印（上の行・目立たない）。押すと一覧、会話があればその会話へ。
+// 根拠: 2026-12-20 利用者「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で」（調査 E の抜け 9）。
+test("上の行の判断待ちの印は全チーム横断で、別の会話へ移れる（390px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E 資格情報がありません");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await establishSession(page, context);
+  await openAssistant(page);
+  const mark = page.locator("[data-waiting-teams] button").first();
+  await expect(mark).toHaveAttribute("aria-label", "判断待ち 2 チーム");
+  await mark.click();
+  await expect(page.locator('[data-waiting-team="t0000000b"]')).toContainText("この会話");
+  await expect(page.locator('[data-waiting-team="t0000000x"]')).toContainText("会話へ");
+  await page.screenshot({ path: "test-results/assistant-waiting-teams-390.png" });
+});
+
+// 目的: ＋の Nexarch の入切は会話に持つ（別の端末で開いても同じ）。サーバーの値で入っている状態になり、切ると PATCH で保存する。
+test("＋の Nexarch の入切は会話に保存される（390px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E 資格情報がありません");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await establishSession(page, context);
+  const { calls } = await openAssistant(page, { codeTeam: true });
+  const pill = page.locator('[data-composer-pill="nexarch"]');
+  await expect(pill).toBeVisible();                       // この端末で入れていなくても、会話の値で入っている
+  await pill.getByRole("button").click();
+  await expect.poll(() => calls.find((c) => c.url === "conversation:PATCH")?.body).toEqual({ code_team: false });
+});
 
 // 目的: ＋の中の Nexarch のトグル（アイコンのボタン）が AI チームの入口。入れると入力欄に Nexarch の印が出て、
 //       送る発言に code_team が付く（サーバーは「自分で書き換えず、依頼書の下書きを作る」指示を付ける）。印を押すと切れる。
@@ -155,10 +252,10 @@ test("＋の Nexarch のトグルで AI チームに任せる（390px）", async
 // 根拠: 2026-11-29 利用者「AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑ができると良い」。
 test("会話を開いている間の新しい質問で知らせて札を開く（390px）", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E 資格情報がありません");
-  test.setTimeout(75_000);
+  test.setTimeout(100_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
-  const quiet = { ...RUNNING, questions: [] };
+  const quiet = { ...RUNNING, room: { ...RUNNING.room, state: "running", attention: [] } };
   const { board } = await openAssistant(page);
   board.teams = [quiet];
   await page.reload();
@@ -166,8 +263,8 @@ test("会話を開いている間の新しい質問で知らせて札を開く�
   await expect(card).toContainText("進行中 1/2");
   await expect(card.locator("[data-conversation-team-body]")).toHaveCount(0);
   board.teams = [{ ...RUNNING }];                                   // 次の読み直しで質問が来る
-  // 読み直しは 15 秒おき（ConversationTeams の refetchInterval。#781 で 10 秒から延びた）。その 1 周より長く待つ。
-  await expect(page.getByText("AI チーム「検索を速くする」から質問があります")).toBeVisible({ timeout: 25_000 });
+  // 読み直しは、待ちが無いとき 20 秒おき・あるとき 8 秒おき（ConversationTeams の POLL_QUIET_MS）。その 1 周より長く待つ。
+  await expect(page.getByText("AI チーム「検索を速くする」から質問があります")).toBeVisible({ timeout: 35_000 });
   await expect(card.locator("[data-conversation-team-body]")).toBeVisible();
   await expect(card).toContainText("索引はどれにしますか");
 });
