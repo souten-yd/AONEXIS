@@ -4,6 +4,7 @@ from __future__ import annotations
 import signal
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -29,6 +30,8 @@ class SignalOrigin:
 class HostPlatform:
     name = "unknown"
     has_login_services = False       # ログインと一緒に起動する常駐（login_service*）を扱えるか
+    gpu_api = ""                     # OS が決まれば決まる GPU の使い方（macOS の Metal）。Linux は機械ごとに調べる
+    ram_dir: Path | None = None      # 中身が RAM に載る置き場所。無い OS では None（SSD へ代わりに書かない）
     default_shell = "/bin/bash"      # 設定 terminal.shell が無いときのターミナルのシェル
 
     def memory(self) -> Memory | None:
@@ -82,6 +85,14 @@ class HostPlatform:
     def wait_signal(self, signals: frozenset[int]) -> SignalOrigin:
         """block 済みの合図を 1 つ待つ。"""
         return SignalOrigin(signo=int(signal.sigwait(signals)))
+
+    def model_dir(self, data: Path) -> Path | None:
+        """モデルのファイルを置く決まった場所（data は ControlDeck のデータの場所）。専用のドライブを設定で選ぶ OS では None。"""
+        return None
+
+    def unit_dir(self) -> Path:
+        """常駐の指示書（systemd の書き方）を置く場所。"""
+        return Path.home() / ".config" / "systemd" / "user"
 
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         """常駐の操作（引数は systemctl と同じ。user=False は機械全体の常駐）。管理の仕組みが無ければ失敗の結果を返し、例外にしない。"""

@@ -39,7 +39,7 @@ export const RELOAD_SECONDS: Record<string, string> = {
 };
 export interface RuntimePolicy {
   selected_runtime: LocalRuntime;
-  selected_backend: "rocm" | "vulkan" | "";
+  selected_backend: "rocm" | "vulkan" | "metal" | "";
   coexistence: "exclusive" | "coexist";
   idle_unload_enabled: boolean;
   idle_unload_minutes: number;

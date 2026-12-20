@@ -1053,7 +1053,7 @@ interface VisionDetection {
 }
 
 const BACKEND_LABEL: Record<string, string> = {
-  rocm: "ROCm 10 (AMD)", vulkan: "Vulkan (汎用GPU)", cuda: "CUDA (NVIDIA)",
+  rocm: "ROCm 10 (AMD)", vulkan: "Vulkan (汎用GPU)", cuda: "CUDA (NVIDIA)", metal: "Metal (この Mac)",
   rocm10: "ROCm 10", rocm7: "ROCm 7.2",
 };
 

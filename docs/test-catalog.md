@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 499 ファイル、5787 テスト（目的の未記入 7 ファイル）
+- backend: 500 ファイル、5797 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -3624,6 +3624,21 @@
 - `test_reconcile_points_selection_at_the_only_loaded_runtime`
 - `test_llama_chat_model_start_frees_a_resident_large_model`
 - `test_autostart_prefers_model_without_enabling_disabled_models`
+
+### backend/tests/test_launchd_units.py
+
+目的: Mac の常駐（app/platforms/launchd_units）。 目的: Linux と同じ指示書・同じ語で、Mac でもアプリと llama.cpp を起動・停止できること。 根拠: 2026-12-21、Mac に llama.cpp を入れるため、systemd の指示書を launchd へ読み替える口を足した。 対象: 指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め、llama.cpp の引数と配布物の選び方。 評価: 読み替えはどの OS でも確かめる。実際の launchd は macOS でだけ、一時フォルダの名前で動かして片付ける。
+
+- `test_values_survive_the_round_trip`
+- `test_unknown_specifiers_are_refused`
+- `test_restart_policies`
+- `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
+- `test_only_our_services_are_accepted`
+- `test_start_replace_and_stop_for_real`
+- `test_a_crash_is_reported`
+- `test_the_mac_package_is_chosen_only_for_metal`
+- `test_without_a_ram_folder_nothing_is_parked_on_disk`
+- `test_models_have_a_place_to_be_chosen_from` — Mac には /data1tb が無く、どのモデルを選んでも「新しく選べるのは  の中だけ」と断られていた（2026-12-21）。
 
 ### backend/tests/test_lean_check.py
 
@@ -10059,8 +10074,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 731・試験 6392・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
-- 対象が消えた試験（統廃合の候補）: 56 件
+- 試験ファイル 732・試験 6402・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 対象が消えた試験（統廃合の候補）: 58 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10081,6 +10096,8 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
@@ -10141,7 +10158,7 @@
 | `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 21 | 119 |
+| `models` | 21 | 120 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |

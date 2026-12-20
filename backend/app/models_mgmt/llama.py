@@ -43,14 +43,15 @@ UNIT_PREFIX = "cdapp-llama"  # cdapp- 始まりで systemd ヘルパーの検証
 # 版ディレクトリの保持数。直前の1版はロールバック先として残す。
 RETAIN_VERSIONS = 2
 
-# backend 種別 → リリース asset 名のマッチ規則（Linux のみ）
+# backend 種別 → リリース asset 名のマッチ規則
 BACKEND_PATTERNS = {
     "vulkan": re.compile(r"linux.*vulkan.*\.tar\.gz$", re.I),
     "rocm": re.compile(r"linux.*rocm.*\.tar\.gz$", re.I),
     "cuda": re.compile(r"linux.*cuda.*\.tar\.gz$", re.I),
+    "metal": re.compile(r"macos.*metal.*\.tar\.gz$", re.I),
 }
 # llama.cpp としてユーザーに提示するバックエンド。CUDA(NVIDIA)は当面対象外。
-SELECTABLE_BACKENDS = ("rocm", "vulkan")
+SELECTABLE_BACKENDS = ("rocm", "vulkan", "metal")
 # ROCm ビルドは ROCm 10 系へ統一した（llama-builder の linux-rocm-r9700 は
 # amdrocm-core-dev10.0-gfx1201 でビルドされる）。ホストの ROCm ユーザースペースが
 # 別メジャーだと共有ライブラリを解決できないため、導入前に警告する材料として持つ。
@@ -59,6 +60,7 @@ BACKEND_LABELS = {
     "rocm": f"ROCm {ROCM_SERIES_MAJOR}（AMD）",
     "vulkan": "Vulkan（汎用GPU）",
     "cuda": "CUDA（NVIDIA）",
+    "metal": "Metal（この Mac）",
 }
 ALIAS_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
@@ -779,7 +781,10 @@ def detect_backends() -> dict:
     - rocm: /dev/kfd（AMD ROCm カーネルドライバ）+ rocminfo/ライブラリ
     - vulkan: vulkaninfo または libvulkan
     - cuda: nvidia-smi または /usr/local/cuda
+    - metal: macOS なら常に使える。そのとき他は調べない（配布物が Linux 用なので動かない）
     """
+    if host.gpu_api == "metal":
+        return {"rocm": False, "vulkan": False, "cuda": False, "metal": True}
     rocm = os.path.exists("/dev/kfd") and (
         shutil.which("rocminfo") is not None or os.path.isdir("/opt/rocm")
     )
@@ -1016,7 +1021,7 @@ async def latest_tag() -> str:
 
 
 async def list_assets(tag: str = "") -> list[dict]:
-    """リリースの Linux 向け asset（backend 判別付き）を返す。tag 未指定は最新。"""
+    """リリースの asset（backend 判別付き）を返す。tag 未指定は最新。"""
     try:
         release = await release_assets.fetch_release(RELEASE_REPO, tag=tag)
     except release_assets.ReleaseError as exc:
@@ -1062,7 +1067,7 @@ async def _fetch_backend(job, backend: str, tag: str, assets: list[dict],
     asset = _pick_asset(assets, backend)
     if asset is None:
         available = sorted({a["backend"] for a in assets})
-        raise RuntimeError(f"{backend} 向けの Linux asset が見つかりません（利用可能: {available}）")
+        raise RuntimeError(f"{tag} に {BACKEND_LABELS.get(backend, backend)} 版がありません（利用可能: {available}）")
     dest_root = runtimes_dir() / tag / backend
     dest_root.mkdir(parents=True, exist_ok=True)
     archive = dest_root / asset["name"]
@@ -1213,7 +1218,7 @@ def unit_name(alias: str | None = None) -> str:
 # した slot の巻き戻しに対応したら、この既定を反転すれば効く。それまでは
 # 退避のたびに 1〜2 秒と RAM 1.6GB を払う理由が無い。
 KV_SNAPSHOT_ENABLED = os.environ.get("CONTROL_DECK_LLM_KV_SNAPSHOT", "0") == "1"
-KV_SNAPSHOT_ROOT = Path("/dev/shm/control-deck/llm-kv")
+KV_SNAPSHOT_ROOT = host.ram_dir / "control-deck" / "llm-kv" if host.ram_dir else None      # None: RAM の置き場所が無いので預けない
 # これ未満は読み直しても数秒で終わる。預ける手間のほうが高い。
 KV_SNAPSHOT_MIN_TOKENS = 4096
 # 1 回の退避で預ける合計の上限。
@@ -1223,7 +1228,9 @@ KV_SNAPSHOT_MAX_BYTES = 8 * 1024**3
 KV_SNAPSHOT_MIN_AVAILABLE_BYTES = 6 * 1024**3
 
 
-def _kv_dir(alias: str, *, create: bool = False) -> Path:
+def _kv_dir(alias: str, *, create: bool = False) -> Path | None:
+    if KV_SNAPSHOT_ROOT is None:
+        return None
     safe = "".join(character if character.isalnum() or character in "._-" else "_" for character in alias)
     path = KV_SNAPSHOT_ROOT / (safe or "llama")
     if create:
@@ -1270,8 +1277,8 @@ def _kv_room_available(target: Path, wanted_bytes: int) -> bool:
 
 def discard_prompt_state(alias: str) -> None:
     """預かっている状態を捨てる。次にいつ来るか分からない降ろし方のとき。"""
-    with suppress(OSError):
-        shutil.rmtree(_kv_dir(alias), ignore_errors=True)
+    if (directory := _kv_dir(alias)) is not None:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def save_prompt_state(alias: str) -> int:
@@ -1279,7 +1286,7 @@ def save_prompt_state(alias: str) -> int:
 
     失敗しても退避は止めない。預けられなければ、従来どおり読み直すだけである。
     """
-    if not KV_SNAPSHOT_ENABLED:
+    if not KV_SNAPSHOT_ENABLED or KV_SNAPSHOT_ROOT is None:
         return 0
     try:
         inst = get_instance(alias)
@@ -1345,6 +1352,8 @@ async def restore_prompt_state(alias: str) -> int:
     一度戻したら捨てる。同じものを二度戻す先は無く、抱え続ける理由も無い。
     """
     directory = _kv_dir(alias)
+    if directory is None:
+        return 0
     meta_path = directory / "meta.json"
     if not meta_path.is_file():
         return 0
@@ -1383,6 +1392,7 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     inst = get_instance(alias)
     if not inst.get("model_path"):
         raise RuntimeError("モデルファイルが未設定です")
+    kv_dir = _kv_dir(str(inst.get("alias") or "llama"))
     args = [
         str(server_path()),
         "--model", inst["model_path"],
@@ -1401,7 +1411,7 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
         "--ubatch-size", str(inst.get("ubatch_size", 512)),
         # 退避のときに会話の KV を書き出す先。tmpfs なので実体は RAM で、
         # プロセスが死んでも残り、再起動後に戻せる。
-        "--slot-save-path", str(_kv_dir(str(inst.get("alias") or "llama"))),
+        *(["--slot-save-path", str(kv_dir)] if kv_dir else []),
         "--cache-type-k", str(inst.get("cache_type_k", "f16")),
         "--cache-type-v", str(inst.get("cache_type_v", "f16")),
         "--threads", str(_threads_for(inst, "threads")),
@@ -1558,12 +1568,8 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     # llama-server は --slot-save-path の置き場が無いと起動を拒否する（usage を
     # 出して exit 1）。unit 自身に作らせる。python 側で作ると、unit を書くだけの
     # 処理に副作用が付き、テストが偽の alias で書くたび実際の tmpfs が汚れる。
-    lines.append(
-        "ExecStartPre=" + " ".join(
-            _escape_exec_arg(a) for a in
-            ["/bin/mkdir", "-p", str(_kv_dir(str(inst.get("alias") or "llama")))]
-        )
-    )
+    if kv_dir:
+        lines.append("ExecStartPre=" + " ".join(_escape_exec_arg(a) for a in ["/bin/mkdir", "-p", str(kv_dir)]))
     lines += [
         "ExecStart=" + " ".join(_escape_exec_arg(a) for a in args),
         "Restart=on-failure",

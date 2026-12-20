@@ -110,6 +110,11 @@ for _name in ("systemctl", "systemd-run"):
     _script.chmod(0o700)
 if str(_wrapper_dir) not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = str(_wrapper_dir) + os.pathsep + os.environ.get("PATH", "")
+# macOS の launchctl も同じ（読み取りの print だけ本物へ通し、登録・停止は何もせず成功で返す）。
+_launchctl = _wrapper_dir / "launchctl"
+_launchctl.write_text('#!/bin/sh\ncase "$1" in print) exec /bin/launchctl "$@";; *) exit 0;; esac\n', encoding="utf-8")
+_launchctl.chmod(0o700)
+os.environ["CONTROL_DECK_LAUNCHCTL"] = str(_launchctl)
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 

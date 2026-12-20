@@ -220,7 +220,7 @@ FEATURES: dict[str, dict] = {
     # GPU推論ランタイム。実体の取得・展開は models_mgmt 側が持ち、ここからは
     # 初期セットアップ（導入）と最新リリースへの更新だけを扱う。
     "llama-cpp": {
-        "name": "llama.cpp ランタイム（Vulkan / ROCm 10）",
+        "name": "llama.cpp ランタイム（Vulkan / ROCm 10 / Metal）",
         "kind": "gpu-runtime",
         "executable": "llama-server",
         "route_gated": False,

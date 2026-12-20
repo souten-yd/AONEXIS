@@ -119,7 +119,7 @@ RETIRED_RUNTIMES = ("ollama", "lucebox")
 class RuntimePolicy(BaseModel):
     selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] = "llama.cpp"
     # llama.cppのみROCm/Vulkanを選択。Strataは任意導入の専用ランタイム。
-    selected_backend: Literal["rocm", "vulkan", ""] = ""
+    selected_backend: Literal["rocm", "vulkan", "metal", ""] = ""
     coexistence: Literal["exclusive", "coexist"] = "exclusive"
     idle_unload_enabled: bool = False
     # P1（docs/design-llm-route-optimization.md）: ゲートウェイの要求の中でインスタンスの一覧を 1 秒使い回す。
@@ -193,7 +193,7 @@ def _derived_default() -> RuntimePolicy:
 
         cfg = llama.get_config()
         backend = str(cfg.get("backend") or "")
-        if llama.is_installed() and backend in ("rocm", "vulkan"):
+        if llama.is_installed() and backend in llama.SELECTABLE_BACKENDS:
             return RuntimePolicy(selected_runtime="llama.cpp", selected_backend=backend)
     except Exception:
         pass
@@ -336,7 +336,7 @@ async def environment() -> dict:
     any_llama_running = any(state.get("ok") for state in health_states)
     runtimes = []
     for backend, label in (("rocm", f"llama.cpp / ROCm {llama.ROCM_SERIES_MAJOR}"),
-                           ("vulkan", "llama.cpp / Vulkan")):
+                           ("vulkan", "llama.cpp / Vulkan"), ("metal", "llama.cpp / Metal（この Mac）")):
         if not detected.get(backend) and backend not in installed:
             continue
         # Vulkan is not offered here any more (ROCm is the supported path); an existing
@@ -407,7 +407,7 @@ async def environment() -> dict:
                      "memory_clock_level": 0, "core_clock_mode": "auto", "core_clock_level": 0},
         }
     return {
-        "platform": "Linux", "gpu": "AMD" if detected.get("rocm") else "GPU",
+        "platform": "macOS" if detected.get("metal") else "Linux", "gpu": "AMD" if detected.get("rocm") else "Apple" if detected.get("metal") else "GPU",
         "runtimes": runtimes, "policy": policy.model_dump(), "amd_gpu": gpu_caps,
         "startup_models": await startup_models(),
         "compaction_windows": windows,

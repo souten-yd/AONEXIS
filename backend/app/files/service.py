@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from app.config import codedev_dir, data_dir, get_config
+from app.platforms import host
 from app.security.paths import is_within, normalize
 
 
@@ -128,6 +129,9 @@ def addon_library_roots() -> list[Path]:
 
 def allowed_roots() -> list[Path]:
     roots = [normalize(r) for r in get_config().files.allowed_roots] + addon_library_roots()
+    models = host.model_dir(data_dir())          # OS が決めたモデルの置き場所（作ってあるときだけ）
+    if models is not None and models.is_dir() and normalize(str(models)) not in roots:
+        roots.append(normalize(str(models)))
     return roots + [m for m in mount_roots() if m not in roots]
 
 
