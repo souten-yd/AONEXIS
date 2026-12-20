@@ -932,7 +932,7 @@ def put_access_rules(body: AccessRulesBody, user: User = MANAGE, db=Depends(get_
     except access_gate.AccessRulesError as exc:
         raise HTTPException(status_code=422, detail={"message": "表が検査に通りません", "problems": exc.problems}) from exc
     except access_gate.NeedConfirmation as exc:
-        raise HTTPException(status_code=409, detail={"message": "AI 利用不可の資料の扱いを緩める変更です。確かめてから保存してください",
+        raise HTTPException(status_code=409, detail={"message": "守る資料・AI 利用不可の扱いを緩める変更です。理由を確かめてから保存してください",
                                                      "need_confirmation": True, "reasons": exc.reasons}) from exc
 
 

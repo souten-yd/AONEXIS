@@ -122,7 +122,10 @@ def test_protected_context_stays_local_and_is_not_returned_to_cloud():
 
 def test_policy_sheet_rows_decide_research_and_web_source():
     ids = {r["id"] for r in ps.rows()}
-    assert "c-research-bound" in ids and "u-research-never-out" in ids
+    assert "c-research-bound" in ids       # 使い道（Noesis・書き出し）は資料の区分の表の行（research-bound・research-record）が決める
+    from app.knowledge import access_gate
+
+    assert {"research-bound", "research-record"} <= {r["id"] for r in access_gate.default_categories()}
     bound = ps.decide(ps.Facts(kind="web_source", bound_to="c1", declared_public=True))
     assert bound.protected and bound.sensitivity == "confidential" and bound.cloud_llm == "no" and bound.noesis_sync == "no" and not bound.export
     open_ = ps.decide(ps.Facts(kind="web_source", declared_public=True))

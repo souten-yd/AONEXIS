@@ -415,6 +415,8 @@ class NeedConfirmation(Exception):
 _PROBE_PROHIBITED = {"ai_use": "prohibited", "sensitivity": "confidential"}
 
 
+_TIER_JA = {"human": "人（画面）", "local": "手元の AI", "external": "外部のモデル"}
+_PURPOSE_JA = {"llm_context": "LLM に渡す", "vector_index": "埋め込み（検索用）", "export": "書き出し"}
 _RANK = {"deny": 0, "require_lock": 1, "allow_and_lock": 2, "allow": 3}
 
 
@@ -444,7 +446,7 @@ def license_downgrades(before: Mapping, after: Mapping) -> list[str]:
                 a = _RANK[effective_action(old["class"], tier, purpose, old, before)]
                 b = _RANK[effective_action(new["class"], tier, purpose, new, after)]
                 if b > a and not (old["class"] != "public" and new["class"] == "public"):
-                    out.append(f"「{name}」を {tier} へ出せる範囲が広がります（{purpose}）")
+                    out.append(f"「{name}」を{_TIER_JA[tier]}へ出せる範囲が広がります（{_PURPOSE_JA.get(purpose, purpose)}）")
         if new["class"] != "public":
             was, now_p = effective_processing(old, old["class"]), effective_processing(new, new["class"])
             for key in ("embed", "local_vlm"):
