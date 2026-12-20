@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
+from app.platforms import host
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -59,7 +61,7 @@ class CommanderConfig(BaseModel):
 
 class TerminalConfig(BaseModel):
     enabled: bool = True
-    shell: str = "/bin/bash"
+    shell: str = Field(default_factory=lambda: host.default_shell)      # Linux は bash、macOS は zsh
     max_sessions: int = 10
 
 
