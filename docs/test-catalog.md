@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 500 ファイル、5796 テスト（目的の未記入 7 ファイル）
+- backend: 500 ファイル、5797 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -3638,6 +3638,7 @@
 - `test_a_crash_is_reported`
 - `test_the_mac_package_is_chosen_only_for_metal`
 - `test_without_a_ram_folder_nothing_is_parked_on_disk`
+- `test_models_have_a_place_to_be_chosen_from` — Mac には /data1tb が無く、どのモデルを選んでも「新しく選べるのは  の中だけ」と断られていた（2026-12-21）。
 
 ### backend/tests/test_lean_check.py
 
@@ -10073,7 +10074,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 732・試験 6401・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 732・試験 6402・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 58 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10143,7 +10144,7 @@
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
-| `apps` | 8 | 6 |
+| `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
 | `auth-access` | 16 | 60 |
 | `board` | 0 | 5 |

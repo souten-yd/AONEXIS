@@ -5,7 +5,7 @@
 # 既定: 導入先 ~/ControlDeck・ポート 8765・名前 web。待ち受けはこの Mac の中だけ（127.0.0.1）。
 # 更新は、新しい版のソースで同じ命令をもう一度流す。設定とデータはそのまま使い、変わった部品だけを入れ直す。
 #
-# 置く場所: 導入先の下（python・venv・tools・cache・config・data・logs）と、このソースの frontend/dist・node_modules。
+# 置く場所: 導入先の下（python・venv・tools・cache・config・data・models・logs）と、このソースの frontend/dist・node_modules。
 # 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake だけ。
 # 取得する物: uv（GitHub）・Python（uv 経由）・Python の部品（PyPI）・画面のビルドが要るときだけ Node.js（nodejs.org）と npm の部品。
 set -euo pipefail
@@ -51,7 +51,7 @@ if [ "$uninstall" = 1 ]; then
 fi
 
 config="$root/config/config.yaml"
-mkdir -p "$root"/{tools,cache,config,data,logs}
+mkdir -p "$root"/{tools,cache,config,data,models,logs}
 chmod 700 "$root/config" "$root/data"
 work="$(mktemp -d "$root/cache/install.XXXXXX")"
 trap 'rm -rf "$work"' EXIT

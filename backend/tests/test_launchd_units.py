@@ -128,3 +128,23 @@ def test_without_a_ram_folder_nothing_is_parked_on_disk(monkeypatch):
     monkeypatch.setattr(llama, "KV_SNAPSHOT_ENABLED", True)
     assert llama._kv_dir("x", create=True) is None and llama.save_prompt_state("x") == 0
     llama.discard_prompt_state("x")
+
+
+def test_models_have_a_place_to_be_chosen_from(tmp_path, monkeypatch):
+    """Mac には /data1tb が無く、どのモデルを選んでも「新しく選べるのは  の中だけ」と断られていた（2026-12-21）。"""
+    from app.files import service as files
+    from app.models_mgmt import libraries, model_paths
+    from app.platforms import host
+
+    folder = tmp_path / "models"
+    monkeypatch.setattr(host, "model_dir", lambda data: folder, raising=False)
+    monkeypatch.setattr(model_paths, "SELECTION_ROOTS", ())
+    with pytest.raises(PermissionError, match="置き場所がありません"):
+        model_paths.resolve_selection(str(tmp_path))
+    folder.mkdir()
+    model = folder / "a.gguf"
+    model.write_bytes(b"GGUF")
+    assert model_paths.resolve_selection(str(model)) == model.resolve() == files.resolve(str(model))
+    assert libraries._builtin_library()["path"] == str(folder)
+    with pytest.raises(PermissionError):
+        model_paths.resolve_selection(str(tmp_path))

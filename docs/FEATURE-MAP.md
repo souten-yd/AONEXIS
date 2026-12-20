@@ -46,7 +46,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| Apps（`apps`） | `/apps` | 24 | 15 | 9 | 4 | 0 | 2 |
+| Apps（`apps`） | `/apps` | 24 | 15 | 8 | 4 | 0 | 2 |
 | Logs（`logs`） | `/logs` | 4 | 4 | 1 | 1 | 0 | 0 |
 | Files（`files`） | `/files` | 25 | 6 | 5 | 2 | 0 | 2 |
 | Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
@@ -290,7 +290,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/apps`（`frontend/src/pages/Apps.tsx`）
 - API（24 本）: `/apps`（2）、`/apps/discover-project`（1）、`/apps/health-commands`（1）、`/apps/python-interpreters`（1）、`/apps/system-services`（1）、`/apps/{app_id}`（12）、`/appview/{app_id}`（6）
 - ファイル（15 件）: `backend/app/applications/`（10）、`backend/app/schemas/`（1）、`frontend/src/features/apps/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 9 件）: `test_app_gpu_usage.py`、`test_app_health.py`、`test_bootstrap_retired_app.py`、`test_generation_provenance.py`、`test_home_summary.py`、`test_launchd_units.py`、`test_remote_desktop_toggle.py`、`test_system_services.py`、`test_systemd_unit.py`
+- 試験（backend 8 件）: `test_app_gpu_usage.py`、`test_app_health.py`、`test_bootstrap_retired_app.py`、`test_generation_provenance.py`、`test_home_summary.py`、`test_remote_desktop_toggle.py`、`test_system_services.py`、`test_systemd_unit.py`
 - E2E（4 件）: `app-health-command.spec.ts`、`app-long-running-layout.spec.ts`、`app-system-service.spec.ts`、`totp-policy.spec.ts`
 - ルートマップ（2 本）: `ui-api-core`、`ext-app-health`
 

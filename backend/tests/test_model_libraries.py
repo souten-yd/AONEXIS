@@ -167,7 +167,10 @@ def test_unconfigured_policy_synthesizes_builtin_library(monkeypatch):
     entries = libraries._configured()
     assert len(entries) == 1
     assert entries[0]["id"] == libraries.BUILTIN_LIBRARY_ID
-    assert entries[0]["path"].endswith("models/gguf")
+    from app.platforms import host
+
+    own = host.model_dir(libraries.data_dir())          # 決まった置き場所を持つ OS（Mac）ではそこ
+    assert entries[0]["path"] == str(own) if own else entries[0]["path"].endswith("models/gguf")
 
 
 def test_library_api_routes(admin_client):

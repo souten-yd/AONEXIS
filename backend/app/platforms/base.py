@@ -86,6 +86,10 @@ class HostPlatform:
         """block 済みの合図を 1 つ待つ。"""
         return SignalOrigin(signo=int(signal.sigwait(signals)))
 
+    def model_dir(self, data: Path) -> Path | None:
+        """モデルのファイルを置く決まった場所（data は ControlDeck のデータの場所）。専用のドライブを設定で選ぶ OS では None。"""
+        return None
+
     def unit_dir(self) -> Path:
         """常駐の指示書（systemd の書き方）を置く場所。"""
         return Path.home() / ".config" / "systemd" / "user"

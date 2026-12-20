@@ -103,6 +103,9 @@ class MacPlatform(HostPlatform):
                 "vram_used_bytes": num("In use system memory"), "vram_total_bytes": psutil.virtual_memory().total,
                 **dict.fromkeys(("temperature_c", "hotspot_c", "power_watts", "power_cap_watts", "fan_percent", "fan_rpm", "clock_mhz"))}
 
+    def model_dir(self, data: Path) -> Path | None:
+        return data.parent / "models"        # 導入先の中（データの隣）。モデルは大きいのでバックアップの対象（データ）には入れない
+
     def unit_dir(self) -> Path:
         from app.config import data_dir
 
