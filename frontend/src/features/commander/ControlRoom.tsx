@@ -31,6 +31,7 @@ const PHASE_LABEL: Record<TeamRoom["phase"], string> = { "": "", plan: "計画",
 const EMPTY_ROOM: TeamRoom = {
   state: "idle", attention: [], phase: "", progress: { done: 0, total: 0 }, active: 0, leader_status: "", outcome: "", landed: false,
   request: "", started_at: 0, finished_at: 0, tokens: 0, cost_usd: 0,
+  conversation_id: "", last: "", summary: "", can_land: false, draft: "",
 };
 const roomOf = (team: Team): TeamRoom => team.room ?? EMPTY_ROOM;
 

@@ -144,7 +144,8 @@ export const useToasts = create<ToastState>((set) => ({
   toasts: [],
   show: (message, kind = "success", action, ms) => {
     const id = ++toastId;
-    set((st) => ({ toasts: [...st.toasts.slice(-2), { id, message, kind, action }] }));
+    // 同時に出るのは 1 つ。古いものは置き換える
+    set(() => ({ toasts: [{ id, message, kind, action }] }));
     setTimeout(
       () => set((st) => ({ toasts: st.toasts.filter((t) => t.id !== id) })),
       ms ?? (action ? 6000 : 4000),

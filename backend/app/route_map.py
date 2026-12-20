@@ -840,16 +840,28 @@ ROUTES: tuple[Route, ...] = (
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
           "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
           "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",
-          ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "commander/team_leader.py", "project_lab/team_view.py"), "nexarch",
+          ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "commander/team_leader.py", "project_lab/team_view.py",
+                                                "commander/team_actions.py", "commander/team_roles.py", "commander/teams.py", "commander/team_summary.py"), "nexarch",
           "保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。"
           "この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。"
           "仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。"
           "取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。"
-          "司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）と nexarch_team_roles（走っているチームの役割の変更。読むだけの役を書ける役にはできない）",
+          "設定（2026-12-20）: nexarch_team_settings（自走度・並列と上限・通知・local_only・data_class など・リーダーのモデル・メンバー）と nexarch_team_roles（役割の担い手）は"
+          "画面と同じ関数（teams.update_team・set_leader・set_members・team_roles.change_roles）を呼び、会話の鍵は confirmed_by_user の 2 段（無ければ検証して「今の値→新しい値」を返すだけ）。"
+          "守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・RunPod の区分・読むだけの役を書ける役にしない）は同じ関数が効く。チームの担い手の鍵は 404。runpod の費用の設定は画面だけ。"
+          "会話の LLM へは、その会話のチームの待っている件数と種類（team_summary.conversation_brief・attention の 5 種だけ）を回ごとに差す。"
+          "司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）・確認なしの設定と役割の変更",
           tools=("control_deck.nexarch_team_request", "control_deck.nexarch_team_status",
                  "control_deck.nexarch_team_result", "control_deck.nexarch_team_message",
                  "control_deck.nexarch_team_list", "control_deck.nexarch_team_control",
-                 "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles")),
+                 "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles",
+                 "control_deck.nexarch_team_settings")),
+    Route("nx-team-conversation-card", "frontend", "backend", "api",
+          "会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。"
+          "操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す",
+          ("auth", "audit"), _o("commander/router.py", "commander/team_summary.py", "commander/team_actions.py", "commander/team_leader.py"), "nexarch",
+          "正本は data/ai-commander/teams.json の 1 つ（画面・道具・リーダーが同じ関数）。取り直しは待ちがあれば 8 秒・無ければ 20 秒。SSE は使わない。"
+          "進行の行・担い手の報告・引き継ぎは会話へ流さず、カードの最新の 1 行と「Nexarch で開く」に留める"),
     Route("nx-team-models", "cli_accounts", "backend", "file",
           "担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。"
           "画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B）",
