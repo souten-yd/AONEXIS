@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-20 変更を共通・Linux・Mac に分け、両方の OS でリリースする決まりと関門（feat/os-release-rule）
+- 利用者「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」。
+- 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
+- 試験: `tests/test_os_scope.py`。
+- 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
+
 ## 2026-12-20 画面の機械検査 control_deck.ui_check を追加し、ui-verifier・Auto Advisor・Adversarial Review・調査/簡易検証/開発担当の子を廃止（feat/ui-check-tool）
 - 利用者「道具でわかるなら ui verifier は不要・無駄に時間がかかっているのは本当に無駄・GUI も DS で確認して修正できるはず」「評価を最優先で進め、無駄な機能を排除して」。言い直し: 撮影と機械で判定できる検査は LLM を使わない 1 回の道具で済ませ、親が結果の要約だけを読んで直す。子に頼む仕組みは、本番の記録（11/29〜12/20、棚卸し F-subagents）で効いていない物を畳む。
 - 作った物: `integrations/opencode/ui_check.py`（Python の Playwright・この PC の Chrome・新しい取得なし）と MCP の道具 `control_deck.ui_check`（agent_mcp）。入力は url/urls・widths・dark_widths・wait_for・steps（click/fill/press/wait）。手元（localhost/127.0.0.1/[::1]）だけ・本体のポートは断る・ページの外への要求は route で遮る。検査は横スクロール・はみ出し・押せる大きさ（指の幅で 44px 未満）・切れた文字・文字の重なり・console・失敗した要求・alt・ダークのコントラスト。返す本文は上位 5 件の要約、全件と画面写真は報告（kind ui_verify）。

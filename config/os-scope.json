@@ -1,0 +1,38 @@
+{
+ "areas": {
+  "linux": {
+   "label": "Linux",
+   "paths": [
+    "backend/app/platforms/linux.py",
+    "backend/app/applications/systemd.py",
+    "backend/app/terminals/automation_systemd.py",
+    "backend/app/features/system_packages.py",
+    "backend/app/features/gpu_runtime.py",
+    "backend/app/models_mgmt/amd_gpu.py",
+    "backend/app/monitoring/cpu_fan.py",
+    "backend/app/monitoring/fan_control.py",
+    "backend/app/monitoring/fan_plant.py",
+    "backend/app/monitoring/gpu_tuning.py",
+    "backend/app/monitoring/psu.py",
+    "deploy/systemd/**",
+    "deploy/sudoers/**",
+    "deploy/linux/**",
+    "helper/**",
+    "scripts/install-service.sh"
+   ],
+   "requires": ["deploy/systemd/control-deck-web.service.in"]
+  },
+  "macos": {
+   "label": "Mac",
+   "paths": [
+    "backend/app/platforms/macos.py",
+    "deploy/macos/**"
+   ],
+   "requires": ["deploy/macos/install.sh"]
+  }
+ },
+ "os_words": {
+  "linux": ["systemctl", "systemd-run", "journalctl", "/proc/", "/sys/", "apt(-get)? install"],
+  "macos": ["launchctl", "pmset", "\\bsysctl\\b", "/Library/Launch"]
+ }
+}

@@ -35,6 +35,7 @@
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
 #   ./deck.sh git-setup  生成物の docs（目録・ルートマップ・機能マップ）のぶつかりを自動で解く git の合流の設定を登録する（clone・worktree ごとに 1 回）
 #   ./deck.sh release-check  Release の前に、新しい版のコードで更新の確認が本物の GitHub に対して通るかを読むだけで試す（失敗したら Release しない）
+#   ./deck.sh os-scope [--base <ref>] [--notes <ファイル>]  変更を共通・Linux・Mac に分けて出す／Release ノートに両方の OS があるか検査する
 #   ./deck.sh dev-check [--base <ref>] [--full] [--skip-visual]  開発の関門（完了の前に。差分に応じた検査・合否は終了コード）
 #   ./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run] | hint <誤りの文> [--file F] | rate   つまずきの台帳（関門・試験・訂正の出来事を指紋つきで Noesis へ送る・既知の直し方を引く・再発率）
 #   ./deck.sh dev-metrics [--weeks 8] [--json] [--no-github] [--no-save] | record <仕事の ID> <correction|user_edit> [メモ]  開発の物差し（関門の不合格・1 回で通った割合・マージ後の直し・指紋の再発）を週ごとに出す（源は読むだけ・結果は data_dir/dev-metrics/ へ。--no-save で保存しない）
@@ -910,6 +911,12 @@ cmd_git_setup() {
   run_dev_tool app.maintenance.git_merge "$@"
 }
 
+# 変更を「共通・Linux・Mac」に分けて出す。--notes は Release ノートに両方の OS の節と検証があるかを検査する。
+cmd_os_scope() {
+  check_root
+  run_dev_tool app.maintenance.os_scope "$@"
+}
+
 # Release の前の関門。本物の GitHub へ読むだけの通信をして、更新の確認が成り立つかを確かめる（何もダウンロード・適用しない）。
 cmd_release_check() {
   check_root
@@ -1261,6 +1268,7 @@ case "${1:-start}" in
   access-gate-migrate) shift; cmd_access_gate_migrate "$@" ;;
   git-setup) shift; cmd_git_setup "$@" ;;
   release-check) shift; cmd_release_check "$@" ;;
+  os-scope) shift; cmd_os_scope "$@" ;;
   dev-check) shift; cmd_dev_check "$@" ;;
   pitfalls) shift; cmd_pitfalls "$@" ;;
   dev-metrics) shift; cmd_dev_metrics "$@" ;;
