@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 482 ファイル、5614 テスト（目的の未記入 7 ファイル）
-- E2E: 228 spec、593 テスト
+- E2E: 228 spec、594 テスト
 
 ## backend（backend/tests）
 
@@ -9535,9 +9535,10 @@
 
 ### frontend/e2e/subagent-child-steps.spec.ts
 
-目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。
+目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。 目的（種類の色と印）: 子の役ごとに、種類の札（印 + 短い言葉・色は 1 か所の表 workKinds）が付き、状態の言葉（動作中・完了・失敗）が 色だけに頼らず出ること。子の中の操作の行に、種類（読む・探す・コマンド・書く）の印が付くこと。知らない役は名前のまま出ること。 畳まれた段の見出しにも、中にいる子の役の札が出ること。 評価: data-work-kind・data-subagent-state・data-work-op の値と札の言葉。320px で横にあふれない。 対象: file:frontend/src/features/workflows/workKinds.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx 根拠: 2026-12-20 利用者「この作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」。
 
 - subagent steps nested under the Task row open and close (${width}px)
+- each subagent role gets its kind chip and state word (${width}px)
 
 ### frontend/e2e/terminal-attachment.spec.ts
 
@@ -9769,7 +9770,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 710・試験 6207・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 438）
+- 試験ファイル 710・試験 6208・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

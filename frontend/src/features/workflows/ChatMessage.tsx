@@ -14,7 +14,8 @@ import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
 import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
-import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
+import { OpenCodeActivity, CODE_STEPS_CARD, subagentRole, ToolRow } from "./OpenCodeActivity";
+import { WorkRoleChip } from "./workKinds";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
 import { ResearchProgressCard, ResearchSummaryLine, isDeepPhase } from "./ResearchProgressCard";
@@ -212,9 +213,11 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
   const blocks: ReactNode[] = [];
   let steps: ReactNode[] = [];
   let stepsFrom = 0;   // カードの鍵は最初の項目の位置（本文が続いても作り直さず、開いた行を保つ）
-  const addStep = (i: number, step: ReactNode) => {
+  let stepRoles: string[] = [];   // steps と同じ並び。子エージェントの行だけ役の名前（畳んだ段の見出しに札で出す）
+  const addStep = (i: number, step: ReactNode, role = "") => {
     if (!steps.length) stepsFrom = i;
     steps.push(step);
+    stepRoles.push(role);
   };
   // 長い道具の羅列は FOLD_STEPS 件ごとの段に畳む（開いているのは、いま動いている最後の段だけ）。
   // 2026-11-23 利用者の通し: 道具の呼び出しが長く、いま何をしているか一目で分からない
@@ -224,14 +227,20 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     } else {
       for (let at = 0; at < steps.length; at += FOLD_STEPS) {
         const chunk = steps.slice(at, at + FOLD_STEPS);
+        const roles = [...new Set(stepRoles.slice(at, at + FOLD_STEPS).filter(Boolean))];
         const last = at + FOLD_STEPS >= steps.length;
         if (last && live) {
           blocks.push(<div key={`steps-${stepsFrom}-${at}`} data-code-steps className={CODE_STEPS_CARD}>{chunk}</div>);
         } else {
           blocks.push(
             <details key={`steps-${stepsFrom}-${at}`} data-code-steps-folded className={CODE_STEPS_CARD}>
-              <summary className="flex min-h-11 cursor-pointer items-center px-3 text-xs text-zinc-600 dark:text-zinc-300">
-                作業 {at + 1}〜{at + chunk.length} 件目（{chunk.length} 件・タップで開く）
+              <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+                <span>作業 {at + 1}〜{at + chunk.length} 件目（{chunk.length} 件・タップで開く）</span>
+                {roles.length > 0 && (
+                  <span data-code-steps-roles className="flex min-w-0 flex-wrap items-center gap-1">
+                    {roles.map((role) => <WorkRoleChip key={role} role={role} />)}
+                  </span>
+                )}
               </summary>
               <div className="divide-y divide-zinc-100 dark:divide-zinc-800">{chunk}</div>
             </details>,
@@ -240,12 +249,13 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
       }
     }
     steps = [];
+    stepRoles = [];
   };
   let diagramsLeft = replyDiagramBudget(msg);
   segments.forEach((seg, i) => {
     if (seg.k === "u") {
       const tool = tools.get(seg.id);
-      if (tool) addStep(i, <ToolRow key={tool.id} tool={tool} />);
+      if (tool) addStep(i, <ToolRow key={tool.id} tool={tool} />, subagentRole(tool));
       return;
     }
     if (seg.k === "n") {

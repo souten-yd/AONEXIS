@@ -4,6 +4,7 @@
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
 import type { ChildActivity, ChildStep } from "./openCodeToolMerge";
+import { WorkIcon, WorkOpIcon, workRole, WorkRoleBadge } from "./workKinds";
 export { mergeTool } from "./openCodeToolMerge";
 
 export interface OpenCodeTool {
@@ -27,6 +28,17 @@ export const StopContext = createContext<(() => void) | null>(null);
 /** この秒数、子から何も届かなければ止まっているかもしれないと出す */
 export const SUBAGENT_STALL_SECONDS = 600;
 const isSubagent = (tool: OpenCodeTool) => tool.name === "subagent" || tool.name === "task";
+/** 子エージェントの行なら役の名前（そうでなければ空） */
+export const subagentRole = (tool: OpenCodeTool) => (isSubagent(tool) ? String(tool.input?.subagent_type ?? tool.input?.agent ?? "") : "");
+
+/** 子の状態の言葉と印。色は状態の色（青・緑・赤・琥珀）だけを使い、形も変える（脈打つ点・チェック・×・三角）。役の色（workKinds）とぶつけない */
+const SUBAGENT_STATE = {
+  running: { label: "動作中", tone: "text-accent-700 dark:text-accent-300",
+    mark: <span className="cd-calm block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" /> },
+  stalled: { label: "止まっているかも", tone: "text-amber-800 dark:text-amber-200", mark: <WorkIcon.warn /> },
+  completed: { label: "完了", tone: "text-emerald-700 dark:text-emerald-400", mark: <WorkIcon.tick /> },
+  failed: { label: "失敗", tone: "text-red-600 dark:text-red-400", mark: <WorkIcon.cross /> },
+} as const;
 
 /** 子エージェントの 1 行: 係・モデル・経過・最後に動いた時刻。止まって見えたら止める入口を出す。
  *  2026-11-23 利用者の通し: ローカルの遅いモデルの子が 1 時間近く「裏のエージェント作業中」のままで、様子が見えなかった。 */
@@ -39,19 +51,25 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => window.clearInterval(timer);
   }, [running]);
-  const role = String(tool.input?.subagent_type ?? tool.input?.agent ?? "");
+  const role = subagentRole(tool);
   const started = tool.started_at;
   const elapsed = started ? Math.max(0, (tool.ended_at ?? now) - started) : null;
   const idle = running ? now - (tool.last_active_at ?? started ?? now) : 0;
   const stalled = running && idle >= SUBAGENT_STALL_SECONDS;
   if (!role && !tool.model && elapsed === null) return null;
+  const state = SUBAGENT_STATE[stalled ? "stalled" : tool.status];
   return (
-    <div data-subagent className="flex min-w-0 flex-col gap-0.5 px-3 pb-2 pl-7 text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
-      <p className="num flex min-w-0 flex-wrap gap-x-2">
-        {role && <span data-subagent-role className="font-semibold text-zinc-800 dark:text-zinc-100">{role}</span>}
-        {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.model}</span>}
-        {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
-        {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
+    <div data-subagent className="flex min-w-0 flex-col gap-1 px-3 pb-2 pl-7 text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
+      <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+        {role && <WorkRoleBadge role={role} active={running} data-subagent-role={role} />}
+        <span data-subagent-state={stalled ? "stalled" : tool.status} className={`inline-flex shrink-0 items-center gap-1 font-semibold ${state.tone}`}>
+          <span aria-hidden className="flex h-3 w-3 items-center justify-center text-[11px]">{state.mark}</span>{state.label}
+        </span>
+        <span className="num flex min-w-0 flex-wrap items-center gap-x-2 text-zinc-500 dark:text-zinc-400">
+          {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
+          {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.model}</span>}
+          {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
+        </span>
       </p>
       {stalled && (
         <p data-subagent-stalled role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-amber-800 dark:text-amber-200">
@@ -80,6 +98,7 @@ function ChildStepLine({ step }: { step: ChildStep }) {
         <span role="img" aria-label={running ? "実行中" : failed ? "失敗" : "完了"}
           className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" : failed ? "bg-red-500" : "bg-emerald-500"}`} />
       </span>
+      <WorkOpIcon tool={step.name} />
       <span className="flex min-w-0 flex-1">
         <span className="shrink-0 font-bold text-zinc-800 dark:text-zinc-100">{TOOL_LABEL[step.name] ?? (step.name || "道具")}</span>
         {step.title && (
@@ -110,9 +129,10 @@ function SubagentChild({ tool }: { tool: OpenCodeTool }) {
   const done = todos.filter((t) => t.status === "completed").length;
   const thinking = running && child.thinking && !text;
   if (!steps.length && !text && !thinking && !todos.length) return null;
+  const rail = workRole(subagentRole(tool)).kind.rail;   // 入れ子の左の線は役の色（どの子の動きかを色でもたどれる）
   return (
     <div data-subagent-child className="min-w-0 pb-2 pl-7 pr-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
-      <div className="min-w-0 border-l border-zinc-200 pl-2.5 dark:border-zinc-700/80">
+      <div className={`ml-[9px] min-w-0 border-l-2 pl-3 ${rail}`}>
         {steps.length > 0 && (
           <ul data-child-steps className="min-w-0 space-y-0.5">
             {visible.map((step) => <ChildStepLine key={step.id} step={step} />)}
@@ -217,7 +237,8 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
   const running = tool.status === "running";
   const failed = tool.status === "failed";
   const output = (tool.output ?? "").trim();
-  const preview = output ? output.split("\n")[0] : running ? "実行中…" : "";
+  // 子エージェントの行は、下の名札に状態の言葉（動作中）が出るので「実行中…」を重ねない
+  const preview = output ? output.split("\n")[0] : running && !isSubagent(tool) ? "実行中…" : "";
   const more = output ? output.split("\n").length - 1 : 0;
   return (
     <div className="min-w-0">
@@ -228,6 +249,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
             <span role="img" aria-label={running ? "実行中" : failed ? "失敗" : "完了"}
               className={`h-2 w-2 rounded-full ${running ? "animate-pulse bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" : failed ? "bg-red-500" : "bg-emerald-500"}`} />
           </span>
+          <WorkOpIcon tool={tool.name} />
           <span className={`min-w-0 flex-1 ${open ? "whitespace-pre-wrap break-all" : "flex"}`}>
             <span className="shrink-0 font-bold text-zinc-900 dark:text-zinc-50">{TOOL_LABEL[tool.name] ?? tool.name}</span>
             {summary && (open ? (
@@ -242,7 +264,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
           </span>
         </span>
         {!open && preview && (
-          <span className="flex w-full min-w-0 gap-2 pl-4 text-[11px] text-zinc-600 dark:text-zinc-400">
+          <span className="flex w-full min-w-0 gap-2 pl-[2.375rem] text-[11px] text-zinc-600 dark:text-zinc-400">
             <span aria-hidden className="shrink-0">⎿</span>
             <span className={`min-w-0 truncate ${failed ? "text-red-500/90 dark:text-red-400/90" : ""}`}>{preview}</span>
             {more > 0 && <span className="shrink-0 text-zinc-500 dark:text-zinc-500">+{more} 行</span>}

@@ -15,6 +15,8 @@ import {
 } from "../../api/commander";
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
+import { IconCommander } from "../../navigation";
+import { TeamWorkChip } from "./workKinds";
 
 /** ＋の Nexarch のトグルの状態（会話ごと・この端末で覚える）。 */
 const TEAM_MODE_KEY = "cd-chat-team-mode";
@@ -148,7 +150,8 @@ function TeamCard({ team, onAsk, onDraftInput, openAt = 0 }: {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-conversation-team-toggle
         className="flex min-h-11 w-full items-center gap-2 rounded-2xl px-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40">
         {phase === "running" && <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent-500" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate font-semibold">AI チーム: {team.name}</span>
+        <TeamWorkChip icon={<IconCommander />} />
+        <span className="min-w-0 flex-1 truncate font-semibold">{team.name}</span>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${chip.tone}`}>{chip.text}</span>
         <span className={`shrink-0 text-xs text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden>▾</span>
       </button>

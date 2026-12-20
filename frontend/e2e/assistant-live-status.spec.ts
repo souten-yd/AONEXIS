@@ -45,7 +45,8 @@ for (const width of [320, 1280]) {
       await page.locator("[data-assistant-todos]").getByRole("button").first().click();
       await expect(page.locator("[data-code-steps-folded]")).toHaveCount(1);     // 13 件 → 8 件を畳み、残り 5 件は開いたまま
       const sub = page.locator("[data-subagent]");
-      await expect(sub.locator("[data-subagent-role]")).toHaveText("reviewer");
+      await expect(sub.locator("[data-subagent-role='reviewer']")).toHaveText("レビュー");      // 役は種類の色と印つきの札（workKinds）
+      await expect(sub.locator("[data-subagent-state='stalled']")).toContainText("止まっているかも");
       await expect(sub.locator("[data-subagent-model]")).toContainText("very-slow-local-model");
       await expect(sub.locator("[data-subagent-stalled]")).toContainText("止まっているかもしれません");
       await expect(sub.getByRole("button", { name: "会話ごと止める" })).toBeVisible();
