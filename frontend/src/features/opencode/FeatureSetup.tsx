@@ -1,21 +1,20 @@
 /** オプション機能の画面での初期設定（OpenCode の拡張・作業の道具）。
  *
  * 導入しただけでは使われない——OpenCode の設定で「使う」を選ぶまで session には載らない。
- * 導入した画面のその場で選べるようにし、UI 検証は接続診断まで済ませられるようにする。
+ * 導入した画面のその場で選べるようにし、。
  * レビュー・相談のモデルなど細かい選択は OpenCode 画面の設定に残す。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useToasts } from "../../stores";
 import { Toggle } from "../models/formControls";
-import { UiVerifyDiagnosis, type ExtensionKey, type Workflow } from "./WorkflowExtensions";
+import { type ExtensionKey, type Workflow } from "./WorkflowExtensions";
 
 /** オプション機能の id → OpenCode の設定の項目。 */
 export const OPENCODE_SETUP_KEYS: Record<string, ExtensionKey> = {
   "opencode-superpowers": "superpowers",
   "opencode-adversarial-review": "adversarial_review",
   "opencode-auto-advisor": "auto_advisor",
-  "playwright-mcp": "ui_verify",
   "context7-mcp": "context7",
 };
 
@@ -72,25 +71,10 @@ export function OpenCodeFeatureSetup({ featureId }: { featureId: string }) {
         </label>
       ) : (
         <Toggle label="OpenCode で使う"
-          hint={key === "ui_verify" ? "子エージェント ui-verifier が、開発中の画面を実ブラウザで確かめます"
-            : key === "context7" ? "ライブラリ名と調べたい内容が外部（context7.com）へ送られます。未公開の情報を扱うプロジェクトでは使わないでください"
+          hint={key === "context7" ? "ライブラリ名と調べたい内容が外部（context7.com）へ送られます。未公開の情報を扱うプロジェクトでは使わないでください"
             : "ControlDeck から開く OpenCode のセッションに足します"}
           value={Boolean(workflow[key])} disabled={busy}
           onChange={(v) => save.mutate({ [key]: v })} />
-      )}
-      {key === "ui_verify" && workflow.browser === false && (
-        <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          このPCに Google Chrome が見つかりません。UI 検証は Chrome を使います（ブラウザを別に取得しません）。
-        </p>
-      )}
-      {key === "ui_verify" && workflow.ui_verify && (
-        <>
-          <Toggle label="外部サイトへの通信を許す"
-            hint="既定では localhost だけに届き、ControlDeck 自身は開けません"
-            value={Boolean(workflow.ui_verify_allow_external)} disabled={busy}
-            onChange={(v) => save.mutate({ ui_verify_allow_external: v })} />
-          <UiVerifyDiagnosis />
-        </>
       )}
       <p className="text-[11px] text-zinc-500">
         使うモデルは <Link to="/opencode" className="text-accent-600 underline dark:text-accent-400">OpenCode の設定</Link>の「役割とモデル」で選べます。

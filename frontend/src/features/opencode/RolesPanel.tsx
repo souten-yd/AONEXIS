@@ -124,7 +124,7 @@ export function RolesPanel({ value, onChange, editable, onProblem }: {
 
 const CHILD_MODES: { key: "parent" | "model" | "auto"; label: string; hint: string }[] = [
   { key: "parent", label: "親と同じ", hint: "子も親と同じモデルで動きます。同じモデルを使う子は、モデルの同時数までしか並びません" },
-  { key: "model", label: "指定する", hint: "子（調査・簡易検証・最終検証・評価・UI 検証）を、選んだモデルで動かします。別の機械のモデルにすると、親の GPU を取り合いません" },
+  { key: "model", label: "指定する", hint: "子（調査・簡易検証・最終検証・評価）を、選んだモデルで動かします。別の機械のモデルにすると、親の GPU を取り合いません" },
   { key: "auto", label: "自動", hint: "親のモデルが同時 1 のときだけ、空いている別のモデルへ子を回します。回せなければ 1 つずつ順に動かします" },
 ];
 
@@ -154,7 +154,7 @@ function ChildModelSection({ value, onChange, editable, field }: {
     <section aria-label="子エージェントのモデル" data-child-model className="space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50">
       <div>
         <h4 className="text-xs font-semibold">子エージェントのモデル</h4>
-        <p className="text-[11px] text-zinc-500">reviewer・ui-verifier などの子は裏で動きます。同時 1 のモデルだと親と取り合うので、別の機械や外部のモデルへ回せます。</p>
+        <p className="text-[11px] text-zinc-500">reviewer などの子は裏で動きます。同時 1 のモデルだと親と取り合うので、別の機械や外部のモデルへ回せます。</p>
       </div>
       <label className="block text-xs">選び方
         <select aria-label="子エージェントのモデルの選び方" value={mode} disabled={!editable}

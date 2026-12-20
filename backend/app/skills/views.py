@@ -55,7 +55,7 @@ def _note(version: str, tested: str) -> str:
         "> When you build in your own folder, copy `assets/vendor/three/` next to the copied `lib/` and point the import map's `\"three\"` at it;\n"
         "> never use a `cdn.jsdelivr.net` URL (it cannot load here). `capture.py` needs Python Playwright, Chrome and ffmpeg: if\n"
         "> `python3 -c \"import playwright\"` fails here, capture.py is not available in this environment; check the page with the\n"
-        "> browser tools (ui-verify) instead and do not try to install anything.\n" + warn
+        "> control_deck.ui_check tool instead and do not try to install anything.\n" + warn
     )
 
 

@@ -296,7 +296,7 @@ def test_project_output_grant_tool_is_project_scoped_and_opaque(admin_client, mo
     listed = local_client.get("/api/v1/addons/agent-mcp/tools", headers=headers)
     assert listed.status_code == 200
     # 結果を渡す道具（control_deck.report）は project に関係なく常にある。
-    assert [tool["name"] for tool in listed.json()["tools"]] == [agent_mcp.PROJECT_OUTPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
+    assert [tool["name"] for tool in listed.json()["tools"] if tool["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.PROJECT_OUTPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
     created = local_client.post(
         "/api/v1/addons/agent-mcp/call",
         headers=headers,
@@ -386,7 +386,7 @@ def test_project_input_grant_tool_reads_only_files_inside_the_project(admin_clie
     headers = {"Authorization": f"Bearer {scoped}", "X-Requested-With": "ControlDeck"}
     listed = local_client.get("/api/v1/addons/agent-mcp/tools", headers=headers)
     # 結果を渡す道具（control_deck.report）は project に関係なく常にある。
-    assert [tool["name"] for tool in listed.json()["tools"]] == [agent_mcp.PROJECT_INPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
+    assert [tool["name"] for tool in listed.json()["tools"] if tool["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.PROJECT_INPUT_GRANT_TOOL, agent_mcp.CAST_STATUS_TOOL, agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.NEXARCH_TOOLS]
 
     def call(path):
         return local_client.post(

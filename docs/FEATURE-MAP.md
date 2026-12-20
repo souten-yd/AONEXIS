@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1081 本、ファイル: 1125 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 212 本
+- 機能: 36 件、画面: 31 本、API: 1080 本、ファイル: 1125 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 213 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 32 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -17,7 +17,7 @@
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 15 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 56 | 52 | 39 | 11 | 3 | 45 |
-| OpenCode（`opencode`） | - | 50 | 24 | 30 | 3 | 6 | 25 |
+| OpenCode（`opencode`） | - | 49 | 24 | 30 | 3 | 6 | 26 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
 ## AI
@@ -54,7 +54,7 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 38 | 112 | 0 | 10 | 24 |
 | オプション機能の導入（`features-registry`） | - | 30 | 17 | 30 | 0 | 1 | 11 |
-| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 38 | 0 | 8 | 28 |
+| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 39 | 0 | 8 | 29 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 1 | 1 | 3 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 23 | 0 | 19 | 0 | 1 |
@@ -136,12 +136,12 @@
 
 開発。OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）
 
-- API（50 本）: `/opencode/default-model`（2）、`/opencode/devices`（2）、`/opencode/projects`（6）、`/opencode/reports`（4）、`/opencode/roles`（1）、`/opencode/run`（1）、`/opencode/sessions`（3）、`/opencode/settings`（1）、`/opencode/status`（1）、`/opencode/tools`（1）、`/opencode/workflow`（2）、`/opencode/workspaces`（24）、`/opencode/workspaces-media`（2）
+- API（49 本）: `/opencode/default-model`（2）、`/opencode/devices`（2）、`/opencode/projects`（6）、`/opencode/reports`（4）、`/opencode/roles`（1）、`/opencode/run`（1）、`/opencode/sessions`（3）、`/opencode/settings`（1）、`/opencode/status`（1）、`/opencode/workflow`（2）、`/opencode/workspaces`（24）、`/opencode/workspaces-media`（2）
 - ファイル（24 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（18）、`frontend/src/features/opencode/`（4）
 - 試験（backend 30 件）: `test_addon_agent_mcp.py`、`test_android_sdk.py`、`test_auto_projects.py`、`test_box_playwright.py`、`test_cli_box.py`、`test_commander_consoles.py`、`test_commander_team_t3b.py`、`test_commander_workdir.py`、`test_dev_context.py`、`test_dev_sandbox.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_llama_idle_external_clients.py`、`test_model_choice.py`、`test_opencode_box_git_worktree.py`、`test_opencode_chat_server.py`、`test_opencode_chat_timeline.py`、`test_opencode_child_models.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_opencode_roles.py`、`test_opencode_tui_resume.py`、`test_opencode_workflow.py`、`test_opencode_workspace_persist.py`、`test_runpod_catalog.py`、`test_skills.py`、`test_stalled_chat_jobs.py`、`test_workspace_media.py`
 - E2E（3 件）: `opencode-focus.spec.ts`、`opencode-resume.spec.ts`、`opencode-roles.spec.ts`
 - 資料: `docs/HANDOFF-opencode-dev-environment.md`、`docs/PLAN-opencode-dev-environment.md`、`docs/design-device-dev.md`、`docs/design-opencode-feature.md`、`docs/opencode-recovery-20260923.md`、`docs/opencode-revive-nonblocking-20260923.md`
-- ルートマップ（25 本）: `ui-api-opencode`、`llm-gw-opencode`、`asst-opencode-serve`、`asst-opencode-tui`、`asst-runtime-config`、`asst-mcp-bridge`、`asst-reports`、`asst-zen-key`、`mcp-report`、`sbx-ops-level`、`nx-team-zen`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-root`、`ws-auto-project`、`skills-deliver-opencode`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-workspace`、`sbx-assistant-pod`、`sbx-usb-devices`、`sbx-usb-muxd`、`sec-research-keys`、`sec-mcp-token`
+- ルートマップ（26 本）: `ui-api-opencode`、`llm-gw-opencode`、`asst-opencode-serve`、`asst-opencode-tui`、`asst-runtime-config`、`asst-mcp-bridge`、`asst-reports`、`asst-zen-key`、`mcp-report`、`mcp-ui-check`、`sbx-ops-level`、`nx-team-zen`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-root`、`ws-auto-project`、`skills-deliver-opencode`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-workspace`、`sbx-assistant-pod`、`sbx-usb-devices`、`sbx-usb-muxd`、`sec-research-keys`、`sec-mcp-token`
 - オプション機能: `android-sdk`、`ast-grep`、`box-playwright`、`context7-mcp`、`opencode-adversarial-review`、`opencode-auto-advisor`、`opencode-superpowers`、`opencode-v2`、`playwright-mcp`
 
 ### GitHub（`github`）
@@ -375,9 +375,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/x/:addonId/:viewId/*`（`frontend/src/pages/AddonHost.tsx`）
 - API（63 本）: `/addon-frame/{addon_id}`（6）、`/addon-runtime/token`（1）、`/addon-runtime/{addon_id}`（33）、`/addons`（2）、`/addons/agent-mcp`（2）、`/addons/effective`（2）、`/addons/execution-contributions`（1）、`/addons/{addon_id}`（13）、`/plugins`（2）、`/plugins/{plugin_id}`（1）
 - ファイル（39 件）: `backend/app/addon_runtime/`（15）、`backend/app/addons/`（13）、`backend/app/plugins/`（5）、`frontend/src/api/`（2）、`frontend/src/features/addons/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 38 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_delegation.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_addon_staged.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_llm_admission.py`、`test_localhost_access.py`、`test_nexarch_in_assistant_20261220.py`、`test_opencode_dev_tools.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_project_lab_cast.py`、`test_runpod_lifecycle.py`
+- 試験（backend 39 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_delegation.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_addon_staged.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_llm_admission.py`、`test_localhost_access.py`、`test_nexarch_in_assistant_20261220.py`、`test_opencode_dev_tools.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_project_lab_cast.py`、`test_runpod_lifecycle.py`、`test_ui_check.py`
 - 資料: `docs/PLAN-agent-production-tools.md`、`docs/addon-agent-tool-writing.md`、`docs/addon-failure-job-context-20260923.md`、`docs/addon-local-only-ai.md`、`docs/addon-local-retrieval-ai.md`、`docs/addon-ux-guidelines.md`、`docs/design-addon-platform-v2.md`、`docs/plugin-sdk.md`
-- ルートマップ（28 本）: `ui-api-features`、`llm-addon-ai`、`project-lab-cast-addons`、`addon-delegation`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-board`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-project-cast`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-box-inputs`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
+- ルートマップ（29 本）: `ui-api-features`、`llm-addon-ai`、`project-lab-cast-addons`、`addon-delegation`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-ui-check`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-board`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-project-cast`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-box-inputs`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
 - オプション機能: `media-forge`、`sonic-forge`、`tale-forge`
 
 ### Diagnostics（`diagnostics`）

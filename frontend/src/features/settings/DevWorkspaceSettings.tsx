@@ -129,7 +129,7 @@ export function DevWorkspaceSettings() {
 
       <div className={sub} data-media-settings>
         <h3 className="text-sm font-semibold">画面の記録の容量</h3>
-        <p className="mt-1 text-xs text-zinc-500">UI 検証の撮影・操作テストの動画は、作業場の中（<code>.controldeck/media</code>・<code>test-results</code>）に残り、容量を取ります。開発が終わったら消せます。</p>
+        <p className="mt-1 text-xs text-zinc-500">画面の撮影・動画（E2E など）は、作業場の中（<code>.controldeck/media</code>・<code>test-results</code>）に残り、容量を取ります。開発が終わったら消せます。</p>
         {media.data && (
           <>
             <p className="num mt-2 text-sm">合計 {media.data.count} 件・{formatBytes(media.data.total_size)}</p>

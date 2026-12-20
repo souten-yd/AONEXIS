@@ -621,6 +621,12 @@ ROUTES: tuple[Route, ...] = (
                  "control_deck.lab_run_logs", "control_deck.lab_run_stop")),
     Route("mcp-report", "mcp", "backend", "mcp", "作業結果の報告", ("auth", "path_check"),
           _o("addons/agent_mcp.py", "integrations/opencode/reports.py"), "mcp", tools=("control_deck.report",)),
+    Route("mcp-ui-check", "mcp", "backend", "mcp",
+          "画面の機械検査（LLM を使わない台本）。手元の URL を Chrome（headless）で幅 4 つ＋ダークに開いて撮影し、横はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラストを一度に判定する。結果は上位 5 件の要約だけを返し、全件と画面写真は報告（kind ui_verify）へ",
+          ("auth", "audit", "loopback", "path_check"),
+          _o("addons/agent_mcp.py", "integrations/opencode/ui_check.py", "integrations/opencode/reports.py"), "mcp",
+          "開けるのは localhost / 127.0.0.1 / [::1] だけ・ControlDeck 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱の中継（MCP_ALLOWED_TOOLS）には入れない（箱の中の開発サーバーは見えないので ui-verifier）。重い処理ではないので子へ分けず主の会話に載せる（結果は数行）",
+          tools=("control_deck.ui_check",)),
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"

@@ -9,7 +9,7 @@ import { establishSession, hasSession } from "./support/session";
  * 検査はサーバー（/opencode/roles/check）が持つので、ここは検証用インスタンスの本物の API を通す。 */
 const workflow = {
   superpowers: false, adversarial_review: false, auto_review: true, auto_advisor: "off",
-  developer_agent: false, roles: {}, ui_verify: false, ui_verify_allow_external: false,
+  developer_agent: false, roles: {}, ui_check: true,
   research_tool: true, research_external: false, context7: false, github_cli: false, isolation: "box",
   models: [{ alias: "maya-s", runtime: "llama.cpp" }, { alias: "qwen-flash-next", runtime: "llama.cpp" }],
   cloud_models: [{ id: "cloud:openrouter/x/y", name: "OpenRouter / x/y", provider: "openrouter" }],

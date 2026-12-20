@@ -1,0 +1,7 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>手順つき</title></head>
+<body style="margin:0;padding:12px;font:16px sans-serif">
+<button id="open" style="min-height:48px;min-width:96px" onclick="document.getElementById('late').hidden=false">開く</button>
+<input id="name" aria-label="名前" style="min-height:48px" oninput="document.getElementById('echo').textContent=this.value">
+<p id="echo"></p>
+<div id="late" hidden style="width:700px;background:#def">開いたあとに現れる幅 700px の箱</div>
+</body></html>

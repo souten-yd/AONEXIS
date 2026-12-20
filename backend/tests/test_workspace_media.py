@@ -166,18 +166,13 @@ def test_auto_delete_after_adopt_only_when_enabled(repo, api, monkeypatch):  # n
 
 
 def test_opencode_config_writes_media_dir_with_gitignore(repo, monkeypatch):  # noqa: F811
-    """出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。ui-verifier に動画の道具を渡す caps が入る。"""
+    """出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。"""
     import json
 
     from app.integrations.opencode import provider
 
     box = workspaces_create_box()
-    monkeypatch.setattr(provider, "ui_verify_server", lambda job: {
-        "type": "local", "enabled": True,
-        "command": ["node", "cli.js", "--output-dir", "/x", "--caps=devtools"]})
-    text = sandbox.opencode_config(box).read_text()
-    command = json.loads(text)["mcp"]["servers"][provider.UI_VERIFY_SERVER]["command"]
-    assert command[command.index("--output-dir") + 1] == str(box.repo / ".controldeck" / "media")
+    sandbox.opencode_config(box)
     assert (box.repo / ".controldeck" / ".gitignore").read_text() == "*\n"
     _put(box, ".controldeck/media/a.png")
     import subprocess

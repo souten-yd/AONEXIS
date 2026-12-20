@@ -1095,16 +1095,11 @@ def opencode_config(box: Sandbox, *, model: str = "auto", work_model: str = "",
             },
         }
     payload["mcp"] = servers
-    # 画面の撮影・操作テストの動画は repo/.controldeck/media へ（チャットに出し、後で消せる。workspace_media.py）。
+    # 画面の撮影（E2E など）は repo/.controldeck/media へ（チャットに出し、後で消せる。workspace_media.py）。
     # 中に .gitignore（*）を置き、自動保存・差分・関門に混ざらないようにする
     shots = box.repo / ".controldeck" / "media"
     shots.mkdir(parents=True, exist_ok=True)
     (shots.parent / ".gitignore").write_text("*\n", encoding="utf-8")
-    browser = (payload.get("mcp") or {}).get(provider.UI_VERIFY_SERVER)
-    if browser:
-        command = list(browser["command"])
-        command[command.index("--output-dir") + 1] = str(shots)
-        browser["command"] = command
     instructions = []
     for item in payload.get("instructions") or []:
         source = Path(item)

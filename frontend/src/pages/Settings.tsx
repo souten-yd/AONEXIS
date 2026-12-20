@@ -982,7 +982,7 @@ function ControlDeckUpdateSection() {
 
 /** オプション機能の分け方（backend の features.registry.CATEGORIES と同じ順）。 */
 const FEATURE_CATEGORIES: [string, string, string][] = [
-  ["opencode", "OpenCode（開発）", "OpenCode 本体と、そこで使う拡張・道具（レビュー、UI 検証、文書の参照など）"],
+  ["opencode", "OpenCode（開発）", "OpenCode 本体と、そこで使う拡張・道具（レビュー、画面の機械検査、文書の参照など）"],
   ["cli", "AI の CLI（Nexarch）", "Nexarch のコンソールで使う Claude Code・Codex・Gemini。端末でも使う npm のグローバルへ入れ・更新し・消します。ログインは CLI の中で行います"],
   ["runtime", "LLM ランタイム（GPU）", "ローカル LLM を動かす推論エンジン。モデルの登録と切り替えは Models で行います"],
   ["addon", "アプリ（Add-on）", "画像・音・朗読などのアプリ（MediaForge・SonicForge・TaleForge）。導入すると左のメニューに並びます"],

@@ -53,10 +53,9 @@ DEFAULT_SETTINGS = {
     "developer_agent": False,
     # 旧設定。読むときに roles.build が空なら build へ移す（保存で空になる）。
     "developer_model": "",
-    # UI 検証（Playwright MCP）。導入済みなら、子エージェント ui-verifier の道具として載せる。
-    "ui_verify": True,
-    # UI 検証のブラウザに外部サイトへの通信を許すか。既定は手元（loopback）だけ。
-    "ui_verify_allow_external": False,
+    # 画面の機械検査の道具 control_deck.ui_check（台本・LLM なし）。親が自分で呼び、結果を読んで直す。
+    # 旧設定 ui_verify（Playwright MCP を子 ui-verifier に載せる）は 2026-12-20 に廃止。設定ファイルに値が残っていても読み捨てる。
+    "ui_check": True,
     # 作業場の画面の記録（撮影・動画）を、取り込み（PR）・マージの後に自動で消すか。容量を取るので任意（既定は切）。
     "workspace_media_auto_delete": False,
     # 精密調査（ControlDeck の Deep Research を道具として渡す）。外部検索は別に許可が要る。
@@ -104,7 +103,6 @@ WORKFLOW_FEATURES = {
 AUTO_ADVISOR_MODES = ("off", "observe", "active")
 # 作業の道具（MCP サーバー）とそれを持つオプション機能。
 WORKFLOW_MCP_FEATURES = {
-    "ui_verify": "playwright-mcp",
     "context7": "context7-mcp",
 }
 # レビューの影響範囲を構文で探す道具（MCP ではなく session の PATH に足す CLI）。
@@ -112,12 +110,6 @@ REVIEW_TOOL_FEATURE = "ast-grep"
 CONTEXT7_SERVER = "context7"
 # レビューの子エージェントはファイルを変えない。
 REVIEWER_DENIED = ("edit", "write", "patch")
-# UI 検証の子エージェントが持つ道具。OpenCode は MCP の道具名に server 名を前置する。
-UI_VERIFY_SERVER = "playwright"
-UI_VERIFY_TOOLS = f"{UI_VERIFY_SERVER}_*"
-# ブラウザでコードを任意に走らせる道具は使わせない（検証には要らない）。
-UI_VERIFY_DENIED = (f"{UI_VERIFY_SERVER}_browser_run_code_unsafe",)
-UI_VERIFY_VIEWPORT = "1280x800"
 
 # OpenCode ランタイムと、それを持つアドオン（feature）の対応。v2 だけ。
 RUNTIME_FEATURES = {"v2": "opencode-v2"}
@@ -268,7 +260,7 @@ def save_workflow(patch: dict) -> dict:
     from app.models_mgmt import local_llm
 
     settings = get_settings()
-    for key in ("superpowers", "adversarial_review", "ui_verify", "ui_verify_allow_external",
+    for key in ("superpowers", "adversarial_review", "ui_check",
                 "research_tool", "research_external", "context7", "github_cli", "developer_agent",
                 "auto_review", "workspace_media_auto_delete", "pod_egress_gate"):
         if key in patch:
@@ -483,51 +475,12 @@ def _browser_executable() -> str:
     return ""
 
 
-def ui_verify_server(safe_job_id: str) -> dict | None:
-    """UI 検証の MCP サーバー（Playwright MCP）。使わない・未導入・ブラウザが無いなら None。"""
-    settings = get_settings()
-    if not settings.get("ui_verify"):
-        return None
-    entry = registry.mcp_entry(WORKFLOW_MCP_FEATURES["ui_verify"])
-    node = shutil.which("node")
-    browser = _browser_executable()
-    if entry is None or not node or not browser:
-        return None
-    output = ui_verify_dir(safe_job_id)
-    output.mkdir(parents=True, exist_ok=True)
-    command = [
-        node, str(entry),
-        "--browser", "chrome", "--executable-path", browser,
-        # 使い捨てのプロファイル。利用者の Chrome のログイン状態や履歴を持ち込まない。
-        "--headless", "--isolated",
-        "--viewport-size", UI_VERIFY_VIEWPORT,
-        "--output-dir", str(output),
-        # 操作テストの動画（browser_start_video / browser_stop_video）。作業場では出力先が repo/.controldeck/media になる
-        "--caps=devtools",
-        "--console-level", "warning",
-        "--blocked-origins", ";".join(_blocked_origins()),
-    ]
-    if not settings.get("ui_verify_allow_external"):
-        # 安全境界ではない（Playwright MCP 自身の注意書き）。外へ出さないための既定。
-        command += ["--allowed-origins", ";".join(LOOPBACK_ORIGINS)]
-    # 録画（browser_start_video）が要る ffmpeg は、この MCP の版専用の置き場から読む。E2E・本体の Python の置き場とは
-    # 別（同じ置き場だと、版の違う playwright install が互いのブラウザを消す。2026-11-23）。
-    from app.features import playwright_browsers
-
-    return {"type": "local", "command": command, "enabled": True, "timeout": 600_000,
-            "environment": {"PLAYWRIGHT_BROWSERS_PATH": str(playwright_browsers.mcp_browsers_path())}}
-
-
 def _agent_prompt(name: str) -> str:
     path = Path(__file__).with_name("agents") / f"{name}.md"
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
-
-
-def _ui_verifier_prompt() -> str:
-    return _agent_prompt("ui-verifier")
 
 
 def context7_server() -> dict | None:
@@ -646,7 +599,7 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
         agents[roles_mod.SUBAGENT_NAMES[role]] = _role_agent(role, role_models[role])
     models.extend(m for m in role_models.values() if m != model)
     if child_plan["model"] and child_plan["model"] != model:
-        models.append(child_plan["model"])   # ui-verifier が使う
+        models.append(child_plan["model"])   # 子が使う
     review = role_models["final_check"]
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
     if settings.get("adversarial_review") and specs.get("adversarial_review"):
@@ -1257,21 +1210,6 @@ def _config_payload(
         payload["instructions"] = instructions
     payload["agent"]["reviewer"] = _reviewer_agent(workflow.get("reviewer_model"))
     docs_server = context7_server()
-    browser = ui_verify_server(safe_job_id)
-    if browser is not None:
-        payload["agent"]["ui-verifier"] = {
-            "mode": "subagent",
-            "description": (
-                "UI 検証の係。開発中の画面（localhost の URL）を実ブラウザで開き、幅 320/390/768/1280 と"
-                "ダークで撮影・操作して、問題を重大度つきで ControlDeck へ報告する。コードは直さない。"
-                "検証したい URL と、確かめたい流れを渡す。"
-            ),
-            "prompt": _ui_verifier_prompt(),
-            **({"model": model_choice.ref_of(workflow["child_plan"]["model"])} if (workflow.get("child_plan") or {}).get("model") else {}),
-            "tools": {UI_VERIFY_TOOLS: True, **{name: False for name in UI_VERIFY_DENIED}},
-        }
-        payload["agent"].setdefault("build", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
-        payload["agent"].setdefault("plan", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
     if owner_user_id is not None:
         from app.addons.agent_mcp import MCP_CLIENT_TIMEOUT_MS, issue_opencode_token
         from app.config import get_config
@@ -1295,8 +1233,6 @@ def _config_payload(
                 },
             }
         }
-    if browser is not None:
-        payload.setdefault("mcp", {})[UI_VERIFY_SERVER] = browser
     if docs_server is not None:
         # 道具は 2 つで小さいので主にも持たせる（版を確かめながら書く場面は主にある）。
         payload.setdefault("mcp", {})[CONTEXT7_SERVER] = docs_server
