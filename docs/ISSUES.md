@@ -9,6 +9,13 @@
 
 ---
 
+## [解決] 外へ出る検索語に、案件の未公開文章の写しの検査が掛かっていなかった／特許検索の承認をモデルの引数で判定していた（守り・2026-12-20）
+- 経緯: 配線の統廃合の棚卸し（~/ControlDeck-評価/配線の統廃合-20261220/A-assistant.md の S1・S2）で発見。
+- 状況: S1 案件の本文を貼ったロックされていない会話で、LLM が検索語・URL へ写すと Web 検索・ページ取得・Deep・MCP の調査から外へ出得た（実害の記録は未確認）。S2 モデルが approved=true を書くだけで特許検索の語が外へ出得た。チャット側の監査も無かった。
+- 対処: S1 `security/query_guard.py` を関所にして全入口で秘密の会話の遮断→案件の写しの検査（止めたら日本語の理由＋監査 egress.query_blocked）。S2 承認を画面のカード＋サーバーの 1 回きりの印（workflows/patent_approval.py）にし、チャットの監査を足した。試験 backend/tests/test_guard_research_patent_approval.py・E2E assistant-patent-approval。
+- 残り: MCP の patent_search の承認は引数 approved のまま（監査・egress.check はある）。承認を画面のカードに結ぶのは別の課題。実機（本番・実モデル）での確認は未実施。
+- 担当: Claude
+
 ## [解決] 子エージェントの「N 分動きがありません［止める］」が出たり消えたりした（2026-12-19）
 - **症状**: 背景の Task（reviewer）の行で警告が点滅した（利用者のスマホ）。
 - **原因**: last_active_at が、裏で動き出した時点で未設定・画面と保存側の重ね方が古い値で上書きできた、の 2 点。状態（running/completed）の行き来は backend では起きていなかった。本番のイベントの並びでの再現は未確認。

@@ -26,10 +26,13 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_tool_definitions_have_approval_only_on_search():
+def test_tool_definitions_approval_arg_is_only_on_mcp_search():
+    # チャットの道具にはモデルが付ける承認の引数が無い（承認は画面のカード・2026-12-20 S2）。MCP は従来どおり引数 approved
     names = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in pt.chat_tool_definitions()}
-    assert set(names) == {"patent_get", "patent_search"} and "approved" in names["patent_search"] and "approved" not in names["patent_get"]
+    assert set(names) == {"patent_get", "patent_search"} and "approved" not in names["patent_search"] and "approved" not in names["patent_get"]
     assert [t["name"] for t in pt.mcp_tool_definitions()] == ["control_deck.patent_get", "control_deck.patent_search"]
+    mcp = {t["name"]: t["inputSchema"]["properties"] for t in pt.mcp_tool_definitions()}
+    assert "approved" in mcp["control_deck.patent_search"]
 
 
 def test_search_requires_approval_and_does_not_hit_network(monkeypatch):
@@ -119,22 +122,6 @@ def test_protected_doc_not_returned_to_cloud(monkeypatch):
     monkeypatch.setattr(pt, "_read", lambda n, c: {"protected": True})
     text, rec = run(pt.get("US1234567B2", consumer="cloud"))
     assert rec["error"] == "protected"
-
-
-def test_chat_dispatch_passes_approval_flag(monkeypatch):
-    from app.workflows import chat_tools
-
-    seen = {}
-
-    async def fake(query, *, approved, consumer):
-        seen.update(query=query, approved=approved)
-        return "ok", {}
-
-    monkeypatch.setattr(pt, "search", fake)
-    run(chat_tools.run_patent({"name": "patent_search", "arguments": '{"query":"a","approved":true}'}, consumer="local"))
-    assert seen == {"query": "a", "approved": True}
-    run(chat_tools.run_patent({"name": "patent_search", "arguments": '{"query":"a","approved":"yes"}'}, consumer="local"))
-    assert seen["approved"] is False        # true 以外（文字列など）は承認と見なさない
 
 
 def test_mcp_search_without_approval_is_error_and_audited_without_words(monkeypatch):

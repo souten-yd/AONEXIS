@@ -49,6 +49,7 @@ import {
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
 import { UsbHint, useProjectUsb } from "./ProjectUsb";
+import type { PatentApproval } from "./PatentApprovalCard";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
 import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
 import {
@@ -538,6 +539,11 @@ export default function AssistantChat() {
             const list = m.permissions ?? [];
             return { ...m, permissions: list.some((p) => p.id === item.id)
               ? list.map((p) => (p.id === item.id ? { ...p, ...item } : p)) : [...list, item] };
+          });
+          else if (d.type === "patent_approval") patchMsg((m) => {
+            const item = d.approval as PatentApproval;
+            const list = m.patentApprovals ?? [];
+            return { ...m, patentApprovals: list.some((p) => p.id === item.id) ? list : [...list, item] };
           });
           else if (d.type === "memory") patchMsg((m) => ({ ...m, memoryUsed: { count: Number(d.count) || 0, ids: Array.isArray(d.ids) ? d.ids.map(Number) : [] } }));
           else if (d.type === "auto_confidential") {
@@ -1264,6 +1270,21 @@ export default function AssistantChat() {
         : m)));
     } catch (e) {
       show(e instanceof Error ? e.message : "許可を伝えられませんでした", "error");
+    }
+  };
+  const answerPatentApproval = async (messageId: string, approvalId: string, decision: "approve" | "reject") => {
+    if (!convId) return;
+    try {
+      await api(`/chat/conversations/${convId}/patent-approval`, {
+        method: "POST", json: { message_id: messageId, approval_id: approvalId, decision },
+      });
+      const next = decision === "approve" ? "approved" : "rejected";
+      setMessages((prev) => prev.map((m) => (m.messageId === messageId
+        ? { ...m, patentApprovals: (m.patentApprovals ?? []).map((p) => (p.id === approvalId ? { ...p, status: next } : p)) }
+        : m)));
+      if (decision === "approve") void send("承認しました。先ほどの特許検索を、同じ検索語で続けてください。");
+    } catch (e) {
+      show(e instanceof Error ? e.message : "承認を伝えられませんでした", "error");
     }
   };
   const runningJob = messages.find((m) => m.streaming && m.jobId)?.jobId ?? null;
@@ -2367,6 +2388,7 @@ export default function AssistantChat() {
                   setInput((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}[${referenceId}] `);
                 }}
                 onAnswerPermission={answerPermission}
+                onAnswerPatentApproval={answerPatentApproval}
                 onBuildFromPlan={!busy && !hasContent && i === messages.length - 1 && m.agent === "plan" && m.persistStatus === "completed"
                   ? () => { setCodeAgent("build"); rememberPrefs({ agent: "build" }); void send("このプランで実装してください。", "build", "code"); } : undefined}
                 onProceedRecommended={!busy && !hasContent && i === messages.length - 1 && m.agent && m.answeredBy === "code" && m.persistStatus === "completed"

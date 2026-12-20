@@ -13,6 +13,7 @@ Claude と同じ方法で」。Claude は資料が文脈に収まる間は全部
 1 回の回答で道具を呼べるのは MAX_ROUNDS 回まで（天気で 3 回言い換えて探すことがあった。サイト指定の調査は検索とページの読みで 10 回前後使う）（同じ検索を繰り返すモデルで止まらなくならないように）。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -131,11 +132,31 @@ PATENT_TOOL_NAMES = ("patent_get", "patent_search")
 TOOLS_PATENT = patent_tools.chat_tool_definitions()
 
 
-async def run_patent(call: dict, *, consumer: str) -> tuple[str, dict]:
+PATENT_APPROVAL_WAIT = ("この検索語は外の検索サービスへ送られるため、利用者の承認が要ります。画面に承認のカードを出しました（検索語: 「{query}」）。"
+                        "承認はカードを利用者が押したときだけ付き、あなたには付けられません。ここでは検索せず、"
+                        "「カードで承認すると特許を検索できます」と短く伝えてください。承認後に同じ検索語でもう一度呼ばれたら実行します。")
+
+
+async def run_patent(call: dict, *, consumer: str, conv_id: str = "", owner_user_id: int | None = None) -> tuple[str, dict]:
+    """特許の道具。語で探すときの承認は、モデルの引数ではなく、会話・検索語に結び付いたサーバー側の 1 回きりの承認で決める
+    （workflows/patent_approval）。承認が無ければ record["approval_card"] に承認待ちのカードを入れて返す。監査は語を残さない。"""
+    from app.workflows import patent_approval as pa
+
     args = arguments_of(call)
-    if call.get("name") == patent_tools.SEARCH_NAME:
-        return await patent_tools.search(str(args.get("query") or ""), approved=args.get("approved") is True, consumer=consumer)
-    return await patent_tools.get(str(args.get("number") or ""), consumer=consumer)
+    if call.get("name") != patent_tools.SEARCH_NAME:
+        return await patent_tools.get(str(args.get("number") or ""), consumer=consumer)
+    query = str(args.get("query") or "")
+    approved = bool(conv_id) and await asyncio.to_thread(pa.consume, conv_id, owner_user_id, query)
+    text, record = await patent_tools.search(query, approved=approved, consumer=consumer)
+    if record.get("error") == "approval_required":
+        card = pa.new_card(query.strip()[:200])
+        record["approval_card"] = card
+        text = PATENT_APPROVAL_WAIT.format(query=card["query"])
+    await asyncio.to_thread(
+        pa.audit_event, "patent.search_tool", owner_user_id, conv_id,
+        result="denied" if record.get("error") in ("blocked", "confidential") else "success",
+        metadata={"via": "chat", "query_chars": record.get("query_chars"), "approved": approved, "error": record.get("error")})
+    return text, record
 
 
 HAND_OFF_OPENCODE = "hand_off_to_opencode"

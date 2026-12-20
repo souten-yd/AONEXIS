@@ -414,6 +414,9 @@ def _norm_title(t: str) -> str:
 
 async def search(source: str, query: str, limit: int, api_key: str = "") -> list[dict]:
     limit = max(1, min(int(limit), 50))
+    from app.security.query_guard import aensure_query_allowed
+
+    await aensure_query_allowed(query, "学術・特許・市場の検索")   # 案件の未公開文章の写しの検査（security/query_guard）
     try:
         if source == "patent":
             return await patent(query, limit, api_key)

@@ -35,6 +35,7 @@ from app.models import ChatMessage, ChatQueuedRequest, ChatReference, Conversati
 from app.models import utcnow
 from app.schemas.assistant import AssistantPlan, ResearchStep
 from app.security.deps import authenticate_websocket, require_permission
+from app.workflows import patent_approval as _patent_approval
 from app.models_mgmt.gateway import default_llm_url
 from app.workflows.chat_router import resolve_think
 from app.workflows import research_tools
@@ -309,6 +310,7 @@ def _settle_orphan_row(m: ChatMessage, reason: str) -> None:
             if isinstance(item, dict) and item.get("status") == "pending":
                 item["status"] = "expired"
                 changed = True
+        changed = _patent_approval.expire_pending(meta) or changed
         if changed:
             m.meta_json = json.dumps(meta, ensure_ascii=False)
 
@@ -668,6 +670,24 @@ def set_permission_mode(
     audit.record(db, "opencode.permission_mode", user=user, resource_type="opencode", resource_id="chat",
                  request=request, metadata={"mode": body.mode, "running_servers": applied})
     return {"mode": body.mode}
+
+
+class PatentApprovalBody(BaseModel):
+    message_id: str = Field(min_length=1, max_length=64)
+    approval_id: str = Field(min_length=1, max_length=64)
+    decision: str = Field(pattern="^(approve|reject)$")
+
+
+@router.post("/conversations/{conv_id}/patent-approval")
+async def patent_approval_decide(
+    conv_id: str, body: PatentApprovalBody, request: Request,
+    user: User = Depends(require_permission("workflows.run")),
+):
+    """特許検索（外へ検索語を送る）の承認カードに答える。承認の印はサーバーが持ち、同じ会話の同じ検索語で 1 回だけ使える。"""
+    result = await asyncio.to_thread(_patent_approval.decide, conv_id, body.message_id, body.approval_id, body.decision, user.id)
+    await asyncio.to_thread(_patent_approval.audit_event, "patent.search_approval", user.id, conv_id, request=request,
+                            metadata={"decision": body.decision, "query_chars": result["query_chars"]})
+    return {"status": result["status"]}
 
 
 class OpenCodePermissionBody(BaseModel):
@@ -1376,6 +1396,7 @@ def _autosave_chat_research(conv_id: str, assistant_id: str, **result):
 async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                         history: list[dict], params: dict) -> dict:
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
+    from app.security import query_guard
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:
@@ -1400,7 +1421,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
         await asyncio.to_thread(finish_if_pending, "failed", message)
         raise RuntimeError(message)
     try:
-        with confidential_scope(secret, chat_job=True):
+        with query_guard.actor(job.owner_user_id, conv_id), confidential_scope(secret, chat_job=True):
             if secret:
                 if params.get("mode", "chat") == "code":
                     raise RuntimeError(OPENCODE_REFUSAL)
@@ -2516,7 +2537,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     from app.knowledge import context as kcontext_p
 
                     result, record = await chat_tools.run_patent(
-                        call, consumer="local" if await asyncio.to_thread(kcontext_p.is_local_model, base_url, model) else "cloud")
+                        call, consumer="local" if await asyncio.to_thread(kcontext_p.is_local_model, base_url, model) else "cloud",
+                        conv_id=conv_id, owner_user_id=job.owner_user_id)
+                    card = record.pop("approval_card", None)
+                    if card:
+                        # 承認は画面のカードで利用者が押す（モデルの引数では付かない）。カードは回答の meta に残し、画面へも流す
+                        buf["meta"].setdefault(_patent_approval.KEY, []).append(card)
+                        job.log("patent_approval", approval=dict(card))
                 elif call["name"] == chat_tools.SEARCH_KNOWLEDGE and knowledge_tool is not None:
                     job.log("stats", phase="retrieve", detail=f"ナレッジを探しています: {query}", tok_per_sec=0,
                             gen_tokens=0, prompt_tokens=None, context_max=None)
@@ -3665,6 +3692,9 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     await websocket.send_text(json.dumps({"type": "tool", "tool": ev.get("tool", {})}, ensure_ascii=False))
                 elif ev.get("message") == "permission":
                     await websocket.send_text(json.dumps({"type": "permission", "permission": ev.get("permission", {})},
+                                                         ensure_ascii=False))
+                elif ev.get("message") == "patent_approval":
+                    await websocket.send_text(json.dumps({"type": "patent_approval", "approval": ev.get("approval", {})},
                                                          ensure_ascii=False))
                 elif ev.get("message") == "plan":
                     await websocket.send_text(json.dumps({"type": "plan", "plan": ev.get("plan", {})}, ensure_ascii=False))

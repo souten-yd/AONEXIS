@@ -3,8 +3,10 @@
 - `patent_get(number)`: 公開番号 → ナレッジ（patent-sources）に無ければ Google Patents から 1 件取り込む（既にあれば読むだけ）→
   書誌・要約・独立請求項・課題・解決手段（meta にあれば。形は doc-schema-20261202）を短く返す。外へ出るのは公開番号だけ。
 - `patent_search(query, approved)`: 語 → 検索エンジン（site: の /patent/）→ 番号・題名・出願人の最大 5 行。**検索語は外へ出る**ので、
-  ① 秘密の会話（守る資料に触れた会話）では断る ② 利用者の承認（approved=true）が無ければ送らず、承認を求める文を返す
-  ③ 承認があっても patents/egress.check（案件の未公開の文章の写しの検査）を通す。
+  ① 秘密の会話（守る資料に触れた会話）では断る ② patents/egress.check（案件の未公開の文章の写しの検査）で止める
+  ③ 利用者の承認（approved=true）が無ければ送らず、承認を求める文を返す。
+  承認の真偽: チャットはモデルの引数を見ず、画面のカードをサーバーが結び付けた 1 回きりの承認（workflows/patent_approval）で決める。
+  MCP は引数 approved（OpenCode 側の承認の印）を見て監査に残す。
 - 取得・取り込みは既存の道だけ（knowledge/sources の gpatents → Web 収集の fetch.collect。別の取得の道は作らない）。
 - 返すのは件数＋最大 5 行。例外にせず文で返す（会話・橋が止まらないように）。クラウド宛て（MCP）は守る資料を返さない。
 """
@@ -35,18 +37,23 @@ GET_DESCRIPTION = ("特許の公開番号（例 US6285999B1・JP2020123456A・EP
 SEARCH_DESCRIPTION = ("語で特許を探し、番号・題名・出願人を最大 5 行で返す（公開の特許検索）。検索語は外のサービスへ送られるので、"
                       "利用者に検索語を見せて承認を得てから approved=true で呼ぶ（承認なしで呼ぶと承認を求める文が返る）。"
                       "利用者の案件・自分のアイデア・未公開の内容の語は入れない。")
+CHAT_SEARCH_DESCRIPTION = ("語で特許を探し、番号・題名・出願人を最大 5 行で返す（公開の特許検索）。検索語は外のサービスへ送られるので、"
+                           "呼ぶと画面に承認のカード（検索語つき）が出て、利用者が押すまで検索は実行されない（承認はあなたには付けられない）。"
+                           "承認済みなら同じ検索語で呼んだときに実行される。利用者の案件・自分のアイデア・未公開の内容の語は入れない。")
 
 
-def _schema(search: bool) -> dict:
-    props = {"query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "公開されている技術用語・出願人名など。例: 無線給電 コイル 位置合わせ"},
-             "approved": {"type": "boolean", "description": "利用者が、この検索語を外へ送ることを承認したときだけ true"}} if search else {
+def _schema(search: bool, *, with_approved: bool = True) -> dict:
+    props = {"query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "公開されている技術用語・出願人名など。例: 無線給電 コイル 位置合わせ"}} if search else {
         "number": {"type": "string", "minLength": 6, "maxLength": 30, "description": "公開番号。例: US6285999B1"}}
+    if search and with_approved:
+        props["approved"] = {"type": "boolean", "description": "利用者が、この検索語を外へ送ることを承認したときだけ true"}
     return {"type": "object", "additionalProperties": False, "required": ["query" if search else "number"], "properties": props}
 
 
 def chat_tool_definitions() -> list[dict]:
-    return [{"type": "function", "function": {"name": n, "description": d, "parameters": _schema(n == SEARCH_NAME)}}
-            for n, d in ((GET_NAME, GET_DESCRIPTION), (SEARCH_NAME, SEARCH_DESCRIPTION))]
+    """チャットの道具。承認の引数は無い（承認は画面のカードで取り、サーバーが印を持つ）。"""
+    return [{"type": "function", "function": {"name": n, "description": d, "parameters": _schema(n == SEARCH_NAME, with_approved=False)}}
+            for n, d in ((GET_NAME, GET_DESCRIPTION), (SEARCH_NAME, CHAT_SEARCH_DESCRIPTION))]
 
 
 def mcp_tool_definitions() -> list[dict]:
@@ -179,12 +186,12 @@ async def search(query: str, *, approved: bool, consumer: str) -> tuple[str, dic
         return "query が空です。検索語を指定してください。", {**record, "error": "empty"}
     if offline.external_research_blocked():
         return "秘密の会話なので、外の特許検索へは語を送りません。", {**record, "error": "confidential"}
+    refusal = await asyncio.to_thread(_check_query, query)      # 案件の写しは、承認を求める前に止める（押させても送れないため）
+    if refusal:
+        return refusal, {**record, "error": "blocked"}
     if not approved:
         return (f"この検索語は外の検索サービスへ送られます: 「{query}」。利用者に確認し、承認を得てから approved=true で呼び直してください。"
                 "利用者の案件・アイデア・未公開の内容に関わる語は送らないでください。"), {**record, "error": "approval_required"}
-    refusal = await asyncio.to_thread(_check_query, query)
-    if refusal:
-        return refusal, {**record, "error": "blocked"}
     try:
         hits = await asyncio.to_thread(sources.search_hits, query, MAX_ROWS)
     except Exception as exc:  # noqa: BLE001 - 検索の失敗は文にして返す

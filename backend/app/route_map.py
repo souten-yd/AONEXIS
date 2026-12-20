@@ -615,9 +615,11 @@ ROUTES: tuple[Route, ...] = (
           tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",
           "特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身",
-          ("auth", "approval", "audit", "confidential"), _o("addons/agent_mcp.py", "knowledge/patent_tools.py", "workflows/chat_tools.py"), "mcp",
+          ("auth", "approval", "audit", "confidential"), _o("addons/agent_mcp.py", "knowledge/patent_tools.py", "workflows/chat_tools.py", "workflows/patent_approval.py"), "mcp",
           "取得は既存の道だけ（knowledge/sources の gpatents → Web 収集 fetch.collect〔robots・関所・専用の取り出し〕。外への出口は ext-knowledge-sources）。"
-          "語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。"
+          "語で探すのは利用者の承認が要り、承認なしは送らず承認を求める文を返す。案件の未公開の文章の写し（patents/egress.check）は承認を求める前に止める。"
+          "承認の取り方（2026-12-20 配線の統廃合 S2）: チャットはモデルの引数を見ず、画面の承認カード（回答の meta.patent_approvals）を利用者が押したとき、サーバーが会話・回答・検索語に結び付けた 1 回きりの印（patent_approval）を持つ。"
+          "別の語・別の会話・使用済み・6 時間超・秘密の会話では使えない。押した・使った・拒否したは監査 patent.search_approval・patent.search_tool に長さだけ残す。MCP（OpenCode 側）は従来どおり引数 approved と監査"
           "秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行",
           tools=("control_deck.patent_get", "control_deck.patent_search")),
     Route("mcp-research-store", "mcp", "knowledge", "mcp",
@@ -873,11 +875,15 @@ ROUTES: tuple[Route, ...] = (
           "出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。"
           "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない）"),
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
-          ("confidential", "ssrf_guard", "approval"),
-          _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
+          ("confidential", "ssrf_guard", "approval", "audit"),
+          _o("security/query_guard.py", "workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
              "workflows/research_links.py", "workflows/research_snowball.py", "workflows/research_compare.py", "workflows/research_brainstorm.py", "workflows/research_concepts.py", "workflows/research_budget.py", "workflows/research_llm.py", "workflows/deep_research.py",
              "workflows/chat_router.py"), "external",
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
+          "外へ出る語・URL の関所は security/query_guard.py の 1 か所（2026-12-20 配線の統廃合 S1）: ① 秘密の会話・外部ガード（ensure_external_allowed）→ "
+          "② patents/egress.check（案件の未公開の文章と連続 25 文字以上一致する語・URL を止める）の順。入口は research_tools の search_web・engine_search・read_page、"
+          "external_search.search、github_research（チャットの web_search・read_page・Deep・MCP の調査・Nexarch・Workflow の検索ノードが全部通る）。"
+          "止めたときは日本語の理由を返し、監査 egress.query_blocked に長さ・入口・案件 ID だけを残す（語の値は残さない）。"
           "チャットから明示した学術のみの選択は、公開・所有者を確認済みで添付等のない対話送信に限り、質問語句による学術除外を上書きする。"
           "ジョブの所有者・会話を照合し、検索前に現在の鍵と外部調査許可を再確認。OpenCode・MCP・ワークフローからはこの例外を設定できない。"
           "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、"
@@ -911,8 +917,9 @@ ROUTES: tuple[Route, ...] = (
           "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
-    Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
-          _o("workflows/github_research.py"), "external"),
+    Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard", "audit"),
+          _o("workflows/github_research.py", "security/query_guard.py"), "external",
+          "通信の前に security/query_guard の関所（秘密の会話の遮断＋案件の未公開文章の写しの検査・止めたら監査）を通る"),
     Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索", ("confidential", "ssrf_guard"),
           _o("models_mgmt/hf_search.py", "models_mgmt/hf.py"), "external",
           "出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True）"),

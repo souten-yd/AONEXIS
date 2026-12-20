@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 482 ファイル、5614 テスト（目的の未記入 7 ファイル）
-- E2E: 228 spec、594 テスト
+- backend: 483 ファイル、5629 テスト（目的の未記入 7 ファイル）
+- E2E: 229 spec、595 テスト
 
 ## backend（backend/tests）
 
@@ -2924,6 +2924,26 @@
 - `test_previous_values_do_not_survive_a_reboot`
 - `test_api_requires_an_admin_and_maps_errors`
 
+### backend/tests/test_guard_research_patent_approval.py
+
+目的: 目的: 配線の統廃合 第 1 段（守り）S1・S2（2026-12-20）の再現と直しの試験。 根拠: ~/ControlDeck-評価/配線の統廃合-20261220/A-assistant.md の S1・S2。 - S1: 案件の本文を貼った（ロックされていない）会話で、LLM が検索語・URL へ案件の未公開文章を写しても、Web 検索・ページ取得・ 学術検索・Deep の検索が外へ出ていた（patents/egress.check は特許の道具にしか掛かっていなかった）。入口（security/query_guard）で止める。 止めたときは日本語の理由を返し、監査 egress.query_blocked に長さだけを残す（語の値は残さない）。秘密の会話は従来どおり先に止まる。 - S2: 特許検索の承認は、モデルが付ける引数 approved ではなく、画面のカードを利用者が押してサーバーが持つ 1 回きりの印で決める。 別の語・別の会話・使用済み・時間切れ・秘密の会話では使えない。承認・拒否・使用は監査に残す。 対象: route:ext-research-search, route:ext-github-research, route:mcp-patent, file:backend/app/security/query_guard.py, file:backend/app/workflows/patent_approval.py, api:POST /api/v1/chat/conversations/{conv_id}/patent-approval
+
+- `test_s1_chat_web_search_with_copied_claim_is_blocked_before_network`
+- `test_s1_keywords_still_pass`
+- `test_s1_every_external_entry_is_covered`
+- `test_s1_federated_reports_errors_not_results`
+- `test_s1_github_returns_error_text`
+- `test_s1_confidential_conversation_stops_first_without_case_lookup`
+- `test_s1_no_cases_is_free`
+- `test_s1_audit_names_the_actor`
+- `test_s2_model_cannot_approve_itself`
+- `test_s2_card_press_gives_one_time_approval_bound_to_query`
+- `test_s2_other_conversation_and_expiry_and_reject_do_not_work`
+- `test_s2_cannot_press_while_generating_or_in_confidential_or_foreign`
+- `test_s2_blocked_text_is_refused_before_asking_for_approval`
+- `test_s2_press_is_audited_without_words`
+- `test_s2_orphan_pending_card_expires`
+
 ### backend/tests/test_hf_download.py
 
 目的: HuggingFace からの GGUF 取得。 目的（Nexarch #19 で追加）: 量子化ごとにサブフォルダが分かれた repo でも、選んだ量子化の 分割全片だけを列挙・取得し、repo 全体の他量子化を落とさないこと。取得後の登録は既存の 5 ランタイムの保存 API へ渡すこと。根拠: docs/PLAN-model-catalog.md「目録候補」の Unsloth / ISTA-DASLab / Maya の GGUF は Q2_0/ や UD-Q4_K_XL/ などのサブフォルダに分割片が 置かれており、旧 list_model_files（最上位だけ）では 1 片も見つからなかった。 充分な取得・停止・再開の回帰は test_jobs_persistence.py が担う（ここでは偽 HF のみ）。 目的（レビュー #25 / 2026-11-28 で追加）: HF の API が報告した大きさより多い応答を 受け取っても書き込まず、秘密の会話ではファイル一覧の取得が 500 ではなく 403 で 断られること。根拠: 報告値を超える応答でディスクを埋められることと、 ensure_external_allowed の ExternalResearchBlocked が HfError でないため 500 に なっていたこと。
@@ -5038,6 +5058,7 @@
 - `test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt` — 目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
 - `test_sync_subagent_tools_text_and_todos_land_in_the_parent_task_child` — 目的: 親を待たせる子（同期の Task）の道具・文章・todo が、親の Task の行の child に入る。孫は 1 行。
 - `test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_end` — 目的: 裏で動く子の動きも同じ child に入り、子が終わるまで Task の行は running のまま、終わると steps も閉じる。
+- `test_background_child_without_session_created_still_shows_its_steps` — 目的: 裏で動く子の session.created を受けていなくても、結果に書かれた子の ID で行に結び、子の道具が child に入る。
 - `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
@@ -5405,7 +5426,7 @@
 
 目的: 目的: AI アシスタント・MCP の特許の道具 2 本（patent_get・patent_search。app/knowledge/patent_tools.py）の試験。取得・検索は差し替え（本物の外へは出ない）。 根拠: 2026-12-02 Google Patents の取得（web_collector/patent_pages・knowledge/sources の gpatents）を AI の道具にした。守ること: - 語で探すのは利用者の承認（approved=true）が要る。承認なしは外へ送らず、承認を求める文を返す。 - 秘密の会話では番号の取得も語の検索も外へ出ない。案件の未公開の文章を写した語は承認があっても止める（patents/egress.check）。 - 番号で取るときは、既にナレッジにあれば取りに行かない。無ければ取得（差し替え）→取り込み→読む。結果は短く（独立請求項は最大 3 件・検索は最大 5 行）。 - MCP は cloud 扱いで守る資料を返さず、一覧にも出る。
 
-- `test_tool_definitions_have_approval_only_on_search`
+- `test_tool_definitions_approval_arg_is_only_on_mcp_search`
 - `test_search_requires_approval_and_does_not_hit_network`
 - `test_search_refused_in_confidential_conversation`
 - `test_search_blocks_copied_unpublished_text`
@@ -5416,7 +5437,6 @@
 - `test_get_does_not_fetch_in_confidential_conversation`
 - `test_get_fetch_failure_is_text_not_exception`
 - `test_protected_doc_not_returned_to_cloud`
-- `test_chat_dispatch_passes_approval_flag`
 - `test_mcp_search_without_approval_is_error_and_audited_without_words`
 
 ### backend/tests/test_patent_watch.py
@@ -8281,6 +8301,12 @@
 - context usage sits at the right end and stays after the turn (${width}px)
 - context usage turns red past 95% with the bar kept on a narrow screen
 
+### frontend/e2e/assistant-patent-approval.spec.ts
+
+目的: 目的: AI アシスタントの特許検索の承認カード（配線の統廃合 S2・2026-12-20）の表示と操作を守る（PC 1280・モバイル 320）。 承認はモデルの引数でなく、このカードを利用者が押したときだけ付く。検索語が見える・横にはみ出さない・ ボタンが押しやすい（高さ 44px 以上）・押すとサーバーへ承認が送られ、カードが承認済みの 1 行に変わる。 根拠: 2026-12-20 利用者が承認した「配線の統廃合」第 1 段 S2。カードの作りは OpenCode の許可カードに合わせる。 回答の保存と承認の判定はサーバーの試験（backend/tests/test_guard_research_patent_approval.py）。ここは画面だけを模擬の応答で確かめる。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+
+- patent approval card (${label})
+
 ### frontend/e2e/assistant-plan.spec.ts
 
 目的: 目的: OpenCode のプラン（計画だけで何も変えない）とビルドを切り替えられ、プラン中はビルドでないことがはっきり分かること。 Shift+Tab は Auto → 確認 → プラン → Auto。プラン中は入力欄の上に帯・札「プラン」・枠の色・案内文。 プランで送ると code_agent=plan が渡り、回答に「プラン」の印と「このプランで作る」が出て、押すとビルドで送る。 根拠: 2026-11-18 利用者「プランの切り替えを追加し、プランの際はビルドモードではないことが明確にわかること」。 API と WebSocket は模擬する（OpenCode と LLM を動かさない）。
@@ -9770,7 +9796,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 710・試験 6208・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 試験ファイル 712・試験 6224・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9829,8 +9855,8 @@
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 63 |
-| `auth-access` | 16 | 58 |
+| `assistant` | 7 | 64 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -9851,7 +9877,7 @@
 | `project-lab` | 6 | 19 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 109 |
+| `self-update` | 4 | 110 |
 | `settings` | 2 | 17 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

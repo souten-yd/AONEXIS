@@ -102,10 +102,11 @@ async def inspect_repository(
     owner: str, repo: str, query: str, *, max_files: int = 12,
 ) -> dict:
     """公開repositoryのmetadata/tree/主要ファイルを有限回のread requestで収集する。"""
-    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+    from app.security.offline import ExternalResearchBlocked
+    from app.security.query_guard import aensure_query_allowed
 
     try:
-        ensure_external_allowed("GitHub")   # オフライン調査（アシスタントの調査の中だけ）。通信の前に止める
+        await aensure_query_allowed(f"{owner}/{repo} {query}", "GitHub")   # オフライン調査（アシスタントの調査の中だけ）。通信の前に止める
     except ExternalResearchBlocked as exc:
         return {"sources": [], "errors": [str(exc)]}
     headers = {

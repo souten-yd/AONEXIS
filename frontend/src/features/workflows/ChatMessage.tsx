@@ -14,6 +14,7 @@ import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
 import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
+import { PatentApprovalCard } from "./PatentApprovalCard";
 import { OpenCodeActivity, CODE_STEPS_CARD, subagentRole, ToolRow } from "./OpenCodeActivity";
 import { WorkRoleChip } from "./workKinds";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
@@ -343,6 +344,7 @@ export function MessageBubble({
   onOpen,
   onReference,
   onAnswerPermission,
+  onAnswerPatentApproval,
   onBuildFromPlan,
   onProceedRecommended,
   onResearchRerun,
@@ -384,6 +386,7 @@ export function MessageBubble({
   onOpen: (id: number) => void;
   onReference: (referenceId: string) => void;
   onAnswerPermission: (messageId: string, requestId: string, decision: "once" | "always" | "reject") => Promise<void>;
+  onAnswerPatentApproval?: (messageId: string, approvalId: string, decision: "approve" | "reject") => Promise<void>;
 }) {
   if (msg.role === "user") {
     return (
@@ -529,6 +532,14 @@ export function MessageBubble({
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">未完結の可能性: {msg.research!.citation_metrics!.possibly_truncated_sections!.join("、")}</p>
             )}
           </details>
+        )}
+        {msg.messageId && (msg.patentApprovals?.length ?? 0) > 0 && (
+          <div className="min-w-0 space-y-1.5">
+            {msg.patentApprovals!.map((item) => (
+              <PatentApprovalCard key={item.id} item={item} busy={Boolean(msg.streaming)}
+                onAnswer={(decision) => onAnswerPatentApproval?.(msg.messageId!, item.id, decision) ?? Promise.resolve()} />
+            ))}
+          </div>
         )}
         {msg.timeline?.length && msg.messageId ? (
           // OpenCode: 届いた順に「思考 → 道具 → 思考 → …」。思考はひとまとまりごとに別の窓

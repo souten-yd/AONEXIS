@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-20 配線の統廃合 第 1 段（守り）S1・S2: 外へ出る語の関所を 1 か所に・特許検索の承認を画面のカードへ（fix/guard-research-patent）
+
+- 根拠: `~/ControlDeck-評価/配線の統廃合-20261220/A-assistant.md` の S1・S2（利用者が 2026-12-20 に承認）。
+- **S1**: Web 検索・ページ取得・学術検索・GitHub 調査（チャットの web_search・read_page・Deep Research・MCP の調査・Nexarch・Workflow の検索ノード）に、特許の「未公開文章の写し」検査（`patents/egress.check`）が掛かっていなかった。新しい `security/query_guard.py`（`ensure_query_allowed`・`aensure_query_allowed`）を 1 か所の関所にし、順序を ① 秘密の会話・外部ガード（`ensure_external_allowed`）→ ② 案件の写しの検査 に固定。入口は `research_tools` の `search_web`・`engine_search`・`read_page`、`external_search.search`、`github_research.inspect_repository`（同じ検査を各所に書かない）。止めたときは既存の呼び手が日本語の理由を返し、監査 `egress.query_blocked`（結果 denied・長さ・入口・案件 ID だけ。語の値は残さない）。チャットの実行が利用者・会話を `query_guard.actor` で渡す。検査結果は 5 秒だけ覚える。
+- **S2**: チャットの patent_search の承認を、モデルの引数 `approved` で判定するのをやめた（チャットの道具から引数を外し、渡されても見ない）。承認が無い呼び出しは外へ送らず、回答の `meta.patent_approvals` に承認待ちのカード（検索語つき）を作って画面へ流す。利用者が押す（`POST /chat/conversations/{id}/patent-approval`）と、サーバーが会話・回答・検索語に結び付けた 1 回きりの印（`workflows/patent_approval.py`）を持つ。別の語・別の会話・使用済み・6 時間超・秘密の会話では使えない。承認の前に案件の写しは止める（押させても送れないため）。監査は `patent.search_approval`（押した）・`patent.search_tool`（チャットの実行。`via=chat`）で、長さだけ。画面は `PatentApprovalCard.tsx`（OpenCode の許可カードの作りに合わせ、各ボタン 44px 以上・全幅）。押すと「同じ検索語で続けてください」を自動で送る。
+- MCP（OpenCode 側 `patent.search_tool`）は従来どおり引数 `approved`＋egress.check＋監査（今回は触らない。承認の印を引数にしている点は同じ弱点なので、MCP の承認を画面に結ぶのは次の課題）。
+- 地図: `ext-research-search`・`ext-github-research` に audit と `security/query_guard.py`、`mcp-patent` に承認の取り方を追記。試験: `tests/test_guard_research_patent_approval.py`・E2E `e2e/assistant-patent-approval.spec.ts`（1280・320）。
+
 ## 2026-12-20 子の作業に、種類ごとの色と印（feat/work-kind-accents）
 - 利用者「AI アシスタントでこの作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」「スタイリッシュにデザインを考慮して使いやすくカッコよくして」。目的は、管理者が「いまどの子が何をしているか」を一目で見分けること。
 - 色と印の表は 1 か所: `frontend/src/features/workflows/workKinds.tsx`。種類は 5 つ（調べる＝シアン・虫眼鏡／作る＝紫・`</>`／確かめる＝赤紫・目またはチェック／指揮・難所＝墨・旗（リーダーは星・難所は稲妻）／汎用＝枠だけ・丸）。役の名前（OpenCode の子 explore・researcher・developer・reviewer・evaluator・quick-checker・ui-verifier・sculptor・sound・general・plan、Nexarch の段 explore・implement・review・hard・prove と担い手の役）を種類と短い札へ引く。知らない名前（利用者が足した役・新しい子）は語から種類を当て、当たらなければ汎用の見た目で名前をそのまま出す。

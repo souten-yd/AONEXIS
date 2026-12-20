@@ -32,6 +32,7 @@ import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+from app.security.query_guard import aensure_query_allowed
 from app.web_collector import egress
 from app.workflows import research_keys
 
@@ -639,7 +640,7 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
-    ensure_external_allowed("Web 検索")
+    await aensure_query_allowed(query, "Web 検索")   # 秘密の会話の遮断＋案件の未公開文章の写しの検査（security/query_guard）
     import httpx
 
     results: list[dict] = []
@@ -763,7 +764,7 @@ async def _site_search(site: dict, query: str, time_range: str, limit: int, sear
 async def search_web(query: str, sites=None, time_range: str = "", limit: int = DEFAULT_LIMIT, *, searx) -> dict:
     """検索 1 回分（サイト指定の有無・複数サイト・件数の担保）。{"results": [...], "notes": [...]} を返す。
     searx(query, limit, time_range, pageno) -> [{"title","url","snippet"}]（SearXNG の呼び出し。呼ぶ側が渡す）。"""
-    ensure_external_allowed("Web 検索")
+    await aensure_query_allowed(query, "Web 検索")   # site 指定の各 API（Reddit・GitHub など）は engine_search を通らないのでここでも
     limit = min(max(int(limit or DEFAULT_LIMIT), 1), MAX_LIMIT)
     time_range = time_range if time_range in TIME_RANGES else ""
     parsed = parse_sites(sites)
@@ -1035,7 +1036,7 @@ _CHALLENGE = re.compile(r"prove your humanity|just a moment|verify you are (?:a 
 
 async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=rerank_scores) -> dict:
     """1 ページを読む。{"ok", "url", "title", "date", "text"（抜粋）, "links", "total_chars", "truncated", "error"}。"""
-    ensure_external_allowed("ページの取得")
+    await aensure_query_allowed(f"{url} {focus}", "ページの取得")   # URL・focus に案件の文章が写されていないか
     url = str(url or "").strip()
     max_chars = min(max(int(max_chars or 6000), 500), 20000)
     parts = urlsplit(url)

@@ -4,6 +4,7 @@ import type { AssistantMode as Mode } from "./assistantMode";
 import type { CodeChange } from "./OpenCodeChanges";
 import type { OpenCodeTodo } from "./TodoFloat";
 import type { OpenCodePermission, OpenCodeTool, PermissionMode } from "./OpenCodeActivity";
+import type { PatentApproval } from "./PatentApprovalCard";
 
 export { uploadWithProgress } from "../../api/client";
 
@@ -102,7 +103,7 @@ export interface PersistMsg {
   error?: string;
   meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; shape?: ResearchShape; deep_plan?: DeepPlanCard; compaction?: CompactionNote; attachments?: string[];
-    tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
+    tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; patent_approvals?: PatentApproval[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
     output_images?: { id: string; source: ReplyImageSource; reference_id?: string }[];
     memory?: { count: number; ids: number[] }; memory_created?: { created: number; pending: number } };
@@ -167,6 +168,8 @@ export interface Msg {
   /** OpenCode: この回答が動いたプロジェクト（解決したパス） */
   projectPath?: string;
   permissions?: OpenCodePermission[];
+  /** 特許検索の承認カード（外へ検索語を送る前に利用者が押す。サーバーが印を持つ） */
+  patentApprovals?: PatentApproval[];
   /** 生成中のジョブ（停止に使う） */
   jobId?: string | null;
   kind?: "text" | "sources" | "gen" | "build" | "run";
@@ -237,6 +240,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     checkpoint: m.meta?.checkpoint,
     media: m.meta?.media,
     permissions: m.meta?.permissions,
+    patentApprovals: m.meta?.patent_approvals,
     answeredBy: m.meta?.mode,
     confidentialAnswer: m.meta?.confidential,
     autoConfidential: m.meta?.auto_confidential || undefined,
