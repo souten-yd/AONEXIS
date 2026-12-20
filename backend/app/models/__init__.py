@@ -163,6 +163,8 @@ class Conversation(Base):
     # 「この会話は秘密」を付けた時刻。None でなければ秘密の会話で、**解除できない**（文脈に秘密が入っているため）。
     # 外部への調査と外部の LLM を使わない（security/offline.py）。API に解除の口は無く、下の listener も外す更新を拒む。
     confidential_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ＋の Nexarch（AI チームに任せる）の入切。端末ごとに覚えず会話に持つ（別の端末で開いても同じ。2026-12-20）
+    code_team: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class ChatMessage(Base):
