@@ -9,6 +9,7 @@ from pathlib import Path
 
 from app.applications.systemd import _escape_exec_arg
 from app.config import REPO_ROOT, data_dir
+from app.platforms import host
 
 SERVICE = "control-deck-power-schedule.service"
 TIMER = "control-deck-power-schedule.timer"
@@ -25,9 +26,7 @@ def state_path() -> Path:
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["systemctl", "--user", *args], capture_output=True, text=True, timeout=30
-    )
+    return host.service(*args)
 
 
 def _write_state(state: dict) -> None:

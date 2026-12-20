@@ -467,14 +467,13 @@ def _tool_dirs() -> list[Path]:
     features = _data_dir() / "features"
     # プラグインも依存を含む feature 単位で見せる。設定の file:// はホストと同じ
     # 絶対パスなので、これがないと npm 導入済みでも箱内では存在しない。
-    names = ("opencode-v2", "opencode-superpowers", "playwright-mcp", "context7-mcp", "ast-grep")
+    names = ("opencode-v2", "opencode-superpowers", "context7-mcp", "ast-grep")
     dirs = [features / n for n in names if (features / n).is_dir()]
-    # E2E（箱の中の ./deck.sh e2e）のブラウザと、Playwright MCP の録画用 ffmpeg。版ごとに置き場が別
+    # E2E（箱の中の ./deck.sh e2e）のブラウザ。版ごとに置き場が別
     # （同じ置き場だと playwright install が互いのブラウザを消す。app/features/playwright_browsers.py）。
-    for store in ("ms-playwright", "ms-playwright-mcp"):
-        browsers = _data_dir() / "cache" / store
-        if browsers.is_dir():
-            dirs.append(browsers)
+    browsers = _data_dir() / "cache" / "ms-playwright"
+    if browsers.is_dir():
+        dirs.append(browsers)
     # 箱の Python の Playwright（設定の機能から入れて有効なときだけ。wheel とブラウザ。読み取り専用）
     from app.features import playwright_browsers
 

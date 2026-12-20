@@ -1641,10 +1641,6 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     # リンク先が箱の外になり、Tab の plan 切替など利用者のキー設定が消える。
     # integration 全体を公開せず、TUI 設定の1枚だけを読み取り専用で渡す。
     readonly_paths.append(cli_config_path())
-    from app.features import playwright_browsers
-
-    if playwright_browsers.mcp_browsers_path().is_dir():
-        readonly_paths.append(playwright_browsers.mcp_browsers_path())   # MCP の録画用 ffmpeg（読み取り専用）
     gitconfig = real_home / ".gitconfig"
     if gitconfig.is_file():
         readonly_paths.append(gitconfig)

@@ -25,6 +25,7 @@ import re
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -272,11 +273,13 @@ class Assessment:
     ranges: list = field(default_factory=list)           # stop が無く cluster があるとき、伏せる平らな本文の範囲 [(始まり, 終わり)]
 
 
-def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, builtin: bool = True) -> Index:
+def build_index(items: list[tuple[str, str]], public: np.ndarray | Callable[[np.ndarray], np.ndarray] | None = None,
+                builtin: bool = True) -> Index:
     """(文書の参照, 本文) の一覧から作る。public（公開・守らない文書の指紋。ソート済み）に出る指紋は持たない:
     守るデータの中の公開の文章（論文・公報の引用・公開の論文を取り込んだ PDF）で、公開の文書を送る要求まで断らない
     ようにする。残るのは自分のアイデア・規格にしか無い文章の指紋だけ（2026-11-29 本番の写しで、公開の論文 30 件を
-    誤って断ったのを Claude が見つけて足した）。"""
+    誤って断ったのを Claude が見つけて足した）。public は、守るデータの指紋（ソート済み・重複なし）を受けて公開側に出るものだけを
+    返す関数でもよい（公開側の全部をメモリに溜めないため）。"""
     t0 = time.perf_counter()
     parts_h, parts_d, parts_p, refs, chars = [], [], [], [], 0
     for ref, text in items:
@@ -298,6 +301,8 @@ def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, 
         group = np.cumsum(newhash) - 1
         ndocs = np.bincount(group, weights=newdoc)
         common = (ndocs >= DF_MAX)[group]
+        if callable(public):
+            public = public(h[newhash])
         if public is not None and len(public):
             common |= np.isin(h, public, assume_unique=False)
         if builtin:
@@ -339,10 +344,14 @@ def _doc_text(conn, doc_id: int) -> str:
     return "\n".join(r[0] for r in conn.execute("SELECT text FROM chunks WHERE doc_id=? ORDER BY idx", (doc_id,)))
 
 
-def public_fingerprints() -> np.ndarray:
-    """守らない文書（公開のニュース・論文・公報・一般の資料）の指紋の集合（ソート済み・重複なし）。build_index が差し引く。
-    1 文書ずつ読んで指紋だけ持つ（本文を溜めない）。"""
+def public_fingerprints(wanted: np.ndarray) -> np.ndarray:
+    """守らない文書（公開のニュース・論文・公報・一般の資料）の指紋の集合のうち、wanted（守るデータの指紋）に出るもの（ソート済み・重複なし）。
+    build_index が差し引く。1 文書ずつ読み、差し引きに使う分だけ持つ（2026-12-20 Mac: 公開の約 14 万件の指紋を全部溜めて
+    本体のメモリが 2〜3 GB に膨らんでいた）。"""
     from app.knowledge import store
+
+    if not len(wanted):
+        return np.empty(0, dtype=np.uint64)
 
     parts: list[np.ndarray] = []
     for shard in store.SHARDS:
@@ -358,6 +367,7 @@ def public_fingerprints() -> np.ndarray:
                 if _protected(dict(row), shard):
                     continue
                 fp = fingerprint(_doc_text(conn, row["id"]))
+                fp = fp[wanted[np.minimum(np.searchsorted(wanted, fp), len(wanted) - 1)] == fp]   # wanted はソート済み（isin は毎回並べ直して遅い）
                 if len(fp):
                     parts.append(np.unique(fp))
         finally:
@@ -425,6 +435,7 @@ _lock = threading.Lock()
 _index: Index | None = None
 _token: tuple | None = None
 _building = threading.Event()
+_first = threading.Lock()      # 最初の 1 回を二重に作らない
 
 
 def _watch_token() -> tuple:
@@ -462,7 +473,7 @@ def rebuild() -> Index:
         _seq += 1
         mine = _seq
     token = _watch_token()
-    idx = build_index(collect(), public_fingerprints())
+    idx = build_index(collect(), public_fingerprints)
     with _lock:
         if mine < _applied:
             return _index if _index is not None else idx
@@ -472,6 +483,12 @@ def rebuild() -> Index:
     return idx
 
 
+def _build_first() -> Index:
+    """まだ無いときだけ作る。起動時の裏の作成と最初の要求が重なったら、後から来た方は先の結果を待って使う。"""
+    with _first:
+        return _index if _index is not None else rebuild()
+
+
 def _rebuild_bg() -> None:
     if _building.is_set():
         return
@@ -479,7 +496,10 @@ def _rebuild_bg() -> None:
 
     def run() -> None:
         try:
-            rebuild()
+            if _index is None:
+                _build_first()
+            else:
+                rebuild()
         except Exception:  # noqa: BLE001
             logger.exception("守るデータの指紋の作り直しに失敗しました（前の指紋で判定を続けます）")
         finally:
@@ -534,7 +554,7 @@ async def ensure_ready() -> Index | None:
 
     if _index is None:
         try:
-            return await asyncio.to_thread(rebuild)
+            return await asyncio.to_thread(_build_first)
         except Exception:  # noqa: BLE001
             # 守るデータは「絶対に外へ出さない」（利用者 2026-11-29）。照合できないときは通さない側に倒す（fail-closed）
             logger.exception("守るデータの指紋を作れません（クラウドの LLM への要求を止めます）")

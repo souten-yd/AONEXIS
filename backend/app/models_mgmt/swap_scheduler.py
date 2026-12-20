@@ -49,6 +49,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import HTTPException
 
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.swap_scheduler")
 
@@ -230,13 +231,8 @@ async def default_loader(alias: str) -> None:
 
 
 def mem_available_bytes() -> int | None:
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    mem = host.memory()
+    return mem.available if mem else None
 
 
 _SHARD = re.compile(r"^(?P<head>.*)-(?P<n>\d{5})-of-(?P<total>\d{5})\.gguf$")

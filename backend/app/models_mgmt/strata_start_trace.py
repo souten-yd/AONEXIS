@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import data_dir
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.strata_start_trace")
 
@@ -31,13 +32,8 @@ def _path() -> Path:
 
 
 def mem_available_gib() -> float | None:
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return round(int(line.split()[1]) / 1024 ** 2, 1)
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    mem = host.memory()
+    return round(mem.available / 1024 ** 3, 1) if mem else None
 
 
 class StartTrace:

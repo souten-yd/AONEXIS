@@ -5,6 +5,12 @@
 - 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
 - 試験: `tests/test_os_scope.py`。
 - 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
+## 2026-12-20 使われなくなったオプション機能 playwright-mcp を撤去（chore/drop-playwright-mcp）
+- 利用者「無駄な機能を排除して」。ui-verifier の廃止（v0.438）のあと、Playwright MCP（@playwright/mcp・data/features/playwright-mcp・20MB）は呼ぶ者が無いのに残っていた。
+- 外した物: registry の項目 `playwright-mcp`（毎回の自動更新の npm 問い合わせ・機能の画面の項目も消える）・sandbox の `_tool_dirs` の playwright-mcp と ms-playwright-mcp・provider の ms-playwright-mcp の読み取りマウント・`playwright_browsers` の MCP の部品（mcp_browsers_path・MCP_STORE・MCP_BROWSERS・Component "mcp"）・機能名の「画面確認係・録画」・feature_map の addons・FEATURE-MAP。機能「Playwright のブラウザ」は E2E と Python の 2 つの置き場になった。
+- 残した物: 共有の ms-playwright（E2E・ui_check の PLAYWRIGHT_BROWSERS_PATH）・ms-playwright-py・box-playwright・context7-mcp（opencode-mcp の種類は context7 が使う）。本番のディスク上の data/features/playwright-mcp と data/cache/ms-playwright-mcp は触らない（もう誰も読まない）。
+- 旧設定に playwright-mcp が残っていても、機能の一覧は registry 起点なので読み捨てになる。廃止した id は `mcp_entry` が None を返すことを試験で固定。
+- 試験: test_playwright_browsers_feature・test_opencode_dev_tools（fixture を context7 に）・test_feature_categories・test_feature_search_tools・test_ui_check・test_box_playwright。
 
 ## 2026-12-20 画面の機械検査 control_deck.ui_check を追加し、ui-verifier・Auto Advisor・Adversarial Review・調査/簡易検証/開発担当の子を廃止（feat/ui-check-tool）
 - 利用者「道具でわかるなら ui verifier は不要・無駄に時間がかかっているのは本当に無駄・GUI も DS で確認して修正できるはず」「評価を最優先で進め、無駄な機能を排除して」。言い直し: 撮影と機械で判定できる検査は LLM を使わない 1 回の道具で済ませ、親が結果の要約だけを読んで直す。子に頼む仕組みは、本番の記録（11/29〜12/20、棚卸し F-subagents）で効いていない物を畳む。
