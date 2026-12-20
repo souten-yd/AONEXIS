@@ -10,6 +10,7 @@ import os
 import uvicorn
 
 from app.config import get_config
+from app.platforms import host as platform_host
 from app.maintenance import memory_guard, signal_origin
 
 # 停止の合図を受けてから、残っている接続を切って落ちるまでの上限（秒）。
@@ -33,6 +34,7 @@ def main() -> None:
     # mask であり、以後に作る thread が引き継ぐためで、順序を違えると引き継がな
     # かった thread に配送されて素通りする。
     signal_origin.install()
+    platform_host.extend_path()      # Mac の常駐から Homebrew の道具（tmux など）を見えるようにする
     cfg = get_config()
     host = os.environ.get("CONTROL_DECK_HOST") or cfg.server.host
     port = int(os.environ.get("CONTROL_DECK_PORT") or cfg.server.port)

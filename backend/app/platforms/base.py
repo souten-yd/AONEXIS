@@ -1,6 +1,7 @@
 """どの OS でも同じ形で答える口。既定は「この OS では取れない・使えない」。"""
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 from dataclasses import dataclass
@@ -33,6 +34,22 @@ class HostPlatform:
     gpu_api = ""                     # OS が決まれば決まる GPU の使い方（macOS の Metal）。Linux は機械ごとに調べる
     ram_dir: Path | None = None      # 中身が RAM に載る置き場所。無い OS では None（SSD へ代わりに書かない）
     default_shell = "/bin/bash"      # 設定 terminal.shell が無いときのターミナルのシェル
+    tool_dirs: tuple[str, ...] = ()  # 利用者が自分で入れた道具の置き場（macOS の Homebrew）。常駐の PATH には入っていない
+
+    def install_command(self, package: str) -> str:
+        """足りない道具を入れる命令（画面の案内に出す）。Linux は apt。"""
+        return f"sudo apt install {package}"
+
+    def extend_path(self, environ: dict[str, str] | None = None) -> list[str]:
+        """tool_dirs のうち、ある物を PATH の後ろへ足す（OS の道具を先に使う）。足した物を返す。
+
+        launchd の常駐の PATH は /usr/bin:/bin:/usr/sbin:/sbin だけで、Homebrew で入れた tmux などが見えなかった。"""
+        env = os.environ if environ is None else environ
+        have = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+        added = [d for d in self.tool_dirs if d not in have and Path(d).is_dir()]
+        if added:
+            env["PATH"] = os.pathsep.join(have + added)
+        return added
 
     def memory(self) -> Memory | None:
         """RAM の総量と空き。読めなければ None。"""

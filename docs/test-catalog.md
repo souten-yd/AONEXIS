@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 501 ファイル、5804 テスト（目的の未記入 7 ファイル）
+- backend: 502 ファイル、5807 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -5721,6 +5721,14 @@
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
 
+### backend/tests/test_platform_tools.py
+
+目的: 目的: Mac で Homebrew に入れた道具（tmux など）を常駐の AONEXIS から使え、足りない道具の案内が OS に合うこと。 根拠: 2026-12-21 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。 launchd の常駐の PATH は /usr/bin:/bin:/usr/sbin:/sbin だけで /opt/homebrew/bin の tmux が見えず、画面は apt の命令を案内していた。 対象: platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。 評価: Mac は Homebrew の置き場をある物だけ PATH の後ろに足す（OS の道具を先に使う・二重に足さない）。案内は Mac が brew、Linux が apt。
+
+- `test_mac_adds_existing_homebrew_dirs_after_the_system_ones`
+- `test_linux_and_unknown_hosts_leave_path_alone`
+- `test_install_hint_matches_the_os`
+
 ### backend/tests/test_platforms.py
 
 目的: OS との窓口（app/platforms）。どの OS でも同じ形で答え、使えない口は例外でなく「無い」を返す。
@@ -10086,8 +10094,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 733・試験 6409・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
-- 対象が消えた試験（統廃合の候補）: 59 件
+- 試験ファイル 734・試験 6412・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10130,6 +10138,7 @@
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -10176,7 +10185,7 @@
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 1 |
+| `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |

@@ -12,6 +12,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.platforms import host
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User
@@ -38,7 +39,7 @@ MAX_PRESENTATION_BYTES = 64 * 1024
 
 @router.get("")
 def list_terminals(user: User = Depends(require_permission("terminal.use"))):
-    return {"tmux": tmux_available(), "sessions": manager.list_sessions()}
+    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"), "sessions": manager.list_sessions()}
 
 
 class TerminalCreateBody(BaseModel):

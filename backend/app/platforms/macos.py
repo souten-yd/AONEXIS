@@ -50,11 +50,19 @@ def _agent(name: str) -> tuple[str, str, Path]:
     return f"gui/{os.getuid()}", label, home / "Library" / "LaunchAgents" / f"{label}.plist"
 
 
+# 道具の名前と Homebrew の formula が違う物
+BREW_FORMULAS = {"guacd": "guacamole-server"}
+
+
 class MacPlatform(HostPlatform):
     name = "macos"
     has_login_services = True
     gpu_api = "metal"
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）
+    tool_dirs = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")   # Apple silicon と Intel の Homebrew
+
+    def install_command(self, package: str) -> str:
+        return f"brew install {BREW_FORMULAS.get(package, package)}"
 
     def memory(self) -> Memory | None:
         import psutil
