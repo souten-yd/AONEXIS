@@ -7,7 +7,8 @@
  R4 自分の特許の案件とアイデアだけは、会話に鍵があるときだけ検索できる。
  R5 判定はここ 1 か所。規則は表（access_rules.json）で持つ。検索語は検査しない（守るのは出ていく中身）。
 
-- ``classify(doc)``: 資料の区分 public / protected / patent_idea（表は policy_sheet.ACCESS_CLASS）。
+- ``classify(doc)``: 資料の区分 public / protected / patent_idea / license_prohibited。表 access_rules.json の categories（カテゴリの表）を上から当てて
+  最初に当たった行の区分（管理者が設定で変えられる。2026-12-20）。コードに区分の決め打ちは置かない。
 - ``decide(doc, tier=, locked=, purpose=, bound=)`` → ``Decision``。呼び手の区分は security/caller_tier。
 - ``filter_hits(hits, ...)``: 検索結果を決定で絞る。外した理由・鍵が要る件・鍵を付けるべきかを返す。
 - 規則の表: 既定 knowledge/access_rules.json、管理者の上書き data/knowledge/access_rules.json（あれば優先）。
@@ -150,7 +151,90 @@ def validate(raw: Mapping | None) -> tuple[dict, list[str]]:
                 purposes[name] = clean_matrix(value, default, f"purposes.{name}")
     elif given is not None:
         problems.append("purposes: 辞書ではありません")
-    return {"version": int(raw.get("version") or 1), "rules": rules, "purposes": purposes}, problems
+    categories = default_categories()
+    if "categories" in raw:
+        given_rows, found_rows = validate_categories(raw.get("categories"))
+        problems += found_rows
+        if not found_rows:
+            categories = given_rows      # 1 つでも問題があれば表ごと既定へ戻す（行だけ落とすと、後ろの行が公開に倒す抜けになるため）
+    return {"version": int(raw.get("version") or 1), "rules": rules, "categories": categories, "purposes": purposes}, problems
+
+
+# ---- カテゴリの表（資料 → 区分）。行は上から当て、最初に当たった行が勝つ。最後は条件なしの行 ----
+CATEGORY_FACTS = ("shard", "kind", "collection", "sensitivity", "ai_use", "protected", "patent_idea")
+_FACT_VALUES = {"shard": store.SHARDS, "kind": policy_sheet.KINDS, "sensitivity": policy_sheet.SENSITIVITY, "ai_use": policy_sheet.AI_USE}
+_BOOL_FACTS = ("protected", "patent_idea")
+MAX_CATEGORY_ROWS = 60
+_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
+def default_categories() -> list[dict]:
+    return copy.deepcopy(json.loads(_RULES_FILE.read_text(encoding="utf-8")).get("categories") or [])
+
+
+def _clean_when(when, where: str, problems: list[str]) -> dict:
+    out: dict = {}
+    if not isinstance(when, Mapping):
+        problems.append(f"{where}: when が辞書ではありません")
+        return out
+    for fact, want in when.items():
+        negate = isinstance(want, Mapping) and set(want) == {"not"}
+        inner = want["not"] if negate else want
+        values = list(inner) if isinstance(inner, (list, tuple)) else [inner]
+        if fact not in CATEGORY_FACTS:
+            problems.append(f"{where}: 知らない事実 {fact}（{list(CATEGORY_FACTS)}）")
+        elif not values or any(isinstance(v, (Mapping, list, tuple)) for v in values):
+            problems.append(f"{where}.{fact}: 値が空か入れ子です")
+        elif fact in _BOOL_FACTS and any(not isinstance(v, bool) for v in values):
+            problems.append(f"{where}.{fact}: true / false で書きます")
+        elif fact == "collection" and any(not isinstance(v, str) or not v.strip() for v in values):
+            problems.append(f"{where}.{fact}: 資料集の名前（文字）で書きます")
+        elif fact in _FACT_VALUES and any(v not in _FACT_VALUES[fact] for v in values):
+            problems.append(f"{where}.{fact}: 知らない値 {[v for v in values if v not in _FACT_VALUES[fact]]}（{list(_FACT_VALUES[fact])}）")
+        else:
+            out[fact] = {"not": inner} if negate else inner
+    return out
+
+
+def validate_categories(raw) -> tuple[list[dict], list[str]]:
+    """カテゴリの表の検査。戻りは (正規化した行, 問題)。問題が 1 つでもあれば行は使わない（呼び手が既定へ戻す・API は 422）。"""
+    problems: list[str] = []
+    if not isinstance(raw, list) or not raw:
+        return [], ["categories: 1 行以上の配列にしてください"]
+    if len(raw) > MAX_CATEGORY_ROWS:
+        return [], [f"categories: 行が多すぎます（{MAX_CATEGORY_ROWS} まで）"]
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for i, row in enumerate(raw):
+        where = f"categories[{i}]"
+        if not isinstance(row, Mapping):
+            problems.append(f"{where}: 辞書ではありません")
+            continue
+        rid = str(row.get("id") or "")
+        if not rid or set(rid) - _ID_CHARS or len(rid) > 60:
+            problems.append(f"{where}: id は英小文字・数字・- _ の 60 字まで")
+        elif rid in seen:
+            problems.append(f"{where}: id {rid} が重なっています")
+        seen.add(rid)
+        cls = row.get("class")
+        if cls not in CLASSES:
+            problems.append(f"{where}: 知らない区分 {cls!r}（{list(CLASSES)}）")
+        text = {k: str(row.get(k) or "")[:600] for k in ("label", "why", "basis")}
+        rows.append({"id": rid, "label": text["label"] or rid, "when": _clean_when(row.get("when", {}), where, problems),
+                     "class": cls, "why": text["why"], "basis": text["basis"]})
+    if rows and not problems and rows[-1]["when"]:
+        problems.append("categories: 最後の行は条件なし（when が空）にしてください。どれにも当たらない資料を受ける行です")
+    return rows, problems
+
+
+def row_matches(when: Mapping, facts: Mapping) -> bool:
+    for fact, want in when.items():
+        negate = isinstance(want, Mapping)
+        inner = want["not"] if negate else want
+        hit = facts.get(fact) in inner if isinstance(inner, (list, tuple)) else facts.get(fact) == inner
+        if hit == negate:
+            return False
+    return True
 
 
 def rules() -> dict:
@@ -210,6 +294,7 @@ def save_override(table: dict, *, db=None, user=None) -> list[str]:
     reload()
     changed = [f"{cls}.{tier}: {before['rules'][cls][tier]}->{clean['rules'][cls][tier]}"
                for cls in CLASSES for tier in TIERS if before["rules"][cls][tier] != clean["rules"][cls][tier]]
+    changed += category_changes(before["categories"], clean["categories"])
     logger.warning("守る資料の規則の表を変えました: %s", changed or "（用途の上書きのみ）")
     if db is not None:
         from app.audit import service as audit
@@ -219,13 +304,138 @@ def save_override(table: dict, *, db=None, user=None) -> list[str]:
     return found
 
 
-def action_for(cls: str, tier: str, purpose: str = "llm_context") -> str:
-    table = rules()
+def action_for(cls: str, tier: str, purpose: str = "llm_context", table: Mapping | None = None) -> str:
+    table = table or rules()
     matrix = table["rules"]
     over = table["purposes"].get(purpose, "inherit")
     if isinstance(over, Mapping):
         matrix = over
     return str((matrix.get(cls) or {}).get(tier) or "deny")
+
+
+# ---- 管理者が表を読む・変える（設定の画面・API が呼ぶ。判定は上の classify / decide と同じ表だけを使う） ----
+class AccessRulesError(ValueError):
+    """保存しようとした表が検査に通らない（API は 422）。"""
+
+    def __init__(self, problems: list[str]):
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+class NeedConfirmation(Exception):
+    """AI 利用不可（license_prohibited）を下げる変更。理由を見せて利用者が確かめるまで保存しない（API は 409）。"""
+
+    def __init__(self, reasons: list[str]):
+        super().__init__("; ".join(reasons))
+        self.reasons = reasons
+
+
+_PROBE_PROHIBITED = {"ai_use": "prohibited", "sensitivity": "confidential"}
+
+
+def license_downgrades(before: Mapping, after: Mapping) -> list[str]:
+    """表の変更が「AI 利用不可」を緩めるなら、その理由（空なら緩めない）。ライセンスで禁じられた資料（ai_use=prohibited）が別の区分に
+    当たるようになる／license_prohibited の「ローカル・外部に出さない」が外れる、のどちらか。"""
+    out: list[str] = []
+    row = match_category(category_facts(_PROBE_PROHIBITED), after["categories"])
+    now = str(row["class"]) if row else "protected"
+    if now != "license_prohibited":
+        out.append(f"ライセンスで AI 利用が禁じられた資料が「{policy_sheet.ACCESS_CLASS_LABELS.get(now, now)}」に当たるようになります")
+    for purpose in ("llm_context", "vector_index"):
+        for tier in (caller_tier.LOCAL, caller_tier.EXTERNAL):
+            if action_for("license_prohibited", tier, purpose, before) == "deny" and action_for("license_prohibited", tier, purpose, after) != "deny":
+                out.append(f"AI 利用不可の資料を {tier} へ出せるようになります（{purpose}）")
+    return out
+
+
+def save_table(body: Mapping, *, db=None, user=None, confirm_license: bool = False) -> dict:
+    """管理者が表を保存する入口。body は rules・categories・purposes（無い項目は今のまま）。検査に通らなければ AccessRulesError、
+    AI 利用不可を緩めるのに確認が無ければ NeedConfirmation。通れば上書きの表へ書き、監査に残す。"""
+    before = rules()
+    merged = {"version": before.get("version", 1), "rules": body.get("rules", before["rules"]),
+              "categories": body.get("categories", before["categories"]), "purposes": body.get("purposes", before["purposes"])}
+    clean, found = validate(merged)
+    if found:
+        raise AccessRulesError(found)
+    reasons = license_downgrades(before, clean)
+    if reasons and not confirm_license:
+        raise NeedConfirmation(reasons)
+    save_override(clean, db=db, user=user)
+    return report()
+
+
+def reset_override(*, db=None, user=None) -> dict:
+    """上書きを消して既定の表へ戻す（これも AI 利用不可を緩める変更になりうるが、既定へ戻すのは常に安全側）。"""
+    before = rules()
+    path = override_path()
+    if path.exists():
+        path.unlink()
+    reload()
+    changed = category_changes(before["categories"], rules()["categories"]) + [
+        f"{cls}.{tier}: {before['rules'][cls][tier]}->{rules()['rules'][cls][tier]}"
+        for cls in CLASSES for tier in TIERS if before["rules"][cls][tier] != rules()["rules"][cls][tier]]
+    if db is not None:
+        from app.audit import service as audit
+
+        audit.record(db, "knowledge.access_rules.reset", user=user, resource_type="knowledge", resource_id="access_rules",
+                     metadata={"changed": changed})
+    return report()
+
+
+def _doc_groups(shard: str, collection_id: int | None = None) -> list[tuple[dict, int]]:
+    """分野（と資料集）の文書を、判定に効く事実の組ごとにまとめた (文書の形の辞書, 件数)。ごみ箱を除く。文書を 1 件ずつ読まない。"""
+    try:
+        if not store.shard_path(shard).exists():
+            return []
+        conn = store.connect(shard)
+    except store.KnowledgeError:
+        return []
+    try:
+        groups = conn.execute(
+            "SELECT col.name AS collection, d.sensitivity AS sensitivity, d.ai_use AS ai_use, "
+            "json_extract(d.jm,'$.policy.protected') AS p_protected, json_extract(d.jm,'$.policy.kind') AS p_kind, "
+            "json_extract(d.jm,'$.policy.patent_idea') AS p_idea, json_extract(d.jm,'$.policy.sensitivity') AS p_sens, "
+            "json_extract(d.jm,'$.policy.ai_use') AS p_ai, COUNT(*) AS n "
+            "FROM (SELECT *, CASE WHEN json_valid(meta) THEN meta ELSE '{}' END AS jm FROM documents) d "
+            "JOIN collections col ON col.id=d.collection_id WHERE col.kind!='trash' "
+            + ("AND col.id=? " if collection_id is not None else "") + "GROUP BY 1,2,3,4,5,6,7,8",
+            (collection_id,) if collection_id is not None else ()).fetchall()
+    finally:
+        conn.close()
+    out: list[tuple[dict, int]] = []
+    for g in groups:
+        doc = {"shard": shard, "collection": g["collection"], "sensitivity": g["sensitivity"], "ai_use": g["ai_use"]}
+        if g["p_protected"] is not None:
+            doc["policy"] = {"protected": bool(g["p_protected"]), "kind": g["p_kind"] or "", "patent_idea": bool(g["p_idea"]),
+                             "sensitivity": g["p_sens"], "ai_use": g["p_ai"]}
+        out.append((doc, g["n"]))
+    return out
+
+
+def category_counts(categories: list | None = None) -> tuple[dict[str, int], int]:
+    """カテゴリの行ごとに「最初に当たる」資料の件数と総数（ごみ箱を除く）。"""
+    cats = rules()["categories"] if categories is None else categories
+    counts = {r["id"]: 0 for r in cats}
+    total = 0
+    for shard in store.SHARDS:
+        for doc, n in _doc_groups(shard):
+            row = match_category(category_facts(doc), cats)
+            total += n
+            if row:
+                counts[row["id"]] += n
+    return counts, total
+
+
+def report() -> dict:
+    """設定の画面が読む表の全体: 区分の名前・カテゴリの行（当てはまる件数つき）・規則の表・既定のカテゴリ・上書きの有無・検査の問題。"""
+    table = rules()
+    counts, total = category_counts(table["categories"])
+    return {"classes": [{"id": c, "label": policy_sheet.ACCESS_CLASS_LABELS.get(c, c), "hint": policy_sheet.ACCESS_CLASS_HINTS.get(c, "")} for c in CLASSES], "tiers": list(TIERS),
+            "facts": {"shard": list(store.SHARDS), "kind": list(policy_sheet.KINDS), "sensitivity": list(policy_sheet.SENSITIVITY),
+                      "ai_use": list(policy_sheet.AI_USE)},
+            "categories": [{**r, "count": counts.get(r["id"], 0)} for r in table["categories"]], "total": total,
+            "default_categories": default_categories(), "rules": table["rules"], "purposes": table["purposes"],
+            "override": bool(_state["override"]), "problems": problems()}
 
 
 # ---- 資料の区分 ----
@@ -277,11 +487,41 @@ def collection_doc(name: str) -> dict:
             "ai_use": intake.KIND_AI_USE_DEFAULT.get(ref.kind, "allowed")}
 
 
-def classify(doc: Mapping) -> str:
-    """資料の区分: public / protected / patent_idea / license_prohibited（ライセンスで AI 利用が禁じられた資料。ai_use=prohibited は
-    standards_license.evaluate が入口で決めた結果）。"""
+def category_facts(doc: Mapping) -> dict:
+    """カテゴリの表が読む、資料の事実（分野・種類・資料集・区分・AI 利用・守る資料か・自分の案件か）。"""
     protected, idea = facts_of(doc)
-    return policy_sheet.access_class(protected=protected, patent_idea=idea, prohibited=str(doc.get("ai_use") or "") == "prohibited")
+    policy = intake.policy_of(dict(doc))
+    return {"shard": shard_of(doc), "kind": str((policy or {}).get("kind") or ""), "collection": str(doc.get("collection") or ""),
+            "sensitivity": str(doc.get("sensitivity") or ""), "ai_use": str(doc.get("ai_use") or "allowed"),
+            "protected": bool(protected), "patent_idea": bool(idea)}
+
+
+def match_category(facts: Mapping, categories: list | None = None) -> dict | None:
+    """事実に最初に当たったカテゴリの行（当たらなければ None）。"""
+    for row in rules()["categories"] if categories is None else categories:
+        if row_matches(row["when"], facts):
+            return row
+    return None
+
+
+def classify(doc: Mapping) -> str:
+    """資料の区分: public / protected / patent_idea / license_prohibited。カテゴリの表（access_rules.json の categories）を上から当てる。
+    どの行にも当たらなければ守る側（protected）。表の既定は、ai_use=prohibited＝license_prohibited・自分の案件＝patent_idea・守る資料＝protected・ほか public。"""
+    row = match_category(category_facts(doc))
+    return str(row["class"]) if row else "protected"
+
+
+def category_changes(before: list, after: list) -> list[str]:
+    """カテゴリの表の変更の要約（監査用。資料の中身は含めない）。"""
+    old = {r["id"]: r for r in before}
+    new = {r["id"]: r for r in after}
+    out = [f"categories.{i}: 追加（{r['class']}）" for i, r in new.items() if i not in old]
+    out += [f"categories.{i}: 削除" for i in old if i not in new]
+    out += [f"categories.{i}: {old[i]['class']}->{r['class']}" for i, r in new.items() if i in old and old[i]["class"] != r["class"]]
+    out += [f"categories.{i}: 条件を変更" for i, r in new.items() if i in old and old[i]["when"] != r["when"]]
+    if [r["id"] for r in before if r["id"] in new] != [r["id"] for r in after if r["id"] in old]:
+        out.append("categories: 順番を変更")
+    return out
 
 
 # ---- 判定 ----
@@ -466,8 +706,9 @@ def is_protected_collection(name: str) -> bool:
         return False
     if ref is None:
         return False
-    # 種類の既定が守る側（本＝local_only）の資料集は、文書を読む前の関所（LLM を呼ぶ前の断り）でも守る側として扱う
-    return protected_for(ref.shard, ref.sensitivity, intake.KIND_AI_USE_DEFAULT.get(ref.kind, "allowed"))
+    # 種類の既定が守る側（本＝local_only）の資料集は、文書を読む前の関所（LLM を呼ぶ前の断り）でも守る側として扱う。
+    # 資料集の単位の区分も、文書と同じカテゴリの表（classify）で決める（表を変えたら両方が同じに動く）
+    return classify(collection_doc(name)) != "public"
 
 
 def protected_collections(names) -> list[str]:
@@ -481,18 +722,9 @@ def sources_protected(sources) -> bool:
 
 
 def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
-    """書き出しを断る判定。standards の分野、または patents の分野に公開でない文書があれば True。
-    （ai_use だけが local_only の一般の文書は、利用者が自分で決めた区分なので書き出しは今までどおり）"""
-    if protected_for(ref.shard, "public", "allowed"):
-        return True      # 区分に関係なく守る分野（規格）
-    if not protected_for(ref.shard, "confidential", "allowed"):
-        return False     # 区分で決まる分野（特許）以外は、ai_use だけの文書を書き出しから除く対象にしない
-    conn = store.connect(ref.shard)
-    try:
-        return conn.execute("SELECT 1 FROM documents WHERE collection_id=? AND sensitivity!='public' LIMIT 1",
-                            (ref.id,)).fetchone() is not None
-    finally:
-        conn.close()
+    """書き出しを断る判定。資料集の中の文書の区分を classify（カテゴリの表）で決め、用途 export の表で外部（書き出した先）へ出せない区分
+    （守る資料・自分の案件・AI 利用不可）の文書が 1 件でもあれば True。判定は表だけが決める（2026-12-20）。"""
+    return any(action_for(classify(doc), caller_tier.EXTERNAL, "export") == "deny" for doc, _ in _doc_groups(ref.shard, ref.id))
 
 
 def is_local_endpoint(base_url: str, model: str) -> bool:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。",
+  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。 categories は資料がどの区分に当たるかの表（上から当てて最初に当たった行が勝つ。最後は条件なしの行）。when の事実: shard（分野）・kind（種類）・collection（資料集）・sensitivity・ai_use・protected・patent_idea。値は 1 つか配列（どれか）か {\"not\": 値}。",
   "rules": {
     "public": {
       "human": "allow",
@@ -23,6 +23,165 @@
       "external": "deny"
     }
   },
+  "categories": [
+    {
+      "id": "license-prohibited",
+      "label": "ライセンスで AI 利用が禁じられた資料（購入した規格など）",
+      "when": {
+        "ai_use": "prohibited"
+      },
+      "class": "license_prohibited",
+      "why": "規格の規約は AI への入力・利用全般を禁じる（規格のライセンスの判定の結果 ai_use=prohibited、または資料ごとに手で付けた「AI 利用不可」）。手元の LLM にも出さず埋め込みも作らない。人が画面で読むだけ。契約などで許されたら、この行の区分を変える",
+      "basis": "2026-12-20 利用者の決定の変更（ゲートウェイにて止めて良い）"
+    },
+    {
+      "id": "own-idea-case",
+      "label": "自分のアイデア・案件（種類 idea・case）",
+      "when": {
+        "kind": [
+          "idea",
+          "case"
+        ]
+      },
+      "class": "patent_idea",
+      "why": "自分の特許のアイデアと案件。鍵のある会話の手元の AI だけが検索できる",
+      "basis": "2026-12-20 利用者の決まり 4"
+    },
+    {
+      "id": "patent-screen-private",
+      "label": "特許の画面の文献（公開でない）",
+      "when": {
+        "patent_idea": true
+      },
+      "class": "patent_idea",
+      "why": "特許の画面から入れた公開でない資料（入口が案件の印を付けたもの）。鍵のある会話の手元の AI だけ",
+      "basis": "2026-12-20 利用者の決まり 4"
+    },
+    {
+      "id": "standards-allowed",
+      "label": "規格（AI 利用可。米国政府の公開規格 FAA・DoD など）",
+      "when": {
+        "shard": "standards",
+        "ai_use": "allowed",
+        "protected": true
+      },
+      "class": "protected",
+      "why": "規格の分野は常に守る資料（外部へ出さない）。ライセンスの判定で AI 利用が許されたもの",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "standards-other",
+      "label": "規格（その他）",
+      "when": {
+        "shard": "standards",
+        "protected": true
+      },
+      "class": "protected",
+      "why": "規格の分野の、AI 利用が手元だけの資料",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "patent-screen-public",
+      "label": "特許の画面の文献（公開）",
+      "when": {
+        "collection": "patent-literature",
+        "sensitivity": "public",
+        "protected": false
+      },
+      "class": "public",
+      "why": "特許の画面（patent-literature）の公開の文献",
+      "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "patents-private-other",
+      "label": "特許の分野のその他の公開でない資料",
+      "when": {
+        "shard": "patents",
+        "sensitivity": {
+          "not": "public"
+        },
+        "protected": true
+      },
+      "class": "protected",
+      "why": "他人の未公開の特許など。手元の AI は引ける（読んだら鍵）。外部は引けない",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "patents-public-other",
+      "label": "特許の分野の公開の資料（公式 API・公報など）",
+      "when": {
+        "shard": "patents",
+        "protected": false
+      },
+      "class": "public",
+      "why": "公式 API・フィードから取った公開の公報など",
+      "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "books-local-only",
+      "label": "買った本・手元の AI だけの資料（local_only）",
+      "when": {
+        "ai_use": "local_only",
+        "protected": true
+      },
+      "class": "protected",
+      "why": "購入した本など、中身を外へ出さない印（ai_use=local_only）の資料",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "general-private",
+      "label": "一般の資料（公開でない・AI 利用可）",
+      "when": {
+        "shard": "general",
+        "sensitivity": "confidential",
+        "protected": false
+      },
+      "class": "public",
+      "why": "守る資料ではない機密。外部へは会話に結び付けた資料集のものだけ（関所の別の規則）",
+      "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "general-public",
+      "label": "一般の資料（公開）",
+      "when": {
+        "shard": "general",
+        "sensitivity": "public",
+        "protected": false
+      },
+      "class": "public",
+      "why": "公開で AI 利用可の一般の資料",
+      "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "news",
+      "label": "ニュース",
+      "when": {
+        "shard": "news",
+        "protected": false
+      },
+      "class": "public",
+      "why": "ニュースの記事",
+      "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "protected-other",
+      "label": "守る資料（その他）",
+      "when": {
+        "protected": true
+      },
+      "class": "protected",
+      "why": "上のどれにも当たらない、入口が守ると決めた資料",
+      "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "public",
+      "label": "それ以外",
+      "when": {},
+      "class": "public",
+      "why": "どれにも当たらない守らない資料を受ける最後の行",
+      "basis": "2026-11-29 利用者"
+    }
+  ],
   "purposes": {
     "llm_context": "inherit",
     "vector_index": {

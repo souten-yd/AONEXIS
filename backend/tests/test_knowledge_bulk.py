@@ -159,7 +159,20 @@ def test_duplicate_identifiers_and_unchanged_text_are_skipped_with_one_sql(monke
     assert len(queries) == 1
 
 
-def test_csv_export_is_safe_and_import_restores_the_text(monkeypatch, tmp_path):
+@pytest.fixture()
+def open_export():
+    """往復の確かめは書き出しの守りの試験ではない。local_only / prohibited の文書を含む資料集（docs・src）を、カテゴリの表で公開の区分にして書き出せるようにする
+    （書き出しの可否は access_gate の表×用途 export で決まる。2026-12-20 以降、一般の分野の local_only の文書だけの資料集も既定では書き出せない）。"""
+    from app.knowledge import access_gate
+
+    rules = access_gate.default_rules()
+    rules["categories"].insert(0, {"id": "test-open", "label": "試験の資料集", "when": {"collection": ["docs", "src"]}, "class": "public"})
+    access_gate.set_rules_for_test(rules)
+    yield
+    access_gate.set_rules_for_test(None)
+
+
+def test_csv_export_is_safe_and_import_restores_the_text(monkeypatch, tmp_path, open_export):
     from app.knowledge import bulk, documents, store
 
     assert bulk.sanitize_cell("=1+1") == "'=1+1" and bulk.restore_cell("'=1+1") == "=1+1"
@@ -436,7 +449,7 @@ def test_import_and_export_api(admin_client, monkeypatch):
     assert {"knowledge.bulk_import", "knowledge.bulk_export"} <= actions
 
 
-def test_roundtrip_preserves_all_fields_in_ndjson_and_csv(monkeypatch, tmp_path):
+def test_roundtrip_preserves_all_fields_in_ndjson_and_csv(monkeypatch, tmp_path, open_export):
     """NDJSON と CSV の往復で、書誌・本文・機密区分・ai_use・識別子・meta が変わらないことを守る。"""
     from app.knowledge import biblio, bulk, documents, store
 

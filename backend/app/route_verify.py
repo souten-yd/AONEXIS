@@ -621,7 +621,9 @@ def check_knowledge_gate(root: Path = REPO) -> list[Finding]:
 # standards_license の evaluate / allowed を直に呼ぶ所）。例外は KNOWN_GAPS に理由つきで書く。
 JUDGE_NAMES = {"allowed_for", "protected_for", "is_local_model", "is_local_endpoint", "is_protected_doc", "is_protected_collection",
                "require_local_for", "require_local_endpoint", "is_secret_doc", "is_secret_collection", "is_public_us_gov_standard",
-               "protected_collections", "sources_protected"}
+               "protected_collections", "sources_protected",
+               # カテゴリの表（資料 → 区分）の当てはめ。表を読んで区分を決めるのは関所だけ（管理者の画面・API は report・save_table を通る）
+               "match_category", "category_facts", "row_matches", "default_categories", "validate_categories"}
 JUDGE_PREFIXES_OK = {"access_gate", "caller_tier"}
 JUDGE_LICENSE_PREFIXES = {"sl", "standards_license"}
 JUDGE_HOME_FILES = {"backend/app/knowledge/access_gate.py", "backend/app/security/caller_tier.py", "backend/app/knowledge/protection.py",
@@ -694,6 +696,51 @@ def check_judge_in_gate(root: Path = REPO) -> list[Finding]:
     return findings
 
 
+def check_categories_in_gate(root: Path = REPO) -> list[Finding]:
+    """カテゴリの表（資料 → 区分。管理者が設定で変える）が、関所 1 か所だけで決まるか（2026-12-20 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるように・一箇所のゲートウェイに集約」）。
+    - 表の既定 access_rules.json の categories は、最後が条件なしの行・区分名が既知・id が重ならない。
+    - policy_sheet に区分を決める関数・表（access_class / ACCESS_CLASS）を戻さない。
+    - access_rules.json のファイル名を実行する文字列として持つのは関所だけ（別の所が表を読んで区分を決めない）。"""
+    import json
+
+    findings: list[Finding] = []
+    rules_path = root / "backend" / "app" / "knowledge" / "access_rules.json"
+    try:
+        rows = json.loads(rules_path.read_text(encoding="utf-8")).get("categories")
+    except (OSError, ValueError):
+        rows = None
+    classes = ("public", "protected", "patent_idea", "license_prohibited")
+    ok = (isinstance(rows, list) and bool(rows) and rows[-1].get("when") == {} and all(r.get("class") in classes for r in rows)
+          and len({r.get("id") for r in rows}) == len(rows))
+    findings.append(Finding("backend/app/knowledge/access_rules.json", "knowledge-gate:categories", ok,
+                            "カテゴリの表は最後が条件なしの行・区分名が既知・id が重ならない" if ok else "カテゴリの表が壊れています（最後の行は when が空・class は既知・id は一意）",
+                            "backend/app/knowledge/access_rules.json"))
+    sheet = _read(root / "backend" / "app" / "knowledge" / "policy_sheet.py")
+    back = bool(re.search(r"^def access_class\(|^ACCESS_CLASS\b\s*[:=]", sheet, re.M))
+    findings.append(Finding("backend/app/knowledge/policy_sheet.py", "knowledge-gate:categories-sheet", not back,
+                            "区分を決める表は access_rules.json の categories だけ" if not back else "policy_sheet に区分を決める表・関数が戻っています（access_gate.classify だけが決める）",
+                            "backend/app/knowledge/policy_sheet.py"))
+    stray: list[str] = []
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES or rel in ("backend/app/route_verify.py", "backend/app/route_map.py"):
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                      if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
+                      and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.strip() == "access_rules.json" and id(n) not in docstrings
+               for n in ast.walk(tree)):
+            stray.append(rel)
+    findings.append(Finding("backend/app", "knowledge-gate:categories-reader", not stray,
+                            "資料の区分の表を読むのは access_gate だけ" if not stray else "関所の外で access_rules.json を読んでいます: " + ", ".join(stray[:4]),
+                            stray[0] if stray else ""))
+    return findings
+
+
 def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
     seen: set[tuple[str, str]] = set()
     for f in findings:
@@ -719,6 +766,7 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_tmux(routes, root)
     findings += check_knowledge_gate(root)
     findings += check_judge_in_gate(root)
+    findings += check_categories_in_gate(root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 
 

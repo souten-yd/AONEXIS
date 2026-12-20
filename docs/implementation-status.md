@@ -10,10 +10,20 @@
 - 上の行の「判断待ち」の印（`WaitingTeams.tsx`・全チーム横断・`/teams/attention` に conversation_id を足した）。
 - `agent_mcp.py` の古いコメント（取り込みは道具にしない）を直した。route_map に `nx-team-conversation-card` を足し `nx-team-assistant-request` を更新。
 - 試験: `tests/test_nexarch_in_assistant_20261220.py`（13 件）・E2E `assistant-team-conversation.spec.ts`（320/1280px・6 件）。
+## 2026-12-20 資料の区分をカテゴリごとに設定で変えられるように（feat/access-categories）
+- 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるようにし、一箇所のゲートウェイに集約すること」。資料のカテゴリ（分野・種類・資料集・公開の区分・AI 利用・守る資料か・自分の案件か）→区分（public / protected / patent_idea / license_prohibited）を、表（データ）で持ち、管理者が設定で変える。当てはめは関所 `access_gate.classify` の 1 か所だけ（コードに区分の決め打ちを置かない）。
+- 表: `knowledge/access_rules.json` の `categories`（行 = id・label・when・class・why・basis。上から当て、最初に当たった行が勝つ。最後は条件なしの行・どの行にも当たらなければ protected）。`policy_sheet.ACCESS_CLASS`・`access_class` は廃止し、既定の 14 行（カテゴリの単位。禁止の規格・自分のアイデア・特許の画面の文献・規格・特許のその他・買った本・一般・ニュース・それ以外）へ移した。今までの 4 区分の判定と事実の全組み合わせで同じ区分（試験）。行の一覧は docs/PROTECTED-KNOWLEDGE-ROUTES.md。検査 `validate_categories`（知らない事実・値・区分・id の重なり・最後が条件なしでない→1 つでも問題があれば表ごと既定へ戻す。行だけ落とすと後ろの行で公開に倒す抜けになるため）。資料集の単位の関所 `is_protected_collection` も同じ表（`classify(collection_doc)`）。
+- API（settings.manage）: `GET /knowledge/access-rules`（行・当てはまる件数・規則の表・既定・問題。件数は事実の組ごとの GROUP BY）・`PUT`（検査に通らなければ 422・AI 利用不可を緩める変更＝ライセンスで禁じられた資料が別の区分に当たる／license_prohibited の「出さない」が外れる、は理由つきの確認 `confirm_license_downgrade` が無いと 409・監査 `knowledge.access_rules.change`）・`DELETE`（上書きを消して既定へ・監査 `knowledge.access_rules.reset`）。再起動なしで効く。
+- 画面: 設定›守りと費用›「資料の区分」（`features/settings/AccessCategories.tsx`）。ふだんは区分の選択・件数・保存・既定へ戻す。条件・順番・行の追加・理由はエキスパート。確認は赤の枠で理由を出す（320・1280px）。
+- 地図・検査: route_map に `knowledge-access-categories`。route-verify に `knowledge-gate:categories`（既定の表の形・policy_sheet に区分を決める表を戻さない・関所の外が access_rules.json を読まない）と、判定の名前（match_category など）を関所の外で呼ぶと不合格。
+- 試験: `tests/test_access_gate_scenes.py` に追加（既定の表は今までの区分と同じ・行を変えると区分と検索の結果が変わる・特許の公開でない資料を表の行だけで「自分の案件」にできる・不正な表は既定へ／422・AI 利用不可を緩めると 409・監査・route-verify）。E2E `frontend/e2e/guard-categories.spec.ts`（1280・320px・エキスパート）。画面の写し `~/ControlDeck-評価/資料の区分の画面-20261220/`。
+- 書き出しの判定 `collection_has_protected_docs` も表へ（classify × 用途 export・外部）。変わった点: 一般の分野の local_only / prohibited だけの資料集も書き出しを断る（往復の試験 2 件は表で公開に開けて通す）・文書の無い規格の資料集は断らない。
+- 区分の名前は短く（公開・守る資料・自分の案件・AI 利用不可）、説明は凡例に 1 回。settings-ux / models-settings-ux の 3 件の失敗は origin/main でも同じ 3 件落ちる（今回の差分と無関係・未修正）。
+- 確かめていないこと: 本番（実データ・件数の速さ）での通し。
 
 ## 2026-12-20 守る資料の関所を 1 か所に（段 A・feat/knowledge-access-gate）
 - 利用者の決まり R1〜R5（ローカルは無制限・外部は守る資料を引けない・鍵の会話は外部のモデルを選べない・自分の案件とアイデアは鍵のある会話だけ・判定は関所 1 か所・検索語は検査しない）。設計 `~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md`。形は `docs/PROTECTED-KNOWLEDGE-ROUTES.md`。
-- 新規: `security/caller_tier.py`（呼び手の区分の唯一の源）・`knowledge/access_rules.json`（資料の区分 × 呼び手 × 鍵の表。上書き・起動時の検査・監査）・`knowledge/access_gate.py`（classify・decide・filter_hits）・`policy_sheet.ACCESS_CLASS`（資料の区分の表）・`knowledge/patent_idea_migrate.py`（`./deck.sh access-gate-migrate [--apply]`）。
+- 新規: `security/caller_tier.py`（呼び手の区分の唯一の源）・`knowledge/access_rules.json`（資料の区分 × 呼び手 × 鍵の表。上書き・起動時の検査・監査）・`knowledge/access_gate.py`（classify・decide・filter_hits）・資料の区分の表（段 A では `policy_sheet.ACCESS_CLASS`。2026-12-20 に access_rules.json の categories へ移した）・`knowledge/patent_idea_migrate.py`（`./deck.sh access-gate-migrate [--apply]`）。
 - 寄せた古い判定: `documents.allowed_for`・`context` の `exclude_protected`・`protection.is_protected_doc`・`protection.is_local_endpoint`・`context.is_local_model`・`offline._is_local`・`federated.noesis_allowed`・`noesis_tools.doc_visible`・`store.search_all`・`unified_search` の権限の段・`runpod_lifecycle` の区分の語・`team_attachments` の分野・`teams.local_model_problem` の CLI。
 - R1 の穴: home_lan の会話を local に（`chat_local.registered/serving`）・`lexical_only` をやめ意味検索も（ローカルの埋め込みのときだけ）・`prohibited` をローカルへ出す・Deep Research の呼び手を `caller_tier` で決める。判定シートの「手元の LLM が中身を処理してよいか」（`local_llm`）は検索で出すかと別に残す（essence・クレームチャートは prohibited を処理しない）。
 - R3: 鍵の会話で外部のモデルを選ぶと置き換えず 409（`ExternalModelRefused`）。選択肢 API は手元のモデルだけと理由を返し、画面が理由を出す（320・1280px）。
