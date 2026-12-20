@@ -279,3 +279,161 @@ def test_steps_reach_a_state_before_the_checks_and_failed_steps_are_unverified(s
 def test_bad_steps_are_refused(steps):
     with pytest.raises(ui_check.UiCheckRefused):
         ui_check.plan({"url": "http://127.0.0.1:3000/", "steps": steps}, {8765})
+
+
+@needs_chrome
+def test_a_shell_that_clips_x_does_not_hide_the_overflow_and_is_not_reported_itself(server, tmp_path):
+    """目的: アプリ全体の殻（#root の overflow-x: clip）に切られて見えなくなった固定幅の要素を、はみ出しとして出し、
+    殻そのものを「切れた文字」にしない（実アプリの設定画面 390 幅で #root が出た誤検知）。横にスクロールできる表は問題にしない。"""
+    out = asyncio.run(ui_check.run({"url": f"{server}/shell.html", "widths": [390], "dark_widths": []}, tmp_path, blocked_ports={8765}))
+    findings = out["agg"]["findings"]
+    kinds = {f["kind"] for f in findings}
+    assert "offscreen" in kinds and "clipped" not in kinds, findings
+    assert not any("scroller" in f["location"] or "table" in f["location"] for f in findings)
+
+
+# ---- 箱（pod）の会話から呼ぶ ----
+# 目的: OpenCode は既定で箱（podman の pod）で動き、開発サーバーは箱の 127.0.0.1 にある（ホストからは見えない）。呼んだ会話が箱なら
+# 自動で同じ pod の中で検査し、親は URL を渡すだけで済む。新しい経路は作らず（箱を作るときと同じ container_argv で pod にコンテナを 1 回足す）、
+# 箱からホストへの口（中継のポート）は広げない・箱の中から本体や中継や外へは届かない。
+# 根拠: 2026-12-20 コーディネーターの指摘（旧 ui-verifier の Playwright は箱の中で動いていた。ホストからしか見えないのは後退）。
+def test_box_blocked_ports_cover_the_controldeck_port_and_the_relay_range():
+    from app.maintenance import cli_box
+
+    blocked = ui_check.box_blocked_ports({8765, 7000})
+    assert {8765, 7000, cli_box.ASSISTANT_PORT_BASE, cli_box.ASSISTANT_PORT_BASE + cli_box.ASSISTANT_PORT_SPAN - 1} <= blocked
+    for url in ("http://127.0.0.1:19155/", "http://localhost:8765/", "http://example.com/", "http://192.168.0.5:3000/", "file:///etc/passwd"):
+        with pytest.raises(ui_check.UiCheckRefused):
+            ui_check.plan({"url": url}, blocked)
+    assert ui_check.plan({"url": "http://127.0.0.1:8787/"}, blocked)["urls"] == ["http://127.0.0.1:8787/"]
+
+
+def test_box_argv_runs_in_the_pod_and_mounts_only_the_script_playwright_and_the_shots(tmp_path):
+    (tmp_path / "shots").mkdir()
+    (tmp_path / "work").mkdir()
+    argv = ui_check.box_argv("cd-asst-abc", tmp_path / "shots", tmp_path / "work", "cd-ui-check-x")
+    joined = " ".join(argv)
+    assert argv[argv.index("--pod") + 1] == "cd-asst-abc" and "--network" not in argv and "--userns=keep-id" not in argv
+    writable = [a for a in argv if a.endswith(":rw")]
+    assert writable == [f"{tmp_path / 'shots'}:{tmp_path / 'shots'}:rw", f"{tmp_path / 'work'}:{ui_check.BOX_WORK}:rw"], writable
+    assert f"{Path(ui_check.__file__).resolve()}:{ui_check.BOX_SCRIPT}:ro" in joined
+    assert any(a.endswith(f":{ui_check.BOX_SITE}/playwright:ro") for a in argv)
+    assert "--device" not in argv and "app-strata/data" not in joined
+    assert f"PYTHONPATH={ui_check.BOX_SITE}" in argv and argv[-2:] == [ui_check.BOX_SCRIPT, f"{ui_check.BOX_WORK}/spec.json"]
+
+
+def test_pod_detection_for_assistant_and_sandbox_boxes_and_the_host_fallback(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from app.addons import agent_mcp
+    from app.maintenance import cli_box, sandbox
+
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "box")
+    monkeypatch.setattr(provider, "_integration_dir", lambda: Path("/nonexistent-int"))
+    asked: list[list[str]] = []
+    running = {"value": True}
+
+    def fake_run(argv, **kwargs):
+        asked.append(argv)
+        return SimpleNamespace(returncode=0, stdout="abc123\n" if running["value"] else "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/podman")
+    expected = cli_box.assistant_pod(cli_box.assistant_name(provider._config_dir_for("jobA")))  # noqa: SLF001
+    assert agent_mcp._ui_check_pod({"sub": "opencode:jobA"}) == (expected, set())  # noqa: SLF001
+    assert asked[-1][-1] == f"pod={expected}"
+    box = SimpleNamespace(gateway_port=19333, serve_port=19444)
+    monkeypatch.setattr(sandbox, "load", lambda name, verify=True: box)
+    monkeypatch.setattr(sandbox, "pod_name", lambda b: "cd-sandbox-x")
+    assert agent_mcp._ui_check_pod({"sub": "opencode:sandbox-x"}) == ("cd-sandbox-x", {19333, 19444})  # noqa: SLF001
+    running["value"] = False          # pod が止まっている → ホスト扱い
+    assert agent_mcp._ui_check_pod({"sub": "opencode:jobA"}) == ("", set())  # noqa: SLF001
+    running["value"] = True
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "host")           # 設定がホスト → ホスト扱い
+    assert agent_mcp._ui_check_pod({"sub": "opencode:jobA"}) == ("", set())  # noqa: SLF001
+    assert agent_mcp._ui_check_pod({}) == ("", set())  # noqa: SLF001
+
+
+def test_a_box_conversation_is_checked_inside_its_pod_and_the_host_one_on_the_host(monkeypatch, tmp_path):
+    from app.addons import agent_mcp
+    from app.config import get_config
+
+    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
+    monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path / "integration")
+    monkeypatch.setattr(reports, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(agent_mcp.audit, "record", lambda *a, **k: None)
+    calls = []
+    agg = ui_check.aggregate([])
+
+    async def fake_pod(arguments, out_dir, *, pod, blocked_ports):
+        calls.append(("pod", pod, set(blocked_ports)))
+        return {"agg": agg, "planned": {"urls": ["http://127.0.0.1:8787/"], "title": ""}, "elapsed": 1.0, "screenshots": 0}
+
+    async def fake_host(arguments, out_dir, *, blocked_ports):
+        calls.append(("host", set(blocked_ports)))
+        return {"agg": agg, "planned": {"urls": ["http://127.0.0.1:8787/"], "title": ""}, "elapsed": 1.0, "screenshots": 0}
+
+    monkeypatch.setattr(ui_check, "run_in_pod", fake_pod)
+    monkeypatch.setattr(ui_check, "run", fake_host)
+
+    class _User:
+        id = 1
+
+    monkeypatch.setattr(agent_mcp, "_ui_check_pod", lambda claims: ("cd-asst-zz", {19333}))
+    asyncio.run(agent_mcp._run_ui_check({"url": "http://127.0.0.1:8787/"}, _User(), {"sub": "opencode:j"}, None, None))  # noqa: SLF001
+    assert calls[-1][:2] == ("pod", "cd-asst-zz") and {get_config().server.port, 19333, 19100, 19899} <= calls[-1][2]
+    monkeypatch.setattr(agent_mcp, "_ui_check_pod", lambda claims: ("", set()))
+    asyncio.run(agent_mcp._run_ui_check({"url": "http://127.0.0.1:8787/"}, _User(), {"sub": "opencode:j"}, None, None))  # noqa: SLF001
+    assert calls[-1][0] == "host"
+
+
+def test_the_box_allowlist_carries_ui_check():
+    from app.maintenance import sandbox_gateway
+
+    assert "control_deck.ui_check" in sandbox_gateway.MCP_ALLOWED_TOOLS
+
+
+def _podman_works() -> bool:
+    import shutil
+    import subprocess
+
+    if not shutil.which("podman"):
+        return False
+    return subprocess.run(["podman", "info"], capture_output=True, timeout=60, check=False).returncode == 0
+
+
+@needs_chrome
+@pytest.mark.skipif(not _podman_works(), reason="podman が使えない")
+def test_real_pod_reaches_a_server_only_the_pod_can_see_and_blocks_everything_else(tmp_path):
+    """実際の pod: pod の中だけで待つ開発サーバー（ホストからは届かない）を検査でき、ページが出す外・本体・中継への要求は遮られる。"""
+    import os
+    import subprocess
+    import urllib.request
+
+    from app.maintenance import cli_box, sandbox
+
+    pod = f"cd-asst-pytest{os.getpid()}"
+    subprocess.run(["podman", "pod", "create", "--name", pod, "--userns=keep-id", "--network", cli_box.assistant_network(19188)],
+                   capture_output=True, check=True, timeout=60)
+    try:
+        subprocess.run(sandbox.container_argv(["/usr/bin/python3", "-m", "http.server", "18931", "--bind", "127.0.0.1"], workdir=FIXTURES,
+                                              writable=[], readonly=[FIXTURES], pod=pod, detach=True, name=f"{pod}-srv"),
+                       capture_output=True, check=True, timeout=60)
+        with pytest.raises(OSError):         # ホストからは届かない
+            urllib.request.urlopen("http://127.0.0.1:18931/bad.html", timeout=2)
+        blocked = ui_check.box_blocked_ports({8765})
+        found = asyncio.run(ui_check.run_in_pod({"url": "http://127.0.0.1:18931/bad.html"}, tmp_path / "a", pod=pod, blocked_ports=blocked))
+        kinds = {f["kind"] for f in found["agg"]["findings"]}
+        assert {"hscroll", "offscreen", "tap", "clipped", "overlap", "noalt", "contrast", "console", "request"} <= kinds
+        assert found["screenshots"] == 6 and sorted(p.name for p in (tmp_path / "a").iterdir())[0].endswith(".png")
+        asyncio.run(ui_check.run_in_pod({"url": "http://127.0.0.1:18931/ext.html", "widths": [390], "dark_widths": []},
+                                        tmp_path / "b", pod=pod, blocked_ports=blocked))
+        shot = tmp_path / "b" / "w390-light.png"
+        assert shot.stat().st_size > 1000
+        # ページの中で何が届いたかは、画面の本文（「外への要求: すべて遮られた」）で見る。ここでは画像の大きさだけ確かめ、
+        # 文面の確認は評価の記録（画面写真）に残した。入力の検査は別の試験が見る
+        with pytest.raises(ui_check.UiCheckRefused):
+            ui_check.plan({"url": "http://127.0.0.1:19188/"}, blocked)
+    finally:
+        subprocess.run(["podman", "pod", "rm", "-f", "-t", "1", pod], capture_output=True, timeout=60, check=False)

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 489 ファイル、5725 テスト（目的の未記入 7 ファイル）
+- backend: 489 ファイル、5732 テスト（目的の未記入 7 ファイル）
 - E2E: 230 spec、602 テスト
 
 ## backend（backend/tests）
@@ -7766,6 +7766,13 @@
 - `test_call_saves_a_report_and_audits`
 - `test_steps_reach_a_state_before_the_checks_and_failed_steps_are_unverified`
 - `test_bad_steps_are_refused`
+- `test_a_shell_that_clips_x_does_not_hide_the_overflow_and_is_not_reported_itself` — 目的: アプリ全体の殻（#root の overflow-x: clip）に切られて見えなくなった固定幅の要素を、はみ出しとして出し、
+- `test_box_blocked_ports_cover_the_controldeck_port_and_the_relay_range`
+- `test_box_argv_runs_in_the_pod_and_mounts_only_the_script_playwright_and_the_shots`
+- `test_pod_detection_for_assistant_and_sandbox_boxes_and_the_host_fallback`
+- `test_a_box_conversation_is_checked_inside_its_pod_and_the_host_one_on_the_host`
+- `test_the_box_allowlist_carries_ui_check`
+- `test_real_pod_reaches_a_server_only_the_pod_can_see_and_blocks_everything_else` — 実際の pod: pod の中だけで待つ開発サーバー（ホストからは届かない）を検査でき、ページが出す外・本体・中継への要求は遮られる。
 
 ### backend/tests/test_unified_search.py
 
@@ -9934,7 +9941,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 719・試験 6327・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 437）
+- 試験ファイル 719・試験 6334・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 53 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10022,7 +10029,7 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 109 |
+| `self-update` | 4 | 110 |
 | `settings` | 2 | 17 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

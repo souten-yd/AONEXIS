@@ -60,7 +60,7 @@ KEEPALIVE_SECONDS = 30 * 60
 MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
     "control_deck.lab_run_logs", "control_deck.lab_run_stop",
-    "control_deck.report", "control_deck.research",
+    "control_deck.report", "control_deck.research", "control_deck.ui_check",
 })
 # 本番の操作の道具（capability `ops` の箱にだけ中継が通す。addons/ops_tools.py の OPS_TOOLS と同じ集合を試験が確かめる）
 OPS_TOOLS = frozenset({

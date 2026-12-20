@@ -1174,6 +1174,7 @@ def _ui_check_tool() -> dict[str, Any] | None:
             "alt の無い画像・ダークのコントラスト。LLM を使わないので数秒で終わる。結果は短い要約（上位 5 件）で、"
             "全件と画面写真は ControlDeck の画面の「結果」に報告として残る。画面を変えたら、これを呼んで結果を読み、"
             "問題があれば自分で直してもう一度呼ぶ。ダイアログを開く・フォームに入れるなど撮る前の操作は steps で渡す。"
+            "箱で動いている会話は自動で箱の中から検査するので、箱の中の開発サーバーの URL（127.0.0.1:ポート）をそのまま渡せばよい。"
         ),
         "inputSchema": execution.model_facing_schema(ui_check_schema()),
     }
@@ -1186,6 +1187,36 @@ def ui_check_schema() -> dict[str, Any]:
 
 
 _UI_CHECK_LOCK: Any = None
+
+
+def _ui_check_pod(claims: dict[str, Any]) -> tuple[str, set[int]]:
+    """呼んだ会話が箱（podman の pod）で動いていれば、その pod の名前と開けないポート。ホストで動く会話は ("", 空)。
+
+    AI アシスタントの箱は設定フォルダから決まる名前（cli_box.assistant_name）、開発の作業場（sandbox）は claims の
+    `opencode:sandbox-<名前>`。pod が動いていなければホスト扱い（箱のつもりで見つからないときは、ホストの画面だけを検査する）。"""
+    import shutil
+    import subprocess
+
+    from app.integrations.opencode import provider
+    from app.maintenance import cli_box, sandbox
+
+    subject = str(claims.get("sub") or "").removeprefix("opencode:")
+    pod, blocked = "", set()
+    if subject.startswith("sandbox-"):
+        try:
+            box = sandbox.load(subject[len("sandbox-"):], verify=False)
+        except Exception:  # noqa: BLE001 - 箱が見つからなければホスト扱い
+            return "", set()
+        pod, blocked = sandbox.pod_name(box), {box.gateway_port, box.serve_port}
+    elif subject and provider.isolation_mode() == "box":
+        pod = cli_box.assistant_pod(cli_box.assistant_name(provider._config_dir_for(subject)))  # noqa: SLF001
+    if not pod:
+        return "", set()
+    podman = shutil.which("podman")
+    if not podman:
+        return "", set()
+    running = subprocess.run([podman, "ps", "-q", "--filter", f"pod={pod}"], capture_output=True, text=True, timeout=20, check=False)
+    return (pod, blocked) if running.returncode == 0 and running.stdout.strip() else ("", set())
 
 
 async def _run_ui_check(arguments: dict[str, Any], user: User, claims: dict[str, Any], db: Session, request: Request) -> dict:
@@ -1203,9 +1234,14 @@ async def _run_ui_check(arguments: dict[str, Any], user: User, claims: dict[str,
     out_dir = opencode.ui_verify_dir(session or "session")
     if _UI_CHECK_LOCK is None:
         _UI_CHECK_LOCK = asyncio.Semaphore(2)      # Chrome を何本も起こさない
+    pod, extra_blocked = _ui_check_pod(claims)
     try:
         async with _UI_CHECK_LOCK:
-            done = await ui_check.run(arguments, out_dir, blocked_ports={port})
+            if pod:      # 箱の会話: 開発サーバーは箱の 127.0.0.1 にある。同じ pod の中で検査する（ホストの口は広げない）
+                done = await ui_check.run_in_pod(arguments, out_dir, pod=pod,
+                                                 blocked_ports=ui_check.box_blocked_ports({port, *extra_blocked}))
+            else:
+                done = await ui_check.run(arguments, out_dir, blocked_ports={port})
     except ui_check.UiCheckRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except asyncio.TimeoutError as exc:

@@ -7,11 +7,17 @@
 - 開けるのは手元（localhost / 127.0.0.1 / [::1]）だけ。ControlDeck 本体のポートは開かない。ページが出す外への要求も遮る。
 - ブラウザはこの PC の Chrome（executable_path）。Playwright のブラウザを取りに行かない。
 - 画面写真は provider.ui_verify_dir(session) に置き、報告（kind ui_verify）が取り込む。
+- 呼ばれた会話が箱（podman の pod）で動いているときは、同じ検査を **その pod の中**（run_in_pod）で動かす。箱の開発サーバーは箱の
+  127.0.0.1 にあり、ホストからは見えないため。新しい経路は作らない: 箱を作るときと同じ container_argv で、同じ pod に 1 回限りの
+  コンテナを足すだけ（ネットワークは pod のまま＝箱からホストへは中継のポートだけ届く・外へ出る口は広げない）。このファイルは標準ライブラリ
+  と playwright だけで動く（箱の中で単体のスクリプトとして走る。main）。
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -161,8 +167,12 @@ INSPECT_JS = r"""
     return (t ? s + ' "' + t + '"' : s).slice(0, 120);
   };
   const clipsX = (el) => ['hidden', 'scroll', 'auto', 'clip'].includes(cs(el).overflowX);
+  // 画面の幅いっぱいの枠が hidden/clip で切っているだけ（アプリ全体の殻の overflow-x: clip など）は、はみ出しの受け皿ではない
+  // （はみ出した中身は見えないまま失われる）。スクロールできる枠（auto・scroll）や画面より狭い枠だけが、正当な受け皿
+  const spansViewport = (el) => { const r = rectOf(el); return r.left <= 1 && r.right >= W - 1; };
+  const containsOverflow = (el) => { const x = cs(el).overflowX; return clipsX(el) && !(['hidden', 'clip'].includes(x) && spansViewport(el)); };
   const clippedByAncestor = (el) => {
-    for (let p = el.parentElement; p && p !== document.body && p !== de; p = p.parentElement) if (clipsX(p)) return true;
+    for (let p = el.parentElement; p && p !== document.body && p !== de; p = p.parentElement) if (containsOverflow(p)) return true;
     return false;
   };
   const all = cap([...document.body.querySelectorAll('*')], 5000);
@@ -219,6 +229,8 @@ INSPECT_JS = r"""
     const hx = ox && el.scrollWidth > el.clientWidth + 2 && s.textOverflow !== 'ellipsis' && el.clientWidth > 0;
     const hy = oy && el.scrollHeight > el.clientHeight + 2 && !lineClamp && s.textOverflow !== 'ellipsis' && el.clientHeight > 0;
     if (!hx && !hy) continue;
+    // 画面の幅いっぱいの殻が横に切っているだけなら、本当の原因は中のはみ出した要素（はみ出しの検査が出す）。殻そのものは出さない
+    if (hx && !hy && spansViewport(el)) continue;
     let inside = false;
     for (let p = el.parentElement; p; p = p.parentElement) if (clippedSet.has(p)) { inside = true; break; }
     if (inside) continue;
@@ -466,6 +478,12 @@ def report_body(agg: dict[str, Any], *, urls: list[str], title: str, elapsed: fl
 
 
 # ---- ブラウザでの実行 ----
+BOX_SITE = "/ui-check-site"          # 箱の中での playwright 一式の場所（読み取り専用）
+BOX_SCRIPT = "/ui-check/ui_check.py"
+BOX_WORK = "/uic-work"                # 作業用（箱ごとの /tmp は触らない。ブラウザの一時ファイルもここ）
+BOX_TIMEOUT_S = TOTAL_TIMEOUT_S + 30
+
+
 def _chrome() -> str:
     from app.integrations.opencode import provider
 
@@ -587,3 +605,88 @@ async def _one(ctx, url: str, width: int, theme: str, out_dir: Path, shot: str, 
     finally:
         await page.close()
     return result
+
+
+# ---- 箱（pod）の中で動かす ----
+def box_blocked_ports(extra: set[int] = frozenset()) -> set[int]:
+    """箱の中から見える、開いてはいけないポート。ControlDeck 本体（8765 など）・箱とホストをつなぐ中継（pod が `-T` で
+    ホストの 127.0.0.1 へ届かせる口。AI アシスタントの中継は 19100〜19899 から選ぶ）・外向きの関所。"""
+    from app.maintenance import cli_box
+
+    return set(extra) | set(range(cli_box.ASSISTANT_PORT_BASE, cli_box.ASSISTANT_PORT_BASE + cli_box.ASSISTANT_PORT_SPAN))
+
+
+def _site_mounts() -> list[tuple[Path, Path]]:
+    """ホストの venv の playwright と、その依存（greenlet・pyee・typing_extensions）だけを箱へ読み取り専用で見せる。"""
+    import playwright
+
+    site = Path(playwright.__file__).resolve().parent.parent
+    names = ("playwright", "greenlet", "pyee", "typing_extensions.py")
+    return [(site / name, Path(BOX_SITE) / name) for name in names if (site / name).exists()]
+
+
+def box_argv(pod: str, out_dir: Path, work: Path, name: str = "") -> list[str]:
+    """pod の中で検査の実行器を 1 回だけ動かす podman の引数。書けるのは画面写真の置き場と作業用の場所だけ。"""
+    from app.maintenance import sandbox
+
+    return sandbox.container_argv(
+        ["/usr/bin/python3", BOX_SCRIPT, f"{BOX_WORK}/spec.json"],
+        workdir=Path(BOX_WORK), writable=[out_dir], name=name,
+        ro_binds=[(Path(__file__).resolve(), Path(BOX_SCRIPT)), *_site_mounts()],
+        binds=[(work, Path(BOX_WORK))], pod=pod,
+        env={"PYTHONPATH": BOX_SITE, "HOME": BOX_WORK, "TMPDIR": BOX_WORK, "XDG_CACHE_HOME": f"{BOX_WORK}/.cache",
+             "PYTHONDONTWRITEBYTECODE": "1"})
+
+
+async def run_in_pod(arguments: dict[str, Any], out_dir: Path, *, pod: str, blocked_ports: set[int]) -> dict[str, Any]:
+    """箱（pod）の中で検査を実行し、run と同じ形の結果を返す。URL・幅の検査はホストでも行い、実行器の中でもやり直す。"""
+    import tempfile
+
+    planned = plan(arguments, blocked_ports)
+    chrome = _chrome()
+    if not chrome:
+        raise UiCheckRefused("この PC に Chrome が見つかりません")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="ui-check-", ignore_cleanup_errors=True) as tmp:
+        work = Path(tmp)
+        (work / "spec.json").write_text(json.dumps({
+            "arguments": arguments, "out_dir": str(out_dir), "chrome": chrome, "blocked_ports": sorted(blocked_ports)}),
+            encoding="utf-8")
+        container = f"cd-ui-check-{work.name[-8:]}"
+        argv = box_argv(pod, out_dir, work, container)
+        import shutil
+        import subprocess
+
+        try:     # asyncio のサブプロセスは使わない（子の監視の仕組みに依存しない。別のスレッドで subprocess.run）
+            done = await asyncio.wait_for(asyncio.to_thread(
+                subprocess.run, argv, capture_output=True, timeout=BOX_TIMEOUT_S, check=False), timeout=BOX_TIMEOUT_S + 5)
+        except (asyncio.TimeoutError, subprocess.TimeoutExpired):
+            subprocess.run([shutil.which("podman") or "podman", "rm", "-f", "-t", "1", container], capture_output=True, timeout=30, check=False)
+            raise asyncio.TimeoutError from None
+        err = done.stderr
+        result_path = work / "result.json"
+        if done.returncode != 0 or not result_path.exists():
+            raise UiCheckRefused(f"箱の中で検査を実行できませんでした: {(err or b'').decode('utf-8', 'replace').strip()[-300:]}")
+        results = json.loads(result_path.read_text(encoding="utf-8"))
+    elapsed = time.monotonic() - started
+    agg = aggregate(results)
+    return {"agg": agg, "planned": planned, "elapsed": elapsed,
+            "screenshots": sum(1 for r in results if r.get("screenshot") and not r.get("error")), "where": "box"}
+
+
+def main(argv: list[str]) -> int:
+    """箱の中の実行器: spec.json（arguments・out_dir・chrome・blocked_ports）を読み、結果を同じ場所の result.json へ書く。"""
+    spec_path = Path(argv[1])
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    blocked = {int(p) for p in spec["blocked_ports"]}
+    planned = plan(spec["arguments"], blocked)
+    out_dir = Path(spec["out_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    results = asyncio.run(asyncio.wait_for(_run_browser(planned, out_dir, str(spec["chrome"]), blocked), timeout=TOTAL_TIMEOUT_S))
+    (spec_path.parent / "result.json").write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
