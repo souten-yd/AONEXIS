@@ -1,0 +1,150 @@
+#!/bin/bash
+# ControlDeck を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
+#   deploy/macos/install.sh [--root <導入先>] [--port <番号>] [--name <名前>] [--no-service]
+#   deploy/macos/install.sh --uninstall [--name <名前>]     自動起動だけを外す（データ・設定は残す）
+# 既定: 導入先 ~/ControlDeck・ポート 8765・名前 web。待ち受けはこの Mac の中だけ（127.0.0.1）。
+# 更新は、新しい版のソースで同じ命令をもう一度流す。設定とデータはそのまま使い、変わった部品だけを入れ直す。
+#
+# 置く場所: 導入先の下（python・venv・tools・cache・config・data・logs）と、このソースの frontend/dist・node_modules。
+# 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake だけ。
+# 取得する物: uv（GitHub）・Python（uv 経由）・Python の部品（PyPI）・画面のビルドが要るときだけ Node.js（nodejs.org）と npm の部品。
+set -euo pipefail
+umask 077
+
+UV_VERSION=0.14.0
+UV_SHA256=9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1
+NODE_VERSION=v26.15.1
+NODE_SHA256=61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515
+PYTHON_VERSION=3.12
+
+die() { echo "エラー: $*" >&2; exit 1; }
+info() { echo "▸ $*"; }
+usage() { sed -n '3,5s/^# *//p' "$0" >&2; exit 2; }
+
+root="$HOME/ControlDeck" port="" name=web service=1 uninstall=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) [ $# -ge 2 ] || usage; root="$2"; shift 2 ;;
+    --port) [ $# -ge 2 ] || usage; port="$2"; shift 2 ;;
+    --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
+    --no-service) service=0; shift ;;
+    --uninstall) uninstall=1; shift ;;
+    *) usage ;;
+  esac
+done
+
+[ "$(uname -s)" = Darwin ] || die "macOS 用です（Linux は ./deck.sh）"
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || die "Apple シリコンの Mac が必要です"
+[ "$(id -u)" != 0 ] || die "root では動かしません（sudo を付けずに実行してください）"
+[[ "$name" =~ ^[a-z][a-z0-9-]{0,20}$ ]] || die "--name は小文字の英数字と - だけです"
+[[ -z "$port" || ( "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ) ]] || die "--port は 1024〜65535 です"
+case "$root" in /*) ;; *) die "--root は絶対パスで書きます" ;; esac
+[[ "$root" != *[\"\\$'\n']* ]] || die "--root に使えない文字があります"
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+here="$repo/deploy/macos"
+
+if [ "$uninstall" = 1 ]; then
+  for item in "$name" "$name-logs" "$name-awake"; do "$here/service.sh" uninstall "$item"; done
+  echo "自動起動を外しました。データと設定は残っています（既定の場所は ~/ControlDeck）。"
+  exit 0
+fi
+
+config="$root/config/config.yaml"
+mkdir -p "$root"/{tools,cache,config,data,logs}
+chmod 700 "$root/config" "$root/data"
+work="$(mktemp -d "$root/cache/install.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+fetch() {  # URL SHA-256 出力先
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 600 -o "$3" "$1" \
+    || die "取得できません: $1"
+  echo "$2  $3" | shasum -a 256 -c - >/dev/null 2>&1 || die "検証値が合いません（使わずに止めます）: $1"
+}
+
+uv="$root/tools/uv-$UV_VERSION/uv"
+if [ ! -x "$uv" ]; then
+  info "uv $UV_VERSION を取得しています（約 15MB）"
+  fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz" "$UV_SHA256" "$work/uv.tar.gz"
+  tar -xzf "$work/uv.tar.gz" -C "$work"
+  mkdir -p "$(dirname "$uv")"
+  mv "$work/uv-aarch64-apple-darwin/uv" "$uv"
+fi
+export UV_CACHE_DIR="$root/cache/uv" UV_PYTHON_INSTALL_DIR="$root/python" UV_PYTHON_PREFERENCE=only-managed
+export UV_PYTHON_INSTALL_BIN=0 UV_NO_CONFIG=1 UV_NO_PROGRESS=1 PYTHONPYCACHEPREFIX="$root/cache/pycache"
+
+python="$root/venv/bin/python"
+if [ ! -x "$python" ]; then
+  info "Python $PYTHON_VERSION の環境を作っています"
+  "$uv" venv --quiet --python "$PYTHON_VERSION" "$root/venv"
+fi
+requirements="$(shasum -a 256 "$repo/backend/requirements.txt" | cut -d' ' -f1)"
+if [ "$(cat "$root/venv/.req-stamp" 2>/dev/null || true)" != "$requirements" ]; then
+  info "Python の部品を入れています"
+  "$uv" pip install --quiet --python "$python" -r "$repo/backend/requirements.txt"
+  echo "$requirements" > "$root/venv/.req-stamp"
+fi
+
+dist="$repo/frontend/dist/index.html"
+if [ ! -f "$dist" ] || [ -n "$(find "$repo/frontend/src" "$repo/frontend/package.json" "$repo/frontend/package-lock.json" -newer "$dist" -print -quit)" ]; then
+  node="$root/tools/node-$NODE_VERSION"
+  if [ ! -x "$node/bin/node" ]; then
+    info "Node.js $NODE_VERSION を取得しています（約 58MB。画面のビルドにだけ使います）"
+    fetch "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-darwin-arm64.tar.gz" "$NODE_SHA256" "$work/node.tar.gz"
+    tar -xzf "$work/node.tar.gz" -C "$work"
+    mv "$work/node-$NODE_VERSION-darwin-arm64" "$node"
+  fi
+  info "画面をビルドしています（数分かかることがあります）"
+  # HOME を作業場所へ向け、~/.npmrc・~/.npm を読み書きさせない
+  (cd "$repo/frontend" && env -i HOME="$work" TMPDIR="$work" LANG=ja_JP.UTF-8 PATH="$node/bin:/usr/bin:/bin" npm_config_cache="$root/cache/npm" \
+    npm_config_update_notifier=false /bin/sh -c 'npm ci --silent --no-fund --no-audit && npm run build --silent') || die "画面のビルドに失敗しました"
+  [ -f "$dist" ] || die "画面のビルドの結果がありません"
+fi
+
+if [ ! -f "$config" ]; then
+  info "設定を作っています: $config"
+  cat > "$config" <<YAML
+# ControlDeck（Mac）の設定。書ける項目の一覧はソースの config/config.example.yaml
+server:
+  host: 127.0.0.1   # この Mac の中だけ。LAN へ開くなら 0.0.0.0（先に Tailscale か HTTPS を検討する）
+  port: ${port:-8765}
+data_dir: "$root/data"
+ui:
+  app_name: "Control Deck"
+YAML
+elif [ -n "$port" ]; then
+  echo "注意: 設定が既にあるので --port は使いません（$config を直してください）" >&2
+fi
+
+export CONTROL_DECK_CONFIG="$config"
+cd "$repo/backend"
+port="$("$python" -c 'from app.config import get_config; print(get_config().server.port)')" || die "設定を読めません: $config"
+
+if [ "$service" = 0 ]; then
+  echo "導入しました（自動起動は登録していません）。起動: \"$here/run-web.sh\" \"$root\""
+  exit 0
+fi
+# 登録し直すときは自分の分を先に止める。それでもポートが使われていれば、別のものなので触らずに止まる。
+"$here/service.sh" uninstall "$name" >/dev/null
+if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+  die "ポート $port は別のアプリが使っています。$config の port を変えて、もう一度実行してください"
+fi
+info "自動起動に登録しています"
+"$here/service.sh" install "$name" --log-dir "$root/logs" -- "$here/run-web.sh" "$root" >/dev/null
+"$here/service.sh" install "$name-logs" --log-dir "$root/logs" --every 3600 -- "$here/rotate-logs.sh" "$root/logs" >/dev/null
+"$here/service.sh" install "$name-awake" --log-dir "$root/logs" -- /usr/bin/caffeinate -i -s >/dev/null
+for _ in $(seq 120); do
+  if curl --fail --silent --max-time 2 "http://127.0.0.1:$port/api/v1/health" >/dev/null; then
+    users="$("$python" -c 'from sqlalchemy import text
+from app.database import engine
+with engine.connect() as c: print(c.execute(text("SELECT COUNT(*) FROM users")).scalar_one())' 2>/dev/null || echo "?")"
+    echo "動いています: http://127.0.0.1:$port/"
+    [ "$users" != 0 ] || cat <<MESSAGE
+最初の管理者を作ってください（パスワードは画面に出ません）:
+  cd "$repo/backend" && CONTROL_DECK_CONFIG="$config" "$python" -m app.cli create-admin <名前>
+MESSAGE
+    exit 0
+  fi
+  sleep 1
+done
+die "起動を確かめられません。ログ: $root/logs/$name.log"

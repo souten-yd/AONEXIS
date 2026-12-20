@@ -1,10 +1,10 @@
 #!/bin/bash
 # macOS の自動起動（launchd）。ログインした利用者の権限だけで動かし、管理者権限は使わない。
-#   deploy/macos/service.sh install <名前> [--log-dir <フォルダ>] -- <実行ファイル（絶対パス）> [引数…]
+#   deploy/macos/service.sh install <名前> [--log-dir <フォルダ>] [--every <秒>] -- <実行ファイル（絶対パス）> [引数…]
 #   deploy/macos/service.sh uninstall|restart|status <名前>
-#   deploy/macos/service.sh print <名前> [--log-dir <フォルダ>] -- …   登録せず、設定の中身だけを出す
+#   deploy/macos/service.sh print <名前> [--log-dir <フォルダ>] [--every <秒>] -- …   登録せず、設定の中身だけを出す
 # 置くファイルは ~/Library/LaunchAgents/com.controldeck.<名前>.plist の 1 つだけ（uninstall で消える）。
-# 落ちたら 10 秒以上あけて起動し直す。引数は plist に平文で残るので、鍵・パスワードを引数で渡さない。
+# 落ちたら 10 秒以上あけて起動し直す。--every を付けると、常駐ではなくその間隔で 1 回ずつ流す。引数は plist に平文で残るので、鍵・パスワードを引数で渡さない。
 set -euo pipefail
 
 die() { echo "エラー: $*" >&2; exit 1; }
@@ -35,7 +35,8 @@ write_plist() {  # 出力先 ログのフォルダ コマンド…
   plutil -insert ProgramArguments -array "$out"
   for arg in "$@"; do plutil -insert "ProgramArguments.$index" -string "$arg" "$out"; index=$((index + 1)); done
   plutil -insert RunAtLoad -bool true "$out"
-  plutil -insert KeepAlive -bool true "$out"
+  if [ -n "$every" ]; then plutil -insert StartInterval -integer "$every" "$out"
+  else plutil -insert KeepAlive -bool true "$out"; fi
   plutil -insert ThrottleInterval -integer 10 "$out"
   plutil -insert ExitTimeOut -integer 60 "$out"          # 会話・DB を閉じる時間
   plutil -insert ProcessType -string Interactive "$out"  # 既定だと CPU と SSD を絞られる
@@ -47,7 +48,13 @@ write_plist() {  # 出力先 ログのフォルダ コマンド…
 case "$action" in
   install|print)
     logs="$HOME/Library/Logs/ControlDeck"
-    if [ "${1:-}" = --log-dir ]; then [ $# -ge 2 ] || usage; logs="$2"; shift 2; fi
+    every=""
+    while [ "${1:-}" = --log-dir ] || [ "${1:-}" = --every ]; do
+      [ $# -ge 2 ] || usage
+      if [ "$1" = --log-dir ]; then logs="$2"; else every="$2"; fi
+      shift 2
+    done
+    [[ -z "$every" || "$every" =~ ^[1-9][0-9]{1,5}$ ]] || die "--every は 10 以上の秒数です"
     [ "${1:-}" = -- ] || usage
     shift
     [ $# -ge 1 ] || usage
@@ -59,6 +66,7 @@ case "$action" in
     write_plist "$tmp" "$logs" "$@"
     if [ "$action" = print ]; then cat "$tmp"; exit 0; fi
     mkdir -p "$logs" "$(dirname "$plist")"
+    [ -e "$logs/$name.log" ] || (umask 077; : > "$logs/$name.log")    # launchd に作らせると 644 になる
     stop
     install -m 600 "$tmp" "$plist"
     launchctl enable "$domain/$label"
