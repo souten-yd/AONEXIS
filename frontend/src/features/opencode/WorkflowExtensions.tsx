@@ -1,7 +1,7 @@
 /** 開発ワークフローの拡張（Superpowers・画面の機械検査など。Adversarial Review・Auto Advisor・開発担当は 2026-12-20 に廃止）。
  * ここでは「使う／使わない」だけを選ぶ。モデルを選ぶ場所は「役割とモデル」（RolesPanel）の 1 か所
  * （レビュー＝最終検証、相談＝相談、開発担当＝開発）。プラグイン自体の導入・更新・削除は 設定 → オプション機能 で行う。
- * ControlDeck から起動する OpenCode セッションにだけ効く。 */
+ * AONEXIS から起動する OpenCode セッションにだけ効く。 */
 import { Link } from "react-router-dom";
 import { SettingsGroup, Toggle } from "../models/formControls";
 
@@ -24,7 +24,7 @@ export interface Workflow {
   cloud_blocked?: boolean;
   /** 画面の機械検査の道具 control_deck.ui_check（LLM を使わない台本。手元の画面だけ）を AI に渡すか。 */
   ui_check?: boolean;
-  /** 精密調査（ControlDeck の Deep Research を OpenCode の道具として渡す）。 */
+  /** 精密調査（AONEXIS の Deep Research を OpenCode の道具として渡す）。 */
   research_tool?: boolean;
   /** 精密調査で Web・GitHub・論文の検索を使うか。既定はローカル（コード・RAG）だけ。 */
   research_external?: boolean;
@@ -80,7 +80,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
     </Link>
   );
   return (
-    <SettingsGroup title="開発ワークフロー" description="AI の進め方と道具の設定です。ControlDeck から次に開くセッションから反映されます。モデルは「役割とモデル」で選びます">
+    <SettingsGroup title="開発ワークフロー" description="AI の進め方と道具の設定です。AONEXIS から次に開くセッションから反映されます。モデルは「役割とモデル」で選びます">
       <Toggle label="プロジェクトの箱で動かす（推奨）"
         hint={value.isolation_effective === "host" && (value.isolation ?? "box") === "box"
           ? "podman が見つからないため、いまは利用者と同じ権限で動いています"
@@ -116,7 +116,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
           : "AI が開発中の画面（手元の URL）を幅 4 つ＋ダークで撮影し、はみ出し・小さいボタン・console のエラーなどを数秒で判定して、自分で直します"}
         value={value.ui_check ?? true} disabled={!editable}
         onChange={(v) => onChange({ ...value, ui_check: v })} />
-      <Toggle label="精密調査（ControlDeck の Deep Research）"
+      <Toggle label="精密調査（AONEXIS の Deep Research）"
         hint="AI が根拠を集める道具。計画→検索→反証→引用の確認まで行い、根拠つきで答えます"
         value={value.research_tool ?? true} disabled={!editable}
         onChange={(v) => onChange({ ...value, research_tool: v })} />
@@ -138,7 +138,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         onChange={(v) => onChange({ ...value, context7: v })} />
       {!has("context7") && <p className="-mt-1 text-[11px]">{installLink("context7")}</p>}
       <Toggle label="GitHub 連携（この PC の gh を使う）"
-        hint={value.github?.blocked_in_box ? "箱で動かしているあいだは渡しません（箱は外へ出られるため token が漏れる恐れ）。PR の取り込みは ControlDeck が行います"
+        hint={value.github?.blocked_in_box ? "箱で動かしているあいだは渡しません（箱は外へ出られるため token が漏れる恐れ）。PR の取り込みは AONEXIS が行います"
           : !value.github?.installed ? "gh（GitHub CLI）が見つかりません"
           : !value.github?.configured ? "gh がログインしていません。ターミナルで gh auth login を実行してください"
           : "AI が gh と git push で PR・Issue・Actions を扱えます。この PC の GitHub の権限をそのまま使います"}

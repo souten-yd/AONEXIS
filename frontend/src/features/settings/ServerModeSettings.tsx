@@ -60,7 +60,7 @@ export function ServerModeSettings() {
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             推論 PC 用。入にすると、デスクトップ（gdm・gnome-shell・Chrome）とデスクトップだけの常駐を止め、使っていないモデルを
             {data ? ` ${data.idle_minutes} ` : " 10 "}分で降ろします（呼ばれたらロードします）。再起動のあとも入のままです。
-            SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止まらず、Mac・スマホから今までどおり使えます。
+            SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止まらず、Mac・スマホから今までどおり使えます。
           </p>
         </div>
         <button type="button" role="switch" aria-checked={on} aria-label="サーバーモードを入にする"
@@ -106,7 +106,7 @@ export function ServerModeSettings() {
       {expert && data && (
         <div className="mt-3 space-y-2 text-xs" data-server-mode-detail>
           <p className="text-zinc-500">既定の target: <span className="font-mono">{data.default_target || "—"}</span> ／ デスクトップ: {data.display_on ? "動作中" : "停止中"}
-            ／ メモリ設定（MALLOC）の drop-in: {data.dropins.length ? data.dropins.join("・") : "なし"}（ControlDeck・Noesis は次の再起動から効きます）</p>
+            ／ メモリ設定（MALLOC）の drop-in: {data.dropins.length ? data.dropins.join("・") : "なし"}（AONEXIS・Noesis は次の再起動から効きます）</p>
           <ul className="grid gap-x-4 sm:grid-cols-2">
             {data.units.map((u) => (
               <li key={u.id} className="flex justify-between gap-2"><span className="text-zinc-500">{u.label}</span>

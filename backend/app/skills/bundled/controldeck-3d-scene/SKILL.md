@@ -1,9 +1,9 @@
 ---
 name: controldeck-3d-scene
-description: Use when building or editing 3D scenes and props with ControlDeck's 3D Studio — blockout, primitives, materials, UVs, lighting, cameras, GLB export for games and web. Triggers on "3D", "モデル", "シーン", "GLB", "書き出し", media.scene.create, media.scene.edit. Decide purpose, scale, silhouette and export format BEFORE building.
+description: Use when building or editing 3D scenes and props with AONEXIS's 3D Studio — blockout, primitives, materials, UVs, lighting, cameras, GLB export for games and web. Triggers on "3D", "モデル", "シーン", "GLB", "書き出し", media.scene.create, media.scene.edit. Decide purpose, scale, silhouette and export format BEFORE building.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 

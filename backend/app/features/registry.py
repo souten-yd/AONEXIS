@@ -220,7 +220,7 @@ FEATURES: dict[str, dict] = {
     # GPU推論ランタイム。実体の取得・展開は models_mgmt 側が持ち、ここからは
     # 初期セットアップ（導入）と最新リリースへの更新だけを扱う。
     "llama-cpp": {
-        "name": "llama.cpp ランタイム（Vulkan / ROCm 10）",
+        "name": "llama.cpp ランタイム（Vulkan / ROCm 10 / Metal）",
         "kind": "gpu-runtime",
         "executable": "llama-server",
         "route_gated": False,
@@ -940,7 +940,7 @@ def _install_package(feature_id: str, *, latest: bool) -> subprocess.CompletedPr
     if spec["kind"] == "python-lib":
         return _pip_install(feature_id, spec["latest_packages"] if latest else spec["packages"])
     if spec["kind"] == "system-browser":
-        raise FeatureError("この PC の Chrome を使います（ControlDeck からは入れません。OS のパッケージで導入・更新してください）")
+        raise FeatureError("この PC の Chrome を使います（AONEXIS からは入れません。OS のパッケージで導入・更新してください）")
     if spec["kind"] == "managed-script":
         from app.features import search_kinds
 
@@ -1399,7 +1399,7 @@ def uninstall(feature_id: str) -> dict:
             raise FeatureError(str(exc)) from exc
         return status(feature_id)
     if FEATURES[feature_id]["kind"] == "system-browser":
-        raise FeatureError("この PC の Chrome は ControlDeck からは消しません")
+        raise FeatureError("この PC の Chrome は AONEXIS からは消しません")
     if FEATURES[feature_id]["kind"] == "managed-script":
         # 導入先（例 ~/.local/share/searxng）と Apps の登録を巻き込むので、ここからは消さない
         raise FeatureError(f"{FEATURES[feature_id]['name']}は機能と拡張からはアンインストールできません（Apps から管理）")

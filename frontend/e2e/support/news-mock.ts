@@ -37,7 +37,7 @@ export const ITEMS: Item[] = [
   mk(18, "news", "GIGAZINE", "Gemma の新モデルが Apple Silicon で高速に動く", "MLX 版の公開で推論が 2 倍速に。", 100, ["Gemma"], null),
   mk(19, "forum", "forum.level1techs.com", "Threadripper と R9700 2 枚でのテンソル並列の結果", "PCIe の帯域がボトルネックになる条件。", 130, ["R9700", "ROCm"], null),
   mk(20, "model", "Hugging Face", "bartowski/GLM-4.6-GGUF", "話題の GGUF · ダウンロード 9,100 · いいね 233", 150, ["GGUF"], null),
-  { ...mk(21, "event", "ControlDeck", "更新が終わりました", "v1.2 に更新", 9, ["更新・承認待ち"]), url: "/settings/system" },
+  { ...mk(21, "event", "AONEXIS", "更新が終わりました", "v1.2 に更新", 9, ["更新・承認待ち"]), url: "/settings/system" },
 ];
 export type Channel = { id: string; name: string; color: string; include: string[]; exclude: string[]; kinds: string[]; lang: string; limit: number; search: boolean };
 export const CHANNELS: Channel[] = [

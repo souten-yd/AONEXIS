@@ -25,7 +25,7 @@ def _venv_python() -> Path:
     # /usr/bin/python and lose the virtualenv's site-packages at process start.
     python = REPO_ROOT / ".venv" / "bin" / "python"
     if not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
-        raise OSError("Control Deck Python virtualenvが見つかりません")
+        raise OSError("AONEXIS Python virtualenvが見つかりません")
     return python
 
 

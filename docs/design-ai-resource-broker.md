@@ -207,7 +207,7 @@ warm sampleが無い初期状態はcold basisで保守的に動く。利用者�
 
 ## 1. 目的
 
-ControlDeck の既存 LLM Gateway が持つ「空くまで待ってから通す」考え方を、LLM専用のKV制御から **LLM・VLM・画像・動画・3D・将来のAIワーカーで共有できるGPU/AIリソース受け入れ基盤**へ一般化する。
+AONEXIS の既存 LLM Gateway が持つ「空くまで待ってから通す」考え方を、LLM専用のKV制御から **LLM・VLM・画像・動画・3D・将来のAIワーカーで共有できるGPU/AIリソース受け入れ基盤**へ一般化する。
 
 対象:
 
@@ -594,7 +594,7 @@ selected_device (if decided)
 
 正確な残り時間を無理に推定しない。
 
-ControlDeck Jobs UIから「なぜ待っているか」が分かることを優先する。
+AONEXIS Jobs UIから「なぜ待っているか」が分かることを優先する。
 
 ---
 
@@ -776,7 +776,7 @@ LLM KV保護のように、pass-throughすると他jobを破壊する経路で�
 ### Crash recovery
 
 - worker crashでlease TTL回収
-- ControlDeck restartでstale lease回収
+- AONEXIS restartでstale lease回収
 - OOM後にcircuit breaker/profile補正
 
 ---

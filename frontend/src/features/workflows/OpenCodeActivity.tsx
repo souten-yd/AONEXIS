@@ -234,13 +234,13 @@ export function toolSummary(tool: OpenCodeTool): string {
 
 const ACTION_LABEL: Record<string, string> = {
   shell: "コマンドを実行", edit: "ファイルを編集", write: "ファイルを書き込み", webfetch: "Web から取得",
-  execute: "ControlDeck の道具を使用", external_directory: "プロジェクト外のフォルダを使用",
+  execute: "AONEXIS の道具を使用", external_directory: "プロジェクト外のフォルダを使用",
 };
 
 /** 許可の問い合わせの見出し（Claude Code 風の問いかけ）。 */
 const ACTION_QUESTION: Record<string, string> = {
   shell: "Bash を実行しますか？", edit: "Edit でファイルを編集しますか？", write: "Write でファイルを書き込みますか？",
-  webfetch: "Fetch で Web から取得しますか？", execute: "MCP で ControlDeck の道具を使いますか？",
+  webfetch: "Fetch で Web から取得しますか？", execute: "MCP で AONEXIS の道具を使いますか？",
   external_directory: "プロジェクト外のフォルダを使いますか？",
 };
 

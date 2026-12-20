@@ -355,6 +355,27 @@ def _client_error_response(node: dict, status: int, body: Any, headers: Any) -> 
     return JSONResponse(status_code=status, content=content, headers=out_headers or None)
 
 
+class _Timing:
+    """この機械の中で動くノード（Splash）の要求を、ほかのローカルのランタイムと同じ計測（live_stats）に入れる。別の機械の分は数えない。"""
+
+    def __init__(self, node: dict) -> None:
+        from app.models_mgmt import live_stats, splash
+
+        self._stats = live_stats
+        self._request = live_stats.begin(splash.port_of(node)) if splash.is_ours(node) else None
+        self._pending = bytearray()
+        self.usage: dict | None = None
+
+    def feed(self, chunk: bytes) -> None:
+        if self._request is not None:
+            self.usage = self._stats.feed_sse(self._request, chunk, self._pending) or self.usage
+
+    def end(self) -> None:
+        request, self._request = self._request, None        # 二重に呼んでよい
+        if request is not None:
+            self._stats.end(request, self.usage, request.timings)
+
+
 async def _relay(node: dict, payload: dict):
     """1 つのノードへ中継する。使えなければ _Retry（クライアントへ何も送る前）。"""
     managed = bool(node.get("provider"))
@@ -378,6 +399,7 @@ async def _relay(node: dict, payload: dict):
         wait = float(runpod.settings()["cold_start_wait_s"])
         timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
+    timing = _Timing(node)
     st.inflight += 1
     st.last_used = time.monotonic()
     handed_over = False
@@ -409,6 +431,7 @@ async def _relay(node: dict, payload: dict):
                 return _client_error_response(node, response.status_code, body, response.headers)
             if body is None:
                 raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
+            timing.usage = body.get("usage") if isinstance(body, dict) else None
             return JSONResponse(status_code=response.status_code, content=body)
         try:
             upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
@@ -452,8 +475,10 @@ async def _relay(node: dict, payload: dict):
 
         async def relay() -> AsyncIterator[bytes]:
             try:
+                timing.feed(first)
                 yield first
                 async for chunk in iterator:
+                    timing.feed(chunk)
                     aborted = _abort_reason(chunk)
                     if aborted:
                         nodes.report_busy(node, aborted)
@@ -468,12 +493,14 @@ async def _relay(node: dict, payload: dict):
                     nodes.report_failure(node, exc.__class__.__name__)
                 yield _error_chunk("aborted")
             finally:
+                timing.end()
                 await upstream.aclose()
                 await client.aclose()
                 st.inflight = max(0, st.inflight - 1)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と finally が走らない。二重に呼んでよい
+            timing.end()
             try:
                 await upstream.aclose()
             finally:
@@ -493,6 +520,7 @@ async def _relay(node: dict, payload: dict):
         if warming:
             runpod.mark_warming(node, False)
         if not handed_over:
+            timing.end()
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()
 

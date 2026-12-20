@@ -28,7 +28,7 @@ export function AutoRestoreSheet({ onClose }: { onClose: () => void }) {
   return (
     <BottomSheet title="自動で戻す（全体）" onClose={onClose}>
       <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-        ロックしたコンソールが ControlDeck を通さずに閉じられたとき、同じ CLI・アカウント・作業フォルダ・表示名で
+        ロックしたコンソールが AONEXIS を通さずに閉じられたとき、同じ CLI・アカウント・作業フォルダ・表示名で
         開き直します（1 つのコンソールにつき 10 分に 3 回まで）。オフにすると、閉じられたことを知らせるだけにします。
       </p>
       <button

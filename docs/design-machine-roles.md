@@ -141,7 +141,7 @@
 | P45 | `launcher-dist`（ランチャーのアプリ配布。route_map にあり） | あり | D・N（LAN） | 低 | × | 司令塔 |
 
 **機械でない所（置き場）**
-- **QNAP（Noesis の正本）**: `noesis-sync`（P13）の相手。読み書き最小・LLM は機密に触れない。4B 程度の LLM を載せる計画（QnapAssistant）は将来。ControlDeck の部品としては管理せず、**Noesis の登録（ピア）に任せる**。この設計では「機械の一覧」に **QNAP を kind=peer の読み取り専用の行**（状態・版・同期の遅れ）で出すだけに留める。
+- **QNAP（Noesis の正本）**: `noesis-sync`（P13）の相手。読み書き最小・LLM は機密に触れない。4B 程度の LLM を載せる計画（QnapAssistant）は将来。AONEXIS の部品としては管理せず、**Noesis の登録（ピア）に任せる**。この設計では「機械の一覧」に **QNAP を kind=peer の読み取り専用の行**（状態・版・同期の遅れ）で出すだけに留める。
 - **RunPod**: 登録簿に Pod として出る機械（`provider` あり）。部品は llm-runtime（P2）だけ・公開の重みだけ・外部扱い。管理は P43（司令塔）。
 
 ### 1.6 能力の表の拡張
@@ -378,8 +378,8 @@ S7 は独立で、利用者の優先に応じていつでも。
 | 2 | モデルの一覧・登録・消去・載せる・外す（作った）。板の仕事を空いているノードが受ける（`node_board.task_candidates` の土台だけ）・LLM の足りない口（埋め込みなどは代理の llama-server が `/v1/embeddings` を持てば中継で通る。役の申告 `?kind=infer` は未） | 一部 |
 | 3 | ランタイム（llama.cpp・llama-swap）の導入と更新・モデルの転送・API サーバー優先の動き方（gamescope）・板の仕事の claim の配線 | 設計だけ（下） |
 
-### ControlDeck と連携するのに要る機能の洗い出し
-| 機能 | ControlDeck 側の仕組み | 要否 | 理由 | 段 |
+### AONEXIS と連携するのに要る機能の洗い出し
+| 機能 | AONEXIS 側の仕組み | 要否 | 理由 | 段 |
 |---|---|---|---|---|
 | 健康確認の形を probe に合わせる | nodes.probe（/v1/models・/health・/status） | 要る（済） | 既存の `controldeck-node/1` に `ops` を足しただけ | 1 |
 | 出来事を拾う | node_ops.after_probe（健康確認のたび） | 要る | 代理は司令塔の宛先・鍵を持たない（向きは司令塔→代理だけ）。代理が出られなくても届き、司令塔が止まっていてもディスクに残る | 1 |

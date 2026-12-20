@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 # ネットワーク越し・読み取り専用・擬似ファイルシステムはモデル置き場にしない。
 _EXCLUDED_FSTYPES = {
@@ -111,7 +112,7 @@ def _builtin_library() -> dict:
         "label": "内蔵（既定）",
         "volume_uuid": "",
         "subpath": "",
-        "path": str(data_dir() / "models" / "gguf"),
+        "path": str(host.model_dir(data_dir()) or data_dir() / "models" / "gguf"),
         "default": True,
     }
 
@@ -323,7 +324,7 @@ def validate_entries(entries: list[dict]) -> list[dict]:
 
             real = normalize(resolved)
             if not any(is_within(real, root) or real == root for root in model_paths.selection_roots()):
-                raise LibraryError(f"モデルの置き場は {' と '.join(model_paths.SELECTION_ROOTS)} の中だけです: {real}")
+                raise LibraryError(f"モデルの置き場は {' と '.join(str(root) for root in model_paths.selection_roots())} の中だけです: {real}")
         try:
             files.resolve(resolved, must_exist=Path(resolved).exists())
         except (PermissionError, FileNotFoundError) as exc:

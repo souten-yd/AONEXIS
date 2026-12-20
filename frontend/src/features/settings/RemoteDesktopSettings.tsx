@@ -36,7 +36,7 @@ export function RemoteDesktopSettings() {
           <h2 className="text-sm font-semibold">リモートデスクトップ</h2>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             オフにすると、この PC のリモートデスクトップのサーバー（xrdp）を止め、起動時にも立ち上げません。
-            ControlDeck のリモートの画面と接続も使えなくなります。
+            AONEXIS のリモートの画面と接続も使えなくなります。
           </p>
         </div>
         <button type="button" role="switch" aria-checked={enabled} aria-label="リモートデスクトップを有効にする"

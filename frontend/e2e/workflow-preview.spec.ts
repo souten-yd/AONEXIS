@@ -124,12 +124,12 @@ test("integrates trigger input, safe preview, test result, and past input at 320
     await runButton.click();
     const runSheet = page.getByRole("dialog", { name: "実行" });
     await expect(runSheet.getByRole("button", { name: /質問 を入力してください/ })).toBeDisabled(); // 必須の入力が空の間は開始できない
-    await runSheet.getByLabel("質問 *").fill("ControlDeck editor run");
+    await runSheet.getByLabel("質問 *").fill("AONEXIS editor run");
     await runSheet.getByRole("button", { name: "公開して実行" }).click();
     await runSheet.getByRole("button", { name: "実行する" }).click();
     const result = page.getByRole("dialog", { name: "実行結果" });
     await expect(result).toBeVisible();
-    await expect(result.getByText("回答: ControlDeck editor run").first()).toBeVisible({ timeout: 15_000 });
+    await expect(result.getByText("回答: AONEXIS editor run").first()).toBeVisible({ timeout: 15_000 });
     const resultLayout = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }));
     expect(resultLayout.document).toBeLessThanOrEqual(resultLayout.viewport);
     await result.getByRole("button", { name: "閉じる" }).click();

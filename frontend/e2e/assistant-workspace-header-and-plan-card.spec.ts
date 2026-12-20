@@ -22,7 +22,7 @@ async function mock(page: Page, messages: object[]) {
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO,
     model_chain: ["opencode-go/glm-5.3", "opencode/hy4-flash-free", "controldeck/auto"] }] } }));
   await page.route(/\/api\/v1\/chat\/conversations\/p1\/messages$/, (route) => route.fulfill({ json: { conversation: { id: "p1", title: "プラン" }, messages } }));

@@ -26,7 +26,7 @@
 | alert | 監視の警報 | 有効 | `alerts/engine.py`（通知チャンネル push 経由） |
 | patent_watch | 特許の期限（件数だけ） | 有効 | `patents/watch.py`（通知チャンネル push 経由） |
 
-update・alert・patent_watch は従来どおり、通知チャンネル「この ControlDeck の通知」（push）を選んだときだけ届く。
+update・alert・patent_watch は従来どおり、通知チャンネル「この AONEXIS の通知」（push）を選んだときだけ届く。
 
 ## 載せない物
 会話の本文の全文・パス・鍵・URL は載せない（題は会話の題、本文は 1 行の要約。`one_line` が伏せる）。秘密の会話は題も要約も載せず「秘密の会話」とだけ出す（Push は Apple・Google の push service を通る）。特許の画面（Patent）の AI 作業は会話の通知を出さない。

@@ -8,7 +8,7 @@
 
 Status: superseded (historical) — proposed ControlDeck-side design
 Date: 2026-08-16
-Scope owner: ControlDeck
+Scope owner: AONEXIS
 
 ## 1. Goal
 
@@ -18,7 +18,7 @@ Make the existing OpenCode feature easy to install and use with optional complem
 - ExtendCodeAgent (ECA) — Project Intelligence / Verification Intelligence;
 - Oh-My-OpenAgent (OMO) — orchestration, background agents, optional Team Mode and related tooling.
 
-ControlDeck owns only installation, version selection, generated OpenCode configuration, status,
+AONEXIS owns only installation, version selection, generated OpenCode configuration, status,
 update/rollback and user-facing UX. It must not create a ControlDeck-specific ECA or OMO API.
 
 The runtime remains ordinary OpenCode with ordinary OpenCode plugins.
@@ -37,7 +37,7 @@ Expose simple profiles while retaining advanced/custom control:
 The current OpenCode-only behavior remains supported and must not regress.
 
 Recommended Extended Stack must never mean "install latest of everything". It means a version tuple
-selected by a ControlDeck compatibility manifest and backed by recorded compatibility evidence.
+selected by a AONEXIS compatibility manifest and backed by recorded compatibility evidence.
 
 ## 3. Compatibility manifest
 
@@ -60,7 +60,7 @@ Maintain a small machine-readable ControlDeck-owned manifest, for example:
 ```
 
 The actual package/release coordinates are distribution metadata, not domain constants in unrelated
-ControlDeck code.
+AONEXIS code.
 
 Compatibility states:
 
@@ -70,7 +70,7 @@ Compatibility states:
 - `compatible`;
 - `recommended`.
 
-A ControlDeck update may refresh the manifest independently of the installed component versions.
+A AONEXIS update may refresh the manifest independently of the installed component versions.
 
 ## 4. Version policy
 
@@ -93,7 +93,7 @@ integration have changed over time.
 
 ## 5. Managed installation boundary
 
-Reuse and generalize the current ControlDeck feature-management principles:
+Reuse and generalize the current AONEXIS feature-management principles:
 
 - user-space installation only;
 - no `sudo`;
@@ -104,29 +104,29 @@ Reuse and generalize the current ControlDeck feature-management principles:
 - uninstall removes only ControlDeck-managed files/config references;
 - existing external OpenCode remains a valid source when selected.
 
-Do not make the ControlDeck backend depend on OMO/ECA Python/TypeScript internals. Treat each component
+Do not make the AONEXIS backend depend on OMO/ECA Python/TypeScript internals. Treat each component
 as an installable/runtime unit with explicit health checks.
 
 ## 6. ECA packaging requirement
 
-ControlDeck must consume a generic ECA release artifact/install method. It must not invent a
+AONEXIS must consume a generic ECA release artifact/install method. It must not invent a
 ControlDeck-specific ECA protocol.
 
 Until ECA publishes a stable generic installable artifact that includes the OpenCode adapter plus its
 sidecar/runtime dependencies, the ECA component may remain `experimental/unavailable` in the managed
 bundle UI.
 
-The ControlDeck installer should support the generic release mechanism selected by ECA productization,
-not force ECA core changes for ControlDeck.
+The AONEXIS installer should support the generic release mechanism selected by ECA productization,
+not force ECA core changes for AONEXIS.
 
 ## 7. OMO installation requirement
 
 Use the currently supported OMO package/plugin identity from the compatibility manifest rather than
-hard-coding a historical package name throughout ControlDeck.
+hard-coding a historical package name throughout AONEXIS.
 
-ControlDeck should configure OMO as an ordinary OpenCode plugin in its generated OpenCode config.
+AONEXIS should configure OMO as an ordinary OpenCode plugin in its generated OpenCode config.
 Where useful, an optional upstream doctor command may be run as an additional diagnostic, but
-ControlDeck's own health result must be based on observable OpenCode plugin/agent/tool behavior rather
+AONEXIS's own health result must be based on observable OpenCode plugin/agent/tool behavior rather
 than only a doctor exit code.
 
 Surface OMO anonymous-telemetry behavior in the UI. For a ControlDeck-managed stack, default to no
@@ -145,7 +145,7 @@ base OpenCode config
   + ECA plugin/config when enabled
   + OMO plugin/config when enabled
   + compatibility-approved plugin order when required
-  -> isolated ControlDeck runtime config
+  -> isolated AONEXIS runtime config
 ```
 
 Do not copy user secrets into the compatibility manifest.
@@ -229,7 +229,7 @@ Do not require the user to manually edit JSON/JSONC for the normal recommended p
 - no hook/plugin startup error;
 - session exit/restart is clean.
 
-Full semantic compatibility belongs to ECA/OMO coexistence validation; ControlDeck performs the compact
+Full semantic compatibility belongs to ECA/OMO coexistence validation; AONEXIS performs the compact
 installer smoke needed to avoid activating a broken tuple.
 
 ## 12. Transaction and rollback
@@ -283,7 +283,7 @@ Do not automatically promote an untested upstream OMO/OpenCode/ECA combination t
 The managed extended stack is ready for normal users when:
 
 1. OpenCode-only install/update/uninstall still works;
-2. one-click recommended install succeeds from clean ControlDeck state;
+2. one-click recommended install succeeds from clean AONEXIS state;
 3. existing external OpenCode is not overwritten or removed;
 4. ECA and OMO can be independently enabled/disabled;
 5. combined stack health smoke detects missing plugin/tool/agent registration;
@@ -297,7 +297,7 @@ The managed extended stack is ready for normal users when:
 
 ## 16. Responsibility boundary
 
-ControlDeck owns distribution UX and managed setup.
+AONEXIS owns distribution UX and managed setup.
 OpenCode owns the runtime/plugin mechanism.
 ECA owns Project Intelligence and ECA/OMO coexistence evidence relevant to ECA behavior.
 OMO owns its orchestration behavior.

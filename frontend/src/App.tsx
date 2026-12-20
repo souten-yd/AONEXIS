@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { LoadingView } from "./components/Loader";
 import {
   createBrowserRouter,
   Navigate,
@@ -59,7 +60,7 @@ const ProjectLabPage = lazyPage(() => import("./pages/ProjectLab"));
 const ProjectCastPage = lazyPage(() => import("./features/projectlab/cast/CastPage"));
 
 function LazyPage({ children }: { children: React.ReactNode }) {
-  return <Suspense fallback={<div className="p-6 text-sm text-zinc-400">読み込み中...</div>}>{children}</Suspense>;
+  return <Suspense fallback={<LoadingView />}>{children}</Suspense>;
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -84,11 +85,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
   if (isLoading)
-    return (
-      <div className="grid h-dvh place-items-center text-sm text-zinc-400">
-        読み込み中...
-      </div>
-    );
+    return <LoadingView full />;
   if (isError || !data)
     return <Navigate to="/login" state={{ from: location }} replace />;
   return <>{children}</>;
@@ -100,7 +97,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
  * router の差し替えを想定していないので、差し替わった瞬間に画面全体が消える。 */
 function FeatureRoute({ feature, children }: { feature: string; children: React.ReactNode }) {
   const { data: meta, isLoading } = useMeta();
-  if (isLoading) return <div className="p-6 text-sm text-zinc-400">読み込み中...</div>;
+  if (isLoading) return <LoadingView />;
   if (!(meta?.enabled_features ?? []).includes(feature)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
@@ -116,7 +113,7 @@ function buildRouter() {
   // OpenCode は v2 だけ。旧 v1 の /opencode（チャットからの ?session= を含む）は v2 画面へ送る。
   featureRoutes.push({
     path: "opencode-v2",
-    element: <FeatureRoute feature="opencode-v2"><Suspense fallback={<div className="p-6 text-sm text-zinc-400">OpenCodeを読み込み中...</div>}><OpenCodePage runtime="v2" /></Suspense></FeatureRoute>,
+    element: <FeatureRoute feature="opencode-v2"><Suspense fallback={<LoadingView label="OpenCode を読み込み中" />}><OpenCodePage runtime="v2" /></Suspense></FeatureRoute>,
   });
   featureRoutes.push({ path: "opencode", element: <OpenCodeRedirect /> });
   return createBrowserRouter([
@@ -171,6 +168,6 @@ const router = buildRouter();
 
 export default function App() {
   const { isLoading } = useMeta();
-  if (isLoading) return <div className="grid h-dvh place-items-center text-sm text-zinc-400">読み込み中...</div>;
+  if (isLoading) return <LoadingView full />;
   return <RouterProvider router={router} />;
 }

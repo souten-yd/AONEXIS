@@ -38,7 +38,7 @@ const CATALOG = {
   version: "2026-12-05", uses: { chat: "チャット", code: "コード生成", embedding: "埋め込み", image: "画像生成" }, live: true, live_note: "", key_set: true,
   daily_limit_usd: 5, spend_today: 0.4, remaining_usd: 4.6, max_pods: 1, idle_stop_min: 15,
   guide: {
-    one_line: "続けて使う・長い作業は Pod、たまに短く使うだけなら Serverless。使い終わったら ControlDeck が止めます。",
+    one_line: "続けて使う・長い作業は Pod、たまに短く使うだけなら Serverless。使い終わったら AONEXIS が止めます。",
     rules: [{ when: "連続して使う・30 分以上の作業・重みが大きい（40 GB 超）", choose: "pod", why: "Pod は 1 秒単位の課金。使い終わったら止める。" },
       { when: "間欠・短い（数回の質問・数分）で、重みが小さい", choose: "serverless", why: "worker は最小 0 なので使っていない間の課金はない。冷えた起動は数分。" },
       { when: "守る資料・区分が分からない", choose: "none", why: "RunPod へは送らない。手元の GPU で処理する。" }],

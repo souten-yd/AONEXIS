@@ -78,7 +78,7 @@ READMEの記述だけでなく、上記は実コード・API・UI導線・テス
 
 実行はWebサーバーの子プロセスとして保持せず、`systemd-run --user` transient serviceで起動する。`shell=True`は禁止。解決済み実行ファイル、引数配列、project内cwdを検証し、時間、出力、ファイルサイズ、CPU/メモリ、同時実行数を制限する。起動・停止・失敗はauditへ記録し、stdout/stderrのsecret候補をredactする。
 
-Web profileはControlDeckが割り当てたlocalhost portだけをrun ID経由でproxyし、ControlDeck session cookieを転送しない。static HTMLは認証済み配信、path containment、CSPとsandbox iframeを使う。ネイティブGUIを直接埋め込まず、Matplotlib等はheadless backendで画像/HTML artifactへ保存する。ネイティブGUIが必須な成果物は既存リモートデスクトップへの明示導線とする。
+Web profileはControlDeckが割り当てたlocalhost portだけをrun ID経由でproxyし、AONEXIS session cookieを転送しない。static HTMLは認証済み配信、path containment、CSPとsandbox iframeを使う。ネイティブGUIを直接埋め込まず、Matplotlib等はheadless backendで画像/HTML artifactへ保存する。ネイティブGUIが必須な成果物は既存リモートデスクトップへの明示導線とする。
 
 ### 4.4 評価画面
 
@@ -119,7 +119,7 @@ iframeは`allow-same-origin`を付けないsandboxとし、script、form、downl
 
 sandbox の中のページは生まれが `null` になり、Cookie を送れず、`Referrer-Policy: same-origin` のため Referer も付かない。実測では、Vite の dev server は module script が CORS で 1 本も読めず、HMR はサイトの根元 `ws://host/` へ繋ぎに来て 403 だった。そこで:
 
-- `previewUrl` は `/project-view/r/{run_id}/{token}/`。token は run ごとの HMAC（`security.crypto.keyed_digest`、DB に控えを持たない）で、run が動いていて割当 port を LISTEN している間だけ通す。Cookie は受け取らず、応答に `Access-Control-Allow-Origin: *` を付ける（中のページの module script・fetch のため。ControlDeck の資格情報はこの入口に無いので漏れない）。
+- `previewUrl` は `/project-view/r/{run_id}/{token}/`。token は run ごとの HMAC（`security.crypto.keyed_digest`、DB に控えを持たない）で、run が動いていて割当 port を LISTEN している間だけ通す。Cookie は受け取らず、応答に `Access-Control-Allow-Origin: *` を付ける（中のページの module script・fetch のため。AONEXIS の資格情報はこの入口に無いので漏れない）。
 - 同じ接頭辞で WebSocket を受け、上流の `ws://127.0.0.1:{port}` へ双方向に中継する。サブプロトコル（Vite は `vite-hmr`。無いと握手に応じない）は上流が選んだものを返す。文字・binary・close code を通す。Cookie・Origin は渡さず、Host は接続先（Vite の Host 検査を通る）。ping/pong は区間ごとに返るので中継しない。上限は 16MiB。
 - command の `{base}` は鍵付きの接頭辞に置き換わり（`CONTROL_DECK_PREVIEW_BASE` にも入る）、`{base}` を含む run は接頭辞を付けたまま上流へ送る。Vite は `--base {base}` を渡すと、資産も HMR も同じ接頭辞へ来るので設定ゼロで動く。記録（`command_json`）には `{base}` のまま残し、鍵は書かない。run のログには dev server が出す URL として鍵が出る（ログを読める人は preview を開ける人と同じ）。
 - 例: `"command": ["npx", "vite", "--port", "{port}", "--host", "{host}", "--strictPort", "--base", "{base}"]`

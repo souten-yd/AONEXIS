@@ -1,10 +1,13 @@
 <div align="center">
 
-# 🎛️ Ubuntu Control Deck
+# 🎛️ AONEXIS
 
-**Run your Ubuntu box, your local LLMs, and your research desk from one browser tab — including the one in your pocket.**
+**Run your Linux box or Mac, your local LLMs, and your research desk from one browser tab — including the one in your pocket.**
+
+<sub>Formerly <i>Ubuntu Control Deck</i>.</sub>
 
 ![Ubuntu 24.04+](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
+![macOS (Apple silicon)](https://img.shields.io/badge/macOS-Apple%20silicon-000000?logo=apple&logoColor=white)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
@@ -20,7 +23,7 @@
 
 ## ✨ In 30 seconds
 
-Control Deck is a self-hosted web app for an Ubuntu machine. It started as "see CPU and restart a service from my phone"
+AONEXIS is a self-hosted web app for a Linux (Ubuntu) machine or an Apple silicon Mac. It started as "see CPU and restart a service from my phone"
 and grew into a **local-first AI workbench**: it launches apps, keeps terminals alive, runs workflows, manages local LLM
 runtimes behind one gateway, and turns your books, papers, standards and patents into a searchable, citable knowledge base —
 without sending the protected ones anywhere.
@@ -30,7 +33,7 @@ without sending the protected ones anywhere.
 - 🧩 **One screen per job** — monitoring, apps, terminals, workflows, models, knowledge, patents, news, AI coding agents.
 
 ```bash
-git clone https://github.com/souten-yd/ControlDeck.git && cd ControlDeck
+git clone https://github.com/souten-yd/AONEXIS.git && cd AONEXIS
 ./deck.sh
 ```
 
@@ -47,8 +50,8 @@ Features that depend on Linux (systemd, AMD GPU tuning, fan control, `apt` packa
 
 ```mermaid
 flowchart LR
-    Phone["📱 Phone / laptop browser"] -->|"Tailscale / WireGuard"| CD["🎛️ Control Deck<br/>FastAPI + React"]
-    CD --> Sys["🖥️ Your Ubuntu box<br/>apps · terminals · files · desktop"]
+    Phone["📱 Phone / laptop browser"] -->|"Tailscale / WireGuard"| CD["🎛️ AONEXIS<br/>FastAPI + React"]
+    CD --> Sys["🖥️ Your Linux box or Mac<br/>apps · terminals · files · desktop"]
     CD --> GW["🚪 LLM gateway<br/>/api/v1/llm/v1"]
     GW --> L["🧠 Local runtimes<br/>llama.cpp · Strata · Maya · Radiance"]
     GW -. "public jobs only" .-> RP["☁️ RunPod<br/>daily spend cap"]
@@ -91,7 +94,7 @@ starts it on demand, and queues requests when the KV pool is full, so three tabs
 | Maya | Opt-in add-on for very large models (a ~96 GB GGUF); weights are never downloaded at install |
 | Radiance / Sly-Radiance | Opt-in, run as rootless podman containers on AMD GPUs; weights are yours to supply |
 
-☁️ **RunPod, hands-off (opt-in).** Paste an API key once and Control Deck can pick the cheapest GPU that fits, start a Pod or
+☁️ **RunPod, hands-off (opt-in).** Paste an API key once and AONEXIS can pick the cheapest GPU that fits, start a Pod or
 Serverless endpoint for a job, and tear it down afterwards. A **daily spend limit**, a Pod cap, and a "stop everything" button
 are enforced server-side. It is used only for public-weight inference on jobs whose data class allows it.
 
@@ -137,7 +140,7 @@ no supporting source are dropped** rather than shipped.
 ### Add-ons and friends
 
 🎨 **MediaForge** (image/3D) and 🎵 **SonicForge** (music/sound) are separate repositories, installed as Add-ons that use the same
-gateway and GPU arbitration. 📰 **News** collects and reads feeds. 🔗 **Noesis** is a companion news/knowledge hub; Control Deck can
+gateway and GPU arbitration. 📰 **News** collects and reads feeds. 🔗 **Noesis** is a companion news/knowledge hub; AONEXIS can
 search it alongside your local knowledge and keep a peer link with it — protected documents are never asked of it.
 
 ### Keeping it healthy
@@ -157,12 +160,13 @@ it counts as done. 🩺 **Diagnostics** screen. 🧭 **Route map / Feature map**
 - **Audited.** Destructive and important actions are written to an audit log; AI-written code is reviewed before it is merged.
 
 Details: [security model](docs/security-model.md), [standards license policy](docs/standards-license-policy.md).
-Do not expose Control Deck to the open internet — use Tailscale or WireGuard.
+Do not expose AONEXIS to the open internet — use Tailscale or WireGuard.
 
 ## 📋 Requirements
 
-- Ubuntu 24.04+ (needs a systemd user session — 22.04 ships Python and Node too old)
-- Python 3.11+ and Node.js 18+ — `deck.sh` offers to apt-install them if they're missing
+- **Linux:** Ubuntu 24.04+ (needs a systemd user session — 22.04 ships Python and Node too old)
+  - Python 3.11+ and Node.js 18+ — `deck.sh` offers to apt-install them if they're missing
+- **Mac:** Apple silicon, macOS 14+ — `deploy/macos/install.sh` sets everything up inside one folder (no admin rights, no Homebrew)
 
 ## Everyday commands
 
@@ -241,10 +245,10 @@ sudo nano /etc/default/grub && sudo update-grub && sudo reboot
 ```
 
 That tells the kernel to let the driver touch registers ACPI also claims. It is the standard remedy and normally
-harmless, but the two really can contend for the same chip, so it is your call rather than something Control Deck
+harmless, but the two really can contend for the same chip, so it is your call rather than something AONEXIS
 does for you. Observed on an ASRock X870 Taichi Creator: the module loads, does not attach, and needs this.
 
-**Naming.** Control Deck reports a fan as the CPU fan only when something names it one — `fanN_label` from the
+**Naming.** AONEXIS reports a fan as the CPU fan only when something names it one — `fanN_label` from the
 driver, or a label from `/etc/sensors.d` that `sensors -j` picks up. It will not take a fan by number: `fan1` being
 the CPU fan is a convention, and following it reports a case fan or a pump as the CPU's.
 

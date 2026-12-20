@@ -64,7 +64,7 @@ export interface ModeDecision {
   mode: AssistantMode;
   reason: string;
   workflowId?: number;
-  /** OpenCode に渡す前に、ControlDeck の調査で調べる（「調べて反映して」） */
+  /** OpenCode に渡す前に、AONEXIS の調査で調べる（「調べて反映して」） */
   research?: boolean;
 }
 

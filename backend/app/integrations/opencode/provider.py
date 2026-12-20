@@ -488,7 +488,7 @@ def _reviewer_agent(model: str | None = None) -> dict:
         "description": (
             "コードレビューの係。差分を読み、変えた関数・設定の呼び出し側まで影響を追い"
             + ("（ast-grep で構文検索）" if has_ast_grep else "")
-            + "、テストが変更を確かめているかを見て、指摘を重大度順に ControlDeck へ報告する。ファイルは変更しない。"
+            + "、テストが変更を確かめているかを見て、指摘を重大度順に AONEXIS へ報告する。ファイルは変更しない。"
             "レビューする範囲（ブランチ・コミット・ファイル）と気になる点を渡す。"
         ),
         "prompt": _agent_prompt("reviewer"),
@@ -1771,7 +1771,7 @@ if __name__ == "__main__":     # ./deck.sh opencode-cleanup [--dry-run]
     parser = argparse.ArgumentParser(description="使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を掃除する")
     parser.add_argument("--dry-run", action="store_true", help="消さずに、消す物を表示する")
     parser.add_argument("--all-stale", action="store_true",
-                        help="印の無い古い物も、作って 1 分たっていれば消す（ControlDeck を止めた後・再起動の後に）")
+                        help="印の無い古い物も、作って 1 分たっていれば消す（AONEXIS を止めた後・再起動の後に）")
     args = parser.parse_args()
     result = sweep_team_configs(dry_run=args.dry_run, legacy_age=60.0 if args.all_stale else 7 * 3600.0)
     print(json.dumps(result, ensure_ascii=False, indent=2))

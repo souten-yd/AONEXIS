@@ -33,7 +33,7 @@ SHUTDOWN_STEP_SECONDS = 8.0
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if os.geteuid() == 0:
-        raise RuntimeError("Control Deck を root で起動してはいけません（docs/security-model.md 参照）")
+        raise RuntimeError("AONEXIS を root で起動してはいけません（docs/security-model.md 参照）")
     cfg = get_config()
     if cfg.server.host not in ("127.0.0.1", "localhost", "::1"):
         logger.warning(
@@ -244,7 +244,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(searxng.idle_stop_loop()))
     start_stall_watcher()
     notify_ready()
-    logger.info("Control Deck 起動完了")
+    logger.info("AONEXIS 起動完了")
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を
     # 利用者の取り消しと区別し、再開できる Job の記録を残す。
@@ -287,7 +287,7 @@ async def lifespan(app: FastAPI):
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
 
-app = FastAPI(title="Ubuntu Control Deck", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None)
 # 携帯から使うので、圧縮の有無がそのまま待ち時間になる。逐次流すものは素通しする。
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 # 診断: 要求ごとの所要時間（遅い API を記録する）

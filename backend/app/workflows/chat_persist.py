@@ -321,7 +321,7 @@ def _settle_orphan_row(m: ChatMessage, reason: str) -> None:
             m.meta_json = json.dumps(meta, ensure_ascii=False)
 
 
-ORPHAN_REASON = "動かしていた Job が無くなったため、中断として終わらせました（ControlDeck・OpenCode の再起動など）"
+ORPHAN_REASON = "動かしていた Job が無くなったため、中断として終わらせました（AONEXIS・OpenCode の再起動など）"
 
 
 def settle_orphans(db: Session, rows: list[ChatMessage], reason: str = ORPHAN_REASON) -> list[str]:
@@ -579,7 +579,7 @@ class SendBody(BaseModel):
     # Deep Research の調べ方（"" は自動＝設定の既定。自動の判定は勧めるだけ）と、直した前提（「前提を直して調べ直す」）
     deep_style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
     deep_assumptions: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=5)
-    system: str = "あなたは Control Deck の AI アシスタントです。日本語で簡潔に答えてください。"
+    system: str = "あなたは AONEXIS の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
     # 会話モード（声）で送った発言の回答傾向（voice_style.STYLES）。空なら通常の文字の会話
     voice_style: str = Field(default="", max_length=24)
@@ -955,7 +955,7 @@ async def resume_opencode_turn(conv_id: str, body: ResumeBody, user: User, db: S
                 still = False
             if still:
                 raise HTTPException(status_code=409, detail=(
-                    "OpenCode はまだこの作業を続けています（ControlDeck の再起動の後も動いていました）。"
+                    "OpenCode はまだこの作業を続けています（AONEXIS の再起動の後も動いていました）。"
                     "終わるのを待つか、止めてから「続きから」を押してください"))
     todo_lines = [f"- [{t.get('status')}] {t.get('content')}" for t in (meta.get("todos") or [])
                   if isinstance(t, dict) and str(t.get("content") or "").strip()][:30]
@@ -2904,7 +2904,7 @@ async def _research_for_code(job: jobs.Job, buf: dict, conv_id: str, query: str,
     buf["meta"] = {**code_meta, "sources": sources, **({"progress": progress} if progress else {})}
     if not evidence.strip():
         return ""
-    head = ("## 調べた結果（ControlDeck の調査。Web・論文。出典は [R..]）\n"
+    head = ("## 調べた結果（AONEXIS の調査。Web・論文。出典は [R..]）\n"
             "依頼に関係するところを使い、使った根拠は出典の番号と URL を示してください。\n\n")
     body = evidence[: max(1_000, limit_chars - len(head))]
     return head + body

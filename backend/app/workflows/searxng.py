@@ -147,7 +147,7 @@ async def lifecycle_stop() -> None:
         return
     try:
         await asyncio.to_thread(_stop_registered_app)
-        logger.info("ControlDeck 終了に伴い SearXNG を停止しました")
+        logger.info("AONEXIS 終了に伴い SearXNG を停止しました")
     except Exception:
         logger.exception("SearXNG lifecycle_stop error")
 

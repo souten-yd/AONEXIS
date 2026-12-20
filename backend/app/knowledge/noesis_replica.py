@@ -44,7 +44,7 @@ MAX_SHARDS = 64
 _lock = threading.RLock()
 _sync_lock = threading.Lock()
 _last_try = {"sync": 0.0}
-VAULT_HELP = ("守る資料（金庫）の写しは、Noesis の連携の鍵に vault が要ります。Noesis の「ControlDeck とつなぐ」で守る資料を許してから、つなぎ直してください")
+VAULT_HELP = ("守る資料（金庫）の写しは、Noesis の連携の鍵に vault が要ります。Noesis の「AONEXIS とつなぐ」で守る資料を許してから、つなぎ直してください")
 VAULT_CONFIRM = "守る資料です。ローカル LLM だけで使い、暗号化して置くことを確認してください"
 
 

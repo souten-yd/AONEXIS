@@ -363,7 +363,7 @@ def _write_manifest(root: Path) -> None:
     os.replace(temp, root / "MANIFEST.json")
     (root / "README.md").write_text(
         "# Supertonic 3 の保管庫\n\n"
-        "Supertone の開発・サポート終了（2026）に備えて、ControlDeck が丸ごと保管したもの。\n\n"
+        "Supertone の開発・サポート終了（2026）に備えて、AONEXIS が丸ごと保管したもの。\n\n"
         "- `git/*.git` — ソースの完全なミラー。`git clone git/supertonic.git` で取り出せる\n"
         f"- `{model_dir().relative_to(root).as_posix()}/` — 重みの全ファイル（{HF_REPO}@{HF_REVISION}）\n"
         "- `pypi/` — SDK と実行に要る wheel。`pip install --no-index --find-links pypi --no-deps ...` で入る\n"

@@ -680,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--source-db", default="", help="元の general.sqlite3（既定は設定の知識の置き場）。読み取り専用で開く")
         p.add_argument("--domain", default="general", choices=tuple(DOMAINS), help="移す分野。general（既定）・patents（公開の公報→patents_public）・standards（米国政府の公開規格→standards_public）")
         p.add_argument("--sensitivity", default="public", choices=SENSITIVITIES, help="移す区分。public（既定）は公開の分野へ、confidential は Noesis の金庫の分野へ（守る資料は移さない）")
-        p.add_argument("--embed-model", default=None, help="Noesis 側の埋め込みのモデル名。全チャンクがこれと同じなら持ち込む（既定は ControlDeck の RAG の設定）")
+        p.add_argument("--embed-model", default=None, help="Noesis 側の埋め込みのモデル名。全チャンクがこれと同じなら持ち込む（既定は AONEXIS の RAG の設定）")
         if name == "copy-public":
             p.add_argument("--out", required=True)
             p.add_argument("--limit", type=int, default=0, help="写す件数の上限（検証用。先頭から）")

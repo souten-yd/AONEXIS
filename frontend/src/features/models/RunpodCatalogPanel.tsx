@@ -41,7 +41,7 @@ function PrepareSheet({ row, shape, onClose }: { row: CatalogRow; shape: Shape; 
   const check = useMutation({ mutationFn: () => estimateRunpodCatalog(body), onSuccess: setEst, onError: (e) => { setEst(null); show(e instanceof Error ? e.message : "見積れませんでした", "error"); } });
   const prepare = useMutation({
     mutationFn: () => prepareRunpodCatalog({ ...body, data_class: "public", confirm: true }),
-    onSuccess: () => { show("用意しました。使い終わったら ControlDeck が止めます"); qc.invalidateQueries({ queryKey: runpodOverviewKey }); qc.invalidateQueries({ queryKey: nodesKey }); qc.invalidateQueries({ queryKey: runpodCatalogKey }); onClose(); },
+    onSuccess: () => { show("用意しました。使い終わったら AONEXIS が止めます"); qc.invalidateQueries({ queryKey: runpodOverviewKey }); qc.invalidateQueries({ queryKey: nodesKey }); qc.invalidateQueries({ queryKey: runpodCatalogKey }); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : "用意できませんでした", "error"),
   });
   return (

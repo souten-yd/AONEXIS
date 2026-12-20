@@ -190,7 +190,7 @@ def write_archive(project: Path, target: Path, export_plan: ExportPlan) -> None:
 def _exclusion_note(export_plan: ExportPlan) -> str:
     lines = [
         "このZIPから除外したfileの一覧です。",
-        "秘密情報が混ざるのを防ぐため、Control Deck が自動で落としています。",
+        "秘密情報が混ざるのを防ぐため、AONEXIS が自動で落としています。",
         "",
     ]
     if not export_plan.excluded:

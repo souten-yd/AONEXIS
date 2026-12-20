@@ -42,7 +42,7 @@ export interface InferenceNode {
   /** 使いたいモデルをどのノードも持たないとき、共有から取らせてよいか（既定は取らない）。 */
   auto_fetch?: boolean;
   switching?: boolean;
-  /** ノードの GPU（node-agent と ControlDeck の /node が同じ語で返す。計測が無い機械は各値が null・ノード自体が古いと null）。 */
+  /** ノードの GPU（node-agent と AONEXIS の /node が同じ語で返す。計測が無い機械は各値が null・ノード自体が古いと null）。 */
   gpu?: NodeGpu | null;
   /** ノードの自己紹介（機械の名前・OS・版・役割）。口の無い古い代理は null。 */
   info?: { id?: string; name?: string; kind?: string; os?: string; version?: string; agent_version?: string; roles?: string[] } | null;
@@ -64,7 +64,7 @@ export interface InferenceNode {
 
 export interface NodeRemote {
   paired: boolean; reason: string; agent: boolean; agent_version: string; alerts: number;
-  /** 代理が、この ControlDeck の鍵に付けた役割（primary・controller・user。手で登録した機械は空）。primary でなければ設定・モデル・電源・更新はできない。 */
+  /** 代理が、この AONEXIS の鍵に付けた役割（primary・controller・user。手で登録した機械は空）。primary でなければ設定・モデル・電源・更新はできない。 */
   role?: string; client_id?: string; can_manage?: boolean; manage_reason?: string;
 }
 

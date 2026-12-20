@@ -159,7 +159,7 @@ function ChannelForm({ onClose }: { onClose: () => void }) {
           <option value="slack">Slack</option>
           <option value="webhook">汎用 Webhook</option>
           <option value="email">メール (SMTP)</option>
-          <option value="push">この ControlDeck の通知（端末へ）</option>
+          <option value="push">この AONEXIS の通知（端末へ）</option>
         </select>
         {isPush && (
           <p className="text-xs text-zinc-500">宛先は要りません。上の「この端末で受け取る」を押した端末すべて（監視を見られる人の端末）へ送ります。</p>

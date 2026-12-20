@@ -69,7 +69,6 @@ def test_tests_never_touch_the_real_user_systemd():
     """目的: 試験がユニットを書く・systemctl で状態を変える先が、本番の ~/.config/systemd/user と systemd --user に届かないこと。
     根拠: 2026-11-29 本番の診断に cdapp-1.service の「異常終了 209/STDOUT」が出た。試験（health-check-update）が本番のユニット置き場へ
     書き、起動した後に一時ディレクトリが消えて failed のまま残っていた（cdapp-1・2・6・7・8 が残骸）。"""
-    import subprocess
     from pathlib import Path
 
     from app.applications import systemd
@@ -80,6 +79,5 @@ def test_tests_never_touch_the_real_user_systemd():
     assert not (Path.home() / ".config" / "systemd" / "user" / "cdapp-isolation-probe.service").exists()
     ok, _err = systemd.start("cdapp-isolation-probe.service")
     assert ok
-    shown = subprocess.run(["systemctl", "--user", "is-active", "cdapp-isolation-probe.service"], capture_output=True, text=True, check=False)
-    assert shown.stdout.strip() != "active"
+    assert systemd.query_status("cdapp-isolation-probe.service")["status"] not in ("RUNNING", "STARTING", "FAILED")
     systemd.remove_unit("cdapp-isolation-probe.service")

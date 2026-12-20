@@ -123,7 +123,7 @@
 - **評価の取り込み**: 取り込みと同時に、台詞の `asr` と `audio` から `adopted/<id>/lines-report.json`（`version: 0`・`imported: true`・`complete: true`）を作る。行は通常の報告と同じ形（`file` は元の音のパス、`heard`・`misread` が付く）。報告が既にあれば触らない。
 - **一覧**: 人ごとの ok・review・skipped・pending・total、声の版、作業の進み、合計（人数・要確認のある人数ほか）。要確認の多い順。
 - **まとめての操作**（`POST …/lines/bulk/plan` で見積り → `POST …/lines/bulk`）: `review`（要確認の行だけ読み直す）・`rebuild`（全台詞を作り直す・各人の presets の今の版の声）・`asr`（今の音を `sonic.transcribe` で聞き取り直す。synth は呼ばない）。人ごとに作業列へ積み、見積りは「人数・行数・1 行 5 秒の概算」と対象外の人（理由つき）。取り消しは順番待ちを外し、動いている人は今の 20 行を終えたところで止まる。
-- ASR の合否は ControlDeck 側で、聞き取りと台詞を正規化（NFKC・記号除去）して比べ、文字の誤り率 0.15 以下かつ聞こえた文字数が台詞の 1.12 倍以下で ok。誤読の箇所は「正→聞」で残す。
+- ASR の合否は AONEXIS 側で、聞き取りと台詞を正規化（NFKC・記号除去）して比べ、文字の誤り率 0.15 以下かつ聞こえた文字数が台詞の 1.12 倍以下で ok。誤読の箇所は「正→聞」で残す。
 
 ## API（`/api/v1/project-lab/projects/{project}/cast/…`）
 
@@ -167,7 +167,7 @@
 
 ## 前の段（ストーリー概略 → 人物の設定 → 台詞）をつなぐ口の案
 
-前の 2 段は画面ではなく agent（ControlDeck の OpenCode など）が行う想定。つなぎ口は 2 つ。
+前の 2 段は画面ではなく agent（AONEXIS の OpenCode など）が行う想定。つなぎ口は 2 つ。
 1. **ファイルを置けば読む**（今回の実装）: agent がプロジェクトへ `cast.json` と台詞の一覧を書き、画面の「人物を取り込む」（または `POST …/cast/import`）で読み込ませる。形は上の通りで、agent は `source: {"by":"llm","model":"…"}` を付ける。取り込みは既存の人物の state を残す。
 2. **MCP の道具**（実装済み）: 下の「LLM から使う」。
 

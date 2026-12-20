@@ -113,6 +113,6 @@
 
 ### 以前の設計から引き継ぐ制約（Noesis の金庫を開くとき）
 
-Noesis の連携鍵の金庫の範囲は、ControlDeck 利用者個人の閲覧権限とは別。LAN や既存のペアリングだけを経路の証明にしない。私有接続には固定した相手・暗号化・認証が要る。検索・参照用の最小権限だけ。会話全文や添付は送らない。抜粋・引用・キャッシュは利用者・会話・資料の権限に束ね、外部 LLM・通常会話・公開 MCP・共通キャッシュへ流さない。本人の権限が確認できない・接続が未検証のときは、使えないことを明示し、公開 Web や外部 LLM で埋め合わせない。
+Noesis の連携鍵の金庫の範囲は、AONEXIS 利用者個人の閲覧権限とは別。LAN や既存のペアリングだけを経路の証明にしない。私有接続には固定した相手・暗号化・認証が要る。検索・参照用の最小権限だけ。会話全文や添付は送らない。抜粋・引用・キャッシュは利用者・会話・資料の権限に束ね、外部 LLM・通常会話・公開 MCP・共通キャッシュへ流さない。本人の権限が確認できない・接続が未検証のときは、使えないことを明示し、公開 Web や外部 LLM で埋め合わせない。
 
 現在のコード上の関所は `knowledge/access_gate.py`・`knowledge/access_rules.json`・`security/caller_tier.py`・`workflows/chat_persist.py`・`security/chat_local.py`・`security/offline.py`・`models_mgmt/runtime_provider.py`・`models_mgmt/content_guard.py`・`news/hub_link.py`。

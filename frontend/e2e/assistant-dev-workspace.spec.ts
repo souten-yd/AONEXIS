@@ -8,7 +8,7 @@ import { establishSession, hasSession } from "./support/session";
 
 const REPO = "/data/sandboxes/ws-20261122-1/work/repo";
 const workspace = (name: string, extra: object = {}) => ({
-  name, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${name}`,
+  name, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${name}`,
   dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 300,
   repo_path: `/data/sandboxes/${name}/work/repo`, ...extra,
 });
@@ -93,8 +93,8 @@ for (const width of [320, 1280]) {
     await select.selectOption("__ws_new__");
     const create = shell.locator('[data-testid="workspace-create"]');
     await expect(create).toBeVisible();
-    // 作業場（本体の複製）の元は ControlDeck 本体だけ（2026-11-28。ふつうのプロジェクトは CodeDEV をそのまま選ぶ）
-    await expect(create.getByLabel("作業場の元")).toHaveText("ControlDeck 本体（origin/main）の複製");
+    // 作業場（本体の複製）の元は AONEXIS 本体だけ（2026-11-28。ふつうのプロジェクトは CodeDEV をそのまま選ぶ）
+    await expect(create.getByLabel("作業場の元")).toHaveText("AONEXIS 本体（origin/main）の複製");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/assistant-dev-workspace-${width}-create.png` });
     await create.getByRole("button", { name: "作る" }).click();

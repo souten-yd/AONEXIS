@@ -1,6 +1,6 @@
 # Add-on の道具の書き方
 
-ControlDeck は Add-on の `agent_tools` を MCP の道具として OpenCode に見せる。
+AONEXIS は Add-on の `agent_tools` を MCP の道具として OpenCode に見せる。
 一覧に出る説明は、次の二つを繋いだものである（`app/addons/execution.py` の
 `_agent_tool_description`）。
 
@@ -36,7 +36,7 @@ Haiku では同じ題が全部通る。**書いていないものを名前から
 
 ```
 ・動詞 + 目的語で始める
-・80 文字以内（ControlDeck が検証する）。実際は 40 文字前後に収める
+・80 文字以内（AONEXIS が検証する）。実際は 40 文字前後に収める
 ・実装語彙を書かない
     typed / durable / bounded / owner-scoped / immutable / Resolve / recipe
     これらは呼ぶ側の語ではない。書くと、用途を書くべき場所が埋まる

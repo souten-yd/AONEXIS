@@ -840,7 +840,7 @@ def mirror_container(box: Sandbox) -> str:
 def mirror_start(box: Sandbox) -> dict:
     """箱の中でミラーの ControlDeck を起こす。機械全体に効く処理は CONTROL_DECK_ISOLATED で止める。"""
     if "mirror" not in box.capabilities:
-        raise SandboxError("この作業場には ControlDeck の複製（mirror）の機能がありません（開発対象が ControlDeck 本体の作業場だけ）")
+        raise SandboxError("この作業場には AONEXIS の複製（mirror）の機能がありません（開発対象が AONEXIS 本体の作業場だけ）")
     mirror_stop(box)
     lab_stop(box)          # 同じ公開ポート（box.port）を使うので、作業場のアプリは止める
     config = mirror_config(box)
@@ -950,7 +950,7 @@ def lab_start(box: Sandbox, command: str, *, by: str = "") -> dict:
     if not command or len(command) > LAB_COMMAND_MAX:
         raise SandboxError(f"コマンドは 1〜{LAB_COMMAND_MAX} 文字で入れてください")
     if _container_running(mirror_container(box)):
-        raise SandboxError("ControlDeck の複製が動いています。止めてから動かしてください")
+        raise SandboxError("AONEXIS の複製が動いています。止めてから動かしてください")
     lab_stop(box)
     started_at = datetime.now(timezone.utc).isoformat()
     actual = (command.replace("{port}", str(box.port)).replace("{host}", "0.0.0.0")
@@ -1501,7 +1501,7 @@ def main(argv: list[str]) -> int:
     new.add_argument("--repo", default=str(Path(__file__).resolve().parents[3]))
     new.add_argument("--ref", default="")
     new.add_argument("--github", action="store_true", help="（廃止・無視される）gh の token は箱へ渡さない。PR はホスト側で取り込む")
-    new.add_argument("--owner", default="", help="箱の AI が ControlDeck の道具を使うときの利用者（省くと管理者が 1 人ならその人）")
+    new.add_argument("--owner", default="", help="箱の AI が AONEXIS の道具を使うときの利用者（省くと管理者が 1 人ならその人）")
     new.add_argument("--allow-load", action="store_true", help="箱の AI にモデルの読み込み（切り替え）を許す")
     new.add_argument("--no-zen", action="store_true", help="OpenCode Zen のキーを箱の OpenCode へ渡さない")
     zen_toggle = sub.add_parser("zen", help="OpenCode Zen のキーを箱の OpenCode へ渡すかを切り替える")

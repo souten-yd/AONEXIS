@@ -1,5 +1,31 @@
 # 実装状況
 
+## 2026-12-21 [共通][Linux][Mac] 名前を AONEXIS へ（feat/aonexis-name）
+- 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。
+- 変えたもの: 画面の題名・ログイン・PWA の名前・設定 `ui.app_name` の既定・README・AGENTS.md・現在の設計文書・画面と API の文言（日本語の文の中の製品名）・systemd の説明・Mac の導入の案内。GitHub のリポジトリ名（souten-yd/AONEXIS）。
+- 変えていないもの（識別子）: フォルダ（`~/ControlDeck`・`/data1tb/ControlDeck`）・設定の変数 `CONTROL_DECK_*`・常駐の名前（`control-deck-web.service`・`com.controldeck.*`）・Release のタグ `ControlDeck_vX.Y`・画面から API への合言葉（`X-Requested-With: ControlDeck`）・兄弟のリポジトリ（ControlDeckNode など）。旧名の本番の自動更新・常駐・画面を壊さないため。
+- 過去の経緯の文書（HANDOFF・PLAN など）と、利用者の発言の引用（利用者「…」）は当時の言葉のまま。
+- 自動更新は新旧どちらのリポジトリ名の取得元も受け付ける。GitHub は旧名からの取得を新しい名前へ転送する。
+
+## 2026-12-21 [共通][Mac] Mac で llama.cpp を使えるようにする（feat/mac-llama）
+- 利用者「MACOS用のllama.cppは llama-builder で作って入れて」。`llama-builder` に macOS（Apple シリコン・Metal）版を足し、ControlDeck は `metal` を 3 つ目の種類として扱う（導入・更新・切り替え・既定のランタイム）。
+- Linux の常駐の指示書を、Mac では launchd へ読み替えて動かす（`platforms/launchd_units.py`）。llama.cpp の引数の組み立て・起動・停止・同じポートの切り替えは共通のまま。登録したアプリの起動も同じ口を通る。
+- 指示書と状態は ControlDeck のデータの中（`services/`）に置く。`~/Library/LaunchAgents` に置くのは自動起動を入にしたものだけで、切にすると消える。timer（予約起動など）は未対応のまま。
+- モデルの置き場所は、Mac では導入先の `models/`（データの隣）。Linux の `/data1tb`・`/data2tb` しか選べない決まりのままで、Mac ではどのモデルも登録できなかった。
+- 会話の KV を RAM に預ける置き場所は Mac に無いので、SSD へ代わりに書かず、預けない。
+- 試験: `tests/test_launchd_units.py`（実際の launchd での起動・入れ替え・停止・異常終了を含む）。試験が本物の常駐に触れないよう、`conftest.py` で launchctl も分けた。
+
+## 2026-12-21 [共通] 新しいマークと、待ち時間の表示（feat/brand-mark）
+- 利用者が選んだ A 案（重なる枠）を、左上・ログイン・ホーム画面のアイコン・ブラウザのタブに使う。PNG は `scripts/brand-icons.py` で作る。名前の変更は未決で、今回は変えていない。
+- 利用者「C、D をくるくる回したりしてローディング画面などに」「会話の待ちとかにも」。`components/Loader.tsx`（編んだ星）を、画面の読み込み・会話の待ち・書いている途中の印に使う。青は読み込み、紫は AI が考えている間。
+- 動きを控えめにしている端末（設定 → 表示 の「画面の動き」）では回さず、ゆっくり明滅させる。
+
+## 2026-12-21 [共通][Mac] この Mac で動く Splash を Home・Models・既定のランタイムに出す（feat/mac-model-runtime）
+- 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」。Splash は手元のノードとして登録していたので、この機械のモデルだけを見る画面に出なかった。
+- 通信は手元のノードのまま（`node_router`）。`models_mgmt/splash.py` が、この機械の中で動く Mac のノードを見つけて、Home の稼働中のモデル・Models の一覧（ロード／アンロード・個別設定）・既定のランタイム・自動起動の切り替えに出す。該当するノードが無い機械（Linux を含む）では何も増えない。
+- 既定のランタイムが Splash なら「自動」は Splash へ流れる。Splash だけを使う Mac では、初めから Splash が既定になる。
+- 常駐の操作は `platforms` の `login_service*`（Mac は launchd。ControlDeck の部品だけ）。GPU の使用率とメモリは、Mac では `ioreg` から読む（管理者権限は要らない）。温度とファンは読めない。
+
 ## 2026-12-20 [Mac] 導入の仕組みとログの上限（feat/mac-installer）
 - 利用者「まだないものを作って」。導入の入口 `deploy/macos/install.sh`（更新・取り外しも同じ命令）、起動 `run-web.sh`、ログの上限 `rotate-logs.sh`（20MB ごとに圧縮して 5 世代。1 時間ごと）。
 - 管理者権限・Homebrew・シェルの設定の変更は要らない。導入先の外に置くのは launchd の設定 3 つだけ。uv と Node.js は版と SHA-256 を固定し、合わなければ使わずに止まる。

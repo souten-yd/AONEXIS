@@ -26,6 +26,7 @@
    "label": "Mac",
    "paths": [
     "backend/app/platforms/macos.py",
+    "backend/app/platforms/launchd_units.py",
     "deploy/macos/**"
    ],
    "requires": ["deploy/macos/install.sh"]

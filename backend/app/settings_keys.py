@@ -67,7 +67,7 @@ def _sources() -> list[dict]:
     return out
 
 
-ZEN_NOTE = ("開発用の箱の OpenCode だけが使う。ControlDeck のゲートウェイは通らず、箱から opencode.ai へ直接送る。"
+ZEN_NOTE = ("開発用の箱の OpenCode だけが使う。AONEXIS のゲートウェイは通らず、箱から opencode.ai へ直接送る。"
             "無料の範囲だけで課金のないアカウントのキーを入れてください。特許など未公開の情報を扱う箱では使わない")
 
 

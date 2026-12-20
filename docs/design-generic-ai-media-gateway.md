@@ -1,11 +1,11 @@
 # Generic AI / Media Gateway
 
-Status: normative design for generic ControlDeck host primitives  
+Status: normative design for generic AONEXIS host primitives  
 Date: 2026-08-25
 
 ## 1. Executive decision
 
-ControlDeck already contains the pieces of a common AI/media control plane used by MediaForge and other Add-on v2 services:
+AONEXIS already contains the pieces of a common AI/media control plane used by MediaForge and other Add-on v2 services:
 
 - scoped Add-on runtime authentication
 - durable Host Jobs and cancel/progress control
@@ -41,7 +41,7 @@ Media asset/provenance               Audio asset/provenance
 Media capability router              Audio capability router
           \                           /
            \                         /
-            ControlDeck generic Host
+            AONEXIS generic Host
             ------------------------
             auth / capability scope
             Host Job
@@ -56,11 +56,11 @@ The Host boundary test is:
 
 > Would this primitive still make sense for MediaForge, SonicForge, Blender/CAD, archive processing, or another unrelated Add-on?
 
-If yes, it may belong in ControlDeck. If it only makes sense for FLUX, Whisper, Qwen, ACE-Step, Stable Audio, sprites, BGM, voices, or another domain-specific concept, it belongs in the Add-on.
+If yes, it may belong in AONEXIS. If it only makes sense for FLUX, Whisper, Qwen, ACE-Step, Stable Audio, sprites, BGM, voices, or another domain-specific concept, it belongs in the Add-on.
 
 ## 3. Ownership boundary
 
-### 3.1 ControlDeck owns
+### 3.1 AONEXIS owns
 
 - Add-on lifecycle and manifest/capability authorization
 - user/agent/runtime identity and short-lived credentials
@@ -91,7 +91,7 @@ SonicForge owns:
 - live audio pipeline semantics
 - M5 audio behavior above the generic device-transport layer
 
-ControlDeck must not gain feature branches such as:
+AONEXIS must not gain feature branches such as:
 
 ```text
 if addon_id == "media-forge": ...
@@ -165,7 +165,7 @@ ASR stage
   release SonicForge ASR lease
 
 LLM stage
-  call ControlDeck Host AI router
+  call AONEXIS Host AI router
   Host owns its own admission and provider lifecycle
   request ai.release when the consumer turn is complete
 
@@ -181,7 +181,7 @@ This is **stage-local resource admission**.
 
 ## 6. Typed media pipeline relationship
 
-ControlDeck does not need to understand a SonicForge graph such as:
+AONEXIS does not need to understand a SonicForge graph such as:
 
 ```text
 audio -> ASR -> LLM -> TTS -> audio
@@ -192,7 +192,7 @@ text  -> music -> audio
 
 SonicForge owns those typed domain stages.
 
-ControlDeck contributes only generic external stages/primitives:
+AONEXIS contributes only generic external stages/primitives:
 
 ```text
 HostAI(text -> text/json)
@@ -208,17 +208,17 @@ This keeps the stable Host contract small while allowing richer Add-on-local orc
 
 ## 7. OpenCode and agent use
 
-OpenCode already obtains Add-on agent tools through ControlDeck Agent MCP. This remains the preferred path.
+OpenCode already obtains Add-on agent tools through AONEXIS Agent MCP. This remains the preferred path.
 
 The Host should not add model-specific tools such as `generate_bgm_with_acestep`. Instead:
 
 ```text
 OpenCode
-  -> ControlDeck Agent MCP
+  -> AONEXIS Agent MCP
   -> Add-on generic/domain tool contribution
   -> durable Add-on/Host Job
   -> Add-on worker
-  -> optional ControlDeck project output grant
+  -> optional AONEXIS project output grant
   -> receipt
 ```
 
@@ -255,7 +255,7 @@ Use existing Add-on-frame WebSocket proxy for:
 
 ### 8.3 Device sessions
 
-M5/ESP32/mobile companion devices must not receive ControlDeck user cookies or raw Add-on service tokens, and Add-on loopback services must not simply be exposed to the LAN.
+M5/ESP32/mobile companion devices must not receive AONEXIS user cookies or raw Add-on service tokens, and Add-on loopback services must not simply be exposed to the LAN.
 
 The future Host primitive is a generic **paired Device Session**, not a SonicForge-only LAN endpoint.
 
@@ -321,7 +321,7 @@ game project               -> Add-on export profile + Host project grant
 M5 voice agent             -> paired live Device Session (future Host primitive)
 ```
 
-Game/audio format policy remains SonicForge-owned. ControlDeck only commits validated bytes inside the granted project boundary.
+Game/audio format policy remains SonicForge-owned. AONEXIS only commits validated bytes inside the granted project boundary.
 
 ## 11. Compatibility with MediaForge
 
@@ -371,7 +371,7 @@ Add generic optional metadata only if proven useful across domains:
 - resource stage telemetry
 - output receipts
 
-Do not move domain pipeline schemas into ControlDeck.
+Do not move domain pipeline schemas into AONEXIS.
 
 ### GATE-3 — generic Device Session
 
@@ -394,10 +394,10 @@ Evaluate only if WebSocket is insufficient:
 
 ## 13. Rejected approaches
 
-- moving FLUX/Qwen/Whisper/ACE-Step/Stable Audio adapters into ControlDeck;
+- moving FLUX/Qwen/Whisper/ACE-Step/Stable Audio adapters into AONEXIS;
 - exposing arbitrary Add-on worker endpoints directly through a privileged Host gateway;
 - one giant GPU lease for a multi-provider pipeline;
-- SonicForge-specific LAN/WebSocket authentication in ControlDeck;
+- SonicForge-specific LAN/WebSocket authentication in AONEXIS;
 - handing user cookies/service tokens to M5 devices;
 - renaming mature working endpoint families solely for cosmetic gateway branding;
 - treating device transport availability as permission to execute any Add-on tool.

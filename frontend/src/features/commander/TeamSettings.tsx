@@ -151,7 +151,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <Switch label="Web の調査" checked={team.web_research !== false} disabled={busy || Boolean(team.local_only)}
             onChange={(v) => void set({ web_research: v }, v ? "Web の調査を許可しました" : "Web の調査を禁止しました")} />
         </SettingRow>
-        <SettingRow id="auto_resume" inherit={inherit(["auto_resume"])} title="再起動の後に自動で再開" help="ControlDeck の再起動で中断されたとき、続きから自動で再開します。">
+        <SettingRow id="auto_resume" inherit={inherit(["auto_resume"])} title="再起動の後に自動で再開" help="AONEXIS の再起動で中断されたとき、続きから自動で再開します。">
           <Switch label="再起動の後に自動で再開" checked={team.auto_resume !== false} disabled={busy}
             onChange={(v) => void set({ auto_resume: v }, v ? "再起動の後に自動で再開します" : "再起動の後に自動で再開しません")} />
         </SettingRow>

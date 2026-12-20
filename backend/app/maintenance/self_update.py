@@ -22,12 +22,10 @@ from app.config import REPO_ROOT, data_dir
 from app.maintenance import update_gate
 from app.web_collector import egress, github_api
 
-_ORIGINS = {
-    "https://github.com/souten-yd/ControlDeck",
-    "https://github.com/souten-yd/ControlDeck.git",
-    "git@github.com:souten-yd/ControlDeck.git",
-    "ssh://git@github.com/souten-yd/ControlDeck.git",
-}
+# 2026-12-21 利用者の指示でリポジトリを AONEXIS へ改名した。GitHub は旧名から転送するので、旧名のままの取得元も受け付ける。
+_REPOS = ("souten-yd/AONEXIS", "souten-yd/ControlDeck")
+_ORIGINS = {url for repo in _REPOS for url in (
+    f"https://github.com/{repo}", f"https://github.com/{repo}.git", f"git@github.com:{repo}.git", f"ssh://git@github.com/{repo}.git")}
 _SERVICE = "control-deck-web.service"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -142,7 +140,7 @@ def _preflight() -> str:
 def _remote_release() -> tuple[str, str]:
     try:   # 取得先は GitHub API だけ（egress の固定ホストの取得。リダイレクトの各段も検査する）
         metadata = json.loads(github_api.get_sync(
-            "https://api.github.com/repos/souten-yd/ControlDeck/releases/latest", hosts=egress.GITHUB_API, limit=2_000_000,
+            f"https://api.github.com/repos/{_REPOS[0]}/releases/latest", hosts=egress.GITHUB_API, limit=2_000_000,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Updater"}))
         tag = metadata.get("tag_name", "")
         if (metadata.get("draft") or metadata.get("prerelease")

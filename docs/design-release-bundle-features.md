@@ -2,7 +2,7 @@
 
 ## Decision
 
-ControlDeck's normal installation path for self-hosted add-ons is a generic
+AONEXIS's normal installation path for self-hosted add-ons is a generic
 `release-bundle` Optional Feature provider. Source checkout and local builds are
 developer-only fallbacks and are not invoked by Settings.
 
@@ -27,7 +27,7 @@ published release alone is not an update and must not be described as one.
 2. Match its SHA-256 against the release asset digest and adjacent checksum
    asset.
 3. Update the source-controlled `trusted-catalog.json` SHA-256 to that exact
-   digest in a reviewed ControlDeck PR. Never carry the previous release's pin
+   digest in a reviewed AONEXIS PR. Never carry the previous release's pin
    forward.
 4. Run the provider's package-manifest, Add-on-manifest, smoke, atomic switch,
    service-health, and rollback-retention checks through the normal feature
@@ -64,8 +64,8 @@ fragments, or host paths. Provisioning is an array-argument invocation of the
 verified entrypoint, with a catalog-bounded timeout and the same provider-owned
 persistent data/cache environment as the service. The provider builds the
 systemd unit itself and supplies the managed version directory and fixed
-ControlDeck integration environment. Provisioning and smoke inherit only a
-small OS environment allowlist; ControlDeck service tokens and unrelated host
+AONEXIS integration environment. Provisioning and smoke inherit only a
+small OS environment allowlist; AONEXIS service tokens and unrelated host
 secrets are not forwarded. Their output is not captured into host memory or
 returned through the API, and start/timeout failures are normalized as provider
 errors.

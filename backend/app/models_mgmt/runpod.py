@@ -285,7 +285,7 @@ def is_runpod_node(node: dict) -> bool:
 def pod_proxy_url(pod_id: str, port: int = POD_SERVE_PORT) -> str:
     """Pod の中継の URL（https://{podId}-{port}.proxy.runpod.net/v1）。ControlDeck が作った Pod の id だけ。"""
     if not _ENDPOINT_ID_RE.match(str(pod_id or "")) or not is_created_pod(pod_id):
-        raise ValueError("RunPod の宛先が正しくありません（ControlDeck が作った Pod の id ではありません）")
+        raise ValueError("RunPod の宛先が正しくありません（AONEXIS が作った Pod の id ではありません）")
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError("RunPod の宛先が正しくありません（ポートが範囲外です）")
     return f"https://{pod_id}-{port}.proxy.runpod.net/v1"

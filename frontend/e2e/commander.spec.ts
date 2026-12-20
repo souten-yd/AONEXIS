@@ -128,7 +128,7 @@ function initialState(): CommanderState {
       }),
       consoleFixture({
         id: "aa110002", program: "opencode", cwd: "~/CodeDEV/Hello",
-        commander_cli: "opencode", commander_account: "default", commander_account_label: "ControlDeck の API",
+        commander_cli: "opencode", commander_account: "default", commander_account_label: "AONEXIS の API",
         commander_state: "limited", commander_last_line: "Build · DeepSeek",
         commander_detail: "Error: 429 Too Many Requests — rate limit exceeded",
         commander_resume_at: String(Math.floor(new Date(2026, 10, 27, 22, 21).getTime() / 1000)),
@@ -143,7 +143,7 @@ function initialState(): CommanderState {
       ],
       codex: [{ name: "default", default: true, logged_in: null, label: "", login_name: "ChatGPT でログイン" }],
       opencode: [
-        { name: "default", default: true, logged_in: null, label: "ControlDeck の API", title: "OpenCode の設定のモデル（auto・ゲートウェイ）" },
+        { name: "default", default: true, logged_in: null, label: "AONEXIS の API", title: "OpenCode の設定のモデル（auto・ゲートウェイ）" },
         { name: "api-1a2b3c4d5e", default: false, logged_in: null, label: "", title: "DeepSeek V4.1 Flash（openrouter）" },
         { name: "api-9f8e7d6c5b", default: false, logged_in: null, label: "", title: "OpenRouter / nvidia/nemotron-3.5-super-vl:free-with-a-very-long-identifier（openrouter）" },
       ],
@@ -451,7 +451,7 @@ test.describe("AI Commander", () => {
     await expect(sheet.getByText("ログイン済み", { exact: true })).toBeVisible();
     await expect(sheet.getByRole("radio", { name: /既定のアカウント/ })).toBeChecked();
 
-    // OpenCode は ControlDeck の接続で開く。モデル（接続）の一覧は普段は出さず、Models で選ぶ案内の 1 行だけ
+    // OpenCode は AONEXIS の接続で開く。モデル（接続）の一覧は普段は出さず、Models で選ぶ案内の 1 行だけ
     await sheet.getByRole("radio", { name: /OpenCode/ }).click();
     await expect(sheet.locator("[data-opencode-console-note]")).toContainText("モデルは Models のフロンティアモデル");
     await expect(sheet.getByRole("radio", { name: /DeepSeek V4.1 Flash（openrouter）/ })).toBeHidden();
@@ -646,7 +646,7 @@ test.describe("AI Commander", () => {
     // OpenCode は、モデル（接続）の一覧を普段は出さず、Models への案内 1 行だけ。接続の行はエキスパートで開く
     await sheet.getByRole("radio", { name: "OpenCode" }).click();
     const opencodeSection = sheet.getByRole("region", { name: "OpenCodeのアカウント" });
-    await expect(opencodeSection).toContainText("OpenCode は ControlDeck の接続で動きます。モデルは Models のフロンティアモデル");
+    await expect(opencodeSection).toContainText("OpenCode は AONEXIS の接続で動きます。モデルは Models のフロンティアモデル");
     await expect(opencodeSection.getByRole("link", { name: "Models で選ぶ" })).toHaveAttribute("href", /\/models\?tab=frontier/);
     await expect(opencodeSection).not.toContainText("DeepSeek V4.1 Flash（openrouter）");
     await expect(opencodeSection.locator("[data-opencode-connections]")).toBeHidden();

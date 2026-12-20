@@ -138,7 +138,7 @@ def follow_selection(runtime: str) -> None:
             from app.models_mgmt import llama
 
             backend = str(llama.get_config().get("backend") or "")
-            if backend not in ("rocm", "vulkan"):
+            if backend not in llama.SELECTABLE_BACKENDS:
                 return
             update["selected_backend"] = backend
         save_policy(policy.model_copy(update=update))

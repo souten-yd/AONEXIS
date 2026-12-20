@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.models_mgmt import display_names
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, providers, strata_catalog, strata_gateway
+from app.models_mgmt import llama, local_llm, model_names, providers, splash, strata_catalog, strata_gateway
 
 
 class ProviderError(RuntimeError):
@@ -111,7 +111,17 @@ def _weights_details(item_or_path) -> dict:
             "weights_reason": marked["weights_reason"]}
 
 
+async def _set_splash(model_id: str, running: bool) -> dict:
+    try:
+        await splash.set_running(model_id, running)
+    except splash.SplashError as exc:
+        raise ProviderError(str(exc)) from exc
+    return {"model": model_id, "loaded": running}
+
+
 async def list_models(provider_id: str) -> list[dict]:
+    if provider_id == splash.RUNTIME:
+        return await splash.list_models()
     provider = await _provider(provider_id)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         backend = (await asyncio.to_thread(llama.get_config)).get("backend", "")
@@ -307,6 +317,8 @@ async def _settle_other_starts(kind: str, model_id: str, on_conflict: str,
 
 async def load_model(provider_id: str, model_id: str, *,
                      on_conflict: str = "wait", progress: Callable[[str], None] | None = None) -> dict:
+    if provider_id == splash.RUNTIME:
+        return await _set_splash(model_id, True)
     provider = await _provider(provider_id)
     if "load" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのロード操作に対応していません")
@@ -355,6 +367,8 @@ async def load_model(provider_id: str, model_id: str, *,
 
 
 async def unload_model(provider_id: str, model_id: str) -> dict:
+    if provider_id == splash.RUNTIME:
+        return await _set_splash(model_id, False)
     provider = await _provider(provider_id)
     if "unload" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのアンロード操作に対応していません")

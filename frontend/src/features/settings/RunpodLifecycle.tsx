@@ -35,7 +35,7 @@ export function RunpodSummaryCard() {
   const limit = data.settings.daily_limit_usd;
   return (
     <SettingsCard title="いまの RunPod" testId="runpod-summary"
-      description="お任せなら、仕事が GPU を要るとき ControlDeck が形・GPU・モデルを決めて、作る→使う→片付けるまで行います。RunPod の画面を触る必要はありません。">
+      description="お任せなら、仕事が GPU を要るとき AONEXIS が形・GPU・モデルを決めて、作る→使う→片付けるまで行います。RunPod の画面を触る必要はありません。">
       <RunpodCostBlock cost={data.cost} />
       <p className="mt-2 text-sm" data-runpod-spend>今日 {usd(data.spend_today)}{limit ? ` / 上限 ${usd(limit)}` : "（上限が未設定です）"}</p>
       {data.block_reason && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{data.block_reason}</p>}
@@ -51,13 +51,13 @@ export function RunpodSummaryCard() {
         ))}
         {!(data.auto_log ?? []).length && <li className="text-zinc-500">まだありません</li>}
       </ul>
-      <div className="mt-3"><SwitchRow label="お任せを使う" hint="切ると ControlDeck は RunPod の物を自動では作りません（手元の GPU だけ）" checked={data.settings.auto_enabled !== false}
+      <div className="mt-3"><SwitchRow label="お任せを使う" hint="切ると AONEXIS は RunPod の物を自動では作りません（手元の GPU だけ）" checked={data.settings.auto_enabled !== false}
         onChange={(v) => auto.mutate(v)} ariaLabel="お任せを使う" /></div>
       <div className="mt-3"><SwitchRow label="エンジン（Strata）を使う（試作）" hint="大きなモデルを GPU 1 枚＋RAM で動かす行を使えるようにします。既定は使いません。重みを置くボリュームは消すまで課金が続きます"
         checked={data.settings.engines_enabled === true} onChange={(v) => engines.mutate(v)} ariaLabel="エンジンを使う" /></div>
       <div className="mt-3">
         <button type="button" data-runpod-emergency className={`${btn} bg-red-600 text-white`} disabled={stopAll.isPending}
-          onClick={() => { if (window.confirm("ControlDeck の Pod を全部止め、endpoint の worker を 0 にして、お任せを切ります。よろしいですか？")) stopAll.mutate(); }}>全部止める</button>
+          onClick={() => { if (window.confirm("AONEXIS の Pod を全部止め、endpoint の worker を 0 にして、お任せを切ります。よろしいですか？")) stopAll.mutate(); }}>全部止める</button>
       </div>
     </SettingsCard>
   );
@@ -96,7 +96,7 @@ export function RunpodManualCard() {
   if (!expert || !data?.configured) return null;
   const ready = name.trim() && gpu && (kind === "pod" ? image.trim() : model.trim());
   const remove = (id: string, label: string, type: "pod" | "endpoint", created: boolean) => {
-    const msg = created ? `${label} を削除します。よろしいですか？` : `${label} は ControlDeck が作った物ではありません（RunPod の画面で作られた物です）。本当に削除しますか？`;
+    const msg = created ? `${label} を削除します。よろしいですか？` : `${label} は AONEXIS が作った物ではありません（RunPod の画面で作られた物です）。本当に削除しますか？`;
     if (window.confirm(msg)) del.mutate({ id, type, force: !created });
   };
   return (
@@ -133,14 +133,14 @@ export function RunpodManualCard() {
       <ul className="mt-1 space-y-2" data-runpod-manual-list>
         {data.pods.map((p) => (
           <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-zinc-200 p-2 text-xs dark:border-zinc-800">
-            <span className="min-w-0 flex-1 break-words">Pod {p.name}（{p.status}）{p.created && <b className="ml-1 text-emerald-600" data-runpod-mark="created">作成: ControlDeck</b>}</span>
+            <span className="min-w-0 flex-1 break-words">Pod {p.name}（{p.status}）{p.created && <b className="ml-1 text-emerald-600" data-runpod-mark="created">作成: AONEXIS</b>}</span>
             {!["EXITED", "TERMINATED"].includes(p.status) && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => stop.mutate(p.id)}>停止</button>}
             <button type="button" data-runpod-delete className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => remove(p.id, `Pod ${p.name}`, "pod", !!p.created)}>削除</button>
           </li>
         ))}
         {data.endpoints.map((e) => (
           <li key={e.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-zinc-200 p-2 text-xs dark:border-zinc-800">
-            <span className="min-w-0 flex-1 break-words">endpoint {e.name}{e.created && <b className="ml-1 text-emerald-600" data-runpod-mark="created">作成: ControlDeck</b>}</span>
+            <span className="min-w-0 flex-1 break-words">endpoint {e.name}{e.created && <b className="ml-1 text-emerald-600" data-runpod-mark="created">作成: AONEXIS</b>}</span>
             <button type="button" data-runpod-delete className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => remove(e.id, `endpoint ${e.name}`, "endpoint", !!e.created)}>削除</button>
           </li>
         ))}

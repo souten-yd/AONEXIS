@@ -1,6 +1,6 @@
 """systemd ユーザーユニットの生成と制御。
 
-- ユニットは ~/.config/systemd/user/cdapp-{id}.service に生成する
+- ユニットは ~/.config/systemd/user/cdapp-{id}.service に生成する（macOS では ControlDeck のデータの中。launchd へ読み替えて動かす）
 - すべての subprocess は配列引数（shell=False）
 - ユニットファイルへ埋め込む値はフィールドごとに検証・エスケープする
 """
@@ -28,7 +28,7 @@ def user_unit_dir() -> Path:
     # CONTROL_DECK_USER_UNIT_DIR は試験の隔離用（本番では設定しない）。2026-11-29: 試験が本番の ~/.config/systemd/user へ
     # cdapp-1.service などを書き、消えた一時ディレクトリを指したまま残って「異常終了 209/STDOUT」を出していた。
     override = os.environ.get("CONTROL_DECK_USER_UNIT_DIR", "").strip()
-    d = Path(override) if override else Path.home() / ".config" / "systemd" / "user"
+    d = Path(override) if override else host.unit_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d
 

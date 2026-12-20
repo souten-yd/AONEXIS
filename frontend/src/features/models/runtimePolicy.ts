@@ -19,9 +19,10 @@ export function compactionThreshold(window: number, c: CompactionPolicy): number
 export const DEFAULT_COMPACTION: CompactionPolicy = { enabled: true, mode: "auto", percent: 80, max_tokens: 262144 };
 
 /** ControlDeckが常駐管理するローカルLLMランタイム。 */
-export type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance";
+export type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance" | "splash";
 export const RUNTIME_LABEL: Record<string, string> = {
   "llama.cpp": "llama.cpp", strata: "Strata", "maya-s": "Maya", radiance: "Radiance", "sly-radiance": "Sly-Radiance",
+  splash: "Splash",
 };
 export interface AddonGpuPolicy {
   mode: "auto" | "swap" | "llm_first";
@@ -38,7 +39,7 @@ export const RELOAD_SECONDS: Record<string, string> = {
 };
 export interface RuntimePolicy {
   selected_runtime: LocalRuntime;
-  selected_backend: "rocm" | "vulkan" | "";
+  selected_backend: "rocm" | "vulkan" | "metal" | "";
   coexistence: "exclusive" | "coexist";
   idle_unload_enabled: boolean;
   idle_unload_minutes: number;

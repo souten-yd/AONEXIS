@@ -25,13 +25,13 @@ async function mock(page: Page, conflicts: boolean) {
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO,
     target: "controldeck", target_label: "本体", capabilities: ["llm"], adopt: "pr", working: true }] } }));
   await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
     base: "abc1234567", head: "def7654321", file_count: 1, added: 10, removed: 0, dirty: false,
     files: [{ path: "backend/app/x.py", added: 10, removed: 0, binary: false, untracked: false }],
-    commits: [{ sha: "def7654321", author: "ControlDeck Sandbox", at: 1, subject: "x を足す" }], commit_count: 1,
+    commits: [{ sha: "def7654321", author: "AONEXIS Sandbox", at: 1, subject: "x を足す" }], commit_count: 1,
     check: null, adopted: null,
     behind: conflicts ? 0 : 3,
     merge_conflict: conflicts ? { conflicts: ["backend/app/x.py", "docs/y.md"], at: 1 } : null,
@@ -46,7 +46,7 @@ async function mock(page: Page, conflicts: boolean) {
   await page.route(/\/api\/v1\/chat\/conversations\/w1\/messages$/, (route) => route.fulfill({ json: {
     conversation: { id: "w1", title: "作業場" },
     messages: [{ id: "u0", role: "user", content: "直して", thinking: "", status: "completed", job_id: null, model: "", error: "", created_at: "2026-11-22T00:00:00Z", meta: { mode_choice: "code" } },
-      { id: "a0", role: "assistant", content: "途中まで", thinking: "", status: "interrupted", job_id: null, model: "", error: "ControlDeck の再起動で中断しました", created_at: "2026-11-22T00:00:01Z",
+      { id: "a0", role: "assistant", content: "途中まで", thinking: "", status: "interrupted", job_id: null, model: "", error: "AONEXIS の再起動で中断しました", created_at: "2026-11-22T00:00:01Z",
         meta: { mode: "code", project_path: REPO, opencode_session: "ses_x", todos: [
           { status: "completed", content: "まず測る" }, { status: "in_progress", content: "残りを直す" }] } }],
   } }));
@@ -133,7 +133,7 @@ test(`a resumed turn does not offer resume again (1280px)`, async ({ page, conte
     conversation: { id: "w1", title: "作業場" },
     messages: [
       { id: "u0", role: "user", content: "直して", thinking: "", status: "completed", job_id: null, model: "", error: "", created_at: "2026-11-22T00:00:00Z", meta: { mode_choice: "code" } },
-      { id: "a0", role: "assistant", content: "途中まで", thinking: "", status: "interrupted", job_id: null, model: "", error: "ControlDeck の再起動で中断しました", created_at: "2026-11-22T00:00:01Z",
+      { id: "a0", role: "assistant", content: "途中まで", thinking: "", status: "interrupted", job_id: null, model: "", error: "AONEXIS の再起動で中断しました", created_at: "2026-11-22T00:00:01Z",
         meta: { mode: "code", project_path: REPO, opencode_session: "ses_x", resumed: true } },
     ],
   } }));

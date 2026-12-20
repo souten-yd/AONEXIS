@@ -131,7 +131,7 @@ NOTES = [
 ]
 
 NEWS = [
-    ("release", "見本リリース", "ControlDeck 見本版 9.9.9 を公開（架空）", "https://news.example.invalid/demo/release-1", "開発用の架空の記事です。"),
+    ("release", "見本リリース", "AONEXIS 見本版 9.9.9 を公開（架空）", "https://news.example.invalid/demo/release-1", "開発用の架空の記事です。"),
     ("news", "見本ニュース", "架空の省エネ電源が展示会で話題に", "https://news.example.invalid/demo/news-1", "開発用の架空の記事です。電力変換の話題。"),
     ("news", "見本ニュース", "架空の電池メーカーが劣化診断の新手法を発表", "https://news.example.invalid/demo/news-2", "開発用の架空の記事です。蓄電池の話題。"),
     ("model", "見本モデル", "架空の小型言語モデルが公開される", "https://news.example.invalid/demo/model-1", "開発用の架空の記事です。"),

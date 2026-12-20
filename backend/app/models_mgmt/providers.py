@@ -44,7 +44,7 @@ def _provider_id(kind: str, base_url: str, *, managed: bool) -> str:
 
 
 # ゲートウェイへ集約するローカルランタイム。個別ポートを候補から外す判定に使う。
-GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES)
+GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES, "splash")
 
 
 async def _candidates() -> list[dict]:

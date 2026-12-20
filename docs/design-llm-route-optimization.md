@@ -58,7 +58,7 @@
 | 呼び出し元 | 呼び方 | 中身 |
 |---|---|---|
 | MediaForge・SonicForge（画像・3D・音楽・効果音） | `/addon-runtime/{id}/resources/*` → `resources/broker` | 生成の前に GPU を借りる。LLM が退く（`step_aside`）・終わったら載せ直す（`addon_gpu.restore`） |
-| ControlDeck の Job（`jobs/service.py` の `_admit_resource`） | `broker.submit` | 同じ仲介 |
+| AONEXIS の Job（`jobs/service.py` の `_admit_resource`） | `broker.submit` | 同じ仲介 |
 | エージェントの道具（MCP の画像・音声の生成。`addons/agent_mcp.py` → Add-on） | Add-on の Job | Add-on 側が上の道で GPU を借りる |
 
 ### F. 本体の子プロセスの独自ランタイム（GPU を使わない・ゲートウェイの外）

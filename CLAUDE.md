@@ -1,4 +1,4 @@
-# CLAUDE.md — ControlDeck 実装の引き継ぎ
+# CLAUDE.md — AONEXIS 実装の引き継ぎ
 
 規約の原本は `AGENTS.md`（root で動かさない、`shell=True` 禁止、秘密をログに出さない、パス検証、監査、ローカル優先の検証、PR とリリースの運用）。ここには、いま進んでいる仕事と、引き継ぐ AI が最初に知るべきことだけを書く。
 
@@ -8,17 +8,17 @@
 
 **全体の順番は `docs/ROADMAP.md`（2026-11-21）。最初に読む。** 下の仕事の優先順位・依存・利用者の判断待ちはそこにまとめてある。
 
-**最優先: OpenCode で全ての開発ができるようにする**（開発用サンドボックス 第 2 段階。ローカル LLM と OpenRouter で ControlDeck 本体も開発し、ホストの GPU・API と Project Lab で確かめる）。
+**最優先: OpenCode で全ての開発ができるようにする**（開発用サンドボックス 第 2 段階。ローカル LLM と OpenRouter で AONEXIS 本体も開発し、ホストの GPU・API と Project Lab で確かめる）。
 **まず `docs/HANDOFF-opencode-dev-environment.md` を読む。** 計画・方式の評価は `docs/PLAN-opencode-dev-environment.md`（第 1 段階の UI 検証・精密調査・コードレビューもここ）。
 
-**統合ナレッジ基盤と Patent 画面**（PatentBuddy・ResearchDataHub を ControlDeck へ統合。一般・特許・規格の分野別 DB、横断検索、PDF 解析。特許の業務は `backend/app/patents/` と `/patents`。PatentBuddy Add-on は 2026-11-21 に撤去）。
+**統合ナレッジ基盤と Patent 画面**（PatentBuddy・ResearchDataHub を AONEXIS へ統合。一般・特許・規格の分野別 DB、横断検索、PDF 解析。特許の業務は `backend/app/patents/` と `/patents`。PatentBuddy Add-on は 2026-11-21 に撤去）。
 **まず `docs/HANDOFF-knowledge-platform.md`（引き継ぎ・現状・作業一覧）を読む。** 計画・棚卸し・段階・データ回収とリポジトリを閉じる手順は `docs/PLAN-knowledge-platform.md`。進捗が動いたら両方を更新する（`AGENTS.md`「引き継ぎ資料の決まり」）。
 
 **検索基盤の強化（Web 収集エンジン・特許の調査）**（2026-11-21〜）。**まず `docs/HANDOFF-web-collector.md` を読む。** 計画は `docs/PLAN-web-collector.md`、調査と採否は `docs/research-web-collector.md`。
 
 **モデル登録の拡充（2026-11-26〜）**: Strata・Maya・Radiance の目録・取得・再開・フォルダの選択・設定の形。計画は `docs/PLAN-model-catalog.md`、引き継ぎは `docs/HANDOFF-model-catalog.md`（2026-11-28 から Nexarch チームでランタイム共通化。run3 の API 契約は PLAN の「run3 共通バックエンド API」の節）。
 
-**AI Commander（2026-11-26〜）**: 複数の AI の CLI（Claude・Codex・OpenCode・Gemini・Grok）を 1 画面で、複数アカウント・監視・自動再開・利用量・チーム。計画は `docs/PLAN-ai-commander.md`。ControlDeck の作業場（OpenCode）で作る。
+**AI Commander（2026-11-26〜）**: 複数の AI の CLI（Claude・Codex・OpenCode・Gemini・Grok）を 1 画面で、複数アカウント・監視・自動再開・利用量・チーム。計画は `docs/PLAN-ai-commander.md`。AONEXIS の作業場（OpenCode）で作る。
 
 **Nexarch の開発機能の磨き込み（devx A〜F、2026-11-28〜）**: チームの画面・役割ごとのモデル選び・道具の配分と守り・再起動からの自動再開・資料の受け渡し・チームリーダーの道具の説明。**まず `docs/HANDOFF-nexarch-devx.md` を読む。** 計画と Web 調査の比較表（8 製品・URL つき）は `docs/PLAN-nexarch-team.md` の「2026-11-28 devx」節。現状は計画のみで A〜F は未検証。
 
@@ -40,7 +40,7 @@
 4. `docs/design-opencode-feature.md`（v2 の設定の形、ゲートウェイ、MCP、圧縮）
 5. `docs/implementation-status.md`（新しい順。最新の数件）
 6. `docs/ROUTE-MAP.md`（情報の伝達ルートの地図。`backend/app/route_map.py` から作る。AI・道具・通知・外部通信を足す前に読み、足すときは先に地図へ書く）
-7. コード: `backend/app/features/registry.py`（オプション機能）、`backend/app/integrations/opencode/provider.py`（session の設定生成）、`backend/app/addons/agent_mcp.py`（ControlDeck の MCP）、`backend/app/skills/`（スキル）
+7. コード: `backend/app/features/registry.py`（オプション機能）、`backend/app/integrations/opencode/provider.py`（session の設定生成）、`backend/app/addons/agent_mcp.py`（AONEXIS の MCP）、`backend/app/skills/`（スキル）
 
 ## 現行構成（2026-11-15）
 
@@ -68,11 +68,11 @@ AI 機能・RAG・画面の評価は原則として本番（実モデル・実�
 
 `docs/POLICY-autonomous-development.md`。L0・L1 は統括（Claude）が関門を通して自動で進め、L2 だけ利用者の承認を得る。区分は `./deck.sh change-class`。
 
-**ControlDeck 本体のマージと正式 Release は、L2 を含めて毎回尋ねない**（2026-11-21 利用者合意、同文書「常設の承認」）。関門を通したらマージ → Release まで進め、何を変えたか・L2 に当たる点・未検証の点を事後に報告する。本番データの変更、外部からの取得などは、これまでどおり了承を得る。**本番のモデルの停止・再起動は、2026-11-21 の利用者の許可により、いつでも尋ねずに行ってよい**（`docs/ROADMAP.md`「利用者の判断・許可」）。
+**AONEXIS 本体のマージと正式 Release は、L2 を含めて毎回尋ねない**（2026-11-21 利用者合意、同文書「常設の承認」）。関門を通したらマージ → Release まで進め、何を変えたか・L2 に当たる点・未検証の点を事後に報告する。本番データの変更、外部からの取得などは、これまでどおり了承を得る。**本番のモデルの停止・再起動は、2026-11-21 の利用者の許可により、いつでも尋ねずに行ってよい**（`docs/ROADMAP.md`「利用者の判断・許可」）。
 
 ## 開発の進め方（2026-11-15 から）
 
-AI に開発させるときは `./deck.sh sandbox new <名前> --repo <リポジトリ>` で箱を作り、箱の中の OpenCode（`./deck.sh sandbox opencode <名前> [--run 指示]`）とミラー（`mirror-start`）で直して確かめる。本番の ControlDeck は止めない。第 2 段階（2026-11-21〜）で、箱からホストへの口を中継 1 つに絞り、Project Lab・GPU の貸し出し・ホストの API で確かめられるようにしている（`docs/HANDOFF-opencode-dev-environment.md`）。
+AI に開発させるときは `./deck.sh sandbox new <名前> --repo <リポジトリ>` で箱を作り、箱の中の OpenCode（`./deck.sh sandbox opencode <名前> [--run 指示]`）とミラー（`mirror-start`）で直して確かめる。本番の AONEXIS は止めない。第 2 段階（2026-11-21〜）で、箱からホストへの口を中継 1 つに絞り、Project Lab・GPU の貸し出し・ホストの API で確かめられるようにしている（`docs/HANDOFF-opencode-dev-environment.md`）。
 
 ## 実機で確かめるとき
 

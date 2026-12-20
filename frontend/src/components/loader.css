@@ -1,0 +1,14 @@
+/* 待ち時間の表示（Loader.tsx）。動かすのは transform と opacity だけ。 */
+.cd-loader { overflow: visible; }
+.cd-loader-body { transform-origin: 0 0; }
+.cd-loader-step .cd-loader-body { animation: cd-loader-step 1.1s cubic-bezier(.6, -.25, .2, 1.25) infinite; }
+.cd-loader-breathe .cd-loader-body { animation: cd-loader-breathe 2s cubic-bezier(.65, 0, .35, 1) infinite; }
+.cd-loader-turn .cd-loader-body { animation: cd-loader-turn 2.4s linear infinite; }
+@keyframes cd-loader-step { 0% { transform: rotate(0); } 70%, 100% { transform: rotate(90deg); } }
+@keyframes cd-loader-breathe { 0% { transform: rotate(0) scale(1); } 45% { transform: rotate(150deg) scale(.62); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes cd-loader-turn { to { transform: rotate(360deg); } }
+@keyframes cd-loader-fade { 50% { opacity: .4; } }
+@keyframes cd-loading-in { from { opacity: 0; } }
+.cd-loading-view { animation: cd-loading-in .25s ease-out .15s backwards; }
+:root[data-motion="reduce"] .cd-loader-body { animation: none !important; }
+:root[data-motion="reduce"] .cd-loader { animation: cd-loader-fade 2s ease-in-out infinite; }

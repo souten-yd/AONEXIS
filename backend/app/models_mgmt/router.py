@@ -27,6 +27,32 @@ async def runtime_environment(user: User = Depends(require_permission("workflows
     return await runtime_policy.environment()
 
 
+class SplashBody(BaseModel):
+    autostart: bool
+
+
+@router.get("/splash")
+async def splash_detail(user: User = Depends(require_permission("workflows.run"))):
+    """この Mac で動く Splash の状態（無ければ null）。"""
+    from app.models_mgmt import splash
+
+    return await splash.detail()
+
+
+@router.put("/splash")
+async def splash_update(body: SplashBody, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    from app.models_mgmt import splash
+
+    try:
+        await splash.set_autostart(body.autostart)
+    except splash.SplashError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.record(db, "model.splash.autostart", user=user, resource_type="model", resource_id=splash.RUNTIME,
+                 request=request, metadata={"enabled": body.autostart})
+    return await splash.detail()
+
+
 @router.get("/swap-queue")
 async def swap_queue(user: User = Depends(require_permission("workflows.run"))):
     """モデルの載せ替えの待ち行列（調停役の状態）。モデルごとの待ち数・最古の待ち秒・次の予定と理由・最近の載せ替え。"""
@@ -65,7 +91,8 @@ async def put_runtime_policy(
         from app.models_mgmt import amd_gpu
         # Preference and margin changes take effect on the next start without interrupting inference.
         if not deferred_only:
-            amd_gpu.apply_profile(policy.amd_gpu, force=True)
+            if policy.selected_runtime != "splash":
+                amd_gpu.apply_profile(policy.amd_gpu, force=True)
             await runtime_policy.apply_selection(policy)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e

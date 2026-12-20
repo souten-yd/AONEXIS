@@ -58,7 +58,7 @@ HTML_CSP = (
 # SecurityErrorになりscript全体が止まる（描画は残るが操作できない）。allow-same-originを
 # 与えるとControl Deckのoriginを渡すことになり危険なので、preview配信時だけ
 # メモリ上の互換実装を先に差し込む。ダウンロードや実体のfileは書き換えない。
-STORAGE_SHIM = """<script>/* Control Deck preview shim */
+STORAGE_SHIM = """<script>/* AONEXIS preview shim */
 (function () {
   function fallback() {
     var store = {};

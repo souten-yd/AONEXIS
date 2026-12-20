@@ -1,4 +1,4 @@
-/** 診断: ControlDeck の不調（再起動・OOM・詰まり・遅い API・エラー）を 1 画面で見て、
+/** 診断: AONEXIS の不調（再起動・OOM・詰まり・遅い API・エラー）を 1 画面で見て、
  * AI に渡せるレポートにする。自己診断とテストの実行もここから。 */
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
