@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 489 ファイル、5732 テスト（目的の未記入 7 ファイル）
-- E2E: 230 spec、602 テスト
+- backend: 491 ファイル、5738 テスト（目的の未記入 7 ファイル）
+- E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
 
@@ -1175,6 +1175,13 @@
 - `test_public_list_failure_hides_the_count_without_breaking` — 目的: 公開の一覧が取れなくても、モデルの一覧は返し、除外の件数だけを出さない。
 - `test_non_openrouter_has_no_excluded_report` — 目的: OpenRouter 以外では公開の一覧を問い合わせない。根拠: 依頼「OpenRouter のときだけ」（2026-11-23）。
 - `test_refresh_ignores_the_zdr_cache` — 目的: 取り直すときは ZDR 一覧の 1 時間の覚えを使わず、問い合わせ直す。
+
+### backend/tests/test_cloud_spend_cache.py
+
+目的: 今月の費用の集計は、記録が変わらない間は使い回し、記録が増えたら数え直す。 目的: Nexarch の一覧がモデルの表示名ごとに spent_this_month を呼び、そのたびに記録（数万行）を読み直して 開くのに 9 秒かかった（2026-12-20 本番）。使い回しても、記録が増えた分は必ず反映されること。
+
+- `test_spent_is_cached_until_the_usage_file_changes`
+- `test_spent_ignores_last_month_and_missing_file`
 
 ### backend/tests/test_code_research.py
 
@@ -4817,6 +4824,15 @@
 - `test_external_and_odd_urls_are_rejected`
 - `test_lan_only_when_admin_allowed`
 - `test_normalize_url_goes_through_the_same_check`
+
+### backend/tests/test_node_cache.py
+
+目的: ノードのモデルの取得と保存（models_mgmt/node_cache.py・nodes_api の /agent/cache・node_router の「取得中」の 503）の試験。 目的: ControlDeck が、ノードから見た model-share の住所を決めて送り、保存しているモデル・一覧・取得を中継し、 使いたいモデルをどのノードも持たないとき（node_only）、利用者が「必要なら取る」を許したノードにだけ取得を頼んで 503 + Retry-After で 「取得中」と知らせること。許していなければ今までの 503（頼まない）。 評価: 偽の代理（127.0.0.1 の HTTP。/control/cache の約束は tests/fixtures/node_agent_contract.json の cache）へ本物の nodes.http_client で送り、 届いた要求と結果を見る。実機・本物の共有には触れない。 根拠: 2026-12-20 利用者「モデルはサーバー立てて貸出を行い、容量が一定以内であれば保存しておく…別推論 API PC で実行できるように」 「推論 PC の LLM フォルダを共有し、自由に読み取りのみできるようにして」。node_router が「持っているノードが無い」で 503 にしていた所。 同じ観点の試験は無い（test_node_ops は電源・更新・ログ、test_model_node_only は node_only の設定）。 対象: feature:inference-nodes, route:model-share-http, file:backend/app/models_mgmt/node_cache.py, file:backend/app/models_mgmt/node_router.py
+
+- `test_relay_state_remote_and_settings` — 目的: 代理の保存状態・共有の一覧・設定を中継する（鍵つき・ペア済みの道）。根拠: 2026-12-20 依頼（各ノードに保存モデル・上限・取得の画面）。
+- `test_push_share_url_uses_address_towards_node` — 目的: 共有の住所は「ノードへ出ていくときのこの機械の住所 + model-share の口」で、ノードへ送る。共有が止まっていれば問題として返す。
+- `test_ensure_requires_auto_fetch_and_requests_once` — 目的: 「必要なら取る」を許したノードにだけ取得を頼む（既定は頼まない）。共有に無いモデルは頼まない。頼んだ後は「取得中」を返し、二重に頼まない。
+- `test_router_returns_503_fetching_for_node_only_model` — 目的: node_only のモデルをどのノードも持たず、取ってよいノードがあれば、503 + Retry-After + X-Model-Fetch で「取得中」と知らせる。許さなければ従来の 503。
 
 ### backend/tests/test_node_ops.py
 
@@ -9590,6 +9606,13 @@
 - ニュースの画像生成: 精度の選択（${width}px）
 - ニュースの画像生成: 機能と拡張で段ごとに導入（${width}px）
 
+### frontend/e2e/settings-node-cache.spec.ts
+
+目的: 目的: Settings →「推論の機械」で、ノードのモデルの保存と取得（推論 PC の共有から取る）を画面から扱えること。 (a) 普段は取得中の 1 行だけ (b) エキスパートで保存モデル・上限・固定・自動で消す・共有から選んで取る・取得の進み (c) 固定の切り替えと取得の依頼が代理への正しい POST になる。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械・共有へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeCache.tsx 根拠: 2026-12-20 利用者「モデルはサーバー立てて貸出を行い、容量が一定以内であれば保存しておくなどの設定もできるように」「推論 PC の LLM フォルダを共有し、読み取りのみ」 */
+
+- 普段は取得中の 1 行だけ
+- エキスパート: 保存モデル・固定・共有から取る
+
 ### frontend/e2e/settings-node-remote.spec.ts
 
 目的: 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。 (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送 (d) エキスパートで診断の要約 (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx 根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
@@ -9941,8 +9964,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 719・試験 6334・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 437）
-- 対象が消えた試験（統廃合の候補）: 53 件
+- 試験ファイル 722・試験 6342・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 438）
+- 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -9976,6 +9999,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -9994,6 +10018,7 @@
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -10020,7 +10045,7 @@
 | `llm-gateway` | 6 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 114 |
+| `models` | 19 | 116 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10030,7 +10055,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 4 | 110 |
-| `settings` | 2 | 17 |
+| `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 8 |
@@ -10044,6 +10069,7 @@
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
+- 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
@@ -10052,5 +10078,4 @@
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
-- 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
 
