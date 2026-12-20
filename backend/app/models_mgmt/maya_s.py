@@ -589,12 +589,6 @@ def _apply_vram_margin(record: dict) -> Path:
         args = restored + ([flag, original] if original is not None else [])
     cfg["args"] = with_margin_arg(args, flag, gib=family in ("minimax", "ling", "nemochonk"), gb10=family == "hy4")
     cfg["control_deck_vram_margin"] = {"flag": flag, "original": original, "applied": cfg["args"][-1]}
-    if family == "deepseek":
-        # DeepSeek のエンジンは会話を 1 つしか持たない。親と裏の子が交互に要求すると毎回 0 から読み直す
-        # （2026-12-20 本番: 20 分で 11 回・1 回 70〜90 秒）。別の会話にモデルを取られても元の会話を取っておき、
-        # 続きの要求は新しい分だけ読む（Maya 1.2.30 の MAYA_DS4_SLOT_KEEP。利用者が env で 0 にしていれば尊重する）。
-        env = cfg.get("env") if isinstance(cfg.get("env"), dict) else {}
-        cfg["env"] = {"MAYA_DS4_SLOT_KEEP": "1", **env}
     temp = path.with_suffix(".tmp")
     temp.touch(mode=0o600, exist_ok=True)
     temp.chmod(0o600)
