@@ -409,6 +409,7 @@ ROUTES: tuple[Route, ...] = (
           "宛先は llama.cpp・Strata・Maya・Radiance・Sly の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
           "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly へも同じ形。"
+          "重みのファイルが無い登録（weights.py が 1 か所で判定し local_llm.list_instances が印を付ける）は、選択肢・auto・先読み・載せ替えに入れず、名指しは 409（通知は 24 時間に 1 回）。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）。"
           "P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ"
           "（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える"),

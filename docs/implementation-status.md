@@ -1,5 +1,19 @@
 # 実装状況
 
+## 2026-12-20 重みのファイルが消えた登録を、選択肢・auto・先読み・載せ替えから外す（fix/missing-weights）
+- 事の起こり: 利用者の整理で qwen3.8-27b-radiance の重みが消え、swap_scheduler は 20:49 に「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 20:52 に読み込みを試みて失敗し、スマホへ「モデルを起動できませんでした」が出た。
+- 判定は `models_mgmt/weights.py` の 1 か所（`state`・`annotate`・`usable`）。`local_llm.list_instances` が全ランタイム（llama.cpp・Strata・Maya・Radiance・Sly-Radiance）の各登録へ `weights_missing`・`weights_state`・`weights_reason` を付ける（登録の model_path を 1 回 stat。空の path は「不明」で欠けとしない）。保存先の最上位が見えない・空のときは「消えた」ではなく「ディスクが見えない」（unreachable）と分け、登録は自動では消さない。動いている（loaded）ものは止めない。
+- 外した所: `llm_instances`（選択肢・/v1/models・OpenCode 等。`include_missing=True` で登録の画面用に残せる）・`resolve_instance` の auto 候補・swap_scheduler（待っている要求は載せ替えを始めず 409、先読みもしない。`plan_prefetch` も同じ判定）・`local_llm.ensure_ready`/`start_instance`・autostart（Strata・Radiance 系）・他の機械へ知らせるノード状態。
+- 呼ぶと: 名指しは載せようとせず 409「重みのファイルがありません。登録を消すか、ファイルを戻してください」（503 にしない）。通知は「モデルの重みのファイルがありません」を同じモデルで 24 時間に 1 回（「モデルを起動できませんでした」は出さない）。
+- 画面: Models の一覧に「重みが無い」／「ディスクが見えない」の札と理由、ロードの代わりに「登録を消す」（既存の削除の確認へ）。`/models/providers/*/models` の details と `/models/instances` に weights_* を足した。
+- 触らなかった: node_router・addon_runtime の ai/complete（wt-relay-errors の担当）。
+- 試験: backend/tests/test_missing_weights.py（9 件）・test_llm_trace を印の追加に合わせて直した・E2E models-missing-weights.spec.ts（320px・1280px・画面写真を確認）。地図: route_map（llm-direct-local の備考）・ROUTE-MAP・FEATURE-MAP・test-catalog を作り直し、route-verify は新しい不合格 0。
+
+## 2026-12-20 変更を共通・Linux・Mac に分け、両方の OS でリリースする決まりと関門（feat/os-release-rule）
+- 利用者「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」。
+- 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
+- 試験: `tests/test_os_scope.py`。
+- 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
 ## 2026-12-20 使われなくなったオプション機能 playwright-mcp を撤去（chore/drop-playwright-mcp）
 - 利用者「無駄な機能を排除して」。ui-verifier の廃止（v0.438）のあと、Playwright MCP（@playwright/mcp・data/features/playwright-mcp・20MB）は呼ぶ者が無いのに残っていた。
 - 外した物: registry の項目 `playwright-mcp`（毎回の自動更新の npm 問い合わせ・機能の画面の項目も消える）・sandbox の `_tool_dirs` の playwright-mcp と ms-playwright-mcp・provider の ms-playwright-mcp の読み取りマウント・`playwright_browsers` の MCP の部品（mcp_browsers_path・MCP_STORE・MCP_BROWSERS・Component "mcp"）・機能名の「画面確認係・録画」・feature_map の addons・FEATURE-MAP。機能「Playwright のブラウザ」は E2E と Python の 2 つの置き場になった。

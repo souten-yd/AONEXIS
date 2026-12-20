@@ -102,6 +102,15 @@ async def _enforce_load_limit(provider_kind: str, model_id: str) -> None:
         )
 
 
+def _weights_details(item_or_path) -> dict:
+    """行の details へ足す、重みの有無（判定は weights.py の 1 か所）。画面が「重みが無い」と出し、登録の削除へ導く。"""
+    from app.models_mgmt import weights
+
+    marked = weights.annotate({"model_path": item_or_path} if isinstance(item_or_path, str) else dict(item_or_path))
+    return {"weights_missing": marked["weights_missing"], "weights_state": marked["weights_state"],
+            "weights_reason": marked["weights_reason"]}
+
+
 async def list_models(provider_id: str) -> list[dict]:
     provider = await _provider(provider_id)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
@@ -130,6 +139,7 @@ async def list_models(provider_id: str) -> list[dict]:
                     "vision_enabled": bool(config.get("mmproj_path")),
                     "display_name": display_names.apply("llama.cpp", str(config["alias"]), display or str(config["alias"])),
                     "quantization": quant,
+                    **_weights_details(model_path),
                 },
             })
         return result
@@ -155,6 +165,7 @@ async def list_models(provider_id: str) -> list[dict]:
                             "port": item["port"], "base_url": item["base_url"],
                             "display_name": display_names.apply("maya-s", item["alias"], str(item.get("display_name") or model)),
                             "quantization": quant or "Maya-S",
+                            **_weights_details(item),
                             "vision_enabled": bool(item.get("vision")),
                             # エンジンの更新で、このモデルのファイルに新しい版が出た。
                             "update_available": bool(item.get("update_available")),
@@ -184,6 +195,7 @@ async def list_models(provider_id: str) -> list[dict]:
                 "display_name": strata_name(item)[0],
                 "quantization": strata_name(item)[1], "context": item["context"],
                 "vision_enabled": item.get("vision", "on") != "off",
+                **_weights_details(item),
             },
         } for item in await asyncio.to_thread(strata_gateway.list_instances)]
     if provider["provider"] == "radiance" and provider["managed"]:
@@ -208,6 +220,7 @@ async def list_models(provider_id: str) -> list[dict]:
                     "quantization": quant,
                     # The published Qwen3.8-27B containers carry their vision tower.
                     "vision_enabled": True,
+                    **_weights_details(item),
                 },
             }
         return [radiance_row(item) for item in await asyncio.to_thread(radiance.list_instances)]
@@ -229,6 +242,7 @@ async def list_models(provider_id: str) -> list[dict]:
                     "quantization": item.get("quantization") or "MXFP4",
                     # The container is started with --limit-mm-per-prompt.image 0.
                     "vision_enabled": False,
+                    **_weights_details(item),
                 },
             }
         return [sly_row(item) for item in await asyncio.to_thread(sly_radiance.list_instances)]

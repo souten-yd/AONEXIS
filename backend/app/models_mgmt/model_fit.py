@@ -26,6 +26,7 @@ from collections import deque
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.models.model_fit")
 
@@ -47,21 +48,13 @@ BASIS_LABELS = {
 # ---------------------------------------------------------------- この機械
 
 def meminfo() -> dict:
-    """/proc/meminfo の MemTotal・MemAvailable（バイト）。読めなければ 0。"""
-    values = {"total": 0, "available": 0}
-    try:
-        with open("/proc/meminfo", encoding="ascii") as handle:
-            for line in handle:
-                key, _, rest = line.partition(":")
-                if key in ("MemTotal", "MemAvailable"):
-                    values["total" if key == "MemTotal" else "available"] = int(rest.split()[0]) * 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return values
+    """RAM の総量と空き（バイト）。読めなければ 0。"""
+    mem = host.memory()
+    return {"total": mem.total, "available": mem.available} if mem else {"total": 0, "available": 0}
 
 
 def machine() -> dict:
-    """この機械の RAM と最大の GPU の VRAM（バイト）。RAM は /proc/meminfo。"""
+    """この機械の RAM と最大の GPU の VRAM（バイト）。"""
     from app.models_mgmt import strata_memory
 
     mem = meminfo()
