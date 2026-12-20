@@ -102,16 +102,16 @@ for (const width of [320, 1280]) {
     await expect(page.locator("[data-conversation-team]")).toHaveCount(5);              // 別の会話のチームは出さない
     await expect(page.locator('[data-conversation-team="t0000000d"]')).toHaveCount(0);
 
-    // カードの上の「あなたの判断待ち」: 人を待つ 5 種（下書き・質問・取り込み・仕事の停止・リーダー停止）だけ。進行の行は出さない
-    const banner = page.locator("[data-conversation-waiting]");
-    await expect(banner).toContainText("あなたの判断待ち 5 件");
-    for (const kind of ["question", "land", "stuck", "stopped"]) {
-      await expect(banner.locator(`[data-conversation-waiting-item="${kind}"]`)).toHaveCount(1);
-    }
-    await expect(banner).not.toContainText("統合しました");
-    // 選択肢の質問は、カードを開かずその場で答えられる
-    await banner.getByRole("button", { name: "trigram" }).click();
+    // 判断待ちを束ねる箱は置かない（件数は上の行の Nexarch の印だけ）。判断待ちのあるカードが上に並ぶ
+    await expect(page.locator("[data-conversation-waiting]")).toHaveCount(0);
+    const order = await page.locator("[data-conversation-team]").evaluateAll((els) => els.map((e) => e.getAttribute("data-conversation-team")));
+    expect(order.slice(0, 5).sort()).toEqual(["t0000000a", "t0000000b", "t0000000c", "t0000000e", "t0000000f"]);
+    // 選択肢の質問・下書きの「任せる」は、カードを開かずその場で答えられる
+    const quick = page.locator('[data-conversation-team="t0000000b"] [data-team-quick-option]');
+    await expect(quick).toHaveCount(2);
+    await quick.filter({ hasText: "trigram" }).click();
     await expect.poll(() => calls.find((c) => c.url.endsWith("questions/q1/answer"))?.body).toEqual({ answer: "trigram" });
+    await expect(page.locator('[data-conversation-team="t0000000a"] [data-team-quick-start]')).toBeVisible();
 
     // たたんだ行: 札（確認待ち・質問・取り込み待ち・仕事の停止・止まった）＋ 2 行目に最新の 1 行
     await expect(page.locator('[data-conversation-team="t0000000a"]')).toContainText("確認待ち");
@@ -122,6 +122,7 @@ for (const width of [320, 1280]) {
     await expect(page.locator('[data-conversation-team="t0000000f"] [data-team-chip]')).toHaveText("止まった");
     await expect(page.locator("[data-conversation-team-body]")).toHaveCount(0);
     await expect(page.getByText("依頼書の下書きを作りました。")).toBeVisible();
+    await expect(page.getByText("答えました")).toHaveCount(0, { timeout: 8000 });   // トーストは 1 つだけ・消えてから撮る
     await page.screenshot({ path: `test-results/assistant-team-rows-${width}.png`, fullPage: false });
 
     // 下書き: 開く → 読む → 直す → 直した文で任せる
@@ -158,7 +159,8 @@ for (const width of [320, 1280]) {
     expect(calls.find((c) => c.url.endsWith("/close"))).toBeUndefined();
     await done.locator('[data-team-confirm-go="close"]').click();
     await expect.poll(() => calls.some((c) => c.url.endsWith("/close"))).toBe(true);
-    await done.getByRole("button", { name: "直してほしいこと" }).click();
+    await done.locator("[data-team-more]").click();
+    await done.getByRole("menuitem", { name: "直してほしいこと" }).click();
     await expect(page.locator("textarea").last()).toHaveValue(/チーム「画面を直す」（t0000000c）に、続けて直してほしいこと: /);
 
     // 止まった仕事: 指示つきでやり直す・外す（2 段）
@@ -180,7 +182,9 @@ for (const width of [320, 1280]) {
     await expect(stopped).toContainText("担い手が全部上限です");
     await stopped.locator("[data-team-resume]").click();
     await expect.poll(() => calls.some((c) => c.url.endsWith("leader/resume"))).toBe(true);
-    await page.screenshot({ path: `test-results/assistant-team-open-${width}.png`, fullPage: true });
+    await stopped.locator("[data-team-more]").click();
+    await teams.screenshot({ path: `test-results/assistant-team-open-${width}.png` });
+    await page.screenshot({ path: `test-results/assistant-team-open-view-${width}.png` });
   });
 }
 
