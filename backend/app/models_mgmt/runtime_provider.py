@@ -35,7 +35,40 @@ def _trace_args(request: "RuntimeChatRequest") -> dict[str, Any]:
 
 
 class RuntimeProviderError(RuntimeError):
-    """provider固有情報や秘密値を含めない生成エラー。"""
+    """provider固有情報や秘密値を含めない生成エラー。
+
+    上流（ランタイム・ノード）が HTTP の 4xx を返したときは status と upstream（code・message・n_prompt_tokens・n_ctx だけ）を持つ。
+    Add-on へ 502 にまとめず、そのまま渡して判断（分けて再送・待つ）させるため。入力の本文は入れない。"""
+
+    status: int = 0
+    upstream: dict[str, Any] | None = None
+
+    def __init__(self, *args: object, status: int = 0, upstream: dict[str, Any] | None = None, retry_after: str = "") -> None:
+        super().__init__(*args)
+        self.status = status
+        self.upstream = upstream
+        self.retry_after = retry_after
+
+
+def upstream_error_fields(body: Any) -> dict[str, Any]:
+    """上流の OpenAI 形式のエラー本文から、記録・返却してよい項目だけを取り出す（code・message・n_prompt_tokens・n_ctx）。
+    message は 300 字まで。本文（入力の中身）は取り出さない。形が違えば空。"""
+    if not isinstance(body, dict):
+        return {}
+    err = body.get("error")
+    if not isinstance(err, dict):
+        err = body if ("code" in body or "message" in body) else {}
+    out: dict[str, Any] = {}
+    code = err.get("code") or err.get("type")
+    if code:
+        out["code"] = str(code)[:80]
+    if err.get("message"):
+        out["message"] = str(err["message"])[:300]
+    for key in ("n_prompt_tokens", "n_ctx"):
+        value = err.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+    return out
 
 
 class GenerationCancelled(RuntimeProviderError):
@@ -365,7 +398,14 @@ def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str
             detail = str(json.loads(body).get("detail") or "")[:300]
         except (ValueError, AttributeError, TypeError):
             detail = ""
-    return RuntimeProviderError(detail or f"LLM HTTPエラー {status_code}")
+    upstream: dict[str, Any] = {}
+    if 400 <= status_code < 500:
+        try:
+            upstream = upstream_error_fields(json.loads(body))
+        except (ValueError, TypeError):
+            upstream = {}
+    return RuntimeProviderError(detail or upstream.get("message") or f"LLM HTTPエラー {status_code}",
+                                status=status_code if 400 <= status_code < 500 else 0, upstream=upstream or None)
 
 
 class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):

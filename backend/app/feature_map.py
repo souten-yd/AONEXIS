@@ -81,7 +81,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["*ai-commander*.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
     _f("opencode", "OpenCode", "dev", "OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）",
        api=["/opencode"], code=[_B + "integrations/**", _F + "features/opencode/**"],
-       docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "playwright-mcp", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),
+       docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),
     _f("github", "GitHub", "dev", "Git リポジトリの一覧・操作", api=["/gitrepos"],
        code=[_B + "gitrepos/**", _F + "pages/GitHub.tsx"]),
     # ---------------------------------------------------------------- AI
@@ -194,7 +194,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["ui-ux-guidelines.md", "mobile-layout.md", "design-home-redesign.md"]),
     _f("platform-core", "基盤（起動・設定・DB）", "core", "アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI",
        api=["/health", "/meta", "/"],
-       code=[_B + "main.py", _B + "server.py", _B + "bootstrap.py", _B + "cli.py", _B + "config.py", _B + "http_tls.py", _B + "jsonfile.py", _B + "websocket_tasks.py", _B + "__init__.py",
+       code=[_B + "main.py", _B + "server.py", _B + "bootstrap.py", _B + "cli.py", _B + "config.py", _B + "http_tls.py", _B + "jsonfile.py", _B + "platforms/**", _B + "websocket_tasks.py", _B + "__init__.py",
              _B + "models/**", _B + "schemas/__init__.py", _B + "schemas/terminal_automation.py", _B + "schemas/commander.py", _B + "schemas/project_lab.py"],
        docs=["architecture.md", "implementation-plan.md", "PLAN-integrated-knowledge.md", "HANDOFF-ai-commander.md", "research-model-catalog-*.md", "research-models-*.md"]),
     _f("web-egress", "外への取得（Web 収集）", "core", "外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回",

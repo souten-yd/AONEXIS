@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 492 ファイル、5740 テスト（目的の未記入 7 ファイル）
-- E2E: 231 spec、604 テスト
+- backend: 499 ファイル、5781 テスト（目的の未記入 7 ファイル）
+- E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
 
@@ -931,6 +931,16 @@
 - `test_english_choice_never_falls_back_to_a_japanese_engine` — 英語（Parakeet）を選んだら、日本語専用の Haas へは回さない（英語を片仮名の意味の無い文にして送らない）。
 - `test_filter_rejects_segments_without_speech_and_does_not_fall_back` — 入力フィルター（Silero VAD）で声が無いとされた区切りは文字にせず、控えのエンジンにも回さない。
 - `test_auto_ja_en_routes_each_segment_by_detected_language` — 日英自動: 区切りごとに言語を判定し、日本語は Haas、英語は Parakeet に渡す。応答の言語・モデルも判定に従う。
+
+### backend/tests/test_chat_hand_node_models.py
+
+目的: この機械にモデルが無くても、手元のノード（別の機械・別口の推論サーバー）のモデルで会話できること。 目的: (1) 会話のモデルの一覧に、手元のノードだけが持つモデルと「自動」が並ぶこと（名前は配布元と -GGUF を除いた短い形） (2) 「自動」は、この機械に使えるモデルが無いときだけ手元のノードのモデルになること（あるときは今までどおり） (3) 手元でないノード・外れているノードのモデルは、一覧にも「自動」にも出さないこと（外へ黙って送らない） (4) ゲートウェイへ「自動」で送った要求が、そのノードまで届くこと 根拠: 2026-12-20 Mac mini への移行。LLM（Splash）を home_lan のノードとして登録した Mac で、AI アシスタントの一覧が空になり、 「自動」で送ると 404「転送先のモデルが登録されていません」になっていた。 対象: feature:ai-gateway, api:GET /api/v1/workflows/model-choices, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/providers.py 評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。この機械の登録は空に差し替える。
+
+- `test_hand_node_model_is_listed_and_becomes_auto`
+- `test_auto_is_unchanged_when_this_machine_has_a_model`
+- `test_untrusted_or_down_node_is_never_chosen`
+- `test_gateway_auto_request_reaches_the_node`
+- `test_names_are_short`
 
 ### backend/tests/test_chat_local.py
 
@@ -1961,6 +1971,8 @@
 - `test_collect_takes_only_protected_documents`
 - `test_collect_takes_patent_cases`
 - `test_index_rebuilds_when_protected_data_changes`
+- `test_public_fingerprints_keep_only_what_the_index_subtracts` — 公開側は守る側に出る指紋だけ持つ（全部溜めると本体のメモリが 2〜3 GB に膨らむ。2026-12-20 Mac）。結果は全部持つときと同じ。
+- `test_the_first_index_is_built_only_once` — 起動時の裏の作成と最初の要求が重なっても、作るのは 1 回（2 回作るとメモリも待ち時間も倍になる）。
 - `test_gateway_blocks_a_copy_without_any_confidential_mark`
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
@@ -3981,6 +3993,16 @@
 - `test_journal_source_uses_registered_unit_and_cannot_be_deleted`
 - `test_journal_reader_uses_fixed_argv_and_redacts`
 
+### backend/tests/test_macos_service.py
+
+目的: macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
+
+- `test_the_plist_keeps_arguments_and_comes_back_after_a_crash`
+- `test_unsafe_or_incomplete_requests_are_refused`
+- `test_a_periodic_job_is_not_kept_alive`
+- `test_large_logs_are_compressed_and_only_the_newest_generations_stay`
+- `test_the_installer_refuses_bad_options_before_touching_anything` — 取得・作成の前に止まる（HOME を空のフォルダへ向け、何も作られないことで確かめる）。
+
 ### backend/tests/test_maintenance.py
 
 目的: 目的: 定期保守（ヘルス・ログのローテーション・セッションと監査の掃除・sd_notify）が動き、自己状態の API が返ること。 評価: 全保守が成功する。ヘルスチェック、copytruncate のローテーション、期限切れのセッション・監査の削除、ソケット無しの sd_notify、自己状態 API。 対象: feature:self-update, file:backend/app/maintenance
@@ -4198,6 +4220,20 @@
 - `test_mirror_gateway_relays_models_and_chat_stream`
 - `test_relay_forwards_confidential_header`
 
+### backend/tests/test_missing_weights.py
+
+目的: 重みのファイルが消えた登録は、選択肢・auto・先読み・載せ替えから外れる（models_mgmt/weights.py）。 目的: 利用者がディスクを整理して重みを消しても、登録だけが残ると読み込みに失敗して通知が出る。 (1) 重みの有無の判定を weights.py の 1 か所にし、local_llm.list_instances が全ランタイムの登録へ印を付ける、 (2) 重みの無い登録は選択肢（llm_instances・/v1/models）・auto の候補・先読み・載せ替えに入れない、 (3) 名指しで呼ぶと載せようとせず理由つきの 409（503 にしない）、 (4) 通知は同じモデルで 1 回だけ（要求のたびに出さない）、 (5) ディスクそのものが見えない（未マウント）ときも使わないが、登録は消さず理由を分ける、ことを守る。 根拠: 2026-12-20 本番。Radiance の qwen3.8-27b-radiance の重みを整理で消したあと、swap_scheduler は 「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 3 分後に読み込みを試み、スマホへ 「モデルを起動できませんでした」が出た。 対象: feature:models, file:backend/app/models_mgmt/weights.py, file:backend/app/models_mgmt/local_llm.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/swap_scheduler.py
+
+- `test_state_missing_present_unknown_and_unreachable`
+- `test_missing_vs_unreachable_are_distinguished`
+- `test_usable_keeps_loaded_models`
+- `test_list_instances_annotates_every_runtime`
+- `test_auto_skips_missing_weights_and_named_call_is_409_with_one_notice`
+- `test_load_failed_notice_is_replaced_by_weights_notice`
+- `test_prefetch_skips_missing_weights`
+- `test_waiting_ticket_for_missing_weights_gets_409_and_no_swap` — 待っている間に重みが消えた（または消えていた）モデルは、載せ替えを始めず 409 で返す。
+- `test_start_and_ensure_ready_refuse_missing_weights`
+
 ### backend/tests/test_model_catalog_models.py
 
 目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
@@ -4276,7 +4312,7 @@
 - `test_strata_disk_verdict_is_not_a_memory_verdict` — verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。
 - `test_fallback_table_is_used_only_when_runtime_rows_are_unreadable`
 - `test_judgment_split_ram_and_vram`
-- `test_meminfo_reads_proc`
+- `test_meminfo_reads_this_machine`
 - `test_admission_report_finds_impossible_floor`
 
 ### backend/tests/test_model_intake.py
@@ -4893,6 +4929,8 @@
 - `test_probe_reads_full_controldeck_node`
 - `test_probe_still_reads_node_agent_shape`
 - `test_probe_old_node_without_any_status_still_up`
+- `test_probe_reads_ctx_of_v1_models_as_context_length` — 目的: 代理の /v1/models の ctx（約束の名前）が model_info の context_length に入り、Add-on の一覧の context_tokens に出る。
+- `test_merge_v1_context_prefers_status_value`
 
 ### backend/tests/test_node_wake.py
 
@@ -5435,6 +5473,19 @@
 - `test_auto_update_settings_api_accepts_hold_flag`
 - `test_selftest_warns_when_a_rollback_hold_lingers` — 戻した版の保留が 3 日以上続くと診断が警告する（気づかないと本番が古い版のまま残る）。
 
+### backend/tests/test_os_scope.py
+
+目的: 変更の OS の区分（共通・Linux・Mac）と、Release ノートの検査。 目的: どの変更がどの OS に効くかが機械的に決まり、片方の OS を忘れた Release が止まること。 評価: 場所の区分・OS 固有の語の指摘・ノートの不足の指摘が期待どおりであること。 対象: feature:self-update, file:backend/app/maintenance/os_scope.py 根拠: 2026-12-20 利用者「Mac 用・共通用・Linux 用の変更がわかるようにし、リリースも Linux と Mac で」。
+
+- `test_files_are_sorted_by_place`
+- `test_a_change_shows_every_os_it_touches_and_points_out_os_words_in_common_code`
+- `test_moving_os_words_out_of_common_code_is_not_pointed_out`
+- `test_notes_for_both_os_pass`
+- `test_notes_that_forget_an_os_fail`
+- `test_mac_can_only_be_in_preparation_until_it_can_be_installed`
+- `test_notes_cannot_say_no_change_when_there_is_one`
+- `test_no_two_files_differ_only_in_letter_case` — 大文字小文字だけが違う名前を作らない。macOS の標準のディスクは区別せず、RuntimeSettings.tsx と runtimeSettings.ts の
+
 ### backend/tests/test_parallel_slots.py
 
 目的: ローカル LLM の並列のスロット数から調査の同時実行数を決める部分のテスト（LLM・GPU・通信はすべてモック）。 目的: ランタイムの種類・設定の上書き・読めないときの安全側の値を固定し、調査で LLM を呼ぶ処理がスロット由来の本数を超えず、LLM を使わないページ読み取りはスロットに縛られないことを守る。 根拠: 2026-11-23 利用者「並列数が 5 並列なら、1 並列でメインの会話を継続して、あとの 4 並列で調査の要約など。並列数は事前に設定した ものを読み取って。並列 1 の場合は従来通り」。2026-11-15 の実測: Radiance・llama.cpp は並列で伸び、Strata は伸びず、Maya-S は並列で起動しない。
@@ -5643,17 +5694,27 @@
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
 
+### backend/tests/test_platforms.py
+
+目的: OS との窓口（app/platforms）。どの OS でも同じ形で答え、使えない口は例外でなく「無い」を返す。
+
+- `test_the_running_os_is_selected`
+- `test_memory_is_readable_on_supported_systems`
+- `test_a_broken_cpu_clock_does_not_stop_monitoring` — macOS 27 の psutil は cpu_freq で SystemError を投げ、監視の全体が止まっていた（2026-12-20）。
+- `test_services_report_failure_where_there_is_no_manager`
+- `test_linux_runs_systemctl_without_a_shell`
+- `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
+
 ### backend/tests/test_playwright_browsers_feature.py
 
-目的: 機能と拡張: Playwright のブラウザ（3 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。 目的: - E2E（frontend）・本体の Python・Playwright MCP が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う `playwright install` が互いのブラウザを消す。2026-11-23 に MCP で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。 - 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走り、MCP が未導入なら飛ばすこと。実際には走らせない（run はモック）。 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
+目的: 機能と拡張: Playwright のブラウザ（2 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。 目的: - E2E（frontend）・本体の Python が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う `playwright install` が互いのブラウザを消す。2026-11-23 に別の版で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。 - 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走ること（Playwright MCP の部品は 2026-12-20 に廃止）。実際には走らせない（run はモック）。 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
 
-- `test_three_versions_use_separate_stores`
-- `test_sandbox_sees_e2e_and_mcp_stores_read_only`
-- `test_mcp_environment_points_to_its_own_store`
+- `test_two_versions_use_separate_stores`
+- `test_sandbox_sees_only_the_e2e_store_read_only`
+- `test_python_store_path`
 - `test_status_lists_what_is_missing_then_complete`
 - `test_old_revision_counts_as_missing_after_version_bump`
 - `test_install_runs_each_version_into_its_own_store_without_shell`
-- `test_install_skips_mcp_when_not_installed_and_complete_parts`
 - `test_install_failure_is_reported_in_japanese`
 - `test_registry_feature_never_auto_updates_and_installs_through_module`
 - `test_system_packages_status_and_copyable_command`
@@ -6029,6 +6090,15 @@
 - `test_left_column_lines_end_before_right_column_starts`
 - `test_flow_mode_has_no_position_attributes`
 - `test_original_line_rects_do_not_overlap` — 利用者の合格基準（行どうし・段どうしが重ならない）。元の bbox が重ならないので、bbox に収めれば重ならない。
+
+### backend/tests/test_relay_upstream_errors.py
+
+目的: 目的: ノード・ランタイムが返した 4xx（長さ超過 400・混雑 429）を、502 にまとめず code・message つきで Add-on まで渡すこと。 評価: context_length_exceeded は 400 のまま n_prompt_tokens・n_ctx を持つ。429 は Retry-After つき。5xx 相当・形不明は従来どおり 502。入力の本文は返さない。 根拠: 2026-12-20 本番で TaleForge の話者判定が 32 回 502 で断られ、理由が記録に残らず同じ要求を再送し続けた。 対象: feature:addons, feature:llm-gateway, file:backend/app/addon_runtime/ai.py, file:backend/app/models_mgmt/node_router.py
+
+- `test_upstream_error_fields_keeps_only_safe_items`
+- `test_complete_failure_passes_400_with_code`
+- `test_complete_failure_429_has_retry_after_and_others_stay_502`
+- `test_node_relay_keeps_4xx_body_and_retry_after`
 
 ### backend/tests/test_release_assets.py
 
@@ -7287,6 +7357,12 @@
 - `test_external_skills_state_what_they_need` — 実行環境が別に要るものは、導入する前にそれが分かること。
 - `test_the_runtime_config_only_carries_enabled_skills`
 - `test_external_subpaths_exist_in_the_pinned_tree` — 取り出す場所を間違えると、導入そのものが失敗する。
+
+### backend/tests/test_skills_ledger_write_race.py
+
+目的: 技能の台帳の JSON は、同時に書いても落ちない。 目的: 2 つの要求が同じ名前の一時ファイル（ledger-cache.json.tmp）を使い、片方の os.replace が FileNotFoundError で 500 になっていた（2026-12-20 本番）。書き手ごとに一時ファイルを分ける。
+
+- `test_concurrent_writes_do_not_fail_and_leave_no_tmp`
 
 ### backend/tests/test_sly_radiance.py
 
@@ -9137,6 +9213,12 @@
 - Radiance: 長い量子化名が「載る/遅い」の印と重ならない・単位は GiB（${width}px）
 - 同じ名前のカードは作り手・形式・エンジンの副題で見分ける（390px）
 
+### frontend/e2e/models-missing-weights.spec.ts
+
+目的: Models 画面: 重みのファイルが無い登録（weights_missing）の表示。 目的: 重みが消えた登録に「重みが無い」と理由を出し、ロードの代わりに「登録を消す」を出すこと。 ディスクが見えないだけのときは「ディスクが見えない」と出し、消す入口は出さないこと。重みのあるものは今までどおり。 320px で横にはみ出さないこと。 根拠: 2026-12-20 qwen3.8-27b-radiance の重みを整理で消したあと、読み込みに失敗して通知が出た。 */
+
+- 重みが無い登録の表示 (${width}px)
+
 ### frontend/e2e/models-runtime-common.spec.ts
 
 目的: Models の共通ランタイム部品（目録・ファイル登録・設定）の受け入れ E2E。 目的（Nexarch #14 / 2026-11-28、同日補強）: - llama.cpp / Strata / Radiance（Sly 派生を含む）/ Maya が、登録シートで 同じ順番・同じ見出しの共通 3 部品（目録 → ファイル登録 → 設定）を出すこと。 目録の見出しは「目録から取得」へ統一する要求なのでその文言に期待を固定する （docs/PLAN-model-catalog.md「共通の並び」）。レビュー #25 / 2026-11-28 の UI 修正で 旧「目録から取る／探す」と Maya の二重目録は解消済み（緩めずに同じ文言へ固定する）。 - 設定の節が ①モデル ②コンテキストの長さ ③同時に処理する数 ④速さの調整 ⑤起動 の順で、 ⑥エキスパートはエキスパート入のときだけ出ること。5 ランタイムすべてで検査する。 - 取得ジョブの「停止」→「再開」と「取り消し」が API のモックで動くこと （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。 確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから 押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。 - ファイル登録の FilePicker のルートが /data1tb と /data2tb だけであること （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。 - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。 根拠: #11（Radiance・Maya）/#12（Strata・llama.cpp）で共通部品へ寄せた後の確認。 API は page.route で差し替え、本物の設定・外部への取得は一切行わない。目録モックの Radiance も acquire="hf"（supported かつ repo ありという実 API 契約どおり。#19 で実装も hf 化）。 更新: レビュー #25 / 2026-11-28 の要修正。目録の見出し「目録から取得」を維持し、 停止済み（interrupted + can_resume）のジョブにも「取り消し」を出し、破壊操作なので 確認ダイアログ（「取得を取り消す」/「取り消す」）を挟む導線へ追随した。 実行コマンド（この箱では /dev/shm が読み取り専用なので一時 shim を PYTHONPATH に付ける）: env -u CONTROL_DECK_CONFIG PYTHONPATH=<一時 shim> \ PLAYWRIGHT_BROWSERS_PATH=/data1tb/ControlDeck/data/cache/ms-playwright \ ./deck.sh e2e models-runtime-common.spec.ts
@@ -9971,12 +10053,13 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 723・試験 6344・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 438）
-- 対象が消えた試験（統廃合の候補）: 55 件
+- 試験ファイル 731・試験 6386・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
+- 対象が消えた試験（統廃合の候補）: 56 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -10034,13 +10117,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 27 | 19 |
+| `addons` | 28 | 19 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 12 |
+| `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 58 |
+| `auth-access` | 16 | 60 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -10049,10 +10132,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 68 |
-| `llm-gateway` | 6 | 11 |
+| `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 117 |
+| `models` | 20 | 120 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10061,15 +10144,15 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 4 | 110 |
+| `self-update` | 6 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
-| `skills` | 1 | 8 |
+| `skills` | 1 | 9 |
 | `speech` | 1 | 8 |
-| `system` | 4 | 12 |
+| `system` | 4 | 13 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 65 |
+| `workflows` | 35 | 66 |
 
 試験の無い機能: `memory`
 
@@ -10077,6 +10160,7 @@
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
+- 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
@@ -10084,5 +10168,4 @@
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
-- 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 

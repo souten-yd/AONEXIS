@@ -22,7 +22,7 @@ import {
   buildSaveBody, coerceField, contextLimit, dictToText, displayValue, fieldPresets,
   invalidateRuntimeQueries, isFieldVisible, mergeSettingValues, sectionFields, sectionLabels,
   textToDict, useRuntimeCapabilities, type SettingValues,
-} from "./runtimeSettings";
+} from "./runtimeSettingValues";
 import type { CapabilityField } from "../../api/models";
 
 export interface RuntimeSettingsProps {

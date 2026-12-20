@@ -121,12 +121,22 @@ def _list_instances(*, runtime: str = "", role: str = "", without_llama: bool = 
             items += _container_instances(container)
     if role:
         items = [item for item in items if str(item.get("role", "llm")) == role]
+    from app.models_mgmt import weights
+
+    for item in items:
+        weights.annotate(item)     # 重みの有無の判定はここ 1 か所（選ぶ側は印を読むだけ）
     return items
 
 
-def llm_instances(*, runtime: str = "", without_llama: bool = False) -> list[dict]:
-    """チャットに使える LLM だけ（embedding/reranker を除く）。"""
-    return list_instances(runtime=runtime, role="llm", without_llama=without_llama)
+def llm_instances(*, runtime: str = "", without_llama: bool = False, include_missing: bool = False) -> list[dict]:
+    """チャットに使える LLM だけ（embedding/reranker を除く）。
+
+    重みのファイルが無い登録は選択肢に入れない（include_missing=True で含める。登録の一覧・削除の画面用）。
+    """
+    from app.models_mgmt import weights
+
+    items = list_instances(runtime=runtime, role="llm", without_llama=without_llama)
+    return items if include_missing else [item for item in items if weights.usable(item)]
 
 
 def find(alias: str) -> dict | None:
@@ -201,6 +211,10 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
     item = await asyncio.to_thread(find, alias)
     if item is None:
         return False
+    from app.models_mgmt import weights
+
+    if not weights.usable(item):
+        return False            # 重みのファイルが無い。載せようとしない（失敗の通知は gateway が 1 回だけ出す）
     if not item.get("loaded"):
         from app.models_mgmt import node_only
 
@@ -258,6 +272,10 @@ def start_instance(alias: str) -> tuple[bool, str]:
     item = find(alias)
     if item is None:
         return False, f"モデル設定が見つかりません: {alias}"
+    from app.models_mgmt import weights
+
+    if not weights.usable(item):
+        return False, str(item.get("weights_reason") or weights.MISSING_MESSAGE)
     return module_for(str(item["runtime"])).start_instance(alias)
 
 

@@ -13,7 +13,7 @@ import { useToasts } from "../../stores";
 import { useExpert } from "../commander/TeamRoles";
 import { api } from "../../api/client";
 import { getRuntimeCatalog, inspectRegisterPath, type RegisterInspect } from "../../api/models";
-import { invalidateRuntimeQueries } from "./runtimeSettings";
+import { invalidateRuntimeQueries } from "./runtimeSettingValues";
 
 /** ルート一覧だけは 2 つに統一した API から。一覧・作成は files API（path 検証つき）。 */
 export const MODEL_FILE_PICKER_SOURCE: FilePickerSource = {

@@ -40,12 +40,33 @@ def _docs(shard: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _embedded(conn) -> dict[int, dict[str | None, int]]:
+    """文書ごとの断片の数を、埋め込みのモデル別（無ければ None）に数える。文書ごとに DB を開かず 1 回で済ませる。"""
+    out: dict[int, dict[str | None, int]] = {}
+    for doc_id, model, count in conn.execute("SELECT c.doc_id, v.model, COUNT(*) FROM chunks c "
+                                             "LEFT JOIN vectors v ON v.chunk_id=c.id GROUP BY c.doc_id, v.model"):
+        out.setdefault(doc_id, {})[model] = count
+    return out
+
+
 def plan() -> dict:
     from app.workflows import rag
 
     retag, reembed, reingest, describe = [], [], [], []
+    models: dict[str, str] = {}              # コレクションごとの設定は 1 回だけ読む
     for shard in store.SHARDS:
-        for d in _docs(shard):
+        docs = _docs(shard)
+        if not docs:
+            continue
+        conn = store.connect(shard)
+        try:
+            embedded = _embedded(conn)
+            originals = {r[0] for r in conn.execute(
+                "SELECT a.doc_id FROM document_assets a JOIN blobs b ON b.sha256=a.sha256 "
+                "WHERE a.role='original' AND b.mime='application/pdf'")}
+        finally:
+            conn.close()
+        for d in docs:
             ref = f"{shard}:{d['id']}"
             if d["basis"] == "source_fact" and ANSWER_TITLE.match(d["title"] or ""):
                 retag.append(ref)
@@ -53,21 +74,15 @@ def plan() -> dict:
             pdf = meta.get("pdf") or {}
             if pdf.get("figure_pages") and not pdf.get("figures_described") and intake.effective_policy(d)["ai_use"] != "prohibited":
                 describe.append(ref)
-            if d["ckind"] in ("patent", "generic") and "pdf" not in meta:
-                doc = documents.get_document(ref)
-                if any(a["role"] == "original" and a.get("mime") == "application/pdf" for a in doc["assets"]):
-                    reingest.append(ref)
-                    continue
-            if intake.effective_policy(d)["ai_use"] == "prohibited":
+            if d["ckind"] in ("patent", "generic") and "pdf" not in meta and d["id"] in originals:
+                reingest.append(ref)
                 continue
-            model = rag.get_config(d["collection"])["embed_model"]
-            conn = store.connect(shard)
-            try:
-                row = conn.execute("SELECT COUNT(*), SUM(CASE WHEN v.model=? THEN 1 ELSE 0 END) FROM chunks c "
-                                   "LEFT JOIN vectors v ON v.chunk_id=c.id WHERE c.doc_id=?", (model, d["id"])).fetchone()
-            finally:
-                conn.close()
-            if row[0] and (row[1] or 0) < row[0]:
+            counts = embedded.get(d["id"])
+            if not counts:
+                continue
+            if d["collection"] not in models:
+                models[d["collection"]] = rag.get_config(d["collection"])["embed_model"]
+            if counts.get(models[d["collection"]], 0) < sum(counts.values()) and intake.effective_policy(d)["ai_use"] != "prohibited":
                 reembed.append(ref)
     return {"retag_ai_answers": retag, "reembed": reembed, "reingest_pdf": reingest, "describe_figures": describe}
 

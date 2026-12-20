@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.platforms import host
+
 OPS_STATUS_TOOL = "control_deck.ops_status"
 OPS_HEALTH_TOOL = "control_deck.ops_health"
 OPS_LOGS_TOOL = "control_deck.ops_logs"
@@ -319,14 +321,10 @@ def resources(arguments: dict[str, Any]) -> dict:
     from app.diagnostics import procstats
 
     load = os.getloadavg()
-    memory: dict[str, float] = {}
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            key, _, rest = line.partition(":")
-            if key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
-                memory[key] = round(int(rest.split()[0]) / 1024 / 1024, 2)     # GiB
-    except (OSError, ValueError):
-        pass
+    mem = host.memory()
+    memory = {key: round(value / 1024 ** 3, 2) for key, value in (     # GiB
+        ("MemTotal", mem.total), ("MemAvailable", mem.available),
+        ("SwapTotal", mem.swap_total), ("SwapFree", mem.swap_free))} if mem else {}
     gpu = _gpu()
     return {"cpus": os.cpu_count(), "load_avg": [round(v, 2) for v in load], "memory_gib": memory,
             "disks": procstats.mount_free(["/", str(data_dir()), str(_repo())]), "gpu": gpu}

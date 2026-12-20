@@ -33,7 +33,7 @@ import { deleteLlamaInstance, duplicateLlamaInstance, listLlamaEndpoints, reorde
 import { RuntimeCatalog } from "../features/models/RuntimeCatalog";
 import { RuntimeRegisterFromFile } from "../features/models/RuntimeRegisterFromFile";
 import { RuntimeSettings } from "../features/models/RuntimeSettings";
-import { applyInspectValues, nextPort, type SettingValues } from "../features/models/runtimeSettings";
+import { applyInspectValues, nextPort, type SettingValues } from "../features/models/runtimeSettingValues";
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
 
 interface Model {
@@ -61,6 +61,10 @@ interface Model {
   update_available?: boolean;
   setup_id?: string;
   folder?: string;
+  /** 重みのファイルが無い（整理で消えた）・保存先のディスクが見えない。載せられない。 */
+  weights_missing?: boolean;
+  weights_state?: string;
+  weights_reason?: string;
 }
 
 import {
@@ -308,6 +312,9 @@ export default function ModelsPage() {
             update_gb: typeof m.details.update_gb === "number" ? m.details.update_gb : undefined,
             setup_id: typeof m.details.setup_id === "string" ? m.details.setup_id : undefined,
             folder: typeof m.details.folder === "string" ? m.details.folder : undefined,
+            weights_missing: m.details.weights_missing === true && !m.loaded,
+            weights_state: typeof m.details.weights_state === "string" ? m.details.weights_state : undefined,
+            weights_reason: typeof m.details.weights_reason === "string" ? m.details.weights_reason : undefined,
           }));
         } catch {
           // 片方が未導入でも、もう片方の一覧は出す。
@@ -530,6 +537,12 @@ export default function ModelsPage() {
                         別の機械だけ
                       </span>
                     )}
+                    {m.weights_missing && (
+                      <span data-weights-missing-badge title={m.weights_reason}
+                        className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/60 dark:text-red-300">
+                        {m.weights_state === "unreachable" ? "ディスクが見えない" : "重みが無い"}
+                      </span>
+                    )}
                     {m.update_available && (
                       <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                         新しい版あり
@@ -547,6 +560,9 @@ export default function ModelsPage() {
                       </span>
                     )}
                   </p>
+                  {m.weights_missing && (
+                    <p data-weights-missing-reason className="mt-0.5 text-xs leading-4 text-red-600 dark:text-red-400">{m.weights_reason}</p>
+                  )}
                   <p className="num mt-0.5 line-clamp-2 text-xs leading-4 text-zinc-500 sm:truncate">
                     {/* どのランタイムでも「ランタイム · 量子化 · サイズ」の順にそろえる。 */}
                     {[runtime === "llama.cpp" && m.backend_label ? `llama.cpp（${m.backend_label.replace(/（.*?）|\(.*?\)/g, "").trim()}）` : runtime ? RUNTIME_LABEL[runtime] : "",
@@ -557,7 +573,15 @@ export default function ModelsPage() {
                 {can("workflows.edit") && (
                   <>
                     {/* 携帯は記号だけ、広い画面は記号＋文字（Apps の起動・停止と同じ形）。 */}
-                    {(() => {
+                    {m.weights_missing ? (
+                      // 重みが無いものは載せられない。ロードの代わりに、登録を消す入口を出す（ディスクが見えないだけのときは出さない）
+                      m.weights_state !== "unreachable" && (
+                        <button data-weights-missing-delete onClick={() => setLocalDeleting({ alias: id, runtime: runtime ?? "llama.cpp" })}
+                          className="cd-icon-button flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-300">
+                          登録を消す
+                        </button>
+                      )
+                    ) : (() => {
                       const label = acting === id ? (m.loaded ? "停止中..." : "ロード中...") : (m.loaded ? "アンロード" : "ロード");
                       return (
                         <button disabled={acting === id} aria-label={label} title={label}

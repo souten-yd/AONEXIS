@@ -1,19 +1,19 @@
 """Playwright のブラウザ（機能と拡張の項目「Playwright のブラウザ」）。
 
-3 つの版の Playwright がそれぞれ別のブラウザの置き場を使う（2026-11-23 の事故: 同じ置き場を共有していたとき、
-Playwright MCP（playwright-core 1.66）で `install ffmpeg` したら、その版が知らない版のブラウザ（E2E の chromium-1228 など）が
+2 つの版の Playwright がそれぞれ別のブラウザの置き場を使う（2026-11-23 の事故: 同じ置き場を共有していたとき、
+別の版（Playwright MCP の playwright-core 1.66）で `install ffmpeg` したら、その版が知らない版のブラウザ（E2E の chromium-1228 など）が
 片付けられて、E2E が動かなくなった。`playwright install` は自分の版が知らない版のブラウザを消す）。
 
 | 用途 | 版 | 置き場（data/cache/ 以下） | 入れるもの |
 |---|---|---|---|
 | E2E（`./deck.sh e2e`・箱の E2E） | frontend の @playwright/test | ms-playwright | chromium・chromium-headless-shell・webkit・ffmpeg |
 | Workflow のブラウザ操作ノード | 本体の venv の playwright | ms-playwright-py | chromium |
-| Playwright MCP（箱の画面確認係・録画） | data/features/playwright-mcp の playwright-core | ms-playwright-mcp | ffmpeg（録画用） |
 
-4 つ目: 箱の Python 用（機能「箱の Python の Playwright」。末尾の box_* 関数。data/tools/box-playwright 一式）。
+3 つ目: 箱の Python 用（機能「箱の Python の Playwright」。末尾の box_* 関数。data/tools/box-playwright 一式）。
 箱（OpenCode の作業場・CLI の箱）はネットワークが無く、ホストの venv も見えないので、版固定・sha256 固定の wheel とブラウザを
 `egress` 経由で取得して専用の置き場へ展開し、読み取り専用でマウントする。E2E の置き場（ms-playwright）には触れない。
 
+（Playwright MCP とその置き場 ms-playwright-mcp は 2026-12-20 に廃止。置き場が残っていても何も読まない・消さない。）
 導入は利用者が機能と拡張で押したときだけ走る（外部から取得するので自動では走らせない）。
 状態は「置き場の中身」と「それぞれの版が求める revision（browsers.json）」を比べて決める。
 """
@@ -31,13 +31,11 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 E2E_BROWSERS = ("chromium", "chromium-headless-shell", "webkit", "ffmpeg")
 PY_BROWSERS = ("chromium",)
-MCP_BROWSERS = ("ffmpeg",)
 
 E2E_STORE = "ms-playwright"
 PY_STORE = "ms-playwright-py"
-MCP_STORE = "ms-playwright-mcp"
 
-FEATURE_NAME = "Playwright のブラウザ（画面の試験・画面確認係・録画）"
+FEATURE_NAME = "Playwright のブラウザ（画面の試験・Workflow）"
 GUIDE = f"設定 → 機能と拡張 → {FEATURE_NAME} を導入してください"
 
 
@@ -58,11 +56,6 @@ def store_path(store: str, data: Path | None = None) -> Path:
 def python_browsers_path() -> Path:
     """本体の Python の playwright（Workflow のブラウザ操作）が使う置き場。"""
     return store_path(PY_STORE)
-
-
-def mcp_browsers_path() -> Path:
-    """Playwright MCP が使う置き場（箱から読み取り専用で見える）。"""
-    return store_path(MCP_STORE)
 
 
 @dataclass(frozen=True)
@@ -93,7 +86,6 @@ def components(data: Path | None = None, *, repo_root: Path | None = None,
     root = repo_root or REPO_ROOT
     node = shutil.which("node") or "node"
     frontend = root / "frontend" / "node_modules" / "playwright-core"
-    mcp = (data if data is not None else _data()).resolve() / "features" / "playwright-mcp" / "node_modules" / "playwright-core"
     driver = _python_driver() if python_driver == "auto" else python_driver
 
     def node_core(core: Path, names: tuple[str, ...]) -> tuple[Path | None, Path | None, tuple[str, ...]]:
@@ -102,14 +94,11 @@ def components(data: Path | None = None, *, repo_root: Path | None = None,
         return None, None, ()
 
     e2e_core, e2e_json, e2e_argv = node_core(frontend, E2E_BROWSERS)
-    mcp_core, mcp_json, mcp_argv = node_core(mcp, MCP_BROWSERS)
     py_json = driver / "browsers.json" if driver and (driver / "browsers.json").is_file() else None
     return [
         Component("e2e", "画面の試験（E2E）", store_path(E2E_STORE, data), E2E_BROWSERS, e2e_core, e2e_json, e2e_argv),
         Component("python", "Workflow のブラウザ操作", store_path(PY_STORE, data), PY_BROWSERS, None, py_json,
                   (sys.executable, "-m", "playwright", "install", *PY_BROWSERS) if py_json else ()),
-        Component("mcp", "画面確認係の録画（Playwright MCP）", store_path(MCP_STORE, data), MCP_BROWSERS, mcp_core, mcp_json,
-                  mcp_argv),
     ]
 
 
@@ -129,7 +118,7 @@ def _present(store: Path, name: str, revision: str) -> bool:
 
 
 def component_status(component: Component) -> dict:
-    """applicable=False: その版が入っていない（frontend の依存・MCP・Python の playwright が無い）ので飛ばす。"""
+    """applicable=False: その版が入っていない（frontend の依存・Python の playwright が無い）ので飛ばす。"""
     required = _required(component)
     applicable = bool(required) and bool(component.argv)
     present = [f"{n}-{r}" for n, r in required.items() if _present(component.store, n, r)]
@@ -204,7 +193,7 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------- 箱の Python の Playwright（機能 box-playwright）
 #
 # 目的: 箱の中の `python3` で `from playwright.sync_api import sync_playwright` ができ、ローカルの HTML を撮れること
-# （Papercraft の capture.py など）。画面確認 ui-verify は Node の Playwright MCP で、箱の Python からは import できない。
+# （Papercraft の capture.py など）。
 # 置き場: data/tools/box-playwright/{site-packages, browsers, state.json}。ここ全体を箱へ読み取り専用で見せ、
 # PYTHONPATH=site-packages を渡す（PLAYWRIGHT_BROWSERS_PATH は sitecustomize.py が Python のプロセスの中だけで browsers へ向けるので、
 # 箱の中の node の E2E が使う ms-playwright とは混ざらない）。`playwright install` は走らせない（他の版のブラウザを消すため）。

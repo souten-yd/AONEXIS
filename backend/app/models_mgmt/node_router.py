@@ -335,6 +335,26 @@ def _error_chunk(reason: str) -> bytes:
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
 
 
+def _client_error_response(node: dict, status: int, body: Any, headers: Any) -> JSONResponse:
+    """ノードが返した 4xx を、そのまま（code・message つき）呼び手へ返す。本文（入力）は記録しない。
+    429（busy でない）は Retry-After つきの「混んでいる」: ノードの値を引き継ぎ、無ければ 5 秒。数え方の食い違いを後で見られるよう、
+    ノードの枠の数と ControlDeck が送っている数を記録に残す。"""
+    from app.models_mgmt.runtime_provider import upstream_error_fields
+
+    fields = upstream_error_fields(body)
+    out_headers: dict[str, str] = {}
+    if status == 429:
+        out_headers["Retry-After"] = str((headers.get("retry-after") if hasattr(headers, "get") else None) or "5")
+        st = nodes.state(node["id"])
+        logger.warning("推論ノード %s が 429（混んでいる）: code=%s 枠=%s 送っている数=%s ノード側の使用中=%s",
+                       node["id"], fields.get("code"), nodes.slots_total(node), st.inflight, st.slots_busy_remote)
+    else:
+        logger.warning("推論ノード %s が %s を返しました: code=%s n_prompt_tokens=%s n_ctx=%s message=%s", node["id"], status,
+                       fields.get("code"), fields.get("n_prompt_tokens"), fields.get("n_ctx"), str(fields.get("message") or "")[:200])
+    content = body if body is not None else {"error": {"message": "ノードがエラーを返しました", "code": "upstream_busy" if status == 429 else "upstream_error"}}
+    return JSONResponse(status_code=status, content=content, headers=out_headers or None)
+
+
 async def _relay(node: dict, payload: dict):
     """1 つのノードへ中継する。使えなければ _Retry（クライアントへ何も送る前）。"""
     managed = bool(node.get("provider"))
@@ -385,6 +405,8 @@ async def _relay(node: dict, payload: dict):
                 nodes.report_failure(node, f"HTTP {response.status_code}")
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, response.status_code)
+            if 400 <= response.status_code < 500:
+                return _client_error_response(node, response.status_code, body, response.headers)
             if body is None:
                 raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
             return JSONResponse(status_code=response.status_code, content=body)
@@ -405,8 +427,7 @@ async def _relay(node: dict, payload: dict):
                 nodes.report_failure(node, f"HTTP {upstream.status_code}")
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, upstream.status_code)
-            return JSONResponse(status_code=upstream.status_code,
-                                content=body if body is not None else {"error": {"message": "ノードがエラーを返しました"}})
+            return _client_error_response(node, upstream.status_code, body, upstream.headers)
         iterator = upstream.aiter_bytes().__aiter__()
         try:
             first = await iterator.__anext__()          # 最初の 1 塊まではクライアントへ何も送らない（ここまでなら振り直せる）

@@ -632,6 +632,27 @@ def report_success(node: dict, ms: float, status: int = 200) -> None:
         st.fails, st.healthy, st.cooldown_until = 0, True, 0.0
 
 
+def _merge_v1_context(model_info: list | None, v1_data: list) -> list | None:
+    """/v1/models の各項目の ctx（代理の約束の名前）を model_info の context_length へ読み替える（読み替えはここだけ）。
+    /status の models が context_length を持てばそれが先。0・欠けは「分からない」のまま入れない。"""
+    ctx_by_id: dict[str, int] = {}
+    for item in v1_data:
+        ctx = item.get("ctx") if isinstance(item, dict) else None
+        if item.get("id") and isinstance(ctx, (int, float)) and not isinstance(ctx, bool) and ctx > 0:
+            ctx_by_id[str(item["id"])] = int(ctx)
+    if not ctx_by_id:
+        return model_info
+    rows = [dict(r) for r in model_info if isinstance(r, dict)] if model_info else []
+    known = {r.get("id"): r for r in rows}
+    for mid, ctx in ctx_by_id.items():
+        row = known.get(mid)
+        if row is None:
+            rows.append({"id": mid, "context_length": ctx})
+        elif not isinstance(row.get("context_length"), (int, float)):
+            row["context_length"] = ctx
+    return rows
+
+
 def parse_status(body: Any) -> dict:
     """ノードの代理の /health・/status の本文（busy・reason・gpu・vram・models・slots）を読む。形が違えば空。"""
     if not isinstance(body, dict):
@@ -856,7 +877,7 @@ async def probe(node: dict) -> dict:
                 st.slots_busy_remote = int(parsed["slots_in_use"])
             st.gpu, st.vram = parsed.get("gpu"), parsed.get("vram")
             st.info = parsed.get("info")
-            st.model_info = parsed["models"] if isinstance(parsed.get("models"), list) else None
+            st.model_info = _merge_v1_context(parsed["models"] if isinstance(parsed.get("models"), list) else None, m_body["data"])
             st.loaded = parsed.get("loaded")
             st.fetch = parsed.get("fetch")
             st.switching = bool(parsed.get("busy_switching"))
@@ -1019,6 +1040,12 @@ def hand_serves(model: str) -> bool:
     """このモデル名が手元のノードにあり、手元でないノードには無いとき True（取り違えを断つ: 同じ名前が外のノードにもあれば False）。"""
     serving = nodes_serving(model)
     return bool(serving) and all(is_hand(n) for n in serving)
+
+
+def hand_models() -> list[str]:
+    """いま使える手元のノードだけが持つモデル（登録順・重なりなし）。会話の一覧と「自動」の最後の候補に使う。"""
+    names = (str(m) for n in list_nodes() if is_hand(n) and is_available(n) for m in n.get("models") or [])
+    return [m for m in dict.fromkeys(names) if hand_serves(m)]
 
 
 # ---- 画面・API 向けの形と空き枠 ----

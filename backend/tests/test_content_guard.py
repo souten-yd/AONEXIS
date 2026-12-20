@@ -130,6 +130,36 @@ def test_index_rebuilds_when_protected_data_changes(knowledge):
     assert cg.inspect(_request(_japanese(32, 500)), cg._index)[0] >= cg.K
 
 
+def test_public_fingerprints_keep_only_what_the_index_subtracts(knowledge):
+    """公開側は守る側に出る指紋だけ持つ（全部溜めると本体のメモリが 2〜3 GB に膨らむ。2026-12-20 Mac）。結果は全部持つときと同じ。"""
+    import numpy as np
+
+    shared, own = _japanese(71, 400), _japanese(72, 400)
+    _add("general", "papers", shared + _japanese(73, 400), sensitivity="public")
+    items = [("patents:1", shared + own)]
+    everything = np.unique(cg.fingerprint(shared + _japanese(73, 400)))
+    kept = cg.public_fingerprints(cg.fingerprint(shared + own))
+    assert 0 < len(kept) < len(everything)
+    full, lean = cg.build_index(items, everything), cg.build_index(items, cg.public_fingerprints)
+    assert len(full.hashes) and np.array_equal(full.hashes, lean.hashes)
+    assert not len(cg.public_fingerprints(np.empty(0, dtype=np.uint64)))
+
+
+def test_the_first_index_is_built_only_once(knowledge, monkeypatch):
+    """起動時の裏の作成と最初の要求が重なっても、作るのは 1 回（2 回作るとメモリも待ち時間も倍になる）。"""
+    import threading
+    import time
+
+    real, calls = cg.rebuild, []
+    monkeypatch.setattr(cg, "rebuild", lambda: (calls.append(1), time.sleep(0.2), real())[-1])
+    cg.reset()
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(cg._build_first())) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(calls) == 1 and len(got) == 4 and all(index is got[0] for index in got)
+
+
 # ---- ゲートウェイ（印なし・cloud:）----
 
 @pytest.fixture

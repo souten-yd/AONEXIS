@@ -76,19 +76,8 @@ FEATURES: dict[str, dict] = {
         "summary": "計画→テスト駆動→実装→レビューの進め方をスキルとして使う。使うかどうかは OpenCode の設定で選ぶ",
         "requires": "opencode-v2",
     },
-    # OpenCode v2 に足す MCP サーバー。プラグインと同じく管理領域へ npm で版固定して入れ、
-    # 使う作業（UI 検証など）を選んだ session にだけ、専用の子エージェントの道具として載せる。
+    # OpenCode v2 に足す MCP サーバー。プラグインと同じく管理領域へ npm で版固定して入れる。
     # 主の会話には載せない（道具の説明だけで数万トークンを使うため）。
-    "playwright-mcp": {
-        "name": "Playwright MCP（UI 検証）",
-        "kind": "opencode-mcp",
-        "package": "@playwright/mcp@0.0.84",
-        "latest_package": "@playwright/mcp@latest",
-        "module": "@playwright/mcp",
-        "route_gated": False,
-        "summary": "AI が開発中の画面を実際のブラウザ（このPCの Chrome）で開き、幅を変えて操作・撮影する。OpenCode の「UI 検証」で使う",
-        "requires": "opencode-v2",
-    },
     # 版に合った公式文書を引く（精密調査）。問い合わせは外部（context7.com）へ出るので、
     # 導入しても OpenCode の設定で明示的にオンにするまで session には載せない。
     "context7-mcp": {
@@ -178,15 +167,15 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "このPCで動くメタ検索エンジン。Deep Research・Workflow の Web 検索が使い、検索の時だけ起動する。起動・停止は Apps",
     },
-    # Playwright のブラウザ。3 つの版（E2E・本体の Python・Playwright MCP）が別々の置き場を使う（app/features/playwright_browsers.py）。
+    # Playwright のブラウザ。2 つの版（E2E・本体の Python）が別々の置き場を使う（app/features/playwright_browsers.py）。
     # 外部から取得するので、導入は利用者のボタン操作のときだけ（自動更新にも入れない）。
     "playwright-browsers": {
-        "name": "Playwright のブラウザ（画面の試験・画面確認係・録画）",
+        "name": "Playwright のブラウザ（画面の試験・Workflow）",
         "kind": "playwright-browsers",
         "category": "search",
         "route_gated": False,
-        "summary": "画面の試験（./deck.sh e2e）、Workflow のブラウザ操作、画面確認係の録画で使うブラウザ。版ごとに別の置き場（data/cache/ms-playwright・"
-                   "ms-playwright-py・ms-playwright-mcp）へ入れ、互いを消さない。全部で約 1GB（chromium・webkit など）",
+        "summary": "画面の試験（./deck.sh e2e）と Workflow のブラウザ操作で使うブラウザ。版ごとに別の置き場（data/cache/ms-playwright・"
+                   "ms-playwright-py）へ入れ、互いを消さない。全部で約 1GB（chromium・webkit など）",
     },
     # 箱（OpenCode の作業場・箱の Claude・Codex）の Python から import playwright できるようにする（app/features/playwright_browsers.py の末尾）。
     # 外部（PyPI・Playwright の配布元）から版・sha256 固定で取得するので、導入・更新は利用者のボタン操作のときだけ（自動更新にも入れない）。
@@ -197,7 +186,7 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "箱の中の python3 で `from playwright.sync_api import sync_playwright` を使えるようにする（ローカルの HTML の撮影など）。"
                    "版・sha256 固定の wheel とヘッドレスのブラウザを data/tools/box-playwright へ入れ、箱へ読み取り専用で渡す（取得は約 170MB・展開後は約 400MB）。"
-                   "画面確認 ui-verify（Node の Playwright MCP）とは別で、E2E のブラウザには触れない",
+                   "画面の機械検査（control_deck.ui_check）とは別で、E2E のブラウザには触れない",
     },
     # Android SDK（コマンドライン）。OpenCode の箱で Android アプリのビルド・adb・fastboot を使うための管理領域の道具。
     # 外部（Google の公式）から取得するので、導入は利用者のボタン操作（ライセンスへの同意つき）のときだけ（自動更新にも入れない）。
@@ -1116,7 +1105,7 @@ def _install_playwright_browsers() -> dict:
     from app.features import playwright_browsers
 
     if not playwright_browsers.overview()["available"]:
-        raise FeatureError("入れる先の Playwright が見つかりません（画面の依存・本体の playwright・Playwright MCP のどれも未導入）")
+        raise FeatureError("入れる先の Playwright が見つかりません（画面の依存・本体の playwright のどちらも未導入）")
     try:
         playwright_browsers.install_missing()
     except playwright_browsers.PlaywrightBrowsersError as exc:

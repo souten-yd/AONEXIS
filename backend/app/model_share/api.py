@@ -22,6 +22,7 @@ from app.audit import service as audit
 from app.config import ModelShareConfig
 from app.database import get_db
 from app.models import User
+from app.platforms import host
 from app.security.deps import require_permission
 
 from . import policy, settings
@@ -48,7 +49,7 @@ class FolderBody(BaseModel):
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+    return host.service(*args)
 
 
 def unit_installed() -> bool:

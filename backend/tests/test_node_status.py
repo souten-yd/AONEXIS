@@ -102,7 +102,7 @@ class FakeNode:
             def do_GET(self):  # noqa: N802
                 outer.paths.append(self.path)
                 if self.path == "/v1/models":
-                    return self._json(200, {"data": [{"id": "chat-a"}]})
+                    return self._json(200, {"data": [{"id": "chat-a", "ctx": 131072}]})
                 if self.path == "/v1/node" and outer.full:
                     return self._json(200, {"schema": "controldeck-node/1", "node": {"name": "pc", "os": "linux", "version": "abc", "kind": "controldeck", "roles": ["chat"]},
                                             "busy": False, "reason": None,
@@ -174,3 +174,24 @@ def test_probe_old_node_without_any_status_still_up(fresh_nodes):
     fake.full = None                                                  # 全部 404（/v1/models 以外）
     result, view = _probe(fake)
     assert result["ok"] and view["gpu"] is None and view["info"] is None and view["status"] == "up"
+
+
+def test_probe_reads_ctx_of_v1_models_as_context_length(fresh_nodes):
+    """目的: 代理の /v1/models の ctx（約束の名前）が model_info の context_length に入り、Add-on の一覧の context_tokens に出る。
+    根拠: 2026-12-20 本番のゲーム PC の qwen4-radiance-iq6r が context_tokens None で TaleForge へ渡った（/status の models は ctx を持たない）。"""
+    from app.models_mgmt import ai_gateway
+
+    fake = FakeNode(full=False)
+    fresh_nodes.append(fake)
+    _, view = _probe(fake)
+    by_id = {m["id"]: m for m in view["model_info"]}
+    assert by_id["chat-a"]["context_length"] == 131072
+    node = nodes.list_nodes()[0]
+    assert ai_gateway._node_context(node, "chat-a") == 131072
+    assert ai_gateway._node_context(node, "none") is None
+
+
+def test_merge_v1_context_prefers_status_value():
+    assert nodes._merge_v1_context([{"id": "a", "context_length": 4096}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 4096}]
+    assert nodes._merge_v1_context([{"id": "a", "context_length": None}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 999}]
+    assert nodes._merge_v1_context(None, [{"id": "a"}, {"id": "b", "ctx": True}, {"id": "c", "ctx": 0}]) is None

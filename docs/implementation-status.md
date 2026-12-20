@@ -1,5 +1,41 @@
 # 実装状況
 
+## 2026-12-20 [Mac] 導入の仕組みとログの上限（feat/mac-installer）
+- 利用者「まだないものを作って」。導入の入口 `deploy/macos/install.sh`（更新・取り外しも同じ命令）、起動 `run-web.sh`、ログの上限 `rotate-logs.sh`（20MB ごとに圧縮して 5 世代。1 時間ごと）。
+- 管理者権限・Homebrew・シェルの設定の変更は要らない。導入先の外に置くのは launchd の設定 3 つだけ。uv と Node.js は版と SHA-256 を固定し、合わなければ使わずに止まる。
+- 実機（Mac mini M6・macOS 27.0）: 空白を含む名前の空のフォルダへ導入 59 秒、管理者の作成・ログイン・画面・ターミナル、もう一度流す更新 2 秒（データは残る）、使用中のポートと検証値の不一致で止まること、取り外し。
+- ソースだけからの導入（Node.js の取得・画面のビルド・Models とホームの表示）も確かめた。ここで `RuntimeSettings.tsx` と `runtimeSettings.ts` が macOS で同じ名前とみなされてビルドが落ちると分かり、後者を `runtimeSettingValues.ts` に改名し、大文字小文字だけが違う名前を断る試験を足した。
+- 確かめていないこと: Linux での画面のビルド（改名の後）。ほかの Mac・ほかの macOS の版。Mac の再起動。
+- これで `./deck.sh os-scope --notes` は Mac の「準備中」を断る。以後の Release は Mac の実機での検証が要る。
+
+## 2026-12-20 [Mac] 自動起動（launchd）の登録の道具（feat/mac-install）
+- 利用者「Macの環境を汚さないように」「進めて良い」（`~/Library/LaunchAgents` へ設定を置くことへの許可）。
+- 作った物: `deploy/macos/service.sh`（install / uninstall / restart / status / print）。ログインした利用者の権限だけで動き、置くファイルは 1 つの名前につき plist 1 つ。落ちたら起動し直し、止めるときは 60 秒まで終わりの処理を待つ。
+- `./deck.sh os-scope` の「共通に OS の語」の確認から `app/platforms` を外した（窓口の説明文の誤検知。推論 PC での評価で見つかった）。
+- 試験: `tests/test_macos_service.py`・`tests/test_os_scope.py`。Mac mini（M6・macOS 27.0）で、ControlDeck と LLM を強制終了（SIGKILL）・通常の停止（SIGTERM）から自動で戻ることを確かめた。
+- 確かめていないこと: Mac の再起動そのもの。FileVault が有効だと、再起動の後は本体でのログインまで起動しない。ログの大きさの上限は無い。
+- 残り: 導入の入口 `deploy/macos/install.sh`（これができるまで Mac の Release は「準備中」）。
+
+## 2026-12-20 重みのファイルが消えた登録を、選択肢・auto・先読み・載せ替えから外す（fix/missing-weights）
+- 事の起こり: 利用者の整理で qwen3.8-27b-radiance の重みが消え、swap_scheduler は 20:49 に「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 20:52 に読み込みを試みて失敗し、スマホへ「モデルを起動できませんでした」が出た。
+- 判定は `models_mgmt/weights.py` の 1 か所（`state`・`annotate`・`usable`）。`local_llm.list_instances` が全ランタイム（llama.cpp・Strata・Maya・Radiance・Sly-Radiance）の各登録へ `weights_missing`・`weights_state`・`weights_reason` を付ける（登録の model_path を 1 回 stat。空の path は「不明」で欠けとしない）。保存先の最上位が見えない・空のときは「消えた」ではなく「ディスクが見えない」（unreachable）と分け、登録は自動では消さない。動いている（loaded）ものは止めない。
+- 外した所: `llm_instances`（選択肢・/v1/models・OpenCode 等。`include_missing=True` で登録の画面用に残せる）・`resolve_instance` の auto 候補・swap_scheduler（待っている要求は載せ替えを始めず 409、先読みもしない。`plan_prefetch` も同じ判定）・`local_llm.ensure_ready`/`start_instance`・autostart（Strata・Radiance 系）・他の機械へ知らせるノード状態。
+- 呼ぶと: 名指しは載せようとせず 409「重みのファイルがありません。登録を消すか、ファイルを戻してください」（503 にしない）。通知は「モデルの重みのファイルがありません」を同じモデルで 24 時間に 1 回（「モデルを起動できませんでした」は出さない）。
+- 画面: Models の一覧に「重みが無い」／「ディスクが見えない」の札と理由、ロードの代わりに「登録を消す」（既存の削除の確認へ）。`/models/providers/*/models` の details と `/models/instances` に weights_* を足した。
+- 触らなかった: node_router・addon_runtime の ai/complete（wt-relay-errors の担当）。
+- 試験: backend/tests/test_missing_weights.py（9 件）・test_llm_trace を印の追加に合わせて直した・E2E models-missing-weights.spec.ts（320px・1280px・画面写真を確認）。地図: route_map（llm-direct-local の備考）・ROUTE-MAP・FEATURE-MAP・test-catalog を作り直し、route-verify は新しい不合格 0。
+
+## 2026-12-20 変更を共通・Linux・Mac に分け、両方の OS でリリースする決まりと関門（feat/os-release-rule）
+- 利用者「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」。
+- 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
+- 試験: `tests/test_os_scope.py`。
+- 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
+## 2026-12-20 使われなくなったオプション機能 playwright-mcp を撤去（chore/drop-playwright-mcp）
+- 利用者「無駄な機能を排除して」。ui-verifier の廃止（v0.438）のあと、Playwright MCP（@playwright/mcp・data/features/playwright-mcp・20MB）は呼ぶ者が無いのに残っていた。
+- 外した物: registry の項目 `playwright-mcp`（毎回の自動更新の npm 問い合わせ・機能の画面の項目も消える）・sandbox の `_tool_dirs` の playwright-mcp と ms-playwright-mcp・provider の ms-playwright-mcp の読み取りマウント・`playwright_browsers` の MCP の部品（mcp_browsers_path・MCP_STORE・MCP_BROWSERS・Component "mcp"）・機能名の「画面確認係・録画」・feature_map の addons・FEATURE-MAP。機能「Playwright のブラウザ」は E2E と Python の 2 つの置き場になった。
+- 残した物: 共有の ms-playwright（E2E・ui_check の PLAYWRIGHT_BROWSERS_PATH）・ms-playwright-py・box-playwright・context7-mcp（opencode-mcp の種類は context7 が使う）。本番のディスク上の data/features/playwright-mcp と data/cache/ms-playwright-mcp は触らない（もう誰も読まない）。
+- 旧設定に playwright-mcp が残っていても、機能の一覧は registry 起点なので読み捨てになる。廃止した id は `mcp_entry` が None を返すことを試験で固定。
+- 試験: test_playwright_browsers_feature・test_opencode_dev_tools（fixture を context7 に）・test_feature_categories・test_feature_search_tools・test_ui_check・test_box_playwright。
 ## 2026-12-20 Deep Research の明示上限を主検索台帳で守る（候補）
 - 利用者が正の検索上限を指定した場合、調べ方の調整後も主検索台帳の上限を超えない。1 回指定の場合は下見に使わず資料収集に回す。標準値・保護された資料の経路・外部通信の許可条件は変更しない。
 - 対象: 1 回の調査処理の主台帳（探索と検証）。事前の意図整理・比較・深掘り・引用たどりと HTTP 接続の回数、計画の確認・再開をまたいだ合算は別。実検索・本番・全体 CI は未検証。

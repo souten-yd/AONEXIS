@@ -12,11 +12,11 @@ from app.integrations.opencode import provider, reports
 
 @pytest.fixture
 def installed(monkeypatch, tmp_path):
-    """Playwright MCP が管理領域に入っていて、node と Chrome がある状態。"""
+    """Context7 MCP が管理領域に入っていて、node と Chrome がある状態。"""
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
-    package = tmp_path / "data" / "features" / "playwright-mcp" / "node_modules" / "@playwright" / "mcp"
+    package = tmp_path / "data" / "features" / "context7-mcp" / "node_modules" / "@upstash" / "context7-mcp"
     package.mkdir(parents=True)
-    (package / "package.json").write_text(json.dumps({"version": "0.0.84", "bin": {"playwright-mcp": "cli.js"}}))
+    (package / "package.json").write_text(json.dumps({"version": "4.4.4", "bin": {"context7-mcp": "cli.js"}}))
     (package / "cli.js").write_text("// cli")
     monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path / "integration")
     monkeypatch.setattr(provider, "codedev_root", lambda: tmp_path / "CodeDEV")
@@ -27,14 +27,15 @@ def installed(monkeypatch, tmp_path):
 
 
 def test_mcp_entry_reads_the_package_bin(installed):
-    assert registry.mcp_entry("playwright-mcp") == (installed / "cli.js").resolve()
-    status = registry.status("playwright-mcp")
-    assert status["installed"] and status["version"] == "0.0.84"
+    assert registry.mcp_entry("context7-mcp") == (installed / "cli.js").resolve()
+    status = registry.status("context7-mcp")
+    assert status["installed"] and status["version"] == "4.4.4"
 
 
 def test_mcp_entry_refuses_a_bin_outside_the_package(installed):
     (installed / "package.json").write_text(json.dumps({"bin": "../../../../evil.js"}))
-    assert registry.mcp_entry("playwright-mcp") is None
+    assert registry.mcp_entry("context7-mcp") is None
+    assert registry.mcp_entry("playwright-mcp") is None, "廃止した機能（2026-12-20）。導入済みの物が残っていても使わない"
 
 
 
@@ -281,14 +282,11 @@ def test_team_worker_research_respects_team_settings(monkeypatch, report_root):
 
 
 def test_context7_is_off_until_turned_on(installed, monkeypatch, tmp_path):
-    package = tmp_path / "data" / "features" / "context7-mcp" / "node_modules" / "@upstash" / "context7-mcp"
-    (package / "dist").mkdir(parents=True)
-    (package / "package.json").write_text(json.dumps({"version": "4.4.4", "bin": {"context7-mcp": "dist/index.js"}}))
-    (package / "dist" / "index.js").write_text("// x")
+    package = installed
     assert provider.context7_server() is None, "外部へ問い合わせるので既定はオフ"
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "context7": True})
     server = provider.context7_server()
-    assert server["command"] == ["/usr/bin/node", str((package / "dist" / "index.js").resolve())]
+    assert server["command"] == ["/usr/bin/node", str((package / "cli.js").resolve())]
     payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
     assert "context7" in payload["mcp"]
 
