@@ -29,6 +29,7 @@ import { LeaderAsk, LeaderTimeline } from "./LeaderTimeline";
 import { TeamMission } from "./TeamMission";
 import { TeamDetail } from "./TeamDetail";
 import { SwarmChips, SwarmPanel } from "./TeamSwarm";
+import { WorkRoleChip } from "../workflows/workKinds";
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const textareaClass = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -361,7 +362,7 @@ export function TeamView({
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <strong className="min-w-0 truncate text-sm">{headlessName(m)}</strong>
-                          {expert && <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{ROLE_LABEL[m.role]}</span>}
+                          {expert && <WorkRoleChip role={m.role} label={ROLE_LABEL[m.role]} data-team-member-role={m.role} />}
                           {expert && <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">ヘッドレス</span>}
                           {expert && m.boxed && (
                             <span data-team-box className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">箱</span>
@@ -391,7 +392,7 @@ export function TeamView({
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <strong className="min-w-0 truncate text-sm">{consoleName(key)}</strong>
-                        {expert && <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{ROLE_LABEL[m.role]}</span>}
+                        {expert && <WorkRoleChip role={m.role} label={ROLE_LABEL[m.role]} data-team-member-role={m.role} />}
                       </span>
                       <span data-team-member-state={state ?? "closed"} className={`mt-0.5 block text-[11px] font-semibold ${STATE_COLOR[state ?? "closed"]}`}>
                         {expert || !state ? STATE_TEXT[state ?? "closed"] : state === "working" ? "作業中" : state === "limited" || state === "error" ? "止まった" : state === "exited" ? "終了" : "待機中"}
@@ -440,7 +441,7 @@ export function TeamView({
                       <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
                         {!expert && <SimpleBadge task={task} />}
                         {expert && task.blocked_reason === "no_handoff" && <span data-team-no-handoff className={BLOCKED_CLASS}>引き継ぎ先なし</span>}
-                        {expert && task.role && <span data-team-task-role className="rounded-full bg-accent-50 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{team.roles?.find((r) => r.id === task.role)?.name ?? "役割"}</span>}
+                        {expert && task.role && <WorkRoleChip role={team.roles?.find((r) => r.id === task.role)?.name ?? "役割"} data-team-task-role="" />}
                         {expert && <SwarmChips task={task} />}
                         {expert && task.status === "blocked" && task.blocked_reason !== "no_handoff" && <span data-team-blocked className={BLOCKED_CLASS}>自動で直せず</span>}
                         {expert && task.checks_result && (

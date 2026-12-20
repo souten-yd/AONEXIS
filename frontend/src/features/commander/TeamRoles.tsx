@@ -17,6 +17,7 @@ import { BottomSheet, primaryButtonClass, secondaryButtonClass } from "../../com
 import { useToasts } from "../../stores";
 import { MaterialAttach } from "./TeamMaterials";
 import { WORKDIR_SOURCE } from "./NewConsoleSheet";
+import { WorkRoleChip } from "../workflows/workKinds";
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const textareaClass = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -208,7 +209,7 @@ export function RolesPanel({ team, expert, onEdit }: { team: Team; expert: boole
           return (
             <li key={r.id} data-team-role={r.name} className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
               <p className="flex min-w-0 items-baseline gap-2">
-                <strong className="min-w-0 truncate text-sm">{r.name}</strong>
+                <WorkRoleChip role={r.name} label={r.name} size="md" className="shrink" />
                 <span className="num shrink-0 text-zinc-500">{r.running ?? 0}／{r.count}</span>
                 {autos(r.id) > 0 && <span className="shrink-0 text-zinc-400">枠 {autos(r.id)}</span>}
               </p>
