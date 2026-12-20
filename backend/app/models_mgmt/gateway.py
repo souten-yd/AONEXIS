@@ -270,6 +270,22 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
     return str(match["alias"]), int(match["port"])
 
 
+def settle_auto(model: str) -> str:
+    """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
+
+    この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    if model and model != AUTO_MODEL:
+        return model
+    try:
+        resolve_instance(model)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            from app.models_mgmt import nodes as inference_nodes
+
+            return next(iter(inference_nodes.hand_models()), model)
+    return model
+
+
 def _local_has(model: str) -> bool:
     from app.models_mgmt import local_llm
 
@@ -300,6 +316,7 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
 
     from app.models_mgmt import node_only
 
+    model = settle_auto(model)
     if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
@@ -744,9 +761,11 @@ async def gateway_models(request: Request):
     from app.models_mgmt import local_llm
 
     llms = await asyncio.to_thread(local_llm.llm_instances)
+    from app.models_mgmt import nodes
+
     # autoを先頭に置く。クライアントが特定モデルを名指ししない限り、Models で選んだランタイムのモデルへ流れる。
     data = [{"id": AUTO_MODEL, "object": "model", "owned_by": "control-deck",
-             "runtime": "auto"}] if llms else []
+             "runtime": "auto"}] if llms or await asyncio.to_thread(nodes.hand_models) else []
     # vision（画像を読めるか。Models の「画像」と同じ判定）と loaded は互換性を壊さない追加項目。
     # 画面の見た目の関門（maintenance/visual_review.py）が、画像を読めるローカルのモデルを選ぶのに使う。
     data += [{"id": str(i["alias"]), "object": "model", "owned_by": "control-deck",
@@ -1106,6 +1125,10 @@ async def _gateway_chat(request: Request):
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
         payload.pop("ablate", None)          # 拒否の除去は手元の Maya だけ（クラウドへは送らない）
         return await _cloud_chat(request, payload)
+    asked = str(payload.get("model") or "")
+    settled = await asyncio.to_thread(settle_auto, asked)
+    if settled != asked:
+        payload["model"] = settled
     # 推論ノード（登録した別の機械）へ振る（models_mgmt/node_router.py）。先頭の候補がこの機械なら従来の経路へ進む。
     # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
     from app.models_mgmt import node_router

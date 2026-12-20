@@ -1042,6 +1042,12 @@ def hand_serves(model: str) -> bool:
     return bool(serving) and all(is_hand(n) for n in serving)
 
 
+def hand_models() -> list[str]:
+    """いま使える手元のノードだけが持つモデル（登録順・重なりなし）。会話の一覧と「自動」の最後の候補に使う。"""
+    names = (str(m) for n in list_nodes() if is_hand(n) and is_available(n) for m in n.get("models") or [])
+    return [m for m in dict.fromkeys(names) if hand_serves(m)]
+
+
 # ---- 画面・API 向けの形と空き枠 ----
 
 def slots_total(node: dict) -> int:
