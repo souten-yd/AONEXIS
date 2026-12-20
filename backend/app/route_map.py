@@ -608,7 +608,7 @@ ROUTES: tuple[Route, ...] = (
           "利用者のグローバル設定は触らない。MCP のトークンは短命・利用者に結びつく"),
     Route("asst-mcp-bridge", "opencode", "mcp_bridge", "mcp", "OpenCode が ControlDeck の道具を呼ぶ（stdio の橋が host の MCP へ中継）",
           ("auth", "loopback"), _o("integrations/opencode/addon_mcp_bridge.py"), "assistant", "橋は権限を持たず、渡された短命トークンで転送するだけ"),
-    Route("asst-reports", "opencode", "backend", "mcp", "作業結果（UI 検証・精密調査・レビュー）を control_deck.report で受け取り画面へ",
+    Route("asst-reports", "opencode", "backend", "mcp", "作業結果（画面検査・精密調査・レビュー）を control_deck.report で受け取り画面へ",
           ("auth", "path_check"), _o("integrations/opencode/reports.py"), "assistant"),
     Route("asst-zen-key", "secret_store", "sandbox_box", "file", "OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す",
           ("no_secrets",), _o("integrations/opencode/zen.py"), "assistant", "Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ"),
@@ -1110,7 +1110,7 @@ ROUTES: tuple[Route, ...] = (
           "入っていて有効な箱の Python の Playwright（data/tools/box-playwright）を箱へ読み取り専用で bind し、PYTHONPATH を渡す（入っていなければ何も足さない）。ブラウザの置き場は site-packages/sitecustomize.py が Python のプロセスの中だけで向ける",
           ("path_check",), _o("features/playwright_browsers.py", "maintenance/sandbox.py", "maintenance/cli_box.py", "integrations/opencode/provider.py", "skills/capture_support.py"), "sandbox",
           "箱からは書き換えられない（読み取り専用）。箱の node の E2E の ms-playwright は変わらない。capture_support は同じ環境で箱を起こして playwright が import でき、ブラウザがあるかだけを数える（何も取得しない）。"
-          "ui-verify（箱の Node の Playwright MCP・ホストの Chrome）とは別の道"),
+          "画面の機械検査 control_deck.ui_check（ホストの Chrome・Python の Playwright）とは別の道"),
     Route("sbx-android-sdk", "sandbox_box", "backend", "file",
           "入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない）",
           ("path_check",), _o("features/android_sdk.py", "maintenance/sandbox.py", "integrations/opencode/provider.py", "integrations/opencode/usb.py"), "sandbox",

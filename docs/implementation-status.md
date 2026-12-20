@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-20 画面の機械検査 control_deck.ui_check を追加し、ui-verifier・Auto Advisor・Adversarial Review・調査/簡易検証/開発担当の子を廃止（feat/ui-check-tool）
+- 利用者「道具でわかるなら ui verifier は不要・無駄に時間がかかっているのは本当に無駄・GUI も DS で確認して修正できるはず」「評価を最優先で進め、無駄な機能を排除して」。言い直し: 撮影と機械で判定できる検査は LLM を使わない 1 回の道具で済ませ、親が結果の要約だけを読んで直す。子に頼む仕組みは、本番の記録（11/29〜12/20、棚卸し F-subagents）で効いていない物を畳む。
+- 作った物: `integrations/opencode/ui_check.py`（Python の Playwright・この PC の Chrome・新しい取得なし）と MCP の道具 `control_deck.ui_check`（agent_mcp）。入力は url/urls・widths・dark_widths・wait_for・steps（click/fill/press/wait）。手元（localhost/127.0.0.1/[::1]）だけ・本体のポートは断る・ページの外への要求は route で遮る。検査は横スクロール・はみ出し・押せる大きさ（指の幅で 44px 未満）・切れた文字・文字の重なり・console・失敗した要求・alt・ダークのコントラスト。返す本文は上位 5 件の要約、全件と画面写真は報告（kind ui_verify）。
+- 廃止: 子 ui-verifier（agents/ui-verifier.md・provider の agent 定義・Playwright MCP の session への配線・設定 ui_verify/ui_verify_allow_external・接続診断 API と画面）。Auto Advisor と Adversarial Review のプラグイン（オプション機能の項目・設定・画面・auto-advisor.json の書き出し）。役割 research・quick_check・advise と子 researcher・quick-checker・developer（設定 developer_agent）。evaluator・sound・sculptor・reviewer は残す。既存の設定ファイルに値が残っていても get_settings が読み捨てる（roles も ROLES の物だけ）。
+- 条件付きで残す: reviewer は差分 200 行超か認証・権限・データの移行・削除・秘密に触れる変更のときだけ・再レビューは直した差分だけ 1 回まで・minor/info だけなら再レビューしない（auto-review.md）。親のモデルが同時 1 で子のモデルの設定が別を指していないときは reviewer の agent を登録せず、親が git diff を自分で読む指示（auto-review-solo.md）。Superpowers は同時 1 のとき subagent-driven-development・dispatching-parallel-agents の skill を権限の規則（action=skill）で拒む。「1% でも当てはまれば skill」の強制文はプラグインの設定に緩める方法が無かったので、agent-notes.md で小さな作業には当てはめないと伝えるだけにした（プラグインは改造していない）。
+- 裏の子の待ち上限 BACKGROUND_MAX_SECONDS を 4 時間から 60 分に。超えたら子を止め、理由をツール結果で親へ返す。
+- 試験: `test_ui_check.py`（入力の守り・各検査・取りこぼしと誤検知・出力の短さ・報告の形・steps）、`test_opencode_review_policy.py`（reviewer の条件・同時 1・待ち上限）、`test_opencode_roles.py` に廃止の試験、E2E `opencode-roles.spec.ts` など。地図は route_map に mcp-ui-check を追加・`route-verify` 新しい不合格 0。
+- 測定と見積り: ~/ControlDeck-評価/2026-12-20-ui_checkと子エージェントの廃止/評価.md。
+- 確かめていないこと: 本番の GPU での ui-verifier の再測定（Bot1 が使用中のため旧の数字は本番の記録を引用）。skill の deny が実モデルの skill ツールの一覧から隠すかは、設定が全 agent の権限に載ることまでを serve で確かめ、モデルを動かした実測はしていない。playwright-mcp のオプション機能（導入項目）と playwright_browsers の mcp の置き場は ui-verifier 廃止後は未使用だが、置き場の整理は playwright の版違いの片付けの事故（11/23）を避けるため触っていない。箱（sandbox）の中の開発サーバーは ui_check から見えない。
+
 ## 2026-12-20 子エージェントがモデルのスロットを取り合う問題と、子を別の機械のモデルで動かす（fix/subagent-slot-contention）
 - 利用者「直して良い」「別の推論 API PC を使って子の動作ができるようにしてほしい（例: ゲーム用 PC に任せる）」。要求の言い直し: 同時にさばける数より多い会話（親＋裏の子）を同じモデルへ流さない。流せないなら別の機械のモデルへ回せるようにする。例（Maya・ゲーム用 PC）は一例で、スロット数は parallel_slots、機械は登録ノードの一般の仕組み。
 - 調べた事実: 本番 14:00〜14:30 の Maya の記録は 2 つの会話（約 7〜9 万トークンと約 3〜4.6 万トークン）が交互に来て、毎回 `0 reused`。OpenCode v2 の子は常に裏（同時数の設定なし）。Maya DeepSeek は会話を 1 つしか持たない（`MAYA_DS4_SLOT_KEEP=1` で取っておける）。

@@ -118,7 +118,7 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
     const state = await mock(page);
-    const workflow: Record<string, unknown> = { auto_review: true, isolation: "box", isolation_effective: "box", roles: {}, auto_advisor: "off", workspace_media_auto_delete: false };
+    const workflow: Record<string, unknown> = { auto_review: true, isolation: "box", isolation_effective: "box", roles: {}, workspace_media_auto_delete: false };
     await page.route("**/api/v1/opencode/workflow", async (route) => {
       if (route.request().method() === "PUT") { const body = route.request().postDataJSON(); state.workflowPuts.push(body); Object.assign(workflow, body); }
       await route.fulfill({ json: workflow });

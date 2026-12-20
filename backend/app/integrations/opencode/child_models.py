@@ -14,7 +14,7 @@ OpenCode v2 の子（subagent）は常に裏で動き、同時数を決める設
   child_model       child_mode == "model" のときのモデル名
   child_candidates  自動の候補の順番（モデル名の並び。空なら登録ノードのモデルを順に）
   child_unavailable "parent"（既定。使えなければ親のモデルへ戻す）/ "wait"（そのモデルが空くのを待つ）
-役割ごとの指定（roles）があればそれが先。ここで決めるのは、指定の無い子（調査・簡易検証・最終検証・評価）だけ。
+役割ごとの指定（roles）があればそれが先。ここで決めるのは、指定の無い子（最終検証＝reviewer・評価）だけ。
 守り（判定は caller_tier の 1 か所。ここでは書かない）: 秘密の会話・守る条件のある作業（local_only）は、区分が local（この PC と
 手元と確認できたノード）のモデルだけ。外部（RunPod・cloud:・OpenCode Go/Zen・手元と確認できない機械）は候補から外し、指定されていても
 親のモデルへ戻して理由を出す。鍵の無い会話では全ての行き先を選べる。守る資料は、OpenCode からの ControlDeck の道具
@@ -214,7 +214,7 @@ def apply_to_roles(role_models: dict[str, str], explicit: set[str], decision: di
     if not model:
         return role_models
     out = dict(role_models)
-    for role in ("research", "quick_check", "final_check", "evaluate"):
+    for role in ("final_check", "evaluate"):
         if role not in explicit:
             out[role] = model
     return out

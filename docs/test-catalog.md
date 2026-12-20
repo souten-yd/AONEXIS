@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 485 ファイル、5672 テスト（目的の未記入 7 ファイル）
-- E2E: 229 spec、598 テスト
+- backend: 489 ファイル、5725 テスト（目的の未記入 7 ファイル）
+- E2E: 230 spec、602 テスト
 
 ## backend（backend/tests）
 
@@ -4758,6 +4758,24 @@
 - `test_done_releases_worktrees_but_blocked_keeps_them`
 - `test_set_status_releases_only_on_done`
 
+### backend/tests/test_nexarch_in_assistant_20261220.py
+
+目的: AI アシスタントから Nexarch の全ての制御（設定・役割・会話のカードの操作・待ちの知らせ）の試験。 目的: 利用者（2026-12-20）「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。最終的には ネクサークで設定すれば良いが、基本は AI アシスタントで始めたらそこと同期してほしい」。次を守る。 - 設定の道具 nexarch_team_settings は画面と同じ関数（teams.update_team・set_leader・set_members）を呼び、確認（confirmed_by_user） が無ければ何も変えず「今の値→新しい値」だけ返す。守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・ 項目の範囲）は画面と同じに効き、断られた理由が返る。他の利用者のチーム・チームの担い手の鍵は 404。 - 役割の変更（nexarch_team_roles）も会話の鍵で出来るが、同じ 2 段の確認つき。司令塔の鍵は確認なし。 - 会話のカード・画面の redo/drop は道具と同じ team_actions を呼ぶ（状態に合わなければ 409）。 - 会話の LLM へ差す「待っている件数と種類」は attention の 5 種だけ（進行・報告・引き継ぎは入れない）。無ければ空。 - ＋の Nexarch の入切（code_team）は会話に持ち、別の端末でも同じ。 評価: 実際のチームの形（teams.json の 1 チーム）を各関数へ通し、保存された値・返り値・断りの状態コードを確かめる。 根拠: 利用者の依頼（2026-12-20）と調査（E: Nexarch と AI アシスタントの操作・知らせの洗い出し）。 対象: feature:nexarch, file:backend/app/commander/team_actions.py, file:backend/app/addons/agent_mcp.py, file:backend/app/commander/team_summary.py
+
+- `test_settings_need_confirmation_and_change_nothing`
+- `test_confirmed_settings_are_saved_and_marked_as_this_team_only`
+- `test_settings_guards_are_the_same_as_the_screen`
+- `test_protected_attachment_keeps_local_only_even_with_confirmation`
+- `test_orchestrator_settings_and_roles_need_no_confirmation`
+- `test_roles_from_a_chat_key_need_the_same_two_steps`
+- `test_tools_are_listed_for_chat_keys_and_audited`
+- `test_card_and_tool_share_redo_and_drop`
+- `test_card_routes_map_errors_to_http`
+- `test_brief_has_only_the_five_attention_kinds`
+- `test_room_row_carries_what_the_card_needs`
+- `test_note_names_real_tools_and_waiting_note_reads_the_store`
+- `test_code_team_toggle_lives_on_the_conversation`
+
 ### backend/tests/test_nexarch_inputs_20261205.py
 
 目的: 司令塔の依頼に添える参考の資料（inputs → チームの保管 → 箱の /team-inputs）の試験（2026-12-05）。 目的: Git の対象外の私物の絵などを、担い手の worktree へ置かずに全員へ渡す。 - 添付がチームの保管（data/ai-commander/team-inputs/<team>/）へ読み取り専用で写り、箱へ /team-inputs として読むだけで見える。 - 許されない場所（鍵・.ssh・.config・data の決まった場所の外・作業場所の外・リンクでの逃げ）は断る。上限（合計・ファイル数・件数）。 - 守る資料はローカル LLM だけのチーム（local_only）にだけ渡す。区分の無い私物はクラウドの担い手でも通る。 - worktree・作業場所へは置かない（Git に入らない）。依頼文・担い手・リーダーの説明に /team-inputs が載る。 評価: 実ファイルで写しと権限を確かめ、podman の argv で mount の mode を確かめ、依頼の経路（agent_mcp → create_and_start）を通す。 対象: file:backend/app/commander/team_attachments.py, file:backend/app/commander/team_leader.py, file:backend/app/addons/agent_mcp.py, file:backend/app/maintenance/cli_box.py 根拠: 2026-12-05 時計の相棒の絵を Codex に作らせたとき、参考の絵を担い手へ渡す道が無く質問で止まった。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
@@ -5139,6 +5157,29 @@
 - `test_telling_is_refused_while_opencode_waits_for_an_answer_to_its_question` — 目的: 質問の答え待ちの回へ「途中で伝える」を送っても、止まったままにならない（利用者に理由を返す）。
 - `test_the_chat_server_denies_the_question_tool` — 目的: AI アシスタントの OpenCode は question の道具を使えない（答える欄が無く、実行が止まるため。上の根拠）。
 
+### backend/tests/test_opencode_child_models.py
+
+目的: 子エージェントのモデルと同時数（child_models・権限プラグインの上限・設定の保存）。 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。
+
+- `test_parent_mode_keeps_child_on_parent_model`
+- `test_specified_model_used_when_up`
+- `test_specified_model_down_falls_back_to_parent_by_default`
+- `test_specified_model_down_can_wait`
+- `test_auto_goes_to_other_model_only_when_parent_has_one_slot`
+- `test_auto_skips_down_candidates_then_runs_one_at_a_time`
+- `test_confidential_never_picks_external_machine`
+- `test_without_key_any_destination_can_be_specified`
+- `test_auto_never_uses_paid_destinations_unless_the_user_listed_them`
+- `test_choices_label_each_destination_with_tier_and_cost`
+- `test_external_child_gets_no_protected_material_through_opencode_tools` — OpenCode から ControlDeck の知識の道具を呼ぶ側は、子のモデルが手元でも外でも常に cloud（外部）として関所へ渡る。
+- `test_child_models_judges_nothing_itself` — 区分の判定は caller_tier の 1 か所。child_models に cloud/手元の判定を書かない（tier の比較だけ）。
+- `test_apply_to_roles_respects_explicit_roles`
+- `test_limits_group_agents_by_model`
+- `test_shared_limit_follows_parallel_slots`
+- `test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine`
+- `test_plugin_has_no_limit_without_state`
+- `test_waiting_state_reports_queue`
+
 ### backend/tests/test_opencode_confidential_boundary.py
 
 目的: 秘密の会話と OpenCode の境界を合成データだけで確かめる。 目的: 既存サーバーの再利用・キュー・許可・再開でも、最新の機密状態と所有者を照合し、新しい本文を送らない。 根拠: 利用者はローカル処理が保証できる場合だけ許可。既存 OpenCode は未隔離。本番への問い合わせをせず拒否を確認する。 評価: HTTP 409/404、サーバーとキューへの送信ゼロ、明示拒否だけ送る。 対象: file:backend/app/integrations/opencode/chat_server.py, file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_queue.py
@@ -5168,14 +5209,10 @@
 
 ### backend/tests/test_opencode_dev_tools.py
 
-目的: OpenCode の作業の道具（UI 検証 = Playwright MCP）と、作業の結果（control_deck.report）。 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
+目的: OpenCode の作業の道具（画面の検査は control_deck.ui_check。旧 ui-verifier は 2026-12-20 に廃止）と、作業の結果（control_deck.report）。 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
 
 - `test_mcp_entry_reads_the_package_bin`
 - `test_mcp_entry_refuses_a_bin_outside_the_package`
-- `test_browser_is_isolated_and_kept_off_controldeck_and_the_internet`
-- `test_external_sites_only_when_allowed`
-- `test_no_server_when_off_or_missing`
-- `test_the_browser_tools_go_to_the_subagent_only` — 道具の説明だけで数万トークンになる。主の会話には載せない。
 - `test_code_mode_primer_and_tool_descriptions_give_return_shape_hints` — 目的: Code Mode の LLM が返り値の形を推測して書き損じないよう、primer に形の読み方を、よく使う道具の説明に主な鍵を 1 行で書く。
 - `test_report_takes_its_screenshots_with_it`
 - `test_reports_are_private_to_their_owner`
@@ -5194,7 +5231,7 @@
 - `test_opencode_runs_in_a_project_box`
 - `test_host_mode_and_missing_podman_fall_back`
 - `test_isolation_setting_is_validated`
-- `test_browser_has_video_caps_for_the_operation_test` — 操作テストの動画（browser_start_video）はこの版では --caps=devtools が要る。
+- `test_ui_verifier_is_retired` — 目的: 廃止した子エージェント ui-verifier（Playwright MCP を子に載せる）が、設定に値が残っていても再び載らないこと。
 
 ### backend/tests/test_opencode_feature.py
 
@@ -5239,9 +5276,23 @@
 - `test_read_only_role_cannot_stop_survivor`
 - `test_query_timeout_reaps_only_systemctl_client`
 
+### backend/tests/test_opencode_review_policy.py
+
+目的: OpenCode の自動レビューの条件（reviewer は条件付き・同時 1 では子を起こさない）と、裏の子の待ち上限。 目的: - 呼ぶ条件: 差分が大きいとき（目安 200 行超。provider.REVIEW_DIFF_LINES と auto-review.md の数字が同じ）と、認証・権限・データの移行・ 削除・秘密に触れる変更のときだけ。それ以外は親が git diff を自分で読む。再レビューは前回の major 以上を直した差分だけ・1 回まで・ minor/info だけなら再レビューしない（指示の文面）。 - 親のモデルが同時 1 で、子のモデルの設定が別のモデルを指していないときは、reviewer を子で起こさず（agent を登録しない）、親が自分で読む指示にする。 別のモデルへ回せる（child_mode・役割で最終検証を別に選ぶ・同時 2 以上）なら今までどおり reviewer を使う。権限プラグインの上限と食い違わない。 - Superpowers の子を並べる skill（subagent-driven-development・dispatching-parallel-agents）は、同時 1 のときだけ権限の規則で拒む。 - 裏の子の待ち上限は 60 分（4 時間は固まった子が親を最大 4 時間止めた）。超えたら子を止めた旨を返す。 根拠: 2026-12-20 利用者「評価を最優先で進め、無駄な機能を排除して」。本番 3 週間の実測（reviewer 52 件のうち完了 33・失敗 8・中断 7、 minor/info だけが 17 件で時間の 25%、Maya の時間の約 5〜6 割が子）。 対象: file:backend/app/integrations/opencode/provider.py, file:backend/app/integrations/opencode/auto-review.md, file:backend/app/integrations/opencode/auto-review-solo.md, file:backend/app/integrations/opencode/chat_server.py
+
+- `test_review_is_asked_only_for_big_or_risky_changes_and_rereview_is_limited`
+- `test_solo_instruction_tells_the_parent_to_read_the_diff_itself`
+- `test_parent_with_one_slot_does_not_start_reviewer`
+- `test_parent_with_room_keeps_reviewer_and_skills`
+- `test_reviewer_runs_when_the_child_model_points_elsewhere` — child_mode=model で別のモデルを指しているなら、同時 1 の親でも子は別のモデルで動く（取り合わない）→ reviewer を使う。
+- `test_reviewer_runs_when_final_check_is_another_model`
+- `test_auto_review_off_adds_no_review_instruction_in_either_form`
+- `test_background_wait_limit_is_60_minutes_and_says_why`
+- `test_superpowers_has_no_setting_to_soften_its_forced_skill_rule` — 目的: Superpowers の「1% でも当てはまれば skill を必ず呼べ」を、プラグインの設定でやわらげる方法は無い（プラグインは設定を読まない・
+
 ### backend/tests/test_opencode_roles.py
 
-目的: OpenCode の「役割ごとのモデル」（plan / build / research / quick_check / final_check / evaluate）。 目的: 役割ごとに自由にモデルを選べ（全部同じでも全部違ってもよい）、全ての役割にそのモデルが明示されることを、 本番の session・開発の作業場の両方で守る。同じ段に別のローカルがあればお知らせだけ出す（断らない）。 根拠（2026-11-22 利用者、2 回目）: 「個別にモデルを設定できるようにして。全部同じも全部違うもできるように。変な制限は 設けなくて良い」。ゲートウェイは別々のローカルへの同時の要求を順番に載せ替え、生成中の要求は最後まで返す（Opus 実測）。 根拠: 2026-11-22 利用者「計画を実行するモデルと、調査、開発、検証、評価など。制約: 同時に 1 モデルしかできないので、 同時に実行する可能性のある作業は同じモデルにしたい」。ローカルは GPU で同時に 1 つしか動かせない。 最終検証が開発と同じモデルなら別の目で見られないので注意を出す。秘密（confidential）は全役割をローカルへ落とす。 旧 review_model は最終検証として読み、古い設定は動き続ける。
+目的: OpenCode の「役割ごとのモデル」（plan / build / final_check / evaluate。調査・簡易検証・相談は 2026-12-20 に廃止）。 目的: 役割ごとに自由にモデルを選べ（全部同じでも全部違ってもよい）、全ての役割にそのモデルが明示されることを、 本番の session・開発の作業場の両方で守る。同じ段に別のローカルがあればお知らせだけ出す（断らない）。 根拠（2026-11-22 利用者、2 回目）: 「個別にモデルを設定できるようにして。全部同じも全部違うもできるように。変な制限は 設けなくて良い」。ゲートウェイは別々のローカルへの同時の要求を順番に載せ替え、生成中の要求は最後まで返す（Opus 実測）。 根拠: 2026-11-22 利用者「計画を実行するモデルと、調査、開発、検証、評価など。制約: 同時に 1 モデルしかできないので、 同時に実行する可能性のある作業は同じモデルにしたい」。ローカルは GPU で同時に 1 つしか動かせない。 最終検証が開発と同じモデルなら別の目で見られないので注意を出す。秘密（confidential）は全役割をローカルへ落とす。 旧 review_model は最終検証として読み、古い設定は動き続ける。廃止した役割（research・quick_check・advise）の値が設定に残っていても読み飛ばす。
 
 - `test_stage_defaults_follow_build_and_plan`
 - `test_any_combination_is_allowed_and_only_noted`
@@ -5251,7 +5302,7 @@
 - `test_save_allows_cloud_in_a_stage_and_swapping_between_stages`
 - `test_review_model_migrates_to_final_check` — 旧設定（review_model だけ）は、そのまま最終検証として動く。roles を保存したら空にする。
 - `test_session_config_puts_a_model_on_every_role_agent`
-- `test_adversarial_reviewers_follow_final_check`
+- `test_retired_roles_and_plugins_are_ignored_when_they_remain_in_the_settings` — 目的: 廃止した役割（research・quick_check・advise）と設定（adversarial_review・auto_advisor・developer_agent・advisor_model・
 - `test_confidential_drops_every_role_to_local`
 - `test_box_agents_get_models_from_roles_and_the_chain`
 - `test_box_default_final_check_is_plan_then_the_reviewer_chain` — reviewer_model_for は final_check の既定に統合された: 計画が未設定なら、作業と別のモデル。
@@ -5260,6 +5311,9 @@
 - `test_api_saves_any_combination_and_returns_the_notes`
 - `test_host_never_defaults_a_role_to_an_external_model` — ホストの AI アシスタントでは、外部を許可していても、役割を明示しない限り外部へコードを送らない
 - `test_box_lists_every_local_role_model` — 役割で選んだローカルのモデルが、箱の OpenCode のモデルの一覧に載ること。
+- `test_child_mode_routes_unspecified_children_to_another_machine` — 子のモデルの指定（child_mode=model）は、役割で選ばなかった子だけに効き、親（build・plan）は変えない。
+- `test_child_can_run_on_runpod_cloud_or_zen_without_a_key` — 鍵の無い会話では、RunPod・クラウド・OpenCode Go も子のモデルに指定でき、session の設定に入る
+- `test_locked_work_never_sends_children_outside` — 守る条件のある作業（Nexarch の local_only・未公開の箱など、呼び出し側が local_only を立てる）では、
 
 ### backend/tests/test_opencode_tui_resume.py
 
@@ -5271,28 +5325,24 @@
 
 ### backend/tests/test_opencode_workflow.py
 
-目的: OpenCode development-workflow extensions: Superpowers, Adversarial Review, Auto Advisor.
+目的: OpenCode development-workflow extensions: Superpowers（Adversarial Review・Auto Advisor・開発担当は 2026-12-20 に廃止。test_opencode_roles.py に廃止の試験）。
 
 - `test_extensions_are_off_by_default`
 - `test_develop_with_flash_next_and_review_with_maya`
-- `test_turning_off_removes_plugins_and_advisor_file`
+- `test_turning_off_removes_plugins`
 - `test_an_enabled_extension_without_its_plugin_is_left_out` — Enabled in OpenCode settings but not installed in オプション機能: skip it, do not fetch.
+- `test_retired_plugins_are_not_registered_options`
 - `test_plugins_are_managed_options_requiring_opencode_v2`
 - `test_workflow_validation`
 - `test_gateway_switch_request_loads_the_named_model`
 - `test_cloud_role_models_need_the_opencode_egress_switch`
-- `test_cloud_models_serve_as_reviewer_advisor_and_developer`
+- `test_cloud_models_serve_as_reviewer_and_evaluator`
 - `test_revoking_egress_drops_cloud_role_models_from_new_sessions`
-- `test_developer_agent_is_optional_and_can_use_a_local_model`
 - `test_workflow_api_exposes_roles_and_cloud_choices`
 - `test_auto_review_is_on_by_default_and_adds_the_review_procedure`
 - `test_auto_review_can_be_turned_off`
 - `test_review_model_applies_to_the_builtin_reviewer`
-- `test_old_developer_and_advisor_models_move_to_roles_when_read` — 目的: 古い設定の developer_model・advisor_model が、読むときに roles.build・roles.advise へ移り、保存で空になる。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。モデルを選ぶ場所を役割の表の 1 か所にしたため。
-- `test_developer_model_moves_to_build_only_when_build_is_empty` — 目的: developer_model は roles.build が空のときだけ build へ移り、選んである開発のモデルを上書きしない（古い API も同じ）。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。モデルを選ぶ場所を役割の表の 1 か所にしたため。
-- `test_advise_role_is_the_auto_advisor_target_and_developer_follows_build` — 目的: 役割「相談」が Auto Advisor の相談先になり、開発担当の子エージェントが build のモデルで動く。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。モデルを選ぶ場所を役割の表の 1 か所にしたため。
-- `test_old_advisor_model_api_value_sets_advise_and_unknown_model_is_refused` — 目的: 古い API の advisor_model を受けても壊れず advise へ移る。未登録のモデルは断る。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。モデルを選ぶ場所を役割の表の 1 か所にしたため。
-- `test_confidential_scope_drops_advise_and_developer_to_local` — 目的: 秘密の会話では相談・開発担当の外部モデルがローカルへ自動で落ちる。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。モデルを選ぶ場所を役割の表の 1 か所にしたため。
+- `test_confidential_scope_drops_external_role_models_to_local` — 目的: 秘密の会話では最終検証・評価の外部モデルがローカルへ自動で落ちる。根拠: 2026-11-22 利用者「他の設定と競合しないように…自動で適用」。
 
 ### backend/tests/test_opencode_workspace_persist.py
 
@@ -7695,6 +7745,28 @@
 - `test_single_column_page_is_not_treated_as_two_columns`
 - `test_clean_words_drops_cid_and_merges_small_caps_only`
 
+### backend/tests/test_ui_check.py
+
+目的: 画面の機械検査の道具 control_deck.ui_check（LLM を使わない台本）。 目的: - 入力の守り: 手元（localhost / 127.0.0.1 / [::1]）以外・ControlDeck 本体のポート・認証情報つき URL・範囲外の幅を断ること。 ページが出す外への要求は route で遮ること。 - 検査の各項目（横スクロール・はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラスト）が、 わざと壊した見本（fixtures/ui_check/bad.html）で見つかり、問題のない見本（good.html）では 1 件も出ない（取りこぼしと誤検知）。 - 親の LLM へ返す本文が短いこと（上位 5 件・数行）。報告（kind ui_verify）の形に合い、画面写真が取り込まれること。 - 道具の出し分け（設定で切れる）。旧 ui-verifier の廃止（子の定義・設定・Playwright MCP の配線が残っていないこと・旧設定の値が残っても壊れないこと）。 根拠: 2026-12-20 利用者「UI verifier はめちゃ時間がかかっている・スクショだけだとツールで取れそう」。本番の ui-verifier は 93 分以上終わらなかった （1 手ごとに会話全体を読み直す）。測定は ~/ControlDeck-評価/ui-check-20261220/。 対象: file:backend/app/integrations/opencode/ui_check.py, file:backend/app/addons/agent_mcp.py, file:backend/app/integrations/opencode/provider.py
+
+- `test_urls_outside_loopback_or_controldeck_are_refused`
+- `test_loopback_dev_servers_pass`
+- `test_plan_defaults_and_limits`
+- `test_router_aborts_external_requests_and_the_controldeck_port`
+- `test_every_planted_problem_is_found_in_the_bad_page`
+- `test_correct_ellipsis_big_buttons_inline_links_and_alt_are_not_flagged`
+- `test_screenshots_are_written_with_width_and_theme_in_the_name`
+- `test_unreachable_page_is_partial_not_a_false_pass`
+- `test_wait_for_missing_selector_is_reported_as_unverified`
+- `test_multiple_pages_get_page_prefixed_screenshots`
+- `test_text_returned_to_the_parent_is_short_and_the_report_has_everything`
+- `test_aggregate_merges_same_problem_across_widths_and_ranks_by_severity`
+- `test_tool_is_listed_only_when_enabled_and_chrome_exists`
+- `test_call_with_an_external_url_is_422_before_any_browser_starts`
+- `test_call_saves_a_report_and_audits`
+- `test_steps_reach_a_state_before_the_checks_and_failed_steps_are_unverified`
+- `test_bad_steps_are_refused`
+
 ### backend/tests/test_unified_search.py
 
 目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
@@ -7793,6 +7865,7 @@
 - `test_same_displayed_default_in_legacy_policy_refreshes_units`
 - `test_maya_duplicate_original_reserves_and_native_edits_are_preserved`
 - `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
+- `test_deepseek_slot_keep_is_not_forced_until_measured` — MAYA_DS4_SLOT_KEEP（会話を取っておく）は、本番で RAM・ディスク・読み直しの時間を測るまで既定で入れない（測ってから入れる決まり）。
 
 ### backend/tests/test_watchdog_liveness.py
 
@@ -8102,7 +8175,7 @@
 - `test_api_delete_one_all_and_audit`
 - `test_all_workspaces_summary_and_bulk_delete_only_mine`
 - `test_auto_delete_after_adopt_only_when_enabled`
-- `test_opencode_config_writes_media_dir_with_gitignore` — 出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。ui-verifier に動画の道具を渡す caps が入る。
+- `test_opencode_config_writes_media_dir_with_gitignore` — 出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。
 - `test_turn_meta_media_lists_only_this_turns_files_up_to_12` — この回に撮った記録（ターンの始めより新しいもの）だけを最大 12 件、回答の meta.media に載せる。
 
 ## E2E（frontend/e2e）
@@ -8449,9 +8522,11 @@
 
 ### frontend/e2e/assistant-team-conversation.spec.ts
 
-目的: 目的: 会話から AI チームへ（CT1）。会話の入力欄の上に、その会話から頼んだチームのカードを出す。 - 下書き: 依頼書を読む・直す・「この内容で任せる」（直した文を送る）・「やめる」。押すまで走らない。 - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。 - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。 ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。 AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
+目的: 目的: 会話から AI チームへ（CT1）。会話の入力欄の上に、その会話から頼んだチームのカードを出す。 - 下書き: 依頼書を読む・直す・「この内容で任せる」（直した文を送る）・「やめる」。押すまで走らない。 - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。 - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。 ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。 2026-12-20: 全操作を会話で（再開・取り込み・閉じる・止まった仕事のやり直し/外す）。取り込み・閉じるは 2 段の確認。 人を待つ 5 種だけをカードの上の「あなたの判断待ち」に出す。読み取りは一覧の要約（room）。入切（code_team）は会話に持つ。 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。 AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
 
-- 会話のチームのカード: 下書き・走っている・終わった（${width}px）
+- 会話のチームのカード: 判断待ち・下書き・質問・取り込み・止まった仕事（${width}px）
+- 上の行の判断待ちの印は全チーム横断で、別の会話へ移れる（390px）
+- ＋の Nexarch の入切は会話に保存される（390px）
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 
@@ -9246,6 +9321,13 @@
 
 - notification kinds and quiet hours are saved and shown
 
+### frontend/e2e/opencode-child-model.spec.ts
+
+目的: 目的: (1) 設定の「子エージェントのモデル」で、親と同じ・指定・自動を選べ、別の機械（登録ノード）のモデルが選べること。 (2) 裏の子がモデルの順番待ちのとき、カードに「止まっているかも」ではなく「モデルの順番待ち（同時 N・他に M 件）」と どの機械のモデルで動くかが出ること。320px で横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 本番。親と裏の子 2 つが同時 1 の Maya を取り合い、子が 99 分経っても終わらず「16 分動きなし」と出た。 利用者「別の推論 API PC を使って子の動作ができるようにしてほしい。例えば、この作業をゲーム用 PC に任せられるようにする」。 評価: 選択肢の中身・順番待ちの言葉・stalled が出ないこと・横あふれ 0。画面写真を目で見る。 対象: file:frontend/src/features/opencode/RolesPanel.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx
+
+- 子のモデル: 別の機械のモデルを選べる (${width}px)
+- 裏の子がモデルの順番待ちのとき、止まっているかもと出さず機械名を出す (${width}px)
+
 ### frontend/e2e/opencode-focus.spec.ts
 
 目的: 画面を開いただけで software keyboard が上がらないこと。 以前は入力欄に autoFocus が付いていて、OpenCode を開くだけで keyboard が せり上がり、プロジェクト一覧も開始ボタンも隠れていた。v1/v2 は同じ コンポーネントなので両方の route で縛る。 */
@@ -9260,7 +9342,7 @@
 
 ### frontend/e2e/opencode-roles.spec.ts
 
-目的: OpenCode 設定の「役割とモデル」。 目的: 役割（計画・開発・調査・簡易検証・最終検証・評価・相談）ごとに自由にモデルを選べ（全部違っても保存できる）、 同じ段に別のローカルがあればお知らせだけ出ること。最終検証＝開発のお知らせ。320・1280、ライト・ダークで読めること。 根拠: 2026-11-22 利用者「個別にモデルを設定できるようにして。全部同じも全部違うも。変な制限は設けなくて良い」。 検査はサーバー（/opencode/roles/check）が持つので、ここは検証用インスタンスの本物の API を通す。 */
+目的: OpenCode 設定の「役割とモデル」。 目的: 役割（計画・開発・最終検証・評価。調査・簡易検証・相談は 2026-12-20 に廃止）ごとに自由にモデルを選べ（全部違っても保存できる）、 同じ段に別のローカルがあればお知らせだけ出ること。最終検証＝開発のお知らせ。320・1280、ライト・ダークで読めること。 根拠: 2026-11-22 利用者「個別にモデルを設定できるようにして。全部同じも全部違うも。変な制限は設けなくて良い」。 検査はサーバー（/opencode/roles/check）が持つので、ここは検証用インスタンスの本物の API を通す。 */
 
 - 役割とモデル: どの組み合わせでも保存できる (${width}px ${scheme})
 
@@ -9852,7 +9934,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 714・試験 6270・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
+- 試験ファイル 719・試験 6327・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 437）
 - 対象が消えた試験（統廃合の候補）: 53 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -9913,12 +9995,12 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 27 | 17 |
+| `addons` | 27 | 19 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 12 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 63 |
+| `assistant` | 7 | 64 |
 | `auth-access` | 16 | 58 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
@@ -9931,13 +10013,13 @@
 | `llm-gateway` | 6 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 113 |
+| `models` | 19 | 114 |
 | `news` | 2 | 33 |
-| `nexarch` | 6 | 43 |
-| `opencode` | 3 | 30 |
+| `nexarch` | 7 | 43 |
+| `opencode` | 3 | 33 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
-| `project-lab` | 6 | 19 |
+| `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 4 | 109 |
@@ -9948,7 +10030,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 63 |
+| `workflows` | 35 | 64 |
 
 試験の無い機能: `memory`
 

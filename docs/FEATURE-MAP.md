@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1080 本、ファイル: 1125 件、資料: 121 件、オプション機能: 34 件、ルートマップのルート: 213 本
+- 機能: 36 件、画面: 31 本、API: 1080 本、ファイル: 1125 件、資料: 121 件、オプション機能: 32 件、ルートマップのルート: 213 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 32 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -17,7 +17,7 @@
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 15 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 56 | 52 | 39 | 11 | 3 | 45 |
-| OpenCode（`opencode`） | - | 49 | 24 | 30 | 3 | 6 | 26 |
+| OpenCode（`opencode`） | - | 49 | 24 | 32 | 3 | 6 | 26 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
 ## AI
@@ -138,11 +138,11 @@
 
 - API（49 本）: `/opencode/default-model`（2）、`/opencode/devices`（2）、`/opencode/projects`（6）、`/opencode/reports`（4）、`/opencode/roles`（1）、`/opencode/run`（1）、`/opencode/sessions`（3）、`/opencode/settings`（1）、`/opencode/status`（1）、`/opencode/workflow`（2）、`/opencode/workspaces`（24）、`/opencode/workspaces-media`（2）
 - ファイル（24 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（18）、`frontend/src/features/opencode/`（4）
-- 試験（backend 30 件）: `test_addon_agent_mcp.py`、`test_android_sdk.py`、`test_auto_projects.py`、`test_box_playwright.py`、`test_cli_box.py`、`test_commander_consoles.py`、`test_commander_team_t3b.py`、`test_commander_workdir.py`、`test_dev_context.py`、`test_dev_sandbox.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_llama_idle_external_clients.py`、`test_model_choice.py`、`test_opencode_box_git_worktree.py`、`test_opencode_chat_server.py`、`test_opencode_chat_timeline.py`、`test_opencode_child_models.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_opencode_roles.py`、`test_opencode_tui_resume.py`、`test_opencode_workflow.py`、`test_opencode_workspace_persist.py`、`test_runpod_catalog.py`、`test_skills.py`、`test_stalled_chat_jobs.py`、`test_workspace_media.py`
+- 試験（backend 32 件）: `test_addon_agent_mcp.py`、`test_android_sdk.py`、`test_auto_projects.py`、`test_box_playwright.py`、`test_cli_box.py`、`test_commander_consoles.py`、`test_commander_team_t3b.py`、`test_commander_workdir.py`、`test_dev_context.py`、`test_dev_sandbox.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_llama_idle_external_clients.py`、`test_model_choice.py`、`test_opencode_box_git_worktree.py`、`test_opencode_chat_server.py`、`test_opencode_chat_timeline.py`、`test_opencode_child_models.py`、`test_opencode_dev_tools.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_opencode_review_policy.py`、`test_opencode_roles.py`、`test_opencode_tui_resume.py`、`test_opencode_workflow.py`、`test_opencode_workspace_persist.py`、`test_runpod_catalog.py`、`test_skills.py`、`test_stalled_chat_jobs.py`、`test_workspace_media.py`
 - E2E（3 件）: `opencode-focus.spec.ts`、`opencode-resume.spec.ts`、`opencode-roles.spec.ts`
 - 資料: `docs/HANDOFF-opencode-dev-environment.md`、`docs/PLAN-opencode-dev-environment.md`、`docs/design-device-dev.md`、`docs/design-opencode-feature.md`、`docs/opencode-recovery-20260923.md`、`docs/opencode-revive-nonblocking-20260923.md`
 - ルートマップ（26 本）: `ui-api-opencode`、`llm-gw-opencode`、`asst-opencode-serve`、`asst-opencode-tui`、`asst-runtime-config`、`asst-mcp-bridge`、`asst-reports`、`asst-zen-key`、`mcp-report`、`mcp-ui-check`、`sbx-ops-level`、`nx-team-zen`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-root`、`ws-auto-project`、`skills-deliver-opencode`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-workspace`、`sbx-assistant-pod`、`sbx-usb-devices`、`sbx-usb-muxd`、`sec-research-keys`、`sec-mcp-token`
-- オプション機能: `android-sdk`、`ast-grep`、`box-playwright`、`context7-mcp`、`opencode-adversarial-review`、`opencode-auto-advisor`、`opencode-superpowers`、`opencode-v2`、`playwright-mcp`
+- オプション機能: `android-sdk`、`ast-grep`、`box-playwright`、`context7-mcp`、`opencode-superpowers`、`opencode-v2`、`playwright-mcp`
 
 ### GitHub（`github`）
 

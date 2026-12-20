@@ -246,7 +246,18 @@ INSPECT_JS = r"""
     const el = node.parentElement;
     if (!el || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'OPTION'].includes(el.tagName) || !visible(el) || hiddenByAria(el)) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter(r => r.width >= 6 && r.height >= 6);
+    // 省略記号・overflow で切れている枠の外にはみ出した文字は見えていない。枠で切った矩形にする（省略された文字の誤検知を避ける）
+    const clipBoxes = [];
+    for (let p = el; p && p !== document.body && p !== de; p = p.parentElement) {
+      const ps = cs(p);
+      if (['hidden', 'clip', 'auto', 'scroll'].includes(ps.overflowX) || ['hidden', 'clip', 'auto', 'scroll'].includes(ps.overflowY)) clipBoxes.push(rectOf(p));
+    }
+    const clip = (r) => {
+      let l = r.left, t = r.top, rr = r.right, bb = r.bottom;
+      for (const c of clipBoxes) { l = Math.max(l, c.left); t = Math.max(t, c.top); rr = Math.min(rr, c.right); bb = Math.min(bb, c.bottom); }
+      return {left: l, top: t, right: rr, bottom: bb, width: rr - l, height: bb - t};
+    };
+    const rects = [...range.getClientRects()].map(clip).filter(r => r.width >= 6 && r.height >= 6);
     if (rects.length) texts.push({el, rects});
   }
   const groups = new Map();

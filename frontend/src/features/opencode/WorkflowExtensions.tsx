@@ -1,28 +1,23 @@
-/** 開発ワークフローの拡張（Superpowers・Adversarial Review・Auto Advisor・画面の機械検査）。
+/** 開発ワークフローの拡張（Superpowers・画面の機械検査など。Adversarial Review・Auto Advisor・開発担当は 2026-12-20 に廃止）。
  * ここでは「使う／使わない」だけを選ぶ。モデルを選ぶ場所は「役割とモデル」（RolesPanel）の 1 か所
  * （レビュー＝最終検証、相談＝相談、開発担当＝開発）。プラグイン自体の導入・更新・削除は 設定 → オプション機能 で行う。
  * ControlDeck から起動する OpenCode セッションにだけ効く。 */
 import { Link } from "react-router-dom";
 import { SettingsGroup, Toggle } from "../models/formControls";
 
-export type ExtensionKey = "superpowers" | "adversarial_review" | "auto_advisor" | "context7";
-const EXTENSIONS: ExtensionKey[] = ["superpowers", "adversarial_review", "auto_advisor", "context7"];
+export type ExtensionKey = "superpowers" | "context7";
+const EXTENSIONS: ExtensionKey[] = ["superpowers", "context7"];
 
 export interface Workflow {
   superpowers: boolean;
-  adversarial_review: boolean;
   /** 自動レビュー: コードを変えたら完了の前に reviewer で確かめ、行き詰まったら advisor() で相談する。 */
   auto_review?: boolean;
   /** 取り込み（PR）・マージの後に、作業場の画面の記録（撮影・動画）を自動で消す。既定は切 */
   workspace_media_auto_delete?: boolean;
-  auto_advisor: "off" | "observe" | "active";
   /** 旧設定（最終検証として読む）。画面は roles.final_check を使う。 */
   review_model?: string;
-  /** 役割ごとのモデル（空＝既定）。plan / build / research / quick_check / final_check / evaluate / advise（相談先）。
-   * 古い設定の developer_model・advisor_model は、サーバーが build・advise へ移す（画面は扱わない）。 */
-  roles?: Partial<Record<"plan" | "build" | "research" | "quick_check" | "final_check" | "evaluate" | "advise", string>>;
-  /** 開発担当（実装を任せる子エージェント developer）を session に足すか。モデルは役割「開発」と同じ。 */
-  developer_agent?: boolean;
+  /** 役割ごとのモデル（空＝既定）。plan / build / final_check / evaluate。 */
+  roles?: Partial<Record<"plan" | "build" | "final_check" | "evaluate", string>>;
   /** 役割に選べる外部のモデル（OpenCode からの外部送信を許可したときだけ並ぶ）。 */
   cloud_models?: { id: string; name: string; provider: string }[];
   /** 有効な外部モデルはあるが、OpenCode からの送信が許可されていない。 */
@@ -65,11 +60,10 @@ export interface Workflow {
 }
 
 export function workflowBody(value: Workflow) {
-  return { superpowers: value.superpowers, adversarial_review: value.adversarial_review, auto_review: value.auto_review ?? true,
-    auto_advisor: value.auto_advisor, roles: value.roles ?? {},
+  return { superpowers: value.superpowers, auto_review: value.auto_review ?? true,
+    roles: value.roles ?? {},
     child_mode: value.child_mode ?? "parent", child_model: value.child_model ?? "",
     child_candidates: value.child_candidates ?? [], child_unavailable: value.child_unavailable ?? "parent",
-    developer_agent: value.developer_agent ?? false,
     ui_check: value.ui_check ?? true,
     research_tool: value.research_tool ?? true, research_external: value.research_external ?? false,
     context7: value.context7 ?? false, github_cli: value.github_cli ?? false, isolation: value.isolation ?? "box" };
@@ -78,7 +72,6 @@ export function workflowBody(value: Workflow) {
 export function WorkflowExtensions({ value, onChange, editable }: {
   value: Workflow; onChange: (next: Workflow) => void; editable: boolean;
 }) {
-  const field = "mt-1 min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900";
   const has = (key: ExtensionKey) => value.installed?.[key] ?? false;
   const missing = EXTENSIONS.filter((key) => !has(key));
   const installLink = (key: ExtensionKey) => (
@@ -104,33 +97,13 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         value={value.superpowers && has("superpowers")} disabled={!editable || !has("superpowers")}
         onChange={(v) => onChange({ ...value, superpowers: v })} />
       {!has("superpowers") && <p className="-mt-1 text-[11px]">{installLink("superpowers")}</p>}
-      <Toggle label="自動レビュー（完了の前に別の目で確かめる）"
-        hint="コードを変えたら、完了を報告する前に子エージェント reviewer が差分を読み、重大な指摘は直してから終えます。同じ失敗が続いたり指摘が消えないときは、下の「行き詰まったら相談する」にも自動で回します"
+      <Toggle label="自動レビュー（大きい・重要な変更だけ別の目で確かめる）"
+        hint="差分が大きい（200 行超）か、認証・権限・データの移行・削除・秘密に触れる変更のときだけ、子エージェント reviewer が差分を読みます。それ以外は AI が git diff を自分で読みます。親のモデルが同時 1 のときは子を起こさず、親が自分で読みます"
         value={value.auto_review ?? true} disabled={!editable}
         onChange={(v) => onChange({ ...value, auto_review: v })} />
-      {((value.auto_review ?? true) || (value.adversarial_review && has("adversarial_review"))) && (
+      {(value.auto_review ?? true) && (
         <p className="-mt-1 text-[11px] text-zinc-500">レビューのモデルは、上の「役割とモデル」の「最終検証」で選びます。</p>
       )}
-      <Toggle label="出荷できない理由を探すレビュー（Adversarial Review）"
-        hint={has("adversarial_review") ? "大きな変更（公開の API・認証・データの移行や削除）では、自動レビューの後に、出荷してはいけない理由を探す係も読みます。/adversarial-review で手動でも呼べます。モデルは「最終検証」と同じです" : "未導入です"}
-        value={value.adversarial_review && has("adversarial_review")} disabled={!editable || !has("adversarial_review")}
-        onChange={(v) => onChange({ ...value, adversarial_review: v })} />
-      {!has("adversarial_review") && <p className="-mt-1 text-[11px]">{installLink("adversarial_review")}</p>}
-      <label className="block text-xs">行き詰まったら相談する（Auto Advisor）
-        <select aria-label="Auto Advisor" value={has("auto_advisor") ? value.auto_advisor : "off"} disabled={!editable || !has("auto_advisor")}
-          onChange={(e) => onChange({ ...value, auto_advisor: e.target.value as Workflow["auto_advisor"] })} className={field}>
-          <option value="off">使わない</option>
-          <option value="observe">記録だけ（相談はしない・しきい値の調整用）</option>
-          <option value="active">必要な場面で相談する</option>
-        </select>
-        <span className="text-[11px] text-zinc-500">{has("auto_advisor")
-          ? "方針を決める・行き詰まる・完了を宣言する場面で、別のモデルが作業を見て助言します。相談先は「役割とモデル」の「相談」で選びます"
-          : installLink("auto_advisor")}</span>
-      </label>
-      <Toggle label="実装を子エージェントに任せる（開発担当）"
-        hint="まとまった実装を子エージェント developer に任せます。主の会話は方針と確認に集中できます。モデルは「役割とモデル」の「開発」と同じです"
-        value={Boolean(value.developer_agent)} disabled={!editable}
-        onChange={(v) => onChange({ ...value, developer_agent: v })} />
       {value.cloud_blocked && (
         <p className="rounded-xl bg-zinc-50 px-3 py-2 text-[11px] leading-relaxed text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">
           「役割とモデル」で外部のモデル（OpenRouter など）を選ぶには、

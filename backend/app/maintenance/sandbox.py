@@ -467,8 +467,7 @@ def _tool_dirs() -> list[Path]:
     features = _data_dir() / "features"
     # プラグインも依存を含む feature 単位で見せる。設定の file:// はホストと同じ
     # 絶対パスなので、これがないと npm 導入済みでも箱内では存在しない。
-    names = ("opencode-v2", "opencode-superpowers", "opencode-adversarial-review",
-             "opencode-auto-advisor", "playwright-mcp", "context7-mcp", "ast-grep")
+    names = ("opencode-v2", "opencode-superpowers", "playwright-mcp", "context7-mcp", "ast-grep")
     dirs = [features / n for n in names if (features / n).is_dir()]
     # E2E（箱の中の ./deck.sh e2e）のブラウザと、Playwright MCP の録画用 ffmpeg。版ごとに置き場が別
     # （同じ置き場だと playwright install が互いのブラウザを消す。app/features/playwright_browsers.py）。
@@ -1018,7 +1017,7 @@ def reviewer_model_for(box: Sandbox, work_model: str) -> str | None:
 def box_roles(box: Sandbox, work_model: str, roles: dict | None = None, *, local_only: bool = False):
     """箱の OpenCode の、役割ごとのモデル（opencode/roles.py の決まりを箱の都合で適用する）。
 
-    roles は箱の meta の roles（{plan, build, research, quick_check, final_check, evaluate}）。値は `local` /
+    roles は箱の meta の roles（{plan, build, final_check, evaluate}）。値は `local` /
     `controldeck/auto` / `provider/モデル`。箱で使えない指定（llm が無いのにローカル・Zen が使えないのに opencode*）は
     未設定と同じに扱う（既定へ）。最終検証の既定は、計画 → reviewer_model_for（作業と別のモデル）→ 開発と同じ。
     戻りの models は `provider/モデル` の形。
@@ -1129,14 +1128,16 @@ def opencode_config(box: Sandbox, *, model: str = "auto", work_model: str = "",
     resolved = box_roles(box, work_model or model, roles, local_only=local_only)
     session_ref = opencode_model(normalize_model(work_model or model))
     agents = payload.setdefault("agent", {})
-    role_agents = {"plan": "plan", "build": "build", "research": "researcher", "quick_check": "quick-checker",
-                   "final_check": "reviewer", "evaluate": "evaluator"}
-    for name in (*role_agents.values(), "adversarial-reviewer", "constructive-reviewer"):
+    role_agents = {"plan": "plan", "build": "build", "final_check": "reviewer", "evaluate": "evaluator"}
+    # 本番の session は、親と同じ同時 1 のモデルでは reviewer を子で起こさない（provider._workflow）。箱では最終検証のモデルをここで
+    # 決め直すので、親と別のモデルになったときは reviewer を足す（親が自分で差分を読む形は、同じモデルのときだけ）。
+    if "reviewer" not in agents and resolved.models["final_check"] != resolved.models["build"]:
+        agents["reviewer"] = provider._reviewer_agent()
+    for name in role_agents.values():
         if isinstance(agents.get(name), dict):
             agents[name].pop("model", None)
     for role, name in role_agents.items():
-        names = [name, "adversarial-reviewer", "constructive-reviewer"] if role == "final_check" else [name]
-        for target in names:
+        for target in (name,):
             spec = agents.get(target)
             # 全ての役割にモデルを明示する（空だと子は呼んだ側のモデルを引き継ぐ）
             if isinstance(spec, dict):

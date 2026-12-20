@@ -294,6 +294,9 @@ def test_context7_is_off_until_turned_on(installed, monkeypatch, tmp_path):
 
 
 def test_reviewer_cannot_edit_and_gets_ast_grep(installed, monkeypatch, tmp_path):
+    from app.integrations.opencode import child_models
+
+    monkeypatch.setattr(child_models, "shared_limit", lambda model: 3)   # 同時 1 だと reviewer を子で起こさない
     payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
     reviewer = payload["agent"]["reviewer"]
     assert reviewer["mode"] == "subagent" and "control_deck.report" in reviewer["prompt"]

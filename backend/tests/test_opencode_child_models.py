@@ -150,9 +150,9 @@ def test_child_models_judges_nothing_itself():
 
 
 def test_apply_to_roles_respects_explicit_roles(world):
-    roles = {"research": "maya", "quick_check": "maya", "final_check": "gpt", "evaluate": "maya", "plan": "maya", "build": "maya"}
+    roles = {"final_check": "gpt", "evaluate": "maya", "plan": "maya", "build": "maya"}
     out = child_models.apply_to_roles(roles, {"final_check"}, {"model": "radiance-x"})
-    assert out["research"] == out["quick_check"] == out["evaluate"] == "radiance-x"
+    assert out["evaluate"] == "radiance-x"
     assert out["final_check"] == "gpt" and out["build"] == "maya"
 
 

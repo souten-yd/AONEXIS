@@ -1,6 +1,5 @@
 /** 役割とモデル。役割ごとのモデルはここ、OpenCode の既定のモデルは Models の「フロンティアモデル」で選ぶ（二重に持たない）。
- * 計画・開発・調査・簡易検証・最終検証・評価・相談に別々のモデルを選ぶ。開発担当（子エージェント developer）は
- * 「開発」と同じモデル、Auto Advisor の相談先は「相談」のモデルで動く（別の選択欄は持たない）。
+ * 計画・開発・最終検証・評価に別々のモデルを選ぶ（調査・簡易検証・相談は 2026-12-20 に廃止）。
  * どの役割にもどのモデルでも選べる（全部同じでも全部違ってもよい。2026-11-22 利用者「変な制限は設けなくて良い」）。
  * 同じモデルが続けば載せ替えは起きない。同じ段に別のローカルがあれば、待ち時間が増える旨をお知らせだけ出す
  * （保存せずに確かめる API /opencode/roles/check の notes）。 */
@@ -11,7 +10,7 @@ import { api } from "../../api/client";
 import { SettingsGroup } from "../models/formControls";
 import type { Workflow } from "./WorkflowExtensions";
 
-export type RoleKey = "plan" | "build" | "research" | "quick_check" | "final_check" | "evaluate" | "advise";
+export type RoleKey = "plan" | "build" | "final_check" | "evaluate";
 export type Roles = Partial<Record<RoleKey, string>>;
 
 interface RoleCheck {
@@ -24,17 +23,12 @@ const STAGES: { n: number; title: string; hint: string; roles: { key: RoleKey; l
   { n: 1, title: "① 計画", hint: "計画と指示書を作る（OpenCode の plan）", roles: [
     { key: "plan", label: "計画", hint: "計画・指示書を作るモデル", fallback: "既定のモデルで動く" },
   ] },
-  { n: 2, title: "② 作る", hint: "開発と、その間に呼ぶ子エージェント", roles: [
-    { key: "build", label: "開発", hint: "実装するモデル（build）。実装を任せる子エージェント（開発担当）もこのモデルで動きます", fallback: "既定のモデルで動く" },
-    { key: "research", label: "調査", hint: "コードや資料を読む・探す子エージェント", fallback: "開発と同じ" },
-    { key: "quick_check", label: "簡易検証", hint: "変更の直後にテストや関門を流す子エージェント", fallback: "開発と同じ" },
+  { n: 2, title: "② 作る", hint: "実装するモデル", roles: [
+    { key: "build", label: "開発", hint: "実装するモデル（build）", fallback: "既定のモデルで動く" },
   ] },
   { n: 3, title: "③ 確かめる", hint: "最終検証と評価", roles: [
     { key: "final_check", label: "最終検証", hint: "完了の前に差分を読むレビュー役（reviewer など）", fallback: "計画と同じ" },
     { key: "evaluate", label: "評価", hint: "完成物を目的に照らして評価する子エージェント", fallback: "計画と同じ" },
-  ] },
-  { n: 4, title: "④ 行き詰まったとき", hint: "Auto Advisor（開発ワークフロー）を使うときだけ", roles: [
-    { key: "advise", label: "相談", hint: "行き詰まったときに助言するモデル", fallback: "既定のモデルと同じ" },
   ] },
 ];
 
@@ -54,8 +48,6 @@ export function RolesPanel({ value, onChange, editable, onProblem }: {
   const error = check.data?.error ?? "";
   useEffect(() => { onProblem?.(error || null); }, [error, onProblem]);
   const field = "mt-1 min-h-11 w-full truncate pr-8 text-ellipsis rounded-xl border border-zinc-300 bg-white px-3 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900";
-  // 相談は Auto Advisor を使うときだけ働く。使わないときは薄く出す（選んでおくことはできる）
-  const adviseUsed = value.auto_advisor !== "off" && Boolean(value.installed?.auto_advisor);
   const set = (key: RoleKey, next: string) => onChange({ ...value, roles: { ...roles, [key]: next } });
   return (
     <SettingsGroup title="役割とモデル" description="役割ごとに使うモデルを選びます。選ばない役割は既定のモデルで動き、同じモデルが続くときは載せ替えません">
@@ -68,10 +60,10 @@ export function RolesPanel({ value, onChange, editable, onProblem }: {
       </div>
       {STAGES.map((stage) => (
         <section key={stage.n} aria-label={stage.title}
-          className={`space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50 ${stage.n === 4 && !adviseUsed ? "opacity-60" : ""}`}>
+          className="space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50">
           <div>
             <h4 className="text-xs font-semibold">{stage.title}</h4>
-            <p className="text-[11px] text-zinc-500">{stage.n === 4 && !adviseUsed ? "（相談を使うときだけ）" : stage.hint}</p>
+            <p className="text-[11px] text-zinc-500">{stage.hint}</p>
           </div>
           {stage.roles.map((role) => {
             const current = roles[role.key] ?? "";
