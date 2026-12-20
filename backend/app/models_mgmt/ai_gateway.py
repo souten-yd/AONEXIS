@@ -242,7 +242,28 @@ def addon_selectable_models() -> list[dict]:
             "vision": _vision_capable(item),
             "context_tokens": int(item["ctx_size"]) if isinstance(item.get("ctx_size"), (int, float)) else None,
         })
+    # 手元のノードだけが持つモデル（この PC に登録が無い）も選べる。守る資料は手元のノードだけへ回る（ゲートウェイの機密の印）。
+    seen = {row["alias"] for row in rows}
+    for node in nodes.list_nodes():
+        if not node.get("enabled", True):
+            continue
+        for alias in node.get("models") or []:
+            alias = str(alias)
+            if alias in seen or not node_only.via_nodes(alias):
+                continue
+            seen.add(alias)
+            rows.append({"alias": alias, "display_name": alias, "runtime": "node", "loaded": nodes.has_loaded(node, alias),
+                         "thinking": True, "vision": False, "context_tokens": _node_context(node, alias)})
     return sorted(rows, key=lambda row: row["alias"])
+
+
+def _node_context(node: dict, alias: str) -> int | None:
+    from app.models_mgmt import nodes
+
+    for info in nodes.state(node["id"]).model_info or []:
+        if isinstance(info, dict) and info.get("id") == alias and isinstance(info.get("context_length"), (int, float)):
+            return int(info["context_length"])
+    return None
 
 
 def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
@@ -250,6 +271,17 @@ def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
     from app.models_mgmt import local_llm
 
     item = local_llm.find(alias)
+    if item is None:
+        from app.models_mgmt import gateway, nodes
+
+        if nodes.hand_serves(alias) and capability != "vision.analyze":
+            # 手元のノードだけが持つモデル: 実インスタンスは無いので、ゲートウェイ（振り分け）宛てにする。require_local_target が手元のノードかを確かめる
+            target = AITarget(base_url=gateway.base_url(), model=alias, gateway_managed=True)
+            try:
+                require_local_target(target)
+            except AITargetUnavailable as exc:
+                raise AIModelRejected(403, f"モデル {alias} は手元の Host 管理として確認できません") from exc
+            return target
     if not item or item.get("role", "llm") != "llm" or item.get("doc_vlm"):
         raise AIModelRejected(400, f"モデル {alias} は ControlDeck に登録された手元の LLM ではありません")
     if capability == "vision.analyze" and not _vision_capable(item):
@@ -274,6 +306,14 @@ def require_local_target(target: AITarget) -> None:
     if _upstream() and target.base_url == _upstream():
         # ミラーの上流は箱の中の loopback の中継で、先は本番のローカルのモデル（中継が外部を断る）
         return
+    from app.models_mgmt import gateway, local_llm, nodes
+    instances = local_llm.list_instances()
+
+    if (target.base_url.rstrip("/") == gateway.base_url().rstrip("/") and not any(i.get("alias") == target.model for i in instances)
+            and nodes.hand_serves(target.model)):
+        # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。宛先は、このサーバー自身のゲートウェイ
+        # （URL が完全に一致するときだけ）。同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る
+        return
     try:
         url = urlsplit(target.base_url)
         if (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
@@ -282,15 +322,6 @@ def require_local_target(target: AITarget) -> None:
             raise ValueError()
     except ValueError as exc:
         raise AITargetUnavailable("local-only endpoint is invalid") from exc
-    from app.models_mgmt import local_llm
-    instances = local_llm.list_instances()
-    from app.models_mgmt import gateway, nodes
-
-    if (gateway.is_gateway_url(target.base_url) and not any(i.get("alias") == target.model for i in instances)
-            and nodes.hand_serves(target.model)):
-        # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。
-        # 同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る
-        return
     instance = next((item for item in instances if item.get("alias") == target.model
                      and item.get("base_url") == target.base_url), None)
     if not instance or instance.get("role", "llm") != "llm":
