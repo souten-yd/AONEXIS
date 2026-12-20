@@ -306,7 +306,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### ControlDeck の MCP の道具（17 本）
+### AONEXIS の MCP の道具（17 本）
 
 ```mermaid
 flowchart LR

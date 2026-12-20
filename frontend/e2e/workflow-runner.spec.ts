@@ -37,7 +37,7 @@ test("runs a published workflow without exposing its canvas at mobile and deskto
         definition: {
           nodes: [
             { id: "internal-trigger", type: "trigger", name: "内部トリガー", config: { mode: "manual", inputs: [
-              { key: "question", label: "質問", type: "paragraph", required: true, placeholder: "質問を入力", sample: "ControlDeckとは？" },
+              { key: "question", label: "質問", type: "paragraph", required: true, placeholder: "質問を入力", sample: "AONEXISとは？" },
             ] } },
             { id: "internal-output-node", type: "output.render", name: "内部出力ノード", config: {
               name: "answer", title: "回答", description: "公開された最終結果", renderer: "markdown", value: "公開回答: {{internal-trigger.question}}",

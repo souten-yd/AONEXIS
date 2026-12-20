@@ -773,7 +773,7 @@ def recover_interrupted() -> dict:
                 out["stopped"] += 1
                 continue
             run.update({"status": "interrupted", "ended_at": teams._now(),  # noqa: SLF001
-                        "reason": "ControlDeck の再起動で中断されました"})
+                        "reason": "AONEXIS の再起動で中断されました"})
             leader_mcp.add_timeline(team, "stop", "AONEXIS の再起動でチームリーダーが中断されました")
             if team.get("auto_resume", True) is False:
                 continue

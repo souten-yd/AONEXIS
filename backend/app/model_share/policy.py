@@ -50,7 +50,7 @@ def _forbidden_places() -> list[Path]:
     return places
 
 
-STRATA_TOKEN = "@strata"   # ControlDeck の Strata のモデルの置き場（data_dir/models/strata/models）。名前は "strata"。
+STRATA_TOKEN = "@strata"   # AONEXIS の Strata のモデルの置き場（data_dir/models/strata/models）。名前は "strata"。
 
 
 def strata_dir() -> str:

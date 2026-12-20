@@ -146,7 +146,7 @@ EXTERNAL = (
     SkillEntry(
         id="blender-skills",
         name="Blender Skills",
-        summary="94種の制作知識を保持し、ControlDeck対応の blender-director で3D制作を実行。実行範囲は型付き7操作・画像材質・GLB書き出し。",
+        summary="94種の制作知識を保持し、AONEXIS対応の blender-director で3D制作を実行。実行範囲は型付き7操作・画像材質・GLB書き出し。",
         version="2026.07.10-cd1",
         source="git",
         repository="https://github.com/arjun988/blender-skills",

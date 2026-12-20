@@ -93,7 +93,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
           { value: "llama_server", label: "llama-server状態" },
           { value: "file", label: "ファイル変更" },
         ],
-        hint: "公開して有効化したフローだけが、ControlDeckの監視イベントで自動起動します",
+        hint: "公開して有効化したフローだけが、AONEXISの監視イベントで自動起動します",
       },
       { key: "resource_filter", label: "対象名フィルタ（任意・部分一致）", type: "text", showIf: { key: "mode", value: "system" }, hint: "アラート名・メトリクス名・アプリ名などで絞り込みます" },
       { key: "file_path", label: "監視するファイル／ディレクトリ", type: "text", showIf: { key: "system_event", value: "file" }, hint: "設定の files.allowed_roots 配下にある絶対パスだけを監視します" },
@@ -1228,11 +1228,11 @@ export const NODE_DOCS: Record<string, string> = {
   "human.approval":
     "後続処理を人が確認するまで実行を一時停止します。情報パネルに承認文、指定承認者、承認／却下操作を表示し、操作は監査ログへ記録します。\n\n■ 経路\n承認時は通常出力、却下時はerror、期限切れはtimeoutへ進みます。on_errorをbranchにして各handleを接続してください。\n\n■ 安全性\n承認者をユーザー名で限定できます。message内のresolved secretは表示前に伏せ字化され、待機状態はDBへ保存されるため再起動後も同じ実行から再開します。",
   "human.form":
-    "実行途中で人から型付き入力を受け取ります。入力待ちはDBへ保存され、ControlDeck再起動後も同じexecutionから継続します。\n\n■ 出力\n後続ノードから {{このノードID.response.変数名}} で入力値を参照できます。送信は通常経路、キャンセルはerror、期限切れはtimeoutへ進みます。\n\n■ 安全性\n担当者をユーザー名で限定でき、入力はJSON Schemaで検証して64KB以内だけを保存します。Secret入力とfile uploadはこのフォームでは扱いません。",
+    "実行途中で人から型付き入力を受け取ります。入力待ちはDBへ保存され、AONEXIS再起動後も同じexecutionから継続します。\n\n■ 出力\n後続ノードから {{このノードID.response.変数名}} で入力値を参照できます。送信は通常経路、キャンセルはerror、期限切れはtimeoutへ進みます。\n\n■ 安全性\n担当者をユーザー名で限定でき、入力はJSON Schemaで検証して64KB以内だけを保存します。Secret入力とfile uploadはこのフォームでは扱いません。",
   "control.merge":
     "複数の直接上流を1本へまとめます。wait_allは全入力の解決待ち、first_successは最初の成功、first_completeは最初の生きた完了、quorumは指定成功数、collectは成功・失敗を含む全結果を扱います。\n\n■ 出力\nitemsはnode_id/status/output、valuesはoutputだけの配列です。first系ではvalueから単一結果を参照できます。\n\n■ 注意\nquorum未達とfirst_successで成功0件は明示的に失敗し、error routeへ送れます。",
   "util.wait": "指定秒数待機します。Wake-on-LAN 後の起動待ち、API のレート制限対策などに。最大 1 時間。",
-  "control.delay": "待機点をDBへ保存するため、長時間待機中にControlDeckを再起動しても同じexecutionから継続します。0.1秒〜7日で、待機中のキャンセルにも対応します。短い一時停止だけなら従来の待機ノードも利用できます。",
+  "control.delay": "待機点をDBへ保存するため、長時間待機中にAONEXISを再起動しても同じexecutionから継続します。0.1秒〜7日で、待機中のキャンセルにも対応します。短い一時停止だけなら従来の待機ノードも利用できます。",
   "control.try": "公開済みサブフローをtry境界として実行します。子フローの失敗は親全体を即停止せず、success／errorハンドルへ型付き状態を渡します。共通の後処理は両方の枝を合流ノードへ接続してください。",
   "var.set":
     "値に名前を付けて保存します。output_var と違い、フロー途中で明示的に変数を作る用途。\n\n■ 参照\n{{vars.変数名}} でどのノードからでも参照できます。設定パネルの変数ピッカーにも表示されます。",
@@ -1246,13 +1246,13 @@ export const NODE_DOCS: Record<string, string> = {
   "data.aggregate":
     "JSON arrayへcount、sum、avg、min、maxを適用します。group fieldを指定するとcategory別などの集計表を返します。\n\n■ 型\ncount以外はnumber field専用で、文字列の暗黙数値変換はしません。型が混在した場合は明示errorにしてdata.transform等での修正を促します。\n\n■ Recipe\nfile.glob→parallel loop結果→statusでgroup count、DB rows→department別amount合計→Table出力。最大10000件。",
   "data.queue":
-    "Workflow内で実行とControlDeck再起動を越えてJSON値をFIFO保持します。enqueueは末尾へ追加、dequeueは最古の1件を原子的に取得・削除、peekは削除せず参照、sizeは件数だけを返します。\n\n■ 境界\n1項目256KiB、1キュー10,000件。別Workflowとは名前が同じでも分離されます。Secret値は保存前に伏せ字化し、enqueue／dequeueは監査ログへ本文なしで記録します。",
+    "Workflow内で実行とAONEXIS再起動を越えてJSON値をFIFO保持します。enqueueは末尾へ追加、dequeueは最古の1件を原子的に取得・削除、peekは削除せず参照、sizeは件数だけを返します。\n\n■ 境界\n1項目256KiB、1キュー10,000件。別Workflowとは名前が同じでも分離されます。Secret値は保存前に伏せ字化し、enqueue／dequeueは監査ログへ本文なしで記録します。",
   "data.cache":
-    "Workflow内で実行とControlDeck再起動を越えてJSON値を期限付きで再利用します。setは保存・上書き、getは有効な値だけを取得、deleteは1 keyを削除、sizeはnamespace内の有効件数を返します。\n\n■ TTLと境界\nTTLは1秒〜30日で、期限切れは返さず自動清掃します。1値256KiB、1 Workflow 10,000 key。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。期限のない設定・状態にはstateを使用してください。",
+    "Workflow内で実行とAONEXIS再起動を越えてJSON値を期限付きで再利用します。setは保存・上書き、getは有効な値だけを取得、deleteは1 keyを削除、sizeはnamespace内の有効件数を返します。\n\n■ TTLと境界\nTTLは1秒〜30日で、期限切れは返さず自動清掃します。1値256KiB、1 Workflow 10,000 key。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。期限のない設定・状態にはstateを使用してください。",
   "data.state":
-    "Workflow内で実行とControlDeck再起動を越えて、期限なしのJSON状態を共有します。初回setでstring／number／integer／boolean／object／arrayの型が固定され、型変更はdelete後だけ可能です。\n\n■ 競合制御\n各更新でversionが増えます。getしたversionをexpected versionへ渡すと、その後に別実行が更新していない場合だけset／increment／deleteできます。0は新規作成専用です。空欄時も内部CASで同時更新を再試行します。\n\n■ 境界\n1値256KiB、1 Workflow 10,000 key。incrementはinteger／number専用です。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。短期再利用にはcache、実行内だけの値にはvar.setを使用してください。",
+    "Workflow内で実行とAONEXIS再起動を越えて、期限なしのJSON状態を共有します。初回setでstring／number／integer／boolean／object／arrayの型が固定され、型変更はdelete後だけ可能です。\n\n■ 競合制御\n各更新でversionが増えます。getしたversionをexpected versionへ渡すと、その後に別実行が更新していない場合だけset／increment／deleteできます。0は新規作成専用です。空欄時も内部CASで同時更新を再試行します。\n\n■ 境界\n1値256KiB、1 Workflow 10,000 key。incrementはinteger／number専用です。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。短期再利用にはcache、実行内だけの値にはvar.setを使用してください。",
   "event.emit":
-    "業務イベントをDB outboxへ先に保存し、公開・有効化済みで同じevent名を購読するWorkflowを起動します。受信側Triggerではevent_id、event_name、data、source_workflow_id等を参照できます。\n\n■ 配送\nsubscriber別の配送状態を保持し、ControlDeck再起動後も未配送を最大3回再試行します。クラッシュ境界では同じevent_idが再配送される場合があるため、厳密な一度だけ処理が必要ならstate等でevent_idを記録してください。直接・間接循環はlineageで除外し、最大8 hop、100 subscriberです。\n\n■ 安全性\nPayloadはJSON object・64KiB以内で、Secretを保存前に伏せ字化します。Secretをevent名へ含めることは禁止し、監査には本文を記録しません。",
+    "業務イベントをDB outboxへ先に保存し、公開・有効化済みで同じevent名を購読するWorkflowを起動します。受信側Triggerではevent_id、event_name、data、source_workflow_id等を参照できます。\n\n■ 配送\nsubscriber別の配送状態を保持し、AONEXIS再起動後も未配送を最大3回再試行します。クラッシュ境界では同じevent_idが再配送される場合があるため、厳密な一度だけ処理が必要ならstate等でevent_idを記録してください。直接・間接循環はlineageで除外し、最大8 hop、100 subscriberです。\n\n■ 安全性\nPayloadはJSON object・64KiB以内で、Secretを保存前に伏せ字化します。Secretをevent名へ含めることは禁止し、監査には本文を記録しません。",
   "text.markdown": "Markdown を HTML に変換します。レポートをメール/Web 表示用に整形する時に。",
   "db.query":
     "SQLite ファイルまたは接続 URL（PostgreSQL 等）へ SQL を実行します。\n\n■ 使い方\nSELECT は {{ID.rows}} に行データ（JSON）が入ります。パラメータは :name 形式 + JSON で安全にバインド。\n\n■ 組み合わせ\nDB クエリ → LLM 生成（要約/分析）→ 通知 で日次レポートが作れます。",

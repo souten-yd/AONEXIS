@@ -43,7 +43,7 @@ def _write_atomic(path: Path, content: str) -> None:
     root = _unit_dir()
     resolved_parent = path.parent.resolve()
     if resolved_parent != root or not UNIT_RE.fullmatch(path.name):
-        raise ValueError("Control Deck管理外のunit pathです")
+        raise ValueError("AONEXIS管理外のunit pathです")
     temporary = root / f".{path.name}.tmp-{os.getpid()}"
     temporary.write_text(content, encoding="utf-8")
     temporary.chmod(0o600)
@@ -118,7 +118,7 @@ def disable_schedule(schedule_id: int, *, remove_files: bool) -> None:
         root = _unit_dir()
         for name in (timer_name, service_name):
             if not UNIT_RE.fullmatch(name):
-                raise ValueError("Control Deck管理外のunitです")
+                raise ValueError("AONEXIS管理外のunitです")
             (root / name).unlink(missing_ok=True)
         _systemctl("daemon-reload")
 

@@ -167,7 +167,7 @@ async def update(feature_id: str, job: Any = None) -> dict:
     if feature_id == LLAMA_FEATURE:
         llama = _llama()
         if not llama.is_installed():
-            raise GpuRuntimeError("ControlDeckが導入したllama.cppがありません")
+            raise GpuRuntimeError("AONEXISが導入したllama.cppがありません")
         try:
             return {"runtime": "llama.cpp", **await llama.update_stream(job)}
         except RuntimeError as exc:

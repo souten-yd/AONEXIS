@@ -122,11 +122,11 @@ def _git(*args: str, timeout: int = 30, check: bool = True) -> str:
 
 def _preflight() -> str:
     if os.geteuid() == 0:
-        raise SelfUpdateError("rootからControlDeckを更新できません")
+        raise SelfUpdateError("rootからAONEXISを更新できません")
     if not (REPO_ROOT / ".git").exists():
-        raise SelfUpdateError("Git cloneで導入したControlDeckのみ更新できます")
+        raise SelfUpdateError("Git cloneで導入したAONEXISのみ更新できます")
     if _git("remote", "get-url", "origin") not in _ORIGINS:
-        raise SelfUpdateError("originが公式ControlDeckリポジトリではありません")
+        raise SelfUpdateError("originが公式AONEXISリポジトリではありません")
     if _git("branch", "--show-current") != "main":
         raise SelfUpdateError("mainブランチでのみ更新できます")
     if _git("status", "--porcelain", "--untracked-files=no"):
@@ -239,7 +239,7 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
     if current["remote_sha"] != expected_sha or not current["update_available"]:
         raise SelfUpdateError("Releaseが変更されたか、既に最新版です。再確認してください")
     if _cmd(["systemctl", "--user", "is-active", _SERVICE], check=False) != "active":
-        raise SelfUpdateError("ControlDeckユーザーサービスが見つかりません")
+        raise SelfUpdateError("AONEXISユーザーサービスが見つかりません")
     _write_state({"phase": "scheduled", "target_sha": expected_sha, "started_at": int(time.time()),
                   "automatic": bool(automatic), "release_tag": release_tag or current.get("release_tag", "")})
     if not automatic:                       # 利用者・道具の明示の更新は、戻した版の保留を解く
@@ -291,7 +291,7 @@ def _health_check() -> None:
                 pass
             time.sleep(1)
         else:
-            raise SelfUpdateError("更新後のControlDeckが正常応答しません")
+            raise SelfUpdateError("更新後のAONEXISが正常応答しません")
         try:
             page = client.get(f"{base}/")
             if page.status_code != 200 or 'id="root"' not in page.text:
@@ -468,7 +468,7 @@ def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
     if _saved_state().get("phase") in ("scheduled", "running"):
         raise SelfUpdateError("更新または戻しが進行中です")
     if _cmd(["systemctl", "--user", "is-active", _SERVICE], check=False) != "active":
-        raise SelfUpdateError("ControlDeckユーザーサービスが見つかりません")
+        raise SelfUpdateError("AONEXISユーザーサービスが見つかりません")
     _write_state({"phase": "scheduled", "kind": "rollback", "target_sha": target_sha, "started_at": int(time.time()),
                   "automatic": False, "release_tag": release_tag})
     held = _hold_latest(target_sha)

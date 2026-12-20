@@ -151,7 +151,7 @@ def classify(raw: object) -> list[Item]:
         in_data = resolved == data or is_within(resolved, data)
         if in_data:
             if not _data_place(resolved):
-                raise teams.TeamError(f"ControlDeck の data の中で資料にできる場所は {', '.join(DATA_PLACES)} だけです: {resolved}")
+                raise teams.TeamError(f"AONEXIS の data の中で資料にできる場所は {', '.join(DATA_PLACES)} だけです: {resolved}")
         elif not any(is_within(resolved, r) for r in workdir.roots()):
             raise teams.TeamError(f"作業フォルダのルートの外です: {resolved}")
         if not resolved.exists():

@@ -252,7 +252,7 @@ def test_create_uses_origin_main_and_auto_names_and_lists_only_own(repo):
 
     assert re.fullmatch(r"ws-\d{8}-1", first["name"]) and second["name"].endswith("-2")
     assert sandbox.NAME.fullmatch(first["name"])
-    assert first["source"] == "controldeck" and first["source_label"] == "ControlDeck 本体"
+    assert first["source"] == "controldeck" and first["source_label"] == "AONEXIS 本体"
     assert first["dirty"] is False and first["unpushed"] == 0 and first["branch"] == f"sandbox/{first['name']}"
     assert {w["name"] for w in workspaces.list_for("admin")} == {first["name"], second["name"]}
     assert workspaces.list_for("someone-else") == []

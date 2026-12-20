@@ -137,7 +137,7 @@ def write_unit(unit_name: str, content: str) -> Path:
 
 def remove_unit(unit_name: str) -> None:
     if not unit_name.startswith(UNIT_PREFIX):
-        raise ValueError(f"Control Deck 管理外のユニットは削除できません: {unit_name}")
+        raise ValueError(f"AONEXIS 管理外のユニットは削除できません: {unit_name}")
     _systemctl("disable", unit_name)
     path = user_unit_dir() / unit_name
     if path.exists():

@@ -374,12 +374,12 @@ _AUTH_WPA3_ONLY = 6   # wifi_auth_mode_t の WPA3_PSK（WPA2 との混在は 7�
 
 def _explain(test: dict) -> str:
     if test.get("ok"):
-        return f"Wi-Fi と ControlDeck につながりました（アプリ {test.get('apps', 0)} 件）"
+        return f"Wi-Fi と AONEXIS につながりました（アプリ {test.get('apps', 0)} 件）"
     stage = test.get("stage")
     if stage == "wifi":
         return _explain_wifi(test)
     if stage == "controldeck":
-        return f"Wi-Fi にはつながりましたが、ControlDeck に届きません: {test.get('error', '')}（住所を確かめてください）"
+        return f"Wi-Fi にはつながりましたが、AONEXIS に届きません: {test.get('error', '')}（住所を確かめてください）"
     return "機器から結果が返りませんでした"
 
 

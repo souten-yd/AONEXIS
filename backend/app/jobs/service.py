@@ -938,7 +938,7 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
     from app.maintenance import shutdown
 
     if shutdown.is_shutting_down():
-        return "interrupted", "ControlDeckの停止または再起動により中断しました"
+        return "interrupted", "AONEXISの停止または再起動により中断しました"
     return "interrupted", "実行が中断されました（手動停止ではありません）"
 
 
@@ -1241,7 +1241,7 @@ def cancel(job_id: str) -> bool:
         return True
     if job and job.status == "running" and job.kind.startswith("addon.runtime."):
         job.status = "canceled"
-        job.error = "Control Deckからキャンセルされました"
+        job.error = "AONEXISからキャンセルされました"
         job.finished_at = time.time()
         _notify_job(job)
         _db_write(job, True)

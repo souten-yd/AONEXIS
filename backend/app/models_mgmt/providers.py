@@ -169,7 +169,7 @@ def _gateway_candidate() -> dict | None:
     models = [gateway.AUTO_MODEL, *models] if models else []
     return {
         "id": "control-deck-gateway", "provider": "control-deck-gateway",
-        "name": "ControlDeck ゲートウェイ", "base_url": gateway.base_url(),
+        "name": "AONEXIS ゲートウェイ", "base_url": gateway.base_url(),
         "managed": True, "installed": True, "experimental": False,
         # 外部のフロンティアモデルはローカルの後ろに並べ、画面が見分けられるよう別に名前を渡す。
         "available": True, "models": [*models, *(item["id"] for item in external)], "gateway": True,
@@ -272,7 +272,7 @@ async def list_providers(*, include_unavailable: bool = True, exclude_port: int 
 
             found.append({
                 "id": "control-deck-gateway", "provider": "control-deck-gateway",
-                "name": "ControlDeck ゲートウェイ（外部モデル）", "base_url": gateway.base_url(),
+                "name": "AONEXIS ゲートウェイ（外部モデル）", "base_url": gateway.base_url(),
                 "managed": True, "installed": True, "experimental": False, "available": True,
                 "models": [item["id"] for item in external], "gateway": True, "selected": False,
                 "external_models": external, "selected_runtime": selected_runtime,

@@ -372,7 +372,7 @@ def build(conn: sqlite3.Connection, row: sqlite3.Row, *, embed_model: str, targe
         cd["identifiers"] = []
     pol = {"ai_use": "allowed", "store_fulltext": store_fulltext, "sensitivity": sensitivity, "basis": str(row["basis"] or "source_fact"),
            "decision": {"by": "controldeck-n4" if sensitivity == "public" else "controldeck-n4-vault", "policy_v": policy.get("v"), "protected": bool(policy.get("protected"))}}
-    if dom.name == "standards":      # 規格の分野は Noesis が判定しない: ControlDeck の判定（ライセンス）を理由つきで渡す
+    if dom.name == "standards":      # 規格の分野は Noesis が判定しない: AONEXIS の判定（ライセンス）を理由つきで渡す
         li = (_json(row["meta"]).get("license_input") or {})
         pol["basis"] = f"{li.get('instrument', 'us_gov_public')}（米国政府の公開文書。配布区分 {li.get('distribution') or '-'}）"
         pol["decision"] = {"by": "controldeck-docs-sync", "instrument": li.get("instrument"), "publisher": (_json(row["meta"]).get("license") or {}).get("publisher"),

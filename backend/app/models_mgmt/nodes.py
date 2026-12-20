@@ -530,7 +530,7 @@ def api_key_of(node: dict) -> str:
         from app.models_mgmt import runpod
 
         if node.get("pod_id"):
-            return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・ControlDeck の鍵は Pod へ送らない）
+            return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・AONEXIS の鍵は Pod へ送らない）
         return runpod.api_key()        # 鍵は RunPod の設定の 1 か所だけ（ノードごとには持たない）
 
     token = str(node.get("key") or "")

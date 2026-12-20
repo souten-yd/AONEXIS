@@ -304,7 +304,7 @@ def _field_reason(key: str, required: set[str], initial_config: dict[str, Any]) 
     if key in CONFIG_REASONS:
         return CONFIG_REASONS[key]
     if key in initial_config:
-        return "ControlDeckの一般的な用途で安全に試しやすい初期値です。必要な場合だけ変更してください。"
+        return "AONEXISの一般的な用途で安全に試しやすい初期値です。必要な場合だけ変更してください。"
     if key in required:
         return "このノードの実行に必要な設定です。上流変数または実行環境に合う値を指定してください。"
     return "任意設定です。既定動作を変更したい場合だけ指定してください。"

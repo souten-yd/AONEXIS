@@ -18,7 +18,7 @@ export function compactionThreshold(window: number, c: CompactionPolicy): number
 }
 export const DEFAULT_COMPACTION: CompactionPolicy = { enabled: true, mode: "auto", percent: 80, max_tokens: 262144 };
 
-/** ControlDeckが常駐管理するローカルLLMランタイム。 */
+/** AONEXISが常駐管理するローカルLLMランタイム。 */
 export type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance" | "splash";
 export const RUNTIME_LABEL: Record<string, string> = {
   "llama.cpp": "llama.cpp", strata: "Strata", "maya-s": "Maya", radiance: "Radiance", "sly-radiance": "Sly-Radiance",

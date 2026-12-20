@@ -1069,7 +1069,7 @@ def mark_used_by_base_url(_base_url: str) -> None:
 @_serialized
 def uninstall() -> dict:
     if not installed():
-        raise MayaError("ControlDeck管理のMaya-Sがありません")
+        raise MayaError("AONEXIS管理のMaya-Sがありません")
     if _any_running():
         raise MayaError("モデル稼働中は削除できません。停止してください")
     target = root()

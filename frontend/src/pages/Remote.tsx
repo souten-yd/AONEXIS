@@ -87,7 +87,7 @@ function RemoteEnabledPage() {
       {status?.guacd_available && status.self_connection_configured && status.self_connection_available === false && (
         <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           <strong className="block">ServerPCのRDPサービスが停止しています</strong>
-          <p className="mt-1 leading-relaxed">ControlDeckとguacdは正常ですが、localhost:{status.self_connection_port}が待受していません。SSHターミナルで次を実行すると、この表示は自動で消えます。</p>
+          <p className="mt-1 leading-relaxed">AONEXISとguacdは正常ですが、localhost:{status.self_connection_port}が待受していません。SSHターミナルで次を実行すると、この表示は自動で消えます。</p>
           {status.recovery_hint && <code className="mt-2 block select-all overflow-x-auto rounded-lg bg-white/70 p-2 font-mono text-[11px] dark:bg-black/20">{status.recovery_hint}</code>}
         </div>
       )}

@@ -211,7 +211,7 @@ export default function AppLayout() {
     setPlatformReloading(true);
     try {
       await api("/system/platform/reload", { method: "POST" });
-      show("Control Deckを再読み込みしています…", "info");
+      show("AONEXISを再読み込みしています…", "info");
       await new Promise((resolve) => window.setTimeout(resolve, 1800));
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {

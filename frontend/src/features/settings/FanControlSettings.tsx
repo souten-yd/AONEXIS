@@ -517,7 +517,7 @@ export function FanControlSettings() {
         {data.pending_auto_restore && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">GPU標準の自動制御への復帰を再試行しています。</p>}
         {selected?.restore_supported === false && (
           <p className={"mt-2 " + muted}>
-            このGPUは標準の自動制御へ戻すとファン設定が壊れるため、無効化・異常時・ControlDeck停止時も最後のファンカーブ（上限温度で最大回転）を保持します。標準の自動制御にはPCの再起動で戻ります。
+            このGPUは標準の自動制御へ戻すとファン設定が壊れるため、無効化・異常時・AONEXIS停止時も最後のファンカーブ（上限温度で最大回転）を保持します。標準の自動制御にはPCの再起動で戻ります。
           </p>
         )}
 

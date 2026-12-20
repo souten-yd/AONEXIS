@@ -174,7 +174,7 @@ def _release(record: dict) -> str:
                          gh("release", "list", "--limit", "50", "--json", "tagName", "-q", ".[].tagName").splitlines()) if m]
     major, minor = max(((int(m.group(1)), int(m.group(2))) for m in tags), default=(0, 0))
     tag = f"ControlDeck_v{major}.{minor + 1}"
-    notes = (f"## ControlDeck v{major}.{minor + 1}\n\n### 主な変更\n- **{record['title']}**（#{record['pr']}）\n\n"
+    notes = (f"## AONEXIS v{major}.{minor + 1}\n\n### 主な変更\n- **{record['title']}**（#{record['pr']}）\n\n"
              f"{record['summary']}\n\n### 判断\n- 利用者が承認（L2）: {', '.join(record.get('risks') or [])}\n\n"
              "### 更新方法\n使われていなければすぐ本番へ自動で適用されます。\n\n"
              "### 前の版へ戻すには\n更新後の確認に失敗すると自動で前の版へ戻ります。\n")

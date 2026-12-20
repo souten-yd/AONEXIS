@@ -159,7 +159,7 @@ def entry(entry_id: str) -> dict:
 def guide() -> dict:
     """Pod か Serverless かの選び方（画面の 1 行の説明と、エキスパートの詳細）。数字は RunPod の公式の資料にあるものだけ。"""
     return {
-        "one_line": "続けて使う・長い作業は Pod、たまに短く使うだけなら Serverless。使い終わったら ControlDeck が止めます。",
+        "one_line": "続けて使う・長い作業は Pod、たまに短く使うだけなら Serverless。使い終わったら AONEXIS が止めます。",
         "rules": [
             {"when": "連続して使う・30 分以上の作業・重みが大きい（40 GB 超）", "choose": "pod",
              "why": "Pod は 1 秒単位の課金で、起動すれば待ちなく答える。使い終わったら止める（止めた Pod のディスクだけ課金・コンテナのディスクは無料）。"},

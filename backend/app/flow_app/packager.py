@@ -74,7 +74,7 @@ class _Config:
 def get_config():
     return _Config()
 '''
-FILES_STUB = '''"""配布アプリ向けのfile操作。Control Deckのallowed rootsではなく、
+FILES_STUB = '''"""配布アプリ向けのfile操作。AONEXISのallowed rootsではなく、
 実行したユーザーのカレントディレクトリを基準に素直に解決する。"""
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ def _vendor(site_packages: Path, staging: Path) -> list[str]:
             shutil.copy2(module, staging / module.name)
             copied.append(name)
     if "httpx" not in copied:
-        raise FlowAppError("httpxを同梱できません（Control Deckの実行環境を確認してください）")
+        raise FlowAppError("httpxを同梱できません（AONEXISの実行環境を確認してください）")
     return copied
 
 
@@ -350,7 +350,7 @@ def clean_environment() -> dict[str, Any]:
             {
                 "id": "pyz", "label": "軽量（.pyz）", "available": has_httpx,
                 "requires": "配布先にpython3が必要", "size": "1MB未満", "buildTime": "1〜2秒",
-                "note": "標準ライブラリのzipappだけで作ります。Control Deck側にも追加SDKは不要です。",
+                "note": "標準ライブラリのzipappだけで作ります。AONEXIS側にも追加SDKは不要です。",
             },
             {
                 "id": "binary", "label": "単一バイナリ", "available": binary_ready,

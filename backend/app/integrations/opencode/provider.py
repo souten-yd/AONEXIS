@@ -20,7 +20,7 @@ from app.jobs.service import Job
 OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 DEFAULT_SETTINGS = {
-    "base_url": "",   # 空なら ControlDeck のゲートウェイ（get_settings が補う）
+    "base_url": "",   # 空なら AONEXIS のゲートウェイ（get_settings が補う）
     "model": "llama3.2",
     "project_path": "",
     # OpenCode が使う既定のモデル（`provider/モデル`。Models の「フロンティアモデル」で選ぶ）。空＝従来どおり
@@ -1678,7 +1678,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
         except cli_box.BoxError as exc:
             raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
     if link is not None and link.egress_port:
-        proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（ControlDeck の中継・自分の serve は直に）
+        proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（AONEXIS の中継・自分の serve は直に）
         box_env.update({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "https_proxy": proxy, "http_proxy": proxy,
                         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
                         # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
@@ -2198,7 +2198,7 @@ class OpenCodeProvider:
         prompt_path.write_text(_prompt(operation, instruction), encoding="utf-8")
         os.chmod(prompt_path, 0o600)
         unit = f"cdfeature-opencode-{re.sub(r'[^a-zA-Z0-9_-]', '', job.id)[:24]}"
-        command = [*_run_argv(runtime, binary, "添付されたControl Deckの指示を実行してください。",
+        command = [*_run_argv(runtime, binary, "添付されたAONEXISの指示を実行してください。",
                               model_id, project), "--file", str(prompt_path)]
         command, launch_env = _launch(runtime, command, project, runtime_config, interactive=False,
                                       readonly=(prompt_path,))

@@ -277,7 +277,7 @@ def start_update_job(feature_id: str, user_id: int, idempotency_key: str | None 
         raise HTTPException(status_code=404, detail="未知のアドオンです")
     current = registry.status(feature_id)
     if not current["managed"]:
-        raise HTTPException(status_code=422, detail="Control Deckが導入したアドオンのみ更新できます")
+        raise HTTPException(status_code=422, detail="AONEXISが導入したアドオンのみ更新できます")
     kind = registry.FEATURES[feature_id]["kind"]
 
     async def run(job: jobs.Job) -> dict:

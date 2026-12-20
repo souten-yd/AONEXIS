@@ -20,7 +20,7 @@ from app.models import CompanionDevice, Conversation
 
 LOCAL_NOTE = "この会話は手元のモデルで答えます。"
 UNAVAILABLE_NOTE = "選んだモデルが使えないので、手元のモデルで答えます。"
-DEFAULT_ENTRY = {"id": "", "name": "自動（手元）", "where": "local", "hint": "手元の LLM（ControlDeck の自動）・外へ出ません"}
+DEFAULT_ENTRY = {"id": "", "name": "自動（手元）", "where": "local", "hint": "手元の LLM（AONEXIS の自動）・外へ出ません"}
 EXCLUDED_PREFIXES = ("cloud:anthropic/",)       # Claude の API は使わない（定額の CLI だけ・API キーを作らない決まり）
 
 

@@ -878,10 +878,10 @@ function ControlDeckUpdateSection() {
     setConfirming(false);
     try {
       await api("/system/control-deck-update", { method: "POST", json: { expected_sha: data.remote_sha } });
-      show("ControlDeck更新を開始しました。完了時にWebサービスを再起動します。");
+      show("AONEXIS更新を開始しました。完了時にWebサービスを再起動します。");
       void qc.invalidateQueries({ queryKey: ["control-deck-update"] });
     } catch (error) {
-      show(error instanceof Error ? error.message : "ControlDeck更新を開始できませんでした", "error");
+      show(error instanceof Error ? error.message : "AONEXIS更新を開始できませんでした", "error");
     } finally {
       setStarting(false);
     }
@@ -969,7 +969,7 @@ function ControlDeckUpdateSection() {
       )}
       <UpdateHistoryList />
       {confirming && <ConfirmDialog
-        title="ControlDeck本体を更新しますか？"
+        title="AONEXIS本体を更新しますか？"
         message={`${data ? versionName(data.current_release_tag, data.current_sha) : "いまの版"} から ${data ? versionName(data.release_tag, data.remote_sha) : "最新の正式 Release"} へ更新し、Webサービスを再起動します。接続中の操作は中断される可能性があります。`}
         confirmLabel="更新して再起動"
         busy={starting}
@@ -1377,7 +1377,7 @@ function ExtensionsSection() {
           <div className="flex flex-wrap gap-2"><button onClick={() => void actV2(selectedExtension, "recheck")} disabled={!selectedExtension.enabled} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white disabled:opacity-40">再確認</button>{selectedExtension.enabled && <button onClick={() => void actV2(selectedExtension, "disable")} className="min-h-11 rounded-xl bg-zinc-100 px-4 text-sm dark:bg-zinc-800">無効化</button>}</div>
         </div>
       </BottomSheet>}
-      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message="Control Deckが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。" confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
+      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message="AONEXISが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。" confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
     </section>
   );
 }
@@ -2027,13 +2027,13 @@ function AddonsSection() {
       </div>
       {reloading && (
         <p className="mt-3 animate-pulse rounded-xl bg-accent-50 px-3 py-2 text-xs text-accent-700 dark:bg-accent-600/10 dark:text-accent-300">
-          Control Deckを再読み込みして反映しています…
+          AONEXISを再読み込みして反映しています…
         </p>
       )}
       {uninstalling && (
         <ConfirmDialog
           title={`${(addons ?? []).find((a) => a.id === uninstalling)?.name ?? "オプション機能"} をアンインストールしますか？`}
-          message="Control Deckが導入したランタイム一式（管理領域）だけを削除します。PATH上の外部インストールと個人設定には触れません。"
+          message="AONEXISが導入したランタイム一式（管理領域）だけを削除します。PATH上の外部インストールと個人設定には触れません。"
           confirmLabel="アンインストールする"
           onConfirm={() => {
             const target = (addons ?? []).find((a) => a.id === uninstalling);
