@@ -473,9 +473,27 @@ def summary(*, now: float | None = None) -> dict:
     }
 
 
+_spent_cache: dict[tuple, dict[str, float]] = {}
+
+
 def spent_this_month(provider_id: str) -> float:
-    return sum(float(row.get("cost_usd") or 0) for row in usage_rows(since=_month_start(), limit=1_000_000)
-               if row.get("provider") == provider_id)
+    """今月の費用。記録（cloud-usage.jsonl）が変わらない間は、全プロバイダの合計を 1 回だけ集計して使い回す
+    （2026-12-20: Nexarch の一覧がモデルの表示名ごとに 130 回 2 万行を読み直し、開くのに 9 秒かかっていた）。"""
+    path = _usage_path()
+    try:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns, _month_start())
+    except OSError:
+        return 0.0
+    totals = _spent_cache.get(key)
+    if totals is None:
+        totals = {}
+        for row in usage_rows(since=_month_start(), limit=1_000_000):
+            pid = str(row.get("provider") or "")
+            totals[pid] = totals.get(pid, 0.0) + float(row.get("cost_usd") or 0)
+        _spent_cache.clear()
+        _spent_cache[key] = totals
+    return totals.get(provider_id, 0.0)
 
 
 async def list_remote_models(provider_id: str, refresh: bool = False) -> list[dict]:
