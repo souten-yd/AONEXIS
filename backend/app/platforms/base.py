@@ -28,6 +28,7 @@ class SignalOrigin:
 
 class HostPlatform:
     name = "unknown"
+    has_login_services = False       # ログインと一緒に起動する常駐（login_service*）を扱えるか
     default_shell = "/bin/bash"      # 設定 terminal.shell が無いときのターミナルのシェル
 
     def memory(self) -> Memory | None:
@@ -59,6 +60,24 @@ class HostPlatform:
     def release_free_memory(self) -> bool:
         """解放済みなのに手元に残っている空きを OS へ返す。仕組みが無い OS では False。"""
         return False
+
+    def gpu(self) -> dict[str, Any] | None:
+        """OS から直に読める GPU の状態（monitoring/gpu.py の GpuSample と同じ項目）。読めない OS では None（専用の道具で読む）。"""
+        return None
+
+    def login_service(self, name: str) -> dict[str, Any]:
+        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart}。
+
+        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。"""
+        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False}
+
+    def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
+        """今すぐ起動・停止する（次のログインで起動するかは変えない）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def login_service_autostart(self, name: str, enabled: bool) -> tuple[bool, str]:
+        """次のログインから起動するかを変える（今の稼働は変えない）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
 
     def wait_signal(self, signals: frozenset[int]) -> SignalOrigin:
         """block 済みの合図を 1 つ待つ。"""

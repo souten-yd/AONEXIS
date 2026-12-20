@@ -12,7 +12,7 @@ import { nextLevel, Ring, type LoadLevel } from "./Ring";
 const GB = 1024 ** 3;
 const k = (n: number) => `${Math.round(n / 1024)}k`;
 const PHASE: Record<string, string> = { prefill: "読み込み中", think: "思考中", generate: "生成中" };
-const RUNTIME: Record<string, string> = { strata: "Strata", maya: "Maya", radiance: "Radiance" };
+const RUNTIME: Record<string, string> = { strata: "Strata", maya: "Maya", radiance: "Radiance", splash: "Splash" };
 
 export function GpuCard() {
   const expert = useExpert();
@@ -34,7 +34,7 @@ export function GpuCard() {
   const used = item ? (item.timed_by_controldeck ? item.ctx_active : item.ctx_used) : null;
   const total = item?.ctx_total ?? 0;
   const decode = item ? (item.tokens_per_second || item.tokens_per_second_single || 0) : 0;
-  const name = live?.running_alias ?? (failed ? failed.alias : last?.running_alias) ?? "モデルは載っていません";
+  const name = (live?.runtime === "splash" ? live.label : live?.running_alias) ?? (failed ? failed.alias : last?.running_alias) ?? "モデルは載っていません";
   const meta = live ? [RUNTIME[live.runtime ?? ""] ?? live.runtime ?? "llama.cpp", live.ctx_total ? k(live.ctx_total) : ""].filter(Boolean).join(" · ") : failed ? failed.error : last ? "最後に動いていたモデル" : "呼ばれると自動で載ります";
 
   return (

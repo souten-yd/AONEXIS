@@ -232,6 +232,18 @@ class NvidiaSmiProvider(BaseProvider):
             return None
 
 
+class HostProvider(BaseProvider):
+    """OS から直に読む（Apple シリコンなど。platforms.host.gpu）。"""
+
+    name = "host"
+
+    def sample(self) -> GpuSample | None:
+        from app.platforms import host
+
+        values = host.gpu()
+        return GpuSample(values) if values else None
+
+
 def detect_provider() -> BaseProvider:
     # AMDはsysfsで主要値が揃う場合、外部CLIを周期起動しないfast pathを使う。
     # sysfsが不完全な環境だけamd-smi/rocm-smiへフォールバックする。
@@ -263,5 +275,8 @@ def detect_provider() -> BaseProvider:
         if p.sample() is not None:
             logger.info("GPU provider: nvidia-smi")
             return p
+    if (hosted := HostProvider()).sample() is not None:
+        logger.info("GPU provider: host")
+        return hosted
     logger.info("GPU provider: none（GPU メトリクスは N/A になります）")
     return BaseProvider()

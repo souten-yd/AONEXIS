@@ -136,6 +136,18 @@ def _upstream() -> str:
     return gateway.upstream_base()
 
 
+def _splash_target(capability: AICapability) -> AITarget:
+    """Splash はノードなので、実体を直に叩かず、振り分けを持つゲートウェイへ送る。"""
+    from app.models_mgmt import gateway, nodes, splash
+
+    if capability == "vision.analyze":
+        raise AITargetUnavailable("Splash は文章だけで動かしているため、画像は読めません")
+    item = splash.model()
+    if item is None or item["alias"] not in nodes.hand_models():
+        raise AITargetUnavailable("Splash が動いていません（Models でロードしてください）")
+    return AITarget(base_url=gateway.base_url(), model=item["alias"])
+
+
 async def _upstream_target(upstream: str) -> AITarget:
     """ミラー: 上流の LLM（箱の中の中継 → 本番のゲートウェイ）を「ローカルの対象」にする。
 
@@ -171,6 +183,8 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
         return await asyncio.to_thread(_llama_target, capability)
     if runtime == "strata":
         return await asyncio.to_thread(_strata_target, capability)
+    if runtime == "splash":
+        return await asyncio.to_thread(_splash_target, capability)
     if runtime == "radiance":
         return await asyncio.to_thread(_radiance_target, capability)
     if runtime == "sly-radiance":

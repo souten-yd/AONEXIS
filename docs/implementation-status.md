@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-21 [共通][Mac] この Mac で動く Splash を Home・Models・既定のランタイムに出す（feat/mac-model-runtime）
+- 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」。Splash は手元のノードとして登録していたので、この機械のモデルだけを見る画面に出なかった。
+- 通信は手元のノードのまま（`node_router`）。`models_mgmt/splash.py` が、この機械の中で動く Mac のノードを見つけて、Home の稼働中のモデル・Models の一覧（ロード／アンロード・個別設定）・既定のランタイム・自動起動の切り替えに出す。該当するノードが無い機械（Linux を含む）では何も増えない。
+- 既定のランタイムが Splash なら「自動」は Splash へ流れる。Splash だけを使う Mac では、初めから Splash が既定になる。
+- 常駐の操作は `platforms` の `login_service*`（Mac は launchd。ControlDeck の部品だけ）。GPU の使用率とメモリは、Mac では `ioreg` から読む（管理者権限は要らない）。温度とファンは読めない。
+
 ## 2026-12-20 [Mac] 導入の仕組みとログの上限（feat/mac-installer）
 - 利用者「まだないものを作って」。導入の入口 `deploy/macos/install.sh`（更新・取り外しも同じ命令）、起動 `run-web.sh`、ログの上限 `rotate-logs.sh`（20MB ごとに圧縮して 5 世代。1 時間ごと）。
 - 管理者権限・Homebrew・シェルの設定の変更は要らない。導入先の外に置くのは launchd の設定 3 つだけ。uv と Node.js は版と SHA-256 を固定し、合わなければ使わずに止まる。

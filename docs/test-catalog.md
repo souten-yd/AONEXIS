@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 498 ファイル、5779 テスト（目的の未記入 7 ファイル）
+- backend: 499 ファイル、5787 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -7442,6 +7442,19 @@
 - `test_lock_missing_package_is_refused`
 - `test_ensure_sherpa_and_haas15_install_pass_lock`
 
+### backend/tests/test_splash_runtime.py
+
+目的: この Mac で動く Splash が、ほかのランタイムと同じ画面（Home・Models・既定のランタイム）に出て、操作できること。 目的: (1) 動いている Splash が稼働中のモデルとして出て、速さと「生成中」が分かること。止めれば出ないこと (2) Models の一覧に出て、起動・停止と自動起動の切り替えができること。失敗は理由つきで返すこと (3) 既定のランタイムとして選べ、「自動」の会話が Splash へ流れること。ほかの GPU の設定を触らないこと (4) Linux・別の機械の Mac・手元と認めていないノードでは、何も増えないこと (5) Mac の常駐の操作が、ControlDeck の部品だけを対象にし、止めても自動起動の設定を変えないこと 根拠: 2026-12-21 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」（Mac の Home。Splash は動いていた）。 対象: feature:models, api:GET /api/v1/models/splash, api:PUT /api/v1/models/splash, file:backend/app/models_mgmt/splash.py, file:backend/app/platforms/macos.py, file:backend/app/monitoring/gpu.py 評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。常駐の操作は偽の窓口・偽の命令に差し替える。
+
+- `test_a_running_splash_is_shown_as_the_loaded_model`
+- `test_requests_relayed_to_splash_are_timed`
+- `test_models_list_load_unload_and_autostart`
+- `test_splash_is_a_selectable_default_runtime`
+- `test_nothing_is_added_elsewhere`
+- `test_status_reads_only_what_the_screen_needs`
+- `test_mac_service_control_only_touches_controldeck_parts`
+- `test_the_gpu_of_a_mac_is_read_without_extra_tools`
+
 ### backend/tests/test_stalled_chat_jobs.py
 
 目的: 止まったように見える OpenCode の chat.completion（2026-12-18 の調査）。 目的: (1) 終わりの知らせを取りこぼしても run_turn が serve の状態から終わりを見つけること、 (2) イベントだけが増える Job が DB へも写ること（DB を見て「何時間も動かない」と誤診しない）、 (3) 自動更新の安全網は、serve が動いていないと確かめられた Job・動いていない Job だけを閉じ、 利用者の許可待ち・状態不明・プローブ無し・まだ待てる Job は閉じないこと。 根拠: 2026-12-18 08:01〜09:53（JST）の Job eb98c43e3ab5 が 1 時間 52 分 running のまま自動更新を待たせ、 DB の events_json・updated_at が作成時のままで止まって見えた（心拍が set_progress の無い Job を DB へ写していなかった）。
@@ -10046,7 +10059,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 730・試験 6384・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
+- 試験ファイル 731・試験 6392・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 56 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10128,7 +10141,7 @@
 | `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 20 | 119 |
+| `models` | 21 | 119 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10157,8 +10170,8 @@
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
+- 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
+- 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
-- 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
-- 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 

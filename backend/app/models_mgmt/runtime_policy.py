@@ -117,7 +117,7 @@ RETIRED_RUNTIMES = ("ollama", "lucebox")
 
 
 class RuntimePolicy(BaseModel):
-    selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"] = "llama.cpp"
+    selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] = "llama.cpp"
     # llama.cppのみROCm/Vulkanを選択。Strataは任意導入の専用ランタイム。
     selected_backend: Literal["rocm", "vulkan", ""] = ""
     coexistence: Literal["exclusive", "coexist"] = "exclusive"
@@ -146,7 +146,7 @@ class RuntimePolicy(BaseModel):
     # 既定モデルの指定は selected_runtime + preferred_models（ランタイム別の優先モデル）で持つ。
     # 単一の default_model_ref は gateway.resolve_instance のフォールバック（起動中 → 優先 → 登録順）で
     # 置き換わったため未使用。旧 model-runtime-policy.json に残っても pydantic が読み捨てる。
-    preferred_models: dict[Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"],
+    preferred_models: dict[Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"],
                            Annotated[str, Field(max_length=512)]] = Field(default_factory=dict)
     assistant_name: str = Field(default="AIアシスタント", min_length=1, max_length=64)
     chat: ChatDefaults = Field(default_factory=ChatDefaults)
@@ -183,7 +183,11 @@ def _path() -> Path:
 
 
 def _derived_default() -> RuntimePolicy:
-    """既存llama設定がある環境は、その選択を初期値として引き継ぐ。"""
+    """既存llama設定がある環境は、その選択を初期値として引き継ぐ。この Mac で Splash を使っていれば Splash。"""
+    from app.models_mgmt import splash
+
+    if splash.node() is not None:
+        return RuntimePolicy(selected_runtime="splash")
     try:
         from app.models_mgmt import llama
 
@@ -274,6 +278,10 @@ async def startup_models() -> list[dict]:
              "name": str(i.get("name") or i["alias"]),
              "ready": i.get("runtime") != "strata" or bool(i.get("activated"))}
             for i in items]
+    from app.models_mgmt import splash
+
+    if (item := await asyncio.to_thread(splash.model)) is not None:
+        rows.append({"runtime": splash.RUNTIME, "alias": item["alias"], "name": item["name"], "ready": True})
     return rows
 
 
@@ -378,6 +386,12 @@ async def environment() -> dict:
                              "addon_id": container, "experimental": True, "coexist": False,
                              "warning": "" if container_items else (
                                  "モデル（HF 形式のフォルダ）を登録してください" if sly else "モデル（.rad）を登録してください")})
+    from app.models_mgmt import splash
+    splash_item = await asyncio.to_thread(splash.model)
+    if splash_item is not None:
+        runtimes.insert(0, {"id": splash.RUNTIME, "runtime": splash.RUNTIME, "backend": "", "label": "Splash（この Mac）",
+                            "available": True, "installed": True, "selected": policy.selected_runtime == splash.RUNTIME,
+                            "running": splash_item["loaded"], "addon_id": "", "warning": "", "coexist": True})
     gpu_caps = await asyncio.to_thread(amd_gpu.capabilities)
     if gpu_caps:
         pwr = gpu_caps["power"]
@@ -448,7 +462,7 @@ def normalize_gpu_profile(policy: RuntimePolicy) -> RuntimePolicy:
     from app.models_mgmt import amd_gpu
 
     settings = policy.amd_gpu
-    if not settings.enabled:
+    if not settings.enabled or policy.selected_runtime == "splash":      # AMD の GPU を使わない
         return policy
     caps = amd_gpu.capabilities()
     if caps is None:
@@ -495,6 +509,12 @@ def normalize_gpu_profile(policy: RuntimePolicy) -> RuntimePolicy:
 
 async def apply_selection(policy: RuntimePolicy) -> None:
     """排他モードのruntime切替。サービス削除はせず、競合モデルだけ解放する。"""
+    if policy.selected_runtime == "splash":
+        from app.models_mgmt import splash
+
+        if await asyncio.to_thread(splash.model) is None:
+            raise ValueError("この機械で動く Splash がありません")
+        return          # 別の常駐（Splash）が持つので、ほかのランタイムは触らない
     from app.models_mgmt import llama, strata, strata_gateway
 
     def _release_llama() -> None:

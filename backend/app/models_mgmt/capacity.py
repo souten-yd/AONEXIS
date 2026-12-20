@@ -82,6 +82,11 @@ async def snapshot() -> dict:
             # 実行中（無ければ直前）の 1 本の「プロンプト + 生成」。KV の使用量ではない。
             "ctx_active": ctx_active,
         })
+    local_endpoints = list(endpoints)
+    from app.models_mgmt import splash
+
+    if (splash_row := await splash.endpoint()) is not None:
+        endpoints.append(splash_row)
     # 動いているモデルが無いとき、Home に出す「最後に見えていたローカル LLM」（アンロード中の表示）。
     from app.models_mgmt import llm_last_seen
     last_local = await asyncio.to_thread(llm_last_seen.update, endpoints)
@@ -94,9 +99,10 @@ async def snapshot() -> dict:
     node_rows: list[dict] = []
     if remote:
         node_rows = [nodes.local_capacity_row({
-            "models": [str(e["running_alias"]) for e in endpoints],
-            "slots_total": sum(int(e.get("slots") or 1) for e in endpoints) or 1,
-            "slots_busy": sum(int(e.get("busy") or 0) for e in endpoints)}), *remote]
+            # Splash はノードの行（remote）で数えるので、ここには入れない
+            "models": [str(e["running_alias"]) for e in local_endpoints],
+            "slots_total": sum(int(e.get("slots") or 1) for e in local_endpoints) or 1,
+            "slots_busy": sum(int(e.get("busy") or 0) for e in local_endpoints)}), *remote]
     return {"endpoints": endpoints, "failed": failed, "power": accumulator.llm_snapshot(),
             "last_local": last_local, "nodes": node_rows}
 
