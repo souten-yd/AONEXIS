@@ -2,12 +2,12 @@ import AppKit
 import SwiftUI
 
 @main
-struct ControlDeckApp: App {
+struct AONEXISApp: App {
     @State private var services = Services()
     @State private var reloadKey = 0
 
     var body: some Scene {
-        Window("ControlDeck", id: "main") {
+        Window("AONEXIS", id: "main") {
             MainScreen(services: services, reloadKey: $reloadKey)
                 .frame(minWidth: 420, minHeight: 480)
         }
@@ -24,7 +24,7 @@ struct ControlDeckApp: App {
             ServiceMenu(services: services)
         } label: {
             Image(systemName: services.healthy ? "square.grid.2x2.fill" : "exclamationmark.triangle")
-                .accessibilityLabel("ControlDeck \(services.summary)")
+                .accessibilityLabel("AONEXIS \(services.summary)")
                 .task { await services.watch() }
         }
     }
@@ -65,7 +65,7 @@ struct ServiceMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("ControlDeck を開く") {
+        Button("AONEXIS を開く") {
             openWindow(id: "main")
             NSApp.activate()
         }

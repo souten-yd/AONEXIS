@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mac のアプリ ControlDeck.app を組む（専用の窓とメニューバー。サーバ本体は含まず、launchd で動いている物を開く・操作する）。
+# Mac のアプリ AONEXIS.app を組む（専用の窓とメニューバー。サーバ本体は含まず、launchd で動いている物を開く・操作する）。
 #   deploy/macos/build-app.sh <出力先のフォルダ> [--port <番号>] [--name <自動起動の名前>]
 # 要る物: Xcode か Command Line Tools（swiftc）。署名はこの Mac の中だけで使える形（ad-hoc）で、Apple ID は要らない。
 set -euo pipefail
@@ -24,12 +24,12 @@ repo="$(cd "$here/../.." && pwd)"
 mkdir -p "$out"
 work="$(mktemp -d "$out/.controldeck-app.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-app="$work/ControlDeck.app"
+app="$work/AONEXIS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/icon.iconset" "$work/cache"
 
 xcrun swiftc -O -parse-as-library -swift-version 5 -enable-bare-slash-regex -target arm64-apple-macos14.0 -module-cache-path "$work/cache" \
-  -o "$app/Contents/MacOS/ControlDeck" "$here"/app/*.swift || die "組み立てに失敗しました"
-xcrun strip -S -x "$app/Contents/MacOS/ControlDeck"
+  -o "$app/Contents/MacOS/AONEXIS" "$here"/app/*.swift || die "組み立てに失敗しました"
+xcrun strip -S -x "$app/Contents/MacOS/AONEXIS"
 
 icon="$repo/frontend/public/icon-512.png"
 for size in 16 32 128 256 512; do
@@ -41,9 +41,10 @@ iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$work/icon.iconset"
 plist="$app/Contents/Info.plist"
 plutil -create xml1 "$plist"
 put() { plutil -insert "$1" "$2" "$3" "$plist"; }
-put CFBundleIdentifier -string com.controldeck.mac
-put CFBundleName -string ControlDeck
-put CFBundleExecutable -string ControlDeck
+put CFBundleIdentifier -string com.controldeck.mac      # 旧名のまま（変えるとログインの保存場所が変わる）
+put CFBundleName -string AONEXIS
+put CFBundleDisplayName -string AONEXIS
+put CFBundleExecutable -string AONEXIS
 put CFBundlePackageType -string APPL
 put CFBundleIconFile -string AppIcon
 put CFBundleShortVersionString -string 1.0
@@ -53,12 +54,15 @@ put CFBundleLocalizations -json '["ja"]'
 put LSMinimumSystemVersion -string 14.0
 put LSApplicationCategoryType -string public.app-category.developer-tools
 put NSHighResolutionCapable -bool true
-put NSMicrophoneUsageDescription -string "音声でメッセージを入力するために使います。録音は自分の ControlDeck サーバにだけ送ります。"
+put NSMicrophoneUsageDescription -string "音声でメッセージを入力するために使います。録音は自分の AONEXIS サーバにだけ送ります。"
 put NSAppTransportSecurity -json '{"NSAllowsLocalNetworking": true}'
 put CDServerURL -string "http://127.0.0.1:$port"
 put CDServiceName -string "$name"
 codesign --force --sign - "$app" 2>/dev/null
 
-rm -rf "$out/ControlDeck.app"
-mv "$app" "$out/ControlDeck.app"
-echo "$out/ControlDeck.app"
+rm -rf "$out/AONEXIS.app"
+mv "$app" "$out/AONEXIS.app"
+# 改名前に作った ControlDeck.app は、このスクリプトが作った物（同じ識別子）なら片付ける
+old="$out/ControlDeck.app/Contents/Info.plist"
+[ -f "$old" ] && [ "$(plutil -extract CFBundleIdentifier raw "$old" 2>/dev/null)" = com.controldeck.mac ] && rm -rf "$out/ControlDeck.app"
+echo "$out/AONEXIS.app"

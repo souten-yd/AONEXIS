@@ -1,5 +1,5 @@
 #!/bin/bash
-# launchd から ControlDeck を起動する入口。使い方: run-web.sh <導入先>（install.sh が登録する）
+# launchd から AONEXIS を起動する入口。使い方: run-web.sh <導入先>（install.sh が登録する）
 # 環境は要るものだけを渡す（ログインシェルの設定や、ほかの Python・Node に左右されない）。
 set -euo pipefail
 root="${1:?導入先を指定してください}"

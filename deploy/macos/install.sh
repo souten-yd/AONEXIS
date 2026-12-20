@@ -1,5 +1,5 @@
 #!/bin/bash
-# ControlDeck を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
+# AONEXIS を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
 #   deploy/macos/install.sh [--root <導入先>] [--port <番号>] [--name <名前>] [--no-service]
 #   deploy/macos/install.sh --uninstall [--name <名前>]     自動起動だけを外す（データ・設定は残す）
 # 既定: 導入先 ~/ControlDeck・ポート 8765・名前 web。待ち受けはこの Mac の中だけ（127.0.0.1）。
@@ -7,7 +7,7 @@
 #
 # 置く場所: 導入先の下（python・venv・tools・cache・config・data・logs）と、このソースの frontend/dist・node_modules。
 # 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake。
-# Xcode か Command Line Tools があれば、専用の窓とメニューバーのアプリ <導入先>/ControlDeck.app も作る（無ければブラウザで使う）。
+# Xcode か Command Line Tools があれば、専用の窓とメニューバーのアプリ <導入先>/AONEXIS.app も作る（無ければブラウザで使う）。
 # アプリを開くと、macOS が ~/Library/{WebKit,Caches,HTTPStorages}/com.controldeck.mac にログインと一時データを置く。
 # 取得する物: uv（GitHub）・Python（uv 経由）・Python の部品（PyPI）・画面のビルドが要るときだけ Node.js（nodejs.org）と npm の部品。
 set -euo pipefail
@@ -106,13 +106,13 @@ fi
 if [ ! -f "$config" ]; then
   info "設定を作っています: $config"
   cat > "$config" <<YAML
-# ControlDeck（Mac）の設定。書ける項目の一覧はソースの config/config.example.yaml
+# AONEXIS（Mac）の設定。書ける項目の一覧はソースの config/config.example.yaml
 server:
   host: 127.0.0.1   # この Mac の中だけ。LAN へ開くなら 0.0.0.0（先に Tailscale か HTTPS を検討する）
   port: ${port:-8765}
 data_dir: "$root/data"
 ui:
-  app_name: "Control Deck"
+  app_name: "AONEXIS"
 YAML
 elif [ -n "$port" ]; then
   echo "注意: 設定が既にあるので --port は使いません（$config を直してください）" >&2
@@ -132,7 +132,7 @@ if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
   die "ポート $port は別のアプリが使っています。$config の port を変えて、もう一度実行してください"
 fi
 if xcode-select -p >/dev/null 2>&1; then
-  info "アプリを作っています: $root/ControlDeck.app"
+  info "アプリを作っています: $root/AONEXIS.app"
   "$here/build-app.sh" "$root" --port "$port" --name "$name" >/dev/null || echo "注意: アプリを作れませんでした。ブラウザで使えます。" >&2
 fi
 info "自動起動に登録しています"

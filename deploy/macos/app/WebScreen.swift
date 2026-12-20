@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// ControlDeck の画面。ログインは WebKit の保存場所に残る（ブラウザの分とは別）。
+/// AONEXIS の画面。ログインは WebKit の保存場所に残る（ブラウザの分とは別）。
 struct WebScreen: NSViewRepresentable {
     /// 変わるたびに読み直す。
     let reloadKey: Int
@@ -51,7 +51,7 @@ struct WebScreen: NSViewRepresentable {
             NSWorkspace.shared.open(url)
         }
 
-        // ControlDeck 以外のページは、いつものブラウザで開く
+        // AONEXIS 以外のページは、いつものブラウザで開く
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             if action.shouldPerformDownload { return .download }
             let url = action.request.url

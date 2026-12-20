@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 498 ファイル、5781 テスト（目的の未記入 7 ファイル）
+- backend: 498 ファイル、5782 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -4003,7 +4003,8 @@
 - `test_large_logs_are_compressed_and_only_the_newest_generations_stay`
 - `test_the_installer_refuses_bad_options_before_touching_anything` — 取得・作成の前に止まる（HOME を空のフォルダへ向け、何も作られないことで確かめる）。
 - `test_the_app_builder_refuses_bad_options_before_writing`
-- `test_the_app_is_built_for_the_given_server_and_leaves_nothing_else`
+- `test_the_app_is_built_for_the_given_server_and_leaves_nothing_else` — 改名（2026-12-21 ControlDeck → AONEXIS）の前に作ったアプリは片付ける。同じ名前でも別の識別子の物には触れない。
+- `test_someone_elses_controldeck_app_is_left_alone`
 
 ### backend/tests/test_maintenance.py
 
@@ -10048,7 +10049,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 730・試験 6386・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
+- 試験ファイル 730・試験 6387・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 56 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

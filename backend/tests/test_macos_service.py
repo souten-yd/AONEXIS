@@ -88,12 +88,28 @@ def test_the_app_builder_refuses_bad_options_before_writing(tmp_path, args):
 @pytest.mark.skipif(subprocess.run(["which", "xcode-select"], capture_output=True).returncode != 0
                     or subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0, reason="swiftc が無い")
 def test_the_app_is_built_for_the_given_server_and_leaves_nothing_else(tmp_path):
+    """改名（2026-12-21 ControlDeck → AONEXIS）の前に作ったアプリは片付ける。同じ名前でも別の識別子の物には触れない。"""
+    old = tmp_path / "ControlDeck.app" / "Contents"
+    old.mkdir(parents=True)
+    (old / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.controldeck.mac"}))
     result = subprocess.run([str(SCRIPT.with_name("build-app.sh")), str(tmp_path), "--port", "18999", "--name", "demo"],
                             capture_output=True, timeout=180)
     assert result.returncode == 0, result.stderr.decode()
-    app = tmp_path / "ControlDeck.app"
-    assert [p.name for p in tmp_path.iterdir()] == ["ControlDeck.app"]
+    app = tmp_path / "AONEXIS.app"
+    assert [p.name for p in tmp_path.iterdir()] == ["AONEXIS.app"]
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     assert (info["CDServerURL"], info["CDServiceName"]) == ("http://127.0.0.1:18999", "demo")
     assert subprocess.run(["codesign", "--verify", "--strict", str(app)], capture_output=True).returncode == 0
-    assert str(SCRIPT.parent).encode() not in (app / "Contents/MacOS/ControlDeck").read_bytes()
+    assert str(SCRIPT.parent).encode() not in (app / "Contents/MacOS/AONEXIS").read_bytes()
+    assert info["CFBundleIdentifier"] == "com.controldeck.mac" and info["CFBundleDisplayName"] == "AONEXIS"
+
+
+@pytest.mark.skipif(subprocess.run(["which", "xcode-select"], capture_output=True).returncode != 0
+                    or subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0, reason="swiftc が無い")
+def test_someone_elses_controldeck_app_is_left_alone(tmp_path):
+    other = tmp_path / "ControlDeck.app" / "Contents"
+    other.mkdir(parents=True)
+    (other / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "org.example.other"}))
+    result = subprocess.run([str(SCRIPT.with_name("build-app.sh")), str(tmp_path)], capture_output=True, timeout=180)
+    assert result.returncode == 0, result.stderr.decode()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["AONEXIS.app", "ControlDeck.app"]
