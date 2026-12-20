@@ -66,6 +66,9 @@ def test_the_sender_of_a_stop_signal_is_named_in_the_log():
 
     assert "control_deck.signals" in stderr, f"記録が出ていない: {stderr}"
     assert "SIGTERM" in stderr
+    if sys.platform == "darwin":     # macOS には送り主を教える口（sigwaitinfo）が無い
+        assert "送り主: 不明" in stderr
+        return
     # 撃ったのはこの試験自身である。名指しできていなければ意味が無い。
     assert f"pid={os.getpid()}" in stderr, f"送り主を名指しできていない: {stderr}"
     assert f"uid={os.getuid()}" in stderr

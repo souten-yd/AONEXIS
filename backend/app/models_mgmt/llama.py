@@ -28,6 +28,7 @@ from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import release_assets
+from app.platforms import host
 from app.security import malware_scan
 
 logger = logging.getLogger("control_deck.llama")
@@ -1263,15 +1264,8 @@ def _kv_room_available(target: Path, wanted_bytes: int) -> bool:
         return False
     if usage.free - wanted_bytes < KV_SNAPSHOT_MIN_AVAILABLE_BYTES:
         return False
-    try:
-        with open("/proc/meminfo", encoding="ascii") as stream:
-            for line in stream:
-                if line.startswith("MemAvailable:"):
-                    available = int(line.split()[1]) * 1024
-                    return available - wanted_bytes >= KV_SNAPSHOT_MIN_AVAILABLE_BYTES
-    except (OSError, ValueError, IndexError):
-        return False
-    return True
+    mem = host.memory()
+    return mem is not None and mem.available - wanted_bytes >= KV_SNAPSHOT_MIN_AVAILABLE_BYTES
 
 
 def discard_prompt_state(alias: str) -> None:
