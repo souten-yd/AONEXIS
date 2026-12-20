@@ -1,38 +1,73 @@
-# 鍵つき Knowledge・Noesis の通信経路
+# 守る資料の関所（knowledge の出口は 1 か所）
 
-2026-12-15 時点。正式稼働版 v0.390 の経路と、利用者が指定した検証完了後の経路を分けて記載する。後者は未実装・未有効化を含み、アクセスできることの証明ではない。
+2026-12-20 に書き直した。以前の版（2026-12-15・鍵つき会話から Noesis の金庫を読む設計と静的レビュー）は、下の「次の段」へ移した。
+設計と棚卸しは利用者の手元（`~/ControlDeck-評価/配線の統廃合-20261220/`）。
 
-## 現行と目標
+## 利用者の決まり（2026-12-20）
 
-| 経路 | 現行 v0.390 | 検証後に許可する経路 |
-| --- | --- | --- |
-| 鍵つき会話の LLM | サーバーが登録済みローカルを確認。外部の選択はローカル Auto に置換。利用できなければ拒否。画面上の選択表示と実際の宛先は同じとは限らない | 表示と送信先をそろえる。確認済みローカルの明示選択は維持し、確認不能・停止・宛先の変化時は外部に切り替えず停止 |
-| 鍵つき会話の Knowledge | チャットの Knowledge 道具は ControlDeck 側の資料・全文索引を検索する。一般の Noesis 横断検索・公開 MCP は、鍵つき会話から Noesis の金庫を含む全許可資料を読む入口ではない | 登録済みローカル LLM に確定した後、その利用者が閲覧でき、AI 利用が許可されている Noesis 資料を、キャッシュ済みに限らず検索・参照可能。公開・非公開の区別だけで落とさず、利用者・資料ごとの権限は維持 |
-| 鍵なし／外部 LLM、公開 MCP | 保護資料を外す。公開用 Noesis 検索は別経路 | 同じ制限を維持。鍵つき経路の検索結果やキャッシュの再利用なし |
-| 鍵つき OpenCode、外部ツール | 鍵つき OpenCode はサーバーで拒否 | OpenCode を保ち、管理ローカル LLM、所有者が確認された作業場、許可済みの道具に限定。通常のセッション・認証情報は再利用しない。Web、公開インターネットのツール・MCP、パッケージ取得、push は不可 |
+| # | 決まり |
+|---|---|
+| R1 | ローカルの LLM（この PC と home_lan の推論の機械）は資料を無制限に引ける。`ai_use=prohibited` も含む（利用者が選んだ） |
+| R2 | 外部のモデル（`cloud:`・RunPod などの VPS・手元と確認できない機械・クラウドの CLI の担い手）は守る資料を引けない |
+| R3 | 鍵の会話は外部のモデルに切り替えられない。黙って置き換えず、選べないようにして理由を出す。送られても断る（409） |
+| R4 | 自分の特許の案件とアイデアだけは、会話に鍵があるときだけ検索できる |
+| R5 | 判定は knowledge の関所 1 か所。規則は表（データ）で持つ。**検索語は検査しない**（守るのは Noesis・knowledge から出ていく中身） |
 
-## 鍵つき Noesis の許可順序（設計・未有効化）
+## 形
 
-1. サーバーで利用者、会話の所有権、鍵状態を照合する。送信・待機列・再開・道具の呼び出しは同じ確認を通す。画面フラグ、モデル名、依頼文で権限を変えない。
-2. Noesis に検索語を出す前に管理下のローカル LLM を確定する。外部選択ならローカル Auto。登録だけでなく実際の待受も照合し、条件が崩れたら中止。LLM の応答でも宛先を変更させない。
-3. 本人の権限を Noesis 側で検証できる、承認済みの非公開接続だけを使用する。接続先の本人性・通信保護・利用者／資料単位の認可を確認する。既存のペアリングやサービス用の鍵だけで全資料を許可しない。検索・参照用の最小権限のみ。任意 URL、転送、書き込み、別の Noesis への自動切替は許可しない。
-4. 会話全文や添付は送らず、必要最小限の検索語と参照に絞る。全文索引を基本とし、外部・別ホストの埋め込み、翻訳、順位付けに機密の検索語や抜粋を渡さない。検索結果・件数・資料番号を含め、認可と AI 利用区分を再確認する。未確認の資料や他人の資料は返さない。
-5. 抜粋・引用・キャッシュは利用者、会話、資料の権限・版に束ね、外部 LLM、通常会話、公開 MCP、共通キャッシュへ流さない。権限失効・取消・宛先変更時は保護データの新たな送信と採用を中止する。監査には検索語・本文・認証情報を残さない。
+```
+呼び手 ── caller_tier ──┐
+資料   ── classify ─────┼─→ access_gate.decide ─→ access_rules.json の表 ─→ 出す / 出さない / 読んだら鍵 / 鍵が要る
+会話の鍵 ───────────────┘
+```
 
-Noesis の公開検索に機密フラグを足すだけでは不十分。本人の権限が確認できない・接続が未検証・Noesis が応答しない場合は、その検索が使えないことを明示し、公開 Web や外部 LLM で埋め合わせない。安全に読める手元資料の検索は別扱い。
+- **呼び手の区分**（`security/caller_tier.py`・唯一の源）: `tier_of_target(base_url, model)` は `local`（この PC のランタイム・`nodes.is_hand` の home_lan のノード）か `external`（`cloud:`・RunPod・手元と確認できない機械・外部 URL・解決できないもの）。`tier_of_actor` は人（human）・Nexarch のクラウドの CLI・MCP の外部の呼び手（external）。「ローカルか」の旧い判定（`context.is_local_model`・`protection.is_local_endpoint`・`offline._is_local`・`chat_local.registered`）はこれを呼ぶ窓口。
+- **資料の区分**（`access_gate.classify`・表は `policy_sheet.ACCESS_CLASS`）: `public`（守らない）・`protected`（規格・local_only の本・`ai_use` が local_only / prohibited・他人の未公開の特許文書）・`patent_idea`（自分の案件とアイデア。入口が `meta.policy.patent_idea` の印を付ける。種類 `idea` / `case` と、特許の画面から入れた公開でない資料）。
+- **規則の表**（`knowledge/access_rules.json`・管理者の上書きは `data/knowledge/access_rules.json`）:
 
-## 安全性の確認結果（静的レビュー）
+  | 区分 | human | local | external |
+  |---|---|---|---|
+  | public | allow | allow | allow |
+  | protected | allow | allow_and_lock | deny |
+  | patent_idea | allow | require_lock | deny |
 
-- **現行のまま私有 Noesis を有効にしない。** Noesis の連携鍵に金庫の範囲があっても、ControlDeck 利用者個人の閲覧権限とは別。LAN や既存のペアリングだけを鍵つき会話の隔離・経路の証明にしない。私有接続には固定した相手と暗号化・認証を必要とし、既存の共用中継や接続先の自動切替を使わない。
-- **ローカル写しも別の認可が必要。** 暗号化された写しがあっても、利用者・資料・AI 利用区分・失効を引くたびに確かめる。写しの鮮度や権限を証明できなければ結果を出さない。写しだけでは、利用者が読める全資料を検索できることの証明にはならない。
-- **公開ルートの保護は緩めない。** 鍵なしの調査では Web などが先に動く場面があり、検索後の自動ロックはすでに始まった処理にはさかのぼらない。保護資料を使うと分かっている依頼は、検索語や本文を渡す前に鍵とローカル宛先を確定する。会話に紐付かないワークフローや別タブの経路は、この静的確認で安全確認済みとはしない。既存の鍵つき詳細調査の補助処理についても、同一端末の外へ一切通信しないとは断定しない。
+  `allow_and_lock` は出して、読んだ会話に鍵を付ける。`require_lock` は鍵のある会話だけに出す。用途（`llm_context`・`vector_index`・`noesis_query`・`export`）ごとの上書きがある（`noesis_query` は既定で全部 allow）。起動時に検査し（知らない値・欠けた列は既定へ戻して警告）、`save_override` で変えたら監査（`knowledge.access_rules.change`）に残す。表の画面は次の段。
+- **関所**（`knowledge/access_gate.py`）: `decide(doc, tier=, locked=, purpose=, bound=)` と `filter_hits(...)`。`documents.allowed_for`・`context` の `exclude_protected`・`protection.is_protected_doc`・`federated.noesis_allowed`・`noesis_tools.doc_visible`・`store.search_all`・`unified_search` の権限の段・RunPod の区分の語（`class_of_name`）・`team_attachments` の分野は、すべてこの関所を読む。
+- **鍵**（`workflows/chat_persist.py`）: 会話の `confidential_at` が唯一の鍵。`locked_scope(True)` で、会話に結び付かない本人の作業（特許の画面・案件の判定・知識の横断）は鍵のある扱いにする。守る資料を読んだら自動で鍵を付ける（既存）。
 
-## 有効化前に必要な検証
+## 入口と守り
 
-- 同じ利用者の公開・非公開・ローカル限定資料と、別利用者の資料・AI 利用不可資料を合成し、検索・件数・抜粋・引用のすべてで境界を確認する。
-- 外部モデルが選択された送信、待機列、再開、ローカルの停止・差し替え、未認証接続、権限変更・取消で、外部モデルと未承認の宛先への送信が 0 件であることを確認する。
-- 検索キャッシュ、会話再読込、引用、通常チャット、公開 MCP、隔離 OpenCode の作業場を横断して、別利用者・別会話への再利用がないことを確認する。
-- #1096 の表示同期は実行経路の有効化とは別。実 Noesis と実ローカルモデル、接続先固有の権限まで確認し、Astra の独立確認が終わるまで未有効化を維持する。
+| 入口 | 通る道 | 呼び手の区分 |
+|---|---|---|
+| Knowledge 画面の検索 | `unified_search` | human |
+| チャットの `search_knowledge`・添付 | `chat_tools.run_knowledge` → `context.search_and_build` → `documents` / `unified_search.noesis_section` → `access_gate` | モデルの接続先（`chat_local.registered` が確認済みのローカル＝local、ほかは external） |
+| Deep Research の情報源 | `research_tools.knowledge_search` → `unified_search` | `caller_tier.tier_of_target` |
+| MCP の `knowledge_search`・`noesis_*` | `unified_search` / `noesis_tools` | external |
+| Nexarch のリーダー・`dev_context` | `context.search_and_build` / `unified_search` | external |
+| 特許の AI 支援・案件の判定・知識の横断 | `documents` / `context`（`locked_scope(True)`） | local（答えを作るのは `local_only` の LLM だけ） |
+| workflows の rag | `rag.search` → `documents` | `require_local_for`（守る資料集は LLM の前にローカルだけへ） |
 
-現在のコード上の関所は `workflows/chat_persist.py`、`security/chat_local.py`、`security/offline.py`、
-`knowledge/unified_search.py`、`knowledge/federated.py`、`knowledge/noesis_tools.py`、`news/hub_link.py`。
+`./deck.sh route-verify` は、入口のファイルが `access_gate` を構文木で呼んでいること、知識の取り出しが `consumer` を名乗ることを確かめる。
+
+## 鍵の会話と外部モデル（R3）
+
+- 選択肢（`GET /workflows/model-choices?secret=true`）は手元のモデルだけを返し、`secret_reason`（理由）と `hidden_external`（外した数）を付ける。画面は理由を選択肢の近くに出す。
+- 送信・`/chat/route`・実行は `chat_local.require_local_choice`: 外部（`cloud:`・外部 URL・手元と確認できない機械）は **置き換えず 409** と理由。`auto` と解決できない名前はローカルの中だけで選ぶ。home_lan のノードのモデルは選べる。
+- OpenCode（code モード）は鍵の会話で従来どおり 409。Nexarch の閉じたチームは外部の CLI・`cloud:`・RunPod を断る（`teams.local_model_problem`）。
+
+## 移行（既存の文書へ印を付ける）
+
+`./deck.sh access-gate-migrate`（確認だけ）・`./deck.sh access-gate-migrate --apply`（印を付ける・冪等）。対象は特許の画面の資料集 `patent-literature` の公開でない文書。
+
+## 次の段（段 B）
+
+- `intake` の `KIND_RULES`・`protected_for` を判定シートへ一本化（`ISSUES.md` K2）。
+- `ai_use=prohibited` の埋め込みの作り直し（既存の文書の埋め込みを作る作業が要る）。
+- Noesis の金庫（`include_vault`）をローカルへ開く。本人の権限を Noesis 側で確かめる承認済みの非公開接続・暗号化された写しの認可は、以前の設計（下）を引き継ぐ。
+- 規則の表の画面（設定のエキスパート）。
+
+### 以前の設計から引き継ぐ制約（Noesis の金庫を開くとき）
+
+Noesis の連携鍵の金庫の範囲は、ControlDeck 利用者個人の閲覧権限とは別。LAN や既存のペアリングだけを経路の証明にしない。私有接続には固定した相手・暗号化・認証が要る。検索・参照用の最小権限だけ。会話全文や添付は送らない。抜粋・引用・キャッシュは利用者・会話・資料の権限に束ね、外部 LLM・通常会話・公開 MCP・共通キャッシュへ流さない。本人の権限が確認できない・接続が未検証のときは、使えないことを明示し、公開 Web や外部 LLM で埋め合わせない。
+
+現在のコード上の関所は `knowledge/access_gate.py`・`knowledge/access_rules.json`・`security/caller_tier.py`・`workflows/chat_persist.py`・`security/chat_local.py`・`security/offline.py`・`models_mgmt/runtime_provider.py`・`models_mgmt/content_guard.py`・`news/hub_link.py`。

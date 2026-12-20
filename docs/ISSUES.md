@@ -583,3 +583,8 @@
 - **試験**: `backend/tests/test_chat_resume.py`（孤立の見張り・起動時・生きた Job・猶予・送信の断り・Job の終わりの確定）、`test_opencode_chat_server.py`（回の途中は作り直さない）。
 - **残る危険**: 2 件目の「動き続けた回」の真因は断定できていない。run_turn が届かなさを検知して終える安全網を足したが、serve に届くのに終わりが来ない型は従来の reconcile（5 分）のまま。
 - **担当**: Claude
+
+## [対応中] 守る資料の関所（段 A 済み・段 B が残り）（2026-12-20）
+- **経緯**: 配線の統廃合の棚卸し（D-protection）で、守る資料の判定が約 12 か所・「ローカルか」が 7〜8 通りに散っていた。段 A で `access_gate`・`caller_tier`・`access_rules.json` に集めた（docs/PROTECTED-KNOWLEDGE-ROUTES.md）。
+- **残り（段 B）**: ① `intake.KIND_RULES`・`protected_for` を判定シートへ一本化（K2）② `prohibited` の埋め込みの作り直し ③ Noesis の金庫（`include_vault`）をローカルへ ④ 規則の表の画面 ⑤ `knowledge/hub_expand` が守る資料集の問いを語の広げのため Noesis へ送る（本文でなく問い。検索語は検査しない決まりなので緊急ではない）⑥ 本番の既存文書へ印を付ける移行（`./deck.sh access-gate-migrate --apply`）⑦ Deep Research が守る資料を読んだ会話へ自動で鍵を付ける（今は実行の残りを秘密のスコープにするまで）⑧ 特許の画面の取り込みが付ける `patent_idea` の範囲（公報・論文を全部「自分の案件」にしてよいか、利用者の確認）。
+- **担当**: Claude

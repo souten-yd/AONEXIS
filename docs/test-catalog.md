@@ -3,10 +3,32 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 483 ファイル、5626 テスト（目的の未記入 7 ファイル）
+- backend: 485 ファイル、5650 テスト（目的の未記入 7 ファイル）
 - E2E: 228 spec、595 テスト
 
 ## backend（backend/tests）
+
+### backend/tests/test_access_gate_scenes.py
+
+目的: 守る資料の関所（利用者の決まり R1〜R4）× 知識の入口の場面の試験。 目的: - 決まり R1（ローカルは無制限・prohibited も）・R2（外部は守る資料を引けない）・R4（自分の特許の案件とアイデアは鍵があるときだけ）を、 知識の入口（串刺し検索・チャットの検索道具＝context.search_and_build・MCP の knowledge_search・Deep Research の情報源・ Nexarch のリーダー・特許の AI 支援）ごとに、同じ資料の組で確かめる。 - 資料の区分（public / protected / patent_idea）× 呼び手の区分（human / local / external）× 会話の鍵（無し / 有り）の表を 1 か所（access_rules.json＝表）が決めること、表を差し替えたら判定が変わること。 根拠: 2026-12-20 利用者の決まり（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。棚卸し D-protection.md。 「今の動きを固めてから寄せる」ため、最初の版は今の動きを書き、決まりと食い違う所は xfail(strict) で記録した。寄せたあとは外している。 対象: file:backend/app/knowledge/access_gate.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/context.py, file:backend/app/knowledge/protection.py
+
+- `test_human_sees_everything`
+- `test_r2_external_sees_only_public`
+- `test_r1_local_with_lock_sees_all_incl_prohibited_and_idea`
+- `test_r4_local_without_lock_does_not_see_patent_idea`
+- `test_r2_external_never_sees_even_with_lock`
+- `test_chat_tool_local_full_scope_reaches_protected_without_lock`
+- `test_chat_tool_local_locked_reaches_idea`
+- `test_chat_tool_external_never_gets_protected`
+- `test_leader_knowledge_research_is_external` — Nexarch のリーダー（クラウドの CLI）は外部。守る資料は返らない。
+- `test_mcp_knowledge_search_is_external`
+- `test_deep_research_source_external_consumer_hides_protected`
+- `test_deep_research_source_local_with_lock_reaches_protected`
+- `test_rule_table_override_changes_decision`
+- `test_validate_returns_defaults_and_problems_for_bad_tables`
+- `test_override_file_wins_and_change_is_audited`
+- `test_intake_marks_idea_and_patents_screen_documents_and_refuses_public_idea`
+- `test_migration_marks_existing_patents_screen_documents_only_when_applied`
 
 ### backend/tests/test_access_management.py
 
@@ -831,6 +853,17 @@
 - `test_uninstall_removes_only_its_own_folder`
 - `test_registry_feature_lifecycle_and_exclusions`
 - `test_capture_support_becomes_ready_when_python_playwright_is_visible`
+
+### backend/tests/test_caller_tier_and_locked_models.py
+
+目的: 呼び手の区分（security/caller_tier）と、鍵の会話で外部のモデルを選べない（R3）こと。 目的: - 「ローカルか」の判定が caller_tier 1 か所で、この PC のランタイム・手元と確認できた home_lan のノードは local、cloud:・外部 URL・ 手元と確認できないノードは external になること（利用者の決まり 2026-12-20）。 - 鍵の会話の送信で、外部のモデルを黙って置き換えず 409 と理由で断ること。home_lan のノードのモデルは選べて、選択肢にも出ること。 選択肢の API は鍵の会話に外部を出さず、理由を返すこと。 根拠: 2026-12-20 利用者の決まり R1・R3（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。 対象: file:backend/app/security/caller_tier.py, file:backend/app/security/chat_local.py, api:GET /api/v1/workflows/model-choices
+
+- `test_tier_of_target_local_and_external`
+- `test_old_local_checks_are_windows_onto_caller_tier`
+- `test_locked_conversation_refuses_external_model_instead_of_replacing`
+- `test_home_lan_node_is_a_registered_and_serving_local_for_chat`
+- `test_send_to_locked_conversation_with_external_model_is_409_with_reason`
+- `test_model_choices_for_locked_conversation_hide_external_and_give_reason`
 
 ### backend/tests/test_catalog_audit_20261212.py
 
@@ -6507,6 +6540,7 @@
 - `test_verify_flags_an_llm_call_outside_the_map_and_accepts_owners_and_allowed`
 - `test_llm_runtime_callers_of_the_real_tree_are_all_mapped`
 - `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
+- `test_knowledge_entrances_must_call_access_gate_by_syntax_not_by_word` — 目的: 知識の入口が資料の関所（access_gate）を **呼んでいる**ことを構文木で確かめる。コメント・文字列に語があるだけでは合格にしない。
 
 ### backend/tests/test_route_order.py
 
@@ -7645,7 +7679,7 @@
 
 - `test_number_variants_rank_first`
 - `test_folding_and_typos_and_claim_numbers`
-- `test_protected_docs_are_not_sent_to_noesis`
+- `test_noesis_query_is_decided_by_the_gate_table_not_by_the_search_words` — Noesis へ問うかは、関所の表（access_rules.json の purposes.noesis_query）で決まる。既定は全部 allow
 - `test_cloud_consumer_never_gets_protected_or_confidential`
 - `test_types_are_balanced_against_news`
 - `test_slow_translation_is_skipped_then_remembered`
@@ -9788,7 +9822,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 711・試験 6221・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 437）
+- 試験ファイル 713・試験 6245・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 46 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9848,7 +9882,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 58 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -9856,11 +9890,11 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 25 | 67 |
+| `knowledge` | 25 | 68 |
 | `llm-gateway` | 6 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 112 |
+| `models` | 19 | 113 |
 | `news` | 2 | 34 |
 | `nexarch` | 6 | 43 |
 | `opencode` | 3 | 30 |

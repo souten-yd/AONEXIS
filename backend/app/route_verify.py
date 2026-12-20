@@ -536,6 +536,70 @@ def actual_name_sets() -> dict[str, set[str]]:
     }
 
 
+# ------------------------------------------------------------ 知識の入口が資料の関所（access_gate）を呼んでいるか（AST）
+# 利用者の決まり（2026-12-20）: 守る資料の判定は knowledge/access_gate の 1 か所。入口のファイルが関所を **呼んでいる**ことを、
+# 文字列でなく構文木の呼び出しで確かめる（語がコメントや文字列にあるだけでは合格にしない）。
+# キー: 入口のファイル。値: そのファイルが呼ぶべき access_gate の関数（どれか 1 つでよい）。
+KNOWLEDGE_ENTRANCES: dict[str, tuple[str, ...]] = {
+    "backend/app/knowledge/unified_search.py": ("decide", "allowed"),      # 串刺し検索（画面・MCP・Deep Research・開発の文脈）
+    "backend/app/knowledge/documents.py": ("allowed",),                    # 文書の検索（チャット・特許・Nexarch のリーダー）
+    "backend/app/knowledge/context.py": ("locked_scope", "classify"),      # LLM へ渡す資料の組み立て
+    "backend/app/knowledge/store.py": ("allowed",),                        # 全分野の横断
+    "backend/app/knowledge/federated.py": ("decide",),                     # Noesis へ問うか
+    "backend/app/knowledge/noesis_tools.py": ("allowed",),                 # Noesis の行を渡してよいか（MCP・画面）
+    "backend/app/knowledge/protection.py": ("classify",),                  # 旧い判定の窓口
+}
+# 知識を LLM の文脈へ取り出す関数。呼び出しは必ず consumer（呼び手の区分）を名乗る（名乗りを省ける既定値で外部へ出さない）
+ENTRANCE_CALLS = {"search_and_build", "search_documents", "search_all"}
+
+
+def calls_access_gate(source: str, names) -> bool:
+    """構文木に ``access_gate.<名>(…)``（または from import した名の呼び出し）があるか。"""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    wanted = set(names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            dotted = _dotted(node.func)
+            if dotted.startswith("access_gate.") and dotted.split(".", 1)[1] in wanted:
+                return True
+    return False
+
+
+def entrance_calls_without_consumer(path: Path) -> list[tuple[int, str]]:
+    """consumer を名乗らない知識の取り出し（search_and_build・search_documents・search_all）の呼び出し。"""
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    bad: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func).rsplit(".", 1)[-1]
+            if name in ENTRANCE_CALLS and not any(k.arg == "consumer" for k in node.keywords) and not any(k.arg is None for k in node.keywords):
+                bad.append((node.lineno, name))
+    return bad
+
+
+def check_knowledge_gate(root: Path = REPO) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel, names in KNOWLEDGE_ENTRANCES.items():
+        ok = calls_access_gate(_read(root / rel), names)
+        findings.append(Finding(rel, "knowledge-gate:calls", ok,
+                                "資料の関所 access_gate を呼んでいる" if ok else f"access_gate.{'/'.join(names)} を呼んでいません（判定を自前で書かず関所を通す）",
+                                rel))
+    app_dir = root / "backend" / "app"
+    for path in sorted(app_dir.rglob("*.py")):
+        rel = _rel(path, root)
+        if rel.startswith("backend/app/knowledge/") and path.name in ("documents.py", "context.py", "store.py"):
+            continue      # 定義の側（呼び出しの形は関数の内部）
+        for line, name in entrance_calls_without_consumer(path):
+            findings.append(Finding(rel, "knowledge-gate:consumer", False, f"{name} を consumer なしで呼んでいます（呼び手の区分を名乗る）", f"{rel}:{line}"))
+    return findings
+
+
 def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
     seen: set[tuple[str, str]] = set()
     for f in findings:
@@ -559,6 +623,7 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_egress_claims(routes)
     findings += check_llm_calls(routes, root)
     findings += check_tmux(routes, root)
+    findings += check_knowledge_gate(root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 
 
