@@ -985,6 +985,12 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         （裏で動く子は、道具の結果で正しい行へ結び直す）。"""
         if sid in tracks:
             return tracks[sid]
+        # 裏で動く子は、道具の結果（"working in the background"）から分かった ID で、その行が持ち主と決まっている。
+        # session.created を受けていない（family・root_children に無い）ことがあるので、ここで直に結ぶ
+        # （2026-12-20 本番: レビュー係の last_active_at は動くのに、子の道具・文章が 1 件も出なかった）。
+        if sid in background and background[sid] in tools:
+            tracks[sid] = child_steps.ChildTrack(tools[background[sid]])
+            return tracks[sid]
         if sid not in root_children:
             return None
         taken = {id(t.tool) for t in tracks.values()}
@@ -1112,7 +1118,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                     continue
             elif sid not in (None, session_id):
                 # 子エージェントの道具・文章・todo は、親の Task の行の child へまとめる（孫は子の道具の 1 行）
-                track = track_for(str(sid)) if sid in family else None
+                track = track_for(str(sid)) if (sid in family or sid in background) else None
                 if track is not None:
                     track.on_event(kind, data, time.time())
                     await flush_children()
