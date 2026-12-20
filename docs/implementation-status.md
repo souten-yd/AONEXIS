@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-20 Nexarch の全ての制御を AI アシスタントで（feat/nexarch-in-assistant）
+- 利用者「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。基本は AI アシスタントで始めたらそこと同期」。調査は E（Nexarch と AI アシスタントの操作・知らせの洗い出し）。正本は teams.json のまま、画面・道具・カードが同じ関数を呼ぶ（新しい経路は作らない）。
+- 会話のカード（`ConversationTeams.tsx`）: 再開・取り込み（2 段の確認）・閉じる（2 段）・止まった仕事のやり直し/外す を追加。終わったチームでも取り込み・閉じるができる。閉じた状態は 2 行（名前・札・最新の 1 行）。読み取りは一覧の要約（`?summary=true`・ETag/304。待ちがあれば 8 秒・無ければ 20 秒）。要約の `room` に conversation_id・last・summary・can_land・draft を足した。
+- 会話に出す知らせ: 人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）と完了だけ。カードの上に「あなたの判断待ち N 件」（選択肢の質問はその場で答える）。進行の行・担い手の報告・引き継ぎは会話へ流さない。源は `team_summary.attention`。
+- 会話の LLM: `NEXARCH_TEAM_NOTE` に設定・役割の道具の説明を足し、`team_summary.conversation_brief` で待っている件数と種類を回ごとに差す（待ちが無ければ何も差さない）。
+- 道具: `nexarch_team_settings`（設定・リーダー・メンバー。`teams.update_team` 等を呼ぶ・confirmed_by_user の 2 段・断りは画面と同じ）。`nexarch_team_roles` は会話の鍵でも使える（同じ 2 段。司令塔の鍵は確認なし）。担い手の鍵は 404。やり直し・取り下げは `commander/team_actions.py` に 1 本化し、画面 API（`POST /teams/{id}/tasks/{n}/redo|drop`）と道具が共用。
+- ＋の Nexarch の入切は会話に持つ（`conversations.code_team`・alembic d7a3b9e1c4f8・PATCH /chat/conversations/{id}）。端末ごとの localStorage をやめた。
+- 上の行の「判断待ち」の印（`WaitingTeams.tsx`・全チーム横断・`/teams/attention` に conversation_id を足した）。
+- `agent_mcp.py` の古いコメント（取り込みは道具にしない）を直した。route_map に `nx-team-conversation-card` を足し `nx-team-assistant-request` を更新。
+- 試験: `tests/test_nexarch_in_assistant_20261220.py`（13 件）・E2E `assistant-team-conversation.spec.ts`（320/1280px・6 件）。
+
 ## 2026-12-20 守る資料の関所を 1 か所に（段 A・feat/knowledge-access-gate）
 - 利用者の決まり R1〜R5（ローカルは無制限・外部は守る資料を引けない・鍵の会話は外部のモデルを選べない・自分の案件とアイデアは鍵のある会話だけ・判定は関所 1 か所・検索語は検査しない）。設計 `~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md`。形は `docs/PROTECTED-KNOWLEDGE-ROUTES.md`。
 - 新規: `security/caller_tier.py`（呼び手の区分の唯一の源）・`knowledge/access_rules.json`（資料の区分 × 呼び手 × 鍵の表。上書き・起動時の検査・監査）・`knowledge/access_gate.py`（classify・decide・filter_hits）・`policy_sheet.ACCESS_CLASS`（資料の区分の表）・`knowledge/patent_idea_migrate.py`（`./deck.sh access-gate-migrate [--apply]`）。

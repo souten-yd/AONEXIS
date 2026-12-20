@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 210 本、ノード: 59 個
+- ルート: 211 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1380 件: 合格 1375・既知の不合格 5・新しい不合格 0
+- 検査 1391 件: 合格 1386・既知の不合格 5・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,12 +18,12 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 27 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 543 | 0 | 0 |
+| `guard` | 545 | 0 | 0 |
 | `knowledge-gate` | 7 | 5 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
-| `mcp_tool_exists` | 69 | 0 | 0 |
+| `mcp_tool_exists` | 70 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
-| `owner_exists` | 672 | 0 | 0 |
+| `owner_exists` | 680 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -353,7 +353,7 @@ flowchart LR
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | ControlDeck の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
-### Nexarch（AI Commander・チーム）（41 本）
+### Nexarch（AI Commander・チーム）（42 本）
 
 ```mermaid
 flowchart LR
@@ -404,6 +404,7 @@ flowchart LR
   backend -->|"nx-team-box-outputs (file)"| workdir
   backend -->|"nx-team-box-inputs (file)"| workdir
   mcp -->|"nx-team-assistant-request (mcp)"| board
+  frontend -->|"nx-team-conversation-card (api)"| backend
   cli_accounts -->|"nx-team-models (file)"| backend
   backend -->|"nx-team-role-console (tmux)"| console
   frontend -->|"nx-team-handoff-choose (api)"| backend
@@ -448,7 +449,8 @@ flowchart LR
 | `nx-team-worktree-merge` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/<チーム id>/ の中。チームごとに道を分ける）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない | `audit` `path_check` | `backend/app/commander/team_git.py`<br>`backend/app/commander/leader_mcp.py`<br>`backend/app/commander/team_leader.py` | 作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ。完了（done）で自分の worktree だけ片付けブランチは残す・別のブランチを指す道は使わず作り直す（他のチームのものは消さない） |
 | `nx-team-box-outputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | チームに結び付く全部の箱（書く役・review・explore・リーダー）の HOME にだけできた成果物（Codex の generated_images と担い手が明示した出力のフォルダ）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す。保管は後の担い手の箱へ /team-outputs として読むだけで見せ（書ける役でも書けない）、結果に一覧を載せる（blocked でも summary に道と一覧）。Project Lab のチームの画面から一覧と取り出し（GET /project-lab/projects/{id}/team/output） | `path_check` `no_secrets` | `backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/teams.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py` | 写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない・明示のフォルダは絶対パス・..・ログインや鍵の置き場を拒む）・シンボリックリンクは写さない・上限つき（512MB・500 件）・箱への見せ方は読み取り専用の bind・取り出しは保管の一覧にあるファイルだけ・チームを消すとき保管も消す |
 | `nx-team-box-inputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | 司令塔の依頼（nexarch_team_request）の inputs（ホスト上のファイル・フォルダの絶対パス）を、チームの保管（data/ai-commander/team-inputs/<チーム id>/）へ読み取り専用で写し、全部の担い手・リーダーの箱へ /team-inputs として読むだけで見せる（作業場所・worktree には置かない＝Git に入らない）。依頼文に一覧を足す。許す場所は作業場所の許可の範囲と data の chat-uploads・addon-outputs・team-outputs・knowledge/blobs だけ | `auth` `path_check` `no_secrets` | `backend/app/commander/team_attachments.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py` | 鍵・.ssh・.config・秘密の置き場（files の拒否の表・cli_box の守る場所）と data のその他は断る・リンクはたどらず写さない・鍵の名前の実体と .git は写さない・上限 200MB・1000 ファイル・20 件。守る資料（knowledge の原本のうち intake の方針が protected）は local_only のチーム（ローカル LLM だけ）にだけ渡す・分からない原本は守る側・local_only は添付後に外せない。区分の無い私物は通る。箱への見せ方は読み取り専用の bind・チームを消すとき保管も消す |
-| `nx-team-assistant-request` | ControlDeck の MCP サーバー | チームの板（teams.json） | mcp | AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py` | 保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）と nexarch_team_roles（走っているチームの役割の変更。読むだけの役を書ける役にはできない） |
+| `nx-team-assistant-request` | ControlDeck の MCP サーバー | チームの板（teams.json） | mcp | AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py`<br>`backend/app/commander/team_actions.py`<br>`backend/app/commander/team_roles.py`<br>`backend/app/commander/teams.py`<br>`backend/app/commander/team_summary.py` | 保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。設定（2026-12-20）: nexarch_team_settings（自走度・並列と上限・通知・local_only・data_class など・リーダーのモデル・メンバー）と nexarch_team_roles（役割の担い手）は画面と同じ関数（teams.update_team・set_leader・set_members・team_roles.change_roles）を呼び、会話の鍵は confirmed_by_user の 2 段（無ければ検証して「今の値→新しい値」を返すだけ）。守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・RunPod の区分・読むだけの役を書ける役にしない）は同じ関数が効く。チームの担い手の鍵は 404。runpod の費用の設定は画面だけ。会話の LLM へは、その会話のチームの待っている件数と種類（team_summary.conversation_brief・attention の 5 種だけ）を回ごとに差す。司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）・確認なしの設定と役割の変更 |
+| `nx-team-conversation-card` | 画面（frontend / React） | backend（FastAPI） | api | 会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_summary.py`<br>`backend/app/commander/team_actions.py`<br>`backend/app/commander/team_leader.py` | 正本は data/ai-commander/teams.json の 1 つ（画面・道具・リーダーが同じ関数）。取り直しは待ちがあれば 8 秒・無ければ 20 秒。SSE は使わない。進行の行・担い手の報告・引き継ぎは会話へ流さず、カードの最新の 1 行と「Nexarch で開く」に留める |
 | `nx-team-models` | CLI アカウントのフォルダ（ログインの鍵が入る） | backend（FastAPI） | file | 担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B） | `auth` `no_secrets` | `backend/app/commander/models.py`<br>`backend/app/commander/router.py` | auth.json など鍵のファイルは読まない・返さない。外へは何も取りに行かない |
 | `nx-team-role-console` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 役割の担い手が画面ありのとき、Nexarch のコンソールを自動で開く（チームの作業場所・役割のモデルと考えるレベルの引数つき） | `audit` `path_check` | `backend/app/commander/team_roles.py`<br>`backend/app/commander/consoles.py` | 実行ファイル名は CLIS の表だけ・モデルと考えるレベルは英数と ._:/#- だけに検証。開ける数は役割の数まで |
 | `nx-team-handoff-choose` | 画面（frontend / React） | backend（FastAPI） | api | 引き継ぎ先が無くて止まったタスクへ、画面で選んだ担い手（コンソールとモデル別）で引き継いで再開する。選べばその役割のセカンダリへ足せる | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_roles.py` |  |
@@ -770,6 +772,7 @@ flowchart LR
 | `control_deck.nexarch_team_task` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_finish` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_roles` | `nx-team-assistant-request` |
+| `control_deck.nexarch_team_settings` | `nx-team-assistant-request` |
 | `control_deck.skill_list` | `skills-serve-mcp` |
 | `control_deck.skill_load` | `skills-serve-mcp` |
 | `control_deck.skill_read` | `skills-serve-mcp` |
