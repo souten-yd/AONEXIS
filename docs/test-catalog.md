@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 495 ファイル、5757 テスト（目的の未記入 7 ファイル）
-- E2E: 231 spec、604 テスト
+- backend: 496 ファイル、5766 テスト（目的の未記入 7 ファイル）
+- E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
 
@@ -4199,6 +4199,20 @@
 - `test_runtime_chat_request_streams_via_upstream_with_confidential_mark` — 内部の AI 機能（RuntimeChatRequest, local_only）が上流へ送り、機密の印・呼び出し元が付く。
 - `test_mirror_gateway_relays_models_and_chat_stream`
 - `test_relay_forwards_confidential_header`
+
+### backend/tests/test_missing_weights.py
+
+目的: 重みのファイルが消えた登録は、選択肢・auto・先読み・載せ替えから外れる（models_mgmt/weights.py）。 目的: 利用者がディスクを整理して重みを消しても、登録だけが残ると読み込みに失敗して通知が出る。 (1) 重みの有無の判定を weights.py の 1 か所にし、local_llm.list_instances が全ランタイムの登録へ印を付ける、 (2) 重みの無い登録は選択肢（llm_instances・/v1/models）・auto の候補・先読み・載せ替えに入れない、 (3) 名指しで呼ぶと載せようとせず理由つきの 409（503 にしない）、 (4) 通知は同じモデルで 1 回だけ（要求のたびに出さない）、 (5) ディスクそのものが見えない（未マウント）ときも使わないが、登録は消さず理由を分ける、ことを守る。 根拠: 2026-12-20 本番。Radiance の qwen3.8-27b-radiance の重みを整理で消したあと、swap_scheduler は 「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 3 分後に読み込みを試み、スマホへ 「モデルを起動できませんでした」が出た。 対象: feature:models, file:backend/app/models_mgmt/weights.py, file:backend/app/models_mgmt/local_llm.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/swap_scheduler.py
+
+- `test_state_missing_present_unknown_and_unreachable`
+- `test_missing_vs_unreachable_are_distinguished`
+- `test_usable_keeps_loaded_models`
+- `test_list_instances_annotates_every_runtime`
+- `test_auto_skips_missing_weights_and_named_call_is_409_with_one_notice`
+- `test_load_failed_notice_is_replaced_by_weights_notice`
+- `test_prefetch_skips_missing_weights`
+- `test_waiting_ticket_for_missing_weights_gets_409_and_no_swap` — 待っている間に重みが消えた（または消えていた）モデルは、載せ替えを始めず 409 で返す。
+- `test_start_and_ensure_ready_refuse_missing_weights`
 
 ### backend/tests/test_model_catalog_models.py
 
@@ -9169,6 +9183,12 @@
 - Radiance: 長い量子化名が「載る/遅い」の印と重ならない・単位は GiB（${width}px）
 - 同じ名前のカードは作り手・形式・エンジンの副題で見分ける（390px）
 
+### frontend/e2e/models-missing-weights.spec.ts
+
+目的: Models 画面: 重みのファイルが無い登録（weights_missing）の表示。 目的: 重みが消えた登録に「重みが無い」と理由を出し、ロードの代わりに「登録を消す」を出すこと。 ディスクが見えないだけのときは「ディスクが見えない」と出し、消す入口は出さないこと。重みのあるものは今までどおり。 320px で横にはみ出さないこと。 根拠: 2026-12-20 qwen3.8-27b-radiance の重みを整理で消したあと、読み込みに失敗して通知が出た。 */
+
+- 重みが無い登録の表示 (${width}px)
+
 ### frontend/e2e/models-runtime-common.spec.ts
 
 目的: Models の共通ランタイム部品（目録・ファイル登録・設定）の受け入れ E2E。 目的（Nexarch #14 / 2026-11-28、同日補強）: - llama.cpp / Strata / Radiance（Sly 派生を含む）/ Maya が、登録シートで 同じ順番・同じ見出しの共通 3 部品（目録 → ファイル登録 → 設定）を出すこと。 目録の見出しは「目録から取得」へ統一する要求なのでその文言に期待を固定する （docs/PLAN-model-catalog.md「共通の並び」）。レビュー #25 / 2026-11-28 の UI 修正で 旧「目録から取る／探す」と Maya の二重目録は解消済み（緩めずに同じ文言へ固定する）。 - 設定の節が ①モデル ②コンテキストの長さ ③同時に処理する数 ④速さの調整 ⑤起動 の順で、 ⑥エキスパートはエキスパート入のときだけ出ること。5 ランタイムすべてで検査する。 - 取得ジョブの「停止」→「再開」と「取り消し」が API のモックで動くこと （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。 確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから 押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。 - ファイル登録の FilePicker のルートが /data1tb と /data2tb だけであること （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。 - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。 根拠: #11（Radiance・Maya）/#12（Strata・llama.cpp）で共通部品へ寄せた後の確認。 API は page.route で差し替え、本物の設定・外部への取得は一切行わない。目録モックの Radiance も acquire="hf"（supported かつ repo ありという実 API 契約どおり。#19 で実装も hf 化）。 更新: レビュー #25 / 2026-11-28 の要修正。目録の見出し「目録から取得」を維持し、 停止済み（interrupted + can_resume）のジョブにも「取り消し」を出し、破壊操作なので 確認ダイアログ（「取得を取り消す」/「取り消す」）を挟む導線へ追随した。 実行コマンド（この箱では /dev/shm が読み取り専用なので一時 shim を PYTHONPATH に付ける）: env -u CONTROL_DECK_CONFIG PYTHONPATH=<一時 shim> \ PLAYWRIGHT_BROWSERS_PATH=/data1tb/ControlDeck/data/cache/ms-playwright \ ./deck.sh e2e models-runtime-common.spec.ts
@@ -10003,7 +10023,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 726・試験 6361・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 440）
+- 試験ファイル 728・試験 6371・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10068,11 +10088,11 @@
 |---|---|---|
 | `addons` | 28 | 19 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 12 |
+| `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 58 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -10084,7 +10104,7 @@
 | `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 117 |
+| `models` | 20 | 118 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |

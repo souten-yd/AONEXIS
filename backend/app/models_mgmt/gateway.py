@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard, llm_trace
+from app.models_mgmt import content_guard, llm_trace, weights
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -239,6 +239,8 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
             i for i in instances
             if str(i.get("role", "llm")) == "llm"
             and (i.get("runtime") != "strata" or i.get("activated"))
+            # 重みのファイルが無い登録は auto の候補にしない（載せようとして失敗し通知が出ていた）
+            and weights.usable(i)
             # Maya-S is only woken when it is the selected runtime.
             and (i.get("runtime") != "maya-s" or i.get("loaded") or selected == "maya-s")
         ]
@@ -253,6 +255,10 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
                  or (llms[0] if llms else None))
     if match is None:
         raise HTTPException(status_code=404, detail="転送先のモデルが登録されていません")
+    if not weights.usable(match):
+        # 名指しされたモデルの重みが無い。載せようとせず、理由の分かる 4xx を返す（503 や通知の連発にしない）
+        announce_weights_missing(str(match.get("alias") or model), match)
+        raise HTTPException(status_code=409, detail=f"モデル {match.get('alias')}: {match.get('weights_reason')}")
     if not int(match.get("port") or 0):
         raise HTTPException(status_code=503, detail="転送先ポートが解決できません")
     return match
@@ -674,9 +680,24 @@ class SwapLoadError(RuntimeError):
     pass
 
 
+def announce_weights_missing(alias: str, item: dict | None = None) -> None:
+    """重みのファイルが無いことを管理者へ 1 回だけ知らせる（同じモデルは 24 時間に 1 回。要求のたびには出さない）。"""
+    from app.alerts.events import notify_event
+
+    reason = str((item or {}).get("weights_reason") or weights.MISSING_MESSAGE)
+    notify_event("model_error", title="モデルの重みのファイルがありません", body=f"{alias}: {reason}",
+                 url="/models", tag=f"model-weights-missing-{alias}", permission="settings.manage", cooldown=86400)
+
+
 def _announce_load_failed(alias: str) -> None:
     """モデルを起動できなかったことを管理者へ知らせる（同じモデルは 10 分に 1 回）。"""
     from app.alerts.events import notify_event
+    from app.models_mgmt import local_llm
+
+    item = local_llm.find(alias)
+    if item is not None and not weights.usable(item):
+        announce_weights_missing(alias, item)     # 重みが無いのは「起動の失敗」ではない
+        return
 
     notify_event("model_error", title="モデルを起動できませんでした", body=f"{alias} の読み込みに失敗しました",
                  url="/models", tag=f"model-error-{alias}", permission="settings.manage", cooldown=600)

@@ -1792,7 +1792,15 @@ def _instance_row(item: dict, runtime: str, fmt: str) -> dict:
         "n_parallel": int(item.get("n_parallel") or 0),
         "base_url": item.get("base_url", ""),
         "selected": bool(item.get("selected")),
+        **_weights_view(item),
     }
+
+
+def _weights_view(item: dict) -> dict:
+    from app.models_mgmt import weights
+
+    marked = weights.annotate(dict(item))
+    return {"weights_missing": marked["weights_missing"], "weights_reason": marked["weights_reason"]}
 
 
 @router.get("/instances")
