@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 496 ファイル、5766 テスト（目的の未記入 7 ファイル）
+- backend: 496 ファイル、5768 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -4909,6 +4909,8 @@
 - `test_probe_reads_full_controldeck_node`
 - `test_probe_still_reads_node_agent_shape`
 - `test_probe_old_node_without_any_status_still_up`
+- `test_probe_reads_ctx_of_v1_models_as_context_length` — 目的: 代理の /v1/models の ctx（約束の名前）が model_info の context_length に入り、Add-on の一覧の context_tokens に出る。
+- `test_merge_v1_context_prefers_status_value`
 
 ### backend/tests/test_node_wake.py
 
@@ -10023,7 +10025,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 728・試験 6371・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
+- 試験ファイル 728・試験 6373・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
