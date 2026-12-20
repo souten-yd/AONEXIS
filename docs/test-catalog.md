@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 493 ファイル、5746 テスト（目的の未記入 7 ファイル）
+- backend: 494 ファイル、5753 テスト（目的の未記入 7 ファイル）
 - E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
@@ -1961,6 +1961,8 @@
 - `test_collect_takes_only_protected_documents`
 - `test_collect_takes_patent_cases`
 - `test_index_rebuilds_when_protected_data_changes`
+- `test_public_fingerprints_keep_only_what_the_index_subtracts` — 公開側は守る側に出る指紋だけ持つ（全部溜めると本体のメモリが 2〜3 GB に膨らむ。2026-12-20 Mac）。結果は全部持つときと同じ。
+- `test_the_first_index_is_built_only_once` — 起動時の裏の作成と最初の要求が重なっても、作るのは 1 回（2 回作るとメモリも待ち時間も倍になる）。
 - `test_gateway_blocks_a_copy_without_any_confidential_mark`
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
@@ -4276,7 +4278,7 @@
 - `test_strata_disk_verdict_is_not_a_memory_verdict` — verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。
 - `test_fallback_table_is_used_only_when_runtime_rows_are_unreadable`
 - `test_judgment_split_ram_and_vram`
-- `test_meminfo_reads_proc`
+- `test_meminfo_reads_this_machine`
 - `test_admission_report_finds_impossible_floor`
 
 ### backend/tests/test_model_intake.py
@@ -5655,17 +5657,27 @@
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
 
+### backend/tests/test_platforms.py
+
+目的: OS との窓口（app/platforms）。どの OS でも同じ形で答え、使えない口は例外でなく「無い」を返す。
+
+- `test_the_running_os_is_selected`
+- `test_memory_is_readable_on_supported_systems`
+- `test_a_broken_cpu_clock_does_not_stop_monitoring` — macOS 27 の psutil は cpu_freq で SystemError を投げ、監視の全体が止まっていた（2026-12-20）。
+- `test_services_report_failure_where_there_is_no_manager`
+- `test_linux_runs_systemctl_without_a_shell`
+- `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
+
 ### backend/tests/test_playwright_browsers_feature.py
 
-目的: 機能と拡張: Playwright のブラウザ（3 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。 目的: - E2E（frontend）・本体の Python・Playwright MCP が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う `playwright install` が互いのブラウザを消す。2026-11-23 に MCP で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。 - 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走り、MCP が未導入なら飛ばすこと。実際には走らせない（run はモック）。 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
+目的: 機能と拡張: Playwright のブラウザ（2 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。 目的: - E2E（frontend）・本体の Python が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う `playwright install` が互いのブラウザを消す。2026-11-23 に別の版で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。 - 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走ること（Playwright MCP の部品は 2026-12-20 に廃止）。実際には走らせない（run はモック）。 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
 
-- `test_three_versions_use_separate_stores`
-- `test_sandbox_sees_e2e_and_mcp_stores_read_only`
-- `test_mcp_environment_points_to_its_own_store`
+- `test_two_versions_use_separate_stores`
+- `test_sandbox_sees_only_the_e2e_store_read_only`
+- `test_python_store_path`
 - `test_status_lists_what_is_missing_then_complete`
 - `test_old_revision_counts_as_missing_after_version_bump`
 - `test_install_runs_each_version_into_its_own_store_without_shell`
-- `test_install_skips_mcp_when_not_installed_and_complete_parts`
 - `test_install_failure_is_reported_in_japanese`
 - `test_registry_feature_never_auto_updates_and_installs_through_module`
 - `test_system_packages_status_and_copyable_command`
@@ -9982,7 +9994,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 724・試験 6350・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 439）
+- 試験ファイル 725・試験 6357・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 440）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10077,7 +10089,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
 | `speech` | 1 | 8 |
-| `system` | 4 | 12 |
+| `system` | 4 | 13 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
 | `workflows` | 35 | 64 |
