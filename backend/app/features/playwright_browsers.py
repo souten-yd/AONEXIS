@@ -234,7 +234,7 @@ BOX_CATALOG = {
 }
 
 _SITECUSTOMIZE = (
-    "# ControlDeck が生成（箱の Python の Playwright）。Python のプロセスだけ、専用のブラウザの置き場を使う。\n"
+    "# AONEXIS が生成（箱の Python の Playwright）。Python のプロセスだけ、専用のブラウザの置き場を使う。\n"
     "import os\n"
     "os.environ['PLAYWRIGHT_BROWSERS_PATH'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'browsers')\n"
 )

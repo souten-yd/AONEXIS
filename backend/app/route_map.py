@@ -152,7 +152,7 @@ NODES: tuple[Node, ...] = (
     Node("addons", "Add-on（外部アプリ）"),
     Node("opencode", "OpenCode（serve・実行）"),
     Node("opencode_tui", "OpenCode の TUI（tmux）"),
-    Node("mcp", "ControlDeck の MCP サーバー"),
+    Node("mcp", "AONEXIS の MCP サーバー"),
     Node("mcp_bridge", "MCP の橋（stdio）"),
     Node("sandbox_box", "箱の OpenCode（sandbox）"),
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
@@ -211,7 +211,7 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
     Route("companion-usb-provision", "backend", "host_usb", "file",
-          "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・ControlDeck の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
+          "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・AONEXIS の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
           ("auth", "audit", "path_check", "approval", "no_secrets"),
           _o("companion/usb.py", "companion/router.py", "companion/service.py"), "ui",
           "利用者の依頼（2026-12-06）: 機器ごとの Wi-Fi 設定と番号入れをやめる。Wi-Fi のパスワードは data/companion/usb-wifi.json に security.crypto で暗号化（0600）し、画面へは返さない。"
@@ -224,9 +224,9 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py", "companion/talk.py", "companion/llm.py", "companion/voice.py"), "assistant",
           "素材の口 /device/apps/{id}/data/{path}（GET・HEAD・Range）は置き場 data/companion/apps/<id>/data の中だけ（resolve で外・symlink は拒否）・毎分 600 回まで・監査は 10 分に 1 回。入れるのは管理者の PUT /companion/apps/{id}/data（zip・zip slip 拒否）。"
           "素材の目録 /device/apps/{id}/data-index（GET・HEAD・ETag=rev・304。SD の素材の差分更新用に path・size・crc32 を並べた text/plain。同じ置き場の読み取りだけで新しい出口・外への通信は無い。入れ替えのとき appdata.import_zip が data/companion/apps/<id>/data-index.txt を原子的に作り、無い・古いときは初回の要求で作る。取得の制限は素材と同じ枠）。"
-          "M5OS の ELF は /device/apps?board=<機種>&kind=m5os で見える。GET /device/apps/{id}/elf は登録した機種・SHA と機器の鍵が揃う時だけ、検証済み ELF を配信（URL は同じ ControlDeck 内、private/no-store、Content-Encoding identity・正確な Content-Length、別機種や旧版へ落とさない）。"
+          "M5OS の ELF は /device/apps?board=<機種>&kind=m5os で見える。GET /device/apps/{id}/elf は登録した機種・SHA と機器の鍵が揃う時だけ、検証済み ELF を配信（URL は同じ AONEXIS 内、private/no-store、Content-Encoding identity・正確な Content-Length、別機種や旧版へ落とさない）。"
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
-          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（ControlDeck 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。機器ごとの「読み上げの声・速さ」（companion/voice.py。GET /device/voices・PUT /device/voice・POST /device/voice/sample・画面の PUT /companion/devices/{id}/voice）も同じで、その機器だけに効き（全体の TTS 設定 speech-engines.json・アシスタントの読み上げは変えない）、声の一覧・速さの範囲は Models の TTS と同じ speech/settings、合成できなければ全体の既定の声で合成し直す。"
+          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（AONEXIS 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。機器ごとの「読み上げの声・速さ」（companion/voice.py。GET /device/voices・PUT /device/voice・POST /device/voice/sample・画面の PUT /companion/devices/{id}/voice）も同じで、その機器だけに効き（全体の TTS 設定 speech-engines.json・アシスタントの読み上げは変えない）、声の一覧・速さの範囲は Models の TTS と同じ speech/settings、合成できなければ全体の既定の声で合成し直す。"
           "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は既定でローカルの LLM）。秘密の会話ではクラウドを選んでいても手元に落とし（llm.route_for と _start_send の offline.local_target）、返事に「手元のモデルで答えます」を添える。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。ランチャー自身の更新も同じ置き場（kind=launcher・機種別）から GET /device/launcher（版・大きさ・sha256・url）と /device/launcher/firmware（GET・HEAD・Range・Content-Length・identity）で配る（2026-12-08・登録は管理者の PUT /firmware?kind=launcher&board=）。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("companion-apps-github", "backend", "github", "egress",
           "時計のアプリ（登録簿 data/companion/registry.json に登録した souten-yd の repo。初期値は ChaosWatch・ChaosHead・コンパニオン・SplashBox・唐揚げダンジョン）の取り込み: 管理者が画面で「確かめる」「登録」「今すぐ確かめる」「最新を取り込む」を押したときと、機器が目録（/device/apps）を問い合わせたとき（アプリごとに 10 分に 1 回まで・同時に 1 本・版が変わったときだけ・機器は 3 秒まで待つ）、許可した repo の最新 Release（機種ごとの <id>-launcher.bin・<id>-cores3-launcher.bin と manifest.json）を取り、機種ごとに sha256 を照合して data/companion/firmware へ機種別に置く。時計はここから LAN だけで、自分の機種（?board=）の版だけを取る（GitHub と直接話さない）。manifest に data（素材の zip の file・size・sha256・root・files・bytes・catalogCrc）があるアプリは、bin の照合の後に素材の zip を一時ファイルへ取り（同じ GITHUB_DOWNLOAD・MAX_ZIP_BYTES まで・素材が今と同じなら取らない）、root の項目だけを展開して数・大きさ・目録 CRC を照合し、置き場を入れ替えてから bin を公開する（公開に失敗すれば置き場を戻す・照合に落ちれば何も変えない）。manifest の icon（32×32 RGB565 の base64＝2732 文字）と color（#RRGGBB）は形を確かめたものだけ版の記録に残し、目録の各項目に付けて返す（形が違えば捨てて警告・取り込みは続く。目録の大きさは 1 アプリ約 2.8KB 増）",
@@ -314,7 +314,7 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only"), _o("knowledge/atlas_llm.py", "knowledge/atlas_worker.py", "knowledge/atlas_queue.py", "knowledge/atlas_store.py"), "external",
           "LLM はゲートウェイ（runtime_provider の宛先は doc_translate.target_for → require_local_target・local_only=True）だけ。この版にクラウドの道は無い。"
           "手元の本（資料集 books ほか）は atlas_queue の台帳（data/knowledge/atlas/ledger.json）から引き、文書の方針（intake.effective_policy）の ai_use・機密を台帳へ写す。prohibited は入れない。"
-          "結果は ControlDeck の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。2026-12-13 に国会図書館専用の道〔Noesis の atlas の仕事を借りる・画面の中継 /knowledge/atlas/*〕は削除した。"
+          "結果は AONEXIS の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。2026-12-13 に国会図書館専用の道〔Noesis の atlas の仕事を借りる・画面の中継 /knowledge/atlas/*〕は削除した。"
           "前景（対話・調査）が手元の LLM を使っているあいだは動かない（atlas_llm.wait_idle）。LLM の返事は生のまま保存して再解析できる（atlas_store.save_reply）。"
           "測る口: 1 冊ごとの段の時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳へ（./deck.sh atlas status）"),
     Route("ui-api-translate", "frontend", "news", "api",
@@ -334,7 +334,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-terminal-ws", "frontend", "terminal", "api", "Terminal の入出力（WebSocket・スクロール履歴・添付）", ("auth", "audit"),
           _o("terminals/router.py", "terminals/stream.py"), "ui"),
     # ------------------------------------------------------------ llm
-    Route("llm-gw-opencode", "opencode", "gateway", "gateway", "OpenCode の LLM 要求（ControlDeck が生成した runtime config が識別ヘッダを付ける）",
+    Route("llm-gw-opencode", "opencode", "gateway", "gateway", "OpenCode の LLM 要求（AONEXIS が生成した runtime config が識別ヘッダを付ける）",
           ("approval", "audit", "confidential"), _o("integrations/opencode/provider.py", "models_mgmt/gateway.py"), "llm",
           "外部モデルへ出してよいかは呼び出し元ごとの egress 設定", callers=("opencode",)),
     Route("llm-gw-assistant", "assistant", "runtime_provider", "gateway", "AI アシスタントの LLM 要求（会話・要約・圧縮・RAG）",
@@ -354,7 +354,7 @@ ROUTES: tuple[Route, ...] = (
           callers=("news",)),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
-          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
+          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
           "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
           "使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
@@ -439,7 +439,7 @@ ROUTES: tuple[Route, ...] = (
           "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を ControlDeckNode（souten-yd/ControlDeckNode）の Release v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
           ("no_secrets",), ("deck.sh",), "llm",
           "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
-          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は ControlDeck 本体とは別のリポジトリ（旧: ControlDeck の node-agent-v<版> は消さずに残す）"),
+          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は AONEXIS 本体とは別のリポジトリ（旧: AONEXIS の node-agent-v<版> は消さずに残す）"),
     Route("node-agent-ops", "backend", "steam_node", "egress",
           "ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・"
           "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の別の機械）・./deck.sh node・使われていないときの自動の眠り",
@@ -492,10 +492,10 @@ ROUTES: tuple[Route, ...] = (
           "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),
     Route("node-model-fetch", "inference_nodes", "model_files", "egress",
           "ノードの代理（ControlDeckNode 0.7.0〜）が model-share からモデルを取りに行き、容量の上限の中で保存する（ノード → 推論 PC の model-share の GET /models.json・/files〔Range・再開〕・/sha256。"
-          "住所・設定・取得の依頼・取り消し・固定・消去は ControlDeck → 代理の POST /control/cache/*。画面は Settings › AI › 各ノード › モデルの保存と取得）",
+          "住所・設定・取得の依頼・取り消し・固定・消去は AONEXIS → 代理の POST /control/cache/*。画面は Settings › AI › 各ノード › モデルの保存と取得）",
           ("auth", "approval", "audit", "path_check"), _o("models_mgmt/node_cache.py", "models_mgmt/nodes_api.py", "models_mgmt/node_router.py"), "llm",
           "向きはノード → 共有（読み取りだけ・認証なしは model-share-http と同じ決定）。代理が持つのは共有の住所だけで、ゲートウェイの住所・鍵は持たない（CONTRACT.md 7 節の例外）。"
-          "住所は ControlDeck が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決めて送る（ペアのあと・住所を送り直すとき。家の中の LAN・Tailscale だけ。代理も公開の IP を断る）。"
+          "住所は AONEXIS が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決めて送る（ペアのあと・住所を送り直すとき。家の中の LAN・Tailscale だけ。代理も公開の IP を断る）。"
           "依頼・設定は主の司令塔の鍵（role=primary）だけ・監査に残す。取るのは models_dir の中だけ（.. ・リンク・絶対パスを断る）。.part へ書き、大きさと sha256（共有に計算済みがあれば）を照合してから置き換える。"
           "ゲーム中・配信中は止める（既定。設定でゲーム中も帯域を絞って取れる）。上限を超えたら固定・使用中・手で置いた物を除き古い順に消す。作った機械の絶対パスが入った派生（台帳 #33）は取らない。"
           "node_router は、node_only のモデルをどのノードも持たず、利用者がそのノードで「必要なら取る」（auto_fetch。既定は切）を許しているときだけ取得を頼み、503 + Retry-After + X-Model-Fetch で取得中と知らせる。"
@@ -504,7 +504,7 @@ ROUTES: tuple[Route, ...] = (
           "モデルの共有の設定（Settings › AI › モデルの共有）: 入・切（systemd --user の start・stop）・根・除外・接続元・口・フォルダごとの公開と非公開（GET・PATCH /api/v1/model-share・POST /folders）",
           ("auth", "audit", "path_check"), ("backend/app/model_share/api.py", "backend/app/model_share/policy.py", "backend/app/model_share/settings.py"), "llm",
           "settings.manage だけ。設定は data/model-share/settings.json（config.yaml の model_share を上書き）。サーバーは要求のたびに読み直すので、根・除外・フォルダの公開は再起動なしで効く。"
-          "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・ControlDeck の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
+          "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・AONEXIS の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
@@ -524,13 +524,13 @@ ROUTES: tuple[Route, ...] = (
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),
     Route("runpod-inference", "gateway", "runpod", "gateway",
-          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
+          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、AONEXIS が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod.py", "models_mgmt/node_router.py", "models_mgmt/nodes.py", "models_mgmt/gateway.py"), "llm",
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
           "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない。"
-          "Pod の宛先は「ControlDeck が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
-          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
+          "Pod の宛先は「AONEXIS が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
+          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、AONEXIS・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
     Route("runpod-auto", "gateway", "runpod", "gateway",
           "仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
@@ -541,8 +541,8 @@ ROUTES: tuple[Route, ...] = (
     Route("runpod-egress", "backend", "runpod", "egress",
           "RunPod の管理 API への通信と Pod の推論の中継 *.proxy.runpod.net（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health／*.proxy.runpod.net: Pod の vLLM の /v1/models と推論）。管理 API の鍵は Bearer（Pod へは Pod ごとの鍵だけ）",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/runpod.py", "models_mgmt/runpod_api.py"), "llm",
-          "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは ControlDeck が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
-          "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
+          "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは AONEXIS が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
+          "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは AONEXIS が起動した Pod を止める"),
     Route("runpod-catalog", "frontend", "runpod", "api",
           "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
           ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py",
@@ -552,7 +552,7 @@ ROUTES: tuple[Route, ...] = (
           "行ごとに Pod／Serverless の可否と理由（shapes）を持つ。エンジン（Strata・Maya）の行は試作で既定は使わず（設定 engines_enabled）、Strata の Pod だけ作れる（公式イメージ・環境変数の台本・Pod ごとの鍵・重みのボリュームは Secure のみ・Maya と Serverless は理由つきで断る）。使っていないボリュームは POST /runpod/volumes/cleanup-unused で消せる。"
           "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル（エンジンの行は 1 ドル）・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
-          "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
+          "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は AONEXIS のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod_team.py", "commander/teams.py", "commander/team_runner.py", "commander/team_dispatch.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod.py"), "llm",
           "チームの区分（data_class）が public・open・dev のときだけ。守る資料・区分が分からない・閉じたチーム（local_only）は担い手に入れられず・割り当てず・走らせない（runpod_team.problem の 1 本）。"
@@ -562,12 +562,12 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "no_secrets"), _o("models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "設定・同期・Pod の操作は settings.manage、読むだけは terminal.use。鍵は暗号化して data/runpod.json（0600）へ保存し、返さない（設定済みだけ）・監査にも残さない（変えた項目の名前だけ）"),
     Route("runpod-lifecycle", "mcp", "runpod", "mcp",
-          "RunPod を準備から片付けまで ControlDeck が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API",
+          "RunPod を準備から片付けまで AONEXIS が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API",
           ("auth", "audit", "approval", "no_secrets", "ssrf_guard", "confidential"),
           _o("addons/agent_mcp.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "settings.manage だけ。費用の守りは backend（models_mgmt/runpod_lifecycle）: 作成・起動の前に「単価×見込み時間」を今日の残り（1 日の上限）と比べて断る・同時の Pod 数の上限・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定。"
           "削除・自動停止は名前が cd- で作成の記録がある物だけ（利用者が RunPod の画面で作った物は force_foreign=true と画面の確認が要る・MCP からは消せない）。"
-          "環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。Pod は serve_model で vLLM の推論 Pod にでき、Pod ごとの鍵つきで推論ノードへ自動登録・消せば外れる。全操作を監査へ（鍵・環境変数の値は残さない）",
+          "環境変数に AONEXIS・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。Pod は serve_model で vLLM の推論 Pod にでき、Pod ごとの鍵つきで推論ノードへ自動登録・消せば外れる。全操作を監査へ（鍵・環境変数の値は残さない）",
           tools=("control_deck.runpod_list", "control_deck.runpod_gpus", "control_deck.runpod_create_pod", "control_deck.runpod_pod_action",
                  "control_deck.runpod_delete", "control_deck.runpod_create_endpoint", "control_deck.runpod_auto")),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
@@ -617,7 +617,7 @@ ROUTES: tuple[Route, ...] = (
     Route("asst-runtime-config", "backend", "opencode", "file", "OpenCode の隔離した runtime config（モデル・ゲートウェイの URL・MCP の橋・識別ヘッダ）を生成して渡す",
           ("no_secrets", "loopback"), _o("integrations/opencode/provider.py"), "assistant",
           "利用者のグローバル設定は触らない。MCP のトークンは短命・利用者に結びつく"),
-    Route("asst-mcp-bridge", "opencode", "mcp_bridge", "mcp", "OpenCode が ControlDeck の道具を呼ぶ（stdio の橋が host の MCP へ中継）",
+    Route("asst-mcp-bridge", "opencode", "mcp_bridge", "mcp", "OpenCode が AONEXIS の道具を呼ぶ（stdio の橋が host の MCP へ中継）",
           ("auth", "loopback"), _o("integrations/opencode/addon_mcp_bridge.py"), "assistant", "橋は権限を持たず、渡された短命トークンで転送するだけ"),
     Route("asst-reports", "opencode", "backend", "mcp", "作業結果（画面検査・精密調査・レビュー）を control_deck.report で受け取り画面へ",
           ("auth", "path_check"), _o("integrations/opencode/reports.py"), "assistant"),
@@ -636,7 +636,7 @@ ROUTES: tuple[Route, ...] = (
           "画面の機械検査（LLM を使わない台本）。手元の URL を Chrome（headless）で幅 4 つ＋ダークに開いて撮影し、横はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラストを一度に判定する。結果は上位 5 件の要約だけを返し、全件と画面写真は報告（kind ui_verify）へ",
           ("auth", "audit", "loopback", "path_check"),
           _o("addons/agent_mcp.py", "integrations/opencode/ui_check.py", "integrations/opencode/reports.py"), "mcp",
-          "開けるのは localhost / 127.0.0.1 / [::1] だけ・ControlDeck 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行）",
+          "開けるのは localhost / 127.0.0.1 / [::1] だけ・AONEXIS 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行）",
           tools=("control_deck.ui_check",)),
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py"), "mcp",
@@ -757,7 +757,7 @@ ROUTES: tuple[Route, ...] = (
     Route("nx-team-box", "backend", "cli_box", "subprocess",
           "Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く）",
           ("path_check", "no_secrets", "loopback"), _o("maintenance/cli_box.py", "maintenance/box_forward.py", "commander/team_runner.py"), "nexarch",
-          "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、ControlDeck へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
+          "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、AONEXIS へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
           "ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ"),
     Route("box-egress", "cli_box", "egress_proxy", "relay",
           "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する",
@@ -790,7 +790,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "path_check"), _o("diagnostics/testledger.py", "diagnostics/testcatalog.py", "diagnostics/router.py", "alerts/home_notice.py"), "ui",
           "書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2"),
     Route("box-relay-cli", "cli_box", "mcp", "relay",
-          "箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",
+          "箱の Claude・Codex が AONEXIS の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",
           ("auth", "approval", "no_secrets", "loopback"), _o("maintenance/sandbox_gateway.py", "maintenance/cli_box.py", "commander/team_runner.py"), "nexarch",
           "担い手は MCP_ALLOWED_TOOLS だけ、リーダーはリーダーの口だけ（それ以外のパスは 403）。箱から来た Authorization は捨てる"),
     Route("nx-team-git", "backend", "workdir", "subprocess",
@@ -813,7 +813,7 @@ ROUTES: tuple[Route, ...] = (
           "（別の MCP サーバー nexarch_team の道具で、agent_mcp の control_deck.* ではない）。別のチームは触れない。再開後は古い token が使えない。"
           "呼び出しの履歴は道具の名前と成否だけ。担い手は段（tier）からコードが決める"),
     Route("nx-team-worker-mcp", "mcp_bridge", "mcp", "mcp",
-          "チームの担い手（opencode・claude・codex）が ControlDeck の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。"
+          "チームの担い手（opencode・claude・codex）が AONEXIS の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。"
           "token は実行ごと・チームと担当に縛る・期限つき・loopback だけ。作った利用者の権限で動き、作成者が分からない旧チームには付けない",
           ("auth", "loopback", "audit", "no_secrets"),
           _o("commander/team_runner.py", "addons/agent_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
@@ -928,10 +928,10 @@ ROUTES: tuple[Route, ...] = (
           "鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。"
           "メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く）"),
     # ------------------------------------------------------------ external
-    Route("ext-flowapp-llm", "workflows", "openrouter", "egress", "配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く）",
+    Route("ext-flowapp-llm", "workflows", "openrouter", "egress", "配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。AONEXIS の外で動く）",
           ("ssrf_guard",), _o("flow_app/bundle/flowapp/runner.py"), "external",
           "出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。"
-          "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない）"),
+          "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（AONEXIS の鍵は同梱しない）"),
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
           ("confidential", "ssrf_guard", "approval"),
           _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
@@ -1088,7 +1088,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
-          "ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
+          "AONEXIS・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
           _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/github_api.py"), "external",
           "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。api.github.com への問い合わせは web_collector/github_api.get_sync の 1 か所（同じ URL の返事をディスクで使い回す・上限の残りを記録・使い切ったら名前つきの失敗・設定の GitHub トークンがあれば Authorization。出口は egress.pinned_fetch_sync のまま）。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
@@ -1127,9 +1127,9 @@ ROUTES: tuple[Route, ...] = (
           ("path_check",), _o("features/android_sdk.py", "maintenance/sandbox.py", "integrations/opencode/provider.py", "integrations/opencode/usb.py"), "sandbox",
           "箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない"),
     Route("sys-server-mode", "frontend", "host_systemd", "subprocess",
-          "推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on|off|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外）",
+          "推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on|off|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外）",
           ("auth", "audit", "approval", "path_check"), _o("server_mode/service.py", "server_mode/leftovers.py", "server_mode/router.py", "display_power/service.py"), "ui",
-          "管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後"),
+          "管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後"),
     Route("sbx-host-adb-stop", "frontend", "host_systemd", "subprocess",
           "ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」）",
           ("auth", "audit", "approval"), _o("maintenance/devices.py", "integrations/opencode/router.py"), "sandbox",
@@ -1139,7 +1139,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）。この連携だけでは鍵つき会話の利用者権限は証明しない",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
           _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
-          "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この ControlDeck の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"
+          "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この AONEXIS の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"
           "Noesis の「探す」の「たずねる」が、新しいタブで <URL>/assistant?ask=<問い> を開く。AI アシスタントは ?ask= を新しい会話の入力欄に置くだけで自動では送らず、読んだら URL から消す）"
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
@@ -1175,7 +1175,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-hub-key-seal", "backend", "news_hub", "egress", "利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES）",
           ("approval", "no_secrets"), _o("news/hub_link.py"), "external",
           "秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない"),
-    Route("ext-news-hub-llm", "news_hub", "runtime_provider", "gateway", "ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う",
+    Route("ext-news-hub-llm", "news_hub", "runtime_provider", "gateway", "ハブから借りた仕事（要約・抽出）が AONEXIS のゲートウェイ（caller=news）を使う",
           ("approval", "audit"), _o("news/hub_jobs.py"), "external",
           "ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない"),
     Route("ext-git-service", "backend", "github", "subprocess", "git リポジトリの操作（gitrepos）", ("auth", "audit", "path_check"),
@@ -1222,7 +1222,7 @@ ROUTES: tuple[Route, ...] = (
           "箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない）",
           ("loopback", "approval", "confidential"), _o("maintenance/sandbox_gateway.py"), "sandbox",
           "起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ"),
-    Route("sbx-relay-mcp", "sandbox_box", "mcp", "relay", "箱から呼べる ControlDeck の道具（MCP_ALLOWED_TOOLS だけ）。MCP のトークンは箱の外の中継だけが持つ",
+    Route("sbx-relay-mcp", "sandbox_box", "mcp", "relay", "箱から呼べる AONEXIS の道具（MCP_ALLOWED_TOOLS だけ）。MCP のトークンは箱の外の中継だけが持つ",
           ("auth", "approval", "no_secrets"), _o("maintenance/sandbox_gateway.py"), "sandbox",
           "箱から来た Authorization は捨てる。更新後のトークンも箱へ返さない"),
     Route("sbx-assistant-pod", "sandbox_box", "sandbox_relay", "relay",
@@ -1259,7 +1259,7 @@ ROUTES: tuple[Route, ...] = (
           _o("security/passwords.py", "security/sessions.py", "auth/passkeys.py", "auth/totp.py"), "secrets"),
     Route("sec-mcp-token", "backend", "mcp_bridge", "file", "MCP の短命トークン（利用者に結びつく）を OpenCode の runtime config へ", ("no_secrets", "auth"),
           _o("addons/tokens.py", "integrations/opencode/provider.py"), "secrets"),
-    Route("sec-cli-login", "cli_accounts", "console", "file", "Claude・Codex のログインの鍵は CLI が保存・読む。Nexarch（ControlDeck）は読まない", ("no_secrets",),
+    Route("sec-cli-login", "cli_accounts", "console", "file", "Claude・Codex のログインの鍵は CLI が保存・読む。Nexarch（AONEXIS）は読まない", ("no_secrets",),
           _o("commander/accounts.py"), "secrets", "ログイン済みかはファイルの有無だけで判定。同じアカウントの比較は Claude の識別子のハッシュだけ（鍵は読まない）"),
 )
 

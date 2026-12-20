@@ -55,7 +55,7 @@ ENTRIES: list[dict] = [
            weights_gb=_gb((751_226_191_872, 1), (2_103_729_152, 2), (19_456, 4)), license="glm-5.3（other）",
            source="https://huggingface.co/zai-org/GLM-5.3", serve=False,
            serve_note="重みが 755 GB 級で、自動の準備が組める GPU 4 枚では足りません（8 枚の Pod が要る。手動の作成が必要）",
-           notes="フルサイズ。ControlDeck の自動の準備の対象外"),
+           notes="フルサイズ。AONEXIS の自動の準備の対象外"),
     _entry(id="glm-5.4", use=["chat", "code"], model="", title="GLM-5.4", family="GLM", quant="", license="",
            source="https://letsdatascience.com/news/zai-launches-glm-54-its-first-loop-transformer-flagship-7b50e4c7", serve=False,
            serve_note="重みが公開されていません（2026-12-05 時点の zai-org の Hugging Face に無い。Z.ai の API／Coding Plan で提供）。RunPod では動かせません",
@@ -170,7 +170,7 @@ def guide() -> dict:
         ],
         "details": [
             "課金: Pod は計算もディスクも 1 秒単位。ネットワークボリュームは時間単位で 1 GB あたり月 0.07 ドル（1 TB 未満）。",
-            "起動の待ち: Serverless の新しい endpoint は初期化に数分（RunPod の資料）。Pod はモデルの重みを取得して読み込む時間が要る（大きさ次第。ControlDeck は設定の待ち時間 cold_start_wait_s まで待つ）。",
+            "起動の待ち: Serverless の新しい endpoint は初期化に数分（RunPod の資料）。Pod はモデルの重みを取得して読み込む時間が要る（大きさ次第。AONEXIS は設定の待ち時間 cold_start_wait_s まで待つ）。",
             "費用の守り: 1 日の上限・同時に動かす Pod の数・チームごとの上限を、準備の前に必ず確かめる。収まらなければ作らない。",
             "止め方: Pod は使われないまま一定の分で止め（チームの設定で決める）、止まったまま 24 時間で削除する。期限を過ぎた Pod も削除する。",
             "GPU の選び方: 必要な VRAM（重み × 1.2 ＋ 2 GB）を満たす中で単価がいちばん安い GPU（在庫が無ければ次）。1 枚で足りなければ最大 4 枚。",

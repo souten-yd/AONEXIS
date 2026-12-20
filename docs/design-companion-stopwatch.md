@@ -16,7 +16,7 @@
 ## 2. 全体
 
 ```
-StopWatch ──(Wi-Fi・必要なときだけ)── ControlDeck /api/v1/companion/device/*
+StopWatch ──(Wi-Fi・必要なときだけ)── AONEXIS /api/v1/companion/device/*
   録音(16kHz PCM) ─ POST /talk ─► ASR(既存・日英自動) ─► アシスタントの会話の本体(手元の LLM・道具つき) ─► 返事の文
   ◄ 返事の文＋区切りの数 ─ GET /turns/{id}/speech/{n} ─► TTS(既存 Supertonic)→ 24kHz PCM を区切りごと
   GET /status(要対応の数・実行中・最後の返事・時刻) / GET /history
@@ -89,7 +89,7 @@ StopWatch ──(Wi-Fi・必要なときだけ)── ControlDeck /api/v1/compan
 - **押して話す**: A ボタンを押している間、または画面の長押しの間録音（20 秒まで。音の大きさの帯を出す）→ 離すと送る → 「考えています」→ 返事を表示（振動）→ 読み上げ。
 - 返事の表示: 丸い画面の弦の幅に合わせて折り返した大きめの文字（28px）。画面のスワイプ（上下: ページ、左右: 前後の発言）・B ボタン・タップでページ送り。最後のページの次で待ち受けへ。履歴は直近 8 件（起動時にサーバーから取る）。
 - 読み上げの途中: B・タップで止める、A を押すとそのまま話し直せる。
-- 設定: 初回と、待ち受けで **B ボタンを 3 秒長押し**（起動時に B を押していても入る）。機器がアクセスポイント（`ControlDeck-XXXX`、パスワードは画面に出る毎回ランダムの 8 文字）になり、スマホで開いたページに Wi-Fi の名前とパスワード・ControlDeck の住所・組み付けの番号・機器の名前・音量を**利用者が自分で入れる**。Wi-Fi のパスワードはファームにも開発側にも無い。鍵は NVS。「鍵を消す」もある。
+- 設定: 初回と、待ち受けで **B ボタンを 3 秒長押し**（起動時に B を押していても入る）。機器がアクセスポイント（`ControlDeck-XXXX`、パスワードは画面に出る毎回ランダムの 8 文字）になり、スマホで開いたページに Wi-Fi の名前とパスワード・AONEXIS の住所・組み付けの番号・機器の名前・音量を**利用者が自分で入れる**。Wi-Fi のパスワードはファームにも開発側にも無い。鍵は NVS。「鍵を消す」もある。
 - 電池: 待ち受けは 12 秒で暗く、45 秒で画面を消し CPU 80MHz。Wi-Fi は話す・状態の更新（起こしたとき、5 分に 1 回まで）のときだけ入れ、使い終わって 15 秒で切る。時計は RTC（UTC）と、状態の応答の時刻で合わせる（NTP なし）。
 
 ## 4. 書き込み（司令塔用）
@@ -135,11 +135,11 @@ curl -sS -X PUT -H "X-Requested-With: ControlDeck" -H "Content-Type: application
 ファームの版は `platformio.ini` の `-DFW_VERSION="x.y.z"`（上げたらビルドして登録する）。
 
 ### 7.2 流れ
-1. 機器は ControlDeck を呼ぶたびに `X-Firmware: <版>` を名乗る → ControlDeck が機器ごとに控える（画面の「今の版」）。
+1. 機器は AONEXIS を呼ぶたびに `X-Firmware: <版>` を名乗る → AONEXIS が機器ごとに控える（画面の「今の版」）。
 2. `GET /device/status` の `firmware`（無ければ新しい版なし）: `{version, size, sha256, force}`。`force` は画面の「更新する」が押されている印。
 3. 機器は起きたとき・状態の更新のとき（5 分に 1 回まで）に受け取り、条件を満たせば更新する。条件: 充電中、または電池 50% 以上（`force` のときは 20% 以上か充電中）。
 4. `GET /device/firmware/bin`（機器の鍵・監査 `companion.firmware.download`）を取りながら、**いま動いている面ではない ota の空き面**へ `Update` で書き、同時に sha256 を数える。大きさ・sha256 が知らせた値と違えば `Update.abort()`（切り替えない）。合えば `Update.end()` が次の起動の面を切り替え、再起動する。
-5. 新しい面は「確認待ち」（`ESP_OTA_IMG_PENDING_VERIFY`）で起動する。ControlDeck と話せた（状態の取得が成功）か、60 秒落ちずに動いたら `esp_ota_mark_app_valid_cancel_rollback()` で正常にする。
+5. 新しい面は「確認待ち」（`ESP_OTA_IMG_PENDING_VERIFY`）で起動する。AONEXIS と話せた（状態の取得が成功）か、60 秒落ちずに動いたら `esp_ota_mark_app_valid_cancel_rollback()` で正常にする。
 6. 画面（Settings › コンパニオン機器）に「ファーム 今の版・新しい版」と「更新する」（`POST /companion/devices/{id}/update`。次に機器が起きたとき `force` で入る）。機器が新しい版を名乗ったら要求は消える。
 
 ### 7.3 失敗したとき
@@ -147,9 +147,9 @@ curl -sS -X PUT -H "X-Requested-With: ControlDeck" -H "Content-Type: application
 |---|---|
 | 取得が途中で切れた・書き込み失敗・sha256 不一致 | 切り替えない（いまの面のまま）。画面に「更新に失敗しました: 理由」。同じ版は再起動か「更新する」まで繰り返さない |
 | 新しい版が起動してすぐクラッシュ・ウォッチドッグ・電源断 | 正常の印が無いので、**ブートローダーが前の面へ戻す**（`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` はこの核のビルド済みブートローダー qio_opi で有効なのを確認済み。Arduino の既定の「起動直後に正常」を `verifyRollbackLater()` で止めた） |
-| 起動はするが ControlDeck と話せない（Wi-Fi 圏外など） | 60 秒動けば正常にする（巻き戻さない）。話せない原因は版ではなく環境のことが多いため。設定ページ（B 長押し）は使える |
+| 起動はするが AONEXIS と話せない（Wi-Fi 圏外など） | 60 秒動けば正常にする（巻き戻さない）。話せない原因は版ではなく環境のことが多いため。設定ページ（B 長押し）は使える |
 | 書き込み中に電源を失う | 空き面だけを書いているので、いまの面は無事（切り替え前） |
-| 巻き戻らないほど壊れた版を配った | ControlDeck に直した版を（より新しい版番号で）登録する。機器が動けなければ USB で書く（4 章） |
+| 巻き戻らないほど壊れた版を配った | AONEXIS に直した版を（より新しい版番号で）登録する。機器が動けなければ USB で書く（4 章） |
 
 初回（OTA を含む版）は USB で書く（司令塔）。パーティションは `default_16MB.csv`（app0・app1 が各 6.5MB・otadata あり）で、現行の機器と同じ。
 
@@ -169,7 +169,7 @@ curl -sS -X PUT -H "X-Requested-With: ControlDeck" -H "Content-Type: application
 ### 8.2 画面の写し
 - 調べた結果: CO5300 の QSPI は書き込み専用の想定で、`readRect` で画面から読み戻す道は使わない。代わりに、**この版の UI は画面を必ずスプライト `cv`（466×466・PSRAM）へ描いてから `pushSprite` する作り**なので、今の画面は常に `cv` に残っている。写しはその `cv` を半分（233×233）に縮めて `createPng` で PNG にする（UI は黒地が多く数 KB〜数十 KB）。作りを寄せる必要は無かった。
 - 流れ: 管理者が画面の「画面を撮る」（`POST /companion/devices/{id}/screenshot`）→ 印が付く → 機器が次に状態を更新したとき `status.shot_requested: true` を見て、画面を出した後に `POST /device/screenshot`（頼まれていなければ 409 で受けない）→ `data/companion/shots/<id>.png`（最新の 1 枚だけ）。
-- 秘密の会話を表示中でも写る。写しの行き先は ControlDeck の `data` の中だけで、取れるのは管理者の Cookie の API（`GET /companion/devices/{id}/screenshot`・`no-store`）だけ。外へ出す道は作っていない。
+- 秘密の会話を表示中でも写る。写しの行き先は AONEXIS の `data` の中だけで、取れるのは管理者の Cookie の API（`GET /companion/devices/{id}/screenshot`・`no-store`）だけ。外へ出す道は作っていない。
 
 ### 8.3 読み口（1 つに集約）
 - 読む関数は `app/companion/diag.py` の `read_device(device_id, limit)` **1 つ**。管理者の API（`GET /companion/devices/{id}/diag?limit=N`）・Settings の「詳細」（電池・Wi-Fi・メモリ・稼働・最後のエラー・OTA・写し）・司令塔（本番の venv の中から `from app.companion import diag; diag.read_device("<id>")`）がこの 1 つを使う。返す形: `summary`（最新の要約）・`reports`（古い順）・`screenshot`（大きさ・撮った時刻）・`shot_requested`。
@@ -230,7 +230,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 
 | 項目（縦の一覧・上下スワイプで 2 ページ・タップで選ぶ） | 動き |
 |---|---|
-| 情報 | 版・名前・IP・Wi-Fi の名前と電波（dBm）・電池（% と V・充電中）・ControlDeck の住所・稼働時間。タップか B で戻る |
+| 情報 | 版・名前・IP・Wi-Fi の名前と電波（dBm）・電池（% と V・充電中）・AONEXIS の住所・稼働時間。タップか B で戻る |
 | 更新を確かめる | 今すぐ状態を取り、新しい版があれば既存の更新の流れで入れる（電池の条件は既存のとおり。足りなければ理由を出す）。最新なら「最新です」 |
 | 明るさ n/5 | タップで 1 段ずつ（30/60/100/140/200）。すぐ反映して保存 |
 | 音量 n/5 | タップで 1 段ずつ（40/90/140/200/255）。短い音で確かめられる。保存 |
@@ -238,7 +238,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 | Wi-Fi をやり直す | 既存の設定ページ（機器のアクセスポイント）を起動 |
 | ペアリングをやり直す | 確認の画面（はい／いいえ）の後、鍵を消して設定ページで番号を入れ直す |
 | 診断を今すぐ送る | `POST /device/diag`（状態の更新を待たない） |
-| 画面の写しを送る | `POST /device/screenshot`。**ControlDeck が頼んでいるときだけ受け取る**（サーバーは頼まれていないと 409）ので、画面の「画面の写し」を頼んだあとに使う。頼まれていなければ理由を出す |
+| 画面の写しを送る | `POST /device/screenshot`。**AONEXIS が頼んでいるときだけ受け取る**（サーバーは頼まれていないと 409）ので、画面の「画面の写し」を頼んだあとに使う。頼まれていなければ理由を出す |
 | 再起動 | 確認の画面の後に再起動 |
 
 保存（NVS `cdcomp`。既存のキーは変えず足しただけ）: `bri`（明るさ 1〜5・既定 4）・`vol`（既存。音量 0〜255）・`dim`（暗くなるまでの秒・既定 12）・`slp`（画面を消すまでの秒・既定 45）。待ち受けの下に「A+B 長押しで設定」の案内を出す。
@@ -253,7 +253,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 
 利用者「ウォッチで使う LLM をいろいろ選べるようにして（OpenRouter・ローカル LLM など）。ウォッチで使う設定はウォッチだけの設定で、ControlDeck などは元の設定を維持」。
 
-- 保存: `companion_devices.model`（空＝既定＝手元の LLM の自動）。ControlDeck 全体・アシスタントの既定・他の機器は変えない。
+- 保存: `companion_devices.model`（空＝既定＝手元の LLM の自動）。AONEXIS 全体・アシスタントの既定・他の機器は変えない。
 - 一覧（`companion/llm.choices`）: 画面のモデルの札と同じ部品（`workflows/router.build_model_choices`）から、チャットに使えるものだけ。手元の LLM 各種と、外部送信を許可して登録済みのクラウド（OpenRouter など。費用の上限・データの扱いはゲートウェイが送る直前に判定＝アシスタントと同じ）。Claude の API・OpenCode（Zen）は入れない（定額の CLI・API キーを作らない決まり）。`where` は local / cloud。
 - 口: 機器 `GET /device/models`（一覧と今の選択）・`PUT /device/model`（一覧にあるものだけ・無ければ 422・空で既定）、`GET /device/status` の `model`。画面（持ち主）`GET /companion/models`・`PUT /companion/devices/{id}/model`。変更は監査 `companion.model.set`（from/to/by）。
 - 守り（機器だけ緩めない）: 秘密の会話ではクラウドを選んでいても手元に落とし、返事の頭に「この会話は手元のモデルで答えます。」。守る資料（規格・非公開の特許）はクラウドのモデルの検索から外れ（consumer=cloud）、読んだ会話は自動で秘密になり次の発話から手元。選んだモデルが使えない・答える途中で失敗したときは手元で答え直し「選んだモデルが使えないので、手元のモデルで答えます。」。裏で続く（受け付けました）場合の一言は付けるが、後から取り出す結果には付かない。
@@ -263,9 +263,9 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 
 ## 11. 機器ごとの読み上げの声と速さ（2026-12-05 追加・ファーム 0.4.4）
 
-利用者「Supertonic3 のボイス設定もウォッチから変えられるようにして」（ウォッチで使う設定はウォッチだけ。ControlDeck などは元の設定を維持）。
+利用者「Supertonic3 のボイス設定もウォッチから変えられるようにして」（ウォッチで使う設定はウォッチだけ。AONEXIS などは元の設定を維持）。
 
-- 保存: `companion_devices.voice`（声の id。空＝既定）・`speech_rate`（0＝既定）。ControlDeck 全体の TTS 設定（`speech-engines.json`）・アシスタントの読み上げ・他の機器は変えない。
+- 保存: `companion_devices.voice`（声の id。空＝既定）・`speech_rate`（0＝既定）。AONEXIS 全体の TTS 設定（`speech-engines.json`）・アシスタントの読み上げ・他の機器は変えない。
 - 一覧（`companion/voice.py`）: Models の TTS と同じ部品（`speech/settings.TTS_VOICES` = F1〜F5・M1〜M5、`SPEED_RANGE` = 0.7〜2.0）。先頭（id 空）は全体の既定の声。速さの段は 0.85・0.95・1.05・1.25・1.5（時計の「速さ n/5」）。品質（steps）・読む言語は全体のまま（機器では変えない）。
 - 口: 機器 `GET /device/voices`（声・速さの範囲と段・今の選択）・`PUT /device/voice`（声と速さ。省いた方は変えない・一覧に無い声と範囲外の速さは 422・空/0 で既定）・`POST /device/voice/sample`（保存せず、選ぶ前の声で試しの文「この声で話します。」を生 PCM s16le・24 kHz で。省いた方は今の選択。毎分 20 回まで）、`GET /device/status` の `voice`。画面（持ち主）`GET /companion/voices`・`PUT /companion/devices/{id}/voice`、試聴は既存の `POST /speech/tts`。変更は監査 `companion.voice.set`（from/to/by）。
 - 合成（`talk.synthesize_pcm(text, device_id)`）: 機器の返事・ニュースの読み上げは機器の声・速さ。声が今の一覧に無い・合成に失敗したときは全体の既定の声・速さで合成し直して止めない（既定でも失敗すれば今まで通り 502）。
@@ -284,7 +284,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - M5OS 対応版の `/device/apps?board=<機種>&kind=m5os` は同じ機種の ELF がある行だけ返す。ELF だけの行から bin を合成しない。機器は自身の鍵で `/device/apps/<id>/elf?board=<機種>&sha256=<sha>` から受け取り、保存と起動の前にも照合する。
 - 現行 OS の正式経路は Wi-Fi 受信 → CoreS3 の SD（または内蔵 FAT）／StopWatch の内蔵 FAT に保存 → 起動。保存しない Wi-Fi 起動はここでは提供しない。
 
-設計: ControlDeckWatchCompanion の `docs/launcher-design.md` 7.4。時計にはランチャーを入れ、アプリ（コンパニオン・ChaosWatch）を入れ替える。ControlDeck は目録を配る。
+設計: ControlDeckWatchCompanion の `docs/launcher-design.md` 7.4。時計にはランチャーを入れ、アプリ（コンパニオン・ChaosWatch）を入れ替える。AONEXIS は目録を配る。
 - 置き場の一般化（`firmware.py`）: kind は `companion`（既定。kind 省略はこれ。ファイル名は従来の `m5-stopwatch.*` のまま＝0.4.x の時計・登録済みの版が無変更で動く）・`chaoswatch`・`launcher`（記録のみ。時計へは配らない）。知らない kind は 422。`PUT /companion/firmware?version=&kind=` に kind を足した（古い呼び出しは変わらない）。
 - 機器の口（機器の鍵・無ければ 401）: `GET /companion/device/apps` → `{apps:[{id, name, version, size, sha256, min_launcher, url, notes}]}`（url は /api/v1/... の形・bin は Content-Length つき）。診断は kind・slots・ledger も残す（登録済みで配るものだけ）、`GET /companion/device/apps/{id}/bin`（`X-Sha256`・`X-Firmware-Version`・監査 `companion.firmware.download`）。従来の `/device/firmware`・`/device/firmware/bin`・`/device/status` の `firmware` は companion 用にそのまま残す。
 - 取り込み（管理者・Cookie）: `GET /companion/apps`（画面の一覧）、`POST /companion/apps/{id}/import`。押したときだけ、`apps.APPS` の表の repo（ControlDeckWatchCompanion・ChaosWatch）の `releases/latest` を GitHub API から取り、`firmware.bin`（と任意の `manifest.json`）を取る。照合: Release の資産の `digest`（sha256）と manifest の `sha256`（あるもの全部）が取った本体の sha256 と一致したときだけ `firmware.publish`。照合の元が 1 つも無い・食い違い・manifest の id 違い・draft/prerelease・資産の URL が repo の Release の外 → 422 で登録しない。表に無い id（launcher を含む）→ 422。取得は `egress.pinned_get_sync`（GitHub のホストだけ）。監査 `companion.app.import`・`companion.app.import_failed`。
@@ -296,16 +296,16 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 機種ごとの目録（2026-12-06 追加。利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」）:
   - 機種は `firmware.BOARDS`（`stopwatch`＝既定・`cores3`）。置き場は StopWatch が従来の名前のまま（`chaoswatch.bin` など＝本番に登録済みの版・0.4.x の OTA が無変更）、ほかの機種は `<stem>-<board>.bin|json`（例 `chaoswatch-cores3.bin`）。`PUT /companion/firmware?version=&kind=&board=` に board を足した（省略は stopwatch）。
   - `apps.APPS` の各アプリに `boards`（機種 → Release の資産の既定の名前）。コンパニオンは `stopwatch` だけ、ChaosWatch・SplashBox は `stopwatch: <id>-launcher.bin`・`cores3: <id>-cores3-launcher.bin`。表に無い名前の資産は取らない（SplashBox v0.2.0 の `splashbox-cores3.bin` は単体用＝ランチャーへ戻れないので取らない）。
-  - manifest は 2 つの形を読む。古い形 `{id,version,size,sha256[,file]}` は上の段が StopWatch 用。新しい形は上に加えて `boards: {"cores3": {"file","sha256","size"}, ...}`（その機種では上の段より優先）。古い ControlDeck は上の段だけを読むので、新しい Release も StopWatch 用は取り込める。
+  - manifest は 2 つの形を読む。古い形 `{id,version,size,sha256[,file]}` は上の段が StopWatch 用。新しい形は上に加えて `boards: {"cores3": {"file","sha256","size"}, ...}`（その機種では上の段より優先）。古い AONEXIS は上の段だけを読むので、新しい Release も StopWatch 用は取り込める。
   - 取り込みは機種ごとに照合し、全部が合ったときだけ全部を登録する（1 機種でも食い違い・古い版・manifest が名指しした資産が無い → 422 で何も書かない）。既定の名前の資産が無い機種は飛ばす。応答は `{latest（StopWatch 用。無ければ最初の機種）, boards: {機種: 版}}`。
-  - 機器の口: `GET /companion/device/apps?board=stopwatch|cores3` はその機種の bin があるアプリだけを返す。各項目に `board` を入れ、新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる（board を知らない古い ControlDeck が StopWatch 用を返しても CoreS3 は入れない）。board を送らない古いランチャーは stopwatch。知らない機種は空の目録。CoreS3 の url は `/api/v1/companion/device/apps/{id}/bin?board=cores3`、StopWatch の url は従来のまま。`GET /device/apps/{id}/bin?board=` は機種の bin を配り、無ければ 404。監査 `companion.firmware.download` に board。
+  - 機器の口: `GET /companion/device/apps?board=stopwatch|cores3` はその機種の bin があるアプリだけを返す。各項目に `board` を入れ、新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる（board を知らない古い AONEXIS が StopWatch 用を返しても CoreS3 は入れない）。board を送らない古いランチャーは stopwatch。知らない機種は空の目録。CoreS3 の url は `/api/v1/companion/device/apps/{id}/bin?board=cores3`、StopWatch の url は従来のまま。`GET /device/apps/{id}/bin?board=` は機種の bin を配り、無ければ 404。監査 `companion.firmware.download` に board。
   - ランチャー（souten-yd/M5BootLoader）は自分の機種（`board::kId`）を目録の要求と bin の取得に `?board=` で付ける。
   - 画面の「時計のアプリ」は機種ごとの版（`StopWatch 版 x / CoreS3 未登録`）を出す。試験は `test_apps_per_board_*`・`test_apps_old_manifest_and_old_registration_still_work`。
 
 ## 13. USB でつないで登録（2026-12-06 追加）
 
-機器ごとに設定ページ（キャプティブ）で Wi-Fi と番号を入れる代わりに、ControlDeck の PC に USB でつないで画面の「登録する」を押す。
-家の Wi-Fi は ControlDeck に 1 回だけ預ける（暗号化）。書き込みは `companion/usb.py` → ランチャーの `prov` / `prov test`
+機器ごとに設定ページ（キャプティブ）で Wi-Fi と番号を入れる代わりに、AONEXIS の PC に USB でつないで画面の「登録する」を押す。
+家の Wi-Fi は AONEXIS に 1 回だけ預ける（暗号化）。書き込みは `companion/usb.py` → ランチャーの `prov` / `prov test`
 （約束は M5BootLoader の docs/rules.md）。番号の方式はそのまま残す（USB の無い所・ランチャーの無いファーム）。
 
 ## 14. アプリの素材の配信と ChaosHead（2026-12-07 追加）
@@ -318,7 +318,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 試験: `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。未検証: 実機・実際の ChaosHead の素材。
 
 ## 15. 登録簿: GitHub の URL でアプリを登録する（2026-12-10 追加）
-12 章の `apps.APPS`（コードの直書きの表）は、`data/companion/registry.json`（登録簿）に置き換わった。新しいアプリを足すのに ControlDeck の PR・Release は要らない。M5BootLoader の `docs/app-guide.md`（アプリの作り方）は、この章の手順を参照する。
+12 章の `apps.APPS`（コードの直書きの表）は、`data/companion/registry.json`（登録簿）に置き換わった。新しいアプリを足すのに AONEXIS の PR・Release は要らない。M5BootLoader の `docs/app-guide.md`（アプリの作り方）は、この章の手順を参照する。
 
 **アプリ側（Release に置くもの）**: 12 章の `<id>-launcher.bin`（機種ごとは `<id>-cores3-launcher.bin`）と `manifest.json`。manifest の項目:
 - `id`（必須。`[a-z0-9_-]{1,12}`・`launcher` 不可・既存と重複不可）、`name`（目録とホームに出す名前。無ければ repo 名）、`version`、`boards: {"stopwatch": {"file": "…bin", "sha256", "size"}, "cores3": {…}}`（機種は stopwatch・cores3 だけ。上の段の `file` は StopWatch 用）。

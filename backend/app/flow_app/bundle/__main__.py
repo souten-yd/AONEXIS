@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     flow = load_flow()
     parser = argparse.ArgumentParser(
         prog=flow.get("slug") or "flow-app",
-        description=f"{flow.get('name')} — {flow.get('description') or 'Control Deck Workflowから書き出した実行アプリ'}",
+        description=f"{flow.get('name')} — {flow.get('description') or 'AONEXIS Workflowから書き出した実行アプリ'}",
     )
     parser.add_argument("--input", help="入力JSON（例: '{\"text\":\"hello\"}'）。'-' で標準入力から読み込む")
     parser.add_argument("--input-file", help="入力JSONファイル")

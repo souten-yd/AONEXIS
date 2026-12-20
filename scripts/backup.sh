@@ -56,7 +56,7 @@ for unit in "$UNIT_DIR"/cdapp-*.service; do
 done
 
 cat > "$STAGE/MANIFEST.txt" <<EOF
-Ubuntu Control Deck backup
+AONEXIS backup
 created: $(date -Iseconds)
 host: $(hostname)
 data_dir: $DATA_DIR

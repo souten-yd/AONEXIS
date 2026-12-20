@@ -312,7 +312,7 @@ async def _handle(rec: dict, planned: bool) -> str:
             with SessionLocal() as db:
                 row = db.get(ChatMessage, assistant_id)
                 if row is not None and row.status == "generating":
-                    row.status, row.error = "interrupted", "ControlDeck の再起動で中断しました"
+                    row.status, row.error = "interrupted", "AONEXIS の再起動で中断しました"
                     db.commit()
 
         await asyncio.to_thread(interrupt)

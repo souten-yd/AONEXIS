@@ -1,5 +1,5 @@
 [Unit]
-Description=Ubuntu Control Deck Web
+Description=AONEXIS Web
 After=network-online.target
 
 [Service]
@@ -22,7 +22,7 @@ ExecStart=@REPO_ROOT@/.venv/bin/python -m app.server
 Restart=on-failure
 RestartSec=3
 # 注: NoNewPrivileges は設定しない。Web ターミナルからの sudo（reboot/apt/systemctl 等）を
-# 許可するため（Control Deck はシステム管理ツールであり、これは正当な用途）。
+# 許可するため（AONEXIS はシステム管理ツールであり、これは正当な用途）。
 # 保護は認証 + RBAC(terminal.use) + 監査ログで担保する。
 
 [Install]

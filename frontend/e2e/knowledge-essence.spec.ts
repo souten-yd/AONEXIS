@@ -185,7 +185,7 @@ for (const width of [1280, 320]) {
     // 1 回目は 503（ローカルのモデルが無い）、2 回目は 422（利用条件で AI に使えない文献）。
     // 一覧は空のまま（開始に失敗するので一覧は増えない）。
     const failures = [
-      { status: 503, detail: "ローカル専用のモデル（ControlDeck が管理する llama.cpp の GGUF）が使えません。"
+      { status: 503, detail: "ローカル専用のモデル（AONEXIS が管理する llama.cpp の GGUF）が使えません。"
         + "案件の内容は外部へ送らないため、Models でローカルのモデルを選んでから実行してください" },
       { status: 422, detail: "この文書は利用条件により AI に入力できません" },
     ];
@@ -206,7 +206,7 @@ for (const width of [1280, 320]) {
     const sheet = await openDocumentSheet(page);
     const start = sheet.getByRole("button", { name: "知識を抽出（ローカルの AI）" });
     await start.click();
-    await expect(sheet.getByText("ローカル専用のモデル（ControlDeck が管理する llama.cpp の GGUF）が使えません", { exact: false }))
+    await expect(sheet.getByText("ローカル専用のモデル（AONEXIS が管理する llama.cpp の GGUF）が使えません", { exact: false }))
       .toBeVisible();
     await start.click();
     await expect(sheet.getByText("この文書は利用条件により AI に入力できません")).toBeVisible();

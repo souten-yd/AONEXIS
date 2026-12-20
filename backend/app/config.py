@@ -146,7 +146,7 @@ class KnowledgeConfig(BaseModel):
 
 
 class UIConfig(BaseModel):
-    app_name: str = "Ubuntu Control Deck"
+    app_name: str = "AONEXIS"
     accent_color: str = "#3b82f6"
     default_theme: str = "system"
     metric_refresh_seconds: int = 2

@@ -144,8 +144,8 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             if not allow_llm and path.startswith(API):
                 return _deny("この作業場にはローカル LLM を借りる機能がありません")
             if not allow_tools and path.startswith(mcp_api):
-                return _deny("この作業場には ControlDeck の道具を使う機能がありません")
-            return _deny("このサンドボックスの中継は、モデル一覧・チャット・許可した ControlDeck の道具（・許可した場合のモデル読み込み）だけを通します")
+                return _deny("この作業場には AONEXIS の道具を使う機能がありません")
+            return _deny("このサンドボックスの中継は、モデル一覧・チャット・許可した AONEXIS の道具（・許可した場合のモデル読み込み）だけを通します")
         if state["active"] >= max_concurrent:
             logger.info("%s %s 429 %.0fms", method, path[:120], (time.monotonic() - started) * 1000)
             return _deny("同時に処理できる数の上限です。少し待ってからもう一度送ってください", 429)
@@ -287,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-load", action="store_true")
     parser.add_argument("--allow-cloud", action="store_true")
     parser.add_argument("--allow-llm", action="store_true", help="ローカル LLM（models・chat・load）を通す")
-    parser.add_argument("--allow-tools", action="store_true", help="ControlDeck の道具（MCP）を通す")
+    parser.add_argument("--allow-tools", action="store_true", help="AONEXIS の道具（MCP）を通す")
     parser.add_argument("--uds", default="", help="TCP ではなくこの Unix ソケットで待つ（CLI の箱。箱にネットワークは無い）")
     parser.add_argument("--mcp-api", default=MCP_API, help="中継する MCP の口のパス")
     parser.add_argument("--any-tool", action="store_true", help="道具の名前を絞らない（チームリーダーの口）")

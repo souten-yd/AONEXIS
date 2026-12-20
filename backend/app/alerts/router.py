@@ -134,7 +134,7 @@ async def test_channel(channel_id: int, request: Request, user: User = Depends(e
             result="failure", request=request, metadata={"channel_type": ch.channel_type, "reason": "decrypt"},
         )
         raise HTTPException(status_code=500, detail="チャンネル設定を読み込めません") from None
-    ok = await send_notification(ch.channel_type, destination, "Control Deck テスト通知", "この通知が届けば設定は正常です。")
+    ok = await send_notification(ch.channel_type, destination, "AONEXIS テスト通知", "この通知が届けば設定は正常です。")
     audit.record(
         db, "alert.channel_test", user=user, resource_type="channel", resource_id=str(ch.id),
         result="success" if ok else "failure", request=request,

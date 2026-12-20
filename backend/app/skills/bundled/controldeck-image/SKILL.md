@@ -1,9 +1,9 @@
 ---
 name: controldeck-image
-description: Use when creating any image asset with ControlDeck — game backgrounds, title art, sprites, icons, emblems, UI elements, textures, character portraits. Triggers on "画像を作って", "背景", "タイトル画面", "アイコン", "スプライト", "generate an image", media.generate. Decide purpose, canvas, composition and safe areas BEFORE calling the tool.
+description: Use when creating any image asset with AONEXIS — game backgrounds, title art, sprites, icons, emblems, UI elements, textures, character portraits. Triggers on "画像を作って", "背景", "タイトル画面", "アイコン", "スプライト", "generate an image", media.generate. Decide purpose, canvas, composition and safe areas BEFORE calling the tool.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 

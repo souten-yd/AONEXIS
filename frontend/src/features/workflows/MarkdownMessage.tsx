@@ -77,7 +77,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
             aria-label="ターミナルで実行"
             data-testid="code-run"
             onClick={() => onRun?.({ command, language })}
-            title="このコマンドを、確認の後に ControlDeck の Terminal で実行します"
+            title="このコマンドを、確認の後に AONEXIS の Terminal で実行します"
             className="relative flex h-7 items-center gap-1 rounded px-2 text-[11px] text-zinc-300 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-['']"
           >
             ▶ 実行

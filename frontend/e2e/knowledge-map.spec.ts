@@ -15,7 +15,7 @@ import { stubDocumentSidecars } from "./support/knowledgeDocs";
  *  - 1280 と 320 で横に崩れず、ライト・ダークで撮影すること。
  *
  *  根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容は
- *  ControlDeck にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md
+ *  AONEXIS にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md
  *  の K3 の行。backend は map.py・links.py）。検証用インスタンスには文献も承認済みの
  *  知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */
 

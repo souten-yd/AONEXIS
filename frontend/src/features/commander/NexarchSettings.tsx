@@ -91,7 +91,7 @@ export function NexarchSettings({ expert, onBack, open }: {
               <SettingRow id="web_research" title="Web の調査" help="チームリーダーと担い手が、公開の Web を調べてよいか。">
                 <Switch label="Web の調査" checked={data.values.web_research} disabled={busy} onChange={(v) => set({ web_research: v })} />
               </SettingRow>
-              <SettingRow id="auto_resume" title="再起動の後に自動で再開" help="ControlDeck の再起動で中断されたとき、続きから自動で再開します。">
+              <SettingRow id="auto_resume" title="再起動の後に自動で再開" help="AONEXIS の再起動で中断されたとき、続きから自動で再開します。">
                 <Switch label="再起動の後に自動で再開" checked={data.values.auto_resume} disabled={busy} onChange={(v) => set({ auto_resume: v })} />
               </SettingRow>
             </SettingGroup>

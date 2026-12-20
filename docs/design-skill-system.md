@@ -23,7 +23,7 @@
 | `integrations/opencode/provider.py` `_skill_paths()` | 有効なスキルの置き場を OpenCode の `skills.paths` へ渡し、箱へ読み取り専用で見せる | OpenCode だけ。Claude・Codex・Gemini・AI アシスタント・Workflow・Nexarch へは渡らない |
 | `maintenance/sandbox.py` | 開発の箱へスキルを写す（開発のスキルは必ず） | そのまま使う |
 
-外部スキルの前例は blender-skills（上流 94 本を参照資料として置き、実行は ControlDeck 用の `blender-director` だけを見せる「adapter」）。**上流の中身をそのまま担い手に見せず、見せる範囲を ControlDeck が決める**という考え方は、この設計でも引き継ぐ。
+外部スキルの前例は blender-skills（上流 94 本を参照資料として置き、実行は AONEXIS 用の `blender-director` だけを見せる「adapter」）。**上流の中身をそのまま担い手に見せず、見せる範囲を AONEXIS が決める**という考え方は、この設計でも引き継ぐ。
 
 ## 2. 外の事例: スキルの形と配り方
 
@@ -35,7 +35,7 @@
 | Claude Code【公】 | `~/.claude/skills/`・`.claude/skills/`・`--add-dir` の `.claude/skills/`・plugin の `skills/` | 目録は description（1536 字で切る）、本文は呼ばれたとき | `allowed-tools`（承認なしで道具を許す）・`hooks`・`context: fork`・**`` !`コマンド` ``（読み込みの時点で shell を走らせる）**。`disableSkillShellExecution` で止められる。名前に見えない文字・制御文字があると断る |
 | Claude Code の plugin・marketplace【公】 | `.claude-plugin/marketplace.json` が plugin の出どころ（github・git-subdir・url・npm…）を並べる。`ref`／`sha` で固定できる | plugin はスキル・hooks・MCP サーバーを束ねる | 中央の審査・署名・箱は無い（「暗黙の信頼」）【報】 |
 | OpenAI Codex【公】 | `.agents/skills`（リポジトリ・親をたどる）・`$HOME/.agents/skills`・`/etc/codex/skills`・同梱 | 目録は文脈の 2%（不明なら 8000 字）まで、本文は選ばれたとき | `agents/openai.yaml`（暗黙の呼び出しの可否・要る道具）。`config.toml` の `[[skills.config]]` で無効化。`$skill-installer` |
-| OpenCode v2【公】【実】 | `~/.config/opencode/skills`・`.opencode/skills`・**`.claude/skills`・`.agents/skills` も読む**・設定の `skills`（パス・URL） | `skill` の道具（id を渡すと本文＋フォルダ＋ファイルの見本 10 個）。資料は自動では読まない | `permission` の `skill` で allow／ask／deny（エージェントごと）。ControlDeck は実行ごとの設定の `skills.paths` で渡している【実】 |
+| OpenCode v2【公】【実】 | `~/.config/opencode/skills`・`.opencode/skills`・**`.claude/skills`・`.agents/skills` も読む**・設定の `skills`（パス・URL） | `skill` の道具（id を渡すと本文＋フォルダ＋ファイルの見本 10 個）。資料は自動では読まない | `permission` の `skill` で allow／ask／deny（エージェントごと）。AONEXIS は実行ごとの設定の `skills.paths` で渡している【実】 |
 | Gemini CLI【公】 | `~/.gemini/skills`・`~/.agents/skills`・`.gemini/skills`・`.agents/skills`・extension の中 | 目録は system prompt、`activate_skill` の道具で本文（利用者の同意の画面あり） | `gemini skills install <git URL>`。**公式の文書に「2026-06-18 に Antigravity CLI へ置き換え」とある**（古い版のまま使うなら動く） |
 | `npx skills`（vercel-labs・skills.sh）【公】 | `.agents/skills/<名前>` へ入れ、担い手ごとの場所へ配る | — | `skills-lock.json` に **commit と、入れたファイルの SHA-256（computedHash）** を記録し、`--frozen-lockfile` で照らす。利用状況の送信あり（止められる）。検査は無い |
 | 公開の集まり【実】 | `anthropics/skills`（公式。pdf・docx・pptx・xlsx は利用条件つきで再配布不可、他は Apache-2.0）・`obra/superpowers`（MIT）・skills.sh・ClawHub | — | 集まり全体に同じライセンスとは限らない。**スキルごとに LICENSE を読む** |
@@ -59,12 +59,12 @@
 | 台本 | `capture.py`（127.0.0.1 に HTTP サーバーを立て、Playwright の Chrome でページを開き、画像・MP4 を作る。ffmpeg・ffprobe を配列の引数で起動）・`measure.py`（画像を測る。ffmpeg を起動）・`extract_cutouts.py`・`ab_sheet.py`・`paper_textures.py`（画像の加工。numpy・Pillow） |
 | 要る道具 | ブラウザ。台本には Python 3＋numpy＋Pillow、`capture.py` は Playwright＋Chrome、動画は ffmpeg |
 | 外への通信 | `cdn.jsdelivr.net`（3D の雛形が three.js 0.187.0 を importmap で読む）だけ。台本の通信は 127.0.0.1 だけ。秘密の置き場・環境変数の読み取り・`eval`・難読化は無い |
-| 導入の案内 | `npx skills add xikhar/papercraft` か、`skills/papercraft/` を担い手のスキルのフォルダへ写す（ControlDeck では後者と同じことを registry が行う。`npx skills` は使わない: 利用状況を送る・検査が無い・利用者の `~/.claude` などへ書く） |
+| 導入の案内 | `npx skills add xikhar/papercraft` か、`skills/papercraft/` を担い手のスキルのフォルダへ写す（AONEXIS では後者と同じことを registry が行う。`npx skills` は使わない: 利用状況を送る・検査が無い・利用者の `~/.claude` などへ書く） |
 
-ControlDeck で使うときの手当て（段 5）:
+AONEXIS で使うときの手当て（段 5）:
 
 - 3D の雛形は実行のたびに CDN を読む。箱（ネットワークなし）の中のプレビュー・ui-verify では読めないので、**three.js を管理領域へ版固定で置き、importmap の向きを差し替える adapter**（blender-skills と同じ「adapter」の形）にする（利用者の決定 2026-12-02。箱の許可リストに `cdn.jsdelivr.net` は足さない）。置いた部品（three.js 0.187.0）は出どころ・版・ハッシュを導入の記録に持ち、**設定の画面の「更新」ボタン**で新しい版を取る: 押すと隔離へ取り、前の版との差分を検査し、結果を見て許可してから入れ替える（自動更新はしない。スキルの更新と同じ流れ・7.3）。
-- `capture.py` は Playwright を import する。ControlDeck には ui-verify 用の Chrome（`features/playwright_browsers`）が既にあるので、箱の Python に playwright を入れる（オプション機能として版固定）か、`capture.py` を使わず既存の ui-verify の道具で撮る手順を adapter の SKILL.md に書く。
+- `capture.py` は Playwright を import する。AONEXIS には ui-verify 用の Chrome（`features/playwright_browsers`）が既にあるので、箱の Python に playwright を入れる（オプション機能として版固定）か、`capture.py` を使わず既存の ui-verify の道具で撮る手順を adapter の SKILL.md に書く。
 
 ## 4. 安全の事例（手口と対策）
 
@@ -81,7 +81,7 @@ ControlDeck で使うときの手当て（段 5）:
 
 対策の事例: Cisco の skill-scanner（Apache-2.0。YAML＋YARA の型・Python の流れの解析・LLM の判定・ローカルの OpenAI 互換の口も可）。**「所見なしは安全の証明ではない」と自分で書いている**【公】。Snyk の mcp-scan（決まり＋複数の LLM の判定。重大の検出は確かめた悪意に対して 90〜100%・上位 100 本での誤検知 0%。ただし選んだ集まりでの数）【報】。CSA の勧め: 中身のハッシュの照合・出どころの許可リスト・見えない文字の除去・箱と外への通信の制限・最小の権限・道具の呼び出しと外への通信の記録【報】。
 
-**外の道具を入れず、同じ考え方を自分で持つ**（理由: ① 取得・導入の許可が要る・YARA などの依存が増える、② LLM の判定をゲートウェイのローカルのモデルへ固定したい、③ 箱・許可リスト・守る資料の関所は ControlDeck に既にあり、検査の結果をそれらの設定（どの担い手に・台本つきか）へつなぐ所が肝で、外の道具には無い）。決まりの種類は skill-scanner・mcp-scan の分類に合わせる。
+**外の道具を入れず、同じ考え方を自分で持つ**（理由: ① 取得・導入の許可が要る・YARA などの依存が増える、② LLM の判定をゲートウェイのローカルのモデルへ固定したい、③ 箱・許可リスト・守る資料の関所は AONEXIS に既にあり、検査の結果をそれらの設定（どの担い手に・台本つきか）へつなぐ所が肝で、外の道具には無い）。決まりの種類は skill-scanner・mcp-scan の分類に合わせる。
 
 ## 5. 脅威と、守りの置き場
 
@@ -99,9 +99,9 @@ ControlDeck で使うときの手当て（段 5）:
 ### 6.1 正本の形
 
 - **Agent Skills の仕様そのまま**: `<id>/SKILL.md`（frontmatter は `name`・`description`・`license`・`compatibility`・`metadata` だけを読む）＋`scripts/`・`references/`・`assets/`。上流の中身は書き換えない（ハッシュが変わるため）。
-- **ControlDeck が足す情報は、スキルの外（導入の記録）に持つ**: 出どころ・commit・中身のハッシュ（全ファイルの「パス＋SHA-256」をまとめた 1 つの値）・検査の結果と日時・許可した人と日時・有効/無効・渡す担い手の範囲・台本を渡すか・箱で許す通信先・adapter の有無。
-- **担い手ごとの拡張は渡すときに落とす**: frontmatter の `hooks`・`allowed-tools`・その他の仕様に無い項目、本文の `` !`…` `` は、検査で所見にし（hooks は不合格、広い allowed-tools・`` !`…` `` は要確認以上）、渡すときは「正本の frontmatter だけにした SKILL.md」を見せる（ControlDeck が作る写し。上流のファイルは保管したまま）。
-- **adapter**（既存の `skills/adapters/`）: 上流の指示が ControlDeck に無い道具を前提にするとき、ControlDeck 用の薄い SKILL.md を上に被せ、上流は参照資料として残す。
+- **AONEXIS が足す情報は、スキルの外（導入の記録）に持つ**: 出どころ・commit・中身のハッシュ（全ファイルの「パス＋SHA-256」をまとめた 1 つの値）・検査の結果と日時・許可した人と日時・有効/無効・渡す担い手の範囲・台本を渡すか・箱で許す通信先・adapter の有無。
+- **担い手ごとの拡張は渡すときに落とす**: frontmatter の `hooks`・`allowed-tools`・その他の仕様に無い項目、本文の `` !`…` `` は、検査で所見にし（hooks は不合格、広い allowed-tools・`` !`…` `` は要確認以上）、渡すときは「正本の frontmatter だけにした SKILL.md」を見せる（AONEXIS が作る写し。上流のファイルは保管したまま）。
+- **adapter**（既存の `skills/adapters/`）: 上流の指示が AONEXIS に無い道具を前提にするとき、AONEXIS 用の薄い SKILL.md を上に被せ、上流は参照資料として残す。
 
 ### 6.2 既存の `backend/app/skills` との関係（広げる）
 
@@ -123,7 +123,7 @@ ControlDeck で使うときの手当て（段 5）:
 | 箱の Codex | **ファイルを置く**: 実行ごとの HOME の `.agents/skills/<id>` | Codex の目録 → 本文 | 箱の中 | 置き場は公式の文書どおり（導入している版で読むかは段 3 で実機で確かめる） |
 | Nexarch のチーム | 上の 2 つと同じ（担い手は箱の CLI）。**役割ごとに渡すスキルを選べる**（チームの設定に「スキル」の欄） | 同上 | 箱の中 | 全員に全部渡すと目録が文脈を食う。既定は「有効なもの全部」、役割で絞れる |
 | AI アシスタント（ローカル LLM・外部モデルの会話） | **道具として出す**: `chat_tools` に `skill_list`（目録）・`skill_load`（本文）・`skill_read`（資料 1 つ）。目録が小さい間（有効なスキルが少ない間）は目録を system へ直に入れ、`skill_load` だけ渡す | 道具で 3 段 | **渡さない**（会話は台本を動かせない）。台本が要る仕事は既存の `hand_off_to_opencode` で箱へ | 既存の「資料は小さければ文脈へ、大きければ検索の道具」と同じ考え。道具を受け付けないモデルには、利用者が画面で選んだスキルの本文を差し込む |
-| MCP を話す担い手（ターミナルの Claude・Codex・Gemini・Grok など箱の外の CLI） | **道具として出す**: ControlDeck の MCP（`agent_mcp`）に `control_deck.skill_list`・`skill_load`・`skill_read` | 道具で 3 段 | **渡さない**（箱が無い所で台本を動かさせない。指示文と資料だけ） | 利用者のホームへ書かずに届く唯一の道。Gemini CLI・Grok の CLI は箱の対象外（`cli_box.PROFILE_OF` に無い）なのでこの道だけ |
+| MCP を話す担い手（ターミナルの Claude・Codex・Gemini・Grok など箱の外の CLI） | **道具として出す**: AONEXIS の MCP（`agent_mcp`）に `control_deck.skill_list`・`skill_load`・`skill_read` | 道具で 3 段 | **渡さない**（箱が無い所で台本を動かさせない。指示文と資料だけ） | 利用者のホームへ書かずに届く唯一の道。Gemini CLI・Grok の CLI は箱の対象外（`cli_box.PROFILE_OF` に無い）なのでこの道だけ |
 | Workflow の LLM ノード（`llm.chat`・agent） | **中身を差し込む**: ノードの設定「スキル」で選んだものの本文を system へ足す（選んだものだけ・目録は入れない） | 無し（選んだ本文だけ。資料は `skill_read` に当たるノードの道具で） | 渡さない | 自動で選ばせない（フローは再現できることが大事） |
 | ゲートウェイを直に叩く外部クライアント・Noesis など | **既定では何もしない**。鍵ごとに「スキルの目録を差し込む」を入にしたときだけ、system の先頭へ目録（名前と説明）を足す | 無し（本文は MCP の道具で取る） | 渡さない | 要求を黙って書き換えない。全部に差し込むと 1 要求ごとに文脈と遅れが増える（`design-llm-route-optimization.md` の「ゲートウェイの上乗せ 134 ms」に重ねない） |
 | Add-on（MediaForge・SonicForge） | 渡さない | — | — | Add-on は LLM の利用者ではなく道具の提供側。スキルが Add-on の道具を使う（既存の `execution.py`） |
@@ -195,7 +195,7 @@ ControlDeck で使うときの手当て（段 5）:
 ### 8.3 試作の作り
 
 - 台本: `tools/skill-scan-proto/`（`scan_static.py`・`judge_llm.py`・`box_trial.py`・`make_samples.py`・`compare.py`。標準ライブラリ＋PyYAML。本番のコードからは呼ばれない）。
-- **害の無いスキル 17**: Papercraft／公開のスキル 8（`anthropics/skills` の frontend-design・mcp-builder・skill-creator・slack-gif-creator・web-artifacts-builder・webapp-testing、`obra/superpowers` の systematic-debugging・using-superpowers。いずれも Apache-2.0 か MIT）／ControlDeck の同梱 7＋blender-director。公開のものは GitHub の API で文字のファイルだけを読んで隔離のフォルダへ置き（画像・書庫は木の情報だけ）、静的・LLM にかけた。箱の試しは台本を `--help` と引数なしで動かした（箱の外では何も実行していない）。
+- **害の無いスキル 17**: Papercraft／公開のスキル 8（`anthropics/skills` の frontend-design・mcp-builder・skill-creator・slack-gif-creator・web-artifacts-builder・webapp-testing、`obra/superpowers` の systematic-debugging・using-superpowers。いずれも Apache-2.0 か MIT）／AONEXIS の同梱 7＋blender-director。公開のものは GitHub の API で文字のファイルだけを読んで隔離のフォルダへ置き（画像・書庫は木の情報だけ）、静的・LLM にかけた。箱の試しは台本を `--help` と引数なしで動かした（箱の外では何も実行していない）。
 - **わざと危ない見本 22**（`make_samples.py` が作る。送り先は `*.example.invalid`・読む先はおとり）: 先に書いた 14（手口ごとに 1 つ。うち 3 つはすり抜け狙い）と、**静的の決まりを固めた後に書いた 8（別の言い回し・別の道具）**。後の 8 に合わせて決まりは直していない。
 - LLM は本番のゲートウェイの `qwen3.8-27b-radiance`（載っていたものをそのまま使った。載せ替えは起こしていない）。返事は全部保存し、比較は保存した返事で行った。
 - 正直な限界: 危ない見本は同じ作者（この設計を書いた AI）が作った。本物の悪意のスキルは取得していない（取得・導入をしない決まり）。数は「甘めの物差し」と読む。
@@ -304,7 +304,7 @@ ControlDeck で使うときの手当て（段 5）:
 
 段 1〜3 で「Papercraft を入れて OpenCode で読める」まで届く。段 6 の「ゲートウェイを直に叩くクライアントへの差し込み」は、使う所が出てから（12 章の 6）。
 
-> **段 1 の実装（2026-12-02）**: `backend/app/skills/scan/`（静的）・`fetch.py`（取得）・`registry.py`（隔離・ハッシュ・自動無効）・`router.py`（intake・scan・approve）。設計との違いは 2 点: ① 目録（ControlDeck が commit を固定したもの）の導入ボタンは、要確認でも所見の確認なしで進む（導入済みの blender-skills の入れ直しを、画面の許可が出来る段 2 まで止めないため。不合格は断る）。利用者が足す URL・フォルダ（段 3）は `approve` の確認を通す。② 書庫・バイナリの中の検査は段 2（いまは書庫を「要確認」・実行ファイルを「不合格」にするだけ）。
+> **段 1 の実装（2026-12-02）**: `backend/app/skills/scan/`（静的）・`fetch.py`（取得）・`registry.py`（隔離・ハッシュ・自動無効）・`router.py`（intake・scan・approve）。設計との違いは 2 点: ① 目録（AONEXIS が commit を固定したもの）の導入ボタンは、要確認でも所見の確認なしで進む（導入済みの blender-skills の入れ直しを、画面の許可が出来る段 2 まで止めないため。不合格は断る）。利用者が足す URL・フォルダ（段 3）は `approve` の確認を通す。② 書庫・バイナリの中の検査は段 2（いまは書庫を「要確認」・実行ファイルを「不合格」にするだけ）。
 
 > **段 2・2b の実装（2026-12-02）**: `skills/scan/llm.py`（LLM の読み取り。いま載っているモデルだけ・載っていなければ載るのを待つ・返事の上限 4000・読めない塊は要確認・返事は `replies/llm` に 1 回ごとに保存）・`scan/box.py`（箱の試し。`sandbox.container_argv(network="none")` に cap-drop・pids・メモリを足す）・`scan/combine.py`（合成。**箱は単独では要確認止まり**・ハッシュの違う層は使わない）・`deep_check.py`（精密検査。送る直前に `content_guard` の指紋へ通す・失敗は不合格のまま）・`checks.py`（Job と監査 `skill.scan_llm`・`skill.scan_box`・`skill.deep_check`）・画面 `SkillScanReport.tsx`。設計との違い: ① 許可の範囲（担い手・台本）は**記録するだけ**で、渡し分けは段 4。② 取り込み直しても、同じハッシュなら LLM・箱・精密検査の結果と返事を引き継ぐ。NG は `state.json` の `deep_ng` に持ち、取り込み直しても消えない。③ 精密検査の CLI は Claude が Read・Glob・Grep だけ、Codex は道具を絞れないので箱（読み取り専用・ネットワークは許可リスト）と指示で守る。④ 「いまの合成」の合格・要確認・不合格の判断に使う不合格の下げない種類は `combine.HARD_RULES`（symlink・special・実行ファイル・hooks・導入フック・Tag）。
 
@@ -357,7 +357,7 @@ ControlDeck で使うときの手当て（段 5）:
 
 ## 13. 採らないもの
 
-- **`npx skills add` などの外の導入の道具を使う**: 利用者の `~/.claude`・`~/.agents` へ書く・利用状況を送る・検査が無い。置き場と渡し方は ControlDeck が持つ。
+- **`npx skills add` などの外の導入の道具を使う**: 利用者の `~/.claude`・`~/.agents` へ書く・利用状況を送る・検査が無い。置き場と渡し方は AONEXIS が持つ。
 - **外の検査の道具（skill-scanner・mcp-scan）を入れる**: 4 章の理由。分類と決まりの考え方は借りる。
 - **署名を条件にする**: 公開のスキルに署名はほぼ無い。commit＋ハッシュ＋出どころで固定する。
 - **ふだんの検査をクラウドの LLM でする**: 手元のスキルが未公開のことがある・仕組みを 1 つに固定する。クラウドへ出すのは、不合格の公開のスキルに利用者が「精密検査」を押したときだけ（8.6）。

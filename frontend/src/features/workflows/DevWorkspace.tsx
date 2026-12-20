@@ -1,5 +1,5 @@
 // 開発の作業場（開発用の箱）。AI アシスタントの OpenCode の作業フォルダに選べる。
-// 一覧は自分の作業場だけ。作る（ControlDeck 本体 / CodeDEV の git のプロジェクト）・消す（確認つき）。
+// 一覧は自分の作業場だけ。作る（AONEXIS 本体 / CodeDEV の git のプロジェクト）・消す（確認つき）。
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../api/client";
@@ -541,10 +541,10 @@ export function WorkspaceBar({
     return (
       <div data-testid="workspace-create" className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/60 p-2 dark:border-sky-900 dark:bg-sky-950/20">
         <WorkspaceBadge target={target} />
-        {/* 作業場（本体の複製の箱）は ControlDeck 本体の改修のときだけ。ふつうのプロジェクトは選択欄の「CodeDEV の
+        {/* 作業場（本体の複製の箱）は AONEXIS 本体の改修のときだけ。ふつうのプロジェクトは選択欄の「CodeDEV の
             プロジェクト」をそのまま選ぶ（OpenCode はプロジェクトの箱で動き、ブランチもその場で作れる）。
             2026-11-28 利用者「ControlDeck のミラーを作るとき以外は、全然違う場所で作る必要がない」 */}
-        <span aria-label="作業場の元" className="min-w-0 flex-1 truncate text-sm">ControlDeck 本体（origin/main）の複製</span>
+        <span aria-label="作業場の元" className="min-w-0 flex-1 truncate text-sm">AONEXIS 本体（origin/main）の複製</span>
         <button type="button" onClick={() => void create()} disabled={working}
           className="min-h-9 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
           {working ? "作っています…" : "作る"}

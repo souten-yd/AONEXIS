@@ -2,7 +2,7 @@
  *
  * 2026-11-30 利用者「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。
  * 判断と操作はサーバー（backend/app/display_power/service.py）。root が要るので、一度だけの設定が済むまでは押せない。
- * ControlDeck・SSH・Tailscale・ランタイムは止まらない。ここからいつでも戻せる。 */
+ * AONEXIS・SSH・Tailscale・ランタイムは止まらない。ここからいつでも戻せる。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useToasts } from "../../stores";
@@ -46,7 +46,7 @@ export function DisplaySettings() {
           <h2 className="text-sm font-semibold">画面表示（RAM の解放）</h2>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             切ると、この PC に繋いだ画面のデスクトップ（gdm・gnome-shell など）を終えて RAM を戻します。
-            ControlDeck・SSH・Tailscale・コンテナ・LLM ランタイムは止まりません。入にすると画面が戻ります（再起動でも戻ります）。
+            AONEXIS・SSH・Tailscale・コンテナ・LLM ランタイムは止まりません。入にすると画面が戻ります（再起動でも戻ります）。
             切ると、画面で開いていたアプリは閉じます。
           </p>
         </div>

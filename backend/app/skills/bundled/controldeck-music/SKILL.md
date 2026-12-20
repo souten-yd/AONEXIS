@@ -1,9 +1,9 @@
 ---
 name: controldeck-music
-description: Use when creating music with ControlDeck — BGM, title themes, battle tracks, loops, stingers, jingles. Triggers on "音楽", "BGM", "曲を作って", "テーマ曲", "music", music.generate. Decide scene, mood, BPM, instruments, structure and loop condition BEFORE calling the tool.
+description: Use when creating music with AONEXIS — BGM, title themes, battle tracks, loops, stingers, jingles. Triggers on "音楽", "BGM", "曲を作って", "テーマ曲", "music", music.generate. Decide scene, mood, BPM, instruments, structure and loop condition BEFORE calling the tool.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 

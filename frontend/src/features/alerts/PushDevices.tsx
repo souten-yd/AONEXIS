@@ -1,10 +1,10 @@
-/** この端末で ControlDeck の通知（Web Push）を受け取る。
+/** この端末で AONEXIS の通知（Web Push）を受け取る。
  *
  * 2026-11-21 利用者の依頼。通知先が登録されていないと何も届かず、本番には 1 件も無かった。
  * 端末で「受け取る」を押すだけで、Project Run の終わり（起動した人へ）と、通知チャンネル「この
- * ControlDeck の通知」を選んだアラート・自動更新が届く。通知をタップすると、その画面を開く。
+ * AONEXIS の通知」を選んだアラート・自動更新が届く。通知をタップすると、その画面を開く。
  *
- * iPhone・iPad は iOS 16.4 以降で、ホーム画面に追加した ControlDeck の中からだけ受け取れる
+ * iPhone・iPad は iOS 16.4 以降で、ホーム画面に追加した AONEXIS の中からだけ受け取れる
  * （Safari のタブからは押せない）。通知への返信はできない。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -74,7 +74,7 @@ export function PushDevices() {
       // しておけば、鍵を取りに行った後の subscribe は操作を要らない（WebKit の PushManager.cpp で確認）。
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        show("通知が許可されていません。端末の設定で ControlDeck の通知を許可してください", "error");
+        show("通知が許可されていません。端末の設定で AONEXIS の通知を許可してください", "error");
         return;
       }
       const { public_key } = await api<{ public_key: string }>("/push/public-key");
@@ -136,7 +136,7 @@ export function PushDevices() {
       </p>
       {isIos() && !standalone() ? (
         <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-          iPhone・iPad では、共有ボタンの「ホーム画面に追加」で置いた ControlDeck から開くと受け取れます（iOS 16.4 以降）。
+          iPhone・iPad では、共有ボタンの「ホーム画面に追加」で置いた AONEXIS から開くと受け取れます（iOS 16.4 以降）。
         </p>
       ) : !supported() ? (
         <p className="mt-3 text-xs text-zinc-500">このブラウザは通知に対応していません。</p>
@@ -159,8 +159,8 @@ export function PushDevices() {
       {check && (
         <p data-push-check={check.state} className={`mt-2 text-xs ${check.state === "silent" ? "text-amber-700 dark:text-amber-300" : "text-zinc-500"}`}>
           {check.state === "waiting" ? "端末からの返事を待っています…"
-            : check.state === "received" ? "端末が受け取りました。通知が見えなければ、集中モードと 設定 → 通知 → ControlDeck を確かめてください。"
-              : "通知サービスは受け取りましたが、端末から返事がありません。端末がネットに繋がっているか、ControlDeck をいったん閉じて開き直してから（古い仕組みが残っていることがあります）もう一度試してください。"}
+            : check.state === "received" ? "端末が受け取りました。通知が見えなければ、集中モードと 設定 → 通知 → AONEXIS を確かめてください。"
+              : "通知サービスは受け取りましたが、端末から返事がありません。端末がネットに繋がっているか、AONEXIS をいったん閉じて開き直してから（古い仕組みが残っていることがあります）もう一度試してください。"}
         </p>
       )}
       {items.length > 0 && (

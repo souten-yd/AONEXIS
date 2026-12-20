@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# SearXNG を Docker なしで直接導入し、ControlDeck の管理アプリとして登録する。
+# SearXNG を Docker なしで直接導入し、AONEXIS の管理アプリとして登録する。
 #
 #   scripts/setup-searxng.sh          導入（既存なら更新）+ 管理アプリ登録
 #   scripts/setup-searxng.sh update   git pull + 依存更新のみ
@@ -8,7 +8,7 @@
 # 冪等: 何度実行してもよい。
 # - 導入先: ~/.local/share/searxng（src / venv / settings.yml / run.sh）
 # - 待受: 127.0.0.1:8888（ローカル専用・limiter 無効・JSON API 有効）
-# - 起動/停止は ControlDeck の Apps ページ or ワークフローから。
+# - 起動/停止は AONEXIS の Apps ページ or ワークフローから。
 #   web.search（engine=searxng）利用時は停止していても自動起動される。
 # ============================================================
 set -euo pipefail
@@ -53,7 +53,7 @@ if [ ! -f "$SETTINGS" ]; then
   info "設定を生成します: $SETTINGS"
   SECRET="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_hex(32))')"
   cat > "$SETTINGS" <<EOF
-# ControlDeck 用 SearXNG 設定（ローカル専用）。項目は公式 settings.yml に準拠
+# AONEXIS 用 SearXNG 設定（ローカル専用）。項目は公式 settings.yml に準拠
 use_default_settings: true
 general:
   instance_name: "ControlDeck SearXNG"
@@ -66,7 +66,7 @@ server:
   public_instance: false
   image_proxy: false
 search:
-  formats:                  # ControlDeck の web.search は json を使う
+  formats:                  # AONEXIS の web.search は json を使う
     - html
     - json
 EOF
@@ -78,7 +78,7 @@ fi
 RUN="$INSTALL_DIR/run.sh"
 cat > "$RUN" <<EOF
 #!/usr/bin/env bash
-# ControlDeck 管理アプリから起動される SearXNG ランチャー
+# AONEXIS 管理アプリから起動される SearXNG ランチャー
 export SEARXNG_SETTINGS_PATH="$SETTINGS"
 cd "$SRC"
 exec "$VENV/bin/python" -m searx.webapp
@@ -87,9 +87,9 @@ chmod +x "$RUN"
 
 [ "${1:-}" = "update" ] && { info "更新のみ完了しました"; exit 0; }
 
-# ---- 5. ControlDeck 管理アプリとして登録（冪等 upsert） ----
+# ---- 5. AONEXIS 管理アプリとして登録（冪等 upsert） ----
 if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
-  info "ControlDeck の管理アプリとして登録します"
+  info "AONEXIS の管理アプリとして登録します"
   cd "$REPO_ROOT/backend"
   RUN_SH="$RUN" SRC_DIR="$SRC" WEB_PORT="$PORT" "$REPO_ROOT/.venv/bin/python" - <<'PY'
 import os
@@ -107,13 +107,13 @@ try:
     if app is None:
         app = ManagedApplication(name="SearXNG", application_type="shell_script")
         db.add(app)
-    app.description = "プライベート検索エンジン（直接導入）。ControlDeck と同期起動/停止。web.search / チャット検索が利用"
+    app.description = "プライベート検索エンジン（直接導入）。AONEXIS と同期起動/停止。web.search / チャット検索が利用"
     app.application_type = "shell_script"
     app.script_path = os.environ["RUN_SH"]
     app.working_directory = os.environ["SRC_DIR"]
     app.web_port = int(os.environ["WEB_PORT"])
     app.restart_policy = "on-failure"
-    app.auto_start = False  # ControlDeck の lifespan が起動/停止を同期する
+    app.auto_start = False  # AONEXIS の lifespan が起動/停止を同期する
     db.flush()
     app.systemd_unit_name = sd.unit_name_for(app.id)
     db.commit()
@@ -122,7 +122,7 @@ finally:
     db.close()
 PY
 else
-  info "ControlDeck の venv が見つからないため管理アプリ登録をスキップしました（./deck.sh 実行後に再実行してください）"
+  info "AONEXIS の venv が見つからないため管理アプリ登録をスキップしました（./deck.sh 実行後に再実行してください）"
 fi
 
 info "完了。Apps ページの「SearXNG」から起動/停止できます（http://127.0.0.1:${PORT}）"

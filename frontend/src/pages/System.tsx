@@ -226,7 +226,7 @@ export default function SystemPage() {
         )}
       </Section>
 
-      {/* Control Deck 自己状態 */}
+      {/* AONEXIS 自己状態 */}
       <SelfStatusSection />
 
       {/* 上位プロセス */}
@@ -282,7 +282,7 @@ function SelfStatusSection() {
   });
   if (!data) return null;
   return (
-    <Section title="Control Deck 自己診断">
+    <Section title="AONEXIS 自己診断">
       <ul className="space-y-1.5 text-sm">
         <li className="flex items-center gap-2">
           <StatusDot ok={data.watchdog_enabled} warn={!data.watchdog_enabled} />

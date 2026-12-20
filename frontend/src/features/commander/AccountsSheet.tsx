@@ -3,7 +3,7 @@
  * 名前（画面の名前）は既定のアカウントにも付けられる。フォルダの名前とは別。
  *
  * ログインは利用者がそのアカウントでコンソールを開き、CLI の中で行う。
- * ControlDeck はログインの情報（鍵・トークン）を読まない・見せない。 */
+ * AONEXIS はログインの情報（鍵・トークン）を読まない・見せない。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -199,7 +199,7 @@ function CliAccountsSection({ cli }: { cli: CommanderCli }) {
       </h3>
       {opencode && (
         <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300" data-opencode-accounts-note>
-          OpenCode は ControlDeck の接続で動きます。モデルは Models のフロンティアモデル（または会話・チームのモデルの選び手）で選びます。
+          OpenCode は AONEXIS の接続で動きます。モデルは Models のフロンティアモデル（または会話・チームのモデルの選び手）で選びます。
           <Link to="/models?tab=frontier" className="ml-1 inline-flex min-h-11 items-center font-medium text-accent-700 underline dark:text-accent-400">Models で選ぶ</Link>
         </p>
       )}
@@ -284,7 +284,7 @@ export function AccountsSheet({ clis, onClose }: { clis: CommanderCli[]; onClose
       </div>
       <p className="mt-3 rounded-xl bg-zinc-50 px-3 py-2.5 text-xs leading-relaxed text-zinc-600 dark:bg-zinc-900 dark:text-zinc-300">
         ログインは、そのアカウントでコンソールを開き、CLI の中で行ってください。
-        ControlDeck はログインの情報（鍵・トークン）を読みません・画面にも出しません。
+        AONEXIS はログインの情報（鍵・トークン）を読みません・画面にも出しません。
       </p>
       {cli?.id === "codex" && (
         <p data-codex-login-note className="mt-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">

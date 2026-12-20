@@ -119,7 +119,7 @@ class MacPlatform(HostPlatform):
         if not user:
             return subprocess.CompletedProcess(argv, 1, "", "macOS では機械全体の常駐は扱いません")
         if args[0] in ("start", "restart", "stop", "kill") and _isolated():
-            return subprocess.CompletedProcess(argv, 1, "", "ControlDeck が隔離した環境で動いているため、起動・停止できません")
+            return subprocess.CompletedProcess(argv, 1, "", "AONEXIS が隔離した環境で動いているため、起動・停止できません")
         try:
             units = Units(user_unit_dir(), _agent("web")[2].parent)
             return subprocess.CompletedProcess(argv, *units.command(*args))
@@ -144,7 +144,7 @@ class MacPlatform(HostPlatform):
         if before["running"] == running:
             return True, ""
         if not before["operable"]:
-            return False, "ControlDeck が隔離した環境で動いているため、起動・停止できません"
+            return False, "AONEXIS が隔離した環境で動いているため、起動・停止できません"
         target = f"{domain}/{label}"
         if not running:
             _run("/bin/launchctl", "bootout", target, timeout=75)

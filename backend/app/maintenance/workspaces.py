@@ -123,7 +123,7 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
     if target not in PRESETS:
         raise SandboxError(f"開発対象は {' / '.join(PRESETS)} のどれかを指定してください")
     if target == "controldeck" and not is_controldeck:
-        raise SandboxError("開発対象 controldeck は、元が ControlDeck 本体のときだけ選べます")
+        raise SandboxError("開発対象 controldeck は、元が AONEXIS 本体のときだけ選べます")
     preset = PRESETS[target]
     if capabilities is None:
         caps = list(preset["capabilities"])
@@ -133,11 +133,11 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
             raise SandboxError(f"知らない機能です: {', '.join(map(str, unknown))}")
         caps = [c for c in sandbox.CAPABILITIES if c in set(capabilities)]
     if ("ops" in caps or "ops_read" in caps) and "tools" not in caps:
-        raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）と一緒にだけ付けられます")
+        raise SandboxError("本番の道具（ops）は、AONEXIS の道具（tools）と一緒にだけ付けられます")
     if "ops" in caps and "ops_read" in caps:
         caps.remove("ops_read")           # 操作は読むを含む。二重に持たない
     if "mirror" in caps and not is_controldeck:
-        raise SandboxError("ControlDeck の複製（mirror）は、元が ControlDeck 本体のときだけ使えます")
+        raise SandboxError("AONEXIS の複製（mirror）は、元が AONEXIS 本体のときだけ使えます")
     return target, caps, str(preset["adopt"])
 
 
@@ -251,7 +251,7 @@ def set_ops(name: str, username: str, level: str) -> dict:
     caps = {c for c in box.capabilities if c not in ("ops", "ops_read")}
     if level != "none":
         if "tools" not in caps:
-            raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）がある作業場にだけ付けられます")
+            raise SandboxError("本番の道具（ops）は、AONEXIS の道具（tools）がある作業場にだけ付けられます")
         caps.add("ops" if level == "write" else "ops_read")
     after = "" if level == "none" else "write" if level == "write" else "read"
     if after != before:
@@ -720,7 +720,7 @@ def adopt(name: str, username: str, *, commit_message: str = "", title: str = ""
         raise AdoptRefused("この作業場の元は取り込みに対応していません")
     mode = box.adopt_mode
     if mode == "pr" and source != CONTROLDECK:
-        raise AdoptRefused("PR で取り込めるのは、元が ControlDeck 本体の作業場だけです")
+        raise AdoptRefused("PR で取り込めるのは、元が AONEXIS 本体の作業場だけです")
     saved = _require_adoptable(box, commit_message, force=force)
     # main の進み: 取り込みの前に、箱の中で main を取り込む（指示 2026-11-22）。ぶつかったら取り込みを止める
     merged = merge_main(box)
@@ -858,7 +858,7 @@ def _merge_facts(box: Sandbox) -> dict:
     from app.maintenance import change_policy
 
     if str(box.meta.get("workspace_source") or "") != CONTROLDECK:
-        raise AdoptRefused("ControlDeck 本体の作業場だけマージできます")
+        raise AdoptRefused("AONEXIS 本体の作業場だけマージできます")
     adopted = adopted_state(box)
     if not adopted or adopted.get("kind") != "pr" or not adopted.get("pr_url"):
         raise AdoptRefused("PR をまだ作っていません。先に取り込んでください")
@@ -1354,7 +1354,7 @@ def _interrupt_generating(repo_paths: list[str], cutoff: object) -> set[str]:
             if resolved not in paths:
                 continue
             row.status = "interrupted"
-            row.error = "ControlDeck の再起動で中断しました"
+            row.error = "AONEXIS の再起動で中断しました"
             hit.add(resolved)
         db.commit()
     return hit

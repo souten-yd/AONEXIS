@@ -129,7 +129,7 @@ export function NewConsoleSheet({
             <>
             {cli?.connector === "controldeck-opencode" && !expert && (
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400" data-opencode-console-note>
-                OpenCode は ControlDeck の接続で開きます。モデルは Models のフロンティアモデル（または会話・チームのモデルの選び手）で選びます。
+                OpenCode は AONEXIS の接続で開きます。モデルは Models のフロンティアモデル（または会話・チームのモデルの選び手）で選びます。
               </p>
             )}
             <ul className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="アカウントを選ぶ" hidden={cli?.connector === "controldeck-opencode" && !expert}>
@@ -180,7 +180,7 @@ export function NewConsoleSheet({
             </ul>
             {cli?.connector === "controldeck-opencode" && expert && (
               <p className="mt-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                ControlDeck の OpenCode を、選んだ接続（OpenCode 画面に登録した API）で開きます。接続を増やすのは OpenCode 画面の設定です。
+                AONEXIS の OpenCode を、選んだ接続（OpenCode 画面に登録した API）で開きます。接続を増やすのは OpenCode 画面の設定です。
               </p>
             )}
             </>

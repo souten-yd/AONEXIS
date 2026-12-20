@@ -1,9 +1,9 @@
 ---
 name: controldeck-development
-description: Use when you implement, fix or change code in a repository — especially ControlDeck. Starts by writing a plan (指示書) from the user's short request and showing it before building. Gives the order of work (plan, read, find a model to copy, implement, test, gate, report), the rules to obey, the completion condition (`./deck.sh dev-check` passes and the reviewer's findings are fixed) and the report format. Triggers on "実装して", "直して", "機能を足して", "開発", "指示書", implement, fix, refactor.
+description: Use when you implement, fix or change code in a repository — especially AONEXIS. Starts by writing a plan (指示書) from the user's short request and showing it before building. Gives the order of work (plan, read, find a model to copy, implement, test, gate, report), the rules to obey, the completion condition (`./deck.sh dev-check` passes and the reviewer's findings are fixed) and the report format. Triggers on "実装して", "直して", "機能を足して", "開発", "指示書", implement, fix, refactor.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.1.0"
 ---
 
@@ -74,7 +74,7 @@ metadata:
 4. 確かめられなかった点
 5. 関門（dev-check）の結果とレビュー役の指摘への対応
 
-## ControlDeck 固有
+## AONEXIS 固有
 
 ### 最初に読む（この順）
 

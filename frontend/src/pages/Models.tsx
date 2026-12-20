@@ -273,7 +273,7 @@ export default function ModelsPage() {
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
   const [params, setParams] = useSearchParams();
-  // TTS / ASR は ControlDeck 本体のエンジン（2026-11-19 利用者の依頼で 1 つのタブにまとめた）。以前の ?tab=tts もここへ。
+  // TTS / ASR は AONEXIS 本体のエンジン（2026-11-19 利用者の依頼で 1 つのタブにまとめた）。以前の ?tab=tts もここへ。
   const requestedTab = params.get("tab") === "tts" ? "speech" : (params.get("tab") ?? "llm");
   const tab = (["llm", "embed", "speech", "frontier", "runpod"].includes(requestedTab) ? requestedTab : "llm") as "llm" | "embed" | "speech" | "frontier" | "runpod";
   // ?settings=1 で共通設定を開いた状態にする（設定 →「モデル」「計算の場所」の案内の行から直接開く）。
@@ -1943,7 +1943,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
     </SettingsGroup>
     <SettingsGroup title="起動と停止" description="アイドル時の自動アンロードは共通設定で切り替えます">
       <LifecycleAlwaysOn />
-      <Toggle label="PC起動時に自動で起動" hint="ControlDeck が立ち上がったらロードします（一度ロード済みのモデルだけ）。Maya にも付けた場合は Maya が優先です"
+      <Toggle label="PC起動時に自動で起動" hint="AONEXIS が立ち上がったらロードします（一度ロード済みのモデルだけ）。Maya にも付けた場合は Maya が優先です"
         value={autoStart} onChange={setAutoStart} />
       <Toggle label="アイドルでも止めない（常駐）" hint="共通設定の「アイドル時に自動アンロード」の対象から外します"
         value={idleExclude} onChange={setIdleExclude} />

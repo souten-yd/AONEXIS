@@ -51,11 +51,11 @@ NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "ceph"
               "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs"}
 DEFAULT_BACKUP_KEEP = 7
 
-README = """ControlDeck ナレッジの保存先
+README = """AONEXIS ナレッジの保存先
 
-このディレクトリは ControlDeck が管理しています。中身を手で書き換えないでください。
+このディレクトリは AONEXIS が管理しています。中身を手で書き換えないでください。
 
-  .controldeck-knowledge   保存先の目印（ID）。消すと ControlDeck はここを使わなくなる
+  .controldeck-knowledge   保存先の目印（ID）。消すと AONEXIS はここを使わなくなる
   {shard}.sqlite3          検索用データベース（general / patents / standards / news）。SQLite
   graphs/                  GraphRAG の三つ組（SQLite）
   blobs/ab/<sha256>        原本・図・抽出結果。名前は内容の SHA-256。書いたら変えない

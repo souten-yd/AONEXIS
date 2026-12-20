@@ -5,11 +5,11 @@ Date: 2026-08-22
 
 ## Purpose
 
-Powerful add-ons may need text reasoning or image understanding, but must not bind to Ollama, llama.cpp, a model alias, or a raw provider port. ControlDeck already owns runtime/provider selection, multimodal message normalization, structured-output fallback, cancellation/admission behavior, and GPU supervision. This bridge projects that host-owned AI path to Add-on Runtime credentials.
+Powerful add-ons may need text reasoning or image understanding, but must not bind to Ollama, llama.cpp, a model alias, or a raw provider port. AONEXIS already owns runtime/provider selection, multimodal message normalization, structured-output fallback, cancellation/admission behavior, and GPU supervision. This bridge projects that host-owned AI path to Add-on Runtime credentials.
 
 ## Boundary
 
-ControlDeck owns:
+AONEXIS owns:
 
 - runtime/provider/model selection;
 - `text.generate` versus `vision.analyze` target resolution;
@@ -97,11 +97,11 @@ Initial host resolution follows the selected runtime policy:
 - llama.cpp: `role=llm`; `vision.analyze` additionally requires a configured `mmproj_path`;
 - Ollama: installed chat models; `vision.analyze` additionally requires the existing per-model `vlm_enabled=true` marker.
 
-Loaded targets are preferred, then configured order/default. This provider-specific knowledge remains inside ControlDeck and is not part of the Add-on contract. Future runtimes should extend the resolver/capability catalog, not add provider branches to consumers.
+Loaded targets are preferred, then configured order/default. This provider-specific knowledge remains inside AONEXIS and is not part of the Add-on contract. Future runtimes should extend the resolver/capability catalog, not add provider branches to consumers.
 
 ## Model registration and operator visibility
 
-When a new llama.cpp GGUF is registered, ControlDeck resolves the model through
+When a new llama.cpp GGUF is registered, AONEXIS resolves the model through
 the configured file roots and scans only that resolved model's directory for a
 bounded, deterministic list of regular `*mmproj*.gguf` files. Symlinks and
 projectors outside that directory are not candidates. Detection makes VISION
@@ -138,9 +138,9 @@ contained only `content` and `capability`; five broker leases reached
 
 `ai.inference` を持つ add-on が「自分の AI ターンは終わった」と宣言するための
 汎用 primitive。AI の直後に自分の処理で GPU を使う add-on は、モデルの寿命を
-ControlDeck が所有している以上、これ以外に意思を伝える手段が無い。
+AONEXIS が所有している以上、これ以外に意思を伝える手段が無い。
 
-**要求であって命令ではない。** ControlDeck は自分の chat、OpenCode セッション、
+**要求であって命令ではない。** AONEXIS は自分の chat、OpenCode セッション、
 他の add-on が共有モデルを使っている間は必ず断り、理由を返す。呼び出し側は
 後段で匿名の out-of-memory に当たる代わりに、理由を提示して説明できる。
 

@@ -12,7 +12,7 @@ tmux の history-limit と xterm の scrollback はどちらも 100,000 行だ�
 
 また、このホストの既存 Codex セッションは tmux の alternate_on=1、history_size=0 またはごく少数だった。
 Codex の tui.alternate_screen=auto は tmux 内で通常の scrollback を残さない。
-これは ControlDeck の履歴参照経路とは別の要因。
+これは AONEXIS の履歴参照経路とは別の要因。
 
 ## 変更
 

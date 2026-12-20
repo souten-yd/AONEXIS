@@ -255,7 +255,7 @@ def update(*, root: Path | None = None, run: Callable = subprocess.run) -> dict:
     root = root or sdk_root()
     state = read_state(root)
     if not installed(root):
-        raise AndroidSdkError("ControlDeck が導入した Android SDK がありません")
+        raise AndroidSdkError("AONEXIS が導入した Android SDK がありません")
     if not state.get("licenses_accepted"):
         raise AndroidSdkError("ライセンスに同意した記録がありません（入れ直してください）")
     result = _run(run, sdkmanager_argv(root, ["--update"]))
@@ -320,7 +320,7 @@ def notes_lines(root: Path | None = None) -> list[str]:
     root = root or sdk_root()
     if not installed(root):
         return []
-    return ["", "Android の道具（ControlDeck が入れた Android SDK。読み取り専用）:",
+    return ["", "Android の道具（AONEXIS が入れた Android SDK。読み取り専用）:",
             f"- ANDROID_HOME={root}。adb・fastboot は {root}/platform-tools、sdkmanager は cmdline-tools/latest/bin、aapt などは build-tools にあります（PATH に入っています）。",
             "- 機器が見えるかは `adb devices` で確かめます（sudo は不要・使えません）。`unauthorized` なら端末の画面で USB デバッグを許可するよう利用者に伝えてください。",
             "- ホストの adb サーバーが機器をつかんでいると箱の adb から見えません。見えないときは利用者に「USB 機器の画面でホストの adb を止める」よう案内してください。",

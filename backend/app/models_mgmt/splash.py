@@ -163,7 +163,7 @@ async def set_running(alias: str, running: bool) -> None:
     if item is None or item["alias"] != alias:
         raise SplashError("この Splash のモデルは登録されていません")
     if not item["controllable"]:
-        raise SplashError("この環境からは Splash を起動・停止できません（自動起動に登録していないか、ControlDeck が隔離した環境で動いています）")
+        raise SplashError("この環境からは Splash を起動・停止できません（自動起動に登録していないか、AONEXIS が隔離した環境で動いています）")
     ok, error = await asyncio.to_thread(host.login_service_run, SERVICE, running)
     if not ok:
         raise SplashError(error or "Splash を操作できませんでした")

@@ -1,4 +1,4 @@
-# Ubuntu Control Deck 設定例。config.yaml へコピーして使用する。
+# AONEXIS 設定例。config.yaml へコピーして使用する。
 server:
   host: 127.0.0.1   # LAN 公開する場合のみ 0.0.0.0（Tailscale/WireGuard/HTTPS 推奨）
   port: 8765
@@ -19,7 +19,7 @@ files:
   # Models のファイル選択もこの許可ルートを使う。追加ディスクの例:
   # allowed_roots: ["/home/USER", "/data1tb/LLM", "/data2tb"]
   # 既存の config.yaml に追記し、Web サービスを再起動すると反映される。
-  # mount_roots（既定 /data1tb・/data2tb）: 存在すれば Files のルートに選べる。ControlDeck の data（DB・鍵・守る資料）は
+  # mount_roots（既定 /data1tb・/data2tb）: 存在すれば Files のルートに選べる。AONEXIS の data（DB・鍵・守る資料）は
   # 読み書きとも拒否、本番の checkout（app-strata・app-latest）は読むだけ。使わないなら mount_roots: [] にする。
   max_upload_size_gb: 100
   trash_enabled: true
@@ -48,7 +48,7 @@ remote_desktop:
   guacd_port: 4822
 
 ui:
-  app_name: "Ubuntu Control Deck"
+  app_name: "AONEXIS"
   accent_color: "#3b82f6"
   default_theme: system   # system / dark / light
   metric_refresh_seconds: 2

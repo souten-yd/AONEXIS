@@ -120,7 +120,7 @@ export function NodeCachePanel({ node }: { node: InferenceNode }) {
             onChange={(v) => auto.mutate(v)} ariaLabel="必要なら取る" />
           <div className="space-y-1">
             <p className="text-zinc-500">共有（model-share）の住所: <span className="break-all font-mono">{d.settings.share_url || "未設定"}</span></p>
-            {d.expected_share_url && d.expected_share_url !== d.settings.share_url && <p className="text-amber-700 dark:text-amber-300">ControlDeck が決めた住所は {d.expected_share_url} です。</p>}
+            {d.expected_share_url && d.expected_share_url !== d.settings.share_url && <p className="text-amber-700 dark:text-amber-300">AONEXIS が決めた住所は {d.expected_share_url} です。</p>}
             {d.problems.map((p) => <p key={p} className="text-amber-700 dark:text-amber-300">{p}</p>)}
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} disabled={push.isPending || !d.expected_share_url} onClick={() => push.mutate()}>住所を送り直す</button>

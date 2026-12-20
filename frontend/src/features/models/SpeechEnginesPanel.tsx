@@ -512,7 +512,7 @@ function MeanFlowSettings({ settings, canEdit, save, reference, native, ready }:
       const next = clear ? await setIrodoriReference(null, native) : wav ? await uploadIrodoriReference(wav, native)
         : await setIrodoriReference({ project, person, version: chosen!.version }, native);
       qc.setQueryData(["speech-engines"], next);
-      show(clear ? "声の指定を解除しました" : native ? "声を変換し、読み上げに適用しました" : "ControlDeck に声の見本を保存しました");
+      show(clear ? "声の指定を解除しました" : native ? "声を変換し、読み上げに適用しました" : "AONEXIS に声の見本を保存しました");
     } catch (e) { show(e instanceof Error ? e.message : "声を変更できませんでした", "error"); }
     finally { setBusy(false); }
   };

@@ -165,7 +165,7 @@ async def resolve_local_target():
         await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:
         raise LocalAIUnavailable(
-            "ローカル専用のモデル（ControlDeck が管理する llama.cpp の GGUF）が使えません。"
+            "ローカル専用のモデル（AONEXIS が管理する llama.cpp の GGUF）が使えません。"
             "案件の内容は外部へ送らないため、Models でローカルのモデルを選んでから実行してください") from exc
     return target
 

@@ -55,7 +55,7 @@ USER_UNITS = (
                                     "gvfs-mtp-volume-monitor.service", "gvfs-udisks2-volume-monitor.service")),
 )
 WARNING = ("入にすると、この PC のデスクトップが閉じます。デスクトップの端末（その中の Claude Code など）と Chrome も閉じます。"
-           "tmux・SSH・別の機械の画面からこの切り替えを行ってください。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止まらず、"
+           "tmux・SSH・別の機械の画面からこの切り替えを行ってください。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止まらず、"
            "Mac・スマホから今までどおり使えます。")
 
 
@@ -138,7 +138,7 @@ def restore_idle_policy(state: dict) -> None:
 
 
 def dropin_text() -> str:
-    return "# サーバーモード（Control Deck）。切にすると消える。Noesis #169 と同じ値。\n[Service]\n" + "".join(
+    return "# サーバーモード（AONEXIS）。切にすると消える。Noesis #169 と同じ値。\n[Service]\n" + "".join(
         f"Environment={k}={v}\n" for k, v in MALLOC_ENV)
 
 
@@ -252,7 +252,7 @@ def status() -> dict:
         "can_enable": bool(unit and ready and linger and not enabled),
         "can_disable": bool(unit and ready and enabled),
         "blocked_reason": ("" if linger or enabled else
-                           "この利用者の systemd がログアウト後に残らない設定のため、デスクトップを止めると ControlDeck も止まります（loginctl enable-linger が要ります）"),
+                           "この利用者の systemd がログアウト後に残らない設定のため、デスクトップを止めると AONEXIS も止まります（loginctl enable-linger が要ります）"),
         "warning": WARNING, "idle_minutes": IDLE_MINUTES,
         "units": unit_rows(), "dropins": dropins_installed(),
         "ram": ram_snapshot(), "last_switch": state.get("last_switch"),

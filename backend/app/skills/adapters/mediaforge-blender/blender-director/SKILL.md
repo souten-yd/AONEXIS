@@ -1,14 +1,14 @@
 ---
 name: blender-director
-description: Execute 3D asset requests through ControlDeck MediaForge. Use for Blender props, low-poly game assets, GLB, scene creation/editing, dimensions, polygon budgets, image materials, and staged production. This is the ControlDeck execution adapter, not BlenderMCP.
+description: Execute 3D asset requests through AONEXIS MediaForge. Use for Blender props, low-poly game assets, GLB, scene creation/editing, dimensions, polygon budgets, image materials, and staged production. This is the AONEXIS execution adapter, not BlenderMCP.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "2026.07.10-cd1"
   upstream: arjun988/blender-skills@8f778d2405a214b508d4c7d80742be8e43acdd52
 ---
 
-# Blender Director — ControlDeck 実行版
+# Blender Director — AONEXIS 実行版
 
 この実行版は上流の制作知識をMediaForgeの型付き契約へ接続する。
 **依頼が制作なら、計画を印字して終了せず、実際のMCP toolを呼んで成果物まで確認する。**

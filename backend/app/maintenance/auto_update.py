@@ -261,10 +261,10 @@ async def report_result_once() -> None:
     if not state.get("automatic") or state.get("reported") or state.get("phase") not in ("succeeded", "failed"):
         return
     if state["phase"] == "succeeded":
-        await notify("ControlDeck を更新しました",
+        await notify("AONEXIS を更新しました",
                      f"{state.get('release_tag') or ''} を自動で適用しました（{str(state.get('new_sha', ''))[:12]}）。")
     else:
-        await notify("ControlDeck の自動更新に失敗しました",
+        await notify("AONEXIS の自動更新に失敗しました",
                      f"{state.get('error') or '原因不明'}。前の版で動いています。")
     state["reported"] = True
     await asyncio.to_thread(self_update._write_state, state)
@@ -299,7 +299,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
         target = str(current["remote_sha"])
         _prompt_path().unlink(missing_ok=True)
         await asyncio.to_thread(self_update.start, target, automatic=True, release_tag=str(current.get("release_tag") or ""))
-        await notify("ControlDeck を自動更新します",
+        await notify("AONEXIS を自動更新します",
                      f"{current.get('release_tag')} を適用します（使用中でも更新する設定）。数分で再起動し、異常があれば自動で前の版へ戻します。")
         return None
     reasons = await asyncio.to_thread(busy_reasons)
@@ -314,7 +314,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
         _prompt_path().unlink(missing_ok=True)
     target = str(current["remote_sha"])
     await asyncio.to_thread(self_update.start, target, automatic=True, release_tag=str(current.get("release_tag") or ""))
-    await notify("ControlDeck を自動更新します",
+    await notify("AONEXIS を自動更新します",
                  f"{current.get('release_tag')} を適用します。数分で再起動し、異常があれば自動で前の版へ戻します。")
     return None
 

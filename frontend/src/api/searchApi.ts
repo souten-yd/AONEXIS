@@ -19,7 +19,7 @@ export type SearchKind = MaterialKind | "news" | "thing" | "event";
 export type SearchScope = "all" | "materials" | "news" | "essence";
 export const SEARCH_SCOPES: ReadonlyArray<readonly [Exclude<SearchScope, "essence">, string]> = [["all", "すべて"], ["materials", "文書"], ["news", NEWS_LABEL]];
 export const ESSENCE_SCOPE_LABEL = "要点";
-/** 出どころ: 手元（この ControlDeck の DB）・Noesis（第二の脳）・両方にある */
+/** 出どころ: 手元（この AONEXIS の DB）・Noesis（第二の脳）・両方にある */
 export type SearchOrigin = "local" | "noesis" | "both";
 /** Noesis に問うたか。guarded = 守る資料が結果か範囲にあるので問わなかった。late = 答えが遅く手元だけ先に返した */
 export type NoesisState = "used" | "not_linked" | "guarded" | "late" | "error" | "none";

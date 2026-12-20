@@ -117,7 +117,7 @@ def approve(approval_id: str, *, user: str) -> dict:
     merged = result.returncode == 0 or _merged_at_approved_head(record)
     if merged:
         record.update(status="merged", result="マージしました")
-        if record["repo"] == RELEASE_REPO:
+        if record["repo"] in (RELEASE_REPO, "souten-yd/ControlDeck"):     # 改名前の承認も同じリポジトリ
             # 承認されたものは、そのまま本番まで進める: 次の版の正式 Release を出し、
             # 本番の自動適用に「使われていなければすぐ」と伝える（10 分の待ちを飛ばす）。
             try:
@@ -154,7 +154,7 @@ def _merged_at_approved_head(record: dict) -> bool:
     return False
 
 
-RELEASE_REPO = "souten-yd/ControlDeck"
+RELEASE_REPO = "souten-yd/AONEXIS"      # 2026-12-21 改名（旧 ControlDeck。GitHub が転送する）
 _TAG = re.compile(r"^ControlDeck_v(\d+)\.(\d+)$")
 
 
@@ -221,7 +221,7 @@ def main(argv: list[str]) -> int:
         from app.config import get_config
 
         public = get_config().server.public_url.rstrip("/")
-        where = f"{public}/?approvals=1" if public else "ControlDeck を開くと承認の画面が出ます"
+        where = f"{public}/?approvals=1" if public else "AONEXIS を開くと承認の画面が出ます"
         asyncio.run(notify(f"承認待ち: {record['title']}", f"{record['summary'][:300]}\n{where}"))
         print(json.dumps(record, ensure_ascii=False, indent=1))
     except ApprovalError as exc:

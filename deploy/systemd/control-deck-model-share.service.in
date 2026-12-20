@@ -1,5 +1,5 @@
 [Unit]
-Description=Control Deck model share (read-only model folder server for the LAN and Tailscale)
+Description=AONEXIS model share (read-only model folder server for the LAN and Tailscale)
 After=network-online.target
 
 [Service]

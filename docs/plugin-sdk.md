@@ -1,8 +1,8 @@
-# Control Deck 宣言型拡張機能 SDK
+# AONEXIS 宣言型拡張機能 SDK
 
 ## 目的と境界
 
-プラグインは、Control Deck と別プロセスで稼働する Web アプリをナビゲーションへ安全に公開する仕組みです。
+プラグインは、AONEXIS と別プロセスで稼働する Web アプリをナビゲーションへ安全に公開する仕組みです。
 本体プロセスはプラグインの Python / JavaScript を import せず、コマンドも実行しません。外部アプリの起動、停止、
 認証、更新は「Apps」またはそのアプリ自身で管理します。プラグインを無効化・削除しても外部アプリ本体には触れません。
 
@@ -23,7 +23,7 @@ Add-on側はCookieを読んだり保持したりせず、
 ## manifest
 
 `control-deck-plugin.json` を UTF-8、64 KiB 以下、実行ユーザー所有かつ other 書込み不可で作成します。
-Control Deck 管理領域へ保存したコピーは group / other 書込み不可に固定されます。
+AONEXIS 管理領域へ保存したコピーは group / other 書込み不可に固定されます。
 
 ```json
 {
@@ -45,7 +45,7 @@ Control Deck 管理領域へ保存したコピーは group / other 書込み不�
 - `id`: 英小文字開始の英小文字・数字・`-`、最大64文字
 - `version`: SemVer形式
 - `navigation.url`: `/` 開始の同一 origin path、HTTPS URL、または loopback HTTP URL。認証情報と fragmentは禁止
-- `navigation.permission`: Control Deck に存在する権限。これはリンクの表示制御であり、外部アプリ側の認証を代替しない
+- `navigation.permission`: AONEXIS に存在する権限。これはリンクの表示制御であり、外部アプリ側の認証を代替しない
 
 ## CLI
 
@@ -162,7 +162,7 @@ Browser Bridgeはtheme、route、picker、notification等の軽量UI操作だけ
 Add-on serviceが次のservice-to-host APIを使用し、browser JavaScriptからleaseを取得してはいけません。
 
 ```text
-Authorization: Bearer <ControlDeck service token>
+Authorization: Bearer <AONEXIS service token>
 X-Control-Deck-Addon-ID: <addon_id>
 
 POST   /api/v1/addon-runtime/token/introspect

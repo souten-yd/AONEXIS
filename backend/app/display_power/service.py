@@ -167,7 +167,7 @@ def status() -> dict:
         "can_turn_off": bool(unit and ready and linger and on),
         "can_turn_on": bool(unit and ready and not on),
         "off_blocked_reason": ("" if not unit or not on or linger else
-                               "この利用者の systemd がログアウト後に残らない設定のため、切ると ControlDeck も止まります（loginctl enable-linger が要ります）"),
+                               "この利用者の systemd がログアウト後に残らない設定のため、切ると AONEXIS も止まります（loginctl enable-linger が要ります）"),
         "isolated": isolated(),
     }
 

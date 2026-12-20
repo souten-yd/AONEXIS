@@ -324,7 +324,7 @@ async def release_status(feature_id: str, user: User = Depends(require_permissio
     kind = registry.FEATURES[feature_id]["kind"]
     if kind in package_updates.PACKAGE_KINDS:
         if not (await asyncio.to_thread(registry.status, feature_id))["managed"]:
-            raise HTTPException(status_code=422, detail="Control Deck が導入した機能だけを確認できます")
+            raise HTTPException(status_code=422, detail="AONEXIS が導入した機能だけを確認できます")
         return await package_updates.release_status(feature_id)
     if kind != "gpu-runtime":
         raise HTTPException(status_code=422, detail="このアドオンはリリース確認に対応していません")

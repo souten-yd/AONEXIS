@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# Ubuntu Control Deck — 唯一のエントリースクリプト
+# AONEXIS — 唯一のエントリースクリプト
 #
 #   ./deck.sh              状態を自動判定 → 不足があればセットアップ → 起動
 #   ./deck.sh service      systemd ユーザーサービスとして登録・起動（OS 起動時に自動起動）
@@ -664,7 +664,7 @@ cmd_test() {
 #
 # これまでの E2E は既定で本番（8765）へ繋いでいた。利用者の設定を変える spec（権限・
 # パスワード・TOTP）を本番へ当てるのは危険で、AI が画面を確かめる用途にも使えなかった。
-# ここでは一時ディレクトリに data を作り、別ポートで ControlDeck を起こし、使い捨ての
+# ここでは一時ディレクトリに data を作り、別ポートで AONEXIS を起こし、使い捨ての
 # 管理者で入って spec を流し、終わったら片付ける。ファン制御・通知・LLM の
 # 管理など機械全体に効く処理は CONTROL_DECK_ISOLATED=1 で起動しない。
 cmd_e2e() {
@@ -756,7 +756,7 @@ YAML
   return "$status"
 }
 
-# 開発用の軽量サンドボックス。本番の ControlDeck には触れず、箱の中で直してミラーで確かめる。
+# 開発用の軽量サンドボックス。本番の AONEXIS には触れず、箱の中で直してミラーで確かめる。
 # 詳細は backend/app/maintenance/sandbox.py と docs/PLAN-opencode-dev-environment.md。
 cmd_sandbox() {
   check_root; check_python; ensure_venv
@@ -772,7 +772,7 @@ cmd_approval() {
 }
 
 # テスト管理ハーネス（囲い・時間の上限・ポートの自動の割り当て・残り物の掃除・結果の台帳）。道具は tools/testharness/（標準ライブラリだけ・
-# ControlDeck に依存しない）で、流し方は testharness.toml の suite（backend・e2e）。run|sweep|report|suites。docs/design-test-harness.md。
+# AONEXIS に依存しない）で、流し方は testharness.toml の suite（backend・e2e）。run|sweep|report|suites。docs/design-test-harness.md。
 cmd_tests() {
   check_root
   local py
@@ -831,7 +831,7 @@ cmd_node_agent() {
   local ver tar rargs
   ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$node_repo/nodeagent.py" | head -n 1)"
   tar="$out/controldeck-node-agent-$ver.tar.gz"
-  # ControlDeckNode の Release（タグは v<版>）。ControlDeck 本体の Release とは別のリポジトリ
+  # ControlDeckNode の Release（タグは v<版>）。AONEXIS 本体の Release とは別のリポジトリ
   rargs=(release create "v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
          -R souten-yd/ControlDeckNode --title "ノードの代理 $ver")
   if [ -n "$notes" ]; then rargs+=(--notes-file "$notes"); else rargs+=(--notes "ノードの代理（node-agent）$ver"); fi
@@ -1079,7 +1079,7 @@ cmd_enable_desktop() {
       # 分離した専用セッションバス(dbus-run-session)で XFCE を起動する。
       {
         echo '#!/bin/sh'
-        echo '# Control Deck: xrdp セッション用（分離 D-Bus で XFCE 起動）'
+        echo '# AONEXIS: xrdp セッション用（分離 D-Bus で XFCE 起動）'
         echo 'unset WAYLAND_DISPLAY'
         echo 'unset DBUS_SESSION_BUS_ADDRESS'
         echo '# GTK3 は WAYLAND_DISPLAY なしでも wayland-0 ソケットへ接続しようとするため、'
@@ -1142,7 +1142,7 @@ cmd_enable_desktop() {
     printf '\nremote_desktop:\n  enabled: true\n  guacd_host: 127.0.0.1\n  guacd_port: 4822\n' >> "$REPO_ROOT/config/config.yaml"
   fi
 
-  # Control Deck に接続を登録（headless=xrdp は security=any、active=GNOME RD は tls）
+  # AONEXIS に接続を登録（headless=xrdp は security=any、active=GNOME RD は tls）
   local sec="any"; [ "$mode" = "active" ] && sec="tls"
   ( cd "$REPO_ROOT/backend" && \
     CONTROL_DECK_CONFIG="$REPO_ROOT/config/config.yaml" \
@@ -1153,7 +1153,7 @@ cmd_enable_desktop() {
   echo ""
   info "完了しました。Web の「リモート」から「ServerPC」に接続できます。"
   warn "セキュリティ: RDP は 3389 番で待ち受けます。外部からのアクセスはファイアウォールや"
-  warn "  Tailscale/VPN で遮断し、必ず Control Deck 経由で利用してください。"
+  warn "  Tailscale/VPN で遮断し、必ず AONEXIS 経由で利用してください。"
   [ "$mode" = "headless" ] && info "ヘッドレス: 接続時に仮想セッションが作成されます（物理画面は不要）。"
 }
 

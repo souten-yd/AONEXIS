@@ -4,7 +4,7 @@ import type { NewsItem } from "../../api/news";
 
 const external = (url: string) => /^https?:\/\//.test(url);
 
-/** ControlDeck の中のリーダーで読む記事か（release・event・取り出しに一度失敗した記事・RAG にだけ残る記事・url の無い記事は今までどおり外へ）。 */
+/** AONEXIS の中のリーダーで読む記事か（release・event・取り出しに一度失敗した記事・RAG にだけ残る記事・url の無い記事は今までどおり外へ）。 */
 export const readsInside = (item: Pick<NewsItem, "kind" | "url" | "archived" | "id" | "reader_failed">) =>
   Boolean(item.url) && !item.archived && item.id > 0 && item.kind !== "release" && item.kind !== "event" && !item.reader_failed;
 export const readerPath = (id: number) => `/news/read/${id}`;

@@ -383,7 +383,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
 # ---- ワークフロー生成 ----
 
 
-GEN_SYSTEM = """あなたは Control Deck のワークフロー設計器です。ユーザーの目的から、
+GEN_SYSTEM = """あなたは AONEXIS のワークフロー設計器です。ユーザーの目的から、
 実行可能なワークフロー定義を **JSON のみ** で出力します。形式:
 {"name":"...", "nodes":[{"id":"n1","type":"...","name":"...","config":{...}}],
  "edges":[{"source":"n1","target":"n2","branch":null}]}

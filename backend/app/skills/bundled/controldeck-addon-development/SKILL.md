@@ -1,19 +1,19 @@
 ---
 name: controldeck-addon-development
-description: Use when building, changing or reviewing a ControlDeck Add-on (control-deck-addon.json, external-service, embedded view, agent tool, workflow executor, Resource Broker, Host runtime API) or a web app / game meant to run inside ControlDeck. Triggers on "アドイン", "Add-on", "拡張機能を作って", "MediaForge のような", "ControlDeck で動く", "embedded view", "agent tool". Read the contract below before writing code, and verify in a real browser before calling it done.
+description: Use when building, changing or reviewing a AONEXIS Add-on (control-deck-addon.json, external-service, embedded view, agent tool, workflow executor, Resource Broker, Host runtime API) or a web app / game meant to run inside AONEXIS. Triggers on "アドイン", "Add-on", "拡張機能を作って", "MediaForge のような", "AONEXIS で動く", "embedded view", "agent tool". Read the contract below before writing code, and verify in a real browser before calling it done.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 
-# ControlDeck Add-on の開発
+# AONEXIS Add-on の開発
 
 ## この手順が要る理由
 
-Add-on は ControlDeck とは別のプロセスで動き、ControlDeck は中身を import も実行もしない。
+Add-on は AONEXIS とは別のプロセスで動き、AONEXIS は中身を import も実行もしない。
 境界を守らない実装（Cookie を読む、host path を返す、ブラウザから GPU の lease を取る）は
-ControlDeck に拒否されるか、動いても安全審査で戻される。書く前に契約を決め、書いたら実画面で確かめる。
+AONEXIS に拒否されるか、動いても安全審査で戻される。書く前に契約を決め、書いたら実画面で確かめる。
 
 ## 書く前に決めること
 
@@ -42,34 +42,34 @@ ControlDeck に拒否されるか、動いても安全審査で戻される。�
 }
 ```
 
-検査は `./deck.sh ext lint ./control-deck-addon.json`（ControlDeck のリポジトリで）。lint が通っても利用可能ではない。
+検査は `./deck.sh ext lint ./control-deck-addon.json`（AONEXIS のリポジトリで）。lint が通っても利用可能ではない。
 install → enable（capability の grant と health）を通った contribution だけが有効になる。
 
 ## 守る境界
 
 - embedded view は opaque iframe（`Origin: null`）。API の fetch は `credentials: "include"` と、Bridge から受け取った nonce を
   `X-Control-Deck-Bridge-Session` に付ける。Cookie を読んだり保存したりしない。
-- service が ControlDeck を呼ぶときは短命の service token（`Authorization: Bearer`、`X-Control-Deck-Addon-ID`）。
+- service が AONEXIS を呼ぶときは短命の service token（`Authorization: Bearer`、`X-Control-Deck-Addon-ID`）。
   受け取った token は `/api/v1/addon-runtime/token/introspect` で確かめる。HMAC の鍵は持たない。
 - 長い処理は Host Job にする（`POST /api/v1/addon-runtime/{id}/jobs`）。PATCH は phase 必須、progress は増えるだけ、2Hz 以下。
   `.../control` を poll して、取り消されたら止める。
 - GPU は `POST .../resources/requests` で頼み、lease を activate → renew（30 秒で切れる）→ release。
   動けるなら `vram.minimum_bytes` と `preferred_devices: ["gpu0", "host"]`（RAM でも動く）を申告する。
-  ControlDeck は LLM を降ろして GPU を貸すことがある（Models の「Add-on への GPU の譲り方」）。生成が終わったら必ず release する。
+  AONEXIS は LLM を降ろして GPU を貸すことがある（Models の「Add-on への GPU の譲り方」）。生成が終わったら必ず release する。
 - agent tool の入力 schema の description は、道具を使う AI が読む。何を渡すと何が返るかを具体的に書く。
 - 秘密値（token、password、cookie）を URL・ログ・manifest・Job result に入れない。
 
-## UI の決まり（ControlDeck の画面と同じ）
+## UI の決まり（AONEXIS の画面と同じ）
 
 - 主な操作へ 2 手以内。全部のボタンを並べない（主操作 1 つ＋その他メニュー）。
 - 320px（スマホ）と PC 幅の両方で使える。下部の安全領域（`env(safe-area-inset-bottom)`）を空ける。
-- ライト・ダークの両方。テーマは `theme.read` で ControlDeck に合わせる。
+- ライト・ダークの両方。テーマは `theme.read` で AONEXIS に合わせる。
 - 待たせるときは理由と出口（取り消し）を出す。失敗は消さずに説明する。赤は破壊的な操作と重大なエラーだけ。
 - 破壊的な操作だけ確認ダイアログ。完了はトースト。
 
 ## 開発の手元環境
 
-- ControlDeck のリポジトリの `tools/fake-addon/`（`run.py`）が、契約どおりに動く最小の Add-on。迷ったらこれを真似る。
+- AONEXIS のリポジトリの `tools/fake-addon/`（`run.py`）が、契約どおりに動く最小の Add-on。迷ったらこれを真似る。
 - 実 E2E の例は `frontend/e2e/addon-v2-execution.spec.ts`。
 
 ## 完成の判定
@@ -77,7 +77,7 @@ install → enable（capability の grant と health）を通った contribution
 コードを書いただけでは完成ではない。
 
 1. health が 200 を返し、lint が通る。
-2. 開発サーバーを起こし、ControlDeck の道具 **control_deck.ui_check** に URL を渡して実画面で確かめる
+2. 開発サーバーを起こし、AONEXIS の道具 **control_deck.ui_check** に URL を渡して実画面で確かめる
    （幅 320/390/768/1280、ダーク。はみ出し・小さいボタン・console のエラーなどを数秒で判定する）。問題が出たら自分で直して、もう一度 ui_check を呼ぶ。
-   処理中・失敗・空の状態は、steps（クリック・入力）でその状態にしてから撮る。結果は ControlDeck の OpenCode 画面「結果」にも出る。
+   処理中・失敗・空の状態は、steps（クリック・入力）でその状態にしてから撮る。結果は AONEXIS の OpenCode 画面「結果」にも出る。
 3. critical / major の指摘が残っていない。残すなら理由を利用者に伝える。

@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-21 [共通][Linux][Mac] 名前を AONEXIS へ（feat/aonexis-name）
+- 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。
+- 変えたもの: 画面の題名・ログイン・PWA の名前・設定 `ui.app_name` の既定・README・AGENTS.md・現在の設計文書・画面と API の文言（日本語の文の中の製品名）・systemd の説明・Mac の導入の案内。GitHub のリポジトリ名（souten-yd/AONEXIS）。
+- 変えていないもの（識別子）: フォルダ（`~/ControlDeck`・`/data1tb/ControlDeck`）・設定の変数 `CONTROL_DECK_*`・常駐の名前（`control-deck-web.service`・`com.controldeck.*`）・Release のタグ `ControlDeck_vX.Y`・画面から API への合言葉（`X-Requested-With: ControlDeck`）・兄弟のリポジトリ（ControlDeckNode など）。旧名の本番の自動更新・常駐・画面を壊さないため。
+- 過去の経緯の文書（HANDOFF・PLAN など）と、利用者の発言の引用（利用者「…」）は当時の言葉のまま。
+- 自動更新は新旧どちらのリポジトリ名の取得元も受け付ける。GitHub は旧名からの取得を新しい名前へ転送する。
+
 ## 2026-12-21 [共通][Mac] Mac で llama.cpp を使えるようにする（feat/mac-llama）
 - 利用者「MACOS用のllama.cppは llama-builder で作って入れて」。`llama-builder` に macOS（Apple シリコン・Metal）版を足し、ControlDeck は `metal` を 3 つ目の種類として扱う（導入・更新・切り替え・既定のランタイム）。
 - Linux の常駐の指示書を、Mac では launchd へ読み替えて動かす（`platforms/launchd_units.py`）。llama.cpp の引数の組み立て・起動・停止・同じポートの切り替えは共通のまま。登録したアプリの起動も同じ口を通る。

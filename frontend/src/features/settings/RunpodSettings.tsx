@@ -61,19 +61,19 @@ export function RunpodSettingsCard({ bare = false }: { bare?: boolean }) {
         <SettingRow label="API キー" htmlFor="runpod-key" hint={data.key_set ? "設定済み（値は表示しません）。変えるときだけ入力します" : "RunPod の Settings → API Keys で作ります（Restricted なら Pods・Serverless Endpoints・Templates・Network Volumes・Billing に加えて Catalog（Read）も要ります。足りないと GPU の一覧が 403 になります）。入れるのはこの 1 回だけです。この PC に暗号化して保存します"}>
           <input id="runpod-key" type="password" autoComplete="off" className={settingsInputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={data.key_set ? "設定済み" : "rpa_…"} />
         </SettingRow>
-        <SettingRow label="1 日の上限（ドル）" htmlFor="runpod-limit" hint="未設定の間は RunPod を使えません（起動も推論も）。上限に達すると新しい要求を断り、ControlDeck が起動した Pod を止めます">
+        <SettingRow label="1 日の上限（ドル）" htmlFor="runpod-limit" hint="未設定の間は RunPod を使えません（起動も推論も）。上限に達すると新しい要求を断り、AONEXIS が起動した Pod を止めます">
           <input id="runpod-limit" inputMode="decimal" className={settingsInputClass} value={limit ?? (data.daily_limit_usd ?? "")} onChange={(e) => setLimit(e.target.value)} placeholder="例 5" />
         </SettingRow>
-        <SettingRow label="使わない Pod の自動停止（分）" htmlFor="runpod-idle" hint="ControlDeck が起動した Pod だけ。起動または最後の操作からこの時間で止めます">
+        <SettingRow label="使わない Pod の自動停止（分）" htmlFor="runpod-idle" hint="AONEXIS が起動した Pod だけ。起動または最後の操作からこの時間で止めます">
           <input id="runpod-idle" inputMode="numeric" className={settingsInputClass} value={idle ?? data.idle_stop_min} onChange={(e) => setIdle(e.target.value)} />
         </SettingRow>
         {expert && (
-          <SettingRow label="同時に動かす Pod の数" htmlFor="runpod-maxpods" hint="ControlDeck の Pod の上限（既定 1。作成・起動はこの数を超えると断られます）">
+          <SettingRow label="同時に動かす Pod の数" htmlFor="runpod-maxpods" hint="AONEXIS の Pod の上限（既定 1。作成・起動はこの数を超えると断られます）">
             <input id="runpod-maxpods" inputMode="numeric" className={settingsInputClass} value={maxPods ?? (data.max_pods ?? 1)} onChange={(e) => setMaxPods(e.target.value)} />
           </SettingRow>
         )}
         {expert && (
-          <SettingRow label="止まったままの Pod を削除（時間）" htmlFor="runpod-delh" hint="ControlDeck の Pod だけ。止まって（ディスクの課金が続く）この時間たったら削除します。0 で削除しない（既定 24）">
+          <SettingRow label="止まったままの Pod を削除（時間）" htmlFor="runpod-delh" hint="AONEXIS の Pod だけ。止まって（ディスクの課金が続く）この時間たったら削除します。0 で削除しない（既定 24）">
             <input id="runpod-delh" inputMode="numeric" className={settingsInputClass} value={delH ?? (data.delete_stopped_after_h ?? 24)} onChange={(e) => setDelH(e.target.value)} />
           </SettingRow>
         )}

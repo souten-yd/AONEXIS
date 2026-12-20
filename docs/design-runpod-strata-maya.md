@@ -26,15 +26,15 @@
 
 出典: Strata https://github.com/Niko1221/Strata ・ https://github.com/Niko1221/Strata/blob/main/docs/DOCKER.md ・ https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md ／ Maya https://github.com/mw00/project-maya ・ https://github.com/mw00/project-maya/blob/main/docs/DOCKER.md ・ https://github.com/mw00/project-maya/blob/main/docs/MODELS.md
 
-`--access local|lan|cloudflare|tailscale` は手元の `strata launch` の道具で、**Pod の中では使わない**（Docker イメージは `-p` と環境変数で公開を決める）。外への口は RunPod の中継（`https://{podId}-8080.proxy.runpod.net`）だけで、Pod ごとの乱数の鍵（`API_KEY`）つき。ControlDeck・ゲートウェイの鍵は渡さない（vLLM の Pod と同じ道）。
+`--access local|lan|cloudflare|tailscale` は手元の `strata launch` の道具で、**Pod の中では使わない**（Docker イメージは `-p` と環境変数で公開を決める）。外への口は RunPod の中継（`https://{podId}-8080.proxy.runpod.net`）だけで、Pod ごとの乱数の鍵（`API_KEY`）つき。AONEXIS・ゲートウェイの鍵は渡さない（vLLM の Pod と同じ道）。
 
 ## 3. RunPod の側の条件（出典）
 
-- Pod の価格（公式の価格ページ・時間あたり、Secure／Community）: RTX 3090 0.50／0.22、RTX 4090 0.89／0.34、L4 0.69／0.44、A40 0.59／0.35、L40S 1.09／0.79、RTX 5090 1.39／0.69、A100 80GB 2.09／1.19、H100 PCIe 2.89／1.99、RTX PRO 6000 2.69／1.69（A4000 は価格ページに載っていない。実際の単価は ControlDeck が GET /v2/catalog/gpus で読む）。https://www.runpod.io/pricing
+- Pod の価格（公式の価格ページ・時間あたり、Secure／Community）: RTX 3090 0.50／0.22、RTX 4090 0.89／0.34、L4 0.69／0.44、A40 0.59／0.35、L40S 1.09／0.79、RTX 5090 1.39／0.69、A100 80GB 2.09／1.19、H100 PCIe 2.89／1.99、RTX PRO 6000 2.69／1.69（A4000 は価格ページに載っていない。実際の単価は AONEXIS が GET /v2/catalog/gpus で読む）。https://www.runpod.io/pricing
 - 保管の課金: コンテナのディスク 0.10 ドル／GB・月（動いている間だけ。止めると無料）、ネットワークボリューム 0.07 ドル／GB・月（1 TB 未満。1 TB 超は 0.05）。Pod を消してもボリュームは残り、**消さない限り課金が続く**。https://docs.runpod.io/pods/pricing
 - ボリュームの制約: Pod は **Secure Cloud だけ**・作る時に付ける（後から付け外し不可）・ボリュームのあるデータセンターの GPU だけが選べる・Pod では `/workspace` が既定の位置（作る時に変えられる）。https://docs.runpod.io/serverless/storage/network-volumes ※ここから、**重みを置くと Community の安い単価は使えない**（Secure の単価になる）。
 - Serverless の課金: 1 秒単位。冷えた起動は「worker が始まってから仕事を取るまで」を課金（handler の中でモデルを取る・読む時間も含む）。イメージの pull は課金なし。待機（アイドル）既定 5 秒も課金。時間単価（VRAM の段別）: 16 GB 0.58、24 GB（L4・A5000・3090）0.75、24 GB（4090）1.34、32 GB（5090）1.89、48 GB 1.22〜1.89、80 GB（A100）2.99・（H100）5.89。https://docs.runpod.io/serverless/pricing ・ https://www.runpod.io/pricing
-- 台本: Pod は「イメージ・環境変数・公開ポート（`8080/http`）・開始のコマンド（上書きしなければイメージの既定）」で作る。HTTP のポートは `https://{podId}-{port}.proxy.runpod.net` で公開される（ControlDeck の今の vLLM の道と同じ）。
+- 台本: Pod は「イメージ・環境変数・公開ポート（`8080/http`）・開始のコマンド（上書きしなければイメージの既定）」で作る。HTTP のポートは `https://{podId}-{port}.proxy.runpod.net` で公開される（AONEXIS の今の vLLM の道と同じ）。
 
 ## 4. 目録の行と必要な構成（Strata・Maya は GPU 1 枚＋RAM＋ボリューム）
 
@@ -54,7 +54,7 @@ vLLM 側の枚数・単価は、目録の重み（HF のメタデータから計
 ### ボリュームの損得
 - 重みを毎回取り直す: Qwen の 76 GB を 100 MB/s と仮定して約 13 分（Pod 課金 0.89 ドル／時間で約 0.2 ドル／回）。ボリューム 100 GB の月額 7 ドルは、月に約 35 回以上起動するなら取り直しより安い。**回数が少ないうちは、ボリュームなしで毎回取る方が安い**（ただし取得は外部通信の時間と速さ次第で、未測定）。
 - ボリュームを付けると Secure の単価（4090 で 0.89 ドル）になり、Community の 0.34 ドルは使えない。
-- ControlDeck は、同名のボリューム（`cd-models-strata`）があれば使い、無ければ付けずに毎回取得する。ボリュームの自動作成はしない（データセンターの選択が要るため。作る操作は既存の `POST /runpod/volumes`）。
+- AONEXIS は、同名のボリューム（`cd-models-strata`）があれば使い、無ければ付けずに毎回取得する。ボリュームの自動作成はしない（データセンターの選択が要るため。作る操作は既存の `POST /runpod/volumes`）。
 
 ## 5. Serverless の可否
 
@@ -62,7 +62,7 @@ vLLM 側の枚数・単価は、目録の重み（HF のメタデータから計
 - Queue 型の worker は handler（`runpod.serverless.start`）方式で、Strata のような常駐サーバーをそのまま載せる形ではない。
 - Load balancing 型は自前の HTTP サーバーを `https://ENDPOINT_ID.api.runpod.ai/<パス>` で公開でき、`/ping`（200＝健康・204＝起動中）と `PORT`・`PORT_HEALTH`（既定 80）を持つ必要がある。Strata は `/health` が 8080 なので、`/ping` を返し `PORT` を合わせる薄い包みの自前イメージが要る（イメージを置くレジストリが要る）。処理の上限は 1 要求 5.5 分・ペイロード 30 MB。
 - 冷えた起動は「worker 開始〜仕事を取るまで」を課金し、取得とモデルの読み込みを含む。ボリュームは `/runpod-volume` に付き、重みを置けば再取得は避けられるが、**数十 GB の読み込みが冷えるたび（最小 0 の worker）に課金**される。待ち時間の公式の数字は無い（未確認）。
-- ControlDeck の現在の Serverless 経路は Queue 型の vLLM worker（`/v2/<id>/openai/v1`）だけで、Load balancing 型の宛先（`ENDPOINT_ID.api.runpod.ai`）は egress の許可に無い。
+- AONEXIS の現在の Serverless 経路は Queue 型の vLLM worker（`/v2/<id>/openai/v1`）だけで、Load balancing 型の宛先（`ENDPOINT_ID.api.runpod.ai`）は egress の許可に無い。
 
 判断: **試作では Pod のみ**。Serverless は、小さい行（Inkling SQ-15・SQ-20 の 14〜19 GB）なら成り立つ可能性はあるが、(1) 自前の worker イメージ、(2) Load balancing 型の宛先の許可と登録、(3) 実測の冷えた時間、が揃っていない。目録の行にはその 1 行の理由を出す。実測で冷えた起動が許容できると分かったら、Load balancing 型を `create_endpoint` の別の形として足す（次の段）。
 
@@ -70,7 +70,7 @@ vLLM 側の枚数・単価は、目録の重み（HF のメタデータから計
 
 - `runpod_engines.py`: 起動の台本（Strata: 公式イメージ・FAMILY/MODEL/CONTEXT/PARALLEL・Pod ごとの `API_KEY`・8080・`/data`・必要 RAM）と、行ごとの Pod／Serverless の可否と理由（`shape_support`）。
 - `runpod_catalog.py`: 目録に Strata・Maya の行 5 つ（Inkling SQ-15・SQ-20、Qwen3.8-Flash-Next IQ3_XXS、GLM-5.3-Flash Maya-XS、DeepSeek-V4.1-Flash Maya-XS）。行に `engine`・`shapes`・`volume_usd_month`、見積りにボリュームの月額と「消さない限り課金が続く」。目録の先頭に `volumes`（作ったボリュームの一覧・月額の合計・使っていない分）。
-- `runpod_lifecycle.py`: `create_pod(engine_spec=…)`、`prepare(row=…)`（ボリュームがあれば Secure だけで選び、データセンターを固定して付ける・なければ付けない）、`delete_unused_volumes`（`POST /runpod/volumes/cleanup-unused`・confirm 必須・ControlDeck が作り、どの Pod にも付いていないものだけ）。
+- `runpod_lifecycle.py`: `create_pod(engine_spec=…)`、`prepare(row=…)`（ボリュームがあれば Secure だけで選び、データセンターを固定して付ける・なければ付けない）、`delete_unused_volumes`（`POST /runpod/volumes/cleanup-unused`・confirm 必須・AONEXIS が作り、どの Pod にも付いていないものだけ）。
 - `runpod_eval.py`: 「試しに動かす」を Strata の行でも使える（取得 25 GB 以下の行だけ）。起こす→準備ができるまで待つ（最大 25〜30 分）→1 回推論（Qwen 用の引数を渡さない・Strata が名乗るモデル名を使う）→**必ず消す**。1 回の上限は 1 ドル（既定も最大も）。
 - 守りは今と同じ（`prepare` の中: 区分は public・open・dev だけ・1 日の上限・同時 Pod 数・チームの上限、外の GPU へ送る要求は守る資料の照合を通る）。画面は目録の行に「エンジン・RAM・ディスク・ボリュームの月額・使えない形の理由」を足し、設定に「エンジンを使う」のスイッチを足しただけ。
 
@@ -97,5 +97,5 @@ vLLM 側の枚数・単価は、目録の重み（HF のメタデータから計
 7. Maya の API キー（Docker の頁に記述なし）。Maya の自前イメージの置き場所と、ビルドを誰がいつ行うか。DeepSeek-V4.1-Flash Maya-XS の RAM 128 GB を満たす RunPod の型。
 8. Serverless の冷えた起動の実測。Load balancing 型の宛先の許可。
 9. 手元の本番の Inkling の起動の記録（`data/runtimes/strata/home/.local/share/strata/install/strata-inkling-2-mini-*.json`）は、この環境から見つからず読めていない（量子化・RAM の実測の参考にできていない）。
-10. 取得の速さ・Hugging Face の取得の可否（Strata が内部で取得するモデルの置き場）。ControlDeck は取得をしない（Pod の中で Strata が行う）。
+10. 取得の速さ・Hugging Face の取得の可否（Strata が内部で取得するモデルの置き場）。AONEXIS は取得をしない（Pod の中で Strata が行う）。
 11. 価格は変わる。H200・B200 の Pod 単価・A4000 の単価は取得できていない。

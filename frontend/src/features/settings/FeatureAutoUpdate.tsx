@@ -95,7 +95,7 @@ export function FeatureAutoUpdate({ busy }: { busy: boolean }) {
         </button>
       </div>
       <p className="mt-1 text-[11px] text-zinc-400">
-        ControlDeck が導入した機能を、サーバーの時計でこの時刻を過ぎたら 1 日 1 回まとめて更新します。使用中（推論・Job・OpenCode・GPU の貸出）は待ち、空いたら始めます。
+        AONEXIS が導入した機能を、サーバーの時計でこの時刻を過ぎたら 1 日 1 回まとめて更新します。使用中（推論・Job・OpenCode・GPU の貸出）は待ち、空いたら始めます。
       </p>
       {running && (
         <p className="mt-2 animate-pulse text-[11px] text-zinc-400">

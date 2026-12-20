@@ -176,7 +176,7 @@ export default function ApplicationsPage() {
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">配布用の実行ファイルを作る</p>
                 <p className="mt-1.5">
                   選んだワークフローを 1 ファイル（.pyz）に書き出します。配布先に必要なのは python3 だけで、
-                  Control Deck も追加ランタイムも不要です。
+                  AONEXIS も追加ランタイムも不要です。
                 </p>
                 <pre className="mt-2 overflow-x-auto rounded-xl bg-zinc-100 p-2.5 font-mono text-[11px] dark:bg-zinc-800">{`chmod +x app.pyz
 ./app.pyz                # GUIを開く
@@ -189,7 +189,7 @@ export default function ApplicationsPage() {
                 </p>
                 <p className="mt-2 text-[11px] text-zinc-400">
                   対応ノード {capability.data?.supportedNodes.length ?? 0} 種。Knowledge・ブラウザ操作・コマンド実行など
-                  Control Deck の基盤が要るノードは書き出せません。
+                  AONEXIS の基盤が要るノードは書き出せません。
                 </p>
               </div>
             </Popover>
