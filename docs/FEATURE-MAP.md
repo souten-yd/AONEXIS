@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1084 本、ファイル: 1131 件、資料: 121 件、オプション機能: 32 件、ルートマップのルート: 214 本
+- 機能: 36 件、画面: 31 本、API: 1084 本、ファイル: 1131 件、資料: 121 件、オプション機能: 31 件、ルートマップのルート: 214 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 11・E2E 32 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -28,7 +28,7 @@
 | コンパニオン機器（StopWatch）（`companion`） | - | 57 | 17 | 8 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 9 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
-| Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
+| Skills（`skills`） | - | 35 | 26 | 10 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 101 | 164 | 68 | 24 | 11 | 24 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 80 | 92 | 111 | 23 | 10 | 24 |
@@ -142,7 +142,7 @@
 - E2E（3 件）: `opencode-focus.spec.ts`、`opencode-resume.spec.ts`、`opencode-roles.spec.ts`
 - 資料: `docs/HANDOFF-opencode-dev-environment.md`、`docs/PLAN-opencode-dev-environment.md`、`docs/design-device-dev.md`、`docs/design-opencode-feature.md`、`docs/opencode-recovery-20260923.md`、`docs/opencode-revive-nonblocking-20260923.md`
 - ルートマップ（26 本）: `ui-api-opencode`、`llm-gw-opencode`、`asst-opencode-serve`、`asst-opencode-tui`、`asst-runtime-config`、`asst-mcp-bridge`、`asst-reports`、`asst-zen-key`、`mcp-report`、`mcp-ui-check`、`sbx-ops-level`、`nx-team-zen`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-root`、`ws-auto-project`、`skills-deliver-opencode`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-workspace`、`sbx-assistant-pod`、`sbx-usb-devices`、`sbx-usb-muxd`、`sec-research-keys`、`sec-mcp-token`
-- オプション機能: `android-sdk`、`ast-grep`、`box-playwright`、`context7-mcp`、`opencode-superpowers`、`opencode-v2`、`playwright-mcp`
+- オプション機能: `android-sdk`、`ast-grep`、`box-playwright`、`context7-mcp`、`opencode-superpowers`、`opencode-v2`
 
 ### GitHub（`github`）
 
@@ -201,7 +201,7 @@ AI。AI に渡す技能（同梱・登録）
 
 - API（35 本）: `/skills`（1）、`/skills/check-updates`（1）、`/skills/custom`（1）、`/skills/kill-switch`（1）、`/skills/ledger`（4）、`/skills/libraries`（4）、`/skills/sources`（2）、`/skills/watch`（3）、`/skills/{skill_id}`（18）
 - ファイル（26 件）: `backend/app/skills/`（16）、`backend/app/skills/scan/`（6）、`frontend/src/features/settings/`（4）
-- 試験（backend 9 件）: `test_box_playwright.py`、`test_skill_assets.py`、`test_skill_checks.py`、`test_skill_execution.py`、`test_skill_ledger.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_sources.py`、`test_skills.py`
+- 試験（backend 10 件）: `test_box_playwright.py`、`test_skill_assets.py`、`test_skill_checks.py`、`test_skill_execution.py`、`test_skill_ledger.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_sources.py`、`test_skills.py`、`test_skills_ledger_write_race.py`
 - 資料: `docs/design-skill-system.md`
 - ルートマップ（17 本）: `skills-ledger`、`skills-watch-egress`、`skills-watch-gate`、`skills-watch-ui`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`skills-folder-intake`、`skills-scan-llm`、`skills-scan-box`、`skills-deliver-box`、`skills-deliver-opencode`、`skills-serve-assistant`、`skills-serve-mcp`、`skills-serve-workflow`、`skills-deep-check`、`sbx-box-playwright`
 
