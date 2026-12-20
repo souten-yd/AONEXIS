@@ -7,8 +7,8 @@ import { establishSession, hasSession } from "./support/session";
 const base = { route_gated: false, requires: "", requires_installed: true, available: true, managed: false, enabled: false,
   requested_enabled: true, version: "", executable: "", preview: false };
 const features = [
-  { ...base, id: "playwright-browsers", name: "Playwright のブラウザ（画面の試験・画面確認係・録画）", kind: "playwright-browsers", category: "search",
-    summary: "画面の試験、Workflow のブラウザ操作、画面確認係の録画で使うブラウザ。版ごとに別の置き場へ入れる。全部で約 1GB",
+  { ...base, id: "playwright-browsers", name: "Playwright のブラウザ（画面の試験・Workflow）", kind: "playwright-browsers", category: "search",
+    summary: "画面の試験、Workflow のブラウザ操作で使うブラウザ。版ごとに別の置き場へ入れる。全部で約 1GB",
     installed: false, health: "not-installed", error: "足りない: 画面の試験（E2E）: chromium-1228, webkit-2311",
     components: [{ id: "e2e", label: "画面の試験（E2E）", applicable: true, store: "/data/cache/ms-playwright", present: [], missing: ["chromium-1228", "webkit-2311"] }] },
   { ...base, id: "system-ocr", name: "PDF・画像の文字の読み取り（poppler・tesseract）", kind: "system-packages", category: "search",
@@ -32,7 +32,7 @@ for (const width of [1280, 320]) {
 
     await page.goto("/settings/features");
     const card = page.locator("#feature-playwright-browsers");
-    await expect(card.getByText("Playwright のブラウザ（画面の試験・画面確認係・録画）")).toBeVisible();
+    await expect(card.getByText("Playwright のブラウザ（画面の試験・Workflow）")).toBeVisible();
     await expect(card.getByText(/足りない: 画面の試験（E2E）/)).toBeVisible();
     const button = card.getByRole("button", { name: "導入", exact: true });
     await expect(button).toBeEnabled();

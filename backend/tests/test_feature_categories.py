@@ -8,7 +8,7 @@ def test_every_feature_has_a_known_category():
 
 
 def test_opencode_tools_are_grouped_with_opencode():
-    for feature_id in ("opencode-v2", "opencode-superpowers", "playwright-mcp", "context7-mcp", "ast-grep"):
+    for feature_id in ("opencode-v2", "opencode-superpowers", "context7-mcp", "ast-grep"):
         assert registry.category(feature_id) == "opencode", feature_id
     assert registry.category("strata") == "runtime"
     assert registry.category("media-forge") == "addon"
