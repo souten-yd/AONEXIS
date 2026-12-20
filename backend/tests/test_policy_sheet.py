@@ -18,7 +18,7 @@ from app.knowledge import documents, intake, policy_sheet as ps, standards_licen
 
 # paper・book は昔の intake に無かった種類（読み取りハーネス 2026-12-02）。判定は表の行（c-paper-*・c-book）で、入口との一致は test_reader_harness の
 # test_paper_and_book_intake_defaults_match_the_policy_sheet が見る。
-NON_STD_KINDS = [k for k in intake.KIND_RULES if k not in ("standard", "paper", "book")]
+NON_STD_KINDS = [k for k in intake.KIND_RULES if k not in ("standard", "paper", "book", "idea", "case")]      # idea / case は下の試験（入口の既定 ai_use が判定シートと同じ）
 
 
 def _old(kind, shard, csens, req_sens, req_ai, allow_public, public):
@@ -42,7 +42,7 @@ def test_same_decision_as_intake_for_non_standards():
         # 後の段の判定も今と同じ
         adm = intake.Admission(collection="c", shard=shard, store_fulltext=True, ai_use=ai)
         assert d.embed == adm.embed_allowed
-        assert d.local_llm == (documents.allowed_for({"ai_use": ai}, "local") and ai != "prohibited")      # R1（2026-12-20）: 関所はローカルへ prohibited も出す（利用者の選択）。判定シートの local_llm は変えない
+        assert d.local_llm == documents.allowed_for({"ai_use": ai}, "local")
         doc = {"ai_use": ai, "sensitivity": level, "shard": shard, "collection": "c", "policy": {"protected": prot, "sensitivity": level, "ai_use": ai}}
         assert (d.cloud_llm == "yes") == documents.allowed_for(doc, "cloud"), (kind, shard, level, ai, prot)
         assert (d.cloud_llm in ("yes", "bound")) == documents.allowed_for(doc, "cloud", bound=["c"])
@@ -186,3 +186,10 @@ def test_noncommercial_open_is_public_but_local_only_and_never_cloud():
     # 守る資料（案件・本・規格）は、事実を付けても公開の枠へ出ない
     for k in ("idea", "case", "book"):
         assert ps.decide(ps.Facts(kind=k, noncommercial_open=True)).public_local_only_for_noesis() is False
+
+
+def test_idea_and_case_intake_defaults_match_the_policy_sheet():
+    """目的: 入口（intake）が種類 idea / case を受けるようになった（2026-12-20・自分の案件とアイデアの印）。区分・ai_use・守る資料かは判定シートと同じ。"""
+    for kind in ("idea", "case"):
+        d = ps.decide(ps.Facts(kind=kind, shard="patents"))
+        assert (d.sensitivity, d.ai_use, d.protected) == ("confidential", intake.KIND_AI_USE_DEFAULT[kind], True)

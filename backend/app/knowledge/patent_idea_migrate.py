@@ -23,7 +23,7 @@ SHARD = "patents"
 
 def _targets(conn, collection_id: int) -> list[tuple[int, dict]]:
     out = []
-    for row in conn.execute("SELECT id, title, meta, sensitivity FROM documents WHERE collection_id=? AND sensitivity!='public'", (collection_id,)):
+    for row in conn.execute("SELECT id, title, meta, sensitivity FROM documents WHERE collection_id=? AND sensitivity<>?", (collection_id, "public")):
         try:
             meta = json.loads(row["meta"] or "{}")
         except json.JSONDecodeError:

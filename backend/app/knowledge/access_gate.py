@@ -278,9 +278,10 @@ def collection_doc(name: str) -> dict:
 
 
 def classify(doc: Mapping) -> str:
-    """資料の区分: public / protected / patent_idea。"""
+    """資料の区分: public / protected / patent_idea / license_prohibited（ライセンスで AI 利用が禁じられた資料。ai_use=prohibited は
+    standards_license.evaluate が入口で決めた結果）。"""
     protected, idea = facts_of(doc)
-    return policy_sheet.access_class(protected=protected, patent_idea=idea)
+    return policy_sheet.access_class(protected=protected, patent_idea=idea, prohibited=str(doc.get("ai_use") or "") == "prohibited")
 
 
 # ---- 判定 ----

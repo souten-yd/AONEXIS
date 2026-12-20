@@ -83,9 +83,9 @@ def _names(refs: dict[str, str], found: set[str]) -> set[str]:
 
 
 PUBLIC_ONLY = {"public"}
-LOCAL_UNLOCKED = {"public", "book", "standard", "foreign_patent", "prohibited"}      # R1: prohibited も。R4: idea は鍵が無いと出ない
+LOCAL_UNLOCKED = {"public", "book", "standard", "foreign_patent"}      # prohibited はローカルにも出ない（2026-12-20 変更）。R4: idea は鍵が無いと出ない
 LOCAL_LOCKED = LOCAL_UNLOCKED | {"idea"}
-EVERYTHING = set(LOCAL_LOCKED)
+EVERYTHING = LOCAL_LOCKED | {"prohibited"}      # 人（画面）は読める
 
 
 # ---- 串刺し検索（Knowledge 画面・MCP・Deep Research・開発の文脈の本体） ----
@@ -98,7 +98,7 @@ def test_r2_external_sees_only_public(corpus):
     assert _names(corpus, _search("cloud")) == PUBLIC_ONLY
 
 
-def test_r1_local_with_lock_sees_all_incl_prohibited_and_idea(corpus):
+def test_r1_local_with_lock_sees_all_except_license_prohibited_and_includes_idea(corpus):
     assert _names(corpus, _search("local", locked=True)) == LOCAL_LOCKED
 
 
@@ -121,13 +121,13 @@ def _build(consumer: str, **kw):
 
 def test_chat_tool_local_full_scope_reaches_protected_without_lock(corpus):
     refs, _ = _build("local", exclude_protected=False, lexical_only=True, locked=False)
-    assert {"book", "standard", "foreign_patent", "prohibited"} <= _names(corpus, refs)
-    assert "idea" not in _names(corpus, refs)
+    assert {"book", "standard", "foreign_patent"} <= _names(corpus, refs)
+    assert "idea" not in _names(corpus, refs) and "prohibited" not in _names(corpus, refs)
 
 
 def test_chat_tool_local_locked_reaches_idea(corpus):
     refs, _ = _build("local", exclude_protected=False, lexical_only=True, locked=True)
-    assert "idea" in _names(corpus, refs) and "prohibited" in _names(corpus, refs)
+    assert "idea" in _names(corpus, refs) and "prohibited" not in _names(corpus, refs)
 
 
 def test_chat_tool_external_never_gets_protected(corpus):
@@ -170,7 +170,7 @@ def test_deep_research_source_local_with_lock_reaches_protected(corpus):
     from app.workflows import research_tools
 
     got = asyncio.run(research_tools.knowledge_search(WORD, consumer="local", locked=True))
-    assert {"book", "idea", "prohibited"} <= _names(corpus, {g["meta"]["ref"] for g in got})
+    assert {"book", "idea"} <= _names(corpus, {g["meta"]["ref"] for g in got}) and "prohibited" not in _names(corpus, {g["meta"]["ref"] for g in got})
 
 
 # ---- 表（データ）を差し替えたら判定が変わる（R5） ----
@@ -254,3 +254,24 @@ def test_migration_marks_existing_patents_screen_documents_only_when_applied(cor
     assert mig.run(apply=True)["applied"] == 1 and klass() == "patent_idea"
     assert mig.run(apply=True)["targets"] == 0                           # 冪等
     assert ref not in _search("local", locked=False)
+
+
+def test_license_prohibited_is_its_own_class_denied_to_local_and_vector_index_but_changeable_by_table(corpus):
+    """ライセンスで AI 利用が禁じられた資料（ai_use=prohibited）は、ローカルにも出さず埋め込みも作らない。人は画面で読める。
+    根拠: 2026-12-20 利用者「規格の規約は AI への入力・利用全般を禁じる。ゲートウェイにて止めて良い」（R1 の prohibited は取り消し）。"""
+    from app.knowledge import access_gate
+
+    doc = {"ai_use": "prohibited", "sensitivity": "confidential"}
+    assert access_gate.classify(doc) == "license_prohibited"
+    for tier in ("local", "external"):
+        for locked in (True, False):
+            assert access_gate.decide(doc, tier=tier, locked=locked).visible is False
+        assert access_gate.decide(doc, tier=tier, locked=True, purpose="vector_index").visible is False
+    assert access_gate.decide(doc, tier="human").visible is True
+    rules = access_gate.default_rules()
+    rules["rules"]["license_prohibited"]["local"] = "allow"      # 契約などで許されたら表で変える
+    access_gate.set_rules_for_test(rules)
+    try:
+        assert access_gate.decide(doc, tier="local", locked=False).visible is True
+    finally:
+        access_gate.set_rules_for_test(None)

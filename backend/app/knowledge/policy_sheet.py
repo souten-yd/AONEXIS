@@ -212,20 +212,23 @@ USE: tuple[Row, ...] = (
 # 4. 資料の区分（class）。守る資料の関所（knowledge/access_gate）が読む。上から順・最初に当たった行が勝つ。
 #    事実: patent_idea（自分の案件・アイデアの印＝種類 idea / case、または入口が付けた own_case）・protected（上の PROTECT の結果）。
 ACCESS_CLASS: tuple[Row, ...] = (
+    ("k-license-prohibited", {"prohibited": True}, {"class": "license_prohibited"},
+     "ライセンスで AI の入力・利用全般が禁じられた資料（購入した規格など。standards_license.evaluate の結果＝ai_use=prohibited）は、手元の LLM にも出さず埋め込みも作らない。"
+     "人が画面で読むだけ（利用者 2026-12-20「ゲートウェイにて止めて良い」。後から契約などで許されたら、規則の表で変える）", "2026-12-20 利用者の決定の変更（規格の規約は AI への入力・利用全般を禁じる）"),
     ("k-patent-idea", {"patent_idea": True}, {"class": "patent_idea"},
      "自分の特許の案件・アイデアは、鍵のある会話のローカルだけが検索できる（鍵が無いと引けない）", "2026-12-20 利用者の決まり 4"),
     ("k-protected", {"protected": True}, {"class": "protected"},
      "守る資料（規格・local_only の本・ai_use が local_only / prohibited・他人の未公開の特許・守る資料集）はローカルが引ける。外部は引けない", "2026-12-20 利用者の決まり 1・2"),
     ("k-public", {}, {"class": "public"}, "守らない資料（一般・公開の特許・ニュースなど）", B_1129),
 )
-ACCESS_CLASSES = ("public", "protected", "patent_idea")
+ACCESS_CLASSES = ("public", "protected", "patent_idea", "license_prohibited")
 IDEA_KINDS = ("idea", "case")
 
 
-def access_class(*, protected: bool, patent_idea: bool) -> str:
+def access_class(*, protected: bool, patent_idea: bool, prohibited: bool = False) -> str:
     """資料の区分（public / protected / patent_idea）。表 ACCESS_CLASS を上から当てる（判定は表だけが決める）。"""
     out: dict[str, Any] = {}
-    _run(ACCESS_CLASS, {"protected": bool(protected), "patent_idea": bool(patent_idea)}, {}, out, [])
+    _run(ACCESS_CLASS, {"protected": bool(protected), "patent_idea": bool(patent_idea), "prohibited": bool(prohibited)}, {}, out, [])
     return str(out.get("class", "protected"))
 
 
