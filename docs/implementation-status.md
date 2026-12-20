@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-21 [共通][Mac] Mac の常駐から Homebrew の道具を使い、導入の案内を OS に合わせる（feat/mac-homebrew-tools）
+- 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。
+- launchd の常駐の PATH に /opt/homebrew/bin が無く、brew で入れた tmux が見えなかった。OS の窓口に `tool_dirs`・`extend_path()` を足し、Mac は起動のときに Homebrew の置き場を PATH の後ろへ足す（Linux は何もしない）。
+- 足りない道具の案内は窓口の `install_command()`（Mac は brew、Linux は apt）。Terminal と Remote Desktop の画面は API の値を出す。
+- 検証: Mac の写しで tmux の端末が作れること。Linux（推論 PC の一時フォルダ）で関係する試験 83 件に合格。
+
+## 2026-12-21 [共通] 改名の取りこぼしを直す（fix/aonexis-check）
+- 一括置換の境界の判定が日本語を文字に数え、「Control Deckが」や f 文字列の中の名前が旧名のまま残り、画面の試験が期待する文言とサーバーの文言が食い違っていた。画面と応答に出る文だけを直した（識別子・systemd の Description・利用者の言葉の引用はそのまま）。
+- 検証: Mac と Linux（推論 PC の一時フォルダ）で全体の試験。新しい失敗は 0 件（残る失敗は v0.443 でも同じ）。
+
 ## 2026-12-21 [共通][Linux][Mac] 名前を AONEXIS へ（feat/aonexis-name）
 - 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。
 - 変えたもの: 画面の題名・ログイン・PWA の名前・設定 `ui.app_name` の既定・README・AGENTS.md・現在の設計文書・画面と API の文言（日本語の文の中の製品名）・systemd の説明・Mac の導入の案内。GitHub のリポジトリ名（souten-yd/AONEXIS）。
