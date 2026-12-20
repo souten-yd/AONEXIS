@@ -230,6 +230,27 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **機能を足す・探すときは機能マップ（`docs/FEATURE-MAP.md`・ルートマップ画面の「機能」・`GET /api/v1/feature-map`）も見る**（2026-11-29 利用者「機能マップがあれば開発が効率的にならないか」）: 機能ごとに画面・API・backend のモジュール・試験・資料・ルートマップのルート・オプション機能がコードから結ばれている。**同じ仕事をするものが既にないか**をここで引いてから作る。新しい API・画面・ファイル・オプション機能を足したら `backend/app/feature_map.py` の `FEATURES`（どの機能の持ち物か）に書き、`./deck.sh feature-map` で作り直す（`--check`・dev-check が、どの機能にも属さないもの・同じパスを 2 機能が持つもの・古い分類・古い生成物を落とす。例外は `KNOWN_GAPS`、直ったら消す）。関数単位の地図は作らない。
 - **鍵は会話の 1 つ（`confidential_at`）で、効かせる関所は 5 つ**（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」）: 守る資料の検索（`knowledge/protection`）・LLM の行き先（ゲートウェイ・`runtime_provider.check_destination`）・外への HTTP（`web_collector/egress`）・本文の照合（`models_mgmt/content_guard`）・鍵と金庫の入口（`chat_persist` の confidential・フォーク）。一覧は `route_map.LOCK_GATES`（試験が `GUARDS`・`LOCK_GUARDS` と突き合わせる）。鍵の図は線ごとに鍵を付けず、この 5 つの要約で示す。新しい鍵の道を足すときは、関所を増やさず既存の関所へ集める。
 
+### 1 機能 1 経路（配線の統廃合の方針・利用者の承認 2026-12-20・必須）
+
+利用者（2026-12-20）「配線やコードを統廃合して整理整頓して。特に AI アシスタントや Nexarch と Noesis や knowledge 関連の配線がパッチワークなので、経路の地図を整理して方針を定めてから改修を進めて」。棚卸しと計画は利用者の手元（`~/ControlDeck-評価/配線の統廃合-20261220/`）。
+
+- **各機能の正の経路**（新しい機能はここを通す。別の道を作るときは、地図に理由を書いて利用者の了承を取る）:
+
+  | 機能 | 正の経路 |
+  |---|---|
+  | 知識の検索（AI アシスタント・Nexarch・特許・Deep Research・MCP） | `knowledge/unified_search`（Noesis・ニュース・並べ直しを含む）。`knowledge/context` は組み立て専用 |
+  | 資料の取り込みと判定 | `knowledge/intake`（入口）＋ `knowledge/policy_sheet`（判定の表は 1 枚） |
+  | LLM の呼び出し | ゲートウェイ＋`runtime_provider`（別の機械への振り分けは `node_router`） |
+  | モデルの一覧 | `workflows` の `build_model_choices`（用途ごとの割り当ての約束に合わせる） |
+  | 中断と再開・締め | 共通の再開の部品と `settle_orphans` |
+  | OpenCode の起動（AI アシスタント・OpenCode 画面・チーム） | `integrations/opencode/provider` の公開の関数 1 つ |
+  | 調査 | 軽い調べはチャットの道具、重い調査は `deep_research` |
+  | チームの状態の要約 | `commander/team_summary`（画面は値を読むだけ） |
+
+- **地図が正本**: 外へ出る道・LLM・知識・道具は、必ず地図に載せる。地図の外の道は `route-verify` と試験で不合格にする。
+- **使われない機能は測って畳む**: 本番で 0 件の機能は、効果を 1 回測り、効果が無ければ画面から外して 2 週間後にコードを消す。Noesis など別の正の経路が同じことを担う物は、測らずに退役してよい。消した機能は地図・機能マップ・文書からも消す。
+- **呼び続けない**: 画面の定期の読み直しは、変化を待つ形か、軽い要約の口にする（重い処理を走らせてから結果を削らない）。
+
 ## 誰が作るか: コード生成の部分は Claude、Patent はローカル LLM（必須）
 
 利用者の決まり（2026-11-22）。「ControlDeck 本体のコードを作成する部分の改修はクロードでメインでやってほしい。下働きとしてローカル LLM・DeepSeek（OpenRouter）・OpenCode の LLM を使ってよいが、計画はクロード。Patent の開発はローカル LLM でぜひ。コード生成のループの部分が最も根幹に関わるので、品質を落としたくない」。
