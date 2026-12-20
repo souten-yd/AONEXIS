@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 501 ファイル、5800 テスト（目的の未記入 7 ファイル）
+- backend: 501 ファイル、5804 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -501,6 +501,7 @@
 目的: 製品名 AONEXIS（旧 Ubuntu Control Deck）。 目的: 人の目に触れる名前は AONEXIS になり、識別子は旧名のまま残ること。 根拠: 2026-12-21 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。 対象: 画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。 評価: 識別子を変えると、旧名のまま動いている本番（推論 PC）の自動更新・常駐・画面の送信が壊れる。名前と識別子を別々に確かめる。
 
 - `test_people_see_the_new_name`
+- `test_old_default_names_in_existing_settings_read_as_the_new_name` — 推論 PC と Mac の config.yaml には、見本から写した旧名が書いてある。そのままだとログイン画面に旧名が残る。
 - `test_updates_reach_both_the_renamed_and_the_old_repository` — 本番の取得元は旧名のまま（GitHub が転送する）。新しい名前へ直しても更新を断らない。
 - `test_identifiers_keep_the_old_name` — Release のタグ・画面から API への合言葉は、本番の旧い版と話が通じるよう変えない。
 
@@ -4018,13 +4019,16 @@
 
 ### backend/tests/test_macos_service.py
 
-目的: macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
+目的: macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh, file:deploy/macos/build-app.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
 
 - `test_the_plist_keeps_arguments_and_comes_back_after_a_crash`
 - `test_unsafe_or_incomplete_requests_are_refused`
 - `test_a_periodic_job_is_not_kept_alive`
 - `test_large_logs_are_compressed_and_only_the_newest_generations_stay`
 - `test_the_installer_refuses_bad_options_before_touching_anything` — 取得・作成の前に止まる（HOME を空のフォルダへ向け、何も作られないことで確かめる）。
+- `test_the_app_builder_refuses_bad_options_before_writing`
+- `test_the_app_is_built_for_the_given_server_and_leaves_nothing_else` — 改名（2026-12-21 ControlDeck → AONEXIS）の前に作ったアプリは片付ける。同じ名前でも別の識別子の物には触れない。
+- `test_someone_elses_controldeck_app_is_left_alone`
 
 ### backend/tests/test_maintenance.py
 
@@ -10082,7 +10086,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 733・試験 6405・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 733・試験 6409・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 59 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

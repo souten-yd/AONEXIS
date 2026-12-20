@@ -42,6 +42,8 @@ git clone https://github.com/souten-yd/AONEXIS.git && cd AONEXIS
 
 **On a Mac (Apple silicon):** run `deploy/macos/install.sh` instead. It needs no administrator rights or Homebrew, keeps everything in
 `~/ControlDeck`, and starts at login through launchd. Run it again to update; `--uninstall` removes the launchd entries and keeps your data.
+If Xcode or the Command Line Tools are present, it also builds `~/ControlDeck/AONEXIS.app`: its own window plus a menu bar item to start, stop and
+restart the services. Quitting the app doesn't stop the server.
 Features that depend on Linux (systemd, AMD GPU tuning, fan control, `apt` packages) aren't available on macOS.
 
 ## 🗺️ The big picture
