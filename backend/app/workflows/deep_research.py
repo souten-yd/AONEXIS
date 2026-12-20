@@ -701,6 +701,7 @@ async def run_deep_research(
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
     progress: Progress | None = None,
     max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
+    explicit_search_limit: bool = False,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None, preserve_academic_only: bool = False,
     initial_sources: list[dict] | None = None,
@@ -753,7 +754,7 @@ async def run_deep_research(
     scale = None
     fetch_limit = 8
     read_depth = 1.0
-    if scale_mode:
+    if scale_mode and not explicit_search_limit:
         from app.workflows import research_scale
 
         scale = research_scale.decide(query, max_rounds, max_search_calls, max_sources)
@@ -767,7 +768,10 @@ async def run_deep_research(
     ledger = BudgetLedger(max_search_calls, verify=verify)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
-    if search_mode and not plan_override and "web" in (requested_source_types or ["web"]):
+    # Preview is only a planning hint, not an evidence source. Reserve the
+    # sole main-ledger unit for the actual collection if explicitly capped at 1.
+    if (search_mode and not plan_override and "web" in (requested_source_types or ["web"])
+            and not (explicit_search_limit and max_search_calls == 1)):
         # 段 2: 計画の前に下見の検索を 1 回（LLM は呼ばない・検索予算の「概観」から 1 件）
         emit("preview", "下見の検索で計画の手がかりを集める")
         if ledger.take("overview"):
@@ -842,6 +846,10 @@ async def run_deep_research(
         verify_time_budget_s = 60.0 * _rk.limits()["verify_minutes"]
         before_budget["verify_s"] = verify_time_budget_s
     budget_new = rbud.apply(final_style if compare_allowed else "survey", max_rounds, max_search_calls, max_sources, verify_time_budget_s)
+    if explicit_search_limit:
+        # Keep the per-invocation main-ledger ceiling, not a cap on provider
+        # requests or the separate intent/compare/dig/snowball stages.
+        budget_new["calls"] = min(budget_new["calls"], max_search_calls)
     if budget_new["changed"]:
         taken_preview = ledger.total_used
         max_rounds, max_search_calls, max_sources, verify_time_budget_s = budget_new["rounds"], budget_new["calls"], budget_new["sources"], budget_new["verify_s"]

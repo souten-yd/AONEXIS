@@ -337,6 +337,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             scale_mode=bool(await asyncio.to_thread(research_keys.flag, "dr_scale")) and not (body.max_rounds or body.max_search_calls),
             roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, role_notes=role_notes,
             max_rounds=max_rounds, max_search_calls=max_search_calls,
+            explicit_search_limit=body.max_search_calls > 0,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
             requested_source_types=requested_sources, preserve_academic_only=preserve_academic_only, llm_parallel=llm_parallel,

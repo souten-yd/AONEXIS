@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 491 ファイル、5738 テスト（目的の未記入 7 ファイル）
+- backend: 492 ファイル、5740 テスト（目的の未記入 7 ファイル）
 - E2E: 231 spec、604 テスト
 
 ## backend（backend/tests）
@@ -6259,6 +6259,13 @@
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 - `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
+### backend/tests/test_research_explicit_ledger.py
+
+目的: ワークフロー共通の Deep Research 検索予算の回帰試験。 目的: 指定した正の上限を調べ方の調整後も主台帳で守り、1 回なら下見でなく資料収集に使う。 評価: 検証の補完検索も台帳に記録し、1 予算単位が複数の提供元呼び出しを含み得ることを確認する。 対象: file:backend/app/workflows/chat_router.py, file:backend/app/workflows/deep_research.py 根拠: 2026-12-20、調べ方によって明示した主台帳上限が引き上げられることを再現。全提供元は模擬。
+
+- `test_workflow_explicit_main_ledger_cap`
+- `test_workflow_real_verification_spends_main_ledger_and_can_call_both_providers`
+
 ### backend/tests/test_research_forums.py
 
 目的: 調査の道具の新しい入口（Reddit の OAuth・Discourse 系のフォーラム・Stack Exchange）と、設定 → API キーの「調査」群のテスト （HTTP はすべてモック。外へは通信しない）。 目的と根拠: 2026-11-23 利用者「Reddit の API を登録するところを作って、入っていたらそれを使って検索できるように。XDA や他の技術的に有望な フォーラムも検索したい」。2026-11-22 の実測で Reddit の未認証の JSON・RSS は拒否された。守ること: キーがあれば OAuth を先に使いトークンを 使い回す・キーが無い／失敗なら今の経路へ・403 は「承認が要る可能性」と平易に言う・キーの値を応答・例外・ログ・監査に出さない・ ドメインは形だけ許す（localhost・IP は断る）・秘密の会話は外へ出ない・Stack Exchange は site 名に直してキーを付ける。
@@ -9964,7 +9971,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 722・試験 6342・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 438）
+- 試験ファイル 723・試験 6344・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 438）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10042,10 +10049,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 68 |
-| `llm-gateway` | 6 | 10 |
+| `llm-gateway` | 6 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 19 | 116 |
+| `models` | 19 | 117 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10062,7 +10069,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 64 |
+| `workflows` | 35 | 65 |
 
 試験の無い機能: `memory`
 

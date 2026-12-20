@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-20 Deep Research の明示上限を主検索台帳で守る（候補）
+- 利用者が正の検索上限を指定した場合、調べ方の調整後も主検索台帳の上限を超えない。1 回指定の場合は下見に使わず資料収集に回す。標準値・保護された資料の経路・外部通信の許可条件は変更しない。
+- 対象: 1 回の調査処理の主台帳（探索と検証）。事前の意図整理・比較・深掘り・引用たどりと HTTP 接続の回数、計画の確認・再開をまたいだ合算は別。実検索・本番・全体 CI は未検証。
+
 ## 2026-12-20 画面の機械検査 control_deck.ui_check を追加し、ui-verifier・Auto Advisor・Adversarial Review・調査/簡易検証/開発担当の子を廃止（feat/ui-check-tool）
 - 利用者「道具でわかるなら ui verifier は不要・無駄に時間がかかっているのは本当に無駄・GUI も DS で確認して修正できるはず」「評価を最優先で進め、無駄な機能を排除して」。言い直し: 撮影と機械で判定できる検査は LLM を使わない 1 回の道具で済ませ、親が結果の要約だけを読んで直す。子に頼む仕組みは、本番の記録（11/29〜12/20、棚卸し F-subagents）で効いていない物を畳む。
 - 作った物: `integrations/opencode/ui_check.py`（Python の Playwright・この PC の Chrome・新しい取得なし）と MCP の道具 `control_deck.ui_check`（agent_mcp）。入力は url/urls・widths・dark_widths・wait_for・steps（click/fill/press/wait）。手元（localhost/127.0.0.1/[::1]）だけ・本体のポートは断る・ページの外への要求は route で遮る。検査は横スクロール・はみ出し・押せる大きさ（指の幅で 44px 未満）・切れた文字・文字の重なり・console・失敗した要求・alt・ダークのコントラスト。返す本文は上位 5 件の要約、全件と画面写真は報告（kind ui_verify）。
