@@ -87,7 +87,8 @@ def _t(shard):
 def test_standard_exception_is_strict_and_standard_protection_is_unchanged():
     ok = {"shard": "standards", "sensitivity": "public", "ai_use": "allowed", "meta": _std_meta()}
     assert protection.is_public_us_gov_standard(ok) is True
-    assert protection.is_protected_doc(ok) is True      # 規格の分野は常に守る側のまま（例外は送る道だけ）
+    # 2026-12-20 利用者の決定: 米国政府の公開規格（FAA・DoD の配布 A）の既定は「公開」（資料の区分の表の行で変えられる）
+    assert protection.is_protected_doc(ok) is False
     for bad in ({**ok, "meta": _std_meta(distribution="B", publisher="dod")}, {**ok, "meta": _std_meta(instrument="purchase")}, {**ok, "meta": _std_meta(ai="local_only")},
                 {**ok, "meta": _std_meta(protected=True)}, {**ok, "meta": {}}, {**ok, "sensitivity": "confidential"}, {**ok, "ai_use": "local_only"}, {**ok, "shard": "general"}, {**ok, "meta": "{broken"}):
         assert protection.is_public_us_gov_standard(bad) is False

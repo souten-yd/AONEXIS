@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-20 資料の区分の行ごとに「取得の処理」と「保護の方針」を設定できるように（feat/access-categories・続き）
+- 利用者「規格は初期設定を適切に。データ取得処理と保護方針を設定で変えられるように。本や特許も部類ごとに詳細設定を制限なく」。区分は詳しい値の雛形（presets＝取得の処理・既存の rules/purposes＝保護の方針）、行の `processing`・`protection` が項目ごとに上書き。画面は行を開くと 6 つの取得の処理と、呼び手 × 用途の表。「カスタム」の印・行ごとに既定へ戻す・緩める変更は確認（409）・監査は変わった項目だけ。
+- 使い道の表（`policy_sheet.USE`）を廃止し、`access_gate.use_for` が行の設定から決める（二重の表なし。旧 USE の写しは `tests/old_policy_sheet_reference.py`＝試験専用）。既定の行は 20 行（docs/PROTECTED-KNOWLEDGE-ROUTES.md）。規格以外は、事実の全組み合わせ（約 4.6 万通り）と legacy の読み替えで旧 USE と同じ結果（試験）。
+- 配線: 取り込み（`intake.admit` の `Admission.use`・本文の保存・埋め込み・全文検索 `store.add_document(fts=)`）・手元の VLM・Noesis の移行（`noesis_sync_off`）・検索・書き出し。route-verify に `USE` の表が policy_sheet へ戻らない検査と、`use_for`・`processing_of`・`effective_*` を関所の外で呼ばない検査。
+- 規格の初期値の変更（本番の規格 11 件＝判定が allowed への影響）: 米国政府の公開規格（FAA・DoD。判定が allowed・保存可）は「守る資料」から「公開」へ。外部のモデル（MCP・クラウドの LLM）にも出る・クラウドの LLM へ渡せる・書き出せる・Noesis の公開の分野へ同期できる（今までは手元の LLM だけ）。購入・不明・期限切れは今までどおり AI 利用不可。AI 利用可だが米国政府でない規格は守る資料のまま。元に戻すには、設定の「公開の規格」の行を「守る資料」にする。
+- 確かめていないこと: 本番での通し。K2（`intake.KIND_RULES`・`protected_for` の判定シートへの一本化）は未着手のまま。取得の処理の上書きは、取り込みの時点の段（保存・埋め込み・全文検索）には新しい取り込みから、VLM・Noesis 移行・検索・書き出しには保存後すぐ効く（既存の文書の埋め込み・索引は作り直さない）。patent-screen-private（案件の印のある特許の画面の文献）で ai_use が local_only のものは、旧判定では手元の VLM 可だったが、既定では切（行で変えられる）。
+
 ## 2026-12-20 Nexarch の全ての制御を AI アシスタントで（feat/nexarch-in-assistant）
 - 利用者「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。基本は AI アシスタントで始めたらそこと同期」。調査は E（Nexarch と AI アシスタントの操作・知らせの洗い出し）。正本は teams.json のまま、画面・道具・カードが同じ関数を呼ぶ（新しい経路は作らない）。
 - 会話のカード（`ConversationTeams.tsx`）: 再開・取り込み（2 段の確認）・閉じる（2 段）・止まった仕事のやり直し/外す を追加。終わったチームでも取り込み・閉じるができる。閉じた状態は 2 行（名前・札・最新の 1 行）。読み取りは一覧の要約（`?summary=true`・ETag/304。待ちがあれば 8 秒・無ければ 20 秒）。要約の `room` に conversation_id・last・summary・can_land・draft を足した。

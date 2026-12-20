@@ -87,11 +87,17 @@ class Admission:
     kind: str = "document"
     sensitivity: str | None = None
     policy: dict | None = None
+    use: dict | None = None            # 資料の区分の表（行ごとの設定）が決めた使い道（access_gate.use_for。取得の処理の入切）
 
     @property
     def embed_allowed(self) -> bool:
-        """埋め込み・図表の説明など AI 処理をしてよいか（本文を保存する文書で、利用が禁止でないとき）。後の段はこれを読む。"""
-        return bool(self.store_fulltext and self.ai_use in ("local_only", "allowed"))
+        """埋め込み・図表の説明など AI 処理をしてよいか（本文を保存する文書で、利用が禁止でなく、資料の区分の表で埋め込みが入のとき）。後の段はこれを読む。"""
+        return bool(self.store_fulltext and self.ai_use in ("local_only", "allowed") and (self.use is None or self.use["embed"]))
+
+    @property
+    def fts_allowed(self) -> bool:
+        """全文検索の索引へ入れてよいか（資料の区分の表の「全文検索に入れる」）。"""
+        return bool(self.use is None or self.use["fts"])
 
 
 def protected_for(shard: str, sensitivity: str, ai_use: str) -> bool:
@@ -223,7 +229,8 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
         from app.knowledge import policy_sheet
 
         # 規格以外の本文の保存の可否は判定シートの事実（種類・書誌だけか）から決める（新しい種類の行は表へ足す）
-        store_fulltext = policy_sheet.decide(policy_sheet.Facts(kind=kind, shard=ref.shard,
+        store_fulltext = policy_sheet.decide(policy_sheet.Facts(kind=kind, shard=ref.shard, collection=collection,
+                                                                collection_kind=ref.kind, collection_sensitivity=ref.sensitivity,
                                                                 bibliography_only=bibliography_only)).store_fulltext
     if public:
         sensitivity, allow_public = "public", True
@@ -236,8 +243,16 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
         policy["patent_idea"] = True      # 自分の案件・アイデアの印。資料の区分（access_gate.classify）が読む。公開は不可（機密のまま）
         if public:
             raise store.KnowledgeError("自分の案件・アイデアの資料は公開にできません")
+    # 使い道は資料の区分の表（行ごとの取得の処理）が決める。保存しない設定の行は本文を持たない
+    from app.knowledge import access_gate
+
+    use = access_gate.use_for({"shard": ref.shard, "kind": kind, "collection": collection, "sensitivity": level, "ai_use": ai_use,
+                               "protected": policy["protected"], "patent_idea": bool(policy.get("patent_idea")),
+                               "store_fulltext": store_fulltext, "us_gov_open": us_public, "noncommercial_open": False, "bound": False,
+                               "collection_kind": ref.kind, "collection_sensitivity": ref.sensitivity})
+    store_fulltext = policy["store_fulltext"] = bool(use["store_fulltext"])
     return Admission(collection=collection, shard=ref.shard, store_fulltext=store_fulltext, ai_use=ai_use,
-                     meta={**meta, "policy": policy}, decision=decision, kind=kind, sensitivity=level, policy=policy)
+                     meta={**meta, "policy": policy}, decision=decision, kind=kind, sensitivity=level, policy=policy, use=use)
 
 
 def create_collection(name: str, *, policy_kind: str = "document", **kwargs) -> store.CollectionRef:
@@ -274,7 +289,8 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
     record = {**(stages or {}), "policy_ver": int(admission.policy.get("v", POLICY_VERSION)),
               "embed_model": str(kwargs.get("model") or "") if embedded else ""}
     out = store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
-                             meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
+                             meta=merged or None, body=body if admission.store_fulltext else None, stages=record,
+                             fts=admission.fts_allowed, **kwargs)
     try:      # 検索の索引は取り込みの後段で差分を更新する（検索のときに重い処理をしない）
         from app.knowledge import search_index
 

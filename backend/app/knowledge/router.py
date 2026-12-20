@@ -898,6 +898,8 @@ class AccessCategory(BaseModel):
     id: str = Field(max_length=60)
     label: str = Field(default="", max_length=200)
     when: dict = Field(default_factory=dict)
+    processing: dict = Field(default_factory=dict)        # 取得の処理（区分の雛形を項目ごとに上書き）
+    protection: dict = Field(default_factory=dict)        # 保護の方針（用途 → 呼び手 → 扱い を項目ごとに上書き）
     class_: str = Field(alias="class", max_length=40)
     why: str = Field(default="", max_length=600)
     basis: str = Field(default="", max_length=600)
@@ -930,7 +932,7 @@ def put_access_rules(body: AccessRulesBody, user: User = MANAGE, db=Depends(get_
     except access_gate.AccessRulesError as exc:
         raise HTTPException(status_code=422, detail={"message": "表が検査に通りません", "problems": exc.problems}) from exc
     except access_gate.NeedConfirmation as exc:
-        raise HTTPException(status_code=409, detail={"message": "AI 利用不可の資料の扱いを緩める変更です。確かめてから保存してください",
+        raise HTTPException(status_code=409, detail={"message": "守る資料・AI 利用不可の扱いを緩める変更です。理由を確かめてから保存してください",
                                                      "need_confirmation": True, "reasons": exc.reasons}) from exc
 
 

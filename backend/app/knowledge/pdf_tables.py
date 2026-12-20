@@ -207,6 +207,8 @@ def vlm_permitted(admission, meta: dict | None = None) -> bool:
     meta は取り込みの呼び出し元の meta（license_input を含む。入口の meta には判定結果しか無いので、米国政府の例外の確認に使う）。"""
     if not admission.store_fulltext:
         return False
+    if admission.use is not None and not admission.use["local_vlm"]:      # 資料の区分の表の「手元の VLM で図表を読む」が切の行
+        return False
     if admission.ai_use == "local_only":
         return True
     policy = admission.policy or {}
@@ -222,6 +224,10 @@ def vlm_permitted_doc(doc: dict) -> bool:
     方針（meta.policy）の無い古い文書は読み替えず断る（安全側）。"""
     policy = (doc.get("meta") or {}).get("policy")
     if not isinstance(policy, dict) or policy.get("store_fulltext") is not True:
+        return False
+    from app.knowledge import access_gate
+
+    if not access_gate.processing_of(doc)["local_vlm"]:      # 資料の区分の表の「手元の VLM で図表を読む」が切の行
         return False
     if doc.get("ai_use") == "local_only":
         return True                      # 手元の VLM だけ（vlm_ask が行き先を保証する）

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 485 ファイル、5663 テスト（目的の未記入 7 ファイル）
-- E2E: 229 spec、597 テスト
+- backend: 485 ファイル、5672 テスト（目的の未記入 7 ファイル）
+- E2E: 229 spec、598 テスト
 
 ## backend（backend/tests）
 
@@ -41,6 +41,13 @@
 - `test_access_rules_api_requires_admin_validates_confirms_and_audits`
 - `test_route_verify_categories_check_passes_and_catches_a_stray_reader` — route-verify の knowledge-gate:categories が、今の木で合格し、関所の外が表を読む・判定の部品を呼ぶ木では不合格になる。
 - `test_export_refusal_is_decided_by_the_category_table_and_export_purpose` — 書き出しの可否は、資料集の中の文書の区分（表）× 用途 export の表で決まる（collection_has_protected_docs）。
+- `test_standards_initial_values_follow_the_license_verdict` — 規格の初期値: 購入・不明・期限切れ＝AI 利用不可（埋め込み・LLM・VLM・Noesis・書き出しなし）／米国政府の公開規格＝公開で全部可。
+- `test_registered_standards_are_classified_by_the_default_table` — 実際に登録した規格: 購入＝license_prohibited・米国政府の公開規格＝public（外部のモデルにも出る）。
+- `test_row_processing_overrides_take_effect_in_intake_and_later_stages` — 行の「取得の処理」の上書きが、取り込み（保存・埋め込み・全文検索）と後の段（手元の VLM・Noesis への同期）に効く。区分は雛形。
+- `test_row_protection_overrides_take_effect_in_search_and_export` — 行の「保護の方針」（呼び手 × 用途の上書き）が、検索（外部・手元）と書き出しに効く。区分の雛形はそのまま。
+- `test_class_is_a_preset_and_row_overrides_win_item_by_item`
+- `test_default_table_keeps_todays_use_decisions_except_standards` — 使い道（保存・埋め込み・手元の LLM／VLM・クラウド・Noesis・書き出し）の既定は、使い道の表（旧 USE）を取り除く前と、規格以外の全組み合わせで同じ。
+- `test_loosening_overrides_need_confirmation_and_are_audited`
 
 ### backend/tests/test_access_management.py
 
@@ -4308,6 +4315,8 @@
 - `test_internal_generation_goes_through_gateway_for_node_only`
 - `test_api_toggle_validates_audits_and_lists`
 - `test_addon_ai_goes_to_hand_node_with_provenance_and_waits_503_when_gaming`
+- `test_addon_can_name_a_model_only_a_hand_node_has` — 目的: この PC に登録が無く、手元のノードだけが持つモデル（ゲーム PC の Radiance 版）を Add-on が alias で選べ、
+- `test_addon_cannot_name_a_model_of_a_non_hand_node`
 
 ### backend/tests/test_model_paths_bounds.py
 
@@ -8742,6 +8751,7 @@
 
 - 資料の区分: 選んで保存・確認・既定へ戻す（${width}px）
 - 資料の区分: エキスパートでは条件・順番・行の追加が出て、足した行を保存できる
+- 資料の区分: 行を開いて取得の処理と保護の方針を変える・カスタムの印・行ごとに既定へ戻す・緩める変更は確認（${width}px）
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -9842,7 +9852,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 714・試験 6260・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 436）
+- 試験ファイル 714・試験 6270・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 53 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

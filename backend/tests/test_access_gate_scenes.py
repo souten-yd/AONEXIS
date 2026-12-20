@@ -340,7 +340,8 @@ def test_default_categories_end_with_catch_all_and_use_known_facts():
 
 def test_default_concrete_categories_equal_the_old_four_way_rule_for_every_fact_combination():
     """既定の細かいカテゴリの行は、表にする前の判定（禁止→案件→守る→公開）と、事実のすべての組み合わせで同じ区分を返す。
-    根拠: 2026-12-20 司令塔「既定の値は今と同じ判定になるように」。行を足し・分けても、既定の動きを変えない。"""
+    根拠: 2026-12-20 司令塔「既定の値は今と同じ判定になるように」。行を足し・分けても、既定の動きを変えない。
+    規格の分野だけは意図して変えた（公開の規格＝米国政府の著作物は公開、購入・不明・期限切れは AI 利用不可）ので別の試験で確かめる。"""
     import itertools
 
     from app.knowledge import access_gate
@@ -348,10 +349,11 @@ def test_default_concrete_categories_equal_the_old_four_way_rule_for_every_fact_
     cats = access_gate.default_categories()
     n = 0
     for shard, kind, coll, sens, ai, prot, idea in itertools.product(
-            ("general", "patents", "standards", "news", ""), ("", "idea", "case", "book", "patent_literature"),
+            ("general", "patents", "news", ""), ("", "idea", "case", "book", "patent_literature"),
             ("patent-literature", "books", "x"), ("public", "confidential"), ("allowed", "local_only", "prohibited"),
             (True, False), (True, False)):
-        facts = {"shard": shard, "kind": kind, "collection": coll, "sensitivity": sens, "ai_use": ai, "protected": prot, "patent_idea": idea}
+        facts = {"shard": shard, "kind": kind, "collection": coll, "sensitivity": sens, "ai_use": ai, "protected": prot, "patent_idea": idea,
+                 "store_fulltext": True, "us_gov_open": False, "noncommercial_open": False, "bound": False, "collection_kind": "", "collection_sensitivity": ""}
         old = "license_prohibited" if ai == "prohibited" else "patent_idea" if (idea or kind in ("idea", "case")) else "protected" if prot else "public"
         got = access_gate.match_category(facts, cats)
         # 種類が idea / case のとき patent_idea の事実も真になる（入口の方針が同じ）。facts_of と同じ前提で比べる
@@ -359,7 +361,7 @@ def test_default_concrete_categories_equal_the_old_four_way_rule_for_every_fact_
             facts["patent_idea"] = True
         assert got is not None and got["class"] == old, (facts, got and got["id"], old)
         n += 1
-    assert n == 5 * 5 * 3 * 2 * 3 * 2 * 2
+    assert n == 4 * 5 * 3 * 2 * 3 * 2 * 2
 
 
 def test_changing_a_category_row_changes_class_and_search(corpus):
@@ -440,9 +442,9 @@ def test_access_rules_api_requires_admin_validates_confirms_and_audits(corpus, a
     assert c.get("/api/v1/knowledge/access-rules").status_code == 200
     rep = c.get("/api/v1/knowledge/access-rules").json()
     by_id = {r["id"]: r["count"] for r in rep["categories"]}
-    assert by_id["license-prohibited"] == 1 and by_id["own-idea-case"] == 1 and by_id["standards-allowed"] == 1 and by_id["books-local-only"] == 1
+    assert by_id["license-prohibited"] == 1 and by_id["own-idea-case"] == 1 and by_id["standards-allowed-other"] == 1 and by_id["books-local-only"] == 1
     assert by_id["patents-private-other"] == 1 and by_id["general-public"] == 1 and by_id["news"] == 0 and by_id["public"] == 0      # 件数 0 の行も出る
-    assert sum(by_id.values()) == 6 and rep["total"] == 6 and len(rep["categories"]) == 14
+    assert sum(by_id.values()) == 6 and rep["total"] == 6 and len(rep["categories"]) == 20
     assert [x["id"] for x in rep["classes"]] == ["public", "protected", "patent_idea", "license_prohibited"] and rep["override"] is False
     assert [x["label"] for x in rep["classes"]] == ["公開", "守る資料", "自分の案件", "AI 利用不可"] and all(x["hint"] for x in rep["classes"])
 
@@ -457,7 +459,7 @@ def test_access_rules_api_requires_admin_validates_confirms_and_audits(corpus, a
         # 守る資料の本を公開にする（AI 利用不可は緩めない）→ 通る・件数が動く・監査
         moved = [{**r} for r in cats]
         moved.insert(0, {"id": "books-open", "label": "本", "when": {"collection": "books", "ai_use": "local_only"}, "class": "patent_idea"})
-        assert len(moved) == 15
+        assert len(moved) == 21
         ok = put(moved)
         assert ok.status_code == 200, ok.text
         assert {r["id"]: r["count"] for r in ok.json()["categories"]}["books-open"] == 1 and ok.json()["override"] is True
@@ -521,3 +523,203 @@ def test_export_refusal_is_decided_by_the_category_table_and_export_purpose(corp
         assert access_gate.collection_has_protected_docs(store.find_collection("books")) is False
     finally:
         access_gate.set_rules_for_test(None)
+
+
+# ---- 行ごとの詳細設定（取得の処理と保護の方針）。区分は雛形、行が項目ごとに上書きする（2026-12-20） ----
+
+def _table_with(*rows):
+    """既定の表の先頭へ行を足した規則の表（set_rules_for_test へ渡す）。"""
+    from app.knowledge import access_gate
+
+    table = access_gate.default_rules()
+    table["categories"] = list(rows) + table["categories"]
+    return table
+
+
+def _row(id, when, cls="public", processing=None, protection=None):
+    return {"id": id, "label": id, "when": when, "class": cls, "processing": processing or {}, "protection": protection or {}, "why": "試験", "basis": ""}
+
+
+def test_standards_initial_values_follow_the_license_verdict(corpus):
+    """規格の初期値: 購入・不明・期限切れ＝AI 利用不可（埋め込み・LLM・VLM・Noesis・書き出しなし）／米国政府の公開規格＝公開で全部可。
+    根拠: 2026-12-20 利用者「規格については初期設定を適切なものとし」。docs/standards-license-policy.md・standards_license.evaluate の判定。"""
+    from app.knowledge import policy_sheet as ps, standards_license as sl
+
+    def decide(lic):
+        return ps.decide(ps.Facts(kind="standard", shard="standards", collection_sensitivity="confidential", license=lic))
+
+    for name, lic in {"購入": sl.LicenseRecord("ISO 9001:2015", "purchase"), "不明": sl.LicenseRecord("X", "unknown"),
+                      "期限切れ": sl.LicenseRecord("IEC 61000", "organisation_contract", reviewer="r", reviewed_on="2020-01-01", permission_ref="p",
+                                                 storage="shared_server", ai_use="allowed")}.items():
+        d = decide(lic)
+        assert d.ai_use == "prohibited", name
+        assert (d.embed, d.local_llm, d.local_vlm, d.cloud_llm, d.noesis_sync, d.noesis_query, d.export) == (False, False, False, "no", "no", False, False), name
+    gov = decide(sl.LicenseRecord("AC 25.1309-1B", "us_gov_public"))
+    assert (gov.ai_use, gov.sensitivity, gov.protected, gov.store_fulltext) == ("allowed", "public", False, True)
+    assert (gov.embed, gov.local_llm, gov.local_vlm, gov.cloud_llm, gov.noesis_sync, gov.noesis_query, gov.export) == (True, True, True, "yes", "public", True, True)
+
+
+def test_registered_standards_are_classified_by_the_default_table(corpus):
+    """実際に登録した規格: 購入＝license_prohibited・米国政府の公開規格＝public（外部のモデルにも出る）。"""
+    import asyncio
+
+    from app.knowledge import access_gate, standards, store
+
+    standards.ensure_collection()
+    asyncio.run(standards.register(designation="ISO 26262-6:2018", title="functional safety", instrument="purchase", text="購入の本文 " + WORD))
+    asyncio.run(standards.register(designation="AC 20-115D", title="Airborne Software", instrument="us_gov_public", text="公開の規格の本文 " + WORD * 40))
+    conn = store.connect("standards")
+    rows = {r["ext_id"] or r["title"]: dict(r) for r in conn.execute("SELECT d.*, c.name AS collection FROM documents d JOIN collections c ON c.id=d.collection_id")}
+    by_title = {r["title"]: {**r, "shard": "standards"} for r in rows.values()}
+    classes = {t: access_gate.classify(d) for t, d in by_title.items() if "ISO 26262" in t or "AC 20-115D" in t or "Airborne" in t or "functional" in t}
+    assert sorted(classes.values()) == ["license_prohibited", "public"], classes
+    gov = next(d for t, d in by_title.items() if classes.get(t) == "public")
+    assert access_gate.decide(gov, tier="external", locked=False).visible is True
+    assert access_gate.processing_of(gov)["noesis_sync"] == "public"
+
+
+def test_row_processing_overrides_take_effect_in_intake_and_later_stages(corpus):
+    """行の「取得の処理」の上書きが、取り込み（保存・埋め込み・全文検索）と後の段（手元の VLM・Noesis への同期）に効く。区分は雛形。"""
+    from app.knowledge import access_gate, intake, noesis_migrate, pdf_tables, store
+
+    for name in ("p-default", "p-nostore", "p-noembed", "p-nofts", "p-novlm", "p-nosync"):
+        store.create_collection(name, shard="general", sensitivity="public")
+    table = _table_with(
+        _row("t-nostore", {"collection": "p-nostore"}, processing={"store_fulltext": False}),
+        _row("t-noembed", {"collection": "p-noembed"}, processing={"embed": False}),
+        _row("t-nofts", {"collection": "p-nofts"}, processing={"fts": False}),
+        _row("t-novlm", {"collection": "p-novlm"}, processing={"local_vlm": False}),
+        _row("t-nosync", {"collection": "p-nosync"}, processing={"noesis_sync": "no"}))
+    access_gate.set_rules_for_test(table)
+    try:
+        base = intake.admit("p-default")
+        assert base.store_fulltext and base.embed_allowed and base.fts_allowed and pdf_tables.vlm_permitted(base)
+        assert intake.admit("p-nostore").store_fulltext is False and intake.admit("p-nostore").embed_allowed is False
+        assert intake.admit("p-noembed").embed_allowed is False and intake.admit("p-noembed").store_fulltext is True
+        assert pdf_tables.vlm_permitted(intake.admit("p-novlm")) is False
+        no_fts = intake.admit("p-nofts")
+        assert no_fts.fts_allowed is False
+        before = store.connect("general").execute("SELECT count(*) FROM chunks_fts").fetchone()[0]
+        intake.write(no_fts, [store.NewChunk("全文検索に入れない断片")], title="索引なし")
+        intake.write(base, [store.NewChunk("全文検索に入れる断片")], title="索引あり")
+        assert store.connect("general").execute("SELECT count(*) FROM chunks_fts").fetchone()[0] == before + 1
+        row = {"ckind": "general", "sensitivity": "public", "ai_use": "allowed", "meta": "{}", "cname": "p-nosync", "csens": "public"}
+        assert noesis_migrate.classify({**row, "cname": "p-default"}) is None
+        assert noesis_migrate.classify(row) == "noesis_sync_off"
+    finally:
+        access_gate.set_rules_for_test(None)
+
+
+def test_row_protection_overrides_take_effect_in_search_and_export(corpus):
+    """行の「保護の方針」（呼び手 × 用途の上書き）が、検索（外部・手元）と書き出しに効く。区分の雛形はそのまま。"""
+    from app.knowledge import access_gate, store
+
+    table = _table_with(
+        _row("t-book-external-ok", {"collection": "books"}, "protected", protection={"llm_context": {"external": "allow"}}),
+        _row("t-std-local-deny", {"collection": "std"}, "protected", protection={"llm_context": {"local": "deny"}}),
+        _row("t-pub-no-export", {"collection": "pub"}, "public", protection={"export": {"external": "deny"}}))
+    access_gate.set_rules_for_test(table)
+    try:
+        assert "book" in _names(corpus, _search("cloud")) and "standard" not in _names(corpus, _search("local", locked=True))
+        assert "standard" in _names(corpus, _search("human"))
+        assert access_gate.collection_has_protected_docs(store.find_collection("pub")) is True
+    finally:
+        access_gate.set_rules_for_test(None)
+    assert "book" not in _names(corpus, _search("cloud")) and "standard" in _names(corpus, _search("local", locked=True))
+    assert access_gate.collection_has_protected_docs(store.find_collection("pub")) is False
+
+
+def test_class_is_a_preset_and_row_overrides_win_item_by_item():
+    from app.knowledge import access_gate
+
+    plain = {"processing": {}}
+    assert access_gate.effective_processing(plain, "license_prohibited")["embed"] is False
+    assert access_gate.effective_processing(plain, "public")["embed"] is True
+    assert access_gate.effective_processing({"processing": {"embed": True}}, "license_prohibited") == {
+        **access_gate.presets()["license_prohibited"], "embed": True}
+    assert access_gate.effective_action("protected", "external", "llm_context", {"protection": {"llm_context": {"external": "allow"}}}) == "allow"
+    assert access_gate.effective_action("protected", "local", "llm_context", {"protection": {"llm_context": {"external": "allow"}}}) == "allow_and_lock"
+    problems = access_gate.validate_categories([_row("a", {}, processing={"embed": "yes", "zzz": True}, protection={"llm_context": {"mars": "allow"}, "nope": {}})])[1]
+    assert len(problems) >= 4
+
+
+def test_default_table_keeps_todays_use_decisions_except_standards():
+    """使い道（保存・埋め込み・手元の LLM／VLM・クラウド・Noesis・書き出し）の既定は、使い道の表（旧 USE）を取り除く前と、規格以外の全組み合わせで同じ。
+    旧 policy_sheet の凍結した写し（tests/old_policy_sheet_reference.py）と、事実の全組み合わせで突き合わせる。"""
+    import itertools
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import old_policy_sheet_reference as old
+
+    from app.knowledge import policy_sheet as new
+
+    fields = ("embed", "local_vlm", "local_llm", "cloud_llm", "noesis_sync", "noesis_query", "export", "protected", "store_fulltext", "sensitivity", "ai_use")
+    n = 0
+    for kind, shard, csens, ckind, rs, rai, nc, bo, bt in itertools.product(
+            ("document", "patent_literature", "news", "public_source", "conversation", "research", "web_source", "idea", "case", "book", "paper",
+             "public_domain", "attachment"),
+            ("general", "patents", "news"), ("public", "confidential"), ("", "conversation"), (None, "public"), (None, "local_only"),
+            (False, True), (False, True), ("", "x")):
+        kw = dict(kind=kind, shard=shard, collection_sensitivity=csens, collection_kind=ckind, requested_sensitivity=rs, requested_ai_use=rai,
+                  noncommercial_open=nc, bibliography_only=bo, bound_to=bt)
+        try:
+            a, b = new.decide(new.Facts(**kw)), old.decide(old.Facts(**kw))
+        except ValueError:
+            continue
+        for f in fields:
+            assert getattr(a, f) == getattr(b, f), (f, kw, getattr(a, f), getattr(b, f))
+        n += 1
+    assert n > 1500
+    # 古い文書（方針なし）を列から読み替える legacy も同じ
+    for shard, sens, ai in itertools.product(("general", "patents", "news", "standards", ""), ("public", "confidential"), ("allowed", "local_only", "prohibited")):
+        doc = {"shard": shard, "sensitivity": sens, "ai_use": ai}
+        a, b = new.read(doc), old.read(doc)
+        if shard == "standards":
+            continue
+        for f in ("embed", "local_llm", "cloud_llm", "noesis_query", "export", "protected"):
+            assert a[f] == b[f], (f, doc)
+
+
+def test_loosening_overrides_need_confirmation_and_are_audited(corpus, admin_client):
+    from app.database import SessionLocal
+    from app.knowledge import access_gate
+    from app.models import AuditLog
+    from tests.conftest import CSRF_HEADERS
+
+    c = admin_client
+    rep = c.get("/api/v1/knowledge/access-rules").json()
+    assert all(r["custom"] is False for r in rep["categories"]) and rep["presets"]["public"]["processing"]["embed"] is True
+    assert rep["presets"]["protected"]["protection"]["llm_context"]["external"] == "deny"
+    assert [k["id"] for k in rep["processing_keys"]] == ["store_fulltext", "fts", "embed", "local_vlm", "noesis_sync", "noesis_query"]
+
+    def put(rows, **kw):
+        return c.put("/api/v1/knowledge/access-rules", json={"categories": rows, **kw}, headers=CSRF_HEADERS)
+
+    def edit(rows, rid, **changes):
+        return [{**r, **changes} if r["id"] == rid else r for r in rows]
+
+    cats = rep["categories"]
+    try:
+        # 緩める上書き（守る資料を外部へ出す・AI 利用不可の埋め込みを入に・守る資料を Noesis へ）は理由つきの確認が要る
+        for rid, change in (("books-local-only", {"protection": {"llm_context": {"external": "allow"}}}),
+                            ("license-prohibited", {"processing": {"embed": True}}),
+                            ("books-local-only", {"processing": {"noesis_sync": "vault"}})):
+            r = put(edit(cats, rid, **change))
+            assert r.status_code == 409 and r.json()["detail"]["reasons"], (rid, change, r.text)
+        assert not access_gate.override_path().exists()
+        # 締める上書き（取得の処理を切る）は確認なしで通る・custom の印・監査に変わった項目
+        ok = put(edit(cats, "general-public", processing={"embed": False, "fts": False}))
+        assert ok.status_code == 200, ok.text
+        assert {r["id"]: r["custom"] for r in ok.json()["categories"]}["general-public"] is True
+        with SessionLocal() as db:
+            row = db.query(AuditLog).filter(AuditLog.action == "knowledge.access_rules.change").order_by(AuditLog.id.desc()).first()
+        assert "categories.general-public.processing.embed: None->False" in str(row.__dict__)
+        # 確認つきなら緩められる（止めはしない）
+        assert put(edit(cats, "books-local-only", protection={"llm_context": {"external": "allow"}}), confirm_license_downgrade=True).status_code == 200
+        assert put(edit(cats, "general-public", processing={"embed": "yes"})).status_code == 422
+        assert put(edit(cats, "general-public", protection={"llm_context": {"external": "maybe"}})).status_code == 422
+    finally:
+        c.delete("/api/v1/knowledge/access-rules", headers=CSRF_HEADERS)
+        access_gate.reload()

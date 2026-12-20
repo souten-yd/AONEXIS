@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。 categories は資料がどの区分に当たるかの表（上から当てて最初に当たった行が勝つ。最後は条件なしの行）。when の事実: shard（分野）・kind（種類）・collection（資料集）・sensitivity・ai_use・protected・patent_idea。値は 1 つか配列（どれか）か {\"not\": 値}。",
+  "_comment": "守る資料の関所の規則の表（既定）。資料の区分 × 呼び手の区分 → allow / allow_and_lock / require_lock / deny。変えるときは data/knowledge/access_rules.json に同じ形で書く（あれば優先。起動時に検査し、知らない値・欠けた列は既定へ戻して警告）。purposes は用途ごとの上書き（inherit は rules をそのまま使う）。 license_prohibited は購入した規格など、ライセンスで AI の入力・利用全般が禁じられた資料（ローカルにも出さない・埋め込みも作らない。2026-12-20）。 categories は資料がどの区分に当たるかの表（上から当てて最初に当たった行が勝つ。最後は条件なしの行）。when の事実: shard（分野）・kind（種類）・collection（資料集）・sensitivity・ai_use・protected・patent_idea。値は 1 つか配列（どれか）か {\"not\": 値}。 presets は区分ごとの『取得の処理』の雛形（store_fulltext 本文を保存・fts 全文検索へ入れる・embed 埋め込みを作る・local_vlm 手元の VLM で図表を読む・noesis_sync Noesis へ同期する範囲 no/auto/public/vault・noesis_query）。行の processing は雛形を項目ごとに上書き、行の protection は rules・purposes（呼び手×用途）を項目ごとに上書きする。事実に store_fulltext・us_gov_open・noncommercial_open・bound・collection_kind・collection_sensitivity も使える。",
   "rules": {
     "public": {
       "human": "allow",
@@ -23,16 +23,52 @@
       "external": "deny"
     }
   },
+  "presets": {
+    "public": {
+      "store_fulltext": true,
+      "fts": true,
+      "embed": true,
+      "local_vlm": true,
+      "noesis_sync": "auto",
+      "noesis_query": true
+    },
+    "protected": {
+      "store_fulltext": true,
+      "fts": true,
+      "embed": true,
+      "local_vlm": false,
+      "noesis_sync": "no",
+      "noesis_query": false
+    },
+    "patent_idea": {
+      "store_fulltext": true,
+      "fts": true,
+      "embed": true,
+      "local_vlm": false,
+      "noesis_sync": "no",
+      "noesis_query": false
+    },
+    "license_prohibited": {
+      "store_fulltext": true,
+      "fts": true,
+      "embed": false,
+      "local_vlm": false,
+      "noesis_sync": "no",
+      "noesis_query": false
+    }
+  },
   "categories": [
     {
       "id": "license-prohibited",
-      "label": "ライセンスで AI 利用が禁じられた資料（購入した規格など）",
+      "label": "購入した規格・ライセンスで AI 利用が禁じられた資料（確認の期限切れ・不明を含む）",
       "when": {
         "ai_use": "prohibited"
       },
       "class": "license_prohibited",
-      "why": "規格の規約は AI への入力・利用全般を禁じる（規格のライセンスの判定の結果 ai_use=prohibited、または資料ごとに手で付けた「AI 利用不可」）。手元の LLM にも出さず埋め込みも作らない。人が画面で読むだけ。契約などで許されたら、この行の区分を変える",
-      "basis": "2026-12-20 利用者の決定の変更（ゲートウェイにて止めて良い）"
+      "processing": {},
+      "protection": {},
+      "why": "規格のライセンスの判定（standards_license）が AI 利用を禁じた資料。購入した規格（ISO・IEC・JIS・ASTM・IEEE など）・入手の経路が不明・確認から 365 日が過ぎたものを含む。人が画面で読むだけ。本文の保存と全文検索は規約が許す範囲（ライセンスの判定の結果）のまま。埋め込み・LLM・VLM・Noesis への同期・書き出しはしない。資料ごとに手で付けた「AI 利用不可」も同じ。契約などで許されたら、この行を変える",
+      "basis": "2026-12-20 利用者「規格の初期設定を適切に」・規格の規約は AI への入力・利用全般を禁じる"
     },
     {
       "id": "own-idea-case",
@@ -44,7 +80,11 @@
         ]
       },
       "class": "patent_idea",
-      "why": "自分の特許のアイデアと案件。鍵のある会話の手元の AI だけが検索できる",
+      "processing": {
+        "local_vlm": true
+      },
+      "protection": {},
+      "why": "自分の特許のアイデアと案件。鍵のある会話の手元の AI だけが検索できる。図表は手元の VLM で読める",
       "basis": "2026-12-20 利用者の決まり 4"
     },
     {
@@ -54,31 +94,129 @@
         "patent_idea": true
       },
       "class": "patent_idea",
+      "processing": {},
+      "protection": {},
       "why": "特許の画面から入れた公開でない資料（入口が案件の印を付けたもの）。鍵のある会話の手元の AI だけ",
       "basis": "2026-12-20 利用者の決まり 4"
     },
     {
-      "id": "standards-allowed",
-      "label": "規格（AI 利用可。米国政府の公開規格 FAA・DoD など）",
+      "id": "standards-us-gov",
+      "label": "公開の規格（米国政府の著作物。FAA・DoD など）",
       "when": {
         "shard": "standards",
-        "ai_use": "allowed",
-        "protected": true
+        "us_gov_open": true
+      },
+      "class": "public",
+      "processing": {},
+      "protection": {},
+      "why": "ライセンスの判定が AI 利用可・保存可とした米国政府の公開文書（17 U.S.C. 105。FAA・DoD 配布区分 A）。著作権の対象でなく、全部の処理を可にする（保存・全文検索・埋め込み・手元の LLM／VLM・クラウドの LLM・Noesis の公開の分野・書き出し）",
+      "basis": "2026-12-20 利用者「規格の初期設定を適切に」・standards_license の判定表"
+    },
+    {
+      "id": "standards-allowed-other",
+      "label": "規格（AI 利用可だが米国政府の公開文書ではない）",
+      "when": {
+        "shard": "standards",
+        "ai_use": "allowed"
       },
       "class": "protected",
-      "why": "規格の分野は常に守る資料（外部へ出さない）。ライセンスの判定で AI 利用が許されたもの",
+      "processing": {},
+      "protection": {},
+      "why": "許諾などで AI 利用が許された規格。外へは出さない（手元の AI だけ）",
       "basis": "2026-12-20 利用者の決まり 1・2"
     },
     {
       "id": "standards-other",
-      "label": "規格（その他）",
+      "label": "規格（その他。AI 利用が手元だけ）",
       "when": {
-        "shard": "standards",
-        "protected": true
+        "shard": "standards"
       },
       "class": "protected",
-      "why": "規格の分野の、AI 利用が手元だけの資料",
+      "processing": {
+        "local_vlm": true
+      },
+      "protection": {},
+      "why": "規格の分野の、AI 利用が手元だけ（契約・個別許諾で local_only）の資料。図表は手元の VLM で読める",
       "basis": "2026-12-20 利用者の決まり 1・2"
+    },
+    {
+      "id": "noncommercial-open",
+      "label": "非営利の公開資料（公開講座など。手元の AI だけ）",
+      "when": {
+        "noncommercial_open": true,
+        "ai_use": "local_only",
+        "sensitivity": "public"
+      },
+      "class": "protected",
+      "processing": {
+        "local_vlm": true,
+        "noesis_sync": "public",
+        "noesis_query": true
+      },
+      "protection": {},
+      "why": "CC BY-NC-* などの公開講座。家の中の Noesis の公開の分野までは送るが、クラウドの LLM・外への書き出しはしない",
+      "basis": "2026-12-12 利用者・2026-12-13 利用者"
+    },
+    {
+      "id": "research-bound",
+      "label": "守る資料・守る会話に結び付いた調査と根拠",
+      "when": {
+        "bound": true
+      },
+      "class": "protected",
+      "processing": {
+        "local_vlm": true
+      },
+      "protection": {},
+      "why": "守る側に結び付いた調査と根拠の Web ページは、Noesis・クラウド・書き出しへ出さない",
+      "basis": "2026-12-02 利用者"
+    },
+    {
+      "id": "research-record",
+      "label": "調査（会話の答えの記録）",
+      "when": {
+        "kind": "research",
+        "protected": false
+      },
+      "class": "public",
+      "processing": {
+        "noesis_sync": "no"
+      },
+      "protection": {},
+      "why": "調査の記録は Noesis の分野へ送らない",
+      "basis": "2026-12-02 利用者"
+    },
+    {
+      "id": "conversation-public",
+      "label": "会話の資料（公開）",
+      "when": {
+        "collection_kind": "conversation",
+        "sensitivity": "public",
+        "protected": false
+      },
+      "class": "public",
+      "processing": {
+        "noesis_sync": "no"
+      },
+      "protection": {},
+      "why": "会話の資料は公開の分野へ送らない",
+      "basis": "2026-12-02 利用者"
+    },
+    {
+      "id": "patents-in-private-collection",
+      "label": "特許の分野の公開の文書（公開でない資料集の中）",
+      "when": {
+        "shard": "patents",
+        "collection_sensitivity": "confidential",
+        "protected": false
+      },
+      "class": "public",
+      "processing": {
+        "noesis_sync": "no"
+      },
+      "protection": {},
+      "why": "案件・アイデアの入れ物（公開でない資料集）の文書は Noesis へ送らない",
+      "basis": "2026-12-02 利用者"
     },
     {
       "id": "patent-screen-public",
@@ -89,8 +227,25 @@
         "protected": false
       },
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "特許の画面（patent-literature）の公開の文献",
       "basis": "2026-11-29 利用者"
+    },
+    {
+      "id": "books-local-only",
+      "label": "買った本・手元の AI だけの資料（local_only）",
+      "when": {
+        "ai_use": "local_only",
+        "protected": true
+      },
+      "class": "protected",
+      "processing": {
+        "local_vlm": true
+      },
+      "protection": {},
+      "why": "購入した本など、中身を外へ出さない印（ai_use=local_only）の資料。図表は手元の VLM で読める",
+      "basis": "2026-12-20 利用者の決まり 1・2"
     },
     {
       "id": "patents-private-other",
@@ -103,6 +258,8 @@
         "protected": true
       },
       "class": "protected",
+      "processing": {},
+      "protection": {},
       "why": "他人の未公開の特許など。手元の AI は引ける（読んだら鍵）。外部は引けない",
       "basis": "2026-12-20 利用者の決まり 1・2"
     },
@@ -114,19 +271,10 @@
         "protected": false
       },
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "公式 API・フィードから取った公開の公報など",
       "basis": "2026-11-29 利用者"
-    },
-    {
-      "id": "books-local-only",
-      "label": "買った本・手元の AI だけの資料（local_only）",
-      "when": {
-        "ai_use": "local_only",
-        "protected": true
-      },
-      "class": "protected",
-      "why": "購入した本など、中身を外へ出さない印（ai_use=local_only）の資料",
-      "basis": "2026-12-20 利用者の決まり 1・2"
     },
     {
       "id": "general-private",
@@ -137,6 +285,8 @@
         "protected": false
       },
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "守る資料ではない機密。外部へは会話に結び付けた資料集のものだけ（関所の別の規則）",
       "basis": "2026-11-29 利用者"
     },
@@ -149,6 +299,8 @@
         "protected": false
       },
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "公開で AI 利用可の一般の資料",
       "basis": "2026-11-29 利用者"
     },
@@ -160,6 +312,8 @@
         "protected": false
       },
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "ニュースの記事",
       "basis": "2026-11-29 利用者"
     },
@@ -170,6 +324,8 @@
         "protected": true
       },
       "class": "protected",
+      "processing": {},
+      "protection": {},
       "why": "上のどれにも当たらない、入口が守ると決めた資料",
       "basis": "2026-12-20 利用者の決まり 1・2"
     },
@@ -178,6 +334,8 @@
       "label": "それ以外",
       "when": {},
       "class": "public",
+      "processing": {},
+      "protection": {},
       "why": "どれにも当たらない守らない資料を受ける最後の行",
       "basis": "2026-11-29 利用者"
     }

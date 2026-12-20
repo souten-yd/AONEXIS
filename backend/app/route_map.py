@@ -302,7 +302,7 @@ ROUTES: tuple[Route, ...] = (
           "（public / protected / patent_idea / license_prohibited）の行の表 access_rules.json の categories を、管理者が画面で読み・変える。当てはめ（classify）は資料の関所 access_gate の 1 か所だけが行い、"
           "画面・API は表を読み書きするだけ（route-verify の knowledge-gate:categories が、関所の外が表を読む・当てはめることを不合格にする）。保存は検査に通らなければ 422、AI 利用不可（license_prohibited）を緩める変更は"
           "理由つきの確認が無いと 409、通れば上書き data/knowledge/access_rules.json へ書いて再起動なしで効き、監査 knowledge.access_rules.change に変わった項目だけ残す（DELETE は上書きを消して既定へ・knowledge.access_rules.reset）。"
-          "資料集の単位の関所（is_protected_collection）も同じ表で決める。件数は事実の組ごとの GROUP BY で数える（文書を 1 件ずつ読まない）",
+          "行ごとの詳細設定: 区分は取得の処理（presets）と保護の方針（rules・purposes）の雛形で、行の processing・protection が項目ごとに上書きする。使い道（本文の保存・全文検索・埋め込み・手元の VLM・Noesis への同期の範囲・LLM・書き出し）は access_gate.use_for の 1 か所が行の設定から決める（policy_sheet に使い道の表は無い）。緩める上書きは確認（409）。資料集の単位の関所（is_protected_collection）も同じ表で決める。件数は事実の組ごとの GROUP BY で数える（文書を 1 件ずつ読まない）",
           ("auth", "audit"), _o("knowledge/router.py", "knowledge/access_gate.py"), "ui",
           "既定の行（上から当て、最初に当たった行が勝つ）: ai_use=prohibited→license_prohibited／自分の案件の印→patent_idea／守る資料→protected／それ以外→public。判定の本体は PROTECTED-KNOWLEDGE-ROUTES.md"),
     Route("llm-search-translate", "knowledge", "runtime_provider", "gateway", "検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない）",

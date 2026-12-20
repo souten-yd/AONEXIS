@@ -72,7 +72,8 @@ def test_same_decision_as_intake_for_standards(lic):
     d = ps.decide(ps.Facts(kind="standard", shard="standards", collection_sensitivity="confidential", license=lic))
     assert (d.sensitivity, d.ai_use, d.protected, d.store_fulltext, d.us_gov_open) == (level, decided.ai_use, prot, store_fulltext, us_public)
     assert d.embed == bool(store_fulltext and decided.ai_use in ("local_only", "allowed"))
-    assert d.cloud_llm == "no" and not d.export                       # 規格はクラウドへも書き出しへも出ない（今と同じ）
+    # 規格の初期値（2026-12-20 利用者「規格の初期設定を適切に」）: 公開の規格（米国政府の著作物）は公開＝クラウド・書き出しも可、ほかは出ない
+    assert d.cloud_llm == ("yes" if us_public else "no") and d.export == us_public
     assert d.noesis_sync == ("public" if us_public else "no") and d.noesis_query == us_public
     assert d.local_vlm == (us_public or (decided.ai_use == "local_only" and store_fulltext))
 
@@ -179,7 +180,7 @@ def test_noncommercial_open_is_public_but_local_only_and_never_cloud():
     assert (d.sensitivity, d.ai_use, d.store_fulltext, d.noesis_sync, d.cloud_llm, d.export) == ("public", "local_only", True, "public", "no", False)
     assert d.local_llm and d.embed and d.public_local_only_for_noesis() is True
     assert d.public_for_noesis() is False
-    assert "c-noncommercial-open" in d.reasons and "u-noncommercial-open" in d.reasons
+    assert "c-noncommercial-open" in d.reasons and "access_gate:noncommercial-open" in d.reasons
     # 既存の public_source（AI 利用可の公開資料）は変わらない・事実が無ければ local_only の枠は開かない
     plain = ps.decide(ps.Facts(kind="public_source", shard="general"))
     assert plain.public_for_noesis() is True and plain.public_local_only_for_noesis() is False

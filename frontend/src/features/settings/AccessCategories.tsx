@@ -13,6 +13,7 @@ import {
 import { useToasts } from "../../stores";
 import { Skeleton } from "../../components/ui";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
+import { AccessCategoryDetail } from "./AccessCategoryDetail";
 import { ExpertBadge, SettingsCard, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const FACT_LABEL: Record<string, string> = {
@@ -43,6 +44,8 @@ export function describeWhen(when: Record<string, AccessWhenValue>): string {
 }
 
 type Draft = AccessCategory[];
+const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+const plain = ({ count: _count, custom: _custom, ...row }: AccessCategory & { count?: number; custom?: boolean }): AccessCategory => row;
 const classLabel = (data: AccessRulesReport, id: AccessClass) => data.classes.find((c) => c.id === id)?.label ?? id;
 
 export function AccessCategories() {
@@ -51,6 +54,7 @@ export function AccessCategories() {
   const expert = useExpert();
   const { data, isError } = useQuery({ queryKey: accessRulesKey, queryFn: fetchAccessRules });
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string[] | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   useEffect(() => { if (!data) return; setDraft(null); }, [data]);
@@ -75,12 +79,16 @@ export function AccessCategories() {
 
   if (isError) return <p className="text-sm text-zinc-500">資料の区分の表を読み込めませんでした。</p>;
   if (!data) return <Skeleton className="h-40 rounded-2xl" />;
-  const rows: Draft = draft ?? data.categories.map(({ count: _count, ...row }) => row);
+  const rows: Draft = draft ?? data.categories.map(plain);
+  const defaults = new Map(data.default_categories.map((r) => [r.id, r]));
+  const isCustom = (r: AccessCategory) => !defaults.has(r.id) || stable(plain(r)) !== stable(plain(defaults.get(r.id)!));
   const counts = new Map(data.categories.map((r) => [r.id, r.count]));
   const modified = draft !== null;
   const set = (next: Draft) => { setDraft(next); setConfirm(null); setProblems([]); };
   const setClass = (id: string, cls: AccessClass) => set(rows.map((r) => (r.id === id ? { ...r, class: cls } : r)));
   const move = (i: number, d: -1 | 1) => { const next = [...rows]; [next[i], next[i + d]] = [next[i + d], next[i]]; set(next); };
+  const replaceRow = (next: AccessCategory) => set(rows.map((r) => (r.id === next.id ? next : r)));
+  const resetRow = (id: string) => { const d = defaults.get(id); if (d) replaceRow(d); };
   const remove = (id: string) => set(rows.filter((r) => r.id !== id));
   const last = rows.length - 1;
 
@@ -112,12 +120,16 @@ export function AccessCategories() {
                 {expert && <p className={`mt-0.5 break-words ${settingsHintClass}`} data-category-when>{describeWhen(r.when)}</p>}
               </div>
               <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+                {isCustom(r) && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300" data-category-custom>カスタム</span>}
                 <span className={`rounded-full px-2 py-0.5 text-[11px] ${CLASS_TONE[r.class]}`} data-category-badge>{classLabel(data, r.class)}</span>
                 <select aria-label={`${r.label || r.id}の区分`} value={r.class} onChange={(e) => setClass(r.id, e.target.value as AccessClass)} className={settingsSelectClass}>
                   {data.classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 </select>
               </div>
             </div>
+            <button type="button" onClick={() => setOpen(open === r.id ? null : r.id)} aria-expanded={open === r.id} data-testid={`category-open-${r.id}`}
+              className="mt-2 min-h-11 rounded-lg border border-zinc-300 px-3 text-xs dark:border-zinc-700">{open === r.id ? "詳細を閉じる" : "取得の処理と保護の方針を開く"}</button>
+            {open === r.id && <AccessCategoryDetail row={r} report={data} onChange={replaceRow} onReset={() => resetRow(r.id)} />}
             {expert && (
               <div className="mt-2 flex flex-wrap items-center gap-2" data-category-expert>
                 {r.why && <p className={`w-full ${settingsHintClass}`}>{r.why}</p>}
@@ -138,7 +150,7 @@ export function AccessCategories() {
       {confirm && (
         <div role="alertdialog" aria-label="AI 利用不可の扱いの確認" data-testid="categories-confirm"
           className="mt-3 rounded-xl border border-red-300 bg-red-50/70 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/20 dark:text-red-200">
-          <p className="font-medium">AI 利用不可の資料の扱いを緩める変更です</p>
+          <p className="font-medium">守る資料・AI 利用不可の扱いを緩める変更です</p>
           <ul className="mt-1 list-disc pl-5 text-xs leading-relaxed">{confirm.map((c) => <li key={c}>{c}</li>)}</ul>
           <p className="mt-2 text-xs leading-relaxed">購入した規格などの規約は、AI への入力・利用全般を禁じています。契約などで許されたと確かめてから、緩めてください。禁止ではなく、あなたが決めることです。</p>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -151,7 +163,7 @@ export function AccessCategories() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" disabled={!modified || save.isPending} onClick={() => save.mutate({ rows, ok: false })} data-testid="categories-save"
           className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white disabled:opacity-40">保存</button>
-        {modified && <button type="button" onClick={() => set(data.categories.map(({ count: _c, ...row }) => row))} className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700">取り消す</button>}
+        {modified && <button type="button" onClick={() => set(data.categories.map(plain))} className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700">取り消す</button>}
         {data.override && !modified && <button type="button" disabled={reset.isPending} onClick={() => reset.mutate()} data-testid="categories-reset" className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700">既定の表へ戻す</button>}
         <span className={settingsHintClass}>全部で {data.total.toLocaleString()} 件の資料</span>
       </div>
@@ -176,7 +188,7 @@ function AddRow({ report, onAdd, existing }: { report: AccessRulesReport; onAdd:
     const typed: string | boolean = fact === "protected" || fact === "patent_idea" ? chosen === "true" : chosen.trim();
     let id = `custom-${fact}-${String(typed).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x"}`.slice(0, 50);
     for (let n = 2; existing.includes(id); n += 1) id = `${id.replace(/-\d+$/, "")}-${n}`;
-    onAdd({ id, label: label.trim() || `${FACT_LABEL[fact]}が${lab(typed)}${negate ? " 以外" : ""}`, when: { [fact]: negate ? { not: typed } : typed }, class: cls, why: "管理者が足した行", basis: "" });
+    onAdd({ id, processing: {}, protection: {}, label: label.trim() || `${FACT_LABEL[fact]}が${lab(typed)}${negate ? " 以外" : ""}`, when: { [fact]: negate ? { not: typed } : typed }, class: cls, why: "管理者が足した行", basis: "" });
     setLabel(""); setValue("");
   };
   return (
