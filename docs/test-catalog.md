@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 496 ファイル、5768 テスト（目的の未記入 7 ファイル）
+- backend: 497 ファイル、5770 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -3982,6 +3982,13 @@
 - `test_custom_log_file_is_contained_redacted_streamed_and_deleted`
 - `test_journal_source_uses_registered_unit_and_cannot_be_deleted`
 - `test_journal_reader_uses_fixed_argv_and_redacts`
+
+### backend/tests/test_macos_service.py
+
+目的: macOS の自動起動の登録（deploy/macos/service.sh）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
+
+- `test_the_plist_keeps_arguments_and_comes_back_after_a_crash`
+- `test_unsafe_or_incomplete_requests_are_refused`
 
 ### backend/tests/test_maintenance.py
 
@@ -10025,7 +10032,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 728・試験 6373・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
+- 試験ファイル 729・試験 6375・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 55 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10115,7 +10122,7 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 5 | 110 |
+| `self-update` | 6 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |

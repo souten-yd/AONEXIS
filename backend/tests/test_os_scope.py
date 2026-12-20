@@ -35,6 +35,7 @@ def test_files_are_sorted_by_place(path, area):
 
 def test_a_change_shows_every_os_it_touches_and_points_out_os_words_in_common_code(tmp_path):
     base = _repo(tmp_path, {"backend/app/platforms/macos.py": "x = 1", "backend/app/a.py": 'run(["systemctl"])',
+                            "backend/app/platforms/base.py": "# systemctl",
                             "docs/a.md": "systemctl", "backend/tests/test_a.py": "systemctl"})
     result = os_scope.scope(tmp_path, base)
     assert result["label"] == "[共通][Mac]"

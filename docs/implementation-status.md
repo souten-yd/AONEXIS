@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-20 [Mac] 自動起動（launchd）の登録の道具（feat/mac-install）
+- 利用者「Macの環境を汚さないように」「進めて良い」（`~/Library/LaunchAgents` へ設定を置くことへの許可）。
+- 作った物: `deploy/macos/service.sh`（install / uninstall / restart / status / print）。ログインした利用者の権限だけで動き、置くファイルは 1 つの名前につき plist 1 つ。落ちたら起動し直し、止めるときは 60 秒まで終わりの処理を待つ。
+- `./deck.sh os-scope` の「共通に OS の語」の確認から `app/platforms` を外した（窓口の説明文の誤検知。推論 PC での評価で見つかった）。
+- 試験: `tests/test_macos_service.py`・`tests/test_os_scope.py`。Mac mini（M6・macOS 27.0）で、ControlDeck と LLM を強制終了（SIGKILL）・通常の停止（SIGTERM）から自動で戻ることを確かめた。
+- 確かめていないこと: Mac の再起動そのもの。FileVault が有効だと、再起動の後は本体でのログインまで起動しない。ログの大きさの上限は無い。
+- 残り: 導入の入口 `deploy/macos/install.sh`（これができるまで Mac の Release は「準備中」）。
+
 ## 2026-12-20 重みのファイルが消えた登録を、選択肢・auto・先読み・載せ替えから外す（fix/missing-weights）
 - 事の起こり: 利用者の整理で qwen3.8-27b-radiance の重みが消え、swap_scheduler は 20:49 に「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 20:52 に読み込みを試みて失敗し、スマホへ「モデルを起動できませんでした」が出た。
 - 判定は `models_mgmt/weights.py` の 1 か所（`state`・`annotate`・`usable`）。`local_llm.list_instances` が全ランタイム（llama.cpp・Strata・Maya・Radiance・Sly-Radiance）の各登録へ `weights_missing`・`weights_state`・`weights_reason` を付ける（登録の model_path を 1 回 stat。空の path は「不明」で欠けとしない）。保存先の最上位が見えない・空のときは「消えた」ではなく「ディスクが見えない」（unreachable）と分け、登録は自動では消さない。動いている（loaded）ものは止めない。
