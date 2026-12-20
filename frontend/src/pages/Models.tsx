@@ -24,6 +24,7 @@ import { RetrievalModelsPanel } from "../features/models/RetrievalModelsPanel";
 import { FrontierModelsGroup } from "../features/models/FrontierModelsPanel";
 import { RunpodCatalogPanel } from "../features/models/RunpodCatalogPanel";
 import { RadianceDetailSheet, RadianceRegisterPanel, useRadianceState } from "../features/models/RadiancePanel";
+import { SplashDetailSheet } from "../features/models/SplashPanel";
 import { SlyRadianceDetailSheet, SlyRadianceRegisterPanel, useSlyRadianceState } from "../features/models/SlyRadiancePanel";
 import { MayaSDetailSheet, useMayaStatus } from "../features/models/MayaSModelPanel";
 import { MayaModelSheet, MayaRegisterPanel } from "../features/models/MayaRegisterPanel";
@@ -51,6 +52,10 @@ interface Model {
   ablate_on?: boolean;
   /** どのランタイムが載せるモデルか。一覧の印と操作先の振り分けに使う。 */
   runtime?: LocalRuntime;
+  /** 登録を画面から消せない（Mac の常駐が持つモデル）。 */
+  fixed?: boolean;
+  /** 起動・停止を画面からできない。 */
+  locked?: boolean;
   /** ROCm 10 / Vulkan のような、そのランタイム内でのビルド種別。 */
   backend_label?: string;
   port?: number;
@@ -277,6 +282,7 @@ export default function ModelsPage() {
   const [strataDetail, setStrataDetail] = useState<string | null>(null);
   const [radianceDetail, setRadianceDetail] = useState<string | null>(null);
   const [slyDetail, setSlyDetail] = useState<string | null>(null);
+  const [splashDetail, setSplashDetail] = useState(false);
   const [mayaDetail, setMayaDetail] = useState(false);
   const [mayaModel, setMayaModel] = useState<{ alias: string; title: string; update?: { gb: number; setupId: string; folder: string } } | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -294,7 +300,7 @@ export default function ModelsPage() {
   const { data: models, isLoading } = useQuery({
     queryKey: ["models", "local"],
     queryFn: async (): Promise<Model[]> => {
-      const fetched = await Promise.all((["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance"] as const).map(async (runtime) => {
+      const fetched = await Promise.all((["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const).map(async (runtime) => {
         try {
           const common = await api<Array<{ id: string; name: string; size_bytes: number; loaded: boolean | null; details: Record<string, unknown> }>>(
             `/models/providers/${runtime}/models`);
@@ -307,6 +313,7 @@ export default function ModelsPage() {
             ablate_on: (m.details.ablate as { available?: boolean; default?: boolean } | undefined)?.available === true
               && (m.details.ablate as { default?: boolean }).default === true,
             runtime, backend_label: String(m.details.backend_label ?? ""),
+            fixed: runtime === "splash", locked: m.details.controllable === false,
             port: typeof m.details.port === "number" ? m.details.port : undefined,
             update_available: m.details.update_available === true,
             update_gb: typeof m.details.update_gb === "number" ? m.details.update_gb : undefined,
@@ -508,6 +515,7 @@ export default function ModelsPage() {
               if (runtime === "strata") setStrataDetail(id);
               else if (runtime === "radiance") setRadianceDetail(id);
               else if (runtime === "sly-radiance") setSlyDetail(id);
+              else if (runtime === "splash") setSplashDetail(true);
               else if (runtime === "maya-s" && id === "maya-s") setMayaDetail(true);
               else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
                 update: m.update_available && m.setup_id && m.folder ? { gb: m.update_gb ?? 0, setupId: m.setup_id, folder: m.folder } : undefined });
@@ -584,7 +592,7 @@ export default function ModelsPage() {
                     ) : (() => {
                       const label = acting === id ? (m.loaded ? "停止中..." : "ロード中...") : (m.loaded ? "アンロード" : "ロード");
                       return (
-                        <button disabled={acting === id} aria-label={label} title={label}
+                        <button disabled={acting === id || m.locked} aria-label={label} title={label}
                           onClick={() => act(id, m.loaded ? "unload" : "load", shared ? endpoint!.running_alias : "", runtime)}
                           className={`cd-icon-button relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 sm:px-3.5 ${m.loaded
                             ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
@@ -612,8 +620,8 @@ export default function ModelsPage() {
                             ? [{ label: "上へ移動", onSelect: () => move(m, -1) }, { label: "下へ移動", onSelect: () => move(m, 1) }] : []),
                           // 複製はエンドポイント共有が前提の機能なので llama.cpp だけ。
                           ...(isLlama ? [{ label: "複製", onSelect: () => setDuplicating(id) }] : []),
-                          { label: "削除", danger: true, separated: true,
-                            onSelect: () => setLocalDeleting({ alias: id, runtime }) },
+                          ...(m.fixed ? [] : [{ label: "削除", danger: true, separated: true,
+                            onSelect: () => setLocalDeleting({ alias: id, runtime }) }]),
                         ]}
                       />
                     ) : null}
@@ -634,6 +642,7 @@ export default function ModelsPage() {
       {strataDetail && <StrataDetailSheet alias={strataDetail} onClose={() => setStrataDetail(null)} />}
       {radianceDetail && <RadianceDetailSheet alias={radianceDetail} onClose={() => setRadianceDetail(null)} />}
       {slyDetail && <SlyRadianceDetailSheet alias={slyDetail} onClose={() => setSlyDetail(null)} />}
+      {splashDetail && <SplashDetailSheet onClose={() => setSplashDetail(false)} />}
       {mayaDetail && <MayaSDetailSheet onClose={() => setMayaDetail(false)} />}
       {mayaModel && <MayaModelSheet alias={mayaModel.alias} title={mayaModel.title} update={mayaModel.update} onClose={() => setMayaModel(null)} />}
       {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }} />}

@@ -273,9 +273,15 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
 def settle_auto(model: str) -> str:
     """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
 
-    この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    既定のランタイムが Splash なら、動いている Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
     if model and model != AUTO_MODEL:
         return model
+    if _selected_runtime() == "splash":
+        from app.models_mgmt import nodes as inference_nodes, splash
+
+        item = splash.model()
+        if item is not None and item["alias"] in inference_nodes.hand_models():
+            return item["alias"]
     try:
         resolve_instance(model)
     except HTTPException as exc:

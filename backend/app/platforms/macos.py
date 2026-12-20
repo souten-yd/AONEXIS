@@ -1,13 +1,47 @@
-"""macOS。常駐の操作（launchd）はまだ持たず、base の「未対応」を返す。"""
+"""macOS。
+
+常駐は、deploy/macos/service.sh が登録した ControlDeck の部品（com.controldeck.<名前>）だけを扱う。登録そのものは作らない・消さない。
+systemctl の形の操作（service）は持たず、base の「未対応」を返す。
+"""
 from __future__ import annotations
 
 import ctypes
+import os
+import plistlib
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
 
 from app.platforms.base import HostPlatform, Memory
 
 
+_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
+
+
+def _run(*argv: str, timeout: float = 5.0) -> tuple[int, str]:
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, str(exc)
+    return done.returncode, (done.stdout or done.stderr).decode("utf-8", "replace")
+
+
+def _agent(name: str) -> tuple[str, str, Path]:
+    """(利用者の領域, 登録の名前, 設定ファイル)。"""
+    if not _NAME.fullmatch(name):
+        raise ValueError("部品の名前が正しくありません")
+    import pwd
+
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)        # HOME は隔離した環境で差し替わっている
+    label = f"com.controldeck.{name}"
+    return f"gui/{os.getuid()}", label, home / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
 class MacPlatform(HostPlatform):
     name = "macos"
+    has_login_services = True
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）
 
     def memory(self) -> Memory | None:
@@ -35,3 +69,64 @@ class MacPlatform(HostPlatform):
         relief.argtypes, relief.restype = [ctypes.c_void_p, ctypes.c_size_t], ctypes.c_size_t
         relief(None, 0)          # 全ての zone から、返せるだけ返す
         return True
+
+    def gpu(self) -> dict[str, Any] | None:
+        """Apple シリコンの GPU。メモリは CPU と共用なので、使用量は GPU が使っている分、総量は RAM の総量。"""
+        import psutil
+
+        code, out = _run("/usr/sbin/ioreg", "-r", "-d", "1", "-a", "-c", "IOAccelerator")
+        try:
+            item = next(i for i in plistlib.loads(out.encode()) if isinstance(i.get("PerformanceStatistics"), dict)) if code == 0 else None
+        except (plistlib.InvalidFileException, ValueError, StopIteration, AttributeError, TypeError):
+            return None
+        if item is None:
+            return None
+        stats = item["PerformanceStatistics"]
+
+        def num(key: str) -> int | None:
+            return stats[key] if isinstance(stats.get(key), int) else None
+
+        model = item.get("model")
+        return {"name": model if isinstance(model, str) else "Apple GPU", "utilization_percent": num("Device Utilization %"),
+                "vram_used_bytes": num("In use system memory"), "vram_total_bytes": psutil.virtual_memory().total,
+                **dict.fromkeys(("temperature_c", "hotspot_c", "power_watts", "power_cap_watts", "fan_percent", "fan_rpm", "clock_mhz"))}
+
+    def login_service(self, name: str) -> dict[str, Any]:
+        domain, label, plist = _agent(name)
+        if not plist.is_file():
+            return super().login_service(name)
+        code, out = _run("/bin/launchctl", "print", f"{domain}/{label}")
+        pid = re.search(r"^\tpid = (\d+)", out, re.MULTILINE) if code == 0 else None
+        _, disabled = _run("/bin/launchctl", "print-disabled", domain)
+        return {"installed": True, "running": pid is not None, "pid": int(pid.group(1)) if pid else None,
+                "autostart": f'"{label}" => disabled' not in disabled}
+
+    def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
+        domain, label, plist = _agent(name)
+        before = self.login_service(name)
+        if not before["installed"]:
+            return False, "自動起動に登録されていません"
+        if before["running"] == running:
+            return True, ""
+        target = f"{domain}/{label}"
+        if not running:
+            _run("/bin/launchctl", "bootout", target, timeout=75)
+        elif _run("/bin/launchctl", "print", target)[0] == 0:
+            _run("/bin/launchctl", "kickstart", target)
+        else:
+            _run("/bin/launchctl", "enable", target)      # 切にしてある部品は、入にしないと今すぐの起動もできない
+            _run("/bin/launchctl", "bootstrap", domain, str(plist))
+            if not before["autostart"]:
+                _run("/bin/launchctl", "disable", target)
+        for _ in range(140):
+            if self.login_service(name)["running"] == running:
+                return True, ""
+            time.sleep(0.5)
+        return False, "起動しませんでした" if running else "止まりませんでした"
+
+    def login_service_autostart(self, name: str, enabled: bool) -> tuple[bool, str]:
+        domain, label, plist = _agent(name)
+        if not plist.is_file():
+            return False, "自動起動に登録されていません"
+        code, out = _run("/bin/launchctl", "enable" if enabled else "disable", f"{domain}/{label}")
+        return code == 0, "" if code == 0 else out.strip()
