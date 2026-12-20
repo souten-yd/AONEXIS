@@ -22,6 +22,7 @@ interface Connection {
 
 interface RemoteStatus {
   guacd_available: boolean;
+  guacd_install?: string;
   self_connection_configured: boolean;
   self_connection_available: boolean | null;
   self_connection_protocol: string | null;
@@ -80,8 +81,8 @@ function RemoteEnabledPage() {
 
       {status && !status.guacd_available && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
-          guacd が見つかりません。リモート接続には <code className="font-mono">sudo apt install guacd</code> が必要です
-          （<code className="font-mono">./deck.sh</code> 実行時に自動導入を試みます）。
+          guacd が見つかりません。リモート接続には <code className="font-mono select-all">{status.guacd_install ?? "sudo apt install guacd"}</code> が必要です
+          {(status.guacd_install ?? "").startsWith("sudo apt") && <>（<code className="font-mono">./deck.sh</code> 実行時に自動導入を試みます）</>}。
         </p>
       )}
       {status?.guacd_available && status.self_connection_configured && status.self_connection_available === false && (
