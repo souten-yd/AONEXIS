@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 498 ファイル、5779 テスト（目的の未記入 7 ファイル）
+- backend: 498 ファイル、5781 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、605 テスト
 
 ## backend（backend/tests）
@@ -3995,13 +3995,15 @@
 
 ### backend/tests/test_macos_service.py
 
-目的: macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
+目的: macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。 対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh, file:deploy/macos/build-app.sh 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
 
 - `test_the_plist_keeps_arguments_and_comes_back_after_a_crash`
 - `test_unsafe_or_incomplete_requests_are_refused`
 - `test_a_periodic_job_is_not_kept_alive`
 - `test_large_logs_are_compressed_and_only_the_newest_generations_stay`
 - `test_the_installer_refuses_bad_options_before_touching_anything` — 取得・作成の前に止まる（HOME を空のフォルダへ向け、何も作られないことで確かめる）。
+- `test_the_app_builder_refuses_bad_options_before_writing`
+- `test_the_app_is_built_for_the_given_server_and_leaves_nothing_else`
 
 ### backend/tests/test_maintenance.py
 
@@ -10046,7 +10048,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 730・試験 6384・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
+- 試験ファイル 730・試験 6386・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 56 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

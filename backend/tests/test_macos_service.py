@@ -2,7 +2,7 @@
 
 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。
 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。
-対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh
+対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh, file:deploy/macos/build-app.sh
 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
 """
 import plistlib
@@ -73,3 +73,27 @@ def test_the_installer_refuses_bad_options_before_touching_anything(tmp_path, ar
     result = subprocess.run([str(SCRIPT.with_name("install.sh")), *args], capture_output=True, timeout=30,
                             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
     assert result.returncode != 0 and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("args", [
+    (), ("app",), ("{out}", "--port", "0"), ("{out}", "--port", "99999"), ("{out}", "--name", "../web"), ("{out}", "--port"), ("{out}", "--unknown", "1"),
+])
+def test_the_app_builder_refuses_bad_options_before_writing(tmp_path, args):
+    out = tmp_path / "out"
+    result = subprocess.run([str(SCRIPT.with_name("build-app.sh")), *(a.format(out=out) for a in args)],
+                            capture_output=True, timeout=30, cwd=tmp_path)
+    assert result.returncode != 0 and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(subprocess.run(["which", "xcode-select"], capture_output=True).returncode != 0
+                    or subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0, reason="swiftc が無い")
+def test_the_app_is_built_for_the_given_server_and_leaves_nothing_else(tmp_path):
+    result = subprocess.run([str(SCRIPT.with_name("build-app.sh")), str(tmp_path), "--port", "18999", "--name", "demo"],
+                            capture_output=True, timeout=180)
+    assert result.returncode == 0, result.stderr.decode()
+    app = tmp_path / "ControlDeck.app"
+    assert [p.name for p in tmp_path.iterdir()] == ["ControlDeck.app"]
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert (info["CDServerURL"], info["CDServiceName"]) == ("http://127.0.0.1:18999", "demo")
+    assert subprocess.run(["codesign", "--verify", "--strict", str(app)], capture_output=True).returncode == 0
+    assert str(SCRIPT.parent).encode() not in (app / "Contents/MacOS/ControlDeck").read_bytes()

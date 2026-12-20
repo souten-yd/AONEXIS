@@ -6,7 +6,9 @@
 # 更新は、新しい版のソースで同じ命令をもう一度流す。設定とデータはそのまま使い、変わった部品だけを入れ直す。
 #
 # 置く場所: 導入先の下（python・venv・tools・cache・config・data・logs）と、このソースの frontend/dist・node_modules。
-# 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake だけ。
+# 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake。
+# Xcode か Command Line Tools があれば、専用の窓とメニューバーのアプリ <導入先>/ControlDeck.app も作る（無ければブラウザで使う）。
+# アプリを開くと、macOS が ~/Library/{WebKit,Caches,HTTPStorages}/com.controldeck.mac にログインと一時データを置く。
 # 取得する物: uv（GitHub）・Python（uv 経由）・Python の部品（PyPI）・画面のビルドが要るときだけ Node.js（nodejs.org）と npm の部品。
 set -euo pipefail
 umask 077
@@ -128,6 +130,10 @@ fi
 "$here/service.sh" uninstall "$name" >/dev/null
 if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
   die "ポート $port は別のアプリが使っています。$config の port を変えて、もう一度実行してください"
+fi
+if xcode-select -p >/dev/null 2>&1; then
+  info "アプリを作っています: $root/ControlDeck.app"
+  "$here/build-app.sh" "$root" --port "$port" --name "$name" >/dev/null || echo "注意: アプリを作れませんでした。ブラウザで使えます。" >&2
 fi
 info "自動起動に登録しています"
 "$here/service.sh" install "$name" --log-dir "$root/logs" -- "$here/run-web.sh" "$root" >/dev/null
