@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-20 [Mac] 導入の仕組みとログの上限（feat/mac-installer）
+- 利用者「まだないものを作って」。導入の入口 `deploy/macos/install.sh`（更新・取り外しも同じ命令）、起動 `run-web.sh`、ログの上限 `rotate-logs.sh`（20MB ごとに圧縮して 5 世代。1 時間ごと）。
+- 管理者権限・Homebrew・シェルの設定の変更は要らない。導入先の外に置くのは launchd の設定 3 つだけ。uv と Node.js は版と SHA-256 を固定し、合わなければ使わずに止まる。
+- 実機（Mac mini M6・macOS 27.0）: 空白を含む名前の空のフォルダへ導入 59 秒、管理者の作成・ログイン・画面・ターミナル、もう一度流す更新 2 秒（データは残る）、使用中のポートと検証値の不一致で止まること、取り外し。
+- ソースだけからの導入（Node.js の取得・画面のビルド・Models とホームの表示）も確かめた。ここで `RuntimeSettings.tsx` と `runtimeSettings.ts` が macOS で同じ名前とみなされてビルドが落ちると分かり、後者を `runtimeSettingValues.ts` に改名し、大文字小文字だけが違う名前を断る試験を足した。
+- 確かめていないこと: Linux での画面のビルド（改名の後）。ほかの Mac・ほかの macOS の版。Mac の再起動。
+- これで `./deck.sh os-scope --notes` は Mac の「準備中」を断る。以後の Release は Mac の実機での検証が要る。
+
 ## 2026-12-20 [Mac] 自動起動（launchd）の登録の道具（feat/mac-install）
 - 利用者「Macの環境を汚さないように」「進めて良い」（`~/Library/LaunchAgents` へ設定を置くことへの許可）。
 - 作った物: `deploy/macos/service.sh`（install / uninstall / restart / status / print）。ログインした利用者の権限だけで動き、置くファイルは 1 つの名前につき plist 1 つ。落ちたら起動し直し、止めるときは 60 秒まで終わりの処理を待つ。

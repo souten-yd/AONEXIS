@@ -21,7 +21,7 @@ import { MayaAblateSwitch } from "./MayaAblateSwitch";
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, type SettingValues } from "./runtimeSettingValues";
 
 export interface MayaSettings {
   model_path: string;

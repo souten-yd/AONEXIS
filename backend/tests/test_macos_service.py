@@ -1,8 +1,8 @@
-"""macOS の自動起動の登録（deploy/macos/service.sh）。
+"""macOS の導入・自動起動の登録・ログの上限（deploy/macos/）。
 
 目的: 登録の設定（plist）が、引数を変えずに渡し、落ちたら戻り、終わりの処理を待つ形で作られること。危ない指定を断ること。
 評価: print が出す plist の中身と、断るときの終了コード。登録そのものは実機の状態を変えるので試験では行わない。
-対象: feature:self-update, file:deploy/macos/service.sh
+対象: feature:self-update, file:deploy/macos/service.sh, file:deploy/macos/install.sh, file:deploy/macos/rotate-logs.sh
 根拠: 2026-12-20 Mac mini への移行。手で起動したサーバーは再起動のあと戻らない。
 """
 import plistlib
@@ -42,3 +42,34 @@ def test_the_plist_keeps_arguments_and_comes_back_after_a_crash():
 def test_unsafe_or_incomplete_requests_are_refused(args):
     result = _run(*args)
     assert result.returncode != 0 and not result.stdout
+
+
+def test_a_periodic_job_is_not_kept_alive():
+    plist = plistlib.loads(_run("print", "logs", "--every", "3600", "--", "/bin/echo").stdout)
+    assert plist["StartInterval"] == 3600 and "KeepAlive" not in plist
+    assert _run("print", "logs", "--every", "1", "--", "/bin/echo").returncode != 0
+
+
+def test_large_logs_are_compressed_and_only_the_newest_generations_stay(tmp_path):
+    import gzip
+
+    log, small, other = tmp_path / "web.log", tmp_path / "llm.log", tmp_path / "data.db"
+    small.write_text("x")
+    other.write_bytes(b"x" * 2_000_000)
+    for mark in (b"1", b"2", b"3"):
+        log.write_bytes(mark * 2_000_000)
+        subprocess.run([str(SCRIPT.with_name("rotate-logs.sh")), str(tmp_path), "1", "2"], check=True, timeout=30)
+        assert log.stat().st_size == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["data.db", "llm.log", "web.log", "web.log.1.gz", "web.log.2.gz"]
+    assert [gzip.decompress((tmp_path / f"web.log.{n}.gz").read_bytes())[:1] for n in (1, 2)] == [b"3", b"2"]
+    assert small.read_text() == "x" and other.stat().st_size == 2_000_000
+
+
+@pytest.mark.parametrize("args", [
+    ("--root", "ControlDeck"), ("--root", '/tmp/a"b'), ("--port", "80"), ("--name", "../web"), ("--unknown",), ("--root",),
+])
+def test_the_installer_refuses_bad_options_before_touching_anything(tmp_path, args):
+    """取得・作成の前に止まる（HOME を空のフォルダへ向け、何も作られないことで確かめる）。"""
+    result = subprocess.run([str(SCRIPT.with_name("install.sh")), *args], capture_output=True, timeout=30,
+                            env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+    assert result.returncode != 0 and list(tmp_path.iterdir()) == []

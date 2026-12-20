@@ -37,6 +37,10 @@ git clone https://github.com/souten-yd/ControlDeck.git && cd ControlDeck
 `deck.sh` installs what's missing, builds the frontend, creates your admin user, and starts the server at
 `http://127.0.0.1:8765`. Run it again after pulling new code and it reloads the running service.
 
+**On a Mac (Apple silicon):** run `deploy/macos/install.sh` instead. It needs no administrator rights or Homebrew, keeps everything in
+`~/ControlDeck`, and starts at login through launchd. Run it again to update; `--uninstall` removes the launchd entries and keeps your data.
+Features that depend on Linux (systemd, AMD GPU tuning, fan control, `apt` packages) aren't available on macOS.
+
 ## 🗺️ The big picture
 
 ```mermaid

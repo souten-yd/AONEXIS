@@ -33,7 +33,7 @@ import { deleteLlamaInstance, duplicateLlamaInstance, listLlamaEndpoints, reorde
 import { RuntimeCatalog } from "../features/models/RuntimeCatalog";
 import { RuntimeRegisterFromFile } from "../features/models/RuntimeRegisterFromFile";
 import { RuntimeSettings } from "../features/models/RuntimeSettings";
-import { applyInspectValues, nextPort, type SettingValues } from "../features/models/runtimeSettings";
+import { applyInspectValues, nextPort, type SettingValues } from "../features/models/runtimeSettingValues";
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
 
 interface Model {

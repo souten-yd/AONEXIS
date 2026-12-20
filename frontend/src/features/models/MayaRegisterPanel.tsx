@@ -20,7 +20,7 @@ import { CopyText, PresetOrCustom, SettingsGroup, SheetActions, Toggle, primaryB
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, type SettingValues } from "./runtimeSettingValues";
 
 export type MayaFamily = "glm" | "deepseek" | "minimax" | "hy4" | "qwen" | "ik2" | "ling";
 export interface MayaQuantFile { name: string; path: string; size: number | null; present: boolean; required: boolean; what: string; sha256?: string }

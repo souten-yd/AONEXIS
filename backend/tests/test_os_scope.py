@@ -74,3 +74,19 @@ def test_mac_can_only_be_in_preparation_until_it_can_be_installed(tmp_path):
 def test_notes_cannot_say_no_change_when_there_is_one(tmp_path):
     problems = os_scope.check_notes(GOOD, _tree(tmp_path, mac=True), changed={"common": ["a"], "linux": ["b"], "macos": []})
     assert problems == ["Linux: 変更が 1 件あるのに「変更なし」と書いています"]
+
+
+def test_no_two_files_differ_only_in_letter_case():
+    """大文字小文字だけが違う名前を作らない。macOS の標準のディスクは区別せず、RuntimeSettings.tsx と runtimeSettings.ts の
+    取り違えで画面のビルドが落ちた（2026-12-20。Linux では通るので気づけなかった）。拡張子だけの違いも import で取り違える。"""
+    import subprocess
+    from collections import defaultdict
+
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=os_scope.REPO_ROOT, capture_output=True, text=True, check=False)
+    if listed.returncode:
+        pytest.skip("git の作業場所ではない")
+    names: dict[str, set[str]] = defaultdict(set)
+    for path in filter(None, listed.stdout.split("\0")):
+        stem = path.rsplit(".", 1)[0] if path.endswith((".ts", ".tsx", ".mjs", ".js", ".jsx", ".py")) else path
+        names[stem.lower()].add(stem)
+    assert [sorted(found) for found in names.values() if len(found) > 1] == []
