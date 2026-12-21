@@ -12,6 +12,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
+from app.platforms import host
 from app.models_mgmt import resume as model_resume
 from app.schemas.models import AcquireBody
 from app.security.deps import require_permission
@@ -1005,7 +1006,7 @@ async def llama_role_preset_install(
     """プリセットのGGUFダウンロード+instance登録をサーバー側ジョブで行う。"""
     from app.models_mgmt import role_presets
 
-    preset = role_presets.ROLE_PRESETS.get(preset_id)
+    preset = role_presets.available_presets().get(preset_id)
     if preset is None:
         raise HTTPException(status_code=404, detail="未知のプリセットです")
 
@@ -1035,7 +1036,8 @@ def retrieval_models(user: User = Depends(require_permission("workflows.run"))):
 
     gpu = [p for p in role_presets.preset_status() if p.get("role") == "reranker"]
     return {
-        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS],
+        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS
+                          if not host.apple_silicon or m == "ruri-reranker"],
         "gpu_reranker_installed": llama.find_role_instance("reranker") is not None,
         "gpu_rerankers": gpu,
         "selection": cpu_reranker.selection(),
@@ -1070,6 +1072,8 @@ async def retrieval_cpu_install(model_id: str, request: Request,
 
     if model_id not in cpu_reranker.MODELS:
         raise HTTPException(status_code=404, detail="未知のモデルです")
+    if host.apple_silicon and model_id != "ruri-reranker":
+        raise HTTPException(status_code=422, detail="この Mac では CPU 版の ruri を選んでください")
     job = cpu_reranker.start_install_job(model_id, user.id)
     audit.record(db, "model.retrieval_install", user=user, resource_type="model", resource_id=model_id,
                  request=request, metadata={"job_id": job.id})

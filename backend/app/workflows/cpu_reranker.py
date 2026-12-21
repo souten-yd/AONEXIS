@@ -32,6 +32,7 @@ from pathlib import Path
 import httpx
 
 from app.config import data_dir
+from app.platforms import host
 from app.jobs import service as jobs
 from app.web_collector import egress
 
@@ -134,6 +135,14 @@ BUILD_TORCH = "torch==2.15.0"
 BUILD_PACKAGES = ("transformers==5.23.0", "onnx==1.23.2", "onnxruntime==1.32.0", "tokenizers==0.23.3",
                   "numpy==2.5.5", "safetensors==0.8.0")
 _BUILD_DIRS = {"convert-int8": ("onnx-int8", "model_int8.onnx", "int8"), "convert-fp16": ("onnx-fp16", "model_fp16.onnx", "fp16")}
+# Apple silicon では int8 の順位が元モデルと異なったため、量子化せず同じ品質検査を行う。
+if host.apple_silicon:
+    _BUILD_DIRS["convert-fp32"] = ("onnx-fp32", "model_fp32.onnx", "fp32")
+    MODELS["ruri-reranker"].update(
+        name="ruri-v3-reranker-310m（CPU・FP32）", build="convert-fp32",
+        model_file="onnx-fp32/model_fp32.onnx", runtime_label="ONNX Runtime 1.32.0（CPU・FP32）",
+        speed="CPU で並べ替えます", memory="ファイル約 1.26 GB",
+    )
 THREADS = 8                # 16 スレッドは 8 より遅かった（物理 8 コア）
 MAX_DOCUMENTS = 100
 IDLE_STOP_S = 600          # 使われなければ 10 分で止める（CPU）
@@ -255,7 +264,7 @@ def pick(fast: bool, *, cpu_only: bool = False) -> str | None:
 # gpu: role=reranker の llama.cpp（Qwen3-Reranker-4B など）。none: 並べ替えない（検索の順のまま）
 # （"gpu" は従来の llama.cpp の reranker を指す。GPU の ruri は "ruri-reranker-gpu"）
 # "ruri" は GPU の ruri（入っていなければ CPU の ruri）
-CHOICES = ("auto", "ruri", "xsmall-reranker", "gpu", "none")
+CHOICES = ("auto", "ruri", "none") if host.apple_silicon else ("auto", "ruri", "xsmall-reranker", "gpu", "none")
 _LEGACY_CHOICES = {"ruri-reranker": "ruri", "ruri-reranker-gpu": "ruri"}   # v0.87〜0.88 の保存値
 _SELECTION_DEFAULT = {"chat": "auto", "knowledge": "auto"}
 
@@ -444,6 +453,10 @@ async def _download(job: jobs.Job, model_id: str) -> None:
             done += size
 
 
+def _file_manifest(folder: Path) -> list[dict]:
+    return [{"path": p.name, "bytes": p.stat().st_size, "sha256": _sha256(p)} for p in sorted(folder.iterdir())]
+
+
 async def _build(job: jobs.Job, model_id: str) -> dict:
     """一時の build venv で ONNX（CPU 用は int8、GPU 用は fp16）へ変換して確かめ、build venv を消す。"""
     spec = _spec(model_id)
@@ -460,7 +473,8 @@ async def _build(job: jobs.Job, model_id: str) -> dict:
         await _run(job, sys.executable, "-m", "venv", str(build / "venv"), cwd=build, timeout=180)
         pip = (str(build / "venv" / "bin" / "python"), "-m", "pip", "install", "--no-input",
                "--disable-pip-version-check", "--quiet")
-        await _run(job, *pip, "--index-url", "https://download.pytorch.org/whl/cpu", BUILD_TORCH, cwd=build, timeout=1800)
+        index = () if host.apple_silicon else ("--index-url", "https://download.pytorch.org/whl/cpu")
+        await _run(job, *pip, *index, BUILD_TORCH, cwd=build, timeout=1800)
         await _run(job, *pip, *BUILD_PACKAGES, cwd=build, timeout=1800)
         job.set_progress(f"ONNX（{mode}）へ変換し、元の点数と比べています", 1, 3)
         script = Path(__file__).with_name("cpu_reranker_build.py")
@@ -470,12 +484,13 @@ async def _build(job: jobs.Job, model_id: str) -> dict:
         shutil.copy2(source_dir(model_id) / "tokenizer.json", staging / "tokenizer.json")
         shutil.rmtree(out, ignore_errors=True)
         staging.rename(out)
+        files = await asyncio.to_thread(_file_manifest, out)
         manifest = {
             "name": spec["name"], "source": {"repo": spec["repo"], "revision": spec["revision"]},
             "license": spec["license"], "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "check": check,
             "how": ("PyTorch → ONNX（opset 17）→ onnxruntime.quantization.quantize_dynamic（QInt8、per-channel、MLP の Wo は fp32）"
-                    if mode == "int8" else "PyTorch（fp16 で読む）→ ONNX（opset 17）"),
-            "files": [{"path": p.name, "bytes": p.stat().st_size, "sha256": _sha256(p)} for p in sorted(out.iterdir())],
+                    if mode == "int8" else f"PyTorch（{mode} で読む）→ ONNX（opset 17）"),
+            "files": files,
         }
         (out / "MANIFEST.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         job.log(f"{mode} と元の点数の差の最大 {check['max_score_diff']}（順位は同じ）")
@@ -493,6 +508,8 @@ async def install(job: jobs.Job, model_id: str) -> dict:
     """モデルを取り（ruri は int8 へ変換）、実行環境を入れ、1 回並べ替えて確かめる。済んでいる段は飛ばす。"""
     global last_error
     spec = _spec(model_id)
+    if host.apple_silicon and spec["device"] == "gpu":
+        raise CpuRerankerError("この Mac では CPU 版の ruri を選んでください")
     _disabled_marker(model_id).unlink(missing_ok=True)
     if not model_ready(model_id):
         await _download(job, model_id)

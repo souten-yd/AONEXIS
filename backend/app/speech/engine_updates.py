@@ -381,13 +381,13 @@ def irodori_cpu_plan() -> dict:
     if not u._vkey(tag):
         raise RuntimeError("irodori-cpu の最新の Release タグを読み取れません")
     version = tag.lstrip("v")
-    package = f"irodori-cpu-{version}-linux-x64"
+    package = irodori_native.package_name(version)
     model = u.hf_diff(irodori_native.MODEL_REPO, irodori_native.REVISION,
                       {irodori_native.MODEL: (irodori_native.MODEL_SIZE, irodori_native.MODEL_HASH)})
     names = (f"{package}.tar.gz", "SHA256SUMS", "SHA256SUMS.sig")
     newer = u._vkey(tag) > u._vkey(irodori_native.VERSION)
     if newer and not all(name in release["assets"] for name in names):
-        raise RuntimeError("Release に想定の配布物（Linux x64 の tar・SHA256SUMS・署名）がありません")
+        raise RuntimeError("Release に想定の配布物（この機種用の tar・SHA256SUMS・署名）がありません")
     model_changed = bool(model["changed"]) and not model["missing"]
     return {"tag": tag, "version": version, "package": package, "names": names, "assets": release["assets"], "newer": newer,
             "model": model, "model_changed": model_changed,

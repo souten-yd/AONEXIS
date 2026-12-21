@@ -30,6 +30,12 @@ class SignalOrigin:
 
 class HostPlatform:
     name = "unknown"
+    apple_silicon = False
+    irodori_target = "linux-x64"
+
+    def supports_irodori(self) -> bool:
+        return False
+
     has_login_services = False       # ログインと一緒に起動する常駐（login_service*）を扱えるか
     gpu_api = ""                     # OS が決まれば決まる GPU の使い方（macOS の Metal）。Linux は機械ごとに調べる
     ram_dir: Path | None = None      # 中身が RAM に載る置き場所。無い OS では None（SSD へ代わりに書かない）

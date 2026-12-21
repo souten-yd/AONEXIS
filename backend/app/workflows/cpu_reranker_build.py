@@ -1,6 +1,6 @@
 """ruri-v3-reranker-310m を ONNX へ変換する（一時の build venv の python -I で動く）。
 
-引数: <重みのフォルダ> <出力フォルダ> [int8|fp16]
+引数: <重みのフォルダ> <出力フォルダ> [int8|fp16|fp32]
 int8（CPU 用、既定）:
 1. PyTorch で読み、ONNX（fp32、opset 17）へ書き出す
 2. ONNX Runtime の動的量子化で int8 にする（per-channel。MLP の出力側だけは fp32 のまま）
@@ -70,6 +70,8 @@ def main() -> int:
                       dynamic_axes={"input_ids": {0: "batch", 1: "tokens"}, "attention_mask": {0: "batch", 1: "tokens"},
                                     "logits": {0: "batch"}},
                       opset_version=17, dynamo=False)
+    if mode == "fp32":
+        return _check(model, encode, fp32, np, ort, torch)
     # MLP の出力側（Wo）は入力（GeGLU の出力）に大きな外れ値があり、int8 にすると精度が落ちる。そこだけ fp32 のまま残す
     # （2026-11-20 実測 JQaRA nDCG@10: fp32 0.877、全部 int8 0.834、Wo を残す 0.875）
     import onnx

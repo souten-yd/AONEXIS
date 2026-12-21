@@ -16,12 +16,16 @@ from pathlib import Path
 from typing import Literal, get_args
 
 from app.config import data_dir
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.speech")
 
 ASR_ENGINES = ("haas", "haas-v15", "parakeet-en", "auto-ja-en", "whisper")
 HAAS15_MODES = ("verbatim", "intended")     # Haas-ja v1.5 の出力の形（verbatim は聞こえたまま・intended は言いたかった形に整える）
 TTS_ENGINES = ("supertonic-3", "irodori-mf", "irodori-cpu")
+if host.apple_silicon:
+    ASR_ENGINES = ("haas", "haas-v15", "parakeet-en", "auto-ja-en")
+    TTS_ENGINES = ("irodori-cpu",)
 TTS_VOICES = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
 VoiceGender = Literal["unspecified", "female", "male"]
 VOICE_GENDERS = get_args(VoiceGender)
@@ -59,7 +63,7 @@ FILTER_RANGES: dict[str, tuple[float, float]] = {
 }
 
 DEFAULTS: dict[str, object] = {
-    "asr": "haas", "tts": "supertonic-3",
+    "asr": "haas", "tts": TTS_ENGINES[0],
     # TTS（Supertonic 3）
     "tts_voice": "F1", "tts_speed": 1.05, "tts_steps": 8, "tts_language": "auto",
     "irodori_speed": 1.0, "irodori_steps": 4, "irodori_style": "",

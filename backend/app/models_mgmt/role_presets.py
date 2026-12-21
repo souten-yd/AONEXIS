@@ -5,11 +5,13 @@ HuggingFace から GGUF をダウンロードし、llama.cpp の role instance �
 """
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from app.config import data_dir
 from app.jobs.service import Job
 from app.models_mgmt import llama
+from app.platforms import host
 
 # 導入先: data_dir/models/gguf（files.allowed_roots のホーム配下）
 ROLE_PRESETS: dict[str, dict] = {
@@ -38,6 +40,12 @@ ROLE_PRESETS: dict[str, dict] = {
                      "n_gpu_layers": 999, "spec_type": "none"},
     },
 }
+
+
+def available_presets() -> dict[str, dict]:
+    if host.apple_silicon:
+        return {"bge-m3": ROLE_PRESETS["bge-m3"]}
+    return ROLE_PRESETS
 
 
 def _models_dir():
@@ -80,7 +88,7 @@ def preset_status() -> list[dict]:
     """各プリセットの導入・稼働状態（UI 表示用）。"""
     instances = {str(item["alias"]): item for item in llama.list_instances()}
     result = []
-    for preset_id, preset in ROLE_PRESETS.items():
+    for preset_id, preset in available_presets().items():
         existing = _existing_file(preset)
         instance = instances.get(str(preset["alias"]))
         result.append({
@@ -100,20 +108,20 @@ def preset_status() -> list[dict]:
 
 async def install(job: Job, preset_id: str) -> dict:
     """GGUF をダウンロードして role instance として登録する（既存はスキップ/再利用）。"""
-    preset = ROLE_PRESETS.get(preset_id)
+    preset = available_presets().get(preset_id)
     if preset is None:
         raise RuntimeError("未知のプリセットです")
     if not llama.is_installed():
         raise RuntimeError("llama.cpp が未導入です。Model画面の共通設定から導入してください")
-    destination = _existing_file(preset)
+    destination = await asyncio.to_thread(_existing_file, preset)
     if destination is None:
         # 取得処理は hf.py に一本化する（レジューム・空き容量検査を共通で受けられる）。
         from app.models_mgmt import hf
 
-        result = await hf.download(job, str(preset["repo"]), [str(preset["file"])])
+        result = await hf.download(job, str(preset["repo"]), [str(preset["file"])], fetch_sizes=True)
         destination = Path(result["files"][0])
     job.set_progress("instance登録中", 0, 1)
-    llama.save_instance(str(preset["alias"]), {
+    await asyncio.to_thread(llama.save_instance, str(preset["alias"]), {
         "alias": preset["alias"], "model_path": str(destination),
         "role": preset["role"], "port": preset["port"], **preset["instance"],
     })
