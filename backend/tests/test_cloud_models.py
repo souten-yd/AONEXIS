@@ -305,7 +305,7 @@ def test_anthropic_list_uses_native_headers_and_display_name(store, monkeypatch)
     rows = asyncio.run(cloud.list_remote_models("anthropic"))
     request, = upstream.sent
     assert request.url == "https://api.anthropic.com/v1/models?limit=1000"
-    assert request.headers["x-api-key"] == "sk-or-v1-secretvalue1234"
+    assert request.headers["x-api-key"] == cloud.api_key("anthropic")
     assert request.headers["anthropic-version"] == "2023-06-01"
     assert "authorization" not in request.headers
     assert [(row["id"], row["name"]) for row in rows] == [
@@ -320,7 +320,7 @@ def test_other_providers_do_not_get_openrouter_only_fields(store, monkeypatch):
     upstream = _Upstream(monkeypatch, httpx.Response(200, json={"data": [{"id": "gpt-x"}]}))
     row = asyncio.run(cloud.list_remote_models("openai"))[0]
     request, = upstream.sent
-    assert request.headers["authorization"] == "Bearer sk-or-v1-secretvalue1234"
+    assert request.headers["authorization"] == "Bearer " + cloud.api_key("openai")
     assert "x-api-key" not in request.headers and "anthropic-version" not in request.headers
     assert "params_b" not in row and row["privacy"] == "direct"
 
