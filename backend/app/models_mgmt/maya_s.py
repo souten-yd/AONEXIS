@@ -871,7 +871,7 @@ def _fetch_ablate_direction(record: dict) -> dict:
     if dest.is_symlink():
         raise MayaError("方向ファイルの保存先がシンボリックリンクです")
     # A locally cached direction that passes Maya’s shape/checkpoint verifier is reusable.
-    if dest.is_file():
+    if dest.is_file() and 0 < dest.stat().st_size <= _ABLATE_MAX_BYTES:
         try:
             pin = info.get("pin")
             if pin and (dest.stat().st_size != pin[1] or hashlib.sha256(dest.read_bytes()).hexdigest() != pin[2]):
@@ -984,12 +984,23 @@ def set_ablate_default(alias: str, on: bool) -> dict:
             raise MayaError("拒否の除去を入にできません: " + state["why"])
         if _running(alias):
             raise MayaError("初回の取得はモデルの停止中に行ってください。稼働中のモデルは自動停止しません")
-        direction = _fetch_ablate_direction(record)
-        cfg["ablate"] = direction
+        try:
+            direction = _fetch_ablate_direction(record)
+        except OSError as exc:
+            raise MayaError("方向ファイルの保存先を確認してください") from exc
         args = [str(x) for x in cfg.get("args") or []]
+        # Match Maya's ablate_step: replacing a missing file must preserve the user's scale.
+        previous = cfg.get("ablate")
+        scale = previous.get("scale") if isinstance(previous, dict) else None
+        if scale is None:
+            scale = _flag(args, "--ablate-scale")
+        cfg["ablate"] = direction
         for flag in ("--ablate", "--ablate-default", "--ablate-layer", "--ablate-scale"):
             _set_flag(args, flag, None)
         args += ["--ablate", direction["file"], "--ablate-default", "off"]
+        if scale is not None:
+            direction["scale"] = scale
+            args += ["--ablate-scale", str(scale)]
         cfg["args"] = args
         if isinstance(cfg.get("installer"), dict):
             cfg["installer"]["ablate"] = "loaded"

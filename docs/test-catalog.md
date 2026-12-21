@@ -9202,9 +9202,9 @@
 
 ### frontend/e2e/maya-ablate.spec.ts
 
-目的: 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で 切り替えられること。方向のファイルが無いモデルでも ON で取得・失敗時は切のまま再試行できること、系列が対応しないモデルでは何も出ないこと。 入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。 320px と PC 幅で横にはみ出さないこと。 根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。 API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
+目的: Maya のモデル設定で拒否の除去を切り替え、一覧の印と未取得時の再試行を確認する。 API は模擬し、実機のモデルや設定は変えない。 */
 
-- Models: the refusal-ablation default switch and its badge at ${width}px
+- Models: the refusal-ablation default switch and its badge at ${width}px ${theme} expert=${expert}
 
 ### frontend/e2e/maya-ds4-vision.spec.ts
 
@@ -10115,7 +10115,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6428・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 735・試験 6428・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

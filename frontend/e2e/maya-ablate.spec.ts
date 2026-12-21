@@ -1,9 +1,5 @@
-/** 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で
- *        切り替えられること。方向のファイルが無いモデルでも ON で取得・失敗時は切のまま再試行できること、系列が対応しないモデルでは何も出ないこと。
- *        入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。
- *        320px と PC 幅で横にはみ出さないこと。
- *  根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。
- *        API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
+/** Maya のモデル設定で拒否の除去を切り替え、一覧の印と未取得時の再試行を確認する。
+ *  API は模擬し、実機のモデルや設定は変えない。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
@@ -49,9 +45,13 @@ async function mockModels(page: Page, state: { put?: Record<string, unknown>; on
   });
 }
 
-for (const width of [320, 1280]) {
-  test(`Models: the refusal-ablation default switch and its badge at ${width}px`, async ({ page, context }) => {
+for (const width of [320, 1280]) for (const theme of ["light", "dark"]) for (const expert of ["0", "1"]) {
+  test(`Models: the refusal-ablation default switch and its badge at ${width}px ${theme} expert=${expert}`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
+    await page.addInitScript(({ theme, expert }) => {
+      localStorage.setItem("cd-theme", theme);
+      localStorage.setItem("control-deck:commander-expert", expert);
+    }, { theme, expert });
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
     const state: { put?: Record<string, unknown>; on: boolean; dsOn?: boolean; dsFail?: boolean } = { on: false };
@@ -67,7 +67,7 @@ for (const width of [320, 1280]) {
     await expect.poll(() => state.put).toEqual({ on: true });
     await expect(toggle).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: `test-results/maya-ablate-models-${width}.png` });
+    await page.screenshot({ path: `test-results/maya-ablate-models-${width}-${theme}-${expert}.png` });
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listitem").filter({ hasText: "GLM-5.3-Flash · Maya-M" }).locator("[data-ablate-badge]")).toHaveCount(1);
     // 未取得でもONで取得し、失敗時はOFFのまま再試行できる
@@ -75,6 +75,8 @@ for (const width of [320, 1280]) {
     const ds = page.locator(`[data-maya-ablate="${DS}"] input[type=checkbox]`);
     await expect(ds).toBeEnabled();
     await expect(page.getByText("方向のファイルがありません", { exact: false })).toBeVisible();
+    await ds.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/maya-missing-${width}-${theme}-${expert}.png` });
     state.dsFail = true;
     await ds.click();
     await expect(page.getByText("方向ファイルの取得に失敗しました", { exact: false })).toBeVisible();
@@ -83,17 +85,6 @@ for (const width of [320, 1280]) {
     state.dsFail = false;
     await ds.click();
     await expect(ds).toBeChecked();
-    await page.screenshot({ path: `test-results/maya-ablate-models-unavailable-${width}.png` });
+    await page.screenshot({ path: `test-results/maya-ablate-models-unavailable-${width}-${theme}-${expert}.png` });
   });
-}
-
-const CHOICES = {
-  base_url: "http://127.0.0.1:8765/api/v1/llm/v1", default_model: "", secret: false,
-  ablate: { [GLM]: { default: false } },
-  groups: [{ id: "local", label: "ローカル", models: [
-    { id: GLM, name: "GLM-5.3-Flash", hint: "ローカル・外へ出ません・無料", external: false, chat: true, code: true, detail: GLM },
-    { id: "qwen", name: "Qwen3", hint: "ローカル・外へ出ません・無料", external: false, chat: true, code: true, detail: "qwen" }] }],
-};
-
-for (const width of [320, 1280]) {
 }

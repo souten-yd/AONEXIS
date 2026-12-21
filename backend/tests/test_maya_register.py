@@ -893,6 +893,8 @@ def test_ablate_missing_direction_uses_explicit_toggle_and_correct_checkpoint(en
     maya_s._save_registry([row])
     config = engine.source / row["config"]
     prior = json.loads(config.read_text())
+    config.write_text(json.dumps({**prior, "ablate": {"scale": 0.0, "file": "missing.gguf"},
+                                  "args": prior["args"] + ["--ablate-scale", "0.0"]}))
     calls = []
     direction = _direction(engine)
 
@@ -914,7 +916,8 @@ def test_ablate_missing_direction_uses_explicit_toggle_and_correct_checkpoint(en
     assert state["available"] and state["default"]
     assert calls == ["deepseek-1214"]
     cfg = json.loads(config.read_text())
-    assert cfg["args"] == prior["args"] + ["--ablate", str(direction), "--ablate-default", "off"]
+    assert cfg["args"] == prior["args"] + ["--ablate", str(direction), "--ablate-default", "off", "--ablate-scale", "0.0"]
+    assert cfg["ablate"]["scale"] == 0.0
     assert cfg["ablate"]["model"] == "DeepSeek-V4.1-Flash-1214"
     maya_s.set_ablate_default(row["alias"], False)
     maya_s.set_ablate_default(row["alias"], True)
