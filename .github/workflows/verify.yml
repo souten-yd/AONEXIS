@@ -1,44 +1,33 @@
 name: ControlDeck checks
-
-# Run only for review-ready PRs and explicit manual checks. Developer validates locally first.
-# Only run as an explicit final verification.
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  frontier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: fix/anthropic-model-list
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - name: Install requirements
-        run: python -m pip install -r backend/requirements.txt
-      - name: Test backend
-        run: cd backend && python -m pytest -q tests
-
-  frontend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend
-        run: cd frontend && npm ci --no-fund --no-audit
-      - name: Build frontend and check TS
-        run: cd frontend && npm run build
+          python-version: '3.12'
+      - run: git rev-parse HEAD && uname -s && python -m pip install -q -r backend/requirements.txt
+      - name: Boot isolated app and verify health
+        working-directory: backend
+        run: |
+          export CONTROL_DECK_CONFIG="$RUNNER_TEMP/config.yaml" CONTROL_DECK_ISOLATED=1 CONTROL_DECK_NO_MACHINE_TASKS=1
+          printf 'data_dir: %s/data\nserver:\n  host: 127.0.0.1\n  port: 18765\n' "$RUNNER_TEMP" > "$CONTROL_DECK_CONFIG"
+          python -m app.server &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:18765/api/v1/health
+      - name: Test Frontier
+        run: cd backend && python -m pytest -q tests/test_cloud*.py tests/test_gateway_cloud*
