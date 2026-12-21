@@ -322,9 +322,12 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     const state = emptyCloud();
     const provider = state.providers.find((p) => p.id === "anthropic")!;
-    Object.assign(provider, { configured: true, enabled: true });
+    Object.assign(provider, { configured: true, enabled: true, month: {
+      calls: 3, errors: 0, unpriced: 3, prompt_tokens: 112806, completion_tokens: 7597, cost_usd: 0,
+      snapshot: { model: "claude-test", at: 1795700000, rates: { requests: { remaining: 10, limit: 30 } } },
+    } });
     const puts = await mockCloud(page, state, {
-      remote: [{ id: "claude-test", name: "Claude Example", free: false, privacy: "direct" }],
+      remote: [{ id: "claude-test", name: "Claude Example", context_length: 1000000, free: false, privacy: "direct" }],
     });
     await establishSession(page, context);
     await page.goto("/models?tab=frontier");
@@ -337,6 +340,12 @@ for (const width of [320, 1280]) {
     await sheet.getByRole("checkbox", { name: /claude-test/ }).check();
     await sheet.getByRole("button", { name: "1 件を保存" }).click();
     await expect(sheet).toBeHidden();
+    await expect(card).toContainText("コンテキスト 1,000,000");
+    await expect(card).toContainText("入力 112,806 tok");
+    await expect(card).toContainText("費用 金額未取得");
+    await expect(card).toContainText("リクエスト 10 / 30");
+    await expect(card).not.toContainText("$0.00");
+    await card.screenshot({ path: `test-results/limits-${width}.png` });
     expect(puts.at(-1)).toEqual({ path: "anthropic", body: { models: ["claude-test"] } });
   });
 }

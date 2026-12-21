@@ -16,6 +16,10 @@ export interface CloudProvider {
   /** 0 は上限なし。 */
   monthly_budget_usd: number;
   spent_this_month_usd: number;
+  contexts?: Record<string, number | null>;
+  month?: CloudTotals & {
+    snapshot?: { model: string; at: number; rates: Record<string, { limit: number; remaining: number }> };
+  };
   /** 入力の扱い（OpenRouter だけ。ほかは null）。ゲートウェイが要求ごとに強制する。 */
   data_policy?: CloudDataPolicy | null;
 }
@@ -47,6 +51,7 @@ export interface CloudRemoteModel {
   id: string;
   name: string;
   context_length: number | null;
+  output_limit?: number | null;
   free: boolean;
   /** 公開日（unix 秒）。 */
   created?: number | null;
@@ -117,7 +122,13 @@ export interface CloudRunningCall {
   ttft_s: number | null;
 }
 
+export function cloudCost(total: CloudTotals | undefined, formatted: string) {
+  if (!total?.unpriced) return formatted;
+  return total.calls - total.errors === total.unpriced && !total.cost_usd ? "金額未取得" : `${formatted}（一部）`;
+}
+
 export interface CloudTotals {
+  unpriced?: number;
   calls: number;
   errors: number;
   prompt_tokens: number;

@@ -293,7 +293,7 @@ async def steer_queue(conv_id: str, item_id: str,
                 or str(request_body.get("code_agent") or "build") != str(running_meta.get("agent") or "build"):
             raise HTTPException(status_code=409, detail="この要望は送り先が違うので、回答が終わってから送ります")
         try:
-            await steer(item.content)
+            await steer(item.content, item.id)
         except chat_server.ChatServerError as exc:
             raise HTTPException(status_code=409, detail=f"今は伝えられません（{exc}）") from exc
         item.status = "sent"     # 回答の中に「途中で伝えた」として残る

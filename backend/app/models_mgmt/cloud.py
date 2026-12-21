@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -28,6 +29,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.config import data_dir
+from app.models_mgmt import model_limits
 
 PREFIX = "cloud:"
 CALLERS = ("opencode", "assistant", "workflows", "news", "api")
@@ -129,7 +131,9 @@ def status() -> dict:
             "key_hint": str(entry.get("key_hint") or ""), "enabled": bool(entry.get("enabled")),
             "models": list(entry.get("models") or []),
             "monthly_budget_usd": float(entry.get("monthly_budget_usd") or 0),
-            "spent_this_month_usd": round(spent_this_month(provider_id), 4),
+            "spent_this_month_usd": round(spent_this_month(provider_id), 6),
+            "month": monthly_usage(provider_id, entry.get("changed_at", 0)),
+            "contexts": {m: limits_for(provider_id, m, entry)[0] for m in entry.get("models") or []},
             "data_policy": str(entry.get("data_policy") or DEFAULT_DATA_POLICY) if provider_id == "openrouter" else None,
         })
     egress = {caller: bool(state["egress"].get(caller)) for caller in CALLERS}
@@ -147,6 +151,13 @@ def save_provider(provider_id: str, patch: dict) -> dict:
     with _lock:
         state = _read()
         entry = dict(state["providers"].get(provider_id, {}))
+        if "api_key" in patch or "base_url" in patch:
+            entry.pop("limits", None)
+            entry["changed_at"] = time.time()
+            for key in list(_context_lengths):
+                if key[0] == provider_id:
+                    _context_lengths.pop(key, None)
+            _context_fetch_at.pop(provider_id, None)
         if "api_key" in patch:
             key = str(patch["api_key"] or "").strip()
             if not key:
@@ -182,6 +193,10 @@ def save_provider(provider_id: str, patch: dict) -> dict:
             if provider_id == "custom" and patch["enabled"] and not entry.get("base_url"):
                 raise CloudError("先に送信先の URL を設定してください")
             entry["enabled"] = bool(patch["enabled"])
+        if "models" in patch:
+            saved = entry.get("limits", {})
+            entry["limits"] = {m: value for m in entry["models"]
+                               if (value := _context_lengths.get((provider_id, m), saved.get(m)))}
         state["providers"][provider_id] = entry
         _write(state)
     return status()
@@ -255,6 +270,7 @@ class CloudTarget:
     base_url: str
     api_key: str
     data_policy: str = DEFAULT_DATA_POLICY
+    changed_at: float = 0
 
     def routing(self) -> dict | None:
         """OpenRouter へ付ける provider の指定（データの扱い）。"""
@@ -291,7 +307,7 @@ def resolve(model: str, *, caller: str) -> CloudTarget:
     if budget > 0 and spent_this_month(provider_id) >= budget:
         raise CloudError(f"{PROVIDERS[provider_id]['name']} の今月の上限額（{budget} USD）に達しました", 429)
     return CloudTarget(provider_id, provider_model, _base_url(provider_id, entry), decrypt_text(entry["key"]),
-                       str(entry.get("data_policy") or DEFAULT_DATA_POLICY))
+                       str(entry.get("data_policy") or DEFAULT_DATA_POLICY), entry.get("changed_at", 0))
 
 
 @dataclass
@@ -307,18 +323,31 @@ class CallTimer:
 
 
 _inflight: list[CallTimer] = []
-# モデルごとのコンテキスト長（モデル一覧を取ったときに覚える。Home の ctx 表示用、メモリだけ）
-_context_lengths: dict[tuple[str, str], int] = {}
+# モデル一覧から得た入力・出力の上限。選んだモデルだけ設定にも保存する。
+_context_lengths: dict[tuple[str, str], list | int] = {}
 _context_fetch_at: dict[str, float] = {}
 
 
 def context_length(provider_id: str, model: str) -> int | None:
-    return _context_lengths.get((provider_id, model))
+    return limits_for(provider_id, model)[0]
+
+
+def limits_for(provider_id: str, model: str, entry: dict | None = None) -> tuple[int | None, int | None]:
+    pair = _context_lengths.get((provider_id, model))
+    if pair is None:
+        if entry is None:
+            entry = _read()["providers"].get(provider_id, {})
+        pair = entry.get("limits", {}).get(model)
+    if isinstance(pair, list) and len(pair) == 2:
+        return model_limits.positive(pair[0]), model_limits.positive(pair[1])
+    if model_limits.positive(pair):
+        return pair, None
+    return model_limits.local(provider_id, model)
 
 
 def needs_context_lengths(provider_id: str, model: str, *, every: float = 3600) -> bool:
     """このモデルの長さを知らず、最近（既定 1 時間）一覧を取りに行っていなければ True（取りに行く印も付ける）。"""
-    if (provider_id, model) in _context_lengths:
+    if context_length(provider_id, model):
         return False
     now = time.monotonic()
     last = _context_fetch_at.get(provider_id)
@@ -368,20 +397,41 @@ def _speed(completion: int, duration: float | None, ttft: float | None) -> float
     return completion / duration
 
 
+def rate_limits(headers: dict) -> dict:
+    """直近の応答時点の残量。本文・任意のヘッダー値は保存しない。"""
+    result = {}
+    for metric in ("requests", "tokens", "input-tokens", "output-tokens"):
+        for prefix in ("anthropic-ratelimit-" + metric + "-{}", "x-ratelimit-{}-" + metric):
+            try:
+                limit, left = (int(headers[prefix.format(k)]) for k in ("limit", "remaining"))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if 0 <= left <= limit and 0 < limit < 2**53:
+                result[metric] = {"limit": limit, "remaining": left}
+                break
+    return result
+
+
 def record_usage(target: CloudTarget, caller: str, usage: dict | None, *, status_code: int,
-                 timer: CallTimer | None = None) -> None:
+                 timer: CallTimer | None = None, headers: dict | None = None) -> None:
     """1 回の呼び出しの記録。本文は残さない。"""
-    usage = usage or {}
+    usage = usage if isinstance(usage, dict) else {}
     cost = usage.get("cost")
     duration, ttft = _finish(timer)
-    completion = int(usage.get("completion_tokens") or 0)
+    completion = model_limits.positive(usage.get("completion_tokens")) or model_limits.positive(usage.get("output_tokens")) or 0
+    prompt = model_limits.positive(usage.get("prompt_tokens")) or 0
+    if "prompt_tokens" not in usage:
+        prompt = sum(model_limits.positive(usage.get(k)) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     speed = _speed(completion, duration, ttft) if status_code < 400 else None
     row = {
         "at": time.time(), "caller": caller, "provider": target.provider, "model": target.model,
-        "status": status_code, "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "status": status_code, "prompt_tokens": prompt,
         "completion_tokens": completion,
-        "cost_usd": float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+        "cost_usd": float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < math.inf else None,
     }
+    if rates := rate_limits(headers or {}):
+        row["rates"] = rates
+        row["changed_at"] = target.changed_at
     if duration is not None:
         row["duration_s"] = round(duration, 3)
     if ttft is not None:
@@ -452,6 +502,7 @@ def summary(*, now: float | None = None) -> dict:
     def totals(items: list[dict]) -> dict:
         return {
             "calls": len(items),
+            "unpriced": sum(1 for r in items if int(r.get("status") or 0) < 400 and r.get("cost_usd") is None),
             "errors": sum(1 for r in items if int(r.get("status") or 0) >= 400),
             "prompt_tokens": sum(int(r.get("prompt_tokens") or 0) for r in items),
             "completion_tokens": sum(int(r.get("completion_tokens") or 0) for r in items),
@@ -473,27 +524,44 @@ def summary(*, now: float | None = None) -> dict:
     }
 
 
-_spent_cache: dict[tuple, dict[str, float]] = {}
+_spent_cache: dict[tuple, dict[str, dict]] = {}
 
 
 def spent_this_month(provider_id: str) -> float:
     """今月の費用。記録（cloud-usage.jsonl）が変わらない間は、全プロバイダの合計を 1 回だけ集計して使い回す
     （2026-12-20: Nexarch の一覧がモデルの表示名ごとに 130 回 2 万行を読み直し、開くのに 9 秒かかっていた）。"""
+    return monthly_usage(provider_id)["cost_usd"]
+
+
+def monthly_usage(provider_id: str, changed_at: float = 0) -> dict:
+    """費用が無い成功も数える。料金が返らないサービスでゼロドルと誤認させない。"""
+    empty = dict(calls=0, errors=0, unpriced=0, prompt_tokens=0, completion_tokens=0, cost_usd=0.0)
     path = _usage_path()
     try:
         st = path.stat()
         key = (str(path), st.st_size, st.st_mtime_ns, _month_start())
     except OSError:
-        return 0.0
+        return empty
     totals = _spent_cache.get(key)
     if totals is None:
         totals = {}
-        for row in usage_rows(since=_month_start(), limit=1_000_000):
-            pid = str(row.get("provider") or "")
-            totals[pid] = totals.get(pid, 0.0) + float(row.get("cost_usd") or 0)
+        for row in usage_rows(since=key[-1], limit=1_000_000):
+            total = totals.setdefault(str(row.get("provider") or ""), empty.copy())
+            total["calls"] += 1
+            failed = int(row.get("status") or 0) >= 400
+            total["errors"] += int(failed)
+            total["unpriced"] += int(not failed and row.get("cost_usd") is None)
+            total["cost_usd"] += float(row.get("cost_usd") or 0)
+            for name in ("prompt_tokens", "completion_tokens"):
+                total[name] += int(row.get(name) or 0)
+            if row.get("rates") and "snapshot" not in total:
+                total["snapshot"] = {k: row.get(k) for k in ("model", "at", "rates", "changed_at")}
         _spent_cache.clear()
         _spent_cache[key] = totals
-    return totals.get(provider_id, 0.0)
+    result = totals.get(provider_id, empty).copy()
+    if result.get("snapshot", {}).get("changed_at") != changed_at:
+        result.pop("snapshot", None)
+    return result
 
 
 async def list_remote_models(provider_id: str, refresh: bool = False) -> list[dict]:
@@ -533,6 +601,9 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
                 # /models は Claude API。既定の 20 件で選択肢が途切れないよう上限を指定する。
                 response = await client.get(f"{base}/models", params={"limit": 1000},
                                             headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+            elif provider_id == "gemini":
+                response = await client.get(f"{base.removesuffix('/openai')}/models", params={"pageSize": 1000},
+                                            headers={"x-goog-api-key": key})
             else:
                 response = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as exc:
@@ -551,18 +622,30 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
     except ValueError as exc:
         raise CloudError("モデルの一覧を読めませんでした", 502) from exc
     items = payload.get("data") if isinstance(payload, dict) else None
+    if provider_id == "gemini" and isinstance(payload, dict):
+        items = payload.get("models", items)
+    limits = {}
     for item in (items if isinstance(items, list) else [])[:2000]:
         if not isinstance(item, dict):
             continue
         model_id = str(item.get("id") or "")
+        if provider_id == "gemini":
+            model_id = str(item.get("name") or model_id).removeprefix("models/")
         if not _MODEL.fullmatch(model_id):
             continue
         pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
         prompt, completion = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
         free = prompt == 0 and completion == 0
         name = item.get("display_name") if provider_id == "anthropic" else item.get("name")
+        if provider_id == "gemini":
+            name = item.get("displayName")
+        context, output = model_limits.parse(item)
+        if context:
+            limits[model_id] = [context, output]
+        else:
+            context, output = model_limits.local(provider_id, model_id)
         row = {"id": model_id, "name": str(name or model_id)[:200],
-               "context_length": item.get("context_length"), "free": free,
+               "context_length": context, "output_limit": output, "free": free,
                "created": item.get("created") if isinstance(item.get("created"), int) else None,
                # USD / 100 万トークン。分からなければ None。
                "price_input": prompt, "price_output": completion,
@@ -570,9 +653,23 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
         if provider_id == "openrouter":
             # 絞り込み用（賢さの目安・対応機能・提供元）。他のプロバイダは /models に情報が無い。
             row.update(_capabilities(item, model_id))
-        if isinstance(row["context_length"], int) and row["context_length"] > 0:
-            _context_lengths[(provider_id, model_id)] = row["context_length"]
         rows.append(row)
+    # 選択済みの数値だけを保存。取得中にキーや送信先が変わった応答は採用しない。
+    with _lock:
+        state = _read()
+        current = state["providers"].get(provider_id, {})
+        if current.get("key") == entry.get("key") and _base_url(provider_id, current) == base:
+            for k in list(_context_lengths):
+                if k[0] == provider_id:
+                    _context_lengths.pop(k, None)
+            _context_lengths.update({(provider_id, m): pair for m, pair in limits.items()})
+            saved = {m: limits[m] for m in current.get("models", []) if m in limits}
+            if rows and saved != current.get("limits", {}):
+                current["limits"] = saved
+                try:
+                    _write(state)
+                except OSError:
+                    _audit_log.warning("cloud.models.limits provider=%s result=not_saved", provider_id)
     excluded = None
     if provider_id == "openrouter":
         excluded = await _excluded_by_account({str(i.get("id") or "") for i in items if isinstance(i, dict)}
@@ -796,6 +893,20 @@ async def _fetch_context_lengths(provider: str) -> None:
         pass
     except Exception:  # noqa: BLE001 - 裏の取得の不調はどこにも伝えない
         pass
+
+
+async def prepare_context(model: str, caller: str) -> None:
+    """更新前に選んだモデルで上限が無い場合も、許可済みの送信先だけを短時間照会。"""
+    import asyncio
+
+    if not is_cloud_model(model) or not usable(model, caller=caller):
+        return
+    pid, _, mid = model.removeprefix(PREFIX).partition("/")
+    if needs_context_lengths(pid, mid):
+        try:
+            await asyncio.wait_for(_fetch_context_lengths(pid), timeout=3)
+        except TimeoutError:
+            pass
 
 
 async def summary_for_home() -> dict:

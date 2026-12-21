@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5812 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、607 テスト
+- backend: 503 ファイル、5816 テスト（目的の未記入 7 ファイル）
+- E2E: 232 spec、608 テスト
 
 ## backend（backend/tests）
 
@@ -1204,6 +1204,9 @@
 - `test_public_list_failure_hides_the_count_without_breaking` — 目的: 公開の一覧が取れなくても、モデルの一覧は返し、除外の件数だけを出さない。
 - `test_non_openrouter_has_no_excluded_report` — 目的: OpenRouter 以外では公開の一覧を問い合わせない。根拠: 依頼「OpenRouter のときだけ」（2026-11-23）。
 - `test_refresh_ignores_the_zdr_cache` — 目的: 取り直すときは ZDR 一覧の 1 時間の覚えを使わず、問い合わせ直す。
+- `test_selected_model_limits_survive_restart` — 2026-12-21: Claude の会話がローカルの 131K を使わず、再起動後の圧縮にも同じ値を渡す。
+- `test_go_catalog_and_provider_specific_limits`
+- `test_unpriced_calls_and_rate_headers` — API の残量はキー別。無料、金額不明、失敗を混同しない。
 
 ### backend/tests/test_cloud_spend_cache.py
 
@@ -1740,6 +1743,7 @@
 - `test_claude_usage_reads_and_expires_windows`
 - `test_codex_usage_from_session_records` — Codex は sessions の最新の rollout の最後の rate_limits（primary=5 時間・secondary=週）。
 - `test_account_statusline_toggle_keeps_other_settings_and_never_overwrites` — アカウントの Claude の settings.json に使用率の statusline を足す・外す。ほかの設定は残し、利用者の別の
+- `test_claude_context_includes_cache_only_once` — Claude Code のコンテキストは現在の入力とキャッシュを使う。累積は使わない。
 
 ### backend/tests/test_commander_workdir.py
 
@@ -8583,6 +8587,7 @@
 - progress, action list and tool times are shown (${width}px)
 - context usage sits at the right end and stays after the turn (${width}px)
 - context usage turns red past 95% with the bar kept on a narrow screen
+- 途中で伝えた直後の通知再送・古い待ち行列でも同じ要望は1件（320px）
 
 ### frontend/e2e/assistant-plan.spec.ts
 
@@ -10106,7 +10111,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6419・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 735・試験 6424・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

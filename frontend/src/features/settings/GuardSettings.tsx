@@ -5,7 +5,7 @@
  * 値は見るだけ（変える場所は 1 つのまま）で、押すと変える場所が開く。要対応（上限なし・上限に達した・止まった）は印で出す。
  * 守る資料の扱いは判定シート（backend/app/knowledge/policy_sheet.py）が決め、切り替えは置かない。 */
 import { useQuery } from "@tanstack/react-query";
-import { CLOUD_QUERY_KEY, getCloudState, type CloudDataPolicy, type CloudState } from "../../api/cloudModels";
+import { CLOUD_QUERY_KEY, cloudCost, getCloudState, type CloudDataPolicy, type CloudState } from "../../api/cloudModels";
 import { fetchNodes, nodesKey, type InferenceNodesState } from "../../api/inferenceNodes";
 import { fetchRunpod, runpodKey, type RunpodSettings } from "../../api/runpod";
 import { AccessCategories } from "./AccessCategories";
@@ -121,8 +121,8 @@ export function GuardSettings() {
       <SettingRows>
         {active.map((p) => {
           const over = p.monthly_budget_usd > 0 && p.spent_this_month_usd >= p.monthly_budget_usd;
-          return <GuideRow key={p.id} label={`${p.name}（月）`} hint={`今月 ${usd(p.spent_this_month_usd)}`}
-            value={p.monthly_budget_usd > 0 ? `上限 ${usd(p.monthly_budget_usd)}` : "上限なし"}
+          return <GuideRow key={p.id} label={`${p.name}（月）`} hint={`今月 ${cloudCost(p.month, usd(p.spent_this_month_usd))}`}
+            value={p.monthly_budget_usd > 0 ? `アプリの上限 ${usd(p.monthly_budget_usd)}` : "アプリの上限未設定"}
             attention={over ? "上限に達しました" : p.monthly_budget_usd <= 0 && sending.length > 0 ? "上限なし" : undefined}
             where="Models › Frontier" to="/models?tab=frontier" />;
         })}

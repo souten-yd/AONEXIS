@@ -1,7 +1,7 @@
 """Claude Code の statusline のコマンド（Nexarch が開いた Claude のコンソールだけで使う）。
 
 Claude Code は statusline のコマンドへ、画面の状態を JSON で標準入力に渡す。その中の
-`rate_limits.five_hour` / `seven_day`（使用率と回復の時刻）と model の名前だけを、引数のファイルへ
+`rate_limits.five_hour` / `seven_day`（使用率と回復の時刻）と model の名前・コンテキストの数値だけを、引数のファイルへ
 書く（0600・置き換え）。ログインの鍵は読まない（Claude Code が渡す JSON に鍵は入っていない）。
 標準出力の 1 行は Claude の画面の下に出る（「5h 12% · 7d 40%」）。
 
@@ -40,7 +40,15 @@ def main(argv: list[str]) -> int:
         "model": str((model or {}).get("display_name") or (model or {}).get("id") or "") if isinstance(model, dict) else "",
         "updated_at": time.time(),
     }
-    if len(argv) > 1 and (record["five_hour"] or record["seven_day"]):
+    window = data.get("context_window") if isinstance(data, dict) else None
+    if isinstance(window, dict):
+        current = window.get("current_usage")
+        maximum = window.get("context_window_size")
+        if isinstance(current, dict) and type(maximum) is int and maximum > 0:
+            values = [current.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+            if "input_tokens" in current and all(type(n) is int and n >= 0 for n in values):
+                record["context"] = {"used": sum(values), "limit": maximum}
+    if len(argv) > 1 and (record["five_hour"] or record["seven_day"] or "context" in record):
         path = argv[1]
         temp = f"{path}.tmp{os.getpid()}"
         try:
