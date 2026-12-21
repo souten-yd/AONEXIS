@@ -3525,19 +3525,24 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
         task.add_done_callback(_queue_tasks.discard)
         return result
 
-    job = jobs.create(
-        "chat.completion", f"{label}: {body.content[:40]}", run,
-        owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
-    )
-    job.chat_update_guard = guard.pop()
-    # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
-    db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
-    db.commit()
+    # 短い回答でも完了時の discard が保存を追い越さないよう、ジョブの登録前に書く。
     # 再起動で中断されたら、次の起動が続きから再開できるように、この回の送り方を残す（本文・秘密は残さない）
     from app.workflows import chat_resume
 
     await asyncio.to_thread(chat_resume.save_record, assistant_id, conv_id=conv_id, user_message_id=user_message_id,
                             owner_user_id=owner_user_id, body=body, resume=resume)
+    try:
+        job = jobs.create(
+            "chat.completion", f"{label}: {body.content[:40]}", run,
+            owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
+        )
+    except BaseException:
+        await asyncio.to_thread(chat_resume.discard, assistant_id)
+        raise
+    job.chat_update_guard = guard.pop()
+    # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
+    db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
+    db.commit()
     return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating"}
 
 

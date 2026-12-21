@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5816 テスト（目的の未記入 7 ファイル）
+- backend: 503 ファイル、5817 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、608 テスト
 
 ## backend（backend/tests）
@@ -3722,6 +3722,7 @@
 - `test_external_model_calls_are_not_a_local_llm_working` — 外部モデル（ゲートウェイ経由の cloud:・外の URL）を待っている間は、LLM の電気代に数えない。
 - `test_speeds_come_from_the_engine_own_numbers` — Strata / Maya-S は自分で測った速さを持つ。中継の時間から推した値より優先する。
 - `test_per_request_speed_divides_by_generating_requests` — 生成中の「1本あたり」は、生成している本数で割った値。前の会話の値を出さない。
+- `test_home_shows_generation_before_nonstream_reply` — 2026-12-21: Maya-S が生成中なのに最初の応答まで Home が「読み込み中」になっていた。
 
 ### backend/tests/test_llama_idle_external_clients.py
 
@@ -10111,7 +10112,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6424・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 735・試験 6425・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10206,7 +10207,7 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 6 | 111 |
+| `self-update` | 6 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |

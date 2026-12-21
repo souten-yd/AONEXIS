@@ -14,6 +14,14 @@ import time
 from tests.conftest import CSRF_HEADERS
 
 
+@pytest.fixture(autouse=True)
+def isolated_resume_records(tmp_path, monkeypatch):
+    """他の試験で中断した回が再開対象に混ざらないよう、試験ごとに記録を分ける。"""
+    from app.workflows import chat_resume
+
+    monkeypatch.setattr(chat_resume, "_root", lambda: tmp_path / "chat_resume")
+
+
 def _fake_done(monkeypatch, seen: list):
     from app.database import SessionLocal
     from app.models import ChatMessage
@@ -95,6 +103,16 @@ def test_record_kept_only_for_interrupted_run(admin_client, monkeypatch):
 
     seen: list = []
     _fake_done(monkeypatch, seen)
+    from app.jobs import service as jobs
+
+    create = jobs.create
+
+    def check_order(*args, **kwargs):
+        if args[0] == "chat.completion":
+            assert chat_resume.load_record(kwargs["idempotency_key"]) is not None
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "create", check_order)
     conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
     r = admin_client.post(f"/api/v1/chat/conversations/{conv}/send", headers=CSRF_HEADERS,
                           json={"content": "こんにちは", "mode": "chat", "model": "test"}).json()
