@@ -4,6 +4,7 @@ No engine, GPU, systemd or network: the setup and systemctl are replaced.
 
 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ
 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。
+2026-12-21: 未取得の方向ファイルは明示的な ON のときだけ取得・検証し、失敗時は設定を変えない。稼働中の初回取得で自動停止しない。
 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の
 docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。
 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。
@@ -865,7 +866,7 @@ def _glm_with_direction(engine, alias="maya-glm-m"):
     return engine.source / config
 
 
-def test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists(engine):
+def test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists(engine, monkeypatch):
     config = _glm_with_direction(engine)
     _register_row(engine)                       # DeepSeek: 方向のファイル無し
     assert maya_s.get_instance("maya-glm-m")["ablate"] == {"available": True, "supported": True, "default": False, "why": ""}
@@ -877,9 +878,106 @@ def test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exis
     assert maya_s.get_instance("maya-glm-m")["ablate"]["default"] is True
     maya_s.set_ablate_default("maya-glm-m", False)
     assert "default" not in json.loads(config.read_text())["ablate"]
-    with pytest.raises(maya_s.MayaError, match="入にできません"):
+    def unavailable(_record):
+        raise maya_s.MayaError("方向ファイルが公式リポジトリにまだありません")
+    monkeypatch.setattr(maya_s, "_fetch_ablate_direction", unavailable)
+    with pytest.raises(maya_s.MayaError, match="まだありません"):
         maya_s.set_ablate_default("maya-deepseek-xs", True)
     maya_s.set_ablate_default("maya-deepseek-xs", False)     # 切にするのはいつでもできる
+
+
+def test_ablate_missing_direction_uses_explicit_toggle_and_correct_checkpoint(engine, monkeypatch):
+    _register_row(engine)
+    row = maya_s._registry()[0]
+    row["setup_id"] = "deepseek-1214-ud-iq1_s"
+    maya_s._save_registry([row])
+    config = engine.source / row["config"]
+    prior = json.loads(config.read_text())
+    calls = []
+    direction = _direction(engine)
+
+    def fetch(record):
+        calls.append(maya_s._ablate_key(record["family"], record["setup_id"]))
+        return {"file": str(direction), "model": "DeepSeek-V4.1-Flash-1214"}
+
+    monkeypatch.setattr(maya_s, "_fetch_ablate_direction", fetch)
+    assert maya_s.get_instance(row["alias"])["ablate"]["can_fetch"]
+    assert not calls
+    maya_s.set_ablate_default(row["alias"], False)
+    assert not calls
+    engine.running.add(maya_s._unit(row["alias"]))
+    with pytest.raises(maya_s.MayaError, match="停止中"):
+        maya_s.set_ablate_default(row["alias"], True)
+    assert not calls
+    engine.running.clear()
+    state = maya_s.set_ablate_default(row["alias"], True)
+    assert state["available"] and state["default"]
+    assert calls == ["deepseek-1214"]
+    cfg = json.loads(config.read_text())
+    assert cfg["args"] == prior["args"] + ["--ablate", str(direction), "--ablate-default", "off"]
+    assert cfg["ablate"]["model"] == "DeepSeek-V4.1-Flash-1214"
+    maya_s.set_ablate_default(row["alias"], False)
+    maya_s.set_ablate_default(row["alias"], True)
+    assert calls == ["deepseek-1214"]
+
+
+def test_ablate_download_failure_preserves_config(engine, monkeypatch):
+    _register_row(engine)
+    config = engine.source / "maya-ds4-hip.json"
+    original = config.read_bytes()
+
+    def fail(_record):
+        raise maya_s.MayaError("ハッシュが一致しません")
+
+    monkeypatch.setattr(maya_s, "_fetch_ablate_direction", fail)
+    with pytest.raises(maya_s.MayaError, match="ハッシュ"):
+        maya_s.set_ablate_default("maya-deepseek-xs", True)
+    assert config.read_bytes() == original
+    assert not maya_s.get_instance("maya-deepseek-xs")["ablate"]["default"]
+
+
+def test_ablate_auxiliary_download_is_bounded_and_revision_pinned(engine, monkeypatch):
+    import hashlib
+    from app.security import malware_scan
+
+    data = b"GGUF-test"
+    repo = "peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF"
+    name = "DeepSeek-V4.1-Flash-1214-refusal-direction"
+    rev = "a" * 40
+    digest = hashlib.sha256(data).hexdigest()
+    remote = f"refusal-directions/{name}.bin"
+    urls = []
+
+    def probe(key, candidate=None):
+        assert key == "deepseek-1214"
+        if candidate is not None:
+            assert candidate.read_bytes() == data
+            return {"model": "DeepSeek-V4.1-Flash-1214"}
+        return {"repo": repo, "name": name + ".gguf", "hub_name": name + ".bin", "pin": None}
+
+    def get(url, **kw):
+        urls.append((url, kw["limit"]))
+        if "/api/models/" in url:
+            return json.dumps({"sha": rev, "siblings": [{"rfilename": remote, "size": len(data),
+                                                 "lfs": {"sha256": digest}}]}).encode()
+        return data
+
+    monkeypatch.setattr(maya_s, "_ablate_probe", probe)
+    monkeypatch.setattr(maya_s.egress, "pinned_get_sync", get)
+    monkeypatch.setattr(malware_scan, "hf_security_problems", lambda *_a: ([], []))
+    monkeypatch.setattr(malware_scan, "gate", lambda *_a, **_kw: None)
+    result = maya_s._fetch_ablate_direction({"family": "deepseek", "setup_id": "deepseek-1214-ud-iq1_s"})
+    assert Path(result["file"]).read_bytes() == data
+    assert urls[1] == (f"https://huggingface.co/{repo}/resolve/{rev}/{remote}", len(data))
+    assert len(urls) == 2
+    # Reuse the verified copy instead of downloading again.
+    assert maya_s._fetch_ablate_direction({"family": "deepseek", "setup_id": "deepseek-1214-ud-iq1_s"}) == result
+    assert len(urls) == 2
+    Path(result["file"]).unlink()
+    digest = "b" * 64
+    with pytest.raises(maya_s.MayaError, match="ハッシュ"):
+        maya_s._fetch_ablate_direction({"family": "deepseek", "setup_id": "deepseek-1214-ud-iq1_s"})
+    assert not Path(result["file"]).exists()
 
 
 def test_ablate_request_value_follows_request_then_model_default(engine):
@@ -922,7 +1020,7 @@ def test_gateway_passes_ablate_to_maya_only(engine):
     assert "ablate" not in payload
 
 
-def test_ablate_endpoint_toggles_default_and_leaves_an_audit(engine, admin_client):
+def test_ablate_endpoint_toggles_default_and_leaves_an_audit(engine, admin_client, monkeypatch):
     from app.database import SessionLocal
     from app.models import AuditLog
 
@@ -935,6 +1033,9 @@ def test_ablate_endpoint_toggles_default_and_leaves_an_audit(engine, admin_clien
     ok = admin_client.put(url.format("maya-glm-m"), json={"on": True}, headers=csrf)
     assert ok.status_code == 200 and ok.json()["default"] is True
     assert json.loads(config.read_text())["ablate"]["default"] is True
+    def unavailable(_record):
+        raise maya_s.MayaError("方向ファイルがありません")
+    monkeypatch.setattr(maya_s, "_fetch_ablate_direction", unavailable)
     refused = admin_client.put(url.format("maya-deepseek-xs"), json={"on": True}, headers=csrf)
     assert refused.status_code == 422
     with SessionLocal() as db:
