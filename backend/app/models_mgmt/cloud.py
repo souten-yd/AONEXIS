@@ -528,8 +528,13 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
     _audit_log.info("audit action=cloud.models.list provider=%s result=sent", provider_id)
     try:
         async with httpx.AsyncClient(transport=egress_gate.guarded_transport(egress_gate.configured_lan_policy()), trust_env=False, timeout=20, follow_redirects=False) as client:
-            response = await client.get(f"{base}/models",
-                                        headers={"Authorization": f"Bearer {decrypt_text(entry['key'])}"})
+            key = decrypt_text(entry["key"])
+            if provider_id == "anthropic":
+                # /models は Claude API。既定の 20 件で選択肢が途切れないよう上限を指定する。
+                response = await client.get(f"{base}/models", params={"limit": 1000},
+                                            headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+            else:
+                response = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError as exc:
         raise CloudError("プロバイダに接続できませんでした", 502) from exc
     if response.status_code in (401, 403):
@@ -555,7 +560,8 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
         pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
         prompt, completion = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
         free = prompt == 0 and completion == 0
-        row = {"id": model_id, "name": str(item.get("name") or model_id)[:200],
+        name = item.get("display_name") if provider_id == "anthropic" else item.get("name")
+        row = {"id": model_id, "name": str(name or model_id)[:200],
                "context_length": item.get("context_length"), "free": free,
                "created": item.get("created") if isinstance(item.get("created"), int) else None,
                # USD / 100 万トークン。分からなければ None。

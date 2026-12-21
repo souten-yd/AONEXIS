@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-21 [共通][Models] Anthropic のモデル一覧が HTTP 400 になる問題（fix/anthropic-model-list）
+- Frontier から Claude の一覧を取得する際に API の版指定が抜けていた。Anthropic の一覧だけ x-api-key と anthropic-version を送り、最大 1000 件を取得して display_name で検索できるようにした。他社の認証方式と推論経路は変更なし。
+- 同じ保存済みキーで一覧の取得が HTTP 400 から 200 になり、表示名付きで 13 件を確認。推論と本番の選択変更は行っていない。
+- 関連するバックエンド試験 60 件と Frontier の画面試験 8 件に合格。320px と 1280px でテスト用の一覧から選び、ID が保存されることを確認。別途、取得失敗時の ID 手入力も両幅で確認。
+
 ## 2026-12-21 [共通][Mac] Mac の常駐から Homebrew の道具を使い、導入の案内を OS に合わせる（feat/mac-homebrew-tools）
 - 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。
 - launchd の常駐の PATH に /opt/homebrew/bin が無く、brew で入れた tmux が見えなかった。OS の窓口に `tool_dirs`・`extend_path()` を足し、Mac は起動のときに Homebrew の置き場を PATH の後ろへ足す（Linux は何もしない）。

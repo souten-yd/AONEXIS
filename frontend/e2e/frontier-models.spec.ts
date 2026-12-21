@@ -315,3 +315,28 @@ for (const width of [320, 1280]) {
     await page.screenshot({ path: `test-results/openrouter-excluded-${width}.png` });
   });
 }
+
+for (const width of [320, 1280]) {
+  test(`Claude の表示名で検索しモデル ID を保存できる（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials are required");
+    await page.setViewportSize({ width, height: 800 });
+    const state = emptyCloud();
+    const provider = state.providers.find((p) => p.id === "anthropic")!;
+    Object.assign(provider, { configured: true, enabled: true });
+    const puts = await mockCloud(page, state, {
+      remote: [{ id: "claude-test", name: "Claude Example", free: false, privacy: "direct" }],
+    });
+    await establishSession(page, context);
+    await page.goto("/models?tab=frontier");
+    const card = page.locator("li", { has: page.getByRole("button", { name: /^Anthropic/ }) });
+    const head = card.getByRole("button", { name: /^Anthropic/ });
+    if (await head.getAttribute("aria-expanded") !== "true") await head.click();
+    await card.getByRole("button", { name: "モデルを選ぶ" }).click();
+    const sheet = page.getByRole("dialog", { name: /Anthropic.*モデルを選ぶ/ });
+    await sheet.getByRole("searchbox").fill("Example");
+    await sheet.getByRole("checkbox", { name: /claude-test/ }).check();
+    await sheet.getByRole("button", { name: "1 件を保存" }).click();
+    await expect(sheet).toBeHidden();
+    expect(puts.at(-1)).toEqual({ path: "anthropic", body: { models: ["claude-test"] } });
+  });
+}
