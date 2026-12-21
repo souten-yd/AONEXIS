@@ -43,6 +43,7 @@ def test_retrieval_only_offers_supported_models(monkeypatch):
     state = router.retrieval_models()
     ids = {m["id"] for m in state["cpu_rerankers"]}
     presets = {m["id"] for m in role_presets.preset_status()}
+    assert cpu_reranker.MODELS["ruri-reranker"]["build"] == ("convert-fp32" if host.apple_silicon else "convert-int8")
     assert "bge-m3" in presets and "ruri-reranker" in ids
     if host.apple_silicon:
         assert ids == {"ruri-reranker"} and presets == {"bge-m3"}

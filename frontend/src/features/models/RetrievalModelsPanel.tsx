@@ -133,7 +133,7 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
   const available = (choice: string) => choice === "auto" || choice === "none"
     || (choice === "gpu" ? data.gpu_reranker_installed
       : data.cpu_rerankers.some((m) => (choice === "ruri" ? m.id.startsWith("ruri") : m.id === choice) && m.installed));
-  const label = (choice: string) => choice === "auto" ? "自動（おすすめ）" : choice === "ruri" && cpuRuri ? SHORT["ruri-reranker"] : SHORT[choice] ?? choice;
+  const label = (choice: string) => choice === "auto" ? "自動（おすすめ）" : choice === "ruri" && cpuRuri ? "ruri（CPU・FP32）" : SHORT[choice] ?? choice;
   const jobDone = (key: string) => (error: string) => {
     if (error) show(error, "error");
     setJobs((prev) => { const next = { ...prev }; delete next[key]; return next; });
@@ -160,7 +160,7 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
               </select>
               <span className="mt-1 block text-[11px] text-zinc-500" data-in-use={use.key}>いま使っているもの: {
                 data.in_use[use.key] === "gpu" && !data.gpu_reranker_installed ? "なし（reranker が未導入のため検索の順）"
-                  : SHORT[data.in_use[use.key]] ?? data.in_use[use.key]}</span>
+                  : cpuRuri && data.in_use[use.key] === "ruri-reranker" ? label("ruri") : SHORT[data.in_use[use.key]] ?? data.in_use[use.key]}</span>
             </label>
           ))}
         </div>

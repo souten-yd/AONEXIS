@@ -173,7 +173,7 @@ test("Mac では CPU の ruri と BGE の導入を追跡し、AMD 用や Qwen3 �
   await establishSession(page, context);
   await page.route("**/api/v1/models/llama/status", (route) => route.fulfill({ json: { installed: true } }));
   await page.route("**/api/v1/models/retrieval", (route) => route.fulfill({ json: {
-    cpu_rerankers: [{ id: "ruri-reranker", device: "cpu", name: "ruri", accuracy: "int8", speed: "", memory: "" }],
+    cpu_rerankers: [{ id: "ruri-reranker", device: "cpu", name: "ruri", accuracy: "FP32", speed: "", memory: "" }],
     selection: { chat: "auto", knowledge: "auto" }, choices: ["auto", "ruri", "none"], in_use: { chat: "none", knowledge: "none" },
   } }));
   await page.route("**/api/v1/models/llama/role-presets", (route) => route.fulfill({ json: {
