@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-21 [共通][Linux][Mac] Models の音声と検索モデルを Apple silicon に対応（fix/mac-cpu-models）
+- Mac（arm64、macOS 14 以降・Python 3.12）の音声は Haas-ja 1.0 / 1.5、Parakeet TDT 0.6B v2、日英自動、irodori-cpu。音声認識用 wheel の SHA-256 を機種別に固定。irodori-cpu は署名と SHA-256 を照合し、更新にも Mac 用を使う。Linux の既定は従来どおり。
+- Mac の検索は CPU の ruri（int8、変換用 PyTorch は PyPI）と BGE-M3（導入済みの llama.cpp）。未対応の選択肢を省き、BGE の取得・登録の進み具合を表示する。既存の GGUF は再利用。
+- Linux の関連試験 108 件合格・2 件スキップ。機種ごとの候補とハッシュ、BGE の再利用の試験を追加。
+
 ## 2026-12-21 [共通][Models] Anthropic のモデル一覧が HTTP 400 になる問題（fix/anthropic-model-list）
 - Frontier から Claude の一覧を取得する際に API の版指定が抜けていた。Anthropic の一覧だけ x-api-key と anthropic-version を送り、最大 1000 件を取得して display_name で検索できるようにした。他社の認証方式と推論経路は変更なし。
 - 同じ保存済みキーで一覧の取得が HTTP 400 から 200 になり、表示名付きで 13 件を確認。推論と本番の選択変更は行っていない。

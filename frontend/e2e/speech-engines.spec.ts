@@ -168,3 +168,34 @@ test("irodori-cpu offers cast, WAV, and private mic choices at iPhone width", as
     await engine.selectOption(before);
   }
 });
+
+test("Mac では CPU の ruri と BGE の導入を追跡し、AMD 用や Qwen3 は出さない", async ({ page, context }) => {
+  await establishSession(page, context);
+  await page.route("**/api/v1/models/llama/status", (route) => route.fulfill({ json: { installed: true } }));
+  await page.route("**/api/v1/models/retrieval", (route) => route.fulfill({ json: {
+    cpu_rerankers: [{ id: "ruri-reranker", device: "cpu", name: "ruri", accuracy: "int8", speed: "", memory: "" }],
+    selection: { chat: "auto", knowledge: "auto" }, choices: ["auto", "ruri", "none"], in_use: { chat: "none", knowledge: "none" },
+  } }));
+  await page.route("**/api/v1/models/llama/role-presets", (route) => route.fulfill({ json: {
+    presets: [{ id: "bge-m3", label: "BGE-M3", role: "embedding" }],
+  } }));
+  await page.route("**/api/v1/models/llama/role-presets/bge-m3/install-jobs", (route) => route.fulfill({ json: { job_id: "bge" } }));
+  await page.route("**/api/v1/models/retrieval/cpu/ruri-reranker/install-jobs", (route) => route.fulfill({ json: { job_id: "ruri" } }));
+  await page.route("**/api/v1/jobs/*", (route) => route.fulfill({ json: {
+    status: "running", progress: { status: "モデルを取得中", completed: 1, total: 2 },
+  } }));
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto("/models?tab=embed");
+    const panel = page.locator("[data-retrieval-models]");
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(/Qwen3|ruri の GPU|xsmall/);
+    for (const id of ["ruri-reranker", "bge-m3"]) {
+      const card = page.locator(`#retrieval-${id}`);
+      await card.getByRole("button", { name: "導入" }).click();
+      await expect(card).toContainText("モデルを取得中（50%）");
+    }
+    await panel.screenshot({ path: `${shots}/retrieval-mac-${width}.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});

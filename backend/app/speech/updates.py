@@ -35,7 +35,7 @@ from pathlib import Path
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
 from app.models_mgmt import successors
-from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, supertonic
+from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, settings, supertonic
 from app.web_collector import egress, github_api
 from app.workflows import asr
 
@@ -72,6 +72,7 @@ COMPONENTS: tuple[Component, ...] = (
     Component("tts-irodori-cpu", "irodori-cpu とモデル", "tts", ("irodori-cpu",), "GitHub・Hugging Face", True, lambda: irodori_native.ready()),
     Component("tts-supertonic-3", "Supertonic 3", "tts", ("supertonic-3",), "上流は開発終了（保管庫のみ）", False, lambda: supertonic.ready()),
 )
+COMPONENTS = tuple(c for c in COMPONENTS if any(e in settings.ASR_ENGINES + settings.TTS_ENGINES for e in c.engines))
 BY_ID = {item.id: item for item in COMPONENTS}
 
 

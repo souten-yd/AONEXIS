@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 502 ファイル、5808 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、606 テスト
+- backend: 503 ファイル、5812 テスト（目的の未記入 7 ファイル）
+- E2E: 232 spec、607 テスト
 
 ## backend（backend/tests）
 
@@ -746,6 +746,15 @@
 - `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
+
+### backend/tests/test_aux_model_platforms.py
+
+目的: 音声と検索モデルの機種別の導入。 目的: Mac と Linux で実行ファイル、wheel、モデル候補を正しく選ぶ。 根拠: 2026-12-21 Mac でも Linux 専用の部品を取得しようとし、導入できなかった。 対象: file:backend/app/speech/irodori_native.py, file:backend/app/speech/venv_locks.py, file:backend/app/models_mgmt/role_presets.py
+
+- `test_native_package_and_locked_wheels`
+- `test_host_catalog_keeps_japanese_english_and_auto`
+- `test_retrieval_only_offers_supported_models`
+- `test_bge_reuses_llama_and_local_gguf`
 
 ### backend/tests/test_board.py
 
@@ -9844,6 +9853,7 @@
 - Supertonic 3 is offered under 音声 in the feature list
 - CPU rerankers are installed and chosen in Models > Embed / Reranker
 - irodori-cpu offers cast, WAV, and private mic choices at iPhone width
+- Mac では CPU の ruri と BGE の導入を追跡し、AMD 用や Qwen3 は出さない
 
 ### frontend/e2e/strata-catalog.spec.ts
 
@@ -10096,7 +10106,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 734・試験 6414・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 735・試験 6419・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10182,7 +10192,7 @@
 | `llm-gateway` | 7 | 10 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 21 | 120 |
+| `models` | 21 | 121 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 43 |
 | `opencode` | 3 | 33 |
@@ -10195,11 +10205,11 @@
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
-| `speech` | 1 | 8 |
+| `speech` | 1 | 9 |
 | `system` | 4 | 13 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 65 |
+| `workflows` | 35 | 66 |
 
 試験の無い機能: `memory`
 
