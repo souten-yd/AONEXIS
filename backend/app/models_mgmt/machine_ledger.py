@@ -45,6 +45,22 @@ def local_entry() -> dict:
             "ema_ms": None, "p95_ms": None, "last_error": "", "last_checked": time.time(), "age_s": 0.0, "fresh": True}
 
 
+def newer(probe: dict, card: dict | None) -> dict:
+    """直接の問い合わせ（probe）の値と、板の状態カードの値のうち、新しい方を採る（掲示板の読み取り欄。段 1 は採り方だけ。書き出しは段 2）。
+    card は同じ形の一部（status・busy_reason・game・slots_*・last_checked）。古い方の値は捨てる。出どころは `source`（probe / board）。"""
+    base = {**probe, "source": probe.get("source", "probe")}
+    if not card or float(card.get("last_checked") or 0) <= float(base.get("last_checked") or 0):
+        return base
+    merged = {**base, **{k: v for k, v in card.items() if k in _CARD_KEYS}}
+    merged["age_s"] = round(max(0.0, time.time() - float(merged["last_checked"])), 1)
+    merged["fresh"] = merged["age_s"] < STALE_S
+    merged["source"] = "board"
+    return merged
+
+
+_CARD_KEYS = ("status", "busy_reason", "game", "reachable", "slots_total", "slots_busy", "last_checked", "models", "loaded")
+
+
 def snapshot() -> list[dict]:
     """この PC と登録した全ノードの台帳。"""
     return [local_entry(), *(_entry_remote(n) for n in nodes.list_nodes())]

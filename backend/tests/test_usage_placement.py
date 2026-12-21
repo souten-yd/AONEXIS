@@ -212,3 +212,39 @@ def test_stale_ledger_value_blocks_conditional_candidate(mocks):
     with pytest.raises(HTTPException) as exc:
         _plan("assistant")
     assert "古い" in exc.value.detail
+
+
+def test_subagent_usage_follows_opencode_then_assistant(mocks):
+    _register(mocks(), "game")
+    usage_placement.set_placement("assistant", "only", "game")
+    assert usage_placement.resolve("subagent")["from"] == "assistant"
+    usage_placement.set_placement("opencode", "local")
+    assert usage_placement.resolve("subagent")["from"] == "opencode"
+    assert usage_placement.usage_of_headers({"x-llm-usage": "subagent"}) == "subagent"
+
+
+def test_machine_name_is_display_only_and_ledger_prefers_newer_card(mocks):
+    from app.models_mgmt import machine_ledger
+
+    assert nodes.set_self_name("Prometheus") == "Prometheus" and nodes.LOCAL_ID == "local"
+    assert machine_ledger.local_entry()["name"] == "Prometheus" and machine_ledger.local_entry()["id"] == "local"
+    nodes.set_self_name("")
+    assert machine_ledger.local_entry()["name"] == "この機械"
+    probe = {"last_checked": 100.0, "status": "up", "game": False, "age_s": 1, "fresh": True}
+    import time as _t
+    card = {"last_checked": _t.time(), "status": "asleep", "game": False}
+    assert machine_ledger.newer(probe, card)["source"] == "board" and machine_ledger.newer(probe, card)["status"] == "asleep"
+    assert machine_ledger.newer({**probe, "last_checked": _t.time() + 5}, card)["source"] == "probe"
+
+
+def test_abort_posts_a_state_card_only(mocks, monkeypatch):
+    from app.models_mgmt import node_board
+
+    m = mocks()
+    node = _register(m, "game")
+    posted = []
+    monkeypatch.setattr(node_board, "_enabled", lambda: True)
+    monkeypatch.setattr("app.board.outbox.enqueue", lambda post: posted.append(post) or True)
+    nodes.report_busy(node, "gaming")
+    node_router._announce_abort(node_router._remote_candidate(nodes.get("game"), "mock-m"), "mock-m")   # noqa: SLF001
+    assert posted and posted[0]["body"]["event"] == "node_task_aborted" and "messages" not in str(posted[0])

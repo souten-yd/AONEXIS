@@ -37,7 +37,7 @@ _SETTING = "usage_placement"
 # 用途の表（あとから足すときはここへ 1 行足すだけ）。clients = 識別ヘッダ（x-control-deck-client）の値、features = 内部の呼び出しの階層
 # （llm_trace.infer_caller の機能名）、priority_background = 名乗りが無く X-LLM-Priority: background だけの外部クライアント（Noesis）を受ける。
 USAGES: tuple[dict, ...] = (
-    {"id": "assistant", "label": "AI アシスタントの会話", "description": "チャットの返事・要約・圧縮", "expert": False,
+    {"id": "assistant", "label": "AI アシスタント › 会話", "description": "チャットの返事・要約・圧縮。調査・OpenCode・子エージェントは、無指定ならこの設定に従う", "expert": False,
      "clients": ("assistant",), "features": ("assistant", "companion")},
     {"id": "opencode", "parent": "assistant", "label": "AI アシスタント › コード（OpenCode）", "description": "コード作業・OpenCode 画面・子エージェント。無指定なら「AI アシスタントの会話」に従う", "expert": False,
      "clients": ("opencode",), "features": ("opencode", "integrations")},
@@ -45,6 +45,8 @@ USAGES: tuple[dict, ...] = (
      "clients": (), "features": ("commander",)},
     {"id": "noesis", "label": "Noesis・ニュースの処理", "description": "Noesis（常駐・QNAP）が送る記事の取り出し・要約・翻訳・埋め込み・並べ直しと、ControlDeck 側のニュース処理",
      "expert": False, "clients": ("noesis", "news"), "features": ("news",), "priority_background": True},
+    {"id": "subagent", "parent": "opencode", "label": "AI アシスタント › 子エージェント", "description": "OpenCode が起こす子エージェント（レビュー・評価など）。無指定なら「OpenCode」に従う。名乗り（X-LLM-Usage: subagent）が付いた要求だけが当たる", "expert": False,
+     "clients": (), "features": ()},
     {"id": "research", "parent": "assistant", "label": "AI アシスタント › 調査・知識の処理", "description": "Deep Research・調べもの・知識の要約・特許など、サーバー内の処理。無指定なら「AI アシスタントの会話」に従う", "expert": False,
      "clients": (), "features": ("deep_research", "rag", "knowledge", "patents", "project_lab", "memory", "skills")},
     {"id": "addon", "label": "Add-on（全部）", "description": "TaleForge・MediaForge・SonicForge など。Add-on ごとの指定があればそちらが先", "expert": False,

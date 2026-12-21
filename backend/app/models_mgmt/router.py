@@ -258,6 +258,22 @@ class UsagePlacementBody(BaseModel):
     last: str = "auto"                 # 最後の手段（auto・local・wait・refuse）
 
 
+class MachineNameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+
+
+@router.put("/machine-name")
+def put_machine_name(body: MachineNameBody, request: Request,
+                     user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """この機械（ゲートウェイを持つ機械）の固有の名前。表示用で、内部の id（local）は変えない。空で既定へ戻す。ほかの機械の名前は別の機械の編集で変える。"""
+    from app.models_mgmt import nodes
+
+    name = nodes.set_self_name(body.name)
+    audit.record(db, "model.machine_name", user=user, resource_type="machine", resource_id="local", request=request, metadata={"name": name})
+    return {"name": name}
+
+
 @router.get("/usage-placement")
 def get_usage_placement(user: User = Depends(require_permission("workflows.run"))):
     """用途ごとの「どの機械で動かすか」の表（models_mgmt/usage_placement.py）。用途・現在の割り当て・選べる機械とそのモデル。"""

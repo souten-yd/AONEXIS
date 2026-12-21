@@ -431,6 +431,17 @@ async def _wait_for_slot(node: dict, model: str) -> None:
         await asyncio.sleep(NODE_ONLY_POLL_S)
 
 
+def _announce_abort(cand: Candidate, model: str) -> None:
+    """振り分けた仕事が中断・失敗した知らせを板へ貼る（状態の札だけ。本文・プロンプトは載せない。Noesis と未接続なら何もしない）。"""
+    try:
+        from app.models_mgmt import node_board
+
+        st = nodes.state(cand.id)
+        node_board.emit(cand.node or {}, "task_aborted", {"model": model, "reason": st.busy_reason or ("error" if st.last_error else "retry")})
+    except Exception:  # noqa: BLE001 - 知らせの失敗で振り分けを止めない
+        return
+
+
 async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *, confidential: bool):
     """候補を順に試す。この機械の番になったら None（呼び出し側が従来の経路へ進む）。全部だめなら 503（クラウドへは逃がさない）。"""
     model = str(payload.get("model") or "")
@@ -445,6 +456,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
             response = await _relay(cand.node, sent)
         except _Retry:
             _record(model=model, skipped=cand.id, confidential=confidential)
+            _announce_abort(cand, cand.model or model)
             continue
         _last_node[model] = cand.id
         nodes.state(cand.id).chosen += 1
