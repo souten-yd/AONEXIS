@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5817 テスト（目的の未記入 7 ファイル）
+- backend: 503 ファイル、5820 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、608 テスト
 
 ## backend（backend/tests）
@@ -4111,7 +4111,7 @@
 
 ### backend/tests/test_maya_register.py
 
-目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced. 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。 対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
+目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced. 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。 2026-12-21: 未取得の方向ファイルは明示的な ON のときだけ取得・検証し、失敗時は設定を変えない。稼働中の初回取得で自動停止しない。 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。 対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
 
 - `test_first_model_keeps_its_identity_beside_registered_ones`
 - `test_starting_one_model_stops_the_other_first`
@@ -4147,6 +4147,9 @@
 - `test_unregister_with_file_deletion_still_refuses_a_symlinked_folder` — 消す物が無いときは通すが、symlink の先（フォルダの外）は従来どおり消さない。
 - `test_delete_route_reaches_the_maya_handler_not_the_tier_route` — DELETE /features/maya-s/models/{alias} は Maya の登録の削除に届く。
 - `test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists`
+- `test_ablate_missing_direction_uses_explicit_toggle_and_correct_checkpoint`
+- `test_ablate_download_failure_preserves_config`
+- `test_ablate_auxiliary_download_is_bounded_and_revision_pinned`
 - `test_ablate_request_value_follows_request_then_model_default`
 - `test_gateway_passes_ablate_to_maya_only`
 - `test_ablate_endpoint_toggles_default_and_leaves_an_audit`
@@ -9199,7 +9202,7 @@
 
 ### frontend/e2e/maya-ablate.spec.ts
 
-目的: 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で 切り替えられること。方向のファイルが無いモデルでは押せず理由が出ること、系列が対応しないモデルでは何も出ないこと。 入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。 320px と PC 幅で横にはみ出さないこと。 根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。 API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
+目的: 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で 切り替えられること。方向のファイルが無いモデルでも ON で取得・失敗時は切のまま再試行できること、系列が対応しないモデルでは何も出ないこと。 入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。 320px と PC 幅で横にはみ出さないこと。 根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。 API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
 
 - Models: the refusal-ablation default switch and its badge at ${width}px
 
