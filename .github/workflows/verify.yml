@@ -31,3 +31,4 @@ jobs:
           curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:18765/api/v1/health
       - name: Test Auxiliary
         run: cd backend && python -m pytest -q tests/test_aux_model_platforms.py tests/test_speech_venv_locks.py tests/test_irodori_native.py
+      - run: cd backend && python -m pytest -q tests/test_speech_engine_updates.py -k irodori_cpu
