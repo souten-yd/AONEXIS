@@ -32,6 +32,7 @@ from pathlib import Path
 import httpx
 
 from app.config import data_dir
+from app.platforms import host
 from app.jobs import service as jobs
 from app.web_collector import egress
 
@@ -460,7 +461,8 @@ async def _build(job: jobs.Job, model_id: str) -> dict:
         await _run(job, sys.executable, "-m", "venv", str(build / "venv"), cwd=build, timeout=180)
         pip = (str(build / "venv" / "bin" / "python"), "-m", "pip", "install", "--no-input",
                "--disable-pip-version-check", "--quiet")
-        await _run(job, *pip, "--index-url", "https://download.pytorch.org/whl/cpu", BUILD_TORCH, cwd=build, timeout=1800)
+        index = () if host.apple_silicon else ("--index-url", "https://download.pytorch.org/whl/cpu")
+        await _run(job, *pip, *index, BUILD_TORCH, cwd=build, timeout=1800)
         await _run(job, *pip, *BUILD_PACKAGES, cwd=build, timeout=1800)
         job.set_progress(f"ONNX（{mode}）へ変換し、元の点数と比べています", 1, 3)
         script = Path(__file__).with_name("cpu_reranker_build.py")
@@ -493,6 +495,8 @@ async def install(job: jobs.Job, model_id: str) -> dict:
     """モデルを取り（ruri は int8 へ変換）、実行環境を入れ、1 回並べ替えて確かめる。済んでいる段は飛ばす。"""
     global last_error
     spec = _spec(model_id)
+    if host.apple_silicon and spec["device"] == "gpu":
+        raise CpuRerankerError("この Mac では CPU 版の ruri を選んでください")
     _disabled_marker(model_id).unlink(missing_ok=True)
     if not model_ready(model_id):
         await _download(job, model_id)

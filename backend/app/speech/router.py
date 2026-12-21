@@ -89,9 +89,13 @@ def _eval_view(component_id: str) -> dict | None:
 
 
 def engines() -> dict:
-    tts = supertonic.status()
-    tts["summary"] = "31 言語の多言語 TTS。CPU で実時間の十数倍速。上流は開発終了のため保管庫から導入する"
-    rows = [_asr_engine("haas"), _asr_engine("haas-v15"), _asr_engine("parakeet-en"), _asr_engine("auto-ja-en"), _asr_engine("whisper"), tts, irodori.status(), irodori_native.status()]
+    rows = [_asr_engine(engine) for engine in settings.ASR_ENGINES]
+    for engine in (supertonic, irodori, irodori_native):
+        if engine.ENGINE_ID in settings.TTS_ENGINES:
+            row = engine.status()
+            if engine is supertonic:
+                row["summary"] = "31 言語の多言語 TTS。CPU で実時間の十数倍速。上流は開発終了のため保管庫から導入する"
+            rows.append(row)
     badges = updates.engine_badges()
     view = updates.view()
     by_component = {c["id"]: c for c in view["components"]}
@@ -257,6 +261,8 @@ def select_engines(body: EngineSelection, request: Request,
 @router.post("/engines/{engine_id}/install-jobs", status_code=201)
 async def install_engine(engine_id: str, request: Request,
                          user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    if engine_id not in settings.ASR_ENGINES + settings.TTS_ENGINES:
+        raise HTTPException(404, "この機種では使えないエンジンです")
     if engine_id == supertonic.ENGINE_ID:
         job = supertonic.start_install_job(user.id)
     elif engine_id == irodori.ENGINE_ID:

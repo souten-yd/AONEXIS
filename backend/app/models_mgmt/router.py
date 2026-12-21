@@ -12,6 +12,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
+from app.platforms import host
 from app.models_mgmt import resume as model_resume
 from app.schemas.models import AcquireBody
 from app.security.deps import require_permission
@@ -402,7 +403,7 @@ async def llama_assets(user: User = Depends(require_permission("workflows.edit")
 
 
 class LlamaInstallBody(BaseModel):
-    backend: str = Field(pattern="^(vulkan|rocm)$")  # CUDA は対象外
+    backend: str = Field(pattern="^metal$" if host.apple_silicon else "^(vulkan|rocm)$")
 
 
 @router.post("/llama/install-jobs", status_code=201)
@@ -1035,11 +1036,12 @@ def retrieval_models(user: User = Depends(require_permission("workflows.run"))):
 
     gpu = [p for p in role_presets.preset_status() if p.get("role") == "reranker"]
     return {
-        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS],
+        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS
+                          if not host.apple_silicon or m == "ruri-reranker"],
         "gpu_reranker_installed": llama.find_role_instance("reranker") is not None,
         "gpu_rerankers": gpu,
         "selection": cpu_reranker.selection(),
-        "choices": list(cpu_reranker.CHOICES),
+        "choices": ["auto", "ruri", "none"] if host.apple_silicon else list(cpu_reranker.CHOICES),
         "in_use": {"chat": cpu_reranker.choose(True), "knowledge": cpu_reranker.choose(False)},
     }
 
