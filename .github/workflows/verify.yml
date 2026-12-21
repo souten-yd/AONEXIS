@@ -32,3 +32,23 @@ jobs:
       - name: Test Auxiliary
         run: cd backend && python -m pytest -q tests/test_aux_model_platforms.py tests/test_speech_venv_locks.py tests/test_irodori_native.py
       - run: cd backend && python -m pytest -q tests/test_speech_engine_updates.py -k irodori_cpu
+      - name: Convert and verify real ruri model
+        if: runner.os == 'macOS'
+        working-directory: backend
+        run: |
+          CONTROL_DECK_CONFIG="$RUNNER_TEMP/config.yaml" CONTROL_DECK_ISOLATED=1 python -u - <<'PY'
+          import asyncio
+          from app.workflows import cpu_reranker as r
+          class Job:
+              last=''
+              def set_progress(self,msg,*a,**kw):
+                  if self.last!=msg: print(msg);self.last=msg
+              def log(self,msg,*a,**kw):print(str(msg).split('?')[0][:400])
+          async def main():
+              try:
+                  state=await r.install(Job(),'ruri-reranker')
+                  assert state['ready'] and 'FP32' in state['runtime']
+                  print('PASS ruri',state['model_bytes'])
+              finally:await r.shutdown()
+          asyncio.run(main())
+          PY
