@@ -16,6 +16,7 @@ def test_native_package_and_locked_wheels():
     name = irodori_native.package_name(irodori_native.VERSION)
     assert name == irodori_native.PACKAGE and name + ".tar.gz" in irodori_native.ARTIFACTS
     assert name.endswith("macos-arm64" if host.apple_silicon else "linux-x64")
+    assert irodori_native._DEFAULTS["VERSION"] == ("0.2.1" if host.apple_silicon else "0.1.5")
     for lock in ("sherpa", "haas15"):
         text = venv_locks.lock_text(lock)
         assert ("a3856a97e48ed837" if host.apple_silicon else "704d819265e5d106") in text
