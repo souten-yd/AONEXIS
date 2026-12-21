@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b19863bf2056af536be44d906c79f9a51281993e
+          ref: 70ca1b62dae584ef8bfba366851db9665ba34d2c
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -30,4 +30,4 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:18765/api/v1/health
       - name: Test Frontier
-        run: cd backend && python -m pytest -q tests/test_cloud*.py tests/test_gateway_cloud* tests/test_commander_usage.py tests/test_context_budget.py tests/test_opencode_chat_server.py::test_run_turn_reports_context_usage_from_step_events tests/test_opencode_chat_timeline.py::test_a_queued_request_can_be_told_to_the_running_turn
+        run: cd backend && python -m pytest -q tests/test_cloud*.py tests/test_gateway_cloud* tests/test_commander_usage.py tests/test_context_budget.py tests/test_opencode_chat_server.py::test_run_turn_reports_context_usage_from_step_events tests/test_opencode_chat_timeline.py::test_a_queued_request_can_be_told_to_the_running_turn tests/test_live_stats.py tests/test_chat_resume.py
