@@ -1,6 +1,7 @@
 """音声と検索モデルの機種別の導入。
 目的: Mac と Linux で実行ファイル、wheel、モデル候補を正しく選ぶ。
 根拠: 2026-12-21 Mac でも Linux 専用の部品を取得しようとし、導入できなかった。
+評価: 実行ファイル名、配布物のハッシュ、機種別の候補、既存ファイルからの登録を照合する。
 対象: file:backend/app/speech/irodori_native.py, file:backend/app/speech/venv_locks.py, file:backend/app/models_mgmt/role_presets.py
 """
 import asyncio
