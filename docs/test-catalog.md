@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 503 ファイル、5820 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、608 テスト
+- E2E: 232 spec、609 テスト
 
 ## backend（backend/tests）
 
@@ -9907,6 +9907,7 @@
 
 目的: 目的: ターミナルのモバイルでの入力（IME・貼り付け・補助キー）と画面の寸法・スクロールが、キーボードや再接続 でも崩れない。 評価: HTTP（crypto.randomUUID 無し）でも開く。初回の接続は 1 つの安定した枠を出す。閉 じるボタンは 44px。貼り付け・上スワイプでコピー・補助キーでキーボードを開かない。tmux の履歴を 指でなぞれる。リサイズ後も入力行が見える。打鍵の反映と削除が詰まらない。大きな履歴の再接続で途中のスクロ ールを見せない。履歴バーで移動できる。 対象: feature:terminal, route:ui-terminal-ws
 
+- production terminal answers DECRQM during history replay
 - mounts over HTTP when crypto.randomUUID is unavailable
 - initial terminal connection reveals one stable frame without viewport racing
 - shows the close action at the right edge with a 44px touch target
@@ -10115,7 +10116,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6428・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
+- 試験ファイル 735・試験 6429・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

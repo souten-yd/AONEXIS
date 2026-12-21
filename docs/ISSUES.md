@@ -9,6 +9,12 @@
 
 ---
 
+## [対応中] ターミナルで復元が終わらない（共通・2026-12-22）
+- 経緯　iPhone で接続後に Live と表示されたまま操作できず、配信用のビルドを WebKit で調べて requestMode の ReferenceError を再現した。Linux と Mac の旧版で該当する配信ファイルは同一だった。
+- 状況　[上流の報告 #5800](https://github.com/xtermjs/xterm.js/issues/5800) と同じく、xterm 6.0.0 の ESM を Vite 5 で再圧縮するとモード照会の処理が止まる。加えて、接続先が出力履歴を作り直した際に古い番号が残る。
+- 対処　同梱の CommonJS 版を利用し、全履歴の再取得時だけ出力番号を初期化。配信用の画面でモード照会・番号のリセットと入力を検査する。上流版へ切り替えるときも両方の試験を通す。
+- 担当　共通フロントエンド。独立レビュー済み。
+
 ## [解決] 子に頼む仕組みが本番で効かず、時間だけ取っていた（根本・2026-12-20）
 - 経緯: 利用者が ui-verifier の遅さを指摘。棚卸し（~/ControlDeck-評価/ の F-subagents、本番の OpenCode の DB の 11/29〜12/20）で、子 reviewer 52 件のうち完了 33・失敗 8・中断 7、完了のうち minor/info だけの 17 件が時間の 25%、Maya の時間の約 5〜6 割が子、ui-verifier は 9 件中失敗 6・中央値 39 分、Auto Advisor の自動判定は 472 回すべて UnsupportedModelError で助言 0 件、Adversarial Review・調査・簡易検証・開発担当はほぼ 0 件。
 - 対処（feat/ui-check-tool）: ui-verifier を廃止し、機械で判定できる画面の検査は `control_deck.ui_check`（LLM なし・数秒）へ。Auto Advisor・Adversarial Review・調査/簡易検証/開発担当を廃止。reviewer は大きい・重要な変更だけ・同時 1 では子を起こさない。裏の子の待ち上限を 60 分へ。

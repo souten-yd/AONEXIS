@@ -171,6 +171,42 @@ async function openTerminal(page: Page): Promise<void> {
   await page.waitForTimeout(250);
 }
 
+// 目的: 配信用の圧縮後にも tmux のモード照会と全履歴の復元・入力が動くことを守る。
+// 根拠: 2026-12-22 xterm.js #5800。tmux の版で照会の有無が変わるため
+// この試験だけ配信用の画面に照会を送る。応答は実際のシェルに打ち込まない。
+test("production terminal answers DECRQM during history replay", async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 830 });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const responses: string[] = [];
+  await page.routeWebSocket(/\/api\/v1\/terminals\/[^/]+\/connect\?/, socket => {
+    const connectionGeneration = Number(new URL(socket.url()).searchParams.get("connectionGeneration"));
+    const send = (type: string, data = {}) =>
+      socket.send(JSON.stringify({ ...data, type, connectionGeneration }));
+    socket.onMessage(frame => {
+      if (typeof frame !== "string") {
+        responses.push(frame.toString());
+        return;
+      }
+      const control = JSON.parse(frame);
+      if (control.type === "resize") send("resize_ack", { ...control, success: true });
+      if (control.type === "presentation_sync") {
+        send("presentation_sync_ack", { presentationGeneration: control.presentationGeneration,
+          throughSequence: 0, observedOutput: false });
+      }
+    });
+    send("history_reset");
+    socket.send(Buffer.from("\x1b[?2026$p"));
+    send("history_end", { sequence: 0 });
+  });
+  await openTerminal(page);
+  await expect.poll(() => page.evaluate(() =>
+    window.__controlDeckTerminalTest!.connectionState().state)).toBe("LIVE");
+  expect(errors).toEqual([]);
+  expect(responses.join("")).toContain("\x1b[?2026;2$y");
+  await expect(page.locator("[data-terminal-replay-overlay]")).toHaveCount(0);
+});
+
 test("mounts over HTTP when crypto.randomUUID is unavailable", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -798,6 +834,8 @@ test.describe("terminal mobile IME and geometry", () => {
   });
 
   test("journal range miss falls back to one bounded reset", async ({ page }) => {
+    await expect.poll(() => page.evaluate(() =>
+      window.__controlDeckTerminalTest!.connectionState().state)).toBe("LIVE");
     const before = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     await page.evaluate(() => {
       window.__controlDeckTerminalTest!.setLastSequenceForTest(Number.MAX_SAFE_INTEGER - 1);
@@ -810,6 +848,11 @@ test.describe("terminal mobile IME and geometry", () => {
     expect(after.resumeResetRequired).toBe(before.resumeResetRequired + 1);
     expect(after.historyReset).toBe(before.historyReset + 1);
     expect(after.historyEnd).toBe(before.historyEnd + 1);
+    // リセット前の番号を残すと、新しい stream への次の応答が範囲外になる。
+    expect(await page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().lastSequence))
+      .toBeLessThan(Number.MAX_SAFE_INTEGER - 1);
+    await page.evaluate(() => window.__controlDeckTerminalTest!.sendInputForTest("echo CHECK-$((6*7))\r"));
+    await expect(page.locator(".xterm-rows")).toContainText("CHECK-42");
   });
 
   test("full page reload creates a new client and performs initial replay", async ({ page }) => {

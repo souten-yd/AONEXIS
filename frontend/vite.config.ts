@@ -5,11 +5,14 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  resolve: { alias: {
+  resolve: { alias: [
+    // Vite 5 で xterm 6.0.0 の ESM を再圧縮すると DECRQM で停止する（xtermjs/xterm.js#5800）。
+    // 同梱の CommonJS 版を使う。CSS などのサブパスは置き換えない。
+    { find: /^@xterm\/xterm$/, replacement: fileURLToPath(new URL("./node_modules/@xterm/xterm/lib/xterm.js", import.meta.url)) },
     // Import only WaveDrom's object renderer; its root entry also includes JS evaluators.
-    "cd-wavedrom-render": fileURLToPath(new URL("./node_modules/wavedrom/lib/render-any.js", import.meta.url)),
-    "cd-wavedrom-stringify": fileURLToPath(new URL("./node_modules/onml/stringify.js", import.meta.url)),
-  } },
+    { find: "cd-wavedrom-render", replacement: fileURLToPath(new URL("./node_modules/wavedrom/lib/render-any.js", import.meta.url)) },
+    { find: "cd-wavedrom-stringify", replacement: fileURLToPath(new URL("./node_modules/onml/stringify.js", import.meta.url)) },
+  ] },
   server: {
     proxy: {
       "/api": {

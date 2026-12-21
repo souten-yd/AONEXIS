@@ -92,6 +92,9 @@ export class TerminalConnectionController {
   historyReset(connectionGeneration: number): boolean {
     if (connectionGeneration !== this.connectionGeneration) return false;
     this.state = "INITIAL_REPLAY";
+    // 履歴を丸ごと置き換えるときだけ、前の出力番号も破棄する。
+    // サーバーで新しい journal が始まると旧番号での応答は拒否される。
+    this.lastSequence = 0;
     this.counters.historyReset += 1;
     this.record("history-reset-received");
     return true;
