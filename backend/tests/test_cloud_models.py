@@ -1,4 +1,6 @@
-"""外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。"""
+"""外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。
+2026-12-21: Claude の一覧が HTTP 400 になったため、一覧取得の認証と版指定を提供元ごとに確認する。
+"""
 import json
 
 import httpx
@@ -293,12 +295,33 @@ def test_remote_models_carry_size_capabilities_and_vendor(store, monkeypatch):
     assert (plain["vendor"], plain["params_b"], plain["modalities"], plain["tools"], plain["reasoning"]) == ("", None, [], False, False)
 
 
+def test_anthropic_list_uses_native_headers_and_display_name(store, monkeypatch):
+    import asyncio
+
+    _configure(provider="anthropic", models=("claude-test",))
+    upstream = _Upstream(monkeypatch, httpx.Response(200, json={"data": [
+        {"id": "claude-test", "display_name": "Claude Test"}, {"id": "claude-other"},
+    ]}))
+    rows = asyncio.run(cloud.list_remote_models("anthropic"))
+    request, = upstream.sent
+    assert request.url == "https://api.anthropic.com/v1/models?limit=1000"
+    assert request.headers["x-api-key"] == cloud.api_key("anthropic")
+    assert request.headers["anthropic-version"] == "2023-06-01"
+    assert "authorization" not in request.headers
+    assert [(row["id"], row["name"]) for row in rows] == [
+        ("claude-test", "Claude Test"), ("claude-other", "claude-other"),
+    ]
+
+
 def test_other_providers_do_not_get_openrouter_only_fields(store, monkeypatch):
     import asyncio
 
     _configure(provider="openai", models=("gpt-x",))
-    _Upstream(monkeypatch, httpx.Response(200, json={"data": [{"id": "gpt-x"}]}))
+    upstream = _Upstream(monkeypatch, httpx.Response(200, json={"data": [{"id": "gpt-x"}]}))
     row = asyncio.run(cloud.list_remote_models("openai"))[0]
+    request, = upstream.sent
+    assert request.headers["authorization"] == "Bearer " + cloud.api_key("openai")
+    assert "x-api-key" not in request.headers and "anthropic-version" not in request.headers
     assert "params_b" not in row and row["privacy"] == "direct"
 
 

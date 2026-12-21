@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 502 ファイル、5807 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、605 テスト
+- backend: 502 ファイル、5808 テスト（目的の未記入 7 ファイル）
+- E2E: 232 spec、606 テスト
 
 ## backend（backend/tests）
 
@@ -1154,7 +1154,7 @@
 
 ### backend/tests/test_cloud_models.py
 
-目的: 外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。
+目的: 外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。 2026-12-21: Claude の一覧が HTTP 400 になったため、一覧取得の認証と版指定を提供元ごとに確認する。
 
 - `test_nothing_is_sent_by_default`
 - `test_allowed_caller_resolves_with_the_decrypted_key`
@@ -1174,6 +1174,7 @@
 - `test_account_reports_the_remaining_balance`
 - `test_parameter_count_is_read_from_the_name`
 - `test_remote_models_carry_size_capabilities_and_vendor`
+- `test_anthropic_list_uses_native_headers_and_display_name`
 - `test_other_providers_do_not_get_openrouter_only_fields`
 - `test_models_for_a_caller_follow_the_egress_switch`
 - `test_assistant_model_list_includes_cloud_models_only_when_allowed`
@@ -8936,6 +8937,7 @@
 - OpenRouter の費用・入力の扱い・残高が見え、並べ替えと絞り込みができる（320px）
 - 賢さ・コンテキスト・価格・対応機能・提供元を組み合わせて絞り込める（${width}px）
 - 一覧を取り直せて、アカウントの設定で除外されたモデルが見える（${width}px）
+- Claude の表示名で検索しモデル ID を保存できる（${width}px）
 
 ### frontend/e2e/generated-blazor-gui.spec.ts
 
@@ -10094,7 +10096,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 734・試験 6412・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
+- 試験ファイル 734・試験 6414・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
