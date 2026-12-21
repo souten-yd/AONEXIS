@@ -273,12 +273,14 @@ def test_a_queued_request_can_be_told_to_the_running_turn(admin_client, monkeypa
                 break
             time.sleep(0.05)
         assert result.status_code == 200 and told == ["色は青で"]
+        repeat = admin_client.post(f"{base}/queue/{item['id']}/steer", headers=CSRF_HEADERS)
+        assert repeat.status_code == 409 and told == ["色は青で"]
         other = admin_client.post(f"{base}/queue/{chat['id']}/steer", headers=CSRF_HEADERS)
         admin_client.delete(f"{base}/queue/{chat['id']}", headers=CSRF_HEADERS)
     finally:
         release["go"] = True
     final = _wait_done(admin_client, conv_id, answer["assistant_message_id"])
-    assert {"k": "n", "text": "色は青で"} in final["meta"]["timeline"]
+    assert [n for n in final["meta"]["timeline"] if n["k"] == "n"] == [{"k": "n", "id": item["id"], "text": "色は青で"}]
     assert other.status_code == 409 and told == ["色は青で"]                        # 送り先の違う要望は混ぜない
     assert admin_client.get(f"{base}/queue").json()["items"] == []
 

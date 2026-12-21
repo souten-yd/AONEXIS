@@ -73,10 +73,13 @@ def test_codex_usage_from_session_records(monkeypatch):
             "limit_id": "codex", "primary": {"used_percent": 55.0, "window_minutes": 300, "resets_at": now + 7200},
             "secondary": {"used_percent": 27.0, "window_minutes": 10080, "resets_at": now + 86400}}}},
     ]
+    lines[-1]["payload"]["info"] = {"last_token_usage": {"total_tokens": 4321}, "model_context_window": 200000,
+                                     "total_token_usage": {"total_tokens": 999999}}
     (day / "rollout-2026-11-27T07-00-00-x.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
     got = usage.usage_for("codex", "usage-probe")
     assert got["five_hour"]["used_percent"] == 55.0 and got["seven_day"]["used_percent"] == 27.0
     assert got["source"] == "codex-sessions"
+    assert got["context"] == {"used": 4321, "limit": 200000}
     assert usage.usage_for("opencode", "default") is None
     accounts.delete_account(accounts.CLIS["codex"], "usage-probe")
 
@@ -111,3 +114,15 @@ def test_account_statusline_toggle_keeps_other_settings_and_never_overwrites(mon
         pass
     assert json.loads(settings.read_text())["statusLine"]["command"] == "my-line"
     assert usage.set_account_statusline("default", False) == "other"
+
+
+def test_claude_context_includes_cache_only_once(tmp_path):
+    """Claude Code のコンテキストは現在の入力とキャッシュを使う。累積は使わない。"""
+    out = tmp_path / "usage.json"
+    data = {"context_window": {"context_window_size": 1000000, "total_input_tokens": 999999,
+                               "current_usage": {"input_tokens": 42, "cache_read_input_tokens": 200,
+                                                 "cache_creation_input_tokens": 10, "other": "omit"}}}
+    subprocess.run([sys.executable, "-I", str(usage.STATUSLINE_SCRIPT), str(out)],
+                   input=json.dumps(data), capture_output=True, text=True, timeout=10, check=True)
+    assert json.loads(out.read_text())["context"] == {"used": 252, "limit": 1000000}
+    assert "omit" not in out.read_text()

@@ -858,6 +858,20 @@ def _model_limits(model: str) -> dict[str, int] | None:
         # （外さないと実在のモデルでも auto 扱いになり、2026-12-19 に 128K の DeepSeek が 64K と表示・圧縮されていた）。
         if model.startswith("controldeck/"):
             model = model[len("controldeck/"):]
+        from app.models_mgmt import cloud, model_limits
+
+        if model.startswith(("cloud:", "opencode-go/", "opencode/")):
+            pid, _, mid = model.removeprefix("cloud:").partition("/")
+            context, maximum = (cloud.limits_for(pid, mid) if model.startswith("cloud:")
+                                else model_limits.local(pid, mid))
+            if not context:
+                return None
+            from app.models_mgmt import compaction
+
+            output = min(maximum or min(32000, context // 2), context)
+            fire = compaction.threshold(context)
+            return {"context": context, "output": output,
+                    "input": min(context, fire + OPENCODE_COMPACTION_RESERVED) if fire else max(1, context - output)}
         match = next(
             (i for i in local_llm.list_instances() if str(i.get("alias") or "") == model), None)
         if match is not None:
@@ -1087,6 +1101,7 @@ def _config_payload(
     for item in ([] if local_only else _cloud_models_for_opencode()):   # 秘密では外部のモデルを並べない
         payload["provider"]["controldeck"]["models"].setdefault(item["id"], {
             "name": f"{item['name']}（外部）", "attachment": True,
+            **({"limit": model_limit} if (model_limit := _model_limits(item["id"])) else {}),
             "modalities": {"input": ["text", "image"], "output": ["text"]},
         })
     # 会話で選んだローカルのモデルへ切り替えられるよう、いま登録されている全てを並べる（無いと

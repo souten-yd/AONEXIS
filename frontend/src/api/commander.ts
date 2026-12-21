@@ -104,7 +104,7 @@ export interface CommanderConsole {
 
 export interface UsageWindow { used_percent: number; resets_at: number | null }
 /** 5 時間・週の上限の使用率（アカウントごと）。 */
-export interface CommanderUsage { five_hour: UsageWindow | null; seven_day: UsageWindow | null; updated_at?: number; source?: string }
+export interface CommanderUsage { context?: { used: number; limit: number } | null; five_hour: UsageWindow | null; seven_day: UsageWindow | null; updated_at?: number; source?: string }
 
 export type CommanderState = "working" | "waiting" | "limited" | "error" | "exited";
 

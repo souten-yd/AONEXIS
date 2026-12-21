@@ -60,6 +60,10 @@ async def snapshot() -> dict:
         # エンジンが自分で測った速さがあればそれを使う（Strata / Maya-S）。無い分は ControlDeck の中継の計測。
         busy_now = min(max(1, int(item.get("n_parallel") or 1)), stats["busy"])
         if own["live"] > 0 and busy_now > 0:
+            # 非ストリームでも、エンジンが生成中なら最初の応答まで prefill 扱いにしない。
+            if stats["phase"] == "prefill":
+                stats["phase"] = "generate"
+                stats["prefilling"] = min(stats["prefilling"], busy_now - 1)
             stats["tokens_per_second"] = own["live"] * max(1, busy_now - stats["prefilling"])
             stats["tokens_per_second_single"] = own["live"]
         elif own["decode"] > 0 and busy_now == 0:

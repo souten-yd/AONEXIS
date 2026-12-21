@@ -80,7 +80,7 @@ export interface ResearchShape extends ShapeStyle {
 export interface DeepPlanCard { status: string; query: string; plan?: { shape?: string; intent?: { assumptions?: string[]; questions?: string[] } }; style?: ShapeStyle }
 
 /** 届いた順の並び。t = 思考（thinking の from〜to 文字）、x = 本文（content の from〜to）、u = 道具（id） */
-export type TimelineSeg = { k: "t" | "x"; from: number; to: number } | { k: "u"; id: string } | { k: "n"; text: string };
+export type TimelineSeg = { k: "t" | "x"; from: number; to: number } | { k: "u"; id: string } | { k: "n"; id?: string; text: string };
 
 /** 思考・本文の断片を並びの最後へ足す（同じ種類が続けば伸ばす）。 */
 export function extendTimeline(timeline: TimelineSeg[] | undefined, k: "t" | "x", start: number, length: number): TimelineSeg[] {

@@ -906,7 +906,7 @@ async def _cloud_chat(request: Request, payload: dict):
             await upstream.aclose()
             await client.aclose()
             await asyncio.to_thread(cloud.record_usage, target, caller, None, status_code=upstream.status_code,
-                                    timer=timer)
+                                    timer=timer, headers=upstream.headers)
             raise HTTPException(status_code=502 if upstream.status_code >= 500 else upstream.status_code,
                                 detail=f"外部のプロバイダがエラーを返しました（HTTP {upstream.status_code}）")
 
@@ -921,7 +921,8 @@ async def _cloud_chat(request: Request, payload: dict):
             finally:
                 await upstream.aclose()
                 await client.aclose()
-                await asyncio.to_thread(cloud.record_usage, target, caller, usage, status_code=200, timer=timer)
+                await asyncio.to_thread(cloud.record_usage, target, caller, usage, status_code=200, timer=timer,
+                                        headers=upstream.headers)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と、relay の finally は走らない。
@@ -950,7 +951,7 @@ async def _cloud_chat(request: Request, payload: dict):
         data = {}
     await asyncio.to_thread(cloud.record_usage, target, caller,
                             data.get("usage") if isinstance(data, dict) else None, status_code=response.status_code,
-                            timer=timer)
+                            timer=timer, headers=response.headers)
     if response.status_code >= 400:
         raise HTTPException(status_code=502 if response.status_code >= 500 else response.status_code,
                             detail=f"外部のプロバイダがエラーを返しました（HTTP {response.status_code}）")

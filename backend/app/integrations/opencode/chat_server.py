@@ -784,8 +784,14 @@ def context_max_of(server: Server, model: str) -> int | None:
     呼び出し元が run_turn へ渡すために使う。分からなければ None = 送らない。"""
     from app.integrations.opencode import provider
 
-    _, _, model_id = str(model).partition("/")
-    return provider.model_context_window(model_id) if model_id else None
+    pid, _, model_id = str(model).partition("/")
+    if not model_id:
+        return None
+    if pid == "controldeck":
+        return provider.model_context_window(model_id)
+    from app.models_mgmt import model_limits
+
+    return model_limits.local(pid, model_id)[0]
 
 
 async def switch_agent(server: Server, session_id: str, agent: str) -> None:
@@ -964,6 +970,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     deltas: deque[tuple[float, int]] = deque()   # (届いた時刻, 見積もりのトークン) — 直近 4 秒の tok/s 用
     last_status = 0.0
     actual_tokens = 0      # step 完了イベントの使用量の合計（正しい値が届いた分）
+    step_output = 0       # 直近 step の出力だけ。前の step は次の入力に含まれる。
     pending_estimated = 0  # 最後の step 完了以降に delta から見積もった分
     prompt_tokens: int | None = None   # step 完了イベントから届いた入力の分（直近の値。届くまでは None）
 
@@ -985,10 +992,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                          "tok_per_sec": round(sum(tokens for _, tokens in deltas) / 4.0, 1),
                          "gen_tokens": actual_tokens + pending_estimated,
                          # コンテキストの使用量（使っている量/全体）。chat_persist（ふつうのチャット）と同じ形。
-                         # used_tokens は分子: 直近 step の入力＋その step の後に出た分。全 step の gen_tokens
+                         # used_tokens は分子: 直近 step の入出力＋その step の後に出た分。全 step の gen_tokens
                          # を足すと前の step の出力が直近 step の入力に既に入っていて二重になるため、別に送る
                          "prompt_tokens": prompt_tokens, "context_max": context_max,
-                         "used_tokens": (prompt_tokens + pending_estimated) if prompt_tokens is not None else None})
+                         "used_tokens": (prompt_tokens + step_output + pending_estimated) if prompt_tokens is not None else None})
 
     def finished_waiting() -> bool:
         return not background and not parent_running and time.monotonic() >= follow_up_until
@@ -1113,11 +1120,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         # セッションのモデルの窓（コンテキストの上限。分からなければ None = 送らない）。1 回だけ読む。
         # チェーンでモデルを切り替えた後は呼び出し元が渡した値を使う
         if context_max is None:
-            ref = await asyncio.to_thread(_agent_model_ref, server, agent)
+            follow = _session_models.get((server.key, session_id), "")
+            ref = await asyncio.to_thread(_agent_model_ref, server, agent, follow)
             if ref and ref.get("id"):
-                from app.integrations.opencode import provider
-
-                context_max = await asyncio.to_thread(provider.model_context_window, str(ref["id"]))
+                context_max = await asyncio.to_thread(context_max_of, server, f"{ref['providerID']}/{ref['id']}")
         # 画像は data: の URI で発言に添付する（OpenCode が読み、画像を受け取れるモデルにそのまま渡す）
         if before_prompt is not None:
             await before_prompt()
@@ -1232,6 +1238,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 prompt = step_prompt_tokens(data.get("tokens"))
                 if prompt is not None:
                     prompt_tokens = prompt
+                    step_output = used or 0
                 if used is not None:
                     actual_tokens += used
                     pending_estimated = 0

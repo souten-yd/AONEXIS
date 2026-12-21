@@ -29,9 +29,10 @@ function Window({ label, value }: { label: string; value: UsageWindow }) {
 }
 
 export function UsageLine({ usage, className = "" }: { usage?: CommanderUsage | null; className?: string }) {
-  if (!usage || (!usage.five_hour && !usage.seven_day)) return null;
+  if (!usage || (!usage.five_hour && !usage.seven_day && !usage.context)) return null;
   return (
     <span data-commander-usage className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] ${className}`}>
+      {usage.context && <span className="num">直近のコンテキスト {usage.context.used.toLocaleString()} / {usage.context.limit.toLocaleString()}</span>}
       {usage.five_hour && <Window label="5時間" value={usage.five_hour} />}
       {usage.seven_day && <Window label="週" value={usage.seven_day} />}
     </span>

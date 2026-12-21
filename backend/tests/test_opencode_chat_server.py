@@ -476,7 +476,8 @@ def test_run_turn_reports_context_usage_from_step_events(monkeypatch, tmp_path):
     from app.integrations.opencode import chat_server, provider
 
     (tmp_path / "opencode.json").write_text(json.dumps({"model": "controldeck/auto"}))
-    monkeypatch.setattr(provider, "model_context_window", lambda model: 20000 if model == "auto" else None)
+    monkeypatch.setitem(chat_server._session_models, (_server(tmp_path).key, "ses_1"), "controldeck/cloud:openrouter/org/m")
+    monkeypatch.setattr(provider, "model_context_window", lambda model: 20000 if model == "cloud:openrouter/org/m" else None)
     sid = "ses_1"
     sequence = [
         {"type": "session.text.delta", "data": {"sessionID": sid, "delta": "x" * 40}},
@@ -509,7 +510,7 @@ def test_run_turn_reports_context_usage_from_step_events(monkeypatch, tmp_path):
     assert first["prompt_tokens"] is None
     stepped = next(s for s in statuses if s["gen_tokens"] == 100)      # 99 + 1 の実測に置き換わった所
     assert stepped["prompt_tokens"] == 5000                            # 4600 + 300 + 100
-    assert stepped["used_tokens"] == 5000                              # 直近 step の入力（その後の分はまだ無い）
+    assert stepped["used_tokens"] == 5100                              # 直近 step の入力 5000 と出力 100
     # 失敗の step でも使用量は届き、直近の値として出る
     assert any(s["prompt_tokens"] == 5100 for s in statuses), statuses
     last = statuses[-1]
