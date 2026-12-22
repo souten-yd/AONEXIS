@@ -184,6 +184,25 @@ def test_addon_ai_goes_to_hand_node_with_provenance_and_waits_503_when_gaming(mo
     assert exc.value.status_code == 503 and exc.value.headers["Retry-After"]
 
 
+def test_work_inside_the_server_may_pass_a_request_without_state(mocks):
+    """目的: サーバーの中の仕事（Job）が渡す代わりの request でも、手元のノードへ流せること。根拠: 2026-12-23、特許の調査とナレッジの要点が Mac で
+    「no attribute 'state'」になった。対象: file:backend/app/addon_runtime/ai.py。評価: 接続を見る口だけの request で答えが返る。"""
+    from app.addon_runtime import ai
+    from app.models_mgmt.ai_gateway import AITarget
+    from app.models_mgmt.runtime_provider import RuntimeChatRequest
+
+    class JobRequest:
+        async def is_disconnected(self):
+            return False
+
+    _register(mocks(), "game", on_demand=True)
+    node_only.set_flag("mock-m", True)
+    target = AITarget(base_url="http://127.0.0.1:1/v1", model="mock-m", gateway_managed=True)
+    req = RuntimeChatRequest(base_url=target.base_url, model="mock-m", messages=[{"role": "user", "content": "hi"}],
+                             local_only=True, thinking=False, disable_thinking=True)
+    assert asyncio.run(ai._complete_via_nodes(target, req, JobRequest()))[0] == "from-mock"          # noqa: SLF001
+
+
 def test_addon_can_name_a_model_only_a_hand_node_has(mocks, monkeypatch):
     """目的: この PC に登録が無く、手元のノードだけが持つモデル（ゲーム PC の Radiance 版）を Add-on が alias で選べ、
     ノードへ回ること（以前は 400 で選べず、既定の選択へ落ちていた）。手元でないノードのモデルは選べない。

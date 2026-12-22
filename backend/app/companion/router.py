@@ -96,7 +96,7 @@ async def usb_status(request: Request, user: User = Depends(require_permission("
             if device is not None and device.user_id == user.id and device.revoked_at is None:
                 row["device"] = service.device_out(device)
             out.append(row)
-    return {"ports": out, "wifi": usb.load_wifi(),
+    return {"ports": out, "supported": usb.supported(), "wifi": usb.load_wifi(),
             "url_hint": f"{request.url.scheme}://{request.url.netloc}"}
 
 

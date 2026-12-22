@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 
+from app.platforms import host
+
 
 async def snapshot() -> dict:
     """稼働中エンドポイントの利用状況をまとめて返す（ダッシュボード表示用）。
@@ -169,7 +171,7 @@ def node_slots(extra: list[dict] | None = None) -> list[dict]:
         models.append(alias)
         total = max(total, parallel_slots.slots_of(item))
         busy += int(running.get(alias, 0) or 0)
-    local = {"node_id": LOCAL_NODE_ID, "trust": "local", "kind": "linux", "models": models,
+    local = {"node_id": LOCAL_NODE_ID, "trust": "local", "kind": host.node_kind, "models": models,
              "slots_total": max(1, total), "slots_busy": min(busy, max(1, total)), "latency_ms": 0, "healthy": True}
     return [local, *[_clean_node(n) for n in extra or []]]
 

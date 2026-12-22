@@ -46,6 +46,22 @@ class HostPlatform:
     default_shell = "/bin/bash"      # 設定 terminal.shell が無いときのターミナルのシェル
     tool_dirs: tuple[str, ...] = ()  # 利用者が自分で入れた道具の置き場（macOS の Homebrew）。常駐の PATH には入っていない
 
+    # ---- AI（モデルの載る量・ナレッジの保存先） ----
+    node_kind = "linux"              # 機械の一覧に出すこの機械の種類（linux か mac）
+    unified_memory = False           # GPU が RAM を分け合って使うか
+
+    def gpu_memory_limit(self) -> int | None:
+        """GPU が使える量（バイト）を OS から決められるとき、その値。GPU ごとに調べる OS では None。"""
+        return None
+
+    def mounts(self) -> list[tuple[str, str, str]] | None:
+        """(場所, ファイルシステムの種別, 元) の一覧。/proc/self/mountinfo で読む OS では None。"""
+        return None
+
+    def wav_argv(self, source: Path, target: Path, rate: int) -> list[str] | None:
+        """ffmpeg が無いとき、音声を rate Hz・16 bit・1 ch の WAV に変える命令。OS に付いていなければ None。"""
+        return None
+
     def install_command(self, package: str) -> str:
         """足りない道具を入れる命令（画面の案内に出す）。Linux は apt。"""
         return f"sudo apt install {package}"

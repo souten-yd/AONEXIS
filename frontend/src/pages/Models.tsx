@@ -300,7 +300,9 @@ export default function ModelsPage() {
   const { data: models, isLoading } = useQuery({
     queryKey: ["models", "local"],
     queryFn: async (): Promise<Model[]> => {
-      const fetched = await Promise.all((["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const).map(async (runtime) => {
+      const present = (["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const)
+        .filter((runtime) => runtime === "llama.cpp" || runtimeEnv?.runtimes.some((item) => item.runtime === runtime));   // 入っていないエンジンには聞かない
+      const fetched = await Promise.all(present.map(async (runtime) => {
         try {
           const common = await api<Array<{ id: string; name: string; size_bytes: number; loaded: boolean | null; details: Record<string, unknown> }>>(
             `/models/providers/${runtime}/models`);

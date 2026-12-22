@@ -29,6 +29,7 @@ import uuid
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 CONFIG_NAME = "knowledge-storage.json"
 MARKER = ".controldeck-knowledge"
@@ -48,7 +49,8 @@ SQLITE_CATEGORIES = ("db", "graphs")
 ROLE_CATEGORY = {"original": "originals", "image": "figures", "figure": "figures", "table": "figures",
                  "page": "figures", "extraction": "extractions"}
 NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "ceph", "glusterfs",
-              "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs"}
+              "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs",
+              "afpfs", "webdav"}         # この 2 つは macOS での名前
 DEFAULT_BACKUP_KEEP = 7
 
 README = """AONEXIS ナレッジの保存先
@@ -240,6 +242,11 @@ def filesystem(path: Path) -> dict:
     best, fstype, source = "", "", ""
     try:
         target = str(probe.resolve())
+        for mount, kind, device in host.mounts() or ():
+            if (target == mount or target.startswith(mount.rstrip("/") + "/")) and len(mount) >= len(best):
+                best, fstype, source = mount, kind, device
+        if best:
+            return {"mount": best, "fstype": fstype, "network": fstype in NETWORK_FS, "source": source}
         with open("/proc/self/mountinfo", encoding="utf-8") as fh:
             for line in fh:
                 left, _, right = line.partition(" - ")

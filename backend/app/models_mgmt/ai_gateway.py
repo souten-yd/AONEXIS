@@ -315,15 +315,17 @@ def require_local_target(target: AITarget) -> None:
     """Verify Host-managed local inference, not merely a localhost HTTP URL."""
     from app.models_mgmt import llama
 
-    if not target.gateway_managed:
+    from app.models_mgmt import gateway, local_llm, nodes
+    # この Mac の Splash（_splash_target）は載せ降ろしをここが持たないので gateway_managed ではない。宛先が自分のゲートウェイなら、下の手元のノードの確認へ進む
+    own_gateway = target.base_url.rstrip("/") == gateway.base_url().rstrip("/")
+    if not target.gateway_managed and not (own_gateway and nodes.hand_serves(target.model)):
         raise AITargetUnavailable("local-only execution is not verified for this runtime")
     if _upstream() and target.base_url == _upstream():
         # ミラーの上流は箱の中の loopback の中継で、先は本番のローカルのモデル（中継が外部を断る）
         return
-    from app.models_mgmt import gateway, local_llm, nodes
     instances = local_llm.list_instances()
 
-    if (target.base_url.rstrip("/") == gateway.base_url().rstrip("/") and not any(i.get("alias") == target.model for i in instances)
+    if (own_gateway and not any(i.get("alias") == target.model for i in instances)
             and nodes.hand_serves(target.model)):
         # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。宛先は、このサーバー自身のゲートウェイ
         # （URL が完全に一致するときだけ）。同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る

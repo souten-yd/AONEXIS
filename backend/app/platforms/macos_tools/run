@@ -1,0 +1,3 @@
+#!/bin/sh
+# poppler・tesseract と同じ名前で呼ばれる入口（pdfinfo などはこのファイルへのリンク）。中身は ../macos_documents.py
+exec "${AONEXIS_PYTHON:?AONEXIS の外からは使えません}" -I "$(dirname "$0")/../macos_documents.py" "$(basename "$0")" "$@"

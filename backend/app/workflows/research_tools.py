@@ -634,10 +634,33 @@ def _unwrap_ddg(href: str) -> str:
     return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
 
 
+async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict]:
+    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。"""
+    import httpx
+    from bs4 import BeautifulSoup
+
+    results: list[dict] = []
+    try:
+        r = await _get("https://html.duckduckgo.com/html/", params={"q": query, **({"df": period} if period else {})}, accept="text/html",
+                       headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
+    except (httpx.HTTPError, egress.EgressRejected) as e:
+        raise SearchEngineError(f"検索取得失敗: {e}")
+    soup = BeautifulSoup(r.text, "html.parser")
+    for res in soup.select(".result")[:limit]:
+        a = res.select_one("a.result__a")
+        if not a:
+            continue
+        snip = res.select_one(".result__snippet")
+        results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
+                        "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
+    return results
+
+
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
                         time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
+    SearXNG を導入していない機械（Mac の既定）では、接続先の指定が無い文字の検索だけ duckduckgo で続ける（導入してあるのに失敗したときは替えない）。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
     import httpx
@@ -666,7 +689,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                                          follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
-            raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+            if searxng_url or categories == "images" or await searxng.registered():
+                raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+            # duckduckgo の HTML は 1 ページ目だけ使う
+            return [] if pageno > 1 else await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:
@@ -678,22 +704,7 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                     item["image_thumbnail_url"] = it["thumbnail_src"]
             results.append(item)
         return results
-    from bs4 import BeautifulSoup
-
-    try:
-        r = await _get("https://html.duckduckgo.com/html/", params={"q": query}, accept="text/html",
-                       headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
-    except (httpx.HTTPError, egress.EgressRejected) as e:
-        raise SearchEngineError(f"検索取得失敗: {e}")
-    soup = BeautifulSoup(r.text, "html.parser")
-    for res in soup.select(".result")[:limit]:
-        a = res.select_one("a.result__a")
-        if not a:
-            continue
-        snip = res.select_one(".result__snippet")
-        results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
-                        "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
-    return results
+    return await _duck_search(query, limit)
 
 
 async def _searx_site(query: str, prefix: str, time_range: str, limit: int, searx, notes: list[str]) -> list[dict]:
