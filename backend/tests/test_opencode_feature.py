@@ -110,6 +110,10 @@ def test_update_rejects_external_only_install(monkeypatch, tmp_path):
 
 
 def test_update_job_endpoint_requires_managed_install(admin_client, monkeypatch):
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac の断り方は test_feature_host_support
     from app.features import registry, router as features_router
 
     assert admin_client.post(

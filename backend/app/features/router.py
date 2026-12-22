@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.features import gpu_runtime, registry
+from app.features import gpu_runtime, host_support, registry
 from app.features.registry import list_features
 from app.jobs import service as jobs
 from app.models import User
@@ -121,7 +121,7 @@ async def install_all_job(body: BulkInstallBody, request: Request,
     wanted = set(body.feature_ids)
     targets = [fid for fid in sorted(registry.KNOWN_FEATURES)
                if registry.category(fid) == body.category and registry.FEATURES[fid]["kind"] in BULK_KINDS
-               and (not wanted or fid in wanted) and not registry.status(fid)["installed"]]
+               and (not wanted or fid in wanted) and not registry.status(fid)["installed"] and not host_support.reason(fid)]
     targets.sort(key=lambda fid: 1 if registry.FEATURES[fid].get("requires") in targets else 0)
     if not targets:
         raise HTTPException(status_code=422, detail="まとめて導入できる未導入の機能はありません")
@@ -159,6 +159,8 @@ async def install_job(
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
 
+    if note := host_support.reason(feature_id):
+        raise HTTPException(status_code=422, detail=note)
     kind = registry.FEATURES[feature_id]["kind"]
     if kind == "gpu-runtime" and body.backends is not None and not body.backends:
         raise HTTPException(status_code=422, detail="導入するバックエンドを1つ以上指定してください")
@@ -275,6 +277,8 @@ def start_update_job(feature_id: str, user_id: int, idempotency_key: str | None 
     呼べないものは HTTPException（404 未知 / 422 管理外）。イベントループの上（async の中）から呼ぶこと（jobs.create の都合）。"""
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
+    if note := host_support.reason(feature_id):
+        raise HTTPException(status_code=422, detail=note)
     current = registry.status(feature_id)
     if not current["managed"]:
         raise HTTPException(status_code=422, detail="AONEXISが導入したアドオンのみ更新できます")

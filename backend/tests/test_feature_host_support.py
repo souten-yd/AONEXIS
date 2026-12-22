@@ -1,0 +1,174 @@
+"""機能と拡張を Mac で開いたとき: 動くものだけ導入・更新でき、動かないものは短い理由だけを出す。
+
+目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・
+      毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。
+根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge・Strata・Android SDK などに Mac 用の配布物が無く、
+      そのまま更新すると毎日失敗して通知が出続ける。
+対象: feature:features-registry, file:backend/app/features/host_support.py
+評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from app.features import auto_update, host_support, playwright_browsers, registry, release_bundle, system_packages
+from app.platforms.linux import LinuxPlatform
+from app.platforms.macos import MacPlatform
+from tests.conftest import CSRF_HEADERS
+
+UNSUPPORTED = ["maya-s", "radiance", "sly-radiance", "strata", "supertonic-3", "box-playwright", "lean-toolchain", "android-sdk",
+               "system-zstd", "system-nct6775", "media-forge", "sonic-forge", "tale-forge"]
+
+
+def use(monkeypatch, platform) -> None:
+    for module in (host_support, system_packages, release_bundle):
+        monkeypatch.setattr(module, "host", platform)
+
+
+@pytest.fixture
+def mac(monkeypatch, tmp_path):
+    use(monkeypatch, MacPlatform())
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    return tmp_path
+
+
+def test_linux_status_is_unchanged(monkeypatch, tmp_path):
+    """目的: Linux の一覧に新しい項目を足さず、導入・更新を止めないこと。評価: 全機能で元の状態と同じ、理由は空。"""
+    use(monkeypatch, LinuxPlatform())
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    original = {"kind": "x", "installed": True, "available": True, "error": "壊れ", "enabled": True, "health": "failed"}
+    monkeypatch.setattr(registry, "_status", lambda _id: dict(original))
+    for feature_id in registry.FEATURES:
+        assert host_support.reason(feature_id) == "" and host_support.unsupported(feature_id) == ""
+        assert registry.status(feature_id) == original
+
+
+@pytest.mark.parametrize("feature_id", UNSUPPORTED)
+def test_linux_only_features_are_never_fetched_on_mac(mac, monkeypatch, feature_id):
+    """目的: Mac で動かないものは、理由を出し、取得の前に断ること。評価: 命令も配布物の取得も呼ばれない。"""
+    def forbidden(*_a, **_k):
+        pytest.fail("Mac で Linux 用の導入が始まった")
+
+    monkeypatch.setattr(registry, "_status", lambda _id: {"installed": True, "available": True, "error": "起動できません",
+                                                          "enabled": True, "requested_enabled": True, "health": "failed"})
+    monkeypatch.setattr(registry.subprocess, "run", forbidden)
+    monkeypatch.setattr(release_bundle, "install", forbidden)
+    state = registry.status(feature_id)
+    assert "Mac" in state["host_note"] and not state["available"] and not state["enabled"]
+    assert state["error"] == "" and state["health"] == "unsupported"
+    for action in (registry.install, registry.update, registry.enable):
+        with pytest.raises(registry.FeatureError, match="Mac"):
+            action(feature_id)
+
+
+def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
+    """目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。"""
+    for path in ("strata/install-jobs", "strata/update-jobs", "media-forge/install-jobs"):
+        response = admin_client.post(f"/api/v1/features/{path}", json={}, headers=CSRF_HEADERS)
+        assert response.status_code == 422 and "Mac では使えません" in response.text
+
+
+def test_bulk_install_skips_what_mac_cannot_install(admin_client, mac, monkeypatch):
+    """目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: SearXNG を選んでも対象に入らない。"""
+    installed: list[str] = []
+    monkeypatch.setattr(registry, "install", lambda feature_id: installed.append(feature_id) or {})
+    response = admin_client.post("/api/v1/features/install-all-jobs", json={"category": "search", "feature_ids": ["searxng"]},
+                                 headers=CSRF_HEADERS)
+    assert response.status_code == 422 and installed == []
+
+
+def test_auto_update_leaves_out_what_this_host_cannot_update(monkeypatch):
+    """目的: 毎日の自動更新が、直らない失敗を繰り返して通知しないこと。評価: 理由の付いた機能だけ対象から外れる。"""
+    base = {"installed": True, "managed": True, "error": "", "kind": "npm-global"}
+    monkeypatch.setattr(registry, "list_features", lambda: [
+        {**base, "id": "codex-cli"}, {**base, "id": "claude-code", "host_note": "Homebrew で入れた物です"}])
+    assert [item["id"] for item in auto_update.targets()] == ["codex-cli"]
+
+
+def test_npm_features_need_node_and_leave_homebrew_alone(mac, monkeypatch):
+    """目的: npm の機能は Mac でも更新でき、npm が無い・Homebrew の物・書き込めない置き場のときだけ理由を出すこと。
+    評価: brew の実体（Cellar）へのリンクは触らず、npm で入れた物は理由なし（更新できる）。"""
+    monkeypatch.setattr(host_support.shutil, "which", lambda name: None)
+    assert "brew install node" in host_support.reason("opencode-v2")
+    monkeypatch.setattr(host_support.shutil, "which", lambda name: f"/opt/homebrew/bin/{name}")
+    assert host_support.reason("opencode-v2") == ""
+    bin_dir = mac / "prefix" / "bin"
+    bin_dir.mkdir(parents=True)
+    monkeypatch.setattr(registry, "_managed_executable", lambda _id: bin_dir / "codex")
+    assert host_support.reason("codex-cli") == ""
+    keg = mac / "Cellar" / "codex" / "1" / "codex"
+    keg.parent.mkdir(parents=True)
+    keg.write_text("")
+    (bin_dir / "codex").symlink_to(keg)
+    assert "brew upgrade" in host_support.reason("codex-cli")
+    (bin_dir / "codex").unlink()
+    monkeypatch.setattr(host_support.os, "access", lambda *_a: False)
+    assert "書き込めません" in host_support.reason("codex-cli")
+
+
+@pytest.mark.parametrize("platform,python", [(LinuxPlatform(), "/usr/bin/python3"), (MacPlatform(), sys.executable)])
+def test_feature_venv_uses_a_new_enough_python(monkeypatch, tmp_path, platform, python):
+    """目的: Mac の /usr/bin/python3（3.9）で作ると新しい版が入らないので、本体の python で作ること。Linux の命令は同じこと。
+    評価: venv を作る argv の先頭だけが OS で違う。"""
+    use(monkeypatch, platform)
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(host_support.shutil, "which", lambda name: f"/usr/bin/{name}")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(registry.subprocess, "run",
+                        lambda args, **_k: calls.append([str(a) for a in args]) or subprocess.CompletedProcess(args, 0, "", ""))
+    registry._pip_install("web-extract", ["trafilatura==2.3.1"])
+    assert calls[0][:3] == [python, "-m", "venv"]
+
+
+def test_system_packages_show_brew_on_mac(mac, monkeypatch):
+    """目的: Mac で apt の案内を出さないこと。評価: Homebrew の部品名の命令になり、文に sudo も apt も無い。"""
+    monkeypatch.setattr(system_packages.shutil, "which", lambda name: None)
+    monkeypatch.setattr(system_packages.glob, "glob", lambda pattern: [])
+    state = registry.status("system-ocr")
+    assert state["install_command"] == "brew install poppler tesseract tesseract-lang" and "host_note" not in state
+    assert "sudo" not in state["summary"] and "apt" not in state["summary"]
+    for action in (registry.install, registry.update):
+        with pytest.raises(registry.FeatureError, match="brew") as error:
+            action("system-ocr")
+        assert "sudo" not in str(error.value)
+
+
+def test_playwright_skips_the_ui_test_browsers_without_node(monkeypatch, tmp_path):
+    """目的: Node.js の無い Mac でも、Workflow 用のブラウザは入れられること。評価: 画面の試験の分だけ対象外になる。Linux は従来どおり。"""
+    core = tmp_path / "frontend/node_modules/playwright-core"
+    core.mkdir(parents=True)
+    (core / "browsers.json").write_text('{"browsers": []}')
+    (core / "cli.js").write_text("")
+    monkeypatch.setattr(playwright_browsers.shutil, "which", lambda name: None)
+
+    def applicable() -> bool:
+        return bool(playwright_browsers.components(tmp_path / "data", repo_root=tmp_path, python_driver=None)[0].argv)
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())
+    assert applicable()
+    monkeypatch.setattr(host_support, "host", MacPlatform())
+    assert not applicable()
+
+
+def test_release_bundle_never_selects_a_linux_build_on_mac(monkeypatch):
+    """目的: CPU の種類が同じ（x86_64）Mac でも Linux の束を選ばないこと。評価: Linux は選べ、Mac は配布物なしで止まる。"""
+    monkeypatch.setattr(release_bundle.platform, "machine", lambda: "x86_64")
+    spec = registry.FEATURES["media-forge"]
+    name = spec["artifact_name"].format(version="1.0.0", platform="linux", arch="x86_64")
+    metadata = {"tag_name": "v1.0.0", "draft": False, "prerelease": False,
+                "assets": [{"name": name}, {"name": f"{name}.sha256"}]}
+    monkeypatch.setattr(release_bundle, "host", LinuxPlatform())
+    assert release_bundle.host_platform() == ("linux", "x86_64")
+    assert release_bundle._select_release(spec, metadata)[1]["name"] == name
+    monkeypatch.setattr(release_bundle, "host", MacPlatform())
+    with pytest.raises(release_bundle.ReleaseBundleError):
+        release_bundle._select_release(spec, metadata)
+
+
+def test_boot_does_not_start_linux_bundles_on_mac(mac, monkeypatch):
+    """目的: Linux から写したデータに Forge が残っていても、Mac の起動のたびに失敗しないこと。評価: 起動を試さず、結果に残らない。"""
+    monkeypatch.setattr(release_bundle, "current", lambda _id: pytest.fail("Mac で Linux 用のサービスを起こそうとした"))
+    assert not registry.restore_enabled_services()

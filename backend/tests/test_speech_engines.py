@@ -103,8 +103,11 @@ def test_uninstall_removes_runtime_but_keeps_archive(speech_data):
 
 
 def test_feature_is_a_speech_engine_without_update_or_reload(admin_client, speech_data, monkeypatch):
-    from app.features import registry
+    from app.features import host_support, registry
+    from app.platforms.linux import LinuxPlatform
     from app.speech import supertonic
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # Mac では使わない（test_feature_host_support）
 
     item = registry.status("supertonic-3")
     assert item["kind"] == "speech-engine" and item["category"] == "speech" and not item["installed"]

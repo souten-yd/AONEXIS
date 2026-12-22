@@ -27,6 +27,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.features import host_support
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 E2E_BROWSERS = ("chromium", "chromium-headless-shell", "webkit", "ffmpeg")
@@ -89,6 +91,9 @@ def components(data: Path | None = None, *, repo_root: Path | None = None,
     driver = _python_driver() if python_driver == "auto" else python_driver
 
     def node_core(core: Path, names: tuple[str, ...]) -> tuple[Path | None, Path | None, tuple[str, ...]]:
+        # Mac は Node.js が無いことがある。画面の試験の分は飛ばし、Workflow 用のブラウザの導入まで失敗させない
+        if host_support.is_mac() and shutil.which("node") is None:
+            return None, None, ()
         if (core / "browsers.json").is_file() and (core / "cli.js").is_file():
             return core, core / "browsers.json", (node, str(core / "cli.js"), "install", *names)
         return None, None, ()

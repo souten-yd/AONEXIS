@@ -176,6 +176,10 @@ def test_autoconfigure_sets_everything_needed_to_connect(monkeypatch, tmp_path):
 
 def test_install_autoconfigures_opencode_connection(monkeypatch, tmp_path):
     """アドオン導入だけで通信できる状態になること（手作業を残さない）。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac では導入の前に断る
     from app.features import registry
     from app.integrations.opencode import provider
     from app.models_mgmt import gateway, llama
@@ -200,6 +204,10 @@ def test_install_autoconfigures_opencode_connection(monkeypatch, tmp_path):
 
 def test_autoconfigure_failure_does_not_break_install(monkeypatch, tmp_path):
     """自動設定に失敗しても導入自体は成功させる（後から設定画面で直せる）。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac では導入の前に断る
     from app.features import registry
 
     monkeypatch.setattr(registry, "_install_package",

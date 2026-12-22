@@ -101,12 +101,12 @@ def running() -> bool:
 
 
 def targets() -> list[dict]:
-    """更新の対象（ControlDeck が導入した・壊れていない・更新の仕組みがある）。"""
+    """更新の対象（ControlDeck が導入した・壊れていない・更新の仕組みがある・この OS で更新できる）。"""
     from app.features.registry import invalidate_feature_cache, list_features
 
     invalidate_feature_cache()
     return [item for item in list_features()
-            if item.get("installed") and item.get("managed") and not item.get("error")
+            if item.get("installed") and item.get("managed") and not item.get("error") and not item.get("host_note")
             and item.get("kind") not in ("speech-engine", "playwright-browsers", "system-packages", "android-sdk", "box-playwright", "lean-toolchain")]
 
 
