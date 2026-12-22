@@ -66,10 +66,11 @@ ALIAS_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 # 投機デコードの種別。正はバイナリの --spec-type（detect_spec_types() が読む）で、
 # ここは保存値の検証に使う既知の上位集合。b10793 で dflash / dspark / eagle3 と
-# ngram の各方式が増えた。未知の値を unit 引数へ通さないためのゲートでもある。
+# ngram の各方式が増えた。dflash2 は Muse Glimmer 1.5 の先読みで、b13489 以降にある。
+# 未知の値を unit 引数へ通さないためのゲートでもある。
 SPEC_TYPES = (
     "none",
-    "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark",
+    "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dflash2", "draft-dspark",
     "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache",
 )
 
@@ -92,7 +93,7 @@ def parse_spec_types(value: str) -> list[str]:
 
 # 別途ドラフトGGUFが要る方式。MTPはターゲット自身のMTP層を使い、ngram系はモデル不要。
 SPEC_TYPES_NEEDING_DRAFT_MODEL = (
-    "draft-simple", "draft-eagle3", "draft-dflash", "draft-dspark",
+    "draft-simple", "draft-eagle3", "draft-dflash", "draft-dflash2", "draft-dspark",
 )
 # ドラフト側KVキャッシュ型。空文字はターゲット側と同じ（引数を渡さない）。
 DRAFT_CACHE_TYPES = ("", "f32", "f16", "bf16", "q8_0", "q4_0")

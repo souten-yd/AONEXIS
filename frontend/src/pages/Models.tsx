@@ -950,7 +950,7 @@ interface LlamaInstanceConfig {
   draft_max: number;
   draft_min: number;
   draft_p_min: number;
-  /** draft-simple / eagle3 / dflash / dspark で必要なドラフトGGUF。 */
+  /** draft-simple / eagle3 / dflash / dflash2 / dspark で必要なドラフトGGUF。 */
   spec_draft_model_path: string;
   /** ドラフトをVRAMへ載せる層数。-1 は auto。 */
   spec_draft_ngl: number;
@@ -989,6 +989,7 @@ const SPEC_TYPE_LABEL: Record<string, string> = {
   none: "無効（互換性優先）",
   "draft-mtp": "MTP — 対応GGUFのみ・追加モデル不要",
   "draft-dflash": "DFlash — 専用ドラフトGGUFが必要",
+  "draft-dflash2": "DFlash-2 — 専用ドラフトGGUFが必要（Muse Glimmer 1.5 など）",
   "draft-dspark": "DSpark — 専用ドラフトGGUFが必要",
   "draft-eagle3": "EAGLE-3 — 専用ドラフトGGUFが必要",
   "draft-simple": "Draft simple — 小さめの同系GGUFが必要",
