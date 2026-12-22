@@ -10162,24 +10162,124 @@
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
 - 試験ファイル 738・試験 6459・目的の未記入 3（ラベル無しの従来の説明 204・対象を書いていない 442）
-- 対象が消えた試験（統廃合の候補）: 5 件
+- 対象が消えた試験（統廃合の候補）: 62 件
 
+  - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `api:GET /api/v1/companion/device/apps/{app_id}/data/{path}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/events/{event_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
+  - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+
+### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
+
+| 機能 | 宣言 | 推定 |
+|---|---|---|
+| `addons` | 28 | 19 |
+| `ai-resources` | 9 | 13 |
+| `alerts` | 2 | 13 |
+| `app-studio` | 4 | 1 |
+| `apps` | 8 | 5 |
+| `assistant` | 7 | 64 |
+| `auth-access` | 16 | 59 |
+| `board` | 0 | 5 |
+| `companion` | 0 | 8 |
+| `diagnostics` | 3 | 15 |
+| `features-registry` | 10 | 24 |
+| `files` | 2 | 5 |
+| `github` | 0 | 1 |
+| `hardware-tuning` | 1 | 5 |
+| `knowledge` | 25 | 68 |
+| `llm-gateway` | 7 | 11 |
+| `logs` | 2 | 0 |
+| `memory` | 0 | 0 |
+| `models` | 21 | 122 |
+| `news` | 2 | 33 |
+| `nexarch` | 7 | 44 |
+| `opencode` | 3 | 34 |
+| `patents` | 0 | 10 |
+| `platform-core` | 1 | 2 |
+| `project-lab` | 6 | 20 |
+| `remote` | 2 | 3 |
+| `route-map` | 0 | 2 |
+| `self-update` | 6 | 110 |
+| `settings` | 2 | 20 |
+| `shell` | 3 | 1 |
+| `skills` | 1 | 9 |
+| `speech` | 1 | 9 |
+| `system` | 4 | 13 |
+| `terminal` | 9 | 10 |
+| `web-egress` | 0 | 11 |
+| `workflows` | 35 | 66 |
+
+試験の無い機能: `memory`
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
 - 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
+- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
-- 0.78 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78）
-- 0.73 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73）
-- 0.70 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70）
+- 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
+- 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.51 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51）
+- 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 
