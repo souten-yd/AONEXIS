@@ -5,7 +5,6 @@
  * いまの値を 1 行で見せて、変える場所へ送る。API は既存の読み取りだけを使う。 */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useMeta } from "../../api/hooks";
 import { useAuth } from "../../stores";
 import { CLOUD_QUERY_KEY, cloudCost, getCloudState } from "../../api/cloudModels";
 import { fetchNodes, nodesKey } from "../../api/inferenceNodes";
@@ -142,10 +141,4 @@ export function TeamGuide() {
       </SettingRows>
     </SettingsCard>
   );
-}
-
-/** OpenCode の画面（機能が無効なら null）。 */
-export function useOpenCodePath(): string | null {
-  const { data: meta } = useMeta();
-  return meta?.enabled_features.includes("opencode-v2") ? "/opencode-v2" : null;
 }

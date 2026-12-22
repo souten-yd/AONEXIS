@@ -38,8 +38,10 @@ for (const width of [320, 1280]) {
         await route.fulfill({ json: { error: "", notes, effective: {} } });
       });
       await openOpenCode(page, workflow);
-      await page.getByRole("button", { name: "OpenCode 設定を開く" }).click();
-      const sheet = page.getByRole("dialog");
+      await expect(page.getByRole("heading", { name: "OpenCode", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "OpenCode 設定を開く" })).toHaveCount(0);
+      await page.goto("/settings/dev");
+      const sheet = page.locator("#dev-roles");
       const group = sheet.getByRole("heading", { name: "役割とモデル" });
       await group.scrollIntoViewIfNeeded();
 
@@ -68,8 +70,8 @@ for (const width of [320, 1280]) {
         const box = await select(stage, role).boundingBox();
         expect(box!.height, `${role} の選択は 44px 以上`).toBeGreaterThanOrEqual(44);
       }
-      const save = sheet.getByRole("button", { name: "保存", exact: true });
-      await expect(save).toBeEnabled();
+      const save = sheet.getByRole("button", { name: "役割とモデルを保存", exact: true });
+      await expect(save).toBeDisabled();
 
       // 段③: 最終検証と評価に別のローカル → 保存できる。載せ替えのお知らせだけ出る
       await select("③ 確かめる", "最終検証").selectOption("maya-s");
