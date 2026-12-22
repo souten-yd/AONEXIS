@@ -38,6 +38,14 @@ exec "$@"
 """
 
 
+def launchctl(*args: str, timeout: float = 10) -> tuple[int, str]:
+    try:
+        done = subprocess.run([_LAUNCHCTL, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, str(exc)
+    return done.returncode, (done.stdout or done.stderr).strip()
+
+
 def _value(text: str) -> str:
     """systemd の %% と $$ を元に戻す。ほかの % の置き換えは使っていないので、あれば断る。"""
     plain = text.replace("%%", "\0")
@@ -101,13 +109,6 @@ class Units:
         self.domain = f"gui/{os.getuid()}"
         self.mark = hashlib.sha256(str(directory).encode()).hexdigest()[:8]
 
-    def _launchctl(self, *args: str, timeout: float = 10) -> tuple[int, str]:
-        try:
-            done = subprocess.run([_LAUNCHCTL, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return -1, str(exc)
-        return done.returncode, (done.stdout or done.stderr).strip()
-
     def label(self, name: str) -> str:
         return f"com.controldeck.unit.{self.mark}.{name.removesuffix('.service')}"
 
@@ -118,7 +119,7 @@ class Units:
         return self.directory / "state" / name.removesuffix(".service")
 
     def _print(self, name: str) -> str | None:
-        code, out = self._launchctl("print", f"{self.domain}/{self.label(name)}")
+        code, out = launchctl("print", f"{self.domain}/{self.label(name)}")
         return out if code == 0 else None
 
     def _write(self, name: str) -> Path:
@@ -139,7 +140,7 @@ class Units:
             if not ok:
                 return ok, reason
         source = self._write(name)
-        code, out = self._launchctl("bootstrap", self.domain, str(source))
+        code, out = launchctl("bootstrap", self.domain, str(source))
         return code == 0, "" if code == 0 else f"起動できません: {out}"
 
     def stop(self, name: str) -> tuple[bool, str]:
@@ -150,7 +151,7 @@ class Units:
             limit += parse((self.directory / name).read_text(encoding="utf-8"))["stop"]
         except (OSError, ValueError):
             pass
-        self._launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
+        launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
         until = time.monotonic() + limit
         while self._print(name) is not None:        # 消える前に登録し直すと断られる
             if time.monotonic() > until:
@@ -228,7 +229,7 @@ class Units:
             self.forget_failure(name)
             return 0, "", ""
         if verb == "kill":
-            code, out = self._launchctl("kill", "SIGKILL", f"{self.domain}/{self.label(name)}")
+            code, out = launchctl("kill", "SIGKILL", f"{self.domain}/{self.label(name)}")
             return (0, "", "") if code == 0 else (1, "", out)
         if verb in ("start", "restart", "enable") and not (self.directory / name).is_file():
             return 5, "", f"{name} がありません"

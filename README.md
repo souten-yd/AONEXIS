@@ -41,7 +41,10 @@ git clone https://github.com/souten-yd/AONEXIS.git && cd AONEXIS
 `http://127.0.0.1:8765`. Run it again after pulling new code and it reloads the running service.
 
 **On a Mac (Apple silicon):** run `deploy/macos/install.sh` instead. It needs no administrator rights or Homebrew, keeps everything in
-`~/ControlDeck`, and starts at login through launchd. Run it again to update; `--uninstall` removes the launchd entries and keeps your data.
+`~/ControlDeck`, and starts at login through launchd; `--uninstall` removes the launchd entries and keeps your data.
+Install from a `git clone` (as above) and you can update from the browser: *Settings › 更新とバックアップ*, by hand or automatically when idle.
+It backs up first and returns to the previous version if the new one doesn't come up. This needs the Command Line Tools for `git`
+(`xcode-select --install`). Pulling new code and running `install.sh` again also works.
 If Xcode or the Command Line Tools are present, it also builds `~/ControlDeck/AONEXIS.app`: its own window plus a menu bar item to start, stop and
 restart the services. Quitting the app doesn't stop the server.
 Features that depend on Linux (systemd, AMD GPU tuning, fan control, `apt` packages) aren't available on macOS.

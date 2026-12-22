@@ -29,6 +29,7 @@ from app.addons import agent_mcp, ops_tools
 from app.database import SessionLocal, get_db
 from app.maintenance import sandbox, sandbox_gateway as gw, self_update, workspaces
 from app.models import AuditLog, Role, User
+from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
 
 BASE = "/api/v1/addons/agent-mcp"
@@ -260,6 +261,7 @@ class _Git:
         self.calls = []
         self.health = 0
         self.fail_health_first = fail_health_first
+        monkeypatch.setattr(self_update, "host", LinuxPlatform())
         monkeypatch.setattr(self_update, "REPO_ROOT", tmp_path)
         monkeypatch.setattr(self_update, "_state_path", lambda: tmp_path / "updates" / "control-deck.json")
         monkeypatch.setattr(self_update, "_history_path", lambda: tmp_path / "updates" / "history.json")
@@ -307,6 +309,7 @@ def test_rollback_success_records_history(tmp_path, monkeypatch):
 
 def test_rollback_target_refuses_schema_changes_and_non_ancestors(tmp_path, monkeypatch):
     head, older = "b" * 40, "a" * 40
+    monkeypatch.setattr(self_update, "host", LinuxPlatform())
     monkeypatch.setattr(self_update, "_preflight", lambda: head)
     monkeypatch.setattr(self_update, "_release_names", lambda: {older: "ControlDeck_v0.222", head: "ControlDeck_v0.223"})
     monkeypatch.setattr(self_update, "history", lambda: [{"phase": "succeeded", "old_sha": older, "new_sha": head}])
@@ -794,6 +797,7 @@ def test_hold_is_optional_and_a_manual_update_clears_it(hold_env, monkeypatch):
     auto_update.set_hold("b" * 40, "ControlDeck_v0.224")
     monkeypatch.setattr(self_update, "status", lambda *a, **k: {"error": "", "can_update": True, "remote_sha": "b" * 40, "update_available": True,
                                                                  "release_tag": "ControlDeck_v0.224"})
+    monkeypatch.setattr(self_update, "host", LinuxPlatform())
     monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: "active")
     monkeypatch.setattr(self_update, "_write_state", lambda state: None)
     self_update.start("b" * 40)
