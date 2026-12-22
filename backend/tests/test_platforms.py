@@ -26,7 +26,10 @@ def test_a_broken_cpu_clock_does_not_stop_monitoring(monkeypatch):
     def broken():
         raise SystemError("returned a result with an exception set")
 
-    monkeypatch.setattr(psutil, "cpu_freq", broken)
+    # ランナーによっては関数自体がない。欠如と呼び出し時の例外の両方を確かめる。
+    monkeypatch.delattr(psutil, "cpu_freq", raising=False)
+    assert host.cpu_mhz() is None
+    monkeypatch.setattr(psutil, "cpu_freq", broken, raising=False)
     assert host.cpu_mhz() is None
     from app.monitoring.collector import MetricsCollector
 
