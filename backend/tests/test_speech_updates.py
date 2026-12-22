@@ -225,3 +225,65 @@ def test_wheel_size_is_for_this_host(monkeypatch):
     assert engine_updates.pypi_wheel_bytes("p", "1") == 20
     files.pop()
     assert engine_updates.pypi_wheel_bytes("p", "1") == 0
+
+
+def test_mac_does_not_swap_to_a_new_generation_it_cannot_compare(monkeypatch):
+    """目的: Mac で聞き比べができない「新しい世代」（別のリポジトリ）を自動で入れず、印と理由だけを残すこと。
+    根拠: 音を作れないと毎日モデルを取ってから失敗して通知する。英語は音が無いまま比べた件数 0 で合格し、入れ替わる。
+    対象: app/speech/updates.py の check_one・run_all
+    評価: Parakeet は道具がそろっても入れない。Haas-ja と言語判定は、足りない物がそろうと入れられる。Linux は今までどおり。"""
+    from app.platforms.linux import LinuxPlatform
+    from app.platforms.macos import MacPlatform
+    from app.speech import updates
+
+    row = {"repo": "o/next", "version": "v9", "owner": "o", "same_format": True, "reason": ""}
+    found = {"current": "a", "latest": "a", "available": False, "bytes": 0, "note": "", "successor": {"newest": row, "auto": row, "others": []}}
+    tools: set[str] = set()
+    ready = {"haas": False, "irodori": False, "auto": False}
+    monkeypatch.setattr(updates.shutil, "which", lambda name: name if name in tools else None)
+    monkeypatch.setattr(updates.asr, "haas_ready", lambda: ready["haas"])
+    monkeypatch.setattr(updates.asr, "auto_ready", lambda: ready["auto"])
+    monkeypatch.setattr(updates.irodori_native, "ready", lambda: ready["irodori"])
+    ids = ("asr-haas", "asr-parakeet", "asr-lid")
+    for component_id in ids:
+        monkeypatch.setitem(updates._CHECKS, component_id, lambda: dict(found))
+
+    def held(component_id: str) -> str:
+        result = updates.check_one(updates.BY_ID[component_id])["successor"]
+        view = updates._successor_view(result)
+        assert view["auto"] is bool(result["auto"]) and "v9" in view["text"] and "形式が違う" not in view["text"]
+        return "" if view["auto"] else view["text"]
+
+    monkeypatch.setattr(updates, "host", LinuxPlatform())
+    for component_id in ids:
+        assert updates.check_one(updates.BY_ID[component_id]) == {**found, "error": ""}
+
+    monkeypatch.setattr(updates, "host", MacPlatform())
+    assert "ffmpeg" in held("asr-haas") and "ffmpeg" in held("asr-lid") and "英語" in held("asr-parakeet")
+    tools.add("ffmpeg")
+    assert "Haas-ja" in held("asr-haas")
+    ready["haas"] = True
+    assert "irodori-cpu" in held("asr-haas")
+    ready["irodori"] = True
+    assert held("asr-haas") == "" and "Parakeet" in held("asr-lid")
+    ready["auto"] = True
+    assert held("asr-lid") == "" and "英語" in held("asr-parakeet")
+
+
+def test_held_generation_is_not_downloaded_by_the_daily_run(env, monkeypatch):
+    """目的: 理由で止めた新しい世代を、毎日の自動更新が取りに行かず、失敗の通知も出さないこと。評価: 入れ替えが呼ばれず、結果が空。"""
+    from app.platforms.macos import MacPlatform
+    from app.speech import updates
+
+    row = {"repo": "o/next", "version": "v9", "owner": "o", "same_format": True, "reason": ""}
+    monkeypatch.setattr(updates, "host", MacPlatform())
+    monkeypatch.setattr(updates, "COMPONENTS", (updates.BY_ID["asr-haas"],))
+    monkeypatch.setattr(updates.shutil, "which", lambda _name: None)
+    monkeypatch.setitem(updates._CHECKS, "asr-haas", lambda: {
+        "current": "a", "latest": "a", "available": False, "bytes": 0, "note": "", "successor": {"newest": row, "auto": row, "others": []}})
+
+    async def forbidden(*_a, **_k):
+        pytest.fail("止めた新しい世代を取りに行った")
+
+    monkeypatch.setattr(updates, "apply_successor", forbidden)
+    assert _run(updates.run_all(trigger="schedule"))["results"] == []

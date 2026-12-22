@@ -1121,6 +1121,15 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status]);
 
+  // Mac 用がまだ無い版があるので、「導入」を出す前に最新の版の配布物を確かめる（確かめられないときはボタンを残す）
+  const wantsMetal = !!st && st.selectable_backends.includes("metal") && !st.installed_backends.includes("metal");
+  const { data: release, isLoading: checkingRelease } = useQuery({
+    queryKey: ["llama-assets"],
+    queryFn: () => api<{ assets: { backend: string }[] }>("/models/llama/assets"),
+    enabled: wantsMetal, staleTime: 5 * 60_000, retry: false,
+  });
+  const noMacBuild = wantsMetal && !!release && !release.assets.some((asset) => asset.backend === "metal");
+
   const install = async (backend: string) => {
     try {
       const r = await api<{ job_id: string }>("/models/llama/install-jobs", { method: "POST", json: { backend } });
@@ -1129,7 +1138,8 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
   };
   if (!st) return <p className="text-xs text-zinc-400">読み込み中...</p>;
   // Vulkan は導入先として出さない（ROCm に統一）。導入済みなら一覧には残る。
-  const missing = st.selectable_backends.filter((backend) => backend !== "vulkan" && !st.installed_backends.includes(backend));
+  const missing = st.selectable_backends.filter((backend) => backend !== "vulkan" && !st.installed_backends.includes(backend)
+    && !(backend === "metal" && (checkingRelease || noMacBuild)));
 
   return (
     <div className="space-y-3">
@@ -1144,6 +1154,7 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
           <span className="text-xs text-zinc-400">未導入</span>
         )}
       </div>
+      {noMacBuild && <p data-testid="llama-no-mac-build" className="text-xs text-zinc-500">llama.cpp の最新の版に Mac 用はまだありません。</p>}
       {missing.length > 0 && <details className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
         <summary className="cursor-pointer text-xs font-medium text-zinc-500">別backendを追加導入</summary>
         <div className="mt-2 flex flex-wrap gap-2">

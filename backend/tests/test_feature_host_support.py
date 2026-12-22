@@ -2,8 +2,8 @@
 
 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・
       毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。
-根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge・Strata・Android SDK などに Mac 用の配布物が無く、
-      そのまま更新すると毎日失敗して通知が出続ける。
+根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Strata・Maya・Android SDK は
+      上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。
 対象: feature:features-registry, file:backend/app/features/host_support.py
 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
 """
@@ -66,9 +66,10 @@ def test_linux_only_features_are_never_fetched_on_mac(mac, monkeypatch, feature_
 
 def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
     """目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。"""
-    for path in ("strata/install-jobs", "strata/update-jobs", "media-forge/install-jobs"):
+    for path, reason in (("strata/install-jobs", "まだ Mac に対応していません"), ("strata/update-jobs", "まだ Mac に対応していません"),
+                         ("media-forge/install-jobs", "Mac では使えません")):
         response = admin_client.post(f"/api/v1/features/{path}", json={}, headers=CSRF_HEADERS)
-        assert response.status_code == 422 and "Mac では使えません" in response.text
+        assert response.status_code == 422 and reason in response.text
 
 
 def test_bulk_install_skips_what_mac_cannot_install(admin_client, mac, monkeypatch):
@@ -121,6 +122,31 @@ def test_feature_venv_uses_a_new_enough_python(monkeypatch, tmp_path, platform, 
                         lambda args, **_k: calls.append([str(a) for a in args]) or subprocess.CompletedProcess(args, 0, "", ""))
     registry._pip_install("web-extract", ["trafilatura==2.3.1"])
     assert calls[0][:3] == [python, "-m", "venv"]
+
+
+@pytest.mark.parametrize("platform,made_with,rebuilt", [
+    (MacPlatform(), "3.9.6", True), (MacPlatform(), f"{sys.version_info.major}.{sys.version_info.minor}.0", False),
+    (LinuxPlatform(), "3.9.6", False)])
+def test_venv_left_by_the_old_python_is_rebuilt_on_mac(monkeypatch, tmp_path, platform, made_with, rebuilt):
+    """目的: 前の版が古い Python（3.9）で作って失敗した venv を使い続けず、作り直すこと。
+    根拠: 残った venv の pip をそのまま呼ぶと、新しい版の部品が入らず、導入が失敗し続ける。
+    対象: registry._pip_install
+    評価: Mac で版が違うときだけ、空にして作る命令が先に走る。版が同じ Mac と、Linux は今までどおり pip だけ。"""
+    use(monkeypatch, platform)
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(host_support.shutil, "which", lambda name: f"/usr/bin/{name}")
+    venv = registry._feature_root("web-extract") / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "pip").write_text("")
+    (venv / "bin" / "python").symlink_to(sys.executable)
+    (venv / "pyvenv.cfg").write_text(f"home = /usr/bin\nversion = {made_with}\n")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(registry.subprocess, "run",
+                        lambda args, **_k: calls.append([str(a) for a in args]) or subprocess.CompletedProcess(args, 0, "", ""))
+    registry._pip_install("web-extract", ["trafilatura==2.3.1"])
+    made = [call for call in calls if "venv" in call]
+    assert made == ([[sys.executable, "-m", "venv", "--clear", str(venv)]] if rebuilt else [])
+    assert calls[-1] == [str(venv / "bin" / "pip"), "install", "--upgrade", "--disable-pip-version-check", "trafilatura==2.3.1"]
 
 
 def test_system_packages_show_brew_on_mac(mac, monkeypatch):

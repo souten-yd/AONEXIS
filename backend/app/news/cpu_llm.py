@@ -91,8 +91,10 @@ def server_binary() -> Path:
 
 
 def runtime_ready() -> bool:
+    from app.models_mgmt import llama
+
     binary = server_binary()
-    return binary.is_file() and os.access(binary, os.X_OK)
+    return binary.is_file() and os.access(binary, os.X_OK) and llama.active_usable()
 
 
 def check_ready() -> tuple[bool, str]:
