@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5827 テスト（目的の未記入 7 ファイル）
+- backend: 504 ファイル、5831 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、609 テスト
 
 ## backend（backend/tests）
@@ -592,6 +592,15 @@
 
 - `test_auto_target_follows_selected_runtime_preference_and_loaded`
 - `test_auto_target_is_none_when_nothing_registered`
+
+### backend/tests/test_assistant_github.py
+
+目的: 目的: GitHub の認証を箱へ渡さず clone・push・PR を扱う。根拠: 2026-12-22 OpenCode・Nexarch の依頼。
+
+- `test_host_only_credential_and_revocation`
+- `test_github_skill_and_link`
+- `test_nexarch_closed_team`
+- `test_workflow_api_for_admin_only`
 
 ### backend/tests/test_assistant_image_sources.py
 
@@ -10123,7 +10132,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6436・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
+- 試験ファイル 736・試験 6440・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 442）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10211,14 +10220,14 @@
 | `memory` | 0 | 0 |
 | `models` | 21 | 121 |
 | `news` | 2 | 33 |
-| `nexarch` | 7 | 43 |
-| `opencode` | 3 | 33 |
+| `nexarch` | 7 | 44 |
+| `opencode` | 3 | 34 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 6 | 109 |
+| `self-update` | 6 | 110 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |

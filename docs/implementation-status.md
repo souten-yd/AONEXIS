@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-22 [共通][Linux] OpenCode・Nexarch の GitHub 連携（feat/assistant-gh）
+- 管理者の OpenCode 設定で「GitHub 連携（箱の中継）」を許可すると、新しいセッションから Git と gh を使える。既定はオフ。既存のホスト用の許可からは引き継がない。
+- 箱には GitHub スキルと専用ソケットを渡す。認証はホストの gh に限定し、接続先を固定する。許可を取り消すと以後の通信を拒否する。Nexarch は公開区分の開いたチームの書き込み担当（OpenCode、Claude、Codex）が対象。
+- Ubuntu の Podman でクローン、PR 一覧、push の dry-run と権限取得を確認。Nexarch の Claude・Codex 用の箱でも API と Git 取得を確認した。モデルへの依頼を含む通し試験、Mac 実機、全体回帰、本番反映は未実施。手順と制約は docs/HANDOFF-opencode-dev-environment.md を参照。
+
 ## 2026-12-22 [共通][Linux][Mac] ターミナルの復元と停止、公開前確認（PR #1212）
 - Vite の解決先を xterm 本体だけ同梱の CommonJS 版に変更。CSS の読み込みは従来通り。
 - 全履歴を置き換えるときは出力番号を初期化し、差分の再開時は維持する。

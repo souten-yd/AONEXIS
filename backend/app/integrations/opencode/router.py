@@ -44,6 +44,7 @@ class WorkflowBody(BaseModel):
     dev_context: bool | None = None
     context7: bool | None = None
     github_cli: bool | None = None
+    github_box: bool | None = None
     isolation: str | None = Field(default=None, max_length=8)
     # 子エージェントのモデル（child_models.py）。parent / model / auto
     child_mode: str | None = Field(default=None, max_length=8)
@@ -58,7 +59,7 @@ class RolesCheckBody(BaseModel):
 
 WORKFLOW_KEYS = ("superpowers", "auto_review", "review_model", "roles",
                  "ui_check", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
-                 "context7", "github_cli", "isolation",
+                 "context7", "github_cli", "github_box", "isolation",
                  "child_mode", "child_model", "child_candidates", "child_unavailable")
 
 
@@ -1293,11 +1294,16 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
 
 
 @router.put("/workflow")
-def put_workflow(body: WorkflowBody, user: User = Depends(require_permission("settings.manage"))):
+def put_workflow(body: WorkflowBody, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    previous = opencode.get_settings()
     try:
         settings = opencode.save_workflow(body.model_dump(exclude_none=True))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    changed = {key: settings[key] for key in ("github_box", "github_cli") if previous.get(key) != settings[key]}
+    if changed and user is not None:
+        audit.record(db, "feature.opencode.github", user=user, resource_type="feature",
+                     resource_id="opencode", metadata=changed)
     return {**{key: settings[key] for key in WORKFLOW_KEYS}, "roles": _roles_for_screen(settings),
             "role_info": _role_info(settings, _roles_for_screen(settings))}
 

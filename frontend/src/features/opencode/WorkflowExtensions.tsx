@@ -32,8 +32,9 @@ export interface Workflow {
   context7?: boolean;
   /** この PC で設定済みの gh を session から使わせるか。 */
   github_cli?: boolean;
+  github_box?: boolean;
   /** この PC の gh が導入・ログイン済みか。 */
-  github?: { installed: boolean; configured: boolean; blocked_in_box?: boolean };
+  github?: { installed: boolean; configured: boolean; podman?: boolean; git?: boolean };
   /** OpenCode を動かす場所。box: プロジェクトの箱（推奨）、host: 利用者と同じ権限。 */
   isolation?: "box" | "host";
   /** いま実際に使われる場所（podman が無ければ host）。 */
@@ -66,13 +67,15 @@ export function workflowBody(value: Workflow) {
     child_candidates: value.child_candidates ?? [], child_unavailable: value.child_unavailable ?? "parent",
     ui_check: value.ui_check ?? true,
     research_tool: value.research_tool ?? true, research_external: value.research_external ?? false,
-    context7: value.context7 ?? false, github_cli: value.github_cli ?? false, isolation: value.isolation ?? "box" };
+    context7: value.context7 ?? false, github_cli: value.github_cli ?? false, github_box: value.github_box ?? false, isolation: value.isolation ?? "box" };
 }
 
 export function WorkflowExtensions({ value, onChange, editable }: {
   value: Workflow; onChange: (next: Workflow) => void; editable: boolean;
 }) {
   const has = (key: ExtensionKey) => value.installed?.[key] ?? false;
+  const boxed = (value.isolation ?? "box") === "box" && Boolean(value.github?.podman);
+  const githubKey = boxed ? "github_box" : "github_cli";
   const missing = EXTENSIONS.filter((key) => !has(key));
   const installLink = (key: ExtensionKey) => (
     <Link to={`/settings/features#feature-${value.features?.[key] ?? ""}`} className="text-accent-600 underline dark:text-accent-400">
@@ -137,16 +140,18 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         value={Boolean(value.context7) && has("context7")} disabled={!editable || !has("context7")}
         onChange={(v) => onChange({ ...value, context7: v })} />
       {!has("context7") && <p className="-mt-1 text-[11px]">{installLink("context7")}</p>}
-      <Toggle label="GitHub 連携（この PC の gh を使う）"
-        hint={value.github?.blocked_in_box ? "箱で動かしているあいだは渡しません（箱は外へ出られるため token が漏れる恐れ）。PR の取り込みは AONEXIS が行います"
-          : !value.github?.installed ? "gh（GitHub CLI）が見つかりません"
-          : !value.github?.configured ? "gh がログインしていません。ターミナルで gh auth login を実行してください"
-          : "AI が gh と git push で PR・Issue・Actions を扱えます。この PC の GitHub の権限をそのまま使います"}
-        value={Boolean(value.github_cli)} disabled={!editable || !value.github?.configured || Boolean(value.github?.blocked_in_box)}
-        onChange={(v) => onChange({ ...value, github_cli: v })} />
-      {value.github_cli && (
+      <Toggle label={boxed ? "GitHub 連携（箱の中継）" : "GitHub 連携（ホスト）"}
+        hint={!value.github?.installed || value.github.git === false ? "この PC に Git と GitHub CLI（gh）を導入してください"
+          : !value.github?.configured ? "ターミナルで gh auth login を実行してください"
+          : boxed ? "管理者の OpenCode と Nexarch（OpenCode・Claude・Codex）で、clone・push・PR 作成ができます。新しく起動する箱に反映されます"
+          : "この PC の gh のログイン情報を OpenCode に直接渡します"}
+        value={Boolean(value[githubKey])}
+        disabled={!editable || (!value[githubKey] && (!value.github?.configured || !value.github.installed || value.github.git === false))}
+        onChange={(v) => onChange({ ...value, [githubKey]: v })} />
+      {value[githubKey] && (
         <p className="-mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          AI が push・PR の作成やマージまで行えるようになります。token の表示（gh auth）、リポジトリの削除・アーカイブ、secret の操作、gh api は禁止しています。
+          このアカウントが扱える非公開リポジトリの読み書きやマージも可能です。信頼できるプロジェクトだけで使ってください。
+          {boxed && "箱に認証情報は渡しません。外向き通信を制限した箱では使えません。Nexarch は資料の区分を公開にしたチームの書き込み担当が対象です。"}
         </p>
       )}
       <p className="text-[11px] text-zinc-500">

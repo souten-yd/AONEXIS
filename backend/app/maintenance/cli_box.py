@@ -218,6 +218,8 @@ def sweep_stale() -> int:
             if alive.returncode != 0 or alive.stdout.strip():
                 continue
             _stop_unit(f"cd-cli-relay-{run.name}")
+            if (run / "sock/github").is_dir():
+                _stop_unit(f"cd-asst-github-cli-{run.name}")
             _stop_unit(run_egress_unit(run.name))
             shutil.rmtree(egress_dir() / f"run-{run.name}", ignore_errors=True)
             shutil.rmtree(run, ignore_errors=True)
@@ -349,6 +351,7 @@ class Run:
     team_inputs: Path | None = None    # 依頼に添えた参考の資料の保管。箱の /team-inputs へ「読むだけ」で見せる（2026-12-05）
     extra_outputs: tuple[str, ...] = ()   # 担い手が明示した出力のフォルダ（HOME からの相対）。OUTPUT_DIRS と同じく保管へ写す
     keep_to: Path | None = None   # 箱の HOME に作られた成果物（OUTPUT_DIRS）を、箱を消す前に写す先（チームごとの保管）
+    github: bool = False
     _finished: bool = False
 
     def __post_init__(self) -> None:
@@ -478,6 +481,18 @@ class Run:
         git_writable, git_readonly = provider._git_worktree_mounts(self.cwd)  # noqa: SLF001
         overlays = provider._worktree_dependency_overlays(self.cwd)  # noqa: SLF001
         readonly = [self.sock_dir, egress.parent, *_cli_mounts(exe), *git_readonly, *readonly_extra, *skill_dirs]
+        if self.github and not self.readonly:
+            directory = start_github(f"cli-{self.id}", provider._settings_path(), self.sock_dir / "github")
+            box_env.update(provider.github_box_env(directory, box_env["PATH"]))
+            for role in ("AUTHOR", "COMMITTER"):
+                box_env[f"GIT_{role}_NAME"] = "Nexarch"
+                box_env[f"GIT_{role}_EMAIL"] = "nexarch@localhost"
+            tools = Path(box_env["GIT_EXEC_PATH"])
+            readonly.append(tools)
+            skill = self.skills_dir() / "aonexis-github"
+            skill.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tools / "SKILL.md", skill / "SKILL.md")
+            readonly.append(skill)
         if self._relay:
             readonly += [Path(sys.prefix), BRIDGE_DIR]           # ControlDeck の MCP の橋渡し（python）
         writable = [self.home, *git_writable, *writable_files]
@@ -540,6 +555,8 @@ class Run:
         subprocess.run([podman, "rm", "-f", "-t", "2", self.name], capture_output=True, timeout=60, check=False)
         if self.source is not None:
             write_back_login(self.cli_id, self.source, self.config_dir)
+        if self.github:
+            _stop_unit(f"cd-asst-github-cli-{self.id}")
         if self._relay:
             _stop_unit(self.relay_unit)
         if self.extra_hosts:
@@ -629,6 +646,7 @@ class AssistantLink:
     name: str
     relay_port: int
     mcp_token: str = ""
+    github: bool = False
     gate: bool | None = None      # この実行だけの関所の入切（None = 設定 pod_egress_gate に従う。チームごとの試験用）
     egress_port: int = 0          # pod を関所（許可リスト proxy）に通す設定のときだけ。pod の中の HTTPS_PROXY の先（-T で届く）
 
@@ -722,5 +740,28 @@ def stop_assistant(name: str) -> None:
     subprocess.run([podman, "pod", "rm", "-f", "-t", "2", assistant_pod(name)], capture_output=True, timeout=60, check=False)
     _stop_unit(assistant_unit(name))
     _stop_unit(assistant_egress_unit(name))
+    directory = sandbox.root() / f".github-{name}"
+    if directory.is_dir():
+        _stop_unit(f"cd-asst-github-{name}")
+        shutil.rmtree(directory, ignore_errors=True)
     (egress_dir() / f"asst-{name}.sock").unlink(missing_ok=True)
     (root() / f".relay-{name}.env").unlink(missing_ok=True)
+
+
+def start_github(name: str, settings: Path, directory: Path | None = None) -> Path:
+    """箱ごとに専用の中継。ホストの gh 設定はマウントしない。"""
+    directory = directory or sandbox.root() / f".github-{name}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    sock = directory / "bridge.sock"
+    unit = f"cd-asst-github-{name}"
+    # gh はログイン情報が無いと通信前に停止する。これは箱内だけの無効な値。
+    (directory / "hosts.yml").write_text("github.com:\n    oauth_token: box\n    git_protocol: https\n")
+    (directory / "config.yml").write_text(f"http_unix_socket: {sock}\nprompt: disabled\n")
+    command = [sys.executable, "-m", "app.maintenance.github_bridge", str(sock), str(settings)]
+    _systemd_run(unit, command, rw=directory)
+    for _ in range(40):
+        if _connectable(sock):
+            return directory
+        time.sleep(0.2)
+    _stop_unit(unit)
+    raise BoxError("GitHub の中継が起動しませんでした")
