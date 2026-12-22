@@ -941,10 +941,11 @@ def _pip_install(feature_id: str, package: str | list[str]) -> subprocess.Comple
     if python is None:
         raise FeatureError("python3が必要です")
     venv = root / "venv"
-    if not (venv / "bin" / "pip").is_file():
+    stale = host_support.stale_venv(venv)
+    if stale or not (venv / "bin" / "pip").is_file():
         root.mkdir(parents=True, exist_ok=True)
         created = subprocess.run(
-            [python, "-m", "venv", str(venv)], capture_output=True, text=True, timeout=300, check=False,
+            [python, "-m", "venv", *(["--clear"] if stale else []), str(venv)], capture_output=True, text=True, timeout=300, check=False,
         )
         if created.returncode != 0:
             return created

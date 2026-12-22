@@ -451,7 +451,16 @@ async def llama_assets(user: User = Depends(require_permission("workflows.edit")
 
 
 class LlamaInstallBody(BaseModel):
-    backend: str = Field(pattern="^(vulkan|rocm)$")  # CUDA は対象外
+    backend: str = Field(pattern="^(vulkan|rocm|metal)$")  # CUDA は対象外
+
+
+def _llama_backend(body: LlamaInstallBody) -> str:
+    """この OS で動く種類だけを受ける（Mac は metal だけ、ほかは metal 以外）。"""
+    from app.models_mgmt import llama
+
+    if (body.backend == "metal") != (llama.host.gpu_api == "metal"):
+        raise HTTPException(status_code=422, detail="この種類の llama.cpp は、この機械では動きません")
+    return body.backend
 
 
 @router.post("/llama/install-jobs", status_code=201)
@@ -460,7 +469,7 @@ async def llama_install(body: LlamaInstallBody, request: Request,
     """llama.cpp をサーバー側ジョブで導入する（ブラウザを閉じても継続）。"""
     from app.models_mgmt import llama
 
-    backend = body.backend
+    backend = _llama_backend(body)
 
     async def run(job: jobs.Job):
         return await llama.install_stream(job, backend)
@@ -479,7 +488,7 @@ async def llama_switch(body: LlamaInstallBody, request: Request,
     from app.models_mgmt import llama
 
     try:
-        res = await asyncio.to_thread(llama.switch_backend, body.backend)
+        res = await asyncio.to_thread(llama.switch_backend, _llama_backend(body))
     except RuntimeError as e:
         raise HTTPException(status_code=422, detail=str(e))
     audit.record(db, "llama.switch", user=user, resource_type="runtime",

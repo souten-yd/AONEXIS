@@ -6,21 +6,25 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
+from pathlib import Path
 
 from app.platforms import host
 
-# Mac では動かないもの（配布物が Linux 用だけ・Linux の仕組みに頼る）
+# 上流には Mac で動く物もあるが、AONEXIS の導入の手順が Linux 用だけのもの
+_NOT_YET = "AONEXIS からの導入は、まだ Mac に対応していません"
+# Mac では導入も更新もできないもの（AONEXIS の手順か配布物が Linux 用だけ・Linux の仕組みに頼る）
 _MAC_UNSUPPORTED = {
-    "maya-s": "Linux と AMD の GPU 用です。Mac では使えません",
-    "radiance": "Linux と AMD の GPU 用です。Mac では使えません",
-    "sly-radiance": "Linux と AMD の GPU 用です。Mac では使えません",
-    "strata": "Linux 用です。Mac では使えません",
+    "maya-s": _NOT_YET,
+    "strata": _NOT_YET,
+    "android-sdk": _NOT_YET,
+    "radiance": "AMD の GPU 用です。Mac では使えません",
+    "sly-radiance": "AMD の GPU 用です。Mac では使えません",
     "supertonic-3": "Mac では使いません。読み上げは irodori-cpu です（Models の TTS / ASR）",
     "box-playwright": "Linux の箱の中で使う道具です。Mac では使えません",
     "lean-toolchain": "Linux の箱の中で使う道具です。Mac では使えません",
-    "android-sdk": "今は Linux 用だけです。Mac では使えません",
     "system-zstd": "Linux 用のランタイムの展開に使います。Mac では要りません",
     "system-nct6775": "Linux のドライバです。Mac では要りません",
 }
@@ -52,7 +56,7 @@ def reason(feature_id: str) -> str:
 
     kind = registry.FEATURES[feature_id]["kind"]
     if kind == "managed-script":
-        return "Mac への導入にはまだ対応していません"
+        return _NOT_YET
     if kind == "system-browser":
         return "" if registry.executable(feature_id) else "Mac の Chrome にはまだ対応していません"
     if kind in _NPM_KINDS and shutil.which("npm") is None:
@@ -74,3 +78,14 @@ def _npm_global_reason(executable) -> str:
 def python() -> str | None:
     """機能の専用 venv を作る python。Mac の /usr/bin/python3 は古い（3.9）ので、AONEXIS 自身の python を使う。"""
     return sys.executable if is_mac() else shutil.which("python3")
+
+
+def stale_venv(venv: Path) -> bool:
+    """Mac で、別の版の Python（前の版が使った /usr/bin/python3 の 3.9 など）で作った venv か。残すと導入が失敗し続ける。"""
+    if not is_mac() or not venv.is_dir():
+        return False
+    try:
+        made = re.search(r"^version\s*=\s*(\d+\.\d+)", (venv / "pyvenv.cfg").read_text(encoding="utf-8"), re.MULTILINE)
+    except OSError:
+        return True
+    return made is None or made[1] != f"{sys.version_info.major}.{sys.version_info.minor}" or not (venv / "bin" / "python").exists()

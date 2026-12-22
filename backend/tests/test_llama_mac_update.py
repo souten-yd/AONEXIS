@@ -99,9 +99,13 @@ def test_linux_build_is_refused_before_download_on_mac(mac, monkeypatch):
     async def forbidden(*_a, **_k):
         pytest.fail("Linux 用のビルドを取りに行った")
 
+    from app.news import cpu_llm
+
     install(OLD, "rocm")
     assert not llama.is_installed()
+    assert cpu_llm.server_binary().is_file() and not cpu_llm.runtime_ready(), "動かない llama-server を使えると答えた"
     publish(monkeypatch, [*LINUX_ASSETS, MAC_ASSET])
+    assert not asyncio.run(llama.available_update())["update_available"], "未導入なのに「更新あり」が出た"
     monkeypatch.setattr(release_assets, "download_asset", forbidden)
     with pytest.raises(RuntimeError, match="この機械では動きません"):
         asyncio.run(gpu_runtime.install("llama-cpp", None, options={"backends": ["rocm"]}))
@@ -119,3 +123,25 @@ def test_linux_selection_is_unchanged(monkeypatch, tmp_path):
         assets = llama._classify_assets([{"name": name, "size": 1, "download_url": ""} for name in names])
         assert llama._pick_asset(assets, "rocm")["name"] == "llama-linux-rocm-r9700-b13638.tar.gz"
         assert llama._pick_asset(assets, "vulkan")["name"] == "llama-linux-amd-vulkan-b13638.tar.gz"
+
+
+@pytest.mark.parametrize("platform,accepted,refused", [(MacPlatform(), ["metal"], ["rocm", "vulkan"]),
+                                                       (LinuxPlatform(), ["rocm", "vulkan"], ["metal"])])
+def test_models_page_installs_only_what_this_host_runs(admin_client, monkeypatch, platform, accepted, refused):
+    """目的: Models 画面の「Metal を導入」が Mac で受け付けられ、ほかの OS 用は Job を作る前に断ること。Linux で受ける種類は今と同じこと。
+    根拠: 受け口が vulkan と rocm だけで、画面が出す Metal のボタンは必ず 422 になっていた。
+    対象: POST /models/llama/install-jobs・/models/llama/switch
+    評価: 受けた種類だけが導入に渡る。取得はしない。"""
+    from app.models_mgmt import router
+    from tests.conftest import CSRF_HEADERS
+
+    monkeypatch.setattr(llama, "host", platform)
+    created: list[str] = []
+    monkeypatch.setattr(router.jobs, "create", lambda _kind, _title, _run, **_k: created.append(_title) or type("J", (), {"id": "j"})())
+    monkeypatch.setattr(llama, "switch_backend", lambda backend: {"backend": backend})
+    for path in ("install-jobs", "switch"):
+        for backend in accepted:
+            assert admin_client.post(f"/api/v1/models/llama/{path}", json={"backend": backend}, headers=CSRF_HEADERS).status_code < 300
+        for backend in [*refused, "cuda"]:
+            assert admin_client.post(f"/api/v1/models/llama/{path}", json={"backend": backend}, headers=CSRF_HEADERS).status_code == 422
+    assert created == [f"llama.cpp 導入: {backend}" for backend in accepted]

@@ -18,8 +18,9 @@ import shutil
 
 from app.platforms import host
 
-TESSDATA_GLOBS = ("/usr/share/tesseract-ocr/*/tessdata/jpn.traineddata", "/usr/share/tessdata/jpn.traineddata",
-                  "/opt/homebrew/share/tessdata/jpn.traineddata")
+TESSDATA_GLOBS = ("/usr/share/tesseract-ocr/*/tessdata/jpn.traineddata", "/usr/share/tessdata/jpn.traineddata")
+# Homebrew の置き場（Apple シリコン・Intel）。Linux の判定に混ぜない
+MAC_TESSDATA_GLOBS = ("/opt/homebrew/share/tessdata/jpn.traineddata", "/usr/local/share/tessdata/jpn.traineddata")
 # apt と名前が違う Homebrew の部品（Mac）
 BREW_NAMES = {"poppler-utils": "poppler", "tesseract-ocr": "tesseract", "tesseract-ocr-jpn": "tesseract-lang"}
 
@@ -32,7 +33,7 @@ FEATURES: dict[str, dict] = {
         "packages": {
             "poppler-utils": {"bins": ["pdfinfo", "pdftotext", "pdftoppm"]},
             "tesseract-ocr": {"bins": ["tesseract"]},
-            "tesseract-ocr-jpn": {"globs": list(TESSDATA_GLOBS)},
+            "tesseract-ocr-jpn": {"globs": list(MAC_TESSDATA_GLOBS if host.name == "macos" else TESSDATA_GLOBS)},
         },
         "summary": "PDF の本文・ページ画像の取り出しと、画像の OCR（日本語＋英語）。知識の取り込み・Workflow の OCR ノードで使う。"
                    "OS のパッケージ（sudo が要る）なので、表示されたコマンドをコピーして自分で実行する",

@@ -773,9 +773,13 @@ def _usable(backend: str) -> bool:
     return not host.gpu_api or backend == host.gpu_api
 
 
+def active_usable() -> bool:
+    """今つないでいる種類がこの OS で動くか（Linux から写したデータの Mac では、置いてあっても動かない）。"""
+    return not host.gpu_api or _usable(str(get_config().get("backend") or host.gpu_api))
+
+
 def is_installed() -> bool:
-    return (server_path().exists() and os.access(server_path(), os.X_OK)
-            and (not host.gpu_api or _usable(str(get_config().get("backend") or host.gpu_api))))
+    return server_path().exists() and os.access(server_path(), os.X_OK) and active_usable()
 
 
 # ---- 環境検出 / バックエンド切り替え ----
@@ -1065,6 +1069,8 @@ async def available_update() -> dict:
     result["update_available"] = bool(
         installed and release["tag"] and _tag_sort_key(release["tag"]) > _tag_sort_key(installed)
     )
+    if host.gpu_api and not await asyncio.to_thread(is_installed):
+        result["update_available"] = False      # 写したデータの Linux 用の版。更新する物が無い
     if host.gpu_api and _pick_asset(_classify_assets(release["assets"]), host.gpu_api) is None:
         # 失敗ではない（自動更新で毎日通知しない）。Mac 用が付いた版が出るまで「更新あり」にしない
         result["update_available"] = False
