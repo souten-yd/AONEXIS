@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -55,6 +56,8 @@ class MetricsCollector:
         self._subscribers: set[asyncio.Queue] = set()
         self._dropped = 0
         self._dropped_logged_at = 0.0
+        # psutil の CPU 使用率は「同じ thread の前回」との差なので、毎回同じ thread で取る（thread が変わると 0.0 になる）
+        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics")
 
     # ---- 収集 ----
 
@@ -198,7 +201,9 @@ class MetricsCollector:
 
     async def run(self) -> None:
         self.gpu = await asyncio.to_thread(detect_provider)
-        psutil.cpu_percent(interval=None)  # 初回サンプル
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._thread, psutil.cpu_percent, None)  # 初回サンプル
+        await loop.run_in_executor(self._thread, lambda: psutil.cpu_percent(None, percpu=True))
         from app.diagnostics import load as load_history
 
         load_history.recorder.enabled = bool(get_config().monitoring.load_history)
@@ -206,7 +211,7 @@ class MetricsCollector:
         last_minute_flush = last_load_flush = time.monotonic()
         while True:
             try:
-                snapshot = await asyncio.to_thread(self._collect_once)
+                snapshot = await loop.run_in_executor(self._thread, self._collect_once)
                 self.latest = snapshot
                 self.history.append(snapshot)
                 self._minute_bucket.append(snapshot)

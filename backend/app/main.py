@@ -552,6 +552,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
     if getattr(resolved[0], "renewed", False):
         set_session_cookie(response, token)
     from app.features.registry import list_features
+    from app.platforms import host as platform_host
     from app.plugins.registry import enabled_navigation
     from app.remote_desktop import toggle as remote_toggle
 
@@ -566,6 +567,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
         "metric_refresh_seconds": ui.metric_refresh_seconds,
         "enabled_features": enabled_features,
         "plugin_navigation": enabled_navigation(),
+        "os": platform_host.name,
     }
 
 

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from app.applications import system_services
 from app.config import data_dir, isolated
+from app.platforms import host
 
 FEATURE_ID = "remote-desktop"
 DISABLED_DETAIL = "リモートデスクトップは無効です（設定で有効にできます）"
@@ -89,6 +90,13 @@ def apply_server(enabled: bool) -> dict:
     if isolated():
         # 検証用インスタンス（E2E など）は、同じ機械の本番の xrdp を触らない。設定の保存と強制だけを行う。
         result = {"state": "skipped", "message": "検証用インスタンスのためサーバーは操作しません", "enabled": enabled, "at": time.time()}
+        data = _read()
+        data["apply"] = result
+        _write(data)
+        return result
+    if not host.has_systemd:
+        # xrdp が無い OS。設定の保存と、AONEXIS 側で断ることだけを行う（OS の画面共有は触らない）
+        result = {"state": "ok", "message": "", "enabled": enabled, "at": time.time()}
         data = _read()
         data["apply"] = result
         _write(data)

@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from app.platforms import host
 from app.security.offline import ensure_external_allowed
 from app.web_collector import egress
 
@@ -70,7 +71,7 @@ def system_chrome() -> str:
         found = shutil.which(name)
         if found:
             return found
-    return ""
+    return next((path for path in host.browsers if os.access(path, os.X_OK)), "")
 
 
 def chrome_version() -> str:
@@ -282,29 +283,11 @@ class RelayProxy:
 
 def _chrome_pids(profile_dir: str) -> list[int]:
     """この使い捨てプロファイルで動いている Chrome の全プロセス。"""
-    pids = []
-    needle = profile_dir.encode()
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/cmdline", "rb") as fh:
-                if needle in fh.read():
-                    pids.append(int(entry))
-        except OSError:
-            continue
-    return pids
+    return host.pids_with_argument(profile_dir)
 
 
 def _rss_mb(pids: list[int]) -> float:
-    total = 0
-    for pid in pids:
-        try:
-            with open(f"/proc/{pid}/statm") as fh:
-                total += int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-        except (OSError, ValueError, IndexError):
-            continue
-    return total / 1048576
+    return sum(host.rss(pid) for pid in pids) / 1048576
 
 
 _gates: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()

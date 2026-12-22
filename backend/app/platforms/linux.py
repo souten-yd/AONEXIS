@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import platform
 import signal
 import subprocess
 from collections.abc import Callable
+import time
 from pathlib import Path
 from typing import Any
 
@@ -127,3 +129,75 @@ class LinuxPlatform(HostPlatform):
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["systemctl", *(["--user"] if user else []), *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, check=False)
+
+    def os_name(self) -> str:
+        try:
+            with open("/etc/os-release") as f:
+                for line in f:
+                    if line.startswith("PRETTY_NAME="):
+                        return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        return super().os_name()
+
+    def rename_noreplace(self, source: str, destination: str) -> None:
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = getattr(libc, "renameat2", None)
+        if renameat2 is None:
+            raise NotImplementedError
+        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        renameat2.restype = ctypes.c_int
+        at_fdcwd, noreplace = -100, 1
+        if renameat2(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(destination), noreplace) != 0:
+            code = ctypes.get_errno()
+            raise FileExistsError(code, os.strerror(code), destination) if code == errno.EEXIST else OSError(code, os.strerror(code), destination)
+
+    def fd_path(self, fd: int) -> str:
+        return f"/proc/self/fd/{fd}"
+
+    def pids_with_argument(self, text: str) -> list[int]:
+        pids = []
+        needle = text.encode()
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    if needle in fh.read():
+                        pids.append(int(entry))
+            except OSError:
+                continue
+        return pids
+
+    def rss(self, pid: int) -> int:
+        try:
+            with open(f"/proc/{pid}/statm") as fh:
+                return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            return 0
+
+    def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
+        command = "reboot" if action == "reboot" else "poweroff"
+        argv = ["systemctl", "--force", command] if immediate else ["systemctl", command]
+        return self._ran(argv, 15)
+
+    def reload_web(self) -> tuple[bool, str]:
+        unit = f"control-deck-web-reload-{time.time_ns()}"
+        return self._ran(["systemd-run", "--user", f"--unit={unit}", "--on-active=1s", "--collect",
+                          "/usr/bin/systemctl", "--user", "restart", "control-deck-web.service"], 10)
+
+    @staticmethod
+    def _ran(argv: list[str], timeout: float) -> tuple[bool, str]:
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, str(exc)
+        return done.returncode == 0, done.stderr.strip()
+
+    def failed_services(self) -> list[str] | None:
+        try:
+            out = subprocess.run(["systemctl", "--user", "--failed", "--no-legend", "--plain"],
+                                 capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return [line.split()[0] for line in out.splitlines() if line.strip()]

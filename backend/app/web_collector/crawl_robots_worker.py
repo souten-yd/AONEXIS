@@ -5,7 +5,8 @@ import resource
 import sys
 
 def main():
-    resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))
+    if "--watched" not in sys.argv:       # 上限を付けられない OS では、親がメモリを見張る
+        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))
     resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
     from protego import Protego
     req = json.loads(sys.stdin.buffer.read(4_000_000))

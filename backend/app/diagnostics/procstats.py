@@ -10,6 +10,8 @@ import re
 import shutil
 from pathlib import Path
 
+from app.platforms import host
+
 PAGE = 4096
 SECTOR = 512
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -231,6 +233,9 @@ class ProcessSampler:
         self._llm_units: set[str] | None = None
 
     def _scan(self) -> dict[tuple[int, int], dict]:
+        table = host.process_table() if self.root == "/proc" else None
+        if table is not None:
+            return table
         procs: dict[tuple[int, int], dict] = {}
         try:
             names = os.listdir(self.root)
@@ -283,7 +288,7 @@ class ProcessSampler:
         for key, p in procs.items():
             cached = self._unit_cache.get(key)
             if cached is None:
-                cached = self._unit_cache[key] = (unit_of(key[0], self.root), p["comm"])
+                cached = self._unit_cache[key] = (p["unit"] if "unit" in p else unit_of(key[0], self.root), p["comm"])
             unit, comm = cached
             group = classify(unit, comm)
             svc_key = _key_of(unit, comm)

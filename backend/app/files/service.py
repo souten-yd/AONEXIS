@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -64,6 +65,13 @@ def _data_dir_resolved() -> Path:
     return normalize(str(data_dir()))
 
 
+def _same_or_within(target: Path, root: Path) -> bool:
+    """断る場所の中か。大文字と小文字・濁点の組み方を区別しない OS では、別の書き方（~/.SSH など）でも同じ場所とみなす。"""
+    if host.folds_case:
+        target, root = (Path(unicodedata.normalize("NFD", str(p)).casefold()) for p in (target, root))
+    return target == root or is_within(target, root)
+
+
 def _in_data_dir_unlisted(target: Path) -> bool:
     """ControlDeck の data の中で、明示のルート（設定・Add-on のライブラリ）の外か。
 
@@ -71,7 +79,7 @@ def _in_data_dir_unlisted(target: Path) -> bool:
     から辿れる経路では丸ごと拒否する。Add-on のライブラリ（assets）など、別に許したルートの中だけ通す。
     """
     data = _data_dir_resolved()
-    if not is_within(target, data):
+    if not _same_or_within(target, data):
         return False
     mounts = set(mount_roots())
     explicit = [root for root in allowed_roots() if root not in mounts]
@@ -81,10 +89,10 @@ def _in_data_dir_unlisted(target: Path) -> bool:
 def _deny_roots(*, write: bool = False) -> list[Path]:
     """拒否する場所（実体解決済み）。write=True なら書き込みだけの拒否も含む。"""
     home = Path.home()
-    names = _SECRET_RELATIVE + (_WRITE_ONLY_RELATIVE if write else ())
+    names = _SECRET_RELATIVE + host.private_paths + (_WRITE_ONLY_RELATIVE if write else ())
     roots = [home / name for name in names] + [data_dir() / name for name in _DATA_SECRET_NAMES]
     if write:
-        roots += [data_dir().parent / name for name in _CHECKOUT_WRITE_ONLY]
+        roots += [data_dir().parent / name for name in _CHECKOUT_WRITE_ONLY] + host.write_protected(data_dir())
     # 拒否の場所自体が symlink でも、リンク先も拒否する
     return [*roots, *{normalize(str(root)) for root in roots}]
 
@@ -95,7 +103,7 @@ def _check_denied(candidates: list[Path], *, write: bool) -> None:
             raise FileAccessError(f"アクセスが拒否されています（AONEXIS の data）: {target}")
     for deny in _deny_roots(write=write):
         for target in candidates:
-            if target == deny or is_within(target, deny):
+            if _same_or_within(target, deny):
                 raise FileAccessError(f"アクセスが拒否されています: {target}")
 
 
@@ -252,7 +260,8 @@ def rename(path: str, new_name: str) -> str:
         raise FileAccessError("不正な名前です")
     src = resolve(path, write=True)
     dst = resolve(str(src.parent / new_name), must_exist=False)
-    if dst.exists():
+    only_case = host.folds_case and dst.name != src.name and dst.exists() and dst.samefile(src)      # 大文字と小文字だけの変更
+    if dst.exists() and not only_case:
         raise FileExistsError(f"既に存在します: {new_name}")
     src.rename(dst)
     return str(dst)

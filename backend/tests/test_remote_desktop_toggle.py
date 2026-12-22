@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.applications import system_services
+from app.platforms.linux import LinuxPlatform
 from app.remote_desktop import toggle
 from tests.conftest import CSRF_HEADERS
 
@@ -41,6 +42,7 @@ def _catalog(tmp_path, actions=("start", "stop", "enable", "disable")):
 
 @pytest.fixture()
 def calls(admin_client, tmp_path, monkeypatch):
+    monkeypatch.setattr(toggle, "host", LinuxPlatform())
     monkeypatch.setattr(system_services, "CATALOG_PATH", _catalog(tmp_path))
     recorded: list[tuple[str, str]] = []
     monkeypatch.setattr(system_services, "control", lambda sid, action: (recorded.append((sid, action)) or (True, "")))
@@ -84,6 +86,7 @@ def test_old_helper_or_catalog_saves_setting_and_reports_update_needed(admin_cli
     empty = tmp_path / "empty.json"
     empty.write_text(json.dumps({"version": 1, "services": {}}), encoding="utf-8")
     empty.chmod(0o600)
+    monkeypatch.setattr(toggle, "host", LinuxPlatform())
     monkeypatch.setattr(system_services, "CATALOG_PATH", empty)
     try:
         r = admin_client.put(URL, json={"enabled": False}, headers=CSRF_HEADERS)

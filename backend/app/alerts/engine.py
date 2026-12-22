@@ -134,10 +134,10 @@ def _metric_value(metric: str, snapshot: dict, rule: AlertRule, db: Session | No
         used, total = gpu.get("vram_used_bytes"), gpu.get("vram_total_bytes")
         return (used / total * 100) if used is not None and total else None
     if metric == "disk_percent":
-        import psutil
+        from app.platforms import host
 
         try:
-            return psutil.disk_usage("/").percent
+            return host.disk_usage("/")[2]
         except OSError:
             return None
     return None

@@ -2,6 +2,7 @@ import os
 import tempfile
 import shutil
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,18 @@ _launchctl = _wrapper_dir / "launchctl"
 _launchctl.write_text('#!/bin/sh\ncase "$1" in print) exec /bin/launchctl "$@";; *) exit 0;; esac\n', encoding="utf-8")
 _launchctl.chmod(0o700)
 os.environ["CONTROL_DECK_LAUNCHCTL"] = str(_launchctl)
+# macOS の再起動・画面を消す命令は、差し替え忘れた試験が本当に動かさないよう断る。
+if sys.platform == "darwin":
+    from app.platforms import macos as _macos
+
+    _macos_run = _macos._run
+
+    def _refuse_power(*argv: str, timeout: float = 5.0):
+        if Path(argv[0]).name in ("osascript", "pmset", "caffeinate"):
+            raise AssertionError(f"試験から電源・画面の命令を呼びました: {argv[0]}")
+        return _macos_run(*argv, timeout=timeout)
+
+    _macos._run = _refuse_power
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 

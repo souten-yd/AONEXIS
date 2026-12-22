@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.diagnostics import store
+from app.platforms import host
 
 
 def _check(name: str, fn) -> dict:
@@ -58,12 +59,9 @@ def _event_loop():
 
 
 def _failed_units():
-    try:
-        out = subprocess.run(["systemctl", "--user", "--failed", "--no-legend", "--plain"],
-                             capture_output=True, text=True, timeout=10, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired):
+    units = host.failed_services()
+    if units is None:
         return "warn", "systemctl を実行できません"
-    units = [line.split()[0] for line in out.splitlines() if line.strip()]
     return (not units) or "warn", ("失敗した unit なし" if not units else "失敗: " + ", ".join(units[:8]))
 
 
@@ -104,7 +102,7 @@ def _frontend():
 
 
 def _tools():
-    missing = [tool for tool in ("tmux", "podman", "journalctl", "git", "pdftoppm") if not shutil.which(tool)]
+    missing = [tool for tool in host.needed_tools if not shutil.which(tool)]
     return (not missing) or "warn", "そろっています" if not missing else "見つからない: " + ", ".join(missing)
 
 

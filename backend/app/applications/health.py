@@ -20,6 +20,7 @@ from app.database import SessionLocal
 from app.config import get_config
 from app.files import service as files
 from app.models import ManagedApplication
+from app.platforms import host
 from app.schemas.apps import HealthCheckConfig, HealthCheckResult
 from app.web_collector import egress
 
@@ -74,10 +75,6 @@ def _run_allowed_command(command_id: str, timeout_seconds: float) -> tuple[bool,
 def _execute_allowed_command(
     command_id: str, label: str, configured_argv: list[str], timeout_seconds: float,
 ) -> tuple[bool, str]:
-    systemd_run = shutil.which("systemd-run")
-    systemctl = shutil.which("systemctl")
-    if not systemd_run or not systemctl:
-        return False, "systemd user managerを利用できません"
     executable = Path(configured_argv[0])
     try:
         resolved = executable.resolve(strict=True)
@@ -85,6 +82,18 @@ def _execute_allowed_command(
         return False, "許可コマンドの実行ファイルが見つかりません"
     if not resolved.is_file() or not os.access(resolved, os.X_OK):
         return False, "許可コマンドの実行ファイルに実行権限がありません"
+    try:
+        code = host.run_confined([str(resolved), *configured_argv[1:]], timeout_seconds)
+    except subprocess.TimeoutExpired:
+        return False, f"許可コマンド「{label}」がタイムアウトしました"
+    except OSError:
+        return False, "許可コマンドを起動できません"
+    if code is not None:
+        return code == 0, f"許可コマンド「{label}」" + ("成功" if code == 0 else f"が失敗しました（終了コード {code}）")
+    systemd_run = shutil.which("systemd-run")
+    systemctl = shutil.which("systemctl")
+    if not systemd_run or not systemctl:
+        return False, "systemd user managerを利用できません"
     unit = f"{_HEALTH_UNIT_PREFIX}{uuid.uuid4().hex}.service"
     runtime_limit = max(1, int(timeout_seconds + 0.999))
     argv = [

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
 
 
@@ -149,6 +150,7 @@ def test_journal_source_uses_registered_unit_and_cannot_be_deleted(admin_client,
         return ["password=***", "fixture ready"]
 
     monkeypatch.setattr("app.logs.service.journal_lines", journal)
+    monkeypatch.setattr("app.logs.router.host", LinuxPlatform())
     try:
         sources = admin_client.get(f"/api/v1/apps/{app_id}/log-sources").json()
         assert any(item == {"id": "journal", "label": "systemd journal", "kind": "journal", "deletable": False} for item in sources)

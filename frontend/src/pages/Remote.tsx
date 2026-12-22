@@ -79,7 +79,12 @@ function RemoteEnabledPage() {
           <IconButton variant="primary" label="接続を追加" onClick={() => setAdding(true)}><IconPlus /></IconButton>
         )} />
 
-      {status && !status.guacd_available && (
+      {status && !status.guacd_available && status.guacd_install === "" && (
+        <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+          この Mac では、まだリモートの画面を開けません（中継の部品 guacd に、Mac 用の配布がないため）。接続先の登録はできます。
+        </p>
+      )}
+      {status && !status.guacd_available && status.guacd_install !== "" && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
           guacd が見つかりません。リモート接続には <code className="font-mono select-all">{status.guacd_install ?? "sudo apt install guacd"}</code> が必要です
           {(status.guacd_install ?? "").startsWith("sudo apt") && <>（<code className="font-mono">./deck.sh</code> 実行時に自動導入を試みます）</>}。
