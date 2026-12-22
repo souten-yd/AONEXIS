@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-23 [Mac] AONEXIS.app を新しい開発ツールでも組み立てられるようにする（fix/macos-app-build）
+- macOS 27 の SDK では SwiftUI の `@State` がマクロになり、その部品（SwiftUIMacros）が Command Line Tools に入っていないため、組み立てが止まっていた（v0.451 も同じ）。`State` を直に持つ書き方に変えた。動きは同じ。
+- 検証: Command Line Tools（Swift 6.4.4・SDK 27.3）で `tests/test_macos_service.py` 24 件が合格（直す前は 2 件が失敗）。偽のサーバー相手に起動し、応答が戻ると画面を読みに行くことを確認。読み直し（⌘R）の操作と Xcode での組み立ては未確認。
+
 ## 2026-12-21 [共通] 用途ごとの割り当て（どの作業をどの機械で動かすか）・機械の台帳（feat/usage-placement）
 - 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出す」「Noesis は Mac で」「調査のみゲーム PC が使えれば」「判断はゲートウェイ・各機器の情報を集める」。設計は `~/ControlDeck-評価/計算の場所-設計-20261221.md`（利用者の決定 3 点を追記済み）。
 - 用途の表（`models_mgmt/usage_placement.USAGES`。データ。2 段: AI アシスタント › 会話・調査・OpenCode・子エージェント／Nexarch／Noesis（ニュース処理を含む）／Add-on（addon:<id>）／ワークフロー／そのほか）。呼び手は名乗るだけ（`X-LLM-Usage`・識別ヘッダ・Add-on の id・内部は呼び出しの階層）。子が未設定なら親に従う。
