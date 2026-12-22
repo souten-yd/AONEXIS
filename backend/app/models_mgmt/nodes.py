@@ -519,6 +519,19 @@ def delete(node_id: str) -> None:
             raise NodeError("登録されていないノードです")
         if data["settings"].get("chat_main_node") == node_id:
             data["settings"]["chat_main_node"] = ""
+        placed = data["settings"].get("usage_placement")
+        if isinstance(placed, dict) and isinstance(placed.get("usages"), dict):
+            # 消した機械を指す用途の割り当ては auto（今の動き）へ戻す
+            kept = {}
+            for key, row in placed["usages"].items():
+                if not isinstance(row, dict) or row.get("node") == node_id:
+                    continue
+                if isinstance(row.get("chain"), list):
+                    row = {**row, "chain": [c for c in row["chain"] if not (isinstance(c, dict) and c.get("node") == node_id)]}
+                kept[key] = row
+            placed["usages"] = kept
+            if not placed["usages"]:
+                data["settings"].pop("usage_placement", None)
         _save(data)
     _states.pop(node_id, None)
 
@@ -1114,12 +1127,26 @@ def _remote_view(node: dict, st: State) -> dict:
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 
 
+DEFAULT_SELF_NAME = "この機械"
+
+
+def self_name() -> str:
+    """この機械（ゲートウェイを持つ機械）の表示名。利用者が付けた固有の名前（無ければ「この機械」）。内部の id は local のまま変えない。"""
+    return _clean_name(raw_setting("self").get("name"), DEFAULT_SELF_NAME) if raw_setting("self").get("name") else DEFAULT_SELF_NAME
+
+
+def set_self_name(name: str) -> str:
+    name = str(name or "").strip()
+    put_raw_setting("self", {"name": _clean_name(name, DEFAULT_SELF_NAME)} if name else None)
+    return self_name()
+
+
 def local_view() -> dict:
     """この機械（node_id="local"）の行。管理中のランタイムの LLM をまとめる。"""
     from app.models_mgmt import local_llm, parallel_slots
 
     instances = local_llm.llm_instances()
-    return {"id": LOCAL_ID, "name": "この機械", "kind": "linux", "trust": "local", "effective_trust": "local",
+    return {"id": LOCAL_ID, "name": self_name(), "kind": "linux", "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
                       "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
                       "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）

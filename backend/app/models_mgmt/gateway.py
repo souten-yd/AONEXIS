@@ -323,6 +323,10 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     from app.models_mgmt import node_only
 
     model = settle_auto(model)
+    from app.models_mgmt import usage_placement
+
+    if usage_placement.has_active() and usage_placement.wants_nodes(usage_placement.current_usage()):
+        return base, model      # 用途の割り当てが機械（ノード）を先に・だけにする: ゲートウェイ（node_router）の振り分けに任せる
     if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
@@ -411,7 +415,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     （api）として扱われ、AI アシスタントの許可が効かない。ゲートウェイ以外の接続先
     （利用者が指定した外部の OpenAI 互換 endpoint など）へは付けない。
     """
-    return {CLIENT_HEADER: caller} if is_gateway_url(base) else {}
+    if not is_gateway_url(base):
+        return {}
+    from app.models_mgmt import usage_placement
+
+    return {CLIENT_HEADER: caller, **usage_placement.header_for_current()}
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1151,7 +1159,10 @@ async def _gateway_chat(request: Request):
         # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
         await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     intent = node_router.intent_of(request)
-    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class)
+    from app.models_mgmt import usage_placement
+
+    usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
+    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage)
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)

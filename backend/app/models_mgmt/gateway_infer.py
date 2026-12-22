@@ -158,7 +158,10 @@ def request_class(request: Request) -> tuple[bool, str]:
 async def _plan(request: Request | None, model: str, role: str, *, confidential: bool, data_class: str = "",
                 expect_dim: int = 0, text: str = "") -> list[node_router.Candidate] | None:
     intent = node_router.intent_of(request) if request is not None else "chat"
-    plan = await asyncio.to_thread(node_router.plan_sync, model, intent, confidential, data_class, role=role, expect_dim=expect_dim)
+    from app.models_mgmt import usage_placement
+
+    usage = usage_placement.usage_of_headers(request.headers) if request is not None else ""
+    plan = await asyncio.to_thread(lambda: node_router.plan_sync(model, intent, confidential, data_class, role=role, expect_dim=expect_dim, usage=usage))
     if plan is not None and request is not None and text:
         plan = await node_router.guard_external(request, {"model": model, "messages": [{"role": "user", "content": text}]}, plan)
     return plan

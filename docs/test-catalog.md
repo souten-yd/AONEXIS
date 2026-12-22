@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 504 ファイル、5831 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、609 テスト
+- backend: 505 ファイル、5848 テスト（目的の未記入 7 ファイル）
+- E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
 
@@ -7987,6 +7987,28 @@
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
 
+### backend/tests/test_usage_placement.py
+
+目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
+
+- `test_unassigned_and_auto_keep_todays_order`
+- `test_order_changes_per_usage`
+- `test_prefer_falls_back_and_only_refuses_without_local`
+- `test_confidential_never_reaches_external_machine`
+- `test_model_alias_is_rewritten_for_the_node`
+- `test_local_mode_respects_node_only_and_hand_only_models`
+- `test_usage_names`
+- `test_lookup_chain_addon_then_group_then_other`
+- `test_validation_and_node_delete_resets`
+- `test_addon_ai_prefer_goes_to_node_then_local_when_down`
+- `test_embedding_role_reorders_without_rewriting_model`
+- `test_chain_conditions_last_resort_and_log`
+- `test_child_usage_inherits_parent_and_defaults_unchanged`
+- `test_stale_ledger_value_blocks_conditional_candidate`
+- `test_subagent_usage_follows_opencode_then_assistant`
+- `test_machine_name_is_display_only_and_ledger_prefers_newer_card`
+- `test_abort_posts_a_state_card_only`
+
 ### backend/tests/test_validation.py
 
 目的: ワークフロー意味検証・品質スコアのテスト。
@@ -9812,6 +9834,13 @@
 
 - 機能と拡張: 検索と収集（${width}px）
 
+### frontend/e2e/settings-usage-placement.spec.ts
+
+目的: 設定 › 計算の場所 ›「用途ごとの割り当て」（2026-12-21）。 目的: (1) ふだんは主な用途ごとの選択と機械の状態の要点だけが出る (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) Models の「この PC では動かさない」から用途ごとの割り当てへの案内がある (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
+
+- 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
+- 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
+
 ### frontend/e2e/settings-ux-shots.spec.ts
 
 目的: 設定の全カテゴリの写しを撮る（作り直しの前後を見比べるための道具）。 目的: Settings の左の一覧に出る全カテゴリと、AI の設定が置いてあるほかの画面（Models）を、 1280・390・320px、エキスパート切／入で撮る。合否は見ない（開けて撮れることだけ）。 評価: 写しが SETTINGS_SHOT_DIR に残ること。指定が無いときは何もしない（ふだんの関門では走らない）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。前後の写しで確かめる。 検証用インスタンス（架空のデータ）でだけ使う。本番では撮らない。 */
@@ -10132,8 +10161,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 736・試験 6440・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 442）
-- 対象が消えた試験（統廃合の候補）: 60 件
+- 試験ファイル 738・試験 6459・目的の未記入 3（ラベル無しの従来の説明 204・対象を書いていない 442）
+- 対象が消えた試験（統廃合の候補）: 62 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10184,6 +10213,7 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10193,6 +10223,7 @@
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
 
@@ -10215,10 +10246,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 25 | 68 |
-| `llm-gateway` | 7 | 10 |
+| `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 21 | 121 |
+| `models` | 21 | 122 |
 | `news` | 2 | 33 |
 | `nexarch` | 7 | 44 |
 | `opencode` | 3 | 34 |
@@ -10228,7 +10259,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 6 | 110 |
-| `settings` | 2 | 19 |
+| `settings` | 2 | 20 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
 | `speech` | 1 | 9 |

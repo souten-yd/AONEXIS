@@ -159,7 +159,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
             extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
             allow_github=not readonly and bool(settings.get("github_box") or settings.get("github_cli"))
             and _github_allowed(use_context),
-            skill_context=use_context, data_class=data_class, egress_gate=egress_gate)  # noqa: SLF001
+            skill_context=use_context, data_class=data_class, egress_gate=egress_gate, usage="nexarch")  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）

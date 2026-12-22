@@ -22,7 +22,8 @@ logger = logging.getLogger("control_deck.models.node_board")
 EVENTS = ("woke", "wake_failed", "power_suspend", "power_poweroff", "power_reboot", "power_failed",
           "game_start", "game_end", "streaming_start", "streaming_end",
           "update_requested", "update_ok", "update_rolled_back", "update_failed", "loop_rollback", "loop_no_lkg", "start_limit",
-          "child_restart", "child_giveup", "memory_low", "agent_start", "lkg", "model_added", "model_removed")
+          "child_restart", "child_giveup", "memory_low", "agent_start", "lkg", "model_added", "model_removed",
+          "task_aborted")        # 振り分けた仕事が中断・失敗した（ゲーム開始・時間切れ・429 など。2026-12-21 用途の割り当て）
 DETAIL_KEYS = ("reason", "from", "to", "crashes", "app_id", "action", "model", "abnormal", "restarts", "available_mb", "lkg", "version",
                "force", "dev", "waited_s", "method")
 
