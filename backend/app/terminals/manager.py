@@ -657,6 +657,30 @@ class TerminalManager:
         pid = self._shell_pid(sid)
         return pid is not None and pid > 1 and host.shell_idle(pid)
 
+    def wait_for_run_prompt(self, sid: str, timeout: float = 5.0) -> None:
+        """新規の実行用シェルだけ、複数行を貼れるまで待つ。応答の入力時には呼ばない。"""
+        if not tmux_available():
+            return
+        target = _target(sid)
+        deadline = time.monotonic() + timeout
+        previous = None
+        while time.monotonic() < deadline:
+            result = self._checked_tmux([
+                "display-message", "-p", "-t", target, "#{bracket_paste_flag}|#{cursor_x}",
+            ])
+            flag, sep, col = result.stdout.strip().partition("|")
+            if sep and flag == "1":
+                return
+            # 古い tmux ではフラグが空。起動処理の子が消え、プロンプトの列が安定するのを待つ。
+            if sep and not flag and col.isdecimal() and int(col) > 0 and self.pane_idle(sid):
+                if col == previous:
+                    return
+                previous = col
+            else:
+                previous = None
+            time.sleep(0.05)
+        raise SessionStateError("シェルの貼り付け準備を確認できませんでした")
+
     def send_interrupt(self, sid: str) -> None:
         """Ctrl-C を送る（引数は固定の鍵名だけ。秘密は通らない）。"""
         target = _target(sid)

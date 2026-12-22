@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5825 テスト（目的の未記入 7 ファイル）
+- backend: 503 ファイル、5827 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、609 テスト
 
 ## backend（backend/tests）
@@ -7751,6 +7751,8 @@
 - `test_input_without_prompt_is_409_and_not_sent`
 - `test_input_validation_errors_do_not_echo_the_secret`
 - `test_stop_sends_ctrl_c`
+- `test_new_run_waits_until_shell_is_ready_for_multiline_paste` — 初期化中のシェルに完了マーカーを先送りしない。旧 tmux のプロンプト判定も検査する。
+- `test_new_run_never_pastes_on_prompt_timeout`
 
 ### backend/tests/test_terminals.py
 
@@ -10121,7 +10123,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6434・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
+- 試験ファイル 735・試験 6436・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10195,7 +10197,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 60 |
+| `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
@@ -10216,7 +10218,7 @@
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 6 | 110 |
+| `self-update` | 6 | 109 |
 | `settings` | 2 | 18 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
