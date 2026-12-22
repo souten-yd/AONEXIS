@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -116,6 +117,39 @@ class HostPlatform:
     def model_dir(self, data: Path) -> Path | None:
         """モデルのファイルを置く決まった場所（data は ControlDeck のデータの場所）。専用のドライブを設定で選ぶ OS では None。"""
         return None
+
+    # --- 本体の更新（maintenance/self_update）。run は命令を 1 つ流して標準出力を返し、失敗なら例外にする関数。
+    def update_problem(self) -> str:
+        """この動かし方では本体を更新できない理由（画面に出す短い文）。更新できれば空。"""
+        return f"{self.name} では本体の更新に未対応です"
+
+    def git_problem(self) -> str:
+        """git を呼べない理由。呼べれば空。"""
+        return ""
+
+    def web_active(self, run: Callable[..., str]) -> bool:
+        """本体が、更新のあとで再起動できる常駐として動いているか。"""
+        return False
+
+    def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
+        """本体を再起動する（confirm は、動いていることまで確かめるか）。できなければ理由を返す。"""
+        return self.update_problem()
+
+    def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
+        """更新の仕事を、本体が止まっても続く別の仕事として始める（options は systemd-run にだけ渡す）。始められなければ理由を返す。"""
+        return self.update_problem()
+
+    def update_python(self, repo: Path) -> str:
+        """更新の仕事を動かす python。"""
+        return str(repo / ".venv" / "bin" / "python")
+
+    def prepare_command(self, repo: Path) -> list[str]:
+        """新しいソースに合わせて、Python の部品と画面を整える命令（本体の登録・起動には触れない）。"""
+        return ["bash", str(repo / "deck.sh"), "update-prepare"]
+
+    def backup_command(self, repo: Path, out: Path) -> list[str]:
+        """データと設定のバックアップを out に作る命令。"""
+        return ["bash", str(repo / "deck.sh"), "backup", str(out)]
 
     def unit_dir(self) -> Path:
         """常駐の指示書（systemd の書き方）を置く場所。"""

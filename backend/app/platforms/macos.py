@@ -13,9 +13,11 @@ import plistlib
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.platforms import launchd_web
 from app.platforms.base import HostPlatform, Memory
 
 
@@ -129,6 +131,41 @@ class MacPlatform(HostPlatform):
 
     def model_dir(self, data: Path) -> Path | None:
         return data.parent / "models"        # 導入先の中（データの隣）。モデルは大きいのでバックアップの対象（データ）には入れない
+
+    def update_problem(self) -> str:
+        from app.config import isolated
+
+        if isolated() or _isolated():
+            return "隔離した環境で動いているため、ここからは更新できません"
+        return launchd_web.problem()
+
+    def git_problem(self) -> str:
+        # 開発ツールが無いときに /usr/bin/git を呼ぶと、取得を勧める窓がサーバの画面に出る
+        code, out = _run("/usr/bin/xcode-select", "-p")
+        if code == 0 and Path(out.strip()).is_dir():
+            return ""
+        return "更新には Apple の開発ツールが要ります。ターミナルで xcode-select --install を実行してください"
+
+    def web_active(self, run: Callable[..., str]) -> bool:
+        return not self.update_problem()
+
+    def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
+        return launchd_web.restart()
+
+    def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
+        from app.config import data_dir
+
+        return launchd_web.start_job(argv, cwd, data_dir().resolve() / "updates" / "selfupdate.plist")
+
+    def update_python(self, repo: Path) -> str:
+        return str(launchd_web.root() / "venv" / "bin" / "python")
+
+    def prepare_command(self, repo: Path) -> list[str]:
+        return ["/bin/bash", str(repo / "deploy" / "macos" / "install.sh"), "--prepare-only",
+                "--root", str(launchd_web.root()), "--name", launchd_web.name()]
+
+    def backup_command(self, repo: Path, out: Path) -> list[str]:
+        return ["/bin/bash", str(repo / "scripts" / "backup.sh"), str(out)]       # 導入先は環境変数で伝わる
 
     def unit_dir(self) -> Path:
         from app.config import data_dir

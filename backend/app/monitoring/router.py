@@ -98,7 +98,7 @@ def self_status(user: User = Depends(require_permission("system.view"))):
 
 
 # Explicit ControlDeck source updates; never run on boot.
-# The worker is detached into an independent user systemd unit because it must
+# The worker is detached into an independent job because it must
 # restart this web server after the frontend/backend have been rebuilt.
 @router.get("/control-deck-update")
 def control_deck_update_status(user: User = Depends(require_permission("settings.manage"))):

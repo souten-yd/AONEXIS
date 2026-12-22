@@ -6,12 +6,14 @@ import os
 import platform
 import signal
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
 MEMINFO = "/proc/meminfo"
+WEB_SERVICE = "control-deck-web.service"
 M_ARENA_MAX = -8     # glibc の mallopt の番号
 
 
@@ -104,6 +106,23 @@ class LinuxPlatform(HostPlatform):
             except InterruptedError:
                 continue
             return SignalOrigin(received.si_signo, received.si_pid, received.si_uid)
+
+    def update_problem(self) -> str:
+        return ""
+
+    def web_active(self, run: Callable[..., str]) -> bool:
+        return run(["systemctl", "--user", "is-active", WEB_SERVICE], check=False) == "active"
+
+    def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
+        run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)
+        if confirm:
+            run(["systemctl", "--user", "is-active", WEB_SERVICE], timeout=15)
+        return ""
+
+    def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
+        run(["systemd-run", "--user", "--collect", "--unit", unit, "--working-directory", str(cwd), *options,
+             "--description", description, *argv], timeout=15, cwd=cwd)
+        return ""
 
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["systemctl", *(["--user"] if user else []), *args], capture_output=True, text=True, timeout=timeout,

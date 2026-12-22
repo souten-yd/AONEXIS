@@ -1,6 +1,7 @@
 """Explicit, user-scheduled ControlDeck source update (not a startup hook).
 
-The web process only checks and launches an independent systemd user job.
+The web process only checks and launches a job that outlives it; how the job is
+started and the service restarted differs per OS and lives in app/platforms.
 The worker allows fast-forward updates of a clean checked-out main from the
 fixed ControlDeck repository. A failed build restores the previous checkout.
 Never run this automatically at application startup.
@@ -20,13 +21,13 @@ from typing import Any, BinaryIO
 
 from app.config import REPO_ROOT, data_dir
 from app.maintenance import update_gate
+from app.platforms import host
 from app.web_collector import egress, github_api
 
 # 2026-12-21 利用者の指示でリポジトリを AONEXIS へ改名した。GitHub は旧名から転送するので、旧名のままの取得元も受け付ける。
 _REPOS = ("souten-yd/AONEXIS", "souten-yd/ControlDeck")
 _ORIGINS = {url for repo in _REPOS for url in (
     f"https://github.com/{repo}", f"https://github.com/{repo}.git", f"git@github.com:{repo}.git", f"ssh://git@github.com/{repo}.git")}
-_SERVICE = "control-deck-web.service"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -117,6 +118,8 @@ def _cmd(argv: list[str], *, timeout: int = 30, check: bool = True, cwd: Path | 
 
 
 def _git(*args: str, timeout: int = 30, check: bool = True) -> str:
+    if problem := host.git_problem():
+        raise SelfUpdateError(problem)
     return _cmd(["git", "-C", str(REPO_ROOT), *args], timeout=timeout, check=check)
 
 
@@ -200,10 +203,11 @@ def status(*, refresh: bool = True) -> dict:
         "can_update": False, "channel": "release", "release_tag": "", "current_release_tag": "",
         "error": "", "job": state,
     }
+    problem = host.update_problem()
     try:
         head = _preflight()
         result["current_sha"] = head
-        result["can_update"] = True
+        result["can_update"] = not problem
         if refresh:
             tag, remote = _remote_release()
             result["release_tag"] = tag
@@ -213,6 +217,8 @@ def status(*, refresh: bool = True) -> dict:
             result["current_release_tag"] = tag if remote == head else _release_names().get(head, "")
     except SelfUpdateError as exc:
         result["error"] = str(exc)
+    if problem:             # 版は見せたまま、この動かし方では更新できない理由を出す
+        result["error"] = problem
     return result
 
 
@@ -224,8 +230,21 @@ def _worker_config_args() -> list[str]:
     return [f"--setenv=CONTROL_DECK_CONFIG={Path(configured).resolve()}"]
 
 
+def _start_job(unit: str, action: str, sha: str, description: str) -> None:
+    problem = host.start_update_job(
+        _cmd, unit=unit, cwd=REPO_ROOT / "backend", description=description, options=_worker_config_args(),
+        argv=[host.update_python(REPO_ROOT), "-m", "app.maintenance.self_update", action, sha])
+    if problem:
+        raise SelfUpdateError(problem)
+
+
+def _restart_web(*, confirm: bool = True) -> None:
+    if problem := host.restart_web(_cmd, confirm=confirm):
+        raise SelfUpdateError(problem)
+
+
 def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") -> dict:
-    """Launch a detached systemd user unit; the server survives until restart.
+    """Launch a detached job; the server survives until restart.
 
     automatic: started by auto_update (L1 policy) rather than by an administrator. The flag
     and the release tag travel through every state write so the restarted server can report
@@ -238,8 +257,8 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
         raise SelfUpdateError(current["error"] or "更新できない環境です")
     if current["remote_sha"] != expected_sha or not current["update_available"]:
         raise SelfUpdateError("Releaseが変更されたか、既に最新版です。再確認してください")
-    if _cmd(["systemctl", "--user", "is-active", _SERVICE], check=False) != "active":
-        raise SelfUpdateError("AONEXISユーザーサービスが見つかりません")
+    if not host.web_active(_cmd):
+        raise SelfUpdateError("AONEXISの自動起動の登録が見つかりません")
     _write_state({"phase": "scheduled", "target_sha": expected_sha, "started_at": int(time.time()),
                   "automatic": bool(automatic), "release_tag": release_tag or current.get("release_tag", "")})
     if not automatic:                       # 利用者・道具の明示の更新は、戻した版の保留を解く
@@ -247,18 +266,11 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
 
         auto_update.clear_hold()
     unit = "control-deck-update-" + expected_sha[:12]
-    command = [
-        "systemd-run", "--user", "--collect", "--unit", unit,
-        "--working-directory", str(REPO_ROOT / "backend"),
-        *_worker_config_args(),
-        "--description", "Automatic ControlDeck update" if automatic else "Explicit ControlDeck update",
-        str(REPO_ROOT / ".venv" / "bin" / "python"), "-m",
-        "app.maintenance.self_update", "--apply", expected_sha,
-    ]
     try:
-        _cmd(command, timeout=15, cwd=REPO_ROOT / "backend")
+        _start_job(unit, "--apply", expected_sha,
+                   "Automatic ControlDeck update" if automatic else "Explicit ControlDeck update")
     except SelfUpdateError:
-        failed = {"phase": "failed", "error": "systemd更新ジョブを開始できません", "target_sha": expected_sha,
+        failed = {"phase": "failed", "error": "更新ジョブを開始できません", "target_sha": expected_sha,
                   "automatic": bool(automatic), "release_tag": release_tag or current.get("release_tag", ""),
                   "finished_at": int(time.time())}
         _write_state(failed)
@@ -269,7 +281,7 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
 
 def _prepare() -> None:
     # Runs only for the administrator-requested update, never on service startup.
-    _cmd(["bash", str(REPO_ROOT / "deck.sh"), "update-prepare"], timeout=1800)
+    _cmd(host.prepare_command(REPO_ROOT), timeout=1800)
 
 
 def _health_check() -> None:
@@ -373,7 +385,7 @@ def apply(expected_sha: str) -> None:
             _check_checkout_unchanged(old)
             backup = _state_path().parent / ("backup-" + str(int(time.time())))
             backup.mkdir(parents=True, mode=0o700, exist_ok=False)
-            _cmd(["bash", str(REPO_ROOT / "deck.sh"), "backup", str(backup)], timeout=300)
+            _cmd(host.backup_command(REPO_ROOT, backup), timeout=300)
             _check_checkout_unchanged(old)
             # Do not destroy user data or overwrite local edits.
             _git("merge", "--ff-only", fetched, timeout=60)
@@ -381,8 +393,7 @@ def apply(expected_sha: str) -> None:
             save({"phase": "running", "step": "build", "old_sha": old, "target_sha": fetched})
             _prepare()
             save({"phase": "running", "step": "restart", "old_sha": old, "target_sha": fetched})
-            _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
-            _cmd(["systemctl", "--user", "is-active", _SERVICE], timeout=15)
+            _restart_web()
             _health_check()
             save({"phase": "succeeded", "old_sha": old, "new_sha": fetched,
                           "finished_at": int(time.time())})
@@ -396,7 +407,7 @@ def apply(expected_sha: str) -> None:
                     if current == expected_sha and clean and old:
                         _git("reset", "--hard", old, timeout=60)
                         _prepare()
-                        _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
+                        _restart_web(confirm=False)
                         _health_check()
                     else:
                         error += "。作業ツリーが変更されているため手動復旧が必要です"
@@ -420,6 +431,8 @@ def rollback_target(target: str = "previous") -> dict:
     target: "previous"（直近の成功した更新の前の版）か、Release の名前（ControlDeck_vX.Y）。
     戻し先は、いまの版より前（祖先）の正式 Release に限る。DB の移行（alembic）を含む版は戻さない
     （コードだけ戻すと DB の形と合わなくなる。バックアップから戻す判断は人が行う）。"""
+    if problem := host.update_problem():
+        raise SelfUpdateError(problem)
     head = _preflight()
     names = _release_names()
     by_tag = {tag: sha for sha, tag in names.items()}
@@ -462,29 +475,21 @@ def _hold_latest(target_sha: str) -> dict | None:
 
 
 def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
-    """前の版へ戻す独立の systemd ジョブを始める（本体はジョブの途中で再起動される）。"""
+    """前の版へ戻す独立のジョブを始める（本体はジョブの途中で再起動される）。"""
     if not _SHA_RE.fullmatch(target_sha):
         raise SelfUpdateError("戻し先コミットが不正です")
     if _saved_state().get("phase") in ("scheduled", "running"):
         raise SelfUpdateError("更新または戻しが進行中です")
-    if _cmd(["systemctl", "--user", "is-active", _SERVICE], check=False) != "active":
-        raise SelfUpdateError("AONEXISユーザーサービスが見つかりません")
+    if not host.web_active(_cmd):
+        raise SelfUpdateError("AONEXISの自動起動の登録が見つかりません")
     _write_state({"phase": "scheduled", "kind": "rollback", "target_sha": target_sha, "started_at": int(time.time()),
                   "automatic": False, "release_tag": release_tag})
     held = _hold_latest(target_sha)
     unit = "control-deck-rollback-" + target_sha[:12]
-    command = [
-        "systemd-run", "--user", "--collect", "--unit", unit,
-        "--working-directory", str(REPO_ROOT / "backend"),
-        *_worker_config_args(),
-        "--description", "Explicit ControlDeck rollback",
-        str(REPO_ROOT / ".venv" / "bin" / "python"), "-m",
-        "app.maintenance.self_update", "--rollback", target_sha,
-    ]
     try:
-        _cmd(command, timeout=15, cwd=REPO_ROOT / "backend")
+        _start_job(unit, "--rollback", target_sha, "Explicit ControlDeck rollback")
     except SelfUpdateError:
-        failed = {"phase": "failed", "kind": "rollback", "error": "systemd戻しジョブを開始できません", "target_sha": target_sha,
+        failed = {"phase": "failed", "kind": "rollback", "error": "戻しジョブを開始できません", "target_sha": target_sha,
                   "automatic": False, "release_tag": release_tag, "finished_at": int(time.time())}
         _write_state(failed)
         _record_history(failed)
@@ -528,15 +533,14 @@ def rollback(target_sha: str) -> None:
             _check_checkout_unchanged(old)
             backup = _state_path().parent / ("backup-" + str(int(time.time())))
             backup.mkdir(parents=True, mode=0o700, exist_ok=False)
-            _cmd(["bash", str(REPO_ROOT / "deck.sh"), "backup", str(backup)], timeout=300)
+            _cmd(host.backup_command(REPO_ROOT, backup), timeout=300)
             _check_checkout_unchanged(old)
             _git("reset", "--hard", target_sha, timeout=60)
             moved = True
             save({"phase": "running", "step": "build", "old_sha": old, "target_sha": target_sha})
             _prepare()
             save({"phase": "running", "step": "restart", "old_sha": old, "target_sha": target_sha})
-            _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
-            _cmd(["systemctl", "--user", "is-active", _SERVICE], timeout=15)
+            _restart_web()
             _health_check()
             save({"phase": "succeeded", "old_sha": old, "new_sha": target_sha, "finished_at": int(time.time())})
         except Exception as exc:
@@ -546,7 +550,7 @@ def rollback(target_sha: str) -> None:
                     if old and not _git("status", "--porcelain", "--untracked-files=no"):
                         _git("reset", "--hard", old, timeout=60)
                         _prepare()
-                        _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
+                        _restart_web(confirm=False)
                         _health_check()
                     else:
                         error += "。作業ツリーが変更されているため手動復旧が必要です"
