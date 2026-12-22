@@ -60,18 +60,8 @@ export interface Workflow {
   features?: Partial<Record<ExtensionKey, string>>;
 }
 
-export function workflowBody(value: Workflow) {
-  return { superpowers: value.superpowers, auto_review: value.auto_review ?? true,
-    roles: value.roles ?? {},
-    child_mode: value.child_mode ?? "parent", child_model: value.child_model ?? "",
-    child_candidates: value.child_candidates ?? [], child_unavailable: value.child_unavailable ?? "parent",
-    ui_check: value.ui_check ?? true,
-    research_tool: value.research_tool ?? true, research_external: value.research_external ?? false,
-    context7: value.context7 ?? false, github_cli: value.github_cli ?? false, github_box: value.github_box ?? false, isolation: value.isolation ?? "box" };
-}
-
 export function WorkflowExtensions({ value, onChange, editable }: {
-  value: Workflow; onChange: (next: Workflow) => void; editable: boolean;
+  value: Workflow; onChange: (patch: Partial<Workflow>) => void; editable: boolean;
 }) {
   const has = (key: ExtensionKey) => value.installed?.[key] ?? false;
   const boxed = (value.isolation ?? "box") === "box" && Boolean(value.github?.podman);
@@ -83,13 +73,13 @@ export function WorkflowExtensions({ value, onChange, editable }: {
     </Link>
   );
   return (
-    <SettingsGroup title="開発ワークフロー" description="AI の進め方と道具の設定です。AONEXIS から次に開くセッションから反映されます。モデルは「役割とモデル」で選びます">
+    <SettingsGroup title="開発ワークフロー" description="切り替えると自動で保存され、次に開くセッションから反映されます。">
       <Toggle label="プロジェクトの箱で動かす（推奨）"
         hint={value.isolation_effective === "host" && (value.isolation ?? "box") === "box"
           ? "podman が見つからないため、いまは利用者と同じ権限で動いています"
           : "AI が書けるのは開いたプロジェクトだけになります。本番のデータ・他のプロジェクト・秘密鍵は見えません。ホストの機能（systemd やファン）を直す作業だけはオフにします"}
         value={(value.isolation ?? "box") === "box"} disabled={!editable}
-        onChange={(v) => onChange({ ...value, isolation: v ? "box" : "host" })} />
+        onChange={(v) => onChange({ isolation: v ? "box" : "host" })} />
       {missing.length > 0 && (
         <p className="rounded-xl bg-zinc-50 px-3 py-2 text-[11px] text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">
           未導入の拡張は選べません。導入・更新・削除は <Link to="/settings/features?kind=opencode" className="text-accent-600 underline dark:text-accent-400">設定 → オプション機能</Link> で行います。
@@ -98,12 +88,12 @@ export function WorkflowExtensions({ value, onChange, editable }: {
       <Toggle label="計画とテスト駆動の進め方（Superpowers）"
         hint={has("superpowers") ? "計画→テスト駆動→実装→レビューの進め方をスキルとして使います" : "未導入です"}
         value={value.superpowers && has("superpowers")} disabled={!editable || !has("superpowers")}
-        onChange={(v) => onChange({ ...value, superpowers: v })} />
+        onChange={(v) => onChange({ superpowers: v })} />
       {!has("superpowers") && <p className="-mt-1 text-[11px]">{installLink("superpowers")}</p>}
       <Toggle label="自動レビュー（大きい・重要な変更だけ別の目で確かめる）"
         hint="差分が大きい（200 行超）か、認証・権限・データの移行・削除・秘密に触れる変更のときだけ、子エージェント reviewer が差分を読みます。それ以外は AI が git diff を自分で読みます。親のモデルが同時 1 のときは子を起こさず、親が自分で読みます"
         value={value.auto_review ?? true} disabled={!editable}
-        onChange={(v) => onChange({ ...value, auto_review: v })} />
+        onChange={(v) => onChange({ auto_review: v })} />
       {(value.auto_review ?? true) && (
         <p className="-mt-1 text-[11px] text-zinc-500">レビューのモデルは、上の「役割とモデル」の「最終検証」で選びます。</p>
       )}
@@ -118,16 +108,16 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         hint={value.browser === false ? "このPCに Chrome が見つかりません。Google Chrome を入れると使えます"
           : "AI が開発中の画面（手元の URL）を幅 4 つ＋ダークで撮影し、はみ出し・小さいボタン・console のエラーなどを数秒で判定して、自分で直します"}
         value={value.ui_check ?? true} disabled={!editable}
-        onChange={(v) => onChange({ ...value, ui_check: v })} />
+        onChange={(v) => onChange({ ui_check: v })} />
       <Toggle label="精密調査（AONEXIS の Deep Research）"
         hint="AI が根拠を集める道具。計画→検索→反証→引用の確認まで行い、根拠つきで答えます"
         value={value.research_tool ?? true} disabled={!editable}
-        onChange={(v) => onChange({ ...value, research_tool: v })} />
+        onChange={(v) => onChange({ research_tool: v })} />
       {(value.research_tool ?? true) && <>
         <Toggle label="精密調査で外部の検索を使う"
           hint="既定ではこのプロジェクトのコードと RAG だけを調べます。オンにすると Web・GitHub・論文の検索サービスへ検索語が送られます"
           value={Boolean(value.research_external)} disabled={!editable}
-          onChange={(v) => onChange({ ...value, research_external: v })} />
+          onChange={(v) => onChange({ research_external: v })} />
         {value.research_external && (
           <p className="-mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             未公開の発明・請求項・秘密の情報を扱うプロジェクトではオフにしてください。検索語は外部のサービスに残ります。
@@ -138,7 +128,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         hint={!has("context7") ? "未導入です"
           : "使っているライブラリの版に合った文書を AI が引きます。ライブラリ名と調べたい内容が外部（context7.com）へ送られます"}
         value={Boolean(value.context7) && has("context7")} disabled={!editable || !has("context7")}
-        onChange={(v) => onChange({ ...value, context7: v })} />
+        onChange={(v) => onChange({ context7: v })} />
       {!has("context7") && <p className="-mt-1 text-[11px]">{installLink("context7")}</p>}
       <Toggle label={boxed ? "GitHub 連携（箱の中継）" : "GitHub 連携（ホスト）"}
         hint={!value.github?.installed || value.github.git === false ? "この PC に Git と GitHub CLI（gh）を導入してください"
@@ -147,7 +137,7 @@ export function WorkflowExtensions({ value, onChange, editable }: {
           : "この PC の gh のログイン情報を OpenCode に直接渡します"}
         value={Boolean(value[githubKey])}
         disabled={!editable || (!value[githubKey] && (!value.github?.configured || !value.github.installed || value.github.git === false))}
-        onChange={(v) => onChange({ ...value, [githubKey]: v })} />
+        onChange={(v) => onChange({ [githubKey]: v })} />
       {value[githubKey] && (
         <p className="-mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           このアカウントが扱える非公開リポジトリの読み書きやマージも可能です。信頼できるプロジェクトだけで使ってください。

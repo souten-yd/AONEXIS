@@ -6,7 +6,7 @@
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
 - 機能: 36 件、画面: 31 本、API: 1086 本、ファイル: 1140 件、資料: 121 件、オプション機能: 31 件、ルートマップのルート: 215 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 12・E2E 32 は持ち主が決まらないだけで不合格にしない）
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 12・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -57,7 +57,7 @@
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 40 | 0 | 8 | 29 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 1 | 1 | 3 | 1 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 23 | 0 | 20 | 0 | 1 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 23 | 0 | 21 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 37 | 40 | 34 | 1 | 6 |
 | 通知（`alerts`） | - | 21 | 12 | 14 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 60 | 1 | 0 | 3 | 0 |
@@ -411,7 +411,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（4 本）: `/settings/keys`（4）
 - ファイル（23 件）: `backend/app/`（1）、`frontend/src/features/settings/`（17）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（20 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`
+- E2E（21 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`dev-workspace-settings.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）
@@ -471,4 +471,4 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 資料（21）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/LIVE-KV-PLACEMENT.md`、`docs/LOCAL-MODEL-REGISTRATION.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/design-deep-research-stage-progress.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-research-quality-evaluation.md`、`docs/design-research-shape.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/project-lab-cast.md`、`docs/speech-engine-updates.md`
 - backend の試験（`app.` を import していない）（12）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（32）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（31）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

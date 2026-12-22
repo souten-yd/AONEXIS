@@ -32,8 +32,8 @@ for (const width of [320, 1280]) {
     await establishSession(page, context);
     await page.route("**/api/v1/opencode/roles/check", (route) => route.fulfill({ json: { error: "", notes: [], effective: {} } }));
     await openOpenCode(page, workflow);
-    await page.getByRole("button", { name: "OpenCode 設定を開く" }).click();
-    const sheet = page.getByRole("dialog");
+    await page.goto("/settings/dev");
+    const sheet = page.locator("#dev-roles");
     const section = sheet.locator("[data-child-model]");
     await section.scrollIntoViewIfNeeded();
     const mode = section.getByLabel("子エージェントのモデルの選び方");

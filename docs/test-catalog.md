@@ -8902,7 +8902,7 @@
 
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
-目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
+目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 
 - dev workspace settings at ${width}px
 
@@ -10228,7 +10228,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 6 | 110 |
-| `settings` | 2 | 18 |
+| `settings` | 2 | 19 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 9 |
 | `speech` | 1 | 9 |

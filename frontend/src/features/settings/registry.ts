@@ -83,7 +83,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
       { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・レポートの長さ・かけてよい時間", allowed: runs },
       { id: "library", label: "資料（Knowledge）", summary: "資料の取り込みの品質・翻訳・検索に使うモデル", allowed: runs },
-      { id: "dev", label: "開発（OpenCode）", summary: "作り方（箱・自動レビュー・権限モード）・ディスクの下限・画面の記録・役割とモデル", allowed: manageOrRuns },
+      { id: "dev", label: "開発（OpenCode）", summary: "OpenCode と AI アシスタントでの開発に使う設定です。", allowed: manageOrRuns },
       { id: "team", label: "AI チーム（Nexarch）", summary: "チームリーダーと役割の既定・同時に動かす数・上限で止まったときの動き", allowed: runs },
     ] },
   { id: "guard", group: "ai", label: "守りと費用", summary: "外の AI へ何を送ってよいか・守る資料・費用の上限を 1 枚で見渡します", icon: "shield",
@@ -158,11 +158,11 @@ export function placeLabel(category: SettingsCategory, face?: SettingsFace | nul
 /* ───────── 検索の目録 ─────────
  * 項目ごとの 1 行。label は画面に出る名前、face は置き場所、anchor はその枠（あれば開いた後にそこまで送る）、
  * expert はエキスパートで開く項目（結果から開くとエキスパートを入にする）、was は前の名前・前の場所、
- * to は Settings の外の画面（Models・OpenCode・Knowledge・Nexarch）。 */
+ * to は Settings の外の画面（Models・Knowledge・Nexarch）。 */
 export interface SettingsItem {
   label: string;
   face?: FaceId;
-  /** Settings の外にある設定の行き先。"@opencode" は OpenCode の画面（無効なら出さない）。 */
+  /** Settings の外にある設定の行き先。 */
   to?: string;
   /** to のときの画面の名前。 */
   screen?: string;
@@ -227,9 +227,11 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "資料の取り込みの品質（速い・標準・高品質・最高）", face: "library", keywords: ["取り込み", "品質", "PDF", "VLM", "表"] },
   { label: "資料の翻訳の順番待ち", face: "library", keywords: ["翻訳", "キュー", "待避"] },
   { label: "会話の調査を資料へ自動で入れる", face: "library", keywords: ["調査", "自動", "資料"] },
-  { label: "開発の作り方（箱・自動レビュー・権限モード）", face: "dev", was: "開発（作業場）", keywords: ["隔離", "箱", "自動レビュー", "権限モード", "許可"] },
-  { label: "開発のディスクの下限・画面の記録の容量", face: "dev", was: "開発（作業場）", keywords: ["ディスク", "下限", "自動保存", "記録", "容量"] },
-  { label: "開発の役割とモデル・開発ワークフロー", to: "@opencode", screen: "OpenCode 設定", keywords: ["役割", "モデル", "開発担当", "Superpowers", "Adversarial", "レビュー", "Auto Advisor", "相談", "ワークフロー", "Context7"] },
+  { label: "役割とモデル・子エージェント", face: "dev", anchor: "#dev-roles", was: "OpenCode 設定", keywords: ["計画", "開発担当", "最終検証", "評価", "子のモデル"] },
+  { label: "開発ワークフロー（箱・自動レビュー・道具）", face: "dev", anchor: "#dev-workflow", was: "OpenCode 設定", keywords: ["隔離", "Superpowers", "GitHub", "Context7", "精密調査", "画面の機械検査"] },
+  { label: "接続先（LLM endpoint）", face: "dev", anchor: "#dev-connection", expert: true, keywords: ["URL"] },
+  { label: "ディスクの下限と自動保存", face: "dev", anchor: "#dev-connection" },
+  { label: "作業場の権限モード・画面の記録の容量", face: "dev", anchor: "#dev-workspace", was: "開発（作業場）", keywords: ["許可", "記録", "容量"] },
   { label: "AI チームの既定（チームリーダー・役割・保存先）", face: "team", keywords: ["Nexarch", "チームリーダー", "担い手", "役割", "既定"] },
   { label: "AI チームのアカウント・自動で戻す・再開の文言", face: "team", keywords: ["アカウント", "Claude", "Codex", "自動再開", "使用率"] },
 
@@ -271,7 +273,7 @@ function norm(text: string): string {
 
 /** 検索。語は空白で区切り、全部の語が（名前・前の名前・語・置き場所の名前の）どこかに当たる項目を返す。
  *  全角／半角・大文字／小文字・空白の有無は区別しない。名前に当たったものを先に並べる。 */
-export function searchSettings(query: string, can: Can, opencodePath: string | null): SearchHit[] {
+export function searchSettings(query: string, can: Can): SearchHit[] {
   const words = query.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean).map(norm);
   if (words.length === 0) return [];
   const hits: (SearchHit & { rank: number })[] = [];
@@ -285,9 +287,6 @@ export function searchSettings(query: string, can: Can, opencodePath: string | n
       if (!place || (place.face ? place.face.id !== item.face : place.category.id !== item.face)) continue;
       ({ category, face } = place);
       if (!to) to = `/settings/${item.face}`;
-    } else if (to === "@opencode") {
-      if (!opencodePath) continue;
-      to = opencodePath;
     } else if (to.startsWith("/settings/")) {
       const place = resolvePlace(to.slice("/settings/".length).split("?")[0], can);
       if (!place) continue;
