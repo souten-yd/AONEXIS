@@ -112,7 +112,7 @@ def test_signed_manifest_binds_exact_identity_digest_and_size(monkeypatch):
         ("feature_id", "other-addon"),
         ("version", "9.9.9"),
         ("platform", "windows"),
-        ("architecture", "arm64"),
+        ("architecture", "arm64" if release_bundle.host_platform()[1] != "arm64" else "x86_64"),
         ("artifact_name", "another.tar.gz"),
     ],
 )

@@ -33,6 +33,10 @@ class HostPlatform:
     apple_silicon = False
     irodori_target = "linux-x64"
 
+    def shell_idle(self, pid: int) -> bool:
+        """シェルに子プロセスがいないと確認できた場合だけ True。"""
+        return False
+
     def supports_irodori(self) -> bool:
         return False
 

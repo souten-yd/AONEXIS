@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 503 ファイル、5820 テスト（目的の未記入 7 ファイル）
+- backend: 503 ファイル、5825 テスト（目的の未記入 7 ファイル）
 - E2E: 232 spec、609 テスト
 
 ## backend（backend/tests）
@@ -5757,6 +5757,7 @@
 - `test_services_report_failure_where_there_is_no_manager`
 - `test_linux_runs_systemctl_without_a_shell`
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
+- `test_shell_idle_requires_a_live_shell_without_children`
 
 ### backend/tests/test_playwright_browsers_feature.py
 
@@ -6217,6 +6218,7 @@
 - `test_any_failure_fails_the_gate_and_names_the_cause`
 - `test_strata_error_state_is_a_failure`
 - `test_main_rejects_arguments_and_returns_exit_code`
+- `test_addon_probe_checks_published_target_without_changing_install_target` — Apple Silicon からも Linux 配布物を調べ、実際のインストール先は変更しない。
 
 ### backend/tests/test_remote_desktop.py
 
@@ -7778,6 +7780,9 @@
 - `test_terminal_stream_rejects_stale_generation_and_cleans_session`
 - `test_terminal_stream_journals_disconnected_output_in_order`
 - `test_tmux_replays_ten_thousand_lines`
+- `test_full_replay_preserves_physical_rows_and_cursor` — 履歴不足時の再取得で折り返しとカーソルを戻し、次のシェル出力が消えないようにする。
+- `test_full_replay_rejects_invalid_cursor_or_missing_screen`
+- `test_failed_resume_releases_subscription_once` — 初回送信中に履歴を取得できなかった場合も購読を一度だけ外す。
 
 ### backend/tests/test_test_catalog.py
 
@@ -10116,7 +10121,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 735・試験 6429・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
+- 試験ファイル 735・試験 6434・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 441）
 - 対象が消えた試験（統廃合の候補）: 60 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10194,7 +10199,7 @@
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
-| `features-registry` | 10 | 23 |
+| `features-registry` | 10 | 24 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |

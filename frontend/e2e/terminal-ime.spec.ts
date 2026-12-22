@@ -814,9 +814,11 @@ test.describe("terminal mobile IME and geometry", () => {
     await expect(page.locator(".xterm-rows")).toContainText("RESUME-BEFORE");
     const before = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     await page.evaluate(() => window.__controlDeckTerminalTest!.closeWebSocketForTest());
-    await expect.poll(() => page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().state), {
-      timeout: 5_000,
-    }).toBe("LIVE");
+    // close 直後の古い LIVE を、次の接続完了と取り違えない。
+    await expect.poll(() => page.evaluate(() => {
+      const hook = window.__controlDeckTerminalTest!;
+      return [hook.historyReplayCounters().websocketCreated, hook.connectionState().state];
+    })).toEqual([before.websocketCreated + 1, "LIVE"]);
     await expect(page.locator(".xterm-rows")).toContainText("RESUME-DURING");
     const after = await page.evaluate(() => ({
       history: window.__controlDeckTerminalTest!.historyReplayCounters(),
@@ -836,14 +838,21 @@ test.describe("terminal mobile IME and geometry", () => {
   test("journal range miss falls back to one bounded reset", async ({ page }) => {
     await expect.poll(() => page.evaluate(() =>
       window.__controlDeckTerminalTest!.connectionState().state)).toBe("LIVE");
+    // 初回の LIVE はシェルの起動完了とは別。実際に応答を受け取ってから切断する。
+    const textarea = page.locator(".xterm-helper-textarea");
+    await textarea.pressSequentially("echo START-$((1+1))", { delay: 1 });
+    await textarea.press("Enter");
+    await expect(page.locator(".xterm-rows")).toContainText("START-2");
     const before = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     await page.evaluate(() => {
       window.__controlDeckTerminalTest!.setLastSequenceForTest(Number.MAX_SAFE_INTEGER - 1);
       window.__controlDeckTerminalTest!.closeWebSocketForTest();
     });
-    await expect.poll(() => page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().state), {
-      timeout: 5_000,
-    }).toBe("LIVE");
+    // close 直後の古い LIVE を、次の接続完了と取り違えない。
+    await expect.poll(() => page.evaluate(() => {
+      const hook = window.__controlDeckTerminalTest!;
+      return [hook.historyReplayCounters().websocketCreated, hook.connectionState().state];
+    })).toEqual([before.websocketCreated + 1, "LIVE"]);
     const after = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     expect(after.resumeResetRequired).toBe(before.resumeResetRequired + 1);
     expect(after.historyReset).toBe(before.historyReset + 1);
@@ -851,7 +860,8 @@ test.describe("terminal mobile IME and geometry", () => {
     // リセット前の番号を残すと、新しい stream への次の応答が範囲外になる。
     expect(await page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().lastSequence))
       .toBeLessThan(Number.MAX_SAFE_INTEGER - 1);
-    await page.evaluate(() => window.__controlDeckTerminalTest!.sendInputForTest("echo CHECK-$((6*7))\r"));
+    await textarea.pressSequentially("echo CHECK-$((6*7))", { delay: 1 });
+    await textarea.press("Enter");
     await expect(page.locator(".xterm-rows")).toContainText("CHECK-42");
   });
 
