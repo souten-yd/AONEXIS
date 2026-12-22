@@ -507,13 +507,36 @@ MAKERS = {"glm": glm_entry, "deepseek": ds4_entry, "minimax": mm3_entry, "hy4": 
           "nemochonk": nemochonk_entry}
 
 
+def ablate_probe(maya, key: str, candidate: str | None = None) -> dict:
+    """Read Maya's own direction catalogue/checker, without setup or any network I/O."""
+    directions = getattr(maya, "ABLATE_DIRECTIONS", {})
+    if key not in directions:
+        return {}
+    model, repo = directions[key]
+    name = model + "-refusal-direction.gguf"
+    hub_name = getattr(maya, "ABLATE_HUB_NAMES", {}).get(key, name)
+    if candidate is not None:
+        why = maya.ablate_direction_check(Path(candidate), model)
+        if why:
+            return {"error": why}
+        import gguf_reader as GR
+        md = GR.GGUFFile(Path(candidate)).metadata
+        return {"model": model, "fitted_on": md.get("maya.ablate.fitted_on")}
+    return {"model": model, "repo": repo, "name": name, "hub_name": hub_name,
+            "pin": maya.ablate_pin(key, hub_name)}
+
+
 def main(argv: list[str]) -> int:
     engine = Path(argv[1]).resolve()
-    folder = Path(argv[2]).resolve() if len(argv) > 2 and argv[2] not in ("", "-") else None
+    direction_mode = len(argv) > 3 and argv[2] == "--ablate-direction"
+    folder = Path(argv[2]).resolve() if not direction_mode and len(argv) > 2 and argv[2] not in ("", "-") else None
     sys.path.insert(0, str(engine))
     with contextlib.redirect_stdout(io.StringIO()):
         import maya  # type: ignore[import-not-found]
         from tools import maya_quants as Q  # type: ignore[import-not-found]
+    if direction_mode:
+        print(json.dumps(ablate_probe(maya, argv[3], argv[4] if len(argv) > 4 else None)))
+        return 0
     rows = []
     unknown: list[str] = []
     build = {"maya": (engine / "build-hip" / "maya").is_file(),

@@ -65,6 +65,9 @@ def spec() -> dict:
 def prepare(monkeypatch, tmp_path: Path, version: str, content: bytes) -> list[str]:
     from app.features import release_bundle
 
+    # この試験が組み立てる架空の配布物と導入対象は Linux x86_64。
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
+
     monkeypatch.setattr(release_bundle, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(release_bundle, "_metadata", lambda _spec: {"tag_name": version, "draft": False, "assets": []})
     asset = {"name": f"fake-{version}-linux-x86_64.tar.gz"}
@@ -320,6 +323,9 @@ def _signed_release(tmp_path, *, version="1.2.3", feature_id="media-forge"):
 
 def _patch_fetch(monkeypatch, message: bytes, signature: str):
     from app.features import release_bundle
+
+    # この試験が組み立てる架空の配布物と導入対象は Linux x86_64。
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
 
     def fake(url, *, allowed_hosts, limit):
         return message if url.endswith("/manifest") else signature.encode("ascii")

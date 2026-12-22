@@ -70,6 +70,7 @@ DEFAULT_SETTINGS = {
     # この PC で設定済みの gh（GitHub CLI）を session から使わせるか。AI に利用者の GitHub の
     # 権限（repo・workflow など）を渡すことになるので既定はオフ。
     "github_cli": False,
+    "github_box": False,
     # AI アシスタントから使うときの権限モード（plugins/controldeck-permission）。
     # auto: 編集・読むだけ・テスト/ビルドは自動、危ない操作と判断できないものは確認。
     # ask: 判断させる操作（shell・edit・write・webfetch・execute）はすべて確認。
@@ -246,7 +247,7 @@ def save_workflow(patch: dict) -> dict:
 
     settings = get_settings()
     for key in ("superpowers", "ui_check",
-                "research_tool", "research_external", "context7", "github_cli",
+                "research_tool", "research_external", "context7", "github_cli", "github_box",
                 "auto_review", "workspace_media_auto_delete", "pod_egress_gate"):
         if key in patch:
             settings[key] = bool(patch[key])
@@ -447,13 +448,25 @@ def context7_server() -> dict | None:
     return {"type": "local", "command": [node, str(entry)], "enabled": True, "timeout": 120_000}
 
 
+def _github_admin(owner_user_id: int | None) -> bool:
+    """他の利用者の箱へ管理者の GitHub 権限を渡さない。"""
+    if not owner_user_id:
+        return False
+    from app.database import SessionLocal
+    from app.models import User
+    from app.security.deps import user_permissions
+
+    with SessionLocal() as db:
+        user = db.get(User, owner_user_id)
+        return bool(user and user.is_active and "settings.manage" in user_permissions(user))
+
+
 def github_cli_config_dir() -> Path | None:
     """session に渡す gh の設定の場所。使わない設定・未設定なら None。"""
-    if not get_settings().get("github_cli"):
+    if _confidential() or not get_settings().get("github_cli"):
         return None
     if isolation_mode() == "box":
-        # 箱はインターネットへ出られる（host network）。gh の token（PR・Release の権限）を箱へ渡さない
-        # （2026-11-29 安全の監査 2）。PR の取り込みはホスト側（export.git）が行う。host 実行のときだけ従来どおり
+        # 箱にログイン情報を渡さない。github_box はホストの中継で認証する。
         return None
     configured = os.environ.get("GH_CONFIG_DIR")
     if configured:
@@ -469,7 +482,7 @@ def github_cli_status() -> dict:
     gh = shutil.which("gh")
     base = os.environ.get("GH_CONFIG_DIR") or str(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh")
     return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file(),
-            "blocked_in_box": isolation_mode() == "box"}
+            "podman": bool(shutil.which("podman")), "git": bool(shutil.which("git"))}
 
 
 def review_tool_bin() -> Path | None:
@@ -858,6 +871,20 @@ def _model_limits(model: str) -> dict[str, int] | None:
         # （外さないと実在のモデルでも auto 扱いになり、2026-12-19 に 128K の DeepSeek が 64K と表示・圧縮されていた）。
         if model.startswith("controldeck/"):
             model = model[len("controldeck/"):]
+        from app.models_mgmt import cloud, model_limits
+
+        if model.startswith(("cloud:", "opencode-go/", "opencode/")):
+            pid, _, mid = model.removeprefix("cloud:").partition("/")
+            context, maximum = (cloud.limits_for(pid, mid) if model.startswith("cloud:")
+                                else model_limits.local(pid, mid))
+            if not context:
+                return None
+            from app.models_mgmt import compaction
+
+            output = min(maximum or min(32000, context // 2), context)
+            fire = compaction.threshold(context)
+            return {"context": context, "output": output,
+                    "input": min(context, fire + OPENCODE_COMPACTION_RESERVED) if fire else max(1, context - output)}
         match = next(
             (i for i in local_llm.list_instances() if str(i.get("alias") or "") == model), None)
         if match is not None:
@@ -916,6 +943,7 @@ def _runtime_config(
     data_class: str = "",
     egress_gate: bool | None = None,
     usage: str = "",
+    allow_github: bool = True,
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -938,6 +966,14 @@ def _runtime_config(
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
                               skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage)
+    settings = get_settings()
+    boxed = isolation_mode() == "box"
+    github = allow_github and not _confidential() and settings.get("github_box" if boxed else "github_cli")
+    if github and (not boxed or (link and not egress_gate_enabled(egress_gate) and _github_admin(owner_user_id))):
+        skill = Path(__file__).with_name("github")
+        payload.setdefault("skills", {}).setdefault("paths", []).append(str(skill))
+        if boxed:
+            link.github = True
     if chat_server:
         payload["_chat_server"] = True
     if extra_mcp:
@@ -1091,6 +1127,7 @@ def _config_payload(
     for item in ([] if local_only else _cloud_models_for_opencode()):   # 秘密では外部のモデルを並べない
         payload["provider"]["controldeck"]["models"].setdefault(item["id"], {
             "name": f"{item['name']}（外部）", "attachment": True,
+            **({"limit": model_limit} if (model_limit := _model_limits(item["id"])) else {}),
             "modalities": {"input": ["text", "image"], "output": ["text"]},
         })
     # 会話で選んだローカルのモデルへ切り替えられるよう、いま登録されている全てを並べる（無いと
@@ -1613,6 +1650,20 @@ def project_tmp_dir(project: Path) -> Path:
     return folder
 
 
+def github_box_env(directory: Path, path: str) -> dict[str, str]:
+    """gh は Unix socket、git は専用の remote helper を使う。通常の remote URL は保存したまま。"""
+    tools = Path(__file__).with_name("github")
+    env = {"GH_CONFIG_DIR": str(directory), "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+           "AONEXIS_GITHUB_SOCKET": str(directory / "bridge.sock"), "GIT_TERMINAL_PROMPT": "0",
+           "GIT_EXEC_PATH": str(tools), "PATH": f"{path}:/usr/lib/git-core"}
+    prefixes = ("git@github.com:", "ssh://git@github.com/")
+    env["GIT_CONFIG_COUNT"] = str(len(prefixes))
+    for index, prefix in enumerate(prefixes):
+        env[f"GIT_CONFIG_KEY_{index}"] = "url.https://github.com/.insteadOf"
+        env[f"GIT_CONFIG_VALUE_{index}"] = prefix
+    return env
+
+
 def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
             interactive: bool, readonly: tuple[Path, ...] = (), extra_env: dict[str, str] | None = None,
             env_file: Path | None = None) -> tuple[list[str], dict[str, str]]:
@@ -1621,7 +1672,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     箱で書けるもの: プロジェクト、この session の設定、UI 検証の写真・MCP の長い結果の置き場、
     OpenCode 自身の履歴。読み取り専用: ホストの /usr・/etc・/opt、管理領域の道具、ControlDeck の
     Python（MCP bridge）と指示ファイル、有効なスキル、Add-on の資産、ターミナルの添付、git の設定、
-    （GitHub 連携をオンにしたときだけ）gh の設定。本番の data・秘密鍵・他のプロジェクトは見えない。
+    GitHub 連携を許したときは専用の中継。本番の data・秘密鍵・他のプロジェクトは見えない。
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
@@ -1671,7 +1722,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
         usb.attach_notes(config, usb_plan["notes"])
     pod = ""
     link = _BOX_LINKS.get(str(config))
-    if link is not None and not interactive:
+    if link is not None and (not interactive or link.github):
         # ControlDeck の口は箱の外の中継だけ（pod の pasta で、ホストへは中継のポート 1 つしか届かない）。
         # 会話サーバー（serve）だけは、ホストから箱の `--port` を呼べるよう、そのポートを公開する
         from app.maintenance import cli_box
@@ -1681,6 +1732,14 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
             pod = cli_box.start_assistant(link, serve_port=serve_port, gate=egress_gate_enabled(link.gate))
         except cli_box.BoxError as exc:
             raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
+    if link is not None and link.github and pod and not link.egress_port and get_settings().get("github_box"):
+        try:
+            directory = cli_box.start_github(link.name, _settings_path())
+        except (cli_box.BoxError, OSError) as exc:
+            cli_box.stop_assistant(link.name)
+            raise CodeAgentError("GitHub の中継を起動できませんでした") from exc
+        readonly_paths.append(directory)
+        box_env.update(github_box_env(directory, box_env["PATH"]))
     if link is not None and link.egress_port:
         proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（AONEXIS の中継・自分の serve は直に）
         box_env.update({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "https_proxy": proxy, "http_proxy": proxy,

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import platform
 import signal
 import subprocess
 from pathlib import Path
@@ -22,6 +24,20 @@ def _libc():
 
 class LinuxPlatform(HostPlatform):
     name = "linux"
+
+    def shell_idle(self, pid: int) -> bool:
+        try:
+            return not (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_text().strip()
+        except OSError:
+            return False
+
+    def supports_irodori(self) -> bool:
+        try:
+            return (platform.machine() == "x86_64"
+                    and tuple(map(int, os.confstr("CS_GNU_LIBC_VERSION").split()[1].split("."))) >= (2, 34))
+        except (AttributeError, OSError, ValueError):
+            return False
+
     ram_dir = Path("/dev/shm")
 
     @staticmethod

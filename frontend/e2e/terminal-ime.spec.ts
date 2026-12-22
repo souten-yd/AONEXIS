@@ -154,7 +154,8 @@ async function openTerminal(page: Page): Promise<void> {
   await page.getByLabel("ユーザー名").fill(username!);
   await page.getByLabel("パスワード").fill(password!);
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByLabel("ユーザー名")).toBeHidden();
+  // 初回ログインは低速な検証機でパスワード照合と画面の初期化に時間がかかる。
+  await expect(page.getByLabel("ユーザー名")).toBeHidden({ timeout: 15_000 });
   await page.goto("/terminal");
   await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
   const beforeResponse = await page.context().request.get("/api/v1/terminals");
@@ -170,6 +171,42 @@ async function openTerminal(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => Boolean(window.__controlDeckTerminalTest))).toBe(true);
   await page.waitForTimeout(250);
 }
+
+// 目的: 配信用の圧縮後にも tmux のモード照会と全履歴の復元・入力が動くことを守る。
+// 根拠: 2026-12-22 xterm.js #5800。tmux の版で照会の有無が変わるため
+// この試験だけ配信用の画面に照会を送る。応答は実際のシェルに打ち込まない。
+test("production terminal answers DECRQM during history replay", async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 830 });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const responses: string[] = [];
+  await page.routeWebSocket(/\/api\/v1\/terminals\/[^/]+\/connect\?/, socket => {
+    const connectionGeneration = Number(new URL(socket.url()).searchParams.get("connectionGeneration"));
+    const send = (type: string, data = {}) =>
+      socket.send(JSON.stringify({ ...data, type, connectionGeneration }));
+    socket.onMessage(frame => {
+      if (typeof frame !== "string") {
+        responses.push(frame.toString());
+        return;
+      }
+      const control = JSON.parse(frame);
+      if (control.type === "resize") send("resize_ack", { ...control, success: true });
+      if (control.type === "presentation_sync") {
+        send("presentation_sync_ack", { presentationGeneration: control.presentationGeneration,
+          throughSequence: 0, observedOutput: false });
+      }
+    });
+    send("history_reset");
+    socket.send(Buffer.from("\x1b[?2026$p"));
+    send("history_end", { sequence: 0 });
+  });
+  await openTerminal(page);
+  await expect.poll(() => page.evaluate(() =>
+    window.__controlDeckTerminalTest!.connectionState().state)).toBe("LIVE");
+  expect(errors).toEqual([]);
+  expect(responses.join("")).toContain("\x1b[?2026;2$y");
+  await expect(page.locator("[data-terminal-replay-overlay]")).toHaveCount(0);
+});
 
 test("mounts over HTTP when crypto.randomUUID is unavailable", async ({ page }) => {
   const pageErrors: string[] = [];
@@ -773,43 +810,58 @@ test.describe("terminal mobile IME and geometry", () => {
 
   test("reconnect resumes only missing journal output without resetting scrollback", async ({ page }) => {
     const textarea = page.locator(".xterm-helper-textarea");
-    await textarea.pressSequentially("printf 'RESUME-BEFORE\\n'; (sleep 0.2; printf 'RESUME-DURING\\n') &", { delay: 1 });
+    // 入力した文字列には完成した印を含めず、実際の出力を確認してから切断する。
+    await textarea.pressSequentially("printf 'RESUME-%s\\n' BEFORE; (sleep 0.3; printf '\\r\\nRESUME-%s\\n' DURING) &", { delay: 1 });
     await textarea.press("Enter");
-    await expect(page.locator(".xterm-rows")).toContainText("RESUME-BEFORE");
+    const outputCount = (marker: string) => page.evaluate(value =>
+      window.__controlDeckTerminalTest!.captureRenderState().visibleBufferRows
+        .filter(row => row.trim() === value).length, marker);
+    await expect.poll(() => outputCount("RESUME-BEFORE")).toBe(1);
     const before = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     await page.evaluate(() => window.__controlDeckTerminalTest!.closeWebSocketForTest());
-    await expect.poll(() => page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().state), {
-      timeout: 5_000,
-    }).toBe("LIVE");
-    await expect(page.locator(".xterm-rows")).toContainText("RESUME-DURING");
-    const after = await page.evaluate(() => ({
-      history: window.__controlDeckTerminalTest!.historyReplayCounters(),
-      bufferText: window.__controlDeckTerminalTest!.captureRenderState().visibleBufferRows.join("\n"),
-    }));
-    expect(after.history.websocketCreated).toBe(before.websocketCreated + 1);
-    expect(after.history.resumeReady).toBe(before.resumeReady + 1);
-    expect(after.history.historyReset).toBe(before.historyReset);
-    expect(after.history.replayBytes).toBe(before.replayBytes);
-    // 出力の行（行がその言葉で終わるもの）を数える。打ったコマンドの行にも同じ言葉があり、長いプロンプト（user@host）だと
-    // コマンドの行が折り返して本文の数え方が揺れる。出力の行はその言葉で終わる（待ちの出力はプロンプトの後ろに続く）。
-    const outputRows = after.bufferText.split("\n").map((row) => row.trimEnd());
-    expect(outputRows.filter((row) => row.endsWith("RESUME-BEFORE"))).toHaveLength(1);
-    expect(outputRows.filter((row) => row.endsWith("RESUME-DURING"))).toHaveLength(1);
+    // close 直後の古い LIVE を、次の接続完了と取り違えない。
+    await expect.poll(() => page.evaluate(() => {
+      const hook = window.__controlDeckTerminalTest!;
+      return [hook.historyReplayCounters().websocketCreated, hook.connectionState().state];
+    })).toEqual([before.websocketCreated + 1, "LIVE"]);
+    await expect.poll(() => outputCount("RESUME-DURING")).toBe(1);
+    const after = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
+    expect(after.websocketCreated).toBe(before.websocketCreated + 1);
+    expect(after.resumeReady).toBe(before.resumeReady + 1);
+    expect(after.historyReset).toBe(before.historyReset);
+    expect(after.replayBytes).toBe(before.replayBytes);
+    expect(await outputCount("RESUME-BEFORE")).toBe(1);
+    expect(await outputCount("RESUME-DURING")).toBe(1);
   });
 
   test("journal range miss falls back to one bounded reset", async ({ page }) => {
+    await expect.poll(() => page.evaluate(() =>
+      window.__controlDeckTerminalTest!.connectionState().state)).toBe("LIVE");
+    // 初回の LIVE はシェルの起動完了とは別。実際に応答を受け取ってから切断する。
+    const textarea = page.locator(".xterm-helper-textarea");
+    await textarea.pressSequentially("echo START-$((1+1))", { delay: 1 });
+    await textarea.press("Enter");
+    await expect(page.locator(".xterm-rows")).toContainText("START-2");
     const before = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     await page.evaluate(() => {
       window.__controlDeckTerminalTest!.setLastSequenceForTest(Number.MAX_SAFE_INTEGER - 1);
       window.__controlDeckTerminalTest!.closeWebSocketForTest();
     });
-    await expect.poll(() => page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().state), {
-      timeout: 5_000,
-    }).toBe("LIVE");
+    // close 直後の古い LIVE を、次の接続完了と取り違えない。
+    await expect.poll(() => page.evaluate(() => {
+      const hook = window.__controlDeckTerminalTest!;
+      return [hook.historyReplayCounters().websocketCreated, hook.connectionState().state];
+    })).toEqual([before.websocketCreated + 1, "LIVE"]);
     const after = await page.evaluate(() => window.__controlDeckTerminalTest!.historyReplayCounters());
     expect(after.resumeResetRequired).toBe(before.resumeResetRequired + 1);
     expect(after.historyReset).toBe(before.historyReset + 1);
     expect(after.historyEnd).toBe(before.historyEnd + 1);
+    // リセット前の番号を残すと、新しい stream への次の応答が範囲外になる。
+    expect(await page.evaluate(() => window.__controlDeckTerminalTest!.connectionState().lastSequence))
+      .toBeLessThan(Number.MAX_SAFE_INTEGER - 1);
+    await textarea.pressSequentially("echo CHECK-$((6*7))", { delay: 1 });
+    await textarea.press("Enter");
+    await expect(page.locator(".xterm-rows")).toContainText("CHECK-42");
   });
 
   test("full page reload creates a new client and performs initial replay", async ({ page }) => {

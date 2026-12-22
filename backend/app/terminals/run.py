@@ -116,6 +116,8 @@ def start_run(
     try:
         manager.tag_session(sid, {"label": RUN_LABEL, "created_by": user.username[:64] or "user",
                                   "run_owner": str(user.id)})
+        # 起動時に複数行を先送りすると、対話コマンドが完了マーカーを標準入力として消費する。
+        manager.wait_for_run_prompt(sid)
         manager.inject_input(sid, command + "\n" + DONE_LINE, submit=True)
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         logger.warning("run: セッション %s へコマンドを貼れませんでした (%s)", sid, type(exc).__name__)

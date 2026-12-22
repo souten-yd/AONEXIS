@@ -27,7 +27,7 @@ import { RecommendedSkills } from "../features/settings/RecommendedSkills";
 import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
-import { OPENCODE_SETUP_KEYS, OpenCodeFeatureSetup, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
+import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
@@ -45,7 +45,7 @@ import { InferenceNodesSettings } from "../features/settings/InferenceNodesSetti
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
-import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide, useOpenCodePath } from "../features/settings/AiGuides";
+import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide } from "../features/settings/AiGuides";
 import { GuardSettings, useSettingsAttention } from "../features/settings/GuardSettings";
 import {
   MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
@@ -146,8 +146,7 @@ function SettingsLayout() {
   const face = place?.face ?? null;
   const faces = shown ? facesOf(shown, can) : [];
   const faceId: FaceId | undefined = face?.id ?? shown?.id;
-  const opencodePath = useOpenCodePath();
-  const hits = searchSettings(query, can, opencodePath);
+  const hits = searchSettings(query, can);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
   const searching = query.trim() !== "";
   const guardAttention = useSettingsAttention(can);
@@ -344,7 +343,6 @@ function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit
 function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
-  const opencodePath = useOpenCodePath();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
     case "companion": return <CompanionSettings />;
@@ -414,7 +412,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "dev": return <>
       <DevWorkspaceSettings />
       <RelatedLinks items={[
-        ...(opencodePath ? [{ label: "役割とモデル・開発ワークフロー（レビュー・計画・相談）", where: "OpenCode 設定", to: opencodePath }] : []),
+        ...(can("settings.manage") ? [{ label: "OpenCode と開発の道具の導入・更新", where: "オプション機能", to: "/settings/features?kind=opencode" }] : []),
         ...(can("settings.manage") ? [{ label: "開発で使う鍵（OpenCode Zen）", where: "API キー", to: "/settings/keys" }] : []),
       ]} />
     </>;
@@ -1008,13 +1006,13 @@ function useFeatureAttention(enabled: boolean): string[] {
 }
 
 /** その機能の個別の設定が置いてある画面（札から 1 回で開く）。設定が札の中（詳細と操作）だけの機能は null。 */
-function featureSettingsLink(addon: AddonState, opencodePath: string | null): { label: string; to: string } | null {
+function featureSettingsLink(addon: AddonState): { label: string; to: string } | null {
   if (!addon.installed) return null;
   if (addon.id === "news-imagegen" || addon.id === "news-cpu-llm") return { label: "ニュースの設定", to: "/settings/news" };
   if (["claude-code", "codex-cli", "gemini-cli"].includes(addon.id)) return { label: "AI チームの設定", to: "/settings/team" };
   if (addon.category === "runtime") return { label: "Models の LLM 共通設定", to: "/models?settings=1" };
   if (addon.category === "speech") return { label: "Models の TTS / ASR", to: "/models?tab=speech" };
-  if (addon.category === "opencode" && opencodePath) return { label: "OpenCode の設定", to: opencodePath };
+  if (addon.category === "opencode") return { label: "OpenCode の設定", to: "/settings/dev" };
   return null;
 }
 
@@ -1520,7 +1518,6 @@ function AddonsSection() {
     refetchInterval: jobId ? false : 15_000,
   });
   const { data: releases } = useReleaseStatus(addons);
-  const opencodePath = useOpenCodePath();
   // 絞り込みは URL（?kind=…）に持つ。ほかの画面から分類へ直接リンクでき、戻るでも保たれる。
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -1536,9 +1533,6 @@ function AddonsSection() {
   const needsWorkflow = (addons ?? []).some((a) => a.installed && OPENCODE_SETUP_KEYS[a.id]);
   const { data: workflow } = useOpenCodeWorkflow(needsWorkflow);
   const pendingSetup = (addon: AddonState) => addon.installed && !addon.error && setupPending(addon.id, workflow);
-  // 初期設定が要るカードは「詳細と操作」を開いておく。設定を済ませても閉じない（閉じるのは利用者）。
-  const [autoOpened] = useState(() => new Set<string>());
-  for (const addon of addons ?? []) if (pendingSetup(addon)) autoOpened.add(addon.id);
   // /settings/features#feature-<id>（OpenCode の設定などから来たとき）はそのカードへ移動する。
   const hash = typeof window === "undefined" ? "" : window.location.hash;
   useEffect(() => {
@@ -1686,7 +1680,7 @@ function AddonsSection() {
   const mine = (addon: AddonState) => jobId !== null && jobAddon === addon.id;
   const statusLine = (addon: AddonState) =>
     addon.installed && addon.error ? `修復が必要: ${addon.error}`
-      : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「詳細と操作」で OpenCode で使う設定をオンに）"
+      : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
       : addon.kind === "release-bundle" && addon.installed && addon.requested_enabled ? "導入済み — サービスの復旧が必要です"
       : addon.installed ? "導入済み（無効）— 有効化すると使えます"
@@ -1850,7 +1844,7 @@ function AddonsSection() {
             <div className="space-y-2">
               {items.map((addon) => {
                 const hasUpdate = releases?.[addon.id]?.update_available;
-                const settingsLink = featureSettingsLink(addon, opencodePath);
+                const settingsLink = featureSettingsLink(addon);
                 return (
                   <div id={`feature-${addon.id}`} key={addon.id} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
                     <div className="flex items-center gap-3">
@@ -1941,12 +1935,12 @@ function AddonsSection() {
                       <div className="relative">
                       {/* その機能の設定が別の画面にあるときの入口（PC は「詳細と操作」の行の右、携帯はその上の 1 行）。 */}
                       {settingsLink && (
-                        <Link to={settingsLink.to} data-feature-settings={addon.id}
+                        <Link to={settingsLink.to} state={addon.category === "opencode" && addon.id !== "opencode-v2" ? { anchor: "#dev-workflow" } : null} data-feature-settings={addon.id}
                           className="mt-2 flex min-h-10 items-center gap-1 text-xs font-medium text-accent-600 hover:underline dark:text-accent-400 sm:absolute sm:right-0 sm:top-0 sm:mt-0 sm:min-h-9">
                           {settingsLink.label}<IconChevronRight className="shrink-0" />
                         </Link>
                       )}
-                      <details className="group mt-2" open={autoOpened.has(addon.id) || undefined}>
+                      <details className="group mt-2">
                         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1 text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
                           <IconChevronRight className="transition-transform group-open:rotate-90" /> 詳細と操作
                         </summary>
@@ -1964,7 +1958,6 @@ function AddonsSection() {
                               {addon.error && <span className="block text-amber-700 dark:text-amber-400">{addon.error}</span>}
                             </p>
                           )}
-                          {OPENCODE_SETUP_KEYS[addon.id] && <OpenCodeFeatureSetup featureId={addon.id} />}
                           {addon.kind === "playwright-browsers" && (
                             <ul className="space-y-1 text-[11px] text-zinc-500">
                               {(addon.components ?? []).map((c) => (

@@ -768,3 +768,57 @@ def test_tmux_replays_ten_thousand_lines():
         if conn is not None:
             conn.close()
         mgr.kill_session(session["id"])
+
+
+def test_full_replay_preserves_physical_rows_and_cursor(monkeypatch):
+    """履歴不足時の再取得で折り返しとカーソルを戻し、次のシェル出力が消えないようにする。"""
+    target = "cdterm-1234abcd"
+    conn = TerminalConnection(master_fd=123, pid=456, owns_process=False, tmux_target=target)
+
+    def capture(args, **kwargs):
+        assert "display-message" in args and "capture-pane" in args and "-J" not in args
+        assert args.count(target) == 2
+        return subprocess.CompletedProcess(args, 0, b"4|1\nlong prompt\nend>\n\n\n")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    assert conn.capture_replay() == b"long prompt\r\nend>\r\n\r\n\x1b[2;5H"
+
+
+@pytest.mark.parametrize("output", [b"", b"1|2\n", b"-1|3\ntext\n", b"1|\x1b[2J\ntext\n"])
+def test_full_replay_rejects_invalid_cursor_or_missing_screen(monkeypatch, output):
+    conn = TerminalConnection(master_fd=123, pid=456, owns_process=False, tmux_target="cdterm-1234abcd")
+    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 0, output))
+    with pytest.raises(OSError):
+        conn.capture_replay()
+
+
+@pytest.mark.parametrize("error", [OSError("capture failed"), subprocess.TimeoutExpired("tmux", 15)])
+def test_failed_resume_releases_subscription_once(admin_client, monkeypatch, error):
+    """初回送信中に履歴を取得できなかった場合も購読を一度だけ外す。"""
+    class BrokenConnection:
+        tmux_target = "cdterm-0123abcd"
+
+        def capture_replay(self):
+            raise error
+
+    stream = TerminalClientStream("0123abcd", "failedresumeclient01", BrokenConnection())  # type: ignore[arg-type]
+    released = []
+
+    class Registry:
+        async def acquire_async(self, sid, client, generation, rows, cols):
+            return stream, False, stream.attach(generation)
+
+        def release(self, active, queue):
+            released.append(active)
+            active.detach(queue)
+
+    monkeypatch.setattr("app.terminals.router.streams", Registry())
+    url = ("/api/v1/terminals/0123abcd/connect?clientInstanceId=failedresumeclient01"
+           "&attachMode=resume&connectionGeneration=2&lastSequence=99")
+    with admin_client.websocket_connect(url) as ws:
+        assert ws.receive_json()["type"] == "resume_reset_required"
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert exc.value.code == 4500
+    assert released == [stream]
+    assert stream.subscriber is None

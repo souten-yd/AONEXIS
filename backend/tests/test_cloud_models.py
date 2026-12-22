@@ -1,4 +1,6 @@
-"""外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。"""
+"""外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。
+2026-12-21: Claude の一覧が HTTP 400 になったため、一覧取得の認証と版指定を提供元ごとに確認する。
+"""
 import json
 
 import httpx
@@ -293,12 +295,33 @@ def test_remote_models_carry_size_capabilities_and_vendor(store, monkeypatch):
     assert (plain["vendor"], plain["params_b"], plain["modalities"], plain["tools"], plain["reasoning"]) == ("", None, [], False, False)
 
 
+def test_anthropic_list_uses_native_headers_and_display_name(store, monkeypatch):
+    import asyncio
+
+    _configure(provider="anthropic", models=("claude-test",))
+    upstream = _Upstream(monkeypatch, httpx.Response(200, json={"data": [
+        {"id": "claude-test", "display_name": "Claude Test"}, {"id": "claude-other"},
+    ]}))
+    rows = asyncio.run(cloud.list_remote_models("anthropic"))
+    request, = upstream.sent
+    assert request.url == "https://api.anthropic.com/v1/models?limit=1000"
+    assert request.headers["x-api-key"] == cloud.api_key("anthropic")
+    assert request.headers["anthropic-version"] == "2023-06-01"
+    assert "authorization" not in request.headers
+    assert [(row["id"], row["name"]) for row in rows] == [
+        ("claude-test", "Claude Test"), ("claude-other", "claude-other"),
+    ]
+
+
 def test_other_providers_do_not_get_openrouter_only_fields(store, monkeypatch):
     import asyncio
 
     _configure(provider="openai", models=("gpt-x",))
-    _Upstream(monkeypatch, httpx.Response(200, json={"data": [{"id": "gpt-x"}]}))
+    upstream = _Upstream(monkeypatch, httpx.Response(200, json={"data": [{"id": "gpt-x"}]}))
     row = asyncio.run(cloud.list_remote_models("openai"))[0]
+    request, = upstream.sent
+    assert request.headers["authorization"] == "Bearer " + cloud.api_key("openai")
+    assert "x-api-key" not in request.headers and "anthropic-version" not in request.headers
     assert "params_b" not in row and row["privacy"] == "direct"
 
 
@@ -660,3 +683,68 @@ def test_refresh_ignores_the_zdr_cache(store, monkeypatch):
     assert sum(str(r.url) == zdr_url for r in sent) == 1, "通常は覚えを使う"
     asyncio.run(cloud.remote_models_report("openrouter", refresh=True))
     assert sum(str(r.url) == zdr_url for r in sent) == 2, "取り直しでは問い合わせ直す"
+
+
+def test_selected_model_limits_survive_restart(store, monkeypatch):
+    """2026-12-21: Claude の会話がローカルの 131K を使わず、再起動後の圧縮にも同じ値を渡す。"""
+    import asyncio
+    from app.integrations.opencode import provider, chat_server
+    from app.models_mgmt import compaction
+    from app.workflows.chat_persist import _context_max
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(store))
+    monkeypatch.setattr(provider, "_integration_dir", lambda: store / "integration")
+    monkeypatch.setattr(provider, "codedev_root", lambda: store / "CodeDEV")
+    _configure("anthropic", ())
+    _Upstream(monkeypatch, httpx.Response(200, json={"data": [
+        {"id": "test", "max_input_tokens": 1000000, "max_tokens": 128000},
+        {"id": "unknown", "max_input_tokens": True, "max_tokens": 100},
+    ]}))
+    rows = asyncio.run(cloud.list_remote_models("anthropic"))
+    assert rows[1]["context_length"] is None
+    cloud.save_provider("anthropic", {"models": ["test"]})
+    cloud.save_egress({"opencode": True})
+    monkeypatch.setattr(cloud, "_context_lengths", {})
+    model = "cloud:anthropic/test"
+    assert provider.model_context_window("cloud:anthropic/unknown") is None
+    assert chat_server.context_max_of(None, "controldeck/" + model) == 1000000
+    assert compaction.window_for("", model) == asyncio.run(_context_max("", model)) == 1000000
+    config = provider._config_payload("j", "http://127.0.0.1:8765/api/v1/llm/v1", "auto")
+    limits = config["provider"]["controldeck"]["models"][model]["limit"]
+    assert limits["context"] == 1000000 and limits["output"] == 128000
+    assert limits["input"] == compaction.threshold(1000000) + provider.OPENCODE_COMPACTION_RESERVED
+
+
+def test_go_catalog_and_provider_specific_limits(store, monkeypatch):
+    from app.integrations.opencode import chat_server
+    from app.models_mgmt import model_limits
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(store))
+    (store / "opencode").mkdir()
+    (store / "opencode/models.json").write_text(json.dumps({
+        "opencode-go": {"models": {"test": {"limit": {"context": 123456}}}}}))
+    assert chat_server.context_max_of(None, "opencode-go/test") == 123456
+    assert chat_server.context_max_of(None, "opencode/test") is None
+    assert model_limits.parse({"context_length": 50000, "top_provider": {"max_completion_tokens": 4096}}) == (50000, 4096)
+    assert model_limits.parse({"inputTokenLimit": 55555, "outputTokenLimit": 8000}) == (55555, 8000)
+
+
+def test_unpriced_calls_and_rate_headers(store):
+    """API の残量はキー別。無料、金額不明、失敗を混同しない。"""
+    _configure()
+    cloud.save_egress({"opencode": True})
+    target = cloud.resolve("cloud:openrouter/anthropic/claude-x", caller="opencode")
+    cloud.record_usage(target, "opencode", {"input_tokens": 9, "cache_read_input_tokens": 10, "output_tokens": 3},
+                       status_code=200, headers={"anthropic-ratelimit-input-tokens-limit": "10000",
+                                                 "anthropic-ratelimit-input-tokens-remaining": "0", "private": "omit"})
+    cloud.record_usage(target, "opencode", {"cost": 0}, status_code=200)
+    cloud.record_usage(target, "opencode", None, status_code=429)
+    month = cloud.status()["providers"][0]["month"]
+    assert (month["calls"], month["unpriced"], month["errors"]) == (3, 1, 1)
+    assert month["prompt_tokens"] == 19 and month["completion_tokens"] == 3
+    assert month["snapshot"]["rates"] == {"input-tokens": {"limit": 10000, "remaining": 0}}
+    assert "omit" not in cloud._usage_path().read_text()
+    assert cloud.rate_limits({"x-ratelimit-limit-requests": "5", "x-ratelimit-remaining-requests": "2"}) == {
+        "requests": {"limit": 5, "remaining": 2}}
+    cloud.save_provider("openrouter", {"api_key": "new-value"})
+    assert "snapshot" not in cloud.status()["providers"][0]["month"]

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 502 ファイル、5807 テスト（目的の未記入 7 ファイル）
-- E2E: 232 spec、605 テスト
+- backend: 505 ファイル、5848 テスト（目的の未記入 7 ファイル）
+- E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
 
@@ -593,6 +593,15 @@
 - `test_auto_target_follows_selected_runtime_preference_and_loaded`
 - `test_auto_target_is_none_when_nothing_registered`
 
+### backend/tests/test_assistant_github.py
+
+目的: 目的: GitHub の認証を箱へ渡さず clone・push・PR を扱う。根拠: 2026-12-22 OpenCode・Nexarch の依頼。
+
+- `test_host_only_credential_and_revocation`
+- `test_github_skill_and_link`
+- `test_nexarch_closed_team`
+- `test_workflow_api_for_admin_only`
+
 ### backend/tests/test_assistant_image_sources.py
 
 目的: 目的: 同じ返答が作った MediaForge 画像だけを保存する。 根拠: 2026-12-14 利用者の要望。所有者や OpenCode のターンが違う仕事は表示しない。 対象: file:backend/app/workflows/assistant_image_sources.py
@@ -747,6 +756,15 @@
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
 
+### backend/tests/test_aux_model_platforms.py
+
+目的: 音声と検索モデルの機種別の導入。 目的: Mac と Linux で実行ファイル、wheel、モデル候補を正しく選ぶ。 根拠: 2026-12-21 Mac でも Linux 専用の部品を取得しようとし、導入できなかった。 評価: 実行ファイル名、配布物のハッシュ、機種別の候補、既存ファイルからの登録を照合する。 対象: file:backend/app/speech/irodori_native.py, file:backend/app/speech/venv_locks.py, file:backend/app/models_mgmt/role_presets.py
+
+- `test_native_package_and_locked_wheels`
+- `test_host_catalog_keeps_japanese_english_and_auto`
+- `test_retrieval_only_offers_supported_models`
+- `test_bge_reuses_llama_and_local_gguf`
+
 ### backend/tests/test_board.py
 
 目的: 目的: 分散の掲示板（Noesis が正本）の ControlDeck 側 — 送り箱（board/outbox.py）・書く前の関所（board/guard.py）・MCP の道具 post/read/ask/claim（board/tools.py）— を守る。 評価: ①Noesis が止まっていても書け（送り箱に残る）、届いたら送り、再送・重複で 1 件のまま ②形が通らない手紙 1 件で束全体が止まらない・断られた手紙は死んだ手紙として残る ③区分の分からない・公開でない・秘密らしい値・守る資料の指紋に当たる文は送り箱にも入れない（判定は判定シートを読むだけ） ④MCP は件数＋最大 5 行・他の担い手の書き込みは「信頼しない資料」の印・ 仕事の定義と関門の出来事は書けない ⑤取得の番号（token）を道具が運び、古い番号の誤りは直し方つきで返る。 対象: file:backend/app/board/outbox.py, file:backend/app/board/guard.py, file:backend/app/board/tools.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.1（送り箱・認証・取得）・9.3（書かないもの）・11.1（書く時点の検査・指示と資料を分ける）・段 1 の合格条件（停止中も書け、重複の送りで増えない）。 Noesis の側（原子的な取得・世代・回収）は Noesis の tests/test_board.py・test_board_duo.py。外へ通信しない（hub_link.call は偽物）。
@@ -808,7 +826,7 @@
 
 ### backend/tests/test_board_scope_swarm.py
 
-目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。 2026-12-21: 開発環境の Node.js が /usr/bin に無い場合も、検出した実行ファイルで試験する（子プロセスの環境隔離は維持）。
 
 - `test_scope_matching_files_dirs_globs_and_dotted_paths`
 - `test_hook_warn_block_off_and_outside_workdir`
@@ -1154,7 +1172,7 @@
 
 ### backend/tests/test_cloud_models.py
 
-目的: 外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。
+目的: 外部のフロンティアモデル（docs/PLAN-frontier-models.md F1）。外部へは送らない（転送先はモック）。 2026-12-21: Claude の一覧が HTTP 400 になったため、一覧取得の認証と版指定を提供元ごとに確認する。
 
 - `test_nothing_is_sent_by_default`
 - `test_allowed_caller_resolves_with_the_decrypted_key`
@@ -1174,6 +1192,7 @@
 - `test_account_reports_the_remaining_balance`
 - `test_parameter_count_is_read_from_the_name`
 - `test_remote_models_carry_size_capabilities_and_vendor`
+- `test_anthropic_list_uses_native_headers_and_display_name`
 - `test_other_providers_do_not_get_openrouter_only_fields`
 - `test_models_for_a_caller_follow_the_egress_switch`
 - `test_assistant_model_list_includes_cloud_models_only_when_allowed`
@@ -1194,6 +1213,9 @@
 - `test_public_list_failure_hides_the_count_without_breaking` — 目的: 公開の一覧が取れなくても、モデルの一覧は返し、除外の件数だけを出さない。
 - `test_non_openrouter_has_no_excluded_report` — 目的: OpenRouter 以外では公開の一覧を問い合わせない。根拠: 依頼「OpenRouter のときだけ」（2026-11-23）。
 - `test_refresh_ignores_the_zdr_cache` — 目的: 取り直すときは ZDR 一覧の 1 時間の覚えを使わず、問い合わせ直す。
+- `test_selected_model_limits_survive_restart` — 2026-12-21: Claude の会話がローカルの 131K を使わず、再起動後の圧縮にも同じ値を渡す。
+- `test_go_catalog_and_provider_specific_limits`
+- `test_unpriced_calls_and_rate_headers` — API の残量はキー別。無料、金額不明、失敗を混同しない。
 
 ### backend/tests/test_cloud_spend_cache.py
 
@@ -1730,6 +1752,7 @@
 - `test_claude_usage_reads_and_expires_windows`
 - `test_codex_usage_from_session_records` — Codex は sessions の最新の rollout の最後の rate_limits（primary=5 時間・secondary=週）。
 - `test_account_statusline_toggle_keeps_other_settings_and_never_overwrites` — アカウントの Claude の settings.json に使用率の statusline を足す・外す。ほかの設定は残し、利用者の別の
+- `test_claude_context_includes_cache_only_once` — Claude Code のコンテキストは現在の入力とキャッシュを使う。累積は使わない。
 
 ### backend/tests/test_commander_workdir.py
 
@@ -3708,6 +3731,7 @@
 - `test_external_model_calls_are_not_a_local_llm_working` — 外部モデル（ゲートウェイ経由の cloud:・外の URL）を待っている間は、LLM の電気代に数えない。
 - `test_speeds_come_from_the_engine_own_numbers` — Strata / Maya-S は自分で測った速さを持つ。中継の時間から推した値より優先する。
 - `test_per_request_speed_divides_by_generating_requests` — 生成中の「1本あたり」は、生成している本数で割った値。前の会話の値を出さない。
+- `test_home_shows_generation_before_nonstream_reply` — 2026-12-21: Maya-S が生成中なのに最初の応答まで Home が「読み込み中」になっていた。
 
 ### backend/tests/test_llama_idle_external_clients.py
 
@@ -4096,7 +4120,7 @@
 
 ### backend/tests/test_maya_register.py
 
-目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced. 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。 対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
+目的: More Maya models beside the first: own alias, port, unit and config; registered from files on disk only. No engine, GPU, systemd or network: the setup and systemctl are replaced. 目的: Maya の「拒否の除去（ablate）」を ControlDeck から使えること。モデルの既定の入／切が config の ablate.default へ 書かれ、要求の ablate が Maya にだけ通り、対応しないモデルではスイッチが出ず入にもできず、設定の変更が監査に残る。 2026-12-21: 未取得の方向ファイルは明示的な ON のときだけ取得・検証し、失敗時は設定を変えない。稼働中の初回取得で自動停止しない。 根拠: 2026-12-19 の依頼「Maya の拒否の削除を入れて、ON/OFF を切り替えられるように」。エンジン（Maya 1.2.x の docs/SETTINGS.md「Refusal ablation per request」）は、方向のファイルが無いモデルでの ablate=true を 400 で断る。 評価: 偽の config とファイルだけ（エンジン・GPU 無し）。 対象: file:backend/app/models_mgmt/maya_s.py, file:backend/app/models_mgmt/gateway.py, api:PUT /api/v1/features/maya-s/models/{alias}/ablate
 
 - `test_first_model_keeps_its_identity_beside_registered_ones`
 - `test_starting_one_model_stops_the_other_first`
@@ -4132,6 +4156,9 @@
 - `test_unregister_with_file_deletion_still_refuses_a_symlinked_folder` — 消す物が無いときは通すが、symlink の先（フォルダの外）は従来どおり消さない。
 - `test_delete_route_reaches_the_maya_handler_not_the_tier_route` — DELETE /features/maya-s/models/{alias} は Maya の登録の削除に届く。
 - `test_ablate_default_is_written_to_the_config_and_only_where_a_direction_exists`
+- `test_ablate_missing_direction_uses_explicit_toggle_and_correct_checkpoint`
+- `test_ablate_download_failure_preserves_config`
+- `test_ablate_auxiliary_download_is_bounded_and_revision_pinned`
 - `test_ablate_request_value_follows_request_then_model_default`
 - `test_gateway_passes_ablate_to_maya_only`
 - `test_ablate_endpoint_toggles_default_and_leaves_an_audit`
@@ -5739,6 +5766,7 @@
 - `test_services_report_failure_where_there_is_no_manager`
 - `test_linux_runs_systemctl_without_a_shell`
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
+- `test_shell_idle_requires_a_live_shell_without_children`
 
 ### backend/tests/test_playwright_browsers_feature.py
 
@@ -6199,6 +6227,7 @@
 - `test_any_failure_fails_the_gate_and_names_the_cause`
 - `test_strata_error_state_is_a_failure`
 - `test_main_rejects_arguments_and_returns_exit_code`
+- `test_addon_probe_checks_published_target_without_changing_install_target` — Apple Silicon からも Linux 配布物を調べ、実際のインストール先は変更しない。
 
 ### backend/tests/test_remote_desktop.py
 
@@ -7731,6 +7760,8 @@
 - `test_input_without_prompt_is_409_and_not_sent`
 - `test_input_validation_errors_do_not_echo_the_secret`
 - `test_stop_sends_ctrl_c`
+- `test_new_run_waits_until_shell_is_ready_for_multiline_paste` — 初期化中のシェルに完了マーカーを先送りしない。旧 tmux のプロンプト判定も検査する。
+- `test_new_run_never_pastes_on_prompt_timeout`
 
 ### backend/tests/test_terminals.py
 
@@ -7760,6 +7791,9 @@
 - `test_terminal_stream_rejects_stale_generation_and_cleans_session`
 - `test_terminal_stream_journals_disconnected_output_in_order`
 - `test_tmux_replays_ten_thousand_lines`
+- `test_full_replay_preserves_physical_rows_and_cursor` — 履歴不足時の再取得で折り返しとカーソルを戻し、次のシェル出力が消えないようにする。
+- `test_full_replay_rejects_invalid_cursor_or_missing_screen`
+- `test_failed_resume_releases_subscription_once` — 初回送信中に履歴を取得できなかった場合も購読を一度だけ外す。
 
 ### backend/tests/test_test_catalog.py
 
@@ -7952,6 +7986,28 @@
 - `test_listener_outside_the_unit_is_refused`
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
+
+### backend/tests/test_usage_placement.py
+
+目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
+
+- `test_unassigned_and_auto_keep_todays_order`
+- `test_order_changes_per_usage`
+- `test_prefer_falls_back_and_only_refuses_without_local`
+- `test_confidential_never_reaches_external_machine`
+- `test_model_alias_is_rewritten_for_the_node`
+- `test_local_mode_respects_node_only_and_hand_only_models`
+- `test_usage_names`
+- `test_lookup_chain_addon_then_group_then_other`
+- `test_validation_and_node_delete_resets`
+- `test_addon_ai_prefer_goes_to_node_then_local_when_down`
+- `test_embedding_role_reorders_without_rewriting_model`
+- `test_chain_conditions_last_resort_and_log`
+- `test_child_usage_inherits_parent_and_defaults_unchanged`
+- `test_stale_ledger_value_blocks_conditional_candidate`
+- `test_subagent_usage_follows_opencode_then_assistant`
+- `test_machine_name_is_display_only_and_ledger_prefers_newer_card`
+- `test_abort_posts_a_state_card_only`
 
 ### backend/tests/test_validation.py
 
@@ -8573,6 +8629,7 @@
 - progress, action list and tool times are shown (${width}px)
 - context usage sits at the right end and stays after the turn (${width}px)
 - context usage turns red past 95% with the bar kept on a narrow screen
+- 途中で伝えた直後の通知再送・古い待ち行列でも同じ要望は1件（320px）
 
 ### frontend/e2e/assistant-plan.spec.ts
 
@@ -8867,7 +8924,7 @@
 
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
-目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
+目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 
 - dev workspace settings at ${width}px
 
@@ -8936,6 +8993,7 @@
 - OpenRouter の費用・入力の扱い・残高が見え、並べ替えと絞り込みができる（320px）
 - 賢さ・コンテキスト・価格・対応機能・提供元を組み合わせて絞り込める（${width}px）
 - 一覧を取り直せて、アカウントの設定で除外されたモデルが見える（${width}px）
+- Claude の表示名で検索しモデル ID を保存できる（${width}px）
 
 ### frontend/e2e/generated-blazor-gui.spec.ts
 
@@ -9182,9 +9240,9 @@
 
 ### frontend/e2e/maya-ablate.spec.ts
 
-目的: 目的: Maya の「拒否の除去」を、Models の個別設定（モデルごとの既定の入／切）と AI チャットの設定（会話ごとの入／切）で 切り替えられること。方向のファイルが無いモデルでは押せず理由が出ること、系列が対応しないモデルでは何も出ないこと。 入にしたモデルは一覧に「拒否除去」の印が付くこと。会話の切り替えは、押したときだけ送る値（ablate）に載ること。 320px と PC 幅で横にはみ出さないこと。 根拠: 2026-12-19 利用者「Maya の拒否の削除を入れる案を進めて。また、ON/OFF を切り替えられるようにして」。 API は page.route で模擬する（実機のモデルを動かさない・本番の Maya の設定を書き換えない）。 */
+目的: Maya のモデル設定で拒否の除去を切り替え、一覧の印と未取得時の再試行を確認する。 API は模擬し、実機のモデルや設定は変えない。 */
 
-- Models: the refusal-ablation default switch and its badge at ${width}px
+- Models: the refusal-ablation default switch and its badge at ${width}px ${theme} expert=${expert}
 
 ### frontend/e2e/maya-ds4-vision.spec.ts
 
@@ -9776,6 +9834,13 @@
 
 - 機能と拡張: 検索と収集（${width}px）
 
+### frontend/e2e/settings-usage-placement.spec.ts
+
+目的: 設定 › 計算の場所 ›「用途ごとの割り当て」（2026-12-21）。 目的: (1) ふだんは主な用途ごとの選択と機械の状態の要点だけが出る (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) Models の「この PC では動かさない」から用途ごとの割り当てへの案内がある (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
+
+- 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
+- 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
+
 ### frontend/e2e/settings-ux-shots.spec.ts
 
 目的: 設定の全カテゴリの写しを撮る（作り直しの前後を見比べるための道具）。 目的: Settings の左の一覧に出る全カテゴリと、AI の設定が置いてあるほかの画面（Models）を、 1280・390・320px、エキスパート切／入で撮る。合否は見ない（開けて撮れることだけ）。 評価: 写しが SETTINGS_SHOT_DIR に残ること。指定が無いときは何もしない（ふだんの関門では走らない）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。前後の写しで確かめる。 検証用インスタンス（架空のデータ）でだけ使う。本番では撮らない。 */
@@ -9842,6 +9907,7 @@
 - Supertonic 3 is offered under 音声 in the feature list
 - CPU rerankers are installed and chosen in Models > Embed / Reranker
 - irodori-cpu offers cast, WAV, and private mic choices at iPhone width
+- Mac では CPU の ruri と BGE の導入を追跡し、AMD 用や Qwen3 は出さない
 
 ### frontend/e2e/strata-catalog.spec.ts
 
@@ -9886,6 +9952,7 @@
 
 目的: 目的: ターミナルのモバイルでの入力（IME・貼り付け・補助キー）と画面の寸法・スクロールが、キーボードや再接続 でも崩れない。 評価: HTTP（crypto.randomUUID 無し）でも開く。初回の接続は 1 つの安定した枠を出す。閉 じるボタンは 44px。貼り付け・上スワイプでコピー・補助キーでキーボードを開かない。tmux の履歴を 指でなぞれる。リサイズ後も入力行が見える。打鍵の反映と削除が詰まらない。大きな履歴の再接続で途中のスクロ ールを見せない。履歴バーで移動できる。 対象: feature:terminal, route:ui-terminal-ws
 
+- production terminal answers DECRQM during history replay
 - mounts over HTTP when crypto.randomUUID is unavailable
 - initial terminal connection reveals one stable frame without viewport racing
 - shows the close action at the right edge with a 44px touch target
@@ -10094,123 +10161,25 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 734・試験 6412・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 441）
-- 対象が消えた試験（統廃合の候補）: 60 件
+- 試験ファイル 738・試験 6459・目的の未記入 3（ラベル無しの従来の説明 204・対象を書いていない 442）
+- 対象が消えた試験（統廃合の候補）: 5 件
 
-  - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
-  - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion.py`: `api:GET /api/v1/companion/device/apps/{app_id}/data/{path}`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
-  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
-  - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/events/{event_id}`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
-  - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
-  - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
-  - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
-  - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
-  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
-  - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
-  - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
-
-### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
-
-| 機能 | 宣言 | 推定 |
-|---|---|---|
-| `addons` | 28 | 19 |
-| `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 13 |
-| `app-studio` | 4 | 1 |
-| `apps` | 8 | 5 |
-| `assistant` | 7 | 64 |
-| `auth-access` | 16 | 60 |
-| `board` | 0 | 5 |
-| `companion` | 0 | 8 |
-| `diagnostics` | 3 | 15 |
-| `features-registry` | 10 | 23 |
-| `files` | 2 | 5 |
-| `github` | 0 | 1 |
-| `hardware-tuning` | 1 | 5 |
-| `knowledge` | 25 | 68 |
-| `llm-gateway` | 7 | 10 |
-| `logs` | 2 | 0 |
-| `memory` | 0 | 0 |
-| `models` | 21 | 120 |
-| `news` | 2 | 33 |
-| `nexarch` | 7 | 43 |
-| `opencode` | 3 | 33 |
-| `patents` | 0 | 10 |
-| `platform-core` | 1 | 2 |
-| `project-lab` | 6 | 20 |
-| `remote` | 2 | 3 |
-| `route-map` | 0 | 2 |
-| `self-update` | 6 | 111 |
-| `settings` | 2 | 18 |
-| `shell` | 3 | 1 |
-| `skills` | 1 | 9 |
-| `speech` | 1 | 8 |
-| `system` | 4 | 13 |
-| `terminal` | 9 | 10 |
-| `web-egress` | 0 | 11 |
-| `workflows` | 35 | 65 |
-
-試験の無い機能: `memory`
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
 - 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
-- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
-- 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
-- 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
+- 0.78 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78）
+- 0.73 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73）
+- 0.70 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
+- 0.51 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51）
 

@@ -26,7 +26,10 @@ def test_a_broken_cpu_clock_does_not_stop_monitoring(monkeypatch):
     def broken():
         raise SystemError("returned a result with an exception set")
 
-    monkeypatch.setattr(psutil, "cpu_freq", broken)
+    # ランナーによっては関数自体がない。欠如と呼び出し時の例外の両方を確かめる。
+    monkeypatch.delattr(psutil, "cpu_freq", raising=False)
+    assert host.cpu_mhz() is None
+    monkeypatch.setattr(psutil, "cpu_freq", broken, raising=False)
     assert host.cpu_mhz() is None
     from app.monitoring.collector import MetricsCollector
 
@@ -58,3 +61,28 @@ def test_the_terminal_uses_the_shell_of_the_os():
 
     assert TerminalConfig().shell == host.default_shell and Path(host.default_shell).exists()
     assert TerminalConfig(shell="/bin/sh").shell == "/bin/sh"
+
+
+def test_shell_idle_requires_a_live_shell_without_children(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.platforms.macos import MacPlatform
+
+    assert not HostPlatform().shell_idle(123)
+    shell = SimpleNamespace(children=lambda: [], is_running=lambda: True, status=lambda: psutil.STATUS_SLEEPING)
+    monkeypatch.setattr(psutil, "Process", lambda pid: shell)
+    mac = MacPlatform()
+    assert mac.shell_idle(123)
+    shell.children = lambda: [object()]
+    assert not mac.shell_idle(123)
+    shell.children = lambda: []
+    shell.status = lambda: psutil.STATUS_ZOMBIE
+    assert not mac.shell_idle(123)
+    shell.is_running = lambda: False
+    assert not mac.shell_idle(123)
+
+    def denied(pid):
+        raise psutil.AccessDenied(pid)
+
+    monkeypatch.setattr(psutil, "Process", denied)
+    assert not mac.shell_idle(123)

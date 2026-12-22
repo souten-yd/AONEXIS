@@ -94,6 +94,7 @@ def test_older_conversion_cannot_win(installed, monkeypatch):
 
 
 def test_reference_upload_requires_rights_and_keeps_other_settings(admin_client, installed, monkeypatch):
+    before = settings.load()
     async def convert(_binary, _verb, _sample, target, *_args):
         Path(target).write_bytes(b"GGUFvoice")
     monkeypatch.setattr(irodori_native, "_run", convert)
@@ -104,7 +105,7 @@ def test_reference_upload_requires_rights_and_keeps_other_settings(admin_client,
     assert send("false").status_code == 422
     assert not irodori_native.reference().exists()
     assert send("true").status_code == 200
-    assert settings.load()["tts"] == "supertonic-3"
+    assert settings.load() == before
     assert admin_client.delete(route, headers=CSRF_HEADERS).status_code == 200
     assert not irodori_native.reference().exists()
 

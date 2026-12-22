@@ -421,7 +421,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py", "models_mgmt/gateway.py", "models_mgmt/runtime_provider.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）。"
           "拒否の除去（要求の ablate）: 要求の ablate は Maya にだけ通す（gateway._route_ablate・内部の直結は MayaRuntimeProvider。ほかのランタイム・クラウドへは送らず落とす）。"
-          "対応するモデル（方向のファイルがあり系列が対応）では要求の指定、無ければモデルの既定（config の ablate.default。Models と PUT /features/maya-s/models/{alias}/ablate で切り替え・監査 maya-s.ablate_default）を必ず明示して載せる。対応しないモデルで入を求められたら 400。既定は切"),
+          "対応するモデル（方向のファイルがあり系列が対応）では要求の指定、無ければモデルの既定（config の ablate.default。Models と PUT /features/maya-s/models/{alias}/ablate で切り替え・監査 maya-s.ablate_default）を必ず明示して載せる。対応しないモデルで入を求められたら 400。既定は切。未取得の場合はモデル停止中の明示 ON に限り、公式の補助ファイルを取得・検証して登録する（モデル本体は取得しない）。"),
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
           _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
@@ -973,6 +973,10 @@ ROUTES: tuple[Route, ...] = (
           "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
+    Route("ext-assistant-github", "opencode", "github", "egress", "OpenCode・Nexarch の GitHub 連携（Git と gh）",
+          ("auth", "audit", "confidential", "no_secrets", "ssrf_guard"),
+          _o("integrations/opencode/provider.py", "commander/team_runner.py", "maintenance/cli_box.py", "maintenance/github_bridge.py"), "external",
+          "管理者が許可した箱だけに専用の Unix ソケットを接続する。GitHub の固定ホストへホスト側で認証し、リダイレクトは追わない。Nexarch は公開区分の書き込み担当だけ。"),
     Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
           _o("workflows/github_research.py"), "external"),
     Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索", ("confidential", "ssrf_guard"),
@@ -992,7 +996,7 @@ ROUTES: tuple[Route, ...] = (
           "取る前に HF の安全の印（/api/models/<repo>/revision/<rev>?securityStatus=true。同じ egress・同じ ensure_external_allowed）を見て、"
           "unsafe なら取らない。取った後・登録の前に security/malware_scan.gate（pickle の import・safetensors/GGUF のヘッダ・LFS の sha256・ClamAV があれば）を通し、"
           "危険なら隔離（.quarantine）して登録しない（2026-12-05・docs/design-malware-scan.md）。"
-          "各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査）"),
+          "各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査）。Maya の方向ファイルだけは設定画面の明示 ON で、同じ egress と外部接続の関門を通して固定 revision・公開ハッシュ・Maya の検査・malware_scan.gate を確認する。"),
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),

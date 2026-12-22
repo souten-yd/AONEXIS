@@ -6,7 +6,6 @@ import base64
 import io
 import json
 import os
-import platform
 import re
 import shutil
 import tarfile
@@ -17,13 +16,20 @@ from typing import BinaryIO
 
 from app.config import data_dir
 from app.jobs import service as jobs
+from app.platforms import host
 from app.security.offline import ensure_external_allowed
 from app.speech import irodori, supertonic
 from app.web_collector import egress
 
 ENGINE_ID = "irodori-cpu"
-VERSION = "0.1.5"
-PACKAGE = f"irodori-cpu-{VERSION}-linux-x64"
+
+
+def package_name(version: str) -> str:
+    return f"irodori-cpu-{version}-{host.irodori_target}"
+
+
+VERSION = "0.2.1" if host.apple_silicon else "0.1.5"
+PACKAGE = package_name(VERSION)
 MODEL = "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf"
 REVISION = "6b7f6db8ff613a2c176af66abca74abef3164246"
 MODEL_SIZE = 1647491296
@@ -44,6 +50,14 @@ KEYS = (
 )
 BINARY_SIZE = 2679168
 BINARY_HASH = "b323043f18ea3c92fe0ae5b43bca2103e38d91a3ef897c14a61db785fb4f8ead"
+if host.apple_silicon:
+    ARTIFACTS = {
+        f"{PACKAGE}.tar.gz": (732995, "acaa17ff7b387038c2a046bb5697cfb0b44c6e1517c6bfec42cbae7fd174b33d"),
+        "SHA256SUMS": (307, "5852616025dc2e4657ea5afe00d8f94e63000e783e364b43234b72d540a22a4a"),
+        "SHA256SUMS.sig": (411, "e8251798582e42244347687c8ac5bd259f706150d666c155f6b3c837c4d4fc8f"),
+    }
+    BINARY_SIZE = 1613768
+    BINARY_HASH = "83128ed06f08d4dae441ec6318b8c4a5450dc527d06a035c8402ef9e35c03ed9"
 VOICE_STAGE = ".voice-stage-"
 MAX_VOICE = 32 * 1024 * 1024
 MAX_PCM = 60 * 48000 * 2
@@ -97,11 +111,7 @@ def _clean_voice_stages() -> None:
 
 
 def _compatible() -> bool:
-    try:
-        return (platform.system() == "Linux" and platform.machine() == "x86_64"
-                and tuple(map(int, os.confstr("CS_GNU_LIBC_VERSION").split()[1].split("."))) >= (2, 34))
-    except (AttributeError, OSError, ValueError):
-        return False
+    return host.supports_irodori()
 
 
 def ready() -> bool:
@@ -121,7 +131,7 @@ def status() -> dict:
             "runtime": f"irodori-cpu {VERSION} · CPU", "model": MODEL, "language": "ja",
             "model_bytes": MODEL_SIZE, "storage": str(root()), "reference": reference().is_file(),
             "summary": "CPU だけで動く日本語 TTS。キャスト・WAV・マイク録音を使えます。",
-            "error": _error or ("" if _compatible() else "Linux x86-64（glibc 2.34 以降）が必要です")}
+            "error": _error or ("" if _compatible() else "Apple silicon の Mac または Linux x86-64（glibc 2.34 以降）が必要です")}
 
 
 def _env() -> dict:
@@ -193,7 +203,7 @@ async def verify_signature(stage: Path, sums: bytes) -> None:
 async def _prepare(job: jobs.Job) -> None:
     ensure_external_allowed("irodori-cpu")
     if not _compatible() or not shutil.which("ssh-keygen"):
-        raise RuntimeError("Linux x86-64（glibc 2.34 以降）と ssh-keygen が必要です")
+        raise RuntimeError("Apple silicon の Mac または Linux x86-64（glibc 2.34 以降）と ssh-keygen が必要です")
     r = root()
     r.mkdir(parents=True, exist_ok=True, mode=0o700)
     _clean_voice_stages()
@@ -395,7 +405,9 @@ def apply_pins() -> None:
         binary_size, binary_hash = int(data["binary_size"]), str(data["binary_hash"])
         if not (re.fullmatch(r"[0-9a-f]{64}", binary_hash) and artifacts and all(re.fullmatch(r"[0-9a-f]{64}", h) for _, h in artifacts.values())):
             return
-        VERSION, PACKAGE = version, f"irodori-cpu-{version}-linux-x64"
+        if f"{package_name(version)}.tar.gz" not in artifacts:
+            return
+        VERSION, PACKAGE = version, package_name(version)
         RELEASE = f"https://github.com/nyosegawa/irodori-cpu/releases/download/v{version}"
         ARTIFACTS, BINARY_SIZE, BINARY_HASH, BINARY_NAME = artifacts, binary_size, binary_hash, f"{ENGINE_ID}-{version}"
         model = data.get("model")

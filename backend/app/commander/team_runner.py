@@ -114,6 +114,18 @@ def _base_env(exe: str = "") -> dict[str, str]:
     return env
 
 
+def _github_allowed(context: dict | None) -> bool:
+    if not context or not context.get("team"):
+        return False
+    from app.commander import leader_mcp
+    from app.knowledge import access_gate
+
+    team = leader_mcp._read(str(context["team"]))  # noqa: SLF001
+    classification = team.get("data_class")
+    return bool(team and not team.get("local_only") and
+                access_gate.class_of_name(classification) == "public")
+
+
 def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False, extra_mcp: dict | None = None,
                      owner_user_id: int = 0, job_id: str = "", skill_ids: set[str] | None | bool = False,
                      use_context: dict | None = None, data_class: str = "",
@@ -145,6 +157,8 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
             job_id or f"team-{secrets.token_hex(4)}", endpoint, config_model,
             owner_user_id=owner_user_id or None, project_id=provider._managed_project_id(cwd), runtime=runtime,
             extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
+            allow_github=not readonly and bool(settings.get("github_box") or settings.get("github_cli"))
+            and _github_allowed(use_context),
             skill_context=use_context, data_class=data_class, egress_gate=egress_gate, usage="nexarch")  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
@@ -335,10 +349,15 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
     # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
     from app.maintenance import cli_box
+    from app.integrations.opencode import provider
 
     try:
         run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None,
                           skills=skills, skill_context=use_context)
+        if (tools_mcp and not readonly and not mcp and not tools_mcp.get("readonly")
+                and provider.get_settings().get("github_box") and not provider._confidential()
+                and provider._github_admin(int(tools_mcp["owner"])) and _github_allowed(use_context)):
+            run.github = True
         # 担い手・リーダーの成果物（画像など）は箱ごと消える前にチームの保管へ写す（読むだけの役・リーダーも。2026-12-05
         # 以前は書く役（tools_mcp あり・readonly でない）だけで、review・リーダーの絵は消えた）。保管は後の担い手の箱へ読むだけで見せる
         team_id, task_no = outputs_for if outputs_for else ((str(tools_mcp["team"]), int(tools_mcp["task"])) if tools_mcp else (None, 0))

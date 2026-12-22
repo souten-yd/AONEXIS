@@ -114,7 +114,7 @@ Settings
 │   │   ├─ チャットと記憶            /settings/usage       （前「AI アシスタント」。名前・圧縮・記憶）
 │   │   ├─ 調査                      /settings/research    （Deep Research の上限＋調べる量）
 │   │   ├─ 資料（Knowledge）         /settings/library     → Knowledge・Models へ
-│   │   ├─ 開発（OpenCode）          /settings/dev         （前「開発（作業場）」。中身はそのまま）
+│   │   ├─ 開発（OpenCode）          /settings/dev         （役割とモデル・開発ワークフロー・作業場）
 │   │   └─ AI チーム（Nexarch）      /settings/team        → Nexarch へ
 │   └─ 守りと費用（何を外へ出さないか・いくらまで）  /settings/guard
 └─ この PC の管理
@@ -130,7 +130,7 @@ Settings
 ```
 
 「→」は「いまの値を 1 行で見せ、押すと変える場所が開く」面（案内の行 `GuideRow`）。同じ値を 2 か所で編集させない
-（2026-11-29 の決まり）ので、Models・Knowledge・OpenCode・Nexarch が持つ設定の編集の部品は Settings に置かない。
+（2026-11-29 の決まり）ので、Models・Knowledge・Nexarch が持つ設定の編集の部品は Settings に置かない。
 
 ### 3.2 名前の新旧の対照表
 
@@ -208,7 +208,7 @@ Knowledge の画面（`feat/knowledge-ux-overhaul`）と Nexarch の画面（`do
 - U1. 資料（Knowledge）と AI チーム（Nexarch）の面は行き先だけ。Knowledge と Nexarch の作り直しが終わったら、既定の値（取り込みの品質・チームの既定）を Settings で編集できるようにするかを決める。行き先の URL も、作り直しの後の画面に合わせて細かくする（いまは `/knowledge`・`/commander` の先頭）。
 - U2. Models のタブの名前「Frontier」「Embed / Reranker」「TTS / ASR」は変えていない（Settings の案内では「クラウドの AI」「検索に使うモデル」「声のモデル」と呼ぶ）。Models 側の名前をそろえるかは別の作業。
 - U3. 画面の無い設定（Knowledge の `ingest/tuning`・Nexarch のトークンの上限）は、今回も画面を足していない。
-- U4. 開発（OpenCode）と OpenCode 設定の「開発ワークフロー」は、同じ値を 2 画面で編集できるまま（2026-11-29 の残した課題 C）。
+- U4. 解決（2026-12-23）。OpenCode 右上の設定とオプション機能の拡張スイッチを「開発（OpenCode）」に統合。役割と子エージェントはまとめて保存し、ワークフローは項目ごとに自動保存する。接続先は作業場のエキスパートで開く。
 - U5. クラウドの AI の鍵は、API キーの 1 か所で入れる形になっている（Frontier は案内）。RunPod の鍵は API キーと RunPod の面の両方で入れられる（同じ保存先）。
 - U6. 検索の目録は手で書く。画面の項目と目録のずれを見つける試験は無い（面の id が地図にあることだけ E2E で確かめる）。
 - U7. 「この PC の管理」「自分と端末」の中身は 2026-12-04 には変えていない。機能と拡張の長さ（2026-11-29 の残した課題 D）は 2026-12-20 に下の節で整理した。

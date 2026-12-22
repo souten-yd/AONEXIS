@@ -95,3 +95,28 @@ def test_per_request_speed_divides_by_generating_requests():
     assert abs(snap["tokens_per_second_single"] * 2 - snap["tokens_per_second"]) < 0.2
     live_stats.end(first)
     live_stats.end(second)
+
+
+def test_home_shows_generation_before_nonstream_reply(monkeypatch):
+    """2026-12-21: Maya-S が生成中なのに最初の応答まで Home が「読み込み中」になっていた。"""
+    import asyncio
+    from unittest.mock import AsyncMock
+    from app.models_mgmt import capacity, llama, llm_last_seen, local_llm, nodes, splash
+
+    monkeypatch.setattr(llama, "list_instances", lambda: [])
+    monkeypatch.setattr(llama, "list_endpoints", lambda _: [])
+    monkeypatch.setattr(splash, "endpoint", AsyncMock(return_value=None))
+    monkeypatch.setattr(nodes, "capacity_remote", lambda: [])
+    monkeypatch.setattr(llm_last_seen, "update", lambda _: None)
+    monkeypatch.setattr(local_llm, "llm_instances", lambda **_: [
+        {"alias": "test", "runtime": "maya-s", "loaded": True, "port": 9988}])
+    speeds = {"live": 31.1, "decode": 0, "prefill": 0}
+    monkeypatch.setattr(capacity, "_engine_context", AsyncMock(return_value=(4000, 131072, speeds)))
+    request = live_stats.begin(9988)
+    try:
+        row, = asyncio.run(capacity.snapshot())["endpoints"]
+        assert row["phase"] == "generate" and row["prefilling"] == 0 and row["tokens_per_second"] == 31.1
+        speeds["live"] = 0
+        assert asyncio.run(capacity.snapshot())["endpoints"][0]["phase"] == "prefill"
+    finally:
+        live_stats.end(request)

@@ -5,9 +5,8 @@
  * いまの値を 1 行で見せて、変える場所へ送る。API は既存の読み取りだけを使う。 */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useMeta } from "../../api/hooks";
 import { useAuth } from "../../stores";
-import { CLOUD_QUERY_KEY, getCloudState } from "../../api/cloudModels";
+import { CLOUD_QUERY_KEY, cloudCost, getCloudState } from "../../api/cloudModels";
 import { fetchNodes, nodesKey } from "../../api/inferenceNodes";
 import { fetchCommanderSettings } from "../../api/commander";
 import { knowledgeApi } from "../../api/knowledge";
@@ -93,7 +92,7 @@ export function CloudComputeGuide() {
         <SettingRows>
           {providers.filter((p) => p.configured || p.enabled).map((p) => (
             <GuideRow key={p.id} label={p.name} hint={p.enabled ? `使うモデル ${p.models.length} 個` : "鍵はありますが、使う設定は切です"}
-              value={p.enabled ? `今月 ${usd(p.spent_this_month_usd)}${p.monthly_budget_usd > 0 ? ` / 上限 ${usd(p.monthly_budget_usd)}` : ""}` : "切"}
+              value={p.enabled ? `今月 ${cloudCost(p.month, usd(p.spent_this_month_usd))}${p.monthly_budget_usd > 0 ? ` / 上限 ${usd(p.monthly_budget_usd)}` : ""}` : "切"}
               attention={p.enabled && p.monthly_budget_usd > 0 && p.spent_this_month_usd >= p.monthly_budget_usd ? "上限に達しました" : undefined}
               where="Models › Frontier" to="/models?tab=frontier" />
           ))}
@@ -142,10 +141,4 @@ export function TeamGuide() {
       </SettingRows>
     </SettingsCard>
   );
-}
-
-/** OpenCode の画面（機能が無効なら null）。 */
-export function useOpenCodePath(): string | null {
-  const { data: meta } = useMeta();
-  return meta?.enabled_features.includes("opencode-v2") ? "/opencode-v2" : null;
 }

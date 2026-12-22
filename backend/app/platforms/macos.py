@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import platform
 import plistlib
 import re
 import subprocess
@@ -56,6 +57,21 @@ BREW_FORMULAS = {"guacd": "guacamole-server"}
 
 class MacPlatform(HostPlatform):
     name = "macos"
+    apple_silicon = platform.machine() == "arm64"
+    irodori_target = "macos-arm64"
+
+    def shell_idle(self, pid: int) -> bool:
+        import psutil
+
+        try:
+            shell = psutil.Process(pid)
+            return not shell.children() and shell.is_running() and shell.status() != psutil.STATUS_ZOMBIE
+        except (psutil.Error, OSError):
+            return False
+
+    def supports_irodori(self) -> bool:
+        return self.apple_silicon
+
     has_login_services = True
     gpu_api = "metal"
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）

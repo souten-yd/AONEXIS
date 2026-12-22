@@ -520,7 +520,13 @@ export default function AssistantChat() {
             patchMsg((m) => ({ ...m, content: "", thinking: undefined, timeline: [], answeredBy: "code", agent: "build",
               autoHandoff: String(d.task ?? "") }));
           } else if (d.type === "steer") {
-            patchMsg((m) => ({ ...m, timeline: [...(m.timeline ?? []), { k: "n" as const, text: String(d.text ?? "") }] }));
+            flush();
+            const id = typeof d.id === "string" ? d.id : undefined;
+            patchMsg((m) => {
+              const timeline = m.timeline ?? [];
+              if (id && timeline.some((entry) => entry.k === "n" && entry.id === id)) return m;
+              return { ...m, timeline: [...timeline, { k: "n" as const, id, text: String(d.text ?? "") }] };
+            });
           } else if (d.type === "sources") patchMsg((m) => ({ ...m, kind: "sources", sources: d.sources }));
           else if (d.type === "plan") patchMsg((m) => ({ ...m, plan: d.plan }));
           else if (d.type === "compaction") patchMsg((m) => ({ ...m, compaction: d }));
@@ -1694,7 +1700,16 @@ export default function AssistantChat() {
     enabled: Boolean(convId),
     refetchInterval: (q) => (busy || (q.state.data?.items.length ?? 0) > 0 ? 1500 : false),
   });
-  const queueItems = convId ? queue?.items ?? [] : [];
+  // WebSocket の通知は送信 API の応答やキューの再取得より先に届くことがある。
+  // 待ち行列の古い応答が来ても、回答に載せた ID は二重に出さない。
+  const queueItems = useMemo(() => {
+    if (!convId || !queue?.items.length) return [];
+    const delivered = new Set<string>();
+    for (const m of messages) {
+      for (const seg of m.timeline ?? []) if (seg.k === "n" && seg.id) delivered.add(seg.id);
+    }
+    return queue.items.filter((item) => !delivered.has(item.id));
+  }, [convId, messages, queue?.items]);
   const [removedQueue, setRemovedQueue] = useState<{ ids: string[]; label: string } | null>(null);
   useEffect(() => {
     if (!removedQueue) return;
@@ -1718,8 +1733,20 @@ export default function AssistantChat() {
       setRemovedQueue({ ids: [id], label: "送信待ちを 1 件取り消しました" });
     }
   };
+  const sendingSteers = useRef(new Set<string>());
   const steerQueued = async (id: string) => {
-    if (await queueCall(`/${id}/steer`, { method: "POST" }, "今は伝えられませんでした")) show("作業中の OpenCode に伝えました");
+    if (sendingSteers.current.has(id)) return;
+    sendingSteers.current.add(id);
+    try {
+      if (await queueCall(`/${id}/steer`, { method: "POST" }, "今は伝えられませんでした")) {
+        qc.setQueryData<QueueState>(["chat-queue", convId], (old) => old && {
+          ...old, items: old.items.filter((item) => item.id !== id),
+        });
+        show("作業中の OpenCode に伝えました");
+      }
+    } finally {
+      sendingSteers.current.delete(id);
+    }
   };
   const clearQueued = async () => {
     const result = await queueCall<{ ids: string[] }>("", { method: "DELETE" }, "取り消せませんでした");

@@ -10,6 +10,41 @@
 - 段 2 に回したもの: 役割の表、時間帯・GPU の条件、最近の結果の 1 行、掲示板の書き出しと預け入れ、child_models（子エージェントのモデル）・node_only.via_nodes・chat_local・settle_auto の割り当てへの寄せ替え、OpenCode の子エージェントを見分ける名乗り（OpenCode v2 は provider 単位のヘッダのため、plugin の hook か第 2 の provider が要る。名乗り `subagent` を受ける口と用途は用意済み）、Mac の代理が報告すべき項目（ゲーム・配信の種類・待ちの数・GPU 温度・失敗の内訳・macOS の電源）。
 - Noesis 側の名乗り（`X-LLM-Usage: noesis`）は souten-yd/Noesis の PR #222。それまでは `X-LLM-Priority: background` を Noesis とみなす。
 - 検証: 模擬ノードの試験 17 件（`tests/test_usage_placement.py`）と node_only・ノード・ゲートウェイの既存試験が合格。route-verify 合格。E2E（320px・1280px）の画面を確認。実機（ゲーム PC・Mac mini・Noesis の実要求）は未確認。
+## 2026-12-23 [共通] OpenCode の設定を「機能ごとの AI → 開発（OpenCode）」へ統合
+- 右上の設定を撤去し、役割・子エージェント・開発ワークフロー・接続先を /settings/dev で編集できるようにした。隔離と自動レビューは各 1 か所。検索とオプション機能の設定リンクも移動先を開く。
+- 既定モデルの選択は Models、鍵は API キー、導入はオプション機能に残した。保存先と権限は従来通り。
+- Ubuntu の検証用インスタンスで対象 E2E 14 件（320px・1280px、OpenCode API は模擬）、ワークフローの pytest 16 件が通過。Settings 全般の 3 件は変更前の b7e4a3a5 でも失敗を確認。Mac 実機と本番反映は未確認。
+
+## 2026-12-22 [共通][Linux] OpenCode・Nexarch の GitHub 連携（feat/assistant-gh）
+- 管理者の OpenCode 設定で「GitHub 連携（箱の中継）」を許可すると、新しいセッションから Git と gh を使える。既定はオフ。既存のホスト用の許可からは引き継がない。
+- 箱には GitHub スキルと専用ソケットを渡す。認証はホストの gh に限定し、接続先を固定する。許可を取り消すと以後の通信を拒否する。Nexarch は公開区分の開いたチームの書き込み担当（OpenCode、Claude、Codex）が対象。
+- Ubuntu の Podman でクローン、PR 一覧、push の dry-run と権限取得を確認。Nexarch の Claude・Codex 用の箱でも API と Git 取得を確認した。モデルへの依頼を含む通し試験、Mac 実機、全体回帰、本番反映は未実施。手順と制約は docs/HANDOFF-opencode-dev-environment.md を参照。
+
+## 2026-12-22 [共通][Linux][Mac] ターミナルの復元と停止、公開前確認（PR #1212）
+- Vite の解決先を xterm 本体だけ同梱の CommonJS 版に変更。CSS の読み込みは従来通り。
+- 全履歴を置き換えるときは出力番号を初期化し、差分の再開時は維持する。
+- terminal-ime.spec.ts に配信用ビルドでの DECRQM 応答の試験を追加し、履歴の範囲外から戻った後も入力できることを確認する。
+- tmux の履歴再取得では折り返した画面の行とカーソル位置を戻す。取得処理をイベントループから外し、失敗・タイムアウト時も購読を解除する。
+- コマンド停止後のシェル待機を OS ごとに確認。公開前のアドオン検査は現行の配布仕様（Linux x86_64）を使い、実際の導入先と区別する。
+- 新規コマンド実行時にシェルの貼り付け準備を待ち、起動が遅いときに次の行が対話コマンドの入力に紛れ込む問題を修正。両 OS で初期化を遅らせて再現し、修正後に模擬入力の読み取りと完了を確認。
+- Ubuntu と Mac で関連 pytest 128 件、本番ビルド、隔離起動、初回と再接続の画面試験、release-check 8 項目に合格。全機能の回帰と実機 iPhone から Linux への直接接続は未検証。再取得中に出力が続くと行が重複する可能性がある。
+- 対象版 [ControlDeck_v0.449](https://github.com/souten-yd/AONEXIS/releases/tag/ControlDeck_v0.449) のマージ SHA は公開ノートに記載。Linux は本体の更新、Mac は deploy/macos/install.sh から適用。移行不要。復旧時は設定・データを退避し v0.448 のソースで同じ OS の手順を実行。
+
+## 2026-12-21 [共通] フロンティアの上限と使用量（fix/frontier-limits）
+- Home のローカル推論で、最初の応答が届く前でもエンジンが生成速度を報告していれば生成中と表示。短い回答の完了後に再開記録が残る競合を修正。中断記録の試験を分離し、表読み取り試験に有効な最小テンソルを使用。
+- 「今すぐ伝える」の送信待ちと回答の通知を同じ ID で照合し、通知の再受信と待ち行列の更新遅れで二重に表示しない。同文でも別の要望は残す。
+- OpenCode の会話で選択したモデルを統計に反映。外部モデルは提供元別のコンテキストと出力上限を解釈し、選択済みの値を保存。Claude Sonnet 5.5 の実際の一覧では 1,000,000 / 128,000。ローカルの 131,072 を外部モデルに流用しない。
+- 提供元ごとに今月の入出力、件数、費用未取得の件数と、応答で確認できた API 残量を表示。金額が返った分だけでアプリの予算を判定する。Claude Code と Codex は直近のコンテキストを利用率と別に表示する。
+
+## 2026-12-21 [共通][Linux][Mac] Models の音声と検索モデルを Apple silicon に対応（fix/mac-cpu-models）
+- Mac（arm64、macOS 14 以降・Python 3.12）の音声は Haas-ja 1.0 / 1.5、Parakeet TDT 0.6B v2、日英自動、irodori-cpu。音声認識用 wheel の SHA-256 を機種別に固定。irodori-cpu は署名と SHA-256 を照合し、更新にも Mac 用を使う。Linux の既定は従来どおり。
+- Mac の検索は CPU の ruri（Mac の int8 は元の順位と異なったので FP32、変換用 PyTorch は PyPI）と BGE-M3（導入済みの llama.cpp）。未対応の選択肢を省き、BGE の取得・登録の進み具合を表示する。既存の GGUF は再利用。
+- Linux の関連試験 108 件合格・2 件スキップ。機種ごとの候補とハッシュ、BGE の再利用の試験を追加。
+
+## 2026-12-21 [共通][Models] Anthropic のモデル一覧が HTTP 400 になる問題（fix/anthropic-model-list）
+- Frontier から Claude の一覧を取得する際に API の版指定が抜けていた。Anthropic の一覧だけ x-api-key と anthropic-version を送り、最大 1000 件を取得して display_name で検索できるようにした。他社の認証方式と推論経路は変更なし。
+- 同じ保存済みキーで一覧の取得が HTTP 400 から 200 になり、表示名付きで 13 件を確認。推論と本番の選択変更は行っていない。
+- 関連するバックエンド試験 60 件と Frontier の画面試験 8 件に合格。320px と 1280px でテスト用の一覧から選び、ID が保存されることを確認。別途、取得失敗時の ID 手入力も両幅で確認。
 
 ## 2026-12-21 [共通][Mac] Mac の常駐から Homebrew の道具を使い、導入の案内を OS に合わせる（feat/mac-homebrew-tools）
 - 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。
@@ -8355,8 +8390,8 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - Radiance・Sly は作者の無検閲版が既に載っており追加なし。Maya は別ブランチ（feat/maya-ablate）の扱いで触らない。
 - 試験: test_uncensored_catalog_rows_come_only_from_whitelisted_makers ほか既存の目録試験を更新。
 ## 2026-12-19 Maya の拒否の除去（ablate）の ON/OFF
-- Maya 1.2.x の `ablate`（方向のファイルを投影で除く）を ControlDeck から使えるようにした。既定は切。対応するのは、方向のファイルがあり系列が対応するモデル（DeepSeek・MiniMax・GLM・Inkling-2-Mini・Qwen4-35B-A3B）だけ。取得は Maya の setup が固定の版で行う（ControlDeck は取らない）。
-- モデルの既定: Models の個別設定に「拒否の除去」のスイッチ（`PUT /features/maya-s/models/{alias}/ablate`・config の `ablate.default`・監査 `maya-s.ablate_default`）。入のモデルは一覧に「拒否除去」の印。方向のファイルが無いモデルは押せず理由を出し、系列が対応しないモデルには出さない。
+- Maya 1.2.x の `ablate`（方向のファイルを投影で除く）を ControlDeck から使えるようにした。既定は切。対応するのは、方向のファイルがあり系列が対応するモデル（DeepSeek・MiniMax・GLM・Inkling-2-Mini・Qwen4-35B-A3B）だけ。取得は Maya の setup が行う（2026-12-21 から個別設定の明示 ON でも取得可能）。
+- モデルの既定: Models の個別設定に「拒否の除去」のスイッチ（`PUT /features/maya-s/models/{alias}/ablate`・config の `ablate.default`・監査 `maya-s.ablate_default`）。入のモデルは一覧に「拒否除去」の印。方向のファイルが無いモデルは、対応していれば明示 ON で自動取得する（2026-12-21）。系列が対応しないモデルには出さない。
 - 要求ごと: ゲートウェイ（`gateway._route_ablate`）と内部の直結（`MayaRuntimeProvider`）が、`ablate` を Maya にだけ通す（ほかのランタイム・クラウドへは落とす）。対応するモデルには要求の指定、無ければモデルの既定を明示して送る（エンジンの既定が古くても切り替えがすぐ効く）。対応しないモデルへの入は 400。AI チャットの設定に会話ごとの入／切（対応するモデルを選んだときだけ・押したときだけ `ablate` を送る）。
 - 会話ごとのスイッチは作らない（利用者「チャットごとの設定は不要」）。入／切は Models の個別設定（モデルの既定）だけ。既定は全部の処理（AI チャット・ワークフロー・特許など）に効く（利用者「全ての処理に適用して良い」）。API の要求の `ablate` は通す。
 - あわせて AI チャットの会話の設定パネルの行が中身より詰められて欄が重なっていたのを直した（`auto-rows-max`）。
@@ -8366,3 +8401,18 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 孤立した generating を締める見張り（起動時・60 秒おき・2 回続けて見えたものだけ）。再開の記録があれば chat_resume の自動再開へ渡す。OpenCode の会話の「作業中です」は Job が死んでいれば締めて送れる。WS 購読・Job の終わり（finally 相当）でも確定。checkpoint は締められた発言を生成中へ戻さない。
 - OpenCode の serve は回の途中・直近 120 秒に使われたものを版の違いで作り直さない。応答しないときも回の途中なら確かめ直す。run_turn は serve に届かなくなったら failed で終える。診断「孤立した生成中の発言」を追加。
 - 試験: test_chat_resume.py・test_opencode_chat_server.py。経緯・原因は docs/ISSUES.md。画面（frontend）は変更なし（WS が interrupted を返すため生成中の表示は終わる）。
+
+## 2026-12-21 Maya の方向ファイルを設定の ON で取得（修正案）
+- 個別設定のスイッチが未取得だけを理由に押せない問題に対応。Maya 自身の系列・チェックポイント別の目録を使い、停止中の明示 ON で補助ファイルだけを取得する。既存取得済みなら不要。固定 revision・公開ハッシュ・GGUF の検査・既存の安全性検査を通し、失敗時は設定を変更しない。稼働中のモデルは自動停止しない。
+- ファイルの本体・Maya の再 setup は不要。既定 OFF および対応しない系列での動作は維持。取得中の UI 表示と再試行を追加。
+- 試験を追加: test_maya_register.py と maya-ablate.spec.ts。実機・全体試験・Claude のレビューは未実施、取り込み前に必要。
+
+## 2026-12-21 Maya の方向ファイル自動取得: 検証の続き
+- 全体回帰で落ちた既存 test_board_scope_swarm.py は Node.js の探索と子プロセスの実行パスが違うことが原因。検出した実行ファイルを使う修正で 29 件合格（子プロセスの環境隔離は維持、本体の権限制御は変えない）。
+- Maya 1.2.35 のソースの probe を実行し、1214 と 1017 の配布先が区別されること、合成 GGUF の正しいモデル名を受け付け、異なるチェックポイント名を拒否することを確認。公式 1214 repo に 21 kB の補助ファイルが掲載されていることも確認（実際のネットワーク取得・実機は未検証）。
+- 本環境では api.github.com の DNS 解決ができず release-check は 8 件不合格。外部接続の安全性の関門を変えず、リリース保留。
+
+## 2026-12-21 [共通] #1211 Maya 方向ファイルの再取得と検証
+- ファイル欠落時の再取得で既存の強度（0 を含む）を保持。保存先のエラーは設定を変えずに利用者に伝える。キャッシュにも容量上限を適用。画面から未提供の会話設定への案内を削除。
+- Ubuntu の Maya 1.2.35 で 1214 用の公式ファイルを空の一時領域に取得し、再利用と本機の既存ファイルとの一致を確認（21,024 bytes、SHA-256 8fc102e92168faf0f72ec79012fe046d1ee4a31093f529302dc5efb5865f3f05）。本番設定と GPU の稼働状態は変更せず、生成への効果は未検証。
+- Maya・board・ルートの関連試験 162 件と release-check 全 8 項目に合格。画面試験は 320/1280px、明暗とエキスパート切入に拡張。データ移行不要。復旧は設定のバックアップと v0.447 を使用。

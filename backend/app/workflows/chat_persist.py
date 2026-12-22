@@ -76,6 +76,12 @@ async def _context_max(base_url: str, model: str) -> int | None:
     import httpx
     from app.http_tls import shared_ssl_context
 
+    if model.startswith("cloud:"):
+        from app.models_mgmt import cloud
+
+        pid, _, mid = model.removeprefix("cloud:").partition("/")
+        return cloud.context_length(pid, mid)
+
     from app.models_mgmt import llama
 
     try:
@@ -1788,6 +1794,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
             await check_code_owner()
+            from app.models_mgmt import cloud
+
+            selected = str(params.get("chat_model") or params.get("model") or "")
+            await cloud.prepare_context(selected, "opencode")
             server = await chat_server.ensure(project, job.owner_user_id)
             session_id, previous_project = await asyncio.to_thread(_last_code_session, project)
             # セッションは作った時の作業フォルダで動き続ける。フォルダを変えたら作り直す
@@ -1910,7 +1920,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                 "permission_mode": await asyncio.to_thread(chat_server.get_mode, server)})
             await asyncio.to_thread(checkpoint)
 
-            async def steer(text: str) -> None:
+            async def steer(text: str, item_id: str) -> None:
                 # 終わりかけの回へ送ると、次の実行の出力を画面で受け取れない
                 await check_code_owner()
                 if not await chat_server.session_is_active(server, session_id):
@@ -1921,9 +1931,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         "OpenCode が質問の答えを待っています。回答を止めて、あらためて送ってください")
                 await check_code_owner()
                 await chat_server.steer_turn(server, session_id, text)
-                timeline.append({"k": "n", "text": text})
-                job.log("steer", text=text)
-                await asyncio.to_thread(checkpoint)
+                timeline.append({"k": "n", "id": item_id, "text": text})
+                job.log("steer", text=text, item_id=item_id)
+                # 既に OpenCode が受理した。途中保存の失敗でキューから再送しない。
+                try:
+                    await asyncio.to_thread(checkpoint)
+                except Exception:
+                    logger.exception("途中で伝えた要望を保存できませんでした")
 
             async def record_changes() -> None:
                 """この回で変わったファイルを記録する。止めた回でも。失敗しても回答の保存は止めない。"""
@@ -2310,6 +2324,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.workflows import chat_compaction
 
     if mode != "code":
+        from app.models_mgmt import cloud
+
+        await cloud.prepare_context(model, "assistant")
         history, compacted = await chat_compaction.compact(
             history, base_url=base_url, model=model, output_reserve=max_output_tokens, provider=provider)
         if compacted is not None:
@@ -3508,19 +3525,24 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
         task.add_done_callback(_queue_tasks.discard)
         return result
 
-    job = jobs.create(
-        "chat.completion", f"{label}: {body.content[:40]}", run,
-        owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
-    )
-    job.chat_update_guard = guard.pop()
-    # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
-    db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
-    db.commit()
+    # 短い回答でも完了時の discard が保存を追い越さないよう、ジョブの登録前に書く。
     # 再起動で中断されたら、次の起動が続きから再開できるように、この回の送り方を残す（本文・秘密は残さない）
     from app.workflows import chat_resume
 
     await asyncio.to_thread(chat_resume.save_record, assistant_id, conv_id=conv_id, user_message_id=user_message_id,
                             owner_user_id=owner_user_id, body=body, resume=resume)
+    try:
+        job = jobs.create(
+            "chat.completion", f"{label}: {body.content[:40]}", run,
+            owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
+        )
+    except BaseException:
+        await asyncio.to_thread(chat_resume.discard, assistant_id)
+        raise
+    job.chat_update_guard = guard.pop()
+    # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
+    db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
+    db.commit()
     return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating"}
 
 
@@ -3732,7 +3754,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 elif ev.get("message") == "handoff":
                     await websocket.send_text(json.dumps({"type": "handoff", "task": ev.get("task", "")}, ensure_ascii=False))
                 elif ev.get("message") == "steer":
-                    await websocket.send_text(json.dumps({"type": "steer", "text": ev.get("text", "")}, ensure_ascii=False))
+                    await websocket.send_text(json.dumps({"type": "steer", "id": ev.get("item_id"), "text": ev.get("text", "")}, ensure_ascii=False))
             cursor = next_cursor
             if job.status not in ("queued", "running") and cursor >= job.event_sequence:
                 break

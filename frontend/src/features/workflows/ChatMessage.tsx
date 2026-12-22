@@ -34,6 +34,7 @@ const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
 
 /** トークン数の短縮表記（3214 → 3.2K）。 */
 function fmtTok(n: number): string {
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(3)}M`;
   if (n < 1000) return String(n);
   if (n < 10000) return `${(n / 1000).toFixed(1)}K`;
   return `${Math.round(n / 1000)}K`;
@@ -107,6 +108,10 @@ export function GenStatsBadge({ stats, busy }: {
           <span className="h-[6px] w-16 shrink-0 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-600 max-[420px]:w-10">
             <span className={`block h-full rounded-full transition-[width] duration-500 ${bar}`} style={{ width: `${pct}%` }} />
           </span>
+        </span>
+      ) : used !== null || stats.contextMax ? (
+        <span data-testid="gen-context" className="ml-auto shrink-0 pl-2 text-[11px]" title="コンテキスト使用量 / 上限（? は未取得）">
+          {used === null ? "?" : fmtTok(used)}/{stats.contextMax ? fmtTok(stats.contextMax) : "?"}
         </span>
       ) : stats.genTokens > 0 ? (
         <span data-testid="gen-context" className="ml-auto shrink-0 pl-2 text-[11px]">
