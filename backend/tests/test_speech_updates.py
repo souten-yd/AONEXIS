@@ -170,3 +170,58 @@ def test_api_check_view_and_run(admin_client, env, monkeypatch):
     assert admin_client.post("/api/v1/speech/updates/run-jobs", json={}, headers=CSRF_HEADERS).json() == {"job_id": "j1"}
     assert admin_client.get("/api/v1/speech/updates").status_code == 200
     assert "update" in admin_client.get("/api/v1/speech/engines").json()["engines"][0]
+
+
+def test_mac_does_not_offer_updates_that_must_fail(monkeypatch):
+    """目的: Mac で、評価に要るもの（ffmpeg・聞き比べの相手）や Mac 用の配布物が無い更新を「新しい版あり」にしないこと。
+    根拠: 自動更新は「新しい版あり」を毎日試し、失敗のたびに通知する。
+    対象: app/speech/updates.py の check_one
+    評価: 足りないものを 1 つずつ満たすと理由が変わり、そろうと更新できる。Linux は足りなくても今までどおり。"""
+    from app.platforms.linux import LinuxPlatform
+    from app.platforms.macos import MacPlatform
+    from app.speech import updates
+
+    found = {"current": "2.0.0", "latest": "2.0.1", "available": True, "bytes": 0, "note": "元の文"}
+    monkeypatch.setitem(updates._CHECKS, "asr-sherpa", lambda: dict(found))
+    tools: set[str] = set()
+    ready = {"haas": False, "irodori": False}
+    monkeypatch.setattr(updates.shutil, "which", lambda name: name if name in tools else None)
+    monkeypatch.setattr(updates.asr, "haas_ready", lambda: ready["haas"])
+    monkeypatch.setattr(updates.irodori_native, "ready", lambda: ready["irodori"])
+    component = updates.BY_ID["asr-sherpa"]
+
+    monkeypatch.setattr(updates, "host", LinuxPlatform())
+    assert updates.check_one(component) == {**found, "error": ""}
+
+    monkeypatch.setattr(updates, "host", MacPlatform())
+    def held() -> str:
+        row = updates.check_one(component)
+        assert row["error"] == ""
+        return "" if row["available"] else row["note"]
+
+    assert "Mac 用はまだありません" in held()
+    found["bytes"] = 1000
+    assert "brew install ffmpeg" in held()
+    tools.add("ffmpeg")
+    assert "Haas-ja" in held()
+    ready["haas"] = True
+    assert "irodori-cpu" in held()
+    ready["irodori"] = True
+    assert held() == ""
+
+
+def test_wheel_size_is_for_this_host(monkeypatch):
+    """目的: 更新の前に示す大きさと「Mac 用があるか」が、この OS の wheel で決まること。評価: Linux は x86-64、Mac は arm64 だけを見る。"""
+    from app.platforms.linux import LinuxPlatform
+    from app.platforms.macos import MacPlatform
+    from app.speech import engine_updates, updates
+
+    files = [{"filename": "p-1-cp312-cp312-manylinux2014_x86_64.whl", "size": 10}, {"filename": "p-1-cp312-cp312-win_amd64.whl", "size": 99},
+             {"filename": "p-1-cp312-cp312-macosx_11_0_x86_64.whl", "size": 50}, {"filename": "p-1-cp312-cp312-macosx_11_0_arm64.whl", "size": 20}]
+    monkeypatch.setattr(updates, "_get_json", lambda *_a: {"urls": files})
+    monkeypatch.setattr(engine_updates, "host", LinuxPlatform())
+    assert engine_updates.pypi_wheel_bytes("p", "1") == 10
+    monkeypatch.setattr(engine_updates, "host", MacPlatform())
+    assert engine_updates.pypi_wheel_bytes("p", "1") == 20
+    files.pop()
+    assert engine_updates.pypi_wheel_bytes("p", "1") == 0

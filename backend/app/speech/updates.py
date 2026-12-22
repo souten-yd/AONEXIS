@@ -35,6 +35,7 @@ from pathlib import Path
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
 from app.models_mgmt import successors
+from app.platforms import host
 from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, settings, supertonic
 from app.web_collector import egress, github_api
 from app.workflows import asr
@@ -260,10 +261,28 @@ def _settings_path() -> Path:
     return data_dir() / "updates" / "speech-auto.json"
 
 
+def _held(component_id: str, found: dict) -> str:
+    """Mac で、始めても必ず失敗する更新の理由。「新しい版あり」にせず、自動更新が毎日失敗して通知するのを防ぐ。"""
+    if host.name != "macos" or component_id not in ("asr-sherpa", "tts-irodori-cpu"):
+        return ""
+    if component_id == "asr-sherpa" and not found["bytes"]:
+        return f"{found['latest']} に Mac 用はまだありません"
+    if shutil.which("ffmpeg") is None:
+        return f"{found['latest']} があります。更新には ffmpeg が必要です（{host.install_command('ffmpeg')}）"
+    if not asr.haas_ready():
+        return f"{found['latest']} があります。更新の前の聞き比べに Haas-ja が必要です"
+    if component_id == "asr-sherpa" and not irodori_native.ready():
+        return f"{found['latest']} があります。更新の前の聞き比べに irodori-cpu が必要です"
+    return ""
+
+
 def check_one(component: Component) -> dict:
     """1 部品の確認（読むだけ）。失敗は例外にせず error に入れる（1 つの失敗で他の確認を止めない）。"""
     try:
-        return {**_CHECKS[component.id](), "error": ""}
+        found = _CHECKS[component.id]()
+        if found["available"] and (note := _held(component.id, found)):
+            found = {**found, "available": False, "note": note}
+        return {**found, "error": ""}
     except Exception as exc:  # noqa: BLE001 - どの失敗も画面に出す
         logger.warning("音声の更新の確認に失敗しました %s: %s", component.id, exc)
         return {"current": "", "latest": "", "available": False, "bytes": 0, "note": "", "error": str(exc)[:300]}

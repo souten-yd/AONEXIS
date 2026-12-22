@@ -62,6 +62,7 @@ BACKEND_LABELS = {
     "cuda": "CUDA（NVIDIA）",
     "metal": "Metal（この Mac）",
 }
+NO_HOST_BUILD = "この版に Mac 用はまだありません"
 ALIAS_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 # 投機デコードの種別。正はバイナリの --spec-type（detect_spec_types() が読む）で、
@@ -767,8 +768,14 @@ def _sync_endpoint_units(endpoint_id: str) -> None:
         sd.set_enabled(name, alias == auto_start_winner)
 
 
+def _usable(backend: str) -> bool:
+    """この OS で動く種類か。GPU の使い方が決まっている OS（Mac の Metal）では、ほかの OS 用の種類を扱わない。"""
+    return not host.gpu_api or backend == host.gpu_api
+
+
 def is_installed() -> bool:
-    return server_path().exists() and os.access(server_path(), os.X_OK)
+    return (server_path().exists() and os.access(server_path(), os.X_OK)
+            and (not host.gpu_api or _usable(str(get_config().get("backend") or host.gpu_api))))
 
 
 # ---- 環境検出 / バックエンド切り替え ----
@@ -890,7 +897,7 @@ def installed_backends(tag: str = "") -> list[str]:
     resolved = tag or current_tag()
     out = []
     for b in BACKEND_PATTERNS:
-        if _find_binary(_backend_root(b, resolved), "llama-server") is not None:
+        if _usable(b) and _find_binary(_backend_root(b, resolved), "llama-server") is not None:
             out.append(b)
     return out
 
@@ -1058,13 +1065,21 @@ async def available_update() -> dict:
     result["update_available"] = bool(
         installed and release["tag"] and _tag_sort_key(release["tag"]) > _tag_sort_key(installed)
     )
+    if host.gpu_api and _pick_asset(_classify_assets(release["assets"]), host.gpu_api) is None:
+        # 失敗ではない（自動更新で毎日通知しない）。Mac 用が付いた版が出るまで「更新あり」にしない
+        result["update_available"] = False
+        result["note"] = NO_HOST_BUILD
     return result
 
 
 async def _fetch_backend(job, backend: str, tag: str, assets: list[dict],
                          checksums: dict[str, str]) -> dict:
     """1 backend 分をダウンロード・検証・展開する（current は張り替えない）。"""
+    if not _usable(backend):
+        raise RuntimeError(f"{BACKEND_LABELS.get(backend, backend)} 版はこの機械では動きません")
     asset = _pick_asset(assets, backend)
+    if asset is None and host.gpu_api:
+        raise RuntimeError(f"{NO_HOST_BUILD}（{tag}）")
     if asset is None:
         available = sorted({a["backend"] for a in assets})
         raise RuntimeError(f"{tag} に {BACKEND_LABELS.get(backend, backend)} 版がありません（利用可能: {available}）")

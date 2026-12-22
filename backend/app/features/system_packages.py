@@ -16,7 +16,12 @@ from pathlib import Path
 import glob
 import shutil
 
-TESSDATA_GLOBS = ("/usr/share/tesseract-ocr/*/tessdata/jpn.traineddata", "/usr/share/tessdata/jpn.traineddata")
+from app.platforms import host
+
+TESSDATA_GLOBS = ("/usr/share/tesseract-ocr/*/tessdata/jpn.traineddata", "/usr/share/tessdata/jpn.traineddata",
+                  "/opt/homebrew/share/tessdata/jpn.traineddata")
+# apt と名前が違う Homebrew の部品（Mac）
+BREW_NAMES = {"poppler-utils": "poppler", "tesseract-ocr": "tesseract", "tesseract-ocr-jpn": "tesseract-lang"}
 
 FEATURES: dict[str, dict] = {
     "system-ocr": {
@@ -99,18 +104,24 @@ def fan_driver_command(board_vendor: str | None = None) -> str:
     return "sudo modprobe nct6775 && echo nct6775 | sudo tee /etc/modules-load.d/nct6775.conf"
 
 
+def _command(packages: list[str]) -> str:
+    if host.name == "macos":
+        return f"brew install {' '.join(BREW_NAMES.get(package, package) for package in packages)}"
+    return f"sudo apt install -y {' '.join(packages)}"
+
+
 def install_command(feature_id: str) -> str:
     """足りないパッケージだけの導入コマンド。揃っていれば空。"""
     missing = missing_packages(feature_id)
     module = FEATURES[feature_id].get("module")
     if module:
         return fan_driver_command() if missing else ""
-    return f"sudo apt install -y {' '.join(missing)}" if missing else ""
+    return _command(missing) if missing else ""
 
 
 def guide(feature_id: str) -> str:
     """道具が無いときのエラーに添える案内（機能と拡張の項目と、コピーできるコマンド）。"""
     if FEATURES[feature_id].get("module"):
         return f"設定 → 機能と拡張 → {FEATURES[feature_id]['name']}（{install_command(feature_id)}）"
-    command = install_command(feature_id) or f"sudo apt install -y {' '.join(FEATURES[feature_id]['packages'])}"
+    command = install_command(feature_id) or _command(list(FEATURES[feature_id]["packages"]))
     return f"設定 → 機能と拡張 → {FEATURES[feature_id]['name']} から導入してください（{command}）"

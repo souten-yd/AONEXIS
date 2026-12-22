@@ -15,8 +15,19 @@ import asyncio
 import subprocess
 import sys
 
+import pytest
+
 from app.features import package_updates, registry
 from tests.conftest import CSRF_HEADERS
+
+
+@pytest.fixture(autouse=True)
+def linux_host(monkeypatch):
+    """この機能は Linux 用（Mac では導入も更新も出さない: test_feature_host_support）。Mac で試験を流しても Linux として確かめる。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())
 
 
 def test_web_extract_is_a_pinned_python_library_in_the_search_category(monkeypatch, tmp_path):

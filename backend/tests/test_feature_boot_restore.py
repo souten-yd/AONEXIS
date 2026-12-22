@@ -10,6 +10,15 @@ from app.features import registry, release_bundle
 from tests.test_release_bundle_feature import bundle_bytes, prepare, spec
 
 
+@pytest.fixture(autouse=True)
+def linux_host(monkeypatch):
+    """この機能は Linux 用（Mac では導入も更新も出さない: test_feature_host_support）。Mac で試験を流しても Linux として確かめる。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())
+
+
 @pytest.fixture
 def installed(monkeypatch, tmp_path):
     prepare(monkeypatch, tmp_path, "1.2.3", bundle_bytes("1.2.3"))
