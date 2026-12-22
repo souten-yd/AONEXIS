@@ -60,6 +60,15 @@ class MacPlatform(HostPlatform):
     apple_silicon = platform.machine() == "arm64"
     irodori_target = "macos-arm64"
 
+    def shell_idle(self, pid: int) -> bool:
+        import psutil
+
+        try:
+            shell = psutil.Process(pid)
+            return not shell.children() and shell.is_running() and shell.status() != psutil.STATUS_ZOMBIE
+        except (psutil.Error, OSError):
+            return False
+
     def supports_irodori(self) -> bool:
         return self.apple_silicon
 

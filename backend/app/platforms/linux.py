@@ -25,6 +25,12 @@ def _libc():
 class LinuxPlatform(HostPlatform):
     name = "linux"
 
+    def shell_idle(self, pid: int) -> bool:
+        try:
+            return not (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_text().strip()
+        except OSError:
+            return False
+
     def supports_irodori(self) -> bool:
         try:
             return (platform.machine() == "x86_64"

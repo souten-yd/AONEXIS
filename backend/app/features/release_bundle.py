@@ -188,10 +188,16 @@ def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _select_release(spec: dict[str, Any], metadata: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    return _select_for_target(spec, metadata, host_platform())
+
+
+def _select_for_target(
+    spec: dict[str, Any], metadata: dict[str, Any], target: tuple[str, str],
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     version = str(metadata.get("tag_name") or "").removeprefix("v")
     if VERSION_RE.fullmatch(version) is None or metadata.get("draft") is True:
         raise ReleaseBundleError("release version is invalid or draft")
-    system, architecture = host_platform()
+    system, architecture = target
     name = str(spec["artifact_name"]).format(version=version, platform=system, arch=architecture)
     assets = {str(item.get("name")): item for item in metadata["assets"] if isinstance(item, dict)}
     artifact = assets.get(name)

@@ -184,3 +184,41 @@ def test_stop_sends_ctrl_c(admin_client, made):
     assert admin_client.post(f"/api/v1/terminals/run/{sid}/stop", headers=CSRF).status_code == 200
     got = _wait(admin_client, sid, lambda d: d["done"])
     assert got["exit_code"] == 130   # 止めたときは 130 で固定（止まり方は INT・TERM・KILL のどれか）
+
+
+@pytest.mark.parametrize("states", [("0|0", "0|4", "1|4"), ("|0", "|4", "|6", "|6")])
+def test_new_run_waits_until_shell_is_ready_for_multiline_paste(monkeypatch, states):
+    """初期化中のシェルに完了マーカーを先送りしない。旧 tmux のプロンプト判定も検査する。"""
+    from types import SimpleNamespace
+
+    from app.terminals import manager as mod
+
+    seen = []
+
+    def read(args):
+        assert args[:4] == ["display-message", "-p", "-t", "cdterm-0123abcd"]
+        seen.append(states[len(seen)])
+        return SimpleNamespace(stdout=seen[-1])
+
+    monkeypatch.setattr(mod, "tmux_available", lambda: True)
+    monkeypatch.setattr(manager, "_checked_tmux", read)
+    monkeypatch.setattr(manager, "pane_idle", lambda sid: True)
+    manager.wait_for_run_prompt("0123abcd")
+    assert seen == list(states)
+
+
+def test_new_run_never_pastes_on_prompt_timeout(admin_client, monkeypatch):
+    from app.terminals.manager import SessionStateError
+
+    def timeout(sid):
+        raise SessionStateError("not ready")
+
+    discarded = []
+    monkeypatch.setattr(manager, "create_session", lambda **kw: {"id": "0123abcd"})
+    monkeypatch.setattr(manager, "tag_session", lambda *a: None)
+    monkeypatch.setattr(manager, "wait_for_run_prompt", timeout)
+    monkeypatch.setattr(manager, "inject_input", lambda *a, **kw: pytest.fail("premature input"))
+    monkeypatch.setattr(manager, "kill_session", discarded.append)
+    result = admin_client.post("/api/v1/terminals/run", headers=CSRF, json={"command": "echo probe"})
+    assert result.status_code == 503
+    assert discarded == ["0123abcd"]
