@@ -395,3 +395,26 @@ def test_crawl_api_start_list_pages_cancel(admin_client, site, monkeypatch):
     assert admin_client.post(f"/api/v1/web-collector/crawls/{cid}/cancel", headers=CSRF_HEADERS).status_code == 200
     assert admin_client.get(f"/api/v1/web-collector/crawls/{cid}").json()["state"] == "cancelled"
     assert admin_client.post(f"/api/v1/web-collector/crawls/{cid}/resume", headers=CSRF_HEADERS).status_code == 409
+
+
+def test_crawl_api_really_creates_the_job(admin_client, site, monkeypatch):
+    """目的: 「巡回を始める」「再開」で Job が本当に作られること。
+    根拠: 2026-12-22 実機で、Job を別の thread から作っていて必ず 500 になっていた（上の試験は launch を差し替えていて気づけなかった）。"""
+    from tests.conftest import CSRF_HEADERS
+
+    ran = []
+
+    def factory(params):
+        async def run(job):
+            ran.append(params["crawl_id"])
+            return {}
+        return run
+
+    monkeypatch.setattr(crawl_run, "_factory", factory)
+    root, _ = site
+    r = admin_client.post("/api/v1/web-collector/crawls", json={"url": root, "max_pages": 1, "max_depth": 0}, headers=CSRF_HEADERS)
+    assert r.status_code == 201 and r.json()["job_id"], r.text
+    cid = r.json()["crawl_id"]
+    assert admin_client.post(f"/api/v1/web-collector/crawls/{cid}/resume", headers=CSRF_HEADERS).status_code in (200, 201), "再開"
+    assert ran and set(ran) == {cid}
+    admin_client.post(f"/api/v1/web-collector/crawls/{cid}/cancel", headers=CSRF_HEADERS)

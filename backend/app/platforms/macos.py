@@ -11,8 +11,12 @@ import os
 import platform
 import plistlib
 import re
+import shutil
+import signal
 import subprocess
+import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +55,8 @@ def _agent(name: str) -> tuple[str, str, Path]:
     return f"gui/{os.getuid()}", label, home / "Library" / "LaunchAgents" / f"{label}.plist"
 
 
-# 道具の名前と Homebrew の formula が違う物
-BREW_FORMULAS = {"guacd": "guacamole-server"}
+# Homebrew に無い道具（2026-12-22 に formulae.brew.sh で確認）
+NO_FORMULA = ("guacd",)
 
 
 class MacPlatform(HostPlatform):
@@ -78,7 +82,7 @@ class MacPlatform(HostPlatform):
     tool_dirs = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")   # Apple silicon と Intel の Homebrew
 
     def install_command(self, package: str) -> str:
-        return f"brew install {BREW_FORMULAS.get(package, package)}"
+        return "" if package in NO_FORMULA else f"brew install {package}"
 
     def memory(self) -> Memory | None:
         import psutil
@@ -136,17 +140,13 @@ class MacPlatform(HostPlatform):
         return data_dir() / "services"
 
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
-        from app.applications.systemd import user_unit_dir
-        from app.platforms.launchd_units import Units
-
         argv = ["service", *args]
         if not user:
             return subprocess.CompletedProcess(argv, 1, "", "macOS では機械全体の常駐は扱いません")
         if args[0] in ("start", "restart", "stop", "kill") and _isolated():
             return subprocess.CompletedProcess(argv, 1, "", "AONEXIS が隔離した環境で動いているため、起動・停止できません")
         try:
-            units = Units(user_unit_dir(), _agent("web")[2].parent)
-            return subprocess.CompletedProcess(argv, *units.command(*args))
+            return subprocess.CompletedProcess(argv, *self._units().command(*args))
         except (OSError, ValueError) as exc:
             return subprocess.CompletedProcess(argv, 1, "", str(exc))
 
@@ -191,3 +191,203 @@ class MacPlatform(HostPlatform):
             return False, "自動起動に登録されていません"
         code, out = _run("/bin/launchctl", "enable" if enabled else "disable", f"{domain}/{label}")
         return code == 0, "" if code == 0 else out.strip()
+
+    # ---- 管理と情報（System・Files・電源・診断） ----
+    has_systemd = False
+    folds_case = True                # APFS の既定。区別するドライブでも、断る範囲が広がるだけ
+    # 鍵束・ブラウザやメールの中身・ほかのアプリの保存領域（ログインの情報が入る）
+    private_paths = tuple(f"Library/{name}" for name in (
+        "Keychains", "Cookies", "Safari", "Mail", "Messages", "HTTPStorages", "WebKit", "IdentityServices", "Containers", "Group Containers",
+        "Application Support/Google", "Application Support/Chromium", "Application Support/BraveSoftware", "Application Support/Microsoft Edge",
+        "Application Support/Firefox", "Application Support/Arc", "Application Support/Vivaldi", "Application Support/com.operasoftware.Opera",
+        "Application Support/com.apple.TCC", "Application Support/Claude", "Application Support/Codex",
+        "Application Support/Code/User/globalStorage"))
+    browsers = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium")
+    needed_tools = ("tmux", "git", "pdftoppm")
+    immediate_power = False          # 停止を待たない再起動は管理者権限が要る
+
+    memory_needs_watch = True
+
+    def limit_memory(self, size: int) -> None:
+        """macOS は RLIMIT_AS を今の使用量（共有の領域だけで数百 GB）より下げられず、例外になる。"""
+
+    def write_protected(self, data: Path) -> list[Path]:
+        """ログインのときに動くもの・動いている AONEXIS 自身（install.sh の導入先は data の隣）。"""
+        from app.config import REPO_ROOT
+
+        home = Path.home()
+        return [home / "Library" / "LaunchAgents", home / ".zlogin", home / ".zlogout", REPO_ROOT,
+                *(data.parent / name for name in ("venv", "python", "tools", "bin", "run", "config"))]
+
+    def os_name(self) -> str:
+        return f"macOS {platform.mac_ver()[0]}"
+
+    def disk_usage(self, path: str) -> tuple[int, int, float]:
+        # 1 つのディスクを複数のボリュームで分け合うので、ボリュームの使用量ではなく、残りから逆算する（/ は OS の分しか数えない）
+        usage = shutil.disk_usage(path)
+        used = usage.total - usage.free
+        return usage.total, used, round(used / usage.total * 100, 1) if usage.total else 0.0
+
+    def disk_shown(self, mountpoint: str) -> bool:
+        return mountpoint == "/" or (mountpoint.startswith("/Volumes/") and mountpoint != "/Volumes/Recovery")     # ほかは OS の内側のボリューム
+
+    def disk_health(self, device: str) -> tuple[str, str] | None:
+        code, out = _run("/usr/sbin/diskutil", "info", "-plist", device, timeout=8)
+        try:
+            info = plistlib.loads(out.encode()) if code == 0 else {}
+        except (plistlib.InvalidFileException, ValueError):
+            info = {}
+        stores = [str(item.get("APFSPhysicalStore", "")) for item in info.get("APFSPhysicalStores", []) if isinstance(item, dict)]
+        disk = re.match(r"disk\d+", (stores or [str(info.get("ParentWholeDisk", ""))])[0])
+        if disk is None:
+            return None
+        return disk.group(0), {"Verified": "passed", "Failing": "failed"}.get(str(info.get("SMARTStatus")), "unknown")
+
+    def network_shown(self, name: str, ips: list[str]) -> bool:
+        return name != "lo0" and bool(ips)       # 使っていない口が 20 近くある
+
+    def rename_noreplace(self, source: str, destination: str) -> None:
+        libc = ctypes.CDLL(None, use_errno=True)
+        exclusive = 0x4                          # RENAME_EXCL
+        if libc.renamex_np(os.fsencode(source), os.fsencode(destination), ctypes.c_uint(exclusive)) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), destination)      # 同じ名前があれば FileExistsError になる
+
+    def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
+        """OS の「再起動」「システム終了」と同じ（開いているアプリに終了を頼む）。初回だけ、この Mac の画面で許可が要る。"""
+        if immediate:
+            return False, "Mac では、停止を待たない再起動・シャットダウンはできません"
+        code, out = _run("/usr/bin/osascript", "-e", f'tell application "System Events" to {"restart" if action == "reboot" else "shut down"}', timeout=15)
+        if code == 0:
+            return True, ""
+        return False, ("この Mac の画面で許可が要ります（システム設定 › プライバシーとセキュリティ › オートメーション で、System Events を入にする）"
+                       if code == -1 or "-1743" in out else out.strip())
+
+    def reload_web(self) -> tuple[bool, str]:
+        """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""
+        from app.maintenance import shutdown
+
+        if not any(pid == os.getpid() for pid, _, _ in self._agents()):
+            return False, "自動起動に登録されていないため、起動し直せません"
+
+        def stop() -> None:
+            shutdown.start_exit_guard(30 + shutdown.EXIT_GUARD_SECONDS, force=True)     # 終わりきらないと、起動し直されない
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        timer = threading.Timer(1.0, stop)
+        timer.daemon = True
+        timer.start()
+        return True, ""
+
+    @staticmethod
+    def _core_graphics() -> ctypes.CDLL:
+        lib = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        lib.CGMainDisplayID.restype = ctypes.c_uint32
+        lib.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
+        return lib
+
+    def screen_on(self) -> bool | None:
+        try:
+            lib = self._core_graphics()
+            screen = lib.CGMainDisplayID()
+            return None if not screen else not lib.CGDisplayIsAsleep(screen)
+        except (OSError, AttributeError):
+            return None
+
+    def set_screen(self, on: bool) -> tuple[bool, str]:
+        argv = ("/usr/bin/caffeinate", "-u", "-t", "2") if on else ("/usr/bin/pmset", "displaysleepnow")
+        code, out = _run(*argv, timeout=15)
+        return code == 0, "" if code == 0 else out.strip()
+
+    @staticmethod
+    def _units():
+        from app.applications.systemd import user_unit_dir
+        from app.platforms.launchd_units import Units
+
+        directory = user_unit_dir()
+        # 置き場を分けている試験では、自動起動の置き場も分ける（利用者の ~/Library/LaunchAgents に残さない）
+        return Units(directory, directory / "agents" if os.environ.get("CONTROL_DECK_USER_UNIT_DIR") else _agent("web")[2].parent)
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        if _isolated():
+            return False, "AONEXIS が隔離した環境で動いているため、予約できません"
+        return self._units().timer(name, argv, cwd, at)
+
+    def timer_cancel(self, name: str) -> None:
+        self._units().timer_cancel(name)
+
+    @staticmethod
+    def _agents() -> list[tuple[int | None, str, str]]:
+        """AONEXIS の登録の (pid, 前回の終了コード, 名前)。"""
+        code, out = _run("/bin/launchctl", "list")
+        rows = [line.split("\t") for line in out.splitlines()] if code == 0 else []
+        return [(int(row[0]) if row[0].isdigit() else None, row[1], row[2]) for row in rows
+                if len(row) == 3 and row[2].startswith("com.controldeck.")]
+
+    def service_pids(self) -> dict[int, str]:
+        import psutil
+
+        names = {pid: (re.sub(r"^com\.controldeck\.unit\.[0-9a-f]+\.", "", label) if label.startswith("com.controldeck.unit.")
+                       else label.replace("com.controldeck.", "control-deck-", 1)) + ".service"
+                 for pid, _, label in self._agents() if pid is not None}
+        parents = psutil._ppid_map() if names else {}
+        for start in parents:
+            seen, pid = [], start
+            while pid and pid not in names and pid not in seen:
+                seen.append(pid)
+                pid = parents.get(pid, 0)
+            if pid in names:
+                names.update(dict.fromkeys(seen, names[pid]))
+        return names
+
+    def process_table(self) -> dict[tuple[int, int], dict[str, Any]] | None:
+        """ほかの利用者のプロセスは読めないので、自分のものだけ。プロセスごとの読み書きの量は出ない。"""
+        import psutil
+
+        units, clock, table = self.service_pids(), os.sysconf("SC_CLK_TCK"), {}
+        for proc in psutil.process_iter():
+            try:
+                with proc.oneshot():
+                    cpu = proc.cpu_times()
+                    table[(proc.pid, int(proc.create_time()))] = {
+                        "comm": proc.name(), "ticks": (cpu.user + cpu.system) * clock, "rss": proc.memory_info().rss, "rd": None, "wr": None,
+                        "unit": units.get(proc.pid, "")}
+            except (psutil.Error, OSError):
+                continue
+        return table
+
+    def run_confined(self, argv: list[str], timeout: float) -> int | None:
+        """書き込みと、管理者になる実行（setuid）は sandbox-exec が断る。使いすぎ（256MB・64 プロセス）は見張って止める。"""
+        import psutil
+
+        profile = '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null"))'
+        proc = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", profile, *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, cwd="/", env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}, start_new_session=True)
+        until = time.monotonic() + timeout
+        try:
+            while True:
+                try:
+                    return proc.wait(0.1)
+                except subprocess.TimeoutExpired:
+                    pass
+                if time.monotonic() > until:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                try:
+                    top = psutil.Process(proc.pid)
+                    family = [top, *top.children(recursive=True)]
+                except psutil.Error:
+                    continue
+                if len(family) > 64 or sum(self.rss(item.pid) for item in family) > 256 * 2**20:
+                    return 137
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)      # 残した子も終わらせる
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.wait()
+
+    def failed_services(self) -> list[str] | None:
+        units = self._units()
+        failed = [path.stem for path in sorted(units.directory.glob("cdapp-*.service")) if units.show(path.name)["ActiveState"] == "failed"]
+        return failed + [label for pid, status, label in self._agents()
+                         if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]

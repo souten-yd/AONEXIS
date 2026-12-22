@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useAppAction, useApps, useDeleteApp } from "../api/hooks";
+import { useAppAction, useApps, useDeleteApp, useIsMac } from "../api/hooks";
 import { useAuth, useToasts } from "../stores";
 import { formatBytes, formatUptime } from "../lib/format";
 import {
@@ -45,6 +45,7 @@ export default function AppsPage() {
   // SearXNG等のインフラアプリはサーバー側が全自動管理するため、操作対象として表示しない
   const apps = allApps?.filter((app) => !app.system_managed);
   const [params, setParams] = useSearchParams();
+  const mac = useIsMac();
   const [detail, setDetail] = useState<ManagedApp | null>(null);
   const [editing, setEditing] = useState<ManagedApp | null>(null);
   const [deleting, setDeleting] = useState<ManagedApp | null>(null);
@@ -244,7 +245,7 @@ export default function AppsPage() {
       {deleting && (
         <ConfirmDialog
           title={`「${deleting.name}」を削除しますか？`}
-          message="登録と systemd ユニットが削除されます。実行中の場合は停止されます。この操作は取り消せません。"
+          message={`登録と${mac ? "自動起動の設定" : " systemd ユニット"}が削除されます。実行中の場合は停止されます。この操作は取り消せません。`}
           confirmLabel="削除する"
           busy={deleteApp.isPending}
           onConfirm={() =>

@@ -28,5 +28,5 @@ def test_linux_and_unknown_hosts_leave_path_alone():
 
 def test_install_hint_matches_the_os():
     assert MacPlatform().install_command("tmux") == "brew install tmux"
-    assert MacPlatform().install_command("guacd") == "brew install guacamole-server"
+    assert MacPlatform().install_command("guacd") == ""      # Homebrew に無い。動かない命令を案内しない
     assert LinuxPlatform().install_command("tmux") == "sudo apt install tmux"

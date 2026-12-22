@@ -108,6 +108,8 @@ def collect(
     scope_id: str | None = None,
 ) -> tuple[float | None, int | None]:
     """(GPU %, VRAM bytes)を返す。GPU clientがなければ0、未公開項目はNone。"""
+    if not proc_root.is_dir():
+        return None, None
     now = time.monotonic() if sampled_at is None else sampled_at
     clients: dict[str, GpuClientSample] = {}
     for pid in sorted(pid for pid in pids if pid > 0):

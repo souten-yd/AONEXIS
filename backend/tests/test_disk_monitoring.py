@@ -91,9 +91,11 @@ def test_physical_block_device_rejects_non_device_path():
 
 def test_disk_api_returns_extended_telemetry(admin_client, monkeypatch):
     from app.monitoring import disks, router
+    from app.platforms.linux import LinuxPlatform
 
     partition = SimpleNamespace(device="/dev/test1", mountpoint="/data", fstype="ext4")
     usage = SimpleNamespace(total=1000, used=250, percent=25.0)
+    monkeypatch.setattr(router, "host", LinuxPlatform())
     monkeypatch.setattr(router.psutil, "disk_partitions", lambda all: [partition])
     monkeypatch.setattr(router.psutil, "disk_usage", lambda _mountpoint: usage)
     monkeypatch.setattr(router.psutil, "cpu_times_percent", lambda interval: SimpleNamespace(iowait=1.25))

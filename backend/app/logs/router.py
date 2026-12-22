@@ -12,6 +12,7 @@ from app.applications import service as apps
 from app.database import SessionLocal, get_db
 from app.logs import service as logs
 from app.models import ManagedApplication, User
+from app.platforms import host
 from app.security.crypto import is_secret_key
 from app.security.deps import authenticate_websocket, require_permission
 
@@ -61,7 +62,7 @@ def log_sources(
         {"id": "stdout", "label": "stdout", "kind": "file", "deletable": True},
         {"id": "stderr", "label": "stderr", "kind": "file", "deletable": True},
     ]
-    if app.systemd_unit_name:
+    if app.systemd_unit_name and host.has_systemd:
         result.append({"id": "journal", "label": "systemd journal", "kind": "journal", "deletable": False})
     for index, configured in enumerate(apps.get_log_files(app)):
         result.append({"id": f"file:{index}", "label": Path(configured).name, "kind": "file", "deletable": True})

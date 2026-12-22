@@ -175,6 +175,8 @@ export interface Meta {
   metric_refresh_seconds: number;
   enabled_features: string[];
   plugin_navigation: PluginNavigation[];
+  /** サーバーの OS（ログイン後だけ）。仕組みの無い項目を出さないために使う。 */
+  os?: "linux" | "macos" | string;
 }
 
 export interface PluginNavigation {

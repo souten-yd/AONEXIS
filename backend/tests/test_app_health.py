@@ -112,12 +112,14 @@ def test_failed_health_marks_running_app_degraded(monkeypatch):
 def test_allowed_command_health_uses_fixed_systemd_unit_and_hides_output(monkeypatch):
     from app.applications import health
     from app.config import HealthCommandDefinition
+    from app.platforms.linux import LinuxPlatform
     from app.schemas.apps import HealthCheckConfig
 
     definition = HealthCommandDefinition(label="Fixed self-check", argv=["/usr/bin/true", "--fixed"])
     monkeypatch.setattr(health, "get_config", lambda: SimpleNamespace(
         applications=SimpleNamespace(health_commands={"self-check": definition}),
     ))
+    monkeypatch.setattr(health, "host", LinuxPlatform())
     monkeypatch.setattr(health.shutil, "which", lambda name: f"/usr/bin/{name}")
     calls: list[tuple[list[str], dict]] = []
 

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import platform
 import signal
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -124,3 +126,116 @@ class HostPlatform:
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         """常駐の操作（引数は systemctl と同じ。user=False は機械全体の常駐）。管理の仕組みが無ければ失敗の結果を返し、例外にしない。"""
         return subprocess.CompletedProcess(["service", *args], 1, "", f"{self.name} では常駐の操作に未対応です")
+
+    # ---- 管理と情報（System・Files・電源・診断） ----
+    has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か
+    folds_case = False                       # 大文字と小文字を同じ名前とみなすファイルシステムか
+    private_paths: tuple[str, ...] = ()      # Files で読み書きとも断る場所（ホームからの相対。共通の一覧に足す分）
+    browsers: tuple[str, ...] = ()           # PATH に無いブラウザの実行ファイル
+    needed_tools: tuple[str, ...] = ("tmux", "podman", "journalctl", "git", "pdftoppm")   # 自己診断で有無を見る道具
+    immediate_power = True                   # サービスの停止を待たない再起動・シャットダウンができるか
+
+    def os_name(self) -> str:
+        """画面に出す OS の名前。"""
+        return platform.platform()
+
+    def write_protected(self, data: Path) -> list[Path]:
+        """Files で書き込みだけ断る場所（共通の一覧に足す分。data は ControlDeck のデータの場所）。"""
+        return []
+
+    def disk_usage(self, path: str) -> tuple[int, int, float]:
+        """(総量, 使用量, 使用率 %)。"""
+        import psutil
+
+        usage = psutil.disk_usage(path)
+        return usage.total, usage.used, usage.percent
+
+    def disk_shown(self, mountpoint: str) -> bool:
+        """画面のディスクの一覧に出すか。"""
+        return True
+
+    def disk_health(self, device: str) -> tuple[str, str] | None:
+        """(物理ディスクの名前, SMART の状態 passed / failed / unknown)。OS の専用の口が無ければ None。"""
+        return None
+
+    def network_shown(self, name: str, ips: list[str]) -> bool:
+        """画面のネットワークの一覧に出すか。"""
+        return name != "lo"
+
+    def rename_noreplace(self, source: str, destination: str) -> None:
+        """上書きせずに名前を変える（同じ名前があれば FileExistsError）。仕組みが無ければ NotImplementedError。"""
+        raise NotImplementedError
+
+    def fd_path(self, fd: int) -> str:
+        """子プロセスへ渡した fd を、ファイルの名前として指すパス。"""
+        return f"/dev/fd/{fd}"
+
+    def pids_with_argument(self, text: str) -> list[int]:
+        """起動の引数に text を含むプロセス。"""
+        import psutil
+
+        found = []
+        for proc in psutil.process_iter():
+            try:
+                if any(text in item for item in proc.cmdline()):
+                    found.append(proc.pid)
+            except (psutil.Error, OSError):
+                continue
+        return found
+
+    def rss(self, pid: int) -> int:
+        """プロセスが使っている RAM（バイト）。読めなければ 0。"""
+        import psutil
+
+        try:
+            return psutil.Process(pid).memory_info().rss
+        except (psutil.Error, OSError):
+            return 0
+
+    memory_needs_watch = False               # limit_memory が効かず、親が rss を見張って止める OS か
+
+    def limit_memory(self, size: int) -> None:
+        """子プロセスの中で呼び、使えるメモリの上限を付ける。"""
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (size, size))
+
+    def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
+        """機械の再起動（reboot）・シャットダウン（shutdown）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def reload_web(self) -> tuple[bool, str]:
+        """応答を返したあとに AONEXIS 自身を起動し直す。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def screen_on(self) -> bool | None:
+        """この機械の画面が点いているか。分からなければ None。"""
+        return None
+
+    def set_screen(self, on: bool) -> tuple[bool, str]:
+        """画面だけを点ける・消す（アプリは止めない）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        """決めた時刻に 1 回だけ動かす予約。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def timer_cancel(self, name: str) -> None:
+        """timer の予約を消す（無ければ何もしない）。"""
+
+    def failed_services(self) -> list[str] | None:
+        """異常終了したままの常駐。調べられなければ None。"""
+        return None
+
+    def service_pids(self) -> dict[int, str]:
+        """AONEXIS の常駐と、その子孫の {pid: 名前}（Linux の unit の名前に揃える）。cgroup で引ける OS では使わない（空）。"""
+        return {}
+
+    def process_table(self) -> dict[tuple[int, int], dict[str, Any]] | None:
+        """負荷の記録に使うプロセスの一覧（procstats.ProcessSampler._scan と同じ形に、unit を足したもの）。/proc で読む OS では None。"""
+        return None
+
+    def run_confined(self, argv: list[str], timeout: float) -> int | None:
+        """状態の確認の命令を、書き込めない囲いの中で 1 回動かし、終了コードを返す（時間切れは TimeoutExpired）。
+        None は、呼び出し側が systemd で囲う OS。"""
+        return None

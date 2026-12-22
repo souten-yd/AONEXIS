@@ -1,7 +1,7 @@
 """systemd のユニットの指示書を、そのまま macOS の常駐（launchd）として動かす。
 
 機能の側（アプリ・llama.cpp）は Linux と同じ指示書を書き、同じ語で操作する。ここは読み替えだけをする。
-扱うのは ControlDeck が書いた .service（利用者の常駐）だけで、timer と機械全体の常駐は扱わない。
+扱うのは ControlDeck が書いた .service（利用者の常駐）と、決めた時刻に 1 回だけ動く予約（timer）。機械全体の常駐は扱わない。
 
 - 指示書・plist・状態は ControlDeck のデータの中に置く。~/Library/LaunchAgents に置くのは、自動起動を入にしたものの plist だけ（切にすると消える）。
 - 名前には置き場所の印を入れる。同じ Mac で 2 つの写しや試験が動いても、互いの常駐に触れない。
@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 _NAME = re.compile(r"cdapp-[A-Za-z0-9@_.-]+\.service")
@@ -181,6 +182,27 @@ class Units:
     def forget_failure(self, name: str) -> None:
         for item in ("starts", "failed"):
             (self._state(name) / item).unlink(missing_ok=True)
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        """決めた時刻に 1 回動く予約。ログインし直しても残るよう、自動起動の置き場にも置く（年は指定できないので、動いた側が消す）。"""
+        self.timer_cancel(name)
+        local = at.astimezone()
+        env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "CONTROL_DECK_CONFIG") if key in os.environ}
+        self.agents.mkdir(parents=True, exist_ok=True)
+        agent = self._agent(name)
+        agent.write_bytes(plistlib.dumps({
+            "Label": self.label(name), "ProgramArguments": argv, "WorkingDirectory": cwd, "EnvironmentVariables": env,
+            "StartCalendarInterval": {"Month": local.month, "Day": local.day, "Hour": local.hour, "Minute": local.minute}}))
+        agent.chmod(0o600)
+        code, out = self._launchctl("bootstrap", self.domain, str(agent))
+        if code != 0:
+            agent.unlink(missing_ok=True)
+        return code == 0, "" if code == 0 else f"予約できません: {out}"
+
+    def timer_cancel(self, name: str) -> None:
+        self._agent(name).unlink(missing_ok=True)
+        if self._print(name) is not None:
+            self._launchctl("bootout", f"{self.domain}/{self.label(name)}")       # 動いている予約から呼ぶと、ここで自分も終わる
 
     def show(self, name: str) -> dict[str, str]:
         out = self._print(name)

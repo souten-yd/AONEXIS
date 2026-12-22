@@ -63,7 +63,7 @@ def status(
     except (json.JSONDecodeError, TypeError):
         params = {}
     recovery_hint = None
-    if self_connection is not None and not self_available:
+    if self_connection is not None and not self_available and platform_host.has_systemd:
         recovery_hint = (
             "sudo systemctl start xrdp"
             if self_connection.protocol == "rdp" and params.get("security", "any") == "any"

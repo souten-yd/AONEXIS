@@ -5,6 +5,7 @@ import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/mot
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
 import { api } from "../api/client";
+import { useIsMac } from "../api/hooks";
 import { writeClipboard } from "../lib/clipboard";
 import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHistoryMinutes } from "../lib/homeHistory";
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
@@ -136,7 +137,8 @@ function SettingsLayout() {
   const location = useLocation();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can));
+  const mac = useIsMac();
+  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && !(mac && def.id === "gpu"));   // Mac には調整できる GPU・ファンが無い
   // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
   // 2026-12-20: 拡張機能・スキルは「機能と拡張」の中の面になった。前の ?tab=… もその面を開く。
   const oldTab = section === "features" ? searchParams.get("tab") : null;
@@ -343,6 +345,7 @@ function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit
 function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
+  const mac = useIsMac();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
     case "companion": return <CompanionSettings />;
@@ -359,7 +362,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
       <RelatedLinks items={[
         { label: "GPU をアドオンへ譲る・モデルの自動停止", where: "Models › LLM 共通設定", to: "/models?settings=1" },
-        ...(can("settings.manage") || can("workflows.edit") ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
+        ...(!mac && (can("settings.manage") || can("workflows.edit")) ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
       ]} />
     </>;
     case "extensions": return <ExtensionsSection />;
@@ -421,8 +424,9 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "guard": return <GuardSettings />;
 
     // GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリの 2 つの面（2026-11-29）。
-    case "gpu": return <GpuSettings />;
-    case "hardware": return <>
+    case "gpu":
+    case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
+      return id === "gpu" ? <GpuSettings /> : <>
       <FanControlSettings />
       {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
       <CpuFanSettings />

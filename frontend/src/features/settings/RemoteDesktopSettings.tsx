@@ -5,6 +5,7 @@
  * ここは切り替えと、補助の更新が要るときの表示だけ。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { useIsMac } from "../../api/hooks";
 import { useToasts } from "../../stores";
 
 interface RemoteDesktopState {
@@ -14,6 +15,7 @@ interface RemoteDesktopState {
 
 export function RemoteDesktopSettings() {
   const qc = useQueryClient();
+  const mac = useIsMac();
   const show = useToasts((s) => s.show);
   const { data } = useQuery({ queryKey: ["remote-desktop-settings"], queryFn: () => api<RemoteDesktopState>("/settings/remote-desktop") });
   const save = useMutation({
@@ -35,8 +37,9 @@ export function RemoteDesktopSettings() {
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">リモートデスクトップ</h2>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+            {mac ? "オフにすると、AONEXIS のリモートの画面と接続が使えなくなります。macOS の「画面共有」の設定は変えません。" : <>
             オフにすると、この PC のリモートデスクトップのサーバー（xrdp）を止め、起動時にも立ち上げません。
-            AONEXIS のリモートの画面と接続も使えなくなります。
+            AONEXIS のリモートの画面と接続も使えなくなります。</>}
           </p>
         </div>
         <button type="button" role="switch" aria-checked={enabled} aria-label="リモートデスクトップを有効にする"
