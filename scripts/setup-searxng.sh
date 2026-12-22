@@ -24,6 +24,13 @@ info() { echo -e "\033[36m[searxng]\033[0m $*"; }
 die()  { echo -e "\033[31m[searxng] エラー:\033[0m $*" >&2; exit 1; }
 
 command -v git >/dev/null || die "git が必要です"
+# AONEXIS の Python。Linux はリポジトリの .venv、Mac は導入先の venv（リポジトリの隣）
+DECK_PY="$REPO_ROOT/.venv/bin/python"
+[ -x "$DECK_PY" ] || DECK_PY="$REPO_ROOT/../venv/bin/python"
+# OS の python3 が古い（macOS は 3.9）か無いときは、AONEXIS の Python で専用の venv を作る
+if [ -x "$DECK_PY" ] && ! "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+  PYTHON_BIN="$DECK_PY"
+fi
 "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
   || die "Python 3.10 以上が必要です"
 
@@ -88,10 +95,10 @@ chmod +x "$RUN"
 [ "${1:-}" = "update" ] && { info "更新のみ完了しました"; exit 0; }
 
 # ---- 5. AONEXIS 管理アプリとして登録（冪等 upsert） ----
-if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+if [ -x "$DECK_PY" ]; then
   info "AONEXIS の管理アプリとして登録します"
   cd "$REPO_ROOT/backend"
-  RUN_SH="$RUN" SRC_DIR="$SRC" WEB_PORT="$PORT" "$REPO_ROOT/.venv/bin/python" - <<'PY'
+  RUN_SH="$RUN" SRC_DIR="$SRC" WEB_PORT="$PORT" "$DECK_PY" - <<'PY'
 import os
 
 from app.applications import systemd as sd

@@ -132,10 +132,10 @@ def require_local_model(model: str) -> None:
 
 def pick_loaded_model() -> str:
     """いま載っているローカルの LLM の alias。載っていなければ NoModelLoaded（載せ替えは起こさない）。"""
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, splash
 
     try:
-        instances = local_llm.llm_instances()
+        instances = local_llm.llm_instances() + [item for item in [splash.model()] if item]      # Splash は Mac だけ（ほかの OS では None）
     except Exception as exc:  # noqa: BLE001 - 登録が読めないときは「載っていない」と同じに扱う
         raise NoModelLoaded(f"モデルの一覧を読めません: {type(exc).__name__}") from exc
     for item in instances:

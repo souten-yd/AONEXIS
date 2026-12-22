@@ -72,7 +72,7 @@ function DeviceDetail({ id }: { id: string }) {
 }
 
 interface UsbPort { port: string; serial: string; busy: boolean; device?: Device }
-interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
+interface UsbStatus { ports: UsbPort[]; supported?: boolean; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
 interface UsbResult { message: string; secondary_supported?: boolean; launcher: string; test: { ok?: number }; device: Device }
 
 /** USB でつないだ M5 の機器（ランチャー入り）へ、預けた Wi-Fi・住所・鍵をまとめて書き込む（管理者だけ。番号も機器の設定ページも要らない）。 */
@@ -155,7 +155,7 @@ function UsbSetup() {
             onChange={(e) => setName(e.target.value)} data-usb-name /></label>
       </details>
       {ports.length === 0 ? (
-        <p className="mt-2 text-xs text-zinc-500">USB の M5 の機器は見つかりません（つなぐと数秒で出ます）</p>
+        <p className="mt-2 text-xs text-zinc-500">{status.data.supported === false ? "この機械では USB から登録できません（番号で登録してください）" : "USB の M5 の機器は見つかりません（つなぐと数秒で出ます）"}</p>
       ) : (
         <ul className="mt-2 space-y-1">
           {ports.map((p) => (

@@ -35,6 +35,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.features.auto_update import _read, _write
+from app.platforms import host
 
 CER_FLOOR = 0.25
 CER_REGRESSION = 0.05
@@ -110,11 +111,13 @@ def cer(text: str, heard: str) -> float:
 async def to_16k(source: Path, target: Path) -> None:
     """ASR の入力の形（16 kHz・16 bit・1 ch）へ変える（本物の入力の変換 workflows/asr.transcribe と同じ ffmpeg）。"""
     ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
+    own = None if ffmpeg else host.wav_argv(source, target, 16000)
+    if not ffmpeg and not own:
         raise EvalUnavailable("評価の音の変換に ffmpeg が必要です")
+    argv = own or [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-ar", "16000", "-ac", "1",
+                   "-c:a", "pcm_s16le", str(target)]
     process = await asyncio.create_subprocess_exec(
-        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-ar", "16000", "-ac", "1",
-        "-c:a", "pcm_s16le", str(target), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     if await process.wait() != 0 or not target.is_file():
         raise EvalUnavailable("評価の音を変換できませんでした")
 

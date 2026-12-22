@@ -42,6 +42,7 @@ import httpx
 from app.config import data_dir
 from app.jsonfile import write_json
 from app.latency_stats import Stat
+from app.platforms import host as this_machine
 
 logger = logging.getLogger("control_deck.models.nodes")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -1146,7 +1147,7 @@ def local_view() -> dict:
     from app.models_mgmt import local_llm, parallel_slots
 
     instances = local_llm.llm_instances()
-    return {"id": LOCAL_ID, "name": self_name(), "kind": "linux", "trust": "local", "effective_trust": "local",
+    return {"id": LOCAL_ID, "name": self_name(), "kind": this_machine.node_kind, "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
                       "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
                       "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）
@@ -1178,7 +1179,7 @@ def capacity_remote() -> list[dict]:
 
 
 def local_capacity_row(local: dict) -> dict:
-    return {"node_id": LOCAL_ID, "trust": "local", "kind": local.get("kind", "linux"), "models": local["models"],
+    return {"node_id": LOCAL_ID, "trust": "local", "kind": local.get("kind", this_machine.node_kind), "models": local["models"],
             "slots_total": local["slots_total"], "slots_busy": local["slots_busy"], "latency_ms": None, "healthy": True}
 
 

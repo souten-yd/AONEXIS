@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from app.knowledge import backup, storage
+from app.platforms import host
 
 
 def _print(obj) -> None:
@@ -28,6 +29,8 @@ def _print(obj) -> None:
 
 
 def _service_active() -> bool:
+    if host.has_login_services:
+        return bool(host.login_service("web").get("running"))
     try:
         result = subprocess.run(["systemctl", "--user", "is-active", "control-deck-web.service"],
                                 capture_output=True, text=True, timeout=10, check=False)

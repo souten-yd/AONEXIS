@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -81,7 +82,33 @@ class MacPlatform(HostPlatform):
     has_login_services = True
     gpu_api = "metal"
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）
-    tool_dirs = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")   # Apple silicon と Intel の Homebrew
+    # Apple silicon と Intel の Homebrew。最後は同梱の PDF・OCR の道具（Homebrew に本物があればそちらが先）
+    tool_dirs = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", str(Path(__file__).with_name("macos_tools")))
+
+    def extend_path(self, environ: dict[str, str] | None = None) -> list[str]:
+        (os.environ if environ is None else environ).setdefault("AONEXIS_PYTHON", sys.executable)     # macos_tools が使う Python
+        return super().extend_path(environ)
+
+    node_kind = "mac"
+    unified_memory = True
+
+    def gpu_memory_limit(self) -> int | None:
+        """Metal が 1 つのアプリに勧める上限（recommendedMaxWorkingSetSize）の目安。36GB 以下は RAM の 2/3、それより大きい機械は 3/4。"""
+        memory = self.memory()
+        if memory is None or not self.apple_silicon:
+            return None
+        return memory.total * 2 // 3 if memory.total <= 36 * 1024 ** 3 else memory.total * 3 // 4
+
+    def mounts(self) -> list[tuple[str, str, str]] | None:
+        import psutil
+
+        try:
+            return [(item.mountpoint, item.fstype, item.device) for item in psutil.disk_partitions(all=True)]      # 応答の無い接続先を待たない
+        except OSError:
+            return []
+
+    def wav_argv(self, source: Path, target: Path, rate: int) -> list[str] | None:
+        return ["/usr/bin/afconvert", "-f", "WAVE", "-d", f"LEI16@{rate}", "-c", "1", str(source), str(target)]       # WebM は読めない（画面が WAV にして送る）
 
     def install_command(self, package: str) -> str:
         return "" if package in NO_FORMULA else f"brew install {package}"

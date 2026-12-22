@@ -65,7 +65,7 @@ def machine() -> dict:
         gpu = {}
     return {
         "ram_total": mem["total"], "ram_available": mem["available"],
-        "vram_total": int(gpu.get("total") or 0), "vram_available": int(gpu.get("available") or 0),
+        "vram_total": int(gpu.get("total") or host.gpu_memory_limit() or 0), "vram_available": int(gpu.get("available") or 0),
     }
 
 
@@ -251,6 +251,8 @@ def judge_by_size(size_gib: float | None, ram_gib: float | None, vram_gib: float
     if not size_gib or not vram_gib:
         return {"fit": "unknown", "basis": BASIS_UNKNOWN, "need_vram_gib": None, "need_ram_gib": None}
     need = float(size_gib) * margin
+    if host.unified_memory:          # GPU の分は RAM の中にあるので、あふれを置けるのは残りだけ
+        ram_gib = max(0.0, float(ram_gib or 0) - float(vram_gib))
     on_gpu = min(need, float(vram_gib))
     spill = max(0.0, need - on_gpu)
     if spill == 0:
