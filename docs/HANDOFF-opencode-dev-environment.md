@@ -3,6 +3,17 @@
 最終更新: 2026-11-21（Opus、P1 完了）。全体の順番は `docs/ROADMAP.md`、計画と方式の評価は `docs/PLAN-opencode-dev-environment.md` の「開発用サンドボックス 第 2 段階」。
 この文書だけで、まっさらな AI が続きを始められるように書く。進捗が動いたら、同じ PR の中で「作業一覧」と「作業記録」を直す。
 
+## GitHub の連携（2026-12-22）
+
+管理者が OpenCode 設定 → 開発ワークフロー → GitHub 連携（箱の中継）をオンにして保存する。Git とログイン済みの gh が必要。
+起動済みの会話サーバーは作り直した後に有効になる。切ると既存の中継も次の要求から拒否する。ホスト用の github_cli と箱用の github_box は別で、どちらも初期値はオフ。
+OpenCode の標準ゲートウェイを使う箱が対象。通信制限を有効にした OpenCode や、開発用の別の作業場には付けない。
+Nexarch は管理者が作成した公開区分（public・open・dev）の開いたチームで、書き込み可能な OpenCode・Claude・Codex 担当に付く。共有 worktree の本体 .git は引き続き読み取り専用。
+
+箱の gh は http_unix_socket、Git は git-remote-https を使い、同じホスト中継に届く。GitHub のログイン情報はホストだけで読み、箱には渡さない。
+許可した箱のプログラムはアカウントの権限で非公開リポジトリや GitHub API を操作できる。信用できる作業だけに使う。スキルやコマンド禁止規則は API 全体の権限制限にはならない。
+ホストは github.com の Git 通信、api.github.com と uploads.github.com の API のみ中継する。認証管理・秘密管理の一部の経路は拒否し、外部への転送を追わない。Git LFS・Enterprise・転送先での資産取得は未対応。
+
 ## 目的と利用者の決定（時系列）
 
 - 2026-11-21: 「Claude や Codex を使わなくても、ローカル LLM と OpenRouter などの API を使って、ControlDeck の拡張機能や別の新しいソフトを開発したい」。新しいコードは podman の箱と OpenCode でかなりできるが、**ControlDeck 本体の機能の開発が課題**。
@@ -83,7 +94,7 @@
 
 **実機の確認（2026-11-30）**: Claude（定額のログイン）が箱の中でログインし、作業場に `hello.txt` を作って `DONE` と返した。Codex（ChatGPT のログイン）が箱の中で `codex.txt` を作って `DONE` と返した。`dev-check` の合格とあわせて、チームの実運用（長い実行・試験を流す変更）は本番で評価する。
 
-**開発への影響**: 箱の中の Claude・Codex は GitHub・npm・PyPI へ出られない（取り込みは今までどおり作業場の写し→PR）。ControlDeck の開発は元の venv・node_modules を読み取りで共有するので、試験・ビルドは箱の中で流せる。無進行の見張り（IdleWatch）は箱の中の CPU を数えられない（出力が止まって 30 分たつと止める。長い無言の試験は注意。残り）。
+**開発への影響**: 箱の中の Claude・Codex は既定では GitHub・npm・PyPI へ出られない（取り込みは今までどおり作業場の写し→PR）。ControlDeck の開発は元の venv・node_modules を読み取りで共有するので、試験・ビルドは箱の中で流せる。無進行の見張り（IdleWatch）は箱の中の CPU を数えられない（出力が止まって 30 分たつと止める。長い無言の試験は注意。残り）。
 
 ## ファイル地図
 

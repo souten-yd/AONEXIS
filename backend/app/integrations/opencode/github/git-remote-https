@@ -1,0 +1,39 @@
+#!/usr/bin/python3
+"""Git の HTTP helper をこのプロセスの寿命だけ箱内の Unix socket につなぐ。"""
+import asyncio
+import os
+import sys
+from urllib.parse import urlsplit
+
+
+async def copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+
+
+async def forward(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    upstream, output = await asyncio.open_unix_connection(os.environ["AONEXIS_GITHUB_SOCKET"])
+    await asyncio.gather(copy(reader, output), copy(upstream, writer), return_exceptions=True)
+
+
+async def main() -> int:
+    url = urlsplit(sys.argv[2])
+    os.environ.pop("GIT_EXEC_PATH", None)
+    if url.netloc != "github.com" or url.query or url.fragment:
+        os.execv("/usr/lib/git-core/git-remote-https", sys.argv)
+    path = url.path.rstrip("/")
+    if not path.endswith(".git"):
+        path += ".git"
+    async with await asyncio.start_server(forward, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-c", "http.proxy=", "-c", "http.extraHeader=", "-c", "http.extraHeader=Host: github.com",
+            "-c", "credential.helper=", "remote-http", sys.argv[1], f"http://127.0.0.1:{port}{path}")
+        return await proc.wait()
+
+
+sys.exit(asyncio.run(main()))

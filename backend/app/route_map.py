@@ -971,6 +971,10 @@ ROUTES: tuple[Route, ...] = (
           "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
+    Route("ext-assistant-github", "opencode", "github", "egress", "OpenCode・Nexarch の GitHub 連携（Git と gh）",
+          ("auth", "audit", "confidential", "no_secrets", "ssrf_guard"),
+          _o("integrations/opencode/provider.py", "commander/team_runner.py", "maintenance/cli_box.py", "maintenance/github_bridge.py"), "external",
+          "管理者が許可した箱だけに専用の Unix ソケットを接続する。GitHub の固定ホストへホスト側で認証し、リダイレクトは追わない。Nexarch は公開区分の書き込み担当だけ。"),
     Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
           _o("workflows/github_research.py"), "external"),
     Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索", ("confidential", "ssrf_guard"),

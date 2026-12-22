@@ -4,6 +4,8 @@
    "label": "Linux",
    "paths": [
     "backend/app/platforms/linux.py",
+    "backend/app/maintenance/github_bridge.py",
+    "backend/app/integrations/opencode/github/git-remote-https",
     "backend/app/applications/systemd.py",
     "backend/app/terminals/automation_systemd.py",
     "backend/app/features/system_packages.py",

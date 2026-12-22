@@ -45,7 +45,7 @@ def test_existing_opencode_leader_is_replaced_with_notice(monkeypatch):
     # 既定のリーダーが OpenCode のときも同じ
     from app.commander import settings
 
-    settings.set_team_defaults(EP("opencode"), None)
+    monkeypatch.setattr(settings, "default_leader", lambda: EP("opencode"))
     ep, notice = team_roles.leader_resolution({"leader": None})
     assert ep["cli"] == "codex" and notice
     # 普通のリーダーは理由が空
