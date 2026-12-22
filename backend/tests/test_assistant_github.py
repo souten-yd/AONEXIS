@@ -1,5 +1,6 @@
 """目的: GitHub の認証を箱へ渡さず clone・push・PR を扱う。根拠: 2026-12-22 OpenCode・Nexarch の依頼。"""
 import json
+import secrets
 from pathlib import Path
 
 import httpx
@@ -14,9 +15,10 @@ from app.maintenance import github_bridge
 def test_host_only_credential_and_revocation(tmp_path, monkeypatch):
     settings = tmp_path / "settings.json"
     seen = []
+    host_token = secrets.token_hex(16)
 
     async def fake_token():
-        return "host-only"
+        return host_token
 
     def upstream(request):
         seen.append(request)
@@ -31,7 +33,7 @@ def test_host_only_credential_and_revocation(tmp_path, monkeypatch):
     result = client.post(url, json={"title": "new"}, headers={"authorization": "token box", "cookie": "abc"})
     assert result.status_code == 201 and result.json()["number"] == 42
     assert "set-cookie" not in result.headers and "location" not in result.headers
-    assert seen[-1].headers["authorization"] == "Bearer host-only" and "cookie" not in seen[-1].headers
+    assert seen[-1].headers["authorization"] == f"Bearer {host_token}" and "cookie" not in seen[-1].headers
     assert json.loads(seen[-1].content) == {"title": "new"}
     for action in ("git-upload-pack", "git-receive-pack"):
         response = client.post("http://github.com/user/repo.git/" + action, content=b"pack")
