@@ -363,7 +363,9 @@ def test_dropped_and_silent_connections_do_not_leak_threads(share, monkeypatch):
         s.recv(1000)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")  # RST で切る
         s.close()
-    time.sleep(3)
+    deadline = time.monotonic() + 15        # 混んだ機械では 3 秒で片付かないことがある
+    while threading.active_count() > base and time.monotonic() < deadline:
+        time.sleep(0.1)
     assert threading.active_count() <= base, "時間切れ・切断のあとにスレッドが残っている"
     for s in socks:
         assert s.recv(10) == b""        # サーバーが閉じた

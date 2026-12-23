@@ -5,6 +5,7 @@
 - 利用者「失敗は機種ごとに無効な試験はスキップするようにしてほしい」。目印の部品 `backend/tests/machine.py`（`linux_only`・`mac_only`・`needs`）を足し、決まりを AGENTS.md に書いた。製品の動きは変えていない。
 - Mac でスキップ: /proc を使うモデル登録の検査と試験の道具、AMD の GPU 用エンジン、journalctl・systemd・sudo の補助、Mac で選べない音声と並べ直しのエンジン。tmux の無い機械では tmux の試験をスキップ。
 - スキップせず直した: Unix ソケットの名前が長すぎる試験（`conftest.py` の `socket_dir`）、/proc で生死を見る試験（psutil）、古い Python に当たる deck.sh の試験、読んでいる口を閉じて macOS で固まる `test_companion_usb`、本番の venv を借りると落ちる孤児の試験。
+- 機械が混むとたまに落ちる 2 件も直した: `test_opencode_chat_server`（偽の接続が 1 秒後に過去の出来事を流し直していた。わざと遅くして再現し、直した後に通ることを確認）、`test_model_share`（決まった秒数でなく、条件がそろうまで待つ）。
 - 両 OS で落ちていた `test_material_kinds`・`test_ocw_push` は、2026-12-20 の決まり（AI に使わせない資料も人の画面には出す）に合わせた。手元の LLM とクラウドへ出さないことは引き続き確かめる。`noesis_tools.doc_visible` の古い説明も直した。
 
 ## 2026-12-23 [共通][Mac][Linux] Mac で全機能を検証し、動かなかった所を直す（feat/macos-support）

@@ -144,7 +144,9 @@ def _fake_events(monkeypatch, sequence, calls):
         yield {"type": "server.connected", "data": {}}
         while not calls:  # prompt が送られるまで待つ
             await asyncio.sleep(0.01)
-        for event in sequence:
+        # つなぎ直しでは過去の出来事を流し直さない（本物と同じ）。流し直すと、機械が混んで 1 秒を超えたときだけ状態が戻って見える
+        remaining, sequence[:] = list(sequence), []
+        for event in remaining:
             if event == "WAIT":
                 await asyncio.sleep(10)
                 continue
