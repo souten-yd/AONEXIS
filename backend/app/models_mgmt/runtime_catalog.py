@@ -55,7 +55,8 @@ HOST_RUNTIMES: dict[str, tuple[tuple[str, str], ...]] = {
 def host_runtimes() -> tuple[dict, ...]:
     """この OS の画面に出すランタイム（並びの順）。"""
     specs = {spec["id"]: spec for spec in RUNTIMES}
-    return tuple({**specs[name], "summary": summary} for name, summary in HOST_RUNTIMES[host.name])
+    return tuple({**specs[name], "summary": summary} for name, summary in HOST_RUNTIMES[host.name]
+                 if name != "splash" or _installed(name))        # Splash は AONEXIS からは入れられないので、ある機械だけに出す
 
 
 def unavailable(runtime: str) -> str:
@@ -775,6 +776,14 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
     return out
 
 
+def _room() -> dict | None:
+    """いまモデルに使える量と、この機械の上限（GB。目録の「メモリ」と同じ 10^9 の単位）。読めなければ None。"""
+    from app.models_mgmt import vram_gate
+
+    room = vram_gate.room_bytes()
+    return {"free_gb": round(room[0] / 1e9, 1), "limit_gb": round(room[1] / 1e9, 1)} if room else None
+
+
 def api_payload() -> dict:
     """GET /api/v1/models/catalog の本体（同期処理なので endpoint は def にする）。"""
     from app.models_mgmt import model_fit
@@ -803,6 +812,7 @@ def api_payload() -> dict:
             "formats": list(spec["formats"]), "acquire": spec["acquire"], "entries": rows,
             "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root,
             **({"summary": spec["summary"]} if spec["summary"] else {}), **({"unavailable": reason} if reason else {}),
+            **({"room": _room()} if spec["id"] == "mlx" else {}),
         })
     return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram,
                                                  "ram_available_gib": round(machine["ram_available"] / model_fit.GIB, 1) or None}}

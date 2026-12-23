@@ -205,6 +205,11 @@ class HostPlatform:
     needed_tools: tuple[str, ...] = ("tmux", "podman", "journalctl", "git", "pdftoppm")   # 自己診断で有無を見る道具
     immediate_power = True                   # サービスの停止を待たない再起動・シャットダウンができるか
 
+    @property
+    def os_major(self) -> int:
+        """OS の版の大きい方の番号（macOS だけ。ほかは 0）。"""
+        return 0
+
     def os_name(self) -> str:
         """画面に出す OS の名前。"""
         return platform.platform()

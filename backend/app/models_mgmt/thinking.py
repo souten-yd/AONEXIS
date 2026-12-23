@@ -20,6 +20,10 @@ THINK_LEVEL_BUDGETS: dict[str, int] = {
 }
 MAX_THINK_BUDGET = 262_144
 
+# 会話の型が受ける強さの言葉（弱い順）。none・off などは「考えない」。
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+NO_THINKING = ("none", "off", "disabled", "false", "0")
+
 # 旧語彙の読み替え。"on" は「レベル指定なしで有効」だったので、
 # 現行語彙で最も近い high へ寄せる。
 _LEGACY = {"": "auto", "true": "high", "on": "high", "max": "xhigh", "false": "off", "0": "off", "1": "high"}
@@ -89,6 +93,15 @@ def nearest_level(budget_tokens: int) -> str:
         return "off"
     levels = [(name, tokens) for name, tokens in THINK_LEVEL_BUDGETS.items() if tokens > 0]
     return min(levels, key=lambda item: abs(item[1] - budget_tokens))[0]
+
+
+def fit_effort(asked: str, accepted: tuple[str, ...]) -> str:
+    """頼まれた強さを、モデルが受ける強さへ寄せる: 頼まれた強さ以上でいちばん近い物、無ければいちばん強い物。受ける強さが無い・
+    知らない言葉なら空（渡さない）。頼まれたより短く考えて質を落とすことがないよう、上へ寄せる。"""
+    levels = [level for level in EFFORT_ORDER if level in accepted and level not in NO_THINKING]
+    if not levels or asked not in EFFORT_ORDER:
+        return ""
+    return next((level for level in levels if EFFORT_ORDER.index(level) >= EFFORT_ORDER.index(asked)), levels[-1])
 
 
 def spec(mode: object, budget_tokens: object = 0) -> ThinkSpec:

@@ -26,7 +26,7 @@ logger = logging.getLogger("control_deck.models_mgmt.vram_gate")
 
 WAIT_SECONDS = 120.0
 POLL_SECONDS = 2.0
-WAIT_MESSAGE = "VRAM の空きを待っています"
+WAIT_MESSAGE = "{}の空きを待っています"
 OOM_MARKERS = ("out of memory", "outofmemoryerror", "out_of_memory", "hip out of memory")
 GIB = 1024 ** 3
 
@@ -102,7 +102,7 @@ def status(alias: str) -> dict:
     """画面向けの注記。待っている間は wait、直近の起動の失敗は problem。"""
     out: dict = {}
     if alias in _waiting:
-        out["vram_wait"] = {**_waiting[alias], "message": WAIT_MESSAGE}
+        out["vram_wait"] = dict(_waiting[alias])
     problem = _problems.get(alias)
     if problem and time.time() - problem["at"] < _PROBLEM_TTL_S:
         out["vram_problem"] = problem["message"]
@@ -165,7 +165,9 @@ async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float |
     if card[0] >= need:
         return Room(True, free=card[0], need=need)
     started = time.monotonic()
-    _waiting[alias] = {"since": time.time(), "need_bytes": need, "free_bytes": card[0]}
+    shared = await asyncio.to_thread(card_bytes) is None      # GPU が本体のメモリーを使う機械（Mac）。ほかのアプリも同じメモリーを使っている
+    _waiting[alias] = {"since": time.time(), "need_bytes": need, "free_bytes": card[0],
+                       "message": WAIT_MESSAGE.format("メモリー" if shared else "VRAM ")}
     try:
         await _free_others(runtime, alias)
         while True:
@@ -176,8 +178,11 @@ async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float |
             if time.monotonic() - started >= limit:
                 names = await asyncio.to_thread(holders)
                 who = "・".join(names) or "管理外のプロセス（Add-on など）"
-                return Room(False, f"VRAM が足りません（空き {card[0] / GIB:.1f} GiB・必要 {need / GIB:.1f} GiB）。"
-                                   f"GPU を持っているもの: {who}", card[0], need)
+                numbers = f"空き {card[0] / GIB:.1f} GiB・必要 {need / GIB:.1f} GiB"
+                if shared:
+                    return Room(False, f"メモリーが足りません（{numbers}）。ほかのアプリを閉じるか、動いているモデルを止めてください"
+                                       + (f": {'・'.join(names)}" if names else ""), card[0], need)
+                return Room(False, f"VRAM が足りません（{numbers}）。GPU を持っているもの: {who}", card[0], need)
             await asyncio.sleep(POLL_SECONDS)
     finally:
         _waiting.pop(alias, None)

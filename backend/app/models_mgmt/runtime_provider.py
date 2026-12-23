@@ -198,6 +198,21 @@ async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | N
         raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
 
 
+async def _fit_to_server(root: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """会話の要求を、送る先のサーバーに合わせる（MLX だけ。ほかはそのまま返す）。送る直前に、どの出口でも通る。"""
+    from app.models_mgmt import mlx
+
+    cfg = await asyncio.to_thread(mlx.registered, root)
+    if cfg is None:
+        return payload
+    fitted = dict(payload)
+    try:
+        await asyncio.to_thread(mlx.prepare, fitted, cfg)
+    except ValueError as exc:
+        raise RuntimeProviderError(str(exc), status=400) from exc
+    return fitted
+
+
 async def post_json(
     request: RuntimeChatRequest, path: str, payload: dict[str, Any], *,
     timeout: float | None = None, base: str | None = None, normalize: bool = False, record: bool = True,
@@ -223,6 +238,8 @@ async def post_json(
             raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
+    if path.endswith("/chat/completions"):
+        payload = await _fit_to_server(root, payload)
     started = time.monotonic()
 
     import contextlib
@@ -504,6 +521,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
 
             if not await asyncio.to_thread(caller_tier.serving, request.base_url, request.model):
                 raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
+        payload = await _fit_to_server(normalize_openai_base(request.base_url), payload)
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", normalize_openai_base(request.base_url) + "/chat/completions",
@@ -758,13 +776,6 @@ class MlxRuntimeProvider(SlyRadianceRuntimeProvider):
 
     kind = "mlx"
     label = "MLX"
-
-    def _payload(self, request: RuntimeChatRequest, *, stream: bool) -> dict[str, Any]:
-        from app.models_mgmt import mlx
-
-        payload = super()._payload(request, stream=stream)
-        mlx.quiet_thinking(payload, port=urlsplit(normalize_openai_base(request.base_url)).port)
-        return payload
 
 
 _LLAMA = LlamaCppRuntimeProvider()

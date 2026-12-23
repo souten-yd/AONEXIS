@@ -1237,10 +1237,10 @@ async def _gateway_chat(request: Request):
             elif instance.get("runtime") == "mlx":
                 from app.models_mgmt import mlx
 
-                if refusal := mlx.refuse_outside_media(payload):
-                    raise HTTPException(status_code=400, detail=refusal)
-                payload.pop("adapter_path", None)      # サーバーが手元のファイルを読む指定。使わない
-                await asyncio.to_thread(mlx.quiet_thinking, payload, alias=alias)
+                try:
+                    await asyncio.to_thread(mlx.prepare, payload, instance)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
                 _clamp_output(payload, await mlx.prompt_room(alias, payload.get("messages") or []))
             headers = await asyncio.to_thread(_runtime_headers, instance)
     except (Exception, asyncio.CancelledError):

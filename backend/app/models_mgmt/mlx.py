@@ -28,7 +28,7 @@ from app.applications import systemd as sd
 from app.config import data_dir
 from app.http_tls import shared_ssl_context
 from app.models_mgmt import container_runtime as cr
-from app.models_mgmt import gguf_tensors, vram_gate
+from app.models_mgmt import gguf_tensors, media_parts, thinking, vram_gate
 from app.platforms import host
 
 RUNTIME = "mlx"
@@ -40,6 +40,7 @@ _MIN_PORT, _MAX_PORT = 8081, 65535
 _CONTEXT_MIN, _CONTEXT_MAX = 4096, 262_144
 MAX_SEQS = 8
 LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
+_SERVER_ONLY = ("adapter_path", "distributed", "distributed_revision")      # サーバーの手元のファイルや、ほかの機械を使う指定。渡さない
 _IMAGE_TOKENS = 1500                 # 画像 1 枚の見積り（出力の長さを縮めるためだけに使う）
 
 
@@ -94,13 +95,7 @@ def server_key() -> str:
 
 def key_for(base_url: str) -> str:
     """base_url がこの機械の登録済みの MLX のサーバーなら、その鍵。違えば空。"""
-    parsed = urlsplit(str(base_url or ""))
-    try:
-        port = parsed.port
-    except ValueError:
-        return ""
-    ours = parsed.hostname in ("127.0.0.1", "localhost") and port in {cfg.get("port") for cfg in _read().values()}
-    return server_key() if ours else ""
+    return server_key() if registered(base_url) else ""
 
 
 def auth_headers() -> dict[str, str]:
@@ -112,6 +107,8 @@ def auth_headers() -> dict[str, str]:
 def unavailable_reason() -> str:
     if not host.apple_silicon:
         return "Apple シリコンの Mac 専用です"
+    if host.os_major < 15:
+        return "macOS 15 以降で使えます（mlx の配布が 15 以降向けだけのため）"
     if sys.version_info[:2] != (3, 12):
         return "AONEXIS の Python が 3.12 のときだけ導入できます"      # 固定した wheel が 3.12 用
     return ""
@@ -456,27 +453,50 @@ async def prompt_room(alias: str, messages: list, *, expected_port: int | None =
     return (count, int(cfg["context"])) if count < int(cfg["context"]) else None
 
 
-def quiet_thinking(payload: dict, *, alias: str = "", port: int | None = None) -> None:
-    """思考を切る要求で、切る口を持たず強さだけを受けるモデル（Muse Glimmer・Inkling-2・gpt-oss）なら、いちばん短い強さにする。"""
-    cfg = next((cfg for name, cfg in _read().items() if name == alias or cfg.get("port") == port), None)
-    off = payload.get("enable_thinking", (payload.get("chat_template_kwargs") or {}).get("enable_thinking")) is False
-    if cfg and off and gguf_tensors.effort_only_template(str(cfg["model_path"])):
-        payload["reasoning_effort"] = "low"
+def registered(base_url: str) -> dict | None:
+    """base_url がこの機械の登録済みの MLX のサーバーなら、その登録。"""
+    parsed = urlsplit(str(base_url or ""))
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.hostname not in ("127.0.0.1", "localhost"):
+        return None
+    return next((cfg for cfg in _read().values() if port and cfg.get("port") == port), None)
 
 
-def refuse_outside_media(payload: dict) -> str:
-    """画像と音声は要求の中のデータ（data:）だけ。URL やファイルの場所は、サーバーが代わりに読みに行くので断る。断る理由か空を返す。"""
-    for message in payload.get("messages") or []:
-        content = message.get("content") if isinstance(message, dict) else None
-        for part in content if isinstance(content, list) else []:
-            kind = str(part.get("type") or "") if isinstance(part, dict) else ""
-            if kind in ("", "text", "input_text"):
-                continue
-            value = part.get("image_url") if kind in ("image_url", "input_image") else part.get(kind)
-            source = (value.get("url") or value.get("data")) if isinstance(value, dict) else value
-            if not str(source or "").startswith("data:"):
-                return "MLX のモデルへ渡せる画像と音声は、要求の中に入れたもの（data:）だけです"
-    return ""
+def prepare(payload: dict, cfg: dict) -> None:
+    """会話の要求を、MLX のサーバーへ渡してよい形に直す（全部の出口が通る）。渡せない物があれば、理由つきの ValueError。"""
+    payload["messages"] = media_parts.only_text_and_own_images(payload.get("messages"))
+    for name in _SERVER_ONLY:
+        payload.pop(name, None)
+    _fit_thinking(payload, gguf_tensors.thinking_controls(str(cfg.get("model_path") or "")))
+
+
+def _fit_thinking(payload: dict, controls: gguf_tensors.ThinkingControls) -> None:
+    """思考の入切と強さを、モデルの会話の型が受ける値に直す（受けない値だと、サーバーが要求を断る）。
+    指定が無いときは型の既定を書く（書かないと、サーバーはどのモデルでも切にする）。"""
+    options = payload.pop("chat_template_kwargs", None)
+    options = options if isinstance(options, dict) else {}
+    reasoning = payload.pop("reasoning", None)
+    effort = payload.pop("reasoning_effort", None) or options.get("reasoning_effort") or (
+        reasoning.get("effort") if isinstance(reasoning, dict) else reasoning if isinstance(reasoning, str) else None)
+    effort = str(effort or "").strip().lower()
+    on = next((value for value in (payload.pop("enable_thinking", None), options.get("enable_thinking"),
+                                   reasoning if isinstance(reasoning, bool) else None) if isinstance(value, bool)), None)
+    if on is None and effort:
+        on = effort not in thinking.NO_THINKING
+    if on is None:
+        on = True if controls.efforts and not controls.switch else controls.default_on
+    if on is not None:
+        payload["enable_thinking"] = on
+    if on is False:
+        # 切る口を持たず強さだけを受けるモデル（Muse Glimmer・Inkling-2・gpt-oss）は、いちばん短い強さにする
+        effort = controls.efforts[0] if controls.efforts and not controls.switch else ""
+    else:
+        effort = thinking.fit_effort(effort, controls.efforts)
+    if effort:
+        payload["reasoning_effort"] = effort
 
 
 def residency_key(instance: dict) -> str:

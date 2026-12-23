@@ -184,31 +184,217 @@ def test_key_goes_only_to_our_server(managed):
     assert gateway.internal_api_key("http://127.0.0.1:8101/v1", "caller-key") == "caller-key"
 
 
-def test_outside_media_is_refused():
-    """サーバーが代わりに読みに行く URL・ファイルの場所を断り、要求の中の画像は通す。"""
-    def ask(kind, value):
-        return {"messages": [{"role": "user", "content": [{"type": "text", "text": "x"}, {"type": kind, kind: value}]}]}
-
-    assert mlx.refuse_outside_media(ask("image_url", {"url": "data:image/png;base64,AA"})) == ""
-    for kind, value in (("image_url", {"url": "http://192.0.2.1/a.png"}), ("image_url", "/etc/hosts"), ("input_audio", {"data": "file:///a"}),
-                        ("video", "/tmp/a.mp4")):
-        assert "data:" in mlx.refuse_outside_media(ask(kind, value))
+PNG = "data:image/png;base64,iVBORw0KGgo="
 
 
-@pytest.mark.parametrize(("template", "effort"), [("{{ reasoning_effort }}", "low"), ("{{ reasoning_effort }}{{ enable_thinking }}", None), ("", None)])
-def test_thinking_off_reaches_models_that_only_take_an_effort(managed, template, effort):
-    """思考を切る口の無いモデル（Muse Glimmer など）には、切の代わりにいちばん短い強さを渡す。入のときと、ほかのモデルでは何も足さない。"""
-    from app.models_mgmt.runtime_provider import MlxRuntimeProvider, RuntimeChatRequest
+def _ask(*parts, **more) -> dict:
+    return {"model": "m", "messages": [{"role": "user", "content": [{"type": "text", "text": "x"}, *parts]}], **more}
 
-    model, _ = managed
-    (model / "chat_template.jinja").write_text(template)
+
+REFUSED = (
+    {"type": "image_url", "image_url": {"url": "http://192.0.2.1/a.png"}}, {"type": "image_url", "image_url": "/etc/hosts"},
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,%%%"}}, {"type": "image_url", "image_url": {"url": "data:text/html;base64,AA=="}},
+    {"type": "input_image", "image_url": "file:///a.png"}, {"type": "input_image", "file_id": "/a.png"},
+    {"type": "input_audio", "input_audio": {"data": "/a.wav", "format": "wav"}}, {"type": "input_audio", "input_audio": {"data": "QUFB"}},
+    {"type": "input_video", "video": "/a.mp4", "input_video": PNG}, {"type": "video_url", "video_url": {"url": "http://192.0.2.1/a.mp4"}},
+    {"type": "video", "video": "/a.mp4"}, {"type": "image", "image": "/a.png"}, {"type": "file"}, {"text": "no type"}, "plain",
+)
+
+
+@pytest.mark.parametrize("part", REFUSED)
+def test_only_text_and_own_images_pass(part):
+    """通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。"""
+    from app.models_mgmt import media_parts
+
+    with pytest.raises(ValueError):
+        media_parts.only_text_and_own_images(_ask(part)["messages"])
+
+
+def test_extra_fields_of_a_part_are_dropped():
+    """通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。"""
+    from app.models_mgmt import media_parts
+
+    messages = _ask({"type": "image_url", "image_url": {"url": PNG, "detail": "high"}, "video": "/a.mp4"}, {"type": "input_image", "image_url": PNG})["messages"]
+    clean = {"type": "image_url", "image_url": {"url": PNG}}
+    assert media_parts.only_text_and_own_images(messages)[0]["content"] == [{"type": "text", "text": "x"}, clean, clean]
+    assert "video" in messages[0]["content"][1]
+    for bad in ("x", [1], [{"role": "user", "content": {"type": "video"}}]):
+        with pytest.raises(ValueError):
+            media_parts.only_text_and_own_images(bad)
+
+
+def test_addon_requests_use_the_same_filter():
+    """Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。"""
+    from app.addon_runtime.ai import RuntimeAIRequest
+
+    for part in REFUSED:
+        with pytest.raises(ValueError):
+            RuntimeAIRequest(capability="text.generate", messages=_ask(part)["messages"])
+    body = RuntimeAIRequest(capability="vision.analyze", messages=_ask({"type": "input_image", "image_url": PNG, "video": "/a"})["messages"])
+    assert body.messages[0]["content"][1] == {"type": "image_url", "image_url": {"url": PNG}}
+
+
+@pytest.fixture
+def sent(managed, monkeypatch):
+    """登録済みの MLX（鍵・文脈 32768）への HTTP を受け止め、届いた本文を集める。"""
+    import httpx
+
+    from app.models_mgmt import runtime_provider
+
+    model, running = managed
+    (model / "chat_template.jinja").write_text("{{ reasoning_effort }}")
     mlx.save_instance("m", model_path=str(model), port=8100)
-    off, on_ = ({"chat_template_kwargs": {"enable_thinking": value}} for value in (False, True))
-    for payload in (off, on_):
-        mlx.quiet_thinking(payload, alias="m")
-    assert off.get("reasoning_effort") == effort and "reasoning_effort" not in on_
-    request = RuntimeChatRequest(base_url="http://127.0.0.1:8100/v1", model="m", messages=[], max_tokens=10, disable_thinking=True)
-    assert MlxRuntimeProvider()._payload(request, stream=False).get("reasoning_effort") == effort
+    running.add("m")
+    bodies: list[dict] = []
+
+    def answer(request):
+        bodies.append(json.loads(request.content))
+        if bodies[-1].get("stream"):
+            return httpx.Response(200, text="data: [DONE]\n\n")
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {}})
+
+    real = httpx.AsyncClient
+    client = lambda **kw: real(**{**kw, "transport": httpx.MockTransport(answer)})  # noqa: E731
+    for module in (gateway, runtime_provider):
+        monkeypatch.setattr(module.httpx, "AsyncClient", client)
+    return bodies
+
+
+@pytest.fixture
+def ask_gateway(sent, monkeypatch):
+    """ゲートウェイの受け入れ（GPU の調停）だけを飛ばし、会話の経路をそのまま流す。"""
+    from types import SimpleNamespace
+
+    from app.models_mgmt import llm_admission, node_router
+
+    released = []
+
+    async def release():
+        released.append(1)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def admit(*args, **kwargs):
+        return SimpleNamespace(adapter=None, lease_id="", renew=None, ticket=None, swapped=False, release=release)
+
+    monkeypatch.setattr(gateway, "upstream_base", lambda: "")
+    monkeypatch.setattr(gateway, "settle_auto", lambda name: name)
+    monkeypatch.setattr(gateway, "resolve_instance", lambda name: mlx.get_instance("m"))
+    monkeypatch.setattr(gateway, "_admit", nothing)
+    monkeypatch.setattr(gateway, "_record_gateway_oom", lambda *a: None)
+    monkeypatch.setattr(local_llm, "residency_key_for_alias", lambda alias: "mlx:m")
+    monkeypatch.setattr(node_router, "plan_with_wake", nothing)
+    monkeypatch.setattr(node_router, "guard_external", nothing)
+    monkeypatch.setattr(llm_admission, "admit", admit)
+
+    def ask(payload):
+        class Request:
+            headers: dict = {}
+
+            async def json(self):
+                return payload
+
+        try:
+            return asyncio.run(gateway._gateway_chat(Request()))
+        finally:
+            assert released
+
+    return ask
+
+
+def test_gateway_cleans_what_goes_to_mlx(ask_gateway, sent):
+    """ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。"""
+    from fastapi import HTTPException
+
+    for part in REFUSED:
+        with pytest.raises(HTTPException) as caught:
+            ask_gateway(_ask(part))
+        assert caught.value.status_code == 400
+    assert sent == []
+    ask_gateway(_ask({"type": "image_url", "image_url": {"url": PNG}, "video": "/a"}, adapter_path="/a", distributed=True, distributed_revision="x",
+                     max_tokens=999_999, chat_template_kwargs={"enable_thinking": False}))
+    body = sent[0]
+    assert body["messages"][0]["content"][1] == {"type": "image_url", "image_url": {"url": PNG}}
+    assert not {"adapter_path", "distributed", "distributed_revision", "chat_template_kwargs"} & set(body)
+    assert (body["enable_thinking"], body["reasoning_effort"]) == (False, "low")
+    assert 20_000 < body["max_tokens"] < 32_768
+
+
+def test_direct_calls_are_cleaned_too(sent, monkeypatch):
+    """ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。"""
+    from app.models_mgmt import runtime_provider
+    from app.models_mgmt.runtime_provider import MlxRuntimeProvider, RuntimeChatRequest, RuntimeProviderError
+
+    provider = MlxRuntimeProvider()
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(provider, "_timed_prepare", nothing)
+
+    def request(*parts):
+        return RuntimeChatRequest(base_url="http://127.0.0.1:8100/v1", model="m", messages=_ask(*parts)["messages"], max_tokens=10,
+                                  disable_thinking=True, pre_admitted=True)
+
+    async def stream(value):
+        return [chunk async for chunk in provider.stream_chat(value)]
+
+    async def direct(value):
+        return await runtime_provider.post_json(value, "/chat/completions", {"model": "m", "messages": value.messages}, admit=False)
+
+    for part in REFUSED:
+        for call in (provider.complete, stream, direct):
+            with pytest.raises(RuntimeProviderError):
+                asyncio.run(call(request(part)))
+    assert sent == []
+    asyncio.run(provider.complete(request()))
+    asyncio.run(stream(request()))
+    assert [(body["enable_thinking"], body["reasoning_effort"]) for body in sent] == [(False, "low")] * 2
+
+
+TEMPLATES = json.loads((Path(__file__).parent / "fixtures" / "mlx-chat-templates.json").read_text(encoding="utf-8"))
+# 型が受ける強さ・切ったときに渡す強さ・何も指定しないときに考えるか（目録の 13 行の会話の型を読んだ結果。2026-12-23）
+CONTROLS = {
+    "mlx-qwen3.5-9b": ((), "", True), "mlx-qwen3.5-4b": ((), "", True), "mlx-qwen3.8-27b": (("low", "medium", "xhigh"), "", True),
+    "mlx-qwen4-35b-a3b": (("low", "high", "xhigh"), "", True), "mlx-muse-glimmer-1.5-30b": (("low", "medium", "high", "xhigh"), "low", True),
+    "mlx-inkling-2-mini": (("none", "minimal", "low", "medium", "high", "xhigh", "max"), "none", True),
+    "mlx-gpt-oss-20b": (("low", "medium", "high"), "low", True), "mlx-ministral-3-14b": ((), "", None), "mlx-lfm2.5-8b-a1b": ((), "", None),
+    **{f"mlx-gemma-4-{size}": ((), "", False) for size in ("26b-a4b", "12b", "e4b", "e2b")},
+}
+
+
+@pytest.mark.parametrize("entry_id", CONTROLS)
+def test_thinking_fits_what_each_catalog_model_accepts(managed, entry_id):
+    """目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+    型の本文は、思考に関わる行だけを fixtures に置いてある（revision と全文の sha256 つき）。"""
+    model, _ = managed
+    entry = runtime_catalog.get_entry("mlx", entry_id)
+    assert entry.revision == TEMPLATES[entry_id]["revision"] and set(CONTROLS) == set(TEMPLATES)
+    (model / "chat_template.jinja").write_text("\n".join(TEMPLATES[entry_id]["lines"]), encoding="utf-8")
+    accepted, off, default = CONTROLS[entry_id]
+    for on in (None, True, False):
+        for asked in (None, "none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "なにか"):
+            payload = _ask(**({} if on is None else {"chat_template_kwargs": {"enable_thinking": on}}), **({"reasoning_effort": asked} if asked else {}))
+            mlx.prepare(payload, {"model_path": str(model)})
+            effort = payload.get("reasoning_effort", "")
+            quiet = on is False or (on is None and asked in ("none", "off"))
+            assert effort in ("", *accepted) and "chat_template_kwargs" not in payload
+            if quiet:
+                assert payload["enable_thinking"] is False and effort == off
+            elif asked is None and on is None:
+                assert payload.get("enable_thinking") is default and not effort
+            else:
+                assert payload["enable_thinking"] is True and effort != "none"
+
+
+def test_effort_is_rounded_up_to_an_accepted_one():
+    """受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。"""
+    from app.models_mgmt.thinking import fit_effort
+
+    qwen38, qwen4 = ("low", "medium", "xhigh"), ("low", "high", "xhigh")
+    assert [fit_effort(asked, qwen38) for asked in ("minimal", "low", "high", "max")] == ["low", "low", "xhigh", "xhigh"]
+    assert fit_effort("medium", qwen4) == "high" and fit_effort("x", qwen4) == "" and fit_effort("low", ()) == ""
 
 
 def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monkeypatch):
@@ -216,10 +402,11 @@ def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monk
     from app.models_mgmt import large_model_lifecycle, vram_gate
 
     model, _ = managed
-    asked, started = [], []
+    asked, started, waits = [], [], []
 
     async def release_for(runtime, keep=""):
         asked.append(runtime)
+        waits.append(vram_gate.status("m").get("vram_wait", {}).get("message"))
 
     async def nothing():
         return None
@@ -229,11 +416,53 @@ def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monk
     monkeypatch.setattr(vram_gate, "WAIT_SECONDS", 0)
     monkeypatch.setattr(vram_gate, "room_bytes", lambda: (1024 ** 3, 21 * 1024 ** 3))
     monkeypatch.setattr(vram_gate, "holders", lambda: ["splash:Qwen4"])
+    monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
     monkeypatch.setattr(mlx, "start_instance", lambda alias: started.append(alias) or (True, ""))
     mlx.save_instance("m", model_path=str(model), port=8100)
     assert asyncio.run(mlx.ensure_ready("m")) is False
     assert set(asked) == {"mlx"} and not started
-    assert "splash:Qwen4" in vram_gate.status("m")["vram_problem"]
+    assert waits[-1] == "メモリーの空きを待っています"
+    problem = vram_gate.status("m")["vram_problem"]
+    assert "splash:Qwen4" in problem and "ほかのアプリを閉じる" in problem and "VRAM" not in problem
+
+
+def test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit(monkeypatch):
+    """GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。"""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+    for limit, free, expected in ((21, 10, (10, 21)), (21, 30, (21, 21)), (None, 30, None)):
+        machine = SimpleNamespace(gpu_memory_limit=lambda limit=limit: limit, memory=lambda free=free: SimpleNamespace(available=free))
+        monkeypatch.setattr(vram_gate, "host", machine)
+        assert vram_gate.room_bytes() == expected
+    monkeypatch.setattr(vram_gate, "card_bytes", lambda: (3, 9))
+    assert vram_gate.room_bytes() == (3, 9)
+
+
+def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(managed, monkeypatch):
+    """Splash を選んでいても、止まっていて MLX が動いている間の内部の仕事は、載せ替えずに MLX が答える。どちらかが違えば Splash のまま。"""
+    from types import SimpleNamespace
+
+    from app.models_mgmt import ai_gateway, splash
+
+    model, running = managed
+    mlx.save_instance("m", model_path=str(model), port=8100)
+    state = {"loaded": False}
+    splash_target = ai_gateway.AITarget(base_url="http://127.0.0.1:18080/v1", model="s", gateway_managed=True)
+    monkeypatch.setattr(splash, "model", lambda: dict(state))
+    monkeypatch.setattr(ai_gateway, "_splash_target", lambda capability: splash_target)
+    monkeypatch.setattr(ai_gateway, "_upstream", lambda: "")
+    policy = SimpleNamespace(selected_runtime="splash", preferred_models={})
+    monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy", lambda: policy)
+
+    def answers():
+        return asyncio.run(ai_gateway.resolve_ai_target("text.generate")).model
+
+    assert answers() == "s"
+    running.add("m")
+    assert answers() == "m"
+    state["loaded"] = True
+    assert answers() == "s"
 
 
 def test_output_limit_leaves_room_for_the_prompt(managed):
@@ -294,10 +523,14 @@ def test_mac_catalog_shows_what_works_and_why_not(quiet_catalog, monkeypatch):
     """Mac は動く物を並べ、Maya は理由だけ、AMD 用は出さない。使えない物の取得は断る。"""
     linux_entry = runtime_catalog.entries_for("radiance")[0]
     blocks = on(monkeypatch, MacPlatform())
-    assert list(blocks) == ["splash", "strata", "mlx", "llama", "maya"]
+    assert list(blocks) == ["strata", "mlx", "llama", "maya"]      # Splash の無い Mac では、Splash を出さない
     assert "128GB" in blocks["maya"]["unavailable"] and blocks["maya"]["entries"] == []
     assert "unavailable" not in blocks["mlx"] and blocks["mlx"]["summary"]
     assert "AMD" in runtime_catalog.refusal(linux_entry)
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (5_000_000_000, 21_000_000_000))
+    monkeypatch.setattr(runtime_catalog, "_installed", lambda runtime: runtime == "splash")
+    blocks = on(monkeypatch, MacPlatform())
+    assert list(blocks)[0] == "splash" and blocks["mlx"]["room"] == {"free_gb": 5.0, "limit_gb": 21.0} and "room" not in blocks["llama"]
 
 
 def test_mlx_rows_are_pinned_and_judged_by_unified_memory(quiet_catalog, monkeypatch):
@@ -336,3 +569,52 @@ def test_install_uses_hashes_for_every_macos_wheel(monkeypatch):
     by_name = {line.split("==")[0]: line for line in lines}
     assert by_name["mlx-vlm"].startswith(f"mlx-vlm=={mlx.VERSION} ")
     assert by_name["mlx"].count("--hash=sha256:") == by_name["mlx-metal"].count("--hash=sha256:") == 3
+
+
+@pytest.mark.parametrize(("major", "apple", "reason"), [(14, True, "macOS 15"), (27, False, "Apple シリコン"), (15, True, "")])
+def test_old_macos_is_refused_before_download(monkeypatch, major, apple, reason):
+    """mlx の配布が無い macOS（14 以前）では、取得を始める前に理由を出す。"""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mlx, "host", SimpleNamespace(apple_silicon=apple, os_major=major))
+    monkeypatch.setattr(mlx.sys, "version_info", (3, 12, 0))
+    assert reason in mlx.unavailable_reason() and bool(mlx.unavailable_reason()) == bool(reason)
+    if reason:
+        with pytest.raises(mlx.MlxError, match=reason):
+            asyncio.run(mlx.install_stream())
+
+
+def test_update_installs_only_the_lock_and_then_removes_the_old_version(managed, monkeypatch):
+    """導入・更新は、ハッシュつきの一覧だけを wheel だけで入れる。前の版は、新しい版が揃ってから消し、失敗したら残す。"""
+    from types import SimpleNamespace
+
+    from app.speech import venv_locks
+    from app.workflows import asr
+
+    venvs = mlx.root() / "venv"
+    (venvs / mlx.VERSION).rename(venvs / "0.8.5")
+    (venvs / f"{mlx.VERSION}-ready").rename(venvs / "0.8.5-ready")
+    monkeypatch.setattr(mlx, "unavailable_reason", lambda: "")
+    commands, fail = [], [True]
+
+    async def run(job, *argv, **kwargs):
+        if "venv" in argv:
+            python = venvs / mlx.VERSION / "bin" / "python"
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.touch()
+        else:
+            assert (venvs / "0.8.5" / "bin" / "python").exists()
+            commands.append((argv, Path(argv[argv.index("-r") + 1]).read_text()))
+            if fail[0]:
+                raise RuntimeError("network")
+
+    monkeypatch.setattr(asr, "_run", run)
+    job = SimpleNamespace(set_progress=lambda *a, **k: None)
+    with pytest.raises(mlx.MlxError, match="network"):
+        asyncio.run(mlx.update_stream(job))
+    assert mlx._version() == "0.8.5" and (venvs / "0.8.5").is_dir()
+    fail[0] = False
+    assert asyncio.run(mlx.update_stream(job))["version"] == mlx.VERSION
+    assert sorted(path.name for path in venvs.iterdir()) == [mlx.VERSION, f"{mlx.VERSION}-ready"]
+    argv, requirements = commands[-1]
+    assert {"--require-hashes", "--only-binary=:all:", "--no-deps"} <= set(argv) and requirements == venv_locks.lock_text("mlx")

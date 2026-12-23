@@ -419,6 +419,10 @@ class MacPlatform(HostPlatform):
         return [home / "Library" / "LaunchAgents", home / ".zlogin", home / ".zlogout", REPO_ROOT,
                 *(data.parent / name for name in ("venv", "python", "tools", "bin", "run", "config"))]
 
+    @property
+    def os_major(self) -> int:
+        return int(platform.mac_ver()[0].split(".")[0] or 0)
+
     def os_name(self) -> str:
         return f"macOS {platform.mac_ver()[0]}"
 
