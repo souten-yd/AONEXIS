@@ -240,3 +240,19 @@ def test_nested_values_form_fields_and_indirect_references_are_checked(spaces, a
     form = admin_client.post(f"{API}/knowledge/collections/chat-{MINE}/documents", headers=CSRF_HEADERS, data={"source": f"chat-{OTHERS}"},
                              files={"file": ("a.txt", b"x")})
     assert form.status_code == 404
+
+
+def test_a_request_with_too_many_values_is_refused_before_they_are_looked_up(spaces, admin_client, monkeypatch):
+    """目的: 値を大量に並べた要求で、関所の調べ物だけに時間を使わせない。根拠: 2026-12-23 の再評価（数に上限が無く、参照の数だけ DB を開いた）。
+    評価: 上限を超えたら 413 で、DB は引かない。長い文章（読点の多い CSV など）と、上限までの参照は今までどおり。"""
+    looked = []
+    monkeypatch.setattr(chat_space, "foreign", lambda _db, _user, values: looked.append(len(list(values))) or False)
+    shard = spaces[MINE].partition(":")[0]
+    put = lambda body: admin_client.post(f"{API}/knowledge/documents/restore", json=body, headers=CSRF_HEADERS)  # noqa: E731
+    for body in ({"refs": [f"{shard}:{n}" for n in range(chat_space.MAX_REFS + 1)]}, {"refs": ",".join(f"{shard}:{n}" for n in range(chat_space.MAX_REFS + 1))},
+                 {"x": [0] * (chat_space.MAX_VALUES + 1)}, {"x": [["a"] * 1000] * (chat_space.MAX_VALUES // 1000 + 1)},
+                 {"essence_ref": [f"{shard}:{n}" for n in range(chat_space.MAX_LINKED + 1)]}):
+        assert put(body).status_code == 413
+    assert not looked
+    for body in ({"text": "1,2,3\n" * 200_000}, {"refs": [f"{shard}:{n}" for n in range(chat_space.MAX_REFS)]}):
+        assert put(body).status_code != 413

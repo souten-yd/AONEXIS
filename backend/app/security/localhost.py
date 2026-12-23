@@ -10,7 +10,7 @@ MediaForge・SonicForge・LLM ゲートウェイ・OpenCode の MCP bridge は�
 
 ただし peer address だけでは足りない。同じ機械に中継（tailscale serve・caddy など）を
 置くと、外からの要求も 127.0.0.1 から来たように見える。中継が付ける header が 1 つでも
-あれば手元とはみなさず、宛先（Host）も loopback の名前だけにする。後者は、名前の向き先を
+あれば（下線で書いた名前も）手元とはみなさず、宛先（Host）も loopback の名前だけにする。後者は、名前の向き先を
 途中で 127.0.0.1 に変える頁（DNS rebinding）が、同じ生まれとして header を付ける手も塞ぐ。
 HTTP/1.0 の要求も手元とみなさない。header を足さない設定の中継（長く nginx の既定だった形）は 1.0 で
 つなぎ、手元の client（httpx・urllib・curl・node）はどれも 1.1 を使う。
@@ -20,8 +20,8 @@ HTTP/1.0 の要求も手元とみなさない。header を足さない設定の�
 
 from __future__ import annotations
 
+import re
 from ipaddress import ip_address
-from urllib.parse import urlsplit
 
 from fastapi import Request
 
@@ -37,14 +37,21 @@ RELAY_PREFIXES = ("x-forwarded", "x-real-", "x-original-", "x-remote-", "x-proxy
 
 
 def _relayed(request: Request) -> bool:
-    return any(name in RELAY_HEADERS or name.startswith(RELAY_PREFIXES) for name in map(str.lower, request.headers.keys()))
+    names = [re.sub(r"[^a-z0-9]", "-", name.lower()) for name in request.headers.keys()]       # 下線とハイフンを同じ名前とみなす中継がある
+    return any(name in RELAY_HEADERS or name.startswith(RELAY_PREFIXES) for name in names)
+
+
+_HOST = re.compile(r"(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9.-]+))(?::[0-9]{1,5})?")
 
 
 def _addressed_to_loopback(request: Request) -> bool:
-    """宛先の名前が loopback か。"""
-    raw = request.headers.get("host", "")
+    """宛先の名前が loopback か。1 つだけで、「名前（と番号）」の形そのものでなければ、読み方が中継とずれるので手元とみなさない。"""
+    given = request.headers.getlist("host")
+    found = _HOST.fullmatch(given[0]) if len(given) == 1 else None
+    if found is None:
+        return False
+    host = (found[1] or found[2]).lower()
     try:
-        host = urlsplit(f"//{raw}").hostname or ""
         return host == "localhost" or ip_address(host).is_loopback
     except ValueError:
         return False
@@ -61,4 +68,4 @@ def is_loopback(request: Request) -> bool:
         return False
     if not address.is_loopback or request.scope.get("http_version") in ("0.9", "1.0") or _relayed(request) or not _addressed_to_loopback(request):
         return False
-    return request.headers.get(REQUIRED_HEADER, "") == REQUIRED_VALUE
+    return request.headers.getlist(REQUIRED_HEADER) == [REQUIRED_VALUE]

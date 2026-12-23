@@ -7,6 +7,7 @@
 - 参照の綴りは documents.parse_ref が読める物だけ（読めない綴りは、入口の側も断る）。抽出とリンクの参照は、元の文書に直して見る。
 - WebSocket は通らない（Request を取る依存は WebSocket を開けなくする）。会話の置き場を受ける WebSocket を足すときは foreign を呼ぶ。
 - 他の人の会話なら 404（在るかどうかも教えない）。持ち主の無い会話と、もう消えた会話の置き場は今までどおり。
+- 見る値の数には上限がある（``MAX_VALUES``・``MAX_REFS``・``MAX_LINKED``）。超えた要求は 413 で断る（見ずに通すことはしない）。
 - 置き場を消す操作（DELETE /collections/{name} と、その前の件数の確認）は、管理者の片付けのために通す。中身は返らない。
 """
 from __future__ import annotations
@@ -27,13 +28,24 @@ from app.security.deps import get_current_user, user_permissions
 _CLEANUP = {("DELETE", "/collections/{name}"), ("GET", "/collections/{name}/delete-preview")}
 _ESSENCE_KEYS = {"essence_ref", "target_essence_ref"}
 _LINK_KEYS = {"link_ref"}
+MAX_VALUES = 100_000        # 1 つの要求の中の値（入れ子の中も数える）
+MAX_REFS = 5_000            # そのうち、置き場の名前か文書の参照として読める物（画面が一度に送るのは 500 まで）
+MAX_LINKED = 200            # 抽出とリンクの参照（1 つずつ元の文書を引く）
+
+
+class _TooMany(Exception):
+    pass
 
 
 def _values(key: str, value: object) -> Iterable[tuple[str, str]]:
     """要求の中の文字の値を、入れ子の中まで (名前, 値) で返す。"""
     todo = [(key, value)]
+    seen = 0
     while todo:
         name, item = todo.pop()
+        seen += 1
+        if seen + len(todo) > MAX_VALUES:
+            raise _TooMany
         if isinstance(item, str):
             yield name, item
         elif isinstance(item, dict):
@@ -132,14 +144,23 @@ def _documents_of(key: str, value: str) -> Iterable[str]:
     return [] if row is None else [f"{shard}:{row[0]}"] if table == "knowledge_essences" else [str(row[0]), str(row[1])]
 
 
+def _names_something(part: str) -> bool:
+    """会話の置き場の名前か、文書の参照として読めるか。"""
+    if collection_groups.conversation_id_of(part):
+        return True
+    try:
+        return ":" in part and bool(documents.parse_ref(part))
+    except store.KnowledgeError:
+        return False
+
+
 def _denied(db: Session, user: User, values: list[tuple[str, str]]) -> bool:
-    wanted: set[str] = set()
-    for key, value in values:
-        if key in _ESSENCE_KEYS | _LINK_KEYS:
-            wanted.update(_documents_of(key, value))
-        else:
-            wanted.update(_parts(value))
-    wanted.discard("")
+    linked = {pair for pair in values if pair[0] in _ESSENCE_KEYS | _LINK_KEYS}
+    wanted = {part for key, value in values if key not in _ESSENCE_KEYS | _LINK_KEYS for part in _parts(value) if _names_something(part)}
+    if len(linked) > MAX_LINKED or len(wanted) > MAX_REFS:
+        raise _TooMany
+    for key, value in linked:
+        wanted.update(_documents_of(key, value))
     return bool(wanted) and foreign(db, user, wanted)
 
 
@@ -159,13 +180,15 @@ async def _body(request: Request) -> object:
 
 
 async def guard(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
-    values = [pair for key, value in [*request.path_params.items(), *request.query_params.multi_items()] for pair in _values(key, value)]
+    given: list[tuple[str, object]] = [*request.path_params.items(), *request.query_params.multi_items()]
     if request.method not in ("GET", "HEAD"):
-        values.extend(_values("", await _body(request)))
-    if not values:
-        return
+        given.append(("", await _body(request)))
     path = getattr(request.scope.get("route"), "path", "")
     if any(request.method == method and path.endswith(tail) for method, tail in _CLEANUP) and "settings.manage" in user_permissions(user):
         return
-    if await asyncio.to_thread(_denied, db, user, values):
-        raise HTTPException(status_code=404, detail="見つかりません")
+    try:
+        values = [pair for key, value in given for pair in _values(key, value)]
+        if values and await asyncio.to_thread(_denied, db, user, values):
+            raise HTTPException(status_code=404, detail="見つかりません")
+    except _TooMany as exc:
+        raise HTTPException(status_code=413, detail="一度に送る値が多すぎます。分けて送ってください") from exc

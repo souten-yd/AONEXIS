@@ -170,3 +170,30 @@ def test_a_tampered_token_is_refused_even_from_this_machine():
             f"{body}x.{signature}", addon_id="control-deck", kind="agent-mcp",
             max_ttl_seconds=agent_mcp.MCP_TOKEN_TTL_SECONDS, allow_expired=True,
         )
+
+
+@pytest.mark.parametrize("host", ["evil@127.0.0.1:8000", "evil.example/@127.0.0.1", "127.0.0.1/evil.example", "127.0.0.1:8000/", "127.0.0.1?x", "127.0.0.1#x", "127.0.0.1\\evil",
+                                  "127.0.0.1, evil.example", "127.0.0.1 evil", "127.0.0.1:80:80", "127.0.0.1:x", "[::1]evil", "127.0.0.1\t"])
+def test_a_host_that_is_not_just_a_name_and_a_port_is_not_local(host):
+    """目的: Host の読み方が中継とこちらでずれる書き方を、手元とみなさない。根拠: 2026-12-23 の再評価（@ と / を含む値の後ろ半分を宛先と読んでいた）。"""
+    assert is_loopback(_request("127.0.0.1", {**HEADER, "Host": host})) is False
+
+
+def test_two_hosts_are_not_local():
+    """目的: Host が 2 つある要求で、都合のよい方だけを見ない。"""
+    for first, second in ((b"127.0.0.1", b"evil.example"), (b"evil.example", b"127.0.0.1"), (b"127.0.0.1", b"127.0.0.1")):
+        request = _request("127.0.0.1", HEADER)
+        request.scope["headers"] = [(b"host", first), (b"host", second), *(item for item in request.scope["headers"] if item[0] != b"host")]
+        assert is_loopback(Request(request.scope)) is False
+
+
+@pytest.mark.parametrize("name", ["X_Forwarded_For", "x_real_ip", "Client_IP", "CF_Connecting_IP", "X-Forwarded_For", "True_Client_IP", "Remote_User", "x.forwarded.for"])
+def test_relay_headers_spelled_with_other_marks_are_seen(name):
+    """目的: 下線で書いた中継の header も見る（下線とハイフンを同じ名前として渡す中継がある）。"""
+    assert is_loopback(_request("127.0.0.1", {**HEADER, name: "x"})) is False
+
+
+def test_the_client_header_given_twice_is_not_local():
+    request = _request("127.0.0.1", HEADER)
+    request.scope["headers"] = [*request.scope["headers"], (b"x-requested-with", b"x")]
+    assert is_loopback(Request(request.scope)) is False
