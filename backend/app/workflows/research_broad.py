@@ -21,6 +21,7 @@ Complete = Callable[..., Awaitable[str]]
 
 # 時間の上限のうち、その工程を終える時点（始めからの割合）。残りは次の工程に使う
 COLLECT_PART, LIST_PART, CONCLUDE_PART = 0.45, 0.7, 0.85
+MORE_PART = 0.6             # これより後なら、使われなかった資料を見直さない
 MIN_CONCLUDE_S = 90.0      # 上限を過ぎていても、結論には必ずこれだけ待つ（資料を集めたのに結論の無い報告にしない）
 MIN_VERIFY_S = 15.0
 
@@ -112,6 +113,15 @@ def group_sources(plan: Any, sources: list[dict]) -> list[tuple[str, list[int]]]
     return [(a, g) for a, g in zip(aspects, groups)]
 
 
+def _items(text: str, allowed: set[int], cited_only: bool = False) -> list[str]:
+    """一覧の項目の行。見出しと、出力の上限で途切れた最後の項目を除き、渡していない資料の番号（根拠を見ずに付けたもの）を消す。"""
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
+        lines.pop()
+    lines = [re.sub(r"\[(\d+)\]", lambda m: m.group(0) if int(m.group(1)) in allowed else "", line) for line in lines]
+    return [line for line in lines if line.startswith("- ") and re.search(r"\[\d+\]", line)] if cited_only else lines
+
+
 def next_questions(report: str) -> list[str]:
     """「次に掘る所」に書かれた問い（画面の「掘る」のボタンに使う）。"""
     part = report.partition(NEXT_HEAD)[2]
@@ -185,6 +195,19 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
                 "- 資料を 1 件ずつ見て、問いに関係のある資料は、どれも少なくとも 1 つの項目で使う。関係の無い資料は飛ばす。\n"
                 "- 1 つの項目に入れるのは 1 つの事柄だけ。別々の資料の内容を 1 文に混ぜない。複数の資料が同じことを述べているときだけ、番号を並べて付ける。\n"
                 "- 数値・固有名・時期など、具体的なことを優先する。\n\n資料:\n" + corpus), 2_400)
+            lines = _items(text, set(numbers))
+            left = [n for n in numbers if n not in set(map(int, re.findall(r"\[(\d+)\]", "\n".join(lines))))]
+            spare = clock.left(MORE_PART)
+            if lines and left and (spare is None or spare > 0):      # 使われなかった資料だけを、もう一度だけ見る（1 度目は、似た資料が続くと読み飛ばす）
+                more, _ = await dr._build_corpus([sources[n - 1] for n in left], f"{query} {aspect}", max_chars=min(max_context_chars, len(left) * (full_chars + 400)),
+                                                 full_chars=full_chars, numbers=left)
+                text, failed = await ask(listing, (
+                    f"調査の問い: {query}\n観点: {aspect}\n\n前に作った一覧で、まだ使っていない資料が下にあります。一覧に足す項目を書いてください。\n"
+                    "- 書き方は前の一覧と同じ（「- 」で始まる 1〜2 文・120 字以内・1 項目 1 事柄・終わりに[番号]）。\n"
+                    "- 問いに関係のある資料ごとに、前の一覧に無い具体的なこと（数値・条件・固有名・時期・別の見方）を 1〜2 項目。\n"
+                    "- 問いに関係の無い資料と、前の一覧と同じことしか書いていない資料は使わない。足すことが無ければ「なし」とだけ書く。\n\n前の一覧:\n"
+                    + "\n".join(lines) + "\n\n資料:\n" + more), 1_200)
+                lines += [] if failed else _items(text, set(left), cited_only=True)
         reached.update(reached=reached["reached"] + stats["reached"], full=reached["full"] + stats["full"], chars=reached["chars"] + stats["chars"],
                        min_chars=min(reached["min_chars"], stats["min_chars"]))
         step()
@@ -192,12 +215,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
             missing.append({"title": aspect, "reason": reason})
             return head + f"{dr.MISSING_MARK}（{reason}）。見つけた資料の題名だけを並べます。\n" + "\n".join(
                 f"> - {str(s.get('title') or s.get('url'))[:120]} [{n}]" for n, s in zip(numbers, own))
-        allowed = set(numbers)
-        lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-        if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
-            lines.pop()      # 出力の上限で途切れた最後の項目
-        # 渡していない資料の番号は、根拠を見ずに付けたもの
-        return head + "\n".join(re.sub(r"\[(\d+)\]", lambda m: m.group(0) if int(m.group(1)) in allowed else "", line) for line in lines)
+        return head + "\n".join(lines)
 
     if section_progress:
         section_progress(0, total)

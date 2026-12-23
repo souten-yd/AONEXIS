@@ -156,6 +156,29 @@ def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
     assert out["research"]["verification"]["status"] != "passed"
 
 
+def test_sources_skipped_at_first_are_looked_at_once_more():
+    class Lazy(Llm):
+        """1 度目は先頭の 3 件しか使わない。見直しでは、費用の観点だけ「なし」と答える。"""
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            text, user = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format), messages[-1]["content"]
+            if "\n観点: " not in user:
+                return text
+            if "前に作った一覧" not in user:
+                return "\n".join(text.splitlines()[:3])
+            return "なし" if "\n観点: 費用\n" in user else "足す項目です。\n" + text
+
+    llm = Lazy()
+    out, *_ = research(llm)
+    first = [t for t in llm.of("list") if "前に作った一覧" not in t]
+    again = [t for t in llm.of("list") if "前に作った一覧" in t]
+    assert len(first) == len(again) == 8
+    for a, b in zip(sorted(first, key=lambda t: _source_numbers(t)), sorted(again, key=lambda t: _source_numbers(t))):
+        assert _source_numbers(b) == _source_numbers(a)[3:]                                             # 使った資料は、もう一度読ませない
+    cost = next(t for t in again if "\n観点: 費用\n" in t)
+    assert out["research"]["citation_metrics"]["cited_sources"] == 55 - len(_source_numbers(cost))
+    assert "なし" not in out["report"] and "足す項目です" not in out["report"] and "[999]" not in out["report"]
+
+
 def test_numbers_of_sources_the_aspect_was_not_given_are_removed():
     llm = Llm()
     out, *_ = research(llm)
