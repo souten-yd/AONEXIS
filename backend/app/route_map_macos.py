@@ -309,6 +309,7 @@ LINES: dict[str, Line] = {
     "notify-news": _same("news_rag_llm"),
     "notify-model": _same("local_llm_gateway"),
     "notify-node": _same("node_ops"),
+    "notify-addon": _same("addon_health"),
     "notify-update": Line("replaced", "本体の更新（launchd での入れ替え）の結果を同じ形で知らせる", ("backend/app/platforms/launchd_web.py",), "def start_job",
                           tests=("test_auto_update", "test_macos_self_update")),
     "notify-alert": _same("alerts"),
