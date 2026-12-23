@@ -53,6 +53,11 @@ endpoint answers 404. This repository is public, so it never names one.
 - The file holds `id`, `name`, `summary`, `artifact_name`,
   `allowed_host_capabilities` and `publisher_keys`. Size and time limits belong
   to the Host. A public catalog ID cannot be replaced.
+- `platforms` says which builds exist: `linux-x86_64`, `macos-arm64`. Without it the
+  Add-on counts as Linux only. On a Mac an Add-on without `macos-arm64` keeps its
+  reason text and is neither installed, updated nor started. The unit file is the
+  same on both; `launchd_units.py` runs it on a Mac. A Host older than this rejects
+  the key, so update every Host before a catalog uses it.
 - Release files are read through `gh`, then pass the same signature, downgrade,
   extraction and rollback checks as public bundles. The publisher key comes from
   the same private repository, so the trust anchor is the owner's account.
