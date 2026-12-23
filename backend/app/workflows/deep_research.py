@@ -453,6 +453,8 @@ def _has_body(chapter: str) -> bool:
 
 
 def _prose(chapter: str) -> str:
+    if SECTION_COMPLETE not in chapter and "<think>" not in chapter and re.search(r"(?<!`)</think>\s*\Z", chapter):
+        return ""      # 始まりの印の欠けた思考だけで終わった返事
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", chapter.replace(SECTION_COMPLETE, ""), flags=re.S)
     return "\n".join(line for line in text.splitlines()
                      if re.search(r"[^\W_]", line) and not re.match(r"\s*(?:#{1,6}(?:\s|$)|```|~~~)", line) and not _bold_heading(line))
@@ -480,11 +482,26 @@ def _unwrap(text: str) -> str:
     opening = next((line for line in rest if line.strip()), "")
     if lang.lower() not in ("markdown", "md") and (lang or at or not opening.startswith("#")):
         return text
-    fences = [i for i, line in enumerate(rest) if _FENCE.match(line) and line.strip().startswith(mark[:3])]
-    if len(fences) % 2 and not _FENCE.match(rest[fences[-1]]).group(2):      # 中の囲みは対になる。余りの最後が、外側を閉じる印
-        del rest[fences[-1]]
+    # 外側の囲みがいくつも続く返事は、囲みごとに外す
+    starts = [i for i, line in enumerate(rest) if (m := _FENCE.match(line)) and m.group(2).lower() in ("markdown", "md")]
+    parts = [rest[a:b] for a, b in zip([0, *(i + 1 for i in starts)], [*starts, len(rest)])]
+    for part in parts:
+        fences = [i for i, line in enumerate(part) if _FENCE.match(line) and line.strip().startswith(mark[:3])]
+        if len(fences) % 2 and not _FENCE.match(part[fences[-1]]).group(2):      # 中の囲みは対になる。余りの最後が、外側を閉じる印
+            del part[fences[-1]]
     head = [] if opening.startswith("#") else lines[:at]
-    return "\n".join([*head, *rest]).strip()
+    return "\n".join([*head, *(line for part in parts for line in part)]).strip()
+
+
+def _close_fence(text: str) -> str:
+    """閉じていないコードの囲みを閉じる（閉じないと、後ろの章も全部コードになる）。最後の行だけの余った印は消す。"""
+    lines = text.rstrip().splitlines()
+    fences = [i for i, line in enumerate(lines) if re.match(r"[ \t]*(```|~~~)", line)]
+    if len(fences) % 2 == 0:
+        return text
+    if fences[-1] == len(lines) - 1 and (m := _FENCE.match(lines[-1])) and not m.group(2):
+        return "\n".join(lines[:-1]).rstrip()
+    return "\n".join([*lines, lines[fences[-1]].strip()[:3]])
 
 
 def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
@@ -690,9 +707,9 @@ async def _synthesize(
                 section_used += continuation_tokens
                 complete_marker = SECTION_COMPLETE in continuation
                 last_output = continuation
-                merged = _merge_continuation(merged, continuation)
+                merged = _merge_continuation(merged, _unwrap(continuation))
                 continuation_count += 1
-        return _unwrap(merged), complete_marker, requested, _chapter_progress_complete(merged, _unwrap(last_output))
+        return _close_fence(_unwrap(merged)), complete_marker, requested, _chapter_progress_complete(merged, _unwrap(last_output))
 
     completed_sections = 0
     cut: dict[str, str] = {}     # 続きの呼び出しが失敗して、途中までになった章（題 → 理由）
@@ -1181,6 +1198,7 @@ async def run_deep_research(
                     tasks.append(safe_search(search_specialized, search_query, 5, source_type))
                     search_calls += 1
         emit("search", f"{len(tasks)}件の検索を並列実行", round_number, search_calls=search_calls)
+        limits_before = len(coverage_limits)
         batches = await asyncio.gather(*tasks)
         if search_notes:   # 検索元の失敗（dblp のロボット確認・arXiv の混雑など）を数えて診断へ（同じ内容は 1 つ・回数つき）
             for note, count in Counter(search_notes).items():
@@ -1188,6 +1206,7 @@ async def run_deep_research(
                 if not any(x.startswith(note) for x in coverage_limits):
                     coverage_limits.append(label)
             search_notes.clear()
+        search_failed = len(coverage_limits) > limits_before      # 断られた・失敗した検索があった周（結果が少ないことを「出尽くした」と読まない）
         new_count = 0
         known = set(source_by_key)
         for source in (item for batch in batches for item in batch):
@@ -1315,7 +1334,7 @@ async def run_deep_research(
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
         )
         if until == "exhausted":      # 広く見渡す調べ方は、足りているかでなく、新しい資料が出なくなったかで止める
-            if not new_count:
+            if not new_count and round_number >= 2 and not search_failed:
                 stop_reason = "no_new_sources"
                 coverage_limits.append(f"新しい資料が出なくなったため探索を終了（ラウンド {round_number}）")
                 break

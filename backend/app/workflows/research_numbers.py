@@ -185,7 +185,7 @@ def _ratio_is_doubtful(sentence: str, at: int, pair_starts: tuple[int, int], dim
         return False
     name = topic.group(1)
     before = sentence[:at - len(clause)]
-    return name not in before and not re.search(_DIMENSION_WORDS.get(dimension, "(?!)"), name) and not re.search(r"比率|倍率|両者|その差", name)
+    return name not in before and not re.search(_DIMENSION_WORDS.get(dimension, "(?!)"), name) and not re.search(r"比率|倍率|両者|差|これ|それ|増加|減少|上昇|低下|変化|伸び|拡大|縮小", name)
 
 
 def check_ratio_claims(sentence: str, quantities: list[Quantity] | None = None) -> list[NumericFinding]:

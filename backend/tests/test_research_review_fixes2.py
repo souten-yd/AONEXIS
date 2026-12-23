@@ -70,6 +70,43 @@ def test_a_whole_report_rewrite_in_a_fence_is_unwrapped():
     assert out["revised"] and "```" not in out["report"] and out["report"].count("## 結論") == 1
 
 
+def test_two_wrapped_blocks_and_a_wrapped_continuation_do_not_turn_the_rest_into_code():
+    two = dr._unwrap("```markdown\n## 章\n\n前半。[1]\n```\n\n```markdown\n後半。[2]\n```")
+    assert "```" not in two and "前半。[1]" in two and "後半。[2]" in two
+    assert dr._unwrap("```markdown\n## 章\n\n```\ncode\n```\n\n終わり。\n```") == "## 章\n\n```\ncode\n```\n\n終わり。"
+    base = fake_llm()
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        if messages[-1]["content"].startswith("直前の章が"):
+            return f"```markdown\n続きの文で章を書き終える。[2]\n```\n{dr.SECTION_COMPLETE}"
+        if response_format is None and title_of(messages) == "主要分析":
+            return "## 主要分析\n\n途中まで書いた文。[1]\n\n```python\nx = 1"
+        return await base(messages, max_tokens=max_tokens, response_format=response_format)
+
+    out, _ = research(complete)
+    assert "```markdown" not in out["report"] and "続きの文で章を書き終える。" in out["report"]
+    assert sum(line.startswith("```") for line in out["report"].splitlines()) % 2 == 0
+
+
+@pytest.mark.parametrize("text,empty", [("思考の続きがここにある。\n</think>", True), ("考えの続き</think>", True), ("## 章\n\n閉じる印は `</think>`", False),
+                                        ("## 章\n\n本文。[1]\n" + dr.SECTION_COMPLETE + "\n</think>", False), ("## 章\n\n<think> から </think>", False)])
+def test_a_reply_that_is_only_the_end_of_thinking_is_empty(text, empty):
+    assert dr._has_body(text) is not empty
+
+
+def test_thinking_only_chapter_is_rewritten():
+    replies = iter(["思考の続きがここにある。\n</think>"])
+    base = fake_llm()
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        if response_format is None and title_of(messages) == "主要分析" and (first := next(replies, None)):
+            return first
+        return await base(messages, max_tokens=max_tokens, response_format=response_format)
+
+    out, _ = research(complete)
+    assert "思考の続きがここにある" not in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
+
+
 def test_ordinary_code_blocks_are_left_alone():
     text = "```python\nx = 1\n```\n\n説明の文。[1]\n\n```\ny\n```"
     assert dr._unwrap(text) == text and dr._has_body(text)
@@ -107,8 +144,8 @@ def test_a_chapter_about_the_tag_is_not_cut():
 
 # ---- A3. 止める条件 ----
 
-def rounds_of(style, *, fresh=99, next_queries=("追加の語",)):
-    """どの周も「足りている」と答える評価者。fresh 周目までは新しい資料が出る。"""
+def rounds_of(style, *, fresh=99, next_queries=("追加の語",), refused=()):
+    """どの周も「足りている」と答える評価者。fresh 周目までは新しい資料が出る。refused 本目の検索は断られる。"""
     asked = []
 
     async def complete(messages, *, max_tokens, response_format=None):
@@ -121,6 +158,8 @@ def rounds_of(style, *, fresh=99, next_queries=("追加の語",)):
 
     async def web(q, limit):
         asked.append(q)
+        if len(asked) in refused:
+            raise RuntimeError("HTTP 429")
         page = len(asked) if len(asked) <= fresh else 0
         return [{"title": f"t{i}", "url": f"https://s{i}-{page}.test/p", "snippet": "本文です。" * 200} for i in range(8)]
 
@@ -141,6 +180,14 @@ def test_broad_goes_on_until_nothing_new_while_standard_stops_when_covered():
     assert rounds == 5 and reason == "max_rounds" and found > rounds_of("survey")[2]
     assert rounds_of("broad", fresh=3)[:2] == (4, "no_new_sources")            # 3 周目（検索 4 本目）の後は、同じ資料しか出ない
     assert set(PLAN["sub_questions"]) <= set(rounds_of("broad", next_queries=())[3])                          # 評価者が次の検索語を出さなくても、サブ質問で続ける
+
+
+def test_a_refused_search_is_not_read_as_nothing_new():
+    """検索が断られて 0 件の周は、「新しい資料が出なくなった」ではない。"""
+    top = rounds_of("broad")[0]
+    rounds, reason, found, _ = rounds_of("broad", refused=(1, 2))      # 1 周目の 2 本だけ断られる
+    assert (rounds, reason) == (top, "max_rounds") and found > 0
+    assert rounds_of("broad", refused=(3,))[:2] == (top, "max_rounds")
 
 
 def test_primary_style_counts_only_primary_sources():
@@ -377,7 +424,8 @@ def test_doubtful_ratios_are_warnings_not_blockers(sentence):
     assert not any(b["kind"] == "ratio_mismatch" for b in out["gate"]["blockers"]) and any(w["kind"] == "ratio_mismatch" for w in out["gate"]["warnings"])
 
 
-@pytest.mark.parametrize("sentence", ["15Ω/sq と 0.97mΩ/sq の比は約 15 倍", "シート抵抗は 15Ω/sq と 0.97mΩ/sq で、シート抵抗は約 15 倍", "圧力は 3 MPa から 10 MPa へ、約 8 倍になる。"])
+@pytest.mark.parametrize("sentence", ["15Ω/sq と 0.97mΩ/sq の比は約 15 倍", "シート抵抗は 15Ω/sq と 0.97mΩ/sq で、シート抵抗は約 15 倍", "圧力は 3 MPa から 10 MPa へ、約 8 倍になる。",
+                                      "厚みは 10 µm から 150 µm へ増え、これは約 1.5 倍である。", "厚みは 10 µm から 150 µm へ増え、増加率は約 1.5 倍である。", "厚みは 10 µm から 150 µm になり、上昇は約 1.5 倍である。"])
 def test_plain_ratio_errors_are_still_blockers(sentence):
     assert [f.severity for f in rn.check_ratio_claims(sentence)] == ["major"]
 
