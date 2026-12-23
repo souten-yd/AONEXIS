@@ -372,9 +372,10 @@ _COMPUTE: dict[str, Callable[[User | None], Awaitable[Any]]] = {
     "cloud_balance": _cloud_balance, "news": _news, "addons": _addons, "host": _host,
 }
 
-# 要対応の行ごとの権限（元の権限のとおり。`home_notice._collect` の印と同じ）
-_ATTENTION_PERM = {"alert": "system.view", "app": "apps.view", "update": "settings.manage", "approval": "settings.manage", "tests": "settings.manage",
-                   "nexarch": "terminal.use"}
+# 要対応の行ごとの権限（元の権限のとおり。`home_notice._collect` の印と同じ）。ここに無い種類は管理者だけに出す。
+# 載せ忘れた種類を黙って落とすと、知らせるべき物が誰にも見えない（2026-12-23、拡張機能とスキルの行がホームに出ていなかった）。
+_ATTENTION_PERM = {"alert": "system.view", "app": "apps.view", "nexarch": "terminal.use"}
+_ATTENTION_DEFAULT = "settings.manage"
 
 
 # ---------------------------------------------------------------- 組み立て
@@ -411,7 +412,7 @@ async def build(user: User) -> dict:
 def _attention_for(user: User, perms: set[str], items: list[dict]) -> dict:
     from app.alerts import home_notice
 
-    mine = [i for i in items if _ATTENTION_PERM.get(str(i["key"]).split(":", 1)[0]) in perms]
+    mine = [i for i in items if _ATTENTION_PERM.get(str(i["key"]).split(":", 1)[0], _ATTENTION_DEFAULT) in perms]
     return home_notice.finalize(user, mine)
 
 

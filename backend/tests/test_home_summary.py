@@ -222,6 +222,10 @@ def test_attention_matches_home_notices_and_reads_apps_once(admin_client, monkey
     created = time.time()
     monkeypatch.setattr(approvals, "list_all", lambda **kw: [
         {"id": "a1", "status": "pending", "title": "PR を承認", "created_at": created}])
+    # 拡張機能・スキルの行も、ホームの画面が読む要約まで届く（2026-12-23、一覧の載せ忘れで消えていた）
+    row = {"level": "warning", "title": "異常", "message": "", "to": "/", "at": 1.0}
+    monkeypatch.setattr("app.addons.health.notices", lambda: [{**row, "key": "addon:x:health_check_failed"}])
+    monkeypatch.setattr("app.skills.watch.notices", lambda: [{**row, "key": "skill:sk-1:1"}])
     runtime_calls = []
 
     def runtime_info(app, include_health=True):
@@ -235,7 +239,7 @@ def test_attention_matches_home_notices_and_reads_apps_once(admin_client, monkey
         summary.reset()
         new = admin_client.get(URL).json()["sections"]
         assert new["attention"] == old
-        assert [i["level"] for i in old["items"]] == ["error", "error", "attention"]
+        assert [i["level"] for i in old["items"]] == ["error", "error", "warning", "warning", "attention"]
         assert len(runtime_calls) == 2, "アプリの状態は 1 巡だけ（apps 区画の結果を attention が使う）"
         assert new["apps"]["failed"] == 1 and new["apps"]["running"] == 1
         # 閉じた印は本人ごとに後から当たる（キャッシュの使い回しの中でも）
@@ -257,9 +261,13 @@ def test_attention_rows_are_limited_by_source_permission(fake):
         {"key": "alert:1", "level": "warning", "title": "a", "message": "", "to": "/", "at": 1},
         {"key": "app:2", "level": "error", "title": "b", "message": "", "to": "/", "at": 2},
         {"key": "approval:x", "level": "attention", "title": "c", "message": "", "to": "/", "at": 3},
+        {"key": "まだ無い種類:1", "level": "info", "title": "d", "message": "", "to": "/", "at": 4},
     ]
     body = asyncio.run(summary.build(_user(7, ["apps.view"])))
     assert [i["key"] for i in body["sections"]["attention"]["items"]] == ["app:2"]
+    summary.reset()
+    admin = asyncio.run(summary.build(_user(8, ["settings.manage"])))
+    assert [i["key"] for i in admin["sections"]["attention"]["items"]] == ["approval:x", "まだ無い種類:1"], "知らない種類は管理者にだけ見せる"
 
 
 # ---- 計数・診断 ----
