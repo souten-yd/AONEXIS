@@ -90,7 +90,8 @@ class _Capture:
         monkeypatch.setattr(runs, "refresh_run", lambda db, row: row)
 
         def fake_run(argv, **kwargs):
-            self.argv = argv
+            if argv[0] == "systemd-run":        # subprocess は全体で 1 つ。裏の計測（sensors -j）の命令で上書きしない
+                self.argv = argv
 
             class Result:
                 returncode = 0
