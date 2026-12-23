@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import logging
 import mimetypes
 import os
 import platform
@@ -86,6 +87,36 @@ def _can_box() -> bool:
     return seatbelt.usable()
 
 
+_ports_lock = threading.Lock()
+_ports_read: dict[Path, float] = {}
+_ports_reader = threading.local()
+
+
+def _list_own_ports(folder: Path) -> None:
+    """箱に待ち受けさせない番号の一覧を置く（30 秒に 1 回まで読み直す）。読めないときは前の一覧のまま。一度も置けなければ、道具の側が箱を断る。"""
+    from app.maintenance.own_ports import own_ports
+    from app.platforms.mac_tool import OWN_PORTS
+
+    listed = (folder / OWN_PORTS).is_file()
+    if listed and time.monotonic() - _ports_read.get(folder, -60.0) < 30 or getattr(_ports_reader, "busy", False):
+        return                                  # busy: 登録を読む途中で、同じ道具を尋ねられた
+    if not _ports_lock.acquire(blocking=not listed):
+        return                                  # ほかの thread が読み直している
+    _ports_reader.busy = True
+    try:
+        ports = own_ports()
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = folder / f".{OWN_PORTS}.{os.getpid()}"
+        temporary.write_text("\n".join(map(str, sorted(ports))), encoding="utf-8")
+        os.replace(temporary, folder / OWN_PORTS)
+        _ports_read[folder] = time.monotonic()
+    except Exception:  # noqa: BLE001 - 一覧の読み直しの失敗で、動いている機能を止めない
+        logging.getLogger("control_deck.platforms").warning("箱に使わせない番号の一覧を読み直せませんでした", exc_info=True)
+    finally:
+        _ports_reader.busy = False
+        _ports_lock.release()
+
+
 def _mac_tool(name: str) -> str | None:
     """mac_tool.py を呼ぶ小さな台本の場所。状態の置き場（データの中）と Python を台本に書いておく。"""
     from app.config import data_dir
@@ -94,6 +125,8 @@ def _mac_tool(name: str) -> str | None:
         return None
     folder = data_dir().resolve() / "services" / "tools"
     script = folder / name
+    if name in ("podman", "systemd-run"):
+        _list_own_ports(folder.parent / "running")
     command = [sys.executable, "-I", str(Path(__file__).with_name("mac_tool.py")), str(folder.parent / "running"), name]
     text = f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n'
     try:
@@ -590,6 +623,14 @@ class MacPlatform(HostPlatform):
         if name not in mac_tool.TOOLS:
             return shutil.which(name)
         return _mac_tool(name)
+
+    def unit_binds(self, port: int) -> list[str]:
+        return [f"--property=SocketBindAllow=tcp:{port}"]
+
+    def forget_env(self, *names: str) -> None:
+        from app.platforms import seatbelt
+
+        seatbelt.wipe(*names)
 
     def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
         places = [*places, _agent("web")[2].parents[1] / "Keychains"]

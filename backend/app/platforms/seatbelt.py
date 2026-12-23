@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,6 +38,7 @@ class Rules:
     internet: bool = False                                      # この Mac の外への通信
     local_ports: list[int] | None = field(default_factory=list)  # この Mac の中でつないでよい port。None は全部
     tty: str = ""                                               # 引き継いだ端末（対話の画面）。ほかの端末には触れさせない
+    closed_ports: list[int] = field(default_factory=list)       # 待ち受けさせない port（AONEXIS と、ほかの箱が使う番号）
     metadata: list[str] = field(default_factory=list)           # 大きさなどだけを見せる場所（引き継いだ出力先のファイル）
 
 
@@ -114,6 +116,8 @@ def profile(rules: Rules) -> str:
     out += [f"(allow file-read-metadata (literal {_q(_real(p))}))" for p in rules.metadata]
     # launchctl は、利用者のほかの常駐の環境変数まで表示できる（操作は箱の中では断られる。実測）。
     # 自分で同じ問い合わせを書いたプログラムまでは止められない（macOS に、それだけを断る指定が無い）。
+    # 同じ利用者のほかのプロセスの引数と環境変数も、sysctl の KERN_PROCARGS2 で読める（別の箱の中のものも。断る指定は無い。2026-12-23 実測）。
+    # なので AONEXIS の側は、鍵を引数と環境変数に持ち続けない（wipe）。
     out.append('(deny file-read* process-exec* (literal "/bin/launchctl"))')
     if rules.tty:
         out.append(f"(allow file-read* file-write* file-ioctl (literal {_q(rules.tty)}))")
@@ -125,6 +129,8 @@ def profile(rules: Rules) -> str:
     else:
         out += ['(deny network-outbound (remote ip "localhost:*"))', '(allow network-bind network-inbound (local ip "localhost:*"))']
         out += [f'(allow network-outbound (remote ip "localhost:{int(p)}"))' for p in rules.local_ports]
+    if rules.closed_ports:      # 127.0.0.1・::1・全部の口のどれでも取れない。空き番号（port 0）と、ほかの番号は使える
+        out.append("(deny network-bind " + " ".join(f'(local ip "*:{int(p)}")' for p in sorted(set(rules.closed_ports))) + ")")
     return "\n".join(out) + "\n"
 
 
@@ -134,8 +140,29 @@ def _sandbox_check():
     return check
 
 
-def members(name: str) -> list[int]:
-    """この名前の箱の中で動いているプロセス。"""
+def wipe(*names: str, keep: tuple[str, ...] | None = None) -> None:
+    """このプロセスの環境変数（names か、keep に無いもの全部）と、引数で渡された環境変数の値を、外から読める場所から消す。
+
+    macOS では、同じ利用者のプロセスの引数と環境変数を、起動したときの場所から誰でも読める。Python の写し（os.environ・sys.argv）は残る。"""
+    libc, texts = ctypes.CDLL(None), ctypes.POINTER(ctypes.c_void_p)
+    libc._NSGetEnviron.restype = libc._NSGetArgv.restype = ctypes.POINTER(texts)
+    items, index = libc._NSGetEnviron()[0], 0
+    while items[index]:
+        text = ctypes.string_at(items[index])
+        name = os.fsdecode(text.partition(b"=")[0])
+        if name in names or (keep is not None and name not in keep):
+            ctypes.memset(items[index], 0, len(text))
+        index += 1
+    items, index, before = libc._NSGetArgv()[0], 0, b""
+    while items[index]:
+        text = ctypes.string_at(items[index])
+        if text.startswith(b"--setenv=") or before == b"-e":
+            ctypes.memset(items[index], 0, len(text))
+        before, index = text, index + 1
+
+
+def members(name: str, pids: Iterable[int] | None = None) -> list[int]:
+    """この名前の箱の中で動いているプロセス（pids を渡すと、その中だけを調べる）。"""
     import psutil
 
     check, mine, other = _sandbox_check(), marker(name).encode(), marker(name + ".none").encode()
@@ -143,7 +170,7 @@ def members(name: str) -> list[int]:
     def allowed(pid: int, service: bytes) -> bool:
         return check(pid, b"mach-lookup", _GLOBAL_NAME | _NO_REPORT, ctypes.c_char_p(service)) == 0
 
-    return [pid for pid in psutil.pids() if pid > 1 and check(pid, None, 0) == 1 and allowed(pid, mine) and not allowed(pid, other)]
+    return [pid for pid in (psutil.pids() if pids is None else pids) if pid > 1 and check(pid, None, 0) == 1 and allowed(pid, mine) and not allowed(pid, other)]
 
 
 def kill(name: str, grace: float = 2.0) -> bool:

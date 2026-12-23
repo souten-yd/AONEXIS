@@ -11,8 +11,10 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +28,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@_.-]{0,120}")
 LOG_MAX = 8 * 1024 * 1024
 LOG_KEEP_SECONDS = 30 * 24 * 3600
 POLL = 0.5
+FULL_EVERY = 10             # 全部のプロセスを調べ直すのは、見回り何回に 1 回か（あとは増えた分だけ）
+AUTO_PORTS = 49152          # OS が自動で付ける番号の始まり（net.inet.ip.portrange.first）
 
 
 class Store:
@@ -92,14 +96,16 @@ def alive(who: list[float] | None) -> bool:
 
 
 def detach(tool: list[str], store: Store, spec: dict[str, Any]) -> None:
-    """spec を渡して、見守りを本体から切り離して起こす。環境変数の値を引数に出さないよう、ファイルで渡す（読んだら消える）。"""
+    """spec を渡して、見守りを本体から切り離して起こす。
+
+    箱へ渡す値は、見守りの引数にも環境変数にも出さず、ファイルで渡す（読んだら消える）。本体の環境変数も引き継がせない。"""
     path = store.path(spec["name"], ".spec")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(spec, handle)
     store.forget(spec["name"])
     process = subprocess.Popen([*tool, "supervise", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True, cwd="/")
+                               start_new_session=True, cwd="/", env={k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR") if k in os.environ})
     until = time.monotonic() + 15
     while time.monotonic() < until:
         if store.read(spec["name"]) is not None:
@@ -117,6 +123,10 @@ class Supervisor:
         self.name: str = spec["name"]
         self.boxes = [store.box(n) for n in spec.get("boxes", [])]      # この処理が持つ箱
         self.known: dict[int, float] = {}
+        self.seen: set[int] = set()
+        self.looks = 0
+        self.open_udp: set[tuple[int, int]] = set()
+        self.wake: Any = None
         self.stopping = ""
         self.child: subprocess.Popen | None = None
         self.state: dict[str, Any] = {"name": self.name, "active": True, "supervisor": identity(os.getpid()), "pid": 0, "started": time.time(),
@@ -125,21 +135,30 @@ class Supervisor:
 
     # ---- 見つける・止める
 
-    def _tracked(self) -> list[int]:
-        """自分が起こした処理と、そこから生まれたもの（親が替わったものも）。"""
+    def _tracked(self, *, full: bool = True) -> list[int]:
+        """自分が起こした処理と、そこから生まれたもの（親が替わったものも）。
+
+        full=False は、前に見たときから増えたプロセスだけを調べる。箱の中から生まれたものは初めから箱の中にいるので、
+        前に「違う」と分かったものは変わらない（番号の使い回しに備え、FULL_EVERY 回に 1 回と、片付けのときは全部を調べる）。"""
         import psutil
 
         assert self.child is not None
         for pid in [p for p, born in self.known.items() if identity(p) != [p, born]]:
             del self.known[pid]
-        found = {p for box in self.boxes for p in seatbelt.members(box)}
-        for root in [self.child.pid, *self.known]:
-            try:
-                found.update(p.pid for p in psutil.Process(root).children(recursive=True))
-            except (psutil.Error, OSError):
-                continue
-        if not self.spec.get("tty"):
-            for pid in psutil.pids():                    # 同じ session（端末から切り離しただけの子）
+        everyone = set(psutil.pids())
+        fresh = everyone if full else everyone - self.seen
+        self.seen = everyone
+        found = {p for box in self.boxes for p in seatbelt.members(box, fresh)}
+        if not self.boxes and full:
+            for root in [self.child.pid, *self.known]:
+                try:
+                    found.update(p.pid for p in psutil.Process(root).children(recursive=True))
+                except (psutil.Error, OSError):
+                    continue
+        elif not self.boxes:
+            found |= self._born(fresh)
+        if not self.boxes and not self.spec.get("tty"):
+            for pid in fresh:                            # 同じ session（端末から切り離しただけの子）
                 try:
                     if pid > 1 and os.getsid(pid) == self.child.pid:
                         found.add(pid)
@@ -153,6 +172,21 @@ class Supervisor:
             if who:
                 self.known[pid] = who[1]
         return [p for p in self.known]
+
+    def _born(self, fresh: set[int]) -> set[int]:
+        """増えたプロセスのうち、自分の処理から生まれたもの。"""
+        import psutil
+
+        parents = {}
+        for pid in fresh:
+            try:
+                parents[pid] = psutil.Process(pid).ppid()
+            except (psutil.Error, OSError):
+                continue
+        family = {self.child.pid, *self.known}
+        while more := {pid for pid, parent in parents.items() if parent in family and pid not in family}:
+            family |= more
+        return family & set(parents)
 
     def _clear(self, grace: float) -> None:
         until = time.monotonic() + grace
@@ -177,19 +211,29 @@ class Supervisor:
         if limits.get("seconds") and time.time() - self.state["started"] > limits["seconds"]:
             return "timeout"
         memory = tasks = 0
+        udp: set[tuple[int, int]] = set()
         for pid in pids:
             try:
                 process = psutil.Process(pid)
                 memory += process.memory_info().rss
                 tasks += process.num_threads()
                 if self.spec.get("loopback_only"):
-                    for link in process.net_connections(kind="tcp"):
-                        if link.status == psutil.CONN_LISTEN and link.laddr and link.laddr.ip not in ("127.0.0.1", "::1"):
+                    for link in process.net_connections(kind="inet"):
+                        if not link.laddr or link.laddr.ip in ("127.0.0.1", "::1"):
+                            continue
+                        waits = link.status == psutil.CONN_LISTEN
+                        # UDP に「待ち受け」の印は無い。DNS の問い合わせなどの送る側も全部の口に見えるが、番号は OS が付ける範囲に入る。
+                        # その外の番号で 2 回続けて見えたものだけを待ち受けとみなす。範囲の中の番号を自分で選んで待つものは見分けられない。
+                        if link.type == socket.SOCK_DGRAM and not link.raddr and link.laddr.port < AUTO_PORTS:
+                            udp.add((pid, link.laddr.port))
+                            waits = (pid, link.laddr.port) in self.open_udp
+                        if waits:
                             self._say(f"家のネットワークへ開いた口（{link.laddr.port} 番）は使えないので、開いた処理を止めました。127.0.0.1 で待ってください")
                             seatbelt._signal(pid, signal.SIGKILL)
                             break
             except (psutil.Error, OSError):
                 continue
+        self.open_udp = udp
         if limits.get("memory") and memory > limits["memory"]:
             return "oom-kill"
         return "resources" if limits.get("tasks") and tasks > limits["tasks"] else ""
@@ -219,6 +263,18 @@ class Supervisor:
             self._append(chunk)
 
     # ---- 本体
+
+    def _watch(self) -> None:
+        """処理の終わりと合図で起きるようにする（それまでは眠る）。"""
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
+        self.wake = select.kqueue()
+        self.wake.control([select.kevent(reader, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0, 0)
+        try:
+            self.wake.control([select.kevent(self.child.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0, 0)
+        except ProcessLookupError:
+            os.write(writer, b"x")                      # もう終わっている
 
     def run(self) -> int:
         spec = self.spec
@@ -253,16 +309,13 @@ class Supervisor:
         if outputs.get("stdout") is subprocess.PIPE:
             pump = threading.Thread(target=self._pump, args=(self.child.stdout,), daemon=True)
             pump.start()
+        self._watch()
         reason = ""
-        next_look = 0.0
         while self.child.poll() is None and not self.stopping and not reason:
-            if time.monotonic() >= next_look:
-                reason = self._over(self._tracked())
-                next_look = time.monotonic() + POLL
-            try:
-                self.child.wait(0.1)
-            except subprocess.TimeoutExpired:
-                continue
+            reason = self._over(self._tracked(full=self.looks % FULL_EVERY == 0))
+            self.looks += 1
+            if not reason and not self.stopping:
+                self.wake.control([], 1, POLL)
         self._clear(spec.get("grace", 10.0) if self.child.poll() is None else 2.0)
         code = self.child.wait()
         if pump is not None:

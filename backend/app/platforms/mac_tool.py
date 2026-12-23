@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ctypes
+import fcntl
 import fnmatch
 import os
 import random
@@ -16,6 +17,7 @@ import signal
 import socket
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,8 @@ BASE_ENV = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "SHELL", "TMPDIR", "TMUX_
 CLT_BIN = "/Library/Developer/CommandLineTools/usr/bin"      # /usr/bin の git・clang は本体を探す中継で、箱の中では毎回警告が出る
 CLT_SDK = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 HOMEBREW_PRIVATE = ("/opt/homebrew/var", "/usr/local/var")   # Homebrew で入れたサービスのデータ
+DEV_PORTS = range(20000, 21000)                              # 箱へ割り当てる開発用の番号（10 個ずつ）
+OWN_PORTS = "ports.txt"                                      # AONEXIS が使う番号の一覧（maintenance/own_ports.py が置く）
 UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3}
 GRACE = 10.0
 
@@ -79,8 +83,6 @@ def _python_home(place: str) -> list[str]:
 
 def _outputs() -> list[str]:
     """引き継いだ標準出力・標準エラーがファイルなら、その場所（cat などは出力先の大きさを見る）。"""
-    import fcntl
-
     out = []
     for fd in (1, 2):
         try:
@@ -98,6 +100,15 @@ def _tty() -> str:
         except OSError:
             continue
     return ""
+
+
+def _closed_ports(store: mac_supervisor.Store, own: list[int]) -> list[int]:
+    """待ち受けさせない番号: AONEXIS が使う番号と、ほかの箱へ割り当てる番号。own はこの処理が使ってよい分。"""
+    try:
+        listed = [int(p) for p in (store.directory / OWN_PORTS).read_text(encoding="utf-8").split()]
+    except OSError:
+        raise Refused("AONEXIS が使う番号の一覧が無いので、箱を動かせません") from None
+    return sorted({*listed, *DEV_PORTS} - set(own))
 
 
 # ---------------------------------------------------------------- systemd-run
@@ -132,6 +143,8 @@ def systemd_run(tool: list[str], store: mac_supervisor.Store, args: list[str]) -
     spec: dict[str, Any] = {"name": unit, "limits": {}, "umask": 0o022, "grace": GRACE, "collect": "--collect" in flags}
     base = {k: os.environ[k] for k in BASE_ENV if os.environ.get(k)}
     strict = private_tmp = False
+    protect = ""
+    binds: list[int] = []
     mounts: list[tuple[str, str]] = []
     for key, value in props:
         if key in _LIMITS:
@@ -152,7 +165,9 @@ def systemd_run(tool: list[str], store: mac_supervisor.Store, args: list[str]) -
         elif key == "ProtectSystem" and value == "strict":
             strict = True
         elif key == "ProtectHome" and value == "read-only":
-            pass                                        # strict の中で、読むだけにする
+            protect = key                               # strict の中で、読むだけにする
+        elif key == "SocketBindAllow" and re.fullmatch(r"tcp:\d+", value):
+            binds.append(int(value.removeprefix("tcp:")))
         elif key == "ReadWritePaths":
             mounts += [(p, "rw") for p in shlex.split(value)]
         elif key in ("InaccessiblePaths", "ReadOnlyPaths"):
@@ -177,11 +192,12 @@ def systemd_run(tool: list[str], store: mac_supervisor.Store, args: list[str]) -
         mounts.append((str(tmp), "rw"))
     if strict:
         box = store.box(unit)
-        rules = seatbelt.Rules(box, mounts, read_all=True, internet=True, local_ports=None, metadata=_outputs() if "--pipe" in flags else [])
+        rules = seatbelt.Rules(box, mounts, read_all=True, internet=True, local_ports=None, closed_ports=_closed_ports(store, binds),
+                               metadata=_outputs() if "--pipe" in flags else [])
         argv = [seatbelt.SANDBOX_EXEC, "-p", seatbelt.profile(rules), *rest]
         spec["boxes"] = [unit]
-    elif any(mode == "hide" or path != spec.get("scratch") for path, mode in mounts):
-        raise Refused("macOS では ProtectSystem=strict の無い場所の指定に未対応です")
+    elif protect or binds or any(mode == "hide" or path != spec.get("scratch") for path, mode in mounts):
+        raise Refused("macOS では ProtectSystem=strict の無い保護の指定（ProtectHome・場所・待ち受け）に未対応です")
     spec.update(argv=argv, cwd=cwd, env={**base, **env})
     store.sweep()
     if "--wait" in flags or "--pipe" in flags:
@@ -308,19 +324,31 @@ def _published(text: str) -> int:
     return int(match.group(1))
 
 
-def _dev_ports() -> list[int]:
-    """箱の中で起こした開発サーバーへ、箱の中からつなぐための port（続いた 10 個）。
+def _dev_ports(store: mac_supervisor.Store, owner: str) -> list[int]:
+    """箱の中で起こした開発サーバーへ、箱の中からつなぐための port（続いた 10 個）。owner は使う箱・pod の状態の名前。
 
-    箱の 127.0.0.1 はこの Mac と同じなので、どの port へもつなげると、ほかのアプリへ届いてしまう。空いている分だけを渡す。"""
-    for _ in range(200):
-        first = random.randrange(20000, 29990, 10)
-        try:
-            for port in range(first, first + 10):
-                with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", port))
-        except OSError:
-            continue
-        return list(range(first, first + 10))
+    箱の 127.0.0.1 はこの Mac と同じなので、どの port へもつなげると、ほかのアプリへ届いてしまう。空いている分だけを渡す。
+    ほかの箱へ渡した分は、まだ誰も待っていなくても渡さない（持ち主が無くなって 1 分たった分は戻す）。"""
+    blocks = list(DEV_PORTS[::10])
+    random.shuffle(blocks)
+    with open(store.directory / "dev.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for first in blocks:
+            claim = store.directory / f"dev-{first}"
+            try:
+                if store.read(claim.read_text(encoding="utf-8")) is not None or time.time() - claim.stat().st_mtime < 60:
+                    continue
+            except OSError:
+                pass
+            try:
+                for port in range(first, first + 10):
+                    for family, place in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+                        with socket.socket(family) as probe:
+                            probe.bind((place, port))
+            except OSError:
+                continue
+            claim.write_text(owner, encoding="utf-8")
+            return list(range(first, first + 10))
     return []
 
 
@@ -378,7 +406,8 @@ def _podman_pod(store: mac_supervisor.Store, verb: str, rest: list[str]) -> int:
                 labels.update([_split(value)])
         if store.read(_pod_name(name)):
             raise Refused(f"{name} は既にあります")
-        store.write(_pod_name(name), {"kind": "pod", "internet": network[0], "ports": [*network[1], *ports], "dev": _dev_ports(), "labels": labels, "used": False})
+        store.write(_pod_name(name), {"kind": "pod", "internet": network[0], "ports": [*network[1], *ports], "listen": ports,
+                                      "dev": _dev_ports(store, _pod_name(name)), "labels": labels, "used": False})
         print(name)
         return 0
     if verb == "inspect":
@@ -497,11 +526,11 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
         about = store.read(_pod_name(pod))
         if about is None:
             raise Refused(f"{pod} がありません")
-        internet, local, dev = bool(about["internet"]), list(about["ports"]), list(about["dev"])
+        internet, local, dev, ports = bool(about["internet"]), list(about["ports"]), list(about["dev"]), list(about["listen"])
         if not about["used"]:
             store.write(_pod_name(pod), {**about, "used": True})
     elif network in ("host", "none"):
-        internet, local, dev = network == "host", (None if network == "host" else ports), ([] if network == "host" else _dev_ports())
+        internet, local, dev = network == "host", (None if network == "host" else ports), ([] if network == "host" else _dev_ports(store, name))
     else:
         raise Refused(f"macOS ではこの通信の指定に未対応です: {network}")
     if dev:
@@ -518,7 +547,8 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
     env.setdefault("USER", os.environ.get("USER", ""))
     if "-it" in flags:
         env.setdefault("TERM", os.environ.get("TERM", "xterm-256color"))
-    rules = seatbelt.Rules(store.box(name), places, internet=internet, local_ports=local, tty=_tty() if "-it" in flags else "", metadata=[] if "-d" in flags else _outputs())
+    rules = seatbelt.Rules(store.box(name), places, internet=internet, local_ports=local, closed_ports=_closed_ports(store, [*ports, *dev]),
+                           tty=_tty() if "-it" in flags else "", metadata=[] if "-d" in flags else _outputs())
     spec = {"name": name, "kind": "box", "pod": pod, "boxes": [name], "argv": [seatbelt.SANDBOX_EXEC, "-p", seatbelt.profile(rules), *command],
             "cwd": workdir, "env": env, "grace": 2.0, "limits": limits, "tty": "-it" in flags, "loopback_only": local is not None}
     if "-d" in flags:
@@ -557,4 +587,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    seatbelt.wipe(keep=BASE_ENV)        # 箱へ渡す値と、頼んだ側から引き継いだ値を、見守っている間ずっと見せておかない
     raise SystemExit(main(sys.argv[1:]))

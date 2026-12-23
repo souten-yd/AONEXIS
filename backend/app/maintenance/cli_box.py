@@ -152,7 +152,7 @@ def _connectable(path: Path) -> bool:
         probe.close()
 
 
-def _systemd_run(unit: str, command: list[str], *, rw: Path, env_file: Path | None = None) -> None:
+def _systemd_run(unit: str, command: list[str], *, rw: Path, env_file: Path | None = None, port: int = 0) -> None:
     systemd_run = host.tool("systemd-run")
     if not systemd_run:
         raise BoxError("systemd-run が必要です（箱の外の中継を起こせません）")
@@ -164,7 +164,7 @@ def _systemd_run(unit: str, command: list[str], *, rw: Path, env_file: Path | No
             "--property=ProtectSystem=strict", "--property=ProtectHome=read-only", f"--property=ReadWritePaths={rw}",
             "--property=MemoryMax=512M", "--property=TasksMax=128", "--property=UMask=0077",
             *( [f"--property=EnvironmentFile={env_file}"] if env_file else []),
-            "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
+            *(host.unit_binds(port) if port else []), "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
     done = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
     if done.returncode != 0:
         raise BoxError(f"箱の外の中継を起こせませんでした: {(done.stderr or done.stdout).strip()[:300]}")
@@ -698,7 +698,7 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
     if allow_cloud:
         command.append("--allow-cloud")      # 外部のモデルを許すかはゲートウェイが利用者の設定で決める（以前と同じ）
     try:
-        _systemd_run(assistant_unit(link.name), command, rw=root(), env_file=env_file)
+        _systemd_run(assistant_unit(link.name), command, rw=root(), env_file=env_file, port=link.relay_port)
         for _ in range(40):
             try:
                 socket.create_connection(("127.0.0.1", link.relay_port), 0.5).close()
@@ -712,7 +712,7 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
             _systemd_run(assistant_egress_unit(link.name),
                          [sys.executable, "-m", "app.maintenance.egress_proxy", "--profile", "opencode",
                           "--uds", str(egress_dir() / f"asst-{link.name}.sock"), "--tcp-port", str(link.egress_port),
-                          "--log", str(denied_log())], rw=egress_dir())
+                          "--log", str(denied_log())], rw=egress_dir(), port=link.egress_port)
             for _ in range(40):
                 try:
                     socket.create_connection(("127.0.0.1", link.egress_port), 0.5).close()
