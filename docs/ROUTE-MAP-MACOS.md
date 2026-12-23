@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 227 本（地図の 217 本と、Mac だけの 10 本）
-- 分類: 同じ 175・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
-- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 144・コードを読んだだけ 3・通らない 0
+- 線: 228 本（地図の 218 本と、Mac だけの 10 本）
+- 分類: 同じ 176・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
+- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 144・コードを読んだだけ 4・通らない 0
 
 ## 守りが弱い線
 
@@ -116,7 +116,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（175 本）
+## 同じ（176 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -282,6 +282,7 @@ flowchart LR
 | `notify-news` | ニュース機能 → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件） | 2026-12-23 |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_local_llm_gateway（9 件） | 2026-12-23 |
 | `notify-node` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_node_ops（16 件） | 2026-12-23 |
+| `notify-addon` | Add-on（外部アプリ） → 通知の入口（notify_event） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `notify-alert` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_alerts（14 件） | 2026-12-23 |
 | `notify-noesis-watch` | Noesis → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_noesis_watch（7 件） | 2026-12-23 |
 | `notify-patent` | ナレッジ・特許・規格 → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_patent_watch（8 件） | 2026-12-23 |

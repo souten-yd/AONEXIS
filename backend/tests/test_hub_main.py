@@ -103,7 +103,7 @@ def test_only_the_main_key_passes_every_llm_door(two, monkeypatch, client):
         assert r.status_code == 403 and "メインの Noesis だけ" in r.json()["detail"], path
         r = client.post(f"/api/v1/llm/v1{path}", json=body, headers={"Authorization": f"Bearer {keys[MAIN]}"})
         assert r.status_code not in (401, 403), path
-    assert client.post("/api/v1/llm/v1/chat/completions", json=doors[0][1], headers={"Authorization": "Bearer cdk-nwrong"}).status_code in (401, 503)
+    assert client.post("/api/v1/llm/v1/chat/completions", json=doors[0][1], headers={"Authorization": "Bearer " + gateway.KEY_PREFIX + "nwrong"}).status_code in (401, 503)
 
 
 def test_main_follows_promotion_and_can_be_fixed(two, monkeypatch):
