@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 526 ファイル、6161 テスト（目的の未記入 7 ファイル）
+- backend: 527 ファイル、6180 テスト（目的の未記入 7 ファイル）
 - E2E: 234 spec、612 テスト
 
 ## backend（backend/tests）
@@ -2933,8 +2933,11 @@
 - `test_systemd_units_and_shell_rc_are_write_only_denied`
 - `test_deny_is_checked_after_normalization`
 - `test_ordinary_files_still_work`
-- `test_programs_beside_the_checkout_are_write_only_denied` — 本体が使うプログラム（checkout の隣の bin・venv・tools）は、読めるが書けない。git の守りが信用する gh がここにある（2026-12-23 の再評価）。
-- `test_a_checkout_in_the_home_folder_leaves_the_users_folders_writable` — checkout がホームの直下なら、隣の venv・tools は利用者の物かもしれないので断らない。bin だけ断る。
+- `test_the_python_in_use_cannot_be_written` — 本体を動かしている Python（仮想環境と、その元）は、どこに置いてあっても書けない（2026-12-23 の再評価）。
+- `test_the_github_cli_in_use_cannot_be_written` — 使っている gh と、そのリンク先の全部。同じフォルダの利用者の物は断らない。
+- `test_the_install_folder_is_closed_wherever_the_data_is` — 導入先（CONTROL_DECK_ROOT。渡されていなければ、使っている仮想環境の隣に env.sh がある所）のプログラムと設定。data はこの試験では別の場所。
+- `test_the_users_folders_beside_the_checkout_stay_writable`
+- `test_a_shared_python_does_not_close_everything` — OS の Python や、ホームを含む場所が元のときは、Python そのものだけを断る。
 - `test_every_place_trusted_for_gh_cannot_be_written` — git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。
 
 ### backend/tests/test_flow_app.py
@@ -3102,6 +3105,12 @@
 - `test_a_change_only_in_an_included_file_is_seen`
 - `test_a_swapped_link_or_folder_is_seen`
 - `test_a_submodule_added_with_the_index_time_kept_is_seen`
+- `test_an_index_kept_in_two_files_is_never_remembered` — 索引の中身が 2 つのファイルに分かれているときは、片方が変わっただけでも気づく。もう片方の名前の書き方には依らない。
+- `test_an_ordinary_index_is_remembered_even_with_the_word_link`
+- `test_a_carriage_return_in_a_name_does_not_hide_the_settings` — 名前に CR のある取り込み先とサブモジュールも、git と同じ場所を見る。
+- `test_a_folder_name_with_a_carriage_return_is_found`
+- `test_no_reader_of_git_changes_line_breaks` — リポジトリの中の名前を判断に使う部品は、git の出力をバイトで受ける（text=True・splitlines は、名前の中の文字で行を分けてしまう）。
+- `test_what_is_remembered_is_limited_by_size` — 設定のファイルが小さくても、読み取った結果は大きくなりうる。控える量は結果の大きさで区切る。
 - `test_a_folder_name_with_a_line_break_does_not_hide_the_settings`
 - `test_a_pipe_in_place_of_a_file_does_not_hang`
 - `test_the_text_conversion_cache_is_not_a_program`
@@ -3127,13 +3136,14 @@
 - `test_every_remote_command_that_connects_checks_its_peer`
 - `test_a_setting_cannot_name_a_file_that_files_refuses`
 - `test_files_that_are_allowed_or_missing_do_not_stop_anything`
+- `test_a_borrowed_place_is_read_the_same_way_as_git` — 中身を借りている場所の書き方が、git と同じに読めないなら断る。
 - `test_a_link_inside_the_git_folder_is_not_read`
 - `test_borrowed_places_and_paused_work_do_not_leak_their_lines`
 - `test_well_known_settings_do_not_stop_git`
 - `test_settings_that_only_look_well_known_are_still_refused`
 - `test_the_diff_programs_are_switched_off_instead_of_refused`
 - `test_signing_uses_the_users_program_not_the_repositorys`
-- `test_the_checkout_of_this_program_is_not_refused` — AONEXIS 自身のリポジトリ（gh の置き場は隣の bin）が、git ノードと一覧から見える。
+- `test_the_checkout_of_this_program_is_not_refused` — AONEXIS 自身のリポジトリ（gh の置き場は導入先の bin）が、git ノードと一覧から見える。
 - `test_hooks_that_did_not_run_are_told`
 - `test_pushing_only_pointers_of_large_files_is_refused`
 - `test_harmless_words_added_to_the_table`
@@ -7390,6 +7400,15 @@
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 - `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
 
+### backend/tests/test_scope_audit_names.py
+
+目的: 担当範囲の監査は、ファイルの名前の書き方に惑わされない。 目的: 範囲の外を変えたファイルを漏らさず、範囲の中の普通の名前を外と言わない。 根拠: 2026-12-23 の再評価。git の出力を文字として受けると、名前の中の文字で行が分かれたり、引用符の付いた名前と照らしたりしていた。 対象: file:backend/app/board/scope_guard.py 評価: 名前の形ごとに、範囲の中と外を取り違えない。
+
+- `test_names_are_compared_as_they_are`
+- `test_a_file_taken_from_outside_is_told`
+- `test_a_name_that_looks_like_a_move_is_told`
+- `test_the_change_gate_reads_names_and_lines_as_they_are`
+
 ### backend/tests/test_search_bench.py
 
 目的: 検索の評価の物差し（tests/bench/search_bench.py）の部品の試験。物差しが狂うと、後で改善案の採否を誤るので、指標の計算・問いの集まりの形・判定器の採点を固定する。 目的: 指標（Recall・MRR・nDCG・重複率・種類の偏り）と DeepResearch の決定論の検査（数値・倍率・架空の引用）が定義どおりに出ること。 根拠: 2026-12-02 の検索の全面見直しで、入口ごとに同じ問い・同じ指標で測る必要があった。守る資料の文を問いに入れない決まりもここで確かめる。
@@ -8117,6 +8136,11 @@
 - `test_ignored_results_that_were_removed_are_counted` — .gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。
 - `test_a_source_folder_named_coverage_is_not_treated_as_a_product`
 - `test_a_finished_team_leaves_no_empty_folder`
+- `test_a_broken_store_of_a_submodule_is_kept`
+- `test_results_beside_managed_files_in_coverage_are_committed` — coverage/ に管理中のファイルがあるリポジトリでは、そこは成果の置き場。
+- `test_the_users_own_status_is_not_hidden` — 除外（info/exclude）は利用者の git status にも効く。coverage/ の下の利用者のファイルを、チームが動いている間も終わった後も隠さない。
+- `test_a_hidden_change_is_seen_whatever_the_name_is`
+- `test_a_name_that_is_not_text_does_not_break_the_answers` — 文字として読めない名前や出力があっても、画面と保存へ渡せる文になる。
 
 ### backend/tests/test_team_notify_kinds.py
 
@@ -10585,7 +10609,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 760・試験 6773・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 761・試験 6792・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10725,7 +10749,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
 | `auth-access` | 16 | 65 |
-| `board` | 0 | 7 |
+| `board` | 0 | 8 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
 | `features-registry` | 12 | 25 |
@@ -10745,7 +10769,7 @@
 | `project-lab` | 6 | 21 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 7 | 114 |
+| `self-update` | 7 | 115 |
 | `settings` | 2 | 20 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

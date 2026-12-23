@@ -5,6 +5,7 @@
 根拠: 2026-11-29 全体の監査 §2.4（~/.claude・~/.codex・~/.keys・~/.config/gh などが読めた）。
 """
 import os
+import sys
 
 import pytest
 
@@ -94,46 +95,112 @@ def test_ordinary_files_still_work(home):
     assert service.rename(str(home / "docs" / "a.txt"), "b.txt").endswith("b.txt")
 
 
-def test_programs_beside_the_checkout_are_write_only_denied(home, monkeypatch):
-    """本体が使うプログラム（checkout の隣の bin・venv・tools）は、読めるが書けない。git の守りが信用する gh がここにある（2026-12-23 の再評価）。"""
-    monkeypatch.setattr(service, "REPO_ROOT", home / "deck" / "app")
-    for name in ("bin/gh", "venv/bin/python", "tools/node/bin/node"):
-        place = home / "deck" / name
-        place.parent.mkdir(parents=True)
-        place.write_text("real")
-        assert service.read_text(str(place)) == "real"
-        for act in (lambda p=place: service.write_text(str(p), "evil"), lambda p=place: service.delete(str(p)),
-                    lambda p=place: service.rename(str(p.parent), "aside"), lambda p=place: service.write_text(str(p.parent / "new"), "evil")):
-            with pytest.raises(service.FileAccessError):
-                act()
-        assert place.read_text() == "real"
-    with pytest.raises(service.FileAccessError):
-        service.rename(str(home / "deck"), "aside")              # 上のフォルダごと動かす
-    (home / "deck" / "notes").mkdir()
-    service.write_text(str(home / "deck" / "notes" / "a.txt"), "ok")
-
-
-def test_a_checkout_in_the_home_folder_leaves_the_users_folders_writable(home, monkeypatch):
-    """checkout がホームの直下なら、隣の venv・tools は利用者の物かもしれないので断らない。bin だけ断る。"""
-    monkeypatch.setattr(service, "REPO_ROOT", home / "app")
-    for name in ("tools", "venv", "bin"):
-        (home / name).mkdir()
-    service.write_text(str(home / "tools" / "mine.sh"), "ok")
-    service.write_text(str(home / "venv" / "mine.txt"), "ok")
-    with pytest.raises(service.FileAccessError):
-        service.write_text(str(home / "bin" / "gh"), "evil")
-
-
-def test_every_place_trusted_for_gh_cannot_be_written(home, monkeypatch):
-    """git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。"""
-    from app.security import git_guard
+@pytest.fixture()
+def programs(home, monkeypatch):
+    """本体の置き場を、本物から切り離す。"""
+    import shutil
 
     monkeypatch.setenv("HOME", str(home))
-    for module in (service, git_guard):
-        monkeypatch.setattr(module, "REPO_ROOT", home / "deck" / "app")
-    monkeypatch.setattr(git_guard.shutil, "which", lambda name: None)
-    trusted = [path for path in git_guard._github_cli() if path.startswith(str(home))]
-    assert len(trusted) == 3
+    monkeypatch.delenv("CONTROL_DECK_ROOT", raising=False)
+    for name, value in {"prefix": home / "envs" / "deck", "base_prefix": home / "pythons" / "3.12", "executable": home / "envs" / "deck" / "bin" / "python"}.items():
+        monkeypatch.setattr(sys, name, str(value))
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+    monkeypatch.setattr(service, "REPO_ROOT", home / "CodeDEV" / "AONEXIS")
+    return home
+
+
+def _closed(place) -> None:
+    """読めるが、書く・消す・動かす・上のフォルダごと動かすのは断る。"""
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.write_text("real")
+    assert service.read_text(str(place)) == "real"
+    for act in (lambda: service.write_text(str(place), "evil"), lambda: service.delete(str(place)), lambda: service.rename(str(place.parent), "aside")):
+        with pytest.raises(service.FileAccessError):
+            act()
+    assert place.read_text() == "real"
+
+
+def test_the_python_in_use_cannot_be_written(programs):
+    """本体を動かしている Python（仮想環境と、その元）は、どこに置いてあっても書けない（2026-12-23 の再評価）。"""
+    for name in ("envs/deck/bin/python", "envs/deck/lib/site.py", "pythons/3.12/lib/os.py"):
+        _closed(programs / name)
+    service.write_text(str(programs / "pythons" / "note.txt"), "ok")
+
+
+def test_the_github_cli_in_use_cannot_be_written(programs, monkeypatch):
+    """使っている gh と、そのリンク先の全部。同じフォルダの利用者の物は断らない。"""
+    import shutil
+
+    real, middle, used = (programs / name for name in ("apps/gh-2/gh", "links/gh", "mine/gh"))
+    for place in (real, middle, used):
+        place.parent.mkdir(parents=True)
+    real.write_text("real")
+    middle.symlink_to(real)
+    used.symlink_to(middle)
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: str(used) if name == "gh" else None)
+    for place in (real, middle, used):
+        for act in (lambda p=place: service.write_text(str(p), "evil"), lambda p=place: service.delete(str(p)), lambda p=place: service.rename(str(p.parent), "aside")):
+            with pytest.raises(service.FileAccessError):
+                act()
+    service.write_text(str(programs / "mine" / "tool.sh"), "ok")
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_the_install_folder_is_closed_wherever_the_data_is(programs, monkeypatch, told):
+    """導入先（CONTROL_DECK_ROOT。渡されていなければ、使っている仮想環境の隣に env.sh がある所）のプログラムと設定。data はこの試験では別の場所。"""
+    deck = programs / "deck"
+    deck.mkdir()
+    (deck / "env.sh").write_text("x")
+    if told:
+        monkeypatch.setenv("CONTROL_DECK_ROOT", str(deck))
+    else:
+        monkeypatch.setattr(sys, "prefix", str(deck / "venv"))
+    for name in ("bin/cd-service", "venv/bin/python", "python/3.12/bin/python3", "tools/gh/gh", "run/web.sh", "config/x.yaml"):
+        _closed(deck / name)
+    with pytest.raises(service.FileAccessError):
+        service.write_text(str(deck / "env.sh"), "evil")
+    (deck / "notes").mkdir()
+    service.write_text(str(deck / "notes" / "a.txt"), "ok")
+
+
+def test_the_users_folders_beside_the_checkout_stay_writable(programs):
+    for name in ("bin", "venv", "tools", "python", "run"):
+        (programs / "CodeDEV" / name).mkdir(parents=True)
+        service.write_text(str(programs / "CodeDEV" / name / "mine.sh"), "ok")
+
+
+@pytest.mark.parametrize("prefix", ["/usr", "/usr/local", "home", "above"])
+def test_a_shared_python_does_not_close_everything(programs, monkeypatch, prefix):
+    """OS の Python や、ホームを含む場所が元のときは、Python そのものだけを断る。"""
+    place = {"home": str(programs), "above": str(programs.parent)}.get(prefix, prefix)
+    monkeypatch.setattr(sys, "base_prefix", place)
+    assert service.Path(place) not in service._own_programs()
+    (programs / "docs").mkdir()
+    service.write_text(str(programs / "docs" / "a.txt"), "ok")
+    _closed(programs / "envs" / "deck" / "bin" / "python")
+
+
+def test_every_place_trusted_for_gh_cannot_be_written(programs, monkeypatch):
+    """git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。"""
+    import shutil
+
+    from app.security import git_guard
+
+    monkeypatch.setenv("CONTROL_DECK_ROOT", str(programs / "deck"))
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: str(programs / "mine" / "gh"))
+    trusted = [path for path in git_guard._github_cli() if path.startswith(str(programs))]
+    assert len(trusted) == 4
     for path in trusted:
         with pytest.raises(service.FileAccessError):
             service.write_text(path, "evil")
+    for folder in ("ControlDeck", "deck", ".local"):                # まだ無い置き場を、別の名前で作ってから置くのも断る
+        made = programs / "made"
+        (made / "bin").mkdir(parents=True)
+        (made / "bin" / "gh").write_text("evil")
+        with pytest.raises(service.FileAccessError):
+            service.rename(str(made), folder)
+        (programs / "box" / folder).parent.mkdir(exist_ok=True)
+        made.rename(programs / "box" / folder)
+        for act in (service.move, service.copy):
+            with pytest.raises(service.FileAccessError):
+                act(str(programs / "box" / folder), str(programs))
