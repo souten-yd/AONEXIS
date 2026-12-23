@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 215 本、ノード: 59 個
+- ルート: 216 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1479 件: 合格 1474・既知の不合格 5・新しい不合格 0
+- 検査 1488 件: 合格 1483・既知の不合格 5・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 27 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 560 | 0 | 0 |
+| `guard` | 564 | 0 | 0 |
 | `knowledge-gate` | 10 | 5 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
-| `macos` | 56 | 0 | 0 |
+| `macos` | 57 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
-| `owner_exists` | 693 | 0 | 0 |
+| `owner_exists` | 697 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -472,7 +472,7 @@ flowchart LR
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す（既定は一覧から外すだけ）・ログイン済みをファイルの有無で判定・同じアカウントの重複をハッシュで検出（Claude のみ） | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く） |
 | `skills-deliver-box` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | file | 許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる） | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_roles.py` | 許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル） |
 
-### 外部への通信の出口（29 本）
+### 外部への通信の出口（30 本）
 
 ```mermaid
 flowchart LR
@@ -511,6 +511,7 @@ flowchart LR
   knowledge -->|"ext-knowledge-sources (egress)"| web
   backend -->|"ext-package-updates (egress)"| pkg_registry
   backend -->|"ext-release-update (egress)"| github
+  backend -->|"ext-private-addon (egress)"| github
   backend -->|"ext-android-sdk (egress)"| google_sdk
   backend -->|"ext-lean-toolchain (egress)"| github
   backend -->|"ext-box-playwright (egress)"| pkg_registry
@@ -544,6 +545,7 @@ flowchart LR
 | `ext-knowledge-sources` | ナレッジ・特許・規格 | 公開インターネット（Web・学術・フォーラム） | egress | 特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み | `ssrf_guard` `no_secrets` | `backend/app/knowledge/sources.py`<br>`backend/app/knowledge/public_standards.py`<br>`backend/app/web_collector/public_standards.py`<br>`backend/app/knowledge/reader/paper_fetch.py` | キーは暗号化して保存。取り込んだ文書は既定で confidential。（2026-12-02: 論文の open access の PDF は OpenAlex の書誌の pdf_url を、Web 収集の関所 web_collector/fetch.fetch_pdf〔robots・egress・リダイレクトの検査〕で 1 件ずつ取り、reader/register.ingest_file〔入口 intake〕へ渡す。別の取得の道は作らない）（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py〔egress・許可ホスト 2 つ・robots・同じサイトへ 10 秒以上・403/429 は止める〕、登録は knowledge/standards.register（instrument=us_gov_public・standards_license の faa/dod・DoD は配布区分 A だけ・輸出管理/CUI の印は登録しない）、抽出と再構成は既存の ingest_pdf、要約・適用範囲はローカルのモデルだけ〔knowledge/public_standards.py〕） |
 | `ext-package-updates` | backend（FastAPI） | PyPI・npm | egress | pip・npm の更新の確認（公開情報を読むだけ） | `ssrf_guard` | `backend/app/features/package_updates.py` |  |
 | `ext-release-update` | backend（FastAPI） | GitHub | egress | AONEXIS・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/release_check.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/web_collector/egress.py`<br>`backend/app/web_collector/github_api.py` | 本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。api.github.com への問い合わせは web_collector/github_api.get_sync の 1 か所（同じ URL の返事をディスクで使い回す・上限の残りを記録・使い切ったら名前つきの失敗・設定の GitHub トークンがあれば Authorization。出口は egress.pinned_fetch_sync のまま）。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない） |
+| `ext-private-addon` | backend（FastAPI） | GitHub | egress | 非公開の Add-on の目録と署名つき Release の取得: 所有者の GitHub アカウントがこの PC の gh に登録されているときだけ。無ければ導入のボタンも口も出さない | `auth` `approval` `audit` `confidential` | `backend/app/features/private_catalog.py`<br>`backend/app/features/release_bundle.py`<br>`backend/app/features/registry.py`<br>`backend/app/features/router.py` | 2026-12-23 利用者の決まり。非公開の名前・URL はこの公開リポジトリに書かず、所有者の非公開リポジトリのうち決めたトピックを付けたものから読む。目録は管理者が設定の画面を開いたときに読み、取得は管理者が「導入」「更新」を押したとき（と、導入済みの自動更新）だけ。通信はホストの gh（api.github.com だけ・引数は固定の形）に任せ、トークンは子プロセスの環境だけを通る。取得した物の署名・降格の拒否・展開の検査は公開の Add-on と同じ release_bundle |
 | `ext-android-sdk` | backend（FastAPI） | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | egress | Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品 | `auth` `audit` `approval` `path_check` `confidential` | `backend/app/features/android_sdk.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py` | 自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ |
 | `ext-lean-toolchain` | backend（FastAPI） | GitHub | egress | Lean 4（形式検証）の toolchain の取得: 利用者が設定の機能と拡張で「導入」を押したときだけ。目録で固定した公式の Release（leanprover/lean4 の tar.zst）1 つ（sha256 照合） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/features/lean_toolchain.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_stream_sync（https・github.com と .githubusercontent.com だけ、リダイレクトの各段を検査、秘密の会話では止まる）。版・url・sha256・大きさは目録（lean_toolchain.CATALOG）に固定し、合わなければ置かない。tar は zstd -dc（argv・shell なし）で伸ばして逃げ出し・外を指すリンク・特殊ファイルを拒否して展開。elan は使わない（elan は別の配布元から取りに行き、egress と sha256 の固定を通らない）。自動更新・自動取得はしない |
 | `ext-box-playwright` | backend（FastAPI） | PyPI・npm | egress | 箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/features/playwright_browsers.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_stream_sync（https・files.pythonhosted.org と cdn.playwright.dev（storage.googleapis.com へ転送）だけ、各段を検査、秘密の会話では止まる）。版・url・sha256・大きさは目録（playwright_browsers.BOX_CATALOG）に固定し、合わなければ置かない。安全な展開は android_sdk.safe_extract を再利用（逃げ出し・リンクを拒否）。.staging へ全部そろえてから入れ替え。`playwright install` は走らせない（他の版のブラウザを消すため）。自動更新・自動取得はしない。更新は版の差分を画面に見せてから |

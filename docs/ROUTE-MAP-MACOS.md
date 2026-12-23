@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 224 本（地図の 215 本と、Mac だけの 9 本）
-- 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 9
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 140・コードを読んだだけ 5・通らない 0
+- 線: 225 本（地図の 216 本と、Mac だけの 9 本）
+- 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 9
+- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 140・コードを読んだだけ 5・通らない 0
 
 ## 守りが弱い線
 
@@ -333,7 +333,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `mcp-ops` | AONEXIS の MCP サーバー → systemd・Podman・ホストの CLI | サービスの状態・ログ・起動・停止は systemctl と journalctl を直接呼ぶので、Mac では使えない | Linux と同じ | 試験が通った | 試験 test_ops_tools（76 件） | 2026-12-23 |
 
-## Mac には無い（14 本）
+## Mac には無い（15 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -343,6 +343,7 @@ flowchart LR
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） → Radiance | エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない | - | - | - | - |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） → Sly-Radiance | エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない | - | - | - | - |
 | `skills-scan-box` | backend（FastAPI） → スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | 台本の通信とファイルの読み書きを strace で見る作りで、Mac に strace が無い | - | - | - | - |
+| `ext-private-addon` | backend（FastAPI） → GitHub | Release bundle が Linux 用だけ（目録は読めるが、導入は断る） | - | - | - | - |
 | `ext-android-sdk` | backend（FastAPI） → Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | AONEXIS の導入の手順と取る物が Linux 用だけ | - | - | - | - |
 | `ext-lean-toolchain` | backend（FastAPI） → GitHub | 取る物が Linux 用だけ | - | - | - | - |
 | `ext-box-playwright` | backend（FastAPI） → PyPI・npm | 取る物が Linux 用だけで、Mac の箱の中では Chrome を安全に動かせない | - | - | - | - |

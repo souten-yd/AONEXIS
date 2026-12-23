@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 515 ファイル、6026 テスト（目的の未記入 7 ファイル）
+- backend: 516 ファイル、6032 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -6027,6 +6027,17 @@
 - `test_power_safety_returns_counts_without_session_details`
 - `test_power_totp_reauthentication_blocks_invalid_code`
 
+### backend/tests/test_private_addon_catalog.py
+
+目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
+
+- `test_only_the_owner_sees_it`
+- `test_anything_doubtful_stays_hidden`
+- `test_a_public_id_cannot_be_replaced`
+- `test_an_installed_one_stays_after_logging_out`
+- `test_release_files_come_through_the_login_and_stay_bounded`
+- `test_the_list_and_the_install_door_agree`
+
 ### backend/tests/test_project_lab.py
 
 目的: 目的: Project Lab（プロジェクトの探索・実行・プレビュー・削除）が、権限・隔離・token で守られること。 評価: 探索と成果物は範囲に閉じ、API は認証・権限を守り operator と admin の差を守る。manifest は shell 文字列・秘密のリテラル・脱出を拒否。実行は systemd argv で成果物を追跡し秘密を伏せる。プレビューは project 単位の token で cookie なしに相対資産を配信し、改竄を拒む。削除は実行中・公開中は拒否し、管理者だけが CodeDEV 内のフォルダを消せる。 対象: feature:project-lab, feature:auth-access, file:backend/app/project_lab
@@ -10389,7 +10400,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 748・試験 6637・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 試験ファイル 749・試験 6643・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 117 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10524,7 +10535,7 @@
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
-| `features-registry` | 11 | 25 |
+| `features-registry` | 12 | 25 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |

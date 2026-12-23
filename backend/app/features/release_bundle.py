@@ -28,6 +28,7 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
+from app.features import private_catalog
 from app.platforms import host
 from app.web_collector import egress, github_api
 
@@ -174,13 +175,25 @@ def _bounded_get(url: str, *, allowed_hosts: set[str], limit: int) -> bytes:
         raise ReleaseBundleError("download redirected outside trusted hosts or exceeds catalog size limit") from exc
 
 
+def _asset_bytes(spec: dict[str, Any], asset: dict[str, Any], limit: int) -> bytes:
+    """Release の小さなファイル（manifest・署名・checksum）。非公開のものは gh の認証で読む。"""
+    if repo := spec.get("private_repo"):
+        try:
+            return private_catalog.asset(repo, asset, limit)
+        except private_catalog.PrivateCatalogError as exc:
+            raise ReleaseBundleError(str(exc)) from exc
+    return _bounded_get(str(asset.get("browser_download_url") or ""), allowed_hosts=_GITHUB_ASSET_HOSTS, limit=limit)
+
+
 def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
     try:
-        value = json.loads(_bounded_get(
+        value = json.loads(private_catalog.release(spec["private_repo"]) if spec.get("private_repo") else _bounded_get(
             str(spec["release_metadata_url"]),
             allowed_hosts={"api.github.com"},
             limit=MAX_METADATA_BYTES,
         ))
+    except private_catalog.PrivateCatalogError as exc:
+        raise ReleaseBundleError(str(exc)) from exc
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ReleaseBundleError("release metadata could not be loaded" + (f" ({github_api.note(exc)})" if github_api.note(exc) else "")) from exc
     if not isinstance(value, dict) or not isinstance(value.get("assets"), list):
@@ -228,6 +241,13 @@ def _signed_assets(
 
 
 def _download(spec: dict[str, Any], asset: dict[str, Any], destination: Path) -> None:
+    if repo := spec.get("private_repo"):
+        try:
+            with destination.open("xb") as stream:
+                private_catalog.asset(repo, asset, int(spec["max_download_bytes"]), stdout=stream)
+        except private_catalog.PrivateCatalogError as exc:
+            raise ReleaseBundleError(str(exc)) from exc
+        return
     url = str(asset.get("browser_download_url") or "")
     allowed = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
     parsed = urllib.parse.urlsplit(url)
@@ -306,16 +326,8 @@ def _verify_signed_release(
     artifact_name: str,
 ) -> _SignedReleaseIntegrity:
     """Authenticate the small release manifest before downloading the artifact."""
-    message = _bounded_get(
-        str(signed["manifest"].get("browser_download_url") or ""),
-        allowed_hosts=_GITHUB_ASSET_HOSTS,
-        limit=_MANIFEST_LIMIT,
-    )
-    encoded = _bounded_get(
-        str(signed["signature"].get("browser_download_url") or ""),
-        allowed_hosts=_GITHUB_ASSET_HOSTS,
-        limit=_SIGNATURE_LIMIT,
-    ).decode("ascii", errors="strict").strip()
+    message = _asset_bytes(spec, signed["manifest"], _MANIFEST_LIMIT)
+    encoded = _asset_bytes(spec, signed["signature"], _SIGNATURE_LIMIT).decode("ascii", errors="strict").strip()
     try:
         signature = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
@@ -414,11 +426,7 @@ def _refuse_downgrade(feature_id: str, version: str) -> None:
 
 
 def _expected_sha(spec: dict[str, Any], checksum: dict[str, Any], artifact_name: str) -> str:
-    content = _bounded_get(
-        str(checksum.get("browser_download_url") or ""),
-        allowed_hosts={"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
-        limit=4096,
-    ).decode("ascii", errors="strict").strip()
+    content = _asset_bytes(spec, checksum, 4096).decode("ascii", errors="strict").strip()
     fields = content.split()
     if not fields or re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]) is None:
         raise ReleaseBundleError("release checksum is invalid")
