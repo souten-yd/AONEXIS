@@ -58,10 +58,12 @@ class Budget:
     flow: Flow = Flow()
 
 
+# 渡す資料の数（sources）などを変えるときは、ここだけを直して `python -m app.workflows.research_budget --write` を流す
+_BROAD = Flow(rounds=2, calls=28, sources=55, verify_s=90, pool=240, queries=8, results=10, fetch=32, full_chars=1_500, fresh_min=0.2,
+              overview=True, verify_key_only=True, followup=False, limit_s=600)
 TABLE: dict[str, Budget] = {
-    "broad": Budget(1.0, 1.0, 1.0, 1.0, 0, until="exhausted", breadth="飽和まで（候補 240・資料 55）", deep="0 段（1 件の読み込みは浅い）", sure="二次資料も可・照合は数値と比較と結論だけ",
-                    flow=Flow(rounds=2, calls=28, sources=55, verify_s=90, pool=240, queries=8, results=10, fetch=32, full_chars=1_500, fresh_min=0.2,
-                              overview=True, verify_key_only=True, followup=False, limit_s=600)),
+    "broad": Budget(1.0, 1.0, 1.0, 1.0, 0, until="exhausted", breadth=f"飽和まで（候補 {_BROAD.pool}・資料 {_BROAD.sources}）", deep="0 段（1 件の読み込みは浅い）", sure="二次資料も可・照合は数値と比較と結論だけ",
+                    flow=_BROAD),
     "survey": Budget(1.0, 1.0, 1.0, 1.0, 0, breadth="中", deep="0 段（鍵の概念の掘りは勧めるだけ）", sure="原典を優先"),
     "compare": Budget(0.5, 0.6, 0.6, 0.8, 0, breadth="飽和まで＋枠をそろえる", deep="0 段", sure="原典を優先（仕様・法令）"),
     "dig": Budget(0.5, 0.6, 0.6, 0.8, 1, breadth="小", deep="1〜2 段", sure="原典・教科書"),

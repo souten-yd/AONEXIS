@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 533 ファイル、6301 テスト（目的の未記入 7 ファイル）
+- backend: 533 ファイル、6310 テスト（目的の未記入 7 ファイル）
 - E2E: 234 spec、614 テスト
 
 ## backend（backend/tests）
@@ -6665,6 +6665,15 @@
 - `test_conclusions_are_checked_first_when_time_is_short`
 - `test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview`
 - `test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked`
+- `test_the_report_says_how_many_sentences_were_checked_in_one_line`
+- `test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_there_is_nothing`
+- `test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found`
+- `test_all_refused_or_no_answer_in_time_says_why`
+- `test_unknown_chapter_says_it_only_saw_the_list`
+- `test_a_broken_list_is_not_put_in_the_report`
+- `test_a_broken_conclusion_is_a_missing_chapter`
+- `test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed`
+- `test_a_broken_unknown_chapter_is_missing`
 - `test_time_limit_writes_the_report_from_what_was_gathered`
 - `test_slow_checking_also_stays_inside_the_whole_limit`
 - `test_finishing_in_time_does_not_mention_the_limit`
@@ -10762,7 +10771,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 767・試験 6915・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
+- 試験ファイル 767・試験 6924・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -1165,12 +1165,22 @@ async def run_deep_research(
         source = _normalize_source({"title": url, "url": url}, "direct URL", query)
         source_by_key[_source_key(source)] = source
 
-    async def safe_search(callback: Search, search_query: str, limit: int, provider: str) -> list[dict]:
-        try:
-            return [_normalize_source(item, provider, search_query) for item in await callback(search_query, limit)]
-        except Exception as exc:
-            coverage_limits.append(f"{provider}検索「{search_query[:80]}」: {type(exc).__name__}")
-            return []
+    searches: list[dict] = []      # 頼んだ検索の記録。failed は空 = 返った。上限で切った検索は「時間の上限」のまま残る
+
+    def safe_search(callback: Search, search_query: str, limit: int, provider: str) -> Awaitable[list[dict]]:
+        record = {"provider": provider, "query": search_query, "failed": "時間の上限"}
+        searches.append(record)
+
+        async def work() -> list[dict]:
+            try:
+                found = [_normalize_source(item, provider, search_query) for item in await callback(search_query, limit)]
+                record["failed"] = ""
+                return found
+            except Exception as exc:
+                record["failed"] = type(exc).__name__
+                coverage_limits.append(f"{provider}検索「{search_query[:80]}」: {type(exc).__name__}")
+                return []
+        return work()
 
     for round_number in range(1, max(2, min(max_rounds, 6)) + 1):
         queries = []
@@ -1385,7 +1395,15 @@ async def run_deep_research(
             break
 
     if not source_by_key:
-        raise RuntimeError("Deep Researchで根拠を取得できませんでした")
+        lost = [s for s in searches if s["failed"]]
+        why = "" if not lost or len(lost) < len(searches) else (
+            "（時間の上限までに、検索が 1 本も返りませんでした）" if all(s["failed"] == "時間の上限" for s in lost)
+            else f"（検索 {len(lost)} 本が全部断られた・失敗しました）")
+        raise RuntimeError(f"Deep Researchで根拠を取得できませんでした{why}")
+    web = [s for s in searches if s["provider"] == "web"]
+    web_record = {"total": len(web), "failed": sum(bool(s["failed"]) for s in web)}
+    web_notice = (f"Web 検索 {web_record['total']} 本中 {web_record['failed']} 本が断られた・失敗したため、資料が少ない可能性があります。"
+                  if flow.overview and web_record["failed"] else "")
     quality_counts = None
     if search_mode:
         from app.workflows.research_source_quality import apply_quality
@@ -1394,7 +1412,8 @@ async def run_deep_research(
         relevance_method = await rr.rank(query, list(source_by_key.values()), embed)   # 全資料を 1 回で（正規化を揃える）
     selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources, by_relevance=search_mode and not flow.overview)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
-    writer = functools.partial(rbroad.write, clock=clock, full_chars=flow.full_chars) if flow.overview else functools.partial(
+    writer = functools.partial(
+        rbroad.write, clock=clock, full_chars=flow.full_chars, failed_queries=[s["query"] for s in web if s["failed"]]) if flow.overview else functools.partial(
         _synthesize, max_report_tokens=max_report_tokens, weak_note=not verify, context_mode=context_mode, fulltext=fulltext, notes=notes,
         search_mode=search_mode, writing_mode=writing_mode, citation_mode=citation_mode, chunks_only=chunks_only_mode)
     report, metrics = await writer(
@@ -1554,6 +1573,8 @@ async def run_deep_research(
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
     if clock.hit:
         report = (f"> 時間の上限（{flow.limit_s / 60:g} 分）に達したため、そこまでに集めた資料と、書けた所・照合できた所までの報告です。\n\n") + report
+    if web_notice:
+        report = f"> {web_notice}\n\n" + report
     if metrics.get("cut_sections"):
         report = (f"> 途中で終わった章: {'、'.join(m['title'] for m in metrics['cut_sections'])}。続きを書かせる呼び出しが失敗したため、書けた所までです。\n\n") + report
     if missing_sections:      # 欠けた章は冒頭で知らせる（検証を切っていても出す）
@@ -1574,7 +1595,7 @@ async def run_deep_research(
             "rounds": rounds, "search_calls": search_calls, "sources_discovered": len(source_by_key),
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
-            "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(), "plan_fallback": plan_fallback,
+            "coverage_limits": coverage_limits[:30], "searches": {"web": web_record}, "plan": plan.model_dump(), "plan_fallback": plan_fallback,
             "verification": verification, "search_budget": ledger.snapshot(),
             **extra, "intent": _intent_outcome(intent_rec, plan) if (intent_rec or plan.intent) else None,
             "compare": compare_record, "dig": dig_record, "budget": budget_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),

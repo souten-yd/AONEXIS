@@ -1458,8 +1458,12 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
              + (f"・時間の予算超過で未検証 {counts[NOT_CHECKED]} 件" if counts[NOT_CHECKED] else "") + "。"
              + (f"同じ主張 {st['duplicates']} 件は 1 回の照合を写した。" if st.get("duplicates") else ""), ""]
     if st.get("scope"):
-        block += [f"この調べ方で照合するのは、数値・比較・結論の文（{st['scope']['sentences']} 文）だけです。"
-                  f"ほかの {st['scope']['unchecked_sentences']} 文は未照合です（資料と突き合わせていません）。", ""]
+        total = st["scope"]["sentences"] + st["scope"]["unchecked_sentences"]
+        place = lambda c: c["at"] if c.get("at", -1) >= 0 else c["id"]      # noqa: E731  1 つの文から分けた主張は 1 文と数える
+        open_ = {place(c) for c in claims if c["verdict"] in (NOT_CHECKED, "unverifiable")}
+        checked = min(st["scope"]["sentences"], len({place(c) for c in claims} - open_))
+        block += [f"全 {total} 文のうち、照合できたのは {checked} 文です。残り {total - checked} 文は未照合です（照合の対象にしない文 {st['scope']['unchecked_sentences']}・"
+                  f"時間内に確かめられなかった文など {st['scope']['sentences'] - checked}。対象は数値・比較・結論の文だけ）。", ""]
     if health["fallback"]:
         block += [f"LLM の判定に失敗して LLM なしの判定になった主張が {health['fallback']} 件（LLM の照合が要った {health['needed']} 件中）あります。"
                   "その判定は語・数値の一致だけで粗いので、確認済みとして扱わないでください。", ""]

@@ -28,6 +28,7 @@ def run(coro):
 
 
 ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "補助の制度", "故障と課題", "最近の動き"]
+SOURCES = rbud.TABLE["broad"].flow.sources      # 渡す資料の数。表の 1 か所だけで変えられる
 PLAN = {"objective": "給湯機を見渡す", "sub_questions": ASPECTS, "search_queries": [f"給湯機 {a}" for a in ASPECTS],
         "evaluation_criteria": [], "source_types": ["web"], "shape": "survey"}
 
@@ -49,10 +50,14 @@ class Llm:
         self.calls: list[tuple[str, str]] = []
         self.formats: list[dict] = []
 
-    async def __call__(self, messages, *, max_tokens, response_format=None):
+    @staticmethod
+    def kind_of(messages, response_format):
         name, user = (response_format or {}).get("name"), messages[-1]["content"]
-        kind = ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name
+        return ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name
                 else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
+
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        user, kind = messages[-1]["content"], self.kind_of(messages, response_format)
         self.formats.append(response_format or {})
         self.calls.append((kind, "\n".join(m["content"] for m in messages)))
         await asyncio.sleep(self.slow.get(kind, 0))
@@ -79,12 +84,16 @@ class Llm:
         return [text for k, text in self.calls if k == kind]
 
 
-def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, **kwargs):
+def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, refused=(), web_wait=0, **kwargs):
     searches, fetches, events = [], [], []
 
     async def web(query, limit):
         searches.append(query)
-        return [{"title": f"{query} の資料 {i}", "url": f"https://s{i}-{0 if same else len(searches)}.test/p", "snippet": f"{query} の要約。"} for i in range(per_query)][:limit]
+        at = 0 if same else len(searches)
+        await asyncio.sleep(web_wait)
+        if refused == "all" or any(word in query for word in refused):
+            raise RuntimeError("HTTP 429")
+        return [{"title": f"{query} の資料 {i}", "url": f"https://s{i}-{at}.test/p", "snippet": f"{query} の要約。"} for i in range(per_query)][:limit]
 
     async def none(*_args):
         return []
@@ -110,16 +119,16 @@ def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources
     llm = Llm()
     out, searches, fetches, _ = research(llm)
     assert out["research"]["rounds"] == 2 and searches[:8] == PLAN["search_queries"]
-    assert out["research"]["sources_discovered"] == 100 and out["research"]["sources_selected"] == 55       # (8 + 2) 本 × 10 件
+    assert out["research"]["sources_discovered"] == 100 and out["research"]["sources_selected"] == SOURCES       # (8 + 2) 本 × 10 件
     lists = llm.of("list")
     assert len(lists) == 8
     given = [_source_numbers(text) for text in lists]
-    assert sorted(n for numbers in given for n in numbers) == list(range(1, 56))                           # 全件がどこか 1 つの観点に届く
+    assert sorted(n for numbers in given for n in numbers) == list(range(1, SOURCES + 1))                           # 全件がどこか 1 つの観点に届く
     for text, aspect in zip(lists, ASPECTS):
         assert f"給湯機 {aspect} の資料" in text
         bodies = [part for part in text.split("\n資料:\n", 1)[1].split("\n\n---\n\n")]
         assert max(map(len, bodies)) <= 1_500 + 400                                                        # 1 件は約 1,500 字＋見出し
-    assert out["research"]["citation_metrics"]["cited_sources"] == 55
+    assert out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     assert len(fetches) <= 64
 
 
@@ -175,14 +184,14 @@ def test_sources_skipped_at_first_are_looked_at_once_more():
     for a, b in zip(sorted(first, key=lambda t: _source_numbers(t)), sorted(again, key=lambda t: _source_numbers(t))):
         assert _source_numbers(b) == _source_numbers(a)[3:]                                             # 使った資料は、もう一度読ませない
     cost = next(t for t in again if "\n観点: 費用\n" in t)
-    assert out["research"]["citation_metrics"]["cited_sources"] == 55 - len(_source_numbers(cost))
+    assert out["research"]["citation_metrics"]["cited_sources"] == SOURCES - len(_source_numbers(cost))
     assert "なし" not in out["report"] and "足す項目です" not in out["report"] and "[999]" not in out["report"]
 
 
 def test_numbers_of_sources_the_aspect_was_not_given_are_removed():
     llm = Llm()
     out, *_ = research(llm)
-    other = {a: next(n for n in range(1, 56) if n not in _source_numbers(text)) for a, text in zip(ASPECTS, llm.of("list"))}
+    other = {a: next(n for n in range(1, SOURCES + 1) if n not in _source_numbers(text)) for a, text in zip(ASPECTS, llm.of("list"))}
 
     class Mixed(Llm):
         async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -241,8 +250,8 @@ def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecke
     out, searches, *_ = research(llm, search_notes=[])
     verification = out["research"]["verification"]
     scope = verification["stats"]["scope"]
-    assert (scope["sentences"], scope["unchecked_sentences"]) == (2, 56) and verification["claims_checked"] == 2
-    assert "ほかの 56 文は未照合です" in out["report"]
+    assert (scope["sentences"], scope["unchecked_sentences"]) == (2, SOURCES + 1) and verification["claims_checked"] == 2
+    assert f"全 {SOURCES + 3} 文のうち、照合できたのは 2 文です。残り {SOURCES + 1} 文は未照合です" in out["report"]
     assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
     assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
     assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
@@ -283,7 +292,108 @@ def test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked(
     out = run(rv.verify_report(REPORT, [{"url": "https://a.test", "title": "a", "snippet": "本文"}, {"url": "https://b.test", "title": "b", "snippet": "温度の話"}],
                                complete=slow, time_budget_s=1.5, key_only=True))
     assert time.monotonic() - began < 6
-    assert "ほかの 1 文は未照合です" in out["report"] and "90℃" in out["report"]                       # 時間切れの数値は消さない
+    assert "全 4 文のうち、照合できたのは" in out["report"] and "90℃" in out["report"]                       # 時間切れの数値は消さない
+
+
+def test_the_report_says_how_many_sentences_were_checked_in_one_line():
+    async def judge(messages, *, max_tokens, response_format=None):
+        user = messages[-1]["content"]
+        return json.dumps({"results": [{"id": 1, "verdict": "supported", "quote": "機種の沸き上げの温度は最高で 60℃ と書かれている。", "missing_conditions": [], "reason": ""}]}) if "60℃" in user else await asyncio.sleep(30)
+
+    report = ("## 結論\n\n- 機種の沸き上げの温度は最高で 60℃ と書かれている。[1]\n\n## 観点ごとの一覧\n\n### 温度\n\n- 別の機種の沸き上げの温度は最高で 90℃ と書かれている。[2]\n"
+              "- 大気の熱をくみ上げて湯を沸かす仕組みの機種である。[2]")
+    sources = [{"url": "https://1.test", "title": "x", "snippet": "機種の沸き上げの温度は最高で 60℃ と書かれている。" * 10}, {"url": "https://2.test", "title": "y", "snippet": "別の話が続くだけの文である。" * 20}]
+    out = run(rv.verify_report(report, sources, complete=judge, time_budget_s=0.6, key_only=True))
+    lines = [line for line in out["report"].splitlines() if "未照合" in line]
+    assert lines == ["全 3 文のうち、照合できたのは 1 文です。残り 2 文は未照合です（照合の対象にしない文 1・時間内に確かめられなかった文など 1。対象は数値・比較・結論の文だけ）。"]
+
+
+# ---- 3b. 検索の失敗・壊れた返事 ----
+
+def test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_there_is_nothing():
+    out, *_ = research(Llm(next_queries=()), refused=("費用", "補助の制度"))
+    top = out["report"].split("## 結論")[0]
+    failed, total = map(int, re.search(r"Web 検索 (\d+) 本中 (\d+) 本が断られた・失敗したため、資料が少ない可能性があります", top).groups()[::-1])
+    assert failed >= 2 and total > failed and out["research"]["searches"]["web"] == {"total": total, "failed": failed}
+    for aspect in ("費用", "補助の制度"):      # 同じ文が 2 つの観点に続いても消えない
+        part = out["report"].split(f"### {aspect}\n\n")[1].split("\n\n###")[0]
+        assert part.startswith("> 検索が失敗したため、この観点の資料を集められませんでした") and "見つかりませんでした" not in part
+
+
+def test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found():
+    out, *_ = research(Llm())
+    assert "断られた" not in out["report"]
+
+    from app.workflows import research_broad as rb
+    plan = dr.DeepPlan.model_validate(PLAN)
+    source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
+    write = lambda failed: run(rb.write("問い", plan, [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), full_chars=1500, max_context_chars=9000, failed_queries=failed))[0]      # noqa: E731
+    assert "この観点の資料は見つかりませんでした。" in write([]).split("### 費用")[1][:60]
+    other = write(["給湯機 寿命の長さ"]).split("### 費用")[1].split("###")[0]
+    assert "失敗した検索があるため" in other and "無いとは限りません" in other                              # どの観点の検索か分からない失敗
+
+
+def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):
+    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（検索 \d+ 本が全部断られた・失敗しました）"):
+        research(Llm(), refused="all")
+    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（検索 \d+ 本が全部断られた・失敗しました）"):
+        research(Llm(), style="survey", refused="all")
+    limited(monkeypatch, limit_s=2.0)
+    with pytest.raises(RuntimeError, match="根拠を取得できませんでした（時間の上限までに、検索が 1 本も返りませんでした）"):
+        research(Llm(), web_wait=20)
+
+
+def test_unknown_chapter_says_it_only_saw_the_list():
+    llm = Llm()
+    out, *_ = research(llm)
+    part = out["report"].split("### 分からない事")[1].split("### 次に掘る所")[0]
+    assert part.strip().startswith("> この一覧から見た不足です。資料の全文は確かめていません。")
+    assert "「資料に無い」と書かない" in llm.of("next")[0]
+
+
+JSON_REPLY = '{"text": "給湯機は大気の熱を使う", "cited": [1]}'
+BROKEN = ["申し訳ありませんが、その質問にはお答えできません。", '{"items": [{"text": "給湯機は大気の熱を使う', "- 出典の無い項目だけが並んでいる。\n- 二つ目の項目にも番号が無い。"]
+
+
+class Broken(Llm):
+    def __init__(self, kind, reply, times=99, aspect="費用"):
+        super().__init__()
+        self.kind, self.reply, self.times, self.aspect = kind, reply, times, aspect
+
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+        if self.kind_of(messages, response_format) == self.kind and self.times and (self.kind != "list" or f"\n観点: {self.aspect}\n" in messages[-1]["content"]):
+            self.times -= 1
+            return self.reply
+        return text
+
+
+@pytest.mark.parametrize("reply", [*BROKEN, JSON_REPLY])
+def test_a_broken_list_is_not_put_in_the_report(reply):
+    out, *_ = research(Broken("list", reply))
+    assert reply not in out["report"] and out["research"]["verification"]["status"] != "passed"
+    assert {"title": "費用", "reason": "出典の付いた項目がありませんでした"} in out["research"]["citation_metrics"]["missing_sections"]
+    assert "給湯機 費用 の資料" in out["report"]
+
+
+@pytest.mark.parametrize("reply", [*BROKEN, JSON_REPLY, "- 実在しない番号だけの結論をここに書いてしまった。[777]"])
+def test_a_broken_conclusion_is_a_missing_chapter(reply):
+    out, *_ = research(Broken("conclusion", reply))
+    assert reply not in out["report"] and "[777]" not in out["report"] and out["research"]["verification"]["status"] != "passed"
+    assert "書けなかった章: 結論" in out["report"][:400]
+
+
+def test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed():
+    out, *_ = research(Broken("conclusion", BROKEN[0], times=1))
+    assert "- 給湯機は大気の熱を使うため" in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
+    out, *_ = research(Broken("conclusion", "- 給湯機は大気の熱を使うため、電気だけで沸かす方式より消費が少ない。[1][777]"))
+    assert "消費が少ない。[1]" in out["report"] and "[777]" not in out["report"]
+
+
+@pytest.mark.parametrize("reply", BROKEN[:2])
+def test_a_broken_unknown_chapter_is_missing(reply):
+    out, *_ = research(Broken("next", reply))
+    assert reply not in out["report"] and "書けなかった章: 分からない事と次に掘る所" in out["report"][:400]
 
 
 # ---- 4. 時間 ----
