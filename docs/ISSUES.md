@@ -9,15 +9,16 @@
 
 ---
 
-## [未対応] main でも落ちる画面の試験が 32 件ある（根本・2026-12-24）
-- 経緯　PR #1228 で画面の全試験を流し、落ちた spec を origin/main（v0.455）の作業ツリーでも並べて流した。同じ 32 件が main でも落ちた。PR の変更は原因ではない。
+## [未対応] main でも落ちる画面の試験が 35 件ある（根本・2026-12-24）
+- 経緯　PR #1228 で画面の全試験を流し、落ちた spec を origin/main（v0.455）の作業ツリーでも並べて流した。同じ 35 件が main でも落ちた。PR の変更は原因ではない。
 - 状況　製品の不具合か、試験が古いだけかは、`commander` のほかはまだ分けていない。
-  - Models の画面（一覧に「まだモデルがありません」と出て、模擬したモデルが並ばない）: `maya-ablate` 8・`maya-ds4-vision` 3・`models-missing-weights` 2・`mlx-mac-catalog` 2・`models-runtime-common` 1
+  - Models の画面（一覧に「まだモデルがありません」と出て、模擬したモデルが並ばない）: `maya-ablate` 8・`maya-ds4-vision` 3・`models-missing-weights` 2・`mlx-mac-catalog` 2・`models-runtime-common` 1・`sly-radiance`（165 行目）1
   - Project Lab と地図: `project-lab-workspaces`（59 行目）4・`route-map` 4
+  - 端末: `terminal-ime`（395・558 行目）2
   - アシスタント: `assistant-plan` 2・`assistant-mobile` 1・`assistant-data-diagrams` 1
   - その他: `addon-update` 1・`home-smooth-motion` 1・`knowledge-block-tools` 1・`commander`（590 行目）1。`commander` は、改名の後も試験が「ControlDeck は…」の文を待っているため
-  - ほかに、全体を並行して流したときだけ落ち、単独では合格したもの: `assistant-claude-layout`（211 行目）・`knowledge-ingest-quality`・`knowledge-library` 2・`project-lab`（34 行目）。main だけで 1 回落ちたもの: `project-lab-workspaces`（166 行目）
-- 対処（次の手）　件数の多い Models の 16 件から、画面と模擬のどちらが古いかを見る。画面の全試験を main でも定期に流し、結果を試験の台帳へ残す（いまは main の結果が無く、関門が新旧を判定できない）。
+  - ほかに、全体を並行して流したときだけ落ち、単独では合格したもの: `assistant-claude-layout`（211 行目）・`knowledge-ingest-quality`・`knowledge-library` 2・`project-lab`（34 行目）。`test-ledger` 2 は見本のデータが spec を指定したときだけ入る作りのため、全体では必ず落ちる。main だけで 1 回落ちたもの: `project-lab-workspaces`（166 行目）
+- 対処（次の手）　件数の多い Models の 17 件から、画面と模擬のどちらが古いかを見る。画面の全試験を main でも定期に流し、結果を試験の台帳へ残す（いまは main の結果が無く、関門が新旧を判定できない）。
 - 担当　Claude（試験の棚卸し）。
 
 ## [未対応] 時計の配布物の試験が、時刻の刻みをまたぐと落ちる（2026-12-24）
