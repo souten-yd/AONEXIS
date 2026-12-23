@@ -554,6 +554,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
     # any value an earlier launch saved into the preset's engine arguments.
     if cfg["family"] not in NO_THINKING_FAMILIES:
         args += ["--set", "reasoning-effort=off", "--set", "reasoning-budget-tokens=off"]
+    if cfg.get("drafting") == "off":
+        _remember_drafting_off(cfg, True)           # 起動に失敗しても、設定には書かれていることがある
     trace.mark("prepare")
     trace.watch_log()
     try:
@@ -572,6 +574,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         if alias in items:
             items[alias]["activated"] = True
             _write(items)
+    if cfg.get("drafting") != "off":
+        _remember_drafting_off(cfg, False)
     apply_thinking(alias)
     from app.models_mgmt import large_model_lifecycle
     large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
@@ -580,12 +584,36 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
     return True, ""
 
 
+def _drafting_off_path() -> Path:
+    return _path().with_name("drafting-off.json")
+
+
+def _drafting_off() -> set[str]:
+    """下書きを切って起動したことがあり、まだ戻していないモデル（系列/量子化）。"""
+    try:
+        return {str(key) for key in json.loads(_drafting_off_path().read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _remember_drafting_off(cfg: dict, off: bool) -> None:
+    known, key = _drafting_off(), f"{cfg.get('family')}/{cfg.get('model')}"
+    if cfg.get("family") in SINGLE_DRAFTER_FAMILIES and (key in known) != off:
+        _drafting_off_path().write_text(json.dumps(sorted(known ^ {key})), encoding="utf-8")
+
+
 def _drafting_args(cfg: dict) -> list[str]:
-    """下書きが 1 種類だけの系列（Muse・NemoChonk）は --drafting を見ず、--mtp on|off で使うかだけを決める。"""
+    """下書きが 1 種類だけの系列（Muse・NemoChonk）は --drafting を見ず、--mtp on|off で使うかだけを決める。
+
+    Strata は「切」を導入済みモデルの設定（系列と量子化ごとに 1 つ）へ書き、何も言わない起動ではそのまま使う
+    （strata_cli/launch/runner.py の desc_matches・setup.py。--mtp auto も「言わない」と同じ扱い）。切って起動した
+    モデルを覚えておき、次に「自動」で起動するときは on を渡して書き直させる（登録を消した・替えた後でも戻る）。"""
     drafting = cfg.get("drafting", "auto")
     if cfg.get("family") not in SINGLE_DRAFTER_FAMILIES:
         return ["--drafting", drafting]
-    return [] if drafting == "auto" else ["--mtp", "off" if drafting == "off" else "on"]
+    if drafting == "auto" and f"{cfg['family']}/{cfg.get('model')}" not in _drafting_off():
+        return []
+    return ["--mtp", "off" if drafting == "off" else "on"]
 
 
 def thinking_defaults(cfg: dict) -> dict | None:
