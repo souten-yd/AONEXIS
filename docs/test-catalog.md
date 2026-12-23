@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 526 ファイル、6160 テスト（目的の未記入 7 ファイル）
-- E2E: 235 spec、616 テスト
+- backend: 526 ファイル、6169 テスト（目的の未記入 7 ファイル）
+- E2E: 235 spec、617 テスト
 
 ## backend（backend/tests）
 
@@ -4614,9 +4614,16 @@
 - `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
 - `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
 - `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
-- `test_outside_media_is_refused` — サーバーが代わりに読みに行く URL・ファイルの場所を断り、要求の中の画像は通す。
-- `test_thinking_off_reaches_models_that_only_take_an_effort` — 思考を切る口の無いモデル（Muse Glimmer など）には、切の代わりにいちばん短い強さを渡す。入のときと、ほかのモデルでは何も足さない。
+- `test_only_text_and_own_images_pass` — 通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。
+- `test_extra_fields_of_a_part_are_dropped` — 通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。
+- `test_addon_requests_use_the_same_filter` — Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。
+- `test_gateway_cleans_what_goes_to_mlx` — ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。
+- `test_direct_calls_are_cleaned_too` — ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。
+- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+- `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
+- `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
+- `test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped` — Splash を選んでいても、止まっていて MLX が動いている間の内部の仕事は、載せ替えずに MLX が答える。どちらかが違えば Splash のまま。
 - `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
 - `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
 - `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。
@@ -4624,6 +4631,8 @@
 - `test_mlx_rows_are_pinned_and_judged_by_unified_memory` — MLX の行は版（commit）・大きさ・確認日が揃い、32GB の Mac で載る物だけが「載る」。載らない物は取得を断る。
 - `test_mlx_acquire_pins_the_revision` — 取得は目録に書いた版（commit）で行う（確かめた後に中身が変わっても、別の物を取らない）。登録の欄はそのまま Job へ渡る。
 - `test_install_uses_hashes_for_every_macos_wheel` — 導入は版と SHA-256 を固定した一覧だけを使い、macOS の版ごとに分かれる mlx 本体は 3 つの wheel のどれでも通る。
+- `test_old_macos_is_refused_before_download` — mlx の配布が無い macOS（14 以前）では、取得を始める前に理由を出す。
+- `test_update_installs_only_the_lock_and_then_removes_the_old_version` — 導入・更新は、ハッシュつきの一覧だけを wheel だけで入れる。前の版は、新しい版が揃ってから消し、失敗したら残す。
 
 ### backend/tests/test_model_catalog_models.py
 
@@ -9693,7 +9702,8 @@
 
 - Mac のランタイムの並び・理由・MLX の目録（${width}px・${colorScheme}）
 - MLX のモデルを取得して登録する（${width}px）
-- MLX が未導入なら、目録の上に導入の場所を出す（320px）
+- 何も入っていない Mac は MLX を開き、未導入の案内を 1 つだけ出す。Splash は出さない（320px）
+- 導入済みのランタイムから開き、目録が届くまで別の並びを見せない
 - MLX のモデルの行から個別設定とログを開く（320px）
 
 ### frontend/e2e/mobile-reconnect.spec.ts
@@ -10593,7 +10603,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 761・試験 6776・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 761・試験 6786・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 127 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
