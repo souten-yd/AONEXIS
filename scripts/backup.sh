@@ -11,11 +11,7 @@ ARCHIVE="$OUT_DIR/control-deck-backup-$STAMP.tar.gz"
 
 DATA_DIR="$(resolve_data_dir)"
 UNIT_DIR="$HOME/.config/systemd/user"
-CONFIG="$REPO_ROOT/config/config.yaml"
-if [ -n "${CONTROL_DECK_ROOT:-}" ]; then      # Mac の導入先
-  UNIT_DIR="$DATA_DIR/services"
-  CONFIG="$CONTROL_DECK_ROOT/config/config.yaml"
-fi
+[ -z "${CONTROL_DECK_ROOT:-}" ] || UNIT_DIR="$DATA_DIR/services"      # Mac の導入先
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

@@ -82,7 +82,8 @@ def test_cpu_is_always_sampled_on_the_same_thread(monkeypatch):
 
 
 # ---- Files ----
-@pytest.mark.parametrize("name", [".SSH/id", ".ssh/id", "Library/Keychains/login.keychain-db", "library/cookies/x", "Library/Application Support/Google/Chrome/Default/Cookies"])
+@pytest.mark.parametrize("name", [".SSH/id", ".ssh/id", "Library/Keychains/login.keychain-db", "library/cookies/x", "Library/Application Support/Google/Chrome/Default/Cookies",
+                                  ".zsh_history", ".zsh_sessions/a.history", "Library/Accounts/Accounts4.sqlite"])
 def test_secret_places_are_refused_in_any_spelling(tmp_path, monkeypatch, name):
     from app.files import service as files
 
@@ -145,6 +146,74 @@ def test_changing_only_the_case_of_a_name(tmp_path, monkeypatch):
         files.rename(str(tmp_path / "README.md"), "OTHER.md")
 
 
+@mac_only
+def test_a_hard_link_is_another_file_when_renaming(tmp_path, monkeypatch):
+    """同じ中身を指す別の名前へ変えると、OS は何もせず成功と答える（変わっていないのに、変えたと出る）。"""
+    from app.files import service as files
+
+    monkeypatch.setattr(files, "allowed_roots", lambda: [tmp_path.resolve()])
+    (tmp_path / "a.md").write_text("x")
+    os.link(tmp_path / "a.md", tmp_path / "b.md")
+    with pytest.raises(FileExistsError):
+        files.rename(str(tmp_path / "a.md"), "b.md")
+
+
+@mac_only
+@pytest.mark.parametrize("action", ["move", "copy", "archive"])
+def test_a_folder_is_not_put_inside_itself_by_another_spelling(tmp_path, monkeypatch, action):
+    """「…/Foo」を「…/foo」へ移すと、自分の中へ写してから元を消すので、中身が全部消えていた。"""
+    from app.files import archives
+    from app.files import service as files
+
+    monkeypatch.setattr(files, "allowed_roots", lambda: [tmp_path.resolve()])
+    (tmp_path / "Foo").mkdir()
+    (tmp_path / "Foo" / "note.txt").write_text("大事")
+    source, target = str(tmp_path / "Foo"), str(tmp_path / "foo")
+    with pytest.raises(files.FileAccessError):
+        archives.create(source, target + "/a.zip") if action == "archive" else getattr(files, action)(source, target)
+    assert os.listdir(tmp_path / "Foo") == ["note.txt"] and (tmp_path / "Foo" / "note.txt").read_text() == "大事"
+
+
+def test_linux_still_tells_the_two_spellings_apart(monkeypatch):
+    from app.files import service as files
+
+    monkeypatch.setattr(files, "host", LinuxPlatform())
+    assert files._same_or_within(Path("/a/Foo/x"), Path("/a/Foo")) and not files._same_or_within(Path("/a/foo/x"), Path("/a/Foo"))
+
+
+@pytest.mark.parametrize("path", ["/System/Volumes/Data/Users/a/.ssh/id", "/system/volumes/data/Users/a", "/.vol/1/2", "/.nofollow/Users/a/.ssh/id", "/.resolve/0/Users/a"])
+def test_other_entrances_to_the_same_files_are_refused_everywhere(monkeypatch, path):
+    """realpath でも元の書き方に戻らない入口。通すと、~/.ssh などを断る決まりをすり抜ける。"""
+    from app.commander import team_attachments, teams, workdir
+    from app.files import service as files
+    from app.models_mgmt import model_paths
+
+    monkeypatch.setattr(files, "host", MAC)
+    with pytest.raises(files.FileAccessError):
+        files._check_denied([Path(path)], write=False)
+    assert workdir._blocked(Path(path)) and model_paths._blocked(Path(path))
+    with pytest.raises(teams.TeamError, match="資料に使えない場所"):
+        team_attachments.classify([path])
+
+
+def test_commander_refuses_secrets_in_any_spelling(tmp_path, monkeypatch):
+    """Files だけでなく、作業フォルダ・資料・モデルの選択でも、別の書き方で秘密の場所と data に入れないこと。"""
+    from app.commander import team_attachments, teams, workdir
+    from app.config import data_dir
+    from app.files import service as files
+    from app.models_mgmt import model_paths
+
+    home = (tmp_path / "home").resolve()
+    monkeypatch.setattr(files, "host", MAC)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    data = data_dir().resolve()
+    for path in (home / ".SSH" / "id", home / "library" / "keychains" / "x", data.with_name(data.name.upper()) / "secret.key"):
+        assert workdir._blocked(path) and model_paths._blocked(path)
+        with pytest.raises(teams.TeamError, match="資料に使えない場所|data の中で"):
+            team_attachments.classify([str(path)])
+    assert not workdir._blocked(home / "Documents") and not model_paths._blocked(home / "Documents")
+
+
 # ---- Apps の状態の確認 ----
 @mac_only
 def test_health_command_cannot_write_and_is_stopped_in_time(tmp_path):
@@ -157,6 +226,46 @@ def test_health_command_cannot_write_and_is_stopped_in_time(tmp_path):
         MAC.run_confined(["/bin/sleep", "30"], 0.3)
     assert time.monotonic() - started < 5
     assert MAC.run_confined([sys.executable, "-c", "x = bytearray(400 * 2**20); import time; time.sleep(20)"], 15) == 137
+
+
+@mac_only
+@pytest.mark.parametrize("ending", ["exit", "timeout"])
+def test_health_command_leaves_no_detached_child(ending):
+    """start_new_session の子は、命令と別の組になるので、組をまとめて止めても残っていた。"""
+    import psutil
+
+    mark = f"{40000 + os.getpid() % 10000}.5"         # 自分が起こした子だけを見分ける秒数
+    code = (f"import subprocess, time; subprocess.Popen(['/bin/sleep', '{mark}'], start_new_session=True);"
+            f"time.sleep({2 if ending == 'exit' else 60})")
+
+    def left() -> list[psutil.Process]:
+        return [p for p in psutil.process_iter(["cmdline"]) if p.info["cmdline"] == ["/bin/sleep", mark]]
+
+    try:
+        if ending == "exit":
+            assert MAC.run_confined([sys.executable, "-c", code], 60) == 0
+        else:
+            with pytest.raises(subprocess.TimeoutExpired):
+                MAC.run_confined([sys.executable, "-c", code], 4)
+        until = time.monotonic() + 5
+        while left() and time.monotonic() < until:
+            time.sleep(0.1)
+        assert not left()
+    finally:
+        for process in left():
+            process.kill()
+
+
+@mac_only
+def test_many_short_commands_are_not_counted_as_too_many():
+    """終わった子を数え続けると、短い命令を順に呼ぶだけの確認が、使いすぎとして止まる。"""
+    assert MAC.run_confined(["/bin/sh", "-c", "i=0; while [ $i -lt 90 ]; do /bin/sleep 0.12; i=$((i + 1)); done"], 90) == 0
+
+
+def test_platforms_load_where_memory_limits_do_not_exist():
+    """Windows には resource が無い。子の中（fork の後）で初めて読み込むのも避ける。"""
+    code = "import sys; sys.modules['resource'] = None; from app.platforms import base; assert base.resource is None"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60, cwd=Path(__file__).parents[1])
 
 
 # ---- 電源 ----

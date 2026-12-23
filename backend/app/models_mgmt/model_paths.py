@@ -61,9 +61,9 @@ def _blocked(path: Path) -> bool:
     from app.files import service as files
 
     data = normalize(str(data_dir()))
-    if path == data or is_within(path, data):
+    if files._same_or_within(path, data):  # noqa: SLF001
         return True
-    return any(path == d or is_within(path, d) for d in files._deny_roots())  # noqa: SLF001 - commander/workdir と同じ読み方
+    return any(files._same_or_within(path, d) for d in files._deny_roots())  # noqa: SLF001 - commander/workdir と同じ読み方
 
 
 def resolve_selection(path: str) -> Path:

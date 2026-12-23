@@ -778,7 +778,7 @@ function PowerConfirm({ action, onConfirm, onClose }: {
   return (
     <ConfirmDialog
       title={delay ? `PC の${label}を予約しますか？` : `PC を${label}しますか？`}
-      message={mac ? (delay ? "予約は、AONEXIS を再起動しても残ります。時刻に Mac が眠っていたら実行しません。"
+      message={mac ? (delay ? "予約は、AONEXIS を再起動しても残ります。時刻に Mac が眠っていたら、5 分以内に起きたときだけ実行します。"
         : "開いているアプリを順に終了してから実行します。保存していない書類があると、途中で止まることがあります。初回は、この Mac の画面で許可が要ります。")
         : delay ? "予約はWebサービスを再起動してもsystemd timerに保持されます。" : mode === "graceful" ? "systemdがサービスを正常停止してから実行します。接続中のセッションは切断されます。" : "サービスの正常停止を待たず即時実行します。データ消失の危険があります。"}
       confirmLabel={delay ? `${delay}分後に予約` : mode === "graceful" ? `正常停止して${label}` : `即時${label}`}

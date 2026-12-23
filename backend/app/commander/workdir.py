@@ -28,9 +28,9 @@ def roots() -> list[Path]:
 def _blocked(path: Path) -> bool:
     """data_dir の中（丸ごと）と files の拒否の場所。"""
     data = normalize(str(data_dir()))
-    if path == data or is_within(path, data):
+    if files._same_or_within(path, data):  # noqa: SLF001
         return True
-    return any(path == d or is_within(path, d) for d in files._deny_roots())  # noqa: SLF001
+    return any(files._same_or_within(path, d) for d in files._deny_roots())  # noqa: SLF001
 
 
 def _check(path: str, *, must_exist: bool) -> Path:

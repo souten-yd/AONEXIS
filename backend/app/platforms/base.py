@@ -11,6 +11,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+try:
+    import resource
+except ImportError:          # Windows には無い
+    resource = None
+
 
 @dataclass(frozen=True)
 class Memory:
@@ -180,7 +185,7 @@ class HostPlatform:
     # ---- 管理と情報（System・Files・電源・診断） ----
     has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か
     folds_case = False                       # 大文字と小文字を同じ名前とみなすファイルシステムか
-    private_paths: tuple[str, ...] = ()      # Files で読み書きとも断る場所（ホームからの相対。共通の一覧に足す分）
+    private_paths: tuple[str, ...] = ()      # Files で読み書きとも断る場所（ホームからの相対か絶対。共通の一覧に足す分）
     browsers: tuple[str, ...] = ()           # PATH に無いブラウザの実行ファイル
     needed_tools: tuple[str, ...] = ("tmux", "podman", "journalctl", "git", "pdftoppm")   # 自己診断で有無を見る道具
     immediate_power = True                   # サービスの停止を待たない再起動・シャットダウンができるか
@@ -246,8 +251,6 @@ class HostPlatform:
 
     def limit_memory(self, size: int) -> None:
         """子プロセスの中で呼び、使えるメモリの上限を付ける。"""
-        import resource
-
         resource.setrlimit(resource.RLIMIT_AS, (size, size))
 
     def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
