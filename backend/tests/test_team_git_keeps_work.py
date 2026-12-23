@@ -72,7 +72,7 @@ def _filter(team: Team, monkeypatch) -> None:
 
 def _slow(team: Team, monkeypatch) -> None:
     monkeypatch.setattr(git_guard, "TIMEOUT", 1)
-    git_guard._parse.cache_clear()
+    git_guard._PARSED.clear()
     _fake_git(team, monkeypatch, 'case "$*" in *"--list -z"*) exec sleep 20;; esac\nexec {real} "$@"')
 
 
@@ -346,7 +346,8 @@ def test_work_inside_a_submodule_is_kept(team, with_module, change):
 
 
 def test_ignored_results_that_were_removed_are_counted(team):
-    """.gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。"""
+    """.gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。
+    coverage/ は、成果の置き場の名前にも使われるので数える。"""
     two = Path(team.two)
     (team.path / ".env").write_text("same\n")
     for name, text in {"out/a.bin": "a", "out/deep/b.bin": "b", "report.log": "c", ".env": "same\n", "lib/__pycache__/x.pyc": "x", "node_modules/m/i.js": "x",
@@ -354,9 +355,9 @@ def test_ignored_results_that_were_removed_are_counted(team):
         (two / name).parent.mkdir(parents=True, exist_ok=True)
         (two / name).write_text(text)
     assert team_git.commit_all(two, "work") is True
-    assert not git(two, "ls-files", ".coverage", "htmlcov", "coverage", "frontend/coverage")
+    assert not git(two, "ls-files", ".coverage", "htmlcov", "coverage", "frontend/coverage")          # 混ざった生成物はコミットしない
     result = team_git.release(str(team.path), TEAM)
-    assert not two.exists() and len(result.notes) == 1 and "3 件" in result.notes[0] and "report.log" in result.notes[0], result
+    assert not two.exists() and len(result.notes) == 1 and "5 件" in result.notes[0] and "coverage/i.html" in result.notes[0], result
 
 
 def test_a_source_folder_named_coverage_is_not_treated_as_a_product(team):
@@ -369,3 +370,69 @@ def test_a_source_folder_named_coverage_is_not_treated_as_a_product(team):
 def test_a_finished_team_leaves_no_empty_folder(team):
     team_git.commit_all(team.one, "work 1")
     assert not team_git.release(str(team.path), TEAM).kept and not team_git.wt_root(team.path).exists()
+
+
+def _module_broken(lib: Path) -> None:
+    """控えの設定のファイルだけが無い。"""
+    git(lib.parent, "submodule", "deinit", "-q", "-f", "lib")
+    stored = next((lib.parents[3] / ".git").glob("worktrees/*/modules/lib"))
+    (stored / "config").unlink()
+
+
+def test_a_broken_store_of_a_submodule_is_kept(team, with_module):
+    _module_broken(with_module)
+    result = team_git.release(str(team.path), TEAM)
+    assert Path(team.two).is_dir() and any(team.two in reason for reason in result.kept), result
+
+
+@pytest.mark.parametrize("place", ["coverage", "Coverage", "frontend/coverage"])
+def test_results_beside_managed_files_in_coverage_are_committed(tmp_path, monkeypatch, team, place):
+    """coverage/ に管理中のファイルがあるリポジトリでは、そこは成果の置き場。"""
+    folder = team.path / place
+    folder.mkdir(parents=True)
+    (folder / "old.py").write_text("old\n")
+    git(team.path, "add", ".")
+    git(team.path, "commit", "-qm", "old")
+    info = team_git.ensure_repo(str(team.path), "t2")
+    wt, _branch = team_git.create_item_worktree(str(team.path), info, "t2", 1)
+    git(wt, "merge", "-q", "main")
+    (Path(wt) / place / "new.py").write_text("result\n")
+    assert team_git.commit_all(wt, "work") is True and git(wt, "ls-files", f"{place}/new.py")
+    (folder / "mine.py").write_text("x")
+    assert f"{place}/mine.py" in git(team.path, "status", "--porcelain", "--untracked-files=all")
+
+
+def test_the_users_own_status_is_not_hidden(tmp_path, team):
+    """除外（info/exclude）は利用者の git status にも効く。coverage/ の下の利用者のファイルを、チームが動いている間も終わった後も隠さない。"""
+    exclude = team.path / ".git" / "info" / "exclude"
+    exclude.write_bytes(b"mine\r\n/other/\n\xff")
+    team_git.ensure_repo(str(team.path), TEAM)
+    assert exclude.read_bytes().startswith(b"mine\r\n/other/\n\xff\n.nexarch-wt/\n") and b"coverage/" not in exclude.read_bytes()
+    before = exclude.read_bytes()
+    team_git.ensure_repo(str(team.path), TEAM)
+    assert exclude.read_bytes() == before
+    for place in ("coverage", "frontend/coverage"):
+        (team.path / place).mkdir(parents=True)
+        (team.path / place / "mine.py").write_text("x")
+    assert git(team.path, "status", "--porcelain", "--untracked-files=all").splitlines() == ["?? coverage/mine.py", "?? frontend/coverage/mine.py"]
+
+
+@pytest.mark.parametrize("name", ["a\rb.txt", "a\tb.txt", 'a"b.txt', "a\u2028S b.txt"])
+def test_a_hidden_change_is_seen_whatever_the_name_is(team, name):
+    odd = Path(team.two) / name
+    odd.write_text("one\n")
+    git(team.two, "add", ".")
+    git(team.two, "commit", "-qm", "odd")
+    git(team.two, "update-index", "--skip-worktree", name)
+    odd.write_text("hidden\n")
+    result = team_git.release(str(team.path), TEAM)
+    assert odd.read_text() == "hidden\n" and result.kept
+
+
+def test_a_name_that_is_not_text_does_not_break_the_answers(team):
+    """文字として読めない名前や出力があっても、画面と保存へ渡せる文になる。"""
+    import json
+
+    shown = git_guard.shown(b"a\xffb".decode("utf-8", "surrogateescape"))
+    json.dumps(shown, ensure_ascii=False).encode("utf-8")
+    str(team_git.GitError(b"\xff".decode("utf-8", "surrogateescape"))).encode("utf-8")
