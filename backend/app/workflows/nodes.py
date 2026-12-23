@@ -2051,7 +2051,11 @@ async def node_wol(config: dict, ctx: dict) -> dict:
 _PRIVATE_ENV = frozenset({"CONTROL_DECK_DB_URL", "CONTROL_DECK_CANDIDATE_DB_URL"})
 
 
-async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_text: str | None = None) -> dict:
+def _command_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in _PRIVATE_ENV}
+
+
+async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_text: str | None = None, env: dict[str, str] | None = None) -> dict:
     def run() -> dict:
         import subprocess
 
@@ -2062,7 +2066,7 @@ async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_t
             timeout=timeout,
             cwd=cwd or None,
             input=input_text,
-            env={key: value for key, value in os.environ.items() if key not in _PRIVATE_ENV},
+            env=_command_env() if env is None else env,
         )
         return {
             "exit_code": r.returncode,
@@ -2117,130 +2121,22 @@ async def node_ssh(config: dict, ctx: dict) -> dict:
     return await _run_command(argv, None, timeout)
 
 
-GIT_SUBCOMMANDS = {
-    "status", "pull", "push", "fetch", "add", "commit", "checkout", "clone",
-    "log", "diff", "branch", "merge", "reset", "stash", "tag", "remote", "rev-parse",
-}
-
-
-# git に別のコマンドを走らせる・任意のファイルへ書く・設定を差し替える引数（値は --name=値 でも次の引数でも）。
-# 2026-11-29 安全の監査 7（引数注入: clone --upload-pack=… / diff --output=… など）
-_GIT_DANGEROUS_LONG = frozenset({
-    "upload-pack", "receive-pack", "exec", "output", "config", "config-env", "git-dir", "work-tree", "exec-path",
-    "template", "separate-git-dir", "ext-diff", "textconv", "open-files-in-pager", "namespace", "super-prefix",
-    "upload-archive",
-})
-# 危ない引数の頭と同じ綴りだが、別の安全な引数（git は長い引数を途中まで書いても受け付けるので、頭が一致する物は断る）
-_GIT_SAFE_LONG = frozenset({"text"})
-# clone・fetch・pull・ls-remote の -u は --upload-pack、clone の -c は --config（core.sshCommand などで任意のコマンド）
-_GIT_DANGEROUS_SHORT = {"clone": "uc", "fetch": "u", "pull": "u"}
-_GIT_BAD_URL = re.compile(r"^(ext|fd)::", re.I)
-
-
-def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
-    """git ノードの引数を検査して返す（順序は変えない。-m の値のような位置が崩れないように）。
-
-    - 危ない長い引数（--upload-pack・--output・--config など。--名前=値 も、途中まで書いた省略形も）は NodeError
-    - clone・fetch・pull・ls-remote の短い引数に u（--upload-pack）、clone に c（--config）を含む束は NodeError
-    - 転送方式 ext:: / fd:: の位置引数は NodeError
-    - 利用者が書いた `--` より後ろは位置引数として扱う（先頭が - でも引数にならない）
-    """
-    short_bad = _GIT_DANGEROUS_SHORT.get(subcommand, "")
-    after_separator = False
-    for item in extra:
-        if after_separator:
-            pass
-        elif item == "--":
-            after_separator = True
-            continue
-        elif item.startswith("--"):
-            name = item[2:].split("=", 1)[0]
-            if name not in _GIT_SAFE_LONG and any(bad.startswith(name) for bad in _GIT_DANGEROUS_LONG):
-                raise NodeError(f"git の引数 --{name} は使えません")
-        elif item.startswith("-") and item != "-":
-            if any(char in short_bad for char in item[1:]):
-                raise NodeError(f"git {subcommand} の引数 {item} は使えません")
-        if _GIT_BAD_URL.match(item):
-            raise NodeError("git の転送方式 ext:: / fd:: は使えません")
-    return extra
-
-
-# 値が文章・書式・名前の引数（ファイルとしては開かれない）。短い引数は束の最後の 1 文字で見る
-_GIT_TEXT_LONG = frozenset({"message", "grep", "author", "committer", "format", "pretty", "date", "since", "until", "after", "before"})
-_GIT_TEXT_SHORT = {"commit": "m", "tag": "m", "merge": "m", "stash": "m"}
-
-
-def git_check_paths(subcommand: str, extra: list[str], cwd: str | None) -> None:
-    """git の引数が指すファイル・フォルダを、Files と同じ決まり（許可ルート・拒否の一覧）で確かめる。
-
-    git は作業フォルダの外のファイルも読み書きする（diff で 2 つのファイルを比べる・commit -F・clone の行き先など）ので、
-    作業フォルダだけを確かめても足りない。まだ無いパスは、作業フォルダの外を指すときだけ見る（枝の名前などと区別できないため）。
-    """
-    from app.files import service as files
-
-    base = os.path.realpath(cwd or os.getcwd())
-    after_separator = skip = False
-    for item in extra:
-        if skip:
-            skip = False
-            continue
-        value = item
-        if not after_separator:
-            if item == "--":
-                after_separator = True
-                continue
-            if item.startswith("--"):
-                name, _, value = item[2:].partition("=")
-                if name in _GIT_TEXT_LONG:
-                    skip = "=" not in item
-                    continue
-            elif item.startswith("-") and item != "-":
-                text = _GIT_TEXT_SHORT.get(subcommand, "")
-                at = next((i for i, char in enumerate(item[1:], 1) if char in text or char in "FtCc"), 0)
-                if at and item[at] in text:
-                    skip = at == len(item) - 1            # -m の値は次の引数か、続きの文字
-                    continue
-                value = item[at + 1:] if at else ""       # -F<ファイル> のように続けて書いた値
-        value = re.sub(r"^file://(localhost)?", "", value, flags=re.I)
-        if not value or value == os.devnull:
-            continue
-        joined = os.path.join(base, value)
-        try:
-            exists = os.path.lexists(joined)
-        except ValueError as exc:
-            raise NodeError("git の引数に使えない文字が含まれます") from exc
-        real = os.path.realpath(joined)
-        outside = real != base and not real.startswith(base.rstrip("/") + "/")
-        if not outside and (not exists or cwd is None):
-            continue
-        if outside and not exists and not (value.startswith("/") or ".." in value.split("/")):
-            continue
-        try:
-            if exists:
-                # 空のフォルダは clone の行き先になれるので、書いてよい場所かを見る
-                files.resolve(joined, write=subcommand == "clone" and os.path.isdir(joined) and not os.listdir(joined))
-            else:
-                parent = os.path.dirname(real)
-                while not os.path.isdir(parent):
-                    parent = os.path.dirname(parent)
-                files.resolve(os.path.join(parent, "x"), must_exist=False)
-                files.resolve(parent, write=True)
-        except (files.FileAccessError, FileNotFoundError) as exc:
-            raise NodeError(f"git の引数が指す場所は使えません: {exc}") from exc
-
-
 async def node_git(config: dict, ctx: dict) -> dict:
-    subcommand = str(config.get("subcommand", "status")).strip()
-    if subcommand not in GIT_SUBCOMMANDS:
-        raise NodeError(f"許可されていない git サブコマンド: {subcommand}")
-    args_raw = render_template(str(config.get("args", "")), ctx).strip()
-    import shlex
+    """使ってよい引数の表と場所の検査は git_node、リポジトリの設定から命令を起こさせない守りは security/git_guard。"""
+    from app.security import git_guard
+    from app.workflows import git_node
 
-    extra = git_safe_args(subcommand, shlex.split(args_raw) if args_raw else [])
+    subcommand = str(config.get("subcommand", "status")).strip()
+    if subcommand not in git_node.COMMANDS:
+        raise NodeError(f"許可されていない git サブコマンド: {subcommand}")
+    args = render_template(str(config.get("args", "")), ctx).strip()
     cwd = _resolve_cwd(config, ctx)
-    git_check_paths(subcommand, extra, cwd)
+    try:
+        argv = await asyncio.to_thread(git_node.prepare, subcommand, args, cwd)
+    except git_node.Refused as exc:
+        raise NodeError(str(exc)) from exc
     timeout = min(float(config.get("timeout", 120)), 600)
-    return await _run_command(["git", subcommand, *extra], cwd, timeout)
+    return await _run_command(argv, cwd, timeout, input_text="", env=git_guard.environment(_command_env()))
 
 
 async def node_cpp_build(config: dict, ctx: dict) -> dict:
@@ -2501,6 +2397,55 @@ async def node_academic_search(config: dict, ctx: dict) -> dict:
 _DDL_DML_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|WITH|PRAGMA|REPLACE)\b", re.IGNORECASE)
 
 
+def _sqlite_url(raw: str, query: dict[str, str] | None = None):
+    """SQLite のファイルを Files の決まりで確かめ、確かめた場所だけを指す URL を作る。
+
+    文字列をつないで URL にすると、名前の中の ``?`` より後ろが設定として読まれ、確かめたのと別のファイルが開く。``file:`` の書き方も同じ。"""
+    from urllib.parse import quote, unquote_to_bytes
+
+    from sqlalchemy.engine import URL
+
+    from app.files.service import FileAccessError, resolve
+
+    options = {key: value for key, value in (query or {}).items() if key in ("mode", "cache", "immutable")}
+    path = raw
+    if raw[:5].lower() == "file:":
+        path, _, inline = raw[5:].partition("#")[0].partition("?")
+        if inline:
+            raise NodeError("DB パスが不正です: file: の後ろの ? は、接続 URL の設定として書いてください")
+        path = os.fsdecode(unquote_to_bytes(path))
+        if path.startswith("//"):
+            host, _, path = path[2:].partition("/")
+            if host not in ("", "localhost"):
+                raise NodeError("DB パスが不正です: file: に機械の名前は書けません")
+            path = "/" + path
+    if path in ("", ":memory:"):
+        return URL.create("sqlite", database=":memory:")
+    try:
+        real = resolve(path, must_exist=False)
+        real = real.resolve() if real.is_symlink() else real
+    except (FileAccessError, OSError, ValueError) as e:
+        raise NodeError(f"DB パスが不正です: {e}")
+    if not options:
+        return URL.create("sqlite", database=str(real))
+    return URL.create("sqlite", database="file:" + quote(str(real)), query={**options, "uri": "true"})
+
+
+def _db_url(raw: str):
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        url = make_url(raw)
+    except (ArgumentError, ValueError) as e:
+        raise NodeError(f"接続 URL が不正です: {type(e).__name__}")
+    if url.drivername.lower().partition("+")[0] != "sqlite":
+        return url
+    if url.host:
+        raise NodeError("接続 URL が不正です: sqlite は sqlite:////絶対パス の形で書いてください")
+    return _sqlite_url(url.database or "", {key: value if isinstance(value, str) else value[-1] for key, value in url.query.items()})
+
+
 async def node_db_query(config: dict, ctx: dict) -> dict:
     """SQLite（許可ルート配下のファイル）または任意 SQLAlchemy URL に対して SQL を実行する。"""
     from sqlalchemy import create_engine, text as sql_text
@@ -2513,18 +2458,15 @@ async def node_db_query(config: dict, ctx: dict) -> dict:
         raise NodeError("先頭が SELECT/INSERT/UPDATE/DELETE/CREATE 等でない SQL は実行できません")
 
     if engine_kind == "sqlite":
-        from app.files.service import FileAccessError, resolve
-
         raw = render_template(str(config.get("path", "")), ctx)
-        try:
-            db_path = resolve(raw, must_exist=False)
-        except FileAccessError as e:
-            raise NodeError(f"DB パスが不正です: {e}")
-        url = f"sqlite:///{db_path}"
+        if not raw.startswith(("/", "~")):
+            raise NodeError("DB パスが不正です: 絶対パスで指定してください")
+        url = _sqlite_url(raw)
     else:
         url = render_template(str(config.get("url", "")), ctx).strip()
         if not url:
             raise NodeError("接続 URL が空です")
+        url = _db_url(url)
 
     params_raw = config.get("params")
     params: dict = {}

@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from app.config import get_config
+from app.security import git_guard
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 URL_RE = re.compile(r"^(https?://|git@|ssh://)[\w.@:/~+-]+$")
@@ -47,8 +48,13 @@ def _env() -> dict[str, str]:
 
 
 def run_git(args: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
+    if cwd is not None:                 # 取得済みのアプリの .git は、利用者とアプリが書き換えられる
+        try:
+            git_guard.check(cwd)
+        except git_guard.UnsafeRepository as exc:
+            raise GitError(str(exc)) from exc
     return subprocess.run(
-        ["git", *args], cwd=cwd, env=_env(),
+        ["git", *git_guard.OPTIONS, *args], cwd=cwd, env=git_guard.environment(_env()),
         capture_output=True, text=True, timeout=timeout,
     )
 
@@ -83,7 +89,8 @@ def clone(url: str, name: str) -> Path:
 def status(path: str) -> dict:
     try:
         p = _repo_path(path)
-    except GitError as e:
+        git_guard.check(p)
+    except (GitError, git_guard.UnsafeRepository) as e:
         return {"ok": False, "error": str(e)}
     branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=p).stdout.strip()
     last = run_git(["log", "-1", "--format=%h%x09%ct%x09%s"], cwd=p).stdout.strip()

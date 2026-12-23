@@ -519,3 +519,78 @@ def test_embedding_start_brings_up_the_gpu_reranker_first(monkeypatch):
         monkeypatch.setattr(llama, "get_instance", lambda a, role=role, layers=layers: {"alias": a, "role": role, "port": 1, "n_gpu_layers": layers})
         assert run(llama.ensure_ready(alias)) is False
     assert calls == ["reranker", "start:embed", "start:embed-cpu", "release", "start:chat"]
+
+
+@pytest.mark.parametrize("form", [
+    "sqlite:///{p}", "sqlite+pysqlite:///{p}", "SQLite:///{p}", "sqlite:///file:{p}?uri=true", "sqlite:///file:{p}?mode=ro&uri=true", "sqlite:///file:{q}?uri=true",
+    "sqlite:///file://{p}?uri=true", "sqlite:///file://localhost{p}?uri=true", "sqlite:///{p}?mode=ro", "sqlite:///{q}", "sqlite+aiosqlite:///{p}",
+    "sqlite:///{r}/link.db", "sqlite:///FILE:{p}?uri=true", "sqlite:///{r}/x/../../secret.db", "sqlite:///{rel}", "sqlite+pysqlcipher://:k@/{p}",
+])
+@pytest.mark.parametrize("sql", ["SELECT v FROM s", "CREATE TABLE planted(v)"])
+def test_db_url_cannot_open_what_files_refuses(tmp_path, monkeypatch, form, sql):
+    """目的: 接続 URL の書き方に依らず、SQLite のファイルは Files の決まりを通る。
+    根拠: 2026-12-23 の評価（sqlite の URL だけは確かめておらず、本体の DB が読めた）。評価: 断り、秘密が出ず、ファイルも変わらない。"""
+    import os
+    import sqlite3
+    from urllib.parse import quote
+
+    from app.files import service as files
+    from app.workflows.nodes import NodeError, node_db_query
+
+    base = tmp_path.resolve()
+    root, secret = base / "root", base / "secret.db"
+    root.mkdir()
+    with sqlite3.connect(secret) as conn:
+        conn.execute("CREATE TABLE s(v)")
+        conn.execute("INSERT INTO s VALUES('SECRET')")
+    (root / "link.db").symlink_to(secret)
+    before = secret.read_bytes()
+    monkeypatch.setattr(files, "allowed_roots", lambda: [root])
+    url = form.format(p=secret, q=quote(str(secret)).replace("s", "%73"), r=root, rel=os.path.relpath(secret))
+    with pytest.raises(NodeError) as refused:
+        asyncio.run(node_db_query({"engine": "url", "url": url, "query": sql}, {}))
+    assert "SECRET" not in str(refused.value) and secret.read_bytes() == before
+
+
+@pytest.mark.parametrize("path", ["{p}?x", "file:{p}", "{r}/a.db?/../../../secret.db", "{r}/link.db", "~/../secret.db", ":memory:x"])
+def test_db_path_is_opened_exactly_as_checked(tmp_path, monkeypatch, path):
+    """目的: 確かめた場所と、本当に開く場所が同じ（名前の ? や # より後ろが、設定として読まれない）。"""
+    import sqlite3
+
+    from app.files import service as files
+    from app.workflows.nodes import NodeError, node_db_query
+
+    base = tmp_path.resolve()
+    root, secret = base / "root", base / "secret.db"
+    root.mkdir()
+    sqlite3.connect(secret).execute("CREATE TABLE s(v)").connection.close()
+    (root / "link.db").symlink_to(secret)
+    monkeypatch.setattr(files, "allowed_roots", lambda: [root])
+    monkeypatch.setenv("HOME", str(root))
+    with pytest.raises(NodeError):
+        asyncio.run(node_db_query({"engine": "sqlite", "path": path.format(p=secret, r=root), "query": "SELECT * FROM s"}, {}))
+
+
+def test_ordinary_sqlite_urls_and_odd_names_still_open(tmp_path, monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    from app.files import service as files
+    from app.workflows import nodes
+
+    root = tmp_path.resolve()
+    monkeypatch.setattr(files, "allowed_roots", lambda: [root])
+
+    def ask(config: dict, sql: str) -> dict:
+        return asyncio.run(nodes.node_db_query({**config, "query": sql}, {}))
+
+    for config in ({"engine": "url", "url": f"sqlite:///{root}/a.db"}, {"engine": "sqlite", "path": f"{root}/b #1?mode=ro%20.db"}):
+        ask(config, "CREATE TABLE t(v)")
+        ask(config, "INSERT INTO t VALUES(1)")
+        assert ask(config, "SELECT v FROM t")["rows"] == [{"v": 1}]
+    assert sorted(p.name for p in root.iterdir()) == ["a.db", "b #1?mode=ro%20.db"]
+    read_only = {"engine": "url", "url": f"sqlite:///file:{root}/a.db?mode=ro&uri=true"}
+    assert ask(read_only, "SELECT v FROM t")["rows"] == [{"v": 1}]
+    with pytest.raises(nodes.NodeError):
+        ask(read_only, "INSERT INTO t VALUES(2)")
+    assert ask({"engine": "url", "url": "sqlite://"}, "SELECT 1 AS v")["rows"] == [{"v": 1}]
+    assert nodes._db_url("postgresql://u:p@db.example/x") == make_url("postgresql://u:p@db.example/x")

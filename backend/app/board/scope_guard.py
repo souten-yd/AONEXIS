@@ -23,6 +23,7 @@ from pathlib import Path
 from app.board import scope_hook, settings
 from app.config import data_dir
 from app.platforms import host
+from app.security import git_guard
 
 logger = logging.getLogger("control_deck.board.scope")
 
@@ -155,8 +156,13 @@ def stage(sock_dir: Path, scope: object = None) -> dict:
 
 def _git(cwd: Path, *args: str) -> list[str]:
     try:
-        out = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=20, check=False)
+        git_guard.check(cwd)            # 作業場の .git は、見張る相手の AI が書ける
+        out = subprocess.run(["git", *git_guard.OPTIONS, *args], cwd=cwd, env=git_guard.environment(os.environ), stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
+        return []
+    except git_guard.UnsafeRepository as exc:
+        logger.warning("範囲の監査を飛ばしました: %s", exc)
         return []
     return [line for line in out.stdout.splitlines() if line.strip()]
 
@@ -180,6 +186,10 @@ def audit(cwd: Path, paths: list[str]) -> list[str]:
     """担当範囲（paths）の外で変わったファイル。paths が空なら制限なし。"""
     if not paths:
         return []
+    try:
+        git_guard.check(cwd)
+    except git_guard.UnsafeRepository as exc:      # 変えたファイルを確かめられない。範囲の外を変えた扱いにする
+        return [f".git/config（{exc}）"]
     return [f for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
 
 

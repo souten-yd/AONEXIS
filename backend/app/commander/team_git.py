@@ -21,6 +21,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from app.security import git_guard
+
 logger = logging.getLogger(__name__)
 
 WT_DIR = ".nexarch-wt"
@@ -46,11 +48,17 @@ def _env() -> dict[str, str]:
 
 
 def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
-    """git を 1 回（shell なし）。(終了コード, 標準出力＋標準エラー)。git が無い・時間切れは (127, 理由)。"""
+    """git を 1 回（shell なし）。(終了コード, 標準出力＋標準エラー)。git が無い・時間切れは (127, 理由)。
+
+    作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない（128, 理由）。"""
+    try:
+        git_guard.check(cwd)
+    except git_guard.UnsafeRepository as exc:
+        return 128, str(exc)
     try:
         done = subprocess.run(  # noqa: S603 - shell=False・引数は固定の語と検証済みのブランチ名・パスだけ
-            ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off", *args],
-            cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=_env(), check=False, stdin=subprocess.DEVNULL)
+            ["git", *git_guard.OPTIONS, "-c", "commit.gpgsign=false", "-c", "core.quotepath=off", *args],
+            cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return 124, "git が時間切れです"
     except OSError as exc:
