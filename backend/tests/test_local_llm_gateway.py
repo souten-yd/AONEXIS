@@ -65,7 +65,7 @@ def test_gateway_dispatches_strata_alias_without_rewriting_other_models(monkeypa
     assert runtime_provider.provider_for_base_url("http://127.0.0.1:8095/v1").kind == "strata"
 
 
-def test_strata_registration_remains_explicit_and_preserves_models(monkeypatch, tmp_path):
+def test_strata_registration_remains_explicit_and_preserves_models(discrete_gpu, monkeypatch, tmp_path):
     from app.models_mgmt import strata
 
     monkeypatch.setattr(strata, "installed", lambda: True)
