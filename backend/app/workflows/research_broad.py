@@ -151,11 +151,21 @@ _ITEM = re.compile(r"\s*(?:[-*・•]|\d+[.)．])\s*\S")
 
 _LEAD = re.compile(r"\s*(?:\[\d+\]\s*)+[^\s\[\]{}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
 
+_ONLY = re.compile(r"\s*(?:[-*・•]\s*)?(?:\[\d+\]\s*)+[。.]?\s*")        # 番号だけの行
+
 
 def _marks(text: str) -> str:
-    """出典の番号の書き方をそろえる: ［1］・【1】・[R1] は [1]、[1, 2] は [1][2]。番号を文の前に置いた行は、一覧の項目にする。"""
+    """出典の番号の書き方をそろえる: ［1］・【1】・[R1] は [1]、[1, 2] は [1][2]。番号を文の前に置いた行は、一覧の項目にする。
+    番号だけの行は、すぐ上の文へつなぐ。"""
     text = re.sub(r"[\[［【]\s*(R?\d{1,3}(?:\s*[,，、]\s*R?\d{1,3})*)\s*[\]］】]", lambda m: "".join(f"[{int(n)}]" for n in re.findall(r"\d+", m.group(1))), text)
-    return "\n".join(f"- {line.strip()}" if _LEAD.match(line) else line for line in text.splitlines())
+    lines: list[str] = []
+    for line in text.splitlines():
+        above = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
+        if _ONLY.fullmatch(line) and above is not None and not re.search(r"[\[{,:\"]\s*$|^\s*#", lines[above]):      # 番号だけの行は、すぐ上の文の出典
+            lines[above] = lines[above].rstrip() + "".join(re.findall(r"\[\d+\]", line))
+            continue
+        lines.append(f"- {line.strip()}" if _LEAD.match(line) else line)
+    return "\n".join(lines)
 
 
 def _cited(text: str) -> bool:

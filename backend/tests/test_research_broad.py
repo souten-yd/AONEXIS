@@ -388,7 +388,8 @@ def test_a_broken_conclusion_is_a_missing_chapter(reply):
 @pytest.mark.parametrize("form", [
     lambda t: re.sub(r"\[(\d+)\]", r"[R\1]", t), lambda t: re.sub(r"\[(\d+)\]", r"[\1, \1]", t), lambda t: re.sub(r"\[(\d+)\]", r"［\1］", t),
     lambda t: re.sub(r"\[(\d+)\]", r"【\1】", t), lambda t: re.sub(r"(?m)^- (.*?)(\[\d+\])$", r"\2 \1", t),
-], ids=["R", "comma", "fullwidth", "lenticular", "leading"])
+    lambda t: re.sub(r"(?m)^(- .*?)(\[\d+\])$", r"\1\n\2", t),
+], ids=["R", "comma", "fullwidth", "lenticular", "leading", "next-line"])
 def test_other_ways_of_writing_the_numbers_are_read_as_citations(form):
     class Other(Llm):
         async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -407,6 +408,9 @@ def test_json_pieces_are_still_not_citations():
 
     for piece in ('"cited": [1, 2]', '[1, 2]', '[1, {"text": "x"}]', '{"refs": [1]}', '[1], [2]'):
         assert not rb._cited(rb._marks(piece)), piece
+    assert rb._marks("- 一つ目の文。\n  [1]\n\n- 二つ目の文。\n［2］【3】\n") == "- 一つ目の文。[1]\n\n- 二つ目の文。[2][3]"
+    for left in ("## 見出し\n[1]", '"cited":\n[1, 2]', '"items": [\n[1]', "[1]"):      # 見出し・JSON の途中・つなぐ文が無いとき
+        assert not rb._cited(rb._marks(left)), left
     assert rb._marks("2024 年の値［１２］と [2024] と [R3、4]") == "2024 年の値[12]と [2024] と [3][4]"
 
 
