@@ -9,6 +9,7 @@ think は「共通設定で全モデルを一律に縛るもの」ではなく *
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -112,21 +113,45 @@ FORCED_THINK_TOKENS = 8_000
 # 出力の上限が分からない相手へ、思考の分を足すときの天井（元の枠がこれより大きければ、元の枠のまま足さない）
 UNKNOWN_OUTPUT_TOKENS = 8_192
 
-_THINK_PAIR = re.compile(r"(?<!`)<think>.*?</think>", re.S)
-_THINK_OPEN = re.compile(r"^[ \t]*<think>.*\Z", re.S | re.M)
-_THINK_TAIL = re.compile(r"\A(?:(?!<think>).)*(?<!`)</think>", re.S)
+_THINK_HEAD = re.compile(r"\A(?:\s*<think>.*?</think>)+", re.S)
+_THINK_OPEN = re.compile(r"\A\s*<think>.*\Z", re.S)
+_THINK_TAIL = re.compile(r"\A((?:(?!<think>).)*?)^[ \t]*</think>[ \t]*\n\s*(?=#{1,6}[ \t])", re.S | re.M)
 
 
-def strip_thinking(text: str) -> str:
-    """返事に混ざった思考（<think>…</think>）を除く。閉じないまま終わった思考と、始まりの印が欠けた思考も除く。`<think>` と書いた説明の文は残す。"""
+def strip_thinking(text: str, *, json_reply: bool = False) -> str:
+    """返事の先頭の思考（<think>…</think>・閉じないまま終わったもの）を除く。本文・コード・JSON の文字列に出てくる印は、説明として残す。
+    始まりの印が欠けた思考は、</think> だけの行の直後に見出しが続くときだけ、その前を除く（本文が印に触れただけで前半を消さない）。
+    json_reply=True は、まず読んでみて、読めなければ思考を除く。"""
     if "think>" not in text:
         return text
-    return _THINK_OPEN.sub("", _THINK_TAIL.sub("", _THINK_PAIR.sub("", text)))
+    if json_reply:
+        for part in (text, text.rpartition("</think>")[2]):
+            try:
+                json.loads(part)
+                return part
+            except ValueError:
+                continue
+    out = _THINK_OPEN.sub("", _THINK_HEAD.sub("", text))
+    tail = _THINK_TAIL.match(out)
+    if tail and len(re.findall(r"(?m)^[ \t]*(?:```|~~~)", tail.group(1))) % 2 == 0:      # コードの囲みの中の印ではない
+        out = out[tail.end():]
+    return out
+
+
+def _is_lan(host: str | None) -> bool:
+    """LAN の私設アドレスか、LAN の中だけの名前（.local など・点の無い名前）。名前は引かない。"""
+    import ipaddress
+
+    try:
+        return not ipaddress.ip_address(host or "").is_global
+    except ValueError:
+        return bool(host) and ("." not in host or host.endswith((".local", ".lan", ".home.arpa", ".internal")))
 
 
 def template_arguments_ok(base_url: str, model: str) -> bool:
-    """chat_template_kwargs（思考の入／切）を送ってよい相手か。この PC・自分のゲートウェイ・登録したノードのランタイムだけ。
-    クラウド（cloud:）と登録の無い外部の URL は、知らない引数を 400 で断ることがあるので送らない（2026-12-23 の評価の指摘）。"""
+    """chat_template_kwargs（思考の入／切）を送ってよい相手か。この PC・自分のゲートウェイ・登録したノード・LAN の中のランタイム。
+    クラウド（cloud:）と登録の無い外部の URL は、知らない引数を 400 で断ることがあるので送らない（2026-12-23 の評価の指摘）。
+    LAN の相手が断ったときは、送る側（runtime_provider）が外して 1 回だけやり直す。"""
     from urllib.parse import urlsplit
 
     from app.models_mgmt import gateway, nodes
@@ -135,7 +160,7 @@ def template_arguments_ok(base_url: str, model: str) -> bool:
         return False
     try:
         host = urlsplit(base_url if "://" in base_url else f"http://{base_url}").hostname
-        return host in ("127.0.0.1", "localhost", "::1") or gateway.is_own_gateway(base_url) or nodes.node_for_url(base_url) is not None
+        return host in ("127.0.0.1", "localhost", "::1") or _is_lan(host) or gateway.is_own_gateway(base_url) or nodes.node_for_url(base_url) is not None
     except Exception:  # noqa: BLE001 - 調べられない宛先には送らない（送らなくても返事は来る）
         return False
 

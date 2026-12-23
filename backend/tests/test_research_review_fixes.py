@@ -184,7 +184,7 @@ def test_numbers_are_kept_when_the_followup_search_was_cut_by_time():
 # ---- 3. 本文の無い返事 ----
 
 @pytest.mark.parametrize("text", [
-    "<think>まず要点を考える。長い思考。</think>", "<think>閉じない思考がここに続く", "考えの続き</think>", "---", "```\n```", "```mermaid\n```", "**主要な結論**", "\u200b\u200b \ufeff",
+    "<think>まず要点を考える。長い思考。</think>", "<think>閉じない思考がここに続く", "---", "```\n```", "```mermaid\n```", "**主要な結論**", "\u200b\u200b \ufeff",
     "## 章\n\n---\n\n**見出し**\n", "<!-- x -->", "___"])
 def test_replies_without_prose_are_missing_chapters(text):
     def reply(messages):
@@ -340,12 +340,14 @@ def test_denied_relations_are_recognised(text, denied):
 # ---- 8. 途中までの章・理由・書き出し ----
 
 def test_failed_continuation_keeps_what_was_written():
-    def cut(messages):
+    base = fake_llm_with({"主要分析": lambda _m: "## 主要分析\n\n途中まで書いた大事な本文です。[1]"})
+
+    async def cut(messages, *, max_tokens, response_format=None):
         if messages[-1]["content"].startswith("直前の章が"):
             raise RuntimeError("接続が切れた")
-        return "## 主要分析\n\n途中まで書いた大事な本文です。[1]"
+        return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
-    out, _ = research(fake_llm_with({"主要分析": cut}))
+    out, _ = research(cut)
     metrics = out["research"]["citation_metrics"]
     assert "途中まで書いた大事な本文です。" in out["report"] and metrics["missing_sections"] == [] and metrics["possibly_truncated_sections"] == ["主要分析"]
 

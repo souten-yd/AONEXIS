@@ -170,10 +170,28 @@ class NumericFinding:
         return {"kind": self.kind, "severity": self.severity, "message": self.message, "computed": self.computed}
 
 
+_TOPIC = re.compile(r"([^\s、。，,（）()はがをもでとの]{2,}?)(?:は|が|を|も)[、\s]*(?:さらに|実に|平均で|最大で|最大)?\s*$")
+_DIMENSION_WORDS = {"pressure": "圧", "length": "長さ|厚|幅|高さ|距離|深さ|径|寸法", "frequency": "周波数", "sheet_resistance": "抵抗", "conductivity": "伝導|導電",
+                    "thermal_conductivity": "伝導"}
+
+
+def _ratio_is_doubtful(sentence: str, at: int, pair_starts: tuple[int, int], dimension: str) -> bool:
+    """「N 倍」が、近くの 2 値の比とは別の物の倍率かもしれないか。1 文に倍率が 2 つ以上あるか、倍率の直前の主語が、2 値の量の名前と違うとき。"""
+    if len(_TIMES.findall(sentence)) >= 2:
+        return True
+    clause = re.split(r"[、。，,；;]", sentence[:at])[-1]
+    topic = _TOPIC.search(clause)
+    if not topic or any(start >= at - len(clause) for start in pair_starts):      # 主語が無い・同じ句の中に 2 値がある
+        return False
+    name = topic.group(1)
+    before = sentence[:at - len(clause)]
+    return name not in before and not re.search(_DIMENSION_WORDS.get(dimension, "(?!)"), name) and not re.search(r"比率|倍率|両者|その差", name)
+
+
 def check_ratio_claims(sentence: str, quantities: list[Quantity] | None = None) -> list[NumericFinding]:
-    """「約 N 倍」を、同じ文の同じ次元の 2 値から計算し直す。どの組の比にも合わなければ不一致。"""
+    """「約 N 倍」を、同じ文の同じ次元の 2 値から計算し直す。どの組の比（逆数も）にも合わなければ不一致。別の物の倍率かもしれないときは minor。"""
     qs = quantities if quantities is not None else extract_quantities(sentence)
-    claims = [float(m.group("n").replace(",", "")) for m in _TIMES.finditer(sentence)]
+    claims = [(float(m.group("n").replace(",", "")), m.start()) for m in _TIMES.finditer(sentence)]
     if not claims:
         return []
     out: list[NumericFinding] = []
@@ -190,13 +208,13 @@ def check_ratio_claims(sentence: str, quantities: list[Quantity] | None = None) 
                     pairs.append((hi, lo, hi.si / lo.si))
     if not pairs:
         return []
-    for n in claims:
-        if any(abs(r - n) / r <= 0.15 for _, _, r in pairs):
+    for n, at in claims:
+        if any(_same_ratio(r, n) for _, _, r in pairs):
             continue
         hi, lo, r = min(pairs, key=lambda p: abs(math.log(p[2] / max(n, 1e-12))))
         factor = r / n if n else float("inf")
         out.append(NumericFinding(
-            "ratio_mismatch", "major",
+            "ratio_mismatch", "minor" if _ratio_is_doubtful(sentence, at, (hi.span[0], lo.span[0]), hi.dimension) else "major",
             f"「約 {n:g} 倍」は {hi.text} と {lo.text} の比 {r:,.1f} 倍と合わない（{factor:,.0f} 倍の違い）",
             {"claimed": n, "recomputed": r, "hi": hi.text, "lo": lo.text}))
     return out
@@ -321,25 +339,33 @@ def _key(a: float, b: float) -> tuple[float, float]:
     return (float(f"{hi:.3g}"), float(f"{lo:.3g}"))
 
 
+def _same_ratio(ratio: float, claimed: float) -> bool:
+    """比 ratio（1 より大きい）と「claimed 倍」が合うか。0.2 倍は 5 倍の逆数として合う。"""
+    return abs(ratio - claimed) / ratio <= 0.15 or (0 < claimed < 1 and abs(ratio * claimed - 1) <= 0.15)
+
+
 def find_inconsistencies(sentences: list[str]) -> list[dict]:
-    """レポートの中で、同じ 2 値の比が文ごとに違って書かれていないか（15 倍と 15,000 倍）。"""
-    seen: dict[tuple[float, float], list[tuple[float, str]]] = {}
+    """レポートの中で、同じ 2 値の比が文ごとに違って書かれていないか（15 倍と 15,000 倍）。別の物の倍率かもしれない文が絡むものは minor。"""
+    seen: dict[tuple[float, float], list[tuple[float, str, bool]]] = {}
     for sentence in sentences:
-        claims = [float(m.group("n").replace(",", "")) for m in _TIMES.finditer(sentence)]
+        claims = [(float(m.group("n").replace(",", "")), m.start()) for m in _TIMES.finditer(sentence)]
         qs = [q for q in extract_quantities(sentence) if q.dimension not in ("decibel", "percent") and q.si > 0]
         if not claims or len(qs) < 2:
             continue
-        for i, a in enumerate(qs):
-            for b in qs[i + 1:]:
-                if a.dimension == b.dimension and a.si != b.si:
-                    for n in claims:
-                        seen.setdefault(_key(a.si, b.si), []).append((n, sentence))
+        pairs = [(a, b) for i, a in enumerate(qs) for b in qs[i + 1:] if a.dimension == b.dimension and a.si != b.si]
+        for n, at in claims:
+            # 倍率に合う組があれば、その組の比だけを述べた文と読む
+            fits = [(a, b) for a, b in pairs if _same_ratio(max(a.si, b.si) / min(a.si, b.si), n)]
+            for a, b in fits or pairs:
+                doubtful = not fits and _ratio_is_doubtful(sentence, at, (a.span[0], b.span[0]), a.dimension)
+                seen.setdefault(_key(a.si, b.si), []).append((1 / n if 0 < n < 1 else n, sentence, doubtful))
     out = []
     for key, items in seen.items():
-        values = [n for n, _ in items]
+        values = [n for n, _, _ in items]
         if max(values) / max(min(values), 1e-12) > 1.5:
-            out.append({"kind": "internal_conflict", "severity": "major", "pair_si": key,
-                        "values": sorted(set(values)), "sentences": [s[:160] for _, s in items][:4]})
+            sure = [n for n, _, doubtful in items if not doubtful]
+            out.append({"kind": "internal_conflict", "severity": "major" if sure and max(sure) / max(min(sure), 1e-12) > 1.5 else "minor", "pair_si": key,
+                        "values": sorted(set(values)), "sentences": [s[:160] for _, s, _ in items][:4]})
     # 同じ量の dB が別々の値（同じ「材料 + SE」で 81.5 と 73.4）は文脈が要るので LLM 側で扱う
     return out
 

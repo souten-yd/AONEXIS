@@ -288,7 +288,9 @@ def _cos(a: list[float], b: list[float]) -> float:
 
 async def candidate_passages(claim: str, source_text: str, embed: Embed | None = None, k: int = 3, max_chars: int = 2400,
                              window: int = 1, head: int = 0) -> list[str]:
-    """主張の語・数値で本文を広めに切り出す（前後 1 文を含む）。日英で語が重ならないときは埋め込みの近さ、それも無ければ冒頭。"""
+    """主張の語・数値で本文を広めに切り出す（前後 1 文を含む）。日英で語が重ならないときは埋め込みの近さ、それも無ければ冒頭。
+    枠（max_chars）には点の高い文から入れ、残りに前後の文を入れて、最後に文書の順へ並べる（文書の順に並べてから末尾を切ると、
+    後ろにある最も関連する文が落ちる。2026-12-23 の評価）。"""
     sents = rn.split_sentences(source_text) or [source_text]
     own = _terms(claim)
     nums = {f"{x:g}" for x in rn.numbers_in(claim) if x >= 10 or x != int(x)}
@@ -306,19 +308,31 @@ async def candidate_passages(claim: str, source_text: str, embed: Embed | None =
         except Exception:
             pass
     order = sorted(range(len(sents)), key=lambda i: scores[i], reverse=True)
-    picked: list[int] = []
-    for i in order[:k]:
-        if scores[i] <= 0:
-            break
-        for j in range(i - window, i + window + 1):
-            if 0 <= j < len(sents) and j not in picked:
-                picked.append(j)
-    if not picked:
+    best = [i for i in order[:k] if scores[i] > 0]
+    if not best:
         return [source_text[:max_chars]]
-    text = " ".join(sents[j] for j in sorted(picked))
-    if head and sorted(picked)[0] > 0:  # 要旨・冒頭は常に付ける（結論が冒頭にある論文が多い）
-        text = source_text[:head] + " … " + text
-    return [text[:max_chars]]
+    lead = source_text[:head] + " … " if head and min(max(0, i - window) for i in best) > 0 else ""  # 要旨・冒頭は常に付ける（結論が冒頭にある論文が多い）
+    room = max_chars - len(lead)
+    picked: dict[int, str] = {}
+    around = [j for i in best for step in range(1, window + 1) for j in (i - step, i + step) if 0 <= j < len(sents)]
+    for j in dict.fromkeys([*best, *around]):
+        if len(sents[j]) <= room:
+            picked[j] = sents[j]
+        elif not picked:      # いちばん関連する文が枠より長い: 合う所の周りを切り出す
+            picked[j] = _cut_around(sents[j], own, nums, room)
+        else:
+            continue
+        room -= len(picked[j]) + 1
+    return [(lead + " ".join(picked[j] for j in sorted(picked)))[:max_chars]]
+
+
+def _cut_around(sentence: str, terms: set[str], nums: set[str], size: int) -> str:
+    """長い 1 文から、語と数値がいちばん多く出てくる size 字を切り出す。"""
+    low = sentence.lower()
+    step = max(1, size // 4)
+    starts = range(0, max(1, len(sentence) - size + step), step)
+    at = max(starts, key=lambda i: sum(t in low[i:i + size] for t in terms) + 2 * sum(n in low[i:i + size].replace(",", "") for n in nums))
+    return sentence[at:at + size]
 
 
 # ---- ④ 数値・式の決定論の判定 ------------------------------------------------------------------------------
@@ -901,15 +915,16 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
     blockers: list[dict] = []
     for m in missing_sections or []:
         blockers.append({"kind": "missing_sections", "detail": f"「{m['title']}」の章を書けませんでした（{m['reason']}）"})
+    doubtful: list[dict] = []      # 決まりの検査が疑わしいと見たが、読み違えかもしれないもの（severity=minor）。止めずに知らせる
     for item in inconsistencies:
-        blockers.append({"kind": "numeric_conflict", "detail": f"同じ比が {item['values']} 倍と書かれている"})
+        (doubtful if item.get("severity") == "minor" else blockers).append({"kind": "numeric_conflict", "detail": f"同じ比が {item['values']} 倍と書かれている"})
     for c in claims:
         if c["verdict"] == "contradicted":
             blockers.append({"kind": "contradicted", "id": c["id"], "detail": c["text"][:120]})
         if "fabricated_quote" in c["flags"] or "invalid_citation" in c["flags"]:
             blockers.append({"kind": "fabricated_citation", "id": c["id"], "detail": c["text"][:120]})
     for f in report_findings:
-        blockers.append({"kind": f["kind"], "detail": f["message"]})
+        (doubtful if f.get("severity") == "minor" else blockers).append({"kind": f["kind"], "detail": f["message"]})
     fixed = fixed or []
     if len(fixed) >= CONTRADICTED_MANY:
         blockers.append({"kind": "contradicted_many", "detail": f"誤りと判定した主張が {len(fixed)} 件（直すか削った）。レポート全体の数値と結論を確かめてください"})
@@ -930,7 +945,7 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
             uniq.append(b)
     gaps = [c for c in claims if c["verdict"] in ("not_found", "unverifiable") or c["facets"]["applicability"] == "conditions_missing"]
     warnings = [{"kind": c["verdict"] if c["verdict"] != "supported" else "conditions_missing", "id": c["id"], "detail": c["text"][:120]} for c in gaps[:30]]
-    extra: list[dict] = []
+    extra: list[dict] = [{**d, "detail": d["detail"] + "（組み合わせの読み違えかもしれないので、原文で確かめてください）"} for d in doubtful]
     if not_checked:
         extra.append({"kind": NOT_CHECKED, "detail": f"{not_checked} 件は検証の時間の予算を超えたため未検証"})
     if recheck_not_checked:
@@ -1033,6 +1048,10 @@ FOLLOWUP_PARALLEL = 3       # 追加の検索・取得を同時に走らせる�
 TRANSLATE_PART, SEARCH_PART = 1 / 3, 2 / 3      # 追加の検索の時間のうち、翻訳・検索を終える時点。残りは本文の取得に使う
 
 
+class _TimeUp(Exception):
+    """追加の検索の時間の上限に達した。"""
+
+
 async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set[str], *, search: Callable[[str], Awaitable[list[dict]]],
                        fetch: Callable[[str], Awaitable[str]] | None, ledger: BudgetLedger, complete: Complete | None, gate: asyncio.Semaphore, limit_s: float | None) -> tuple[dict[str, list[dict]], dict]:
     """不足・矛盾の主張のために、資料を探して読む。戻り値は 主張の id → 見つけた資料（本文つき）と、記録。
@@ -1064,11 +1083,16 @@ async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set
         return None if limit_s is None else limit_s * part - (time.monotonic() - started)
 
     async def timed(part: float, work: Callable[[], Awaitable[Any]]) -> Any:
-        """room(part) だけ待つ。残りが無ければ始めずに TimeoutError。"""
+        """room(part) だけ待つ。残りが無ければ始めずに _TimeUp。相手の側の時間切れ（TimeoutError）は、ふつうの失敗としてそのまま上げる。"""
         left = room(part)
         if left is not None and left <= 0:
-            raise asyncio.TimeoutError
-        return await asyncio.wait_for(work(), left)
+            raise _TimeUp
+        try:
+            return await asyncio.wait_for(work(), left)
+        except asyncio.TimeoutError:
+            if left is None or room(part) > 0.01:
+                raise
+            raise _TimeUp from None
 
     def searches_left(stage: str) -> int:   # 数値: 不足の補完 → 収集の残り → 矛盾と反証の予約の余り（矛盾の主張の分は残す）
         if stage != "numeric":
@@ -1097,7 +1121,7 @@ async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set
                     return
                 try:
                     query_found[q] = (await timed(SEARCH_PART, lambda: search(q)))[:3]
-                except asyncio.TimeoutError:
+                except _TimeUp:
                     late.add(q)
                 except Exception:  # noqa: BLE001  1 つの検索の失敗で止めない
                     query_found[q] = []
@@ -1117,7 +1141,7 @@ async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set
             async with slots:
                 try:
                     pages[url] = str(await timed(1.0, lambda: fetch(url)) or "")[:12_000]
-                except asyncio.TimeoutError:
+                except _TimeUp:
                     pages[url] = None
                 except Exception:  # noqa: BLE001
                     pages[url] = ""
@@ -1127,7 +1151,7 @@ async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set
     async def english(claim: dict) -> str:
         try:
             return await timed(TRANSLATE_PART, lambda: _to_english(re.sub(r"\s+", " ", _CITE.sub("", claim["text"])), complete, gate))
-        except asyncio.TimeoutError:
+        except (_TimeUp, asyncio.TimeoutError):
             return ""
 
     texts = await asyncio.gather(*(english(c) for c in numeric[: searches_left("numeric")]))
@@ -1220,7 +1244,8 @@ async def verify_report(
         follow_limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"], time_budget_s * RECHECK_MIN_SHARE)
         searched, stats["followup"] = await _search_more(claims, sources, numeric_ids, search=search, fetch=fetch, ledger=ledger, complete=complete,
                                                          gate=gate, limit_s=follow_limit)
-        # 見つけた資料に番号を付ける。元の出典と同じ URL で、前より長い本文が取れたときは、その出典の本文を差し替える（番号は増やさない）
+        # 見つけた資料に番号を付ける。元の出典と同じ URL で、前より長い本文が取れたときは、その出典の本文の後ろへ足す（番号は増やさない）。
+        # 差し替えると、同意の案内だけの長いページなどで、支持済みの主張の根拠が消える
         number = {str(s.get("url")): n for n, s in enumerate(sources, 1) if s.get("url")}
         refreshed: set[int] = set()
         for item in (i for found in searched.values() for i in found if i.get("url")):
@@ -1229,7 +1254,8 @@ async def verify_report(
                 new_sources.append(item)
                 number[str(item["url"])] = len(sources) + len(new_sources)
             elif n <= len(sources) and n not in refreshed and item.get("read") and len(str(item["snippet"])) > len(str(sources[n - 1].get("snippet") or "")):
-                sources[n - 1] = {**sources[n - 1], "snippet": item["snippet"]}
+                old = str(sources[n - 1].get("snippet") or "")
+                sources[n - 1] = {**sources[n - 1], "snippet": item["snippet"] if old in str(item["snippet"]) else f"{old}\n\n{item['snippet']}"}
                 refreshed.add(n)
         sources += [{k: v for k, v in s.items() if k != "read"} for s in new_sources]
         cut = stats["followup"]["not_searched"]
@@ -1299,6 +1325,9 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
                     "直せないなら削ってください。根拠の正しい値で直すときは、その値の出典の[番号]を付ける。根拠に無い数値は書かない・新しい数値を足さない。"
                     "他の文・引用番号は変えず、レポート全体を返す。\n\n誤りの主張:\n" + listing + "\n\nレポート:\n" + report}],
                     max_tokens=16384)
+                from app.workflows.deep_research import _unwrap
+
+                out2 = _unwrap(out2)
                 if len(out2) >= int(len(report) * 0.8):
                     out, revised = out2, True
             except Exception:
@@ -1346,7 +1375,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
 
     unit_suspects = ru.unit_suspects(out, sources)
     # 直し後のレポートの再検査（決定論）
-    report_findings = [f.as_dict() for s in rn.split_sentences(out) for f in rn.check_sentence(s) if f.severity == "major"]
+    report_findings = [f.as_dict() for s in rn.split_sentences(out) for f in rn.check_sentence(s) if f.severity in ("major", "minor")]
     inconsistencies = rn.find_inconsistencies(rn.split_sentences(out))
     plain = _CITE.sub("", out)
     remaining = [c for c in claims if c["verdict"] == "contradicted" and c["text"][:20] in plain]
