@@ -48,7 +48,9 @@ def download_backup(
     db=Depends(get_db),
 ):
     """DB / 設定 / ユニットを tar.gz にまとめてダウンロードする（管理操作）。"""
+    import os
     import subprocess
+    import sys
     import tempfile
     from pathlib import Path
 
@@ -60,9 +62,13 @@ def download_backup(
     out_dir = Path(tempfile.mkdtemp(prefix="cd-backup-"))
     script = REPO_ROOT / "scripts" / "backup.sh"
     try:
-        subprocess.run(["bash", str(script), str(out_dir)], capture_output=True, text=True, timeout=120, check=True)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        raise HTTPException(status_code=500, detail=f"バックアップ生成に失敗しました: {e}")
+        subprocess.run(["bash", str(script), str(out_dir)], capture_output=True, text=True, timeout=120, check=True,
+                       env={**os.environ, "CONTROL_DECK_VENV": sys.prefix})
+    except subprocess.CalledProcessError as e:
+        reason = (e.stderr or "").strip().splitlines()[-1:] or [f"終了コード {e.returncode}"]
+        raise HTTPException(status_code=500, detail=f"バックアップ生成に失敗しました: {reason[0][:300]}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="バックアップ生成に失敗しました: 120 秒で終わりませんでした")
     archives = sorted(out_dir.glob("*.tar.gz"))
     if not archives:
         raise HTTPException(status_code=500, detail="バックアップファイルが生成されませんでした")

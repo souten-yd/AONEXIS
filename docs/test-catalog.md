@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 515 ファイル、6020 テスト（目的の未記入 7 ファイル）
+- backend: 515 ファイル、6021 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -780,6 +780,7 @@
 - `test_mac_stops_when_the_settings_cannot_be_read`
 - `test_linux_still_falls_back_to_the_default_place`
 - `test_the_screen_can_download_a_backup`
+- `test_the_screen_backs_up_without_a_venv_beside_it_and_says_why_it_fails` — 目的: 導入先の決まった場所に venv が無くても、動いている本体の Python で作れる。作れないときは、台本の言う理由が画面に出る。
 
 ### backend/tests/test_board.py
 
@@ -10383,7 +10384,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 748・試験 6631・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 試験ファイル 748・試験 6632・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 113 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10391,6 +10392,7 @@
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -10471,7 +10473,6 @@
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `LINES・validate。評価: 今は問題なし。1 本を抜く・地図に無い id を足すと、その id が問題に出る。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `check_macos。評価: 今は既知のもの以外に不合格が無い。目印を実在しない文字にすると、その線が不合格になる。`（ファイルが無い）
-  - `backend/tests/test_route_map_macos.py`: `evidence。評価: 記録が無ければ「読んだだけ」。試験が 1 件でも落ちる・全部飛ばされた・一部しか流していないなら「試験が通った」にしない。 断ることだけを見た線は段階を上げない。動かして落ちた線は、試験が通っていても「通らない」。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `route_map_api.build。評価: routes は地図の線だけ。macos.lines は全部の線（Mac だけの線を含む）を持つ。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `render と文書。評価: 一字一句同じ。利用者の家のフォルダの名前が入っていない（公開のリポジトリ）。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）

@@ -12,6 +12,8 @@ if [ -n "${CONTROL_DECK_ROOT:-}" ]; then
   VENV="$CONTROL_DECK_ROOT/venv"
   CONFIG="$CONTROL_DECK_CONFIG"
 fi
+# 動いている本体から呼ばれたときは、本体と同じ Python を使う（置き場所が既定と違っても動く）
+VENV="${CONTROL_DECK_VENV:-$VENV}"
 
 resolve_data_dir() {
   # 導入先が決まっているときは、読めなければ止める（既定の場所へ落とすと、別の場所を写したり上書きしたりして「完了」と出る）

@@ -183,3 +183,19 @@ def test_the_screen_can_download_a_backup(admin_client, tmp_path, monkeypatch):
         (tmp_path / "got.db").write_bytes(archive.extractfile("control-deck-backup/data/control-deck.db").read())
         assert archive.extractfile("control-deck-backup/data/secret.key").read().decode() == "鍵 1"
     assert _rows(tmp_path / "got.db") == ["1 件目"]
+
+
+def test_the_screen_backs_up_without_a_venv_beside_it_and_says_why_it_fails(admin_client, tmp_path, monkeypatch):
+    """目的: 導入先の決まった場所に venv が無くても、動いている本体の Python で作れる。作れないときは、台本の言う理由が画面に出る。
+    根拠: Mac の伝達ルートを動かしたら 500 になり、画面には「終了コード 1」しか出なかった。
+    対象: file:backend/app/monitoring/router.py、file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。"""
+    site = _site(tmp_path, "Darwin")
+    venv = site.root / "venv"
+    venv.unlink() if venv.is_symlink() else shutil.rmtree(venv)
+    monkeypatch.setenv("CONTROL_DECK_ROOT", str(site.root))
+    monkeypatch.setenv("CONTROL_DECK_CONFIG", str(site.config))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    assert admin_client.get("/api/v1/system/backup").status_code == 200
+    monkeypatch.setenv("CONTROL_DECK_CONFIG", str(tmp_path / "none.yaml"))
+    response = admin_client.get("/api/v1/system/backup")
+    assert response.status_code == 500 and "設定がありません" in response.json()["detail"], response.text
