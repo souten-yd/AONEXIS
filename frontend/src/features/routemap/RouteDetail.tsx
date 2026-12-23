@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { IconLock } from "../../components/icons";
+import { MacBadges, MacDetail } from "./MacView";
 import { bundleKey, channelColor, GUARD_GLYPH, isLocked, lockIndex, shortLabel, type RmRoute, type RouteMapData, type Selection } from "./model";
 
 export function Swatch({ channel, className = "h-2.5 w-2.5" }: { channel: string; className?: string }) {
@@ -40,6 +41,7 @@ export function RouteRow({ route, data, selected, onSelect, anchor, lockMark = t
           </span>
           <span className="line-clamp-2 break-words text-zinc-500 dark:text-zinc-400">{route.carries}</span>
           {expert && <code className="break-all text-[10px] text-zinc-400">{route.id}</code>}
+          <MacBadges data={data} id={route.id} />
         </span>
         {lockMark && isLocked(lockIndex(data), route.id) && <span data-locked title="鍵が効く道" className="mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400"><IconLock aria-label="鍵が効く道" className="h-3.5 w-3.5" /></span>}
         {!route.guards.length && <OpenBadge className="mt-0.5" />}
@@ -52,7 +54,7 @@ export function detailTitle(data: RouteMapData, selection: Selection, routes: Rm
   if (!selection) return "";
   const name = (id: string) => shortLabel(data.nodes.find((n) => n.id === id)?.label ?? id, 30);
   if (selection.kind === "node") return name(selection.id);
-  const r = selection.kind === "route" ? data.routes.find((x) => x.id === selection.id) : routes.find((x) => bundleKey(x) === selection.key);
+  const r = selection.kind === "route" ? [...data.routes, ...routes].find((x) => x.id === selection.id) : routes.find((x) => bundleKey(x) === selection.key);
   return r ? `${name(r.src)} → ${name(r.dst)}` : "";
 }
 
@@ -110,7 +112,7 @@ export function DetailBody({ data, selection, routes, onSelect, onCentre, centre
     );
   }
 
-  const r = data.routes.find((x) => x.id === selection.id);
+  const r = [...data.routes, ...routes].find((x) => x.id === selection.id);   // Mac に無い線は、一覧（routes）にだけある
   if (!r) return null;
   const group = data.shared.find((g) => g.routes.includes(r.id));
   const lock = lockIndex(data).get(r.id);
@@ -135,6 +137,7 @@ export function DetailBody({ data, selection, routes, onSelect, onCentre, centre
         <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"><Swatch channel={r.channel} />{channelLabel(r.channel)}</span>
         <span className="text-zinc-500">{data.areas.find((a) => a.id === r.area)?.label}</span>
       </p>
+      <MacDetail data={data} id={r.id} />
       {lock && (
         <div data-testid="route-lock" className="rounded-xl border border-zinc-300 bg-zinc-50 p-2.5 dark:border-zinc-700 dark:bg-zinc-800/60">
           <p className="flex items-start gap-1.5 font-semibold leading-5 text-zinc-800 dark:text-zinc-100">

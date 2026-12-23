@@ -19,8 +19,9 @@ import { MiniDiagram, RouteDiagram, useWidth } from "../features/routemap/RouteD
 import { DetailBody, detailTitle, OpenBadge, RouteRow, Swatch } from "../features/routemap/RouteDetail";
 import { FeatureDetail, FeatureOverview, type FeatureMapData } from "../features/routemap/FeatureMap";
 import { LockSummary } from "../features/routemap/LockSummary";
+import { MacSummary } from "../features/routemap/MacView";
 import {
-  bundleRoutes, channelColor, channelMix, degreeRank, isLocked, lockIndex, searchRoutes, shortLabel,
+  bundleRoutes, channelColor, channelMix, degreeRank, isLocked, lockIndex, macBroken, macView, macWeak, searchRoutes, shortLabel,
   type RmRoute, type RouteMapData, type Selection,
 } from "../features/routemap/model";
 
@@ -52,6 +53,7 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
 
   return (
     <div className="space-y-4">
+      {data.mac && <MacSummary data={data} go={go} className={`${card} rm-rise`} />}
       <section data-testid="route-summary" aria-label="全体" className={`${card} rm-rise space-y-4 p-4`}>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <p className="flex items-baseline gap-2">
@@ -231,7 +233,7 @@ function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram
 
 export default function RouteMapPage() {
   const expert = useExpert();
-  const { data, error } = useQuery({ queryKey: ["route-map"], queryFn: () => api<RouteMapData>("/route-map"), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
+  const { data: loaded, error } = useQuery({ queryKey: ["route-map"], queryFn: () => api<RouteMapData>("/route-map"), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const [params, setParams] = useSearchParams();
   const view = params.get("v") ?? "";
   const inFeatures = view === "features" || view.startsWith("feature:");
@@ -241,13 +243,17 @@ export default function RouteMapPage() {
   useEffect(() => { setTyped(q); }, [q]);
   const [ref, width] = useWidth<HTMLDivElement>();
   const wide = width >= 880;
-  const go = (v: string) => { setParams(v ? { v } : {}); ref.current?.scrollIntoView({ block: "start" }); };
-  const goFeatures = (v: string) => { setParams({ v }); ref.current?.scrollIntoView({ block: "start" }); };
+  // Linux / Mac。既定は動いている OS で、違う方を見ているときだけ URL に残す
+  const os = params.get("os") === "macos" ? "macos" : params.get("os") === "linux" ? "linux" : loaded?.os === "macos" ? "macos" : "linux";
+  const data = useMemo(() => (loaded && os === "macos" ? macView(loaded) : loaded), [loaded, os]);
+  const keepOs: Record<string, string> = params.has("os") ? { os } : {};
+  const go = (v: string) => { setParams({ ...(v ? { v } : {}), ...keepOs }); ref.current?.scrollIntoView({ block: "start" }); };
+  const goFeatures = (v: string) => { setParams({ v, ...keepOs }); ref.current?.scrollIntoView({ block: "start" }); };
   const search = (text: string) => {
     setTyped(text);
     // 打っている間は履歴を積まない（戻るボタンで 1 文字ずつ戻らないように）
     // 機能の一覧では v=features を残したまま絞る（ルートの検索は v を外して全ルートから探す）
-    setParams(inFeatures ? (text.trim() ? { v: "features", q: text } : { v: view }) : text.trim() ? { q: text } : view ? { v: view } : {}, { replace: q !== "" });
+    setParams({ ...(inFeatures ? (text.trim() ? { v: "features", q: text } : { v: view }) : text.trim() ? { q: text } : view ? { v: view } : {}), ...keepOs }, { replace: q !== "" });
   };
 
   const names = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n.label])), [data]);
@@ -291,6 +297,13 @@ export default function RouteMapPage() {
       content = <Focus key={view} data={data} wide={wide} go={go} forceDiagram lockView routes={data.routes.filter((r) => lock.has(r.id))} title="鍵の関所"
         extra={<LockSummary data={data} />}
         note={`鍵は会話の 1 つで、効かせる所は上の関所だけです。図は、その関所が絡む道だけを描いています。外へ出る道では棒の所で断られ、鍵をかけた会話はローカルの LLM へだけ進みます${paths ? `（ローカルの LLM へ続く道 ${paths} 本も添えています）` : ""}。`} />;
+    } else if (kind === "mac" && data.mac && loaded) {
+      const [by, value] = id.split(".");
+      const lines = data.mac;
+      const pick = (r: RmRoute) => { const l = lines[r.id]; return by === "kind" ? l.kind === value : l.kind !== "absent" && (by === "level" ? l.evidence.level === value : by === "weak" ? macWeak(l) : macBroken(l)); };
+      const from = [...loaded.routes, ...(loaded.macos?.only ?? [])];
+      const title = by === "kind" ? loaded.macos?.kinds.find((k) => k.id === value)?.label : by === "level" ? loaded.macos?.levels.find((l) => l.id === value)?.label : by === "weak" ? "守りが弱い線" : "動かない所がある線";
+      content = <Focus key={view} data={{ ...data, nodes: [...loaded.nodes, ...(loaded.macos?.nodes ?? [])] }} wide={wide} go={go} routes={from.filter(pick)} title={`Mac: ${title ?? ""}`} />;
     } else if (kind === "all" && expert) {
       content = <Focus key={view} data={data} wide={wide} go={go} forceDiagram routes={data.routes} title="全体の図" note="全ルートを 1 枚に描いています（エキスパート）。線が多いので、箱を押してつながりを濃くして読みます。" />;
     } else {
@@ -303,6 +316,10 @@ export default function RouteMapPage() {
       <PageHeader title="ルートマップ" description="情報の流れ（ルート）と、機能の置き場（機能）の地図です。正本は backend/app/route_map.py と feature_map.py" />
       <SegmentedTabs ariaLabel="見方" value={inFeatures ? "features" : "route"} onChange={(v) => (v === "features" ? goFeatures("features") : go(""))}
         tabs={[["route", "ルート（情報の流れ）"], ["features", "機能（置き場）"]] as const} />
+      {!inFeatures && loaded?.macos && (
+        <SegmentedTabs ariaLabel="OS" value={os} onChange={(next) => setParams({ ...(view && !view.startsWith("mac:") ? { v: view } : {}), ...(q ? { q } : {}), ...(next === (loaded.os ?? "linux") ? {} : { os: next }) })}
+          tabs={[["linux", "Linux"], ["macos", "Mac"]] as const} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Link to="/diagnostics" className={`${ghost} -ml-2 shrink-0`}>← Diagnostics</Link>
         <input type="search" value={typed} onChange={(e) => search(e.target.value)} placeholder={inFeatures ? "検索（機能・画面・API・ファイル・試験・資料）" : "検索（所・流れるもの・ファイル・id）"} aria-label={inFeatures ? "機能を検索" : "ルートを検索"}

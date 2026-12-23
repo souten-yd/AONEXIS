@@ -175,7 +175,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "diagnostics/**", _F + "pages/Diagnostics.tsx", _F + "features/diagnostics/**"], docs=["diagnostics.md"]),
     _f("route-map", "ルートマップ・機能マップ", "system", "情報の流れの地図と、機能の置き場の地図（コードから作る）", api=["/route-map", "/feature-map"],
        code=[_B + "route_map*.py", _B + "route_verify.py", _B + "feature_map*.py", _F + "pages/RouteMap.tsx", _F + "features/routemap/**"],
-       docs=["ROUTE-MAP.md", "FEATURE-MAP.md", "route-consolidation.md"]),
+       docs=["ROUTE-MAP.md", "ROUTE-MAP-MACOS.md", "FEATURE-MAP.md", "route-consolidation.md"]),
     _f("settings", "Settings", "system", "設定画面と、鍵・トークンの保管", api=["/settings"],
        code=[_B + "settings_keys.py", _F + "pages/Settings.tsx", _F + "features/settings/**", _F + "stores/**"]),
     _f("auth-access", "ログイン・権限・監査", "system", "ログイン・2 要素・パスキー・ユーザーと役割・監査ログ・セキュリティの共通部品",

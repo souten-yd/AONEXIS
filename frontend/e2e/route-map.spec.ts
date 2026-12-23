@@ -4,6 +4,7 @@
 //  - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること
 //  - 「鍵の関所」: 鍵は 1 つ・関所 5 つ・断る先の要約が出て、図は線ごとの鍵の印を省き、断る棒とローカルへの道を残すこと（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」）
 //  - 「機能」への切り替え: 機能の一覧・検索・詳細（ファイルは押して開く）が出て、どの API・画面も機能に属していること（機能マップ。2026-11-29 利用者）
+//  - Mac への切り替え: 要約（分類・証拠の段階）が出て、分類の一覧と線の詳細に「Mac での形」が出ること（2026-12-23 利用者「MAC 用のルートマップも作って」）
 //  - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと
 // を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
 import { expect, test, type Page } from "@playwright/test";
@@ -55,6 +56,22 @@ for (const width of [1280, 320]) {
       await noOverflow(page, width);
       await page.waitForTimeout(900);   // 出だしの動きが済んでから撮る
       await shot("overview");
+
+      // ---- Mac の見方: 要約 → 分類の一覧 → 詳細
+      await page.goto("/route-map?os=macos");
+      await expect(page.getByTestId("mac-summary")).toBeVisible({ timeout: 60_000 });
+      await noOverflow(page, width);
+      await page.waitForTimeout(900);
+      await shot("mac-overview");
+      await page.getByTestId("mac-summary").getByRole("button", { name: /Mac には無い/ }).click();
+      await expect(page.locator("[data-mac-row=absent]").first()).toBeVisible();
+      await page.locator("[data-route-row=llm-local-strata]").click();
+      await expect(page.getByTestId("route-mac")).toContainText("Mac には無い");
+      await noOverflow(page, width);
+      await shot("mac-absent");
+      await page.goto("/route-map?os=linux");
+      await expect(page.getByTestId("route-summary")).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("mac-summary")).toHaveCount(0);
 
       // ---- 分野を開く: その範囲だけの図。束は元・先・道ごとに 1 本
       await page.getByTestId("area-card-nexarch").click();

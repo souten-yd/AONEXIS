@@ -10,8 +10,9 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends
 
-from app import route_map
+from app import route_map, route_map_macos
 from app.models import User
+from app.platforms import host
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/route-map", tags=["route-map"])
@@ -23,6 +24,14 @@ CHANNEL_LABELS = {
 }
 
 
+def _route(r: route_map.Route) -> dict:
+    return {
+        "id": r.id, "src": r.src, "dst": r.dst, "channel": r.channel, "carries": r.carries,
+        "guards": list(r.guards), "owner": list(r.owner), "area": r.area, "notes": r.notes,
+        "callers": list(r.callers), "tools": list(r.tools), "kinds": list(r.kinds),
+    }
+
+
 def build() -> dict:
     """地図のデータを画面向けの形にする。同じ src・dst・channel の組（`shared`）・守りの無いルート・鍵が効く所（`lock`）も添える。"""
     groups: dict[tuple[str, str, str], list[str]] = defaultdict(list)
@@ -31,11 +40,7 @@ def build() -> dict:
     shared = [{"src": s, "dst": d, "channel": c, "routes": ids} for (s, d, c), ids in groups.items() if len(ids) > 1]
     return {
         "nodes": [{"id": n.id, "label": n.label} for n in route_map.NODES],
-        "routes": [{
-            "id": r.id, "src": r.src, "dst": r.dst, "channel": r.channel, "carries": r.carries,
-            "guards": list(r.guards), "owner": list(r.owner), "area": r.area, "notes": r.notes,
-            "callers": list(r.callers), "tools": list(r.tools), "kinds": list(r.kinds),
-        } for r in route_map.ROUTES],
+        "routes": [_route(r) for r in route_map.ROUTES],
         "channels": [{"id": c, "label": CHANNEL_LABELS.get(c, c)} for c in route_map.CHANNELS],
         "guards": [{"id": k, "label": v} for k, v in route_map.GUARDS.items()],
         "areas": [{"id": k, "label": v} for k, v in route_map.AREAS.items()],
@@ -48,6 +53,23 @@ def build() -> dict:
             "roles": [{"id": k, "label": v} for k, v in route_map.LOCK_ROLES.items()],
             "routes": [{"id": rid, "role": role, "guards": list(locks)} for rid, (role, locks) in route_map.lock_routes().items()],
         },
+        "os": host.name,   # 画面の切り替えの既定（動いている OS）
+        "macos": build_macos(),
+    }
+
+
+def build_macos() -> dict:
+    """Mac での形と証拠。routes の並びには混ぜない（Linux の地図の形は変えない）。Mac だけの線は only に、routes と同じ形で入る。"""
+    data = route_map_macos.load_evidence()
+    return {
+        "kinds": [{"id": k, "label": v} for k, v in route_map_macos.KINDS.items()],
+        "levels": [{"id": k, "label": v} for k, v in route_map_macos.LEVELS.items()],
+        "guard_states": [{"id": k, "label": v} for k, v in route_map_macos.GUARD_STATES.items()],
+        "nodes": [{"id": n.id, "label": n.label} for n in route_map_macos.NODES],
+        "only": [_route(r) for r, _ in route_map_macos.ONLY],
+        "lines": {r.id: {"kind": line.kind, "how": line.how, "owner": list(line.owner), "guard": line.guard, "guard_note": line.guard_note,
+                         "screen_note": line.screen_note, "evidence": route_map_macos.evidence(r.id, line, data)}
+                  for r, line in route_map_macos.lines()},
     }
 
 

@@ -16,6 +16,30 @@ export interface RouteMapData {
   unguarded: string[]; shared: { src: string; dst: string; channel: string; routes: string[] }[];
   /** 鍵（会話の秘密の印）が効く所。分類と役割は backend/app/route_map.py（LOCK_GUARDS・LOCK_ROLES・lock_routes）が決める */
   lock?: { guards: RmLabel[]; roles: RmLabel[]; routes: LockRoute[]; gates?: LockGate[] };
+  /** 動いている OS（切り替えの既定）と、Mac での形・証拠 */
+  os?: string; macos?: MacMap;
+  /** Mac の見方のときだけ入る（macView が付ける）。ルートの id → Mac での形 */
+  mac?: Record<string, MacLine>;
+}
+/** 1 本の線の Mac での形（正本は backend/app/route_map_macos.py）。evidence は道具が記録したもの */
+export interface MacLine {
+  kind: string; how: string; owner: string[]; guard: string; guard_note: string; screen_note: string;
+  evidence: { level: string; how: string; date: string; problems: string[]; guards: { ok: boolean; how: string }[] };
+}
+export interface MacMap { kinds: RmLabel[]; levels: RmLabel[]; guard_states: RmLabel[]; nodes: RmNode[]; only: RmRoute[]; lines: Record<string, MacLine> }
+export const macWeak = (l: MacLine) => l.guard !== "same" || l.evidence.guards.some((g) => !g.ok);
+export const macBroken = (l: MacLine) => l.evidence.level === "failed" || l.evidence.problems.length > 0;
+/** Mac の地図: Mac だけの線を足し、Mac に無い線を図と数から除く（無い線は「Mac には無い」の一覧で見る）。 */
+export function macView(data: RouteMapData): RouteMapData {
+  const mac = data.macos;
+  if (!mac) return data;
+  const routes = [...data.routes, ...mac.only].filter((r) => mac.lines[r.id]?.kind !== "absent");
+  const ids = new Set(routes.map((r) => r.id));
+  const used = new Set(routes.flatMap((r) => [r.src, r.dst]));
+  return {
+    ...data, routes, mac: mac.lines, nodes: [...data.nodes, ...mac.nodes].filter((n) => used.has(n.id)), unguarded: routes.filter((r) => !r.guards.length).map((r) => r.id),
+    shared: data.shared.map((g) => ({ ...g, routes: g.routes.filter((id) => ids.has(id)) })).filter((g) => g.routes.length > 1),
+  };
 }
 /** 鍵の関所（効かせる所）。鍵は会話の 1 つで、効かせるのはこの数か所（backend の route_map.LOCK_GATES が正本） */
 export interface LockGate { id: string; label: string; what: string; guards: string[]; owner: string[] }
