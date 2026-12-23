@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-24 [共通] ローソク足のアイコンを線だけの形にする（fix/candlestick-line）
+
+利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。Add-on が `icon: "candlestick"` で名乗る形の、3 本目の塗りつぶしをやめ、隣の Media・Audio と揃う線だけの 3 本にした。画面の試験は `navigation-visibility.spec.ts`。
+
 ## 2026-12-23 [共通] ニュースと Noesis の設定の作り直し・「AI を使う作業」・メインの Noesis だけが LLM を使う（feat/news-noesis-settings）
 
 利用者「News 機能および Noesis の設定が分かりづらいので総刷新」「LLM を使う作業の入り切りをまとめて」「LLM を使う Noesis はメインのみ」「OpenRouter の LLM も選べるように」。
