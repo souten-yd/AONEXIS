@@ -46,7 +46,7 @@ def test_two_teams_use_separate_worktree_roads_and_release_keeps_branch(repo):
     assert one["team_wt"] != two["team_wt"] and "/t30a112a8/" in one["team_wt"] and "/tb688d817/" in two["team_wt"]
     assert _branch_of(two["team_wt"]) == "nexarch/tb688d817" and _branch_of(wt2) == branch2 == "nexarch/tb688d817-5"
     # 1 つ目のチームが終わる: 自分の worktree だけ消え、ブランチは残り、2 つ目は無傷
-    assert team_git.release(str(repo), "t30a112a8") == 2
+    assert team_git.release(str(repo), "t30a112a8").removed == 2
     assert not Path(one["team_wt"]).exists() and Path(two["team_wt"]).is_dir() and Path(wt2).is_dir()
     branches = team_git.run(repo, "branch", "--list", "nexarch/*")[1]
     assert "nexarch/t30a112a8" in branches and "nexarch/t30a112a8-5" in branches

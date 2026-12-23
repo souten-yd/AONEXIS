@@ -1,0 +1,229 @@
+"""チームの git: 状態を確かに読めないときは、担い手の成果を消さない・「変更なし」や「競合」と言い換えない。
+
+目的: 途中で git を動かせなくなっても、未コミットのファイルと取り込んでいないコミットが残り、理由が利用者に届く。
+根拠: 2026-12-23 の再評価。担い手が共有の .git/config に変換フィルタを足すと、git を動かさない断りが「git の普通の失敗」に読まれ、
+片付け（release）が一覧を空とみなしてチームの置き場ごと消した。作り直しも「別のブランチを指している」と読み違えて消した。
+対象: file:backend/app/commander/team_git.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py
+評価: 本物の git を、設定の断り・読み取りの時間切れ・git の故障・git が無い・.git の破損の 5 通りで止め、どの操作の後もファイルが残る。
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.commander import team_git
+from app.security import git_guard
+
+TEAM = "t1"
+
+
+def git(cwd: Path | str, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+class Team:
+    """チームの作業場所: 仕事 1 は未コミットの成果、仕事 2 はコミット済みで未統合の成果を持つ。"""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.mkdir()
+        git(path, "init", "-q", "-b", "main")
+        (path / "a.txt").write_text("a\n")
+        git(path, "add", ".")
+        git(path, "commit", "-qm", "first")
+        self.info = team_git.ensure_repo(str(path), TEAM)
+        self.one, self.branch1 = map(str, team_git.create_item_worktree(str(path), self.info, TEAM, 1))
+        self.two, self.branch2 = map(str, team_git.create_item_worktree(str(path), self.info, TEAM, 2))
+        (Path(self.one) / "a.txt").write_text("changed\n")
+        (Path(self.one) / "new.txt").write_text("result 1\n")
+        (Path(self.two) / "done.txt").write_text("result 2\n")
+        git(self.two, "add", ".")
+        git(self.two, "commit", "-qm", "work 2")
+
+    def intact(self) -> None:
+        assert (Path(self.one) / "new.txt").read_text() == "result 1\n" and (Path(self.one) / "a.txt").read_text() == "changed\n"
+        assert (Path(self.two) / "done.txt").read_text() == "result 2\n"
+        assert Path(self.info["team_wt"]).is_dir()
+
+
+@pytest.fixture()
+def team(tmp_path, monkeypatch) -> Team:
+    for key, value in {"HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}.items():
+        monkeypatch.setenv(key, value)
+    return Team(tmp_path / "work")
+
+
+def _fake_git(team: Team, monkeypatch, body: str) -> None:
+    folder = team.path.parent / "bin"
+    folder.mkdir()
+    real = subprocess.run(["/bin/sh", "-c", "command -v git"], capture_output=True, text=True, check=True).stdout.strip()
+    (folder / "git").write_text(f"#!/bin/sh\n{body.format(real=real)}\n")
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+
+
+def _filter(team: Team, monkeypatch) -> None:
+    git(team.one, "config", "filter.x.clean", "cat")            # worktree の中からでも、共有の .git/config に書かれる
+
+
+def _slow(team: Team, monkeypatch) -> None:
+    monkeypatch.setattr(git_guard, "TIMEOUT", 1)
+    _fake_git(team, monkeypatch, 'case "$*" in *"config --list"*) exec sleep 20;; esac\nexec {real} "$@"')
+
+
+def _failing(team: Team, monkeypatch) -> None:
+    _fake_git(team, monkeypatch, "echo 'dyld: broken' >&2\nexit 1")
+
+
+def _missing(team: Team, monkeypatch) -> None:
+    empty = team.path.parent / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+def _damaged(team: Team, monkeypatch) -> None:
+    (team.path / ".git" / "HEAD").write_text("")
+    (team.path / ".git" / "config").write_text("[broken\n")
+
+
+BREAKS = {"filter": _filter, "timeout": _slow, "failing git": _failing, "no git": _missing, "damaged .git": _damaged}
+
+
+@pytest.fixture(params=BREAKS)
+def broken(request, team, monkeypatch) -> Team:
+    BREAKS[request.param](team, monkeypatch)
+    return team
+
+
+@pytest.mark.parametrize("act", ["release", "cleanup"])
+def test_clearing_up_keeps_everything_when_git_cannot_be_read(broken, act):
+    result = getattr(team_git, act)(str(broken.path), TEAM)
+    broken.intact()
+    assert result.removed == 0 and result.kept and all(result.kept), "残した理由が無い"
+
+
+def test_remaking_a_worktree_keeps_everything_when_git_cannot_be_read(broken):
+    for act in (lambda: team_git.create_item_worktree(str(broken.path), broken.info, TEAM, 1), lambda: team_git.ensure_repo(str(broken.path), TEAM)):
+        with pytest.raises(team_git.Unreadable) as stopped:
+            act()
+        assert str(stopped.value).strip()
+        broken.intact()
+
+
+def test_unreadable_is_never_reported_as_no_change_or_a_conflict(broken):
+    """「変更なし」「競合」「main にありません」と言い換えず、理由をそのまま出す。"""
+    info = broken.info
+    for act in (lambda: team_git.commit_all(broken.one, "x"), lambda: team_git.numstat(info, broken.branch2), lambda: team_git.team_numstat(info),
+                lambda: team_git.diff(info, broken.branch2), lambda: team_git.merge_into_team(info, broken.branch2, "x"),
+                lambda: team_git.start_conflict_merge(broken.one, info["team_branch"]), lambda: team_git.fast_forward_base(str(broken.path), info)):
+        with pytest.raises(team_git.Unreadable):
+            act()
+    landed = team_git.land(str(broken.path), info)
+    assert landed["ok"] is False
+    assert not [word for word in ("競合", "元のブランチ（", "未コミット") if word in landed["message"]], landed
+    assert team_git.changes_summary(broken.one) in ("",) or "読めませんでした" in team_git.changes_summary(broken.one)
+    broken.intact()
+
+
+def test_the_reason_names_the_setting(team, monkeypatch):
+    _filter(team, monkeypatch)
+    with pytest.raises(team_git.Unreadable, match="filter.x.clean"):
+        team_git.commit_all(team.one, "x")
+    assert "filter.x.clean" in team_git.land(str(team.path), team.info)["message"]
+    assert "filter.x.clean" in team_git.release(str(team.path), TEAM).kept[0]
+    assert "filter.x.clean" in team_git.changes_summary(team.one)
+
+
+def test_a_healthy_release_clears_only_what_is_safe(team):
+    """未コミットの仕事 1 は残し、コミット済みの仕事 2 とチームの作業場所は片付ける（ブランチに残るので失われない）。"""
+    result = team_git.release(str(team.path), TEAM)
+    assert (Path(team.one) / "new.txt").read_text() == "result 1\n"
+    assert not Path(team.two).exists() and not Path(team.info["team_wt"]).exists()
+    assert result.removed == 2 and len(result.kept) == 1 and team.one in result.kept[0]
+    assert git(team.path, "show", f"{team.branch2}:done.txt") == "result 2\n"
+    git(team.one, "add", ".")
+    git(team.one, "commit", "-qm", "work 1")
+    again = team_git.release(str(team.path), TEAM)
+    assert again.removed == 1 and not again.kept and not team_git.team_root(team.path, TEAM).exists()
+
+
+def test_cleanup_keeps_branches_nobody_has_taken(team):
+    """チームを消しても、どこにも取り込んでいないコミットのブランチは残す。取り込み済みの物は消す。"""
+    team_git.merge_into_team(team.info, team.branch2, "merge")
+    team_git.commit_all(team.one, "work 1")
+    result = team_git.cleanup(str(team.path), TEAM)
+    left = git(team.path, "for-each-ref", "--format=%(refname:short)", "refs/heads/nexarch").split()
+    assert left == [team.info["team_branch"], team.branch1] and len(result.kept) == 2
+    assert git(team.path, "show", f"{team.info['team_branch']}:done.txt") == "result 2\n"
+    git(team.path, "merge", "-q", team.info["team_branch"], "-m", "land")
+    git(team.path, "merge", "-q", team.branch1, "-m", "land")
+    assert not team_git.cleanup(str(team.path), TEAM).kept
+    assert git(team.path, "for-each-ref", "refs/heads/nexarch") == "" and not team_git.wt_root(team.path).exists()
+
+
+def _untracked_hidden(team: Team) -> None:
+    git(team.two, "config", "status.showUntrackedFiles", "no")
+    (Path(team.two) / "more.txt").write_text("x")
+
+
+def _change_hidden(team: Team) -> None:
+    git(team.two, "update-index", "--assume-unchanged", "a.txt")
+    (Path(team.two) / "a.txt").write_text("hidden\n")
+
+
+def _detached(team: Team) -> None:
+    git(team.two, "checkout", "-q", "--detach")
+    git(team.two, "commit", "-q", "--allow-empty", "-m", "only here")
+
+
+def _other_branch(team: Team) -> None:
+    git(team.two, "checkout", "-q", "-b", "mine")
+    (Path(team.two) / "more.txt").write_text("x")
+
+
+def _unregistered(team: Team) -> None:
+    """git の側の控えだけが消えた作業フォルダ（git worktree prune の後など）。"""
+    import shutil
+
+    shutil.rmtree(team.path / ".git" / "worktrees" / Path(team.two).name)
+
+
+def _paused(team: Team) -> None:
+    (Path(team.info["team_wt"]) / "done.txt").write_text("other\n")
+    team_git.commit_all(team.info["team_wt"], "other")
+    assert team_git.start_conflict_merge(team.two, team.info["team_branch"]) == ["done.txt"]
+
+
+@pytest.mark.parametrize("change", [_untracked_hidden, _change_hidden, _detached, _other_branch, _unregistered, _paused])
+def test_work_that_looks_clean_or_foreign_is_still_kept(team, change):
+    change(team)
+    result = team_git.release(str(team.path), TEAM)
+    assert (Path(team.two) / "done.txt").exists() and any(team.two in reason for reason in result.kept), result
+    try:
+        team_git.create_item_worktree(str(team.path), team.info, TEAM, 2)
+    except team_git.GitError:
+        pass
+    assert (Path(team.two) / "done.txt").exists()
+
+
+def test_a_clean_leftover_of_another_branch_is_still_remade(team):
+    """2026-12-05 の直し（前のチームの残りを踏まない）は残る: 中身が全部コミット済みなら、作り直して使う。"""
+    git(team.two, "checkout", "-q", "-b", "elsewhere")
+    wt, branch = team_git.create_item_worktree(str(team.path), team.info, TEAM, 2)
+    assert wt == team.two and git(wt, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
+    assert git(team.path, "show", "elsewhere:done.txt") == "result 2\n"
+
+
+def test_a_commit_that_fails_is_not_no_change(team, monkeypatch):
+    """git は動くがコミットだけ失敗する（鍵のファイルが残っているなど）ときも、変更が無かったことにしない。"""
+    assert team_git.commit_all(team.two, "x") is False
+    lock = Path(git(team.one, "rev-parse", "--path-format=absolute", "--git-path", "index.lock").strip())
+    lock.write_text("")
+    with pytest.raises(team_git.GitError, match="index.lock"):
+        team_git.commit_all(team.one, "x")
+    with pytest.raises(team_git.GitError, match="index.lock"):
+        team_git.start_conflict_merge(team.one, team.branch2)

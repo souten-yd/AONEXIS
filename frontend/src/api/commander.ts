@@ -505,6 +505,8 @@ export interface TeamResult {
   changes: { files: string[]; count: number; added: number; removed: number } | null;
   usage: { input_tokens: number; output_tokens: number; cost_usd: number };
   can_land: boolean; landed: boolean; team_branch: string; base_branch: string;
+  /** 変更ファイルを読めなかった理由・片付けずに残した作業フォルダ（どちらも、あるときだけ） */
+  changes_error?: string; kept?: string[];
 }
 export interface McpLogRow { at: number; tool: string; ok: boolean; seconds: number }
 
@@ -727,9 +729,12 @@ export async function setTeamNotify(id: string, notify: boolean): Promise<Team> 
 export async function closeTeam(id: string, summary = ""): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/close`, { method: "POST", json: { summary } });
 }
-export async function deleteTeam(id: string): Promise<void> {
-  await api(teamUrl(id), { method: "DELETE" });
+/** 消す。戻るのは、失う物があるため消さずに残した作業フォルダ・ブランチと、その理由。 */
+export async function deleteTeam(id: string): Promise<string[]> {
+  return (await api<{ kept?: string[] }>(teamUrl(id), { method: "DELETE" })).kept ?? [];
 }
+/** 残した物の知らせ（無ければ done のまま）。 */
+export const keptText = (done: string, kept: string[]) => kept.length ? `${done}。次の物は残しました: ${kept.join(" / ")}` : done;
 export async function setTeamMembers(id: string, members: TeamMember[]): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/members`, { method: "PUT", json: { members } });
 }

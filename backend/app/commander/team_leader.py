@@ -233,9 +233,18 @@ def release_worktrees(team_id: str) -> None:
         team = leader_mcp._read(team_id)  # noqa: SLF001
         if (team.get("git") or {}).get("enabled") and team.get("workdir"):
             with leader_mcp._git_lock:  # noqa: SLF001
-                team_git.release(str(team["workdir"]), team_id)
+                kept = team_git.release(str(team["workdir"]), team_id).kept
+            if kept:
+                leader_mcp._mutate(team_id, lambda t: _note_kept(t, kept))  # noqa: SLF001
     except Exception:  # noqa: BLE001 - 片付けの失敗でチームの完了を止めない
         logger.exception("チームの worktree を片付けられませんでした")
+
+
+def _note_kept(team: dict, kept: list[str]) -> None:
+    """片付けずに残した作業フォルダと理由を、結果と時系列（画面）へ出す。"""
+    if isinstance(team.get("result"), dict):
+        team["result"]["kept"] = kept[:20]
+    leader_mcp.add_timeline(team, "git", "作業フォルダの一部を片付けずに残しました: " + " / ".join(kept))
 
 
 def _attempt(team_id: str, ep: dict, text: str, cwd, token: str) -> dict:
@@ -261,22 +270,28 @@ def _finalize(team_id: str) -> None:
         nonlocal notify
         finish = (team.get("leader_run") or {}).get("finish") or {}
         info = team.get("git") or {}
-        changes = None
+        changes, unread = None, ""
         if info.get("enabled"):
             try:
                 changes = team_git.team_numstat(info)
-            except team_git.GitError:
-                changes = None
+            except team_git.GitError as exc:        # 「変更なし」にしない。直した後に取り込めるよう「取り込む」も残す
+                unread = str(exc)[:300]
+                leader_mcp.add_timeline(team, "git", "変更ファイルを読めませんでした: " + unread)
         plan_items = (team.get("plan") or {}).get("items", [])
         remaining = [i["title"] for i in plan_items if i.get("status") not in ("integrated", "done")]
         landed = False
         if info.get("enabled") and not info.get("origin_was_git") and finish.get("outcome") == "done":
-            landed = team_git.fast_forward_base(str(team.get("workdir") or ""), info)
+            try:
+                team_git.fast_forward_base(str(team.get("workdir") or ""), info)
+                landed = True
+            except team_git.GitError as exc:
+                leader_mcp.add_timeline(team, "git", str(exc))
         team["result"] = {
             "summary": str(finish.get("summary") or ""), "outcome": finish.get("outcome") or "done", "finished_at": teams._now(),  # noqa: SLF001
             "checks": team.get("last_team_checks"), "changes": changes, "remaining": remaining,
             "usage": leader_mcp.usage_total(team), "can_land": bool(info.get("enabled") and info.get("origin_was_git")
-                                                                   and finish.get("outcome") == "done" and changes and changes["count"]),
+                                                                   and finish.get("outcome") == "done" and (unread or changes and changes["count"])),
+            **({"changes_error": unread} if unread else {}),
             "landed": landed, "team_branch": info.get("team_branch") or "", "base_branch": info.get("base_branch") or "",
         }
         kept = teams.outputs_dir(team_id)   # 担い手・リーダーの成果物（箱の home から写した画像など）。blocked でも残す

@@ -31,13 +31,11 @@ def _team_of(path: Path) -> dict | None:
 
 
 def _numstat(workdir: str, base: str, branch: str) -> list[dict]:
+    """変更ファイルの一覧。読めなければ team_git.Unreadable（空の一覧にしない）。"""
     from app.commander import team_git
 
-    code, out = team_git.run(workdir, "diff", "--numstat", f"{base}...{branch}")
     rows: list[dict] = []
-    if code != 0:
-        return rows
-    for line in out.splitlines():
+    for line in team_git.read(workdir, "diff", "--numstat", f"{base}...{branch}").splitlines():
         parts = line.split("\t")
         if len(parts) == 3:
             rows.append({"path": parts[2], "added": int(parts[0]) if parts[0].isdigit() else None,
@@ -69,14 +67,20 @@ def summary_of(team: dict) -> dict:
         "id": task.get("id"), "title": str(task.get("title") or "")[:200], "status": task.get("status"),
         "tier": task.get("tier") or "", "model": task.get("model_label") or "", "branch": task.get("branch") or "",
     } for task in team.get("tasks", []) if task.get("status") != "dropped"]
+    from app.commander import team_git
+
     files: list[dict] = []
+    unread = ""
     if git.get("enabled") and git.get("base_branch") and git.get("team_branch"):
-        files = _numstat(str(team["workdir"]), str(git["base_branch"]), str(git["team_branch"]))
+        try:
+            files = _numstat(str(team["workdir"]), str(git["base_branch"]), str(git["team_branch"]))
+        except team_git.GitError as exc:
+            unread = str(exc)[:300]
     return {
         "id": team["id"], "name": team.get("name") or "", "leader_status": leader.get("status") or "",
         "goal": str(leader.get("goal") or "")[:2000], "summary": str(result.get("summary") or "")[:4000],
         "landed": bool(result.get("landed")), "base_branch": git.get("base_branch") or "",
-        "team_branch": git.get("team_branch") or "", "tasks": tasks, "files": files,
+        "team_branch": git.get("team_branch") or "", "tasks": tasks, "files": files, "files_error": unread,
         "outputs": _outputs_of(team["id"]),
         "added": sum(f["added"] or 0 for f in files), "removed": sum(f["removed"] or 0 for f in files),
     }
@@ -113,10 +117,11 @@ def file_diff_of(team: dict, file_path: str) -> dict:
     base, branch = str(git.get("base_branch") or ""), str(git.get("team_branch") or "")
     if not (git.get("enabled") and base and branch):
         raise KeyError("チームのブランチがありません")
-    known = {row["path"] for row in _numstat(str(team["workdir"]), base, branch)}
-    if file_path not in known:
-        raise KeyError("変更ファイルの一覧にありません")
-    code, body = team_git.run(str(team["workdir"]), "diff", f"{base}...{branch}", "--", file_path)
-    if code != 0:
-        raise KeyError("差分を読めませんでした")
+    try:
+        known = {row["path"] for row in _numstat(str(team["workdir"]), base, branch)}
+        if file_path not in known:
+            raise KeyError("変更ファイルの一覧にありません")
+        body = team_git.read(str(team["workdir"]), "diff", f"{base}...{branch}", "--", file_path)
+    except team_git.GitError as exc:
+        raise KeyError(f"差分を読めませんでした: {exc}") from exc
     return {"path": file_path, "diff": body[:DIFF_MAX], "truncated": len(body) > DIFF_MAX}

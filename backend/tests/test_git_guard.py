@@ -483,11 +483,12 @@ def test_every_git_that_touches_a_users_folder_uses_the_same_guard(space, repo):
         for call in calls:
             try:
                 call()
-            except gitrepos.GitError:
+            except (gitrepos.GitError, team_git.Unreadable):
                 pass
         assert not mark.exists(), key
-    assert team_git.run(repo, "status")[0] == 128
-    assert scope_guard.audit(repo, ["src/"])[0].startswith(".git/config")        # 確かめられないことを、合格と数えない
+    with pytest.raises(team_git.Unreadable):
+        team_git.run(repo, "status")
+    assert "確かめられません" in scope_guard.audit(repo, ["src/"])[0]        # 確かめられないことを、合格と数えない
 
 
 def test_no_new_git_call_skips_the_guard():

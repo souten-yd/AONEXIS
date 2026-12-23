@@ -523,7 +523,7 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
                 raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
         summary = team_view.summary_of(team)
         return {k: summary[k] for k in ("id", "name", "leader_status", "summary", "landed", "base_branch",
-                                        "team_branch", "files", "added", "removed")}
+                                        "team_branch", "files", "files_error", "added", "removed")}
     if not set(arguments) <= {"team_id", "kind", "text", "question_id"} or arguments.get("kind") not in ("note", "answer", "request"):
         raise HTTPException(status_code=422, detail="kind は note・answer・request のどれかです")
     kind, message = arguments["kind"], str(arguments.get("text") or "")
@@ -680,7 +680,7 @@ def _nexarch_finish(team: dict, arguments: dict[str, Any]) -> dict:
             summary = team_view.summary_of(team)
             can = bool((team.get("result") or {}).get("can_land")) and not (team.get("result") or {}).get("landed")
             return {"needs_confirmation": True, "action": "land", "can_land": can, "base_branch": summary.get("base_branch"),
-                    "team_branch": summary.get("team_branch"), "files": len(summary.get("files") or []),
+                    "team_branch": summary.get("team_branch"), "files": len(summary.get("files") or []), "files_error": summary.get("files_error") or "",
                     "added": summary.get("added"), "removed": summary.get("removed"),
                     "note": "取り込むとチームのブランチが元のブランチへ入ります。利用者へ内容を見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
         return {"needs_confirmation": True, "action": "close", "open_tasks": [{"id": t["id"], "status": t["status"]} for t in open_tasks][:30],
