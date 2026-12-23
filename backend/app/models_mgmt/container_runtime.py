@@ -39,6 +39,7 @@ from typing import Callable
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.platforms import host
 
 # Runtimes whose models are containers holding the whole card (one at a time, like Strata / Maya).
 CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
@@ -289,9 +290,19 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
         return False
     try:
         async with model_turn.starting(runtime, keep=alias) as turn:
-            turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
-            if not turn.ready and stop is not None and (await health(alias)).get("failed"):
-                await asyncio.to_thread(stop, alias)      # 読み込みに失敗してもサーバーは残る（MLX）。順番の中で止め、Splash が戻れるようにする
+            try:
+                turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
+            except asyncio.CancelledError:
+                # 要求が去っても、起こしたサーバーは読み込みを続ける。同じメモリを分け合う機械では、決まるまで順番を渡さない
+                if host.unified_memory and await asyncio.to_thread(running, alias):
+                    turn.ready = await wait_ready(alias, health, running, timeout_seconds=timeout_seconds)
+                    if turn.ready:
+                        large_model_lifecycle.mark_used(runtime, alias)
+                raise
+            finally:
+                # 読み込みに失敗してもサーバーは残る（MLX）。順番の中で止め、Splash が戻れるようにする
+                if not turn.ready and stop is not None and (await health(alias)).get("failed"):
+                    await asyncio.to_thread(stop, alias)
     except model_turn.TurnRefused as exc:
         vram_gate.record_problem(alias, str(exc))
         return False
@@ -299,11 +310,13 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
 
 
 async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop) -> bool:
-    from app.models_mgmt import large_model_lifecycle, vram_gate
+    from app.models_mgmt import large_model_lifecycle, model_turn, vram_gate
 
     if not await asyncio.to_thread(running, alias):
         try:
             await large_model_lifecycle.release_for(runtime)
+        except model_turn.TurnRefused:
+            raise                       # 理由は ensure_ready が残す
         except RuntimeError:
             return False
         room = await vram_gate.wait_for_room(runtime, alias, cfg)
@@ -311,7 +324,12 @@ async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds
             vram_gate.record_problem(alias, room.detail)
             return False
         offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias)) if log_path else 0
-        ok, _reason = await asyncio.to_thread(start, alias)
+        starting = asyncio.create_task(asyncio.to_thread(start, alias))
+        try:
+            ok, _reason = await asyncio.shield(starting)
+        except asyncio.CancelledError:
+            await asyncio.wait({starting})          # 別のスレッドの起動は止まらない。終わるまで順番を渡さない
+            raise
         if not ok:
             return False
         if not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):

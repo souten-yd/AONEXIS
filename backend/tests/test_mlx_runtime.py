@@ -486,18 +486,23 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
     assert answers() == "s" and seen == []
 
 
-@pytest.mark.parametrize("how", ["request", "screen"])
-def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(world, managed, monkeypatch, how):  # noqa: F811
-    """目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
-    根拠: 失敗してもサーバーは動き続けるので、止めるのが順番の後だと「ほかのモデルが載っている」とみなして戻らなかった。"""
+@pytest.fixture
+def swap(world, managed, monkeypatch):  # noqa: F811
+    """Splash が動いている Mac の、登録済みの MLX のモデル m。loading が立っている間は読み込みの途中で、下りると載るか失敗する。"""
+    import threading
+    from types import SimpleNamespace
+
     from app.models_mgmt import large_model_lifecycle, provider_adapters
 
     model, running = managed
     mlx.save_instance("m", model_path=str(model), port=8100)
-    result = {"failed": True}
+    state = SimpleNamespace(fails=False, loading=False, launch=threading.Event(), running=running, world=world,
+                            moves=lambda: [event for event in world.events if event[0] != "llama"])
+    state.launch.set()
 
     def start(alias):
         world.events.append(("mlx", True))
+        state.launch.wait(5)
         running.add(alias)
         return True, ""
 
@@ -507,7 +512,8 @@ def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(world, managed, m
         return True, ""
 
     async def health(alias):
-        return {"ok": alias in running and not result["failed"], "failed": alias in running and result["failed"]}
+        settled = alias in running and not state.loading
+        return {"ok": settled and not state.fails, "failed": settled and state.fails}
 
     async def provider(_provider_id):
         return {"provider": "mlx", "capabilities": ["load"]}
@@ -517,27 +523,99 @@ def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(world, managed, m
 
     for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
         monkeypatch.setattr(mlx, name, fake)
+    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
     monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
     monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
     monkeypatch.setattr(provider_adapters, "_provider", provider)
     monkeypatch.setattr(provider_adapters, "_enforce_load_limit", nothing)
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: None)
 
-    def load():
-        if how == "request":
-            return asyncio.run(mlx.ensure_ready("m"))
+    async def from_screen():
         try:
-            return asyncio.run(provider_adapters.load_model("mlx", "m"))["loaded"]
+            return (await provider_adapters.load_model("mlx", "m"))["loaded"]
         except provider_adapters.ProviderError:
             return False
 
-    assert load() is False
-    moves = lambda: [event for event in world.events if event[0] != "llama"]      # noqa: E731 - llama.cpp は動いていない
-    assert moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and world.splash_on()
-    world.events.clear()
-    result["failed"] = False
-    assert load() is True
-    assert moves() == [("splash", False), ("mlx", True)] and not world.splash_on()
+    state.load = {"request": lambda: mlx.ensure_ready("m"), "screen": from_screen}
+    return state
+
+
+@pytest.mark.parametrize("how", ["request", "screen"])
+def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(swap, how):
+    """目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
+    根拠: 失敗してもサーバーは動き続けるので、止めるのが順番の後だと「ほかのモデルが載っている」とみなして戻らなかった。"""
+    swap.fails = True
+    assert asyncio.run(swap.load[how]()) is False
+    assert swap.moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and swap.world.splash_on()
+    swap.world.events.clear()
+    swap.fails = False
+    assert asyncio.run(swap.load[how]()) is True
+    assert swap.moves() == [("splash", False), ("mlx", True)] and not swap.world.splash_on()
+
+
+@pytest.mark.parametrize("second", ["request", "screen"])
+def test_a_second_request_joins_the_mlx_model_being_loaded(swap, second):
+    """目的: 読み込みの途中に同じモデルへ来た 2 つ目は、載ったら使う。1 つ目が答えている途中でも、待たせず断らず、起動もし直さない。"""
+    from app.models_mgmt.resource_provider import provider
+
+    async def go():
+        swap.loading, answered = True, asyncio.Event()
+
+        async def answer():
+            await gateway._prepare_switch("m")
+            await provider().enter_request()
+            try:
+                ready = await mlx.ensure_ready("m")
+                await answered.wait()
+                return ready
+            finally:
+                await provider().leave_request()
+
+        first = asyncio.create_task(answer())
+        while "m" not in swap.running:
+            await asyncio.sleep(0.01)
+        other = asyncio.create_task(swap.load[second]())
+        await asyncio.sleep(0.1)
+        assert not other.done()
+        swap.loading = False
+        results = [await asyncio.wait_for(other, 2), await asyncio.wait_for(swap.load[second](), 2)]      # 載った後に来た物も
+        assert not first.done()
+        answered.set()
+        return [await first, *results]
+
+    assert asyncio.run(go()) == [True, True, True]
+    assert swap.moves() == [("splash", False), ("mlx", True)]
+
+
+@pytest.mark.parametrize("fails", [True, False])
+@pytest.mark.parametrize("when", ["launching", "loading"])
+@pytest.mark.parametrize("how", ["request", "screen"])
+def test_a_load_that_outlives_its_request_is_settled(swap, how, when, fails):
+    """目的: 起動の途中に要求が去っても、結果が決まるまで順番を渡さない。載らなければ止めて Splash を戻し、載ればそのまま残す。
+    根拠: サーバーは読み込みを続けるので、去った時点で「載っている」と数えて Splash を戻さず、その後の失敗を誰も見ていなかった。"""
+    async def go():
+        swap.fails, swap.loading = fails, True
+        if when == "launching":
+            swap.launch.clear()
+        going = asyncio.create_task(swap.load[how]())
+        while not ("m" in swap.running if when == "loading" else ("mlx", True) in swap.world.events):
+            await asyncio.sleep(0.01)
+        going.cancel()
+        await asyncio.sleep(0.1)
+        assert not going.done() and not swap.world.splash_on()
+        swap.launch.set()
+        await asyncio.sleep(0.1)
+        assert not going.done()
+        swap.loading = False
+        with pytest.raises(asyncio.CancelledError):
+            await going
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    back = [("mlx", False), ("splash", True)] if fails else []
+    assert swap.moves() == [("splash", False), ("mlx", True), *back]
+    assert swap.world.splash_on() is fails and bool(swap.running) is not fails
 
 
 def test_output_limit_leaves_room_for_the_prompt(managed):

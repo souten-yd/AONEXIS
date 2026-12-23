@@ -185,7 +185,7 @@ async def prepare_switch(alias: str) -> None:
     llama.cpp models, so without this a request for Strata waits behind a
     resident Maya-S (and vice versa) until admission times out.
     """
-    from app.models_mgmt import local_llm, model_turn, splash
+    from app.models_mgmt import local_llm, splash
 
     item = await asyncio.to_thread(local_llm.find, alias)
     runtime = str((item or {}).get("runtime") or "")
@@ -203,26 +203,35 @@ async def prepare_switch(alias: str) -> None:
         if not host.unified_memory and not await _wait_idle_requests():     # 分け合う機械では model_turn.make_room が待つ
             logger.info("%s を起動するための解放を見送りました（推論中）", alias)
             return
-        try:
-            await release_for("llama.cpp")
-        except model_turn.TurnRefused:
-            raise                       # 待っても空かない: 起動を試さず、理由を呼び手へ返す（同じメモリを分け合う機械だけ）
-        except RuntimeError as exc:
-            logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
-            return
-        await asyncio.to_thread(follow_selection, "llama.cpp")
+        if await _clear_for("llama.cpp", alias):
+            await asyncio.to_thread(follow_selection, "llama.cpp")
         return
     if runtime not in (MAYA, STRATA, *container_modules()):
         return
     if not host.unified_memory and not await _wait_idle_requests():
         logger.info("%s を起動するための解放を見送りました（推論中）", alias)
         return
+    await _clear_for(runtime, alias)
+
+
+async def _clear_for(runtime: str, alias: str) -> bool:
+    """ほかの大きなモデルを降ろす。降ろさなかったら False。
+
+    同じメモリを分け合う機械では、待つ間に同じモデルが載っていれば何もしない。待っても空かなければ TurnRefused。"""
+    from app.models_mgmt import model_turn
+
     try:
-        await release_for(runtime, keep=alias)
-    except model_turn.TurnRefused:
+        async with model_turn.turn(runtime, keep=alias):
+            if await model_turn.loaded_meanwhile(alias):
+                return False
+            await release_for(runtime, keep=alias)
+    except (model_turn.TurnRefused, asyncio.CancelledError):
+        model_turn.give_back(only_mine=True)            # 起動へ進まない: ここで止めた Splash を戻す
         raise
     except RuntimeError as exc:
         logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
+        return False
+    return True
 
 
 def _crowds_splash(item: dict) -> bool:

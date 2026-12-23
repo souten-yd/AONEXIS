@@ -326,6 +326,7 @@ async def load_model(provider_id: str, model_id: str, *,
     await _settle_other_starts(kind, model_id, on_conflict, progress)
     try:
         async with model_turn.starting(kind, keep=str(model_id), on_demand=False) as turn:
+            turn.busy = await asyncio.to_thread(_fetch_note, kind, str(model_id))
             result = await _load(kind, str(model_id))
             turn.ready = True
     except model_turn.TurnRefused as exc:
@@ -333,8 +334,15 @@ async def load_model(provider_id: str, model_id: str, *,
     return result
 
 
+def _fetch_note(kind: str, model_id: str) -> str:
+    """初めてのロードで、モデルの取得（10GB 以上）から始まるなら、その間に来た要求へ返す文。Strata は一度起動するまで activated が付かない。"""
+    if kind != "strata" or not host.unified_memory or (local_llm.find(model_id) or {}).get("activated"):
+        return ""
+    return f"モデル {model_id} を取得しています（初めてのロード）。終わってからやり直してください"
+
+
 async def _load(kind: str, model_id: str) -> dict:
-    if kind in ("strata", *MODULE_RUNTIMES):
+    if kind in ("strata", *MODULE_RUNTIMES) and not await model_turn.loaded_meanwhile(model_id):
         # A large model takes the card: free the other large models (and, for Radiance, idle
         # llama.cpp chat models) first, so the load limit counts what will actually remain.
         from app.models_mgmt import large_model_lifecycle

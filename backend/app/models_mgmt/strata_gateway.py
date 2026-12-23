@@ -736,13 +736,15 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420) -> bool:
 
 
 async def _bring_up(alias: str, timeout_seconds: int) -> bool:
-    from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import large_model_lifecycle, model_turn
 
     cfg = _read().get(alias) or {}
     if cfg.get("activated") and not (await asyncio.to_thread(get_instance, alias))["loaded"]:
         # Maya-S and Strata cannot both be resident; the requested model wins.
         try:
             await large_model_lifecycle.release_for(large_model_lifecycle.STRATA, keep=alias)
+        except model_turn.TurnRefused:
+            raise                       # 理由は ensure_ready が残す
         except RuntimeError:
             return False
     ok, _error = await asyncio.to_thread(_start, alias, explicit=False)

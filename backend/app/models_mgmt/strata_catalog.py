@@ -430,8 +430,13 @@ def machine_gib() -> tuple[float | None, float | None]:
 
 def picture_note(item: Family) -> str:
     """画像の読み取りの欄に出す、部品の取得の断り（登録の画面はどれもこの文を使う）。"""
-    return (f"画像を読むための部品（約 {item.picture_gb}GB）を、最初のロードで一緒に取得します。「使わない」にすると取得せず、"
-            f"取得もメモリも約 {item.picture_gb}GB 減ります") if item.picture_gb else ""
+    if not item.picture_gb:
+        return ""
+    size = f"約 {item.picture_gb}GB"
+    # GPU と RAM が別の PC のメモリの目安（memory_gib）は本体だけ。Mac の目安（metal_gb）には部品も入っている
+    return (f"画像を読むための部品（{size}）を、最初のロードで一緒に取得します。" + (
+        f"「使わない」にすると、取得もメモリも{size} 減ります" if host.unified_memory else
+        "「使わない」にすると取得しません。メモリの目安に、この部品の分は入っていません"))
 
 
 def api_payload() -> dict:

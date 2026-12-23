@@ -236,7 +236,8 @@ async def start(alias: str, *, on_demand: bool) -> None:
     from app.models_mgmt import large_model_lifecycle, model_turn
 
     async with model_turn.starting(RUNTIME, on_demand=on_demand) as turn:
-        if not on_demand or not (await asyncio.to_thread(model) or {}).get("loaded"):
+        loaded = (await asyncio.to_thread(model) or {}).get("loaded")
+        if not loaded or not (on_demand or (await engine_status()).get("ready")):       # 待つ間に載っていれば何もしない
             await large_model_lifecycle.release_for(RUNTIME)
             await set_running(alias, True)
         turn.ready = True

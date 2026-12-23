@@ -662,7 +662,7 @@ async def _acquire_gateway_lease(alias: str, request: Request):
         await adapter.leave_request()
         from app.models_mgmt import model_turn
 
-        model_turn.give_back()                 # 載せ替えの相手を起動しないまま終わる: 止めた Splash を戻す
+        model_turn.give_back(only_mine=True)   # 載せ替えの相手を起動しないまま終わる: 止めた Splash を戻す
         raise
 
 
@@ -701,6 +701,9 @@ async def _release_gateway_lease_now(adapter, lease_id: str, renew: asyncio.Task
     finally:
         # ここだけは必ず通す。通らないと LLM が使用中のまま残る。
         await adapter.leave_request()
+        from app.models_mgmt import model_turn
+
+        model_turn.give_back(only_mine=True)   # 借り受けた後、起動の前に要求が去った（起動できていれば何もしない）
 
 
 def _record_gateway_oom(alias: str, lease_id: str, response: httpx.Response) -> None:
@@ -889,12 +892,15 @@ async def gateway_load_model(model: str, request: Request):
     try:
         if ticket.needs_load:
             # 載せ替えを要さないモデル（並べて起動できる llama.cpp など）は、従来どおりこの要求が起動する。
-            from app.models_mgmt import local_llm
+            from app.models_mgmt import local_llm, model_turn
 
             async with _model_startup(alias, request):
-                await _prepare_switch(alias)
-                ready = await _wait_for_client(
-                    asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=900)), request)
+                try:
+                    await _prepare_switch(alias)
+                    ready = await _wait_for_client(
+                        asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=900)), request)
+                finally:
+                    model_turn.give_back(only_mine=True)
             if not ready:
                 logger.warning("モデルの起動に失敗したため 503 を返します（/load）: model=%s", alias)
                 _announce_load_failed(alias)
