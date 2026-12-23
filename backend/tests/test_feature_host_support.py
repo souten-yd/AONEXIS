@@ -2,7 +2,7 @@
 
 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・
       毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。
-根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Strata・Maya・Android SDK は
+根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Maya・Android SDK は
       上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。
 対象: feature:features-registry, file:backend/app/features/host_support.py
 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
@@ -19,7 +19,7 @@ from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
 from tests.conftest import CSRF_HEADERS
 
-UNSUPPORTED = ["maya-s", "radiance", "sly-radiance", "strata", "supertonic-3", "box-playwright", "lean-toolchain", "android-sdk",
+UNSUPPORTED = ["maya-s", "radiance", "sly-radiance", "supertonic-3", "box-playwright", "lean-toolchain", "android-sdk",
                "system-zstd", "system-nct6775", "media-forge", "sonic-forge", "tale-forge"]
 
 
@@ -82,7 +82,7 @@ def test_linux_only_features_are_never_fetched_on_mac(mac, monkeypatch, feature_
 
 def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
     """目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。"""
-    for path, reason in (("strata/install-jobs", "まだ Mac に対応していません"), ("strata/update-jobs", "まだ Mac に対応していません"),
+    for path, reason in (("maya-s/install-jobs", "まだ Mac に対応していません"), ("maya-s/update-jobs", "まだ Mac に対応していません"),
                          ("media-forge/install-jobs", "Mac では使えません")):
         response = admin_client.post(f"/api/v1/features/{path}", json={}, headers=CSRF_HEADERS)
         assert response.status_code == 422 and reason in response.text

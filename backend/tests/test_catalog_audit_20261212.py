@@ -152,7 +152,7 @@ def test_api_payload_probes_maya_once(maya, monkeypatch):
     assert block["entries"] and block["models"]
 
 
-def test_strata_hand_table_fit_uses_required_memory(monkeypatch):
+def test_strata_hand_table_fit_uses_required_memory(discrete_gpu, monkeypatch):
     """目的: 手の表の Strata の判定がダウンロード量でなく必要メモリ（strata_catalog.fit）であること。
 
     根拠: qwen/q2_0 はダウンロード 66GB・必要メモリ 37.6GB。RAM 64＋VRAM 31.9 なら必要メモリでは「載る」。
@@ -172,7 +172,7 @@ def test_strata_hand_table_fit_uses_required_memory(monkeypatch):
                 strata_catalog.fit(entry.family, entry.quantization, 64.0, 31.9)], entry.id
 
 
-def test_strata_hand_table_fit_boundaries(monkeypatch):
+def test_strata_hand_table_fit_boundaries(discrete_gpu, monkeypatch):
     """目的: 必要メモリの 1.1 倍以上で載る・以上で tight・未満で no（strata_catalog.fit）が手の表の行にも出ること。"""
     from app.models_mgmt import strata_catalog, strata_live
 
@@ -184,7 +184,7 @@ def test_strata_hand_table_fit_boundaries(monkeypatch):
         assert row.fit == expected, (ram, expected)
 
 
-def test_strata_third_party_rows_follow_the_quantization_rule(monkeypatch):
+def test_strata_third_party_rows_follow_the_quantization_rule(discrete_gpu, monkeypatch):
     """目的: 手で足した第三者の Strata の行（HF）が GSQ-RCO・UD-*・Q8_0 の決まりに合うこと。
 
     根拠: 決まり「Strata は GSQ-RCO・Unsloth UD-*・Q8_0 だけ」。決まりは手で足した行にだけかける
@@ -225,7 +225,7 @@ def test_every_api_row_has_source_url_or_none_and_checked_format():
 
 # ---- 2026-12-12 の目録への追加（Qwen4-35B-A3B・Sly の注記）---------------------------------------------
 
-def test_new_rows_carry_source_and_checked_date(monkeypatch):
+def test_new_rows_carry_source_and_checked_date(discrete_gpu, monkeypatch):
     """目的: 12-12 に足した行（Radiance Qwen4 の 4 段・llama.cpp の 3 行・Strata の GSQ-RCO）に出典 URL と確認日が付くこと。
 
     根拠: 依頼「足した行には source_url と checked（2026-12-12）」。大きさは HF の tree の値（Radiance・llama）と
@@ -251,7 +251,7 @@ def test_new_rows_carry_source_and_checked_date(monkeypatch):
     assert sizes["radiance-qwen4-35b-a3b-iq6r-s-v4-df2"] == 45.51 and sizes["radiance-qwen4-35b-a3b-iq2r-v4-df2"] == 32.42
 
 
-def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(monkeypatch):
+def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(discrete_gpu, monkeypatch):
     """目的: 足した Strata の量子化が決まり（GSQ-RCO・UD-*・Q8_0）の名前で、Strata 本体が検証できる id であること。
 
     根拠: Strata 0.2.29 README「GSQ-RCO builds in the app」の IQ2_S・IQ3_XXS・IQ3_S（id は Inkling の gsq-rco-iq3_s と同じ綴り）。

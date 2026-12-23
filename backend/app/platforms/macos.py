@@ -178,6 +178,12 @@ class MacPlatform(HostPlatform):
     def supports_irodori(self) -> bool:
         return self.apple_silicon
 
+    def supports_strata(self) -> bool:
+        return self.apple_silicon and self.os_major() >= 15          # Metal のエンジンの条件（上流の mac_fit.py の MIN_MACOS）
+
+    def os_major(self) -> int:
+        return int(platform.mac_ver()[0].partition(".")[0] or 0)
+
     has_login_services = True
     gpu_api = "metal"
     data_disks = False
@@ -343,6 +349,21 @@ class MacPlatform(HostPlatform):
         except (OSError, ValueError) as exc:
             return subprocess.CompletedProcess(argv, 1, "", str(exc))
 
+    def launch_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
+        if _isolated():
+            return 1, "AONEXIS が隔離した環境で動いているため、起動・停止できません"
+        return self._units().hold(name, argv, env=env, log=log, timeout=timeout, left=left)
+
+    def service_alive(self, name: str, left: str) -> bool:
+        return self._units().held(name, left)
+
+    def service_owns(self, name: str, left: str, pid: int) -> bool:
+        return self._units().owns(left, pid)
+
+    def end_service(self, name: str, left: str) -> None:
+        if not _isolated():
+            self._units().release(name, left)
+
     def login_service(self, name: str) -> dict[str, Any]:
         domain, label, plist = _agent(name)
         if not plist.is_file():
@@ -418,10 +439,6 @@ class MacPlatform(HostPlatform):
         home = Path.home()
         return [home / "Library" / "LaunchAgents", home / ".zlogin", home / ".zlogout", REPO_ROOT,
                 *(data.parent / name for name in ("venv", "python", "tools", "bin", "run", "config"))]
-
-    @property
-    def os_major(self) -> int:
-        return int(platform.mac_ver()[0].split(".")[0] or 0)
 
     def os_name(self) -> str:
         return f"macOS {platform.mac_ver()[0]}"

@@ -127,11 +127,19 @@ def _mlx_target(capability: AICapability) -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
-def _mlx_instead_of_splash() -> bool:
-    from app.models_mgmt import mlx, splash
+async def _mlx_instead_of_splash(capability: AICapability) -> bool:
+    """Splash が止まっていて、この仕事のできる MLX のモデルが載っているか。読み込みの途中なら、決まるまで待つ:
+    失敗して Splash が戻るときに、載らなかった MLX をもう一度起こして Splash をまた止めない。"""
+    from app.models_mgmt import mlx, model_turn, splash
 
-    return (mlx.installed() and not (splash.model() or {}).get("loaded")
-            and any(item["loaded"] for item in mlx.list_instances()))
+    def loaded() -> str:
+        if not mlx.installed() or (splash.model() or {}).get("loaded"):
+            return ""
+        return next((item["alias"] for item in mlx.list_instances()
+                     if item["loaded"] and (capability != "vision.analyze" or item.get("vision"))), "")
+
+    alias = await asyncio.to_thread(loaded)
+    return bool(alias) and await mlx.wait_ready(alias, timeout_seconds=int(model_turn.START_WAIT_SECONDS))
 
 
 def _table_target() -> AITarget:
@@ -163,7 +171,7 @@ def _splash_target(capability: AICapability) -> AITarget:
     if capability == "vision.analyze":
         raise AITargetUnavailable("Splash は文章だけで動かしているため、画像は読めません")
     item = splash.model()
-    if item is None or item["alias"] not in nodes.hand_models():
+    if item is None or not (item["alias"] in nodes.hand_models() or splash.can_wake(item)):
         raise AITargetUnavailable("Splash が動いていません（Models でロードしてください）")
     return AITarget(base_url=gateway.base_url(), model=item["alias"])
 
@@ -205,7 +213,7 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
         return await asyncio.to_thread(_strata_target, capability)
     if runtime == "splash":
         # MLX のモデルを使っている間は Splash を止めてある。内部の仕事（会話の題など）で載せ替えず、載っている方が答える
-        busy = await asyncio.to_thread(_mlx_instead_of_splash)
+        busy = await _mlx_instead_of_splash(capability)
         return await asyncio.to_thread(_mlx_target if busy else _splash_target, capability)
     if runtime == "mlx":
         return await asyncio.to_thread(_mlx_target, capability)

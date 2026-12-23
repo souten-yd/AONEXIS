@@ -45,7 +45,7 @@ def test_llama_catalog_has_only_qwen4_rows():
     assert {m["name"] for m in _models("llama")} == {"Qwen4-35B-A3B"}
 
 
-def test_strata_families_come_from_strata_itself(live):
+def test_strata_families_come_from_strata_itself(discrete_gpu, live):
     """Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。"""
     models = _by_name("strata")
     for name in ("Qwen3.8-Flash-Next", "Swift 1.5", "Tencent Hy4-Flash", "Inkling-2-Mini", "Ornith-1.5-35B-A3B",
@@ -62,7 +62,7 @@ def test_strata_families_come_from_strata_itself(live):
     assert q8["fit"] == "slow"                                        # 本体の判定 slower → 遅い
 
 
-def test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family(live):
+def test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family(discrete_gpu, live):
     """目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
 
     根拠: 2026-12-05 利用者「無検閲は有名どころだけ（白名単）」。SC117・JoaoZaokk は白名単の外なので出さない。
@@ -84,7 +84,7 @@ def test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family(li
     assert not models["Qwen3.8-Flash-Next"]["has_uncensored"]          # SC117 は白名単の外
 
 
-def test_strata_lists_qwen4_and_ling_from_the_live_catalog(live):
+def test_strata_lists_qwen4_and_ling_from_the_live_catalog(discrete_gpu, live):
     """目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
 
     根拠: 2026-12-05 利用者「Qwen4 の Strata 追加があったはず」。本体の目録の行（0.2.27）と同じ量子化・大きさ。
@@ -180,7 +180,7 @@ def test_catalog_payload_keeps_entries_and_adds_models(live):
         assert "download_root" in block
 
 
-def test_strata_falls_back_to_the_hand_table_when_strata_cannot_be_read(monkeypatch):
+def test_strata_falls_back_to_the_hand_table_when_strata_cannot_be_read(discrete_gpu, monkeypatch):
     """Strata 本体の目録を読めないとき（未導入・時間切れ）は手の表（strata_catalog）で出す。"""
     from app.models_mgmt import strata_live
 
@@ -246,7 +246,7 @@ def test_details_reports_downloaded(monkeypatch, tmp_path):
     assert rows["radiance-minicpm5-2b-fp8"]["local_path"].endswith("minicpm5-2b-fp8.rad")
 
 
-def test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves(monkeypatch, tmp_path, live):
+def test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves(discrete_gpu, monkeypatch, tmp_path, live):
     """Strata が初回の起動で取る行・Maya の行は、本体の値を使い HF を読まない。"""
     from app.models_mgmt import catalog_details, hf
 

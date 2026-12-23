@@ -5,11 +5,22 @@
 利用者「MACで使えるLLMも探して…ランタイムとし、Linuxの方は使える状態として、MACでは変えること」。**本物の MLX の導入と、小さなモデル（Qwen3.5-4B）の取得は確かめた。モデルを載せた会話・速さはまだ**。
 - **MLX**（`models_mgmt/mlx.py`）: mlx-vlm 0.8.6 を専用の venv に入れる（版と SHA-256 を固定した wheel だけ）。登録・起動・停止・自動起動・使わないときの解放・ログ・振り分けは、Radiance と同じ部品を使う。127.0.0.1 だけで待ち、AONEXIS だけが知る鍵を求める。会話は文章と要求の中の画像だけを通す（`media_parts.py`。Add-on の AI は、どのランタイムへも同じ）。思考の入切と強さは、モデルの型が受ける値に寄せ、「おまかせ」は型の既定に任せる。macOS 15 以降。
 - **目録**: どの OS でどのランタイムを、どの順で出すかは `runtime_catalog.HOST_RUNTIMES`、使えない理由は `host_support` の 1 か所ずつ。Mac は Splash・Strata・MLX・llama.cpp と、理由つきの Maya。Radiance 系は出さない。MLX は 13 モデル（32GB に載るのは 12）で、版（commit）を固定し、載らない物は取得を断る。選んだ理由と表は `docs/research-mac-llm-runtimes.md`。
-- **メモリー**: MLX は独自の載せ替えを持たず、共通の口（`release_for`）を通る。ほかのモデルがメモリーを空けなければ、起動せずに理由を出す（Mac では「ほかのアプリを閉じる」まで書く）。目録に今の空きを出す。**Splash を止めて戻す部分は Strata の Mac 対応（feat/strata-muse-mac）にあり、それが入るまで Splash と大きな MLX は手で切り替える。** MLX を使っている間の内部の仕事は、Splash が止まっていれば MLX が答える。既定のランタイムは変えない。
+- **メモリー**: MLX は独自の載せ替えを持たず、共通の口（`release_for`）を通る。ほかのモデルがメモリーを空けなければ、起動せずに理由を出す（Mac では「ほかのアプリを閉じる」まで書く）。目録に今の空きを出す。Splash は起動の順番（`model_turn`）の中で止め、MLX がモデルを読み込めなければ戻す。 MLX を使っている間の内部の仕事は、Splash が止まっていて MLX が載っていれば MLX が答える（読み込みの途中なら決まるまで待ち、載らなければ Splash へ）。既定のランタイムは変えない。
 - **共通の直し**: モデルを登録するときの検査が macOS でも動く（前は `/proc` が無く Linux だけだった）。
 - **Linux は変わらない**: 変更の前後で、目録・設定の形・導入できない理由を書き出して比べ、同じだった。`test_linux_catalog_is_the_same_as_before` が並びと欄を固定する。
 - 検証: 偽のサーバーで、本物の launchd での起動・準備完了・停止・削除まで確認。画面は 320px・1280px、明暗、エキスパートの入切（`e2e/mlx-mac-catalog.spec.ts`）。Linux だけのランタイムの画面の試験は、使えない OS では飛ばす（`e2e/support/runtimes.ts`）。Linux の並びに差し替えたサーバーでも同じ試験を流し、変更前と違う失敗は無い。
-- 未確認: 本物の MLX での導入・会話・速さ・メモリー。手元のフォルダからの登録は、Mac の置き場を選べるようにする Strata の作業（`/models/register/roots`）が入ってから。
+- 未確認: 本物の MLX での導入・会話・速さ・メモリー。手元のフォルダからの登録（置き場は Strata の作業で Mac でも選べるようになった）。
+## 2026-12-23 [共通][Linux][Mac] Strata に Muse Glimmer 1.5 を足し、Mac でも Strata を使えるようにする（feat/strata-muse-mac）
+
+利用者「MAC及びLinuxでMuseのStrata版を目録として追加しておいて。…Linuxの方は使える状態として、MACでは変えること」。
+- [共通] 目録を Strata v0.2.40 に合わせた: Muse Glimmer 1.5 30B（12 種）、NemoChonk Nano、DeepSeek-V4.1-Flash-1214、Qwen4-35B-A3B の追加分。値は上流の表だけ。入っている Strata が古い系列は「Strata を v0.2.38 以降へ更新すると使えます」と出し、登録と起動を断る。
+- [共通] KV の形式・投機デコード・思考の一番深い段を系列ごとに持つ（Muse は `--drafting` でなく `--mtp`）。登録の画面と個別設定は、その系列で選べる物だけを出す。「ファイルから登録」の置き場は、固定の /data1tb・/data2tb でなく、機械ごとの置き場を backend が返す（`GET /models/register/roots`）。
+- [Linux] 起動の仕組み（systemd-run）は同じ。コードの場所を `platforms/linux.py` へ移した。
+- [Mac] Strata を導入・更新・削除でき、モデルを登録・起動・停止できる（Apple Silicon・macOS 15 以降。置き場はすべてデータの中）。起動は launchd の一時的な登録で行う。目録には、Metal で動き、メモリに載る物だけを出す（32GB では Muse は UD-Q5_K_XL まで）。
+- [Mac] Splash・Strata・llama.cpp の大きなモデルを同時に載せない。載せ替えの決まり（順番・誰を降ろすか・答えの途中か・失敗したら戻すか）を `models_mgmt/model_turn.py` にまとめ、どの起動もそこを通す。答えている途中・起動の途中・状態が読めない Splash は止めず、待つか理由を付けて断る。止まった Splash へ要求が来れば、ほかを降ろして起動する。
+- [共通] Muse の登録: 画像の部品（約 2.1GB）の取得と「使わない」で減ることを両方の登録画面に出し、KV と別名の初期値を系列に合わせ、メモリの目安を出す。下書きを「使わない」から「自動」へ戻すと、次の起動で本当に戻る。
+- 検証: 関係する試験（Mac）。本物の launchd と偽の strata で起動・停止・失敗・時間切れ。本物の Strata 0.2.40 を、外への通信を断った使い捨ての置き場で動かし、版の表示・目録・手元の Muse 2 種の登録と起動の計画（取得 0GB）まで合格。
+- 未確認: モデルを載せた起動・会話・速さ・メモリ（Mac）、Linux の実機での Muse の起動、画像（mmproj が要る）、Linux での全試験。画面の試験（Playwright・Mac の Chrome）は 30 件合格、1 件（取得ジョブの停止 → 再開）は main でも同じ所で落ちる。
 ## 2026-12-23 [共通] git の守りを速くし、終わったチームの片付け残しを無くす（fix/git-guard-speed）
 
 安全の点検（PR 1220）で増えた git の調べ物で遅くなった所と、評価で見つかった残りを直した。

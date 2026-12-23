@@ -301,14 +301,15 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
 def settle_auto(model: str) -> str:
     """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
 
-    既定のランタイムが Splash なら、動いている Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    既定のランタイムが Splash なら、Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
     if model and model != AUTO_MODEL:
         return model
     if _selected_runtime() == "splash":
         from app.models_mgmt import nodes as inference_nodes, splash
 
+        # 載せ替えなどで止まっていても、ここから起動できるなら Splash のまま（要求が node_router で起動する）
         item = splash.model()
-        if item is not None and item["alias"] in inference_nodes.hand_models():
+        if item is not None and (item["alias"] in inference_nodes.hand_models() or splash.can_wake(item)):
             return item["alias"]
     try:
         resolve_instance(model)
@@ -605,16 +606,25 @@ def _admission_failure_detail(alias: str, requirement, status) -> str:
         return f"GPU resource admission failed: {state}"
 
 
+async def _prepare_switch(alias: str) -> None:
+    """ほかの大きなモデルを降ろす。待っても空かないとき（相手が答えている途中など）は、理由つきの 503。"""
+    from app.models_mgmt import large_model_lifecycle, model_turn
+
+    try:
+        await large_model_lifecycle.prepare_switch(alias)
+    except model_turn.TurnRefused as exc:
+        raise HTTPException(status_code=503, detail=f"モデル {alias} を起動できませんでした: {exc}",
+                            headers={"Retry-After": "30"}) from exc
+
+
 async def _acquire_gateway_lease(alias: str, request: Request):
     from app.models_mgmt.resource_provider import provider
     from app.resources.broker import broker
     from app.resources.schema import RequestState
 
-    from app.models_mgmt import large_model_lifecycle
-
     # Maya-S and Strata cannot both be resident and the broker cannot release them.
     with llm_trace.stage("prepare_switch"):
-        await large_model_lifecycle.prepare_switch(alias)
+        await _prepare_switch(alias)
     adapter = provider()
     await adapter.enter_request()
     status = None
@@ -650,6 +660,9 @@ async def _acquire_gateway_lease(alias: str, request: Request):
                 except Exception:  # noqa: BLE001 - original admission error wins
                     pass
         await adapter.leave_request()
+        from app.models_mgmt import model_turn
+
+        model_turn.give_back()                 # 載せ替えの相手を起動しないまま終わる: 止めた Splash を戻す
         raise
 
 
@@ -876,10 +889,10 @@ async def gateway_load_model(model: str, request: Request):
     try:
         if ticket.needs_load:
             # 載せ替えを要さないモデル（並べて起動できる llama.cpp など）は、従来どおりこの要求が起動する。
-            from app.models_mgmt import large_model_lifecycle, local_llm
+            from app.models_mgmt import local_llm
 
             async with _model_startup(alias, request):
-                await large_model_lifecycle.prepare_switch(alias)
+                await _prepare_switch(alias)
                 ready = await _wait_for_client(
                     asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=900)), request)
             if not ready:

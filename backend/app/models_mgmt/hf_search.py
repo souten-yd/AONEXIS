@@ -47,7 +47,7 @@ _VISION_TAGS = {"image-text-to-text", "image-to-text", "visual-question-answerin
 # Unsloth の UD-*（UD-IQ1_M〜UD-Q6_K_XL）。UD-Q8_K_XL は決まりの外
 _UD_QUANT = re.compile(r"(?<![A-Za-z0-9])UD-((?:IQ[1-4]_[A-Z]+)|(?:Q[2-6]_K_XL))(?![A-Za-z0-9])", re.I)
 _Q8_0 = re.compile(r"(?<![A-Za-z0-9])Q8_0(?![A-Za-z0-9])", re.I)
-_GSQ_QUANT = re.compile(r"(?<![A-Za-z0-9])(Q2_0|IQ2_XS|IQ3_XXS|IQ3_S)(?![A-Za-z0-9])", re.I)
+_GSQ_QUANT = re.compile(r"(?<![A-Za-z0-9])(Q2_0|IQ1_[SM]|IQ2_(?:XXS|XS|S)|IQ3_(?:XXS|S)|Q2_K_XL|Q3_K(?:_XXS|_XL)?|Q4_K_S)(?![A-Za-z0-9])", re.I)
 _QUANT = re.compile(r"(?<![A-Za-z0-9])((?:UD-)?(?:IQ[1-4]_[A-Z]+|Q[2-8]_K(?:_[A-Z]+)?|Q[2-8]_[01]|BF16|F16|F32))(?![A-Za-z0-9])", re.I)
 _SHARD = re.compile(r"-\d{5}-of-\d{5}", re.I)
 STRATA_NOTE = ("ファイル名・作者からの判定です。量子化の中身は Strata の起動時にしか確かめられないため、最終確認は起動時です。"
@@ -86,6 +86,10 @@ def query_variants(query: str) -> list[str]:
     return out[:MAX_VARIANTS]
 
 
+_STRATA_REPO_WORDS = (("inkling", "inkling-2-mini"), ("qwen4", "qwen4-35b-a3b"), ("muse-glimmer", "glimmer"),
+                      ("nemochonk", "nemochonk"), ("deepseek", "deepseek41"))
+
+
 def classify_gguf(repo: str, files: list[dict]) -> dict:
     """GGUF のファイル一覧から、量子化・Strata 対応・llama.cpp 候補を判定する。files = [{name, size}]。"""
     author = repo.split("/", 1)[0].casefold()
@@ -114,13 +118,9 @@ def classify_gguf(repo: str, files: list[dict]) -> dict:
         return {"gguf": False, "quants": [], "strata": False, "strata_basis": [], "strata_family": "",
                 "strata_registerable": [], "llama_cpp": False}
     if basis:
-        kinds = {b["kind"] for b in basis}
-        family = "qwen" if "gsq-rco" in kinds and "deepseek" not in repo.casefold() else (
-            "deepseek41" if "gsq-rco" in kinds else "unsloth")
-        if "inkling" in repo.casefold():
-            family = "inkling-2-mini"      # Strata 0.2.22 の strata-inkling（SQ-* と Unsloth の UD-* を読む）
-        if "qwen4" in repo.casefold():
-            family = "qwen4-35b-a3b"       # Qwen3.8-Flash-Next の qwen・unsloth とは別の系列（0.2.26〜の専用エンジン）
+        # 専用のエンジンを持つ系列は repo の名前で、残り（Qwen3.8-Flash-Next）は量子化の種類で決める
+        family = next((value for word, value in _STRATA_REPO_WORDS if word in repo.casefold()),
+                      "qwen" if any(b["kind"] == "gsq-rco" for b in basis) else "unsloth")
     else:
         family = ""
     registerable: list[str] = []
@@ -129,7 +129,9 @@ def classify_gguf(repo: str, files: list[dict]) -> dict:
 
         # 上流が動かさなくなった系列（DeepSeek V4.1）と白名単の外の無検閲は「登録できる」に入れない（is_valid が断る）。
         # 提供を終えた行（legacy）は入れてある物が動くので、この道（ファイルを取って登録）では通す。
-        registerable = [b["quant"] for b in basis if strata_catalog.is_valid(family, b["quant"].casefold())]
+        # GSQ-RCO の id は、Qwen3.8-Flash-Next だけ量子化の名前そのまま、ほかの系列は gsq-rco- が付く。
+        registerable = [b["quant"] for b in basis if any(
+            strata_catalog.is_valid(family, prefix + b["quant"].casefold()) for prefix in (("", "gsq-rco-") if b["kind"] == "gsq-rco" else ("",)))]
     return {"gguf": True, "quants": sorted(quants.values(), key=lambda q: q["quant"]), "strata": bool(basis),
             "strata_basis": basis, "strata_family": family, "strata_registerable": registerable, "llama_cpp": True}
 

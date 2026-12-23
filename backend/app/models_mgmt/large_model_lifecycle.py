@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.large_model_lifecycle")
 
@@ -184,7 +185,7 @@ async def prepare_switch(alias: str) -> None:
     llama.cpp models, so without this a request for Strata waits behind a
     resident Maya-S (and vice versa) until admission times out.
     """
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, model_turn, splash
 
     item = await asyncio.to_thread(local_llm.find, alias)
     runtime = str((item or {}).get("runtime") or "")
@@ -195,13 +196,17 @@ async def prepare_switch(alias: str) -> None:
         if str((item or {}).get("role") or "llm") != "llm":
             return
         await release_gpu_helpers()
-        if not await asyncio.to_thread(lambda: bool(_loaded_models())):
+        if host.unified_memory:
+            await splash.engine_status()        # アイドルで重みを降ろしているかを、いまの値で見る（_crowds_splash）
+        if not await asyncio.to_thread(lambda: bool(_loaded_models()) or _crowds_splash(item or {})):
             return
-        if not await _wait_idle_requests():
+        if not host.unified_memory and not await _wait_idle_requests():     # 分け合う機械では model_turn.make_room が待つ
             logger.info("%s を起動するための解放を見送りました（推論中）", alias)
             return
         try:
             await release_for("llama.cpp")
+        except model_turn.TurnRefused:
+            raise                       # 待っても空かない: 起動を試さず、理由を呼び手へ返す（同じメモリを分け合う機械だけ）
         except RuntimeError as exc:
             logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
             return
@@ -209,25 +214,48 @@ async def prepare_switch(alias: str) -> None:
         return
     if runtime not in (MAYA, STRATA, *container_modules()):
         return
-    if not await _wait_idle_requests():
+    if not host.unified_memory and not await _wait_idle_requests():
         logger.info("%s を起動するための解放を見送りました（推論中）", alias)
         return
     try:
         await release_for(runtime, keep=alias)
+    except model_turn.TurnRefused:
+        raise
     except RuntimeError as exc:
         logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
 
 
+def _crowds_splash(item: dict) -> bool:
+    """この Mac で Splash が動いていて、このモデルを並べると空きメモリが足りないか。"""
+    from app.models_mgmt import model_names, splash
+
+    if not (splash.model() or {}).get("loaded"):
+        return False
+    memory = host.memory()
+    size = model_names.file_size(str(item.get("model_path") or ""))        # 分割した GGUF は全部の合計
+    # アイドルで重みを降ろした Splash は、次の要求で載せ直す。その分は空きに数えない
+    return memory is None or size * 1.15 + splash.idle_weights_bytes() > memory.available
+
+
 async def release_for(runtime: str, *, keep: str = "") -> None:
+    """ほかの大きなモデルを降ろす。同じメモリを分け合う機械では、起動の順番（model_turn）の中で行う。"""
+    from app.models_mgmt import model_turn
+
+    async with model_turn.turn(runtime, keep=keep):
+        await _release_for(runtime, keep=keep)
+
+
+async def _release_for(runtime: str, *, keep: str) -> None:
     """Free memory before an on-demand start of `runtime`.
 
     Maya-S and Strata cannot both fit; Maya-S also needs the GPU that llama.cpp
     chat models hold. Only models nobody is using are released by llama's own
     guard; Strata/Maya being stopped here is the trade the request asked for.
     """
-    from app.models_mgmt import maya_s, strata, strata_gateway
+    from app.models_mgmt import maya_s, model_turn, splash, strata, strata_gateway
 
     await release_gpu_helpers()
+    await model_turn.make_room(runtime)
     if runtime != MAYA and maya_s.installed() and await asyncio.to_thread(maya_s.is_running):
         if maya_s.get_settings().get("idle_exclude"):
             raise RuntimeError("Maya-Sが常駐指定で稼働中です")
@@ -264,7 +292,7 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
     # Every large runtime needs the card a llama.cpp chat model holds. Strata used to be
     # left out: with Qwen3.8-27B resident its start failed ("no VRAM is left for the
     # expert cache", 2026-11-15). Embedding / reranker helpers stay (llama's own guard).
-    if runtime in (MAYA, STRATA, *container_modules()):
+    if runtime in (MAYA, STRATA, splash.RUNTIME, *container_modules()):
         from app.models_mgmt import llama
 
         await llama.release_loaded_llms()

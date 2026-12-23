@@ -168,6 +168,16 @@ def linux_catalog(monkeypatch):
 
 
 @pytest.fixture
+def discrete_gpu(monkeypatch):
+    """GPU のメモリが RAM と別の機械（Linux の推論 PC）として、Strata の目録と登録を判定させる。"""
+    from app.models_mgmt import model_fit, runtime_catalog, strata_catalog, strata_gateway
+    from app.platforms.linux import LinuxPlatform
+
+    for module in (model_fit, runtime_catalog, strata_catalog, strata_gateway):
+        monkeypatch.setattr(module, "host", LinuxPlatform())
+
+
+@pytest.fixture
 def socket_dir():
     """Unix ソケットを置く短い場所。tmp_path は長く、macOS の上限（104 バイト）を超える。"""
     folder = Path(tempfile.mkdtemp(prefix="cd-s-", dir="/tmp")).resolve()
@@ -231,6 +241,24 @@ def _not_a_planned_update_restart(request):
         yield
     finally:
         restarts.planned_update_restart = real
+
+
+@pytest.fixture(autouse=True)
+def _short_model_turn():
+    """大きなモデルの起動の順番（models_mgmt/model_turn）の待ちを短くし、覚えていることを試験をまたいで持ち越さない。
+    monkeypatch は使わない（上と同じ理由）。"""
+    from app.models_mgmt import model_turn
+
+    short = {"START_WAIT_SECONDS": 2.0, "ANSWER_WAIT_SECONDS": 0.2, "UNREADABLE_WAIT_SECONDS": 0.2,
+             "MIN_STAY_SECONDS": 0.0, "POLL_SECONDS": 0.02}
+    original = {name: getattr(model_turn, name) for name in short}
+    for name, value in short.items():
+        setattr(model_turn, name, value)
+    model_turn.reset()
+    yield
+    for name, value in original.items():
+        setattr(model_turn, name, value)
+    model_turn.reset()
 
 
 @pytest.fixture(autouse=True)

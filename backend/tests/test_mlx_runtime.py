@@ -24,6 +24,9 @@ import pytest
 from app.models_mgmt import gateway, large_model_lifecycle, llm_adapters, local_llm, mlx, runtime_catalog, runtime_settings, vram_gate
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
+from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
+from tests.test_model_turn import world  # noqa: F401 - fixture
+from tests.test_splash_runtime import engine, host  # noqa: F401 - fixture
 
 GIB = 1024 ** 3
 
@@ -455,14 +458,86 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
     policy = SimpleNamespace(selected_runtime="splash", preferred_models={})
     monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy", lambda: policy)
 
-    def answers():
-        return asyncio.run(ai_gateway.resolve_ai_target("text.generate")).model
+    seen = []
 
-    assert answers() == "s"
+    async def health(alias):
+        seen.append(alias)
+        return next(states)
+
+    monkeypatch.setattr(mlx, "health", health)
+    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, real=asyncio.sleep: real(0))
+
+    def answers(capability="text.generate"):
+        return asyncio.run(ai_gateway.resolve_ai_target(capability)).model
+
+    loading, ready, failed = {"ok": False}, {"ok": True}, {"ok": False, "failed": True}
+    assert answers() == "s" and seen == []
     running.add("m")
+    states = iter([ready])
     assert answers() == "m"
-    state["loaded"] = True
+    states = iter([loading, loading, ready])        # 読み込みの途中は、決まるまで待つ
+    assert answers() == "m"
+    states = iter([loading, failed])                # 載らなければ、戻ってくる Splash へ。もう一度 MLX を起こして Splash を止めない
     assert answers() == "s"
+    monkeypatch.setattr(mlx, "list_instances", lambda: [{"alias": "m", "loaded": True, "vision": False, "base_url": "http://127.0.0.1:8100/v1"}])
+    seen.clear()
+    assert answers("vision.analyze") == "s" and seen == []      # 画像を読めないモデルには回さない
+    state["loaded"] = True
+    assert answers() == "s" and seen == []
+
+
+@pytest.mark.parametrize("how", ["request", "screen"])
+def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(world, managed, monkeypatch, how):  # noqa: F811
+    """目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
+    根拠: 失敗してもサーバーは動き続けるので、止めるのが順番の後だと「ほかのモデルが載っている」とみなして戻らなかった。"""
+    from app.models_mgmt import large_model_lifecycle, provider_adapters
+
+    model, running = managed
+    mlx.save_instance("m", model_path=str(model), port=8100)
+    result = {"failed": True}
+
+    def start(alias):
+        world.events.append(("mlx", True))
+        running.add(alias)
+        return True, ""
+
+    def stop(alias):
+        world.events.append(("mlx", False))
+        running.discard(alias)
+        return True, ""
+
+    async def health(alias):
+        return {"ok": alias in running and not result["failed"], "failed": alias in running and result["failed"]}
+
+    async def provider(_provider_id):
+        return {"provider": "mlx", "capabilities": ["load"]}
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
+        monkeypatch.setattr(mlx, name, fake)
+    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
+    monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
+    monkeypatch.setattr(provider_adapters, "_provider", provider)
+    monkeypatch.setattr(provider_adapters, "_enforce_load_limit", nothing)
+    monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: None)
+
+    def load():
+        if how == "request":
+            return asyncio.run(mlx.ensure_ready("m"))
+        try:
+            return asyncio.run(provider_adapters.load_model("mlx", "m"))["loaded"]
+        except provider_adapters.ProviderError:
+            return False
+
+    assert load() is False
+    moves = lambda: [event for event in world.events if event[0] != "llama"]      # noqa: E731 - llama.cpp は動いていない
+    assert moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and world.splash_on()
+    world.events.clear()
+    result["failed"] = False
+    assert load() is True
+    assert moves() == [("splash", False), ("mlx", True)] and not world.splash_on()
 
 
 def test_output_limit_leaves_room_for_the_prompt(managed):
@@ -576,7 +651,7 @@ def test_old_macos_is_refused_before_download(monkeypatch, major, apple, reason)
     """mlx の配布が無い macOS（14 以前）では、取得を始める前に理由を出す。"""
     from types import SimpleNamespace
 
-    monkeypatch.setattr(mlx, "host", SimpleNamespace(apple_silicon=apple, os_major=major))
+    monkeypatch.setattr(mlx, "host", SimpleNamespace(apple_silicon=apple, os_major=lambda: major))
     monkeypatch.setattr(mlx.sys, "version_info", (3, 12, 0))
     assert reason in mlx.unavailable_reason() and bool(mlx.unavailable_reason()) == bool(reason)
     if reason:

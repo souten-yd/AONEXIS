@@ -115,7 +115,7 @@ Both run the same screens. Linux came first and still does more.
 
 | | Linux | Mac |
 |---|---|---|
-| Local models | llama.cpp on Vulkan or ROCm, plus engines for very large models on AMD GPUs | llama.cpp on Metal. MLX is wired in but not yet tried with a real model |
+| Local models | llama.cpp on Vulkan or ROCm, plus engines for very large models on AMD GPUs | llama.cpp and Strata on Metal. MLX is wired in but not yet tried with a real model |
 | Keeps running through | systemd | launchd, with an optional menu bar app |
 | Remote desktop in the browser | Yes | Not yet |
 | Fan control and GPU tuning | Yes, on supported hardware | No, macOS handles it |

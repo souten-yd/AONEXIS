@@ -73,5 +73,5 @@
 
 1. `mlx-community/Qwen3.5-4B-MLX-4bit` で、起動・会話・流す応答・道具・JSON・画像・思考の入切・停止・解放。
 2. 速さと、実際のメモリーの量。目録の「要る量」を実測で直す。
-3. Splash との載せ替え（MLX を使うと Splash が止まり、Splash を頼むと戻る）。Strata の Mac 対応の載せ替えが入ってから。
+3. Splash との載せ替え（MLX を使うと Splash が止まり、Splash を頼むと戻る）。偽のサーバーでは、読み込みに失敗したら Splash が戻ることまで確かめた。
 4. そのあと `lmstudio-community/Muse-Glimmer-1.5-30B-MLX-4bit`（17,404,967,633 バイト）。

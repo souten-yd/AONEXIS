@@ -88,7 +88,7 @@ No automatic retries with a different thinking mode are introduced.
 
 There is deliberately no provider, port, runtime, or model field. The response returns content and requested capability, not the selected implementation identity.
 
-Vision inputs use bounded `data:image/*;base64,...` parts only. Remote image URLs are rejected so the bridge cannot become an SSRF proxy. Current bounds are four images, 2 MiB each, 8 MiB aggregate.
+Vision inputs use bounded `data:image/*;base64,...` parts only. Remote image URLs are rejected so the bridge cannot become an SSRF proxy. Current bounds are four images, 2 MiB each, 8 MiB aggregate. Message parts are limited to text and these images: since 2026-12-23, audio, video and file parts are refused, and unknown fields inside a part are dropped.
 
 ## Target resolution
 

@@ -18,7 +18,6 @@ _NOT_YET = "AONEXIS からの導入は、まだ Mac に対応していません"
 # Mac では導入も更新もできないもの（AONEXIS の手順か配布物が Linux 用だけ・Linux の仕組みに頼る）
 _MAC_UNSUPPORTED = {
     "maya-s": "この Mac では使えません（Mac 版は試験的で、128GB 以上のメモリーが要ります）",
-    "strata": _NOT_YET,
     "android-sdk": _NOT_YET,
     "radiance": "AMD の GPU 用です。Mac では使えません",
     "sly-radiance": "AMD の GPU 用です。Mac では使えません",

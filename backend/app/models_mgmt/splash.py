@@ -7,11 +7,14 @@ OS の操作（常駐の登録）は platforms の `login_service*` を通す。
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.platforms import host
+
+logger = logging.getLogger("control_deck.splash")
 
 RUNTIME = "splash"
 LABEL = "Splash"
@@ -19,6 +22,14 @@ SERVICE = "llm"                      # 自動起動の登録の名前（deploy/m
 STATUS_TTL_SECONDS = 2.0
 START_TIMEOUT_SECONDS = 120.0
 
+# いまの居かた（occupancy）。文は、載せ替えを断るときに利用者へそのまま見せる
+IDLE = "idle"
+STARTING = "Splash が起動している途中です。終わってからやり直してください"
+ANSWERING = "Splash が答えている途中です。終わってからやり直してください"
+UNREADABLE = "Splash の状態を読めないため、止めませんでした。答えている途中でなければ、画面で止めてからやり直してください"
+
+_booting_until = 0.0                 # AONEXIS が起動してから、受けられるようになるまで（または待つ上限まで）
+_weights_bytes = 0                   # 重みを載せていたときの使用量（アイドルで降ろした後、次の要求で要る量の目安）
 _status: tuple[float, str, dict | None] = (0.0, "", None)
 
 
@@ -76,7 +87,7 @@ def model() -> dict | None:
 
 async def engine_status() -> dict:
     """Splash 自身の状態（/status）から、画面に要る分だけ。読めなければ空。"""
-    global _status
+    global _status, _weights_bytes
     item = await asyncio.to_thread(node)
     if item is None:
         return {}
@@ -89,6 +100,8 @@ async def engine_status() -> dict:
     async with nodes.http_client(item, base, timeout=1.5) as client:
         code, body, _ = await nodes._get(client, nodes._root(base) + "/status", nodes.auth_headers(item), 1.5)  # noqa: SLF001
     result = parse_status(body) if code == 200 else {}
+    if result.get("ready") and not result["released"]:
+        _weights_bytes = result["memory_bytes"]
     _status = (now, item["id"], result)
     return result
 
@@ -107,7 +120,10 @@ def parse_status(body: Any) -> dict:
     if not isinstance(body, dict):
         return {}
     released = pick("weights", "released") is True
-    return {"ready": pick("ready") is True, "waiting": number("admission", "waiting"), "context": number("maximum_context_tokens"),
+    # 並んでいる・読んでいる・答えている途中（AONEXIS を通らない要求も含む）
+    active = sum(number("scheduler", key) for key in (
+        "queued", "waiting_resources", "waiting_prefix", "waiting_mask", "prefilling", "decoding"))
+    return {"ready": pick("ready") is True, "waiting": number("admission", "waiting"), "active": active, "context": number("maximum_context_tokens"),
             "memory_bytes": number("memory_actual", "current_bytes"),
             "memory_limit_bytes": number("memory_governor", "limit_bytes"),
             "idle_release_seconds": number("weights", "idle_release_seconds"), "released": released}
@@ -158,7 +174,7 @@ async def list_models() -> list[dict]:
 
 async def set_running(alias: str, running: bool) -> None:
     """起動は、要求を受けられるようになるまで待つ。"""
-    global _status
+    global _status, _booting_until
     item = await asyncio.to_thread(model)
     if item is None or item["alias"] != alias:
         raise SplashError("この Splash のモデルは登録されていません")
@@ -170,6 +186,7 @@ async def set_running(alias: str, running: bool) -> None:
     from app.models_mgmt import nodes
 
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    _booting_until = deadline if running else 0.0
     while running:
         _status = (0.0, "", None)
         if (await engine_status()).get("ready"):
@@ -177,10 +194,73 @@ async def set_running(alias: str, running: bool) -> None:
         if time.monotonic() > deadline:
             raise SplashError("Splash が時間内に起動しませんでした")
         await asyncio.sleep(1)
-    _status = (0.0, "", None)
+    _status, _booting_until = (0.0, "", None), 0.0
     current = await asyncio.to_thread(node)
     if current is not None:
         await nodes.probe(current)        # 健康確認（30 秒ごと）を待たずに、会話の一覧へ反映する
+
+
+async def occupancy() -> str:
+    """載せ替えのために止めてよいか: ""（動いていない）・IDLE（止めてよい）・STARTING・ANSWERING・UNREADABLE。
+    読めない状態を「空いている」とはみなさない。"""
+    global _status
+    item = await asyncio.to_thread(model)
+    if item is None or not item["loaded"]:
+        return ""
+    from app.models_mgmt import live_stats, nodes
+
+    if live_stats.snapshot(item["port"])["busy"] or nodes.state(item["node_id"]).inflight:
+        return ANSWERING
+    _status = (0.0, "", None)                    # 数秒前の値で決めない
+    status = await engine_status()
+    if status.get("waiting") or status.get("active"):
+        return ANSWERING
+    if not status.get("ready") and time.monotonic() < _booting_until:
+        return STARTING
+    return IDLE if status else UNREADABLE
+
+
+def idle_weights_bytes() -> int:
+    """アイドルで重みを降ろしている Splash が、次の要求で載せ直す量の目安。載せたままなら 0（使用量に入っている）。"""
+    status = _status[2] or {}
+    return (_weights_bytes or int(status.get("memory_limit_bytes") or 0)) if status.get("released") else 0
+
+
+def can_wake(item: dict) -> bool:
+    """止まっていて（または起動の途中で）、要求が来れば使えるようになるか。"""
+    return bool(item["controllable"]) and (not item["loaded"] or time.monotonic() < _booting_until)
+
+
+async def start(alias: str, *, on_demand: bool) -> None:
+    """ほかの大きなモデルを降ろしてから起動する（画面の操作と、要求による起動の共通の口）。できなければ理由つきの RuntimeError。"""
+    from app.models_mgmt import large_model_lifecycle, model_turn
+
+    async with model_turn.starting(RUNTIME, on_demand=on_demand) as turn:
+        if not on_demand or not (await asyncio.to_thread(model) or {}).get("loaded"):
+            await large_model_lifecycle.release_for(RUNTIME)
+            await set_running(alias, True)
+        turn.ready = True
+
+
+async def ensure_ready(alias: str, *, node_id: str = "") -> bool:
+    """載せ替えなどで止まっている（起動の途中の）Splash を、要求が来たときに起動する。この Splash のモデルでない・もう動いている・
+    ここから起動できないときは False。待っても起動できなければ、理由つきの RuntimeError。"""
+    item = await asyncio.to_thread(model)
+    if item is None or item["alias"] != alias or (node_id and item["node_id"] != node_id) or not can_wake(item):
+        return False
+    from app.models_mgmt import model_turn
+
+    while item and item["loaded"] and time.monotonic() < _booting_until:      # もう起動している途中。順番には並ばず、終わるのを待つ
+        await asyncio.sleep(model_turn.POLL_SECONDS)
+        item = await asyncio.to_thread(model)
+    if item and item["loaded"]:
+        return True
+    try:
+        await start(alias, on_demand=True)
+    except RuntimeError as exc:                     # SplashError・TurnRefused も含む
+        logger.warning("Splash を起動できませんでした: %s", exc)
+        raise
+    return True
 
 
 async def set_autostart(enabled: bool) -> None:

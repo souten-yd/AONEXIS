@@ -1048,7 +1048,7 @@ async def llama_options(user: User = Depends(require_permission("workflows.edit"
 # ---- Opt-in Strata Terminal / gateway-managed models ----
 
 class StrataModelBody(BaseModel):
-    kv: Literal["int8", "q4_0", "k8v4", "fp16"] = "int8"
+    kv: Literal["int8", "q4_0", "k8v4", "fp16", "auto"] = "int8"
     vision: Literal["on", "off", "gpu", "cpu"] = "on"
     parallel: int = Field(default=1, ge=1, le=8)
     kv_resident: int | None = Field(default=None, ge=4096, le=1048576, multiple_of=1024)
@@ -1790,6 +1790,14 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
         return rows
 
     return {"instances": await asyncio.to_thread(collect)}
+
+
+@router.get("/register/roots")
+def models_register_roots(user: User = Depends(require_permission("workflows.edit"))) -> list[str]:
+    """ファイルから登録するときに選べる置き場（この機械にあるものだけ）。"""
+    from app.models_mgmt import model_paths
+
+    return [str(root) for root in model_paths.selection_roots()]
 
 
 @router.get("/register/inspect")

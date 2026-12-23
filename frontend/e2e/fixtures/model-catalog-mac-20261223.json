@@ -28,8 +28,7 @@
     "entries": [],
     "models": [],
     "download_root": "/Users/me/models",
-    "summary": "大きな MoE を SSD も使って動かす",
-    "unavailable": "AONEXIS からの導入は、まだ Mac に対応していません"
+    "summary": "大きな MoE を SSD も使って動かす"
    },
    {
     "id": "mlx",

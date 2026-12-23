@@ -32,6 +32,29 @@ CLIおよびエンジンの実行はモデルの手動取得・起動と分離�
 - Strataのモデル登録はユーザー明示操作でのみ作成する。初回起動（大容量ダウンロードあり）は`POST /models/strata/instances/{alias}/start-jobs`で開始する。初回成功前、ゲートウェイからの暗黙モデル取得を禁止する。初回成功後のみ登録モデルのオンデマンド再起動を認める。
 - ゲートウェイはStrata別名を上流model id `strata` へ変換し、認証、GPU broker、監査・停止ルールを維持する。Strataの上流サーバーはlocalhost限定とし、LANポートを追加しない。
 
+## Strata の OS ごとの違い（2026-12-23）
+
+違いは `app/platforms` の 4 つの口だけに置く。機能の側は OS を見分けない。
+
+| | Linux（x86_64） | Mac（Apple Silicon・macOS 15 以降） |
+| --- | --- | --- |
+| 使えるか（`supports_strata`） | x86_64 | Apple Silicon かつ macOS 15 以降 |
+| 起動と停止（`launch_service`・`end_service`） | `systemd-run --user`（oneshot・RemainAfterExit） | launchd の一時的な登録。`strata launch` が切り離したサーバーがいる間だけ居続け、サーバーが消えれば自分も終わる |
+| 生死と持ち主（`service_alive`・`service_owns`） | unit の状態と cgroup | サーバーの引数（`launch-cd-<alias>`）と、その子孫 |
+| 目録に出す物 | GPU と RAM の合計で判定し、載らない物も「載らない」と出す | 上流が Metal で動かし、載る物だけ。NVIDIA・Vulkan 専用の量子化は出さない |
+| メモリの判定 | 必要メモリ ≦ RAM＋VRAM | GPU に置く量が、GPU が無理なく使える量まで「載る」、上流の上限（物理の 75%、または 7GB か 15〜30% を残した量）まで「ぎりぎり」、SSD から読める系列は RAM まで「遅い」 |
+
+- 系列と量子化の正は `models_mgmt/strata_catalog.py`。Mac の値は `metal_gb`（None は Mac で動かない）、版が要る物は `since`。
+- 入っている Strata が古い系列は、理由「Strata を vX.Y.Z 以降へ更新すると使えます」を付けて出し、登録と起動を断る。
+- 起動時に Strata は、足りない部品（系列のエンジン・画像の部品）を署名つきの配布元から取る。明示の起動操作のときだけ起きる。
+- Mac では、同じメモリに大きなモデルを 2 つ載せない。決まりは `models_mgmt/model_turn.py` の 1 か所に置き、どのランタイムの起動もそこを通す（GPU 専用のメモリを持つ機械では何もしない。broker と swap_scheduler が決める）。
+  - 起動は 1 つずつ。ほかの起動が終わるまで待ち（300 秒まで）、過ぎたら理由を付けて断る。
+  - 答えている途中のモデルは止めない。答え終わるまで待ち（60 秒まで）、過ぎたら断る。Splash の状態が読めないときも止めずに断る。
+  - 載せ替えの相手が起動しなければ、止めた Splash を戻す。要求による Splash とほかの行き来は、載せ替えから 60 秒は次を待たせる。
+  - 止まった Splash へ要求が来れば、ほかを降ろして起動する（Models で手で止めたときも。止めるボタンのそばに書いてある）。「自動」も、起こせる Splash なら Splash のまま。
+  - 新しいランタイム: `container_runtime.ensure_ready` を通るものは何も足さない。独自の起動の口を持つものは、その口を `model_turn.starting()` で包み、中で `release_for` を呼ぶ。
+- Strata の Muse・NemoChonk は、下書きを「使わない」で起動すると、導入済みモデルの設定（系列と量子化ごとに 1 つ）に切が残り、何も言わない起動や `--mtp auto` では戻らない。切って起動したモデルを `drafting-off.json` に覚え、次に「自動」で起動するときだけ `--mtp on` を渡して消す（登録を消して入れ直しても戻る）。
+
 ## Strataオプション管理
 
 1. `GET /api/v1/features` はオプションランタイム `strata` と導入済み/未導入を返す。

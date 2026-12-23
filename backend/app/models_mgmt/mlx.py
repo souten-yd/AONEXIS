@@ -107,7 +107,7 @@ def auth_headers() -> dict[str, str]:
 def unavailable_reason() -> str:
     if not host.apple_silicon:
         return "Apple シリコンの Mac 専用です"
-    if host.os_major < 15:
+    if host.os_major() < 15:
         return "macOS 15 以降で使えます（mlx の配布が 15 以降向けだけのため）"
     if sys.version_info[:2] != (3, 12):
         return "AONEXIS の Python が 3.12 のときだけ導入できます"      # 固定した wheel が 3.12 用
@@ -425,11 +425,8 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | 
     if cfg and (reason := await asyncio.to_thread(memory_problem, cfg)):
         vram_gate.record_problem(alias, reason)          # 載らないモデルのために、ほかのモデルを降ろさない
         return False
-    ready = await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running, start=start_instance,
-                                  timeout_seconds=timeout_seconds, start_allowed=start, log_path=_log_path, stop=stop_instance)
-    if not ready and (await health(alias)).get("failed"):
-        await asyncio.to_thread(stop_instance, alias)
-    return ready
+    return await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running, start=start_instance,
+                                 timeout_seconds=timeout_seconds, start_allowed=start, log_path=_log_path, stop=stop_instance)
 
 
 # ---- 要求 ----------------------------------------------------------------------------------

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 533 ファイル、6302 テスト（目的の未記入 7 ファイル）
-- E2E: 235 spec、618 テスト
+- backend: 535 ファイル、6335 テスト（目的の未記入 7 ファイル）
+- E2E: 236 spec、619 テスト
 
 ## backend（backend/tests）
 
@@ -2836,7 +2836,7 @@
 
 ### backend/tests/test_feature_host_support.py
 
-目的: 機能と拡張を Mac で開いたとき: 動くものだけ導入・更新でき、動かないものは短い理由だけを出す。 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・ 毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。 根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Strata・Maya・Android SDK は 上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。 対象: feature:features-registry, file:backend/app/features/host_support.py 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
+目的: 機能と拡張を Mac で開いたとき: 動くものだけ導入・更新でき、動かないものは短い理由だけを出す。 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・ 毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。 根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Maya・Android SDK は 上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。 対象: feature:features-registry, file:backend/app/features/host_support.py 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
 
 - `test_linux_status_is_unchanged` — 目的: Linux の一覧に新しい項目を足さず、導入・更新を止めないこと。評価: 全機能で元の状態と同じ、理由は空。
 - `test_mac_only_runtime_is_not_listed_on_linux` — 目的: Mac 専用の MLX を Linux の「機能と拡張」に出さず、名指しされても導入しないこと。
@@ -3847,7 +3847,7 @@
 - `test_strata_context_accepts_any_k_size_in_range`
 - `test_release_for_keeps_a_resident_model`
 - `test_gateway_switch_frees_the_other_large_model_only_when_target_is_stopped`
-- `test_gateway_switch_never_cuts_a_running_request`
+- `test_gateway_switch_never_cuts_a_running_request` — GPU 専用のメモリを持つ機械での待ち。メモリを分け合う機械（Mac）は model_turn が待つ（test_model_turn.py）。
 - `test_registered_strata_port_wins_over_an_empty_llama_endpoint`
 - `test_selection_follows_the_runtime_that_started`
 - `test_selection_is_left_alone_when_runtimes_coexist`
@@ -4663,6 +4663,7 @@
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
 - `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
 - `test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped` — Splash を選んでいても、止まっていて MLX が動いている間の内部の仕事は、載せ替えずに MLX が答える。どちらかが違えば Splash のまま。
+- `test_splash_comes_back_when_the_mlx_model_cannot_be_loaded` — 目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
 - `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
 - `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
 - `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。
@@ -4889,6 +4890,27 @@
 - `test_openai_payload_carries_reasoning_effort`
 - `test_llama_instance_api_accepts_think`
 - `test_migration_moves_shared_reasoning_to_each_model` — 共通設定を消しただけだと体感が変わるので、旧値を個別未設定のモデルへ落とす。
+
+### backend/tests/test_model_turn.py
+
+目的: 同じメモリを分け合う機械（Mac）で、大きなモデルの起動が 1 つずつ行われること（models_mgmt/model_turn）。 目的: (1) 起動の途中・答えの途中の相手を見落として、2 つ載せたり途中で止めたりしないこと。待っても空かなければ理由を付けて断ること (2) Splash の状態が読めないときは、空いているとみなさないこと (3) 載せ替えの相手が起動しなかったら、止めた Splash を戻すこと (4) 載せ替えで止まった Splash が、用途の割り当て・「自動」の要求でも起動すること (5) 交互の要求で行き来を続けないこと (6) GPU 専用のメモリを持つ機械（Linux の PC）では、何も待たず・何も止めないこと 根拠: 2026-12-23 の評価。Splash のある Mac で、起動の途中の Strata と Splash が両方載る・答えの途中の Strata が止まる・ /status の読めない Splash を止める・載せ替えのあと Splash が戻らない、の 4 件が見つかった。 対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py 評価: 常駐の操作・Strata の状態は偽物に差し替え、起きた事（起動・停止の順番）を記録して比べる。モデルは載せない。
+
+- `test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it` — 目的: Strata の起動中に Splash 宛ての要求が来ても両方載せない。根拠: 起動中は loaded=False で、見落としていた。
+- `test_strata_waits_for_splash_to_finish_starting` — 目的: 起動の途中の Splash を止めない。待っていた Splash の要求が通ってから載せ替える。
+- `test_a_model_that_is_answering_is_not_stopped` — 目的: 答えの途中の Strata を、Splash 宛ての要求・画面のロードで止めない。終われば載せ替える。
+- `test_a_request_does_not_wait_for_itself_or_for_others_waiting_their_turn` — 目的: 自分の要求と、起動の順番を待つ要求を「答えの途中」に数えない。根拠: 数えると、互いの終わりを待って止まる。
+- `test_splash_is_left_alone_when_it_is_answering_or_unreadable` — 目的: 答えの途中・状態の読めない Splash を止めない。根拠: 読めないときに waiting=0 とみなして止めていた。
+- `test_a_splash_left_booting_is_not_stopped` — 目的: 起動を待っていた要求が去っても、起動の途中の Splash を止めない。根拠: 途中で止めると、次の要求がまた最初から待つ。
+- `test_a_request_relayed_to_splash_counts_as_answering` — 目的: 中継の途中の要求（まだ Splash の数に出ていない）も数える。
+- `test_splash_comes_back_when_the_other_model_fails_to_start` — 目的: Strata の起動に失敗したら、止めた Splash を戻す。成功したら戻さない。
+- `test_splash_comes_back_when_the_client_goes_away_before_the_start` — 目的: 載せ替えのあと、起動しないまま要求が終わっても戻す（gateway は give_back を呼ぶ）。
+- `test_a_request_wakes_splash_with_or_without_a_usage_placement` — 目的: 用途の割り当てがこの Mac を指すときも、止まっている Splash を起動する。ほかの機械を指すなら起こさない。
+- `test_auto_still_means_splash_while_it_is_stopped` — 目的: 既定が Splash なら、載せ替えで止まっている間の「自動」も Splash のモデルになり、要求で起動する。
+- `test_loading_splash_from_the_screen_frees_the_others_first` — 目的: 画面からの Splash のロードでも、Strata と llama.cpp を先に降ろす。
+- `test_alternating_requests_do_not_swap_back_at_once` — 目的: 載せ替えた直後は、要求では載せ替えない（最短の在席時間）。画面の操作は待たない。
+- `test_split_files_and_released_weights_are_counted` — 目的: llama.cpp と並べてよいかを、分割した GGUF の合計と、アイドルで重みを降ろした Splash が載せ直す量で決める。
+- `test_a_llama_model_joins_the_same_queue` — 目的: llama.cpp のモデルの起動も同じ口を通り、空きに収まらないときだけ Splash を降ろす。起動しなければ戻す。
+- `test_nothing_waits_or_stops_on_a_machine_with_its_own_gpu_memory` — 目的: Linux の PC の動きを変えない。順番を取らず、待たず、Splash の処理もしない。
 
 ### backend/tests/test_model_wait_phase.py
 
@@ -7478,7 +7500,7 @@
 - `test_all_five_runtimes_can_start_the_common_hf_job` — 目的: 全 5 ランタイムが共通の取得 Job を始め、停止・再開・取消の道に載ること。
 - `test_catalog_files_endpoint_lists_only_the_selected_quantization` — 目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 - `test_new_registration_rejects_outside_paths_even_with_wide_files_config` — 目的: 新規登録 API が Files の許可ルートを広く設定しても 2 ルート外を断ること。
-- `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1・Inkling の提供終了の 9 種・
+- `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1 の古い量子化・Inkling の提供終了の 9 種・
 - `test_uncensored_catalog_rows_come_only_from_whitelisted_makers` — 目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
 ### backend/tests/test_runtime_policy.py
@@ -8075,6 +8097,9 @@
 - `test_status_reads_only_what_the_screen_needs`
 - `test_mac_service_control_only_touches_controldeck_parts`
 - `test_the_gpu_of_a_mac_is_read_without_extra_tools`
+- `test_starting_another_large_model_stops_splash_unless_it_is_answering` — 目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中なら断ること。
+- `test_a_request_brings_splash_back_after_a_swap` — 目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。
+- `test_a_llama_model_stops_splash_only_when_memory_is_short` — 目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。
 
 ### backend/tests/test_stalled_chat_jobs.py
 
@@ -8123,7 +8148,7 @@
 - `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
 - `test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule` — 目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
 - `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
-- `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: DeepSeek V4.1（Strata 0.2.13 まで）は新しく登録できず画面に出ない。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
+- `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: 0.2.13 までの DeepSeek V4.1 の量子化は登録できない（0.2.40 の 1214 版は出る）。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
 
 ### backend/tests/test_strata_gateway.py
 
@@ -8152,6 +8177,24 @@
 - `test_stop_succeeds_when_stop_fails_but_the_process_is_gone` — server_stop_failed が返っても、プロセス・unit が無ければ降ろせている（成功とみなす）。根拠: 2026-11-29 本番。
 - `test_stop_still_fails_when_the_process_remains`
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
+- `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
+
+### backend/tests/test_strata_mac.py
+
+目的: Apple Silicon の Mac で Strata を使うとき: 動く物・載る物だけを出し、launchd の常駐として起動・停止できること。 目的: (1) 32GB の Mac の目録に、上流が Metal で動かし、GPU が使えるメモリに収まる量子化だけが出ること (2) 入っている Strata が古いときは、登録の前に「どの版から使えるか」が出て、登録も起動も断ること (3) Muse・NemoChonk の登録と起動の引数が、その系列が受け付ける物だけになること（--drafting でなく --mtp） (4) 起動の命令が切り離したサーバーが、命令が終わっても生き続け、停止で残らず消えること 根拠: 2026-12-23 利用者「MAC及びLinuxでMuseのStrata版を目録として追加しておいて」。値は上流 v0.2.40 の mac_fit.py・glimmer_family.py。 対象: file:backend/app/models_mgmt/strata_catalog.py, file:backend/app/models_mgmt/strata_gateway.py, file:backend/app/platforms/launchd_units.py 評価: 機械の役（MacPlatform・LinuxPlatform）とメモリの量を差し替えて、どの OS でも確かめる。launchd は macOS でだけ、偽の strata で本当に動かす。
+
+- `test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits`
+- `test_a_larger_mac_gets_more_and_an_older_macos_gets_less`
+- `test_an_older_strata_says_which_version_is_needed`
+- `test_what_cannot_run_here_is_refused_at_registration`
+- `test_muse_is_started_with_only_the_arguments_it_takes`
+- `test_settings_screen_offers_each_family_its_own_choices`
+- `test_the_memory_guide_uses_the_catalog_when_it_cannot_calculate` — 目的: 内訳を計算できない系列（Muse など）でも、必要なメモリの目安を出す。根拠: 登録の画面で全部「不明」だった。
+- `test_drafting_comes_back_after_it_was_switched_off` — 目的: 下書きを「使わない」から「自動」へ戻したら、次の起動で切を消す。1 度起動できたら、以後は任せる。
+- `test_a_muse_repository_is_recognised_as_registerable`
+- `test_the_detached_server_lives_on_and_ends_with_the_service`
+- `test_a_failed_or_slow_start_leaves_nothing`
+- `test_the_marker_cannot_carry_a_pattern`
 
 ### backend/tests/test_strata_memory.py
 
@@ -9931,14 +9974,14 @@
 
 ### frontend/e2e/models-runtime-common.spec.ts
 
-目的: Models の共通ランタイム部品（目録・ファイル登録・設定）の受け入れ E2E。 目的（Nexarch #14 / 2026-11-28、同日補強）: - llama.cpp / Strata / Radiance（Sly 派生を含む）/ Maya が、登録シートで 同じ順番・同じ見出しの共通 3 部品（目録 → ファイル登録 → 設定）を出すこと。 目録の見出しは「目録から取得」へ統一する要求なのでその文言に期待を固定する （docs/PLAN-model-catalog.md「共通の並び」）。レビュー #25 / 2026-11-28 の UI 修正で 旧「目録から取る／探す」と Maya の二重目録は解消済み（緩めずに同じ文言へ固定する）。 - 設定の節が ①モデル ②コンテキストの長さ ③同時に処理する数 ④速さの調整 ⑤起動 の順で、 ⑥エキスパートはエキスパート入のときだけ出ること。5 ランタイムすべてで検査する。 - 取得ジョブの「停止」→「再開」と「取り消し」が API のモックで動くこと （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。 確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから 押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。 - ファイル登録の FilePicker のルートが /data1tb と /data2tb だけであること （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。 - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。 根拠: #11（Radiance・Maya）/#12（Strata・llama.cpp）で共通部品へ寄せた後の確認。 API は page.route で差し替え、本物の設定・外部への取得は一切行わない。目録モックの Radiance も acquire="hf"（supported かつ repo ありという実 API 契約どおり。#19 で実装も hf 化）。 更新: レビュー #25 / 2026-11-28 の要修正。目録の見出し「目録から取得」を維持し、 停止済み（interrupted + can_resume）のジョブにも「取り消し」を出し、破壊操作なので 確認ダイアログ（「取得を取り消す」/「取り消す」）を挟む導線へ追随した。 実行コマンド（この箱では /dev/shm が読み取り専用なので一時 shim を PYTHONPATH に付ける）: env -u CONTROL_DECK_CONFIG PYTHONPATH=<一時 shim> \ PLAYWRIGHT_BROWSERS_PATH=/data1tb/ControlDeck/data/cache/ms-playwright \ ./deck.sh e2e models-runtime-common.spec.ts
+目的: Models の共通ランタイム部品（目録・ファイル登録・設定）の受け入れ E2E。 目的（Nexarch #14 / 2026-11-28、同日補強）: - llama.cpp / Strata / Radiance（Sly 派生を含む）/ Maya が、登録シートで 同じ順番・同じ見出しの共通 3 部品（目録 → ファイル登録 → 設定）を出すこと。 目録の見出しは「目録から取得」へ統一する要求なのでその文言に期待を固定する （docs/PLAN-model-catalog.md「共通の並び」）。レビュー #25 / 2026-11-28 の UI 修正で 旧「目録から取る／探す」と Maya の二重目録は解消済み（緩めずに同じ文言へ固定する）。 - 設定の節が ①モデル ②コンテキストの長さ ③同時に処理する数 ④速さの調整 ⑤起動 の順で、 ⑥エキスパートはエキスパート入のときだけ出ること。5 ランタイムすべてで検査する。 - 取得ジョブの「停止」→「再開」と「取り消し」が API のモックで動くこと （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。 確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから 押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。 - ファイル登録の FilePicker のルートが backend の返すモデルの置き場だけであること （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。 - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。 根拠: #11（Radiance・Maya）/#12（Strata・llama.cpp）で共通部品へ寄せた後の確認。 API は page.route で差し替え、本物の設定・外部への取得は一切行わない。目録モックの Radiance も acquire="hf"（supported かつ repo ありという実 API 契約どおり。#19 で実装も hf 化）。 更新: レビュー #25 / 2026-11-28 の要修正。目録の見出し「目録から取得」を維持し、 停止済み（interrupted + can_resume）のジョブにも「取り消し」を出し、破壊操作なので 確認ダイアログ（「取得を取り消す」/「取り消す」）を挟む導線へ追随した。 実行コマンド（この箱では /dev/shm が読み取り専用なので一時 shim を PYTHONPATH に付ける）: env -u CONTROL_DECK_CONFIG PYTHONPATH=<一時 shim> \ PLAYWRIGHT_BROWSERS_PATH=/data1tb/ControlDeck/data/cache/ms-playwright \ ./deck.sh e2e models-runtime-common.spec.ts
 
 - モデル登録: 4 ランタイムが同じ順番で目録 → ファイル登録 → 設定を出す
 - 共通設定: 5 ランタイムで見出しの並びが同じで、エキスパートは${expert ?
 - 取得ジョブ: 停止 → 再開のボタンがモックの API で動く（320px）
 - 取得ジョブ: 取り消しの API モックと实际操作（320px）
 - 取得ジョブ: 停止済みのジョブも取り消せる（確認ダイアログ・320px）
-- ファイル登録の FilePicker: ルートは /data1tb と /data2tb だけ
+- ファイル登録の FilePicker: ルートはモデルの置き場だけ
 - 画面写真: ${width}px ${scheme} エキスパート${expert ?
 
 ### frontend/e2e/models-settings-ux.spec.ts
@@ -10534,6 +10577,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/strata-muse-registration.spec.ts
+
+目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
+
+- Muse の登録と Splash の行 (${width}px)
+
 ### frontend/e2e/subagent-child-steps.spec.ts
 
 目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。 目的（種類の色と印）: 子の役ごとに、種類の札（印 + 短い言葉・色は 1 か所の表 workKinds）が付き、状態の言葉（動作中・完了・失敗）が 色だけに頼らず出ること。子の中の操作の行に、種類（読む・探す・コマンド・書く）の印が付くこと。知らない役は名前のまま出ること。 畳まれた段の見出しにも、中にいる子の役の札が出ること。 評価: data-work-kind・data-subagent-state・data-work-op の値と札の言葉。320px で横にあふれない。 対象: file:frontend/src/features/workflows/workKinds.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx 根拠: 2026-12-20 利用者「この作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」。
@@ -10772,7 +10821,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 768・試験 6920・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 771・試験 6954・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 130 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10928,7 +10977,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 130 |
+| `models` | 22 | 133 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |

@@ -10,15 +10,14 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 from app.web_collector import egress, github_api
 
 RELEASE_REPO = "Niko1221/Strata"
@@ -64,8 +63,11 @@ def _env() -> dict[str, str]:
     return env
 
 
+UNSUPPORTED = "Strata が動くのは Linux（x86_64）と、Apple Silicon の Mac（macOS 15 以降）です"
+
+
 def available() -> bool:
-    return sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
+    return host.supports_strata()
 
 
 def installed() -> bool:
@@ -101,7 +103,7 @@ def runtime_status() -> dict:
         "installed": state,
         "version": _version(),
         "available": supported or state,
-        "reason": "" if supported else "Strata Terminalの管理導入はLinux x86_64のみ対応です",
+        "reason": "" if supported else UNSUPPORTED,
         "cli_path": str(_binary()) if state else "",
         "models_dir": str(data_dir().resolve() / "models" / "strata"),
         "warning": "モデルの取得・起動は明示操作が必要です。既存のllama.cppは変更しません。",
@@ -122,7 +124,7 @@ def _download_installer() -> bytes:
 
 def _install() -> dict:
     if not available():
-        raise StrataError("Strata Terminalの管理導入はLinux x86_64のみ対応です")
+        raise StrataError(UNSUPPORTED)
     if installed():
         raise StrataError("Strataは導入済みです。更新ボタンを使用してください")
     root = _root()
@@ -226,7 +228,7 @@ def uninstall() -> dict:
     # Delete only the CLI and managed engine. Never delete downloaded models,
     # shared GGUF libraries, configurations or a Strata installation on PATH.
     for file in (_binary(), _marker()):
-        if file.is_file() and not file.is_symlink():
+        if file.is_symlink() or file.is_file():       # 命令は本体への symlink（消えるのは symlink だけ）
             file.unlink()
     for subdir in (_home() / ".local" / "share" / "strata" / name for name in ("terminal", "components")):
         if subdir.is_dir() and not subdir.is_symlink():

@@ -390,6 +390,21 @@ def _apply_role_placement(ordered: list[Candidate], placement: dict, model: str)
     return first + [c for c in ordered if c.id not in chain_ids]
 
 
+async def _wake_splash(targets: list[tuple[str, str]]) -> bool:
+    """この機械の Splash が載せ替えで止まっていたら起動する（用途の割り当てがあれば、その機械を指すときだけ）。
+    待っても起動できないときは、理由を付けて断る。"""
+    from app.models_mgmt import splash
+
+    for node_id, name in targets:
+        try:
+            if await splash.ensure_ready(name, node_id=node_id):
+                return True
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=f"モデル {name} を起動できませんでした: {exc}",
+                                headers={"Retry-After": "30"}) from exc
+    return False
+
+
 async def plan_with_wake(model: str, intent: str, confidential: bool, data_class: str = "", usage: str = "") -> list[Candidate] | None:
     """plan_sync に、asleep（応答なし・起こせる）ノードだけが持つモデルを Wake-on-LAN で起こして待ってから振り直す処理を足したもの
     （ゲートウェイと Add-on 用 AI が同じ入口を使う）。他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、起こすのは最後の手段。"""
@@ -397,6 +412,8 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
     except HTTPException as exc:
         placed = placed_target(usage, model)
+        if exc.status_code == 503 and await _wake_splash(placed or [("", model)]):
+            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
         if exc.status_code == 503 and placed:
             # 用途の割り当てが指す機械が寝ているなら起こす（割り当てた機械だけ。他の機械は起こさない）
             asleep: list[dict] = []

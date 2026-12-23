@@ -27,6 +27,7 @@ from app.http_tls import shared_ssl_context
 from app.config import data_dir
 from app.models_mgmt import strata, strata_catalog
 from app.models_mgmt.strata_start_trace import StartTrace
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.strata_gateway")
 
@@ -40,6 +41,7 @@ OTHER_ENGINE_FAMILIES = {item.id for item in strata_catalog.families()
 # 0.2.22 では Inkling も思考を持つので空集合。Strata の共有設定へ渡す経路は Qwen と同じ（実機未確認）。
 NO_THINKING_FAMILIES = {item.id for item in strata_catalog.families()
                         if not strata_catalog.has_thinking(item.id)}
+SINGLE_DRAFTER_FAMILIES = {"glimmer", "nemochonk"}
 # Strata takes any "<N>k"; past the trained 256K it adds yarn scaling itself.
 _CONTEXT = re.compile(r"^([1-9][0-9]{0,3})k$")
 _CONTEXT_MIN_K, _CONTEXT_MAX_K = 4, 1024
@@ -87,7 +89,7 @@ def launch_engine_settings(cfg: dict) -> dict[str, str]:
     from app.models_mgmt.runtime_policy import vram_margin_mib
 
     settings = engine_settings(cfg)
-    key = "reserve-mib" if cfg.get("family") == "deepseek41" else "vram-reserve-mib"
+    key = "vram-reserve-mib"
     try:
         reserve = max(vram_margin_mib(), math.ceil(float(settings.get(key, "0"))))
     except (ValueError, OverflowError):
@@ -151,29 +153,21 @@ def _run(args: list[str], *, timeout: int = 30) -> subprocess.CompletedProcess:
     try:
         command = [str(strata.binary_path()), *args]
         if args and args[0] == "launch" and "--no-tui" in args and "--plan" not in args:
-            # Keep model processes in a user unit, independent of the web worker.
+            # Keep model processes in their own service, independent of the web worker.
             log = strata._root() / ("launch-" + uuid.uuid4().hex + ".log")
             log.parent.mkdir(parents=True, exist_ok=True)
             log.touch(mode=0o600)
             preset = args[args.index("--save-preset") + 1]
             if not preset.startswith("cd-") or not _ALIAS.fullmatch(preset[3:]):
                 raise StrataGatewayError("Strata起動設定が不正です")
-            unit = "control-deck-strata-" + preset[3:]
-            subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True, timeout=40, check=False)
-            runner = ["systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
-                      "--property=Type=oneshot", "--property=RemainAfterExit=yes",
-                      f"--property=TimeoutStartSec={timeout}", "--property=TimeoutStopSec=30",
-                      "--property=UMask=0077", "--property=StandardOutput=append:" + str(log),
-                      "--property=StandardError=append:" + str(log)]
-            for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "STRATA_HOME", "PATH"):
-                runner.append(f"--setenv={key}={strata._env()[key]}")
-            runner.append("--setenv=PYTHONUNBUFFERED=1")
-            result = subprocess.run([*runner, *command], stdin=subprocess.DEVNULL,
-                                    capture_output=True, text=True, timeout=timeout + 35, check=False)
+            alias = preset[3:]
+            env = {key: strata._env()[key] for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "STRATA_HOME", "PATH")}
+            code, reason = host.launch_service(_unit_name(alias), command, env={**env, "PYTHONUNBUFFERED": "1"},
+                                               log=log, timeout=timeout, left=_host_name(alias))
             with log.open("rb") as handle:
                 handle.seek(max(0, log.stat().st_size - 8192))
                 output = handle.read().decode("utf-8", errors="replace")
-            return subprocess.CompletedProcess(args, result.returncode, output, result.stderr)
+            return subprocess.CompletedProcess(args, code, output, reason)
         return subprocess.run(command, env=strata._env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -362,6 +356,14 @@ def _api_ready(port: int) -> bool:
         return False
 
 
+def operating() -> bool:
+    """起動・停止などの操作の途中か（ほかのスレッドが操作ロックを持っているか）。"""
+    if not _operation_lock.acquire(blocking=False):
+        return True
+    _operation_lock.release()
+    return False
+
+
 def _exclusive_operation(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
@@ -393,10 +395,15 @@ def save_instance(alias: str, *, family: str, model: str,
     model_path = _validate_model_path(model_path) if model_path else ""
     if model_path:
         check_runnable(family, Path(model_path))
-    if kv not in {"int8", "q4_0", "k8v4", "fp16"} or vision not in {"on", "off", "gpu", "cpu"}:
+    entry = strata_catalog.get(family)
+    if reason := strata_catalog.unusable(family, model):
+        raise StrataGatewayError(reason)
+    if kv == "int8" and kv not in entry.kv:
+        kv = entry.kv[0]                    # 形式を選べない・違う系列では、画面と API の既定をその系列の既定に読み替える
+    if kv not in entry.kv or vision not in {"on", "off", "gpu", "cpu"}:
         raise StrataGatewayError("KV形式または画像設定が不正です")
-    if drafting not in {"auto", "mtp", "dflash2", "off"} or not 1 <= parallel <= 8:
-        raise StrataGatewayError("投機デコードまたは同時実行数が不正です")
+    if drafting not in entry.drafting or not 1 <= parallel <= 8:
+        raise StrataGatewayError("この系列では選べない投機デコードか、範囲外の同時実行数です")
     if reasoning_effort not in REASONING_EFFORTS or not 0 <= int(thinking_budget) <= 262144:
         raise StrataGatewayError("思考の深さまたは思考の上限が不正です")
     items = _read()
@@ -415,8 +422,6 @@ def save_instance(alias: str, *, family: str, model: str,
         raise StrataGatewayError("KVのVRAM保持長とRAM余裕の指定はQwen系モデルで利用できます")
     if family in NO_THINKING_FAMILIES and (reasoning_effort or int(thinking_budget)):
         raise StrataGatewayError("このモデルは思考（thinking）を持たないので、思考の既定は指定できません")
-    if family == "inkling-2-mini" and drafting not in {"auto", "off"}:
-        raise StrataGatewayError("Inkling 2 Mini の投機デコードは「自動」（内蔵の DSpark）か「使わない」です")
     wanted = {"family": family, "model": model, "port": port, "context": context,
               "model_path": model_path, "kv": kv, "vision": vision, "parallel": parallel,
               "drafting": drafting, "idle_exclude": bool(idle_exclude), "auto_start": bool(auto_start),
@@ -526,6 +531,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
             items[alias]["activated"] = True
             _write(items)
         return True, ""
+    if reason := strata_catalog.unusable(cfg["family"], cfg["model"]):
+        return False, reason
     # No --restart: another running Strata server is never silently evicted.
     # Saved preset names tie a running endpoint to this registered alias.
     args = [
@@ -534,7 +541,7 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         "--data-dir", str(data_dir().resolve() / "models" / "strata"),
         "--save-preset", "cd-" + alias, "--no-tui", "--yes", "--output", "json",
         "--kv", cfg.get("kv", "int8"), "--vision", cfg.get("vision", "on"),
-        "--parallel", str(cfg.get("parallel", 1)), "--drafting", cfg.get("drafting", "auto"),
+        "--parallel", str(cfg.get("parallel", 1)), *_drafting_args(cfg),
     ]
     if cfg.get("model_path"):
         try:
@@ -547,6 +554,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
     # any value an earlier launch saved into the preset's engine arguments.
     if cfg["family"] not in NO_THINKING_FAMILIES:
         args += ["--set", "reasoning-effort=off", "--set", "reasoning-budget-tokens=off"]
+    if cfg.get("drafting") == "off":
+        _remember_drafting_off(cfg, True)           # 起動に失敗しても、設定には書かれていることがある
     trace.mark("prepare")
     trace.watch_log()
     try:
@@ -565,6 +574,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         if alias in items:
             items[alias]["activated"] = True
             _write(items)
+    if cfg.get("drafting") != "off":
+        _remember_drafting_off(cfg, False)
     apply_thinking(alias)
     from app.models_mgmt import large_model_lifecycle
     large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
@@ -573,13 +584,46 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
     return True, ""
 
 
+def _drafting_off_path() -> Path:
+    return _path().with_name("drafting-off.json")
+
+
+def _drafting_off() -> set[str]:
+    """下書きを切って起動したことがあり、まだ戻していないモデル（系列/量子化）。"""
+    try:
+        return {str(key) for key in json.loads(_drafting_off_path().read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _remember_drafting_off(cfg: dict, off: bool) -> None:
+    known, key = _drafting_off(), f"{cfg.get('family')}/{cfg.get('model')}"
+    if cfg.get("family") in SINGLE_DRAFTER_FAMILIES and (key in known) != off:
+        _drafting_off_path().write_text(json.dumps(sorted(known ^ {key})), encoding="utf-8")
+
+
+def _drafting_args(cfg: dict) -> list[str]:
+    """下書きが 1 種類だけの系列（Muse・NemoChonk）は --drafting を見ず、--mtp on|off で使うかだけを決める。
+
+    Strata は「切」を導入済みモデルの設定（系列と量子化ごとに 1 つ）へ書き、何も言わない起動ではそのまま使う
+    （strata_cli/launch/runner.py の desc_matches・setup.py。--mtp auto も「言わない」と同じ扱い）。切って起動した
+    モデルを覚えておき、次に「自動」で起動するときは on を渡して書き直させる（登録を消した・替えた後でも戻る）。"""
+    drafting = cfg.get("drafting", "auto")
+    if cfg.get("family") not in SINGLE_DRAFTER_FAMILIES:
+        return ["--drafting", drafting]
+    if drafting == "auto" and f"{cfg['family']}/{cfg.get('model')}" not in _drafting_off():
+        return []
+    return ["--mtp", "off" if drafting == "off" else "on"]
+
+
 def thinking_defaults(cfg: dict) -> dict | None:
     """Strata's shared defaults for this registration, or None to clear them."""
     defaults: dict = {}
     effort = str(cfg.get("reasoning_effort") or "")
     if effort:
-        # Strata's /settings names the deepest level "high" (the template's xhigh).
-        defaults["reasoning_effort"] = "high" if effort == "xhigh" else effort
+        # Strata's /settings names the deepest level differently per family (high, xhigh or max).
+        family = strata_catalog.get(str(cfg.get("family")))
+        defaults["reasoning_effort"] = (family.deepest if family else "high") if effort == "xhigh" else effort
     budget = int(cfg.get("thinking_budget") or 0)
     if budget > 0:
         defaults["reasoning_budget_tokens"] = budget
@@ -608,14 +652,17 @@ def _unit_name(alias: str) -> str:
     return "control-deck-strata-" + alias
 
 
+def _host_name(alias: str) -> str:
+    """`strata launch` が切り離して残すサーバーの引数（strata_control.runtime --host <これ>）。"""
+    return "launch-cd-" + alias
+
+
 def _unit_active(alias: str) -> bool:
-    result = subprocess.run(["systemctl", "--user", "is-active", _unit_name(alias)],
-                            capture_output=True, text=True, timeout=20, check=False)
-    return result.stdout.strip() in ("active", "activating", "deactivating", "reloading")
+    return host.service_alive(_unit_name(alias), _host_name(alias))
 
 
 def _process_gone(alias: str) -> bool:
-    """Strata の稼働一覧にも user unit にも、このモデルが残っていないか。"""
+    """Strata の稼働一覧にも常駐にも、このモデルが残っていないか。"""
     _invalidate_status()
     active = any(row.get("profile") == f"launch-cd-{alias}" and str(row.get("state", "")).lower() != "stopped"
                  for row in _running())
@@ -628,8 +675,7 @@ def stop_instance(alias: str) -> tuple[bool, str]:
         return False, "Strataモデルが見つかりません"
     result = _run(["launch", "--stop", "--preset", "cd-" + alias], timeout=240)
     failed = (result.stderr or result.stdout)[-400:].strip() or "停止に失敗しました" if result.returncode else ""
-    subprocess.run(["systemctl", "--user", "stop", _unit_name(alias)],
-                   capture_output=True, timeout=40, check=False)
+    host.end_service(_unit_name(alias), _host_name(alias))
     _invalidate_status()
     if failed:
         # server_stop_failed でもプロセスが消えていれば、停止の目的（降ろす）は果たされている。
@@ -645,8 +691,7 @@ def cancel_start(alias: str) -> tuple[bool, str]:
     （launch が失敗で戻り、ロックが外れる）。そのあと通常の停止で残りを片付ける。"""
     if alias not in _read():
         return False, "Strataモデルが見つかりません"
-    subprocess.run(["systemctl", "--user", "stop", _unit_name(alias)],
-                   capture_output=True, timeout=40, check=False)
+    host.end_service(_unit_name(alias), _host_name(alias))
     _invalidate_status()
     # 起動の操作ロックが外れるのを待ってから、通常の停止で残りを片付ける。
     deadline = time.monotonic() + 60
@@ -676,11 +721,23 @@ async def health(alias: str) -> dict:
 
 
 async def ensure_ready(alias: str, *, timeout_seconds: int = 420) -> bool:
-    from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import large_model_lifecycle, model_turn
 
     if (await health(alias))["ok"]:
         large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
         return True
+    try:
+        async with model_turn.starting(large_model_lifecycle.STRATA, keep=alias) as turn:
+            turn.ready = await _bring_up(alias, timeout_seconds)
+    except model_turn.TurnRefused as exc:
+        logger.warning("%s を起動できませんでした: %s", alias, exc)
+        return False
+    return turn.ready
+
+
+async def _bring_up(alias: str, timeout_seconds: int) -> bool:
+    from app.models_mgmt import large_model_lifecycle
+
     cfg = _read().get(alias) or {}
     if cfg.get("activated") and not (await asyncio.to_thread(get_instance, alias))["loaded"]:
         # Maya-S and Strata cannot both be resident; the requested model wins.

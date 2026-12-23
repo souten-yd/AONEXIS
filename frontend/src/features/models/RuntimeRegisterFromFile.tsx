@@ -1,6 +1,6 @@
 /** 全ランタイム共通の「ファイルから登録」。
  *
- *  選べるルートは /data1tb と /data2tb だけ（commander の workdir roots を使い、
+ *  選べるルートはモデルの置き場だけ（backend が機械ごとに返す。
  *  files API の一覧でファイルを開く）。backend の inspect が realpath で再検証する。
  *  名前（alias）はファイル名から自動で作り、形式・量子化・上限はファイルから読む
  *  （GGUF のヘッダ・config.json）。細かいメタデータはエキスパートの中だけに出す。
@@ -17,7 +17,7 @@ import { invalidateRuntimeQueries } from "./runtimeSettingValues";
 
 /** ルート一覧だけは 2 つに統一した API から。一覧・作成は files API（path 検証つき）。 */
 export const MODEL_FILE_PICKER_SOURCE: FilePickerSource = {
-  rootsUrl: "/commander/workdir/roots",
+  rootsUrl: "/models/register/roots",
   listUrl: "/files/list",
   mkdirUrl: "/files/directory",
 };
@@ -176,14 +176,9 @@ export function RuntimeRegisterFromFile({
       )}
 
       {picking && <FilePicker source={MODEL_FILE_PICKER_SOURCE} mode={mode}
-        title={mode === "file" ? "モデルのファイルを選択（/data1tb・/data2tb）" : "モデルのフォルダを選択（/data1tb・/data2tb）"}
+        title={mode === "file" ? "モデルのファイルを選択" : "モデルのフォルダを選択"}
         initialPath={path || undefined}
         onSelect={(selected) => {
-          // picker のルート一覧と別に、選んだ値も 2 ルートの中に閉じる（defense in depth）。
-          if (!/^\/data(1|2)tb\//.test(selected) && selected !== "/data1tb" && selected !== "/data2tb") {
-            show("選べるのは /data1tb と /data2tb の中だけです", "error");
-            return;
-          }
           setPath(selected); setAlias(""); setAliasEdited(false); setPicking(false);
         }}
         onClose={() => setPicking(false)} />}

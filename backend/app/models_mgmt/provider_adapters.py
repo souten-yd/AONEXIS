@@ -9,7 +9,8 @@ from pathlib import Path
 
 from app.models_mgmt import display_names
 from app.models_mgmt.container_runtime import LABELS, MODULE_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, providers, splash, strata_catalog, strata_gateway
+from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, splash, strata_catalog, strata_gateway
+from app.platforms import host
 
 
 class ProviderError(RuntimeError):
@@ -87,8 +88,11 @@ def _weights_details(item_or_path) -> dict:
 
 async def _set_splash(model_id: str, running: bool) -> dict:
     try:
-        await splash.set_running(model_id, running)
-    except splash.SplashError as exc:
+        if running:
+            await splash.start(model_id, on_demand=False)
+        else:
+            await splash.set_running(model_id, False)
+    except RuntimeError as exc:                     # SplashError も含む
         raise ProviderError(str(exc)) from exc
     return {"model": model_id, "loaded": running}
 
@@ -173,7 +177,7 @@ async def list_models(provider_id: str) -> list[dict]:
             "size_bytes": model_names.file_size(item.get("model_path") or ""), "modified_at": "",
             "loaded": item["loaded"],
             "details": {
-                "runtime": "strata", "backend": "ROCm",
+                "runtime": "strata", "backend": "Metal" if host.gpu_api == "metal" else "ROCm",
                 "port": item["port"], "base_url": item["base_url"],
                 "runtime_status": item["runtime_status"],
                 "display_name": strata_name(item)[0],
@@ -320,12 +324,22 @@ async def load_model(provider_id: str, model_id: str, *,
         raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
     await _settle_other_starts(kind, model_id, on_conflict, progress)
+    try:
+        async with model_turn.starting(kind, keep=str(model_id), on_demand=False) as turn:
+            result = await _load(kind, str(model_id))
+            turn.ready = True
+    except model_turn.TurnRefused as exc:
+        raise ProviderError(str(exc)) from exc
+    return result
+
+
+async def _load(kind: str, model_id: str) -> dict:
     if kind in ("strata", *MODULE_RUNTIMES):
         # A large model takes the card: free the other large models (and, for Radiance, idle
         # llama.cpp chat models) first, so the load limit counts what will actually remain.
         from app.models_mgmt import large_model_lifecycle
         try:
-            await large_model_lifecycle.release_for(kind, keep=str(model_id))
+            await large_model_lifecycle.release_for(kind, keep=model_id)
         except RuntimeError as exc:
             raise ProviderError(str(exc)) from exc
     reservation = (kind, model_id)

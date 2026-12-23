@@ -357,7 +357,7 @@ async def environment() -> dict:
         instances = await asyncio.to_thread(strata_gateway.list_instances)
         runtimes.append({
             "id": "strata", "runtime": "strata", "backend": "",
-            "label": "Strata（ローカルLLM / R9700）",
+            "label": "Strata（ローカルLLM）",
             "available": bool(strata.available()), "installed": True,
             "selected": policy.selected_runtime == "strata",
             "running": any(item.get("loaded") for item in instances),

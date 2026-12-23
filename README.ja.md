@@ -100,7 +100,7 @@ deploy/macos/install.sh
 
 | | Linux | Mac |
 |---|---|---|
-| 手元の LLM | llama.cpp（Vulkan・ROCm）と、AMD の GPU で特大のモデルを動かすエンジン | llama.cpp（Metal）。MLX は組み込み済みで、本物のモデルではまだ試していない |
+| 手元の LLM | llama.cpp（Vulkan・ROCm）と、AMD の GPU で特大のモデルを動かすエンジン | llama.cpp と Strata（Metal）。MLX は組み込み済みで、本物のモデルではまだ試していない |
 | 動かし続ける仕組み | systemd | launchd。メニューバーのアプリも作れる |
 | ブラウザの中のリモート画面 | 使える | まだ使えない |
 | ファンの操作・GPU の調整 | 対応する機種で使える | 使えない（macOS の受け持ち） |

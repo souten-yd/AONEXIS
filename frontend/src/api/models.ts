@@ -422,6 +422,8 @@ export interface CapabilityField {
   choices?: Array<string | number>;
   /** 別の欄の値ごとの選択肢（Strata の量子化は系列ごと） */
   choices_by?: { field: string; map: Record<string, Array<string | number>> };
+  /** 別の欄の値ごとの注（Strata の画像の部品は系列ごと）。無ければ note */
+  note_by?: { field: string; map: Record<string, string> };
   /** 選択肢の表示名（無ければ値そのもの） */
   choice_labels?: Record<string, string>;
   min?: number;

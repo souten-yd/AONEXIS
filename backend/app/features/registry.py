@@ -265,7 +265,7 @@ FEATURES: dict[str, dict] = {
         "summary": "Apple シリコンの Mac で MLX 形式のモデルを動かす（mlx-vlm）。専用の環境に入れ、モデルは Models の目録から取得",
     },
     "strata": {
-        "name": "Strata（ローカルLLM Terminal / R9700）",
+        "name": "Strata（ローカルLLM Terminal）",
         "kind": "gpu-runtime",
         "executable": "strata",
         "route_gated": False,
