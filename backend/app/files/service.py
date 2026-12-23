@@ -116,12 +116,22 @@ def _database_envs(folder: Path) -> list[Path]:
         return []
 
 
+def _runtime_folders() -> list[Path]:
+    """本体が使うプログラムの置き場（checkout の隣と、決まった置き場 ~/ControlDeck/bin）。書けると、git の認証や次の起動で動く。
+
+    checkout がホームの直下にあると、隣の venv・tools は利用者の物かもしれないので、PATH に入る bin だけにする。"""
+    beside = REPO_ROOT.parent
+    return [Path.home() / "ControlDeck" / "bin", *(beside / name for name in (("bin",) if beside == Path.home() else ("bin", "venv", "tools")))]
+
+
 def _own_deny_roots(*, write: bool = False) -> list[Path]:
     """Files だけの拒否の場所。_deny_roots に、動いている本体の秘密を足す（箱に見せる場所の検査は _deny_roots を使う）。"""
     roots = [REPO_ROOT / "backups"]             # バックアップは DB と鍵を含む
     config = config_path()
     for folder in {REPO_ROOT / "config", *([config.parent] if config is not None else [])}:
         roots += [folder / "database.env", *_database_envs(folder)]             # DB の合言葉。まだ無くても、作らせない
+    if write:
+        roots += _runtime_folders()
     if write and config is not None:
         roots.append(config)                    # 書けると、許可ルートそのものを広げられる
     return [*_deny_roots(write=write), *roots, *(normalize(str(root)) for root in roots)]

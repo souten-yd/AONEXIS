@@ -92,3 +92,48 @@ def test_ordinary_files_still_work(home):
     service.write_text(str(home / "docs" / "a.txt"), "hello")
     assert service.read_text(str(home / "docs" / "a.txt")) == "hello"
     assert service.rename(str(home / "docs" / "a.txt"), "b.txt").endswith("b.txt")
+
+
+def test_programs_beside_the_checkout_are_write_only_denied(home, monkeypatch):
+    """本体が使うプログラム（checkout の隣の bin・venv・tools）は、読めるが書けない。git の守りが信用する gh がここにある（2026-12-23 の再評価）。"""
+    monkeypatch.setattr(service, "REPO_ROOT", home / "deck" / "app")
+    for name in ("bin/gh", "venv/bin/python", "tools/node/bin/node"):
+        place = home / "deck" / name
+        place.parent.mkdir(parents=True)
+        place.write_text("real")
+        assert service.read_text(str(place)) == "real"
+        for act in (lambda p=place: service.write_text(str(p), "evil"), lambda p=place: service.delete(str(p)),
+                    lambda p=place: service.rename(str(p.parent), "aside"), lambda p=place: service.write_text(str(p.parent / "new"), "evil")):
+            with pytest.raises(service.FileAccessError):
+                act()
+        assert place.read_text() == "real"
+    with pytest.raises(service.FileAccessError):
+        service.rename(str(home / "deck"), "aside")              # 上のフォルダごと動かす
+    (home / "deck" / "notes").mkdir()
+    service.write_text(str(home / "deck" / "notes" / "a.txt"), "ok")
+
+
+def test_a_checkout_in_the_home_folder_leaves_the_users_folders_writable(home, monkeypatch):
+    """checkout がホームの直下なら、隣の venv・tools は利用者の物かもしれないので断らない。bin だけ断る。"""
+    monkeypatch.setattr(service, "REPO_ROOT", home / "app")
+    for name in ("tools", "venv", "bin"):
+        (home / name).mkdir()
+    service.write_text(str(home / "tools" / "mine.sh"), "ok")
+    service.write_text(str(home / "venv" / "mine.txt"), "ok")
+    with pytest.raises(service.FileAccessError):
+        service.write_text(str(home / "bin" / "gh"), "evil")
+
+
+def test_every_place_trusted_for_gh_cannot_be_written(home, monkeypatch):
+    """git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。"""
+    from app.security import git_guard
+
+    monkeypatch.setenv("HOME", str(home))
+    for module in (service, git_guard):
+        monkeypatch.setattr(module, "REPO_ROOT", home / "deck" / "app")
+    monkeypatch.setattr(git_guard.shutil, "which", lambda name: None)
+    trusted = [path for path in git_guard._github_cli() if path.startswith(str(home))]
+    assert len(trusted) == 3
+    for path in trusted:
+        with pytest.raises(service.FileAccessError):
+            service.write_text(path, "evil")
