@@ -225,5 +225,5 @@ def test_a_commit_that_fails_is_not_no_change(team, monkeypatch):
     lock.write_text("")
     with pytest.raises(team_git.GitError, match="index.lock"):
         team_git.commit_all(team.one, "x")
-    with pytest.raises(team_git.GitError, match="index.lock"):
+    with pytest.raises(team_git.GitError, match="index.lock|stash failed"):      # git 2.43（Ubuntu 24.04）は後ろの文だけを出す
         team_git.start_conflict_merge(team.one, team.branch2)
