@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-23 [共通] 入口と伝達ルートの整理・安全の点検・README の全面改訂（feat/routes-safety-readme）
+
+利用者「ルートの適正化と、安全確認を徹底し、readmeを全改訂して。ワクワクさせて」。
+- **ルート**: 全入口を機械で数え、呼び手の無い 21 本を消した（1079 → 1058。重複・隠れた道は 0）。資料の取り込み、Radiance / Sly-Radiance の入口、手元か外かの判定（`caller_tier`）、検査つきのダウンロード（`web_collector/download`）、鍵の読み書き（`keystore`）を 1 つずつに寄せ、`route-verify` の既知の不合格は 5 → 0。呼び手の無い入口は `test_route_callers.py` の台帳（理由つき）で増えないようにした。詳しくは `docs/route-consolidation.md` 9 節。
+- **安全**: HTTP・WebSocket の入口、外への通信、ファイル操作、秘密の扱い、Mac の部品を点検した。認証の付け忘れは無かった。直した物: Workflow の git ノードの引数の検査、Files でデータの置き場を含むルートの扱い、同じ機械からの要求の判定、会話の添付の持ち主の確認、ニュースの小さなモデルの取得、バックアップの権限、登録アプリの Cookie。同じ種類の漏れは試験が全数で見る（`test_every_entry_is_guarded.py` など）。
+- **使い方の変化**: ホームを許可ルートにしていても、Files で data の中は成果物とモデルの置き場だけを開ける。中継（Tailscale Serve など）越しの LLM ゲートウェイには API キーが要る。
+- **README**: 英語と日本語の 2 つにし、場面で読ませる形へ書き直した。画面の写真も撮り直し（中身は作り物）。運用の細かい話は `docs/setup-and-operations.md`・`features-overview.md`・`motherboard-sensors.md` へ移した。前の README の誤り（更新は署名つき、`feature install opencode` など）を直した。
+- 小さい直し: `./deck.sh feature` の既定の id を `opencode-v2` に、設定の見本のセッション期限をコードと同じ 30 日に（既にある設定は変えない）、ロゴの読み上げの名前を AONEXIS に。
+- 未確認・残り: 本体の更新は発行者の署名を確かめていない（`docs/security-model.md`）。依存の既知の脆弱性の照合。
+
 ## 2026-12-23 [共通][Linux][Mac] 機種に合わない試験を理由つきのスキップにする（test/skip-by-machine）
 
 - 利用者「失敗は機種ごとに無効な試験はスキップするようにしてほしい」。目印の部品 `backend/tests/machine.py`（`linux_only`・`mac_only`・`needs`）を足し、決まりを AGENTS.md に書いた。製品の動きは変えていない。
@@ -2168,7 +2178,7 @@ B --> C["ゲート制御"]
 - Claude: `.claude.json`（既定は ~/.claude.json、名前付きは CLAUDE_CONFIG_DIR の中）の oauthAccount.emailAddress（ログインのメール。鍵ではない）。Codex: メールは鍵のファイル（auth.json）にしか無いので読まず、`codex login status` の方法（「ChatGPT でログイン」など）だけ。5 分覚える。
 - 確かめたこと: 試験（Claude のメール・Codex の方法）、実機で両方を読めた、E2E。
 ## 2026-11-27 Nexarch の作業フォルダのルートを /data1tb・/data2tb だけに
-- 利用者「作業フォルダのルートは /data1tb, /data2tb として他は不要」: コンソールを開くときの「作業フォルダを選択」が files の許可ルート（/home/souten など）を全部出していたので、Nexarch 専用のルートに替えた。files.allowed_roots は変えない（Files 画面などは今まで通り）。
+- 利用者「作業フォルダのルートは /data1tb, /data2tb として他は不要」: コンソールを開くときの「作業フォルダを選択」が files の許可ルート（~ など）を全部出していたので、Nexarch 専用のルートに替えた。files.allowed_roots は変えない（Files 画面などは今まで通り）。
 - 設定 `commander.workdir_roots`（既定 /data1tb・/data2tb）。`app/commander/workdir.py` がルート一覧（実在のものだけ）・フォルダ一覧（ディレクトリだけ、隠しは印）・フォルダ作成を持つ。どれも realpath で実体を解決してからルートの中か確かめる（シンボリックリンクで外へ出られない）。files の拒否の場所（~/.ssh・DB・secret.key など）と ControlDeck の data_dir の中は、一覧に出さず作らせない。
 - API: `GET /commander/workdir/roots`・`GET /commander/workdir/list?path=`・`POST /commander/workdir/directory`（監査 commander.workdir.mkdir）。権限は terminal.use。コンソールを開くときの検証も同じルートに替えた。OpenCode はプロジェクトのパスを files.resolve で検証するため、files の許可ルートの外なら 400「OpenCode は files の許可ルートの中の作業フォルダだけ使えます」。
 - FilePicker に任意の `source`（rootsUrl・listUrl・mkdirUrl）を足し、既定は files API のまま。Nexarch の「コンソールを開く」だけ新しい API を使う。試験: backend/tests/test_commander_workdir.py（8 件）、E2E のモックを新 API へ。
@@ -4571,7 +4581,7 @@ slot idle/容量availableでも進まなかった。MediaForge側ではgateway�
 ## Files: 置き場プリセットと Add-on ライブラリ（2026-09-18）
 
 ファイルマネージャーの置き場選択に、許可ルートを全部並べるのをやめた。携帯では
-`/home/souten`・`/data1tb/LLM`・リポジトリ本体・`data/models` まで毎回選択肢に出て読めない。
+`~`・`/data1tb/LLM`・リポジトリ本体・`data/models` まで毎回選択肢に出て読めない。
 普段開く置き場だけを出し、MediaForge と SonicForge の生成物へ直接入れるようにした。
 
 - `app/files/service.py` に `presets()` を追加。CodeDEV（`config.codedev_dir()`）と、
@@ -6608,9 +6618,9 @@ clean profileでControlDeck起動後初回のcoldを3件実測し、cold p90 6.2
   3. backendと明示的なpresentation handshake／PTY出力sequence境界を設け、その応答によるPTY writeとDOM／buffer行一致完了後だけLIVE化・overlay解除する。90〜600msの固定idle待ちへ戻さない。
   4. 初回接続、大量履歴再接続、隔離serviceでのserver reloadの3timelineを可視signature 1種類で通す。本文swipe、右端bar、補助keyの合格試験も同時回帰する。
 - E2E安全境界:
-  - 旧テストは閉じたtest sessionではなく一覧の`.last()`へ再接続し、afterEachが「現在選択中session」を削除していた。このためE2E userがsouten所有の`cdc502ad`と`a2302ae9`を誤削除したことを監査logで確認済み（tmux session自体は復元不能）。
+  - 旧テストは閉じたtest sessionではなく一覧の`.last()`へ再接続し、afterEachが「現在選択中session」を削除していた。このためE2E userが利用者の`cdc502ad`と`a2302ae9`を誤削除したことを監査logで確認済み（tmux session自体は復元不能）。
   - 修正後は作成前後のsession ID差分を確認して`ownedSessions`へ記録し、接続・削除をそのIDだけにfail-closedで限定した。server reload試験は`CONTROL_DECK_E2E_ALLOW_SERVICE_RELOAD=1`かつ非E2E session 0件でなければskipする。
-  - 停止時のユーザーsessionは`490b7fd0`（`/home/souten/PEDS`, node）と`502a6ad9`（`/home/souten/ControlDeck`, node）の2件。最新の安全化後E2E前後で同じ2IDが保持され、test session残留なしを確認した。これらを検証cleanupで削除しない。`502a6ad9`の履歴には旧テスト識別文字列が混入している。
+  - 停止時のユーザーsessionは`490b7fd0`（`~/PEDS`, node）と`502a6ad9`（`~/ControlDeck`, node）の2件。最新の安全化後E2E前後で同じ2IDが保持され、test session残留なしを確認した。これらを検証cleanupで削除しない。`502a6ad9`の履歴には旧テスト識別文字列が混入している。
 - 現在の検証証拠: frontend production build成功、Playwright test list 24件読込成功、Terminal backend unit 19件成功。実機focused E2Eは補助key／本文swipe／右端barが成功、初回接続／大量履歴再接続が失敗。serviceは2026-07-20 18:10 JST反映版でactive。
 
 ## Terminal replay／mobile clipboard UX（旧記録・上のcheckpointで更新）
