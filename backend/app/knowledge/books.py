@@ -8,9 +8,7 @@
 """
 from __future__ import annotations
 
-import re
-
-from app.knowledge import intake, search_index, store
+from app.knowledge import documents, intake, search_index, store
 
 COLLECTION = "books"
 
@@ -35,10 +33,9 @@ def rename(ref: str, title: str) -> dict[str, str]:
     title = title.strip()
     if not title or len(title) > BOOK_TITLE_MAX or any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in title):
         raise store.KnowledgeError("名前は1〜500文字の1行で入力してください")
-    if not re.fullmatch(r"general:[0-9]{1,19}", ref):
+    shard, doc_id = documents.parse_ref(ref, "変更できる本がありません")
+    if shard != "general":
         raise store.KnowledgeError("変更できる本がありません")
-    shard, _, number = ref.partition(":")
-    doc_id = int(number)
     if store.set_book_title(shard, doc_id, title):
         search_index.after_write(shard)
     return {"ref": f"{shard}:{doc_id}", "title": title}

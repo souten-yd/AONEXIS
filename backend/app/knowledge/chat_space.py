@@ -3,7 +3,9 @@
 ナレッジは全員で共有する作りだが、会話の添付だけは会話の持ち主の物。一覧は題名を伏せ、横断の検索は会話の置き場を
 初めから外している。残る道は、置き場の名前や文書の参照（``general:12``）を要求に直に書く事なので、入口の手前で見る。
 
-- 見る所は、パス・クエリ・本文（JSON）の一番上の値。入口ごとに書くと足し忘れるので、router に 1 回だけ付ける。
+- 見る所は、パス・クエリ・本文（JSON とフォーム。入れ子の中も）の値。入口ごとに書くと足し忘れるので、router に 1 回だけ付ける。
+- 参照の綴りは documents.parse_ref が読める物だけ（読めない綴りは、入口の側も断る）。抽出とリンクの参照は、元の文書に直して見る。
+- WebSocket は通らない（Request を取る依存は WebSocket を開けなくする）。会話の置き場を受ける WebSocket を足すときは foreign を呼ぶ。
 - 他の人の会話なら 404（在るかどうかも教えない）。持ち主の無い会話と、もう消えた会話の置き場は今までどおり。
 - 置き場を消す操作（DELETE /collections/{name} と、その前の件数の確認）は、管理者の片付けのために通す。中身は返らない。
 """
@@ -14,20 +16,36 @@ import json
 from collections.abc import Iterable
 
 from fastapi import Depends, HTTPException, Request
+from python_multipart.exceptions import FormParserError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.knowledge import collection_groups, store
+from app.knowledge import collection_groups, documents, store
 from app.models import Conversation, User
 from app.security.deps import get_current_user, user_permissions
 
 _CLEANUP = {("DELETE", "/collections/{name}"), ("GET", "/collections/{name}/delete-preview")}
+_ESSENCE_KEYS = {"essence_ref", "target_essence_ref"}
+_LINK_KEYS = {"link_ref"}
 
 
-def _strings(value: object) -> Iterable[str]:
-    for item in value if isinstance(value, (list, tuple)) else (value,):
+def _values(key: str, value: object) -> Iterable[tuple[str, str]]:
+    """要求の中の文字の値を、入れ子の中まで (名前, 値) で返す。"""
+    todo = [(key, value)]
+    while todo:
+        name, item = todo.pop()
         if isinstance(item, str):
-            yield from (part.strip() for part in item.split(",")) if len(item) < 2000 else ()
+            yield name, item
+        elif isinstance(item, dict):
+            todo.extend((str(inner), one) for inner, one in item.items())
+            todo.extend((name, str(inner)) for inner in item)
+        elif isinstance(item, (list, tuple)):
+            todo.extend((name, one) for one in item)
+
+
+def _parts(text: str) -> Iterable[str]:
+    """「a,b」のように並べて書く値も分けて見る。"""
+    return (part.strip() for part in text.split(","))
 
 
 def _collections_of(refs: set[tuple[str, int]]) -> set[str]:
@@ -66,11 +84,13 @@ def foreign(db: Session, user: User, values: Iterable[str]) -> bool:
     names: set[str] = set()
     refs: set[tuple[str, int]] = set()
     for value in values:
-        shard, _, number = value.partition(":")
-        if shard in store.SHARDS and number.isascii() and number.isdigit() and len(number) < 19:
-            refs.add((shard, int(number)))
-        elif collection_groups.conversation_id_of(value):
+        if collection_groups.conversation_id_of(value):
             names.add(value)
+            continue
+        try:
+            refs.add(documents.parse_ref(value))
+        except store.KnowledgeError:
+            continue
     if refs:
         names |= _collections_of(refs)
     ids = [name[len("chat-"):] for name in names]
@@ -83,26 +103,69 @@ def foreign(db: Session, user: User, values: Iterable[str]) -> bool:
 
 def visible(db: Session, user: User, items: list[dict]) -> list[dict]:
     """ごみ箱の一覧から、他の人の会話の添付を除く。"""
-    spaces = {name for item in items for name in _strings([item.get("from"), item.get("collection")])
-              if collection_groups.conversation_id_of(name)}
+    spaces = {name for item in items for name in (item.get("from"), item.get("collection"))
+              if isinstance(name, str) and collection_groups.conversation_id_of(name)}
     hidden = {name for name in spaces if foreign(db, user, [name])}
     return [item for item in items if item.get("from") not in hidden and item.get("collection") not in hidden]
 
 
-async def guard(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
-    values = [*request.path_params.values(), *request.query_params.values()]
-    if request.method not in ("GET", "HEAD") and "json" in request.headers.get("content-type", "application/json"):
+def _documents_of(key: str, value: str) -> Iterable[str]:
+    """抽出・リンクの参照が指す、元の文書の参照。番号は文書とは別に振られるので、そのまま文書の番号としては見ない。"""
+    from app.knowledge import essence, links
+
+    try:
+        if key in _ESSENCE_KEYS:
+            shard, number = essence.parse_essence_ref(value)
+            table, columns, connect = "knowledge_essences", ("doc_id",), essence.connect
+        else:
+            shard, number = links.parse_link_ref(value)
+            table, columns, connect = "knowledge_links", ("source_doc_ref", "target_doc_ref"), links.connect
+    except store.KnowledgeError:
+        return []
+    if not store.shard_path(shard).exists():
+        return []
+    conn = connect(shard)
+    try:
+        row = conn.execute(f"SELECT {', '.join(columns)} FROM {table} WHERE id=?", (number,)).fetchone()
+    finally:
+        conn.close()
+    return [] if row is None else [f"{shard}:{row[0]}"] if table == "knowledge_essences" else [str(row[0]), str(row[1])]
+
+
+def _denied(db: Session, user: User, values: list[tuple[str, str]]) -> bool:
+    wanted: set[str] = set()
+    for key, value in values:
+        if key in _ESSENCE_KEYS | _LINK_KEYS:
+            wanted.update(_documents_of(key, value))
+        else:
+            wanted.update(_parts(value))
+    wanted.discard("")
+    return bool(wanted) and foreign(db, user, wanted)
+
+
+async def _body(request: Request) -> object:
+    """本文の値。種類の書き方（Content-Type）では選ばない。入口の側が JSON として読める物は、ここでも読む。"""
+    kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if kind in ("multipart/form-data", "application/x-www-form-urlencoded"):
         try:
-            body = json.loads(await request.body() or b"null")
-        except (ValueError, UnicodeDecodeError):
-            body = None                     # 形の誤りは入口の検証が 422 で断る
-        if isinstance(body, dict):
-            values.extend(body.values())
-    wanted = {text for value in values for text in _strings(value) if text}
-    if not wanted:
+            form = await request.form()                     # 読んだ物は、入口の側でも使い回される
+        except FormParserError as exc:
+            raise HTTPException(status_code=400, detail="フォームを読めません") from exc
+        return [{key: value} for key, value in form.multi_items() if isinstance(value, str)]
+    try:
+        return json.loads(await request.body() or b"null")
+    except (ValueError, RecursionError):
+        return None                                         # 形の誤りは入口の検証が 422 で断る
+
+
+async def guard(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
+    values = [pair for key, value in [*request.path_params.items(), *request.query_params.multi_items()] for pair in _values(key, value)]
+    if request.method not in ("GET", "HEAD"):
+        values.extend(_values("", await _body(request)))
+    if not values:
         return
     path = getattr(request.scope.get("route"), "path", "")
     if any(request.method == method and path.endswith(tail) for method, tail in _CLEANUP) and "settings.manage" in user_permissions(user):
         return
-    if await asyncio.to_thread(foreign, db, user, wanted):
+    if await asyncio.to_thread(_denied, db, user, values):
         raise HTTPException(status_code=404, detail="見つかりません")

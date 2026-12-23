@@ -285,8 +285,13 @@ def add_ref(case_id: int, *, ref: str = "", doc_ref: str = "", category: str = "
 
 
 def _valid_doc_ref(doc_ref: str) -> bool:
-    shard, _, number = doc_ref.partition(":")
-    return shard in kstore.SHARDS and number.isdigit()
+    from app.knowledge import documents
+
+    try:
+        documents.parse_ref(doc_ref)
+    except kstore.KnowledgeError:
+        return False
+    return True
 
 
 def delete_ref(case_id: int, ref_id: int) -> dict:
