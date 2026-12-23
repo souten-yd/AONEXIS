@@ -300,7 +300,9 @@ export default function ModelsPage() {
   const { data: models, isLoading } = useQuery({
     queryKey: ["models", "local"],
     queryFn: async (): Promise<Model[]> => {
-      const fetched = await Promise.all((["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const).map(async (runtime) => {
+      const present = (["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const)
+        .filter((runtime) => runtime === "llama.cpp" || runtimeEnv?.runtimes.some((item) => item.runtime === runtime));   // 入っていないエンジンには聞かない
+      const fetched = await Promise.all(present.map(async (runtime) => {
         try {
           const common = await api<Array<{ id: string; name: string; size_bytes: number; loaded: boolean | null; details: Record<string, unknown> }>>(
             `/models/providers/${runtime}/models`);
@@ -950,7 +952,7 @@ interface LlamaInstanceConfig {
   draft_max: number;
   draft_min: number;
   draft_p_min: number;
-  /** draft-simple / eagle3 / dflash / dspark で必要なドラフトGGUF。 */
+  /** draft-simple / eagle3 / dflash / dflash2 / dspark で必要なドラフトGGUF。 */
   spec_draft_model_path: string;
   /** ドラフトをVRAMへ載せる層数。-1 は auto。 */
   spec_draft_ngl: number;
@@ -989,6 +991,7 @@ const SPEC_TYPE_LABEL: Record<string, string> = {
   none: "無効（互換性優先）",
   "draft-mtp": "MTP — 対応GGUFのみ・追加モデル不要",
   "draft-dflash": "DFlash — 専用ドラフトGGUFが必要",
+  "draft-dflash2": "DFlash-2 — 専用ドラフトGGUFが必要（Muse Glimmer 1.5 など）",
   "draft-dspark": "DSpark — 専用ドラフトGGUFが必要",
   "draft-eagle3": "EAGLE-3 — 専用ドラフトGGUFが必要",
   "draft-simple": "Draft simple — 小さめの同系GGUFが必要",
@@ -1118,6 +1121,15 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.status]);
 
+  // Mac 用がまだ無い版があるので、「導入」を出す前に最新の版の配布物を確かめる（確かめられないときはボタンを残す）
+  const wantsMetal = !!st && st.selectable_backends.includes("metal") && !st.installed_backends.includes("metal");
+  const { data: release, isLoading: checkingRelease } = useQuery({
+    queryKey: ["llama-assets"],
+    queryFn: () => api<{ assets: { backend: string }[] }>("/models/llama/assets"),
+    enabled: wantsMetal, staleTime: 5 * 60_000, retry: false,
+  });
+  const noMacBuild = wantsMetal && !!release && !release.assets.some((asset) => asset.backend === "metal");
+
   const install = async (backend: string) => {
     try {
       const r = await api<{ job_id: string }>("/models/llama/install-jobs", { method: "POST", json: { backend } });
@@ -1126,7 +1138,8 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
   };
   if (!st) return <p className="text-xs text-zinc-400">読み込み中...</p>;
   // Vulkan は導入先として出さない（ROCm に統一）。導入済みなら一覧には残る。
-  const missing = st.selectable_backends.filter((backend) => backend !== "vulkan" && !st.installed_backends.includes(backend));
+  const missing = st.selectable_backends.filter((backend) => backend !== "vulkan" && !st.installed_backends.includes(backend)
+    && !(backend === "metal" && (checkingRelease || noMacBuild)));
 
   return (
     <div className="space-y-3">
@@ -1141,6 +1154,7 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
           <span className="text-xs text-zinc-400">未導入</span>
         )}
       </div>
+      {noMacBuild && <p data-testid="llama-no-mac-build" className="text-xs text-zinc-500">llama.cpp の最新の版に Mac 用はまだありません。</p>}
       {missing.length > 0 && <details className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
         <summary className="cursor-pointer text-xs font-medium text-zinc-500">別backendを追加導入</summary>
         <div className="mt-2 flex flex-wrap gap-2">

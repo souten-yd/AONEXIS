@@ -28,5 +28,27 @@ def test_linux_and_unknown_hosts_leave_path_alone():
 
 def test_install_hint_matches_the_os():
     assert MacPlatform().install_command("tmux") == "brew install tmux"
-    assert MacPlatform().install_command("guacd") == "brew install guacamole-server"
+    assert MacPlatform().install_command("guacd") == ""      # Homebrew に無い。動かない命令を案内しない
     assert LinuxPlatform().install_command("tmux") == "sudo apt install tmux"
+
+
+def test_the_installed_node_is_used_when_homebrew_has_none(tmp_path, monkeypatch):
+    """目的: Homebrew の Node.js が無い Mac でも、OpenCode や AI の CLI を導入できること。
+    根拠: install.sh が画面のビルド用に導入先へ Node.js を置くのに、常駐の PATH に無く「Node.js が必要です」と出ていた。
+    対象: file:backend/app/platforms/macos.py（extend_path）
+    評価: 新しい版の Node.js が最後に足され、npm の置き場は導入先の中。Homebrew などの npm があれば足さない。Linux は変わらない。"""
+    monkeypatch.setattr(MacPlatform, "tool_dirs", ())
+    for version in ("node-v9.1.0", "node-v26.15.1"):
+        (tmp_path / "tools" / version / "bin").mkdir(parents=True)
+        npm = tmp_path / "tools" / version / "bin" / "npm"
+        npm.write_text("#!/bin/sh\n")
+        npm.chmod(0o755)
+    shared, node = tmp_path / "tools/npm-global/bin", tmp_path / "tools/node-v26.15.1/bin"
+    env = {"PATH": "/nowhere", "CONTROL_DECK_ROOT": str(tmp_path)}
+    assert MacPlatform().extend_path(env) == [str(shared), str(node)]
+    assert env["PATH"] == f"/nowhere:{shared}:{node}" and env["npm_config_prefix"] == str(shared.parent)
+    assert env["npm_config_cache"] == str(tmp_path / "cache/npm")
+    brew = {"PATH": f"/nowhere:{tmp_path}/tools/node-v9.1.0/bin", "CONTROL_DECK_ROOT": str(tmp_path)}
+    assert MacPlatform().extend_path(brew) == [] and "npm_config_prefix" not in brew
+    linux = {"PATH": "/nowhere", "CONTROL_DECK_ROOT": str(tmp_path)}
+    assert LinuxPlatform().extend_path(linux) == [] and linux["PATH"] == "/nowhere"

@@ -5,6 +5,7 @@ import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/mot
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
 import { api } from "../api/client";
+import { useIsMac } from "../api/hooks";
 import { writeClipboard } from "../lib/clipboard";
 import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHistoryMinutes } from "../lib/homeHistory";
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
@@ -136,7 +137,8 @@ function SettingsLayout() {
   const location = useLocation();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can));
+  const mac = useIsMac();
+  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && !(mac && def.id === "gpu"));   // Mac には調整できる GPU・ファンが無い
   // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
   // 2026-12-20: 拡張機能・スキルは「機能と拡張」の中の面になった。前の ?tab=… もその面を開く。
   const oldTab = section === "features" ? searchParams.get("tab") : null;
@@ -343,6 +345,7 @@ function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit
 function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
+  const mac = useIsMac();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
     case "companion": return <CompanionSettings />;
@@ -359,7 +362,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
       <RelatedLinks items={[
         { label: "GPU をアドオンへ譲る・モデルの自動停止", where: "Models › LLM 共通設定", to: "/models?settings=1" },
-        ...(can("settings.manage") || can("workflows.edit") ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
+        ...(!mac && (can("settings.manage") || can("workflows.edit")) ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
       ]} />
     </>;
     case "extensions": return <ExtensionsSection />;
@@ -421,8 +424,9 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "guard": return <GuardSettings />;
 
     // GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリの 2 つの面（2026-11-29）。
-    case "gpu": return <GpuSettings />;
-    case "hardware": return <>
+    case "gpu":
+    case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
+      return id === "gpu" ? <GpuSettings /> : <>
       <FanControlSettings />
       {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
       <CpuFanSettings />
@@ -842,7 +846,7 @@ const STEP_LABELS: Record<string, string> = {
   fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
 };
 
-interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[] }
+interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string }
 
 /** 正式 Release は、使われていない時間に自動で適用する（L1、docs/POLICY-autonomous-development.md）。
  * 手動の「本体を更新」も残す。自動で適用した結果は通知先へ届き、履歴（UpdateHistoryList）と次に開いた画面の知らせにも出る。 */
@@ -922,7 +926,9 @@ function ControlDeckUpdateSection() {
           )}
           {auto.data.enabled && (
             <p className="text-[11px] text-zinc-500" data-auto-update-wait>
-              {auto.data.force
+              {auto.data.gave_up && auto.data.gave_up === data?.remote_sha
+                ? `${versionName(data.release_tag, data.remote_sha)} は続けて失敗したため、自動では更新しません。次の Release から再開します。「本体を更新」で今すぐ試せます`
+                : auto.data.force
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認し、見つけたらすぐ適用します`
                 : !data?.update_available
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認します。見つけたら、使われていない状態が ${auto.data.idle_minutes} 分続いた時点で適用します`
@@ -1034,6 +1040,8 @@ interface AddonState {
   runtime?: GpuRuntimeDetail;
   /** OS のパッケージ（sudo が要る）。足りないものだけのコマンドをコピーさせる。ボタンで sudo は実行しない。 */
   install_command?: string; missing_packages?: string[];
+  /** この OS では導入・更新できない理由（Mac だけ）。あれば導入・更新のボタンと「更新あり」を出さない。 */
+  host_note?: string;
   /** Android SDK（コマンドライン）。入っているもの・目録の選択肢・ライセンスの案内。 */
   android_sdk?: AndroidSdkDetail;
   /** Lean 4（形式検証）。入っている版・大きさ・箱（podman）の有無。 */
@@ -1185,6 +1193,8 @@ interface ReleaseStatus {
   update_available: boolean;
   published_at: string;
   error: string;
+  /** 失敗ではない案内（最新の版に、この OS 用がまだ無い）。 */
+  note?: string;
 }
 
 /** pip・npm で入れる機能（PyPI / npm の最新版と比べて「更新あり」を出せる）。 */
@@ -1194,7 +1204,9 @@ const BULK_KINDS: AddonState["kind"][] = [...PACKAGE_KINDS, "managed-script", "p
 
 /** GPUランタイム・pip・npm の機能の更新有無。GitHub・PyPI・npm を見るので一覧とは別クエリ・低頻度にする。 */
 function useReleaseStatus(addons: AddonState[] | undefined) {
-  const runtimes = (addons ?? []).filter((item) => item.installed
+  // Mac の llama.cpp は、Mac 用がまだ無い版があるので、導入の前にも確かめる
+  const runtimes = (addons ?? []).filter((item) => !item.host_note
+    && (item.installed || (item.runtime?.selectable_backends ?? []).includes("metal"))
     && (item.kind === "gpu-runtime" || (item.managed && PACKAGE_KINDS.includes(item.kind))));
   return useQuery({
     queryKey: ["feature-release-status", runtimes.map((item) => item.id).join(",")],
@@ -1425,6 +1437,7 @@ function GpuRuntimeDetails({ addon, release }: {
         </p>
       )}
       {release?.error && <p className="text-[10px] text-zinc-400">更新確認: {release.error}</p>}
+      {release?.note && <p className="text-[10px] text-zinc-400">{release.latest_tag}: {release.note}</p>}
     </div>
   );
 }
@@ -1678,8 +1691,11 @@ function AddonsSection() {
   const busy = jobId !== null || reloading;
   const requiresName = (addon: AddonState) => (addons ?? []).find((a) => a.id === addon.requires)?.name ?? addon.requires;
   const mine = (addon: AddonState) => jobId !== null && jobAddon === addon.id;
+  /** 導入・更新できない理由。札の本文の下に出す（未導入の llama.cpp は、最新の版に Mac 用があるかも見る）。 */
+  const hostNote = (addon: AddonState) => addon.host_note || (!addon.installed ? releases?.[addon.id]?.note : undefined);
   const statusLine = (addon: AddonState) =>
-    addon.installed && addon.error ? `修復が必要: ${addon.error}`
+    addon.host_note && !addon.available ? addon.summary
+      : addon.installed && addon.error ? `修復が必要: ${addon.error}`
       : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
       : addon.kind === "release-bundle" && addon.installed && addon.requested_enabled ? "導入済み — サービスの復旧が必要です"
@@ -1689,6 +1705,8 @@ function AddonsSection() {
       : addon.kind === "pip" || addon.kind === "python-lib" ? "python3が見つかりません" : "npmが見つかりません。Node.jsの導入が必要です";
   /** その時に必要な操作だけを1つ前に出す。残りは「詳細」に入れる。 */
   const primary = (addon: AddonState) => {
+    // 導入・更新できないものは理由だけを出す（入っている物の有効化は残す）
+    if (hostNote(addon) && !(addon.available && addon.installed && addon.route_gated && !addon.enabled)) return null;
     if (addon.kind === "system-packages") {
       // sudo が要るのでボタンでは入れられない。足りないものだけのコマンドをコピーさせる
       return addon.installed || !addon.install_command ? null : (
@@ -1738,9 +1756,9 @@ function AddonsSection() {
   };
   // 用途で分ける（導入の仕組みではなく、利用者から見た使い道）。各分類の中は
   // 利用中 → 導入済み（無効）→ 導入できる、の順。OpenCode 本体は拡張より先に置く。
-  const rank = (a: AddonState) => (a.id === "opencode-v2" ? -1 : a.enabled ? 0 : a.installed ? 1 : 2);
+  const rank = (a: AddonState) => (a.id === "opencode-v2" ? -1 : a.enabled ? 0 : a.installed ? 1 : a.host_note ? 3 : 2);
   const cards = (addons ?? []).filter((a) => !a.parent);
-  const childrenOf = (addon: AddonState) => (addons ?? []).filter((child) => child.parent === addon.id);
+  const childrenOf = (addon: AddonState) => (addons ?? []).filter((child) => child.parent === addon.id && (!child.host_note || child.installed));
   /** 札の状態: 要対応（修復・復旧・初期設定）／利用中／切（導入済み）／未導入。派生（Sly-Radiance）の不調は親の札に出す。 */
   const attention = (a: AddonState) => featureBroken(a) || pendingSetup(a) || childrenOf(a).some(featureBroken);
   const hasUpdateFor = (a: AddonState) => !!releases?.[a.id]?.update_available || childrenOf(a).some((c) => !!releases?.[c.id]?.update_available);
@@ -1872,6 +1890,7 @@ function AddonsSection() {
                           {addon.error && !addon.installed && <span className="text-red-600 dark:text-red-400"> · {addon.error}</span>}
                           {addon.requires_installed === false && ` · 先に ${requiresName(addon)} の導入が必要です`}
                         </p>
+                        {hostNote(addon) && <p data-testid="feature-host-note" className="mt-0.5 text-xs text-zinc-500">{hostNote(addon)}</p>}
                       </div>
                       <div className="shrink-0">{primary(addon)}</div>
                     </div>
@@ -1912,7 +1931,7 @@ function AddonsSection() {
                         )}
                       </div>
                     ))}
-                    {addon.kind === "lean-toolchain" && addon.lean_toolchain && (
+                    {addon.kind === "lean-toolchain" && addon.lean_toolchain && !addon.host_note && (
                       <p data-testid="lean-toolchain-info" className="mt-2 break-all rounded-lg bg-zinc-50 p-3 text-xs text-zinc-600 dark:bg-zinc-800/50 dark:text-zinc-300">
                         {addon.lean_toolchain.installed
                           ? `入っている版: Lean ${addon.lean_toolchain.version}（${(addon.lean_toolchain.size_bytes / 1024 ** 3).toFixed(1)}GB）`
@@ -1920,15 +1939,15 @@ function AddonsSection() {
                         <span className="block font-mono text-[11px] text-zinc-400">{addon.lean_toolchain.root}</span>
                       </p>
                     )}
-                    {addon.kind === "android-sdk" && addon.android_sdk && (
+                    {addon.kind === "android-sdk" && addon.android_sdk && !addon.host_note && (
                       <AndroidSdkPanel detail={addon.android_sdk} busy={busy || mine(addon)} installing={mine(addon) && jobKind === "install"}
                         onInstall={(body) => void install(addon, body)} />
                     )}
-                    {addon.kind === "box-playwright" && addon.installed && addon.box_playwright && (
+                    {addon.kind === "box-playwright" && addon.installed && addon.box_playwright && !addon.host_note && (
                       <BoxPlaywrightPanel detail={addon.box_playwright} busy={busy || mine(addon)} updating={mine(addon) && jobKind === "update"}
                         onUpdate={() => void update(addon)} onToggle={(on) => void act(addon, on ? "enable" : "disable")} />
                     )}
-                    {addon.kind === "system-packages" && !addon.installed && addon.install_command && (
+                    {addon.kind === "system-packages" && !addon.installed && addon.install_command && !addon.host_note && (
                       <p className="mt-2 break-all rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{addon.install_command}</p>
                     )}
                     {addon.installed && (
@@ -1947,7 +1966,7 @@ function AddonsSection() {
                         <div className="mt-2 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
                           {addon.preview && <p className="text-[11px] text-amber-700 dark:text-amber-300">PREVIEW — release署名またはcatalog digest固定前</p>}
                           {addon.kind === "gpu-runtime" && <GpuRuntimeDetails addon={addon} release={releases?.[addon.id] ?? null} />}
-                          {addon.id === "maya-s" && <MayaSPanel addon={addon} />}
+                          {addon.id === "maya-s" && !addon.host_note && <MayaSPanel addon={addon} />}
                           {addon.id === "news-imagegen" && addon.model_tiers && (
                             <ImagegenTierList tiers={addon.model_tiers} busy={busy} onInstall={(t) => void installTier(addon, t)} onRemove={(t) => void removeTier(addon, t)} />
                           )}
@@ -1971,14 +1990,14 @@ function AddonsSection() {
                           )}
                           <div className="flex flex-wrap gap-1.5">
                             {/* 音声エンジン（Supertonic 3）は上流が開発終了。更新は無く、保管庫の版を使う */}
-                            {addon.kind === "speech-engine" && (
+                            {addon.kind === "speech-engine" && !addon.host_note && (
                               <p className="text-[11px] text-zinc-500">
                                 開発が終了しているため更新はありません。使うエンジンの選択と試し聞きは{" "}
                                 <Link to="/models?tab=speech" className="text-accent-600 underline dark:text-accent-400">Models の TTS / ASR</Link>。
                                 アンインストールしても保管庫（ソース・重み）は残ります。
                               </p>
                             )}
-                            {addon.managed && !hasUpdate && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
+                            {addon.managed && !hasUpdate && !addon.host_note && !releases?.[addon.id]?.note && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
                               <button onClick={() => void update(addon)} disabled={busy}
                                 title={addon.kind === "gpu-runtime" ? `${addon.repo ?? "配布元"} の最新リリースへ更新します` : ["pip", "python-lib"].includes(addon.kind) ? "PyPI の最新版へ更新します"
                                   : addon.kind === "managed-script" ? "配布元の最新のソースへ更新します"
@@ -1993,7 +2012,7 @@ function AddonsSection() {
                                 className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-300`}>無効化</button>
                             )}
                             {/* llama.cpp は登録済みモデル全部の土台なので、アドオン画面からは消させない。 */}
-                            {addon.id !== "llama-cpp" && !["managed-script", "system-browser", "playwright-browsers", "system-packages"].includes(addon.kind) && (
+                            {addon.id !== "llama-cpp" && !(addon.host_note && addon.kind === "npm-global") && !["managed-script", "system-browser", "playwright-browsers", "system-packages"].includes(addon.kind) && (
                               <button onClick={() => setUninstalling(addon.id)} disabled={busy}
                                 className={`${btn} text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-950/40`}>アンインストール</button>
                             )}

@@ -96,7 +96,9 @@ async def lifespan(app: FastAPI):
     from app.maintenance.auto_update import auto_update_loop
     from app.features.auto_update import feature_auto_update_loop
     from app.speech.updates import speech_auto_update_loop
+    from app.platforms import host
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
+    from app.terminals.automation_clock import schedule_clock_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
     from app.news.service import news_loop
     from app.knowledge import atlas_queue, translate_queue
@@ -229,6 +231,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
             asyncio.create_task(project_run_watch_loop()),
+            # 端末の予約（.timer の無い OS だけ、本体が時刻を見る）。
+            *([asyncio.create_task(schedule_clock_loop())] if not host.unit_timers else []),
             # 使われていない OpenCode の会話サーバー（箱）を止める（前は次の会話を始めたときだけ止めていた）。
             asyncio.create_task(opencode_chat_idle_reap_loop()),
             # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
@@ -552,6 +556,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
     if getattr(resolved[0], "renewed", False):
         set_session_cookie(response, token)
     from app.features.registry import list_features
+    from app.platforms import host as platform_host
     from app.plugins.registry import enabled_navigation
     from app.remote_desktop import toggle as remote_toggle
 
@@ -566,6 +571,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
         "metric_refresh_seconds": ui.metric_refresh_seconds,
         "enabled_features": enabled_features,
         "plugin_navigation": enabled_navigation(),
+        "os": platform_host.name,
     }
 
 

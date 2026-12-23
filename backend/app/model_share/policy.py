@@ -6,6 +6,9 @@
 - 設定 exclude の glob（各階層の名前か、根からの相対パスに当たるもの）
 - 設定 hidden（"<根の名前>/<直下の名前>" の glob）= 利用者が非公開にしたフォルダ
 - 根の外へ出るシンボリックリンク・特殊ファイル
+
+判定は、求められた文字ではなくディスク上の本当の名前で行う（`_on_disk`）。大文字と小文字・濁点の組み方を区別しない
+ファイルシステム（Mac の APFS など）では、別の書き方でも同じファイルが開くので、本当の名前と違う書き方は「無い」にする。
 """
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import REPO_ROOT, ModelShareConfig, data_dir
+from app.files.service import _fold, _same_or_within
+from app.platforms import host
 
 SUFFIXES = (".log", ".incomplete", ".part", ".tmp")
 LOOSE = "(root)"  # 根の直下に直に置かれたファイルの入れ物の名前
@@ -38,13 +43,14 @@ class Root:
 
 # ---------- 根 ----------
 
-_FORBIDDEN_EXACT = {"/", "/home", "/root", "/mnt", "/media", "/opt", "/tmp", "/srv", "/data1tb", "/data2tb"}
+_FORBIDDEN_EXACT = {"/", "/home", "/root", "/mnt", "/media", "/opt", "/tmp", "/srv", "/data1tb", "/data2tb", "/Volumes", "/private/tmp"}
 _FORBIDDEN_UNDER = ["/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin", "/lib", "/lib64", "/usr", "/var", "/run", "/snap"]
 
 
 def _forbidden_places() -> list[Path]:
     home = Path.home()
-    places = [home / n for n in (".ssh", ".gnupg", ".aws", ".config", ".kube", ".docker", ".local/share/keyrings", ".password-store")]
+    places = [home / n for n in (".ssh", ".gnupg", ".aws", ".config", ".kube", ".docker", ".local/share/keyrings", ".password-store",
+                                 *host.private_paths, *host.unshared_paths)]
     places += [Path(p) for p in _FORBIDDEN_UNDER]
     places += [data_dir(), REPO_ROOT / "config", REPO_ROOT / "backend"]
     return places
@@ -79,16 +85,16 @@ def validate_root(path: str) -> str:
     if norm == strata_dir():
         return norm      # 利用者の決定（2026-12-19）: Strata 版のモデルも共有する。この 1 か所だけ data の下を許す
     home = Path.home()
-    if norm in _FORBIDDEN_EXACT or p == home or p == home.parent:
+    if any(_same_or_within(p, x) and _same_or_within(x, p) for x in (home, home.parent, *map(Path, _FORBIDDEN_EXACT))):
         raise ValueError("モデルの置き場ではない場所です（/・/home・ホームなど）")
     for bad in _forbidden_places():
         try:
             b = Path(os.path.realpath(bad))
         except OSError:
             continue
-        if p == b or b in p.parents:
+        if _same_or_within(p, b):
             raise ValueError(f"秘密や設定を含みうる場所（{b}）の下は公開できません")
-        if p in b.parents:
+        if _same_or_within(b, p):
             raise ValueError(f"秘密や設定を含みうる場所（{b}）を含むので公開できません")
     return norm
 
@@ -129,20 +135,25 @@ def name_excluded(name: str, top_level: bool) -> bool:
     return name.lower().endswith(SUFFIXES)
 
 
+def name_matches(name: str, pattern: str) -> bool:
+    """設定の glob に当たるか。大文字と小文字を区別しない OS では、違う書き方の設定も同じ名前に当てる（隠す側に広がるだけ）。"""
+    return fnmatch.fnmatchcase(name, pattern) or (host.folds_case and fnmatch.fnmatchcase(_fold(name), _fold(pattern)))
+
+
 def _excluded_parts(parts: tuple[str, ...], cfg: ModelShareConfig) -> bool:
     for i, part in enumerate(parts):
         if name_excluded(part, i == 0):
             return True
     rel = "/".join(parts)
     for pat in cfg.exclude:
-        if fnmatch.fnmatchcase(rel, pat) or any(fnmatch.fnmatchcase(part, pat) for part in parts):
+        if name_matches(rel, pat) or any(name_matches(part, pat) for part in parts):
             return True
     return False
 
 
 def is_hidden(root: Root, first: str, cfg: ModelShareConfig) -> bool:
     key = f"{root.name}/{first}"
-    return any(fnmatch.fnmatchcase(key, pat) for pat in cfg.hidden)
+    return any(name_matches(key, pat) for pat in cfg.hidden)
 
 
 def _is_venv(path: str) -> bool:
@@ -165,20 +176,50 @@ def split_rel(segments: list[str]) -> tuple[str, ...]:
     return tuple(segments)
 
 
+def _on_disk(root: Root, parts: tuple[str, ...]) -> tuple[str, ...] | None:
+    """根からの相対の、ディスク上の本当の名前。どこかが無ければ None。"""
+    here, out = root.real, []
+    for part in parts:
+        try:
+            names = os.listdir(here)
+        except PermissionError:      # 名前を並べられないフォルダ。区別する OS では、開ける名前が本当の名前
+            if host.folds_case:
+                return None
+            names = [part]
+        except OSError:
+            return None
+        if part not in names:
+            if not os.path.lexists(os.path.join(here, part)):
+                return None
+            part = next((n for n in names if _fold(n) == _fold(part)), "")
+            if not part:
+                return None
+        out.append(part)
+        here = os.path.join(here, part)
+    return tuple(out)
+
+
+def _real_parts(root: Root, real: str) -> tuple[str, ...] | None:
+    """realpath → 根からの相対の本当の名前。根の外・根そのもの・無いものは None。"""
+    rel = os.path.relpath(real, root.real)
+    if rel.startswith("..") or os.path.isabs(rel):
+        return None
+    return _on_disk(root, tuple(rel.split(os.sep)))
+
+
 def resolve_file(roots: list[Root], root_name: str, parts: tuple[str, ...], cfg: ModelShareConfig) -> tuple[str, Root]:
     """公開してよい通常ファイルの realpath を返す。だめなら Denied（存在しないのも同じ）。"""
     root = next((r for r in roots if r.name == root_name), None)
-    if root is None or not parts_visible(root, parts, cfg):
+    if root is None or not parts_visible(root, parts, cfg) or _on_disk(root, parts) != parts:
         raise Denied()
     for i in range(1, len(parts)):  # 途中のディレクトリに venv があれば出さない
         if _is_venv(os.path.join(root.real, *parts[:i])):
             raise Denied()
     candidate = os.path.join(root.real, *parts)
     real = os.path.realpath(candidate)
-    rel = os.path.relpath(real, root.real)
-    if rel.startswith("..") or os.path.isabs(rel):
+    rparts = _real_parts(root, real)
+    if rparts is None:
         raise Denied()
-    rparts = tuple(rel.split(os.sep))
     if rparts != parts:   # 根の中を指すリンク: 行き先も除外に当たらないこと
         if not parts_visible(root, rparts, cfg):
             raise Denied()
@@ -199,9 +240,9 @@ def resolve_any(roots: list[Root], spec: str, cfg: ModelShareConfig) -> tuple[Ro
     if spec.startswith("/"):
         real = os.path.realpath(spec)
         for r in roots:
-            rel = os.path.relpath(real, r.real)
-            if not rel.startswith("..") and rel != ".":
-                return r, tuple(rel.split(os.sep))
+            parts = _real_parts(r, real)
+            if parts:
+                return r, parts
         raise Denied()
     first, _, rest = spec.partition("/")
     root = next((r for r in roots if r.name == first), None)
@@ -211,6 +252,13 @@ def resolve_any(roots: list[Root], spec: str, cfg: ModelShareConfig) -> tuple[Ro
 
 
 # ---------- 一覧 ----------
+
+def _link_shown(root: Root, real: str, first: str, cfg: ModelShareConfig) -> bool:
+    """リンクを一覧に出すか。行き先が除外・venv・（first 以外の）非公開のフォルダなら、名前と大きさも出さない。"""
+    parts = _real_parts(root, real)
+    return (parts is not None and not _excluded_parts(parts, cfg) and (parts[0] == first or not is_hidden(root, parts[0], cfg))
+            and not any(_is_venv(os.path.join(root.real, *parts[:i])) for i in range(1, len(parts))))
+
 
 def _walk(root: Root, base_parts: tuple[str, ...], cfg: ModelShareConfig):
     """base 以下の公開してよい通常ファイルを (相対の区切り, size, mtime) で出す。"""
@@ -229,10 +277,7 @@ def _walk(root: Root, base_parts: tuple[str, ...], cfg: ModelShareConfig):
             try:
                 if e.is_symlink():
                     real = os.path.realpath(e.path)
-                    rel = os.path.relpath(real, root.real)
-                    if rel.startswith("..") or os.path.isabs(rel):
-                        continue
-                    if _excluded_parts(tuple(rel.split(os.sep)), cfg):
+                    if not _link_shown(root, real, cp[0], cfg):
                         continue
                     st = os.stat(real)
                     if stat.S_ISREG(st.st_mode):
@@ -303,10 +348,7 @@ def _walk_file(root: Root, name: str, cfg: ModelShareConfig):
     path = os.path.join(root.real, name)
     try:
         real = os.path.realpath(path)
-        rel = os.path.relpath(real, root.real)
-        if rel.startswith("..") or os.path.isabs(rel):
-            return
-        if tuple(rel.split(os.sep)) != (name,) and _excluded_parts(tuple(rel.split(os.sep)), cfg):
+        if os.path.islink(path) and not _link_shown(root, real, name, cfg):
             return
         st = os.stat(real)
         if stat.S_ISREG(st.st_mode):

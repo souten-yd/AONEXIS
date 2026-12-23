@@ -8,6 +8,8 @@ import { api } from "../../api/client";
 import { useToasts } from "../../stores";
 
 interface DisplayStatus {
+  /** デスクトップを終える仕組みが無い OS（Mac）。画面だけを消す・点ける */
+  screen_only?: boolean;
   unit: string | null;
   on: boolean;
   ram: { total_mb: number; available_mb: number };
@@ -43,11 +45,12 @@ export function DisplaySettings() {
     <section className="mb-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5" data-display-settings>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold">画面表示（RAM の解放）</h2>
+          <h2 className="text-sm font-semibold">{data?.screen_only ? "画面表示" : "画面表示（RAM の解放）"}</h2>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+            {data?.screen_only ? "切ると、この Mac の画面を消します。アプリは止まらず、使うメモリも変わりません。キーボードやマウスに触れると点きます。" : <>
             切ると、この PC に繋いだ画面のデスクトップ（gdm・gnome-shell など）を終えて RAM を戻します。
             AONEXIS・SSH・Tailscale・コンテナ・LLM ランタイムは止まりません。入にすると画面が戻ります（再起動でも戻ります）。
-            切ると、画面で開いていたアプリは閉じます。
+            切ると、画面で開いていたアプリは閉じます。</>}
           </p>
         </div>
         <button type="button" role="switch" aria-checked={on} aria-label="画面表示を入にする"
@@ -58,7 +61,7 @@ export function DisplaySettings() {
           </span>
         </button>
       </div>
-      {data && (
+      {data && !data.screen_only && (
         <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2" data-display-usage>
           <div className="flex justify-between gap-2"><dt className="text-zinc-500">表示まわりが使っている RAM（概算）</dt>
             <dd className="font-mono">{on && data.display_ram.mb != null ? `約 ${data.display_ram.mb} MB` : "なし"}</dd></div>

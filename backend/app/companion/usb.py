@@ -181,6 +181,11 @@ def _open_by_others(dev: str) -> bool:
     return False
 
 
+def supported() -> bool:
+    """USB の機器を探せる機械か（探すのも書き込むのも Linux の /sys と /dev/ttyACM の形だけ）。"""
+    return Path("/sys/class/tty").exists()
+
+
 def list_ports() -> list[Port]:
     ports = []
     for tty in sorted(os.listdir("/sys/class/tty")) if Path("/sys/class/tty").exists() else []:

@@ -128,3 +128,23 @@ def test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_
     assert llm_adapters.cold_load_peak({"runtime": "strata"}, 28 * GIB) == int(28 * GIB * 1.75)
     assert llm_adapters.cold_load_peak({"runtime": "maya-s"}, 10 * GIB) == int(10 * GIB * 1.75)
     assert footprint > 21e9
+
+
+def test_effort_only_template_is_found_in_the_header(tmp_path):
+    """目的: 思考を切れず強さだけを受けるモデル（Muse Glimmer 1.5）を見分けること。
+    根拠: このモデルの会話の型は enable_thinking を見ず、既定が最も長い思考（xhigh）になる。
+    対象: file:backend/app/models_mgmt/gguf_tensors.py
+    評価: 強さだけの型は True。切も持つ型・型なし・壊れたファイル・無いファイルは False。"""
+    def model(name: str, template: str | None):
+        kv = _s("some.list") + struct.pack("<IIQ", 9, 8, 2) + _s("a") + _s("bb") + _s("n") + struct.pack("<If", 6, 1.0)
+        if template is not None:
+            kv += _s("tokenizer.chat_template") + struct.pack("<I", 8) + _s(template)
+        (tmp_path / name).write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 2 + (template is not None)) + kv)
+        return str(tmp_path / name)
+
+    assert gguf_tensors.effort_only_template(model("effort", "{{ reasoning_effort }} 思考"))
+    assert not gguf_tensors.effort_only_template(model("both", "{% if enable_thinking %}{{ reasoning_effort }}{% endif %}"))
+    assert not gguf_tensors.effort_only_template(model("none", None))
+    (tmp_path / "cut").write_bytes((tmp_path / "effort").read_bytes()[:40])
+    assert not gguf_tensors.effort_only_template(str(tmp_path / "cut"))
+    assert not gguf_tensors.effort_only_template(str(tmp_path / "missing"))

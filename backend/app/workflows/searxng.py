@@ -82,6 +82,14 @@ async def resolve_url(url: str | None) -> str:
     return await asyncio.to_thread(default_url_sync)
 
 
+def registered() -> bool:
+    """管理アプリに SearXNG が登録されているか（port が空でも登録は登録）。"""
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        return _find_app(db) is not None
+
+
 def _is_local(url: str) -> bool:
     host = urlparse(url).hostname or ""
     return host in ("127.0.0.1", "localhost", "::1")

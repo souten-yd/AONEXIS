@@ -6,6 +6,7 @@ import binascii
 import dataclasses
 import json
 import logging
+import types
 
 import httpx
 from collections.abc import AsyncIterator
@@ -227,6 +228,8 @@ async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, reque
     from app.models_mgmt import gateway as llm_gateway
     from app.models_mgmt import node_router
 
+    if not hasattr(request, "state"):
+        request.state = types.SimpleNamespace()     # Job・サーバー内の処理が渡す代わりの request は、接続を見る口しか持たない
     confidential = bool(runtime_request.local_only or runtime_request.confidential)
     payload = provider_for_base_url(llm_gateway.base_url())._payload(runtime_request, stream=False)  # noqa: SLF001 - ゲートウェイ宛と同じ本文の形
     payload["model"] = target.model

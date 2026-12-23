@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from app.flow_app import portable
+from app.platforms import host
 from app.workflows.contracts import build_input_schema, build_output_schema
 
 BUNDLE_DIR = Path(__file__).resolve().parent / "bundle"
@@ -312,7 +313,7 @@ def build_binary(
         if progress:
             progress("バイナリを保存中", 2, 3)
         shutil.move(str(produced), str(output_path))
-    return _result(output_path, flow, analysis, fmt="binary", vendored=vendored, requires="Linux x86-64（追加インストール不要）")
+    return _result(output_path, flow, analysis, fmt="binary", vendored=vendored, requires=f"{host.binary_target}（追加インストール不要）")
 
 
 def build_flow_app(
@@ -349,12 +350,12 @@ def clean_environment() -> dict[str, Any]:
         "formats": [
             {
                 "id": "pyz", "label": "軽量（.pyz）", "available": has_httpx,
-                "requires": "配布先にpython3が必要", "size": "1MB未満", "buildTime": "1〜2秒",
+                "requires": "配布先にPython 3.11以上が必要", "size": "1MB未満", "buildTime": "1〜2秒",
                 "note": "標準ライブラリのzipappだけで作ります。AONEXIS側にも追加SDKは不要です。",
             },
             {
                 "id": "binary", "label": "単一バイナリ", "available": binary_ready,
-                "requires": "配布先は追加インストール不要（Linux x86-64）", "size": "約10MB", "buildTime": "5〜20秒",
+                "requires": f"配布先は追加インストール不要（{host.binary_target}）", "size": "約10MB", "buildTime": "5〜20秒",
                 "note": "この端末に「アプリビルド環境」アドオン（PyInstaller）が必要です。設定→アドオンから導入できます。",
             },
         ],

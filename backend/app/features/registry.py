@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.config import data_dir
-from app.features import playwright_browsers
+from app.features import host_support, playwright_browsers
 
 logger = logging.getLogger("control_deck.features")
 
@@ -705,6 +706,8 @@ def _system_packages_status(feature_id: str, spec: dict) -> dict:
     from app.features import system_packages
 
     missing = system_packages.missing_packages(feature_id)
+    if host_support.is_mac():
+        spec = {**spec, "summary": spec["summary"].replace("OS のパッケージ（sudo が要る）なので", "Homebrew で入れる道具なので")}
     return _plain_status(
         feature_id, spec, installed=not missing, missing_packages=missing,
         # 画面はこれをコピーさせる。ボタンで sudo は実行しない
@@ -726,6 +729,24 @@ def _cpu_llm_status(feature_id: str, spec: dict) -> dict:
 
 
 def status(feature_id: str) -> dict:
+    """機能の状態。この OS で導入・更新できないものには理由（host_note）を付ける（Linux では付かない）。"""
+    value = _status(feature_id)
+    if note := host_support.reason(feature_id):
+        value["host_note"] = note
+        value["available"] = value["installed"]
+    if host_support.unsupported(feature_id):
+        # Linux から写したデータに残っていても、修復や復旧を促さない
+        value.update(available=False, enabled=False, requested_enabled=False, health="unsupported", error="")
+    return value
+
+
+def _require_host(feature_id: str) -> None:
+    """この OS で導入・更新できないものは、取得を始める前に断る。"""
+    if note := host_support.reason(feature_id):
+        raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
+
+
+def _status(feature_id: str) -> dict:
     spec = FEATURES[_known(feature_id)]
     if spec["kind"] == "cpu-llm":
         return _cpu_llm_status(feature_id, spec)
@@ -812,7 +833,7 @@ def status(feature_id: str) -> dict:
     toolchain = (
         True if spec["kind"] == "release-bundle"
         else shutil.which("npm") if spec["kind"] in ("npm", "npm-global", *NPM_MODULE_KINDS)
-        else shutil.which("git") if spec["kind"] == "managed-script" else shutil.which("python3")
+        else shutil.which("git") if spec["kind"] == "managed-script" else host_support.python()
     )
     # route_gatedでないアドオンは、導入＝利用可能（有効化の一手間と再読み込みを求めない）。
     enabled = (
@@ -875,6 +896,17 @@ def invalidate_feature_cache() -> None:
     _list_cache = None
 
 
+def _refreshes_list(change):
+    """終わったら一覧の控えを捨てる。導入の間に画面が一覧を読むと、終わった直後も数秒「未導入」と出ていた。"""
+    @functools.wraps(change)
+    def run(*args, **kwargs):
+        try:
+            return change(*args, **kwargs)
+        finally:
+            invalidate_feature_cache()
+    return run
+
+
 def list_features() -> list[dict]:
     global _list_cache
     now = time.monotonic()
@@ -917,14 +949,15 @@ def _npm_install(feature_id: str, package: str) -> subprocess.CompletedProcess[s
 def _pip_install(feature_id: str, package: str | list[str]) -> subprocess.CompletedProcess[str]:
     """アドオン専用venvへ導入する。Control Deck本体のvenvは汚さない。"""
     root = _feature_root(feature_id)
-    python = shutil.which("python3")
+    python = host_support.python()
     if python is None:
         raise FeatureError("python3が必要です")
     venv = root / "venv"
-    if not (venv / "bin" / "pip").is_file():
+    stale = host_support.stale_venv(venv)
+    if stale or not (venv / "bin" / "pip").is_file():
         root.mkdir(parents=True, exist_ok=True)
         created = subprocess.run(
-            [python, "-m", "venv", str(venv)], capture_output=True, text=True, timeout=300, check=False,
+            [python, "-m", "venv", *(["--clear"] if stale else []), str(venv)], capture_output=True, text=True, timeout=300, check=False,
         )
         if created.returncode != 0:
             return created
@@ -968,9 +1001,11 @@ def _tail(result: subprocess.CompletedProcess[str]) -> str:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def install(feature_id: str, *, accept_licenses: bool = False, platform: str | None = None,
             build_tools: str | None = None) -> dict:
     name = FEATURES[_known(feature_id)]["name"]
+    _require_host(feature_id)
     if FEATURES[feature_id]["kind"] == "android-sdk":
         from app.features import android_sdk
 
@@ -997,7 +1032,8 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
     if FEATURES[feature_id]["kind"] == "system-packages":
         from app.features import system_packages
 
-        raise FeatureError(f"{name}は sudo が要るのでボタンでは入れられません。ターミナルで {system_packages.guide(feature_id)}")
+        why = "" if host_support.is_mac() else " sudo が要るので"
+        raise FeatureError(f"{name}は{why}ボタンでは入れられません。ターミナルで {system_packages.guide(feature_id)}")
     if FEATURES[feature_id]["kind"] == "playwright-browsers":
         return _install_playwright_browsers()
     if FEATURES[feature_id]["kind"] == "box-playwright":
@@ -1134,9 +1170,11 @@ def _autoconfigure(feature_id: str) -> None:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def update(feature_id: str) -> dict:
     """管理導入のランタイムを最新版へ更新する。外部PATH上の実体には触れない。"""
     name = FEATURES[_known(feature_id)]["name"]
+    _require_host(feature_id)
     if FEATURES[feature_id]["kind"] == "gpu-runtime":
         raise FeatureError(f"{name}の更新は非同期ジョブから実行してください")
     if FEATURES[feature_id]["kind"] == "speech-engine":
@@ -1160,7 +1198,8 @@ def update(feature_id: str) -> dict:
         previous = status(feature_id)["version"]
         return {**_install_box_playwright(), "previous_version": previous}
     if FEATURES[feature_id]["kind"] == "system-packages":
-        raise FeatureError(f"{name}は OS のパッケージです。ターミナルで sudo apt update && sudo apt upgrade してください")
+        command = "brew upgrade" if host_support.is_mac() else "sudo apt update && sudo apt upgrade"
+        raise FeatureError(f"{name}は OS のパッケージです。ターミナルで {command} してください")
     if not _managed_executable(feature_id).is_file():
         raise FeatureError(f"AONEXISが導入した{name}のみ更新できます")
     previous = status(feature_id)["version"]
@@ -1190,6 +1229,8 @@ def _set_box_playwright(enabled: bool) -> dict:
 
 def enable(feature_id: str) -> dict:
     current = status(feature_id)
+    if note := host_support.unsupported(feature_id):
+        raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(True)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):
@@ -1304,7 +1345,7 @@ def restore_enabled_services() -> None:
     threading.Thread(target=restore_workspaces, name="workspace-restore", daemon=True).start()
 
     for feature_id, spec in list(FEATURES.items()):
-        if spec["kind"] != "release-bundle":
+        if spec["kind"] != "release-bundle" or host_support.unsupported(feature_id):
             continue
         try:
             if release_bundle.current(feature_id) is None:
@@ -1340,6 +1381,7 @@ def disable(feature_id: str) -> dict:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def uninstall(feature_id: str) -> dict:
     if FEATURES[_known(feature_id)]["kind"] in ("playwright-browsers", "system-packages"):
         # ブラウザの置き場は E2E・箱・Workflow が共有で使う。OS のパッケージは ControlDeck の管理ではない
@@ -1404,6 +1446,7 @@ def uninstall(feature_id: str) -> dict:
         # 導入先（例 ~/.local/share/searxng）と Apps の登録を巻き込むので、ここからは消さない
         raise FeatureError(f"{FEATURES[feature_id]['name']}は機能と拡張からはアンインストールできません（Apps から管理）")
     if FEATURES[feature_id]["kind"] == "npm-global":
+        _require_host(feature_id)
         result = _npm_global(["uninstall", "-g", FEATURES[feature_id]["package"]])
         if result.returncode != 0:
             raise FeatureError(f"{FEATURES[feature_id]['name']}の削除に失敗しました{_tail(result)}")

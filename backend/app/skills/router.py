@@ -14,6 +14,7 @@ from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
 from app.skills import assets, capture_support, checks, ledger, registry, sources, watch
+from app.skills.scan import box
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -269,6 +270,7 @@ def scan_result(
     except registry.SkillError as exc:
         raise _fail(exc) from exc
     result["jobs"] = checks.progress_of(skill_id)
+    result["box_ready"] = box.available()        # 使えない機械では、画面が「箱で試す」を出さない
     return result
 
 

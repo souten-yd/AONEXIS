@@ -628,9 +628,10 @@ def _site_mounts() -> list[tuple[Path, Path]]:
 def box_argv(pod: str, out_dir: Path, work: Path, name: str = "") -> list[str]:
     """pod の中で検査の実行器を 1 回だけ動かす podman の引数。書けるのは画面写真の置き場と作業用の場所だけ。"""
     from app.maintenance import sandbox
+    from app.platforms import host       # 先頭には書かない（箱の中では app が無い）
 
     return sandbox.container_argv(
-        ["/usr/bin/python3", BOX_SCRIPT, f"{BOX_WORK}/spec.json"],
+        [host.box_python, BOX_SCRIPT, f"{BOX_WORK}/spec.json"],
         workdir=Path(BOX_WORK), writable=[out_dir], name=name,
         ro_binds=[(Path(__file__).resolve(), Path(BOX_SCRIPT)), *_site_mounts()],
         binds=[(work, Path(BOX_WORK))], pod=pod,
@@ -642,7 +643,11 @@ async def run_in_pod(arguments: dict[str, Any], out_dir: Path, *, pod: str, bloc
     """箱（pod）の中で検査を実行し、run と同じ形の結果を返す。URL・幅の検査はホストでも行い、実行器の中でもやり直す。"""
     import tempfile
 
+    from app.platforms import host
+
     planned = plan(arguments, blocked_ports)
+    if not host.box_browser:
+        raise UiCheckRefused("この Mac の箱の中では、Chrome を安全に動かせないので、画面の自動確認は使えません")
     chrome = _chrome()
     if not chrome:
         raise UiCheckRefused("この PC に Chrome が見つかりません")
@@ -655,14 +660,13 @@ async def run_in_pod(arguments: dict[str, Any], out_dir: Path, *, pod: str, bloc
             encoding="utf-8")
         container = f"cd-ui-check-{work.name[-8:]}"
         argv = box_argv(pod, out_dir, work, container)
-        import shutil
         import subprocess
 
         try:     # asyncio のサブプロセスは使わない（子の監視の仕組みに依存しない。別のスレッドで subprocess.run）
             done = await asyncio.wait_for(asyncio.to_thread(
                 subprocess.run, argv, capture_output=True, timeout=BOX_TIMEOUT_S, check=False), timeout=BOX_TIMEOUT_S + 5)
         except (asyncio.TimeoutError, subprocess.TimeoutExpired):
-            subprocess.run([shutil.which("podman") or "podman", "rm", "-f", "-t", "1", container], capture_output=True, timeout=30, check=False)
+            subprocess.run([host.tool("podman") or "podman", "rm", "-f", "-t", "1", container], capture_output=True, timeout=30, check=False)
             raise asyncio.TimeoutError from None
         err = done.stderr
         result_path = work / "result.json"

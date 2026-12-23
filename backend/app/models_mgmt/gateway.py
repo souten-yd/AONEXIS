@@ -144,6 +144,34 @@ def is_gateway_url(url: str) -> bool:
     return API_PATH in str(url or "")
 
 
+def is_own_gateway(url: str) -> bool:
+    """この AONEXIS 自身のゲートウェイ（ミラーでは上流の中継）か。発行済みの鍵を付けてよい宛先。"""
+    from ipaddress import ip_address
+    from urllib.parse import urlsplit
+
+    from app.config import get_config
+
+    base = str(url or "").rstrip("/")
+    if base and base == upstream_base():
+        return True
+    try:
+        parts = urlsplit(base)
+        name = parts.hostname or ""
+        return (parts.scheme == "http" and "@" not in parts.netloc and parts.port == int(get_config().server.port)
+                and parts.path.startswith(API_PATH) and (name == "localhost" or _is_own_address(ip_address(name))))
+    except ValueError:
+        return False
+
+
+def _is_own_address(address) -> bool:
+    """この機械に割り当てられた住所か（LAN・tailnet の自分の住所で書いた宛先も、通信は機械の外へ出ない）。"""
+    if address.is_loopback or address.is_unspecified:
+        return True
+    import psutil
+
+    return any(item.address.partition("%")[0] == str(address) for items in psutil.net_if_addrs().values() for item in items)
+
+
 def upstream_base() -> str:
     """ミラー（CONTROL_DECK_ISOLATED=1）の「上流の LLM」。無ければ空。
 
@@ -401,11 +429,12 @@ def internal_api_key(base: str, api_key: str | None = None) -> str:
 
     ローカルのモデルは解決の段階で各ランタイムへ直結するので鍵が要らないが、外部の
     フロンティアモデル（cloud:）はゲートウェイを通る。鍵が無いと 401 になるため、
-    ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。
+    ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。宛先は Workflow などで利用者が書けるので、
+    鍵を付けるのは自分のゲートウェイだけ（道の形が同じだけの、よその機械へは送らない）。
     """
     if api_key:
         return api_key
-    return (get_api_key(create=True) or "sk-no-key") if is_gateway_url(base) else "sk-no-key"
+    return (get_api_key(create=True) or "sk-no-key") if is_own_gateway(base) else "sk-no-key"
 
 
 def client_headers(base: str, caller: str) -> dict[str, str]:

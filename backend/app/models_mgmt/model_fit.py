@@ -65,7 +65,7 @@ def machine() -> dict:
         gpu = {}
     return {
         "ram_total": mem["total"], "ram_available": mem["available"],
-        "vram_total": int(gpu.get("total") or 0), "vram_available": int(gpu.get("available") or 0),
+        "vram_total": int(gpu.get("total") or host.gpu_memory_limit() or 0), "vram_available": int(gpu.get("available") or 0),
     }
 
 
@@ -245,17 +245,24 @@ def admission_need(instance: dict, device_total: int, *, heuristic: int, large: 
 FIT_ORDER = ("fits", "slow", "tight", "no")
 
 
+def _ram_beside_gpu(ram_gib: float | None, vram_gib: float | None) -> float:
+    """GPU に置いた残りを置ける RAM。GPU と RAM が同じメモリの機械（Mac）では、GPU の分を除く。"""
+    ram = float(ram_gib or 0)
+    return max(0.0, ram - float(vram_gib or 0)) if host.unified_memory else ram
+
+
 def judge_by_size(size_gib: float | None, ram_gib: float | None, vram_gib: float | None, *, margin: float = 1.15) -> dict:
     """重みを GPU に置くランタイム（Radiance・Sly・llama.cpp）の目安。大きさ×1.15 を VRAM に置き、あふれは RAM へ。
     VRAM に収まれば fits、RAM と合わせて収まれば slow、足りなければ no。VRAM の総量が読めなければ unknown。"""
     if not size_gib or not vram_gib:
         return {"fit": "unknown", "basis": BASIS_UNKNOWN, "need_vram_gib": None, "need_ram_gib": None}
     need = float(size_gib) * margin
+    ram_gib = _ram_beside_gpu(ram_gib, vram_gib)
     on_gpu = min(need, float(vram_gib))
     spill = max(0.0, need - on_gpu)
     if spill == 0:
         fit = "fits"
-    elif (ram_gib or 0) and spill <= float(ram_gib) - 10:
+    elif ram_gib and spill <= ram_gib - 10:
         fit = "slow"
     else:
         fit = "no"
@@ -270,6 +277,6 @@ def judge_by_total(memory_gib: float | None, ram_gib: float | None, vram_gib: fl
         return {"fit": "unknown", "basis": BASIS_UNKNOWN, "need_vram_gib": None, "need_ram_gib": None}
     on_gpu = min(float(memory_gib), float(vram_gib or 0))
     in_ram = max(0.0, float(memory_gib) - on_gpu)
-    capacity = float(ram_gib or 0) + float(vram_gib or 0)
+    capacity = _ram_beside_gpu(ram_gib, vram_gib) + float(vram_gib or 0)
     fit = "fits" if memory_gib <= capacity - headroom_gib else (slow_name if memory_gib <= capacity else "no")
     return {"fit": fit, "basis": basis, "need_vram_gib": round(on_gpu, 1), "need_ram_gib": round(in_ram, 1)}

@@ -2,6 +2,7 @@ import os
 import tempfile
 import shutil
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,21 @@ _launchctl = _wrapper_dir / "launchctl"
 _launchctl.write_text('#!/bin/sh\ncase "$1" in print) exec /bin/launchctl "$@";; *) exit 0;; esac\n', encoding="utf-8")
 _launchctl.chmod(0o700)
 os.environ["CONTROL_DECK_LAUNCHCTL"] = str(_launchctl)
+# macOS の再起動・画面を消す命令は、差し替え忘れた試験が本当に動かさないよう断る。
+if sys.platform == "darwin":
+    from app.platforms import macos as _macos
+
+    _macos_run = _macos._run
+
+    def _refuse_power(*argv: str, timeout: float = 5.0):
+        if Path(argv[0]).name in ("osascript", "pmset", "caffeinate"):
+            raise AssertionError(f"試験から電源・画面の命令を呼びました: {argv[0]}")
+        return _macos_run(*argv, timeout=timeout)
+
+    _macos._run = _refuse_power
+    # PDF と OCR の試験は同梱の道具で流す（本番の PATH と同じく最後に足す）。Homebrew は足さない（隔離していない tmux が見えてしまう）
+    os.environ["PATH"] += os.pathsep + _macos.MacPlatform.tool_dirs[-1]
+    os.environ["AONEXIS_PYTHON"] = sys.executable
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 
@@ -125,6 +141,18 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
+
+
+@pytest.fixture
+def linux_host(monkeypatch):
+    """Linux の箱・予約の引数を確かめる試験を、macOS で流しても Linux の窓口の答えにする。"""
+    from app.platforms import host
+    from app.platforms.linux import LinuxPlatform
+
+    linux = LinuxPlatform()
+    monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python", "needs_box"):
+        monkeypatch.setattr(host, name, getattr(linux, name))
 
 
 @pytest.fixture(scope="session")

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from app.board import scope_hook, settings
 from app.config import data_dir
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.board.scope")
 
@@ -147,7 +148,7 @@ def stage(sock_dir: Path, scope: object = None) -> dict:
         _write(d / "active.json", {"paths": clean_paths(scope)})
     publish()
     _write(d / "config.json", {"mode": mode})
-    return {"hooks": {"PreToolUse": [{"matcher": HOOK_TOOLS, "hooks": [{"type": "command", "command": f"/usr/bin/python3 {script} {d}", "timeout": 10}]}]}}
+    return {"hooks": {"PreToolUse": [{"matcher": HOOK_TOOLS, "hooks": [{"type": "command", "command": f"{host.box_python} {script} {d}", "timeout": 10}]}]}}
 
 
 # ---- 実行後の監査 ----

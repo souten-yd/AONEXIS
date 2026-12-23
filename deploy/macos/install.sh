@@ -2,8 +2,9 @@
 # AONEXIS を Mac（Apple シリコン）へ導入・更新する。管理者権限・Homebrew・シェルの設定の変更は要らない。
 #   deploy/macos/install.sh [--root <導入先>] [--port <番号>] [--name <名前>] [--no-service]
 #   deploy/macos/install.sh --uninstall [--name <名前>]     自動起動だけを外す（データ・設定は残す）
+#   deploy/macos/install.sh --prepare-only [--root <導入先>] [--name <名前>]   部品と画面だけを整える（画面からの更新が使う。自動起動に触れない）
 # 既定: 導入先 ~/ControlDeck・ポート 8765・名前 web。待ち受けはこの Mac の中だけ（127.0.0.1）。
-# 更新は、新しい版のソースで同じ命令をもう一度流す。設定とデータはそのまま使い、変わった部品だけを入れ直す。
+# 更新は画面（設定 › 更新とバックアップ）からできる。手で行うなら、新しい版のソースで同じ命令をもう一度流す。設定とデータはそのまま使い、変わった部品だけを入れ直す。
 #
 # 置く場所: 導入先の下（python・venv・tools・cache・config・data・models・logs）と、このソースの frontend/dist・node_modules。
 # 外に置くのは自動起動の設定 ~/Library/LaunchAgents/com.controldeck.<名前>.plist と <名前>-logs・<名前>-awake。
@@ -21,9 +22,9 @@ PYTHON_VERSION=3.12
 
 die() { echo "エラー: $*" >&2; exit 1; }
 info() { echo "▸ $*"; }
-usage() { sed -n '3,5s/^# *//p' "$0" >&2; exit 2; }
+usage() { sed -n '3,6s/^# *//p' "$0" >&2; exit 2; }
 
-root="$HOME/ControlDeck" port="" name=web service=1 uninstall=0
+root="$HOME/ControlDeck" port="" name=web service=1 uninstall=0 prepare=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) [ $# -ge 2 ] || usage; root="$2"; shift 2 ;;
@@ -31,6 +32,7 @@ while [ $# -gt 0 ]; do
     --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
     --no-service) service=0; shift ;;
     --uninstall) uninstall=1; shift ;;
+    --prepare-only) prepare=1; shift ;;
     *) usage ;;
   esac
 done
@@ -47,12 +49,13 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$repo/deploy/macos"
 
 if [ "$uninstall" = 1 ]; then
-  for item in "$name" "$name-logs" "$name-awake"; do "$here/service.sh" uninstall "$item"; done
+  for item in "$name" "$name-logs" "$name-awake" "$name-update"; do "$here/service.sh" uninstall "$item"; done
   echo "自動起動を外しました。データと設定は残っています（既定の場所は ~/ControlDeck）。"
   exit 0
 fi
 
 config="$root/config/config.yaml"
+[ "$prepare" = 0 ] || [ -f "$config" ] || die "まだ導入されていません: $root"
 mkdir -p "$root"/{tools,cache,config,data,models,logs}
 chmod 700 "$root/config" "$root/data"
 work="$(mktemp -d "$root/cache/install.XXXXXX")"
@@ -83,12 +86,34 @@ fi
 requirements="$(shasum -a 256 "$repo/backend/requirements.txt" | cut -d' ' -f1)"
 if [ "$(cat "$root/venv/.req-stamp" 2>/dev/null || true)" != "$requirements" ]; then
   info "Python の部品を入れています"
-  "$uv" pip install --quiet --python "$python" -r "$repo/backend/requirements.txt"
+  rm -f "$root/venv/.req-stamp"      # 途中で止まったら、前の版へ戻すときにも入れ直す
+  # 通信できないときは、前に取得した物だけで試す（前の版へ戻すときは、これで足りる）
+  "$uv" pip install --quiet --python "$python" -r "$repo/backend/requirements.txt" \
+    || "$uv" pip install --offline --quiet --python "$python" -r "$repo/backend/requirements.txt"
   echo "$requirements" > "$root/venv/.req-stamp"
 fi
 
+# 画面を作り直すかは、元のソースの中身で決める。印は dist の中に置き、作り直しで一緒に消える。
+# 作り直す前の画面を 1 つだけ控えておき、前の版へ戻すときはそれを使う（作り直しも通信も要らない。2 つ以上前の版へ戻すときは作り直す）
+frontend_mark() {
+  (cd "$repo/frontend" && find . \( -name node_modules -o -name dist -o -name e2e -o -name test-results -o -name playwright-report \) -prune \
+    -o -type f ! -name '*.tsbuildinfo' ! -name .DS_Store -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256; echo "$NODE_VERSION") | shasum -a 256 | cut -d' ' -f1
+}
+built() { cat "$1/.source-mark" 2>/dev/null || true; }
 dist="$repo/frontend/dist/index.html"
-if [ ! -f "$dist" ] || [ -n "$(find "$repo/frontend/src" "$repo/frontend/package.json" "$repo/frontend/package-lock.json" -newer "$dist" -print -quit)" ]; then
+previous="$root/cache/dist-previous"
+mark="$(frontend_mark)"
+if [ "$(built "$repo/frontend/dist")" != "$mark" ] && [ "$(built "$previous")" = "$mark" ]; then
+  info "控えておいた画面へ戻しています"
+  rm -rf "$repo/frontend/dist"
+  mv "$previous" "$repo/frontend/dist"
+fi
+if [ ! -f "$dist" ] || [ "$(built "$repo/frontend/dist")" != "$mark" ]; then
+  if [ -n "$(built "$repo/frontend/dist")" ]; then      # 途中で壊れた画面（印が無い）は控えない
+    cp -cR "$repo/frontend/dist" "$work/dist"
+    rm -rf "$previous"
+    mv "$work/dist" "$previous"
+  fi
   node="$root/tools/node-$NODE_VERSION"
   if [ ! -x "$node/bin/node" ]; then
     info "Node.js $NODE_VERSION を取得しています（約 58MB。画面のビルドにだけ使います）"
@@ -101,6 +126,7 @@ if [ ! -f "$dist" ] || [ -n "$(find "$repo/frontend/src" "$repo/frontend/package
   (cd "$repo/frontend" && env -i HOME="$work" TMPDIR="$work" LANG=ja_JP.UTF-8 PATH="$node/bin:/usr/bin:/bin" npm_config_cache="$root/cache/npm" \
     npm_config_update_notifier=false /bin/sh -c 'npm ci --silent --no-fund --no-audit && npm run build --silent') || die "画面のビルドに失敗しました"
   [ -f "$dist" ] || die "画面のビルドの結果がありません"
+  echo "$mark" > "$repo/frontend/dist/.source-mark"
 fi
 
 if [ ! -f "$config" ]; then
@@ -111,6 +137,9 @@ server:
   host: 127.0.0.1   # この Mac の中だけ。LAN へ開くなら 0.0.0.0（先に Tailscale か HTTPS を検討する）
   port: ${port:-8765}
 data_dir: "$root/data"
+# Files と Models で開いてよい場所。既定は無し。使うなら次の 2 行の # を外し、AONEXIS を起動し直す（鍵・パスワードの場所は常に開けない）
+# files:
+#   allowed_roots: ["$HOME"]
 ui:
   app_name: "AONEXIS"
 YAML
@@ -122,6 +151,18 @@ export CONTROL_DECK_CONFIG="$config"
 cd "$repo/backend"
 port="$("$python" -c 'from app.config import get_config; print(get_config().server.port)')" || die "設定を読めません: $config"
 
+app_mark() { (cat "$here"/app/*.swift "$here/build-app.sh" "$repo/frontend/public/icon-512.png"; echo "$port $name") | shasum -a 256 | cut -d' ' -f1; }
+build_app() {  # 作れなくても、導入・更新は続ける（ブラウザで使える）
+  info "アプリを作っています: $root/AONEXIS.app"
+  app_mark > "$root/cache/app-mark"      # 作れなくても残す（同じ物を更新のたびに試さない。install.sh を流し直せば試す）
+  "$here/build-app.sh" "$root" --port "$port" --name "$name" >/dev/null || echo "注意: アプリを作れませんでした。ブラウザで使えます。" >&2
+}
+
+if [ "$prepare" = 1 ]; then
+  if [ -d "$root/AONEXIS.app" ] && [ "$(cat "$root/cache/app-mark" 2>/dev/null || true)" != "$(app_mark)" ]; then build_app; fi
+  echo "部品と画面を整えました"
+  exit 0
+fi
 if [ "$service" = 0 ]; then
   echo "導入しました（自動起動は登録していません）。起動: \"$here/run-web.sh\" \"$root\""
   exit 0
@@ -131,10 +172,7 @@ fi
 if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
   die "ポート $port は別のアプリが使っています。$config の port を変えて、もう一度実行してください"
 fi
-if xcode-select -p >/dev/null 2>&1; then
-  info "アプリを作っています: $root/AONEXIS.app"
-  "$here/build-app.sh" "$root" --port "$port" --name "$name" >/dev/null || echo "注意: アプリを作れませんでした。ブラウザで使えます。" >&2
-fi
+if xcode-select -p >/dev/null 2>&1; then build_app; fi
 info "自動起動に登録しています"
 "$here/service.sh" install "$name" --log-dir "$root/logs" -- "$here/run-web.sh" "$root" >/dev/null
 "$here/service.sh" install "$name-logs" --log-dir "$root/logs" --every 3600 -- "$here/rotate-logs.sh" "$root/logs" >/dev/null

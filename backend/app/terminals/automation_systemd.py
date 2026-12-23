@@ -11,7 +11,7 @@ import subprocess
 from datetime import timezone
 from pathlib import Path
 
-from app.applications.systemd import _escape_exec_arg
+from app.applications.systemd import _escape_exec_arg, user_unit_dir
 from app.config import REPO_ROOT
 from app.models import TerminalAutomationSchedule, TerminalCommandRun
 from app.platforms import host
@@ -23,16 +23,14 @@ UNIT_RE = re.compile(r"^control-deck-terminal-automation-(?:schedule|run)-[1-9][
 def _venv_python() -> Path:
     # Keep the absolute venv symlink path. Path.resolve() would turn it into
     # /usr/bin/python and lose the virtualenv's site-packages at process start.
-    python = REPO_ROOT / ".venv" / "bin" / "python"
+    python = host.repo_python(REPO_ROOT)
     if not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
         raise OSError("AONEXIS Python virtualenvが見つかりません")
     return python
 
 
 def _unit_dir() -> Path:
-    root = (Path.home() / ".config" / "systemd" / "user").resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return user_unit_dir().resolve()
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:
@@ -58,6 +56,8 @@ def schedule_unit_names(schedule_id: int) -> tuple[str, str]:
 
 
 def install_schedule(schedule: TerminalAutomationSchedule) -> None:
+    if not host.unit_timers:             # 本体が時刻を見る（automation_clock.py）
+        return
     service_name, timer_name = schedule_unit_names(schedule.id)
     python = _venv_python()
     working = (REPO_ROOT / "backend").resolve()
@@ -112,6 +112,8 @@ def install_schedule(schedule: TerminalAutomationSchedule) -> None:
 
 
 def disable_schedule(schedule_id: int, *, remove_files: bool) -> None:
+    if not host.unit_timers:
+        return
     service_name, timer_name = schedule_unit_names(schedule_id)
     _systemctl("disable", "--now", timer_name)
     if remove_files:
@@ -142,7 +144,7 @@ def launch_run(run: TerminalCommandRun) -> None:
     python = _venv_python()
     working = (REPO_ROOT / "backend").resolve()
     argv = [
-        "systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
+        "systemd-run" if host.unit_timers else str(host.tool("systemd-run")), "--user", "--quiet", "--collect", f"--unit={unit}",
         "--property=Type=exec", "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes",
         "--property=MemoryMax=2G", "--property=CPUQuota=200%", "--property=TasksMax=512",
         "--property=TimeoutStopSec=30s", f"--working-directory={working}",

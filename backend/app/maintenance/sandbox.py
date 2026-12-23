@@ -15,6 +15,7 @@ gh の token は見えない（GitHub 連携を許したときだけ gh の設�
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -28,6 +29,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.platforms import host
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 MIRROR_PORT_BASE = 18800
@@ -490,13 +493,13 @@ def _tool_dirs() -> list[Path]:
 def _rootfs() -> Path:
     """空のルート。/bin などは /usr への symlink（Ubuntu の merged-usr と同じ形）。"""
     base = root() / ".rootfs"
-    if not (base / "usr").is_dir():
-        for sub in ("usr", "etc", "opt", "proc", "sys", "dev", "tmp", "run", "var/tmp", "home", "data1tb"):
-            (base / sub).mkdir(parents=True, exist_ok=True)
+    if not (base / "usr").is_dir():         # usr は最後に作る（あれば全部そろっている）。初めての箱を同時に作っても、互いの作った物を使う
+        base.mkdir(parents=True, exist_ok=True)
         for link in ("bin", "lib", "lib64", "sbin"):
-            target = base / link
-            if not target.exists() and not target.is_symlink():
-                target.symlink_to(f"usr/{link}")
+            with contextlib.suppress(FileExistsError):
+                (base / link).symlink_to(f"usr/{link}")
+        for sub in ("etc", "opt", "proc", "sys", "dev", "tmp", "run", "var/tmp", "home", "data1tb", "usr"):
+            (base / sub).mkdir(parents=True, exist_ok=True)
     return base
 
 
@@ -517,14 +520,15 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
                    interactive: bool = False, name: str = "", detach: bool = False,
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
                    hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "",
-                   ro_binds: list[tuple[Path, Path]] = ()) -> list[str]:
+                   ro_binds: list[tuple[Path, Path]] = (), ports: list[int] = ()) -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
     pod を指定すると、その pod の中で動く（userns・network は pod 側で決まる）。未指定は従来どおり host network。
     network="none" はネットワークを持たない箱（CLI の箱。外へは Unix ソケットだけ。maintenance/cli_box.py）。
+    ports は、箱の 127.0.0.1 がこの機械と同じ OS（host.shared_loopback）で、箱の中どうしがつなぐポート。
     """
-    podman = shutil.which("podman")
+    podman = host.tool("podman")
     if not podman:
         raise SandboxError("podman が必要です")
     isolation = ["--pod", pod] if pod else ["--userns=keep-id", "--network", network or "host"]
@@ -565,6 +569,8 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
         # 秘密（パスワード）は argv に載せない（ps や systemctl show から見える）。
         argv += ["--env-file", str(env_file)]
     # 利用者が選んだ USB 機器だけ（devices.resolve が検査済みの実体のパス）。keep-groups は dialout・plugdev の権限を引き継ぐ
+    for port in ports:
+        argv += ["-p", f"127.0.0.1:{port}:{port}"]
     for device in devices:
         argv += ["--device", f"{device}:{device}:rw"]
     if devices:
@@ -584,7 +590,7 @@ def _pod_spec(box: Sandbox) -> str:
 
 def _pod_running_containers(name: str) -> bool:
     """pod の中に動いているコンテナがあるか（infra は数えない）。調べられなければ「ある」とみなす（安全側）。"""
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     result = subprocess.run([podman, "ps", "-q", "--filter", f"pod={name}"],
                             capture_output=True, text=True, timeout=30, check=False)
     return result.returncode != 0 or bool(result.stdout.strip())
@@ -598,7 +604,7 @@ def ensure_pod(box: Sandbox, *, need_serve_port: bool = False) -> str:
     今の pod を使う。会話サーバーのように新しい公開ポートが要る呼び出し（need_serve_port）だけは、
     その場合エラーにする（先に箱の中の処理を止めてもらう）。
     """
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     name, spec = pod_name(box), _pod_spec(box)
     found = subprocess.run([podman, "pod", "inspect", "--format", '{{ index .Labels "controldeck.spec" }}', name],
                            capture_output=True, text=True, timeout=30, check=False)
@@ -624,7 +630,7 @@ def ensure_pod(box: Sandbox, *, need_serve_port: bool = False) -> str:
 
 
 def pod_remove(box: Sandbox) -> None:
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "pod", "rm", "-f", pod_name(box)], capture_output=True, timeout=60, check=False)
 
 
@@ -695,7 +701,7 @@ def _relay_token(box: Sandbox) -> str:
 
 
 def gateway_stop(box: Sandbox) -> None:
-    systemctl = shutil.which("systemctl") or "systemctl"
+    systemctl = host.tool("systemctl") or "systemctl"
     unit = f"{gateway_unit(box)}.service"
     subprocess.run([systemctl, "--user", "stop", unit], capture_output=True, timeout=30, check=False)
     subprocess.run([systemctl, "--user", "reset-failed", unit], capture_output=True, timeout=30, check=False)
@@ -708,10 +714,10 @@ def ensure_gateway(box: Sandbox) -> None:
     ops, ops_write = bool(level), level == "write"
     if _gateway_healthy(box.gateway_port, llm=llm, tools=tools, ops=ops, ops_write=ops_write):
         return
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if not systemd_run:
         raise SandboxError("systemd-run が必要です（ゲートウェイの中継を起こせません）")
-    venv_python = Path(box.meta["source"]) / ".venv" / "bin" / "python"
+    venv_python = host.repo_python(Path(box.meta["source"]))
     if not venv_python.exists():
         raise SandboxError("元のリポジトリに .venv がありません（./deck.sh を一度実行してください）")
     gateway_stop(box)
@@ -738,7 +744,7 @@ def ensure_gateway(box: Sandbox) -> None:
             "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
             "--property=ProtectHome=read-only", "--property=MemoryMax=512M", "--property=TasksMax=64",
             "--property=UMask=0077", f"--property=EnvironmentFile={env_file}",
-            "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
+            *host.unit_binds(box.gateway_port), "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
     if result.returncode != 0:
         raise SandboxError(f"ゲートウェイの中継を起こせませんでした: {(result.stderr or result.stdout).strip()[:300]}")
@@ -844,7 +850,7 @@ def mirror_start(box: Sandbox) -> dict:
     mirror_stop(box)
     lab_stop(box)          # 同じ公開ポート（box.port）を使うので、作業場のアプリは止める
     config = mirror_config(box)
-    venv_python = Path(box.meta["source"]) / ".venv" / "bin" / "python"
+    venv_python = host.repo_python(Path(box.meta["source"]))
     if not venv_python.exists():
         raise SandboxError("元のリポジトリに .venv がありません（./deck.sh を一度実行してください）")
     env = {"CONTROL_DECK_CONFIG": str(config), "CONTROL_DECK_ISOLATED": "1"}
@@ -872,7 +878,7 @@ def mirror_start(box: Sandbox) -> dict:
 
 
 def mirror_stop(box: Sandbox) -> None:
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "rm", "-f", mirror_container(box)], capture_output=True, timeout=60, check=False)
 
 
@@ -910,7 +916,7 @@ def lab_container(box: Sandbox) -> str:
 
 
 def _container_running(name: str) -> bool:
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     result = subprocess.run([podman, "ps", "--filter", f"name=^{name}$", "-q"],
                             capture_output=True, text=True, timeout=30, check=False)
     return bool(result.stdout.strip())
@@ -941,7 +947,8 @@ def lab_start(box: Sandbox, command: str, *, by: str = "") -> dict:
     """作業場の中でアプリを動かす（preview 用）。ControlDeck の複製と同じ公開ポート（box.port）を使う。
 
     command の {port}・{host}・{base} を置き換えて、箱の中の bash へ位置引数（$1）で渡す
-    （文字列へ埋め込まない）。箱の中では 0.0.0.0 で待たないと pod の公開ポートへ届かない。
+    （文字列へ埋め込まない）。箱の中では 0.0.0.0 で待たないと pod の公開ポートへ届かない
+    （箱の 127.0.0.1 がこの機械と同じ OS では、LAN へ開かないよう 127.0.0.1 で待つ）。
     {base} は起こすたびに変わる鍵付きの接頭辞なので、鍵（started_at）をここで決める。
     """
     from datetime import datetime, timezone
@@ -953,12 +960,13 @@ def lab_start(box: Sandbox, command: str, *, by: str = "") -> dict:
         raise SandboxError("AONEXIS の複製が動いています。止めてから動かしてください")
     lab_stop(box)
     started_at = datetime.now(timezone.utc).isoformat()
-    actual = (command.replace("{port}", str(box.port)).replace("{host}", "0.0.0.0")
+    listen = "127.0.0.1" if host.shared_loopback else "0.0.0.0"
+    actual = (command.replace("{port}", str(box.port)).replace("{host}", listen)
               .replace("{base}", lab_base(box.name, started_at)))
     lab_dir = box.path / "lab"
     lab_dir.mkdir(mode=0o700, exist_ok=True)
     log = lab_dir / "run.log"
-    env = {"PORT": str(box.port), "HOST": "0.0.0.0"}
+    env = {"PORT": str(box.port), "HOST": listen}
     # ログは開始ごとに作り直す。空にするのは箱の中で（箱の AI は lab/ を書けるので、ホストが空にすると
     # symlink を仕込まれてホストのファイルを空にされる）
     argv = podman_argv(box, ["/bin/bash", "-c", ': >"$2"; exec /bin/bash -c "$1" >>"$2" 2>&1', "bash", actual, str(log)],
@@ -972,7 +980,7 @@ def lab_start(box: Sandbox, command: str, *, by: str = "") -> dict:
 
 
 def lab_stop(box: Sandbox) -> None:
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "rm", "-f", lab_container(box)], capture_output=True, timeout=60, check=False)
 
 
@@ -1084,7 +1092,7 @@ def opencode_config(box: Sandbox, *, model: str = "auto", work_model: str = "",
     results.mkdir(exist_ok=True)
     if with_tools:
         servers["controldeck_addons"] = {
-            "type": "local", "command": ["/usr/bin/python3", str(bridge)], "enabled": True,
+            "type": "local", "command": [host.box_python, str(bridge)], "enabled": True,
             "timeout": MCP_CLIENT_TIMEOUT_MS,
             "environment": {
                 "CONTROL_DECK_ADDON_MCP_URL": f"http://127.0.0.1:{box.gateway_port}/api/v1/addons/agent-mcp",
@@ -1557,7 +1565,7 @@ def main(argv: list[str]) -> int:
         elif args.command == "mirror-stop":
             mirror_stop(load(args.name))
         elif args.command == "shell":
-            os.execv(shutil.which("podman") or "podman",
+            os.execv(host.tool("podman") or "podman",
                      podman_argv(load(args.name), ["/bin/bash", "-l"], interactive=True))
         elif args.command == "models":
             box = load(args.name)

@@ -748,6 +748,41 @@ def check_categories_in_gate(root: Path = REPO) -> list[Finding]:
     return findings
 
 
+def check_macos(root: Path = REPO) -> list[Finding]:
+    """Mac での形（app/route_map_macos.py）: 全部の線が分類されている・置き換えの持ち主に目印がある・Mac だけの線の持ち主が在る・
+    Mac に無い線について、画面が理由を出すか出さないかを決めている所がある・証拠の記録が今の線と試験を指している。"""
+    from app import route_map_macos as macos
+
+    findings = [Finding(p.split(":")[0], "macos:data", False, p) for p in macos.validate()]
+    if not findings:
+        findings.append(Finding("backend/app/route_map_macos.py", "macos:data", True, f"{len(macos.LINES)} 本をすべて分類している"))
+
+    def marked(target: str, check: str, path: str, marker: str) -> None:
+        text = _read(root / path) if (root / path).is_file() else ""
+        hit = find_marker(text, (marker,)) if marker else ("", 0) if text else None
+        findings.append(Finding(target, check, hit is not None, "" if hit else f"{path} に目印「{marker}」がありません",
+                                f"{path}:{hit[1]}" if hit and marker else path))
+
+    for route, line in macos.lines():
+        for path in line.owner:
+            marked(route.id, "macos:owner", path, line.marker)
+        for path in route.owner if line.kind == "only" else ():
+            marked(route.id, "macos:owner", path, "")
+        if line.kind == "absent":
+            if line.screen:
+                marked(route.id, "macos:screen", *line.screen)
+            else:
+                findings.append(Finding(route.id, "macos:screen", False, f"画面に、Mac で使えない理由が出ない（{line.screen_note}）"))
+        for name in line.tests:
+            if not (root / "backend" / "tests" / f"{name}.py").is_file():
+                findings.append(Finding(route.id, "macos:tests", False, f"試験 {name} がありません"))
+    known = {route.id for route, _ in macos.lines()}
+    gone = sorted(set(macos.load_evidence()["routes"]) - known)
+    findings.append(Finding("backend/app/route_map_macos_evidence.json", "macos:evidence", not gone,
+                            f"無い線の証拠が残っています: {gone}" if gone else "記録はすべて今の線を指している"))
+    return findings
+
+
 def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
     seen: set[tuple[str, str]] = set()
     for f in findings:
@@ -774,6 +809,7 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_knowledge_gate(root)
     findings += check_judge_in_gate(root)
     findings += check_categories_in_gate(root)
+    findings += check_macos(root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 
 

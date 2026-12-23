@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import platform
 import signal
 import subprocess
+from collections.abc import Callable
+import time
 from pathlib import Path
 from typing import Any
 
 from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
 MEMINFO = "/proc/meminfo"
+WEB_SERVICE = "control-deck-web.service"
 M_ARENA_MAX = -8     # glibc の mallopt の番号
 
 
@@ -105,6 +109,125 @@ class LinuxPlatform(HostPlatform):
                 continue
             return SignalOrigin(received.si_signo, received.si_pid, received.si_uid)
 
+    def update_problem(self) -> str:
+        return ""
+
+    def web_active(self, run: Callable[..., str]) -> bool:
+        return run(["systemctl", "--user", "is-active", WEB_SERVICE], check=False) == "active"
+
+    def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
+        run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)
+        if confirm:
+            run(["systemctl", "--user", "is-active", WEB_SERVICE], timeout=15)
+        return ""
+
+    def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
+        run(["systemd-run", "--user", "--collect", "--unit", unit, "--working-directory", str(cwd), *options,
+             "--description", description, *argv], timeout=15, cwd=cwd)
+        return ""
+
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["systemctl", *(["--user"] if user else []), *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, check=False)
+
+    def os_name(self) -> str:
+        try:
+            with open("/etc/os-release") as f:
+                for line in f:
+                    if line.startswith("PRETTY_NAME="):
+                        return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        return super().os_name()
+
+    def rename_noreplace(self, source: str, destination: str) -> None:
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = getattr(libc, "renameat2", None)
+        if renameat2 is None:
+            raise NotImplementedError
+        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        renameat2.restype = ctypes.c_int
+        at_fdcwd, noreplace = -100, 1
+        if renameat2(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(destination), noreplace) != 0:
+            code = ctypes.get_errno()
+            raise FileExistsError(code, os.strerror(code), destination) if code == errno.EEXIST else OSError(code, os.strerror(code), destination)
+
+    def fd_path(self, fd: int) -> str:
+        return f"/proc/self/fd/{fd}"
+
+    def pids_with_argument(self, text: str) -> list[int]:
+        pids = []
+        needle = text.encode()
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    if needle in fh.read():
+                        pids.append(int(entry))
+            except OSError:
+                continue
+        return pids
+
+    def rss(self, pid: int) -> int:
+        try:
+            with open(f"/proc/{pid}/statm") as fh:
+                return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            return 0
+
+    def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
+        command = "reboot" if action == "reboot" else "poweroff"
+        argv = ["systemctl", "--force", command] if immediate else ["systemctl", command]
+        return self._ran(argv, 15)
+
+    def reload_web(self) -> tuple[bool, str]:
+        unit = f"control-deck-web-reload-{time.time_ns()}"
+        return self._ran(["systemd-run", "--user", f"--unit={unit}", "--on-active=1s", "--collect",
+                          "/usr/bin/systemctl", "--user", "restart", "control-deck-web.service"], 10)
+
+    @staticmethod
+    def _ran(argv: list[str], timeout: float) -> tuple[bool, str]:
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, str(exc)
+        return done.returncode == 0, done.stderr.strip()
+
+    def failed_services(self) -> list[str] | None:
+        try:
+            out = subprocess.run(["systemctl", "--user", "--failed", "--no-legend", "--plain"],
+                                 capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return [line.split()[0] for line in out.splitlines() if line.strip()]
+
+    def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
+        name = cwd = ""
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            pass
+        return name, cwd
+
+    def terminal_groups(self, pid: int) -> tuple[int, int] | None:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            fields = stat[stat.rindex(")") + 2:].split()
+            return int(fields[2]), int(fields[5])
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def command_lines(self) -> list[str]:
+        out = []
+        try:
+            pids = [p for p in os.listdir("/proc") if p.isdigit()]
+        except OSError:
+            return out
+        for pid in pids:
+            try:
+                out.append(Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace"))
+            except OSError:
+                continue
+        return out

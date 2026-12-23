@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app.config import data_dir, isolated
 from app.display_power import service as display
+from app.platforms import host
 
 HELPER_PATH = display.HELPER_PATH
 SUDO_PATH = display.SUDO_PATH
@@ -242,19 +243,21 @@ def status() -> dict:
 
     state = read_state()
     unit = display.manager_unit()
-    ready, reason = helper_ready() if unit else (False, "ディスプレイマネージャ（gdm など）が見つかりません")
+    supported = unit is not None or host.has_systemd      # デスクトップだけを終える仕組みが無い OS（Mac）では、画面に出さない
+    ready, reason = helper_ready() if unit else (False, "ディスプレイマネージャ（gdm など）が見つかりません" if supported else
+                                                 "サーバーモードは Linux の推論 PC 用です")
     linger = display.linger_enabled()
     display_on = display.is_display_on(unit) if unit else False
     enabled = bool(state.get("enabled"))
     return {
-        "enabled": enabled, "since": state.get("since"), "display_on": display_on, "default_target": default_target(),
+        "supported": supported, "enabled": enabled, "since": state.get("since"), "display_on": display_on, "default_target": default_target(),
         "helper_ready": ready, "setup_message": reason, "linger": linger,
         "can_enable": bool(unit and ready and linger and not enabled),
         "can_disable": bool(unit and ready and enabled),
         "blocked_reason": ("" if linger or enabled else
                            "この利用者の systemd がログアウト後に残らない設定のため、デスクトップを止めると AONEXIS も止まります（loginctl enable-linger が要ります）"),
         "warning": WARNING, "idle_minutes": IDLE_MINUTES,
-        "units": unit_rows(), "dropins": dropins_installed(),
+        "units": unit_rows() if supported else [], "dropins": dropins_installed(),
         "ram": ram_snapshot(), "last_switch": state.get("last_switch"),
         "leftovers": leftovers.summary(), "isolated": isolated(),
     }

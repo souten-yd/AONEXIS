@@ -154,8 +154,27 @@ def ram() -> dict:
             "available_mb": round(mem.available / 1024 ** 2) if mem else 0}
 
 
+def _screen_status() -> dict:
+    """デスクトップを終える仕組みが無い OS（Mac）。画面だけを消す・点ける（アプリは止めない。RAM は空かない）。"""
+    on = host.screen_on() is not False
+    return {"screen_only": True, "unit": None, "on": on, "ram": ram(), "display_ram": {"mb": None, "processes": 0}, "vram": [],
+            "helper_ready": True, "setup_message": "", "linger": True, "can_turn_off": on, "can_turn_on": not on,
+            "off_blocked_reason": "", "isolated": isolated()}
+
+
+def _set_screen(enabled: bool, base: dict) -> dict:
+    ok, reason = host.set_screen(enabled)
+    deadline = time.monotonic() + 5
+    while ok and host.screen_on() is (not enabled) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    return {**base, "state": "ok" if ok else "error", "message": "" if ok else f"画面を切り替えられませんでした: {reason}"[:300],
+            "status": _screen_status()}
+
+
 def status() -> dict:
     unit = manager_unit()
+    if unit is None and not host.has_systemd:
+        return _screen_status()
     ready, reason = helper_ready() if unit else (False, "ディスプレイマネージャ（gdm など）が見つかりません")
     linger = linger_enabled()
     on = is_display_on(unit) if unit else False
@@ -198,6 +217,8 @@ def set_display(enabled: bool) -> dict:
     base = {"enabled": enabled, "at": time.time()}
     if snap["isolated"]:
         return {**base, "state": "skipped", "message": "検証用インスタンスのため画面表示は操作しません", "status": snap}
+    if snap.get("screen_only"):
+        return _set_screen(enabled, base)
     if not snap["unit"]:
         return {**base, "state": "error", "message": snap["setup_message"], "status": snap}
     if not snap["helper_ready"]:

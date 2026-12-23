@@ -15,8 +15,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
+from app.diagnostics import store
+from app.platforms import host
+
 WEB_UNIT = "control-deck-web.service"
 MANAGED = re.compile(r"^(control-deck-|cdapp-|cd-)[\w.@-]+\.(service|scope)$")
+NO_CAUSE = "理由の記録なし"  # systemd が無い OS。異常には数えない
 STOP_WINDOW = 180.0      # 止める指示からこの秒数の間の終了は、指示に伴う終了とみなす
 _FAILED = re.compile(r"^(?P<unit>[\w.@\\-]+): Failed with result '(?P<result>[\w-]+)'")
 _EXITED = re.compile(r"^(?P<unit>[\w.@\\-]+): Main process exited, code=(?P<code>\w+), status=(?P<status>[^ ]+)")
@@ -84,6 +88,10 @@ def forced_exits(since: float) -> list[float]:
 
 def unit_events(since: float) -> dict:
     """systemd（利用者側）の記録から、本体の再起動と管理下の異常終了を抜き出す。"""
+    if not host.has_systemd:       # 本体が残した起動の記録だけを出す（止まった理由は分からない）
+        starts = store.read(since=since, kinds={"process_start"}, limit=None)
+        return {"restarts": [{"ts": event["ts"], "stopped_at": None, "cause": NO_CAUSE, "details": []}
+                             for event in reversed(starts)], "failures": []}
     rows = _journal(["--user", "SYSLOG_IDENTIFIER=systemd"], since)
     restarts: list[dict] = []
     failures: list[dict] = []

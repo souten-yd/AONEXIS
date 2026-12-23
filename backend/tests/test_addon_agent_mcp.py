@@ -914,7 +914,7 @@ def test_the_result_directory_is_readable_without_asking(monkeypatch, tmp_path):
     assert allowed[f"{root}/**"] == "allow"
 
 
-def test_the_session_is_told_how_to_spend_its_context(monkeypatch, tmp_path):
+def test_the_session_is_told_how_to_spend_its_context(monkeypatch, tmp_path, linux_host):
     """文脈の使い方を system prompt へ足す。
 
     実測（262,142 トークンで打ち止めた会話）の内訳は道具の結果が 48.1% で、

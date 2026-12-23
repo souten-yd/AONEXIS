@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -161,6 +163,7 @@ def test_schedule_rejects_blind_interactive_session_injection(admin_client):
     assert "無条件送信" in response.json()["detail"]
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_schedule_unit_contains_only_worker_reference_and_absolute_utc_time(tmp_path, monkeypatch):
     monkeypatch.setattr(automation_systemd, "_unit_dir", lambda: tmp_path.resolve())
     # Verify unit contents without requiring a real installed app venv on CI.
@@ -226,3 +229,27 @@ def test_detached_run_unit_is_pointed_at_the_servers_own_config(tmp_path, monkey
     seen.clear()
     automation_systemd.launch_run(TerminalCommandRun(id=8))
     assert not any(item.startswith("--setenv=") for item in seen[0])
+
+
+def test_a_run_whose_folder_is_gone_ends_as_failed(admin_client, monkeypatch, tmp_path):
+    """目的: 受け付けてから動くまでに作業場所が消えても、実行が「実行中」のまま残らないこと。
+    根拠: 作業場所の断り方を 422（HTTPException）にしたとき、worker がそれを受けず、終わりの記録が書かれなくなった。
+    対象: automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。"""
+    from app.models import User
+    from app.security.crypto import encrypt_text
+    from app.terminals import automation
+
+    plain = tmp_path / "file"
+    plain.write_text("x")
+    monkeypatch.setattr(automation.files, "resolve", lambda value: Path(value).resolve(strict=True))
+    for place in (tmp_path / "gone", plain):
+        with SessionLocal() as db:
+            run = TerminalCommandRun(mode="detached", working_directory=str(place), command_snapshot_encrypted=encrypt_text("true"),
+                                     status="QUEUED", timeout_seconds=10, created_by=db.query(User).first().id)
+            db.add(run)
+            db.commit()
+            run_id = run.id
+        assert execute_run(run_id) == 1
+        with SessionLocal() as db:
+            run = db.get(TerminalCommandRun, run_id)
+            assert run.status == "FAILED" and run.finished_at and run.error, run.status

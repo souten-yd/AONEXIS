@@ -15,6 +15,9 @@ def test_tag_ordering_is_numeric_not_lexicographic():
 
 
 def test_available_update_compares_against_the_installed_tag(monkeypatch):
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(llama, "host", LinuxPlatform())      # Mac の判断は test_llama_mac_update
     monkeypatch.setattr(llama, "get_config", lambda: {"tag": "llama-gpu-b10001"})
     monkeypatch.setattr(llama, "installed_backends", lambda *_args: ["vulkan"])
 

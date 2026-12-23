@@ -28,6 +28,7 @@ from pathlib import Path
 
 from app.maintenance import sandbox
 from app.maintenance.sandbox import Sandbox, SandboxError
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.workspaces")
 
@@ -601,7 +602,7 @@ def run_check(name: str, *, skip_visual_by: str = "") -> dict:
     state = sandbox.probe(box, fresh=True, with_tree=True)
     if state.get("unknown"):
         raise SandboxError("箱の中の状態を調べられませんでした")
-    python = Path(str(box.meta.get("source") or "")) / ".venv" / "bin" / "python"
+    python = host.repo_python(Path(str(box.meta.get("source") or "")))
     # skip_visual_by: 画面の見た目（画像を読むモデルの目）を人が確かめたとして外す管理者の名前（2026-11-22: 誤検出で
     # 正しい変更が取り込めなかった。外したことは結果と監査に残る）
     extra = ' --skip-visual' if skip_visual_by else ''
@@ -1301,7 +1302,7 @@ def _box_git_running(box: Sandbox) -> bool:
     分からなければ「動いている」扱い（消さない・安全側）。"""
     if not sandbox._pod_running_containers(sandbox.pod_name(box)):
         return False
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     result = subprocess.run([podman, "pod", "top", sandbox.pod_name(box)],
                             capture_output=True, text=True, timeout=30, check=False)
     if result.returncode != 0:

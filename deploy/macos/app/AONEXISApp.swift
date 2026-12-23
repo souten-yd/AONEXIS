@@ -3,19 +3,21 @@ import SwiftUI
 
 @main
 struct AONEXISApp: App {
-    @State private var services = Services()
-    @State private var reloadKey = 0
+    // @State と書かず State を直に持つ。macOS 27 の SDK では @State がマクロになり、その部品は Command Line Tools に入っていない（Xcode だけ）。
+    private let model = State(initialValue: Services())
+    private let reload = State(initialValue: 0)
+    private var services: Services { model.wrappedValue }
 
     var body: some Scene {
         Window("AONEXIS", id: "main") {
-            MainScreen(services: services, reloadKey: $reloadKey)
+            MainScreen(services: services, reloadKey: reload.projectedValue)
                 .frame(minWidth: 420, minHeight: 480)
         }
         .defaultSize(width: 1280, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(before: .toolbar) {
-                Button("読み直す") { reloadKey += 1 }.keyboardShortcut("r")
+                Button("読み直す") { reload.wrappedValue += 1 }.keyboardShortcut("r")
                 Button("ブラウザで開く") { NSWorkspace.shared.open(Settings.url) }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
         }
@@ -34,11 +36,11 @@ struct MainScreen: View {
     let services: Services
     @Binding var reloadKey: Int
     /// 一度開けたら、短い切断では画面を消さない（入力の途中を守る。切断の表示は Web の画面が出す）。
-    @State private var opened = false
+    private let opened = State(initialValue: false)
 
     var body: some View {
         Group {
-            if opened {
+            if opened.wrappedValue {
                 WebScreen(reloadKey: reloadKey)
             } else {
                 ContentUnavailableView {
@@ -54,9 +56,9 @@ struct MainScreen: View {
                 }
             }
         }
-        .onChange(of: services.healthy, initial: true) { if services.healthy { opened = true } }
-        .onDisappear { opened = false }
-        .onAppear { if services.healthy { opened = true } }
+        .onChange(of: services.healthy, initial: true) { if services.healthy { opened.wrappedValue = true } }
+        .onDisappear { opened.wrappedValue = false }
+        .onAppear { if services.healthy { opened.wrappedValue = true } }
     }
 }
 

@@ -16,6 +16,7 @@ from app.files import service as files
 from app.integrations.opencode import model_choice
 from app.integrations.opencode import roles as roles_mod
 from app.jobs.service import Job
+from app.platforms import host
 
 OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
@@ -422,11 +423,9 @@ LOOPBACK_ORIGINS = (
 
 def _browser_executable() -> str:
     """このPCの Chrome。Playwright のブラウザを別に取りに行かない。"""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return ""
+    from app.web_collector import browser
+
+    return browser.system_chrome()
 
 
 def _agent_prompt(name: str) -> str:
@@ -482,7 +481,7 @@ def github_cli_status() -> dict:
     gh = shutil.which("gh")
     base = os.environ.get("GH_CONFIG_DIR") or str(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh")
     return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file(),
-            "podman": bool(shutil.which("podman")), "git": bool(shutil.which("git"))}
+            "podman": bool(host.tool("podman")), "git": bool(shutil.which("git"))}
 
 
 def review_tool_bin() -> Path | None:
@@ -598,12 +597,10 @@ def save_settings(patch: dict) -> dict:
 
 
 def _api_key_for(base_url: str) -> str:
-    """ゲートウェイ宛なら発行済みAPIキー、直結なら従来どおりダミー。"""
-    if not is_gateway_url(base_url):
-        return "sk-no-key"
+    """自分のゲートウェイ宛なら発行済みの鍵、ほか（箱の中継・直結・よその機械）は従来どおりダミー。"""
     from app.models_mgmt import gateway
 
-    return gateway.get_api_key(create=True) or "sk-no-key"
+    return gateway.internal_api_key(base_url)
 
 
 def _addon_asset_roots() -> list[Path]:
@@ -1169,6 +1166,8 @@ def _config_payload(
     # 桁が変わる。プロジェクト側の AGENTS.md は残したまま、こちらを足す。
     notes = Path(__file__).with_name("agent-notes.md")
     instructions = [str(notes)] if notes.exists() else []
+    if host.shared_loopback and isolation_mode() == "box":       # この OS の箱だけの違い（/tmp・ポート）
+        instructions.append(str(notes.with_name("agent-notes-shared-box.md")))
     # 親のモデルが同時 1 で reviewer も同じモデルなら、reviewer を子で起こさない（取り合うと親が止まる）。親が git diff を自分で読む。
     review_notes = Path(__file__).with_name("auto-review-solo.md" if workflow.get("reviewer_solo") else "auto-review.md")
     if workflow.get("auto_review") and review_notes.exists():
@@ -1550,7 +1549,7 @@ def _runtime_env(runtime: str, config: Path, project: Path | None = None) -> dic
 
 def isolation_mode() -> str:
     """OpenCode を動かす場所。設定が box でも podman が無ければ host。"""
-    if get_settings().get("isolation", "box") == "box" and shutil.which("podman"):
+    if get_settings().get("isolation", "box") == "box" and host.tool("podman"):
         return "box"
     return "host"
 
@@ -1676,6 +1675,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
+        if host.needs_box and get_settings().get("isolation", "box") == "box":
+            raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
     from app.maintenance import sandbox
     from app.terminals import attachments
@@ -1721,6 +1722,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
         box_env.update(usb_plan["env"])
         usb.attach_notes(config, usb_plan["notes"])
     pod = ""
+    ports = [int(command[command.index("--port") + 1])] if host.shared_loopback and "serve" in command and "--port" in command else []
     link = _BOX_LINKS.get(str(config))
     if link is not None and (not interactive or link.github):
         # ControlDeck の口は箱の外の中継だけ（pod の pasta で、ホストへは中継のポート 1 つしか届かない）。
@@ -1750,7 +1752,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
                                   binds=[(project_tmp_dir(project), Path("/tmp")), *(usb_plan["binds"] if usb_plan else [])],
-                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [])
+                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [],
+                                  ports=[] if pod else ports)        # pod の公開は pod の側で指定済み
     return argv, {}
 
 
@@ -2127,8 +2130,8 @@ async def run_chat(
     if not instruction.strip():
         raise CodeAgentError("指示が空です")
     runtime, binary = active_binary()
-    systemd_run = shutil.which("systemd-run")
-    systemctl = shutil.which("systemctl")
+    systemd_run = host.tool("systemd-run")
+    systemctl = host.tool("systemctl")
     if systemd_run is None or systemctl is None:
         raise CodeAgentError("systemd user managerを利用できません")
     settings = get_settings()
@@ -2246,8 +2249,8 @@ class OpenCodeProvider:
         endpoint = (base_url or settings["base_url"]).strip().rstrip("/")
         model_id = (model or settings["model"]).strip()
         runtime, binary = active_binary()
-        systemd_run = shutil.which("systemd-run")
-        systemctl = shutil.which("systemctl")
+        systemd_run = host.tool("systemd-run")
+        systemctl = host.tool("systemctl")
         if systemd_run is None or systemctl is None:
             raise CodeAgentError("systemd user managerを利用できません")
         runtime_config = await asyncio.to_thread(_runtime_config,

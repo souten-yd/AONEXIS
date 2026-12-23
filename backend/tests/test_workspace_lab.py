@@ -55,6 +55,7 @@ def podman(monkeypatch):
     return state
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_lab_start_passes_command_as_positional_argument(repo, podman):  # noqa: F811
     box = workspaces_create_box()
     state = sandbox.lab_start(box, "npm run dev --port {port} --host {host} --base {base}; echo $(whoami)", by="admin")

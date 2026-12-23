@@ -118,9 +118,10 @@ class SearchBody(BaseModel):
 
 
 async def _web_results(body: SearchBody, query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
+    """engines は調査の側が選ぶ（利用者の指定ではない）ので、default_engines で渡す。"""
     config = {
         "query": query, "engine": body.engine, "searxng_url": body.searxng_url,
-        "categories": categories or body.categories, "engines": engines, "max_results": limit,
+        "categories": categories or body.categories, "default_engines": engines, "max_results": limit,
     }
     out = await node_web_search(config, {})
     return out["results"]

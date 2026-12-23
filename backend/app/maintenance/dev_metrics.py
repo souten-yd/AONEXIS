@@ -46,7 +46,7 @@ DEFAULT_GATE_DIR = Path.home() / ".local" / "share" / "controldeck-gate"
 DEFAULT_REPO = "souten-yd/AONEXIS"
 EVENT_KINDS = ("correction", "user_edit")
 FIX_TITLE = re.compile(r"^\s*(fix|bugfix|hotfix)\b|[:：(（]\s*fix\b|修正|直す|直し|不具合|バグ|誤り", re.I)
-GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/FEATURE-MAP.md", "package-lock.json", "frontend/package-lock.json")
+GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/ROUTE-MAP-MACOS.md", "docs/FEATURE-MAP.md", "package-lock.json", "frontend/package-lock.json")
 
 
 # ------------------------------------------------------------------ 関門の記録

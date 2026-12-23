@@ -27,6 +27,7 @@ from app.database import get_db
 from app.jobs import service as jobs
 from app.web_collector import egress
 from app.models import User
+from app.platforms import host
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/chat/asr", tags=["chat-asr"])
@@ -360,6 +361,8 @@ def status() -> dict:
         "filter_ready": filter_ready(),
         "gate": dict(gate_counts),
         "reusable": state == "ready",
+        # ffmpeg が無く OS の変換を使う機械: ブラウザの録音（WebM）を読めないので、画面が WAV にして送る
+        "wav_only": shutil.which("ffmpeg") is None and host.wav_argv(Path("a"), Path("b"), 16000) is not None,
     }
 
 
@@ -901,18 +904,18 @@ async def transcribe_local(audio: UploadFile):
         if received == 0:
             raise HTTPException(status_code=422, detail="音声データが空です")
         ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
+        own = None if ffmpeg else host.wav_argv(source, wav, 16000)
+        if not ffmpeg and not own:
             raise HTTPException(status_code=503, detail="音声変換に必要なffmpegがありません")
         from app.speech import settings
 
         flt = settings.input_filter()
         # 低い音（うなり・空調）のカット。入力フィルターの詳細で選んだときだけ
         shaping = ["-af", "highpass=f=80"] if flt["enabled"] and flt["highpass"] else []
-        code, diagnostics = await _exec_capture(
+        argv = own or [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(source), *shaping, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav),
-            cwd=request_dir, timeout=45,
-        )
+            "-i", str(source), *shaping, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)]       # own は低い音のカットをしない
+        code, diagnostics = await _exec_capture(*argv, cwd=request_dir, timeout=45)
         if code != 0 or not wav.is_file():
             logger.warning("ASR audio conversion failed: %s", diagnostics)
             raise HTTPException(status_code=422, detail="音声を変換できませんでした")

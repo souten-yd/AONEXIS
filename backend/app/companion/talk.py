@@ -20,10 +20,13 @@ import json
 import logging
 import re
 import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 import wave
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
@@ -31,6 +34,7 @@ from starlette.datastructures import Headers
 
 from app.database import SessionLocal
 from app.models import ChatMessage, CompanionDevice, Conversation, utcnow
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.companion")
 
@@ -174,7 +178,10 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
         wav = await _supertonic_wav(text, chosen, own_voice, own_speed)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
+        out = await asyncio.to_thread(_pcm_without_ffmpeg, wav)
+        if out is None:
+            raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
+        return out
     process = await asyncio.create_subprocess_exec(
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ar", str(SPEECH_RATE), "-ac", "1",
         "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -187,6 +194,22 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
     if process.returncode != 0 or not out:
         raise HTTPException(status_code=502, detail="音声変換に失敗しました")
     return out
+
+
+def _pcm_without_ffmpeg(wav: bytes) -> bytes | None:
+    """OS に付いている変換で、時計へ送る形（SPEECH_RATE・16 bit・1 ch の生の音）にする。変換が無い OS では None。"""
+    with tempfile.TemporaryDirectory(prefix="cd-talk-") as folder:
+        source, target = Path(folder) / "in.wav", Path(folder) / "out.wav"
+        argv = host.wav_argv(source, target, SPEECH_RATE)
+        if argv is None:
+            return None
+        source.write_bytes(wav)
+        try:
+            subprocess.run(argv, check=True, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            with wave.open(str(target), "rb") as result:
+                return result.readframes(result.getnframes())
+        except (OSError, subprocess.SubprocessError, wave.Error, EOFError) as exc:
+            raise HTTPException(status_code=502, detail="音声変換に失敗しました") from exc
 
 
 async def _supertonic_wav(text: str, chosen: dict, own_voice: str | None, own_speed: float | None) -> bytes:

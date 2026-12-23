@@ -14,6 +14,7 @@ from app.config import get_config
 from app.database import SessionLocal, get_db
 from app.models import MetricHour, MetricMinute, User
 from app.monitoring.collector import collector
+from app.platforms import host
 from app.security.deps import authenticate_websocket, require_permission
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -30,7 +31,7 @@ def overview(user: User = Depends(require_permission("system.view"))):
         "metrics": latest,
         "host": {
             "hostname": socket.gethostname(),
-            "os": _os_release(),
+            "os": host.os_name(),
             "kernel": platform.release(),
             "boot_time": datetime.fromtimestamp(psutil.boot_time(), tz=timezone.utc).isoformat(),
             "uptime_seconds": time.time() - psutil.boot_time(),
@@ -40,17 +41,6 @@ def overview(user: User = Depends(require_permission("system.view"))):
     }
 
 
-def _os_release() -> str:
-    try:
-        with open("/etc/os-release") as f:
-            for line in f:
-                if line.startswith("PRETTY_NAME="):
-                    return line.split("=", 1)[1].strip().strip('"')
-    except OSError:
-        pass
-    return platform.platform()
-
-
 @router.get("/backup")
 def download_backup(
     request: Request,
@@ -58,7 +48,9 @@ def download_backup(
     db=Depends(get_db),
 ):
     """DB / 設定 / ユニットを tar.gz にまとめてダウンロードする（管理操作）。"""
+    import os
     import subprocess
+    import sys
     import tempfile
     from pathlib import Path
 
@@ -70,9 +62,13 @@ def download_backup(
     out_dir = Path(tempfile.mkdtemp(prefix="cd-backup-"))
     script = REPO_ROOT / "scripts" / "backup.sh"
     try:
-        subprocess.run(["bash", str(script), str(out_dir)], capture_output=True, text=True, timeout=120, check=True)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        raise HTTPException(status_code=500, detail=f"バックアップ生成に失敗しました: {e}")
+        subprocess.run(["bash", str(script), str(out_dir)], capture_output=True, text=True, timeout=120, check=True,
+                       env={**os.environ, "CONTROL_DECK_VENV": sys.prefix})
+    except subprocess.CalledProcessError as e:
+        reason = (e.stderr or "").strip().splitlines()[-1:] or [f"終了コード {e.returncode}"]
+        raise HTTPException(status_code=500, detail=f"バックアップ生成に失敗しました: {reason[0][:300]}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="バックアップ生成に失敗しました: 120 秒で終わりませんでした")
     archives = sorted(out_dir.glob("*.tar.gz"))
     if not archives:
         raise HTTPException(status_code=500, detail="バックアップファイルが生成されませんでした")
@@ -98,7 +94,7 @@ def self_status(user: User = Depends(require_permission("system.view"))):
 
 
 # Explicit ControlDeck source updates; never run on boot.
-# The worker is detached into an independent user systemd unit because it must
+# The worker is detached into an independent job because it must
 # restart this web server after the frontend/backend have been rebuilt.
 @router.get("/control-deck-update")
 def control_deck_update_status(user: User = Depends(require_permission("settings.manage"))):
@@ -138,7 +134,8 @@ def control_deck_auto_update(user: User = Depends(require_permission("settings.m
     """自動適用の設定と、いま待っている理由（使用中なら何で使われているか）。"""
     from app.maintenance import auto_update
 
-    return {**auto_update.get_settings(), "busy": auto_update.busy_reasons(), "hold": auto_update.get_hold()}
+    return {**auto_update.get_settings(), "busy": auto_update.busy_reasons(), "hold": auto_update.get_hold(),
+            "gave_up": auto_update.gave_up()}
 
 
 @router.put("/control-deck-update/auto")
@@ -226,7 +223,7 @@ def disk(user: User = Depends(require_permission("system.view"))):
 
     partitions = [
         p for p in psutil.disk_partitions(all=False)
-        if p.fstype not in ("squashfs", "tmpfs", "devtmpfs", "overlay")
+        if p.fstype not in ("squashfs", "tmpfs", "devtmpfs", "overlay") and host.disk_shown(p.mountpoint)
     ]
     telemetry = disk_telemetry.snapshot([p.device for p in partitions])
     cpu_times = psutil.cpu_times_percent(interval=None)
@@ -234,7 +231,7 @@ def disk(user: User = Depends(require_permission("system.view"))):
     parts = []
     for p in partitions:
         try:
-            usage = psutil.disk_usage(p.mountpoint)
+            total, used, percent = host.disk_usage(p.mountpoint)
         except OSError:
             continue
         parts.append(
@@ -242,9 +239,9 @@ def disk(user: User = Depends(require_permission("system.view"))):
                 "device": p.device,
                 "mountpoint": p.mountpoint,
                 "fstype": p.fstype,
-                "total": usage.total,
-                "used": usage.used,
-                "percent": usage.percent,
+                "total": total,
+                "used": used,
+                "percent": percent,
                 "io_wait_percent": io_wait,
                 **telemetry.get(p.device, {}),
             }
@@ -259,9 +256,9 @@ def network(user: User = Depends(require_permission("system.view"))):
     counters = psutil.net_io_counters(pernic=True)
     result = []
     for name, addr_list in addrs.items():
-        if name == "lo":
-            continue
         ips = [a.address for a in addr_list if a.family == socket.AF_INET]
+        if not host.network_shown(name, ips):
+            continue
         st = stats.get(name)
         io = counters.get(name)
         result.append(

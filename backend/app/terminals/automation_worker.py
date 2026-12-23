@@ -7,6 +7,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from app.audit import service as audit
 from app.config import data_dir, get_config
 from app.database import SessionLocal
@@ -121,8 +123,8 @@ def execute_run(run_id: int) -> int:
                 run.output_path = str(log_path)
                 _finish(run, status="TIMED_OUT", error="実行時間の上限を超えました")
                 result_code = 1
-            except (OSError, RuntimeError, ValueError) as exc:
-                _finish(run, status="FAILED", error=str(exc))
+            except (OSError, RuntimeError, ValueError, HTTPException) as exc:      # 作業場所の確認は HTTPException で断る
+                _finish(run, status="FAILED", error=str(getattr(exc, "detail", exc)))
                 result_code = 1
 
         if run.schedule_id is not None:

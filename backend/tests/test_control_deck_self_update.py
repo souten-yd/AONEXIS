@@ -4,6 +4,13 @@ from pathlib import Path
 import pytest
 
 from app.maintenance import self_update
+from app.platforms.linux import LinuxPlatform
+
+
+@pytest.fixture(autouse=True)
+def _linux_host(monkeypatch):
+    """更新の共通の流れを Linux の命令で確かめる（Mac の部品は test_macos_self_update.py）。"""
+    monkeypatch.setattr(self_update, "host", LinuxPlatform())
 
 
 def test_self_update_refuses_non_hex_commit():
@@ -147,3 +154,38 @@ def test_status_names_the_current_and_latest_release(monkeypatch):
     result = self_update.status()
     assert (result['current_release_tag'], result['release_tag'], result['update_available']) == (
         'ControlDeck_v0.95', 'ControlDeck_v0.96', True)
+
+
+@pytest.mark.parametrize("action", ["update", "rollback"])
+def test_linux_runs_the_same_commands_as_before(monkeypatch, tmp_path, action):
+    """Linux で流す命令の argv が、Mac の対応を足す前（v0.451）と 1 字も変わらないこと。
+
+    根拠: 本番は Linux で、自動で更新される。更新の口を platforms へ移したときに命令が変わると、次の更新から止まる。"""
+    sha, commands = 'c' * 40, []
+    monkeypatch.setattr(self_update, 'REPO_ROOT', tmp_path)
+    monkeypatch.setattr(self_update, '_state_path', lambda: tmp_path / 'update.json')
+    monkeypatch.setattr(self_update, '_history_path', lambda: tmp_path / 'history.json')
+    monkeypatch.setattr(self_update, '_hold_latest', lambda _: None)
+    monkeypatch.setattr(self_update, 'status', lambda: {"error": "", "can_update": True, "remote_sha": sha, "update_available": True})
+    monkeypatch.setattr(self_update, '_cmd', lambda argv, **kw: commands.append((argv, kw)) or "active")
+    monkeypatch.setenv('CONTROL_DECK_CONFIG', str(tmp_path / 'config.yaml'))
+    if action == "update":
+        self_update.start(sha, automatic=True)
+    else:
+        self_update.start_rollback(sha)
+    self_update._restart_web()
+    self_update._prepare()
+    unit, flag, description = (("control-deck-update-", "--apply", "Automatic ControlDeck update") if action == "update"
+                               else ("control-deck-rollback-", "--rollback", "Explicit ControlDeck rollback"))
+    service = "control-deck-web.service"
+    assert commands == [
+        (["systemctl", "--user", "is-active", service], {"check": False}),
+        (["systemd-run", "--user", "--collect", "--unit", unit + sha[:12], "--working-directory", str(tmp_path / "backend"),
+          f"--setenv=CONTROL_DECK_CONFIG={(tmp_path / 'config.yaml').resolve()}", "--description", description,
+          str(tmp_path / ".venv" / "bin" / "python"), "-m", "app.maintenance.self_update", flag, sha],
+         {"timeout": 15, "cwd": tmp_path / "backend"}),
+        (["systemctl", "--user", "restart", service], {"timeout": 120}),
+        (["systemctl", "--user", "is-active", service], {"timeout": 15}),
+        (["bash", str(tmp_path / "deck.sh"), "update-prepare"], {"timeout": 1800}),
+    ]
+    assert self_update.host.backup_command(tmp_path, tmp_path / "out") == ["bash", str(tmp_path / "deck.sh"), "backup", str(tmp_path / "out")]

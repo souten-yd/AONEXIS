@@ -193,10 +193,10 @@ def test_mac_service_control_only_touches_controldeck_parts(monkeypatch, tmp_pat
     monkeypatch.setattr(macos, "_run", run)
     monkeypatch.setattr(macos, "_isolated", lambda: False)
     mac = macos.MacPlatform()
-    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": False, "pid": None, "autostart": False}
+    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": False, "pid": None, "autostart": False, "unknown": False}
     assert mac.login_service_run("llm", True) == (True, "")
     assert calls == ["enable", "bootstrap", "disable"]        # 今だけ動かし、自動起動は切のまま
-    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": True, "pid": 42, "autostart": False}
+    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": True, "pid": 42, "autostart": False, "unknown": False}
     assert mac.login_service_autostart("llm", True) == (True, "") and mac.login_service("llm")["autostart"]
     assert mac.login_service_run("llm", False) == (True, "") and mac.login_service("llm")["autostart"]
     assert mac.login_service_run("llm", True) == (True, "")

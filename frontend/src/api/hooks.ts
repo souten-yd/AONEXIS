@@ -16,6 +16,11 @@ export function useMeta() {
   });
 }
 
+/** サーバーが Mac か。Linux だけの仕組み（systemd・ファン・サーバーモードなど）を出さないために使う。 */
+export function useIsMac() {
+  return useMeta().data?.os === "macos";
+}
+
 export function useMe(enabled = true) {
   return useQuery({
     queryKey: ["me"],

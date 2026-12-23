@@ -12,6 +12,8 @@ def env(monkeypatch, tmp_path):
     state = {"status": {"update_available": True, "remote_sha": "a" * 40, "release_tag": "ControlDeck_v0.13",
                         "error": "", "job": {}},
              "busy": [], "started": [], "notified": []}
+    monkeypatch.setattr(self_update, "_history_path", lambda: tmp_path / "updates" / "history.json")
+    monkeypatch.setattr(self_update, "_state_path", lambda: tmp_path / "updates" / "control-deck.json")
     monkeypatch.setattr(self_update, "status", lambda **_: dict(state["status"]))
     monkeypatch.setattr(self_update, "start", lambda sha, **kw: state["started"].append((sha, kw)) or {})
     monkeypatch.setattr(auto_update, "busy_reasons", lambda: list(state["busy"]))
@@ -181,3 +183,107 @@ def test_stopped_job_does_not_block_a_forced_update(env):
     _job("interrupted")
     run(auto_update.tick(None, 0.0))
     assert len(env["started"]) == 1
+
+
+# 目的: 起動しない版を、自動の更新が確認のたび（5 分ごと）に試し続けないこと。1 回目の失敗の後は、これまでどおり試し直すこと。
+# 根拠: 2026-12-23 の評価。失敗した同じ Release を試し続け、そのたびに本体が 2 回再起動していた。
+A, B = "a" * 40, "b" * 40
+
+
+def _ended(target=A, *, phase="failed", automatic=True, **extra):
+    self_update._record_history({"phase": phase, "automatic": automatic, "target_sha": target, "finished_at": 1, **extra})
+
+
+@pytest.mark.parametrize(("records", "tries"), [
+    ([], True),
+    ([{}], True),                                                      # 1 回目の失敗の後は試し直す
+    ([{}, {}], False),
+    ([{}, {}, {}], False),
+    ([{"target": B}, {}], True),                                       # 別の Release の失敗は数えない
+    ([{"target": B}, {"target": B}], True),                            # 新しい Release が出た
+    ([{}, {}, {"automatic": False}], True),                            # 手動で試した（失敗でも、また自動で試す）
+    ([{}, {}, {"phase": "succeeded"}], True),
+    ([{}, {"automatic": False, "kind": "rollback", "phase": "succeeded"}, {}], True),
+    ([{"postponed": True}, {"postponed": True}, {"postponed": True}], True),   # 使用中で見送っただけ
+    ([{}, {"postponed": True}, {}], False),
+])
+@pytest.mark.parametrize("force", [True, False])
+def test_a_release_that_keeps_failing_is_not_retried(env, records, tries, force):
+    auto_update.save_settings({"force": force})
+    for record in records:
+        _ended(**record)
+    run(auto_update.tick(1.0, 3600.0))
+    assert [sha for sha, _ in env["started"]] == ([A] if tries else [])
+    assert len(env["notified"]) == len(env["started"]), "試さない回に知らせている"
+
+
+def test_an_approved_release_is_tried_even_after_failures(env):
+    _ended()
+    _ended()
+    auto_update.request_prompt_apply("ControlDeck_v0.13")
+    run(auto_update.tick(None, 0.0))
+    assert len(env["started"]) == 1
+    run(auto_update.tick(1.0, 3600.0))
+    assert len(env["started"]) == 1, "承認は 1 回分"
+
+
+def test_the_hold_is_kept_after_failures(env):
+    """戻した版の保留は、失敗の回数と関わりなく残り、新しい Release で解ける。"""
+    auto_update.set_hold(A)
+    _ended()
+    _ended()
+    run(auto_update.tick(1.0, 3600.0))
+    assert auto_update.get_hold()["sha"] == A and env["started"] == []
+    env["status"]["remote_sha"] = B
+    run(auto_update.tick(1.0, 3600.0))
+    assert auto_update.get_hold() is None and [sha for sha, _ in env["started"]] == [B]
+
+
+def test_a_failing_release_is_announced_at_most_twice(env, monkeypatch):
+    """5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。"""
+    auto_update.save_settings({"force": True})
+    messages = []
+
+    async def notify(title, message):
+        messages.append((title, message))
+
+    monkeypatch.setattr(auto_update, "notify", notify)
+    for turn in range(288):
+        before = len(env["started"])
+        run(auto_update.tick(None, turn * 300.0))
+        if len(env["started"]) > before:
+            state = {"phase": "failed", "automatic": True, "target_sha": A, "error": "起動しません", "finished_at": turn}
+            self_update._write_state(state)
+            self_update._record_history(state)
+        run(auto_update.report_result_once())
+    failures = [message for title, message in messages if "失敗" in title]
+    assert len(env["started"]) == 2 and len(failures) == 2
+    assert "自動では更新しません" not in failures[0] and "自動では更新しません" in failures[1]
+
+
+def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch):
+    """目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
+    根拠: 新しい本体が起動した時点では、更新の仕事がまだ応答を確かめていて、状態は「更新中」。
+    対象: file:backend/app/maintenance/auto_update.py
+    評価: 起動時は更新中、次の巡回で成功になったとき、知らせがちょうど 1 回届く。"""
+    saved = {"phase": "running", "automatic": True, "release_tag": "ControlDeck_v0.13", "new_sha": "a" * 40}
+    monkeypatch.setattr(self_update, "_saved_state", lambda: dict(saved))
+    monkeypatch.setattr(self_update, "_write_state", lambda value: saved.update(value))
+    rounds = []
+
+    async def tick(idle_since, _now):
+        rounds.append(list(env["notified"]))
+        saved["phase"] = "succeeded"
+        if len(rounds) == 3:
+            raise asyncio.CancelledError
+        return None
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(auto_update, "tick", tick)
+    monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
+    monkeypatch.setattr("app.config.isolated", lambda: False)
+    with pytest.raises(asyncio.CancelledError):
+        run(auto_update.auto_update_loop())
+    assert rounds == [[], ["AONEXIS を更新しました"], ["AONEXIS を更新しました"]]

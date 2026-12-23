@@ -28,6 +28,7 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
+from app.platforms import host
 from app.web_collector import egress, github_api
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
@@ -100,7 +101,7 @@ class PackageManifest(BaseModel):
 
 def host_platform() -> tuple[str, str]:
     machine = platform.machine().lower()
-    return ("linux", "x86_64" if machine in {"x86_64", "amd64"} else machine)
+    return (host.name, "x86_64" if machine in {"x86_64", "amd64"} else machine)
 
 
 def _lifecycle_environment(feature_id: str, bundle_root: Path) -> dict[str, str]:

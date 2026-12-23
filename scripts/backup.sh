@@ -4,7 +4,6 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib_paths.sh"
 
-VENV="$REPO_ROOT/.venv"
 OUT_DIR="${1:-$REPO_ROOT/backups}"
 mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -12,6 +11,7 @@ ARCHIVE="$OUT_DIR/control-deck-backup-$STAMP.tar.gz"
 
 DATA_DIR="$(resolve_data_dir)"
 UNIT_DIR="$HOME/.config/systemd/user"
+[ -z "${CONTROL_DECK_ROOT:-}" ] || UNIT_DIR="$DATA_DIR/services"      # Mac の導入先
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -48,7 +48,7 @@ done
 [ -z "${DB_COPIED:-}" ] && [ -f "$DB_SRC" ] && cp "$DB_SRC" "$STAGE/data/" 2>/dev/null || true
 
 # 設定
-[ -f "$REPO_ROOT/config/config.yaml" ] && cp "$REPO_ROOT/config/config.yaml" "$STAGE/config/"
+[ -f "$CONFIG" ] && cp "$CONFIG" "$STAGE/config/config.yaml"
 
 # 管理アプリの systemd ユニット
 for unit in "$UNIT_DIR"/cdapp-*.service; do
@@ -63,6 +63,7 @@ data_dir: $DATA_DIR
 database_backend: $DB_BACKEND
 EOF
 
-tar -czf "$ARCHIVE" -C "$TMP" control-deck-backup
+# macOS の tar は拡張属性を ._ の付いた別ファイルにして入れ、復元の検査がそれを断る。COPYFILE_DISABLE で止める（Linux の tar は見ない）
+COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$TMP" control-deck-backup
 echo "バックアップを作成しました: $ARCHIVE"
 echo "サイズ: $(du -h "$ARCHIVE" | cut -f1)"

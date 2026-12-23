@@ -2,11 +2,20 @@
 from __future__ import annotations
 
 import os
+import platform
+import shutil
 import signal
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:          # Windows には無い
+    resource = None
 
 
 @dataclass(frozen=True)
@@ -43,8 +52,28 @@ class HostPlatform:
     has_login_services = False       # ログインと一緒に起動する常駐（login_service*）を扱えるか
     gpu_api = ""                     # OS が決まれば決まる GPU の使い方（macOS の Metal）。Linux は機械ごとに調べる
     ram_dir: Path | None = None      # 中身が RAM に載る置き場所。無い OS では None（SSD へ代わりに書かない）
+    box_browser = True               # 箱の中で Chrome を動かせるか
+    data_disks = True                # データ用のディスク（/data1tb・/data2tb）を持つ前提の OS か
+    binary_target = "Linux x86-64"   # この機械で書き出した単体のアプリが動く機械（画面に出す）
     default_shell = "/bin/bash"      # 設定 terminal.shell が無いときのターミナルのシェル
     tool_dirs: tuple[str, ...] = ()  # 利用者が自分で入れた道具の置き場（macOS の Homebrew）。常駐の PATH には入っていない
+
+    # ---- AI（モデルの載る量・ナレッジの保存先） ----
+    node_kind = "linux"              # 機械の一覧に出すこの機械の種類（linux か mac）
+    unified_memory = False           # GPU が RAM を分け合って使うか
+    search_without_searxng = False   # SearXNG を導入していないとき、検索の語を DuckDuckGo へ送ってよいか
+
+    def gpu_memory_limit(self) -> int | None:
+        """GPU が使える量（バイト）を OS から決められるとき、その値。GPU ごとに調べる OS では None。"""
+        return None
+
+    def mount_of(self, path: Path) -> tuple[str, str, str] | None:
+        """path が実際に載っているディスクの (場所, ファイルシステムの種別, 元)。/proc/self/mountinfo で読む OS では None。"""
+        return None
+
+    def wav_argv(self, source: Path, target: Path, rate: int) -> list[str] | None:
+        """ffmpeg が無いとき、音声を rate Hz・16 bit・1 ch の WAV に変える命令。OS に付いていなければ None。"""
+        return None
 
     def install_command(self, package: str) -> str:
         """足りない道具を入れる命令（画面の案内に出す）。Linux は apt。"""
@@ -96,10 +125,11 @@ class HostPlatform:
         return None
 
     def login_service(self, name: str) -> dict[str, Any]:
-        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart}。
+        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart, unknown}。
 
-        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。"""
-        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False}
+        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。
+        unknown は、登録はあるのに、動いているかを読めなかったとき True（running は False のまま）。"""
+        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False, "unknown": False}
 
     def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
         """今すぐ起動・停止する（次のログインで起動するかは変えない）。(成否, 理由)。"""
@@ -117,6 +147,47 @@ class HostPlatform:
         """モデルのファイルを置く決まった場所（data は ControlDeck のデータの場所）。専用のドライブを設定で選ぶ OS では None。"""
         return None
 
+    # --- 本体の更新（maintenance/self_update）。run は命令を 1 つ流して標準出力を返し、失敗なら例外にする関数。
+    def update_problem(self) -> str:
+        """この動かし方では本体を更新できない理由（画面に出す短い文）。更新できれば空。"""
+        return f"{self.name} では本体の更新に未対応です"
+
+    def git_problem(self) -> str:
+        """git を呼べない理由。呼べれば空。"""
+        return ""
+
+    def web_active(self, run: Callable[..., str]) -> bool:
+        """本体が、更新のあとで再起動できる常駐として動いているか。"""
+        return False
+
+    def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
+        """本体を再起動する（confirm は、動いていることまで確かめるか）。できなければ理由を返す。"""
+        return self.update_problem()
+
+    def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
+        """更新の仕事を、本体が止まっても続く別の仕事として始める（options は systemd-run にだけ渡す）。始められなければ理由を返す。"""
+        return self.update_problem()
+
+    def update_job_lost(self) -> str:
+        """更新の仕事が、結果を書かずに消えていれば、画面に出す文。動いている・確かめられないときは空。"""
+        return ""
+
+    def rollback_problem(self, read: Callable[[str], str]) -> str:
+        """その版へ画面から戻せない理由。戻せれば空（read は戻し先の版のファイルを読む。無ければ空文字）。"""
+        return ""
+
+    def update_python(self, repo: Path) -> str:
+        """更新の仕事を動かす python。"""
+        return str(repo / ".venv" / "bin" / "python")
+
+    def prepare_command(self, repo: Path) -> list[str]:
+        """新しいソースに合わせて、Python の部品と画面を整える命令（本体の登録・起動には触れない）。"""
+        return ["bash", str(repo / "deck.sh"), "update-prepare"]
+
+    def backup_command(self, repo: Path, out: Path) -> list[str]:
+        """データと設定のバックアップを out に作る命令。"""
+        return ["bash", str(repo / "deck.sh"), "backup", str(out)]
+
     def unit_dir(self) -> Path:
         """常駐の指示書（systemd の書き方）を置く場所。"""
         return Path.home() / ".config" / "systemd" / "user"
@@ -124,3 +195,155 @@ class HostPlatform:
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         """常駐の操作（引数は systemctl と同じ。user=False は機械全体の常駐）。管理の仕組みが無ければ失敗の結果を返し、例外にしない。"""
         return subprocess.CompletedProcess(["service", *args], 1, "", f"{self.name} では常駐の操作に未対応です")
+
+    # ---- 管理と情報（System・Files・電源・診断） ----
+    has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か
+    folds_case = False                       # 大文字と小文字を同じ名前とみなすファイルシステムか
+    private_paths: tuple[str, ...] = ()      # Files で読み書きとも断る場所（ホームからの相対か絶対。共通の一覧に足す分）
+    unshared_paths: tuple[str, ...] = ()     # モデルの共有の根にできない場所（private_paths に足す分。Files では開ける）
+    browsers: tuple[str, ...] = ()           # PATH に無いブラウザの実行ファイル
+    needed_tools: tuple[str, ...] = ("tmux", "podman", "journalctl", "git", "pdftoppm")   # 自己診断で有無を見る道具
+    immediate_power = True                   # サービスの停止を待たない再起動・シャットダウンができるか
+
+    def os_name(self) -> str:
+        """画面に出す OS の名前。"""
+        return platform.platform()
+
+    def write_protected(self, data: Path) -> list[Path]:
+        """Files で書き込みだけ断る場所（共通の一覧に足す分。data は ControlDeck のデータの場所）。"""
+        return []
+
+    def disk_usage(self, path: str) -> tuple[int, int, float]:
+        """(総量, 使用量, 使用率 %)。"""
+        import psutil
+
+        usage = psutil.disk_usage(path)
+        return usage.total, usage.used, usage.percent
+
+    def disk_shown(self, mountpoint: str) -> bool:
+        """画面のディスクの一覧に出すか。"""
+        return True
+
+    def disk_health(self, device: str) -> tuple[str, str] | None:
+        """(物理ディスクの名前, SMART の状態 passed / failed / unknown)。OS の専用の口が無ければ None。"""
+        return None
+
+    def network_shown(self, name: str, ips: list[str]) -> bool:
+        """画面のネットワークの一覧に出すか。"""
+        return name != "lo"
+
+    def rename_noreplace(self, source: str, destination: str) -> None:
+        """上書きせずに名前を変える（同じ名前があれば FileExistsError）。仕組みが無ければ NotImplementedError。"""
+        raise NotImplementedError
+
+    def fd_path(self, fd: int) -> str:
+        """子プロセスへ渡した fd を、ファイルの名前として指すパス。"""
+        return f"/dev/fd/{fd}"
+
+    def pids_with_argument(self, text: str) -> list[int]:
+        """起動の引数に text を含むプロセス。"""
+        import psutil
+
+        found = []
+        for proc in psutil.process_iter():
+            try:
+                if any(text in item for item in proc.cmdline()):
+                    found.append(proc.pid)
+            except (psutil.Error, OSError):
+                continue
+        return found
+
+    def rss(self, pid: int) -> int:
+        """プロセスが使っている RAM（バイト）。読めなければ 0。"""
+        import psutil
+
+        try:
+            return psutil.Process(pid).memory_info().rss
+        except (psutil.Error, OSError):
+            return 0
+
+    memory_needs_watch = False               # limit_memory が効かず、親が rss を見張って止める OS か
+
+    def limit_memory(self, size: int) -> None:
+        """子プロセスの中で呼び、使えるメモリの上限を付ける。"""
+        resource.setrlimit(resource.RLIMIT_AS, (size, size))
+
+    def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
+        """機械の再起動（reboot）・シャットダウン（shutdown）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def reload_web(self) -> tuple[bool, str]:
+        """応答を返したあとに AONEXIS 自身を起動し直す。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def screen_on(self) -> bool | None:
+        """この機械の画面が点いているか。分からなければ None。"""
+        return None
+
+    def set_screen(self, on: bool) -> tuple[bool, str]:
+        """画面だけを点ける・消す（アプリは止めない）。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        """決めた時刻に 1 回だけ動かす予約。(成否, 理由)。"""
+        return False, f"{self.name} では未対応です"
+
+    def timer_cancel(self, name: str) -> None:
+        """timer の予約を消す（無ければ何もしない）。"""
+
+    def failed_services(self) -> list[str] | None:
+        """異常終了したままの常駐。調べられなければ None。"""
+        return None
+
+    def service_pids(self) -> dict[int, str]:
+        """AONEXIS の常駐と、その子孫の {pid: 名前}（Linux の unit の名前に揃える）。cgroup で引ける OS では使わない（空）。"""
+        return {}
+
+    def process_table(self) -> dict[tuple[int, int], dict[str, Any]] | None:
+        """負荷の記録に使うプロセスの一覧（procstats.ProcessSampler._scan と同じ形に、unit を足したもの）。/proc で読む OS では None。"""
+        return None
+
+    def run_confined(self, argv: list[str], timeout: float) -> int | None:
+        """状態の確認の命令を、書き込めない囲いの中で 1 回動かし、終了コードを返す（時間切れは TimeoutExpired）。
+        None は、呼び出し側が systemd で囲う OS。"""
+        return None
+
+    needs_box = False                        # 箱が使えないとき、囲いなしで代わりに動かさず断る OS か
+    shared_loopback = False          # 箱の 127.0.0.1 がこの機械と同じか（macOS の箱は通信の空間を分けられない）
+    unit_timers = True               # 決まった時刻に動かす指示書（.timer）を扱えるか。扱えない OS では本体が時刻を見る
+    box_python = "/usr/bin/python3"  # 箱の中で使える、標準ライブラリだけの Python
+
+    def tool(self, name: str) -> str | None:
+        """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
+        return shutil.which(name)
+
+    def unit_binds(self, port: int) -> list[str]:
+        """AONEXIS の番号で待つ一時の実行（中継・関所）に足す systemd-run の引数。箱の 127.0.0.1 がこの機械と同じ OS だけ。"""
+        return []
+
+    def forget_env(self, *names: str) -> None:
+        """読み終えた鍵の環境変数を、ほかのプロセスから読める場所から消す。読めない OS では何もしない。"""
+
+    def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
+        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。"""
+        return []
+
+    def repo_python(self, repo: Path) -> Path:
+        """そのリポジトリの依存が入った Python。"""
+        return repo / ".venv" / "bin" / "python"
+
+    def tree_cpu_seconds(self, pid: int) -> float | None:
+        """pid とその子孫が使った CPU 時間（秒）。読めなければ None。"""
+        return None
+
+    def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
+        """プロセスの名前と作業フォルダ。読めなければ空。"""
+        return "", ""
+
+    def terminal_groups(self, pid: int) -> tuple[int, int] | None:
+        """(プロセスのグループ, その端末で前面にいるグループ)。読めなければ None。"""
+        return None
+
+    def command_lines(self) -> list[str]:
+        """動いているプロセスの引数（空白でつないだもの）。読めた分だけ。"""
+        return []

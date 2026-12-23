@@ -5,6 +5,8 @@ import glob
 import subprocess
 from pathlib import Path
 
+from app.platforms import host
+
 
 def _version_of(python: Path) -> str | None:
     try:
@@ -25,6 +27,7 @@ def discover_pythons() -> list[dict]:
         "/usr/bin/python3.*",
         "/usr/local/bin/python3",
         "/usr/local/bin/python3.*",
+        *(f"{folder}/{name}" for folder in host.tool_dirs for name in ("python3", "python3.*")),
         str(Path.home() / ".pyenv/versions/*/bin/python"),
         str(Path.home() / "miniconda3/envs/*/bin/python"),
         str(Path.home() / "anaconda3/envs/*/bin/python"),

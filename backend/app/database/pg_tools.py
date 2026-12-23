@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 from app.config import db_url
 from app.database.runtime import validate_database_url
+from app.platforms import host
 
 _QUERY_ENV = {
     "sslmode": "PGSSLMODE",
@@ -60,7 +62,7 @@ def dump(output: Path) -> None:
         env, database = _connection_env()
         result = subprocess.run(
             [_tool("pg_dump"), "--format=custom", "--no-owner", "--no-privileges", "--no-password",
-             f"--file=/proc/self/fd/{fd}", database],
+             f"--file={host.fd_path(fd)}", database],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -86,12 +88,12 @@ def restore(source: Path) -> None:
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     try:
-        if not Path(f"/proc/self/fd/{fd}").is_file():
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise RuntimeError("PostgreSQL dumpが通常fileではありません")
         env, database = _connection_env()
         result = subprocess.run(
             [_tool("pg_restore"), "--clean", "--if-exists", "--exit-on-error", "--no-owner",
-             "--no-privileges", "--no-password", f"--dbname={database}", f"/proc/self/fd/{fd}"],
+             "--no-privileges", "--no-password", f"--dbname={database}", host.fd_path(fd)],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

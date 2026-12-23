@@ -20,6 +20,16 @@ from app.features import playwright_browsers as pb
 from app.features import registry, system_packages
 
 
+@pytest.fixture(autouse=True)
+def linux_host(monkeypatch):
+    """この機能は Linux 用（Mac では導入も更新も出さない: test_feature_host_support）。Mac で試験を流しても Linux として確かめる。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())
+    monkeypatch.setattr(system_packages, "host", LinuxPlatform())
+
+
 def _core(root: Path, revisions: dict[str, str]) -> Path:
     root.mkdir(parents=True)
     (root / "cli.js").write_text("", encoding="utf-8")

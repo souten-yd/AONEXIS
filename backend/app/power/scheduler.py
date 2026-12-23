@@ -1,10 +1,11 @@
-"""Webプロセスから独立して電源予約を実行する systemd ユーザーtimer。"""
+"""Webプロセスから独立して電源予約を実行する（systemd ユーザーtimer。systemd が無い OS は、その OS の予約）。"""
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-from datetime import datetime
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.applications.systemd import _escape_exec_arg
@@ -13,6 +14,8 @@ from app.platforms import host
 
 SERVICE = "control-deck-power-schedule.service"
 TIMER = "control-deck-power-schedule.timer"
+NAME = "control-deck-power-schedule"
+LATE_LIMIT = timedelta(minutes=5)
 
 
 def unit_dir() -> Path:
@@ -50,6 +53,8 @@ def install(action: str, at: datetime, username: str) -> dict:
     if action not in ("reboot", "shutdown") or at.tzinfo is None:
         raise ValueError("不正な電源予約です")
     cancel(ignore_errors=True)
+    if not host.has_systemd:
+        return _install_own(action, at, username)
     python = (REPO_ROOT / ".venv" / "bin" / "python").resolve()
     working = (REPO_ROOT / "backend").resolve()
     service = "\n".join([
@@ -94,7 +99,29 @@ def install(action: str, at: datetime, username: str) -> dict:
     return state
 
 
+def _install_own(action: str, at: datetime, username: str) -> dict:
+    if at.second or at.microsecond:
+        at = at.replace(second=0, microsecond=0) + timedelta(minutes=1)      # 分までしか指定できないので、早めずに切り上げる
+    state = {"action": action, "at": at.isoformat(), "by": username, "status": "scheduled"}
+    _write_state(state)
+    ok, error = host.timer(NAME, [sys.executable, "-m", "app.power.worker"], str(REPO_ROOT / "backend"), at)
+    if not ok:
+        cancel(ignore_errors=True)
+        raise RuntimeError(error)
+    return state
+
+
+def expired(state: dict) -> bool:
+    """眠っている間に過ぎた予約か（起きたときに遅れて動くことがある OS で、不意に電源を切らない）。"""
+    return not host.has_systemd and abs(datetime.now(timezone.utc) - datetime.fromisoformat(state["at"])) > LATE_LIMIT
+
+
 def cancel(*, ignore_errors: bool = False, keep_state: bool = False) -> None:
+    if not host.has_systemd:
+        if not keep_state:
+            state_path().unlink(missing_ok=True)
+        host.timer_cancel(NAME)
+        return
     result = _systemctl("disable", "--now", TIMER)
     root = unit_dir()
     (root / TIMER).unlink(missing_ok=True)

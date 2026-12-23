@@ -43,6 +43,7 @@ from collections import deque
 from pathlib import Path
 
 from app.commander import accounts, resume, team_git, team_watch, teams, workdir
+from app.platforms import host
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
         account_env = accounts.env_for(cli, account) or {}
     except (FileNotFoundError, ValueError) as exc:
         raise LaunchError(str(exc)) from exc
-    if not shutil.which("podman"):
+    if not host.tool("podman"):
         raise LaunchError("箱（podman）が使えないので、Claude・Codex を安全に動かせません")
     # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
     # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
@@ -707,7 +708,7 @@ def group_cpu_seconds(pid: int) -> float | None:
     try:
         names = os.listdir("/proc")
     except OSError:
-        return None
+        return host.tree_cpu_seconds(pid)
     for name in names:
         if not name.isdigit():
             continue

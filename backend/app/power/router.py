@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import logging
-import subprocess
-import time
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -18,6 +17,7 @@ from app.auth import totp
 from app.config import get_config
 from app.database import get_db
 from app.models import ManagedApplication, User, WorkflowExecution
+from app.platforms import host
 from app.power import scheduler
 from app.security import ratelimit
 from app.security.deps import require_permission
@@ -42,13 +42,12 @@ class ScheduleRequest(BaseModel):
 
 
 def _execute(action: str, mode: Literal["graceful", "immediate"] = "graceful") -> tuple[bool, str]:
-    command = "reboot" if action == "reboot" else "poweroff"
-    argv = ["systemctl", command] if mode == "graceful" else ["systemctl", "--force", command]
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=15)
-        return r.returncode == 0, r.stderr.strip()
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, str(e)
+    return host.power(action, immediate=mode == "immediate")
+
+
+def _reason(error: str) -> str:
+    """利用者に見せる理由。OS の命令の出力（英語）は出さず、こちらで書いた文だけを添える。"""
+    return f"。{error}" if re.search("[ぁ-ん]", error) else ""
 
 
 @router.post("/reboot")
@@ -75,17 +74,8 @@ def reload_platform(
     user: User = Depends(require_permission("power.manage")),
     db: Session = Depends(get_db),
 ):
-    """応答後にsystemd user serviceを再起動する。Webプロセスの子として常駐させない。"""
-    unit = f"control-deck-web-reload-{time.time_ns()}"
-    argv = [
-        "systemd-run", "--user", f"--unit={unit}", "--on-active=1s", "--collect",
-        "/usr/bin/systemctl", "--user", "restart", "control-deck-web.service",
-    ]
-    try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
-        ok, error = result.returncode == 0, result.stderr.strip()
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        ok, error = False, str(exc)
+    """応答後に常駐を再起動する。Webプロセスの子として常駐させない。"""
+    ok, error = host.reload_web()
     audit.record(
         db, "platform.reload", user=user, resource_type="system",
         result="success" if ok else "failure", request=request,
@@ -93,7 +83,7 @@ def reload_platform(
     )
     if not ok:
         logger.warning("platform reload schedule failed: %s", error)
-        raise HTTPException(status_code=502, detail="AONEXISの再読み込みを予約できませんでした")
+        raise HTTPException(status_code=502, detail="AONEXISの再読み込みを予約できませんでした" + _reason(error))
     return {"ok": True, "reload_after_ms": 1000}
 
 
@@ -136,7 +126,8 @@ def _power_now(action: str, body: PowerNowRequest, request: Request, user: User,
         logger.warning("power action failed: action=%s error=%s", action, err)
         raise HTTPException(
             status_code=502,
-            detail=f"{action} を実行できませんでした。サーバーログを確認してください。",
+            detail=(f"{action} を実行できませんでした。サーバーログを確認してください。" if not _reason(err) else
+                    ("再起動" if action == "reboot" else "シャットダウン") + "できませんでした" + _reason(err)),
         )
     return {"ok": True}
 
@@ -168,6 +159,7 @@ def power_safety(
         "connected_remote_desktops": remote_activity.count(),
         "totp_required": get_config().security.require_totp_for_power,
         "totp_enabled": user.totp_enabled,
+        "immediate": host.immediate_power,
     }
 
 
@@ -191,10 +183,11 @@ def schedule_power(
         logger.warning("power schedule setup failed: action=%s error=%s", body.action, e)
         audit.record(db, "power.schedule", user=user, resource_type="system", result="failure",
                      request=request, metadata={"action": body.action, "error": str(e)[:300]})
-        raise HTTPException(status_code=502, detail="電源予約を登録できませんでした。サーバーログを確認してください。") from e
+        raise HTTPException(status_code=502, detail=("電源予約を登録できませんでした" + _reason(str(e))) if _reason(str(e)) else
+                            "電源予約を登録できませんでした。サーバーログを確認してください。") from e
     audit.record(
         db, "power.schedule", user=user, resource_type="system", request=request,
-        metadata={"action": body.action, "at": at.isoformat(), "backend": "systemd-user-timer"},
+        metadata={"action": body.action, "at": at.isoformat(), "backend": "launchd" if not host.has_systemd else "systemd-user-timer"},
     )
     return state
 

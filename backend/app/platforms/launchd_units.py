@@ -1,7 +1,7 @@
 """systemd のユニットの指示書を、そのまま macOS の常駐（launchd）として動かす。
 
 機能の側（アプリ・llama.cpp）は Linux と同じ指示書を書き、同じ語で操作する。ここは読み替えだけをする。
-扱うのは ControlDeck が書いた .service（利用者の常駐）だけで、timer と機械全体の常駐は扱わない。
+扱うのは ControlDeck が書いた .service（利用者の常駐）と、決めた時刻に 1 回だけ動く予約（timer）。機械全体の常駐は扱わない。
 
 - 指示書・plist・状態は ControlDeck のデータの中に置く。~/Library/LaunchAgents に置くのは、自動起動を入にしたものの plist だけ（切にすると消える）。
 - 名前には置き場所の印を入れる。同じ Mac で 2 つの写しや試験が動いても、互いの常駐に触れない。
@@ -18,9 +18,10 @@ import shlex
 import shutil
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
-_NAME = re.compile(r"cdapp-[A-Za-z0-9@_.-]+\.service")
+_NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験だけ（本物の常駐に触れない）
 
 # $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 起動前の処理  $5… 本体
@@ -36,6 +37,14 @@ fi
 if [ -n "$before" ]; then /bin/sh -c "$before" || exit 1; fi
 exec "$@"
 """
+
+
+def launchctl(*args: str, timeout: float = 10) -> tuple[int, str]:
+    try:
+        done = subprocess.run([_LAUNCHCTL, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, str(exc)
+    return done.returncode, (done.stdout or done.stderr).strip()
 
 
 def _value(text: str) -> str:
@@ -101,13 +110,6 @@ class Units:
         self.domain = f"gui/{os.getuid()}"
         self.mark = hashlib.sha256(str(directory).encode()).hexdigest()[:8]
 
-    def _launchctl(self, *args: str, timeout: float = 10) -> tuple[int, str]:
-        try:
-            done = subprocess.run([_LAUNCHCTL, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return -1, str(exc)
-        return done.returncode, (done.stdout or done.stderr).strip()
-
     def label(self, name: str) -> str:
         return f"com.controldeck.unit.{self.mark}.{name.removesuffix('.service')}"
 
@@ -118,7 +120,7 @@ class Units:
         return self.directory / "state" / name.removesuffix(".service")
 
     def _print(self, name: str) -> str | None:
-        code, out = self._launchctl("print", f"{self.domain}/{self.label(name)}")
+        code, out = launchctl("print", f"{self.domain}/{self.label(name)}")
         return out if code == 0 else None
 
     def _write(self, name: str) -> Path:
@@ -139,7 +141,7 @@ class Units:
             if not ok:
                 return ok, reason
         source = self._write(name)
-        code, out = self._launchctl("bootstrap", self.domain, str(source))
+        code, out = launchctl("bootstrap", self.domain, str(source))
         return code == 0, "" if code == 0 else f"起動できません: {out}"
 
     def stop(self, name: str) -> tuple[bool, str]:
@@ -150,7 +152,7 @@ class Units:
             limit += parse((self.directory / name).read_text(encoding="utf-8"))["stop"]
         except (OSError, ValueError):
             pass
-        self._launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
+        launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
         until = time.monotonic() + limit
         while self._print(name) is not None:        # 消える前に登録し直すと断られる
             if time.monotonic() > until:
@@ -181,6 +183,27 @@ class Units:
     def forget_failure(self, name: str) -> None:
         for item in ("starts", "failed"):
             (self._state(name) / item).unlink(missing_ok=True)
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        """決めた時刻に 1 回動く予約。ログインし直しても残るよう、自動起動の置き場にも置く（年は指定できないので、動いた側が消す）。"""
+        self.timer_cancel(name)
+        local = at.astimezone()
+        env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "CONTROL_DECK_CONFIG") if key in os.environ}
+        self.agents.mkdir(parents=True, exist_ok=True)
+        agent = self._agent(name)
+        agent.write_bytes(plistlib.dumps({
+            "Label": self.label(name), "ProgramArguments": argv, "WorkingDirectory": cwd, "EnvironmentVariables": env,
+            "StartCalendarInterval": {"Month": local.month, "Day": local.day, "Hour": local.hour, "Minute": local.minute}}))
+        agent.chmod(0o600)
+        code, out = launchctl("bootstrap", self.domain, str(agent))
+        if code != 0:
+            agent.unlink(missing_ok=True)
+        return code == 0, "" if code == 0 else f"予約できません: {out}"
+
+    def timer_cancel(self, name: str) -> None:
+        self._agent(name).unlink(missing_ok=True)
+        if self._print(name) is not None:
+            launchctl("bootout", f"{self.domain}/{self.label(name)}")       # 動いている予約から呼ぶと、ここで自分も終わる
 
     def show(self, name: str) -> dict[str, str]:
         out = self._print(name)
@@ -228,7 +251,7 @@ class Units:
             self.forget_failure(name)
             return 0, "", ""
         if verb == "kill":
-            code, out = self._launchctl("kill", "SIGKILL", f"{self.domain}/{self.label(name)}")
+            code, out = launchctl("kill", "SIGKILL", f"{self.domain}/{self.label(name)}")
             return (0, "", "") if code == 0 else (1, "", out)
         if verb in ("start", "restart", "enable") and not (self.directory / name).is_file():
             return 5, "", f"{name} がありません"

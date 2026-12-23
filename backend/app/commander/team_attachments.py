@@ -26,6 +26,7 @@ from pathlib import Path
 
 from app.commander import teams, workdir
 from app.config import data_dir
+from app.files.service import _same_or_within
 from app.security.paths import is_within, normalize
 
 logger = logging.getLogger(__name__)
@@ -145,10 +146,10 @@ def classify(raw: object) -> list[Item]:
             raise teams.TeamError("inputs は絶対パスで指定してください")
         resolved = normalize(str(p))          # realpath（リンクで外へ出られない）
         # 秘密の置き場は存在より先に断る（無い物を探して何があるかを漏らさない）
-        if any(resolved == s or is_within(resolved, s) for s in _secret_places()):
+        if any(_same_or_within(resolved, s) for s in _secret_places()):  # noqa: SLF001
             raise teams.TeamError(f"資料に使えない場所です（鍵・設定・秘密の置き場）: {resolved}")
         data = normalize(str(data_dir()))
-        in_data = resolved == data or is_within(resolved, data)
+        in_data = _same_or_within(resolved, data)  # noqa: SLF001
         if in_data:
             if not _data_place(resolved):
                 raise teams.TeamError(f"AONEXIS の data の中で資料にできる場所は {', '.join(DATA_PLACES)} だけです: {resolved}")

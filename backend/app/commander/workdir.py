@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.config import data_dir, get_config
+from app.config import data_dir, codedev_dir, get_config
 from app.files import service as files
+from app.platforms import host
 from app.security.paths import is_within, normalize
 
 
@@ -22,15 +23,17 @@ def roots() -> list[Path]:
         p = normalize(raw)
         if p.is_dir() and p not in out:
             out.append(p)
+    if not out and not host.data_disks:      # 既定のデータディスクが無い OS では、作業場所（CodeDEV）をルートにする
+        out.append(normalize(str(codedev_dir())))
     return out
 
 
 def _blocked(path: Path) -> bool:
     """data_dir の中（丸ごと）と files の拒否の場所。"""
     data = normalize(str(data_dir()))
-    if path == data or is_within(path, data):
+    if files._same_or_within(path, data):  # noqa: SLF001
         return True
-    return any(path == d or is_within(path, d) for d in files._deny_roots())  # noqa: SLF001
+    return any(files._same_or_within(path, d) for d in files._deny_roots())  # noqa: SLF001
 
 
 def _check(path: str, *, must_exist: bool) -> Path:

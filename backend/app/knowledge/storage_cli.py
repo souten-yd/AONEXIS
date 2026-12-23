@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from app.knowledge import backup, storage
+from app.platforms import host
 
 
 def _print(obj) -> None:
@@ -28,6 +29,9 @@ def _print(obj) -> None:
 
 
 def _service_active() -> bool:
+    if host.has_login_services:
+        state = host.login_service("web")
+        return bool(state["running"] or state["unknown"])      # 読めないときに DB を移すと壊れるので、動いているとみなす
     try:
         result = subprocess.run(["systemctl", "--user", "is-active", "control-deck-web.service"],
                                 capture_output=True, text=True, timeout=10, check=False)

@@ -10,9 +10,10 @@ import itertools
 import json
 import logging
 import os
-import resource
 from pathlib import Path
 from urllib.parse import urljoin
+
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.web_collector.extract")
 
@@ -36,8 +37,17 @@ def worker_python() -> Path | None:
 
 
 def _limits() -> None:  # 子プロセスの中で動く
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+    host.limit_memory(MEMORY_BYTES)
     os.setsid()
+
+
+async def watch_memory(proc: asyncio.subprocess.Process, size: int) -> None:
+    """上限を OS に任せられないとき（host.memory_needs_watch）、使いすぎた子を止める。"""
+    while host.memory_needs_watch and proc.returncode is None:
+        if host.rss(proc.pid) > size:
+            proc.kill()
+            return
+        await asyncio.sleep(0.2)
 
 
 class _Worker:
@@ -67,6 +77,7 @@ class _Worker:
                 await self._start(python)
             assert self.proc is not None and self.proc.stdin is not None and self.proc.stdout is not None
             payload = {**payload, "id": next(self.ids)}
+            watch = asyncio.create_task(watch_memory(self.proc, MEMORY_BYTES))
             try:
                 self.proc.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode())
                 await self.proc.stdin.drain()
@@ -74,6 +85,8 @@ class _Worker:
             except (asyncio.TimeoutError, BrokenPipeError, ConnectionResetError):
                 await self.stop()
                 raise
+            finally:
+                watch.cancel()
             if not line:
                 await self.stop()
                 raise RuntimeError("抽出の worker が終了しました")

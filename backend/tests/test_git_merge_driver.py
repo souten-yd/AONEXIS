@@ -10,7 +10,7 @@ from pathlib import Path
 from app.maintenance import git_merge
 
 REPO = Path(__file__).resolve().parents[2]
-GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/FEATURE-MAP.md")
+GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/ROUTE-MAP-MACOS.md", "docs/FEATURE-MAP.md")
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:

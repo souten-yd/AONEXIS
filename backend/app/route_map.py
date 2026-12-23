@@ -1410,12 +1410,23 @@ def main(argv: list[str]) -> int:
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    from app import route_map_macos        # Mac での形（同じ id に足すデータ）。文書は 2 つを一緒に作る
+
+    problems = route_map_macos.validate()
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    docs = ((DOC, render), (route_map_macos.DOC, route_map_macos.render))
     if "--check" in argv:    # 生成物が古いかの検査（dev-check）。書き換えない
-        stale = (not DOC.exists()) or DOC.read_text(encoding="utf-8") != render()
-        print("不合格 docs/ROUTE-MAP.md: 生成物が古い（`./deck.sh route-map` で作り直す）" if stale else "合格")
+        stale = [doc.relative_to(REPO) for doc, make in docs if not doc.exists() or doc.read_text(encoding="utf-8") != make()]
+        for doc in stale:
+            print(f"不合格 {doc}: 生成物が古い（`./deck.sh route-map` で作り直す）")
+        if not stale:
+            print("合格")
         return 1 if stale else 0
-    DOC.write_text(render(), encoding="utf-8")
-    print(f"wrote {DOC.relative_to(REPO)}")
+    for doc, make in docs:
+        doc.write_text(make(), encoding="utf-8")
+        print(f"wrote {doc.relative_to(REPO)}")
     return 0
 
 

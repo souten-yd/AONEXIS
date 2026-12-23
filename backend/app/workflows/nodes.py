@@ -1225,7 +1225,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     prompt = render_template(str(config.get("prompt", "")), ctx)
     system = render_template(str(config.get("system", "")), ctx)
     system = await _with_skills(system, config, base_url, model)
-    api_key = str(config.get("api_key", "") or "sk-no-key")
+    api_key = str(config.get("api_key") or "")      # 無ければ空のまま渡す。何を付けるかは LLM の出口（internal_api_key）が宛先で決める
     if str(config.get("agent_tools", "") or "") == "1":
         # エージェントモード: LLM が既存ノードをツールとして自律的に呼ぶ
         return await _agent_llm(base_url, model, api_key, system, prompt, config, ctx)
@@ -1328,7 +1328,7 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
             access_gate.require_local_endpoint(base_url, model)
         except access_gate.ProtectedLocalOnly as exc:
             raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
-    api_key = str(config.get("api_key") or "sk-no-key")
+    api_key = str(config.get("api_key") or "")
     timeout = max(5.0, min(float(config.get("timeout") or 120), 300.0))
     report_progress("AI補助処理を準備中", 0, 2)
     try:
@@ -2322,7 +2322,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
             searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
             categories=str(config.get("categories", "") or "").strip(),
             time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1),
-            engines=str(config.get("engines") or "").strip())
+            engines=str(config.get("engines") or "").strip(), default_engines=str(config.get("default_engines") or ""))
     except research_tools.SearchEngineError as e:
         raise NodeError(str(e))
 

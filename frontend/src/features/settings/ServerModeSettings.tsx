@@ -13,7 +13,7 @@ import { useToasts } from "../../stores";
 interface Ram { at: number; total_mb: number; available_mb: number; top: { name: string; rss_mb: number; processes: number }[] }
 interface Leftovers { count: number; rss_mb: number; age_minutes: number; items: { pid: number; kind: string; workspace: string; age_seconds: number; rss_mb: number }[] }
 interface ServerModeStatus {
-  enabled: boolean; display_on: boolean; default_target: string; helper_ready: boolean; setup_message: string; linger: boolean;
+  supported: boolean; enabled: boolean; display_on: boolean; default_target: string; helper_ready: boolean; setup_message: string; linger: boolean;
   can_enable: boolean; can_disable: boolean; blocked_reason: string; warning: string; idle_minutes: number;
   units: { id: string; label: string; scope: string; running: boolean }[]; dropins: string[]; ram: Ram;
   last_switch: { enabled: boolean; at: number; before: Ram; after: Ram } | null; leftovers: Leftovers; isolated: boolean;
@@ -52,6 +52,7 @@ export function ServerModeSettings() {
   const on = data?.enabled ?? false;
   const canSwitch = data ? (on ? data.can_disable : data.can_enable) : false;
   const sw = data?.last_switch;
+  if (data?.supported === false) return null;   // デスクトップだけを終える仕組みが無い OS（Mac）
   return (
     <section className="mb-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5" data-server-mode>
       <div className="flex items-start justify-between gap-3">

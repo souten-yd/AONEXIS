@@ -540,7 +540,7 @@ def test_new_spec_types_are_accepted(tmp_path, monkeypatch):
     """b10793 で dflash / dspark / eagle3 と ngram 各方式が増えた。"""
     from app.models_mgmt import llama
 
-    for value in ("draft-dflash", "draft-dspark", "draft-eagle3",
+    for value in ("draft-dflash", "draft-dflash2", "draft-dspark", "draft-eagle3",
                   "ngram-mod", "ngram-map-k", "ngram-map-k4v", "ngram-cache"):
         assert value in llama.SPEC_TYPES
 
@@ -554,6 +554,30 @@ def test_draft_model_is_passed_for_types_that_need_one(tmp_path, monkeypatch):
     assert '"--spec-draft-n-max" "8"' in exec_start
     assert '"--spec-draft-model" "/m/draft.gguf"' in exec_start
     assert '"--spec-draft-ngl" "99"' in exec_start
+
+
+def test_dflash2_needs_its_draft_model(tmp_path, monkeypatch):
+    """Muse Glimmer 1.5 の先読み（b13489 以降）。ドラフトGGUFを渡し、無ければ起動の前に断る。"""
+    exec_start = _spec_instance(tmp_path, monkeypatch, {
+        "spec_type": "draft-dflash2", "spec_draft_model_path": "/m/draft.gguf"})
+    assert '"--spec-type" "draft-dflash2"' in exec_start and '"--spec-draft-model" "/m/draft.gguf"' in exec_start
+    with pytest.raises(RuntimeError, match="ドラフトGGUF"):
+        _spec_instance(tmp_path, monkeypatch, {"spec_type": "draft-dflash2", "spec_draft_model_path": ""})
+
+
+def test_thinking_strength_reaches_models_that_cannot_turn_it_off(tmp_path, monkeypatch):
+    """目的: 思考を切れないモデル（Muse Glimmer 1.5）でも、画面の思考の設定が効くこと。
+    根拠: 会話の型が強さ（reasoning_effort）しか見ず、既定は最も長い。--reasoning off だけでは長く考え続ける。
+    対象: file:backend/app/models_mgmt/llama.py
+    評価: 切は low、強さはそのまま渡す。自動とほかのモデルの引数は変えない。"""
+    from app.models_mgmt import gguf_tensors
+
+    monkeypatch.setattr(gguf_tensors, "effort_only_template", lambda _path: True)
+    for think, level in (("off", "low"), ("medium", "medium"), ("xhigh", "xhigh")):
+        assert f'"--chat-template-kwargs" "{{\\"reasoning_effort\\": \\"{level}\\"}}"' in _spec_instance(tmp_path, monkeypatch, {"think": think})
+    assert "--chat-template-kwargs" not in _spec_instance(tmp_path, monkeypatch, {"think": "auto"})
+    monkeypatch.setattr(gguf_tensors, "effort_only_template", lambda _path: False)
+    assert "--chat-template-kwargs" not in _spec_instance(tmp_path, monkeypatch, {"think": "off"})
 
 
 def test_the_draft_max_you_set_is_the_one_that_runs(tmp_path, monkeypatch):

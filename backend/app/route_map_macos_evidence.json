@@ -1,0 +1,1966 @@
+{
+ "routes": {
+  "asst-opencode-serve": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ）",
+   "level": "ran",
+   "problems": []
+  },
+  "asst-run-inline": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "返事の命令を実行して出力と終了コードが戻ること、走っている命令を「止める」で止められることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "box-egress": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "proxy を Unix ソケットで起こし、許可リストの外・IP 直指定・443 以外を 403 で断って記録した。箱の中からの道は、担い手の確認（workers）で動かす",
+     "ok": true
+    },
+    {
+     "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "box-relay-cli": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "companion-apps-github": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "companion-device-web": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-android-sdk": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-app-health": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "管理者が許した命令は書けない場所で動いて成否が出て、書こうとした命令は失敗、長い命令は時間切れで止まった。URL の確認は 200 で合格",
+   "level": "ran",
+   "problems": []
+  },
+  "ext-assistant-reply-images": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-box-playwright": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-github-research": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-hf-catalog-details": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-hf-download": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-hf-search": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-knowledge-sources": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-news-sources": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-package-updates": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-release-update": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-research-search": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-runtime-fetch": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ext-web-collector": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "knowledge-access-categories": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "資料集に文書を入れ、串刺し検索で見つかることと、区分の表を読めることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-gw-api": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-gw-assistant": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "会話を作って送り、偽の LLM の返事が会話に入ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-gw-workflows": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-node-egress": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-node-gateway": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った",
+   "level": "ran",
+   "problems": []
+  },
+  "llm-node-registry": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った",
+   "level": "ran",
+   "problems": []
+  },
+  "mac-host-state": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "mac-launchd-units": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "mcp-diagnostics": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
+   "level": "ran",
+   "problems": []
+  },
+  "mcp-knowledge": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
+   "level": "ran",
+   "problems": []
+  },
+  "mcp-lab": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "1 ファイルの実行でログと終わりが返り、プロジェクトの中へは書けて、秘密・~/.ssh・外への書き込みは断られた。Web の実行は preview が開き、止めると開かなくなった",
+   "level": "ran",
+   "problems": []
+  },
+  "mcp-ops": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": [
+    "バックアップを作れません（500）"
+   ]
+  },
+  "mcp-research": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "mcp-transport": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
+   "level": "ran",
+   "problems": []
+  },
+  "mcp-ui-check": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "model-share-http": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "非公開にしたモデルを、大文字小文字を変えた名前でも断った",
+     "ok": true
+    }
+   ],
+   "how": "共有のサーバーを 127.0.0.1 に立て、公開したモデルを取れて、正しい名前の非公開のモデル・根の外・リンクの逃げを断ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "model-share-settings": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "モデルの共有を入にすると launchd で起動して一覧を返し、切にすると止まることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "notify-channels": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    },
+    {
+     "how": "通知の宛先に内部のアドレスを書いても届かず、許していない push の宛先は登録できなかった",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "notify-webpush": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    },
+    {
+     "how": "通知の宛先に内部のアドレスを書いても届かず、許していない push の宛先は登録できなかった",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "nx-accounts": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-automation-inject": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "定型の命令を登録して実行し、対象の Terminal に届くことを見た。3 秒後の予約も時刻どおりに走り、出力が読めた",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-claude-usage": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "statusline へ使用率を渡すと、使用率と回復の時刻だけを 0600 のファイルに書いた",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-lock": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-lock-store": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-open": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    }
+   ],
+   "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-read": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-restore": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "鍵をかけたコンソールの tmux を外から消すと、見回りが気づいて続きから（--continue）開き直した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-console-vanish-watch": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "鍵をかけたコンソールの tmux を外から消すと、見回りが気づいて続きから（--continue）開き直した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-board": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "チームの板に仕事を作り、担当のコンソールへ文が届き、報告の後に確認の命令が作業フォルダで走って合格が板に出た。板は 0600",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-box": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-box-inputs": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    }
+   ],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-box-outputs": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-checks": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "チームの板に仕事を作り、担当のコンソールへ文が届き、報告の後に確認の命令が作業フォルダで走って合格が板に出た。板は 0600",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-inject": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "チームの板に仕事を作り、担当のコンソールへ文が届き、報告の後に確認の命令が作業フォルダで走って合格が板に出た。板は 0600",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-leader-mcp": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-leader-research-knowledge": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-leader-run": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-run": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-worker-mcp": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-assistant-pod": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ）",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-lean-check": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Lean を箱で動かして照合が通った。箱からは秘密・AONEXIS の口・作業フォルダの外への書き込みが断られた。本物の Lean は動かしていない",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-lifecycle": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-relay-llm": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-relay-mcp": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-usb-devices": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "search-unified": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "資料集に文書を入れ、串刺し検索で見つかることと、区分の表を読めることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "sec-gateway-key": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "sec-mcp-token": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
+   "level": "ran",
+   "problems": []
+  },
+  "sec-research-keys": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "sec-sessions": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした",
+   "level": "ran",
+   "problems": []
+  },
+  "sec-vapid": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "skills-asset-fetch": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "skills-deep-check": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude と Codex を、精密検査と同じ箱（読むだけ・道具なし・外へは許可リストだけ）で起こし、返事を受け取った。公開のスキルを取って判定までは動かしていない",
+   "level": "ran",
+   "problems": []
+  },
+  "skills-deliver-box": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
+   "problems": []
+  },
+  "skills-fetch": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "skills-folder-intake": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    }
+   ],
+   "how": "許した場所のフォルダのスキルを隔離の置き場へ取り込み、静的な検査の判定が出た。外のフォルダは断った",
+   "level": "ran",
+   "problems": []
+  },
+  "skills-scan-box": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "skills-source-api": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ui-api-chat": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "会話を作って送り、偽の LLM の返事が会話に入ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-core": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    },
+    {
+     "how": "アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た",
+     "ok": true
+    }
+   ],
+   "how": "ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-features": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-keys": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-knowledge": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "資料集に文書を入れ、串刺し検索で見つかることと、区分の表を読めることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-models": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
+  "ui-api-monitor": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-news": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-opencode": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
+    }
+   ],
+   "how": "OpenCode の実行（analyze）を箱で動かし、結果が Job に入った。秘密と、AONEXIS・LLM の直の口は断られた",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-route-maps": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-api-workflows": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "ファイルのノードを持つ Workflow を作って公開し、流して、ファイルに書かれることを見た",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-browser": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした",
+   "level": "ran",
+   "problems": []
+  },
+  "ui-terminal-ws": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "tmux のセッションを作り、WebSocket で打った命令の出力が戻って、閉じられることを見た",
+   "level": "ran",
+   "problems": []
+  }
+ },
+ "tests": {
+  "test_access_gate_scenes": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 36,
+   "skipped": 0
+  },
+  "test_addon_agent_mcp": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 30,
+   "skipped": 0
+  },
+  "test_addon_delegation": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 34,
+   "skipped": 0
+  },
+  "test_addon_execution": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 35,
+   "skipped": 0
+  },
+  "test_addon_registry": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_addon_retrieval_ai": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_addon_runtime_ai": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 60,
+   "skipped": 0
+  },
+  "test_alerts": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 14,
+   "skipped": 0
+  },
+  "test_app_health": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_assistant_github": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_assistant_image_sources": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_assistant_nexarch_tasks": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_atlas_queue": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_atlas_worker": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_auto_projects": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_auto_update": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 45,
+   "skipped": 0
+  },
+  "test_board": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 29,
+   "skipped": 0
+  },
+  "test_board_auto": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_chat_hand_node_models": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_chat_local": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_chat_memory": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 30,
+   "skipped": 0
+  },
+  "test_chat_queue": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_chat_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_cli_box": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 27,
+   "skipped": 1
+  },
+  "test_cli_features": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 1,
+   "skipped": 0
+  },
+  "test_cloud_models": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 61,
+   "skipped": 0
+  },
+  "test_cloud_spend_cache": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 2,
+   "skipped": 0
+  },
+  "test_commander_accounts": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 19,
+   "skipped": 0
+  },
+  "test_commander_no_api_key": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_commander_resume": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_commander_status": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_commander_team_defaults": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_commander_team_inputs": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_commander_team_output_limit": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_commander_team_roles_flex": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_commander_team_summary": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_commander_team_swarm": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
+  "test_commander_team_t2b": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 27,
+   "skipped": 0
+  },
+  "test_commander_team_t3a": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 54,
+   "skipped": 0
+  },
+  "test_commander_team_t3b": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 44,
+   "skipped": 0
+  },
+  "test_commander_team_t3c": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 41,
+   "skipped": 0
+  },
+  "test_commander_team_watch": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_commander_team_zen": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_commander_teams": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_commander_usage": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_companion_assistant_path": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
+   "skipped": 0
+  },
+  "test_companion_model": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_companion_registry": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 46,
+   "skipped": 0
+  },
+  "test_confidential_local_only": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_content_guard": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 19,
+   "skipped": 0
+  },
+  "test_deep_research": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
+  "test_dev_sandbox": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 49,
+   "skipped": 0
+  },
+  "test_dev_workspace_adopt": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
+  "test_dev_workspace_devices": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_dev_workspace_persist": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 43,
+   "skipped": 0
+  },
+  "test_dev_workspaces": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
+  "test_diagnostics": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_doc_translate": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_egress_proxy_lifecycle": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
+   "skipped": 0
+  },
+  "test_egress_unify": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 63,
+   "skipped": 0
+  },
+  "test_event_loop_offload": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_feature_categories": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
+   "skipped": 0
+  },
+  "test_feature_map": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_features": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 1,
+   "skipped": 0
+  },
+  "test_flow_app": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 1
+  },
+  "test_gateway_cloud_stream_cleanup": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 1,
+   "skipped": 0
+  },
+  "test_gateway_infer": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_gateway_status": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_generation_provenance": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_github_api": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 10,
+   "skipped": 0
+  },
+  "test_gitrepos": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_guard_opencode_box": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_hf_download": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 27,
+   "skipped": 0
+  },
+  "test_hf_search": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_hub_expand": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 15,
+   "skipped": 0
+  },
+  "test_inference_nodes": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_ingest_stage1": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_keystore": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_knowledge_documents": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 34,
+   "skipped": 0
+  },
+  "test_knowledge_essence": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 15,
+   "skipped": 0
+  },
+  "test_knowledge_trash": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_knowledge_upload": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_lab_mcp_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_lean_check": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 86,
+   "skipped": 26
+  },
+  "test_llama_runtime": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 50,
+   "skipped": 0
+  },
+  "test_llm_admission": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 0
+  },
+  "test_llm_gateway": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_llm_trace": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 22,
+   "skipped": 0
+  },
+  "test_load_history": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_local_llm_gateway": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_mac_sandbox": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 36,
+   "skipped": 0
+  },
+  "test_macos_ops": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 46,
+   "skipped": 0
+  },
+  "test_macos_self_update": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 38,
+   "skipped": 0
+  },
+  "test_macos_service": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 24,
+   "skipped": 0
+  },
+  "test_malware_scan": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 24,
+   "skipped": 0
+  },
+  "test_metrics_history": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
+   "skipped": 0
+  },
+  "test_metrics_stream": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
+   "skipped": 0
+  },
+  "test_model_catalog_models": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_model_fit_admission": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_model_node_only": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 14,
+   "skipped": 0
+  },
+  "test_model_share": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 56,
+   "skipped": 0
+  },
+  "test_news_channels": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_news_cpu_llm": {
+   "date": "2026-12-23",
+   "failed": [
+    "test_session_starts_with_cpu_only_args_and_stops_the_process"
+   ],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_news_hub_discovery": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 32,
+   "skipped": 1
+  },
+  "test_news_hub_link": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 2
+  },
+  "test_news_images_presets": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_news_noesis_view": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_news_probe": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_news_rag_llm": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 48,
+   "skipped": 0
+  },
+  "test_node_base_url_guard": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_node_cache": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
+   "skipped": 0
+  },
+  "test_node_ops": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_node_pair": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 25,
+   "skipped": 0
+  },
+  "test_node_status": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_node_wake": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 28,
+   "skipped": 0
+  },
+  "test_node_wake_homehub": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_noesis_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_noesis_watch": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_notify_events": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
+  "test_ocw_push": {
+   "date": "2026-12-23",
+   "failed": [
+    "test_local_only_lectures_reach_only_the_home_consumers"
+   ],
+   "passed": 26,
+   "skipped": 1
+  },
+  "test_offline_research": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_opencode_chat_server": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 35,
+   "skipped": 4
+  },
+  "test_opencode_child_models": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 2
+  },
+  "test_opencode_confidential_boundary": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 41,
+   "skipped": 0
+  },
+  "test_opencode_dev_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_opencode_roles": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 22,
+   "skipped": 0
+  },
+  "test_opencode_tui_resume": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
+   "skipped": 0
+  },
+  "test_opencode_workflow": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_ops_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 76,
+   "skipped": 0
+  },
+  "test_passkeys": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 14,
+   "skipped": 0
+  },
+  "test_patent_egress": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_patent_judge": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_patent_tools": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_patent_watch": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_policy_sheet": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 20,
+   "skipped": 0
+  },
+  "test_project_lab": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_project_lab_cast": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 40,
+   "skipped": 0
+  },
+  "test_project_lab_live_preview": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 16,
+   "skipped": 0
+  },
+  "test_protection": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 28,
+   "skipped": 0
+  },
+  "test_public_standards": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_release_assets": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_release_check": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_research_evidence": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 15,
+   "skipped": 0
+  },
+  "test_research_forums": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_research_verify": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 27,
+   "skipped": 0
+  },
+  "test_route_map": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 37,
+   "skipped": 0
+  },
+  "test_runpod": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_runpod_auto": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 28,
+   "skipped": 0
+  },
+  "test_runpod_catalog": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_runpod_engines": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 7,
+   "skipped": 0
+  },
+  "test_runpod_lifecycle": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 31,
+   "skipped": 0
+  },
+  "test_runtime_catalog": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 29,
+   "skipped": 0
+  },
+  "test_runtime_provider": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 19,
+   "skipped": 0
+  },
+  "test_sandbox_gateway": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_security_small_holes": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 47,
+   "skipped": 0
+  },
+  "test_settings_keys": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 5,
+   "skipped": 0
+  },
+  "test_skill_assets": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 15,
+   "skipped": 0
+  },
+  "test_skill_checks": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 73,
+   "skipped": 0
+  },
+  "test_skill_delivery": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 1
+  },
+  "test_skill_ledger": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 6,
+   "skipped": 0
+  },
+  "test_skill_scan": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 79,
+   "skipped": 0
+  },
+  "test_skill_serve": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_skill_sources": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 19,
+   "skipped": 0
+  },
+  "test_skill_watch": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_skills_ledger_write_race": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 1,
+   "skipped": 0
+  },
+  "test_splash_runtime": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_team_notify_kinds": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
+   "skipped": 0
+  },
+  "test_terminal_automation": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  },
+  "test_terminal_automation_clock": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
+   "skipped": 0
+  },
+  "test_terminal_run": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 15,
+   "skipped": 5
+  },
+  "test_testharness": {
+   "date": "2026-12-23",
+   "failed": [
+    "test_cordon_ctrl_c_signal_stops_everything",
+    "test_cordon_leaves_no_child_after_a_run[pgroup]",
+    "test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump[pgroup]",
+    "test_other_repos_run_with_only_a_toml[pytest-2-1]",
+    "test_other_repos_run_with_only_a_toml[shell-1-0]",
+    "test_own_tmpdir_false_keeps_the_callers_tmpdir[False]",
+    "test_own_tmpdir_false_keeps_the_callers_tmpdir[True]",
+    "test_run_without_results_never_ends_with_a_passing_verdict"
+   ],
+   "passed": 10,
+   "skipped": 5
+  },
+  "test_testledger": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
+   "skipped": 0
+  },
+  "test_totp": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 2,
+   "skipped": 0
+  },
+  "test_translate_queue": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 9,
+   "skipped": 0
+  },
+  "test_ui_check": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 43,
+   "skipped": 1
+  },
+  "test_unified_search": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 22,
+   "skipped": 0
+  },
+  "test_visual_review": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_web_collector": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 12,
+   "skipped": 1
+  },
+  "test_web_push": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
+   "skipped": 0
+  },
+  "test_workflow_llm_autoload": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
+   "skipped": 0
+  },
+  "test_workflow_nodes_v2": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 13,
+   "skipped": 0
+  },
+  "test_workflows": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
+  "test_workspace_lab": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
+   "skipped": 0
+  }
+ }
+}

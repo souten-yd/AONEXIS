@@ -18,6 +18,7 @@ import hashlib
 import http.client
 import os
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -428,3 +429,150 @@ def test_strata_root_is_the_single_exception_and_serves_done_markers(admin_clien
         policy.resolve_file(roots, "strata", rel, cfg)
     with pytest.raises(policy.Denied):
         policy.resolve_file(roots, "strata", ("q", "A.strata.log"), cfg)
+
+
+# ---- 本当の名前での判定（大文字と小文字・濁点の組み方を区別しないファイルシステム） ----
+
+def _hide(ctx, *hidden, **more):
+    settings.save(ModelShareConfig(roots=[str(ctx.root)], allowed_peers=["127.0.0.0/8"], hidden=list(hidden), **more))
+
+
+def _folding(tmp_path) -> bool:
+    (tmp_path / "CaseProbe").write_text("x")
+    return (tmp_path / "caseprobe").exists()
+
+
+def test_hidden_model_is_not_served_under_another_spelling(share):
+    """目的: 非公開・除外にしたものを、同じファイルが開く別の書き方で渡さない。公開のものは、本当の名前でそのまま渡す。
+    根拠: Mac（APFS）は大文字と小文字・濁点の組み方を区別しない。直す前は名前の一致だけで決めていて、HIDDEN-MODEL で取れた
+          （2026-12-23 ルートマップの確認で見つけた。認証の無い口）。
+    対象: file:backend/app/model_share/policy.py。
+    評価: 大文字小文字・濁点の分解と合成・% の二重の符号化・`..`・資源フォーク・根の名前の違いのどれでも中身が返らない（/files も /sha256 も）。"""
+    import unicodedata
+    from urllib.parse import quote
+
+    nfc = unicodedata.normalize("NFC", "ガ非公開")
+    for name in ("hidden-model", nfc):
+        (share.root / name).mkdir()
+        (share.root / name / "w.gguf").write_bytes(b"PRIVATE")
+        (share.root / name / "w.gguf.sha256").write_text("a" * 64)
+    (share.root / "modelA" / "secret.bin").write_bytes(b"PRIVATE")
+    _hide(share, "LLM/hidden-model", f"LLM/{nfc}", exclude=["secret.*"])
+    nfd = quote(unicodedata.normalize("NFD", nfc))
+    for rel in ("hidden-model/w.gguf", "HIDDEN-MODEL/w.gguf", "Hidden-Model/W.GGUF", "%48idden-model/w.gguf", "%2548idden-model/w.gguf",
+                f"{quote(nfc)}/w.gguf", f"{nfd}/w.gguf", "modelA/SECRET.bin", "MODELA/secret.BIN", "modelA/../HIDDEN-MODEL/w.gguf",
+                "modelA/%2e%2e/HIDDEN-MODEL/w.gguf", "modelA/%252e%252e/HIDDEN-MODEL/w.gguf", "HIDDEN-MODEL/w.gguf/..namedfork/data",
+                "HIDDEN-MODEL%2fw.gguf", "./HIDDEN-MODEL/w.gguf", "HIDDEN-MODEL./w.gguf", "hidden\u200b-model/w.gguf"):
+        path = quote(rel, safe="/%.")
+        for door in ("/files/LLM/", "/files/llm/", "/sha256/LLM/"):
+            status, _, body = req(share, door + path)
+            assert status in (400, 404) and b"PRIVATE" not in body and b"a" * 64 not in body, door + path
+    assert req(share, "/files/LLM/modelA/w.gguf")[2] == DATA
+    assert req(share, "/files/LLM/modelA/inside.link")[2] == DATA
+
+
+def test_links_are_judged_by_the_real_name_of_their_target(share):
+    """目的: 公開のフォルダの中のリンクが、別の書き方で非公開のフォルダを指しても渡さない。
+    根拠: realpath は大文字と小文字を本当の名前へ直さないので、行き先の文字だけを見ると通る。
+    対象: resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。"""
+    (share.root / "hidden-model").mkdir()
+    (share.root / "hidden-model" / "w.gguf").write_bytes(b"PRIVATE")
+    (share.root / "modelA" / "secret.bin").write_bytes(b"PRIVATE")
+    (share.root / "modelA" / "a.link").symlink_to(share.root / "HIDDEN-MODEL" / "w.gguf")
+    (share.root / "modelA" / "b.link").symlink_to("../Hidden-Model")
+    (share.root / "modelA" / "c.link").symlink_to("SECRET.bin")
+    (share.root / "alias").symlink_to("HIDDEN-MODEL")
+    _hide(share, "LLM/hidden-model", exclude=["secret.*"])
+    for rel in ("modelA/a.link", "modelA/b.link/w.gguf", "modelA/c.link", "alias/w.gguf", "ALIAS/w.gguf"):
+        assert req(share, f"/files/LLM/{rel}")[0] == 404, rel
+    assert "modelA/c.link" not in all_paths(share)
+
+
+def test_listing_does_not_name_private_files_through_links(share):
+    """目的: 公開のフォルダの中のリンクから、非公開のフォルダや venv にある物の名前と大きさが一覧に出ない。
+    根拠: 取得は 404 でも、一覧は行き先の非公開と venv を見ておらず、名前・大きさ・日時が認証なしで見えていた。
+    対象: _walk・_walk_file。評価: どちらのリンクも出ず、同じフォルダの中のリンクと、公開のフォルダへのリンクは今までどおり出る。"""
+    (share.root / "secret-model").mkdir()
+    (share.root / "secret-model" / "w.gguf").write_bytes(b"PRIVATE")
+    (share.root / "secret-model" / "own.link").symlink_to("w.gguf")
+    (share.root / "modelB").mkdir()
+    for name, target in (("private.link", "../secret-model/w.gguf"), ("venv.link", "../venvdir/lib.bin"), ("public.link", "../modelA/w.gguf")):
+        (share.root / "modelB" / name).symlink_to(target)
+    (share.root / "top.link").symlink_to("secret-model/w.gguf")
+    _hide(share, "LLM/secret-model")
+    paths = all_paths(share)
+    assert {"modelB/public.link", "modelA/inside.link"} <= set(paths)
+    assert not {"modelB/private.link", "modelB/venv.link", "top.link"} & set(paths)
+    root = policy.active_roots(settings.load())[0]
+    hidden = next(item for item in policy.list_root(root, settings.load(), include_hidden=True) if item["name"] == "secret-model")
+    assert hidden["file_count"] == 2 and not hidden["public"]      # 設定の画面での数え方は変わらない
+
+
+def test_settings_written_in_another_spelling_still_hide_on_a_folding_os(share, monkeypatch):
+    """目的: 設定の書き方がフォルダの本当の名前と違っても、区別しない OS では非公開が効く。区別する OS（Linux）の当たり方は変えない。
+    根拠: 利用者から見れば同じフォルダで、効かないと公開されたままになる。
+    対象: name_matches・_hidden_after。評価: folds_case の入切で当たり方が分かれ、公開へ戻すと、違う書き方の設定も外れる。"""
+    monkeypatch.setattr(policy.host, "folds_case", True, raising=False)
+    _hide(share, "llm/MODELA")
+    assert req(share, "/files/LLM/modelA/w.gguf")[0] == 404
+    assert ms_api._hidden_after(settings.load(), "LLM", "modelA", True) == []
+    monkeypatch.setattr(policy.host, "folds_case", False, raising=False)
+    assert req(share, "/files/LLM/modelA/w.gguf")[0] == 200
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は権限を見ない")
+def test_a_folder_that_cannot_be_listed_still_serves_by_exact_name_on_linux(share, monkeypatch):
+    """目的: Linux で今まで配れていたもの（名前は並べられないが開けるフォルダ）が、配れなくならない。
+    根拠: 本当の名前を調べるために、フォルダの一覧を読むようにした。
+    対象: _on_disk。評価: 区別する OS では 200 のまま。区別しない OS では本当の名前が分からないので渡さない。"""
+    folder = share.root / "modelA"
+    folder.chmod(0o311)
+    try:
+        monkeypatch.setattr(policy.host, "folds_case", False, raising=False)
+        assert req(share, "/files/LLM/modelA/w.gguf")[0] == 200
+        monkeypatch.setattr(policy.host, "folds_case", True, raising=False)
+        assert req(share, "/files/LLM/modelA/w.gguf")[0] == 404
+    finally:
+        folder.chmod(0o755)
+
+
+def test_roots_refuse_the_os_private_places_and_other_spellings(tmp_path, monkeypatch):
+    """目的: OS が守る場所（Mac の ~/Library など）と、守る場所の別の書き方を、共有の根にできない。
+    根拠: 一覧が Linux の置き場だけで、~/Library（鍵束・自動起動）を根にできた。Files が断る場所（private_paths）と同じ物を使う。
+    対象: validate_root。評価: 家の Library・Files の秘密の場所・その親・違う大文字小文字の家と .ssh を断り、普通の置き場は通す。"""
+    home = tmp_path / "home"
+    for name in ("Library/LaunchAgents", "Library/Other", "Vault/in", ".ssh", "models"):
+        (home / name).mkdir(parents=True)
+    monkeypatch.setattr(policy.Path, "home", lambda: home)
+    monkeypatch.setattr(policy.host, "private_paths", ("Vault/in",), raising=False)
+    monkeypatch.setattr(policy.host, "unshared_paths", ("Library",), raising=False)
+    bad = [home, home / "Library", home / "Library/LaunchAgents", home / "Library/Other", home / "Vault", home / "Vault/in"]
+    if _folding(tmp_path):
+        bad += [tmp_path / "HOME", home / ".SSH", home / "LIBRARY/Other"]
+    for path in bad:
+        with pytest.raises(ValueError):
+            policy.validate_root(str(path))
+    assert policy.validate_root(str(home / "models")) == str(home / "models")
+
+
+def test_a_mac_writes_the_unit_itself_when_sharing_is_turned_on(admin_client, monkeypatch, tmp_path):
+    """目的: systemd の無い Mac でも、画面から共有を入にできる。
+    根拠: Mac の伝達ルートの確認（2026-12-23）で、指示書が無く、名前も launchd の側が断るため、入にできないと分かった。
+    対象: file:backend/app/model_share/api.py。評価: 書かれた指示書を launchd の読み替えが受け取れ、本体と同じ Python・設定で動くこと。"""
+    from app.platforms import launchd_units
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(ms_api.host, "has_systemd", False, raising=False)
+    monkeypatch.setattr(ms_api, "user_unit_dir", lambda: tmp_path)
+    monkeypatch.setattr(ms_api, "unit_active", lambda: False)
+    monkeypatch.setattr(ms_api, "_systemctl", lambda *a: calls.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setenv("CONTROL_DECK_CONFIG", "/tmp/a b/100%.yaml")
+    try:
+        assert admin_client.get("/api/v1/model-share").json()["status"]["unit_installed"] is True
+        assert admin_client.patch("/api/v1/model-share", json={"enabled": True}, headers=CSRF_HEADERS).status_code == 200
+    finally:
+        settings.settings_path().unlink(missing_ok=True)
+    unit = launchd_units.parse((tmp_path / ms_api.UNIT).read_text(encoding="utf-8"))
+    assert unit["argv"] == [sys.executable, "-m", "app.model_share", "serve"] and unit["cwd"] == str(ms_api.REPO_ROOT / "backend")
+    assert unit["env"] == {"CONTROL_DECK_CONFIG": "/tmp/a b/100%.yaml"} and unit["restart"] == "on-failure"
+    assert calls == [("start", ms_api.UNIT)] and launchd_units._NAME.fullmatch(ms_api.UNIT)

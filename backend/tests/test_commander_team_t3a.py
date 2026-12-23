@@ -1091,6 +1091,7 @@ def test_claude_and_codex_run_in_the_box_and_are_marked(env):
     assert "codex_without_sandbox" not in teams.create_team("x")
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_box_unavailable_stops_with_launch_error(env, monkeypatch):
     """podman が無ければ箱の外では動かさない（逃げ道を作らない）。"""
     import shutil

@@ -11,9 +11,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { beginCapture } from "../../lib/audioSession";
+import { toWav } from "../../lib/wav";
 
 export type AsrPhase = "idle" | "installing" | "permission" | "listening" | "finishing" | "error";
-interface AsrStatus { ready: boolean; installing: boolean; job_id: string | null; upgrade_available?: boolean }
+interface AsrStatus { ready: boolean; installing: boolean; job_id: string | null; upgrade_available?: boolean; wav_only?: boolean }
 interface JobStatus { status: string; error?: string }
 
 export const WAVE_BARS = 48;
@@ -73,6 +74,7 @@ export function useAssistantAsr({ onText, onError, options }: {
   const endCaptureRef = useRef<(() => void) | null>(null);   // iPhone の音声の扱いを戻す（lib/audioSession）
   const contextRef = useRef<AudioContext | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const wavOnlyRef = useRef(false);           // サーバーが録音の形式を変えられない（Mac で ffmpeg なし）
   const timerRef = useRef(0);
   const wakeRef = useRef<{ release: () => Promise<void> } | null>(null);
   const chainRef = useRef<Promise<void>>(Promise.resolve());
@@ -109,7 +111,8 @@ export function useAssistantAsr({ onText, onError, options }: {
       try {
         if (session !== sessionRef.current) return;
         const body = new FormData();
-        body.append("audio", blob, blob.type.includes("mp4") ? "voice.m4a" : "voice.webm");
+        if (wavOnlyRef.current) body.append("audio", await toWav(blob, 600), "voice.wav");
+        else body.append("audio", blob, blob.type.includes("mp4") ? "voice.m4a" : "voice.webm");
         const result = await api<{ text: string }>("/chat/asr/transcribe", { method: "POST", body });
         const text = result.text.trim();
         if (text && session === sessionRef.current) onTextRef.current(text);
@@ -141,6 +144,7 @@ export function useAssistantAsr({ onText, onError, options }: {
 
   const ensureInstalled = async () => {
     const current = await api<AsrStatus>("/chat/asr/status");
+    wavOnlyRef.current = current.wav_only === true;
     if (current.ready) {
       // いまのエンジンで使いながら、速いモデルを裏で入れる（待たせない）
       if (current.upgrade_available && !current.job_id) void api("/chat/asr/install-jobs", { method: "POST" }).catch(() => undefined);

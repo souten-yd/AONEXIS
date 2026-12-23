@@ -29,6 +29,7 @@
    "paths": [
     "backend/app/platforms/macos.py",
     "backend/app/platforms/launchd_units.py",
+    "backend/app/platforms/launchd_web.py",
     "deploy/macos/**"
    ],
    "requires": ["deploy/macos/install.sh"]

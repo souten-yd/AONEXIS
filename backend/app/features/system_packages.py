@@ -16,7 +16,13 @@ from pathlib import Path
 import glob
 import shutil
 
+from app.platforms import host
+
 TESSDATA_GLOBS = ("/usr/share/tesseract-ocr/*/tessdata/jpn.traineddata", "/usr/share/tessdata/jpn.traineddata")
+# Homebrew の置き場（Apple シリコン・Intel）。Linux の判定に混ぜない
+MAC_TESSDATA_GLOBS = ("/opt/homebrew/share/tessdata/jpn.traineddata", "/usr/local/share/tessdata/jpn.traineddata")
+# apt と名前が違う Homebrew の部品（Mac）
+BREW_NAMES = {"poppler-utils": "poppler", "tesseract-ocr": "tesseract", "tesseract-ocr-jpn": "tesseract-lang"}
 
 FEATURES: dict[str, dict] = {
     "system-ocr": {
@@ -27,7 +33,7 @@ FEATURES: dict[str, dict] = {
         "packages": {
             "poppler-utils": {"bins": ["pdfinfo", "pdftotext", "pdftoppm"]},
             "tesseract-ocr": {"bins": ["tesseract"]},
-            "tesseract-ocr-jpn": {"globs": list(TESSDATA_GLOBS)},
+            "tesseract-ocr-jpn": {"globs": list(MAC_TESSDATA_GLOBS if host.name == "macos" else TESSDATA_GLOBS)},
         },
         "summary": "PDF の本文・ページ画像の取り出しと、画像の OCR（日本語＋英語）。知識の取り込み・Workflow の OCR ノードで使う。"
                    "OS のパッケージ（sudo が要る）なので、表示されたコマンドをコピーして自分で実行する",
@@ -70,11 +76,16 @@ def _module_loaded(name: str) -> bool:
     return bool(cpu_fan._super_io_directories())
 
 
+def _bundled(name: str) -> bool:
+    """Mac に同梱の道具（platforms/macos_tools。PDF は pypdfium2、文字の読み取りは macOS の Vision）を使うか。"""
+    return host.name == "macos" and Path(shutil.which(name) or "").parent.name == "macos_tools"
+
+
 def _has(probe: dict) -> bool:
     if not all(shutil.which(name) for name in probe.get("bins", [])):
         return False
     patterns = probe.get("globs", [])
-    return not patterns or any(glob.glob(pattern) for pattern in patterns)
+    return not patterns or _bundled("tesseract") or any(glob.glob(pattern) for pattern in patterns)
 
 
 def missing_packages(feature_id: str) -> list[str]:
@@ -99,18 +110,24 @@ def fan_driver_command(board_vendor: str | None = None) -> str:
     return "sudo modprobe nct6775 && echo nct6775 | sudo tee /etc/modules-load.d/nct6775.conf"
 
 
+def _command(packages: list[str]) -> str:
+    if host.name == "macos":
+        return f"brew install {' '.join(BREW_NAMES.get(package, package) for package in packages)}"
+    return f"sudo apt install -y {' '.join(packages)}"
+
+
 def install_command(feature_id: str) -> str:
     """足りないパッケージだけの導入コマンド。揃っていれば空。"""
     missing = missing_packages(feature_id)
     module = FEATURES[feature_id].get("module")
     if module:
         return fan_driver_command() if missing else ""
-    return f"sudo apt install -y {' '.join(missing)}" if missing else ""
+    return _command(missing) if missing else ""
 
 
 def guide(feature_id: str) -> str:
     """道具が無いときのエラーに添える案内（機能と拡張の項目と、コピーできるコマンド）。"""
     if FEATURES[feature_id].get("module"):
         return f"設定 → 機能と拡張 → {FEATURES[feature_id]['name']}（{install_command(feature_id)}）"
-    command = install_command(feature_id) or f"sudo apt install -y {' '.join(FEATURES[feature_id]['packages'])}"
+    command = install_command(feature_id) or _command(list(FEATURES[feature_id]["packages"]))
     return f"設定 → 機能と拡張 → {FEATURES[feature_id]['name']} から導入してください（{command}）"

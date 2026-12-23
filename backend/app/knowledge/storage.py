@@ -29,6 +29,7 @@ import uuid
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 CONFIG_NAME = "knowledge-storage.json"
 MARKER = ".controldeck-knowledge"
@@ -48,7 +49,8 @@ SQLITE_CATEGORIES = ("db", "graphs")
 ROLE_CATEGORY = {"original": "originals", "image": "figures", "figure": "figures", "table": "figures",
                  "page": "figures", "extraction": "extractions"}
 NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "ceph", "glusterfs",
-              "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs"}
+              "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs",
+              "afpfs", "webdav", "macfuse", "osxfuse", "osxfusefs"}         # この行は macOS での名前（FUSE は接続先の種類まで分からない）
 DEFAULT_BACKUP_KEEP = 7
 
 README = """AONEXIS ナレッジの保存先
@@ -233,10 +235,13 @@ def save(cfg: dict) -> dict:
 # ---- 保存先の状態 ----
 
 def filesystem(path: Path) -> dict:
-    """path を含むマウントのファイルシステム種別（/proc/self/mountinfo）。"""
+    """path を含むマウントのファイルシステム種別（OS に直に聞けなければ /proc/self/mountinfo）。"""
     probe = path
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
+    found = host.mount_of(probe)
+    if found:
+        return {"mount": found[0], "fstype": found[1], "network": found[1] in NETWORK_FS, "source": found[2]}
     best, fstype, source = "", "", ""
     try:
         target = str(probe.resolve())

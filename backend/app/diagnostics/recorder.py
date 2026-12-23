@@ -17,6 +17,7 @@ import traceback
 from collections import defaultdict, deque
 
 from app.diagnostics import store
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.diagnostics")
 
@@ -177,10 +178,11 @@ def memory_sample(top: int = 8) -> dict:
         procs.append((rss, proc))
     procs.sort(key=lambda row: row[0], reverse=True)
     rows = []
+    units = host.service_pids()
     for rss, proc in procs[:top]:
         # コマンドラインは残さない（--token などの秘密が入りうる）。名前と unit だけ
         rows.append({"pid": proc.info["pid"], "name": proc.info["name"], "rss_gb": round(rss / 2**30, 2),
-                     "unit": _unit_of(proc.info["pid"])})
+                     "unit": units.get(proc.info["pid"]) or _unit_of(proc.info["pid"])})
     return {"ts": time.time(), "total_gb": round(vm.total / 2**30, 1),
             "available_gb": round(vm.available / 2**30, 2), "used_percent": vm.percent,
             "swap_used_gb": round(swap.used / 2**30, 2), "vram": _vram(), "top": rows}

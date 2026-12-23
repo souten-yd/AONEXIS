@@ -78,7 +78,10 @@ def get_snippets_ordered(db: Session, snippet_ids: list[int]) -> list[TerminalSn
 
 def resolve_working_directory(value: str) -> Path:
     requested = value.strip() or str(Path.home())
-    path = files.resolve(requested)
+    try:
+        path = files.resolve(requested)
+    except (files.FileAccessError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc) or "作業directoryが見つかりません") from exc
     if not path.is_dir():
         raise HTTPException(status_code=422, detail="作業directoryではありません")
     return path.resolve()
