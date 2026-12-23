@@ -10,7 +10,7 @@
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1453 件: 合格 1447・既知の不合格 6・新しい不合格 0
+- 検査 1453 件: 合格 1448・既知の不合格 5・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `guard` | 560 | 0 | 0 |
 | `knowledge-gate` | 10 | 5 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
-| `macos` | 29 | 1 | 0 |
+| `macos` | 30 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
 | `owner_exists` | 693 | 0 | 0 |
@@ -33,7 +33,6 @@
 - `backend/app/memory/service.py` knowledge-gate:judge-exception（危険度 低）: offline.local_target・chat_local.registered（記憶を作る LLM が確認済みのローカルか。記憶は知識の入口ではない）
 - `backend/app/models_mgmt/runtime_provider.py` knowledge-gate:judge-exception（危険度 低）: chat_local.serving（managed_chat の要求の送信前の本人確認）。LLM の出口の検査 check_destination は関所 llm-destination（送信の直前の検査。区分の規則は caller_tier と同じ）
 - `backend/app/workflows/chat_persist.py` knowledge-gate:judge-exception（危険度 低）: chat_local.registered / serving / require_local_choice（実行元の本人確認＝この PC のユニットのリスナーの確認と、鍵の会話で外部を断る例外化）。断るかの判定は access_gate.refuse_external_model、区分は caller_tier
-- `companion-usb-provision` macos:screen（危険度 低）: コンパニオンの設定の「USB でつないで登録」が、Mac では使えないことを出さず「つなぐと数秒で出ます」と出す
 
 ## 守りの印（guards）
 

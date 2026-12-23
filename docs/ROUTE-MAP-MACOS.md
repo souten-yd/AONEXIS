@@ -6,20 +6,18 @@
 
 - 線: 224 本（地図の 215 本と、Mac だけの 9 本）
 - 分類: 同じ 176・置き換え 6・作業中 25・Mac には無い 8・Mac だけ 9
-- 証拠（Mac に無い 8 本を除く）: 実際に動かした 42・試験が通った 144・コードを読んだだけ 13・通らない 17
+- 証拠（Mac に無い 8 本を除く）: 実際に動かした 43・試験が通った 144・コードを読んだだけ 13・通らない 16
 
 ## 守りが弱い線
 
 | 線 | 守り | 何が違うか | 動かして見つけたこと |
 |---|---|---|---|
 | `ui-api-core` | Linux より弱い | 拒否の場所（~/.ssh など）を文字の一致で見るので、大文字小文字を区別しない Mac では名前を変えると通る。~/Library/LaunchAgents と ~/Library/Keychains も拒否の場所に入っていない（ホームを許可したときだけ効く穴） | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
-| `model-share-http` | Linux より弱い | 非公開・除外の名前を大文字小文字つきで比べるので、名前の大文字小文字を変えると非公開のモデルを渡す | 非公開にしたモデルを、大文字小文字を変えた名前で取れました |
 | `ui-api-models` | Linux と同じ | - | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
 | `ui-api-opencode` | Linux と同じ | - | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
 | `nx-console-open` | Linux と同じ | - | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
 | `nx-team-box-inputs` | まだ無い | 隔離の守りは箱ができてから。いまは動かさないので、弱い形では流れない | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
 | `skills-folder-intake` | Linux と同じ | - | 拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json |
-| `model-share-settings` | Linux より弱い | 根にできない場所の一覧が Linux の置き場だけで、~/Library（鍵・自動起動）を断らない | - |
 | `dev-test-run` | Linux より弱い | session を抜けた子は止められない。残り物の掃除と、結果の仕分けは /proc を読む作りで動かない | - |
 | `sbx-lean-check` | Linux より弱い | ネットワークを切れず、作業フォルダの外も見える。担い手が書いた証明を、箱なしで動かす | - |
 | `asst-opencode-serve` | まだ無い | 隔離の守りは箱ができてから。いまは動かさないので、弱い形では流れない | - |
@@ -43,7 +41,6 @@
 
 | 線 | 証拠 | 動かない所 |
 |---|---|---|
-| `llm-gw-workflows` | 通らない | 登録したノード（Splash と同じ形）のモデルを Workflow の LLM ノードで使えません（ノード llm.chat が失敗しました: LLM エラー 401: {"detail":"APIキーが正しくありません"}） |
 | `asst-opencode-serve` | 通らない | 箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中） |
 | `nx-team-run` | 通らない | 箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中） |
 | `nx-team-box` | 通らない | 箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中） |
@@ -157,7 +154,7 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） → Terminal（tmux・PTY） | - | Linux と同じ | 実際に動かした | tmux のセッションを作り、WebSocket で打った命令の出力が戻って、閉じられることを見た | 2026-12-23 |
 | `llm-gw-opencode` | OpenCode（serve・実行） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_llm_gateway（21 件）・test_opencode_child_models（16 件） | 2026-12-23 |
 | `llm-gw-assistant` | AI アシスタント（チャット） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | 会話を作って送り、偽の LLM の返事が会話に入ることを見た | 2026-12-23 |
-| `llm-gw-workflows` | Workflow エンジン・Project Lab → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 通らない | 登録したノード（Splash と同じ形）のモデルを Workflow の LLM ノードで使えません（ノード llm.chat が失敗しました: LLM エラー 401: {"detail":"APIキーが正しくありません"}） | 2026-12-23 |
+| `llm-gw-workflows` | Workflow エンジン・Project Lab → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた | 2026-12-23 |
 | `llm-gw-news` | ニュース機能 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件）・test_news_hub_link（11 件） | 2026-12-23 |
 | `llm-gw-api` | 利用者（ブラウザ・iPhone） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 実際に動かした | 127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った | 2026-12-23 |
 | `llm-internal-features` | ナレッジ・特許・規格 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_knowledge_essence（15 件）・test_patent_judge（5 件）・test_runtime_provider（19 件） | 2026-12-23 |
@@ -176,7 +173,7 @@ flowchart LR
 | `llm-node-gateway` | LLM ゲートウェイ（/api/v1/llm/v1） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | 実際に動かした | 127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った | 2026-12-23 |
 | `llm-gw-infer` | LLM ゲートウェイ（/api/v1/llm/v1） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | 試験が通った | 試験 test_gateway_infer（20 件） | 2026-12-23 |
 | `llm-node-egress` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | 実際に動かした | 127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った | 2026-12-23 |
-| `model-share-http` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | - | Linux より弱い | 実際に動かした | 共有のサーバーを 127.0.0.1 に立て、公開したモデルを取れて、正しい名前の非公開のモデル・根の外・リンクの逃げを断ることを見た | 2026-12-23 |
+| `model-share-http` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | - | Linux と同じ | 実際に動かした | 共有のサーバーを 127.0.0.1 に立て、公開したモデルを取れて、正しい名前の非公開のモデル・根の外・リンクの逃げを断ることを見た | 2026-12-23 |
 | `node-model-fetch` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | - | Linux と同じ | 試験が通った | 試験 test_node_cache（4 件）・test_model_node_only（13 件） | 2026-12-23 |
 | `llm-node-wake` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | 試験が通った | 試験 test_node_wake（28 件） | 2026-12-23 |
 | `llm-node-homehub` | backend（FastAPI） → 家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物） | - | Linux と同じ | 試験が通った | 試験 test_node_wake_homehub（16 件） | 2026-12-23 |
@@ -313,7 +310,7 @@ flowchart LR
 | `ui-api-core` | 画面（frontend / React） → backend（FastAPI） | Apps の起動・停止は launchd（com.controldeck.unit.*）。ほかは同じ<br>`backend/app/platforms/launchd_units.py` | Linux より弱い | 実際に動かした | ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした | 2026-12-23 |
 | `ui-api-monitor` | 画面（frontend / React） → backend（FastAPI） | CPU・メモリ・GPU・温度は psutil と ioreg から読む<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） → llama.cpp | systemd の unit の代わりに launchd で llama-server（Metal）を起動・停止する<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 試験が通った | 試験 test_llama_runtime（48 件）・test_local_llm_gateway（9 件） | 2026-12-23 |
-| `model-share-settings` | 画面（frontend / React） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | 入・切は launchd の起動・停止。設定の画面は同じ<br>`backend/app/platforms/launchd_units.py` | Linux より弱い | 試験が通った | 試験 test_model_share（50 件） | 2026-12-23 |
+| `model-share-settings` | 画面（frontend / React） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | 入・切は launchd の起動・停止。設定の画面は同じ<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 試験が通った | 試験 test_model_share（55 件） | 2026-12-23 |
 | `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） → systemd・Podman・ホストの CLI | systemd の scope の代わりに、別の session で流して終わりに process group ごと止める<br>`tools/testharness/testharness/cordon.py` | Linux より弱い | コードを読んだだけ | - | - |
 | `ext-runtime-fetch` | backend（FastAPI） → GitHub | llama.cpp は macOS arm64（Metal）の配布物を取る。相手・ハッシュの照合は同じ<br>`backend/app/models_mgmt/llama.py` | Linux と同じ | 試験が通った | 試験 test_release_assets（9 件） | 2026-12-23 |
 

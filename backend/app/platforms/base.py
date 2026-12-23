@@ -194,6 +194,7 @@ class HostPlatform:
     has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か
     folds_case = False                       # 大文字と小文字を同じ名前とみなすファイルシステムか
     private_paths: tuple[str, ...] = ()      # Files で読み書きとも断る場所（ホームからの相対か絶対。共通の一覧に足す分）
+    unshared_paths: tuple[str, ...] = ()     # モデルの共有の根にできない場所（private_paths に足す分。Files では開ける）
     browsers: tuple[str, ...] = ()           # PATH に無いブラウザの実行ファイル
     needed_tools: tuple[str, ...] = ("tmux", "podman", "journalctl", "git", "pdftoppm")   # 自己診断で有無を見る道具
     immediate_power = True                   # サービスの停止を待たない再起動・シャットダウンができるか

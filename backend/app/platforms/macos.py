@@ -293,6 +293,7 @@ class MacPlatform(HostPlatform):
         "Application Support/Firefox", "Application Support/Arc", "Application Support/Vivaldi", "Application Support/com.operasoftware.Opera",
         "Application Support/com.apple.TCC", "Application Support/Claude", "Application Support/Codex",
         "Application Support/Code/User/globalStorage"))
+    unshared_paths = ("Library", "/Library", "/System")      # 設定・自動起動・アプリの保存領域。モデルの置き場ではない
     browsers = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium")
     needed_tools = ("tmux", "git", "pdftoppm")
     immediate_power = False          # 停止を待たない再起動は管理者権限が要る
