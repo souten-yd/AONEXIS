@@ -7,6 +7,7 @@
  *        （support/maya-new-families-quants.json）。API は page.route で模擬し、取得・登録はしない。 */
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { requireRuntime } from "./support/runtimes";
 import { establishSession, hasSession } from "./support/session";
 
 const quants = JSON.parse(readFileSync(new URL("./support/maya-new-families-quants.json", import.meta.url), "utf8"));
@@ -19,6 +20,7 @@ for (const width of [320, 1280]) {
     });
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await requireRuntime(page, "maya");
     await page.route("**/api/v1/features/maya-s/model", (route) => route.fulfill({ json: {
       installed: true, available: true, configured: true, built: true, running: false, version: "v1.1.94",
       settings: {}, entrypoint: "", models_dir: "", error: "", warning: "" } }));

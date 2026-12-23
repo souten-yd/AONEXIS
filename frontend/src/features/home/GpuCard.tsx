@@ -12,7 +12,7 @@ import { nextLevel, Ring, type LoadLevel } from "./Ring";
 const GB = 1024 ** 3;
 const k = (n: number) => `${Math.round(n / 1024)}k`;
 const PHASE: Record<string, string> = { prefill: "読み込み中", think: "思考中", generate: "生成中" };
-const RUNTIME: Record<string, string> = { strata: "Strata", maya: "Maya", radiance: "Radiance", splash: "Splash" };
+const RUNTIME: Record<string, string> = { strata: "Strata", maya: "Maya", radiance: "Radiance", mlx: "MLX", splash: "Splash" };
 
 export function GpuCard() {
   const expert = useExpert();

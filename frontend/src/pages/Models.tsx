@@ -25,10 +25,11 @@ import { FrontierModelsGroup } from "../features/models/FrontierModelsPanel";
 import { RunpodCatalogPanel } from "../features/models/RunpodCatalogPanel";
 import { RadianceDetailSheet, RadianceRegisterPanel, useRadianceState } from "../features/models/RadiancePanel";
 import { SplashDetailSheet } from "../features/models/SplashPanel";
+import { MlxDetailSheet, MlxRegisterPanel } from "../features/models/MlxPanel";
 import { SlyRadianceDetailSheet, SlyRadianceRegisterPanel, useSlyRadianceState } from "../features/models/SlyRadiancePanel";
 import { MayaSDetailSheet, useMayaStatus } from "../features/models/MayaSModelPanel";
 import { MayaModelSheet, MayaRegisterPanel } from "../features/models/MayaRegisterPanel";
-import { deleteLlamaInstance, duplicateLlamaInstance, listLlamaEndpoints, reorderLlamaInstances, type ThinkMode } from "../api/models";
+import { deleteLlamaInstance, duplicateLlamaInstance, getRuntimeCatalog, listLlamaEndpoints, reorderLlamaInstances, type ThinkMode } from "../api/models";
 // 共通3部品（目録・ファイル登録・設定）。Strata / llama.cpp の登録と個別設定はこれへ寄せる。
 // どの量子化が使えるかは backend の目録・inspect が持つので、ここに固定一覧は持たない。
 import { RuntimeCatalog } from "../features/models/RuntimeCatalog";
@@ -282,6 +283,7 @@ export default function ModelsPage() {
   const [strataDetail, setStrataDetail] = useState<string | null>(null);
   const [radianceDetail, setRadianceDetail] = useState<string | null>(null);
   const [slyDetail, setSlyDetail] = useState<string | null>(null);
+  const [mlxDetail, setMlxDetail] = useState<string | null>(null);
   const [splashDetail, setSplashDetail] = useState(false);
   const [mayaDetail, setMayaDetail] = useState(false);
   const [mayaModel, setMayaModel] = useState<{ alias: string; title: string; update?: { gb: number; setupId: string; folder: string } } | null>(null);
@@ -300,7 +302,7 @@ export default function ModelsPage() {
   const { data: models, isLoading } = useQuery({
     queryKey: ["models", "local"],
     queryFn: async (): Promise<Model[]> => {
-      const present = (["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] as const)
+      const present = (["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "mlx", "splash"] as const)
         .filter((runtime) => runtime === "llama.cpp" || runtimeEnv?.runtimes.some((item) => item.runtime === runtime));   // 入っていないエンジンには聞かない
       const fetched = await Promise.all(present.map(async (runtime) => {
         try {
@@ -420,7 +422,7 @@ export default function ModelsPage() {
         }
         return;
       }
-      if (provider === "radiance" || provider === "sly-radiance") {
+      if (provider === "radiance" || provider === "sly-radiance" || provider === "mlx") {
         const label = RUNTIME_LABEL[provider];
         if (action === "load") {
           const started = await api<{ job_id: string }>(
@@ -517,6 +519,7 @@ export default function ModelsPage() {
               if (runtime === "strata") setStrataDetail(id);
               else if (runtime === "radiance") setRadianceDetail(id);
               else if (runtime === "sly-radiance") setSlyDetail(id);
+              else if (runtime === "mlx") setMlxDetail(id);
               else if (runtime === "splash") setSplashDetail(true);
               else if (runtime === "maya-s" && id === "maya-s") setMayaDetail(true);
               else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
@@ -644,10 +647,12 @@ export default function ModelsPage() {
       {strataDetail && <StrataDetailSheet alias={strataDetail} onClose={() => setStrataDetail(null)} />}
       {radianceDetail && <RadianceDetailSheet alias={radianceDetail} onClose={() => setRadianceDetail(null)} />}
       {slyDetail && <SlyRadianceDetailSheet alias={slyDetail} onClose={() => setSlyDetail(null)} />}
+      {mlxDetail && <MlxDetailSheet alias={mlxDetail} onClose={() => setMlxDetail(null)} />}
       {splashDetail && <SplashDetailSheet onClose={() => setSplashDetail(false)} />}
       {mayaDetail && <MayaSDetailSheet onClose={() => setMayaDetail(false)} />}
       {mayaModel && <MayaModelSheet alias={mayaModel.alias} title={mayaModel.title} update={mayaModel.update} onClose={() => setMayaModel(null)} />}
-      {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }} />}
+      {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }}
+        onOpenSplash={() => { setRegisterOpen(false); setSplashDetail(true); }} />}
       {localDeleting && (
         <ConfirmDialog
           title={`「${localDeleting.alias}」を削除しますか？`}
@@ -1606,8 +1611,14 @@ function EmbedRerankPanel() {
 }
 
 /** Register only models explicitly requested by the user. */
-function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
-  const [runtime, setRuntime] = useState<LocalRuntime>("llama.cpp");
+function ModelRegisterSheet({ onClose, onOpenSplash }: { onClose: () => void; onOpenSplash: () => void }) {
+  const [chosen, setChosen] = useState<LocalRuntime | null>(null);
+  // OS ごとに中身の変わる機械（Mac）は、並び・案内・使えない理由を backend の目録が持つ。ほかは下の決まった並び
+  const { data: catalog } = useQuery({ queryKey: ["runtime-catalog"], queryFn: getRuntimeCatalog, staleTime: 60_000 });
+  const served = (catalog?.runtimes ?? []).filter((block) => block.summary || block.unavailable)
+    .map((block) => ({ ...block, choice: ({ llama: "llama.cpp", maya: "maya-s" }[block.id] ?? block.id) as LocalRuntime }));
+  const runtime: LocalRuntime = chosen ?? (served.length ? "mlx" : "llama.cpp");
+  const current = served.find((block) => block.choice === runtime);
   // 目録／ファイルで選んだ後に共通設定で仕上げるための値。ランタイム切替で捨てる。
   const [pending, setPending] = useState<{ runtime: "llama" | "strata"; values: SettingValues } | null>(null);
   // Sly-Radiance は Radiance の派生。Radiance を選んだ中のスイッチで切り替える（導入済みなら既定は Sly）。
@@ -1620,7 +1631,7 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
   const { data: slyState } = useSlyRadianceState();
   const { data: mayaStatus } = useMayaStatus();
   const commonRuntime = runtime === "llama.cpp" ? "llama" : runtime === "strata" ? "strata" : null;
-  const choose = (next: LocalRuntime) => { setRuntime(next); setPending(null); };
+  const choose = (next: LocalRuntime) => { setChosen(next); setPending(null); };
   return (
     <BottomSheet title="モデル登録" onClose={onClose} wide>
       <div className="mb-2 flex items-center justify-between gap-3">
@@ -1628,9 +1639,9 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
         <ExpertSwitch />
       </div>
       <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="ランタイム">
-        {(["llama.cpp", "strata", "radiance", "maya-s"] as const).map((choice) => (
+        {(served.length ? served.map((block) => block.choice) : ["llama.cpp", "strata", "radiance", "maya-s"] as LocalRuntime[]).map((choice) => (
           <button key={choice} type="button" onClick={() => choose(choice)} aria-pressed={runtime === choice}
-            disabled={(choice === "strata" && !strataState?.runtime.installed)
+            disabled={served.length ? !!served.find((block) => block.choice === choice)?.unavailable : (choice === "strata" && !strataState?.runtime.installed)
               || (choice === "radiance" && !radianceState?.runtime.installed && !slyState?.runtime.installed)
               || (choice === "maya-s" && !mayaStatus?.installed)}
             className={`min-h-11 rounded-xl border px-4 py-2 text-sm disabled:opacity-40 ${runtime === choice
@@ -1640,6 +1651,20 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
+      {served.length > 0 && (
+        <div className="mb-3 space-y-1 text-[11px] text-zinc-500 dark:text-zinc-400" data-runtime-guide>
+          {current?.summary && <p className="text-xs text-zinc-600 dark:text-zinc-300">{current.name}: {current.summary}</p>}
+          {served.filter((block) => block.unavailable).map((block) => <p key={block.id}>{block.name}: {block.unavailable}</p>)}
+        </div>
+      )}
+      {runtime === "splash" && (
+        <div className="space-y-3 rounded-xl border border-zinc-200 p-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
+          <p>{current?.notice}</p>
+          {current?.installed && <button type="button" onClick={onOpenSplash}
+            className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700">今の Splash の設定を開く</button>}
+        </div>
+      )}
+      {runtime === "mlx" && <MlxRegisterPanel onDone={onClose} />}
       {runtime === "radiance" && slyState?.runtime.installed && (() => {
         const useSly = slyChosen ?? true;
         return (
@@ -1676,7 +1701,7 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
           </div>}
         />
       )}
-      {!commonRuntime && (runtime === "radiance"
+      {!commonRuntime && (runtime === "radiance" || runtime === "maya-s") && (runtime === "radiance"
         ? (slyState?.runtime.installed && (slyChosen ?? true)) || !radianceState?.runtime.installed
           ? <SlyRadianceRegisterPanel onDone={onClose} />
           : <RadianceRegisterPanel onDone={onClose} />

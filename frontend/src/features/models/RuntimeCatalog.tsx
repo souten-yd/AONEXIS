@@ -22,7 +22,7 @@ import {
 } from "../../api/models";
 
 export interface RuntimeCatalogProps {
-  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya）。 */
+  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya / mlx）。 */
   runtime: string;
   /** 取得したファイルを登録画面へ渡す（取得後の登録は各ランタイムの API を使う）。 */
   onRegister?: (path: string, entry: RuntimeCatalogEntry) => void;
@@ -493,7 +493,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
                       {/* 数字と単位の途中で折らない（区切りの「·」の後ろだけで折る） */}
                       {v.size_gib != null ? <span className="whitespace-nowrap">容量 {gib(v.size_gib)}</span>
                         : isFetching && v.acquire === "hf" ? "容量を読んでいます…" : ""}
-                      {expert && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
+                      {(expert || runtime === "mlx") && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
                       {v.maker && <> · <span className="whitespace-nowrap">{v.maker} の版</span></>}
                     </span>
                     {(v.note || (!v.supported && v.reason)) && (
@@ -527,7 +527,10 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
           {variant?.supported && variant.fit === "slow" && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300">GPU に収まらない分を RAM や SSD から読むので、遅くなります。</p>
           )}
-          {variant?.supported && variant.fit === "no" && ram != null && vram != null && (
+          {variant?.supported && variant.fit === "no" && runtime === "mlx" && variant.memory_gib != null && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">この Mac のメモリーでは動きません（約 {gib(variant.memory_gib)} 必要です）。</p>
+          )}
+          {variant?.supported && variant.fit === "no" && runtime !== "mlx" && ram != null && vram != null && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               この PC のメモリ（RAM {Math.round(ram)} GiB＋VRAM {Math.round(vram)} GiB）では足りない見込みです。小さい量子化を選んでください。
             </p>

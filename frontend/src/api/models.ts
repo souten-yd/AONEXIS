@@ -311,6 +311,10 @@ export interface RuntimeCatalogBlock {
   download_root?: string;
   /** 注記（Sly-Radiance の「上流の開発は終了」など）。無ければ空 */
   notice?: string;
+  /** ひとことの案内（OS ごとに中身の変わる Mac だけ） */
+  summary?: string;
+  /** この OS で使えない理由。使えるなら無い */
+  unavailable?: string;
   /** 動的な全一覧（Maya の probe など）への既存 API。 */
   catalog_ref?: string;
   /** HF 検索の既存 API（目録に推奨行が無いランタイム）。 */

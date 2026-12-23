@@ -26,7 +26,7 @@ import {
 import type { CapabilityField } from "../../api/models";
 
 export interface RuntimeSettingsProps {
-  /** backend runtime_catalog / runtime_settings の id（llama / radiance / sly-radiance / strata / maya）。 */
+  /** backend runtime_catalog / runtime_settings の id（llama / radiance / sly-radiance / strata / maya / mlx）。 */
   runtime: string;
   /** 登録済みの値。あるなら PUT（更新）、無ければ POST（新規登録）。 */
   initial?: SettingValues | null;
@@ -53,6 +53,7 @@ const REQUIRED_BY_RUNTIME: Record<string, string[]> = {
   llama: ["alias", "model_path"],
   radiance: ["alias", "model_path"],
   "sly-radiance": ["alias", "model_path"],
+  mlx: ["alias", "model_path"],
   strata: ["alias", "family", "model"],
   maya: ["setup_id", "folder"],
 };
