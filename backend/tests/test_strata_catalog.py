@@ -15,6 +15,8 @@ from pydantic import ValidationError
 
 from app.models_mgmt import strata_catalog
 
+pytestmark = pytest.mark.usefixtures("discrete_gpu")
+
 
 def test_catalog_is_complete_and_ids_do_not_collide():
     """目録の全行に量子化があり、系列 id・量子化 id が重ならない。"""
@@ -76,7 +78,7 @@ def test_fit_compares_memory_estimate_with_ram_plus_vram():
     assert strata_catalog.fit("qwen", "q2_0", 35.0, 0.0) == strata_catalog.TIGHT
     assert strata_catalog.fit("qwen", "q2_0", 16.0, 0.0) == strata_catalog.NO_FIT
     # 目安が未確認の量子化は「載らない」と決めつけない。
-    assert strata_catalog.fit("deepseek41", "ista-das-coder", 1.0, 0.0) == strata_catalog.UNKNOWN
+    assert strata_catalog.fit("nvfp4", "nvfp4", 1.0, 0.0) == strata_catalog.UNKNOWN
     # この PC の RAM を読めないとき（0・None）も「載らない」と決めつけない。
     assert strata_catalog.fit("qwen", "q2_0", 0.0, 32.0) == strata_catalog.UNKNOWN
 
@@ -143,7 +145,7 @@ def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
                   "gsq-rco-q3_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq2_s", "ukisai-gsq-rco-iq3_xxs",
                   "ukisai-gsq-rco-iq3_s"):
         assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
-    assert not strata_catalog.is_valid("qwen4-35b-a3b", "gsq-rco-q2_k_xl")        # 上流は Intel Arc だけの行
+    assert strata_catalog.is_valid("qwen4-35b-a3b", "gsq-rco-q2_k_xl")            # 0.2.40 では Intel Arc だけの行ではなくなった
     tiers = {q.id: q for q in strata_catalog.quantizations("qwen4-35b-a3b")}
     assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib == 31.3      # v3（0.2.30〜）
     assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib == 40.9
@@ -168,13 +170,13 @@ def test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable(monkey
 
 
 def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkeypatch):
-    """目的: DeepSeek V4.1（Strata 0.2.13 まで）は新しく登録できず画面に出ない。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
+    """目的: 0.2.13 までの DeepSeek V4.1 の量子化は登録できない（0.2.40 の 1214 版は出る）。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
     画面に出ないが、入れてある物は動くので登録の検査は通す。NVIDIA 専用の Hy4 の GGUF は NVIDIA の無い PC で出ない。
 
     根拠: 上流 docs/DEEPSEEK41.md「Strata no longer runs DeepSeek V4.1-Flash」・inkling_fit.py の LEGACY_UNSLOTH_ORDER・
     hy4_gguf.py の ENGINE_NOTE。「動かない物を目録に出さない」。
     """
-    assert not strata_catalog.visible("deepseek41", nvidia=True)
+    assert strata_catalog.visible("deepseek41", nvidia=False)
     assert not strata_catalog.is_valid("deepseek41", "ista-das-coder")
     assert strata_catalog.is_valid("inkling-2-mini", "ud-q8_k_xl")
     assert not strata_catalog.quant_visible("inkling-2-mini", "ud-q8_k_xl")
@@ -186,7 +188,6 @@ def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkey
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
     monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (64.0, 16.0))
     rows = {row["id"]: row for row in strata_catalog.api_payload()["families"]}
-    assert rows["deepseek41"]["visible"] is False
     assert {q["id"] for q in rows["inkling-2-mini"]["quantizations"]} == {
         "sq-20", "sq-15", "sq-10", "ud-q4_k_xl", "gsq-rco-iq3_s"}
     assert "q4_k_m_mtp_q8_0" not in {q["id"] for q in rows["hy4-flash"]["quantizations"]}

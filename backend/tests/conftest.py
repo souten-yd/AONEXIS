@@ -156,6 +156,16 @@ def linux_host(monkeypatch):
 
 
 @pytest.fixture
+def discrete_gpu(monkeypatch):
+    """GPU のメモリが RAM と別の機械（Linux の推論 PC）として、Strata の目録と登録を判定させる。"""
+    from app.models_mgmt import model_fit, runtime_catalog, strata_catalog, strata_gateway
+    from app.platforms.linux import LinuxPlatform
+
+    for module in (model_fit, runtime_catalog, strata_catalog, strata_gateway):
+        monkeypatch.setattr(module, "host", LinuxPlatform())
+
+
+@pytest.fixture
 def socket_dir():
     """Unix ソケットを置く短い場所。tmp_path は長く、macOS の上限（104 バイト）を超える。"""
     folder = Path(tempfile.mkdtemp(prefix="cd-s-", dir="/tmp")).resolve()

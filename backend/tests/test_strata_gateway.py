@@ -13,6 +13,8 @@ import pytest
 
 from app.models_mgmt import strata, strata_gateway
 
+pytestmark = pytest.mark.usefixtures("discrete_gpu")
+
 
 def _managed(monkeypatch, tmp_path):
     from app.models_mgmt import large_model_lifecycle, runtime_policy
@@ -392,7 +394,7 @@ def test_inkling_2_mini_keeps_thinking_but_not_qwen_only_arguments(monkeypatch, 
     assert row["reasoning_effort"] == "low" and row["thinking_budget"] == 2048
     with pytest.raises(strata_gateway.StrataGatewayError, match="Qwen系"):
         strata_gateway.save_instance("ink-kv", family="inkling-2-mini", model="sq-20", port=8120, kv_resident=32768)
-    with pytest.raises(strata_gateway.StrataGatewayError, match="DSpark"):
+    with pytest.raises(strata_gateway.StrataGatewayError, match="投機デコード"):
         strata_gateway.save_instance("ink-mtp", family="inkling-2-mini", model="sq-20", port=8120, drafting="mtp")
 
     settings = strata_gateway.launch_engine_settings({"family": "inkling-2-mini", "kv_resident": 32768})

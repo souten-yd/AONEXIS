@@ -76,7 +76,7 @@ def estimate(cfg: dict, machine: dict, info: dict) -> dict:
               "hardware": machine, "supported": cfg["family"] in ("qwen", "unsloth")}
     if not result["supported"]:
         return {**result, "note": "このモデル系列のKV係数は未対応です"}
-    kv_per_token = 13 * KV_BYTES[cfg.get("kv", "int8")]
+    kv_per_token = 13 * KV_BYTES.get(cfg.get("kv"), KV_BYTES["int8"])
     resident = cfg.get("kv_resident")
     # Auto is chosen by the engine at launch. Show a range, never silently assume 32K.
     windows = [min(ctx, resident)] if resident else [min(ctx, 4096), ctx]
@@ -161,7 +161,7 @@ def process_usage(pid: int | None) -> list[dict]:
         try:
             command = process.cmdline()
             binary = Path(command[0]).name if command else ""
-            category = "VLM・画像エンコーダー" if any("strata-vision" in part for part in command) else "モデルエンジン（GGUF・KV・投機を含む）" if binary == "strata" else "サーバー・補助プロセス"
+            category = "VLM・画像エンコーダー" if any("strata-vision" in part for part in command) else "モデルエンジン（GGUF・KV・投機を含む）" if binary.startswith("strata") else "サーバー・補助プロセス"
             ram = process.memory_info().rss
             device = None
             for fd in islice(Path(f"/proc/{process.pid}/fdinfo").glob("*"), 512):

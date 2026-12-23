@@ -357,7 +357,9 @@ def _strata() -> dict:
     # 組を出して保存で断られる。
     family_ids = [f.id for f in families]
     default_family = family_ids[0] if family_ids else "qwen"
-    quants = tuple(q.id for q in strata_catalog.quantizations(default_family)) if families else ()
+    # この PC の GPU で動かない物・Strata が古くて動かない物は選ばせない（登録で断られる）
+    usable = {f.id: tuple(q for q in f.quantizations if not strata_catalog.unusable(f.id, q.id)) for f in families}
+    quants = tuple(q.id for q in usable.get(default_family, ()))
     default_model = "iq2_xs" if "iq2_xs" in quants else (quants[0] if quants else "")
     contexts = [f"{value}k" for value in (4, 8, 16, 32, 64, 128, 256, 512, 1024)
                 if strata_gateway.valid_context(f"{value}k")]
@@ -367,8 +369,12 @@ def _strata() -> dict:
     family_field["choice_labels"] = {f.id: f.short_name for f in families}
     model_field = _api_field(body, "model", "量子化", "select", default=default_model, choices=quants)
     model_field["choices_by"] = {"field": "family", "map": {
-        f.id: [q.id for q in strata_catalog.quantizations(f.id)] for f in families}}
-    model_field["choice_labels"] = {q.id: q.label for f in families for q in strata_catalog.quantizations(f.id)}
+        family_id: [q.id for q in rows] for family_id, rows in usable.items()}}
+    model_field["choice_labels"] = {q.id: q.label for f in families for q in f.quantizations}
+    kv_field = _api_field(body, "kv", "KV キャッシュの形式", "select", default="int8")
+    kv_field["choices_by"] = {"field": "family", "map": {f.id: list(f.kv) for f in families}}
+    drafting_field = _api_field(body, "drafting", "先読み", "select", default="auto")
+    drafting_field["choices_by"] = {"field": "family", "map": {f.id: list(f.drafting) for f in families}}
     return {
         "sections": [
             _section("model", [
@@ -388,9 +394,8 @@ def _strata() -> dict:
                 _api_field(body, "parallel", "同時に処理する数", "int", default=1),
             ]),
             _section("speed", [
-                _api_field(body, "kv", "KV キャッシュの形式", "select", default="int8"),
-                _api_field(body, "drafting", "先読み", "select", default="auto",
-                           note="Inkling は auto か off だけ"),
+                kv_field,
+                drafting_field,
                 _api_field(body, "vision", "画像の読み取り", "select", default="on"),
                 _api_field(body, "reasoning_effort", "思考の既定", "select", default="",
                            note="思考を持たない系列では指定できない"),
