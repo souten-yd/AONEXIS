@@ -100,10 +100,13 @@ def _git(repo: Path, *args: str) -> str:
 def changed(repo: Path, base: str, head: str) -> dict[str, list[str]]:
     """ファイルごとの変更行（追加・削除の両方。削除も境界を緩める変更になりうる）。"""
     how = ("--no-renames", "--no-ext-diff", "--no-textconv", "--submodule=short", f"{base}...{head}")
-    names = _git(repo, "diff", "--name-only", "-z", *how).split("\0")[:-1]          # 差分の見出しの名前は、書き方が変わることがある
-    files: dict[str, list[str]] = {name: [] for name in names}
-    waiting, current, left = iter(names), None, 0           # left は、今のまとまりの残りの行数
-    for line in _git(repo, "diff", "-U0", "--no-color", *how).split("\n"):
+    raw = _git(repo, "diff", "--raw", "-z", *how).split("\0")[:-1]          # (様子, 名前) の繰り返し。差分の見出しの名前は、書き方が変わることがある
+    rows = list(zip(raw[::2], raw[1::2], strict=True))
+    files: dict[str, list[str]] = {name: [] for _state, name in rows}
+    # 種類が変わったファイル（T。普通のファイル → リンクなど）は、消す差分と作る差分の 2 つに分かれて出る
+    waiting = iter([name for state, name in rows for _part in range(2 if state.endswith("T") else 1)])
+    current, left = None, 0                                 # left は、今のまとまりの残りの行数
+    for line in _git(repo, "diff", "-U0", "--inter-hunk-context=0", "--no-color", *how).split("\n"):
         if left:
             if line[:1] in ("+", "-") and current is not None:
                 files[current].append(line[1:])
@@ -114,6 +117,8 @@ def changed(repo: Path, base: str, head: str) -> dict[str, list[str]]:
                 raise PolicyError("差分を読めませんでした（ファイルの数が合いません）")
         elif counts := re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line):
             left = sum(1 if count is None else int(count) for count in counts.groups())
+    if left or next(waiting, None) is not None:
+        raise PolicyError("差分を読めませんでした（ファイルか行の数が合いません）")
     return files
 
 

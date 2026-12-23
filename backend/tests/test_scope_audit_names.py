@@ -77,3 +77,39 @@ def test_the_change_gate_reads_names_and_lines_as_they_are(work, name):
     found = change_policy.changed(work, "main", "HEAD")
     assert sorted(found) == sorted([f"src/{name}", "other/a.txt"])
     assert found[f"src/{name}"][:3] == ["one\rtwo", "++ three", "diff --git a/x b/x"] and len(found["other/a.txt"]) == 20
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_the_change_gate_reads_a_file_that_became_a_link(work, back):
+    """ファイルの種類が変わると、git は 1 つの名前に差分を 2 つ出す。"""
+    from app.maintenance import change_policy
+
+    (work / "src" / "a.txt").unlink()
+    (work / "src" / "a.txt").symlink_to("target")
+    (work / "src" / "z.txt").write_text("last\n")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "x")
+    found = _reverse(work, change_policy) if back else change_policy.changed(work, "main", "HEAD")
+    assert len(found["src/a.txt"]) == 21 and "target" in found["src/a.txt"] and found["src/z.txt"] == ["last"]
+
+
+def _reverse(work, change_policy):
+    git(work, "checkout", "-q", "-b", "undo")
+    git(work, "revert", "--no-edit", "HEAD")
+    return change_policy.changed(work, "task", "undo")
+
+
+def test_the_change_gate_does_not_follow_the_users_way_of_showing(work):
+    """利用者の差分の見せ方の設定で、前のファイルに次のファイルの行が混ざらない。"""
+    from app.maintenance import change_policy
+
+    for key, value in {"diff.interHunkContext": "50", "diff.context": "9", "diff.noprefix": "true", "diff.renames": "copies"}.items():
+        git(work, "config", key, value)
+    rows = (work / "src" / "a.txt").read_text().splitlines()
+    rows[2] = rows[9] = "new"
+    (work / "src" / "a.txt").write_text("\n".join(rows) + "\n")
+    (work / "src" / "b.txt").write_text("other\n")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "x")
+    found = change_policy.changed(work, "main", "HEAD")
+    assert {name: sorted(lines) for name, lines in found.items()} == {"src/a.txt": ["new", "new", "src/a.txt", "src/a.txt"], "src/b.txt": ["other"]}
