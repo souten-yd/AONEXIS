@@ -7,6 +7,11 @@ umask 077      # 暗号鍵・設定・DB が入る。書庫も、新しく作る
 
 OUT_DIR="${1:-$REPO_ROOT/backups}"
 mkdir -p "$OUT_DIR"
+if [ -O "$OUT_DIR" ]; then      # 前の版が作った置き場と書庫も、本人だけが読めるようにそろえる
+  # 利用者が選んだ置き場（共有のフォルダなど）は、フォルダの権限までは変えない
+  [ $# -gt 0 ] || chmod 700 "$OUT_DIR"
+  find "$OUT_DIR" -maxdepth 1 -type f -name 'control-deck-backup-*.tar.gz' -user "$(id -u)" -exec chmod 600 {} +
+fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ARCHIVE="$OUT_DIR/control-deck-backup-$STAMP.tar.gz"
 

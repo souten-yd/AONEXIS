@@ -148,14 +148,15 @@ def _data_places() -> set[str]:
 def test_every_place_in_data_is_denied_unless_listed_as_open(home_root):
     """目的: data の中は、開けてよいと決めた所のほかは全部断る。新しい秘密の置き場を足しても、そのままでは読めない（全数）。
     根拠: 2026-12-23 の点検で、ホームが許可ルートのとき、名前の一覧に無い秘密（ログイン・バックアップ・鍵）が読めた。
-    対象: ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 5 つだけ。"""
-    assert set(service._DATA_OPEN) == {"models", "archives", "workflow-artifacts", "research", "ai-commander/team-outputs"}
+    対象: ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ
+    （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。"""
+    assert set(service._DATA_OPEN) == {"models", "archives", "workflow-artifacts", "ai-commander/team-outputs"}
     places = _data_places()
     assert len(places) > 80, "置き場を数えられていない"
     data = home_root / "ControlDeck" / "data"
     opened = []
     for place in sorted(places | {"ai-commander/accounts/a/.credentials.json", "updates/backup-1/b.tar.gz", "services/a.service",
-                                  "integrations/opencode/chat-servers/a/serve.env", "news/hub.json", "addon-grants/a.json"}):
+                                  "integrations/opencode/chat-servers/a/serve.env", "news/hub.json", "addon-grants/a.json", "research/keys.json"}):
         if any(place == name or place.startswith(name + "/") for name in service._DATA_OPEN):
             continue
         for kwargs in ({"must_exist": False}, {"must_exist": False, "write": False}):
@@ -249,3 +250,27 @@ def test_backups_and_config_are_protected(home_root, monkeypatch):
     assert service.resolve(str(repo / "config" / "config.yaml"))
     with pytest.raises(service.FileAccessError):
         service.write_text(str(repo / "config" / "config.yaml"), "x")
+
+
+def test_every_copy_of_the_database_password_is_protected(home_root, monkeypatch):
+    """目的: DB の合言葉の控え（切ったときの database.env.disabled-…）と書きかけの一時ファイルも、開けない・書けない・中身ごと写せない。
+    根拠: 2026-12-23 の評価で、名前の違う控えが Files で読めた。評価: 設定の置き場が repo の中でも外でも断り、隣の普通の設定は読める。"""
+    repo, outside = home_root / "repo", home_root / ".config" / "control-deck-x"
+    names = ("database.env", "database.env.disabled-20261223", ".database.env.tmp1", "old.Database.ENV", "database.env~")
+    for folder in (repo / "config", outside):
+        folder.mkdir(parents=True)
+        for name in (*names, "config.yaml", "note.txt"):
+            (folder / name).write_text("x")
+    monkeypatch.setattr(service, "REPO_ROOT", repo)
+    monkeypatch.setattr(service, "config_path", lambda: outside / "config.yaml")
+    for folder in (repo / "config", outside):
+        for name in names:
+            for write in (False, True):
+                with pytest.raises(service.FileAccessError):
+                    service.resolve(str(folder / name), write=write)
+        assert service.resolve(str(folder / "note.txt"))
+        with pytest.raises(service.FileAccessError):
+            service.copy(str(folder), str(home_root))
+    (outside / "database.env").unlink()
+    with pytest.raises(service.FileAccessError):
+        service.write_text(str(outside / "database.env"), "x")

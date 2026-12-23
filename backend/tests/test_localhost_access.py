@@ -8,10 +8,10 @@ from fastapi import Request
 from app.security.localhost import is_loopback
 
 
-def _request(host: str | None, headers: dict[str, str] | None = None) -> Request:
-    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+def _request(host: str | None, headers: dict[str, str] | None = None, version: str = "1.1") -> Request:
+    raw = [(k.lower().encode(), v.encode()) for k, v in {"Host": "127.0.0.1:8000", **(headers or {})}.items()]
     scope = {
-        "type": "http", "method": "GET", "path": "/", "headers": raw,
+        "type": "http", "method": "GET", "path": "/", "headers": raw, "http_version": version,
         "client": None if host is None else (host, 40000),
     }
     return Request(scope)
@@ -43,7 +43,11 @@ def test_forwarded_headers_cannot_claim_to_be_local():
 
 
 @pytest.mark.parametrize("name", ["X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP", "Via",
-                                  "Tailscale-User-Login", "CF-Connecting-IP"])
+                                  "Tailscale-User-Login", "CF-Connecting-IP", "X-Forwarded", "X-Forwarded-Client-Cert", "CF-Ray", "CF-Visitor",
+                                  "X-Client-IP", "Client-IP", "True-Client-IP", "X-Cluster-Client-IP", "X-Original-Forwarded-For", "X-Original-URL",
+                                  "X-Original-Host", "X-Real-Port", "X-Remote-Addr", "Remote-User", "X-Envoy-External-Address", "X-Amzn-Trace-Id",
+                                  "X-Azure-ClientIP", "X-ARR-LOG-ID", "Fastly-Client-IP", "Fly-Client-IP", "X-Vercel-Forwarded-For", "CDN-Loop",
+                                  "X-ProxyUser-Ip", "Max-Forwards", "X-Scheme", "Ngrok-Trace-Id"])
 def test_a_relay_on_this_machine_does_not_make_outside_requests_local(name):
     """目的: 同じ機械の中継を通った外からの要求を、手元とみなさない。
     根拠: 2026-12-23 に再現（接続元が 127.0.0.1 になるので、固定の header を付けるだけで API キー無しで LLM を使えた）。"""
@@ -58,6 +62,51 @@ def test_a_relay_on_this_machine_does_not_make_outside_requests_local(name):
 def test_only_requests_addressed_to_loopback_names_are_local(host, local):
     """目的: 名前の向き先を 127.0.0.1 に変える頁（DNS rebinding）と、header を足さない中継を塞ぐ。評価: Host が loopback の名前だけ手元。"""
     assert is_loopback(_request("127.0.0.1", {**HEADER, "Host": host})) is local
+
+
+def test_an_old_http_version_or_a_missing_host_is_not_local():
+    """目的: header を足さない設定の中継（長く nginx の既定だった形: HTTP/1.0・Host は中継先の名前）を、手元とみなさない。"""
+    assert is_loopback(_request("127.0.0.1", HEADER, "1.0")) is False
+    bare = _request("127.0.0.1", HEADER)
+    bare.scope["headers"] = [item for item in bare.scope["headers"] if item[0] != b"host"]
+    assert is_loopback(Request(bare.scope)) is False
+
+
+def test_every_client_we_ship_speaks_http_1_1():
+    """HTTP/1.0 を手元とみなさない決まりが、自分の呼び手（httpx・urllib・curl・node）を締め出さない。箱の中継は中身を変えずに渡すか httpx を使う。"""
+    import shutil
+    import socket
+    import subprocess
+    import threading
+    import urllib.request
+
+    import httpx
+
+    seen: list[bytes] = []
+    server = socket.create_server(("127.0.0.1", 0))
+    url = f"http://127.0.0.1:{server.getsockname()[1]}/"
+
+    def answer() -> None:
+        while True:
+            try:
+                peer, _ = server.accept()
+            except OSError:
+                return
+            with peer:
+                seen.append(peer.recv(65536).split(b"\r\n")[0])
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        httpx.get(url, trust_env=False)
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=5).read()
+        tools = [["curl", "-s", "--noproxy", "*", url], ["node", "-e", f"fetch('{url}').then(r => r.text())"]]
+        tools = [argv for argv in tools if shutil.which(argv[0])]
+        for argv in tools:
+            subprocess.run(argv, check=True, capture_output=True, timeout=30)
+    finally:
+        server.close()
+    assert len(seen) == 2 + len(tools) and all(line.endswith(b" HTTP/1.1") for line in seen), seen
 
 
 def test_a_request_without_a_peer_address_is_not_local():

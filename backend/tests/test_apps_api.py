@@ -69,7 +69,9 @@ def test_updating_an_app_without_a_health_check_leaves_it_alone(admin_client, tm
 
 
 def test_appview_does_not_let_an_app_replace_the_login(admin_client):
-    """登録したアプリの返事の Set-Cookie で、AONEXIS のログイン（cd_session）を消す・すり替えることはできない。アプリ自身の Cookie は 1 つずつ通る。"""
+    """登録したアプリの返事の Set-Cookie で、AONEXIS のログイン（cd_session）を消す・すり替えることはできない。アプリ自身の Cookie は 1 つずつ通る。
+
+    名前の無い Cookie（「=cd_session=…」）は、送り返すときに名前つきと同じ綴りになるので落とす。Clear-Site-Data は同じ生まれの全部を消すので落とす。"""
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -79,8 +81,10 @@ def test_appview_does_not_let_an_app_replace_the_login(admin_client):
     class App(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
-            for value in ("cd_session=stolen; Path=/", "a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT", " cd_session =; Max-Age=0", "b=2"):
+            for value in ("cd_session=stolen; Path=/", "a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT", " cd_session =; Max-Age=0", "b=2",
+                          "=cd_session=stolen; Path=/", " = cd_session=stolen", "cd_session", "cd_session=stolen", ";cd_session=stolen", "\tcd_session\t=stolen"):
                 self.send_header("Set-Cookie", value)
+            self.send_header("Clear-Site-Data", '"cookies", "storage"')
             self.end_headers()
             self.wfile.write(b"ok")
 
@@ -99,7 +103,7 @@ def test_appview_does_not_let_an_app_replace_the_login(admin_client):
     finally:
         server.shutdown()
         server.server_close()
-    assert answer.text == "ok"
+    assert answer.text == "ok" and "clear-site-data" not in answer.headers
     cookies = answer.headers.get_list("set-cookie")
     assert [c for c in cookies if "cd_session" in c and ("stolen" in c or "Max-Age=0" in c)] == []
     assert [c.split(";")[0] for c in cookies if not c.startswith("cd_session")] == ["a=1", "b=2"]

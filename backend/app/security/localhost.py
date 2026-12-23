@@ -12,6 +12,10 @@ MediaForge・SonicForge・LLM ゲートウェイ・OpenCode の MCP bridge は�
 置くと、外からの要求も 127.0.0.1 から来たように見える。中継が付ける header が 1 つでも
 あれば手元とはみなさず、宛先（Host）も loopback の名前だけにする。後者は、名前の向き先を
 途中で 127.0.0.1 に変える頁（DNS rebinding）が、同じ生まれとして header を付ける手も塞ぐ。
+HTTP/1.0 の要求も手元とみなさない。header を足さない設定の中継（長く nginx の既定だった形）は 1.0 で
+つなぎ、手元の client（httpx・urllib・curl・node）はどれも 1.1 を使う。
+それでも、1.1 でつなぎ header も Host も書き換える中継は見分けられない。中継を置く人が header を付けさせる
+（docs/security-model.md「手元（同じ機械）の扱い」）。
 """
 
 from __future__ import annotations
@@ -26,8 +30,10 @@ from fastapi import Request
 REQUIRED_HEADER = "x-requested-with"
 REQUIRED_VALUE = "ControlDeck"
 # 中継が付ける header。ControlDeck の client は付けない
-RELAY_HEADERS = ("forwarded", "via", "x-real-ip", "true-client-ip", "cf-connecting-ip")
-RELAY_PREFIXES = ("x-forwarded-", "tailscale-")
+RELAY_HEADERS = ("forwarded", "via", "client-ip", "true-client-ip", "x-client-ip", "x-cluster-client-ip", "x-proxyuser-ip", "x-host", "x-scheme",
+                 "x-url-scheme", "x-varnish", "cdn-loop", "max-forwards", "front-end-https")
+RELAY_PREFIXES = ("x-forwarded", "x-real-", "x-original-", "x-remote-", "x-proxy-", "x-envoy-", "x-amzn-", "x-amz-cf-", "x-azure-", "x-appengine-",
+                  "x-arr-", "x-vercel-", "x-nf-", "cf-", "fastly-", "fly-", "ngrok-", "tailscale-", "remote-")
 
 
 def _relayed(request: Request) -> bool:
@@ -35,10 +41,8 @@ def _relayed(request: Request) -> bool:
 
 
 def _addressed_to_loopback(request: Request) -> bool:
-    """宛先の名前が loopback か。Host の無い要求（HTTP/1.0）は browser も中継も出さないので通す。"""
-    raw = request.headers.get("host")
-    if raw is None:
-        return True
+    """宛先の名前が loopback か。"""
+    raw = request.headers.get("host", "")
     try:
         host = urlsplit(f"//{raw}").hostname or ""
         return host == "localhost" or ip_address(host).is_loopback
@@ -55,6 +59,6 @@ def is_loopback(request: Request) -> bool:
         address = ip_address(client.host)
     except ValueError:
         return False
-    if not address.is_loopback or _relayed(request) or not _addressed_to_loopback(request):
+    if not address.is_loopback or request.scope.get("http_version") in ("0.9", "1.0") or _relayed(request) or not _addressed_to_loopback(request):
         return False
     return request.headers.get(REQUIRED_HEADER, "") == REQUIRED_VALUE
