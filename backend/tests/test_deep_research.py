@@ -35,7 +35,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
         if schema_name == "deep_research_assessment":
             assessments += 1
             return json.dumps({
-                "sufficient": assessments >= 2, "coverage_score": 45 if assessments == 1 else 88,
+                "answers": [{"question": n, "status": "covered", "refs": [1, 2, 3, 4]} for n in range(1, 2 if assessments == 1 else 5)],
                 "gaps": ["追加実装"] if assessments == 1 else [], "contradictions": [],
                 "next_queries": ["topic implementation details"] if assessments == 1 else [],
             })
@@ -74,7 +74,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
     ))
     assert result["research"]["rounds"] == 2
     assert result["research"]["sources_discovered"] >= 20
-    assert result["research"]["coverage"]["coverage_score"] == 88
+    assert result["research"]["coverage"]["coverage_score"] == 100
     assert {"patent", "market"}.issubset(set(specialized_calls))
     assert ("coverage", 1) in progress and ("coverage", 2) in progress
     assert result["research"]["citation_metrics"]["invalid_citations"] == []
@@ -230,7 +230,7 @@ def test_requested_local_sources_skip_web_search():
         if name == "deep_research_assessment":
             assessments += 1
             return json.dumps({
-                "sufficient": assessments >= 2, "coverage_score": 90,
+                "answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 2 if assessments < 2 else 5)],
                 "gaps": [], "contradictions": [],
                 "next_queries": ["local integration", "local risks"],
             })
@@ -449,7 +449,7 @@ def test_search_budget_preserves_followup_and_reports_actual_collection():
 
         async def complete(messages, *, max_tokens, response_format=None):
             if (response_format or {}).get("name") == "deep_research_assessment":
-                return json.dumps({"sufficient": False, "coverage_score": 50, "gaps": ["more"],
+                return json.dumps({"answers": [], "gaps": ["more"],
                                    "contradictions": [], "next_queries": queries(len(calls))})
             return "根拠の説明です。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
 

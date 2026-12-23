@@ -143,11 +143,13 @@ def test_openai_payload_carries_reasoning_effort():
     )
     payload = provider._payload(request, stream=False)
     assert payload["reasoning_effort"] == "high"
-    assert payload["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "chat_template_kwargs" not in payload      # 登録の無い外部は、知らない引数を 400 で断ることがある（強さは標準の項目で伝わる）
+    request.base_url = "http://127.0.0.1:8080/v1"
+    assert provider._payload(request, stream=False)["chat_template_kwargs"] == {"enable_thinking": True}
 
     # 構造化出力などで思考を止めるときは強度も送らない
     off = RuntimeChatRequest(
-        base_url="https://external.example/v1", model="m", messages=[],
+        base_url="http://127.0.0.1:8080/v1", model="m", messages=[],
         disable_thinking=True, reasoning_effort="high",
     )
     payload_off = provider._payload(off, stream=False)

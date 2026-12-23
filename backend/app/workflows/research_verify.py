@@ -893,7 +893,7 @@ def llm_health(claims: list[dict]) -> dict:
 
 
 def quality_gate(claims: list[dict], inconsistencies: list[dict], report_findings: list[dict], *, fixed: list[dict] | None = None,
-                 health: dict | None = None, citation: dict | None = None, not_checked: int = 0, recheck_not_checked: int = 0,
+                 health: dict | None = None, citation: dict | None = None, not_checked: int = 0, recheck_not_checked: int = 0, followup_cut: int = 0,
                  missing_sections: list[dict] | None = None) -> dict:
     """重大な誤りがあれば確定しない。blockers は人に返す理由、warnings は直せなかった不足。
     claims = レポートに残っている主張。fixed = 誤りと判定して直した・削った主張（決定論も LLM も）。
@@ -935,6 +935,8 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
         extra.append({"kind": NOT_CHECKED, "detail": f"{not_checked} 件は検証の時間の予算を超えたため未検証"})
     if recheck_not_checked:
         extra.append({"kind": "recheck_not_checked", "detail": f"{recheck_not_checked} 件は、追加で見つけた資料との再照合が時間の上限で終わらず未照合"})
+    if followup_cut:
+        extra.append({"kind": "followup_time_limit", "detail": f"{followup_cut} 件は、根拠を探す追加の検索が時間の上限で終わらなかった"})
     if health and health["fallback"]:
         extra.append({"kind": "llm_fallback", "detail": f"LLM の失敗で LLM なしの判定に落ちた主張 {health['fallback']} 件（by=fallback。判定は粗い）"})
     if citation and citation["total"]:
@@ -1027,6 +1029,163 @@ def direct_urls(claim: dict, sources: list[dict]) -> list[str]:
     return list(dict.fromkeys(urls))
 
 
+FOLLOWUP_PARALLEL = 3       # 追加の検索・取得を同時に走らせる数（検索元に断られないよう少なめ）
+TRANSLATE_PART, SEARCH_PART = 1 / 3, 2 / 3      # 追加の検索の時間のうち、翻訳・検索を終える時点。残りは本文の取得に使う
+
+
+async def _search_more(claims: list[dict], sources: list[dict], numeric_ids: set[str], *, search: Callable[[str], Awaitable[list[dict]]],
+                       fetch: Callable[[str], Awaitable[str]] | None, ledger: BudgetLedger, complete: Complete | None, gate: asyncio.Semaphore, limit_s: float | None) -> tuple[dict[str, list[dict]], dict]:
+    """不足・矛盾の主張のために、資料を探して読む。戻り値は 主張の id → 見つけた資料（本文つき）と、記録。
+    検索語と URL は 1 回だけ実行し、結果は同じものを求めた主張の全部に渡す（同じ文献を引く主張の 2 つ目が「見つからない」にならないように）。
+    limit_s 秒で止める。時間で見終わらなかった主張には followup_cut を付ける（検索の回数の予算で探さなかった分は含めない）。"""
+    started = time.monotonic()
+    todo = [(c, "numeric") for c in sorted((c for c in claims if c["id"] in numeric_ids), key=lambda c: -claim_priority(c))]
+    seen_sid: set[str] = set()
+    same_sentence = []      # 同じ文の主張は 1 回の検索でまとめて探す（結果は後で写す）
+    for claim, stage in list(todo):
+        if claim.get("sid"):
+            if claim["sid"] in seen_sid:
+                todo.remove((claim, stage))
+                same_sentence.append(claim)
+            seen_sid.add(claim["sid"])
+    numeric = [c for c, _ in todo]
+    todo += [(c, "contradiction") for c in claims if c["verdict"] == "contradicted" and "numeric" not in c.get("flags", [])
+             and not c["findings"] and not c.get("dup_of")]
+    todo += [(c, "gap_fill") for c in claims if (c["verdict"] == "not_found" or c["facets"]["applicability"] == "conditions_missing")
+             and not c.get("dup_of") and c["id"] not in numeric_ids]
+    contra_todo = sum(1 for _, st in todo if st == "contradiction")
+    slots = asyncio.Semaphore(FOLLOWUP_PARALLEL)
+    query_found: dict[str, list[dict] | None] = {}      # 検索語 → 結果（None = 時間切れ・回数の予算切れで実行していない）
+    pages: dict[str, str | None] = {}                    # URL → 本文（None = 時間切れ）
+    found_by: dict[str, list[dict]] = {}
+    cut_ids: set[str] = set()
+
+    def room(part: float) -> float | None:      # 始めから limit_s × part 秒の時点までの残り
+        return None if limit_s is None else limit_s * part - (time.monotonic() - started)
+
+    async def timed(part: float, work: Callable[[], Awaitable[Any]]) -> Any:
+        """room(part) だけ待つ。残りが無ければ始めずに TimeoutError。"""
+        left = room(part)
+        if left is not None and left <= 0:
+            raise asyncio.TimeoutError
+        return await asyncio.wait_for(work(), left)
+
+    def searches_left(stage: str) -> int:   # 数値: 不足の補完 → 収集の残り → 矛盾と反証の予約の余り（矛盾の主張の分は残す）
+        if stage != "numeric":
+            return ledger.left(stage)
+        return max(0, ledger.left("gap_fill")) + max(0, ledger.left("quantitative")) + max(0, ledger.left("contradiction") - contra_todo)
+
+    def take(stage: str) -> bool:
+        if stage != "numeric":
+            return ledger.take(stage)
+        return ledger.take("gap_fill") or ledger.take("quantitative") or (ledger.left("contradiction") > contra_todo and ledger.take("contradiction"))
+
+    async def run_queries(wanted: list[tuple[dict, str, str]], *, first: bool) -> None:
+        late: set[str] = set()      # 時間が足りれば探せた検索語（回数の予算で探さなかった分は入れない）
+        skipped = 0
+
+        async def one(q: str, stage: str) -> None:
+            nonlocal skipped
+            async with slots:
+                left = room(SEARCH_PART)
+                if left is not None and left <= 0:
+                    if searches_left(stage) > skipped:
+                        skipped += 1
+                        late.add(q)
+                    return
+                if not take(stage):
+                    return
+                try:
+                    query_found[q] = (await timed(SEARCH_PART, lambda: search(q)))[:3]
+                except asyncio.TimeoutError:
+                    late.add(q)
+                except Exception:  # noqa: BLE001  1 つの検索の失敗で止めない
+                    query_found[q] = []
+
+        fresh = {q: stage for _, q, stage in reversed(wanted) if q not in query_found}
+        query_found.update(dict.fromkeys(fresh))
+        await asyncio.gather(*(one(q, fresh[q]) for q in dict.fromkeys(q for _, q, _ in wanted) if q in fresh))
+        for claim, q, stage in wanted:
+            if query_found[q] is not None:
+                claim.setdefault("researched", []).append(q[:160])
+                found_by.setdefault(claim["id"], []).extend(query_found[q] or [])
+            elif first and q in late:
+                cut_ids.add(claim["id"])
+
+    async def read(urls: list[str]) -> None:
+        async def one(url: str) -> None:
+            async with slots:
+                try:
+                    pages[url] = str(await timed(1.0, lambda: fetch(url)) or "")[:12_000]
+                except asyncio.TimeoutError:
+                    pages[url] = None
+                except Exception:  # noqa: BLE001
+                    pages[url] = ""
+        await asyncio.gather(*(one(u) for u in dict.fromkeys(urls) if u not in pages))
+
+    # 日本語の主張は英語でも探す（資料は英語が多い）。訳すのは、回数の予算で探せる分だけ
+    async def english(claim: dict) -> str:
+        try:
+            return await timed(TRANSLATE_PART, lambda: _to_english(re.sub(r"\s+", " ", _CITE.sub("", claim["text"])), complete, gate))
+        except asyncio.TimeoutError:
+            return ""
+
+    texts = await asyncio.gather(*(english(c) for c in numeric[: searches_left("numeric")]))
+    queries: dict[str, list[str]] = {}
+    for i, claim in enumerate(numeric):
+        qs, en = numeric_queries(claim, sources), texts[i] if i < len(texts) else ""
+        queries[claim["id"]] = ([f"{en[:200]} {' '.join(q.text for q in rn.extract_quantities(claim['text'])[:2])}".strip()] if en else qs[:1]) + qs[1:]
+    # 1 周目: 主張ごとに最良の検索語を 1 本。2 周目: 数値の主張だけ、出典の題名・DOI の検索語
+    await run_queries([(c, queries[c["id"]][0] if st == "numeric" else _followup_query(c, st), st) for c, st in todo], first=True)
+    await run_queries([(c, q, "numeric") for c in numeric for q in queries[c["id"]][1:2]], first=False)
+
+    if fetch is not None:
+        # 出典の題名が分かるのに本文が無い: 文献を直接取る（検索の予算は使わない）
+        direct = {c["id"]: direct_urls(c, sources)[:3] for c in numeric}
+        await read([u for c in numeric for u in direct[c["id"]]])
+        for claim in numeric:
+            cited = next((sources[n - 1] for n in claim.get("cited") or [] if 1 <= n <= len(sources)), {})
+            for url in direct[claim["id"]]:
+                text = pages[url]
+                if text is None:
+                    cut_ids.add(claim["id"])
+                elif len(text) >= 200:
+                    claim.setdefault("researched", []).append(url[:160])
+                    # 直接取った文献は、検索で見つけた物より先に見る（引用先そのもの）
+                    found_by.setdefault(claim["id"], []).insert(0, {"title": _clean_title(cited.get("title", "")) or url, "url": url, "snippet": text, "source": "direct", "read": True})
+    searched = {cid: found[:5] for cid, found in found_by.items() if found}
+    # 引用先が同じ主張どうしでも分け合う（自分では何も見つからなかった主張だけ）
+    by_source: dict[int, list[dict]] = {}
+    for claim in numeric:
+        for n in (claim.get("cited") or [])[:1]:
+            if claim["id"] in searched:
+                by_source.setdefault(n, searched[claim["id"]])
+    for claim in numeric:
+        shared = by_source.get(next(iter(claim.get("cited") or []), 0))
+        if shared and claim["id"] not in searched:
+            searched[claim["id"]] = shared
+    if fetch is not None:      # 検索の抜粋だけの資料は、本文を読む
+        short = [str(i["url"]) for found in searched.values() for i in found if i.get("url") and len(str(i.get("snippet") or "")) < 400]
+        await read(short)
+        for cid, found in searched.items():
+            if any(pages.get(str(i.get("url")), "") is None for i in found):
+                cut_ids.add(cid)
+            searched[cid] = [{**i, "snippet": pages[str(i["url"])], "read": True} if pages.get(str(i.get("url"))) and not i.get("read") else i for i in found]
+    for claim in same_sentence:
+        rep = next(c for c in numeric if c["sid"] == claim["sid"])
+        if rep["id"] in searched:
+            searched[claim["id"]] = searched[rep["id"]]
+        claim["researched"] = list(rep.get("researched", []))
+        if rep["id"] in cut_ids:
+            cut_ids.add(claim["id"])
+    for claim in claims:
+        if claim["id"] in cut_ids:
+            claim["followup_cut"] = True
+            claim["reasons"].append("根拠を探す追加の検索は、時間の上限のため最後まで終わっていない")
+    return searched, {"claims": len(todo), "queries": sum(v is not None for v in query_found.values()), "pages": sum(v is not None for v in pages.values()),
+                      "not_searched": len(cut_ids), "seconds": round(time.monotonic() - started, 1), "limit_s": None if limit_s is None else round(limit_s, 1)}
+
+
 async def verify_report(
     report: str, sources: list[dict], *, complete: Complete | None, ledger: BudgetLedger | None = None,
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
@@ -1058,106 +1217,35 @@ async def verify_report(
         from app.workflows import research_quality as rq
 
         numeric_ids = {c["id"] for c in rq.ungrounded_numeric(claims) if not c.get("dup_of")}
-        todo = [(c, "numeric") for c in sorted((c for c in claims if c["id"] in numeric_ids), key=lambda c: -claim_priority(c))]
-        todo += [(c, "contradiction") for c in claims if c["verdict"] == "contradicted" and "numeric" not in c.get("flags", [])
-                 and not c["findings"] and not c.get("dup_of")]
-        todo += [(c, "gap_fill") for c in claims if (c["verdict"] == "not_found" or c["facets"]["applicability"] == "conditions_missing")
-                 and not c.get("dup_of") and c["id"] not in numeric_ids]
-        searched: dict[str, list[dict]] = {}
-        done_queries: set[str] = set()
-        contra_todo = sum(1 for _, st in todo if st == "contradiction")
-        found_by: dict[str, list[dict]] = {}
-
-        def take_numeric() -> bool:   # 不足の補完 → 収集の残り → 矛盾と反証の予約の余り（矛盾の主張の分は残す）
-            if ledger.take("gap_fill") or ledger.take("quantitative"):
-                return True
-            return ledger.left("contradiction") > contra_todo and ledger.take("contradiction")
-
-        async def run_query(claim: dict, q: str, stage: str) -> None:
-            if q in done_queries:
-                return
-            took = take_numeric() if stage == "numeric" else ledger.take(stage)
-            if not took:
-                return
-            done_queries.add(q)
-            claim.setdefault("researched", []).append(q[:160])
-            try:
-                found_by.setdefault(claim["id"], []).extend((await search(q))[:3])
-            except Exception:
-                pass
-
-        # 1 周目: 数値の主張ごとに最良の検索語を 1 本（日本語の主張は英語へ。資料は英語が多い）。2 周目: 出典の題名・DOI の検索語。予算が尽きたら止める
-        first: dict[str, list[str]] = {}
-        seen_sid: set[str] = set()
-        for claim, stage in list(todo):
-            if stage == "numeric" and claim.get("sid"):   # 同じ文の主張は 1 回の検索でまとめて探す（探した記録は後で写す）
-                if claim["sid"] in seen_sid:
-                    todo.remove((claim, stage))
-                    continue
-                seen_sid.add(claim["sid"])
-        for claim, stage in todo:
-            if stage == "numeric":
-                qs = numeric_queries(claim, sources)
-                en = await _to_english(re.sub(r"\s+", " ", _CITE.sub("", claim["text"])), complete, gate)
-                first[claim["id"]] = ([f"{en[:200]} {' '.join(q.text for q in rn.extract_quantities(claim['text'])[:2])}".strip()] if en else qs[:1]) + qs[1:]
-        for claim, stage in todo:
-            if stage == "numeric":
-                await run_query(claim, first[claim["id"]][0], "numeric")
-            else:
-                await run_query(claim, _followup_query(claim, stage), stage)
-        for claim, stage in todo:
-            if stage == "numeric":
-                for q in first[claim["id"]][1:2]:
-                    await run_query(claim, q, "numeric")
-        for claim, stage in todo:
-            found_all = found_by.get(claim["id"], [])
-            if stage == "numeric" and fetch is not None:   # 出典の題名が分かるのに本文が無い: 文献を直接探す（検索の予算は使わない）
-                for url in direct_urls(claim, sources)[:3]:
-                    if url in done_queries:
-                        continue
-                    done_queries.add(url)
-                    try:
-                        text = await fetch(url)
-                    except Exception:
-                        text = ""
-                    if text and len(text) >= 200:
-                        claim.setdefault("researched", []).append(url[:160])
-                        found_all.append({"title": _clean_title(sources[claim["cited"][0] - 1].get("title", "")) if claim.get("cited") and
-                                          1 <= claim["cited"][0] <= len(sources) else url, "url": url, "snippet": text[:12_000],
-                                          "source": "direct"})
-            if found_all:
-                searched[claim["id"]] = found_all[:5]
-        by_sid = {c["sid"]: c for c, st in todo if st == "numeric" and c.get("sid") and c["id"] in searched}
-        for c in claims:   # 同じ文の他の主張にも、探した結果と記録を渡す
-            rep = by_sid.get(c.get("sid"))
-            if rep is not None and c["id"] in numeric_ids and c["id"] not in searched:
-                searched[c["id"]] = searched[rep["id"]]
-                c["researched"] = list(rep.get("researched", []))
-        have = {str(s.get("url")) for s in sources}
-        for cid, found in searched.items():
-            for item in found:
-                if item.get("url") and str(item["url"]) not in have:
-                    have.add(str(item["url"]))
-                    if fetch is not None and len(str(item.get("snippet") or "")) < 400:
-                        try:
-                            text = await fetch(str(item["url"]))
-                            if text:
-                                item = {**item, "snippet": text[:12_000]}
-                        except Exception:
-                            pass
-                    new_sources.append(item)
-        if new_sources:
-            sources += new_sources
-            first_new = len(sources) - len(new_sources) + 1
-            note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
-            number = {str(s.get("url")): n for n, s in enumerate(new_sources, first_new)}
-            # 各主張は、自分のために探した資料とだけ照合する。足した全部の資料と照合すると、全部を見終わるまで 1 件も決まらず、時間の上限で切ると
-            # 全件が未照合になった（2026-12-23 実測: 9 件 × 24 資料・45 秒）
-            own = {cid: [number[str(i["url"])] for i in found if str(i.get("url")) in number] for cid, found in searched.items()}
+        follow_limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"], time_budget_s * RECHECK_MIN_SHARE)
+        searched, stats["followup"] = await _search_more(claims, sources, numeric_ids, search=search, fetch=fetch, ledger=ledger, complete=complete,
+                                                         gate=gate, limit_s=follow_limit)
+        # 見つけた資料に番号を付ける。元の出典と同じ URL で、前より長い本文が取れたときは、その出典の本文を差し替える（番号は増やさない）
+        number = {str(s.get("url")): n for n, s in enumerate(sources, 1) if s.get("url")}
+        refreshed: set[int] = set()
+        for item in (i for found in searched.values() for i in found if i.get("url")):
+            n = number.get(str(item["url"]))
+            if n is None:
+                new_sources.append(item)
+                number[str(item["url"])] = len(sources) + len(new_sources)
+            elif n <= len(sources) and n not in refreshed and item.get("read") and len(str(item["snippet"])) > len(str(sources[n - 1].get("snippet") or "")):
+                sources[n - 1] = {**sources[n - 1], "snippet": item["snippet"]}
+                refreshed.add(n)
+        sources += [{k: v for k, v in s.items() if k != "read"} for s in new_sources]
+        cut = stats["followup"]["not_searched"]
+        if new_sources or cut:
+            note("verify_research", "・".join(([f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています"] if new_sources else [])
+                                             + ([f"追加の検索は時間の上限（{stats['followup']['limit_s']:g} 秒）で止め、{cut} 件の主張は最後まで探せなかった"] if cut else [])))
+        # 各主張は、自分のために探した資料とだけ照合する。足した全部の資料と照合すると、全部を見終わるまで 1 件も決まらず、時間の上限で切ると
+        # 全件が未照合になった（2026-12-23 実測: 9 件 × 24 資料・45 秒）
+        cited_of = {c["id"]: set(c.get("cited") or []) for c in claims}
+        own = {cid: list(dict.fromkeys(n for n in (number.get(str(i.get("url"))) for i in found) if n and (n in refreshed or n not in cited_of[cid])))
+               for cid, found in searched.items()}
+        if any(own.values()):
             redo = [c for c in claims if own.get(c["id"])]
             # 追加で見つけた資料への再判定も、出典ごとのバッチ（judge_all）で流す。主張 1 件ずつ・資料ごとの単独の判定にしない（12/04 B0）
             # 時間は最初の照合と合わせて time_budget_s まで（最低でも RECHECK_MIN_SHARE）。重要度の高い順に進み、時間切れの分は「未照合」と記録する
-            limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"], time_budget_s * RECHECK_MIN_SHARE)
+            limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"] - stats["followup"]["seconds"], time_budget_s * RECHECK_MIN_SHARE)
             again_stats: dict = {}
             agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": own[o["id"]]} for o in redo],
                                      sources, complete, gate, embed, parallel=parallel, time_budget_s=limit, stats=again_stats)
@@ -1182,8 +1270,12 @@ async def verify_report(
         stats["researched"] = sum(1 for c in claims if c.get("researched"))
         stats["rescued"] = sum(1 for c in claims if c.get("via_followup") and c["id"] in numeric_ids)
         stats["numeric_targets"] = len(numeric_ids)
-        for i, c in enumerate(claims):   # 写しにも代表の探した記録を持たせる
-            rep = next((x for x in claims if x["id"] == c.get("dup_of")), None)
+        by_id = {c["id"]: c for c in claims}
+        for i, c in enumerate(claims):   # 写しにも代表の探した記録と、時間の上限で見終わらなかった印を持たせる
+            rep = by_id.get(c.get("dup_of"))
+            for mark in ("recheck", "followup_cut"):
+                if rep is not None and rep.get(mark):
+                    claims[i][mark] = rep[mark]
             if rep is not None and rep.get("researched") and not c.get("researched"):
                 claims[i]["researched"] = rep["researched"]
     return await _finalize(report, claims, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
@@ -1227,7 +1319,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
     from app.workflows import research_quality as rq
 
     gate_llm = asyncio.Semaphore(4)
-    # 外すのは照合して根拠が見つからなかったもの（not_found・unverifiable）だけ。時間切れの not_checked は本文に残し、「未照合」と結果に出す
+    # 外すのは照合して根拠が見つからなかったもの（not_found・unverifiable）だけ。時間切れ（最初の照合・追加の検索・再照合のどれでも）は本文に残し、「未照合」と結果に出す
     ungrounded = rq.ungrounded_numeric(claims)
     unchecked_numbers = rq.unchecked_numeric(claims)
     old_sent = {x["clean"] for x in rq.fact_sentences(report)}
@@ -1275,6 +1367,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
     health = llm_health(claims)
     gate = quality_gate(remaining, inconsistencies, report_findings, fixed=fixed, health=health, citation=issues,
                         not_checked=verdict_counts(claims)[NOT_CHECKED], recheck_not_checked=((stats or {}).get("recheck") or {}).get("not_checked", 0),
+                        followup_cut=((stats or {}).get("followup") or {}).get("not_searched", 0),
                         missing_sections=missing_sections)
     counts = verdict_counts(claims)
     st = stats or {}
@@ -1292,6 +1385,9 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
     if unchecked_numbers:
         block += [f"時間の予算内で引用先と照合できなかった数値を含む主張が {len(unchecked_numbers)} 件あります。本文には残していますが、"
                   "根拠は未照合です（未照合の数値として扱い、確認済みとは見なさないでください）。", ""]
+    if (st.get("followup") or {}).get("not_searched"):
+        block += [f"追加の検索は、時間の上限のため {st['followup']['claims']} 件の主張のうち {st['followup']['not_searched']} 件で最後まで終わっていません。"
+                  "その主張の数値は、根拠が無いと決めずに本文に残し、未照合の数値に数えています。", ""]
     if (st.get("recheck") or {}).get("not_checked"):
         block += [f"追加の検索で見つけた資料との再照合は、時間の上限のため {st['recheck']['claims']} 件中 {st['recheck']['not_checked']} 件が未照合です。"
                   "その主張の判定は、元の引用先だけを見たものです。", ""]

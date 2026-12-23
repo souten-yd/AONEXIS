@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 521 ファイル、6082 テスト（目的の未記入 7 ファイル）
+- backend: 523 ファイル、6119 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、612 テスト
 
 ## backend（backend/tests）
@@ -6646,6 +6646,25 @@
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 - `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
+### backend/tests/test_research_evidence_share.py
+
+目的: Deep Research の根拠の配り方・充足の評価・追加検索の時間の上限の試験。 目的: - 集めた資料が、長い順・見つけた順の先頭だけで枠を使い切らず、検索語（観点）ごとに読まれ、選ばれ、LLM に届くこと。 - 続ける・止めるの判断が、モデルの自己採点の数字でなく、サブ質問ごとの根拠の数え上げで効くこと。 - 検証の追加検索（翻訳・検索・取得）が、時間の上限で止まり、探せなかった主張を正直に出すこと。 評価: LLM・検索は偽物。件数・字数・順番・呼び出しの時間を見る。 根拠: 2026-12-23 Mac の実測。選んだ 36 件のうち LLM に届いたのは 17〜18 件で、引用も 17 件（1 件 6,000 字を先頭から詰め、98,304 字で尽きた）。 本文を読むページは毎周「見つけた順の先頭 8 件」で、2 周目以降の検索語の結果がほとんど読まれない。coverage は 4 本・13 周すべて 0%。 追加検索の段は上限が無く 320 秒かかった。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py
+
+- `test_long_sources_do_not_push_the_rest_out_of_the_corpus` — 全文 6,000 字が 28 件と短い 8 件（実測の後の形）。前は 17 件で枠が尽きた。
+- `test_a_shortened_source_keeps_the_related_part`
+- `test_small_budget_sends_fewer_sources_instead_of_scraps`
+- `test_everything_fits_when_the_budget_is_enough`
+- `test_selection_takes_turns_between_queries` — 1 つの検索語の長いページだけで埋めない。本文を読めた資料は、抜き書きだけの資料より先。
+- `test_each_round_reads_pages_of_its_own_queries` — 2 周目の検索語で見つけたページの本文を、1 周目の残りより先に読む。1 周の中では検索語ごとに順番に読む。
+- `test_coverage_is_counted_from_answers_not_from_the_models_number`
+- `test_enough_answers_stop_the_search`
+- `test_claims_of_coverage_without_real_sources_are_lowered` — 番号の無い・範囲の外・同じサイトだけの「足りている」は、そのまま信じない。
+- `test_assessor_sees_the_related_part_not_the_page_header`
+- `test_failed_assessment_does_not_invent_a_percentage`
+- `test_followup_search_stops_at_the_limit_and_says_so`
+- `test_one_stuck_search_or_translation_cannot_hold_the_followup`
+- `test_fast_followup_has_no_warning`
+
 ### backend/tests/test_research_forums.py
 
 目的: 調査の道具の新しい入口（Reddit の OAuth・Discourse 系のフォーラム・Stack Exchange）と、設定 → API キーの「調査」群のテスト （HTTP はすべてモック。外へは通信しない）。 目的と根拠: 2026-11-23 利用者「Reddit の API を登録するところを作って、入っていたらそれを使って検索できるように。XDA や他の技術的に有望な フォーラムも検索したい」。2026-11-22 の実測で Reddit の未認証の JSON・RSS は拒否された。守ること: キーがあれば OAuth を先に使いトークンを 使い回す・キーが無い／失敗なら今の経路へ・403 は「承認が要る可能性」と平易に言う・キーの値を応答・例外・ログ・監査に出さない・ ドメインは形だけ許す（localhost・IP は断る）・秘密の会話は外へ出ない・Stack Exchange は site 名に直してキーを付ける。
@@ -6743,6 +6762,34 @@
 - `test_ask_retry_widens_the_reply_budget` — 思考で枠を使い切った空の返事は、同じ枠でやり直しても空になる。2 回目は枠を 2 倍にする。
 - `test_related_false_with_explanation_is_kept_and_without_is_dropped` — related=false でも関係の説明を書いているなら、鍵の概念を図から消さない（実走で 6 件中 4 件が消えた）。説明が空の false は別の意味の語として落とす。
 - `test_version_and_release_attributes_count_as_the_date_attribute` — 問いが「最新版」「リリース日」を挙げたら、「発表日・年式」を重ねて足さない（同じ項目が 2〜3 列並んだ）。
+
+### backend/tests/test_research_review_fixes.py
+
+目的: Deep Research の修正（書けなかった章・思考の切り方・再照合・固定の計画）への評価の指摘の試験。 目的: 直したことで新しく起きる失敗を防ぐ。(1) 知らない引数を断る相手で全章が失敗しない (2) 同じ文献を引く主張に検索の結果を分け合い、正しい数値を消さない (3) 思考や飾りだけの返事を「書けた章」にしない (4) 照合が時間切れの数値を消さない (5) 固定の計画の理由が最後まで残る (6) 欠けた章の知らせが、書き直しで消えも誤って残りもしない (7) つながりの「確かめられない」を読み違えない (8) 途中まで書けた章を捨てない。 評価: LLM・検索・送信は偽物。送る中身・報告・記録を見る。 根拠: 2026-12-23 別のチームによる評価（aa1c6e27 に対する 8 件）。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py
+
+- `test_template_arguments_go_only_to_our_own_runtimes`
+- `test_registered_node_url_gets_the_arguments`
+- `test_extra_room_stays_inside_the_models_output_limit`
+- `test_refused_arguments_are_dropped_and_retried_once`
+- `test_claims_citing_the_same_paper_share_what_was_found`
+- `test_the_same_query_is_searched_once_and_shared`
+- `test_a_claim_without_search_budget_uses_what_its_paper_mate_found` — 回数の予算が 1 回だけでも、同じ出典を引く主張には、見つけた資料を渡す。
+- `test_numbers_are_kept_when_the_followup_search_was_cut_by_time`
+- `test_replies_without_prose_are_missing_chapters`
+- `test_thinking_is_removed_from_a_written_chapter`
+- `test_numbers_whose_recheck_timed_out_stay_in_the_report`
+- `test_recheck_gets_a_share_even_when_the_first_pass_used_the_budget` — 最初の照合が予算を使い切っても、再照合は予算の 1/4 を使える。
+- `test_fixed_plan_reason_is_in_the_finished_report`
+- `test_reason_survives_the_plan_confirmation`
+- `test_plan_confirmation_carries_the_reason_from_show_to_resume`
+- `test_missing_notice_follows_what_the_rewrite_did`
+- `test_rewrite_that_drops_the_notice_gets_it_back` — 全体の書き直し（引用の足りない報告を直す段）が知らせを消しても、報告に戻る。
+- `test_denied_relations_are_recognised`
+- `test_failed_continuation_keeps_what_was_written`
+- `test_failed_chapter_says_why`
+- `test_opencode_report_with_a_missing_chapter_does_not_pass`
+- `test_response_format_keeps_only_the_known_fields_and_cleans_nested_schemas`
+- `test_refused_schema_is_logged_once` — 出力の形を断られて緩い形で受けたことを、組ごとに 1 回だけ警告に残す（断られた理由つき）。思考の引数のせいで断られたときは、形の警告にしない。
 
 ### backend/tests/test_research_scale_roles.py
 
@@ -10476,8 +10523,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 754・試験 6694・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 125 件
+- 試験ファイル 756・試験 6731・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 127 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10572,6 +10619,8 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
+  - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
@@ -10627,7 +10676,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 126 |
+| `models` | 22 | 127 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 44 |
 | `opencode` | 3 | 34 |
@@ -10644,7 +10693,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 68 |
+| `workflows` | 35 | 70 |
 
 試験の無い機能: `memory`
 

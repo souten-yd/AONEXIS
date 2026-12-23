@@ -2737,7 +2737,7 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         if kind == "cancel":
             return show("調査をやめました。", {"status": "canceled", "query": pending["query"]})
         if kind == "go":
-            sb.query, sb.plan_override = pending["query"], pending["plan"]
+            sb.query, sb.plan_override, sb.plan_fallback = pending["query"], pending["plan"], str(pending.get("plan_fallback") or "")
             buf.setdefault("meta", {})["deep_query"] = pending["query"]
             return False
 
@@ -2748,14 +2748,17 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         revised = await deep_research.revise_plan(pending["plan"], str(params.get("deep_reply") or ""), complete)
         note = "" if revised else "（計画を直せませんでした。元の計画のままです）\n\n"
         plan = revised or pending["plan"]
-        return show(note + rpc.render(pending["query"], plan, None), {"status": "awaiting", "query": pending["query"], "plan": plan})
+        fallback = "" if revised else str(pending.get("plan_fallback") or "")     # 指示で直した計画は、もう固定の検索語ではない
+        return show(note + rpc.render(pending["query"], plan, None, fallback),
+                    {"status": "awaiting", "query": pending["query"], "plan": plan, "plan_fallback": fallback})
     sb.plan_only = True
     opts = {"preserve_academic_only": True} if preserve_academic_only else {}
     res = await cr._deep_search(sb, progress=progress, **opts)
     plan = res["plan"]
     from app.workflows import research_view as rv
 
-    return show(rpc.render(query, plan, res.get("scale"), str(res.get("plan_fallback") or "")), {"status": "awaiting", "query": query, "plan": plan, "style": rv.style_view(res.get("budget"))})
+    fallback = str(res.get("plan_fallback") or "")
+    return show(rpc.render(query, plan, res.get("scale"), fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.style_view(res.get("budget"))})
 
 
 async def _server_search(

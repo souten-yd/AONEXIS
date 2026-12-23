@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from app.models_mgmt.thinking import strip_thinking
 from app.workflows.research_scale import DEEP_CALLS
 from app.workflows.source_url import canonical_url
 
@@ -49,6 +50,8 @@ class DeepAssessment(BaseModel):
     contradictions: list[str] = Field(default_factory=list, max_length=6)
     next_queries: list[str] = Field(default_factory=list, max_length=6)
     next_purposes: list[str] = Field(default_factory=list, max_length=6)
+    answers: list[dict] = Field(default_factory=list)     # サブ質問ごとの {question, status, refs}（refs は確かめた代表根拠の番号）
+    failed: bool = False                                  # 評価の呼び出しに失敗し、資料の数だけで続ける・止めるを決めた
 
 
 PLAN_SCHEMA = {
@@ -69,10 +72,12 @@ PLAN_SCHEMA = {
 
 ASSESSMENT_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["sufficient", "coverage_score", "gaps", "contradictions", "next_queries"],
+    "required": ["answers", "gaps", "contradictions", "next_queries"],
     "properties": {
-        "sufficient": {"type": "boolean"},
-        "coverage_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "answers": {"type": "array", "maxItems": 10, "items": {
+            "type": "object", "additionalProperties": False, "required": ["question", "status", "refs"],
+            "properties": {"question": {"type": "integer"}, "status": {"type": "string", "enum": ["covered", "partial", "none"]},
+                           "refs": {"type": "array", "maxItems": 8, "items": {"type": "integer"}}}}},
         "gaps": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 300}},
         "contradictions": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 300}},
         "next_queries": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 500}},
@@ -229,19 +234,51 @@ def _normalize_source(item: dict, provider: str, query: str) -> dict:
     }
 
 
-def _evidence_summary(sources: list[dict], limit_chars: int = 24_000) -> str:
+async def _evidence_summary(sources: list[dict], focus: str, limit_chars: int = 24_000) -> tuple[str, int]:
+    """評価に見せる代表根拠と、その件数。ページの先頭（目次・広告が多い）でなく、問いに関連する塊を見せる。"""
+    from app.workflows.research_context import pick_passages
+
     chunks: list[str] = []
     used = 0
     for index, source in enumerate(sources, 1):
         chunk = (
             f"[{index}] ({source.get('source','')}) {source.get('title','')}\n"
-            f"query: {source.get('query','')}\n{str(source.get('snippet') or '')[:700]}"
+            f"query: {source.get('query','')}\n" + await pick_passages(f"{source.get('query', '')} {focus}", str(source.get("snippet") or ""), 700, k=3)
         )
         if used + len(chunk) > limit_chars:
             break
         chunks.append(chunk)
         used += len(chunk)
-    return "\n\n".join(chunks)
+    return "\n\n".join(chunks), len(chunks)
+
+
+SUFFICIENT_SCORE = 80      # サブ質問の 8 割に根拠があり（一部は半分と数える）、根拠の無い問いが残っていなければ探索を終えてよい
+
+
+def _count_coverage(assessment: DeepAssessment, plan: DeepPlan, shown: list[dict]) -> DeepAssessment:
+    """充足率を、モデルの自己採点でなくサブ質問ごとの根拠の番号から数える（2026-12-23 実測: 採点を任せた 4 本・13 周がすべて 0% で、止める判断が一度も効かなかった）。
+    「足りている」は別のサイトの根拠が 2 件以上、「一部」は 1 件以上の実在する番号があるときだけ認める。"""
+    given = {a.get("question"): a for a in assessment.answers}
+    answers = []
+    for number in range(1, len(plan.sub_questions) + 1):
+        item = given.get(number) or {}
+        refs = [r for r in dict.fromkeys(item.get("refs") or []) if isinstance(r, int) and 1 <= r <= len(shown)]
+        hosts = {urlsplit(str(shown[r - 1].get("url") or "")).hostname or f"no-url-{r}" for r in refs}
+        status = str(item.get("status") or "none") if refs else "none"
+        if status == "covered" and len(hosts) < 2:
+            status = "partial"
+        answers.append({"question": number, "status": status, "refs": refs if status != "none" else []})
+    points = sum({"covered": 1.0, "partial": 0.5}.get(a["status"], 0.0) for a in answers)
+    score = round(100 * points / max(1, len(answers)))
+    return assessment.model_copy(update={"answers": answers, "coverage_score": score,
+                                         "sufficient": score >= SUFFICIENT_SCORE and all(a["status"] != "none" for a in answers)})
+
+
+def _coverage_label(assessment: DeepAssessment) -> str:
+    if assessment.failed:
+        return "充足を評価できません（資料の数で判断）"
+    count = Counter(a["status"] for a in assessment.answers)
+    return f"coverage {assessment.coverage_score}%（{len(assessment.answers)} 問中 根拠あり {count['covered']}・一部 {count['partial']}・なし {count['none']}）"
 
 
 async def _assess(
@@ -249,11 +286,15 @@ async def _assess(
     learned: str = "", search_mode: bool = False,
 ) -> DeepAssessment:
     assessment_sources = _select_evidence(sources, max_sources=32)
+    summary, shown = await _evidence_summary(assessment_sources, " ".join(plan.sub_questions))
     prompt = (
-        f"調査依頼:\n{query}\n\nサブ質問:\n- " + "\n- ".join(plan.sub_questions) +
-        f"\n\n第{round_number}ラウンドまでの代表根拠:\n" + _evidence_summary(assessment_sources) +
-        "\n\n各サブ質問が複数の独立した根拠で覆われているか、一次情報、反証、最新性、コード構造の観点で評価してください。"
-        "不足を埋める重複しない次の検索語を返します。資料数だけで十分と判断しないでください。指定JSONだけを返してください。"
+        f"調査依頼:\n{query}\n\nサブ質問:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(plan.sub_questions, 1)) +
+        f"\n\n第{round_number}ラウンドまでの代表根拠（各資料の関連する一部）:\n" + summary +
+        "\n\nサブ質問ごとに answers を 1 件返してください。question はサブ質問の番号、refs はその問いに答える代表根拠の番号です。"
+        "status は、独立した 2 件以上の根拠で具体的に答えられるなら covered、答えの一部だけ・根拠が 1 件だけなら partial、答える根拠が無ければ none。"
+        "細かい不足が残っていても、問いの中心に答えられるなら covered にし、残る不足は gaps に書きます。"
+        "gaps には一次情報、反証、最新性、コード構造の観点で足りないものを、next_queries には不足（none・partial の問いを先に）を埋める重複しない検索語を返します。"
+        "資料数だけで十分と判断しないでください。指定JSONだけを返してください。"
     )
     if search_mode:
         if learned:
@@ -263,32 +304,48 @@ async def _assess(
     try:
         raw = await complete(
             [{"role": "system", "content": "あなたは厳格な調査coverage評価器です。"}, {"role": "user", "content": prompt}],
-            max_tokens=1200,
+            max_tokens=2000,
             response_format={"type": "json_schema", "name": "deep_research_assessment",
                              "schema": ASSESSMENT_SCHEMA_V2 if search_mode else ASSESSMENT_SCHEMA, "strict": True},
         )
-        return DeepAssessment.model_validate(_json_object(raw))
-    except Exception:
+        return _count_coverage(DeepAssessment.model_validate(_json_object(raw)), plan, assessment_sources[:shown])
+    except Exception as exc:  # noqa: BLE001  評価の失敗で調査は止めない
+        logger.warning("Deep Research の充足の評価に失敗し、資料の数で続ける・止めるを決めます: %s", _failure_reason(exc))
         enough = len(sources) >= 18 and round_number >= 2
         return DeepAssessment(
-            sufficient=enough,
-            coverage_score=min(90, 25 + len(sources) * 3),
+            sufficient=enough, failed=True,
             gaps=[] if enough else ["構造化coverage評価を利用できないため追加探索"],
             next_queries=[] if enough else [f"{query} limitations evidence", f"{query} implementation architecture"],
         )
 
 
+BODY_CHARS = 800      # これ以上の長さなら、検索の抜き書きでなく本文（論文は要旨）を読めた資料とみなす
+
+
+def _query_turns(sources: list[dict]) -> dict[int, int]:
+    """資料（id）→ 同じ検索語の中での順番（検索の結果の並び）。検索語（観点）ごとに 1 件ずつ順番に取るために使う。"""
+    seen: Counter = Counter()
+    turns: dict[int, int] = {}
+    for source in sources:
+        query = str(source.get("query") or "")
+        turns[id(source)] = seen[query]
+        seen[query] += 1
+    return turns
+
+
 def _select_evidence(sources: list[dict], max_sources: int = 36, by_relevance: bool = False) -> list[dict]:
     selected: list[dict] = []
     domain_counts: dict[str, int] = {}
-    # 本文・コード・一次的providerを優先し、同一domainの検索結果だけで埋まることを防ぐ。
+    # 本文を読めた資料を先に、その中では検索語（観点）ごとに順番に取る。長い順に取ると、長いページの多い検索語だけで根拠の枠が埋まる
+    bodies = {id(s): len(str(s.get("snippet") or "")) >= BODY_CHARS for s in sources}
+    turns = {**_query_turns([s for s in sources if bodies[id(s)]]), **_query_turns([s for s in sources if not bodies[id(s)]])}
     ranked = sorted(
         sources,
         key=lambda source: (
             0 if str(source.get("source") or "").startswith("GitHub") else 1,
             # 段 2: 一次資料を先に・低品質は後ろ。by_relevance のときは「質の重み × 問いとの関連」の大きい順（無関係な論文を先頭に出さない）
             -_rank_key(source) if by_relevance else {"primary": 0, "secondary": 1, "low": 2}.get(str(source.get("quality") or ""), 1),
-            -len(str(source.get("snippet") or "")),
+            not bodies[id(source)], turns[id(source)],
         ),
     )
     for source in ranked:
@@ -317,21 +374,51 @@ def _quality_label(source: dict) -> str:
     return label(source)
 
 
-def _build_corpus(sources: list[dict], max_chars: int = 90_000) -> str:
-    chunks: list[str] = []
-    used = 0
-    for index, source in enumerate(sources, 1):
-        excerpt = str(source.get("snippet") or "")[:6000]
-        chunk = (
-            f"[{index}] ({source.get('source','')}; {source.get('kind','')}{_quality_label(source)}) {source.get('title','')}\n"
-            f"URL: {source.get('url','')}\n取得クエリ: {source.get('query','')}\n{excerpt}"
-        )
-        remaining = max_chars - used
-        if remaining <= 0:
-            break
-        chunks.append(chunk[:remaining])
-        used += min(len(chunk), remaining)
-    return "\n\n---\n\n".join(chunks)
+FULL_CHARS = 6_000                     # 1 件の資料に渡す字数の上限
+SHARE_CHARS = (800, 1_500)             # 枠が足りないとき、どの資料にもまず渡す字数（下限・上限）
+SHARE_PART = 0.6                       # 枠のうち、全件にまず渡す分の割合。残りは先の資料から全文に使う
+_CORPUS_SEP = "\n\n---\n\n"
+
+
+def _share_chars(lengths: list[int], heads: list[int], max_chars: int) -> list[int]:
+    """資料ごとに渡す字数。まず全件に少しずつ渡し、残りの枠を先の資料から全文になるまで使う（全件を一律に短くすると深さが無くなる）。
+    全件に下限も渡せない小さい枠では、後ろの資料を外す。返り値の長さが渡す件数。"""
+    need = [min(n, FULL_CHARS) for n in lengths]
+    for count in range(len(need), 0, -1):
+        room = max_chars - sum(heads[:count]) - len(_CORPUS_SEP) * (count - 1)
+        floor = int(min(SHARE_CHARS[1], max(SHARE_CHARS[0], SHARE_PART * room / count)))
+        given = [min(n, floor) for n in need[:count]]
+        left = room - sum(given)
+        if left < 0:
+            continue
+        for i in range(count):
+            more = min(need[i] - given[i], left)
+            given[i] += more
+            left -= more
+        return given
+    return []
+
+
+async def _build_corpus(sources: list[dict], focus: str, *, max_chars: int = 90_000) -> tuple[str, dict]:
+    """(LLM に渡す根拠, 届いた件数の記録)。短くする資料は、先頭からでなく問いと検索語に関連する塊を残す。"""
+    from app.workflows.research_context import pick_passages
+
+    heads = [
+        f"[{index}] ({source.get('source','')}; {source.get('kind','')}{_quality_label(source)}) {source.get('title','')}\n"
+        f"URL: {source.get('url','')}\n取得クエリ: {source.get('query','')}\n"
+        for index, source in enumerate(sources, 1)
+    ]
+    texts = [str(source.get("snippet") or "")[:2 * FULL_CHARS] for source in sources]
+    shares = _share_chars([len(t) for t in texts], [len(h) for h in heads], max_chars)
+    parts = [
+        await pick_passages(f"{source.get('query', '')} {focus}", text, share, k=max(2, share // 200))
+        for source, text, share in zip(sources, texts, shares)
+    ]
+    stats = {
+        "selected": len(sources), "reached": len(shares), "full": sum(share >= min(len(t), FULL_CHARS) for t, share in zip(texts, shares)),
+        "min_chars": min(shares, default=0), "chars": sum(map(len, parts)), "limit": max_chars,
+    }
+    return _CORPUS_SEP.join(h + p for h, p in zip(heads, parts)), stats
 
 
 def citation_metrics(report: str, source_count: int) -> dict:
@@ -352,8 +439,15 @@ MISSING_MARK = "> この章は書けませんでした"
 
 
 def _has_body(chapter: str) -> bool:
-    """見出し・完結の印のほかに本文があるか。"""
-    return any(line.strip() and not re.match(r"^#{1,6}(?:\s|$)", line.lstrip()) for line in chapter.replace(SECTION_COMPLETE, "").splitlines())
+    """文字か数字のある地の文（表を含む）があるか。見出し・太字だけの行・区切り線・囲みの中・コメントは、本文に数えない。"""
+    return bool(_prose(chapter))
+
+
+def _prose(chapter: str) -> str:
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", chapter.replace(SECTION_COMPLETE, ""), flags=re.S)
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)", "", text)
+    return "\n".join(line for line in text.splitlines()
+                     if re.search(r"[^\W_]", line) and not re.match(r"\s*(?:#{1,6}(?:\s|$)|(?:\*\*|__)[^*_]+(?:\*\*|__)[\s:：]*$)", line))
 
 
 def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
@@ -370,18 +464,35 @@ def _missing_chapter(title: str, reason: str) -> str:
 
 
 def _keep_missing_notices(report: str, missing: list[dict]) -> tuple[str, list[dict]]:
-    """全体の書き直しの後で、書けなかった章の知らせが消えていれば末尾に戻す。書き直しがその章の本文を書いていれば、書けた章として外す。"""
+    """全体の書き直しの後で、書けなかった章の知らせが消えていれば戻す。書き直しがその章の本文を書いていれば、書けた章として外す。
+    見出しは番号・深さ・飾りの違いを無視して探す。「本文なし。」のような一言は、書けたとは見なさない。"""
     still: list[dict] = []
     for item in missing:
-        found = re.search(rf"(?ms)^##[ \t]+{re.escape(item['title'])}[ \t]*\n(.*?)(?=^## |\Z)", report)
-        if found and MISSING_MARK not in found.group(1) and _has_body(found.group(1)):
+        start, end = _find_chapter(report, item["title"])
+        body = report[start:end]
+        prose = _prose(body)
+        if MISSING_MARK not in body and (len(prose) >= MIN_CHAPTER_CHARS or re.search(r"\[\d+\]", prose)):
             continue
         still.append(item)
-        if not found:
+        if start == end:
             report = report.rstrip() + "\n\n" + _missing_chapter(item["title"], item["reason"])
-        elif MISSING_MARK not in found.group(1):
-            report = report[:found.start()] + _missing_chapter(item["title"], item["reason"]) + "\n\n" + report[found.end():]
+        elif MISSING_MARK not in body:
+            report = report[:start] + _missing_chapter(item["title"], item["reason"]) + "\n\n" + report[end:]
     return report, still
+
+
+MIN_CHAPTER_CHARS = 80     # 出典の番号が無くても、書き直しが章を書いたと見なす地の文の長さ
+
+
+def _find_chapter(report: str, title: str) -> tuple[int, int]:
+    """章の始まりと終わり（次の同じ深さ以上の見出しまで）。無ければ (0, 0)。"""
+    heads = [(m.start(), len(m.group(1)), re.sub(r"^(?:第?\s*[\d０-９]+\s*章?(?:[.．]\d+)*[.．)）、:：]?\s*)|[*_:：\s]+", "", m.group(2).strip("*_ \t")))
+             for m in re.finditer(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$", report)]
+    name = re.sub(r"\s+", "", title)
+    for i, (start, level, text) in enumerate(heads):
+        if text == name:
+            return start, next((at for at, depth, _ in heads[i + 1:] if depth <= level), len(report))
+    return 0, 0
 
 
 def _merge_continuation(previous: str, continuation: str) -> str:
@@ -414,10 +525,11 @@ async def _synthesize(
     from app.workflows import research_context as rc
 
     fulltext = fulltext or {}
+    evidence_stats: dict | None = None
     if context_mode:   # 段 1: 本文の先頭で切らず、問いに関連する塊を選ぶ
         corpus = await rc.build_corpus(sources, fulltext, f"{query} {plan.objective}", max_chars=max_context_chars, key_of=_source_key)
     else:
-        corpus = _build_corpus(sources, max_chars=max_context_chars)
+        corpus, evidence_stats = await _build_corpus(sources, " ".join([query, plan.objective, *plan.sub_questions]), max_chars=max_context_chars)
     number_of = {_source_key(source): i for i, source in enumerate(sources, 1)}
     notes_refs_all: set[int] = set()
     system = (
@@ -526,10 +638,14 @@ async def _synthesize(
                     "直前の章が出力上限で途切れました。新しい見出しや前置きを付けず、最後の文の続きから同じ章だけを完結させ、"
                     f"末尾に{SECTION_COMPLETE}を付けてください。"
                 )
-                continuation = await complete(
-                    messages + [{"role": "assistant", "content": merged}, {"role": "user", "content": followup}],
-                    max_tokens=continuation_tokens,
-                )
+                try:
+                    continuation = await complete(
+                        messages + [{"role": "assistant", "content": merged}, {"role": "user", "content": followup}],
+                        max_tokens=continuation_tokens,
+                    )
+                except Exception as exc:  # noqa: BLE001  続きの失敗で、書けた分を捨てない
+                    cut[title] = _failure_reason(exc)
+                    break
                 requested += continuation_tokens
                 section_used += continuation_tokens
                 complete_marker = SECTION_COMPLETE in continuation
@@ -539,6 +655,7 @@ async def _synthesize(
         return merged, complete_marker, requested, _chapter_progress_complete(merged, last_output)
 
     completed_sections = 0
+    cut: dict[str, str] = {}     # 続きの呼び出しが失敗して、途中までになった章（題 → 理由）
     if section_progress:
         section_progress(0, len(section_specs))
 
@@ -550,7 +667,7 @@ async def _synthesize(
             try:
                 result = await write_section(title, instruction, widen)
             except Exception as exc:  # noqa: BLE001
-                reason = f"LLM の呼び出しに失敗。{type(exc).__name__}"
+                reason = f"LLM の呼び出しに失敗。{_failure_reason(exc)}"
                 continue
             if not _has_body(result[0]):
                 reason, widen = "モデルの返事に本文がありませんでした", 3
@@ -572,6 +689,7 @@ async def _synthesize(
         try:
             again = await write_section(summary_title, section_specs[0][1] + "。簡潔に（800字以内）まとめ、必ず最後まで書き切る")
             if again[1]:
+                cut.pop(summary_title, None)
                 results[0] = (again[0], True, results[0][2] + again[2], again[3])
                 summary_repaired = True
                 if again[3]:
@@ -594,6 +712,9 @@ async def _synthesize(
         sections.append(merged)
     if missing:
         logger.warning("Deep Research で書けなかった章があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
+    if cut:
+        logger.warning("Deep Research で途中までになった章があります: %s", "、".join(f"{t}（{r}）" for t, r in cut.items()))
+    if missing:
         if section_missing:
             section_missing(completed_sections, len(section_specs), missing)
     report = "\n\n".join(sections).strip()
@@ -617,7 +738,7 @@ async def _synthesize(
         metrics["context"] = {"notes": len(notes or []), **rc.notes_report_consistency(notes_refs_all, report, len(sources))}
     section_metrics = {
         "section_count": len(sections), "completed_sections": len(sections) - len(incomplete) - len(missing),
-        "possibly_truncated_sections": incomplete, "requested_token_budget": requested_tokens,
+        "possibly_truncated_sections": incomplete, "cut_sections": [{"title": t, "reason": r} for t, r in cut.items()], "requested_token_budget": requested_tokens,
     }
     section_metrics["summary_repaired"] = summary_repaired
     metrics.update(section_metrics)
@@ -684,6 +805,7 @@ async def _synthesize(
             section_missing(metrics["completed_sections"], len(section_specs), still)
         missing = still
     metrics["missing_sections"] = missing
+    metrics["evidence"] = evidence_stats      # 選んだ件数・LLM に届いた件数・全文で届いた件数（引用した資料の数の上限が分かる）
     if weak_note:
         report += weak_claims_note(claims)
     return report, metrics
@@ -776,7 +898,7 @@ async def run_deep_research(
     context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
     check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
     scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
-    plan_only: bool = False, plan_override: dict | None = None, role_notes: list[str] | None = None,
+    plan_only: bool = False, plan_override: dict | None = None, plan_fallback: str = "", role_notes: list[str] | None = None,
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
     oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
@@ -798,7 +920,7 @@ async def run_deep_research(
             llm_stats["active"] += 1
             llm_stats["max_active"] = max(llm_stats["max_active"], llm_stats["active"])
             try:
-                return await fn(*args, **kwargs)
+                return strip_thinking(await fn(*args, **kwargs))
             finally:
                 llm_stats["active"] -= 1
         return call
@@ -875,7 +997,8 @@ async def run_deep_research(
                 plan.shape = "compare"      # 計画の LLM が使えず固定の計画になったときだけ、ブレストの勧めで形を決める
         if fixed_assumptions:
             plan.intent = {**plan.intent, "assumptions": fixed_assumptions}
-    plan_fallback = plan_problems[0] if plan_problems else ""      # 固定の計画に落ちた理由（落ちていなければ空）
+    # 固定の計画に落ちた理由（落ちていなければ空）。確認済みの計画で再開したときは、確認の前の理由（引数）を引き継ぐ
+    plan_fallback = plan_problems[0] if plan_problems else (plan_fallback if plan_override else "")
     if plan_fallback:
         emit("plan_fallback", f"調査の計画を作れなかったため、固定の検索語で調べます（{plan_fallback}）", plan_fallback=plan_fallback)
     if requested_source_types:
@@ -1023,6 +1146,7 @@ async def run_deep_research(
                     coverage_limits.append(label)
             search_notes.clear()
         new_count = 0
+        known = set(source_by_key)
         for source in (item for batch in batches for item in batch):
             key = _source_key(source)
             if key and key not in source_by_key and len(source_by_key) < 120:
@@ -1060,6 +1184,10 @@ async def run_deep_research(
             and "github.com" not in str(source["url"]).casefold()
             and not str(source.get("source") or "").startswith("academic")
         ]
+        # この周で見つけた資料を先に、検索語（観点）ごとに順番に読む。見つけた順の先頭から読むと、どの周も 1 周目の最初の検索語の結果を読み続け、
+        # 不足を埋める検索語の結果は本文を読まないまま終わる（2026-12-23 実測）
+        turns = _query_turns(fetch_pool)
+        fetch_pool.sort(key=lambda s: (_source_key(s) in known, turns[id(s)]))
         if search_mode and len(fetch_pool) > fetch_limit:
             # 段 2: 読む資料は「質 × 問いとの関連」の上位（取得した順の先頭ではない）
             relevance_method = await rr.rank(query, fetch_pool, embed)
@@ -1140,7 +1268,7 @@ async def run_deep_research(
         for q_text, purpose in zip(assessment.next_queries, assessment.next_purposes):
             purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
         emit(
-            "coverage", (f"未解決 {len(assessment.gaps)}件" if objective_stop else f"coverage {assessment.coverage_score}% · 未解決 {len(assessment.gaps)}件"),
+            "coverage", (f"未解決 {len(assessment.gaps)}件" if objective_stop else f"{_coverage_label(assessment)} · 未解決 {len(assessment.gaps)}件"),
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
         )
         if not objective_stop and round_number >= 2 and len(current_sources) >= 12 and assessment.sufficient:
@@ -1204,8 +1332,8 @@ async def run_deep_research(
         from app.workflows.research_verify import verify_report
 
         async def followup_search(q: str) -> list[dict]:
-            found = await safe_search(web_search, q, 4, "web") + await safe_search(academic_search, q, 3, "academic")
-            return found
+            web, academic = await asyncio.gather(safe_search(web_search, q, 4, "web"), safe_search(academic_search, q, 3, "academic"))
+            return web + academic
 
         async def followup_fetch(url: str) -> str:
             return await page_fetch(url, 6000)
@@ -1325,6 +1453,8 @@ async def run_deep_research(
             report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
             dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
+    if metrics.get("cut_sections"):
+        report = (f"> 途中で終わった章: {'、'.join(m['title'] for m in metrics['cut_sections'])}。続きを書かせる呼び出しが失敗したため、書けた所までです。\n\n") + report
     if missing_sections:      # 欠けた章は冒頭で知らせる（検証を切っていても出す）
         report = (f"> 書けなかった章: {'、'.join(m['title'] for m in missing_sections)}。この報告はその章の内容を欠いています。"
                   "もう一度調べ直すか、別のモデルで試してください。\n\n") + report
@@ -1332,6 +1462,8 @@ async def run_deep_research(
         from app.workflows import research_brainstorm as rb2
 
         report = rb2.assumptions_section(plan.intent) + "\n\n" + report
+    if plan_fallback:      # 計画を作れなかったことは、終わった後の報告にも残す
+        report = f"> 調査の計画を作れなかったため、固定の検索語で調べました（{' '.join(plan_fallback.split())}）。\n\n" + report
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {

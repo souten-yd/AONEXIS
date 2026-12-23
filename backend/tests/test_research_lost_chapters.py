@@ -28,7 +28,7 @@ def run(coro):
 
 PLAN = {"objective": "給湯機の仕組みと寒冷地の効率", "sub_questions": ["仕組み", "寒冷地の効率"], "search_queries": ["CO2 冷媒 給湯機 サイクル", "寒冷地 給湯機 COP"],
         "evaluation_criteria": ["一次情報"], "source_types": ["web", "web"], "shape": "survey"}
-GOOD_ASSESS = {"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []}
+GOOD_ASSESS = {"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []}
 
 
 def title_of(messages) -> str:
@@ -146,8 +146,9 @@ def test_research_writes_with_thinking_off(monkeypatch):
     assert all(k["disable_thinking"] is True and k["think_allowance"] > 0 for k in seen) and seen[0]["max_tokens"] == 3641
 
 
-@pytest.mark.parametrize("forced,extra,tokens", [("", None, 1000), ("budget", None, 1800), ("effort", {"enable_thinking": False, "reasoning_effort": "low"}, 1800)])
-def test_models_that_cannot_stop_thinking_get_the_shortest_and_extra_room(monkeypatch, forced, extra, tokens):
+@pytest.mark.parametrize("forced,model,arguments,tokens", [
+    ("", "m", {"enable_thinking": False}, 1000), ("budget", "cloud:openai/m", None, 1800), ("effort", "m", {"enable_thinking": False, "reasoning_effort": "low"}, 1800)])
+def test_models_that_cannot_stop_thinking_get_the_shortest_and_extra_room(monkeypatch, forced, model, arguments, tokens):
     from app.models_mgmt import runtime_provider as rp
     from app.models_mgmt import thinking
     from app.workflows import chat_router as cr
@@ -162,9 +163,9 @@ def test_models_that_cannot_stop_thinking_get_the_shortest_and_extra_room(monkey
     monkeypatch.setattr(thinking, "forced", lambda base_url, model: forced)
     monkeypatch.setattr(rp, "provider_for_base_url", lambda _url: Provider())
     monkeypatch.setattr(rp, "resolve_target", lambda base, model: (base, model))
-    run(cr._llm([{"role": "user", "content": "x"}], "http://127.0.0.1:9/v1", "m", "", max_tokens=1000, disable_thinking=True, think_allowance=800))
+    run(cr._llm([{"role": "user", "content": "x"}], "http://127.0.0.1:9/v1", model, "", max_tokens=1000, disable_thinking=True, think_allowance=800))
     payload = rp.OpenAICompatibleRuntimeProvider()._payload(sent[0], stream=False)
-    assert payload["max_tokens"] == tokens and payload["chat_template_kwargs"] == (extra or {"enable_thinking": False})
+    assert payload["max_tokens"] == tokens and payload.get("chat_template_kwargs") == arguments
 
 
 def test_forced_thinking_is_read_from_the_model(monkeypatch):
@@ -256,7 +257,7 @@ def test_no_llm_call_for_facts_nobody_reads():
     assert names and "fact_extract" not in names and "facts" not in out
 
 
-def slow_recheck_case(slow: float):
+def slow_recheck_case(slow: float, report: str = "この複合膜は柔軟で扱いやすいことが確かめられた。[1]", budget: float = 0.4):
     """元の出典では根拠が見つからず、追加検索で見つけた資料（found）への照合だけが遅い。"""
     phases, judged = [], {"new": 0}
 
@@ -277,8 +278,7 @@ def slow_recheck_case(slow: float):
         return [{"title": f"found {i}", "url": f"https://found{i}.test", "snippet": "found page reports the flexible film in the process. " * 10} for i in range(3)]
 
     source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The old page is about something else entirely. " * 10}]
-    report = "この複合膜は柔軟で扱いやすいことが確かめられた。[1]"
-    out = run(rv.verify_report(report, source, complete=complete, ledger=rv.BudgetLedger(24), search=search, time_budget_s=0.4,
+    out = run(rv.verify_report(report, source, complete=complete, ledger=rv.BudgetLedger(24), search=search, time_budget_s=budget,
                                emit=lambda phase, label, **d: phases.append((phase, label))))
     return out, phases, judged["new"]
 

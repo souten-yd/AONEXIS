@@ -87,8 +87,25 @@ NEWS_HOSTS = ("prtimes.jp", "nikkei.com", "kabutan.jp", "zaikei.co.jp", "news.",
 NEWS_WORDS = re.compile(r"プレスリリース|発表しました|発表|決算|株価|提携|開発に成功|press release|announces?\b|stock|shares\b", re.I)
 
 
-# 説明の文そのものが「本文で確かめられない」と言っている形（確かめる・書く の類の語の打ち消し）。抜き書きが本文にあっても、つながりの根拠にはならない
-_UNCONFIRMED = re.compile(r"(?:確認|確かめ|読み取|裏付け|記載|記述|明記|言及)[^。]{0,12}?(?:でき(?:ない|ず|ません)|られ(?:ない|ず|ません)|れ(?:ない|ていない|ておらず|ていません)|(?:が|は|も)(?:な[いく]|ありません|見当たら))")
+# 説明の文そのものが「本文で確かめられない」と言っている形。抜き書きが本文にあっても、つながりの根拠にはならない。
+# 書いていないことを言う語（記載・述べる・触れる・示す など）の打ち消しか、「確認できない・読み取れない」の打ち消しが、つながりか資料を指す語の近くにあるときだけ。
+# 「肉眼で確認できない欠陥を検出できる」「鍵がなければ読み取れない性質」のような、物の性質の説明は当てはまらない
+_ABOUT = r"(?:関係|関連|つながり|繋がり|本文|資料|文献|原文|出典|抜粋|記事|文中|上の層|両者|因果)"
+_NOT_FOUND_JA = (r"(?:確認|確かめ|読み取|裏付け|判断|特定)[^。、]{0,6}?(?:でき(?:ない|ず|ません)|られ(?:ない|ず|ません)|れ(?:ない|ず|ません))"
+                 r"|(?:書かれ|述べられ|示され|触れられ|説明され|記され|記載され|記述され|明記され|言及され)て(?:は)?(?:いない|いません|おらず|ない)"
+                 r"|(?:記載|記述|明記|言及|説明|根拠)(?:が|は|も)[^。、]{0,6}?(?:な[いく]|ありません|見当たら)|不明(?:で|だ|。|$)")
+_SAID_NOWHERE = re.compile(r"(?:書かれ|述べられ|触れられ|言及され|記載され|記述され|明記され)て(?:は)?(?:いない|いません|おらず)[^。、]{0,4}(?:[。、]|が|ため|$)")
+_UNCONFIRMED = re.compile(rf"{_ABOUT}[^。]{{0,24}}?(?:{_NOT_FOUND_JA})|(?:{_NOT_FOUND_JA})[^。、]{{0,8}}{_ABOUT}")
+_UNCONFIRMED_EN = re.compile(
+    r"\b(?:not|never|n't|cannot|unable to|no)\b[^.]{0,30}?\b(?:stated?|mention(?:ed|s)?|described?|confirm(?:ed)?|specif(?:y|ied)|discuss(?:ed)?|explain(?:ed)?|support(?:ed)?|evidence)\b", re.I)
+_ABOUT_EN = re.compile(r"\b(?:relation(?:ship)?|connection|link|source|text|document|passage|article|excerpt|paper)\b", re.I)
+
+
+def _denies_confirmation(explanation: str) -> bool:
+    """つながりの説明が、本文では確かめられないと言っているか。"""
+    if _UNCONFIRMED.search(explanation) or _SAID_NOWHERE.search(explanation):
+        return True
+    return any(_UNCONFIRMED_EN.search(s) and _ABOUT_EN.search(s) for s in re.split(r"(?<=[.!?])\s+", explanation))
 
 
 def clamp_depth(value: Any) -> int:
@@ -284,7 +301,7 @@ async def research_concept(concept: dict, parent: str, root: str, query: str, ta
         stats["unrelated"].append(name)         # 資料が上の層との関係を書いていない（別の意味の語など）。図に入れない
     elif isinstance(link, dict) and link.get("relation") in RELATIONS and _clean(link.get("explanation")):
         # 抜き書きが本文にあるだけでは足りない（2026-12-23 実測: 説明が「関係を本文から確認できない」なのに確認済みの実線になった）
-        supported = ok(link) and link.get("stated") is not False and not _UNCONFIRMED.search(_clean(link["explanation"]))
+        supported = ok(link) and link.get("stated") is not False and not _denies_confirmation(_clean(link["explanation"]))
         rec["link"] = {"relation": link["relation"], "explanation": _clean(link["explanation"], 250), "supported": supported,
                        "key": pages[link["source"] - 1]["key"] if supported else "", "quote": _clean(link.get("quote"), MAX_QUOTE) if supported else ""}
         if supported:

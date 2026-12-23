@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.models_mgmt.thinking import template_arguments_ok
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,8 @@ class RuntimeChatRequest:
     # 推奨値）に任せる。構造化生成などで決め打ちしたい呼び出しだけ数値を渡す。
     temperature: float | None = 0.4
     max_tokens: int = 2048
+    # max_tokens に思考の分を足したときの、足す前の値。相手が断ったら、この値でやり直す（None = 足していない）
+    plain_max_tokens: int | None = None
     thinking: bool | str | None = None
     disable_thinking: bool = False
     # OpenAI互換の思考強度（low/medium/high/xhigh）。モデル個別設定から解決する。
@@ -173,7 +176,7 @@ def normalize_response_format(value: dict[str, Any]) -> dict[str, Any]:
         return value
     if spec.get("strict") and "schema" in spec:
         spec = {**spec, "schema": _enforceable_schema(spec["schema"])}
-    return {**{k: v for k, v in value.items() if k not in ("name", "schema", "strict")}, "json_schema": spec}
+    return {"type": "json_schema", "json_schema": spec}
 
 
 def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, Any] | None]:
@@ -404,6 +407,18 @@ def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str
 _refused_formats: set[tuple[str, str, str]] = set()
 
 
+def _without_thinking_arguments(request: RuntimeChatRequest, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """思考を切る引数と、足した思考の枠を外した要求。外すものが無ければ None。"""
+    room = min(payload["max_tokens"], request.plain_max_tokens or payload["max_tokens"])
+    if "chat_template_kwargs" not in payload and room == payload["max_tokens"]:
+        return None
+    return {**{k: v for k, v in payload.items() if k != "chat_template_kwargs"}, "max_tokens": room}
+
+
+def _blames_thinking_arguments(response: httpx.Response) -> bool:
+    return any(word in response.text for word in ("chat_template_kwargs", "enable_thinking", "max_tokens", "max_completion_tokens"))
+
+
 def _note_format_refused(request: RuntimeChatRequest, candidate: dict[str, Any] | None, response: httpx.Response) -> None:
     """schema を断られて緩い形で送り直すことを、黙って済ませず記録する（診断の「警告・エラー」に出る。同じ相手・形・理由は 1 回だけ）。"""
     if not candidate or candidate.get("type") != "json_schema":
@@ -436,11 +451,10 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         }
         if request.temperature is not None:
             payload["temperature"] = request.temperature
-        if request.disable_thinking or request.thinking is False:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
-        elif request.thinking is True or isinstance(request.thinking, str):
-            # レベル指定/有効。llama.cpp等のjinjaテンプレートへ思考有効を明示する
-            payload["chat_template_kwargs"] = {"enable_thinking": True}
+        # 思考の入／切を会話の型へ渡す引数。知らない引数を断る相手（クラウド・登録の無い外部の URL）には送らない
+        off = request.disable_thinking or request.thinking is False
+        if (off or request.thinking is True or isinstance(request.thinking, str)) and template_arguments_ok(request.base_url, request.model):
+            payload["chat_template_kwargs"] = {"enable_thinking": not off}
         # 思考強度を解釈できるendpoint向け。llama.cppはinstanceの--reasoning-budgetが正なので、
         # ここは外部OpenAI互換endpointへの伝達手段として使う。
         if request.reasoning_effort and not request.disable_thinking:
@@ -496,7 +510,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     async def _complete_body(self, request: RuntimeChatRequest) -> tuple[str, dict]:
         payload = self._payload(request, stream=False)
         response: httpx.Response | None = None
-        for candidate in response_format_candidates(request.response_format):
+        candidates = response_format_candidates(request.response_format)
+        for candidate in candidates:
             attempt = dict(payload)
             if candidate is None:
                 attempt.pop("response_format", None)
@@ -514,7 +529,17 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             # 認証失敗、rate limit、provider内部障害はdialect差ではないので再送しない。
             if response.status_code not in {400, 404, 415, 422, 501}:
                 break
-            _note_format_refused(request, candidate, response)
+            plain = _without_thinking_arguments(request, payload)
+            blamed = plain is not None and _blames_thinking_arguments(response)
+            if not blamed:
+                _note_format_refused(request, candidate, response)
+            if plain is not None and (blamed or candidate is candidates[-1]):
+                # 思考を切る引数か、思考の分を足した枠を断られた。外して 1 回だけやり直す（全部の章が同じ理由で失敗するのを防ぐ）
+                payload = plain
+                attempt = {**{k: v for k, v in payload.items() if k != "response_format"}, **({"response_format": candidate} if candidate else {})}
+                response = await self._post(request, attempt)
+                if response.status_code < 400:
+                    break
         if response is None:
             raise RuntimeProviderError("LLM応答がありません")
         if response.status_code >= 300:

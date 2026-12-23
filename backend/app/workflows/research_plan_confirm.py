@@ -53,7 +53,7 @@ def render(query: str, plan: dict, scale: dict | None, fallback: str = "") -> st
 
 
 def pending_from_meta(meta_json: str | None) -> dict | None:
-    """assistant メッセージの meta から、確認待ちの計画（{query, plan}）を取り出す。"""
+    """assistant メッセージの meta から、確認待ちの計画（{query, plan, plan_fallback}）を取り出す。"""
     try:
         meta = json.loads(meta_json or "{}")
     except json.JSONDecodeError:

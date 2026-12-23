@@ -9,6 +9,7 @@ think は「共通設定で全モデルを一律に縛るもの」ではなく *
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # auto: モデル/チャットテンプレートの既定に任せる（何も送らない）
@@ -108,12 +109,54 @@ def effective_budget(spec_value: ThinkSpec) -> int:
 # 思考を切れない相手に本文を書かせるとき、答えの枠とは別に足す分。OpenRouter の DeepSeek は思考に 2,500〜4,000 トークンを使い、
 # 4,000 の枠でも 8 件中 1 件が空になった（2026-12-18・19 の実測。research_verify.JUDGE_TOKENS と同じ根拠）。上限なので、使わなければ費用も時間も増えない
 FORCED_THINK_TOKENS = 8_000
+# 出力の上限が分からない相手へ、思考の分を足すときの天井（元の枠がこれより大きければ、元の枠のまま足さない）
+UNKNOWN_OUTPUT_TOKENS = 8_192
+
+_THINK_PAIR = re.compile(r"(?<!`)<think>.*?</think>", re.S)
+_THINK_OPEN = re.compile(r"^[ \t]*<think>.*\Z", re.S | re.M)
+_THINK_TAIL = re.compile(r"\A(?:(?!<think>).)*(?<!`)</think>", re.S)
+
+
+def strip_thinking(text: str) -> str:
+    """返事に混ざった思考（<think>…</think>）を除く。閉じないまま終わった思考と、始まりの印が欠けた思考も除く。`<think>` と書いた説明の文は残す。"""
+    if "think>" not in text:
+        return text
+    return _THINK_OPEN.sub("", _THINK_TAIL.sub("", _THINK_PAIR.sub("", text)))
+
+
+def template_arguments_ok(base_url: str, model: str) -> bool:
+    """chat_template_kwargs（思考の入／切）を送ってよい相手か。この PC・自分のゲートウェイ・登録したノードのランタイムだけ。
+    クラウド（cloud:）と登録の無い外部の URL は、知らない引数を 400 で断ることがあるので送らない（2026-12-23 の評価の指摘）。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import gateway, nodes
+
+    if str(model or "").startswith("cloud:"):
+        return False
+    try:
+        host = urlsplit(base_url if "://" in base_url else f"http://{base_url}").hostname
+        return host in ("127.0.0.1", "localhost", "::1") or gateway.is_own_gateway(base_url) or nodes.node_for_url(base_url) is not None
+    except Exception:  # noqa: BLE001 - 調べられない宛先には送らない（送らなくても返事は来る）
+        return False
+
+
+def room_with_thinking(model: str, max_tokens: int, allowance: int) -> int:
+    """思考の分を足した max_tokens。分かっている出力の上限は超えない。上限が分からない相手には UNKNOWN_OUTPUT_TOKENS までしか広げない。"""
+    from app.models_mgmt import cloud
+
+    name = str(model or "")
+    if name.startswith(cloud.PREFIX):
+        provider, _, provider_model = name.removeprefix(cloud.PREFIX).partition("/")
+        limit = cloud.limits_for(provider, provider_model)[1]
+        if limit:
+            return min(max_tokens + allowance, limit)
+    return max(max_tokens, min(max_tokens + allowance, UNKNOWN_OUTPUT_TOKENS))
 
 
 def forced(base_url: str, model: str) -> str:
     """思考を切る指示（enable_thinking=false）が効かない相手か。"" = 切れる（または不明）、"effort" = 強さだけを受ける会話の型（最短は low）、
-    "budget" = 相手しだいで切れない（クラウド。切る指示を渡す共通の口が無い）。GGUF の先頭を読むので event loop の外で呼ぶ。"""
-    if str(model or "").startswith("cloud:"):
+    "budget" = 切る指示を送れない（クラウド・登録の無い外部の URL）。GGUF の先頭を読むので event loop の外で呼ぶ。"""
+    if not template_arguments_ok(base_url, model):
         return "budget"
     from app.models_mgmt import gguf_tensors
 
