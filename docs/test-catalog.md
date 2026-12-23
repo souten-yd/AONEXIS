@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 535 ファイル、6346 テスト（目的の未記入 7 ファイル）
+- backend: 535 ファイル、6351 テスト（目的の未記入 7 ファイル）
 - E2E: 236 spec、619 テスト
 
 ## backend（backend/tests）
@@ -2840,6 +2840,7 @@
 
 - `test_linux_status_is_unchanged` — 目的: Linux の一覧に新しい項目を足さず、導入・更新を止めないこと。評価: 全機能で元の状態と同じ、理由は空。
 - `test_mac_only_runtime_is_not_listed_on_linux` — 目的: Mac 専用の MLX を Linux の「機能と拡張」に出さず、名指しされても導入しないこと。
+- `test_every_door_refuses_a_mac_only_runtime_on_linux` — 目的: 一覧に出ない MLX を Linux で名指ししても、どの口からも導入・更新・確認が始まらず、理由が返ること。
 - `test_linux_only_features_are_never_fetched_on_mac` — 目的: Mac で動かないものは、理由を出し、取得の前に断ること。評価: 命令も配布物の取得も呼ばれない。
 - `test_install_and_update_jobs_are_refused_on_mac` — 目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。
 - `test_bulk_install_skips_what_mac_cannot_install` — 目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: Node.js の無い Mac で npm の機能を選んでも対象に入らない。
@@ -4666,6 +4667,9 @@
 - `test_splash_comes_back_when_the_mlx_model_cannot_be_loaded` — 目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
 - `test_a_second_request_joins_the_mlx_model_being_loaded` — 目的: 読み込みの途中に同じモデルへ来た 2 つ目は、載ったら使う。1 つ目が答えている途中でも、待たせず断らず、起動もし直さない。
 - `test_a_load_that_outlives_its_request_is_settled` — 目的: 起動の途中に要求が去っても、結果が決まるまで順番を渡さない。載らなければ止めて Splash を戻し、載ればそのまま残す。
+- `test_a_load_that_never_settles_is_stopped_at_the_limit` — 目的: 起動の上限まで「載った」とも「失敗」とも言わない MLX を止め、Splash を戻す。要求が途中で去っていても同じ。
+- `test_a_short_request_does_not_stop_a_load_in_progress` — 目的: 待つ上限の短い要求（Add-on は 180 秒）が、まだ読み込んでいる MLX を止めない。載ったら使う。
+- `test_status_windows_do_not_wait_for_a_loading_model` — 目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）はすぐ返る。
 - `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
 - `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
 - `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。
@@ -6509,6 +6513,7 @@
 - `test_oom_on_start_retries_once_then_succeeds`
 - `test_oom_twice_gives_up_after_one_retry_and_records_it`
 - `test_old_oom_in_the_log_is_not_a_reason_to_retry`
+- `test_a_slow_start_is_left_running_on_linux` — 目的: Linux では、起動が時間切れになってもサーバーを止めず、呼び手の上限どおりに返すこと（Mac の MLX だけが止める）。
 - `test_unreadable_gpu_does_not_block`
 - `test_unit_treats_sigterm_exit_as_success`
 - `test_required_bytes_per_runtime`
@@ -10832,8 +10837,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 771・試験 6965・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 130 件
+- 試験ファイル 771・試験 6970・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 132 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10862,6 +10867,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
@@ -10929,6 +10935,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
@@ -10970,7 +10977,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 29 | 21 |
+| `addons` | 29 | 22 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |

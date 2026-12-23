@@ -438,12 +438,15 @@ async def ai_release(request: Request, principal: AIAuth, body: AIReleaseRequest
     from app.models_mgmt import resource_provider
 
     try:
-        target = await resolve_ai_target("text.generate")
+        target = await resolve_ai_target("text.generate", wait=False)
     except AITargetUnavailable:
         released, reason, freed = True, "no_ai_target", 0
     else:
         if not target.gateway_managed:
             released, reason, freed = False, "runtime_not_gateway_managed", 0
+        elif target.loading:
+            # ほかの誰かのために読み込んでいる途中。終わるのを待たず、途中で止めもしない。
+            released, reason, freed = False, "model_loading", 0
         else:
             from app.models_mgmt.runtime_policy import get_policy
 

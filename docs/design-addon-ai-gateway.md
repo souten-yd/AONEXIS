@@ -145,6 +145,7 @@ AONEXIS が所有している以上、これ以外に意思を伝える手段が
 後段で匿名の out-of-memory に当たる代わりに、理由を提示して説明できる。
 
 ```text
+0. loading     Splash の代わりの MLX を読み込んでいる途中 -> model_loading（待たずに断る。途中で止めない）
 1. policy      gateway_only かつ yield_max_level >= UNLOAD
 2. drain       実行中の gateway 要求が 0 になるまで drain_timeout_sec 待つ
                （chat / OpenCode / 他 add-on の実行中要求を切らない）

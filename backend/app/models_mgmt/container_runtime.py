@@ -267,6 +267,9 @@ async def wait_ready(alias: str, health: Callable, running: Callable[[str], bool
     return False
 
 
+START_LIMIT_SECONDS = 900        # 同じメモリを分け合う機械で、載ったとも失敗とも言わない起動を諦めるまで
+
+
 async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict | None],
                        health: Callable, running: Callable[[str], bool], start: Callable,
                        timeout_seconds: int = 900, start_allowed: bool | None = None,
@@ -288,6 +291,9 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     allowed = cfg.get("on_demand_start", True) if start_allowed is None else start_allowed
     if not allowed:
         return False
+    if host.unified_memory:
+        # 時間切れでサーバーを止めるので、上限は要求によらず同じにする（Add-on の 180 秒などで、読み込みの途中のモデルを止めない）
+        timeout_seconds = START_LIMIT_SECONDS
     try:
         async with model_turn.starting(runtime, keep=alias) as turn:
             try:
@@ -300,8 +306,8 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
                         large_model_lifecycle.mark_used(runtime, alias)
                 raise
             finally:
-                # 読み込みに失敗してもサーバーは残る（MLX）。順番の中で止め、Splash が戻れるようにする
-                if not turn.ready and stop is not None and (await health(alias)).get("failed"):
+                # 読み込みに失敗しても、時間切れでも、サーバーは残る（MLX）。順番の中で止め、Splash が戻れるようにする
+                if host.unified_memory and not turn.ready and stop is not None and await asyncio.to_thread(running, alias):
                     await asyncio.to_thread(stop, alias)
     except model_turn.TurnRefused as exc:
         vram_gate.record_problem(alias, str(exc))

@@ -27,8 +27,6 @@ _MAC_UNSUPPORTED = {
     "system-zstd": "Linux 用のランタイムの展開に使います。Mac では要りません",
     "system-nct6775": "Linux のドライバです。Mac では要りません",
 }
-# Mac の外では使えないもの（一覧にも出さない。registry の host）
-_MAC_ONLY = {"mlx": "Apple シリコンの Mac 専用です"}
 _NPM_KINDS = ("npm", "npm-global", "opencode-plugin", "opencode-mcp")
 
 
@@ -36,10 +34,17 @@ def is_mac() -> bool:
     return host.name == "macos"
 
 
+def listed(feature_id: str) -> bool:
+    """この OS の一覧に出すか。ほかの OS 専用の物（registry の host）は出さず、名指しされても断る（unsupported）。"""
+    from app.features import registry
+
+    return registry.FEATURES[feature_id].get("host", host.name) == host.name
+
+
 def unsupported(feature_id: str) -> str:
     """この OS では動かない理由。動くなら空。"""
     if not is_mac():
-        return _MAC_ONLY.get(feature_id, "")
+        return "" if listed(feature_id) else "Apple シリコンの Mac 専用です"
     from app.features import registry
 
     if registry.FEATURES[feature_id]["kind"] == "release-bundle":

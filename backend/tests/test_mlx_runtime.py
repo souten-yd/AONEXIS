@@ -623,6 +623,88 @@ def test_a_load_that_outlives_its_request_is_settled(swap, how, when, fails):
     assert swap.world.splash_on() is fails and bool(swap.running) is not fails
 
 
+@pytest.mark.parametrize("how", ["request", "screen", "left"])
+def test_a_load_that_never_settles_is_stopped_at_the_limit(swap, monkeypatch, how):
+    """目的: 起動の上限まで「載った」とも「失敗」とも言わない MLX を止め、Splash を戻す。要求が途中で去っていても同じ。
+    根拠: サーバーが残ると「載っている」と数えられ、Splash が自動では戻らなかった。"""
+    swap.loading = True
+    monkeypatch.setattr(mlx.cr, "START_LIMIT_SECONDS", 0.3)
+
+    async def go():
+        going = asyncio.create_task(swap.load["request" if how == "left" else how]())
+        if how == "left":
+            while "m" not in swap.running:
+                await asyncio.sleep(0.01)
+            going.cancel()
+        done, _ = await asyncio.wait({going}, timeout=5)
+        swap.loading = False                # 落ちるときも、読み込みの後始末を待たせない
+        assert done and (going.cancelled() if how == "left" else going.result() is False)
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert swap.moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and swap.world.splash_on()
+
+
+def test_a_short_request_does_not_stop_a_load_in_progress(swap):
+    """目的: 待つ上限の短い要求（Add-on は 180 秒）が、まだ読み込んでいる MLX を止めない。載ったら使う。"""
+    async def go():
+        swap.loading = True
+        going = asyncio.create_task(mlx.ensure_ready("m", timeout_seconds=0))
+        await asyncio.sleep(0.3)
+        assert not going.done()
+        swap.loading = False
+        return await asyncio.wait_for(going, 3)
+
+    assert asyncio.run(go()) is True
+    assert swap.moves() == [("splash", False), ("mlx", True)]
+
+
+def test_status_windows_do_not_wait_for_a_loading_model(swap, monkeypatch):
+    """目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）はすぐ返る。
+    待つのは生成だけ。評価: 終わらない読み込みの間に 3 つとも返り、「頼めば答えられる」（載っていない登録済みのモデルと同じ扱い）、
+    解放は「読み込み中」と断って止めない。失敗と分かれば Splash の答え（画像は不可）。対象: ai_gateway.resolve_ai_target の wait。"""
+    from app.addon_runtime import ai, gateway as addon_gateway
+    from app.addon_runtime.auth import RuntimePrincipal
+    from app.models_mgmt import ai_gateway, runtime_policy
+
+    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="splash"))
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_kwargs: mlx.list_instances())
+    monkeypatch.setattr(ai, "audit_runtime", lambda *_a: None)
+    addon = RuntimePrincipal(addon_id="a", subject="user:1", actor_user_id=1, grant_ids=None, expires_at=9999999999,
+                             granted_capabilities=frozenset({"ai.inference"}), active=True)
+
+    async def look():
+        rows = await asyncio.wait_for(ai.ai_capabilities(addon), 3)
+        document = await asyncio.wait_for(addon_gateway.gateway_capabilities(addon), 3)
+        released = await asyncio.wait_for(ai.ai_release(None, addon), 3)
+        return ({name: (row["available"], row["local_only_available"]) for name, row in rows.items()},
+                document["control_plane"]["ai"]["capabilities"], released)
+
+    async def go():
+        swap.loading = True
+        load = asyncio.create_task(mlx.ensure_ready("m"))
+        while "m" not in swap.running:
+            await asyncio.sleep(0.01)
+        generating = asyncio.create_task(ai_gateway.resolve_ai_target("text.generate"))
+        try:
+            seen = await look()
+            await asyncio.sleep(0.1)
+            assert not generating.done() and not load.done()
+            assert swap.moves() == [("splash", False), ("mlx", True)]
+        finally:
+            swap.loading = False            # 落ちるときも、読み込みの後始末を待たせない
+        target = await asyncio.wait_for(generating, 3)
+        assert (target.model, target.loading) == ("m", False) and await load
+        swap.fails = True
+        return seen, await look()
+
+    loading, failed = asyncio.run(go())
+    assert loading == ({"text.generate": (True, True), "vision.analyze": (True, True)}, {"text.generate": True, "vision.analyze": True},
+                       {"released": False, "reason": "model_loading", "freed_bytes": 0})
+    assert failed[1] == {"text.generate": True, "vision.analyze": False} and failed[2]["reason"] == "runtime_not_gateway_managed"
+
+
 def test_output_limit_leaves_room_for_the_prompt(managed):
     """見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。"""
     model, _ = managed

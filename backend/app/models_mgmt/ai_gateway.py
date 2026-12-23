@@ -12,7 +12,7 @@ import ipaddress
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 
@@ -32,6 +32,8 @@ class AITarget:
     # Internal ControlDeck detail. When true, execution must use the same Broker
     # lease/admission path as the public /llm gateway before calling the provider.
     gateway_managed: bool = False
+    # 読み込みの途中（wait=False で聞いたときだけ付く）。頼めば、載るのを待って答える
+    loading: bool = False
 
 
 def _order(value: object) -> int:
@@ -127,9 +129,10 @@ def _mlx_target(capability: AICapability) -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
-async def _mlx_instead_of_splash(capability: AICapability) -> bool:
+async def _mlx_instead_of_splash(capability: AICapability, wait: bool) -> Literal["", "loading", "ready"]:
     """Splash が止まっていて、この仕事のできる MLX のモデルが載っているか。読み込みの途中なら、決まるまで待つ:
-    失敗して Splash が戻るときに、載らなかった MLX をもう一度起こして Splash をまた止めない。"""
+    失敗して Splash が戻るときに、載らなかった MLX をもう一度起こして Splash をまた止めない。
+    wait=False（状態を見せるだけの窓口）では待たず、途中なら loading と答える。"""
     from app.models_mgmt import mlx, model_turn, splash
 
     def loaded() -> str:
@@ -139,7 +142,12 @@ async def _mlx_instead_of_splash(capability: AICapability) -> bool:
                      if item["loaded"] and (capability != "vision.analyze" or item.get("vision"))), "")
 
     alias = await asyncio.to_thread(loaded)
-    return bool(alias) and await mlx.wait_ready(alias, timeout_seconds=int(model_turn.START_WAIT_SECONDS))
+    if not alias:
+        return ""
+    if wait:
+        return "ready" if await mlx.wait_ready(alias, timeout_seconds=int(model_turn.START_WAIT_SECONDS)) else ""
+    state = await mlx.health(alias)
+    return "ready" if state["ok"] else "" if state.get("failed") else "loading"
 
 
 def _table_target() -> AITarget:
@@ -197,8 +205,10 @@ async def _upstream_target(upstream: str) -> AITarget:
     return AITarget(base_url=upstream, model=AUTO_MODEL, gateway_managed=True)
 
 
-async def resolve_ai_target(capability: AICapability) -> AITarget:
-    """Resolve a text/vision request according to ControlDeck runtime policy."""
+async def resolve_ai_target(capability: AICapability, *, wait: bool = True) -> AITarget:
+    """Resolve a text/vision request according to ControlDeck runtime policy.
+
+    wait=False は、生成しない窓口（使えるかの表示・解放の申し出）用。モデルの読み込みを待たず、途中なら loading を付けて返す。"""
     from app.models_mgmt.runtime_policy import get_policy
 
     if capability == "vision.table":
@@ -213,8 +223,9 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
         return await asyncio.to_thread(_strata_target, capability)
     if runtime == "splash":
         # MLX のモデルを使っている間は Splash を止めてある。内部の仕事（会話の題など）で載せ替えず、載っている方が答える
-        busy = await _mlx_instead_of_splash(capability)
-        return await asyncio.to_thread(_mlx_target if busy else _splash_target, capability)
+        state = await _mlx_instead_of_splash(capability, wait)
+        target = await asyncio.to_thread(_mlx_target if state else _splash_target, capability)
+        return replace(target, loading=state == "loading")
     if runtime == "mlx":
         return await asyncio.to_thread(_mlx_target, capability)
     if runtime == "radiance":
@@ -241,8 +252,9 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
 
 
 async def capability_available(capability: AICapability) -> bool:
+    """頼めば答えられるか（まだ載っていないモデルも、載せて答えるので「使える」。読み込みの途中も同じ）。"""
     try:
-        await resolve_ai_target(capability)
+        await resolve_ai_target(capability, wait=False)
     except AITargetUnavailable:
         return False
     return True
@@ -388,7 +400,7 @@ def require_local_target(target: AITarget) -> None:
 
 async def local_capability_available(capability: AICapability) -> bool:
     try:
-        target = await resolve_ai_target(capability)
+        target = await resolve_ai_target(capability, wait=False)
         await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError):
         return False

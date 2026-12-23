@@ -55,10 +55,50 @@ def test_mac_only_runtime_is_not_listed_on_linux(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id})
     for platform, shown in ((LinuxPlatform(), False), (MacPlatform(), True)):
         use(monkeypatch, platform)
-        monkeypatch.setattr(registry, "host", platform)
         registry.invalidate_feature_cache()
         assert ("mlx" in [row["id"] for row in registry.list_features()]) is shown
         assert bool(host_support.reason("mlx")) is not shown
+    registry.invalidate_feature_cache()
+
+
+def test_every_door_refuses_a_mac_only_runtime_on_linux(admin_client, monkeypatch, tmp_path, capsys):
+    """目的: 一覧に出ない MLX を Linux で名指ししても、どの口からも導入・更新・確認が始まらず、理由が返ること。
+    評価: 画面の口・まとめて導入・本番の道具（計画だけでも）・命令行・毎日の自動更新。取得と上流への問い合わせは呼ばれたら失敗。
+    対象: features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。"""
+    import asyncio
+
+    from app.addons import ops_tools
+    from app.features import cli, gpu_runtime
+
+    def forbidden(*_a, **_k):
+        pytest.fail("Linux で Mac 専用の MLX に取りかかった")
+
+    use(monkeypatch, LinuxPlatform())
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    for name in ("install", "update", "release_status"):
+        monkeypatch.setattr(gpu_runtime, name, forbidden)
+    why = "Mac 専用"
+    api = "/api/v1/features"
+    for answer in (admin_client.post(f"{api}/mlx/install-jobs", json={}, headers=CSRF_HEADERS),
+                   admin_client.post(f"{api}/mlx/update-jobs", json={}, headers=CSRF_HEADERS),
+                   admin_client.post(f"{api}/mlx/enable", headers=CSRF_HEADERS),
+                   admin_client.get(f"{api}/mlx/release-status")):
+        assert answer.status_code == 422 and why in answer.text
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id, "installed": feature_id != "mlx", "managed": True,
+                                                                "error": "", "kind": registry.FEATURES[feature_id]["kind"]})
+    registry.invalidate_feature_cache()
+    bulk = admin_client.post(f"{api}/install-all-jobs", json={"category": registry.category("mlx"), "feature_ids": ["mlx"]}, headers=CSRF_HEADERS)
+    assert bulk.status_code == 422
+    assert "mlx" not in [item["id"] for item in auto_update.targets()]
+    for dry_run in (True, False):
+        with pytest.raises(ops_tools.OpsError, match=why):
+            asyncio.run(ops_tools.addon_update({"addon_id": "mlx", "reason": "更新の確認", "dry_run": dry_run,
+                                                "confirmed_by_user": True}, 1))
+    for action in ("install", "update", "enable"):
+        monkeypatch.setattr(sys, "argv", ["control-deck-feature", action, "mlx"])
+        with pytest.raises(SystemExit):
+            cli.main()
+        assert why in capsys.readouterr().err
     registry.invalidate_feature_cache()
 
 

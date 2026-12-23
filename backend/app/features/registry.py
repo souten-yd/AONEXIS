@@ -12,7 +12,6 @@ from typing import Literal
 
 from app.config import data_dir
 from app.features import host_support, playwright_browsers, private_catalog
-from app.platforms import host
 
 logger = logging.getLogger("control_deck.features")
 
@@ -261,7 +260,7 @@ FEATURES: dict[str, dict] = {
         "executable": "mlx",
         "route_gated": False,
         "repo": "Neywa-Labs/mlx-vlm",
-        "host": "macos",             # ほかの OS では一覧に出さない
+        "host": "macos",             # ほかの OS では一覧に出さず、使わせない（host_support.listed）
         "summary": "Apple シリコンの Mac で MLX 形式のモデルを動かす（mlx-vlm）。専用の環境に入れ、モデルは Models の目録から取得",
     },
     "strata": {
@@ -940,8 +939,7 @@ def list_features() -> list[dict]:
     now = time.monotonic()
     if _list_cache is not None and now - _list_cache[0] < _LIST_CACHE_TTL_SECONDS:
         return [dict(item) for item in _list_cache[1]]
-    values = [status(feature_id) for feature_id in sorted(KNOWN_FEATURES)
-              if FEATURES[feature_id].get("host", host.name) == host.name]
+    values = [status(feature_id) for feature_id in sorted(KNOWN_FEATURES) if host_support.listed(feature_id)]
     _list_cache = (now, [dict(item) for item in values])
     return values
 
