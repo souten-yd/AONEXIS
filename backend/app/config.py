@@ -353,7 +353,7 @@ class Config(BaseModel):
     llm_upstream: str = ""
 
 
-def _config_path() -> Path | None:
+def config_path() -> Path | None:
     env = os.environ.get("CONTROL_DECK_CONFIG")
     if env:
         return Path(env)
@@ -378,7 +378,7 @@ def isolated() -> bool:
 
 @lru_cache
 def get_config() -> Config:
-    path = _config_path()
+    path = config_path()
     if path and path.exists():
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         return Config.model_validate(raw)

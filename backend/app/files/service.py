@@ -13,7 +13,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from app.config import codedev_dir, data_dir, get_config
+from app.config import REPO_ROOT, codedev_dir, config_path, data_dir, get_config
 from app.platforms import host
 from app.security.paths import is_within, normalize
 
@@ -44,6 +44,9 @@ _DATA_SECRET_NAMES = (
     "secret.key", "addon-token.key", "grd-tls.key", "grd-tls.crt", "control-deck.db", "control-deck.db-wal", "control-deck.db-shm",
     "cloud-providers.json", "llm-gateway.json", "opencode-zen.json",
 )
+# data の中で、data を含むルート（ホームなど）から開いてよい所。秘密・守る資料・動くもの（起動の指示書・実行環境）が入らない、
+# 大きな成果物とモデルの置き場だけ。ここに無い所は断るので、新しい秘密の置き場を足しても、そのままでは読めない
+_DATA_OPEN = ("models", "archives", "workflow-artifacts", "research", "ai-commander/team-outputs")
 
 
 # 書くのだけ拒否: 本番が動いている checkout と、そのリリース置き場（data_dir の親の下）。書けると再起動・自動更新の後に
@@ -81,14 +84,17 @@ def _in_data_dir_unlisted(target: Path) -> bool:
     """ControlDeck の data の中で、明示のルート（設定・Add-on のライブラリ）の外か。
 
     data には DB・鍵・設定・守る資料（knowledge の patents・standards）・Add-on の認証情報が入る。データディスクの根
-    から辿れる経路では丸ごと拒否する。Add-on のライブラリ（assets）など、別に許したルートの中だけ通す。
+    から辿れる経路では丸ごと拒否する。Add-on のライブラリ（assets）など、data の中を指して許したルートの中だけ通す。
+    ホームのように data を含むルートは、data の中を許したことにしない（_DATA_OPEN だけ開ける）。
     """
     data = _data_dir_resolved()
     if not _same_or_within(target, data):
         return False
     mounts = set(mount_roots())
-    explicit = [root for root in allowed_roots() if root not in mounts]
-    return not any(is_within(target, root) for root in explicit)
+    explicit = [root for root in allowed_roots() if root not in mounts and is_within(target, root)]
+    if any(root != data and is_within(root, data) for root in explicit):
+        return False
+    return not (explicit and any(_same_or_within(target, data / name) for name in _DATA_OPEN))
 
 
 def _deny_roots(*, write: bool = False) -> list[Path]:
@@ -102,14 +108,43 @@ def _deny_roots(*, write: bool = False) -> list[Path]:
     return [*roots, *{normalize(str(root)) for root in roots}]
 
 
+def _own_deny_roots(*, write: bool = False) -> list[Path]:
+    """Files だけの拒否の場所。_deny_roots に、動いている本体の秘密を足す（箱に見せる場所の検査は _deny_roots を使う）。"""
+    roots = [REPO_ROOT / "backups", REPO_ROOT / "config" / "database.env"]      # バックアップは DB と鍵を含む。後者は DB の合言葉
+    config = config_path()
+    if write and config is not None:
+        roots.append(config)                    # 書けると、許可ルートそのものを広げられる
+    return [*_deny_roots(write=write), *roots, *(normalize(str(root)) for root in roots)]
+
+
 def _check_denied(candidates: list[Path], *, write: bool) -> None:
     for target in candidates:
         if _in_data_dir_unlisted(target):
             raise FileAccessError(f"アクセスが拒否されています（AONEXIS の data）: {target}")
-    for deny in _deny_roots(write=write):
+    for deny in _own_deny_roots(write=write):
         for target in candidates:
             if _same_or_within(target, deny):
                 raise FileAccessError(f"アクセスが拒否されています: {target}")
+
+
+def denied_inside(folder: Path, *, write: bool = False) -> list[Path]:
+    """フォルダの中にある、いま在る拒否の場所。中身をまとめて扱う前に見る。"""
+    inside = {root for root in [_data_dir_resolved(), *_own_deny_roots(write=write)]
+              if root != folder and _same_or_within(root, folder) and os.path.lexists(root)}
+    return sorted(inside, key=str)
+
+
+def resolve_tree(path: str, *, write: bool = False) -> Path:
+    """中身ごと写す・動かす・消す・固める対象の検証。拒否の場所を中に含むフォルダも断る。
+
+    入口のパスだけを見ると、`~/.config` を別の所へ写す・data の名前を変えるだけで、中の秘密が拒否の外へ出る。
+    """
+    resolved = resolve(path, write=write)
+    if resolved.is_dir() and not resolved.is_symlink():
+        inside = denied_inside(resolved, write=write)
+        if inside:
+            raise FileAccessError(f"アクセスが拒否されている場所を中に含むため、まとめて扱えません: {inside[0]}")
+    return resolved
 
 
 def addon_libraries() -> list[tuple[str, Path]]:
@@ -263,7 +298,7 @@ def make_directory(path: str) -> None:
 def rename(path: str, new_name: str) -> str:
     if "/" in new_name or new_name in ("", ".", ".."):
         raise FileAccessError("不正な名前です")
-    src = resolve(path, write=True)
+    src = resolve_tree(path, write=True)
     dst = resolve(str(src.parent / new_name), must_exist=False)
     # 大文字と小文字だけの変更。名前も見る（同じ中身を指す別の名前＝ハードリンクは、別のファイルとして断る）
     only_case = host.folds_case and dst.name != src.name and _fold(dst.name) == _fold(src.name) and dst.exists() and dst.samefile(src)
@@ -274,7 +309,7 @@ def rename(path: str, new_name: str) -> str:
 
 
 def copy(src_path: str, dst_dir: str) -> str:
-    src = resolve(src_path)
+    src = resolve_tree(src_path)
     dst_parent = resolve(dst_dir, write=True)
     if not dst_parent.is_dir():
         raise NotADirectoryError(f"コピー先がディレクトリではありません: {dst_dir}")
@@ -291,7 +326,7 @@ def copy(src_path: str, dst_dir: str) -> str:
 
 
 def move(src_path: str, dst_dir: str) -> str:
-    src = resolve(src_path, write=True)
+    src = resolve_tree(src_path, write=True)
     dst_parent = resolve(dst_dir, write=True)
     if not dst_parent.is_dir():
         raise NotADirectoryError(f"移動先がディレクトリではありません: {dst_dir}")
@@ -305,7 +340,7 @@ def move(src_path: str, dst_dir: str) -> str:
 
 
 def delete(path: str) -> None:
-    p = resolve(path, write=True)
+    p = resolve_tree(path, write=True)
     if any(p == root for root in allowed_roots()):
         raise FileAccessError("許可ルート自体は削除できません")
     if p.is_dir() and not p.is_symlink():
@@ -340,7 +375,7 @@ def _trash_meta(item_id: str) -> tuple[Path, dict]:
 
 
 def move_to_trash(path: str, owner_user_id: int) -> dict:
-    src = resolve(path, write=True)
+    src = resolve_tree(path, write=True)
     if any(src == root for root in allowed_roots()):
         raise FileAccessError("許可ルート自体は削除できません")
     item_id = str(uuid.uuid4())
