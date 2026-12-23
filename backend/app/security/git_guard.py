@@ -7,15 +7,21 @@ git は、作業フォルダの ``.git/config`` に書かれた命令（変換�
 - 差分の表示の道具は、引数で切る。署名の道具は、利用者と OS の設定の値で上書きする（どちらもリポジトリの側の値だけを効かなくする）。
 - 名前が決まっていない物（``filter.<名前>.clean`` など）は上書きできないので、動かす前に設定を読み、あれば断る。
 - 設定が指すファイルは Files と同じ決まりで見る。git は、読めない書き方のファイルの中身をエラー文に出す。
+- 変わっていない設定と索引のために git を起こさない。控えの鍵は中身そのもの（更新時刻や大きさは、書き換えた側が元に戻せる）。
+  どのファイルを読むか・そのファイルを開いてよいかは、毎回確かめる。
 - 信用するのは、利用者と OS の設定（``~/.gitconfig`` など。Files では書けない）。リポジトリの中の設定だけを見る。サブモジュールの設定も同じ。
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +39,7 @@ TIMEOUT = 30
 
 # 名前がこれで終わる設定は、値を命令として動かすとみなす（新しい版の git が足す設定も、この名付けなら止まる）
 _COMMAND_NAME = re.compile(
-    r"(command|cmd|program|helper|editor|pager|hook|driver|external|textconv|askpass|exec|uploadpack|receivepack|vcs|clean|smudge|process|gitproxy"
+    r"(command|cmd|program|helper|editor|pager|hook|driver|external|(?<!cache)textconv|askpass|exec|uploadpack|receivepack|vcs|clean|smudge|process|gitproxy"
     r"|savecookies|repackfilterto|standalonetransferagent)$")
 _COMMAND_SECTION = re.compile(r"^lfs\.(customtransfer|extension)\.")
 # 名前が似ているだけの物・いつも上書きしている物・ここで使う操作では読まれない物
@@ -88,10 +94,13 @@ def environment(base: Mapping[str, str]) -> dict[str, str]:
     return {**env, "GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}
 
 
-def ask(cwd: Path | str | None, *args: str) -> tuple[int, str]:
-    """リポジトリの様子を尋ねる（設定の命令が動かない読み取りだけに使う）。"""
+def ask(cwd: Path | str | None, *args: str, given: bytes | None = None, index: str = "") -> tuple[int, str]:
+    """リポジトリの様子を尋ねる（設定の命令が動かない読み取りだけに使う）。given は標準入力、index は本物の代わりに読む索引。"""
+    env = environment(os.environ)
+    if index:
+        env["GIT_INDEX_FILE"] = index
     try:
-        done = subprocess.run(["git", *OPTIONS, *args], cwd=cwd, env=environment(os.environ), stdin=subprocess.DEVNULL, capture_output=True,
+        done = subprocess.run(["git", *OPTIONS, *args], cwd=cwd, env=env, input=(given or b"").decode("utf-8", "surrogateescape"), capture_output=True,
                               text=True, encoding="utf-8", errors="surrogateescape", timeout=TIMEOUT, check=False)
     except subprocess.TimeoutExpired as exc:
         raise UnsafeRepository("リポジトリの様子を時間内に確かめられませんでした") from exc
@@ -102,12 +111,13 @@ def ask(cwd: Path | str | None, *args: str) -> tuple[int, str]:
 
 def find(cwd: Path | str | None) -> Repository | None:
     """作業フォルダのリポジトリ。リポジトリの中でなければ None。"""
-    code, out = ask(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-    lines = out.splitlines()
-    if code or len(lines) != 2:
+    code, out = ask(cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
+    lines = out.split("\n")[:-1]
+    if code and not lines:
         return None
-    code, top = ask(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel")
-    return Repository(Path(lines[0]).resolve(), Path(lines[1]).resolve(), Path(top.rstrip("\n")).resolve() if code == 0 and top.strip() else None)
+    if len(lines) != (2 if code else 3):            # 作業ツリーが無ければ、最後の問いだけが失敗する
+        raise UnsafeRepository("リポジトリの場所を読めません（フォルダの名前に改行があるなど）")
+    return Repository(Path(lines[0]).resolve(), Path(lines[1]).resolve(), None if code else Path(lines[2]).resolve())
 
 
 def _github_cli() -> set[str]:
@@ -205,6 +215,33 @@ def runs_command(key: str, value: str) -> bool:
     return not any(known.fullmatch(name) and allowed.fullmatch(value) for known, allowed in _KNOWN)
 
 
+_CONFIG_LIMIT = 1 << 20          # 設定のファイルの大きさの上限
+_INDEX_LIMIT = 256 << 20        # これより大きい索引は控えない
+
+
+def _contents(path: Path, limit: int) -> bytes | None:
+    """普通のファイルの中身。無ければ None、上限を超えていたら上限より 1 多い分まで。名前付きパイプなどは、待たされるので断る。"""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise UnsafeRepository("リポジトリの設定か索引を読めません") from exc
+    with open(handle, "rb") as file:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise UnsafeRepository("リポジトリの設定か索引が、普通のファイルではありません")
+        return file.read(limit + 1)
+
+
+@functools.lru_cache(maxsize=512)
+def _parse(data: bytes) -> tuple[tuple[str, str], ...]:
+    """設定のファイルの中身 → (名前, 値) の並び。中身だけで決まるので、中身ごと控える。"""
+    code, out = ask("/", "config", "--file", "-", "--no-includes", "--list", "-z", given=data)      # 標準入力だと、既定では取り込み先まで読む
+    if code:
+        raise UnsafeRepository("リポジトリの設定（.git/config）を読めません")
+    return tuple((key, value) for key, _, value in (entry.partition("\n") for entry in out.split("\0")[:-1]))
+
+
 def own_settings(repo: Repository) -> Iterable[tuple[str, str]]:
     """リポジトリの中に書かれた設定だけ。取り込んでいる別の設定ファイルは、条件つきの物も条件に依らず読む（枝を替えると効き始めるため）。"""
     waiting = [repo.common_dir / "config", repo.git_dir / "config.worktree"]
@@ -219,11 +256,12 @@ def own_settings(repo: Repository) -> Iterable[tuple[str, str]]:
         inside = path.parent in (repo.common_dir, repo.git_dir) and not path.is_symlink()
         if not inside and denied_file("/", str(path)):
             raise UnsafeRepository("リポジトリの設定（include.path）が、Files で開けない場所のファイルを取り込んでいるため、git を動かしません")
-        code, out = ask("/", "config", "--file", str(path), "--list", "-z")
-        if code:
-            raise UnsafeRepository("リポジトリの設定（.git/config）を読めません")
-        for entry in out.split("\0")[:-1]:
-            key, _, value = entry.partition("\n")
+        data = _contents(path, _CONFIG_LIMIT)
+        if data is None:                            # 切れたリンク。git も読み飛ばす
+            continue
+        if len(data) > _CONFIG_LIMIT:
+            raise UnsafeRepository("リポジトリの設定のファイルが大きすぎます")
+        for key, value in _parse(data):
             yield key, value
             if key == "include.path" or key.startswith("includeif.") and key.endswith(".path"):
                 if value.startswith("%(prefix)"):
@@ -231,25 +269,68 @@ def own_settings(repo: Repository) -> Iterable[tuple[str, str]]:
                 waiting += [path.parent / os.path.expanduser(text) for text in {value, value.removeprefix(":(optional)")} - {""}]
 
 
+_GITLINKS: dict[bytes, tuple[str, ...]] = {}
+
+
+def gitlinks(repo: Repository) -> tuple[str, ...]:
+    """索引にあるサブモジュールの場所（作業ツリーの一番上から）。索引と設定の中身だけで決まるので、中身の要約ごとに控える。"""
+    if repo.top is None:
+        return ()
+    index = _contents(repo.git_dir / "index", _INDEX_LIMIT)
+    if index is None:
+        return ()
+    settings = [_contents(path, _CONFIG_LIMIT) or b"" for path in (repo.common_dir / "config", repo.git_dir / "config.worktree")]      # 索引の読み方を決める
+    split = any(next(folder.glob("sharedindex.*"), None) for folder in {repo.git_dir, repo.common_dir})
+    if split or len(index) > _INDEX_LIMIT:                  # 中身が別のファイルにもある・大きすぎる
+        return _ask_gitlinks(repo.top)
+    key = hashlib.sha256(b"".join(hashlib.sha256(part).digest() for part in (*settings, index))).digest()
+    found = _GITLINKS.get(key)
+    if found is None:
+        # 要約した中身そのものを git に読ませる。本物を読ませると、その間に差し替えた結果を、元の中身の答えとして覚えてしまう
+        try:
+            with tempfile.NamedTemporaryFile(prefix="git-index-") as copy:
+                copy.write(index)
+                copy.flush()
+                found = _ask_gitlinks(repo.top, copy.name)
+        except OSError:                                     # 控えの置き場が無い・一杯
+            return _ask_gitlinks(repo.top)
+        if len(_GITLINKS) > 4096:
+            _GITLINKS.clear()
+        _GITLINKS[key] = found
+    return found
+
+
+def _ask_gitlinks(top: Path, index: str = "") -> tuple[str, ...]:
+    code, out = ask(top, "ls-files", "--stage", "-z", index=index)
+    if code:
+        raise UnsafeRepository("リポジトリの索引を読めません")
+    entries = (entry.partition("\t") for entry in out.split("\0")[:-1])
+    return tuple(path for head, _, path in entries if int(head.split(" ")[0], 8) & 0o170000 == 0o160000)
+
+
+def stored_modules(folder: Path) -> Iterable[Path]:
+    """サブモジュールの控え（.git/modules の下）の全部。"""
+    for place, names, files in os.walk(folder / "modules"):
+        if "HEAD" in files and "config" in files:
+            yield Path(place)
+            names[:] = [name for name in names if name == "modules"]
+
+
 def nested(repo: Repository) -> Iterable[tuple[Path, tuple[str, ...]]]:
     """中のサブモジュール（置いてある物と、控えの .git/modules）。"""
-    for base in {repo.git_dir / "modules", repo.common_dir / "modules"}:
-        for folder, names, files in os.walk(base):
-            if "HEAD" in files and "config" in files:
-                yield Path(folder), (f"--git-dir={folder}",)
-                names[:] = [name for name in names if name == "modules"]
-    if repo.top is not None:
-        code, out = ask(repo.top, "ls-files", "--stage", "-z")
-        if code:
-            raise UnsafeRepository("リポジトリの索引を読めません")
-        for entry in out.split("\0"):
-            if entry.startswith("160000 "):
-                place = repo.top / entry.partition("\t")[2]
-                if os.path.lexists(place / ".git"):
-                    yield place, ()
+    for base in {repo.git_dir, repo.common_dir}:
+        for folder in stored_modules(base):
+            yield folder, (f"--git-dir={folder}",)
+    for path in gitlinks(repo) if repo.top is not None else ():
+        place = repo.top / path
+        if os.path.lexists(place / ".git"):
+            yield place, ()
 
 
-def family(cwd: Path | str | None, *start: str) -> Iterable[tuple[Repository, Path | str | None, tuple[str, ...]]]:
+Member = tuple[Repository, Path | str | None, tuple[str, ...]]
+
+
+def family(cwd: Path | str | None, *start: str) -> Iterable[Member]:
     """このリポジトリと、中のサブモジュールの全部（入れ子も）。start は場所を名指す引数（作業ツリーの無いリポジトリは、名指さないと開かない）。(リポジトリ, git を動かす場所, 場所を名指す引数)。"""
     seen: set[tuple[Path, Path | None]] = set()
     waiting: list[tuple[Path | str | None, tuple[str, ...]]] = [(cwd, start)]
@@ -280,11 +361,11 @@ def _signer(key: str) -> str:
     return out.split("\0")[-2].partition("\n")[2] if not code and out.strip("\0") else usual
 
 
-def inspect(cwd: Path | str | None, *start: str, commits: bool = False) -> Findings:
-    """このリポジトリ（とサブモジュール）の設定を調べる。別のプログラムを起こす物・Files で開けないファイルを指す物があれば UnsafeRepository。"""
+def inspect(cwd: Path | str | None, *start: str, commits: bool = False, members: list[Member] | None = None) -> Findings:
+    """このリポジトリ（とサブモジュール）の設定を調べる。members は、今たどったばかりの family の結果。別のプログラムを起こす物・Files で開けないファイルを指す物があれば UnsafeRepository。"""
     found, blocked = Findings(), set()
     signers: set[str] = set()
-    for repo, place, _where in family(cwd, *start):
+    for repo, place, _where in family(cwd, *start) if members is None else members:
         base = repo.top or place or os.getcwd()
         for key, value in own_settings(repo):
             name = key.lower()
@@ -315,11 +396,11 @@ def check(cwd: Path | str | None, *start: str) -> list[str]:
     return inspect(cwd, *start).options
 
 
-def command(cwd: Path | str | None, *args: str, before: Iterable[str] = ()) -> list[str]:
+def command(cwd: Path | str | None, *args: str, before: Iterable[str] = (), members: list[Member] | None = None) -> list[str]:
     """利用者のリポジトリで動かす git の 1 回分。設定を調べ、必要な引数を足した並びを返す。動かしてはいけなければ UnsafeRepository。
 
-    before は、サブコマンドより前に足す引数。"""
-    found, words = inspect(cwd, commits=args[:1] == ("commit",)), list(args)
+    before は、サブコマンドより前に足す引数。members は、今たどったばかりの family の結果（無ければここでたどる）。"""
+    found, words = inspect(cwd, commits=args[:1] == ("commit",), members=members), list(args)
     options = [*OPTIONS, *found.options]
     if found.shows_with_programs:
         options += ["-c", "commit.verbose=false"]

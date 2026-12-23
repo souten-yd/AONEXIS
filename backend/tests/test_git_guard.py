@@ -440,7 +440,8 @@ def test_every_git_setting_that_starts_a_program_is_known():
     names = subprocess.run(["git", "help", "-c"], capture_output=True, text=True, check=False).stdout.split()
     assert len(names) > 500
     word = re.compile(r"(command|cmd|program|helper|hook|driver|external|textconv|clean|smudge|process|askpass|editor|pager|proxy|pack|exec|vcs)$", re.I)
-    harmless = {"http.proxy", "http.<url>.proxy", "remote.<name>.proxy", "http.sslCertPasswordProtected", "repack.packKeptObjects"}
+    harmless = {"http.proxy", "http.<url>.proxy", "remote.<name>.proxy", "http.sslCertPasswordProtected", "repack.packKeptObjects",
+                "diff.<driver>.cachetextconv"}        # 最後の物は、変換の結果を控えるかどうか
     missed = [name for name in names if word.search(name) and name not in harmless
               and not git_guard.runs_command(re.sub(r"<[^>]+>|\*", "x", name), "/tmp/x")
               and name.split(".")[0].lower() not in git_guard._UNUSED_SECTIONS and name.lower() not in git_guard._NOT_COMMANDS]

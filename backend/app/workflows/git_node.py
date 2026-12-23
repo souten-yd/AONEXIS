@@ -347,12 +347,12 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
                     raise Refused("リポジトリが中身を借りている場所（objects/info/alternates）を、Files で開けないため使えません") from exc
 
 
-def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head: list[str]) -> None:
-    """作業ツリーに入る秘密を拾わない・書き換えないか。"""
+def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head: list[str], base: str = "") -> None:
+    """作業ツリーに入る秘密を拾わない・書き換えないか。base は、repo を見つけた場所。"""
     top = repo.top
     if top is None:
         return
-    seen = git_guard.find(top)
+    seen = repo if base == str(top) else git_guard.find(top)
     if not os.path.lexists(top / ".git") or seen is None or seen.git_dir != repo.git_dir or seen.top != top:
         raise Refused("リポジトリの設定（core.worktree）が、作業ツリーを別の場所にしています")
     reads_only = subcommand == "stash" and head[:1] in (["list"], ["show"], ["drop"], ["clear"])
@@ -383,9 +383,9 @@ def _settings(cwd: Path | str, *start: str) -> list[str]:
         raise Refused(str(exc)) from exc
 
 
-def _settings_stay_inside(cwd: str, subcommand: str) -> None:
+def _settings_stay_inside(members: list[git_guard.Member], subcommand: str) -> None:
     """リポジトリの中の設定が、引数や相手を足している物。引数で断る場所を、設定からも指せないようにする（ファイルを指す設定は git_guard が見る）。"""
-    for found, place, where in git_guard.family(cwd):
+    for found, place, where in members:
         settings = list(git_guard.own_settings(found))
         here = str(found.top or place)
         for key, value in settings:
@@ -510,13 +510,14 @@ def prepare(subcommand: str, args_text: str, cwd: str | None) -> list[str]:
     head, parsed = parse(subcommand, args)
     base = os.path.realpath(cwd or os.getcwd())
     try:
-        rest = _checked(subcommand, head, parsed, base, cwd)
-        return git_guard.command(base, subcommand, *head, *rest, before=("-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no"))
+        members = list(git_guard.family(base))
+        rest = _checked(subcommand, head, parsed, base, cwd, members)
+        return git_guard.command(base, subcommand, *head, *rest, before=("-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no"), members=members)
     except git_guard.UnsafeRepository as exc:
         raise Refused(str(exc)) from exc
 
 
-def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: str | None) -> list[str]:
+def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: str | None, members: list[git_guard.Member]) -> list[str]:
     """場所の検査を全部通し、サブコマンドより後ろの並びを返す。"""
     for value in parsed.paths:
         if subcommand == "clone":                           # --reference
@@ -531,17 +532,17 @@ def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: s
             _source(base, url)
         return [*parsed.options, "--", words[0], _clone_target(base, words[0], words[1] if len(words) == 2 else None, parsed)]
 
-    repo = git_guard.find(base)
+    repo = members[0][0] if members else None
     extra: list[str] = []
     # git は、作業ツリーの一番上へ移ってから相手を開く（作業ツリーが無ければ、今いる場所のまま）
     here = str(repo.top) if repo is not None and repo.top is not None else base
     if repo is not None:
-        inner = [(found, place) for found, place, where in git_guard.family(base) if not where and found.git_dir != repo.git_dir]
+        inner = [(found, place) for found, place, where in members if not where and found.git_dir != repo.git_dir]
         if cwd is not None:
             for found in (repo, *(found for found, _place in inner)):
                 _repository(found)
-        _settings_stay_inside(base, subcommand)             # 別のプログラムを起こす設定は、最後に git_guard.command が見る
-        _work_tree(subcommand, parsed, repo, head)
+        _settings_stay_inside(members, subcommand)             # 別のプログラムを起こす設定は、最後に git_guard.command が見る
+        _work_tree(subcommand, parsed, repo, head, base)
         if subcommand == "rebase" and parsed.names & {"continue", "skip"}:
             _todo_is_plain(repo)
         talks = subcommand in _PULLS or subcommand == "remote" and (
