@@ -19,10 +19,14 @@ CONSUMERS = ("human", "local", "cloud")
 MAX_RELATED = 6
 
 
-def parse_ref(ref: str) -> tuple[str, int]:
+def parse_ref(ref: str, what: str = "文書の参照が不正です") -> tuple[str, int]:
+    """「分野:番号」を読む唯一の場所（抽出・リンクの参照も同じ形なので、ここを通す）。
+
+    番号は ASCII の数字だけ・18 桁まで。全角などの数字・長いゼロ埋めは断る。同じ文書を別の綴りで書けると、綴りを見て
+    持ち主を確かめる関所（chat_space）を抜けるため、読める綴りと確かめる綴りを同じにする。"""
     shard, _, number = (ref or "").partition(":")
-    if shard not in store.SHARDS or not number.isdigit():
-        raise store.KnowledgeError("文書の参照が不正です")
+    if shard not in store.SHARDS or not re.fullmatch(r"[0-9]{1,18}", number):
+        raise store.KnowledgeError(what)
     return shard, int(number)
 
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import access_gate, books, chat_space, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
+from app.knowledge import access_gate, books, chat_space, docextract, docview, documents, ingest_resume, intake, library, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, require_permissions, user_permissions

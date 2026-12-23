@@ -139,6 +139,26 @@ def test_backup_is_readable_only_by_its_owner(tmp_path, system):
     assert archive.parent.stat().st_mode & 0o077 == 0
 
 
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_a_backup_also_closes_what_an_older_version_left_open(tmp_path, system):
+    """前の版は 0755 の置き場と 0644 の書庫を作っていた。次のバックアップで、既定の置き場と書庫をそろえる。
+
+    利用者が選んだ置き場はフォルダの権限を変えず（共有のフォルダかもしれない）、書庫だけを閉じる。ほかのファイルには触らない。"""
+    site = _site(tmp_path, system)
+    for folder, args in ((site.repo / "backups", ()), (tmp_path / "shared", (str(tmp_path / "shared"),))):
+        folder.mkdir()
+        old, other = folder / "control-deck-backup-20260101-000000.tar.gz", folder / "memo.txt"
+        for path in (old, other):
+            path.write_text("x")
+            path.chmod(0o644)
+        folder.chmod(0o755)
+        done = site.run("backup.sh", *args)
+        assert done.returncode == 0, done.stderr
+        assert {p.stat().st_mode & 0o777 for p in folder.glob("*.tar.gz")} == {0o600} and len(list(folder.glob("*.tar.gz"))) == 2
+        assert other.stat().st_mode & 0o777 == 0o644
+        assert folder.stat().st_mode & 0o777 == (0o755 if args else 0o700)
+
+
 def test_mac_stops_only_its_own_web_and_starts_it_again(tmp_path):
     site = _site(tmp_path, "Darwin")
     archive, plist = site.backup(), _agent(site)

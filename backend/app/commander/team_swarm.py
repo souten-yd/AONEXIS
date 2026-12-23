@@ -258,6 +258,7 @@ def prepare_integration(team_id: str, task_id: int) -> bool:
         parent_cwd, kid_info = str(task.get("cwd") or ""), [(k["id"], k["title"], k.get("branch") or "", str(k.get("cwd") or ""),
                                                              (k.get("report") or {}).get("summary") or "", k.get("status")) for k in kids]
     conflicts: list[str] = []
+    failed: list[str] = []
     merged: list[int] = []
     if parent_cwd:
         for kid, _title, branch, kcwd, _summary, status in kid_info:
@@ -268,7 +269,7 @@ def prepare_integration(team_id: str, task_id: int) -> bool:
                 team_git.commit_all(parent_cwd, f"Nexarch: #{task_id} 途中")
                 files = team_git.start_conflict_merge(parent_cwd, branch)
             except team_git.GitError as exc:
-                conflicts.append(f"#{kid}: {str(exc)[:80]}")
+                failed.append(f"#{kid}（ブランチ {branch}）: {str(exc)[:200]}")
                 continue
             merged.append(kid)
             conflicts += files
@@ -276,6 +277,7 @@ def prepare_integration(team_id: str, task_id: int) -> bool:
             + ("子のブランチは、この worktree へ取り込み済みです。" if merged else "") + "\n"
             + "\n".join(f"- #{i}「{t}」: {s or '（報告なし）'}" for i, t, _b, _c, s, _st in kid_info)
             + ("\n【競合】印を直して git add・コミットまで終えてください: " + ", ".join(dict.fromkeys(conflicts)) if conflicts else "")
+            + ("\n【取り込めなかった子】git の理由を確かめてください: " + " / ".join(failed) if failed else "")
             + "\nつなぎ合わせて全体が動くことを確かめ、同じ 5 行で報告してください。")
     with teams._lock:  # noqa: SLF001
         all_teams = teams._load()  # noqa: SLF001
@@ -415,6 +417,7 @@ def handoff_task(team_id: str, task_id: int, to: object, text: object, title: ob
             team_git.start_conflict_merge(created["cwd"], src_branch)
         except team_git.GitError as exc:
             logger.info("受け渡しで前のブランチを取り込めませんでした: %s", exc)
+            leader_mcp.timeline(team_id, "git", f"#{created['id']} へ前のブランチ {src_branch} を取り込めませんでした: {exc}")
     with teams._lock:  # noqa: SLF001
         all_teams = teams._load()  # noqa: SLF001
         team = teams._find_team(all_teams, team_id)  # noqa: SLF001

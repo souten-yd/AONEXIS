@@ -29,6 +29,8 @@ from app.workflows import external_search as ext
 from app.workflows.nodes import node_web_search
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+# WebSocket は分ける。router には会話の添付の関所（knowledge/chat_space）が付き、Request を取る依存は WebSocket を開けなくする
+socket_router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 OFFLINE_SOURCES = ("rag", "local_code")   # オフライン調査中に Deep Research が使ってよい情報源
@@ -693,7 +695,7 @@ async def _run_build_job(job, req: dict, user_id: int) -> dict:
     return {"status": status, "workflow_id": wf_id, "execution_id": exec_id, "name": name}
 
 
-@router.websocket("/build")
+@socket_router.websocket("/build")
 async def build_workflow_stream(websocket: WebSocket):
     """自然言語の目的からワークフローを自動構築する（サーバー側ジョブ + ストリーム）。
 

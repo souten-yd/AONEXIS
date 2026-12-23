@@ -66,11 +66,12 @@ def test_wol_packet_validation():
         run(node_wol({"mac": "not-a-mac"}, {}))
 
 
-def test_git_subcommand_allowlist():
+def test_git_subcommand_allowlist(monkeypatch, tmp_path):
     from app.workflows.nodes import NodeError, node_git
 
     with pytest.raises(NodeError):
         run(node_git({"subcommand": "config", "args": "--global user.name x"}, {}))
+    monkeypatch.chdir(tmp_path)
     # 許可サブコマンド（リポジトリ外でも exit!=0 で返るがエラーにはならない構造）
     out = run(node_git({"subcommand": "rev-parse", "args": "--is-inside-work-tree"}, {}))
     assert "exit_code" in out

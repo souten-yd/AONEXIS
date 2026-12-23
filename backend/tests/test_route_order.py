@@ -61,7 +61,10 @@ def _routes():
     for router in (opencode, agent_mcp):
         optional.include_router(router, prefix="/api/v1")
     extra = [r for r in _flatten(optional.routes) if not any((m, r.path) in have for m in r.methods)]
-    return _flatten(app.routes) + extra + _sockets(app.routes)
+    # 画面の受け皿（frontend/dist があるときだけ付く）は、本体では設定で付く router よりも後ろ。同じ並びにして見る
+    main = _flatten(app.routes)
+    screens = [r for r in main if r.path == "/{full_path:path}"]
+    return [r for r in main if r not in screens] + extra + _sockets(app.routes) + screens
 
 
 def test_nested_routers_are_checked():
