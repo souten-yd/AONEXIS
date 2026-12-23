@@ -139,6 +139,7 @@ def test_settings_screen_offers_each_family_its_own_choices(mac, monkeypatch):
     assert fields["drafting"]["choices_by"]["map"]["glimmer"] == ["auto", "dflash2", "off"]
     # 画像の部品を取りに行くことを、登録の画面に出す（部品の大きさが分かる系列だけ）
     assert list(fields["vision"]["note_by"]["map"]) == ["glimmer"] and "約 2.1GB" in fields["vision"]["note_by"]["map"]["glimmer"]
+    assert "取得もメモリも約 2.1GB 減ります" in fields["vision"]["note_by"]["map"]["glimmer"]
     catalog = {f["id"]: f["picture_note"] for f in strata_catalog.api_payload()["families"]}
     assert catalog["glimmer"] == fields["vision"]["note_by"]["map"]["glimmer"] and catalog["qwen"] == ""
 
@@ -150,6 +151,13 @@ def test_the_memory_guide_uses_the_catalog_when_it_cannot_calculate(mac):
     cfg = {"family": "glimmer", "model": "gsq-rco-iq3_xxs", "context": "32k", "vision": "on"}
     seen = {vision: strata_memory.estimate({**cfg, "vision": vision}, {}, {})["needed_gb"] for vision in ("on", "off")}
     assert seen == {"on": 16.3, "off": 14.2}
+
+
+def test_the_picture_note_agrees_with_the_memory_guide_on_a_separate_gpu(discrete_gpu):
+    """目的: GPU が別の PC では、目安に画像の部品が入っていない（使わなくても減らない）ので、減るとは書かない。"""
+    note = strata_catalog.picture_note(strata_catalog.get("glimmer"))
+    assert "約 2.1GB" in note and "減ります" not in note and "入っていません" in note
+    assert {strata_catalog.memory_need("glimmer", "gsq-rco-iq3_xxs", vision=v) for v in (True, False)} == {12.6}
 
 
 def test_drafting_comes_back_after_it_was_switched_off(discrete_gpu, store, monkeypatch):
