@@ -27,6 +27,20 @@ from app.resources.telemetry import ResourceTelemetry
 
 logger = logging.getLogger("control_deck.resources")
 
+
+class _Request:
+    """受け入れた要求 1 つ。片付けは別のタスク（文脈の写し）で行うので、終わった印は物の側に持つ。"""
+
+    active = True
+
+
+_own_requests: contextvars.ContextVar[tuple[_Request, ...]] = contextvars.ContextVar("own_llm_requests", default=())
+
+
+def own_requests() -> int:
+    """この流れ自身が受け入れてもらっている要求の数（ほかの答えを待つとき、自分を待たないため）。"""
+    return sum(r.active for r in _own_requests.get())
+
 # GPU を専有する一括の取り込み（begin_exclusive）の持ち主の印。この印を持つ流れ（非同期の文脈）だけは、専有の間も LLM を呼べる
 # （表専用 VLM を自分で載せて使うため）。他の要求は専有が終わるまで待たされ、勝手に載せ直さない。
 EXCLUSIVE_CALLER: contextvars.ContextVar[str] = contextvars.ContextVar("gpu_exclusive_caller", default="")
@@ -258,6 +272,7 @@ class LocalLlmCapacityProvider(ResourceProvider):
             finally:
                 self._held_waiters -= 1
             self._active_requests += 1
+            _own_requests.set((*(r for r in _own_requests.get() if r.active), _Request()))
             self._condition.notify_all()
 
     # ── Add-on への GPU の貸し出し ─────────────────────────────────────
@@ -458,6 +473,8 @@ class LocalLlmCapacityProvider(ResourceProvider):
     async def leave_request(self) -> None:
         async with self._condition:
             self._active_requests = max(0, self._active_requests - 1)
+            if mine := next((r for r in reversed(_own_requests.get()) if r.active), None):
+                mine.active = False
             self._condition.notify_all()
 
 

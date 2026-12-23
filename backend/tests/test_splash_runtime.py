@@ -113,7 +113,7 @@ def test_models_list_load_unload_and_autostart(engine, host, admin_client):
         asyncio.run(provider_adapters.unload_model("splash", ALIAS))
     assert host.state["running"] and splash.model()["registered"] and not splash.model()["controllable"]
     host.state["operable"] = True
-    host.error = "起動しませんでした"
+    host.error, host.state["running"] = "起動しませんでした", False      # 動いている物のロードは何もしない
     with pytest.raises(provider_adapters.ProviderError, match="起動しませんでした"):
         asyncio.run(provider_adapters.load_model("splash", ALIAS))
     with pytest.raises(provider_adapters.ProviderError, match="登録されていません"):
@@ -159,8 +159,9 @@ def test_nothing_is_added_elsewhere(engine, host, monkeypatch, change):
 
 def test_status_reads_only_what_the_screen_needs():
     body = {"ready": True, "maximum_context_tokens": 8, "admission": {"waiting": 2}, "memory_actual": {"current_bytes": 3},
-            "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True}}
-    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4,
+            "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True},
+            "scheduler": {"queued": 1, "prefilling": 1, "decoding": 2, "replans": 9}}
+    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4,
                                          "idle_release_seconds": 600, "released": True}
     assert splash.parse_status({"weights": []})["ready"] is False and splash.parse_status("x") == {}
 
@@ -218,3 +219,76 @@ def test_the_gpu_of_a_mac_is_read_without_extra_tools(monkeypatch):
     for broken in ((1, ""), (0, "junk"), (0, plistlib.dumps([]).decode())):
         monkeypatch.setattr(macos, "_run", lambda *a, _b=broken, **k: _b)
         assert macos.MacPlatform().gpu() is None
+
+
+def test_starting_another_large_model_stops_splash_unless_it_is_answering(engine, host, monkeypatch):
+    """目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中なら断ること。
+    根拠: 32GB の Mac では、Splash と Strata のモデルは同時に載らない。"""
+    from app.models_mgmt import large_model_lifecycle, live_stats, llama
+    from app.platforms import host as machine
+
+    monkeypatch.setattr(machine, "unified_memory", True, raising=False)      # Splash のある機械（どの OS で試験しても同じ）
+    async def nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
+    monkeypatch.setattr(llama, "release_loaded_llms", nothing)
+    with pytest.raises(RuntimeError, match="答えている途中"):        # engine_status の waiting=1
+        asyncio.run(large_model_lifecycle.release_for("strata"))
+    assert host.state["running"]
+
+    async def idle():
+        return {"ready": True, "waiting": 0}
+
+    monkeypatch.setattr(splash, "engine_status", idle)
+    monkeypatch.setattr(live_stats, "snapshot", lambda _port: {**dict.fromkeys(
+        ("busy", "tokens_per_second", "tokens_per_second_single", "prefill_tokens_per_second", "prefilling"), 0), "phase": "idle"})
+    asyncio.run(large_model_lifecycle.release_for("splash"))
+    assert host.state["running"]                                      # 自分のためには止めない
+    asyncio.run(large_model_lifecycle.release_for("strata"))
+    assert not host.state["running"]
+
+
+def test_a_request_brings_splash_back_after_a_swap(engine, host, monkeypatch):
+    """目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。"""
+    from app.models_mgmt import large_model_lifecycle
+
+    freed = []
+
+    async def release(runtime, **_k):
+        freed.append(runtime)
+
+    monkeypatch.setattr(large_model_lifecycle, "release_for", release)
+    assert asyncio.run(splash.ensure_ready(ALIAS)) is False           # 動いている
+    host.state["running"] = False
+    assert asyncio.run(splash.ensure_ready("other")) is False
+    assert asyncio.run(splash.ensure_ready(ALIAS)) is True and host.state["running"] and freed == ["splash"]
+    host.state.update(running=False, operable=False)
+    assert asyncio.run(splash.ensure_ready(ALIAS)) is False and freed == ["splash"]
+
+
+@pytest.mark.parametrize(("available", "stops"), [(1 << 40, []), (1, ["llama.cpp"])])
+def test_a_llama_model_stops_splash_only_when_memory_is_short(engine, host, monkeypatch, tmp_path, available, stops):
+    """目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。"""
+    from app.models_mgmt import large_model_lifecycle
+    from app.platforms import host as machine
+    from app.platforms.base import Memory
+
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x" * 100)
+    freed = []
+
+    async def release(runtime, **_k):
+        freed.append(runtime)
+
+    async def nothing(*_a, **_k):
+        return True
+
+    monkeypatch.setattr(large_model_lifecycle, "release_for", release)
+    monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
+    monkeypatch.setattr(large_model_lifecycle, "_wait_idle_requests", nothing)
+    monkeypatch.setattr(large_model_lifecycle, "_loaded_models", lambda: [])
+    monkeypatch.setattr(machine, "memory", lambda: Memory(total=1 << 40, available=available), raising=False)
+    monkeypatch.setattr(local_llm, "find", lambda _a: {"runtime": "llama.cpp", "loaded": False, "model_path": str(model)})
+    asyncio.run(large_model_lifecycle.prepare_switch("m"))
+    assert freed == stops

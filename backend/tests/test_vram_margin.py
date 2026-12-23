@@ -135,7 +135,7 @@ def test_llama_fit_margin_and_cpu_only(policy, monkeypatch):
         llama._unit_content('margin')
 
 
-@pytest.mark.parametrize('family,key', [('qwen', 'vram-reserve-mib'), ('unsloth', 'vram-reserve-mib'), ('deepseek41', 'reserve-mib')])
+@pytest.mark.parametrize('family,key', [('qwen', 'vram-reserve-mib'), ('unsloth', 'vram-reserve-mib'), ('deepseek41', 'vram-reserve-mib')])
 def test_strata_reserve_flag_for_each_engine(policy, family, key):
     from app.models_mgmt import strata_gateway
 

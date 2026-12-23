@@ -1841,6 +1841,22 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
         return False
     if (await health(alias)).get("ok"):
         return True
+    if str(inst.get("role") or "llm") != "llm":
+        return await _bring_up(alias, inst, timeout_seconds)       # 小さな補助は、大きなモデルの起動の順番に並ばない
+    from app.models_mgmt import model_turn
+
+    try:
+        async with model_turn.starting("llama.cpp", keep=alias) as turn:
+            turn.ready = await _bring_up(alias, inst, timeout_seconds)
+    except model_turn.TurnRefused as exc:
+        logger.warning("%s を起動できませんでした: %s", alias, exc)
+        return False
+    return turn.ready
+
+
+async def _bring_up(alias: str, inst: dict, timeout_seconds: int) -> bool:
+    import asyncio
+
     loop = asyncio.get_running_loop()
     if str(inst.get("role") or "llm") == "llm":
         # LLM を載せる前に、GPU の補助（埋め込み・reranker）を止める（OOM を防ぐ。large_model_lifecycle.release_gpu_helpers）

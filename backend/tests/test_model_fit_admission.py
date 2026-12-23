@@ -149,7 +149,7 @@ def _live_row(**kw):
     return {**base, **kw}
 
 
-def test_strata_disk_verdict_is_not_a_memory_verdict(monkeypatch):
+def test_strata_disk_verdict_is_not_a_memory_verdict(discrete_gpu, monkeypatch):
     """verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。"""
     from app.models_mgmt import strata_catalog, strata_live
 
@@ -169,7 +169,7 @@ def test_strata_disk_verdict_is_not_a_memory_verdict(monkeypatch):
     assert variant["fit_basis"] == "runtime" and variant["disk_short"] is True and variant["need_ram_gib"] == 23.4
 
 
-def test_fallback_table_is_used_only_when_runtime_rows_are_unreadable(monkeypatch):
+def test_fallback_table_is_used_only_when_runtime_rows_are_unreadable(discrete_gpu, monkeypatch):
     from app.models_mgmt import strata_catalog, strata_live
 
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)

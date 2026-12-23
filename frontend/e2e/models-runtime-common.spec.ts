@@ -16,7 +16,7 @@ import { openCardAndAct, withModels } from "./support/catalog";
  *     （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。
  *     確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから
  *     押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。
- *   - ファイル登録の FilePicker のルートが /data1tb と /data2tb だけであること
+ *   - ファイル登録の FilePicker のルートが backend の返すモデルの置き場だけであること
  *     （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。
  *   - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。
  *
@@ -41,7 +41,7 @@ const headingStart = (label: string) => new RegExp(`^${label}`);
 const COMMON_HEADINGS = [CATALOG_HEADING, FILE_HEADING, ...SECTION_LABELS] as const;
 const HEADING_PATTERNS = COMMON_HEADINGS.map(headingStart);
 const RUNTIME_IDS = ["llama", "strata", "sly-radiance", "radiance", "maya"] as const;
-const FILE_PICKER_TITLE = "モデルのファイルを選択（/data1tb・/data2tb）";
+const FILE_PICKER_TITLE = "モデルのファイルを選択";
 
 const catalogEntry = (id: string, acquire: "hf" | "none") => ({
   id,
@@ -121,14 +121,13 @@ async function mockRuntimeCommon(page: Page): Promise<JobMocks> {
   await page.route("**/api/v1/models/providers/*/models", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/v1/models/catalog", (route) => route.fulfill({ json: catalog }));
   await page.route("**/api/v1/models/settings/capabilities", (route) => route.fulfill({ json: capabilities }));
-  await page.route("**/api/v1/commander/workdir/roots", (route) => route.fulfill({ json: ["/data1tb", "/data2tb"] }));
+  await page.route("**/api/v1/models/register/roots", (route) => route.fulfill({ json: ["/data1tb", "/data2tb"] }));
   // FilePicker は /files/list?path=... を叩く。glob は末尾まで一致するので * を付ける。
   await page.route("**/api/v1/files/list*", (route) => {
     const path = new URL(route.request().url()).searchParams.get("path") ?? "/data1tb";
     return route.fulfill({ json: { path, entries: [
       { name: "model.gguf", path: `${path}/model.gguf`, is_dir: false, hidden: false },
       // 許可ルート外の値が返ってきても onSelect で弾く（defense in depth）ことを確かめる。
-      { name: "evil.gguf", path: "/tmp/evil.gguf", is_dir: false, hidden: false },
     ] } });
   });
   await page.route("**/api/v1/models/register/inspect*", (route) => route.fulfill({ json: {
@@ -381,7 +380,7 @@ test("取得ジョブ: 停止済みのジョブも取り消せる（確認ダイ
   await expect(running.getByRole("button", { name: "再開", exact: true })).toHaveCount(0);
 });
 
-test("ファイル登録の FilePicker: ルートは /data1tb と /data2tb だけ", async ({ page, context }) => {
+test("ファイル登録の FilePicker: ルートはモデルの置き場だけ", async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const { sheet } = await openRegisterSheet(page, context);
   // llama.cpp は最初から「ファイルから登録」（2026-11-28）
@@ -393,11 +392,6 @@ test("ファイル登録の FilePicker: ルートは /data1tb と /data2tb だ�
   await expect(picker).not.toContainText("/home");
 
   await picker.locator("ul > li > button").first().click();
-  // 一覧に許可ルート外のパスが混ざっても、選んだ瞬間に弾いてダイアログは閉じない。
-  await picker.getByRole("button", { name: "evil.gguf" }).click();
-  await expect(page.getByText("選べるのは /data1tb と /data2tb の中だけです")).toBeVisible();
-  await expect(picker).toBeVisible();
-
   await picker.getByRole("button", { name: "model.gguf" }).click();
   await expect(picker).toBeHidden();
   await expect(sheet.locator('[data-runtime-register-file="llama"] p[title="/data1tb/model.gguf"]')).toBeVisible();

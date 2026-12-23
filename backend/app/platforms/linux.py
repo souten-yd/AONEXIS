@@ -35,6 +35,9 @@ class LinuxPlatform(HostPlatform):
         except OSError:
             return False
 
+    def supports_strata(self) -> bool:
+        return platform.machine().lower() in ("x86_64", "amd64")
+
     def supports_irodori(self) -> bool:
         try:
             return (platform.machine() == "x86_64"
@@ -129,6 +132,26 @@ class LinuxPlatform(HostPlatform):
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["systemctl", *(["--user"] if user else []), *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, check=False)
+
+    def launch_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
+        # 残ったプロセスは unit の cgroup に入ったまま（RemainAfterExit）なので、left で探さなくてよい
+        self.end_service(name, left)
+        runner = ["systemd-run", "--user", "--quiet", "--collect", "--unit=" + name,
+                  "--property=Type=oneshot", "--property=RemainAfterExit=yes",
+                  f"--property=TimeoutStartSec={timeout}", "--property=TimeoutStopSec=30",
+                  "--property=UMask=0077", f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
+                  *(f"--setenv={key}={value}" for key, value in env.items())]
+        done = subprocess.run([*runner, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout + 35, check=False)
+        return done.returncode, done.stderr
+
+    def service_alive(self, name: str, left: str) -> bool:
+        return self.service("is-active", name, timeout=20).stdout.strip() in ("active", "activating", "deactivating", "reloading")
+
+    def service_owns(self, name: str, left: str, pid: int) -> bool:
+        return any(line.endswith(f"/{name}.service") for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines())
+
+    def end_service(self, name: str, left: str) -> None:
+        self.service("stop", name, timeout=40)
 
     def os_name(self) -> str:
         try:

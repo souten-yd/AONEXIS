@@ -92,7 +92,8 @@ def world(monkeypatch, tmp_path):
         def net_connections(self, kind):
             return [SimpleNamespace(status=sp.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=PORT))]
     monkeypatch.setattr(sp.psutil, 'Process', Process)
-    monkeypatch.setattr(sp, '_cgroup_lines', lambda pid: [f'0::/user.slice/control-deck-strata-{ALIAS}.service'])
+    monkeypatch.setattr(sp, 'host', SimpleNamespace(
+        service_owns=lambda name, left, pid: (name, left) == (f'control-deck-strata-{ALIAS}', f'launch-cd-{ALIAS}')))
     # ファイルの時刻は起動より前
     return SimpleNamespace(target=AITarget(f'http://127.0.0.1:{PORT}/v1', ALIAS, True), model=model, procs=procs,
                            launch=launch, record=record, item=item, old=old, exe=exe, comp=comp)

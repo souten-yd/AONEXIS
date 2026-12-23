@@ -19,14 +19,11 @@ import psutil
 from app.models_mgmt import strata, strata_gateway
 from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable, require_local_target
 from app.models_mgmt.generation_provenance import ConfiguredIdentity, REVISION_KIND, _argument, _digest, _file
+from app.platforms import host
 
 
 _MAX_DIR_FILES = 256
 _SHARD = re.compile(r'(.+)-00001-of-([0-9]{5})(\.gguf)')
-
-
-def _cgroup_lines(pid: int) -> list[str]:
-    return Path(f'/proc/{pid}/cgroup').read_text().splitlines()
 
 
 def _version_key(name: str) -> tuple[int, ...]:
@@ -159,11 +156,11 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None) -> dict[str, 
         raise AITargetUnavailable('Strata configuration changed')
     state_root = strata._home() / '.local/state/strata'
     state = json.loads((state_root / 'runtime' / f'launch-cd-{target.model}.json').read_text())
-    host = psutil.Process(int(state['host_pid']))
-    processes = [host, *host.children(recursive=True)]
-    unit = f'/control-deck-strata-{target.model}.service'
+    owner = psutil.Process(int(state['host_pid']))
+    processes = [owner, *owner.children(recursive=True)]
+    unit, left = strata_gateway._unit_name(target.model), strata_gateway._host_name(target.model)
     for process in processes:
-        if process.uids().real != os.getuid() or not any(line.endswith(unit) for line in _cgroup_lines(process.pid)):
+        if process.uids().real != os.getuid() or not host.service_owns(unit, left, process.pid):
             raise AITargetUnavailable('Strata process is outside its managed unit')
     servers = [p for p in processes if '-m' in p.cmdline() and _argument(p.cmdline(), '-m') == 'serve.server']
     files = dict(current.files)
@@ -198,7 +195,7 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None) -> dict[str, 
             raise AITargetUnavailable('Strata engine model or settings changed')
     if any(max(metadata[-2:]) > int(engine.create_time() * 1_000_000_000) for metadata in files.values()):
         raise AITargetUnavailable('Strata model files changed after engine startup')
-    identities = [(p.pid, p.create_time(), p.cmdline()) for p in (host, server, engine)]
+    identities = [(p.pid, p.create_time(), p.cmdline()) for p in (owner, server, engine)]
     if configured(target) != current or any(psutil.Process(pid).create_time() != started for pid, started, _ in identities):
         raise AITargetUnavailable('Strata identity changed during inspection')
     return {'execution_policy': 'local_only', 'revision_kind': REVISION_KIND,

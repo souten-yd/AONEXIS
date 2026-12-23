@@ -173,7 +173,7 @@ export function ThinkingDefaults({ effort, budget, onChange, allowOff = false, d
     <label className="block text-xs">思考の深さ（既定）
       <select aria-label="思考の深さ" value={effort} disabled={disabled}
         onChange={(e) => onChange(e.target.value, budget)} className={field}>
-        <option value="">モデルの既定（xhigh・最も深い）</option>
+        <option value="">モデルの既定</option>
         <option value="medium">medium（必要なだけ考える）</option>
         <option value="low">low（短く考える・速い）</option>
         <option value="xhigh">xhigh（慎重に検証する）</option>

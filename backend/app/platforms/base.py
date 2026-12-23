@@ -49,6 +49,14 @@ class HostPlatform:
     def supports_irodori(self) -> bool:
         return False
 
+    def supports_strata(self) -> bool:
+        """Strata（LLM のランタイム）の配布物がこの機械で動くか。動く条件はここだけに書く。"""
+        return False
+
+    def os_major(self) -> int:
+        """OS の大きい方の版（macOS 27.3 なら 27）。版で機能が分かれない OS では 0。"""
+        return 0
+
     has_login_services = False       # ログインと一緒に起動する常駐（login_service*）を扱えるか
     gpu_api = ""                     # OS が決まれば決まる GPU の使い方（macOS の Metal）。Linux は機械ごとに調べる
     ram_dir: Path | None = None      # 中身が RAM に載る置き場所。無い OS では None（SSD へ代わりに書かない）
@@ -195,6 +203,22 @@ class HostPlatform:
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         """常駐の操作（引数は systemctl と同じ。user=False は機械全体の常駐）。管理の仕組みが無ければ失敗の結果を返し、例外にしない。"""
         return subprocess.CompletedProcess(["service", *args], 1, "", f"{self.name} では常駐の操作に未対応です")
+
+    def launch_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
+        """argv を 1 回動かして終わりを待ち、argv が切り離して残したプロセスを name の常駐として本体から独立に生かす。
+        left は残るプロセスの引数にだけある語。出力は log に足す。(終了コード, 起動の仕組みからの理由)。"""
+        return 1, f"{self.name} では常駐の操作に未対応です"
+
+    def service_alive(self, name: str, left: str) -> bool:
+        """launch_service で始めたものが残っているか（起動中・停止中を含む）。"""
+        return False
+
+    def service_owns(self, name: str, left: str, pid: int) -> bool:
+        """pid が launch_service で始めた name の中のプロセスか。"""
+        return False
+
+    def end_service(self, name: str, left: str) -> None:
+        """launch_service で始めたものを、起動の途中でも残ったプロセスごと止める。"""
 
     # ---- 管理と情報（System・Files・電源・診断） ----
     has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か

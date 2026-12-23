@@ -13,6 +13,8 @@ import pytest
 
 from app.models_mgmt import strata, strata_gateway
 
+pytestmark = pytest.mark.usefixtures("discrete_gpu")
+
 
 def _managed(monkeypatch, tmp_path):
     from app.models_mgmt import large_model_lifecycle, runtime_policy
@@ -392,7 +394,7 @@ def test_inkling_2_mini_keeps_thinking_but_not_qwen_only_arguments(monkeypatch, 
     assert row["reasoning_effort"] == "low" and row["thinking_budget"] == 2048
     with pytest.raises(strata_gateway.StrataGatewayError, match="Qwen系"):
         strata_gateway.save_instance("ink-kv", family="inkling-2-mini", model="sq-20", port=8120, kv_resident=32768)
-    with pytest.raises(strata_gateway.StrataGatewayError, match="DSpark"):
+    with pytest.raises(strata_gateway.StrataGatewayError, match="投機デコード"):
         strata_gateway.save_instance("ink-mtp", family="inkling-2-mini", model="sq-20", port=8120, drafting="mtp")
 
     settings = strata_gateway.launch_engine_settings({"family": "inkling-2-mini", "kv_resident": 32768})
@@ -469,3 +471,27 @@ def test_start_records_stage_timings_and_launch_log_lines(monkeypatch, tmp_path)
     assert len(rows) == 1 and rows[0]["ok"] and rows[0]["alias"] == "qwen"
     assert {"prepare", "launch", "verify", "finish"} <= set(rows[0]["stages"])
     assert [line[1] for line in rows[0]["log_lines"]] == ["memory guard: waiting", "loading weights"]
+
+
+def test_linux_start_and_stop_keep_the_same_systemd_unit(monkeypatch, tmp_path):
+    """目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。"""
+    from app.platforms.linux import LinuxPlatform, subprocess as linux_subprocess
+
+    _managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(strata, "_root", lambda: tmp_path)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "inactive\n", "")
+
+    monkeypatch.setattr(linux_subprocess, "run", run)
+    assert isinstance(strata_gateway.host, LinuxPlatform)
+    done = strata_gateway._run(["launch", "--save-preset", "cd-qwen", "--no-tui"], timeout=420)
+    stop, start = calls
+    assert done.returncode == 0 and stop == ["systemctl", "--user", "stop", "control-deck-strata-qwen"]
+    assert start[:5] == ["systemd-run", "--user", "--quiet", "--collect", "--unit=control-deck-strata-qwen"]
+    assert {"--property=Type=oneshot", "--property=RemainAfterExit=yes", "--property=TimeoutStartSec=420", "--property=TimeoutStopSec=30",
+            "--property=UMask=0077", "--setenv=PYTHONUNBUFFERED=1", f"--setenv=HOME={tmp_path / 'home'}"} <= set(start)
+    assert start[-5:] == [str(strata.binary_path()), "launch", "--save-preset", "cd-qwen", "--no-tui"]
+    assert strata_gateway._unit_active("qwen") is False and calls[-1] == ["systemctl", "--user", "is-active", "control-deck-strata-qwen"]

@@ -149,7 +149,8 @@ export function RuntimeSettings({
       ? <span className="mt-1 block text-[11px] text-zinc-500">ファイルの上限 {limit.toLocaleString()} トークンまで</span>
       : null;
     const label = <span className="mb-1 block text-xs font-medium text-zinc-500">{field.label}</span>;
-    const hint = field.note ? <span className="mt-1 block text-[11px] text-zinc-500">{field.note}</span> : null;
+    const note = field.note_by?.map[String(form[field.note_by.field])] ?? field.note;
+    const hint = note ? <span className="mt-1 block text-[11px] text-zinc-500">{note}</span> : null;
 
     // 別名はファイル名から自動で入るが、登録の必須欄なので通常モードでも直せるようにする
     // （細かい設定ではなく名前そのもの。エキスパートに隠すと登録が行き詰まる）。
