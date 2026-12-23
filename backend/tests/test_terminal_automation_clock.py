@@ -22,6 +22,7 @@ NOW = datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def schedule(admin_client, monkeypatch):
     started: list[int] = []
+    monkeypatch.setattr(host, "unit_timers", False, raising=False)      # 時計を使う OS として試す（Linux で本物の timer を登録しない）
     monkeypatch.setattr(automation_worker, "trigger_schedule", lambda i: started.append(i))
     made: list[int] = []
 

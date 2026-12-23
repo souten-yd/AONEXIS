@@ -11,7 +11,7 @@ import subprocess
 from datetime import timezone
 from pathlib import Path
 
-from app.applications.systemd import _escape_exec_arg
+from app.applications.systemd import _escape_exec_arg, user_unit_dir
 from app.config import REPO_ROOT
 from app.models import TerminalAutomationSchedule, TerminalCommandRun
 from app.platforms import host
@@ -30,9 +30,7 @@ def _venv_python() -> Path:
 
 
 def _unit_dir() -> Path:
-    root = (Path.home() / ".config" / "systemd" / "user").resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return user_unit_dir().resolve()
 
 
 def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:

@@ -327,14 +327,16 @@ def web_preview_ready(row: ProjectRun) -> bool:
     return False
 
 
-_finalize_lock = threading.Lock()
+_finalize_locks: dict[int, threading.Lock] = {}
 
 
 def _finalize_artifacts(db: Session, row: ProjectRun) -> None:
     """成果物を記録して確定する。画面の読み取りと見張りが同じ終わりを同時に見つけても、2 重に記録しない。"""
-    with _finalize_lock:
+    run_id = row.id
+    with _finalize_locks.setdefault(run_id, threading.Lock()):      # 大きい成果物の計算で、ほかの実行を待たせない
         _record_artifacts(db, row)
         db.commit()
+    _finalize_locks.pop(run_id, None)
 
 
 def _record_artifacts(db: Session, row: ProjectRun) -> None:

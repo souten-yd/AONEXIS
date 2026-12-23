@@ -23,8 +23,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.platforms import host
-
 DEFAULT_WIDTHS = (320, 390, 768, 1280)
 DEFAULT_DARK_WIDTHS = (1280, 390)
 VIEWPORT_HEIGHT = 800
@@ -630,6 +628,7 @@ def _site_mounts() -> list[tuple[Path, Path]]:
 def box_argv(pod: str, out_dir: Path, work: Path, name: str = "") -> list[str]:
     """pod の中で検査の実行器を 1 回だけ動かす podman の引数。書けるのは画面写真の置き場と作業用の場所だけ。"""
     from app.maintenance import sandbox
+    from app.platforms import host       # 先頭には書かない（箱の中では app が無い）
 
     return sandbox.container_argv(
         [host.box_python, BOX_SCRIPT, f"{BOX_WORK}/spec.json"],
@@ -643,6 +642,8 @@ def box_argv(pod: str, out_dir: Path, work: Path, name: str = "") -> list[str]:
 async def run_in_pod(arguments: dict[str, Any], out_dir: Path, *, pod: str, blocked_ports: set[int]) -> dict[str, Any]:
     """箱（pod）の中で検査を実行し、run と同じ形の結果を返す。URL・幅の検査はホストでも行い、実行器の中でもやり直す。"""
     import tempfile
+
+    from app.platforms import host
 
     planned = plan(arguments, blocked_ports)
     if not host.box_browser:

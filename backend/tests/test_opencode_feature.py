@@ -187,11 +187,10 @@ def test_opencode_provider_builds_array_argv_and_parses_json(monkeypatch, tmp_pa
     assert not list((tmp_path / "data" / "integrations" / "opencode").glob("runtime-config-*.json"))
 
 
-def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_path):
+def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_path, linux_host):
     from app.features import registry
     from app.integrations.opencode import provider as op
     from app.jobs.service import Job
-    from app.platforms import host
 
     project = tmp_path / "project"
     project.mkdir()
@@ -199,6 +198,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
     binary.write_text("x", encoding="utf-8")
     binary.chmod(0o755)
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(op, "isolation_mode", lambda: "host")      # 箱（本物の podman）は起こさない。見るのは取り消したときの停止の指示だけ
     monkeypatch.setattr(registry, "is_enabled", lambda feature_id: True)
     monkeypatch.setattr(registry, "executable", lambda feature_id: binary)
     monkeypatch.setattr(op.files, "resolve", lambda path: project.resolve())
@@ -226,7 +226,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
         task = asyncio.create_task(op.provider.run(
             job, operation="analyze", project_path=str(project), instruction="wait",
         ))
-        while not calls:
+        while not calls and not task.done():
             await asyncio.sleep(0)
         task.cancel()
         try:
@@ -235,7 +235,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
             pass
 
     asyncio.run(scenario())
-    assert calls[1] == (host.tool("systemctl"), "--user", "stop", "cdfeature-opencode-cancel-job-1.service")
+    assert calls[1] == ("/usr/bin/systemctl", "--user", "stop", "cdfeature-opencode-cancel-job-1.service")
     integration = tmp_path / "data" / "integrations" / "opencode"
     assert not list(integration.glob("prompt-*.txt"))
     assert not list(integration.glob("runtime-config-*.json"))
