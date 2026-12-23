@@ -743,7 +743,7 @@ def ensure_gateway(box: Sandbox) -> None:
             "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
             "--property=ProtectHome=read-only", "--property=MemoryMax=512M", "--property=TasksMax=64",
             "--property=UMask=0077", f"--property=EnvironmentFile={env_file}",
-            "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
+            *host.unit_binds(box.gateway_port), "--setenv=PYTHONDONTWRITEBYTECODE=1", *command]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
     if result.returncode != 0:
         raise SandboxError(f"ゲートウェイの中継を起こせませんでした: {(result.stderr or result.stdout).strip()[:300]}")

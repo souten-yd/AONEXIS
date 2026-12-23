@@ -33,6 +33,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.sandbox_gateway")
 
 API = "/api/v1/llm/v1"
@@ -295,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ops-read-only", action="store_true", help="--allow-ops のうち、状態を読む道具だけ通す（操作の道具は通さない）")
     args = parser.parse_args(argv)
     mcp_token = os.environ.get(MCP_TOKEN_ENV, "")
+    host.forget_env(MCP_TOKEN_ENV)
     upstream = args.upstream
     if not upstream:
         from app.config import get_config

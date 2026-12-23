@@ -13,6 +13,7 @@ import json
 import os
 import signal
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from app.platforms import host, mac_tool, seatbelt
+from app.platforms import host, mac_supervisor, mac_tool, seatbelt
 from app.platforms.linux import LinuxPlatform
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin" or not seatbelt.usable(), reason="sandbox-exec は macOS だけ")
@@ -46,6 +47,8 @@ t("launchctl", lambda: open("/bin/launchctl", "rb").read(1))
 def box(tmp_path):
     """道具（podman・systemd-run など）を呼ぶ関数。終わったら、残った箱を全部止める。"""
     state = Path(os.path.realpath(tmp_path)) / "state"
+    state.mkdir()
+    (state / mac_tool.OWN_PORTS).write_text("")
 
     def call(tool: str, *args: str, **kwargs):
         return subprocess.run([sys.executable, "-I", mac_tool.__file__, str(state), tool, *args],
@@ -164,9 +167,11 @@ def test_a_unit_started_from_a_thread_that_blocks_signals_can_be_stopped(box):
     assert box("systemctl", "--user", "is-active", "held.service").stdout.strip() != "active"
 
 
+@mac_only
 @pytest.mark.parametrize("args", [
     ("systemd-run", "--user", "--property=PrivateNetwork=yes", "/bin/echo"), ("systemd-run", "--user", "--scope", "/bin/echo"),
     ("podman", "run", "--privileged", "--rootfs", "/x", "/bin/echo"), ("podman", "run", "--device", "/dev/x", "--rootfs", "/x", "/bin/echo"),
+    ("systemd-run", "--user", "--unit=x", "--property=ProtectHome=read-only", "/bin/echo"),
     ("podman", "run", "--network", "bridge", "--rootfs", "/x", "/bin/echo"), ("podman", "build", "."), ("systemctl", "--user", "enable", "x"),
 ])
 def test_unknown_requests_are_refused_instead_of_ignored(tmp_path, args):
@@ -187,7 +192,7 @@ def test_linux_answers_are_unchanged(tmp_path, monkeypatch):
     linux = LinuxPlatform()
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     assert [linux.tool(n) for n in ("systemd-run", "systemctl", "podman")] == ["/usr/bin/systemd-run", "/usr/bin/systemctl", "/usr/bin/podman"]
-    assert linux.unit_hides(["/a"], keep=None) == [] and linux.tree_cpu_seconds(1) is None
+    assert linux.unit_hides(["/a"], keep=None) == linux.unit_binds(1) == [] and linux.forget_env("HOME") is None and linux.tree_cpu_seconds(1) is None
     assert (linux.shared_loopback, linux.unit_timers, linux.data_disks, linux.box_browser, linux.needs_box) == (False, True, True, True, False)
     assert (linux.box_python, linux.binary_target) == ("/usr/bin/python3", "Linux x86-64")
     assert linux.repo_python(tmp_path) == tmp_path / ".venv" / "bin" / "python"
@@ -300,3 +305,207 @@ def test_without_a_box_the_mac_refuses_instead_of_running_unguarded(tmp_path, mo
         provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)
     monkeypatch.setattr(host, "needs_box", False, raising=False)
     assert provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)[0] == ["opencode2"]
+
+
+BINDS = """
+import socket, sys
+def t(name, port, *places, kind=socket.SOCK_STREAM):
+    for place in places or ("127.0.0.1", "::1"):
+        with socket.socket(socket.AF_INET6 if ":" in place else socket.AF_INET, kind) as s:
+            try: s.bind((place, port)); print(name, "ok")
+            except PermissionError: print(name, "denied")
+            except OSError as e: print(name, e.strerror)
+"""
+
+
+def _free() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@mac_only
+@pytest.mark.parametrize("kind", ["box", "host-network box", "unit"])
+def test_a_box_cannot_take_a_port_aonexis_uses(box, places, tmp_path, kind):
+    """AONEXIS が使う番号（本体・ランタイム・中継。ここでは偽の番号）は、IPv4・IPv6・全部の口・UDP のどれでも先に取れない。空き番号とほかの番号は使える。
+
+    根拠: 2026-12-23 の評価。箱の 127.0.0.1 は Mac と同じなので、止まっている間の本体の番号や、127.0.0.1 だけで待つ番号の ::1 側を取れた。"""
+    work, _outside = places
+    own, other = _free(), _free()
+    (tmp_path / "state" / mac_tool.OWN_PORTS).write_text(f"{own}\n")
+    code = BINDS + f"""
+t("own", {own}, "127.0.0.1", "::1", "0.0.0.0", "::"); t("own", {own}, kind=socket.SOCK_DGRAM); t("other", {other}); t("any", 0); t("range", 20005)
+"""
+    if kind == "unit":
+        done = box("systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect", "--unit=t", "--property=ProtectSystem=strict", sys.executable, "-c", code)
+    else:
+        done = box("podman", "run", "--rm", "--network", "none" if kind == "box" else "host", "-v", f"{work}:{work}:rw", "-w", str(work), "--rootfs", "/x",
+                   sys.executable, "-c", code)
+    seen = {(name, result) for name, _, result in (line.partition(" ") for line in done.stdout.splitlines())}
+    assert {("own", "denied"), ("other", "ok"), ("any", "ok")} <= seen, done.stderr
+    assert not {("own", "ok"), ("other", "denied"), ("any", "denied")} & seen
+    if kind != "box":                # 自分へ割り当てられた分に当たることがあるのは box だけ
+        assert ("range", "denied") in seen
+
+
+@mac_only
+def test_only_the_owner_can_wait_on_its_ports(box, places, tmp_path):
+    """公開した番号・割り当てられた番号は、その箱だけが使える。中継は、自分の番号を名指しされたときだけ待てる。"""
+    work, _outside = places
+    relay, serve = _free(), _free()
+    (tmp_path / "state" / mac_tool.OWN_PORTS).write_text(f"{relay} {serve}")
+    base = ("-v", f"{work}:{work}:rw", "-w", str(work), "--rootfs", "/x", sys.executable, "-c")
+    assert box("podman", "pod", "create", "--name", "p", "--network", f"pasta:-T,{relay}", "-p", f"127.0.0.1:{serve}:{serve}").returncode == 0
+    code = BINDS + f"import os\nt('relay', {relay}); t('serve', {serve}); t('mine', int(os.environ['PORT']))\nprint('port', os.environ['PORT'])"
+    first = box("podman", "run", "--rm", "--pod", "p", *base, code).stdout.splitlines()
+    assert set(first[:-1]) == {"relay denied", "serve ok", "mine ok"}
+    second = box("podman", "run", "--rm", "--network", "none", *base, BINDS + f"t('theirs', {first[-1].split()[1]})")
+    assert set(second.stdout.splitlines()) == {"theirs denied"}, second.stderr
+    unit = box("systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect", "--unit=t", "--property=ProtectSystem=strict",
+               f"--property=SocketBindAllow=tcp:{relay}", sys.executable, "-c", BINDS + f"t('relay', {relay}); t('serve', {serve})")
+    assert set(unit.stdout.splitlines()) == {"relay ok", "serve denied"}, unit.stderr
+
+
+@mac_only
+def test_a_box_is_refused_when_the_port_list_is_missing(box, tmp_path):
+    (tmp_path / "state" / mac_tool.OWN_PORTS).unlink()
+    done = box("podman", "run", "--rm", "--network", "none", "--rootfs", "/x", "/bin/echo", "ran")
+    assert done.returncode != 0 and "番号の一覧" in done.stderr and "ran" not in done.stdout
+
+
+def test_the_port_list_covers_the_server_and_registered_apps(admin_client, monkeypatch):
+    """一覧は、設定・登録から作る。登録した番号が増えれば入る。"""
+    from app.config import get_config
+    from app.database import SessionLocal
+    from app.maintenance import cli_box, own_ports
+    from app.models import ManagedApplication
+    from app.models_mgmt import local_llm, nodes
+
+    monkeypatch.setattr(local_llm, "endpoint_ports", lambda: {28081})
+    monkeypatch.setattr(nodes, "list_nodes", lambda: [{"base_url": "http://127.0.0.1:28082/v1"}, {"base_url": "http://192.0.2.1:28083/v1"}])
+    with SessionLocal() as db:
+        row = ManagedApplication(name="own-ports", application_type="web", web_port=28084)
+        db.add(row)
+        db.commit()
+        try:
+            found = own_ports.own_ports()
+        finally:
+            db.delete(row)
+            db.commit()
+    assert {get_config().server.port, 28081, 28082, 28084, 8888, cli_box.ASSISTANT_PORT_BASE} <= found and 28083 not in found
+
+
+ARGUMENTS = """
+import ctypes, sys
+size, text = ctypes.c_size_t(1 << 20), ctypes.create_string_buffer(1 << 20)
+ctypes.CDLL(None).sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, text, ctypes.byref(size), None, 0)
+sys.stdout.buffer.write(text.raw[:size.value])
+"""
+
+
+def _shown(pid: int) -> str:
+    """ほかのプロセスから見える、引数と環境変数。"""
+    return subprocess.run([sys.executable, "-c", ARGUMENTS, str(pid)], capture_output=True, timeout=20, check=True).stdout.decode("utf-8", "replace")
+
+
+@mac_only
+def test_the_supervisor_does_not_expose_the_keys_it_hands_over(box, places, tmp_path):
+    """箱へ渡す鍵と、頼んだ側から引き継いだ鍵を、見守りの引数・環境変数に残さない。
+
+    根拠: 2026-12-23 の評価。macOS では、同じ利用者のプロセスの引数と環境変数を、箱の中からも読める。"""
+    work, _outside = places
+    (tmp_path / "key.env").write_text("FILE_KEY=secret-file\n")
+    run = ("podman", "run", "--rm", "--network", "none", "--name", "k", "-v", f"{work}:{work}:rw", "-w", str(work), "-e", "ARG_KEY=secret-arg",
+           "--env-file", str(tmp_path / "key.env"))
+    tail = ("--rootfs", "/x", "/bin/sh", "-c", "echo $FILE_KEY $ARG_KEY > got; exec sleep 60")
+    outer = {**os.environ, "OUTER_KEY": "secret-outer"}
+    state = tmp_path / "state" / "k.json"
+
+    def look() -> str:
+        for _ in range(100):
+            if (work / "got").is_file() and (work / "got").read_text().strip() and state.is_file():
+                break
+            time.sleep(0.1)
+        assert (work / "got").read_text() == "secret-file secret-arg\n"          # 箱の中の処理には届く
+        text = _shown(json.loads(state.read_text())["supervisor"][0])
+        (work / "got").unlink()
+        return text
+
+    front = subprocess.Popen([sys.executable, "-I", mac_tool.__file__, str(tmp_path / "state"), *run, *tail], env=outer)
+    try:
+        seen = look()
+        assert "mac_tool" in seen and "secret-" not in seen
+    finally:
+        box("podman", "rm", "-f", "k")
+        front.wait(20)
+    assert box(*run, "-d", *tail, env=outer).returncode == 0
+    seen = look()
+    assert "mac_tool" in seen and "secret-" not in seen
+
+
+@mac_only
+def test_a_relay_forgets_its_key_after_reading_it():
+    """中継は、読み終えた鍵の環境変数を消す（自分では読め、ほかからは見えない）。"""
+    code = "import os,sys\nfrom app.platforms import host\nk = os.environ['RELAY_KEY']\nhost.forget_env('RELAY_KEY')\nprint(k, flush=True)\nsys.stdin.read()"
+    process = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=Path(__file__).parents[1],
+                               env={**os.environ, "RELAY_KEY": "secret-relay", "KEPT": "still-here"})
+    try:
+        assert process.stdout.readline() == "secret-relay\n"
+        seen = _shown(process.pid)
+        assert "secret-relay" not in seen and "still-here" in seen
+    finally:
+        process.communicate(timeout=20)
+
+
+@mac_only
+def test_an_open_udp_port_is_closed_but_lookups_are_not(box, places):
+    """外からも届く UDP の待ち受けは止める。DNS の問い合わせのような、番号を OS に任せた UDP では止めない。"""
+    work, _outside = places
+    code = """
+import socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+time.sleep(4)
+print("alive")
+"""
+    run = ("podman", "run", "--rm", "--network", "none", "-v", f"{work}:{work}:rw", "-w", str(work), "--rootfs", "/x", sys.executable, "-c", code)
+    lookup, waiting = box(*run, "0"), box(*run, "28777")
+    assert lookup.stdout == "alive\n", lookup.stderr
+    assert waiting.stdout == "" and "28777" in waiting.stderr
+
+
+@mac_only
+def test_an_idle_box_only_looks_at_new_processes(tmp_path, monkeypatch):
+    """見守りの負荷: 何も起きていなければ、機械の全部のプロセスを毎回は調べない。片付けのときは全部を調べる。"""
+    store = mac_supervisor.Store(tmp_path / "s")
+    supervisor = mac_supervisor.Supervisor(store, {"name": "a", "boxes": ["a"]}, foreground=True)
+    supervisor.child = subprocess.Popen(["/bin/sleep", "30"])
+    asked: list[int] = []
+    monkeypatch.setattr(seatbelt, "members", lambda name, pids=None: asked.append(len(pids)) or [])
+    try:
+        supervisor._tracked()
+        supervisor._tracked(full=False)
+        supervisor._tracked()
+    finally:
+        supervisor.child.kill()
+        supervisor.child.wait()
+    assert asked[0] > 50 and asked[1] < asked[0] / 4 and asked[2] > 50
+
+
+@mac_only
+def test_the_chat_server_box_may_wait_on_its_own_port(tmp_path, monkeypatch):
+    """OpenCode の会話サーバーの番号は「AONEXIS が使う番号」なので、その箱にだけ名指しで許す（中継の pod を使わないとき）。"""
+    from app.integrations.opencode import provider
+    from app.maintenance import sandbox
+
+    for name in ("project", "config"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(host, "tool", lambda name: f"/tools/{name}")
+    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
+    monkeypatch.setattr(provider, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(sandbox, "_data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(provider.Path, "home", lambda: tmp_path / "home")
+    argv, _env = provider._launch("v2", ["opencode2", "serve", "--port", "18345"], tmp_path / "project", tmp_path / "config", interactive=False)
+    assert argv[argv.index("-p") + 1] == "127.0.0.1:18345:18345"
+    monkeypatch.setattr(host, "shared_loopback", False)
+    assert "-p" not in provider._launch("v2", ["opencode2", "serve", "--port", "18345"], tmp_path / "project", tmp_path / "config", interactive=False)[0]

@@ -317,6 +317,13 @@ class HostPlatform:
         """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
         return shutil.which(name)
 
+    def unit_binds(self, port: int) -> list[str]:
+        """AONEXIS の番号で待つ一時の実行（中継・関所）に足す systemd-run の引数。箱の 127.0.0.1 がこの機械と同じ OS だけ。"""
+        return []
+
+    def forget_env(self, *names: str) -> None:
+        """読み終えた鍵の環境変数を、ほかのプロセスから読める場所から消す。読めない OS では何もしない。"""
+
     def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
         """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。"""
         return []

@@ -1722,6 +1722,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
         box_env.update(usb_plan["env"])
         usb.attach_notes(config, usb_plan["notes"])
     pod = ""
+    ports = [int(command[command.index("--port") + 1])] if host.shared_loopback and "serve" in command and "--port" in command else []
     link = _BOX_LINKS.get(str(config))
     if link is not None and (not interactive or link.github):
         # ControlDeck の口は箱の外の中継だけ（pod の pasta で、ホストへは中継のポート 1 つしか届かない）。
@@ -1751,7 +1752,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
                                   binds=[(project_tmp_dir(project), Path("/tmp")), *(usb_plan["binds"] if usb_plan else [])],
-                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [])
+                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [],
+                                  ports=[] if pod else ports)        # pod の公開は pod の側で指定済み
     return argv, {}
 
 
