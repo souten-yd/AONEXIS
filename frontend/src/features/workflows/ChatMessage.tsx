@@ -523,13 +523,16 @@ export function MessageBubble({
                 <span>発見 {msg.research.sources_discovered} 件</span>
                 <span>採用 {msg.research.sources_selected} 件</span>
                 {msg.research.repositories_inspected > 0 && <span>GitHub {msg.research.repositories_inspected} repo</span>}
-                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.coverage_score}%</span>}
+                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.failed ? "評価できず" : `${msg.research.coverage.coverage_score}%`}</span>}
                 {msg.research.citation_metrics?.citation_coverage !== undefined && <span>引用段落 {Math.round(msg.research.citation_metrics.citation_coverage * 100)}%</span>}
                 {msg.research.citation_metrics?.section_count !== undefined && <span>完結章 {msg.research.citation_metrics.completed_sections}/{msg.research.citation_metrics.section_count}</span>}
                 {msg.research.context_profile?.requested_tokens && (
                   <span>CTX {Math.round(msg.research.context_profile.requested_tokens / 1024)}K {msg.research.context_profile.applied ? "適用" : "未適用"}</span>
                 )}
               </div>
+            )}
+            {(msg.research?.citation_metrics?.missing_sections?.length ?? 0) > 0 && (
+              <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">書けなかった章: {msg.research!.citation_metrics!.missing_sections!.map((m) => `${m.title}（${m.reason}）`).join("、")}</p>
             )}
             {(msg.research?.citation_metrics?.possibly_truncated_sections?.length ?? 0) > 0 && (
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">未完結の可能性: {msg.research!.citation_metrics!.possibly_truncated_sections!.join("、")}</p>

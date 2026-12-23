@@ -51,7 +51,7 @@ def _run(writing_mode, query):
         if name == "deep_research_plan":
             return json.dumps({"objective": "o", "sub_questions": ["a", "b"], "search_queries": ["q1", "q2"], "evaluation_criteria": [], "source_types": ["web"]})
         if name == "deep_research_assessment":
-            return json.dumps({"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []})
+            return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
         prompts.append(messages[-1]["content"])
         return "## 章\n\n本文である。[1][2]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
 

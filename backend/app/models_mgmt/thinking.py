@@ -9,6 +9,8 @@ think は「共通設定で全モデルを一律に縛るもの」ではなく *
 """
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 
 # auto: モデル/チャットテンプレートの既定に任せる（何も送らない）
@@ -105,24 +107,112 @@ def effective_budget(spec_value: ThinkSpec) -> int:
     return THINK_LEVEL_BUDGETS.get(spec_value.mode, -1)
 
 
+# 思考を切れない相手に本文を書かせるとき、答えの枠とは別に足す分。OpenRouter の DeepSeek は思考に 2,500〜4,000 トークンを使い、
+# 4,000 の枠でも 8 件中 1 件が空になった（2026-12-18・19 の実測。research_verify.JUDGE_TOKENS と同じ根拠）。上限なので、使わなければ費用も時間も増えない
+FORCED_THINK_TOKENS = 8_000
+# 出力の上限が分からない相手へ、思考の分を足すときの天井（元の枠がこれより大きければ、元の枠のまま足さない）
+UNKNOWN_OUTPUT_TOKENS = 8_192
+
+_THINK_HEAD = re.compile(r"\A(?:\s*<think>.*?</think>)+", re.S)
+_THINK_OPEN = re.compile(r"\A\s*<think>.*\Z", re.S)
+_THINK_TAIL = re.compile(r"\A((?:(?!<think>).)*?)^[ \t]*</think>[ \t]*\n\s*(?=#{1,6}[ \t])", re.S | re.M)
+
+
+def strip_thinking(text: str, *, json_reply: bool = False) -> str:
+    """返事の先頭の思考（<think>…</think>・閉じないまま終わったもの）を除く。本文・コード・JSON の文字列に出てくる印は、説明として残す。
+    始まりの印が欠けた思考は、</think> だけの行の直後に見出しが続くときだけ、その前を除く（本文が印に触れただけで前半を消さない）。
+    json_reply=True は、まず読んでみて、読めなければ思考を除く。"""
+    if "think>" not in text:
+        return text
+    if json_reply:
+        for part in (text, text.rpartition("</think>")[2]):
+            try:
+                json.loads(part)
+                return part
+            except ValueError:
+                continue
+    out = _THINK_OPEN.sub("", _THINK_HEAD.sub("", text))
+    tail = _THINK_TAIL.match(out)
+    if tail and len(re.findall(r"(?m)^[ \t]*(?:```|~~~)", tail.group(1))) % 2 == 0:      # コードの囲みの中の印ではない
+        out = out[tail.end():]
+    return out
+
+
+def _is_lan(host: str | None) -> bool:
+    """LAN の私設アドレスか、LAN の中だけの名前（.local など・点の無い名前）。名前は引かない。"""
+    import ipaddress
+
+    try:
+        return not ipaddress.ip_address(host or "").is_global
+    except ValueError:
+        return bool(host) and ("." not in host or host.endswith((".local", ".lan", ".home.arpa", ".internal")))
+
+
+def template_arguments_ok(base_url: str, model: str) -> bool:
+    """chat_template_kwargs（思考の入／切）を送ってよい相手か。この PC・自分のゲートウェイ・登録したノード・LAN の中のランタイム。
+    クラウド（cloud:）と登録の無い外部の URL は、知らない引数を 400 で断ることがあるので送らない（2026-12-23 の評価の指摘）。
+    LAN の相手が断ったときは、送る側（runtime_provider）が外して 1 回だけやり直す。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import gateway, nodes
+
+    if str(model or "").startswith("cloud:"):
+        return False
+    try:
+        host = urlsplit(base_url if "://" in base_url else f"http://{base_url}").hostname
+        return host in ("127.0.0.1", "localhost", "::1") or _is_lan(host) or gateway.is_own_gateway(base_url) or nodes.node_for_url(base_url) is not None
+    except Exception:  # noqa: BLE001 - 調べられない宛先には送らない（送らなくても返事は来る）
+        return False
+
+
+def room_with_thinking(model: str, max_tokens: int, allowance: int) -> int:
+    """思考の分を足した max_tokens。分かっている出力の上限は超えない。上限が分からない相手には UNKNOWN_OUTPUT_TOKENS までしか広げない。"""
+    from app.models_mgmt import cloud
+
+    name = str(model or "")
+    if name.startswith(cloud.PREFIX):
+        provider, _, provider_model = name.removeprefix(cloud.PREFIX).partition("/")
+        limit = cloud.limits_for(provider, provider_model)[1]
+        if limit:
+            return min(max_tokens + allowance, limit)
+    return max(max_tokens, min(max_tokens + allowance, UNKNOWN_OUTPUT_TOKENS))
+
+
+def forced(base_url: str, model: str) -> str:
+    """思考を切る指示（enable_thinking=false）が効かない相手か。"" = 切れる（または不明）、"effort" = 強さだけを受ける会話の型（最短は low）、
+    "budget" = 切る指示を送れない（クラウド・登録の無い外部の URL）。GGUF の先頭を読むので event loop の外で呼ぶ。"""
+    if not template_arguments_ok(base_url, model):
+        return "budget"
+    from app.models_mgmt import gguf_tensors
+
+    try:
+        instance = _instance(base_url, model)
+        return "effort" if instance and gguf_tensors.effort_only_template(str(instance.get("model_path") or "")) else ""
+    except Exception:  # noqa: BLE001 - 調べられなくても生成は止めない
+        return ""
+
+
+def _instance(base_url: str, model: str) -> dict | None:
+    """この PC の llama.cpp の登録。同一ポートに複数モデルが載るため、モデル名（=alias）優先で引く。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import llama
+
+    parsed = urlsplit(base_url)
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not parsed.port:
+        return None
+    return next((i for i in llama.list_instances() if str(i.get("alias")) == model), None) or llama.instance_for_port(parsed.port)
+
+
 def resolve(base_url: str, model: str) -> ThinkSpec:
     """base_url とモデル名から、そのモデルの思考設定を解決する。
 
     共通設定は参照しない。モデル個別設定だけが正。
     """
-    from urllib.parse import urlsplit
-
-    from app.models_mgmt import llama
-
     try:
-        parsed = urlsplit(base_url)
-        if parsed.hostname in ("127.0.0.1", "localhost", "::1") and parsed.port:
-            # 同一ポートに複数モデルが載るため、モデル名（=alias）優先で引く。
-            instance = next(
-                (i for i in llama.list_instances() if str(i.get("alias")) == model), None,
-            ) or llama.instance_for_port(parsed.port)
-            if instance is not None:
-                return spec(instance.get("think"), instance.get("think_budget_tokens"))
+        instance = _instance(base_url, model)
+        if instance is not None:
+            return spec(instance.get("think"), instance.get("think_budget_tokens"))
     except Exception:  # noqa: BLE001 - 思考設定の解決失敗で生成を止めない
         pass
     return ThinkSpec()

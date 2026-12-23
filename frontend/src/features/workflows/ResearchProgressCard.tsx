@@ -9,10 +9,10 @@ const STAGES = [
 ] as const;
 type Stage = (typeof STAGES)[number][0];
 const phases: Record<string, Stage> = {
-  preview: "strategy", plan: "strategy", style: "strategy", plan_ready: "strategy",
+  preview: "strategy", plan: "strategy", plan_fallback: "strategy", style: "strategy", plan_ready: "strategy",
   round: "collection", search: "collection", fetch: "collection", github: "collection",
   notes: "collection", assess: "collection", coverage: "collection", snowball: "collection", snowball_done: "collection",
-  synthesize: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
+  synthesize: "analysis", synthesize_missing: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
 };
 const unitLabels: Record<string, string> = { steps: "工程", search_calls: "台帳単位", sections: "章", claims: "件" };
 const countPrefix: Record<string, string> = { search_calls: "探索枠 ", sections: "完結した章 ", claims: "初回判定 " };
@@ -32,6 +32,17 @@ export function restoreResearchProgress(existing: ResearchProgress[] | undefined
 
 export function isDeepPhase(events: readonly ResearchProgress[] = []) {
   return events.some((e) => e.phase === "plan_ready" || e.phase === "verify_claims" || e.details?.research_progress != null);
+}
+
+/** 黙って欠けさせないための知らせ: 固定の検索語に落ちた理由と、書けなかった章（最後の知らせが正）。 */
+function researchNotices(events: readonly ResearchProgress[]): string[] {
+  const out: string[] = [];
+  const plan = events.find((e) => e.phase === "plan_fallback");
+  if (plan) out.push(plan.label);
+  const missing = [...events].reverse().find((e) => Array.isArray(e.details?.sections_missing))?.details?.sections_missing;
+  const titles = Array.isArray(missing) ? missing.filter((t): t is string => typeof t === "string") : [];
+  if (titles.length) out.push(`書けなかった章: ${titles.join("、")}`);
+  return out;
 }
 
 export function ResearchProgressCard({ events = [], status, streaming, onRerun }: {
@@ -71,6 +82,7 @@ export function ResearchProgressCard({ events = [], status, streaming, onRerun }
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
       <LiveStyleLine events={events} streaming={streaming} onRerun={onRerun} />
+      {researchNotices(events).map((text) => <p key={text} role="status" className="mt-0.5 break-words text-[11px] text-amber-600 dark:text-amber-400">{text}</p>)}
       {expert && <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>}
       {seen.get("verification")?.count && (
         <p className="mt-0.5 text-[11px] text-zinc-500">判定数には、根拠を確認できなかったものも含みます。</p>

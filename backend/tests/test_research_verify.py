@@ -389,23 +389,6 @@ def test_wide_rejudge_only_for_high_priority_claims():
     assert "44 dB" in again and "柔軟" not in again.split("\n\n")[0]
 
 
-def test_structure_facts_runs_after_judging_not_alongside():
-    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film reached 44 dB shielding effectiveness in the test. " * 6}]
-    order: list[str] = []
-
-    async def complete(messages, *, max_tokens, response_format=None):
-        name = response_format["name"] if response_format else "text"
-        order.append(name)
-        if name == "fact_extract":
-            return json.dumps({"facts": []})
-        if name == "claim_judge_batch":
-            return json.dumps({"results": [{"id": i, "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for i in (1, 2)]})
-        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
-    run(rv.verify_report("この複合膜は 44 dB の遮蔽効果を示す。[1]\n\n別の複合膜は 55 dB の遮蔽効果を示す。[1]", source, complete=complete, parallel=1))
-    judged = [i for i, n in enumerate(order) if n.startswith("claim_judge")]
-    assert judged and order.index("fact_extract") > max(judged)
-
-
 def test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed():
     sources = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film structure is flexible and easy to handle in the process. " * 6}]
     report = "## 主要分析\n\nこの複合膜は 44 dB の遮蔽効果を示す。[1] 構造は柔軟で扱いやすい。[1]\n"

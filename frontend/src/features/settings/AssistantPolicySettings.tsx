@@ -118,7 +118,7 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
 
       {part === "research" && (
         <SettingsCard id="assistant-research-title" title="Deep Research の上限" testId="research-caps"
-          description="根拠の量・レポートの長さ・かけてよい時間です。Deep Research 用のコンテキストの長さは、Models の各モデルの個別設定で決めます。">
+          description="根拠の量・レポートの長さ・かけてよい時間です。Deep Research 用のコンテキストの長さは、Models の各モデルの個別設定で決めます。モデルごとに選んだ「思考の深さ」は使わず、思考は切るか最短にします（思考が長いと、報告の章が欠けるため）。">
           <SettingRows>
             <SwitchRow label="量と長さをモデルに合わせて自動で決める（おすすめ）" ariaLabel="Deep Research の量を自動で決める"
               hint="使うモデルのコンテキストの長さから決めます。入にすると、根拠の文字数とレポートの長さの上限（エキスパート）は使いません"

@@ -61,7 +61,7 @@ class Harness:
             if name == "deep_research_plan":
                 return json.dumps({"objective": "x", "sub_questions": ["a", "b"], "search_queries": ["q1", "q2"], "evaluation_criteria": [], "source_types": ["web"]})
             if name == "deep_research_assessment":
-                return json.dumps({"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []})
+                return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
             return "## 章\n\n本文。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
         return complete
 
