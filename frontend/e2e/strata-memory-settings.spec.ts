@@ -22,6 +22,7 @@ for (const width of [320, 1280]) {
     await page.route("**/api/v1/models/runtime-environment", async route => {
       const env = await (await route.fetch()).json();
       env.policy.selected_runtime = "strata";
+      env.runtimes = [{ id: "strata", runtime: "strata", label: "Strata", installed: true, available: true }];   // 試験の機械に入っているかに左右されない
       await route.fulfill({ json: env });
     });
     await page.route("**/api/v1/models/providers/*/models", route => route.fulfill({ json:
@@ -118,6 +119,7 @@ test("Strata settings offer Inkling 2 Mini with thinking and without Qwen-only m
   await page.route("**/api/v1/models/runtime-environment", async route => {
     const env = await (await route.fetch()).json();
     env.policy.selected_runtime = "strata";
+    env.runtimes = [{ id: "strata", runtime: "strata", label: "Strata", installed: true, available: true }];   // 試験の機械に入っているかに左右されない
     await route.fulfill({ json: env });
   });
   await page.route("**/api/v1/models/providers/*/models", route => route.fulfill({ json:

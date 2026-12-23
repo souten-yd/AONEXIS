@@ -137,6 +137,65 @@ def test_settings_screen_offers_each_family_its_own_choices(mac, monkeypatch):
     assert "ud-q4_k_xl" in fields["model"]["choices_by"]["map"]["glimmer"]
     assert "auto" in fields["kv"]["choices_by"]["map"]["glimmer"] and "int8" not in fields["kv"]["choices_by"]["map"]["glimmer"]
     assert fields["drafting"]["choices_by"]["map"]["glimmer"] == ["auto", "dflash2", "off"]
+    # 画像の部品を取りに行くことを、登録の画面に出す（部品の大きさが分かる系列だけ）
+    assert list(fields["vision"]["note_by"]["map"]) == ["glimmer"] and "約 2.1GB" in fields["vision"]["note_by"]["map"]["glimmer"]
+    catalog = {f["id"]: f["picture_note"] for f in strata_catalog.api_payload()["families"]}
+    assert catalog["glimmer"] == fields["vision"]["note_by"]["map"]["glimmer"] and catalog["qwen"] == ""
+
+
+def test_the_memory_guide_uses_the_catalog_when_it_cannot_calculate(mac):
+    """目的: 内訳を計算できない系列（Muse など）でも、必要なメモリの目安を出す。根拠: 登録の画面で全部「不明」だった。"""
+    from app.models_mgmt import strata_memory
+
+    cfg = {"family": "glimmer", "model": "gsq-rco-iq3_xxs", "context": "32k", "vision": "on"}
+    seen = {vision: strata_memory.estimate({**cfg, "vision": vision}, {}, {})["needed_gb"] for vision in ("on", "off")}
+    assert seen == {"on": 16.3, "off": 14.2}
+
+
+def test_drafting_comes_back_after_it_was_switched_off(discrete_gpu, store, monkeypatch):
+    """目的: 下書きを「使わない」から「自動」へ戻したら、次の起動で切を消す。1 度起動できたら、以後は任せる。
+    根拠: Strata は --mtp off を導入済みモデルの設定へ書き、何も言わない起動（--mtp auto も同じ）ではそのまま使う。"""
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 90))
+    seen = []
+
+    def run(args, timeout=0):
+        seen.append(args[args.index("--mtp") + 1] if "--mtp" in args else "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    ready = {"on": False}
+    monkeypatch.setattr(strata_gateway, "_run", run)
+    monkeypatch.setattr(strata_gateway, "_running", lambda: [{"profile": "launch-cd-muse", "port": 8130, "state": "ready"}] if ready["on"] else [])
+    monkeypatch.setattr(strata_gateway, "_api_ready", lambda _port: ready["on"])
+    monkeypatch.setattr(strata_gateway, "apply_thinking", lambda _alias: True)
+    monkeypatch.setattr("app.models_mgmt.large_model_lifecycle.follow_selection", lambda _runtime: None)
+
+    def save(drafting, replace=True):
+        ready["on"] = False
+        strata_gateway.save_instance("muse", family="glimmer", model="gsq-rco-iq3_xxs", port=8130, drafting=drafting, replace=replace)
+
+    def start(works=True):
+        trace = strata_gateway.StartTrace("muse", None, explicit=True)
+        real = strata_gateway._run
+        monkeypatch.setattr(strata_gateway, "_run", lambda *a, **k: (ready.update(on=works), real(*a, **k))[1])
+        ok, _ = strata_gateway._start_body("muse", True, trace)
+        monkeypatch.setattr(strata_gateway, "_run", real)
+        ready["on"] = False
+        return ok
+
+    save("auto", replace=False)
+    assert start() and seen.pop() == ""
+    save("off")
+    assert start() and seen.pop() == "off"
+    save("auto")
+    assert not start(works=False) and seen.pop() == "on"          # 起動できるまでは言い続ける
+    assert start() and seen.pop() == "on"
+    assert start() and seen.pop() == ""
+    # 切はモデルに残る。切った登録を消して入れ直しても、次の起動で戻す
+    save("off")
+    assert start() and seen.pop() == "off"
+    strata_gateway.delete_instance("muse")
+    save("auto", replace=False)
+    assert start() and seen.pop() == "on"
 
 
 def test_a_muse_repository_is_recognised_as_registerable():

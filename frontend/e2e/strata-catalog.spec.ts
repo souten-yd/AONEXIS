@@ -21,7 +21,7 @@ type Quant = { id: string; label: string; download_gib: number | null; memory_gi
 const q = (id: string, download_gib: number | null, memory_gib: number | null, fit: Quant["fit"], reason = ""): Quant =>
   ({ id, label: id.toUpperCase().replace(/-/g, "_"), download_gib, memory_gib, fit, uncensored: false, manual: false, reason });
 const family = (id: string, name: string, engine: "qwen" | "other", quantizations: Quant[],
-  extra: Partial<{ visible: boolean; manual: boolean; uncensored: boolean; note: string; thinking: boolean; kv: string[]; drafting: string[] }> = {}) =>
+  extra: Partial<{ visible: boolean; manual: boolean; uncensored: boolean; note: string; picture_note: string; thinking: boolean; kv: string[]; drafting: string[] }> = {}) =>
   ({ id, name, short_name: id, engine, thinking: true, visible: true, manual: false, uncensored: false, note: "",
     kv: ["int8", "q4_0", "k8v4", "fp16"], drafting: ["auto", "mtp", "dflash2", "off"], quantizations, ...extra });
 
@@ -41,7 +41,7 @@ const CATALOG = {
         "ud-q3_k_xl", "ud-iq3_xxs", "ud-q2_k_xl", "ud-iq2_xxs", "ud-iq1_m", "ud-iq1_s"].map((id) => q(id, 19.3, 20, "fits")), { drafting: ["auto", "off"] }),
     family("glimmer", "Muse Glimmer 1.5 30B", "other",
       [q("gsq-rco-iq3_xxs", 16.3, 12.6, "fits", "Strata を v0.2.38 以降へ更新すると使えます"), q("gsq-rco-iq3_s", 17.1, 13.4, "fits")],
-      { kv: ["auto", "fp16", "q8_0"], drafting: ["auto", "dflash2", "off"] }),
+      { kv: ["auto", "fp16", "q8_0"], drafting: ["auto", "dflash2", "off"], picture_note: "画像を読むための部品（約 2.1GB）を取得します" }),
     family("deepseek41", "DeepSeek V4.1 Flash", "other", [q("ista-das-coder", 70, 40, "unknown")]),
     // NVIDIA が要る系列。この PC では目録にはあるが画面には出さない。
     family("nvfp4", "NVFP4（NVIDIA だけ）", "qwen", [q("nvfp4", 60, 40, "fits")], { visible: false }),
@@ -118,6 +118,15 @@ for (const width of [1280, 320]) {
     expect(await quants.locator("option[value='gsq-rco-iq3_xxs']").evaluate((el) => (el as HTMLOptionElement).disabled)).toBe(true);
     await expect(sheet.getByLabel("KVキャッシュ")).toHaveValue("auto");
     await expect(sheet.getByLabel("投機デコード").locator("option")).toHaveCount(3);
+    // 別名は選んだ系列に合わせる（手で直したら変えない）。画像の部品の断りと、必要なメモリの目安が出る（2026-12-23 の評価）。
+    await expect(sheet.getByLabel("Strataモデル別名")).toHaveValue("glimmer");
+    await expect(sheet.getByText("約 2.1GB")).toBeVisible();
+    await expect(sheet.getByLabel("Strataメモリ目安")).toContainText(/必要なメモリの目安\d+\.\dGB/);
+    await expect(sheet.getByLabel("Strataメモリ目安")).not.toContainText("不明");
+    await sheet.getByLabel("Strataモデル別名").fill("mine");
+    await families.selectOption("swift");
+    await expect(sheet.getByLabel("Strataモデル別名")).toHaveValue("mine");
+    await families.selectOption("glimmer");
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/strata-catalog-${width}.png`, fullPage: true });

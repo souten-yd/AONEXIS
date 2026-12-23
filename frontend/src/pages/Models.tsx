@@ -579,6 +579,8 @@ export default function ModelsPage() {
                        m.quantization, m.size ? gb(m.size) : "",
                        m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
                   </p>
+                  {runtime === "splash" && !m.locked && <p className="mt-0.5 text-[11px] text-zinc-500">
+                    {m.loaded ? "止めても、次に使うと起動します" : "次に使うと起動します"}</p>}
                 </button>
                 {can("workflows.edit") && (
                   <>
@@ -1772,7 +1774,7 @@ type StrataQuant = {
 type StrataFamilyInfo = {
   id: string; name: string; short_name: string; engine: "qwen" | "other";
   thinking: boolean; visible: boolean; manual: boolean; uncensored: boolean;
-  note: string; kv: string[]; drafting: string[]; quantizations: StrataQuant[];
+  note: string; picture_note?: string; kv: string[]; drafting: string[]; quantizations: StrataQuant[];
 };
 type StrataCatalog = { families: StrataFamilyInfo[]; hardware: { ram_total_gib: number | null; vram_total_gib: number | null } };
 const STRATA_FIT_LABEL: Record<StrataFit, string> = {
@@ -1793,7 +1795,7 @@ type StrataSettings = { alias: string; family: string; model: string;
 const STRATA_CTX_PRESETS = ["8k", "16k", "32k", "64k", "128k", "256k", "512k", "768k", "1024k"].map((v) => ({ v, label: v }));
 
 type StrataMemoryEstimate = {
-  supported: boolean; note: string; context_tokens: number; parallel: number;
+  supported: boolean; needed_gb?: number | null; note: string; context_tokens: number; parallel: number;
   model: { disk_bytes: number | null; expert_bytes: number | null };
   hardware: { ram_total: number; ram_available: number; gpu: { device: string; total: number; available: number } | null };
   kv_ram_bytes?: number; kv_ram_min_bytes?: number; kv_vram_min_bytes?: number; kv_vram_max_bytes?: number;
@@ -1808,10 +1810,11 @@ function StrataMemoryGuide({ estimate, error, alias }: { estimate?: StrataMemory
     <p className="font-medium">設定時の概算</p>
     {error ? <p>概算を取得できません。入力値を確認してください。</p> : !estimate ? <p>計算中…</p> : <>
       <dl className="grid grid-cols-2 gap-2 tabular-nums">
-        <dt>GGUF（ディスク）</dt><dd>{strataGiB(estimate.model.disk_bytes)}</dd>
-        <dt>エキスパート本体</dt><dd>{strataGiB(estimate.model.expert_bytes)}</dd>
+        {!estimate.supported && <><dt>必要なメモリの目安</dt><dd>{strataGibLabel(estimate.needed_gb ?? null)}</dd></>}
+        {(estimate.supported || estimate.model.disk_bytes != null) && <><dt>GGUF（ディスク）</dt><dd>{strataGiB(estimate.model.disk_bytes)}</dd></>}
+        {estimate.supported && <><dt>エキスパート本体</dt><dd>{strataGiB(estimate.model.expert_bytes)}</dd></>}
         <dt>RAM 空き / 全体</dt><dd>{strataGiB(estimate.hardware.ram_available)} / {strataGiB(estimate.hardware.ram_total)}</dd>
-        <dt>VRAM 空き / 全体</dt><dd>{strataGiB(estimate.hardware.gpu?.available)} / {strataGiB(estimate.hardware.gpu?.total)}</dd>
+        {(estimate.supported || estimate.hardware.gpu) && <><dt>VRAM 空き / 全体</dt><dd>{strataGiB(estimate.hardware.gpu?.available)} / {strataGiB(estimate.hardware.gpu?.total)}</dd></>}
         {estimate.supported && <>
           <dt>KV RAM概算</dt><dd>{estimate.kv_ram_min_bytes !== estimate.kv_ram_bytes ? `${strataGiB(estimate.kv_ram_min_bytes)}〜` : ""}{strataGiB(estimate.kv_ram_bytes)}</dd>
           <dt>KV・セッション VRAM概算</dt><dd>{strataGiB(estimate.kv_vram_min_bytes)}〜{strataGiB(estimate.kv_vram_max_bytes)}</dd>
@@ -1823,7 +1826,7 @@ function StrataMemoryGuide({ estimate, error, alias }: { estimate?: StrataMemory
       </dl>
       {estimate.vram_budget_fits === false && <p>VRAMが概算の予算を超えています。KVのVRAM保持長や並列数を下げてください。</p>}
       <p className="text-[11px] text-zinc-500">{estimate.note}</p>
-      <p className="text-[11px] text-zinc-500">VRAMはモデル・VLM・投機・作業用に6GiB、エキスパートキャッシュに2GiBを仮置き。RAMに収まらない場合はSSDへのアクセスで遅くなることがあります。稼働中は現在の空き容量が減るため、再起動時の目安と異なります。</p>
+      {estimate.supported && <p className="text-[11px] text-zinc-500">VRAMはモデル・VLM・投機・作業用に6GiB、エキスパートキャッシュに2GiBを仮置き。RAMに収まらない場合はSSDへのアクセスで遅くなることがあります。稼働中は現在の空き容量が減るため、再起動時の目安と異なります。</p>}
     </>}
     {alias && <>
       <p className="font-medium">起動中の確保内訳（RAM / VRAM）</p>
@@ -1849,6 +1852,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [alias, setAlias] = useState(initial?.alias ?? "qwen-flash-next");
+  const [aliasEdited, setAliasEdited] = useState(false);
   // Default to the measured best fit for an R9700 + 92GB RAM: UD-IQ4_XS at its native 256K.
   // 初期値は既存登録（unsloth / ud-iq4_xs）の読み込みを壊さないため残す。
   const [family, setFamily] = useState<string>(initial?.family ?? "unsloth");
@@ -1872,6 +1876,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
   const [drafting, setDrafting] = useState(initial?.drafting ?? "auto");
   const pickFamily = (info: StrataFamilyInfo) => {
     setFamily(info.id); setModel((info.quantizations.find((q) => !q.reason) ?? info.quantizations[0])?.id ?? "");
+    if (!initial && !aliasEdited) setAlias(info.short_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48));
     if (!info.kv.includes(kv)) setKv(info.kv[0]);
     if (!info.drafting.includes(drafting)) setDrafting("auto");
   };
@@ -1927,7 +1932,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
     {!initial && <p className="text-xs text-zinc-500">登録だけではモデルをダウンロードしません。Strataはローカル限定で起動し、共通ゲートウェイに接続します。</p>}
     <SettingsGroup title="モデル" description="系列・量子化と、手元のGGUF（空欄なら初回ロード時に取得）">
       {!initial && <label className="block text-xs">モデル別名（ゲートウェイで使う名前）
-        <input aria-label="Strataモデル別名" value={alias} onChange={(e) => setAlias(e.target.value)} className={`${field} font-mono`} />
+        <input aria-label="Strataモデル別名" value={alias} onChange={(e) => { setAlias(e.target.value); setAliasEdited(true); }} className={`${field} font-mono`} />
       </label>}
       {catalogLoading && <p className="text-xs text-zinc-500">目録を読み込み中…</p>}
       {catalog.isError && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
@@ -1968,6 +1973,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
         <span className="text-[11px] text-zinc-500">Qwen系は256kを超えるとyarnで拡張します（精度は下がり得ます）。</span>
       </label>
       {select("画像入力", vision, setVision, [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
+      {currentFamily?.picture_note && <p className="text-[11px] text-zinc-500">{currentFamily.picture_note}</p>}
     </SettingsGroup>
     <SettingsGroup title="起動と停止" description="アイドル時の自動アンロードは共通設定で切り替えます">
       <LifecycleAlwaysOn />

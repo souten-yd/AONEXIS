@@ -375,6 +375,9 @@ def _strata() -> dict:
     kv_field["choices_by"] = {"field": "family", "map": {f.id: list(f.kv) for f in families}}
     drafting_field = _api_field(body, "drafting", "先読み", "select", default="auto")
     drafting_field["choices_by"] = {"field": "family", "map": {f.id: list(f.drafting) for f in families}}
+    vision_field = _api_field(body, "vision", "画像の読み取り", "select", default="on")
+    vision_field["choice_labels"] = {"on": "自動（推奨）", "gpu": "GPU で処理", "cpu": "CPU で処理", "off": "使わない"}
+    vision_field["note_by"] = {"field": "family", "map": {f.id: note for f in families if (note := strata_catalog.picture_note(f))}}
     return {
         "sections": [
             _section("model", [
@@ -396,7 +399,7 @@ def _strata() -> dict:
             _section("speed", [
                 kv_field,
                 drafting_field,
-                _api_field(body, "vision", "画像の読み取り", "select", default="on"),
+                vision_field,
                 _api_field(body, "reasoning_effort", "思考の既定", "select", default="",
                            note="思考を持たない系列では指定できない"),
                 _api_field(body, "thinking_budget", "思考の上限", "int", default=0),

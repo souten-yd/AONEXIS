@@ -88,6 +88,7 @@ class Family:
     deepest: str = "high"           # 思考の深さ xhigh を Strata の共有設定（/settings）へ渡すときの語
     kv: tuple[str, ...] = ("int8", "k8v4", "q4_0", "fp16")            # 選べる KV の形式（先頭が既定）
     drafting: tuple[str, ...] = ("auto", "mtp", "dflash2", "off")     # 選べる投機デコード
+    picture_gb: float | None = None                                   # 画像の部品の大きさ（取得にもメモリの目安にも入っている分）
 
 
 def _q(quant_id: str, download: float | None, memory: float | None, **flags) -> Quantization:
@@ -212,7 +213,7 @@ _FAMILIES: tuple[Family, ...] = (
     Family("glimmer", "Muse Glimmer 1.5 30B（Meta）", "Muse Glimmer 1.5",
            "other", True, _GLIMMER,
            "思考は切れない（「使わない」は low になる）。文脈は 1M まで。画像の部品と下書き（DFlash-2）も一緒に取得する",
-           since=("0.1.90", "v0.2.38"), deepest="xhigh", kv=("auto", "q4_0", "fp16"), drafting=("auto", "dflash2", "off")),
+           since=("0.1.90", "v0.2.38"), deepest="xhigh", kv=("auto", "q4_0", "fp16"), drafting=("auto", "dflash2", "off"), picture_gb=2.1),
     # ダウンロードは本体 + 画像の部品 + 下書き（nemochonk_family.py）。Mac は macOS 27 からで、画像は読まない。
     Family("nemochonk", "NVIDIA NemoChonk Nano 95B-A7B（Preview）", "NemoChonk Nano",
            "other", True, (Quantization("ultra", "Ultra", 53.6, 50.7, metal_gb=52.5), Quantization("compact", "Compact", 41.0, 38.2, metal_gb=40.0)),
@@ -389,10 +390,15 @@ def _unified_fit(item: Family, quant: Quantization) -> str:
     return SLOWER if item.streams and quant.metal_gb <= total else NO_FIT
 
 
-def memory_need(family_id: str, model_id: str) -> float | None:
-    """この PC で要るメモリの目安（GB）。Mac は GPU に置く量。"""
-    quant = get_quant(family_id, model_id)
-    return None if quant is None else quant.metal_gb if host.unified_memory else quant.memory_gib
+def memory_need(family_id: str, model_id: str, *, vision: bool = True) -> float | None:
+    """この PC で要るメモリの目安（GB）。Mac は GPU に置く量で、画像の部品も入っている（使わないなら引く）。"""
+    item, quant = get(family_id), get_quant(family_id, model_id)
+    if item is None or quant is None:
+        return None
+    if not host.unified_memory:
+        return quant.memory_gib
+    spared = 0 if vision or quant.metal_gb is None else item.picture_gb or 0
+    return round(quant.metal_gb - spared, 1) if spared else quant.metal_gb
 
 
 def fit(family_id: str, model_id: str, ram_gib: float, vram_gib: float = 0.0) -> str:
@@ -422,6 +428,12 @@ def machine_gib() -> tuple[float | None, float | None]:
     return (round(ram / GIB, 1) if ram else None, round(vram / GIB, 1) if vram else None)
 
 
+def picture_note(item: Family) -> str:
+    """画像の読み取りの欄に出す、部品の取得の断り（登録の画面はどれもこの文を使う）。"""
+    return (f"画像を読むための部品（約 {item.picture_gb}GB）を、最初のロードで一緒に取得します。「使わない」にすると取得せず、"
+            f"取得もメモリも約 {item.picture_gb}GB 減ります") if item.picture_gb else ""
+
+
 def api_payload() -> dict:
     """GET /api/v1/models/strata/catalog の本体。同期処理なので endpoint は def にする。"""
     ram, vram = machine_gib()
@@ -433,6 +445,7 @@ def api_payload() -> dict:
             "engine": item.engine, "thinking": item.thinking,
             "visible": visible(item.id, nvidia), "manual": item.manual,
             "uncensored": item.uncensored, "note": item.note, "kv": item.kv, "drafting": item.drafting,
+            "picture_note": picture_note(item),
             # 出さない行（提供を終えた・NVIDIA の要る行・白名単の外の無検閲）は選択肢から外す
             "quantizations": [{
                 "id": q.id, "label": q.label,
