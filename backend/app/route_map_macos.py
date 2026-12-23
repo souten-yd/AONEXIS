@@ -1,0 +1,497 @@
+"""情報の伝達ルートの、Mac での形。地図の正本は route_map.py のまま、同じ id に「Mac ではどうなるか」だけを足す。
+
+- LINES は route_map.ROUTES の全部の id を必ず 1 行ずつ持つ。書き忘れ・消し忘れは validate() と `./deck.sh route-verify` が落とす
+  （「書いていなければ同じ」にすると、足した線を Mac で見ていないことに気づけないため）。
+- ONLY は Mac だけにある線。形は route_map.Route と同じ。
+- 証拠（実際に動かした・試験が通った）は手で書かない。`deploy/macos/check-routes.py --tests --record` が route_map_macos_evidence.json へ書き、
+  ここで読む。記録の無い線は「コードを読んだだけ」。
+- 文書 docs/ROUTE-MAP-MACOS.md は `./deck.sh route-map` が一緒に作る。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from app import route_map
+from app.route_map import Node, Route
+
+DOC = route_map.REPO / "docs" / "ROUTE-MAP-MACOS.md"
+EVIDENCE = Path(__file__).with_name("route_map_macos_evidence.json")
+
+KINDS = {
+    "same": "同じ",
+    "replaced": "置き換え",
+    "wip": "作業中",
+    "absent": "Mac には無い",
+    "only": "Mac だけ",
+}
+GUARD_STATES = {"same": "Linux と同じ", "weaker": "Linux より弱い", "none": "まだ無い"}
+LEVELS = {
+    "ran": "実際に動かした",
+    "tested": "試験が通った",
+    "read": "コードを読んだだけ",
+    "failed": "通らない",
+}
+
+
+@dataclass(frozen=True)
+class Line:
+    """1 本の線の Mac での形。
+
+    how: 置き換え・作業中は Mac での仕組み、Mac に無い線はその理由。
+    owner・marker: 置き換えを受け持つファイルと、その中に必ずある目印（消えたら検証が落ちる）。
+    guard: 守りが Linux と同じだけ効くか（GUARD_STATES）。違うなら guard_note に、何が違うか。
+    gap: コードを読んで分かった、Mac で働かない所。
+    screen: Mac に無い線について、画面がどうするか（理由を出す・出さない）を決めている所と、その目印。無いのは、理由を出せていない線。
+    screen_note: 画面で利用者に見えること。
+    tests: この線を見ている試験のファイル（backend/tests の名前）。
+    """
+    kind: str
+    how: str = ""
+    owner: tuple[str, ...] = ()
+    marker: str = ""
+    guard: str = "same"
+    guard_note: str = ""
+    gap: str = ""
+    screen: tuple[str, str] | None = None
+    screen_note: str = ""
+    tests: tuple[str, ...] = ()
+
+
+def _same(*tests: str, gap: str = "") -> Line:
+    return Line("same", tests=tuple(f"test_{t}" for t in tests), gap=gap)
+
+
+def _box(how: str = "", **more) -> Line:
+    """箱（podman と systemd の隔離）が前提の線。Mac の箱は作っている途中なので、できたらここを書き直す。"""
+    return Line("wip", how or "箱の中で動かす線。Mac の箱（sandbox-exec）は作業中で、いまは動かさずに断る", guard="none",
+                guard_note=more.pop("guard_note", "隔離の守りは箱ができてから。いまは動かさないので、弱い形では流れない"), **more)
+
+
+_UNITS = "backend/app/platforms/launchd_units.py"
+_MAC = "backend/app/platforms/macos.py"
+_CHROME = "Chrome を PATH からだけ探すので、/Applications の Chrome を見つけられない"
+_LINUX_ENGINE = "エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない"
+_POLICY = "backend/app/models_mgmt/runtime_policy.py"
+_HIDDEN = "入っていないので、選ぶ所に出ない"
+_USB_HIDDEN = {"screen": ("frontend/src/features/workflows/ProjectUsb.tsx", "devices.length"), "screen_note": "機器が 1 台も見つからないので、選ぶ所に出ない"}
+
+LINES: dict[str, Line] = {
+    # ---- 画面・API
+    "ui-browser": _same("route_map", "security_small_holes"),
+    "ui-api-core": Line("replaced", "Apps の起動・停止は launchd（com.controldeck.unit.*）。ほかは同じ", (_UNITS,), "bootstrap", tests=("test_app_health",),
+                        guard="weaker", guard_note="拒否の場所（~/.ssh など）を文字の一致で見るので、大文字小文字を区別しない Mac では名前を変えると通る。"
+                        "~/Library/LaunchAgents と ~/Library/Keychains も拒否の場所に入っていない（ホームを許可したときだけ効く穴）",
+                        gap="Logs の journal は読めない（journalctl が無い）"),
+    "ui-api-route-maps": _same("route_map", "feature_map"),
+    "ui-api-models": _same("runtime_catalog", "model_catalog_models", "model_fit_admission", "llama_runtime"),
+    "ui-api-features": _same("features", "feature_categories", "addon_registry"),
+    "ui-api-chat": _same("chat_tools", "chat_queue", "chat_memory"),
+    "ui-api-companion": _same("companion_registry", "companion_model"),
+    "companion-usb-provision": Line("absent", "USB の口を Linux の /sys から探す作りで、Mac の口（/dev/cu.*）をまだ探せない",
+                                    screen_note="「つなぐと数秒で出ます」と出るが、つないでも出ない"),
+    "companion-device-api": _same("companion_assistant_path", "companion_model"),
+    "companion-apps-github": _same("companion_registry"),
+    "companion-device-llm": _same("companion_model", "companion_assistant_path"),
+    "companion-device-web": _same("companion_assistant_path"),
+    "companion-device-noesis": _same("news_noesis_view", gap="知識の地図の絵は、日本語のフォントを Linux の置き場から探すので 503 になる"),
+    "ui-api-workflows": _same("workflows", "workflow_nodes_v2", "flow_app",
+                              gap="Project Lab の実行は systemd-run が前提で、Mac では始められない"),
+    "ui-api-knowledge": _same("knowledge_upload", "knowledge_documents", "knowledge_trash"),
+    "asst-knowledge-tools": _same("knowledge_documents", "protection", "chat_tools"),
+    "asst-memory": _same("chat_memory", "protection"),
+    "news-knowledge-write": _same("news_rag_llm", "ingest_stage1"),
+    "wf-rag-nodes": _same("protection", "workflow_nodes_v2"),
+    "search-unified": _same("unified_search", "access_gate_scenes"),
+    "knowledge-access-categories": _same("access_gate_scenes", "policy_sheet"),
+    "llm-search-translate": _same("unified_search"),
+    "ui-api-news": _same("news_noesis_view", "news_images_presets"),
+    "knowledge-atlas-llm": _same("atlas_queue", "atlas_worker"),
+    "ui-api-translate": _same("doc_translate", "translate_queue"),
+    "ui-api-monitor": Line("replaced", "CPU・メモリ・GPU・温度は psutil と ioreg から読む", (_MAC,), "ioreg", tests=("test_metrics_stream", "test_metrics_history", "test_alerts"),
+                           gap="電源の予約（systemd の timer）とファンの操作は使えない。診断の「常駐サービス」は systemctl が無いので注意になる"),
+    "ui-api-opencode": _same("opencode_workflow", "opencode_roles", gap="会話と実行は systemd-run が前提で、Mac では始められない"),
+    "ui-api-keys": _same("settings_keys", "keystore"),
+    "ui-terminal-ws": _same("event_loop_offload"),
+    # ---- LLM
+    "llm-gw-opencode": _same("llm_gateway", "opencode_child_models"),
+    "llm-gw-assistant": _same("chat_memory", "offline_research", "opencode_confidential_boundary"),
+    "llm-gw-workflows": _same("workflows", "workflow_llm_autoload"),
+    "llm-gw-news": _same("news_rag_llm", "news_hub_link"),
+    "llm-gw-api": _same("local_llm_gateway", "gateway_status", "cloud_models"),
+    "llm-internal-features": _same("knowledge_essence", "patent_judge", "runtime_provider"),
+    "llm-visual-review": _same("visual_review", gap=_CHROME),
+    "llm-addon-ai": _same("addon_runtime_ai", "addon_retrieval_ai", "generation_provenance"),
+    "project-lab-cast-addons": _same("project_lab_cast"),
+    "addon-delegation": _same("addon_delegation"),
+    "project-lab-cast-llm": _same("project_lab_cast"),
+    "llm-addon-ai-runtime": _same("addon_runtime_ai", "splash_runtime"),
+    "llm-direct-local": _same("llm_admission", "confidential_local_only", "chat_local",
+                              gap="鍵つきの会話は、手元の llama.cpp を本人確認できず断る（/proc を読む作り）。Splash は使える"),
+    "llm-local-llama": Line("replaced", "systemd の unit の代わりに launchd で llama-server（Metal）を起動・停止する", (_UNITS,), "bootout",
+                            tests=("test_llama_runtime", "test_local_llm_gateway")),
+    "llm-local-strata": Line("absent", _LINUX_ENGINE, screen=(_POLICY, "if strata_installed:"), screen_note=_HIDDEN),
+    "llm-local-maya": Line("absent", _LINUX_ENGINE, screen=(_POLICY, 'if maya_state["installed"]:'), screen_note=_HIDDEN),
+    "llm-local-radiance": Line("absent", _LINUX_ENGINE, screen=(_POLICY, "module.installed"), screen_note=_HIDDEN),
+    "llm-local-sly": Line("absent", _LINUX_ENGINE, screen=(_POLICY, "module.installed"), screen_note=_HIDDEN),
+    "llm-steamos-node": _same("node_status", "node_base_url_guard"),
+    "node-agent-dist": _same(),
+    "node-agent-ops": _same("node_ops"),
+    "node-pair": _same("node_pair"),
+    "node-board-events": _same("node_ops", "board"),
+    "llm-node-gateway": _same("inference_nodes", "chat_hand_node_models"),
+    "llm-gw-infer": _same("gateway_infer"),
+    "llm-node-egress": _same("inference_nodes", "node_base_url_guard"),
+    "model-share-http": Line("same", guard="weaker", guard_note="非公開・除外の名前を大文字小文字つきで比べるので、名前の大文字小文字を変えると非公開のモデルを渡す",
+                             tests=("test_model_share",)),
+    "node-model-fetch": _same("node_cache", "model_node_only"),
+    "model-share-settings": Line("replaced", "入・切は launchd の起動・停止。設定の画面は同じ", (_UNITS,), "bootstrap", guard="weaker",
+                                 guard_note="根にできない場所の一覧が Linux の置き場だけで、~/Library（鍵・自動起動）を断らない", tests=("test_model_share",),
+                                 gap="入・切は unit の名前が cdapp- で始まらず、launchd への読み替えの対象にならない"),
+    "llm-node-wake": _same("node_wake"),
+    "llm-node-homehub": _same("node_wake_homehub"),
+    "llm-node-registry": _same("inference_nodes", "node_base_url_guard"),
+    "runpod-inference": _same("runpod", "runpod_engines"),
+    "runpod-auto": _same("runpod_auto"),
+    "runpod-egress": _same("runpod_lifecycle", "runpod"),
+    "runpod-catalog": _same("runpod_catalog"),
+    "nexarch-runpod-server": _same("runpod"),
+    "runpod-settings": _same("runpod", "settings_keys"),
+    "runpod-lifecycle": _same("runpod_lifecycle"),
+    "llm-cloud": _same("cloud_models", "content_guard", "gateway_cloud_stream_cleanup"),
+    "llm-cloud-egress": _same("cloud_models", "cloud_spend_cache"),
+    "llm-provider-egress": _same("runtime_provider", "protection"),
+    "llm-news-cpu": _same("news_cpu_llm"),
+    "llm-ocw-ocr-cpu": _same("ocw_push"),
+    "llm-trace-record": _same("llm_trace", "load_history"),
+    # ---- AI アシスタント
+    "asst-opencode-serve": _box("OpenCode の会話のサーバーは systemd-run で囲む作り。podman が無いと箱なしを選ぶが、systemd-run も無いので始められない"),
+    "asst-opencode-tui": _same("opencode_tui_resume"),
+    "asst-run-inline": _same("terminal_run"),
+    "asst-runtime-config": _same("opencode_workflow", "assistant_github"),
+    "asst-mcp-bridge": _same("addon_agent_mcp"),
+    "asst-reports": _same("opencode_dev_tools"),
+    "asst-zen-key": _same("commander_team_zen"),
+    # ---- MCP
+    "mcp-transport": _same("addon_agent_mcp"),
+    "mcp-lab": _same("lab_mcp_tools", gap="Project Lab の実行は systemd-run が前提で、Mac では始められない"),
+    "mcp-report": _same("opencode_dev_tools"),
+    "mcp-ui-check": _same("ui_check", gap=_CHROME),
+    "mcp-research": _same("deep_research", "research_verify"),
+    "mcp-knowledge": _same("unified_search", "access_gate_scenes"),
+    "mcp-noesis": _same("noesis_tools"),
+    "mcp-board": _same("board", "board_auto"),
+    "mcp-patent": _same("patent_tools"),
+    "mcp-research-store": _same("research_evidence"),
+    "mcp-diagnostics": _same("diagnostics"),
+    "mcp-ops": Line("wip", "状態・ログ・起動・停止は systemctl と journalctl を直接呼ぶので、Mac では使えない。本体の更新は作業中", (), guard="same",
+                    guard_note="道具の段階（許可・操作）の守りは同じ", tests=("test_ops_tools",)),
+    "sbx-ops-level": _same("dev_workspace_persist"),
+    "mcp-contract": _same("addon_agent_mcp"),
+    "mcp-project-grants": _same("addon_agent_mcp", "addon_execution"),
+    "mcp-project-cast": _same("project_lab_cast"),
+    "mcp-addon-tools": _same("addon_agent_mcp", "addon_execution"),
+    # ---- Nexarch
+    "nx-console-open": _same("commander_accounts", "commander_no_api_key"),
+    "nx-console-read": _same("commander_status", "commander_team_watch"),
+    "nx-console-lock": _same("commander_team_output_limit"),
+    "nx-console-lock-store": _same(),
+    "nx-console-vanish-watch": _same("commander_resume"),
+    "nx-console-restore": _same("commander_resume"),
+    "nx-resume-inject": _same("commander_resume", gap="普通の Terminal で動く AI の CLI は、親子の process を /proc で見る作りなので見つけられない"),
+    "nx-team-inject": _same("commander_teams"),
+    "nx-team-checks": _same("commander_team_t2b"),
+    "nx-team-retry-inject": _same("commander_team_t2b"),
+    "nx-team-run": _box("Claude・Codex は箱が無いと断る。OpenCode も systemd-run で囲む作りで始められない"),
+    "nx-team-zen": _same("commander_team_zen"),
+    "nx-team-box": _box(),
+    "box-egress": _box("箱の外向きの通信を許可リストだけに絞る proxy。proxy は Mac でも動くが、それを使う箱がまだ無い",
+                       guard_note="許可リストの外を断る働きは Mac でも確かめた。箱の側から他の道を塞ぐ守りがまだ無い"),
+    "skills-ledger": _same("skill_ledger", "skills_ledger_write_race"),
+    "skills-watch-egress": _same("skill_watch"),
+    "skills-watch-gate": _same("skill_watch", "content_guard"),
+    "skills-watch-ui": _same("skill_watch"),
+    "dev-test-run": Line("replaced", "systemd の scope の代わりに、別の session で流して終わりに process group ごと止める",
+                         ("tools/testharness/testharness/cordon.py",), "killpg", guard="weaker",
+                         guard_note="session を抜けた子は止められない。残り物の掃除と、結果の仕分けは /proc を読む作りで動かない", tests=("test_testharness",)),
+    "dev-test-ledger-read": _same("testledger"),
+    "box-relay-cli": _box(),
+    "nx-team-git": _same("commander_team_t3b"),
+    "nx-team-handoff-inject": _same("commander_team_t3b"),
+    "nx-team-leader-run": _box("チームリーダーは箱の Claude・Codex で走る。箱が無いので断る"),
+    "nx-team-leader-mcp": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
+    "nx-team-worker-mcp": _same("commander_team_t3a", gap="箱が無いので、呼ぶ側の担い手がまだ走らない"),
+    "nx-team-swarm-tools": _same("commander_team_swarm", gap="箱が無いので、呼ぶ側の担い手がまだ走らない"),
+    "nx-team-swarm-capacity": _same("commander_team_swarm"),
+    "nx-team-leader-research-web": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
+    "nx-team-leader-research-knowledge": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
+    "nx-team-worktree-merge": _same("commander_team_t3c"),
+    "nx-team-box-outputs": _box(),
+    "nx-team-box-inputs": _box("資料の写しは Mac でも作れるが、読み取り専用で見せる先の箱がまだ無い"),
+    "nx-team-assistant-request": _same("assistant_nexarch_tasks"),
+    "nx-team-conversation-card": _same("commander_team_summary"),
+    "nx-team-models": _same("commander_team_t3b"),
+    "nx-team-role-console": _same("commander_team_roles_flex"),
+    "nx-team-handoff-choose": _same("commander_team_roles_flex"),
+    "nx-team-root": _same("commander_teams", "commander_team_defaults"),
+    "nx-team-inputs": _same("commander_team_inputs"),
+    "ws-auto-project": _same("auto_projects"),
+    "nx-automation-inject": Line("wip", "送る係を systemd-run で起動する作り。予約（systemd の timer）も同じ", guard="same", guard_note="始まる前に断るので、送り込みは起きない",
+                                 tests=("test_terminal_automation",)),
+    "nx-team-board": _same("commander_teams"),
+    "nx-team-watch": _same("commander_team_watch"),
+    "nx-claude-usage": _same("commander_usage"),
+    "nx-codex-usage": _same("commander_usage"),
+    "nx-accounts": _same("commander_accounts"),
+    # ---- 外部
+    "ext-flowapp-llm": _same("flow_app"),
+    "ext-research-search": _same("offline_research", "research_forums", "egress_unify"),
+    "ext-assistant-reply-images": _same("assistant_image_sources"),
+    "ext-web-collector": _same("web_collector", "egress_unify", "patent_egress", gap=_CHROME),
+    "ext-assistant-github": _same("assistant_github", gap="gh は /usr/bin だけを見る所があり、Homebrew の gh を使えない"),
+    "ext-github-research": _same("offline_research", "github_api"),
+    "ext-hf-search": _same("hf_search"),
+    "ext-hf-catalog-details": _same("model_catalog_models"),
+    "ext-hf-download": _same("hf_download", "malware_scan"),
+    "ext-runtime-fetch": Line("replaced", "llama.cpp は macOS arm64（Metal）の配布物を取る。相手・ハッシュの照合は同じ",
+                              ("backend/app/models_mgmt/llama.py",), "metal", tests=("test_release_assets",)),
+    "skills-fetch": _same("skill_sources"),
+    "skills-source-api": _same("skill_sources"),
+    "skills-asset-fetch": _same("skill_assets"),
+    "skills-folder-intake": _same("skill_sources", "skill_scan"),
+    "skills-scan-llm": _same("skill_checks"),
+    "skills-scan-box": _box(),
+    "skills-deliver-box": _box(),
+    "skills-deliver-opencode": _same("skill_delivery", gap="渡す先の OpenCode が Mac ではまだ走らない"),
+    "skills-serve-assistant": _same("skill_serve"),
+    "skills-serve-mcp": _same("skill_serve"),
+    "skills-serve-workflow": _same("skill_serve"),
+    "skills-deep-check": _box(),
+    "ext-app-health": _same("app_health", gap="確認の命令（command）は systemd-run で囲む作りで、Mac では使えない。http・tcp は使える"),
+    "ext-news-sources": _same("news_probe", "news_channels"),
+    "ext-knowledge-sources": _same("public_standards", "patent_egress"),
+    "ext-package-updates": _same(),
+    "ext-release-update": Line("wip", "Release の確認と取得は同じ。入れ替えと再起動（Linux は systemd）は launchd での作りを作業中", guard="same",
+                               guard_note="相手の固定・署名・ハッシュの照合は Linux と同じ", tests=("test_release_check", "test_github_api")),
+    "ext-android-sdk": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ", tests=("test_android_sdk",)),
+    "ext-lean-toolchain": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ", tests=("test_lean_check",)),
+    "sbx-lean-check": Line("wip", "箱（podman）が無いと、この機械の上で時間とメモリの上限だけを付けて照合する", guard="weaker",
+                           guard_note="ネットワークを切れず、作業フォルダの外も見える。担い手が書いた証明を、箱なしで動かす", tests=("test_lean_check",)),
+    "ext-box-playwright": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ",
+                               tests=("test_box_playwright",)),
+    "sbx-box-playwright": _box(),
+    "sbx-android-sdk": _box(),
+    "ext-feature-install": _same("features", "cli_features"),
+    "ext-news-hub-link": _same("news_hub_link", "news_hub_discovery"),
+    "ext-hub-expand": _same("hub_expand"),
+    "ext-hub-key-seal": _same("news_hub_link"),
+    "ext-news-hub-llm": _same("news_hub_link"),
+    "ext-git-service": _same("gitrepos"),
+    # ---- 通知
+    "notify-assistant": _same("notify_events"),
+    "notify-team": _same("team_notify_kinds", "commander_team_watch"),
+    "notify-commander": _same("commander_resume"),
+    "notify-workspace": _same("dev_workspace_persist", gap="作業場（箱）がまだ無いので、出来事が起きない"),
+    "notify-project": _same("project_lab_live_preview", gap="Project Lab の実行が Mac で始まらないので、終わりの知らせも出ない"),
+    "notify-media": _same("addon_execution"),
+    "notify-news": _same("news_rag_llm"),
+    "notify-model": _same("local_llm_gateway"),
+    "notify-node": _same("node_ops"),
+    "notify-update": Line("wip", "本体の更新（launchd での入れ替え）と一緒に作業中", guard="same", tests=("test_auto_update",)),
+    "notify-alert": _same("alerts"),
+    "notify-noesis-watch": _same("noesis_watch"),
+    "notify-patent": _same("patent_watch"),
+    "notify-webpush": _same("web_push", "notify_events"),
+    "notify-channels": _same("notify_events", "alerts"),
+    # ---- 箱・機械
+    "sbx-relay-llm": _box(),
+    "sbx-relay-mcp": _box(),
+    "sbx-assistant-pod": _box(),
+    "sbx-lifecycle": _box("作業場は podman と systemd --user で作る。Mac の箱は作業中"),
+    "sbx-usb-devices": Line("absent", "USB の機器を Linux の /sys から探し、podman の --device で渡す作り。Mac の箱には渡す口が無い", **_USB_HIDDEN),
+    "sbx-usb-muxd": Line("absent", "Linux の usbmuxd のソケットを箱へ渡す線。Mac では iPhone の開発を Xcode が直接行う", **_USB_HIDDEN),
+    "sbx-host-adb-stop": _same("dev_workspace_devices"),
+    "sys-server-mode": Line("absent", "Linux のデスクトップ（gdm）を止めてメモリを空ける働き。Mac の画面は止められない",
+                            screen=("backend/app/server_mode/service.py", "ディスプレイマネージャ（gdm など）が見つかりません"), screen_note="理由（画面を止める仕組みが見つからない）が出て、入にできない"),
+    # ---- 秘密の保存
+    "sec-cloud-keys": _same("cloud_models", "keystore"),
+    "sec-research-keys": _same("keystore", "settings_keys"),
+    "sec-gateway-key": _same("llm_gateway"),
+    "sec-hub-token": _same("news_hub_link"),
+    "sec-vapid": _same("web_push"),
+    "sec-sessions": _same("totp", "passkeys"),
+    "sec-mcp-token": _same("addon_agent_mcp"),
+    "sec-cli-login": _same("commander_accounts"),
+}
+
+NODES = (
+    Node("launchd", "launchd（Mac の常駐の管理）"),
+    Node("mac_app", "AONEXIS.app（窓とメニューバー）"),
+    Node("mac_host", "この Mac（電源・ログ・計測）"),
+    Node("splash", "Splash（Mac の LLM サーバー）"),
+)
+
+_SERVICE = "deploy/macos/service.sh"
+ONLY: tuple[tuple[Route, Line], ...] = (
+    (Route("mac-app-window", "mac_app", "frontend", "api", "画面の操作・表示（同じ Web の画面を窓に出す。ログインも同じ）", ("auth", "loopback"),
+           ("deploy/macos/app/WebScreen.swift", "deploy/macos/build-app.sh"), "ui"), Line("only", tests=("test_macos_service",))),
+    (Route("mac-app-menu", "mac_app", "launchd", "subprocess", "本体と LLM の起動・停止・再起動・ログイン時の自動起動の入切（決まった名前の常駐だけ）", (),
+           ("deploy/macos/app/Services.swift",), "ui"), Line("only", tests=("test_macos_service",))),
+    (Route("mac-autostart", "launchd", "backend", "subprocess", "ログイン時の AONEXIS の起動と、落ちたときの起動し直し", ("loopback",),
+           (_SERVICE, "deploy/macos/run-web.sh", "deploy/macos/install.sh"), "ui"), Line("only", tests=("test_macos_service",))),
+    (Route("mac-awake", "launchd", "mac_host", "subprocess", "caffeinate でスリープを防ぐ（電源につないでいる間）", (), ("deploy/macos/install.sh",), "ui"),
+     Line("only", tests=("test_macos_service",))),
+    (Route("mac-log-rotate", "launchd", "mac_host", "file", "1 時間ごとにログを圧縮し、古い世代を消す", (), ("deploy/macos/rotate-logs.sh",), "ui"),
+     Line("only", tests=("test_macos_service",))),
+    (Route("mac-host-state", "mac_host", "backend", "subprocess", "メモリ・CPU・GPU の値（psutil・ioreg。読むだけ）", (), (_MAC,), "ui"), Line("only")),
+    (Route("mac-launchd-units", "backend", "launchd", "subprocess", "アプリと llama.cpp の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）",
+           ("no_secrets",), (_UNITS,), "ui"), Line("only")),
+    (Route("mac-splash-control", "backend", "launchd", "subprocess", "Splash の起動・停止・自動起動（com.controldeck.llm だけ）", ("approval",),
+           ("backend/app/models_mgmt/splash.py", _MAC), "llm"), Line("only", tests=("test_splash_runtime",))),
+    (Route("mac-splash-inference", "gateway", "splash", "gateway", "ゲートウェイから 127.0.0.1 の Splash への要求（推論ノードの登録として扱う）",
+           ("loopback", "local_only"), ("backend/app/models_mgmt/splash.py", "backend/app/models_mgmt/node_router.py"), "llm"),
+     Line("only", tests=("test_splash_runtime",))),
+)
+
+
+# ------------------------------------------------------------------ 証拠
+
+def load_evidence() -> dict:
+    try:
+        return json.loads(EVIDENCE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"routes": {}, "tests": {}}
+
+
+def save_evidence(found: dict[str, dict], tests: dict[str, dict] | None, *, today: str, partial: bool) -> None:
+    """check-routes.py が見たことを書く。partial（1 本だけ流した）なら、流した線だけを入れ替える。"""
+    data = load_evidence()
+    if not partial:
+        data["routes"] = {}
+        if tests is not None:
+            data["tests"] = {}
+    data["routes"].update({rid: {**row, "date": today} for rid, row in found.items()})
+    data["tests"].update({name: {**row, "date": today} for name, row in (tests or {}).items()})
+    EVIDENCE.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def evidence(route_id: str, line: Line, data: dict | None = None) -> dict:
+    """1 本の線の証拠: 段階・方法・日付・問題（動かして見つけたもの → 落ちた試験 → コードで見つけたもの）・守りの確認。"""
+    data = load_evidence() if data is None else data
+    row = data["routes"].get(route_id) or {}
+    tests = {name: data["tests"][name] for name in line.tests if name in data["tests"]}
+    problems = [*(row.get("problems") or []),
+                *(f"試験 {name} が Mac で {len(t['failed'])} 件落ちる（合格 {t['passed']} 件）" for name, t in tests.items() if t["failed"])]
+    if line.gap:
+        problems.append(line.gap)
+    out = {"level": "read", "how": "", "date": "", "problems": problems, "guards": row.get("guards") or []}
+    passed = [name for name in line.tests if tests.get(name, {}).get("passed") and not tests[name]["failed"]]
+    if row.get("level"):
+        out.update(level=row["level"], how=row["how"], date=row["date"])
+    elif passed and len(passed) == len(line.tests):
+        out.update(level="tested", how="試験 " + "・".join(f"{n}（{tests[n]['passed']} 件）" for n in passed), date=max(tests[n]["date"] for n in passed))
+    return out
+
+
+def lines() -> list[tuple[Route, Line]]:
+    """地図の順の全部の線（Mac だけの線は最後）。"""
+    return [(route, LINES[route.id]) for route in route_map.ROUTES] + list(ONLY)
+
+
+# ------------------------------------------------------------------ 検査
+
+def validate() -> list[str]:
+    problems: list[str] = []
+    ids = [r.id for r in route_map.ROUTES]
+    problems += [f"Mac での形が書かれていません: {i}（route_map_macos.LINES に足す）" for i in ids if i not in LINES]
+    problems += [f"地図に無い線の Mac の形です: {i}（LINES から消す）" for i in LINES if i not in ids]
+    nodes = {n.id for n in (*route_map.NODES, *NODES)}
+    for route, line in ONLY:
+        if route.id in ids or line.kind != "only":
+            problems.append(f"{route.id}: Mac だけの線の書き方が違います")
+        problems += [f"{route.id}: ノードが無い: {end}" for end in (route.src, route.dst) if end not in nodes]
+        problems += [f"{route.id}: guards が不明です: {g}" for g in route.guards if g not in route_map.GUARDS]
+        if route.channel not in route_map.CHANNELS or route.area not in route_map.AREAS:
+            problems.append(f"{route.id}: channel か area が不明です")
+    for rid, line in LINES.items():
+        if line.kind not in KINDS or line.kind == "only" or line.guard not in GUARD_STATES:
+            problems.append(f"{rid}: 分類か守りの値が不明です")
+        if line.kind in ("replaced", "wip", "absent") and not line.how:
+            problems.append(f"{rid}: Mac での仕組み（か、無い理由）がありません")
+        if line.kind == "replaced" and not (line.owner and line.marker):
+            problems.append(f"{rid}: 置き換えの持ち主と目印がありません")
+        if line.kind == "absent" and not line.screen_note:
+            problems.append(f"{rid}: 画面で利用者に何が見えるかがありません")
+        if line.guard != "same" and not line.guard_note:
+            problems.append(f"{rid}: 守りの違いの説明がありません")
+    return problems
+
+
+# ------------------------------------------------------------------ 文書
+
+def _owners(paths) -> str:
+    return "<br>".join(f"`{p}`" for p in paths)
+
+
+def summary() -> dict:
+    data = load_evidence()
+    kinds, levels = dict.fromkeys(KINDS, 0), dict.fromkeys(LEVELS, 0)
+    broken, weak = [], []
+    for route, line in lines():
+        seen = evidence(route.id, line, data)
+        kinds[line.kind] += 1
+        levels[seen["level"]] += line.kind != "absent"
+        if line.kind != "absent" and (seen["level"] == "failed" or seen["problems"]):
+            broken.append((route.id, seen))
+        failed = [g["how"] for g in seen["guards"] if not g["ok"]]
+        if failed or line.guard != "same":
+            weak.append((route.id, line, failed))
+    broken.sort(key=lambda item: item[1]["level"] != "failed")
+    weak.sort(key=lambda item: (not item[2], item[1].guard != "weaker"))
+    return {"kinds": kinds, "levels": levels, "broken": broken, "weak": weak}
+
+
+def render() -> str:
+    cell = route_map._cell  # noqa: SLF001 - 同じ文書の書き方を使う
+    nodes = {n.id: n for n in (*route_map.NODES, *NODES)}
+    data, total = load_evidence(), summary()
+    out = [
+        "# 情報の伝達ルートの地図（Mac）",
+        "",
+        "**このファイルは `./deck.sh route-map` が `backend/app/route_map_macos.py` と証拠の記録から作る。手で編集しない**。",
+        "線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。",
+        "証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。",
+        "",
+        f"- 線: {len(LINES) + len(ONLY)} 本（地図の {len(LINES)} 本と、Mac だけの {len(ONLY)} 本）",
+        "- 分類: " + "・".join(f"{KINDS[k]} {n}" for k, n in total["kinds"].items()),
+        f"- 証拠（Mac に無い {total['kinds']['absent']} 本を除く）: " + "・".join(f"{LEVELS[k]} {n}" for k, n in total["levels"].items()),
+        "",
+        "## 守りが弱い線",
+        "",
+        "| 線 | 守り | 何が違うか | 動かして見つけたこと |",
+        "|---|---|---|---|",
+    ]
+    out += [f"| `{rid}` | {GUARD_STATES[line.guard]} | {cell(line.guard_note) or '-'} | {cell(' / '.join(failed)) or '-'} |" for rid, line, failed in total["weak"]]
+    out += ["", "## 通らない線・一部が動かない線", "", "| 線 | 証拠 | 動かない所 |", "|---|---|---|"]
+    for rid, seen in total["broken"]:
+        text = " / ".join([*([seen["how"]] if seen["level"] == "failed" else []), *seen["problems"]])
+        out.append(f"| `{rid}` | {LEVELS[seen['level']]} | {cell(text)} |")
+    swapped = [(route, line) for route, line in lines() if line.kind in ("replaced", "only")]
+    used = list(dict.fromkeys(end for route, _ in swapped for end in (route.src, route.dst)))
+    out += ["", "## 置き換えと Mac だけの線の図", "", "```mermaid", "flowchart LR"]
+    out += [f'  {n}["{route_map._label(nodes[n].label)}"]' for n in used]  # noqa: SLF001
+    out += [f'  {route.src} -->|"{route.id}"| {route.dst}' for route, _ in swapped]
+    out += ["```", ""]
+    for kind, title in KINDS.items():
+        rows = [(route, line) for route, line in lines() if line.kind == kind]
+        out += [f"## {title}（{len(rows)} 本）", "", "| 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |", "|---|---|---|---|---|---|---|"]
+        for route, line in rows:
+            seen = evidence(route.id, line, data)
+            how = line.how or (route.carries if kind == "only" else "")
+            shape = "<br>".join(x for x in (cell(how), _owners(line.owner or (route.owner if kind == "only" else ()))) if x) or "-"
+            level = "-" if kind == "absent" else LEVELS[seen["level"]]
+            out.append(f"| `{route.id}` | {cell(nodes[route.src].label)} → {cell(nodes[route.dst].label)} | {shape} | "
+                       f"{'-' if kind == 'absent' else GUARD_STATES[line.guard]} | {level} | {cell(seen['how']) or '-'} | {seen['date'] or '-'} |")
+        out.append("")
+    return "\n".join(out)

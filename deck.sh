@@ -29,7 +29,8 @@
 #   ./deck.sh ocw plan|push [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N] [--ocr [--ocr-device gpu|cpu] [--ocr-max-docs N]] [--full] [--dry-run]  大学の公開講座の写し（/data2tb/archives/tudelft-ocw・mit-ocw・読むだけ）を Noesis（分野 engineering・種類 lecture・区分 public・手元の LLM だけ）へ段の順に送る。--ocr は文字の取れない PDF を手元の VLM で読んで入れる（既定は切）。plan は送らずに数える（docs/PLAN-sim-knowledge.md「S3 の道具」）
 #   ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <ファイル>  モデルのフォルダの読み取り専用の共有（設定 model_share・既定は止まっている。認証なし・接続元は allowed_peers）。hash は sha256 を低い優先度（nice・ionice）で計算してキャッシュへ（--import は sha256sum 形式の写しを取り込む）
 #   ./deck.sh opencode-cleanup [--dry-run] [--all-stale]  使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を消す
-#   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
+#   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md と Mac 版 docs/ROUTE-MAP-MACOS.md を backend/app/route_map.py・route_map_macos.py から作り直す（手で編集しない）
+#   ./deck.sh route-check [--only <線の id>] [--tests] [--record]  （Mac だけ）使い捨ての AONEXIS と偽の相手で伝達ルートを実際に動かして確かめる。--record で証拠を残す（後で route-map）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh access-gate-migrate [--apply]  既存の特許の画面の文書へ「自分の案件・アイデア」の印を付ける（既定は件数の表示だけ。冪等）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -928,6 +929,14 @@ cmd_access_gate_migrate() {
   run_dev_tool app.knowledge.patent_idea_migrate "$@"
 }
 
+# Mac で伝達ルートを実際に動かして確かめる（使い捨てのサーバー・偽の LLM と CLI。終わったら全部片付ける）
+cmd_route_check() {
+  check_root
+  local py
+  py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+  exec "$py" "$REPO_ROOT/deploy/macos/check-routes.py" "$@"
+}
+
 cmd_route_verify() {
   check_root
   run_dev_tool app.route_verify "$@"
@@ -1268,6 +1277,7 @@ case "${1:-start}" in
   simrefs) shift; cmd_simrefs "$@" ;;
   ocw) shift; cmd_ocw "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
+  route-check) shift; cmd_route_check "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
   access-gate-migrate) shift; cmd_access_gate_migrate "$@" ;;
   git-setup) shift; cmd_git_setup "$@" ;;

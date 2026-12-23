@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1089 本、ファイル: 1143 件、資料: 121 件、オプション機能: 31 件、ルートマップのルート: 215 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 12・E2E 31 は持ち主が決まらないだけで不合格にしない）
+- 機能: 36 件、画面: 31 本、API: 1089 本、ファイル: 1145 件、資料: 122 件、オプション機能: 31 件、ルートマップのルート: 215 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 21・backend の試験 13・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -56,7 +56,7 @@
 | オプション機能の導入（`features-registry`） | - | 30 | 17 | 31 | 0 | 1 | 11 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 40 | 0 | 8 | 29 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
-| ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 1 | 1 | 3 | 1 |
+| ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 13 | 1 | 1 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 24 | 0 | 22 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 37 | 40 | 34 | 1 | 6 |
 | 通知（`alerts`） | - | 21 | 12 | 14 | 0 | 1 | 8 |
@@ -398,10 +398,10 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/route-map`（`frontend/src/pages/RouteMap.tsx`）
 - API（2 本）: `/feature-map`（1）、`/route-map`（1）
-- ファイル（11 件）: `backend/app/`（5）、`frontend/src/features/routemap/`（5）、`frontend/src/pages/`（1）
+- ファイル（13 件）: `backend/app/`（6）、`frontend/src/features/routemap/`（6）、`frontend/src/pages/`（1）
 - 試験（backend 1 件）: `test_feature_map.py`
 - E2E（1 件）: `route-map.spec.ts`
-- 資料: `docs/FEATURE-MAP.md`、`docs/ROUTE-MAP.md`、`docs/route-consolidation.md`
+- 資料: `docs/FEATURE-MAP.md`、`docs/ROUTE-MAP-MACOS.md`、`docs/ROUTE-MAP.md`、`docs/route-consolidation.md`
 - ルートマップ（1 本）: `ui-api-route-maps`
 
 ### Settings（`settings`）
@@ -470,5 +470,5 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 ## 持ち主が決まらないもの（不合格にはしない）
 
 - 資料（21）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/LIVE-KV-PLACEMENT.md`、`docs/LOCAL-MODEL-REGISTRATION.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/design-deep-research-stage-progress.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-research-quality-evaluation.md`、`docs/design-research-shape.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/project-lab-cast.md`、`docs/speech-engine-updates.md`
-- backend の試験（`app.` を import していない）（12）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
+- backend の試験（`app.` を import していない）（13）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_route_map_macos.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（31）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
