@@ -25,6 +25,7 @@ from app.database import SessionLocal
 from app.models import AuditLog
 from app.terminals.manager import TerminalManager
 from tests.conftest import CSRF_HEADERS
+from tests.machine import needs
 
 
 def _root() -> str:
@@ -35,6 +36,7 @@ def _root() -> str:
 
 # ---------------------------------------------------------------- manager: env と印
 
+@needs("tmux")
 def test_create_session_passes_env_as_array_arguments(monkeypatch):
     """環境変数は tmux へ配列引数として渡ること（シェルの文字列に連結しない）。
 

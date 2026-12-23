@@ -111,18 +111,21 @@ def test_noesis_catalog_lists_by_ident_and_hides_other_docs(monkeypatch):
 
     monkeypatch.setattr(hub_link, "call", call)
     got = {r["ref"]: r for r in noesis_catalog.rows()}
-    assert set(got) == {"k:engineering/1"}      # 一般の文書・削除済み・AI が使えない（prohibited）資料は出ない
+    # 一般の文書・削除済みは出ない。AI に使わせない（prohibited）資料は、人が見る画面の一覧には出る（2026-12-20 の決まり。access_gate）
+    assert set(got) == {"k:engineering/1", "k:software/9"}
     assert got["k:engineering/1"]["category"] == "lecture" and got["k:engineering/1"]["local_only"] is True and got["k:engineering/1"]["year"] == 2021
     noesis_catalog.forget()
 
 
 def test_consumers_see_lecture_by_their_own_range():
-    """consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。"""
+    """consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない資料は誰にも出さない。
+    AI に使わせない（prohibited）資料は人の画面だけ（2026-12-20 利用者「規格の規約は AI への入力・利用全般を禁じる」。それまでは人にも出さなかった）。"""
     from app.knowledge import noesis_tools
 
     lecture = {"ident": "ocw:mit/1", "sensitivity": "public", "ai_use": "local_only"}
     assert noesis_tools.doc_visible(lecture, "human") and noesis_tools.doc_visible(lecture, "local") and not noesis_tools.doc_visible(lecture, "cloud")
-    assert not noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, "human") and not noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, "local")
+    assert [c for c in ("human", "local", "cloud") if noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, c)] == ["human"]
+    assert not any(noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, c) for c in ("human", "local", "cloud"))
 
 
 def test_frontend_definition_is_generated_from_the_table():

@@ -155,6 +155,14 @@ def linux_host(monkeypatch):
         monkeypatch.setattr(host, name, getattr(linux, name))
 
 
+@pytest.fixture
+def socket_dir():
+    """Unix ソケットを置く短い場所。tmp_path は長く、macOS の上限（104 バイト）を超える。"""
+    folder = Path(tempfile.mkdtemp(prefix="cd-s-", dir="/tmp")).resolve()
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 @pytest.fixture(scope="session")
 def client():
     init_db()

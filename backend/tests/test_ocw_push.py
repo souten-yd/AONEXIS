@@ -209,7 +209,7 @@ def test_local_only_docs_never_reach_cloud_facing_search_paths(monkeypatch):
 
 def test_local_only_lectures_reach_only_the_home_consumers(monkeypatch):
     # 目的: 公開の分野の ai_use=local_only の講義は、画面（human）と手元の LLM の道（local）の検索には出て、クラウド（cloud・既定）には出ない。
-    #       prohibited と区分が public でない文書は誰にも出ない。串刺し検索の Noesis の答えの使い回し（late）の鍵は consumer ごとに分かれる。
+    #       prohibited は人の画面だけ（2026-12-20 の決まり）、区分が public でない文書は誰にも出ない。串刺し検索の Noesis の答えの使い回し（late）の鍵は consumer ごとに分かれる。
     # 根拠: documents.allowed_for と同じ consumer の決まり・2026-12-12 利用者「OCW は家の中だけで使い、クラウドの LLM へ出さない」・
     #       2026-12-13 利用者「講座は推奨から順に全部入れて」（入れた講座を家の中の道で引けるように）。
     from app.knowledge import federated
@@ -220,8 +220,8 @@ def test_local_only_lectures_reach_only_the_home_consumers(monkeypatch):
         assert len(federated.fetch_doc_candidates("lecture", consumer=consumer)) == 1
     assert noesis_tools.doc_rows("lecture", 10, consumer="cloud")[0] == []
     assert federated.fetch_doc_candidates("lecture") == []
-    for d in ({"sensitivity": "public", "ai_use": "prohibited"}, {"sensitivity": "confidential", "ai_use": "local_only"}):
-        assert not any(noesis_tools.doc_visible(d, c) for c in ("human", "local", "cloud"))
+    for d, seen_by in (({"sensitivity": "public", "ai_use": "prohibited"}, ["human"]), ({"sensitivity": "confidential", "ai_use": "local_only"}, [])):
+        assert [c for c in ("human", "local", "cloud") if noesis_tools.doc_visible(d, c)] == seen_by
 
 
 def test_unified_search_passes_the_consumer_to_noesis_and_keys_the_late_cache_by_it(monkeypatch):

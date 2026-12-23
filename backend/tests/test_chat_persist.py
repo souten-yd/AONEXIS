@@ -9,6 +9,7 @@ import time
 import pytest
 
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 def test_conversation_crud(admin_client):
@@ -489,6 +490,7 @@ def test_voice_conversation_gets_spoken_rules_and_the_chosen_style(admin_client)
     assert SendBody(content="x", voice_style="friendly").voice_style == "friendly"
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_voice_conversation_speaks_as_the_chosen_voice_gender(admin_client, monkeypatch, tmp_path):
     """会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
     根拠: 2026-11-20 利用者「女性の声なのに男っぽい話し方をすることがあった。選んだ性別を会話の傾向に効かせて」。"""

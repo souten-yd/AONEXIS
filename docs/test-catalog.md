@@ -4287,7 +4287,7 @@
 - `test_material_kinds_endpoint`
 - `test_library_lists_noesis_materials_and_selects_several_kinds`
 - `test_noesis_catalog_lists_by_ident_and_hides_other_docs`
-- `test_consumers_see_lecture_by_their_own_range` — consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。
+- `test_consumers_see_lecture_by_their_own_range` — consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない資料は誰にも出さない。
 - `test_frontend_definition_is_generated_from_the_table` — 画面（frontend/src/api/materialKinds.generated.ts）は表から作った 1 つの定義だけを読む。表を変えたら `python -m app.knowledge.material_kinds --write` で作り直す。
 - `test_library_counts_do_not_wait_for_slow_or_dead_noesis` — 目的: Noesis が応答しない・遅いときも、資料の件数の API（library.browse）は待たずに手元の件数を返す。
 - `test_noesis_catalog_serves_stale_and_refreshes_in_background` — 目的: 覚えが古くても件数の API は古い行をすぐ返し、裏で読み直す（覚えの無効化は forget）。

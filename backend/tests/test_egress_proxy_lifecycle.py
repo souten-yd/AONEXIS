@@ -38,8 +38,8 @@ def wait_socket(sock: Path) -> None:
     raise AssertionError("proxy が起きない")
 
 
-def test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm(tmp_path):
-    sock = tmp_path / "e.sock"
+def test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm(tmp_path, socket_dir):
+    sock = socket_dir / "e.sock"
     proc = subprocess.Popen([*CMD, "--uds", str(sock)], cwd=BACKEND, preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))
     try:
         wait_socket(sock)
@@ -52,8 +52,8 @@ def test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm(tmp_path):
             proc.wait()
 
 
-def test_proxy_stops_when_its_parent_is_killed(tmp_path):
-    sock, pidfile = tmp_path / "e.sock", tmp_path / "pid"
+def test_proxy_stops_when_its_parent_is_killed(tmp_path, socket_dir):
+    sock, pidfile = socket_dir / "e.sock", tmp_path / "pid"
     launcher = textwrap.dedent(f'''
         import subprocess, sys, time
         p = subprocess.Popen({CMD!r} + ["--uds", {str(sock)!r}], cwd={str(BACKEND)!r})
@@ -80,7 +80,7 @@ def test_proxy_stops_when_its_parent_is_killed(tmp_path):
                 pass
 
 
-def test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy(tmp_path):
+def test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy(tmp_path, socket_dir):
     """目的: `--tcp-port` で loopback のポートでも許可リスト proxy が待ち、許可外を断る。止める合図で終わる。
     根拠: OpenCode の pod を関所に通す設定（pod の `-T` で届けるには TCP のポートが要る。docs/ISSUES.md 2026-12-02）。"""
     import socket
@@ -88,7 +88,7 @@ def test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy(tmp_p
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    sock = tmp_path / "e.sock"
+    sock = socket_dir / "e.sock"
     proc = subprocess.Popen([*CMD[:-1], "opencode", "--uds", str(sock), "--tcp-port", str(port)], cwd=BACKEND)
     try:
         wait_socket(sock)

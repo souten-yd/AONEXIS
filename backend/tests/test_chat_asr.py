@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 def test_asr_status_reports_reusable_runtime(admin_client, monkeypatch, tmp_path):
@@ -135,6 +136,7 @@ def test_repeated_phrases_are_collapsed_and_short_segments_keep_enough_context()
     assert int(args[args.index("-ac") + 1]) >= 768
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_selected_asr_engine_is_tried_first_and_missing_choice_falls_back(admin_client, monkeypatch, tmp_path):
     """Models の TTS / ASR で選んだ ASR を先に使う。選んだものが未導入なら入っている方で動かす
     （2026-11-19 利用者「利用するエンジンを選択できるように」）。"""
@@ -175,6 +177,7 @@ def test_selected_asr_engine_is_tried_first_and_missing_choice_falls_back(admin_
     assert settings.load() == settings.DEFAULTS
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_english_choice_never_falls_back_to_a_japanese_engine(admin_client, monkeypatch, tmp_path):
     """英語（Parakeet）を選んだら、日本語専用の Haas へは回さない（英語を片仮名の意味の無い文にして送らない）。
     whisper を英語にしていれば控えにする（2026-11-19 利用者「英会話をしたい」）。"""

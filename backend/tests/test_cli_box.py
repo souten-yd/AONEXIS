@@ -57,15 +57,15 @@ def test_only_public_addresses_are_dialled():
     assert egress_proxy.public_addresses(info("160.79.104.10") + info("192.168.1.1")) == []
 
 
-def _proxy_roundtrip(tmp_path, requests, *, resolver, profile="claude"):
+def _proxy_roundtrip(tmp_path, socket_dir, requests, *, resolver, profile="claude"):
     """UDS の proxy を起こして、生のリクエストを送り、最初の行を返す。許可した宛先の先は偽のサーバー。"""
     async def run():
         log = tmp_path / "denied.jsonl"
-        server = await egress_proxy.serve(profile, uds=tmp_path / "e.sock", log=log, resolver=resolver)
+        server = await egress_proxy.serve(profile, uds=socket_dir / "e.sock", log=log, resolver=resolver)
         answers = []
         async with server:
             for raw in requests:
-                reader, writer = await asyncio.open_unix_connection(str(tmp_path / "e.sock"))
+                reader, writer = await asyncio.open_unix_connection(str(socket_dir / "e.sock"))
                 writer.write(raw)
                 await writer.drain()
                 answers.append((await asyncio.wait_for(reader.readline(), 5)).decode().strip())
@@ -74,10 +74,10 @@ def _proxy_roundtrip(tmp_path, requests, *, resolver, profile="claude"):
     return asyncio.run(run())
 
 
-def test_proxy_denies_and_records_everything_outside_the_list(tmp_path):
+def test_proxy_denies_and_records_everything_outside_the_list(tmp_path, socket_dir):
     async def resolver(host, port):
         return [(2, 1, 6, "", ("192.168.68.1" if host == "claude.ai" else "93.184.216.34", port))]
-    answers, recorder, log = _proxy_roundtrip(tmp_path, [
+    answers, recorder, log = _proxy_roundtrip(tmp_path, socket_dir, [
         b"CONNECT example.com:443 HTTP/1.1\r\n\r\n",
         b"GET http://api.anthropic.com/ HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n",     # 平文の HTTP
         b"CONNECT api.anthropic.com:22 HTTP/1.1\r\n\r\n",
@@ -90,7 +90,7 @@ def test_proxy_denies_and_records_everything_outside_the_list(tmp_path):
     assert recorder.denied == 5 and recorder.allowed == 0 and oct(log.stat().st_mode & 0o777) == "0o600"
 
 
-def test_proxy_passes_an_allowed_host_through_without_looking_inside(tmp_path):
+def test_proxy_passes_an_allowed_host_through_without_looking_inside(tmp_path, socket_dir):
     async def run():
         received = []
 
@@ -108,9 +108,9 @@ def test_proxy_passes_an_allowed_host_through_without_looking_inside(tmp_path):
         try:
             async def resolver(host, p):
                 return [(2, 1, 6, "", ("127.0.0.1", p))]
-            server = await egress_proxy.serve("claude", uds=tmp_path / "e.sock", resolver=resolver)
+            server = await egress_proxy.serve("claude", uds=socket_dir / "e.sock", resolver=resolver)
             async with server:
-                reader, writer = await asyncio.open_unix_connection(str(tmp_path / "e.sock"))
+                reader, writer = await asyncio.open_unix_connection(str(socket_dir / "e.sock"))
                 writer.write(f"CONNECT api.anthropic.com:{port} HTTP/1.1\r\n\r\n".encode())
                 head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
                 writer.write(b"hello")

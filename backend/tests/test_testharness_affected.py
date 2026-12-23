@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.machine import linux_only
 
 TOOL = Path(__file__).resolve().parents[2] / "tools" / "testharness"
 sys.path.insert(0, str(TOOL))
@@ -143,6 +144,7 @@ def run(repo: Path, *args: str) -> tuple[int, str]:
     return code, out.getvalue()
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_run_affected_records_kind_and_block_passes_then_skips_valid_blocks(repo):
     (repo / "app" / "a.py").write_text("def fa(x):\n    return x + 100 - 99\n")
     git(repo, "commit", "-am", "a body")
@@ -181,6 +183,7 @@ def test_gate_notice_when_no_recent_full_run_on_main(repo):
     conn.close()
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_nightly_full_run_on_main_is_recorded_as_full_base_run(repo):
     git(repo, "checkout", "main")
     code, out = run(repo, "run", "--full", "--nightly", "--timeout", "3")

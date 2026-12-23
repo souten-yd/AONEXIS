@@ -12,6 +12,7 @@ from datetime import datetime
 import pytest
 
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -108,6 +109,7 @@ def test_apply_rolls_back_when_smoke_test_fails(env, monkeypatch):
     assert not (root / "model" / ".update-stage").exists()
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_supertonic_is_never_updated_and_check_only_components_have_no_apply(env):
     from app.speech import updates
 

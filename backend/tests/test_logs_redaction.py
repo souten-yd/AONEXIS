@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 def test_log_api_download_and_websocket_redact_secrets(admin_client):
@@ -169,6 +170,7 @@ def test_journal_source_uses_registered_unit_and_cannot_be_deleted(admin_client,
             db.close()
 
 
+@linux_only("journalctl を読む")
 def test_journal_reader_uses_fixed_argv_and_redacts(monkeypatch):
     from types import SimpleNamespace
 

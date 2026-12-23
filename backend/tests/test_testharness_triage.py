@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.machine import linux_only
 
 TOOL = Path(__file__).resolve().parents[2] / "tools" / "testharness"
 sys.path.insert(0, str(TOOL))
@@ -85,6 +86,7 @@ def failures(repo: Path) -> dict[str, dict]:
         conn.close()
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_three_kinds_of_failure_are_told_apart_and_gate_follows(repo):
     """目的: 揺れ・前から（main でも落ちる）・この変更で新しく落ちた、の 3 つが分かれ、関門が新しい失敗と揺れの新顔で不合格になる。"""
     code, out = run(repo, "run", "--suite", "unit", "--timeout", "3")            # main 自身: prefail は「前から」、flaky は流し直しで通る
@@ -120,6 +122,7 @@ def test_three_kinds_of_failure_are_told_apart_and_gate_follows(repo):
     assert code == 1 and (row["status"], row["reopen_count"]) == ("new", 1)
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_unknown_without_base_result_is_pending_until_base_is_run(repo):
     """目的: main の結果が無いと新旧を判定できず（不合格・待ちに積む）、`run --base` で main を流すと判定できる。流す仕事は自動では流さない。"""
     git(repo, "checkout", "-b", "feature")
@@ -150,6 +153,7 @@ def test_unknown_without_base_result_is_pending_until_base_is_run(repo):
     assert failures(repo)["test_changed"]["classification"] == "new_here" and code == 1
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_gate_reclassifies_unknown_after_base_run(repo):
     """目的: main を流す前の実行で unknown だった失敗が、`run --base` の後の `tests gate` で新旧に判定し直される
     （振り分けは実行の直後に 1 度だけで、既存の実行の unknown が「main の結果が無い」のまま残っていた不具合の再現）。"""
@@ -168,6 +172,7 @@ def test_gate_reclassifies_unknown_after_base_run(repo):
     conn.close()
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_status_json_has_what_controldeck_reads(repo):
     """目的: `status --json` が最新の実行・新しい失敗・揺れの上位・隔離・放置・待ちを ControlDeck が読める形で返す。"""
     run(repo, "run", "--suite", "unit", "--timeout", "3")
@@ -184,6 +189,7 @@ def test_status_json_has_what_controldeck_reads(repo):
     assert triage.status(conn_of(repo), now=time.time() + 100 * 86400)["stalled"]
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_triage_edits_are_validated(repo):
     """目的: 担当・メモ・理由・commit が無い操作と期限 0 以下の隔離は断り、状態を変えない。"""
     run(repo, "run", "--suite", "unit", "--timeout", "3")

@@ -109,6 +109,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
    （同じ項目を確かめる別のテストを足さない）。重複を見つけたら目録を元に統廃合する。
    目的の書かれていない既存ファイルは `backend/tests/test_test_catalog.py` の一覧にだけ残し、減らす一方にする。
    **試験の目録は `./deck.sh tests catalog|dupes|orphans|coverage`**（目的・評価・対象を `目的:`・`評価:`・`対象: feature:<id>, route:<id>, api:<METHOD /path>, file:<パス>`・`根拠:` の行で書く。対象が消えた試験・同じ対象で目的が近い組が候補に出る。統廃合は人が決める。設計 `docs/design-test-harness.md` 8 章）。
+   **機種に無い仕組みの試験は、失敗でなく理由つきのスキップにする**（2026-12-23 利用者）。目印は `backend/tests/machine.py` の `linux_only`・`mac_only`・`needs` だけを使い、理由を書く。置き場所や道具の都合で落ちるだけの試験・両方の OS で落ちる試験には使わず、直す。
 5. **試験は `./deck.sh tests run` で流す（囲い・台帳。2026-12-01）**。止まった試験・残った子・ポートの取り合いを防ぎ、結果を台帳（`./deck.sh tests report`）へ残す。`--suite backend|e2e|all`。道具は `tools/testharness/`（AONEXIS に依存しない汎用。設定は `testharness.toml`。設計 `docs/design-test-harness.md`）。
    **関門は「全部合格」でなく「新しく落ちた 0」**（main と比べて判定。最後の行が `判定: 合格`）。落ちた試験は失敗の台帳（`./deck.sh tests failures`）で **triage（担当・メモ）→ 期限つきの隔離（既定 7 日）→ 直して fixed** と進め、放置しない（新しい失敗・期限切れの隔離・3 日動かない失敗は診断とホームの要対応に出る）。main の結果が無いときは `./deck.sh tests run --base`。
 

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shlex
 import shutil
 import subprocess
@@ -49,11 +50,12 @@ def test_deck_sh_test_strips_backend_prefix(tmp_path):
     py = fake / ".venv" / "bin" / "python"
     py.write_text('#!/bin/bash\nfor a in "$@"; do echo "ARG:$a"; done\n', encoding="utf-8")
     py.chmod(0o755)
+    env = {**os.environ, "PYTHON_BIN": sys.executable}        # Mac の /usr/bin/python3 は古く、deck.sh が断る
     out = subprocess.run(["bash", str(fake / "deck.sh"), "test", "backend/tests/a.py::t", "./backend/tests/b.py", "-k", "name", "tests/c.py"],
-                         capture_output=True, text=True, check=False, cwd=fake).stdout
+                         capture_output=True, text=True, check=False, cwd=fake, env=env).stdout
     args = [ln[4:] for ln in out.splitlines() if ln.startswith("ARG:")]
     assert args == ["-m", "pytest", "-q", "tests/a.py::t", "tests/b.py", "-k", "name", "tests/c.py"], out
-    none = subprocess.run(["bash", str(fake / "deck.sh"), "test"], capture_output=True, text=True, check=False, cwd=fake).stdout
+    none = subprocess.run(["bash", str(fake / "deck.sh"), "test"], capture_output=True, text=True, check=False, cwd=fake, env=env).stdout
     assert [ln for ln in none.splitlines() if ln.startswith("ARG:")] == ["ARG:-m", "ARG:pytest", "ARG:-q"]
 
 

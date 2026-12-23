@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from tests.conftest import CSRF_HEADERS, _sandbox
+from tests.machine import linux_only
 
 
 def run(coro):
@@ -250,6 +251,7 @@ def test_rerank_query_carries_the_previous_topic():
     assert len(query.split("\n")[0]) == CHAT_RERANK_TOPIC_CHARS
 
 
+@linux_only("Mac では選べない並べ直しのモデルを使う")
 def test_cpu_rerankers_are_installed_and_chosen_in_models(admin_client, monkeypatch, tmp_path):
     """Models の「Embed / Reranker」で CPU の reranker（速い xsmall・高精度 ruri）を導入・選択する。
     根拠: 2026-11-20 利用者「Models タブで導入できるように。どのモデルを使うか選べるように」。
@@ -362,6 +364,7 @@ def test_gpu_ruri_is_preferred_and_falls_back_to_cpu(monkeypatch, tmp_path):
     assert cpu_reranker._packages("gpu")[0].startswith("onnxruntime-migraphx")
 
 
+@linux_only("Mac では選べない並べ直しのモデルを使う")
 def test_install_endpoint_actually_runs_the_job(admin_client, monkeypatch, tmp_path):
     """導入の API はジョブを実際に走らせる。根拠: 2026-11-20 本番 v0.87。同期関数で受けていたためイベントループが無く 500
     （画面に一瞬「エラー」）、ジョブの記録だけが残り「処理中…」が消えなかった。進み具合は LLM の画面ではなく
