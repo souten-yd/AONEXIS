@@ -186,6 +186,7 @@ export function ResultSection({ team, expert, onChanged, confirm = false }: { te
         <div data-team-result-kept className="mt-2 text-xs"><p className="text-zinc-500">片付けずに残した作業フォルダ</p>
           <ul className="mt-1 grid gap-0.5">{result.kept.map((k) => <li key={k} className="break-all">{k}</li>)}</ul></div>
       )}
+      {result.cleared_notes?.map((note) => <p key={note} data-team-result-cleared className="mt-2 break-all text-xs text-zinc-500">{note}</p>)}
       {result.can_land && (
         <div className="mt-3">
           <button type="button" data-team-land disabled={busy} onClick={() => (confirm ? setAsking(true) : void land())} className={`w-full ${primaryButtonClass}`}>取り込む</button>

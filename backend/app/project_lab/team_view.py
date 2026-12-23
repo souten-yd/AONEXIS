@@ -35,11 +35,8 @@ def _numstat(workdir: str, base: str, branch: str) -> list[dict]:
     from app.commander import team_git
 
     rows: list[dict] = []
-    for line in team_git.read(workdir, "diff", "--numstat", f"{base}...{branch}").splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3:
-            rows.append({"path": parts[2], "added": int(parts[0]) if parts[0].isdigit() else None,
-                         "removed": int(parts[1]) if parts[1].isdigit() else None})
+    for path, added, removed in team_git.changed_lines(workdir, f"{base}...{branch}"):
+        rows.append({"path": path, "added": added, "removed": removed})
     return rows[:FILES_MAX]
 
 

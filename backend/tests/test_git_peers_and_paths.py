@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import os
 import pwd
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from app.config import REPO_ROOT
+from app.config import REPO_ROOT, install_root
 from app.security import git_guard
 from app.workflows.nodes import NodeError
 from tests.test_git_guard import SECRET, everything, git, node, ok, repo, space, trap  # noqa: F401 - fixture
@@ -135,6 +136,18 @@ def test_files_that_are_allowed_or_missing_do_not_stop_anything(space, repo):
         ok(repo, sub, args)
 
 
+@pytest.mark.parametrize("line", ['"\\057{outside}"', "x\r/../{up}"])
+def test_a_borrowed_place_is_read_the_same_way_as_git(space, repo, line):
+    """中身を借りている場所の書き方が、git と同じに読めないなら断る。"""
+    outside = space / "outside" / "store"
+    subprocess.run(["git", "init", "-q", str(outside)], check=True)
+    objects = repo / ".git" / "objects"
+    (objects / "x\r").mkdir()
+    place = outside / ".git" / "objects"
+    (objects / "info" / "alternates").write_bytes(line.format(outside=str(place)[1:], up=os.path.relpath(place, objects)).encode() + b"\n")
+    _refused(repo, "status")
+
+
 @pytest.mark.parametrize("name", ["objects/info/alternates", "objects/info/commit-graph", "info/exclude", "info/attributes", "logs/refs/heads/main", "refs/heads/linked",
                                   "packed-refs", "shallow"])
 def test_a_link_inside_the_git_folder_is_not_read(space, repo, name):
@@ -157,7 +170,7 @@ def test_borrowed_places_and_paused_work_do_not_leak_their_lines(space, repo):
 
 # ---------------------------------------------------------------- 止めすぎない
 
-LOGIN = ["{home}/.local/bin/gh", "~/.local/bin/gh", "/opt/local/bin/gh", "{beside}/bin/gh", "{home}/ControlDeck/bin/gh", "gh", "/usr/bin/gh", "'/usr/bin/gh'"]
+LOGIN = ["{home}/.local/bin/gh", "~/.local/bin/gh", "/opt/local/bin/gh", "{home}/ControlDeck/bin/gh", "gh", "/usr/bin/gh", "'/usr/bin/gh'"]
 PASS = [*(("credential.https://github.com.helper", f"!{gh} auth git-credential") for gh in LOGIN), ("credential.helper", "store --file=~/creds"),
         ("credential.helper", "store --file {home}/creds"), ("credential.helper", "/usr/local/share/gcm-core/git-credential-manager"), ("credential.helper", ""),
         ("merge.ours.driver", "true"), ("core.sshCommand", "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o BatchMode=yes"),
@@ -176,7 +189,7 @@ STOP = [("credential.helper", "!{home}/repo/gh auth git-credential"), ("credenti
 
 @pytest.mark.parametrize("key, value", PASS, ids=lambda v: v)
 def test_well_known_settings_do_not_stop_git(space, repo, key, value):
-    git(repo, "config", key, value.format(home=space / "root", beside=REPO_ROOT.parent))
+    git(repo, "config", key, value.format(home=space / "root"))
     for sub, args in [*OPERATIONS[1:], ("show", ""), ("stash", "list")]:
         ok(repo, sub, args)
 
@@ -231,9 +244,13 @@ def test_signing_uses_the_users_program_not_the_repositorys(space, repo, form):
 
 
 def test_the_checkout_of_this_program_is_not_refused(monkeypatch):
-    """AONEXIS 自身のリポジトリ（gh の置き場は隣の bin）が、git ノードと一覧から見える。"""
-    key, value = "credential.https://github.com.helper", f"!{REPO_ROOT.parent}/bin/gh auth git-credential"
-    assert not git_guard.runs_command(key, value)
+    """AONEXIS 自身のリポジトリ（gh の置き場は導入先の bin）が、git ノードと一覧から見える。"""
+    monkeypatch.setenv("CONTROL_DECK_ROOT", "/deck")
+    key = "credential.https://github.com.helper"
+    assert not git_guard.runs_command(key, "!/deck/bin/gh auth git-credential")
+    monkeypatch.delenv("CONTROL_DECK_ROOT")
+    if install_root() != REPO_ROOT.parent:                  # 隣にあるだけの bin は、本体の置き場ではない
+        assert git_guard.runs_command(key, f"!{REPO_ROOT.parent}/bin/gh auth git-credential")
     if (REPO_ROOT / ".git").exists():
         monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)          # この checkout に書いてある gh は、本当のホームの下
         git_guard.command(REPO_ROOT, "status")
@@ -284,3 +301,12 @@ def test_pushing_only_pointers_of_large_files_is_refused(space, repo):
                                        ("show", "--remerge-diff")])
 def test_harmless_words_added_to_the_table(repo, sub, args):
     ok(repo, sub, args)
+
+
+def test_a_clone_cannot_make_a_denied_place(space, monkeypatch):
+    """まだ無い拒否の場所を、clone で作れない。"""
+    root = space / "root"
+    _refused(root, "clone", f"{root}/origin.git ControlDeck")
+    _refused(root, "clone", f"{root}/origin.git .config")
+    assert not (root / "ControlDeck").exists()
+    ok(root, "clone", f"{root}/origin.git ordinary")

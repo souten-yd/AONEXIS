@@ -91,22 +91,34 @@ def classify_file(policy: dict, path: str, changed_lines: list[str]) -> tuple[st
 
 
 def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=120, check=False)
     if result.returncode != 0:
-        raise PolicyError(f"git {args[0]} に失敗しました: {result.stderr.strip()[:300]}")
-    return result.stdout
+        raise PolicyError(f"git {args[0]} に失敗しました: {result.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return result.stdout.decode("utf-8", "replace")             # 行の区切りは直さない
 
 
 def changed(repo: Path, base: str, head: str) -> dict[str, list[str]]:
     """ファイルごとの変更行（追加・削除の両方。削除も境界を緩める変更になりうる）。"""
-    files: dict[str, list[str]] = {}
-    current = None
-    for line in _git(repo, "diff", "-U0", "--no-color", "--no-renames", f"{base}...{head}").splitlines():
-        if line.startswith("diff --git "):
-            current = line.split(" b/", 1)[-1]
-            files.setdefault(current, [])
-        elif current and line[:1] in "+-" and not line.startswith(("+++", "---")):
-            files[current].append(line[1:])
+    how = ("--no-renames", "--no-ext-diff", "--no-textconv", "--submodule=short", f"{base}...{head}")
+    raw = _git(repo, "diff", "--raw", "-z", *how).split("\0")[:-1]          # (様子, 名前) の繰り返し。差分の見出しの名前は、書き方が変わることがある
+    rows = list(zip(raw[::2], raw[1::2], strict=True))
+    files: dict[str, list[str]] = {name: [] for _state, name in rows}
+    # 種類が変わったファイル（T。普通のファイル → リンクなど）は、消す差分と作る差分の 2 つに分かれて出る
+    waiting = iter([name for state, name in rows for _part in range(2 if state.endswith("T") else 1)])
+    current, left = None, 0                                 # left は、今のまとまりの残りの行数
+    for line in _git(repo, "diff", "-U0", "--inter-hunk-context=0", "--no-color", *how).split("\n"):
+        if left:
+            if line[:1] in ("+", "-") and current is not None:
+                files[current].append(line[1:])
+                left -= 1
+        elif line.startswith("diff --git "):
+            current = next(waiting, None)
+            if current is None:
+                raise PolicyError("差分を読めませんでした（ファイルの数が合いません）")
+        elif counts := re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line):
+            left = sum(1 if count is None else int(count) for count in counts.groups())
+    if left or next(waiting, None) is not None:
+        raise PolicyError("差分を読めませんでした（ファイルか行の数が合いません）")
     return files
 
 

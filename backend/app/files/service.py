@@ -8,12 +8,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import time
 import unicodedata
 import uuid
 from pathlib import Path
 
-from app.config import REPO_ROOT, codedev_dir, config_path, data_dir, get_config
+from app.config import REPO_ROOT, codedev_dir, config_path, data_dir, get_config, install_root
 from app.platforms import host
 from app.security.paths import is_within, normalize
 
@@ -116,12 +117,38 @@ def _database_envs(folder: Path) -> list[Path]:
         return []
 
 
+_SHARED_PREFIXES = ("/", "/usr", "/usr/local", "/opt/homebrew", "/opt/local")
+_INSTALLED = ("venv", "python", "tools", "bin", "run", "config", "env.sh")
+
+
+def _own_programs() -> list[Path]:
+    """本体が実際に使うプログラムの場所。書けると、git の認証や次の起動で動く。隣にあるだけの利用者のフォルダは入れない。"""
+    places = [Path.home() / "ControlDeck" / "bin", Path(sys.executable), normalize(sys.executable)]
+    for prefix in {Path(sys.prefix), Path(sys.base_prefix)}:
+        if str(prefix) in _SHARED_PREFIXES or any(_same_or_within(place, prefix) for place in (Path.home(), data_dir(), REPO_ROOT)):
+            places.append(Path(os.__file__).parent)         # OS や、ほかの物も入る場所の Python は、標準の部品だけ
+        else:
+            places.append(prefix)
+    root = install_root()
+    if root is not None:
+        places += [root / name for name in _INSTALLED]
+    gh = shutil.which("gh")
+    for _step in range(10):                                 # リンクの途中も
+        if not gh:
+            break
+        places.append(Path(gh))
+        gh = os.path.join(os.path.dirname(gh), os.readlink(gh)) if os.path.islink(gh) else ""
+    return places
+
+
 def _own_deny_roots(*, write: bool = False) -> list[Path]:
     """Files だけの拒否の場所。_deny_roots に、動いている本体の秘密を足す（箱に見せる場所の検査は _deny_roots を使う）。"""
     roots = [REPO_ROOT / "backups"]             # バックアップは DB と鍵を含む
     config = config_path()
     for folder in {REPO_ROOT / "config", *([config.parent] if config is not None else [])}:
         roots += [folder / "database.env", *_database_envs(folder)]             # DB の合言葉。まだ無くても、作らせない
+    if write:
+        roots += _own_programs()
     if write and config is not None:
         roots.append(config)                    # 書けると、許可ルートそのものを広げられる
     return [*_deny_roots(write=write), *roots, *(normalize(str(root)) for root in roots)]
@@ -155,6 +182,14 @@ def resolve_tree(path: str, *, write: bool = False) -> Path:
         if inside:
             raise FileAccessError(f"アクセスが拒否されている場所を中に含むため、まとめて扱えません: {inside[0]}")
     return resolved
+
+
+def check_landing(src: Path, dst: Path) -> None:
+    """フォルダを置いた結果、書けない場所の物ができるなら断る（まだ無い置き場を、別の名前で作ってから置く形）。"""
+    if src.is_dir() and not src.is_symlink():
+        for place in denied_inside(dst, write=True, existing=False):
+            if os.path.lexists(src.joinpath(*place.parts[len(dst.parts):])):
+                raise FileAccessError(f"アクセスが拒否されている場所の物ができるため、置けません: {place}")
 
 
 def addon_libraries() -> list[tuple[str, Path]]:
@@ -314,6 +349,7 @@ def rename(path: str, new_name: str) -> str:
     only_case = host.folds_case and dst.name != src.name and _fold(dst.name) == _fold(src.name) and dst.exists() and dst.samefile(src)
     if dst.exists() and not only_case:
         raise FileExistsError(f"既に存在します: {new_name}")
+    check_landing(src, dst)
     src.rename(dst)
     return str(dst)
 
@@ -326,6 +362,7 @@ def copy(src_path: str, dst_dir: str) -> str:
     dst = resolve(str(dst_parent / src.name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"コピー先に既に存在します: {src.name}")
+    check_landing(src, dst)
     if src.is_dir():
         if _same_or_within(dst, src):
             raise FileAccessError("フォルダを自身の中へコピーできません")
@@ -343,6 +380,7 @@ def move(src_path: str, dst_dir: str) -> str:
     dst = resolve(str(dst_parent / src.name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"移動先に既に存在します: {src.name}")
+    check_landing(src, dst)
     if src.is_dir() and _same_or_within(dst, src):
         raise FileAccessError("フォルダを自身の中へ移動できません")
     shutil.move(str(src), str(dst))

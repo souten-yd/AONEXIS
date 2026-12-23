@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  checkCommand, checkText, collectTask, createTask, createTeam, deleteTask, deleteTeam, dispatchTask, keptText, fetchAccounts, fetchTeams, memberKey, putTaskReport,
+  checkCommand, checkText, collectTask, createTask, createTeam, deleteTask, deleteTeam, dispatchTask, clearedText, fetchAccounts, fetchTeams, memberKey, putTaskReport,
   ROLE_LABEL, setTeamMembers, setTeamNotify, STATE_LABEL, stopTask, TEAM_ROLES, updateTask, updateTeam,
   type CommanderConsole, type CommanderState, type RunUsage, type TaskStatus, type Team, type TeamMember, type TeamRole, type TeamTask,
 } from "../../api/commander";
@@ -196,9 +196,9 @@ export function TeamView({
 
   const removeTeam = async () => {
     try {
-      const kept = await deleteTeam(team.id);
+      const cleared = await deleteTeam(team.id);
       refresh();
-      show(keptText("チームを削除しました", kept));
+      show(clearedText("チームを削除しました", cleared));
       if (embedded) onSelect?.("");
     } catch (e) {
       show(e instanceof Error ? e.message : "削除できませんでした", "error");
