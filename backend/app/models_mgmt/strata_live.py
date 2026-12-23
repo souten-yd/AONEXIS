@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -39,10 +40,18 @@ def _control_dir() -> Path | None:
     if not version:
         versions = sorted(p.name for p in base.glob("[0-9]*") if p.is_dir())
         version = versions[-1] if versions else ""
-    folder = base / version if version else None
-    if folder is None or folder.is_symlink() or not (folder / "strata_cli" / "launch" / "catalog.py").is_file():
+    # 入れた直後（`strata update` の前）は、インストーラーが置いた terminal/<版> だけがある。中の並びは同じ
+    folder = base / version if version else (base.parents[1] / "terminal" / "current").resolve()
+    if folder.is_symlink() or not (folder / "strata_cli" / "launch" / "catalog.py").is_file():
         return None
     return folder
+
+
+def control_version() -> tuple[int, ...]:
+    """入っている Strata 本体（control）の版。分からなければ空。"""
+    folder = _control_dir()
+    found = re.match(r"\d+(?:\.\d+)+", folder.name) if folder else None
+    return tuple(int(part) for part in found[0].split(".")) if found else ()
 
 
 def _cache_file(version: str) -> Path:

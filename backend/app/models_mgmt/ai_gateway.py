@@ -143,7 +143,7 @@ def _splash_target(capability: AICapability) -> AITarget:
     if capability == "vision.analyze":
         raise AITargetUnavailable("Splash は文章だけで動かしているため、画像は読めません")
     item = splash.model()
-    if item is None or item["alias"] not in nodes.hand_models():
+    if item is None or not (item["alias"] in nodes.hand_models() or splash.can_wake(item)):
         raise AITargetUnavailable("Splash が動いていません（Models でロードしてください）")
     return AITarget(base_url=gateway.base_url(), model=item["alias"])
 

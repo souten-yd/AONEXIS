@@ -51,7 +51,7 @@ async function mock(page: Page, calls: string[]) {
     calls.push(`maya:${JSON.stringify(r.request().postDataJSON())}`);
     return r.fulfill({ status: 201, json: { job_id: "job-e2e", alias: "maya-x" } });
   });
-  await page.route("**/api/v1/commander/workdir/roots", (r) => r.fulfill({ json: ["/data1tb", "/data2tb"] }));
+  await page.route("**/api/v1/models/register/roots", (r) => r.fulfill({ json: ["/data1tb", "/data2tb"] }));
   await page.route("**/api/v1/files/list*", (r) => {
     const path = new URL(r.request().url()).searchParams.get("path") ?? "/data2tb";
     return r.fulfill({ json: { path, entries: [{ name: "Qwen3.8-27B-UD-Q4_K_XL.gguf", path: `${path}/Qwen3.8-27B-UD-Q4_K_XL.gguf`, is_dir: false, hidden: false }] } });

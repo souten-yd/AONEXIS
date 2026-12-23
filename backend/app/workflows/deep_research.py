@@ -1395,10 +1395,12 @@ async def run_deep_research(
             break
 
     if not source_by_key:
-        lost = [s for s in searches if s["failed"]]
-        why = "" if not lost or len(lost) < len(searches) else (
-            "（時間の上限までに、検索が 1 本も返りませんでした）" if all(s["failed"] == "時間の上限" for s in lost)
-            else f"（検索 {len(lost)} 本が全部断られた・失敗しました）")
+        # Web を調べたときは Web の分だけで判断する（学術の検索は、断られても 0 件で返ることがある）
+        name, asked = ("Web 検索", [s for s in searches if s["provider"] == "web"]) if any(s["provider"] == "web" for s in searches) else ("検索", searches)
+        lost = [s for s in asked if s["failed"]]
+        why = "" if not lost or len(lost) < len(asked) else (
+            f"（時間の上限までに、{name}が 1 本も返りませんでした）" if all(s["failed"] == "時間の上限" for s in lost)
+            else f"（{name} {len(lost)} 本が全部断られた・失敗しました）")
         raise RuntimeError(f"Deep Researchで根拠を取得できませんでした{why}")
     web = [s for s in searches if s["provider"] == "web"]
     web_record = {"total": len(web), "failed": sum(bool(s["failed"]) for s in web)}

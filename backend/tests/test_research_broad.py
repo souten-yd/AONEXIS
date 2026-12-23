@@ -104,7 +104,7 @@ def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, refus
 
     out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, style=style,
                                    progress=lambda phase, label, n, details: events.append((phase, label, details)),
-                                   requested_source_types=["web"], **{"verify_time_budget_s": 60, "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
+                                   **{"requested_source_types": ["web"], "verify_time_budget_s": 60, "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
     return out, searches, fetches, events
 
 
@@ -334,12 +334,14 @@ def test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found():
 
 
 def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):
-    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（検索 \d+ 本が全部断られた・失敗しました）"):
+    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（Web 検索 \d+ 本が全部断られた・失敗しました）"):
         research(Llm(), refused="all")
-    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（検索 \d+ 本が全部断られた・失敗しました）"):
+    with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（Web 検索 \d+ 本が全部断られた・失敗しました）"):
         research(Llm(), style="survey", refused="all")
+    with pytest.raises(RuntimeError, match="根拠を取得できませんでした（Web 検索 "):      # 学術の検索は 0 件で返った
+        research(Llm(), refused="all", requested_source_types=["web", "academic"], preserve_academic_only=False)
     limited(monkeypatch, limit_s=2.0)
-    with pytest.raises(RuntimeError, match="根拠を取得できませんでした（時間の上限までに、検索が 1 本も返りませんでした）"):
+    with pytest.raises(RuntimeError, match="根拠を取得できませんでした（時間の上限までに、Web 検索が 1 本も返りませんでした）"):
         research(Llm(), web_wait=20)
 
 
@@ -381,6 +383,40 @@ def test_a_broken_conclusion_is_a_missing_chapter(reply):
     out, *_ = research(Broken("conclusion", reply))
     assert reply not in out["report"] and "[777]" not in out["report"] and out["research"]["verification"]["status"] != "passed"
     assert "書けなかった章: 結論" in out["report"][:400]
+
+
+@pytest.mark.parametrize("form", [
+    lambda t: re.sub(r"\[(\d+)\]", r"[R\1]", t), lambda t: re.sub(r"\[(\d+)\]", r"[\1, \1]", t), lambda t: re.sub(r"\[(\d+)\]", r"［\1］", t),
+    lambda t: re.sub(r"\[(\d+)\]", r"【\1】", t), lambda t: re.sub(r"(?m)^- (.*?)(\[\d+\])$", r"\2 \1", t),
+], ids=["R", "comma", "fullwidth", "lenticular", "leading"])
+def test_other_ways_of_writing_the_numbers_are_read_as_citations(form):
+    class Other(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+            return form(text) if self.kind_of(messages, response_format) in ("list", "conclusion") else text
+
+    out, *_ = research(Other())
+    metrics = out["research"]["citation_metrics"]
+    body = out["report"].split("## 分からない事")[0]
+    assert metrics["missing_sections"] == [] and metrics["cited_sources"] == SOURCES and "999" not in body
+    assert not re.search(r"\[R|［|【|\[\d+,", body) and all(line.startswith(("- ", "#")) for line in body.splitlines() if line.strip())
+
+
+def test_json_pieces_are_still_not_citations():
+    from app.workflows import research_broad as rb
+
+    for piece in ('"cited": [1, 2]', '[1, 2]', '[1, {"text": "x"}]', '{"refs": [1]}', '[1], [2]'):
+        assert not rb._cited(rb._marks(piece)), piece
+    assert rb._marks("2024 年の値［１２］と [2024] と [R3、4]") == "2024 年の値[12]と [2024] と [3][4]"
+
+
+def test_answers_that_fell_back_to_word_matching_are_not_counted_as_checked():
+    async def broken(messages, *, max_tokens, response_format=None):
+        raise RuntimeError("down")
+
+    report = "## 結論\n\n- 機種の沸き上げの温度は最高で 60℃ と書かれている。[1]\n- 別の機種の沸き上げの温度は最高で 90℃ と書かれている。[1]"
+    out = run(rv.verify_report(report, [{"url": "https://1.test", "title": "x", "snippet": "機種の沸き上げの温度は最高で 60℃ と書かれている。" * 10}], complete=broken, time_budget_s=5, key_only=True))
+    assert {c["by"] for c in out["claims"]} == {"fallback"} and "全 2 文のうち、照合できたのは 0 文です。残り 2 文は未照合です" in out["report"]
 
 
 def test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed():

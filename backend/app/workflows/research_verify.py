@@ -1460,7 +1460,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
     if st.get("scope"):
         total = st["scope"]["sentences"] + st["scope"]["unchecked_sentences"]
         place = lambda c: c["at"] if c.get("at", -1) >= 0 else c["id"]      # noqa: E731  1 つの文から分けた主張は 1 文と数える
-        open_ = {place(c) for c in claims if c["verdict"] in (NOT_CHECKED, "unverifiable")}
+        open_ = {place(c) for c in claims if c["verdict"] in (NOT_CHECKED, "unverifiable") or c.get("by") == "fallback"}      # fallback = LLM の失敗で、語の一致だけで見た主張
         checked = min(st["scope"]["sentences"], len({place(c) for c in claims} - open_))
         block += [f"全 {total} 文のうち、照合できたのは {checked} 文です。残り {total - checked} 文は未照合です（照合の対象にしない文 {st['scope']['unchecked_sentences']}・"
                   f"時間内に確かめられなかった文など {st['scope']['sentences'] - checked}。対象は数値・比較・結論の文だけ）。", ""]

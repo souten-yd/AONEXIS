@@ -255,7 +255,7 @@ FEATURES: dict[str, dict] = {
         "summary": "R9700 1 枚向けに速くした vLLM（Qwen3.8-27B MXFP4・先読み DFlash2・8 本同時）。公式イメージを podman で動かす。モデルは別途用意",
     },
     "strata": {
-        "name": "Strata（ローカルLLM Terminal / R9700）",
+        "name": "Strata（ローカルLLM Terminal）",
         "kind": "gpu-runtime",
         "executable": "strata",
         "route_gated": False,

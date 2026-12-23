@@ -19,6 +19,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, replace
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.models.runtime_catalog")
 
 RUNTIMES: tuple[dict, ...] = (
@@ -173,8 +175,8 @@ _RADIANCE: tuple[tuple, ...] = (
 # ---------------------------------------------------------------- Strata の無検閲版（白名単の作り手の HF だけ）
 # 2026-12-05 利用者「無検閲は有名どころだけ」: uncensored_whitelist.WHITELIST の作り手（repo の先頭）だけ載せる。
 # Strata が動かす量子化は GSQ-RCO・Unsloth UD-*・Q8_0 だけなので、huihui-ai の GSQ-RCO（Swift 版）と Inkling の
-# GSQ-RCO だけ。huihui-ai の unsloth-* は Unsloth 本体の SHA256 検査に通らず（作者の README）、AtomicChat の
-# Qwen4（AD-IQ*・Q4_K_M など）は Strata の量子化ではないので載せない（評価の文書に理由）。
+# GSQ-RCO だけ。huihui-ai の unsloth-* は Unsloth 本体の SHA256 検査に通らない（作者の README）。
+# AtomicChat の Qwen4 は 0.2.37 から Strata 本体の量子化になったので、strata_catalog の行（ad-uncensored-*）で出す。
 # (id, 系列, 量子化, repo, files, GB, 作った人)。必要メモリ・判定は Strata 本体の同じ量子化の行から取る。
 # Swift 版は files を空にして量子化名（フォルダ swift-IQ2_XS など）で全片を選ぶ（取得時に HF の一覧で全片を確かめる）。
 _HH_QWEN = "huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF"
@@ -198,6 +200,7 @@ _STRATA_UKIS_QWEN4 = "https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-
 _STRATA_SC117_QWEN4 = "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF"
 _STRATA_HY4_GGUF = "https://huggingface.co/AngelSlim/Hy4-flash-GGUF"
 _STRATA_CATALOG_CHECKED = "2026-12-19"   # Strata 0.2.34 の README・docs・terminal/strata_control の表で確かめた日
+_STRATA_CHECKED_0240 = "2026-12-23"      # 同じく 0.2.40
 _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, "2026-12-12") for q in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")},
     **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, _STRATA_CATALOG_CHECKED)
@@ -211,6 +214,18 @@ _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     **{("qwen4-35b-a3b", q): (_STRATA_QWEN4_DOC, _STRATA_CATALOG_CHECKED) for q in ("compact", "balanced", "ultra")},
     **{("hy4-flash", q): (_STRATA_HY4_GGUF, _STRATA_CATALOG_CHECKED)
        for q in ("q4_k_m_mtp_q8_0", "q4_k_m_mtp_q8_0_prune25")},
+    ("qwen4-35b-a3b", "gsq-rco-q2_k_xl"): (_STRATA_ISTA_QWEN4, _STRATA_CHECKED_0240),
+    **{("qwen4-35b-a3b", f"ad-uncensored-{q}"): ("https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF", _STRATA_CHECKED_0240)
+       for q in ("iq2_xxs", "iq2_xs", "iq3_s", "iq4_xs", "q4_k_m", "q5_k_m", "q6_k", "q8_0")},
+    **{("glimmer", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF", _STRATA_CHECKED_0240)
+       for q in ("iq2_xs", "iq2_s", "iq3_xxs", "iq3_s")},
+    **{("glimmer", q): ("https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240)
+       for q in ("nvfp4", "ud-q4_k_xl", "ud-iq4_xs", "ud-q5_k_xl", "ud-q6_k_xl", "q8_0", "bf16")},
+    ("glimmer", "int4-q4_k"): ("https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240),
+    **{("nemochonk", q): ("https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata", _STRATA_CHECKED_0240)
+       for q in ("ultra", "compact")},
+    **{("deepseek41", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF", _STRATA_CHECKED_0240)
+       for q in ("iq1_s", "iq1_m", "iq2_xxs")},
 }
 
 # Strata の系列の画面の名前と説明（Strata の題は英語なので、ここで言い換える）
@@ -223,10 +238,13 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
     "qwen36": ("Qwen3.6-35B-A3B", "35B（有効 3B）の MoE。Flash-Next より小さい"),
     "ornith": ("Ornith-1.5-35B-A3B", "Qwen3.6-35B-A3B と同じ形の 35B MoE"),
     "hy4-flash": ("Tencent Hy4-Flash", "Tencent の MoE。n-gram の表は SSD から読む"),
-    "inkling-2-mini": ("Inkling-2-Mini", "Thinking Machines の 26B MoE（有効 3.4B）。画像も読む・思考なし"),
+    "inkling-2-mini": ("Inkling-2-Mini", "Thinking Machines の 26B MoE（有効 3.4B）。画像も読む・思考の深さを選べる"),
     "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段（Compact・Balanced は v3）・"
                       "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
+    "glimmer": ("Muse Glimmer 1.5", "Meta の 30B（MoE ではない）。画像も読む・思考は切れない。DFlash-2 の下書きつき。Strata 0.2.38〜"),
+    "nemochonk": ("NemoChonk Nano", "NVIDIA の 95B（有効 7B）MoE の Preview。画像も読む（Mac は文章だけ）。Strata 0.2.35〜"),
+    "deepseek41": ("DeepSeek-V4.1-Flash-1214", "DeepSeek の MoE の 1214 版。ダウンロードは 224GB から（110.6GB の表は SSD から読む）。Strata 0.2.40〜"),
 }
 # Strata の verdict の "disk" は「ディスクの空きが足りない」で、メモリの判定ではない（メモリは mem_verdict）。
 # 以前は "disk" を「ぎりぎり」に写しており、メモリに余裕がある 51GB のモデルが「ぎりぎり」と出ていた（2026-12-19）。
@@ -350,6 +368,34 @@ def _fallback_detail(memory_gib: float | None, ram: float | None, vram: float | 
             "need_ram_gib": split["need_ram_gib"]}
 
 
+def _strata_hand_entry(family, quant, ram: float | None, vram: float | None) -> Entry:
+    """手の表の 1 行。本体が読めないときと、入っている Strata が古くて本体の目録にまだ無い物に使う。"""
+    from app.models_mgmt import strata_catalog
+
+    name = _STRATA_MODEL.get(family.id, (family.short_name, ""))[0]
+    reason = strata_catalog.unusable(family.id, quant.id)
+    return _with_source(Entry(
+        runtime="strata", id=f"{family.id}/{quant.id}", name=f"{name} · {quant.label}",
+        format="strata-quant", repo=STRATA_GSQ_REPO if family.id == "qwen" else "",
+        quantization=quant.id, size_gib=quant.download_gib, memory_gib=strata_catalog.memory_need(family.id, quant.id),
+        uncensored=family.uncensored or quant.uncensored, maker=quant.maker, note=family.note,
+        supported=not reason, reason=reason, acquire="runtime", family=family.id,
+        group=f"strata:{family.id}", group_name=name, label=quant.label,
+        # 判定はダウンロード量でなく必要メモリで 1 か所（strata_catalog.fit。本体の判定と同じ考え）
+        fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"),
+        **_strata_need(family.id, quant.id, ram, vram)))
+
+
+def _strata_need(family: str, quant: str, ram: float | None, vram: float | None) -> dict:
+    """手の表から出す、要るメモリの内訳と根拠。GPU と RAM が同じ機械は 1 つの量だけ。"""
+    from app.models_mgmt import model_fit, strata_catalog
+
+    need = strata_catalog.memory_need(family, quant)
+    if host.unified_memory and need is not None:
+        return {"fit_basis": model_fit.BASIS_ESTIMATE, "need_vram_gib": None, "need_ram_gib": need}
+    return _fallback_detail(need, ram, vram)
+
+
 def _strata_entries() -> list[Entry]:
     """Strata 本体の目録（読めなければ手の表）＋第三者の無検閲版。"""
     from app.models_mgmt import model_fit, strata_catalog, strata_live
@@ -389,33 +435,26 @@ def _strata_entries() -> list[Entry]:
                 fit_basis=model_fit.BASIS_RUNTIME if fit_value != "unknown" else model_fit.BASIS_UNKNOWN,
                 need_vram_gib=_num(row.get("need_vram_gb")), need_ram_gib=_num(row.get("need_ram_gb")),
                 disk_short=disk_short, update=bool(row.get("update")), update_hint=str(row.get("update_hint") or ""))
-            known = strata_catalog.get_quant(family, quant)
-            if known is not None and known.uncensored:
-                entry = replace(entry, uncensored=True, maker=known.maker)     # 白名単の作り手の無検閲だけがここへ来る
+            if known_row is not None and known_row.uncensored:
+                entry = replace(entry, uncensored=True, maker=known_row.maker)     # 白名単の作り手の無検閲だけがここへ来る
+            if known_row is not None and host.unified_memory:
+                # 本体の判定は SSD から読む分も「載る」に数える（32GB に 224GB の DeepSeek も fits）。Mac は手の表の置く量で決める
+                entry = replace(entry, memory_gib=known_row.metal_gb,
+                                fit=_STRATA_FIT[strata_catalog.fit(family, quant, ram or 0.0)], **_strata_need(family, quant, ram, vram))
             entry = _with_source(entry)
             out.append(entry)
             official[(family, quant)] = entry
-    else:
-        for family in strata_catalog.families():
-            if not strata_catalog.visible(family.id, nvidia) or family.manual:
-                continue
-            name, _desc = _STRATA_MODEL.get(family.id, (family.short_name, ""))
-            for quant in family.quantizations:
-                if not strata_catalog.quant_visible(family.id, quant.id, nvidia):
-                    continue                                # 提供を終えた行・NVIDIA の要る行・白名単の外の無検閲
-                entry = Entry(
-                    runtime="strata", id=f"{family.id}/{quant.id}", name=f"{name} · {quant.label}",
-                    format="strata-quant", repo=STRATA_GSQ_REPO if family.id == "qwen" else "",
-                    quantization=quant.id, size_gib=quant.download_gib, memory_gib=quant.memory_gib,
-                    uncensored=family.uncensored or quant.uncensored, maker=quant.maker, note=family.note,
-                    acquire="runtime", family=family.id,
-                    group=f"strata:{family.id}", group_name=name, label=quant.label,
-                    # 判定はダウンロード量でなく必要メモリで 1 か所（strata_catalog.fit。本体の判定と同じ考え）
-                    fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"),
-                    **_fallback_detail(quant.memory_gib, ram, vram))
-                entry = _with_source(entry)
-                out.append(entry)
-                official[(family.id, quant.id)] = entry
+    for family in strata_catalog.families():
+        if not strata_catalog.visible(family.id, nvidia) or family.manual:
+            continue
+        for quant in family.quantizations:
+            if (family.id, quant.id) in official or not strata_catalog.quant_visible(family.id, quant.id, nvidia):
+                continue                                    # 提供を終えた行・NVIDIA の要る行・白名単の外の無検閲
+            if live and not strata_catalog.needs_update(family.id, quant.id):
+                continue                                    # 今の本体が出していない物は出さない
+            entry = _strata_hand_entry(family, quant, ram, vram)
+            out.append(entry)
+            official[(family.id, quant.id)] = entry
     for entry_id, family, quant, repo, files, gb, maker in _STRATA_UNCENSORED:
         base = official.get((family, quant))
         if base is None:
@@ -637,11 +676,12 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
             "size_min_gib": min(sizes) if sizes else None, "size_max_gib": max(sizes) if sizes else None,
             "variants": variants, "_order": index,
         })
-    # 本体がおすすめを出さないとき（この PC の判定が無い・手の表）は、Strata の標準（GSQ-RCO の Qwen3.8-Flash-Next）
+    # 本体がおすすめを出さないとき（この PC の判定が無い・手の表）は、Strata の標準（GSQ-RCO の Qwen3.8-Flash-Next）。
+    # それが載らず出ていない機械（メモリの小さい Mac）では Muse
     if runtime == "strata" and not any(m["recommended"] for m in out):
-        for item in out:
-            if item["id"] == "strata:qwen":
-                item["recommended"] = True
+        shown = {m["id"]: m for m in out}
+        if standard := shown.get("strata:qwen") or shown.get("strata:glimmer"):
+            standard["recommended"] = True
     # おすすめ → 載るものがある → 本体の目録の順
     out.sort(key=lambda m: (not m["recommended"], not any(v["fit"] == "fits" for v in m["variants"]), m["_order"]))
     for item in out:

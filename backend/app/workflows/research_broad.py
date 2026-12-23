@@ -149,6 +149,15 @@ def _nothing_found(plan: Any, aspect: int, failed_queries: list[str]) -> str:
 _ITEM = re.compile(r"\s*(?:[-*・•]|\d+[.)．])\s*\S")
 
 
+_LEAD = re.compile(r"\s*(?:\[\d+\]\s*)+[^\s\[\]{}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
+
+
+def _marks(text: str) -> str:
+    """出典の番号の書き方をそろえる: ［1］・【1】・[R1] は [1]、[1, 2] は [1][2]。番号を文の前に置いた行は、一覧の項目にする。"""
+    text = re.sub(r"[\[［【]\s*(R?\d{1,3}(?:\s*[,，、]\s*R?\d{1,3})*)\s*[\]］】]", lambda m: "".join(f"[{int(n)}]" for n in re.findall(r"\d+", m.group(1))), text)
+    return "\n".join(f"- {line.strip()}" if _LEAD.match(line) else line for line in text.splitlines())
+
+
 def _cited(text: str) -> bool:
     """出典の番号の付いた文が 1 つでもあるか（JSON の切れ端の中の [1] は数えない）。"""
     return any(re.search(r"\[\d+\]", line) and not re.match(r"\s*[\[{}\]\"]", line) for line in text.splitlines())
@@ -156,7 +165,7 @@ def _cited(text: str) -> bool:
 
 def _items(text: str, allowed: set[int], cited_only: bool = False) -> list[str]:
     """一覧の項目の行。見出しと、出力の上限で途切れた最後の項目を除き、渡していない資料の番号（根拠を見ずに付けたもの）を消す。"""
-    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    lines = [line for line in _marks(text).splitlines() if line.strip() and not line.lstrip().startswith("#")]
     if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
         lines.pop()
     lines = [re.sub(r"\[(\d+)\]", lambda m: m.group(0) if int(m.group(1)) in allowed else "", line) for line in lines]
@@ -273,7 +282,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
     listed = set(re.findall(r"\[(\d+)\]", body))
 
     def known(text: str) -> str:      # 一覧に無い番号は、根拠を見ずに付けたもの
-        return re.sub(r"\[(\d+)\]", lambda m: m.group(0) if m.group(1) in listed else "", sanitize_citations(text)[0])
+        return re.sub(r"\[(\d+)\]", lambda m: m.group(0) if m.group(1) in listed else "", sanitize_citations(_marks(text))[0])
 
     async def close(title: str, instruction: str, max_tokens: int, usable: Callable[[str], bool], unusable: str) -> str:
         async with slots:

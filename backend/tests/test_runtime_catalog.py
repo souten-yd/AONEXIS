@@ -427,7 +427,7 @@ def test_common_models_api_is_exposed(admin_client):
     assert response.status_code in (403, 404)
 
 
-def test_acquire_rejects_rows_without_a_hf_repo_and_maya_register(admin_client):
+def test_acquire_rejects_rows_without_a_hf_repo_and_maya_register(admin_client, discrete_gpu):
     """目的: HF から取れない行（Strata など）と Maya の取得後登録を共通 API で断ること。
 
     根拠: Strata はランタイム自身が取り、Maya の登録は Maya 本体の目録から行う
@@ -538,7 +538,7 @@ def test_strata_new_rows_use_only_supported_quantizations():
         assert quant in ("iq2_xs", "iq3_xxs", "iq3_s", "gsq-rco-iq3_s"), entry.id
         assert entry.family in ("qwen", "swift", "inkling-2-mini"), entry.id
 
-def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, monkeypatch):
+def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, discrete_gpu, monkeypatch):
     """目的: 全 5 ランタイムが共通の取得 Job を始め、停止・再開・取消の道に載ること。
 
     根拠: 依頼「停止・再開もつけて」「全 5 ランタイムで HF 共通 Job から…できる道を接続」。
@@ -579,7 +579,7 @@ def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, monkeypatch
             assert resume["register"]["model"] == "iq3_xxs"
 
 
-def test_catalog_files_endpoint_lists_only_the_selected_quantization(admin_client, monkeypatch):
+def test_catalog_files_endpoint_lists_only_the_selected_quantization(admin_client, discrete_gpu, monkeypatch):
     """目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 
     根拠: 依頼「サブディレクトリの GGUF 分割全片を正しく列挙し、選択した量子化だけ取得、
@@ -665,8 +665,8 @@ def test_new_registration_rejects_outside_paths_even_with_wide_files_config(
     assert response.status_code == 422, response.text
 
 
-def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch):
-    """目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1・Inkling の提供終了の 9 種・
+def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(discrete_gpu, monkeypatch):
+    """目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1 の古い量子化・Inkling の提供終了の 9 種・
     NVIDIA の無い PC の Hy4 の GGUF・白名単の外の SC117）を出さず、足した行に出典 URL と確認日が付くこと。Maya の Mistral 5 Nano に説明が付くこと。
 
     根拠: 2026-12-19 利用者「Models の LLM 目録を更新」。上流の docs/DEEPSEEK41.md・inkling_fit.py・hy4_gguf.py・docs/QWEN4_35B.md。
@@ -679,7 +679,7 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch)
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
     monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (96.0, 32.0))
     rows = {(e.family, e.quantization): e for e in rc.entries_for("strata")}
-    assert not any(family == "deepseek41" for family, _ in rows)
+    assert {quant for family, quant in rows if family == "deepseek41"} == {"gsq-rco-iq1_s", "gsq-rco-iq1_m", "gsq-rco-iq2_xxs"}
     assert ("inkling-2-mini", "ud-q8_k_xl") not in rows and ("inkling-2-mini", "sq-20") in rows
     assert ("hy4-flash", "q4_k_m_mtp_q8_0") not in rows and ("hy4-flash", "sq-64") in rows
     assert ("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated") in rows                # 2026-12-19 に SC117 を白名単へ
@@ -692,7 +692,7 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(monkeypatch)
     assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り
 
 
-def test_uncensored_catalog_rows_come_only_from_whitelisted_makers(monkeypatch):
+def test_uncensored_catalog_rows_come_only_from_whitelisted_makers(discrete_gpu, monkeypatch):
     """目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
     根拠: 2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」・2026-12-05 白名単の決まり（名前が似ているだけの別人は通さない）。

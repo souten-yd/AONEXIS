@@ -7,6 +7,8 @@ import pytest
 
 from app.models_mgmt import llama, strata, strata_gateway
 
+pytestmark = pytest.mark.usefixtures("discrete_gpu")
+
 
 def test_strata_unsupported_platform_fails_without_download(monkeypatch):
     monkeypatch.setattr(strata, "available", lambda: False)

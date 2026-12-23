@@ -70,6 +70,12 @@ export function mergeSettingValues(
   for (const [key, value] of Object.entries(controlled ?? {})) {
     if (value !== undefined) merged[key] = value;
   }
+  // 渡されていない欄の既定は、系列の選択肢に合わせる（共通の既定 int8 は Muse には無い。先頭がその系列の既定）
+  for (const field of (cap?.sections ?? []).flatMap((section) => section.fields)) {
+    const list = field.choices_by?.map[String(merged[field.choices_by.field] ?? "")] ?? [];
+    if (list.length && initial?.[field.id] === undefined && controlled?.[field.id] === undefined
+      && !list.includes(merged[field.id] as string)) merged[field.id] = list[0];
+  }
   return merged;
 }
 

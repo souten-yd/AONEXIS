@@ -21,6 +21,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import psutil
+
 _NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験だけ（本物の常駐に触れない）
 
@@ -37,6 +39,52 @@ fi
 if [ -n "$before" ]; then /bin/sh -c "$before" || exit 1; fi
 exec "$@"
 """
+
+# 起動の命令を 1 回動かし、終了コードを残す。成功したら、命令が切り離したプロセスがいる間だけ居続ける（launchd からは 1 つの常駐に見える）。
+# pgrep は自分の先祖を数えないので、引数に同じ語を持つこの sh は当たらない。
+# $1 結果の置き場  $2 残るプロセスの引数の形（正規表現）  $3… 命令
+_HOLD = r"""
+result="$1" left="$2"; shift 2
+"$@"
+code=$?
+echo "$code" > "$result.part" && /bin/mv "$result.part" "$result"
+[ "$code" -eq 0 ] || exit 0
+while /usr/bin/pgrep -U "$(/usr/bin/id -u)" -f -- "$left" > /dev/null; do /bin/sleep 3; done
+"""
+
+
+def _left_pids(left: str) -> list[int]:
+    """切り離されて残ったプロセス（引数の 1 つが left とちょうど同じ、自分の利用者のもの）。"""
+    found = []
+    for proc in psutil.process_iter():
+        try:
+            if left in proc.cmdline()[1:] and proc.uids().real == os.getuid():
+                found.append(proc.pid)
+        except (psutil.Error, OSError):
+            continue
+    return found
+
+
+def _end_tree(pids: list[int], grace: float) -> None:
+    """プロセスと、その子孫を止める。先に親へ頼み（子の後始末は親がする）、親が終わっても残ったものを順に強く止める。"""
+    parents, rest = [], []
+    for pid in pids:
+        try:
+            parent = psutil.Process(pid)
+            rest.extend(parent.children(recursive=True))
+            parent.terminate()
+            parents.append(parent)
+        except (psutil.Error, OSError):
+            continue
+    _, alive = psutil.wait_procs(parents, timeout=grace)
+    rest = [*alive, *rest]
+    for wait, stop in ((3, psutil.Process.terminate), (5, psutil.Process.kill)):
+        for proc in rest:
+            try:
+                stop(proc)
+            except (psutil.Error, OSError):
+                continue
+        _, rest = psutil.wait_procs(rest, timeout=wait)
 
 
 def launchctl(*args: str, timeout: float = 10) -> tuple[int, str]:
@@ -204,6 +252,59 @@ class Units:
         self._agent(name).unlink(missing_ok=True)
         if self._print(name) is not None:
             launchctl("bootout", f"{self.domain}/{self.label(name)}")       # 動いている予約から呼ぶと、ここで自分も終わる
+
+    # ---- 1 回の命令が切り離して残すプロセスを、常駐として持つ（systemd の oneshot + RemainAfterExit に当たる） ----
+    def hold(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", left):          # 下で pgrep の正規表現に入る
+            raise ValueError("残るプロセスの目印が不正です")
+        self.release(name, left)
+        state = self._state(name)
+        state.mkdir(parents=True, exist_ok=True)
+        result = state / "result"
+        result.unlink(missing_ok=True)
+        path = state / "launchd.plist"
+        path.write_bytes(plistlib.dumps({
+            "Label": self.label(name), "RunAtLoad": True, "ProcessType": "Interactive", "ExitTimeOut": 30, "Umask": 0o077,
+            "ProgramArguments": ["/bin/sh", "-c", _HOLD, name, str(result), f" {left}( |$)", *argv],
+            "EnvironmentVariables": env, "StandardOutPath": str(log), "StandardErrorPath": str(log)}))
+        path.chmod(0o600)
+        code, out = launchctl("bootstrap", self.domain, str(path))
+        if code != 0:
+            return 1, f"起動できません: {out}"
+        until = time.monotonic() + timeout
+        while not result.is_file():
+            if time.monotonic() > until:
+                self.release(name, left)
+                return 1, "時間内に起動しませんでした"
+            if self._print(name) is None and not result.is_file():       # 起動の途中で止められた
+                return 1, "起動を止めました"
+            time.sleep(0.3)
+        return int(result.read_text(encoding="ascii").strip() or 1), ""
+
+    def held(self, name: str, left: str) -> bool:
+        return bool(_left_pids(left)) or bool(re.search(r"^\tpid = \d+", self._print(name) or "", re.MULTILINE))
+
+    def owns(self, left: str, pid: int) -> bool:
+        """pid が、left を引数に持つ自分のプロセスか、その子孫か。"""
+        roots = set(_left_pids(left))
+        return pid in roots or any(parent.pid in roots for parent in psutil.Process(pid).parents())
+
+    def release(self, name: str, left: str) -> None:
+        out = self._print(name)
+        if out is not None:
+            pid = re.search(r"^\tpid = (\d+)", out, re.MULTILINE)
+            tree = []
+            if pid:
+                try:
+                    tree = [child.pid for child in psutil.Process(int(pid.group(1))).children(recursive=True)]
+                except (psutil.Error, OSError):
+                    pass
+            launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=40)
+            _end_tree(tree, 20)
+            until = time.monotonic() + 10
+            while self._print(name) is not None and time.monotonic() < until:
+                time.sleep(0.2)
+        _end_tree(_left_pids(left), 30)
 
     def show(self, name: str) -> dict[str, str]:
         out = self._print(name)

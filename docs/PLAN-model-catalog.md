@@ -24,6 +24,8 @@
 | フォルダ・ファイル選択 | GGUF の先頭ファイルを選べる | フォルダを選べる | `.rad` だけ |
 | HF の取得（llama.cpp 用） | `hf.py::_download_file` は `.part` と Range で続きから取れる | | |
 
+> 2026-12-23: 目録は v0.2.40 に合わせた。今の一覧は `backend/app/models_mgmt/strata_catalog.py`、OS ごとの違いは `docs/design-local-llm-runtimes.md`。下の表は当時の記録。
+
 ### 最新の Strata で動くモデル（公式 README・docs/MODELS.md、0.2.22）
 
 | 系列（`--family`） | 量子化 | 備考 |
