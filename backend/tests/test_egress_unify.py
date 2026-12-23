@@ -73,7 +73,7 @@ def run(coro):
 
 
 INTERNAL_URLS = ["http://127.0.0.1/", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "http://10.0.0.5/",
-                 "http://192.168.1.10/", "http://localhost/", "http://[::ffff:127.0.0.1]/"]
+                 "http://192.168.1.10/", "http://localhost/", "http://[::ffff:127.0.0.1]/", "http://[fec0::1]/", "http://[64:ff9b::7f00:1]/"]
 
 
 # ---- Workflow のノード ----

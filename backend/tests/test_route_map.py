@@ -8,6 +8,8 @@ docs/ROUTE-MAP.md が地図のデータと一致していることを守る。�
 import re
 from pathlib import Path
 
+import pytest
+
 import app.route_map as route_map
 
 REPO = Path(__file__).resolve().parents[2]
@@ -231,6 +233,17 @@ def test_verify_still_checks_calls_of_an_egress_owner(tmp_path):
     root = _fake_repo(tmp_path, {"backend/app/o.py": "import httpx\ndef f():\n    httpx.Client()\n"})
     found = route_verify.check_egress([_route(channel="egress", owner=("backend/app/o.py",))], root)
     assert [f.check for f in found] == ["egress_call_unguarded"]  # owner でも、検査を通らない呼び出しは出口として不合格
+
+
+@pytest.mark.parametrize("call", [
+    "httpx.get(u)", "httpx.stream('GET', u)", "httpx.HTTPTransport()", "socket.create_connection(u)", "asyncio.open_connection(u)",
+    "websockets.connect(u)", "smtplib.SMTP(u)", "http.client.HTTPSConnection(u)", "urllib.request.urlretrieve(u)", "snapshot_download(u)",
+    "requests.head(u)"])
+def test_verify_sees_every_way_of_calling_out(tmp_path, call):
+    """client を作らない一回きりの呼び出しも、出口として数える（2026-12-23 まで数えず、素の httpx.stream でのモデルの取得を見逃していた）。"""
+    root = _fake_repo(tmp_path, {"backend/app/o.py": f"def f(u):\n    {call}\n"})
+    found = route_verify.check_egress([_route(channel="egress", owner=("backend/app/o.py",))], root)
+    assert [f.check for f in found] == ["egress_call_unguarded"]
 
 
 def test_verify_detects_names_that_vanished_or_are_missing_from_the_map():

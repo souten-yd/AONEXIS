@@ -187,7 +187,7 @@ NODES: tuple[Node, ...] = (
 ROUTES: tuple[Route, ...] = (
     # ------------------------------------------------------------ ui
     Route("ui-browser", "user", "frontend", "api", "画面の操作・表示（PWA・iPhone の殻を含む）", ("auth",),
-          _o("main.py"), "ui", "ログインは auth（パスワード・passkey・TOTP）。アカウントは souten だけ"),
+          _o("main.py"), "ui", "ログインは auth（パスワード・passkey・TOTP）。アカウントは管理者の 1 つだけ"),
     Route("ui-api-core", "frontend", "backend", "api",
           "画面の操作と表示データ（Home・Apps・Files・Logs・System・設定・認証・アクセス管理）",
           ("auth", "audit", "path_check"),
@@ -987,7 +987,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-hf-download", "backend", "hf", "egress",
           "モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py"), "external",
+          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py", "news/cpu_llm.py"), "external",
           "Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。"
           "出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。"
           "redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・"

@@ -127,7 +127,7 @@ def remove_model() -> None:
 def download_model(progress=None) -> Path:
     """固定した版のモデルを Hugging Face から取得する（続きから・大きさと sha256 を確かめてから置く）。取得済みなら何もしない。"""
     import httpx
-    from app.http_tls import shared_ssl_context
+    from app.web_collector import egress
 
     if model_ready():
         return model_path()
@@ -143,22 +143,23 @@ def download_model(progress=None) -> Path:
         existing = 0
     headers = {"Range": f"bytes={existing}-"} if existing else {}
     try:
-        with httpx.stream("GET", URL, headers=headers, follow_redirects=True, timeout=httpx.Timeout(60.0, connect=30.0)) as response:
-            if response.status_code == 416:
-                existing = SIZE_BYTES
-            elif response.status_code >= 400:
-                raise CpuLlmUnavailable(f"モデルを取得できませんでした（HTTP {response.status_code}）")
-            else:
-                mode = "ab"
-                if existing and response.status_code != 206:
-                    existing, mode = 0, "wb"      # 続きの取得に対応していなければ最初から
-                received = existing
-                with part.open(mode) as target:
-                    for chunk in response.iter_bytes(1024 * 1024):
-                        target.write(chunk)
-                        received += len(chunk)
-                        if progress is not None:
-                            progress(received, SIZE_BYTES)
+        # 宛先は Hugging Face だけ。移った先（CDN）も 1 段ずつ、内部のアドレスでないかを確かめて追う
+        with egress.pinned_stream_sync(URL, hosts=egress.HF_HOSTS, headers=headers, timeout=60.0) as response:
+            mode = "ab"
+            if existing and response.status_code != 206:
+                existing, mode = 0, "wb"      # 続きの取得に対応していなければ最初から
+            received = existing
+            with part.open(mode) as target:
+                for chunk in response.iter_bytes(1024 * 1024):
+                    target.write(chunk)
+                    received += len(chunk)
+                    if progress is not None:
+                        progress(received, SIZE_BYTES)
+    except egress.EgressHttpError as exc:
+        if exc.status != 416:                 # 416 は、もう全部取れている（下の大きさと sha256 で確かめる）
+            raise CpuLlmUnavailable(f"モデルを取得できませんでした（HTTP {exc.status}）") from exc
+    except egress.EgressRejected as exc:
+        raise CpuLlmUnavailable(f"モデルを取得できませんでした: {exc}") from exc
     except httpx.HTTPError as exc:
         raise CpuLlmUnavailable(f"モデルを取得できませんでした: {type(exc).__name__}") from exc
     if part.stat().st_size != SIZE_BYTES:

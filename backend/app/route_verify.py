@@ -55,9 +55,16 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
 ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
 
 # ------------------------------------------------------------ 外部への出口の検出
-NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
+NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient",
+                 # 一回きりの呼び出しと、もっと下の層。2026-12-23 まで数えておらず、素の httpx.stream での外部の取得を見逃していた
+                 *(f"httpx.{verb}" for verb in ("get", "post", "put", "patch", "delete", "head", "options", "request", "stream",
+                                                "HTTPTransport", "AsyncHTTPTransport")),
+                 "socket.create_connection", "asyncio.open_connection", "websockets.connect", "smtplib.SMTP", "smtplib.SMTP_SSL",
+                 "http.client.HTTPConnection", "http.client.HTTPSConnection", "urllib.request.urlretrieve", "snapshot_download",
+                 "hf_hub_download",
+                 "urllib.request.urlopen", "urlopen",
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
-                 "requests.Session", "aiohttp.ClientSession"}
+                 "requests.head", "requests.patch", "requests.Session", "aiohttp.ClientSession"}
 GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
                "pinned_stream_sync"}
 # ensure_external_allowed は「秘密の会話・オフラインでは外へ出さない」関所で、宛先（内部アドレス・リダイレクト）は検査しない。
@@ -75,10 +82,16 @@ EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
 # 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
 ALLOWED_EGRESS: dict[str, str] = {
+    "backend/app/diagnostics/selftest.py": "宛先は 127.0.0.1:ポート（登録したランタイムの health）",
+    "backend/app/maintenance/egress_proxy.py": "箱からの外向きの中継そのもの。decide（許可した名前とポートだけ）→ 名前解決 → public_addresses（公開のアドレスだけ）→ その IP へ接続",
+    "backend/app/monitoring/fan_tune.py": "宛先は管理下の llama-server（登録の instance の base_url）だけ",
+    "backend/app/news/imagegen_worker.py": "取得は Hugging Face の公式の部品だけ（リポジトリと版をコードに固定。リダイレクトは huggingface_hub が追う）",
+    "backend/app/remote_desktop/guacd.py": "宛先は 127.0.0.1 の guacd だけ",
+    "backend/app/remote_desktop/service.py": "宛先は管理者が登録したリモート接続先（待ち受けの有無だけを見る。認証情報は送らない）",
     "backend/app/addon_runtime/retrieval_ai.py": "宛先は loopback だけ（retrieval endpoint must be loopback の検査）",
     "backend/app/applications/webview.py": "宛先は 127.0.0.1:登録ポート（管理アプリの画面の中継）",
     "backend/app/project_lab/webview.py": "宛先は 127.0.0.1:登録ポート（Project Lab のプレビューの中継）",
-    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（取得は別ファイル）",
+    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（モデルの取得は egress の pinned_stream_sync）",
     "backend/app/simbench/ocr_cpu.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（講座の --ocr-device cpu。取得はしない）",
     "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
     "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
@@ -120,6 +133,10 @@ LLM_CALL_ALLOWED: dict[str, str] = {
 
 # egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
 ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/alerts/notify.py::_get_socket": "接続先は _send_email が検査したアドレス（_pinned）に固定",
+    "backend/app/maintenance/cli_box.py::start_assistant": "宛先は 127.0.0.1（箱の中継が待ち受けたかの確認）",
+    "backend/app/web_collector/egress.py::guarded_transport": "出口の検査そのものの定義（GuardedBackend へ差し替える）",
+    "backend/app/web_collector/egress.py::open_guarded": "出口の検査そのものの定義（検査済みの IP へ接続）",
     "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
     "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
     "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
