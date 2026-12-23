@@ -41,7 +41,7 @@ LLM_CALL_TIMEOUT = 600.0    # 1 回の呼び出しの上限（秒）。この部
 
 async def call_json(complete: Complete, name: str, schema: dict, system: str, user: str, max_tokens: int, errors: list[str] | None = None,
                     timeout: float | None = None) -> Any:
-    """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は付いたときだけ思考を切る）。
+    """JSON の返事を得る。response_format（json_schema）を付けて呼ぶ（本番の complete は、本文の呼び出しも含めて思考を切る。切る指示を送れない相手には、思考の分の枠を足す）。
     空・読めない返事・呼び出しの失敗は最大 2 回再試行する（上流の返事が確率的に空になる: 2026-12-18 本番の試し）。
     再試行では temperature を変え、2 回目は max_tokens を 1.5 倍、最後は response_format なしで 2 倍にして呼ぶ。読めなければ None（理由はすべて errors に残す）。"""
     rf = {"type": "json_schema", "name": name, "schema": schema, "strict": True}

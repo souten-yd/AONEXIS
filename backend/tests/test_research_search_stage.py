@@ -66,7 +66,7 @@ def _harness(plan_inputs):
                 body["query_purposes"] = ["概観を知る", "数値を知る"]
             return json.dumps(body)
         if name == "deep_research_assessment":
-            body = {"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []}
+            body = {"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []}
             if "next_purposes" in response_format["schema"]["properties"]:
                 body["next_purposes"] = []
             return json.dumps(body)

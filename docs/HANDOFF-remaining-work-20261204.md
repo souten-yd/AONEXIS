@@ -50,7 +50,7 @@
 直し方（案。前後で必ず測る。物差しは `metrics.py`・時間・呼び出しの回数・not_checked の数・外した数値の数・根拠の無い数値）:
 1. 照合の並列の本数を、モデルの実際の同時処理数（`models_mgmt/parallel_slots` の空き枠。Strata は 1）に合わせる。
 2. prompt を「出典の本文 → 主張」の順にし、同じ出典の仕事を続けて流す（Sly-Radiance は prefix cache を切らない決まり。Strata の prefix の再利用は確かめる）。
-3. `structure_facts` を照合の後へ（または決定論の `facts_deterministic` だけにする）。
+3. `structure_facts` を照合の後へ（または決定論の `facts_deterministic` だけにする）。→ 2026-12-23 に段ごと止めた（件数のほかに読む所が無かった）。
 4. **文の単位で照合**: 同じ文（sid）・同じ引用先の原子は 1 回の呼び出しで判定する（567 件 → 約 200 文ぶん）。英訳は段落ごとにまとめて 1 回。
 5. 広い切り出しの再判定は、数値・比較・結論（`claim_priority` が高いもの）だけにする。数値の無い一般の説明文はバッチだけ。
 6. 時間切れの not_checked の数値は外さず「未照合」の印で残す（外すのは照合して not_found・unverifiable のものだけ）。
