@@ -101,8 +101,9 @@ Settings
 ├─ 自分と端末
 │   ├─ アカウント                    /settings/account
 │   ├─ 表示と操作                    /settings/appearance
-│   └─ ニュース                      /settings/news
+│   └─ ニュースと Noesis              /settings/news       （記事・取得先・表示と好み・ためる・画像・Noesis）
 ├─ AI
+│   ├─ AI を使う作業（何を動かすか） /settings/aitasks    （入切はここだけ。ニュースのモデル・メインの Noesis も。2026-12-23）
 │   ├─ モデル（何を使うか）          /settings/models      → Models の各タブ・LLM 共通設定へ
 │   ├─ 計算の場所（どこで動かすか）
 │   │   ├─ この PC                   /settings/compute     → Models・GPU とファン・サーバーモードへ

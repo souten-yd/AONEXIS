@@ -222,6 +222,16 @@ def check_destination(request: RuntimeChatRequest) -> None:
         ensure_external_allowed("外部の LLM への送信")
 
 
+async def check_task(request: RuntimeChatRequest) -> None:
+    """用途の入切（models_mgmt/llm_tasks）。文を作る要求だけ（埋め込み・並べ直しは部品なので見ない）。"""
+    from app.models_mgmt import llm_tasks
+
+    try:
+        llm_tasks.check_internal(request.client)      # 呼び出しの階層を見るので、thread へ出さずにここで（読むのは小さな 1 ファイル）
+    except llm_tasks.TaskOff as exc:
+        raise RuntimeProviderError(str(exc), status=403) from None
+
+
 async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | None = None) -> None:
     """Tokenizers, like completion, receive the full conversation and need the same guard."""
     if not request.managed_chat:
@@ -265,6 +275,8 @@ async def post_json(
     貸し出し中の待ち）を通す（設定 internal_admission が入のときだけ実際に待つ。切は数えるだけ）。provider の中から呼ぶときは
     provider が 1 回の生成ぜんぶを受け入れているので False（二重に数えない）。埋め込み・rerank は通さない。"""
     check_destination(request)
+    if admit and path.endswith("/chat/completions"):
+        await check_task(request)      # provider の中から呼ぶとき（admit=False）は、provider の入口で済んでいる
     if request.managed_chat:
         from app.security import caller_tier
 
@@ -331,6 +343,7 @@ class LlmRuntimeProvider(ABC):
         # P4: ローカルの管理下のモデルなら、1 回の生成ぜんぶ（起動・準備・推論）を受け入れる。切（既定）は影の記録だけ
         from app.models_mgmt import llm_admission
 
+        await check_task(request)
         async with llm_admission.internal(request.base_url, pre_admitted=request.pre_admitted):
             await self._timed_prepare(request)
             return await self._complete_impl(request)
@@ -344,6 +357,7 @@ class LlmRuntimeProvider(ABC):
     async def stream_chat(
         self, request: RuntimeChatRequest, *, request_id: str | None = None,
     ) -> AsyncIterator[RuntimeChunk]:
+        await check_task(request)
         identifier = request_id or uuid.uuid4().hex
         if identifier in self._active:
             raise RuntimeProviderError("同じrequest IDの生成が既に実行中です")

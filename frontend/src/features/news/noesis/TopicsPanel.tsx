@@ -88,7 +88,7 @@ export function TopicsPanel({ status }: { status?: NoesisStatus }) {
             <section aria-labelledby="nn-tp-you" data-testid="topics-you">
               <h3 id="nn-tp-you" className="nn-tp-h">あなたに<small className="num">{you.length} 件</small></h3>
               {you.length === 0
-                ? <p className="nn-muted" data-testid="topics-you-empty">{interest && !interest.text && interest.reads === 0 ? "関心の文を書くと、あなたに近い話題をここに出します。" : "今日は関心に合う話題がありませんでした。関心の文を増やすと、拾える話題が増えます。"}<Link to="/settings/news#news-taste" className="nn-link">設定へ</Link></p>
+                ? <p className="nn-muted" data-testid="topics-you-empty">{interest && !interest.text && interest.reads === 0 ? "関心の文を書くと、あなたに近い話題をここに出します。" : "今日は関心に合う話題がありませんでした。関心の文を増やすと、拾える話題が増えます。"}<Link to="/settings/news?tab=display#news-taste" className="nn-link">設定へ</Link></p>
                 : <ol className="nn-tp-list">{you.map((r, i) => <Row key={r.id} row={r} rank={i + 1} sort={pick.sort} onOpen={() => openRow(r)} />)}</ol>}
             </section>
             {big.length > 0 && (

@@ -102,6 +102,10 @@ def _authorize(request: Request) -> None:
     # tailnet や LAN から届いたものは従来どおり鍵を見る。
     if is_loopback(request):
         return
+    from app.news import hub_main
+
+    if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
+        return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")
@@ -109,6 +113,17 @@ def _authorize(request: Request) -> None:
     provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if not provided or not secrets.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="APIキーが正しくありません")
+
+
+async def _gate(request: Request, *, task: bool = True) -> None:
+    """LLM の口の関所: メインでない Noesis を断る・切にした用途を断る（task=False は埋め込みなど、用途の切では止めない部品）。"""
+    from app.models_mgmt import llm_tasks, usage_placement
+    from app.news import hub_main
+
+    await asyncio.to_thread(hub_main.refuse_other, request)
+    reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""
+    if reason:
+        raise HTTPException(status_code=403, detail=reason)
 
 
 def base_url() -> str:
@@ -878,6 +893,7 @@ async def gateway_load_model(model: str, request: Request):
     終わるまで待ち、待ちきれなければ見送る）。
     """
     _authorize(request)
+    await _gate(request)
     import time
     from app.models_mgmt import swap_scheduler
 
@@ -1079,6 +1095,7 @@ async def gateway_status(request: Request):
 async def gateway_embeddings(request: Request):
     """OpenAI 互換の埋め込み。鍵・受け入れ・ノードへの振り分け（次元の違うノードへは振らない）は gateway_infer。"""
     _authorize(request)
+    await _gate(request, task=False)
     from app.models_mgmt import gateway_infer
 
     return await gateway_infer.http_embeddings(request)
@@ -1088,6 +1105,7 @@ async def gateway_embeddings(request: Request):
 async def gateway_rerank(request: Request):
     """Cohere／Jina 互換の rerank（model・query・documents・top_n → results[{index, relevance_score}]）。"""
     _authorize(request)
+    await _gate(request, task=False)
     from app.models_mgmt import gateway_infer
 
     return await gateway_infer.http_rerank(request)
@@ -1127,6 +1145,7 @@ async def gateway_chat(request: Request):
     chain = llm_trace.begin_chain()          # 鎖の段ごとの時間（記録だけ。振る舞いは変えない）
     with llm_trace.stage("auth"):
         _authorize(request)
+        await _gate(request)
     token = _usage_begin(_is_background(request))
     try:
         response = await _gateway_chat(request)

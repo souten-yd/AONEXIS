@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.config import data_dir
+from app.models_mgmt import llm_tasks
 from app.news import db as news_db
 from app.news import cpu_llm, llm, settings
 from app.news.db import NewsItem
@@ -218,7 +219,7 @@ async def run(items: list[dict]) -> dict:
     """items（store.item_dict の形。新しい・抜粋が変わった記事）と、前に失敗した記事を下ごしらえする（クラウド・GPU は 20 件、CPU は 10 件ずつ 1 回の呼び出し）。
     {"done": 件数, "calls": 呼び出し回数, "error": 理由 or ""}。設定が切・対象が無ければ何もしない（呼び出しも 0 回）。"""
     cfg = settings.load()["llm"]
-    if not cfg["prep_enabled"]:
+    if not cfg["prep_enabled"] or not llm_tasks.auto_allowed("news_prep"):
         return {"done": 0, "calls": 0, "error": ""}
     limit = cfg["prep_max_per_run"]
     todo = [i for i in items if i["kind"] != "event"]

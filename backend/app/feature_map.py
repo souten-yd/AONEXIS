@@ -138,7 +138,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("board", "分散の掲示板（Noesis が正本）", "info", "各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim・つまずきの台帳（出来事の指紋・1 日 1 回の送り・関門の添え書き・再発率と添え書きの効果。board/pitfalls.py）。板の正本は Noesis",
        code=[_B + "board/**"], docs=["PLAN-board-and-skills.md", "HANDOFF-board-and-skills.md"]),
     _f("news", "News", "info", "ニュースの収集・要約・読み上げ・ハブ連携・Noesis の窓（変化と食い違い・知識の地図）", api=["/news"],
-       code=[_B + "news/**", _F + "pages/News.tsx", _F + "pages/NewsReader.tsx", _F + "pages/NewsSources.tsx", _F + "features/news/**", _F + "api/news.ts", _F + "api/newsNoesis.ts",
+       code=[_B + "news/**", _F + "pages/News.tsx", _F + "pages/NewsReader.tsx", _F + "pages/NewsSources.tsx", _F + "features/news/**", _F + "api/news.ts", _F + "api/aiTasks.ts", _F + "api/newsNoesis.ts",
              _F + "styles/news.css"],
        docs=["design-news-channel.md"], addons=["news-*"]),
     # ---------------------------------------------------------------- 管理

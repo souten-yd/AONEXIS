@@ -47,6 +47,21 @@ PROFILES: dict[str, frozenset[str]] = {
     # OpenCode: Zen・Go（opencode.ai）だけ。ControlDeck のゲートウェイ（ローカル LLM・OpenRouter）は箱の中継（Unix ソケット）経由
     "opencode": frozenset({"opencode.ai"}),
 }
+# CLI の作り元の宛先（末尾の一致）。CLI が自分で出そうとする計測・画像置き場などで、**通すわけではない**（許すのは上の PROFILES だけ）。
+# 断った記録を「渡していたスキルのせい」と数えないために使う（app/skills/watch.py）。
+VENDOR_HOSTS: dict[str, tuple[str, ...]] = {
+    "claude": ("anthropic.com", "claude.ai", "claude.com"),
+    "codex": ("openai.com", "chatgpt.com", "oaiusercontent.com"),
+    "opencode": ("opencode.ai",),
+}
+
+
+def is_vendor_host(host: str, profile: str = "") -> bool:
+    """host が CLI の作り元のものか（profile が空なら、どれかの CLI のもの）。"""
+    ends = VENDOR_HOSTS.get(profile, ()) if profile else tuple(h for group in VENDOR_HOSTS.values() for h in group)
+    return any(host == end or host.endswith("." + end) for end in ends)
+
+
 ALLOWED_PORTS = frozenset({443})
 HEADER_LIMIT = 8192
 HEADER_TIMEOUT = 10.0

@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
+from app.models_mgmt import llm_tasks
 from app.news import channels as channels_mod
 from app.news import db as news_db
 from app.news import llm, settings, store
@@ -279,7 +280,7 @@ async def run_due(now: datetime | None = None) -> list[dict]:
     local = now or datetime.now()
     cfg = settings.load()
     due = settings.due_digests(cfg, local)
-    if not due:
+    if not due or not await asyncio.to_thread(llm_tasks.auto_allowed, "news_digest_daily"):      # 止めている間は、失敗の行も作らない（戻したら作る）
         return []
 
     def missing():

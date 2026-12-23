@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.news import channels as channels_mod
-from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync, noesis_view
+from app.news import hub_discovery, hub_jobs, hub_link, hub_main, hub_route, hub_sync, noesis_view
 from app.news import topic_rank, feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
 from app.news import translate as translate_mod
@@ -569,6 +569,50 @@ def _hub_status() -> dict:
 def hub_status(user: User = HUB_MANAGE):
     """つないだ状態・最後の同期・cursor・借りた仕事の成否（トークン・鍵は含まない）。"""
     return _hub_status()
+
+
+class HubMainBody(BaseModel):
+    link_id: str = Field(default="", max_length=40)      # 空 = 自動（正本）
+
+
+class HubAiBody(BaseModel):
+    """メインの Noesis の AI の設定（変える項目だけ）。値の検査は Noesis の側（/link/ai）。"""
+    model_config = ConfigDict(extra="forbid")
+    paused: bool | None = None
+    route: str | None = Field(default=None, pattern="^(aonexis|aonexis_first|openrouter|openrouter_first)$")
+    tasks: dict[str, bool] | None = None
+    aonexis_model: str | None = Field(default=None, min_length=1, max_length=200)
+    openrouter_model: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+@router.get("/hub/ai")
+def hub_ai(user: User = HUB_MANAGE):
+    """メインの Noesis（AONEXIS の LLM を使える 1 台）と、その AI の設定。鍵の本文は含まない。"""
+    return hub_main.view()
+
+
+@router.put("/hub/ai")
+def put_hub_ai(body: HubAiBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """メインの Noesis の行き先・モデル・作業の入切を変える。AONEXIS を使う行き先なら、専用の鍵を封じて渡す。"""
+    patch = body.model_dump(exclude_none=True)
+    try:
+        view = hub_main.set_ai(patch)
+    except hub_link.HubError as exc:
+        audit.record(db, "news.hub_ai", user=user, request=request, resource_type="news_hub", result="failure", metadata={**patch, "error": exc.message})
+        raise _hub_error(exc) from exc
+    audit.record(db, "news.hub_ai", user=user, request=request, resource_type="news_hub", metadata=patch)
+    return view
+
+
+@router.put("/hub/main")
+def put_hub_main(body: HubMainBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """メインの Noesis を選ぶ（空なら自動＝正本）。"""
+    try:
+        hub_main.set_main(body.link_id)
+    except hub_link.HubError as exc:
+        raise _hub_error(exc) from exc
+    audit.record(db, "news.hub_main", user=user, request=request, resource_type="news_hub", metadata={"link_id": body.link_id or "auto"})
+    return hub_main.view()
 
 
 @router.get("/hub/watch")

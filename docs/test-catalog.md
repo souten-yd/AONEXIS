@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 536 ファイル、6390 テスト（目的の未記入 7 ファイル）
-- E2E: 236 spec、620 テスト
+- backend: 538 ファイル、6407 テスト（目的の未記入 7 ファイル）
+- E2E: 237 spec、623 テスト
 
 ## backend（backend/tests）
 
@@ -3351,6 +3351,19 @@
 - `test_client_survives_errors_and_timeout_is_per_request`
 - `test_concurrent_calls_share_the_client`
 
+### backend/tests/test_hub_main.py
+
+目的: メインの Noesis だけが AONEXIS の LLM を使える（news/hub_main.py）。 目的: (1) 専用の鍵で、どの Noesis かを見分け、メイン以外は chat・embeddings・rerank・モデルの載せ替えのどれも 403 (2) 専用の鍵が無い古い Noesis は、名乗りと接続元の住所で見分ける。中継ぎ越しは住所を信じない (3) メインは既定で正本について行く（昇格で入れ替わる）。固定もできる。つなぎ先が無ければ今までどおり (4) AI の設定を変えると、鍵を封じて渡し、URL と行き先を全部のつなぎ先へ配る。鍵の値は保存・応答・記録のどこにも残らない。切れば鍵も使えない (5) Noesis 以外の要求（会話・OpenCode・名乗らない外部）は、つなぎ先があっても止めない 根拠: 2026-12-23 利用者「LLM を使う Noesis は複数の Noesis があったとしてもメインの Noesis のみとして」。 対象: feature:ai-gateway, api:PUT /api/v1/news/hub/ai, api:PUT /api/v1/news/hub/main, file:backend/app/news/hub_main.py, file:backend/app/models_mgmt/gateway.py 評価: 偽物の Noesis 2 台（正本と写し）。本物の Noesis との往復は、本番の確認と Noesis 側の tests/test_link.py・test_ai_tasks.py が見る。
+
+- `test_only_the_main_key_passes_every_llm_door`
+- `test_main_follows_promotion_and_can_be_fixed`
+- `test_old_noesis_without_its_own_key_is_known_by_name_and_address`
+- `test_local_noesis_is_matched_from_the_same_machine`
+- `test_others_are_never_stopped_and_no_links_changes_nothing`
+- `test_key_is_sealed_and_never_kept`
+- `test_api_needs_login_and_checks_values`
+- `test_old_noesis_without_the_api_gives_a_clear_reason`
+
 ### backend/tests/test_idle_adaptive_extend.py
 
 目的: アイドルの待ちの自動延長（P2。models_mgmt/llm_trace.effective_idle_minutes と 2 つのアイドル解放ループ）。 目的: ① 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら、そのモデルのアイドルの待ちが伸びる（2 倍・3 倍・上限 90 分） ② 読み直されなくなれば元の待ちへ戻る ③ 設定を切れば今までどおり固定 ④ サーバーモード中は伸ばさない ⑤ 伸びた待ちの間でも、載せ替え・Add-on への貸し出し（release_for_addon・release_for）はそのモデルを降ろせる（邪魔しない） 根拠: 設計書 docs/design-llm-route-optimization.md の P2。本番の記録で、アイドル解放 63 回のうち 28 回が 5 分以内に読み直され、 Strata の読み込みは 1 回 72 秒。待ちを伸ばしても、載せ替えはアイドルの待ちではなく要求・貸し出しの側で降ろすので邪魔にならない。 対象: feature:models, route:llm-local-llama, file:backend/app/models_mgmt/llm_trace.py
@@ -4174,6 +4187,18 @@
 - `test_reloading_a_model_that_is_already_loaded_is_allowed`
 - `test_load_waits_for_another_models_start_then_proceeds` — 別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。
 - `test_load_switch_cancels_the_other_start` — 利用者が切り替えを選んだら、先の起動を止めてすぐ進む。
+
+### backend/tests/test_llm_tasks.py
+
+目的: 「AI を使う作業」の入切の表（models_mgmt/llm_tasks.py）。 目的: (1) 用途を切ると、ゲートウェイの入口・内部の生成の入口・Add-on 用 AI のどれも、理由つきの 403 で断る。ほかの用途は止めない (2) まとめて止めると、自動の作業（まとめ・下ごしらえ・一言要約・仕事・翻訳）と Noesis だけが止まり、会話は止まらず、個別の入切は変わらない (3) ニュースの作業の入切・モデルは news/settings.json の値そのもの（二重に持たない）。知らない id が混じれば何も変えない (4) 埋め込みは用途の切では止まらない 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるようにして」。 対象: feature:ai-gateway, api:PUT /api/v1/models/ai-tasks, file:backend/app/models_mgmt/llm_tasks.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/runtime_provider.py 評価: 値は手で決めた少数の組。生成そのものは呼ばない（入口で断られることを見る）。
+
+- `test_defaults_everything_on_and_no_header`
+- `test_usage_off_refuses_at_every_door_and_only_that_usage`
+- `test_addon_all_off_covers_each_addon`
+- `test_pause_stops_only_automatic_work_and_keeps_each_switch`
+- `test_translate_queue_waits_while_off`
+- `test_news_values_live_in_news_settings_and_bad_patch_changes_nothing`
+- `test_embeddings_are_not_stopped_by_a_usage_switch`
 
 ### backend/tests/test_llm_trace.py
 
@@ -8025,6 +8050,8 @@
 - `test_grant_hosts_are_validated`
 - `test_only_the_run_that_was_given_the_skill_gets_the_host`
 - `test_denied_hosts_are_tied_to_the_skills_of_that_run`
+- `test_hosts_of_the_cli_vendor_are_not_blamed_on_skills` — 目的: CLI が自分の作り元（計測・画像置き場）へ出そうとした分を、スキルの警告にしない。似た名前の別の宛先は今までどおり警告する。
+- `test_old_vendor_rows_are_dropped_and_same_signals_become_one_notice` — 目的: 前の版がためた記録も作り元の分を外して見せ、同じ中身の検知は 1 行の要対応にまとめる（既読は今までどおりスキルごと）。
 - `test_gate_denial_marks_only_skills_of_running_runs`
 - `test_hash_mismatch_is_disabled_and_shown_as_a_signal`
 - `test_old_auto_disable_records_are_picked_up`
@@ -10193,7 +10220,7 @@
 - ニュース: 新着・チャンネル・絞り込み・👍・隠す・アーカイブ・検索（${width}px）
 - ニュース: 記事が無いとき「今すぐ取得する」が出る
 - ニュース: 今朝のまとめ・今週のまとめのカードと本文・出典（${width}px）
-- ニュース設定: 更新のタイミング・LLM（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
+- ニュース設定: 取るタイミング・まとめ・モデル（AI を使う作業へ移した）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
 - ニュース: 検索を「意味で探す（RAG）」に切り替えられる（消えた古い記事は操作なしで出る）
 - ニュース: まとめは話題ごとの傾向・主な技術・注目点と「3 行」、英語の概要は「訳」の印、設定に重点の欄（${width}px）
 
@@ -10448,6 +10475,14 @@
 - server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
 - server mode: Home RAM tile shows the mark
 
+### frontend/e2e/settings-ai-tasks.spec.ts
+
+目的: 設定 › AI を使う作業。入切を 1 枚で変える・ニュースのモデルをその場で選ぶ・メインの Noesis と行き先（AONEXIS／OpenRouter）を選ぶ。 対象: AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるように」「複数の Noesis があってもメインの Noesis のみ」「OpenRouter の LLM も選べるように」。 撮影は test-results/settings-ai-tasks-*.png。 */
+
+- AI を使う作業: まとめて止める・用途を切る・ニュースの作業を切ると保存され、読み直しても残る
+- AI を使う作業: つないだ Noesis が無ければ、Noesis の欄を出さない
+- メインの Noesis: 行き先・OpenRouter のモデル・入切・メインの固定（${width}px・${scheme}）
+
 ### frontend/e2e/settings-android-sdk.spec.ts
 
 目的: 目的: 設定の機能と拡張に「Android SDK（コマンドライン）」の行があり、ライセンスへの同意にチェックを入れるまで「導入」を押せず、 押すと同意つきで install-jobs へ送られること（取得は利用者の「導入」のときだけ）。入っていれば入っている部品が出る。 機器のシートでは、Android の機器を渡す設定でホストの adb が動いていれば「ホストの adb が機器を使っています」と 「ホストの adb を止める」が出て、押すと POST が飛ぶ。Android の道具が無ければ「設定で入れる」リンクが出る。 390px・1280px とも横にはみ出さない。 根拠: 2026-11-27 利用者「Android とかにも対応してね」（M5・iOS・Android の開発を OpenCode で）。API は page.route で模擬する （Google から何も取得しない・adb を止めない）。
@@ -10566,7 +10601,7 @@
 
 目的: Settings の作り直し（2026-12-04）: AI の項目の分類・名前・検索・移した項目の案内・要対応の印の受け入れ E2E。 目的: - AI のまとまりが 5 つ（モデル・計算の場所・API キー・機能ごとの AI・守りと費用）で並び、計算の場所と機能ごとの AI は 面（この PC／別の機械／外部の GPU／クラウドの AI、チャットと記憶／調査／資料／開発／AI チーム）で切り替わること。 - 前の URL（/settings/memory・/settings/assistant・/settings/nodes・/settings/runpod・/settings/dev）が移した先を開き、 名前が変わった面は前の名前を知らせること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 調べる量が API キーの一覧から「調査」の面へ移り、鍵の一覧に案内が残ること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/AiGuides.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
-- Settings: AI は 5 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）
+- Settings: AI は 6 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）
 - Settings: 調べる量は API キーから調査の面へ移り、鍵の一覧に案内が残る
 - Settings: 検索は項目に当たり、前の名前でも探せて、結果からその枠を開く
 - Settings: 守りと費用は 1 枚で見渡せ、要対応の印はエキスパートが切でも出る（${width}px）
@@ -10882,8 +10917,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 772・試験 7010・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 132 件
+- 試験ファイル 775・試験 7030・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 135 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10917,10 +10952,12 @@
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
+  - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
@@ -11011,6 +11048,7 @@
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
@@ -11028,7 +11066,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 66 |
+| `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
@@ -11040,8 +11078,8 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 133 |
-| `news` | 2 | 34 |
+| `models` | 22 | 135 |
+| `news` | 2 | 35 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
 | `patents` | 0 | 10 |
@@ -11050,7 +11088,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 7 | 115 |
-| `settings` | 2 | 20 |
+| `settings` | 2 | 21 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 9 |

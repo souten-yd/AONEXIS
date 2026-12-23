@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
 import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/motion";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { ReactNode, SVGProps } from "react";
+import type { ReactNode, RefObject, SVGProps } from "react";
 import { api } from "../api/client";
 import { useIsMac } from "../api/hooks";
 import { writeClipboard } from "../lib/clipboard";
@@ -31,7 +31,7 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
-import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
+import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { CompanionSettings } from "../features/settings/CompanionSettings";
@@ -42,6 +42,7 @@ import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSetting
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { UsagePlacementSettings } from "../features/settings/UsagePlacementSettings";
+import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -100,7 +101,7 @@ export default function SettingsPage() {
 }
 
 const ICONS: Record<IconName, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
-  user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
+  switches: IconPower, user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
   shield: IconShieldCheck, bell: IconBell, fan: IconChip, plugin: IconPlugin, users: IconUsers, update: IconShield, watch: IconChip,
 };
 
@@ -176,15 +177,7 @@ function SettingsLayout() {
   // 携帯の札の並びは横に長い。開いているカテゴリの札が画面の外にあるときは、札の列だけを横へ送って見せる
   // （ページは動かさない）。直接リンクで後ろの方のカテゴリを開いても、どこにいるかが分かる。
   const listRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    const list = listRef.current;
-    const active = list?.querySelector<HTMLElement>("[aria-current='page']");
-    if (!list || !active || list.scrollWidth <= list.clientWidth) return;
-    const left = active.offsetLeft - list.offsetLeft;
-    if (left < list.scrollLeft || left + active.offsetWidth > list.scrollLeft + list.clientWidth) {
-      list.scrollLeft = Math.max(0, left - 16);
-    }
-  }, [shown?.id]);
+  useShowCurrent(listRef, shown?.id);
   // 名前・場所が変わった面へ来たときの 1 行（前の名前で探している人に、ここで合っていると伝える）。
   const moved = faceId ? MOVED_FACES[faceId] : undefined;
   const cameByOldUrl = !!raw && !!moved && raw !== faceId && moved.wasPath.includes(raw);
@@ -287,13 +280,7 @@ function FaceTabs({ category, faces, active, attention }: {
   category: SettingsCategory; faces: SettingsFace[]; active: FaceId; attention: Partial<Record<FaceId, string[]>>;
 }) {
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = ref.current;
-    const current = nav?.querySelector<HTMLElement>("[aria-current='page']");
-    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return;
-    const left = current.offsetLeft - nav.offsetLeft;
-    if (left < nav.scrollLeft || left + current.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, left - 16);
-  }, [active]);
+  useShowCurrent(ref, active);
   return (
     <nav ref={ref} aria-label={category.label} data-settings-faces
       className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800">
@@ -342,6 +329,23 @@ function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit
   );
 }
 
+/** 横に長い札の列で、いまの札が外にあれば列だけを横へ送る。文字の形（フォント）が後から届くと幅が変わるので、届いたあとにもう一度確かめる。 */
+function useShowCurrent(ref: RefObject<HTMLElement>, current: string | undefined) {
+  useEffect(() => {
+    let alive = true;
+    const show = () => {
+      const list = ref.current;
+      const active = list?.querySelector<HTMLElement>("[aria-current='page']");
+      if (!alive || !list || !active || list.scrollWidth <= list.clientWidth) return;
+      const left = active.offsetLeft - list.offsetLeft;
+      if (left < list.scrollLeft || left + active.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = Math.max(0, left - 16);
+    };
+    show();
+    void document.fonts?.ready.then(show);
+    return () => { alive = false; };
+  }, [ref, current]);
+}
+
 function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
@@ -351,6 +355,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "companion": return <CompanionSettings />;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
+    case "aitasks": return <AiTasksSettings />;
     // 機能と拡張（2026-12-20 に 4 つの面へ分けた: 導入する物／この PC の動き／拡張機能／スキル）
     case "features": return <>
       <AddonsSection />
@@ -481,7 +486,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
     {(expert || flagsOn) && <DebugFlagsSettings />}
     <ExpertHint items={flagsOn ? [] : ["切り分け用の目印"]} />
     <RelatedLinks items={[
-      { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュース", to: "/settings/news" },
+      { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュースと Noesis", to: "/settings/news?tab=display" },
       ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "GPU とファン › ファンと温度", to: "/settings/hardware" }] : []),
     ]} />
   </>;
@@ -1014,7 +1019,8 @@ function useFeatureAttention(enabled: boolean): string[] {
 /** その機能の個別の設定が置いてある画面（札から 1 回で開く）。設定が札の中（詳細と操作）だけの機能は null。 */
 function featureSettingsLink(addon: AddonState): { label: string; to: string } | null {
   if (!addon.installed) return null;
-  if (addon.id === "news-imagegen" || addon.id === "news-cpu-llm") return { label: "ニュースの設定", to: "/settings/news" };
+  if (addon.id === "news-imagegen") return { label: "ニュースの設定", to: "/settings/news?tab=store" };
+  if (addon.id === "news-cpu-llm") return { label: "AI を使う作業", to: "/settings/aitasks" };
   if (["claude-code", "codex-cli", "gemini-cli"].includes(addon.id)) return { label: "AI チームの設定", to: "/settings/team" };
   if (addon.category === "runtime") return { label: "Models の LLM 共通設定", to: "/models?settings=1" };
   if (addon.category === "speech") return { label: "Models の TTS / ASR", to: "/models?tab=speech" };

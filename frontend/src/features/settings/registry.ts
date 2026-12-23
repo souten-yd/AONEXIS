@@ -3,18 +3,18 @@
  * 設定は「まとまり › カテゴリ › 面 › 項目」の 4 段。カテゴリは左の一覧（携帯は横の札）、面はカテゴリの中の切り替え。
  * どちらも URL（/settings/<面の id>。最初の面の id はカテゴリの id と同じ）を持つ。
  *
- * AI は 5 つに分ける（設計 docs/design-settings-ux.md）:
- *   モデル（何を使うか）／計算の場所（どこで動かすか）／API キー（外へつなぐ鍵）／機能ごとの AI（どう使うか）／守りと費用（何を外へ出さないか・いくらまで）
+ * AI は 6 つに分ける（設計 docs/design-settings-ux.md）:
+ *   AI を使う作業（何を動かすか・入切はここだけ）／モデル（何を使うか）／計算の場所（どこで動かすか）／API キー（外へつなぐ鍵）／機能ごとの AI（どう使うか）／守りと費用（何を外へ出さないか・いくらまで）
  *
  * ここに書くのは場所と名前と検索の語だけ。中身（部品）は pages/Settings.tsx が面の id で選ぶ。
  * 名前を変えた・場所を移した項目は、前の名前を `was` に残す（検索で前の名前からも辿れる・移った先で知らせる）。 */
 
 export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
-export type CategoryId = "account" | "companion" | "appearance" | "news" | "models" | "compute" | "keys" | "usage" | "guard"
+export type CategoryId = "account" | "companion" | "appearance" | "news" | "aitasks" | "models" | "compute" | "keys" | "usage" | "guard"
   | "notifications" | "gpu" | "features" | "users" | "system";
 export type FaceId = CategoryId | "nodes" | "placement" | "modelshare" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware" | "machine" | "extensions" | "skills";
-export type IconName = "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
+export type IconName = "switches" | "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
 export interface SettingsFace {
   id: FaceId;
@@ -56,9 +56,12 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目", icon: "palette",
     keywords: ["履歴", "グラフ", "Home", "ホーム", "祝い", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
       "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"], allowed: () => true },
-  { id: "news", group: "personal", label: "ニュース", summary: "チャンネル（検索テーマ）・ソース・表示のデザイン・好み・アーカイブ", icon: "news",
+  { id: "news", group: "personal", label: "ニュースと Noesis", summary: "チャンネル・取得先・表示と好み・記事をためる・Noesis とのつなぎ", icon: "news",
     keywords: ["ニュース", "チャンネル", "検索テーマ", "RSS", "ソース", "放送局", "紙面", "コンパクト", "テロップ", "ON AIR", "ミュート", "おすすめ", "アーカイブ", "書き出し", "Google ニュース"], allowed: () => true },
 
+  { id: "aitasks", group: "ai", label: "AI を使う作業", summary: "AI を使う作業の入・切を 1 枚で。ニュース・Noesis・会話・開発・調査", icon: "switches",
+    keywords: ["入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "ニュース", "日刊", "週刊", "まとめ", "下ごしらえ", "一言要約", "Noesis", "メイン", "正本", "OpenRouter", "翻訳", "OpenCode", "Nexarch", "LLM"],
+    allowed: manage },
   { id: "models", group: "ai", label: "モデル", summary: "どの AI を使うか。会話・検索・声のモデルと、起動と停止のしかた", icon: "sparkle",
     keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード"],
     allowed: manageOrRuns },
@@ -189,6 +192,15 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "メニューに出す項目・よく使う機能", face: "appearance", keywords: ["ナビゲーション", "隠す", "固定"] },
   { label: "切り分け用の目印", face: "appearance", anchor: "[data-testid='debug-flags']", expert: true, keywords: ["デバッグ", "marquee", "live"] },
   { label: "ニュースのチャンネル・ソース・表示", face: "news", keywords: ["RSS", "検索テーマ", "テロップ", "アーカイブ"] },
+  { label: "日刊・週刊のまとめの時刻と重点", to: "/settings/news", screen: "ニュースと Noesis › 記事", keywords: ["日刊", "週刊", "今朝のまとめ", "重点", "時刻"] },
+  { label: "ニュースの表示・好み（デザイン・関心・ミュート）", to: "/settings/news?tab=display", screen: "ニュースと Noesis › 表示と好み", keywords: ["デザイン", "おすすめ", "関心", "ミュート", "文字の大きさ"] },
+  { label: "Noesis とつなぐ", to: "/settings/news?tab=hub", screen: "ニュースと Noesis › Noesis", keywords: ["Noesis", "ハブ", "QNAP", "同期", "指紋", "写し"] },
+
+  // AI › AI を使う作業
+  { label: "自動で動く AI の作業をまとめて止める", face: "aitasks", anchor: "[data-testid='ai-auto-power']", keywords: ["入り切り", "入切", "一括", "全部止める", "オフ"] },
+  { label: "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）", face: "aitasks", anchor: "[data-testid='ai-tasks']", keywords: ["入り切り", "入切", "OpenCode", "Nexarch", "Knowledge", "Add-on", "ワークフロー", "翻訳"] },
+  { label: "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）", face: "aitasks", anchor: "[data-testid='ai-usage-news']", was: "ニュース › LLM", keywords: ["LLM", "OpenRouter", "無料のモデル", "日刊", "下ごしらえ", "一言要約"] },
+  { label: "メインの Noesis と、Noesis が使う AI（AONEXIS・OpenRouter）", face: "aitasks", anchor: "[data-testid='noesis-main']", keywords: ["Noesis", "メイン", "正本", "OpenRouter", "行き先", "モデル"] },
 
   // AI › モデル
   { label: "会話と画像を読むモデル（LLM / VLM）", face: "models", keywords: ["LLM", "VLM", "ロード", "登録", "GGUF", "量子化", "コンテキスト", "CTX", "思考", "reasoning", "KV", "VISION", "投機デコード"] },

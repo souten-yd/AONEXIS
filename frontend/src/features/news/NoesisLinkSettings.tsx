@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Toggle } from "../models/formControls";
 import {
   useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useRefreshHubRoles, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
@@ -10,13 +11,13 @@ import { Card, DirtyReporter, Fold, field, ghost, primary } from "./settingsUi";
 const label = "block text-xs text-zinc-500";
 const SOURCES: { id: NoesisLinkSource; name: string; note: string }[] = [
   { id: "local", name: "ローカル", note: "いままでどおり、この PC が自分で集めます（既定）" },
-  { id: "hub", name: "ハブ", note: "ハブから受け取ります（自分では集めません）" },
-  { id: "auto", name: "自動", note: "ハブが答えるあいだはハブ。続けて 2 回答えなければ自分で集め、答えたらハブへ戻ります" },
+  { id: "hub", name: "Noesis", note: "Noesis から受け取ります（自分では集めません）" },
+  { id: "auto", name: "自動", note: "Noesis が答えるあいだは Noesis。続けて 2 回答えなければ自分で集め、答えたら Noesis へ戻ります" },
 ];
 const KINDS: [string, string][] = [["items", "記事"], ["entities", "物（モデル・組織など）"], ["events", "イベント（同じ出来事の記事のまとまり）"]];
 const CATEGORIES: [string, string][] = [["release", "更新"], ["news", "ニュース"], ["model", "モデル"], ["forum", "フォーラム"], ["reddit", "Reddit"]];
 const JOB_KINDS: [string, string][] = [["summarize_hq", "重要なイベントの要約（まとめのモデル）"], ["extract_retry", "取り出しのやり直し（一言要約のモデル）"], ["image", "画像の無い重要な記事の画像（CPU の画像生成）"]];
-const STATUS_TEXT: Record<string, string> = { done: "成功", failed: "失敗", rejected: "ハブが断った", lease_conflict: "別の係が借りていた" };
+const STATUS_TEXT: Record<string, string> = { done: "成功", failed: "失敗", rejected: "Noesis が断った", lease_conflict: "別の係が借りていた" };
 
 function toggleIn(list: string[], value: string, on: boolean): string[] {
   return on ? [...list, value] : list.filter((v) => v !== value);
@@ -60,9 +61,9 @@ export function NoesisLinkCard() {
   const routes = st.routes;
   const pending = [...links].reverse().find((l) => !l.verified) ?? (st.linked && !st.verified ? { id: undefined as string | undefined, name: st.name, hub_fingerprint: st.hub_fingerprint, my_fingerprint: st.my_fingerprint } : null);
   const verifiedLinks = links.filter((l) => l.verified);
-  const effective = st.effective_source === "hub" ? "ハブから受け取っています" : "この PC が自分で集めています";
+  const effective = st.effective_source === "hub" ? "Noesis から受け取っています" : "この PC が自分で集めています";
   return (
-    <Card id="news-hub" title="Noesis とつなぐ" hint="QNAP の NAS で動く Noesis（記事の正本）とつなぎ、記事・物・イベントの差分を受け取ります。ハブの NAS が動いていれば、この PC の電源が切れていてもハブは集め続けます。この画面の設定は、ハブ側の設定とは別です。">
+    <Card id="news-hub" title="Noesis とつなぐ" hint="QNAP の NAS で動く Noesis（記事の正本）とつなぎ、記事・物・イベントの差分を受け取ります。Noesis の NAS が動いていれば、この PC の電源が切れていても Noesis は集め続けます。この画面の設定は、Noesis 側の設定とは別です。">
       <DirtyReporter id="hub" dirty={dirty} />
       <div className="space-y-2" data-testid="hub-source">
         <span className={label}>データの出どころ</span>
@@ -76,21 +77,21 @@ export function NoesisLinkCard() {
             </label>
           ))}
         </div>
-        <p className="text-xs text-zinc-500" data-testid="hub-effective">いま: <b>{effective}</b>{draft.source !== "local" && !st.verified && "（ハブとつないで、指紋を確かめるまでは自分で集めます）"}</p>
+        <p className="text-xs text-zinc-500" data-testid="hub-effective">いま: <b>{effective}</b>{draft.source !== "local" && !st.verified && "（Noesis とつないで、指紋を確かめるまでは自分で集めます）"}</p>
       </div>
 
       {(!st.linked || adding) && canEdit && (
         <form className="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="hub-pair-form"
           onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "AONEXIS" }, { onSuccess: () => { setCode(""); setAdding(false); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
-          <p className="text-xs font-semibold">{adding ? "2 台目の Noesis を足す" : "ハブとつなぐ"}</p>
-          <p className="text-[11px] text-zinc-500">ハブの画面の「AONEXIS とつなぐ」で番号（6 桁・10 分有効）を出し、ハブの URL と一緒に入れてください。</p>
-          <label className={label}>ハブの URL（ポートを省くと 8790 になります）
-            <input aria-label="ハブの URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8790" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
+          <p className="text-xs font-semibold">{adding ? "2 台目の Noesis を足す" : "Noesis とつなぐ"}</p>
+          <p className="text-[11px] text-zinc-500">Noesis の画面の「AONEXIS とつなぐ」で番号（6 桁・10 分有効）を出し、Noesis の URL と一緒に入れてください。</p>
+          <label className={label}>Noesis の URL（ポートを省くと 8790 になります）
+            <input aria-label="Noesis の URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8790" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
           <div className="space-y-2" data-testid="hub-discover">
             <button type="button" className={ghost} disabled={discover.isPending} onClick={() => discover.mutate(undefined, { onSuccess: setFound, onError: fail })}>{discover.isPending ? "探しています…" : "探す"}</button>
-            <span className="ml-2 text-[11px] text-zinc-500">この PC と、同じネットワーク（LAN）のハブを探します。見つけても、つなぐには番号と指紋の見比べが要ります。</span>
+            <span className="ml-2 text-[11px] text-zinc-500">この PC と、同じネットワーク（LAN）の Noesis を探します。見つけても、つなぐには番号と指紋の見比べが要ります。</span>
             {found && found.found.length === 0 && (
-              <p className="text-[11px] text-zinc-600 dark:text-zinc-400" role="status" data-testid="hub-discover-none">見つかりませんでした。ハブが LAN に出ているか（待ち受けが 0.0.0.0 か）・発見の応答が入か・ファイアウォールが UDP 8790 を止めていないかを確かめ、ハブの「AONEXIS とつなぐ」に出る URL を入れてください。試した場所: {found.tried.join("、")}</p>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-400" role="status" data-testid="hub-discover-none">見つかりませんでした。Noesis が LAN に出ているか（待ち受けが 0.0.0.0 か）・発見の応答が入か・ファイアウォールが UDP 8790 を止めていないかを確かめ、Noesis の「AONEXIS とつなぐ」に出る URL を入れてください。試した場所: {found.tried.join("、")}</p>
             )}
             {found && found.found.length > 0 && (
               <ul className="space-y-1.5" data-testid="hub-discover-list">
@@ -117,13 +118,13 @@ export function NoesisLinkCard() {
         <div role="group" aria-label="指紋の確認" className="space-y-2 rounded-xl border border-amber-600/40 bg-amber-500/10 p-3" data-testid="hub-fingerprints">
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">指紋を見比べてください（途中のなりすましを防ぐのは、この確認だけです）</p>
           <dl className="space-y-1 text-xs">
-            <div><dt className="text-zinc-500">ハブの指紋（ハブの公開鍵から、この PC が計算）</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-hub">{pending.hub_fingerprint}</dd></div>
+            <div><dt className="text-zinc-500">Noesis の指紋（Noesis の公開鍵から、この PC が計算）</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-hub">{pending.hub_fingerprint}</dd></div>
             <div><dt className="text-zinc-500">この AONEXIS の指紋</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-mine">{pending.my_fingerprint}</dd></div>
           </dl>
-          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">ハブの画面の指紋（ハブ側）と、ハブの「つないだ AONEXIS」の一覧の指紋（こちら側）が、それぞれ上と同じなら「同じ」を押します。違うときは「違う」を押し、ハブの画面で相手を取り消してください。</p>
+          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">Noesis の画面の指紋（Noesis 側）と、Noesis の「つないだ AONEXIS」の一覧の指紋（こちら側）が、それぞれ上と同じなら「同じ」を押します。違うときは「違う」を押し、Noesis の画面で相手を取り消してください。</p>
           {canEdit && <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: true, link_id: pending.id }, { onSuccess: () => toast("使い始めました", "success"), onError: fail })}>同じ（使い始める）</button>
-            <button type="button" className={ghost} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: false, link_id: pending.id }, { onSuccess: () => toast("つなぎを破棄しました。ハブの画面で相手を取り消してください", "success"), onError: fail })}>違う（破棄する）</button>
+            <button type="button" className={ghost} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: false, link_id: pending.id }, { onSuccess: () => toast("つなぎを破棄しました。Noesis の画面で相手を取り消してください", "success"), onError: fail })}>違う（破棄する）</button>
           </div>}
         </div>
       )}
@@ -131,7 +132,7 @@ export function NoesisLinkCard() {
       {st.linked && st.verified && (
         <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-700" data-testid="hub-linked">
           <p><span className="rounded bg-emerald-600/15 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">つながっています</span> <span className="break-all text-zinc-500">{st.url}</span></p>
-          <p className="break-all font-mono tabular-nums text-zinc-500">ハブ {st.hub_fingerprint} ・ この PC {st.my_fingerprint}</p>
+          <p className="break-all font-mono tabular-nums text-zinc-500">Noesis {st.hub_fingerprint} ・ この PC {st.my_fingerprint}</p>
           {verifiedLinks.length > 0 && (
             <ul className="space-y-1.5" data-testid="hub-links" aria-label="つなぎ先の一覧">
               {verifiedLinks.map((l) => (
@@ -145,7 +146,7 @@ export function NoesisLinkCard() {
                     <span className={l.reachable === false ? "text-red-600" : "text-zinc-500"}>{l.reachable === false ? "届きません" : l.reachable ? "届いています" : "まだ確かめていません"}</span>
                   </p>
                   <p className="break-all text-[11px] text-zinc-500">{l.url}{l.is_local && "（この PC）"}{l.epoch > 0 && ` ・世代 ${l.epoch}`}{l.lag !== null && ` ・正本より ${l.lag} 件遅れ`}{l.stat.ema_ms !== null && ` ・応答 平均 ${Math.round(l.stat.ema_ms)} ms（p95 ${Math.round(l.stat.p95_ms ?? 0)} ms）`}</p>
-                  {canEdit && verifiedLinks.length > 1 && <button type="button" className={`${ghost} mt-1`} disabled={disconnect.isPending} onClick={() => disconnect.mutate(l.id, { onSuccess: () => toast("この 1 台を切りました。ハブの画面でも相手を取り消してください", "success"), onError: fail })}>この 1 台を切る</button>}
+                  {canEdit && verifiedLinks.length > 1 && <button type="button" className={`${ghost} mt-1`} disabled={disconnect.isPending} onClick={() => disconnect.mutate(l.id, { onSuccess: () => toast("この 1 台を切りました。Noesis の画面でも相手を取り消してください", "success"), onError: fail })}>この 1 台を切る</button>}
                 </li>
               ))}
             </ul>
@@ -155,18 +156,18 @@ export function NoesisLinkCard() {
             <button type="button" className={ghost} disabled={refreshRoles.isPending} onClick={() => refreshRoles.mutate(undefined, { onError: fail })}>役割を読み直す</button></div>}
           {canEdit && <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={ghost} data-testid="hub-send-secret" disabled={sendSecret.isPending || !st.openrouter_key}
-              onClick={() => sendSecret.mutate(undefined, { onSuccess: () => toast("OpenRouter の鍵をハブへ渡しました", "success"), onError: fail })}>OpenRouter の鍵をハブに渡す</button>
+              onClick={() => sendSecret.mutate(undefined, { onSuccess: () => toast("OpenRouter の鍵を Noesis へ渡しました", "success"), onError: fail })}>OpenRouter の鍵を Noesis に渡す</button>
             {verifiedLinks.length > 1 ? null : !confirmingCut ? <button type="button" className={ghost} onClick={() => setConfirmingCut(true)}>つなぎを切る</button> : (
               <span className="flex items-center gap-2" role="alert">
                 <span className="text-red-600">保存したトークンと cursor を捨てます。取り込んだ記事は残ります。</span>
                 <button type="button" className="min-h-10 rounded-lg border border-red-500 px-3 text-xs font-medium text-red-600" disabled={disconnect.isPending}
-                  onClick={() => disconnect.mutate(undefined, { onSuccess: () => { setConfirmingCut(false); toast("切りました。ハブの画面でも相手を取り消してください", "success"); }, onError: fail })}>切る</button>
+                  onClick={() => disconnect.mutate(undefined, { onSuccess: () => { setConfirmingCut(false); toast("切りました。Noesis の画面でも相手を取り消してください", "success"); }, onError: fail })}>切る</button>
                 <button type="button" className={ghost} onClick={() => setConfirmingCut(false)}>やめる</button>
               </span>
             )}
           </div>}
           <p className="text-[11px] text-zinc-500" data-testid="hub-secret-note">
-            鍵は押したときだけ、ハブの公開鍵で封じて送ります（LAN の中でも平文では流しません。値は画面にもログにも出しません）。渡すのは鍵だけです。
+            鍵は押したときだけ、Noesis の公開鍵で封じて送ります（LAN の中でも平文では流しません。値は画面にもログにも出しません）。渡すのは鍵だけです。
             {!st.openrouter_key && " AONEXIS に OpenRouter の鍵が入っていないので、先に設定 → API キーで入れてください。"}
             {st.secret.sent_at && ` 最後に渡した時刻: ${when(st.secret.sent_at)}`}
             {st.secret.error && <span className="text-red-600"> 失敗: {st.secret.error}</span>}
@@ -190,22 +191,22 @@ export function NoesisLinkCard() {
           {(channels.data?.channels ?? []).map((c) => <label key={c.id} className="flex min-h-9 items-center gap-1.5"><input type="checkbox" checked={draft.channels.includes(c.id)} onChange={(e) => set({ channels: toggleIn(draft.channels, c.id, e.target.checked) })} className="h-4 w-4" />{c.name}</label>)}
         </div>
         <label className={label}>差分を取る間隔（分。1〜240）
-          <input type="number" min={1} max={240} aria-label="ハブの同期の間隔" value={draft.sync_minutes} onChange={(e) => set({ sync_minutes: Math.max(1, Math.min(240, Number(e.target.value) || 1)) })} className={`${field} mt-1 w-28`} /></label>
+          <input type="number" min={1} max={240} aria-label="Noesis の同期の間隔" value={draft.sync_minutes} onChange={(e) => set({ sync_minutes: Math.max(1, Math.min(240, Number(e.target.value) || 1)) })} className={`${field} mt-1 w-28`} /></label>
         <p className="text-[11px] text-zinc-500">範囲を変えて保存すると、次の同期で最初から取り直します（同じ記事は二重になりません）。</p>
       </fieldset>
 
       <div className="space-y-2">
-        <span className={label}>ハブから受け取った記事への機能</span>
-        <Toggle label="画像の無い記事にイメージ画像を作る（CPU）" hint="切にすると、ハブの記事の画像は作りません（自分で集めた記事は「画像の無い記事のイメージ画像」の設定のまま）" value={draft.features.imagegen} disabled={dis} onChange={(on) => set({ features: { ...draft.features, imagegen: on } })} />
-        <Toggle label="リーダー（記事を AONEXIS の中で読む）" hint="切にすると、ハブの記事のリーダーは開きません" value={draft.features.reader} disabled={dis} onChange={(on) => set({ features: { ...draft.features, reader: on } })} />
-        <Toggle label="知識（RAG）への取り込み" hint="「検索（RAG）への蓄積」が入のときだけ、ハブの記事も知識の分野「ニュース」へ入れます" value={draft.features.rag} disabled={dis} onChange={(on) => set({ features: { ...draft.features, rag: on } })} />
+        <span className={label}>Noesis から受け取った記事への機能</span>
+        <Toggle label="画像の無い記事にイメージ画像を作る（CPU）" hint="切にすると、Noesis の記事の画像は作りません（自分で集めた記事は「画像の無い記事のイメージ画像」の設定のまま）" value={draft.features.imagegen} disabled={dis} onChange={(on) => set({ features: { ...draft.features, imagegen: on } })} />
+        <Toggle label="リーダー（記事を AONEXIS の中で読む）" hint="切にすると、Noesis の記事のリーダーは開きません" value={draft.features.reader} disabled={dis} onChange={(on) => set({ features: { ...draft.features, reader: on } })} />
+        <Toggle label="知識（RAG）への取り込み" hint="「検索（RAG）への蓄積」が入のときだけ、Noesis の記事も知識の分野「ニュース」へ入れます" value={draft.features.rag} disabled={dis} onChange={(on) => set({ features: { ...draft.features, rag: on } })} />
       </div>
 
       <div className="space-y-2" data-testid="hub-expand-settings">
-        <span className={label}>ハブの関係・概要で検索の語を広げる</span>
+        <span className={label}>Noesis の関係・概要で検索の語を広げる</span>
         <Toggle label="知識（RAG）の検索" hint="別名・正式名・確かな上位下位の語を足した問いでも引いて融合します（測定: 言い方の違いの Recall@10 が上がる。処理は 1 検索あたり約 8 ms 増）" value={draft.features.expand_rag} disabled={dis} onChange={(on) => set({ features: { ...draft.features, expand_rag: on } })} />
         <Toggle label="Web 調査の検索" hint="広げた語で追加の検索を最大 2 本します（インターネットへの検索が増えます。既定は切）" value={draft.features.expand_web} disabled={dis} onChange={(on) => set({ features: { ...draft.features, expand_web: on } })} />
-        <Toggle label="特許の検索" hint="自分の発明の語はハブへ「秘密」として問います（ハブのつなぎが許していなければ広げません）。ハブが知らない分野では効きません（既定は切）" value={draft.features.expand_patent} disabled={dis} onChange={(on) => set({ features: { ...draft.features, expand_patent: on } })} />
+        <Toggle label="特許の検索" hint="自分の発明の語は Noesis へ「秘密」として問います（Noesis のつなぎが許していなければ広げません）。Noesis が知らない分野では効きません（既定は切）" value={draft.features.expand_patent} disabled={dis} onChange={(on) => set({ features: { ...draft.features, expand_patent: on } })} />
       </div>
 
       <div className="space-y-2" data-testid="hub-shadow-settings">
@@ -215,7 +216,7 @@ export function NoesisLinkCard() {
       </div>
 
       <div className="space-y-2" data-testid="hub-jobs-settings">
-        <Toggle label="ハブの仕事を借りて処理する" hint="ハブの NAS には重い LLM・画像生成が無いので、この PC の既存の処理を貸します（既定は切）" value={draft.jobs.enabled} disabled={dis} onChange={(on) => set({ jobs: { ...draft.jobs, enabled: on } })} />
+        <p className="text-xs text-zinc-500" data-testid="hub-jobs-switch-note">Noesis の仕事を引き受けて、この PC で処理する: <b>{draft.jobs.enabled ? "入" : "切"}</b>（「<Link to="/settings/aitasks" className="font-semibold underline">AI を使う作業</Link>」で変えます）</p>
         {draft.jobs.enabled && <>
           <fieldset className="space-y-1" disabled={dis}>
             <legend className={label}>借りる種類</legend>
@@ -228,7 +229,7 @@ export function NoesisLinkCard() {
               <input type="number" min={1} max={240} aria-label="仕事を借りる間隔" value={draft.jobs.interval_minutes} disabled={dis} onChange={(e) => set({ jobs: { ...draft.jobs, interval_minutes: Math.max(1, Math.min(240, Number(e.target.value) || 1)) } })} className={`${field} mt-1 w-full`} /></label>
           </div>
           <p className="text-[11px] text-zinc-500" data-testid="hub-jobs-note">
-            記事は公開情報なので機密はありません。ただし<b>要約・取り出しは「使う LLM」のモデルで動かすので、ローカルのモデルを選んでいると、この PC の GPU を使います</b>（使うときにロードされます）。クラウドのモデルを選んでいるときは、外部への送信の許可が要ります（無ければその種類は借りません）。
+            記事は公開情報なので機密はありません。ただし<b>要約・取り出しは「AI を使う作業」で選んだモデルで動かすので、ローカルのモデルを選んでいると、この PC の GPU を使います</b>（使うときにロードされます）。クラウドのモデルを選んでいるときは、外部への送信の許可が要ります（無ければその種類は借りません）。
             同時に動かすのは 1 本です。取得しない時間帯は借りません。
             {draft.jobs.kinds.includes("image") && !st.imagegen_ready && <span className="text-amber-700 dark:text-amber-400"> 画像は、機能と拡張の「ニュースの画像生成（CPU）」が未導入のため借りません。</span>}
           </p>
@@ -241,11 +242,11 @@ export function NoesisLinkCard() {
       <div className="space-y-2 text-xs" data-testid="hub-diagnostics">
         <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
           <div><dt className="text-zinc-500">つないだ状態</dt><dd data-testid="hub-diag-state">{!st.linked ? "つないでいません" : st.verified ? "つながっています（指紋を確認済み）" : "指紋の確認待ち"}</dd></div>
-          <div><dt className="text-zinc-500">ハブの応答</dt><dd>{st.sync.reachable === null ? "まだ確かめていません" : st.sync.reachable ? "答えています" : `答えません（続けて ${st.sync.failures} 回）`}</dd></div>
+          <div><dt className="text-zinc-500">Noesis の応答</dt><dd>{st.sync.reachable === null ? "まだ確かめていません" : st.sync.reachable ? "答えています" : `答えません（続けて ${st.sync.failures} 回）`}</dd></div>
           <div><dt className="text-zinc-500">最後の同期（成功）</dt><dd className="tabular-nums" data-testid="hub-diag-last">{when(st.sync.last_ok_at)}</dd></div>
-          <div><dt className="text-zinc-500">cursor / ハブの最新</dt><dd className="tabular-nums" data-testid="hub-diag-cursor">{st.cursor} / {st.latest}</dd></div>
+          <div><dt className="text-zinc-500">cursor / Noesis の最新</dt><dd className="tabular-nums" data-testid="hub-diag-cursor">{st.cursor} / {st.latest}</dd></div>
           <div><dt className="text-zinc-500">前回の同期で入れた数</dt><dd className="tabular-nums">記事 {st.sync.counts.items ?? 0}・物 {st.sync.counts.entities ?? 0}・イベント {st.sync.counts.events ?? 0}・消した {st.sync.counts.removed ?? 0}</dd></div>
-          <div><dt className="text-zinc-500">借りた仕事の成否</dt><dd className="tabular-nums" data-testid="hub-diag-jobs">成功 {st.jobs.done}・失敗 {st.jobs.failed}・ハブが断った {st.jobs.rejected}</dd></div>
+          <div><dt className="text-zinc-500">借りた仕事の成否</dt><dd className="tabular-nums" data-testid="hub-diag-jobs">成功 {st.jobs.done}・失敗 {st.jobs.failed}・Noesis が断った {st.jobs.rejected}</dd></div>
         </dl>
         {st.jobs.last_error && <p role="status" className="rounded-lg border border-amber-600/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">仕事: {st.jobs.last_error}</p>}
         {st.jobs.recent.length > 0 && <ul className="space-y-0.5 text-[11px] text-zinc-500" aria-label="最近の仕事">

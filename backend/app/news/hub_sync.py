@@ -349,9 +349,11 @@ async def tick() -> None:
     if hub["jobs"]["enabled"] and now - _last_try["jobs"] >= hub["jobs"]["interval_minutes"] * 60 and not settings.in_quiet(conf, datetime.now()):
         _last_try["jobs"] = now
         try:
+            from app.models_mgmt import llm_tasks
             from app.news import hub_jobs
 
-            await hub_jobs.run_once()
+            if llm_tasks.auto_allowed("noesis_jobs"):
+                await hub_jobs.run_once()
         except Exception:  # noqa: BLE001
             logger.exception("Noesis の仕事を借りられませんでした")
 

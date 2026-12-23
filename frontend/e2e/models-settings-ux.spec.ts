@@ -33,7 +33,7 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   await expect(nav.locator("[data-settings-group]")).toHaveCount(3);
   for (const label of ["自分と端末", "AI", "この PC の管理"]) await expect(nav.getByText(label, { exact: true })).toBeVisible();
   const names = await nav.getByRole("link").allInnerTexts();
-  expect(names.map((n) => n.trim())).toEqual(["アカウント", "表示と操作", "ニュース", "モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用",
+  expect(names.map((n) => n.trim())).toEqual(["アカウント", "コンパニオン機器", "表示と操作", "ニュースと Noesis", "AI を使う作業", "モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用",
     "通知", "GPU とファン", "機能と拡張", "ユーザーと権限", "更新とバックアップ"]);
 
   // 前の「操作性」→ 表示と操作の中の「操作性」
