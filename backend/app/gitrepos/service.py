@@ -49,10 +49,10 @@ def _env() -> dict[str, str]:
 
 def run_git(args: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
     try:
-        if cwd is not None:                 # 取得済みのアプリの .git は、利用者とアプリが書き換えられる
-            git_guard.check(cwd)
+        # 取得済みのアプリの .git は、利用者とアプリが書き換えられる
+        argv = git_guard.command(cwd, *args) if cwd is not None else ["git", *git_guard.OPTIONS, *args]
         return subprocess.run(
-            ["git", *git_guard.OPTIONS, *args], cwd=cwd, env=git_guard.environment(_env()),
+            argv, cwd=cwd, env=git_guard.environment(_env()),
             capture_output=True, text=True, timeout=timeout,
         )
     except git_guard.UnsafeRepository as exc:
@@ -158,7 +158,9 @@ def save(path: str, message: str) -> str:
         if "nothing to commit" in out:
             return "変更はありません（保存済み）"
         raise GitError(f"保存に失敗しました: {out[-500:]}")
-    return r.stdout.strip()[-300:]
+    told, note = r.stdout.strip()[-300:], git_guard.skipped_hooks(p, "commit")
+    first, _, rest = told.partition("\n")
+    return "\n".join(part for part in (f"{first}。{note}" if note else first, rest) if part)
 
 
 def revert(path: str, sha: str) -> str:

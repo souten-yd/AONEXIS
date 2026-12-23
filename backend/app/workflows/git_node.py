@@ -38,7 +38,7 @@ _DIFF = (
     "name-status stat? stat-width= stat-name-width= stat-graph-width= stat-count= compact-summary binary full-index z color? "
     "ws-error-highlight= abbrev? src-prefix= dst-prefix= line-prefix= no-prefix default-prefix inter-hunk-context= output-indicator-new= "
     "output-indicator-old= output-indicator-context= B? break-rewrites? M? find-renames? D irreversible-delete C? find-copies? "
-    "find-copies-harder l= rename-empty minimal w ignore-all-space b ignore-space-change ignore-space-at-eol ignore-cr-at-eol "
+    "find-copies-harder l= rename-empty minimal w ignore-all-space b ignore-space-change ignore-space-at-eol no-renames ignore-cr-at-eol "
     "ignore-blank-lines I= ignore-matching-lines= indent-heuristic patience histogram diff-algorithm= anchored= word-diff? word-diff-regex= "
     "color-words? color-moved? color-moved-ws= relative? a text R exit-code ignore-submodules? submodule? S= G= pickaxe-all pickaxe-regex "
     "rotate-to= skip-to= find-object= diff-filter= max-depth= m c cc combined-all-paths no-ext-diff no-textconv patch-with-stat patch-with-raw")
@@ -47,7 +47,7 @@ _LOG = (
     "i regexp-ignore-case E extended-regexp F fixed-strings P perl-regexp basic-regexp all branches? tags? remotes? glob= exclude= merges "
     "no-merges first-parent min-parents= max-parents= reverse graph oneline pretty? format= date= relative-date abbrev-commit parents children "
     "left-right cherry-mark cherry-pick cherry left-only right-only boundary simplify-by-decoration simplify-merges full-history dense sparse "
-    "ancestry-path? topo-order date-order author-date-order decorate? decorate-refs= decorate-refs-exclude= clear-decorations source follow L= "
+    "ancestry-path? no-walk? show-pulls remerge-diff topo-order date-order author-date-order decorate? decorate-refs= decorate-refs-exclude= clear-decorations source follow L= "
     "walk-reflogs g not mailmap use-mailmap show-signature show-notes? notes? diff-merges= expand-tabs? encoding= t r root no-commit-id")
 _REMOTE_IO = "all a append depth= deepen= shallow-since= shallow-exclude= unshallow update-shallow f force k keep p prune t tags j= jobs= dry-run refmap= " \
              "4 ipv4 6 ipv6 set-upstream recurse-submodules? show-forced-updates filter= o= server-option="
@@ -103,7 +103,7 @@ STASH: dict[str, str] = {
     "pop": "index q quiet", "apply": "index q quiet", "drop": "q quiet", "clear": "", "branch": "", "create": "", "store": "m= message= q quiet",
 }
 REMOTE: dict[str, str] = {
-    "": "v verbose", "show": "n v verbose", "get-url": "push all", "add": "t= track= m= master= f fetch tags mirror?", "remove": "", "rm": "",
+    "": "v verbose", "show": "n v verbose", "get-url": "push all", "add": "t= track= m= master= tags mirror?", "remove": "", "rm": "",
     "rename": "progress", "set-url": "push add delete", "set-branches": "add", "set-head": "a auto d delete", "prune": "n dry-run",
     "update": "p prune v verbose",
 }
@@ -305,7 +305,7 @@ def _source(base: str, value: str, *, write: bool = False, listed: bool = False)
         top = real if inner != real else None
         _repository(git_guard.Repository(Path(lines[0]).resolve(), Path(lines[1]).resolve(), top), write=write)
         if write:                                           # 送る先の受け取りの処理は、その設定で動く。作業ツリーを進める設定もある
-            _settings_run_nothing(*((real,) if top else (inner, f"--git-dir={inner}")))
+            _settings(*((real,) if top else (inner, f"--git-dir={inner}")))
             if top is not None:
                 _work_tree("reset", Parsed(), git_guard.Repository(Path(lines[0]).resolve(), Path(lines[1]).resolve(), top), [])
     return joined
@@ -318,11 +318,15 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
     for place in {repo.git_dir, repo.common_dir}:
         _allowed(str(place), write=write)
         # 途中の文面（MERGE_MSG など）や控えの置き場が、外を指すリンクになっていないか
-        for folder in (place, place / "info", place / "objects", place / "rebase-merge", place / "rebase-apply", place / "sequencer"):
-            if folder.is_dir():
-                for entry in os.scandir(folder):
-                    if entry.is_symlink() and os.path.exists(entry.path):
-                        _allowed(entry.path, write=write)
+        for folder, names, held in os.walk(place):
+            for name in (*names, *held):
+                path = os.path.join(folder, name)
+                if os.path.islink(path) and os.path.exists(path):
+                    _allowed(path, write=write)
+            if folder == str(place / "objects"):                # 中身の番号で分けた置き場（読めても、git の形でなければ使われない）
+                names[:] = [name for name in names if name in ("info", "pack")]
+            elif folder == str(place):                          # サブモジュールは別に見る。フックは動かさない
+                names[:] = [name for name in names if name not in ("modules", "hooks", "lfs")]
     todo, seen = [repo.common_dir / "objects"], set()
     while todo:
         objects = todo.pop()
@@ -337,8 +341,10 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
             raise Refused("リポジトリが借りている場所を確かめられません") from exc
         for line in lines:
             if line and not line.startswith("#"):
-                place = _allowed(os.path.join(objects, line.strip('"')))
-                todo.append(place)
+                try:
+                    todo.append(_allowed(os.path.join(objects, line.strip('"'))))
+                except Refused as exc:          # 書いてある行は、よそのファイルの中身かもしれない。文に入れない
+                    raise Refused("リポジトリが中身を借りている場所（objects/info/alternates）を、Files で開けないため使えません") from exc
 
 
 def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head: list[str]) -> None:
@@ -369,27 +375,22 @@ def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head
             raise Refused(f"アクセスが拒否されている場所を git が読むため使えません: {top / inside[0]}")
 
 
-def _settings_run_nothing(cwd: Path | str, *start: str) -> None:
+def _settings(cwd: Path | str, *start: str) -> list[str]:
+    """設定を調べ、足す -c の並びを返す（security/git_guard）。"""
     try:
-        git_guard.check(cwd, *start)
+        return git_guard.check(cwd, *start)
     except git_guard.UnsafeRepository as exc:
         raise Refused(str(exc)) from exc
 
 
-def _settings_stay_inside(cwd: str, repo: git_guard.Repository, subcommand: str) -> None:
-    """リポジトリの中の設定が、読むファイルや相手を決めている物。引数で断る場所を、設定からも指せないようにする。"""
+def _settings_stay_inside(cwd: str, subcommand: str) -> None:
+    """リポジトリの中の設定が、引数や相手を足している物。引数で断る場所を、設定からも指せないようにする（ファイルを指す設定は git_guard が見る）。"""
     for found, place, where in git_guard.family(cwd):
-        settings = list(git_guard.own_settings(place, *where))
-        here = str(found.top or found.git_dir)
+        settings = list(git_guard.own_settings(found))
+        here = str(found.top or place)
         for key, value in settings:
             name = key.lower()
-            if name == "commit.template":                   # commit の文面になる
-                _file(here, os.path.expanduser(value))
-            elif name == "include.path" or name.startswith("includeif.") and name.endswith(".path"):
-                path = os.path.join(found.common_dir, os.path.expanduser(value))
-                if value.startswith(":") or os.path.lexists(path) and not _allowed(path).is_file():
-                    raise Refused(f"リポジトリの設定 {key} の書き方は使えません")
-            elif name.startswith("branch.") and name.endswith(".mergeoptions") and subcommand in ("merge", "pull"):
+            if name.startswith("branch.") and name.endswith(".mergeoptions") and subcommand in ("merge", "pull"):
                 for path in parse("merge", shlex.split(value))[1].paths:
                     _file(here, path)
         # 一部だけ取得したリポジトリは、足りない分を見るときにも相手から取り寄せる
@@ -397,7 +398,7 @@ def _settings_stay_inside(cwd: str, repo: git_guard.Repository, subcommand: str)
         lazy |= {value for key, value in settings if key.lower() == "extensions.partialclone"}
         for name in lazy if not where else ():
             for url in _remote_urls(str(place), _names(str(place)), name, push=False):
-                _source(str(place), url, listed=True)
+                _source(here, url, listed=True)
 
 
 def _config(cwd: str, pattern: str) -> list[tuple[str, str]]:
@@ -441,7 +442,14 @@ def _names(cwd: str) -> list[str]:
     return out.splitlines()
 
 
-def _peers(cwd: str, subcommand: str, parsed: Parsed, repo: git_guard.Repository) -> list[str | None]:
+def _rewritten(cwd: str, url: str) -> set[str]:
+    """これから覚える・取得する相手の、書いたままの形と、設定の書き換え（insteadOf・pushInsteadOf）の後の形の全部。
+
+    clone は今いるリポジトリの設定を使わないので、利用者と OS の設定だけで書き換えた形も見る。"""
+    return {url, *(new for place in (cwd, "/") for push in (False, True) for new in _remote_urls(place, [], url, push=push))}
+
+
+def _peers(cwd: str, here: str, subcommand: str, parsed: Parsed, repo: git_guard.Repository) -> list[str | None]:
     """取得・送信の相手を全部確かめる。この機械の中の相手ならその場所、ネットワークの相手なら None の並び。"""
     for folder in ("remotes", "branches"):                  # 設定ではなくファイルで相手を決める古い書き方
         place = repo.common_dir / folder
@@ -453,7 +461,7 @@ def _peers(cwd: str, subcommand: str, parsed: Parsed, repo: git_guard.Repository
     several = "multiple" in parsed.names or subcommand == "remote"
     chosen = [] if every else words if several else words[:1] or [_default_remote(cwd, names, push=push)]
     listed = every or bool(set(chosen) & groups)
-    return [_source(cwd, url, write=push, listed=listed) for name in (names if listed else chosen) if name != "."
+    return [_source(here, url, write=push, listed=listed) for name in (names if listed else chosen) if name != "."
             for url in _remote_urls(cwd, names, name, push=push)]
 
 
@@ -490,7 +498,7 @@ def _todo_is_plain(repo: git_guard.Repository) -> None:
             for line in place.read_text(encoding="utf-8", errors="replace").splitlines():
                 words = line.split()
                 if words and not words[0].startswith("#") and words[0] not in known:
-                    raise Refused(f"途中の rebase に、使えない行があります: {words[0]}")
+                    raise Refused("途中の rebase に、使えない行（exec など）があります")
 
 
 def prepare(subcommand: str, args_text: str, cwd: str | None) -> list[str]:
@@ -502,8 +510,8 @@ def prepare(subcommand: str, args_text: str, cwd: str | None) -> list[str]:
     head, parsed = parse(subcommand, args)
     base = os.path.realpath(cwd or os.getcwd())
     try:
-        return ["git", *git_guard.OPTIONS, "-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no", subcommand, *head,
-                *_checked(subcommand, head, parsed, base, cwd)]
+        rest = _checked(subcommand, head, parsed, base, cwd)
+        return git_guard.command(base, subcommand, *head, *rest, before=("-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no"))
     except git_guard.UnsafeRepository as exc:
         raise Refused(str(exc)) from exc
 
@@ -519,42 +527,69 @@ def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: s
         words = parsed.positional
         if not 1 <= len(words) <= 2:
             raise Refused("clone は、相手と行き先（省いてもよい）だけを書きます")
-        _settings_run_nothing(base)
-        for url in _remote_urls(base, [], words[0], push=False):
+        for url in _rewritten(base, words[0]):
             _source(base, url)
         return [*parsed.options, "--", words[0], _clone_target(base, words[0], words[1] if len(words) == 2 else None, parsed)]
 
     repo = git_guard.find(base)
     extra: list[str] = []
+    # git は、作業ツリーの一番上へ移ってから相手を開く（作業ツリーが無ければ、今いる場所のまま）
+    here = str(repo.top) if repo is not None and repo.top is not None else base
     if repo is not None:
         inner = [(found, place) for found, place, where in git_guard.family(base) if not where and found.git_dir != repo.git_dir]
         if cwd is not None:
             for found in (repo, *(found for found, _place in inner)):
                 _repository(found)
-        _settings_run_nothing(base)
-        _settings_stay_inside(base, repo, subcommand)
+        _settings_stay_inside(base, subcommand)             # 別のプログラムを起こす設定は、最後に git_guard.command が見る
         _work_tree(subcommand, parsed, repo, head)
         if subcommand == "rebase" and parsed.names & {"continue", "skip"}:
             _todo_is_plain(repo)
-        talks = head[:1] in (["update"], ["prune"], ["show"]) if subcommand == "remote" else subcommand in _PULLS
+        talks = subcommand in _PULLS or subcommand == "remote" and (
+            head[:1] in (["update"], ["prune"], ["show"]) or head[:1] == ["set-head"] and bool(parsed.names & {"a", "auto"}))
+        if subcommand == "push":
+            _large_files_are_sent(repo, parsed)
         if talks:
-            local = _peers(base, subcommand, parsed, repo)
+            local = _peers(base, here, subcommand, parsed, repo)
             if subcommand == "push" and any(local):
                 if not all(local):
                     raise Refused("この機械の中の相手と、ネットワークの相手へ、一度には送れません。相手を 1 つ書いてください")
+                receiver = ["git", *git_guard.OPTIONS, *(word for place in local for word in _receiver_settings(str(place))), "receive-pack"]
                 # 送り先のフックは、送り先の側の git が動かす。こちらの設定は届かないので、受け取りの命令ごと渡す
-                extra.append(f"--receive-pack={' '.join(['git', *git_guard.OPTIONS, 'receive-pack'])}")
+                extra.append(f"--receive-pack={' '.join(shlex.quote(word) for word in receiver)}")
             if subcommand != "push":                        # 取得は、サブモジュールの相手からも行う
                 for _found, place in inner:
                     names = _names(str(place))
                     for name in names:
                         for url in _remote_urls(str(place), names, name, push=False):
                             _source(str(place), url, listed=True)
-    if subcommand == "remote" and head[:1] in (["add"], ["set-url"]) and len(parsed.positional) > 1:
-        _source(base, parsed.positional[1])
+    if subcommand == "remote" and head[:1] in (["add"], ["set-url"]) and len(parsed.positional) > 1 and "delete" not in parsed.names:
+        for url in _rewritten(base, parsed.positional[1]):
+            _source(here, url)
     if subcommand == "diff":
         _diff_paths(parsed, repo, base)
     return [*extra, *parsed.words, *([] if parsed.after is None else ["--", *parsed.after])]
+
+
+def _receiver_settings(place: str) -> list[str]:
+    """送り先のリポジトリの設定を効かなくする -c の並び（送り先そのものは _source が確かめた）。"""
+    real = next((path for path in (place, place + ".git") if os.path.isdir(path)), None)
+    if real is None:
+        return []
+    return _settings(real) if os.path.lexists(os.path.join(real, ".git")) else _settings(real, f"--git-dir={real}")
+
+
+def _large_files_are_sent(repo: git_guard.Repository, parsed: Parsed) -> None:
+    """Git LFS の中身は pre-push のフックが送る。フックは動かさないので、目印（ポインタ）だけを送って相手を壊さないように断る。"""
+    if parsed.names & {"no-verify", "dry-run", "n", "delete", "d"}:
+        return
+    stored = repo.common_dir / "lfs" / "objects"
+    marked = stored.is_dir() and any(stored.iterdir())
+    if not marked and repo.top is not None:
+        code, _out = git_guard.ask(repo.top, "grep", "-q", "-I", "--no-textconv", "-E", "filter[[:space:]]*=[[:space:]]*lfs", "--", ":(top,glob)**/.gitattributes")
+        marked = code == 0
+    if marked:
+        raise Refused("Git LFS のファイルがあるリポジトリです。中身はフックが送りますが、ここではフックを動かしません。"
+                      "先にターミナルで `git lfs push <相手> <ブランチ>` を流して中身を送り、引数に --no-verify を付けて送ってください")
 
 
 def _diff_paths(parsed: Parsed, repo: git_guard.Repository | None, base: str) -> None:

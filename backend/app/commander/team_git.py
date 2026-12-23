@@ -65,10 +65,9 @@ def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
 
     作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない。"""
     try:
-        git_guard.check(cwd)
+        argv = git_guard.command(cwd, *args, before=("-c", "commit.gpgsign=false", "-c", "core.quotepath=off"))
         done = subprocess.run(  # noqa: S603 - shell=False・引数は固定の語と検証済みのブランチ名・パスだけ
-            ["git", *git_guard.OPTIONS, "-c", "commit.gpgsign=false", "-c", "core.quotepath=off", *args],
-            cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
+            argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
     except git_guard.UnsafeRepository as exc:
         raise Unreadable(str(exc)) from exc
     except subprocess.TimeoutExpired as exc:

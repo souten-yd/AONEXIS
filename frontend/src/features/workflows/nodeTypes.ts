@@ -935,7 +935,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "args", label: "引数", type: "text", placeholder: "-m \"message\"", hint: TEMPLATE_HINT },
       { key: "cwd", label: "作業ディレクトリ", type: "text", hint: "許可ルート配下のみ" },
     ],
-    outputs: [{ key: "stdout", label: "標準出力" }, { key: "stderr", label: "標準エラー" }, { key: "exit_code", label: "終了コード" }, { key: "ok", label: "成功か" }],
+    outputs: [{ key: "stdout", label: "標準出力" }, { key: "stderr", label: "標準エラー" }, { key: "exit_code", label: "終了コード" }, { key: "ok", label: "成功か" }, { key: "note", label: "お知らせ" }],
   },
   "cmd.cpp_build": {
     label: "C++ ビルド",
@@ -1285,7 +1285,7 @@ export const NODE_DOCS: Record<string, string> = {
   "net.wol": "Wake-on-LAN のマジックパケットを送信。待機 → SSH 実行 / アプリ起動と繋げてリモート PC の自動起動フローに。",
   "http.download": "URL の内容をファイルへ保存（上限 500MB）。モデル/データセットの定期取得などに。",
   "cmd.ssh": "リモートホストでコマンドを実行（鍵認証・非対話）。~/.ssh の鍵設定が前提。{{ID.stdout}} を LLM や通知へ渡せます。",
-  "cmd.git": "clone/pull/commit など Git 操作。許可ルート配下のリポジトリのみ。引数は省略せずに書いた決まった物だけ、リポジトリの中のフックと、別のプログラムを起こす設定は動かしません。定期 pull → ビルド → 通知の CI 風フローに。",
+  "cmd.git": "clone/pull/commit など Git 操作。許可ルート配下のリポジトリのみ。引数は省略せずに書いた決まった物だけ、リポジトリの中のフックと、別のプログラムを起こす設定は動かしません（動かさなかったフックの名前は「お知らせ」に出ます）。定期 pull → ビルド → 通知の CI 風フローに。",
   "cmd.cpp_build": "CMake / Make でビルドを実行。Git 操作と組み合わせて更新→ビルド→結果通知を自動化。",
   "cmd.python": "Python コードを実行します（セキュリティ設定 security.allow_arbitrary_commands の許可が必要）。標準ノードで足りない加工処理の最終手段。",
   "notify.webhook":

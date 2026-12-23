@@ -447,6 +447,27 @@ def test_every_git_setting_that_starts_a_program_is_known():
     assert missed == []
 
 
+def test_every_git_setting_that_names_a_file_is_known():
+    """設定の名前の全部から、ファイルや場所を値に取りそうな物を拾い、検査が見るか、見ない理由がここにあるか（新しい版で増えたら気づく）。"""
+    from app.security import git_guard
+
+    names = subprocess.run(["git", "help", "-c"], capture_output=True, text=True, check=False).stdout.split()
+    word = re.compile(r"(file|path|dir|list|template|cert|key|cainfo|root|worktree|target|storage|uri)$", re.I)
+    elsewhere = {
+        "core.hookspath": "いつも上書き", "core.worktree": "git_node が見る", "include.path": "own_settings が見る", "includeif.<condition>.path": "own_settings が見る",
+        "user.signingkey": "署名の道具は中身を出さない", "submodule.<name>.gitdir": "サブモジュールとして見る", "bundle.<id>.uri": "clone --bundle-uri は使えない",
+        **{f"trace2.{kind}target": "リポジトリの中の値を git が使わない" for kind in ("event", "normal", "perf")},
+        **{f"http.{name}": "通信の部品は中身を出さない" for name in ("sslcert", "sslkey", "sslcainfo", "sslcapath", "proxysslcert", "proxysslkey", "proxysslcainfo",
+                                                          "pinnedpubkey")},
+    }
+    not_places = {"core.quotepath", "credential.usehttppath", "http.schannelusesslcainfo", "http.sslcipherlist", "blame.showroot", "log.showroot",
+                  "color.branch.worktree", "fsmonitor.socketdir", "trailer.<key-alias>.key", "trailer.<keyalias>.key", "trailer.<token>.key"}
+    missed = [name for name in names if word.search(name) and name.lower() not in elsewhere and name.lower() not in not_places
+              and ".fsck." not in f".{name.lower()}" and name.split(".")[0].lower() not in git_guard._UNUSED_SECTIONS
+              and not git_guard._NAMES_A_FILE.search(name.lower().rpartition(".")[2])]
+    assert missed == []
+
+
 @pytest.mark.parametrize("key, value, runs", [
     ("credential.helper", "store", False), ("credential.https://github.com.helper", "!/usr/bin/gh auth git-credential", False),
     ("credential.helper", "!f() { touch x; }; f", True), ("credential.helper", "store --file=/x", True), ("credential.helper", "/tmp/x", True),
@@ -499,6 +520,7 @@ def test_no_new_git_call_skips_the_guard():
         "maintenance/git_merge.py": "AONEXIS 自身の checkout", "maintenance/change_policy.py": "開発の道具", "maintenance/dev_check.py": "開発の道具",
         "maintenance/workspaces.py": "箱の中か、開発の作業場", "maintenance/sandbox.py": "箱の準備", "models_mgmt/maya_s.py": "AONEXIS が取得した実行環境",
         "project_lab/publish.py": "写しに作る新しいリポジトリ", "integrations/opencode/provider.py": "git init だけ", "integrations/opencode/projects.py": "git init だけ",
+        "security/git_guard.py": "守りそのもの（設定を調べてから引数の並びを作る）",
         "board/scope_hook.py": "箱の中で動く小さな道具（枝の名前だけ）",
     }
     root = Path(nodes.__file__).resolve().parents[1]

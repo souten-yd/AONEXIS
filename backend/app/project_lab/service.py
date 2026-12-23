@@ -288,9 +288,8 @@ def _git_summary(project: Path) -> dict[str, Any] | None:
         pass
     dirty: bool | None = None
     try:
-        git_guard.check(project)
         result = subprocess.run(
-            ["git", *git_guard.OPTIONS, "status", "--porcelain", "--untracked-files=normal"], env=git_guard.environment(os.environ),
+            git_guard.command(project, "status", "--porcelain", "--untracked-files=normal"), env=git_guard.environment(os.environ),
             cwd=project, capture_output=True, text=True, timeout=2, check=False,
         )
         if result.returncode == 0:

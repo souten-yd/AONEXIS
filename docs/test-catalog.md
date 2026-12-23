@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 521 ファイル、6097 テスト（目的の未記入 7 ファイル）
+- backend: 525 ファイル、6142 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -1132,6 +1132,7 @@
 - `test_every_reader_of_a_reference_uses_the_one_parser` — 目的: 「分野:番号」を自前で読む所を増やさない（全数）。読み方が 2 つあると、確かめる綴りと読む綴りがずれる。
 - `test_the_body_is_checked_whatever_its_content_type_says` — 目的: 本文の種類の書き方で関所を抜けられない。評価: どの書き方でも、他の人の文書はごみ箱へ移らない。
 - `test_nested_values_form_fields_and_indirect_references_are_checked` — 目的: 入れ子の中・フォームの欄・抽出とリンクの番号からも、他の人の会話へ届かない。
+- `test_a_request_with_too_many_values_is_refused_before_they_are_looked_up` — 目的: 値を大量に並べた要求で、関所の調べ物だけに時間を使わせない。根拠: 2026-12-23 の再評価（数に上限が無く、参照の数だけ DB を開いた）。
 
 ### backend/tests/test_chat_tools.py
 
@@ -3041,6 +3042,30 @@
 - `test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_the_old_peak` — 目的: 36GB の GGUF（lazy 14GB・別 GGUF の MTP 1.3GB・ctx 128k）が、cold load のピーク 1.75 倍（34.9GiB 要求）で
 - `test_effort_only_template_is_found_in_the_header` — 目的: 思考を切れず強さだけを受けるモデル（Muse Glimmer 1.5）を見分けること。
 
+### backend/tests/test_git_everyday_settings.py
+
+目的: リポジトリの .git/config によくある設定 39 種類で、アプリの更新・git ノード・チーム・範囲の監査が、前と同じに動くか。 目的: 設定から別のプログラムを起こさせない守りが、普段の設定まで止めていないか。止まる物の一覧を固定し、増えたら（減っても）気づく。 根拠: 2026-12-23 の再評価。守りを入れたとき、gh の置き場や差分の表示の道具があるだけのリポジトリで、更新もチームも止まっていた。 対象: file:backend/app/security/git_guard.py, file:backend/app/gitrepos/service.py, file:backend/app/workflows/git_node.py, file:backend/app/commander/team_git.py, file:backend/app/board/scope_guard.py 評価: 道具は身代わり（中身を素通しする小さなプログラム）を置き、本物の git を動かす。守りを入れる前の版（2026-12-23 に同じ試験の measure で測った）では、 39 種類 × 4 つの使い方の 156 通りが全部動いた。今、止まってよいのは STOPPED だけ。
+
+- `test_everyday_settings_work_as_before`
+- `test_the_list_is_whole`
+
+### backend/tests/test_git_failures_are_told.py
+
+目的: git を動かせなかったことを、呼び手が「変更なし」「範囲の外なし」「見つからない」と言い換えない。 目的: 取得済みアプリ・Project Lab・担当範囲の監査・チームの画面と記録で、読めなかった理由が利用者へ届く。 根拠: 2026-12-23 の再評価。チームの git と同じ「失敗を空と読む」形が、git を呼ぶほかの場所にもあった。 対象: file:backend/app/gitrepos/service.py, file:backend/app/board/scope_guard.py, file:backend/app/project_lab/team_view.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py, file:backend/app/commander/leader_mcp.py 評価: 本物の git を 5 通りで止め（test_team_git_keeps_work と同じ道具）、戻り値と記録に理由が出る。
+
+- `test_saved_apps_tell_why_they_cannot_be_read`
+- `test_saving_an_app_tells_when_files_could_not_be_added`
+- `test_an_empty_repository_is_still_readable`
+- `test_the_scope_audit_reports_what_it_could_not_check`
+- `test_the_scope_audit_of_a_plain_folder_and_a_healthy_repository`
+- `test_the_branch_of_a_claimed_task_is_known_even_when_git_is_stopped` — 枝の名前で担当範囲を引くので、読めないと監査ごと飛ばされる。
+- `test_the_team_screen_tells_that_changes_could_not_be_read`
+- `test_a_healthy_team_screen_has_no_error`
+- `test_a_finished_team_says_what_was_left_behind`
+- `test_deleting_a_team_returns_what_was_left_behind`
+- `test_the_result_says_that_changes_could_not_be_read` — 読めなかった変更を「なし」にせず、直した後に取り込めるよう「取り込む」も残す。
+- `test_the_leader_is_told_the_reason`
+
 ### backend/tests/test_git_guard.py
 
 目的: git ノードとチームの git が、秘密を読まない・許可の外へ書かない・リポジトリの中の命令を動かさない。 目的: Files が断る場所の中身を git に読ませる手と、.git の中の設定・フックで別のプログラムを起こす手を、書き方に依らず塞ぐ。 根拠: 2026-12-23 の別チームの評価。危ない引数を並べて断る作りを、短い引数の束・`:(optional)`・`--no-index` のフォルダ・`%` の綴り・ 行き先の省略・core.fsmonitor で抜けられた。使える引数だけを許す表（workflows/git_node.py）と、設定の検査（security/git_guard.py）に替えた。 対象: file:backend/app/workflows/git_node.py, file:backend/app/security/git_guard.py, file:backend/app/commander/team_git.py 評価: 本物の git を動かす。秘密の文字が結果に出る・目印のファイルができる・断る場所に物ができる、のどれか 1 つで不合格。普段の書き方は全部成功する。
@@ -3059,6 +3084,7 @@
 - `test_a_bare_repository_planted_in_a_folder_is_not_used`
 - `test_the_table_reads_values_exactly_as_git_does` — 値を取る引数を「取らない」と読むと、次の語が検査を抜ける。長い引数の全部で、本物の git と読み方が同じか。
 - `test_every_git_setting_that_starts_a_program_is_known` — この版の git が知っている設定の名前の全部から、命令を値に取る物を拾い、検査が見分けるか（新しい版で増えたら気づく）。
+- `test_every_git_setting_that_names_a_file_is_known` — 設定の名前の全部から、ファイルや場所を値に取りそうな物を拾い、検査が見るか、見ない理由がここにあるか（新しい版で増えたら気づく）。
 - `test_settings_are_told_apart`
 - `test_every_git_that_touches_a_users_folder_uses_the_same_guard` — チーム・アプリの更新・プロジェクトの一覧・範囲の監査も、作業フォルダの設定から命令を動かさない。
 - `test_no_new_git_call_skips_the_guard` — git を直に起こす場所の全数。利用者・AI が書けるフォルダで動かすなら git_guard を通し、そうでない理由をここに書く。
@@ -3072,6 +3098,27 @@
 - `test_driver_merges_cleanly_when_only_one_side_changed`
 - `test_register_and_configured`
 - `test_gitattributes_points_every_generated_doc_at_the_driver`
+
+### backend/tests/test_git_peers_and_paths.py
+
+目的: git ノード: 確かめた相手・ファイルと、git が本当に開く物が同じ。止めすぎない。動かさなかったフックは知らせる。 目的: 相対パスの起点・URL の書き換え・設定が指すファイル・.git の中のリンクで、確かめた物と別の物を開かせない。普段使う道具の設定は通す。 根拠: 2026-12-23 の再評価。子フォルダからの相対パスと insteadOf で許可の外のリポジトリを取り込め、設定が指すファイルの中身が git のエラー文に出た。 逆に、AONEXIS 自身の checkout の gh や、差分の表示の道具があるだけのリポジトリを断っていた。 対象: file:backend/app/workflows/git_node.py, file:backend/app/security/git_guard.py, file:backend/app/gitrepos/service.py 評価: 本物の git を動かす。許可の外の秘密が結果・履歴・断りの文に出る、別のプログラムが動く、のどれかで不合格。普段の設定は全部成功する。
+
+- `test_a_relative_peer_is_read_from_the_top_of_the_work_tree` — git は一番上へ移ってから相手を開く。子フォルダから数えると許可した場所に見える道で、外を開かせない。
+- `test_an_ordinary_relative_peer_works_from_a_folder_below`
+- `test_a_rewritten_address_is_checked_before_and_after`
+- `test_every_remote_command_that_connects_checks_its_peer`
+- `test_a_setting_cannot_name_a_file_that_files_refuses`
+- `test_files_that_are_allowed_or_missing_do_not_stop_anything`
+- `test_a_link_inside_the_git_folder_is_not_read`
+- `test_borrowed_places_and_paused_work_do_not_leak_their_lines`
+- `test_well_known_settings_do_not_stop_git`
+- `test_settings_that_only_look_well_known_are_still_refused`
+- `test_the_diff_programs_are_switched_off_instead_of_refused`
+- `test_signing_uses_the_users_program_not_the_repositorys`
+- `test_the_checkout_of_this_program_is_not_refused` — AONEXIS 自身のリポジトリ（gh の置き場は隣の bin）が、git ノードと一覧から見える。
+- `test_hooks_that_did_not_run_are_told`
+- `test_pushing_only_pointers_of_large_files_is_refused`
+- `test_harmless_words_added_to_the_table`
 
 ### backend/tests/test_github_api.py
 
@@ -4156,6 +4203,10 @@
 - `test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside`
 - `test_expired_mcp_token_is_refused_even_from_this_machine` — 目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
 - `test_a_tampered_token_is_refused_even_from_this_machine` — 期限を見ないだけで、署名を見ないわけではない。
+- `test_a_host_that_is_not_just_a_name_and_a_port_is_not_local` — 目的: Host の読み方が中継とこちらでずれる書き方を、手元とみなさない。根拠: 2026-12-23 の再評価（@ と / を含む値の後ろ半分を宛先と読んでいた）。
+- `test_two_hosts_are_not_local` — 目的: Host が 2 つある要求で、都合のよい方だけを見ない。
+- `test_relay_headers_spelled_with_other_marks_are_seen` — 目的: 下線で書いた中継の header も見る（下線とハイフンを同じ名前として渡す中継がある）。
+- `test_the_client_header_given_twice_is_not_local`
 
 ### backend/tests/test_logs_redaction.py
 
@@ -8029,6 +8080,20 @@
 - `test_exclusive_is_skipped_without_a_registered_table_vlm`
 - `test_render_in_a_process_pool_matches_the_thread_result`
 
+### backend/tests/test_team_git_keeps_work.py
+
+目的: チームの git: 状態を確かに読めないときは、担い手の成果を消さない・「変更なし」や「競合」と言い換えない。 目的: 途中で git を動かせなくなっても、未コミットのファイルと取り込んでいないコミットが残り、理由が利用者に届く。 根拠: 2026-12-23 の再評価。担い手が共有の .git/config に変換フィルタを足すと、git を動かさない断りが「git の普通の失敗」に読まれ、 片付け（release）が一覧を空とみなしてチームの置き場ごと消した。作り直しも「別のブランチを指している」と読み違えて消した。 対象: file:backend/app/commander/team_git.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py 評価: 本物の git を、設定の断り・読み取りの時間切れ・git の故障・git が無い・.git の破損の 5 通りで止め、どの操作の後もファイルが残る。
+
+- `test_clearing_up_keeps_everything_when_git_cannot_be_read`
+- `test_remaking_a_worktree_keeps_everything_when_git_cannot_be_read`
+- `test_unreadable_is_never_reported_as_no_change_or_a_conflict` — 「変更なし」「競合」「main にありません」と言い換えず、理由をそのまま出す。
+- `test_the_reason_names_the_setting`
+- `test_a_healthy_release_clears_only_what_is_safe` — 未コミットの仕事 1 は残し、コミット済みの仕事 2 とチームの作業場所は片付ける（ブランチに残るので失われない）。
+- `test_cleanup_keeps_branches_nobody_has_taken` — チームを消しても、どこにも取り込んでいないコミットのブランチは残す。取り込み済みの物は消す。
+- `test_work_that_looks_clean_or_foreign_is_still_kept`
+- `test_a_clean_leftover_of_another_branch_is_still_remade` — 2026-12-05 の直し（前のチームの残りを踏まない）は残る: 中身が全部コミット済みなら、作り直して使う。
+- `test_a_commit_that_fails_is_not_no_change` — git は動くがコミットだけ失敗する（鍵のファイルが残っているなど）ときも、変更が無かったことにしない。
+
 ### backend/tests/test_team_notify_kinds.py
 
 目的: 目的: AI チーム（Nexarch）の通知を種類に分け、利用者が設定の「通知」で入り切りできること。 根拠: 2026-11-28 利用者「AI チームで何かあった時に通知が来てほしい。どういう通知が来てもいいかを設定で変更できるようにしたい」。 それまでチームの通知は全部 1 つの種類（team_task）で、種類ごとに選べなかった。
@@ -10490,7 +10555,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 754・試験 6708・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 758・試験 6753・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10629,13 +10694,13 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 60 |
-| `board` | 0 | 5 |
+| `auth-access` | 16 | 62 |
+| `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
 | `features-registry` | 12 | 25 |
-| `files` | 2 | 6 |
-| `github` | 0 | 1 |
+| `files` | 2 | 7 |
+| `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 26 | 69 |
 | `llm-gateway` | 7 | 11 |
@@ -10643,11 +10708,11 @@
 | `memory` | 0 | 0 |
 | `models` | 22 | 125 |
 | `news` | 2 | 34 |
-| `nexarch` | 7 | 44 |
+| `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 2 |
-| `project-lab` | 6 | 20 |
+| `project-lab` | 6 | 21 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
 | `self-update` | 7 | 114 |
@@ -10658,7 +10723,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 68 |
+| `workflows` | 35 | 70 |
 
 試験の無い機能: `memory`
 

@@ -93,8 +93,8 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 LLM ゲートウェイなど一部の入口は、同じ機械からの要求を鍵なしで受ける。「手元」とみなすのは、次の全部がそろうときだけ（`security/localhost.py`）。
 
 - つないできた相手が loopback で、専用のヘッダー（`X-Requested-With: ControlDeck`）を付けている
-- 中継が付けるヘッダー（`Forwarded`・`X-Forwarded*`・`X-Real-*`・`X-Client-IP`・`X-Original-*`・`CF-*`・`Tailscale-*` など）が 1 つも無い
-- `Host` が `localhost` か loopback の IP（DNS を付け替えた外のページを除くため）
+- 中継が付けるヘッダー（`Forwarded`・`X-Forwarded*`・`X-Real-*`・`X-Client-IP`・`X-Original-*`・`CF-*`・`Tailscale-*` など）が 1 つも無い。下線で書いた名前（`X_Forwarded_For`）も同じ
+- `Host` が 1 つだけで、`localhost` か loopback の IP（と番号）の形そのもの（DNS を付け替えた外のページと、読み方のずれる書き方を除くため）
 - HTTP/1.1 以上の要求（同梱の呼び手はどれも 1.1。ヘッダーを足さない中継には、1.0 でつなぐ物が多い）
 
 **中継を前に置く人へ**: nginx の既定の `proxy_pass` は、中継の印になるヘッダーを付けず、`Host` も中継先の名前（`127.0.0.1`）に書き換える。
@@ -124,6 +124,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 名前や文書の参照を受けるナレッジ・検索・特許・会話の入口は、他の人の添付なら 404 を返す（`knowledge/chat_space.py`）。
 パス・クエリ・本文（種類の書き方に依らず JSON として読める物とフォーム、入れ子の中も）を見て、抽出とリンクの番号は元の文書に直して確かめる。
 参照（分野:番号）を読むのは `documents.parse_ref` の 1 か所で、番号は ASCII の数字 18 桁まで。別の綴りで関所を抜けられないようにするため。
+1 つの要求で見る値の数には上限があり（値 10 万・参照 5,000・抽出とリンク 200）、超えたら 413 で断る。
 一覧やごみ箱にも出さない。管理者（`settings.manage`）は、持ち主のいなくなった置き場を片付けることだけできる。
 
 ## Workflow のコマンドとノード
@@ -131,10 +132,22 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 - `git` のノードは、操作ごとの表（`workflows/git_node.py` の `COMMANDS`）にある引数だけを受ける。表に無い物・省略した綴りは断る。
   引数が指すファイル、この機械の中の相手、`clone` の行き先（省いたときも先に決める）は、Files と同じ決まりで確かめる。
 - リポジトリの中の設定とフックから、別のプログラムを起こさせない（`security/git_guard.py`。チームの git・取得したアプリの更新・プロジェクトの一覧・
-  範囲の監査も同じ部品を通る）。フック・fsmonitor・編集の道具・頁送り・`ext::` の通信はいつも切る。変換フィルタ・差分の道具・ssh や鍵の命令など、
-  切れない設定がリポジトリの中（`.git/config`）にあれば、git を動かさずに理由を返す。利用者自身の `~/.gitconfig` は信用する。
-  通すのは決まった値だけ: git-lfs、GitHub CLI、OS の資格情報の保管、`ssh -i 鍵`。
-- リポジトリの実体・借りている置き場・作業ツリー・設定が指す相手や文面のひな型が許可ルートの外にあるとき、拒否の場所を取り込む・読むときも断る。
+  範囲の監査も同じ部品を通る）。利用者自身の `~/.gitconfig` は信用し、リポジトリの中（`.git/config` と、そこから取り込むファイル）だけを見る。
+  - いつも切る: フック・fsmonitor・編集の道具・頁送り・`ext::` の通信。
+  - リポジトリの側の値だけを効かなくして動かす: 差分の表示の道具（`diff.*.command`・`textconv`。切る引数の無い `status -v` と `commit -v` だけ断る）、
+    署名の道具（`gpg.*program` は `~/.gitconfig` の値か git の既定を使う）。
+  - 決まった値だけ通す: git-lfs、GitHub CLI（決まった置き場の物）、OS と Git Credential Manager の資格情報の保管、`store --file`（Files で書ける場所）、
+    `merge=ours` の `true`、`ssh` と安全な引数（`-i`・`-p`・`-F /dev/null`・`-o StrictHostKeyChecking` など。`ProxyCommand` や別の設定ファイルは断る）。
+  - 残り（nbstripout・git-crypt などの変換フィルタ、そのほかの命令）があれば、git を動かさずに理由を返す。自分で入れた道具なら
+    `git config --global` へ移すと動く。
+- 動かさなかったフックがあれば、git ノードの結果（`note`）とアプリの「保存」に名前を出す。Git LFS のリポジトリからの `push` は、中身を送るフックが
+  動かず目印だけが届くので断る（`git lfs push` で先に送り、`--no-verify` を付ければ送れる）。
+- リポジトリの実体・借りている置き場・`.git` の中のリンク・作業ツリー・設定が指すファイルや相手が、Files で開けない場所にあるときは断る。
+  相手の相対パスは git と同じく作業ツリーの一番上から（`clone` だけ今いる場所から）数え、`insteadOf` の書き換えは前と後の両方を確かめる。
+  断りの文に、ファイルの中身は入れない。
+- git を動かせなかったこと（断り・時間切れ・故障）は、「変更なし」「一覧が空」と区別する。チームの作業フォルダとブランチは、状態を確かに読めて、
+  未コミットの変更も、どこにも取り込んでいないコミットも無いと分かったときだけ消す（`commander/team_git.py`）。残した物と理由は画面に出す。
+- よくある設定 39 種類で、アプリの更新・git ノード・チーム・監査が動くかを `tests/test_git_everyday_settings.py` が見張る。止まる物の一覧は固定。
 - 確かめてから git が動くまでの間に、同じ利用者の別のプログラムが `.git` を書き換えることまでは防げない。
 - DB のノードは、SQLite のファイルなら接続 URL の書き方に依らず Files と同じ決まりで確かめ、確かめた場所だけを開く。
 - ノードが起こすコマンドへ、データベースの接続先（合言葉入り）の環境変数を渡さない。

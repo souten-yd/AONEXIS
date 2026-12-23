@@ -161,8 +161,7 @@ class _Unreadable(Exception):
 def _git(cwd: Path, *args: str, absent: bool = False) -> list[str]:
     """git の結果の行。動かせない・失敗したら _Unreadable（absent なら、失敗は「無い」の意味なので空）。"""
     try:
-        git_guard.check(cwd)
-        out = subprocess.run(["git", *git_guard.OPTIONS, *args], cwd=cwd, env=git_guard.environment(os.environ), stdin=subprocess.DEVNULL,
+        out = subprocess.run(git_guard.command(cwd, *args), cwd=cwd, env=git_guard.environment(os.environ), stdin=subprocess.DEVNULL,
                              capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError, git_guard.UnsafeRepository) as exc:
         raise _Unreadable("git が時間切れです" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)) from exc

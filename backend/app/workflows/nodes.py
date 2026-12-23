@@ -2136,7 +2136,9 @@ async def node_git(config: dict, ctx: dict) -> dict:
     except git_node.Refused as exc:
         raise NodeError(str(exc)) from exc
     timeout = min(float(config.get("timeout", 120)), 600)
-    return await _run_command(argv, cwd, timeout, input_text="", env=git_guard.environment(_command_env()))
+    out = await _run_command(argv, cwd, timeout, input_text="", env=git_guard.environment(_command_env()))
+    note = await asyncio.to_thread(git_guard.skipped_hooks, cwd, subcommand, unverified="--no-verify" in argv or subcommand == "commit" and "-n" in argv)
+    return {**out, "note": note}
 
 
 async def node_cpp_build(config: dict, ctx: dict) -> dict:
