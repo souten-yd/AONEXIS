@@ -126,6 +126,19 @@ def test_a_backup_brings_everything_back_and_keeps_what_was_there(tmp_path, syst
         assert site.config.read_text() == f'data_dir: "{site.data}"\n' and "from-backup" not in done.stdout
 
 
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_backup_is_readable_only_by_its_owner(tmp_path, system):
+    """バックアップには暗号鍵・設定・DB が入る。ゆるい umask（022。端末や systemd の既定）で動かしても、書庫も置き場も他の利用者に開けない。"""
+    site = _site(tmp_path, system)
+    before = os.umask(0o022)
+    try:
+        archive = Path(site.backup())
+    finally:
+        os.umask(before)
+    assert archive.stat().st_mode & 0o077 == 0
+    assert archive.parent.stat().st_mode & 0o077 == 0
+
+
 def test_mac_stops_only_its_own_web_and_starts_it_again(tmp_path):
     site = _site(tmp_path, "Darwin")
     archive, plist = site.backup(), _agent(site)

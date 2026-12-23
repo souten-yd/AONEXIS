@@ -3,6 +3,7 @@
 # 使用: ./deck.sh backup [出力先ディレクトリ]（既定: repo/backups）
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib_paths.sh"
+umask 077      # 暗号鍵・設定・DB が入る。書庫も、新しく作る置き場も、本人だけが読めるようにする
 
 OUT_DIR="${1:-$REPO_ROOT/backups}"
 mkdir -p "$OUT_DIR"
