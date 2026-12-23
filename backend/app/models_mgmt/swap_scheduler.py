@@ -280,7 +280,10 @@ def plan_prefetch(model_path: str, available: int | None) -> tuple[list[Path], i
 
 
 def run_prefetch(files: list[Path]) -> int:
-    """POSIX_FADV_WILLNEED で読み込みを先に始めさせる。読めたファイルの数を返す。失敗は無視して続ける。"""
+    """POSIX_FADV_WILLNEED で読み込みを先に始めさせる。読めたファイルの数を返す。失敗は無視して続ける。
+    先読みの仕組み（posix_fadvise）が無い OS では何もしない。"""
+    if not hasattr(os, "posix_fadvise"):
+        return 0
     done = 0
     for path in files:
         try:
@@ -290,7 +293,7 @@ def run_prefetch(files: list[Path]) -> int:
         try:
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
             done += 1
-        except (OSError, AttributeError):
+        except OSError:
             pass
         finally:
             os.close(fd)
@@ -687,7 +690,10 @@ class SwapScheduler:
                 record["files"] = done
                 if done:
                     self._prefetched_at[info.alias] = self._clock()
-                logger.info("重みを先読みしました: %s（%.1f GiB・%d ファイル）", info.alias, size / 1024**3, done)
+                    logger.info("重みを先読みしました: %s（%.1f GiB・%d ファイル）", info.alias, size / 1024**3, done)
+                else:
+                    record["skipped"] = "この機械では先読みできません"
+                    logger.info("先読みしません: %s: %s", info.alias, record["skipped"])
             else:
                 # 足りない・見つからないときは何もしない（次の機会は 15 分後）。
                 logger.info("先読みしません: %s: %s", info.alias, why)

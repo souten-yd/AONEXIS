@@ -394,7 +394,8 @@ def test_run_prefetch_skips_unreadable_files(tmp_path, monkeypatch):
     good = tmp_path / "g.gguf"
     good.write_bytes(b"x")
     calls = []
-    monkeypatch.setattr(ss.os, "posix_fadvise", lambda fd, off, ln, adv: calls.append(adv))
+    monkeypatch.setattr(ss.os, "POSIX_FADV_WILLNEED", 3, raising=False)      # Mac の Python には無い
+    monkeypatch.setattr(ss.os, "posix_fadvise", lambda fd, off, ln, adv: calls.append(adv), raising=False)
     assert ss.run_prefetch([tmp_path / "missing.gguf", good]) == 1
     assert calls == [ss.os.POSIX_FADV_WILLNEED]
 
@@ -402,6 +403,28 @@ def test_run_prefetch_skips_unreadable_files(tmp_path, monkeypatch):
         raise OSError("x")
     monkeypatch.setattr(ss.os, "posix_fadvise", fail)
     assert ss.run_prefetch([good]) == 0
+
+
+def test_missing_fadvise_is_reported_as_not_prefetched_and_the_swap_goes_on(tmp_path, monkeypatch):
+    """目的: 先読みの仕組みが無い OS（Mac）で、載せ替えを止めず、「先読みした」とも言わない。
+    根拠: Mac の Python には os.posix_fadvise が無い。直す前は 0 ファイルなのに「重みを先読みしました」と記録していた。
+    対象: run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。"""
+    monkeypatch.delattr(ss.os, "posix_fadvise", raising=False)
+    monkeypatch.setattr(ss.os, "open", lambda *a: pytest.fail("先読みできないのに重みを開いた"))
+    assert ss.run_prefetch([tmp_path / "g.gguf"]) == 0
+    monkeypatch.undo()
+    monkeypatch.delattr(ss.os, "posix_fadvise", raising=False)
+    monkeypatch.setattr(ss, "plan_prefetch", lambda path, available: ([tmp_path / "g.gguf"], 1, ""))
+
+    async def scenario():
+        world = World(["A", "B"], load_seconds=0.05)
+        sched = world.scheduler()
+        await world.run(sched, "A", 0.01)
+        await sched._prefetch(ss.ModelInfo("B"))
+        await world.run(sched, "B", 0.01)
+        return (await sched.status())["prefetch"]
+
+    assert asyncio.run(scenario())["skipped"] == "この機械では先読みできません"
 
 
 def test_auxiliary_and_unknown_models_are_not_scheduled():

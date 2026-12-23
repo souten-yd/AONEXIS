@@ -748,3 +748,22 @@ def test_unpriced_calls_and_rate_headers(store):
         "requests": {"limit": 5, "remaining": 2}}
     cloud.save_provider("openrouter", {"api_key": "new-value"})
     assert "snapshot" not in cloud.status()["providers"][0]["month"]
+
+
+def test_the_gateway_key_goes_only_to_this_gateway(monkeypatch):
+    """目的: 発行済みの鍵を付ける宛先は、この AONEXIS 自身のゲートウェイ（ミラーでは上流の中継）だけ。
+    根拠: 宛先の URL は Workflow・RAG の設定で利用者が書ける。URL に /api/v1/llm/v1 が入っているかだけで決めると、よその機械へ鍵を渡す。
+    対象: file:backend/app/models_mgmt/gateway.py。評価: loopback の自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。"""
+    from app.models_mgmt import gateway
+
+    own = gateway.base_url()
+    port = own.split(":")[2].split("/")[0]
+    for url in (own, own + "/", own.replace("127.0.0.1", "localhost"), own.replace("127.0.0.1", "[::1]")):
+        assert gateway.is_own_gateway(url), url
+    for url in ("", f"http://192.0.2.7:{port}/api/v1/llm/v1", "http://127.0.0.1:1/api/v1/llm/v1", f"http://127.0.0.1:{port}/v1",
+                f"http://127.0.0.1:{port}@llm.example/api/v1/llm/v1", f"http://user@127.0.0.1:{port}/api/v1/llm/v1",
+                f"http://127.0.0.1.llm.example:{port}/api/v1/llm/v1", f"https://127.0.0.1:{port}/api/v1/llm/v1",
+                f"http://llm.example/?x=http://127.0.0.1:{port}/api/v1/llm/v1", f"http://127.0.0.1:{port}x/api/v1/llm/v1"):
+        assert not gateway.is_own_gateway(url), url
+    monkeypatch.setattr(gateway, "upstream_base", lambda: "http://127.0.0.1:4100/api/v1/llm/v1")
+    assert gateway.is_own_gateway("http://127.0.0.1:4100/api/v1/llm/v1/")

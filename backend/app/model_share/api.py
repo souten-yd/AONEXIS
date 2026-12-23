@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import glob
 import ipaddress
 import socket
@@ -179,10 +178,10 @@ def _hidden_after(cfg: ModelShareConfig, root: str, name: str, public: bool) -> 
             existing.append(f"{r.name}/{m['name']}")
     out: list[str] = []
     for pat in cfg.hidden:
-        if not fnmatch.fnmatchcase(key, pat):
+        if not policy.name_matches(key, pat):
             out.append(pat)
         elif pat != esc:
-            out += [glob.escape(k) for k in existing if k != key and fnmatch.fnmatchcase(k, pat)]
+            out += [glob.escape(k) for k in existing if k != key and policy.name_matches(k, pat)]
     return list(dict.fromkeys(out))
 
 

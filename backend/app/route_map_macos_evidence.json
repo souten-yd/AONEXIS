@@ -237,8 +237,8 @@
   "llm-gw-workflows": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "登録したノード（Splash と同じ形）のモデルを Workflow の LLM ノードで使えません（ノード llm.chat が失敗しました: LLM エラー 401: {\"detail\":\"APIキーが正しくありません\"}）",
-   "level": "failed",
+   "how": "LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた",
+   "level": "ran",
    "problems": []
   },
   "llm-node-egress": {
@@ -332,8 +332,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "非公開にしたモデルを、大文字小文字を変えた名前で取れました",
-     "ok": false
+     "how": "非公開にしたモデルを、大文字小文字を変えた名前でも断った",
+     "ok": true
     }
    ],
    "how": "共有のサーバーを 127.0.0.1 に立て、公開したモデルを取れて、正しい名前の非公開のモデル・根の外・リンクの逃げを断ることを見た",
@@ -1327,7 +1327,7 @@
   "test_model_share": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 50,
+   "passed": 55,
    "skipped": 0
   },
   "test_news_channels": {
@@ -1792,7 +1792,7 @@
   "test_workflow_llm_autoload": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 6,
+   "passed": 21,
    "skipped": 0
   },
   "test_workflow_nodes_v2": {

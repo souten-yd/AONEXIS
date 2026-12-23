@@ -162,10 +162,6 @@ KNOWN_GAPS: dict[tuple[str, str], Gap] = {
         "段 B: Zen・Go のモデルを caller_tier の外部として表に持つ", "中"),
     # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
     # --- 守りの主張が裏付けられないもの
-    # --- Mac に無い線の理由が、画面に出ていないもの
-    ("companion-usb-provision", "macos:screen"): Gap(
-        "コンパニオンの設定の「USB でつないで登録」が、Mac では使えないことを出さず「つなぐと数秒で出ます」と出す",
-        "route-verify 課題: Mac の USB の口を探せるようにするか、使えない理由を出す", "低"),
 }
 
 

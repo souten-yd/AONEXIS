@@ -1012,7 +1012,7 @@ async def diagnose_workflow(
             content = await _llm(
                 [{"role": "system", "content": "Workflow診断者です。秘密値を出力せず、指定JSON Schemaだけで回答してください。set_config操作はop,node_id,key,value、update_nodeはop,node_id,changes、add_nodeはop,node、remove_nodeはop,node_id、add_edgeはop,edge、remove_edgeはop,source,targetを必ず含めます。小さく安全な変更を優先してください。"},
                  {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                body.base_url, body.model, body.api_key or "sk-no-key", temperature=0.1,
+                body.base_url, body.model, body.api_key or "", temperature=0.1,
                 max_tokens=2048, disable_thinking=True,
                 response_format={"type": "json_schema", "json_schema": {"name": "workflow_diagnosis", "schema": schema, "strict": True}},
                 timeout_seconds=180,
