@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 520 ファイル、6067 テスト（目的の未記入 7 ファイル）
+- backend: 521 ファイル、6097 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -778,6 +778,7 @@
 
 - `test_a_backup_brings_everything_back_and_keeps_what_was_there`
 - `test_backup_is_readable_only_by_its_owner` — バックアップには暗号鍵・設定・DB が入る。ゆるい umask（022。端末や systemd の既定）で動かしても、書庫も置き場も他の利用者に開けない。
+- `test_a_backup_also_closes_what_an_older_version_left_open` — 前の版は 0755 の置き場と 0644 の書庫を作っていた。次のバックアップで、既定の置き場と書庫をそろえる。
 - `test_mac_stops_only_its_own_web_and_starts_it_again`
 - `test_mac_tells_how_to_start_when_it_does_not_come_back`
 - `test_mac_stops_when_the_settings_cannot_be_read`
@@ -1127,6 +1128,10 @@
 - `test_a_reference_in_the_body_is_checked_too`
 - `test_own_ownerless_and_gone_conversations_stay_readable`
 - `test_trash_hides_others_attachments_and_admin_can_still_clean_up`
+- `test_another_spelling_of_a_reference_does_not_slip_past` — 目的: 読める綴りと確かめる綴りを同じにする。根拠: 2026-12-23 の評価で、19 桁のゼロ埋め・全角の数字の番号が関所を抜け、本文が読めた。
+- `test_every_reader_of_a_reference_uses_the_one_parser` — 目的: 「分野:番号」を自前で読む所を増やさない（全数）。読み方が 2 つあると、確かめる綴りと読む綴りがずれる。
+- `test_the_body_is_checked_whatever_its_content_type_says` — 目的: 本文の種類の書き方で関所を抜けられない。評価: どの書き方でも、他の人の文書はごみ箱へ移らない。
+- `test_nested_values_form_fields_and_indirect_references_are_checked` — 目的: 入れ子の中・フォームの欄・抽出とリンクの番号からも、他の人の会話へ届かない。
 
 ### backend/tests/test_chat_tools.py
 
@@ -2663,6 +2668,8 @@
 - `test_every_change_names_the_permission_it_needs` — ログインしているだけの利用者（閲覧だけの役割を含む）が変えられる入口は、理由を書いた物だけ。
 - `test_every_websocket_refuses_a_stranger_before_it_opens`
 - `test_every_cookie_websocket_refuses_another_site` — 別のサイトの画面から、ログイン中の Cookie でつながせない（WebSocket には専用の header が付けられないので、Origin で見る）。
+- `test_every_websocket_opens_for_someone_who_is_signed_in` — 目的: 関所や権限を router に付けたとき、その下の WebSocket が内部の誤りで開かなくなるのを見つける。
+- `test_no_websocket_is_under_a_dependency_that_needs_an_http_request` — 同じ事を、作りの側から全数で見る。WebSocket の入口に付いた依存（入れ子も）が Request を取るなら、必ず落ちる。
 
 ### backend/tests/test_explicit_knowledge_query.py
 
@@ -2914,6 +2921,7 @@
 - `test_recursive_file_operations_use_the_tree_check` — 目的: フォルダを中身ごと扱う処理が、入口だけの検査（resolve）に戻らない（全数）。
 - `test_local_research_skips_denied_places_under_home` — 目的: 調べ物のコードの読み取りがホームを指しても、拒否の場所の中身を集めない。
 - `test_backups_and_config_are_protected` — 目的: 本体のバックアップ（DB と鍵を含む）と DB の合言葉は読めず、設定は書けない（書けると許可ルートを広げられる）。
+- `test_every_copy_of_the_database_password_is_protected` — 目的: DB の合言葉の控え（切ったときの database.env.disabled-…）と書きかけの一時ファイルも、開けない・書けない・中身ごと写せない。
 
 ### backend/tests/test_files_deny_list.py
 
@@ -3032,6 +3040,28 @@
 - `test_admission_failure_message_names_need_and_total`
 - `test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_the_old_peak` — 目的: 36GB の GGUF（lazy 14GB・別 GGUF の MTP 1.3GB・ctx 128k）が、cold load のピーク 1.75 倍（34.9GiB 要求）で
 - `test_effort_only_template_is_found_in_the_header` — 目的: 思考を切れず強さだけを受けるモデル（Muse Glimmer 1.5）を見分けること。
+
+### backend/tests/test_git_guard.py
+
+目的: git ノードとチームの git が、秘密を読まない・許可の外へ書かない・リポジトリの中の命令を動かさない。 目的: Files が断る場所の中身を git に読ませる手と、.git の中の設定・フックで別のプログラムを起こす手を、書き方に依らず塞ぐ。 根拠: 2026-12-23 の別チームの評価。危ない引数を並べて断る作りを、短い引数の束・`:(optional)`・`--no-index` のフォルダ・`%` の綴り・ 行き先の省略・core.fsmonitor で抜けられた。使える引数だけを許す表（workflows/git_node.py）と、設定の検査（security/git_guard.py）に替えた。 対象: file:backend/app/workflows/git_node.py, file:backend/app/security/git_guard.py, file:backend/app/commander/team_git.py 評価: 本物の git を動かす。秘密の文字が結果に出る・目印のファイルができる・断る場所に物ができる、のどれか 1 つで不合格。普段の書き方は全部成功する。
+
+- `test_secrets_never_reach_the_result_or_the_history`
+- `test_clone_never_writes_where_files_refuses` — 行き先は、自動起動のフォルダのような書き込みだけを断る場所でも断る。
+- `test_an_omitted_clone_target_is_decided_from_the_address_and_checked` — 行き先を省いても、作られる場所を先に決めて確かめる。引数の値を行き先と取り違えない。
+- `test_ordinary_commands_still_work`
+- `test_ordinary_commands_work_in_a_linked_worktree_and_a_submodule`
+- `test_settings_inside_the_repository_never_start_a_program`
+- `test_hooks_never_run_neither_here_nor_at_a_local_peer`
+- `test_a_paused_rebase_cannot_carry_a_command`
+- `test_settings_cannot_name_a_file_or_a_place_that_files_refuses` — 設定の側から同じ事をする手: 文面のひな型・取り込みの引数・作業ツリーの場所・相手・相手の書き換え・借りている置き場。
+- `test_a_link_planted_in_the_git_folder_is_not_read` — 途中のマージの文面を、拒否の場所へのリンクに替えても、commit の文面にならない。
+- `test_add_commit_and_stash_do_not_pick_up_refused_places` — ホームそのものがリポジトリのとき、拒否の場所を履歴へ入れない・上書きしない。
+- `test_a_bare_repository_planted_in_a_folder_is_not_used`
+- `test_the_table_reads_values_exactly_as_git_does` — 値を取る引数を「取らない」と読むと、次の語が検査を抜ける。長い引数の全部で、本物の git と読み方が同じか。
+- `test_every_git_setting_that_starts_a_program_is_known` — この版の git が知っている設定の名前の全部から、命令を値に取る物を拾い、検査が見分けるか（新しい版で増えたら気づく）。
+- `test_settings_are_told_apart`
+- `test_every_git_that_touches_a_users_folder_uses_the_same_guard` — チーム・アプリの更新・プロジェクトの一覧・範囲の監査も、作業フォルダの設定から命令を動かさない。
+- `test_no_new_git_call_skips_the_guard` — git を直に起こす場所の全数。利用者・AI が書けるフォルダで動かすなら git_guard を通し、そうでない理由をここに書く。
 
 ### backend/tests/test_git_merge_driver.py
 
@@ -4120,6 +4150,8 @@
 - `test_forwarded_headers_cannot_claim_to_be_local`
 - `test_a_relay_on_this_machine_does_not_make_outside_requests_local` — 目的: 同じ機械の中継を通った外からの要求を、手元とみなさない。
 - `test_only_requests_addressed_to_loopback_names_are_local` — 目的: 名前の向き先を 127.0.0.1 に変える頁（DNS rebinding）と、header を足さない中継を塞ぐ。評価: Host が loopback の名前だけ手元。
+- `test_an_old_http_version_or_a_missing_host_is_not_local` — 目的: header を足さない設定の中継（長く nginx の既定だった形: HTTP/1.0・Host は中継先の名前）を、手元とみなさない。
+- `test_every_client_we_ship_speaks_http_1_1` — HTTP/1.0 を手元とみなさない決まりが、自分の呼び手（httpx・urllib・curl・node）を締め出さない。箱の中継は中身を変えずに渡すか httpx を使う。
 - `test_a_request_without_a_peer_address_is_not_local`
 - `test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside`
 - `test_expired_mcp_token_is_refused_even_from_this_machine` — 目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
@@ -6355,6 +6387,9 @@
 - `test_gpu_reranker_starts_before_embedding_and_checks_vram` — 資料の検索では GPU の ruri を埋め込みより先に起動する（ruri は全部を GPU に載せないと動かないが、bge-m3 は空きに
 - `test_cpu_llama_helpers_never_touch_the_gpu` — n_gpu_layers 0（CPU）の llama.cpp には --device none を付ける。付けないと大きな計算を自動で GPU へ回す
 - `test_embedding_start_brings_up_the_gpu_reranker_first` — GPU の埋め込みを載せる前に、GPU の reranker（ruri）を先に載せる。LLM を載せる前は両方を止める。
+- `test_db_url_cannot_open_what_files_refuses` — 目的: 接続 URL の書き方に依らず、SQLite のファイルは Files の決まりを通る。
+- `test_db_path_is_opened_exactly_as_checked` — 目的: 確かめた場所と、本当に開く場所が同じ（名前の ? や # より後ろが、設定として読まれない）。
+- `test_ordinary_sqlite_urls_and_odd_names_still_open`
 
 ### backend/tests/test_ratelimit.py
 
@@ -7327,9 +7362,9 @@
 
 目的: 細かい穴（2026-11-29 全体の監査 §2.6・§1.1）。 目的: git ノードの引数注入、OCR の言語指定、ssh の host、SMTP の出口、未ログインの /meta を塞ぐ。 根拠: 監査 7。ノード・通知は管理者が設定するが、守るデータを読んだ実行や取り込んだ文章が引数・宛先に混ざる形を断つ。
 
-- `test_git_dangerous_arguments_are_refused`
-- `test_ordinary_git_arguments_still_pass_in_order`
-- `test_every_abbreviation_of_a_dangerous_git_argument_is_refused` — 目的: 危ない引数を足したら、その省略形も全部断る（全数）。
+- `test_git_dangerous_arguments_are_refused` — 引数の表で断るか、相手・行き先の検査で断る。どちらでも、動かす前に断る。
+- `test_ordinary_git_arguments_still_pass_in_order` — 表に従って書き直しても、git の読み方は同じ（--名前 値 と -n 値 は、つないだ形になる）。
+- `test_every_abbreviation_of_a_git_argument_is_refused` — 目的: git は長い引数の一意な省略形を受け付けるので、表に載せた綴りそのもの以外は全部断る（全数）。
 - `test_git_arguments_cannot_point_outside_what_files_allows` — 目的: git ノードで、Files が断るファイルを読む・許可ルートの外へ書く事ができない。
 - `test_ordinary_git_paths_and_messages_still_pass`
 - `test_node_commands_do_not_receive_the_database_password` — 目的: ノードが動かすコマンドに、DB の合言葉入りの URL を渡さない。評価: 子の環境に無く、PATH は残る。
@@ -10455,7 +10490,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 753・試験 6678・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 754・試験 6708・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10486,7 +10521,7 @@
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
-  - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 5 つだけ。`（ファイルが無い）
+  - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -10594,7 +10629,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 60 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
@@ -10623,7 +10658,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 67 |
+| `workflows` | 35 | 68 |
 
 試験の無い機能: `memory`
 
