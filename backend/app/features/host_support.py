@@ -55,8 +55,6 @@ def reason(feature_id: str) -> str:
     from app.features import registry
 
     kind = registry.FEATURES[feature_id]["kind"]
-    if kind == "managed-script":
-        return _NOT_YET
     if kind == "system-browser":
         return "" if registry.executable(feature_id) else "Mac の Chrome にはまだ対応していません"
     if kind in _NPM_KINDS and shutil.which("npm") is None:

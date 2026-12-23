@@ -24,9 +24,9 @@ info() { echo -e "\033[36m[searxng]\033[0m $*"; }
 die()  { echo -e "\033[31m[searxng] エラー:\033[0m $*" >&2; exit 1; }
 
 command -v git >/dev/null || die "git が必要です"
-# AONEXIS の Python。Linux はリポジトリの .venv、Mac は導入先の venv（リポジトリの隣）
+# AONEXIS の Python。Linux はリポジトリの .venv、Mac は導入先の venv（本体が CONTROL_DECK_ROOT を渡す。無ければリポジトリの隣）
 DECK_PY="$REPO_ROOT/.venv/bin/python"
-[ -x "$DECK_PY" ] || DECK_PY="$REPO_ROOT/../venv/bin/python"
+[ -x "$DECK_PY" ] || DECK_PY="${CONTROL_DECK_ROOT:-$REPO_ROOT/..}/venv/bin/python"
 # OS の python3 が古い（macOS は 3.9）か無いときは、AONEXIS の Python で専用の venv を作る
 if [ -x "$DECK_PY" ] && ! "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
   PYTHON_BIN="$DECK_PY"

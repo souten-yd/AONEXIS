@@ -73,10 +73,14 @@ def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
 
 
 def test_bulk_install_skips_what_mac_cannot_install(admin_client, mac, monkeypatch):
-    """目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: SearXNG を選んでも対象に入らない。"""
+    """目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: Node.js の無い Mac で npm の機能を選んでも対象に入らない。
+    SearXNG は台本が Mac でも動くので塞がない。"""
     installed: list[str] = []
     monkeypatch.setattr(registry, "install", lambda feature_id: installed.append(feature_id) or {})
-    response = admin_client.post("/api/v1/features/install-all-jobs", json={"category": "search", "feature_ids": ["searxng"]},
+    monkeypatch.setattr(host_support.shutil, "which", lambda name, **_k: None)
+    plugin = next(fid for fid, spec in registry.FEATURES.items() if spec["kind"] == "opencode-plugin")
+    assert host_support.reason(plugin) and host_support.reason("searxng") == ""
+    response = admin_client.post("/api/v1/features/install-all-jobs", json={"category": "opencode", "feature_ids": [plugin]},
                                  headers=CSRF_HEADERS)
     assert response.status_code == 422 and installed == []
 
