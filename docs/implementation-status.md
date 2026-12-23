@@ -6,10 +6,12 @@
 - **ルート**: 全入口を機械で数え、呼び手の無い 21 本を消した（1079 → 1058。重複・隠れた道は 0）。資料の取り込み、Radiance / Sly-Radiance の入口、手元か外かの判定（`caller_tier`）、検査つきのダウンロード（`web_collector/download`）、鍵の読み書き（`keystore`）を 1 つずつに寄せ、`route-verify` の既知の不合格は 5 → 0。呼び手の無い入口は `test_route_callers.py` の台帳（理由つき）で増えないようにした。詳しくは `docs/route-consolidation.md` 9 節。
 - **安全**: HTTP・WebSocket の入口、外への通信、ファイル操作、秘密の扱い、Mac の部品を点検した。認証の付け忘れは無かった。直した物: Workflow の git ノードの引数の検査、Files でデータの置き場を含むルートの扱い、同じ機械からの要求の判定、会話の添付の持ち主の確認、ニュースの小さなモデルの取得、バックアップの権限、登録アプリの Cookie。同じ種類の漏れは試験が全数で見る（`test_every_entry_is_guarded.py` など）。
 - **git**: git ノードは、許す引数の表（`workflows/git_node.py`）にある物だけを通す。リポジトリの設定が起こす命令とフックは `security/git_guard.py` が止め、動かさなかったフックの名前を結果に出す。よくある設定 39 種類のうち 34 種類は以前と同じに動き、止まる 5 種類（nbstripout・git-crypt・npm の merge driver・glab・AWS CodeCommit の認証）は `test_git_everyday_settings.py` が固定して見張る。Git LFS の目印だけの push は断る。
-- **チームの成果を守る**: チームの git は、状態を確かに読めたときだけ作業フォルダとブランチを片付ける。残した物と理由は画面に出す（`test_team_git_keeps_work.py`）。
+- **チームの成果を守る**: チームの git は、状態を確かに読めたときだけ作業フォルダとブランチを片付ける。残した物と理由は画面に出す（`test_team_git_keeps_work.py`）。担い手へリンクで渡した `frontend/node_modules`・`.venv` がコミットされ、取り込みのとき利用者の本物のフォルダが消える不具合（前からあった）も直した。
 - **使い方の変化**: ホームを許可ルートにしていても、Files で data の中は成果物とモデルの置き場だけを開ける。中継（Tailscale Serve など）越しの LLM ゲートウェイには API キーが要る。
 - **README**: 英語と日本語の 2 つにし、場面で読ませる形へ書き直した。画面の写真も撮り直し（中身は作り物）。運用の細かい話は `docs/setup-and-operations.md`・`features-overview.md`・`motherboard-sensors.md` へ移した。前の README の誤り（更新は署名つき、`feature install opencode` など）を直した。
 - 小さい直し: `./deck.sh feature` の既定の id を `opencode-v2` に、設定の見本のセッション期限をコードと同じ 30 日に（既にある設定は変えない）、ロゴの読み上げの名前を AONEXIS に。
+- 検証: Mac 7,913 件・Linux（Ubuntu 24.04・git 2.43）7,919 件が合格、Linux で落ちた 1 件は git の版で違う断りの文に合わせて直した。作っていないチームが 3 回評価し、指摘を直した。
+- 残り: git の検査で、Project Lab の一覧（40 件で 0.25 → 1.1 秒）とサブモジュールの多いリポジトリのチームが遅くなった。サブモジュールのあるチームは、終わっても作業フォルダと枝が残る。次の PR で直す。
 - 未確認・残り: 本体の更新は発行者の署名を確かめていない（`docs/security-model.md`）。依存の既知の脆弱性の照合。
 
 ## 2026-12-23 [共通][Linux][Mac] 機種に合わない試験を理由つきのスキップにする（test/skip-by-machine）

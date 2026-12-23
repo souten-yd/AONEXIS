@@ -237,6 +237,9 @@ def _toplevel(path: Path) -> Path | None:
 # 試験・道具が作る生成物。未管理のものだけに効く（リポジトリに入っている物には影響しない）。
 # 2026-11-29 の本番の評価: 担い手が試験を流すと .pyc ができ、統合で「生成物が混ざった」と何度も差し戻されて
 # チームが同じ所を回った。git の除外へ入れて、差分・統合に出さない。
+# 担い手の作業フォルダへリンクで渡す依存（team_inputs.share_worktree）。「node_modules/」の形の除外はリンクに当たらず、
+# コミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。末尾の / を付けずに除く。
+SHARED_LINKS = ("frontend/node_modules", ".venv")
 GENERATED = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/")
 
 
@@ -250,7 +253,7 @@ def _exclude(path: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         existing = target.read_text(encoding="utf-8") if target.exists() else ""
         lines = existing.splitlines()
-        add = [line for line in (WT_DIR + "/", ".nexarch/", *GENERATED) if line not in lines]
+        add = [line for line in (WT_DIR + "/", ".nexarch/", *(f"/{path}" for path in SHARED_LINKS), *GENERATED) if line not in lines]
         if add:
             target.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n")
                              + "".join(line + "\n" for line in add), encoding="utf-8")
