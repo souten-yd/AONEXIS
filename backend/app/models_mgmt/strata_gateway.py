@@ -356,6 +356,14 @@ def _api_ready(port: int) -> bool:
         return False
 
 
+def operating() -> bool:
+    """起動・停止などの操作の途中か（ほかのスレッドが操作ロックを持っているか）。"""
+    if not _operation_lock.acquire(blocking=False):
+        return True
+    _operation_lock.release()
+    return False
+
+
 def _exclusive_operation(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
@@ -685,11 +693,23 @@ async def health(alias: str) -> dict:
 
 
 async def ensure_ready(alias: str, *, timeout_seconds: int = 420) -> bool:
-    from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import large_model_lifecycle, model_turn
 
     if (await health(alias))["ok"]:
         large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
         return True
+    try:
+        async with model_turn.starting(large_model_lifecycle.STRATA, keep=alias) as turn:
+            turn.ready = await _bring_up(alias, timeout_seconds)
+    except model_turn.TurnRefused as exc:
+        logger.warning("%s を起動できませんでした: %s", alias, exc)
+        return False
+    return turn.ready
+
+
+async def _bring_up(alias: str, timeout_seconds: int) -> bool:
+    from app.models_mgmt import large_model_lifecycle
+
     cfg = _read().get(alias) or {}
     if cfg.get("activated") and not (await asyncio.to_thread(get_instance, alias))["loaded"]:
         # Maya-S and Strata cannot both be resident; the requested model wins.

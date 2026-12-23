@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.models_mgmt import display_names
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, providers, splash, strata_catalog, strata_gateway
+from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, splash, strata_catalog, strata_gateway
 from app.platforms import host
 
 
@@ -87,12 +87,11 @@ def _weights_details(item_or_path) -> dict:
 
 
 async def _set_splash(model_id: str, running: bool) -> dict:
-    from app.models_mgmt import large_model_lifecycle
-
     try:
         if running:
-            await large_model_lifecycle.release_for(splash.RUNTIME)
-        await splash.set_running(model_id, running)
+            await splash.start(model_id, on_demand=False)
+        else:
+            await splash.set_running(model_id, False)
     except RuntimeError as exc:                     # SplashError も含む
         raise ProviderError(str(exc)) from exc
     return {"model": model_id, "loaded": running}
@@ -309,12 +308,22 @@ async def load_model(provider_id: str, model_id: str, *,
         raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
     await _settle_other_starts(kind, model_id, on_conflict, progress)
+    try:
+        async with model_turn.starting(kind, keep=str(model_id), on_demand=False) as turn:
+            result = await _load(kind, str(model_id))
+            turn.ready = True
+    except model_turn.TurnRefused as exc:
+        raise ProviderError(str(exc)) from exc
+    return result
+
+
+async def _load(kind: str, model_id: str) -> dict:
     if kind in ("strata", *CONTAINER_RUNTIMES):
         # A large model takes the card: free the other large models (and, for Radiance, idle
         # llama.cpp chat models) first, so the load limit counts what will actually remain.
         from app.models_mgmt import large_model_lifecycle
         try:
-            await large_model_lifecycle.release_for(kind, keep=str(model_id))
+            await large_model_lifecycle.release_for(kind, keep=model_id)
         except RuntimeError as exc:
             raise ProviderError(str(exc)) from exc
     reservation = (kind, model_id)

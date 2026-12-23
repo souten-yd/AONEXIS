@@ -159,8 +159,9 @@ def test_nothing_is_added_elsewhere(engine, host, monkeypatch, change):
 
 def test_status_reads_only_what_the_screen_needs():
     body = {"ready": True, "maximum_context_tokens": 8, "admission": {"waiting": 2}, "memory_actual": {"current_bytes": 3},
-            "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True}}
-    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4,
+            "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True},
+            "scheduler": {"queued": 1, "prefilling": 1, "decoding": 2, "replans": 9}}
+    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4,
                                          "idle_release_seconds": 600, "released": True}
     assert splash.parse_status({"weights": []})["ready"] is False and splash.parse_status("x") == {}
 
@@ -224,7 +225,9 @@ def test_starting_another_large_model_stops_splash_unless_it_is_answering(engine
     """目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中なら断ること。
     根拠: 32GB の Mac では、Splash と Strata のモデルは同時に載らない。"""
     from app.models_mgmt import large_model_lifecycle, live_stats, llama
+    from app.platforms import host as machine
 
+    monkeypatch.setattr(machine, "unified_memory", True, raising=False)      # Splash のある機械（どの OS で試験しても同じ）
     async def nothing(*_a, **_k):
         return None
 

@@ -182,6 +182,8 @@ def test_gateway_switch_frees_the_other_large_model_only_when_target_is_stopped(
 
 
 def test_gateway_switch_never_cuts_a_running_request(monkeypatch):
+    """GPU 専用のメモリを持つ機械での待ち。メモリを分け合う機械（Mac）は model_turn が待つ（test_model_turn.py）。"""
+    monkeypatch.setattr(large_model_lifecycle.host, "unified_memory", False, raising=False)
     from app.models_mgmt import local_llm
     calls = []
     async def release(runtime, **kw):

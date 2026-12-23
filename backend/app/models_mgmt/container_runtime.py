@@ -269,7 +269,7 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     起動の前に空き VRAM を見る（足りなければ空ける・待つ。足りないまま起動しない）。起動したのに VRAM 不足
     （OOM）で落ちたら、1 回だけ空けてやり直し、だめなら理由を残す（vram_gate）。
     """
-    from app.models_mgmt import large_model_lifecycle, vram_gate
+    from app.models_mgmt import large_model_lifecycle, model_turn, vram_gate
 
     if (await health(alias))["ok"]:
         large_model_lifecycle.mark_used(runtime, alias)
@@ -280,6 +280,18 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     allowed = cfg.get("on_demand_start", True) if start_allowed is None else start_allowed
     if not allowed:
         return False
+    try:
+        async with model_turn.starting(runtime, keep=alias) as turn:
+            turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
+    except model_turn.TurnRefused as exc:
+        vram_gate.record_problem(alias, str(exc))
+        return False
+    return turn.ready
+
+
+async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop) -> bool:
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
     if not await asyncio.to_thread(running, alias):
         try:
             await large_model_lifecycle.release_for(runtime)
