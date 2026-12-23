@@ -417,6 +417,8 @@ def test_v2_installs_into_its_own_prefix(monkeypatch, tmp_path):
     calls = []
 
     def run(argv, **kwargs):
+        if argv[0] != "/usr/bin/npm":       # 裏の処理の呼び出し。ここで実体を作ると、消した直後に「導入済み」へ戻って見える
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         calls.append(argv)
         binary = tmp_path / "data" / "features" / "opencode-v2" / "node_modules" / ".bin" / "opencode2"
         binary.parent.mkdir(parents=True, exist_ok=True)

@@ -12,12 +12,16 @@ import asyncio
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from app.workflows import nodes
 from app.workflows.nodes import NodeError
+from tests.machine import mac_only
+
+AUTOSTART = "Library/LaunchAgents" if sys.platform == "darwin" else ".config/autostart"     # ログイン時に動く物の置き場（OS ごと）
 
 SECRET = "TOP-SECRET-0123"
 
@@ -48,7 +52,7 @@ def space(tmp_path, monkeypatch):
                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}.items():
         monkeypatch.setenv(key, value)
     (root / ".gitconfig").write_text("[init]\n defaultBranch = main\n[user]\n name = t\n email = t@example.com\n")
-    for folder in (root / ".ssh", base / "outside", root / "Library" / "LaunchAgents", root / ".config" / "systemd" / "user"):
+    for folder in (root / ".ssh", base / "outside", root / AUTOSTART, root / ".config" / "systemd" / "user"):
         folder.mkdir(parents=True)
     (root / ".ssh" / "id").write_text(SECRET + "\n")
     (base / "outside" / "secret.txt").write_text(SECRET + "\n")
@@ -118,8 +122,8 @@ def test_secrets_never_reach_the_result_or_the_history(space, repo, sub, args):
     assert not (space / "root" / "stolen").exists()
 
 
-@pytest.mark.parametrize("target", ["{root}/.ssh/new", "{root}/Library/LaunchAgents/new", "{root}/Library/LaunchAgents", "{base}/new", "../../new",
-                                    "{root}/.SSH/new", "{root}/link/new", "{base}/data/new"])
+@pytest.mark.parametrize("target", ["{root}/.ssh/new", f"{{root}}/{AUTOSTART}/new", f"{{root}}/{AUTOSTART}", "{base}/new", "../../new",
+                                    pytest.param("{root}/.SSH/new", marks=mac_only("名前の大文字小文字を区別しない")), "{root}/link/new", "{base}/data/new"])
 @pytest.mark.parametrize("form", ["{url} {target}", "-- {url} {target}", "-q {url} {target}", "file://{root}/origin%2egit {target}"])
 def test_clone_never_writes_where_files_refuses(space, repo, target, form):
     """行き先は、自動起動のフォルダのような書き込みだけを断る場所でも断る。"""
@@ -137,8 +141,8 @@ def test_an_omitted_clone_target_is_decided_from_the_address_and_checked(space, 
     """行き先を省いても、作られる場所を先に決めて確かめる。引数の値を行き先と取り違えない。"""
     root = space / "root"
     with pytest.raises(NodeError):
-        node(root / "Library" / "LaunchAgents", "clone", args.format(root=root))
-    assert not list((root / "Library" / "LaunchAgents").iterdir())
+        node(root / AUTOSTART, "clone", args.format(root=root))
+    assert not list((root / AUTOSTART).iterdir())
     (root / "work").mkdir()
     ok(root / "work", "clone", args.format(root=root))
     assert (root / "work" / "origin" / "a.txt").read_text() == "a\n"
@@ -425,7 +429,7 @@ def test_the_table_reads_values_exactly_as_git_does():
             # ? と ~ は「値を省ける」。git は --名前[=値] か --名前 と書くが、読み方は同じか、こちらが厳しい
             if takes != bool(equals) and known[name] not in ("?", "~") and f"{command} --{name}" not in quirks:
                 wrong.append(f"{command} --{name}: git は{'値を取る' if equals else '値を取らない'}")
-    assert seen > 200
+    assert seen > 80        # git の版で数が違う（2.43 は 101、2.54 は 200 超）
     assert not wrong, "\n".join(wrong)
 
 
