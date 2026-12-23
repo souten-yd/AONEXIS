@@ -44,11 +44,11 @@ def test_the_installed_node_is_used_when_homebrew_has_none(tmp_path, monkeypatch
         npm.write_text("#!/bin/sh\n")
         npm.chmod(0o755)
     shared, node = tmp_path / "tools/npm-global/bin", tmp_path / "tools/node-v26.15.1/bin"
-    env = {"PATH": "/usr/bin:/bin", "CONTROL_DECK_ROOT": str(tmp_path)}
+    env = {"PATH": "/nowhere", "CONTROL_DECK_ROOT": str(tmp_path)}
     assert MacPlatform().extend_path(env) == [str(shared), str(node)]
-    assert env["PATH"] == f"/usr/bin:/bin:{shared}:{node}" and env["npm_config_prefix"] == str(shared.parent)
+    assert env["PATH"] == f"/nowhere:{shared}:{node}" and env["npm_config_prefix"] == str(shared.parent)
     assert env["npm_config_cache"] == str(tmp_path / "cache/npm")
-    brew = {"PATH": f"/usr/bin:{tmp_path}/tools/node-v9.1.0/bin", "CONTROL_DECK_ROOT": str(tmp_path)}
+    brew = {"PATH": f"/nowhere:{tmp_path}/tools/node-v9.1.0/bin", "CONTROL_DECK_ROOT": str(tmp_path)}
     assert MacPlatform().extend_path(brew) == [] and "npm_config_prefix" not in brew
-    linux = {"PATH": "/usr/bin:/bin", "CONTROL_DECK_ROOT": str(tmp_path)}
-    assert LinuxPlatform().extend_path(linux) == [] and linux["PATH"] == "/usr/bin:/bin"
+    linux = {"PATH": "/nowhere", "CONTROL_DECK_ROOT": str(tmp_path)}
+    assert LinuxPlatform().extend_path(linux) == [] and linux["PATH"] == "/nowhere"
