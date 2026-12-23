@@ -370,6 +370,7 @@ def extract(archive_path: str, destination_path: str, strip_root: bool = False) 
         total = _validate_totals(rows, source.stat().st_size)
         _ensure_free_space(destination.parent, total)
         _extract_rows(rows, temporary, opener)
+        files.check_landing(temporary, destination)
         _publish_noreplace(temporary, destination)
         return ArchiveResult(str(destination), len(rows), total, fmt)
 
