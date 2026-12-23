@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-23 [共通][Mac][Linux] Mac で全機能を検証し、動かなかった所を直す（feat/macos-support）
+- 利用者「一通り Mac で機能検証を行い、Linux で動くようにしたまま Mac でも動くようにして」「更新機能も使えるように」「Mac 用のルートマップも作って適切な動作を評価確認して」。OS の違いは `app/platforms` に集め、機能の側は OS を見分けない。
+- 更新: Mac の本体の更新（画面・自動・前の版へ戻す）を launchd の別の job で行い、起動しなければ自動で戻す。llama.cpp・Splash・音声の更新の確認と導入も Mac で動く。DB の移行を含む Release は自動では戻せない（別に扱う）。
+- 管理: System・Files・バックアップと復元・サービス・電源・診断を Mac の仕組みで動かす。Files は鍵束・ブラウザ・メールなどの場所を断り、大文字小文字の違いも同じ場所とみなす。
+- 開発: Linux の systemd-run と podman の箱に当たるものを sandbox-exec で作り、Terminal の予約・OpenCode・Nexarch・Project Lab・App Studio を動かす。箱を作れないときは囲いなしで動かさず断る。Linux より弱い点: メモリと子の数は 0.5 秒ごとの見張り、127.0.0.1 は機械と共有、囲っていない同じ利用者のプロセスの引数と環境変数は読める。
+- AI: PDF・OCR は macOS の部品で読む。SearXNG が無い Mac では、接続先もエンジンも指定していない検索だけ DuckDuckGo で続け、出典に名前を出す（SearXNG の故障や、名指しのときは替えない）。
+- Muse Glimmer 1.5: 思考の深さしか受け取らないテンプレートへ、思考を切ったとき low を渡す（共通）。
+- 共通の直し: OpenCode の設定（箱の中も）とよその機械へゲートウェイの鍵を書かない・モデルの共有の一覧に、リンク越しの非公開の名前を出さない・自動更新の結果を次の再起動まで待たずに知らせる・CPU の計測を閉じるときに待つ・端末の作業場所の誤りを 422 で返す・成果物の二重の記録をなくす。
+- 地図: `docs/` のルートマップに Mac の線を足し、`./deck.sh route-check` で Mac の線を実際に動かして記録する。
+- 検証: 担当と別のチームが評価。本物の launchd で更新・失敗からの復帰・途中の強制終了を確認。Linux の実機の全試験の結果は PR に記す。未確認: 本物の Claude・Codex・OpenCode での作業、GitHub のログイン、Splash での翻訳、本物の Release からの更新、ログアウトをまたぐ動き。
+
 ## 2026-12-23 [Mac] AONEXIS.app を新しい開発ツールでも組み立てられるようにする（fix/macos-app-build）
 - macOS 27 の SDK では SwiftUI の `@State` がマクロになり、その部品（SwiftUIMacros）が Command Line Tools に入っていないため、組み立てが止まっていた（v0.451 も同じ）。`State` を直に持つ書き方に変えた。動きは同じ。
 - 検証: Command Line Tools（Swift 6.4.4・SDK 27.3）で `tests/test_macos_service.py` 24 件が合格（直す前は 2 件が失敗）。偽のサーバー相手に起動し、応答が戻ると画面を読みに行くことを確認。読み直し（⌘R）の操作と Xcode での組み立ては未確認。

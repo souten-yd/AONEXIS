@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 505 ファイル、5848 テスト（目的の未記入 7 ファイル）
+- backend: 515 ファイル、6011 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -755,6 +755,11 @@
 - `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
+- `test_a_release_that_keeps_failing_is_not_retried`
+- `test_an_approved_release_is_tried_even_after_failures`
+- `test_the_hold_is_kept_after_failures` — 戻した版の保留は、失敗の回数と関わりなく残り、新しい Release で解ける。
+- `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
+- `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
 
 ### backend/tests/test_aux_model_platforms.py
 
@@ -764,6 +769,17 @@
 - `test_host_catalog_keeps_japanese_english_and_auto`
 - `test_retrieval_only_offers_supported_models`
 - `test_bge_reuses_llama_and_local_gguf`
+
+### backend/tests/test_backup_restore_scripts.py
+
+目的: ./deck.sh backup・restore の中身（scripts/backup.sh・restore.sh）を、一時の導入先で通す試験。 目的: 作ったバックアップから元の中身に戻り、上書きの前のものが欠けずに退避に残り、設定を読めないときに別の場所へ書かないこと。 根拠: 2026-12-23 別のチームの評価。Mac で、設定を読めないと ~/.local/share/control-deck へ書いて「リストア完了」と出る、退避の後に -wal を消すので 最後の書き込みが失われる、Linux で作ったものを戻すと設定の data の場所が合わなくなる、を確かめた。 対象: feature:backup, file:scripts/backup.sh, file:scripts/restore.sh, file:scripts/lib_paths.sh, file:backend/app/monitoring/router.py 評価: 本物のスクリプトを、偽の uname・launchctl と一時の HOME（空白と & を含む）で動かす。本物の launchd と ~/Library/LaunchAgents には触らない。
+
+- `test_a_backup_brings_everything_back_and_keeps_what_was_there`
+- `test_mac_stops_only_its_own_web_and_starts_it_again`
+- `test_mac_tells_how_to_start_when_it_does_not_come_back`
+- `test_mac_stops_when_the_settings_cannot_be_read`
+- `test_linux_still_falls_back_to_the_default_place`
+- `test_the_screen_can_download_a_backup`
 
 ### backend/tests/test_board.py
 
@@ -1216,6 +1232,7 @@
 - `test_selected_model_limits_survive_restart` — 2026-12-21: Claude の会話がローカルの 131K を使わず、再起動後の圧縮にも同じ値を渡す。
 - `test_go_catalog_and_provider_specific_limits`
 - `test_unpriced_calls_and_rate_headers` — API の残量はキー別。無料、金額不明、失敗を混同しない。
+- `test_the_gateway_key_goes_only_to_this_gateway` — 目的: 発行済みの鍵を付ける宛先は、この AONEXIS 自身のゲートウェイ（ミラーでは上流の中継）だけ。
 
 ### backend/tests/test_cloud_spend_cache.py
 
@@ -2063,6 +2080,7 @@
 - `test_finished_updates_are_kept_in_history` — 終わった更新を、自動か手動か・Release 名つきで新しい順に残す（設定画面と、自動更新の後の知らせが読む）。
 - `test_release_names_map_commits_to_the_newest_tag` — 更新の画面はコミットではなく Release の名前で出す（2026-11-20 利用者「数値の羅列で何から何へか分からない」）。
 - `test_status_names_the_current_and_latest_release`
+- `test_linux_runs_the_same_commands_as_before` — Linux で流す命令の argv が、Mac の対応を足す前（v0.451）と 1 字も変わらないこと。
 
 ### backend/tests/test_cpu_fan.py
 
@@ -2252,6 +2270,7 @@
 - `test_legacy_sandbox_json_is_migrated_once_after_inspection_and_extra_overlays_are_dropped`
 - `test_tampered_legacy_meta_is_refused`
 - `test_git_common_dir_of_a_stored_meta_is_checked_on_every_load`
+- `test_files_copied_into_the_box_run_alone` — 目的: 箱へ 1 枚だけ渡すファイルが、箱の中（標準ライブラリだけの Python・app は無い）で読み込めること。
 
 ### backend/tests/test_dev_skill_planning.py
 
@@ -2764,6 +2783,25 @@
 - `test_opencode_tools_are_grouped_with_opencode`
 - `test_status_reports_the_category`
 
+### backend/tests/test_feature_host_support.py
+
+目的: 機能と拡張を Mac で開いたとき: 動くものだけ導入・更新でき、動かないものは短い理由だけを出す。 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・ 毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。 根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Strata・Maya・Android SDK は 上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。 対象: feature:features-registry, file:backend/app/features/host_support.py 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
+
+- `test_linux_status_is_unchanged` — 目的: Linux の一覧に新しい項目を足さず、導入・更新を止めないこと。評価: 全機能で元の状態と同じ、理由は空。
+- `test_linux_only_features_are_never_fetched_on_mac` — 目的: Mac で動かないものは、理由を出し、取得の前に断ること。評価: 命令も配布物の取得も呼ばれない。
+- `test_install_and_update_jobs_are_refused_on_mac` — 目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。
+- `test_bulk_install_skips_what_mac_cannot_install` — 目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: Node.js の無い Mac で npm の機能を選んでも対象に入らない。
+- `test_auto_update_leaves_out_what_this_host_cannot_update` — 目的: 毎日の自動更新が、直らない失敗を繰り返して通知しないこと。評価: 理由の付いた機能だけ対象から外れる。
+- `test_npm_features_need_node_and_leave_homebrew_alone` — 目的: npm の機能は Mac でも更新でき、npm が無い・Homebrew の物・書き込めない置き場のときだけ理由を出すこと。
+- `test_feature_venv_uses_a_new_enough_python` — 目的: Mac の /usr/bin/python3（3.9）で作ると新しい版が入らないので、本体の python で作ること。Linux の命令は同じこと。
+- `test_venv_left_by_the_old_python_is_rebuilt_on_mac` — 目的: 前の版が古い Python（3.9）で作って失敗した venv を使い続けず、作り直すこと。
+- `test_system_packages_show_brew_on_mac` — 目的: Mac で apt の案内を出さないこと。評価: Homebrew の部品名の命令になり、文に sudo も apt も無い。
+- `test_bundled_pdf_tools_need_no_brew_on_mac` — 目的: 同梱の道具（PDF と macOS の文字読み取り）で動く Mac に、要らない brew install を勧めないこと。
+- `test_playwright_skips_the_ui_test_browsers_without_node` — 目的: Node.js の無い Mac でも、Workflow 用のブラウザは入れられること。評価: 画面の試験の分だけ対象外になる。Linux は従来どおり。
+- `test_release_bundle_never_selects_a_linux_build_on_mac` — 目的: CPU の種類が同じ（x86_64）Mac でも Linux の束を選ばないこと。評価: Linux は選べ、Mac は配布物なしで止まる。
+- `test_boot_does_not_start_linux_bundles_on_mac` — 目的: Linux から写したデータに Forge が残っていても、Mac の起動のたびに失敗しないこと。評価: 起動を試さず、結果に残らない。
+- `test_the_list_is_fresh_right_after_an_install` — 目的: 導入が終わった直後に、画面へ「未導入」と出さないこと。
+
 ### backend/tests/test_feature_map.py
 
 目的: 機能マップ（backend/app/feature_map.py）が、コードの実際と食い違わないこと。 目的: 新しい API・画面・ファイル・オプション機能を足したのに、どの機能の持ち物か書き忘れると落とす（同じ仕事をするものを 探せる地図を、古くしない）。2 つの機能が同じパスを持つ・同じ経路が 2 回登録される・古い分類が残る、も落とす。 根拠: 2026-11-29 利用者「機能マップのようなものがあれば開発が効率的にならないか」。route_verify と同じ作り。
@@ -2952,6 +2990,7 @@
 - `test_override_wins_and_separate_mtp_is_added`
 - `test_admission_failure_message_names_need_and_total`
 - `test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_the_old_peak` — 目的: 36GB の GGUF（lazy 14GB・別 GGUF の MTP 1.3GB・ctx 128k）が、cold load のピーク 1.75 倍（34.9GiB 要求）で
+- `test_effort_only_template_is_found_in_the_header` — 目的: 思考を切れず強さだけを受けるモデル（Muse Glimmer 1.5）を見分けること。
 
 ### backend/tests/test_git_merge_driver.py
 
@@ -3767,6 +3806,16 @@
 - `test_throughput_is_not_diluted_by_idle_time_in_the_window` — 動いていない間を割り算に入れない。
 - `test_capacity_api_asks_systemctl_once_and_off_the_event_loop` — 目的: ホームが数秒ごとに呼ぶ /llama/capacity で、モデルごとに systemctl を起動する
 
+### backend/tests/test_llama_mac_update.py
+
+目的: llama.cpp の導入と更新を Mac で行う: Mac 用（Metal）だけを選び、まだ無い版では「更新あり」にしない。 目的: Mac で Linux 用のビルドを取らないこと。Release に Mac 用が付けば更新でき、無ければ失敗ではなく案内になること。 Linux で選ぶ配布物は今までと同じこと。 根拠: llama-builder の Release には Linux・Windows 用だけの版があり、番号だけを比べると Mac で毎日失敗する。 対象: file:backend/app/models_mgmt/llama.py, file:backend/app/features/auto_update.py 評価: 実際の配布物の名前で確かめる。取得は偽物（形は実物と同じ tar）で、外へは出ない。
+
+- `test_release_without_a_mac_build_is_a_note_not_an_update` — 目的: Mac 用の無い新しい版で「更新あり」も失敗も出さないこと。評価: 案内だけが付き、自動更新は「最新」扱いで通知の元にならない。
+- `test_update_takes_only_the_mac_build` — 目的: Mac 用が付いた版へ更新できること。Linux から写した種類が残っていても取りに行かないこと。
+- `test_linux_build_is_refused_before_download_on_mac` — 目的: 画面を通さずに Linux 用の種類を頼まれても取らないこと。写したデータの Linux 用を「導入済み」と言わないこと。
+- `test_linux_selection_is_unchanged` — 目的: Linux で選ぶ配布物と「更新あり」が、Mac 用の有無で変わらないこと。
+- `test_models_page_installs_only_what_this_host_runs` — 目的: Models 画面の「Metal を導入」が Mac で受け付けられ、ほかの OS 用は Job を作る前に断ること。Linux で受ける種類は今と同じこと。
+
 ### backend/tests/test_llama_reload_cost.py
 
 目的: 目的: llama を正常に止めた後の次の起動を「温かい」ものとして記録し、載せ替えのコスト見積もりを正すこと。 評価: 正常な停止の後、次のロードが warm と記録される。 対象: feature:ai-resources, feature:models, file:backend/app/models_mgmt/resource_provider.py
@@ -3815,6 +3864,8 @@
 - `test_delete_instance_keeps_selection_when_other_model_removed` — 使っていないモデルを消しただけで既定チャット先が変わらない。
 - `test_new_spec_types_are_accepted` — b10793 で dflash / dspark / eagle3 と ngram 各方式が増えた。
 - `test_draft_model_is_passed_for_types_that_need_one`
+- `test_dflash2_needs_its_draft_model` — Muse Glimmer 1.5 の先読み（b13489 以降）。ドラフトGGUFを渡し、無ければ起動の前に断る。
+- `test_thinking_strength_reaches_models_that_cannot_turn_it_off` — 目的: 思考を切れないモデル（Muse Glimmer 1.5）でも、画面の思考の設定が効くこと。
 - `test_the_draft_max_you_set_is_the_one_that_runs` — 画面で変えた先読み上限が、そのまま起動引数になる。
 - `test_the_other_backend_keeps_its_own_draft_max` — backend を切り替えると、その backend の値が見える。
 - `test_draft_ngl_auto_is_left_to_the_binary`
@@ -4040,6 +4091,134 @@
 - `test_custom_log_file_is_contained_redacted_streamed_and_deleted`
 - `test_journal_source_uses_registered_unit_and_cannot_be_deleted`
 - `test_journal_reader_uses_fixed_argv_and_redacts`
+
+### backend/tests/test_mac_sandbox.py
+
+目的: Mac の箱と一時の実行（app/platforms の seatbelt・mac_supervisor・mac_tool）。 目的: Linux の systemd-run・podman と同じ指定で、Mac でも同じ守り（書ける場所・読めない場所・通信・時間・子の片付け）になること。 根拠: 2026-12-22、Mac で OpenCode・Nexarch・Project Lab が動かなかった（systemd と podman が無い）。守りを省いて動かすのではなく、 sandbox-exec で同じ守りを作った。 対象: 外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。 評価: 本物の sandbox-exec を macOS でだけ動かす。Linux では、渡す引数と窓口の答えが今までと変わらないことを確かめる。
+
+- `test_a_box_only_touches_what_it_was_given` — 箱: 許した所に書け、外へ書けず、秘密もリンク越しに読めず、許した port だけへつながる。
+- `test_a_read_only_place_inside_a_writable_one_stays_read_only` — 書ける場所の中の「読むだけ」は、フォルダの名前を変えても外せない。
+- `test_nothing_is_left_running_after_a_box` — 親から離れた子も、箱が終わったら残らない。
+- `test_a_pod_gives_its_boxes_private_dev_ports` — 関所つきの pod: 中継の port と、箱に割り当てた開発用の port だけへつながる。`/tmp` は専用の場所になる。
+- `test_a_unit_keeps_the_same_protection` — 一時の実行（Project Lab）: 書けるのは ReadWritePaths だけで、InaccessiblePaths は読めない。
+- `test_a_unit_stops_at_its_time_limit`
+- `test_a_unit_started_from_a_thread_that_blocks_signals_can_be_stopped` — 本体は合図を止めて待つ。それを引き継ぐと、停止の合図が届かず止められなかった（2026-12-23）。
+- `test_unknown_requests_are_refused_instead_of_ignored` — 守りの指定を読み飛ばすと、守っているつもりで守れない。知らない指定では動かさない。
+- `test_a_path_cannot_add_rules_to_the_profile`
+- `test_linux_answers_are_unchanged` — Linux の窓口: 道具は PATH から探し、足した口は何も変えない。
+- `test_linux_boxes_get_the_same_arguments` — Linux の箱の引数に、Mac のための port の公開が混ざらない。
+- `test_other_spellings_of_a_hidden_place_stay_hidden` — 隠す場所を別の書き方（大文字小文字・/System/Volumes/Data・/.vol）で指しても、指定の側が別の書き方でも読めない。
+- `test_the_box_guard_knows_other_spellings_of_secret_places` — `~/.SSH` は、大文字と小文字を区別しない OS（macOS）では `~/.ssh` と同じ場所なので断る。区別する Linux では今までどおり。
+- `test_the_terminal_can_see_and_interrupt_its_foreground_command` — 端末の作業場所の表示と、前面のコマンドだけを止める合図が、/proc の無い OS でも効く。
+- `test_three_dimensional_models_are_served_with_their_type` — Mac の Python は .glb を知らず、Project Lab の 3D が「ただのデータ」として渡っていた。
+- `test_the_lean_check_runs_in_a_box_without_network` — Lean の検証（AI が書いた証明を動かす）は、作業フォルダの外へ書けず、通信もできない箱の中で動く。偽の lean で囲いだけを見る。
+- `test_without_a_box_the_mac_refuses_instead_of_running_unguarded` — 箱が使えないとき、Mac は囲いなしへ逃がさず理由を出す。Linux は今までどおり（どちらも OS の答えだけで決まる）。
+
+### backend/tests/test_macos_ai.py
+
+目的: Mac の AI Assistant・ナレッジ・音声・スキルが、Linux の道具が無くても動くこと（Linux の動きは変えないこと）。 目的: (1) SearXNG を入れていない Mac で、Web の検索が 0 件にならないこと。Linux と、入れてある Mac では、検索の語を別の会社へ送らず失敗を出すこと (2) この Mac の Splash だけがあるとき、外へ出さない決まりの処理（特許・ナレッジ・スキルの検査）が使えること (3) ナレッジの保存先の守り（通信先のディスクに DB を置かない・動いている間に DB を移さない）が Mac でも効くこと (4) ffmpeg が無くても、音声を認識の形へ変えられること (5) 翻訳キューで Splash を選べること (6) 機械の種類・モデルが載るかの判断が Mac の作りに合うこと 根拠: 2026-12-23 の Mac の機能検証（利用者「結構な機能が動かない」）。どれも画面では使えるように見えて、失敗か空の結果になっていた。 対象: feature:chat, feature:knowledge, feature:models, file:backend/app/workflows/research_tools.py, file:backend/app/models_mgmt/ai_gateway.py, file:backend/app/workflows/searxng.py, file:backend/app/knowledge/doc_translate.py, file:backend/app/addon_runtime/ai.py, file:backend/app/knowledge/storage.py, file:backend/app/knowledge/storage_cli.py, file:backend/app/companion/talk.py, file:backend/app/workflows/asr.py, file:backend/app/models_mgmt/model_fit.py, file:backend/app/skills/scan/llm.py 評価: OS の口（platforms）と通信を差し替えて、Mac の道と Linux の道の両方を見る。音の変換だけは Mac で本物を動かす。
+
+- `test_web_search_works_without_searxng` — 目的: 既定の検索（SearXNG）のままでも結果が出ること。根拠: Mac では 0 件のまま回答していた。対象: engine_search。評価: 1 件返り、2 ページ目は同じ結果を繰り返さない。
+- `test_a_real_searxng_failure_is_still_reported` — 目的: Linux・入れてある SearXNG の故障・登録を確かめられないとき・接続先やエンジンの指定・画像の検索で、検索の語を黙って別の会社へ送らないこと。
+- `test_searxng_without_a_port_still_counts_as_installed` — 目的: port の欄が空の SearXNG も「入れてある」とみなすこと。根拠: port の有無で見ていて、登録があるのに DuckDuckGo へ替わっていた。
+- `test_a_robot_check_is_a_failure_only_after_the_switch` — 目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
+- `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
+- `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
+- `test_translation_queue_can_use_the_splash_of_this_mac` — 目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
+- `test_local_only_work_can_use_the_splash_of_this_mac` — 目的: 外へ出さない処理が Splash で動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
+- `test_skill_reader_uses_a_loaded_splash` — 目的: スキルの検査（LLM の読み取り）が、載っている Splash を使うこと。根拠: Mac では「載るのを待っています」のまま終わらなかった。
+- `test_network_disks_are_recognised_on_a_mac` — 目的: SQLite を通信先のディスク（SMB など）に置かせない守りが Mac でも効くこと。根拠: /proc が無く、種別がいつも空だった。
+- `test_the_real_mount_does_not_depend_on_the_spelling` — 目的: 場所の書き方が違っても、同じディスクと答えること。根拠: Mac のディスクは大文字小文字を区別しない。
+- `test_moving_the_database_is_refused_while_the_app_runs` — 目的: 動いている間に DB を移さない守りが Mac でも効くこと。根拠: systemctl が無く、いつも「止まっている」と見ていた。
+- `test_an_unreadable_service_is_not_called_stopped` — 目的: launchctl が答えないとき、「止まっている」と言い切らないこと。根拠: 動いている本体の DB を移すと壊れる。
+- `test_stopping_an_unreadable_service_is_not_a_success` — 目的: 動いているかを読めないとき、「止めました」と答えないこと。根拠: 読めないときの running は False なので、止める操作がすぐ成功になっていた。
+- `test_model_fit_counts_shared_memory_once` — 目的: GPU と RAM が同じメモリの Mac で、同じ量を 2 回数えて「載る」と言わないこと。根拠: Mac の目録は全部「不明」だった。
+- `test_this_machine_is_listed_with_its_own_kind` — 目的: 機械の一覧で、この Mac が Linux と出ないこと。根拠: 種類が固定の文字だった。対象: node_kind。評価: Mac は mac、Linux は linux。
+- `test_linux_has_no_substitute_for_ffmpeg` — 目的: Linux では ffmpeg だけを使い、画面にも WAV で送らせないこと。根拠: 本番の命令は変えない。対象: wav_argv・asr.status。評価: Linux は None と False。
+- `test_sound_is_converted_without_ffmpeg` — 目的: 読み上げの音を、時計が鳴らせる形へ変えられること。根拠: Mac では「ffmpeg がありません」で止まっていた。対象: talk._pcm_without_ffmpeg。
+
+### backend/tests/test_macos_documents.py
+
+目的: Mac で PDF の取り込みと文字の読み取り（OCR）が、追加の導入なしで動くこと。 目的: poppler・tesseract の無い Mac でも、AONEXIS が使う呼び方のまま PDF の文字・ページの絵・埋め込みの絵・OCR が得られること。 根拠: 2026-12-23 の Mac の機能検証。PDF の登録が「pdfinfo がありません（sudo apt install …）」で必ず失敗していた。 対象: file:backend/app/platforms/macos_documents.py, file:backend/app/platforms/macos_tools/run, file:backend/app/platforms/macos.py 評価: 試験の中で作った PDF を、本番と同じ名前の道具として別プロセスで呼ぶ。Vision を使う OCR は Mac でだけ流す。 Homebrew の本物があればそちらが先に見つかること、Linux の PATH が変わらないことも見る。
+
+- `test_every_name_is_an_executable_entry` — 目的: 5 つの道具の名前で呼べること。根拠: 名前はリンクなので、写し方しだいで実行の印が落ちる。対象: macos_tools。評価: 全部を実行できる。
+- `test_pages_and_pictures_come_out_in_the_names_the_app_reads` — 目的: ページ数・ページの絵・埋め込みの絵が、AONEXIS の読む名前と形で出ること。根拠: 出力の名前が違うと取り込みは 0 件になる。
+- `test_a_broken_pdf_is_an_error_not_an_empty_result` — 目的: 読めない PDF を「文字なし」と取り違えないこと。根拠: 空の結果は、成功として登録されてしまう。対象: pdfinfo・pdftotext。評価: 終了コードが 0 でない。
+- `test_one_broken_page_does_not_lose_the_others` — 目的: 壊れたページが 1 つあっても、ほかのページの文字と絵が残ること。根拠: 取り込みは 50 ページずつ読むので、1 ページの失敗で 50 ページぶんが黙って空になっていた。
+- `test_one_broken_picture_does_not_lose_the_others` — 目的: 壊れた絵が 1 つあっても、ほかの絵が残ること。根拠: 1 枚の失敗で、その後ろの絵が全部無くなっていた。
+- `test_layout_keeps_columns_and_plain_text_follows_the_reading_order` — 目的: 2 段組みの左右が 1 行につながらず、表の升も同じ桁にそろうこと。根拠: 位置を見ずに出していて、段の間の空きが消えていた。
+- `test_a_turned_table_reads_like_an_upright_one` — 目的: 横向きの表・逆さのページでも、値が行ごとに分かれること。根拠: 隣の行の値がくっつき、12.5 と 4567 が 1 つの数に見えていた。
+- `test_a_sideways_note_does_not_mix_into_the_lines` — 目的: 余白の横向きの文字（受付の印など）が、本文の行に 1 字ずつ混ざらないこと。根拠: 行の頭に別の字や数字が付くと、値が変わって読める。
+- `test_a_column_of_thin_letters_stays_straight` — 目的: I・l・1 のような細い文字だけの列が、行ごとに右へずれないこと。根拠: 前の行の細い文字の終わりより右から始めていて、階段状になっていた。
+- `test_a_page_without_a_size_is_skipped` — 目的: 大きさの無いページ（切り抜きの枠が紙の外）があっても、後ろのページの絵が出ること。根拠: 0 で割って、そこで止まっていた。
+- `test_vertical_text_is_not_cut_into_rows` — 目的: 縦書きの文が、横の行に切り直されないこと。根拠: 位置で行を組むと、隣の列の文字が 1 行に並ぶ。対象: pdftotext -layout。評価: 列ごとに続いた文字で出る。
+- `test_text_goes_to_the_file_that_was_asked_for` — 目的: 出力先を渡されたのに、作らずに成功しないこと。根拠: 標準出力へ書いて成功を返していた。対象: pdftotext。評価: ファイルができ、書けない場所なら失敗。
+- `test_a_huge_page_is_drawn_smaller` — 目的: 大判のページで、メモリを使い切らないこと。根拠: 4000pt 四方を 200dpi で描くと 1.4GB 使った。
+- `test_stopping_the_tool_stops_the_reading` — 目的: 時間切れで止めたとき、読み取り（osascript）だけが残って動き続けないこと。根拠: 呼ぶ側が止めるのは自分が起動した 1 つだけ。
+- `test_ocr_reads_text_and_reports_positions` — 目的: 絵の中の文字と位置が取れること。根拠: 図の番号の検出は TSV の位置を使う。対象: tesseract の代わり。評価: 文字の一致と、絵の中に収まる枠。
+- `test_japanese_is_read_whatever_the_order_of_the_languages` — 目的: 言語を eng+jpn の順で渡しても、日本語が読めること。根拠: Vision は英語が先だと日本語を英字に読み違える。文書の読み取り（docextract）はこの順で呼ぶ。
+- `test_homebrew_wins_and_linux_is_untouched` — 目的: 本物があれば本物を使い、Linux では何も足さないこと。根拠: 本番は Linux で、apt の poppler・tesseract を使い続ける。
+
+### backend/tests/test_macos_ops.py
+
+目的: Mac の「管理と情報」（System・Files・Apps・電源・診断）の、OS で違うところ。 目的: Mac で、画面の数値が本当の値になり、押せるボタンが動き、秘密の場所が別の書き方でも読めないこと。Linux の命令が変わらないこと。 根拠: 2026-12-22 利用者「一通り Mac で機能検証を行い、Linux で動くようにしたまま Mac でも動くようにして」。実機で、CPU がほぼ 0%・ディスクが 4%・ 圧縮と展開が 403・~/.SSH/id が読める・許可コマンドと再読み込みと電源の予約が必ず失敗する、を確かめた。 対象: feature:system, file:backend/app/platforms, file:backend/app/files, file:backend/app/power 評価: OS の答えを偽物に替えて判断を確かめる。書き込みの禁止・排他の改名・launchd の予約は、macOS でだけ本物を一時フォルダで動かす。 この Mac の電源・画面は動かさない（conftest が命令を断る）。
+
+- `test_disk_health_comes_from_the_physical_disk`
+- `test_only_useful_disks_and_networks_are_listed`
+- `test_disk_usage_counts_the_whole_container`
+- `test_cpu_is_always_sampled_on_the_same_thread` — psutil は thread ごとに前回の値を持つ。別の thread で取ると、差が無く 0.0 になる。
+- `test_closing_waits_for_the_running_sample` — 目的: 本体を閉じた後に、計測が動き続けないこと。
+- `test_secret_places_are_refused_in_any_spelling`
+- `test_startup_places_are_read_only`
+- `test_rename_never_overwrites`
+- `test_changing_only_the_case_of_a_name`
+- `test_a_hard_link_is_another_file_when_renaming` — 同じ中身を指す別の名前へ変えると、OS は何もせず成功と答える（変わっていないのに、変えたと出る）。
+- `test_a_folder_is_not_put_inside_itself_by_another_spelling` — 「…/Foo」を「…/foo」へ移すと、自分の中へ写してから元を消すので、中身が全部消えていた。
+- `test_linux_still_tells_the_two_spellings_apart`
+- `test_other_entrances_to_the_same_files_are_refused_everywhere` — realpath でも元の書き方に戻らない入口。通すと、~/.ssh などを断る決まりをすり抜ける。
+- `test_commander_refuses_secrets_in_any_spelling` — Files だけでなく、作業フォルダ・資料・モデルの選択でも、別の書き方で秘密の場所と data に入れないこと。
+- `test_health_command_cannot_write_and_is_stopped_in_time`
+- `test_health_command_leaves_no_detached_child` — start_new_session の子は、命令と別の組になるので、組をまとめて止めても残っていた。
+- `test_many_short_commands_are_not_counted_as_too_many` — 終わった子を数え続けると、短い命令を順に呼ぶだけの確認が、使いすぎとして止まる。
+- `test_platforms_load_where_memory_limits_do_not_exist` — Windows には resource が無い。子の中（fork の後）で初めて読み込むのも避ける。
+- `test_power_uses_the_ordinary_menu_actions`
+- `test_reload_is_refused_when_nothing_would_restart_us`
+- `test_schedule_is_rounded_up_and_not_run_when_late`
+- `test_timer_fires_once_at_the_chosen_minute_and_can_be_cancelled` — 本物の launchd に、ファイルを作るだけの予約を置く。先の予約は消せば残らない。
+- `test_screen_can_be_switched_without_a_desktop_manager`
+- `test_server_mode_is_not_offered`
+- `test_remote_desktop_switch_only_saves`
+- `test_processes_are_grouped_by_the_agent_that_started_them`
+- `test_load_history_reads_processes_without_proc`
+- `test_restart_history_without_a_journal`
+- `test_browser_is_found_outside_the_path`
+- `test_processes_are_found_by_their_arguments`
+- `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
+- `test_robots_worker_does_not_fail_on_the_limit`
+
+### backend/tests/test_macos_self_update.py
+
+目的: Mac（launchd）での本体の更新・前の版へ戻す。 目的: 画面の「本体を更新」が Mac でも最後まで進み、どこで失敗しても元の版の本体が動いている状態で終わること。別の名前の本体には触れないこと。 根拠: 2026-12-22、Mac では更新の確認だけができて適用が始まらなかった（systemctl・systemd-run・.venv を直に呼んでいた）。 対象: feature:self-update, file:backend/app/platforms/launchd_web.py, file:deploy/macos/install.sh, file:deploy/macos/run-web.sh, file:scripts/backup.sh 評価: launchctl は偽物（登録と pid を覚えるだけ）で、残った登録・pid・git の位置・状態の記録を見る。本物の launchd での通しは実機で別に確かめる。
+
+- `test_restart_waits_for_the_next_process_and_touches_only_its_own_service`
+- `test_a_process_that_ignores_the_signal_is_forced_to_stop`
+- `test_restart_reports_why_it_failed`
+- `test_the_update_runs_as_a_separate_one_shot_job`
+- `test_a_running_update_is_not_replaced`
+- `test_a_full_disk_is_reported_instead_of_staying_scheduled` — 仕事のファイルを書けないとき、「開始待ち」のまま固まらず、理由を出して失敗で終わること。
+- `test_an_update_that_vanished_becomes_a_failure_once` — ログアウト・再起動・kill で仕事が消えたら、どこから読んでも失敗になり、履歴に 1 件だけ残り、次の操作を断らないこと。
+- `test_an_update_is_not_failed_by_mistake` — 仕事自身や画面が、生きている更新・終わった更新を失敗に書き換えないこと。
+- `test_every_failure_ends_on_the_old_version_with_the_app_running`
+- `test_the_screen_says_why_it_cannot_update` — 版の表示は残し、更新の釦は押せず、始める口も断る。
+- `test_a_version_without_the_mac_updater_is_refused_before_anything_starts`
+- `test_git_is_not_called_without_the_developer_tools` — 道具が無いときに /usr/bin/git を呼ぶと、サーバの画面に取得の窓が出る。
+- `test_preparing_updates_only_what_changed_and_never_touches_launchd`
+- `test_going_back_after_a_failed_build_needs_no_rebuild` — 新しい版のビルドが失敗したあと、前の版のソースへ戻せば、前の画面がそのまま使える（回線が切れていても戻れる）。
+- `test_going_back_offline_after_the_new_screen_was_built` — 新しい版の画面まで作ったあとで失敗し、通信も切れているとき、控えた画面と取得済みの部品で前の版へ戻れること。控えは 1 つより増えない。
+- `test_a_broken_app_build_does_not_stop_the_update`
+- `test_preparing_refuses_a_place_that_is_not_installed`
+- `test_the_launcher_hands_over_the_service_name_and_the_place`
+- `test_the_backup_reads_the_installed_place_and_can_be_restored` — venv と設定がソースの外にある導入でも作れ、復元の検査に通ること（macOS の tar は ._ の付いた余分なファイルを入れ、検査で断られていた）。
 
 ### backend/tests/test_macos_service.py
 
@@ -4412,6 +4591,7 @@
 - `test_internal_generation_goes_through_gateway_for_node_only`
 - `test_api_toggle_validates_audits_and_lists`
 - `test_addon_ai_goes_to_hand_node_with_provenance_and_waits_503_when_gaming`
+- `test_work_inside_the_server_may_pass_a_request_without_state` — 目的: サーバーの中の仕事（Job）が渡す代わりの request でも、手元のノードへ流せること。根拠: 2026-12-23、特許の調査とナレッジの要点が Mac で
 - `test_addon_can_name_a_model_only_a_hand_node_has` — 目的: この PC に登録が無く、手元のノードだけが持つモデル（ゲーム PC の Radiance 版）を Add-on が alias で選べ、
 - `test_addon_cannot_name_a_model_of_a_non_hand_node`
 
@@ -4452,6 +4632,12 @@
 - `test_connection_cap_returns_503`
 - `test_import_sha256_and_invalidation`
 - `test_strata_root_is_the_single_exception_and_serves_done_markers`
+- `test_hidden_model_is_not_served_under_another_spelling` — 目的: 非公開・除外にしたものを、同じファイルが開く別の書き方で渡さない。公開のものは、本当の名前でそのまま渡す。
+- `test_links_are_judged_by_the_real_name_of_their_target` — 目的: 公開のフォルダの中のリンクが、別の書き方で非公開のフォルダを指しても渡さない。
+- `test_listing_does_not_name_private_files_through_links` — 目的: 公開のフォルダの中のリンクから、非公開のフォルダや venv にある物の名前と大きさが一覧に出ない。
+- `test_settings_written_in_another_spelling_still_hide_on_a_folding_os` — 目的: 設定の書き方がフォルダの本当の名前と違っても、区別しない OS では非公開が効く。区別する OS（Linux）の当たり方は変えない。
+- `test_a_folder_that_cannot_be_listed_still_serves_by_exact_name_on_linux` — 目的: Linux で今まで配れていたもの（名前は並べられないが開けるフォルダ）が、配れなくならない。
+- `test_roots_refuse_the_os_private_places_and_other_spellings` — 目的: OS が守る場所（Mac の ~/Library など）と、守る場所の別の書き方を、共有の根にできない。
 
 ### backend/tests/test_model_successors.py
 
@@ -5755,6 +5941,7 @@
 - `test_mac_adds_existing_homebrew_dirs_after_the_system_ones`
 - `test_linux_and_unknown_hosts_leave_path_alone`
 - `test_install_hint_matches_the_os`
+- `test_the_installed_node_is_used_when_homebrew_has_none` — 目的: Homebrew の Node.js が無い Mac でも、OpenCode や AI の CLI を導入できること。
 
 ### backend/tests/test_platforms.py
 
@@ -6764,6 +6951,16 @@
 - `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
 - `test_knowledge_entrances_must_call_access_gate_by_syntax_not_by_word` — 目的: 知識の入口が資料の関所（access_gate）を **呼んでいる**ことを構文木で確かめる。コメント・文字列に語があるだけでは合格にしない。
 
+### backend/tests/test_route_map_macos.py
+
+目的: Mac のルートマップ（backend/app/route_map_macos.py）が、地図・コード・証拠の記録と食い違わないこと。 目的: 線を足したのに Mac での形を書き忘れる・置き換えの持ち主が消える・通っていない線を「通る」と出す、を止める。 根拠: 2026-12-23 利用者「MAC 用のルートマップも作って適切な動作を評価確認して」。 対象: app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。
+
+- `test_every_route_is_classified_for_macos` — 目的: 地図の全部の線に Mac での形があり、1 本でも欠けたら気づける。
+- `test_verify_covers_macos_and_catches_a_lost_marker` — 目的: 置き換えの持ち主のファイル・目印が消えたら、route-verify が不合格にする。
+- `test_evidence_never_claims_more_than_was_seen` — 目的: 通っていない線を「通る」と出さない。
+- `test_api_gives_macos_beside_the_unchanged_linux_map` — 目的: 画面が Linux と Mac を切り替えられ、Linux の地図の形は変わらない。
+- `test_macos_document_matches_the_data` — 目的: docs/ROUTE-MAP-MACOS.md が、データと証拠の記録のとおりである。
+
 ### backend/tests/test_route_order.py
 
 目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、/models/{model:path}/load （Ollama の何でも受ける口。同日に Ollama ごと撤去した）に取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
@@ -7495,6 +7692,10 @@
 - `test_check_failure_is_reported_not_raised`
 - `test_auto_update_waits_while_busy_and_starts_when_idle`
 - `test_api_check_view_and_run`
+- `test_mac_does_not_offer_updates_that_must_fail` — 目的: Mac で、評価に要るもの（ffmpeg・聞き比べの相手）や Mac 用の配布物が無い更新を「新しい版あり」にしないこと。
+- `test_wheel_size_is_for_this_host` — 目的: 更新の前に示す大きさと「Mac 用があるか」が、この OS の wheel で決まること。評価: Linux は x86-64、Mac は arm64 だけを見る。
+- `test_mac_does_not_swap_to_a_new_generation_it_cannot_compare` — 目的: Mac で聞き比べができない「新しい世代」（別のリポジトリ）を自動で入れず、印と理由だけを残すこと。
+- `test_held_generation_is_not_downloaded_by_the_daily_run` — 目的: 理由で止めた新しい世代を、毎日の自動更新が取りに行かず、失敗の通知も出さないこと。評価: 入れ替えが呼ばれず、結果が空。
 
 ### backend/tests/test_speech_venv_locks.py
 
@@ -7650,6 +7851,7 @@
 - `test_snapshot_taken_across_a_finished_swap_is_not_used_to_admit` — snapshot を取っている間に載せ替えが終わったら、その古い snapshot（A が載っている）で A を通さない。
 - `test_prefetch_only_with_enough_memory_and_failures_are_ignored` — 先読みはメモリが足りないときにしない・失敗しても載せ替えは続く。GGUF の分割も全部読む。
 - `test_run_prefetch_skips_unreadable_files` — 読めないファイル・fadvise の失敗は無視して残りを続ける。
+- `test_missing_fadvise_is_reported_as_not_prefetched_and_the_swap_goes_on` — 目的: 先読みの仕組みが無い OS（Mac）で、載せ替えを止めず、「先読みした」とも言わない。
 - `test_auxiliary_and_unknown_models_are_not_scheduled` — 補助のモデル（embedding）と設定に無いモデルは対象外。載せ替え中でも待たず、実行中に数えない。
 - `test_status_reports_queue_next_and_recent_swaps` — swap-queue の中身: モデルごとの待ち数・最古の待ち秒・載っているモデル・次の予定と理由・最近の載せ替え。
 - `test_failopen_when_the_scheduler_itself_breaks` — 調停役の不具合で要求を止めない。snapshot が壊れたら、待たせず通す。
@@ -7745,6 +7947,15 @@
 - `test_schedule_unit_contains_only_worker_reference_and_absolute_utc_time`
 - `test_worker_python_keeps_virtualenv_entrypoint_symlink`
 - `test_detached_run_unit_is_pointed_at_the_servers_own_config` — 目的: 一時 unit の worker が、起こした server と同じ設定（data・DB）を開くこと。
+- `test_a_run_whose_folder_is_gone_ends_as_failed` — 目的: 受け付けてから動くまでに作業場所が消えても、実行が「実行中」のまま残らないこと。
+
+### backend/tests/test_terminal_automation_clock.py
+
+目的: 端末の予約の時計（app/terminals/automation_clock）。 目的: 決まった時刻の指示書（.timer）が無い OS（macOS）でも、端末の予約が時刻どおりに 1 回だけ動くこと。 根拠: 2026-12-22、Mac では systemd の timer を登録できず、予約を作れなかった。 対象: 時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。 評価: 実行の開始は記録だけに置き換え、データベースの予約を本物の時計の処理へ通す。
+
+- `test_only_due_and_enabled_schedules_run`
+- `test_schedules_missed_while_stopped_follow_their_setting` — 本体が止まっていた間に過ぎた予約: run_if_missed なら今動かし、そうでなければ「逃した」と記録して次の回へ進む。
+- `test_the_detached_run_keeps_the_linux_command` — Linux の argv の先頭は今までどおり名前のまま。timer の無い OS だけ、同じ指定を読む道具へ渡す。
 
 ### backend/tests/test_terminal_run.py
 
@@ -8132,6 +8343,7 @@
 - `test_crawl_budget_limits_persist_across_resume`
 - `test_crawl_runner_is_single_per_crawl`
 - `test_crawl_api_start_list_pages_cancel` — API は認証・権限つき。始める入口は同一 origin の http(s) だけ。Job は作らず（実行は上の試験）に入口の検査だけを見る。
+- `test_crawl_api_really_creates_the_job` — 目的: 「巡回を始める」「再開」で Job が本当に作られること。
 
 ### backend/tests/test_web_data_api.py
 
@@ -8243,6 +8455,7 @@
 - `test_stopped_strata_is_started_through_local_llm`
 - `test_runtime_that_fails_to_start_raises_startup_error`
 - `test_ai_utility_node_starts_stopped_runtime_before_calling`
+- `test_llm_nodes_send_the_gateway_key_only_to_our_own_gateway` — 目的: 推論ノードのモデルを Workflow の LLM ノードで使え、そのための鍵が、ほかの宛先へ漏れない。
 
 ### backend/tests/test_workflow_node_catalog.py
 
@@ -9692,7 +9905,7 @@
 
 ### frontend/e2e/route-map.spec.ts
 
-目的: 目的: ルートマップの画面（GET /api/v1/route-map の実データ）が、 - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ） - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること - 「鍵の関所」: 鍵は 1 つ・関所 5 つ・断る先の要約が出て、図は線ごとの鍵の印を省き、断る棒とローカルへの道を残すこと（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」） - 「機能」への切り替え: 機能の一覧・検索・詳細（ファイルは押して開く）が出て、どの API・画面も機能に属していること（機能マップ。2026-11-29 利用者） - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
+目的: 目的: ルートマップの画面（GET /api/v1/route-map の実データ）が、 - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ） - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること - 「鍵の関所」: 鍵は 1 つ・関所 5 つ・断る先の要約が出て、図は線ごとの鍵の印を省き、断る棒とローカルへの道を残すこと（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」） - 「機能」への切り替え: 機能の一覧・検索・詳細（ファイルは押して開く）が出て、どの API・画面も機能に属していること（機能マップ。2026-11-29 利用者） - Mac への切り替え: 要約（分類・証拠の段階）が出て、分類の一覧と線の詳細に「Mac での形」が出ること（2026-12-23 利用者「MAC 用のルートマップも作って」） - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
 
 - route map (${width}px, ${scheme})
 
@@ -10161,14 +10374,16 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 738・試験 6459・目的の未記入 3（ラベル無しの従来の説明 204・対象を書いていない 442）
-- 対象が消えた試験（統廃合の候補）: 62 件
+- 試験ファイル 748・試験 6622・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 対象が消えた試験（統廃合の候補）: 113 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -10182,12 +10397,49 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
+  - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs・/models/llama/switch`（ファイルが無い）
+  - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `searxng.registered。評価: 登録の前は False、port の無い登録の後は True。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `require_local_target。評価: 自分のゲートウェイ＋手元のノードのモデルだけ通る。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `pick_loaded_model。評価: 載っていれば名前、止まっていれば NoModelLoaded。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `storage.filesystem・mount_of。評価: OS の答え（書き方によらない）をそのまま使い、まだ無い場所は親で聞く。FUSE も通信先とみなす。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `MacPlatform.mount_of。評価: 本物の一時フォルダで、大文字にした書き方・リンク越しでも同じ答え。無い場所は None。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態、常駐の口が無い OS は systemctl の答え。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service。評価: 登録が無い（113）は止まっている、それ以外の失敗は分からない。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `judge_by_size・judge_by_total・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdfinfo・pdftoppm・pdfimages。評価: 2 ページ、長辺の指定どおりの大きさ、2 枚の絵。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdftotext・pdftoppm。評価: 3 ページのうち 2 ページ目だけ空で、改ページの数はページ数のまま。読めるページが無ければ失敗。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdfimages。評価: 3 枚のうち 2 枚目だけ無く、番号はずれない。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdftotext（-layout・なし）。評価: PDF の中の順がばらばら・右の段が半行ずれていても、右の段は同じ桁から始まり、-layout なしでは左の段が全部先に出る。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdftotext（-layout・なし）。評価: /Rotate 90・180・270 と、ページの指定なしで中身だけ横向きの表が、正立の表と同じ文字になる。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `文字の向きごとの分け方。評価: 本文の行はそのままで、横向きの文字は後ろに 1 行で出る。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `columns_kept。評価: どの行でも、その列と右の列が同じ桁から始まる。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdftoppm。評価: 3 ページのうち 2 ページ目だけ無い。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `pdftoppm の画素数の上限。評価: 5000 万画素以下になり、縦横の比は変わらない。普通の紙は指定の細かさのまま。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: 起動したプロセスそのものが osascript になり、止めれば残らない。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
+  - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `_walk・_walk_file。評価: どちらのリンクも出ず、同じフォルダの中のリンクと、公開のフォルダへのリンクは今までどおり出る。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `name_matches・_hidden_after。評価: folds_case の入切で当たり方が分かれ、公開へ戻すと、違う書き方の設定も外れる。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `_on_disk。評価: 区別する OS では 200 のまま。区別しない OS では本当の名前が分からないので渡さない。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `validate_root。評価: 家の Library・Files の秘密の場所・その親・違う大文字小文字の家と .ssh を断り、普通の置き場は通す。`（ファイルが無い）
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -10206,6 +10458,13 @@
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
+  - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `LINES・validate。評価: 今は問題なし。1 本を抜く・地図に無い id を足すと、その id が問題に出る。`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `check_macos。評価: 今は既知のもの以外に不合格が無い。目印を実在しない文字にすると、その線が不合格になる。`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `evidence。評価: 記録が無ければ「読んだだけ」。試験が 1 件でも落ちる・全部飛ばされた・一部しか流していないなら「試験が通った」にしない。 断ることだけを見た線は段階を上げない。動かして落ちた線は、試験が通っていても「通らない」。`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `route_map_api.build。評価: routes は地図の線だけ。macos.lines は全部の線（Mac だけの線を含む）を持つ。`（ファイルが無い）
+  - `backend/tests/test_route_map_macos.py`: `render と文書。評価: 一字一句同じ。利用者の家のフォルダの名前が入っていない（公開のリポジトリ）。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -10213,6 +10472,11 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
+  - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
+  - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
+  - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
+  - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10241,32 +10505,32 @@
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
-| `features-registry` | 10 | 24 |
-| `files` | 2 | 5 |
+| `features-registry` | 11 | 25 |
+| `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 25 | 68 |
+| `knowledge` | 26 | 68 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 21 | 122 |
-| `news` | 2 | 33 |
-| `nexarch` | 7 | 44 |
-| `opencode` | 3 | 34 |
+| `models` | 22 | 123 |
+| `news` | 2 | 34 |
+| `nexarch` | 7 | 45 |
+| `opencode` | 3 | 33 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 2 |
+| `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 6 | 110 |
+| `self-update` | 7 | 112 |
 | `settings` | 2 | 20 |
 | `shell` | 3 | 1 |
-| `skills` | 1 | 9 |
+| `skills` | 1 | 8 |
 | `speech` | 1 | 9 |
-| `system` | 4 | 13 |
-| `terminal` | 9 | 10 |
-| `web-egress` | 0 | 11 |
-| `workflows` | 35 | 66 |
+| `system` | 5 | 13 |
+| `terminal` | 9 | 11 |
+| `web-egress` | 0 | 10 |
+| `workflows` | 35 | 67 |
 
 試験の無い機能: `memory`
 
