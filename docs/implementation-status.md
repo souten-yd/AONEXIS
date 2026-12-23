@@ -7,6 +7,11 @@
 - スキップせず直した: Unix ソケットの名前が長すぎる試験（`conftest.py` の `socket_dir`）、/proc で生死を見る試験（psutil）、古い Python に当たる deck.sh の試験、読んでいる口を閉じて macOS で固まる `test_companion_usb`、本番の venv を借りると落ちる孤児の試験。
 - 機械が混むとたまに落ちる 2 件も直した: `test_opencode_chat_server`（偽の接続が 1 秒後に過去の出来事を流し直していた。わざと遅くして再現し、直した後に通ることを確認）、`test_model_share`（決まった秒数でなく、条件がそろうまで待つ）。
 - 両 OS で落ちていた `test_material_kinds`・`test_ocw_push` は、2026-12-20 の決まり（AI に使わせない資料も人の画面には出す）に合わせた。手元の LLM とクラウドへ出さないことは引き続き確かめる。`noesis_tools.doc_visible` の古い説明も直した。
+## 2026-12-23 [共通] 非公開の Add-on は、所有者の GitHub アカウントが gh にいるときだけ導入できる（feat/private-addon-catalog）
+- 利用者「プライベートなので、所有権を持つアカウントが gh に登録されていなければ、アドオンの導入ボタンさえ出ないように」。
+- 公開のこのリポジトリに名前を書かず、所有者の非公開リポジトリのうちトピック `aonexis-addon` を付けたものから目録を読む（`features/private_catalog.py`）。ログインが無い・別のアカウント・通信の失敗では、一覧にも導入の口にも出ない。
+- 取得した物の署名・降格の拒否・展開の検査は公開の Add-on と同じ。導入済みは、ログインが無くなっても無効化と削除のために一覧に残る（更新はログインが要る）。設計は `docs/design-release-bundle-features.md`。
+- 検証: `tests/test_private_addon_catalog.py`。本物の GitHub で、隔離した置き場へ発見（1.2 秒）→ Release の情報 → 署名の照合 → 取得 → 展開 → 起動確認まで合格。所有者のいない gh の設定では一覧に出ないことを確認。本番の画面からの導入は未確認。Mac では release-bundle 自体が未対応なので、出ても導入はできない（従来どおり理由を表示）。
 
 ## 2026-12-23 [共通][Mac][Linux] Mac で全機能を検証し、動かなかった所を直す（feat/macos-support）
 - 利用者「一通り Mac で機能検証を行い、Linux で動くようにしたまま Mac でも動くようにして」「更新機能も使えるように」「Mac 用のルートマップも作って適切な動作を評価確認して」。OS の違いは `app/platforms` に集め、機能の側は OS を見分けない。
