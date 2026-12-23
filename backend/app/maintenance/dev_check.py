@@ -413,10 +413,10 @@ def render_report(results: list[Result]) -> tuple[str, bool]:
 # ---------------------------------------------------------------- git・実行（外の世界に触れる部分）
 
 def _git(*args: str, repo: Path = REPO, check: bool = True) -> str:
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, timeout=120, check=False)
     if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args[:2])} に失敗しました: {result.stderr.strip()[:300]}")
-    return result.stdout
+        raise RuntimeError(f"git {' '.join(args[:2])} に失敗しました: {result.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return result.stdout.decode("utf-8", "replace")             # 行の区切りは直さない
 
 
 def resolve_base(base: str = "", repo: Path = REPO) -> str:
@@ -451,7 +451,7 @@ def gather_diff(base: str, repo: Path = REPO) -> Diff:
     changed: list[str] = []
     added: list[str] = []
     deleted: list[str] = []
-    for line in _git("diff", "--name-status", "-M", base, repo=repo).splitlines():
+    for line in _git("diff", "--name-status", "-M", base, repo=repo).split("\n")[:-1]:
         fields = line.split("\t")
         status, path = fields[0][0], fields[-1]
         if status == "D":
@@ -460,14 +460,14 @@ def gather_diff(base: str, repo: Path = REPO) -> Diff:
             changed.append(path)
             if status in ("A", "C"):
                 added.append(path)
-    for path in _git("ls-files", "--others", "--exclude-standard", repo=repo).splitlines():
+    for path in _git("ls-files", "--others", "--exclude-standard", repo=repo).split("\n"):
         if path and path not in changed:
             changed.append(path)
             added.append(path)
     lines: dict[str, dict[int, str]] = {}
     current = ""
     number = 0
-    for raw in _git("diff", "-U0", "--no-color", "-M", base, repo=repo).splitlines():
+    for raw in _git("diff", "-U0", "--no-color", "-M", base, repo=repo).split("\n"):
         if raw.startswith("+++ "):
             current = raw[6:] if raw.startswith("+++ b/") else ""
         elif raw.startswith("@@") and current:

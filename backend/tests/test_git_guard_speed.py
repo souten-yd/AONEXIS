@@ -130,6 +130,88 @@ def test_a_submodule_added_with_the_index_time_kept_is_seen(space, repo, version
     _stopped(repo)
 
 
+def _embedded(repo: Path, name: str) -> None:
+    """危ない設定を持つリポジトリを、サブモジュールとして索引に入れる。"""
+    inner = repo / name
+    inner.mkdir()
+    git(inner, "init", "-q")
+    git(inner, "commit", "-q", "--allow-empty", "-m", "x")
+    git(inner, "config", "filter.x.smudge", "/tmp/x")
+    git(repo, "-c", "advice.addEmbeddedRepo=false", "add", name)
+
+
+@pytest.mark.parametrize("name", ["sharedindex", "SHAREDINDEX", "elsewhere"])
+def test_an_index_kept_in_two_files_is_never_remembered(space, repo, name):
+    """索引の中身が 2 つのファイルに分かれているときは、片方が変わっただけでも気づく。もう片方の名前の書き方には依らない。"""
+    _embedded(repo, "inner")
+    git(repo, "update-index", "--split-index")
+    shared = next((repo / ".git").glob("sharedindex.*"))
+    index = (repo / ".git" / "index").read_bytes()
+    assert git_guard.split_index(index, [repo / ".git"])
+    shared.rename(shared.with_name(name + shared.suffix))
+    assert git_guard.split_index(index, [repo / ".git"])
+    assert git_guard.split_index(b"", [repo / ".git"]) is (name != "elsewhere")
+    git_guard._GITLINKS.clear()
+    try:
+        git_guard.gitlinks(git_guard.find(repo))
+    except git_guard.UnsafeRepository:
+        pass                                    # 大文字と小文字を区別するディスクでは、git が読めない
+    assert not git_guard._GITLINKS.held
+
+
+def test_an_ordinary_index_is_remembered_even_with_the_word_link(space, repo):
+    for name in ("link", "x.link", "linked-file"):
+        (repo / name).write_text("x")
+    git(repo, "add", ".")
+    assert not git_guard.split_index((repo / ".git" / "index").read_bytes(), [repo / ".git"])
+
+
+def test_a_carriage_return_in_a_name_does_not_hide_the_settings(space, repo):
+    """名前に CR のある取り込み先とサブモジュールも、git と同じ場所を見る。"""
+    more = space / "root" / "mo\rre"
+    more.write_text("[filter \"x\"]\n\tsmudge = /tmp/x\n")
+    git(repo, "config", "include.path", str(more))
+    _stopped(repo)
+    git(repo, "config", "--unset", "include.path")
+    git_guard.command(repo, "status")
+    _embedded(repo, "in\rner")
+    assert git_guard.gitlinks(git_guard.find(repo)) == ("in\rner",)
+    _stopped(repo)
+
+
+def test_a_folder_name_with_a_carriage_return_is_found(space):
+    odd = space / "root" / "a\rb"
+    odd.mkdir()
+    git(odd, "init", "-q")
+    assert git_guard.find(odd).top == odd.resolve()
+    git(odd, "config", "filter.x.smudge", "/tmp/x")
+    _stopped(odd)
+
+
+def test_no_reader_of_git_changes_line_breaks():
+    """リポジトリの中の名前を判断に使う部品は、git の出力をバイトで受ける（text=True・splitlines は、名前の中の文字で行を分けてしまう）。"""
+    app = Path(git_guard.__file__).parents[1]
+    for name in ("security/git_guard.py", "workflows/git_node.py", "commander/team_git.py", "board/scope_guard.py", "gitrepos/service.py", "project_lab/team_view.py"):
+        text = (app / name).read_text(encoding="utf-8")
+        found = [line.strip() for line in text.splitlines() if "splitlines()" in line or "text=True" in line and "gh, " not in line
+                 if "listing.read_text" not in line]              # .worktreeinclude は、名前の型の一覧
+        assert not found, (name, found)
+
+
+def test_what_is_remembered_is_limited_by_size(repo):
+    """設定のファイルが小さくても、読み取った結果は大きくなりうる。控える量は結果の大きさで区切る。"""
+    git_guard._PARSED.clear()
+    for number in range(4):
+        rows = git_guard._parse(b"[a]\n" + f"\tb = {number}\n".encode() + b"\tb\n" * 200_000)
+        assert len(rows) == 200_001
+        assert git_guard._PARSED.size <= git_guard._PARSED.limit
+    small = b"[user]\n\tname = t\n"
+    assert git_guard._parse(small) is git_guard._parse(small)
+    for number in range(3000):
+        git_guard._PARSED.put(b"%d" % number, (("k", "v" * 20_000),))
+    assert git_guard._PARSED.size <= git_guard._PARSED.limit and git_guard._PARSED.held
+
+
 def test_a_folder_name_with_a_line_break_does_not_hide_the_settings(space):
     odd = space / "root" / "a\nb"
     odd.mkdir()

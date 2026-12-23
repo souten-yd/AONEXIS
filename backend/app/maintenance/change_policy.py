@@ -91,22 +91,29 @@ def classify_file(policy: dict, path: str, changed_lines: list[str]) -> tuple[st
 
 
 def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=120, check=False)
     if result.returncode != 0:
-        raise PolicyError(f"git {args[0]} に失敗しました: {result.stderr.strip()[:300]}")
-    return result.stdout
+        raise PolicyError(f"git {args[0]} に失敗しました: {result.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return result.stdout.decode("utf-8", "replace")             # 行の区切りは直さない
 
 
 def changed(repo: Path, base: str, head: str) -> dict[str, list[str]]:
     """ファイルごとの変更行（追加・削除の両方。削除も境界を緩める変更になりうる）。"""
-    files: dict[str, list[str]] = {}
-    current = None
-    for line in _git(repo, "diff", "-U0", "--no-color", "--no-renames", f"{base}...{head}").splitlines():
-        if line.startswith("diff --git "):
-            current = line.split(" b/", 1)[-1]
-            files.setdefault(current, [])
-        elif current and line[:1] in "+-" and not line.startswith(("+++", "---")):
-            files[current].append(line[1:])
+    how = ("--no-renames", "--no-ext-diff", "--no-textconv", "--submodule=short", f"{base}...{head}")
+    names = _git(repo, "diff", "--name-only", "-z", *how).split("\0")[:-1]          # 差分の見出しの名前は、書き方が変わることがある
+    files: dict[str, list[str]] = {name: [] for name in names}
+    waiting, current, left = iter(names), None, 0           # left は、今のまとまりの残りの行数
+    for line in _git(repo, "diff", "-U0", "--no-color", *how).split("\n"):
+        if left:
+            if line[:1] in ("+", "-") and current is not None:
+                files[current].append(line[1:])
+                left -= 1
+        elif line.startswith("diff --git "):
+            current = next(waiting, None)
+            if current is None:
+                raise PolicyError("差分を読めませんでした（ファイルの数が合いません）")
+        elif counts := re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line):
+            left = sum(1 if count is None else int(count) for count in counts.groups())
     return files
 
 

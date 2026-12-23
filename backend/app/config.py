@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -351,6 +352,15 @@ class Config(BaseModel):
     # 検証用のミラー（CONTROL_DECK_ISOLATED=1）だけが読む。ローカルのモデルの代わりに LLM を送る
     # 上流のゲートウェイ（箱の中の中継 http://127.0.0.1:<port>/api/v1/llm/v1）。本番では無視する。
     llm_upstream: str = ""
+
+
+def install_root() -> Path | None:
+    """プログラムをソースの外に置く入れ方（deploy/macos）の導入先。渡されていなければ、使っている仮想環境の隣に env.sh がある所。無ければ None。"""
+    told = os.environ.get("CONTROL_DECK_ROOT")
+    if told:
+        return Path(told)
+    beside = Path(sys.prefix).parent
+    return beside if (beside / "env.sh").is_file() else None
 
 
 def config_path() -> Path | None:

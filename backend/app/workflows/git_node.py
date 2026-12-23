@@ -299,7 +299,7 @@ def _source(base: str, value: str, *, write: bool = False, listed: bool = False)
         if inner is None:
             continue
         code, out = git_guard.ask(None, f"--git-dir={inner}", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-        lines = out.splitlines()
+        lines = out.split("\n")[:-1]
         if code or len(lines) != 2:
             raise Refused(f"git の相手をリポジトリとして読めません: {value}")
         top = real if inner != real else None
@@ -324,7 +324,7 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
                 if os.path.islink(path) and os.path.exists(path):
                     _allowed(path, write=write)
             if folder == str(place / "objects"):                # 中身の番号で分けた置き場（読めても、git の形でなければ使われない）
-                names[:] = [name for name in names if name in ("info", "pack")]
+                names[:] = [name for name in names if name.casefold() in ("info", "pack")]
             elif folder == str(place):                          # サブモジュールは別に見る。フックは動かさない
                 names[:] = [name for name in names if name not in ("modules", "hooks", "lfs")]
     todo, seen = [repo.common_dir / "objects"], set()
@@ -334,12 +334,14 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
             continue
         seen.add(objects)
         try:
-            lines = (objects / "info" / "alternates").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+            lines = git_guard.as_text((objects / "info" / "alternates").read_bytes()).split("\n")
         except FileNotFoundError:
             continue
         except OSError as exc:
             raise Refused("リポジトリが借りている場所を確かめられません") from exc
         for line in lines:
+            if line.startswith('"') and "\\" in line:         # 引用符の中の書き換えは、git と同じには読めない
+                raise Refused("リポジトリが中身を借りている場所（objects/info/alternates）の書き方は使えません")
             if line and not line.startswith("#"):
                 try:
                     todo.append(_allowed(os.path.join(objects, line.strip('"'))))
@@ -432,14 +434,14 @@ def _remote_urls(cwd: str, names: list[str], name: str, *, push: bool) -> list[s
         code, out = git_guard.ask(cwd, "ls-remote", "--get-url", name)
     if code or not out.strip():
         raise Refused(f"git の相手を確かめられません: {name}")
-    return out.splitlines()
+    return out.split("\n")[:-1]
 
 
 def _names(cwd: str) -> list[str]:
     code, out = git_guard.ask(cwd, "remote")
     if code:
         raise Refused("git の相手の一覧を読めません")
-    return out.splitlines()
+    return out.split("\n")[:-1]
 
 
 def _rewritten(cwd: str, url: str) -> set[str]:
@@ -495,7 +497,7 @@ def _todo_is_plain(repo: git_guard.Repository) -> None:
              "merge", "m", "update-ref", "u"}
     for place in (repo.git_dir / "rebase-merge" / "git-rebase-todo", repo.git_dir / "sequencer" / "todo"):
         if place.exists():
-            for line in place.read_text(encoding="utf-8", errors="replace").splitlines():
+            for line in place.read_text(encoding="utf-8", errors="replace").split("\n"):
                 words = line.split()
                 if words and not words[0].startswith("#") and words[0] not in known:
                     raise Refused("途中の rebase に、使えない行（exec など）があります")

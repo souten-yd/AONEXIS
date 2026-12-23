@@ -13,7 +13,6 @@ git は、作業フォルダの ``.git/config`` に書かれた命令（変換�
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import os
 import re
@@ -21,12 +20,14 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app.config import REPO_ROOT
+from app.config import install_root
 
 # 使ってよい通信の方式。ほか（ext::・fd::・git-remote-<名前>）は、名前のプログラムを起こす。file の user は、サブモジュールの取得には使わせない
 PROTOCOLS = {"http": "always", "https": "always", "ssh": "always", "git": "always", "file": "user", "ext": "never", "fd": "never"}
@@ -94,19 +95,28 @@ def environment(base: Mapping[str, str]) -> dict[str, str]:
     return {**env, "GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}
 
 
+def as_text(raw: bytes) -> str:
+    """git の出力とファイルの中身を、そのままの文字で受ける。行の区切りを直さず、文字として読めない所も失わない（名前を取り違えないため）。"""
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def shown(value: str) -> str:
+    """画面と保存に渡せる文（文字として読めない所は置き換える）。"""
+    return value.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
 def ask(cwd: Path | str | None, *args: str, given: bytes | None = None, index: str = "") -> tuple[int, str]:
     """リポジトリの様子を尋ねる（設定の命令が動かない読み取りだけに使う）。given は標準入力、index は本物の代わりに読む索引。"""
     env = environment(os.environ)
     if index:
         env["GIT_INDEX_FILE"] = index
     try:
-        done = subprocess.run(["git", *OPTIONS, *args], cwd=cwd, env=env, input=(given or b"").decode("utf-8", "surrogateescape"), capture_output=True,
-                              text=True, encoding="utf-8", errors="surrogateescape", timeout=TIMEOUT, check=False)
+        done = subprocess.run(["git", *OPTIONS, *args], cwd=cwd, env=env, input=given or b"", capture_output=True, timeout=TIMEOUT, check=False)
     except subprocess.TimeoutExpired as exc:
         raise UnsafeRepository("リポジトリの様子を時間内に確かめられませんでした") from exc
     except OSError as exc:
         raise UnsafeRepository(f"git を実行できません: {exc.strerror or 'OSError'}") from exc
-    return done.returncode, done.stdout
+    return done.returncode, as_text(done.stdout)
 
 
 def find(cwd: Path | str | None) -> Repository | None:
@@ -123,7 +133,7 @@ def find(cwd: Path | str | None) -> Repository | None:
 def _github_cli() -> set[str]:
     """本物の gh とみなす場所: 本体が使う gh と、決まった置き場。どれも、Files と担い手の箱からは書き換えられない。"""
     folders = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", "~/.local/bin",
-               "~/ControlDeck/bin", str(REPO_ROOT.parent / "bin"))
+               "~/ControlDeck/bin", *([str(root / "bin")] if (root := install_root()) else []))
     return {"gh", shutil.which("gh") or "gh", *(os.path.expanduser(f"{folder}/gh") for folder in folders)}
 
 
@@ -219,6 +229,37 @@ _CONFIG_LIMIT = 1 << 20          # 設定のファイルの大きさの上限
 _INDEX_LIMIT = 256 << 20        # これより大きい索引は控えない
 
 
+class _Remembered:
+    """調べた結果の控え。結果の大きさの合計で区切り、古い物から捨てる。1 つで上限の 8 分の 1 を超える物は控えない。"""
+
+    def __init__(self, limit: int) -> None:
+        self.limit, self.size = limit, 0
+        self.held: dict[bytes, tuple[int, tuple]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: bytes) -> tuple | None:
+        found = self.held.get(key)
+        return found[1] if found else None
+
+    def put(self, key: bytes, rows: tuple) -> None:
+        size = 200 + sum(sys.getsizeof(row) + (sum(map(sys.getsizeof, row)) if isinstance(row, tuple) else 0) for row in rows)
+        with self._lock:
+            if key in self.held or size > self.limit // 8:
+                return
+            self.held[key] = (size, rows)
+            self.size += size
+            while self.size > self.limit:
+                self.size -= self.held.pop(next(iter(self.held)))[0]
+
+    def clear(self) -> None:
+        with self._lock:
+            self.held.clear()
+            self.size = 0
+
+
+_PARSED, _GITLINKS = _Remembered(16 << 20), _Remembered(4 << 20)
+
+
 def _contents(path: Path, limit: int) -> bytes | None:
     """普通のファイルの中身。無ければ None、上限を超えていたら上限より 1 多い分まで。名前付きパイプなどは、待たされるので断る。"""
     try:
@@ -233,13 +274,18 @@ def _contents(path: Path, limit: int) -> bytes | None:
         return file.read(limit + 1)
 
 
-@functools.lru_cache(maxsize=512)
 def _parse(data: bytes) -> tuple[tuple[str, str], ...]:
-    """設定のファイルの中身 → (名前, 値) の並び。中身だけで決まるので、中身ごと控える。"""
+    """設定のファイルの中身 → (名前, 値) の並び。中身だけで決まるので、中身の要約ごとに控える。"""
+    key = hashlib.sha256(data).digest()
+    found = _PARSED.get(key)
+    if found is not None:
+        return found
     code, out = ask("/", "config", "--file", "-", "--no-includes", "--list", "-z", given=data)      # 標準入力だと、既定では取り込み先まで読む
     if code:
         raise UnsafeRepository("リポジトリの設定（.git/config）を読めません")
-    return tuple((key, value) for key, _, value in (entry.partition("\n") for entry in out.split("\0")[:-1]))
+    found = tuple((name, value) for name, _, value in (entry.partition("\n") for entry in out.split("\0")[:-1]))
+    _PARSED.put(key, found)
+    return found
 
 
 def own_settings(repo: Repository) -> Iterable[tuple[str, str]]:
@@ -269,7 +315,15 @@ def own_settings(repo: Repository) -> Iterable[tuple[str, str]]:
                 waiting += [path.parent / os.path.expanduser(text) for text in {value, value.removeprefix(":(optional)")} - {""}]
 
 
-_GITLINKS: dict[bytes, tuple[str, ...]] = {}
+def split_index(index: bytes, folders: Iterable[Path]) -> bool:
+    """索引の中身が、もう 1 つのファイル（共有索引）にも分かれているか。索引の中の印と、置いてある名前の両方で見る。迷えば True。"""
+    # 印は「link」と大きさ（4 バイト）。たまたま同じ並びでも、控えないだけで済む
+    if any(20 <= int.from_bytes(index[at.end():at.end() + 4], "big") <= len(index) - at.end() - 4 for at in re.finditer(b"link", index)):
+        return True
+    try:
+        return any(entry.name.casefold().startswith("sharedindex.") for folder in folders for entry in os.scandir(folder))
+    except OSError:
+        return True
 
 
 def gitlinks(repo: Repository) -> tuple[str, ...]:
@@ -280,8 +334,7 @@ def gitlinks(repo: Repository) -> tuple[str, ...]:
     if index is None:
         return ()
     settings = [_contents(path, _CONFIG_LIMIT) or b"" for path in (repo.common_dir / "config", repo.git_dir / "config.worktree")]      # 索引の読み方を決める
-    split = any(next(folder.glob("sharedindex.*"), None) for folder in {repo.git_dir, repo.common_dir})
-    if split or len(index) > _INDEX_LIMIT:                  # 中身が別のファイルにもある・大きすぎる
+    if len(index) > _INDEX_LIMIT or split_index(index, {repo.git_dir, repo.common_dir}):
         return _ask_gitlinks(repo.top)
     key = hashlib.sha256(b"".join(hashlib.sha256(part).digest() for part in (*settings, index))).digest()
     found = _GITLINKS.get(key)
@@ -294,9 +347,7 @@ def gitlinks(repo: Repository) -> tuple[str, ...]:
                 found = _ask_gitlinks(repo.top, copy.name)
         except OSError:                                     # 控えの置き場が無い・一杯
             return _ask_gitlinks(repo.top)
-        if len(_GITLINKS) > 4096:
-            _GITLINKS.clear()
-        _GITLINKS[key] = found
+        _GITLINKS.put(key, found)
     return found
 
 
@@ -309,11 +360,11 @@ def _ask_gitlinks(top: Path, index: str = "") -> tuple[str, ...]:
 
 
 def stored_modules(folder: Path) -> Iterable[Path]:
-    """サブモジュールの控え（.git/modules の下）の全部。"""
-    for place, names, files in os.walk(folder / "modules"):
-        if "HEAD" in files and "config" in files:
+    """サブモジュールの控え（.git/modules の下）の全部。設定のファイルが無い、壊れかけの物も入る。"""
+    for place, names, _files in os.walk(folder / "modules"):
+        if os.path.lexists(os.path.join(place, "HEAD")):            # 名前の大文字と小文字は、ディスクの決まりに任せる
             yield Path(place)
-            names[:] = [name for name in names if name == "modules"]
+            names[:] = [name for name in names if name.casefold() == "modules"]
 
 
 def nested(repo: Repository) -> Iterable[tuple[Path, tuple[str, ...]]]:
