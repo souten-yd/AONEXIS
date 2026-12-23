@@ -15,6 +15,7 @@ import { FilePicker } from "../../components/FilePicker";
 import { BottomSheet } from "../../components/ui";
 import { projectLabApi } from "../../api/projectLab";
 import { ACCENTS, useTheme, useToasts } from "../../stores";
+import { useShell } from "../../layouts/shell";
 import { AddonStatusChip, addonStateMessage } from "./AddonStatus";
 import { beginCapture } from "../../lib/audioSession";
 import { prefersReducedMotion, useReducedMotion } from "../../lib/motion";
@@ -26,6 +27,7 @@ interface BridgeRequest {
   session_nonce?: string;
   type?: string;
   shortcut?: string;
+  action?: string;
 }
 
 interface ThemeTokens {
@@ -64,7 +66,37 @@ interface ProjectBridgeRequest {
 /** Add-on が古い名前で呼ぶブリッジの口の読み替え（Add-on の作り直しで正しい名前に直るまで）。 */
 const BRIDGE_METHOD_ALIASES: Record<string, string> = { "host.files.export": "host.file.export" };
 
-function useThemeTokens(): ThemeTokens {
+const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** 端末の Safe Area を px で測る。全画面の拡張機能へ渡す（frame の中の env() は端末で値が違う）。 */
+function measureInsets(): ThemeTokens["safe_area"] {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;padding:var(--cd-safe-area-top) env(safe-area-inset-right) var(--cd-safe-area-bottom) env(safe-area-inset-left)";
+  document.body.append(probe);
+  const style = getComputedStyle(probe);
+  const read = (value: string) => Math.round(parseFloat(value) || 0);
+  const insets = { top: read(style.paddingTop), right: read(style.paddingRight), bottom: read(style.paddingBottom), left: read(style.paddingLeft) };
+  probe.remove();
+  // PC 幅では左にサイドバーがあり、frame は画面の左端に触れない。
+  return matchMedia("(min-width: 768px)").matches ? { ...insets, left: 0 } : insets;
+}
+
+/** 殻が余白を取っている間は 0。全画面のときだけ、拡張機能が自分で取る量を渡す。 */
+function useInsets(full: boolean): ThemeTokens["safe_area"] {
+  const [insets, setInsets] = useState(NO_INSETS);
+  useEffect(() => {
+    const measure = () => setInsets((now) => {
+      const next = full ? measureInsets() : NO_INSETS;
+      return JSON.stringify(next) === JSON.stringify(now) ? now : next;
+    });
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [full]);
+  return insets;
+}
+
+function useThemeTokens(insets: ThemeTokens["safe_area"]): ThemeTokens {
   const theme = useTheme((state) => state.theme);
   const accent = useTheme((state) => state.accent);
   const oled = useTheme((state) => state.oled);
@@ -99,10 +131,10 @@ function useThemeTokens(): ThemeTokens {
       spacing_unit: 4,
       density: "comfortable",
       locale: navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en",
-      safe_area: { top: 0, right: 0, bottom: 0, left: 0 },
+      safe_area: insets,
       motion_reduced: prefersReducedMotion(),
     };
-  }, [accent, mediaRevision, oled, theme, reducedNow]);
+  }, [accent, insets, mediaRevision, oled, theme, reducedNow]);
 }
 
 function bridgeError(error: unknown) {
@@ -158,7 +190,9 @@ export function EmbeddedAddonView({
   const navigate = useNavigate();
   const location = useLocation();
   const show = useToasts((state) => state.show);
-  const themeTokens = useThemeTokens();
+  const shell = useShell();
+  const setFullScreen = shell?.setFullScreen;
+  const [ownTopBar, setOwnTopBar] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const portRef = useRef<MessagePort | null>(null);
   const sessionRef = useRef<AddonBridgeSession | null>(null);
@@ -170,9 +204,9 @@ export function EmbeddedAddonView({
   const initialPath = useRef(entryPath(routePath, contribution.path));
   const [connectionKey, setConnectionKey] = useState(0);
   const [connection, setConnection] = useState<"connecting" | "ready" | "timeout" | "error">("connecting");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [title, setTitle] = useState(addon.name);
-  const [busy, setBusy] = useState(false);
   const [fileRequest, setFileRequest] = useState<FileBridgeRequest | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectBridgeRequest | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -196,6 +230,16 @@ export function EmbeddedAddonView({
   /* 更新で機能が増えると、承認するまでその機能だけが使えない。画面ごと消える
      よりは、使えている範囲で開いたまま、承認の入口を出すほうがよい。 */
   const pending = addon.pending_capabilities ?? [];
+  /* host から言うこと（承認待ち・録音中・処理中・不調）がある間は、その行が上の余白も持つ。 */
+  const notice = busy || capturing || pending.length > 0 || addon.state !== "healthy";
+  /* つながっている間だけ全画面。拡張機能が落ちたら殻の ☰ が戻り、出られなくならない。 */
+  const full = ownTopBar && connection === "ready" && Boolean(shell);
+  const insets = useInsets(full);
+  const themeTokens = useThemeTokens(useMemo(() => (notice ? { ...insets, top: 0 } : insets), [insets, notice]));
+  useEffect(() => {
+    setFullScreen?.(full);
+    return () => setFullScreen?.(false);
+  }, [full, setFullScreen]);
   const framePath = initialPath.current.startsWith("/") ? initialPath.current : "/";
   const frameSrc = `/addon-frame/${encodeURIComponent(addon.id)}${framePath}`;
 
@@ -288,6 +332,7 @@ export function EmbeddedAddonView({
     setError("");
     setTitle(addon.name);
     setBusy(false);
+    setOwnTopBar(false);
   }, [addon.name, viewIdentity]);
 
   useEffect(() => {
@@ -408,6 +453,8 @@ export function EmbeddedAddonView({
   }, [addon.id, contribution.id, location.pathname, navigate, sendEvent, show, themeTokens, startAudioCapture, stopAudioCapture]);
   const executeRef = useRef(execute);
   const themeTokensRef = useRef(themeTokens);
+  const shellRef = useRef(shell);
+  shellRef.current = shell;
   executeRef.current = execute;
   themeTokensRef.current = themeTokens;
 
@@ -428,11 +475,20 @@ export function EmbeddedAddonView({
         portRef.current?.close();
         portRef.current = channel.port1;
         sessionRef.current = session;
+        setOwnTopBar(false); // frame が読み直された。要るなら、もう一度言ってくる。
         channel.port1.onmessage = (message: MessageEvent<BridgeRequest>) => {
           const request = message.data;
           if (!request) return;
           if (request.type === "shortcut" && request.shortcut === "command_palette") {
             if (request.session_nonce === sessionRef.current?.session_nonce) window.dispatchEvent(new Event("control-deck:command-palette"));
+            return;
+          }
+          // 画面の殻への合図。権限の要る操作ではないので、応答も承認も無い（上の近道と同じ扱い）。
+          if (request.type === "shell") {
+            if (request.session_nonce !== sessionRef.current?.session_nonce) return;
+            if (request.action === "own_top_bar") setOwnTopBar(true);
+            if (request.action === "host_top_bar") setOwnTopBar(false);
+            if (request.action === "menu") shellRef.current?.openNav();
             return;
           }
           if (typeof request.id !== "string" || typeof request.method !== "string") return;
@@ -493,6 +549,8 @@ export function EmbeddedAddonView({
   }, [addon.id, connectionKey, contribution.id, sendEvent]);
 
   useEffect(() => sendEvent("theme.changed", themeTokens), [sendEvent, themeTokens]);
+  useEffect(() => sendEvent("safe_area.changed", themeTokens.safe_area), [sendEvent, themeTokens.safe_area]);
+  useEffect(() => sendEvent("shell.changed", { top_bar: full ? "addon" : "host" }), [full, sendEvent]);
   useEffect(() => {
     sendEvent("locale.changed", { locale: themeTokens.locale });
   }, [sendEvent, themeTokens.locale]);
@@ -514,6 +572,7 @@ export function EmbeddedAddonView({
   const retry = () => {
     initialPath.current = entryPath(routePath, contribution.path);
     setConnection("connecting");
+    setOwnTopBar(false);
     setError("");
     setConnectionKey((value) => value + 1);
   };
@@ -543,7 +602,7 @@ export function EmbeddedAddonView({
     {/* 拡張機能は自分のheaderに題名と操作を1行で持つ。hostが同じ題名でもう1行使うと、
         狭い画面ではそれだけで縦が埋まる。言うことがあるときだけ出す。
         権限と状態は設定の拡張機能ページから引き続き見られる。 */}
-    {(busy || capturing || pending.length > 0 || addon.state !== "healthy") && <header className="flex min-h-10 shrink-0 items-center gap-2 border-b px-4 text-xs" style={{ borderColor: themeTokens.border, color: themeTokens.text }}>
+    {notice && <header className={`flex min-h-10 shrink-0 items-center gap-2 border-b px-4 text-xs ${full ? "box-content safe-top" : ""}`} style={{ borderColor: themeTokens.border, color: themeTokens.text }}>
       <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
       {capturing && <span className="rounded-full bg-red-100 px-2 py-1 text-[10px] font-semibold text-red-800" title="この画面がマイクを使っています">🎤 録音中</span>}
       {pending.length > 0 && <button

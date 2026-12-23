@@ -73,6 +73,7 @@ export default function AppLayout() {
     setHeaderCount((count) => count + 1);
     return () => setHeaderCount((count) => count - 1);
   }, []);
+  const [fullScreen, setFullScreen] = useState(false);
   const [actionOpen, setActionOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<"reboot" | "shutdown" | null>(null);
   const [platformReloading, setPlatformReloading] = useState(false);
@@ -126,7 +127,7 @@ export default function AppLayout() {
   };
   /* 自前の上の行を持つ画面。殻の上の行は出さず、その画面が同じ ☰ を置く。 */
   /* ワークフローのエディタは自分の道具の行だけにする（キャンバスを広く使う）。 */
-  const ownsTopBar = location.pathname === "/assistant" || /^\/workflows\/[^/]+$/.test(location.pathname);
+  const ownsTopBar = fullScreen || location.pathname === "/assistant" || /^\/workflows\/[^/]+$/.test(location.pathname);
 
   useMetricsStream(can("system.view") && !enrollmentPending);
   // 上の行の題名を押すと、いま見ている所の先頭へ戻る（設定 → 操作性で切り替え）
@@ -266,7 +267,7 @@ export default function AppLayout() {
   const extras = <><ApprovalsCenter /><AutoUpdateNotice /></>;
 
   return (
-    <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader }}>
+    <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader, fullScreen, setFullScreen }}>
     <div className="flex h-full overflow-hidden">
       {/* PC: 折りたためるサイドバー（☰ で開閉。状態は端末に覚える） */}
       <aside
@@ -320,12 +321,14 @@ export default function AppLayout() {
         {/* overflow-x-hidden: リロード直後等に幅超過要素があってもページ全体を横に広げない */}
         {/* 下端の Safe Area（ホームバー）に中身が潜らないよう余白を取る。AI アシスタントは
             入力欄の側で自分の余白を取る（assistant-composer-safe）ので除く。 */}
-        <main data-shell-main className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain ${location.pathname === "/assistant" ? "" : "safe-bottom"}`}>
+        <main data-shell-main className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain ${fullScreen || location.pathname === "/assistant" ? "" : "safe-bottom"}`}>
           {/* 1 画面の例外で全体を白くしない。path が変われば境界も解除する。 */}
           <ErrorBoundary resetKey={location.pathname}>
             <Outlet />
           </ErrorBoundary>
         </main>
+        {/* 全画面の拡張機能の上でも、承認待ちは見えて押せるようにする（無いときは何も出ない）。 */}
+        {fullScreen && <div className="fixed bottom-[calc(var(--cd-safe-area-bottom)+0.75rem)] right-3 z-30">{extras}</div>}
       </div>
 
       {/* 携帯: 左から出るドロワー */}

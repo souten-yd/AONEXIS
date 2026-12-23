@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 516 ファイル、6032 テスト（目的の未記入 7 ファイル）
-- E2E: 233 spec、611 テスト
+- E2E: 234 spec、612 テスト
 
 ## backend（backend/tests）
 
@@ -8634,6 +8634,12 @@
 
 - creates a custom role and manages a user at mobile and desktop widths
 
+### frontend/e2e/addon-fullscreen.spec.ts
+
+目的: 目的: 自分の上の行を持つ Add-on が、スマホの画面の端までを使え、それでも AONEXIS のメニューへ必ず戻れる。 評価: 合図の後に殻の上の行が消えて iframe が画面いっぱいになり、余白の px が Add-on へ 1 度だけ渡る。メニューの合図で ドロワーが開く。返す・処理中・画面を離れる・別の nonce の合図で、殻の上の行と余白が正しい側に戻る。 対象: feature:addons 根拠: 2026-12-23 利用者「無駄なエリアが多い。ホームボタンの表示エリアをもっとコンパクトに、全画面表示としたい」
+
+- an Add-on with its own top bar gets the whole phone screen and a way back
+
 ### frontend/e2e/addon-locale.spec.ts
 
 目的: Run against an isolated Vite dev server, never the installed API. navigator.language + languagechange are browser-input fixtures, not a claim that browser Settings were operated. The production React bridge is real.
@@ -10400,7 +10406,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 749・試験 6643・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 試験ファイル 750・試験 6644・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 117 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10525,13 +10531,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 28 | 19 |
+| `addons` | 29 | 19 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 59 |
+| `auth-access` | 16 | 60 |
 | `board` | 0 | 5 |
 | `companion` | 0 | 8 |
 | `diagnostics` | 3 | 15 |
