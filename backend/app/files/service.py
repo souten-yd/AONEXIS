@@ -65,10 +65,15 @@ def _data_dir_resolved() -> Path:
     return normalize(str(data_dir()))
 
 
+def _fold(path: Path | str) -> str:
+    """大文字と小文字・濁点の組み方をそろえた書き方。"""
+    return unicodedata.normalize("NFD", str(path)).casefold()
+
+
 def _same_or_within(target: Path, root: Path) -> bool:
-    """断る場所の中か。大文字と小文字・濁点の組み方を区別しない OS では、別の書き方（~/.SSH など）でも同じ場所とみなす。"""
+    """同じ場所か、その中か。大文字と小文字・濁点の組み方を区別しない OS では、別の書き方（~/.SSH など）でも同じ場所とみなす。"""
     if host.folds_case:
-        target, root = (Path(unicodedata.normalize("NFD", str(p)).casefold()) for p in (target, root))
+        target, root = Path(_fold(target)), Path(_fold(root))
     return target == root or is_within(target, root)
 
 
@@ -260,7 +265,8 @@ def rename(path: str, new_name: str) -> str:
         raise FileAccessError("不正な名前です")
     src = resolve(path, write=True)
     dst = resolve(str(src.parent / new_name), must_exist=False)
-    only_case = host.folds_case and dst.name != src.name and dst.exists() and dst.samefile(src)      # 大文字と小文字だけの変更
+    # 大文字と小文字だけの変更。名前も見る（同じ中身を指す別の名前＝ハードリンクは、別のファイルとして断る）
+    only_case = host.folds_case and dst.name != src.name and _fold(dst.name) == _fold(src.name) and dst.exists() and dst.samefile(src)
     if dst.exists() and not only_case:
         raise FileExistsError(f"既に存在します: {new_name}")
     src.rename(dst)
@@ -276,7 +282,7 @@ def copy(src_path: str, dst_dir: str) -> str:
     if dst.exists():
         raise FileExistsError(f"コピー先に既に存在します: {src.name}")
     if src.is_dir():
-        if is_within(dst, src):
+        if _same_or_within(dst, src):
             raise FileAccessError("フォルダを自身の中へコピーできません")
         shutil.copytree(src, dst, symlinks=True)
     else:
@@ -292,7 +298,7 @@ def move(src_path: str, dst_dir: str) -> str:
     dst = resolve(str(dst_parent / src.name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"移動先に既に存在します: {src.name}")
-    if src.is_dir() and is_within(dst, src):
+    if src.is_dir() and _same_or_within(dst, src):
         raise FileAccessError("フォルダを自身の中へ移動できません")
     shutil.move(str(src), str(dst))
     return str(dst)

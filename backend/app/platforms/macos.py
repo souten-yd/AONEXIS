@@ -267,9 +267,10 @@ class MacPlatform(HostPlatform):
     # ---- 管理と情報（System・Files・電源・診断） ----
     has_systemd = False
     folds_case = True                # APFS の既定。区別するドライブでも、断る範囲が広がるだけ
-    # 鍵束・ブラウザやメールの中身・ほかのアプリの保存領域（ログインの情報が入る）
-    private_paths = tuple(f"Library/{name}" for name in (
-        "Keychains", "Cookies", "Safari", "Mail", "Messages", "HTTPStorages", "WebKit", "IdentityServices", "Containers", "Group Containers",
+    # 同じファイルへの別の入口（/System/Volumes/Data/Users/… など。realpath でも元の書き方に戻らない）と、zsh の履歴（打った鍵が残る）、
+    # 鍵束・ログインの情報・ブラウザやメールの中身・ほかのアプリの保存領域
+    private_paths = ("/System/Volumes/Data", "/.vol", "/.nofollow", "/.resolve", ".zsh_history", ".zsh_sessions") + tuple(f"Library/{name}" for name in (
+        "Keychains", "Accounts", "Cookies", "Safari", "Mail", "Messages", "HTTPStorages", "WebKit", "IdentityServices", "Containers", "Group Containers",
         "Application Support/Google", "Application Support/Chromium", "Application Support/BraveSoftware", "Application Support/Microsoft Edge",
         "Application Support/Firefox", "Application Support/Arc", "Application Support/Vivaldi", "Application Support/com.operasoftware.Opera",
         "Application Support/com.apple.TCC", "Application Support/Claude", "Application Support/Codex",
@@ -429,13 +430,28 @@ class MacPlatform(HostPlatform):
         return table
 
     def run_confined(self, argv: list[str], timeout: float) -> int | None:
-        """書き込みと、管理者になる実行（setuid）は sandbox-exec が断る。使いすぎ（256MB・64 プロセス）は見張って止める。"""
+        """書き込みと、管理者になる実行（setuid）は sandbox-exec が断る。使いすぎ（256MB・64 プロセス）は見張って止める。
+
+        残した子は、0.1 秒ごとの見張りで見えたものを覚えておき、最後に止める。見張りの合間に生まれて親と離れた子（setsid して親が
+        すぐ終わる）は見えないので残る。その子も書き込みと管理者になる実行はできない。
+        """
         import psutil
 
         profile = '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null"))'
         proc = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", profile, *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, cwd="/", env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}, start_new_session=True)
         until = time.monotonic() + timeout
+        family = {psutil.Process(proc.pid)}
+
+        def look() -> None:
+            for item in list(family):
+                try:
+                    if not item.is_running():
+                        family.discard(item)
+                    family.update(item.children(recursive=True))      # 親が終わって離れた子の、その先も
+                except psutil.Error:
+                    pass
+
         try:
             while True:
                 try:
@@ -444,19 +460,21 @@ class MacPlatform(HostPlatform):
                     pass
                 if time.monotonic() > until:
                     raise subprocess.TimeoutExpired(argv, timeout)
-                try:
-                    top = psutil.Process(proc.pid)
-                    family = [top, *top.children(recursive=True)]
-                except psutil.Error:
-                    continue
+                look()
                 if len(family) > 64 or sum(self.rss(item.pid) for item in family) > 256 * 2**20:
                     return 137
         finally:
+            look()
             try:
                 os.killpg(proc.pid, signal.SIGKILL)      # 残した子も終わらせる
             except (ProcessLookupError, PermissionError):
                 pass
             proc.wait()
+            for item in family:
+                try:
+                    item.kill()          # psutil が開始時刻も比べる（番号を使い回した無関係のプロセスは止めない）
+                except psutil.Error:
+                    pass
 
     def failed_services(self) -> list[str] | None:
         units = self._units()

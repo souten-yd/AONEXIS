@@ -14,7 +14,6 @@ from pathlib import Path, PurePosixPath
 from app.config import get_config
 from app.files import service as files
 from app.platforms import host
-from app.security.paths import is_within
 
 _MAX_ENTRIES = 100_000
 _MAX_COMPRESSION_RATIO = 200
@@ -161,7 +160,7 @@ def create(source_path: str, destination_path: str, archive_format: str | None =
         raise FileExistsError(f"既に存在します: {destination.name}")
     if not destination.parent.is_dir():
         raise FileNotFoundError(f"保存先フォルダが存在しません: {destination.parent}")
-    if source.is_dir() and is_within(destination, source):
+    if source.is_dir() and files._same_or_within(destination, source):
         raise files.FileAccessError("圧縮ファイルを圧縮対象フォルダ内へ作成できません")
     fmt = _archive_format(destination, archive_format)
     rows, total = _source_entries(source)
