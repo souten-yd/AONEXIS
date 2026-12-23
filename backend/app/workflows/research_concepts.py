@@ -55,8 +55,8 @@ NOTE_SCHEMA = obj({
     "facts": {"type": "array", "maxItems": 5, "items": obj({
         "kind": {"type": "string", "enum": list(KIND_LABEL)}, "text": _STR, "source": {"type": "integer"},
         "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["kind", "text", "source", "quote"])},
-    "link": obj({"related": {"type": "boolean"}, "relation": {"type": "string", "enum": list(RELATIONS)}, "explanation": _STR, "source": {"type": "integer"},
-                 "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["related", "relation", "explanation", "source", "quote"]),
+    "link": obj({"related": {"type": "boolean"}, "stated": {"type": "boolean"}, "relation": {"type": "string", "enum": list(RELATIONS)}, "explanation": _STR, "source": {"type": "integer"},
+                 "quote": {"type": "string", "maxLength": MAX_QUOTE}}, ["related", "stated", "relation", "explanation", "source", "quote"]),
     "children": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 40}},
 }, ["facts", "link", "children"])
 
@@ -74,6 +74,7 @@ NOTE_SYSTEM = (
     "link=上の層（親の概念）との関係を 1 つ。related=資料が、この概念を上の層と同じ分野・同じ意味の概念として説明していれば true（上の層との関係が本文に直接書かれていなくてもよい）・別の意味の語・無関係な分野の話なら false（false のときは他の欄を空にしてよい）。relation=uses（上の層はこの概念を使う）・rests_on（上の層はこの概念の上に成り立つ）・"
     "limited_by（この概念が上の層の限界を決める）・explained_by（上の層の挙動はこの概念で説明される）・caused_by（上の層の現象はこの概念によって起こる。原因を問う問いで使う）のどれか。最も近い 1 つを選ぶ。"
     "explanation=上の層とこの概念のつながりを 1 文で（『上の層』『この概念』の名前を使う）、quote と source は同じく本文からの抜き書きと番号。"
+    "stated=その quote を読めば、explanation に書いたつながりが本文で確かめられるなら true・本文からは確かめられない（概念の名前が出るだけ・一般的な知識で補った）なら false。"
     "children=資料の本文が、この概念の前提・土台として挙げている概念（0〜3・無ければ空。本文に出てこない概念を足さない。既に挙がっている概念は除く）。JSON だけを返す。"
 )
 
@@ -84,6 +85,10 @@ AVOID_HOSTS = ("note.com", "ameblo", "youtube.com", "youtu.be", "x.com", "twitte
 # 報道・プレスリリース・株の速報は、概念の定義・仕組みの原典ではない（2026-12-19 実走: 掘る資料が PR TIMES・日経・株探だけで、教科書・総説に届かなかった）
 NEWS_HOSTS = ("prtimes.jp", "nikkei.com", "kabutan.jp", "zaikei.co.jp", "news.", "newswire", "press", "businesswire", "reuters.com", "bloomberg.", "itmedia.co.jp", "impress.co.jp")
 NEWS_WORDS = re.compile(r"プレスリリース|発表しました|発表|決算|株価|提携|開発に成功|press release|announces?\b|stock|shares\b", re.I)
+
+
+# 説明の文そのものが「本文で確かめられない」と言っている形（確かめる・書く の類の語の打ち消し）。抜き書きが本文にあっても、つながりの根拠にはならない
+_UNCONFIRMED = re.compile(r"(?:確認|確かめ|読み取|裏付け|記載|記述|明記|言及)[^。]{0,12}?(?:でき(?:ない|ず|ません)|られ(?:ない|ず|ません)|れ(?:ない|ていない|ておらず|ていません)|(?:が|は|も)(?:な[いく]|ありません|見当たら))")
 
 
 def clamp_depth(value: Any) -> int:
@@ -278,7 +283,8 @@ async def research_concept(concept: dict, parent: str, root: str, query: str, ta
         # 説明と抜き書きを付けたうえで related=false と返され、6 件中 4 件が図から消えた。説明があれば残し、辺は抜き書きの照合で実線・点線を決める）
         stats["unrelated"].append(name)         # 資料が上の層との関係を書いていない（別の意味の語など）。図に入れない
     elif isinstance(link, dict) and link.get("relation") in RELATIONS and _clean(link.get("explanation")):
-        supported = ok(link)
+        # 抜き書きが本文にあるだけでは足りない（2026-12-23 実測: 説明が「関係を本文から確認できない」なのに確認済みの実線になった）
+        supported = ok(link) and link.get("stated") is not False and not _UNCONFIRMED.search(_clean(link["explanation"]))
         rec["link"] = {"relation": link["relation"], "explanation": _clean(link["explanation"], 250), "supported": supported,
                        "key": pages[link["source"] - 1]["key"] if supported else "", "quote": _clean(link.get("quote"), MAX_QUOTE) if supported else ""}
         if supported:
@@ -300,7 +306,7 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
     web_search = general_only(web_search)      # 一般の Web に絞る（既定の general,science,news ではニュース・プレスリリースが上位を占める）
     depth, cap = clamp_depth(depth), clamp_max(max_concepts)
     started = time.monotonic()
-    stats: dict[str, Any] = {"llm_calls": 0, "search_calls": 0, "fetches": 0, "unsupported": 0, "errors": [], "no_sources": [], "note_failed": [], "unrelated": [],
+    stats: dict[str, Any] = {"llm_calls": 0, "search_calls": 0, "fetches": 0, "unsupported": 0, "errors": [], "no_sources": [], "note_failed": [], "unrelated": [], "unconfirmed": [],
                              "depth": depth, "max_concepts": cap, "levels": []}
     reason = blocked()
     if reason:
@@ -350,8 +356,9 @@ async def run_dig(query: str, *, complete: Complete, web_search: Search, academi
             pages.setdefault(p["key"], p)
         if n["link"]:
             edges.append({"from": n["parent"], "to": n["name"], **n["link"]})
+    stats["unconfirmed"] = [n["name"] for n in nodes if n["link"] and not (n["facts"] or n["link"]["supported"])]
     # 事実に引いた資料も出典に入れる（link の根拠と同じ資料が多いので setdefault で重ねない）
-    nodes = [n for n in nodes if n["link"] and (n["facts"] or n["link"]["supported"])]      # 上の層につながらない・何も取れなかった概念は図に出さない（名前は stats.no_sources / note_failed / unrelated に残る）
+    nodes = [n for n in nodes if n["link"] and (n["facts"] or n["link"]["supported"])]      # 上の層につながらない・何も取れなかった概念は図に出さない（名前は stats.no_sources / note_failed / unrelated / unconfirmed に残る）
     stats["concepts"] = len(nodes)
     stats["elapsed_s"] = round(time.monotonic() - started, 1)
     stats["errors"] = stats["errors"][:30]
@@ -411,4 +418,4 @@ def record(res: dict) -> dict:
     return {"ran": bool(g), "skipped_reason": res.get("skipped_reason", ""), "root": g.get("root", ""),
             "concepts": [{"name": n["name"], "level": n["level"], "parent": n["parent"]} for n in g.get("nodes", [])],
             "edges": [{k: e[k] for k in ("from", "to", "relation", "supported")} for e in g.get("edges", [])],
-            "stats": {k: st.get(k) for k in ("llm_calls", "search_calls", "fetches", "unsupported", "elapsed_s", "depth", "max_concepts", "levels", "no_sources", "note_failed", "unrelated", "errors")}}
+            "stats": {k: st.get(k) for k in ("llm_calls", "search_calls", "fetches", "unsupported", "elapsed_s", "depth", "max_concepts", "levels", "no_sources", "note_failed", "unrelated", "unconfirmed", "errors")}}

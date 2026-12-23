@@ -151,6 +151,16 @@ coverageが55%未満、または主要根拠数に対して引用source diversit
 その章の続きだけを最大8回生成し、末尾重複を除去して結合する。総token予算は章へ均等配分し、前半章だけで
 使い切らない。完結章数と未完結の可能性がある章名をmetadata/UIへ出し、短い改稿結果で長い草稿を置換しない。
 
+調査の LLM 呼び出しは、JSON だけでなく本文を書かせるときも思考を切る（2026-12-23）。思考が章の出力の枠を使い切ると、本文が
+0 字の章ができるため。思考を切れない相手（`thinking.forced`: 強さだけを受ける会話の型・クラウド）では、最短の思考を頼み、思考の
+分の枠（8,000 トークン。窓の 1/8 まで）を答えの枠とは別に足す。それでも本文が空の章は、枠を 3 倍にして 1 回だけ書き直す。
+空のままなら「書けなかった章」として、報告の冒頭とその章の場所・`citation_metrics.missing_sections`・進捗（`synthesize_missing`）・
+検証の blocker（`missing_sections`）に出し、検証の状態を passed にしない。全章が書けなければ調査を失敗にする。
+
+計画の LLM が失敗して固定の検索語に落ちたときは、理由を `plan_fallback`・進捗（`plan_fallback`）・調査の制約に残す。
+出力の形（JSON Schema）は `runtime_provider.normalize_response_format` が、strict の要求を断るランタイムのある語（`uniqueItems` など、
+文法で守れない語）を外して送る。外した制約が要るときは受け取る側のコードで確かめる。
+
 ## 8. 進捗・中断・永続化
 
 既存のserver jobを維持し、WebSocket切断後も調査を続行する。plan、各round、検索、本文取得、coverage評価、

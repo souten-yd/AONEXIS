@@ -1,4 +1,4 @@
-// 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示。
+// 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、固定の検索語と書けなかった章の知らせ。
 // 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
@@ -111,5 +111,41 @@ for (const width of [320, 1280]) {
     await expect(line).toContainText("情報収集");
     await expect(line).toContainText("1分0秒");   // 情報収集 10→70 秒
     expect(await line.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  });
+}
+
+for (const width of [320, 1280]) {
+  test(`fallback plan and missing chapters are shown (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    const cid = `research-missing-${width}`, mid = "research-missing-message";
+    await page.evaluate((id) => localStorage.setItem("cd-chat-conversation", id), cid);
+    const base = { thinking: "", model: "", error: "", job_id: null, created_at: "2026-12-23T00:00:00Z" };
+    const progress = [
+      { phase: "plan_fallback", label: "調査の計画を作れなかったため、固定の検索語で調べます（返事が空です）", iteration: 0, details: { plan_fallback: "返事が空です" } },
+      { phase: "synthesize_missing", label: "書けなかった章: 要約、結論", iteration: 1, details: {
+        sections_missing: ["要約", "結論"], research_progress: { stage: "analysis", completed: 4, total: 6, unit: "sections" } } },
+    ];
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/messages$`), (route) => route.fulfill({ json: {
+      conversation: { id: cid, title: "調査" },
+      messages: [
+        { ...base, id: "q", role: "user", content: "架空の調査", status: "completed", meta: {} },
+        { ...base, id: mid, role: "assistant", content: "", status: "generating", meta: { mode: "deep", progress } },
+      ],
+    } }));
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/queue$`), (route) => route.fulfill({ json: { items: [], generating_message_id: mid, held: false } }));
+    let send: ((message: string) => void) | undefined;
+    await page.routeWebSocket(new RegExp(`/chat/messages/${mid}/stream`), (socket) => { send = (message) => socket.send(message); });
+    await page.goto("/assistant");
+    const card = page.getByRole("region", { name: "調査の進捗" });
+    await expect(card).toContainText("固定の検索語で調べます（返事が空です）");
+    await expect(card).toContainText("書けなかった章: 要約、結論");
+    await expect(card.locator('[data-research-stage="analysis"]')).toContainText("完結した章 4/6");
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    // 全体の書き直しで補えたら、知らせを消す
+    await expect.poll(() => !!send).toBeTruthy();
+    send?.(JSON.stringify({ type: "progress", phase: "synthesize_missing", label: "書けなかった章: なし", iteration: 1, details: { sections_missing: [] } }));
+    await expect(card).not.toContainText("書けなかった章: 要約");
   });
 }

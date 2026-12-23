@@ -51,12 +51,13 @@ async def _llm(
     messages: list[dict], base_url: str, model: str, api_key: str,
     temperature: float = 0.4, *, max_tokens: int = 2048,
     disable_thinking: bool = False, response_format: dict | None = None,
-    context_window: int | None = None, timeout_seconds: int = 300,
+    context_window: int | None = None, timeout_seconds: int = 300, think_allowance: int = 0,
 ) -> str:
     """OpenAI互換の有限生成。
 
     reasoning modelが回答を出さないままcontext上限まで走らないよう、全呼び出しに
     max tokenを設定する。構造化生成ではthinkingを止め、schemaを優先する。
+    think_allowance: disable_thinking でも思考を切れない相手にだけ、最短の思考を頼み、この分を max_tokens に足す（答えの枠を思考に使わせない）。
     """
     from app.models_mgmt.runtime_provider import (
         RuntimeChatRequest, RuntimeProviderError, provider_for_base_url, resolve_target,
@@ -66,13 +67,22 @@ async def _llm(
     base_url, model = resolve_target(base_url, model)
     think_spec = resolve_think(base_url, model)
     think = False if disable_thinking else think_spec.chat_thinking
+    extra_body = None
+    if disable_thinking and think_allowance > 0:
+        from app.models_mgmt import thinking
+
+        forced = await asyncio.to_thread(thinking.forced, base_url, model)
+        if forced:
+            max_tokens += think_allowance
+        if forced == "effort":
+            extra_body = {"chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}
     request = RuntimeChatRequest(
         client="assistant",
         base_url=base_url, model=model, messages=messages, api_key=api_key,
         temperature=temperature, max_tokens=max_tokens,
         thinking=think, disable_thinking=disable_thinking,
         reasoning_effort=None if disable_thinking else think_spec.reasoning_effort,
-        response_format=response_format, context_window=context_window,
+        response_format=response_format, context_window=context_window, extra_body=extra_body,
         timeout_seconds=timeout_seconds, **confidential_request_kwargs(),
     )
     try:
@@ -224,11 +234,17 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             {"context_profile": context_state},
         )
 
+    from app.models_mgmt import thinking
+
+    # 思考の分の枠は、窓の小さいモデルで根拠と合わせて窓を超えないよう、窓の 1/8 まで
+    think_allowance = min(thinking.FORCED_THINK_TOKENS, budget.window // 8) if budget is not None else thinking.FORCED_THINK_TOKENS
+
     def make_complete(model_name: str):
         async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
+            # 調査の呼び出しは、JSON だけでなく本文を書かせるときも思考を切る。思考が出力の枠を使い切ると本文が 0 字になり、章が消える（2026-12-23 実測）
             return await _llm(
                 messages, body.base_url, model_name, body.api_key, temperature=0.25,
-                max_tokens=max_tokens, disable_thinking=response_format is not None,
+                max_tokens=max_tokens, disable_thinking=True, think_allowance=think_allowance,
                 response_format=response_format, context_window=request_context,
                 timeout_seconds=settings.timeout_seconds,
             )

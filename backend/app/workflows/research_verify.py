@@ -36,6 +36,9 @@ ALL_VERDICTS = VERDICTS + (NOT_CHECKED,)
 # 同じ出典の短い主張は 8 件ずつ 1 回で判定しても、残り約 790 件の照合に約 18 分かかった（15 分では 186 件が残る）。既定は 20 分。
 # 普通の長さ（18,000 字・主張 349 件）は照合に約 9 分で未検証 0（実測）。超えたら重要度の低い順に not_checked で記録する
 VERIFY_TIME_BUDGET_S = 1200.0
+# 追加検索の後の再照合の時間: 最初の照合の残り。使い切っていても、探した資料を 1 件も見ずに終わらないよう予算のこの割合までは使う
+# （2026-12-23 Mac の実測: 上限が無く、最初の照合 182 秒の後の再照合に 358 秒かかった）
+RECHECK_MIN_SHARE = 0.25
 BATCH_SIZE = 8        # 同じ出典を引く短い主張を 1 回の呼び出しでまとめて判定する件数
 BATCH_MAX_CHARS = 1800  # 1 回の呼び出しに入れる主張の文字数の合計の上限（長い主張・引用先が複数の主張も出典ごとのバッチに入れる。12/04 B0）
 WIDE_MIN_PRIORITY = 2   # 広い切り出しの再判定は claim_priority がこの値以上（数値・比較・結論）の主張だけ。一般の説明文は 1 回の判定で止める（12/04 B0）
@@ -135,13 +138,6 @@ def _json(text: str) -> dict:
 ATOM_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["claims"], "properties": {"claims": {
     "type": "array", "maxItems": 12, "items": {"type": "object", "additionalProperties": False, "required": ["text", "cited"],
     "properties": {"text": {"type": "string", "maxLength": 400}, "cited": {"type": "array", "items": {"type": "integer"}}}}}}}
-FACT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["facts"], "properties": {"facts": {
-    "type": "array", "maxItems": 12, "items": {"type": "object", "additionalProperties": False,
-    "required": ["claim", "value", "unit", "conditions", "quote"],
-    "properties": {"claim": {"type": "string", "maxLength": 300}, "value": {"type": "string", "maxLength": 40},
-                   "unit": {"type": "string", "maxLength": 20},
-                   "conditions": {"type": "object", "additionalProperties": {"type": "string"}},
-                   "quote": {"type": "string", "maxLength": 400}}}}}}
 JUDGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "quote", "missing_conditions", "reason"],
                 "properties": {"verdict": {"type": "string", "enum": ["supported", "partially_supported", "contradicted", "inferred", "not_found"]},
                                "quote": {"type": "string", "maxLength": 500},
@@ -260,10 +256,7 @@ async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphor
     return claims
 
 
-# ---- ② 事実の構造化 --------------------------------------------------------------------------------------
-_COND_KEYS = ("thickness", "frequency", "method", "sample")
-
-
+# ---- ② 事実の取り出し（決定論だけ。評価の道具 research_verify_eval が使う。LLM で全資料から取り出す段は、結果を読む所が無いので 2026-12-23 にやめた）----
 def facts_deterministic(source_no: int, text: str) -> list[dict]:
     """LLM なしの事実の取り出し: 数値＋単位を含む文を、同じ文の厚み・周波数とともに保存（引用はその文そのもの）。"""
     out = []
@@ -285,37 +278,6 @@ def facts_deterministic(source_no: int, text: str) -> list[dict]:
             out.append({"claim": sent[:300], "value": q.text.split()[0], "unit": q.unit, "si": q.si, "conditions": cond,
                         "source": {"ref": source_no, "locator": f"offset {text.find(sent)}", "quote": sent[:400]}})
     return out[:12]
-
-
-async def structure_facts(sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore, per_source_chars: int = 5000) -> list[dict]:
-    """取得した本文から、事実（主張の原子＋数値＋単位＋測定条件＋出典）を取り出す。本文に無い引用の事実は捨てる。"""
-    async def one(no: int, source: dict) -> list[dict]:
-        text = str(source.get("snippet") or "")[:per_source_chars]
-        if len(text) < 80:
-            return []
-        facts = facts_deterministic(no, text)
-        if complete is None:
-            return facts
-        try:
-            async with gate:
-                data = await _ask(complete, "あなたは資料から事実を構造化する器です。本文に書かれたことだけを取り出す。",
-                                  "次の本文から、数値を伴う事実を 1 つずつ取り出してください。claim は 1 つの事実、value と unit は数値と単位、"
-                                  "conditions は本文にある測定条件（thickness・frequency・method・sample）だけ、quote は本文からの一字一句の引用。"
-                                  "本文に無い条件は入れない。指定 JSON だけを返す。\n\n本文:\n" + text, "fact_extract", FACT_SCHEMA, JUDGE_TOKENS)
-            llm = []
-            for f in data.get("facts", []):
-                if not quote_in(str(f.get("quote", "")), text):
-                    continue  # 架空の引用は保存しない
-                q = rn.extract_quantities(f"{f.get('value', '')} {f.get('unit', '')}")
-                llm.append({"claim": str(f.get("claim", ""))[:300], "value": str(f.get("value", "")), "unit": str(f.get("unit", "")),
-                            "si": q[0].si if q else None, "conditions": {k: v for k, v in dict(f.get("conditions") or {}).items() if v},
-                            "source": {"ref": no, "locator": f"offset {_norm(text).find(_norm(f['quote'])[:30])}", "quote": str(f["quote"])[:400]}})
-            return llm or facts
-        except Exception:
-            return facts
-
-    results = await asyncio.gather(*(one(i, s) for i, s in enumerate(sources, 1)))
-    return [f for group in results for f in group]
 
 
 # ---- ③ 根拠の判定: 候補の取り出し ---------------------------------------------------------------------------
@@ -931,11 +893,14 @@ def llm_health(claims: list[dict]) -> dict:
 
 
 def quality_gate(claims: list[dict], inconsistencies: list[dict], report_findings: list[dict], *, fixed: list[dict] | None = None,
-                 health: dict | None = None, citation: dict | None = None, not_checked: int = 0) -> dict:
+                 health: dict | None = None, citation: dict | None = None, not_checked: int = 0, recheck_not_checked: int = 0,
+                 missing_sections: list[dict] | None = None) -> dict:
     """重大な誤りがあれば確定しない。blockers は人に返す理由、warnings は直せなかった不足。
     claims = レポートに残っている主張。fixed = 誤りと判定して直した・削った主張（決定論も LLM も）。
-    health = llm_health の結果（LLM の失敗の件数）。citation = citation_issues の結果。"""
+    health = llm_health の結果（LLM の失敗の件数）。citation = citation_issues の結果。missing_sections = 書けなかった章（題と理由）。"""
     blockers: list[dict] = []
+    for m in missing_sections or []:
+        blockers.append({"kind": "missing_sections", "detail": f"「{m['title']}」の章を書けませんでした（{m['reason']}）"})
     for item in inconsistencies:
         blockers.append({"kind": "numeric_conflict", "detail": f"同じ比が {item['values']} 倍と書かれている"})
     for c in claims:
@@ -968,6 +933,8 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
     extra: list[dict] = []
     if not_checked:
         extra.append({"kind": NOT_CHECKED, "detail": f"{not_checked} 件は検証の時間の予算を超えたため未検証"})
+    if recheck_not_checked:
+        extra.append({"kind": "recheck_not_checked", "detail": f"{recheck_not_checked} 件は、追加で見つけた資料との再照合が時間の上限で終わらず未照合"})
     if health and health["fallback"]:
         extra.append({"kind": "llm_fallback", "detail": f"LLM の失敗で LLM なしの判定に落ちた主張 {health['fallback']} 件（by=fallback。判定は粗い）"})
     if citation and citation["total"]:
@@ -979,12 +946,16 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
 
 
 INFRA_BLOCKERS = ("llm_fallback_many",)     # 内容の誤りではなく、検証の道具（LLM の呼び出し）の失敗が多いことを示す blocker
+MISSING_BLOCKERS = ("missing_sections",)    # 内容の誤りではなく、章が欠けていることを示す blocker（冒頭の知らせは deep_research が章の題つきで書く）
 
 
 def review_banner(blockers: list[dict]) -> str:
     """報告の冒頭の「要確認」の文。内容の誤りの疑い（誤りと判定・架空の引用・数値の食い違いなど）があるときだけ「重大な誤りの疑い」と書く。
     blocker が検証の道具の失敗（INFRA_BLOCKERS）だけなら、誤りが見つかったとは書かず、判定が粗い主張がある旨を書く（2026-12-19: 3 問とも
     blocker は LLM の失敗の多さだけだったのに、冒頭は「重大な誤りの疑い」になった）。"""
+    blockers = [b for b in blockers if b["kind"] not in MISSING_BLOCKERS]
+    if not blockers:
+        return ""
     if any(b["kind"] not in INFRA_BLOCKERS for b in blockers):
         return "> 要確認: 検証で重大な誤りの疑いが残っています。末尾の「要確認」を確かめるまで結論として使わないでください。\n\n"
     return ("> 要確認: 検証の LLM の呼び出しが一部失敗し、その主張は語・数値の一致だけの粗い判定のままです（誤りが見つかったわけではありません）。"
@@ -1061,7 +1032,7 @@ async def verify_report(
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
     embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None,
     time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None, citation_fix: bool = True,
-    citation_stage: bool = False,
+    citation_stage: bool = False, missing_sections: list[dict] | None = None,
 ) -> dict:
     """検証の段の全体。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
@@ -1182,9 +1153,18 @@ async def verify_report(
             redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
             cited_new = list(range(first_new, len(sources) + 1))
             # 追加で見つけた資料への再判定も、出典ごとのバッチ（judge_all）で流す。主張 1 件ずつ・資料ごとの単独の判定にしない（12/04 B0）
+            # 時間は最初の照合と合わせて time_budget_s まで（最低でも RECHECK_MIN_SHARE）。重要度の高い順に進み、時間切れの分は「未照合」と記録する
+            limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"], time_budget_s * RECHECK_MIN_SHARE)
+            again_stats: dict = {}
             agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": cited_new} for o in redo],
-                                     sources, complete, gate, embed, parallel=parallel, time_budget_s=None, stats={})
+                                     sources, complete, gate, embed, parallel=parallel, time_budget_s=limit, stats=again_stats)
+            late = 0
             for old, again in zip(redo, agains):
+                if again["verdict"] == NOT_CHECKED:     # 元の引用先で確かめた結果は変えず、足した資料を見ていないことだけを残す
+                    late += 1
+                    old["recheck"] = NOT_CHECKED
+                    old["reasons"].append("追加で見つけた資料との再照合は、時間の上限のため未照合")
+                    continue
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
                     again["researched"] = old.get("researched", [])
@@ -1194,6 +1174,8 @@ async def verify_report(
                     for i, c in enumerate(claims):   # 重複の写しも新しい判定へ揃える
                         if c.get("dup_of") == old["id"]:
                             claims[i] = _copy_verdict(again, c)
+            stats["recheck"] = {"claims": len(redo), "not_checked": late, "seconds": again_stats["seconds"], "limit_s": None if limit is None else round(limit, 1)}
+            note("verify_rechecked", f"追加の資料との再照合 {len(redo)} 件（{again_stats['seconds']:g} 秒" + (f"・時間の上限で未照合 {late} 件）" if late else "）"))
         stats["researched"] = sum(1 for c in claims if c.get("researched"))
         stats["rescued"] = sum(1 for c in claims if c.get("via_followup") and c["id"] in numeric_ids)
         stats["numeric_targets"] = len(numeric_ids)
@@ -1201,18 +1183,15 @@ async def verify_report(
             rep = next((x for x in claims if x["id"] == c.get("dup_of")), None)
             if rep is not None and rep.get("researched") and not c.get("researched"):
                 claims[i]["researched"] = rep["researched"]
-    # 事実の構造化は保存用で、照合の判定には使わない。照合の時間の予算・gate を取り合わないよう、照合と追加検索の後に回す（12/04 B0）
-    n_orig = len(sources) - len(new_sources)
-    note("verify_facts", f"{n_orig} 件の資料から事実を構造化しています")
-    facts = await structure_facts(sources[:n_orig], complete, gate)
-    return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
-                           citation_stage=citation_stage, gate_sem=gate, embed=embed, emit=emit)
+    return await _finalize(report, claims, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
+                           citation_stage=citation_stage, gate_sem=gate, embed=embed, emit=emit, missing_sections=missing_sections)
 
 
-async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
+async def _finalize(report: str, claims: list[dict], sources: list[dict], new_sources: list[dict],
                     complete: Complete | None, ledger: BudgetLedger | None, *, stats: dict | None = None,
                     issues: dict | None = None, citation_fix: bool = True, citation_stage: bool = False,
-                    gate_sem: asyncio.Semaphore | None = None, embed: Embed | None = None, emit: Callable[..., None] | None = None) -> dict:
+                    gate_sem: asyncio.Semaphore | None = None, embed: Embed | None = None, emit: Callable[..., None] | None = None,
+                    missing_sections: list[dict] | None = None) -> dict:
     bad = [c for c in claims if c["verdict"] == "contradicted"]
     revised = False
     out = report
@@ -1292,7 +1271,8 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
                           and c["text"][:20] in _CITE.sub("", out)] if citation_stage else []
     health = llm_health(claims)
     gate = quality_gate(remaining, inconsistencies, report_findings, fixed=fixed, health=health, citation=issues,
-                        not_checked=verdict_counts(claims)[NOT_CHECKED])
+                        not_checked=verdict_counts(claims)[NOT_CHECKED], recheck_not_checked=((stats or {}).get("recheck") or {}).get("not_checked", 0),
+                        missing_sections=missing_sections)
     counts = verdict_counts(claims)
     st = stats or {}
     block = ["", "## 検証の結果", "",
@@ -1309,6 +1289,9 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     if unchecked_numbers:
         block += [f"時間の予算内で引用先と照合できなかった数値を含む主張が {len(unchecked_numbers)} 件あります。本文には残していますが、"
                   "根拠は未照合です（未照合の数値として扱い、確認済みとは見なさないでください）。", ""]
+    if (st.get("recheck") or {}).get("not_checked"):
+        block += [f"追加の検索で見つけた資料との再照合は、時間の上限のため {st['recheck']['claims']} 件中 {st['recheck']['not_checked']} 件が未照合です。"
+                  "その主張の判定は、元の引用先だけを見たものです。", ""]
     if removed_numbers:
         block += [f"### 外した数値（根拠が確認できなかったため本文から除いた {len(removed_numbers)} 件）", ""]
         for r in removed_numbers[:30]:
@@ -1348,7 +1331,7 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     if gate["warnings"]:
         block += ["足りない根拠・条件:"] + [f"- {w['detail']}（{w['kind']}）" for w in gate["warnings"][:8]] + [""]
     out += "\n".join(block)
-    return {"report": out, "claims": claims, "facts": facts, "gate": gate, "counts": counts, "sources": sources,
+    return {"report": out, "claims": claims, "gate": gate, "counts": counts, "sources": sources,
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
             "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers),

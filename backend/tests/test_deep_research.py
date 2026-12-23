@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+import pytest
+
 
 def run(coro):
     return asyncio.run(coro)
@@ -508,7 +510,7 @@ def test_synthesis_progress_does_not_count_truncated_drafts_as_complete():
 
 
 def test_synthesis_progress_requires_body_and_standalone_final_marker_without_changing_report():
-    from app.workflows.deep_research import DeepAssessment, DeepPlan, SECTION_COMPLETE, _synthesize
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, SECTION_COMPLETE, _has_body, _synthesize
 
     for output, progress_count in [
         (SECTION_COMPLETE, 0),
@@ -522,12 +524,18 @@ def test_synthesis_progress_requires_body_and_standalone_final_marker_without_ch
             return output
 
         observed = []
-        report, legacy = run(_synthesize(
+        write = _synthesize(
             "synthetic completion", DeepPlan(objective="test", sub_questions=["a", "b"], search_queries=["q", "q2"]),
             [{"title": "Public frozen source", "url": "https://example.test", "source": "web", "snippet": "synthetic evidence"}],
             DeepAssessment(), [], complete, edit_pass=False, max_report_tokens=3072,
             section_progress=lambda n, d: observed.append((n, d)),
-        ))
+        )
+        if not _has_body(output):      # 完結の印だけで本文が無い章は「書けなかった章」（2026-12-23）。全部がそうなら調査は失敗
+            with pytest.raises(RuntimeError):
+                run(write)
+            assert observed == [(0, 6)]
+            continue
+        report, legacy = run(write)
         assert observed == [(n, 6) for n in range(progress_count + 1)], output
         assert legacy["completed_sections"] == 6  # Legacy synthesis and its report are intentionally unchanged.
         assert SECTION_COMPLETE not in report or legacy["revised"]

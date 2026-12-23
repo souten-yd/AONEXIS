@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 from app.http_tls import shared_ssl_context
 
+logger = logging.getLogger(__name__)
 
 
 def _timing_target(base_url: str) -> tuple[int, bool]:
@@ -131,18 +133,47 @@ def normalize_openai_base(base_url: str) -> str:
     return base if base.endswith("/v1") else base + "/v1"
 
 
+# 出力の文法では守らせられず、strict の要求を 400 で断るランタイムがある語（Splash 1.9 の tool_schema.UNENFORCED_KEYWORDS をソースで確認。
+# llama.cpp は黙って無視する）。どれも「さらに絞る」語なので、外しても正しい返事は断られない。守りたい制約は受け取る側のコードで確かめる。
+_UNENFORCED_KEYWORDS = frozenset({
+    "uniqueItems", "contains", "minContains", "maxContains", "not", "if", "then", "else", "dependentSchemas", "dependentRequired",
+    "dependencies", "propertyNames", "unevaluatedProperties", "unevaluatedItems",
+})
+_SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions")                        # 名前 → schema（名前は語ではない）
+_SUBSCHEMAS = ("items", "prefixItems", "additionalItems", "additionalProperties", "allOf", "anyOf", "oneOf")
+
+
+def _enforceable_schema(schema: Any) -> Any:
+    """schema の位置にある、文法で守れない語だけを外した写し。項目の名前・enum や default の値には触らない。"""
+    if isinstance(schema, list):
+        return [_enforceable_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _UNENFORCED_KEYWORDS:
+            continue
+        if key in _SCHEMA_MAPS and isinstance(value, dict):
+            value = {name: _enforceable_schema(item) for name, item in value.items()}
+        elif key in _SUBSCHEMAS:
+            value = _enforceable_schema(value)
+        out[key] = value
+    return out
+
+
 def normalize_response_format(value: dict[str, Any]) -> dict[str, Any]:
-    """内部の簡略schema表現をOpenAI互換の標準payloadへ正規化する。"""
-    if value.get("type") == "json_schema" and "schema" in value:
-        return {
-            "type": "json_schema",
-            "json_schema": {
-                "name": str(value.get("name") or "structured_output"),
-                "schema": value["schema"],
-                "strict": bool(value.get("strict", True)),
-            },
-        }
-    return value
+    """内部の簡略schema表現をOpenAI互換の標準payloadへ正規化する。strict の schema からは、ランタイムが断る語を外す（全部の構造化出力がここを通る）。"""
+    if value.get("type") != "json_schema":
+        return value
+    if "schema" in value:
+        spec = {"name": str(value.get("name") or "structured_output"), "schema": value["schema"], "strict": bool(value.get("strict", True))}
+    elif isinstance(value.get("json_schema"), dict):
+        spec = value["json_schema"]
+    else:
+        return value
+    if spec.get("strict") and "schema" in spec:
+        spec = {**spec, "schema": _enforceable_schema(spec["schema"])}
+    return {**{k: v for k, v in value.items() if k not in ("name", "schema", "strict")}, "json_schema": spec}
 
 
 def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, Any] | None]:
@@ -370,6 +401,25 @@ def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str
                                 status=status_code if 400 <= status_code < 500 else 0, upstream=upstream or None)
 
 
+_refused_formats: set[tuple[str, str, str]] = set()
+
+
+def _note_format_refused(request: RuntimeChatRequest, candidate: dict[str, Any] | None, response: httpx.Response) -> None:
+    """schema を断られて緩い形で送り直すことを、黙って済ませず記録する（診断の「警告・エラー」に出る。同じ相手・形・理由は 1 回だけ）。"""
+    if not candidate or candidate.get("type") != "json_schema":
+        return
+    try:
+        reason = str(upstream_error_fields(response.json()).get("message") or "")[:200]
+    except (ValueError, TypeError, AttributeError):
+        reason = ""
+    name = str((candidate.get("json_schema") or {}).get("name") or "")
+    key = (request.model, name, reason)
+    if key in _refused_formats or len(_refused_formats) >= 256:
+        return
+    _refused_formats.add(key)
+    logger.warning("LLM が出力の形（%s）を付けた要求を HTTP %s で断りました。形の指定を緩めて送り直します: %s", name, response.status_code, reason or "理由なし")
+
+
 class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     kind = "openai-compatible"
 
@@ -464,6 +514,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             # 認証失敗、rate limit、provider内部障害はdialect差ではないので再送しない。
             if response.status_code not in {400, 404, 415, 422, 501}:
                 break
+            _note_format_refused(request, candidate, response)
         if response is None:
             raise RuntimeProviderError("LLM応答がありません")
         if response.status_code >= 300:

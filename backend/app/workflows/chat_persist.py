@@ -2755,7 +2755,7 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
     plan = res["plan"]
     from app.workflows import research_view as rv
 
-    return show(rpc.render(query, plan, res.get("scale")), {"status": "awaiting", "query": query, "plan": plan, "style": rv.style_view(res.get("budget"))})
+    return show(rpc.render(query, plan, res.get("scale"), str(res.get("plan_fallback") or "")), {"status": "awaiting", "query": query, "plan": plan, "style": rv.style_view(res.get("budget"))})
 
 
 async def _server_search(

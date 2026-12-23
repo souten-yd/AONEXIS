@@ -531,6 +531,9 @@ export function MessageBubble({
                 )}
               </div>
             )}
+            {(msg.research?.citation_metrics?.missing_sections?.length ?? 0) > 0 && (
+              <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">書けなかった章: {msg.research!.citation_metrics!.missing_sections!.map((m) => `${m.title}（${m.reason}）`).join("、")}</p>
+            )}
             {(msg.research?.citation_metrics?.possibly_truncated_sections?.length ?? 0) > 0 && (
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">未完結の可能性: {msg.research!.citation_metrics!.possibly_truncated_sections!.join("、")}</p>
             )}

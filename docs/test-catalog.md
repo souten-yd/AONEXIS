@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 520 ファイル、6067 テスト（目的の未記入 7 ファイル）
-- E2E: 233 spec、611 テスト
+- backend: 521 ファイル、6081 テスト（目的の未記入 7 ファイル）
+- E2E: 233 spec、612 テスト
 
 ## backend（backend/tests）
 
@@ -6671,6 +6671,26 @@
 - `test_every_research_route_saves_through_from_chat` — OpenCode の前の調べ・MCP の精密調査・ワークフローも調査として保存する。ローカルの情報源を使ったときは保存しない。
 - `test_diagnose_reports_counts_and_warns_about_unjudged_claims`
 
+### backend/tests/test_research_lost_chapters.py
+
+目的: Deep Research の「黙って欠ける」不具合の再発防止の試験。検索・LLM・HTTP は偽物（外へ出ない）。 目的: 1. 章: 本文を書かせる呼び出しは思考を切る（切れない相手は最短の思考にし、思考の分の枠を別に足す）。本文が空の章は 1 回だけ書き直し、 それでも空なら報告・検証の状態・進捗に「書けなかった章」と出し、passed にしない。 2. 計画: 手元のランタイムが断る語（uniqueItems など）を送らない。固定の計画に落ちたら、進捗と記録に理由が残る。 3. 照合: 使い道の無い「事実の構造化」の LLM を呼ばない。追加検索の後の再照合にも時間の上限があり、時間切れは「未照合」と出る。 4. 掘る段: 関係を本文で確かめられないつながりを「確認済み」（実線）にしない。 評価: 偽の LLM（思考だけで本文が空・400 を返す・遅い）で、上の 4 つがそれぞれ破れると落ちる。 根拠: 2026-12-23 Mac（Splash）の実測。3 本とも 6 章中の同じ 3 章が消えたのに検証は passed、計画は 3/3 で固定の検索語、事実の構造化に 364 秒、 再照合に 358 秒（上限なし）、「関係を本文から確認できない」と書いたつながりが実線になった。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/chat_router.py, file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/thinking.py
+
+- `test_empty_chapter_is_reported_everywhere_and_never_passed`
+- `test_chapter_empty_once_is_rewritten_and_not_reported`
+- `test_heading_only_chapter_counts_as_missing_and_all_missing_is_an_error`
+- `test_research_writes_with_thinking_off` — 調査の LLM の呼び出しは、JSON だけでなく本文を書かせるときも思考を切り、切れない相手のための枠を渡す。
+- `test_models_that_cannot_stop_thinking_get_the_shortest_and_extra_room`
+- `test_forced_thinking_is_read_from_the_model`
+- `test_plan_is_accepted_by_a_runtime_that_refuses_unenforceable_keywords`
+- `test_unenforceable_keywords_are_dropped_in_one_place_but_property_names_are_kept`
+- `test_fixed_plan_is_shown_and_recorded_with_the_reason`
+- `test_fixed_plan_is_told_when_the_plan_is_confirmed`
+- `test_no_llm_call_for_facts_nobody_reads`
+- `test_recheck_after_followup_search_has_a_time_limit_and_says_unchecked`
+- `test_fast_recheck_still_rescues_the_claim`
+- `test_a_link_is_confirmed_only_when_the_relation_is`
+- `test_concept_without_facts_or_confirmed_link_is_left_out_and_recorded`
+
 ### backend/tests/test_research_primary_reach.py
 
 目的: Deep Research 一次資料への到達（第 1 弾）の回帰試験。 目的: 論文の本文の場所を OpenAlex の情報（連絡先なし）から選ぶこと・連絡先が空なら Unpaywall を呼ばず mailto も付けないこと・ 本文を取る枠が設定値であること・検索元の失敗が診断に残ること・OpenAlex の 429 を 1 回だけやり直すこと。 根拠: ~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md（Unpaywall が架空の連絡先で 422・本文を取る枠が先頭 3 件だけ）。外へは出ない（模擬）。
@@ -6832,7 +6852,6 @@
 - `test_batch_judging_cuts_llm_calls_for_multi_source_and_long_claims_and_orders_prompt_body_first`
 - `test_single_judge_prompt_puts_source_text_before_claim`
 - `test_wide_rejudge_only_for_high_priority_claims`
-- `test_structure_facts_runs_after_judging_not_alongside`
 - `test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed`
 - `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
 - `test_research_progress_tolerates_missing_counters`
@@ -8972,11 +8991,12 @@
 
 ### frontend/e2e/assistant-research-progress.spec.ts
 
-目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
+目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、固定の検索語と書けなかった章の知らせ。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
 
 - restored deep research counters and cancellation (${width}px)
 - expert view shows the unmeasured coverage note
 - finished research keeps a one-line summary (${width}px)
+- fallback plan and missing chapters are shown (${width}px)
 
 ### frontend/e2e/assistant-research-shape.spec.ts
 
@@ -10455,7 +10475,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 753・試験 6678・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 754・試験 6693・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10606,7 +10626,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 125 |
+| `models` | 22 | 126 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 44 |
 | `opencode` | 3 | 34 |
@@ -10623,7 +10643,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 67 |
+| `workflows` | 35 | 68 |
 
 試験の無い機能: `memory`
 
@@ -10638,5 +10658,5 @@
 - 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
 - 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
+- 0.60 `backend/tests/test_research_lost_chapters.py` ↔ `backend/tests/test_research_realrun_fixes.py`（目的が近い 0.45 / 同じ対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py）
 

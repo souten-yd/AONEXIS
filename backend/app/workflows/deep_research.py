@@ -5,17 +5,19 @@ from collections import Counter
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.workflows.research_scale import DEEP_CALLS
 from app.workflows.source_url import canonical_url
 
+logger = logging.getLogger(__name__)
 Complete = Callable[..., Awaitable[str]]
 Search = Callable[[str, int], Awaitable[list[dict]]]
 SpecializedSearch = Callable[[str, str, int], Awaitable[list[dict]]]
@@ -32,6 +34,12 @@ class DeepPlan(BaseModel):
     query_purposes: list[str] = Field(default_factory=list, max_length=8)   # 段 2: search_queries と同じ順の「何を知るためか」
     intent: dict = Field(default_factory=dict)      # ブレスト（dr_intent）で採ったもの: goal・criteria・assumptions・concepts・questions・shape。計画の確認の往復でも保つ
     shape: str = Field(default="survey", pattern="^(survey|compare)$")      # 問いの形: survey=読んでまとめる・compare=対象を並べて表にする（将来 concept）
+
+    @field_validator("source_types", mode="before")
+    @classmethod
+    def _unique_source_types(cls, value: Any) -> Any:
+        """重複は schema の uniqueItems に頼らずここで除く（文法で守れない語として、断るランタイムがある）。"""
+        return list(dict.fromkeys(value)) if isinstance(value, list) and all(isinstance(x, str) for x in value) else value
 
 
 class DeepAssessment(BaseModel):
@@ -53,7 +61,7 @@ PLAN_SCHEMA = {
         "evaluation_criteria": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 300}},
         "shape": {"type": "string", "enum": ["survey", "compare"]},
         "source_types": {
-            "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": True,
+            "type": "array", "minItems": 1, "maxItems": 6,
             "items": {"type": "string", "enum": ["web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"]},
         },
     },
@@ -104,6 +112,13 @@ def _intent_outcome(rec: dict | None, plan: "DeepPlan") -> dict:
     return {"resumed": True, "in_plan": plan.intent}
 
 
+def _failure_reason(exc: BaseException) -> str:
+    """画面と記録に出す、失敗の理由の 1 行（返事や依頼の中身は入れない。形が合わないときは欠けた・合わない項目の名前）。"""
+    if isinstance(exc, ValidationError):
+        return "返事の形が合いません（" + "・".join(dict.fromkeys(str(e["loc"][0]) for e in exc.errors() if e["loc"])) + "）"
+    return f"{type(exc).__name__}: {str(getattr(exc, 'detail', '') or exc)[:160]}".rstrip(": ")
+
+
 def _fallback_plan(query: str) -> DeepPlan:
     return DeepPlan(
         objective=query,
@@ -126,7 +141,9 @@ def _guess_shape(query: str) -> str:
     return guess_shape(query)
 
 
-async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False, intent_hint: str = "") -> DeepPlan:
+async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False, intent_hint: str = "",
+                     problems: list[str] | None = None) -> DeepPlan:
+    """調査の計画。作れなければ固定の計画を返し、理由を problems に残す（呼び出し側が進捗と記録に出す）。"""
     prompt = (
         "複雑な依頼を深く調査する計画を作ってください。単なる言い換えではなく、事実、仕組み、比較、"
         "限界・反証、実装や構造、統合可能性を検証できる問いへ分解します。GitHub URLやコード調査を含む場合は、"
@@ -152,8 +169,14 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
             response_format={"type": "json_schema", "name": "deep_research_plan",
                              "schema": PLAN_SCHEMA_V2 if search_mode else PLAN_SCHEMA, "strict": True},
         )
+        if not str(raw or "").strip():
+            raise ValueError("返事が空です")
         return DeepPlan.model_validate(_json_object(raw))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001  計画の失敗で調査は止めない
+        reason = _failure_reason(exc)
+        logger.warning("Deep Research の計画を作れず、固定の検索語にしました: %s", reason)
+        if problems is not None:
+            problems.append(reason)
         return _fallback_plan(query)
 
 
@@ -325,6 +348,12 @@ def citation_metrics(report: str, source_count: int) -> dict:
 
 
 SECTION_COMPLETE = "<!-- CONTROLDECK_SECTION_COMPLETE -->"
+MISSING_MARK = "> この章は書けませんでした"
+
+
+def _has_body(chapter: str) -> bool:
+    """見出し・完結の印のほかに本文があるか。"""
+    return any(line.strip() and not re.match(r"^#{1,6}(?:\s|$)", line.lstrip()) for line in chapter.replace(SECTION_COMPLETE, "").splitlines())
 
 
 def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
@@ -332,7 +361,27 @@ def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
     lines = last_output.rstrip().splitlines()
     if not lines or lines[-1].strip() != SECTION_COMPLETE:
         return False
-    return any(line.strip() and not re.match(r"^#{1,6}(?:\s|$)", line.lstrip()) for line in chapter.splitlines())
+    return _has_body(chapter)
+
+
+def _missing_chapter(title: str, reason: str) -> str:
+    # 見出しと同じ塊に置く（空行を入れない）。検証の段は見出しで始まる塊を主張に数えないので、この知らせが「根拠の無い主張」にならない
+    return f"## {title}\n{MISSING_MARK}（{reason}）。"
+
+
+def _keep_missing_notices(report: str, missing: list[dict]) -> tuple[str, list[dict]]:
+    """全体の書き直しの後で、書けなかった章の知らせが消えていれば末尾に戻す。書き直しがその章の本文を書いていれば、書けた章として外す。"""
+    still: list[dict] = []
+    for item in missing:
+        found = re.search(rf"(?ms)^##[ \t]+{re.escape(item['title'])}[ \t]*\n(.*?)(?=^## |\Z)", report)
+        if found and MISSING_MARK not in found.group(1) and _has_body(found.group(1)):
+            continue
+        still.append(item)
+        if not found:
+            report = report.rstrip() + "\n\n" + _missing_chapter(item["title"], item["reason"])
+        elif MISSING_MARK not in found.group(1):
+            report = report[:found.start()] + _missing_chapter(item["title"], item["reason"]) + "\n\n" + report[found.end():]
+    return report, still
 
 
 def _merge_continuation(previous: str, continuation: str) -> str:
@@ -360,7 +409,7 @@ async def _synthesize(
     max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
     context_mode: bool = False, fulltext: dict[str, str] | None = None, notes: list[dict] | None = None,
     search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, chunks_only: bool = False,
-    section_progress: Callable[[int, int], None] | None = None,
+    section_progress: Callable[[int, int], None] | None = None, section_missing: Callable[[int, int, list[dict]], None] | None = None,
 ) -> tuple[str, dict]:
     from app.workflows import research_context as rc
 
@@ -423,11 +472,12 @@ async def _synthesize(
     section_budget = max_report_tokens // min(len(section_specs), 6)   # 章が 7 になっても 1 章の予算を縮めない（要約が途切れる原因の 1 つ）
     gate = asyncio.Semaphore(max(1, int(llm_parallel)))
 
-    async def write_section(title: str, instruction: str) -> tuple[str, bool, int, bool]:
+    async def write_section(title: str, instruction: str, widen: int = 1) -> tuple[str, bool, int, bool]:
         # 章どうしは依存しない（どれも根拠一式だけを入力にする）ので、空き枠の数だけ同時に書く。
         # 総予算を6章へ均等配分する。一章だけが使い切って後半章を欠落させない。
         # 128K設定では一章あたり約21Kまで継続できる。
-        initial_tokens = min(4096, max(1024, section_budget - min(4096, section_budget // 3)))
+        # widen: 本文が空だった章の書き直しで、最初の枠を広げる倍率（思考を切れないと分かっていない相手が、同じ枠をまた思考で使い切らないように）
+        initial_tokens = min(4096, max(1024, section_budget - min(4096, section_budget // 3))) * widen
         tail = (
             f"\n\nこの応答では「## {title}」章だけを書いてください。{instruction}。"
             "他章へ進まず、章を省略・途中終了しないでください。完結した末尾に必ず " + SECTION_COMPLETE + " を付けます。"
@@ -467,7 +517,7 @@ async def _synthesize(
             last_output = text
             merged = text.replace(SECTION_COMPLETE, "").strip()
             continuation_count = 0
-            while not complete_marker and continuation_count < 8:
+            while _has_body(merged) and not complete_marker and continuation_count < 8:     # 本文が空なら「続き」は無い（書き直しへ）
                 available = section_budget - section_used
                 if available < 512:
                     break
@@ -492,27 +542,32 @@ async def _synthesize(
     if section_progress:
         section_progress(0, len(section_specs))
 
-    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int, bool] | None:
-        # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
+    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int, bool] | str:
+        # 1 章の失敗で全体を止めない: 失敗か、本文が空なら 1 回だけ書き直し、それでも駄目なら理由を返す（Job の中止＝CancelledError はそのまま通す）
         nonlocal completed_sections
+        reason, widen = "", 1
         for _ in range(2):
             try:
-                result = await write_section(title, instruction)
-            except Exception:  # noqa: BLE001
+                result = await write_section(title, instruction, widen)
+            except Exception as exc:  # noqa: BLE001
+                reason = f"LLM の呼び出しに失敗。{type(exc).__name__}"
+                continue
+            if not _has_body(result[0]):
+                reason, widen = "モデルの返事に本文がありませんでした", 3
                 continue
             if result[3]:  # A stricter UI signal than the existing synthesis stop marker.
                 completed_sections += 1
                 if section_progress:
                     section_progress(completed_sections, len(section_specs))
             return result
-        return None
+        return reason
 
     summary_repaired = False
     results = list(await asyncio.gather(*(safe_section(title, instruction) for title, instruction in section_specs)))
-    if all(item is None for item in results):
-        raise RuntimeError("Deep Researchの章をどれも生成できませんでした")
+    if all(isinstance(item, str) for item in results):
+        raise RuntimeError(f"Deep Researchの章をどれも生成できませんでした（{results[0]}）")
     summary_title = section_specs[0][0]
-    if results[0] is not None and not results[0][1]:
+    if not isinstance(results[0], str) and not results[0][1]:
         # 冒頭の要約が途切れた（Q12）: 結論が 1 項目で終わる。簡潔に書く指示で 1 回だけ書き直し、完結したときだけ採る
         try:
             again = await write_section(summary_title, section_specs[0][1] + "。簡潔に（800字以内）まとめ、必ず最後まで書き切る")
@@ -526,16 +581,21 @@ async def _synthesize(
         except Exception:  # noqa: BLE001
             pass
     sections: list[str] = []
+    missing: list[dict] = []     # 書けなかった章（題と理由）。報告・検証の状態・進捗に出す
     for (title, _), item in zip(section_specs, results):   # 入れた順に並べる（完了順にしない）
-        if item is None:
-            sections.append(f"## {title}\n\n（この章は生成に失敗したため省略しました）")
-            incomplete.append(title)
+        if isinstance(item, str):
+            sections.append(_missing_chapter(title, item))
+            missing.append({"title": title, "reason": item})
             continue
         merged, marker, requested, _ = item
         requested_tokens += requested
         if not marker:
             incomplete.append(title)
         sections.append(merged)
+    if missing:
+        logger.warning("Deep Research で書けなかった章があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
+        if section_missing:
+            section_missing(completed_sections, len(section_specs), missing)
     report = "\n\n".join(sections).strip()
     from app.workflows.research_verify import sanitize_citations
 
@@ -556,7 +616,7 @@ async def _synthesize(
     if context_mode:
         metrics["context"] = {"notes": len(notes or []), **rc.notes_report_consistency(notes_refs_all, report, len(sources))}
     section_metrics = {
-        "section_count": len(sections), "completed_sections": len(sections) - len(incomplete),
+        "section_count": len(sections), "completed_sections": len(sections) - len(incomplete) - len(missing),
         "possibly_truncated_sections": incomplete, "requested_token_budget": requested_tokens,
     }
     section_metrics["summary_repaired"] = summary_repaired
@@ -617,6 +677,13 @@ async def _synthesize(
     metrics.setdefault("claims_revised", False)
     metrics.update({"claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"],
                     "supported_ratio": claims["supported_ratio"]})
+    if missing:
+        report, still = _keep_missing_notices(report, missing)
+        metrics["completed_sections"] += len(missing) - len(still)
+        if len(still) != len(missing) and section_missing:
+            section_missing(metrics["completed_sections"], len(section_specs), still)
+        missing = still
+    metrics["missing_sections"] = missing
     if weak_note:
         report += weak_claims_note(claims)
     return report, metrics
@@ -661,7 +728,7 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
 
 def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
     """Allowlist work counts; never substitute model confidence for evidence coverage."""
-    if phase in {"scale", "preview", "intent", "plan", "style", "plan_ready"}:
+    if phase in {"scale", "preview", "intent", "plan", "plan_fallback", "style", "plan_ready"}:
         return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
     if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
         from app.workflows.research_verify import COLLECT_STAGES
@@ -670,7 +737,7 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
         total = sum(budget["allocated"][stage] for stage in COLLECT_STAGES)
         used = sum(budget["used"][stage] for stage in COLLECT_STAGES)
         return {"stage": "collection", **({"completed": used, "total": total, "unit": "search_calls"} if total else {})}
-    if phase == "synthesize_sections":
+    if phase in {"synthesize_sections", "synthesize_missing"}:
         if isinstance(details.get("sections_done"), int) and details.get("sections_total"):
             return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
         return {"stage": "analysis"}
@@ -797,16 +864,20 @@ async def run_deep_research(
     if fixed_assumptions and not intent_hint and not plan_override:
         intent_hint = "利用者が確認した前提・条件（検索語と絞りに反映する）: " + " / ".join(fixed_assumptions)
     emit("plan", "調査計画を作成中")
+    plan_problems: list[str] = []
     if plan_override:
         plan = DeepPlan.model_validate(plan_override)
     else:
-        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint)
+        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint, plan_problems)
         if intent_rec and intent_rec.get("ok"):
             plan.intent = rb.plan_record(intent_rec)
-            if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan.search_queries == _fallback_plan(query).search_queries:
+            if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan_problems:
                 plan.shape = "compare"      # 計画の LLM が使えず固定の計画になったときだけ、ブレストの勧めで形を決める
         if fixed_assumptions:
             plan.intent = {**plan.intent, "assumptions": fixed_assumptions}
+    plan_fallback = plan_problems[0] if plan_problems else ""      # 固定の計画に落ちた理由（落ちていなければ空）
+    if plan_fallback:
+        emit("plan_fallback", f"調査の計画を作れなかったため、固定の検索語で調べます（{plan_fallback}）", plan_fallback=plan_fallback)
     if requested_source_types:
         allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"}
         selected_types = [value for value in requested_source_types if value in allowed]
@@ -854,7 +925,7 @@ async def run_deep_research(
     emit("style", f"調べ方: {budget_record['label']}", style={k: budget_record[k] for k in ("style", "label", "reason")})
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
-        return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [], "budget": budget_record,
+        return {"mode": "deep_plan", "plan": plan.model_dump(), "plan_fallback": plan_fallback, "scale": scale.as_dict() if scale else None, "sources": [], "budget": budget_record,
                 "llm": {"calls": llm_stats["calls"], "by_role": llm_stats["by_role"]}}
     pending = list(plan.search_queries)
     purposes: dict[str, str] = {}      # 検索語 → 何を知るためか（段 2）
@@ -865,7 +936,7 @@ async def run_deep_research(
     source_by_key: dict[str, dict] = {}
     fetched_urls: set[str] = set()
     inspected_repositories: set[tuple[str, str]] = set()
-    coverage_limits: list[str] = []
+    coverage_limits: list[str] = [f"調査の計画を作れず、固定の検索語で調べた（{plan_fallback}）"] if plan_fallback else []
     rounds = 0
     assessment = DeepAssessment()
     from app.workflows import research_context as rc
@@ -1103,7 +1174,11 @@ async def run_deep_research(
         context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
         citation_mode=citation_mode, chunks_only=chunks_only_mode,
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
+        section_missing=lambda done, total, items: emit(
+            "synthesize_missing", "書けなかった章: " + ("、".join(m["title"] for m in items) or "なし（全体の書き直しで補った）"), rounds,
+            sections_done=done, sections_total=total, sections_missing=[m["title"] for m in items]),
     )
+    missing_sections: list[dict] = metrics["missing_sections"]
     # 根っこまで掘る段: 検証と並べて走らせる（報告の本文が出来た時点で鍵の概念を拾える。検証の時間を待たせない）。守る資料・秘密の会話・外部調査の禁止では動かない
     dig_task: "asyncio.Task | None" = None
     dig_record: dict | None = None
@@ -1145,13 +1220,13 @@ async def run_deep_research(
                 report, selected, complete=c_verify, ledger=ledger, search=followup_search, fetch=followup_fetch,
                 parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
-                time_budget_s=verify_time_budget_s, citation_stage=citation_mode,
+                time_budget_s=verify_time_budget_s, citation_stage=citation_mode, missing_sections=missing_sections,
             )
             report, selected = outcome["report"], outcome["sources"]
             search_calls = ledger.total_used
             verification = {
                 "status": outcome["gate"]["status"], "blockers": outcome["gate"]["blockers"], "warnings": outcome["gate"]["warnings"],
-                "counts": outcome["counts"], "facts": len(outcome["facts"]), "claims_checked": len(outcome["claims"]),
+                "counts": outcome["counts"], "claims_checked": len(outcome["claims"]),
                 # 全部の主張を残す（先頭 200 件の打ち切りをやめた。sid=元の文の ID・ref=最も支えた出典の番号。保存の主張と ID で結ぶ）
                 "stats": outcome.get("stats"), "health": outcome.get("health"), "citation_issues": outcome.get("citation_issues"),
                 "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation",
@@ -1250,6 +1325,9 @@ async def run_deep_research(
             report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
             dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
+    if missing_sections:      # 欠けた章は冒頭で知らせる（検証を切っていても出す）
+        report = (f"> 書けなかった章: {'、'.join(m['title'] for m in missing_sections)}。この報告はその章の内容を欠いています。"
+                  "もう一度調べ直すか、別のモデルで試してください。\n\n") + report
     if plan.intent.get("assumptions"):      # 前提を置いて進めた（または利用者が確認した）ときは、報告の冒頭に書く
         from app.workflows import research_brainstorm as rb2
 
@@ -1263,7 +1341,7 @@ async def run_deep_research(
             "rounds": rounds, "search_calls": search_calls, "sources_discovered": len(source_by_key),
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
-            "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
+            "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(), "plan_fallback": plan_fallback,
             "verification": verification, "search_budget": ledger.snapshot(),
             **extra, "intent": _intent_outcome(intent_rec, plan) if (intent_rec or plan.intent) else None,
             "compare": compare_record, "dig": dig_record, "budget": budget_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),

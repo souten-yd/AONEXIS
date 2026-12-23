@@ -105,24 +105,46 @@ def effective_budget(spec_value: ThinkSpec) -> int:
     return THINK_LEVEL_BUDGETS.get(spec_value.mode, -1)
 
 
+# 思考を切れない相手に本文を書かせるとき、答えの枠とは別に足す分。OpenRouter の DeepSeek は思考に 2,500〜4,000 トークンを使い、
+# 4,000 の枠でも 8 件中 1 件が空になった（2026-12-18・19 の実測。research_verify.JUDGE_TOKENS と同じ根拠）。上限なので、使わなければ費用も時間も増えない
+FORCED_THINK_TOKENS = 8_000
+
+
+def forced(base_url: str, model: str) -> str:
+    """思考を切る指示（enable_thinking=false）が効かない相手か。"" = 切れる（または不明）、"effort" = 強さだけを受ける会話の型（最短は low）、
+    "budget" = 相手しだいで切れない（クラウド。切る指示を渡す共通の口が無い）。GGUF の先頭を読むので event loop の外で呼ぶ。"""
+    if str(model or "").startswith("cloud:"):
+        return "budget"
+    from app.models_mgmt import gguf_tensors
+
+    try:
+        instance = _instance(base_url, model)
+        return "effort" if instance and gguf_tensors.effort_only_template(str(instance.get("model_path") or "")) else ""
+    except Exception:  # noqa: BLE001 - 調べられなくても生成は止めない
+        return ""
+
+
+def _instance(base_url: str, model: str) -> dict | None:
+    """この PC の llama.cpp の登録。同一ポートに複数モデルが載るため、モデル名（=alias）優先で引く。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import llama
+
+    parsed = urlsplit(base_url)
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not parsed.port:
+        return None
+    return next((i for i in llama.list_instances() if str(i.get("alias")) == model), None) or llama.instance_for_port(parsed.port)
+
+
 def resolve(base_url: str, model: str) -> ThinkSpec:
     """base_url とモデル名から、そのモデルの思考設定を解決する。
 
     共通設定は参照しない。モデル個別設定だけが正。
     """
-    from urllib.parse import urlsplit
-
-    from app.models_mgmt import llama
-
     try:
-        parsed = urlsplit(base_url)
-        if parsed.hostname in ("127.0.0.1", "localhost", "::1") and parsed.port:
-            # 同一ポートに複数モデルが載るため、モデル名（=alias）優先で引く。
-            instance = next(
-                (i for i in llama.list_instances() if str(i.get("alias")) == model), None,
-            ) or llama.instance_for_port(parsed.port)
-            if instance is not None:
-                return spec(instance.get("think"), instance.get("think_budget_tokens"))
+        instance = _instance(base_url, model)
+        if instance is not None:
+            return spec(instance.get("think"), instance.get("think_budget_tokens"))
     except Exception:  # noqa: BLE001 - 思考設定の解決失敗で生成を止めない
         pass
     return ThinkSpec()
