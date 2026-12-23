@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 216 本、ノード: 59 個
+- ルート: 217 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1503 件: 合格 1503・既知の不合格 0・新しい不合格 0
+- 検査 1506 件: 合格 1506・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 34 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 564 | 0 | 0 |
+| `guard` | 565 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
 | `macos` | 59 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
-| `notify_kind_exists` | 25 | 0 | 0 |
-| `owner_exists` | 704 | 0 | 0 |
+| `notify_kind_exists` | 26 | 0 | 0 |
+| `owner_exists` | 705 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -548,7 +548,7 @@ flowchart LR
 | `ext-news-hub-llm` | Noesis | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ハブから借りた仕事（要約・抽出）が AONEXIS のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
 
-### 通知（15 本）
+### 通知（16 本）
 
 ```mermaid
 flowchart LR
@@ -573,6 +573,7 @@ flowchart LR
   news -->|"notify-news (notify)"| notify_core
   gateway -->|"notify-model (notify)"| notify_core
   backend -->|"notify-node (notify)"| notify_core
+  addons -->|"notify-addon (notify)"| notify_core
   backend -->|"notify-update (notify)"| notify_core
   backend -->|"notify-alert (notify)"| notify_core
   news_hub -->|"notify-noesis-watch (notify)"| notify_core
@@ -592,6 +593,7 @@ flowchart LR
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
 | `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ） | `auth` | `backend/app/models_mgmt/node_ops.py` |  |
+| `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |
 | `notify-noesis-watch` | Noesis | 通知の入口（notify_event） | notify | Noesis の見張りの新しい変化・食い違い（1 日 1 回・件数だけの 1 行。物の名前を載せない・LLM なし） | `confidential` `no_secrets` | `backend/app/knowledge/noesis_watch.py` | 見張りの一覧と好みはローカルだけ（案 H）。通知の文は件数だけ〔Web Push は Apple・Google の中継を通る〕。名前を含む中身は手元の noesis-watch.json〔0600〕と管理権限の GET /api/news/hub/watch だけ。同じ項目は 1 度だけ・新しい項目が 0 なら送らない |
@@ -807,6 +809,7 @@ flowchart LR
 | `news_digest` | `notify-news` |
 | `model_error` | `notify-model` |
 | `node_alert` | `notify-node` |
+| `addon_alert` | `notify-addon` |
 | `update` | `notify-update` |
 | `alert` | `notify-alert` |
 | `noesis_watch` | `notify-noesis-watch` |

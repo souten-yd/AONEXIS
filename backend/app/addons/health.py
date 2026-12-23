@@ -22,6 +22,11 @@ HEALTH_TIMEOUT_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 15.0
 MAX_BACKOFF_SECONDS = 120.0
 FAILURES_BEFORE_UNAVAILABLE = 3
+# 続いたら知らせる異常。準備待ち（モデル・worker の未導入など）は利用者の選択なので知らせない。
+TROUBLE_REASONS = {AddonReasonCode.HEALTH_CHECK_FAILED, AddonReasonCode.SERVICE_UNREACHABLE,
+                   AddonReasonCode.SERVICE_NOT_RUNNING}
+TROUBLE_SECONDS = 180.0  # 更新・再起動の一瞬の切断では鳴らさない
+_trouble: dict[str, dict] = {}
 _failure_counts: dict[str, int] = {}
 _healthy_streaks: dict[str, int] = {}
 _next_checks: dict[str, float] = {}
@@ -78,6 +83,36 @@ async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -
             await client.aclose()
 
 
+def _watch(current: dict, report: AddonHealthReport) -> None:
+    """異常が TROUBLE_SECONDS 続いたら 1 度だけ知らせる。治れば忘れる（ホームの行もここから出るので一緒に消える）。"""
+    addon_id = current["id"]
+    if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY:
+        _trouble.pop(addon_id, None)
+        return
+    row = _trouble.get(addon_id)
+    if row is None or row["reason"] != report.reason_code.value:
+        row = _trouble[addon_id] = {"reason": report.reason_code.value, "since": time.time(), "told": False}
+    screens = (current.get("contributions") or {}).get("navigation") or []
+    # 自分で異常を伝えられる拡張機能はその画面へ、つながらないものは管理の画面へ
+    reported = report.reason_code == AddonReasonCode.HEALTH_CHECK_FAILED and screens
+    row.update(name=current["name"], message=report.message or "状態を確認してください",
+               url=screens[0]["route"] if reported else f"/settings?extension={addon_id}")
+    if row["told"] or time.time() - row["since"] < TROUBLE_SECONDS:
+        return
+    row["told"] = True
+    from app.alerts.events import notify_event
+
+    notify_event("addon_alert", title=f"{row['name']} に異常があります", body=row["message"][:120], url=row["url"],
+                 tag=f"addon-{addon_id}-{row['reason']}", permission="settings.manage", cooldown=3600)
+
+
+def notices() -> list[dict]:
+    """ホームの要対応に出す行（知らせた異常のうち、まだ治っていないもの）。"""
+    return [{"key": f"addon:{addon_id}:{row['reason']}"[:80], "level": "warning", "title": f"{row['name']} に異常があります",
+             "message": row["message"][:120], "to": row["url"], "at": row["since"]}
+            for addon_id, row in list(_trouble.items()) if row["told"]]
+
+
 async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dict:
     current = await asyncio.to_thread(registry.status, addon_id)
     if not current["enabled"]:
@@ -103,6 +138,7 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
         else:
             _healthy_streaks[addon_id] = 0
     result = await asyncio.to_thread(registry.update_health, addon_id, fetched, failed=failed)
+    await asyncio.to_thread(_watch, current, fetched)
     failures = _failure_counts.get(addon_id, 0)
     interval = min(MAX_BACKOFF_SECONDS, POLL_INTERVAL_SECONDS * (2 ** max(0, failures - 1))) if failed else POLL_INTERVAL_SECONDS
     _next_checks[addon_id] = time.monotonic() + interval
@@ -119,6 +155,7 @@ async def poll_once(client: httpx.AsyncClient | None = None) -> None:
             _next_checks.pop(addon_id, None)
             _failure_counts.pop(addon_id, None)
             _healthy_streaks.pop(addon_id, None)
+            _trouble.pop(addon_id, None)
     for addon_id in sorted(enabled_ids):
         if now < _next_checks.get(addon_id, 0):
             continue
@@ -139,3 +176,4 @@ def reset_for_tests() -> None:
     _failure_counts.clear()
     _healthy_streaks.clear()
     _next_checks.clear()
+    _trouble.clear()
