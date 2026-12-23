@@ -1206,7 +1206,7 @@ cmd_update_prepare() {
 cmd_feature() {
   [ $# -ge 1 ] || die "使用方法: ./deck.sh feature <status|install|update|enable|disable|uninstall> [feature-id]"
   local action="$1"
-  local feature="${2:-opencode}"
+  local feature="${2:-opencode-v2}"
   case "$action" in status|install|update|enable|disable|uninstall) ;; *)
     die "feature操作は status/install/update/enable/disable/uninstall のいずれかです" ;;
   esac

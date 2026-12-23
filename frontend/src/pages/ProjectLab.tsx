@@ -1290,7 +1290,8 @@ export function TeamSection({ projectId }: { projectId: string }) {
       {team.team_branch && (
         <p className="mt-1.5 text-[11px] text-zinc-500">
           成果はブランチ <span className="font-mono">{team.team_branch}</span> にあります（元の <span className="font-mono">{team.base_branch}</span> から
-          <span className="num"> +{team.added} −{team.removed}</span>・{team.files.length} ファイル）
+          {team.files_error ? <> 変更ファイルを読めませんでした: {team.files_error}</>
+            : <><span className="num"> +{team.added} −{team.removed}</span>・{team.files.length} ファイル</>}）
         </p>
       )}
       {team.files.length > 0 && (

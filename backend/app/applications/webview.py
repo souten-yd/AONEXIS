@@ -69,7 +69,8 @@ async def appview_proxy(
     headers: dict[str, str] = {}
     for key, value in upstream.headers.items():
         lower = key.lower()
-        if lower in _HOP_HEADERS or lower == "set-cookie":
+        # Clear-Site-Data は、同じ生まれの AONEXIS のログインと保存した物まで消す
+        if lower in _HOP_HEADERS or lower in ("set-cookie", "clear-site-data"):
             continue
         # アプリ内リダイレクトは proxy prefix を維持する
         if lower == "location" and value.startswith("/"):
@@ -87,6 +88,8 @@ async def appview_proxy(
 
     response = StreamingResponse(stream(), status_code=upstream.status_code, headers=headers)
     for cookie in upstream.headers.get_list("set-cookie"):      # 1 つずつ返す（つなぐと壊れる）
-        if cookie.partition("=")[0].strip() != SESSION_COOKIE:   # アプリに、AONEXIS のログインを消させない・すり替えさせない
+        # アプリに、AONEXIS のログインを消させない・すり替えさせない。名前の無い Cookie（「=名前=値」）は、送り返すときに名前つきと同じ形になる
+        name, sign, _value = cookie.partition(";")[0].partition("=")
+        if sign and name.strip() and name.strip() != SESSION_COOKIE:
             response.headers.append("set-cookie", cookie)
     return response

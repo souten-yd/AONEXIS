@@ -5,11 +5,12 @@
 """
 import asyncio
 import dataclasses
+import shlex
 
 import pytest
 
-from app.workflows import nodes
-from app.workflows.nodes import NodeError, git_safe_args
+from app.workflows import git_node, nodes
+from app.workflows.nodes import NodeError
 
 
 @pytest.mark.parametrize("sub, args", [
@@ -33,8 +34,9 @@ from app.workflows.nodes import NodeError, git_safe_args
     ("push", ["--exe=sh"]), ("diff", ["--outp=/tmp/x"]), ("clone", ["--conf=core.sshCommand=sh", "r"]), ("clone", ["--templ=/tmp/x", "r"]),
 ])
 def test_git_dangerous_arguments_are_refused(sub, args):
-    with pytest.raises(NodeError):
-        git_safe_args(sub, args)
+    """引数の表で断るか、相手・行き先の検査で断る。どちらでも、動かす前に断る。"""
+    with pytest.raises(git_node.Refused):
+        git_node.prepare(sub, shlex.join(args), None)
 
 
 @pytest.mark.parametrize("sub, args", [
@@ -44,26 +46,27 @@ def test_git_dangerous_arguments_are_refused(sub, args):
     ("diff", ["--text"]), ("clone", ["--recurse-submodules", "https://example.com/r.git"]), ("diff", ["--output-indicator-new=>"]),
 ])
 def test_ordinary_git_arguments_still_pass_in_order(sub, args):
-    assert git_safe_args(sub, args) == args
+    """表に従って書き直しても、git の読み方は同じ（--名前 値 と -n 値 は、つないだ形になる）。"""
+    _head, parsed = git_node.parse(sub, args)
+    words = [*parsed.words, *([] if parsed.after is None else ["--", *parsed.after])]
+    assert "".join(words).replace("=", "") == "".join(args).replace("=", "")
 
 
-def _abbreviations():
-    return [(name, name[:size]) for name in sorted(nodes._GIT_DANGEROUS_LONG) for size in range(1, len(name) + 1)
-            if name[:size] not in nodes._GIT_SAFE_LONG]
-
-
-def test_every_abbreviation_of_a_dangerous_git_argument_is_refused():
-    """目的: 危ない引数を足したら、その省略形も全部断る（全数）。
-    根拠: git の引数の読み取りは、長い引数の一意な省略形を受け付ける。評価: 1 文字から全長まで、どの綴りも NodeError。"""
-    passed = []
-    for name, short in _abbreviations():
-        for form in ([f"--{short}=x"], [f"--{short}", "x"]):
-            try:
-                git_safe_args("fetch", form)
-                passed.append(form)
-            except NodeError:
-                continue
-    assert not passed
+def test_every_abbreviation_of_a_git_argument_is_refused():
+    """目的: git は長い引数の一意な省略形を受け付けるので、表に載せた綴りそのもの以外は全部断る（全数）。
+    評価: 表の全部の引数を 1 文字ずつ短くした綴りが、別の引数の名前でない限り Refused。"""
+    passed, seen = [], 0
+    for sub, spec in git_node.COMMANDS.items():
+        known = git_node.table(spec)
+        for name in (name for name in known if len(name) > 2):
+            for short in {name[:size] for size in range(2, len(name))} - set(known):
+                seen += 1
+                try:
+                    git_node.parse(sub, [f"--{short}=x"])
+                except git_node.Refused:
+                    continue
+                passed.append(f"{sub} --{short}")
+    assert seen > 3000 and not passed
 
 
 @pytest.fixture()
@@ -100,8 +103,8 @@ def test_git_arguments_cannot_point_outside_what_files_allows(git_place, sub, ar
     根拠: 2026-12-23 に再現（diff で 2 つのファイルを比べる・commit -F で、外のファイルの中身が結果に出た）。
     評価: 動かす前に NodeError。"""
     filled = [a.format(base=git_place.parent, root=git_place) for a in args]
-    with pytest.raises(NodeError):
-        nodes.git_check_paths(sub, filled, str(git_place / "repo"))
+    with pytest.raises(git_node.Refused):
+        git_node.prepare(sub, shlex.join(filled), str(git_place / "repo"))
 
 
 @pytest.mark.parametrize("sub, args", [
@@ -112,7 +115,7 @@ def test_git_arguments_cannot_point_outside_what_files_allows(git_place, sub, ar
     ("reset", ["--hard", "HEAD~1"]), ("checkout", ["-b", "x", "origin/x"]),
 ])
 def test_ordinary_git_paths_and_messages_still_pass(git_place, sub, args):
-    nodes.git_check_paths(sub, args, str(git_place / "repo"))
+    git_node.prepare(sub, shlex.join(args), str(git_place / "repo"))
 
 
 def test_node_commands_do_not_receive_the_database_password(monkeypatch):
@@ -122,10 +125,11 @@ def test_node_commands_do_not_receive_the_database_password(monkeypatch):
     assert "CONTROL_DECK_DB_URL" not in out and "PATH=" in out
 
 
-def test_node_git_refuses_before_running(monkeypatch):
+def test_node_git_refuses_before_running(monkeypatch, tmp_path):
     ran = []
+    monkeypatch.chdir(tmp_path)         # 開発機のリポジトリの設定に左右されない
 
-    async def fake_run(argv, cwd, timeout):
+    async def fake_run(argv, cwd, timeout, **_kwargs):
         ran.append(argv)
         return {"ok": True}
 
@@ -134,7 +138,7 @@ def test_node_git_refuses_before_running(monkeypatch):
         asyncio.run(nodes.node_git({"subcommand": "clone", "args": "--upload-pack='sh -c x' repo"}, {}))
     assert ran == []
     asyncio.run(nodes.node_git({"subcommand": "status", "args": "--short"}, {}))
-    assert ran == [["git", "status", "--short"]]
+    assert len(ran) == 1 and ran[0][0] == "git" and ran[0][-2:] == ["status", "--short"] and "core.fsmonitor=false" in ran[0]
 
 
 @pytest.mark.parametrize("lang", ["-psm", "--tessdata-dir", "jpn;rm", "jpn eng", "../x", "", "j", "jpn+", "jpn+eng+-c"])

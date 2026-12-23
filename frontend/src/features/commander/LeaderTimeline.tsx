@@ -173,7 +173,7 @@ export function ResultSection({ team, expert, onChanged, confirm = false }: { te
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
         <dt className="text-zinc-500">確認の結果</dt><dd data-team-result-checks>{checks}</dd>
         <dt className="text-zinc-500">変更ファイル</dt>
-        <dd data-team-result-changes>{result.changes ? `${result.changes.count} 件（+${result.changes.added} / -${result.changes.removed}）` : "なし"}</dd>
+        <dd data-team-result-changes>{result.changes ? `${result.changes.count} 件（+${result.changes.added} / -${result.changes.removed}）` : result.changes_error ? `読めませんでした: ${result.changes_error}` : "なし"}</dd>
         <dt className="text-zinc-500">残り</dt><dd>{result.remaining?.length ? result.remaining.join(" / ") : "なし"}</dd>
         {result.usage && (expert || result.usage.cost_usd > 0) && <><dt className="text-zinc-500">使用量</dt>
           <dd>{result.usage.input_tokens.toLocaleString()} 入力・{result.usage.output_tokens.toLocaleString()} 出力 {fmtCost(result.usage.cost_usd)}</dd></>}
@@ -181,6 +181,10 @@ export function ResultSection({ team, expert, onChanged, confirm = false }: { te
       {result.changes && result.changes.files.length > 0 && (
         <details className="mt-2 text-xs"><summary className="cursor-pointer text-zinc-500">変更ファイルの一覧</summary>
           <ul className="mt-1 grid gap-0.5 font-mono">{result.changes.files.map((f) => <li key={f} className="break-all">{f}</li>)}</ul></details>
+      )}
+      {result.kept && result.kept.length > 0 && (
+        <div data-team-result-kept className="mt-2 text-xs"><p className="text-zinc-500">片付けずに残した作業フォルダ</p>
+          <ul className="mt-1 grid gap-0.5">{result.kept.map((k) => <li key={k} className="break-all">{k}</li>)}</ul></div>
       )}
       {result.can_land && (
         <div className="mt-3">

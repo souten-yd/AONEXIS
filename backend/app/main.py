@@ -432,7 +432,7 @@ from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
 from app.knowledge.search_router import router as search_router  # noqa: E402
 from app.settings_keys import router as settings_keys_router  # noqa: E402
 from app.memory.router import router as memory_router  # noqa: E402
-from app.workflows.chat_router import router as chat_router  # noqa: E402
+from app.workflows.chat_router import router as chat_router, socket_router as chat_socket_router  # noqa: E402
 from app.workflows.samplebook import router as samplebook_router  # noqa: E402
 from app.workflows.hooks_router import router as hooks_router  # noqa: E402
 from app.workflows.chat_persist import router as chat_persist_router  # noqa: E402
@@ -511,6 +511,7 @@ app.include_router(search_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(settings_keys_router, prefix=API)
 app.include_router(memory_router, prefix=API)
 app.include_router(chat_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(chat_socket_router, prefix=API)
 app.include_router(chat_persist_router, prefix=API)
 app.include_router(chat_asr_router, prefix=API)
 app.include_router(speech_router, prefix=API)

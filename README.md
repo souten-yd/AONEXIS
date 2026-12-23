@@ -121,7 +121,7 @@ Both run the same screens. Linux came first and still does more.
 | Fan control and GPU tuning | Yes, on supported hardware | No, macOS handles it |
 | Agents' sandbox | podman | Apple's `sandbox-exec`, with thinner walls |
 
-Mac support is on `main` and not yet in a release (the latest is ControlDeck_v0.452, December 2026). The commands above give you `main`.
+Mac support starts with release ControlDeck_v0.453. The commands above give you the newer `main`.
 [Every difference, route by route →](docs/ROUTE-MAP-MACOS.md)
 
 ## Setting it up

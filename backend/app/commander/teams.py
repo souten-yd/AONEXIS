@@ -658,7 +658,10 @@ def delete_team(team_id: str) -> dict:
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git
-            team_git.cleanup(str(team["workdir"]), team_id)
+            kept = team_git.cleanup(str(team["workdir"]), team_id).kept
+            if kept:
+                logger.warning("チーム %s の片付けで残した物: %s", team_id, " / ".join(kept))
+                team = {**team, "kept": kept[:20]}
         except Exception:  # noqa: BLE001
             logger.exception("チームの worktree を片付けられませんでした")
     return team

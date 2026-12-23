@@ -46,7 +46,7 @@ _DATA_SECRET_NAMES = (
 )
 # data の中で、data を含むルート（ホームなど）から開いてよい所。秘密・守る資料・動くもの（起動の指示書・実行環境）が入らない、
 # 大きな成果物とモデルの置き場だけ。ここに無い所は断るので、新しい秘密の置き場を足しても、そのままでは読めない
-_DATA_OPEN = ("models", "archives", "workflow-artifacts", "research", "ai-commander/team-outputs")
+_DATA_OPEN = ("models", "archives", "workflow-artifacts", "ai-commander/team-outputs")
 
 
 # 書くのだけ拒否: 本番が動いている checkout と、そのリリース置き場（data_dir の親の下）。書けると再起動・自動更新の後に
@@ -108,10 +108,20 @@ def _deny_roots(*, write: bool = False) -> list[Path]:
     return [*roots, *{normalize(str(root)) for root in roots}]
 
 
+def _database_envs(folder: Path) -> list[Path]:
+    """DB の接続設定の控え（database.env.disabled-…）と一時ファイル（.database.env.…）。どれも合言葉が入る。"""
+    try:
+        return [Path(entry.path) for entry in os.scandir(folder) if "database.env" in entry.name.casefold()]
+    except OSError:
+        return []
+
+
 def _own_deny_roots(*, write: bool = False) -> list[Path]:
     """Files だけの拒否の場所。_deny_roots に、動いている本体の秘密を足す（箱に見せる場所の検査は _deny_roots を使う）。"""
-    roots = [REPO_ROOT / "backups", REPO_ROOT / "config" / "database.env"]      # バックアップは DB と鍵を含む。後者は DB の合言葉
+    roots = [REPO_ROOT / "backups"]             # バックアップは DB と鍵を含む
     config = config_path()
+    for folder in {REPO_ROOT / "config", *([config.parent] if config is not None else [])}:
+        roots += [folder / "database.env", *_database_envs(folder)]             # DB の合言葉。まだ無くても、作らせない
     if write and config is not None:
         roots.append(config)                    # 書けると、許可ルートそのものを広げられる
     return [*_deny_roots(write=write), *roots, *(normalize(str(root)) for root in roots)]
@@ -127,10 +137,10 @@ def _check_denied(candidates: list[Path], *, write: bool) -> None:
                 raise FileAccessError(f"アクセスが拒否されています: {target}")
 
 
-def denied_inside(folder: Path, *, write: bool = False) -> list[Path]:
-    """フォルダの中にある、いま在る拒否の場所。中身をまとめて扱う前に見る。"""
+def denied_inside(folder: Path, *, write: bool = False, existing: bool = True) -> list[Path]:
+    """フォルダの中にある、いま在る拒否の場所（existing=False なら、まだ無い物も）。中身をまとめて扱う前に見る。"""
     inside = {root for root in [_data_dir_resolved(), *_own_deny_roots(write=write)]
-              if root != folder and _same_or_within(root, folder) and os.path.lexists(root)}
+              if root != folder and _same_or_within(root, folder) and (not existing or os.path.lexists(root))}
     return sorted(inside, key=str)
 
 

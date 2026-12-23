@@ -97,10 +97,7 @@ def _epoch_of(doc_ref: str) -> int:
 
 def parse_link_ref(link_ref: str) -> tuple[str, int]:
     """リンクを指す id。分野ごとに番号が振られるので「分野:番号」で一意に指す（K1 の parse_essence_ref と同じ考え）。"""
-    shard, _, number = (link_ref or "").partition(":")
-    if shard not in store.SHARDS or not number.isdigit():
-        raise store.KnowledgeError("リンクの参照が不正です（分野:番号 の形で指定してください）")
-    return shard, int(number)
+    return documents.parse_ref(link_ref, "リンクの参照が不正です（分野:番号 の形で指定してください）")
 
 
 def _essence_doc_ref(essence_ref: str) -> tuple[str, str]:

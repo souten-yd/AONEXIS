@@ -271,11 +271,13 @@ def ensure_git(team_id: str) -> dict:
     info = team.get("git")
     if isinstance(info, dict) and info.get("checked") and (not info.get("enabled") or Path(str(info.get("team_wt") or "")).is_dir()):
         return info
-    path = _workdir(team)
+    path, had = _workdir(team), isinstance(info, dict) and bool(info.get("enabled"))
     with _git_lock:
         try:
             info = team_git.ensure_repo(str(path), team_id, git_init=team.get("git_init", True) is not False)
         except team_git.GitError as exc:
+            if had:         # 途中まで git で進めた仕事を、git なしへ切り替えて置き去りにしない
+                raise ToolError(f"チームの git の作業場所を使えません: {exc}", 409) from exc
             info = {"enabled": False, "origin_was_git": False, "base_branch": "", "team_branch": "", "team_wt": "",
                     "reason": str(exc)[:200]}
     info["checked"] = True
@@ -428,7 +430,9 @@ def _result(team: dict, task: dict, info: dict) -> dict:
         try:
             team_git.commit_all(task["cwd"], f"Nexarch: #{task['id']} {task['title']}")
             out["changes"] = team_git.numstat(info, task["branch"])
-        except (team_git.GitError, KeyError):
+        except team_git.GitError as exc:
+            out["changes_error"] = str(exc)[:300]
+        except KeyError:
             pass
     else:
         out["changes"] = {"files": (report or {}).get("changed_files", [])[:100]}
@@ -803,8 +807,11 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
     conflicts: list[str] = []
     if task.get("branch") and info.get("enabled") and task.get("cwd"):
         with _git_lock:
-            team_git.commit_all(task["cwd"], f"Nexarch: #{task_id} 途中")
-            conflicts = team_git.start_conflict_merge(task["cwd"], info["team_branch"])
+            try:
+                team_git.commit_all(task["cwd"], f"Nexarch: #{task_id} 途中")
+                conflicts = team_git.start_conflict_merge(task["cwd"], info["team_branch"])
+            except team_git.GitError as exc:
+                raise ToolError(f"#{task_id} をやり直せません: {exc}", 409) from exc
     text = note
     if conflicts:
         text += "\n【競合】チームのブランチを取り込んだところ、次のファイルが競合しています。印を直して git add・コミットまで終えてください: " + ", ".join(conflicts)
@@ -1180,7 +1187,10 @@ def tool_integrate(team_id: str, args: dict) -> dict:
         out["hint"] = ("競合した仕事は delegate(item_id, note=…) でもう一度 implement へ戻せます（worktree にチームのブランチを取り込み、"
                        "競合の印を直させる）。")
     if info.get("enabled"):
-        out["team_changes"] = team_git.team_numstat(info)
+        try:
+            out["team_changes"] = team_git.team_numstat(info)
+        except team_git.GitError as exc:
+            out["team_changes_error"] = str(exc)[:300]
     return out
 
 
@@ -1437,6 +1447,8 @@ def call_tool(team_id: str, name: str, arguments: dict) -> dict:
             result = func(team_id, arguments)
         ok = True
         return result
+    except team_git.GitError as exc:
+        raise ToolError(str(exc)[:300], 409) from exc
     finally:
         _log_call(team_id, name, ok, time.monotonic() - started)
 

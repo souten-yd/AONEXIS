@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from app.config import codedev_dir, data_dir
 from app.schemas.project_lab import ProjectManifest
+from app.security import git_guard
 from app.workflows.redaction import redact
 
 MAX_PROJECTS = 100
@@ -288,12 +289,12 @@ def _git_summary(project: Path) -> dict[str, Any] | None:
     dirty: bool | None = None
     try:
         result = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"],
+            git_guard.command(project, "status", "--porcelain", "--untracked-files=normal"), env=git_guard.environment(os.environ),
             cwd=project, capture_output=True, text=True, timeout=2, check=False,
         )
         if result.returncode == 0:
             dirty = bool(result.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, git_guard.UnsafeRepository):
         pass
     return {"branch": branch, "dirty": dirty}
 
