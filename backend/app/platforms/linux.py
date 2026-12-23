@@ -155,6 +155,9 @@ class LinuxPlatform(HostPlatform):
     def fd_path(self, fd: int) -> str:
         return f"/proc/self/fd/{fd}"
 
+    def pinned_path(self, fd: int) -> str | None:
+        return f"/proc/{os.getpid()}/fd/{fd}"
+
     def pids_with_argument(self, text: str) -> list[int]:
         pids = []
         needle = text.encode()
