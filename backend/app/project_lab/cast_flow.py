@@ -646,19 +646,6 @@ def voice_retrial(project: Path, project_id: str, pid: str, mode: str, readings:
     return ["voice_trial"]
 
 
-def voice_readings(project: Path, pid: str, readings: object) -> list[str]:
-    """試す前に読みの辞書の名前を決めておく（synth へ渡す）。"""
-    if not isinstance(readings, list) or len(readings) > 8:
-        raise CastError("読みの辞書は 8 件までです")
-    names = [r for r in readings if isinstance(r, str) and re.fullmatch(r"[A-Za-z0-9_.\-぀-ヿ㐀-鿿]{1,64}", r)]
-    if len(names) != len(readings):
-        raise CastError("読みの辞書の名前が不正です")
-    with cast_store.mutate(project) as state:
-        _ps, fl = _flow_of(state, pid, "voice")
-        fl["readings"] = names
-    return names
-
-
 def voice_caption(project: Path, pid: str, caption: object) -> str:
     """声の説明文を利用者が直す。次の「作り直す」でそのまま使う（LLM は書き直さない）。"""
     text = _text(caption, 1000)

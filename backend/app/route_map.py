@@ -230,7 +230,7 @@ ROUTES: tuple[Route, ...] = (
           "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は既定でローカルの LLM）。秘密の会話ではクラウドを選んでいても手元に落とし（llm.route_for と _start_send の offline.local_target）、返事に「手元のモデルで答えます」を添える。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。ランチャー自身の更新も同じ置き場（kind=launcher・機種別）から GET /device/launcher（版・大きさ・sha256・url）と /device/launcher/firmware（GET・HEAD・Range・Content-Length・identity）で配る（2026-12-08・登録は管理者の PUT /firmware?kind=launcher&board=）。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("companion-apps-github", "backend", "github", "egress",
           "時計のアプリ（登録簿 data/companion/registry.json に登録した souten-yd の repo。初期値は ChaosWatch・ChaosHead・コンパニオン・SplashBox・唐揚げダンジョン）の取り込み: 管理者が画面で「確かめる」「登録」「今すぐ確かめる」「最新を取り込む」を押したときと、機器が目録（/device/apps）を問い合わせたとき（アプリごとに 10 分に 1 回まで・同時に 1 本・版が変わったときだけ・機器は 3 秒まで待つ）、許可した repo の最新 Release（機種ごとの <id>-launcher.bin・<id>-cores3-launcher.bin と manifest.json）を取り、機種ごとに sha256 を照合して data/companion/firmware へ機種別に置く。時計はここから LAN だけで、自分の機種（?board=）の版だけを取る（GitHub と直接話さない）。manifest に data（素材の zip の file・size・sha256・root・files・bytes・catalogCrc）があるアプリは、bin の照合の後に素材の zip を一時ファイルへ取り（同じ GITHUB_DOWNLOAD・MAX_ZIP_BYTES まで・素材が今と同じなら取らない）、root の項目だけを展開して数・大きさ・目録 CRC を照合し、置き場を入れ替えてから bin を公開する（公開に失敗すれば置き場を戻す・照合に落ちれば何も変えない）。manifest の icon（32×32 RGB565 の base64＝2732 文字）と color（#RRGGBB）は形を確かめたものだけ版の記録に残し、目録の各項目に付けて返す（形が違えば捨てて警告・取り込みは続く。目録の大きさは 1 アプリ約 2.8KB 増）",
-          ("ssrf_guard", "approval", "audit"), _o("companion/apps.py", "companion/registry.py", "companion/router.py", "companion/firmware.py", "companion/elf_assets.py", "web_collector/egress.py"), "external",
+          ("ssrf_guard", "approval", "audit"), _o("companion/apps.py", "companion/registry.py", "companion/router.py", "companion/firmware.py", "companion/elf_assets.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "manifest の任意の elf は固定名 <id>-<機種>.elf・同じ正式 Release・上限 4MiB・サイズと SHA・Xtensa ELF32 の実行領域・機種の埋め込み印を検査して、従来 bin とは別に保存する。旧機器へは本物の bin（同じ版の ELF は追加情報としてのみ）、kind=m5os には機種別 ELF の行のみ。"
           "出口は egress.pinned_get_sync（api.github.com と github.com・.githubusercontent.com だけ・https・リダイレクトの各段も検査・firmware は 4MiB まで）。"
           "取る repo は登録簿の repo だけで、登録できる持ち主は registry.OWNERS（souten-yd）の 1 か所・URL は https://github.com/souten-yd/<repo> か souten-yd/<repo> の形だけ（他の持ち主・余計なパス・クエリ・.. は GitHub へ取りに行く前に 422）・id は a-z0-9_- の 12 文字まで（既存・launcher・置き場の名前と重なれば 409）。登録の「確かめる」は最新 Release の API と manifest.json だけを取る（登録簿を変えない）。資産の名前も表の機種ごとの名前か manifest の名指しだけ、URL も repo の Release の下だけ。"
@@ -1000,7 +1000,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
-          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "models_mgmt/successors.py", "models_mgmt/successor_scan.py", "speech/haas15.py", "web_collector/egress.py"), "external",
+          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "models_mgmt/successors.py", "models_mgmt/successor_scan.py", "speech/haas15.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。新しい世代（別のリポジトリ。Haas-ja v1.0→v1.5・Parakeet v2→v3 など。models_mgmt/successors.py）は、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中を HF の API（読むだけ・egress.HF_HOSTS・1 日 1 回・ディスクに覚える）で探し、形式が同じ ASR だけ評価（judge_asr）に合格したときに入れ替える（旧版は versions/ に残す・画面から消す）。形式が違う物と LLM（models_mgmt/successor_scan.py）は印だけで、自動の取得・入れ替えはしない。Haas-ja v1.5（公式 ONNX）は別のエンジン haas-v15（speech/haas15.py）で、画面の「導入」ボタンのときだけ、公式のコード（third-intelligence/Haas-ASR のコミット固定・raw.githubusercontent.com の固定ファイルをサイズと SHA-256 で照合）と HF のモデル（リビジョン固定）を取り、専用の venv（onnxruntime・numpy と依存。PyPI から版・ハッシュの lock で --require-hashes・wheel だけ。speech/venv_locks.py）で別プロセスのワーカーとして動かす。"
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
           "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
@@ -1095,7 +1095,7 @@ ROUTES: tuple[Route, ...] = (
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
           "AONEXIS・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
-          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/github_api.py"), "external",
+          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/download.py", "web_collector/github_api.py"), "external",
           "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。api.github.com への問い合わせは web_collector/github_api.get_sync の 1 か所（同じ URL の返事をディスクで使い回す・上限の残りを記録・使い切ったら名前つきの失敗・設定の GitHub トークンがあれば Authorization。出口は egress.pinned_fetch_sync のまま）。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
     Route("ext-private-addon", "backend", "github", "egress",
           "非公開の Add-on の目録と署名つき Release の取得: 所有者の GitHub アカウントがこの PC の gh に登録されているときだけ。無ければ導入のボタンも口も出さない",
@@ -1106,13 +1106,13 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
           "Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品",
           ("auth", "audit", "approval", "path_check", "confidential"),
-          _o("features/android_sdk.py", "features/router.py", "features/registry.py"), "external",
+          _o("features/android_sdk.py", "features/router.py", "features/registry.py", "web_collector/download.py"), "external",
           "自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、"
           "パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ"),
     Route("ext-lean-toolchain", "backend", "github", "egress",
           "Lean 4（形式検証）の toolchain の取得: 利用者が設定の機能と拡張で「導入」を押したときだけ。目録で固定した公式の Release（leanprover/lean4 の tar.zst）1 つ（sha256 照合）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("features/lean_toolchain.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          _o("features/lean_toolchain.py", "features/router.py", "features/registry.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "出口は egress.pinned_stream_sync（https・github.com と .githubusercontent.com だけ、リダイレクトの各段を検査、秘密の会話では止まる）。"
           "版・url・sha256・大きさは目録（lean_toolchain.CATALOG）に固定し、合わなければ置かない。tar は zstd -dc（argv・shell なし）で伸ばして逃げ出し・外を指すリンク・特殊ファイルを拒否して展開。"
           "elan は使わない（elan は別の配布元から取りに行き、egress と sha256 の固定を通らない）。自動更新・自動取得はしない"),
@@ -1125,7 +1125,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-box-playwright", "backend", "pkg_registry", "egress",
           "箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("features/playwright_browsers.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          _o("features/playwright_browsers.py", "features/router.py", "features/registry.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "出口は egress.pinned_stream_sync（https・files.pythonhosted.org と cdn.playwright.dev（storage.googleapis.com へ転送）だけ、各段を検査、秘密の会話では止まる）。"
           "版・url・sha256・大きさは目録（playwright_browsers.BOX_CATALOG）に固定し、合わなければ置かない。安全な展開は android_sdk.safe_extract を再利用（逃げ出し・リンクを拒否）。"
           ".staging へ全部そろえてから入れ替え。`playwright install` は走らせない（他の版のブラウザを消すため）。自動更新・自動取得はしない。更新は版の差分を画面に見せてから"),

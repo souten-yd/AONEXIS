@@ -351,7 +351,8 @@ def test_protected_work_only_goes_to_hand_nodes_and_never_falls_back(mocks):
 
 
 def test_hand_judgement_for_destinations(mocks, monkeypatch):
-    from app.models_mgmt import ai_gateway, parallel_slots, runtime_provider
+    from app.models_mgmt import ai_gateway, parallel_slots
+    from app.security import caller_tier
 
     hand, ext = mocks(models=("hand-m",)), mocks(models=("ext-m",))
     _register(hand, "hand")
@@ -360,8 +361,8 @@ def test_hand_judgement_for_destinations(mocks, monkeypatch):
     assert nodes.hand_serves("hand-m") and not nodes.hand_serves("ext-m")
     assert parallel_slots.is_local(hand.url + "/v1") and not parallel_slots.is_local("https://example.com/v1")
     # 登録のある宛先は loopback でも登録の区分で見る（external の登録は手元に数えない）
-    assert runtime_provider._hand_http(hand.url + "/v1") and not runtime_provider._hand_http(ext.url + "/v1")  # noqa: SLF001
-    assert runtime_provider._hand_http("http://127.0.0.1:9/v1")  # noqa: SLF001 - 登録の無い loopback は従来どおり
+    assert caller_tier.hand_url(hand.url + "/v1") and not caller_tier.hand_url(ext.url + "/v1")
+    assert caller_tier.hand_url("http://127.0.0.1:9/v1")      # 登録の無い loopback は従来どおり
     # 同じ名前が手元でないノードにもあれば、守る資料には通さない（取り違えを断つ）
     twin = mocks(models=("hand-m",))
     _register(twin, "twin", trust="external", key="")

@@ -90,10 +90,6 @@ class RetrialBody(_Body):
     readings: list[str] | None = None
 
 
-class ReadingsBody(_Body):
-    readings: list[str] = Field(default_factory=list, max_length=8)
-
-
 class DescribeBody(_Body):
     caption: str | None = Field(default=None, max_length=1000)
     ref_text: str | None = Field(default=None, max_length=400)
@@ -519,13 +515,6 @@ async def voice_retrial(project_id: str, pid: str, body: RetrialBody, request: R
                         user: User = Depends(_runner), db: Session = Depends(get_db)):
     return await _act(project_id, pid, "voice_retrial", request, db, user,
                       lambda project: cast_flow.voice_retrial(project, project_id, pid, body.mode, body.readings, user.id))
-
-
-@router.put("/people/{pid}/voice/readings")
-async def voice_readings(project_id: str, pid: str, body: ReadingsBody, request: Request,
-                         user: User = Depends(_runner), db: Session = Depends(get_db)):
-    return await _act(project_id, pid, "voice_readings", request, db, user,
-                      lambda project: (cast_flow.voice_readings(project, pid, body.readings), [])[1])
 
 
 # ---- 立ち絵 ----

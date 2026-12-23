@@ -45,6 +45,52 @@ def test_tier_of_target_local_and_external(nodes_env):
     assert T.tier_of_consumer("cloud") == T.EXTERNAL and T.tier_of_consumer("local") == T.LOCAL
 
 
+def test_destination_rules_of_the_llm_exit_live_in_caller_tier(nodes_env):
+    """目的: LLM の出口（check_destination）が使う宛先の区分を caller_tier へ移しても、通す・断るの境目が前と同じこと。
+    根拠: 2026-12-23 判定の道を 1 か所へ寄せた（route_verify の knowledge-gate:judge-exception を 0 件に）。
+    評価: 機密の宛先として通すのは「http・ポートあり・資格情報なしの loopback」と手元のノードだけ。外へ出うる宛先は秘密の会話で止まる。"""
+    from app.models_mgmt import runtime_provider as rp
+    from app.security import caller_tier as T
+    from app.security.offline import ExternalResearchBlocked, confidential_scope
+
+    ok, hand, outside = "http://127.0.0.1:18080/v1", "http://192.168.1.20:8080/v1", "http://203.0.113.9:8080/v1"
+    assert [T.hand_url(u) for u in (ok, hand, outside)] == [True, True, False]
+    assert not any(T.hand_url(u) for u in ("https://127.0.0.1:1/v1", "http://127.0.0.1/v1", "http://u:p@127.0.0.1:1/v1",
+                                           "http://127.0.0.1:1/v1?x=1", "http://localhost:1/v1", "not a url"))
+    assert [T.leaves_machine(u) for u in (ok, hand, "http://localhost:1/v1", outside, "https://api.example.invalid/v1", "x")] == [
+        False, False, False, True, True, True]
+    assert T.leaves_machine(ok, "cloud:openrouter/x")
+    for url, model, refused in ((ok, "m", False), (hand, "m", False), (outside, "m", True), (ok, "cloud:x/y", True)):
+        for flags in ({"confidential": True}, {"local_only": True}):
+            request = rp.RuntimeChatRequest(url, model, [], **flags)
+            if refused:
+                with pytest.raises(rp.RuntimeProviderError):
+                    rp.check_destination(request)
+            else:
+                rp.check_destination(request)
+    with confidential_scope(), pytest.raises(ExternalResearchBlocked):
+        rp.check_destination(rp.RuntimeChatRequest(outside, "m", []))
+
+
+def test_closed_team_asks_caller_tier_which_models_are_outside(monkeypatch):
+    """目的: Nexarch の閉じたチームが断るモデルの判定が caller_tier.outside_model の 1 か所で、種類ごとに断りの文があること。
+    根拠: Zen・Go のモデルは接続先の URL を持たず、以前は teams.py が自分で名前を見ていた（route_verify の既知の例外だった）。
+    評価: 3 種類とも断り、GPU の枠（member_is_local）にも数えない。手元のモデルは通る。"""
+    from app.commander import teams
+    from app.models_mgmt import runpod
+    from app.security import caller_tier as T
+
+    monkeypatch.setattr(runpod, "is_runpod_model", lambda m: m == "org/pod")
+    kinds = {"opencode-go/glm-5.3": "zen", "cloud:openrouter/x": "cloud", "org/pod": "runpod", "qwen-local": "", "": ""}
+    assert {m: T.outside_model(m) for m in kinds} == kinds
+    assert set(teams.OUTSIDE_MODEL_REASONS) == {k for k in kinds.values() if k}
+    for model, kind in kinds.items():
+        member = {"kind": "headless", "cli": "opencode", "account": "default", "model": model}
+        assert teams.member_is_local(member) is (not kind)
+        if model:
+            assert bool(teams.local_model_problem("opencode", "default", model)) is bool(kind)
+
+
 def test_old_local_checks_are_windows_onto_caller_tier(nodes_env):
     from app.knowledge import context, protection
     from app.security import offline

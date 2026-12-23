@@ -340,9 +340,7 @@
    ],
    "how": "",
    "level": "",
-   "problems": [
-    "バックアップを作れません（500）"
-   ]
+   "problems": []
   },
   "mcp-research": {
    "date": "2026-12-23",
@@ -1465,10 +1463,8 @@
   },
   "test_news_cpu_llm": {
    "date": "2026-12-23",
-   "failed": [
-    "test_session_starts_with_cpu_only_args_and_stops_the_process"
-   ],
-   "passed": 9,
+   "failed": [],
+   "passed": 10,
    "skipped": 0
   },
   "test_news_hub_discovery": {
@@ -1569,10 +1565,8 @@
   },
   "test_ocw_push": {
    "date": "2026-12-23",
-   "failed": [
-    "test_local_only_lectures_reach_only_the_home_consumers"
-   ],
-   "passed": 26,
+   "failed": [],
+   "passed": 27,
    "skipped": 1
   },
   "test_offline_research": {
@@ -1877,18 +1871,9 @@
   },
   "test_testharness": {
    "date": "2026-12-23",
-   "failed": [
-    "test_cordon_ctrl_c_signal_stops_everything",
-    "test_cordon_leaves_no_child_after_a_run[pgroup]",
-    "test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump[pgroup]",
-    "test_other_repos_run_with_only_a_toml[pytest-2-1]",
-    "test_other_repos_run_with_only_a_toml[shell-1-0]",
-    "test_own_tmpdir_false_keeps_the_callers_tmpdir[False]",
-    "test_own_tmpdir_false_keeps_the_callers_tmpdir[True]",
-    "test_run_without_results_never_ends_with_a_passing_verdict"
-   ],
+   "failed": [],
    "passed": 10,
-   "skipped": 5
+   "skipped": 13
   },
   "test_testledger": {
    "date": "2026-12-23",

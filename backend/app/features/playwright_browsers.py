@@ -344,17 +344,13 @@ def box_env(root: Path | None = None) -> dict[str, str]:
 def _box_fetch(url: str, destination: Path, max_bytes: int, hosts: tuple[str, ...]) -> None:
     """egress の固定ホストの取得。呼ぶのは利用者のボタン操作のジョブだけ。試験では差し替える。"""
     from app.security.offline import ensure_external_allowed
-    from app.web_collector import egress
+    from app.web_collector import download
 
     ensure_external_allowed("箱の Playwright の取得")
-    total = 0
-    with egress.pinned_stream_sync(url, hosts=hosts, headers={"User-Agent": "ControlDeck"}, timeout=120) as response, \
-            destination.open("xb") as stream:
-        for chunk in response.iter_bytes(1024 * 1024):
-            total += len(chunk)
-            if total > max_bytes:
-                raise PlaywrightBrowsersError("取得したファイルが大きすぎます")
-            stream.write(chunk)
+    try:
+        download.pinned_download_sync(url, destination, hosts=hosts, limit=max_bytes, timeout=120)
+    except download.TooLarge as exc:
+        raise PlaywrightBrowsersError("取得したファイルが大きすぎます") from exc
 
 
 def _box_unpack(fetch, spec: dict, archive: Path, target: Path, size_cap: int) -> None:

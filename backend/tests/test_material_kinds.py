@@ -5,7 +5,7 @@
   「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。
   資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。
 評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。
-対象: feature:knowledge, api:GET /api/v1/knowledge/material-kinds, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py
+対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py
 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。
   資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
 """
@@ -42,13 +42,6 @@ def test_old_names_read_as_new_types():
     assert material_kinds.expand("tech") == material_kinds.NOESIS_IDS
     assert material_kinds.expand("patent,tech,lecture") == ("patent",) + material_kinds.NOESIS_IDS
     assert material_kinds.expand("implementation") == ("code_ref",) and material_kinds.expand("") == ()
-
-
-def test_material_kinds_endpoint(admin_client):
-    out = admin_client.get("/api/v1/knowledge/material-kinds").json()
-    assert [m["id"] for m in out["materials"]] == list(material_kinds.IDS) and out["materials"][5]["label"] == "参照コード"
-    assert {m["id"]: m["source"] for m in out["materials"]}["lecture"] == "noesis" and out["news"]["types"] == ["news", "thing", "event"]
-    assert [s["id"] for s in out["scopes"]] == ["all", "materials", "news"]
 
 
 @pytest.fixture

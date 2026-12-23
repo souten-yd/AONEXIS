@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.config import data_dir
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.alerts.push")
 
@@ -92,12 +93,7 @@ def _private_key() -> ec.EllipticCurvePrivateKey:
         pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
         ).decode()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"private_encrypted": encrypt_text(pem), "public": b64url(_public_bytes(key))}, handle)
-        os.replace(tmp, path)
+        keystore.write_json(path, {"private_encrypted": encrypt_text(pem), "public": b64url(_public_bytes(key))})
         return key
 
 

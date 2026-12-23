@@ -2,7 +2,7 @@
 
 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。被っているものがあったら統一して」。
 探す（串刺し検索の type・画面のチップ）・資料（一覧の分類）・入れる（種類の名前）・AI の重み（search_weights.material_kind・INTENT_KINDS）は、
-すべてこの表を読む。画面（frontend）は `GET /api/v1/knowledge/material-kinds` でこの表を受け取り、読み替えの表を自前で持たない。
+すべてこの表を読む。画面（frontend）はこの表から作った materialKinds.generated.ts（下の render_ts）を読み、読み替えの表を自前で持たない。
 
 - 手元（local）: 文書の category（library.CATEGORIES が読む）。patent・standard・paper・book・general・research。
 - Noesis（noesis）: 手元に文書が無く、Noesis の技術・ソフトウェアの分野にある。**ident の接頭辞で 1 つの種類に決まる**（lecture＝ocw:・benchmark＝simbench:・code_ref＝simref:）。
@@ -67,13 +67,6 @@ def expand(values) -> tuple[str, ...]:
     for item in (i.strip() for i in items):
         out += ALIAS.get(item, (item,)) if item else ()
     return tuple(dict.fromkeys(out))
-
-
-def table() -> dict:
-    """画面へ渡す表（GET /api/v1/knowledge/material-kinds）。"""
-    return {"materials": [{"id": k.id, "label": k.label, "source": k.source} for k in MATERIALS],
-            "news": {"types": list(NEWS_TYPES), "label": NEWS_LABEL},
-            "scopes": [{"id": "all", "label": "すべて"}, {"id": "materials", "label": "資料"}, {"id": "news", "label": NEWS_LABEL}]}
 
 
 # ---- 画面（frontend）への受け渡し: 生成された 1 つの定義 ----

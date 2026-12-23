@@ -374,7 +374,7 @@ def test_api_source_endpoints_are_administrator_only(admin_client, _root):
                                  ("post", "/api/v1/skills/sources/folder", {"path": "/tmp"}),
                                  ("get", "/api/v1/skills/libraries", None), ("get", "/api/v1/skills/libraries/a/b", None),
                                  ("post", "/api/v1/skills/custom", {"source": "folder", "folder": "/tmp"}),
-                                 ("post", "/api/v1/skills/check-updates", None), ("post", "/api/v1/skills/x/check-update", None),
+                                 ("post", "/api/v1/skills/check-updates", None),
                                  ("get", "/api/v1/skills/x/diff", None), ("post", "/api/v1/skills/x/rollback", None)):
         response = getattr(anonymous, method)(url, headers=CSRF_HEADERS, **({"json": payload} if payload is not None else {}))
         assert response.status_code in (401, 403), (url, response.status_code)

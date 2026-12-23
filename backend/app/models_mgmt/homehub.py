@@ -22,6 +22,7 @@ from urllib.parse import quote
 import httpx
 
 from app.models_mgmt import nodes
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.models.homehub")
 
@@ -50,15 +51,7 @@ def configured() -> bool:
 
 
 def _key(cfg: dict) -> str:
-    from app.security.crypto import decrypt_text
-
-    token = str(cfg.get("key") or "")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし
-        return ""
+    return keystore.unseal(cfg.get("key"))       # 復号できなければ鍵なし
 
 
 def normalize_devices(raw: Any) -> list[dict]:

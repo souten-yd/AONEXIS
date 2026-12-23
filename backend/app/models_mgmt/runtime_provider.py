@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import ipaddress
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -162,65 +161,27 @@ def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, A
     return [normalized, None]
 
 
-def _loopback_http(base_url: str) -> bool:
-    """http の loopback（ポートあり・資格情報・クエリなし）か。機密・ローカル専用の要求の宛先の条件。"""
-    try:
-        url = urlsplit(base_url)
-        return not (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
-                    or not url.port or url.username or url.password or url.query or url.fragment)
-    except ValueError:
-        return False
-
-
-def _hand_http(base_url: str) -> bool:
-    """機密・ローカル専用の要求の宛先として通してよいか: loopback、または登録済みで手元の条件を満たすノード
-    （鍵あり・暗号化した通信・利用者が手元と明示。models_mgmt/nodes.py の判定 1 か所）。"""
-    from app.models_mgmt import nodes
-
-    node = nodes.node_for_url(base_url)
-    if node is not None:
-        # 登録のある宛先は loopback（SSH のトンネルなど）でも、登録の区分で見る（external は手元に数えない）
-        return nodes.is_hand(node)
-    return _loopback_http(base_url)
-
-
-def _is_external_destination(request: RuntimeChatRequest) -> bool:
-    """この要求が PC の外へ出うるか（cloud: ・loopback 以外の宛先）。解決できない宛先は外とみなす。
-    手元のノード（自分の機械）は外へ数えない。"""
-    if str(request.model or "").startswith("cloud:"):
-        return True
-    from app.models_mgmt import nodes
-
-    node = nodes.node_for_url(request.base_url)
-    if node is not None:
-        return not nodes.is_hand(node)       # 登録のある宛先は区分で決める（手元は外へ数えない・external は外）
-    try:
-        host = (urlsplit(request.base_url).hostname or "").lower()
-        return not (host == "localhost" or ipaddress.ip_address(host).is_loopback)
-    except ValueError:
-        return True
-
-
 def check_destination(request: RuntimeChatRequest) -> None:
     """LLM の出口の共通の関門。chat・embeddings・rerank のどれも、送る前にここを通る（道は関所に集める）。
 
     ① 機密・ローカル専用の要求は cloud: と loopback 以外の宛先を断る ② 外へ出うる宛先は、秘密のスコープ
     （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
+    from app.security import caller_tier
     from app.security.offline import check_external_guard
 
     check_external_guard()
     if request.confidential and str(request.model or "").startswith("cloud:"):
         raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
-    if request.confidential and not request.local_only and not _hand_http(request.base_url):
+    if request.confidential and not request.local_only and not caller_tier.hand_url(request.base_url):
         # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
         raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません")
     if request.local_only:
         # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
         if str(request.model or "").startswith("cloud:"):
             raise RuntimeProviderError("local-only transport cannot use an external model")
-        if not _hand_http(request.base_url):
+        if not caller_tier.hand_url(request.base_url):
             raise RuntimeProviderError("local-only transport requires a loopback endpoint or a hand node")
-    if _is_external_destination(request):
+    if caller_tier.leaves_machine(request.base_url, request.model):
         from app.security.offline import ensure_external_allowed
 
         ensure_external_allowed("外部の LLM への送信")
@@ -230,10 +191,10 @@ async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | N
     """Tokenizers, like completion, receive the full conversation and need the same guard."""
     if not request.managed_chat:
         return
-    from app.security import chat_local
+    from app.security import caller_tier
 
     if (port is not None and urlsplit(request.base_url).port != port) or not await asyncio.to_thread(
-            chat_local.serving, request.base_url, request.model):
+            caller_tier.serving, request.base_url, request.model):
         raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
 
 
@@ -255,10 +216,10 @@ async def post_json(
     provider が 1 回の生成ぜんぶを受け入れているので False（二重に数えない）。埋め込み・rerank は通さない。"""
     check_destination(request)
     if request.managed_chat:
-        from app.security import chat_local
+        from app.security import caller_tier
 
         if base not in (None, request.base_url) or not await asyncio.to_thread(
-                chat_local.serving, request.base_url, request.model):
+                caller_tier.serving, request.base_url, request.model):
             raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
@@ -288,8 +249,9 @@ async def post_json(
 def _record_direct(request: RuntimeChatRequest, root: str, path: str, response: httpx.Response, started: float) -> None:
     from app.models_mgmt import llm_trace
     from app.models_mgmt.gateway import is_gateway_url
+    from app.security import caller_tier
 
-    if _is_external_destination(request) or is_gateway_url(root):
+    if caller_tier.leaves_machine(request.base_url, request.model) or is_gateway_url(root):
         return
     kind = "embed" if "embed" in path else "rerank" if "rerank" in path else "direct"
     prompt, completion = (0, 0) if kind == "embed" and len(response.content) > 65536 else llm_trace.tokens_from_body(response.content)
@@ -359,9 +321,9 @@ class LlmRuntimeProvider(ABC):
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         check_destination(request)
         if request.managed_chat:
-            from app.security import chat_local
+            from app.security import caller_tier
 
-            if not await asyncio.to_thread(chat_local.registered, request.base_url, request.model):
+            if not await asyncio.to_thread(caller_tier.registered, request.base_url, request.model):
                 raise RuntimeProviderError("この会話には管理下のローカル LLM が必要です")
         from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
@@ -538,9 +500,9 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     ) -> AsyncIterator[RuntimeChunk]:
         check_destination(request)
         if request.managed_chat:
-            from app.security import chat_local
+            from app.security import caller_tier
 
-            if not await asyncio.to_thread(chat_local.serving, request.base_url, request.model):
+            if not await asyncio.to_thread(caller_tier.serving, request.base_url, request.model):
                 raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(

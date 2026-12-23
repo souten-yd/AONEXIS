@@ -291,12 +291,9 @@ def member_is_local(member: dict) -> bool:
     2026-11-28 本番: GLM の実装の担い手が「ローカルは同時に 1 つ」の枠に入り、ローカルの調べものが終わるまで待たされた。"""
     if not (member.get("kind") == "headless" and member.get("cli") == "opencode" and member.get("account") == "default"):
         return False
-    from app.integrations.opencode import model_choice
+    from app.security import caller_tier
 
-    model = str(member.get("model") or "")
-    from app.models_mgmt import runpod
-
-    return not (member.get("runpod") or model_choice.is_zen(model) or model.startswith("cloud:") or runpod.is_runpod_model(model))   # RunPod は手元の GPU を使わない
+    return not (member.get("runpod") or caller_tier.outside_model(str(member.get("model") or "")))   # RunPod は手元の GPU を使わない
 
 
 def runpod_problem(team: dict) -> str:
@@ -306,15 +303,21 @@ def runpod_problem(team: dict) -> str:
     return runpod_team.problem(team)
 
 
+# caller_tier.outside_model の種類ごとの断りの文。種類を足したら文も足す（tests/test_caller_tier_and_locked_models.py が見る）
+OUTSIDE_MODEL_REASONS = {
+    "zen": "閉じたチームでは OpenCode（Zen・Go）のモデルは使えません（外部へ直結します）",
+    "cloud": "閉じたチームでは外部のモデル（cloud:）は使えません",
+    "runpod": "閉じたチームでは RunPod（外部の GPU）のモデルは使えません",
+}
+
+
 def local_model_problem(cli: str, account: str, model: str) -> str:
     """閉じたチーム（local_only）でこの CLI・接続・モデルが使えない理由（空なら使える）。
 
     モデルが空なら OpenCode の接続の既定へ解決する（モデル解決の決まり）。Claude・Codex は定額のログインとはいえ
-    外部のモデルなので、閉じたチームでは使わない。
+    外部のモデルなので、閉じたチームでは使わない。外部かどうかの判定は caller_tier（ここは理由の文だけを持つ）。
     """
     from app.commander import accounts
-    from app.integrations.opencode import model_choice
-
     from app.security import caller_tier
 
     if cli != "opencode" and caller_tier.tier_of_actor("nexarch_cli") != caller_tier.LOCAL:      # クラウドの CLI は外部の呼び手（呼び手の区分は 1 か所）
@@ -325,15 +328,7 @@ def local_model_problem(cli: str, account: str, model: str) -> str:
             resolved = str(accounts.opencode_connection(account or accounts.DEFAULT_ACCOUNT)["model"] or "")
         except Exception:  # noqa: BLE001 - 接続が分からなければ閉じたチームでは使わせない
             return "閉じたチームでは OpenCode の接続が分からないので使えません"
-    if model_choice.is_zen(resolved):
-        return "閉じたチームでは OpenCode（Zen・Go）のモデルは使えません（外部へ直結します）"
-    if resolved.startswith("cloud:"):
-        return "閉じたチームでは外部のモデル（cloud:）は使えません"
-    from app.models_mgmt import runpod
-
-    if runpod.is_runpod_model(resolved):
-        return "閉じたチームでは RunPod（外部の GPU）のモデルは使えません"
-    return ""
+    return OUTSIDE_MODEL_REASONS.get(caller_tier.outside_model(resolved), "")
 
 
 def member_local_problem(member: dict) -> str:

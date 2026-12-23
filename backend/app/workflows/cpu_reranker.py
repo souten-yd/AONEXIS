@@ -34,7 +34,7 @@ import httpx
 from app.config import data_dir
 from app.platforms import host
 from app.jobs import service as jobs
-from app.web_collector import egress
+from app.web_collector import download, egress
 
 logger = logging.getLogger("control_deck.workflows.cpu_reranker")
 
@@ -429,28 +429,18 @@ async def _download(job: jobs.Job, model_id: str) -> None:
             if _size_ok(target, size):
                 done += size
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True)
             part = _inside(target.with_name(target.name + ".part"), root)
-            part.unlink(missing_ok=True)
-            digest = hashlib.sha256()
-            received = 0
             url = f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
+
+            def progress(count: int) -> None:
+                nonlocal done
+                done += count
+                job.set_progress("モデルを取得中", done, total)
+
             try:
-                async with client.stream("GET", url) as response:
-                    response.raise_for_status()
-                    with part.open("wb") as stream:
-                        async for chunk in response.aiter_bytes(1024 * 1024):
-                            await asyncio.to_thread(stream.write, chunk)
-                            digest.update(chunk)
-                            received += len(chunk)
-                            job.set_progress("モデルを取得中", done + received, total)
-                if received != size or digest.hexdigest() != sha256:
-                    raise CpuRerankerError(f"{name} のサイズまたは SHA-256 が一致しません")
-                part.replace(target)
-            except BaseException:
-                part.unlink(missing_ok=True)
-                raise
-            done += size
+                await download.pinned_download(client, url, target, part, size=size, sha256=sha256, on_chunk=progress)
+            except download.Mismatch as exc:
+                raise CpuRerankerError(str(exc)) from exc
 
 
 def _file_manifest(folder: Path) -> list[dict]:

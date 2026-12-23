@@ -124,7 +124,7 @@ POST   /models/llama/endpoints/{id}/delete  # 所属 instance があれば 409
 POST   /models/providers/{pid}/models/reorder  {order: [id, ...]}
 ```
 
-`LlamaInstanceBody` に `endpoint_id: str | None`、`order: int | None (ge=1, le=64)` を追加。`port` は互換のため受理し続け、指定時は「その port の endpoint を探し、無ければ作る」。`_validated_provider_patch` の `forbidden` 集合に `endpoint_id` / `order` を追加（identity 系は専用ルートのみ）。
+`LlamaInstanceBody` に `endpoint_id: str | None`、`order: int | None (ge=1, le=64)` を追加。`port` は互換のため受理し続け、指定時は「その port の endpoint を探し、無ければ作る」。`endpoint_id` / `order` のような identity 系は専用ルートだけで変える（共通の設定 API `…/models/{id}/config` は 2026-12-23 に消した）。
 
 ---
 
@@ -186,7 +186,7 @@ THINK_LEVEL_BUDGETS = {"off": 0, "low": 1024, "medium": 4096, "high": 16384, "xh
 
 - 一覧行の削除ボタンを llama.cpp でも表示する（`Models.tsx:308` の `selectedProvider === "ollama" &&` ガードを外す）。`LlamaDetailSheet` に `onDelete` を渡す。
 - `llama.delete_instance(alias, *, delete_file: bool = False)`。`delete_file` 時は (1) `files.resolve(model_path)` で許可ルート内を再検証、(2) **他 instance が同じ path を参照していないこと**を確認、してから `unlink`。`router.py:755` のハードコード `gguf_deleted: False` を実値にする。
-- `POST /llama/instances/{alias}/delete` に `DeleteInstanceBody {delete_file: bool = False}` を追加。共通ルート `DELETE /models/providers/llama.cpp/models/{id}?delete_file=` も対応。
+- `POST /llama/instances/{alias}/delete` に `DeleteInstanceBody {delete_file: bool = False}` を追加。共通ルート `DELETE /models/providers/{pid}/models/{id}` は、呼び手が無いので 2026-12-23 に消した。
 - 確認ダイアログ（既存 `ConfirmDialog` は `children` を取れる）に「GGUF ファイル本体も削除する（{サイズ}）」チェックを置く。既定 OFF。
 
 ### D-2. 並べ替え

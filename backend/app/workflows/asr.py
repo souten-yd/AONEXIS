@@ -6,7 +6,6 @@ whisper large-v3-turbo より約 8 倍速く（RTF 0.04 / 0.33）、明らかな
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import json
 import os
@@ -25,7 +24,7 @@ from app.audit import service as audit
 from app.config import data_dir
 from app.database import get_db
 from app.jobs import service as jobs
-from app.web_collector import egress
+from app.web_collector import download, egress
 from app.models import User
 from app.platforms import host
 from app.security.deps import require_permission
@@ -389,32 +388,11 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
     """固定の取得先から 1 ファイルを取り、サイズと SHA-256 を照合して置く。計算した SHA-256 を返す。
     sha256 が空のときは SHA-256 を照合しない（更新で上流の LFS 以外のファイルを取るとき。サイズだけ照合し、計算値を呼び出し側が記録する）。"""
     part = _inside(target.with_name(target.name + ".part"), root)
-    part.unlink(missing_ok=True)
-    digest = hashlib.sha256()
-    received = 0
-    try:
-        timeout = httpx.Timeout(30.0, read=60.0)   # 止まった接続で導入（と本番の自動更新）を待たせ続けない
-        # 取得先は Hugging Face と GitHub（とその配布の CDN）だけ。リダイレクトの各段も https・許可ホストの中だけ（egress）
-        async with egress.pinned_client((*egress.HF_HOSTS, *egress.GITHUB_DOWNLOAD), timeout=timeout,
-                                        headers={"User-Agent": "ControlDeck"}) as client:
-            async with client.stream("GET", url) as response:
-                response.raise_for_status()
-                with part.open("wb") as stream:
-                    def store(data: bytes) -> None:
-                        stream.write(data)
-                        digest.update(data)
-
-                    async for chunk in response.aiter_bytes(1024 * 1024):
-                        await asyncio.to_thread(store, chunk)
-                        received += len(chunk)
-                        on_chunk(len(chunk))
-        if received != size or (sha256 and digest.hexdigest() != sha256):
-            raise RuntimeError(f"{target.name} のサイズまたは SHA-256 が一致しません")
-        part.replace(target)
-        return digest.hexdigest()
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
+    timeout = httpx.Timeout(30.0, read=60.0)   # 止まった接続で導入（と本番の自動更新）を待たせ続けない
+    # 取得先は Hugging Face と GitHub（とその配布の CDN）だけ。リダイレクトの各段も https・許可ホストの中だけ（egress）
+    async with egress.pinned_client((*egress.HF_HOSTS, *egress.GITHUB_DOWNLOAD), timeout=timeout,
+                                    headers=download.USER_AGENT) as client:
+        return await download.pinned_download(client, url, target, part, size=size, sha256=sha256, on_chunk=on_chunk)
 
 
 async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,

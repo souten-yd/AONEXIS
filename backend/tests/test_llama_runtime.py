@@ -269,18 +269,9 @@ def test_llama_api_status(admin_client):
 
 def test_llama_config_api_rejects_untyped_args_and_bad_values(admin_client):
     headers = {"X-Requested-With": "ControlDeck"}
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"extra_args": "--host 0.0.0.0"}, headers=headers,
-    )
-    assert response.status_code == 422
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"cache_type_k": "q2_unsafe"}, headers=headers,
-    )
-    assert response.status_code == 422
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"model_path": "../../etc/passwd"}, headers=headers,
-    )
-    assert response.status_code == 422
+    for bad in ({"extra_args": "--host 0.0.0.0"}, {"cache_type_k": "q2_unsafe"}, {"model_path": "../../etc/passwd"}):
+        body = {"alias": "bad-values", "model_path": "/nonexistent.gguf", **bad}
+        assert admin_client.post("/api/v1/models/llama/instances", json=body, headers=headers).status_code == 422, bad
 
 
 def test_llama_multi_instance_api(admin_client, monkeypatch):

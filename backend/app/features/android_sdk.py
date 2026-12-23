@@ -131,17 +131,13 @@ def _fetch(url: str, destination: Path, max_bytes: int) -> None:
     if parts.scheme != "https" or parts.hostname not in CATALOG["cmdline_tools"]["hosts"]:
         raise AndroidSdkError("取得先が目録の外です")
     ensure_external_allowed("Android SDK の取得")
-    from app.web_collector import egress
+    from app.web_collector import download
 
-    total = 0
     # 出口は egress の固定ホストの取得（リダイレクトの各段も https・目録のホストだけ・検査済みの IP へ接続）
-    with egress.pinned_stream_sync(url, hosts=CATALOG["cmdline_tools"]["hosts"], headers={"User-Agent": "ControlDeck"},
-                                   timeout=60) as response, destination.open("xb") as stream:
-        for chunk in response.iter_bytes(1024 * 1024):
-            total += len(chunk)
-            if total > max_bytes:
-                raise AndroidSdkError("取得したファイルが大きすぎます")
-            stream.write(chunk)
+    try:
+        download.pinned_download_sync(url, destination, hosts=CATALOG["cmdline_tools"]["hosts"], limit=max_bytes)
+    except download.TooLarge as exc:
+        raise AndroidSdkError("取得したファイルが大きすぎます") from exc
 
 
 def verify_sha256(path: Path, expected: str) -> None:

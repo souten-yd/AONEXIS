@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 
 from app.config import data_dir
 from app.models_mgmt import model_limits
+from app.security import keystore
 
 PREFIX = "cloud:"
 CALLERS = ("opencode", "assistant", "workflows", "news", "api")
@@ -94,12 +95,7 @@ def _read() -> dict:
 
 
 def _write(value: dict) -> None:
-    path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    keystore.write_json(_path(), value)
 
 
 def _provider(provider_id: str) -> dict:
@@ -205,16 +201,9 @@ def save_provider(provider_id: str, patch: dict) -> dict:
 def api_key(provider_id: str) -> str:
     """プロバイダの API キー（平文）。無ければ空。呼び出した側が、画面・ログ・応答へ出さない責任を持つ
     （Noesis へ封じて渡す app/news/hub_link.py が使う）。"""
-    from app.security.crypto import decrypt_text
-
     _provider(provider_id)
-    token = _read()["providers"].get(provider_id, {}).get("key")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(str(token))
-    except Exception:  # noqa: BLE001 - 壊れた保存値は「無い」と同じ扱い（理由は呼び出し側が利用者へ伝える）
-        return ""
+    # 壊れた保存値は「無い」と同じ扱い（理由は呼び出し側が利用者へ伝える）
+    return keystore.unseal(_read()["providers"].get(provider_id, {}).get("key"))
 
 
 def save_egress(patch: dict) -> dict:

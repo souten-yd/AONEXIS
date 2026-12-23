@@ -130,7 +130,7 @@ def test_linux_selection_is_unchanged(monkeypatch, tmp_path):
 def test_models_page_installs_only_what_this_host_runs(admin_client, monkeypatch, platform, accepted, refused):
     """目的: Models 画面の「Metal を導入」が Mac で受け付けられ、ほかの OS 用は Job を作る前に断ること。Linux で受ける種類は今と同じこと。
     根拠: 受け口が vulkan と rocm だけで、画面が出す Metal のボタンは必ず 422 になっていた。
-    対象: POST /models/llama/install-jobs・/models/llama/switch
+    対象: POST /models/llama/install-jobs
     評価: 受けた種類だけが導入に渡る。取得はしない。"""
     from app.models_mgmt import router
     from tests.conftest import CSRF_HEADERS
@@ -138,10 +138,9 @@ def test_models_page_installs_only_what_this_host_runs(admin_client, monkeypatch
     monkeypatch.setattr(llama, "host", platform)
     created: list[str] = []
     monkeypatch.setattr(router.jobs, "create", lambda _kind, _title, _run, **_k: created.append(_title) or type("J", (), {"id": "j"})())
-    monkeypatch.setattr(llama, "switch_backend", lambda backend: {"backend": backend})
-    for path in ("install-jobs", "switch"):
-        for backend in accepted:
-            assert admin_client.post(f"/api/v1/models/llama/{path}", json={"backend": backend}, headers=CSRF_HEADERS).status_code < 300
-        for backend in [*refused, "cuda"]:
-            assert admin_client.post(f"/api/v1/models/llama/{path}", json={"backend": backend}, headers=CSRF_HEADERS).status_code == 422
+    path = "/api/v1/models/llama/install-jobs"
+    for backend in accepted:
+        assert admin_client.post(path, json={"backend": backend}, headers=CSRF_HEADERS).status_code < 300
+    for backend in [*refused, "cuda"]:
+        assert admin_client.post(path, json={"backend": backend}, headers=CSRF_HEADERS).status_code == 422
     assert created == [f"llama.cpp 導入: {backend}" for backend in accepted]
