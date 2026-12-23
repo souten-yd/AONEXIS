@@ -50,7 +50,7 @@ ROLE_CATEGORY = {"original": "originals", "image": "figures", "figure": "figures
                  "page": "figures", "extraction": "extractions"}
 NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "ceph", "glusterfs",
               "fuse.glusterfs", "davfs", "fuse.davfs2", "afs", "fuse.rclone", "fuse.s3fs",
-              "afpfs", "webdav"}         # この 2 つは macOS での名前
+              "afpfs", "webdav", "macfuse", "osxfuse", "osxfusefs"}         # この行は macOS での名前（FUSE は接続先の種類まで分からない）
 DEFAULT_BACKUP_KEEP = 7
 
 README = """AONEXIS ナレッジの保存先
@@ -235,18 +235,16 @@ def save(cfg: dict) -> dict:
 # ---- 保存先の状態 ----
 
 def filesystem(path: Path) -> dict:
-    """path を含むマウントのファイルシステム種別（/proc/self/mountinfo）。"""
+    """path を含むマウントのファイルシステム種別（OS に直に聞けなければ /proc/self/mountinfo）。"""
     probe = path
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
+    found = host.mount_of(probe)
+    if found:
+        return {"mount": found[0], "fstype": found[1], "network": found[1] in NETWORK_FS, "source": found[2]}
     best, fstype, source = "", "", ""
     try:
         target = str(probe.resolve())
-        for mount, kind, device in host.mounts() or ():
-            if (target == mount or target.startswith(mount.rstrip("/") + "/")) and len(mount) >= len(best):
-                best, fstype, source = mount, kind, device
-        if best:
-            return {"mount": best, "fstype": fstype, "network": fstype in NETWORK_FS, "source": source}
         with open("/proc/self/mountinfo", encoding="utf-8") as fh:
             for line in fh:
                 left, _, right = line.partition(" - ")

@@ -82,9 +82,12 @@ async def resolve_url(url: str | None) -> str:
     return await asyncio.to_thread(default_url_sync)
 
 
-async def registered() -> bool:
-    """管理アプリに SearXNG が登録されているか（無い機械では、呼ぶ側が別の検索エンジンへ替える）。"""
-    return await asyncio.to_thread(_registered_port) is not None
+def registered() -> bool:
+    """管理アプリに SearXNG が登録されているか（port が空でも登録は登録）。"""
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        return _find_app(db) is not None
 
 
 def _is_local(url: str) -> bool:

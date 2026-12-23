@@ -8,9 +8,12 @@
 """
 from __future__ import annotations
 
+import io
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 from app.platforms import macos
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
+from tests.test_docextract import _pdf, _text
 
 TOOLS = Path(macos.__file__).with_name("macos_tools")
 
@@ -61,6 +65,109 @@ def test_a_broken_pdf_is_an_error_not_an_empty_result(tmp_path):
     broken = tmp_path / "broken.pdf"
     broken.write_bytes(b"not a pdf")
     assert run("pdfinfo", broken).returncode != 0 and run("pdftotext", broken, "-").returncode != 0
+
+
+def test_one_broken_page_does_not_lose_the_others(tmp_path):
+    """目的: 壊れたページが 1 つあっても、ほかのページの文字と絵が残ること。根拠: 取り込みは 50 ページずつ読むので、1 ページの失敗で 50 ページぶんが黙って空になっていた。
+    対象: pdftotext・pdftoppm。評価: 3 ページのうち 2 ページ目だけ空で、改ページの数はページ数のまま。読めるページが無ければ失敗。"""
+    good = _pdf([_text(60, 700, 12, f"body {n}") for n in (1, 2, 3)])
+    second = [m.start() for m in re.finditer(rb"/Type /Page ", good)][1]
+    path = tmp_path / "broken-page.pdf"
+    path.write_bytes(good[:second] + b"/Type /Oops " + good[second + 12:])
+    for layout in (["-layout"], []):
+        done = run("pdftotext", *layout, path, "-")
+        assert done.returncode == 0 and [page.strip() for page in done.stdout.split("\f")] == ["body 1", "", "body 3", ""]
+    assert run("pdftoppm", "-png", "-r", 20, path, tmp_path / "p").returncode == 0
+    assert sorted(file.name for file in tmp_path.glob("p-*.png")) == ["p-1.png", "p-3.png"]
+    assert run("pdftoppm", "-png", "-r", 20, "-f", 2, "-l", 2, "-singlefile", path, tmp_path / "only").returncode != 0
+
+
+def test_one_broken_picture_does_not_lose_the_others(tmp_path):
+    """目的: 壊れた絵が 1 つあっても、ほかの絵が残ること。根拠: 1 枚の失敗で、その後ろの絵が全部無くなっていた。
+    対象: pdfimages。評価: 3 枚のうち 2 枚目だけ無く、番号はずれない。"""
+    pictures = [Image.effect_noise((200, 200), 60).convert("RGB") for _ in range(3)]
+    buffer = io.BytesIO()
+    pictures[0].save(buffer, "PDF", save_all=True, append_images=pictures[1:])
+    data = bytearray(buffer.getvalue())
+    second = [m.start() for m in re.finditer(rb"/DCTDecode", data)][1]
+    start = data.index(b"stream", second) + 8
+    data[start:start + 3000] = bytes(3000)
+    path = tmp_path / "broken-picture.pdf"
+    path.write_bytes(data)
+    assert run("pdfimages", "-png", "-p", path, tmp_path / "i").returncode == 0
+    assert sorted(file.name for file in tmp_path.glob("i-*.png")) == ["i-001-000.png", "i-003-002.png"]
+
+
+def test_layout_keeps_columns_and_plain_text_follows_the_reading_order(tmp_path):
+    """目的: 2 段組みの左右が 1 行につながらず、表の升も同じ桁にそろうこと。根拠: 位置を見ずに出していて、段の間の空きが消えていた。
+    対象: pdftotext（-layout・なし）。評価: PDF の中の順がばらばら・右の段が半行ずれていても、右の段は同じ桁から始まり、-layout なしでは左の段が全部先に出る。"""
+    left = [f"left column sentence number {n} here" for n in range(10)]
+    right = [f"right column sentence number {n} here" for n in range(10)]
+    ops = "".join(_text(320, 694 - n * 14, 10, b) + _text(60, 700 - n * 14, 10, a) for n, (a, b) in enumerate(zip(left, right)))
+    table = "".join(_text(x, 700 - n * 14, 10, cell) for n, row in enumerate((("No", "Name", "Value"), ("1", "Voltage", "12"), ("23", "I", "4567")))
+                    for x, cell in zip((60, 120, 300), row))
+    path = tmp_path / "columns.pdf"
+    path.write_bytes(_pdf([_text(60, 760, 16, "A title across both columns of this page") + ops, table]))
+    columns, cells, _ = run("pdftotext", "-layout", path, "-").stdout.split("\f")
+    lines = columns.splitlines()[1:]
+    assert len(lines) == 10 and len({line.index("right") for line in lines}) == 1
+    assert all(re.search(rf"number {n} here {{2,}}right", line) for n, line in enumerate(lines))
+    rows = cells.splitlines()
+    assert len({row.index(word) for row, word in zip(rows, ("Name", "Voltage", "I"))}) == 1
+    assert len({row.index(word) for row, word in zip(rows, ("Value", "12", "4567"))}) == 1
+    assert run("pdftotext", "-l", 1, path, "-").stdout.split("\f")[0].splitlines() == ["A title across both columns of this page", *left, *right]
+
+
+def test_vertical_text_is_not_cut_into_rows(tmp_path):
+    """目的: 縦書きの文が、横の行に切り直されないこと。根拠: 位置で行を組むと、隣の列の文字が 1 行に並ぶ。対象: pdftotext -layout。評価: 列ごとに続いた文字で出る。"""
+    ops = "".join(_text(500 - 20 * n, 780 - 13 * i, 12, char) for n, column in enumerate(("ABCDEFGHIJ", "KLMNOPQRST")) for i, char in enumerate(column))
+    path = tmp_path / "vertical.pdf"
+    path.write_bytes(_pdf([ops]))
+    assert run("pdftotext", "-layout", path, "-").stdout.split() == ["ABCDEFGHIJ", "KLMNOPQRST"]
+
+
+def test_text_goes_to_the_file_that_was_asked_for(pdf, tmp_path):
+    """目的: 出力先を渡されたのに、作らずに成功しないこと。根拠: 標準出力へ書いて成功を返していた。対象: pdftotext。評価: ファイルができ、書けない場所なら失敗。"""
+    done = run("pdftotext", pdf, tmp_path / "out.txt")
+    assert done.returncode == 0 and done.stdout == "" and (tmp_path / "out.txt").read_text().count("\f") == 2
+    assert run("pdftotext", pdf, tmp_path / "none" / "out.txt").returncode != 0
+
+
+def test_a_huge_page_is_drawn_smaller(tmp_path):
+    """目的: 大判のページで、メモリを使い切らないこと。根拠: 4000pt 四方を 200dpi で描くと 1.4GB 使った。
+    対象: pdftoppm の画素数の上限。評価: 5000 万画素以下になり、縦横の比は変わらない。普通の紙は指定の細かさのまま。"""
+    path = tmp_path / "huge.pdf"
+    Image.new("RGB", (400, 200), "white").save(path, resolution=7.2)          # 4000 x 2000 pt
+    assert run("pdftoppm", "-png", "-r", 250, "-singlefile", path, tmp_path / "huge").returncode == 0
+    with Image.open(tmp_path / "huge.png") as image:
+        assert 49_000_000 < image.width * image.height < 50_100_000 and abs(image.width / image.height - 2) < 0.01
+    normal = tmp_path / "a4.pdf"
+    normal.write_bytes(_pdf([""]))
+    assert run("pdftoppm", "-png", "-r", 200, "-singlefile", normal, tmp_path / "a4").returncode == 0
+    with Image.open(tmp_path / "a4.png") as image:
+        assert abs(image.width - 595 * 200 / 72) <= 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Vision は Mac にしか無い")
+def test_stopping_the_tool_stops_the_reading(tmp_path):
+    """目的: 時間切れで止めたとき、読み取り（osascript）だけが残って動き続けないこと。根拠: 呼ぶ側が止めるのは自分が起動した 1 つだけ。
+    対象: tesseract の代わり。評価: 起動したプロセスそのものが osascript になり、止めれば残らない。"""
+    path = tmp_path / "page.png"
+    Image.effect_noise((3000, 3000), 90).save(path)
+    tool = subprocess.Popen([str(TOOLS / "tesseract"), str(path), "-"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env={"PATH": "/usr/bin:/bin", "AONEXIS_PYTHON": sys.executable})
+    try:
+        for _ in range(200):
+            name = subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(tool.pid)], capture_output=True, text=True).stdout.strip()
+            if name.endswith("osascript") or tool.poll() is not None:
+                break
+            time.sleep(0.02)
+        assert name.endswith("osascript")
+        children = subprocess.run(["/usr/bin/pgrep", "-P", str(tool.pid)], capture_output=True, text=True).stdout
+        assert children == ""
+    finally:
+        tool.kill()
+        tool.wait()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Vision は Mac にしか無い")
