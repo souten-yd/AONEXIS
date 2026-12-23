@@ -1517,13 +1517,16 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     if role == "llm":
         # 思考（reasoning）はモデル個別設定。auto は何も指定せずモデル既定に任せる。
         # b10001 は --reasoning on|off|auto と --reasoning-budget N（-1=無制限 / 0=即終了）を持つ。
-        from app.models_mgmt import thinking
+        from app.models_mgmt import gguf_tensors, thinking
 
         think = thinking.spec(inst.get("think"), inst.get("think_budget_tokens"))
         if think.mode == "off":
             args += ["--reasoning", "off"]
         elif think.mode != "auto":
             args += ["--reasoning", "on", "--reasoning-budget", str(thinking.effective_budget(think))]
+        if think.mode != "auto" and gguf_tensors.effort_only_template(str(inst["model_path"])):
+            # 思考を切れず、強さだけを受けるモデル（既定が最も長い）。切を選んだら一番短い強さにする
+            args += ["--chat-template-kwargs", json.dumps({"reasoning_effort": think.reasoning_effort or "low"})]
     spec_type = str(inst.get("spec_type", "none"))
     try:
         spec_parts = parse_spec_types(spec_type)
