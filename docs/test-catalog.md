@@ -9039,7 +9039,7 @@
 
 ### frontend/e2e/assistant-research-progress.spec.ts
 
-目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、固定の検索語と書けなかった章の知らせ。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
+目的: 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、充足の評価の失敗、固定の検索語と書けなかった章の知らせ。 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
 
 - restored deep research counters and cancellation (${width}px)
 - expert view shows the unmeasured coverage note

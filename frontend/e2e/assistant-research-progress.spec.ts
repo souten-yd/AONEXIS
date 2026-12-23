@@ -1,4 +1,4 @@
-// 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、固定の検索語と書けなかった章の知らせ。
+// 目的: 保存済みの調査工程の再表示、実測値のみの表示、320pxでの収まり、停止表示、早期終了の言葉、完了後の 1 行、未計測の非表示、充足の評価の失敗、固定の検索語と書けなかった章の知らせ。
 // 対象: file:frontend/src/features/workflows/ResearchProgressCard.tsx
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
@@ -90,7 +90,7 @@ for (const width of [320, 1280]) {
     const base = { thinking: "", model: "", error: "", job_id: null, created_at: "2026-12-16T00:00:00Z" };
     const research = {
       rounds: 3, search_calls: 21, sources_discovered: 30, sources_selected: 12, repositories_inspected: 0, elapsed_s: 125,
-      stop: { reason: "sufficient" },
+      stop: { reason: "sufficient" }, coverage: { coverage_score: 0, failed: true },
       stage_log: [{ phase: "plan", t: 1 }, { phase: "search", t: 10 }, { phase: "synthesize", t: 70 }, { phase: "verify_claims", t: 100 }],
     };
     await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/messages$`), (route) => route.fulfill({ json: {
@@ -108,6 +108,7 @@ for (const width of [320, 1280]) {
     await expect(line.locator("summary")).toContainText("探索 21 回（十分な資料で終了）");
     await expect(page.getByRole("region", { name: "調査の進捗" })).toHaveCount(0);
     await line.locator("summary").click();
+    await expect(page.getByText("coverage 評価できず")).toHaveCount(1);   // 評価の失敗を 0% と見せない
     await expect(line).toContainText("情報収集");
     await expect(line).toContainText("1分0秒");   // 情報収集 10→70 秒
     expect(await line.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);

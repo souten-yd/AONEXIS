@@ -523,7 +523,7 @@ export function MessageBubble({
                 <span>発見 {msg.research.sources_discovered} 件</span>
                 <span>採用 {msg.research.sources_selected} 件</span>
                 {msg.research.repositories_inspected > 0 && <span>GitHub {msg.research.repositories_inspected} repo</span>}
-                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.coverage_score}%</span>}
+                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.failed ? "評価できず" : `${msg.research.coverage.coverage_score}%`}</span>}
                 {msg.research.citation_metrics?.citation_coverage !== undefined && <span>引用段落 {Math.round(msg.research.citation_metrics.citation_coverage * 100)}%</span>}
                 {msg.research.citation_metrics?.section_count !== undefined && <span>完結章 {msg.research.citation_metrics.completed_sections}/{msg.research.citation_metrics.section_count}</span>}
                 {msg.research.context_profile?.requested_tokens && (
