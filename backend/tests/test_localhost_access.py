@@ -25,7 +25,7 @@ def test_loopback_addresses_with_the_client_header_are_local(host):
     assert is_loopback(_request(host, HEADER)) is True
 
 
-@pytest.mark.parametrize("host", ["100.120.2.19", "192.168.1.10", "10.0.0.2", "8.8.8.8"])
+@pytest.mark.parametrize("host", ["100.64.0.9", "192.168.1.10", "10.0.0.2", "8.8.8.8"])
 def test_addresses_reachable_from_outside_are_never_local(host):
     # 0.0.0.0 待受なので tailnet や LAN からも届く。ここを取り違えると全部開く。
     assert is_loopback(_request(host, HEADER)) is False
@@ -39,7 +39,25 @@ def test_the_client_header_is_required():
 
 def test_forwarded_headers_cannot_claim_to_be_local():
     spoofed = {**HEADER, "X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"}
-    assert is_loopback(_request("100.120.2.19", spoofed)) is False
+    assert is_loopback(_request("100.64.0.9", spoofed)) is False
+
+
+@pytest.mark.parametrize("name", ["X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP", "Via",
+                                  "Tailscale-User-Login", "CF-Connecting-IP"])
+def test_a_relay_on_this_machine_does_not_make_outside_requests_local(name):
+    """目的: 同じ機械の中継を通った外からの要求を、手元とみなさない。
+    根拠: 2026-12-23 に再現（接続元が 127.0.0.1 になるので、固定の header を付けるだけで API キー無しで LLM を使えた）。"""
+    assert is_loopback(_request("127.0.0.1", {**HEADER, "Host": "127.0.0.1:8000", name: "x"})) is False
+
+
+@pytest.mark.parametrize("host, local", [
+    ("127.0.0.1:8000", True), ("localhost:8000", True), ("[::1]:8000", True), ("LOCALHOST", True), ("127.0.0.1", True),
+    ("evil.example:8000", False), ("box.tail.example", False), ("127.0.0.1.evil.example", False), ("192.168.1.2:8000", False),
+    ("localhost.evil.example", False), ("", False), ("[bad", False),
+])
+def test_only_requests_addressed_to_loopback_names_are_local(host, local):
+    """目的: 名前の向き先を 127.0.0.1 に変える頁（DNS rebinding）と、header を足さない中継を塞ぐ。評価: Host が loopback の名前だけ手元。"""
+    assert is_loopback(_request("127.0.0.1", {**HEADER, "Host": host})) is local
 
 
 def test_a_request_without_a_peer_address_is_not_local():
@@ -55,7 +73,7 @@ def test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside(
     gateway._authorize(_request("127.0.0.1", HEADER))  # 例外が出ないこと
 
     with pytest.raises(HTTPException) as outside:
-        gateway._authorize(_request("100.120.2.19", HEADER))
+        gateway._authorize(_request("100.64.0.9", HEADER))
     assert outside.value.status_code in (401, 503)
 
 
