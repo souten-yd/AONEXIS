@@ -227,3 +227,35 @@ def test_a_commit_that_fails_is_not_no_change(team, monkeypatch):
         team_git.commit_all(team.one, "x")
     with pytest.raises(team_git.GitError, match="index.lock|stash failed"):      # git 2.43（Ubuntu 24.04）は後ろの文だけを出す
         team_git.start_conflict_merge(team.one, team.branch2)
+
+
+def test_landing_keeps_the_users_dependency_folders(tmp_path, monkeypatch):
+    """担い手へ渡した node_modules・.venv のリンクがコミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。
+
+    .gitignore の「node_modules/」（末尾の /）はリンクに当たらない。
+    """
+    from app.commander import team_inputs
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    work = tmp_path / "work"
+    (work / "frontend" / "node_modules").mkdir(parents=True)
+    (work / ".venv").mkdir()
+    (work / "frontend" / "node_modules" / "lib.js").write_text("real\n")
+    (work / ".venv" / "pyvenv.cfg").write_text("real\n")
+    (work / ".gitignore").write_text("node_modules/\n.venv/\n")
+    for key in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{key}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{key}_EMAIL", "t@example.com")
+    git(work, "init", "-q", "-b", "main")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "first")
+    info = team_git.ensure_repo(str(work), TEAM)
+    wt, branch = team_git.create_item_worktree(str(work), info, TEAM, 1)
+    team_inputs.share_worktree(str(work), str(wt))
+    (Path(wt) / "result.txt").write_text("done\n")
+    assert team_git.commit_all(wt, "work") is True
+    assert team_git.merge_into_team(info, branch, "取り込み")["merged"] is True
+    assert team_git.land(str(work), info)["ok"] is True
+    assert (work / "result.txt").read_text() == "done\n"
+    assert (work / "frontend" / "node_modules" / "lib.js").read_text() == "real\n" and not (work / "frontend" / "node_modules").is_symlink()
+    assert (work / ".venv" / "pyvenv.cfg").read_text() == "real\n" and not (work / ".venv").is_symlink()
