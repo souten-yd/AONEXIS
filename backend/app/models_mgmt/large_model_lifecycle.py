@@ -195,7 +195,7 @@ async def prepare_switch(alias: str) -> None:
         if str((item or {}).get("role") or "llm") != "llm":
             return
         await release_gpu_helpers()
-        if not await asyncio.to_thread(lambda: bool(_loaded_models())):
+        if not await asyncio.to_thread(lambda: bool(_loaded_models()) or _crowds_splash(item or {})):
             return
         if not await _wait_idle_requests():
             logger.info("%s を起動するための解放を見送りました（推論中）", alias)
@@ -218,6 +218,21 @@ async def prepare_switch(alias: str) -> None:
         logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
 
 
+def _crowds_splash(item: dict) -> bool:
+    """この Mac で Splash が動いていて、このモデルを並べると空きメモリが足りないか。"""
+    from app.models_mgmt import splash
+    from app.platforms import host
+
+    if not (splash.model() or {}).get("loaded"):
+        return False
+    memory = host.memory()
+    try:
+        size = Path(str(item.get("model_path") or "")).stat().st_size
+    except OSError:
+        size = 0
+    return memory is None or size * 1.15 > memory.available
+
+
 async def release_for(runtime: str, *, keep: str = "") -> None:
     """Free memory before an on-demand start of `runtime`.
 
@@ -225,9 +240,11 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
     chat models hold. Only models nobody is using are released by llama's own
     guard; Strata/Maya being stopped here is the trade the request asked for.
     """
-    from app.models_mgmt import maya_s, strata, strata_gateway
+    from app.models_mgmt import maya_s, splash, strata, strata_gateway
 
     await release_gpu_helpers()
+    if runtime != splash.RUNTIME:
+        await splash.release()              # 同じメモリに 2 つの大きなモデルは載らない（Splash の無い機械では何もしない）
     if runtime != MAYA and maya_s.installed() and await asyncio.to_thread(maya_s.is_running):
         if maya_s.get_settings().get("idle_exclude"):
             raise RuntimeError("Maya-Sが常駐指定で稼働中です")
@@ -262,7 +279,7 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
     # Every large runtime needs the card a llama.cpp chat model holds. Strata used to be
     # left out: with Qwen3.8-27B resident its start failed ("no VRAM is left for the
     # expert cache", 2026-11-15). Embedding / reranker helpers stay (llama's own guard).
-    if runtime in (MAYA, STRATA, *container_modules()):
+    if runtime in (MAYA, STRATA, splash.RUNTIME, *container_modules()):
         from app.models_mgmt import llama
 
         await llama.release_loaded_llms()
