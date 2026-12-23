@@ -54,6 +54,9 @@ def _isolated() -> bool:
     return check(os.getpid(), None, 0) != 0
 
 
+UNREADABLE = "動いているかを確かめられません。時間をおいて試してください"
+
+
 class _Statfs(ctypes.Structure):
     """sys/mount.h の struct statfs。"""
 
@@ -322,6 +325,8 @@ class MacPlatform(HostPlatform):
         before = self.login_service(name)
         if not before["installed"]:
             return False, "自動起動に登録されていません"
+        if before["unknown"]:
+            return False, UNREADABLE
         if before["running"] == running:
             return True, ""
         if not before["operable"]:
@@ -337,7 +342,10 @@ class MacPlatform(HostPlatform):
             if not before["autostart"]:
                 _run("/bin/launchctl", "disable", target)
         for _ in range(140):
-            if self.login_service(name)["running"] == running:
+            state = self.login_service(name)
+            if state["unknown"]:
+                return False, UNREADABLE
+            if state["running"] == running:
                 return True, ""
             time.sleep(0.5)
         return False, "起動しませんでした" if running else "止まりませんでした"
