@@ -292,6 +292,33 @@ def test_recheck_after_followup_search_has_a_time_limit_and_says_unchecked():
     assert out["claims"][0]["verdict"] == "not_found" and any("未照合" in r for r in out["claims"][0]["reasons"])   # 元の出典で確かめた結果は消さない
 
 
+def test_time_limited_recheck_finishes_claims_one_by_one():
+    """各主張は自分のために探した資料とだけ照合し、時間切れでも先に進んだ主張には判定が付く（全資料を見終わるまで 1 件も決まらない形にしない。
+    2026-12-23 の実測: 9 件 × 新しい資料 24 件を 45 秒で切ると 9 件すべてが未照合になった）。"""
+    seen: list[int] = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        if (response_format or {}).get("name") != "claim_judge_batch":
+            return ""
+        user = messages[-1]["content"]
+        rows = [ln for ln in user.split("主張（番号つき）:\n")[1].splitlines() if ln[:1].isdigit() and ". " in ln]
+        if "found page" in user:
+            seen.append(len(rows))
+            await asyncio.sleep(0.1)
+        return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "not_found", "quote": "", "missing_conditions": [], "reason": "x"} for r in rows]})
+
+    async def search(q):
+        key = len(q) * 1000 + sum(map(ord, q))
+        return [{"title": f"found {key}-{i}", "url": f"https://found-{key}-{i}.test", "snippet": "found page reports something in the process. " * 10} for i in range(2)]
+
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The old page is about something else entirely. " * 10}]
+    report = "\n\n".join(f"この{name}は柔軟で扱いやすいことが確かめられた。[1]" for name in ("複合膜", "銅の配線", "高分子の基板", "炭素の繊維", "酸化物の粒子"))
+    out = run(rv.verify_report(report, source, complete=complete, ledger=rv.BudgetLedger(48), search=search, time_budget_s=0.35))
+    recheck = out["stats"]["recheck"]
+    assert recheck["claims"] == 5 and 0 < recheck["not_checked"] < 5
+    assert set(seen) == {1}      # ほかの主張のために探した資料へは送らない
+
+
 def test_fast_recheck_still_rescues_the_claim():
     out, phases, calls = slow_recheck_case(slow=0)
     assert out["claims"][0]["verdict"] == "supported" and out["stats"]["recheck"]["not_checked"] == 0

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 521 ファイル、6081 テスト（目的の未記入 7 ファイル）
+- backend: 521 ファイル、6082 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、612 テスト
 
 ## backend（backend/tests）
@@ -6687,6 +6687,7 @@
 - `test_fixed_plan_is_told_when_the_plan_is_confirmed`
 - `test_no_llm_call_for_facts_nobody_reads`
 - `test_recheck_after_followup_search_has_a_time_limit_and_says_unchecked`
+- `test_time_limited_recheck_finishes_claims_one_by_one` — 各主張は自分のために探した資料とだけ照合し、時間切れでも先に進んだ主張には判定が付く（全資料を見終わるまで 1 件も決まらない形にしない。
 - `test_fast_recheck_still_rescues_the_claim`
 - `test_a_link_is_confirmed_only_when_the_relation_is`
 - `test_concept_without_facts_or_confirmed_link_is_left_out_and_recorded`
@@ -10475,7 +10476,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 754・試験 6693・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
+- 試験ファイル 754・試験 6694・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

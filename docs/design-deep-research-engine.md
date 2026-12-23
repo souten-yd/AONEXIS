@@ -157,6 +157,10 @@ coverageが55%未満、または主要根拠数に対して引用source diversit
 空のままなら「書けなかった章」として、報告の冒頭とその章の場所・`citation_metrics.missing_sections`・進捗（`synthesize_missing`）・
 検証の blocker（`missing_sections`）に出し、検証の状態を passed にしない。全章が書けなければ調査を失敗にする。
 
+検証の時間の予算（`verify_minutes`）は、追加検索の後の再照合にも効く。最初の照合の残りか、予算の 1/4 の大きい方を上限にし、各主張は
+自分のために探した資料とだけ照合する。時間切れの主張は元の引用先での判定を残し、「追加で見つけた資料とは未照合」と
+検証の結果・`stats.recheck`・進捗（`verify_rechecked`）・警告（`recheck_not_checked`）に出す。
+
 計画の LLM が失敗して固定の検索語に落ちたときは、理由を `plan_fallback`・進捗（`plan_fallback`）・調査の制約に残す。
 出力の形（JSON Schema）は `runtime_provider.normalize_response_format` が、strict の要求を断るランタイムのある語（`uniqueItems` など、
 文法で守れない語）を外して送る。外した制約が要るときは受け取る側のコードで確かめる。

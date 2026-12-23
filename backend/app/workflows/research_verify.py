@@ -1150,13 +1150,16 @@ async def verify_report(
             sources += new_sources
             first_new = len(sources) - len(new_sources) + 1
             note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
-            redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
-            cited_new = list(range(first_new, len(sources) + 1))
+            number = {str(s.get("url")): n for n, s in enumerate(new_sources, first_new)}
+            # 各主張は、自分のために探した資料とだけ照合する。足した全部の資料と照合すると、全部を見終わるまで 1 件も決まらず、時間の上限で切ると
+            # 全件が未照合になった（2026-12-23 実測: 9 件 × 24 資料・45 秒）
+            own = {cid: [number[str(i["url"])] for i in found if str(i.get("url")) in number] for cid, found in searched.items()}
+            redo = [c for c in claims if own.get(c["id"])]
             # 追加で見つけた資料への再判定も、出典ごとのバッチ（judge_all）で流す。主張 1 件ずつ・資料ごとの単独の判定にしない（12/04 B0）
             # 時間は最初の照合と合わせて time_budget_s まで（最低でも RECHECK_MIN_SHARE）。重要度の高い順に進み、時間切れの分は「未照合」と記録する
             limit = None if time_budget_s is None else max(time_budget_s - stats["seconds"], time_budget_s * RECHECK_MIN_SHARE)
             again_stats: dict = {}
-            agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": cited_new} for o in redo],
+            agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": own[o["id"]]} for o in redo],
                                      sources, complete, gate, embed, parallel=parallel, time_budget_s=limit, stats=again_stats)
             late = 0
             for old, again in zip(redo, agains):
