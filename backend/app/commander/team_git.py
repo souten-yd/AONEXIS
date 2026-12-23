@@ -193,11 +193,10 @@ def _left_in(repo: git_guard.Repository, going: tuple[Path, ...]) -> str:
     """1 つの作業フォルダと、その中に取り出してあるサブモジュールに残る物。going は、一緒に消える場所。"""
     wt = repo.top
     assert wt is not None
-    outputs = tuple(f"{place}/" for place in _output_places(wt)) if wt == going[0] else ()      # 消すときに数を知らせる（_ignored_results）
     changed = []
     for line in read(wt, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none").split("\0")[:-1]:
         name = line[2:]
-        if not (line.startswith("? ") and (name.startswith(outputs) or name in SHARED_LINKS and (wt / name).is_symlink())):
+        if not (line.startswith("? ") and name in SHARED_LINKS and (wt / name).is_symlink()):
             changed.append(line)
     if changed:
         return f"未コミットの変更が {len(changed)} 件あります"
@@ -244,13 +243,9 @@ def _is_product(rel: str) -> bool:
 
 
 def _ignored_results(path: Path, wt: Path) -> list[str]:
-    """作業フォルダの中の、コミットに入らないファイル（.gitignore に当たる物・試験の道具の出力の置き場）。生成物・依存と、作業場所に同じ物がある写しは除く。"""
+    """作業フォルダの中の、.gitignore に当たるファイル（「変更」に出ない）。生成物・依存と、作業場所に同じ物がある写しは除く。"""
     found: list[str] = []
-    listed = read(wt, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
-    places = _output_places(wt)
-    if places:
-        listed += read(wt, "ls-files", "--others", "--exclude-standard", "-z", "--", *(f":(top,literal){place}" for place in places))
-    for item in listed.split("\0"):
+    for item in read(wt, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0"):
         if not item or _is_product(item):
             continue
         if not item.endswith("/"):
@@ -277,7 +272,7 @@ def _drop_worktree(path: Path, wt: Path, notes: list[str] | None = None) -> str:
     if code != 0 or os.path.lexists(wt):
         return f"git が消せませんでした: {out.strip()[:200]}"
     if ignored:
-        note = git_guard.shown(f"{wt} を片付けました。コミットに入らない場所（.gitignore・coverage/）にあったファイル {len(ignored)} 件も消えています（例: {'、'.join(sorted(ignored)[:3])}）")
+        note = git_guard.shown(f"{wt} を片付けました。.gitignore に当たるため取り込まれなかったファイル {len(ignored)} 件も消えています（例: {'、'.join(sorted(ignored)[:3])}）")
         logger.info("%s", note)
         if notes is not None:
             notes.append(note)
@@ -330,13 +325,6 @@ def _toplevel(path: Path) -> Path | None:
 # コミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。末尾の / を付けずに除く。
 SHARED_LINKS = ("frontend/node_modules", ".venv")
 GENERATED = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", ".coverage", "htmlcov/")
-# 試験の道具の出力の置き場。成果の置き場の名前にも使われるので、git の除外（利用者の git status にも効く）へは入れず、
-# チームの作業フォルダで、管理中のファイルが無いときだけコミットから外す。消したときは、成果かもしれないので数を知らせる
-_OUTPUT_PLACES = ("coverage", "frontend/coverage")
-
-
-def _output_places(wt: Path | str) -> list[str]:
-    return [place for place in _OUTPUT_PLACES if not read(wt, "ls-files", "-z", "--", f":(top,literal,icase){place}")]
 
 
 def _exclude(path: Path) -> None:
@@ -447,7 +435,7 @@ def commit_all(wt: Path | str, message: str) -> bool:
         return False
     if not read(wt, "status", "--porcelain", "--untracked-files=all").strip():
         return False
-    _ok(wt, "add", "-A", "--", ":(top)", *(f":(top,exclude,literal){place}" for place in _output_places(wt)))
+    _ok(wt, "add", "-A")
     if run(wt, "diff", "--cached", "--quiet")[0] == 0:      # 除外している物だけだった
         return False
     _ok(wt, "commit", "-q", "-m", message[:200])

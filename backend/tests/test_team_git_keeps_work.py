@@ -346,25 +346,33 @@ def test_work_inside_a_submodule_is_kept(team, with_module, change):
 
 
 def test_ignored_results_that_were_removed_are_counted(team):
-    """.gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。
-    coverage/ は、成果の置き場の名前にも使われるので数える。"""
+    """.gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。"""
     two = Path(team.two)
     (team.path / ".env").write_text("same\n")
     for name, text in {"out/a.bin": "a", "out/deep/b.bin": "b", "report.log": "c", ".env": "same\n", "lib/__pycache__/x.pyc": "x", "node_modules/m/i.js": "x",
-                       ".coverage": "x", "htmlcov/i.html": "x", "coverage/i.html": "x", "frontend/coverage/i.html": "x", ".gitignore": "out/\n*.log\n.env\nnode_modules/\n"}.items():
+                       ".coverage": "x", "htmlcov/i.html": "x", ".gitignore": "out/\n*.log\n.env\nnode_modules/\n"}.items():
         (two / name).parent.mkdir(parents=True, exist_ok=True)
         (two / name).write_text(text)
     assert team_git.commit_all(two, "work") is True
-    assert not git(two, "ls-files", ".coverage", "htmlcov", "coverage", "frontend/coverage")          # 混ざった生成物はコミットしない
+    assert not git(two, "ls-files", ".coverage", "htmlcov")          # 混ざった生成物はコミットしない
     result = team_git.release(str(team.path), TEAM)
-    assert not two.exists() and len(result.notes) == 1 and "5 件" in result.notes[0] and "coverage/i.html" in result.notes[0], result
+    assert not two.exists() and len(result.notes) == 1 and "3 件" in result.notes[0] and "out/a.bin" in result.notes[0], result
 
 
-def test_a_source_folder_named_coverage_is_not_treated_as_a_product(team):
-    place = Path(team.two) / "backend" / "coverage"
-    place.mkdir(parents=True)
-    (place / "tool.py").write_text("x")
-    assert team_git.commit_all(team.two, "work") is True and git(team.two, "ls-files", "backend/coverage")
+@pytest.mark.parametrize("ignored", [False, True])
+@pytest.mark.parametrize("place", ["coverage", "Coverage", "frontend/coverage", "backend/coverage"])
+def test_a_folder_named_coverage_is_an_ordinary_folder(team, place, ignored):
+    """coverage/ は成果の置き場の名前にも使われる。普通のフォルダとしてコミットし、.gitignore にあれば、ほかの無視された物と同じに扱う。"""
+    two = Path(team.two)
+    (two / place).mkdir(parents=True)
+    (two / place / "tool.py").write_text("x")
+    (two / "result.txt").write_text("x")
+    if ignored:
+        (two / ".gitignore").write_text(f"{place}/\n")
+    assert team_git.commit_all(two, "work") is True and git(two, "ls-files", "result.txt")
+    assert bool(git(two, "ls-files", place)) is not ignored
+    result = team_git.release(str(team.path), TEAM)
+    assert not two.exists() and [place in note for note in result.notes] == [True] * ignored, result
 
 
 def test_a_finished_team_leaves_no_empty_folder(team):
