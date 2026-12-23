@@ -12,6 +12,7 @@ import contextvars
 import heapq
 import io
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -2046,6 +2047,10 @@ async def node_wol(config: dict, ctx: dict) -> dict:
 # これらは登録済みコマンド相当。shell=False の配列実行で、shell 文字列連結はしない。
 
 
+# 本体だけが使う環境変数（DB の合言葉を含む URL）。ノードが動かすコマンドへは渡さない
+_PRIVATE_ENV = frozenset({"CONTROL_DECK_DB_URL", "CONTROL_DECK_CANDIDATE_DB_URL"})
+
+
 async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_text: str | None = None) -> dict:
     def run() -> dict:
         import subprocess
@@ -2057,6 +2062,7 @@ async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_t
             timeout=timeout,
             cwd=cwd or None,
             input=input_text,
+            env={key: value for key, value in os.environ.items() if key not in _PRIVATE_ENV},
         )
         return {
             "exit_code": r.returncode,
@@ -2122,8 +2128,10 @@ GIT_SUBCOMMANDS = {
 _GIT_DANGEROUS_LONG = frozenset({
     "upload-pack", "receive-pack", "exec", "output", "config", "config-env", "git-dir", "work-tree", "exec-path",
     "template", "separate-git-dir", "ext-diff", "textconv", "open-files-in-pager", "namespace", "super-prefix",
-    "upload-archive", "receive-pack", "no-index-hook",
+    "upload-archive",
 })
+# 危ない引数の頭と同じ綴りだが、別の安全な引数（git は長い引数を途中まで書いても受け付けるので、頭が一致する物は断る）
+_GIT_SAFE_LONG = frozenset({"text"})
 # clone・fetch・pull・ls-remote の -u は --upload-pack、clone の -c は --config（core.sshCommand などで任意のコマンド）
 _GIT_DANGEROUS_SHORT = {"clone": "uc", "fetch": "u", "pull": "u"}
 _GIT_BAD_URL = re.compile(r"^(ext|fd)::", re.I)
@@ -2132,7 +2140,7 @@ _GIT_BAD_URL = re.compile(r"^(ext|fd)::", re.I)
 def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
     """git ノードの引数を検査して返す（順序は変えない。-m の値のような位置が崩れないように）。
 
-    - 危ない長い引数（--upload-pack・--output・--config など。--名前=値 も）は NodeError
+    - 危ない長い引数（--upload-pack・--output・--config など。--名前=値 も、途中まで書いた省略形も）は NodeError
     - clone・fetch・pull・ls-remote の短い引数に u（--upload-pack）、clone に c（--config）を含む束は NodeError
     - 転送方式 ext:: / fd:: の位置引数は NodeError
     - 利用者が書いた `--` より後ろは位置引数として扱う（先頭が - でも引数にならない）
@@ -2147,7 +2155,7 @@ def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
             continue
         elif item.startswith("--"):
             name = item[2:].split("=", 1)[0]
-            if name in _GIT_DANGEROUS_LONG:
+            if name not in _GIT_SAFE_LONG and any(bad.startswith(name) for bad in _GIT_DANGEROUS_LONG):
                 raise NodeError(f"git の引数 --{name} は使えません")
         elif item.startswith("-") and item != "-":
             if any(char in short_bad for char in item[1:]):
@@ -2155,6 +2163,70 @@ def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
         if _GIT_BAD_URL.match(item):
             raise NodeError("git の転送方式 ext:: / fd:: は使えません")
     return extra
+
+
+# 値が文章・書式・名前の引数（ファイルとしては開かれない）。短い引数は束の最後の 1 文字で見る
+_GIT_TEXT_LONG = frozenset({"message", "grep", "author", "committer", "format", "pretty", "date", "since", "until", "after", "before"})
+_GIT_TEXT_SHORT = {"commit": "m", "tag": "m", "merge": "m", "stash": "m"}
+
+
+def git_check_paths(subcommand: str, extra: list[str], cwd: str | None) -> None:
+    """git の引数が指すファイル・フォルダを、Files と同じ決まり（許可ルート・拒否の一覧）で確かめる。
+
+    git は作業フォルダの外のファイルも読み書きする（diff で 2 つのファイルを比べる・commit -F・clone の行き先など）ので、
+    作業フォルダだけを確かめても足りない。まだ無いパスは、作業フォルダの外を指すときだけ見る（枝の名前などと区別できないため）。
+    """
+    from app.files import service as files
+
+    base = os.path.realpath(cwd or os.getcwd())
+    after_separator = skip = False
+    for item in extra:
+        if skip:
+            skip = False
+            continue
+        value = item
+        if not after_separator:
+            if item == "--":
+                after_separator = True
+                continue
+            if item.startswith("--"):
+                name, _, value = item[2:].partition("=")
+                if name in _GIT_TEXT_LONG:
+                    skip = "=" not in item
+                    continue
+            elif item.startswith("-") and item != "-":
+                text = _GIT_TEXT_SHORT.get(subcommand, "")
+                at = next((i for i, char in enumerate(item[1:], 1) if char in text or char in "FtCc"), 0)
+                if at and item[at] in text:
+                    skip = at == len(item) - 1            # -m の値は次の引数か、続きの文字
+                    continue
+                value = item[at + 1:] if at else ""       # -F<ファイル> のように続けて書いた値
+        value = re.sub(r"^file://(localhost)?", "", value, flags=re.I)
+        if not value or value == os.devnull:
+            continue
+        joined = os.path.join(base, value)
+        try:
+            exists = os.path.lexists(joined)
+        except ValueError as exc:
+            raise NodeError("git の引数に使えない文字が含まれます") from exc
+        real = os.path.realpath(joined)
+        outside = real != base and not real.startswith(base.rstrip("/") + "/")
+        if not outside and (not exists or cwd is None):
+            continue
+        if outside and not exists and not (value.startswith("/") or ".." in value.split("/")):
+            continue
+        try:
+            if exists:
+                # 空のフォルダは clone の行き先になれるので、書いてよい場所かを見る
+                files.resolve(joined, write=subcommand == "clone" and os.path.isdir(joined) and not os.listdir(joined))
+            else:
+                parent = os.path.dirname(real)
+                while not os.path.isdir(parent):
+                    parent = os.path.dirname(parent)
+                files.resolve(os.path.join(parent, "x"), must_exist=False)
+                files.resolve(parent, write=True)
+        except (files.FileAccessError, FileNotFoundError) as exc:
+            raise NodeError(f"git の引数が指す場所は使えません: {exc}") from exc
 
 
 async def node_git(config: dict, ctx: dict) -> dict:
@@ -2166,6 +2238,7 @@ async def node_git(config: dict, ctx: dict) -> dict:
 
     extra = git_safe_args(subcommand, shlex.split(args_raw) if args_raw else [])
     cwd = _resolve_cwd(config, ctx)
+    git_check_paths(subcommand, extra, cwd)
     timeout = min(float(config.get("timeout", 120)), 600)
     return await _run_command(["git", subcommand, *extra], cwd, timeout)
 
