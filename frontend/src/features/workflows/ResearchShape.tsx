@@ -66,7 +66,7 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
     const area = visibleArea();
     const w = Math.min(width, area.width - 16);
     const room = area.bottom - area.top - 16;
-    const height = Math.min(ref.current?.scrollHeight ?? 0, room);
+    const height = Math.min(ref.current?.offsetHeight ?? 0, room);
     const x = at.x - area.offsetX, y = at.y - area.offsetY;
     // 指の下に入れば下、入らなければ上。どちらにも入らなければ見えている範囲に収めて中をスクロールする
     let top = y + 14 + height <= area.bottom - 8 ? y + 14 : y - 14 - height;
@@ -97,7 +97,7 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
   }, []);
   return createPortal(
     <div ref={ref} role={role} aria-label={label} data-finger-popover
-      style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top ?? 0, width: pos?.width ?? width, maxHeight: pos?.maxHeight, visibility: pos ? "visible" : "hidden" }}
+      style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top ?? 0, width: pos?.width ?? width, maxWidth: "calc(100vw - 16px)", maxHeight: pos?.maxHeight, visibility: pos ? "visible" : "hidden" }}
       className="z-[70] overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200 bg-white p-1.5 text-sm text-zinc-800 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
       {children}
     </div>, document.body);
@@ -258,8 +258,8 @@ export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?:
       {skipped && <p data-shape-skipped className="mt-1 text-xs text-amber-700 dark:text-amber-300">{SKIPPED[skipped] ?? "この調べ方の段は完了できませんでした。"}{expert ? `（${skipped}）` : ""}</p>}
       {!made && <SuggestLine suggested={validStyle(shape.suggested)} onRerun={onRerun ? () => onRerun({ query: shape.query, style: validStyle(shape.suggested) }) : undefined} />}
       {onRerun && !!shape.next?.length && (
-        <div data-shape-next className="mt-1.5 border-t border-zinc-200 pt-1.5 dark:border-zinc-700">
-          <p className="text-xs text-zinc-500">次に掘る所（押すと「根っこまで掘る」で調べます）</p>
+        <details data-shape-next className="mt-1.5 border-t border-zinc-200 pt-0.5 dark:border-zinc-700">
+          <summary className="min-h-11 cursor-pointer content-center text-xs text-zinc-600 dark:text-zinc-300">次に掘る所 {shape.next.length} 件（選ぶと「根っこまで掘る」で調べます）</summary>
           <ul className="mt-0.5">
             {shape.next.map((question) => (
               <li key={question}>
@@ -268,7 +268,7 @@ export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?:
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
       {editing && onRerun && (
         <AssumptionEditor initial={shape.assumptions} onCancel={() => setEditing(false)}

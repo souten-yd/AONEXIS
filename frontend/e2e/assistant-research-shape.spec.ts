@@ -173,6 +173,41 @@ for (const width of [320, 1280]) {
   });
 }
 
+for (const [width, colorScheme, locale] of [[320, "light", "ja-JP"], [1280, "dark", "ja-JP"], [320, "dark", "en-US"]] as const) {
+  test.describe(`broad overview ${width}px ${colorScheme} ${locale}`, () => {
+    test.use({ colorScheme, locale, viewport: { width, height: 800 } });
+    test("the choice says what it trades and the next questions start a dig", async ({ page, context }) => {
+      test.skip(!hasSession(), "E2E credentials required");
+      await establishSession(page, context);
+      const sent = await captureSend(page);
+      const next = ["除霜運転のときのエネルギー消費を機器全体で見ると、寒冷地のヒートポンプ給湯機の実際の効率はどこまで下がるか", "寒冷地仕様の基準値はいくつか"];
+      const shape = { query: "給湯機を広く見渡して", ...style("broad", "広く浅く", "explicit"), assumptions: [], comparison: null, graph: null, skipped: {}, next };
+      await open(page, `shape-broad-${width}-${locale}`, [
+        { ...base, id: "q", role: "user", content: "給湯機を広く見渡して", status: "completed", meta: { mode_choice: "investigate", research_depth: "deep" } },
+        { ...base, id: "a", role: "assistant", content: "## 結論\n\n- 要点。[R1]\n\n## 観点ごとの一覧\n\n### 効率\n\n- 効率の話。[R2]", status: "completed", meta: { mode: "deep", sources, shape } },
+      ]);
+      await page.locator("[data-research-style]").click();
+      const notes = page.getByRole("menu", { name: "調べ方" }).locator("[data-style-note]");
+      await expect(notes).toHaveCount(1);                                    // 説明が要るのは「広く浅く」だけ
+      await expect(notes).toContainText(locale === "ja-JP" ? /目安 .*分.*浅く.*数値・比較・結論だけ/ : /About .*min.*lightly.*only numbers, comparisons and conclusions/);
+      expect(await inside(page, "[data-finger-popover]")).toBe(true);
+      expect(await fits(page)).toBe(true);
+      await page.screenshot({ path: `${SHOTS}/broad-note-${width}-${colorScheme}-${locale}.png` });
+      await page.keyboard.press("Escape");
+      const list = page.locator("[data-shape-next]");
+      await expect(list.locator("[data-dig-next]").first()).toBeHidden();     // 報告より先に目立たせない
+      await list.locator("summary").click();
+      await expect(list.locator("[data-dig-next]")).toHaveCount(2);
+      expect(await fits(page)).toBe(true);
+      expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: `${SHOTS}/broad-next-${width}-${colorScheme}-${locale}.png` });
+      await list.locator("[data-dig-next]").nth(1).click();
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0]).toMatchObject({ content: next[1], mode: "deep", deep_style: "dig" });
+    });
+  });
+}
+
 test("auto only suggests: plan confirm, stopped run and finished run let the user switch", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 320, height: 800 });
