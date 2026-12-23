@@ -382,7 +382,7 @@
   "nx-automation-inject": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "定型の命令を送れません（503 systemd user serviceを開始できません）",
+   "how": "定型の命令を実行しても、対象の Terminal に届きません",
    "level": "failed",
    "problems": []
   },
@@ -411,8 +411,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     }
    ],
    "how": "偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た",
@@ -458,8 +458,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     }
    ],
    "how": "",
@@ -620,8 +620,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     }
    ],
    "how": "許した場所のフォルダのスキルを隔離の置き場へ取り込み、静的な検査の判定が出た。外のフォルダは断った",
@@ -658,8 +658,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     },
     {
      "how": "アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た",
@@ -668,9 +668,7 @@
    ],
    "how": "ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした",
    "level": "ran",
-   "problems": [
-    "Files の圧縮ができません（403 原子的な上書き防止を利用できません）"
-   ]
+   "problems": []
   },
   "ui-api-features": {
    "date": "2026-12-23",
@@ -697,8 +695,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     }
    ],
    "how": "",
@@ -725,8 +723,8 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "拒否の場所を、大文字小文字を変えた名前で読めました: .SSH/id_test・.Claude/.credentials.json",
-     "ok": false
+     "how": "許した場所の外・リンクの逃げ・/tmp と /private/tmp の別名・大文字違いの拒否の場所を、すべて断った",
+     "ok": true
     }
    ],
    "how": "",
@@ -862,7 +860,7 @@
   "test_auto_update": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 19,
+   "passed": 45,
    "skipped": 0
   },
   "test_board": {
@@ -922,7 +920,7 @@
   "test_cloud_models": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 60,
+   "passed": 61,
    "skipped": 0
   },
   "test_cloud_spend_cache": {
@@ -1198,8 +1196,8 @@
   "test_ingest_stage1": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 10,
-   "skipped": 1
+   "passed": 11,
+   "skipped": 0
   },
   "test_keystore": {
    "date": "2026-12-23",
@@ -1210,8 +1208,8 @@
   "test_knowledge_documents": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 33,
-   "skipped": 1
+   "passed": 34,
+   "skipped": 0
   },
   "test_knowledge_essence": {
    "date": "2026-12-23",
@@ -1246,7 +1244,7 @@
   "test_llama_runtime": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 48,
+   "passed": 50,
    "skipped": 0
   },
   "test_llm_admission": {
@@ -1281,11 +1279,8 @@
   },
   "test_macos_service": {
    "date": "2026-12-23",
-   "failed": [
-    "test_someone_elses_controldeck_app_is_left_alone",
-    "test_the_app_is_built_for_the_given_server_and_leaves_nothing_else"
-   ],
-   "passed": 22,
+   "failed": [],
+   "passed": 24,
    "skipped": 0
   },
   "test_malware_scan": {
@@ -1321,13 +1316,13 @@
   "test_model_node_only": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 13,
+   "passed": 14,
    "skipped": 0
   },
   "test_model_share": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 55,
+   "passed": 56,
    "skipped": 0
   },
   "test_news_channels": {
@@ -1715,7 +1710,7 @@
   "test_terminal_automation": {
    "date": "2026-12-23",
    "failed": [],
-   "passed": 7,
+   "passed": 8,
    "skipped": 0
   },
   "test_terminal_run": {
@@ -1759,11 +1754,9 @@
   },
   "test_ui_check": {
    "date": "2026-12-23",
-   "failed": [
-    "test_call_with_an_external_url_is_422_before_any_browser_starts"
-   ],
-   "passed": 32,
-   "skipped": 11
+   "failed": [],
+   "passed": 43,
+   "skipped": 1
   },
   "test_unified_search": {
    "date": "2026-12-23",
