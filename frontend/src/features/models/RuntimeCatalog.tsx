@@ -679,7 +679,7 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
     <div className="space-y-3" data-runtime-catalog={runtime} data-expert={expert ? "on" : "off"}>
       {error && <p className="text-xs text-red-600">{error instanceof Error ? error.message : "目録を読めませんでした"}</p>}
       {isLoading && <Skeleton className="h-20" />}
-      {block && !block.installed && (
+      {block && !block.installed && runtime !== "mlx" && (      // MLX は登録の画面が、導入の場所への案内を出す
         <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           このランタイムはまだ導入されていません。導入してから登録してください。
         </p>
@@ -688,6 +688,11 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
         <p className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
           role="note" data-catalog-notice>
           {block.notice}
+        </p>
+      )}
+      {block?.room && (
+        <p className="text-xs text-zinc-600 tabular-nums dark:text-zinc-300" data-catalog-room>
+          いま使えるメモリーは約 {gib(block.room.free_gb)}（この Mac の上限 {gib(block.room.limit_gb)}）。足りないときは、ほかのアプリを閉じてください
         </p>
       )}
       {models.length > 0 && block?.download_root && (

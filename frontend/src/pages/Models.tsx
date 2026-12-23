@@ -7,6 +7,7 @@ import { CTX_PRESETS, CopyText, FileName, LifecycleAlwaysOn, ModelStatusSummary,
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, wsUrl } from "../api/client";
+import { useIsMac } from "../api/hooks";
 import { UI_GRACE_MS, discardSocket, looksAlive, looksDead, retryDelayMs, watchForReturn } from "../lib/liveConnection";
 import { liveStats } from "../lib/liveStats";
 import { useAuth, useToasts } from "../stores";
@@ -1614,10 +1615,13 @@ function EmbedRerankPanel() {
 function ModelRegisterSheet({ onClose, onOpenSplash }: { onClose: () => void; onOpenSplash: () => void }) {
   const [chosen, setChosen] = useState<LocalRuntime | null>(null);
   // OS ごとに中身の変わる機械（Mac）は、並び・案内・使えない理由を backend の目録が持つ。ほかは下の決まった並び
-  const { data: catalog } = useQuery({ queryKey: ["runtime-catalog"], queryFn: getRuntimeCatalog, staleTime: 60_000 });
+  const { data: catalog, isLoading: catalogLoading } = useQuery({ queryKey: ["runtime-catalog"], queryFn: getRuntimeCatalog, staleTime: 60_000 });
+  const mac = useIsMac();
   const served = (catalog?.runtimes ?? []).filter((block) => block.summary || block.unavailable)
     .map((block) => ({ ...block, choice: ({ llama: "llama.cpp", maya: "maya-s" }[block.id] ?? block.id) as LocalRuntime }));
-  const runtime: LocalRuntime = chosen ?? (served.length ? "mlx" : "llama.cpp");
+  // Mac は導入済みのランタイムから開く（Splash はモデルを足せないので除く）。無ければ MLX
+  const runtime: LocalRuntime = chosen ?? (served.length
+    ? served.find((block) => block.installed && !block.unavailable && block.id !== "splash")?.choice ?? "mlx" : "llama.cpp");
   const current = served.find((block) => block.choice === runtime);
   // 目録／ファイルで選んだ後に共通設定で仕上げるための値。ランタイム切替で捨てる。
   const [pending, setPending] = useState<{ runtime: "llama" | "strata"; values: SettingValues } | null>(null);
@@ -1632,6 +1636,10 @@ function ModelRegisterSheet({ onClose, onOpenSplash }: { onClose: () => void; on
   const { data: mayaStatus } = useMayaStatus();
   const commonRuntime = runtime === "llama.cpp" ? "llama" : runtime === "strata" ? "strata" : null;
   const choose = (next: LocalRuntime) => { setChosen(next); setPending(null); };
+  // Mac の並びは目録が持つ。届く前や読めないときに、Linux の並びを見せない
+  if (mac && !catalog) return <BottomSheet title="モデル登録" onClose={onClose} wide>
+    {catalogLoading ? <Skeleton className="h-40" /> : <p className="text-sm text-red-600">目録を読めませんでした。閉じて開き直してください</p>}
+  </BottomSheet>;
   return (
     <BottomSheet title="モデル登録" onClose={onClose} wide>
       <div className="mb-2 flex items-center justify-between gap-3">

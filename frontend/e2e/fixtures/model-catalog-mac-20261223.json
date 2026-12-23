@@ -1016,7 +1016,11 @@
      }
     ],
     "download_root": "/Users/me/models",
-    "summary": "Apple シリコン向けに変換したモデルを目録から取得"
+    "summary": "Apple シリコン向けに変換したモデルを目録から取得",
+    "room": {
+     "free_gb": 9.4,
+     "limit_gb": 22.9
+    }
    },
    {
     "id": "llama",

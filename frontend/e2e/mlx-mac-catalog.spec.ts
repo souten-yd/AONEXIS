@@ -14,7 +14,8 @@ const FOLDER = "/Users/me/models/mlx-community--Qwen3.5-4B-MLX-4bit";
 const instance = { alias: "qwen3.5-4b", model_path: FOLDER, port: 8100, context: 32768, max_num_seqs: 1,
   on_demand_start: true, idle_exclude: false, auto_start: false, loaded: false };
 
-async function openModels(page: Page, context: BrowserContext, { installed = true, expert = false, registered = false } = {}) {
+async function openModels(page: Page, context: BrowserContext, { installed = ["splash", "mlx"], expert = false, registered = false, hold }: {
+  installed?: string[]; expert?: boolean; registered?: boolean; hold?: Promise<void> } = {}) {
   test.skip(!hasSession(), "E2E 資格情報がありません");
   await page.addInitScript((on) => { try { localStorage.setItem("control-deck:commander-expert", on ? "1" : "0"); } catch { /* 無視 */ } }, expert);
   await establishSession(page, context);
@@ -27,11 +28,14 @@ async function openModels(page: Page, context: BrowserContext, { installed = tru
     details: { runtime: "mlx", port: 8100, display_name: "Qwen3.5-4B", quantization: "4bit", vision_enabled: true } }] : [] }));
   await page.route("**/api/v1/models/llama/status", (r) => r.fulfill({ json: { installed: true, instances: [] } }));
   await page.route("**/api/v1/models/instances", (r) => r.fulfill({ json: { instances: [] } }));
-  await page.route("**/api/v1/models/catalog", (r) => r.fulfill({ json: fixture.catalog }));
+  // 導入済みの物は試験ごとに変える。Splash の無い Mac では、backend が Splash の行を出さない
+  const runtimes = fixture.catalog.runtimes.filter((block: { id: string }) => block.id !== "splash" || installed.includes("splash"))
+    .map((block: { id: string }) => ({ ...block, installed: installed.includes(block.id) }));
+  await page.route("**/api/v1/models/catalog", async (r) => { await hold; await r.fulfill({ json: { ...fixture.catalog, runtimes } }); });
   await page.route("**/api/v1/models/catalog/*/details*", (r) => r.fulfill({ json: { model_id: "", variants: [], hardware: fixture.catalog.hardware, libraries: [] } }));
   await page.route("**/api/v1/models/settings/capabilities", (r) => r.fulfill({ json: fixture.capabilities }));
   await page.route("**/api/v1/models/mlx/instances", (r) => r.request().method() === "POST" ? r.fallback() : r.fulfill({ json: {
-    runtime: { installed, version: installed ? "0.8.6" : "", warning: "" }, instances: registered ? [instance] : [] } }));
+    runtime: { installed: installed.includes("mlx"), version: installed.includes("mlx") ? "0.8.6" : "", warning: "" }, instances: registered ? [instance] : [] } }));
   await page.goto("/models");
 }
 
@@ -57,6 +61,7 @@ for (const width of [320, 1280]) {
       await expect(sheet.getByRole("button", { name: "Maya", exact: true })).toBeDisabled();
       await expect(sheet.locator("[data-runtime-guide]")).toContainText("128GB 以上のメモリー");
       const catalog = sheet.locator('[data-runtime-catalog="mlx"]');
+      await expect(catalog.locator("[data-catalog-room]")).toContainText("約 9.4 GB（この Mac の上限 23 GB）");
       await expect(catalog.locator("[data-catalog-model]").first()).toContainText("Qwen3.5-9B");
       await expect(catalog.locator("[data-catalog-model]").first()).toContainText("この PC のおすすめ");
       await expect(catalog.locator('[data-catalog-model="mlx:qwen4-35b-a3b"]')).toHaveCount(0);      // 載らない物は隠す
@@ -100,13 +105,28 @@ for (const width of [320, 1280]) {
   });
 }
 
-test("MLX が未導入なら、目録の上に導入の場所を出す（320px）", async ({ page, context }, testInfo) => {
+test("何も入っていない Mac は MLX を開き、未導入の案内を 1 つだけ出す。Splash は出さない（320px）", async ({ page, context }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 900 });
-  await openModels(page, context, { installed: false });
+  await openModels(page, context, { installed: [] });
   const sheet = await openSheet(page);
+  await expect(sheet.getByRole("group", { name: "ランタイム" }).getByRole("button")).toHaveText(["Strata", "MLX", "llama.cpp", "Maya"]);
+  await expect(sheet.getByRole("button", { name: "MLX", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(sheet.getByRole("link", { name: "機能と拡張で導入する" })).toHaveAttribute("href", "/settings/features");
+  await expect(sheet.locator("[data-catalog-model]").first()).toBeVisible();
+  await expect(sheet.getByText(/まだ(入って|導入されて)いません/)).toHaveCount(1);
   await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath("mlx-not-installed.png") });
+});
+
+test("導入済みのランタイムから開き、目録が届くまで別の並びを見せない", async ({ page, context }) => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await openModels(page, context, { installed: ["llama"], hold });
+  const sheet = await openSheet(page);
+  await expect(sheet.getByRole("group", { name: "ランタイム" })).toHaveCount(0);
+  release();
+  await expect(sheet.getByRole("button", { name: "llama.cpp", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet.getByRole("button", { name: "Radiance", exact: true })).toHaveCount(0);
 });
 
 test("MLX のモデルの行から個別設定とログを開く（320px）", async ({ page, context }, testInfo) => {

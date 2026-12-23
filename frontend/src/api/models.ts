@@ -315,6 +315,8 @@ export interface RuntimeCatalogBlock {
   summary?: string;
   /** この OS で使えない理由。使えるなら無い */
   unavailable?: string;
+  /** いまモデルに使えるメモリーと上限（Mac の MLX だけ） */
+  room?: { free_gb: number; limit_gb: number } | null;
   /** 動的な全一覧（Maya の probe など）への既存 API。 */
   catalog_ref?: string;
   /** HF 検索の既存 API（目録に推奨行が無いランタイム）。 */
