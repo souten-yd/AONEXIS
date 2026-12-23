@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 515 ファイル、6011 テスト（目的の未記入 7 ファイル）
+- backend: 515 ファイル、6020 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -4113,6 +4113,15 @@
 - `test_three_dimensional_models_are_served_with_their_type` — Mac の Python は .glb を知らず、Project Lab の 3D が「ただのデータ」として渡っていた。
 - `test_the_lean_check_runs_in_a_box_without_network` — Lean の検証（AI が書いた証明を動かす）は、作業フォルダの外へ書けず、通信もできない箱の中で動く。偽の lean で囲いだけを見る。
 - `test_without_a_box_the_mac_refuses_instead_of_running_unguarded` — 箱が使えないとき、Mac は囲いなしへ逃がさず理由を出す。Linux は今までどおり（どちらも OS の答えだけで決まる）。
+- `test_a_box_cannot_take_a_port_aonexis_uses` — AONEXIS が使う番号（本体・ランタイム・中継。ここでは偽の番号）は、IPv4・IPv6・全部の口・UDP のどれでも先に取れない。空き番号とほかの番号は使える。
+- `test_only_the_owner_can_wait_on_its_ports` — 公開した番号・割り当てられた番号は、その箱だけが使える。中継は、自分の番号を名指しされたときだけ待てる。
+- `test_a_box_is_refused_when_the_port_list_is_missing`
+- `test_the_port_list_covers_the_server_and_registered_apps` — 一覧は、設定・登録から作る。登録した番号が増えれば入る。
+- `test_the_supervisor_does_not_expose_the_keys_it_hands_over` — 箱へ渡す鍵と、頼んだ側から引き継いだ鍵を、見守りの引数・環境変数に残さない。
+- `test_a_relay_forgets_its_key_after_reading_it` — 中継は、読み終えた鍵の環境変数を消す（自分では読め、ほかからは見えない）。
+- `test_an_open_udp_port_is_closed_but_lookups_are_not` — 外からも届く UDP の待ち受けは止める。DNS の問い合わせのような、番号を OS に任せた UDP では止めない。
+- `test_an_idle_box_only_looks_at_new_processes` — 見守りの負荷: 何も起きていなければ、機械の全部のプロセスを毎回は調べない。片付けのときは全部を調べる。
+- `test_the_chat_server_box_may_wait_on_its_own_port` — OpenCode の会話サーバーの番号は「AONEXIS が使う番号」なので、その箱にだけ名指しで許す（中継の pod を使わないとき）。
 
 ### backend/tests/test_macos_ai.py
 
@@ -10374,7 +10383,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 748・試験 6622・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 試験ファイル 748・試験 6631・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 113 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10515,8 +10524,8 @@
 | `memory` | 0 | 0 |
 | `models` | 22 | 123 |
 | `news` | 2 | 34 |
-| `nexarch` | 7 | 45 |
-| `opencode` | 3 | 33 |
+| `nexarch` | 7 | 44 |
+| `opencode` | 3 | 32 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 20 |
