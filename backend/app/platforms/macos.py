@@ -109,10 +109,10 @@ def _list_own_ports(folder: Path) -> None:
         temporary = folder / f".{OWN_PORTS}.{os.getpid()}"
         temporary.write_text("\n".join(map(str, sorted(ports))), encoding="utf-8")
         os.replace(temporary, folder / OWN_PORTS)
-        _ports_read[folder] = time.monotonic()
     except Exception:  # noqa: BLE001 - 一覧の読み直しの失敗で、動いている機能を止めない
         logging.getLogger("control_deck.platforms").warning("箱に使わせない番号の一覧を読み直せませんでした", exc_info=True)
     finally:
+        _ports_read[folder] = time.monotonic()      # 失敗が続いても、呼ばれるたびには読み直さない
         _ports_reader.busy = False
         _ports_lock.release()
 

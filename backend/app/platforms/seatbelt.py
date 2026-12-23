@@ -127,7 +127,10 @@ def profile(rules: Rules) -> str:
     if rules.local_ports is None:
         out += ['(allow network-outbound (remote ip "localhost:*"))', '(allow network-bind network-inbound (local ip "*:*"))']
     else:
-        out += ['(deny network-outbound (remote ip "localhost:*"))', '(allow network-bind network-inbound (local ip "localhost:*"))']
+        # 外へ出ない箱は、UDP を受け取れない（127.0.0.1 どうしでも）。UDP は全部の口で待てて、「待ち受け」の印も無いので、見張りでは追い切れない。
+        # 外へ出る箱でこれをすると DNS の返事も届かない（dig が固まる。2026-12-23 実測）ので、そちらは見張り（mac_supervisor）だけ
+        out += ['(deny network-outbound (remote ip "localhost:*"))', '(allow network-bind (local ip "localhost:*"))',
+                f'(allow network-inbound (local {"ip" if rules.internet else "tcp"} "localhost:*"))']
         out += [f'(allow network-outbound (remote ip "localhost:{int(p)}"))' for p in rules.local_ports]
     if rules.closed_ports:      # 127.0.0.1・::1・全部の口のどれでも取れない。空き番号（port 0）と、ほかの番号は使える
         out.append("(deny network-bind " + " ".join(f'(local ip "*:{int(p)}")' for p in sorted(set(rules.closed_ports))) + ")")

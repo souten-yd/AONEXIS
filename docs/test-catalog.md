@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 515 ファイル、6021 テスト（目的の未記入 7 ファイル）
+- backend: 515 ファイル、6024 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -4123,6 +4123,9 @@
 - `test_an_open_udp_port_is_closed_but_lookups_are_not` — 外からも届く UDP の待ち受けは止める。DNS の問い合わせのような、番号を OS に任せた UDP では止めない。
 - `test_an_idle_box_only_looks_at_new_processes` — 見守りの負荷: 何も起きていなければ、機械の全部のプロセスを毎回は調べない。片付けのときは全部を調べる。
 - `test_the_chat_server_box_may_wait_on_its_own_port` — OpenCode の会話サーバーの番号は「AONEXIS が使う番号」なので、その箱にだけ名指しで許す（中継の pod を使わないとき）。
+- `test_dev_ports_never_include_a_port_aonexis_uses` — 目的: 利用者が AONEXIS に決めた番号が、箱へ割り当てる範囲（20000 番台）にあっても、箱へ渡さない。持ち主の無くなった組は戻る。
+- `test_a_box_without_internet_receives_no_udp` — 目的: 外へ出ない箱は、番号を選んでも・替え続けても、UDP を受け取れない。TCP の開発サーバーへは箱の中からつながる。
+- `test_a_pod_made_before_the_update_still_takes_boxes` — 更新の前に作った pod の状態には listen が無い。箱を足しても落ちない。
 
 ### backend/tests/test_macos_ai.py
 
@@ -10384,8 +10387,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 748・試験 6632・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 113 件
+- 試験ファイル 748・試験 6635・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 対象が消えた試験（統廃合の候補）: 115 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10416,6 +10419,8 @@
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs・/models/llama/switch`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
+  - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
+  - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `searxng.registered。評価: 登録の前は False、port の無い登録の後は True。`（ファイルが無い）

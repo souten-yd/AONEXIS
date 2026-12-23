@@ -102,13 +102,16 @@ def _tty() -> str:
     return ""
 
 
-def _closed_ports(store: mac_supervisor.Store, own: list[int]) -> list[int]:
-    """待ち受けさせない番号: AONEXIS が使う番号と、ほかの箱へ割り当てる番号。own はこの処理が使ってよい分。"""
+def _listed_ports(store: mac_supervisor.Store) -> set[int]:
     try:
-        listed = [int(p) for p in (store.directory / OWN_PORTS).read_text(encoding="utf-8").split()]
+        return {int(p) for p in (store.directory / OWN_PORTS).read_text(encoding="utf-8").split()}
     except OSError:
         raise Refused("AONEXIS が使う番号の一覧が無いので、箱を動かせません") from None
-    return sorted({*listed, *DEV_PORTS} - set(own))
+
+
+def _closed_ports(store: mac_supervisor.Store, own: list[int]) -> list[int]:
+    """待ち受けさせない番号: AONEXIS が使う番号と、ほかの箱へ割り当てる番号。own はこの処理が使ってよい分。"""
+    return sorted({*_listed_ports(store), *DEV_PORTS} - set(own))
 
 
 # ---------------------------------------------------------------- systemd-run
@@ -328,15 +331,16 @@ def _dev_ports(store: mac_supervisor.Store, owner: str) -> list[int]:
     """箱の中で起こした開発サーバーへ、箱の中からつなぐための port（続いた 10 個）。owner は使う箱・pod の状態の名前。
 
     箱の 127.0.0.1 はこの Mac と同じなので、どの port へもつなげると、ほかのアプリへ届いてしまう。空いている分だけを渡す。
-    ほかの箱へ渡した分は、まだ誰も待っていなくても渡さない（持ち主が無くなって 1 分たった分は戻す）。"""
-    blocks = list(DEV_PORTS[::10])
+    ほかの箱へ渡した分は、まだ誰も待っていなくても渡さない（持ち主が無くなって 1 分たった分は戻す）。AONEXIS の番号を含む組は、今は空いていても渡さない。"""
+    listed = _listed_ports(store)
+    blocks = [first for first in DEV_PORTS[::10] if listed.isdisjoint(range(first, first + 10))]
     random.shuffle(blocks)
     with open(store.directory / "dev.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for first in blocks:
             claim = store.directory / f"dev-{first}"
             try:
-                if store.read(claim.read_text(encoding="utf-8")) is not None or time.time() - claim.stat().st_mtime < 60:
+                if _holds(store, claim.read_text(encoding="utf-8")) or time.time() - claim.stat().st_mtime < 60:
                     continue
             except OSError:
                 pass
@@ -349,7 +353,20 @@ def _dev_ports(store: mac_supervisor.Store, owner: str) -> list[int]:
                 continue
             claim.write_text(owner, encoding="utf-8")
             return list(range(first, first + 10))
+    print("開発サーバー用の番号が空いていません。この箱の中で起こしたサーバーへは、箱の中からつなげません", file=sys.stderr)
     return []
+
+
+def _holds(store: mac_supervisor.Store, owner: str) -> bool:
+    """番号を渡した相手（箱か pod）がまだあるか。見守りごと落ちた箱は、状態のファイルが残っていても「無い」。"""
+    state = store.read(owner)
+    return state is not None and (state.get("kind") == "pod" or bool(store.running(owner)) or bool(seatbelt.members(store.box(owner))))
+
+
+def _give_back(store: mac_supervisor.Store, dev: list[int]) -> None:
+    with open(store.directory / "dev.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (store.directory / f"dev-{dev[0]}").unlink(missing_ok=True)
 
 
 def _boxes(store: mac_supervisor.Store, pod: str = "") -> list[str]:
@@ -526,7 +543,7 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
         about = store.read(_pod_name(pod))
         if about is None:
             raise Refused(f"{pod} がありません")
-        internet, local, dev, ports = bool(about["internet"]), list(about["ports"]), list(about["dev"]), list(about["listen"])
+        internet, local, dev, ports = bool(about["internet"]), list(about["ports"]), list(about["dev"]), list(about.get("listen", []))
         if not about["used"]:
             store.write(_pod_name(pod), {**about, "used": True})
     elif network in ("host", "none"):
@@ -555,7 +572,11 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
         mac_supervisor.detach(tool, store, spec)
         print(name)
         return 0
-    return mac_supervisor.Supervisor(store, spec, foreground=True).run()
+    try:
+        return mac_supervisor.Supervisor(store, spec, foreground=True).run()
+    finally:
+        if dev and not pod:
+            _give_back(store, dev)
 
 
 def _rename(text: str, places: dict[str, str]) -> str:

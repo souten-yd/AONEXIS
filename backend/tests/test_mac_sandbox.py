@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -375,6 +376,7 @@ def test_a_box_is_refused_when_the_port_list_is_missing(box, tmp_path):
 
 def test_the_port_list_covers_the_server_and_registered_apps(admin_client, monkeypatch):
     """一覧は、設定・登録から作る。登録した番号が増えれば入る。"""
+    from app.addons import registry
     from app.config import get_config
     from app.database import SessionLocal
     from app.maintenance import cli_box, own_ports
@@ -383,6 +385,7 @@ def test_the_port_list_covers_the_server_and_registered_apps(admin_client, monke
 
     monkeypatch.setattr(local_llm, "endpoint_ports", lambda: {28081})
     monkeypatch.setattr(nodes, "list_nodes", lambda: [{"base_url": "http://127.0.0.1:28082/v1"}, {"base_url": "http://192.0.2.1:28083/v1"}])
+    monkeypatch.setattr(registry, "manifests", lambda: [(SimpleNamespace(runtime=SimpleNamespace(base_url="http://127.0.0.1:28085")), ())])
     with SessionLocal() as db:
         row = ManagedApplication(name="own-ports", application_type="web", web_port=28084)
         db.add(row)
@@ -392,7 +395,7 @@ def test_the_port_list_covers_the_server_and_registered_apps(admin_client, monke
         finally:
             db.delete(row)
             db.commit()
-    assert {get_config().server.port, 28081, 28082, 28084, 8888, cli_box.ASSISTANT_PORT_BASE} <= found and 28083 not in found
+    assert {get_config().server.port, 28081, 28082, 28084, 28085, 8888, cli_box.ASSISTANT_PORT_BASE} <= found and 28083 not in found
 
 
 ARGUMENTS = """
@@ -509,3 +512,71 @@ def test_the_chat_server_box_may_wait_on_its_own_port(tmp_path, monkeypatch):
     assert argv[argv.index("-p") + 1] == "127.0.0.1:18345:18345"
     monkeypatch.setattr(host, "shared_loopback", False)
     assert "-p" not in provider._launch("v2", ["opencode2", "serve", "--port", "18345"], tmp_path / "project", tmp_path / "config", interactive=False)[0]
+
+
+def test_dev_ports_never_include_a_port_aonexis_uses(tmp_path, monkeypatch):
+    """目的: 利用者が AONEXIS に決めた番号が、箱へ割り当てる範囲（20000 番台）にあっても、箱へ渡さない。持ち主の無くなった組は戻る。
+    根拠: 2026-12-23 の評価。本体が止まっている間に、箱が 20005 を取れた。見守りごと落ちた箱の組は、ずっと戻らなかった。
+    対象: file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。"""
+    store = mac_supervisor.Store(tmp_path / "s")
+    store.directory.mkdir(exist_ok=True)
+    monkeypatch.setattr(mac_tool, "DEV_PORTS", range(20000, 20020))
+    monkeypatch.setattr(mac_tool.seatbelt, "members", lambda *_a: [])
+    (store.directory / mac_tool.OWN_PORTS).write_text("20005\n")
+    assert 20005 in mac_tool._closed_ports(store, [])
+    assert mac_tool._dev_ports(store, "one") == list(range(20010, 20020))
+    assert mac_tool._dev_ports(store, "two") == []
+    claim = store.directory / "dev-20010"
+    os.utime(claim, (1, 1))
+    store.write("one", {"name": "one", "kind": "box", "active": True, "supervisor": [2**22, 1.0]})        # 見守りは落ちている
+    assert mac_tool._dev_ports(store, "two")[0] == 20010
+    os.utime(claim, (1, 1))
+    store.write("two", {"kind": "pod"})
+    assert mac_tool._dev_ports(store, "three") == []
+    mac_tool._give_back(store, [20010])
+    assert mac_tool._dev_ports(store, "three")[0] == 20010
+
+
+@mac_only
+def test_a_box_without_internet_receives_no_udp(box, places, tmp_path):
+    """目的: 外へ出ない箱は、番号を選んでも・替え続けても、UDP を受け取れない。TCP の開発サーバーへは箱の中からつながる。
+    根拠: 2026-12-23 の評価。見張りは「同じ番号が 2 回続けて見えた」ものだけを止めるので、49152 以上の番号や、替え続ける待ち方には届き続けた。
+    対象: file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。"""
+    work, _outside = places
+    port = 50123
+    code = f"""
+import os, socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("0.0.0.0", {port})); s.settimeout(2)
+try: print("udp", s.recvfrom(9))
+except OSError as e: print("udp", e.errno)
+w = socket.create_server(("127.0.0.1", int(os.environ["PORT"])))
+c = socket.create_connection(w.getsockname(), 3); c.send(b"x"); print("tcp", w.accept()[0].recv(1))
+"""
+    stop = threading.Event()
+
+    def send():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            while not stop.wait(0.05):
+                sender.sendto(b"x", ("127.0.0.1", port))
+
+    thread = threading.Thread(target=send)
+    thread.start()
+    try:
+        done = box("podman", "run", "--rm", "--network", "none", "-v", f"{work}:{work}:rw", "-w", str(work), "--rootfs", "/x", sys.executable, "-c", code)
+    finally:
+        stop.set()
+        thread.join()
+    assert done.stdout.splitlines() == ["udp 1", "tcp b'x'"], done.stderr
+    assert not list((tmp_path / "state").glob("dev-*"))
+
+
+@mac_only
+def test_a_pod_made_before_the_update_still_takes_boxes(box, tmp_path):
+    """更新の前に作った pod の状態には listen が無い。箱を足しても落ちない。"""
+    assert box("podman", "pod", "create", "--name", "p", "--network", "pasta:-o,127.0.0.1").returncode == 0
+    path = next(p for p in (tmp_path / "state").glob("*.json") if json.loads(p.read_text()).get("kind") == "pod")
+    state = json.loads(path.read_text())
+    state.pop("listen")
+    path.write_text(json.dumps(state))
+    assert box("podman", "run", "--rm", "--pod", "p", "--rootfs", "/x", "/bin/echo", "ran").stdout == "ran\n"

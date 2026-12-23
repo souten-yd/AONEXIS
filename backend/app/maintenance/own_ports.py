@@ -14,6 +14,7 @@ def _local_port(url: str) -> int:
 
 
 def own_ports() -> set[int]:
+    from app.addons import registry
     from app.config import get_config
     from app.database import engine
     from app.integrations.opencode import chat_server, provider
@@ -29,6 +30,7 @@ def own_ports() -> set[int]:
     ports = {config.server.port, int(os.environ.get("CONTROL_DECK_PORT") or 0), model_share.load().port, node_pair.PAIR_PORT, hub_discovery.HUB_PORT,
              guacd.GUACD_DEFAULT_PORT, devices.ADB_PORT, _local_port(searxng.DEFAULT_URL), _local_port(provider.get_settings()["base_url"])}
     ports |= local_llm.endpoint_ports() | {_local_port(str(node.get("base_url") or "")) for node in nodes.list_nodes()}
+    ports |= {_local_port(manifest.runtime.base_url) for manifest, _ in registry.manifests()}        # add-on へは鍵を付けて送る
     ports |= _registered_apps(engine, ManagedApplication)
     for base, span in ((sandbox.MIRROR_PORT_BASE, sandbox.MIRROR_PORT_SPAN), (sandbox.GATEWAY_PORT_BASE, sandbox.GATEWAY_PORT_SPAN),
                        (sandbox.SERVE_PORT_BASE, sandbox.SERVE_PORT_SPAN), (chat_server.PORT_BASE, chat_server.PORT_SPAN),
