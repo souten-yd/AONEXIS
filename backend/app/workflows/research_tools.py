@@ -623,6 +623,9 @@ class SearchEngineError(RuntimeError):
     """検索エンジン（SearXNG・DuckDuckGo）の取得の失敗。文は利用者に見せてよい（キーを含まない）。"""
 
 
+SWITCHED = "DuckDuckGo"      # SearXNG の代わりに探した結果の source（出典の横に出る）
+
+
 def _unwrap_ddg(href: str) -> str:
     """DuckDuckGo のリダイレクト（/l/?uddg=...）を実 URL へ戻す。"""
     from urllib.parse import parse_qs, unquote
@@ -645,6 +648,8 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
                        headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
     except (httpx.HTTPError, egress.EgressRejected) as e:
         raise SearchEngineError(f"検索取得失敗: {e}")
+    if r.status_code == 202:         # ロボットかを確かめる画面。結果 0 件と取り違えない
+        raise SearchEngineError("DuckDuckGo に検索を断られました（ロボット確認）。時間をおいて試してください")
     soup = BeautifulSoup(r.text, "html.parser")
     for res in soup.select(".result")[:limit]:
         a = res.select_one("a.result__a")
@@ -656,11 +661,26 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
     return results
 
 
+async def _without_searxng() -> bool:
+    """SearXNG を導入していないので DuckDuckGo で探してよいか。検索の語の送り先が変わるので、確かめられないときは失敗にする。"""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.platforms import host
+    from app.workflows import searxng
+
+    if not host.search_without_searxng:
+        return False
+    try:
+        return not await asyncio.to_thread(searxng.registered)
+    except SQLAlchemyError as e:
+        raise SearchEngineError(f"SearXNG の登録を確かめられません: {type(e).__name__}") from e
+
+
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
                         time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
-    SearXNG を導入していない機械（Mac の既定）では、接続先の指定が無い文字の検索だけ duckduckgo で続ける（導入してあるのに失敗したときは替えない）。
+    SearXNG を導入していない Mac では、接続先もエンジンも指定していない文字の検索だけ duckduckgo で続け、結果の source にその名前を書く。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
     import httpx
@@ -689,10 +709,12 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                                          follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
-            if searxng_url or categories == "images" or await searxng.registered():
+            if searxng_url or engines or categories == "images" or not await _without_searxng():
                 raise SearchEngineError(f"SearXNG 取得失敗: {e}")
-            # duckduckgo の HTML は 1 ページ目だけ使う
-            return [] if pageno > 1 else await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
+            if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
+                return []
+            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
+            return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:

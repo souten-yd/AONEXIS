@@ -57,13 +57,14 @@ class HostPlatform:
     # ---- AI（モデルの載る量・ナレッジの保存先） ----
     node_kind = "linux"              # 機械の一覧に出すこの機械の種類（linux か mac）
     unified_memory = False           # GPU が RAM を分け合って使うか
+    search_without_searxng = False   # SearXNG を導入していないとき、検索の語を DuckDuckGo へ送ってよいか
 
     def gpu_memory_limit(self) -> int | None:
         """GPU が使える量（バイト）を OS から決められるとき、その値。GPU ごとに調べる OS では None。"""
         return None
 
-    def mounts(self) -> list[tuple[str, str, str]] | None:
-        """(場所, ファイルシステムの種別, 元) の一覧。/proc/self/mountinfo で読む OS では None。"""
+    def mount_of(self, path: Path) -> tuple[str, str, str] | None:
+        """path が実際に載っているディスクの (場所, ファイルシステムの種別, 元)。/proc/self/mountinfo で読む OS では None。"""
         return None
 
     def wav_argv(self, source: Path, target: Path, rate: int) -> list[str] | None:
@@ -120,10 +121,11 @@ class HostPlatform:
         return None
 
     def login_service(self, name: str) -> dict[str, Any]:
-        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart}。
+        """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart, unknown}。
 
-        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。"""
-        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False}
+        operable は、今すぐの起動と停止の両方ができるか（片方だけできる環境で止めると、戻せなくなる）。
+        unknown は、登録はあるのに、動いているかを読めなかったとき True（running は False のまま）。"""
+        return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False, "unknown": False}
 
     def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
         """今すぐ起動・停止する（次のログインで起動するかは変えない）。(成否, 理由)。"""

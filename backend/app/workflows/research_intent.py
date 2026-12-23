@@ -299,6 +299,7 @@ class Evidence:
     text: str
     status: str
     date: str
+    source: str = "web"
 
 
 @dataclass
@@ -317,7 +318,7 @@ class Investigation:
         for e in self.evidence:
             if e.url not in seen:
                 seen.add(e.url)
-                out.append({"title": e.title, "url": e.url, "snippet": e.text[:1500], "source": "web", "kind": "page"})
+                out.append({"title": e.title, "url": e.url, "snippet": e.text[:1500], "source": e.source, "kind": "page"})
         return out
 
 
@@ -431,7 +432,8 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
                 r, page = j["result"], j["page"]
                 text = page["text"] if page else str(r.get("snippet") or "")
                 inv.evidence.append(Evidence(i, (page or {}).get("title") or r.get("title", ""), (page or {}).get("url") or r["url"],
-                                             text, j["status"], j["date"]))
+                                             text, j["status"], j["date"],
+                                             rt.SWITCHED if r.get("source") == rt.SWITCHED else "web"))
         if n >= rounds:
             break
         say("evaluate", "観点ごとに根拠が足りているかを確かめています")

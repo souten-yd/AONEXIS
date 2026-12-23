@@ -128,6 +128,9 @@ if sys.platform == "darwin":
         return _macos_run(*argv, timeout=timeout)
 
     _macos._run = _refuse_power
+    # PDF と OCR の試験は同梱の道具で流す（本番の PATH と同じく最後に足す）。Homebrew は足さない（隔離していない tmux が見えてしまう）
+    os.environ["PATH"] += os.pathsep + _macos.MacPlatform.tool_dirs[-1]
+    os.environ["AONEXIS_PYTHON"] = sys.executable
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 

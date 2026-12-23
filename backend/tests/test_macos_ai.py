@@ -1,14 +1,15 @@
 """Mac の AI Assistant・ナレッジ・音声・スキルが、Linux の道具が無くても動くこと（Linux の動きは変えないこと）。
 
 目的:
-(1) SearXNG を入れていない機械で、Web の検索が 0 件にならないこと。入れてある機械では今までどおり失敗を出すこと
+(1) SearXNG を入れていない Mac で、Web の検索が 0 件にならないこと。Linux と、入れてある Mac では、検索の語を別の会社へ送らず失敗を出すこと
 (2) この Mac の Splash だけがあるとき、外へ出さない決まりの処理（特許・ナレッジ・スキルの検査）が使えること
 (3) ナレッジの保存先の守り（通信先のディスクに DB を置かない・動いている間に DB を移さない）が Mac でも効くこと
 (4) ffmpeg が無くても、音声を認識の形へ変えられること
-(5) 機械の種類・モデルが載るかの判断が Mac の作りに合うこと
+(5) 翻訳キューで Splash を選べること
+(6) 機械の種類・モデルが載るかの判断が Mac の作りに合うこと
 根拠: 2026-12-23 の Mac の機能検証（利用者「結構な機能が動かない」）。どれも画面では使えるように見えて、失敗か空の結果になっていた。
 対象: feature:chat, feature:knowledge, feature:models, file:backend/app/workflows/research_tools.py, file:backend/app/models_mgmt/ai_gateway.py,
-  file:backend/app/addon_runtime/ai.py, file:backend/app/knowledge/storage.py, file:backend/app/knowledge/storage_cli.py,
+  file:backend/app/workflows/searxng.py, file:backend/app/knowledge/doc_translate.py, file:backend/app/addon_runtime/ai.py, file:backend/app/knowledge/storage.py, file:backend/app/knowledge/storage_cli.py,
   file:backend/app/companion/talk.py, file:backend/app/workflows/asr.py, file:backend/app/models_mgmt/model_fit.py, file:backend/app/skills/scan/llm.py
 評価: OS の口（platforms）と通信を差し替えて、Mac の道と Linux の道の両方を見る。音の変換だけは Mac で本物を動かす。
 """
@@ -33,23 +34,27 @@ DUCK = '<div class="result"><a class="result__a" href="https://example.com/a">�
 
 @pytest.fixture()
 def web(monkeypatch):
-    """SearXNG へはつながらず、DuckDuckGo は 1 件返す通信。registered で導入の有無を切り替える。"""
+    """SearXNG へはつながらず、DuckDuckGo は 1 件返す通信の Mac。registered で導入の有無を切り替える。"""
+    from app import platforms
     from app.workflows import research_tools, searxng
 
-    state = SimpleNamespace(registered=False, asked=[])
+    state = SimpleNamespace(registered=False, asked=[], status=200)
 
     async def get(url, *, params=None, accept="", headers=None):
         state.asked.append((url, dict(params or {})))
         if "duckduckgo" not in url:
             raise httpx.ConnectError("refused")
-        return httpx.Response(200, text=DUCK, request=httpx.Request("GET", url))
+        return httpx.Response(state.status, text=DUCK if state.status == 200 else "<form>anomaly</form>", request=httpx.Request("GET", url))
 
-    async def registered():
+    def registered():
+        if isinstance(state.registered, Exception):
+            raise state.registered
         return state.registered
 
     async def ensure_running(base):
         return None
 
+    monkeypatch.setattr(platforms, "host", MacPlatform())
     monkeypatch.setattr(research_tools, "_get", get)
     monkeypatch.setattr(searxng, "registered", registered)
     monkeypatch.setattr(searxng, "ensure_running", ensure_running)
@@ -60,21 +65,112 @@ def test_web_search_works_without_searxng(web):
     """目的: 既定の検索（SearXNG）のままでも結果が出ること。根拠: Mac では 0 件のまま回答していた。対象: engine_search。評価: 1 件返り、2 ページ目は同じ結果を繰り返さない。"""
     from app.workflows import research_tools
 
-    assert [r["url"] for r in asyncio.run(research_tools.engine_search("searxng", "q", 5))] == ["https://example.com/a"]
+    found = asyncio.run(research_tools.engine_search("searxng", "q", 5))
+    assert [(r["url"], r["source"]) for r in found] == [("https://example.com/a", "DuckDuckGo")]
     assert asyncio.run(research_tools.engine_search("searxng", "q", 5, pageno=2)) == []
 
 
-@pytest.mark.parametrize("case", ["registered", "own-url", "images"])
-def test_a_real_searxng_failure_is_still_reported(web, case):
-    """目的: 入れてある SearXNG の故障・指定した接続先・画像の検索を、黙って別のエンジンに替えないこと。根拠: 本番の Linux は SearXNG を使い、故障は診断に出す。
-    対象: engine_search。評価: どれも今までと同じ失敗になり、DuckDuckGo へ聞かない。"""
+@pytest.mark.parametrize("case", ["linux", "registered", "db-error", "own-url", "engines", "images"])
+def test_a_real_searxng_failure_is_still_reported(web, monkeypatch, case):
+    """目的: Linux・入れてある SearXNG の故障・登録を確かめられないとき・接続先やエンジンの指定・画像の検索で、検索の語を黙って別の会社へ送らないこと。
+    根拠: 本番の Linux は自分の SearXNG だけを使う。未登録や停止のとき、今までは失敗だった検索の語が DuckDuckGo へ出ていた。
+    対象: engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。"""
+    from sqlalchemy.exc import OperationalError
+
+    from app import platforms
     from app.workflows import research_tools
 
-    web.registered = case == "registered"
-    kwargs = {"own-url": {"searxng_url": "http://127.0.0.1:9"}, "images": {"categories": "images"}}.get(case, {})
+    if case == "linux":
+        monkeypatch.setattr(platforms, "host", LinuxPlatform())
+    web.registered = {"registered": True, "db-error": OperationalError("select", {}, Exception("locked"))}.get(case, False)
+    kwargs = {"own-url": {"searxng_url": "http://127.0.0.1:9"}, "engines": {"engines": "github"}, "images": {"categories": "images"}}.get(case, {})
     with pytest.raises(research_tools.SearchEngineError):
         asyncio.run(research_tools.engine_search("searxng", "q", 5, **kwargs))
     assert not any("duckduckgo" in url for url, _ in web.asked)
+
+
+def test_searxng_without_a_port_still_counts_as_installed(client):
+    """目的: port の欄が空の SearXNG も「入れてある」とみなすこと。根拠: port の有無で見ていて、登録があるのに DuckDuckGo へ替わっていた。
+    対象: searxng.registered。評価: 登録の前は False、port の無い登録の後は True。"""
+    from app.database import SessionLocal
+    from app.models import ManagedApplication
+    from app.workflows import searxng
+
+    assert searxng.registered() is False
+    with SessionLocal() as db:
+        item = ManagedApplication(name="SearXNG", application_type="shell_script", script_path="/tmp/run.sh")
+        db.add(item)
+        db.commit()
+        try:
+            assert searxng.registered() is True
+        finally:
+            db.delete(item)
+            db.commit()
+
+
+def test_a_robot_check_is_a_failure_not_an_empty_result(web):
+    """目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。根拠: ロボット確認は 202 で返り、0 件として回答していた。
+    対象: _duck_search。評価: 代わりに使ったときも、名指しで使ったときも失敗になる。"""
+    from app.workflows import research_tools
+
+    web.status = 202
+    for engine in ("searxng", "duckduckgo"):
+        with pytest.raises(research_tools.SearchEngineError):
+            asyncio.run(research_tools.engine_search(engine, "q", 5))
+
+
+def test_the_switch_is_visible_beside_the_source(web):
+    """目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
+    対象: run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。"""
+    from app.workflows import research_intent, research_tools
+
+    registered = []
+
+    async def register(raw):
+        registered.extend(raw)
+        return [{**item, "reference_id": "R1"} for item in raw]
+
+    asyncio.run(research_tools.run_search_tool({"name": "web_search", "arguments": '{"query": "調べ物"}'}, max_chars=2000, register=register,
+                                               searx=research_tools.searx_for({}, "", "")))
+    assert [item["source"] for item in registered] == ["DuckDuckGo"]
+    results = [{"title": "a", "url": "https://example.com/a", "snippet": "調べ物", "source": "DuckDuckGo"},
+               {"title": "b", "url": "https://example.com/b", "snippet": "調べ物", "source": "Reddit"}]
+
+    async def searx(query, limit, time_range, pageno):
+        return results
+
+    async def read(url, *args, **kwargs):
+        return {"title": url, "url": url, "text": "調べ物の本文", "date": ""}
+
+    async def ranker(query, texts, keep):
+        return [1.0] * len(texts)
+
+    intent = research_intent.Intent(goal="調べ物", aspects=[research_intent.Aspect("調べ物", ["調べ物"])], simple=True)
+    found = asyncio.run(research_intent.investigate(intent, searx=searx, base_url="", model="", rounds=1, read=read, ranker=ranker, llm=None))
+    assert {s["url"][-1]: s["source"] for s in found.sources()} == {"a": "DuckDuckGo", "b": "web"}
+
+
+def test_translation_queue_can_use_the_splash_of_this_mac(monkeypatch):
+    """目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
+    対象: doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。"""
+    from app.knowledge import doc_translate
+    from app.models_mgmt import ai_gateway, gateway, local_llm, nodes
+
+    monkeypatch.setattr(ai_gateway, "_upstream", lambda: "")
+    monkeypatch.setattr(local_llm, "find", lambda model: None)
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [])
+    monkeypatch.setattr(nodes, "hand_serves", lambda model: model == "mine")
+    target = asyncio.run(doc_translate.target_for("mine"))
+    assert (target.base_url, target.model, target.gateway_managed) == (gateway.base_url(), "mine", True)
+    with pytest.raises(doc_translate.DocTranslateError):
+        asyncio.run(doc_translate.target_for("outside"))
+
+    def refuse(target):
+        raise ai_gateway.AITargetUnavailable("x")
+
+    monkeypatch.setattr(ai_gateway, "require_local_target", refuse)
+    with pytest.raises(doc_translate.DocTranslateError):
+        asyncio.run(doc_translate.target_for("mine"))
 
 
 def test_local_only_work_can_use_the_splash_of_this_mac(monkeypatch):
@@ -109,17 +205,37 @@ def test_skill_reader_uses_a_loaded_splash(monkeypatch):
 
 def test_network_disks_are_recognised_on_a_mac(monkeypatch, tmp_path):
     """目的: SQLite を通信先のディスク（SMB など）に置かせない守りが Mac でも効くこと。根拠: /proc が無く、種別がいつも空だった。
-    対象: storage.filesystem。評価: 一番深いマウントの種別を返し、名前の前が同じだけの別の場所と取り違えない。"""
+    場所の名前の比較では、大文字小文字だけ違う書き方（/volumes/nas）が通信先と分からなかった。
+    対象: storage.filesystem・mount_of。評価: OS の答え（書き方によらない）をそのまま使い、まだ無い場所は親で聞く。FUSE も通信先とみなす。"""
     from app.knowledge import storage
 
-    root = str(tmp_path.resolve())
-    (tmp_path / "nas" / "deck").mkdir(parents=True)
-    (tmp_path / "nas2").mkdir()
-    mounts = [("/", "apfs", "/dev/disk3"), (f"{root}/nas", "smbfs", "//nas/share")]
-    monkeypatch.setattr(storage, "host", SimpleNamespace(mounts=lambda: mounts))
-    assert storage.filesystem(tmp_path / "nas" / "deck" / "new") == {"mount": f"{root}/nas", "fstype": "smbfs", "network": True, "source": "//nas/share"}
-    assert storage.filesystem(tmp_path / "nas2")["network"] is False
-    assert LinuxPlatform().mounts() is None and HostPlatform().mounts() is None       # Linux は今までどおり mountinfo を読む
+    (tmp_path / "NAS").mkdir()
+    asked = []
+
+    def mount_of(path, kind="smbfs"):
+        asked.append(path)
+        return "/Volumes/nas", kind, "//nas/share"
+
+    monkeypatch.setattr(storage, "host", SimpleNamespace(mount_of=mount_of))
+    assert storage.filesystem(tmp_path / "NAS" / "new" / "deck") == {"mount": "/Volumes/nas", "fstype": "smbfs", "network": True, "source": "//nas/share"}
+    assert asked == [tmp_path / "NAS"]
+    for kind, network in (("macfuse", True), ("osxfuse", True), ("apfs", False)):
+        monkeypatch.setattr(storage, "host", SimpleNamespace(mount_of=lambda path, kind=kind: mount_of(path, kind)))
+        assert storage.filesystem(tmp_path)["network"] is network
+    assert LinuxPlatform().mount_of(tmp_path) is None and HostPlatform().mount_of(tmp_path) is None       # Linux は今までどおり mountinfo を読む
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="statfs の形は OS で違う")
+def test_the_real_mount_does_not_depend_on_the_spelling(tmp_path):
+    """目的: 場所の書き方が違っても、同じディスクと答えること。根拠: Mac のディスクは大文字小文字を区別しない。
+    対象: MacPlatform.mount_of。評価: 本物の一時フォルダで、大文字にした書き方・リンク越しでも同じ答え。無い場所は None。"""
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "disk")
+    found = MacPlatform().mount_of(tmp_path / "disk")
+    assert found and found[0].startswith("/") and found[1] and Path(found[0]).stat().st_dev == tmp_path.stat().st_dev
+    assert MacPlatform().mount_of(tmp_path / "link") == found and MacPlatform().mount_of(tmp_path / "none") is None
+    if (tmp_path / "DISK").exists():
+        assert MacPlatform().mount_of(tmp_path / "DISK") == found
 
 
 def test_moving_the_database_is_refused_while_the_app_runs(monkeypatch):
@@ -127,9 +243,10 @@ def test_moving_the_database_is_refused_while_the_app_runs(monkeypatch):
     対象: storage_cli._service_active。評価: Mac は常駐の状態、常駐の口が無い OS は systemctl の答え。"""
     from app.knowledge import storage_cli
 
-    for running in (True, False):
-        monkeypatch.setattr(storage_cli, "host", SimpleNamespace(has_login_services=True, login_service=lambda name, r=running: {"running": r and name == "web"}))
-        assert storage_cli._service_active() is running            # noqa: SLF001
+    for running, unknown in ((True, False), (False, False), (False, True)):
+        monkeypatch.setattr(storage_cli, "host", SimpleNamespace(has_login_services=True, login_service=lambda name, r=running, u=unknown: {
+            "running": r and name == "web", "unknown": u}))
+        assert storage_cli._service_active() is (running or unknown)            # noqa: SLF001
     monkeypatch.setattr(storage_cli, "host", SimpleNamespace(has_login_services=False))
     asked = []
     monkeypatch.setattr(storage_cli.subprocess, "run", lambda argv, **k: asked.append(argv) or SimpleNamespace(stdout="active\n"))
@@ -137,9 +254,23 @@ def test_moving_the_database_is_refused_while_the_app_runs(monkeypatch):
     assert asked == [["systemctl", "--user", "is-active", "control-deck-web.service"]]
 
 
+def test_an_unreadable_service_is_not_called_stopped(monkeypatch, tmp_path):
+    """目的: launchctl が答えないとき、「止まっている」と言い切らないこと。根拠: 動いている本体の DB を移すと壊れる。
+    対象: MacPlatform.login_service。評価: 登録が無い（113）は止まっている、それ以外の失敗は分からない。"""
+    from app.platforms import macos
+
+    plist = tmp_path / "com.controldeck.web.plist"
+    plist.write_text("x")
+    monkeypatch.setattr(macos, "_agent", lambda name: ("gui/1", "com.controldeck.web", plist))
+    for code, unknown in ((113, False), (-1, True), (1, True)):
+        monkeypatch.setattr(macos, "_run", lambda *argv, code=code, **k: (code, ""))
+        state = MacPlatform().login_service("web")
+        assert (state["installed"], state["running"], state["unknown"]) == (True, False, unknown)
+
+
 def test_model_fit_counts_shared_memory_once(monkeypatch):
     """目的: GPU と RAM が同じメモリの Mac で、同じ量を 2 回数えて「載る」と言わないこと。根拠: Mac の目録は全部「不明」だった。
-    対象: judge_by_size・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。"""
+    対象: judge_by_size・judge_by_total・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。"""
     from app.models_mgmt import model_fit
 
     gib = 1024 ** 3
@@ -150,8 +281,10 @@ def test_model_fit_counts_shared_memory_once(monkeypatch):
     assert 21 < limit < 22 and LinuxPlatform().gpu_memory_limit() is None
     monkeypatch.setattr(model_fit, "host", mac)
     assert model_fit.judge_by_size(17, 32, limit)["fit"] == "fits" and model_fit.judge_by_size(35, 32, limit)["fit"] == "no"
+    assert model_fit.judge_by_total(30, 32, limit)["fit"] == "fits" and model_fit.judge_by_total(40, 32, limit)["fit"] == "no"
     monkeypatch.setattr(model_fit, "host", LinuxPlatform())
     assert model_fit.judge_by_size(35, 32, limit)["fit"] == "slow"          # GPU と RAM が別の機械
+    assert model_fit.judge_by_total(40, 32, limit)["fit"] == "fits"
 
 
 def test_this_machine_is_listed_with_its_own_kind():

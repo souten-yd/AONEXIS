@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from app.models_mgmt import maya_s, runtime_catalog as rc
+from app.models_mgmt import maya_s, model_fit, runtime_catalog as rc
+from app.platforms.linux import LinuxPlatform
 
 FIX = Path(__file__).parent / "fixtures"
 RAM, VRAM = 91.8, 31.9
@@ -64,11 +65,12 @@ def test_maya_row_shape_comes_from_probe(maya):
     assert api["checked"] is None
 
 
-def test_maya_fit_boundary_is_capacity_minus_headroom(maya):
+def test_maya_fit_boundary_is_capacity_minus_headroom(maya, monkeypatch):
     """目的: 「載る」の境界が RAM＋VRAM−8GB（以下が載る・超えると遅い）であること。
 
     根拠: Maya は使うエキスパートを GPU と RAM に置き、足りない分を SSD から読む（超えても動くが遅い）。
     """
+    monkeypatch.setattr(model_fit, "host", LinuxPlatform())       # GPU と RAM が別の機械
     cap = 60.0 + 30.0 - rc.MAYA_HEADROOM_GB
     rows = _entries(maya, [_quant(setup_id="a", memory_gb=cap), _quant(setup_id="b", memory_gb=cap + 1),
                            _quant(setup_id="c", memory_gb=None)])

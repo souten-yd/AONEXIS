@@ -30,7 +30,8 @@ def _print(obj) -> None:
 
 def _service_active() -> bool:
     if host.has_login_services:
-        return bool(host.login_service("web").get("running"))
+        state = host.login_service("web")
+        return bool(state["running"] or state["unknown"])      # 読めないときに DB を移すと壊れるので、動いているとみなす
     try:
         result = subprocess.run(["systemctl", "--user", "is-active", "control-deck-web.service"],
                                 capture_output=True, text=True, timeout=10, check=False)

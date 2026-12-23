@@ -16,6 +16,7 @@ import pytest
 from app.models_mgmt import llm_adapters, local_llm, model_fit
 from app.models_mgmt import runtime_catalog as rc
 from app.models_mgmt.resource_provider import LocalLlmCapacityProvider
+from app.platforms.linux import LinuxPlatform
 from app.resources.broker import ResourceBroker
 from app.resources.devices import fake_devices
 from app.resources.probes import ProviderRegistry
@@ -180,7 +181,8 @@ def test_fallback_table_is_used_only_when_runtime_rows_are_unreadable(monkeypatc
     assert "qwen/q2_0" in entries and entries["qwen/q2_0"].fit_basis in ("estimate", "unknown")
 
 
-def test_judgment_split_ram_and_vram():
+def test_judgment_split_ram_and_vram(monkeypatch):
+    monkeypatch.setattr(model_fit, "host", LinuxPlatform())       # GPU と RAM が別の機械での分け方（Mac は test_macos_ai）
     assert model_fit.judge_by_size(None, 90, 32)["basis"] == "unknown"
     split = model_fit.judge_by_size(30.8, 90, 31.9)           # 30.8 × 1.15 = 35.4 → VRAM 31.9 + RAM 3.5
     assert split["fit"] == "slow" and split["need_vram_gib"] == 31.9 and split["need_ram_gib"] == 3.5

@@ -47,6 +47,13 @@ def _isolated() -> bool:
     return check(os.getpid(), None, 0) != 0
 
 
+class _Statfs(ctypes.Structure):
+    """sys/mount.h の struct statfs。"""
+
+    _fields_ = [("head", ctypes.c_uint32 * 2), ("counts", ctypes.c_uint64 * 5), ("fsid", ctypes.c_int32 * 2), ("numbers", ctypes.c_uint32 * 4),
+                ("kind", ctypes.c_char * 16), ("mount", ctypes.c_char * 1024), ("source", ctypes.c_char * 1024), ("rest", ctypes.c_uint32 * 8)]
+
+
 def _agent(name: str) -> tuple[str, str, Path]:
     """(利用者の領域, 登録の名前, 設定ファイル)。"""
     if not _NAME.fullmatch(name):
@@ -109,6 +116,7 @@ class MacPlatform(HostPlatform):
 
     node_kind = "mac"
     unified_memory = True
+    search_without_searxng = True    # 既定では SearXNG が入っていない
 
     def gpu_memory_limit(self) -> int | None:
         """Metal が 1 つのアプリに勧める上限（recommendedMaxWorkingSetSize）の目安。36GB 以下は RAM の 2/3、それより大きい機械は 3/4。"""
@@ -117,13 +125,13 @@ class MacPlatform(HostPlatform):
             return None
         return memory.total * 2 // 3 if memory.total <= 36 * 1024 ** 3 else memory.total * 3 // 4
 
-    def mounts(self) -> list[tuple[str, str, str]] | None:
-        import psutil
-
-        try:
-            return [(item.mountpoint, item.fstype, item.device) for item in psutil.disk_partitions(all=True)]      # 応答の無い接続先を待たない
-        except OSError:
-            return []
+    def mount_of(self, path: Path) -> tuple[str, str, str] | None:
+        found = _Statfs()
+        libc = ctypes.CDLL(None, use_errno=True)
+        call = getattr(libc, "statfs$INODE64", None) or libc.statfs          # Intel では、今の形で答えるのは $INODE64 の方だけ
+        if call(os.fsencode(path), ctypes.byref(found)) != 0:
+            return None
+        return os.fsdecode(found.mount), os.fsdecode(found.kind), os.fsdecode(found.source)
 
     def wav_argv(self, source: Path, target: Path, rate: int) -> list[str] | None:
         return ["/usr/bin/afconvert", "-f", "WAVE", "-d", f"LEI16@{rate}", "-c", "1", str(source), str(target)]       # WebM は読めない（画面が WAV にして送る）
@@ -248,7 +256,7 @@ class MacPlatform(HostPlatform):
         pid = re.search(r"^\tpid = (\d+)", out, re.MULTILINE) if code == 0 else None
         _, disabled = _run("/bin/launchctl", "print-disabled", domain)
         return {"installed": True, "operable": not _isolated(), "running": pid is not None, "pid": int(pid.group(1)) if pid else None,
-                "autostart": f'"{label}" => disabled' not in disabled}
+                "autostart": f'"{label}" => disabled' not in disabled, "unknown": code not in (0, launchd_web.NOT_FOUND)}
 
     def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
         domain, label, plist = _agent(name)
