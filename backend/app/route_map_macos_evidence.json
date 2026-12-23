@@ -3,8 +3,8 @@
   "asst-opencode-serve": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ）",
+   "level": "ran",
    "problems": []
   },
   "asst-run-inline": {
@@ -18,19 +18,23 @@
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "proxy を Unix ソケットで起こし、許可リストの外・IP 直指定・443 以外を 403 で断って記録した。箱が無いので、箱の中からの道は動かしていない",
+     "how": "proxy を Unix ソケットで起こし、許可リストの外・IP 直指定・443 以外を 403 で断って記録した。箱の中からの道は、担い手の確認（workers）で動かす",
+     "ok": true
+    },
+    {
+     "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
      "ok": true
     }
    ],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "",
+   "level": "",
    "problems": []
   },
   "box-relay-cli": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "companion-apps-github": {
@@ -57,7 +61,31 @@
    "level": "",
    "problems": []
   },
+  "ext-android-sdk": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
+   "problems": []
+  },
   "ext-app-health": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "ok": true
+    }
+   ],
+   "how": "管理者が許した命令は書けない場所で動いて成否が出て、書こうとした命令は失敗、長い命令は時間切れで止まった。URL の確認は 200 で合格",
+   "level": "ran",
+   "problems": []
+  },
+  "ext-assistant-reply-images": {
    "date": "2026-12-23",
    "guards": [
     {
@@ -69,11 +97,11 @@
    "level": "",
    "problems": []
   },
-  "ext-assistant-reply-images": {
+  "ext-box-playwright": {
    "date": "2026-12-23",
    "guards": [
     {
-     "how": "ループバック・LAN・メタデータ・数値や IPv6 の書き方の宛先と、固定ホストの外を、つなぐ前に断った（内部の偽サーバーに 1 つも届かない）",
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
      "ok": true
     }
    ],
@@ -295,6 +323,13 @@
    "level": "ran",
    "problems": []
   },
+  "mcp-lab": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "1 ファイルの実行でログと終わりが返り、プロジェクトの中へは書けて、秘密・~/.ssh・外への書き込みは断られた。Web の実行は preview が開き、止めると開かなくなった",
+   "level": "ran",
+   "problems": []
+  },
   "mcp-ops": {
    "date": "2026-12-23",
    "guards": [
@@ -326,6 +361,18 @@
    "guards": [],
    "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
    "level": "ran",
+   "problems": []
+  },
+  "mcp-ui-check": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
    "problems": []
   },
   "model-share-http": {
@@ -382,8 +429,8 @@
   "nx-automation-inject": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "定型の命令を実行しても、対象の Terminal に届きません",
-   "level": "failed",
+   "how": "定型の命令を登録して実行し、対象の Terminal に届くことを見た。3 秒後の予約も時刻どおりに走り、出力が読めた",
+   "level": "ran",
    "problems": []
   },
   "nx-claude-usage": {
@@ -450,8 +497,8 @@
   "nx-team-box": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "nx-team-box-inputs": {
@@ -462,15 +509,15 @@
      "ok": true
     }
    ],
-   "how": "",
-   "level": "",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "nx-team-box-outputs": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "nx-team-checks": {
@@ -487,53 +534,86 @@
    "level": "ran",
    "problems": []
   },
+  "nx-team-leader-mcp": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-leader-research-knowledge": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
+  "nx-team-leader-run": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった",
+   "level": "ran",
+   "problems": []
+  },
   "nx-team-run": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
-  "sbx-android-sdk": {
+  "nx-team-worker-mcp": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "sbx-assistant-pod": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ）",
+   "level": "ran",
    "problems": []
   },
-  "sbx-box-playwright": {
+  "sbx-lean-check": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Lean を箱で動かして照合が通った。箱からは秘密・AONEXIS の口・作業フォルダの外への書き込みが断られた。本物の Lean は動かしていない",
+   "level": "ran",
    "problems": []
   },
   "sbx-lifecycle": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
    "problems": []
   },
   "sbx-relay-llm": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
    "problems": []
   },
   "sbx-relay-mcp": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継のモデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない",
+   "level": "ran",
+   "problems": []
+  },
+  "sbx-usb-devices": {
+   "date": "2026-12-23",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
    "problems": []
   },
   "search-unified": {
@@ -593,15 +673,15 @@
   "skills-deep-check": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude と Codex を、精密検査と同じ箱（読むだけ・道具なし・外へは許可リストだけ）で起こし、返事を受け取った。公開のスキルを取って判定までは動かしていない",
+   "level": "ran",
    "problems": []
   },
   "skills-deliver-box": {
    "date": "2026-12-23",
    "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "how": "偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した",
+   "level": "ran",
    "problems": []
   },
   "skills-fetch": {
@@ -630,9 +710,14 @@
   },
   "skills-scan-box": {
    "date": "2026-12-23",
-   "guards": [],
-   "how": "箱を作れないので動かない（podman・systemd-run が無い。Mac の箱は作業中）",
-   "level": "failed",
+   "guards": [
+    {
+     "how": "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った",
+     "ok": true
+    }
+   ],
+   "how": "",
+   "level": "",
    "problems": []
   },
   "skills-source-api": {
@@ -727,8 +812,8 @@
      "ok": true
     }
    ],
-   "how": "",
-   "level": "",
+   "how": "OpenCode の実行（analyze）を箱で動かし、結果が Job に入った。秘密と、AONEXIS・LLM の直の口は断られた",
+   "level": "ran",
    "problems": []
   },
   "ui-api-route-maps": {
@@ -809,12 +894,6 @@
    "passed": 14,
    "skipped": 0
   },
-  "test_android_sdk": {
-   "date": "2026-12-23",
-   "failed": [],
-   "passed": 23,
-   "skipped": 0
-  },
   "test_app_health": {
    "date": "2026-12-23",
    "failed": [],
@@ -875,12 +954,6 @@
    "passed": 9,
    "skipped": 0
   },
-  "test_box_playwright": {
-   "date": "2026-12-23",
-   "failed": [],
-   "passed": 11,
-   "skipped": 0
-  },
   "test_chat_hand_node_models": {
    "date": "2026-12-23",
    "failed": [],
@@ -910,6 +983,12 @@
    "failed": [],
    "passed": 13,
    "skipped": 0
+  },
+  "test_cli_box": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 27,
+   "skipped": 1
   },
   "test_cli_features": {
    "date": "2026-12-23",
@@ -1073,6 +1152,18 @@
    "passed": 18,
    "skipped": 0
   },
+  "test_dev_sandbox": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 49,
+   "skipped": 0
+  },
+  "test_dev_workspace_adopt": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
   "test_dev_workspace_devices": {
    "date": "2026-12-23",
    "failed": [],
@@ -1085,6 +1176,12 @@
    "passed": 43,
    "skipped": 0
   },
+  "test_dev_workspaces": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 18,
+   "skipped": 0
+  },
   "test_diagnostics": {
    "date": "2026-12-23",
    "failed": [],
@@ -1095,6 +1192,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 7,
+   "skipped": 0
+  },
+  "test_egress_proxy_lifecycle": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 3,
    "skipped": 0
   },
   "test_egress_unify": {
@@ -1167,6 +1270,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 6,
+   "skipped": 0
+  },
+  "test_guard_opencode_box": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 11,
    "skipped": 0
   },
   "test_hf_download": {
@@ -1275,6 +1384,24 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 9,
+   "skipped": 0
+  },
+  "test_mac_sandbox": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 36,
+   "skipped": 0
+  },
+  "test_macos_ops": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 46,
+   "skipped": 0
+  },
+  "test_macos_self_update": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 38,
    "skipped": 0
   },
   "test_macos_service": {
@@ -1449,6 +1576,12 @@
    "passed": 20,
    "skipped": 0
   },
+  "test_opencode_chat_server": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 35,
+   "skipped": 4
+  },
   "test_opencode_child_models": {
    "date": "2026-12-23",
    "failed": [],
@@ -1525,6 +1658,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 20,
+   "skipped": 0
+  },
+  "test_project_lab": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 21,
    "skipped": 0
   },
   "test_project_lab_cast": {
@@ -1629,6 +1768,12 @@
    "passed": 19,
    "skipped": 0
   },
+  "test_sandbox_gateway": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 17,
+   "skipped": 0
+  },
   "test_security_small_holes": {
    "date": "2026-12-23",
    "failed": [],
@@ -1711,6 +1856,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 8,
+   "skipped": 0
+  },
+  "test_terminal_automation_clock": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 4,
    "skipped": 0
   },
   "test_terminal_run": {
@@ -1798,6 +1949,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 17,
+   "skipped": 0
+  },
+  "test_workspace_lab": {
+   "date": "2026-12-23",
+   "failed": [],
+   "passed": 8,
    "skipped": 0
   }
  }

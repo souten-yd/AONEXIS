@@ -59,19 +59,26 @@ class Line:
     tests: tuple[str, ...] = ()
 
 
+_TOOL = "backend/app/platforms/mac_tool.py"
+_BOX_WEAK = ("書ける場所・読めない場所・つなげる相手は、Linux と同じく OS が断る。弱いのは次の 5 つ。メモリと子の数は 0.5 秒ごとに見て、超えた後で止める。"
+             "127.0.0.1 はこの Mac と共有で、箱が待つ口はほかのアプリからも見える（AONEXIS が使う番号を箱が取ることはできない）。"
+             "0.0.0.0 などで外へ待つ箱は、見つけてから止める。同じ利用者のほかのプロセスの引数と環境変数を、箱の中から読める。ほかの箱のものも読める"
+             "（どちらも macOS に断る手段が無いので、AONEXIS の側が鍵をそこに残さない）")
+
+
 def _same(*tests: str, gap: str = "") -> Line:
     return Line("same", tests=tuple(f"test_{t}" for t in tests), gap=gap)
 
 
-def _box(how: str = "", **more) -> Line:
-    """箱（podman と systemd の隔離）が前提の線。Mac の箱は作っている途中なので、できたらここを書き直す。"""
-    return Line("wip", how or "箱の中で動かす線。Mac の箱（sandbox-exec）は作業中で、いまは動かさずに断る", guard="none",
-                guard_note=more.pop("guard_note", "隔離の守りは箱ができてから。いまは動かさないので、弱い形では流れない"), **more)
+def _box(how: str, *tests: str, guard_note: str = "", gap: str = "", owner: str = _TOOL, marker: str = "_podman_run") -> Line:
+    """箱（podman と systemd の隔離）で守る線。Mac では sandbox-exec の箱で動かす。弱い所は全部の線で同じなので、ここに 1 度だけ書く。"""
+    return Line("replaced", how, (owner,), marker, "weaker", guard_note + _BOX_WEAK,
+                tests=tuple(f"test_{t}" for t in ("mac_sandbox", *tests)), gap=gap)
 
 
 _UNITS = "backend/app/platforms/launchd_units.py"
 _MAC = "backend/app/platforms/macos.py"
-_CHROME = "Chrome を PATH からだけ探すので、/Applications の Chrome を見つけられない"
+_NO_INSTALL = {"screen": ("backend/app/features/host_support.py", "Mac では使えません"), "screen_note": "機能と拡張に「Mac では使えません」と出て、導入のボタンは出ない"}
 _LINUX_ENGINE = "エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない"
 _POLICY = "backend/app/models_mgmt/runtime_policy.py"
 _HIDDEN = "入っていないので、選ぶ所に出ない"
@@ -80,10 +87,9 @@ _USB_HIDDEN = {"screen": ("frontend/src/features/workflows/ProjectUsb.tsx", "dev
 LINES: dict[str, Line] = {
     # ---- 画面・API
     "ui-browser": _same("route_map", "security_small_holes"),
-    "ui-api-core": Line("replaced", "Apps の起動・停止は launchd（com.controldeck.unit.*）。ほかは同じ", (_UNITS,), "bootstrap", tests=("test_app_health",),
-                        guard="weaker", guard_note="拒否の場所（~/.ssh など）を文字の一致で見るので、大文字小文字を区別しない Mac では名前を変えると通る。"
-                        "~/Library/LaunchAgents と ~/Library/Keychains も拒否の場所に入っていない（ホームを許可したときだけ効く穴）",
-                        gap="Logs の journal は読めない（journalctl が無い）"),
+    "ui-api-core": Line("replaced", "Apps の起動・停止は launchd（com.controldeck.unit.*）。Files の拒否の場所は、大文字小文字と濁点の書き方をそろえて比べ、Mac の鍵束・ログイン時に動く場所・"
+                        "ブラウザやメールの中身も加える", (_UNITS,), "bootstrap", tests=("test_app_health", "test_macos_ops"),
+                        gap="Logs に systemd の journal は出ない（アプリの stdout・stderr は読める）"),
     "ui-api-route-maps": _same("route_map", "feature_map"),
     "ui-api-models": _same("runtime_catalog", "model_catalog_models", "model_fit_admission", "llama_runtime"),
     "ui-api-features": _same("features", "feature_categories", "addon_registry"),
@@ -96,9 +102,8 @@ LINES: dict[str, Line] = {
     "companion-apps-github": _same("companion_registry"),
     "companion-device-llm": _same("companion_model", "companion_assistant_path"),
     "companion-device-web": _same("companion_assistant_path"),
-    "companion-device-noesis": _same("news_noesis_view", gap="知識の地図の絵は、日本語のフォントを Linux の置き場から探すので 503 になる"),
-    "ui-api-workflows": _same("workflows", "workflow_nodes_v2", "flow_app",
-                              gap="Project Lab の実行は systemd-run が前提で、Mac では始められない"),
+    "companion-device-noesis": _same("news_noesis_view"),
+    "ui-api-workflows": _same("workflows", "workflow_nodes_v2", "flow_app"),
     "ui-api-knowledge": _same("knowledge_upload", "knowledge_documents", "knowledge_trash"),
     "asst-knowledge-tools": _same("knowledge_documents", "protection", "chat_tools"),
     "asst-memory": _same("chat_memory", "protection"),
@@ -110,9 +115,9 @@ LINES: dict[str, Line] = {
     "ui-api-news": _same("news_noesis_view", "news_images_presets"),
     "knowledge-atlas-llm": _same("atlas_queue", "atlas_worker"),
     "ui-api-translate": _same("doc_translate", "translate_queue"),
-    "ui-api-monitor": Line("replaced", "CPU・メモリ・GPU・温度は psutil と ioreg から読む", (_MAC,), "ioreg", tests=("test_metrics_stream", "test_metrics_history", "test_alerts"),
-                           gap="電源の予約（systemd の timer）とファンの操作は使えない。診断の「常駐サービス」は systemctl が無いので注意になる"),
-    "ui-api-opencode": _same("opencode_workflow", "opencode_roles", gap="会話と実行は systemd-run が前提で、Mac では始められない"),
+    "ui-api-monitor": Line("replaced", "CPU・メモリ・GPU・温度は psutil と ioreg から読む。電源の予約と、診断の常駐サービスは launchd から", (_MAC,), "ioreg",
+                           tests=("test_metrics_stream", "test_metrics_history", "test_alerts", "test_macos_ops"), gap="ファンの操作は使えない（macOS が受け持つ）"),
+    "ui-api-opencode": _same("opencode_workflow", "opencode_roles"),
     "ui-api-keys": _same("settings_keys", "keystore"),
     "ui-terminal-ws": _same("event_loop_offload"),
     # ---- LLM
@@ -122,7 +127,7 @@ LINES: dict[str, Line] = {
     "llm-gw-news": _same("news_rag_llm", "news_hub_link"),
     "llm-gw-api": _same("local_llm_gateway", "gateway_status", "cloud_models"),
     "llm-internal-features": _same("knowledge_essence", "patent_judge", "runtime_provider"),
-    "llm-visual-review": _same("visual_review", gap=_CHROME),
+    "llm-visual-review": _same("visual_review", gap="作業場の箱の中では Chrome を動かせないので、箱の中で撮った絵は関門に渡せない"),
     "llm-addon-ai": _same("addon_runtime_ai", "addon_retrieval_ai", "generation_provenance"),
     "project-lab-cast-addons": _same("project_lab_cast"),
     "addon-delegation": _same("addon_delegation"),
@@ -147,7 +152,7 @@ LINES: dict[str, Line] = {
     "model-share-http": _same("model_share"),
     "node-model-fetch": _same("node_cache", "model_node_only"),
     "model-share-settings": Line("replaced", "入・切は launchd の起動・停止。設定の画面は同じ", (_UNITS,), "bootstrap", tests=("test_model_share",),
-                                 gap="入・切は unit の名前が cdapp- で始まらず、launchd への読み替えの対象にならない"),
+                                 gap="入にできない。unit の名前が cdapp- で始まらないので、launchd への読み替えが断る"),
     "llm-node-wake": _same("node_wake"),
     "llm-node-homehub": _same("node_wake_homehub"),
     "llm-node-registry": _same("inference_nodes", "node_base_url_guard"),
@@ -165,7 +170,7 @@ LINES: dict[str, Line] = {
     "llm-ocw-ocr-cpu": _same("ocw_push"),
     "llm-trace-record": _same("llm_trace", "load_history"),
     # ---- AI アシスタント
-    "asst-opencode-serve": _box("OpenCode の会話のサーバーは systemd-run で囲む作り。podman が無いと箱なしを選ぶが、systemd-run も無いので始められない"),
+    "asst-opencode-serve": _box("OpenCode の会話のサーバーを sandbox-exec の箱で起こす。箱が作れないときは、箱なしで動かさずに断る", "opencode_chat_server", "guard_opencode_box", owner="backend/app/integrations/opencode/chat_server.py", marker="host.tool("),
     "asst-opencode-tui": _same("opencode_tui_resume"),
     "asst-run-inline": _same("terminal_run"),
     "asst-runtime-config": _same("opencode_workflow", "assistant_github"),
@@ -174,9 +179,9 @@ LINES: dict[str, Line] = {
     "asst-zen-key": _same("commander_team_zen"),
     # ---- MCP
     "mcp-transport": _same("addon_agent_mcp"),
-    "mcp-lab": _same("lab_mcp_tools", gap="Project Lab の実行は systemd-run が前提で、Mac では始められない"),
+    "mcp-lab": _box("Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける", "lab_mcp_tools", "project_lab", owner="backend/app/project_lab/runs.py", marker="host.unit_hides", guard_note="CPU の上限（Linux は 200%）は効かない。"),
     "mcp-report": _same("opencode_dev_tools"),
-    "mcp-ui-check": _same("ui_check", gap=_CHROME),
+    "mcp-ui-check": _same("ui_check", gap="箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える"),
     "mcp-research": _same("deep_research", "research_verify"),
     "mcp-knowledge": _same("unified_search", "access_gate_scenes"),
     "mcp-noesis": _same("noesis_tools"),
@@ -184,7 +189,7 @@ LINES: dict[str, Line] = {
     "mcp-patent": _same("patent_tools"),
     "mcp-research-store": _same("research_evidence"),
     "mcp-diagnostics": _same("diagnostics"),
-    "mcp-ops": Line("wip", "状態・ログ・起動・停止は systemctl と journalctl を直接呼ぶので、Mac では使えない。本体の更新は作業中", (), guard="same",
+    "mcp-ops": Line("wip", "サービスの状態・ログ・起動・停止は systemctl と journalctl を直接呼ぶので、Mac では使えない", guard="same",
                     guard_note="道具の段階（許可・操作）の守りは同じ", tests=("test_ops_tools",)),
     "sbx-ops-level": _same("dev_workspace_persist"),
     "mcp-contract": _same("addon_agent_mcp"),
@@ -202,11 +207,10 @@ LINES: dict[str, Line] = {
     "nx-team-inject": _same("commander_teams"),
     "nx-team-checks": _same("commander_team_t2b"),
     "nx-team-retry-inject": _same("commander_team_t2b"),
-    "nx-team-run": _box("Claude・Codex は箱が無いと断る。OpenCode も systemd-run で囲む作りで始められない"),
+    "nx-team-run": _box("Claude・Codex・OpenCode を sandbox-exec の箱で動かす。箱が作れないときは断る", "commander_team_t3a", "cli_box", owner="backend/app/commander/team_runner.py", marker="host.tool("),
     "nx-team-zen": _same("commander_team_zen"),
-    "nx-team-box": _box(),
-    "box-egress": _box("箱の外向きの通信を許可リストだけに絞る proxy。proxy は Mac でも動くが、それを使う箱がまだ無い",
-                       guard_note="許可リストの外を断る働きは Mac でも確かめた。箱の側から他の道を塞ぐ守りがまだ無い"),
+    "nx-team-box": _box("担い手の箱。作業フォルダだけに書けて、外へは許可リストの proxy だけ", "cli_box", owner="backend/app/maintenance/cli_box.py", marker="shared_loopback"),
+    "box-egress": _box("箱の外向きの通信を許可リストだけに絞る proxy。proxy は箱の外で動き、箱の中の口は実行ごとに空いた番号を使う", "egress_proxy_lifecycle", owner="backend/app/maintenance/cli_box.py", marker="shared_loopback", guard_note="proxy の口は 127.0.0.1 にあり、ほかの担い手・作業場の箱からはつなげない。箱の外のアプリと Project Lab の実行からは使えるが、許可リストの外へは出られない。"),
     "skills-ledger": _same("skill_ledger", "skills_ledger_write_race"),
     "skills-watch-egress": _same("skill_watch"),
     "skills-watch-gate": _same("skill_watch", "content_guard"),
@@ -215,19 +219,19 @@ LINES: dict[str, Line] = {
                          ("tools/testharness/testharness/cordon.py",), "killpg", guard="weaker",
                          guard_note="session を抜けた子は止められない。残り物の掃除と、結果の仕分けは /proc を読む作りで動かない", tests=("test_testharness",)),
     "dev-test-ledger-read": _same("testledger"),
-    "box-relay-cli": _box(),
+    "box-relay-cli": _box("箱の外の中継が、許した口だけを通す。箱の中には本物のトークンを置かない", "cli_box", "sandbox_gateway", owner="backend/app/maintenance/cli_box.py", marker="shared_loopback"),
     "nx-team-git": _same("commander_team_t3b"),
     "nx-team-handoff-inject": _same("commander_team_t3b"),
-    "nx-team-leader-run": _box("チームリーダーは箱の Claude・Codex で走る。箱が無いので断る"),
-    "nx-team-leader-mcp": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
-    "nx-team-worker-mcp": _same("commander_team_t3a", gap="箱が無いので、呼ぶ側の担い手がまだ走らない"),
-    "nx-team-swarm-tools": _same("commander_team_swarm", gap="箱が無いので、呼ぶ側の担い手がまだ走らない"),
+    "nx-team-leader-run": _box("チームリーダーを、読むだけの箱の Claude・Codex で動かす", "commander_team_t3c", owner="backend/app/commander/team_runner.py", marker="host.tool("),
+    "nx-team-leader-mcp": _same("commander_team_t3c"),
+    "nx-team-worker-mcp": _same("commander_team_t3a"),
+    "nx-team-swarm-tools": _same("commander_team_swarm"),
     "nx-team-swarm-capacity": _same("commander_team_swarm"),
-    "nx-team-leader-research-web": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
-    "nx-team-leader-research-knowledge": _same("commander_team_t3c", gap="箱が無いので、呼ぶ側のチームリーダーがまだ走らない"),
+    "nx-team-leader-research-web": _same("commander_team_t3c"),
+    "nx-team-leader-research-knowledge": _same("commander_team_t3c"),
     "nx-team-worktree-merge": _same("commander_team_t3c"),
-    "nx-team-box-outputs": _box(),
-    "nx-team-box-inputs": _box("資料の写しは Mac でも作れるが、読み取り専用で見せる先の箱がまだ無い"),
+    "nx-team-box-outputs": _box("チームの保管を、箱へ読むだけで見せる。別の名前（/team-outputs）でつなぐ仕組みは無いので、実際の場所を伝える", "cli_box", marker="renamed[target] = source"),
+    "nx-team-box-inputs": _box("添えた資料の写しを、箱へ読むだけで見せる。別の名前（/team-inputs）でつなぐ仕組みは無いので、実際の場所を伝える", "commander_team_inputs", marker="renamed[target] = source"),
     "nx-team-assistant-request": _same("assistant_nexarch_tasks"),
     "nx-team-conversation-card": _same("commander_team_summary"),
     "nx-team-models": _same("commander_team_t3b"),
@@ -236,8 +240,9 @@ LINES: dict[str, Line] = {
     "nx-team-root": _same("commander_teams", "commander_team_defaults"),
     "nx-team-inputs": _same("commander_team_inputs"),
     "ws-auto-project": _same("auto_projects"),
-    "nx-automation-inject": Line("wip", "送る係を systemd-run で起動する作り。予約（systemd の timer）も同じ", guard="same", guard_note="始まる前に断るので、送り込みは起きない",
-                                 tests=("test_terminal_automation",)),
+    "nx-automation-inject": Line("replaced", "予約は本体が 1 秒ごとに時刻を見て、時刻が来たら同じ送る係を動かす。送る係は本体の外で動く",
+                                 ("backend/app/terminals/automation_clock.py",), "schedule_clock_loop", tests=("test_terminal_automation", "test_terminal_automation_clock"),
+                                 gap="本体が止まっている間は予約が走らない（「逃したら後で実行」なら、次に起動したときに走る）"),
     "nx-team-board": _same("commander_teams"),
     "nx-team-watch": _same("commander_team_watch"),
     "nx-claude-usage": _same("commander_usage"),
@@ -247,8 +252,8 @@ LINES: dict[str, Line] = {
     "ext-flowapp-llm": _same("flow_app"),
     "ext-research-search": _same("offline_research", "research_forums", "egress_unify"),
     "ext-assistant-reply-images": _same("assistant_image_sources"),
-    "ext-web-collector": _same("web_collector", "egress_unify", "patent_egress", gap=_CHROME),
-    "ext-assistant-github": _same("assistant_github", gap="gh は /usr/bin だけを見る所があり、Homebrew の gh を使えない"),
+    "ext-web-collector": _same("web_collector", "egress_unify", "patent_egress"),
+    "ext-assistant-github": _same("assistant_github"),
     "ext-github-research": _same("offline_research", "github_api"),
     "ext-hf-search": _same("hf_search"),
     "ext-hf-catalog-details": _same("model_catalog_models"),
@@ -260,27 +265,29 @@ LINES: dict[str, Line] = {
     "skills-asset-fetch": _same("skill_assets"),
     "skills-folder-intake": _same("skill_sources", "skill_scan"),
     "skills-scan-llm": _same("skill_checks"),
-    "skills-scan-box": _box(),
-    "skills-deliver-box": _box(),
-    "skills-deliver-opencode": _same("skill_delivery", gap="渡す先の OpenCode が Mac ではまだ走らない"),
+    "skills-scan-box": Line("absent", "台本の通信とファイルの読み書きを strace で見る作りで、Mac に strace が無い",
+                            screen=("frontend/src/features/settings/SkillScanReport.tsx", "box_ready === false"), screen_note="「箱で試す」が出ず、「この機械では使えません」と出る"),
+    "skills-deliver-box": _box("許したスキルの写しを、箱の Claude・Codex へ読むだけで見せる", "skill_delivery", owner="backend/app/maintenance/cli_box.py", marker="shared_loopback"),
+    "skills-deliver-opencode": _same("skill_delivery"),
     "skills-serve-assistant": _same("skill_serve"),
     "skills-serve-mcp": _same("skill_serve"),
     "skills-serve-workflow": _same("skill_serve"),
-    "skills-deep-check": _box(),
-    "ext-app-health": _same("app_health", gap="確認の命令（command）は systemd-run で囲む作りで、Mac では使えない。http・tcp は使える"),
+    "skills-deep-check": _box("精密検査の Claude・Codex を、読むだけの箱で動かす。箱が作れないときは断る", "skill_checks", owner="backend/app/skills/deep_check.py", marker="host.tool("),
+    "ext-app-health": Line("replaced", "http・tcp は同じ。確認の命令（command）は sandbox-exec で、どこにも書けない形で動かす", (_MAC,), "def run_confined", "weaker",
+                           "メモリ（256MB）と子の数（64）は 0.1 秒ごとに見て、超えた後で止める。見る間に親と離れた子は残りうる（書き込みはできない）", tests=("test_app_health", "test_macos_ops")),
     "ext-news-sources": _same("news_probe", "news_channels"),
     "ext-knowledge-sources": _same("public_standards", "patent_egress"),
     "ext-package-updates": _same(),
-    "ext-release-update": Line("wip", "Release の確認と取得は同じ。入れ替えと再起動（Linux は systemd）は launchd での作りを作業中", guard="same",
-                               guard_note="相手の固定・署名・ハッシュの照合は Linux と同じ", tests=("test_release_check", "test_github_api")),
-    "ext-android-sdk": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ", tests=("test_android_sdk",)),
-    "ext-lean-toolchain": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ", tests=("test_lean_check",)),
-    "sbx-lean-check": Line("wip", "箱（podman）が無いと、この機械の上で時間とメモリの上限だけを付けて照合する", guard="weaker",
-                           guard_note="ネットワークを切れず、作業フォルダの外も見える。担い手が書いた証明を、箱なしで動かす", tests=("test_lean_check",)),
-    "ext-box-playwright": Line("wip", "取る物が Linux 用（箱の中で使う）。Mac の箱ができてから決める", guard="same", guard_note="相手の固定とハッシュの照合は同じ",
-                               tests=("test_box_playwright",)),
-    "sbx-box-playwright": _box(),
-    "sbx-android-sdk": _box(),
+    "ext-release-update": Line("replaced", "Release の確認と取得は同じ。入れ替えと再起動は launchd の一度きりの仕事で行う", ("backend/app/platforms/launchd_web.py",), "def start_job",
+                               guard_note="相手の固定・署名・ハッシュの照合は Linux と同じ", tests=("test_release_check", "test_github_api", "test_macos_self_update")),
+    "ext-android-sdk": Line("absent", "AONEXIS の導入の手順と取る物が Linux 用だけ", screen=("backend/app/features/host_support.py", '"android-sdk": _NOT_YET'),
+                            screen_note="機能と拡張に「AONEXIS からの導入は、まだ Mac に対応していません」と出る"),
+    "ext-lean-toolchain": Line("absent", "取る物が Linux 用だけ", **_NO_INSTALL),
+    "sbx-lean-check": _box("証明の照合を、通信の無い sandbox-exec の箱で動かす。箱が作れないときは、箱なしで動かさずに断る", "lean_check", owner="backend/app/commander/lean_check.py", marker="host.needs_box", gap="Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる"),
+    "ext-box-playwright": Line("absent", "取る物が Linux 用だけで、Mac の箱の中では Chrome を安全に動かせない", **_NO_INSTALL),
+    "sbx-box-playwright": Line("absent", "箱へ渡す Playwright を導入できない（Linux 用だけ）。Mac の箱の中では Chrome を安全に動かせない", **_NO_INSTALL),
+    "sbx-android-sdk": Line("absent", "箱へ渡す Android SDK を導入できない（Linux 用だけ）", screen=("backend/app/features/host_support.py", '"android-sdk": _NOT_YET'),
+                            screen_note="機能と拡張に「AONEXIS からの導入は、まだ Mac に対応していません」と出る"),
     "ext-feature-install": _same("features", "cli_features"),
     "ext-news-hub-link": _same("news_hub_link", "news_hub_discovery"),
     "ext-hub-expand": _same("hub_expand"),
@@ -291,24 +298,25 @@ LINES: dict[str, Line] = {
     "notify-assistant": _same("notify_events"),
     "notify-team": _same("team_notify_kinds", "commander_team_watch"),
     "notify-commander": _same("commander_resume"),
-    "notify-workspace": _same("dev_workspace_persist", gap="作業場（箱）がまだ無いので、出来事が起きない"),
-    "notify-project": _same("project_lab_live_preview", gap="Project Lab の実行が Mac で始まらないので、終わりの知らせも出ない"),
+    "notify-workspace": _same("dev_workspace_persist"),
+    "notify-project": _same("project_lab_live_preview"),
     "notify-media": _same("addon_execution"),
     "notify-news": _same("news_rag_llm"),
     "notify-model": _same("local_llm_gateway"),
     "notify-node": _same("node_ops"),
-    "notify-update": Line("wip", "本体の更新（launchd での入れ替え）と一緒に作業中", guard="same", tests=("test_auto_update",)),
+    "notify-update": Line("replaced", "本体の更新（launchd での入れ替え）の結果を同じ形で知らせる", ("backend/app/platforms/launchd_web.py",), "def start_job",
+                          tests=("test_auto_update", "test_macos_self_update")),
     "notify-alert": _same("alerts"),
     "notify-noesis-watch": _same("noesis_watch"),
     "notify-patent": _same("patent_watch"),
     "notify-webpush": _same("web_push", "notify_events"),
     "notify-channels": _same("notify_events", "alerts"),
     # ---- 箱・機械
-    "sbx-relay-llm": _box(),
-    "sbx-relay-mcp": _box(),
-    "sbx-assistant-pod": _box(),
-    "sbx-lifecycle": _box("作業場は podman と systemd --user で作る。Mac の箱は作業中"),
-    "sbx-usb-devices": Line("absent", "USB の機器を Linux の /sys から探し、podman の --device で渡す作り。Mac の箱には渡す口が無い", **_USB_HIDDEN),
+    "sbx-relay-llm": _box("箱から届くのは中継の 1 つの口だけ。中継は箱の外で動く", "sandbox_gateway", owner="backend/app/maintenance/sandbox_gateway.py", marker="def _deny"),
+    "sbx-relay-mcp": _box("箱から届くのは中継の 1 つの口だけ。トークンは箱の外の中継だけが持つ", "sandbox_gateway", owner="backend/app/maintenance/sandbox_gateway.py", marker="MCP_TOKEN_ENV"),
+    "sbx-assistant-pod": _box("AI アシスタントの OpenCode の箱。Linux の pod の代わりに、つなげる番号を中継の 1 つだけに絞る", "guard_opencode_box", marker="def _network", guard_note="外（インターネット）へ直に出られるのは Linux と同じ。"),
+    "sbx-lifecycle": _box("作業場を sandbox-exec の箱で動かす。止めると、箱の中の全部のプロセスを止める", "dev_sandbox", "dev_workspaces", "dev_workspace_adopt", "workspace_lab", owner="backend/app/maintenance/sandbox.py", marker="host.shared_loopback", gap="AONEXIS 本体の作業場では、箱の中で Chrome を動かせないので、画面の試験は通らない"),
+    "sbx-usb-devices": Line("absent", "USB の機器を Linux の /sys から探し、podman の --device で渡す作り。Mac の箱には渡す口が無く、頼まれても断る", **_USB_HIDDEN),
     "sbx-usb-muxd": Line("absent", "Linux の usbmuxd のソケットを箱へ渡す線。Mac では iPhone の開発を Xcode が直接行う", **_USB_HIDDEN),
     "sbx-host-adb-stop": _same("dev_workspace_devices"),
     "sys-server-mode": Line("absent", "Linux のデスクトップ（gdm）を止めてメモリを空ける働き。Mac の画面は止められない",
@@ -471,7 +479,9 @@ def render() -> str:
         "| 線 | 守り | 何が違うか | 動かして見つけたこと |",
         "|---|---|---|---|",
     ]
-    out += [f"| `{rid}` | {GUARD_STATES[line.guard]} | {cell(line.guard_note) or '-'} | {cell(' / '.join(failed)) or '-'} |" for rid, line, failed in total["weak"]]
+    out += [f"| `{rid}` | {GUARD_STATES[line.guard]} | {cell(line.guard_note.replace(_BOX_WEAK, '下の「Mac の箱」のとおり')) or '-'} | {cell(' / '.join(failed)) or '-'} |"
+            for rid, line, failed in total["weak"]]
+    out += ["", f"**Mac の箱**（`backend/app/platforms/seatbelt.py`・`mac_supervisor.py`）: {_BOX_WEAK}。"]
     out += ["", "## 通らない線・一部が動かない線", "", "| 線 | 証拠 | 動かない所 |", "|---|---|---|"]
     for rid, seen in total["broken"]:
         text = " / ".join([*([seen["how"]] if seen["level"] == "failed" else []), *seen["problems"]])

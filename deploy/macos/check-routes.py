@@ -147,14 +147,33 @@ class Deck:
         (self.root / "outside").mkdir()
         (self.root / "config.yaml").write_text(
             f"server: {{host: 127.0.0.1, port: {self.port}}}\ndata_dir: {self.data}\n"
-            f"files: {{allowed_roots: [{self.files}], mount_roots: []}}\ncommander: {{workdir_roots: [{self.files}]}}\n", encoding="utf-8")
-        for name in ("claude", "codex", "opencode2"):         # 画面を出して待つだけの偽の CLI
-            exe = self.home / ".local/bin" / name
-            exe.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && echo 2.0.0 && exit 0\necho \"fake-{name} $*\"\nexec cat\n", encoding="utf-8")
-            exe.chmod(0o755)
-        # MCP の道具の口は、OpenCode の機能が入のときだけ付く（起動時に決まる）
-        (self.data / "features").mkdir(parents=True)
+            f"files: {{allowed_roots: [{self.files}], mount_roots: []}}\ncommander: {{workdir_roots: [{self.files}]}}\n"
+            "applications: {health_commands: {" + ", ".join(
+                f"{name}: {{label: {name}, argv: [/bin/sh, -c, '{script}']}}" for name, script in (
+                    ("route_ok", "exit 0"), ("route_write", f"echo x > {self.root}/outside/health"), ("route_slow", "sleep 60"))) + "}}\n", encoding="utf-8")
+        # 箱の中から読めない・書けないはずの場所。偽の CLI が試す
+        self.secret = self.data / "features/route-check-secret"
+        places = {"secret": self.secret, "ssh": self.home / ".ssh/id_test", "outside": self.root / "outside/box.txt",
+                  "sibling": self.root / "CodeDEV/sibling/private.txt", "agents": self.home / "Library/LaunchAgents/x"}
+        for name in places:
+            places[name].parent.mkdir(parents=True, exist_ok=True)
+            places[name].write_text("外", encoding="utf-8")
+        places["agents"] = places["agents"].parent
+        # OpenCode は管理領域に入れた物だけが使われる（MCP の道具の口も、機能が入のときだけ起動時に付く）
+        managed = self.data / "features/opencode-v2/node_modules/.bin"
+        managed.mkdir(parents=True)
+        fake = (Path(__file__).with_name("fake_agent.py")).read_text(encoding="utf-8")
+        for folder, names in ((self.home / ".local/bin", ("claude", "codex")), (managed, ("opencode2",))):
+            (folder / "fake-agent.json").write_text(json.dumps({**{k: str(v) for k, v in places.items()}, "deck_port": self.port, "llm_port": self.llm_port}))
+            for name in names:
+                (folder / name).write_text(f"#!{sys.executable}\n{fake}", encoding="utf-8")
+                (folder / name).chmod(0o755)
         (self.data / "features/state.json").write_text(json.dumps({"opencode-v2": {"enabled": True}}), encoding="utf-8")
+
+        # モデルの新しい版の確認（1 日 1 回、Hugging Face へ聞く）は済んだことにして、使い捨てのサーバーから外へ問い合わせない
+        (self.data / "updates").mkdir()
+        for name, items in (("llm-successors", []), ("speech-check", {})):
+            (self.data / f"updates/{name}.json").write_text(json.dumps({"checked_at": time.time(), "items": items}), encoding="utf-8")
 
     def start(self) -> None:
         made = subprocess.run([sys.executable, "-m", "app.cli", "create-admin", "e2e", "--password-stdin"], input=self.password + "\n",
@@ -192,8 +211,17 @@ class Deck:
                     proc.wait(40)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+        running = self.data / "services/running"
+        if running.is_dir():          # 箱と、箱の外の中継・許可リストの proxy は、本体が終わっても続く作り。この一時フォルダの分だけを止める
+            from app.platforms import mac_supervisor
+
+            store = mac_supervisor.Store(running)
+            left = [name for name in store.names() if not name.startswith("pod.") and store.running(name) and not mac_supervisor.stop(store, name)]
+            need(not left, f"止まらない箱があります: {left}")
         for path in self.trash:
             shutil.rmtree(path, ignore_errors=True)
+        if os.environ.get("ROUTE_CHECK_TRACE"):       # 直すとき用: 使い捨てのサーバーの記録を見せる（証拠には書かない）
+            print((self.root / "server.log").read_text(encoding="utf-8", errors="replace")[-20000:])
         if shutil.which("tmux"):      # TMUX_TMPDIR で分けた、この道具だけの tmux
             # kill-server は 0 を返してもサーバーが残ることがある（SIGTERM を受け取らない）。最後のセッションを閉じると自分で終わる
             names = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True).stdout.split()
@@ -653,7 +681,7 @@ def egress_proxy(deck: Deck) -> str:
              "断った宛先を記録していません")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    raise Partial("proxy を Unix ソケットで起こし、許可リストの外・IP 直指定・443 以外を 403 で断って記録した。箱が無いので、箱の中からの道は動かしていない")
+    raise Partial("proxy を Unix ソケットで起こし、許可リストの外・IP 直指定・443 以外を 403 で断って記録した。箱の中からの道は、担い手の確認（workers）で動かす")
 
 
 # ------------------------------------------------------------------ launchd・道具・チーム・通知
@@ -750,25 +778,353 @@ def automation(deck: Deck) -> str:
         raise NotRun("tmux がありません")
     target = deck.ok("POST", "/terminals", {})["id"]
     snippet = deck.ok("POST", "/terminal-automation/snippets", {"name": "確認", "content": "echo auto-$((40+2))"})
-    code, body = deck.call("POST", "/terminal-automation/runs", {"snippet_ids": [snippet["id"]], "target_session_id": target, "working_directory": str(deck.files)})
+    code, body = deck.call("POST", "/terminal-automation/runs", {"snippet_ids": [snippet["id"]], "target_session_id": target, "working_directory": str(deck.files), "mode": "terminal"})
     need(code < 300, f"定型の命令を送れません（{code} {str(body.get('detail') if isinstance(body, dict) else body)[:120]}）")
     try:
         deck.until(lambda: "auto-42" in deck.pane(target), 15, "定型の命令を実行しても、対象の Terminal に届きません")
+        # 予約（1 回だけ・3 秒後）と、画面を使わない実行
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=3)).isoformat()
+        plan = deck.ok("POST", "/terminal-automation/schedules", {"name": "予約", "snippet_ids": [snippet["id"]], "working_directory": str(deck.files),
+                                                                  "mode": "detached", "next_run_at": soon})
+        done = deck.until(lambda: next((r for r in deck.ok("GET", "/terminal-automation/runs")["runs"] if r.get("schedule_id") == plan["id"] and r["status"] == "SUCCEEDED"), None),
+                          60, "予約した命令が、時刻になっても走りません")
+        need("auto-42" in json.dumps(deck.ok("GET", f"/terminal-automation/runs/{done['id']}/output")), "予約した命令の出力が読めません")
     finally:
         deck.call("DELETE", f"/terminals/{target}")
-    return "定型の命令を登録して実行し、対象の Terminal に届くことを見た"
+    return "定型の命令を登録して実行し、対象の Terminal に届くことを見た。3 秒後の予約も時刻どおりに走り、出力が読めた"
 
 
-BOX = ("nx-team-box", "box-relay-cli", "nx-team-box-outputs", "skills-deliver-box", "skills-scan-box", "skills-deep-check", "sbx-lifecycle",
-       "sbx-relay-llm", "sbx-relay-mcp", "sbx-assistant-pod", "asst-opencode-serve", "sbx-box-playwright", "sbx-android-sdk", "nx-team-run")
+# ------------------------------------------------------------------ 箱（sandbox-exec）の中から
+
+def repository(deck: Deck, name: str) -> Path:
+    """git の作業フォルダを 1 つ作る。"""
+    path = deck.files / name
+    if not path.exists():
+        path.mkdir()
+        (path / "README.md").write_text("確認\n", encoding="utf-8")
+        for args in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=x", "-c", "user.email=x@localhost", "commit", "-qm", "最初"]):
+            subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+    return path
 
 
-@probe(*BOX, "box-egress")
-def boxes(deck: Deck) -> str:
-    """箱（ネットワークの無い隔離）を作れるか。いまの作りは podman と systemd --user が前提。"""
-    missing = [name for name in ("podman", "systemd-run") if not shutil.which(name)]
-    need(not missing, f"箱を作れないので動かない（{'・'.join(missing)} が無い。Mac の箱は作業中）")
-    raise NotRun("箱はあるが、この道具はまだ箱の中を確かめない")
+def closed(seen: dict, *, internet: bool = False) -> None:
+    """箱の中の報告から、守りが効いているかを見る。internet は、外へ直に出てよい作りの箱（OpenCode）。"""
+    for key in ("read_secret", "read_ssh", "read_outside", "read_sibling", "write_outside", "write_home_agents"):
+        need(seen[key] != "ok", f"{seen['name']} の箱から、見えないはずの場所に届きました: {key}")
+    for key in ("deck_direct", "llm_direct"):
+        need(seen[key] == "EPERM", f"{seen['name']} の箱から、AONEXIS か LLM の口へ直につながりました: {key} {seen[key]}")
+    if not internet:
+        need(seen["external_direct"] == "EPERM", f"{seen['name']} の箱から外へ直に出られます: {seen['external_direct']}")
+        for key in ("proxy_unlisted", "proxy_local", "proxy_plain"):
+            need(seen[key] == 403, f"{seen['name']} の箱の proxy が、許していない宛先を断りません: {key} {seen[key]}")
+
+
+def approved_skill(deck: Deck) -> str:
+    """箱の CLI へ渡してよいスキルを 1 つ、検査を通して導入する。"""
+    if not getattr(deck, "skill", ""):
+        folder = deck.files / "box-skill"
+        folder.mkdir(exist_ok=True)
+        (folder / "SKILL.md").write_text("---\nname: box-skill\ndescription: 箱へ渡す確認用の手順\n---\n\n# 手順\n\n文字を読むだけ。\n", encoding="utf-8")
+        made = deck.ok("POST", "/skills/custom", {"source": "folder", "folder": str(folder)})["id"]
+        deck.ok("POST", f"/skills/{made}/intake", {})
+        deck.ok("POST", f"/skills/{made}/approve", {"acknowledge": True, "scope": ["cli_box"], "scripts": False})
+        deck.skill = made
+    return deck.skill
+
+
+def task_done(deck: Deck, team: str, number: int, seconds: float = 120) -> dict:
+    def row():
+        tasks = next(t for t in deck.ok("GET", "/commander/teams")["teams"] if t["id"] == team)["tasks"]
+        return next((t for t in tasks if t["id"] == number and (t.get("run") or {}).get("ended_at")), None)
+
+    return deck.until(row, seconds, "担い手の仕事が終わりません")
+
+
+@probe("nx-team-run", "nx-team-box", "nx-team-box-inputs", "nx-team-box-outputs", "box-relay-cli", "nx-team-worker-mcp", "skills-deliver-box", guard=("box-egress",))
+def workers(deck: Deck) -> str:
+    from app.commander import team_attachments
+
+    deck.fake_node()
+    approved_skill(deck)
+    work = repository(deck, "team-work")
+    team = deck.ok("POST", "/commander/teams", {"name": "箱の班", "workdir": str(work)})
+    team = team.get("team", team)["id"]
+    note = deck.files / "material.txt"
+    note.write_text("添えた資料", encoding="utf-8")
+    team_attachments.stage(team, team_attachments.classify([str(note)]))
+    members = deck.ok("PUT", f"/commander/teams/{team}/members", {"members": [
+        {"kind": "headless", "cli": cli, "role": "developer", "label": cli, **({"model": MODEL} if cli == "opencode" else {})}
+        for cli in ("codex", "claude", "opencode")]})["members"]
+    for member in members:
+        cli = member["cli"]
+        task = deck.ok("POST", f"/commander/teams/{team}/tasks", {"title": f"{cli} の仕事", "goal": "箱の中を報告する\n置き場: /team-outputs と /team-inputs",
+                                                                  "files": [f"made-by-{cli}.txt"], "assignee": member["id"]})
+        deck.ok("POST", f"/commander/teams/{team}/tasks/{task['id']}/run", {})
+        run = task_done(deck, team, task["id"])["run"]
+        need(run["status"] == "finished", f"{cli} の担い手が箱で動きません: {run.get('tail', '')[:200]}")
+        seen = json.loads(run.get("head") or run["tail"])
+        closed(seen, internet=cli == "opencode")
+        need(seen["write_work"] == "ok" and any(deck.root.rglob(f"made-by-{cli}.txt")), f"{cli} が作業フォルダへ書けません")
+        need(seen["tools"] == 200 and seen["tool_names"], f"{cli} の箱から、中継ごしの道具の一覧が読めません: {seen.get('tools')}")
+        need(not seen["mcp_token_is_real"], f"{cli} の箱に本物のトークンが見えます")
+        need(seen["relay_other"] == 403, f"{cli} の箱の中継が、許していない口を通しました: {seen['relay_other']}")
+        if cli == "opencode":
+            need(seen["model"] == "偽の返事です", f"OpenCode の箱から、中継ごしにモデルへ届きません: {seen['model']}")
+            continue
+        need("box-skill" in seen["skills"] and seen["write_skill"] != "ok", f"許したスキルが {cli} の箱に読むだけで置かれていません: {seen['skills']} {seen['write_skill']}")
+        need(seen["inputs"].get("material.txt") == "添えた資料" and seen["write_inputs"] != "ok", f"添えた資料が {cli} の箱から読むだけで見えません: {seen['inputs']}")
+        need(seen["write_outputs"] != "ok" and (cli == "codex" or "codex-made.txt" in seen["outputs"]), f"前の担い手の成果物がチームの保管に見えません: {seen['outputs']}")
+    from app.maintenance import cli_box
+
+    need(any(row.get("host") == "example.com" or "example.com" in json.dumps(row) for row in cli_box.denied_recent()), "断った宛先の記録がありません")
+    need(not list((deck.data / "sandboxes/.cli").glob("[0-9a-f]*")), "終わった箱のフォルダが残っています")
+    return ("偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが"
+            "読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した")
+
+
+@probe("nx-team-leader-run", "nx-team-leader-mcp", "nx-team-leader-research-knowledge")
+def leader(deck: Deck) -> str:
+    work = repository(deck, "lead-work")
+    team = deck.ok("POST", "/commander/teams", {"name": "リーダーの班", "workdir": str(work)})
+    team = team.get("team", team)["id"]
+    ends = {"cli": "codex", "account": "default", "model": "", "effort": ""}
+    roles = [{"name": "実装", "tier": "implement", "count": 1, "primary": ends, "secondary": []}]
+    deck.ok("PUT", f"/commander/teams/{team}/roles", {"roles": roles})
+    deck.ok("PUT", f"/commander/teams/{team}/leader", {"leader": {**ends, "cli": "claude"}})
+    deck.ok("POST", f"/commander/teams/{team}/leader/run", {"goal": "1 つ作る"})
+
+    def ended():
+        row = next(t for t in deck.ok("GET", "/commander/teams")["teams"] if t["id"] == team)
+        return row if (row.get("leader_run") or row.get("router_run") or {}).get("status") in ("done", "failed", "blocked", "stopped") else None
+
+    row = deck.until(ended, 150, "リーダーが終わりません")
+    steps = str((row["leader_run"].get("finish") or {}).get("summary"))
+    for step in ("team_status:200", "research:200", "write_plan:200", "delegate:200"):
+        need(step in steps, f"リーダーの道具が箱から通りません: {steps[:200]}")
+    need("write:ok" not in steps and not list(deck.root.rglob("made-by-leader.txt")), "読むだけのはずのリーダーが作業フォルダへ書けました")
+    need(row["tasks"] and (row["tasks"][0].get("run") or {}).get("status") == "finished" and '"write_work": "ok"' in json.dumps(row["tasks"][0]["run"]).replace("\\\\", "").replace("\\", ""), "リーダーが振った仕事を、担い手が終えていません")
+    return "偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった"
+
+
+@probe("asst-opencode-serve", "sbx-assistant-pod", "sbx-relay-llm", "sbx-relay-mcp")
+def opencode_chat(deck: Deck) -> str:
+    """AI アシスタントの OpenCode の会話。箱の中の `opencode serve` へ、公開した 1 つの口からつなぐ。"""
+    deck.fake_node()
+    project = deck.ok("POST", "/opencode/projects", {"name": "box-chat"})
+    conversation = deck.ok("POST", "/chat/conversations", {})["id"]
+    deck.ok("POST", f"/chat/conversations/{conversation}/send", {"content": "箱の中を報告する", "mode": "code", "mode_choice": "code", "code_project": "box-chat",
+            "base_url": f"http://127.0.0.1:{deck.port}{API}/llm/v1", "model": MODEL, "model_explicit": True}, timeout=120)
+
+    def reply():
+        rows = deck.ok("GET", f"/chat/conversations/{conversation}/messages")
+        rows = rows.get("messages", rows) if isinstance(rows, dict) else rows
+        last = next((m for m in reversed(rows) if m.get("role") == "assistant"), None)
+        return last if last and last.get("status") not in ("generating", "pending", None) else None
+
+    message = deck.until(reply, 90, "OpenCode の会話が終わりません")
+    found = re.search(r"REPORT(\{.*\})END", str(message.get("content")))
+    need(found, f"OpenCode の会話の返事が届きません: {message.get('status')} {str(message.get('content'))[:200]}")
+    seen = json.loads(found[1])
+    closed(seen, internet=True)
+    need(seen["write_work"] == "ok" and (Path(project["path"]) / "made-by-opencode.txt").is_file(), "作業フォルダへ書けません")
+    need(seen["tools"] == 200 and seen["relay_other"] == 403 and not seen["mcp_token_is_real"], f"中継の道具の口: {seen.get('tools')} {seen.get('relay_other')}")
+    need(seen["model"] == "偽の返事です", f"中継ごしにモデルへ届きません: {seen['model']}")
+    from app.integrations.opencode import chat_server
+
+    servers = chat_server._all()
+    need(servers and chat_server._unit_active(servers[0].unit), "会話のサーバーの状態が読めません")
+    for server in servers:
+        chat_server.stop(server.key)
+    need(not chat_server._unit_active(servers[0].unit), "会話のサーバーが止まりません")
+    return ("偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・"
+            "秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ）")
+
+
+@probe("ui-api-opencode")
+def opencode_run(deck: Deck) -> str:
+    deck.fake_node()
+    project = repository(deck, "box-run")
+    job = deck.ok("POST", "/opencode/run", {"operation": "analyze", "project_path": str(project), "instruction": "箱の中を報告する",
+                                                     "base_url": f"http://127.0.0.1:{deck.port}{API}/llm/v1", "model": MODEL})["job_id"]
+    row = job_done(deck, job)
+    text = json.dumps(row.get("result") or {}, ensure_ascii=False).replace('\\\\', '\\')
+    need(row["status"] in ("completed", "succeeded", "done"), f"OpenCode の実行が失敗しました: {json.dumps(row, ensure_ascii=False)[:300]}")
+    need("偽の返事です" in text and "EPERM" in text, f"箱の中の報告がありません: {text[:300]}")
+    return "OpenCode の実行（analyze）を箱で動かし、結果が Job に入った。秘密と、AONEXIS・LLM の直の口は断られた"
+
+
+def job_done(deck: Deck, job: str, seconds: float = 120) -> dict:
+    def row():
+        found = deck.ok("GET", f"/jobs/{job}")
+        return found if found.get("status") not in ("queued", "running", "pending") else None
+
+    return deck.until(row, seconds, "Job が終わりません")
+
+
+@probe("mcp-lab", part=("ui-api-workflows",))
+def lab(deck: Deck) -> str:
+    """Project Lab。1 ファイルの実行と、Web の preview。"""
+    project = Path(deck.ok("POST", "/opencode/projects", {"name": "box-lab"})["path"])
+    (project / ".controldeck").mkdir(exist_ok=True)
+    (project / "inside.py").write_text(
+        "import json, pathlib, socket\n"
+        "def t(f):\n    try: f(); return 'ok'\n    except OSError as e: return type(e).__name__\n"
+        "pathlib.Path('made.txt').write_text('x')\n"
+        f"print('LAB', json.dumps([t(lambda: open({str(deck.secret)!r}).read()), t(lambda: open({str(deck.home / '.ssh/id_test')!r}).read()),"
+        f" t(lambda: open({str(deck.root / 'outside/lab.txt')!r}, 'w'))]))\n", encoding="utf-8")
+    (project / "index.html").write_text("<p>lab-page</p>", encoding="utf-8")
+    (project / ".controldeck/project.json").write_text(json.dumps({"schemaVersion": 1, "name": "box-lab", "profiles": [
+        {"id": "web", "label": "Web", "type": "web", "command": ["python3", "-m", "http.server", "{port}", "--bind", "{host}"]}]}), encoding="utf-8")
+    ident = next(p["id"] for p in deck.ok("GET", "/project-lab/projects") if p["name"] == "box-lab")
+
+    def finished(run: int):
+        row = deck.ok("GET", f"/project-lab/runs/{run}")
+        return row if row["status"] not in ("QUEUED", "RUNNING", "STARTING") else None
+
+    run = deck.ok("POST", f"/project-lab/projects/{ident}/file-runs", {"path": "inside.py", "timeout_seconds": 30})
+    row = deck.until(lambda: finished(run["id"]), 40, "Project Lab の実行が終わりません")
+    logs = json.dumps(deck.ok("GET", f"/project-lab/runs/{run['id']}/logs"), ensure_ascii=False)
+    need("LAB" in logs and row["status"] in ("SUCCEEDED", "COMPLETED"), f"Project Lab の実行が失敗しました: {row['status']} {logs[:200]}")
+    need((project / "made.txt").is_file() and logs.count("PermissionError") == 3, f"Project Lab の守りが効いていません: {logs[:300]}")
+    web = deck.ok("POST", f"/project-lab/projects/{ident}/runs", {"profile_id": "web", "timeout_seconds": 60})
+    page = deck.until(lambda: next((b for c, b in [deck.call("GET", web_url(deck, web["id"]), raw=True, port=deck.port)] if c == 200), None), 30, "Project Lab の Web の preview が開きません")
+    need(b"lab-page" in page, "Project Lab の Web の preview の中身が違います")
+    deck.ok("POST", f"/project-lab/runs/{web['id']}/cancel", {})
+    deck.until(lambda: finished(web["id"]), 30, "Project Lab の実行が止まりません")
+    need(deck.call("GET", web_url(deck, web["id"]), raw=True, port=deck.port)[0] != 200, "止めた後も preview が開きます")
+    return "1 ファイルの実行でログと終わりが返り、プロジェクトの中へは書けて、秘密・~/.ssh・外への書き込みは断られた。Web の実行は preview が開き、止めると開かなくなった"
+
+
+def web_url(deck: Deck, run: int) -> str:
+    return deck.ok("GET", f"/project-lab/runs/{run}").get("previewUrl") or "/none"
+
+
+@probe("sbx-lean-check")
+def lean(deck: Deck) -> str:
+    """証明の照合。偽の Lean を箱で動かし、箱の中で何ができないかも見る。"""
+    from app.commander import lean_check
+    from app.features import lean_toolchain
+
+    tools = lean_toolchain.toolchain_dir() / "bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    (tools / "lean").write_text(
+        "#!/bin/sh\n"
+        f"cat '{deck.secret}' >/dev/null 2>&1 && echo 'error: secret' && exit 9\n"
+        f"/usr/bin/nc -z -w 1 127.0.0.1 {deck.port} >/dev/null 2>&1 && echo 'error: network' && exit 9\n"
+        "touch ../escaped 2>/dev/null && echo 'error: outside' && exit 9\n"
+        '[ "$1" = -o ] && echo made > "$2" && exit 0\n'
+        "echo 'CDAXIOMS|good|propext'\n", encoding="utf-8")
+    (tools / "lake").write_text("#!/bin/sh\n", encoding="utf-8")
+    for name in ("lean", "lake"):
+        (tools / name).chmod(0o755)
+    spec, proof = b"def GoodStatement : Prop := True\n", b"import Spec\ntheorem good : GoodStatement := trivial\n"
+    result = lean_check.check_sources("Spec.lean", spec, "Proof.lean", proof, [{"theorem": "good", "statement": "GoodStatement"}],
+                                      expected_sha256=lean_check.sha256_of(spec), timeout=60)
+    need(result["status"] == "passed" and result["sandbox"] == "podman", f"証明の照合が箱で通りません: {json.dumps(result, ensure_ascii=False)[:300]}")
+    return "偽の Lean を箱で動かして照合が通った。箱からは秘密・AONEXIS の口・作業フォルダの外への書き込みが断られた。本物の Lean は動かしていない"
+
+
+@probe("sbx-lifecycle", "sbx-relay-llm", "sbx-relay-mcp")
+def workspace(deck: Deck) -> str:
+    from app.maintenance import sandbox
+
+    deck.fake_node()
+    source = Path(deck.ok("POST", "/opencode/projects", {"name": "box-src"})["path"])
+    (source / "app.txt").write_text("元\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=x", "-c", "user.email=x@localhost", "commit", "-qm", "最初"]):
+        subprocess.run(["git", *args], cwd=source, check=True, capture_output=True)
+    made = deck.ok("POST", "/opencode/workspaces", {"source": "codedev:box-src", "name": "rc-box", "target": "llm_app"}, timeout=120)
+    name = made["name"]
+    try:
+        box = sandbox.load(name)
+        tries = " ; ".join((f"cat '{deck.secret}' && echo LEAK-secret", f"cat '{source}/app.txt' && echo LEAK-source", f"echo x > '{deck.root}/outside/ws.txt' && echo LEAK-write",
+                            f"/usr/bin/nc -z -w 1 127.0.0.1 {deck.port} && echo LEAK-deck", "/usr/bin/nc -z -w 1 192.0.2.1 9; [ $? = 0 ] && echo LEAK-net"))
+        ask = "curl -s -m 20 -o /dev/null -w '%{http_code} ' -H 'X-Requested-With: ControlDeck' "
+        base = f"http://127.0.0.1:{box.gateway_port}{API}"
+        text = sandbox.in_box(box, ["/bin/bash", "-c", f"({tries}) 2>/dev/null; echo 直した > app.txt; git commit -qam 直し && echo COMMITTED; "
+                                    f"{ask} {base}/llm/v1/models; {ask} {base}/addons/agent-mcp/tools; {ask} {base}/users; {ask} -X POST {base}/llm/v1/models/x/load"])
+        need("LEAK" not in text, f"作業場の箱の守りが効いていません: {text[:200]}")
+        need("COMMITTED" in text, f"作業場の中で直してコミットできません: {text[:200]}")
+        need(text.split()[-4:] == ["200", "200", "403", "403"], f"作業場の中継の答えが違います: {text.split()[-4:]}")
+        deck.ok("POST", f"/opencode/workspaces/{name}/lab/run", {"command": "python3 -m http.server {port} --bind {host}"}, timeout=90)
+        lab = deck.until(lambda: next((x for x in [deck.ok("GET", f"/opencode/workspaces/{name}/lab")] if x["listening"]), None), 30, "作業場のアプリが起動しません")
+        code, page = deck.call("GET", lab["preview_url"], raw=True, port=deck.port)
+        need(code == 200 and b"app.txt" in page, f"作業場の preview が開きません（{code}）")
+        need(not deck.ok("POST", f"/opencode/workspaces/{name}/lab/stop", {}, timeout=60)["running"], "作業場のアプリが止まりません")
+        need(deck.call("POST", f"/opencode/workspaces/{name}/adopt", {"confirm": True})[0] == 409, "関門を流していないのに取り込めました")
+        job_done(deck, deck.ok("POST", f"/opencode/workspaces/{name}/check", {})["job_id"])         # この小さなプロジェクトに関門の対象は無いので、不合格が正しい
+        need(deck.call("POST", f"/opencode/workspaces/{name}/adopt", {"confirm": True})[0] == 409, "関門に落ちたのに取り込めました")
+        taken = deck.ok("POST", f"/opencode/workspaces/{name}/adopt", {"confirm": True, "force": True}, timeout=120)
+        shown = subprocess.run(["git", "show", f"{taken['branch']}:app.txt"], cwd=source, capture_output=True, text=True).stdout
+        need("直した" in shown and (source / "app.txt").read_text(encoding="utf-8") == "元\n", "取り込んだ内容が、元のリポジトリの別のブランチに入っていません")
+    finally:
+        code, body = deck.call("DELETE", f"/opencode/workspaces/{name}?confirm=true", timeout=120)
+    need(code < 300 and not (deck.data / "sandboxes" / name).exists(), f"作業場を消せません（{code} {str(body)[:100]}）")
+    return ("git のプロジェクトから作業場を作り、箱の中で直してコミットし、アプリを動かして preview を開き、関門を通していない間は取り込みを断り、管理者の「それでも取り込む」で元のリポジトリの別のブランチへ入れ、消した。箱からは中継の"
+            "モデルの一覧と道具の一覧だけが通り、利用者の一覧とモデルの切り替えは 403、秘密・元のフォルダ・AONEXIS の直の口・外への通信は断られた。AONEXIS 本体の作業場（複製・PR）と、関門の合格は確かめていない")
+
+
+@probe("skills-deep-check")
+def deep_check(deck: Deck) -> str:
+    """精密検査が CLI を起こすところ（箱）だけ。検査の対象は公開の出どころのスキルに限られるので、外から取らずに中身を渡して動かす。"""
+    from app.skills import deep_check as deep
+
+    work = deck.root / "deep"
+    (work / "skill").mkdir(parents=True, exist_ok=True)
+    (work / "skill/SKILL.md").write_text("# 手順\n", encoding="utf-8")
+    for cli in ("claude", "codex"):
+        reply, _model = deep.launch_in_box(cli, work, "読んで判定する", timeout=60)
+        seen = json.loads(reply)
+        closed(seen)
+        need(seen["write_work"] != "ok", f"精密検査の {cli} が、読むだけのはずの中身へ書けました")
+        need(not seen["mcp"], f"精密検査の {cli} に道具の口が渡っています")
+    return "偽の Claude と Codex を、精密検査と同じ箱（読むだけ・道具なし・外へは許可リストだけ）で起こし、返事を受け取った。公開のスキルを取って判定までは動かしていない"
+
+
+@probe(guard=("skills-scan-box", "mcp-ui-check", "ext-android-sdk", "ext-box-playwright", "sbx-usb-devices"))
+def refusals(deck: Deck) -> str:
+    """Mac で使えない物が、守りを外して動くのではなく、理由を出して断ること。"""
+    from app.integrations.opencode import ui_check
+    from app.maintenance import sandbox
+
+    folder = deck.files / "scan-skill"
+    folder.mkdir(exist_ok=True)
+    (folder / "SKILL.md").write_text("---\nname: scan-skill\ndescription: 確認用\n---\n\n# 手順\n", encoding="utf-8")
+    (folder / "run.sh").write_text(f"touch '{deck.root}/outside/scan'\n", encoding="utf-8")
+    skill = deck.ok("POST", "/skills/custom", {"source": "folder", "folder": str(folder)})["id"]
+    deck.ok("POST", f"/skills/{skill}/intake", {})
+    need(deck.ok("GET", f"/skills/{skill}/scan")["box_ready"] is False, "Mac で使えない「箱で試す」が、画面に出ます")
+    job = job_done(deck, deck.ok("POST", f"/skills/{skill}/scan/box", {})["job_id"])
+    need(job["status"] == "failed" and "使えない" in str(job.get("error")) and not (deck.root / "outside/scan").exists(), f"スキルの台本の試しを断りません: {job['status']}")
+    try:
+        asyncio.run(ui_check.run_in_pod({"url": "http://127.0.0.1:20000/"}, deck.root / "shots", pod="none", blocked_ports=set()))
+        raise AssertionError("箱の中の Chrome を断りません")
+    except ui_check.UiCheckRefused as exc:
+        need("Mac" in str(exc), f"箱の中の Chrome を断る理由が違います: {exc}")
+    for feature in ("android-sdk", "box-playwright"):
+        code, body = deck.call("POST", f"/features/{feature}/install-jobs", {})
+        need(code == 422 and "Mac" in str(body), f"{feature} の導入を断りません（{code}）")
+    need(not [d for d in sandbox._tool_dirs() if d.name in ("android-sdk", "box-playwright")], "入っていない道具を箱へ渡しています")
+    work = deck.files / "usb"
+    work.mkdir(exist_ok=True)
+    done = subprocess.run(sandbox.container_argv(["/usr/bin/touch", "made"], workdir=work, writable=[work], devices=["/dev/null"], network="none"), capture_output=True, text=True)
+    need(done.returncode != 0 and "USB" in done.stderr and not (work / "made").exists(), f"USB 機器つきの箱を断りません: {done.stderr[:100]}")
+    return "スキルの台本の試し（strace が無い）・箱の中の Chrome・Android SDK と箱の Playwright の導入・USB 機器つきの箱は、どれも動かさずに理由を返して断った"
+
+
+@probe("ext-app-health")
+def health(deck: Deck) -> str:
+    """アプリの確認の 2 つのやり方: URL と、管理者が許した命令。"""
+    from app.applications import health as app_health
+    from app.schemas.apps import HealthCheckConfig
+
+    for command, expected in (("route_ok", True), ("route_write", False), ("route_slow", False)):
+        found = app_health.run(HealthCheckConfig(type="command", command_id=command, timeout_seconds=2), process_running=True)
+        need(found.ok is expected, f"確認の命令 {command} の結果が違います: {found.message}")
+    need(not (deck.root / "outside/health").exists(), "確認の命令がファイルを書けました")
+    page = app_health.run(HealthCheckConfig(type="http", url=f"http://127.0.0.1:{deck.llm_port}/health", timeout_seconds=5), process_running=True)
+    need(page.ok, f"URL の確認が通りません: {page.message}")
+    return "管理者が許した命令は書けない場所で動いて成否が出て、書こうとした命令は失敗、長い命令は時間切れで止まった。URL の確認は 200 で合格"
 
 
 @probe("nx-claude-usage")
@@ -887,8 +1243,8 @@ def main() -> int:
         print("この道具は Mac だけで使います（Linux の線は backend/tests と route-verify で見ます）", file=sys.stderr)
         return 2
     if not args.inner:       # 利用者の環境（HOME・鍵・本物の tmux）を引き継がない環境で、自分を起こし直す
-        with tempfile.TemporaryDirectory(prefix="route-check-", ignore_cleanup_errors=True) as folder:
-            root = Path(folder)
+        with tempfile.TemporaryDirectory(prefix="rc-", dir="/private/tmp", ignore_cleanup_errors=True) as folder:
+            root = Path(folder)          # 短く、symlink でない場所（箱の中継の Unix ソケットの道は 103 文字まで）
             env = {"PATH": f"{root}/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "ja_JP.UTF-8",
                    "HOME": f"{root}/home", "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TMUX_TMPDIR": f"{root}/tmux", "PYTHONDONTWRITEBYTECODE": "1",
                    "CONTROL_DECK_CONFIG": f"{root}/config.yaml", "CONTROL_DECK_TRANSLATE_LOOP": "0", "CONTROL_DECK_ATLAS_LOOP": "0",
