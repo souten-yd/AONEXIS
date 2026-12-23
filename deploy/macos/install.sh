@@ -87,18 +87,33 @@ requirements="$(shasum -a 256 "$repo/backend/requirements.txt" | cut -d' ' -f1)"
 if [ "$(cat "$root/venv/.req-stamp" 2>/dev/null || true)" != "$requirements" ]; then
   info "Python の部品を入れています"
   rm -f "$root/venv/.req-stamp"      # 途中で止まったら、前の版へ戻すときにも入れ直す
-  "$uv" pip install --quiet --python "$python" -r "$repo/backend/requirements.txt"
+  # 通信できないときは、前に取得した物だけで試す（前の版へ戻すときは、これで足りる）
+  "$uv" pip install --quiet --python "$python" -r "$repo/backend/requirements.txt" \
+    || "$uv" pip install --offline --quiet --python "$python" -r "$repo/backend/requirements.txt"
   echo "$requirements" > "$root/venv/.req-stamp"
 fi
 
-# 画面は中身で見る（更新に失敗して前の版へ戻したとき、前の画面がそのまま使える。通信も要らない）。印は dist の中に置き、作り直しで一緒に消える
+# 画面を作り直すかは、元のソースの中身で決める。印は dist の中に置き、作り直しで一緒に消える。
+# 作り直す前の画面を 1 つだけ控えておき、前の版へ戻すときはそれを使う（作り直しも通信も要らない。2 つ以上前の版へ戻すときは作り直す）
 frontend_mark() {
   (cd "$repo/frontend" && find . \( -name node_modules -o -name dist -o -name e2e -o -name test-results -o -name playwright-report \) -prune \
     -o -type f ! -name '*.tsbuildinfo' ! -name .DS_Store -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256; echo "$NODE_VERSION") | shasum -a 256 | cut -d' ' -f1
 }
+built() { cat "$1/.source-mark" 2>/dev/null || true; }
 dist="$repo/frontend/dist/index.html"
+previous="$root/cache/dist-previous"
 mark="$(frontend_mark)"
-if [ ! -f "$dist" ] || [ "$(cat "$repo/frontend/dist/.source-mark" 2>/dev/null || true)" != "$mark" ]; then
+if [ "$(built "$repo/frontend/dist")" != "$mark" ] && [ "$(built "$previous")" = "$mark" ]; then
+  info "控えておいた画面へ戻しています"
+  rm -rf "$repo/frontend/dist"
+  mv "$previous" "$repo/frontend/dist"
+fi
+if [ ! -f "$dist" ] || [ "$(built "$repo/frontend/dist")" != "$mark" ]; then
+  if [ -n "$(built "$repo/frontend/dist")" ]; then      # 途中で壊れた画面（印が無い）は控えない
+    cp -cR "$repo/frontend/dist" "$work/dist"
+    rm -rf "$previous"
+    mv "$work/dist" "$previous"
+  fi
   node="$root/tools/node-$NODE_VERSION"
   if [ ! -x "$node/bin/node" ]; then
     info "Node.js $NODE_VERSION を取得しています（約 58MB。画面のビルドにだけ使います）"

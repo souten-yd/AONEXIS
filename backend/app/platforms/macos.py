@@ -157,6 +157,14 @@ class MacPlatform(HostPlatform):
 
         return launchd_web.start_job(argv, cwd, data_dir().resolve() / "updates" / "selfupdate.plist")
 
+    def update_job_lost(self) -> str:
+        if not launchd_web.job_lost():
+            return ""
+        return "更新が途中で止まりました。直らないときは deploy/macos/install.sh をもう一度実行してください"
+
+    def rollback_problem(self, read: Callable[[str], str]) -> str:
+        return "" if "--prepare-only" in read("deploy/macos/install.sh") else "この版は古く、Mac では画面から戻せません"
+
     def update_python(self, repo: Path) -> str:
         return str(launchd_web.root() / "venv" / "bin" / "python")
 
