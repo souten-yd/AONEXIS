@@ -66,7 +66,7 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
     const area = visibleArea();
     const w = Math.min(width, area.width - 16);
     const room = area.bottom - area.top - 16;
-    const height = Math.min(ref.current?.scrollHeight ?? 0, room);
+    const height = Math.min(ref.current?.offsetHeight ?? 0, room);
     const x = at.x - area.offsetX, y = at.y - area.offsetY;
     // 指の下に入れば下、入らなければ上。どちらにも入らなければ見えている範囲に収めて中をスクロールする
     let top = y + 14 + height <= area.bottom - 8 ? y + 14 : y - 14 - height;
@@ -97,7 +97,7 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
   }, []);
   return createPortal(
     <div ref={ref} role={role} aria-label={label} data-finger-popover
-      style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top ?? 0, width: pos?.width ?? width, maxHeight: pos?.maxHeight, visibility: pos ? "visible" : "hidden" }}
+      style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top ?? 0, width: pos?.width ?? width, maxWidth: "calc(100vw - 16px)", maxHeight: pos?.maxHeight, visibility: pos ? "visible" : "hidden" }}
       className="z-[70] overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200 bg-white p-1.5 text-sm text-zinc-800 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
       {children}
     </div>, document.body);
@@ -108,9 +108,10 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
 function StyleRows({ value, recommended, onPick, expert, auto }: {
   value: string; recommended?: string; onPick: (id: ResearchStyleId) => void; expert: boolean; auto: boolean;
 }) {
-  const rows: { id: ResearchStyleId; name: string; fits: string; detail?: string }[] = [
+  const ja = navigator.language.toLowerCase().startsWith("ja");
+  const rows: { id: ResearchStyleId; name: string; fits: string; note?: string; detail?: string }[] = [
     ...(auto ? [{ id: "" as const, name: "自動", fits: "問いを読んで向く調べ方を勧めます（設定で既定を決めていればその調べ方）" }] : []),
-    ...RESEARCH_STYLES.map((s) => ({ id: s.id, name: styleName(s.id), fits: s.fits, detail: `広さ ${s.breadth} · 深さ ${s.depth} · 確かさ ${s.sure}` })),
+    ...RESEARCH_STYLES.map((s) => ({ id: s.id, name: styleName(s.id), fits: s.fits, note: ja ? s.note : s.noteEn, detail: `広さ ${s.breadth} · 深さ ${s.depth} · 確かさ ${s.sure}` })),
   ];
   return (
     <>
@@ -126,6 +127,7 @@ function StyleRows({ value, recommended, onPick, expert, auto }: {
                 {recommended && recommended === row.id && <span className="rounded bg-accent-100 px-1 text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">おすすめ</span>}
               </span>
               <span className="block text-xs leading-4 text-zinc-500 dark:text-zinc-400">{row.fits}</span>
+              {row.note && <span data-style-note lang={ja ? "ja" : "en"} className="mt-0.5 block text-xs leading-4 text-zinc-600 dark:text-zinc-300">{row.note}</span>}
               {expert && row.detail && <span data-style-detail className="mt-0.5 block text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{row.detail}</span>}
             </span>
           </button>
@@ -255,6 +257,19 @@ export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?:
       {expert && <p data-shape-detail className="mt-0.5 text-[11px] text-zinc-500">広さ {shape.breadth || "—"} · 深さ {shape.depth || "—"} · 確かさ {shape.sure || "—"}</p>}
       {skipped && <p data-shape-skipped className="mt-1 text-xs text-amber-700 dark:text-amber-300">{SKIPPED[skipped] ?? "この調べ方の段は完了できませんでした。"}{expert ? `（${skipped}）` : ""}</p>}
       {!made && <SuggestLine suggested={validStyle(shape.suggested)} onRerun={onRerun ? () => onRerun({ query: shape.query, style: validStyle(shape.suggested) }) : undefined} />}
+      {onRerun && !!shape.next?.length && (
+        <details data-shape-next className="mt-1.5 border-t border-zinc-200 pt-0.5 dark:border-zinc-700">
+          <summary className="min-h-11 cursor-pointer content-center text-xs text-zinc-600 dark:text-zinc-300">次に掘る所 {shape.next.length} 件（選ぶと「根っこまで掘る」で調べます）</summary>
+          <ul className="mt-0.5">
+            {shape.next.map((question) => (
+              <li key={question}>
+                <button type="button" data-dig-next onClick={() => onRerun({ query: question, style: "dig" })}
+                  className="min-h-11 w-full rounded-lg px-1.5 py-1.5 text-left text-xs leading-5 text-accent-700 [overflow-wrap:anywhere] hover:bg-accent-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 dark:text-accent-300 dark:hover:bg-accent-950/40">{question}</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {editing && onRerun && (
         <AssumptionEditor initial={shape.assumptions} onCancel={() => setEditing(false)}
           onSubmit={(items) => { setEditing(false); onRerun({ query: shape.query, style: keep, assumptions: items }); }} />

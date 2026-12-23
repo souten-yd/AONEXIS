@@ -93,7 +93,11 @@ def build(query: str, res: dict, sources: list[dict]) -> dict:
     plan = research.get("plan") or {}
     intent = plan.get("intent") or {}
     dig = research.get("dig") or {}
-    return {"query": query, **style_view(research.get("budget")),
+    from app.workflows import research_broad, research_budget
+
+    view = style_view(research.get("budget"))
+    return {"query": query, **view,
+            "next": research_broad.next_questions(str(res.get("report") or "")) if research_budget.flow(str(view.get("style") or "")).overview else [],
             "assumptions": [str(x) for x in intent.get("assumptions") or [] if str(x).strip()][:5],
             "comparison": comparison_view(res.get("comparison"), sources),
             "graph": graph_view(res.get("dig_graph"), dig.get("sources"), sources),

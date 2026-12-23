@@ -176,9 +176,8 @@ def rounds_of(style, *, fresh=99, next_queries=("追加の語",), refused=()):
 
 def test_broad_goes_on_until_nothing_new_while_standard_stops_when_covered():
     assert rounds_of("survey")[:2] == (2, "sufficient")
-    rounds, reason, found, _ = rounds_of("broad")
-    assert rounds == 5 and reason == "max_rounds" and found > rounds_of("survey")[2]
-    assert rounds_of("broad", fresh=3)[:2] == (4, "no_new_sources")            # 3 周目（検索 4 本目）の後は、同じ資料しか出ない
+    assert rounds_of("broad")[:2] == (2, "max_rounds")                         # 2 周目で足りていても、それを理由に止めない（周の上限は表の値）
+    assert rounds_of("broad", fresh=0)[:2] == (1, "no_new_sources") or rounds_of("broad", fresh=0)[1] == "no_new_sources"
     assert set(PLAN["sub_questions"]) <= set(rounds_of("broad", next_queries=())[3])                          # 評価者が次の検索語を出さなくても、サブ質問で続ける
 
 

@@ -208,6 +208,30 @@ def _sentence_id_for(atom_text: str, sentences: list[tuple[int, str]]) -> tuple[
     return research.claim_id(best[1]), best[0]
 
 
+# 比較の言い方（_COMPARE より広い。照合の順番の点には使わず、照合する文を選ぶときだけ使う）
+_KEY_COMPARE = re.compile(r"より.{0,20}(?:多|少な|長|短|速|遅|早|安|高|低|大き|小さ|強|弱|優|劣)|最も|もっとも|一番|最大|最小|最高|最低|に対して|と違")
+
+
+def key_sentences(report: str) -> tuple[str, dict]:
+    """数値・比較・結論の文だけを残し、ほかを同じ長さの空白にした報告（文の位置と ID は変わらない）と、件数。
+    「次に掘る所」の問いと、出典の無い「分からない事」は、主張ではないので数えない。"""
+    from app.workflows import research_quality as rq
+
+    kept = skipped = lead_end = 0
+    out = re.sub(r"[^\n]", " ", report)
+    for s in rq.fact_sentences(report):
+        if s["section"] == "次に掘る所" or (s["section"] == "分からない事" and not s["cited"]):
+            continue
+        if "結論" in s["section"]:
+            lead_end = max(lead_end, s["end"])
+        if s["nums"] or _COMPARE.search(s["clean"]) or _KEY_COMPARE.search(s["clean"]) or "結論" in s["section"]:
+            kept += 1
+            out = out[:s["at"]] + report[s["at"]:s["end"]] + out[s["end"]:]
+        else:
+            skipped += 1
+    return out, {"sentences": kept, "unchecked_sentences": skipped, "lead_end": lead_end}
+
+
 async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int | None = None) -> list[dict]:
     """レポートの文を、1 つの事実ずつの主張へ分ける。LLM が使えない・壊れたときは文の分割。
     各原子は sid（元の文の ID。knowledge/research.claim_id と同じ指紋）と at（レポート中の文の位置）を持ち、保存した主張と ID で結ぶ。
@@ -694,6 +718,8 @@ def claim_priority(claim: dict) -> int:
         score += 2
     if claim.get("cited"):
         score += 1
+    if claim.get("lead"):      # 冒頭の結論（いちばん読まれる所）
+        score += 8
     return score
 
 
@@ -740,9 +766,10 @@ def _copy_verdict(rep: dict, claim: dict) -> dict:
 
 async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore, embed: Embed | None = None,
                     *, parallel: int = 1, time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None,
-                    stats: dict | None = None) -> list[dict]:
+                    stats: dict | None = None, hard_stop: bool = False) -> list[dict]:
     """全部の主張を判定する。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定し、重要度の高い順に時間の予算まで進める。
-    予算を超えた残りは not_checked（決定論の検査は全件で済ませてある）。返り値は atoms と同じ順。"""
+    予算を超えた残りは not_checked（決定論の検査は全件で済ませてある）。返り値は atoms と同じ順。
+    hard_stop=True なら、予算の時点で返事待ちの照合もやめて not_checked にする（既定は、始めた照合の返事を待つ）。"""
     st = stats if stats is not None else {}
     st.update(atoms=len(atoms), duplicates=0, batches=0, batch_items=0, singles=0, batch_fallback_singles=0, skipped=0)
     reps, dup_of = group_duplicates(atoms)
@@ -855,7 +882,21 @@ async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete |
                 cand, fb = await _judge_pair(a, english, n, str(sources[n - 1].get("snippet") or ""), complete, gate, embed, r["flags"])
                 offer(a["id"], n, cand, fb)
 
-    await asyncio.gather(*(worker() for _ in range(max(1, parallel))))
+    workers = [asyncio.ensure_future(worker()) for _ in range(max(1, parallel))]
+    try:
+        if hard_stop and time_budget_s is not None:
+            await asyncio.wait(workers, timeout=time_budget_s)
+            if late := [w for w in workers if not w.done()]:
+                for w in late:
+                    w.cancel()
+                await asyncio.gather(*late, return_exceptions=True)
+                for cid in [cid for cid, e in acc.items() if e["left"] > 0]:
+                    acc[cid].update(left=0, skipped=True)
+                    settle(cid)
+        await asyncio.gather(*(w for w in workers if not w.cancelled()))
+    finally:
+        for w in workers:
+            w.cancel()
     st["seconds"] = round(time.monotonic() - started, 1)
     by_id = {a["id"]: a for a in atoms}
     for dup, rep in dup_of.items():
@@ -1215,21 +1256,31 @@ async def verify_report(
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
     embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None,
     time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None, citation_fix: bool = True,
-    citation_stage: bool = False, missing_sections: list[dict] | None = None,
+    citation_stage: bool = False, missing_sections: list[dict] | None = None, key_only: bool = False,
 ) -> dict:
-    """検証の段の全体。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
+    """検証の段の全体。key_only=True なら、数値・比較・結論の文だけを分解の前に選んで照合し、残りは「未照合」と数える。
+    そのときは、照合の後の LLM の書き直しをしない（根拠の無い数値・誤りの文は決まりだけで外す）。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
     sources = list(sources)
     note = (lambda *a, **k: None) if emit is None else emit
     note("verify_atomize", "主張を 1 つの事実ずつに分けています")
-    atoms = await atomize(report, complete, gate)
+    scope: dict | None = None
+    if key_only:      # 一覧は 1 項目 1 事柄で書かせているので、LLM で分けず文のまま使う（分解だけで 30 秒かかり、58 文が 63 件になっただけだった）
+        scoped, scope = key_sentences(report)
+        atoms = await atomize(scoped, None, gate)
+        for a in atoms:
+            a["lead"] = 0 <= a["at"] < scope["lead_end"]
+    else:
+        atoms = await atomize(report, complete, gate)
     note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています", claims_done=0, claims_total=len(atoms))
     # 全部の原子を記録する（先頭の件数で切らない）。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定する。
     # LLM の照合は重要度の高い順に time_budget_s（秒）まで・並列は parallel（モデルの空き枠）。残りは not_checked（決定論の検査は全件で済む）
     issues = citation_issues(report, len(sources))
     stats: dict = {}
     claims = await judge_all(atoms, sources, complete, gate, embed, parallel=parallel, time_budget_s=time_budget_s,
-                             check_limit=check_limit, stats=stats)
+                             check_limit=check_limit, stats=stats, hard_stop=key_only)
+    if scope is not None:
+        stats["scope"] = scope
     counts = verdict_counts(claims)
     note("verify_judged", f"根拠の判定 {counts}（重複 {stats['duplicates']} 件は写し・バッチ {stats['batches']} 回）",
          claims_done=len(atoms)-counts[NOT_CHECKED], claims_total=len(atoms))
@@ -1304,7 +1355,7 @@ async def verify_report(
                     claims[i][mark] = rep[mark]
             if rep is not None and rep.get("researched") and not c.get("researched"):
                 claims[i]["researched"] = rep["researched"]
-    return await _finalize(report, claims, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
+    return await _finalize(report, claims, sources, new_sources, None if key_only else complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
                            citation_stage=citation_stage, gate_sem=gate, embed=embed, emit=emit, missing_sections=missing_sections)
 
 
@@ -1406,6 +1457,13 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
              f"本文未取得 {counts['unverifiable']} 件・誤りと判定 {counts['contradicted']} 件"
              + (f"・時間の予算超過で未検証 {counts[NOT_CHECKED]} 件" if counts[NOT_CHECKED] else "") + "。"
              + (f"同じ主張 {st['duplicates']} 件は 1 回の照合を写した。" if st.get("duplicates") else ""), ""]
+    if st.get("scope"):
+        total = st["scope"]["sentences"] + st["scope"]["unchecked_sentences"]
+        place = lambda c: c["at"] if c.get("at", -1) >= 0 else c["id"]      # noqa: E731  1 つの文から分けた主張は 1 文と数える
+        open_ = {place(c) for c in claims if c["verdict"] in (NOT_CHECKED, "unverifiable") or c.get("by") == "fallback"}      # fallback = LLM の失敗で、語の一致だけで見た主張
+        checked = min(st["scope"]["sentences"], len({place(c) for c in claims} - open_))
+        block += [f"全 {total} 文のうち、照合できたのは {checked} 文です。残り {total - checked} 文は未照合です（照合の対象にしない文 {st['scope']['unchecked_sentences']}・"
+                  f"時間内に確かめられなかった文など {st['scope']['sentences'] - checked}。対象は数値・比較・結論の文だけ）。", ""]
     if health["fallback"]:
         block += [f"LLM の判定に失敗して LLM なしの判定になった主張が {health['fallback']} 件（LLM の照合が要った {health['needed']} 件中）あります。"
                   "その判定は語・数値の一致だけで粗いので、確認済みとして扱わないでください。", ""]

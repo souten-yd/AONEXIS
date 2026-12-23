@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 535 ファイル、6351 テスト（目的の未記入 7 ファイル）
-- E2E: 236 spec、619 テスト
+- backend: 536 ファイル、6388 テスト（目的の未記入 7 ファイル）
+- E2E: 236 spec、620 テスト
 
 ## backend（backend/tests）
 
@@ -6715,6 +6715,48 @@
 - `test_plan_confirm_shows_assumptions_and_resume_does_not_redo_brainstorm`
 - `test_revise_plan_can_edit_assumptions_and_keeps_intent`
 
+### backend/tests/test_research_broad.py
+
+目的: Deep Research「広く浅く」（見渡し）の試験。検索・LLM・HTTP は偽物（外へ出ない）。 目的: 1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 1,500 字まで、その観点の章にだけ渡す。 2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。編集・全体の書き直しをしない。渡していない番号の引用を残さない。 3. 照合: 数値・比較・結論の文だけを、分解の前に選ぶ。追加の検索をしない。残りは件数つきで「未照合」と出す。 4. 時間: 上限に達したら、そこまでの資料で報告を書き、その旨を出す。 5. ほかの調べ方（標準・比べる・掘る・一次資料）の数と進み方は変わらない。 評価: 上の 1 つでも破れると落ちる。 根拠: 2026-12-23 Mac（Splash）の実測。前の「広く浅く」は標準の倍率 1.25 で、集める量と時間だけが増え、引用した資料は標準と同じ 17 件だった。 対象: file:backend/app/workflows/research_broad.py, file:backend/app/workflows/research_budget.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_view.py
+
+- `test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources`
+- `test_candidate_pool_goes_past_the_standard_cap_but_stops_at_240`
+- `test_stops_after_one_round_when_searches_return_the_same_pages`
+- `test_report_has_three_chapters_and_no_rewrite_pass`
+- `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
+- `test_sources_skipped_at_first_are_looked_at_once_more`
+- `test_numbers_of_sources_the_aspect_was_not_given_are_removed`
+- `test_no_aspect_written_is_an_error`
+- `test_sources_from_other_queries_go_to_the_closest_aspect`
+- `test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay`
+- `test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecked`
+- `test_conclusions_are_checked_first_when_time_is_short`
+- `test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview`
+- `test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked`
+- `test_the_report_says_how_many_sentences_were_checked_in_one_line`
+- `test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_there_is_nothing`
+- `test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found`
+- `test_all_refused_or_no_answer_in_time_says_why`
+- `test_unknown_chapter_says_it_only_saw_the_list`
+- `test_a_broken_list_is_not_put_in_the_report`
+- `test_a_broken_conclusion_is_a_missing_chapter`
+- `test_other_ways_of_writing_the_numbers_are_read_as_citations`
+- `test_json_pieces_are_still_not_citations`
+- `test_answers_that_fell_back_to_word_matching_are_not_counted_as_checked`
+- `test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed`
+- `test_a_broken_unknown_chapter_is_missing`
+- `test_time_limit_writes_the_report_from_what_was_gathered`
+- `test_slow_checking_also_stays_inside_the_whole_limit`
+- `test_finishing_in_time_does_not_mention_the_limit`
+- `test_a_timeout_of_the_model_itself_is_not_our_limit`
+- `test_other_styles_keep_their_numbers`
+- `test_protected_material_keeps_the_standard_flow`
+- `test_a_shorter_verify_setting_wins`
+- `test_next_questions_are_given_to_the_view_only_for_the_overview`
+- `test_next_questions_read_the_forms_models_write`
+- `test_assessment_numbers_are_choices_not_free_integers` — 番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。
+- `test_the_choice_tells_time_and_what_gets_shallow_in_both_languages`
+
 ### backend/tests/test_research_citation_stage.py
 
 目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
@@ -9351,6 +9393,7 @@
 - compare table sorts, marks unknown and shows quote with source (${width}px)
 - concept links show relation, source and unsupported mark (${width}px)
 - style picker opens at the finger and the choice rides on send (${width}px)
+- the choice says what it trades and the next questions start a dig
 - auto only suggests: plan confirm, stopped run and finished run let the user switch
 - streaming run shows the suggestion as words only and expert sees the budget split
 
@@ -10837,7 +10880,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 771・試験 6970・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
+- 試験ファイル 772・試験 7008・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 132 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11012,7 +11055,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 74 |
+| `workflows` | 35 | 75 |
 
 試験の無い機能: `memory`
 
@@ -11026,6 +11069,6 @@
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
 - 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
 - 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
+- 0.71 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_lost_chapters.py`（目的が近い 0.56 / 同じ対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_verify.py）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.60 `backend/tests/test_research_lost_chapters.py` ↔ `backend/tests/test_research_realrun_fixes.py`（目的が近い 0.45 / 同じ対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py）
 
