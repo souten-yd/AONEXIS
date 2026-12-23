@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.config import data_dir
-from app.features import host_support, playwright_browsers
+from app.features import host_support, playwright_browsers, private_catalog
 
 logger = logging.getLogger("control_deck.features")
 
@@ -347,6 +347,20 @@ def _npm_global(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run([npm, *args, "--no-fund", "--no-audit"], capture_output=True, text=True,
                           timeout=900, check=False)
 KNOWN_FEATURES = set(FEATURES)
+_PUBLIC_FEATURES = frozenset(FEATURES)
+_private_features: set[str] = set()
+
+
+def sync_private(*, look: bool = True) -> None:
+    """非公開の Add-on を一覧へ足す・外す。look=False なら導入済みだけ（gh も通信も使わない）。"""
+    global KNOWN_FEATURES, _private_features
+    specs = {**private_catalog.installed(), **(private_catalog.visible() if look else {})}
+    specs = {key: spec for key, spec in specs.items() if key not in _PUBLIC_FEATURES}
+    FEATURES.update(specs)
+    if set(specs) != _private_features:
+        KNOWN_FEATURES = (KNOWN_FEATURES - _private_features) | set(specs)
+        _private_features = set(specs)
+        invalidate_feature_cache()
 
 
 class FeatureError(RuntimeError):
@@ -1057,6 +1071,8 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
             release_bundle.install(feature_id, FEATURES[feature_id])
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
+        if FEATURES[feature_id].get("private_repo"):
+            private_catalog.remember(feature_id, FEATURES[feature_id])
         return status(feature_id)
     result = _install_package(feature_id, latest=False)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1210,6 +1226,8 @@ def update(feature_id: str) -> dict:
             result = release_bundle.install(feature_id, FEATURES[feature_id])
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
+        if FEATURES[feature_id].get("private_repo"):
+            private_catalog.remember(feature_id, FEATURES[feature_id])
         return {**status(feature_id), "previous_version": result["previous_version"] or previous}
     result = _install_package(feature_id, latest=True)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1310,6 +1328,7 @@ def restore_enabled_services() -> None:
     from app.addons import registry as addon_registry
     from app.features import release_bundle
 
+    sync_private(look=False)
     retire_removed_features()
     try:
         from app.patents import store as patent_store

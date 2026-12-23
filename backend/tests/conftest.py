@@ -228,6 +228,27 @@ def _fresh_feature_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_real_private_catalog():
+    """非公開の Add-on の目録（features/private_catalog）が、試験の中で本物の gh・GitHub を呼ばないようにする。
+    開発の PC は所有者でログインしているので、止めないと機能の一覧が機械ごとに変わる。確かめる試験は自分で _gh を差し替える。
+    monkeypatch は使わない（上と同じ理由）。"""
+    from app.features import private_catalog, registry
+
+    original = private_catalog._gh
+
+    def blocked(args, **options):
+        raise private_catalog.PrivateCatalogError("試験は本物の gh を呼ばない")
+
+    private_catalog._gh, private_catalog._found = blocked, None
+    yield
+    private_catalog._gh, private_catalog._found = original, None
+    for key in registry._private_features:
+        registry.FEATURES.pop(key, None)
+    registry.KNOWN_FEATURES = registry.KNOWN_FEATURES - registry._private_features
+    registry._private_features = set()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_hf_successor_lookup():
     """新しい世代の探索（models_mgmt/successors）が、試験の中で本物の huggingface.co へ出ないようにする
     （2026-12-19 に共通の GitHub の口を差し替え忘れて本物へ出た事故の再発防止）。確かめる試験は自分で _fetch を差し替える。

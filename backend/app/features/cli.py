@@ -7,6 +7,7 @@ from app.features import registry
 
 
 def main() -> None:
+    registry.sync_private()
     parser = argparse.ArgumentParser(prog="control-deck-feature")
     parser.add_argument("action", choices=("status", "install", "update", "enable", "disable", "uninstall"))
     parser.add_argument("feature", nargs="?", default="opencode-v2", choices=sorted(registry.KNOWN_FEATURES))

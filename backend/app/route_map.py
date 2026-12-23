@@ -1097,6 +1097,12 @@ ROUTES: tuple[Route, ...] = (
           "AONEXIS・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
           _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/github_api.py"), "external",
           "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。api.github.com への問い合わせは web_collector/github_api.get_sync の 1 か所（同じ URL の返事をディスクで使い回す・上限の残りを記録・使い切ったら名前つきの失敗・設定の GitHub トークンがあれば Authorization。出口は egress.pinned_fetch_sync のまま）。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
+    Route("ext-private-addon", "backend", "github", "subprocess",
+          "非公開の Add-on の目録と署名つき Release の取得: 所有者の GitHub アカウントがこの PC の gh に登録されているときだけ。無ければ導入のボタンも口も出さない",
+          ("auth", "audit", "confidential", "no_secrets"),
+          _o("features/private_catalog.py", "features/release_bundle.py", "features/registry.py", "features/router.py"), "external",
+          "2026-12-23 利用者の決まり。非公開の名前・URL はこの公開リポジトリに書かず、所有者の非公開リポジトリのうち決めたトピックを付けたものから読む。"
+          "通信はホストの gh（api.github.com だけ・引数は固定の形）に任せ、トークンは子プロセスの環境だけを通る。取得した物の署名・降格の拒否・展開の検査は公開の Add-on と同じ release_bundle"),
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
           "Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品",
           ("auth", "audit", "approval", "path_check", "confidential"),

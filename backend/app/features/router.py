@@ -42,6 +42,7 @@ class FeatureJobRequest(BaseModel):
 
 @router.get("")
 def features(user: User = Depends(require_permission("settings.manage"))):
+    registry.sync_private()
     return list_features()
 
 

@@ -40,6 +40,25 @@ The operator CLI derives valid feature IDs from the same trusted registry as
 Settings and the API. Shell entrypoints must not maintain a second fixed
 feature allowlist; catalog review remains the authorization boundary.
 
+## Private Add-ons (2026-12-23)
+
+A private Add-on is offered only on a machine whose `gh` holds the owner's
+GitHub account. Without it the feature list omits the entry and the install
+endpoint answers 404. This repository is public, so it never names one.
+
+- `features/private_catalog.py` looks through the owner's private repositories
+  for the topic `aonexis-addon` and reads `aonexis-catalog.json` from the default
+  branch. The login is checked on every listing, the catalog every ten minutes.
+  Anything doubtful stays hidden.
+- The file holds `id`, `name`, `summary`, `artifact_name`,
+  `allowed_host_capabilities` and `publisher_keys`. Size and time limits belong
+  to the Host. A public catalog ID cannot be replaced.
+- Release files are read through `gh`, then pass the same signature, downgrade,
+  extraction and rollback checks as public bundles. The publisher key comes from
+  the same private repository, so the trust anchor is the owner's account.
+- An installed private Add-on stays listed after a logout so it can be disabled
+  or removed. Updating it needs the login again.
+
 ## Trust and format
 
 Each catalog entry fixes the GitHub owner/repository, release metadata endpoint,
