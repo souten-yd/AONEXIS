@@ -1870,6 +1870,16 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
   const [vision, setVision] = useState(initial?.vision ?? "on");
   const [parallel, setParallel] = useState(initial?.parallel ?? 1);
   const [drafting, setDrafting] = useState(initial?.drafting ?? "auto");
+  const pickFamily = (info: StrataFamilyInfo) => {
+    setFamily(info.id); setModel((info.quantizations.find((q) => !q.reason) ?? info.quantizations[0])?.id ?? "");
+    if (!info.kv.includes(kv)) setKv(info.kv[0]);
+    if (!info.drafting.includes(drafting)) setDrafting("auto");
+  };
+  // 初期値の系列がこの機械で使えないとき（Mac など）は、使える先頭の系列から始める
+  useEffect(() => {
+    const usable = selectableFamilies.find((f) => f.quantizations.some((q) => !q.reason));
+    if (!initial && usable && !selectableFamilies.some((f) => f.id === family)) pickFamily(usable);
+  }, [catalog.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [kvResident, setKvResident] = useState(String(initial?.kv_resident ?? initial?.engine_settings?.["kv-resident"] ?? ""));
   const [ramKeep, setRamKeep] = useState(String(initial?.ram_keep_gib ?? initial?.engine_settings?.STRATA_RAM_KEEP_GIB ?? initial?.engine_settings?.["ram-keep-gib"] ?? ""));
   const memoryConfig = { alias, family, model, context, port: Number(port), model_path: modelPath.trim(), kv, vision, parallel, drafting,
@@ -1927,11 +1937,8 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="block text-xs">モデル系列
           <select aria-label="Strataモデル系列" value={family} disabled={running || catalogLoading || catalog.isError} onChange={(e) => {
-            const next = e.target.value;
-            setFamily(next); setModel(families.find((f) => f.id === next)?.quantizations[0]?.id ?? "");
-            const info = families.find((f) => f.id === next);
-            if (info && !info.kv.includes(kv)) setKv(info.kv[0]);
-            if (info && !info.drafting.includes(drafting)) setDrafting("auto");
+            const info = families.find((f) => f.id === e.target.value);
+            if (info) pickFamily(info); else setFamily(e.target.value);
           }} className={field}>
             {!selectableFamilies.some((f) => f.id === family) && <option value={family}>{family}</option>}
             {selectableFamilies.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}

@@ -9,7 +9,7 @@
 - [Mac] Strata を導入・更新・削除でき、モデルを登録・起動・停止できる（Apple Silicon・macOS 15 以降。置き場はすべてデータの中）。起動は launchd の一時的な登録で行う。目録には、Metal で動き、メモリに載る物だけを出す（32GB では Muse は UD-Q5_K_XL まで）。
 - [Mac] Splash・Strata・llama.cpp の大きなモデルを同時に載せない。ほかを起動する前に Splash を止め、答えている途中なら断る。止まった Splash へ要求が来れば、ほかを降ろして起動する。
 - 検証: 関係する試験（Mac）。本物の launchd と偽の strata で起動・停止・失敗・時間切れ。本物の Strata 0.2.40 を、外への通信を断った使い捨ての置き場で動かし、版の表示・目録・手元の Muse 2 種の登録と起動の計画（取得 0GB）まで合格。
-- 未確認: モデルを載せた起動・会話・速さ・メモリ（Mac）、Linux の実機での Muse の起動、画像（mmproj が要る）、Playwright の画面の試験、Linux での全試験。
+- 未確認: モデルを載せた起動・会話・速さ・メモリ（Mac）、Linux の実機での Muse の起動、画像（mmproj が要る）、Linux での全試験。画面の試験（Playwright・Mac の Chrome）は 30 件合格、1 件（取得ジョブの停止 → 再開）は main でも同じ所で落ちる。
 
 ## 2026-12-23 [共通] 入口と伝達ルートの整理・安全の点検・README の全面改訂（feat/routes-safety-readme）
 

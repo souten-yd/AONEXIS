@@ -17,12 +17,13 @@ import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
 type Quant = { id: string; label: string; download_gib: number | null; memory_gib: number | null;
-  fit: "fits" | "tight" | "no" | "unknown"; uncensored: boolean; manual: boolean };
-const q = (id: string, download_gib: number | null, memory_gib: number | null, fit: Quant["fit"]): Quant =>
-  ({ id, label: id.toUpperCase().replace(/-/g, "_"), download_gib, memory_gib, fit, uncensored: false, manual: false });
+  fit: "fits" | "tight" | "slower" | "no" | "unknown"; uncensored: boolean; manual: boolean; reason: string };
+const q = (id: string, download_gib: number | null, memory_gib: number | null, fit: Quant["fit"], reason = ""): Quant =>
+  ({ id, label: id.toUpperCase().replace(/-/g, "_"), download_gib, memory_gib, fit, uncensored: false, manual: false, reason });
 const family = (id: string, name: string, engine: "qwen" | "other", quantizations: Quant[],
-  extra: Partial<{ visible: boolean; manual: boolean; uncensored: boolean; note: string; thinking: boolean }> = {}) =>
-  ({ id, name, short_name: id, engine, thinking: true, visible: true, manual: false, uncensored: false, note: "", quantizations, ...extra });
+  extra: Partial<{ visible: boolean; manual: boolean; uncensored: boolean; note: string; thinking: boolean; kv: string[]; drafting: string[] }> = {}) =>
+  ({ id, name, short_name: id, engine, thinking: true, visible: true, manual: false, uncensored: false, note: "",
+    kv: ["int8", "q4_0", "k8v4", "fp16"], drafting: ["auto", "mtp", "dflash2", "off"], quantizations, ...extra });
 
 const CATALOG = {
   families: [
@@ -37,7 +38,10 @@ const CATALOG = {
     family("hy4-flash", "Tencent Hy4-Flash", "other", [q("sq-64", 62, 64, "fits"), q("sq-96", 89.6, 96, "no")]),
     family("inkling-2-mini", "Inkling 2 Mini（Thinking Machines）", "other",
       ["sq-20", "sq-15", "sq-10", "ud-q8_k_xl", "ud-q4_k_xl", "ud-q4_k_m", "ud-iq4_xs",
-        "ud-q3_k_xl", "ud-iq3_xxs", "ud-q2_k_xl", "ud-iq2_xxs", "ud-iq1_m", "ud-iq1_s"].map((id) => q(id, 19.3, 20, "fits"))),
+        "ud-q3_k_xl", "ud-iq3_xxs", "ud-q2_k_xl", "ud-iq2_xxs", "ud-iq1_m", "ud-iq1_s"].map((id) => q(id, 19.3, 20, "fits")), { drafting: ["auto", "off"] }),
+    family("glimmer", "Muse Glimmer 1.5 30B", "other",
+      [q("gsq-rco-iq3_xxs", 16.3, 12.6, "fits", "Strata を v0.2.38 以降へ更新すると使えます"), q("gsq-rco-iq3_s", 17.1, 13.4, "fits")],
+      { kv: ["auto", "fp16", "q8_0"], drafting: ["auto", "dflash2", "off"] }),
     family("deepseek41", "DeepSeek V4.1 Flash", "other", [q("ista-das-coder", 70, 40, "unknown")]),
     // NVIDIA が要る系列。この PC では目録にはあるが画面には出さない。
     family("nvfp4", "NVFP4（NVIDIA だけ）", "qwen", [q("nvfp4", 60, 40, "fits")], { visible: false }),
@@ -81,9 +85,9 @@ for (const width of [1280, 320]) {
     const sheet = await openStrataRegistration(page);
 
     const families = sheet.getByLabel("Strataモデル系列");
-    await expect(families.locator("option")).toHaveCount(10);
+    await expect(families.locator("option")).toHaveCount(11);
     expect(await families.locator("option").evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value)))
-      .toEqual(["qwen", "coder", "swift", "unsloth", "gyro", "qwen36", "hy4-flash", "inkling-2-mini", "deepseek41", "orca"]);
+      .toEqual(["qwen", "coder", "swift", "unsloth", "gyro", "qwen36", "hy4-flash", "inkling-2-mini", "glimmer", "deepseek41", "orca"]);
     // Playwright の toBeDisabled は <option> の disabled を見ないので、要素の disabled を直接確かめる
     expect(await families.locator("option[value='orca']").evaluate((el) => (el as HTMLOptionElement).disabled)).toBe(true);
     await expect(families.locator("option[value='orca']")).toContainText("無検閲・手作業が要る（案内）");
@@ -106,6 +110,14 @@ for (const width of [1280, 320]) {
     await expect(sheet.getByLabel("思考の深さ")).toBeVisible();
     await expect(sheet.getByLabel("投機デコード").locator("option")).toHaveCount(2);
     await expect(sheet.getByLabel("StrataKVのVRAM保持長", { exact: true })).toHaveCount(0);
+
+    // Muse: KV の形式と投機デコードは系列の物だけ。古い Strata で動かない量子化は理由つきで選べない。
+    await families.selectOption("glimmer");
+    await expect(quants).toHaveValue("gsq-rco-iq3_s");
+    await expect(quants.locator("option[value='gsq-rco-iq3_xxs']")).toContainText("v0.2.38 以降へ更新");
+    expect(await quants.locator("option[value='gsq-rco-iq3_xxs']").evaluate((el) => (el as HTMLOptionElement).disabled)).toBe(true);
+    await expect(sheet.getByLabel("KVキャッシュ")).toHaveValue("auto");
+    await expect(sheet.getByLabel("投機デコード").locator("option")).toHaveCount(3);
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/strata-catalog-${width}.png`, fullPage: true });

@@ -676,11 +676,12 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
             "size_min_gib": min(sizes) if sizes else None, "size_max_gib": max(sizes) if sizes else None,
             "variants": variants, "_order": index,
         })
-    # 本体がおすすめを出さないとき（この PC の判定が無い・手の表）は、Strata の標準（GSQ-RCO の Qwen3.8-Flash-Next）
+    # 本体がおすすめを出さないとき（この PC の判定が無い・手の表）は、Strata の標準（GSQ-RCO の Qwen3.8-Flash-Next）。
+    # それが載らず出ていない機械（メモリの小さい Mac）では Muse
     if runtime == "strata" and not any(m["recommended"] for m in out):
-        for item in out:
-            if item["id"] == "strata:qwen":
-                item["recommended"] = True
+        shown = {m["id"]: m for m in out}
+        if standard := shown.get("strata:qwen") or shown.get("strata:glimmer"):
+            standard["recommended"] = True
     # おすすめ → 載るものがある → 本体の目録の順
     out.sort(key=lambda m: (not m["recommended"], not any(v["fit"] == "fits" for v in m["variants"]), m["_order"]))
     for item in out:
