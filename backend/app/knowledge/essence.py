@@ -305,10 +305,7 @@ def parse_essence_ref(essence_ref: str) -> tuple[str, int]:
     どの分野の抽出か分からない id で当て推量をすると、別の分野の同じ番号へ人の承認が
     誤着するのを防げない。
     """
-    shard, _, number = (essence_ref or "").partition(":")
-    if shard not in store.SHARDS or not number.isdigit():
-        raise store.KnowledgeError("抽出の参照が不正です（分野:番号 の形で指定してください）")
-    return shard, int(number)
+    return documents.parse_ref(essence_ref, "抽出の参照が不正です（分野:番号 の形で指定してください）")
 
 
 def review(essence_ref: str, item_index: int, decision: str, note: str = "", reviewer: str = "") -> dict:

@@ -184,7 +184,7 @@ FEATURES: tuple[Feature, ...] = (
              _F + "pages/Login.tsx", _F + "features/auth/**", _F + "api/passkeys.ts"],
        docs=["security-model.md"]),
     _f("alerts", "通知", "system", "通知の種類・ルール・チャンネル・Web Push・ホームの知らせ",
-       api=["/alert-channels", "/alert-events", "/alert-rules", "/notification-settings", "/push", "/home-notices"],
+       api=["/alert-channels", "/alert-rules", "/notification-settings", "/push", "/home-notices"],
        code=[_B + "alerts/**", _F + "features/alerts/**"], docs=["design-notification-kinds.md"]),
     # ---------------------------------------------------------------- 基盤
     _f("shell", "画面の骨組み", "system", "Home・ナビゲーション・共通部品（ui・icons・hooks）・API クライアント・ホームの要約（GET /home/summary）",

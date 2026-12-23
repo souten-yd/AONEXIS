@@ -86,7 +86,7 @@ def is_public(address: str) -> bool:
         mapped = ip.ipv4_mapped or ip.sixtofour
         if mapped is not None:
             return is_public(str(mapped))
-        if ip.teredo:
+        if ip.teredo or ip.is_site_local:        # fec0::/10（廃止された内部用）は is_global が True を返す
             return False
     if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
             or ip.is_unspecified or not ip.is_global):

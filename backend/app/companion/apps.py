@@ -29,7 +29,7 @@ from fastapi import HTTPException
 from pathlib import Path
 
 from app.companion import appdata, elf_assets, firmware, registry
-from app.web_collector import egress, github_api
+from app.web_collector import download, egress, github_api
 
 # 取り込める repo の初期値（2026-12-10 から登録簿 data/companion/registry.json が正本）。登録簿が無い初回の読み込みで、
 # ここの 5 つをそのまま書き写す（既存の置き場・版・動きを変えない）。以後は登録簿だけが決める（管理者が URL で足す・外す）。
@@ -155,17 +155,8 @@ def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
 
 def fetch_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:
     """大きい資産を dest へストリームで書く外への取得の出口（メモリに載せない。試験はここを差し替える）。"""
-    with egress.pinned_stream_sync(url, hosts=hosts, timeout=60,
-                                   headers={"Accept": "application/octet-stream", "User-Agent": "ControlDeck-Companion"}) as response:
-        if int(response.headers.get("content-length") or 0) > limit:
-            raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
-        written = 0
-        with dest.open("wb") as out:
-            for chunk in response.iter_bytes(1024 * 1024):
-                written += len(chunk)
-                if written > limit:
-                    raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
-                out.write(chunk)
+    download.pinned_download_sync(url, dest, hosts=hosts, limit=limit, overwrite=True,
+                                  headers={"Accept": "application/octet-stream", "User-Agent": "ControlDeck-Companion"})
 
 
 def _get_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:

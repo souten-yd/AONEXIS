@@ -1952,7 +1952,7 @@ def import_project(source_path: str) -> dict:
     """
     import shutil as _shutil
 
-    source = files.resolve(source_path)
+    source = files.resolve_tree(source_path)
     if not source.is_dir():
         raise CodeAgentError("フォルダを指定してください")
     root = codedev_root()

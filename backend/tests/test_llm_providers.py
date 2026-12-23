@@ -77,7 +77,6 @@ def test_provider_api_and_workflow_compatibility(admin_client, monkeypatch):
         return expected
 
     monkeypatch.setattr(providers, "list_providers", fake_list)
-    assert admin_client.get("/api/v1/models/providers").json() == expected
     workflow = admin_client.get("/api/v1/workflows/llm-endpoints")
     assert workflow.status_code == 200
     assert workflow.json()[0]["base_url"] == "http://127.0.0.1:8080/v1"
@@ -95,7 +94,7 @@ def test_removed_ollama_provider_is_not_found(monkeypatch):
 
     monkeypatch.setattr(provider_adapters.providers, "list_providers", catalog)
     for operation in (provider_adapters.list_models("ollama"), provider_adapters.load_model("ollama", "qwen"),
-                      provider_adapters.unload_model("ollama", "qwen"), provider_adapters.delete_model("ollama", "qwen")):
+                      provider_adapters.unload_model("ollama", "qwen")):
         with pytest.raises(provider_adapters.ProviderNotFound):
             asyncio.run(operation)
 
@@ -133,7 +132,6 @@ def test_llama_adapter_lists_and_controls_each_catalog_instance(monkeypatch, tmp
     monkeypatch.setattr(provider_adapters.llama, "health", health)
     monkeypatch.setattr(provider_adapters.llama, "start_instance", lambda alias: (calls.append(("start", alias)) or (True, "")))
     monkeypatch.setattr(provider_adapters.llama, "stop_instance", lambda alias: (calls.append(("stop", alias)) or (True, "")))
-    monkeypatch.setattr(provider_adapters.llama, "delete_instance", lambda alias: calls.append(("delete", alias)))
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: {})
 
     listed = asyncio.run(provider_adapters.list_models("llama.cpp"))
@@ -142,8 +140,7 @@ def test_llama_adapter_lists_and_controls_each_catalog_instance(monkeypatch, tmp
     assert listed[1]["details"]["port"] == 8101 and listed[1]["details"]["vision_enabled"] is False
     asyncio.run(provider_adapters.load_model("llama.cpp", "b"))
     asyncio.run(provider_adapters.unload_model("llama.cpp", "a"))
-    asyncio.run(provider_adapters.delete_model("llama.cpp", "b"))
-    assert calls == [("start", "b"), ("stop", "a"), ("delete", "b")]
+    assert calls == [("start", "b"), ("stop", "a")]
 
 
 async def _async_result(calls, call, result):
@@ -168,30 +165,7 @@ def test_external_provider_rejects_mutation(monkeypatch):
     with pytest.raises(provider_adapters.UnsupportedOperation):
         asyncio.run(provider_adapters.load_model("external", "remote"))
     with pytest.raises(provider_adapters.UnsupportedOperation):
-        asyncio.run(provider_adapters.get_model_config("external", "remote"))
-
-
-def test_llama_common_config_rejects_identity_changes(monkeypatch):
-    import asyncio
-    import pytest
-    from app.models_mgmt import provider_adapters
-
-    async def catalog(**kwargs):
-        return [{
-            "id": "llama.cpp", "provider": "llama.cpp", "managed": True,
-            "available": True, "models": ["local"], "capabilities": ["list", "configure"],
-        }]
-
-    instance = {"alias": "local", "model_path": "/models/local.gguf", "port": 8080, "ctx_size": 4096}
-    monkeypatch.setattr(provider_adapters.providers, "list_providers", catalog)
-    monkeypatch.setattr(provider_adapters.llama, "get_instance", lambda alias: dict(instance))
-    monkeypatch.setattr(provider_adapters.llama, "save_instance", lambda alias, patch: {"selected_alias": alias})
-
-    assert asyncio.run(provider_adapters.get_model_config("llama.cpp", "local"))["ctx_size"] == 4096
-    configured = asyncio.run(provider_adapters.configure_model("llama.cpp", "local", {"ctx_size": 8192}))
-    assert configured["model"] == "local"
-    with pytest.raises(provider_adapters.InvalidConfiguration):
-        asyncio.run(provider_adapters.configure_model("llama.cpp", "local", {"model_path": "/tmp/other.gguf"}))
+        asyncio.run(provider_adapters.unload_model("external", "remote"))
 
 
 def test_common_provider_api_routes(admin_client, monkeypatch):
@@ -203,32 +177,14 @@ def test_common_provider_api_routes(admin_client, monkeypatch):
     async def loaded(provider_id, model_id):
         return {"model": model_id, "loaded": True}
 
-    async def configured(provider_id, model_id, patch):
-        return dict(patch)
-
-    async def model_config(provider_id, model_id):
-        return {"ctx_size": 4096}
-
-    async def ensure_operation(provider_id, operation):
-        return {"provider": provider_id, "managed": True, "capabilities": [operation]}
-
     monkeypatch.setattr(provider_adapters, "list_models", listed)
     monkeypatch.setattr(provider_adapters, "load_model", loaded)
-    monkeypatch.setattr(provider_adapters, "get_model_config", model_config)
-    monkeypatch.setattr(provider_adapters, "configure_model", configured)
-    monkeypatch.setattr(provider_adapters, "ensure_operation", ensure_operation)
     assert admin_client.get("/api/v1/models/providers/llama.cpp/models").json()[0]["id"] == "m"
     response = admin_client.post(
         "/api/v1/models/providers/llama.cpp/models/m/load",
         json={"keep_alive": "1h"}, headers={"X-Requested-With": "ControlDeck"},
     )
     assert response.status_code == 200 and response.json()["loaded"] is True
-    assert admin_client.get("/api/v1/models/providers/llama.cpp/models/m/config").json() == {"ctx_size": 4096}
-    configured_response = admin_client.put(
-        "/api/v1/models/providers/llama.cpp/models/m/config",
-        json={"ctx_size": 8192}, headers={"X-Requested-With": "ControlDeck"},
-    )
-    assert configured_response.status_code == 200 and configured_response.json() == {"ctx_size": 8192}
     # 撤去した Ollama の取得の口（pull-jobs）は無い
     assert admin_client.post(
         "/api/v1/models/providers/llama.cpp/pull-jobs",

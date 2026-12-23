@@ -52,8 +52,8 @@
 | `/` | SATA TOSHIBA THNSN9240GES1 | 218G | **29G (87%)** | OS + ホーム |
 | `/data1tb` | **NVMe SanDisk SSD Plus 1TB** (`/dev/nvme0n1p1`) | 916G | **775G (11%)** | UUID `3ebc97b1-f47a-41a4-b8b9-4c62ba55f1a4` |
 
-- `/data1tb` は `/etc/fstab` に UUID 指定・ext4・`defaults,noatime`・pass 2 で登録済み → **起動時に自動マウント**。所有者 `souten:souten 755` で書き込み可。
-- `loginctl show-user souten` → `Linger=yes`。ログインなしで boot 時に user manager が起動する。
+- `/data1tb` は `/etc/fstab` に UUID 指定・ext4・`defaults,noatime`・pass 2 で登録済み → **起動時に自動マウント**。所有者 `user:user 755` で書き込み可。
+- `loginctl show-user user` → `Linger=yes`。ログインなしで boot 時に user manager が起動する。
 - ローカル fstab のマウントは `local-fs.target` で完了し、`user@1000.service` はその後に起動する → **user unit 起動時に `/data1tb` は利用可能**。
 - ただし **`RequiresMountsFor=` は user unit では機能しない**（user manager 自身の mount unit 名前空間で解決され、システム側マウントを見ない）。`ExecStartPre` の `findmnt` ガードを使うこと。
 
@@ -114,7 +114,7 @@
 ### 済んでいること
 
 1. **バックアップ取得済み**: `./deck.sh backup` →
-   `/home/souten/ControlDeck/backups/control-deck-backup-20260818-081019.tar.gz`（676K）
+   `/home/user/ControlDeck/backups/control-deck-backup-20260818-081019.tar.gz`（676K）
 2. **移設前の状態を退避済み**（scratchpad `premigration/`）: `llama-runtime.json` / `model-runtime-policy.json` /
    `ollama-settings.json` / `config/config.yaml` / 全 `cdapp-llama-*.service` / `control-deck-web.service` /
    稼働 unit 一覧 / enabled 一覧。
@@ -153,7 +153,7 @@
    git_apps_dir: /data1tb/ControlDeck/apps
    files:
      allowed_roots:
-       - /home/souten
+       - /home/user
        - /data1tb/LLM               # モデルライブラリ
        - /data1tb/ControlDeck/app   # リポジトリ
        # /data1tb/ControlDeck/data（data_dir）は意図的に含めない
@@ -226,7 +226,7 @@ embedding(8094) 1024 次元・reranker(8095) がオンデマンド起動 / OpenC
   `status=209/STDOUT` で起動失敗していた（ダッシュボードに「失敗したアプリ」が出続ける）。
   DB の `managed_applications.script_path` も旧パスだった。
   → DB を置換してから `applications.service.sync_unit(app)` で unit を再生成する。
-- **OpenCode の `project_path`**。削除済みの `/home/souten/ControlDeck` を指していた。
+- **OpenCode の `project_path`**。削除済みの `/home/user/ControlDeck` を指していた。
 - **旧単一 `cdapp-llama.service`**。エンドポイント別 unit へ移行済みで未使用のまま
   旧パスを参照して残っていたので撤去した。
 - **Playwright のブラウザ**。`PLAYWRIGHT_BROWSERS_PATH` は `deck.sh` と systemd unit には
@@ -499,7 +499,7 @@ embedding/reranker は対象外。2 回目以降は何もしない。
   さらに **500 を掴んだら待って投げ直す**（`_CAPACITY_RETRIES = 3`）。
   空き容量は正確に予測できないため、予測を厳しくするより弾かれてから吸収する方針。
   400 は再試行しない。共有KVを持たない provider（Ollama / 外部）は再試行しない。
-- API: `GET /models/llama/endpoints/{id}/capacity`。
+- API: `GET /models/llama/capacity`（全部の endpoint をまとめて返す。1 本ずつの `…/endpoints/{id}/capacity` は、呼び手が無いので 2026-12-23 に消した）。
 - UI: 「最大同時リクエスト数」+「KVを共有プールにする（推奨）」トグル。
   共有時と分割時で説明を出し分ける。
 

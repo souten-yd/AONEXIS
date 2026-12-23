@@ -23,6 +23,7 @@ from app.display_power import service as display
 from app.models_mgmt import runtime_policy
 from app.server_mode import leftovers, service
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 URL = "/api/v1/settings/server-mode"
 REPO = Path(__file__).resolve().parents[2]
@@ -201,6 +202,7 @@ class FakeSystemctl:
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
 
+@linux_only("systemd と sudo の補助プログラム")
 def test_helper_on_off_uses_only_allowlisted_units_and_restores_only_what_it_disabled(monkeypatch, tmp_path, capsys):
     helper = _helper()
     fake = FakeSystemctl()

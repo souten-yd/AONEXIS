@@ -63,7 +63,7 @@
 | `/models/llama/capacity`（`models_mgmt/router.py`） | `llama.list_instances()` を **4 回**（直に 2 回・`list_endpoints()` の中・`local_llm.llm_instances()` の中）。1 回ごとに登録モデル 1 件につき `systemctl --user show` を 1 回起動。Maya は登録ごとに `systemctl is-active`、Strata は CLI（短いキャッシュあり）。動いているエンドポイントへ loopback の HTTP（`/slots`・`/metrics`）。最後に見えたモデルの記録 | **最も重い**。llama.cpp の登録数を N、Maya を Nm とすると subprocess が 1 回あたり **4N + Nm**。しかも 4 回のうち 3 回は `async def` の中で直に呼ばれ、**その間イベントループが止まる** |
 | `/apps`（`applications/router.py`） | 全アプリについて `runtime_info`（`systemctl show` 1 回＋ psutil でプロセスの木） | アプリ数 M に比例（subprocess M 回） |
 | `/home-notices`（`alerts/home_notice.py`） | 警報の DB 2 問・**全アプリの `runtime_info` をもう一度**・更新の状態・承認のフォルダを読む・閉じた印のファイル | subprocess M 回（`/apps` と同じ仕事の重複） |
-| `/alert-events` | DB 1 問 | 軽い（`/home-notices` と重複） |
+| `/alert-events` | DB 1 問 | 軽い（`/home-notices` と重複。要約に含まれ、2026-12-23 に入口を消した） |
 | `/system/approvals` | 承認のフォルダの JSON を全部読む | 軽い〜中（`/home-notices` と重複） |
 | `/jobs` | メモリ＋DB の統合・OpenCode の復旧の照合・再開できる記録の一覧 | 中 |
 | `/models/cloud-summary` | メモリの集計（まれに外部のモデル一覧を 1 時間に 1 回まで） | 軽い |

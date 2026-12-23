@@ -124,7 +124,7 @@ POST   /models/llama/endpoints/{id}/delete  # 所属 instance があれば 409
 POST   /models/providers/{pid}/models/reorder  {order: [id, ...]}
 ```
 
-`LlamaInstanceBody` に `endpoint_id: str | None`、`order: int | None (ge=1, le=64)` を追加。`port` は互換のため受理し続け、指定時は「その port の endpoint を探し、無ければ作る」。`_validated_provider_patch` の `forbidden` 集合に `endpoint_id` / `order` を追加（identity 系は専用ルートのみ）。
+`LlamaInstanceBody` に `endpoint_id: str | None`、`order: int | None (ge=1, le=64)` を追加。`port` は互換のため受理し続け、指定時は「その port の endpoint を探し、無ければ作る」。`endpoint_id` / `order` のような identity 系は専用ルートだけで変える（共通の設定 API `…/models/{id}/config` は 2026-12-23 に消した）。
 
 ---
 
@@ -186,7 +186,7 @@ THINK_LEVEL_BUDGETS = {"off": 0, "low": 1024, "medium": 4096, "high": 16384, "xh
 
 - 一覧行の削除ボタンを llama.cpp でも表示する（`Models.tsx:308` の `selectedProvider === "ollama" &&` ガードを外す）。`LlamaDetailSheet` に `onDelete` を渡す。
 - `llama.delete_instance(alias, *, delete_file: bool = False)`。`delete_file` 時は (1) `files.resolve(model_path)` で許可ルート内を再検証、(2) **他 instance が同じ path を参照していないこと**を確認、してから `unlink`。`router.py:755` のハードコード `gguf_deleted: False` を実値にする。
-- `POST /llama/instances/{alias}/delete` に `DeleteInstanceBody {delete_file: bool = False}` を追加。共通ルート `DELETE /models/providers/llama.cpp/models/{id}?delete_file=` も対応。
+- `POST /llama/instances/{alias}/delete` に `DeleteInstanceBody {delete_file: bool = False}` を追加。共通ルート `DELETE /models/providers/{pid}/models/{id}` は、呼び手が無いので 2026-12-23 に消した。
 - 確認ダイアログ（既存 `ConfirmDialog` は `children` を取れる）に「GGUF ファイル本体も削除する（{サイズ}）」チェックを置く。既定 OFF。
 
 ### D-2. 並べ替え
@@ -307,7 +307,7 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 | `/` | SATA SSD (TOSHIBA 240GB) | 218G | **29G (87%使用)** | OS + ホーム。`~/ドキュメント/LLM` に **36GB の GGUF**、`~/.local/share/control-deck/models` に 3.5GB |
 | `/data1tb` | **NVMe (SanDisk 1TB)** | 916G | **775G (11%使用)** | `/data1tb/LLM` に **96GB のモデル**（Qwen3.6-27B / 35B-A3B / Qwen3.8-27B）があるが **AONEXIS からは見えない** |
 
-原因は `config/config.yaml` の `files.allowed_roots` が `/home/souten` だけで、**`/data1tb` が許可ルート外**のため。`files.resolve()` を通る FilePicker・GGUF スキャン・instance 登録・HF ダウンロードのすべてが NVMe に触れない。結果として、空きが逼迫している `/` 側の `~/ドキュメント/LLM` だけが使われている（登録中の `llama` / `Qwen3.8-27B` はいずれもこちら）。
+原因は `config/config.yaml` の `files.allowed_roots` が `/home/user` だけで、**`/data1tb` が許可ルート外**のため。`files.resolve()` を通る FilePicker・GGUF スキャン・instance 登録・HF ダウンロードのすべてが NVMe に触れない。結果として、空きが逼迫している `/` 側の `~/ドキュメント/LLM` だけが使われている（登録中の `llama` / `Qwen3.8-27B` はいずれもこちら）。
 
 ### 設計: ストレージを検出し、ユーザーが選ぶ
 
@@ -357,9 +357,9 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 **「NVMe 側の AONEXIS が初期起動するようにできるか」→ できる。** 条件は既に揃っている。
 
 - `/data1tb` は `/etc/fstab` に UUID 指定・ext4・`defaults,noatime`・pass 2 で登録済み → **起動時に自動マウントされる**（手動/automount ではない）。
-- `loginctl show-user souten` が `Linger=yes` → ログインなしで boot 時に user manager が起動する。
+- `loginctl show-user user` が `Linger=yes` → ログインなしで boot 時に user manager が起動する。
 - ローカル fstab のマウントは `local-fs.target`（`sysinit.target` → `basic.target`）で完了し、**`user@1000.service` はその後に起動する**ので、user unit が動き出す時点で `/data1tb` は利用可能。
-- `/data1tb` は `souten:souten 755` で書き込み可。
+- `/data1tb` は `user:user 755` で書き込み可。
 - `control-deck-web.service` は `deploy/systemd/control-deck-web.service.in` の `@REPO_ROOT@` を `deck.sh` の `install_web_unit()`（deck.sh:237-247）が置換して生成する。**パスは完全にパラメータ化されており、移設後に `./deck.sh service` を実行すれば追従する。**
 - `data_dir` は `config.yaml` の `data_dir:` キーで差し替えられる（`backend/app/config.py:172, 199-202`。既定は `~/.local/share/control-deck`）。
 
@@ -380,7 +380,7 @@ ExecStartPre=/usr/bin/findmnt --target @DATA_MOUNT@ --mountpoint @DATA_MOUNT@
 ```
 $VOL/
   ControlDeck/
-    app/          リポジトリ + .venv + node_modules ← /home/souten/ControlDeck   (630MB)
+    app/          リポジトリ + .venv + node_modules ← /home/user/ControlDeck   (630MB)
     data/         data_dir                          ← ~/.local/share/control-deck (8.5GB)
     cache/        pip / uv / npm / playwright / HF  ← ~/.cache・~/.npm            (8.6GB)
   LLM/

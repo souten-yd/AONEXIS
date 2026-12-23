@@ -30,7 +30,7 @@ from app.applications import systemd
 from app.config import data_dir, get_config
 from app.features import private_catalog
 from app.platforms import host
-from app.web_collector import egress, github_api
+from app.web_collector import download, egress, github_api
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -253,16 +253,10 @@ def _download(spec: dict[str, Any], asset: dict[str, Any], destination: Path) ->
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in allowed:
         raise ReleaseBundleError("release download host is not trusted")
-    limit = int(spec["max_download_bytes"])
-    written = 0
     try:   # 出口は egress の 1 か所（リダイレクトの各段も https・許可ホストだけ）
-        with egress.pinned_stream_sync(url, hosts=tuple(allowed), timeout=60,
-                                       headers={"User-Agent": "ControlDeck"}) as response, destination.open("xb") as stream:
-            for chunk in response.iter_bytes(1024 * 1024):
-                written += len(chunk)
-                if written > limit:
-                    raise ReleaseBundleError("download exceeds catalog size limit")
-                stream.write(chunk)
+        download.pinned_download_sync(url, destination, hosts=tuple(allowed), limit=int(spec["max_download_bytes"]))
+    except download.TooLarge as exc:
+        raise ReleaseBundleError("download exceeds catalog size limit") from exc
     except egress.EgressRejected as exc:
         raise ReleaseBundleError("release download redirected outside trusted hosts") from exc
 

@@ -35,7 +35,7 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
                      "refuse_confidential_cloud", "protection.", "confidential"),
     # オフライン・機密判定だけでは DNS / IP / リダイレクトの宛先検査の裏付けにならない。
     "ssrf_guard": ("guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync", "pinned_stream_sync",
-                   "allowed_endpoint"),
+                   "pinned_download_sync", "allowed_endpoint"),
     "destination_policy": ("check_destination",),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
@@ -55,11 +55,18 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
 ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
 
 # ------------------------------------------------------------ 外部への出口の検出
-NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
+NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient",
+                 # 一回きりの呼び出しと、もっと下の層。2026-12-23 まで数えておらず、素の httpx.stream での外部の取得を見逃していた
+                 *(f"httpx.{verb}" for verb in ("get", "post", "put", "patch", "delete", "head", "options", "request", "stream",
+                                                "HTTPTransport", "AsyncHTTPTransport")),
+                 "socket.create_connection", "asyncio.open_connection", "websockets.connect", "smtplib.SMTP", "smtplib.SMTP_SSL",
+                 "http.client.HTTPConnection", "http.client.HTTPSConnection", "urllib.request.urlretrieve", "snapshot_download",
+                 "hf_hub_download",
+                 "urllib.request.urlopen", "urlopen",
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
-                 "requests.Session", "aiohttp.ClientSession"}
+                 "requests.head", "requests.patch", "requests.Session", "aiohttp.ClientSession"}
 GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
-               "pinned_stream_sync"}
+               "pinned_stream_sync", "pinned_download_sync"}
 # ensure_external_allowed は「秘密の会話・オフラインでは外へ出さない」関所で、宛先（内部アドレス・リダイレクト）は検査しない。
 # 2026-12-01 まではこれだけで出口の検査を通ったことにしていたので、素の httpx で任意の宛先へ出る呼び出しを見逃していた。
 # いまは宛先の検査（guarded_* / pinned_*）を通る呼び出しだけを「検査済み」とする
@@ -75,10 +82,16 @@ EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
 # 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
 ALLOWED_EGRESS: dict[str, str] = {
+    "backend/app/diagnostics/selftest.py": "宛先は 127.0.0.1:ポート（登録したランタイムの health）",
+    "backend/app/maintenance/egress_proxy.py": "箱からの外向きの中継そのもの。decide（許可した名前とポートだけ）→ 名前解決 → public_addresses（公開のアドレスだけ）→ その IP へ接続",
+    "backend/app/monitoring/fan_tune.py": "宛先は管理下の llama-server（登録の instance の base_url）だけ",
+    "backend/app/news/imagegen_worker.py": "取得は Hugging Face の公式の部品だけ（リポジトリと版をコードに固定。リダイレクトは huggingface_hub が追う）",
+    "backend/app/remote_desktop/guacd.py": "宛先は 127.0.0.1 の guacd だけ",
+    "backend/app/remote_desktop/service.py": "宛先は管理者が登録したリモート接続先（待ち受けの有無だけを見る。認証情報は送らない）",
     "backend/app/addon_runtime/retrieval_ai.py": "宛先は loopback だけ（retrieval endpoint must be loopback の検査）",
     "backend/app/applications/webview.py": "宛先は 127.0.0.1:登録ポート（管理アプリの画面の中継）",
     "backend/app/project_lab/webview.py": "宛先は 127.0.0.1:登録ポート（Project Lab のプレビューの中継）",
-    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（取得は別ファイル）",
+    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（モデルの取得は egress の pinned_stream_sync）",
     "backend/app/simbench/ocr_cpu.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（講座の --ocr-device cpu。取得はしない）",
     "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
     "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
@@ -120,6 +133,10 @@ LLM_CALL_ALLOWED: dict[str, str] = {
 
 # egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
 ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/alerts/notify.py::_get_socket": "接続先は _send_email が検査したアドレス（_pinned）に固定",
+    "backend/app/maintenance/cli_box.py::start_assistant": "宛先は 127.0.0.1（箱の中継が待ち受けたかの確認）",
+    "backend/app/web_collector/egress.py::guarded_transport": "出口の検査そのものの定義（GuardedBackend へ差し替える）",
+    "backend/app/web_collector/egress.py::open_guarded": "出口の検査そのものの定義（検査済みの IP へ接続）",
     "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
     "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
     "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
@@ -141,28 +158,9 @@ class Gap:
 
 
 # 既知の不合格。キーは (ルート id か ファイル, 検査の名前)。直ったら消す（残っていると不合格になる）。
-_PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない"
-_ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
-_ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
-KNOWN_GAPS: dict[tuple[str, str], Gap] = {
-    # --- 判定は関所へ集めた（access_gate・caller_tier）。次は「関所の外に残る呼び出し」で、判定ではなく実行元の本人確認・LLM の出口・
-    #     Nexarch の閉じたチームの名前の判定。理由と次の手を書いて残す（2026-12-20）
-    ("backend/app/workflows/chat_persist.py", "knowledge-gate:judge-exception"): Gap(
-        "chat_local.registered / serving / require_local_choice（実行元の本人確認＝この PC のユニットのリスナーの確認と、鍵の会話で外部を断る例外化）。断るかの判定は access_gate.refuse_external_model、区分は caller_tier",
-        "段 B: 本人確認を caller_tier の verify へ移す", "低"),
-    ("backend/app/models_mgmt/runtime_provider.py", "knowledge-gate:judge-exception"): Gap(
-        "chat_local.serving（managed_chat の要求の送信前の本人確認）。LLM の出口の検査 check_destination は関所 llm-destination（送信の直前の検査。区分の規則は caller_tier と同じ）",
-        "段 B: check_destination の区分を caller_tier へ寄せる", "低"),
-    ("backend/app/companion/talk.py", "knowledge-gate:judge-exception"): Gap(
-        "offline.local_target（機器の会話の既定の行き先を手元の LLM にする）", "段 B: 機器の会話も 409 と理由にそろえる", "低"),
-    ("backend/app/memory/service.py", "knowledge-gate:judge-exception"): Gap(
-        "offline.local_target・chat_local.registered（記憶を作る LLM が確認済みのローカルか。記憶は知識の入口ではない）", "段 B: caller_tier の verify へ", "低"),
-    ("backend/app/commander/teams.py", "knowledge-gate:judge-exception"): Gap(
-        "local_model_problem（Nexarch の閉じたチームで使えるモデルの名前の判定。Zen・Go のモデルは接続先の URL を持たず caller_tier の接続先の区分で決められない）。CLI の種類の区分は caller_tier.tier_of_actor",
-        "段 B: Zen・Go のモデルを caller_tier の外部として表に持つ", "中"),
-    # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
-    # --- 守りの主張が裏付けられないもの
-}
+# 2026-12-23 に 0 件になった: 最後の 5 件は、手元か外部か・実行元の本人確認を caller_tier を通さず呼んでいた所。足すときは、守りを
+# 直せない理由と次の手を書く。
+KNOWN_GAPS: dict[tuple[str, str], Gap] = {}
 
 
 # ------------------------------------------------------------ 結果
@@ -463,12 +461,9 @@ def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, a
                                    f"{name} が宛先の検査（guarded_* / pinned_*）を通らない関数 {func} の中にある",
                                    f"{path}:{call_line}"))
             continue
-        if False:
-            out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
-        else:
-            out.append(Finding(path, "egress_outside_map", False,
-                               f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
-                               f"{path}:{line}"))
+        out.append(Finding(path, "egress_outside_map", False,
+                           f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
+                           f"{path}:{line}"))
     return out
 
 
@@ -652,9 +647,10 @@ def judge_calls_outside_gate(path: Path) -> list[tuple[int, str]]:
     return out
 
 
-# 判定そのものではなく「実行元の本人確認」「LLM の出口の検査」など、関所の外に残る呼び出し。KNOWN_GAPS に理由つきで書く
+# 「実行元の本人確認」と「手元の行き先への差し替え」の中身。呼ぶ窓口は caller_tier だけ（registered・serving・require_local_choice・
+# local_target）。ほかのファイルが中身を直に呼ぶと、手元か外部かの判定の道がまた増えるので不合格にする
 JUDGE_EXCEPTION_CALLS = {("chat_local", "registered"), ("chat_local", "serving"), ("chat_local", "require_local_choice"),
-                         ("chat_local", "target"), ("offline", "local_target"), ("teams", "local_model_problem")}
+                         ("chat_local", "target"), ("offline", "local_target")}
 
 
 def judge_exception_files(root: Path = REPO) -> dict[str, list[str]]:
@@ -672,8 +668,6 @@ def judge_exception_files(root: Path = REPO) -> dict[str, list[str]]:
                 parts = _dotted(node).split(".")
                 if len(parts) >= 2 and (parts[-2], parts[-1]) in JUDGE_EXCEPTION_CALLS:
                     out.setdefault(rel, []).append(f"{parts[-2]}.{parts[-1]}")
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "local_model_problem":
-                out.setdefault(rel, []).append("local_model_problem")
     return out
 
 
@@ -693,7 +687,7 @@ def check_judge_in_gate(root: Path = REPO) -> list[Finding]:
         findings.append(Finding("backend/app", "knowledge-gate:judge", True, "判定の呼び出しは access_gate・caller_tier だけ", ""))
     for rel, names in judge_exception_files(root).items():
         findings.append(Finding(rel, "knowledge-gate:judge-exception", False,
-                                "関所の外に残る呼び出し: " + ", ".join(sorted(set(names))), rel))
+                                "caller_tier を通らない呼び出し: " + ", ".join(sorted(set(names))), rel))
     return findings
 
 

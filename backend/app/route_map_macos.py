@@ -217,7 +217,8 @@ LINES: dict[str, Line] = {
     "skills-watch-ui": _same("skill_watch"),
     "dev-test-run": Line("replaced", "systemd の scope の代わりに、別の session で流して終わりに process group ごと止める",
                          ("tools/testharness/testharness/cordon.py",), "killpg", guard="weaker",
-                         guard_note="session を抜けた子は止められない。残り物の掃除と、結果の仕分けは /proc を読む作りで動かない", tests=("test_testharness",)),
+                         guard_note="session を抜けた子は止められない", tests=("test_testharness",),
+                         gap="残り物の掃除と結果の仕分けは /proc を読む作りで動かない（その試験は Mac では飛ばす）"),
     "dev-test-ledger-read": _same("testledger"),
     "box-relay-cli": _box("箱の外の中継が、許した口だけを通す。箱の中には本物のトークンを置かない", "cli_box", "sandbox_gateway", owner="backend/app/maintenance/cli_box.py", marker="shared_loopback"),
     "nx-team-git": _same("commander_team_t3b"),
@@ -400,7 +401,7 @@ def evidence(route_id: str, line: Line, data: dict | None = None) -> dict:
     if row.get("level"):
         out.update(level=row["level"], how=row["how"], date=row["date"])
     elif passed and len(passed) == len(line.tests):
-        out.update(level="tested", how="試験 " + "・".join(f"{n}（{tests[n]['passed']} 件）" for n in passed), date=max(tests[n]["date"] for n in passed))
+        out.update(level="tested", how="試験 " + "・".join(f"{n}（{tests[n]['passed']} 件{'・飛ばし ' + str(tests[n]['skipped']) if tests[n].get('skipped') else ''}）" for n in passed), date=max(tests[n]["date"] for n in passed))
     return out
 
 

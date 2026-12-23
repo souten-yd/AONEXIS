@@ -22,12 +22,14 @@ SENSITIVE_NAMES = {
 def _safe_candidates(root: Path, *, max_entries: int = 5000) -> tuple[list[dict], bool]:
     entries: list[dict] = []
     truncated = False
+    denied = set(files.denied_inside(root))          # ホームなどを指したとき、Files が断る場所の中身は集めない
     for current, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS and not (Path(current) / name).is_symlink()]
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS and not (Path(current) / name).is_symlink()
+                       and Path(current) / name not in denied]
         for filename in filenames:
             path = Path(current) / filename
             relative = path.relative_to(root)
-            if path.is_symlink() or filename.casefold() in SENSITIVE_NAMES:
+            if path.is_symlink() or path in denied or filename.casefold() in SENSITIVE_NAMES:
                 continue
             try:
                 resolved = path.resolve(strict=True)

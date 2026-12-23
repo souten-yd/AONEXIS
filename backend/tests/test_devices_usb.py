@@ -58,8 +58,9 @@ class Host:
 
 
 @pytest.fixture
-def host(tmp_path, monkeypatch):
+def host(tmp_path, monkeypatch, socket_dir):
     h = Host(tmp_path / "host")
+    h.sock = socket_dir / "usbmuxd"
     monkeypatch.setattr(devices, "SYS_ROOT", h.sys)
     monkeypatch.setattr(devices, "DEV_ROOT", h.dev)
     monkeypatch.setattr(devices, "USBMUXD_SOCKET", h.sock)

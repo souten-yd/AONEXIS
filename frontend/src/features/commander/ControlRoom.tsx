@@ -11,7 +11,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  answerLeaderQuestion, createAutoTeam, deleteTeam, fetchAccounts, fetchTeamsSummary, landTeam, resumeLeader,
+  answerLeaderQuestion, createAutoTeam, deleteTeam, fetchAccounts, fetchTeamsSummary, keptText, landTeam, resumeLeader,
   type CommanderAccount, type CommanderConsole, type RoomAttention, type Team, type TeamRoom,
 } from "../../api/commander";
 import { fetchRunpodOverview, runpodOverviewKey } from "../../api/runpod";
@@ -288,7 +288,7 @@ function TidyTeam({ team, onChanged }: { team: Team; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    try { await deleteTeam(team.id); setConfirm(false); onChanged(); show("チームを片付けました"); }
+    try { const kept = await deleteTeam(team.id); setConfirm(false); onChanged(); show(keptText("チームを片付けました", kept)); }
     catch (e) { show(e instanceof Error ? e.message : "片付けられませんでした", "error"); }
     setBusy(false);
   };

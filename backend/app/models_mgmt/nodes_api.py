@@ -139,11 +139,6 @@ def _hub_denied(db: Session, request: Request, user: User, action: str, exc: hom
     return HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Hub-Code": exc.code})
 
 
-@router.get("/homehub")
-async def hub_get(user: User = MANAGE):
-    return await asyncio.to_thread(homehub.view)
-
-
 @router.put("/homehub")
 async def hub_connect(body: HubConnect, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """宛先と鍵を確かめて（GET /api/devices）保存する。確かめに通らなければ保存しない。機器の一覧を返す。"""

@@ -2,7 +2,7 @@
  * 同じ形: public/favicon.svg と icon-*.png（scripts/brand-icons.py で作る）。 */
 export function Logo({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg viewBox="157 55 443 444" width={size} height={size} className={className} role="img" aria-label="Control Deck">
+    <svg viewBox="157 55 443 444" width={size} height={size} className={className} role="img" aria-label="AONEXIS">
       <rect x="157" y="55" width="443" height="444" rx="98" fill="#0a1530" />
       <path fill="#1772ff" d="M320 127H528V326L487 368V169H277Z" />
       <path fill="#55b2ff" d="M273 192H467V360L430 398V232H233Z" />

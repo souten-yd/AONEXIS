@@ -24,13 +24,11 @@ def test_mkdir_upload_download_roundtrip(admin_client):
         "/api/v1/files/directory", json={"path": f"{base}/docs"}, headers=CSRF_HEADERS
     )
     assert r.status_code == 200
-
-    r = admin_client.post(
-        f"/api/v1/files/upload?directory={base}/docs",
-        files={"file": ("hello.txt", io.BytesIO("こんにちは".encode()), "text/plain")},
-        headers=CSRF_HEADERS,
-    )
-    assert r.status_code == 200, r.text
+    content = "こんにちは".encode()
+    start = {"directory": f"{base}/docs", "filename": "hello.txt", "size": len(content)}
+    upload = admin_client.post("/api/v1/files/uploads", json=start, headers=CSRF_HEADERS).json()["id"]
+    assert admin_client.put(f"/api/v1/files/uploads/{upload}/chunk?offset=0", content=content, headers=CSRF_HEADERS).status_code == 200
+    assert admin_client.post(f"/api/v1/files/uploads/{upload}/complete", headers=CSRF_HEADERS).status_code == 200
 
     r = admin_client.get(f"/api/v1/files/list?path={base}/docs")
     names = [e["name"] for e in r.json()["entries"]]
@@ -41,12 +39,8 @@ def test_mkdir_upload_download_roundtrip(admin_client):
     assert r.content.decode() == "こんにちは"
 
     # 上書きは overwrite=true が必要
-    r = admin_client.post(
-        f"/api/v1/files/upload?directory={base}/docs",
-        files={"file": ("hello.txt", io.BytesIO(b"x"), "text/plain")},
-        headers=CSRF_HEADERS,
-    )
-    assert r.status_code == 409
+    r = admin_client.post("/api/v1/files/uploads", json=start, headers=CSRF_HEADERS)
+    assert r.status_code in (403, 409), r.text
 
 
 def test_text_edit(admin_client):

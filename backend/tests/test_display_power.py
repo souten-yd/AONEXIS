@@ -19,6 +19,7 @@ import pytest
 
 from app.display_power import service
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 URL = "/api/v1/settings/display"
 
@@ -126,6 +127,7 @@ def _helper_module():
     return module
 
 
+@linux_only("systemd と sudo の補助プログラム")
 def test_privileged_helper_only_starts_or_stops_one_allowlisted_manager(monkeypatch, capsys):
     helper = _helper_module()
     calls = []

@@ -25,6 +25,7 @@ from app.database import SessionLocal
 from app.models import AuditLog, CompanionDevice
 from app.speech import irodori, irodori_native, settings, supertonic
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 from tests.test_companion import _auth, _pair, _reset  # noqa: F401
 
 
@@ -64,6 +65,7 @@ def _sample(client, key, **body):
     return client.post("/api/v1/companion/device/voice/sample", json=body, headers=_auth(key))
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_default_list_matches_models_tts_and_synthesis_is_unchanged(admin_client, tts):
     key = _pair(admin_client)["key"]
     body = admin_client.get("/api/v1/companion/device/voices", headers=_auth(key)).json()
@@ -75,6 +77,7 @@ def test_default_list_matches_models_tts_and_synthesis_is_unchanged(admin_client
     assert tts["calls"] == [(settings.DEFAULTS["tts_voice"], settings.DEFAULTS["tts_speed"])]   # 今まで通り
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_choice_applies_to_that_device_only_and_global_settings_stay(admin_client, tts):
     a, b = _pair(admin_client, "A"), _pair(admin_client, "B")
     before = settings.load()
@@ -89,6 +92,7 @@ def test_choice_applies_to_that_device_only_and_global_settings_stay(admin_clien
     assert admin_client.get("/api/v1/companion/device/status", headers=_auth(b["key"])).json()["voice"]["id"] == ""
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_spoken_reply_uses_device_voice_but_other_synthesis_does_not(admin_client, tts):
     paired = _pair(admin_client)
     _voice(admin_client, paired["key"], voice="F4")
@@ -110,6 +114,7 @@ def test_out_of_list_voice_and_out_of_range_speed_are_422(admin_client, tts):
     assert tts["calls"] == []
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_partial_update_and_reset(admin_client, tts):
     key = _pair(admin_client)["key"]
     _voice(admin_client, key, voice="F2")
@@ -117,6 +122,7 @@ def test_partial_update_and_reset(admin_client, tts):
     assert _voice(admin_client, key, voice="", speed=0).json()["current"] == {"id": "", "name": "既定", "speed": 0.0}
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_sample_tries_candidate_without_saving(admin_client, tts):
     key = _pair(admin_client)["key"]
     _voice(admin_client, key, speed=1.5)
@@ -125,6 +131,7 @@ def test_sample_tries_candidate_without_saving(admin_client, tts):
     assert admin_client.get("/api/v1/companion/device/voices", headers=_auth(key)).json()["current"]["id"] == ""
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_missing_voice_falls_back_to_the_default_voice(admin_client, tts):
     paired = _pair(admin_client)
     _voice(admin_client, paired["key"], voice="F5", speed=1.5)
@@ -137,6 +144,7 @@ def test_missing_voice_falls_back_to_the_default_voice(admin_client, tts):
     assert _sample(admin_client, paired["key"], voice="", speed=0).status_code == 502  # 既定も失敗したら今までどおり 502
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_stale_stored_voice_is_ignored(admin_client, tts):
     paired = _pair(admin_client)
     with SessionLocal() as db:
@@ -147,6 +155,7 @@ def test_stale_stored_voice_is_ignored(admin_client, tts):
     assert tts["calls"] == [(settings.DEFAULTS["tts_voice"], settings.DEFAULTS["tts_speed"])]
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_change_is_audited_and_screen_can_set_it(admin_client, tts):
     paired = _pair(admin_client)
     _voice(admin_client, paired["key"], voice="M2")

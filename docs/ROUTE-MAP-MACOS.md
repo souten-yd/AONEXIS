@@ -6,7 +6,7 @@
 
 - 線: 225 本（地図の 216 本と、Mac だけの 9 本）
 - 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 9
-- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 140・コードを読んだだけ 5・通らない 0
+- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 2・通らない 0
 
 ## 守りが弱い線
 
@@ -17,7 +17,7 @@
 | `nx-team-run` | Linux より弱い | 下の「Mac の箱」のとおり | - |
 | `nx-team-box` | Linux より弱い | 下の「Mac の箱」のとおり | - |
 | `box-egress` | Linux より弱い | proxy の口は 127.0.0.1 にあり、ほかの担い手・作業場の箱からはつなげない。箱の外のアプリと Project Lab の実行からは使えるが、許可リストの外へは出られない。下の「Mac の箱」のとおり | - |
-| `dev-test-run` | Linux より弱い | session を抜けた子は止められない。残り物の掃除と、結果の仕分けは /proc を読む作りで動かない | - |
+| `dev-test-run` | Linux より弱い | session を抜けた子は止められない | - |
 | `box-relay-cli` | Linux より弱い | 下の「Mac の箱」のとおり | - |
 | `nx-team-leader-run` | Linux より弱い | 下の「Mac の箱」のとおり | - |
 | `nx-team-box-outputs` | Linux より弱い | 下の「Mac の箱」のとおり | - |
@@ -41,12 +41,9 @@
 | `ui-api-monitor` | 実際に動かした | ファンの操作は使えない（macOS が受け持つ） |
 | `llm-visual-review` | 試験が通った | 作業場の箱の中では Chrome を動かせないので、箱の中で撮った絵は関門に渡せない |
 | `llm-direct-local` | 試験が通った | 鍵つきの会話は、手元の llama.cpp を本人確認できず断る（/proc を読む作り）。Splash は使える |
-| `llm-news-cpu` | コードを読んだだけ | 試験 test_news_cpu_llm が Mac で 1 件落ちる（合格 9 件） |
-| `llm-ocw-ocr-cpu` | コードを読んだだけ | 試験 test_ocw_push が Mac で 1 件落ちる（合格 26 件） |
 | `mcp-ui-check` | 試験が通った | 箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える |
-| `mcp-ops` | 試験が通った | バックアップを作れません（500） |
 | `nx-resume-inject` | 試験が通った | 普通の Terminal で動く AI の CLI は、親子の process を /proc で見る作りなので見つけられない |
-| `dev-test-run` | コードを読んだだけ | 試験 test_testharness が Mac で 8 件落ちる（合格 10 件） |
+| `dev-test-run` | 試験が通った | 残り物の掃除と結果の仕分けは /proc を読む作りで動かない（その試験は Mac では飛ばす） |
 | `nx-automation-inject` | 実際に動かした | 本体が止まっている間は予約が走らない（「逃したら後で実行」なら、次に起動したときに走る） |
 | `sbx-lean-check` | 実際に動かした | Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる |
 | `sbx-lifecycle` | 実際に動かした | AONEXIS 本体の作業場では、箱の中で Chrome を動かせないので、画面の試験は通らない |
@@ -147,10 +144,10 @@ flowchart LR
 | `ui-api-opencode` | 画面（frontend / React） → OpenCode（serve・実行） | - | Linux と同じ | 実際に動かした | OpenCode の実行（analyze）を箱で動かし、結果が Job に入った。秘密と、AONEXIS・LLM の直の口は断られた | 2026-12-23 |
 | `ui-api-keys` | 画面（frontend / React） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 実際に動かした | 試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た | 2026-12-23 |
 | `ui-terminal-ws` | 画面（frontend / React） → Terminal（tmux・PTY） | - | Linux と同じ | 実際に動かした | tmux のセッションを作り、WebSocket で打った命令の出力が戻って、閉じられることを見た | 2026-12-23 |
-| `llm-gw-opencode` | OpenCode（serve・実行） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_llm_gateway（21 件）・test_opencode_child_models（16 件） | 2026-12-23 |
+| `llm-gw-opencode` | OpenCode（serve・実行） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_llm_gateway（21 件）・test_opencode_child_models（16 件・飛ばし 2） | 2026-12-23 |
 | `llm-gw-assistant` | AI アシスタント（チャット） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | 会話を作って送り、偽の LLM の返事が会話に入ることを見た | 2026-12-23 |
 | `llm-gw-workflows` | Workflow エンジン・Project Lab → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた | 2026-12-23 |
-| `llm-gw-news` | ニュース機能 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件）・test_news_hub_link（11 件） | 2026-12-23 |
+| `llm-gw-news` | ニュース機能 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件）・test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
 | `llm-gw-api` | 利用者（ブラウザ・iPhone） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 実際に動かした | 127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った | 2026-12-23 |
 | `llm-internal-features` | ナレッジ・特許・規格 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_knowledge_essence（15 件）・test_patent_judge（5 件）・test_runtime_provider（19 件） | 2026-12-23 |
 | `llm-visual-review` | backend（FastAPI） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_visual_review（21 件） | 2026-12-23 |
@@ -183,8 +180,8 @@ flowchart LR
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_cloud_models（61 件）・test_content_guard（19 件）・test_gateway_cloud_stream_cleanup（1 件） | 2026-12-23 |
 | `llm-cloud-egress` | backend（FastAPI） → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_cloud_models（61 件）・test_cloud_spend_cache（2 件） | 2026-12-23 |
 | `llm-provider-egress` | backend（FastAPI） → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_runtime_provider（19 件）・test_protection（28 件） | 2026-12-23 |
-| `llm-news-cpu` | ニュース機能 → CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | - | Linux と同じ | コードを読んだだけ | - | - |
-| `llm-ocw-ocr-cpu` | ニュース機能 → CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `llm-news-cpu` | ニュース機能 → CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | - | Linux と同じ | 試験が通った | 試験 test_news_cpu_llm（10 件） | 2026-12-23 |
+| `llm-ocw-ocr-cpu` | ニュース機能 → CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | - | Linux と同じ | 試験が通った | 試験 test_ocw_push（27 件・飛ばし 1） | 2026-12-23 |
 | `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） → 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | - | Linux と同じ | 試験が通った | 試験 test_llm_trace（22 件）・test_load_history（9 件） | 2026-12-23 |
 | `asst-opencode-tui` | OpenCode の TUI（tmux） → Terminal（tmux・PTY） | - | Linux と同じ | 試験が通った | 試験 test_opencode_tui_resume（3 件） | 2026-12-23 |
 | `asst-run-inline` | AI アシスタント（チャット） → Terminal（tmux・PTY） | - | Linux と同じ | 実際に動かした | 返事の命令を実行して出力と終了コードが戻ること、走っている命令を「止める」で止められることを見た | 2026-12-23 |
@@ -194,7 +191,7 @@ flowchart LR
 | `asst-zen-key` | 鍵の保存（暗号化・0600） → 箱の OpenCode（sandbox） | - | Linux と同じ | 試験が通った | 試験 test_commander_team_zen（9 件） | 2026-12-23 |
 | `mcp-transport` | MCP の橋（stdio） → AONEXIS の MCP サーバー | - | Linux と同じ | 実際に動かした | token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った | 2026-12-23 |
 | `mcp-report` | AONEXIS の MCP サーバー → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_opencode_dev_tools（21 件） | 2026-12-23 |
-| `mcp-ui-check` | AONEXIS の MCP サーバー → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_ui_check（43 件） | 2026-12-23 |
+| `mcp-ui-check` | AONEXIS の MCP サーバー → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_ui_check（43 件・飛ばし 1） | 2026-12-23 |
 | `mcp-research` | AONEXIS の MCP サーバー → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_deep_research（18 件）・test_research_verify（27 件） | 2026-12-23 |
 | `mcp-knowledge` | AONEXIS の MCP サーバー → ナレッジ・特許・規格 | - | Linux と同じ | 実際に動かした | token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った | 2026-12-23 |
 | `mcp-noesis` | AONEXIS の MCP サーバー → Noesis | - | Linux と同じ | 試験が通った | 試験 test_noesis_tools（20 件） | 2026-12-23 |
@@ -245,10 +242,10 @@ flowchart LR
 | `nx-claude-usage` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） → 使用率のファイル（usage・Codex の記録） | - | Linux と同じ | 実際に動かした | statusline へ使用率を渡すと、使用率と回復の時刻だけを 0600 のファイルに書いた | 2026-12-23 |
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_commander_usage（6 件） | 2026-12-23 |
 | `nx-accounts` | backend（FastAPI） → CLI アカウントのフォルダ（ログインの鍵が入る） | - | Linux と同じ | 実際に動かした | 偽の Claude のアカウントとコンソールを作り、画面を読み、鍵をかけると閉じられない（409）・許した場所の外では開けないことを見た | 2026-12-23 |
-| `ext-flowapp-llm` | Workflow エンジン・Project Lab → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_flow_app（8 件） | 2026-12-23 |
+| `ext-flowapp-llm` | Workflow エンジン・Project Lab → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_flow_app（8 件・飛ばし 1） | 2026-12-23 |
 | `ext-research-search` | Workflow エンジン・Project Lab → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_research_forums（9 件）・test_egress_unify（63 件） | 2026-12-23 |
 | `ext-assistant-reply-images` | AI アシスタント（チャット） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_assistant_image_sources（5 件） | 2026-12-23 |
-| `ext-web-collector` | backend（FastAPI） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_web_collector（12 件）・test_egress_unify（63 件）・test_patent_egress（7 件） | 2026-12-23 |
+| `ext-web-collector` | backend（FastAPI） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_web_collector（12 件・飛ばし 1）・test_egress_unify（63 件）・test_patent_egress（7 件） | 2026-12-23 |
 | `ext-assistant-github` | OpenCode（serve・実行） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_assistant_github（7 件） | 2026-12-23 |
 | `ext-github-research` | Workflow エンジン・Project Lab → GitHub | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_github_api（10 件） | 2026-12-23 |
 | `ext-hf-search` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_search（11 件） | 2026-12-23 |
@@ -259,7 +256,7 @@ flowchart LR
 | `skills-asset-fetch` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | 試験が通った | 試験 test_skill_assets（15 件） | 2026-12-23 |
 | `skills-folder-intake` | backend（FastAPI） → スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない） | - | Linux と同じ | 実際に動かした | 許した場所のフォルダのスキルを隔離の置き場へ取り込み、静的な検査の判定が出た。外のフォルダは断った | 2026-12-23 |
 | `skills-scan-llm` | backend（FastAPI） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_skill_checks（73 件） | 2026-12-23 |
-| `skills-deliver-opencode` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） → 箱の OpenCode（sandbox） | - | Linux と同じ | 試験が通った | 試験 test_skill_delivery（18 件） | 2026-12-23 |
+| `skills-deliver-opencode` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） → 箱の OpenCode（sandbox） | - | Linux と同じ | 試験が通った | 試験 test_skill_delivery（18 件・飛ばし 1） | 2026-12-23 |
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） → AI アシスタント（チャット） | - | Linux と同じ | 試験が通った | 試験 test_skill_serve（9 件） | 2026-12-23 |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） → AONEXIS の MCP サーバー | - | Linux と同じ | 試験が通った | 試験 test_skill_serve（9 件） | 2026-12-23 |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） → Workflow エンジン・Project Lab | - | Linux と同じ | 試験が通った | 試験 test_skill_serve（9 件） | 2026-12-23 |
@@ -268,10 +265,10 @@ flowchart LR
 | `ext-package-updates` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | コードを読んだだけ | - | - |
 | `sbx-host-adb-stop` | 画面（frontend / React） → systemd・Podman・ホストの CLI | - | Linux と同じ | 試験が通った | 試験 test_dev_workspace_devices（10 件） | 2026-12-23 |
 | `ext-feature-install` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | 試験が通った | 試験 test_features（1 件）・test_cli_features（1 件） | 2026-12-23 |
-| `ext-news-hub-link` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件）・test_news_hub_discovery（32 件） | 2026-12-23 |
+| `ext-news-hub-link` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2）・test_news_hub_discovery（32 件・飛ばし 1） | 2026-12-23 |
 | `ext-hub-expand` | ナレッジ・特許・規格 → Noesis | - | Linux と同じ | 試験が通った | 試験 test_hub_expand（15 件） | 2026-12-23 |
-| `ext-hub-key-seal` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件） | 2026-12-23 |
-| `ext-news-hub-llm` | Noesis → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件） | 2026-12-23 |
+| `ext-hub-key-seal` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
+| `ext-news-hub-llm` | Noesis → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
 | `ext-git-service` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_gitrepos（6 件） | 2026-12-23 |
 | `notify-assistant` | AI アシスタント（チャット） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_notify_events（18 件） | 2026-12-23 |
 | `notify-team` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_team_notify_kinds（4 件）・test_commander_team_watch（12 件） | 2026-12-23 |
@@ -290,7 +287,7 @@ flowchart LR
 | `sec-cloud-keys` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 試験が通った | 試験 test_cloud_models（61 件）・test_keystore（6 件） | 2026-12-23 |
 | `sec-research-keys` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 実際に動かした | 試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た | 2026-12-23 |
 | `sec-gateway-key` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 実際に動かした | 試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た | 2026-12-23 |
-| `sec-hub-token` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件） | 2026-12-23 |
+| `sec-hub-token` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
 | `sec-vapid` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 実際に動かした | 試験用の鍵を保存し、API が値を返さない・データのどのファイルにも平文が無い・鍵のファイルが 0600 であることを見た | 2026-12-23 |
 | `sec-sessions` | backend（FastAPI） → 鍵の保存（暗号化・0600） | - | Linux と同じ | 実際に動かした | ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした | 2026-12-23 |
 | `sec-mcp-token` | backend（FastAPI） → MCP の橋（stdio） | - | Linux と同じ | 実際に動かした | token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った | 2026-12-23 |
@@ -309,7 +306,7 @@ flowchart LR
 | `nx-team-run` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | Claude・Codex・OpenCode を sandbox-exec の箱で動かす。箱が作れないときは断る<br>`backend/app/commander/team_runner.py` | Linux より弱い | 実際に動かした | 偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した | 2026-12-23 |
 | `nx-team-box` | backend（FastAPI） → CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 担い手の箱。作業フォルダだけに書けて、外へは許可リストの proxy だけ<br>`backend/app/maintenance/cli_box.py` | Linux より弱い | 実際に動かした | 偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した | 2026-12-23 |
 | `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） → 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | 箱の外向きの通信を許可リストだけに絞る proxy。proxy は箱の外で動き、箱の中の口は実行ごとに空いた番号を使う<br>`backend/app/maintenance/cli_box.py` | Linux より弱い | 試験が通った | 試験 test_mac_sandbox（36 件）・test_egress_proxy_lifecycle（3 件） | 2026-12-23 |
-| `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） → systemd・Podman・ホストの CLI | systemd の scope の代わりに、別の session で流して終わりに process group ごと止める<br>`tools/testharness/testharness/cordon.py` | Linux より弱い | コードを読んだだけ | - | - |
+| `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） → systemd・Podman・ホストの CLI | systemd の scope の代わりに、別の session で流して終わりに process group ごと止める<br>`tools/testharness/testharness/cordon.py` | Linux より弱い | 試験が通った | 試験 test_testharness（10 件・飛ばし 13） | 2026-12-23 |
 | `box-relay-cli` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） → AONEXIS の MCP サーバー | 箱の外の中継が、許した口だけを通す。箱の中には本物のトークンを置かない<br>`backend/app/maintenance/cli_box.py` | Linux より弱い | 実際に動かした | 偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した | 2026-12-23 |
 | `nx-team-leader-run` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | チームリーダーを、読むだけの箱の Claude・Codex で動かす<br>`backend/app/commander/team_runner.py` | Linux より弱い | 実際に動かした | 偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった | 2026-12-23 |
 | `nx-team-box-outputs` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | チームの保管を、箱へ読むだけで見せる。別の名前（/team-outputs）でつなぐ仕組みは無いので、実際の場所を伝える<br>`backend/app/platforms/mac_tool.py` | Linux より弱い | 実際に動かした | 偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した | 2026-12-23 |

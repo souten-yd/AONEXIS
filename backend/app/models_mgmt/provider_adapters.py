@@ -24,38 +24,12 @@ class UnsupportedOperation(ProviderError):
     pass
 
 
-class InvalidConfiguration(ProviderError):
-    pass
-
-
-_LLAMA_CONFIG_KEYS = {
-    "n_gpu_layers", "ctx_size", "deep_research_ctx_size", "n_parallel", "kv_unified", "flash_attn",
-    "n_predict", "batch_size", "ubatch_size", "cache_type_k", "cache_type_v", "threads",
-    "threads_batch", "mmap", "mlock", "load_mode", "spec_type", "draft_max", "draft_min", "draft_p_min",
-    "gpu_footprint_gb", "spec_draft_ngl", "spec_draft_cache_type_k", "spec_draft_cache_type_v",
-    "cpu_moe", "n_cpu_moe",
-    "temperature", "top_k", "top_p", "min_p", "repeat_penalty", "seed", "auto_start",
-    "idle_exclude", "think", "think_budget_tokens",
-}
-
 async def _provider(provider_id: str) -> dict:
     catalog = await providers.list_providers()
     item = next((provider for provider in catalog if provider["id"] == provider_id), None)
     if item is None:
         raise ProviderNotFound("LLM providerが見つかりません")
     return item
-
-
-async def ensure_operation(provider_id: str, operation: str) -> dict:
-    """操作開始前にcapabilityとControl Deck管理対象かを確認する。"""
-    provider = await _provider(provider_id)
-    labels = {"configure": "モデル設定"}
-    label = labels.get(operation, operation)
-    if operation not in provider["capabilities"]:
-        raise UnsupportedOperation(f"このproviderは{label}に対応していません")
-    if operation == "configure" and not provider.get("managed"):
-        raise UnsupportedOperation(f"このproviderはAONEXISからの{label}に対応していません")
-    return provider
 
 
 logger = logging.getLogger("control_deck.provider_adapters")
@@ -381,100 +355,3 @@ async def unload_model(provider_id: str, model_id: str) -> dict:
     return {"model": model_id, "loaded": False}
 
 
-async def delete_model(provider_id: str, model_id: str) -> None:
-    provider = await _provider(provider_id)
-    if "delete" not in provider["capabilities"]:
-        raise UnsupportedOperation("このproviderはモデル削除に対応していません")
-    if provider["provider"] == "strata":
-        try:
-            await asyncio.to_thread(strata_gateway.delete_instance, model_id)
-            return
-        except (KeyError, strata_gateway.StrataGatewayError) as exc:
-            raise ProviderError(str(exc)) from exc
-    if provider["provider"] in CONTAINER_RUNTIMES:
-        module = local_llm.module_for(str(provider["provider"]))
-        try:
-            await asyncio.to_thread(module.delete_instance, model_id)
-            return
-        except (KeyError, RuntimeError) as exc:   # each module's error class is a RuntimeError
-            raise ProviderError(str(exc)) from exc
-    if provider["provider"] == "llama.cpp":
-        try:
-            await asyncio.to_thread(llama.delete_instance, model_id)
-            return
-        except KeyError as e:
-            raise ProviderNotFound(str(e)) from e
-    raise UnsupportedOperation("このproviderはモデル削除に対応していません")
-
-
-async def get_model_config(provider_id: str, model_id: str) -> dict:
-    provider = await ensure_operation(provider_id, "configure")
-    if provider["provider"] == "llama.cpp" and provider["managed"]:
-        try:
-            instance = await asyncio.to_thread(llama.get_instance, model_id)
-        except KeyError as exc:
-            raise ProviderNotFound("設定中のllama.cppモデルと一致しません") from exc
-        return {key: instance.get(key) for key in sorted(_LLAMA_CONFIG_KEYS) if key in instance}
-    raise UnsupportedOperation("このproviderはAONEXISからのモデル設定に対応していません")
-
-
-async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
-    """モデルの識別子・path・portを変更しない共通設定境界。"""
-    provider = await ensure_operation(provider_id, "configure")
-    if provider["provider"] == "llama.cpp" and provider["managed"]:
-        unknown = sorted(set(patch) - _LLAMA_CONFIG_KEYS)
-        if unknown:
-            raise InvalidConfiguration(f"llama.cppで設定できない項目です: {', '.join(unknown)}")
-        try:
-            await asyncio.to_thread(llama.get_instance, model_id)
-            result = llama.save_instance(model_id, patch)
-            return {"model": model_id, "config": await get_model_config(provider_id, model_id),
-                    "selected_alias": result.get("selected_alias")}
-        except KeyError as exc:
-            raise ProviderNotFound("設定中のllama.cppモデルと一致しません") from exc
-        except ValueError as exc:
-            raise InvalidConfiguration(str(exc)) from exc
-    raise UnsupportedOperation("このproviderはAONEXISからのモデル設定に対応していません")
-
-
-async def provider_health(provider_id: str) -> dict:
-    provider = await _provider(provider_id)
-    if provider["provider"] == "llama.cpp" and provider["managed"]:
-        instances = await asyncio.to_thread(llama.list_instances)
-        states = await asyncio.gather(*(llama.health(str(item["alias"])) for item in instances))
-        details = [
-            {"alias": item["alias"], "port": item["port"], "ok": bool(state.get("ok")),
-             "runtime_status": item.get("runtime_status")}
-            for item, state in zip(instances, states, strict=True)
-        ]
-        return {"ok": any(item["ok"] for item in details), "provider": "llama.cpp",
-                "installed": llama.is_installed(), "instances": details}
-    if provider["provider"] == "maya-s" and provider["managed"]:
-        from app.models_mgmt import maya_s
-        items = await asyncio.to_thread(maya_s.list_instances)
-        states = await asyncio.gather(*(maya_s.health(str(item["alias"])) for item in items)) if items else [
-            await maya_s.health()]
-        return {"ok": any(bool(state["ok"]) for state in states), "provider": "maya-s",
-                "instances": [{"alias": item["alias"], "port": item["port"], **state}
-                              for item, state in zip(items, states)] if items else list(states)}
-    if provider["provider"] == "strata" and provider["managed"]:
-        instances = await asyncio.to_thread(strata_gateway.list_instances)
-        states = await asyncio.gather(*(strata_gateway.health(str(item["alias"])) for item in instances))
-        return {
-            "ok": any(state["ok"] for state in states), "provider": "strata",
-            "installed": True,
-            "instances": [{"alias": item["alias"], "port": item["port"],
-                           "ok": state["ok"], "runtime_status": item["runtime_status"]}
-                          for item, state in zip(instances, states, strict=True)],
-        }
-    if provider["provider"] in CONTAINER_RUNTIMES and provider["managed"]:
-        module = local_llm.module_for(str(provider["provider"]))
-        instances = await asyncio.to_thread(module.list_instances)
-        states = await asyncio.gather(*(module.health(str(item["alias"])) for item in instances))
-        return {
-            "ok": any(state["ok"] for state in states), "provider": provider["provider"], "installed": True,
-            "instances": [{"alias": item["alias"], "port": item["port"],
-                           "ok": state["ok"], "runtime_status": item["runtime_status"]}
-                          for item, state in zip(instances, states, strict=True)],
-        }
-    return {"ok": bool(provider.get("available")), "provider": provider["provider"], "instances": []}

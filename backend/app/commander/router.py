@@ -1089,9 +1089,9 @@ def delete_team(
     team_id: str, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
-    _team_call(teams.delete_team, team_id)
-    _team_audit(db, user, request, "delete", team_id)
-    return {"ok": True}
+    kept = _team_call(teams.delete_team, team_id).get("kept") or []
+    _team_audit(db, user, request, "delete", team_id, **({"kept": len(kept)} if kept else {}))
+    return {"ok": True, "kept": kept}
 
 
 @router.put("/teams/{team_id}/members")

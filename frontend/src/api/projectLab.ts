@@ -127,6 +127,8 @@ export interface ProjectLabTeam {
   added: number;
   removed: number;
   outputs?: Array<{ path: string; size: number }>;
+  /** 変更ファイルを読めなかった理由（読めたら空）。空の一覧を「変更なし」と見せないため。 */
+  files_error?: string;
 }
 
 export const projectLabApi = {

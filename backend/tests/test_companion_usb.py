@@ -24,6 +24,7 @@ import json
 import os
 import stat
 import threading
+from select import select as select_ready
 
 import pytest
 from sqlalchemy import select
@@ -55,6 +56,8 @@ class FakeLauncher:
     def _run(self) -> None:
         buf = b""
         while not self._stop:
+            if not select_ready([self.master], [], [], 0.05)[0]:
+                continue
             try:
                 chunk = os.read(self.master, 4096)
             except OSError:
@@ -84,6 +87,7 @@ class FakeLauncher:
 
     def close(self) -> None:
         self._stop = True
+        self.thread.join(5)          # 読んでいる最中の口を閉じると、macOS では close が戻らない
         os.close(self.master)
         os.close(self._slave)
 
@@ -254,6 +258,7 @@ def test_registered_device_is_recognised_and_reregistering_revokes_the_old_key(a
     """利用者（2026-12-06）「登録済みの機器は判別可能？可能なら登録名を表示して」。USB の名乗り（MAC）で覚え、一覧に名前を出す。
     登録し直したら前の鍵（機器にはもう無い）を取り消し、使えない行を残さない。"""
     _save_wifi(admin_client)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "B8:1F:00:00:00:01", False)])     # 本物の USB の有無で変わらないように
     status = admin_client.get("/api/v1/companion/usb").json()
     assert "device" not in status["ports"][0]
     first = _provision_once(admin_client, monkeypatch, "うでどけい")

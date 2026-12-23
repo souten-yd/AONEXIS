@@ -30,7 +30,7 @@ import httpx
 
 from app.config import data_dir
 from app.jobs import service as jobs
-from app.web_collector import egress
+from app.web_collector import download, egress
 
 logger = logging.getLogger("control_deck.speech.supertonic")
 
@@ -242,28 +242,10 @@ def _sha256(path: Path) -> str:
 async def _download(client: httpx.AsyncClient, url: str, target: Path, size: int, sha256: str,
                     root: Path, on_chunk) -> None:
     part = _inside(target.with_name(target.name + ".part"), root)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part.unlink(missing_ok=True)
-    digest = hashlib.sha256()
-    received = 0
     try:
-        async with client.stream("GET", url) as response:
-            response.raise_for_status()
-            with part.open("wb") as stream:
-                def store(data: bytes) -> None:
-                    stream.write(data)
-                    digest.update(data)
-
-                async for chunk in response.aiter_bytes(1024 * 1024):
-                    await asyncio.to_thread(store, chunk)
-                    received += len(chunk)
-                    on_chunk(len(chunk))
-        if received != size or digest.hexdigest() != sha256:
-            raise SupertonicError(f"{target.name} のサイズまたは SHA-256 が一致しません")
-        part.replace(target)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
+        await download.pinned_download(client, url, target, part, size=size, sha256=sha256, on_chunk=on_chunk)
+    except download.Mismatch as exc:
+        raise SupertonicError(str(exc)) from exc
 
 
 async def _archive_git(job: jobs.Job, root: Path) -> list[str]:

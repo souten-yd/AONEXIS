@@ -371,13 +371,13 @@ async def wait_result(message_id: str, seconds: float | None = None) -> dict:
 async def send(conv_id: str, user_id: int, said: str, target: tuple[str, str] | None = None) -> str:
     """アシスタントの会話の本体へ発言を送る（画面の送信と同じ _start_send）。行き先は既定で手元の LLM（offline.local_target）。機器で選んだモデルがあれば target で渡る。回答のメッセージ ID を返す。"""
     from app.models_mgmt import gateway
-    from app.security import offline
+    from app.security import caller_tier, offline
     from app.workflows import chat_persist
 
     try:
         # 機器で選んだモデル（companion/llm.py。クラウドも可）があればそれ。無ければ手元の LLM の自動。
         # 秘密の会話のクラウド落としは llm.route_for が先に判定し、_start_send の local_target も同じ守りで受ける
-        base_url, model = target or await asyncio.to_thread(offline.local_target, gateway.base_url(), gateway.AUTO_MODEL)
+        base_url, model = target or await asyncio.to_thread(caller_tier.local_target, gateway.base_url(), gateway.AUTO_MODEL)
     except offline.LocalModelUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     now = datetime.now().strftime("%Y年%m月%d日 %H:%M")

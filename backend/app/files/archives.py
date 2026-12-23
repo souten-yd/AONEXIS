@@ -152,7 +152,7 @@ def _copy_source(row: _SourceEntry, output) -> None:
 
 
 def create(source_path: str, destination_path: str, archive_format: str | None = None) -> ArchiveResult:
-    source = files.resolve(source_path)
+    source = files.resolve_tree(source_path)
     if not source.is_file() and not source.is_dir():
         raise files.FileAccessError("通常ファイルまたはディレクトリを指定してください")
     destination = files.resolve(destination_path, must_exist=False)

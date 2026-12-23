@@ -1,0 +1,116 @@
+# 導入・設定・日々の操作 / Setup, configuration and everyday commands
+
+README から移した細かい手順です。設定で書ける項目の全部は [config/config.example.yaml](../config/config.example.yaml) にあります。
+Each table carries both languages; the full list of settings is in the example config.
+
+## 要る物 / Requirements
+
+| | |
+|---|---|
+| Linux | Ubuntu 24.04 以降、Python 3.11 以上、Node.js 18 以上。Python と Node.js は無ければ `deck.sh` が apt で入れようとします。systemd のユーザーセッションを使います。<br>Ubuntu 24.04+, Python 3.11+, Node.js 18+. `deck.sh` tries to install missing Python and Node.js with apt. Needs a systemd user session. |
+| Mac | Apple シリコン。管理者権限と Homebrew は不要です。端末を切断後も残すには tmux が要ります（`brew install tmux`）。`git` には Command Line Tools（`xcode-select --install`）が要ります。AONEXIS.app は macOS 14 以降用に作られます。<br>Apple silicon. No admin rights or Homebrew. Terminals that outlive a restart need tmux (`brew install tmux`), `git` needs the Command Line Tools. AONEXIS.app is built for macOS 14+. |
+
+## Linux: `deck.sh`
+
+`./deck.sh` は、足りない物を入れ、画面をビルドし、最初の管理者を作り、`http://127.0.0.1:8765` で起動します。コードを新しくした後にもう一度流すと、常駐中のサービスを読み直します。
+`./deck.sh` installs what is missing, builds the frontend, creates the first administrator and starts the server. Run it again after pulling new code and it reloads the running service.
+
+| コマンド / Command | すること / What it does |
+|---|---|
+| `./deck.sh service` | systemd のユーザーサービスに登録し、起動時に動かす / register as a systemd user service, start on boot |
+| `./deck.sh status` | 動いているかを見る / is it running? |
+| `./deck.sh stop` | 止める / stop it |
+| `./deck.sh admin <name>` | 管理者を足す / add an administrator |
+| `./deck.sh passwd <name>` | パスワードを変える / change a password |
+| `./deck.sh reset-totp <name>` | 2 要素認証で入れなくなったときに外す / recover from a 2FA lockout |
+| `./deck.sh backup [dir]` | DB・設定・暗号鍵・ユニット・アプリのログをまとめる。鍵が入るので人に渡さない / back up DB, config, encryption key, units and app logs. It contains the key, so keep it private |
+| `./deck.sh restore <file>` | バックアップから戻す / restore from a backup |
+| `./deck.sh database <status\|postgresql\|sqlite>` | 使う DB を見る・切り替える / inspect or switch the database |
+| `./deck.sh enable-desktop` | この PC の画面をブラウザから使えるようにする（xrdp と guacd）。`--active` で今の画面を共有 / headless remote desktop through xrdp and guacd; `--active` shares the current session |
+| `./deck.sh searxng` | Deep Research 用の SearXNG を入れる / install SearXNG for Deep Research |
+| `./deck.sh sandbox` | AI の担い手に渡す作業用の箱。認証情報は渡さない / a box for agents to work in, with no credentials passed in |
+| `./deck.sh test` | backend の試験を流す / run the backend test suite |
+| `./deck.sh dev-check` | 変更が通るべき検査をまとめて流す / the checks a change has to pass |
+
+## Mac: `deploy/macos/install.sh`
+
+```bash
+deploy/macos/install.sh [--root <path>] [--port <number>] [--name <name>] [--no-service]
+deploy/macos/install.sh --uninstall
+```
+
+- 既定の置き場は `~/ControlDeck`、番号は 8765。ログイン時に launchd が起動します。
+  Everything goes in `~/ControlDeck`, port 8765, started at login by launchd.
+- 最初の管理者は、最後に表示される `create-admin` の命令で作ります。
+  Create the first administrator with the `create-admin` command it prints at the end.
+- Files と Models で開ける場所は、既定では空です。`config/config.yaml` の `files.allowed_roots` を開けて起動し直します。
+  Files and Models start with no folders allowed. Set `files.allowed_roots` and restart.
+- Xcode か Command Line Tools があれば `~/ControlDeck/AONEXIS.app` も作ります。専用の窓とメニューバーの項目を持つアプリで、終了してもサーバーは止まりません。
+  With Xcode or the Command Line Tools it also builds `AONEXIS.app`, a window plus a menu bar item. Quitting it does not stop the server.
+- `--uninstall` は自動起動だけを外し、データと設定を残します。
+  `--uninstall` removes the launchd entries and keeps your data.
+- 新しいソースで `install.sh` をもう一度流しても更新できます。
+  Running `install.sh` again from newer source also updates it.
+
+Linux との違いを線ごとに調べた表は [ROUTE-MAP-MACOS.md](ROUTE-MAP-MACOS.md) にあります。 / The per-route differences from Linux are listed there.
+
+## 更新 / Updating
+
+`git clone` で入れた場合は、画面の「設定 › 更新とバックアップ」から更新できます。手動でも、使っていない時間の自動更新でも動きます。対象は公式リポジトリの正式な Release だけで、タグのコミットを照合してから早送りだけで進めます。先にバックアップを取り、新しい版が起動しなければ前の版へ戻します。DB の形が変わる Release では、自動で戻せないことがあります。Release に署名はありません。
+
+If you installed from a `git clone`, update from *設定 › 更新とバックアップ*, by hand or automatically when idle. It follows published releases of the
+official repository only, checks the tag's commit, fast-forwards, backs up first, and returns to the previous version if the new one does not come up.
+A release that migrates the database cannot always be rolled back automatically. Releases are not signed.
+
+## スマホからつなぐ / Reaching it from your phone
+
+1. `config/config.yaml` の `server.host` を変える（既定の `127.0.0.1` はその機械の中だけ）。 / Change `server.host`; the default only listens on the machine itself.
+2. Tailscale か WireGuard の中からつなぐ。インターネットへ直接は出さない。 / Connect over Tailscale or WireGuard. Do not expose it to the open internet.
+3. パスキー・端末への通知は HTTPS が要ります。iPhone と iPad の通知は、さらに iOS 16.4 以降と、ホーム画面への追加が要ります。 / Passkeys and push notifications need HTTPS. On iPhone and iPad, push also needs iOS 16.4+ and the app added to the Home Screen.
+
+## 設定 / Configuration
+
+場所は `config/config.yaml`（Mac は `~/ControlDeck/config/config.yaml`）。
+
+| キー / Key | 意味 / What it does |
+|---|---|
+| `server.host`, `server.port` | 待ち受ける場所。既定は `127.0.0.1:8765` / where to listen |
+| `files.allowed_roots` | ファイル操作が触れてよい場所 / the paths file operations may touch |
+| `data_dir` | DB・ログなどの置き場 / where the database and logs live |
+| `codedev_dir` | OpenCode と Project Lab の作業フォルダ。既定は `data_dir` の隣の `CodeDEV` / project folder for OpenCode and Project Lab |
+| `git_apps_dir` | GitHub 画面で管理するリポジトリの置き場 / where GitHub-managed repositories are cloned |
+
+### SQLite の代わりに PostgreSQL / PostgreSQL instead of SQLite
+
+`./deck.sh database postgresql` を使います。先に接続を確かめ、今の SQLite の DB をバックアップします。接続情報は `config/database.env`（0600）だけに置き、ユニット・YAML・ログには書きません。
+
+It verifies the connection first, backs up your current SQLite database, and stores credentials only in `config/database.env` (mode 0600).
+
+## 追加の機能 / Optional features
+
+既定では入っていません。「設定」の画面か、次の命令で入れます。 / Off until you ask, from Settings or the command line.
+
+```bash
+./deck.sh feature install opencode-v2     # OpenCode v2
+./deck.sh feature enable opencode-v2
+./deck.sh feature status opencode-v2
+```
+
+OpenCode を入れると、ゲートウェイの宛先と鍵は自動で設定され、Workflow に `code.agent` のノードが増えます。既定のモデル `auto` は、読み込み済みのモデルを使います。`implement` と `fix` はファイルを書き換えるので、先に commit してください。止めるときは `feature disable`、消すときは `feature uninstall` です。
+
+OpenCode wires itself to the gateway and adds a `code.agent` workflow node. The default model `auto` uses whichever model is already loaded.
+`implement` and `fix` rewrite files, so commit first.
+
+別に動かしている Web アプリは、GUI の拡張として登録できます。 / Standalone web apps can be registered as GUI plugins: [Plugin SDK](plugin-sdk.md)
+
+基板のファンと温度を読むには [motherboard-sensors.md](motherboard-sensors.md) を見てください。
+
+## フォルダ / Layout
+
+| | |
+|---|---|
+| `backend/` | FastAPI のサーバー / FastAPI backend |
+| `frontend/` | React・TypeScript・Vite の画面（PWA） / React + TypeScript + Vite frontend |
+| `scripts/` | 補助のスクリプト / helper scripts |
+| `deploy/` | Linux の systemd ユニットと Mac の導入 / systemd units and the Mac installer |
+| `docs/` | 要件・設計・実装の記録 / requirements, design notes, implementation records |

@@ -73,7 +73,7 @@ def run(coro):
 
 
 INTERNAL_URLS = ["http://127.0.0.1/", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "http://10.0.0.5/",
-                 "http://192.168.1.10/", "http://localhost/", "http://[::ffff:127.0.0.1]/"]
+                 "http://192.168.1.10/", "http://localhost/", "http://[::ffff:127.0.0.1]/", "http://[fec0::1]/", "http://[64:ff9b::7f00:1]/"]
 
 
 # ---- Workflow のノード ----
@@ -393,3 +393,50 @@ def test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers(mo
     _mock_sync(monkeypatch, lambda request: httpx.Response(200, stream=Body()))
     body = egress.pinned_get_sync("https://api.github.com/r", hosts=egress.GITHUB_API, limit=1000)
     assert body == b'{"tag_name": "ControlDeck_v1.0"}'
+
+
+# ---- ファイルに置く取得（web_collector/download.py。機能ごとの書き写しを 1 つにした。2026-12-23） ----
+
+def test_pinned_download_sync_keeps_the_gate_and_the_limit(monkeypatch, tmp_path):
+    """上限つきで流して書く取得が、宛先の検査（https・許可ホスト）を通り、大きすぎれば止まり、既にある物を黙って上書きしないこと。"""
+    from app.web_collector import download
+
+    _mock_sync(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 10))
+    url, hosts = "https://github.com/a/b", egress.GITHUB_DOWNLOAD
+    out = tmp_path / "f"
+    assert download.pinned_download_sync(url, out, hosts=hosts, limit=10) == 10 and out.read_bytes() == b"x" * 10
+    with pytest.raises(FileExistsError):
+        download.pinned_download_sync(url, out, hosts=hosts, limit=10)
+    download.pinned_download_sync(url, out, hosts=hosts, limit=10, overwrite=True)
+    with pytest.raises(download.TooLarge):
+        download.pinned_download_sync(url, tmp_path / "big", hosts=hosts, limit=9)
+    for bad in ("http://github.com/a", "https://example.com/a"):
+        with pytest.raises(egress.EgressRejected):
+            download.pinned_download_sync(bad, tmp_path / "bad", hosts=hosts, limit=10)
+
+
+def test_pinned_download_places_a_file_only_after_size_and_sha256_match(tmp_path):
+    """非同期の取得は、大きさと SHA-256 が合ったときだけ置き、失敗しても前の物と途中の物を残さない・壊さないこと。"""
+    import hashlib
+
+    from app.web_collector import download
+
+    body = b"model"
+    good = hashlib.sha256(body).hexdigest()
+    target, part = tmp_path / "d" / "m.bin", tmp_path / "d" / "m.bin.part"
+
+    async def fetch(size, sha256, status=200):
+        transport = httpx.MockTransport(lambda request: httpx.Response(status, content=body))
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await download.pinned_download(client, "https://huggingface.co/x", target, part, size=size, sha256=sha256, on_chunk=seen.append)
+
+    seen: list[int] = []
+    assert run(fetch(5, good)) == good and target.read_bytes() == body and sum(seen) == 5
+    assert run(fetch(5, "")) == good                       # 上流に値が無いときは大きさだけ照合し、計算値を返す
+    target.write_bytes(b"old")
+    for args in ((4, good), (5, "0" * 64)):
+        with pytest.raises(download.Mismatch):
+            run(fetch(*args))
+    with pytest.raises(httpx.HTTPStatusError):
+        run(fetch(5, good, 500))
+    assert target.read_bytes() == b"old" and not part.exists()

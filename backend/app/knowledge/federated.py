@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from app.knowledge import noesis_migrate, protection, store
+from app.knowledge import documents, noesis_migrate, protection, store
 from app.news import hub_link
 
 logger = logging.getLogger("control_deck.knowledge.federated")
@@ -46,9 +46,12 @@ def local_idents(refs: list[str]) -> dict[str, str]:
     """手元の文書の参照（shard:id）→ Noesis での識別子（移していれば一致する）。読み取り専用。"""
     by_shard: dict[str, list[int]] = {}
     for ref in refs:
-        shard, _, num = str(ref).partition(":")
-        if shard in LOCAL_SHARDS and num.isdigit():
-            by_shard.setdefault(shard, []).append(int(num))
+        try:
+            shard, num = documents.parse_ref(str(ref))
+        except store.KnowledgeError:
+            continue
+        if shard in LOCAL_SHARDS:
+            by_shard.setdefault(shard, []).append(num)
     out: dict[str, str] = {}
     for shard, ids in by_shard.items():
         path = store.shard_path(shard)
