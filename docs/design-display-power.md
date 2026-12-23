@@ -6,7 +6,7 @@
 ## ① 画面表示
 
 ### この機械の実測（2026-11-30・読むだけ）
-- 表示の作り: gdm（GNOME on Wayland・Xwayland あり）、`systemctl get-default` = graphical.target、gdm は自動ログイン（souten）。
+- 表示の作り: gdm（GNOME on Wayland・Xwayland あり）、`systemctl get-default` = graphical.target、gdm は自動ログイン。
   利用者の systemd は linger 有効（ログアウトしても AONEXIS・ランタイムは残る）。
 - 表示に使う GPU: gnome-shell の描画は内蔵 GPU（boot_vga=1・VRAM 2 GB のうち約 0.69 GB を使用）。
   R9700（34 GB）への表示の VRAM 使用は 0（gnome-shell の R9700 側の fd は GTT 2 MB）。**VRAM を解放する目的では効果がない**
@@ -60,7 +60,7 @@ USER ALL=(root) NOPASSWD: /usr/local/libexec/control-deck-hw-helper display off
 - 切る前に linger（利用者の systemd がログアウト後も残る）を確かめる。無ければ断る（AONEXIS ごと止まるため）。
 - 切った後に gdm の状態を確かめ、切りきれていなければ `display on` で戻す。入にする操作は linger の有無に関わらず通る。
 - 切っても AONEXIS の Web・SSH・Tailscale は生きているので、Web の設定からいつでも入に戻せる。再起動でも戻る。
-- gdm は自動ログイン（souten）なので、入に戻すとデスクトップのセッションが新しく始まる（切る前に開いていたアプリは戻らない）。
+- gdm は自動ログインなので、入に戻すとデスクトップのセッションが新しく始まる（切る前に開いていたアプリは戻らない）。
 
 ## ② Files のデータディスクの根
 - `files.mount_roots`（既定 `/data1tb`・`/data2tb`）。存在すれば許可ルートと開始位置（presets）に出る。無ければ出ない。使わないなら `[]`。

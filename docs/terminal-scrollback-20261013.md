@@ -24,7 +24,7 @@ Codex の tui.alternate_screen=auto は tmux 内で通常の scrollback を残�
   直接移動によりこの問題を解消。
 - マウス入力を宣言する TUI ではアプリ自身への wheel を維持。非対応アプリへ PageUp 等を注入しない。
 - 入力開始時は copy-mode を終了し、最新行へ戻す。
-- ホスト設定 `/home/souten/.codex/config.toml` の `[tui]` に `alternate_screen = "never"` を追加。
+- ホスト設定 `/home/user/.codex/config.toml` の `[tui]` に `alternate_screen = "never"` を追加。
   既存 Codex プロセスは停止せず、次回起動/再開から適用する。既に失われた画面履歴は復元できない。
   このホスト設定はリポジトリ成果物には含めない。
 

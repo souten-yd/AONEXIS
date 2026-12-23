@@ -307,7 +307,7 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 | `/` | SATA SSD (TOSHIBA 240GB) | 218G | **29G (87%使用)** | OS + ホーム。`~/ドキュメント/LLM` に **36GB の GGUF**、`~/.local/share/control-deck/models` に 3.5GB |
 | `/data1tb` | **NVMe (SanDisk 1TB)** | 916G | **775G (11%使用)** | `/data1tb/LLM` に **96GB のモデル**（Qwen3.6-27B / 35B-A3B / Qwen3.8-27B）があるが **AONEXIS からは見えない** |
 
-原因は `config/config.yaml` の `files.allowed_roots` が `/home/souten` だけで、**`/data1tb` が許可ルート外**のため。`files.resolve()` を通る FilePicker・GGUF スキャン・instance 登録・HF ダウンロードのすべてが NVMe に触れない。結果として、空きが逼迫している `/` 側の `~/ドキュメント/LLM` だけが使われている（登録中の `llama` / `Qwen3.8-27B` はいずれもこちら）。
+原因は `config/config.yaml` の `files.allowed_roots` が `/home/user` だけで、**`/data1tb` が許可ルート外**のため。`files.resolve()` を通る FilePicker・GGUF スキャン・instance 登録・HF ダウンロードのすべてが NVMe に触れない。結果として、空きが逼迫している `/` 側の `~/ドキュメント/LLM` だけが使われている（登録中の `llama` / `Qwen3.8-27B` はいずれもこちら）。
 
 ### 設計: ストレージを検出し、ユーザーが選ぶ
 
@@ -357,9 +357,9 @@ think（B）の `ThinkSpec` は SGLang でも同じ語彙で解決し、`reasoni
 **「NVMe 側の AONEXIS が初期起動するようにできるか」→ できる。** 条件は既に揃っている。
 
 - `/data1tb` は `/etc/fstab` に UUID 指定・ext4・`defaults,noatime`・pass 2 で登録済み → **起動時に自動マウントされる**（手動/automount ではない）。
-- `loginctl show-user souten` が `Linger=yes` → ログインなしで boot 時に user manager が起動する。
+- `loginctl show-user user` が `Linger=yes` → ログインなしで boot 時に user manager が起動する。
 - ローカル fstab のマウントは `local-fs.target`（`sysinit.target` → `basic.target`）で完了し、**`user@1000.service` はその後に起動する**ので、user unit が動き出す時点で `/data1tb` は利用可能。
-- `/data1tb` は `souten:souten 755` で書き込み可。
+- `/data1tb` は `user:user 755` で書き込み可。
 - `control-deck-web.service` は `deploy/systemd/control-deck-web.service.in` の `@REPO_ROOT@` を `deck.sh` の `install_web_unit()`（deck.sh:237-247）が置換して生成する。**パスは完全にパラメータ化されており、移設後に `./deck.sh service` を実行すれば追従する。**
 - `data_dir` は `config.yaml` の `data_dir:` キーで差し替えられる（`backend/app/config.py:172, 199-202`。既定は `~/.local/share/control-deck`）。
 
@@ -380,7 +380,7 @@ ExecStartPre=/usr/bin/findmnt --target @DATA_MOUNT@ --mountpoint @DATA_MOUNT@
 ```
 $VOL/
   ControlDeck/
-    app/          リポジトリ + .venv + node_modules ← /home/souten/ControlDeck   (630MB)
+    app/          リポジトリ + .venv + node_modules ← /home/user/ControlDeck   (630MB)
     data/         data_dir                          ← ~/.local/share/control-deck (8.5GB)
     cache/        pip / uv / npm / playwright / HF  ← ~/.cache・~/.npm            (8.6GB)
   LLM/

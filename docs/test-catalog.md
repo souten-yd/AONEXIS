@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 516 ファイル、6032 テスト（目的の未記入 7 ファイル）
+- backend: 518 ファイル、6058 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -562,6 +562,7 @@
 - `test_appview_referer_fallback_ignores_api_and_assets`
 - `test_updating_an_app_with_a_health_check_does_not_500` — model_dump は入れ子のモデルも dict にする。set_health_check は
 - `test_updating_an_app_without_a_health_check_leaves_it_alone`
+- `test_appview_does_not_let_an_app_replace_the_login` — 登録したアプリの返事の Set-Cookie で、AONEXIS のログイン（cd_session）を消す・すり替えることはできない。アプリ自身の Cookie は 1 つずつ通る。
 
 ### backend/tests/test_apps_url.py
 
@@ -775,6 +776,7 @@
 目的: ./deck.sh backup・restore の中身（scripts/backup.sh・restore.sh）を、一時の導入先で通す試験。 目的: 作ったバックアップから元の中身に戻り、上書きの前のものが欠けずに退避に残り、設定を読めないときに別の場所へ書かないこと。 根拠: 2026-12-23 別のチームの評価。Mac で、設定を読めないと ~/.local/share/control-deck へ書いて「リストア完了」と出る、退避の後に -wal を消すので 最後の書き込みが失われる、Linux で作ったものを戻すと設定の data の場所が合わなくなる、を確かめた。 対象: feature:backup, file:scripts/backup.sh, file:scripts/restore.sh, file:scripts/lib_paths.sh, file:backend/app/monitoring/router.py 評価: 本物のスクリプトを、偽の uname・launchctl と一時の HOME（空白と & を含む）で動かす。本物の launchd と ~/Library/LaunchAgents には触らない。
 
 - `test_a_backup_brings_everything_back_and_keeps_what_was_there`
+- `test_backup_is_readable_only_by_its_owner` — バックアップには暗号鍵・設定・DB が入る。ゆるい umask（022。端末や systemd の既定）で動かしても、書庫も置き場も他の利用者に開けない。
 - `test_mac_stops_only_its_own_web_and_starts_it_again`
 - `test_mac_tells_how_to_start_when_it_does_not_come_back`
 - `test_mac_stops_when_the_settings_cannot_be_read`
@@ -1112,6 +1114,16 @@
 - `test_job_less_young_message_gets_grace`
 - `test_send_to_code_conversation_with_dead_job_is_not_refused` — OpenCode の会話に generating があっても Job が死んでいれば断らず締める。生きていれば今までどおり断る。
 - `test_checkpoint_does_not_resurrect_settled_message_and_job_end_settles_leftover`
+
+### backend/tests/test_chat_space.py
+
+目的: 会話の添付の置き場（chat-<会話ID>）を、会話の持ち主だけに限ること（knowledge/chat_space.py）。 目的: 他の人の会話の添付を、置き場の名前や文書の参照（general:12）を直に書いて読む・変える・消す事ができない。 根拠: 2026-12-23 の安全の点検で再現した（一覧では題名を伏せているのに、GET /knowledge/documents/{ref} で本文が読めた。 参照は連番なので順に試せる）。ナレッジのほかの置き場は全員で共有する作りで、変えない。 対象: api:/api/v1/knowledge, api:/api/v1/search, api:/api/v1/patents, api:/api/v1/chat, file:backend/app/knowledge/chat_space.py 評価: 隔離した data に、自分・他の人・持ち主なし・消えた会話の置き場を作り、入口の全数へ名前と参照を入れて応答を見る。LLM・埋め込みは呼ばない。
+
+- `test_the_leak_is_real_without_the_guard_and_closed_with_it`
+- `test_every_route_taking_a_collection_or_a_document_refuses_others_conversations` — 全数: 入口を足しても、名前か参照をパスに取るなら 404 になる（router に付けた関所を通るため）。
+- `test_a_reference_in_the_body_is_checked_too`
+- `test_own_ownerless_and_gone_conversations_stay_readable`
+- `test_trash_hides_others_attachments_and_admin_can_still_clean_up`
 
 ### backend/tests/test_chat_tools.py
 
@@ -2631,6 +2643,16 @@
 - `test_resource_snapshot_reads_provider_reservations_off_loop`
 - `test_vram_gate_reads_the_card_off_the_loop` — 起動前の空きの確認（sysfs・ファイルの大きさ）が event loop を塞がない。
 
+### backend/tests/test_every_entry_is_guarded.py
+
+目的: 外から届く全部の入口が、だれか分からない相手を断る。 目的: 認証を付け忘れた入口（HTTP・WebSocket）を、足したその日に見つける。ログインを要らないことにしている入口は、理由と返事をここに書いた物だけ。 根拠: 2026-12-23 安全の点検。約 1,000 の入口を 1 つずつ見て漏れは無かったが、付け忘れを止める試験が無かった。 対象: file:backend/app/main.py, file:backend/app/security/deps.py, file:backend/app/addons/proxy.py, file:backend/app/project_lab/webview.py 評価: 組み上がった本体から入口を全部取り出し、本当に要求を送る（1 件でも一覧に無い入口が 401 以外を返せば不合格）。
+
+- `test_every_http_entry_refuses_a_stranger`
+- `test_every_change_needs_the_screen_header_or_another_key` — ログイン中のブラウザへ、別のサイトから要求を出させても何も変わらない。
+- `test_every_change_names_the_permission_it_needs` — ログインしているだけの利用者（閲覧だけの役割を含む）が変えられる入口は、理由を書いた物だけ。
+- `test_every_websocket_refuses_a_stranger_before_it_opens`
+- `test_every_cookie_websocket_refuses_another_site` — 別のサイトの画面から、ログイン中の Cookie でつながせない（WebSocket には専用の header が付けられないので、Origin で見る）。
+
 ### backend/tests/test_explicit_knowledge_query.py
 
 目的: Explicit lexical operators must survive retrieval and document ranking.
@@ -2875,6 +2897,12 @@
 - `test_production_checkout_is_read_only`
 - `test_symlink_and_dotdot_cannot_reach_data_or_leave_the_roots`
 - `test_home_secret_deny_still_applies_with_mount_roots`
+- `test_every_place_in_data_is_denied_unless_listed_as_open` — 目的: data の中は、開けてよいと決めた所のほかは全部断る。新しい秘密の置き場を足しても、そのままでは読めない（全数）。
+- `test_models_and_results_in_data_stay_usable` — 目的: 塞いだ後も、data の中のモデルと成果物は今までどおり選べる。
+- `test_folder_holding_a_denied_place_cannot_be_taken_as_a_whole` — 目的: 拒否の場所を中に含むフォルダを、写す・動かす・名前を変える・消す・固める事で、中の秘密を外へ出せない。
+- `test_recursive_file_operations_use_the_tree_check` — 目的: フォルダを中身ごと扱う処理が、入口だけの検査（resolve）に戻らない（全数）。
+- `test_local_research_skips_denied_places_under_home` — 目的: 調べ物のコードの読み取りがホームを指しても、拒否の場所の中身を集めない。
+- `test_backups_and_config_are_protected` — 目的: 本体のバックアップ（DB と鍵を含む）と DB の合言葉は読めず、設定は書けない（書けると許可ルートを広げられる）。
 
 ### backend/tests/test_files_deny_list.py
 
@@ -4079,6 +4107,8 @@
 - `test_addresses_reachable_from_outside_are_never_local`
 - `test_the_client_header_is_required`
 - `test_forwarded_headers_cannot_claim_to_be_local`
+- `test_a_relay_on_this_machine_does_not_make_outside_requests_local` — 目的: 同じ機械の中継を通った外からの要求を、手元とみなさない。
+- `test_only_requests_addressed_to_loopback_names_are_local` — 目的: 名前の向き先を 127.0.0.1 に変える頁（DNS rebinding）と、header を足さない中継を塞ぐ。評価: Host が loopback の名前だけ手元。
 - `test_a_request_without_a_peer_address_is_not_local`
 - `test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside`
 - `test_expired_mcp_token_is_refused_even_from_this_machine` — 目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
@@ -6960,6 +6990,7 @@
 - `test_verify_finds_a_guard_through_an_imported_module`
 - `test_verify_detects_an_egress_outside_the_map_and_accepts_allowed_or_guarded`
 - `test_verify_still_checks_calls_of_an_egress_owner`
+- `test_verify_sees_every_way_of_calling_out` — client を作らない一回きりの呼び出しも、出口として数える（2026-12-23 まで数えず、素の httpx.stream でのモデルの取得を見逃していた）。
 - `test_verify_detects_names_that_vanished_or_are_missing_from_the_map`
 - `test_known_gaps_do_not_fail_but_stale_ones_do`
 - `test_func_calls_is_function_scoped`
@@ -7279,6 +7310,10 @@
 
 - `test_git_dangerous_arguments_are_refused`
 - `test_ordinary_git_arguments_still_pass_in_order`
+- `test_every_abbreviation_of_a_dangerous_git_argument_is_refused` — 目的: 危ない引数を足したら、その省略形も全部断る（全数）。
+- `test_git_arguments_cannot_point_outside_what_files_allows` — 目的: git ノードで、Files が断るファイルを読む・許可ルートの外へ書く事ができない。
+- `test_ordinary_git_paths_and_messages_still_pass`
+- `test_node_commands_do_not_receive_the_database_password` — 目的: ノードが動かすコマンドに、DB の合言葉入りの URL を渡さない。評価: 子の環境に無く、PATH は残る。
 - `test_node_git_refuses_before_running`
 - `test_ocr_lang_rejects_non_language_codes`
 - `test_ocr_lang_accepts_language_codes`
@@ -7287,6 +7322,7 @@
 - `test_smtp_lan_host_needs_the_admin_allow_list`
 - `test_smtp_ports_are_limited`
 - `test_meta_is_minimal_without_login_and_full_with_login`
+- `test_no_command_goes_through_a_shell_string` — 本体は、文字列の命令をシェルへ渡す書き方を 1 つも使わない（命令は引数の並びで渡す）。
 
 ### backend/tests/test_selection_only_explicit.py
 
@@ -10400,8 +10436,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 749・試験 6643・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 117 件
+- 試験ファイル 751・試験 6669・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 123 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10410,6 +10446,10 @@
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/chat`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -10427,6 +10467,8 @@
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
+  - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 5 つだけ。`（ファイルが無い）
+  - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
@@ -10525,7 +10567,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 28 | 19 |
+| `addons` | 28 | 20 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
@@ -10533,26 +10575,26 @@
 | `assistant` | 7 | 64 |
 | `auth-access` | 16 | 59 |
 | `board` | 0 | 5 |
-| `companion` | 0 | 8 |
+| `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
 | `features-registry` | 12 | 25 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 26 | 68 |
+| `knowledge` | 26 | 69 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 123 |
+| `models` | 22 | 124 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 44 |
-| `opencode` | 3 | 32 |
+| `opencode` | 3 | 33 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 7 | 112 |
+| `self-update` | 7 | 113 |
 | `settings` | 2 | 20 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

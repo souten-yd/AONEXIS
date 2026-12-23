@@ -13,27 +13,27 @@
 | 特権操作の分離 | 再起動/シャットダウンは固定argvの `systemctl reboot/poweroff`（即時選択時だけ固定`--force`）をlogind/polkit境界で実行。任意commandは受け取らず、設定時はTOTP再認証を要求 |
 | AMD GPU制御 | Webは一般ユーザー。`deck.sh service`がroot所有の専用helperと限定NOPASSWD規則を登録。helperはAMD BDF・実機cap/DPM levelを再検証し、電力/MCLK/SCLK属性以外を変更しない |
 | system service制御 | Webは一般ユーザー。設定の固定ID／unit／start・stop・restartをroot所有catalogへ導入し、root所有・非symlink helperが固定`/usr/bin/systemctl`だけを配列実行。APIから任意unit／action／shellを渡せず、killも禁止 |
-| 任意コマンド初期無効 | `security.allow_arbitrary_commands: false`。登録済みアプリ実行のみ |
+| 任意コマンド初期無効 | `security.allow_arbitrary_commands: false`。登録済みアプリ実行のみ。例外は、それ自体が任意のプログラムを動かす機能で、権限で守る: 端末（`terminal.use`）、アプリの登録と試し実行（`apps.edit`）、Workflow のビルドのノード（`workflows.edit`） |
 | 許可コマンドHC | ローカル設定の固定ID→固定argvだけを選択可能。APIへargvを返さず、認証語を拒否し、出力破棄・resource上限付きsystemd user transient unitで最大4並列実行 |
-| shell=True 禁止 | subprocess はすべて配列引数。CI/レビューで検査 |
-| パス検証 | すべてのファイルパスは `Path(p).resolve(strict=...)` で正規化し、許可ルート配下（`os.path.commonpath`）を検証。symlink は resolve 後の実体で判定 |
+| shell=True 禁止 | 本体の subprocess はすべて配列引数。`shell=True`・`os.system` などが 1 つも無いことを試験が全部のソースで見る。利用者の端末（`terminal.use`）と、隔離した箱の中の実行は別 |
+| パス検証 | すべてのファイルパスは `Path(p).resolve(strict=...)` で正規化し、許可ルート配下（`os.path.commonpath`）を検証。symlink は resolve 後の実体で判定。詳しくは「ファイルアクセス」 |
 | アーカイブ | ZIP／tar.gzの作成・展開は許可root内の一時pathへ実行し、Linux `renameat2(RENAME_NOREPLACE)`で原子的公開。`..`／絶対path／重複・競合path、symlink／hardlink／特殊file、10万項目超、設定size上限超、16MiBを超える200倍超の展開率、空き容量不足を拒否し、既存pathを上書きしない。管理backup restoreも既知root・通常file／directory限定の同等境界で展開する |
 | 監査ログ | ログイン成功/失敗、アプリ登録/編集/削除/起動/停止/強制終了、ログ削除、電源操作、ユーザー/権限/設定変更を AuditLog へ記録 |
 | 秘密情報のマスキング | 環境変数の値のうち TOKEN/SECRET/PASSWORD/PASS/API_KEY/PRIVATE_KEY/AUTH/COOKIE を含むキーは表示・ログ出力時にマスク。DB 保存時は暗号化（Fernet、鍵は data_dir 内 0600） |
 | レート制限 | 直接peer IPごとにAPI 5,000回/分、download 300回/分、WebSocket handshake 300回/分（設定可能）。HTTP超過は429 + Retry-After、WebSocketは4429で拒否。未設定の転送headerは信用せず、bucket数も20,000へ制限 |
 | ユーザー／Role管理 | `users.manage`必須。Custom roleへ付与・ユーザーへ割当可能な権限は操作者自身の権限subsetだけ。preset role不変、最後の有効administratorと自分自身の管理画面経由降格／無効化／password resetを拒否。role・状態・password・Custom role権限変更時は対象sessionを失効 |
 | PostgreSQL credential | URLはYAML／unit本文へ書かず、固定`config/database.env`だけに保存。起動前に`O_NOFOLLOW`、通常file、実行user owner、0600、4KiB、固定1行、SQLite／PostgreSQL方言を検査。診断はbackend／host／port／databaseだけを表示し、pg_dump／pg_restoreはpasswordをargvへ渡さない |
-| ネットワーク | 既定 127.0.0.1:8765。0.0.0.0 設定時は起動ログと UI に警告。HTTPS はリバースプロキシ（Caddy/Nginx 設定例を deploy/ に用意） |
+| ネットワーク | 既定 127.0.0.1:8765。0.0.0.0 設定時は起動ログと UI に警告。HTTPS は前に置く中継（Tailscale Serve など）で付ける。中継の設定例は同梱していない |
 
 ## 認証
 
 - パスワードハッシュ: Argon2id（argon2-cffi デフォルトパラメータ以上）
-- セッション: 128bit 乱数トークン。DB には SHA-256 ハッシュのみ保存。
+- セッション: 256bit 乱数トークン。DB には SHA-256 ハッシュのみ保存。
   Cookie 属性: `HttpOnly; SameSite=Lax; Path=/`（HTTPS 時 `Secure`）。
-  `security.session_timeout_minutes` は既定 `0`（サーバー側は期限なし）。正の値なら未使用時間（分）で失効。
+  `security.session_timeout_minutes` は既定 `43200`（30 日）。使わない時間（分）がこれを超えると失効し、`0` にすると期限なし。
   期限なしの場合も Cookie の保存期間は365日とし、認証済みHTTPアクセスで更新する。
   Cookie削除・ブラウザの保持制限・365日以上の未アクセスでは再ログインが必要。
-  既存の有効なセッションは次の認証時に無期限へ移行する。既に失効・取消されたセッションは復活しない。
+  期限なしにしたときは、有効なセッションも次の認証時に期限なしへ移る。既に失効・取消されたセッションは復活しない。
   ログアウト・パスワード変更・セッション取消・ユーザー無効化は引き続き認証を拒否する。
 - TOTP（Phase 7）: RFC 6238、シークレットは暗号化保存。リカバリーコード対応。
 - `security.totp_requirement`は`optional`／`administrators`／`all`。必須対象が未設定の場合は、認証済みsessionを
@@ -67,11 +67,74 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 `X-Requested-With: ControlDeck` ヘッダーを必須とする（フォーム送信・単純リクエストでは付与不可能）。
 加えて SameSite=Lax でクロスサイト POST の Cookie 送信を遮断する。
 
+ヘッダーを求めないのは、Cookie を読まず別の鍵で守る入口だけ: `/hooks/`（道に入る鍵）、`/llm/`（API キー）、
+`/addon-runtime/`（Add-on の短い鍵）、`/companion/device/`（機器の鍵）、`/addons/agent-mcp/`（Bearer があり Cookie が無いときだけ）。
+管理者の Cookie が付いていても、鍵が無ければこれらの入口は断る。
+
 ## WebSocket
 
 接続時に (1) セッション Cookie 検証 (2) Origin ヘッダー検証（許可オリジンのみ）
 (3) 対象リソースの権限確認 を行い、失敗時は 4401/4403 で即時クローズする。
 接続元別上限を認証より前に検査し、超過時は4429で即時クローズする。
+開発サーバーの画面・Add-on の枠・機器の中継は Cookie ではなく短い鍵で確かめ、鍵が合わなければ開く前に閉じる。
+
+## 入口の全数の検査
+
+`backend/tests/test_every_entry_is_guarded.py` が、組み上がった本体の HTTP と WebSocket の入口を全部取り出し、本当に要求を送って確かめる。
+
+- 名乗らない相手・違う鍵の相手は断る。ログインの要らない入口は、理由と返す番号を試験の `OPEN` に書いた物だけ
+  （死活・画面の名前・ログインそのもの・機器の組み付けなど）。
+- 状態を変える入口は、専用のヘッダーか別の鍵が無ければ動かない。どの権限が要るかも宣言する（自分の設定だけを変える入口は `LOGIN_ONLY`）。
+- WebSocket は、別のサイトから Cookie 付きでつながせない。
+
+## 手元（同じ機械）の扱い
+
+LLM ゲートウェイなど一部の入口は、同じ機械からの要求を鍵なしで受ける。「手元」とみなすのは、次の全部がそろうときだけ（`security/localhost.py`）。
+
+- つないできた相手が loopback で、専用のヘッダー（`X-Requested-With: ControlDeck`）を付けている
+- 中継が付けるヘッダー（`Forwarded`・`X-Forwarded-*`・`X-Real-IP`・`Tailscale-*` など）が 1 つも無い
+- `Host` が `localhost` か loopback の IP（DNS を付け替えた外のページを除くため）
+
+ヘッダーを付けない TCP の中継は見分けられない。そのような中継を前に置かない。
+
+## 外への通信
+
+- 相手を利用者や外の内容が決める取得は `web_collector/egress.py` を通す。名前を引いた結果が公開のアドレスのときだけ、その IP に固定してつなぎ、
+  転送のたびに確かめ直す（内部・loopback・link-local・予約・NAT64・IPv6 site-local は断る）。配布元の決まった取得は相手の名前も固定する。
+- `./deck.sh route-verify` が、本体の素の通信の呼び出し（httpx・urllib・requests・socket・websockets・smtplib・Hugging Face など）を数え、
+  理由を記録していない物があれば不合格にする。
+- 秘密の会話と、クラウドへ出さない指定の経路は `docs/PROTECTED-KNOWLEDGE-ROUTES.md` に従う。
+
+## 会話の添付
+
+ナレッジ・特許・Workflow・プロジェクトは、権限のある利用者どうしで共有する。会話の添付の置き場（`chat-<会話 ID>`）だけは会話の持ち主の物で、
+名前や文書の参照を受けるナレッジ・検索・特許・会話の入口は、他の人の添付なら 404 を返す（`knowledge/chat_space.py`）。
+一覧やごみ箱にも出さない。管理者（`settings.manage`）は、持ち主のいなくなった置き場を片付けることだけできる。
+
+## Workflow のコマンドとノード
+
+- `git` のノードは、決まった操作と引数だけを受ける。別のプログラムを起こせる引数は省略した書き方も断り、引数が指すファイルは Files と同じ決まりで確かめる。
+- ノードが起こすコマンドへ、データベースの接続先（合言葉入り）の環境変数を渡さない。
+
+## 更新の確かめ方
+
+- 本体の更新: 配布元は公式リポジトリに固定。GitHub の API（TLS）が示す最新の Release のタグと、取得した commit の SHA が同じで、
+  今の版から早送りできることを確かめ、更新前のバックアップと、起動しないときの巻き戻しを行う。**発行者の署名は確かめていない**
+  （GitHub と TLS を信用している）。
+- Add-on の配布物: 目録に発行者の公開鍵がある物は Ed25519 の署名と SHA-256・大きさを確かめる。鍵の無い物は SHA-256 と大きさだけ。
+
+## バックアップ
+
+バックアップには DB・設定・暗号鍵が入る（書庫は暗号化しない）。書庫と新しく作る置き場は本人だけが読める権限（0600 / 0700）にする。
+Files の画面からは開けない。持ち出すときは、暗号鍵ごと渡すのと同じ扱いにする。
+
+## Mac
+
+- 自動起動は、ログインした利用者の権限の launchd（LaunchAgent）だけ。管理者権限は使わない。設定ファイルは 0600、umask は 077。
+- 箱は `sandbox-exec` の「全部断る」から始め、見せる場所・書ける場所・通信先だけを開ける（`platforms/seatbelt.py`）。
+  同じ利用者の別のプロセスの引数と環境変数は macOS では隠せないので、鍵を引数と環境変数に持ち続けない。
+- AONEXIS.app は `127.0.0.1` の本体を開くだけで、別のサイトは普段のブラウザで開く。署名はその Mac の中だけで使える形（ad-hoc）で、公証はしていない。
+- モデルの共有は、入れたときだけ LAN と tailnet で待ち受ける。鍵は無く、`allowed_peers` の相手だけを受ける。信用できる相手だけを書く。
 
 ## systemd ユニット生成の安全性
 
@@ -85,8 +148,11 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 ## ファイルアクセス（Phase 4）
 
 - 許可ルートは設定 `files.allowed_roots` で明示したもののみ
+- 許可ルートがホームなどデータの置き場を含んでいても、`data/` の中は開けない（会話・鍵・アカウント・ごみ箱など）。
+  モデル・書庫・成果物など利用者の物の場所だけは開ける。`backups/`・データベースの接続設定も開けず、本体の設定は書けない
+- 開けない場所を中に含むフォルダは、写す・動かす・名前を変える・消す・固めることもできない
 - 検証手順: 受領パス → `realpath` → 許可ルートいずれかの配下か `commonpath` で判定 → 拒否時 403
-- 初期拒否: `/etc`, `/root`, `/proc`, `/sys`, `/dev`, `~/.ssh` 等は許可ルートに追加しても警告
+- 初期拒否: `/etc`, `/root`, `/proc`, `/sys`, `/dev`, `~/.ssh`、`~/.config/gh` など決まった鍵の置き場は、許可ルートに入っていても断る。起動時に動く設定は書けない
 - ZIP 展開時は各エントリの展開先を同様に検証（ZIP Slip 対策）
 - アップロードはサイズ上限・チャンク検証
 
