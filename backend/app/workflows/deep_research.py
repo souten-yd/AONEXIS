@@ -1574,7 +1574,7 @@ async def run_deep_research(
             dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
     if clock.hit:
-        report = (f"> 時間の上限（{flow.limit_s / 60:g} 分）に達したため、そこまでに集めた資料と、書けた所・照合できた所までの報告です。\n\n") + report
+        report = (f"> 時間の上限（{flow.limit_s / 60:g} 分）に収めるため、途中でやめた所があります。そこまでに集めた資料と、書けた所・照合できた所までの報告です。\n\n") + report
     if web_notice:
         report = f"> {web_notice}\n\n" + report
     if metrics.get("cut_sections"):

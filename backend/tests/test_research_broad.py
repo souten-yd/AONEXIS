@@ -448,7 +448,9 @@ def test_time_limit_writes_the_report_from_what_was_gathered(monkeypatch):
     began = time.monotonic()
     out, *_ = research(llm)
     assert time.monotonic() - began < 8
-    assert "時間の上限（" in out["report"][:600] and out["research"]["stop"]["reason"] == "time_limit"
+    # 工程ごとの割り当てで切るので、全体が上限に達したとは書かない
+    assert re.search(r"> 時間の上限（[\d.]+ 分）に収めるため、途中でやめた所があります", out["report"][:600]) and "達した" not in out["report"][:600]
+    assert out["research"]["stop"]["reason"] == "time_limit"
     assert "## 結論\n\n- 給湯機は" in out["report"] and "貯湯タンクの湯を沸かす方式を採る。[1]" in out["report"]
     late = [m["title"] for m in out["research"]["citation_metrics"]["missing_sections"]]
     assert late and all(m["reason"] == "時間の上限" for m in out["research"]["citation_metrics"]["missing_sections"])
