@@ -99,6 +99,11 @@
 - スキップせず直した: Unix ソケットの名前が長すぎる試験（`conftest.py` の `socket_dir`）、/proc で生死を見る試験（psutil）、古い Python に当たる deck.sh の試験、読んでいる口を閉じて macOS で固まる `test_companion_usb`、本番の venv を借りると落ちる孤児の試験。
 - 機械が混むとたまに落ちる 2 件も直した: `test_opencode_chat_server`（偽の接続が 1 秒後に過去の出来事を流し直していた。わざと遅くして再現し、直した後に通ることを確認）、`test_model_share`（決まった秒数でなく、条件がそろうまで待つ）。
 - 両 OS で落ちていた `test_material_kinds`・`test_ocw_push` は、2026-12-20 の決まり（AI に使わせない資料も人の画面には出す）に合わせた。手元の LLM とクラウドへ出さないことは引き続き確かめる。`noesis_tools.doc_visible` の古い説明も直した。
+## 2026-12-24 [共通][Mac] Mac 用の配布物がある Add-on は、Mac でも導入・更新・起動復旧できる（feat/mac-release-bundles）
+- 利用者「Mac で更新できないのもなんとかして欲しい」。束の宣言が `linux`・`x86_64` だけを許し、Mac では種類ごと断っていた。
+- 目録の `platforms`（既定は Linux だけ）に `macos-arm64` があるときだけ Mac で扱う。取得・署名・起動確認・切り替え・失敗時の差し戻しは Linux と同じ道。常駐は `launchd_units.py` が同じ指示書を動かす。
+- 検証: OS の役を替えた試験。Mac の実機での導入は未確認（Mac 用の配布物を作ってから確かめる）。
+
 ## 2026-12-23 [共通] 非公開の Add-on は、所有者の GitHub アカウントが gh にいるときだけ導入できる（feat/private-addon-catalog）
 - 利用者「プライベートなので、所有権を持つアカウントが gh に登録されていなければ、アドオンの導入ボタンさえ出ないように」。
 - 公開のこのリポジトリに名前を書かず、所有者の非公開リポジトリのうちトピック `aonexis-addon` を付けたものから目録を読む（`features/private_catalog.py`）。ログインが無い・別のアカウント・通信の失敗では、一覧にも導入の口にも出ない。

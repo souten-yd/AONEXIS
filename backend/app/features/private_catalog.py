@@ -15,7 +15,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -49,12 +49,15 @@ class Entry(BaseModel):
     artifact_name: str = Field(pattern=r"^[A-Za-z0-9._{}-]{1,120}\.tar\.gz$")
     allowed_host_capabilities: list[HostCapability] = Field(max_length=32)
     publisher_keys: list[str] = Field(min_length=1, max_length=4)
+    # 配布物のある構成。無い目録は今までどおり Linux 用だけとみなす
+    platforms: list[Literal["linux-x86_64", "macos-arm64"]] = Field(default=["linux-x86_64"], min_length=1, max_length=2)
 
     def spec(self, repo: str) -> dict[str, Any]:
         return {
             "name": self.name, "kind": "release-bundle", "route_gated": True, "summary": self.summary,
             "private_repo": repo, "artifact_name": self.artifact_name, "addon_id": self.id,
             "allowed_host_capabilities": list(self.allowed_host_capabilities), "publisher_keys": self.publisher_keys,
+            "platforms": list(self.platforms),
             "max_download_bytes": 536870912, "max_expanded_bytes": 1073741824,
             "smoke_timeout_sec": 120, "provision_timeout_sec": 600, "retain_versions": 2, "preview": False,
         }

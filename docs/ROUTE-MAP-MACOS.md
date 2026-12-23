@@ -5,8 +5,8 @@
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
 - 線: 227 本（地図の 217 本と、Mac だけの 10 本）
-- 分類: 同じ 175・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
-- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 4・通らない 0
+- 分類: 同じ 176・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 5・通らない 0
 
 ## 守りが弱い線
 
@@ -45,6 +45,7 @@
 | `nx-resume-inject` | 試験が通った | 普通の Terminal で動く AI の CLI は、親子の process を /proc で見る作りなので見つけられない |
 | `dev-test-run` | 試験が通った | 残り物の掃除と結果の仕分けは /proc を読む作りで動かない（その試験は Mac では飛ばす） |
 | `nx-automation-inject` | 実際に動かした | 本体が止まっている間は予約が走らない（「逃したら後で実行」なら、次に起動したときに走る） |
+| `ext-private-addon` | コードを読んだだけ | 目録の platforms に macos-arm64 を書いた Add-on だけ。ほかは「Linux 用だけが公開されています」と断る |
 | `sbx-lean-check` | 実際に動かした | Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる |
 | `sbx-lifecycle` | 実際に動かした | AONEXIS 本体の作業場では、箱の中で Chrome を動かせないので、画面の試験は通らない |
 
@@ -116,7 +117,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（175 本）
+## 同じ（176 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -265,6 +266,7 @@ flowchart LR
 | `ext-news-sources` | ニュース機能 → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_news_probe（16 件）・test_news_channels（20 件） | 2026-12-23 |
 | `ext-knowledge-sources` | ナレッジ・特許・規格 → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_public_standards（17 件）・test_patent_egress（7 件） | 2026-12-23 |
 | `ext-package-updates` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | コードを読んだだけ | - | - |
+| `ext-private-addon` | backend（FastAPI） → GitHub | - | Linux と同じ | コードを読んだだけ | - | - |
 | `sbx-host-adb-stop` | 画面（frontend / React） → systemd・Podman・ホストの CLI | - | Linux と同じ | 試験が通った | 試験 test_dev_workspace_devices（10 件） | 2026-12-23 |
 | `ext-feature-install` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | 試験が通った | 試験 test_features（1 件）・test_cli_features（1 件） | 2026-12-23 |
 | `ext-news-hub-link` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2）・test_news_hub_discovery（32 件・飛ばし 1） | 2026-12-23 |
@@ -333,7 +335,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `mcp-ops` | AONEXIS の MCP サーバー → systemd・Podman・ホストの CLI | サービスの状態・ログ・起動・停止は systemctl と journalctl を直接呼ぶので、Mac では使えない | Linux と同じ | 試験が通った | 試験 test_ops_tools（76 件） | 2026-12-23 |
 
-## Mac には無い（15 本）
+## Mac には無い（14 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -343,7 +345,6 @@ flowchart LR
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） → Radiance | エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない | - | - | - | - |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） → Sly-Radiance | エンジンの配布が Linux（x86_64）だけ。Mac では画面にも出さない | - | - | - | - |
 | `skills-scan-box` | backend（FastAPI） → スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | 台本の通信とファイルの読み書きを strace で見る作りで、Mac に strace が無い | - | - | - | - |
-| `ext-private-addon` | backend（FastAPI） → GitHub | Release bundle が Linux 用だけ（目録は読めるが、導入は断る） | - | - | - | - |
 | `ext-android-sdk` | backend（FastAPI） → Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | AONEXIS の導入の手順と取る物が Linux 用だけ | - | - | - | - |
 | `ext-lean-toolchain` | backend（FastAPI） → GitHub | 取る物が Linux 用だけ | - | - | - | - |
 | `ext-box-playwright` | backend（FastAPI） → PyPI・npm | 取る物が Linux 用だけで、Mac の箱の中では Chrome を安全に動かせない | - | - | - | - |

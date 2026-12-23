@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import platform
 import subprocess
 import sys
 
@@ -262,6 +263,29 @@ def test_release_bundle_never_selects_a_linux_build_on_mac(monkeypatch):
     monkeypatch.setattr(release_bundle, "host", MacPlatform())
     with pytest.raises(release_bundle.ReleaseBundleError):
         release_bundle._select_release(spec, metadata)
+
+
+def test_a_bundle_made_for_mac_is_offered_and_started_there(mac, monkeypatch):
+    """目的: Mac 用の束を配る Add-on は、Mac でも導入・更新・起動の復旧ができること。
+    根拠: Mac で常駐させる Add-on を画面から更新できなかった（2026-12-24 利用者）。
+    評価: platforms にこの Mac の構成があれば理由は空で、起動の復旧が呼ばれ、束の中の宣言も通る。CPU が違う・宣言が無い束は今までどおり断る。"""
+    from app.addons import registry as addon_registry
+
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
+    spec = {**registry.FEATURES["media-forge"], "addon_id": "both", "platforms": ["linux-x86_64", "macos-arm64"]}
+    monkeypatch.setattr(registry, "FEATURES", {"both": spec, "linux-only": {**spec, "platforms": ["linux-x86_64"]}})
+    monkeypatch.setattr(release_bundle, "current", lambda _id: ("1.0.0", None))
+    monkeypatch.setattr(addon_registry, "status", lambda _id: {"enabled": True})
+    started = []
+    monkeypatch.setattr(release_bundle, "ensure_running", lambda feature_id, _spec: started.append(feature_id))
+    assert host_support.reason("both") == "" and host_support.reason("linux-only")
+    registry.restore_enabled_services()
+    assert started == ["both"]
+    package = dict(schema_version=1, feature_id="both", version="1.0.0", platform="macos", architecture="arm64",
+                   entrypoint="bin/both", addon_manifest="addon.json", health_url="http://127.0.0.1:8791/health")
+    assert release_bundle.PackageManifest(**package).architecture == "arm64"
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    assert host_support.reason("both")
 
 
 def test_boot_does_not_start_linux_bundles_on_mac(mac, monkeypatch):

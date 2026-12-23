@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import sys
@@ -47,7 +48,10 @@ def unsupported(feature_id: str) -> str:
         return "" if listed(feature_id) else "Apple シリコンの Mac 専用です"
     from app.features import registry
 
-    if registry.FEATURES[feature_id]["kind"] == "release-bundle":
+    spec = registry.FEATURES[feature_id]
+    if spec["kind"] == "release-bundle":
+        if f"{host.name}-{platform.machine().lower()}" in spec.get("platforms", ()):
+            return ""
         return "Linux 用だけが公開されています。Mac では使えません"
     return _MAC_UNSUPPORTED.get(feature_id, "")
 

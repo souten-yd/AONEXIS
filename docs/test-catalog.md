@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 536 ファイル、6389 テスト（目的の未記入 7 ファイル）
+- backend: 536 ファイル、6390 テスト（目的の未記入 7 ファイル）
 - E2E: 236 spec、620 テスト
 
 ## backend（backend/tests）
@@ -2853,6 +2853,7 @@
 - `test_bundled_pdf_tools_need_no_brew_on_mac` — 目的: 同梱の道具（PDF と macOS の文字読み取り）で動く Mac に、要らない brew install を勧めないこと。
 - `test_playwright_skips_the_ui_test_browsers_without_node` — 目的: Node.js の無い Mac でも、Workflow 用のブラウザは入れられること。評価: 画面の試験の分だけ対象外になる。Linux は従来どおり。
 - `test_release_bundle_never_selects_a_linux_build_on_mac` — 目的: CPU の種類が同じ（x86_64）Mac でも Linux の束を選ばないこと。評価: Linux は選べ、Mac は配布物なしで止まる。
+- `test_a_bundle_made_for_mac_is_offered_and_started_there` — 目的: Mac 用の束を配る Add-on は、Mac でも導入・更新・起動の復旧ができること。
 - `test_boot_does_not_start_linux_bundles_on_mac` — 目的: Linux から写したデータに Forge が残っていても、Mac の起動のたびに失敗しないこと。評価: 起動を試さず、結果に残らない。
 - `test_the_list_is_fresh_right_after_an_install` — 目的: 導入が終わった直後に、画面へ「未導入」と出さないこと。
 
@@ -10881,7 +10882,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 772・試験 7009・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 772・試験 7010・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 132 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
