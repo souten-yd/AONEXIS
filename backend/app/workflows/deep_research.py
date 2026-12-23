@@ -285,6 +285,16 @@ def _count_coverage(assessment: DeepAssessment, plan: DeepPlan, shown: list[dict
                                          "sufficient": score >= SUFFICIENT_SCORE and all(a["status"] != "none" for a in answers)})
 
 
+def _assessment_schema(questions: int, shown: int, search_mode: bool) -> dict:
+    """評価の JSON の形。番号は実在するものだけの選択肢にする（整数とだけ書くと、手元のモデルが桁の終わらない番号を書き続けて
+    出力の枠を使い切り、評価が失敗することがある。2026-12-23 Splash の実測）。"""
+    schema = json.loads(json.dumps(ASSESSMENT_SCHEMA_V2 if search_mode else ASSESSMENT_SCHEMA))
+    row = schema["properties"]["answers"]["items"]["properties"]
+    row["question"] = {"type": "integer", "enum": list(range(1, questions + 1))}
+    row["refs"]["items"] = {"type": "integer", "enum": list(range(1, max(1, shown) + 1))}
+    return schema
+
+
 def _coverage_label(assessment: DeepAssessment) -> str:
     if assessment.failed:
         return "充足を評価できません（資料の数で判断）"
@@ -317,7 +327,7 @@ async def _assess(
             [{"role": "system", "content": "あなたは厳格な調査coverage評価器です。"}, {"role": "user", "content": prompt}],
             max_tokens=2000,
             response_format={"type": "json_schema", "name": "deep_research_assessment",
-                             "schema": ASSESSMENT_SCHEMA_V2 if search_mode else ASSESSMENT_SCHEMA, "strict": True},
+                             "schema": _assessment_schema(len(plan.sub_questions), shown, search_mode), "strict": True},
         )
         return _count_coverage(DeepAssessment.model_validate(_json_object(raw)), plan, assessment_sources[:shown], need_primary=need_primary)
     except Exception as exc:  # noqa: BLE001  評価の失敗で調査は止めない

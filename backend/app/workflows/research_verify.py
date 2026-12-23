@@ -210,7 +210,6 @@ def _sentence_id_for(atom_text: str, sentences: list[tuple[int, str]]) -> tuple[
 
 # 比較の言い方（_COMPARE より広い。照合の順番の点には使わず、照合する文を選ぶときだけ使う）
 _KEY_COMPARE = re.compile(r"より.{0,20}(?:多|少な|長|短|速|遅|早|安|高|低|大き|小さ|強|弱|優|劣)|最も|もっとも|一番|最大|最小|最高|最低|に対して|と違")
-ATOMIZE_PART = 1 / 3      # 照合の時間のうち、主張の分解に使ってよい割合（分解も時間に数えるときだけ）
 
 
 def key_sentences(report: str) -> tuple[str, dict]:
@@ -218,28 +217,28 @@ def key_sentences(report: str) -> tuple[str, dict]:
     「次に掘る所」の問いと、出典の無い「分からない事」は、主張ではないので数えない。"""
     from app.workflows import research_quality as rq
 
-    kept = skipped = 0
+    kept = skipped = lead_end = 0
     out = re.sub(r"[^\n]", " ", report)
     for s in rq.fact_sentences(report):
         if s["section"] == "次に掘る所" or (s["section"] == "分からない事" and not s["cited"]):
             continue
+        if "結論" in s["section"]:
+            lead_end = max(lead_end, s["end"])
         if s["nums"] or _COMPARE.search(s["clean"]) or _KEY_COMPARE.search(s["clean"]) or "結論" in s["section"]:
             kept += 1
             out = out[:s["at"]] + report[s["at"]:s["end"]] + out[s["end"]:]
         else:
             skipped += 1
-    return out, {"sentences": kept, "unchecked_sentences": skipped}
+    return out, {"sentences": kept, "unchecked_sentences": skipped, "lead_end": lead_end}
 
 
-async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int | None = None, time_limit_s: float | None = None) -> list[dict]:
+async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int | None = None) -> list[dict]:
     """レポートの文を、1 つの事実ずつの主張へ分ける。LLM が使えない・壊れたときは文の分割。
     各原子は sid（元の文の ID。knowledge/research.claim_id と同じ指紋）と at（レポート中の文の位置）を持ち、保存した主張と ID で結ぶ。
-    time_limit_s を過ぎた段落は、LLM で分けず文の分割のまま使う。
     limit は無し（既定）= 打ち切らない。件数が多いときの扱いは verify_report の check_limit（超えた分は not_checked で記録）。"""
     from app.knowledge import research
 
     paragraphs, offset = [], 0
-    ends = None if time_limit_s is None else time.monotonic() + time_limit_s
     for chunk in re.split(r"(\n\s*\n)", report):
         if len(chunk.strip()) >= 20 and not chunk.lstrip().startswith("#") and not re.fullmatch(r"\n\s*\n", chunk):
             paragraphs.append((offset + len(chunk) - len(chunk.lstrip()), chunk))
@@ -253,12 +252,10 @@ async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphor
             if compound:
                 try:
                     async with gate:
-                        if ends is not None and ends <= time.monotonic():
-                            raise asyncio.TimeoutError
-                        data = await asyncio.wait_for(_ask(complete, "あなたは主張を原子化する器です。",
+                        data = await _ask(complete, "あなたは主張を原子化する器です。",
                                           "次の段落を、1 つの事実（1 つの数値とその条件を含めて 1 つ）ずつの主張に分けてください。"
                                           "意味を足さず、数値・単位・条件（厚み・周波数・測定法・試料）は主張の中に残し、元の[番号]は cited に整数で入れます。"
-                                          "指定 JSON だけを返す。\n\n" + par, "claim_atoms", ATOM_SCHEMA), None if ends is None else ends - time.monotonic())
+                                          "指定 JSON だけを返す。\n\n" + par, "claim_atoms", ATOM_SCHEMA)
                     atoms = [{"text": str(a["text"]).strip(), "cited": [int(x) for x in a.get("cited", [])]}
                              for a in data.get("claims", []) if len(str(a.get("text", "")).strip()) >= 8]
                     # 数値が落ちた原子化は信用しない（元の数値が全部残っていること）
@@ -721,6 +718,8 @@ def claim_priority(claim: dict) -> int:
         score += 2
     if claim.get("cited"):
         score += 1
+    if claim.get("lead"):      # 冒頭の結論（いちばん読まれる所）
+        score += 8
     return score
 
 
@@ -1245,17 +1244,17 @@ async def verify_report(
     citation_stage: bool = False, missing_sections: list[dict] | None = None, key_only: bool = False,
 ) -> dict:
     """検証の段の全体。key_only=True なら、数値・比較・結論の文だけを分解の前に選んで照合し、残りは「未照合」と数える。
-    そのときは分解も時間に数え、照合の後の LLM の書き直しをしない（根拠の無い数値・誤りの文は決まりだけで外す）。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
+    そのときは、照合の後の LLM の書き直しをしない（根拠の無い数値・誤りの文は決まりだけで外す）。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
     sources = list(sources)
     note = (lambda *a, **k: None) if emit is None else emit
     note("verify_atomize", "主張を 1 つの事実ずつに分けています")
     scope: dict | None = None
-    began = time.monotonic()
-    if key_only:
+    if key_only:      # 一覧は 1 項目 1 事柄で書かせているので、LLM で分けず文のまま使う（分解だけで 30 秒かかり、58 文が 63 件になっただけだった）
         scoped, scope = key_sentences(report)
-        atoms = await atomize(scoped, complete, gate, time_limit_s=None if time_budget_s is None else time_budget_s * ATOMIZE_PART)
-        time_budget_s = None if time_budget_s is None else max(0.0, time_budget_s - (time.monotonic() - began))
+        atoms = await atomize(scoped, None, gate)
+        for a in atoms:
+            a["lead"] = 0 <= a["at"] < scope["lead_end"]
     else:
         atoms = await atomize(report, complete, gate)
     note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています", claims_done=0, claims_total=len(atoms))

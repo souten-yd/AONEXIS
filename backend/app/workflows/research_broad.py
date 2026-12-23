@@ -116,7 +116,8 @@ def next_questions(report: str) -> list[str]:
     """「次に掘る所」に書かれた問い（画面の「掘る」のボタンに使う）。"""
     part = report.partition(NEXT_HEAD)[2]
     part = re.split(r"(?m)^#{1,3} ", part)[0]
-    found = [re.sub(r"\[[0-9A-Z]{1,4}\]|\*\*", "", re.split(r"[:：](?=\s|[^/])|——|（理由", line[2:].strip())[0]).strip(" 「」。") for line in part.splitlines() if line.startswith("- ")]
+    rows = [re.sub(r"\[[0-9A-Z]{1,4}\]|\*\*|^問い\s*\d*\s*[:：]\s*", "", line[2:].strip()) for line in part.splitlines() if line.startswith("- ")]
+    found = [re.split(r"[:：]\s*(?=理由|[^/\d])|——|（理由", row)[0].strip(" 「」。") for row in rows]
     return [q[:200] for q in found if len(q) >= 6][:5]
 
 
@@ -221,7 +222,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
               "一覧の文に付いている[番号]を、使った内容に合わせてそのまま付けます。一覧に無いことは書きません。見出しは書きません。", 1_600),
         close(NEXT_TITLE, "下の一覧と「集めるときに足りなかったもの」から、次の 2 つを、この見出しのまま書いてください。\n"
               "### 分からない事\n「- 」で始まる項目を 3〜5 つ。今回の資料では分からなかったこと・食い違っていることを 1 文ずつ。\n"
-              f"{NEXT_HEAD}\n「- 問い：理由」の形の項目を 3〜4 つ。問いは、それだけで次の調査の依頼になる 1 文（対象の名前を省かない）。\n\n"
+              f"{NEXT_HEAD}\n「- 」で始まる項目を 3〜4 つ。次の調査の依頼としてそのまま使える 1 文だけを書く（対象の名前を省かない。「問い」「理由」などの語や説明は付けない）。\n\n"
               f"集めるときに足りなかったもの:\n{gaps}", 1_200))
     report = "\n\n".join([sanitize_citations(conclusion)[0], f"## {LIST_TITLE}\n\n{body}", sanitize_citations(unknown)[0]])
     if missing:

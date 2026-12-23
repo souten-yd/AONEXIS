@@ -191,7 +191,7 @@ REPORT = """## 結論
 
 def test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay():
     kept, scope = rv.key_sentences(REPORT)
-    assert len(kept) == len(REPORT) and scope == {"sentences": 3, "unchecked_sentences": 1}
+    assert len(kept) == len(REPORT) and (scope["sentences"], scope["unchecked_sentences"]) == (3, 1) and scope["lead_end"] == REPORT.index("\n\n## 観点")
     assert "大気の熱を" not in kept and all(kept.index(x) == REPORT.index(x) for x in ("寒冷地では", "90℃", "電気だけで"))
 
 
@@ -199,10 +199,24 @@ def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecke
     llm = Llm()
     out, searches, *_ = research(llm, search_notes=[])
     verification = out["research"]["verification"]
-    assert verification["stats"]["scope"] == {"sentences": 2, "unchecked_sentences": 56} and verification["claims_checked"] == 2
+    scope = verification["stats"]["scope"]
+    assert (scope["sentences"], scope["unchecked_sentences"]) == (2, 56) and verification["claims_checked"] == 2
     assert "ほかの 56 文は未照合です" in out["report"]
     assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
     assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
+
+
+def test_conclusions_are_checked_first_when_time_is_short():
+    seen = []
+
+    async def slow(messages, *, max_tokens, response_format=None):
+        seen.append(messages[-1]["content"])
+        await asyncio.sleep(0.3)
+        return json.dumps({"results": []})
+
+    report = "## 結論\n\n- 寒冷地では霜取りの運転が入るため、沸かす時間は長くなる。[3]\n\n## 観点ごとの一覧\n\n### 温度\n\n" + "\n".join(f"- 機種の沸き上げの温度は最高で {60 + i * 5}℃ と書かれている。[{1 + i % 2}]" for i in range(6))
+    out = run(rv.verify_report(report, [{"url": f"https://{i}.test", "title": "x", "snippet": "温度の話。" * 20} for i in range(3)], complete=slow, time_budget_s=0.1, key_only=True))
+    assert "沸かす時間は長くなる" in seen[0] and out["counts"]["not_checked"] == 6
 
 
 def test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked():
@@ -284,6 +298,20 @@ def test_next_questions_are_given_to_the_view_only_for_the_overview():
     shape = research_view.build("q", out, out["sources"])
     assert shape["style"] == "broad" and shape["next"] == ["ヒートポンプ給湯機の除霜の仕組みと効率への影響", "CO2 冷媒とプロパン冷媒の違い"]
     assert research_view.build("q", {"report": out["report"], "research": {"budget": {"style": "survey"}}}, [])["next"] == []
+
+
+def test_next_questions_read_the_forms_models_write():
+    from app.workflows import research_broad as rb
+
+    text = rb.NEXT_HEAD + "\n- 問い：寒冷地の基準値はいくつか？\n- 問い1: 除霜の損失はどの程度か[3]——理由は差が大きいため\n- 短い\n\n## 検証の結果\n- これは問いではない文です"
+    assert rb.next_questions(text) == ["寒冷地の基準値はいくつか？", "除霜の損失はどの程度か"] and rb.next_questions("") == []
+
+
+def test_assessment_numbers_are_choices_not_free_integers():
+    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。"""
+    row = dr._assessment_schema(8, 21, False)["properties"]["answers"]["items"]["properties"]
+    assert row["question"]["enum"] == list(range(1, 9)) and row["refs"]["items"]["enum"] == list(range(1, 22))
+    assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]
 
 
 def test_the_choice_tells_time_and_what_gets_shallow_in_both_languages():
