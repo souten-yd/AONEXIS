@@ -15,6 +15,7 @@ gh の token は見えない（GitHub 連携を許したときだけ gh の設�
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -492,13 +493,13 @@ def _tool_dirs() -> list[Path]:
 def _rootfs() -> Path:
     """空のルート。/bin などは /usr への symlink（Ubuntu の merged-usr と同じ形）。"""
     base = root() / ".rootfs"
-    if not (base / "usr").is_dir():
-        for sub in ("usr", "etc", "opt", "proc", "sys", "dev", "tmp", "run", "var/tmp", "home", "data1tb"):
-            (base / sub).mkdir(parents=True, exist_ok=True)
+    if not (base / "usr").is_dir():         # usr は最後に作る（あれば全部そろっている）。初めての箱を同時に作っても、互いの作った物を使う
+        base.mkdir(parents=True, exist_ok=True)
         for link in ("bin", "lib", "lib64", "sbin"):
-            target = base / link
-            if not target.exists() and not target.is_symlink():
-                target.symlink_to(f"usr/{link}")
+            with contextlib.suppress(FileExistsError):
+                (base / link).symlink_to(f"usr/{link}")
+        for sub in ("etc", "opt", "proc", "sys", "dev", "tmp", "run", "var/tmp", "home", "data1tb", "usr"):
+            (base / sub).mkdir(parents=True, exist_ok=True)
     return base
 
 

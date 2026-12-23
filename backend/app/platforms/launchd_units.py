@@ -21,7 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-_NAME = re.compile(r"cdapp-[A-Za-z0-9@_.-]+\.service")
+_NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験だけ（本物の常駐に触れない）
 
 # $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 起動前の処理  $5… 本体

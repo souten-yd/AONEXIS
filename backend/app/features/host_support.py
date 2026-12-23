@@ -24,7 +24,7 @@ _MAC_UNSUPPORTED = {
     "sly-radiance": "AMD の GPU 用です。Mac では使えません",
     "supertonic-3": "Mac では使いません。読み上げは irodori-cpu です（Models の TTS / ASR）",
     "box-playwright": "Linux の箱の中で使う道具です。Mac では使えません",
-    "lean-toolchain": "Linux の箱の中で使う道具です。Mac では使えません",
+    "lean-toolchain": "画面からの導入は Linux 用だけです。Mac では、自分で入れた Lean があれば箱の中で照合します",
     "system-zstd": "Linux 用のランタイムの展開に使います。Mac では要りません",
     "system-nct6775": "Linux のドライバです。Mac では要りません",
 }

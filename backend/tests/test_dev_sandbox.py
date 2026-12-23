@@ -748,3 +748,18 @@ def test_files_copied_into_the_box_run_alone(tmp_path, name):
            "module = importlib.util.module_from_spec(spec); sys.modules['alone'] = module; spec.loader.exec_module(module)"
     done = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, timeout=30, cwd=tmp_path)
     assert done.returncode == 0, done.stderr[-400:]
+
+
+def test_the_first_boxes_can_be_made_at_the_same_time(tmp_path, monkeypatch):
+    """目的: 初めての箱をいくつか同時に作っても、空のルートの用意がぶつからない。
+    根拠: Mac の伝達ルートの確認（2026-12-23）で、担い手を同時に動かすと FileExistsError で落ちることがあった（Linux も同じコード）。
+    対象: file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.maintenance import sandbox
+
+    for turn in range(40):
+        monkeypatch.setattr(sandbox, "root", lambda turn=turn: tmp_path / str(turn))
+        with ThreadPoolExecutor(6) as pool:
+            made = list(pool.map(lambda _n: (base := sandbox._rootfs()) and [(base / n).is_symlink() for n in ("bin", "lib", "lib64", "sbin")], range(6)))
+        assert made == [[True] * 4] * 6

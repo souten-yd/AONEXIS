@@ -9,16 +9,18 @@ from __future__ import annotations
 import asyncio
 import glob
 import ipaddress
+import os
 import socket
 import subprocess
-from pathlib import Path
+import sys
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.applications.systemd import _escape_exec_arg, user_unit_dir
 from app.audit import service as audit
-from app.config import ModelShareConfig
+from app.config import REPO_ROOT, ModelShareConfig
 from app.database import get_db
 from app.models import User
 from app.platforms import host
@@ -52,7 +54,17 @@ def _systemctl(*args: str) -> subprocess.CompletedProcess:
 
 
 def unit_installed() -> bool:
-    return (Path.home() / ".config" / "systemd" / "user" / UNIT).exists()
+    return not host.has_systemd or (user_unit_dir() / UNIT).exists()       # systemd の無い OS では、入にするときに本体が書く
+
+
+def _write_unit() -> None:
+    """起動の指示書を、動いている本体と同じ Python・ソース・設定で書く（Linux は ./deck.sh model-share install が書く）。"""
+    text = (REPO_ROOT / "deploy/systemd/control-deck-model-share.service.in").read_text(encoding="utf-8")
+    text = text.replace("@REPO_ROOT@/.venv/bin/python", _escape_exec_arg(sys.executable)).replace("@REPO_ROOT@", str(REPO_ROOT))
+    config = os.environ.get("CONTROL_DECK_CONFIG")
+    if config:
+        text = text.replace("[Service]\n", f"[Service]\nEnvironment={_escape_exec_arg(f'CONTROL_DECK_CONFIG={config}')}\n")
+    (user_unit_dir() / UNIT).write_text(text, encoding="utf-8")
 
 
 def unit_active() -> bool:
@@ -123,6 +135,8 @@ def _apply_unit(enabled: bool, port_changed: bool) -> str:
     if enabled:
         if not unit_installed():
             raise HTTPException(status_code=409, detail="起動の設定が未導入です（推論 PC で ./deck.sh model-share install を実行してください）")
+        if not host.has_systemd:
+            _write_unit()
         res = _systemctl("restart" if port_changed and unit_active() else "start", UNIT)
     else:
         res = _systemctl("stop", UNIT) if unit_active() else subprocess.CompletedProcess([], 0, "", "")

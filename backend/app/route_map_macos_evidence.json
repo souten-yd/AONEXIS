@@ -387,6 +387,13 @@
    "level": "ran",
    "problems": []
   },
+  "model-share-settings": {
+   "date": "2026-12-23",
+   "guards": [],
+   "how": "モデルの共有を入にすると launchd で起動して一覧を返し、切にすると止まることを見た",
+   "level": "ran",
+   "problems": []
+  },
   "notify-channels": {
    "date": "2026-12-23",
    "guards": [
@@ -793,9 +800,7 @@
    "guards": [],
    "how": "機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た",
    "level": "ran",
-   "problems": [
-    "バックアップを作れません（500）"
-   ]
+   "problems": []
   },
   "ui-api-news": {
    "date": "2026-12-23",

@@ -18,6 +18,7 @@ import hashlib
 import http.client
 import os
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -552,3 +553,26 @@ def test_roots_refuse_the_os_private_places_and_other_spellings(tmp_path, monkey
         with pytest.raises(ValueError):
             policy.validate_root(str(path))
     assert policy.validate_root(str(home / "models")) == str(home / "models")
+
+
+def test_a_mac_writes_the_unit_itself_when_sharing_is_turned_on(admin_client, monkeypatch, tmp_path):
+    """目的: systemd の無い Mac でも、画面から共有を入にできる。
+    根拠: Mac の伝達ルートの確認（2026-12-23）で、指示書が無く、名前も launchd の側が断るため、入にできないと分かった。
+    対象: file:backend/app/model_share/api.py。評価: 書かれた指示書を launchd の読み替えが受け取れ、本体と同じ Python・設定で動くこと。"""
+    from app.platforms import launchd_units
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(ms_api.host, "has_systemd", False, raising=False)
+    monkeypatch.setattr(ms_api, "user_unit_dir", lambda: tmp_path)
+    monkeypatch.setattr(ms_api, "unit_active", lambda: False)
+    monkeypatch.setattr(ms_api, "_systemctl", lambda *a: calls.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setenv("CONTROL_DECK_CONFIG", "/tmp/a b/100%.yaml")
+    try:
+        assert admin_client.get("/api/v1/model-share").json()["status"]["unit_installed"] is True
+        assert admin_client.patch("/api/v1/model-share", json={"enabled": True}, headers=CSRF_HEADERS).status_code == 200
+    finally:
+        settings.settings_path().unlink(missing_ok=True)
+    unit = launchd_units.parse((tmp_path / ms_api.UNIT).read_text(encoding="utf-8"))
+    assert unit["argv"] == [sys.executable, "-m", "app.model_share", "serve"] and unit["cwd"] == str(ms_api.REPO_ROOT / "backend")
+    assert unit["env"] == {"CONTROL_DECK_CONFIG": "/tmp/a b/100%.yaml"} and unit["restart"] == "on-failure"
+    assert calls == [("start", ms_api.UNIT)] and launchd_units._NAME.fullmatch(ms_api.UNIT)

@@ -715,6 +715,30 @@ def launchd_app(deck: Deck) -> str:
     return "アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た"
 
 
+@probe("model-share-settings")
+def model_share(deck: Deck) -> str:
+    """モデルの共有を画面の口から入・切する。待つのは空き番号で、許す相手はこの Mac だけ。"""
+    folder, port = deck.files / "share-models", free_port()
+    (folder / "one").mkdir(parents=True)
+    (folder / "one" / "a.gguf").write_bytes(b"GGUF")
+
+    def answers() -> bool:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/models.json", timeout=2) as response:
+                return "one" in response.read().decode()
+        except OSError:
+            return False
+
+    try:
+        deck.ok("PATCH", "/model-share", {"roots": [str(folder)], "allowed_peers": ["127.0.0.1/32"], "port": port, "enabled": True})
+        deck.until(answers, 20, "入にしても、共有の口が答えません")
+        need(deck.ok("GET", "/model-share")["status"]["active"], "動いているのに、画面では止まっています")
+    finally:
+        deck.ok("PATCH", "/model-share", {"enabled": False})
+    need(not answers(), "切にしても、共有の口が答えます")
+    return "モデルの共有を入にすると launchd で起動して一覧を返し、切にすると止まることを見た"
+
+
 @probe("mcp-transport", "sec-mcp-token", "mcp-diagnostics", "mcp-knowledge", guard=("mcp-ops",))
 def mcp(deck: Deck) -> str:
     from app.addons import agent_mcp

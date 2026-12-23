@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 515 ファイル、6024 テスト（目的の未記入 7 ファイル）
+- backend: 515 ファイル、6026 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -2272,6 +2272,7 @@
 - `test_tampered_legacy_meta_is_refused`
 - `test_git_common_dir_of_a_stored_meta_is_checked_on_every_load`
 - `test_files_copied_into_the_box_run_alone` — 目的: 箱へ 1 枚だけ渡すファイルが、箱の中（標準ライブラリだけの Python・app は無い）で読み込めること。
+- `test_the_first_boxes_can_be_made_at_the_same_time` — 目的: 初めての箱をいくつか同時に作っても、空のルートの用意がぶつからない。
 
 ### backend/tests/test_dev_skill_planning.py
 
@@ -4651,6 +4652,7 @@
 - `test_settings_written_in_another_spelling_still_hide_on_a_folding_os` — 目的: 設定の書き方がフォルダの本当の名前と違っても、区別しない OS では非公開が効く。区別する OS（Linux）の当たり方は変えない。
 - `test_a_folder_that_cannot_be_listed_still_serves_by_exact_name_on_linux` — 目的: Linux で今まで配れていたもの（名前は並べられないが開けるフォルダ）が、配れなくならない。
 - `test_roots_refuse_the_os_private_places_and_other_spellings` — 目的: OS が守る場所（Mac の ~/Library など）と、守る場所の別の書き方を、共有の根にできない。
+- `test_a_mac_writes_the_unit_itself_when_sharing_is_turned_on` — 目的: systemd の無い Mac でも、画面から共有を入にできる。
 
 ### backend/tests/test_model_successors.py
 
@@ -10387,8 +10389,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 748・試験 6635・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 115 件
+- 試験ファイル 748・試験 6637・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
+- 対象が消えた試験（統廃合の候補）: 117 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10412,6 +10414,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
+  - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -10456,6 +10459,7 @@
   - `backend/tests/test_model_share.py`: `name_matches・_hidden_after。評価: folds_case の入切で当たり方が分かれ、公開へ戻すと、違う書き方の設定も外れる。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `_on_disk。評価: 区別する OS では 200 のまま。区別しない OS では本当の名前が分からないので渡さない。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `validate_root。評価: 家の Library・Files の秘密の場所・その親・違う大文字小文字の家と .ssh を断り、普通の置き場は通す。`（ファイルが無い）
+  - `backend/tests/test_model_share.py`: `file:backend/app/model_share/api.py。評価: 書かれた指示書を launchd の読み替えが受け取れ、本体と同じ Python・設定で動くこと。`（ファイルが無い）
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））

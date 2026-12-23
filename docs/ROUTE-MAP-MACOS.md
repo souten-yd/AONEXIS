@@ -6,7 +6,7 @@
 
 - 線: 224 本（地図の 215 本と、Mac だけの 9 本）
 - 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 9
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 64・試験が通った 141・コードを読んだだけ 5・通らない 0
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 140・コードを読んだだけ 5・通らない 0
 
 ## 守りが弱い線
 
@@ -38,10 +38,9 @@
 | 線 | 証拠 | 動かない所 |
 |---|---|---|
 | `ui-api-core` | 実際に動かした | Logs に systemd の journal は出ない（アプリの stdout・stderr は読める） |
-| `ui-api-monitor` | 実際に動かした | バックアップを作れません（500） / ファンの操作は使えない（macOS が受け持つ） |
+| `ui-api-monitor` | 実際に動かした | ファンの操作は使えない（macOS が受け持つ） |
 | `llm-visual-review` | 試験が通った | 作業場の箱の中では Chrome を動かせないので、箱の中で撮った絵は関門に渡せない |
 | `llm-direct-local` | 試験が通った | 鍵つきの会話は、手元の llama.cpp を本人確認できず断る（/proc を読む作り）。Splash は使える |
-| `model-share-settings` | 試験が通った | 入にできない。unit の名前が cdapp- で始まらないので、launchd への読み替えが断る |
 | `llm-news-cpu` | コードを読んだだけ | 試験 test_news_cpu_llm が Mac で 1 件落ちる（合格 9 件） |
 | `llm-ocw-ocr-cpu` | コードを読んだだけ | 試験 test_ocw_push が Mac で 1 件落ちる（合格 26 件） |
 | `mcp-ui-check` | 試験が通った | 箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える |
@@ -304,7 +303,7 @@ flowchart LR
 | `ui-api-core` | 画面（frontend / React） → backend（FastAPI） | Apps の起動・停止は launchd（com.controldeck.unit.*）。Files の拒否の場所は、大文字小文字と濁点の書き方をそろえて比べ、Mac の鍵束・ログイン時に動く場所・ブラウザやメールの中身も加える<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした | 2026-12-23 |
 | `ui-api-monitor` | 画面（frontend / React） → backend（FastAPI） | CPU・メモリ・GPU・温度は psutil と ioreg から読む。電源の予約と、診断の常駐サービスは launchd から<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） → llama.cpp | systemd の unit の代わりに launchd で llama-server（Metal）を起動・停止する<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 試験が通った | 試験 test_llama_runtime（50 件）・test_local_llm_gateway（9 件） | 2026-12-23 |
-| `model-share-settings` | 画面（frontend / React） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | 入・切は launchd の起動・停止。設定の画面は同じ<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 試験が通った | 試験 test_model_share（56 件） | 2026-12-23 |
+| `model-share-settings` | 画面（frontend / React） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | 入・切は launchd の起動・停止。指示書は、入にするときに本体が書く。設定の画面は同じ<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | モデルの共有を入にすると launchd で起動して一覧を返し、切にすると止まることを見た | 2026-12-23 |
 | `asst-opencode-serve` | AI アシスタント（チャット） → OpenCode（serve・実行） | OpenCode の会話のサーバーを sandbox-exec の箱で起こす。箱が作れないときは、箱なしで動かさずに断る<br>`backend/app/integrations/opencode/chat_server.py` | Linux より弱い | 実際に動かした | 偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ） | 2026-12-23 |
 | `mcp-lab` | AONEXIS の MCP サーバー → Workflow エンジン・Project Lab | Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける<br>`backend/app/project_lab/runs.py` | Linux より弱い | 実際に動かした | 1 ファイルの実行でログと終わりが返り、プロジェクトの中へは書けて、秘密・~/.ssh・外への書き込みは断られた。Web の実行は preview が開き、止めると開かなくなった | 2026-12-23 |
 | `nx-team-run` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | Claude・Codex・OpenCode を sandbox-exec の箱で動かす。箱が作れないときは断る<br>`backend/app/commander/team_runner.py` | Linux より弱い | 実際に動かした | 偽の Claude・Codex・OpenCode を箱の中で動かし、作業フォルダへ書けて、中継ごしの道具（OpenCode はモデルも）に届き、添えた資料・チームの保管・許したスキルが読むだけで見えた。秘密・ほかのプロジェクト・LaunchAgents・AONEXIS と LLM の直の口は断られ、Claude と Codex は外へ直に出られず、proxy が許可リストの外を 403 で断って記録した | 2026-12-23 |
