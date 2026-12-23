@@ -309,7 +309,9 @@ def test_assistant_box_config_holds_no_gateway_key_and_launches_in_a_pod(tmp_pat
     monkeypatch.setattr(op, "_model_limits", lambda model: {})
     monkeypatch.setattr(op, "isolation_mode", lambda: "box")
     monkeypatch.setattr(op, "is_gateway_url", lambda url: True)
-    monkeypatch.setattr(op, "_api_key_for", lambda url: "GATEWAY-SECRET-KEY" if url.startswith("http://127.0.0.1:8765") else "sk-no-key")
+    from app.models_mgmt import gateway
+
+    monkeypatch.setattr(gateway, "get_api_key", lambda create=False: "GATEWAY-SECRET-KEY")      # 付けるかの判定は本物を通す
     config = op._runtime_config("assistant-1", "http://127.0.0.1:8765/api/v1/llm/v1", "auto", owner_user_id=7)
     text = (config / "opencode" / "opencode.json").read_text(encoding="utf-8")
     link = op._BOX_LINKS[str(config)]

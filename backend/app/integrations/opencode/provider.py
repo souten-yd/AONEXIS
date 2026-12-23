@@ -597,12 +597,10 @@ def save_settings(patch: dict) -> dict:
 
 
 def _api_key_for(base_url: str) -> str:
-    """ゲートウェイ宛なら発行済みAPIキー、直結なら従来どおりダミー。"""
-    if not is_gateway_url(base_url):
-        return "sk-no-key"
+    """自分のゲートウェイ宛なら発行済みの鍵、ほか（箱の中継・直結・よその機械）は従来どおりダミー。"""
     from app.models_mgmt import gateway
 
-    return gateway.get_api_key(create=True) or "sk-no-key"
+    return gateway.internal_api_key(base_url)
 
 
 def _addon_asset_roots() -> list[Path]:

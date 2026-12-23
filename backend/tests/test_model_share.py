@@ -487,6 +487,26 @@ def test_links_are_judged_by_the_real_name_of_their_target(share):
     assert "modelA/c.link" not in all_paths(share)
 
 
+def test_listing_does_not_name_private_files_through_links(share):
+    """目的: 公開のフォルダの中のリンクから、非公開のフォルダや venv にある物の名前と大きさが一覧に出ない。
+    根拠: 取得は 404 でも、一覧は行き先の非公開と venv を見ておらず、名前・大きさ・日時が認証なしで見えていた。
+    対象: _walk・_walk_file。評価: どちらのリンクも出ず、同じフォルダの中のリンクと、公開のフォルダへのリンクは今までどおり出る。"""
+    (share.root / "secret-model").mkdir()
+    (share.root / "secret-model" / "w.gguf").write_bytes(b"PRIVATE")
+    (share.root / "secret-model" / "own.link").symlink_to("w.gguf")
+    (share.root / "modelB").mkdir()
+    for name, target in (("private.link", "../secret-model/w.gguf"), ("venv.link", "../venvdir/lib.bin"), ("public.link", "../modelA/w.gguf")):
+        (share.root / "modelB" / name).symlink_to(target)
+    (share.root / "top.link").symlink_to("secret-model/w.gguf")
+    _hide(share, "LLM/secret-model")
+    paths = all_paths(share)
+    assert {"modelB/public.link", "modelA/inside.link"} <= set(paths)
+    assert not {"modelB/private.link", "modelB/venv.link", "top.link"} & set(paths)
+    root = policy.active_roots(settings.load())[0]
+    hidden = next(item for item in policy.list_root(root, settings.load(), include_hidden=True) if item["name"] == "secret-model")
+    assert hidden["file_count"] == 2 and not hidden["public"]      # 設定の画面での数え方は変わらない
+
+
 def test_settings_written_in_another_spelling_still_hide_on_a_folding_os(share, monkeypatch):
     """目的: 設定の書き方がフォルダの本当の名前と違っても、区別しない OS では非公開が効く。区別する OS（Linux）の当たり方は変えない。
     根拠: 利用者から見れば同じフォルダで、効かないと公開されたままになる。

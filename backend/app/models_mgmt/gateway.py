@@ -158,9 +158,18 @@ def is_own_gateway(url: str) -> bool:
         parts = urlsplit(base)
         name = parts.hostname or ""
         return (parts.scheme == "http" and "@" not in parts.netloc and parts.port == int(get_config().server.port)
-                and parts.path.startswith(API_PATH) and (name == "localhost" or ip_address(name).is_loopback))
+                and parts.path.startswith(API_PATH) and (name == "localhost" or _is_own_address(ip_address(name))))
     except ValueError:
         return False
+
+
+def _is_own_address(address) -> bool:
+    """この機械に割り当てられた住所か（LAN・tailnet の自分の住所で書いた宛先も、通信は機械の外へ出ない）。"""
+    if address.is_loopback or address.is_unspecified:
+        return True
+    import psutil
+
+    return any(item.address.partition("%")[0] == str(address) for items in psutil.net_if_addrs().values() for item in items)
 
 
 def upstream_base() -> str:

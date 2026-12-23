@@ -253,6 +253,13 @@ def resolve_any(roots: list[Root], spec: str, cfg: ModelShareConfig) -> tuple[Ro
 
 # ---------- 一覧 ----------
 
+def _link_shown(root: Root, real: str, first: str, cfg: ModelShareConfig) -> bool:
+    """リンクを一覧に出すか。行き先が除外・venv・（first 以外の）非公開のフォルダなら、名前と大きさも出さない。"""
+    parts = _real_parts(root, real)
+    return (parts is not None and not _excluded_parts(parts, cfg) and (parts[0] == first or not is_hidden(root, parts[0], cfg))
+            and not any(_is_venv(os.path.join(root.real, *parts[:i])) for i in range(1, len(parts))))
+
+
 def _walk(root: Root, base_parts: tuple[str, ...], cfg: ModelShareConfig):
     """base 以下の公開してよい通常ファイルを (相対の区切り, size, mtime) で出す。"""
     stack = [base_parts]
@@ -270,8 +277,7 @@ def _walk(root: Root, base_parts: tuple[str, ...], cfg: ModelShareConfig):
             try:
                 if e.is_symlink():
                     real = os.path.realpath(e.path)
-                    rparts = _real_parts(root, real)
-                    if rparts is None or _excluded_parts(rparts, cfg):
+                    if not _link_shown(root, real, cp[0], cfg):
                         continue
                     st = os.stat(real)
                     if stat.S_ISREG(st.st_mode):
@@ -342,8 +348,7 @@ def _walk_file(root: Root, name: str, cfg: ModelShareConfig):
     path = os.path.join(root.real, name)
     try:
         real = os.path.realpath(path)
-        rparts = _real_parts(root, real)
-        if rparts is None or (rparts != (name,) and _excluded_parts(rparts, cfg)):
+        if os.path.islink(path) and not _link_shown(root, real, name, cfg):
             return
         st = os.stat(real)
         if stat.S_ISREG(st.st_mode):

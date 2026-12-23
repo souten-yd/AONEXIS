@@ -692,7 +692,7 @@ class SwapScheduler:
                     self._prefetched_at[info.alias] = self._clock()
                     logger.info("重みを先読みしました: %s（%.1f GiB・%d ファイル）", info.alias, size / 1024**3, done)
                 else:
-                    record["skipped"] = "この機械では先読みできません"
+                    record["skipped"] = "重みを読めませんでした" if hasattr(os, "posix_fadvise") else "この機械では先読みできません"
                     logger.info("先読みしません: %s: %s", info.alias, record["skipped"])
             else:
                 # 足りない・見つからないときは何もしない（次の機会は 15 分後）。
