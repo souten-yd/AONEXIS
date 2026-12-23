@@ -118,6 +118,62 @@ def test_layout_keeps_columns_and_plain_text_follows_the_reading_order(tmp_path)
     assert run("pdftotext", "-l", 1, path, "-").stdout.split("\f")[0].splitlines() == ["A title across both columns of this page", *left, *right]
 
 
+TABLE = [("No", "Name", "Value"), ("1", "Voltage", "12.5"), ("23", "I", "4567"), ("4", "Power", "9")]
+
+
+@pytest.mark.parametrize("turn,page", [(90, 90), (180, 180), (270, 270), (90, 0)])
+def test_a_turned_table_reads_like_an_upright_one(tmp_path, turn, page):
+    """目的: 横向きの表・逆さのページでも、値が行ごとに分かれること。根拠: 隣の行の値がくっつき、12.5 と 4567 が 1 つの数に見えていた。
+    対象: pdftotext（-layout・なし）。評価: /Rotate 90・180・270 と、ページの指定なしで中身だけ横向きの表が、正立の表と同じ文字になる。"""
+    matrix, place = {90: ("0 1 -1 0", lambda x, y: (y, x)), 180: ("-1 0 0 -1", lambda x, y: (595 - x, y)),
+                     270: ("0 -1 1 0", lambda x, y: (595 - y, 842 - x))}[turn]
+    upright = tmp_path / "upright.pdf"
+    upright.write_bytes(_pdf(["".join(_text(x, 700 - 14 * n, 10, cell) for n, row in enumerate(TABLE) for x, cell in zip((60, 200, 400), row))]))
+    ops = ""
+    for n, row in enumerate(TABLE):
+        for x, cell in zip((60, 200, 400), row):
+            left, top = place(x, 60 + 14 * n)              # 見たときの左からと上からの位置 → 紙の座標
+            ops += f"BT /F1 10 Tf {matrix} {left} {top} Tm ({cell}) Tj ET\n"
+    path = tmp_path / "turned.pdf"
+    path.write_bytes(_pdf([ops]).replace(b"/Type /Page /Parent", f"/Type /Page /Rotate {page} /Parent".encode()))
+    shown = run("pdftotext", "-layout", path, "-").stdout
+    assert [line.split() for line in shown.splitlines()[:4]] == [list(row) for row in TABLE]
+    assert shown == run("pdftotext", "-layout", upright, "-").stdout
+    assert [line.split() for line in run("pdftotext", path, "-").stdout.splitlines()[:4]] == [list(row) for row in TABLE]
+
+
+def test_a_sideways_note_does_not_mix_into_the_lines(tmp_path):
+    """目的: 余白の横向きの文字（受付の印など）が、本文の行に 1 字ずつ混ざらないこと。根拠: 行の頭に別の字や数字が付くと、値が変わって読める。
+    対象: 文字の向きごとの分け方。評価: 本文の行はそのままで、横向きの文字は後ろに 1 行で出る。"""
+    body = [f"line {n} value 1{n}" for n in range(16)]
+    path = tmp_path / "note.pdf"
+    path.write_bytes(_pdf(["BT /F1 10 Tf 0 1 -1 0 30 300 Tm (Received 2024) Tj ET\n"
+                           + "".join(_text(60, 500 - 14 * n, 10, line) for n, line in enumerate(body))]))
+    assert run("pdftotext", "-layout", path, "-").stdout.split("\f")[0].splitlines() == [*body, "Received 2024"]
+
+
+def test_a_column_of_thin_letters_stays_straight(tmp_path):
+    """目的: I・l・1 のような細い文字だけの列が、行ごとに右へずれないこと。根拠: 前の行の細い文字の終わりより右から始めていて、階段状になっていた。
+    対象: columns_kept。評価: どの行でも、その列と右の列が同じ桁から始まる。"""
+    path = tmp_path / "thin.pdf"
+    path.write_bytes(_pdf(["".join(_text(x, 700 - 14 * n, 10, cell) for n in range(12)
+                                   for x, cell in zip((60, 150, 170, 300), (f"item {n}", "I.|l"[n % 4], f"name {n}", str(n * 11))))]))
+    lines = run("pdftotext", "-layout", path, "-").stdout.split("\f")[0].splitlines()
+    assert len(lines) == 12 and len({line.index("name") for line in lines}) == 1
+    assert len({re.search(r"[I.|l](?= +name)", line).start() for line in lines}) == 1
+
+
+def test_a_page_without_a_size_is_skipped(tmp_path):
+    """目的: 大きさの無いページ（切り抜きの枠が紙の外）があっても、後ろのページの絵が出ること。根拠: 0 で割って、そこで止まっていた。
+    対象: pdftoppm。評価: 3 ページのうち 2 ページ目だけ無い。"""
+    data = _pdf([_text(60, 700, 12, "body")] * 3)
+    second = [m.start() for m in re.finditer(rb"/Type /Page ", data)][1]
+    path = tmp_path / "outside.pdf"
+    path.write_bytes(data[:second] + b"/CropBox [900 900 990 990] " + data[second:])
+    assert run("pdftoppm", "-png", "-r", 20, path, tmp_path / "p").returncode == 0
+    assert sorted(file.name for file in tmp_path.glob("p-*.png")) == ["p-1.png", "p-3.png"]
+
+
 def test_vertical_text_is_not_cut_into_rows(tmp_path):
     """目的: 縦書きの文が、横の行に切り直されないこと。根拠: 位置で行を組むと、隣の列の文字が 1 行に並ぶ。対象: pdftotext -layout。評価: 列ごとに続いた文字で出る。"""
     ops = "".join(_text(500 - 20 * n, 780 - 13 * i, 12, char) for n, column in enumerate(("ABCDEFGHIJ", "KLMNOPQRST")) for i, char in enumerate(column))
@@ -182,6 +238,19 @@ def test_ocr_reads_text_and_reports_positions(tmp_path):
     assert [row[11] for row in rows] == ["CONTROL", "123"]
     assert all(0 <= int(r[6]) and int(r[6]) + int(r[8]) <= 900 and 0 <= int(r[7]) and int(r[7]) + int(r[9]) <= 200 for r in rows)
     assert run("tesseract", path, "stdout", "-l", "xxx").returncode != 0        # 読めない言語は黙って別の言語で読まない
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Vision は Mac にしか無い")
+def test_japanese_is_read_whatever_the_order_of_the_languages(tmp_path):
+    """目的: 言語を eng+jpn の順で渡しても、日本語が読めること。根拠: Vision は英語が先だと日本語を英字に読み違える。文書の読み取り（docextract）はこの順で呼ぶ。
+    対象: tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。"""
+    path = tmp_path / "ja.png"
+    image = Image.new("RGB", (1100, 160), "white")
+    ImageDraw.Draw(image).text((40, 40), "契約の期間は一年間とする", fill="black", font=ImageFont.truetype("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 60))
+    image.save(path)
+    for order in ("eng+jpn", "jpn+eng"):
+        assert "契約の期間" in run("tesseract", path, "-", "-l", order).stdout
+        assert "契約の期間" in run("tesseract", path, "-", "-l", order, "--psm", 3, "tsv").stdout
 
 
 def test_homebrew_wins_and_linux_is_untouched():

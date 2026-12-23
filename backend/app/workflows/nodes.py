@@ -2322,7 +2322,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
             searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
             categories=str(config.get("categories", "") or "").strip(),
             time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1),
-            engines=str(config.get("engines") or "").strip())
+            engines=str(config.get("engines") or "").strip(), default_engines=str(config.get("default_engines") or ""))
     except research_tools.SearchEngineError as e:
         raise NodeError(str(e))
 

@@ -36,15 +36,20 @@ DUCK = '<div class="result"><a class="result__a" href="https://example.com/a">�
 def web(monkeypatch):
     """SearXNG へはつながらず、DuckDuckGo は 1 件返す通信の Mac。registered で導入の有無を切り替える。"""
     from app import platforms
+    from app.web_collector import egress
     from app.workflows import research_tools, searxng
 
-    state = SimpleNamespace(registered=False, asked=[], status=200)
+    state = SimpleNamespace(registered=False, asked=[], status=200, html=DUCK, failure=httpx.ConnectError("refused"), engines=[])
+
+    def local(request):
+        state.engines.append(request.url.params.get("engines", ""))
+        if isinstance(state.failure, Exception):
+            raise state.failure
+        return httpx.Response(state.failure)
 
     async def get(url, *, params=None, accept="", headers=None):
         state.asked.append((url, dict(params or {})))
-        if "duckduckgo" not in url:
-            raise httpx.ConnectError("refused")
-        return httpx.Response(state.status, text=DUCK if state.status == 200 else "<form>anomaly</form>", request=httpx.Request("GET", url))
+        return httpx.Response(state.status, text=state.html, request=httpx.Request("GET", url))
 
     def registered():
         if isinstance(state.registered, Exception):
@@ -56,6 +61,7 @@ def web(monkeypatch):
 
     monkeypatch.setattr(platforms, "host", MacPlatform())
     monkeypatch.setattr(research_tools, "_get", get)
+    monkeypatch.setattr(egress, "guarded_transport", lambda policy: httpx.MockTransport(local))
     monkeypatch.setattr(searxng, "registered", registered)
     monkeypatch.setattr(searxng, "ensure_running", ensure_running)
     return state
@@ -70,10 +76,15 @@ def test_web_search_works_without_searxng(web):
     assert asyncio.run(research_tools.engine_search("searxng", "q", 5, pageno=2)) == []
 
 
-@pytest.mark.parametrize("case", ["linux", "registered", "db-error", "own-url", "engines", "images"])
+BROKEN = {"no-answer": httpx.ReadTimeout("slow"), "connect-timeout": httpx.ConnectTimeout("slow"),
+          "dropped": httpx.RemoteProtocolError("closed"), "http-500": 500}
+
+
+@pytest.mark.parametrize("case", ["linux", "registered", "db-error", "own-url", "engines", "images", *BROKEN])
 def test_a_real_searxng_failure_is_still_reported(web, monkeypatch, case):
     """目的: Linux・入れてある SearXNG の故障・登録を確かめられないとき・接続先やエンジンの指定・画像の検索で、検索の語を黙って別の会社へ送らないこと。
     根拠: 本番の Linux は自分の SearXNG だけを使う。未登録や停止のとき、今までは失敗だった検索の語が DuckDuckGo へ出ていた。
+      登録していなくても、動いている SearXNG の時間切れ・途中の切断・HTTP の失敗は、替える理由にならない。
     対象: engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。"""
     from sqlalchemy.exc import OperationalError
 
@@ -82,6 +93,7 @@ def test_a_real_searxng_failure_is_still_reported(web, monkeypatch, case):
 
     if case == "linux":
         monkeypatch.setattr(platforms, "host", LinuxPlatform())
+    web.failure = BROKEN.get(case, web.failure)
     web.registered = {"registered": True, "db-error": OperationalError("select", {}, Exception("locked"))}.get(case, False)
     kwargs = {"own-url": {"searxng_url": "http://127.0.0.1:9"}, "engines": {"engines": "github"}, "images": {"categories": "images"}}.get(case, {})
     with pytest.raises(research_tools.SearchEngineError):
@@ -108,15 +120,35 @@ def test_searxng_without_a_port_still_counts_as_installed(client):
             db.commit()
 
 
-def test_a_robot_check_is_a_failure_not_an_empty_result(web):
-    """目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。根拠: ロボット確認は 202 で返り、0 件として回答していた。
-    対象: _duck_search。評価: 代わりに使ったときも、名指しで使ったときも失敗になる。"""
+def test_a_robot_check_is_a_failure_only_after_the_switch(web):
+    """目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
+    根拠: ロボット確認は 202 で返り、0 件として回答していた。名指しは Linux でも使うので、今までどおりにする。
+    対象: _duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。"""
     from app.workflows import research_tools
 
     web.status = 202
     for engine in ("searxng", "duckduckgo"):
-        with pytest.raises(research_tools.SearchEngineError):
-            asyncio.run(research_tools.engine_search(engine, "q", 5))
+        assert len(asyncio.run(research_tools.engine_search(engine, "q", 5))) == 1
+    web.html = "<form>anomaly</form>"
+    with pytest.raises(research_tools.SearchEngineError):
+        asyncio.run(research_tools.engine_search("searxng", "q", 5))
+    assert asyncio.run(research_tools.engine_search("duckduckgo", "q", 5)) == []
+
+
+def test_engines_chosen_by_the_app_do_not_stop_the_switch(web):
+    """目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
+    根拠: 一般の Web に絞るために AONEXIS が付けるエンジンの名前を、利用者の指定と取り違えて必ず失敗していた。
+    対象: research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。"""
+    from app.workflows import chat_router, nodes, research_compare
+
+    async def web_search(query, limit, categories="", engines=""):
+        return await chat_router._web_results(chat_router.SearchBody(query=query), query, limit, categories, engines)      # noqa: SLF001
+
+    found = asyncio.run(research_compare.general_only(web_search)("q", 3))
+    assert [item["source"] for item in found] == ["DuckDuckGo"] and web.engines == [research_compare.GENERAL_ENGINES]
+    with pytest.raises(nodes.NodeError):
+        asyncio.run(nodes.node_web_search({"query": "q", "engine": "searxng", "engines": research_compare.GENERAL_ENGINES}, {}))
+    assert len(web.asked) == 1
 
 
 def test_the_switch_is_visible_beside_the_source(web):
@@ -266,6 +298,28 @@ def test_an_unreadable_service_is_not_called_stopped(monkeypatch, tmp_path):
         monkeypatch.setattr(macos, "_run", lambda *argv, code=code, **k: (code, ""))
         state = MacPlatform().login_service("web")
         assert (state["installed"], state["running"], state["unknown"]) == (True, False, unknown)
+
+
+def test_stopping_an_unreadable_service_is_not_a_success(monkeypatch, tmp_path):
+    """目的: 動いているかを読めないとき、「止めました」と答えないこと。根拠: 読めないときの running は False なので、止める操作がすぐ成功になっていた。
+    対象: MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。"""
+    from app.platforms import macos
+
+    plist = tmp_path / "com.controldeck.llm.plist"
+    plist.write_text("x")
+    monkeypatch.setattr(macos, "_agent", lambda name: ("gui/1", "com.controldeck.llm", plist))
+    monkeypatch.setattr(macos, "_isolated", lambda: False)
+    monkeypatch.setattr(macos.time, "sleep", lambda seconds: None)
+
+    def answers(first, later):
+        states = iter([first])
+        monkeypatch.setattr(macos, "_run", lambda *argv, **k: next(states, later) if argv[1] == "print" else (0, ""))
+        return MacPlatform().login_service_run("llm", False)[0]
+
+    running = (0, "\tpid = 42\n")
+    assert answers((-1, "timeout"), (-1, "timeout")) is False
+    assert answers(running, (-1, "timeout")) is False
+    assert answers(running, (113, "")) is True
 
 
 def test_model_fit_counts_shared_memory_once(monkeypatch):
