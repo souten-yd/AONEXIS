@@ -119,7 +119,7 @@ test("OpenRouter の費用・入力の扱い・残高が見え、並べ替えと
   const card = page.locator("li", { has: page.getByRole("button", { name: /^OpenRouter/ }) });
   await expect(card.getByRole("button", { name: /^OpenRouter/ })).toContainText("学習する提供元を除外");
 
-  // 残高は OpenRouter 側の数字。ControlDeck の上限とは別のものとして並ぶ。
+  // 残高は OpenRouter 側の数字。AONEXIS の上限とは別のものとして並ぶ。
   const balance = card.getByRole("region", { name: "OpenRouter の残高" });
   await expect(balance).toContainText("$3.07");
   await expect(balance).toContainText("アカウントの残高");
@@ -129,7 +129,7 @@ test("OpenRouter の費用・入力の扱い・残高が見え、並べ替えと
   await expect(balance).toContainText("このキー 累計$31.25");
   await expect(balance).toContainText("今日はあと 950 回");
   await expect(balance.getByRole("button", { name: "残高を更新（OpenRouter）" })).toBeEnabled();
-  await expect(card.getByLabel("ControlDeck の月の上限（USD）")).toBeVisible();
+  await expect(card.getByLabel("AONEXIS の月の上限（USD）")).toBeVisible();
 
   // 選んだモデルにも費用と入力の扱いが付く。
   const chosen = card.getByRole("list", { name: "OpenRouter で使うモデル" });
@@ -313,5 +313,39 @@ for (const width of [320, 1280]) {
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/openrouter-excluded-${width}.png` });
+  });
+}
+
+for (const width of [320, 1280]) {
+  test(`Claude の表示名で検索しモデル ID を保存できる（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials are required");
+    await page.setViewportSize({ width, height: 800 });
+    const state = emptyCloud();
+    const provider = state.providers.find((p) => p.id === "anthropic")!;
+    Object.assign(provider, { configured: true, enabled: true, month: {
+      calls: 3, errors: 0, unpriced: 3, prompt_tokens: 112806, completion_tokens: 7597, cost_usd: 0,
+      snapshot: { model: "claude-test", at: 1795700000, rates: { requests: { remaining: 10, limit: 30 } } },
+    } });
+    const puts = await mockCloud(page, state, {
+      remote: [{ id: "claude-test", name: "Claude Example", context_length: 1000000, free: false, privacy: "direct" }],
+    });
+    await establishSession(page, context);
+    await page.goto("/models?tab=frontier");
+    const card = page.locator("li", { has: page.getByRole("button", { name: /^Anthropic/ }) });
+    const head = card.getByRole("button", { name: /^Anthropic/ });
+    if (await head.getAttribute("aria-expanded") !== "true") await head.click();
+    await card.getByRole("button", { name: "モデルを選ぶ" }).click();
+    const sheet = page.getByRole("dialog", { name: /Anthropic.*モデルを選ぶ/ });
+    await sheet.getByRole("searchbox").fill("Example");
+    await sheet.getByRole("checkbox", { name: /claude-test/ }).check();
+    await sheet.getByRole("button", { name: "1 件を保存" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(card).toContainText("コンテキスト 1,000,000");
+    await expect(card).toContainText("入力 112,806 tok");
+    await expect(card).toContainText("費用 金額未取得");
+    await expect(card).toContainText("リクエスト 10 / 30");
+    await expect(card).not.toContainText("$0.00");
+    await card.screenshot({ path: `test-results/limits-${width}.png` });
+    expect(puts.at(-1)).toEqual({ path: "anthropic", body: { models: ["claude-test"] } });
   });
 }

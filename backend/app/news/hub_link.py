@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.config import data_dir
 from app.http_tls import shared_ssl_context
+from app.security import keystore
 from app.security.crypto import decrypt_text, encrypt_text
 from app.web_collector import egress
 
@@ -187,13 +188,7 @@ def load_links() -> list[dict]:
 
 
 def _write(state: dict) -> None:
-    path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(state, handle, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    keystore.write_json(_path(), state)
 
 
 def update(fn, link_id: str | None = None) -> dict:  # noqa: ANN001
@@ -504,7 +499,7 @@ def send_openrouter_key(link_id: str | None = None) -> dict:
         raise HubError("ハブとつながっていないか、指紋の確認が済んでいません", 409)
     value = cloud.api_key("openrouter")
     if not value:
-        raise HubError("ControlDeck に OpenRouter の鍵が入っていません（設定 → API キー）", 409)
+        raise HubError("AONEXIS に OpenRouter の鍵が入っていません（設定 → API キー）", 409)
     sent: list[str] = []
     failed: list[dict] = []
     try:

@@ -304,8 +304,8 @@ def test_haas15_install_fetches_pinned_code_and_model_only(h15, monkeypatch):
 
     calls = []
 
-    async def venv(job, name, packages, hashes=None, base=None):
-        calls.append(("venv", packages, base))
+    async def venv(job, name, packages, hashes=None, base=None, *, only_binary=False, lock=None):
+        calls.append(("venv", packages, base, only_binary))
 
     async def fetch(job, label, base, files, target_dir, root):
         calls.append(("fetch", base, sorted(files), target_dir))
@@ -314,6 +314,7 @@ def test_haas15_install_fetches_pinned_code_and_model_only(h15, monkeypatch):
     monkeypatch.setattr(asr, "_fetch_files", fetch)
     asyncio.run(h15.install(object()))
     assert calls[0][1] == h15.PACKAGES
+    assert calls[0][3] is True      # 専用の venv は wheel だけ（sdist のビルドの台本を動かさない）
     assert calls[1][1] == f"https://raw.githubusercontent.com/third-intelligence/Haas-ASR/{h15.CODE_COMMIT}"
     assert calls[2][1].endswith(f"/resolve/{h15.REVISION}/Haas-ja-v1.5-int8")
 
@@ -365,3 +366,25 @@ def test_haas15_evaluation_is_recorded_and_strict(h15, monkeypatch, tmp_path):
     monkeypatch.setattr(engine_updates, "_listen_all", listen)
     result = asyncio.run(h15.evaluate_job())
     assert result["ok"] is False and evaluate.last("asr-haas15")["ok"] is False
+
+
+def test_dedicated_venv_without_hashes_installs_wheels_only(monkeypatch, tmp_path):
+    """目的: ハッシュを持たない専用の venv（Haas-ja v1.5）は wheel だけを入れ、sdist のビルドの台本を動かさない。
+    根拠: 2026-12-19 のルートマップの安全点検（版は固定でもハッシュが無く、sdist なら入れるときに任意のコードが動く）。"""
+    from app.workflows import asr
+
+    runs = []
+
+    async def run(job, *args, cwd=None, timeout=None):
+        runs.append(args)
+
+    class Job:
+        def set_progress(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(asr, "_run", run)
+    asyncio.run(asr.build_sherpa_venv(Job(), "venv", ("onnxruntime==1.32.0",), None, tmp_path, only_binary=True))
+    assert "--only-binary=:all:" in runs[-1] and "onnxruntime==1.32.0" in runs[-1]
+    runs.clear()
+    asyncio.run(asr.build_sherpa_venv(Job(), "venv2", ("x==1",), None, tmp_path))
+    assert "--only-binary=:all:" not in runs[-1]      # 既定（sherpa-onnx の道）は変えない

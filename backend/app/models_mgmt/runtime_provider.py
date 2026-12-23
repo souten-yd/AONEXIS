@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import ipaddress
+import logging
+import re
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -14,7 +15,9 @@ from urllib.parse import urlsplit
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.models_mgmt.thinking import template_arguments_ok
 
+logger = logging.getLogger(__name__)
 
 
 def _timing_target(base_url: str) -> tuple[int, bool]:
@@ -35,7 +38,40 @@ def _trace_args(request: "RuntimeChatRequest") -> dict[str, Any]:
 
 
 class RuntimeProviderError(RuntimeError):
-    """provider固有情報や秘密値を含めない生成エラー。"""
+    """provider固有情報や秘密値を含めない生成エラー。
+
+    上流（ランタイム・ノード）が HTTP の 4xx を返したときは status と upstream（code・message・n_prompt_tokens・n_ctx だけ）を持つ。
+    Add-on へ 502 にまとめず、そのまま渡して判断（分けて再送・待つ）させるため。入力の本文は入れない。"""
+
+    status: int = 0
+    upstream: dict[str, Any] | None = None
+
+    def __init__(self, *args: object, status: int = 0, upstream: dict[str, Any] | None = None, retry_after: str = "") -> None:
+        super().__init__(*args)
+        self.status = status
+        self.upstream = upstream
+        self.retry_after = retry_after
+
+
+def upstream_error_fields(body: Any) -> dict[str, Any]:
+    """上流の OpenAI 形式のエラー本文から、記録・返却してよい項目だけを取り出す（code・message・n_prompt_tokens・n_ctx）。
+    message は 300 字まで。本文（入力の中身）は取り出さない。形が違えば空。"""
+    if not isinstance(body, dict):
+        return {}
+    err = body.get("error")
+    if not isinstance(err, dict):
+        err = body if ("code" in body or "message" in body) else {}
+    out: dict[str, Any] = {}
+    code = err.get("code") or err.get("type")
+    if code:
+        out["code"] = str(code)[:80]
+    if err.get("message"):
+        out["message"] = str(err["message"])[:300]
+    for key in ("n_prompt_tokens", "n_ctx"):
+        value = err.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+    return out
 
 
 class GenerationCancelled(RuntimeProviderError):
@@ -49,15 +85,16 @@ class RuntimeChatRequest:
     messages: list[dict[str, Any]]
     api_key: str = ""
     # None は「送らない」: 各モデルの設定（llama.cpp の個別設定、Strata / Maya-S のモデルカード
-    # 推奨値、Ollama の Modelfile）に任せる。構造化生成などで決め打ちしたい呼び出しだけ数値を渡す。
+    # 推奨値）に任せる。構造化生成などで決め打ちしたい呼び出しだけ数値を渡す。
     temperature: float | None = 0.4
     max_tokens: int = 2048
+    # max_tokens に思考の分を足したときの、足す前の値。相手が断ったら、この値でやり直す（None = 足していない）
+    plain_max_tokens: int | None = None
     thinking: bool | str | None = None
     disable_thinking: bool = False
     # OpenAI互換の思考強度（low/medium/high/xhigh）。モデル個別設定から解決する。
     reasoning_effort: str | None = None
     response_format: dict[str, Any] | None = None
-    keep_alive: str | int | None = None
     # Deep Research等の大規模入力で要求するcontext。providerがrequest単位で対応する場合だけ使う。
     context_window: int | None = None
     timeout_seconds: int = 300
@@ -76,6 +113,8 @@ class RuntimeChatRequest:
     extra_body: dict[str, Any] | None = None
     # 呼び出し側（Add-on 用 AI ゲートウェイ）が、すでに llm_admission で受け入れ済み（二重に数えない）。
     pre_admitted: bool = False
+    # Maya の拒否の除去（要求ごとの入／切。None はモデルの既定）。Maya の provider だけが読む（ほかのランタイムへは送らない）
+    ablate: bool | None = None
     # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
     prepared_ms: float = 0.0
 
@@ -98,25 +137,54 @@ def normalize_openai_base(base_url: str) -> str:
     return base if base.endswith("/v1") else base + "/v1"
 
 
+# 出力の文法では守らせられず、strict の要求を 400 で断るランタイムがある語（Splash 1.9 の tool_schema.UNENFORCED_KEYWORDS をソースで確認。
+# llama.cpp は黙って無視する）。どれも「さらに絞る」語なので、外しても正しい返事は断られない。守りたい制約は受け取る側のコードで確かめる。
+_UNENFORCED_KEYWORDS = frozenset({
+    "uniqueItems", "contains", "minContains", "maxContains", "not", "if", "then", "else", "dependentSchemas", "dependentRequired",
+    "dependencies", "propertyNames", "unevaluatedProperties", "unevaluatedItems",
+})
+_SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions")                        # 名前 → schema（名前は語ではない）
+_SUBSCHEMAS = ("items", "prefixItems", "additionalItems", "additionalProperties", "allOf", "anyOf", "oneOf")
+
+
+def _enforceable_schema(schema: Any) -> Any:
+    """schema の位置にある、文法で守れない語だけを外した写し。項目の名前・enum や default の値には触らない。"""
+    if isinstance(schema, list):
+        return [_enforceable_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _UNENFORCED_KEYWORDS:
+            continue
+        if key in _SCHEMA_MAPS and isinstance(value, dict):
+            value = {name: _enforceable_schema(item) for name, item in value.items()}
+        elif key in _SUBSCHEMAS:
+            value = _enforceable_schema(value)
+        out[key] = value
+    return out
+
+
 def normalize_response_format(value: dict[str, Any]) -> dict[str, Any]:
-    """内部の簡略schema表現をOpenAI互換の標準payloadへ正規化する。"""
-    if value.get("type") == "json_schema" and "schema" in value:
-        return {
-            "type": "json_schema",
-            "json_schema": {
-                "name": str(value.get("name") or "structured_output"),
-                "schema": value["schema"],
-                "strict": bool(value.get("strict", True)),
-            },
-        }
-    return value
+    """内部の簡略schema表現をOpenAI互換の標準payloadへ正規化する。strict の schema からは、ランタイムが断る語を外す（全部の構造化出力がここを通る）。"""
+    if value.get("type") != "json_schema":
+        return value
+    if "schema" in value:
+        spec = {"name": str(value.get("name") or "structured_output"), "schema": value["schema"], "strict": bool(value.get("strict", True))}
+    elif isinstance(value.get("json_schema"), dict):
+        spec = value["json_schema"]
+    else:
+        return value
+    if spec.get("strict") and "schema" in spec:
+        spec = {**spec, "schema": _enforceable_schema(spec["schema"])}
+    return {"type": "json_schema", "json_schema": spec}
 
 
 def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, Any] | None]:
     """provider差を吸収する構造化出力dialectの優先順。
 
     OpenAI標準JSON Schemaを第一候補にし、未対応runtimeではJSON Object、最後に
-    prompt制約のみへ段階的に退避する。Ollama/llama.cpp/vLLM/外部OpenAI互換で共有する。
+    prompt制約のみへ段階的に退避する。llama.cpp/vLLM/外部OpenAI互換で共有する。
     """
     if value is None:
         return [None]
@@ -128,65 +196,27 @@ def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, A
     return [normalized, None]
 
 
-def _loopback_http(base_url: str) -> bool:
-    """http の loopback（ポートあり・資格情報・クエリなし）か。機密・ローカル専用の要求の宛先の条件。"""
-    try:
-        url = urlsplit(base_url)
-        return not (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
-                    or not url.port or url.username or url.password or url.query or url.fragment)
-    except ValueError:
-        return False
-
-
-def _hand_http(base_url: str) -> bool:
-    """機密・ローカル専用の要求の宛先として通してよいか: loopback、または登録済みで手元の条件を満たすノード
-    （鍵あり・暗号化した通信・利用者が手元と明示。models_mgmt/nodes.py の判定 1 か所）。"""
-    from app.models_mgmt import nodes
-
-    node = nodes.node_for_url(base_url)
-    if node is not None:
-        # 登録のある宛先は loopback（SSH のトンネルなど）でも、登録の区分で見る（external は手元に数えない）
-        return nodes.is_hand(node)
-    return _loopback_http(base_url)
-
-
-def _is_external_destination(request: RuntimeChatRequest) -> bool:
-    """この要求が PC の外へ出うるか（cloud: ・loopback 以外の宛先）。解決できない宛先は外とみなす。
-    手元のノード（自分の機械）は外へ数えない。"""
-    if str(request.model or "").startswith("cloud:"):
-        return True
-    from app.models_mgmt import nodes
-
-    node = nodes.node_for_url(request.base_url)
-    if node is not None:
-        return not nodes.is_hand(node)       # 登録のある宛先は区分で決める（手元は外へ数えない・external は外）
-    try:
-        host = (urlsplit(request.base_url).hostname or "").lower()
-        return not (host == "localhost" or ipaddress.ip_address(host).is_loopback)
-    except ValueError:
-        return True
-
-
 def check_destination(request: RuntimeChatRequest) -> None:
     """LLM の出口の共通の関門。chat・embeddings・rerank のどれも、送る前にここを通る（道は関所に集める）。
 
     ① 機密・ローカル専用の要求は cloud: と loopback 以外の宛先を断る ② 外へ出うる宛先は、秘密のスコープ
     （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
+    from app.security import caller_tier
     from app.security.offline import check_external_guard
 
     check_external_guard()
     if request.confidential and str(request.model or "").startswith("cloud:"):
         raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
-    if request.confidential and not request.local_only and not _hand_http(request.base_url):
+    if request.confidential and not request.local_only and not caller_tier.hand_url(request.base_url):
         # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
         raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません")
     if request.local_only:
         # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
         if str(request.model or "").startswith("cloud:"):
             raise RuntimeProviderError("local-only transport cannot use an external model")
-        if not _hand_http(request.base_url):
+        if not caller_tier.hand_url(request.base_url):
             raise RuntimeProviderError("local-only transport requires a loopback endpoint or a hand node")
-    if _is_external_destination(request):
+    if caller_tier.leaves_machine(request.base_url, request.model):
         from app.security.offline import ensure_external_allowed
 
         ensure_external_allowed("外部の LLM への送信")
@@ -196,10 +226,10 @@ async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | N
     """Tokenizers, like completion, receive the full conversation and need the same guard."""
     if not request.managed_chat:
         return
-    from app.security import chat_local
+    from app.security import caller_tier
 
     if (port is not None and urlsplit(request.base_url).port != port) or not await asyncio.to_thread(
-            chat_local.serving, request.base_url, request.model):
+            caller_tier.serving, request.base_url, request.model):
         raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
 
 
@@ -221,10 +251,10 @@ async def post_json(
     provider が 1 回の生成ぜんぶを受け入れているので False（二重に数えない）。埋め込み・rerank は通さない。"""
     check_destination(request)
     if request.managed_chat:
-        from app.security import chat_local
+        from app.security import caller_tier
 
         if base not in (None, request.base_url) or not await asyncio.to_thread(
-                chat_local.serving, request.base_url, request.model):
+                caller_tier.serving, request.base_url, request.model):
             raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
@@ -254,8 +284,9 @@ async def post_json(
 def _record_direct(request: RuntimeChatRequest, root: str, path: str, response: httpx.Response, started: float) -> None:
     from app.models_mgmt import llm_trace
     from app.models_mgmt.gateway import is_gateway_url
+    from app.security import caller_tier
 
-    if _is_external_destination(request) or is_gateway_url(root):
+    if caller_tier.leaves_machine(request.base_url, request.model) or is_gateway_url(root):
         return
     kind = "embed" if "embed" in path else "rerank" if "rerank" in path else "direct"
     prompt, completion = (0, 0) if kind == "embed" and len(response.content) > 65536 else llm_trace.tokens_from_body(response.content)
@@ -325,9 +356,9 @@ class LlmRuntimeProvider(ABC):
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         check_destination(request)
         if request.managed_chat:
-            from app.security import chat_local
+            from app.security import caller_tier
 
-            if not await asyncio.to_thread(chat_local.registered, request.base_url, request.model):
+            if not await asyncio.to_thread(caller_tier.registered, request.base_url, request.model):
                 raise RuntimeProviderError("この会話には管理下のローカル LLM が必要です")
         from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
@@ -364,7 +395,54 @@ def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str
             detail = str(json.loads(body).get("detail") or "")[:300]
         except (ValueError, AttributeError, TypeError):
             detail = ""
-    return RuntimeProviderError(detail or f"LLM HTTPエラー {status_code}")
+    upstream: dict[str, Any] = {}
+    if 400 <= status_code < 500:
+        try:
+            upstream = upstream_error_fields(json.loads(body))
+        except (ValueError, TypeError):
+            upstream = {}
+    return RuntimeProviderError(detail or upstream.get("message") or f"LLM HTTPエラー {status_code}",
+                                status=status_code if 400 <= status_code < 500 else 0, upstream=upstream or None)
+
+
+_refused_formats: set[tuple[str, str, str]] = set()
+
+
+def _without_thinking_arguments(request: RuntimeChatRequest, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """思考を切る引数と、足した思考の枠を外した要求。外すものが無ければ None。"""
+    room = min(payload["max_tokens"], request.plain_max_tokens or payload["max_tokens"])
+    if "chat_template_kwargs" not in payload and room == payload["max_tokens"]:
+        return None
+    return {**{k: v for k, v in payload.items() if k != "chat_template_kwargs"}, "max_tokens": room}
+
+
+def _blames_thinking_arguments(response: httpx.Response) -> bool:
+    return any(word in response.text for word in ("chat_template_kwargs", "enable_thinking", "max_tokens", "max_completion_tokens"))
+
+
+_OVERFLOW = re.compile(r"context_length_exceeded|exceed_context_size|(?:maximum|available|model'?s?) context|context (?:length|size|window)[^.]{0,40}exceed"
+                       r"|exceeds?[^.]{0,40}context|n_ctx|(?:prompt|input|request) (?:is )?too long|too many (?:input )?tokens", re.I)
+
+
+def _context_overflow(response: httpx.Response) -> bool:
+    """文脈の長さを超えた拒否か。形や引数を変えて送り直しても通らない。"""
+    return bool(_OVERFLOW.search(response.text))
+
+
+def _note_format_refused(request: RuntimeChatRequest, candidate: dict[str, Any] | None, response: httpx.Response) -> None:
+    """schema を断られて緩い形で送り直すことを、黙って済ませず記録する（診断の「警告・エラー」に出る。同じ相手・形・理由は 1 回だけ）。"""
+    if not candidate or candidate.get("type") != "json_schema":
+        return
+    try:
+        reason = str(upstream_error_fields(response.json()).get("message") or "")[:200]
+    except (ValueError, TypeError, AttributeError):
+        reason = ""
+    name = str((candidate.get("json_schema") or {}).get("name") or "")
+    key = (request.model, name, reason)
+    if key in _refused_formats or len(_refused_formats) >= 256:
+        return
+    _refused_formats.add(key)
+    logger.warning("LLM が出力の形（%s）を付けた要求を HTTP %s で断りました。形の指定を緩めて送り直します: %s", name, response.status_code, reason or "理由なし")
 
 
 class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
@@ -383,13 +461,10 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         }
         if request.temperature is not None:
             payload["temperature"] = request.temperature
-        if request.keep_alive is not None:
-            payload["keep_alive"] = request.keep_alive
-        if request.disable_thinking or request.thinking is False:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
-        elif request.thinking is True or isinstance(request.thinking, str):
-            # レベル指定/有効。llama.cpp等のjinjaテンプレートへ思考有効を明示する
-            payload["chat_template_kwargs"] = {"enable_thinking": True}
+        # 思考の入／切を会話の型へ渡す引数。知らない引数を断る相手（クラウド・登録の無い外部の URL）には送らない
+        off = request.disable_thinking or request.thinking is False
+        if (off or request.thinking is True or isinstance(request.thinking, str)) and template_arguments_ok(request.base_url, request.model):
+            payload["chat_template_kwargs"] = {"enable_thinking": not off}
         # 思考強度を解釈できるendpoint向け。llama.cppはinstanceの--reasoning-budgetが正なので、
         # ここは外部OpenAI互換endpointへの伝達手段として使う。
         if request.reasoning_effort and not request.disable_thinking:
@@ -445,7 +520,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     async def _complete_body(self, request: RuntimeChatRequest) -> tuple[str, dict]:
         payload = self._payload(request, stream=False)
         response: httpx.Response | None = None
-        for candidate in response_format_candidates(request.response_format):
+        candidates = response_format_candidates(request.response_format)
+        for candidate in candidates:
             attempt = dict(payload)
             if candidate is None:
                 attempt.pop("response_format", None)
@@ -463,6 +539,20 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             # 認証失敗、rate limit、provider内部障害はdialect差ではないので再送しない。
             if response.status_code not in {400, 404, 415, 422, 501}:
                 break
+            plain = _without_thinking_arguments(request, payload)
+            overflow = _context_overflow(response)
+            if overflow and (plain is None or plain["max_tokens"] >= payload["max_tokens"]):
+                break      # 入力が長すぎる。足した思考の枠のせいでなければ、送り直しても同じ
+            blamed = plain is not None and (overflow or _blames_thinking_arguments(response))
+            if not blamed:
+                _note_format_refused(request, candidate, response)
+            if plain is not None and (blamed or candidate is candidates[-1]):
+                # 思考を切る引数か、思考の分を足した枠を断られた。外して 1 回だけやり直す（全部の章が同じ理由で失敗するのを防ぐ）
+                payload = plain
+                attempt = {**{k: v for k, v in payload.items() if k != "response_format"}, **({"response_format": candidate} if candidate else {})}
+                response = await self._post(request, attempt)
+                if response.status_code not in {400, 404, 415, 422, 501} or _context_overflow(response):
+                    break      # 通った、または混雑・障害・長さの超過（形を緩めて送り直しても同じ）
         if response is None:
             raise RuntimeProviderError("LLM応答がありません")
         if response.status_code >= 300:
@@ -499,9 +589,9 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     ) -> AsyncIterator[RuntimeChunk]:
         check_destination(request)
         if request.managed_chat:
-            from app.security import chat_local
+            from app.security import caller_tier
 
-            if not await asyncio.to_thread(chat_local.serving, request.base_url, request.model):
+            if not await asyncio.to_thread(caller_tier.serving, request.base_url, request.model):
                 raise RuntimeProviderError("この会話のローカル LLM の実行元を確認できません")
         async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
@@ -511,6 +601,11 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             ) as response:
                 if response.status_code >= 300:
                     body = await response.aread()
+                    if "chat_template_kwargs" in payload and response.status_code in (400, 422) and b"chat_template_kwargs" in body:
+                        # LAN のランタイムが思考の引数を知らない。まだ何も流していないので、外して 1 回だけやり直す
+                        async for chunk in self._stream_lines(request, {k: v for k, v in payload.items() if k != "chat_template_kwargs"}, cancel_event):
+                            yield chunk
+                        return
                     if payload.get("tools") and response.status_code in (400, 404, 422, 501):
                         raise ToolsUnsupported(f"LLM HTTPエラー {response.status_code}")
                     raise _http_error(request, response.status_code, body)
@@ -573,7 +668,7 @@ class LlamaCppRuntimeProvider(OpenAICompatibleRuntimeProvider):
 
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         await super()._prepare(request)
-        # Ollamaの暗黙ロードと同等に、停止中のinstanceは生成前に自動起動して
+        # 停止中のinstanceは生成前に自動起動して
         # /health 200（モデル読み込み完了）まで待つ。
         from app.models_mgmt import large_model_lifecycle, llama, local_llm
         from urllib.parse import urlsplit as _split
@@ -616,137 +711,6 @@ class LlamaCppRuntimeProvider(OpenAICompatibleRuntimeProvider):
         prompt_chars = sum(len(str(m.get("content") or "")) for m in request.messages)
         needed = prompt_chars // 4 + max(0, int(request.max_tokens or 0))
         await llama.await_capacity(port, needed, timeout_seconds=self._CAPACITY_TIMEOUT_SECONDS)
-
-
-class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
-    kind = "ollama"
-
-    @staticmethod
-    def _native_base(base_url: str) -> str:
-        base = normalize_openai_base(base_url)
-        return base[:-3].rstrip("/")
-
-    def _use_native(self, request: RuntimeChatRequest) -> bool:
-        # Ollama native APIはthink無効化とJSON Schema(format)を同時に扱える。
-        # OpenAI互換APIでは一部thinking modelがchat_template_kwargsを無視し、推論だけで
-        # max_tokensを使い切ってJSONが途中切れになるため、どちらか必要ならnativeを使う。
-        if request.tools:
-            return False   # 道具は OpenAI 互換の口（/v1）で扱う（Ollama も tools と tool_calls の流しに対応）
-        return request.thinking is not None or request.response_format is not None or request.context_window is not None
-
-    @staticmethod
-    def _native_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """OpenAI互換のcontent配列（text+image_url data URL）をnative形式へ変換する。
-
-        Ollama native /api/chat は content文字列 + images(base64配列) を取る。
-        """
-        converted: list[dict[str, Any]] = []
-        for message in messages:
-            content = message.get("content")
-            if not isinstance(content, list):
-                converted.append(message)
-                continue
-            text = "".join(str(part.get("text") or "") for part in content
-                           if isinstance(part, dict) and part.get("type") == "text")
-            images: list[str] = []
-            for part in content:
-                if not isinstance(part, dict) or part.get("type") != "image_url":
-                    continue
-                url = str((part.get("image_url") or {}).get("url") or "")
-                if "base64," in url:
-                    images.append(url.split("base64,", 1)[1])
-            entry = {**message, "content": text}
-            if images:
-                entry["images"] = images
-            converted.append(entry)
-        return converted
-
-    def _native_payload(
-        self, request: RuntimeChatRequest, *, stream: bool,
-        response_format: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        options: dict[str, Any] = {"num_predict": request.max_tokens}
-        if request.temperature is not None:
-            options["temperature"] = request.temperature
-        if request.context_window is not None:
-            options["num_ctx"] = request.context_window
-        payload: dict[str, Any] = {
-            "model": request.model, "messages": self._native_messages(request.messages),
-            "stream": stream, "think": request.thinking, "options": options,
-        }
-        if request.keep_alive is not None:
-            payload["keep_alive"] = request.keep_alive
-        if response_format is not None:
-            if response_format.get("type") == "json_schema":
-                schema = response_format.get("schema")
-                if schema is None and isinstance(response_format.get("json_schema"), dict):
-                    schema = response_format["json_schema"].get("schema")
-                if isinstance(schema, dict):
-                    payload["format"] = schema
-            elif response_format.get("type") == "json_object":
-                payload["format"] = "json"
-        return payload
-
-    async def _complete_impl(self, request: RuntimeChatRequest) -> str:
-        if not self._use_native(request):
-            return await super()._complete_impl(request)
-        response: httpx.Response | None = None
-        check_destination(request)
-        for candidate in response_format_candidates(request.response_format):
-            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
-                check_destination(request)  # a format retry must not reuse an old authorization
-                response = await client.post(
-                    self._native_base(request.base_url) + "/api/chat",
-                    json=self._native_payload(request, stream=False, response_format=candidate),
-                )
-            if response.status_code < 400 or response.status_code not in {400, 404, 415, 422, 501}:
-                break
-        if response is None:
-            raise RuntimeProviderError("LLM応答がありません")
-        if response.status_code >= 300:
-            raise RuntimeProviderError(f"LLM HTTPエラー {response.status_code}")
-        try:
-            return str(response.json()["message"].get("content") or "")
-        except (ValueError, KeyError, TypeError) as exc:
-            raise RuntimeProviderError("LLM応答の形式が不正です") from exc
-
-    async def _stream_impl(
-        self, request: RuntimeChatRequest, cancel_event: asyncio.Event,
-    ) -> AsyncIterator[RuntimeChunk]:
-        if not self._use_native(request):
-            async for chunk in super()._stream_impl(request, cancel_event):
-                yield chunk
-            return
-        check_destination(request)
-        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
-            async with client.stream(
-                "POST", self._native_base(request.base_url) + "/api/chat",
-                json=self._native_payload(request, stream=True, response_format=request.response_format),
-            ) as response:
-                if response.status_code >= 300:
-                    raise RuntimeProviderError(f"LLM HTTPエラー {response.status_code}")
-                async for line in response.aiter_lines():
-                    if cancel_event.is_set():
-                        raise GenerationCancelled("生成をキャンセルしました")
-                    if not line.strip():
-                        continue
-                    try:
-                        item = json.loads(line)
-                        message = item.get("message", {})
-                    except (json.JSONDecodeError, TypeError):
-                        continue
-                    thinking = str(message.get("thinking") or "")
-                    content = str(message.get("content") or "")
-                    if thinking:
-                        yield RuntimeChunk("thinking", content=thinking)
-                    if content:
-                        yield RuntimeChunk("content", content=content)
-                    if item.get("done"):
-                        # native APIの最終chunkにある実測トークン数をOpenAI形式へ揃えて流す
-                        yield RuntimeChunk("usage", usage={
-                            "prompt_tokens": item.get("prompt_eval_count"),
-                            "completion_tokens": item.get("eval_count"),
-                        })
 
 
 class StrataRuntimeProvider(OpenAICompatibleRuntimeProvider):
@@ -804,8 +768,15 @@ class MayaRuntimeProvider(OpenAICompatibleRuntimeProvider):
             raise RuntimeProviderError("Maya のモデル登録が変更されたため、入力を送りません")
         if not await maya_s.ensure_ready(alias):
             raise RuntimeProviderError("Mayaが起動していないか、読み込み中です。Modelsで起動してください")
-        port = next((int(item["port"]) for item in await asyncio.to_thread(maya_s.list_instances)
-                     if item["alias"] == alias), maya_s._PORT)
+        instances = await asyncio.to_thread(maya_s.list_instances)
+        port = next((int(item["port"]) for item in instances if item["alias"] == alias), maya_s._PORT)
+        instance = next((item for item in instances if item["alias"] == alias), {})
+        try:
+            flag = maya_s.ablate_for_request(instance, request.ablate)
+        except maya_s.MayaError as exc:
+            raise RuntimeProviderError(str(exc)) from exc
+        if flag is not None:
+            request.extra_body = {**(request.extra_body or {}), "ablate": flag}
         await _verify_managed_listener(request, port=port)
         counted = await maya_s.prompt_room(request.messages, port=port)
         if counted is None:
@@ -876,7 +847,6 @@ class SlyRadianceRuntimeProvider(RadianceRuntimeProvider):
         request.max_tokens = min(int(request.max_tokens or room), room)
 
 
-_OLLAMA = OllamaRuntimeProvider()
 _LLAMA = LlamaCppRuntimeProvider()
 _STRATA = StrataRuntimeProvider()
 _MAYA = MayaRuntimeProvider()
@@ -888,13 +858,6 @@ _OPENAI = OpenAICompatibleRuntimeProvider()
 def provider_for_base_url(base_url: str) -> LlmRuntimeProvider:
     """管理中endpointを識別し、外部互換endpointは汎用providerへfallbackする。"""
     normalized = normalize_openai_base(base_url)
-    try:
-        from app.models_mgmt import ollama
-
-        if normalized == normalize_openai_base(ollama.base_url()):
-            return _OLLAMA
-    except Exception:
-        pass
     try:
         from app.models_mgmt import llama, strata, strata_gateway
 
@@ -943,7 +906,7 @@ def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
     return provider_for_base_url(request.base_url)
 
 
-_ALL_PROVIDERS = (_OLLAMA, _LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _OPENAI)
+_ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _OPENAI)
 
 
 def active_request_count() -> int:

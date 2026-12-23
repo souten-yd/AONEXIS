@@ -18,7 +18,8 @@ from app.security.deps import require_permission
 
 router = APIRouter(prefix="/workflows/samples", tags=["samples"])
 
-OLLAMA = "http://127.0.0.1:11434/v1"
+# サンプルの既定の LLM。ゲートウェイの既定のランタイムへ解決される目印（コピー時に利用環境のものへ差し替えられる）
+LLM_URL = "http://127.0.0.1:11434/v1"   # 撤去した Ollama の旧既定の宛先。内部の生成ではゲートウェイへ読み替える
 MODEL = "llama3.2"
 
 
@@ -55,7 +56,7 @@ SAMPLES: list[dict] = [
             "nodes": [
                 _n("trigger", "trigger", "質問入力", {"mode": "manual", "inputs": [
                     {"key": "message", "label": "質問", "type": "paragraph", "required": True}]}, 60),
-                _n("llm", "llm.chat", "LLM 回答", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "LLM 回答", {"base_url": LLM_URL, "model": MODEL,
                     "system": "あなたは親切なアシスタントです。日本語で簡潔に答えてください。",
                     "prompt": "{{trigger.message}}"}, 340),
                 _n("reply", "signal.display", "回答表示", {"signal": "reply", "value": "{{llm.content}}"}, 620),
@@ -85,7 +86,7 @@ SAMPLES: list[dict] = [
                     {"key": "url", "label": "要約したいページの URL", "type": "text", "required": True}]}, 60),
                 _n("scrape", "web.scrape", "本文抽出", {"url": "{{trigger.url}}", "extractors": [
                     {"name": "body", "selector": "body", "attribute": "text", "multiple": False}]}, 340),
-                _n("llm", "llm.chat", "要約", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "要約", {"base_url": LLM_URL, "model": MODEL,
                     "system": "与えられた Web ページ本文を、見出し付き Markdown で 300 字程度に要約してください。",
                     "prompt": "URL: {{trigger.url}}\n\n本文:\n{{scrape.body}}"}, 620),
                 _n("save", "file.write", "ファイル保存", {"path": "/tmp/summary.md",
@@ -106,7 +107,7 @@ SAMPLES: list[dict] = [
             "「RAG 検索 → LLM 生成」の基本 RAG パイプラインです。\n\n"
             "■ 事前準備\n"
             "- Knowledge ページ（またはこのサンプルの rag.build 版）でコレクション docs に文書を取り込んでおく\n"
-            "- 埋め込みモデル（例: nomic-embed-text）を Ollama に pull しておく\n\n"
+            "- 埋め込みモデル（例: nomic-embed-text）を Models で登録しておく\n\n"
             "■ ポイント\n"
             "- 検索方式は hybrid（ベクトル+全文）が既定でおすすめ\n"
             "- HyDE やマルチクエリ（RAG-Fusion）を有効にすると曖昧な質問に強くなります\n"
@@ -118,7 +119,7 @@ SAMPLES: list[dict] = [
                     {"key": "message", "label": "質問", "type": "paragraph", "required": True}]}, 60),
                 _n("rag", "rag.query", "ナレッジ検索", {"collection": "docs", "question": "{{trigger.message}}",
                     "top_k": 4, "search_mode": "hybrid"}, 340),
-                _n("llm", "llm.chat", "根拠付き回答", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "根拠付き回答", {"base_url": LLM_URL, "model": MODEL,
                     "system": "以下の資料のみに基づいて日本語で回答してください。資料にない内容は「資料にありません」と答えること。",
                     "prompt": "資料:\n{{rag.context}}\n\n質問: {{trigger.message}}"}, 620),
                 _n("reply", "signal.display", "回答表示", {"signal": "reply", "value": "{{llm.content}}"}, 900),
@@ -147,7 +148,7 @@ SAMPLES: list[dict] = [
                     {"key": "message", "label": "質問（関係を問うと効果的）", "type": "paragraph", "required": True}]}, 60),
                 _n("rag", "rag.query", "グラフ検索", {"collection": "docs", "question": "{{trigger.message}}",
                     "top_k": 4, "search_mode": "graph"}, 340),
-                _n("llm", "llm.chat", "関係を踏まえて回答", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "関係を踏まえて回答", {"base_url": LLM_URL, "model": MODEL,
                     "system": "資料とエンティティ関係に基づいて、日本語で根拠を示しつつ回答してください。",
                     "prompt": "資料:\n{{rag.context}}\n\nエンティティ関係:\n{{rag.facts}}\n\n質問: {{trigger.message}}"}, 620),
                 _n("reply", "signal.display", "回答表示", {"signal": "reply", "value": "{{llm.content}}"}, 900),
@@ -179,7 +180,7 @@ SAMPLES: list[dict] = [
                     {"name": "body", "selector": "body", "attribute": "text", "multiple": False}]}, 340),
                 _n("build", "rag.build", "ナレッジ登録", {"collection": "docs", "text": "{{scrape.body}}",
                     "source": "{{trigger.url}}", "strategy": "recursive",
-                    "base_url": OLLAMA, "embed_model": "nomic-embed-text"}, 620),
+                    "base_url": LLM_URL, "embed_model": "nomic-embed-text"}, 620),
                 _n("reply", "signal.display", "結果表示", {"signal": "status",
                     "value": "取り込み完了: {{build.added_chunks}} チャンク（計 {{build.total_chunks}}）"}, 900),
             ],
@@ -210,7 +211,7 @@ SAMPLES: list[dict] = [
                 _n("deep", "research.deep", "Deep Research", {"topic": "{{trigger.topic}}",
                     "depth": "standard", "sources": "web,academic,github,direct",
                     "web_engine": "searxng", "categories": "general,science,news",
-                    "llm_base_url": OLLAMA, "llm_model": MODEL}, 340),
+                    "llm_base_url": LLM_URL, "llm_model": MODEL}, 340),
                 _n("save", "file.write", "レポート保存", {"path": "/tmp/research.md",
                     "content": "{{deep.report}}"}, 620, 60),
                 _n("reply", "signal.display", "レポート表示", {"signal": "reply", "value": "{{deep.report}}"}, 620, 260),
@@ -240,7 +241,7 @@ SAMPLES: list[dict] = [
                 _n("trigger", "trigger", "毎朝 8 時", {"mode": "daily", "time": "08:00"}, 60),
                 _n("papers", "academic.search", "串刺し検索", {"source": "all",
                     "query": "LLM agents workflow automation", "max_results": 6}, 340),
-                _n("llm", "llm.chat", "ダイジェスト作成", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "ダイジェスト作成", {"base_url": LLM_URL, "model": MODEL,
                     "system": "論文リストから重要そうな 5 件を選び、タイトル(原題)・一言要約・URL を日本語の箇条書きで。",
                     "prompt": "{{papers.text}}"}, 620),
                 _n("notify", "notify.webhook", "Discord 通知", {"url": "https://discord.com/api/webhooks/XXXX/XXXX",
@@ -270,7 +271,7 @@ SAMPLES: list[dict] = [
                     {"key": "message", "label": "検索キーワード", "type": "text", "required": True}]}, 60),
                 _n("search", "web.search", "Web 検索", {"query": "{{trigger.message}}",
                     "engine": "duckduckgo", "max_results": 8}, 340),
-                _n("llm", "llm.chat", "まとめ", {"base_url": OLLAMA, "model": MODEL,
+                _n("llm", "llm.chat", "まとめ", {"base_url": LLM_URL, "model": MODEL,
                     "system": "検索結果を要点別に整理し、参照 URL 付きの日本語ダイジェストを Markdown で作成してください。",
                     "prompt": "検索キーワード: {{trigger.message}}\n\n{{search.text}}"}, 620),
                 _n("reply", "signal.display", "表示", {"signal": "reply", "value": "{{llm.content}}"}, 900),
@@ -469,7 +470,7 @@ SAMPLES: list[dict] = [
         "category": "運用・自動化",
         "desc": "ディスク使用率アラートを公開済みフローで受け、型付きの監視結果を残す安全な雛形。",
         "usage": (
-            "ControlDeckの監視イベントから自動起動する最小構成です。\n\n"
+            "AONEXISの監視イベントから自動起動する最小構成です。\n\n"
             "■ 動かし方\n"
             "1. アラートで disk_percent のルールを作成します\n"
             "2. このフローを公開し、自動起動を有効にします\n"
@@ -528,14 +529,14 @@ SAMPLES: list[dict] = [
         "desc": "稼働中model、context、loaded状態、空きVRAMから実行経路を選び、LLMへ動的接続する。",
         "usage": (
             "AI Runtime RouteをLLMの直前に置き、{{route.base_url}}と{{route.model}}を設定へ渡します。"
-            "候補を空欄にするとControlDeckが検出したOllama／llama.cpp等からBalanced戦略で選択します。\n\n"
+            "候補を空欄にするとAONEXISが検出したllama.cpp・Strata等からBalanced戦略で選択します。\n\n"
             "■ Failure injection\nmin_contextを利用可能modelより大きくし、AI_RUNTIME_UNAVAILABLEとerror routeを確認します。\n\n"
             "■ Recovery\n条件を緩めるか候補JSONへ別runtimeを追加します。VRAM sensorがN/AでもVRAM条件が0なら実行できます。"
         ),
         "definition": {
             "nodes": [
                 _n("trigger", "trigger", "質問", {"mode": "manual", "inputs": [
-                    {"key": "message", "label": "質問", "type": "paragraph", "required": True, "sample": "ControlDeckとは？"},
+                    {"key": "message", "label": "質問", "type": "paragraph", "required": True, "sample": "AONEXISとは？"},
                 ]}, 40),
                 _n("route", "ai.route", "Runtime自動選択", {
                     "strategy": "balanced", "min_context": 0, "min_free_vram_mb": 0, "allow_unavailable": False,
@@ -555,7 +556,7 @@ SAMPLES: list[dict] = [
         "title": "PC State Recovery — 再起動を越える進捗",
         "icon": "◆",
         "category": "Workflow IDE",
-        "desc": "型付き永続stateとdurable delayを組み合わせ、ControlDeck再起動後も同じ実行から進捗を回復する。",
+        "desc": "型付き永続stateとdurable delayを組み合わせ、AONEXIS再起動後も同じ実行から進捗を回復する。",
         "usage": (
             "stateを初期化し、durable delayでcheckpointを保存した後、counterを原子的に加算します。"
             "Delay待機中にcontrol-deck-webを再起動すると、同じexecution IDで処理が再開します。\n\n"
@@ -755,7 +756,7 @@ def _substitute_llm(definition: dict, base_url: str, model: str) -> dict:
     for node in definition.get("nodes", []):
         config = node.get("config") or {}
         for key in ("base_url", "llm_base_url"):
-            if base_url and config.get(key) == OLLAMA:
+            if base_url and config.get(key) == LLM_URL:
                 config[key] = base_url
         for key in ("model", "llm_model"):
             if model and config.get(key) == MODEL:

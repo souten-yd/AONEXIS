@@ -1,5 +1,5 @@
-"""目的: LLM の runtime provider（OpenAI 互換・Ollama・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。
-評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。Ollama は native 形式・深い ctx の窓を使う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。
+"""目的: LLM の runtime provider（OpenAI 互換・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。
+評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。撤去した Ollama の宛先は汎用の OpenAI 互換として扱う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。
 対象: feature:models, file:backend/app/models_mgmt
 """
 import asyncio
@@ -46,65 +46,12 @@ def test_openai_stream_normalizes_content_thinking_and_usage(monkeypatch):
     assert provider.active_request_count == 0
 
 
-def test_ollama_native_stream_normalizes_json_lines(monkeypatch):
-    def handler(request):
-        assert request.url.path == "/api/chat"
-        payload = json.loads(request.content)
-        assert payload["think"] is False and payload["stream"] is True
-        return httpx.Response(200, text=(
-            '{"message":{"thinking":"検討"}}\n'
-            '{"message":{"content":"完了"},"done":true}\n'
-        ))
-
-    _client_factory(monkeypatch, handler)
-    monkeypatch.setattr(rp.LlmRuntimeProvider, "_prepare", lambda self, request: _async_none())
-    provider = rp.OllamaRuntimeProvider()
-    request = rp.RuntimeChatRequest(
-        "http://127.0.0.1:11434/v1", "m", [], thinking=False, keep_alive="30m",
-    )
-
-    async def collect():
-        return [chunk async for chunk in provider.stream_chat(request)]
-
-    chunks = asyncio.run(collect())
-    assert [(item.type, item.content) for item in chunks[:2]] == [("thinking", "検討"), ("content", "完了")]
-    # done行の実測トークン数はusage chunkとして流れる（生成統計表示用）
-    assert chunks[2].type == "usage"
-
-
-def test_ollama_structured_output_uses_native_format_and_disables_thinking(monkeypatch):
-    schema = {"type": "object", "properties": {"mode": {"type": "string"}}}
-
-    def handler(request):
-        assert request.url.path == "/api/chat"
-        payload = json.loads(request.content)
-        assert payload["think"] is False
-        assert payload["format"] == schema
-        assert payload["options"]["num_predict"] == 768
-        return httpx.Response(200, json={"message": {"content": '{"mode":"research"}'}})
-
-    _client_factory(monkeypatch, handler)
-    monkeypatch.setattr(rp.LlmRuntimeProvider, "_prepare", lambda self, request: _async_none())
-    request = rp.RuntimeChatRequest(
-        "http://127.0.0.1:11434/v1", "m", [], thinking=False, disable_thinking=True,
-        max_tokens=768, response_format={"type": "json_schema", "schema": schema},
-    )
-    result = asyncio.run(rp.OllamaRuntimeProvider().complete(request))
-    assert result == '{"mode":"research"}'
-
-
-def test_ollama_native_request_applies_deep_context_window(monkeypatch):
-    def handler(request):
-        payload = json.loads(request.content)
-        assert payload["options"]["num_ctx"] == 262144
-        return httpx.Response(200, json={"message": {"content": "ok"}})
-
-    _client_factory(monkeypatch, handler)
-    monkeypatch.setattr(rp.LlmRuntimeProvider, "_prepare", lambda self, request: _async_none())
-    request = rp.RuntimeChatRequest(
-        "http://127.0.0.1:11434/v1", "m", [], context_window=262144,
-    )
-    assert asyncio.run(rp.OllamaRuntimeProvider().complete(request)) == "ok"
+def test_removed_ollama_port_is_a_generic_openai_endpoint(monkeypatch):
+    """目的: 撤去した Ollama の宛先（127.0.0.1:11434）は専用の native 経路（/api/chat）を持たず、汎用の OpenAI 互換として扱われること。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。native の経路・keep_alive の送信は無くなった。"""
+    assert rp.provider_for_base_url("http://127.0.0.1:11434/v1").kind == "openai-compatible"
+    assert not hasattr(rp, "OllamaRuntimeProvider")
+    assert "keep_alive" not in {f.name for f in __import__("dataclasses").fields(rp.RuntimeChatRequest)}
 
 
 def test_complete_structured_output_uses_generic_dialect_fallbacks(monkeypatch):
@@ -178,7 +125,6 @@ def test_llama_cpp_provider_selection_is_same_for_vulkan_and_rocm(monkeypatch):
     monkeypatch.setattr(llama, "list_instances", lambda: [
         {"port": 8100, "backend": "vulkan"}, {"port": 8101, "backend": "rocm"},
     ])
-    monkeypatch.setattr("app.models_mgmt.ollama.base_url", lambda: "http://127.0.0.1:11434")
     assert rp.provider_for_base_url("http://127.0.0.1:8100/v1").kind == "llama.cpp"
     assert rp.provider_for_base_url("http://127.0.0.1:8101/v1").kind == "llama.cpp"
 

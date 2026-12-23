@@ -1,10 +1,10 @@
-"""資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。
+"""資料を選んで消す（ごみ箱つき）: POST /knowledge/documents/delete|restore・GET /knowledge/trash。
 
 目的: 消した文書が、一覧・検索（/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、
   戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、
   ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。
 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。
-対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py
+対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py
 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日→2026-12-05 に 30 日へ（置き場ごと消した事故のあと）。
 """
 from __future__ import annotations
@@ -212,9 +212,9 @@ def test_api_delete_restore_trash_list_and_audit(seeded, admin_client):
     assert {i["ref"] for i in listing["items"]} == {seeded["pat"]}   # 番号も書誌も無い公報は一般に出る（a・b は出ない）
     trash_list = admin_client.get(f"{API}/trash").json()
     assert {i["ref"] for i in trash_list["items"]} == {seeded["a"], seeded["b"]} and trash_list["items"][0]["days_left"] == 30
-    one = admin_client.delete(f"{API}/documents/{seeded['pat']}", headers=CSRF_HEADERS)
-    assert one.status_code == 200 and one.json()["trashed"] == [seeded["pat"]]
-    assert admin_client.delete(f"{API}/documents/{seeded['pat']}", headers=CSRF_HEADERS).status_code == 404
+    one = {"refs": [seeded["pat"]]}
+    assert admin_client.post(f"{API}/documents/delete", json=one, headers=CSRF_HEADERS).json()["trashed"] == [seeded["pat"]]
+    assert admin_client.post(f"{API}/documents/delete", json=one, headers=CSRF_HEADERS).json()["trashed"] == []     # もう無い
     back = admin_client.post(f"{API}/documents/restore", json={"refs": [seeded["a"]]}, headers=CSRF_HEADERS)
     assert back.json()["restored"] == [seeded["a"]]
     assert admin_client.get(f"{API}/documents/{seeded['a']}").status_code == 200
@@ -242,7 +242,6 @@ def test_api_requires_edit_permission(seeded, client, admin_client):
                            headers=CSRF_HEADERS).status_code == 200
         assert client.post(f"{API}/documents/delete", json={"refs": [seeded["a"]]}, headers=CSRF_HEADERS).status_code == 403
         assert client.post(f"{API}/documents/restore", json={"refs": [seeded["a"]]}, headers=CSRF_HEADERS).status_code == 403
-        assert client.delete(f"{API}/documents/{seeded['a']}", headers=CSRF_HEADERS).status_code == 403
     assert "放熱の設計メモ" in _titles()
 
 

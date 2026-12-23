@@ -19,11 +19,11 @@ import time
 import pytest
 
 from app.maintenance import cli_box, memory_guard
+from app.platforms import linux
 
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="glibc の malloc の話（Linux だけ）")
 
 
-@linux_only
 def test_limit_arenas_calls_mallopt_unless_env_given(monkeypatch):
     calls = []
 
@@ -32,17 +32,19 @@ def test_limit_arenas_calls_mallopt_unless_env_given(monkeypatch):
             calls.append((key, value))
             return 1
 
-    monkeypatch.setattr(memory_guard, "_libc", lambda: FakeLibc())
+    monkeypatch.setattr(linux, "_libc", lambda: FakeLibc())
+    monkeypatch.setattr(memory_guard, "host", linux.LinuxPlatform())
     monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
     assert memory_guard.limit_arenas() is True
-    assert calls == [(memory_guard.M_ARENA_MAX, 2)]
+    assert calls == [(linux.M_ARENA_MAX, 2)]
     monkeypatch.setenv("MALLOC_ARENA_MAX", "4")
     assert memory_guard.limit_arenas() is False      # 利用者・サーバーモードの指定を上書きしない
     assert len(calls) == 1
 
 
 def test_limit_arenas_is_noop_without_glibc(monkeypatch):
-    monkeypatch.setattr(memory_guard, "_libc", lambda: None)
+    monkeypatch.setattr(linux, "_libc", lambda: None)
+    monkeypatch.setattr(memory_guard, "host", linux.LinuxPlatform())
     monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
     assert memory_guard.limit_arenas() is False
     assert memory_guard.trim() == {"supported": False, "freed_mb": 0.0, "anon_mb": memory_guard.anon_mb()}
@@ -60,7 +62,7 @@ def test_server_main_limits_arenas_before_anything_else(monkeypatch):
     assert order == ["arena", "signal", "run"]      # thread を作る前（signal_origin は thread を起こす）
 
 
-@linux_only
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="空きを返す仕組みがある OS だけ")
 def test_trim_returns_freed_memory_from_other_threads():
     """別の thread の arena に残った空きを返せる（返せた量は 0 以上・anon が数字で返る）。"""
     holder = []

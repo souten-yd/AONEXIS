@@ -27,7 +27,7 @@ interface Scan {
     layers: { static: string; llm: string | null; box: string | null; box_raw: string | null; deep: string | null } };
   update_from?: { version: string; ref: string } | null; diff_available?: boolean; custom?: boolean;
   llm?: Layer; box?: Layer; deep_check?: Deep; deep_ng?: Deep | null; deep_scope: { ok: boolean; reason: string };
-  jobs: { llm?: Progress; box?: Progress; deep?: Progress }; content_present: boolean; content_intact: boolean;
+  jobs: { llm?: Progress; box?: Progress; deep?: Progress }; content_present: boolean; content_intact: boolean; box_ready?: boolean;
 }
 interface DiffFile { path: string; kind: string; size?: number; size_before?: number; size_after?: number; added_lines?: number; removed_lines?: number;
   hunks?: string[] | null; truncated?: boolean; head?: string[] }
@@ -223,8 +223,8 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
           onStart={() => startLayer.mutate("llm")} startLabel={scan.llm ? "もう一度読ませる" : "読み取りを始める"} />
         <LayerRow label="箱の試し（ネットワークなし）" run={scan.jobs.box} layer={scan.box} verdict={scan.combined.layers.box}
           pending={scan.combined.box_pending} expert={expert} disabled={approved || startLayer.isPending}
-          onStart={() => startLayer.mutate("box")} startLabel={scan.box ? "もう一度試す" : "箱で試す"}
-          note={scan.combined.layers.box_raw === "不合格" ? "箱の所見だけでは不合格にしません（要確認止まり）" : ""} />
+          onStart={scan.box_ready === false ? undefined : () => startLayer.mutate("box")} startLabel={scan.box ? "もう一度試す" : "箱で試す"}
+          note={scan.combined.layers.box_raw === "不合格" ? "箱の所見だけでは不合格にしません（要確認止まり）" : scan.box_ready === false ? "この機械では使えません" : ""} />
       </section>
 
       {/* このスキルができること */}
@@ -299,7 +299,7 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
       <section data-skill-origin className="text-xs text-zinc-500">
         <h3 className="text-xs font-semibold">出どころ</h3>
         <p className="mt-1 break-all">
-          {scan.repository ? scan.repository.replace("https://github.com/", "") : "ControlDeck に同梱"} · 版 {scan.version}
+          {scan.repository ? scan.repository.replace("https://github.com/", "") : "AONEXIS に同梱"} · 版 {scan.version}
           {scan.ref ? ` · commit ${scan.ref.slice(0, 12)}` : ""}{scan.license ? ` · ${scan.license}` : ""}
         </p>
         <p className="mt-0.5">人気や公式らしさは安全の印ではありません。検査の結果と中身で決めてください。</p>

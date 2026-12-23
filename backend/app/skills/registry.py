@@ -900,7 +900,7 @@ def check_update(skill_id: str) -> dict:
     base = _base_entry(skill_id)
     installed = (_read_state().get("installed") or {}).get(skill_id)
     if base.source not in ("git", "folder"):
-        return {"id": skill_id, "state": "not_applicable", "message": "同梱のスキルは ControlDeck の更新で変わります"}
+        return {"id": skill_id, "state": "not_applicable", "message": "同梱のスキルは AONEXIS の更新で変わります"}
     if not installed:
         return {"id": skill_id, "state": "not_installed", "message": "導入していません"}
     try:

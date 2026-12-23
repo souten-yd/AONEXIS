@@ -17,6 +17,15 @@ import pytest
 from tests.test_addon_contract import addon_manifest
 
 
+@pytest.fixture(autouse=True)
+def linux_host(monkeypatch):
+    """この機能は Linux 用（Mac では導入も更新も出さない: test_feature_host_support）。Mac で試験を流しても Linux として確かめる。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())
+
+
 def bundle_bytes(version: str, *, unsafe: bool = False, provision: bool = False) -> bytes:
     addon = addon_manifest()
     addon["version"] = version
@@ -64,6 +73,9 @@ def spec() -> dict:
 
 def prepare(monkeypatch, tmp_path: Path, version: str, content: bytes) -> list[str]:
     from app.features import release_bundle
+
+    # この試験が組み立てる架空の配布物と導入対象は Linux x86_64。
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
 
     monkeypatch.setattr(release_bundle, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(release_bundle, "_metadata", lambda _spec: {"tag_name": version, "draft": False, "assets": []})
@@ -320,6 +332,9 @@ def _signed_release(tmp_path, *, version="1.2.3", feature_id="media-forge"):
 
 def _patch_fetch(monkeypatch, message: bytes, signature: str):
     from app.features import release_bundle
+
+    # この試験が組み立てる架空の配布物と導入対象は Linux x86_64。
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
 
     def fake(url, *, allowed_hosts, limit):
         return message if url.endswith("/manifest") else signature.encode("ascii")

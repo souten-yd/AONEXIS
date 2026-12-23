@@ -221,3 +221,42 @@ test("context usage turns red past 95% with the bar kept on a narrow screen", as
   expect(colors.bar.left).toBeGreaterThan(0);
   await page.screenshot({ path: "test-results/gen-context-red-320.png" });
 });
+
+test("途中で伝えた直後の通知再送・古い待ち行列でも同じ要望は1件（320px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await page.setViewportSize({ width: 320, height: 800 });
+  await establishSession(page, context);
+  const item = { id: "q1", content: "青に変更", mode: "code", status: "queued" };
+  await page.route("**/chat/conversations/steer1/messages", (route) => route.fulfill({ json: {
+    conversation: { id: "steer1", title: "途中で伝える" },
+    messages: [{ id: "a", role: "assistant", content: "", thinking: "", status: "generating", job_id: "j",
+      model: "", error: "", created_at: "2026-12-21T00:00:01Z", meta: { mode: "code" } }],
+  } }));
+  await page.route("**/chat/conversations/steer1/queue", (route) => route.fulfill({ json: {
+    items: [item], generating_message_id: "a", held: false,
+  } }));
+  let send = (_id: string) => {};
+  let calls = 0;
+  await page.routeWebSocket(/\/chat\/messages\/a\/stream/, (ws) => {
+    send = (id) => ws.send(JSON.stringify({ type: "steer", id, text: item.content }));
+    ws.send(JSON.stringify({ type: "stats", phase: "answer", prompt_tokens: 112806, used_tokens: 112806,
+      gen_tokens: 0, context_max: 1000000, tok_per_sec: 0 }));
+  });
+  await page.route("**/chat/conversations/steer1/queue/q1/steer", async (route) => {
+    calls++;
+    send(item.id);
+    send(item.id);
+    await route.fulfill({ json: { ...item, status: "sent" } });
+  });
+  await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "steer1"));
+  await page.goto("/assistant");
+  await expect(page.getByTestId("gen-context")).toContainText("113K/1M");
+  await page.getByRole("button", { name: /を今すぐ伝える/ }).click();
+  await expect(page.locator("[data-code-steer]")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /を今すぐ伝える/ })).toHaveCount(0);
+  await expect(page.getByText(item.content, { exact: true })).toHaveCount(1);
+  expect(calls).toBe(1);
+  await page.screenshot({ path: "test-results/steer-320.png" });
+  send("q2");
+  await expect(page.locator("[data-code-steer]")).toHaveCount(2);
+});

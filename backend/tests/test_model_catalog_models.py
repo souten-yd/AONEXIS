@@ -109,10 +109,11 @@ def test_every_uncensored_row_is_from_a_whitelisted_maker():
     for runtime in ("radiance", "sly-radiance", "strata"):
         for entry in rc.entries_for(runtime):
             if entry.uncensored:
-                assert wl.is_whitelisted(entry.repo), (runtime, entry.id, entry.repo)
+                assert wl.is_whitelisted(entry.repo or entry.maker), (runtime, entry.id, entry.repo)
     assert not wl.is_whitelisted("atomic/Qwen4-Uncensored")           # 名前が似ているだけの別人は通さない
     assert wl.is_whitelisted("AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF") and wl.is_whitelisted("huihui-ai/x")
-    assert not wl.is_whitelisted("SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF")
+    assert wl.is_whitelisted("SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF")      # 2026-12-19 に白名単へ
+    assert not wl.is_whitelisted("SC1170/Qwen3.8-abliterated")
     assert not wl.allowed(uncensored=True, repo="JoaoZaokk/Inkling-2-Mini-Heretic-GGUF")
     assert wl.allowed(uncensored=False, repo="someone/plain-model")
 

@@ -7,6 +7,13 @@
   待つ間にパケットを一定間隔で送り直す（取りこぼし対策）。
 - 同じノードを同時に何度も起こさない（実行中の 1 本へ合流）。失敗した直後は自動の起こしを一定時間やめる（要求のたびに待たせない）。手動は常に可。
 - 振り分けから起こすのは power.auto_wake が入のときだけ（node_router.wake_asleep）。
+
+## 家のハブ（wake=homehub。2026-12-19）
+- QnapHomeHub の SwitchBot が電源ボタンを押して起こす（切った状態・眠った状態から。Wi-Fi だけの機械向け）。通信は homehub.py。
+- **押す前に、機械が応答しないことを確かめる**（応答したら押さない。動いている機械の電源ボタンを押すと、眠ったり切れたりする）。
+- **押すのは 1 回だけ**。起きなくても押し直さない（2 回押すと、起きかけた機械を切るおそれ）。失敗として出来事と通知に出す。
+- 長押し・forceOff はどこからも使わない。眠らせる・切るは代理の機能（ハブは起こすときだけ）。
+- mac_address もあるときは両方を試す。順は power.wake_order（既定 homehub_first）。先の方法は待ち時間の半分で見切って次へ進む。
 """
 from __future__ import annotations
 
@@ -79,13 +86,43 @@ def target_of(node: dict) -> tuple[str, bytes, str, int]:
         power = nodes.normalize_power(None, node.get("power"))
     except nodes.NodeError as exc:         # 保存された値が検査に通らない（改ざん・古い値）
         raise WakeError(str(exc)) from exc
-    if power["wake"] != "wol":
+    if power["wake"] not in ("wol", "homehub") or not power["mac_address"]:
         raise WakeError("このノードは Wake-on-LAN が有効ではありません")
     dest = power["broadcast"] or default_broadcast(str(node.get("base_url") or ""))
     if not dest:
         raise WakeError("送り先（broadcast）を決められません。エキスパートで指定してください")
     allowed_endpoint(dest)
     return power["mac_address"], magic_packet(power["mac_address"]), dest, int(power["wake_port"])
+
+
+def methods_of(node: dict) -> list[str]:
+    """このノードを起こす方法を、試す順に返す（"homehub"・"wol"）。起こせる設定が無ければ WakeError。"""
+    try:
+        power = nodes.normalize_power(None, node.get("power"))
+    except nodes.NodeError as exc:
+        raise WakeError(str(exc)) from exc
+    if power["wake"] == "wol":
+        target_of(node)                      # MAC・送り先の検査
+        return ["wol"]
+    if power["wake"] == "homehub":
+        from app.models_mgmt import homehub
+
+        if not homehub.configured():
+            raise WakeError("家のハブ（QnapHomeHub）がつながっていません。設定の「別の機械」でハブをつないでください")
+        order = ["homehub"]
+        if power["mac_address"]:
+            try:
+                target_of(node)
+                order = ["homehub", "wol"] if power["wake_order"] == "homehub_first" else ["wol", "homehub"]
+            except WakeError:
+                pass                         # 送り先を決められない WoL は付けない（ハブだけで起こす）
+        return order
+    raise WakeError("このノードは起こす設定（Wake-on-LAN・家のハブ）が有効ではありません")
+
+
+def validate(node: dict) -> list[str]:
+    """起こせるか事前に検査する（API・CLI 用）。通らなければ WakeError。試す順の方法を返す。"""
+    return methods_of(node)
 
 
 def _send_udp(packet: bytes, dest: str, port: int) -> None:
@@ -123,34 +160,70 @@ def backing_off(node_id: str) -> bool:
     return time.monotonic() < _failed_until.get(node_id, 0.0)
 
 
+async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *, resend: bool) -> float | None:
+    """起きる（健康確認が通る）まで deadline まで待つ。起きたら待った秒数、起きなければ None。resend が真なら WoL のパケットを送り直す。"""
+    last_send = time.monotonic()
+    while True:
+        await asyncio.sleep(POLL_INTERVAL_S)
+        probed = await nodes.probe(nodes.get(node_id) or node)
+        now = time.monotonic()
+        if probed.get("ok"):
+            return round(now - started, 1)
+        if now >= deadline:
+            return None
+        if resend and now - last_send >= RESEND_INTERVAL_S:
+            await send(node)
+            last_send = time.monotonic()
+
+
 async def _run(node: dict) -> dict:
     node_id = node["id"]
     power = nodes.normalize_power(None, node.get("power"))
     timeout = float(power["wake_timeout_s"])
     started = time.monotonic()
-    result: dict[str, Any] = {"ok": False, "error": "", "waited_s": 0.0}
+    result: dict[str, Any] = {"ok": False, "error": "", "waited_s": 0.0, "method": ""}
     try:
-        info = await send(node)
-        _audit_log.warning("audit action=inference_node.wake node=%s dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
-        last_send = time.monotonic()
-        while True:
-            await asyncio.sleep(POLL_INTERVAL_S)
-            probed = await nodes.probe(nodes.get(node_id) or node)
-            elapsed = time.monotonic() - started
-            if probed.get("ok"):
-                result.update(ok=True, waited_s=round(elapsed, 1))
+        order = methods_of(node)
+        for index, method in enumerate(order):
+            last = index == len(order) - 1
+            deadline = started + (timeout if last else timeout / 2)
+            if method == "homehub":
+                probed = await nodes.probe(nodes.get(node_id) or node)
+                if probed.get("ok"):         # すでに応答している機械の電源ボタンは押さない（眠る・切れるため）
+                    result.update(ok=True, waited_s=round(time.monotonic() - started, 1), method="none")
+                    break
+                from app.models_mgmt import homehub
+
+                result["method"] = "homehub"
+                await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=sent", node_id, power["homehub_device"])
+                waited = await _wait_up(node_id, node, deadline, started, resend=False)
+            else:
+                result["method"] = "wol"
+                info = await send(node)
+                _audit_log.warning("audit action=inference_node.wake node=%s method=wol dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
+                waited = await _wait_up(node_id, node, deadline, started, resend=True)
+            if waited is not None:
+                result.update(ok=True, waited_s=waited)
                 break
-            if elapsed >= timeout:
-                result.update(error=f"{int(timeout)} 秒待ちましたが、応答しませんでした（BIOS・OS の Wake-on-LAN の設定と MAC・送り先を確かめてください）",
-                              waited_s=round(elapsed, 1))
-                break
-            if time.monotonic() - last_send >= RESEND_INTERVAL_S:
-                await send(node)
-                last_send = time.monotonic()
+            if last:
+                elapsed = round(time.monotonic() - started, 1)
+                if method == "homehub":
+                    hint = "SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）"
+                else:
+                    hint = "BIOS・OS の Wake-on-LAN の設定と MAC・送り先を確かめてください"
+                result.update(error=f"{int(timeout)} 秒待ちましたが、応答しませんでした（{hint}）", waited_s=elapsed)
     except WakeError as exc:
         result["error"] = str(exc)
-    except OSError as exc:
-        result["error"] = f"パケットを送れませんでした: {exc}"
+    except Exception as exc:  # noqa: BLE001 - ハブの失敗（HubError）・パケットの失敗。鍵の値は含まれない
+        from app.models_mgmt import homehub
+
+        if isinstance(exc, homehub.HubError):
+            result["error"] = exc.message
+        elif isinstance(exc, OSError):
+            result["error"] = f"パケットを送れませんでした: {exc}"
+        else:
+            raise
     except asyncio.CancelledError:
         result["error"] = "中断されました"
         raise
@@ -160,7 +233,10 @@ async def _run(node: dict) -> dict:
             _failed_until[node_id] = time.monotonic() + FAIL_BACKOFF_S
         else:
             _failed_until.pop(node_id, None)
-        _audit_log.warning("audit action=inference_node.wake node=%s result=%s", node_id, "ok" if result["ok"] else "failed")
+        _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
+        from app.models_mgmt import node_board
+
+        node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0), "method": result.get("method") or ""})
     return result
 
 

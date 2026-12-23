@@ -149,7 +149,7 @@ async def _install_llama(job: Any, options: dict) -> dict:
     requested = [b for b in options.get("backends", []) if b in llama.SELECTABLE_BACKENDS]
     targets = requested or [b for b in llama.SELECTABLE_BACKENDS if detected.get(b)]
     if not targets:
-        raise GpuRuntimeError("ROCm / Vulkanのいずれも検出できませんでした")
+        raise GpuRuntimeError("この機械で使える GPU（ROCm / Vulkan / Metal）を検出できませんでした")
     tag = await llama.latest_tag()
     results = []
     for backend in targets:
@@ -167,7 +167,7 @@ async def update(feature_id: str, job: Any = None) -> dict:
     if feature_id == LLAMA_FEATURE:
         llama = _llama()
         if not llama.is_installed():
-            raise GpuRuntimeError("ControlDeckが導入したllama.cppがありません")
+            raise GpuRuntimeError("AONEXISが導入したllama.cppがありません")
         try:
             return {"runtime": "llama.cpp", **await llama.update_stream(job)}
         except RuntimeError as exc:

@@ -20,10 +20,13 @@ import json
 import logging
 import re
 import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 import wave
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
@@ -31,6 +34,7 @@ from starlette.datastructures import Headers
 
 from app.database import SessionLocal
 from app.models import ChatMessage, CompanionDevice, Conversation, utcnow
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.companion")
 
@@ -46,7 +50,7 @@ TURN_TTL = 600.0
 MAX_TURNS = 24
 
 SYSTEM_PROMPT = (
-    "あなたは ControlDeck の AI アシスタントです。利用者の腕時計型の小さな機器から、声で話しかけられています。"
+    "あなたは AONEXIS の AI アシスタントです。利用者の腕時計型の小さな機器から、声で話しかけられています。"
     "返事は声で読み上げられ、丸い小さな画面にも出ます。日本語で、短く（3 文以内・200 字以内）、"
     "結論から答えてください。Markdown・箇条書き・記号・絵文字は使わず、話し言葉の文だけにします。"
     "天気・ニュース・今の情報など、自分の知識で答えられないことは、道具で調べてから答えます。"
@@ -174,7 +178,10 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
         wav = await _supertonic_wav(text, chosen, own_voice, own_speed)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
+        out = await asyncio.to_thread(_pcm_without_ffmpeg, wav)
+        if out is None:
+            raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
+        return out
     process = await asyncio.create_subprocess_exec(
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ar", str(SPEECH_RATE), "-ac", "1",
         "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -187,6 +194,22 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
     if process.returncode != 0 or not out:
         raise HTTPException(status_code=502, detail="音声変換に失敗しました")
     return out
+
+
+def _pcm_without_ffmpeg(wav: bytes) -> bytes | None:
+    """OS に付いている変換で、時計へ送る形（SPEECH_RATE・16 bit・1 ch の生の音）にする。変換が無い OS では None。"""
+    with tempfile.TemporaryDirectory(prefix="cd-talk-") as folder:
+        source, target = Path(folder) / "in.wav", Path(folder) / "out.wav"
+        argv = host.wav_argv(source, target, SPEECH_RATE)
+        if argv is None:
+            return None
+        source.write_bytes(wav)
+        try:
+            subprocess.run(argv, check=True, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            with wave.open(str(target), "rb") as result:
+                return result.readframes(result.getnframes())
+        except (OSError, subprocess.SubprocessError, wave.Error, EOFError) as exc:
+            raise HTTPException(status_code=502, detail="音声変換に失敗しました") from exc
 
 
 async def _supertonic_wav(text: str, chosen: dict, own_voice: str | None, own_speed: float | None) -> bytes:
@@ -348,13 +371,13 @@ async def wait_result(message_id: str, seconds: float | None = None) -> dict:
 async def send(conv_id: str, user_id: int, said: str, target: tuple[str, str] | None = None) -> str:
     """アシスタントの会話の本体へ発言を送る（画面の送信と同じ _start_send）。行き先は既定で手元の LLM（offline.local_target）。機器で選んだモデルがあれば target で渡る。回答のメッセージ ID を返す。"""
     from app.models_mgmt import gateway
-    from app.security import offline
+    from app.security import caller_tier, offline
     from app.workflows import chat_persist
 
     try:
         # 機器で選んだモデル（companion/llm.py。クラウドも可）があればそれ。無ければ手元の LLM の自動。
         # 秘密の会話のクラウド落としは llm.route_for が先に判定し、_start_send の local_target も同じ守りで受ける
-        base_url, model = target or await asyncio.to_thread(offline.local_target, gateway.base_url(), gateway.AUTO_MODEL)
+        base_url, model = target or await asyncio.to_thread(caller_tier.local_target, gateway.base_url(), gateway.AUTO_MODEL)
     except offline.LocalModelUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     now = datetime.now().strftime("%Y年%m月%d日 %H:%M")

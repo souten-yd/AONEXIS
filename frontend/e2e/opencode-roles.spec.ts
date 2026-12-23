@@ -3,17 +3,17 @@ import { openOpenCode } from "./support/opencode";
 import { establishSession, hasSession } from "./support/session";
 
 /** OpenCode 設定の「役割とモデル」。
- * 目的: 役割（計画・開発・調査・簡易検証・最終検証・評価・相談）ごとに自由にモデルを選べ（全部違っても保存できる）、
+ * 目的: 役割（計画・開発・最終検証・評価。調査・簡易検証・相談は 2026-12-20 に廃止）ごとに自由にモデルを選べ（全部違っても保存できる）、
  * 同じ段に別のローカルがあればお知らせだけ出ること。最終検証＝開発のお知らせ。320・1280、ライト・ダークで読めること。
  * 根拠: 2026-11-22 利用者「個別にモデルを設定できるようにして。全部同じも全部違うも。変な制限は設けなくて良い」。
  * 検査はサーバー（/opencode/roles/check）が持つので、ここは検証用インスタンスの本物の API を通す。 */
 const workflow = {
-  superpowers: false, adversarial_review: false, auto_review: true, auto_advisor: "off",
-  developer_agent: false, roles: {}, ui_verify: false, ui_verify_allow_external: false,
+  superpowers: false, auto_review: true,
+  roles: {}, ui_check: true,
   research_tool: true, research_external: false, context7: false, github_cli: false, isolation: "box",
   models: [{ alias: "maya-s", runtime: "llama.cpp" }, { alias: "qwen-flash-next", runtime: "llama.cpp" }],
   cloud_models: [{ id: "cloud:openrouter/x/y", name: "OpenRouter / x/y", provider: "openrouter" }],
-  cloud_blocked: false, installed: { auto_advisor: true }, features: {}, browser: false, review_tool: false,
+  cloud_blocked: false, installed: {}, features: {}, browser: false, review_tool: false,
   github: { installed: false, configured: false }, isolation_effective: "box",
 };
 
@@ -27,7 +27,7 @@ for (const width of [320, 1280]) {
       // 検証用インスタンスは OpenCode の API を持たない。検査はサーバー側（pytest が確かめる）と同じ決まりの模擬で返す。
       await page.route("**/api/v1/opencode/roles/check", async (route) => {
         const roles = route.request().postDataJSON().roles as Record<string, string>;
-        const stages = [["build", "research", "quick_check"], ["final_check", "evaluate"]];
+        const stages = [["final_check", "evaluate"]];
         const local = (m?: string) => Boolean(m) && !m!.startsWith("cloud:");
         const notes: string[] = [];
         for (const names of stages) {
@@ -38,14 +38,16 @@ for (const width of [320, 1280]) {
         await route.fulfill({ json: { error: "", notes, effective: {} } });
       });
       await openOpenCode(page, workflow);
-      await page.getByRole("button", { name: "OpenCode 設定を開く" }).click();
-      const sheet = page.getByRole("dialog");
+      await expect(page.getByRole("heading", { name: "OpenCode", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "OpenCode 設定を開く" })).toHaveCount(0);
+      await page.goto("/settings/dev");
+      const sheet = page.locator("#dev-roles");
       const group = sheet.getByRole("heading", { name: "役割とモデル" });
       await group.scrollIntoViewIfNeeded();
 
       // モデルを選ぶ欄は役割の表だけ（既定のモデルは Models の「OpenCode のモデル」へ一本化・開発担当・相談先の別の欄は無い）
       const labels = await sheet.locator("select").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? ""));
-      expect(labels.filter((l) => l.endsWith("のモデル") && l !== "既定のモデル").length).toBe(7);
+      expect(labels.filter((l) => l.endsWith("のモデル") && l !== "既定のモデル").length).toBe(4);
       expect(labels).not.toContain("既定のモデル");   // 二重に持たない（選ぶのは Models の「OpenCode のモデル」）
       await expect(sheet.getByRole("link", { name: "Models で OpenCode のモデルを選ぶ" })).toBeVisible();
       expect(labels.some((l) => /OpenCode モデル|開発担当のモデル|相談先のモデル/.test(l))).toBe(false);
@@ -55,32 +57,25 @@ for (const width of [320, 1280]) {
       const defaultBox = await sheet.getByLabel("既定のモデル", { exact: true }).boundingBox();
       const planBox = await sheet.getByLabel("① 計画 計画のモデル").boundingBox();
       expect(defaultBox!.y).toBeLessThan(planBox!.y);
-      // 相談の行: Auto Advisor を使わないときは薄く「（相談を使うときだけ）」
-      const adviseStage = sheet.getByRole("region", { name: "④ 行き詰まったとき" });
-      await expect(adviseStage.getByText("（相談を使うときだけ）")).toBeVisible();
-      await expect(adviseStage).toHaveClass(/opacity-60/);
-      await adviseStage.evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.screenshot({ path: `test-results/roles-advise-off-${width}-${scheme}.png` });
-      // 使うにすると普通の濃さになり、ヒントが変わる
-      await sheet.getByLabel("Auto Advisor", { exact: true }).selectOption("active");
-      await expect(adviseStage).not.toHaveClass(/opacity-60/);
-      await expect(adviseStage.getByText("（相談を使うときだけ）")).toHaveCount(0);
-      await adviseStage.evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.screenshot({ path: `test-results/roles-advise-on-${width}-${scheme}.png` });
+      // 廃止した役割（調査・簡易検証・相談）の欄と、Auto Advisor・Adversarial Review・開発担当の欄は無い
+      for (const gone of ["④ 行き詰まったとき", "Auto Advisor"]) await expect(sheet.getByText(gone, { exact: false })).toHaveCount(0);
+      for (const gone of ["調査のモデル", "簡易検証のモデル", "相談のモデル"]) await expect(sheet.getByLabel(gone, { exact: false })).toHaveCount(0);
+      await expect(sheet.getByText("Adversarial Review")).toHaveCount(0);
+      await expect(sheet.getByText("実装を子エージェントに任せる")).toHaveCount(0);
       await group.scrollIntoViewIfNeeded();
 
       const select = (stage: string, role: string) => sheet.getByLabel(`${stage} ${role}のモデル`);
-      for (const [stage, role] of [["① 計画", "計画"], ["② 作る", "開発"], ["② 作る", "調査"], ["② 作る", "簡易検証"],
-        ["③ 確かめる", "最終検証"], ["③ 確かめる", "評価"], ["④ 行き詰まったとき", "相談"]]) {
+      for (const [stage, role] of [["① 計画", "計画"], ["② 作る", "開発"],
+        ["③ 確かめる", "最終検証"], ["③ 確かめる", "評価"]]) {
         const box = await select(stage, role).boundingBox();
         expect(box!.height, `${role} の選択は 44px 以上`).toBeGreaterThanOrEqual(44);
       }
-      const save = sheet.getByRole("button", { name: "保存", exact: true });
-      await expect(save).toBeEnabled();
+      const save = sheet.getByRole("button", { name: "役割とモデルを保存", exact: true });
+      await expect(save).toBeDisabled();
 
-      // 段②: 開発と調査に別のローカル → 保存できる。載せ替えのお知らせだけ出る
-      await select("② 作る", "開発").selectOption("maya-s");
-      await select("② 作る", "調査").selectOption("qwen-flash-next");
+      // 段③: 最終検証と評価に別のローカル → 保存できる。載せ替えのお知らせだけ出る
+      await select("③ 確かめる", "最終検証").selectOption("maya-s");
+      await select("③ 確かめる", "評価").selectOption("qwen-flash-next");
       const note = sheet.getByRole("note").filter({ hasText: "載せ替え" });
       await expect(note).toBeVisible();
       await expect(sheet.getByRole("alert")).toHaveCount(0);
@@ -89,12 +84,13 @@ for (const width of [320, 1280]) {
       await page.screenshot({ path: `test-results/roles-conflict-${width}-${scheme}.png` });
 
       // 外部のモデルも混ぜられる
-      await select("② 作る", "調査").selectOption("cloud:openrouter/x/y");
+      await select("③ 確かめる", "評価").selectOption("cloud:openrouter/x/y");
       await expect(note).toHaveCount(0);
       await expect(save).toBeEnabled();
 
       // 段をまたぐ載せ替えは許す（計画は別のローカル）。最終検証＝開発の注意
       await select("① 計画", "計画").selectOption("qwen-flash-next");
+      await select("② 作る", "開発").selectOption("maya-s");
       await select("③ 確かめる", "最終検証").selectOption("maya-s");
       await expect(sheet.getByRole("note").filter({ hasText: "別の目で見られません" })).toBeVisible();
       await expect(save).toBeEnabled();

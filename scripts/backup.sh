@@ -3,15 +3,21 @@
 # 使用: ./deck.sh backup [出力先ディレクトリ]（既定: repo/backups）
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib_paths.sh"
+umask 077      # 暗号鍵・設定・DB が入る。書庫も、新しく作る置き場も、本人だけが読めるようにする
 
-VENV="$REPO_ROOT/.venv"
 OUT_DIR="${1:-$REPO_ROOT/backups}"
 mkdir -p "$OUT_DIR"
+if [ -O "$OUT_DIR" ]; then      # 前の版が作った置き場と書庫も、本人だけが読めるようにそろえる
+  # 利用者が選んだ置き場（共有のフォルダなど）は、フォルダの権限までは変えない
+  [ $# -gt 0 ] || chmod 700 "$OUT_DIR"
+  find "$OUT_DIR" -maxdepth 1 -type f -name 'control-deck-backup-*.tar.gz' -user "$(id -u)" -exec chmod 600 {} +
+fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ARCHIVE="$OUT_DIR/control-deck-backup-$STAMP.tar.gz"
 
 DATA_DIR="$(resolve_data_dir)"
 UNIT_DIR="$HOME/.config/systemd/user"
+[ -z "${CONTROL_DECK_ROOT:-}" ] || UNIT_DIR="$DATA_DIR/services"      # Mac の導入先
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -48,7 +54,7 @@ done
 [ -z "${DB_COPIED:-}" ] && [ -f "$DB_SRC" ] && cp "$DB_SRC" "$STAGE/data/" 2>/dev/null || true
 
 # 設定
-[ -f "$REPO_ROOT/config/config.yaml" ] && cp "$REPO_ROOT/config/config.yaml" "$STAGE/config/"
+[ -f "$CONFIG" ] && cp "$CONFIG" "$STAGE/config/config.yaml"
 
 # 管理アプリの systemd ユニット
 for unit in "$UNIT_DIR"/cdapp-*.service; do
@@ -56,13 +62,14 @@ for unit in "$UNIT_DIR"/cdapp-*.service; do
 done
 
 cat > "$STAGE/MANIFEST.txt" <<EOF
-Ubuntu Control Deck backup
+AONEXIS backup
 created: $(date -Iseconds)
 host: $(hostname)
 data_dir: $DATA_DIR
 database_backend: $DB_BACKEND
 EOF
 
-tar -czf "$ARCHIVE" -C "$TMP" control-deck-backup
+# macOS の tar は拡張属性を ._ の付いた別ファイルにして入れ、復元の検査がそれを断る。COPYFILE_DISABLE で止める（Linux の tar は見ない）
+COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$TMP" control-deck-backup
 echo "バックアップを作成しました: $ARCHIVE"
 echo "サイズ: $(du -h "$ARCHIVE" | cut -f1)"

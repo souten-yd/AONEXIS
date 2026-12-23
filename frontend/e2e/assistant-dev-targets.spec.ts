@@ -1,4 +1,4 @@
-// 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／ControlDeck 本体）と機能の一覧を確かめる。
+// 目的: ＋メニューの「開発対象」（普通の開発／ローカル LLM を使うアプリ／AONEXIS 本体）と機能の一覧を確かめる。
 //   作業場を作るときは選べて（作る API に target・capabilities が渡る）、作業場を選んでいるときは表示だけ。
 //   「詳しく」で機能の一覧（gpu は「準備中」で押せない）。モードと権限は半分の幅で左右に並べた 1 行で、既存の動き（PUT permission-mode）は同じ。
 //   メニューはコンパクト（320px で画面の高さの 60% 以下・押せる範囲 44px 以上・はみ出さない）。作業場の札に開発対象が出る。
@@ -10,7 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
 const ws = (name: string, extra: object = {}) => ({
-  name, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${name}`,
+  name, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${name}`,
   dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 300,
   repo_path: `/data/sandboxes/${name}/work/repo`,
   target: "controldeck", target_label: "本体", capabilities: ["llm", "tools", "mirror"], adopt: "pr", ...extra,
@@ -163,7 +163,7 @@ for (const [width, height] of [[1280, 900], [320, 700]]) {
 }
 
 // 2026-11-28 利用者「ControlDeck のミラーを作るとき以外は、全然違う場所で作る必要がない」: 作業場（本体の複製の箱）の
-// 元は ControlDeck 本体だけ。ふつうのプロジェクトは選択欄の「CodeDEV のプロジェクト」をそのまま選ぶ。
+// 元は AONEXIS 本体だけ。ふつうのプロジェクトは選択欄の「CodeDEV のプロジェクト」をそのまま選ぶ。
 test("the new workspace is only a copy of ControlDeck; CodeDEV projects are chosen directly", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 390, height: 800 });
@@ -173,7 +173,7 @@ test("the new workspace is only a copy of ControlDeck; CodeDEV projects are chos
   await page.goto("/assistant");
   const shell = page.locator("[data-assistant-shell]");
   await shell.getByLabel("作業フォルダ（OpenCode のプロジェクト）").selectOption("__ws_new__");
-  await expect(shell.getByLabel("作業場の元")).toHaveText("ControlDeck 本体（origin/main）の複製");
+  await expect(shell.getByLabel("作業場の元")).toHaveText("AONEXIS 本体（origin/main）の複製");
   await expect(shell.locator("[data-testid=workspace-create]")).toContainText("「CodeDEV のプロジェクト」をそのまま選んでください");
   await expect(shell.getByLabel("作業フォルダ（OpenCode のプロジェクト）").locator("optgroup[label='CodeDEV のプロジェクト'] option").first()).toBeAttached();
 });

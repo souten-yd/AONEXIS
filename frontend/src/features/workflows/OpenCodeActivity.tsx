@@ -3,6 +3,9 @@
  * OpenCode v2 のサーバー（opencode serve）から流れてくる道具の実行と許可の問い合わせを、
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
+import type { ChildActivity, ChildStep } from "./openCodeToolMerge";
+import { WorkIcon, WorkOpIcon, workRole, WorkRoleBadge } from "./workKinds";
+export { mergeTool } from "./openCodeToolMerge";
 
 export interface OpenCodeTool {
   id: string;
@@ -15,6 +18,16 @@ export interface OpenCodeTool {
   /** 子エージェント（task）だけ。会話サーバーが子のイベントを受けた最後の時刻と、係のモデル */
   last_active_at?: number;
   model?: string;
+  /** 子が動く機械の名前（この PC・ノード名）。モデルを別の機械へ回したときに分かるようにする */
+  machine?: string;
+  /** 子のモデルが外部（RunPod・クラウド・OpenCode Go・手元でない機械）。子に渡す内容が外へ出る */
+  external?: boolean;
+  /** 子のモデルを親のモデルへ戻した理由（鍵の会話で外部を指定されたなど） */
+  note?: string;
+  /** 子がモデルの順番待ちをしている（同時 slots・他に waiting 件）。待ちなら「止まっているかも」とは出さない */
+  waiting?: { slots: number; busy: number; waiting: number };
+  /** 子エージェント（task）だけ。子の道具の実行・今の文章・todo（会話サーバーが 1 秒に 1 回まとめて流す） */
+  child?: ChildActivity;
 }
 
 /** 「止めるかもしれません」から出す、既存の停止（会話の生成を止める）。AI アシスタントの画面が渡す */
@@ -23,6 +36,17 @@ export const StopContext = createContext<(() => void) | null>(null);
 /** この秒数、子から何も届かなければ止まっているかもしれないと出す */
 export const SUBAGENT_STALL_SECONDS = 600;
 const isSubagent = (tool: OpenCodeTool) => tool.name === "subagent" || tool.name === "task";
+/** 子エージェントの行なら役の名前（そうでなければ空） */
+export const subagentRole = (tool: OpenCodeTool) => (isSubagent(tool) ? String(tool.input?.subagent_type ?? tool.input?.agent ?? "") : "");
+
+/** 子の状態の言葉と印。色は状態の色（青・緑・赤・琥珀）だけを使い、形も変える（脈打つ点・チェック・×・三角）。役の色（workKinds）とぶつけない */
+const SUBAGENT_STATE = {
+  running: { label: "動作中", tone: "text-accent-700 dark:text-accent-300",
+    mark: <span className="cd-calm block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" /> },
+  stalled: { label: "止まっているかも", tone: "text-amber-800 dark:text-amber-200", mark: <WorkIcon.warn /> },
+  completed: { label: "完了", tone: "text-emerald-700 dark:text-emerald-400", mark: <WorkIcon.tick /> },
+  failed: { label: "失敗", tone: "text-red-600 dark:text-red-400", mark: <WorkIcon.cross /> },
+} as const;
 
 /** 子エージェントの 1 行: 係・モデル・経過・最後に動いた時刻。止まって見えたら止める入口を出す。
  *  2026-11-23 利用者の通し: ローカルの遅いモデルの子が 1 時間近く「裏のエージェント作業中」のままで、様子が見えなかった。 */
@@ -35,31 +59,133 @@ function SubagentInfo({ tool }: { tool: OpenCodeTool }) {
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
     return () => window.clearInterval(timer);
   }, [running]);
-  const role = String(tool.input?.subagent_type ?? tool.input?.agent ?? "");
+  const role = subagentRole(tool);
   const started = tool.started_at;
   const elapsed = started ? Math.max(0, (tool.ended_at ?? now) - started) : null;
   const idle = running ? now - (tool.last_active_at ?? started ?? now) : 0;
-  const stalled = running && idle >= SUBAGENT_STALL_SECONDS;
+  const queued = running ? tool.waiting : undefined;
+  const stalled = running && idle >= SUBAGENT_STALL_SECONDS && !queued;
   if (!role && !tool.model && elapsed === null) return null;
+  const state = SUBAGENT_STATE[stalled ? "stalled" : tool.status];
   return (
-    <div data-subagent className="flex min-w-0 flex-col gap-0.5 px-3 pb-2 pl-7 text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
-      <p className="num flex min-w-0 flex-wrap gap-x-2">
-        {role && <span data-subagent-role className="font-semibold text-zinc-800 dark:text-zinc-100">{role}</span>}
-        {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.model}</span>}
-        {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
-        {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
+    <div data-subagent className="flex min-w-0 flex-col gap-1 px-3 pb-2 pl-7 text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
+      <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+        {role && <WorkRoleBadge role={role} active={running} data-subagent-role={role} />}
+        <span data-subagent-state={stalled ? "stalled" : tool.status} className={`inline-flex shrink-0 items-center gap-1 font-semibold ${state.tone}`}>
+          <span aria-hidden className="flex h-3 w-3 items-center justify-center text-[11px]">{state.mark}</span>{state.label}
+        </span>
+        <span className="num flex min-w-0 flex-wrap items-center gap-x-2 text-zinc-500 dark:text-zinc-400">
+          {elapsed !== null && <span>{running ? "経過" : "所要"} {formatDuration(elapsed)}</span>}
+          {tool.model && <span data-subagent-model className="min-w-0 break-all">{tool.machine ? `${tool.machine}・` : ""}{tool.model}</span>}
+          {tool.external && <span data-subagent-external className="shrink-0 rounded border border-zinc-300 px-1 text-[10px] font-semibold text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">外部</span>}
+          {running && tool.last_active_at && <span>最後に動いた {clock(tool.last_active_at)}</span>}
+        </span>
       </p>
+      {tool.note && <p data-subagent-note className="min-w-0 text-zinc-500 dark:text-zinc-400">{tool.note}</p>}
+      {queued && (
+        <p data-subagent-queued role="status" className="min-w-0 text-amber-800 dark:text-amber-200">
+          モデルの順番待ちです（同時 {queued.slots}・他に {queued.waiting} 件）。止まってはいません。順番が来るまで、文脈の読み直しに時間がかかることがあります。
+        </p>
+      )}
       {stalled && (
         <p data-subagent-stalled role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-amber-800 dark:text-amber-200">
-          <span>{Math.floor(idle / 60)} 分動きがありません。止まっているかもしれません。</span>
+          <span>{Math.floor(idle / 60)} 分動きがありません。止まっているかもしれません。（止めると親の作業も止まります）</span>
           {stop && (
             <button type="button" onClick={stop}
               className="min-h-11 rounded-lg border border-amber-400 px-3 text-xs font-semibold hover:bg-amber-50 dark:border-amber-600 dark:hover:bg-amber-950/40">
-              止める
+              会話ごと止める
             </button>
           )}
         </p>
       )}
+    </div>
+  );
+}
+
+/** 子の最新の行数（普段はここまで。残りは「ほか N 件」を押して開く） */
+export const CHILD_STEPS_SHOWN = 3;
+
+function ChildStepLine({ step }: { step: ChildStep }) {
+  const running = step.status === "running";
+  const failed = step.status === "failed";
+  return (
+    <li data-child-step={step.status} className="flex min-h-5 min-w-0 items-start gap-2 leading-5">
+      <span className="flex h-5 w-2 shrink-0 items-center justify-center">
+        <span role="img" aria-label={running ? "実行中" : failed ? "失敗" : "完了"}
+          className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" : failed ? "bg-red-500" : "bg-emerald-500"}`} />
+      </span>
+      <WorkOpIcon tool={step.name} />
+      <span className="flex min-w-0 flex-1">
+        <span className="shrink-0 font-bold text-zinc-800 dark:text-zinc-100">{TOOL_LABEL[step.name] ?? (step.name || "道具")}</span>
+        {step.title && (
+          <>
+            <span className="shrink-0 text-zinc-500 dark:text-zinc-400">(</span>
+            <span className="min-w-0 truncate text-zinc-600 dark:text-zinc-300">{step.title}</span>
+            <span className="shrink-0 text-zinc-500 dark:text-zinc-400">)</span>
+          </>
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** Task の行の下に入れ子で出す、子の動き。普段は最新 3 行と「ほか N 件」・文章の 1〜2 行。押すと全部開く。
+ *  2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？」 */
+function SubagentChild({ tool }: { tool: OpenCodeTool }) {
+  const [allSteps, setAllSteps] = useState(false);
+  const [fullText, setFullText] = useState(false);
+  const child = tool.child;
+  if (!child) return null;
+  const running = tool.status === "running";
+  const steps = child.steps ?? [];
+  const visible = allSteps ? steps : steps.slice(-CHILD_STEPS_SHOWN);
+  const hidden = steps.length - visible.length + (child.steps_dropped ?? 0);
+  const text = (child.text ?? "").trim();
+  const todos = child.todos ?? [];
+  const done = todos.filter((t) => t.status === "completed").length;
+  const thinking = running && child.thinking && !text;
+  if (!steps.length && !text && !thinking && !todos.length) return null;
+  const rail = workRole(subagentRole(tool)).kind.rail;   // 入れ子の左の線は役の色（どの子の動きかを色でもたどれる）
+  return (
+    <div data-subagent-child className="min-w-0 pb-2 pl-7 pr-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+      <div className={`ml-[9px] min-w-0 border-l-2 pl-3 ${rail}`}>
+        {steps.length > 0 && (
+          <ul data-child-steps className="min-w-0 space-y-0.5">
+            {visible.map((step) => <ChildStepLine key={step.id} step={step} />)}
+          </ul>
+        )}
+        {(hidden > 0 || allSteps) && steps.length > CHILD_STEPS_SHOWN && (
+          <button type="button" data-child-more onClick={() => setAllSteps((v) => !v)} aria-expanded={allSteps}
+            className="flex min-h-11 w-full min-w-0 items-center text-left text-zinc-500 hover:text-zinc-800 focus:outline-none focus-visible:underline dark:text-zinc-400 dark:hover:text-zinc-100">
+            {allSteps ? "最新だけにたたむ" : `ほか ${hidden} 件を開く`}
+          </button>
+        )}
+        {(text || thinking) && (
+          <button type="button" data-child-text onClick={() => setFullText((v) => !v)} aria-expanded={fullText}
+            className="flex min-h-11 w-full min-w-0 items-center text-left font-sans text-xs leading-snug text-zinc-700 focus:outline-none focus-visible:underline dark:text-zinc-300">
+            {thinking ? (
+              <span className="animate-pulse text-zinc-500">考えています…</span>
+            ) : (
+              <span className={`min-w-0 whitespace-pre-wrap break-words ${fullText ? "" : "line-clamp-2"}`}>{text}</span>
+            )}
+          </button>
+        )}
+        {todos.length > 0 && (
+          <details data-child-todos className="min-w-0">
+            <summary className="flex min-h-11 cursor-pointer items-center text-zinc-500 dark:text-zinc-400">
+              todo {done}/{todos.length} 完了
+            </summary>
+            <ul className="space-y-0.5 pb-1">
+              {todos.map((item, index) => (
+                <li key={index} className="flex min-w-0 gap-2 leading-5">
+                  <span aria-hidden className="shrink-0">{item.status === "completed" ? "✓" : item.status === "in_progress" ? "▸" : "·"}</span>
+                  <span className="min-w-0 break-words">{item.content}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
     </div>
   );
 }
@@ -92,7 +218,7 @@ export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string
 /** OpenCode の道具名 → Claude Code 風の表示名。 */
 const TOOL_LABEL: Record<string, string> = {
   shell: "Bash", edit: "Edit", write: "Write", read: "Read", grep: "Grep", glob: "Glob", webfetch: "Fetch",
-  websearch: "Search", subagent: "Task", execute: "MCP", skill: "Skill", question: "Ask",
+  websearch: "Search", subagent: "Task", task: "Task", execute: "MCP", skill: "Skill", question: "Ask",
 };
 
 /** 道具の入力を 1 行にまとめる（コマンド・ファイル・検索語）。 */
@@ -108,13 +234,13 @@ export function toolSummary(tool: OpenCodeTool): string {
 
 const ACTION_LABEL: Record<string, string> = {
   shell: "コマンドを実行", edit: "ファイルを編集", write: "ファイルを書き込み", webfetch: "Web から取得",
-  execute: "ControlDeck の道具を使用", external_directory: "プロジェクト外のフォルダを使用",
+  execute: "AONEXIS の道具を使用", external_directory: "プロジェクト外のフォルダを使用",
 };
 
 /** 許可の問い合わせの見出し（Claude Code 風の問いかけ）。 */
 const ACTION_QUESTION: Record<string, string> = {
   shell: "Bash を実行しますか？", edit: "Edit でファイルを編集しますか？", write: "Write でファイルを書き込みますか？",
-  webfetch: "Fetch で Web から取得しますか？", execute: "MCP で ControlDeck の道具を使いますか？",
+  webfetch: "Fetch で Web から取得しますか？", execute: "MCP で AONEXIS の道具を使いますか？",
   external_directory: "プロジェクト外のフォルダを使いますか？",
 };
 
@@ -127,7 +253,8 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
   const running = tool.status === "running";
   const failed = tool.status === "failed";
   const output = (tool.output ?? "").trim();
-  const preview = output ? output.split("\n")[0] : running ? "実行中…" : "";
+  // 子エージェントの行は、下の名札に状態の言葉（動作中）が出るので「実行中…」を重ねない
+  const preview = output ? output.split("\n")[0] : running && !isSubagent(tool) ? "実行中…" : "";
   const more = output ? output.split("\n").length - 1 : 0;
   return (
     <div className="min-w-0">
@@ -138,6 +265,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
             <span role="img" aria-label={running ? "実行中" : failed ? "失敗" : "完了"}
               className={`h-2 w-2 rounded-full ${running ? "animate-pulse bg-accent-500 shadow-[0_0_0_3px] shadow-accent-500/25" : failed ? "bg-red-500" : "bg-emerald-500"}`} />
           </span>
+          <WorkOpIcon tool={tool.name} />
           <span className={`min-w-0 flex-1 ${open ? "whitespace-pre-wrap break-all" : "flex"}`}>
             <span className="shrink-0 font-bold text-zinc-900 dark:text-zinc-50">{TOOL_LABEL[tool.name] ?? tool.name}</span>
             {summary && (open ? (
@@ -152,7 +280,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
           </span>
         </span>
         {!open && preview && (
-          <span className="flex w-full min-w-0 gap-2 pl-4 text-[11px] text-zinc-600 dark:text-zinc-400">
+          <span className="flex w-full min-w-0 gap-2 pl-[2.375rem] text-[11px] text-zinc-600 dark:text-zinc-400">
             <span aria-hidden className="shrink-0">⎿</span>
             <span className={`min-w-0 truncate ${failed ? "text-red-500/90 dark:text-red-400/90" : ""}`}>{preview}</span>
             {more > 0 && <span className="shrink-0 text-zinc-500 dark:text-zinc-500">+{more} 行</span>}
@@ -160,6 +288,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
         )}
       </button>
       {isSubagent(tool) && <SubagentInfo tool={tool} />}
+      {isSubagent(tool) && <SubagentChild tool={tool} />}
       {open && (
         <div className="pb-2.5 pl-7 pr-3 font-mono text-[11px] leading-snug">
           {tool.started_at && (

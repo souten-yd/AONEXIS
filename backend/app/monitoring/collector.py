@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -15,6 +16,7 @@ import psutil
 from app.config import get_config
 from app.monitoring.cpu_fan import read_cpu_fan
 from app.monitoring.gpu import BaseProvider, detect_provider
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.monitoring")
 METRIC_FIELDS = (
@@ -31,27 +33,11 @@ def net_memory(mem) -> dict[str, Any]:
     ほぼ使い切っていても 15% と出ていた。ここでは、プログラムが確保した分に、プログラムが映して使っている
     ファイル（Mapped）を足し、誰も使っていない（映されていない）キャッシュだけを除く。
     """
-    try:
-        info: dict[str, int] = {}
-        with open("/proc/meminfo", encoding="ascii") as stream:
-            for line in stream:
-                key, _, rest = line.partition(":")
-                info[key] = int(rest.split()[0]) * 1024
-        usable = info["MemTotal"]
-        # 搭載量: Linux が使える量（91.8GiB）を 8GiB 単位へ切り上げる（96GiB）。差（内蔵 GPU の映像用・BIOS・
-        # カーネルが起動前に取る約 4GiB）は常に使っている分として数える（利用者の依頼 2026-11-17）
-        step = 8 * 2**30 if usable > 24 * 2**30 else 2 * 2**30
-        installed = -(-usable // step) * step
-        reserved = installed - usable
-        idle_cache = max(0, info.get("Cached", 0) - info.get("Mapped", 0) - info.get("Shmem", 0))
-        used = max(0, usable - info.get("MemFree", 0) - info.get("Buffers", 0)
-                   - info.get("SReclaimable", 0) - idle_cache) + reserved
-        return {"total": installed, "used": used, "percent": round(used / installed * 100, 1),
-                "used_by_programs": mem.used, "mapped_files": info.get("Mapped", 0), "idle_cache": idle_cache,
-                "reserved": reserved}
-    except (OSError, KeyError, ValueError):
-        return {"total": mem.total, "used": mem.used, "percent": mem.percent, "used_by_programs": mem.used,
-                "mapped_files": None, "idle_cache": None, "reserved": 0}
+    detail = host.memory_breakdown()
+    if detail:
+        return {**detail, "used_by_programs": mem.used}
+    return {"total": mem.total, "used": mem.used, "percent": mem.percent, "used_by_programs": mem.used,
+            "mapped_files": None, "idle_cache": None, "reserved": 0}
 
 
 class MetricsCollector:
@@ -80,7 +66,6 @@ class MetricsCollector:
         cpu_percent = psutil.cpu_percent(interval=None)
         per_cpu = psutil.cpu_percent(interval=None, percpu=True)
         load1, load5, load15 = psutil.getloadavg()
-        freq = psutil.cpu_freq()
         mem = psutil.virtual_memory()
         swap = psutil.swap_memory()
 
@@ -126,7 +111,7 @@ class MetricsCollector:
                 "percent": cpu_percent,
                 "per_cpu": per_cpu,
                 "load": [load1, load5, load15],
-                "freq_mhz": freq.current if freq else None,
+                "freq_mhz": host.cpu_mhz(),
                 "temperature_c": cpu_temp,
                 "fan_rpm": cpu_fan_rpm,
                 "fan_percent": cpu_fan_percent,
@@ -213,8 +198,18 @@ class MetricsCollector:
     # ---- 定期タスク ----
 
     async def run(self) -> None:
+        # psutil の CPU 使用率は「同じ thread の前回」との差なので、毎回同じ thread で取る（thread が変わると 0.0 になる）
+        thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics")
+        try:
+            await self._run(thread)
+        finally:
+            await asyncio.to_thread(thread.shutdown)      # 途中の収集を待つ（待たないと、本体を閉じた後も動く）
+
+    async def _run(self, thread: ThreadPoolExecutor) -> None:
         self.gpu = await asyncio.to_thread(detect_provider)
-        psutil.cpu_percent(interval=None)  # 初回サンプル
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(thread, psutil.cpu_percent, None)  # 初回サンプル
+        await loop.run_in_executor(thread, lambda: psutil.cpu_percent(None, percpu=True))
         from app.diagnostics import load as load_history
 
         load_history.recorder.enabled = bool(get_config().monitoring.load_history)
@@ -222,7 +217,7 @@ class MetricsCollector:
         last_minute_flush = last_load_flush = time.monotonic()
         while True:
             try:
-                snapshot = await asyncio.to_thread(self._collect_once)
+                snapshot = await loop.run_in_executor(thread, self._collect_once)
                 self.latest = snapshot
                 self.history.append(snapshot)
                 self._minute_bucket.append(snapshot)

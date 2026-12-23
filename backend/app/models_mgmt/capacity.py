@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 
+from app.platforms import host
+
 
 async def snapshot() -> dict:
     """稼働中エンドポイントの利用状況をまとめて返す（ダッシュボード表示用）。
@@ -60,6 +62,10 @@ async def snapshot() -> dict:
         # エンジンが自分で測った速さがあればそれを使う（Strata / Maya-S）。無い分は ControlDeck の中継の計測。
         busy_now = min(max(1, int(item.get("n_parallel") or 1)), stats["busy"])
         if own["live"] > 0 and busy_now > 0:
+            # 非ストリームでも、エンジンが生成中なら最初の応答まで prefill 扱いにしない。
+            if stats["phase"] == "prefill":
+                stats["phase"] = "generate"
+                stats["prefilling"] = min(stats["prefilling"], busy_now - 1)
             stats["tokens_per_second"] = own["live"] * max(1, busy_now - stats["prefilling"])
             stats["tokens_per_second_single"] = own["live"]
         elif own["decode"] > 0 and busy_now == 0:
@@ -82,6 +88,11 @@ async def snapshot() -> dict:
             # 実行中（無ければ直前）の 1 本の「プロンプト + 生成」。KV の使用量ではない。
             "ctx_active": ctx_active,
         })
+    local_endpoints = list(endpoints)
+    from app.models_mgmt import splash
+
+    if (splash_row := await splash.endpoint()) is not None:
+        endpoints.append(splash_row)
     # 動いているモデルが無いとき、Home に出す「最後に見えていたローカル LLM」（アンロード中の表示）。
     from app.models_mgmt import llm_last_seen
     last_local = await asyncio.to_thread(llm_last_seen.update, endpoints)
@@ -94,9 +105,10 @@ async def snapshot() -> dict:
     node_rows: list[dict] = []
     if remote:
         node_rows = [nodes.local_capacity_row({
-            "models": [str(e["running_alias"]) for e in endpoints],
-            "slots_total": sum(int(e.get("slots") or 1) for e in endpoints) or 1,
-            "slots_busy": sum(int(e.get("busy") or 0) for e in endpoints)}), *remote]
+            # Splash はノードの行（remote）で数えるので、ここには入れない
+            "models": [str(e["running_alias"]) for e in local_endpoints],
+            "slots_total": sum(int(e.get("slots") or 1) for e in local_endpoints) or 1,
+            "slots_busy": sum(int(e.get("busy") or 0) for e in local_endpoints)}), *remote]
     return {"endpoints": endpoints, "failed": failed, "power": accumulator.llm_snapshot(),
             "last_local": last_local, "nodes": node_rows}
 
@@ -159,7 +171,7 @@ def node_slots(extra: list[dict] | None = None) -> list[dict]:
         models.append(alias)
         total = max(total, parallel_slots.slots_of(item))
         busy += int(running.get(alias, 0) or 0)
-    local = {"node_id": LOCAL_NODE_ID, "trust": "local", "kind": "linux", "models": models,
+    local = {"node_id": LOCAL_NODE_ID, "trust": "local", "kind": host.node_kind, "models": models,
              "slots_total": max(1, total), "slots_busy": min(busy, max(1, total)), "latency_ms": 0, "healthy": True}
     return [local, *[_clean_node(n) for n in extra or []]]
 

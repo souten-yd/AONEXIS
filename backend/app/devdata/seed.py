@@ -131,7 +131,7 @@ NOTES = [
 ]
 
 NEWS = [
-    ("release", "見本リリース", "ControlDeck 見本版 9.9.9 を公開（架空）", "https://news.example.invalid/demo/release-1", "開発用の架空の記事です。"),
+    ("release", "見本リリース", "AONEXIS 見本版 9.9.9 を公開（架空）", "https://news.example.invalid/demo/release-1", "開発用の架空の記事です。"),
     ("news", "見本ニュース", "架空の省エネ電源が展示会で話題に", "https://news.example.invalid/demo/news-1", "開発用の架空の記事です。電力変換の話題。"),
     ("news", "見本ニュース", "架空の電池メーカーが劣化診断の新手法を発表", "https://news.example.invalid/demo/news-2", "開発用の架空の記事です。蓄電池の話題。"),
     ("model", "見本モデル", "架空の小型言語モデルが公開される", "https://news.example.invalid/demo/model-1", "開発用の架空の記事です。"),
@@ -244,6 +244,7 @@ def seed_conversations(user_id: int) -> int:
     """アシスタントの会話の見本。ふつうの会話と、守る資料を読んで鍵（秘密）になった会話。user_id の持ち物として入れる。"""
     from app.database import SessionLocal
     from app.knowledge import protection
+    from app.knowledge import access_gate
     from app.models import ChatMessage, Conversation
 
     now = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
@@ -265,7 +266,7 @@ def seed_conversations(user_id: int) -> int:
                                 confidential_at=now if locked else None))
             db.flush()
             for n, (role, content) in enumerate(messages):
-                meta = {"auto_confidential": protection.AUTO_LOCK_NOTICE} if locked and role == "assistant" else {}
+                meta = {"auto_confidential": access_gate.AUTO_LOCK_NOTICE} if locked and role == "assistant" else {}
                 db.add(ChatMessage(id=_conv_id(f"{cid}:{n}"), conversation_id=cid, role=role, content=content,
                                    status="completed", model="demo-model" if role == "assistant" else "",
                                    meta_json=json.dumps(meta, ensure_ascii=False),

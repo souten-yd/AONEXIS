@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.diagnostics import store
+from app.platforms import host
 
 
 def _check(name: str, fn) -> dict:
@@ -58,12 +59,9 @@ def _event_loop():
 
 
 def _failed_units():
-    try:
-        out = subprocess.run(["systemctl", "--user", "--failed", "--no-legend", "--plain"],
-                             capture_output=True, text=True, timeout=10, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired):
+    units = host.failed_services()
+    if units is None:
         return "warn", "systemctl を実行できません"
-    units = [line.split()[0] for line in out.splitlines() if line.strip()]
     return (not units) or "warn", ("失敗した unit なし" if not units else "失敗: " + ", ".join(units[:8]))
 
 
@@ -104,7 +102,7 @@ def _frontend():
 
 
 def _tools():
-    missing = [tool for tool in ("tmux", "podman", "journalctl", "git", "pdftoppm") if not shutil.which(tool)]
+    missing = [tool for tool in host.needed_tools if not shutil.which(tool)]
     return (not missing) or "warn", "そろっています" if not missing else "見つからない: " + ", ".join(missing)
 
 
@@ -534,6 +532,25 @@ def _strata_provenance():
     return True, f"有効な {len(rows)} 件のうち、証明を取れない登録はありません"
 
 
+def _gpu_admission():
+    """GPU の受け入れが永久に通らない形（見積りが総量を超える・CPU だけのモデルの予約が GPU を塞ぐ・残った lease）になっていないか。"""
+    from app.models_mgmt import resource_provider
+
+    r = resource_provider.admission_report()
+    bad = []
+    if r["never_fits"]:
+        bad.append("下限が GPU の総量を超える: " + "、".join(r["never_fits"]))
+    if r["blocked"]:
+        bad.append("GPU を使わないモデルの予約で載せられない: " + "、".join(r["blocked"]))
+    if r["cpu_reserved"]:
+        bad.append("GPU を使わないのに予約がある: " + "、".join(r["cpu_reserved"]))
+    if r["stale_lease"]:
+        bad.append("載っていないモデルの lease が残っている: " + "、".join(r["stale_lease"]))
+    if bad:
+        return "warn", "。".join(bad) + "（「モデルの載せ替えに失敗」が続くときの原因。docs/ISSUES.md 2026-12-19）"
+    return True, f"登録のモデル {r['checked']} 件の受け入れの下限は、いずれも GPU の総量に収まります"
+
+
 def _guard_redactions():
     """守る資料の関所が、クラウド行きの要求の一部を伏せて送った件数（起動以降・メモリだけ。本文は持たない）。
     連続一致が短い当たり（一般句の集まり）は断らず伏せる。件数が多いときは索引の公開の差し引きを見直す材料。"""
@@ -593,6 +610,40 @@ def _github_rate():
     return True, "GitHub の問い合わせの上限は余裕があります" + (f"（{'・'.join(notes)}）" if notes else "（まだ記録なし）")
 
 
+def _inference_nodes():
+    """推論ノード（ゲーム用 PC などの代理）の異常: 最近の異常の出来事（再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・
+    電源の操作を断られた）と、証明書が違う・鍵が違う（2026-12-19 利用者「異常状態を上位サーバーへ通知する」）。記録を読むだけ（代理へ問い合わせない）。"""
+    from app.models_mgmt import node_ops, nodes
+
+    rows = [n for n in nodes.list_nodes() if n.get("enabled", True) and not n.get("provider")]
+    if not rows:
+        return True, "登録した推論ノードなし"
+    problems = []
+    for n in rows:
+        v = nodes.view(n)
+        alerts = node_ops.recent_alerts(n["id"])
+        if alerts:
+            problems.append(f"{v['name']}: {alerts[-1]['text']}（24 時間で {len(alerts)} 件）")
+        elif v["last_error"] in ("証明書が違う", "鍵が受け付けられません"):
+            problems.append(f"{v['name']}: {v['last_error']}")
+    if problems:
+        return "warn", "要対応: " + "、".join(problems[:3]) + "。詳細は ./deck.sh node <名前> diag"
+    return True, f"推論ノード {len(rows)} 台に異常の記録なし"
+
+
+def _orphan_generating():
+    """Job が無いのに generating のまま残った AI アシスタントの発言（2026-12-20 本番: 画面が生成中のまま・次の送信が断られた）。
+    見張り（chat_resume.orphan_watch_loop）が 60 秒おきに締めるので、残っていれば見張りが動いていない。"""
+    from app.database import SessionLocal
+    from app.workflows import chat_persist
+
+    with SessionLocal() as db:
+        ids = chat_persist.orphan_candidates(db)
+    if not ids:
+        return True, "孤立した生成中の発言なし"
+    return "warn", f"Job が無いまま生成中の発言が {len(ids)} 件（見張りが 1〜2 分で締めます）: {', '.join(ids[:3])}"
+
+
 CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
@@ -601,10 +652,11 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("道具の呼び出しの文字", _chat_tool_text),
           ("OpenCode のアクションリスト", _opencode_todos),
           ("OpenCode の裏のエージェント", _opencode_background),
+          ("孤立した生成中の発言", _orphan_generating),
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
 
 
 _latest: dict | None = None

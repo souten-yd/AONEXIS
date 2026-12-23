@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import subprocess
 
 from fastapi import (
     APIRouter, Depends, File, HTTPException, Query, Request, UploadFile,
@@ -12,6 +13,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.platforms import host
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User
@@ -38,7 +40,7 @@ MAX_PRESENTATION_BYTES = 64 * 1024
 
 @router.get("")
 def list_terminals(user: User = Depends(require_permission("terminal.use"))):
-    return {"tmux": tmux_available(), "sessions": manager.list_sessions()}
+    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"), "sessions": manager.list_sessions()}
 
 
 class TerminalCreateBody(BaseModel):
@@ -214,6 +216,19 @@ async def terminal_ws(
         await websocket.close(code=4500)
         return
 
+    # accept・履歴の再取得・初回送信の失敗やキャンセルも含め、購読を一度だけ返す。
+    try:
+        await _serve_terminal(websocket, stream, output_queue, created, connection_generation, attach_mode, last_sequence)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        streams.release(stream, output_queue)
+
+
+async def _serve_terminal(
+    websocket: WebSocket, stream: TerminalClientStream, output_queue: asyncio.Queue[JournalEntry | None],
+    created: bool, connection_generation: int, attach_mode: str, last_sequence: int,
+) -> None:
     conn = stream.connection
 
     await websocket.accept()
@@ -263,7 +278,7 @@ async def terminal_ws(
                 history = await asyncio.to_thread(conn.history_state)
                 history_info = {"historyTotal": history["total"], "historyPosition": history["position"]}
             except OSError:
-                logger.warning("terminal history position unavailable for %s", session_id)
+                logger.warning("terminal history position unavailable for %s", stream.session_id)
         await send_control({
             "type": "history_end",
             "connectionGeneration": connection_generation,
@@ -299,8 +314,22 @@ async def terminal_ws(
                 "oldestSequence": stream.journal.oldest_sequence,
                 "latestSequence": stream.journal.latest_sequence,
             })
-            replay = conn.capture_replay()
-            skip_through = await send_snapshot(replay, stream.journal.latest_sequence, False)
+            baseline = stream.journal.latest_sequence
+            try:
+                if getattr(conn, "tmux_target", None):
+                    replay = await asyncio.to_thread(conn.capture_replay)
+                    # 取得中にも出力が来たら一度だけ撮り直して、同じ出力の二重描画を抑える。
+                    if stream.journal.latest_sequence != baseline:
+                        baseline = stream.journal.latest_sequence
+                        replay = await asyncio.to_thread(conn.capture_replay)
+                else:
+                    # プロセス内 PTY は同じ loop が更新するバッファをそのままコピーする。
+                    replay = conn.capture_replay()
+            except (OSError, subprocess.TimeoutExpired):
+                logger.warning("terminal snapshot unavailable for %s", stream.session_id)
+                await websocket.close(code=4500)
+                return
+            skip_through = await send_snapshot(replay, baseline, False)
     else:
         if attach_mode == "resume":
             await send_control({
@@ -577,9 +606,6 @@ async def terminal_ws(
                 except (json.JSONDecodeError, KeyError, TypeError, ValueError):
                     await websocket.close(code=4400, reason="malformed terminal control")
                     break
-    except WebSocketDisconnect:
-        pass
     finally:
         output_task.cancel()
         heartbeat_task.cancel()
-        streams.release(stream, output_queue)

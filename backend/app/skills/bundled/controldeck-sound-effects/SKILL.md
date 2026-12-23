@@ -1,9 +1,9 @@
 ---
 name: controldeck-sound-effects
-description: Use when creating sound effects or ambience with ControlDeck — impacts, footsteps, weapons, UI clicks, explosions, room tone, weather beds, loops. Triggers on "効果音", "SE", "環境音", "アンビエンス", "sound effect", "ambience", sonic.generate. Decide source, material, space and length BEFORE calling the tool.
+description: Use when creating sound effects or ambience with AONEXIS — impacts, footsteps, weapons, UI clicks, explosions, room tone, weather beds, loops. Triggers on "効果音", "SE", "環境音", "アンビエンス", "sound effect", "ambience", sonic.generate. Decide source, material, space and length BEFORE calling the tool.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
 ---
 

@@ -1,4 +1,10 @@
-"""Fernet's public API must preserve existing ControlDeck digest and token formats."""
+"""秘密値の暗号化と固定の印は、Fernet の公開の口だけで作り、今までの値を変えない。
+
+目的: cryptography を新しくしても、保存済みの暗号文・通知の登録・プレビューの印がそのまま使える。
+根拠: cryptography 51 で Fernet の中の値（_signing_key）が無くなり、それを読んでいた keyed_digest が例外になる。
+対象: file:backend/app/security/crypto.py
+評価: 50.0.0 で作った印と暗号文を固定値で照合し、公開の口だけの Fernet でも同じ値になる。壊れた鍵では作らない。
+"""
 import base64
 import importlib.util
 

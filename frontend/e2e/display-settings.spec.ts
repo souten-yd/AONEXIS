@@ -1,5 +1,5 @@
 /**
- * 目的: 設定 → 機能と拡張 →「画面表示（RAM の解放）」の見え方を守る。
+ * 目的: 設定 → 機能と拡張 → この PC の動き →「画面表示（RAM の解放）」の見え方を守る。
  * 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／
  * 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。
  * 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。
@@ -37,7 +37,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
         }
         return route.fulfill({ json: state });
       });
-      await page.goto("/settings/features");
+      await page.goto("/settings/machine");
       const card = page.locator("[data-display-settings]");
       await expect(card).toBeVisible();
       await expect(card.locator("[data-display-setup]")).toContainText("sudo ./deck.sh service");

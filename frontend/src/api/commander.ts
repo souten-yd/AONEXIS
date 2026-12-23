@@ -14,7 +14,7 @@ export interface CommanderCli {
   installed: boolean;
   /** アカウントを分けられる CLI か（gemini は false）。 */
   multi_account: boolean;
-  /** "controldeck-opencode" は ControlDeck の OpenCode を OpenCode 画面の API 設定で開く。 */
+  /** "controldeck-opencode" は AONEXIS の OpenCode を OpenCode 画面の API 設定で開く。 */
   connector?: string;
 }
 
@@ -98,13 +98,13 @@ export interface CommanderConsole {
   /** 5 時間・週の上限の使用率（Claude・Codex）。 */
   commander_usage?: CommanderUsage;
   commander_created_by?: string;
-  /** ロック中は ControlDeck の画面から閉じられない（外から消されたら検知して開き直す）。 */
+  /** ロック中は AONEXIS の画面から閉じられない（外から消されたら検知して開き直す）。 */
   commander_locked?: boolean;
 }
 
 export interface UsageWindow { used_percent: number; resets_at: number | null }
 /** 5 時間・週の上限の使用率（アカウントごと）。 */
-export interface CommanderUsage { five_hour: UsageWindow | null; seven_day: UsageWindow | null; updated_at?: number; source?: string }
+export interface CommanderUsage { context?: { used: number; limit: number } | null; five_hour: UsageWindow | null; seven_day: UsageWindow | null; updated_at?: number; source?: string }
 
 export type CommanderState = "working" | "waiting" | "limited" | "error" | "exited";
 
@@ -505,6 +505,8 @@ export interface TeamResult {
   changes: { files: string[]; count: number; added: number; removed: number } | null;
   usage: { input_tokens: number; output_tokens: number; cost_usd: number };
   can_land: boolean; landed: boolean; team_branch: string; base_branch: string;
+  /** 変更ファイルを読めなかった理由・片付けずに残した作業フォルダ（どちらも、あるときだけ） */
+  changes_error?: string; kept?: string[];
 }
 export interface McpLogRow { at: number; tool: string; ok: boolean; seconds: number }
 
@@ -533,6 +535,15 @@ export interface TeamRoom {
   finished_at: number;
   tokens: number;
   cost_usd: number;
+  /** 作った会話（無ければ空）。会話のカードが自分の会話のチームだけを選ぶのに使う。 */
+  conversation_id: string;
+  /** 一番新しい動きの 1 行（進行の行だけ・担い手の報告は入らない）。 */
+  last: string;
+  /** 結果の要約（終わったチーム）。 */
+  summary: string;
+  can_land: boolean;
+  /** 依頼書の下書きの本文（下書きのときだけ。無ければ空）。 */
+  draft: string;
 }
 
 export interface Team {
@@ -564,7 +575,7 @@ export interface Team {
   swarm_task_tokens?: number;
   swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean; provider?: string }[];
     day_tokens: number; spawned: number; reaped: number; active: number; last?: { at: number; text: string } | null } | null;
-  /** ControlDeck の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
+  /** AONEXIS の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
   auto_resume?: boolean;
   /** 送る前に担当の会話をリセットする（既定 true）。 */
   reset_before_dispatch?: boolean;
@@ -584,11 +595,15 @@ export interface Team {
   /** 任命されたチームリーダー。無ければ既定のチームリーダー（leader_effective）。 */
   leader?: Endpoint | null;
   leader_effective?: Endpoint;
+  /** 設定のリーダーが使えず別の CLI に替えたときの理由（無ければ空）。 */
+  leader_notice?: string;
   leader_run?: {
     status: "running" | "done" | "failed" | "blocked" | "stopped"; started_at?: number; endpoint?: string; tasks?: number; reason?: string;
     dropped?: string[]; goal?: string; resumes?: number; n?: number;
     finish?: { summary: string; outcome: "done" | "blocked"; at?: number } | null;
     model_label?: string;
+    /** 設定のリーダー（OpenCode）を替えて動かした理由 */
+    notice?: string;
   };
   created_by?: string;
   /** T3c */
@@ -606,6 +621,8 @@ export interface Team {
   /** 作った会話（CT1）。会話の画面のカードと、チームの画面の「会話を開く」に使う。 */
   origin?: { conversation_id?: string };
   autonomy?: "high" | "ask";
+  /** OpenCode の担い手の箱の関所（このチームだけ）。default = 全体の設定に従う */
+  opencode_egress?: "default" | "on" | "off";
   web_research?: boolean;
   git_init?: boolean;
 }
@@ -632,8 +649,17 @@ export async function fetchTeamsSummary(): Promise<Team[]> {
   return (await api<{ teams: Team[] }>("/commander/teams?summary=true")).teams;
 }
 /** ナビの印: 人を待っているチームの数（軽い口。tmux を見ない）。 */
-export async function fetchTeamsAttention(): Promise<{ teams: number; items: { team_id: string; name: string; kind: string; count: number }[] }> {
+export interface TeamsAttention { teams: number; items: { team_id: string; name: string; kind: string; count: number; conversation_id?: string }[] }
+export async function fetchTeamsAttention(): Promise<TeamsAttention> {
   return api("/commander/teams/attention");
+}
+/** 止まった・直したい仕事を、指示つきでもう一度やらせる（AI アシスタントの nexarch_team_task redo と同じ処理）。 */
+export async function redoTask(id: string, task: number, note: string): Promise<void> {
+  await api(`${taskUrl(id, task)}/redo`, { method: "POST", json: { note } });
+}
+/** 仕事を取り下げる（nexarch_team_task drop と同じ処理）。 */
+export async function dropTask(id: string, task: number, reason = ""): Promise<void> {
+  await api(`${taskUrl(id, task)}/drop`, { method: "POST", json: { reason } });
 }
 export async function createTeam(name: string): Promise<Team> {
   return api<Team>("/commander/teams", { method: "POST", json: { name } });
@@ -686,7 +712,7 @@ export async function updateTeam(
   fields: {
     name?: string; brief?: string; reset_before_dispatch?: boolean; on_limit?: OnLimit; fallback?: string[];
     max_parallel?: number; local_parallel?: number; auto_run?: boolean;
-    autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
+    autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean; opencode_egress?: "default" | "on" | "off";
     local_only?: boolean; auto_resume?: boolean;
     data_class?: string; runpod?: Partial<TeamRunpodConfig>;
     swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;
@@ -703,9 +729,12 @@ export async function setTeamNotify(id: string, notify: boolean): Promise<Team> 
 export async function closeTeam(id: string, summary = ""): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/close`, { method: "POST", json: { summary } });
 }
-export async function deleteTeam(id: string): Promise<void> {
-  await api(teamUrl(id), { method: "DELETE" });
+/** 消す。戻るのは、失う物があるため消さずに残した作業フォルダ・ブランチと、その理由。 */
+export async function deleteTeam(id: string): Promise<string[]> {
+  return (await api<{ kept?: string[] }>(teamUrl(id), { method: "DELETE" })).kept ?? [];
 }
+/** 残した物の知らせ（無ければ done のまま）。 */
+export const keptText = (done: string, kept: string[]) => kept.length ? `${done}。次の物は残しました: ${kept.join(" / ")}` : done;
 export async function setTeamMembers(id: string, members: TeamMember[]): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/members`, { method: "PUT", json: { members } });
 }

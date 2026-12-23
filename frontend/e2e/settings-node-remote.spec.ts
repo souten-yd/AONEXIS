@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test";
+import { establishSession, hasSession } from "./support/session";
+import { presetExpert } from "./support/expert";
+
+/** 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。
+ *        (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送
+ *        (d) エキスパートで診断の要約 (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。
+ *  評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。
+ *  対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx
+ *  根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
+const power = { wake: "wol", mac_address: "aa:bb:cc:dd:ee:ff", broadcast: "", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: true, idle_suspend_min: 20 };
+const base = { kind: "linux", trust: "home_lan", effective_trust: "home_lan", trust_reason: "", base_url: "https://pc.tailnet:8765/api/v1/llm/v1", has_key: true, secure_transport: true,
+  slots: 0, slots_total: 2, slots_busy: 0, on_demand: true, enabled: true, latency_ms: 12, models: ["m"], power };
+const state = {
+  local: { ...base, id: "local", name: "この機械", status: "up" },
+  nodes: [
+    { ...base, id: "game", name: "ゲーム用 PC", status: "up", remote: { paired: true, reason: "", agent: true, agent_version: "0.5.1", alerts: 1 } },
+    { ...base, id: "plain", name: "未ペアの機械", status: "up", remote: { paired: false, reason: "ペアしていません", agent: true, agent_version: "0.1.0", alerts: 0 } },
+  ],
+  settings: { chat_main_node: "" }, decisions: [],
+};
+const diag = { diag: { version: "0.5.1", current: "0.5.1", lkg: "0.5.0", bad_versions: ["0.4.9"], restarts: { starts_24h: 3, crashes_24h: 1 },
+  child: { state: "running", loaded: ["chat-a"] }, gpu: { vendor: "amd", busy_percent: 10, vram_used_mb: 2048, vram_total_mb: 32768, temp_c: 55 },
+  disk: [{ path: "/", free_gb: 200, total_gb: 500 }], memory: { available_mb: 8192, total_mb: 32768, core_rss_kb: 51200 },
+  clock: { time: 1797660000, ntp_synced: true }, gaming: true, reason: "gaming", game: { app_id: "1245620", name: "ELDEN RING", source: "reaper" }, warnings: ["ディスクが少なめ"], errors: { recent: [] } }, alerts: [{ at: "x", kind: "k", text: "再起動が続いています" }] };
+
+for (const width of [1280, 320]) {
+  test.describe(`推論の機械の代理の操作（${width}px）`, () => {
+    test.beforeEach(async ({ page, context }) => {
+      test.skip(!hasSession(), "ログイン情報がありません");
+      await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+      await establishSession(page, context);
+      await page.route("**/api/v1/inference-nodes", (r) => (r.request().method() === "GET" ? r.fulfill({ json: state }) : r.fallback()));
+      await page.route("**/api/v1/inference-nodes/game/agent/diag", (r) => r.fulfill({ json: diag }));
+      await page.route("**/api/v1/inference-nodes/game/agent/logs**", (r) => r.fulfill({ json: { source: "agent", lines: ["line-1"] } }));
+      await page.route("**/api/v1/inference-nodes/game/agent/models", (r) => r.fulfill({ json: { models: [], disk: { free_gb: 1, total_gb: 2 } } }));
+    });
+
+    test("印・電源メニュー・強行・未ペア", async ({ page }) => {
+      await presetExpert(page, false);
+      const posts: Record<string, unknown>[] = [];
+      let first = true;
+      await page.route("**/api/v1/inference-nodes/game/power", async (r) => {
+        posts.push(r.request().postDataJSON());
+        if (first) { first = false; await r.fulfill({ status: 409, headers: { "X-Node-Op-Code": "gaming" }, json: { detail: "ゲーム中です" } }); }
+        else await r.fulfill({ status: 202, json: { accepted: true } });
+      });
+      await page.goto("/settings/nodes");
+      const row = page.getByTestId("node-game");
+      await expect(row.getByText("代理 0.5.1")).toBeVisible();                 // (a)
+      await expect(row.getByText("要対応 1")).toBeVisible();
+      await expect(row.getByText("使える")).toBeVisible();
+      await expect(page.getByTestId("remote-expert-game")).toHaveCount(0);    // 診断はエキスパートの中
+      const plain = page.getByTestId("node-plain");                           // (e)
+      await expect(plain.getByRole("button", { name: /その他の操作/ })).toHaveCount(0);
+      await expect(plain.getByText("代理 0.1.0")).toHaveCount(0);
+      await row.getByRole("button", { name: /その他の操作/ }).click();        // (b)
+      await page.getByRole("menuitem", { name: "再起動" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "再起動する" }).click();
+      await expect(page.getByRole("alertdialog", { name: "ゲーム中です。強行しますか" })).toBeVisible();   // (c)
+      await page.getByRole("alertdialog").getByRole("button", { name: "強行する" }).click();
+      await expect.poll(() => posts.length).toBe(2);
+      expect(posts[0]).toMatchObject({ action: "reboot" });
+      expect(posts[1]).toMatchObject({ action: "reboot", force: true });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+
+    test("エキスパートで診断の要約・未ペアは理由", async ({ page }) => {
+      await presetExpert(page, true);
+      await page.goto("/settings/nodes");
+      await expect(page.getByTestId("remote-unpaired-plain")).toContainText("ペアしていません");   // (e)
+      await page.getByTestId("remote-expert-game").getByRole("button", { name: /診断/ }).click();   // (d)
+      const d = page.getByTestId("diag-game");
+      await expect(d).toContainText("0.5.0");
+      await expect(d).toContainText("0.4.9");
+      await expect(d).toContainText("再起動 3 回・異常終了 1 回");
+      await expect(d).toContainText("ディスクが少なめ");
+      await expect(d).toContainText("ELDEN RING");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  });
+}

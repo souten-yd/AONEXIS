@@ -64,10 +64,11 @@ def _model_row(item: dict) -> dict:
 
 
 def models_section() -> list[dict]:
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, weights
 
     try:
-        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias")]
+        # 重みのファイルが無い登録は、他の機械へ「使えるモデル」として知らせない
+        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
     except Exception:  # noqa: BLE001 - 設定の破損で口を落とさない
         logger.warning("モデルの一覧が読めません", exc_info=True)
         return []
@@ -96,7 +97,7 @@ def build(usage: dict | None = None) -> dict:
         "schema": SCHEMA,
         "node": {"id": socket.gethostname(), "name": socket.gethostname(), "kind": "controldeck", "os": f"{platform.system().lower()} {platform.release()}".strip(),
                  "version": _app_version(), "roles": sorted(set(kinds) | {"chat"})},
-        "busy": False, "reason": None,        # フルの ControlDeck は代理のように使わせない状態（ゲーム中など）を持たない
+        "busy": False, "reason": None,        # フルの AONEXIS は代理のように使わせない状態（ゲーム中など）を持たない
         "gpu": gpu_section(),
         "server": {"state": "running", "loaded": loaded, "available": sorted(m["id"] for m in models), "slots": slots_section(models)},
         "models": models,

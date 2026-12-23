@@ -87,7 +87,8 @@ def ready() -> bool:
 async def install(job) -> None:
     """専用の venv・公式のコード・モデルを取る（画面の「導入」ボタンのときだけ）。取得先は HF と GitHub の固定ホスト。"""
     base = root()
-    await asr.build_sherpa_venv(job, VENV, PACKAGES, None, base)
+    # 依存も含む全部を版とハッシュで固定した lock（speech/venv_locks.py の haas15）で、--require-hashes・wheel だけ・依存の自動解決なし
+    await asr.build_sherpa_venv(job, VENV, PACKAGES, None, base, only_binary=True, lock="haas15")
     code_base = f"https://raw.githubusercontent.com/{CODE_REPO}/{CODE_COMMIT}"
     await asr._fetch_files(job, "公式のコードを取得中", code_base, HAAS15_CODE, code_dir(), base)
     await asr._fetch_files(job, "Haas-ja v1.5 のモデルを取得中", f"https://huggingface.co/{REPO}/resolve/{REVISION}/{MODEL_DIR}",

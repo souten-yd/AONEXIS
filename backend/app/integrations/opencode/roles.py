@@ -6,11 +6,11 @@
 1 つしか動かせないが、ゲートウェイが要求を順番に受けて載せ替える（生成中の要求は最後まで返し、割り込んだ要求は
 待ってから載せ替える。2026-11-22 Opus の実測）。同じ段に別のローカルがあれば、載せ替えで遅くなる旨を知らせるだけ。
 
-役割（7）と段（4）:
+役割（4）と段（3）:
   段 1 計画      plan
-  段 2 作る      build / research / quick_check   （調査・簡易検証は、作るモデルの子エージェントが並んで動きうる）
+  段 2 作る      build
   段 3 確かめる  final_check / evaluate           （最終検証と評価は並んで動きうる）
-  段 4 行き詰まったとき  advise                     （Auto Advisor の相談先。常に動くわけではないので段の検査の外）
+調査・簡易検証・相談（Auto Advisor）の役割は、本番で使われていなかったため 2026-12-20 に廃止（設定に値が残っていても読み飛ばす）。
 段をまたぐ載せ替えは許す（順番に動くため。ロードはゲートウェイが呼ばれたときに行う）。
 
 決まり:
@@ -23,17 +23,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping
 
-ROLES = ("plan", "build", "research", "quick_check", "final_check", "evaluate", "advise")
-STAGE_OF = {"plan": 1, "build": 2, "research": 2, "quick_check": 2, "final_check": 3, "evaluate": 3, "advise": 4}
-STAGE_NAMES = {1: "① 計画", 2: "② 作る", 3: "③ 確かめる", 4: "④ 行き詰まったとき"}
-ROLE_LABELS = {
-    "plan": "計画", "build": "開発", "research": "調査", "quick_check": "簡易検証",
-    "final_check": "最終検証", "evaluate": "評価", "advise": "相談",
-}
+ROLES = ("plan", "build", "final_check", "evaluate")
+STAGE_OF = {"plan": 1, "build": 2, "final_check": 3, "evaluate": 3}
+STAGE_NAMES = {1: "① 計画", 2: "② 作る", 3: "③ 確かめる"}
+ROLE_LABELS = {"plan": "計画", "build": "開発", "final_check": "最終検証", "evaluate": "評価"}
 # 子エージェントの名前（plan・build は OpenCode の組み込みの主エージェント、final_check は reviewer 系）
-SUBAGENT_NAMES = {"research": "researcher", "quick_check": "quick-checker", "evaluate": "evaluator"}
+SUBAGENT_NAMES = {"evaluate": "evaluator"}
 # 既定を持つ側が、同じ段の明示された別のローカルに合わせてよい役割（主の plan・build は黙って変えない）
-_ADOPTABLE = frozenset({"research", "quick_check", "final_check", "evaluate"})
+_ADOPTABLE = frozenset({"final_check", "evaluate"})
 
 LOCAL_SWAP = "同時に動きうる役割に別のローカルのモデルがあります。並んで動くときは順番に載せ替えるので、待ち時間が増えます"
 SAME_AS_BUILD = "最終検証が開発と同じモデルです。別の目で見られません"
@@ -83,7 +80,7 @@ def resolve(roles: Mapping | None, *, session_model: str, first_external: str = 
             local_only: bool = False, local_model: str = "", strict: bool = False) -> Resolution:
     """役割ごとの実際のモデルを決める。
 
-    既定: 調査・簡易検証は開発と同じ。開発・計画の未設定はセッションのモデル。最終検証・評価は計画と同じ
+    既定: 開発・計画の未設定はセッションのモデル。最終検証・評価は計画と同じ
     （計画が未設定なら first_external＝外部の最初のモデル、それも無ければ開発と同じ）。
     legacy_review は旧設定 review_model（最終検証の指定として読む）。
     strict は互換のために受けるだけ（制限はしない。同じ段の別のローカルは notes で知らせる）。
@@ -100,12 +97,8 @@ def resolve(roles: Mapping | None, *, session_model: str, first_external: str = 
     res.models = {
         "plan": raw["plan"] or session,
         "build": build,
-        "research": raw["research"] or build,
-        "quick_check": raw["quick_check"] or build,
         "final_check": raw["final_check"] or checker,
         "evaluate": raw["evaluate"] or checker,
-        # 相談先（Auto Advisor）。未設定ならセッションと同じモデル（今までの「セッションと同じモデル」）
-        "advise": raw["advise"] or session,
     }
     if local_only:
         fallback = str(local_model or "").strip() or (session if is_local(session) else "auto")

@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from app.models_mgmt import maya_s, runtime_catalog as rc
+from app.models_mgmt import maya_s, model_fit, runtime_catalog as rc
+from app.platforms.linux import LinuxPlatform
 
 FIX = Path(__file__).parent / "fixtures"
 RAM, VRAM = 91.8, 31.9
@@ -64,11 +65,12 @@ def test_maya_row_shape_comes_from_probe(maya):
     assert api["checked"] is None
 
 
-def test_maya_fit_boundary_is_capacity_minus_headroom(maya):
+def test_maya_fit_boundary_is_capacity_minus_headroom(maya, monkeypatch):
     """目的: 「載る」の境界が RAM＋VRAM−8GB（以下が載る・超えると遅い）であること。
 
     根拠: Maya は使うエキスパートを GPU と RAM に置き、足りない分を SSD から読む（超えても動くが遅い）。
     """
+    monkeypatch.setattr(model_fit, "host", LinuxPlatform())       # GPU と RAM が別の機械
     cap = 60.0 + 30.0 - rc.MAYA_HEADROOM_GB
     rows = _entries(maya, [_quant(setup_id="a", memory_gb=cap), _quant(setup_id="b", memory_gb=cap + 1),
                            _quant(setup_id="c", memory_gb=None)])
@@ -175,7 +177,7 @@ def test_strata_hand_table_fit_boundaries(monkeypatch):
 
     monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
-    for ram, vram, expected in ((37.6 * 1.1, 0.0, "fits"), (37.6, 0.0, "tight"), (37.5, 0.0, "no")):
+    for ram, vram, expected in ((35.0 * 1.1, 0.0, "fits"), (35.0, 0.0, "tight"), (34.9, 0.0, "no")):
         monkeypatch.setattr(strata_catalog, "machine_gib", lambda r=ram, v=vram: (r, v))
         row = next(e for e in rc.entries_for("strata") if e.id == "qwen/q2_0")
         assert row.fit == expected, (ram, expected)
@@ -233,18 +235,19 @@ def test_new_rows_carry_source_and_checked_date(monkeypatch):
     monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
     rad = [e for e in rc.entries_for("radiance") if e.id.startswith("radiance-qwen4-35b-a3b-iq") and e.id.endswith("-v4-df2")]
-    assert {e.quantization or e.label.split("（")[0] for e in rad} == {"IQ3R", "IQ4R", "IQ5R", "IQ6R-S"}
-    assert not any("qwen4-35b-a3b-iq8r-v4" in e.id for e in rc.entries_for("radiance"))           # 1 枚に載らないので足さない
-    llama = rc.entries_for("llama")
+    assert len(rad) == 15       # 2026-12-20: IQR-V4 の全 15 段（IQ2R 〜 IQ8R）。IQ8R も目録には載せる
+    assert {e.label.split("（")[0] for e in rad} >= {"IQ3R", "IQ4R", "IQ5R", "IQ6R-S", "IQ8R", "IQ4R-S"}
+    llama = [e for e in rc.entries_for("llama") if not e.uncensored or e.maker == "AtomicChat"]   # 12-19 の OpenUncensored・bartowski の行は除く
     # 12-12 の 3 行（12-19 に K 量子などを足したので、確認日が 12-12 の ISTA の 3 行だけを見る）
     strata = [e for e in rc.entries_for("strata") if e.family == "qwen4-35b-a3b"
               and e.quantization in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")]
     assert len(llama) == 3 and len(strata) == 3
     for entry in [*rad, *llama, *strata]:
         row = entry.api_row("unknown")
-        assert row["checked"] == "2026-12-12" and row["source_url"].startswith("https://huggingface.co/"), entry.id
+        assert row["checked"] == ("2026-12-20" if entry in rad else "2026-12-12") and row["source_url"].startswith("https://huggingface.co/"), entry.id
     assert all(e.files and e.acquire == "hf" for e in llama)
-    assert sorted(e.size_gib for e in rad) == [40.7, 43.5, 47.5, 48.9]
+    sizes = {e.id: e.size_gib for e in rad}
+    assert sizes["radiance-qwen4-35b-a3b-iq6r-s-v4-df2"] == 45.51 and sizes["radiance-qwen4-35b-a3b-iq2r-v4-df2"] == 32.42
 
 
 def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(monkeypatch):

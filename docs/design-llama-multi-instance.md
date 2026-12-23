@@ -34,7 +34,7 @@
 - model detailsへpath、port、base_url、backend、unit、loadedを返す。
 - 共通healthはruntime導入状態とinstanceごとのsystemd/HTTP healthを返す。
 - providerのload/unloadはaliasを必須とし、選択中1件へ暗黙に書き換えない。
-- 旧`/llama/instance`、`/llama/start`、`/llama/stop`はselected_aliasへの互換routeとして維持する。
+- 旧`/llama/instance`、`/llama/start`、`/llama/stop`はselected_aliasへの互換routeとして残していたが、呼び手が無くなったので2026-12-23に消した（`/llama/switch`も同じ。今は`/llama/instances/{alias}/…`だけ）。
 
 ## idle / 共通設定
 

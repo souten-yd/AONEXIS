@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 from app.web_collector import egress, github_api
 
 logger = logging.getLogger(__name__)
@@ -614,9 +615,11 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
         if _port_busy(record["port"]):
             raise MayaError(f"127.0.0.1:{record['port']}が別のサーバーに使用されています")
         launch_config = _apply_vram_margin(record)
+        # MAYA_NO_OPEN: Maya は DISPLAY のある機械で動くと、準備ができたらブラウザでページを開く（maya.py の --open）。
+        # ControlDeck が裏で起動する Maya は画面を持たないので開かせない（2026-12-19 利用者「デスクトップでブラウザが開くのを止めて」）
         _exec(["systemd-run", "--user", "--collect", "--unit",
                _unit(alias).removesuffix(".service"), "--working-directory", str(source()),
-               "bash", str(entrypoint()), "--config", str(launch_config), "--port",
+               "--setenv=MAYA_NO_OPEN=1", "bash", str(entrypoint()), "--config", str(launch_config), "--port",
                str(record["port"]), "--host", "127.0.0.1"], cwd=source(), timeout=45)
     except (MayaError, OSError, ValueError) as exc:
         return False, str(exc)
@@ -786,7 +789,8 @@ def get_instance(alias: str) -> dict:
                 "loaded": _running(), "model_path": get_settings()["model_path"],
                 "ctx_size": get_settings()["context"],
                 "configured": True, "n_parallel": 1, "vision": _vision_configured(),
-                "family": "glm", "tier": "Maya-S", "display_name": display_name(record)}
+                "family": "glm", "tier": "Maya-S", "display_name": display_name(record),
+                "ablate": ablate_state(record["config"], "glm")}
     return {"alias": alias, "runtime": "maya-s", "role": "llm", "model": record["setup_id"],
             "port": int(record["port"]), "base_url": f"http://127.0.0.1:{record['port']}/v1",
             "loaded": _running(alias), "model_path": str(record.get("model_dir") or ""),
@@ -797,7 +801,250 @@ def get_instance(alias: str) -> dict:
             and _ds4_pack_has_vision(_read_config(record["config"])),
             "size_gb": record.get("size_gb"), "display_name": display_name(record),
             "update_available": bool(record.get("update_available")), "update_gb": record.get("update_gb") or 0,
-            "setup_id": record["setup_id"], "folder": str(_row_folder(record) or "")}
+            "setup_id": record["setup_id"], "folder": str(_row_folder(record) or ""),
+            "ablate": ablate_state(record["config"], str(record["family"]), str(record["setup_id"]))}
+
+
+# ---- 拒否の除去（refusal ablation・Maya 1.2.x の `ablate`） ----
+# 方向のファイル（Maya の setup が固定の版で取る）をエンジンが読み込み、要求ごと・モデルの既定ごとに入／切できる。
+# 設定の置き場所は Maya の Models 画面と同じ config の `ablate.default`（再起動なしで効くのはエンジン側。ControlDeck は
+# 要求ごとに入／切を明示して送るので、稼働中でも切り替えがすぐ効く）。対応する系列はエンジンの ABLATE_FAMILIES と同じ。
+_ABLATE_FAMILIES = ("deepseek", "minimax", "glm", "ik2", "qwen4moe", "nemochonk")
+_ABLATE_QWEN4MOE_BACKENDS = ("cpu", "cuda", "hip", "intel", "sycl")
+
+
+def _ablate_key(family: str, setup_id: str = "") -> str | None:
+    # The installed Maya's catalogue supplies the actual repo, filename and pin. Do not substitute a direction
+    # from another checkpoint (1214 vs 1017) or from Inkling Mini for an Inkling Small.
+    if family == "deepseek":
+        return "deepseek-1214" if setup_id.startswith("deepseek-1214-") else "deepseek"
+    if family == "glm":
+        return "glm-dsa" if setup_id.startswith("glm-dsa") else "glm"
+    if family == "ik2" and not setup_id.startswith("inkling-2-mini"):
+        return None
+    return family if family in _ABLATE_FAMILIES else None
+
+
+def _ablate_probe(key: str, candidate: Path | None = None) -> dict:
+    python = source() / ".venv" / "bin" / "python"
+    argv = [str(python), "-I", str(_PROBE), str(source()), "--ablate-direction", key]
+    if candidate is not None:
+        argv.append(str(candidate))
+    try:
+        result = subprocess.run(argv, cwd=source(), env={**os.environ, **_OFFLINE_ENV},
+                                capture_output=True, text=True, timeout=30, check=False, stdin=subprocess.DEVNULL)
+        data = json.loads(result.stdout.strip().splitlines()[-1]) if result.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+        raise MayaError("Maya の方向ファイルの情報を読めません") from exc
+    if not isinstance(data, dict) or not data or data.get("error"):
+        raise MayaError("このモデル用の有効な方向ファイルを Maya で確認できません")
+    return data
+
+
+_ABLATE_MAX_BYTES = 1 << 20
+
+
+def _fetch_ablate_direction(record: dict) -> dict:
+    """Explicit toggle only: fetch one official small control-vector, not weights or setup.
+    The source is the installed Maya's catalogue; pin the exact Hub commit and verify its bytes before publishing.
+    """
+    import hashlib
+    from app.security import malware_scan
+    from app.security.offline import ensure_external_allowed
+
+    key = _ablate_key(str(record["family"]), str(record.get("setup_id") or _MODEL))
+    if key is None:
+        raise MayaError("このモデル用の方向ファイルは自動取得できません")
+    info = _ablate_probe(key)
+    repo, name, hub_name = (info.get(k) for k in ("repo", "name", "hub_name"))
+    if (not isinstance(repo, str) or not re.fullmatch(r"peasantsmith/[A-Za-z0-9_.-]+", repo)
+            or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+-refusal-direction[.]gguf", name)
+            or not isinstance(hub_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+-refusal-direction[.](gguf|bin)", hub_name)):
+        raise MayaError("Maya の公式方向ファイルの情報が不正です")
+
+    directory = models_dir() / "refusal-directions"
+    if (not directory.resolve().is_relative_to(data_dir().resolve()) or directory.is_symlink()
+            or models_dir().is_symlink()):
+        raise MayaError("方向ファイルの保存先が不正です")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    dest = directory / name
+    if dest.is_symlink():
+        raise MayaError("方向ファイルの保存先がシンボリックリンクです")
+    # A locally cached direction that passes Maya’s shape/checkpoint verifier is reusable.
+    if dest.is_file() and 0 < dest.stat().st_size <= _ABLATE_MAX_BYTES:
+        try:
+            pin = info.get("pin")
+            if pin and (dest.stat().st_size != pin[1] or hashlib.sha256(dest.read_bytes()).hexdigest() != pin[2]):
+                raise MayaError("既存の方向ファイルが固定ハッシュと一致しません")
+            checked = _ablate_probe(key, dest)
+            return {"file": str(dest), **{k: v for k, v in checked.items() if v}}
+        except MayaError:
+            pass
+
+    try:
+        ensure_external_allowed("Hugging Face の方向ファイル取得（Maya）")
+        pin = info.get("pin")
+        revision = pin[0] if pin else "main"
+        if revision != "main" and not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise MayaError("方向ファイルの revision が不正です")
+        # Fetch metadata through the shared guarded HF route. Even if upstream has not pinned this
+        # file yet, resolve main to a specific immutable revision and check its published object hash.
+        meta = json.loads(egress.pinned_get_sync(
+            f"https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true&securityStatus=true",
+            hosts=egress.HF_HOSTS, limit=4 << 20, timeout=15))
+        sha = meta.get("sha")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or (pin and sha != revision):
+            raise MayaError("方向ファイルの固定 revision を確認できません")
+        siblings = {f.get("rfilename"): f for f in meta.get("siblings") or []}
+        remote = f"refusal-directions/{hub_name}"
+        if not pin and remote not in siblings and hub_name in siblings:
+            remote = hub_name
+        entry = siblings.get(remote)
+        if entry is None:
+            raise MayaError("このモデル用の方向ファイルは公式リポジトリにまだありません")
+        refuse, _caution = malware_scan.hf_security_problems(meta, [remote])
+        if refuse:
+            malware_scan.record_refused(f"hf:{repo}", refuse)
+            raise MayaError("Hugging Face の安全性検査で取得を中止しました")
+        size = pin[1] if pin else entry.get("size")
+        digest = pin[2] if pin else (entry.get("lfs") or {}).get("sha256")
+        if digest and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise MayaError("方向ファイルの公開ハッシュが不正です")
+        blob = entry.get("blobId")
+        if not isinstance(size, int) or not 0 < size <= _ABLATE_MAX_BYTES:
+            raise MayaError("方向ファイルの容量が不正です")
+        if not ((isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest))
+                or (not pin and isinstance(blob, str) and re.fullmatch(r"[0-9a-f]{40}", blob))):
+            raise MayaError("方向ファイルの公開ハッシュを確認できません")
+        body = egress.pinned_get_sync(
+            f"https://huggingface.co/{repo}/resolve/{sha}/{remote}", hosts=egress.HF_HOSTS,
+            limit=size, timeout=20)
+        actual = hashlib.sha256(body).hexdigest()
+        matches = actual == digest if digest else hashlib.sha1(b"blob " + str(len(body)).encode() + b"\0" + body).hexdigest() == blob
+        if len(body) != size or not matches:
+            raise MayaError("方向ファイルのサイズまたは公開ハッシュが一致しません")
+        with tempfile.TemporaryDirectory(dir=directory, prefix=".ablate-") as temporary:
+            staged = Path(temporary) / name
+            staged.write_bytes(body)
+            checked = _ablate_probe(key, staged)
+            malware_scan.gate([(staged, actual)], source=f"maya:{record.get('setup_id', _MODEL)}:direction",
+                              quarantine_root=directory / ".quarantine")
+            os.replace(staged, dest)
+        return {"file": str(dest), **{k: v for k, v in checked.items() if v}}
+    except MayaError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - keep the previous config on any retrieval/validation failure
+        logger.warning("Maya 方向ファイルの取得に失敗しました (%s)", type(exc).__name__)
+        raise MayaError("方向ファイルを取得できませんでした。通信とモデルの対応状況を確認し、もう一度試してください") from exc
+
+
+def ablate_state(config: Path | str | None, family: str, setup_id: str = "") -> dict:
+    """{available, supported, default, why}（supported=False は系列が対応しない: 画面はスイッチを出さない）: 画面と要求がこのモデルで拒否の除去を使えるか（エンジンの ablate_choice と同じ規則）。
+    読むだけ。方向のファイルが無い・対応しない系列・条件に合わないときは available=False と理由を返す。"""
+    cfg = _read_config(config)
+    section = cfg.get("ablate") if isinstance(cfg.get("ablate"), dict) else {}
+    default = section.get("default") is True or (cfg.get("sampling") or {}).get("ablate") is True
+    args = [str(x) for x in cfg.get("args") or []]
+    backend = str(cfg.get("backend") or "")
+    if family not in _ABLATE_FAMILIES:
+        return {"available": False, "supported": False, "default": False, "why": "このモデルの系列は拒否の除去に対応していません"}
+    if family == "glm" and backend == "metal":
+        return {"available": False, "supported": True, "default": False, "why": "Mac のエンジンでは使えません"}
+    if family == "qwen4moe" and (backend or "cuda") not in _ABLATE_QWEN4MOE_BACKENDS:
+        return {"available": False, "supported": True, "default": False, "why": "このバックエンドでは使えません（CPU・CUDA・HIP・SYCL で対応）"}
+    if family == "minimax":
+        tp = _flag(args, "--tp")
+        if tp and tp.isdigit() and int(tp) > 0:
+            return {"available": False, "supported": True, "default": False, "why": "テンソル並列（--tp）の分割では使えません"}
+    file = section.get("file") or _flag(args, "--ablate")
+    try:
+        found = bool(file) and Path(str(file)).expanduser().is_file()
+    except OSError:
+        found = False
+    if not found:
+        can_fetch = _ablate_key(family, setup_id) is not None
+        return {"available": False, "supported": True, "default": False, "can_fetch": can_fetch,
+                "why": "方向のファイルがありません。" + ("入にすると公式のファイルを自動取得します" if can_fetch else "このモデルは自動取得に対応していません")}
+    return {"available": True, "supported": True, "default": default, "why": ""}
+
+
+@_serialized
+def set_ablate_default(alias: str, on: bool) -> dict:
+    """モデルの既定（要求が ablate を省いたときの値）を config の ablate.default へ書く。稼働中でも書ける
+    （方向が読み込み済みなら要求ごとの明示で即時に効く）。未取得なら停止中に補助ファイルだけを取得する。"""
+    record = _record(alias)
+    if record is None:
+        raise MayaError("登録したモデルが見つかりません")
+    path = Path(record["config"])
+    setup_id = str(record.get("setup_id") or _MODEL)
+    state = ablate_state(path, str(record["family"]), setup_id)
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    if on and not state["available"]:
+        if not state.get("can_fetch"):
+            raise MayaError("拒否の除去を入にできません: " + state["why"])
+        if _running(alias):
+            raise MayaError("初回の取得はモデルの停止中に行ってください。稼働中のモデルは自動停止しません")
+        try:
+            direction = _fetch_ablate_direction(record)
+        except OSError as exc:
+            raise MayaError("方向ファイルの保存先を確認してください") from exc
+        args = [str(x) for x in cfg.get("args") or []]
+        # Match Maya's ablate_step: replacing a missing file must preserve the user's scale.
+        previous = cfg.get("ablate")
+        scale = previous.get("scale") if isinstance(previous, dict) else None
+        if scale is None:
+            scale = _flag(args, "--ablate-scale")
+        cfg["ablate"] = direction
+        for flag in ("--ablate", "--ablate-default", "--ablate-layer", "--ablate-scale"):
+            _set_flag(args, flag, None)
+        args += ["--ablate", direction["file"], "--ablate-default", "off"]
+        if scale is not None:
+            direction["scale"] = scale
+            args += ["--ablate-scale", str(scale)]
+        cfg["args"] = args
+        if isinstance(cfg.get("installer"), dict):
+            cfg["installer"]["ablate"] = "loaded"
+    section = cfg.get("ablate") if isinstance(cfg.get("ablate"), dict) else None
+    if on:
+        if section is None:
+            section = cfg["ablate"] = {"file": _flag([str(x) for x in cfg.get("args") or []], "--ablate")}
+        section["default"] = True
+    else:
+        if section is not None:
+            section.pop("default", None)
+        if isinstance(cfg.get("sampling"), dict):
+            cfg["sampling"].pop("ablate", None)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            json.dump(cfg, stream, indent=1)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    try:
+        from app.models_mgmt import local_llm
+
+        local_llm.invalidate_instances()      # 使い回している一覧に古い既定が残らないように
+    except Exception:  # noqa: BLE001 - 一覧の更新の失敗で保存を無かったことにしない
+        logger.warning("拒否の除去の既定を保存しましたが、一覧の更新に失敗しました", exc_info=True)
+    return ablate_state(path, str(record["family"]), setup_id)
+
+
+def ablate_for_request(instance: dict, requested: object) -> bool | None:
+    """要求に載せる `ablate` の値。対応するモデルなら要求の指定（無ければモデルの既定）を必ず明示して返す
+    （エンジンの既定が古くても、ControlDeck の既定がそのまま効く）。対応しないモデルで入を求められたら MayaError。
+    対応しないモデルで切・省略なら None（何も送らない）。"""
+    state = instance.get("ablate") if isinstance(instance.get("ablate"), dict) else {}
+    wanted = requested if isinstance(requested, bool) else None
+    if not state.get("available"):
+        if wanted is True:
+            raise MayaError("このモデルでは拒否の除去を使えません: " + str(state.get("why") or "方向のファイルがありません"))
+        return None
+    return wanted if wanted is not None else bool(state.get("default"))
 
 
 # ---- 追加で登録したモデル（DS-XS など）の設定。エンジンの設定ファイル（args・config）へ直接書く ----
@@ -980,7 +1227,7 @@ def mark_used_by_base_url(_base_url: str) -> None:
 @_serialized
 def uninstall() -> dict:
     if not installed():
-        raise MayaError("ControlDeck管理のMaya-Sがありません")
+        raise MayaError("AONEXIS管理のMaya-Sがありません")
     if _any_running():
         raise MayaError("モデル稼働中は削除できません。停止してください")
     target = root()
@@ -1139,13 +1386,8 @@ _OFFLINE_ENV = {**{key: "http://127.0.0.1:9" for key in (
 
 def memory() -> dict:
     """RAM and the largest card's VRAM in GB: what a Maya model's files are compared with."""
-    ram = vram = 0.0
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemTotal:"):
-                ram = int(line.split()[1]) * 1024 / 1e9
-    except (OSError, ValueError, IndexError):
-        pass
+    mem = host.memory()
+    ram, vram = (mem.total / 1e9 if mem else 0.0), 0.0
     for path in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total"):
         try:
             vram = max(vram, int(path.read_text(encoding="utf-8").strip()) / 1e9)
@@ -1243,6 +1485,11 @@ def catalog_cached(*, refresh: bool = False) -> dict:
         raise
     _catalog_cache.update(at=time.time(), data=data)
     return data
+
+
+def catalog_peek() -> dict | None:
+    """メモリに覚えた Maya の目録（probe）。無ければ None（読みに行かない。待てない所が使う）。"""
+    return _catalog_cache["data"]
 
 
 def _free_port() -> int:
@@ -1762,12 +2009,20 @@ def _mark(alias: str, **fields) -> None:
 def _delete_model_files(setup_id: str, folder: Path | None, alias: str) -> list[str]:
     """Delete the manifest's files of one quant inside its folder. Files another registered model
     lists (shared n-gram tables) and anything outside the folder or behind a symlink are left."""
-    if folder is None or not folder.is_dir() or folder.is_symlink():
-        raise MayaError("モデルのフォルダが見つからないため、ファイルは消せません")
+    # フォルダやファイルがもう無い（利用者が先に消した）ときは、消す物が無いだけ。登録の削除は止めない
+    # （2026-12-19 利用者「LLM の元ファイルを消したら Models の登録を消せなくなった。ファイルがなくても消せるようにして」）。
+    # symlink の先は従来どおり断る（フォルダの外を消さない）。
+    if folder is None or not folder.exists():
+        return []
+    if not folder.is_dir() or folder.is_symlink():
+        raise MayaError("モデルのフォルダが通常のフォルダでないため、ファイルは消せません")
     base = folder.resolve()
-    item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == setup_id), None)
+    try:
+        item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == setup_id), None)
+    except MayaError:
+        item = None
     if item is None:
-        raise MayaError("Mayaの量子化が見つかりません")
+        return []
     others: set[str] = set()
     for row in _registry():
         if row["alias"] == alias:

@@ -15,11 +15,12 @@ import { BottomSheet, ConfirmDialog } from "../../components/ui";
 import { FilePicker } from "../../components/FilePicker";
 import { IconFolder } from "../../components/icons";
 import { useExpert } from "../commander/TeamRoles";
+import { MayaAblateSwitch } from "./MayaAblateSwitch";
 import { CopyText, PresetOrCustom, SettingsGroup, SheetActions, Toggle, primaryButton, secondaryButton } from "./formControls";
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, type SettingValues } from "./runtimeSettingValues";
 
 export type MayaFamily = "glm" | "deepseek" | "minimax" | "hy4" | "qwen" | "ik2" | "ling";
 export interface MayaQuantFile { name: string; path: string; size: number | null; present: boolean; required: boolean; what: string; sha256?: string }
@@ -424,6 +425,7 @@ function MayaInstanceSettingsForm({ alias, title }: { alias: string; title: stri
       </div>
       <span className="text-[11px] text-zinc-500">要求が値を指定しないときに使います。モデルカードの推奨は 1.0 / 1.0 です。</span>
     </SettingsGroup>
+    <MayaAblateSwitch alias={alias} title={title} />
     {ds && <SettingsGroup title="画像の読み取り（vision）" description="画像を読むかどうか（変えたら起動し直すと効きます）">
       <label className="block text-xs">読み取り
         <select aria-label={`${title} 画像の読み取り`} value={draft.vision ?? "off"} disabled={locked || !draft.vision_available}

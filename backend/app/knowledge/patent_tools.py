@@ -16,6 +16,7 @@ import logging
 import re
 
 from app.knowledge import protection, sources, store
+from app.knowledge import access_gate
 from app.security import offline
 
 logger = logging.getLogger("control_deck.knowledge.patent_tools")
@@ -80,7 +81,7 @@ def _read(number: str, consumer: str) -> dict | None:
         meta = json.loads(row["meta"] or "{}")
     except json.JSONDecodeError:
         meta = {}
-    if consumer == "cloud" and protection.is_protected_doc({"collection": COLLECTION, "sensitivity": row["sensitivity"], "meta": meta}):
+    if consumer == "cloud" and access_gate.is_protected_doc({"collection": COLLECTION, "sensitivity": row["sensitivity"], "meta": meta}):
         return {"protected": True}
     return {"title": row["title"], "url": row["url"], "meta": meta, "body": body["text"] if body else ""}
 

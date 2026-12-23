@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import books, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
+from app.knowledge import access_gate, books, chat_space, docextract, docview, documents, ingest_resume, intake, library, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, require_permissions, user_permissions
@@ -40,12 +40,6 @@ def _wrap(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except store.KnowledgeError as exc:
         raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
-
-
-@router.get("/material-kinds")
-async def material_kinds_table(user: User = VIEW):
-    """資料の種類の表（id・表示名・並び・どこから引くか）。探す・資料・入れるの画面が同じ表を読む（knowledge/material_kinds の 1 か所。画面は読み替えの表を持たない）。"""
-    return material_kinds.table()
 
 
 @router.get("/documents")
@@ -97,19 +91,11 @@ async def restore_documents(body: RefsBody, request: Request, user: User = Depen
 
 
 @router.get("/trash")
-async def list_trash(user: User = VIEW):
-    """ごみ箱の一覧（資料の中のエキスパートから見る）。"""
+async def list_trash(user: User = VIEW, db=Depends(get_db)):
+    """ごみ箱の一覧（資料の中のエキスパートから見る）。他の人の会話の添付は出さない。"""
     items = await asyncio.to_thread(trash.list_trash)
+    items = await asyncio.to_thread(chat_space.visible, db, user, items)
     return {"items": items, "collections": trash.trashed_collections(items), "retention_days": trash.RETENTION_DAYS}
-
-
-@router.delete("/documents/{ref}")
-async def delete_document(ref: str, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
-    out = await asyncio.to_thread(_wrap, trash.trash, [ref])
-    if not out["trashed"]:
-        raise HTTPException(status_code=404, detail="文書がありません")
-    _audit_refs(db, user, request, "knowledge.documents_delete", [ref], out["trashed"])
-    return {**out, "retention_days": trash.RETENTION_DAYS}
 
 
 class BookTitleBody(BaseModel):
@@ -161,18 +147,6 @@ async def save_research(body: ResearchBody, user: User = Depends(EDIT)):
     return await asyncio.to_thread(_wrap, lambda: research.save(
         question=body.question, answer=body.answer, evidence=body.evidence, claims=body.claims, points=body.points,
         created_by="assistant", conversation_id=body.conversation_id, confidential=body.confidential))
-
-
-class VerdictsBody(BaseModel):
-    verdicts: list[dict] = Field(min_length=1, max_length=200)
-
-
-@router.post("/research/{ref}/verdicts")
-async def set_research_verdicts(ref: str, body: VerdictsBody, user: User = Depends(EDIT)):
-    """主張ごとの判定（Supported など）を書く。判定を付ける段（別の班）がここへ書く。"""
-    from app.knowledge import research
-
-    return await asyncio.to_thread(_wrap, research.set_verdicts, ref, body.verdicts)
 
 
 @router.get("/research/{ref}")
@@ -890,16 +864,68 @@ class StandardBody(DecideBody):
     note: str = Field(default="", max_length=2000)
 
 
+# ---- 資料の区分の表（カテゴリ → 区分・区分 × 呼び手の扱い）。判定は資料の関所（access_gate）1 か所、ここは管理者が表を読む・変える口だけ ----
+MANAGE = Depends(require_permission("settings.manage"))
+
+
+class AccessCategory(BaseModel):
+    id: str = Field(max_length=60)
+    label: str = Field(default="", max_length=200)
+    when: dict = Field(default_factory=dict)
+    processing: dict = Field(default_factory=dict)        # 取得の処理（区分の雛形を項目ごとに上書き）
+    protection: dict = Field(default_factory=dict)        # 保護の方針（用途 → 呼び手 → 扱い を項目ごとに上書き）
+    class_: str = Field(alias="class", max_length=40)
+    why: str = Field(default="", max_length=600)
+    basis: str = Field(default="", max_length=600)
+
+    model_config = {"populate_by_name": True}
+
+
+class AccessRulesBody(BaseModel):
+    categories: list[AccessCategory] | None = Field(default=None, max_length=access_gate.MAX_CATEGORY_ROWS)
+    rules: dict | None = None
+    confirm_license_downgrade: bool = False        # AI 利用不可（license_prohibited）を緩める変更を、理由を見て確かめた
+
+
+@router.get("/access-rules")
+def get_access_rules(user: User = MANAGE):
+    """資料の区分の表: カテゴリの行（当てはまる資料の件数つき）・区分 × 呼び手の扱い・既定のカテゴリ・検査の問題。"""
+    return access_gate.report()
+
+
+@router.put("/access-rules")
+def put_access_rules(body: AccessRulesBody, user: User = MANAGE, db=Depends(get_db)):
+    """表を保存する（管理者・検査に通らなければ 422・AI 利用不可を緩めるなら confirm_license_downgrade が無いと 409・監査 knowledge.access_rules.change）。"""
+    patch: dict = {}
+    if body.categories is not None:
+        patch["categories"] = [c.model_dump(by_alias=True) for c in body.categories]
+    if body.rules is not None:
+        patch["rules"] = body.rules
+    try:
+        return access_gate.save_table(patch, db=db, user=user, confirm_license=body.confirm_license_downgrade)
+    except access_gate.AccessRulesError as exc:
+        raise HTTPException(status_code=422, detail={"message": "表が検査に通りません", "problems": exc.problems}) from exc
+    except access_gate.NeedConfirmation as exc:
+        raise HTTPException(status_code=409, detail={"message": "守る資料・AI 利用不可の扱いを緩める変更です。理由を確かめてから保存してください",
+                                                     "need_confirmation": True, "reasons": exc.reasons}) from exc
+
+
+@router.delete("/access-rules")
+def reset_access_rules(user: User = MANAGE, db=Depends(get_db)):
+    """上書きを消して既定の表へ戻す（監査 knowledge.access_rules.reset）。"""
+    return access_gate.reset_override(db=db, user=user)
+
+
 @router.get("/standards")
 def list_standards(user: User = VIEW):
     return {"standards": _wrap(standards.list_standards),
-            "instruments": {k: v for k, v in sl.INSTRUMENTS.items() if k != "unknown"}}
+            "instruments": {k: v for k, v in access_gate.license_instruments().items() if k != "unknown"}}
 
 
 @router.post("/standards/decide")
 def decide(body: DecideBody, user: User = VIEW):
     """登録する前に、保存・AI 利用の判定と理由を見る（保存しない）。"""
-    if body.instrument not in sl.INSTRUMENTS:
+    if body.instrument not in access_gate.license_instruments():
         raise HTTPException(status_code=422, detail="入手経路が不正です")
     return standards.decide(body.designation, body.instrument, permission_ref=body.permission_ref,
                             reviewer=body.reviewer, reviewed_on=body.reviewed_on, storage=body.granted_storage,
@@ -911,7 +937,7 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
 
-    if body.instrument not in sl.INSTRUMENTS:
+    if body.instrument not in access_gate.license_instruments():
         raise HTTPException(status_code=422, detail="入手経路が不正です")
     pdf_path = ""
     if body.pdf_upload_id:

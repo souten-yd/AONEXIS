@@ -127,7 +127,7 @@ def resolve_systemd_target(scope: str, service_id: str | None, requested_unit: s
     if not sd.UNIT_NAME_RE.match(name):
         raise AppValidationError(f"不正なユニット名です: {name}")
     if name.startswith(sd.UNIT_PREFIX):
-        raise AppValidationError("Control Deck 管理ユニットは直接登録できません")
+        raise AppValidationError("AONEXIS 管理ユニットは直接登録できません")
     return name
 
 

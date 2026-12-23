@@ -17,7 +17,7 @@ import { CopyText, FileName, ModelStatusSummary, SettingsGroup, secondaryButton 
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, nextPort, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, nextPort, type SettingValues } from "./runtimeSettingValues";
 
 export type SlyQuant = "" | "quark" | "nvfp4" | "paroquant";
 export interface SlyRadianceSettings {

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.knowledge import collection_groups
 from app.models import Conversation, User
+from app.models_mgmt.gateway import default_llm_url
 from app.security.deps import require_permission
 from app.workflows import rag
 
@@ -188,6 +189,40 @@ async def restore_collection(
     return out
 
 
+async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None) -> tuple[dict, str]:
+    """URL・端末から送ったファイル・サーバーのファイル・貼り付けた文を読んで取り込む（その場の口とジョブの口が同じ 1 つを使う）。
+
+    本文と出典の決め方・ファイルを読む場所（裏のスレッド）・送ったファイルの後始末を、ここだけに持つ。返すのは取り込みの結果と出典。
+    """
+    text, source = body.text, body.source
+    if body.url:
+        progress("URLを取得中", 0)
+        from app.workflows import scrape_tools as st
+
+        # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
+        text, _title, final = await st.fetch_document(body.url)
+        source = source or final
+    elif body.upload_id:
+        progress("ファイルを読み込み中", 0)
+        from app.knowledge import upload
+
+        try:
+            text, name_ = await asyncio.to_thread(_read_upload, body.upload_id, user)
+            source = source or name_
+        finally:
+            await asyncio.to_thread(upload.discard, body.upload_id)
+    elif body.path:
+        progress("ファイルを読み込み中", 0)
+        from app.files.service import read_text
+
+        text = await asyncio.to_thread(read_text, body.path)
+        source = source or body.path
+    if not text.strip():
+        raise rag.RagError("取り込むテキストがありません")
+    progress("チャンク分割・埋め込み中", 1)
+    return await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None), source
+
+
 @router.post("/collections/{name}/documents", status_code=201)
 async def add_document(
     name: str,
@@ -196,38 +231,17 @@ async def add_document(
     user: User = Depends(require_permission("workflows.edit")),
     db=Depends(get_db),
 ):
+    from app.files.service import FileAccessError
+    from app.workflows import scrape_tools as st
+
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
-    text, source = body.text, body.source
-    # URL / ファイルからの取り込み
-    if body.url:
-        from app.workflows import scrape_tools as st
-
-        try:
-            text, _title, final = await st.fetch_document(body.url)
-        except st.ScrapeError as e:
-            raise HTTPException(status_code=422, detail=str(e))
-        source = source or final
-    elif body.upload_id:
-        from app.knowledge import upload
-
-        text, name_ = _read_upload(body.upload_id, user)
-        upload.discard(body.upload_id)
-        source = source or name_
-    elif body.path:
-        from app.files.service import FileAccessError, read_text
-
-        try:
-            text = read_text(body.path)
-        except (FileAccessError, FileNotFoundError, OSError) as e:
-            raise HTTPException(status_code=422, detail=f"ファイル読み込み失敗: {e}")
-        source = source or body.path
-    if not text.strip():
-        raise HTTPException(status_code=422, detail="取り込むテキストがありません")
     try:
-        out = await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None)
-    except rag.RagError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        out, source = await _ingest_body(name, body, user)
+    except (rag.RagError, st.ScrapeError) as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except (FileAccessError, OSError) as e:
+        raise HTTPException(status_code=422, detail=f"ファイル読み込み失敗: {e}") from e
     audit.record(db, "knowledge.add_doc", user=user, resource_type="knowledge", resource_id=name, request=request, metadata={"source": source})
     return out
 
@@ -261,33 +275,7 @@ async def ingest_job(
         _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
 
     async def run(job: jobs.Job) -> dict:
-        text, source = body.text, body.source
-        if body.url:
-            job.set_progress("URLを取得中", 0, 3)
-            from app.workflows import scrape_tools as st
-
-            # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-            text, _title, final = await st.fetch_document(body.url)
-            source = source or final
-        elif body.upload_id:
-            job.set_progress("ファイルを読み込み中", 0, 3)
-            from app.knowledge import upload
-
-            try:
-                text, name_ = await asyncio.to_thread(_read_upload, body.upload_id, user)
-                source = source or name_
-            finally:
-                await asyncio.to_thread(upload.discard, body.upload_id)
-        elif body.path:
-            job.set_progress("ファイルを読み込み中", 0, 3)
-            from app.files.service import read_text
-
-            text = read_text(body.path)
-            source = source or body.path
-        if not text.strip():
-            raise rag.RagError("取り込むテキストがありません")
-        job.set_progress("チャンク分割・埋め込み中", 1, 3)
-        out = await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None)
+        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3))
         job.set_progress("完了", 3, 3)
         return out
 
@@ -324,7 +312,7 @@ async def search(
 
 
 class GraphBuildBody(BaseModel):
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     api_key: str = ""
     max_chunks: int = Field(default=200, ge=1, le=1000)
@@ -337,26 +325,6 @@ def graph_stats(name: str, user: User = Depends(require_permission("workflows.ru
     from app.workflows import rag_graph
 
     return rag_graph.graph_stats(name)
-
-
-@router.post("/collections/{name}/graph")
-async def build_graph(
-    name: str,
-    body: GraphBuildBody,
-    request: Request,
-    user: User = Depends(require_permission("workflows.edit")),
-    db=Depends(get_db),
-):
-    if not rag.collection_exists(name):
-        raise HTTPException(status_code=404, detail="コレクションが見つかりません")
-    from app.workflows import rag_graph
-
-    try:
-        out = await rag_graph.build_graph(name, body.base_url, body.model, body.api_key, body.max_chunks)
-    except rag.RagError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    audit.record(db, "knowledge.graph", user=user, resource_type="knowledge", resource_id=name, request=request)
-    return out
 
 
 @router.post("/collections/{name}/graph-jobs", status_code=201)

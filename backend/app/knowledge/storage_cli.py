@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from app.knowledge import backup, storage
+from app.platforms import host
 
 
 def _print(obj) -> None:
@@ -28,6 +29,9 @@ def _print(obj) -> None:
 
 
 def _service_active() -> bool:
+    if host.has_login_services:
+        state = host.login_service("web")
+        return bool(state["running"] or state["unknown"])      # 読めないときに DB を移すと壊れるので、動いているとみなす
     try:
         result = subprocess.run(["systemctl", "--user", "is-active", "control-deck-web.service"],
                                 capture_output=True, text=True, timeout=10, check=False)
@@ -74,7 +78,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("move-db")
     p.add_argument("shard")
     p.add_argument("target")
-    p.add_argument("--force", action="store_true", help="ControlDeck が動いていても実行する（非推奨）")
+    p.add_argument("--force", action="store_true", help="AONEXIS が動いていても実行する（非推奨）")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "status":
@@ -111,7 +115,7 @@ def main(argv: list[str]) -> int:
             _print(backup.relocate_blobs(dry_run=not args.apply, keep_source=args.keep_source))
         elif args.cmd == "move-db":
             if _service_active() and not args.force:
-                raise storage.StorageError("ControlDeck が動いています。止めてから実行してください（./deck.sh stop）")
+                raise storage.StorageError("AONEXIS が動いています。止めてから実行してください（./deck.sh stop）")
             _print(backup.move_db(args.shard, args.target))
     except (storage.StorageError, backup.BackupError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)

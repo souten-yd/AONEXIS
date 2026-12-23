@@ -14,6 +14,7 @@ from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
 from app.skills import assets, capture_support, checks, ledger, registry, sources, watch
+from app.skills.scan import box
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -205,18 +206,6 @@ async def check_updates(request: Request, db: Session = Depends(get_db),
     return {"items": results}
 
 
-@router.post("/{skill_id}/check-update")
-async def check_update(skill_id: str, request: Request, db: Session = Depends(get_db),
-                       user: User = Depends(require_permission("settings.manage"))):
-    try:
-        result = await asyncio.to_thread(registry.check_update, skill_id)
-    except registry.SkillError as exc:
-        raise _fail(exc) from exc
-    audit.record(db, "skill.check_update", user=user, resource_type="skill", resource_id=skill_id, request=request,
-                 metadata={"state": result["state"]})
-    return result
-
-
 @router.get("/{skill_id}/diff")
 def diff(skill_id: str, user: User = Depends(require_permission("settings.manage"))):
     """導入済みの版と、取り込んだ新しい版（隔離）の差分。"""
@@ -269,6 +258,7 @@ def scan_result(
     except registry.SkillError as exc:
         raise _fail(exc) from exc
     result["jobs"] = checks.progress_of(skill_id)
+    result["box_ready"] = box.available()        # 使えない機械では、画面が「箱で試す」を出さない
     return result
 
 

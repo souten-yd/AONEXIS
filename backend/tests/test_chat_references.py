@@ -80,3 +80,9 @@ def test_reference_parser_accepts_compact_user_notation():
 
     assert extract_reference_ids("[R1] と @ra、それからR10を比較。R1は重複") == ["R1", "RA", "R10"]
     assert extract_reference_ids("RAGという単語は文献IDではない") == []
+
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("registered_default_model")

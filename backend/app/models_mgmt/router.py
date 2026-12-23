@@ -1,22 +1,22 @@
-"""Model（Ollama）管理 API。"""
+"""Model 管理 API。"""
 from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.database import SessionLocal, get_db
+from app.database import get_db
 from app.jobs import service as jobs
 from app.models import User
-from app.models_mgmt import ollama
+from app.platforms import host
 from app.models_mgmt import resume as model_resume
 from app.schemas.models import AcquireBody
-from app.security.deps import authenticate_websocket, require_permission
+from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -27,6 +27,32 @@ async def runtime_environment(user: User = Depends(require_permission("workflows
     from app.models_mgmt import runtime_policy
 
     return await runtime_policy.environment()
+
+
+class SplashBody(BaseModel):
+    autostart: bool
+
+
+@router.get("/splash")
+async def splash_detail(user: User = Depends(require_permission("workflows.run"))):
+    """この Mac で動く Splash の状態（無ければ null）。"""
+    from app.models_mgmt import splash
+
+    return await splash.detail()
+
+
+@router.put("/splash")
+async def splash_update(body: SplashBody, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    from app.models_mgmt import splash
+
+    try:
+        await splash.set_autostart(body.autostart)
+    except splash.SplashError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.record(db, "model.splash.autostart", user=user, resource_type="model", resource_id=splash.RUNTIME,
+                 request=request, metadata={"enabled": body.autostart})
+    return await splash.detail()
 
 
 @router.get("/swap-queue")
@@ -67,7 +93,8 @@ async def put_runtime_policy(
         from app.models_mgmt import amd_gpu
         # Preference and margin changes take effect on the next start without interrupting inference.
         if not deferred_only:
-            amd_gpu.apply_profile(policy.amd_gpu, force=True)
+            if policy.selected_runtime != "splash":
+                amd_gpu.apply_profile(policy.amd_gpu, force=True)
             await runtime_policy.apply_selection(policy)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -163,21 +190,7 @@ async def scan_model_library(
 
 
 class ProviderLoadBody(BaseModel):
-    keep_alive: str | int | None = None
-
-
-class ProviderPullBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    model: str = Field(min_length=1, max_length=300)
-
-
-@router.get("/providers")
-async def providers(user: User = Depends(require_permission("workflows.run"))):
-    """管理対象と検出済みのLLMランタイムを共通形式で返す。"""
-    from app.models_mgmt.providers import list_providers
-
-    return await list_providers()
+    """ロードの本文。空でよい（撤去した Ollama の keep_alive を送る古いクライアントのキーは読み捨てる）。"""
 
 
 class DisplayNameBody(BaseModel):
@@ -200,6 +213,84 @@ def put_display_name(runtime: str, alias: str, body: DisplayNameBody, request: R
     return {"runtime": runtime, "alias": alias, "name": name}
 
 
+class NodeOnlyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+@router.get("/node-only")
+def get_node_only(user: User = Depends(require_permission("workflows.run"))):
+    """「この PC では動かさない（別の機械のノードだけで使う）」が入のモデル名の一覧（models_mgmt/node_only.py）。"""
+    from app.models_mgmt import node_only
+
+    return {"aliases": node_only.aliases()}
+
+
+@router.put("/node-only/{alias}")
+def put_node_only(alias: str, body: NodeOnlyBody, request: Request,
+                  user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    """モデルごとに「この PC では動かさない」を入／切にする。入のモデルはゲートウェイがこの PC へ回さず、自動でも載せない。"""
+    from app.models_mgmt import local_llm, node_only
+
+    if local_llm.find(alias) is None:
+        raise HTTPException(status_code=404, detail="登録されたモデルではありません")
+    try:
+        node_only.set_flag(alias, body.enabled)
+    except node_only.NodeOnlyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "model.node_only", user=user, resource_type="model", resource_id=alias, request=request,
+                 metadata={"enabled": body.enabled})
+    return {"alias": alias, "enabled": body.enabled}
+
+
+class UsagePlacementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = ""                     # かんたんな指定（auto・local・prefer・only）。chain を渡すなら不要
+    node: str = ""
+    model: str = ""
+    chain: list[dict] | None = None    # 代わりの順番 [{node, model, when: [条件の id]}]
+    last: str = "auto"                 # 最後の手段（auto・local・wait・refuse）
+
+
+class MachineNameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+
+
+@router.put("/machine-name")
+def put_machine_name(body: MachineNameBody, request: Request,
+                     user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """この機械（ゲートウェイを持つ機械）の固有の名前。表示用で、内部の id（local）は変えない。空で既定へ戻す。ほかの機械の名前は別の機械の編集で変える。"""
+    from app.models_mgmt import nodes
+
+    name = nodes.set_self_name(body.name)
+    audit.record(db, "model.machine_name", user=user, resource_type="machine", resource_id="local", request=request, metadata={"name": name})
+    return {"name": name}
+
+
+@router.get("/usage-placement")
+def get_usage_placement(user: User = Depends(require_permission("workflows.run"))):
+    """用途ごとの「どの機械で動かすか」の表（models_mgmt/usage_placement.py）。用途・現在の割り当て・選べる機械とそのモデル。"""
+    from app.models_mgmt import usage_placement
+
+    return usage_placement.listing()
+
+
+@router.put("/usage-placement/{usage}")
+def put_usage_placement(usage: str, body: UsagePlacementBody, request: Request,
+                        user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """用途の割り当てを書く（auto・local・prefer・only）。経路は増やさず、ゲートウェイの候補の順番だけが変わる。"""
+    from app.models_mgmt import usage_placement
+
+    try:
+        row = (usage_placement.set_chain(usage, body.chain, body.last) if body.chain is not None
+               else usage_placement.set_placement(usage, body.mode or "auto", body.node, body.model))
+    except usage_placement.PlacementError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "model.usage_placement", user=user, resource_type="usage", resource_id=usage, request=request, metadata=row)
+    return {"usage": usage, **row}
+
+
 @router.get("/providers/{provider_id}/models")
 async def provider_models(provider_id: str, user: User = Depends(require_permission("workflows.run"))):
     from app.models_mgmt import provider_adapters
@@ -212,58 +303,13 @@ async def provider_models(provider_id: str, user: User = Depends(require_permiss
         raise HTTPException(status_code=502, detail=str(e)) from e
 
 
-@router.post("/providers/{provider_id}/pull-jobs", status_code=201)
-async def provider_pull(
-    provider_id: str, body: ProviderPullBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """Capability付きprovider adapter経由でdurable pull jobを開始する。"""
-    from app.models_mgmt import provider_adapters
-
-    target = body.model.strip()
-    if not target:
-        raise HTTPException(status_code=422, detail="モデル名を入力してください")
-    try:
-        await provider_adapters.ensure_operation(provider_id, "pull")
-    except provider_adapters.ProviderNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except provider_adapters.UnsupportedOperation as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    async def run(job: jobs.Job):
-        async for chunk in provider_adapters.pull_model(provider_id, target):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "取得中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"provider": provider_id, "model": target}
-
-    job = jobs.create("model.pull", f"モデル取得: {target}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.pull", user=user, resource_type="model", resource_id=target,
-                 request=request, metadata={"provider": provider_id, "job_id": job.id})
-    return {"job_id": job.id}
-
-
-@router.get("/providers/{provider_id}/health")
-async def provider_health(provider_id: str, user: User = Depends(require_permission("workflows.run"))):
-    from app.models_mgmt import provider_adapters
-
-    try:
-        return await provider_adapters.provider_health(provider_id)
-    except provider_adapters.ProviderNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except provider_adapters.ProviderError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-
-
 @router.post("/providers/{provider_id}/models/{model_id:path}/load")
 async def provider_load(provider_id: str, model_id: str, body: ProviderLoadBody, request: Request,
                         user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
     from app.models_mgmt import provider_adapters
 
     try:
-        result = await provider_adapters.load_model(provider_id, model_id, body.keep_alive)
+        result = await provider_adapters.load_model(provider_id, model_id)
     except provider_adapters.ProviderNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except provider_adapters.UnsupportedOperation as e:
@@ -293,371 +339,6 @@ async def provider_unload(provider_id: str, model_id: str, request: Request,
     return result
 
 
-@router.delete("/providers/{provider_id}/models/{model_id:path}")
-async def provider_delete(provider_id: str, model_id: str, request: Request,
-                          user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
-    from app.models_mgmt import provider_adapters
-
-    try:
-        await provider_adapters.delete_model(provider_id, model_id)
-    except provider_adapters.ProviderNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except provider_adapters.UnsupportedOperation as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    except provider_adapters.ProviderError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-    audit.record(db, "model.delete", user=user, resource_type="model", resource_id=model_id,
-                 request=request, metadata={"provider": provider_id})
-    return {"ok": True}
-
-
-@router.get("/providers/{provider_id}/models/{model_id:path}/config")
-async def provider_model_config(
-    provider_id: str, model_id: str,
-    user: User = Depends(require_permission("workflows.run")),
-):
-    from app.models_mgmt import provider_adapters
-
-    try:
-        return await provider_adapters.get_model_config(provider_id, model_id)
-    except provider_adapters.ProviderNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except provider_adapters.UnsupportedOperation as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except provider_adapters.ProviderError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
-@router.put("/providers/{provider_id}/models/{model_id:path}/config")
-async def provider_model_config_put(
-    provider_id: str, model_id: str, body: dict, request: Request, reload: bool = False,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import provider_adapters
-
-    patch = _validated_provider_patch(provider_id, body)
-    try:
-        result = await provider_adapters.configure_model(provider_id, model_id, patch)
-    except provider_adapters.ProviderNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (provider_adapters.UnsupportedOperation, provider_adapters.InvalidConfiguration) as exc:
-        status = 409 if isinstance(exc, provider_adapters.UnsupportedOperation) else 422
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
-    except provider_adapters.ProviderError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    audit.record(db, "model.configure", user=user, resource_type="model", resource_id=model_id,
-                 request=request, metadata={"provider": provider_id, "fields": sorted(patch),
-                                            "reload": reload})
-    response: dict = result
-    if reload:
-        try:
-            loaded = await provider_adapters.load_model(provider_id, model_id)
-        except provider_adapters.ProviderNotFound as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except provider_adapters.UnsupportedOperation as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except provider_adapters.ProviderError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        response = {"config": result, "loaded": loaded}
-    return response
-
-
-@router.get("/status")
-async def status(user: User = Depends(require_permission("workflows.run"))):
-    return await ollama.status()
-
-
-@router.get("")
-async def list_models(user: User = Depends(require_permission("workflows.run"))):
-    try:
-        return await ollama.list_models()
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.get("/running")
-async def running(user: User = Depends(require_permission("workflows.run"))):
-    return await ollama.running_models()
-
-
-@router.get("/settings")
-def get_settings(user: User = Depends(require_permission("workflows.run"))):
-    return ollama.get_settings()
-
-
-class SettingsBody(BaseModel):
-    base_url: str | None = None
-    # idle_unload_enabled / idle_unload_minutes は ⚙️共通設定（RuntimePolicy）側で持つ。
-    # ollama-settings.json 側のキーは効かないため、ここから書けるふりをしない。
-    default_keep_alive: str | None = None
-    default_model: str | None = None
-    kv_cache_type: str | None = None
-    flash_attention: bool | None = None
-
-
-@router.put("/settings")
-def put_settings(body: SettingsBody, request: Request, db: Session = Depends(get_db),
-                 user: User = Depends(require_permission("settings.manage"))):
-    """Ollama の設定。宛先（base_url）は守るデータの出口になりうるので settings.manage で、検証して監査に残す。"""
-    patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    if "kv_cache_type" in patch and patch["kv_cache_type"] not in ollama.KV_CACHE_TYPES:
-        raise HTTPException(status_code=422, detail=f"kv_cache_type は {ollama.KV_CACHE_TYPES} のいずれか")
-    try:
-        saved = ollama.save_settings(patch)
-    except ValueError as exc:
-        audit.record(db, "ollama.settings", user=user, resource_type="ollama", result="denied", request=request,
-                     metadata={"base_url": str(patch.get("base_url", ""))[:200], "reason": str(exc)})
-        raise HTTPException(status_code=422, detail=f"base_url: {exc}") from exc
-    audit.record(db, "ollama.settings", user=user, resource_type="ollama", request=request,
-                 metadata={"keys": sorted(patch), **({"base_url": saved.get("base_url")} if "base_url" in patch else {})})
-    return saved
-
-
-@router.get("/ollama-env")
-def ollama_env(user: User = Depends(require_permission("workflows.run"))):
-    """稼働中 Ollama の KV キャッシュ/Flash Attention 環境変数の実際の状態（診断用）。"""
-    return ollama.runtime_env()
-
-
-@router.get("/options-spec")
-def options_spec(user: User = Depends(require_permission("workflows.run"))):
-    """UI がフォームを描くための、設定可能な options キー一覧。"""
-    return {"int": sorted(ollama.OPT_INT), "float": sorted(ollama.OPT_FLOAT),
-            "kv_cache_types": list(ollama.KV_CACHE_TYPES), "think_values": list(ollama.THINK_VALUES)}
-
-
-# モデル個別設定は自由キー（options 群）。ollama 側で許可キー・型を検証する
-class ModelConfigBody(BaseModel):
-    model_config = {"extra": "allow"}
-
-
-@router.get("/{model:path}/config")
-def get_model_config(model: str, user: User = Depends(require_permission("workflows.run"))):
-    return ollama.get_model_config(model)
-
-
-@router.put("/{model:path}/config")
-async def put_model_config(
-    model: str, body: dict,
-    reload: bool = False,
-    user: User = Depends(require_permission("workflows.edit")),
-):
-    """モデル個別設定を保存。reload=true なら新しい設定で即ロードして反映する。"""
-    cfg = ollama.set_model_config(model, body)
-    result: dict = {"config": cfg}
-    if reload:
-        try:
-            result["loaded"] = await ollama.load(model)
-        except ollama.OllamaError as e:
-            result["reload_error"] = str(e)
-    return result
-
-
-@router.get("/hf-search")
-async def hf_search(q: str, user: User = Depends(require_permission("workflows.edit"))):
-    if not q.strip():
-        return []
-    try:
-        return await ollama.hf_search(q.strip())
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-class PullJobBody(BaseModel):
-    model: str = Field(min_length=1, max_length=300)
-
-
-@router.post("/pull-jobs", status_code=201)
-async def start_pull_job(
-    body: PullJobBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """モデル取得をサーバー側ジョブとして開始する（ブラウザを閉じても継続）。"""
-    target = body.model.strip()
-
-    async def run(job: jobs.Job):
-        async for chunk in ollama.pull_stream(target):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "取得中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"model": target}
-
-    job = jobs.create("model.pull", f"モデル取得: {target}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.pull", user=user, resource_type="model", resource_id=target,
-                 request=request, metadata={"job_id": job.id})
-    return {"job_id": job.id}
-
-
-class RegisterJobBody(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    path: str = Field(min_length=1, max_length=1024)
-
-
-@router.post("/register-jobs", status_code=201)
-async def start_register_job(
-    body: RegisterJobBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    """ローカル GGUF 登録をサーバー側ジョブとして開始する（ブラウザを閉じても継続）。"""
-    name, path = body.name.strip(), body.path.strip()
-
-    async def run(job: jobs.Job):
-        async for chunk in ollama.register_gguf_stream(name, path):
-            status = str(chunk.get("status", ""))
-            job.set_progress(status or "処理中", chunk.get("completed"), chunk.get("total"))
-            if status and (not job.events or job.events[-1]["message"] != status):
-                job.log(status)
-        return {"model": name}
-
-    job = jobs.create("model.register", f"ローカル登録: {name}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"), priority=0)
-    audit.record(db, "model.register", user=user, resource_type="model", resource_id=name,
-                 request=request, metadata={"job_id": job.id, "path": path})
-    return {"job_id": job.id}
-
-
-@router.get("/gguf-scan")
-async def gguf_scan(path: str, user: User = Depends(require_permission("workflows.edit"))):
-    """フォルダ内の GGUF ファイル一覧（ローカル登録用）。許可ルート配下のみ。"""
-    try:
-        files = await asyncio.to_thread(ollama.scan_gguf, path)
-    except (PermissionError, FileNotFoundError) as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    return {
-        "path": path,
-        "files": [{**f, "suggest_name": ollama.suggest_model_name(f["name"])} for f in files],
-    }
-
-
-@router.websocket("/register")
-async def register_local(websocket: WebSocket):
-    """ローカル GGUF を Ollama モデルとして登録する。最初のメッセージ {name, path}。
-
-    進捗（ハッシュ計算 → 転送 → 作成）を逐次返す。
-    """
-    db = SessionLocal()
-    try:
-        user = await authenticate_websocket(websocket, db, "workflows.edit")
-        if user is None:
-            return
-        username = user.username
-    finally:
-        db.close()
-    await websocket.accept()
-    try:
-        first = json.loads(await asyncio.wait_for(websocket.receive_text(), timeout=15))
-        name = str(first.get("name", "")).strip()
-        path = str(first.get("path", "")).strip()
-    except (asyncio.TimeoutError, json.JSONDecodeError):
-        await websocket.close(code=4400)
-        return
-    if not name or not path:
-        await websocket.send_text(json.dumps({"type": "error", "message": "モデル名とファイルパスが必要です"}))
-        await websocket.close()
-        return
-    try:
-        async for chunk in ollama.register_gguf_stream(name, path):
-            await websocket.send_text(json.dumps({"type": "progress", **chunk}, ensure_ascii=False))
-        db2 = SessionLocal()
-        try:
-            audit.record(db2, "model.register", username=username, resource_type="model",
-                         resource_id=name, metadata={"path": path})
-        finally:
-            db2.close()
-        await websocket.send_text(json.dumps({"type": "done", "model": name}))
-    except (PermissionError, FileNotFoundError, ollama.OllamaError) as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False))
-    except Exception as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
-    finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
-
-
-@router.get("/{model:path}/show")
-async def show(model: str, user: User = Depends(require_permission("workflows.run"))):
-    try:
-        return await ollama.show(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-class KeepAliveBody(BaseModel):
-    keep_alive: str | int | None = None
-
-
-@router.post("/{model:path}/load")
-async def load(model: str, body: KeepAliveBody, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.load(model, body.keep_alive)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.post("/{model:path}/unload")
-async def unload(model: str, user: User = Depends(require_permission("workflows.edit"))):
-    try:
-        return await ollama.unload(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.delete("/{model:path}")
-async def delete(
-    model: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    try:
-        await ollama.delete(model)
-    except ollama.OllamaError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    audit.record(db, "model.delete", user=user, resource_type="model", resource_id=model, request=request)
-    return {"ok": True}
-
-
-@router.websocket("/pull")
-async def pull(websocket: WebSocket):
-    """モデル取得をストリーミングする。最初のメッセージ {model}。進捗を逐次返す。
-    HuggingFace は model に hf.co/user/repo[:quant] を指定。"""
-    db = SessionLocal()
-    try:
-        user = await authenticate_websocket(websocket, db, "workflows.edit")
-        if user is None:
-            return
-    finally:
-        db.close()
-    await websocket.accept()
-    try:
-        first = await asyncio.wait_for(websocket.receive_text(), timeout=15)
-        model = json.loads(first).get("model", "").strip()
-    except (asyncio.TimeoutError, json.JSONDecodeError):
-        await websocket.close(code=4400)
-        return
-    if not model:
-        await websocket.send_text(json.dumps({"type": "error", "message": "モデル名が空です"}))
-        await websocket.close()
-        return
-    try:
-        async for chunk in ollama.pull_stream(model):
-            await websocket.send_text(json.dumps({"type": "progress", **chunk}, ensure_ascii=False))
-        await websocket.send_text(json.dumps({"type": "done"}))
-    except ollama.OllamaError as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False))
-    except Exception as e:
-        await websocket.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
-    finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
-
-
 # ---- llama.cpp ランタイム（第一級プロバイダー） ----
 
 
@@ -682,7 +363,16 @@ async def llama_assets(user: User = Depends(require_permission("workflows.edit")
 
 
 class LlamaInstallBody(BaseModel):
-    backend: str = Field(pattern="^(vulkan|rocm)$")  # CUDA は Ollama 利用のため対象外
+    backend: str = Field(pattern="^(vulkan|rocm|metal)$")  # CUDA は対象外
+
+
+def _llama_backend(body: LlamaInstallBody) -> str:
+    """この OS で動く種類だけを受ける（Mac は metal だけ、ほかは metal 以外）。"""
+    from app.models_mgmt import llama
+
+    if (body.backend == "metal") != (llama.host.gpu_api == "metal"):
+        raise HTTPException(status_code=422, detail="この種類の llama.cpp は、この機械では動きません")
+    return body.backend
 
 
 @router.post("/llama/install-jobs", status_code=201)
@@ -691,7 +381,7 @@ async def llama_install(body: LlamaInstallBody, request: Request,
     """llama.cpp をサーバー側ジョブで導入する（ブラウザを閉じても継続）。"""
     from app.models_mgmt import llama
 
-    backend = body.backend
+    backend = _llama_backend(body)
 
     async def run(job: jobs.Job):
         return await llama.install_stream(job, backend)
@@ -701,28 +391,6 @@ async def llama_install(body: LlamaInstallBody, request: Request,
     audit.record(db, "llama.install", user=user, resource_type="runtime", resource_id=backend,
                  request=request, metadata={"job_id": job.id})
     return {"job_id": job.id}
-
-
-@router.post("/llama/switch")
-async def llama_switch(body: LlamaInstallBody, request: Request,
-                       user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
-    """導入済みの別バックエンド（rocm/vulkan/cuda）へ切り替える（再ダウンロード不要）。"""
-    from app.models_mgmt import llama
-
-    try:
-        res = await asyncio.to_thread(llama.switch_backend, body.backend)
-    except RuntimeError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    audit.record(db, "llama.switch", user=user, resource_type="runtime",
-                 resource_id=body.backend, request=request)
-    return res
-
-
-@router.get("/llama/instance")
-def llama_get_config(user: User = Depends(require_permission("workflows.run"))):
-    from app.models_mgmt import llama
-
-    return llama.get_config()
 
 
 class LlamaInstanceBody(BaseModel):
@@ -855,39 +523,6 @@ def _llama_instance_patch(body: LlamaInstanceBody, *, existing: dict | None = No
     return patch
 
 
-def _validated_provider_patch(provider_id: str, body: dict) -> dict:
-    patch: dict = body
-    if provider_id == "llama.cpp":
-        # 共通routeではmodel identity/path/portを変えず、既存の型・範囲検証を再利用する。
-        forbidden = sorted(set(body) & {"alias", "model_path", "mmproj_path",
-                                        "spec_draft_model_path", "role", "port",
-                                        "endpoint_id", "order"})
-        if forbidden:
-            raise HTTPException(status_code=422, detail=f"共通設定APIでは変更できない項目です: {', '.join(forbidden)}")
-        try:
-            patch = LlamaInstanceBody.model_validate(body).model_dump(exclude_none=True)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return patch
-
-
-@router.put("/llama/instance")
-def llama_put_config(
-    body: LlamaInstanceBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import llama
-
-    patch = _llama_instance_patch(body)
-    try:
-        result = llama.save_config({"instance": patch})
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "llama.instance_save", user=user, resource_type="runtime", request=request,
-                 metadata={"alias": result.get("selected_alias")})
-    return result
-
-
 @router.get("/llama/instances")
 async def llama_instances(user: User = Depends(require_permission("workflows.run"))):
     from app.models_mgmt import llama
@@ -984,19 +619,6 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
     from app.models_mgmt import capacity
 
     return await capacity.snapshot()
-
-
-@router.get("/llama/endpoints/{endpoint_id}/capacity")
-async def llama_endpoint_capacity(
-    endpoint_id: str, user: User = Depends(require_permission("workflows.run")),
-):
-    """KVプールの使用状況。共有KVでは総量が尽きると即エラーになるため、UIで残量を見せる。"""
-    from app.models_mgmt import llama
-
-    endpoint = next((e for e in llama.list_endpoints() if e["id"] == endpoint_id), None)
-    if endpoint is None:
-        raise HTTPException(status_code=404, detail="エンドポイントが見つかりません")
-    return await llama.endpoint_capacity(int(endpoint["port"]))
 
 
 @router.get("/hf/search")
@@ -1229,37 +851,12 @@ def llama_duplicate_instance(
     return {"ok": True, "alias": body.alias}
 
 
-@router.post("/llama/start")
-async def llama_start(request: Request, user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
-    from app.models_mgmt import llama
-
-    ok, err = await asyncio.to_thread(llama.start_instance)
-    if not ok:
-        raise HTTPException(status_code=502, detail=err or "起動に失敗しました")
-    audit.record(db, "llama.start", user=user, resource_type="runtime", request=request)
-    return {"ok": True}
-
-
-@router.post("/llama/stop")
-async def llama_stop(
-    request: Request, user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import llama
-
-    ok, err = await asyncio.to_thread(llama.stop_instance)
-    audit.record(db, "llama.stop", user=user, resource_type="runtime", request=request)
-    return {"ok": ok, "error": err}
-
-
 @router.get("/embedding-endpoints")
 async def embedding_endpoints(user: User = Depends(require_permission("workflows.run"))):
     """RAG設定用の埋め込みモデル候補（管理済みモデルから選択できるようにする）。
 
-    role=embedding のllama.cpp instance（自動起動対応）と、Ollamaの埋め込み系
-    モデル（名前ヒューリスティック）を返す。
+    role=embedding のllama.cpp instance（自動起動対応）を返す。
     """
-    import re as _re
-
     from app.models_mgmt import llama
 
     endpoints = []
@@ -1269,15 +866,6 @@ async def embedding_endpoints(user: User = Depends(require_permission("workflows
                 "label": f"{item['alias']}（llama.cpp・自動起動）",
                 "base_url": str(item["base_url"]), "model": str(item["alias"]),
             })
-    try:
-        for m in await ollama.list_models():
-            if _re.search(r"embed|bge|e5|gte|minilm", str(m["name"]), _re.I):
-                endpoints.append({
-                    "label": f"{m['name']}（Ollama）",
-                    "base_url": ollama.base_url() + "/v1", "model": str(m["name"]),
-                })
-    except ollama.OllamaError:
-        pass
     return {"endpoints": endpoints}
 
 
@@ -1297,7 +885,7 @@ async def llama_role_preset_install(
     """プリセットのGGUFダウンロード+instance登録をサーバー側ジョブで行う。"""
     from app.models_mgmt import role_presets
 
-    preset = role_presets.ROLE_PRESETS.get(preset_id)
+    preset = role_presets.available_presets().get(preset_id)
     if preset is None:
         raise HTTPException(status_code=404, detail="未知のプリセットです")
 
@@ -1327,7 +915,8 @@ def retrieval_models(user: User = Depends(require_permission("workflows.run"))):
 
     gpu = [p for p in role_presets.preset_status() if p.get("role") == "reranker"]
     return {
-        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS],
+        "cpu_rerankers": [cpu_reranker.status(m) for m in cpu_reranker.MODELS
+                          if not host.apple_silicon or m == "ruri-reranker"],
         "gpu_reranker_installed": llama.find_role_instance("reranker") is not None,
         "gpu_rerankers": gpu,
         "selection": cpu_reranker.selection(),
@@ -1362,6 +951,8 @@ async def retrieval_cpu_install(model_id: str, request: Request,
 
     if model_id not in cpu_reranker.MODELS:
         raise HTTPException(status_code=404, detail="未知のモデルです")
+    if host.apple_silicon and model_id != "ruri-reranker":
+        raise HTTPException(status_code=422, detail="この Mac では CPU 版の ruri を選んでください")
     job = cpu_reranker.start_install_job(model_id, user.id)
     audit.record(db, "model.retrieval_install", user=user, resource_type="model", resource_id=model_id,
                  request=request, metadata={"job_id": job.id})
@@ -1632,6 +1223,114 @@ def strata_delete_instance(
     return result
 
 
+# ---- コンテナのランタイム（Radiance・Sly-Radiance）の登録・起動・停止。入口は 2 組、仕事はここの 1 つ ----
+
+@dataclass(frozen=True)
+class _ContainerRuntime:
+    """同じ形の入口（instances の一覧・登録・更新・start-jobs・stop・delete・log）が使う、ランタイムごとの違い。"""
+    provider: str                                   # provider_adapters の id
+    audit: str                                      # 監査・ジョブの名前の頭
+    label: str
+    error: str                                      # そのランタイムの例外の名前（ほかの例外は握りつぶさない）
+    selection_keys: tuple[str, ...] = ("model_path",)
+    loading_note: str = ""
+
+    @property
+    def module(self):
+        from app.models_mgmt import local_llm
+
+        return local_llm.module_for(self.provider)
+
+    @property
+    def _error(self) -> type[Exception]:
+        return getattr(self.module, self.error)
+
+    @property
+    def missing(self) -> str:
+        return f"{self.label}モデル設定がありません"
+
+    def listing(self) -> dict:
+        module = self.module
+        return {"runtime": module.runtime_status(), "instances": module.list_instances() if module.installed() else []}
+
+    def _require(self, alias: str) -> None:
+        if alias not in {item["alias"] for item in self.module.list_instances()}:
+            raise HTTPException(status_code=404, detail=self.missing)
+
+    def _record(self, action: str, alias: str, request: Request, user: User, db, **extra) -> None:
+        audit.record(db, f"{self.audit}.{action}", user=user, resource_type="model", resource_id=alias, request=request, **extra)
+
+    def create(self, body: BaseModel, request: Request, user: User, db) -> dict:
+        values = body.model_dump()
+        alias = values["alias"]
+        _enforce_new_selection(values, keys=self.selection_keys)
+        try:
+            result = self.module.save_instance(values.pop("alias"), **values)
+        except self._error as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        self._record("instance_create", alias, request, user, db)
+        return result
+
+    def update(self, alias: str, body: BaseModel, request: Request, user: User, db) -> dict:
+        values = body.model_dump()
+        if alias != values["alias"]:
+            raise HTTPException(status_code=422, detail="モデル別名は変更できません")
+        try:
+            _enforce_new_selection(values, existing=self.module.get_instance(alias), keys=self.selection_keys)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        values.pop("alias")
+        try:
+            result = self.module.save_instance(alias, **values, replace=True)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=self.missing) from exc
+        except self._error as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        self._record("instance_update", alias, request, user, db)
+        return result
+
+    async def start(self, alias: str, request: Request, user: User, db) -> dict:
+        await asyncio.to_thread(self._require, alias)
+
+        async def run(job: jobs.Job) -> dict:
+            job.set_progress(f"{self.label}モデルを読み込んでいます{self.loading_note}", 0, 1)
+            from app.models_mgmt import provider_adapters
+            await provider_adapters.load_model(self.provider, alias)
+            job.set_progress("起動完了", 1, 1)
+            return {"alias": alias, "loaded": True}
+
+        job = jobs.create(f"model.{self.audit}.start", f"{self.label}起動: {alias}", run,
+                          owner_user_id=user.id, idempotency_key=request.headers.get("idempotency-key"))
+        self._record("start", alias, request, user, db, metadata={"job_id": job.id})
+        return {"job_id": job.id}
+
+    async def stop(self, alias: str, request: Request, user: User, db) -> dict:
+        ok, error = await asyncio.to_thread(self.module.stop_instance, alias)
+        if not ok:
+            raise HTTPException(status_code=422, detail=error)
+        self._record("stop", alias, request, user, db)
+        return {"alias": alias, "loaded": False}
+
+    def delete(self, alias: str, request: Request, user: User, db) -> dict:
+        try:
+            result = self.module.delete_instance(alias)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=self.missing) from exc
+        except self._error as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        self._record("instance_delete", alias, request, user, db)
+        return result
+
+    def log(self, alias: str) -> dict:
+        self._require(alias)
+        return {"alias": alias, "log": self.module.log_tail(alias, 80)}
+
+
+_RADIANCE = _ContainerRuntime("radiance", "radiance", "Radiance", "RadianceError")
+_SLY_RADIANCE = _ContainerRuntime("sly-radiance", "sly_radiance", "Sly-Radiance", "SlyRadianceError",
+                                  ("model_path", "drafter_path"), "（初回はカーネルの compile で約10分）")
+
+
 # ---- Radiance（StillDeadcode/radiance）: Strata と同じ形の登録・起動・停止 ----
 
 class RadianceModelBody(BaseModel):
@@ -1647,7 +1346,7 @@ class RadianceModelBody(BaseModel):
     speculative_tokens: int | None = Field(default=None, ge=0, le=15)
     gpu_headroom_mib: int = Field(default=1024, ge=96, le=16384)
     # Default thinking for requests that name none ("" = the template's own, xhigh) and its cap (0 = none).
-    reasoning_effort: Literal["", "none", "low", "medium", "xhigh"] = ""
+    reasoning_effort: Literal["", "none", "low", "medium", "high", "xhigh"] = ""
     thinking_budget: int = Field(default=0, ge=0, le=262144)
     # More VRAM for the cache (delta-net state f16, vision tower in RAM); weights may leave the card (slow).
     memory_saver: bool = False
@@ -1660,113 +1359,42 @@ class RadianceModelBody(BaseModel):
 
 @router.get("/radiance/instances")
 def radiance_instances(user: User = Depends(require_permission("workflows.run"))):
-    from app.models_mgmt import radiance
-    return {"runtime": radiance.runtime_status(),
-            "instances": radiance.list_instances() if radiance.installed() else []}
+    return _RADIANCE.listing()
 
 
 @router.post("/radiance/instances", status_code=201)
-def radiance_create_instance(
-    body: RadianceModelBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import radiance
-    values = body.model_dump()
-    _enforce_new_selection(values)
-    try:
-        result = radiance.save_instance(values.pop("alias"), **values)
-    except radiance.RadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "radiance.instance_create", user=user, resource_type="model",
-                 resource_id=body.alias, request=request)
-    return result
+def radiance_create_instance(body: RadianceModelBody, request: Request,
+                             user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _RADIANCE.create(body, request, user, db)
 
 
 @router.put("/radiance/instances/{alias}")
-def radiance_update_instance(
-    alias: str, body: RadianceModelBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import radiance
-    if alias != body.alias:
-        raise HTTPException(status_code=422, detail="モデル別名は変更できません")
-    values = body.model_dump()
-    try:
-        _enforce_new_selection(values, existing=radiance.get_instance(alias))
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    values.pop("alias")
-    try:
-        result = radiance.save_instance(alias, **values, replace=True)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Radianceモデル設定がありません") from exc
-    except radiance.RadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "radiance.instance_update", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return result
+def radiance_update_instance(alias: str, body: RadianceModelBody, request: Request,
+                             user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _RADIANCE.update(alias, body, request, user, db)
 
 
 @router.post("/radiance/instances/{alias}/start-jobs", status_code=201)
-async def radiance_start_job(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import radiance
-    if alias not in {item["alias"] for item in await asyncio.to_thread(radiance.list_instances)}:
-        raise HTTPException(status_code=404, detail="Radianceモデル設定がありません")
-
-    async def run(job: jobs.Job) -> dict:
-        job.set_progress("Radianceモデルを読み込んでいます", 0, 1)
-        from app.models_mgmt import provider_adapters
-        await provider_adapters.load_model("radiance", alias)
-        job.set_progress("起動完了", 1, 1)
-        return {"alias": alias, "loaded": True}
-
-    job = jobs.create("model.radiance.start", f"Radiance起動: {alias}", run,
-                      owner_user_id=user.id, idempotency_key=request.headers.get("idempotency-key"))
-    audit.record(db, "radiance.start", user=user, resource_type="model",
-                 resource_id=alias, request=request, metadata={"job_id": job.id})
-    return {"job_id": job.id}
+async def radiance_start_job(alias: str, request: Request,
+                             user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _RADIANCE.start(alias, request, user, db)
 
 
 @router.post("/radiance/instances/{alias}/stop")
-async def radiance_stop_instance(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import radiance
-    ok, error = await asyncio.to_thread(radiance.stop_instance, alias)
-    if not ok:
-        raise HTTPException(status_code=422, detail=error)
-    audit.record(db, "radiance.stop", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return {"alias": alias, "loaded": False}
+async def radiance_stop_instance(alias: str, request: Request,
+                                 user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _RADIANCE.stop(alias, request, user, db)
 
 
 @router.post("/radiance/instances/{alias}/delete")
-def radiance_delete_instance(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import radiance
-    try:
-        result = radiance.delete_instance(alias)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Radianceモデル設定がありません") from exc
-    except radiance.RadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "radiance.instance_delete", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return result
+def radiance_delete_instance(alias: str, request: Request,
+                             user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _RADIANCE.delete(alias, request, user, db)
 
 
 @router.get("/radiance/instances/{alias}/log")
 def radiance_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
-    from app.models_mgmt import radiance
-    if alias not in {item["alias"] for item in radiance.list_instances()}:
-        raise HTTPException(status_code=404, detail="Radianceモデル設定がありません")
-    return {"alias": alias, "log": radiance.log_tail(alias, 80)}
+    return _RADIANCE.log(alias)
 
 
 # ---- Sly-Radiance（SlyBase/vllm-sly-radiance）: Radiance と同じ形の登録・起動・停止 ----
@@ -1812,114 +1440,42 @@ def sly_radiance_inspect(path: str, user: User = Depends(require_permission("wor
 
 @router.get("/sly-radiance/instances")
 def sly_radiance_instances(user: User = Depends(require_permission("workflows.run"))):
-    from app.models_mgmt import sly_radiance
-    return {"runtime": sly_radiance.runtime_status(),
-            "instances": sly_radiance.list_instances() if sly_radiance.installed() else []}
+    return _SLY_RADIANCE.listing()
 
 
 @router.post("/sly-radiance/instances", status_code=201)
-def sly_radiance_create_instance(
-    body: SlyRadianceModelBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import sly_radiance
-    values = body.model_dump()
-    _enforce_new_selection(values, keys=("model_path", "drafter_path"))
-    try:
-        result = sly_radiance.save_instance(values.pop("alias"), **values)
-    except sly_radiance.SlyRadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "sly_radiance.instance_create", user=user, resource_type="model",
-                 resource_id=body.alias, request=request)
-    return result
+def sly_radiance_create_instance(body: SlyRadianceModelBody, request: Request,
+                                 user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SLY_RADIANCE.create(body, request, user, db)
 
 
 @router.put("/sly-radiance/instances/{alias}")
-def sly_radiance_update_instance(
-    alias: str, body: SlyRadianceModelBody, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import sly_radiance
-    if alias != body.alias:
-        raise HTTPException(status_code=422, detail="モデル別名は変更できません")
-    values = body.model_dump()
-    try:
-        _enforce_new_selection(values, existing=sly_radiance.get_instance(alias),
-                               keys=("model_path", "drafter_path"))
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    values.pop("alias")
-    try:
-        result = sly_radiance.save_instance(alias, **values, replace=True)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Sly-Radianceモデル設定がありません") from exc
-    except sly_radiance.SlyRadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "sly_radiance.instance_update", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return result
+def sly_radiance_update_instance(alias: str, body: SlyRadianceModelBody, request: Request,
+                                 user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SLY_RADIANCE.update(alias, body, request, user, db)
 
 
 @router.post("/sly-radiance/instances/{alias}/start-jobs", status_code=201)
-async def sly_radiance_start_job(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import sly_radiance
-    if alias not in {item["alias"] for item in await asyncio.to_thread(sly_radiance.list_instances)}:
-        raise HTTPException(status_code=404, detail="Sly-Radianceモデル設定がありません")
-
-    async def run(job: jobs.Job) -> dict:
-        job.set_progress("Sly-Radianceモデルを読み込んでいます（初回はカーネルの compile で約10分）", 0, 1)
-        from app.models_mgmt import provider_adapters
-        await provider_adapters.load_model("sly-radiance", alias)
-        job.set_progress("起動完了", 1, 1)
-        return {"alias": alias, "loaded": True}
-
-    job = jobs.create("model.sly_radiance.start", f"Sly-Radiance起動: {alias}", run,
-                      owner_user_id=user.id, idempotency_key=request.headers.get("idempotency-key"))
-    audit.record(db, "sly_radiance.start", user=user, resource_type="model",
-                 resource_id=alias, request=request, metadata={"job_id": job.id})
-    return {"job_id": job.id}
+async def sly_radiance_start_job(alias: str, request: Request,
+                                 user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SLY_RADIANCE.start(alias, request, user, db)
 
 
 @router.post("/sly-radiance/instances/{alias}/stop")
-async def sly_radiance_stop_instance(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import sly_radiance
-    ok, error = await asyncio.to_thread(sly_radiance.stop_instance, alias)
-    if not ok:
-        raise HTTPException(status_code=422, detail=error)
-    audit.record(db, "sly_radiance.stop", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return {"alias": alias, "loaded": False}
+async def sly_radiance_stop_instance(alias: str, request: Request,
+                                     user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SLY_RADIANCE.stop(alias, request, user, db)
 
 
 @router.post("/sly-radiance/instances/{alias}/delete")
-def sly_radiance_delete_instance(
-    alias: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
-    from app.models_mgmt import sly_radiance
-    try:
-        result = sly_radiance.delete_instance(alias)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Sly-Radianceモデル設定がありません") from exc
-    except sly_radiance.SlyRadianceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "sly_radiance.instance_delete", user=user, resource_type="model",
-                 resource_id=alias, request=request)
-    return result
+def sly_radiance_delete_instance(alias: str, request: Request,
+                                 user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SLY_RADIANCE.delete(alias, request, user, db)
 
 
 @router.get("/sly-radiance/instances/{alias}/log")
 def sly_radiance_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
-    from app.models_mgmt import sly_radiance
-    if alias not in {item["alias"] for item in sly_radiance.list_instances()}:
-        raise HTTPException(status_code=404, detail="Sly-Radianceモデル設定がありません")
-    return {"alias": alias, "log": sly_radiance.log_tail(alias, 80)}
+    return _SLY_RADIANCE.log(alias)
 
 
 # ---- ランタイム共通の目録・取得・登録・設定（docs/PLAN-model-catalog.md「run3 共通バックエンド API」） ----
@@ -2111,7 +1667,15 @@ def _instance_row(item: dict, runtime: str, fmt: str) -> dict:
         "n_parallel": int(item.get("n_parallel") or 0),
         "base_url": item.get("base_url", ""),
         "selected": bool(item.get("selected")),
+        **_weights_view(item),
     }
+
+
+def _weights_view(item: dict) -> dict:
+    from app.models_mgmt import weights
+
+    marked = weights.annotate(dict(item))
+    return {"weights_missing": marked["weights_missing"], "weights_reason": marked["weights_reason"]}
 
 
 @router.get("/instances")

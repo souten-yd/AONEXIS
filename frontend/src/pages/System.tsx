@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useOverview } from "../api/hooks";
+import { useIsMac, useOverview } from "../api/hooks";
 import { useMetrics } from "../stores";
 import { formatBps, formatBytes, formatUptime } from "../lib/format";
 import { Skeleton } from "../components/ui";
@@ -60,6 +60,7 @@ export default function SystemPage() {
   });
 
   const host = overview?.host;
+  const mac = useIsMac();   // 温度・電力・クロックは、管理者の権限が無いと読めない
   const m = latest;
 
   return (
@@ -92,14 +93,14 @@ export default function SystemPage() {
               k="ロードアベレージ"
               v={m.cpu.load.map((l) => l.toFixed(2)).join(" / ")}
             />
-            <Row
+            {!(mac && !m.cpu.freq_mhz) && <Row
               k="クロック"
               v={m.cpu.freq_mhz ? `${(m.cpu.freq_mhz / 1000).toFixed(2)} GHz` : "N/A"}
-            />
-            <Row
+            />}
+            {!mac && <Row
               k="温度"
               v={m.cpu.temperature_c != null ? `${m.cpu.temperature_c.toFixed(0)}°C` : "N/A"}
-            />
+            />}
           </dl>
           <div className="mt-3 flex flex-wrap gap-1">
             {m.cpu.per_cpu.map((p, i) => (
@@ -134,6 +135,7 @@ export default function SystemPage() {
                   : "N/A"
               }
             />
+            {!mac && <>
             <Row
               k="温度"
               v={m.gpu.temperature_c != null ? `${m.gpu.temperature_c.toFixed(0)}°C` : "N/A"}
@@ -150,7 +152,9 @@ export default function SystemPage() {
                   : "N/A"
               }
             />
+            </>}
           </dl>
+          {mac && <p className="mt-3 text-xs text-zinc-400">温度と消費電力は、この Mac では読めません（管理者の権限が要るため）。</p>}
         </Section>
       )}
 
@@ -160,9 +164,9 @@ export default function SystemPage() {
           <Skeleton className="h-16" />
         ) : (
           <>
-            <p className="num mb-3 text-xs text-zinc-400">
+            {!mac && <p className="num mb-3 text-xs text-zinc-400">
               IO wait: {disks[0]?.io_wait_percent != null ? `${disks[0].io_wait_percent.toFixed(1)}%` : "N/A"}
-            </p>
+            </p>}
             <ul className="space-y-4">
               {disks.map((d) => (
                 <li key={d.mountpoint} className="text-sm">
@@ -182,9 +186,9 @@ export default function SystemPage() {
                     <span className="max-w-full truncate font-mono">{d.physical_device ?? d.device}</span>
                     <span className="num">R {d.read_bps != null ? formatBps(d.read_bps) : "N/A"}</span>
                     <span className="num">W {d.write_bps != null ? formatBps(d.write_bps) : "N/A"}</span>
-                    <span className="num" title={d.temperature_sensor ?? undefined}>
+                    {!mac && <span className="num" title={d.temperature_sensor ?? undefined}>
                       温度 {d.temperature_c != null ? `${d.temperature_c.toFixed(0)}°C` : "N/A"}
-                    </span>
+                    </span>}
                     <span className={d.smart_status === "failed" ? "font-medium text-red-600 dark:text-red-400" : d.smart_status === "passed" ? "text-emerald-600 dark:text-emerald-400" : ""}>
                       SMART {d.smart_status === "passed" ? "正常" : d.smart_status === "failed" ? "異常" : d.smart_status === "unknown" ? "不明" : "N/A"}
                     </span>
@@ -226,7 +230,7 @@ export default function SystemPage() {
         )}
       </Section>
 
-      {/* Control Deck 自己状態 */}
+      {/* AONEXIS 自己状態 */}
       <SelfStatusSection />
 
       {/* 上位プロセス */}
@@ -275,6 +279,7 @@ const CHECK_LABELS: Record<string, string> = {
 };
 
 function SelfStatusSection() {
+  const mac = useIsMac();
   const { data } = useQuery({
     queryKey: ["self-status"],
     queryFn: () => api<SelfStatus>("/system/self-status"),
@@ -282,15 +287,15 @@ function SelfStatusSection() {
   });
   if (!data) return null;
   return (
-    <Section title="Control Deck 自己診断">
+    <Section title="AONEXIS 自己診断">
       <ul className="space-y-1.5 text-sm">
-        <li className="flex items-center gap-2">
+        {!mac && <li className="flex items-center gap-2">
           <StatusDot ok={data.watchdog_enabled} warn={!data.watchdog_enabled} />
           systemd ウォッチドッグ
           <span className="text-xs text-zinc-400">
             {data.watchdog_enabled ? "有効（ハング時自動再起動）" : "無効（./deck.sh service で有効化）"}
           </span>
-        </li>
+        </li>}
         {Object.entries(data.checks).map(([key, c]) => (
           <li key={key} className="flex items-center gap-2">
             <StatusDot ok={c.ok} />

@@ -35,7 +35,8 @@ from pathlib import Path
 from app.config import data_dir
 from app.features.auto_update import _read, _write, due, valid_time
 from app.models_mgmt import successors
-from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, supertonic
+from app.platforms import host
+from app.speech import engine_updates, evaluate, irodori, irodori_files, irodori_native, pins, settings, supertonic
 from app.web_collector import egress, github_api
 from app.workflows import asr
 
@@ -72,6 +73,7 @@ COMPONENTS: tuple[Component, ...] = (
     Component("tts-irodori-cpu", "irodori-cpu とモデル", "tts", ("irodori-cpu",), "GitHub・Hugging Face", True, lambda: irodori_native.ready()),
     Component("tts-supertonic-3", "Supertonic 3", "tts", ("supertonic-3",), "上流は開発終了（保管庫のみ）", False, lambda: supertonic.ready()),
 )
+COMPONENTS = tuple(c for c in COMPONENTS if any(e in settings.ASR_ENGINES + settings.TTS_ENGINES for e in c.engines))
 BY_ID = {item.id: item for item in COMPONENTS}
 
 
@@ -259,10 +261,41 @@ def _settings_path() -> Path:
     return data_dir() / "updates" / "speech-auto.json"
 
 
+def _no_comparison(component_id: str) -> str:
+    """Mac で、入れ替えの前の聞き比べができない理由（できれば空。Linux は常に空）。"""
+    if host.name != "macos":
+        return ""
+    if component_id == "asr-parakeet":
+        return "英語の聞き比べは、まだ Mac に対応していません"      # 英語の評価の音を作る TTS（Supertonic 3）が無い
+    if shutil.which("ffmpeg") is None:
+        return f"更新の前の聞き比べに ffmpeg が必要です（{host.install_command('ffmpeg')}）"
+    if not asr.haas_ready():
+        return "更新の前の聞き比べに Haas-ja が必要です"
+    if component_id != "tts-irodori-cpu" and not irodori_native.ready():
+        return "更新の前の聞き比べに irodori-cpu が必要です"
+    if component_id == "asr-lid" and not asr.auto_ready():
+        return "更新の前の聞き比べに Parakeet が必要です"
+    return ""
+
+
+def _hold(component_id: str, found: dict) -> dict:
+    """Mac で、聞き比べができない（か、Mac 用が無い）更新を止め、理由だけを残す。
+    止めないと、自動更新が毎日モデルを取ってから失敗して通知するか、比べた件数が 0 のまま入れ替わる。"""
+    if found["available"] and component_id in ("asr-sherpa", "tts-irodori-cpu"):
+        if component_id == "asr-sherpa" and host.name == "macos" and not found["bytes"]:
+            found = {**found, "available": False, "note": f"{found['latest']} に Mac 用はまだありません"}
+        elif reason := _no_comparison(component_id):
+            found = {**found, "available": False, "note": f"{found['latest']} があります。{reason}"}
+    successor = found.get("successor")
+    if successor and successor.get("auto") and (reason := _no_comparison(component_id)):
+        found = {**found, "successor": {**successor, "auto": None, "held": {"candidate": successor["auto"], "reason": reason}}}
+    return found
+
+
 def check_one(component: Component) -> dict:
     """1 部品の確認（読むだけ）。失敗は例外にせず error に入れる（1 つの失敗で他の確認を止めない）。"""
     try:
-        return {**_CHECKS[component.id](), "error": ""}
+        return {**_hold(component.id, _CHECKS[component.id]()), "error": ""}
     except Exception as exc:  # noqa: BLE001 - どの失敗も画面に出す
         logger.warning("音声の更新の確認に失敗しました %s: %s", component.id, exc)
         return {"current": "", "latest": "", "available": False, "bytes": 0, "note": "", "error": str(exc)[:300]}
@@ -314,6 +347,10 @@ def _successor_view(raw: dict | None) -> dict | None:
         return None
     top = raw["newest"]
     auto = raw.get("auto")
+    if held := raw.get("held"):       # Mac: 形式は同じだが、聞き比べができないので入れ替えない
+        c = held["candidate"]
+        return {"text": f"新しい世代 {c['version']}（{c['owner']}）があります。{held['reason']}。自動では入れません",
+                "auto": False, "newest": top, "others": raw.get("others") or []}
     # 形式が違っても、専用のエンジンとして入れられる世代（Haas-ja v1.5 の公式 ONNX）は、そのエンジンのカードへ案内する
     engine = next((_ENGINE_FOR_REPO[c["repo"].casefold()] for c in [top, *(raw.get("others") or [])] if c["repo"].casefold() in _ENGINE_FOR_REPO), "")
     if engine and not auto:

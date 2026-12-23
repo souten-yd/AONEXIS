@@ -94,7 +94,7 @@ def launch_plan(project: Path) -> dict | None:
 
 
 def notes_text(items: list[dict]) -> str:
-    lines = ["# USB 機器（ControlDeck が渡したもの）", "",
+    lines = ["# USB 機器（AONEXIS が渡したもの）", "",
              "この箱には次の USB 機器が渡されています。環境変数 CONTROLDECK_DEVICES にも JSON（種類・名前・箱の中のパス）があります。", ""]
     for item in items:
         where = "usbmuxd のソケット（idevice* がこれを通して iPhone と話します）" if item["kind"] == "ios" else "デバイスファイル"

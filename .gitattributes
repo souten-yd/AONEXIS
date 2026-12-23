@@ -7,4 +7,5 @@ docs/ISSUES.md merge=union
 # 「生成物が古い」を見つけるので作り直す。driver の登録は版管理されないので `./deck.sh git-setup` で 1 回行う。
 docs/test-catalog.md merge=regen
 docs/ROUTE-MAP.md merge=regen
+docs/ROUTE-MAP-MACOS.md merge=regen
 docs/FEATURE-MAP.md merge=regen

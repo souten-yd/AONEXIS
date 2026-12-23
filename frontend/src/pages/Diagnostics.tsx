@@ -1,4 +1,4 @@
-/** 診断: ControlDeck の不調（再起動・OOM・詰まり・遅い API・エラー）を 1 画面で見て、
+/** 診断: AONEXIS の不調（再起動・OOM・詰まり・遅い API・エラー）を 1 画面で見て、
  * AI に渡せるレポートにする。自己診断とテストの実行もここから。 */
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,8 @@ import { Link } from "react-router-dom";
 
 type Status = "ok" | "warn" | "fail";
 interface Check { name: string; status: Status; detail: string; seconds: number }
+/** 止まった理由を記録しない OS（Mac）。異常には数えない（backend/app/diagnostics/journal.py の NO_CAUSE） */
+const NO_CAUSE = "理由の記録なし";
 interface Restart { ts: number; cause: string; details: string[] }
 interface Oom { ts: number; process: string; unit: string; anon_rss_gb: number; shmem_rss_gb: number }
 interface UnitFailure { ts: number; unit: string; kind: string; message: string; requested_stop?: boolean }
@@ -126,7 +128,7 @@ export default function DiagnosticsPage() {
   };
 
   const restarts = data?.journal.restarts ?? [];
-  const abnormal = restarts.filter((r) => r.cause !== "更新" && r.cause !== "手動・通常の再起動");
+  const abnormal = restarts.filter((r) => r.cause !== "更新" && r.cause !== "手動・通常の再起動" && r.cause !== NO_CAUSE);
   const stopHangs = abnormal.filter((r) => r.cause.startsWith("終了処理")).length;
   const failures = Object.entries((data?.journal.unit_failures ?? [])
     .filter((f) => f.kind !== "exited" && !f.requested_stop)

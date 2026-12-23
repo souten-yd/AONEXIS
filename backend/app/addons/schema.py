@@ -75,7 +75,7 @@ class NavigationContributionV1(BaseModel):
     @model_validator(mode="after")
     def validate_navigation(self) -> "NavigationContributionV1":
         if self.permission not in ALL_PERMISSIONS:
-            raise ValueError("navigation.permission は Control Deck の既知の権限にしてください")
+            raise ValueError("navigation.permission は AONEXIS の既知の権限にしてください")
         if self.url.startswith("/") and not self.url.startswith("//") and "\\" not in self.url:
             return self
         _validate_service_url(self.url, "navigation.url")
@@ -137,7 +137,7 @@ class ContributionBase(BaseModel):
     @model_validator(mode="after")
     def validate_base(self) -> "ContributionBase":
         if self.permission not in ALL_PERMISSIONS:
-            raise ValueError("contribution.permission は Control Deck の既知の権限にしてください")
+            raise ValueError("contribution.permission は AONEXIS の既知の権限にしてください")
         labels = [self.label] if isinstance(self.label, str) else list(self.label.values())
         if not labels or any(not label or len(label) > 80 for label in labels):
             raise ValueError("label は1〜80文字にしてください")

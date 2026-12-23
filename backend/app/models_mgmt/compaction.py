@@ -80,6 +80,12 @@ def window_for(base_url: str, model: str) -> int:
     """The per-request window of the managed model behind base_url (0 if unknown)."""
     from urllib.parse import urlsplit
 
+    if model.startswith("cloud:"):
+        from app.models_mgmt import cloud
+
+        pid, _, mid = model.removeprefix("cloud:").partition("/")
+        return cloud.context_length(pid, mid) or 0
+
     from app.models_mgmt import local_llm
 
     try:

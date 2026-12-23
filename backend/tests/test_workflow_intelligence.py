@@ -50,11 +50,11 @@ def test_runtime_route_scores_live_state_and_tolerates_na(monkeypatch):
         return {
             "gpu": {"name": None, "vram_total_bytes": None, "vram_used_bytes": None, "vram_free_bytes": None},
             "providers": [
-                {"id": "a", "provider": "ollama", "base_url": "http://a/v1", "available": True, "selected": False, "managed": True, "models": ["cold"]},
+                {"id": "a", "provider": "llama.cpp", "base_url": "http://a/v1", "available": True, "selected": False, "managed": True, "models": ["cold"]},
                 {"id": "b", "provider": "llama", "base_url": "http://b/v1", "available": True, "selected": True, "managed": True, "models": ["hot"]},
             ],
             "models": [
-                {"runtime": "ollama", "base_url": "http://a/v1", "model": "cold", "loaded": False, "context_window": 8192, "vram_bytes": None},
+                {"runtime": "llama.cpp", "base_url": "http://a/v1", "model": "cold", "loaded": False, "context_window": 8192, "vram_bytes": None},
                 {"runtime": "llama", "base_url": "http://b/v1", "model": "hot", "loaded": True, "context_window": 32768, "vram_bytes": None},
             ],
         }

@@ -13,6 +13,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 
+if sys.version_info < (3, 11):      # 読み込む部品が 3.11 の書き方を使う。macOS に付いてくる python3 は 3.9
+    raise SystemExit("Python 3.11 以上で動かしてください（今の Python: %d.%d）" % sys.version_info[:2])
+
 from flowapp.runner import FlowError, run_flow
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
@@ -148,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     flow = load_flow()
     parser = argparse.ArgumentParser(
         prog=flow.get("slug") or "flow-app",
-        description=f"{flow.get('name')} — {flow.get('description') or 'Control Deck Workflowから書き出した実行アプリ'}",
+        description=f"{flow.get('name')} — {flow.get('description') or 'AONEXIS Workflowから書き出した実行アプリ'}",
     )
     parser.add_argument("--input", help="入力JSON（例: '{\"text\":\"hello\"}'）。'-' で標準入力から読み込む")
     parser.add_argument("--input-file", help="入力JSONファイル")

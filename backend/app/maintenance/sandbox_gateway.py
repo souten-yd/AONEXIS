@@ -33,12 +33,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.sandbox_gateway")
 
 API = "/api/v1/llm/v1"
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_CONCURRENT = 4
-FORWARD_REQUEST_HEADERS = {"content-type", "accept", "accept-encoding", "x-control-deck-confidential"}
+FORWARD_REQUEST_HEADERS = {"content-type", "accept", "accept-encoding", "x-control-deck-confidential", "x-llm-usage"}
 _DROP_RESPONSE_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
     "transfer-encoding", "upgrade", "set-cookie",
@@ -60,7 +62,7 @@ KEEPALIVE_SECONDS = 30 * 60
 MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
     "control_deck.lab_run_logs", "control_deck.lab_run_stop",
-    "control_deck.report", "control_deck.research",
+    "control_deck.report", "control_deck.research", "control_deck.ui_check",
 })
 # 本番の操作の道具（capability `ops` の箱にだけ中継が通す。addons/ops_tools.py の OPS_TOOLS と同じ集合を試験が確かめる）
 OPS_TOOLS = frozenset({
@@ -144,8 +146,8 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             if not allow_llm and path.startswith(API):
                 return _deny("この作業場にはローカル LLM を借りる機能がありません")
             if not allow_tools and path.startswith(mcp_api):
-                return _deny("この作業場には ControlDeck の道具を使う機能がありません")
-            return _deny("このサンドボックスの中継は、モデル一覧・チャット・許可した ControlDeck の道具（・許可した場合のモデル読み込み）だけを通します")
+                return _deny("この作業場には AONEXIS の道具を使う機能がありません")
+            return _deny("このサンドボックスの中継は、モデル一覧・チャット・許可した AONEXIS の道具（・許可した場合のモデル読み込み）だけを通します")
         if state["active"] >= max_concurrent:
             logger.info("%s %s 429 %.0fms", method, path[:120], (time.monotonic() - started) * 1000)
             return _deny("同時に処理できる数の上限です。少し待ってからもう一度送ってください", 429)
@@ -287,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-load", action="store_true")
     parser.add_argument("--allow-cloud", action="store_true")
     parser.add_argument("--allow-llm", action="store_true", help="ローカル LLM（models・chat・load）を通す")
-    parser.add_argument("--allow-tools", action="store_true", help="ControlDeck の道具（MCP）を通す")
+    parser.add_argument("--allow-tools", action="store_true", help="AONEXIS の道具（MCP）を通す")
     parser.add_argument("--uds", default="", help="TCP ではなくこの Unix ソケットで待つ（CLI の箱。箱にネットワークは無い）")
     parser.add_argument("--mcp-api", default=MCP_API, help="中継する MCP の口のパス")
     parser.add_argument("--any-tool", action="store_true", help="道具の名前を絞らない（チームリーダーの口）")
@@ -295,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ops-read-only", action="store_true", help="--allow-ops のうち、状態を読む道具だけ通す（操作の道具は通さない）")
     args = parser.parse_args(argv)
     mcp_token = os.environ.get(MCP_TOKEN_ENV, "")
+    host.forget_env(MCP_TOKEN_ENV)
     upstream = args.upstream
     if not upstream:
         from app.config import get_config

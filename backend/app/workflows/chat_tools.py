@@ -51,7 +51,7 @@ TOOL_SEARCH_KNOWLEDGE = {
     "function": {
         "name": SEARCH_KNOWLEDGE,
         "description": (
-            "ControlDeck のナレッジ（登録した資料・特許の公報・規格）を横断して探し、関係する文書を [D番号] 付きで返す。"
+            "AONEXIS のナレッジ（登録した資料・特許の公報・規格）を横断して探し、関係する文書を [D番号] 付きで返す。"
             "入るときは文書の全文、入らないときは骨格（要約・請求項・適用範囲・引用規格）と該当箇所。"
             "特許・規格・技術資料・社内資料の中身や番号（例: JIS C 61000-4-2、特開2026-116114）を確かめるときに使う。"
             "この会話の資料だけで足りるとき・一般知識・雑談では使わない。答えでは使った文書に [D番号] を付ける。"),
@@ -68,7 +68,8 @@ TOOL_SEARCH_KNOWLEDGE = {
 
 
 async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_chars: int,
-                        exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1) -> tuple[str, dict]:
+                        exclude_protected: bool = False, lexical_only: bool = False, first_label: int = 1,
+                        locked: bool | None = None) -> tuple[str, dict]:
     """ナレッジの横断検索を 1 回。cloud のモデルへは機密・AI 利用の許されない規格を渡さない。"""
     from app.knowledge import context
 
@@ -78,7 +79,7 @@ async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_char
     try:
         built, ranked = await context.search_and_build(query, consumer=consumer, budget_chars=max_chars, bound=bound,
                                                        exclude_protected=exclude_protected, lexical_only=lexical_only,
-                                                       first_label=first_label)
+                                                       first_label=first_label, locked=locked)
     except Exception as exc:  # noqa: BLE001 - 検索の失敗は文にしてモデルへ返す
         logger.warning("ナレッジの検索に失敗しました: %s", exc)
         return "ナレッジの検索に失敗しました。ナレッジなしで答えるか、その旨を伝えてください。", {

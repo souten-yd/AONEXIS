@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from app.audit import service as audit
 from app.database import get_db
 from app.features import registry
-from app.integrations.opencode import model_choice
+from app.integrations.opencode import child_models, model_choice
 from app.integrations.opencode import provider as opencode
 from app.integrations.opencode import tui_history as opencode_tui_history
 from app.jobs import service as jobs
@@ -33,34 +33,34 @@ class SettingsBody(AgentTargetBody):
 
 class WorkflowBody(BaseModel):
     superpowers: bool | None = None
-    adversarial_review: bool | None = None
     auto_review: bool | None = None
-    auto_advisor: str | None = Field(default=None, max_length=16)
     review_model: str | None = Field(default=None, max_length=200)
-    advisor_model: str | None = Field(default=None, max_length=200)
-    developer_agent: bool | None = None
-    developer_model: str | None = Field(default=None, max_length=200)
-    # 役割ごとのモデル {plan, build, research, quick_check, final_check, evaluate, advise}（空＝既定）。roles.py
+    # 役割ごとのモデル {plan, build, final_check, evaluate}（空＝既定）。roles.py
     roles: dict[str, str] | None = None
-    ui_verify: bool | None = None
-    ui_verify_allow_external: bool | None = None
+    ui_check: bool | None = None
     workspace_media_auto_delete: bool | None = None
     research_tool: bool | None = None
     research_external: bool | None = None
     dev_context: bool | None = None
     context7: bool | None = None
     github_cli: bool | None = None
+    github_box: bool | None = None
     isolation: str | None = Field(default=None, max_length=8)
+    # 子エージェントのモデル（child_models.py）。parent / model / auto
+    child_mode: str | None = Field(default=None, max_length=8)
+    child_model: str | None = Field(default=None, max_length=200)
+    child_candidates: list[str] | None = Field(default=None, max_length=16)
+    child_unavailable: str | None = Field(default=None, max_length=8)
 
 
 class RolesCheckBody(BaseModel):
     roles: dict[str, str] = Field(default_factory=dict)
 
 
-WORKFLOW_KEYS = ("superpowers", "adversarial_review", "auto_review", "auto_advisor", "review_model", "advisor_model",
-                 "developer_agent", "developer_model", "roles",
-                 "ui_verify", "ui_verify_allow_external", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
-                 "context7", "github_cli", "isolation")
+WORKFLOW_KEYS = ("superpowers", "auto_review", "review_model", "roles",
+                 "ui_check", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
+                 "context7", "github_cli", "github_box", "isolation",
+                 "child_mode", "child_model", "child_candidates", "child_unavailable")
 
 
 class RunBody(AgentTargetBody):
@@ -1177,7 +1177,7 @@ async def create_session(
 
     # opencodeは外部クライアントでControl Deck内部のondemand起動hookを通らないため、
     # セッション開始時に対象LLM endpoint（llama.cpp instance）を裏で起動しておく。
-    # TUIを待たせないようfire-and-forget（Ollamaはリクエスト時に自動ロードされる）。
+    # TUIを待たせないようfire-and-forget。
     endpoint = (body.base_url or opencode.get_settings()["base_url"]).strip().rstrip("/")
     from app.models_mgmt import local_llm
 
@@ -1276,6 +1276,8 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
         # 選べるモデル（ゲートウェイの名前）。別のモデルへは要求に合わせて載せ替える。
         "models": [{"alias": str(item["alias"]), "runtime": str(item.get("runtime") or "")}
                    for item in local_llm.llm_instances()],
+        # 子のモデルに選べる、別の機械（登録ノード）のモデル。手元（hand）でないものは秘密の会話では使われない
+        "child_choices": child_models.choices(),
         # 役割に選べる外部モデル（OpenCode からの外部送信を許可したときだけ）。
         **opencode.cloud_choices(),
         # 拡張ごとのプラグインが導入済みか。導入・更新・削除は 設定 → オプション機能。
@@ -1292,21 +1294,18 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
 
 
 @router.put("/workflow")
-def put_workflow(body: WorkflowBody, user: User = Depends(require_permission("settings.manage"))):
+def put_workflow(body: WorkflowBody, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    previous = opencode.get_settings()
     try:
         settings = opencode.save_workflow(body.model_dump(exclude_none=True))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    changed = {key: settings[key] for key in ("github_box", "github_cli") if previous.get(key) != settings[key]}
+    if changed and user is not None:
+        audit.record(db, "feature.opencode.github", user=user, resource_type="feature",
+                     resource_id="opencode", metadata=changed)
     return {**{key: settings[key] for key in WORKFLOW_KEYS}, "roles": _roles_for_screen(settings),
             "role_info": _role_info(settings, _roles_for_screen(settings))}
-
-
-@router.post("/tools/ui-verify/diagnose")
-async def diagnose_ui_verify(user: User = Depends(require_permission("settings.manage"))):
-    """UI 検証の道具（Playwright MCP）を session と同じ指定で起こし、どこまで動くかを返す。"""
-    from app.integrations.opencode.diagnose import diagnose_ui_verify as run
-
-    return await run()
 
 
 # ---- 作業の結果（UI 検証・精密調査・レビュー） ----

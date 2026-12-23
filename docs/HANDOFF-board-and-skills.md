@@ -24,6 +24,7 @@ Noesis のバックアップ → 段 0（物差しの土台）→ 段 1（掲示
 - 段 2（つまずきの台帳）: 実装済み・PR 待ち（ControlDeck の feat/board-stage2-pitfalls ＋ Noesis の feat/pitfalls）。ControlDeck: `board/pitfalls.py`（指紋・出来事の集め方・送り・引き・再発率）・`pitfalls_tick.py`（**1 日 1 回**）・`./deck.sh pitfalls ingest|hint|rate`（MCP `board_pitfalls` は 2026-12-05 に廃止）・dev-metrics の再発率の列。Noesis: `pitfalls.py`（stumble を畳む整理の層）・`GET /board/pitfalls`・画面 `/pitfalls`。
 - 段 3（スキルの台帳）: 実装済み・PR 待ち（ControlDeck の feat/board-stage3-skills ＋ Noesis の feat/skills-registry）。設計は `docs/design-skill-ledger.md`。向きは `ledger.mode`（既定 local＝今のまま）。**本番の移行は未実施**（司令塔が `/api/v1/skills/ledger/migrate`→`switch`→`finalize` の順に。先に Noesis で機械へ `skills` の権限を与える）。
 - 段 4: 未着手。
+- 推論ノードの板への参加（2026-12-19・feat/node-remote-ops）: 段 1（ノードの出来事を司令塔が kind=machine で書く・`models_mgmt/node_board.py`）は作った。段 2（板の仕事をノードが受ける）は `node_board.task_candidates` の土台と計画 13 節だけ。Noesis の画面の `node_*` の読み方は未着手（Noesis 側）。
 
 ## 次の手
 1. Noesis の世代のバックアップ（オンラインバックアップ API か VACUUM INTO・別のディスク・N 世代・戻す試験・QNAP は保守の時間にまとめて）。

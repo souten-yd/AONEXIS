@@ -71,12 +71,12 @@ def test_nvidia_only_family_is_hidden_without_nvidia(monkeypatch):
 
 def test_fit_compares_memory_estimate_with_ram_plus_vram():
     """「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。"""
-    # qwen/q2_0 のメモリ目安は 37.6GB。
+    # qwen/q2_0 のメモリ目安は 35.0GB（2026-12-19 に本番の Strata 本体 0.1.84 の値へ更新）。
     assert strata_catalog.fit("qwen", "q2_0", 91.0, 32.0) == strata_catalog.FITS
-    assert strata_catalog.fit("qwen", "q2_0", 37.6, 0.0) == strata_catalog.TIGHT
+    assert strata_catalog.fit("qwen", "q2_0", 35.0, 0.0) == strata_catalog.TIGHT
     assert strata_catalog.fit("qwen", "q2_0", 16.0, 0.0) == strata_catalog.NO_FIT
     # 目安が未確認の量子化は「載らない」と決めつけない。
-    assert strata_catalog.fit("unsloth", "ud-iq1_m", 1.0, 0.0) == strata_catalog.UNKNOWN
+    assert strata_catalog.fit("deepseek41", "ista-das-coder", 1.0, 0.0) == strata_catalog.UNKNOWN
     # この PC の RAM を読めないとき（0・None）も「載らない」と決めつけない。
     assert strata_catalog.fit("qwen", "q2_0", 0.0, 32.0) == strata_catalog.UNKNOWN
 
@@ -94,7 +94,7 @@ def test_api_payload_shape_and_sync_endpoint(monkeypatch):
     qwen = rows["qwen"]
     assert qwen["engine"] == "qwen" and qwen["thinking"] is True and qwen["visible"] is True
     quant = next(item for item in qwen["quantizations"] if item["id"] == "q2_0")
-    assert quant["download_gib"] == 66.0 and quant["memory_gib"] == 37.6
+    assert quant["download_gib"] == 66.4 and quant["memory_gib"] == 35.0
     assert quant["fit"] == strata_catalog.FITS
     assert rows["nvfp4"]["visible"] is False
     orca = rows["orca"]
@@ -145,25 +145,26 @@ def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
         assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
     assert not strata_catalog.is_valid("qwen4-35b-a3b", "gsq-rco-q2_k_xl")        # 上流は Intel Arc だけの行
     tiers = {q.id: q for q in strata_catalog.quantizations("qwen4-35b-a3b")}
-    assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib is None      # v3（0.2.30〜）
-    assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib is None
+    assert tiers["compact"].download_gib == 27.2 and tiers["compact"].memory_gib == 31.3      # v3（0.2.30〜）
+    assert tiers["balanced"].download_gib == 36.8 and tiers["balanced"].memory_gib == 40.9
     assert tiers["ultra"].download_gib == 40.0 and tiers["ultra"].memory_gib == 44.1          # Ultra は v2 のまま
 
 
 def test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable(monkeypatch):
-    """目的: SC117 の無検閲 GSQ-RCO は Strata 本体の目録にあるが、白名単の外なので画面にも登録にも出ない。白名単に足せば出る。
+    """目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
 
-    根拠: 2026-12-05 利用者「無検閲は有名どころの白名単だけ」（SC117 は外した）・2026-12-19 の更新で行だけ先に持つ。
+    根拠: 2026-12-05 利用者「無検閲は有名どころの白名単だけ」・2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」
+    （SC117 は Strata 公式 docs/QWEN4_35B.md が案内する作り手）。
     """
     from app.models_mgmt import uncensored_whitelist
 
     quant = "gsq-rco-iq3_xxs-abliterated"
+    assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
+    monkeypatch.delitem(uncensored_whitelist.WHITELIST, "sc117")
     assert not strata_catalog.is_valid("qwen4-35b-a3b", quant)
     assert not strata_catalog.quant_visible("qwen4-35b-a3b", quant)
     assert quant not in {q["id"] for row in strata_catalog.api_payload()["families"]
                          if row["id"] == "qwen4-35b-a3b" for q in row["quantizations"]}
-    monkeypatch.setitem(uncensored_whitelist.WHITELIST, "sc117", {"name": "SC117", "kind": "community", "url": "", "note": ""})
-    assert strata_catalog.is_valid("qwen4-35b-a3b", quant) and strata_catalog.quant_visible("qwen4-35b-a3b", quant)
 
 
 def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkeypatch):

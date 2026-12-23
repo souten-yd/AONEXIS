@@ -9,6 +9,7 @@ import time
 import pytest
 
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 def test_conversation_crud(admin_client):
@@ -52,7 +53,7 @@ def test_send_creates_messages_and_job_persists(admin_client, monkeypatch):
 
     conv_id = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
     r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send",
-                          json={"content": "やあ", "model": "test"}, headers=CSRF_HEADERS)
+                          json={"content": "やあ", "model": "test", "base_url": "http://127.0.0.1:8123/v1"}, headers=CSRF_HEADERS)
     assert r.status_code == 201
     body = r.json()
     assert body["status"] == "generating" and body["job_id"]
@@ -233,23 +234,6 @@ def test_upload_attachment_image_and_document(admin_client, monkeypatch):
     assert doc["collection"] == f"chat-{conv['id']}"
 
 
-def test_ollama_native_messages_converts_image_content():
-    """OpenAI互換のcontent配列がOllama native形式（content+images）へ変換される。"""
-    from app.models_mgmt.runtime_provider import OllamaRuntimeProvider
-
-    messages = [
-        {"role": "system", "content": "sys"},
-        {"role": "user", "content": [
-            {"type": "text", "text": "この画像は？"},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
-        ]},
-    ]
-    converted = OllamaRuntimeProvider._native_messages(messages)
-    assert converted[0] == {"role": "system", "content": "sys"}
-    assert converted[1]["content"] == "この画像は？"
-    assert converted[1]["images"] == ["QUJD"]
-
-
 def test_rag_ingest_job_endpoint(admin_client, monkeypatch):
     """RAG取り込みはサーバー側ジョブとして開始される（未存在コレクションは404）。"""
     from tests.conftest import CSRF_HEADERS
@@ -278,7 +262,7 @@ def test_sent_image_is_kept_on_the_message_served_and_removed_with_the_conversat
         files={"file": ("貼り付け.png", png, "image/png")}, headers=CSRF_HEADERS,
     ).json()["id"]
     r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send",
-                          json={"content": "これは何？", "model": "test", "attachments": [image_id, "../evil"]},
+                          json={"content": "これは何？", "model": "test", "base_url": "http://127.0.0.1:8123/v1", "attachments": [image_id, "../evil"]},
                           headers=CSRF_HEADERS)
     assert r.status_code == 201, r.text
     msgs = admin_client.get(f"/api/v1/chat/conversations/{conv_id}/messages").json()["messages"]
@@ -506,6 +490,7 @@ def test_voice_conversation_gets_spoken_rules_and_the_chosen_style(admin_client)
     assert SendBody(content="x", voice_style="friendly").voice_style == "friendly"
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_voice_conversation_speaks_as_the_chosen_voice_gender(admin_client, monkeypatch, tmp_path):
     """会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
     根拠: 2026-11-20 利用者「女性の声なのに男っぽい話し方をすることがあった。選んだ性別を会話の傾向に効かせて」。"""
@@ -758,9 +743,7 @@ def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_clie
             {"title": "Chapter two protected evidence", "page": 8}]}})
 
     async def reject_embedding(*_):
-        if route == "cloud":  # synthetic model and no actual external embedding
-            return None, ""
-        raise AssertionError("verified local requests must remain lexical")
+        return None, ""      # 合成の模型。実際の外部の埋め込みは使わない（R1: ローカルの呼び手も意味検索を使えるが、この試験は全文だけで確かめる）
 
     async def context_limit(*_):
         return 32768
@@ -915,7 +898,7 @@ def test_deep_progress_available_in_message_snapshot_without_socket(admin_client
     monkeypatch.setattr(chat_router, "_deep_search", fake_report)
     conv_id = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
     sent = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
-                             json={"content": "架空の話題", "mode": "deep", "model": "test"})
+                             json={"content": "架空の話題", "mode": "deep", "model": "test", "base_url": "http://127.0.0.1:8123/v1"})
     assert sent.status_code == 201, sent.text
     try:
         for _ in range(30):

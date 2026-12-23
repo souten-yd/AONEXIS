@@ -18,6 +18,7 @@ import pytest
 from app.models_mgmt import container_runtime, large_model_lifecycle, local_llm, parallel_slots
 from app.models_mgmt import sly_radiance as sly
 from app.models_mgmt import sly_radiance_catalog as catalog
+from tests.machine import linux_only
 
 
 @pytest.fixture
@@ -45,6 +46,7 @@ def managed(monkeypatch, tmp_path):
     return model, drafter
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_registration_validates(managed):
     model, drafter = managed
     row = sly.save_instance("q", model_path=str(model), port=8100, drafter_path=str(drafter))
@@ -61,6 +63,7 @@ def test_registration_validates(managed):
     assert [i["alias"] for i in sly.list_instances()] == ["q"]
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_engine_settings_are_validated(managed):
     model, _ = managed
     sly.save_instance("e", model_path=str(model), port=8100,
@@ -78,6 +81,7 @@ def test_folder_with_colon_is_refused(managed, tmp_path):
         sly.save_instance("c", model_path=str(odd), port=8100)
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_launch_args_loopback_readonly_and_speculative(managed):
     model, drafter = managed
     sly.save_instance("q", model_path=str(model), drafter_path=str(drafter), port=8100, max_num_seqs=8)
@@ -99,6 +103,7 @@ def test_launch_args_loopback_readonly_and_speculative(managed):
         assert "speculative" not in text and "/drafter/" not in text
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_quantization_switches_and_kv4_and_thinking(managed):
     model, _ = managed
     env_of = lambda args: {args[i + 1].split("=")[0]: args[i + 1].split("=", 1)[1] for i, a in enumerate(args) if a == "-e"}
@@ -149,9 +154,9 @@ def test_catalog_matches_the_readme_rows():
 
 
 def test_release_tag_conversion(monkeypatch):
-    monkeypatch.setattr(sly.github_api, "get_sync", lambda *a, **k: b'{"tag_name": "v1.14.0"}')
-    assert sly._latest_tag() == "1.14.0-rocm10.1"
-    assert sly._version_key("1.14.0-rocm10.1") > sly._version_key(sly.PINNED_TAG)
+    monkeypatch.setattr(sly.github_api, "get_sync", lambda *a, **k: b'{"tag_name": "v1.16.0"}')
+    assert sly._latest_tag() == "1.16.0-rocm10.1"
+    assert sly._version_key("1.16.0-rocm10.1") > sly._version_key(sly.PINNED_TAG)
 
 
 def test_shared_with_radiance_runtime_groups(monkeypatch):
@@ -213,6 +218,7 @@ def test_stop_removes_a_container_left_in_removing(monkeypatch):
     assert not any(a[1:2] == ["rm"] for a in calls)
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_prefix_cache_is_always_on_in_both_layers(managed):
     """目的: Sly の prefix cache を切る値を保存 API の型（router）と save_instance の両層で断り、
     古い設定に false が残っていても起動 argv（serve_args）には必ず付けること。
@@ -239,6 +245,7 @@ def test_prefix_cache_is_always_on_in_both_layers(managed):
     assert "--disable-prefix-caching" not in args
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_port_conflict_is_marked_for_the_acquire_retry(managed):
     """目的: ポート衝突の例外に印（port_conflict）が付き、取得後の登録が文言に頼らず再試行できること。
 

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.features import gpu_runtime, registry
+from app.features import gpu_runtime, host_support, registry
 from app.features.registry import list_features
 from app.jobs import service as jobs
 from app.models import User
@@ -32,7 +32,7 @@ class FeatureJobRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    backends: list[Literal["rocm", "vulkan"]] | None = None
+    backends: list[Literal["rocm", "vulkan", "metal"]] | None = None
     # Android SDK だけ: 画面でライセンスへの同意にチェックを入れたときだけ true（同意なしでは取得しない）
     accept_licenses: bool = False
     # Android SDK だけ: 目録（android_sdk.CATALOG）の範囲の中から選ぶ。空なら既定
@@ -42,6 +42,7 @@ class FeatureJobRequest(BaseModel):
 
 @router.get("")
 def features(user: User = Depends(require_permission("settings.manage"))):
+    registry.sync_private()
     return list_features()
 
 
@@ -121,7 +122,7 @@ async def install_all_job(body: BulkInstallBody, request: Request,
     wanted = set(body.feature_ids)
     targets = [fid for fid in sorted(registry.KNOWN_FEATURES)
                if registry.category(fid) == body.category and registry.FEATURES[fid]["kind"] in BULK_KINDS
-               and (not wanted or fid in wanted) and not registry.status(fid)["installed"]]
+               and (not wanted or fid in wanted) and not registry.status(fid)["installed"] and not host_support.reason(fid)]
     targets.sort(key=lambda fid: 1 if registry.FEATURES[fid].get("requires") in targets else 0)
     if not targets:
         raise HTTPException(status_code=422, detail="まとめて導入できる未導入の機能はありません")
@@ -159,6 +160,8 @@ async def install_job(
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
 
+    if note := host_support.reason(feature_id):
+        raise HTTPException(status_code=422, detail=note)
     kind = registry.FEATURES[feature_id]["kind"]
     if kind == "gpu-runtime" and body.backends is not None and not body.backends:
         raise HTTPException(status_code=422, detail="導入するバックエンドを1つ以上指定してください")
@@ -241,6 +244,21 @@ async def install_model_tier_job(
     return {"job_id": job.id}
 
 
+# Maya のモデル登録の削除は、汎用の段のモデルの口（/{feature_id}/models/{tier}）より前に置く。後ろに置くと汎用の口に
+# 取られて「この機能には段ごとのモデルがありません」で必ず断られた（2026-12-19 利用者の報告。11/24 の汎用の口の追加から）。
+@router.delete("/maya-s/models/{alias}")
+def maya_unregister(alias: str, request: Request, delete_files: bool = False,
+                    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.models_mgmt import maya_s
+    try:
+        state = maya_s.unregister(alias, delete_files=delete_files)
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "maya-s.unregister", user=user, resource_type="feature", resource_id=alias, request=request,
+                 metadata={"delete_files": delete_files, "deleted_files": state.get("deleted_files", 0)})
+    return state
+
+
 @router.delete("/{feature_id}/models/{tier}")
 def remove_model_tier(
     feature_id: str, tier: str, request: Request,
@@ -260,9 +278,11 @@ def start_update_job(feature_id: str, user_id: int, idempotency_key: str | None 
     呼べないものは HTTPException（404 未知 / 422 管理外）。イベントループの上（async の中）から呼ぶこと（jobs.create の都合）。"""
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
+    if note := host_support.reason(feature_id):
+        raise HTTPException(status_code=422, detail=note)
     current = registry.status(feature_id)
     if not current["managed"]:
-        raise HTTPException(status_code=422, detail="Control Deckが導入したアドオンのみ更新できます")
+        raise HTTPException(status_code=422, detail="AONEXISが導入したアドオンのみ更新できます")
     kind = registry.FEATURES[feature_id]["kind"]
 
     async def run(job: jobs.Job) -> dict:
@@ -309,7 +329,7 @@ async def release_status(feature_id: str, user: User = Depends(require_permissio
     kind = registry.FEATURES[feature_id]["kind"]
     if kind in package_updates.PACKAGE_KINDS:
         if not (await asyncio.to_thread(registry.status, feature_id))["managed"]:
-            raise HTTPException(status_code=422, detail="Control Deck が導入した機能だけを確認できます")
+            raise HTTPException(status_code=422, detail="AONEXIS が導入した機能だけを確認できます")
         return await package_updates.release_status(feature_id)
     if kind != "gpu-runtime":
         raise HTTPException(status_code=422, detail="このアドオンはリリース確認に対応していません")
@@ -360,7 +380,7 @@ async def maya_s_start_model(
     db=Depends(get_db),
 ):
     from app.models_mgmt import maya_s
-    from app.models_mgmt import llama, strata_gateway, ollama
+    from app.models_mgmt import llama, strata_gateway
 
     alias = body.alias if body else maya_s.ALIAS
     if not any(item["alias"] == alias for item in await asyncio.to_thread(maya_s.list_instances)):
@@ -370,7 +390,6 @@ async def maya_s_start_model(
     others = await asyncio.gather(
         asyncio.to_thread(llama.list_instances),
         asyncio.to_thread(strata_gateway.list_instances),
-        ollama.running_models(),
         asyncio.to_thread(lambda: [item for module in (radiance, sly_radiance) if module.installed()
                                    for item in module.list_instances()]),
     )
@@ -380,8 +399,7 @@ async def maya_s_start_model(
     llms = [item for item in others[0] if item.get("loaded") and item.get("role") not in _ONDEMAND_HELPER_ROLES]
     busy = [str(item.get("alias") or "") for item in llms]
     busy += [str(item.get("alias") or "") for item in others[1] if item.get("loaded")]
-    busy += [str(row.get("name") or row.get("model") or "ollama") if isinstance(row, dict) else str(row) for row in (others[2] or [])]
-    busy += [str(item.get("alias") or "") for item in others[3] if item.get("loaded")]
+    busy += [str(item.get("alias") or "") for item in others[2] if item.get("loaded")]
     if busy:
         raise HTTPException(status_code=409, detail=(
             f"別のローカルLLMが稼働中です（{', '.join(filter(None, busy))[:120]}）。止めてから起動してください"))
@@ -498,6 +516,39 @@ def maya_instance_settings_save(alias: str, body: MayaInstanceSettingsBody, requ
     return result
 
 
+class MayaAblateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.get("/maya-s/models/{alias}/ablate")
+def maya_ablate_state(alias: str, user: User = Depends(require_permission("settings.manage"))):
+    """拒否の除去: このモデルで使えるか（方向のファイル・対応する系列）と、モデルの既定の入／切。"""
+    from app.models_mgmt import maya_s
+    try:
+        item = maya_s.get_instance(alias)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="登録したモデルが見つかりません") from exc
+    return {"alias": alias, **item["ablate"], "running": bool(item.get("loaded"))}
+
+
+@router.put("/maya-s/models/{alias}/ablate")
+def maya_ablate_save(alias: str, body: MayaAblateBody, request: Request,
+                     user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """拒否の除去のモデルの既定を入／切にする（config の ablate.default。稼働中でも効く）。"""
+    from app.models_mgmt import maya_s
+    try:
+        before = maya_s.get_instance(alias)["ablate"]
+        state = maya_s.set_ablate_default(alias, body.on)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="登録したモデルが見つかりません") from exc
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "maya-s.ablate_default", user=user, resource_type="model", resource_id=alias,
+                 request=request, metadata={"on": bool(body.on), "before": bool(before.get("default"))})
+    return {"alias": alias, **state}
+
+
 @router.post("/maya-s/model/build-jobs", status_code=201)
 async def maya_build(request: Request,
                user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
@@ -584,19 +635,6 @@ async def maya_register(request: Request, body: MayaRegisterBody,
     audit.record(db, "maya-s.register", user=user, resource_type="feature", resource_id=item["alias"],
                  request=request, metadata={"job_id": job.id, "setup_id": body.setup_id})
     return {"job_id": job.id, "alias": item["alias"]}
-
-
-@router.delete("/maya-s/models/{alias}")
-def maya_unregister(alias: str, request: Request, delete_files: bool = False,
-                    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
-    from app.models_mgmt import maya_s
-    try:
-        state = maya_s.unregister(alias, delete_files=delete_files)
-    except maya_s.MayaError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "maya-s.unregister", user=user, resource_type="feature", resource_id=alias, request=request,
-                 metadata={"delete_files": delete_files, "deleted_files": state.get("deleted_files", 0)})
-    return state
 
 
 class MayaDownloadBody(BaseModel):

@@ -183,7 +183,7 @@
      ]
     }
    ],
-   "download_root": "/home/souten/.local/share/control-deck/models/gguf"
+   "download_root": "/home/user/.local/share/control-deck/models/gguf"
   },
   {
    "id": "radiance",
@@ -2558,7 +2558,7 @@
      ]
     }
    ],
-   "download_root": "/home/souten/.local/share/control-deck/models/gguf"
+   "download_root": "/home/user/.local/share/control-deck/models/gguf"
   },
   {
    "id": "sly-radiance",
@@ -2955,7 +2955,7 @@
      ]
     }
    ],
-   "download_root": "/home/souten/.local/share/control-deck/models/gguf"
+   "download_root": "/home/user/.local/share/control-deck/models/gguf"
   },
   {
    "id": "strata",
@@ -5963,7 +5963,7 @@
      ]
     }
    ],
-   "download_root": "/home/souten/.local/share/control-deck/models/gguf"
+   "download_root": "/home/user/.local/share/control-deck/models/gguf"
   },
   {
    "id": "maya",
@@ -6878,7 +6878,7 @@
      ]
     }
    ],
-   "download_root": "/home/souten/.local/share/control-deck/models/gguf"
+   "download_root": "/home/user/.local/share/control-deck/models/gguf"
   }
  ],
  "hardware": {

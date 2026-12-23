@@ -25,7 +25,7 @@ async function mock(page: Page) {
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   const item = (s: (typeof STATES)[number]) => ({
-    name: s.name, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${s.name}`,
+    name: s.name, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${s.name}`,
     dirty: false, unpushed: 0, created_at: 1, last_used: 1, repo_path: `/data/sandboxes/${s.name}/work/repo`,
     progress: { state: s.state, todo: null, last_active_at: 1, interrupted: s.interrupted, conversation_id: s.conv, title: s.title } });
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: STATES.map(item) } }));

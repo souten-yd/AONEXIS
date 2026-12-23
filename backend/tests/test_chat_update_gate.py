@@ -11,6 +11,7 @@ import pytest
 from app.config import data_dir
 from app.jobs import service as jobs
 from app.maintenance import self_update, shutdown, update_gate
+from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
 
 
@@ -70,7 +71,7 @@ def test_update_rejects_send_before_writing_and_preserves_queued_draft(admin_cli
 def test_shutdown_and_explicit_stop_have_different_messages(monkeypatch):
     job = jobs.Job("fixture", "chat.completion", "synthetic")
     monkeypatch.setattr(shutdown, "is_shutting_down", lambda: True)
-    assert jobs.chat_cancel_outcome(job) == ("interrupted", "ControlDeckの停止または再起動により中断しました")
+    assert jobs.chat_cancel_outcome(job) == ("interrupted", "AONEXISの停止または再起動により中断しました")
     job.cancel_requested = True
     assert jobs.chat_cancel_outcome(job) == ("canceled", "キャンセルされました")
 
@@ -126,8 +127,11 @@ def test_update_rechecks_checkout_after_wait_and_before_switch(monkeypatch, tmp_
     monkeypatch.setattr(self_update, "_git", lambda *a, **k: {
         "rev-parse": new, "cat-file": "commit", "merge-base": "", "fetch": ""}[a[0]])
     commands = []
+    monkeypatch.setattr(self_update, "host", LinuxPlatform())
     monkeypatch.setattr(self_update, "_cmd", lambda a, **k: commands.append(a[2]))
     with pytest.raises(self_update.SelfUpdateError, match="コミットが変わった"):
         getattr(self_update, action)(new)
     assert commands == (["backup"] if after_backup else [])
     assert states[-1]["phase"] == "failed"
+    if action == "apply":
+        assert states[-1]["postponed"] is True      # 版の失敗ではないので、自動更新の回数に数えない

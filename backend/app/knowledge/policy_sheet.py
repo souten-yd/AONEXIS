@@ -53,6 +53,7 @@ class Facts:
     source: str = ""                                 # 取得先（公式 API・フィード・Web など）
     bound_to: str = ""                               # 案件・アイデアへの結び付け（case / idea）
     noncommercial_open: bool = False                 # 非営利に限って再利用できる公開資料（CC BY-NC-* など。大学の公開講座）。public_source で使う
+    collection: str = ""                             # 入れる資料集の名前（カテゴリの表の「資料集」の条件が読む。分からなければ空）
     bibliography_only: bool = False                  # 書誌だけを持つ（本文の再利用の条件が資料ごとに違う・許諾・裁定の資料。public_domain で使う）
 
 
@@ -170,44 +171,20 @@ PROTECT: tuple[Row, ...] = (
      "一般・公開の特許・ニュースの分野は守らない", B_1129),
 )
 
-# 3. 使い道（後の段が読む）。同じ項目は最初に当たった行が勝つ。
-USE: tuple[Row, ...] = (
-    ("u-no-fulltext", {"store_fulltext": False},
-     {"embed": False, "local_vlm": False}, "本文を保存しない資料は埋め込み・画像の読みへ進めない", B_INTAKE),
-    ("u-prohibited", {"ai_use": "prohibited"},
-     {"embed": False, "local_llm": False, "local_vlm": False, "cloud_llm": "no"}, "AI 利用が禁止の資料は埋め込みも LLM も使わない", B_1129),
-    ("u-noncommercial-open", {"noncommercial_open": True, "ai_use": "local_only", "sensitivity": "public"},
-     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "no", "noesis_sync": "public", "noesis_query": True, "export": False},
-     "非営利の公開資料は手元の LLM／VLM・Noesis の公開の分野（家の中）まで。クラウドの LLM・外への書き出しはしない（家の中だけ）", B_NC_OPEN),
-    ("u-local-only", {"ai_use": "local_only"},
-     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "no"}, "local_only は手元の LLM と手元の VLM だけ（画像の行き先は pdf_ingest.vlm_ask が手元のモデルに限る）", B_1204),
-    ("u-standards-never-cloud", {"shard": "standards"},
-     {"cloud_llm": "no", "export": False}, "規格の分野は（米国政府の公開規格も）クラウドの LLM へ渡さず、書き出さない", B_1129),
-    ("u-us-gov-open", {"us_gov_open": True},
-     {"embed": True, "local_llm": True, "local_vlm": True, "noesis_sync": "public", "noesis_query": True},
-     "米国政府の公開規格は手元の LLM／VLM・Noesis の公開の分野へ可", B_US_GOV),
-    ("u-research-never-out", {"kind": ("research", "web_source"), "bound_to": {"not": ""}},
-     {"noesis_sync": "no", "noesis_query": False, "export": False, "cloud_llm": "no"},
-     "守る側に結び付いた調査・根拠は Noesis・書き出し・クラウドへ出さない", B_RESEARCH),
-    ("u-research-no-noesis", {"kind": "research"},
-     {"noesis_sync": "no"}, "調査（会話の答えの記録）は Noesis の分野へ送らない（根拠の公開のページは別に扱える）", B_RESEARCH),
-    ("u-protected", {"protected": True},
-     {"local_vlm": False, "cloud_llm": "no", "noesis_sync": "no", "noesis_query": False}, "守る資料は手元の LLM だけ。クラウド・Noesis へ出さない", B_1129),
-    ("u-protected-allowed", {"ai_use": "allowed", "protected": True},
-     {"embed": True, "local_llm": True}, "AI 利用が可の守る資料（購入した規格・未公開の特許）は埋め込みと手元の LLM まで", B_1129),
-    ("u-patents-private-export", {"shard": "patents", "sensitivity": {"not": "public"}},
-     {"export": False}, "特許の分野の公開でない文書を含む資料集は外へ出す書き出しをしない", B_1129),
-    ("u-noesis-collection", {"shard": "patents", "collection_sensitivity": {"not": "public"}},
-     {"noesis_sync": "no"}, "特許の分野は資料集も公開のものだけ Noesis へ送る（案件・アイデアの入れ物を読まない）", B_NOESIS),
-    ("u-noesis-conversation", {"collection_kind": "conversation", "sensitivity": "public"},
-     {"noesis_sync": "no"}, "会話の資料は公開の分野へ送らない", B_NOESIS),
-    ("u-public", {"ai_use": "allowed", "sensitivity": "public", "protected": False},
-     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "yes", "noesis_sync": "public", "noesis_query": True, "export": True},
-     "公開で AI 利用可の資料は手元・クラウド（公開の枠）・Noesis の公開の分野へ可", B_1202),
-    ("u-confidential-allowed", {"ai_use": "allowed", "sensitivity": "confidential", "protected": False},
-     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "bound", "noesis_sync": "vault", "noesis_query": True, "export": True},
-     "機密で AI 利用可（守る資料でない）は手元の LLM・会話に結び付けたときだけクラウド・Noesis の金庫の分野へ", B_1202),
-)
+# 3. 使い道（本文の保存・埋め込み・手元の LLM／VLM・クラウド・Noesis・書き出し）は、この表では決めない。資料の区分の表
+#    （knowledge/access_rules.json の categories と presets。管理者が設定で行ごとに変えられる）が決め、判定は knowledge/access_gate.use_for の 1 か所
+#    （2026-12-20 利用者「データ取得処理と保護方針を設定で変えられるように」）。ここは CLASSIFY（区分・AI 利用・本文の保存）と PROTECT（守る資料か）の事実を作るだけ。
+
+# 4. 資料の区分（class）の名前。資料がどの区分に当たるかの表（カテゴリの表）は knowledge/access_rules.json の categories が持ち、
+#    当てはめは knowledge/access_gate.classify の 1 か所（管理者が設定で変えられる。2026-12-20 利用者）。ここは区分の名前だけ。
+ACCESS_CLASSES = ("public", "protected", "patent_idea", "license_prohibited")
+ACCESS_CLASS_LABELS = {"public": "公開", "protected": "守る資料", "patent_idea": "自分の案件", "license_prohibited": "AI 利用不可"}
+ACCESS_CLASS_HINTS = {"public": "誰にでも出す（機密の一般資料は、外部へは会話に結び付けたものだけ）",
+                      "protected": "手元の AI だけ。読んだ会話に鍵が付く。外部には出さない・書き出さない",
+                      "patent_idea": "鍵のある会話の手元の AI だけ。外部には出さない・書き出さない",
+                      "license_prohibited": "人が画面で読むだけ。手元の AI にも出さず、埋め込みも作らない"}
+IDEA_KINDS = ("idea", "case")
+
 
 # 既定は守る側: どの行にも当たらない項目はこの値（全部不可）。
 DENY: dict[str, Any] = {"protected": True, "embed": False, "local_llm": False, "local_vlm": False, "cloud_llm": "no",
@@ -225,7 +202,11 @@ def _inherit(f: Facts) -> tuple[str, bool]:
 
 
 def _license_decision(f: Facts) -> sl.Decision | None:
-    return sl.evaluate(f.license) if f.license is not None else None
+    if f.license is None:
+        return None
+    from app.knowledge import access_gate      # 規格のライセンスの判定は資料の関所の中の部品（判定の窓口は 1 か所）
+
+    return access_gate.license_decision(f.license)
 
 
 def _derive(f: Facts) -> dict[str, Any]:
@@ -309,9 +290,17 @@ def decide(facts: Facts) -> Decision:
     protect: dict[str, Any] = {}
     _run(PROTECT, state, tokens, protect, why)
     state["protected"] = protect.get("protected", DENY["protected"])
-    use: dict[str, Any] = {}
-    _run(USE, state, tokens, use, why)
+    from app.knowledge import access_gate      # 使い道は資料の区分の表（行ごとの設定）が決める。判定は関所の 1 か所
+
+    use = access_gate.use_for({
+        "shard": facts.shard, "kind": facts.kind, "collection": facts.collection, "sensitivity": out["sensitivity"], "ai_use": out["ai_use"],
+        "protected": bool(state["protected"]), "patent_idea": facts.kind in IDEA_KINDS, "store_fulltext": bool(out["store_fulltext"]),
+        "us_gov_open": bool(state["us_gov_open"]), "noncommercial_open": bool(facts.noncommercial_open),
+        "bound": bool(facts.kind in ("research", "web_source") and facts.bound_to), "collection_kind": facts.collection_kind,
+        "collection_sensitivity": facts.collection_sensitivity})
+    why.append("access_gate:" + (use["row"] or "-"))
     final = {**DENY, **protect, **use}
+    out["store_fulltext"] = use["store_fulltext"]
     return Decision(sheet=SHEET_VERSION, kind=facts.kind, shard=facts.shard, sensitivity=out["sensitivity"],
                     ai_use=out["ai_use"], protected=bool(final["protected"]), store_fulltext=bool(out["store_fulltext"]),
                     embed=bool(final["embed"]), local_llm=bool(final["local_llm"]), local_vlm=bool(final["local_vlm"]),
@@ -324,7 +313,7 @@ def decide(facts: Facts) -> Decision:
 def rows() -> list[dict]:
     """表の全行（画面・診断・試験が読む）。"""
     return [{"table": name, "id": r[0], "when": r[1], "set": r[2], "why": r[3], "basis": r[4]}
-            for name, table in (("classify", CLASSIFY), ("protect", PROTECT), ("use", USE)) for r in table]
+            for name, table in (("classify", CLASSIFY), ("protect", PROTECT)) for r in table]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -362,8 +351,9 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
     shard = str(doc.get("shard") or "")
     level = str(doc.get("sensitivity") or "")
     ai_use = str(doc.get("ai_use") or "allowed")
-    if ai_use not in AI_USE:
-        ai_use = "prohibited"
+    unknown_ai_use = ai_use not in AI_USE
+    if unknown_ai_use:
+        ai_use = "prohibited"      # 知らない値は守る側へ倒す安全策（理由は reasons に出す）
     if level not in SENSITIVITY:
         level = "confidential"
     shard_known = shard if shard in SHARDS else ("general" if not shard else "unknown")   # 分野が分からない（空）文書は今までどおり ai_use だけで判定
@@ -371,10 +361,13 @@ def legacy(doc: Mapping[str, Any]) -> Decision:
              "us_gov_open": False, "collection_sensitivity": "confidential", "collection_kind": ""}
     protect: dict[str, Any] = {}
     use: dict[str, Any] = {}
-    why = ["legacy"]
+    why = ["legacy"] + (["legacy-unknown-ai-use（ai_use の値が不明なため、守る側として扱います）"] if unknown_ai_use else [])
     _run(PROTECT, state, {}, protect, why)
     state["protected"] = protect.get("protected", True)
-    _run(USE, state, {}, use, why)
+    from app.knowledge import access_gate
+
+    use = access_gate.use_for({**access_gate.category_facts(doc), "shard": shard_known, "sensitivity": level, "ai_use": ai_use,
+                               "protected": bool(state["protected"]), "kind": "", "store_fulltext": True})
     final = {**DENY, **protect, **use}
     return Decision(sheet=SHEET_VERSION, kind="document", shard=shard, sensitivity=level, ai_use=ai_use,
                     protected=bool(final["protected"]), store_fulltext=True, embed=bool(final["embed"]),

@@ -183,6 +183,14 @@ def _sweep_cli_boxes() -> dict:
     return {"swept": cli_box.sweep_stale()}
 
 
+def _sweep_opencode_configs() -> dict:
+    """使い終わった Nexarch の OpenCode 設定フォルダ（期限の短い MCP の鍵が入る）を片付ける。動いている実行の物は残す。"""
+    from app.integrations.opencode import provider
+
+    result = provider.sweep_team_configs()
+    return {"removed": result["removed"], "kept": result["kept"]}
+
+
 TASKS = {
     "rotate_app_logs": _rotate_app_logs,
     "purge_sessions": _purge_sessions,
@@ -192,6 +200,7 @@ TASKS = {
     "optimize_db": _optimize_db,
     "check_disk": _check_disk,
     "sweep_cli_boxes": _sweep_cli_boxes,
+    "sweep_opencode_configs": _sweep_opencode_configs,
 }
 
 

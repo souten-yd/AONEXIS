@@ -151,7 +151,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <Switch label="Web の調査" checked={team.web_research !== false} disabled={busy || Boolean(team.local_only)}
             onChange={(v) => void set({ web_research: v }, v ? "Web の調査を許可しました" : "Web の調査を禁止しました")} />
         </SettingRow>
-        <SettingRow id="auto_resume" inherit={inherit(["auto_resume"])} title="再起動の後に自動で再開" help="ControlDeck の再起動で中断されたとき、続きから自動で再開します。">
+        <SettingRow id="auto_resume" inherit={inherit(["auto_resume"])} title="再起動の後に自動で再開" help="AONEXIS の再起動で中断されたとき、続きから自動で再開します。">
           <Switch label="再起動の後に自動で再開" checked={team.auto_resume !== false} disabled={busy}
             onChange={(v) => void set({ auto_resume: v }, v ? "再起動の後に自動で再開します" : "再起動の後に自動で再開しません")} />
         </SettingRow>
@@ -168,6 +168,17 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
             {DATA_CLASSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </SettingRow>
+        {expert && (
+          <SettingRow id="opencode_egress" title="OpenCode の外向きの関所" help="OpenCode の担い手の箱が外へ出られる宛先を、許可リスト（Zen・Go の opencode.ai だけ）に絞ります。「全体に従う」は全体の設定（いまは切）に合わせます。まずこのチームで試せます。">
+            <select aria-label="OpenCode の外向きの関所" value={team.opencode_egress ?? "default"} disabled={busy}
+              onChange={(e) => void set({ opencode_egress: e.target.value as "default" | "on" | "off" }, "OpenCode の関所の設定を変えました（次に起こす担い手から）")}
+              className="min-h-11 w-44 shrink-0 rounded-xl border border-zinc-300 bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+              <option value="default">全体に従う</option>
+              <option value="on">入（許可リストだけ）</option>
+              <option value="off">切（絞らない）</option>
+            </select>
+          </SettingRow>
+        )}
         <SettingRow id="git_init" inherit={inherit(["git_init"], (v) => onOff(v.git_init))} title="git が無い作業場所は git init する" help="変更をブランチに分けて、終わってから取り込めるようにします。">
           <Switch label="git が無い作業場所は git init する" checked={team.git_init !== false} disabled={busy}
             onChange={(v) => void set({ git_init: v }, "git の設定を変えました")} />

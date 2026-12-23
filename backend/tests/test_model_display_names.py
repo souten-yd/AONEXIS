@@ -24,7 +24,7 @@ def test_names_are_saved_per_runtime_and_alias_and_blank_restores_default(admin_
     assert display_names.apply("llama.cpp", "qwen-flash-next-uncensored", "既定") == "既定"     # ランタイムごと
     admin_client.put("/api/v1/models/display-names/strata/qwen-flash-next-uncensored", json={"name": ""}, headers=CSRF_HEADERS)
     assert display_names.get("strata", "qwen-flash-next-uncensored") == ""
-    assert admin_client.put("/api/v1/models/display-names/ollama/x", json={"name": "a"}, headers=CSRF_HEADERS).status_code == 422
+    assert admin_client.put("/api/v1/models/display-names/unknown-runtime/x", json={"name": "a"}, headers=CSRF_HEADERS).status_code == 422
     assert admin_client.put("/api/v1/models/display-names/strata/x", json={"name": "a\nb" * 50},
                             headers=CSRF_HEADERS).status_code == 422
 

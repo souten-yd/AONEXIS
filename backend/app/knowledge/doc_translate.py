@@ -143,13 +143,17 @@ async def target_for(model: str = ""):
     """手元の LLM の宛先。model が空なら既定（Models の選択）、あればその別名（手元のモデルだけ。無ければ断る）。"""
     if not model:
         return await _target()
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import gateway, local_llm, nodes
     from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable, require_local_target
 
     inst = await asyncio.to_thread(local_llm.find, model)
-    if not inst or str(inst.get("role", "llm")) != "llm" or not inst.get("base_url"):
+    if inst is None and await asyncio.to_thread(nodes.hand_serves, model):
+        base_url = gateway.base_url()          # 手元のノードだけが持つモデル（Mac の Splash など）はゲートウェイが振り分ける
+    elif not inst or str(inst.get("role", "llm")) != "llm" or not inst.get("base_url"):
         raise DocTranslateError(f"指定のモデル「{model}」は手元にありません", 503)
-    target = AITarget(base_url=str(inst["base_url"]), model=model, gateway_managed=True)
+    else:
+        base_url = str(inst["base_url"])
+    target = AITarget(base_url=base_url, model=model, gateway_managed=True)
     try:
         await asyncio.to_thread(require_local_target, target)
     except AITargetUnavailable as exc:

@@ -63,8 +63,8 @@ def _view(row: dict, counts: dict[str, int]) -> dict:
 async def start_crawl(body: CrawlStart, request: Request, user: User = EDIT, db=Depends(get_db)):
     try:
         ensure_external_allowed("Web 巡回")
-        started = await asyncio.to_thread(
-            crawl_run.start, body.url.strip(), owner=user.id, max_pages=body.max_pages, max_depth=body.max_depth,
+        started = await crawl_run.start(
+            body.url.strip(), owner=user.id, max_pages=body.max_pages, max_depth=body.max_depth,
             interval=body.interval, use_sitemap=body.use_sitemap)
     except ExternalResearchBlocked as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -132,7 +132,7 @@ async def resume_crawl(cid: str, request: Request, user: User = EDIT, db=Depends
         else:                                                                 # サイトに止められた・上限で終えた巡回
             if row["state"] in ("paused", "finished"):
                 await asyncio.to_thread(crawl_run.queue().state, cid, "resume")
-            new_id = await asyncio.to_thread(crawl_run.launch, cid, user.id)
+            new_id = crawl_run.launch(cid, user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="まだ再開できません（サイトに待つよう求められています）" if "blocked" in str(exc) else str(exc)) from exc
     await asyncio.to_thread(audit.record, db, "web_collector.crawl_resume", user=user, resource_type="crawl",

@@ -65,6 +65,12 @@ def _window(raw: object, now: float) -> dict | None:
     return {"used_percent": round(float(used), 1), "resets_at": resets_at}
 
 
+def _context(used: object, limit: object) -> dict | None:
+    if type(used) is int and type(limit) is int and used >= 0 and limit > 0:
+        return {"used": used, "limit": limit}
+    return None
+
+
 def claude_usage(account: str, now: float | None = None) -> dict | None:
     now = now or time.time()
     try:
@@ -74,9 +80,12 @@ def claude_usage(account: str, now: float | None = None) -> dict | None:
     if not isinstance(raw, dict):
         return None
     five, week = _window(raw.get("five_hour"), now), _window(raw.get("seven_day"), now)
-    if not five and not week:
+    usage = raw.get("context")
+    context = _context(usage.get("used"), usage.get("limit")) if isinstance(usage, dict) else None
+    if not five and not week and not context:
         return None
-    return {"five_hour": five, "seven_day": week, "updated_at": raw.get("updated_at"), "source": "claude-statusline"}
+    return {"five_hour": five, "seven_day": week, "updated_at": raw.get("updated_at"), "source": "claude-statusline",
+            "context": context}
 
 
 def _codex_home(account: str) -> Path:
@@ -102,18 +111,28 @@ def codex_usage(account: str, now: float | None = None) -> dict | None:
                 text = handle.read().decode("utf-8", errors="replace")
         except OSError:
             continue
+        context = None
         for line in reversed(text.splitlines()):
-            if '"rate_limits"' not in line:
+            if '"rate_limits"' not in line and '"last_token_usage"' not in line:
                 continue
             try:
-                limits = _find_rate_limits(json.loads(line))
+                event = json.loads(line)
+                limits = _find_rate_limits(event)
             except ValueError:
                 continue
+            payload = event.get("payload") if isinstance(event, dict) else None
+            info = payload.get("info") if isinstance(payload, dict) and payload.get("type") == "token_count" else None
+            last = info.get("last_token_usage") if isinstance(info, dict) else None
+            if not context and isinstance(last, dict):
+                context = _context(last.get("total_tokens"), info.get("model_context_window"))
             if limits:
                 five, week = _window(limits.get("primary"), now), _window(limits.get("secondary"), now)
                 if five or week:
                     return {"five_hour": five, "seven_day": week, "updated_at": path.stat().st_mtime,
-                            "source": "codex-sessions"}
+                            "source": "codex-sessions", "context": context}
+        if context:
+            return {"five_hour": None, "seven_day": None, "updated_at": path.stat().st_mtime,
+                    "source": "codex-sessions", "context": context}
     return None
 
 

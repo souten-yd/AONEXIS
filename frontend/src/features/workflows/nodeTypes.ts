@@ -93,7 +93,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
           { value: "llama_server", label: "llama-server状態" },
           { value: "file", label: "ファイル変更" },
         ],
-        hint: "公開して有効化したフローだけが、ControlDeckの監視イベントで自動起動します",
+        hint: "公開して有効化したフローだけが、AONEXISの監視イベントで自動起動します",
       },
       { key: "resource_filter", label: "対象名フィルタ（任意・部分一致）", type: "text", showIf: { key: "mode", value: "system" }, hint: "アラート名・メトリクス名・アプリ名などで絞り込みます" },
       { key: "file_path", label: "監視するファイル／ディレクトリ", type: "text", showIf: { key: "system_event", value: "file" }, hint: "設定の files.allowed_roots 配下にある絶対パスだけを監視します" },
@@ -585,7 +585,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
         { value: "context", label: "Context容量を優先" },
         { value: "vram", label: "空きVRAMを優先" },
       ] },
-      { key: "candidates", label: "候補（任意JSON）", type: "code", placeholder: '[{"base_url":"http://127.0.0.1:11434/v1","model":"model-name","priority":10}]', hint: "空欄なら検出済みruntimeとmodelを使用。最大20件" },
+      { key: "candidates", label: "候補（任意JSON）", type: "code", placeholder: '[{"base_url":"http://127.0.0.1:8765/api/v1/llm/v1","model":"model-name","priority":10}]', hint: "空欄なら検出済みruntimeとmodelを使用。最大20件" },
       { key: "min_context", label: "必要Context", type: "number", placeholder: "0" },
       { key: "min_free_vram_mb", label: "必要空きVRAM（MiB）", type: "number", placeholder: "0" },
       { key: "allow_unavailable", label: "停止中runtimeも候補にする", type: "checkbox" },
@@ -602,9 +602,9 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     category: "AI",
     color: "#a855f7",
     icon: "✦",
-    desc: "OpenAI 互換 API（Ollama / vLLM / llama.cpp / OpenAI）。稼働中サーバーの検出可",
+    desc: "OpenAI 互換 API（vLLM / llama.cpp / OpenAI）。稼働中サーバーの検出可",
     fields: [
-      { key: "base_url", label: "エンドポイント", type: "text", placeholder: "http://127.0.0.1:11434/v1" },
+      { key: "base_url", label: "エンドポイント", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1" },
       { key: "model", label: "モデル", type: "text", placeholder: "llama3" },
       { key: "api_key", label: "API キー（任意）", type: "text", placeholder: "sk-..." },
       { key: "system", label: "システムプロンプト", type: "textarea", hint: TEMPLATE_HINT },
@@ -621,18 +621,6 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "json_schema", label: "JSON スキーマ", type: "code", showIf: { key: "response_format", value: "json_schema" }, hint: "下のプリセットから雛形を挿入できます。結果は {{ID.json.フィールド}} で参照" },
       { key: "temperature", label: "温度", type: "number", placeholder: "0.7" },
       { key: "max_tokens", label: "最大トークン（任意）", type: "number" },
-      {
-        key: "think", label: "思考 think（推論モデル・Ollama直結時）", type: "select",
-        options: [
-          { value: "", label: "モデル設定に従う" },
-          { value: "off", label: "オフ（思考なし・高速）" },
-          { value: "on", label: "オン" },
-          { value: "low", label: "低" },
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
-        hint: "思考をオフにすると高速化。構造化出力(JSON)使用時は無効",
-      },
       {
         key: "agent_tools", label: "エージェントモード", type: "select",
         options: [
@@ -685,7 +673,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
         { value: "rerank", label: "Rerank" },
         { value: "judge", label: "LLM Judge" },
       ] },
-      { key: "base_url", label: "エンドポイント", type: "text", placeholder: "http://127.0.0.1:11434/v1" },
+      { key: "base_url", label: "エンドポイント", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1" },
       { key: "model", label: "モデル", type: "text" },
       { key: "api_key", label: "APIキー（任意）", type: "text" },
       { key: "input", label: "入力", type: "textarea", showIf: { key: "operation", value: "embedding" }, hint: "1行1件またはJSON文字列配列" },
@@ -736,7 +724,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "size", label: "チャンク文字数", type: "number", placeholder: "800" },
       { key: "overlap", label: "オーバーラップ", type: "number", placeholder: "100" },
       { key: "parent_mode", label: "親モード", type: "select", showIf: { key: "strategy", value: "parent_child" }, options: [{ value: "paragraph", label: "段落" }, { value: "full_doc", label: "文書全体" }] },
-      { key: "base_url", label: "埋め込みエンドポイント", type: "text", placeholder: "http://127.0.0.1:11434/v1" },
+      { key: "base_url", label: "埋め込みエンドポイント", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1" },
       { key: "embed_model", label: "埋め込みモデル", type: "text", placeholder: "nomic-embed-text" },
       { key: "api_key", label: "LLM APIキー参照（任意）", type: "text", placeholder: "{{secrets.LLM_API_KEY}}", hint: "秘密値を直接保存せずWorkflow Secretを参照してください" },
       { key: "reset", label: "既存を消去", type: "select", options: [{ value: "", label: "追記" }, { value: "1", label: "作り直す" }] },
@@ -765,7 +753,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       },
       { key: "hyde", label: "HyDE（仮想文書で精度向上）", type: "select", options: [{ value: "", label: "無効" }, { value: "1", label: "有効（LLM使用）" }] },
       { key: "multi_query", label: "マルチクエリ数（RAG-Fusion）", type: "number", placeholder: "0" },
-      { key: "llm_base_url", label: "LLM エンドポイント（HyDE/MQ用）", type: "text", placeholder: "http://127.0.0.1:11434/v1", showIf: { key: "hyde", value: "1" } },
+      { key: "llm_base_url", label: "LLM エンドポイント（HyDE/MQ用）", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1", showIf: { key: "hyde", value: "1" } },
       { key: "llm_model", label: "LLM モデル（HyDE/MQ用）", type: "text", placeholder: "llama3.2", showIf: { key: "hyde", value: "1" } },
       { key: "api_key", label: "API キー（任意）", type: "text" },
     ],
@@ -829,7 +817,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "categories", label: "SearXNGカテゴリ", type: "text", placeholder: "general,science,news", showIf: { key: "web_engine", value: "searxng" }, hint: "general / science / news / it などをカンマ区切り" },
       { key: "collection", label: "RAGコレクション", type: "text", placeholder: "docs", hint: "sources に rag を含む場合に使用" },
       { key: "project_path", label: "ローカルコードプロジェクト", type: "text", placeholder: "/home/user/project", hint: "sources に local_code を含む場合に使用。files.allowed_roots配下のみ・コードは実行しません" },
-      { key: "llm_base_url", label: "LLM エンドポイント", type: "text", placeholder: "http://127.0.0.1:11434/v1" },
+      { key: "llm_base_url", label: "LLM エンドポイント", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1" },
       { key: "llm_model", label: "LLM モデル", type: "text", placeholder: "llama3.2" },
       { key: "api_key", label: "API キー（任意）", type: "text" },
       { key: "max_rounds", label: "最大探索ラウンド（任意）", type: "number", placeholder: "プリセット値" },
@@ -942,12 +930,12 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     fields: [
       {
         key: "subcommand", label: "サブコマンド", type: "select",
-        options: ["status", "pull", "push", "fetch", "add", "commit", "checkout", "clone", "log", "diff", "branch", "merge", "reset", "stash", "tag", "remote", "rev-parse"].map((s) => ({ value: s, label: s })),
+        options: ["status", "pull", "push", "fetch", "add", "commit", "checkout", "switch", "clone", "log", "show", "diff", "branch", "merge", "rebase", "reset", "stash", "tag", "remote", "rev-parse"].map((s) => ({ value: s, label: s })),
       },
       { key: "args", label: "引数", type: "text", placeholder: "-m \"message\"", hint: TEMPLATE_HINT },
       { key: "cwd", label: "作業ディレクトリ", type: "text", hint: "許可ルート配下のみ" },
     ],
-    outputs: [{ key: "stdout", label: "標準出力" }, { key: "stderr", label: "標準エラー" }, { key: "exit_code", label: "終了コード" }, { key: "ok", label: "成功か" }],
+    outputs: [{ key: "stdout", label: "標準出力" }, { key: "stderr", label: "標準エラー" }, { key: "exit_code", label: "終了コード" }, { key: "ok", label: "成功か" }, { key: "note", label: "お知らせ" }],
   },
   "cmd.cpp_build": {
     label: "C++ ビルド",
@@ -1240,11 +1228,11 @@ export const NODE_DOCS: Record<string, string> = {
   "human.approval":
     "後続処理を人が確認するまで実行を一時停止します。情報パネルに承認文、指定承認者、承認／却下操作を表示し、操作は監査ログへ記録します。\n\n■ 経路\n承認時は通常出力、却下時はerror、期限切れはtimeoutへ進みます。on_errorをbranchにして各handleを接続してください。\n\n■ 安全性\n承認者をユーザー名で限定できます。message内のresolved secretは表示前に伏せ字化され、待機状態はDBへ保存されるため再起動後も同じ実行から再開します。",
   "human.form":
-    "実行途中で人から型付き入力を受け取ります。入力待ちはDBへ保存され、ControlDeck再起動後も同じexecutionから継続します。\n\n■ 出力\n後続ノードから {{このノードID.response.変数名}} で入力値を参照できます。送信は通常経路、キャンセルはerror、期限切れはtimeoutへ進みます。\n\n■ 安全性\n担当者をユーザー名で限定でき、入力はJSON Schemaで検証して64KB以内だけを保存します。Secret入力とfile uploadはこのフォームでは扱いません。",
+    "実行途中で人から型付き入力を受け取ります。入力待ちはDBへ保存され、AONEXIS再起動後も同じexecutionから継続します。\n\n■ 出力\n後続ノードから {{このノードID.response.変数名}} で入力値を参照できます。送信は通常経路、キャンセルはerror、期限切れはtimeoutへ進みます。\n\n■ 安全性\n担当者をユーザー名で限定でき、入力はJSON Schemaで検証して64KB以内だけを保存します。Secret入力とfile uploadはこのフォームでは扱いません。",
   "control.merge":
     "複数の直接上流を1本へまとめます。wait_allは全入力の解決待ち、first_successは最初の成功、first_completeは最初の生きた完了、quorumは指定成功数、collectは成功・失敗を含む全結果を扱います。\n\n■ 出力\nitemsはnode_id/status/output、valuesはoutputだけの配列です。first系ではvalueから単一結果を参照できます。\n\n■ 注意\nquorum未達とfirst_successで成功0件は明示的に失敗し、error routeへ送れます。",
   "util.wait": "指定秒数待機します。Wake-on-LAN 後の起動待ち、API のレート制限対策などに。最大 1 時間。",
-  "control.delay": "待機点をDBへ保存するため、長時間待機中にControlDeckを再起動しても同じexecutionから継続します。0.1秒〜7日で、待機中のキャンセルにも対応します。短い一時停止だけなら従来の待機ノードも利用できます。",
+  "control.delay": "待機点をDBへ保存するため、長時間待機中にAONEXISを再起動しても同じexecutionから継続します。0.1秒〜7日で、待機中のキャンセルにも対応します。短い一時停止だけなら従来の待機ノードも利用できます。",
   "control.try": "公開済みサブフローをtry境界として実行します。子フローの失敗は親全体を即停止せず、success／errorハンドルへ型付き状態を渡します。共通の後処理は両方の枝を合流ノードへ接続してください。",
   "var.set":
     "値に名前を付けて保存します。output_var と違い、フロー途中で明示的に変数を作る用途。\n\n■ 参照\n{{vars.変数名}} でどのノードからでも参照できます。設定パネルの変数ピッカーにも表示されます。",
@@ -1258,13 +1246,13 @@ export const NODE_DOCS: Record<string, string> = {
   "data.aggregate":
     "JSON arrayへcount、sum、avg、min、maxを適用します。group fieldを指定するとcategory別などの集計表を返します。\n\n■ 型\ncount以外はnumber field専用で、文字列の暗黙数値変換はしません。型が混在した場合は明示errorにしてdata.transform等での修正を促します。\n\n■ Recipe\nfile.glob→parallel loop結果→statusでgroup count、DB rows→department別amount合計→Table出力。最大10000件。",
   "data.queue":
-    "Workflow内で実行とControlDeck再起動を越えてJSON値をFIFO保持します。enqueueは末尾へ追加、dequeueは最古の1件を原子的に取得・削除、peekは削除せず参照、sizeは件数だけを返します。\n\n■ 境界\n1項目256KiB、1キュー10,000件。別Workflowとは名前が同じでも分離されます。Secret値は保存前に伏せ字化し、enqueue／dequeueは監査ログへ本文なしで記録します。",
+    "Workflow内で実行とAONEXIS再起動を越えてJSON値をFIFO保持します。enqueueは末尾へ追加、dequeueは最古の1件を原子的に取得・削除、peekは削除せず参照、sizeは件数だけを返します。\n\n■ 境界\n1項目256KiB、1キュー10,000件。別Workflowとは名前が同じでも分離されます。Secret値は保存前に伏せ字化し、enqueue／dequeueは監査ログへ本文なしで記録します。",
   "data.cache":
-    "Workflow内で実行とControlDeck再起動を越えてJSON値を期限付きで再利用します。setは保存・上書き、getは有効な値だけを取得、deleteは1 keyを削除、sizeはnamespace内の有効件数を返します。\n\n■ TTLと境界\nTTLは1秒〜30日で、期限切れは返さず自動清掃します。1値256KiB、1 Workflow 10,000 key。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。期限のない設定・状態にはstateを使用してください。",
+    "Workflow内で実行とAONEXIS再起動を越えてJSON値を期限付きで再利用します。setは保存・上書き、getは有効な値だけを取得、deleteは1 keyを削除、sizeはnamespace内の有効件数を返します。\n\n■ TTLと境界\nTTLは1秒〜30日で、期限切れは返さず自動清掃します。1値256KiB、1 Workflow 10,000 key。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。期限のない設定・状態にはstateを使用してください。",
   "data.state":
-    "Workflow内で実行とControlDeck再起動を越えて、期限なしのJSON状態を共有します。初回setでstring／number／integer／boolean／object／arrayの型が固定され、型変更はdelete後だけ可能です。\n\n■ 競合制御\n各更新でversionが増えます。getしたversionをexpected versionへ渡すと、その後に別実行が更新していない場合だけset／increment／deleteできます。0は新規作成専用です。空欄時も内部CASで同時更新を再試行します。\n\n■ 境界\n1値256KiB、1 Workflow 10,000 key。incrementはinteger／number専用です。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。短期再利用にはcache、実行内だけの値にはvar.setを使用してください。",
+    "Workflow内で実行とAONEXIS再起動を越えて、期限なしのJSON状態を共有します。初回setでstring／number／integer／boolean／object／arrayの型が固定され、型変更はdelete後だけ可能です。\n\n■ 競合制御\n各更新でversionが増えます。getしたversionをexpected versionへ渡すと、その後に別実行が更新していない場合だけset／increment／deleteできます。0は新規作成専用です。空欄時も内部CASで同時更新を再試行します。\n\n■ 境界\n1値256KiB、1 Workflow 10,000 key。incrementはinteger／number専用です。Secret値は保存前に伏せ字化し、Secretをkeyへ含めることは禁止します。短期再利用にはcache、実行内だけの値にはvar.setを使用してください。",
   "event.emit":
-    "業務イベントをDB outboxへ先に保存し、公開・有効化済みで同じevent名を購読するWorkflowを起動します。受信側Triggerではevent_id、event_name、data、source_workflow_id等を参照できます。\n\n■ 配送\nsubscriber別の配送状態を保持し、ControlDeck再起動後も未配送を最大3回再試行します。クラッシュ境界では同じevent_idが再配送される場合があるため、厳密な一度だけ処理が必要ならstate等でevent_idを記録してください。直接・間接循環はlineageで除外し、最大8 hop、100 subscriberです。\n\n■ 安全性\nPayloadはJSON object・64KiB以内で、Secretを保存前に伏せ字化します。Secretをevent名へ含めることは禁止し、監査には本文を記録しません。",
+    "業務イベントをDB outboxへ先に保存し、公開・有効化済みで同じevent名を購読するWorkflowを起動します。受信側Triggerではevent_id、event_name、data、source_workflow_id等を参照できます。\n\n■ 配送\nsubscriber別の配送状態を保持し、AONEXIS再起動後も未配送を最大3回再試行します。クラッシュ境界では同じevent_idが再配送される場合があるため、厳密な一度だけ処理が必要ならstate等でevent_idを記録してください。直接・間接循環はlineageで除外し、最大8 hop、100 subscriberです。\n\n■ 安全性\nPayloadはJSON object・64KiB以内で、Secretを保存前に伏せ字化します。Secretをevent名へ含めることは禁止し、監査には本文を記録しません。",
   "text.markdown": "Markdown を HTML に変換します。レポートをメール/Web 表示用に整形する時に。",
   "db.query":
     "SQLite ファイルまたは接続 URL（PostgreSQL 等）へ SQL を実行します。\n\n■ 使い方\nSELECT は {{ID.rows}} に行データ（JSON）が入ります。パラメータは :name 形式 + JSON で安全にバインド。\n\n■ 組み合わせ\nDB クエリ → LLM 生成（要約/分析）→ 通知 で日次レポートが作れます。",
@@ -1274,7 +1262,7 @@ export const NODE_DOCS: Record<string, string> = {
   "file.exists": "ファイルの存在とサイズを確認。条件分岐と組み合わせて「初回だけ実行」を作れます。",
   "file.glob": "許可ルート内の基準フォルダから相対globで検索します。絶対pathと ..、symlinkによる基準外脱出を拒否します。",
   "llm.chat":
-    "OpenAI 互換 API（Ollama / vLLM / llama.cpp / OpenAI）でテキスト生成する中核ノード。\n\n■ 使い方\nエンドポイント/モデルは設定パネルで稼働中サーバーを自動検出できます。プロンプトに {{前段.出力}} を埋め込んで使います。\n\n■ 構造化出力\n出力形式を JSON スキーマ指定にすると {{ID.json.フィールド}} で値を直接参照でき、条件分岐や DB 保存と繋げやすくなります。\n\n■ 組み合わせ\nRAG 検索 → LLM（根拠付き回答）、Web 検索 → LLM（ダイジェスト）、DB → LLM（分析）。",
+    "OpenAI 互換 API（vLLM / llama.cpp / OpenAI）でテキスト生成する中核ノード。\n\n■ 使い方\nエンドポイント/モデルは設定パネルで稼働中サーバーを自動検出できます。プロンプトに {{前段.出力}} を埋め込んで使います。\n\n■ 構造化出力\n出力形式を JSON スキーマ指定にすると {{ID.json.フィールド}} で値を直接参照でき、条件分岐や DB 保存と繋げやすくなります。\n\n■ 組み合わせ\nRAG 検索 → LLM（根拠付き回答）、Web 検索 → LLM（ダイジェスト）、DB → LLM（分析）。",
   "ai.route": "稼働中runtime、ロード済みmodel、context容量、空きVRAMを実行時に評価します。出力のbase_urlとmodelを後続LLMノードへ設定すると、固定endpointに依存しない経路になります。候補を空欄にすると検出済みruntimeから選びます。",
   "ai.utility": "OpenAI互換Embedding、/rerank API、LLM Judgeを切り替える補助ノードです。大量入力は件数・文字数上限を設け、秘密のAPI keyを結果へ含めません。",
   "media.ocr": "画像から文字を認識（tesseract）。スクリーンショット → OCR → LLM 整形 のような紙情報のデジタル化に。",
@@ -1285,7 +1273,7 @@ export const NODE_DOCS: Record<string, string> = {
   "academic.search":
     "論文・文献・特許・市場情報の外部検索。\n\n■ ソース\n「串刺し」は OpenAlex / Crossref / arXiv / Europe PMC / DBLP / DOAJ を並列検索し、タイトルで重複統合・被引用数順に並べます。個別ソース指定も可能。特許（PatentsView）のみ無料 API キーが必要。\n\n■ 出力\n{{ID.text}} は LLM に渡しやすい整形済みテキスト、{{ID.results}} は構造化データ。\n\n■ 組み合わせ\n串刺し検索 → LLM 要約 → Webhook 通知 で論文ウォッチ（サンプルあり）。RAG 構築へ繋げば文献ナレッジも作れます。",
   "web.search":
-    "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。ControlDeck と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
+    "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。AONEXIS と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
   "research.deep":
     "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → 6章レポート生成 → 引用検証まで一体で行います。\n\n■ 検索深度（検証を含む上限）\nクイック（2周/8検索）、標準（3周/24検索）、詳細（4周/48検索）、徹底（最大6周/72検索）を選べます。カスタム上限を指定した場合はそちらを優先します。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
   "util.now": "現在日時を strftime 書式で取得。ファイル名（report_{{now.date}}.md）や通知メッセージに。",
@@ -1297,7 +1285,7 @@ export const NODE_DOCS: Record<string, string> = {
   "net.wol": "Wake-on-LAN のマジックパケットを送信。待機 → SSH 実行 / アプリ起動と繋げてリモート PC の自動起動フローに。",
   "http.download": "URL の内容をファイルへ保存（上限 500MB）。モデル/データセットの定期取得などに。",
   "cmd.ssh": "リモートホストでコマンドを実行（鍵認証・非対話）。~/.ssh の鍵設定が前提。{{ID.stdout}} を LLM や通知へ渡せます。",
-  "cmd.git": "clone/pull/commit など Git 操作。許可ルート配下のリポジトリのみ。定期 pull → ビルド → 通知の CI 風フローに。",
+  "cmd.git": "clone/pull/commit など Git 操作。許可ルート配下のリポジトリのみ。引数は省略せずに書いた決まった物だけ、リポジトリの中のフックと、別のプログラムを起こす設定は動かしません（動かさなかったフックの名前は「お知らせ」に出ます）。定期 pull → ビルド → 通知の CI 風フローに。",
   "cmd.cpp_build": "CMake / Make でビルドを実行。Git 操作と組み合わせて更新→ビルド→結果通知を自動化。",
   "cmd.python": "Python コードを実行します（セキュリティ設定 security.allow_arbitrary_commands の許可が必要）。標準ノードで足りない加工処理の最終手段。",
   "notify.webhook":

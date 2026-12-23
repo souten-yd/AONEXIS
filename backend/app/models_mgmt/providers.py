@@ -13,7 +13,6 @@ from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
 logger = logging.getLogger(__name__)
 
 _KNOWN_LOCAL = {
-    11434: ("ollama", "Ollama"),
     8080: ("llama.cpp", "llama.cpp"),
     1234: ("lm-studio", "LM Studio"),
     8000: ("openai-compatible", "OpenAI互換"),
@@ -23,8 +22,6 @@ _KNOWN_LOCAL = {
 
 def capabilities(kind: str, *, managed: bool, available: bool = True) -> list[str]:
     generation = ["chat", "stream", "cancel"] if available else []
-    if managed and kind == "ollama":
-        return generation + ["list", "load", "unload", "delete", "pull", "configure"]
     if managed and kind == "maya-s":
         # Model lifecycle is administered only through the explicit, authenticated
         # feature prepare/start/stop endpoints (with GPU conflict checks).
@@ -43,15 +40,15 @@ def _provider_id(kind: str, base_url: str, *, managed: bool) -> str:
     parsed = urlsplit(base_url)
     host = parsed.hostname or "unknown"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    return kind if managed and kind in ("ollama", "llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES) else f"{kind}-{host}-{port}"
+    return kind if managed and kind in ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES) else f"{kind}-{host}-{port}"
 
 
 # ゲートウェイへ集約するローカルランタイム。個別ポートを候補から外す判定に使う。
-GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES)
+GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES, "splash")
 
 
 async def _candidates() -> list[dict]:
-    from app.models_mgmt import llama, ollama, strata, strata_gateway, maya_s, radiance, sly_radiance
+    from app.models_mgmt import llama, strata, strata_gateway, maya_s, radiance, sly_radiance
 
     candidates: dict[str, dict] = {}
 
@@ -69,7 +66,6 @@ async def _candidates() -> list[dict]:
             "experimental": experimental or current.get("experimental", False),
         }
 
-    add(ollama.base_url(), "ollama", "Ollama", managed=True)
     # systemctl の subprocess を呼ぶので event loop の外で走らせる
     llama_status = await asyncio.to_thread(llama.runtime_status)
     if llama_status.get("base_url"):
@@ -160,9 +156,11 @@ def _gateway_candidate() -> dict | None:
     などの外部クライアントと内部のチャットが同じ経路を通る。
     自ポート宛のため疎通確認はせず、登録済みLLMをそのままモデル一覧として返す。
     """
-    from app.models_mgmt import gateway, local_llm
+    from app.models_mgmt import gateway, local_llm, nodes
 
     models = [str(i["alias"]) for i in local_llm.llm_instances()]
+    # 手元の別の機械（ノード）だけが持つモデルも、この機械のモデルの後ろに並べる（ゲートウェイがそのノードへ振る）。
+    models += [m for m in nodes.hand_models() if m not in models]
     external = _external_models()
     if not models and not external:
         return None
@@ -171,7 +169,7 @@ def _gateway_candidate() -> dict | None:
     models = [gateway.AUTO_MODEL, *models] if models else []
     return {
         "id": "control-deck-gateway", "provider": "control-deck-gateway",
-        "name": "ControlDeck ゲートウェイ", "base_url": gateway.base_url(),
+        "name": "AONEXIS ゲートウェイ", "base_url": gateway.base_url(),
         "managed": True, "installed": True, "experimental": False,
         # 外部のフロンティアモデルはローカルの後ろに並べ、画面が見分けられるよう別に名前を渡す。
         "available": True, "models": [*models, *(item["id"] for item in external)], "gateway": True,
@@ -201,7 +199,7 @@ def _selected_runtime() -> str:
     try:
         return str(get_policy().selected_runtime)
     except Exception:
-        return "ollama"
+        return "llama.cpp"
 
 
 async def list_providers(*, include_unavailable: bool = True, exclude_port: int | None = None,
@@ -239,10 +237,6 @@ async def list_providers(*, include_unavailable: bool = True, exclude_port: int 
                 raise httpx.HTTPStatusError("unexpected status", request=response.request, response=response)
             payload = response.json()
             models = [m.get("id", "") for m in payload.get("data", []) if isinstance(m, dict)]
-            if item.get("managed") and item.get("provider") == "ollama":
-                from app.models_mgmt.runtime_policy import get_policy
-                preferred = get_policy().preferred_models.get("ollama", "")
-                models.sort(key=lambda name: name != preferred)
             return {**item, "available": True, "models": [m for m in models if m][:50],
                     "capabilities": capabilities(item["provider"], managed=item["managed"])}
         except (httpx.HTTPError, ValueError, TypeError):
@@ -270,7 +264,7 @@ async def list_providers(*, include_unavailable: bool = True, exclude_port: int 
         gateway_item["selected"] = True
         found.append(gateway_item)
     elif include_gateway:
-        # Ollama 運用などゲートウェイを既定にしないときも、外部モデルの入口はゲートウェイだけ。
+        # ゲートウェイを既定にしないときも、外部モデルの入口はゲートウェイだけ。
         # 既定の接続先（selected）は変えず、選択肢として足す。
         external = await asyncio.to_thread(_external_models)
         if external:
@@ -278,7 +272,7 @@ async def list_providers(*, include_unavailable: bool = True, exclude_port: int 
 
             found.append({
                 "id": "control-deck-gateway", "provider": "control-deck-gateway",
-                "name": "ControlDeck ゲートウェイ（外部モデル）", "base_url": gateway.base_url(),
+                "name": "AONEXIS ゲートウェイ（外部モデル）", "base_url": gateway.base_url(),
                 "managed": True, "installed": True, "experimental": False, "available": True,
                 "models": [item["id"] for item in external], "gateway": True, "selected": False,
                 "external_models": external, "selected_runtime": selected_runtime,

@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
-import { type InferenceNode, type NodePower, patchNode, wakeNode } from "../../api/inferenceNodes";
-import { SettingRow, SettingRows, SwitchRow, settingsHintClass, settingsInputClass } from "./primitives";
+import { type HubDevice, type HubView, type InferenceNode, type NodePower, connectHub, disconnectHub, patchNode, refreshHub, wakeNode } from "../../api/inferenceNodes";
+import { SettingRow, SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
@@ -16,7 +16,7 @@ export function WakeButton({ node, onChanged }: { node: InferenceNode; onChanged
     onSuccess: () => { onChanged(); show(`${node.name} を起こしています`); },
     onError: (e) => show(e instanceof Error ? e.message : "起こせませんでした", "error"),
   });
-  if (node.power.wake !== "wol" || !["asleep", "down", "cooldown"].includes(node.status)) return null;
+  if (node.power.wake === "none" || !["asleep", "down", "cooldown"].includes(node.status)) return null;
   return <button type="button" className={`${btn} bg-sky-600 text-white`} disabled={wake.isPending} onClick={() => wake.mutate()}>起こす</button>;
 }
 
@@ -27,17 +27,46 @@ export function WakeFailure({ node }: { node: InferenceNode }) {
   return <p className="mt-1 text-xs text-red-600">起こせませんでした: {last.error}</p>;
 }
 
-/** MAC・送り先・ポート・待つ上限・自動の起こし（エキスパート）。value は部分でよい（空は既定）。 */
-export function WakeFields({ value, onChange, idPrefix }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string }) {
-  const on = value.wake === "wol";
+/** 電源ボタンを押せる（power の操作を持つ）ハブの機器。 */
+export const powerDevices = (hub?: HubView): HubDevice[] => (hub?.devices ?? []).filter((d) => d.actions.includes("power"));
+
+/** 起こし方（なし・Wake-on-LAN・家のハブ）と、MAC・送り先・ポート・待つ上限・自動の起こし（エキスパート）。value は部分でよい（空は既定）。 */
+export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; hub?: HubView }) {
+  const method = value.wake ?? "none";
   const set = (patch: Partial<NodePower>) => onChange({ ...value, ...patch });
+  const devices = powerDevices(hub);
+  const wolFields = method === "wol" || method === "homehub";
   return (
     <SettingRows>
-      <SwitchRow label="寝ているとき Wake-on-LAN で起こせる" checked={on} onChange={(v) => set({ wake: v ? "wol" : "none" })} ariaLabel="Wake-on-LAN"
-        hint="機械の BIOS と OS で Wake-on-LAN を有効にしてあることが前提です。家の LAN の中だけへ送ります" />
-      {on && (
+      <SettingRow label="起こし方" htmlFor={`${idPrefix}-method`} hint="Wake-on-LAN は BIOS と OS の設定が前提で、家の LAN の中だけへ送ります。家のハブは SwitchBot が電源ボタンを押すので、切った状態からも起こせます（Wi-Fi だけの機械向け）">
+        <select id={`${idPrefix}-method`} className={settingsSelectClass} value={method} onChange={(e) => set({ wake: e.target.value as NodePower["wake"] })}>
+          <option value="none">起こさない</option>
+          <option value="wol">Wake-on-LAN</option>
+          <option value="homehub">家のハブ（SwitchBot で電源ボタンを押す）</option>
+        </select>
+      </SettingRow>
+      {method === "homehub" && (
         <>
-          <SettingRow label="MAC アドレス" htmlFor={`${idPrefix}-mac`} hint="例 aa:bb:cc:dd:ee:ff（有線 LAN のもの）">
+          {hub?.connected ? (
+            <SettingRow label="ハブの機器" htmlFor={`${idPrefix}-device`} hint="電源ボタンを押す SwitchBot（電源の操作を許した機器だけ並びます）。押す前に機械が応答していないことを確かめ、押すのは 1 回だけです">
+              <select id={`${idPrefix}-device`} className={settingsSelectClass} value={value.homehub_device ?? ""} onChange={(e) => set({ homehub_device: e.target.value })}>
+                <option value="">選んでください</option>
+                {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                {value.homehub_device && !devices.some((d) => d.id === value.homehub_device) && <option value={value.homehub_device}>{value.homehub_device}（一覧に無い）</option>}
+              </select>
+            </SettingRow>
+          ) : <p className={settingsHintClass} data-testid="hub-not-connected">家のハブがつながっていません。上の「家のハブ（QnapHomeHub）」でつなぐと、機器を選べます。</p>}
+          <SettingRow label="Wake-on-LAN も使うとき、先に試す方" htmlFor={`${idPrefix}-order`} hint="MAC アドレスも入れたときだけ両方を試します。先の方法は待ち時間の半分で見切って、もう一方へ進みます">
+            <select id={`${idPrefix}-order`} className={settingsSelectClass} value={value.wake_order ?? "homehub_first"} onChange={(e) => set({ wake_order: e.target.value as NodePower["wake_order"] })}>
+              <option value="homehub_first">家のハブを先に</option>
+              <option value="wol_first">Wake-on-LAN を先に</option>
+            </select>
+          </SettingRow>
+        </>
+      )}
+      {wolFields && (
+        <>
+          <SettingRow label={method === "homehub" ? "MAC アドレス（任意）" : "MAC アドレス"} htmlFor={`${idPrefix}-mac`} hint="例 aa:bb:cc:dd:ee:ff（有線 LAN のもの）">
             <input id={`${idPrefix}-mac`} className={settingsInputClass} value={value.mac_address ?? ""} onChange={(e) => set({ mac_address: e.target.value })} placeholder="aa:bb:cc:dd:ee:ff" />
           </SettingRow>
           <SettingRow label="送り先（broadcast）" htmlFor={`${idPrefix}-bc`} hint="空ならノードの宛先の /24（例 192.168.1.255）。家の LAN の範囲だけ">
@@ -46,19 +75,23 @@ export function WakeFields({ value, onChange, idPrefix }: { value: Partial<NodeP
           <SettingRow label="ポート" htmlFor={`${idPrefix}-port`}>
             <input id={`${idPrefix}-port`} type="number" min={1} max={65535} className={settingsInputClass} value={value.wake_port ?? 9} onChange={(e) => set({ wake_port: Number(e.target.value) })} />
           </SettingRow>
+        </>
+      )}
+      {method !== "none" && (
+        <>
           <SettingRow label="起きるまで待つ上限（秒）" htmlFor={`${idPrefix}-timeout`}>
             <input id={`${idPrefix}-timeout`} type="number" min={10} max={900} className={settingsInputClass} value={value.wake_timeout_s ?? 120} onChange={(e) => set({ wake_timeout_s: Number(e.target.value) })} />
           </SettingRow>
           <SwitchRow label="寝ていたら自動で起こす" checked={!!value.auto_wake} onChange={(v) => set({ auto_wake: v })} ariaLabel="寝ていたら自動で起こす"
-            hint="そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）" />
+            hint={method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります" : "そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
         </>
       )}
     </SettingRows>
   );
 }
 
-/** 登録済みのノードの Wake-on-LAN の設定（エキスパート）。保存は power だけを PATCH する。 */
-export function WakeSettings({ node, onChanged }: { node: InferenceNode; onChanged: () => void }) {
+/** 登録済みのノードの起こし方の設定（エキスパート）。保存は power だけを PATCH する。 */
+export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; onChanged: () => void; hub?: HubView }) {
   const show = useToasts((s) => s.show);
   const [value, setValue] = useState<Partial<NodePower>>(node.power);
   useEffect(() => setValue(node.power), [node.power]);
@@ -70,9 +103,46 @@ export function WakeSettings({ node, onChanged }: { node: InferenceNode; onChang
   const dirty = JSON.stringify(value) !== JSON.stringify(node.power);
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
-      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />
+      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} />
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
       {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
+      {node.power.wake === "homehub" && <p className={settingsHintClass}>起きないときは、SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは自動では押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）。</p>}
+    </div>
+  );
+}
+
+/** 家のハブ（QnapHomeHub）をつなぐ（エキスパート。設定に 1 回だけ）。鍵（hh_…）は暗号化して保存し、画面には出さない。 */
+export function HomeHubSettings({ hub, onChanged }: { hub?: HubView; onChanged: () => void }) {
+  const show = useToasts((s) => s.show);
+  const [url, setUrl] = useState("");
+  const [key, setKey] = useState("");
+  const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
+  const connect = useMutation({
+    mutationFn: () => connectHub(url.trim() || hub?.base_url || "", key.trim()),
+    onSuccess: (h) => { setKey(""); onChanged(); show(`ハブにつなぎました（機器 ${h.devices.length} 個）`); },
+    onError: fail,
+  });
+  const refresh = useMutation({ mutationFn: refreshHub, onSuccess: () => { onChanged(); show("機器の一覧を読み直しました"); }, onError: fail });
+  const drop = useMutation({ mutationFn: disconnectHub, onSuccess: () => { onChanged(); show("ハブとのつなぎを外しました"); }, onError: fail });
+  const devices = powerDevices(hub);
+  return (
+    <div className="space-y-2" data-testid="homehub-settings">
+      <SettingRows>
+        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.68.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
+          <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.68.57:8787" />
+        </SettingRow>
+        <SettingRow label="ハブの鍵（hh_…）" htmlFor="hub-key" hint="QnapHomeHub の管理画面で、機器と操作（power）を絞って作った鍵です。暗号化して保存し、画面には出しません">
+          <input id="hub-key" type="password" autoComplete="off" className={settingsInputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={hub?.has_key ? "（保存済み）" : "hh_…"} />
+        </SettingRow>
+      </SettingRows>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={!key.trim() || !(url.trim() || hub?.base_url) || connect.isPending} onClick={() => connect.mutate()}>つないで確かめる</button>
+        {hub?.connected && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} disabled={refresh.isPending} onClick={() => refresh.mutate()}>機器を読み直す</button>}
+        {hub?.connected && <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} disabled={drop.isPending} onClick={() => drop.mutate()}>つなぎを外す</button>}
+      </div>
+      {hub?.connected
+        ? <p className={settingsHintClass} data-testid="homehub-status">つながっています（電源を押せる機器 {devices.length} 個: {devices.map((d) => d.name).join("・") || "なし"}）</p>
+        : <p className={settingsHintClass}>つなぐと、機械の起こし方に「家のハブ（SwitchBot）」を選べます。</p>}
     </div>
   );
 }

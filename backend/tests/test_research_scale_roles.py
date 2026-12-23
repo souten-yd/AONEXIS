@@ -61,7 +61,7 @@ class Harness:
             if name == "deep_research_plan":
                 return json.dumps({"objective": "x", "sub_questions": ["a", "b"], "search_queries": ["q1", "q2"], "evaluation_criteria": [], "source_types": ["web"]})
             if name == "deep_research_assessment":
-                return json.dumps({"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []})
+                return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
             return "## 章\n\n本文。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
         return complete
 
@@ -121,7 +121,7 @@ def test_roles_route_calls_to_the_chosen_models_and_fall_back():
 def test_usable_roles_drop_non_local_for_protected(monkeypatch):
     from app.knowledge import protection
 
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda base, model: model.startswith("local"))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda base, model: model.startswith("local"))
     cfg = {"search": "local-fast", "extract": "cloud:x", "verify": "", "write": "main"}
     ok, notes = research_roles.usable_roles(cfg, "http://gw/v1", "main", local_only=True)
     assert ok == {"search": "local-fast"} and len(notes) == 1 and "extract" in notes[0]

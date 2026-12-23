@@ -166,18 +166,13 @@ def test_auto_delete_after_adopt_only_when_enabled(repo, api, monkeypatch):  # n
 
 
 def test_opencode_config_writes_media_dir_with_gitignore(repo, monkeypatch):  # noqa: F811
-    """出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。ui-verifier に動画の道具を渡す caps が入る。"""
+    """出力先は repo/.controldeck/media。git に混ざらない（.gitignore の * ）。"""
     import json
 
     from app.integrations.opencode import provider
 
     box = workspaces_create_box()
-    monkeypatch.setattr(provider, "ui_verify_server", lambda job: {
-        "type": "local", "enabled": True,
-        "command": ["node", "cli.js", "--output-dir", "/x", "--caps=devtools"]})
-    text = sandbox.opencode_config(box).read_text()
-    command = json.loads(text)["mcp"]["servers"][provider.UI_VERIFY_SERVER]["command"]
-    assert command[command.index("--output-dir") + 1] == str(box.repo / ".controldeck" / "media")
+    sandbox.opencode_config(box)
     assert (box.repo / ".controldeck" / ".gitignore").read_text() == "*\n"
     _put(box, ".controldeck/media/a.png")
     import subprocess
@@ -205,3 +200,9 @@ def test_turn_meta_media_lists_only_this_turns_files_up_to_12(admin_client, monk
     assert media["workspace"] == server.workspace and len(media["items"]) == 12
     assert media["items"][0] == {"path": ".controldeck/media/0.png", "kind": "image", "size": 5}
     assert seen["since"] <= time.time()
+
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("registered_default_model")

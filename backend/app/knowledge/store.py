@@ -508,8 +508,9 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                  url: str = "", ext_id: str | None = None, sha256: str = "", body: str | None = None,
                  sensitivity: str | None = None, basis: str = "source_fact", meta: dict | None = None,
                  model: str = "", replace_collection: bool = False, ai_use: str = "allowed",
-                 identifiers: list | None = None, force: bool = False, stages: dict | None = None) -> dict:
-    """1 文書を 1 トランザクションで登録する。件数の上限で切り詰めない。
+                 identifiers: list | None = None, force: bool = False, stages: dict | None = None,
+                 fts: bool = True) -> dict:
+    """1 文書を 1 トランザクションで登録する。fts=False は全文検索の索引へ入れない（資料の区分の表の「全文検索に入れる」を切った行）。件数の上限で切り詰めない。
 
     同じ ext_id の文書があれば置き換える（冪等な再投入）。sha256 も同じなら何も書かない。
     """
@@ -591,7 +592,8 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                 "INSERT INTO chunks(doc_id, collection_id, idx, text, parent, locator) VALUES(?,?,?,?,?,?)",
                 (doc_id, ref.id, idx, chunk.text, chunk.parent,
                  json.dumps(chunk.locator or {}, ensure_ascii=False))).lastrowid
-            conn.execute("INSERT INTO chunks_fts(rowid, tok) VALUES(?,?)", (cid, textproc.index_text(chunk.text)))
+            if fts:
+                conn.execute("INSERT INTO chunks_fts(rowid, tok) VALUES(?,?)", (cid, textproc.index_text(chunk.text)))
             if chunk.vector is not None:
                 vec = np.asarray(chunk.vector, dtype=np.float32)
                 conn.execute("INSERT INTO vectors(chunk_id, model, dim, vec) VALUES(?,?,?,?)",
@@ -1057,14 +1059,18 @@ def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), **kwa
     bound_set = set(bound)
     names = [c["collection"] for c in list_collections() if c["kind"] != "conversation" or c["collection"] in bound_set]
     if consumer == "local":
-        return search(names, question, **kwargs)
+        from app.knowledge import access_gate
+
+        # 資料の関所: 自分の案件・アイデアは鍵のある扱いのときだけ（R4）。それ以外のローカルは無制限（R1）
+        return [h for h in search(names, question, **kwargs) if access_gate.allowed(h, "local")]
     others = [n for n in names if n not in bound_set]
     mine = [n for n in names if n in bound_set]
     merged = search(mine, question, **kwargs) + search(others, question, exclude_confidential=True, **kwargs)
     # 守るデータ（規格・自分のアイデア）は、会話に結び付けたコレクションでもクラウド向けには返さない
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    merged = [m for m in merged if not protection.is_protected_doc(m)]
+    merged = [m for m in merged if not access_gate.is_protected_doc(m)]
     merged.sort(key=lambda m: -m["score"])
     return merged[:int(kwargs.get("limit", 80))]
 

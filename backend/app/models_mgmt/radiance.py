@@ -34,7 +34,7 @@ IMAGE = "docker.io/stilldeadcode/radiance"
 _TAGS = "https://hub.docker.com/v2/repositories/stilldeadcode/radiance/tags?page_size=50"
 # Install takes the tested release; "update" moves to the newest release tag.
 # 2.x reads its settings from a YAML file (`radiance --config FILE`) instead of flags.
-PINNED_TAG = "2.0.0"
+PINNED_TAG = "2.11.0"      # 2026-12-19 の最新。Qwen4 の IQR-V4 は 2.6.0 以上が要る
 _TAG = re.compile(r"^v?([0-9]+)[.]([0-9]+)[.]([0-9]+)$")
 _ALIAS = re.compile(r"^[a-z][a-z0-9.-]{0,47}$")
 _MIN_PORT, _MAX_PORT = 8081, 65535
@@ -46,11 +46,24 @@ KV_TYPES = ("bf16", "i8", "fp8")
 TRAINING_CONTEXT = 262_144
 # Pinned host RAM for weights when ram_offload lets them leave the card.
 OFFLOAD_HOST_POOL_MIB = 22_528
+# Qwen4-35B-A3B (IQR-V4 .rad): a 256-expert MoE with a 19 GiB PLE (n-gram) table. The table is streamed
+# from disk (ngram-placement: disk), so it never counts against VRAM. ram_offload on this model means
+# placement expert_tiered (hot experts on the card, the rest in pinned RAM), the setup reported for
+# 16 GB cards, rather than layer_offload. 11264 MiB is the smallest host pool reported to work.
+QWEN4_PREFIX = "qwen4-35b-a3b"
+QWEN4_HOST_POOL_MIB = 11_264
+
+
+def is_qwen4(model_path: str) -> bool:
+    return Path(str(model_path)).name.lower().startswith(QWEN4_PREFIX)
 # Default thinking depth for requests that name none. "" keeps the template's own (xhigh on
 # Qwen3.8-27B); "none" turns thinking off. Qwen's template takes low, medium and xhigh only, so a
 # client asking for high or max (OpenCode, the GLM-style levels) is mapped to xhigh, not refused.
-REASONING_EFFORTS = ("", "none", "low", "medium", "xhigh")
+# Qwen4's template takes xhigh, high, low and off (default high), so for it "medium" goes to high and
+# only "max" to xhigh.
+REASONING_EFFORTS = ("", "none", "low", "medium", "high", "xhigh")   # high: Qwen4 native (Qwen3.8 maps it to xhigh)
 _EFFORT_MAP = "high=xhigh,max=xhigh"
+_EFFORT_MAP_QWEN4 = "medium=high,max=xhigh"
 LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
 # Requests ask for prompt + max_tokens; leave this much room like Maya's slack.
 CONTEXT_SLACK = 8
@@ -168,7 +181,7 @@ async def install_stream(job=None) -> dict:
 @_serialized
 def _update() -> dict:
     if not installed():
-        raise RadianceError("ControlDeckが導入したRadianceがありません")
+        raise RadianceError("AONEXISが導入したRadianceがありません")
     if any(_running(alias) for alias in _read()):
         raise RadianceError("Radianceのモデルを停止してから更新してください")
     tag = _latest_tag()
@@ -203,7 +216,7 @@ async def available_update() -> dict:
 @_serialized
 def uninstall() -> dict:
     if not installed():
-        raise RadianceError("ControlDeck管理のRadianceがありません")
+        raise RadianceError("AONEXIS管理のRadianceがありません")
     if any(_running(alias) for alias in _read()):
         raise RadianceError("モデル稼働中は削除できません。停止してください")
     # The image only: registrations and .rad model files stay.
@@ -347,15 +360,20 @@ def config_yaml(alias: str, cfg: dict) -> str:
              f"    max-model-len: {int(cfg['context'])}", f"    max-num-seqs: {int(cfg['max_num_seqs'])}",
              f"    kv-cache-dtype: {cfg['kv_cache']}"]
     context = int(cfg["context"])
-    if context > TRAINING_CONTEXT:
+    if context > TRAINING_CONTEXT and not is_qwen4(cfg["model_path"]):    # Qwen4 is native 1M (no YaRN)
         # Past the training context the rotary keys need YaRN; the factor is just what is asked for.
         lines.append(f'    rope-scaling: "yarn:{context / TRAINING_CONTEXT:g}:{TRAINING_CONTEXT}"')
-    if cfg.get("memory_saver"):
+    qwen4 = is_qwen4(cfg["model_path"])
+    if qwen4:
+        lines.append("    ngram-placement: disk")
+    if cfg.get("memory_saver") and not qwen4:
         # More VRAM for the KV cache: the delta-net state in f16 (half the state pool) and the
         # vision tower in pinned RAM, read once an image. Measured 2026-11-15: 6 seqs x i8 at
         # 327,680 fit all in VRAM with these (337,824 tokens of cache), at full speed.
         lines += ["    state-cache-dtype: f16", "    vision-tower-placement: ram"]
-    if cfg.get("ram_offload"):
+    if cfg.get("ram_offload") and qwen4:
+        lines += ["    placement: expert_tiered", f"    host-pool-mib: {QWEN4_HOST_POOL_MIB}"]
+    elif cfg.get("ram_offload"):
         # Weights may leave the card so one full-length sequence fits. Slow: 1.7 GiB off the card
         # cut decode from 205 to 50 tok/s, 5.8 GiB (512K) to 32 (2026-11-15).
         lines += ["    placement: layer_offload", f"    host-pool-mib: {OFFLOAD_HOST_POOL_MIB}",
@@ -370,7 +388,7 @@ def config_yaml(alias: str, cfg: dict) -> str:
         lines.append(f"    reasoning-effort: {cfg['reasoning_effort']}")
     if int(cfg.get("thinking_budget") or 0) > 0:
         lines.append(f"    thinking-token-budget: {int(cfg['thinking_budget'])}")
-    lines.append(f'    reasoning-effort-map: "{_EFFORT_MAP}"')
+    lines.append(f'    reasoning-effort-map: "{_EFFORT_MAP_QWEN4 if qwen4 else _EFFORT_MAP}"')
     return "\n".join(lines) + "\n"
 
 

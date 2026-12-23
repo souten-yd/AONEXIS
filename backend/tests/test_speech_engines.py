@@ -12,6 +12,7 @@ import json
 import pytest
 
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 @pytest.fixture()
@@ -103,8 +104,11 @@ def test_uninstall_removes_runtime_but_keeps_archive(speech_data):
 
 
 def test_feature_is_a_speech_engine_without_update_or_reload(admin_client, speech_data, monkeypatch):
-    from app.features import registry
+    from app.features import host_support, registry
+    from app.platforms.linux import LinuxPlatform
     from app.speech import supertonic
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # Mac では使わない（test_feature_host_support）
 
     item = registry.status("supertonic-3")
     assert item["kind"] == "speech-engine" and item["category"] == "speech" and not item["installed"]
@@ -123,6 +127,7 @@ def test_feature_is_a_speech_engine_without_update_or_reload(admin_client, speec
     assert response.status_code == 200 and response.json()["requires_reload"] is False
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_tts_returns_wav_and_validates_input(admin_client, speech_data, monkeypatch):
     from app.speech import supertonic
 
@@ -148,6 +153,7 @@ def test_tts_returns_wav_and_validates_input(admin_client, speech_data, monkeypa
     assert bad.status_code == 422
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_engine_list_has_both_asr_and_tts(admin_client, speech_data):
     body = admin_client.get("/api/v1/speech/engines").json()
     assert {engine["id"]: engine["kind"] for engine in body["engines"]} == {
@@ -214,6 +220,7 @@ def test_speech_engines_can_be_uninstalled(admin_client, monkeypatch, tmp_path):
     assert admin_client.post("/api/v1/speech/engines/nope/uninstall", headers=CSRF_HEADERS).status_code == 404
 
 
+@linux_only("Mac では選べない音声のエンジン（Whisper・Supertonic・Irodori の GPU 版）を使う")
 def test_meanflow_is_local_and_independent(admin_client, speech_data, monkeypatch):
     """GPU 生成中の会話向け。Supertonic の声・速さ・品質・リモート経路を流用しない。"""
     from app.speech import irodori

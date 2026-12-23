@@ -127,32 +127,3 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None) -> dict[str, 
         raise AITargetUnavailable('local generation identity changed during inspection')
     return {'execution_policy': 'local_only', 'revision_kind': UNIT_REVISION_KIND,
             'model_ref': current.model_ref, 'runtime_ref': _digest([identities, current.model_ref])}
-
-
-# --- Ollama: a daemon the user runs; ControlDeck does not manage its unit ---------------------------------
-OLLAMA_REVISION_KIND = 'host_loopback_listener_digest_v1'
-
-
-def ollama_identity(base_url: str, model: str, digest: str) -> ConfiguredIdentity:
-    """Ollama names each model by a content digest (`/api/tags`). Attest: loopback URL + that digest."""
-    from urllib.parse import urlsplit
-    import ipaddress
-
-    url = urlsplit(base_url)
-    if url.scheme != 'http' or not ipaddress.ip_address(url.hostname or '').is_loopback or not url.port or not digest:
-        raise AITargetUnavailable('local generation endpoint is invalid')
-    return ConfiguredIdentity(_digest([OLLAMA_REVISION_KIND, model, digest]), (), model, url.port)
-
-
-def ollama_capture(identity: ConfiguredIdentity, current_digest: str) -> dict[str, str]:
-    """The model's digest must still equal the selected one, and one process must own the loopback port."""
-    if identity.model_ref != _digest([OLLAMA_REVISION_KIND, identity.alias, current_digest]):
-        raise AITargetUnavailable('local generation configuration changed')
-    owners = {c.pid for c in psutil.net_connections(kind='tcp')
-              if c.status == psutil.CONN_LISTEN and c.laddr.ip == '127.0.0.1' and c.laddr.port == identity.port and c.pid}
-    if len(owners) != 1:
-        raise AITargetUnavailable('local generation unit does not own the endpoint')
-    process = psutil.Process(owners.pop())
-    ref = _digest([process.pid, process.create_time(), str(Path(process.exe()).resolve()), identity.model_ref])
-    return {'execution_policy': 'local_only', 'revision_kind': OLLAMA_REVISION_KIND,
-            'model_ref': identity.model_ref, 'runtime_ref': ref}

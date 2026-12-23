@@ -26,15 +26,16 @@ def classify_reply(text: str) -> str:
     return "edit"
 
 
-def render(query: str, plan: dict, scale: dict | None) -> str:
-    """チャットに見せる計画（Markdown）。"""
+def render(query: str, plan: dict, scale: dict | None, fallback: str = "") -> str:
+    """チャットに見せる計画（Markdown）。fallback: 計画を作れず固定の検索語になった理由（あれば冒頭で知らせる）。"""
     def lines(items) -> str:
         return "\n".join(f"- {x}" for x in items) or "- （なし）"
 
     queries = plan.get("search_queries") or []
     purposes = plan.get("query_purposes") or []
     qlines = [f"{q}" + (f"（{purposes[i]}）" if i < len(purposes) and purposes[i] else "") for i, q in enumerate(queries)]
-    out = [f"## 調査計画（確認待ち）\n\n**目的**: {plan.get('objective', query)}\n",
+    note = f"> 計画を作れなかったため、固定の検索語です（{fallback}）。必要なら検索語を直してください。\n\n" if fallback else ""
+    out = [f"## 調査計画（確認待ち）\n\n{note}**目的**: {plan.get('objective', query)}\n",
            f"**確かめる問い**\n{lines(plan.get('sub_questions') or [])}\n",
            f"**検索語**\n{lines(qlines)}\n",
            f"**情報源**: {'・'.join(plan.get('source_types') or [])}"]
@@ -52,7 +53,7 @@ def render(query: str, plan: dict, scale: dict | None) -> str:
 
 
 def pending_from_meta(meta_json: str | None) -> dict | None:
-    """assistant メッセージの meta から、確認待ちの計画（{query, plan}）を取り出す。"""
+    """assistant メッセージの meta から、確認待ちの計画（{query, plan, plan_fallback}）を取り出す。"""
     try:
         meta = json.loads(meta_json or "{}")
     except json.JSONDecodeError:

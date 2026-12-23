@@ -109,7 +109,7 @@ explore・review を書ける役にはできません（書く仕事が要るな
 5. 結果を確かめる: wait の 5 行の報告と確認の合否・変更ファイル、必要なら read_result(diff)。足りなければ note つきで delegate して直させる。
 6. integrate で終わった implement をチームのブランチへ統合する。競合は implement へ戻す。
 7. run_checks(where="team") で統合後の全体を確かめ、review の担い手に全体を評価させる。
-8. 作業場所が ControlDeck（./deck.sh がある）なら、7 の確認に `./deck.sh dev-check --base origin/main --skip-visual` を入れ、最後の行が「合格」になるまで直させる。
+8. 作業場所が AONEXIS（./deck.sh がある）なら、7 の確認に `./deck.sh dev-check --base origin/main --skip-visual` を入れ、最後の行が「合格」になるまで直させる。
 9. 最後に finish（何をしたか・確認の結果・残りを書く。完成できなければ outcome=blocked）。
 仕事が blocked で blocked_reason が check_command_error（確認のコマンドの誤り。コードの不合格ではない）か same_failure（同じ失敗の繰り返し）のときは、担い手へ「もう一度」を送らず、fix_checks で確認のコマンドを直して確かめ直す（deck.sh test の引数は backend/ を付けない）。
 進み具合は report で 1 行ずつ残す。利用者への質問は ask_user（聞かずに進める設定のときは、最善の判断で進めて判断を report に残す）。
@@ -140,7 +140,7 @@ def worker_tools_note(team: dict | None) -> str:
         return ""
     names = _addon_tool_names()
     listed = f"（例: {', '.join(names)}。権限により変わる）" if names else ""
-    return ("\n\n【担い手の道具（ControlDeck の MCP）】書ける担い手（implement・hard）の会話には、ControlDeck の MCP が付き、"
+    return ("\n\n【担い手の道具（AONEXIS の MCP）】書ける担い手（implement・hard）の会話には、AONEXIS の MCP が付き、"
             f"Add-on の道具（MediaForge の画像・スプライトの生成、SonicForge の音など）を呼べます{listed}。"
             "自分の道具の一覧に無くても「道具が無い」「呼べない」と終わらせず、delegate の指示に「<道具名> を実際に呼んで作る」と書いて"
             "担い手に呼ばせること（担い手は Code Mode の tools.controldeck_addons.<道具名の . を _ にした名前> から呼ぶ。例: media.sprite.generate → tools.controldeck_addons.media_sprite_generate）。"
@@ -166,6 +166,8 @@ def _chain(team: dict) -> list[dict]:
     keys = {team_roles.endpoint_key(first)}
     for ep in team_roles.chain(hard) if hard else []:
         ep = {**ep, "kind": "headless"}
+        if team_roles.leader_blocked(ep):     # OpenCode は箱の外で動くのでリーダーの引き継ぎ先にも使わない
+            continue
         if team_roles.endpoint_key(ep) not in keys:
             keys.add(team_roles.endpoint_key(ep))
             out.append(ep)
@@ -180,6 +182,7 @@ def _begin(team_id: str, goal: str, *, resume: bool, ep: dict, carry: dict | Non
         run = team.get("leader_run") if isinstance(team.get("leader_run"), dict) else {}
         n = int(run.get("n") or 0) + 1
         team["leader_run"] = {**run, "status": "running", "n": n, "goal": goal[:GOAL_MAX], "endpoint": team_roles.endpoint_label(ep), "model_label": teams.model_label(ep.get("cli", ""), ep.get("account", ""), ep.get("model", "")),
+                              "notice": team_roles.leader_resolution(team)[1],
                               "started_at": run.get("started_at") if resume and run.get("started_at") else teams._now(),  # noqa: SLF001
                               "attempt_started_at": teams._now(), "resumes": int((carry or run).get("resumes") or 0),  # noqa: SLF001
                               "crashes": int((carry or run).get("crashes") or 0), "finish": None if not resume else run.get("finish")}
@@ -230,9 +233,18 @@ def release_worktrees(team_id: str) -> None:
         team = leader_mcp._read(team_id)  # noqa: SLF001
         if (team.get("git") or {}).get("enabled") and team.get("workdir"):
             with leader_mcp._git_lock:  # noqa: SLF001
-                team_git.release(str(team["workdir"]), team_id)
+                kept = team_git.release(str(team["workdir"]), team_id).kept
+            if kept:
+                leader_mcp._mutate(team_id, lambda t: _note_kept(t, kept))  # noqa: SLF001
     except Exception:  # noqa: BLE001 - 片付けの失敗でチームの完了を止めない
         logger.exception("チームの worktree を片付けられませんでした")
+
+
+def _note_kept(team: dict, kept: list[str]) -> None:
+    """片付けずに残した作業フォルダと理由を、結果と時系列（画面）へ出す。"""
+    if isinstance(team.get("result"), dict):
+        team["result"]["kept"] = kept[:20]
+    leader_mcp.add_timeline(team, "git", "作業フォルダの一部を片付けずに残しました: " + " / ".join(kept))
 
 
 def _attempt(team_id: str, ep: dict, text: str, cwd, token: str) -> dict:
@@ -258,22 +270,28 @@ def _finalize(team_id: str) -> None:
         nonlocal notify
         finish = (team.get("leader_run") or {}).get("finish") or {}
         info = team.get("git") or {}
-        changes = None
+        changes, unread = None, ""
         if info.get("enabled"):
             try:
                 changes = team_git.team_numstat(info)
-            except team_git.GitError:
-                changes = None
+            except team_git.GitError as exc:        # 「変更なし」にしない。直した後に取り込めるよう「取り込む」も残す
+                unread = str(exc)[:300]
+                leader_mcp.add_timeline(team, "git", "変更ファイルを読めませんでした: " + unread)
         plan_items = (team.get("plan") or {}).get("items", [])
         remaining = [i["title"] for i in plan_items if i.get("status") not in ("integrated", "done")]
         landed = False
         if info.get("enabled") and not info.get("origin_was_git") and finish.get("outcome") == "done":
-            landed = team_git.fast_forward_base(str(team.get("workdir") or ""), info)
+            try:
+                team_git.fast_forward_base(str(team.get("workdir") or ""), info)
+                landed = True
+            except team_git.GitError as exc:
+                leader_mcp.add_timeline(team, "git", str(exc))
         team["result"] = {
             "summary": str(finish.get("summary") or ""), "outcome": finish.get("outcome") or "done", "finished_at": teams._now(),  # noqa: SLF001
             "checks": team.get("last_team_checks"), "changes": changes, "remaining": remaining,
             "usage": leader_mcp.usage_total(team), "can_land": bool(info.get("enabled") and info.get("origin_was_git")
-                                                                   and finish.get("outcome") == "done" and changes and changes["count"]),
+                                                                   and finish.get("outcome") == "done" and (unread or changes and changes["count"])),
+            **({"changes_error": unread} if unread else {}),
             "landed": landed, "team_branch": info.get("team_branch") or "", "base_branch": info.get("base_branch") or "",
         }
         kept = teams.outputs_dir(team_id)   # 担い手・リーダーの成果物（箱の home から写した画像など）。blocked でも残す
@@ -509,6 +527,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
             team["inputs"] = rows
         team["leader_run"] = {"status": "running", "n": int((run or {}).get("n") or 0), "goal": goal_text,  # noqa: SLF001
                               "started_at": teams._now(), "endpoint": team_roles.endpoint_label(ep), "model_label": teams.model_label(ep.get("cli", ""), ep.get("account", ""), ep.get("model", "")),
+                              "notice": team_roles.leader_resolution(team)[1],
                               "resumes": 0, "crashes": 0, "finish": None}
         team.pop("result", None)
         if not resume:
@@ -542,7 +561,7 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
     items = team_attachments.classify(inputs)
     if items:
         from app.commander import team_defaults
-        team_attachments.require_local_for(items, bool(local_only) or bool(team_defaults.new_team_values().get("local_only")))
+        team_attachments.require_closed_team(items, bool(local_only) or bool(team_defaults.new_team_values().get("local_only")))
     team = teams.create_team(title, workdir_path=path, owner_user_id=owner_user_id)
     try:
         if merged is not None:
@@ -769,8 +788,8 @@ def recover_interrupted() -> dict:
                 out["stopped"] += 1
                 continue
             run.update({"status": "interrupted", "ended_at": teams._now(),  # noqa: SLF001
-                        "reason": "ControlDeck の再起動で中断されました"})
-            leader_mcp.add_timeline(team, "stop", "ControlDeck の再起動でチームリーダーが中断されました")
+                        "reason": "AONEXIS の再起動で中断されました"})
+            leader_mcp.add_timeline(team, "stop", "AONEXIS の再起動でチームリーダーが中断されました")
             if team.get("auto_resume", True) is False:
                 continue
             log = [row for row in team.get("auto_resume_log", []) if isinstance(row, dict)]

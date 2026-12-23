@@ -25,7 +25,7 @@ test("Models: 表示名を付ける", async ({ page, context }) => {
     name = (await response.json()).name || "Qwen3.8-Flash-Next-Uncensored";
     await route.fulfill({ response });
   });
-  // 検証用インスタンスの既定のランタイムは Ollama なので、Strata を選んだ状態に差し替える（runtime-preferred-model と同じやり方）
+  // 検証用インスタンスには Strata が無いので、Strata を選んだ状態に差し替える（runtime-preferred-model と同じやり方）
   await page.route("**/api/v1/models/runtime-environment", async (route) => {
     const snapshot = await (await route.fetch()).json();
     snapshot.policy = { ...snapshot.policy, selected_runtime: "strata", selected_backend: "" };

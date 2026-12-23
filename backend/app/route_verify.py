@@ -35,7 +35,7 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
                      "refuse_confidential_cloud", "protection.", "confidential"),
     # オフライン・機密判定だけでは DNS / IP / リダイレクトの宛先検査の裏付けにならない。
     "ssrf_guard": ("guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync", "pinned_stream_sync",
-                   "allowed_endpoint"),
+                   "pinned_download_sync", "allowed_endpoint"),
     "destination_policy": ("check_destination",),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
@@ -44,6 +44,7 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "path_check": ("realpath", "is_relative_to", "resolve("),
     # 「値を持たない」という否定の主張は静的には証明できない。暗号化・0600・伏せ字の実装が在ることだけを裏付けにする
     "no_secrets": ("secretbox", "crypto", "settings_keys", "keystore", "0600", "chmod", "redact", "mask_secret"),
+    "peer_allowlist": ("peer_allowed", "allowed_peers", "ip_network"),
     "loopback": ("127.0.0.1", "is_loopback", "require_loopback", "localhost"),
     # 許可・設定・承認は実装が多様（外部送信の許可・権限・Add-on の許可など）。広い目印で「何か無いか」だけ見る
     "approval": ("ensure_external_allowed", "require_permission", "require_admin", "approv", "allowed_origins",
@@ -54,11 +55,18 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
 ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
 
 # ------------------------------------------------------------ 外部への出口の検出
-NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
+NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient",
+                 # 一回きりの呼び出しと、もっと下の層。2026-12-23 まで数えておらず、素の httpx.stream での外部の取得を見逃していた
+                 *(f"httpx.{verb}" for verb in ("get", "post", "put", "patch", "delete", "head", "options", "request", "stream",
+                                                "HTTPTransport", "AsyncHTTPTransport")),
+                 "socket.create_connection", "asyncio.open_connection", "websockets.connect", "smtplib.SMTP", "smtplib.SMTP_SSL",
+                 "http.client.HTTPConnection", "http.client.HTTPSConnection", "urllib.request.urlretrieve", "snapshot_download",
+                 "hf_hub_download",
+                 "urllib.request.urlopen", "urlopen",
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
-                 "requests.Session", "aiohttp.ClientSession"}
+                 "requests.head", "requests.patch", "requests.Session", "aiohttp.ClientSession"}
 GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
-               "pinned_stream_sync"}
+               "pinned_stream_sync", "pinned_download_sync"}
 # ensure_external_allowed は「秘密の会話・オフラインでは外へ出さない」関所で、宛先（内部アドレス・リダイレクト）は検査しない。
 # 2026-12-01 まではこれだけで出口の検査を通ったことにしていたので、素の httpx で任意の宛先へ出る呼び出しを見逃していた。
 # いまは宛先の検査（guarded_* / pinned_*）を通る呼び出しだけを「検査済み」とする
@@ -68,18 +76,22 @@ GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pi
 POLICY_EGRESS_CALLS = {
     ("backend/app/models_mgmt/runtime_provider.py", "post_json"),
     ("backend/app/models_mgmt/runtime_provider.py", "OpenAICompatibleRuntimeProvider._stream_lines"),
-    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._complete_impl"),
-    ("backend/app/models_mgmt/runtime_provider.py", "OllamaRuntimeProvider._stream_impl"),
 }
 
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
 # 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
 ALLOWED_EGRESS: dict[str, str] = {
+    "backend/app/diagnostics/selftest.py": "宛先は 127.0.0.1:ポート（登録したランタイムの health）",
+    "backend/app/maintenance/egress_proxy.py": "箱からの外向きの中継そのもの。decide（許可した名前とポートだけ）→ 名前解決 → public_addresses（公開のアドレスだけ）→ その IP へ接続",
+    "backend/app/monitoring/fan_tune.py": "宛先は管理下の llama-server（登録の instance の base_url）だけ",
+    "backend/app/news/imagegen_worker.py": "取得は Hugging Face の公式の部品だけ（リポジトリと版をコードに固定。リダイレクトは huggingface_hub が追う）",
+    "backend/app/remote_desktop/guacd.py": "宛先は 127.0.0.1 の guacd だけ",
+    "backend/app/remote_desktop/service.py": "宛先は管理者が登録したリモート接続先（待ち受けの有無だけを見る。認証情報は送らない）",
     "backend/app/addon_runtime/retrieval_ai.py": "宛先は loopback だけ（retrieval endpoint must be loopback の検査）",
     "backend/app/applications/webview.py": "宛先は 127.0.0.1:登録ポート（管理アプリの画面の中継）",
     "backend/app/project_lab/webview.py": "宛先は 127.0.0.1:登録ポート（Project Lab のプレビューの中継）",
-    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（取得は別ファイル）",
+    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（モデルの取得は egress の pinned_stream_sync）",
     "backend/app/simbench/ocr_cpu.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（講座の --ocr-device cpu。取得はしない）",
     "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
     "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
@@ -94,7 +106,6 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/models_mgmt/llama.py": "宛先は 127.0.0.1:ポート（llama-server の health・slots）",
     "backend/app/models_mgmt/ai_gateway.py": "上流は loopback の中継だけ（ip_address(...).is_loopback の検査）",
     "backend/app/models_mgmt/providers.py": "宛先は 127.0.0.1 のローカルの LLM の探索",
-    "backend/app/models_mgmt/ollama.py": "宛先は設定の Ollama の base_url（既定は 127.0.0.1:11434。settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、監査に残る）。Hugging Face の検索は hf.search_models（guarded）へ寄せた",
     "backend/app/models_mgmt/gateway.py": "宛先は登録済みのランタイムとミラーの上流（利用者の設定）。外部モデルは cloud.py の経路",
     "backend/app/models_mgmt/gateway_infer.py": "宛先は管理下の埋め込み・reranker のランタイム（127.0.0.1 のポート。登録の instance から決める）だけ。ノードへは node_router の http_client",
     "backend/app/integrations/opencode/chat_server.py": "宛先は 127.0.0.1 の OpenCode serve・ゲートウェイ（trust_env=False）",
@@ -122,6 +133,10 @@ LLM_CALL_ALLOWED: dict[str, str] = {
 
 # egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
 ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/alerts/notify.py::_get_socket": "接続先は _send_email が検査したアドレス（_pinned）に固定",
+    "backend/app/maintenance/cli_box.py::start_assistant": "宛先は 127.0.0.1（箱の中継が待ち受けたかの確認）",
+    "backend/app/web_collector/egress.py::guarded_transport": "出口の検査そのものの定義（GuardedBackend へ差し替える）",
+    "backend/app/web_collector/egress.py::open_guarded": "出口の検査そのものの定義（検査済みの IP へ接続）",
     "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
     "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
     "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
@@ -143,13 +158,9 @@ class Gap:
 
 
 # 既知の不合格。キーは (ルート id か ファイル, 検査の名前)。直ったら消す（残っていると不合格になる）。
-_PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない"
-_ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
-_ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
-KNOWN_GAPS: dict[tuple[str, str], Gap] = {
-    # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
-    # --- 守りの主張が裏付けられないもの
-}
+# 2026-12-23 に 0 件になった: 最後の 5 件は、手元か外部か・実行元の本人確認を caller_tier を通さず呼んでいた所。足すときは、守りを
+# 直せない理由と次の手を書く。
+KNOWN_GAPS: dict[tuple[str, str], Gap] = {}
 
 
 # ------------------------------------------------------------ 結果
@@ -450,12 +461,9 @@ def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, a
                                    f"{name} が宛先の検査（guarded_* / pinned_*）を通らない関数 {func} の中にある",
                                    f"{path}:{call_line}"))
             continue
-        if False:
-            out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
-        else:
-            out.append(Finding(path, "egress_outside_map", False,
-                               f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
-                               f"{path}:{line}"))
+        out.append(Finding(path, "egress_outside_map", False,
+                           f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
+                           f"{path}:{line}"))
     return out
 
 
@@ -538,6 +546,237 @@ def actual_name_sets() -> dict[str, set[str]]:
     }
 
 
+# ------------------------------------------------------------ 知識の入口が資料の関所（access_gate）を呼んでいるか（AST）
+# 利用者の決まり（2026-12-20）: 守る資料の判定は knowledge/access_gate の 1 か所。入口のファイルが関所を **呼んでいる**ことを、
+# 文字列でなく構文木の呼び出しで確かめる（語がコメントや文字列にあるだけでは合格にしない）。
+# キー: 入口のファイル。値: そのファイルが呼ぶべき access_gate の関数（どれか 1 つでよい）。
+KNOWLEDGE_ENTRANCES: dict[str, tuple[str, ...]] = {
+    "backend/app/knowledge/unified_search.py": ("decide", "allowed"),      # 串刺し検索（画面・MCP・Deep Research・開発の文脈）
+    "backend/app/knowledge/documents.py": ("allowed",),                    # 文書の検索（チャット・特許・Nexarch のリーダー）
+    "backend/app/knowledge/context.py": ("locked_scope", "classify"),      # LLM へ渡す資料の組み立て
+    "backend/app/knowledge/store.py": ("allowed",),                        # 全分野の横断
+    "backend/app/knowledge/federated.py": ("decide",),                     # Noesis へ問うか
+    "backend/app/knowledge/noesis_tools.py": ("allowed",),                 # Noesis の行を渡してよいか（MCP・画面）
+}
+# 知識を LLM の文脈へ取り出す関数。呼び出しは必ず consumer（呼び手の区分）を名乗る（名乗りを省ける既定値で外部へ出さない）
+ENTRANCE_CALLS = {"search_and_build", "search_documents", "search_all"}
+
+
+def calls_access_gate(source: str, names) -> bool:
+    """構文木に ``access_gate.<名>(…)``（または from import した名の呼び出し）があるか。"""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    wanted = set(names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            dotted = _dotted(node.func)
+            if dotted.startswith("access_gate.") and dotted.split(".", 1)[1] in wanted:
+                return True
+    return False
+
+
+def entrance_calls_without_consumer(path: Path) -> list[tuple[int, str]]:
+    """consumer を名乗らない知識の取り出し（search_and_build・search_documents・search_all）の呼び出し。"""
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    bad: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func).rsplit(".", 1)[-1]
+            if name in ENTRANCE_CALLS and not any(k.arg == "consumer" for k in node.keywords) and not any(k.arg is None for k in node.keywords):
+                bad.append((node.lineno, name))
+    return bad
+
+
+def check_knowledge_gate(root: Path = REPO) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel, names in KNOWLEDGE_ENTRANCES.items():
+        ok = calls_access_gate(_read(root / rel), names)
+        findings.append(Finding(rel, "knowledge-gate:calls", ok,
+                                "資料の関所 access_gate を呼んでいる" if ok else f"access_gate.{'/'.join(names)} を呼んでいません（判定を自前で書かず関所を通す）",
+                                rel))
+    app_dir = root / "backend" / "app"
+    for path in sorted(app_dir.rglob("*.py")):
+        rel = _rel(path, root)
+        if rel.startswith("backend/app/knowledge/") and path.name in ("documents.py", "context.py", "store.py"):
+            continue      # 定義の側（呼び出しの形は関数の内部）
+        for line, name in entrance_calls_without_consumer(path):
+            findings.append(Finding(rel, "knowledge-gate:consumer", False, f"{name} を consumer なしで呼んでいます（呼び手の区分を名乗る）", f"{rel}:{line}"))
+    return findings
+
+
+# ------------------------------------------------------------ 判定の論理が関所の外に残っていないか（AST）
+# 利用者の決定（2026-12-20）「一箇所のゲートウェイにて全ての判定を行う」: 「守る資料か・ローカルか・出してよいか」の判定は
+# knowledge/access_gate と security/caller_tier にだけ置き、各所は結果を読むだけにする。次の名前の関数を、関所・呼び手の区分
+# （access_gate.・caller_tier.）以外の接頭辞で呼んでいたら不合格（旧い窓口 protection.・documents.allowed_for・intake.protected_for・
+# standards_license の evaluate / allowed を直に呼ぶ所）。例外は KNOWN_GAPS に理由つきで書く。
+JUDGE_NAMES = {"allowed_for", "protected_for", "is_local_model", "is_local_endpoint", "is_protected_doc", "is_protected_collection",
+               "require_local_for", "require_local_endpoint", "is_secret_doc", "is_secret_collection", "is_public_us_gov_standard",
+               "protected_collections", "sources_protected",
+               # カテゴリの表（資料 → 区分）の当てはめ。表を読んで区分を決めるのは関所だけ（管理者の画面・API は report・save_table を通る）
+               "match_category", "category_facts", "row_matches", "default_categories", "validate_categories", "use_for", "processing_of",
+               "effective_processing", "effective_action"}
+JUDGE_PREFIXES_OK = {"access_gate", "caller_tier"}
+JUDGE_LICENSE_PREFIXES = {"sl", "standards_license"}
+JUDGE_HOME_FILES = {"backend/app/knowledge/access_gate.py", "backend/app/security/caller_tier.py", "backend/app/knowledge/protection.py",
+                    "backend/app/knowledge/standards_license.py"}
+
+
+def judge_calls_outside_gate(path: Path) -> list[tuple[int, str]]:
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    out: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        dotted = _dotted(node.func)
+        if "." not in dotted:
+            continue
+        prefix, name = dotted.rsplit(".", 1)
+        head = prefix.split(".")[-1]
+        if name in JUDGE_NAMES and head not in JUDGE_PREFIXES_OK:
+            out.append((node.lineno, dotted))
+        elif name in ("evaluate", "allowed") and head in JUDGE_LICENSE_PREFIXES:
+            out.append((node.lineno, dotted))
+    return out
+
+
+# 「実行元の本人確認」と「手元の行き先への差し替え」の中身。呼ぶ窓口は caller_tier だけ（registered・serving・require_local_choice・
+# local_target）。ほかのファイルが中身を直に呼ぶと、手元か外部かの判定の道がまた増えるので不合格にする
+JUDGE_EXCEPTION_CALLS = {("chat_local", "registered"), ("chat_local", "serving"), ("chat_local", "require_local_choice"),
+                         ("chat_local", "target"), ("offline", "local_target")}
+
+
+def judge_exception_files(root: Path = REPO) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES:
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):      # 関数をそのまま渡す（to_thread(chat_local.registered, …)）使い方も数える
+                parts = _dotted(node).split(".")
+                if len(parts) >= 2 and (parts[-2], parts[-1]) in JUDGE_EXCEPTION_CALLS:
+                    out.setdefault(rel, []).append(f"{parts[-2]}.{parts[-1]}")
+    return out
+
+
+def check_judge_in_gate(root: Path = REPO) -> list[Finding]:
+    findings: list[Finding] = []
+    app_dir = root / "backend" / "app"
+    bad_files: dict[str, list[str]] = {}
+    for path in sorted(app_dir.rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES:
+            continue
+        for line, dotted in judge_calls_outside_gate(path):
+            bad_files.setdefault(rel, []).append(f"{dotted}@{line}")
+    for rel, items in bad_files.items():
+        findings.append(Finding(rel, "knowledge-gate:judge", False, "判定を関所の外で呼んでいます: " + ", ".join(items[:4]), rel))
+    if not bad_files:
+        findings.append(Finding("backend/app", "knowledge-gate:judge", True, "判定の呼び出しは access_gate・caller_tier だけ", ""))
+    for rel, names in judge_exception_files(root).items():
+        findings.append(Finding(rel, "knowledge-gate:judge-exception", False,
+                                "caller_tier を通らない呼び出し: " + ", ".join(sorted(set(names))), rel))
+    return findings
+
+
+def check_categories_in_gate(root: Path = REPO) -> list[Finding]:
+    """カテゴリの表（資料 → 区分。管理者が設定で変える）が、関所 1 か所だけで決まるか（2026-12-20 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるように・一箇所のゲートウェイに集約」）。
+    - 表の既定 access_rules.json の categories は、最後が条件なしの行・区分名が既知・id が重ならない。
+    - policy_sheet に区分を決める関数・表（access_class / ACCESS_CLASS）を戻さない。
+    - access_rules.json のファイル名を実行する文字列として持つのは関所だけ（別の所が表を読んで区分を決めない）。"""
+    import json
+
+    findings: list[Finding] = []
+    rules_path = root / "backend" / "app" / "knowledge" / "access_rules.json"
+    try:
+        rows = json.loads(rules_path.read_text(encoding="utf-8")).get("categories")
+    except (OSError, ValueError):
+        rows = None
+    classes = ("public", "protected", "patent_idea", "license_prohibited")
+    try:
+        presets = json.loads(rules_path.read_text(encoding="utf-8")).get("presets")
+    except (OSError, ValueError):
+        presets = None
+    keys = {"store_fulltext", "fts", "embed", "local_vlm", "noesis_sync", "noesis_query"}
+    ok = (isinstance(rows, list) and bool(rows) and rows[-1].get("when") == {} and all(r.get("class") in classes for r in rows)
+          and len({r.get("id") for r in rows}) == len(rows)
+          and isinstance(presets, dict) and all(isinstance(presets.get(c), dict) and set(presets[c]) == keys for c in classes))
+    findings.append(Finding("backend/app/knowledge/access_rules.json", "knowledge-gate:categories", ok,
+                            "カテゴリの表は最後が条件なしの行・区分名が既知・id が重ならない・区分ごとの取得の処理の雛形がそろう" if ok else "カテゴリの表が壊れています（最後の行は when が空・class は既知・id は一意・presets は全区分×6 項目）",
+                            "backend/app/knowledge/access_rules.json"))
+    sheet = _read(root / "backend" / "app" / "knowledge" / "policy_sheet.py")
+    back = bool(re.search(r"^def access_class\(|^ACCESS_CLASS\b\s*[:=]|^USE\b\s*[:=]|^OLD_USE\b", sheet, re.M))
+    findings.append(Finding("backend/app/knowledge/policy_sheet.py", "knowledge-gate:categories-sheet", not back,
+                            "区分・使い道（取得の処理と保護の方針）は access_rules.json の categories・presets だけ" if not back else "policy_sheet に区分・使い道を決める表・関数（ACCESS_CLASS・USE など）が戻っています（access_gate が決める）",
+                            "backend/app/knowledge/policy_sheet.py"))
+    stray: list[str] = []
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in JUDGE_HOME_FILES or rel in ("backend/app/route_verify.py", "backend/app/route_map.py"):
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                      if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
+                      and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.strip() == "access_rules.json" and id(n) not in docstrings
+               for n in ast.walk(tree)):
+            stray.append(rel)
+    findings.append(Finding("backend/app", "knowledge-gate:categories-reader", not stray,
+                            "資料の区分の表を読むのは access_gate だけ" if not stray else "関所の外で access_rules.json を読んでいます: " + ", ".join(stray[:4]),
+                            stray[0] if stray else ""))
+    return findings
+
+
+def check_macos(root: Path = REPO) -> list[Finding]:
+    """Mac での形（app/route_map_macos.py）: 全部の線が分類されている・置き換えの持ち主に目印がある・Mac だけの線の持ち主が在る・
+    Mac に無い線について、画面が理由を出すか出さないかを決めている所がある・証拠の記録が今の線と試験を指している。"""
+    from app import route_map_macos as macos
+
+    findings = [Finding(p.split(":")[0], "macos:data", False, p) for p in macos.validate()]
+    if not findings:
+        findings.append(Finding("backend/app/route_map_macos.py", "macos:data", True, f"{len(macos.LINES)} 本をすべて分類している"))
+
+    def marked(target: str, check: str, path: str, marker: str) -> None:
+        text = _read(root / path) if (root / path).is_file() else ""
+        hit = find_marker(text, (marker,)) if marker else ("", 0) if text else None
+        findings.append(Finding(target, check, hit is not None, "" if hit else f"{path} に目印「{marker}」がありません",
+                                f"{path}:{hit[1]}" if hit and marker else path))
+
+    for route, line in macos.lines():
+        for path in line.owner:
+            marked(route.id, "macos:owner", path, line.marker)
+        for path in route.owner if line.kind == "only" else ():
+            marked(route.id, "macos:owner", path, "")
+        if line.kind == "absent":
+            if line.screen:
+                marked(route.id, "macos:screen", *line.screen)
+            else:
+                findings.append(Finding(route.id, "macos:screen", False, f"画面に、Mac で使えない理由が出ない（{line.screen_note}）"))
+        for name in line.tests:
+            if not (root / "backend" / "tests" / f"{name}.py").is_file():
+                findings.append(Finding(route.id, "macos:tests", False, f"試験 {name} がありません"))
+    known = {route.id for route, _ in macos.lines()}
+    gone = sorted(set(macos.load_evidence()["routes"]) - known)
+    findings.append(Finding("backend/app/route_map_macos_evidence.json", "macos:evidence", not gone,
+                            f"無い線の証拠が残っています: {gone}" if gone else "記録はすべて今の線を指している"))
+    return findings
+
+
 def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
     seen: set[tuple[str, str]] = set()
     for f in findings:
@@ -561,6 +800,10 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_egress_claims(routes)
     findings += check_llm_calls(routes, root)
     findings += check_tmux(routes, root)
+    findings += check_knowledge_gate(root)
+    findings += check_judge_in_gate(root)
+    findings += check_categories_in_gate(root)
+    findings += check_macos(root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 
 

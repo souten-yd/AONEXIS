@@ -176,25 +176,23 @@ test("Models: LLM 共通設定は普段 3 枠だけ。チャットと調査の�
   expect(await overflow(page)).toBeLessThanOrEqual(0);
 });
 
-test("Models: Ollama につながらないときは知らせが 1 つで、そこから既定のランタイムを選べる", async ({ page, context }) => {
+test("Models: Ollama の表示・操作が無い（つながらない知らせ・モデル取得を含む）", async ({ page, context }) => {
+  // 目的: Ollama のランタイムを撤去した（2026-12-19）あとの画面に、Ollama の表示・操作が残らないこと。
+  // 根拠: 以前は既定が Ollama で、つながらない知らせ・モデル取得・Ollama への登録が Models にあった。
+  //   古い設定（selected_runtime=ollama）の読み替えは backend の試験（test_runtime_policy.py）が受け持つ。ここは画面だけを見る。
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 320, height: 700 });
-  await presetExpert(page, false);
+  await presetExpert(page, true);
   await establishSession(page, context);
-  await page.route("**/api/v1/models/status", (route) => route.fulfill({ json: { available: false, version: "", base_url: "http://127.0.0.1:11434" } }));
-  await page.route("**/api/v1/models/runtime-environment", async (route) => {
-    const snapshot = await (await route.fetch()).json();
-    snapshot.policy = { ...snapshot.policy, selected_runtime: "ollama", selected_backend: "" };
-    await route.fulfill({ json: snapshot });
-  });
   await page.goto("/models");
-  const notice = page.locator("[data-ollama-unavailable]");
-  await expect(notice).toBeVisible();
-  await expect(page.getByText("Ollama に接続できません")).toHaveCount(1);      // 上の 1 行と枠で同じ知らせを 2 回出さない
-  await expect(notice).not.toContainText("ollama serve");                    // 開発者向けの言葉はエキスパートのときだけ
+  await expect(page.locator("[data-models-status]")).toBeVisible();
+  await expect(page.locator("[data-ollama-unavailable]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /モデル取得/ })).toHaveCount(0);
   expect(await overflow(page)).toBeLessThanOrEqual(0);
-  await notice.getByRole("button", { name: "既定のランタイムを選ぶ" }).click();
-  await expect(page.getByRole("dialog", { name: "LLM 共通設定", exact: true }).getByRole("heading", { name: "既定のランタイム" })).toBeVisible();
+  await page.getByRole("button", { name: "LLM 共通設定" }).click();
+  const dialog = page.getByRole("dialog", { name: "LLM 共通設定", exact: true });
+  await expect(dialog.getByRole("heading", { name: "既定のランタイム" })).toBeVisible();
+  await expect(page.getByText(/ollama/i)).toHaveCount(0);       // 一覧・共通設定のどこにも Ollama の文字が無い
 });
 
 // 写し: 320/1280px × ライト/ダーク × エキスパート切/入（AGENTS.md「E2E は切と入の両方を撮る」）

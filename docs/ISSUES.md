@@ -9,6 +9,86 @@
 
 ---
 
+## [解決] ターミナルで復元が終わらない（共通・2026-12-22）
+- 経緯　iPhone で接続後に Live と表示されたまま操作できず、配信用のビルドを WebKit で調べて requestMode の ReferenceError を再現した。Linux と Mac の旧版で該当する配信ファイルは同一だった。
+- 状況　[上流の報告 #5800](https://github.com/xtermjs/xterm.js/issues/5800) と同じく、xterm 6.0.0 の ESM を Vite 5 で再圧縮するとモード照会の処理が止まる。加えて、接続先が出力履歴を作り直した際に古い番号が残る。
+- 対処　同梱の CommonJS 版を利用し、全履歴の再取得時だけ出力番号を初期化。配信用の画面でモード照会・番号のリセットと入力を検査する。上流版へ切り替えるときも両方の試験を通す。
+- 担当　ターミナル。PR #1212 で、履歴とカーソルの復元、再取得に失敗したときの購読解除も修正。
+
+## [解決] シェルの初期化中に完了の印が入力として読み取られる（根本・2026-12-22）
+- 経緯　Ubuntu の CI で判明。起動に時間のかかる設定を使って両 OS で再現した。
+- 状況　実行用シェルが複数行の貼り付けを受け取れるようになる前に送ると、対話コマンドが次の行を読んでしまう。
+- 対処　PR #1212 で新規の実行時に準備を確認し、確認できなければ送信せず後片付けを行う。
+- 担当　ターミナル。
+
+## [解決] Mac でコマンド停止後に完了の表示が出ない（根本・2026-12-22）
+- 経緯　v0.448 で停止後の終了コード 130 を受け取れない。子プロセスの有無を Linux の方法だけで調べていた。
+- 状況　Mac のシェルには割り込みが届いても、待機に戻ったことを確認できなかった。
+- 対処　PR #1212 で OS の窓口に移し、Mac では psutil で生存と子プロセスを確認。状態が読めないときは完了の印を送らない。
+- 担当　ターミナル・OS 対応。
+
+## [解決] Apple Silicon の公開前確認が Linux ARM64 用の配布物を探す（根本・2026-12-22）
+- 経緯　v0.448 でも Media・Sonic・Tale Forge の 3 件で再現。
+- 状況　公開前の収録物の検査に検査機の CPU 種別を使っていた。現行の配布形式は Linux x86_64 用。
+- 対処　PR #1212 で公開前確認の対象を配布仕様に合わせ、署名対象のマニフェストと署名ファイルの有無も確認。導入時は実行機との一致と署名の検証を引き続き要求する。
+- 担当　更新・保守。
+
+## [解決] 子に頼む仕組みが本番で効かず、時間だけ取っていた（根本・2026-12-20）
+- 経緯: 利用者が ui-verifier の遅さを指摘。棚卸し（~/ControlDeck-評価/ の F-subagents、本番の OpenCode の DB の 11/29〜12/20）で、子 reviewer 52 件のうち完了 33・失敗 8・中断 7、完了のうち minor/info だけの 17 件が時間の 25%、Maya の時間の約 5〜6 割が子、ui-verifier は 9 件中失敗 6・中央値 39 分、Auto Advisor の自動判定は 472 回すべて UnsupportedModelError で助言 0 件、Adversarial Review・調査・簡易検証・開発担当はほぼ 0 件。
+- 対処（feat/ui-check-tool）: ui-verifier を廃止し、機械で判定できる画面の検査は `control_deck.ui_check`（LLM なし・数秒）へ。Auto Advisor・Adversarial Review・調査/簡易検証/開発担当を廃止。reviewer は大きい・重要な変更だけ・同時 1 では子を起こさない。裏の子の待ち上限を 60 分へ。
+- 残り: playwright-mcp のオプション項目と playwright_browsers の mcp の置き場（未使用）。本番の自動更新後に、設定ファイルに残る旧の値が読み捨てられることを実機で見る。
+- 担当: Claude。
+
+## [対応中] 親と裏の子がモデルのスロットを取り合い、毎回読み直した（根本・急ぎ・2026-12-20）
+- 現象: AI アシスタント（OpenCode v2）で親が reviewer・ui-verifier を裏で 2 つ動かした。モデルは同時 1 の Maya（DeepSeek）。20 分で要求 11 回、会話が替わるたびにプレフィックスの再利用が 0 になり 3.5〜4.5 万トークンを毎回読み直した（1 回 70〜90 秒。maya-deepseek-1214-ud-iq1_s-hip.log の「prompt N tokens = 0 reused」は 477 件）。子は 99 分経っても終わらず「16 分動きなし」と出た。
+- 原因（確かめた事実）: (1) OpenCode v2 の subagent は常に裏で動き、同時数を決める設定が無い（実行ファイルの定義で確認。`subagent_join` は別物）。(2) ControlDeck はモデルのスロット数を子の起動に使っていなかった（調査の並列だけが parallel_slots を使っていた）。(3) Maya の DeepSeek エンジンは会話を 1 つしか持たず、別の会話に取られると 0 から読み直す。`MAYA_DS4_SLOT_KEEP=1`（Maya 1.2.30 に実装済み・既定は切）で会話を取っておけるが、使っていなかった。(4) 子の「N 分動きなし」は順番待ちと見分けがつかなかった。
+- 対処（fix/subagent-slot-contention）: `child_models.py`（子のモデルの選び方＝親と同じ・指定・自動、別の機械のモデルへ回す。秘密の会話は手元のモデルだけ）／権限プラグインが、同じモデルへ流す子をスロット数までに断る（`MAYA_DS4_SLOT_KEEP=1` は本番で RAM・ディスク・読み直しの時間を測るまで既定にしない。Opus の判断・測ってから入れる決まり）／順番待ちの子には「モデルの順番待ち（同時 N・他に M 件）」と機械名を出す／agent-notes に「子を起こしたら結果が届くまで要求を出さない」を追記。
+- 確かめていないこと: 本番での通し（GPU を別の仕事が使っているため実測していない。SLOT_KEEP の効果の数字は Maya の文書の値で、本番は未測定）。親が子の待ち中に出す確認の要求は、助言（agent-notes）で減らす作りで、強制はしていない。SLOT_KEEP の実測（Bot1 の作業が終わって GPU が空いてから）。
+
+## [解決] 子エージェントの「N 分動きがありません［止める］」が出たり消えたりした（2026-12-19）
+- **症状**: 背景の Task（reviewer）の行で警告が点滅した（利用者のスマホ）。
+- **原因**: last_active_at が、裏で動き出した時点で未設定・画面と保存側の重ね方が古い値で上書きできた、の 2 点。状態（running/completed）の行き来は backend では起きていなかった。本番のイベントの並びでの再現は未確認。
+- **対処**: backend は起点を入れ・戻さない、画面は mergeTool で戻さない。ボタンは「会話ごと止める」。
+- **残り**: 子だけを止める道（子セッションの interrupt を呼ぶ経路）は未実装。
+- **担当**: Claude
+
+## [解決] 更新・再起動のあと、動いていた AI アシスタントの回が止まったまま残った（急ぎ・2026-12-19）
+- 症状: 更新の再起動の後、アシスタントの返答が「中断」または「生成中」のまま。続きを始める所が無かった。
+- 原因: chat.completion の Job はメモリ上で再開の仕組み（jobs の resume=）が無い。OpenCode の回に手動の「続きから」があるだけ。
+- 直し: workflows/chat_resume.py（起動後の自動再開・設定 GET/PUT /chat/auto-resume・副作用の途中は確認待ち・2 回まで）。docs/implementation-status.md 参照。
+- 残り: 実機の更新を通した確認（本番の再起動で実際に再開するか）は未実施。
+
+## [未対応] モデルの共有は認証なし（接続元の絞りだけ）・hash の初回計算が遅い（根本・2026-12-19）
+- 経緯: 利用者の決定（2026-12-19）で、公開の重みだけを出す前提で認証を付けない。守りは allowed_peers・除外・パスの検査・リンクを辿らない作り。
+- 状況: LAN・Tailscale に入れる機械は誰でも、公開中のフォルダを全部読める。Tailscale の ACL・家の LAN の信頼が前提。根に守る資料（特許・規格・鍵）を入れると漏れる（根の追加は / ・ホーム・~/.ssh・ControlDeck の data と config を断るだけで、中身は見ない）。refusal-directions は既定で非公開。
+- 対処・次の手: 根には公開してよい重みだけを置く。必要になったら Bearer の鍵（ゲートウェイと同じ作り）を足す。sha256 は初回に ./deck.sh model-share hash（36GB で数分）。大きなファイルを読むと page cache が増えるが、unit の MemoryMax は回収できる分なので影響は小さい。
+- 担当: Claude
+
+## [対応中] 別の機械の 6 桁ペアリング: 実機と画面の確認が残っている（2026-12-19）
+- 経緯: 利用者「登録を簡単に。6 桁の数字を入れるだけ」で、ControlDeck 側（探す・6 桁・指紋・登録・confirm・役割）を作った。代理側は別の担い手が同時に作っているので、偽の代理（自己署名 TLS）の試験だけで確かめた。
+- 状況: 実機の代理との通し・実画面（E2E は書いたが未実行）・vite build（共有 node_modules に mermaid が無い）が未確認。cert_sha256 の短い形の大文字・コロン区切りは約束の文面（先頭 8 バイト・コロン区切り）からの推測で、代理の表示と合うかは実機で見る。
+- 対処（次の手）: 代理が出来たら実機で 6 桁を通し、指紋の表示を見比べる。E2E を `./deck.sh e2e` で流す。
+- 担当: Claude
+## [解決] 空の GPU で Qwen4・Maya がどれも載らず、5 分ごとに 503 になった（急ぎ・2026-12-19）
+- 経緯: 2026-12-19 13:54 から本番で「GPU resource admission failed: expired / waiting（held_by_other_owner）。見積り 31.8 GiB、GPU の総量 31.9 GiB」。rocm-smi は使用 57MB・0%。同じ Qwen4 は 10:43 には 176 秒で載っていた。
+- 原因（確かめた）: (1) Strata・Maya などの大きなランタイムの要求には下限（minimum_bytes）が無く、下限 = 見積り。見積りは「総量 − 観測した使用量 − headroom」で頭打ちにするので、GPU が空のときに作った要求は総量そのもの（31.8GiB）になる。他のモデルが載っている間に作った要求は小さくなるので 10:43 は通った。(2) CPU だけの埋め込みモデル（embed-bge-m3・`--device none`・07:22 から常駐）の重みのファイル 1.08GiB が「GPU の予約」に数えられ、空きが 30.78GiB（< 31.8）しか無いと見えた。(3) 見積りの元が画面の判断（Strata 本体の判定）と別の決め打ち（28GiB）だった。
+- 対処: `model_fit.py` に「ランタイムの判定 → 実測 → 目安」の順を 1 か所で持ち、受け入れと画面が同じ順を使う。CPU だけの llama.cpp モデルは GPU の見積り 0・予約 0。大きなランタイムにも下限（実測か 28GiB の小さい方）を付け、見積りが総量と同じでも一度は載せてみる。載っている間の GPU の使用量（1 モデルだけのとき）を実測として `data/llm-gpu-measured.json` に覚える。診断「GPU の受け入れ」（下限が総量を超える・GPU を使わないモデルの予約・残った lease）を追加。画面は Strata の verdict=disk を「ぎりぎり」にしていたのを、メモリの判定（mem_verdict）に直し、根拠・RAM と VRAM の別・新しい版ありを出す。試験 `test_model_fit_admission.py`。
+- 次の手: 本番へ入ったら診断「GPU の受け入れ」を見る。貸し出し（lease）が返らずに残る道は、lease の期限 30 秒で自然に消えるので証拠は見つからなかった（検知だけ足した）。Maya が応答中で退かない場合の 5 分の待ちは別の話で、今回は未確認。
+## [未対応] 2026-12-19 のルートマップの安全点検で見つけた弱い所（根本・2026-12-19）
+- 経緯: 2026-12-19 の「ルートマップを最新化して、安全性を確認して」で、当日の変更（PR #1138〜#1148）と外への出口・鍵の効く所を読んだ。守るデータが外へ出る穴・権限の境界を破る穴は見つからなかった。下は弱い所（重大度は低〜中）。
+- 直したもの（同じ PR）:
+  - 口の並び順の試験 `test_route_order.py` が入れ子の router の中を開いておらず、Add-on の実行の口など約 100 の口が検査の外だった（907→1009 口）。中まで開くようにし、外れていないことの試験を足した。開いた後も取り違えは見つからなかった。
+  - Haas-ja v1.5 の専用 venv の pip が、版は固定でもハッシュも wheel の限定も無く、sdist ならビルドの台本が動く状態だった。`--only-binary=:all:` にした（試験 `test_model_successors.py::test_dedicated_venv_without_hashes_installs_wheels_only`）。
+- 残り（提案。設計の判断が要る）:
+  1. （解決・2026-12-19）Haas-ja v1.5 の venv と sherpa-onnx の初回の venv を、依存も含む全部の版とハッシュの lock（`speech/venv_locks.py`。CPython 3.12・linux x86_64 の wheel・PyPI の JSON の sha256）で `pip install --require-hashes --only-binary=:all: --no-deps -r` にした。試験 `test_speech_venv_locks.py`。版を上げるときは `scripts/gen_venv_lock.py` で行を作り、固定の版と一緒に直す。
+     - 残り（低）: (a) 更新で採った sherpa の版（asr-sherpa の上書き）は、更新のときは上流の表のハッシュで入れるが、あとで venv を作り直すと lock に無い版は wheel だけ・ハッシュ無しへ落ちる。(b) 同じ形の未対応: `speech/supertonic.py`（RUNTIME_PACKAGES の初回の PyPI 道はハッシュ無し。保管庫の `--no-index` 道が主）、`workflows/cpu_reranker.py`（RUNTIME_PACKAGES・GPU_RUNTIME_PACKAGES・変換用の BUILD_TORCH・BUILD_PACKAGES はハッシュ無し・--only-binary 無し）、`models_mgmt/maya_s.py`（tokenizers==0.23.3 を venv へ直 pip）、`speech/irodori.py`（uv==0.13.13 は --only-binary のみ・ハッシュ無し。本体は `uv sync --frozen` で uv.lock）、`features/registry.py`（kind=pip は版固定でない `pip install --upgrade`）。
+  2. （低）`asr._fetch_files` と `haas15.ready()` は、置き場に同じ大きさのファイルがあれば SHA-256 を照合しない（途中で入れ替わったファイルを見逃す）。初回の導入の後は大きさだけで足りるが、導入の再開のときだけでもハッシュを照合する案。
+  3. （低）預かり物（staged）の 1 Job 4 件・合計 512 MB の数え方が、鍵の外で数えてから書くので、同時の PUT で少し超えうる（中身の境界は破れない）。
+  4. （低）生成の証明（Maya-S・Radiance・Sly-Radiance の `unit_provenance`）は、モデルのフォルダの直下のファイルだけを数え、下の階層（Maya の dspark/ など）は数えない。種類の名前 `host_unit_file_metadata_v1` のとおり中身のハッシュではなくメタデータ。
+  5. （決定・2026-12-19 利用者「起こして良い。ゲートウェイに任せる」）Add-on が `model` で止まっているモデルを名指ししたら、今のとおり起こす。載せ替えの順番はゲートウェイの受け入れに任せる（対応しない）。
+  6. （低）新しい世代の自動の入れ替えの照合の根は HF の API が返す LFS の oid（初めて見る物の信頼）。LFS でない小さなファイルは大きさだけ。評価（judge_asr）に通らなければ入らないので害は限られる。
+- 担当: Claude
+
 ## [解決] Deep Research の調べ方（比べる・掘る・検証）が、実走で名指しの対象を落とし・浅く・誤りと誤報した（根本・2026-12-19）
 - 経緯: 2026-12-19 の実走（本番 v0.409・書き手は OpenRouter の DeepSeek）。比べる: 問い「Qdrant・Milvus・Weaviate・pgvector など」の表が Qdrant・LanceDB・Marqo・Vald になった。掘る: 1 段・2 概念・出典が PR TIMES・日経・株探だけ。3 問とも冒頭が「検証で重大な誤りの疑い」。
 - 原因: (1) 洗い出しは LLM が検索結果から選ぶだけで、問いの名指しを必ず入れる決まりが無く、埋まり具合が 2 枠未満の行は名指しでも「疎な行」として外した（統計も外した後の数だったので原因が見えなかった）。(2) 持ち主の公式ページと、洗い出しで拾った無関係の arXiv 論文・GitHub が同じ重み 4 で、原典の 2 枠を論文が使い切り、公式ページを読まずに空になった（Weaviate は arXiv だけ読んでいた）。保存済みの表の枠は空ではなく、外れた行の枠が空だった。(3) 掘る既定が 1 段（dr_dig_depth 既定 1）、検索が一般の Web に絞られず（ニュースが上位）、報道を避ける採点も無かった。評価の台本は engines を渡さず、chat_router と検索の道が違っていた。(4) 検証の LLM の返事枠が 700 で、思考を切れない DeepSeek は思考で枠を使い切り空の返事になり、やり直しも同じ枠で空。LLM なしの判定に落ちた主張が 2 割を超え、blocker `llm_fallback_many` だけで「重大な誤りの疑い」と書かれた（内容の誤りの blocker は 0 件）。
@@ -156,7 +236,7 @@
     - `totp-policy`: TOTP を必須にされた利用者が有効化すると、設定の画面が「有効化までの専用の見た目」から通常の設定へ切り替わって `TotpSettings` が作り直され、**1 回しか出ないリカバリーコードの表示が消えた**（state が作り直しで失われる）。コードの置き場を component の外（zustand）へ出した。
     - 実行シート（`RunSheet`）の「公開して実行」は `POST /workflows/{id}/publish-check` へ `{}` を送るが、backend は本文の `definition` が必須で**常に 422**。「公開できない問題があります」の予告が一度も出なかった（実行を押すまで分からない）。`definition` を省略可（省略時は保存済みの下書きを検査）にした（backend/tests/test_workflows.py に試験を足した）。
     - 一時 unit の worker（`terminal-automation` の「今すぐ実行」）が、起こした server の設定を引き継がず、既定の設定（本番の data・DB）を開いていた。検証用インスタンスでは run が見つからず QUEUED のまま残り、本番の同じ番号の run を読む。`systemd-run --setenv` で `CONTROL_DECK_CONFIG`・`CONTROL_DECK_ISOLATED` を渡す（backend/tests/test_terminal_automation.py に試験を足した）。スケジュールの timer unit は同じ形のまま（残り ③）。
-  - **環境（試験の前提が検証用インスタンスに無い）**: `alert-log-error`・`log-redaction`（data_dir が既定の本番の置き場。`support/dataDir.ts` がサーバーの設定から探す。追加ログは Files の許可ルートの中へ）、`app-long-running-layout`（本番の既存アプリに頼っていた。試験の中で作る）、`addon-v2-embedded`・`addon-v2-execution`（Project Lab のプロジェクトが 0 件・ファイル選択の根が本番と違う）、`totp-policy`（必須の方針は設定ファイルだけで決まる。`support/isolatedServer.ts` で方針を有効にした使い捨てのインスタンスを spec が自分で起こす）、`workflow-control-nodes`（`/home/souten/ControlDeck/...` の固定パス）、`terminal-automation`（作業ディレクトリ `~` が許可ルート外）、`workflow-samplebook-phase6`（62 番目の `code.agent` は OpenCode の機能が有効なときだけ登録される）。
+  - **環境（試験の前提が検証用インスタンスに無い）**: `alert-log-error`・`log-redaction`（data_dir が既定の本番の置き場。`support/dataDir.ts` がサーバーの設定から探す。追加ログは Files の許可ルートの中へ）、`app-long-running-layout`（本番の既存アプリに頼っていた。試験の中で作る）、`addon-v2-embedded`・`addon-v2-execution`（Project Lab のプロジェクトが 0 件・ファイル選択の根が本番と違う）、`totp-policy`（必須の方針は設定ファイルだけで決まる。`support/isolatedServer.ts` で方針を有効にした使い捨てのインスタンスを spec が自分で起こす）、`workflow-control-nodes`（`/home/user/ControlDeck/...` の固定パス）、`terminal-automation`（作業ディレクトリ `~` が許可ルート外）、`workflow-samplebook-phase6`（62 番目の `code.agent` は OpenCode の機能が有効なときだけ登録される）。
   - **古さ（意図した画面の変更に試験が追い付いていなかった）**: `addon-v2-embedded`（「未保存」→「処理中」、16f1e195）、`assistant-claude-layout`（Safe Area の下を、画面が起動後 300ms・1 秒・2.5 秒に合わせ直してインラインの値を外す。値を styleSheet でも持つ。診断の最初の計測は入力欄の無いログイン直後のものが先に届く）、`terminal-ime`・`terminal-v2-lab`（headless Chromium が WebGL を出せる機械では xterm が WebGL に切り替わり `.xterm-rows` が無くなる。WebGL の文脈を作らせない）、`workflow-*`（#186 のワークフロー UI 刷新: 実行は「実行」→ 実行シート、デバッグは「実行の様子」、メニューは「診断レポート」「実行履歴」「公開する」、検索はツールバー（xl 以上）か More の「検索」、狭い画面のサンプルブックは Workflow menu、表示専用モードの文言と描く数）、`workflow-resilience`（ラベルの「操作」が重複）、`assistant-team-conversation`（読み直しは 15 秒おき・待ちは 15 秒で境目。25 秒へ）。
   - **撤去済みの機能（直せない・利用者に確認）**: `application-builder-auto-app`・`-build`・`-phase-a`・`-workspace`（2 件）・`application-project-delete` の 6 件は、旧 Application Builder（`/api/v1/application-projects`・`/application-builder/capabilities`・プロジェクト画面）を #186（2026-08-13）で削除したのに残っている。画面も API も無いので試験だけ直せない。**2026-12-01 Claude の判断で試験ごと削除した**（機能が撤去済みで、確かめる対象が無い。skip ではなく削除）。
   - **負荷・時間待ち**: `workflow-resilience` は、レート制限の窓 0.3 秒の中で 2 回目を押す前提で、画面の速さ次第で窓を外れた。窓を 3 秒・遮断の回復を 8 秒にして、速さに依らず観測できるようにした（遮断の回復は時間そのものを待つので、待ちは残る）。`assistant-team-conversation` の境目（読み直し 15 秒と待ち 15 秒）も負荷で表に出た。
@@ -196,6 +276,16 @@
 - **状況**: Nexarch の担い手・リーダーの Claude・Codex は箱の外（`danger-full-access`）、AI アシスタントの OpenCode の箱は `--network host`（本番のゲートウェイへ鍵なしで届く）だった。
 - **対処**: `feat/cli-box`。Claude・Codex は `--network none` の箱＋許可リスト proxy＋実行ごとの中継（`maintenance/cli_box.py`）。AI アシスタントの OpenCode は pod＋中継。詳細は `docs/HANDOFF-opencode-dev-environment.md`「CLI の箱」。
 - **残り**: ① チームリーダーが OpenCode のとき・ゲートウェイ以外の直結のエンドポイント・ターミナルの TUI は host network のまま（中継に載らない／ターミナルは制限しない決定）。② IdleWatch が箱の中の CPU を数えられない（出力が止まって 30 分で止める）。③ 箱の中の git は `.git` が読み取りなのでコミットはホスト側。④ AI アシスタントの OpenCode の箱は外へ直接出られる（Zen・Go の API のため。Claude・Codex のような許可リスト化は未了）。
+- **2026-12-20 追記（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）**:
+  - 残り①のうちチームリーダー: **OpenCode を候補から外した**（利用者の決定）。任命・既定の保存は断り、設定が OpenCode の既存のチームは実行時に Codex（無ければ Claude）へ替えて、画面（チーム・チームの既定）に理由を出す。`build_launch` も MCP つきの OpenCode を断る（最後の砦）。リーダーの引き継ぎ先（hard 役の chain）からも外す。
+  - 残り④: 関所の部品（`egress_proxy` の opencode の許可リスト・`cli_box.start_assistant(gate=)`）は既にあった。**チームごとの入・切**（チーム設定 `opencode_egress`: 全体に従う／on／off）と全体の `pod_egress_gate`（**既定は切のまま**）に分けた。試す 1 チームを on にする。入にすると外へ出られるのは opencode.ai（Zen・Go）だけ。
+  - 設定フォルダの鍵: `runtime-config-v2-team-*`（期限の短い MCP の鍵入り）を、終わったら消す（起動に失敗した経路も）。掃除 `sweep_opencode_configs`（起動後 5 分と 1 時間ごと）と `./deck.sh opencode-cleanup [--dry-run] [--all-stale]`。動いている実行の物（このプロセスの使用中・生きた持ち主・作って 10 分以内・印なしは 7 時間以内）は残す。
+  - **次の段（設計だけ。未実装）— リーダーの MCP を中継に載せて OpenCode のリーダーを箱の中へ**:
+    1. いまリーダーの MCP は `extra_mcp`（`nexarch_team`＝`addon_mcp_bridge.py` を stdio で起動し `CONTROL_DECK_ADDON_MCP_URL/TOKEN` を渡す）で、`provider._runtime_config` の `not extra_mcp` 条件のため中継（link）が作られず `_launch` が `--network host` になる。
+    2. 直す形: `extra_mcp` があっても link を作る。中継は `cli_box.start_assistant` の `sandbox_gateway --allow-tools --any-tool`（Claude・Codex のリーダーが使う any_tool 中継と同じ）で、リーダーの MCP の token（`leader_mcp.issue_token`）は中継の env-file にだけ置く。設定の `nexarch_team` は URL を中継（`link.box_base("/api/v1/commander/leader-mcp")`）へ・token は偽の値（"box"）にする（cli_box の Claude・Codex と同じ）。中継は `/api/v1/commander/leader-mcp` を通す許可の追加が要る（`sandbox_gateway` の許可の道）。
+    3. `_launch` の中継の判定を「ゲートウェイ宛か」ではなく「中継に載る口だけか」に変え、載らないもの（ゲートウェイ以外の直結のエンドポイント）だけ host に残す。Zen・Go のモデルは `opencode.ai` へ直結なので、関所（上の `opencode_egress` を on）と組み合わせる。
+    4. 試験: リーダーを OpenCode にした実行の argv に `--network host` が無いこと・箱の中から 127.0.0.1 の ControlDeck の口（8765 など）へ届かないこと（実機 podman）・`test_commander_team_t3c` の launch 試験。通ったら `LEADER_BLOCKED_CLIS` を空にして候補へ戻す。
+    5. 危険: 中継の許可を広げるので、中継は leader-mcp の 1 本だけ・チームの token だけにする。
 - **担当**: Claude。
 
 ## [対応済み・一部残り] 秘密・本番の起動設定・セッションの守りが薄かった（全体の監査 2〜7・根本・急ぎ）（2026-11-29）
@@ -519,4 +609,18 @@
 - **対処**: api.github.com への問い合わせを `web_collector/github_api.get_sync` の 1 か所へ（本体・Add-on・Strata・Maya-S・Sly-Radiance・音声・スキル取得・Companion）。同じ URL の返事をディスクで使い回す（認証なし 10 分）・ETag で再確認・残りと戻る時刻を記録・使い切ったら通信せず「GitHub の問い合わせの上限に当たりました。HH:MM に戻ります」と名前つきで失敗（古い返事があれば 6 時間まで凌ぐ）・設定「GitHub のトークン（任意）」があれば Authorization（上限 5000）。release-check は使い回しをせず原因を表示。診断「GitHub の問い合わせの上限」。
 - **残り**: async の経路（llama の release_assets・ニュース・調査・data_api）は未統合（使い回しは各自。残りの記録に載らない）。
 - **試験**: `backend/tests/test_github_api.py`。
+- **担当**: Claude
+
+## [対応済み] Job が無いのに発言が generating のまま残り、画面が生成中のまま・OpenCode の会話へ送れなくなる（根本・急ぎ）
+- **経緯**: 2026-12-19〜20 本番。発言 `8d8c2717bf094c91`（job `1d20f8feade6`・22:15 開始）と `67a31ef4a0f34ea7`（job `ae5241fe4bc2`・23:25 開始）が generating のまま残り、「OpenCode が作業中です。終わるか止めてから送ってください」で送れず、子エージェントの行も running のままだった。
+- **調べた結果（journal・DB・状態ファイル）**: (1) 1 件目: 22:42:32 に watchdog が再起動し、22:42:38 に `recover_on_startup` が「1 件の実行中ジョブを interrupted としてマーク」した。**Job の行だけを interrupted にし、発言（ChatMessage）は触らない**。再開の記録（chat_resume）は v0.422 から作られるため、v0.421 で始めた回には無く、以後の再起動（22:44・22:51・23:12）でも誰も締めなかった。(2) 23:11:13 に reap_idle が使われていない serve（8064bc0d88e7）を止めた（`_active` が空）。(3) 2 件目（23:25 開始）はこの本体の再起動（23:12）より後の回で、本体は 00:05 までそのまま動いており、DB の job 行は heartbeat で更新され続けた（`chat_servers/8064bc0d88e7.json` の last_used も 00:04 に更新）。つまり 2 件目は「Job が消えた」のではなく、serve が 23:25〜26 に起こし直された後の回が **イベントも終わりの知らせも来ないまま動き続けた**可能性が高い。run_turn の黙っている間の確認（reconcile）は `ChatServerError` を握り潰して戻るだけで、serve に届かなくなっても永久に待った。断定はできない（その時の serve の内部は残っていない）。(4) 手で canceled にした発言が generating に戻っていた: 生きた Job の途中保存（checkpoint）が status を無条件に generating で書き戻す。
+- **原因（直したもの）**: ① 起動時の回復が Job の行しか直さず、発言が孤立する。見張りが無い。② `ensure()` の版の違いの作り直しが、`_busy()`（発言の meta の server_key を見る）だけで判定しており、回の途中・始まる直前（ensure から run_turn の間は meta にも `_active` にも出ない）に作り直せた。応答しない serve もすぐ作り直した。③ run_turn の reconcile が届かない状態を数えず、永久に待つ。④ checkpoint が締められた発言を生成中へ戻す。⑤ Job の終わり方のどれかで発言の確定が漏れても、最後の砦が無い。
+- **対処**: `chat_persist.settle_orphans`（Job が生きていない generating を interrupted にし、running の道具・待ちの許可も終わらせる）。`chat_resume.sweep_orphans`＋`orphan_watch_loop`（起動時と 60 秒おき。定期は 2 回続けて孤立したものだけ締める。再開の記録があれば自動再開の流れ `_handle` へ渡す＝設定・確認待ち・回数の上限はそのまま）。送信の断り（「作業中です」）は Job が死んでいれば締めて送れる（生きていれば従来どおり 409）。WS の購読は Job が無く generating なら締めて interrupted を返す（画面が完了と読み違えない）。`run()` が Job の終わり（例外・キャンセル・戻り）で発言が generating なら確定（`_settle_after_job`）。checkpoint は締められた発言を戻さない。`ensure()` は回の途中（`_active`）・直近 120 秒に使われた serve を版の違いで作り直さず、応答しない serve も回の途中なら 3 回確かめ直す。run_turn は serve に 3 回続けて届かなければ failed で終える。診断「孤立した生成中の発言」を追加。
+- **試験**: `backend/tests/test_chat_resume.py`（孤立の見張り・起動時・生きた Job・猶予・送信の断り・Job の終わりの確定）、`test_opencode_chat_server.py`（回の途中は作り直さない）。
+- **残る危険**: 2 件目の「動き続けた回」の真因は断定できていない。run_turn が届かなさを検知して終える安全網を足したが、serve に届くのに終わりが来ない型は従来の reconcile（5 分）のまま。
+- **担当**: Claude
+
+## [対応中] 守る資料の関所（段 A 済み・段 B が残り）（2026-12-20）
+- **経緯**: 配線の統廃合の棚卸し（D-protection）で、守る資料の判定が約 12 か所・「ローカルか」が 7〜8 通りに散っていた。段 A で `access_gate`・`caller_tier`・`access_rules.json` に集めた（docs/PROTECTED-KNOWLEDGE-ROUTES.md）。
+- **残り（段 B）**: ① `intake.KIND_RULES`・`protected_for` を判定シートへ一本化（K2）② `prohibited` の埋め込みの作り直し ③ Noesis の金庫（`include_vault`）をローカルへ ④ 規則の表の画面 ⑤ `knowledge/hub_expand` が守る資料集の問いを語の広げのため Noesis へ送る（本文でなく問い。検索語は検査しない決まりなので緊急ではない）⑥ 本番の既存文書へ印を付ける移行（`./deck.sh access-gate-migrate --apply`）⑦ Deep Research が守る資料を読んだ会話へ自動で鍵を付ける（今は実行の残りを秘密のスコープにするまで）⑧ 特許の画面の取り込みが付ける `patent_idea` の範囲（公報・論文を全部「自分の案件」にしてよいか、利用者の確認）。
 - **担当**: Claude

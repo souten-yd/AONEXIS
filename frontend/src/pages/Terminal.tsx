@@ -79,7 +79,7 @@ export default function TerminalPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["terminals"],
-    queryFn: () => api<{ tmux: boolean; sessions: TerminalSession[] }>("/terminals"),
+    queryFn: () => api<{ tmux: boolean; tmux_install?: string; sessions: TerminalSession[] }>("/terminals"),
     refetchInterval: active ? 3_000 : 10_000,
   });
   const visibleSessions = (data?.sessions ?? []).filter(
@@ -171,7 +171,7 @@ export default function TerminalPage() {
       {data && !data.tmux && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
           tmux が未インストールのため、セッションはバックエンド再起動で失われます。
-          永続化するには <code className="font-mono">sudo apt install tmux</code> を実行してください。
+          永続化するには <code className="font-mono select-all">{data.tmux_install ?? "sudo apt install tmux"}</code> を実行し、AONEXIS を再起動してください。
         </p>
       )}
 

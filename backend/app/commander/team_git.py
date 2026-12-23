@@ -9,6 +9,7 @@
 - 統合（merge）はチームのブランチの worktree で `git merge --no-ff`。競合したら競合のファイルを返して abort する（元のブランチは触らない）。
 - 「取り込む」（land）は元から git だった作業場所だけ: 元のブランチへチームのブランチを merge する（作業場所が汚れていれば断る）。
   Nexarch が `git init` した作業場所は、終わりに元のブランチへ fast-forward で反映する（元の状態が無いので）。
+- 消す・作り直すのは、git の状態を確かに読めて、失う物が無いと分かったときだけ。読めなければ Unreadable（「変更なし」「競合」と言い換えない）。
 - shell=True は使わない。環境は最小限・コミットの名前は Nexarch・フックは動かさない（core.hooksPath=/dev/null）・端末の入力を待たない。
 """
 from __future__ import annotations
@@ -19,7 +20,10 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from app.security import git_guard
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +41,17 @@ class GitError(Exception):
     pass
 
 
+class Unreadable(GitError):
+    """git の状態を読めなかった（動かすのを断った・時間切れ・git の故障）。「空だった」「変更が無かった」とは違う。"""
+
+
+@dataclass
+class Cleared:
+    """片付けの結果。kept は、消さずに残した物とその理由（利用者へ出す）。"""
+    removed: int = 0
+    kept: list[str] = field(default_factory=list)
+
+
 def _env() -> dict[str, str]:
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **_IDENT}
     for key in ("HOME", "TMPDIR"):
@@ -46,27 +61,39 @@ def _env() -> dict[str, str]:
 
 
 def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
-    """git を 1 回（shell なし）。(終了コード, 標準出力＋標準エラー)。git が無い・時間切れは (127, 理由)。"""
+    """git を 1 回（shell なし）。(終了コード, 標準出力＋標準エラー)。git を動かせなかったときは Unreadable。
+
+    作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない。"""
     try:
+        argv = git_guard.command(cwd, *args, before=("-c", "commit.gpgsign=false", "-c", "core.quotepath=off"))
         done = subprocess.run(  # noqa: S603 - shell=False・引数は固定の語と検証済みのブランチ名・パスだけ
-            ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off", *args],
-            cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=_env(), check=False, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return 124, "git が時間切れです"
+            argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
+    except git_guard.UnsafeRepository as exc:
+        raise Unreadable(str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise Unreadable(f"git {args[0]} が時間切れです") from exc
     except OSError as exc:
-        return 127, f"git を実行できません: {exc.strerror or 'OSError'}"
+        raise Unreadable(f"git を実行できません: {exc.strerror or 'OSError'}") from exc
     return done.returncode, (done.stdout + done.stderr)
 
 
+def read(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> str:
+    """様子を読む git。失敗したら Unreadable（空の結果にしない）。"""
+    code, out = run(cwd, *args, timeout=timeout)
+    if code != 0:
+        raise Unreadable(f"git の状態を読めませんでした（git {args[0]}）: {out.strip()[:300] or f'終了コード {code}'}")
+    return out
+
+
 def changes_summary(cwd: Path | str) -> str:
-    """作業フォルダの `git status --short` と `git diff --stat`（15 秒）。git が無い・リポジトリでなければ空。"""
-    sections: list[str] = []
-    for args in (("status", "--short"), ("diff", "--stat")):
-        code, out = run(cwd, *args, timeout=15)
-        if code != 0:
-            return ""
-        sections.append(f"git {' '.join(args)}:\n{out.strip() or '（変更なし）'}")
-    return "\n\n".join(sections)[:3000]
+    """作業フォルダの `git status --short` と `git diff --stat`（15 秒）。git が無い・リポジトリでなければ空。読めなければその理由。"""
+    if shutil.which("git") is None or not Path(cwd).is_dir() or not _inside_repo(Path(cwd)):
+        return ""
+    try:
+        return "\n\n".join(f"git {' '.join(args)}:\n{read(cwd, *args, timeout=15).strip() or '（変更なし）'}"
+                           for args in (("status", "--short"), ("diff", "--stat")))[:3000]
+    except Unreadable as exc:
+        return f"（git の状態を読めませんでした: {exc}）"[:3000]
 
 
 def _ok(cwd: Path | str, *args: str) -> str:
@@ -97,60 +124,122 @@ def team_root(workdir: Path | str, team_id: str) -> Path:
     return wt_root(workdir) / team_id
 
 
-def _worktrees(path: Path) -> dict[str, str]:
-    """{ブランチ名: worktree の絶対パス}（git worktree list --porcelain。分離 HEAD は含めない）。"""
-    code, out = run(path, "worktree", "list", "--porcelain")
-    if code != 0:
-        return {}
-    found: dict[str, str] = {}
-    cur = ""
-    for line in out.splitlines():
+def _listed(path: Path) -> list[tuple[Path, str]]:
+    """git が知っている作業フォルダの全部: (パス, ブランチ。分離 HEAD なら空)。"""
+    found: list[tuple[Path, str]] = []
+    for line in read(path, "worktree", "list", "--porcelain").splitlines():
         if line.startswith("worktree "):
-            cur = line[len("worktree "):]
-        elif line.startswith("branch refs/heads/") and cur:
-            found[line[len("branch refs/heads/"):]] = cur
+            found.append((Path(line[len("worktree "):]), ""))
+        elif line.startswith("branch refs/heads/") and found:
+            found[-1] = (found[-1][0], line[len("branch refs/heads/"):])
     return found
+
+
+def _worktrees(path: Path) -> dict[str, str]:
+    """{ブランチ名: worktree の絶対パス}（分離 HEAD は含めない）。"""
+    return {branch: str(wt) for wt, branch in _listed(path) if branch}
+
+
+def _head(cwd: Path | str) -> tuple[str, str]:
+    """(今のコミット。まだ無ければ空, 今のブランチ。分離 HEAD なら空)。"""
+    found = dict(line[2:].partition(" ")[::2] for line in read(cwd, "status", "--porcelain=v2", "--branch", "--untracked-files=no").splitlines()
+                 if line.startswith("# branch."))
+    oid, branch = found.get("branch.oid", ""), found.get("branch.head", "")
+    if not oid or not branch:
+        raise Unreadable("git の今のブランチを読めませんでした")
+    return "" if oid == "(initial)" else oid, "" if branch == "(detached)" else branch
+
+
+def _refs(path: Path | str, *args: str) -> list[str]:
+    return read(path, "for-each-ref", "--format=%(refname)", *args).splitlines()
+
+
+# 作業フォルダへ AONEXIS が置くリンク（team_inputs.share_worktree）。成果ではない
+_SHARED_LINKS = ("frontend/node_modules", ".venv")
+_HALFWAY = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
+
+
+def _work_left(path: Path, wt: Path) -> str:
+    """この作業フォルダを消すと失われる物の説明。無ければ空。確かめられなければ Unreadable。"""
+    ours, theirs = git_guard.find(path), git_guard.find(wt)
+    if ours is None:
+        raise Unreadable("作業場所のリポジトリを読めませんでした")
+    if theirs is None or theirs.top != wt.resolve() or theirs.common_dir != ours.common_dir:
+        return "git の作業フォルダとして読めません（中身を確かめてから手で片付けてください）"
+    changed = []
+    for line in read(wt, "status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none").splitlines():
+        name = line[2:]
+        if not (line.startswith("? ") and name in _SHARED_LINKS and (wt / name).is_symlink()):
+            changed.append(line)
+    if changed:
+        return f"未コミットの変更が {len(changed)} 件あります"
+    if any((theirs.git_dir / name).exists() for name in _HALFWAY):
+        return "途中のマージなどがあります"
+    # 変更を git に見せない印の付いたファイル（assume-unchanged・skip-worktree）は、変わっていても status に出ない
+    if any(line[:1].islower() or line.startswith("S ") and os.path.lexists(wt / line[2:]) for line in read(wt, "ls-files", "-v").splitlines()):
+        return "変更を git に見せない印の付いたファイルがあります"
+    if any(True for _place in git_guard.nested(theirs)):
+        return "中にサブモジュールがあります"
+    oid, branch = _head(wt)
+    if oid and not branch and not _refs(wt, "--contains", oid, "refs/heads", "refs/remotes", "refs/tags"):
+        return "どのブランチにも入っていないコミットがあります"
+    return ""
+
+
+def _drop_worktree(path: Path, wt: Path) -> str:
+    """失う物が無いと確かめてから、作業フォルダを消す。消さなかったら、その理由。"""
+    left = _work_left(path, wt)
+    if left:
+        return left
+    code, out = run(path, "worktree", "remove", "--force", str(wt))
+    return "" if code == 0 and not os.path.lexists(wt) else f"git が消せませんでした: {out.strip()[:200]}"
 
 
 def _ensure_worktree(path: Path, wt: Path, branch: str, base: str) -> Path:
     """wt にブランチ branch の worktree を用意する（冪等）。
 
     - すでに別の場所（以前の道 `.nexarch-wt/team` など）でそのブランチを出していて実在するなら、それを使う（動いている仕事を壊さない）。
-    - wt があるのに別のブランチを指していたら使わず、その wt だけ消して作り直す（他の worktree は触らない）。
+    - wt が別のブランチを指していたら、失う物が無いときだけ、その wt を消して作り直す（他の worktree は触らない）。あれば GitError。
     - ブランチが無ければ base から作る。"""
     held = _worktrees(path).get(branch)
     if held and Path(held).is_dir():
         return Path(held)
-    if wt.exists():
-        code, cur = run(wt, "rev-parse", "--abbrev-ref", "HEAD")
-        if code == 0 and cur.strip() == branch:
-            return wt
+    if wt.is_dir() and not any(wt.iterdir()):
+        wt.rmdir()
+    if os.path.lexists(wt):
+        left = _drop_worktree(path, wt)
+        if left:
+            raise GitError(f"作業フォルダを作り直せません。{wt} を残しました: {left}")
         logger.warning("worktree %s が別のブランチを指していたので作り直します", wt)
-        run(path, "worktree", "remove", "--force", str(wt))
-        shutil.rmtree(wt, ignore_errors=True)
     run(path, "worktree", "prune")
     wt.parent.mkdir(parents=True, exist_ok=True)
-    code, _ = run(path, "rev-parse", "--verify", branch)
-    if code == 0:
+    if _refs(path, f"refs/heads/{branch}"):
         _ok(path, "worktree", "add", str(wt), branch)
     else:
         _ok(path, "worktree", "add", "-b", branch, str(wt), base)
     return wt
 
 
+def _inside_repo(path: Path) -> bool:
+    return any(os.path.lexists(place / ".git") for place in (path, *path.parents))
+
+
 def _toplevel(path: Path) -> Path | None:
+    """作業場所のリポジトリの一番上。リポジトリでなければ None。.git はあるのに読めなければ Unreadable（作り直さない）。"""
     code, out = run(path, "rev-parse", "--show-toplevel")
     if code != 0:
+        if _inside_repo(path):
+            raise Unreadable(f"作業場所の git を読めませんでした: {out.strip()[:300]}")
         return None
-    try:
-        return Path(out.strip()).resolve()
-    except OSError:
-        return None
+    return Path(out.rstrip("\n")).resolve()
 
 
 # 試験・道具が作る生成物。未管理のものだけに効く（リポジトリに入っている物には影響しない）。
 # 2026-11-29 の本番の評価: 担い手が試験を流すと .pyc ができ、統合で「生成物が混ざった」と何度も差し戻されて
 # チームが同じ所を回った。git の除外へ入れて、差分・統合に出さない。
+# 担い手の作業フォルダへリンクで渡す依存（team_inputs.share_worktree）。「node_modules/」の形の除外はリンクに当たらず、
+# コミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。末尾の / を付けずに除く。
+SHARED_LINKS = ("frontend/node_modules", ".venv")
 GENERATED = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/")
 
 
@@ -164,7 +253,7 @@ def _exclude(path: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         existing = target.read_text(encoding="utf-8") if target.exists() else ""
         lines = existing.splitlines()
-        add = [line for line in (WT_DIR + "/", ".nexarch/", *GENERATED) if line not in lines]
+        add = [line for line in (WT_DIR + "/", ".nexarch/", *(f"/{path}" for path in SHARED_LINKS), *GENERATED) if line not in lines]
         if add:
             target.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n")
                              + "".join(line + "\n" for line in add), encoding="utf-8")
@@ -188,16 +277,13 @@ def ensure_repo(workdir: str, team_id: str, *, git_init: bool = True) -> dict:
         info["origin_was_git"] = False
     else:
         info["origin_was_git"] = True
-    code, _ = run(path, "rev-parse", "--verify", "HEAD")
-    if code != 0:  # コミットが 1 つも無い
+    if not _head(path)[0]:  # コミットが 1 つも無い
         if not info["origin_was_git"]:
             _ok(path, "add", "-A")
         _ok(path, "commit", "-q", "--allow-empty", "-m", "Nexarch: 初期状態")
-    elif not info["origin_was_git"]:
-        pass
     _exclude(path)
-    branch = _ok(path, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    if branch == "HEAD":
+    branch = _head(path)[1]
+    if not branch:
         info["reason"] = "HEAD が分離しています（ブランチへ戻してください）"
         return info
     info["base_branch"] = branch
@@ -262,142 +348,191 @@ def create_item_worktree(workdir: str, info: dict, team_id: str, n: int) -> tupl
 
 
 def commit_all(wt: Path | str, message: str) -> bool:
-    """worktree の変更をコミットする。コミットした（変更があった）か。"""
-    code, out = run(wt, "status", "--porcelain")
-    if code != 0 or not out.strip():
+    """worktree の変更をコミットする。コミットした（変更があった）か。読めない・コミットできないときは GitError（False にしない）。"""
+    if not Path(wt).is_dir():       # 片付けた後の作業フォルダ。コミットする物はもう無い
+        return False
+    if not read(wt, "status", "--porcelain", "--untracked-files=all").strip():
         return False
     _ok(wt, "add", "-A")
-    code, _ = run(wt, "commit", "-q", "-m", message[:200])
-    return code == 0
+    if run(wt, "diff", "--cached", "--quiet")[0] == 0:      # 除外している物だけだった
+        return False
+    _ok(wt, "commit", "-q", "-m", message[:200])
+    return True
+
+
+def _conflicts(cwd: Path | str) -> list[str]:
+    return [f for f in read(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if f.strip()][:50]
 
 
 def merge_into_team(info: dict, branch: str, message: str) -> dict:
-    """item のブランチをチームのブランチへ merge。{"merged": bool, "conflicts": [ファイル]}。競合なら abort する。"""
+    """item のブランチをチームのブランチへ merge。{"merged": bool, "conflicts": [ファイル]}。競合なら abort する。競合でない失敗は GitError。"""
     team_wt = info["team_wt"]
-    code, out = run(team_wt, "merge", "--no-ff", "-m", message[:200], branch)
-    if code == 0:
-        return {"merged": True, "conflicts": []}
-    code2, files = run(team_wt, "diff", "--name-only", "--diff-filter=U")
-    conflicts = [f for f in files.splitlines() if f.strip()][:50]
-    run(team_wt, "merge", "--abort")
+    conflicts: list[str] = []
+    try:
+        code, out = run(team_wt, "merge", "--no-ff", "-m", message[:200], branch)
+        if code == 0:
+            return {"merged": True, "conflicts": []}
+        conflicts = _conflicts(team_wt)
+    finally:
+        _abort(team_wt)
     if not conflicts:
         raise GitError(f"merge に失敗しました: {out.strip()[:300]}")
     return {"merged": False, "conflicts": conflicts}
 
 
+def _abort(cwd: Path | str) -> None:
+    """途中で止まったマージを戻す（途中でなければ何も起きない）。元の失敗の理由を隠さない。"""
+    try:
+        run(cwd, "merge", "--abort")
+    except Unreadable as exc:
+        logger.warning("途中のマージを戻せませんでした: %s", exc)
+
+
 def start_conflict_merge(wt: Path | str, team_branch: str) -> list[str]:
-    """implement の worktree へチームのブランチを取り込む（競合は印を残したまま。担い手が直す）。競合のファイルを返す。"""
-    code, _ = run(wt, "merge", "--no-ff", "-m", "Nexarch: チームのブランチを取り込み", team_branch)
+    """implement の worktree へチームのブランチを取り込む（競合は印を残したまま。担い手が直す）。競合のファイルを返す。競合でない失敗は GitError。"""
+    code, out = run(wt, "merge", "--no-ff", "-m", "Nexarch: チームのブランチを取り込み", team_branch)
     if code == 0:
         return []
-    _, files = run(wt, "diff", "--name-only", "--diff-filter=U")
-    return [f for f in files.splitlines() if f.strip()][:50]
+    files = _conflicts(wt)
+    if not files:
+        raise GitError(f"チームのブランチを取り込めませんでした: {out.strip()[:300]}")
+    return files
 
 
 def diff(info: dict, branch: str, limit: int = DIFF_MAX) -> dict:
     """チームのブランチからの差分（stat と本体。大きさの上限つき）。"""
     team_wt = info["team_wt"]
     spec = f"{info['team_branch']}...{branch}"
-    code, stat = run(team_wt, "diff", "--stat", spec)
-    code2, body = run(team_wt, "diff", spec)
-    if code != 0 or code2 != 0:
-        return {"stat": "", "diff": "", "truncated": False}
+    stat, body = read(team_wt, "diff", "--stat", spec), read(team_wt, "diff", spec)
     return {"stat": stat.strip()[-2000:], "diff": body[:limit], "truncated": len(body) > limit}
+
+
+def _count(cwd: Path | str, spec: str) -> tuple[list[str], int, int]:
+    files: list[str] = []
+    added = removed = 0
+    for line in read(cwd, "diff", "--numstat", spec).splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            files.append(parts[2])
+            added += int(parts[0]) if parts[0].isdigit() else 0
+            removed += int(parts[1]) if parts[1].isdigit() else 0
+    return files, added, removed
 
 
 def numstat(info: dict, branch: str) -> dict:
     """変更ファイルと行数（追加・削除）。"""
-    code, out = run(info["team_wt"], "diff", "--numstat", f"{info['team_branch']}...{branch}")
-    files: list[str] = []
-    added = removed = 0
-    if code == 0:
-        for line in out.splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3:
-                files.append(parts[2])
-                added += int(parts[0]) if parts[0].isdigit() else 0
-                removed += int(parts[1]) if parts[1].isdigit() else 0
+    files, added, removed = _count(info["team_wt"], f"{info['team_branch']}...{branch}")
     return {"files": files[:100], "added": added, "removed": removed}
 
 
 def team_numstat(info: dict) -> dict:
     """チームのブランチ全体（元のブランチからの）の変更ファイルと行数。"""
-    code, out = run(info["team_wt"], "diff", "--numstat", f"{info['base_branch']}...{info['team_branch']}")
-    files: list[str] = []
-    added = removed = 0
-    if code == 0:
-        for line in out.splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3:
-                files.append(parts[2])
-                added += int(parts[0]) if parts[0].isdigit() else 0
-                removed += int(parts[1]) if parts[1].isdigit() else 0
+    files, added, removed = _count(info["team_wt"], f"{info['base_branch']}...{info['team_branch']}")
     return {"files": files[:200], "count": len(files), "added": added, "removed": removed}
 
 
 def land(workdir: str, info: dict) -> dict:
     """チームのブランチを元のブランチへ取り込む（元から git の作業場所だけ）。{"ok": bool, "message": str}。"""
-    path = Path(workdir).resolve()
     if not info.get("enabled"):
         return {"ok": False, "message": "git の作業場所ではありません"}
-    code, branch = run(path, "rev-parse", "--abbrev-ref", "HEAD")
-    if code != 0 or branch.strip() != info["base_branch"]:
+    try:
+        return _land(Path(workdir).resolve(), info)
+    except GitError as exc:
+        return {"ok": False, "message": f"取り込めませんでした: {exc}"}
+
+
+def _land(path: Path, info: dict) -> dict:
+    if _head(path)[1] != info["base_branch"]:
         return {"ok": False, "message": f"作業場所が元のブランチ（{info['base_branch']}）にありません"}
-    code, dirty = run(path, "status", "--porcelain")
-    if dirty.strip():
+    if read(path, "status", "--porcelain").strip():
         return {"ok": False, "message": "作業場所に未コミットの変更があります（コミットか退避をしてから取り込んでください）"}
     code, out = run(path, "merge", "--no-ff", "-m", f"Nexarch: {info['team_branch']} を取り込み", info["team_branch"])
     if code != 0:
-        run(path, "merge", "--abort")
-        return {"ok": False, "message": f"取り込めませんでした（競合の可能性）: {out.strip()[:200]}"}
+        try:
+            files = _conflicts(path)
+        finally:
+            _abort(path)
+        why = f"次のファイルが競合しました: {', '.join(files[:10])}" if files else out.strip()[:300]
+        return {"ok": False, "message": f"取り込めませんでした。{why}"}
     return {"ok": True, "message": "取り込みました"}
 
 
-def fast_forward_base(workdir: str, info: dict) -> bool:
-    """Nexarch が git init した作業場所の終わり: 元のブランチをチームのブランチへ進める（fast-forward だけ）。"""
-    code, _ = run(workdir, "merge", "--ff-only", info["team_branch"])
-    return code == 0
+def fast_forward_base(workdir: str, info: dict) -> None:
+    """Nexarch が git init した作業場所の終わり: 元のブランチをチームのブランチへ進める（fast-forward だけ）。進められなければ理由つきの GitError。"""
+    _head(workdir)
+    code, out = run(workdir, "merge", "--ff-only", info["team_branch"])
+    if code != 0:
+        raise GitError(f"元のブランチへ反映できませんでした: {out.strip()[:300]}")
 
 
 def _team_branches(path: Path, team_id: str) -> list[str]:
     """このチームのブランチ（`nexarch/<id>` と `nexarch/<id>-<n>`。別のチームの id が前方一致しても拾わない）。"""
-    code, out = run(path, "branch", "--list", f"nexarch/{team_id}*")
-    own = re.compile(rf"^nexarch/{re.escape(team_id)}(-\d+)?$")
-    names = [line.strip().lstrip("*+ ").strip() for line in out.splitlines()] if code == 0 else []
-    return [n for n in names if own.fullmatch(n) and _BRANCH_OK.fullmatch(n)]
+    own = re.compile(rf"nexarch/{re.escape(team_id)}(-\d+)?")
+    return [name for ref in _refs(path, "refs/heads/nexarch") if own.fullmatch(name := ref.removeprefix("refs/heads/")) and _BRANCH_OK.fullmatch(name)]
 
 
-def release(workdir: str, team_id: str) -> int:
-    """チームが終わったとき: このチームの worktree だけ片付ける（ブランチは結果として残す）。消した数を返す。
+def release(workdir: str, team_id: str) -> Cleared:
+    """チームが終わったとき: このチームの worktree だけ片付ける（ブランチは結果として残す）。
 
-    他のチームの worktree・以前の道（`.nexarch-wt/team`・`<n>`）のうちこのチームのブランチを出しているものも対象。失敗しても止めない。"""
-    path = Path(workdir)
-    if not path.is_dir():
-        return 0
-    removed = 0
-    mine = set(_team_branches(path, team_id))
-    for branch, wt in _worktrees(path).items():
-        if branch in mine and Path(wt).resolve() != path.resolve():
-            run(path, "worktree", "remove", "--force", wt)
-            shutil.rmtree(wt, ignore_errors=True)
-            removed += 1
-    try:
-        shutil.rmtree(team_root(path, team_id), ignore_errors=True)
-    except GitError:
-        pass
+    他のチームの worktree・以前の道（`.nexarch-wt/team`・`<n>`）のうちこのチームのブランチを出しているものも対象。例外は出さない。
+    未コミットの変更などが残る物・状態を読めない物は消さず、理由を kept に入れる。"""
+    done, path = Cleared(), Path(workdir)
+    if path.is_dir():
+        try:
+            _release(path, team_id, done)
+        except (GitError, git_guard.UnsafeRepository, OSError) as exc:
+            done.kept.append(f"{wt_root(path)} の作業フォルダを片付けられませんでした: {exc}")
+    return done
+
+
+def _release(path: Path, team_id: str, done: Cleared) -> None:
+    root, mine = team_root(path.resolve(), team_id), set(_team_branches(path, team_id))
+    seen: set[Path] = set()
+    for wt, branch in _listed(path):
+        place = wt.resolve()
+        if place == path.resolve() or not (branch in mine or root in place.parents) or not wt.is_dir():
+            continue
+        seen.add(place)
+        try:
+            left = _drop_worktree(path, place)
+        except (GitError, git_guard.UnsafeRepository) as exc:
+            left = str(exc)
+        if left:
+            done.kept.append(f"{place} を残しました: {left}")
+        else:
+            done.removed += 1
     run(path, "worktree", "prune")
-    return removed
+    if root.is_dir():
+        for entry in root.iterdir():
+            if entry.resolve() in seen:
+                continue
+            if entry.is_dir() and not entry.is_symlink() and not any(entry.iterdir()):
+                entry.rmdir()
+            else:
+                done.kept.append(f"{entry} を残しました: git の作業フォルダではありません（中身を確かめてから手で片付けてください）")
+        if not any(root.iterdir()):
+            root.rmdir()
 
 
-def cleanup(workdir: str, team_id: str) -> None:
-    """チームを消すとき: このチームの worktree とブランチを片付ける（他のチームのものは触らない・失敗しても止めない）。"""
-    release(workdir, team_id)
-    path = Path(workdir)
-    for name in _team_branches(path, team_id):
-        run(path, "branch", "-D", name)
-    root = wt_root(path)
+def cleanup(workdir: str, team_id: str) -> Cleared:
+    """チームを消すとき: このチームの worktree とブランチを片付ける（他のチームのものは触らない・例外は出さない）。
+
+    ほかのどのブランチにも入っていないコミットを持つブランチは残し、理由を kept に入れる。"""
+    done, path = release(workdir, team_id), Path(workdir)
+    if not path.is_dir():
+        return done
     try:
+        for name in sorted(_team_branches(path, team_id), key=len, reverse=True):        # 仕事のブランチから。チームのブランチは最後
+            ref = f"refs/heads/{name}"
+            if not set(_refs(path, "--contains", ref, "refs/heads", "refs/remotes", "refs/tags")) - {ref}:
+                done.kept.append(f"ブランチ {name} を残しました: まだ取り込んでいないコミットがあります")
+                continue
+            code, out = run(path, "branch", "-D", name)
+            if code != 0:
+                done.kept.append(f"ブランチ {name} を残しました: {out.strip()[:200]}")
+        root = wt_root(path)
         if root.is_dir() and not any(root.iterdir()):
             root.rmdir()
-    except OSError:
-        pass
+    except (GitError, OSError) as exc:
+        done.kept.append(f"ブランチを片付けられませんでした: {exc}")
+    return done

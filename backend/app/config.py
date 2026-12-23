@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
+from app.platforms import host
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -59,7 +61,7 @@ class CommanderConfig(BaseModel):
 
 class TerminalConfig(BaseModel):
     enabled: bool = True
-    shell: str = "/bin/bash"
+    shell: str = Field(default_factory=lambda: host.default_shell)      # Linux は bash、macOS は zsh
     max_sessions: int = 10
 
 
@@ -143,11 +145,21 @@ class KnowledgeConfig(BaseModel):
     max_upload_mb: int = 1024
 
 
+# 2026-12-21 利用者の指示で製品名を AONEXIS へ変えた。旧名は、既存の config.yaml に見本から写されたまま残っている。
+RETIRED_APP_NAMES = frozenset({"Ubuntu Control Deck", "Control Deck", "ControlDeck"})
+
+
 class UIConfig(BaseModel):
-    app_name: str = "Ubuntu Control Deck"
+    app_name: str = "AONEXIS"
     accent_color: str = "#3b82f6"
     default_theme: str = "system"
     metric_refresh_seconds: int = 2
+
+    @field_validator("app_name")
+    @classmethod
+    def _renamed(cls, value: str) -> str:
+        """改名前の既定値（設定の見本と Mac の導入が書いた物）は新しい名前として読む。利用者が選んだ名前はそのまま。"""
+        return "AONEXIS" if value.strip() in RETIRED_APP_NAMES else value
 
 
 class HealthCommandDefinition(BaseModel):
@@ -266,6 +278,52 @@ class EgressConfig(BaseModel):
         return list(dict.fromkeys(out))
 
 
+class ModelShareConfig(BaseModel):
+    """モデルのフォルダの読み取り専用の共有（app/model_share。既定は止めておく別プロセス）。
+
+    ここは config.yaml の既定。画面（設定 › AI › モデルの共有）で変えた値は data/model-share/settings.json に残り、そちらが上書きする。
+    roots・exclude・hidden・allowed_peers は要求のたびに読み直す（再起動なしで効く）。host・port は起動時だけ。"""
+
+    enabled: bool = False
+    host: str = "0.0.0.0"
+    port: int = Field(default=8789, ge=1024, le=65535)
+    roots: list[str] = Field(default_factory=lambda: ["/data2tb/LLM", "/data1tb/LLM", "@strata"], max_length=16)
+    exclude: list[str] = Field(default_factory=list, max_length=64)
+    # 公開しないモデルのフォルダ。"<根の名前>/<フォルダ名>"（glob 可）。refusal-directions は利用者の判断が要るので既定で非公開
+    hidden: list[str] = Field(default_factory=lambda: ["*/refusal-directions"], max_length=512)
+    allowed_peers: list[str] = Field(
+        default_factory=lambda: ["127.0.0.0/8", "192.168.68.0/22", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
+
+    @field_validator("allowed_peers")
+    @classmethod
+    def _peers(cls, value: list[str]) -> list[str]:
+        import ipaddress
+
+        out: list[str] = []
+        for entry in value:
+            try:
+                out.append(str(ipaddress.ip_network(str(entry).strip(), strict=False)))
+            except ValueError as exc:
+                raise ValueError(f"model_share.allowed_peersに不正な値があります: {str(entry)[:60]}") from exc
+        return list(dict.fromkeys(out))
+
+    @field_validator("exclude", "hidden")
+    @classmethod
+    def _globs(cls, value: list[str]) -> list[str]:
+        out = [str(v).strip() for v in value if str(v).strip()]
+        if any(len(v) > 200 or "\x00" in v for v in out):
+            raise ValueError("glob が長すぎるか不正です")
+        return list(dict.fromkeys(out))
+
+    @field_validator("roots")
+    @classmethod
+    def _roots(cls, value: list[str]) -> list[str]:
+        out = [str(v).strip() for v in value if str(v).strip()]
+        if any(not (v.startswith("/") or v == "@strata") or "\x00" in v or len(v) > 500 for v in out):
+            raise ValueError("model_share.roots は絶対パスで書いてください")
+        return list(dict.fromkeys(out))
+
+
 class Config(BaseModel):
     server: ServerConfig = ServerConfig()
     security: SecurityConfig = SecurityConfig()
@@ -280,6 +338,7 @@ class Config(BaseModel):
     applications: ApplicationsConfig = ApplicationsConfig()
     addons: AddonsConfig = AddonsConfig()
     egress: EgressConfig = EgressConfig()
+    model_share: ModelShareConfig = ModelShareConfig()
     data_dir: str = "~/.local/share/control-deck"
     # GitHub 管理でクローンするリポジトリの格納先
     git_apps_dir: str = "~/ControlDeckApps"
@@ -294,7 +353,7 @@ class Config(BaseModel):
     llm_upstream: str = ""
 
 
-def _config_path() -> Path | None:
+def config_path() -> Path | None:
     env = os.environ.get("CONTROL_DECK_CONFIG")
     if env:
         return Path(env)
@@ -311,7 +370,7 @@ def isolated() -> bool:
     """E2E などで本番と並べて起こした検証用のインスタンスか（`./deck.sh e2e`）。
 
     検証用のインスタンスは自分の data_dir しか持たないが、ファンや外部プロセス
-    （Ollama・SearXNG のコンテナ・LLM の自動起動）は本番と同じ機械のものを触る。
+    （SearXNG のコンテナ・LLM の自動起動）は本番と同じ機械のものを触る。
     そうした「機械全体に効く」処理は、このとき起動しない。
     """
     return os.environ.get("CONTROL_DECK_ISOLATED") == "1"
@@ -319,7 +378,7 @@ def isolated() -> bool:
 
 @lru_cache
 def get_config() -> Config:
-    path = _config_path()
+    path = config_path()
     if path and path.exists():
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         return Config.model_validate(raw)

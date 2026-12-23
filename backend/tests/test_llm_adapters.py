@@ -7,7 +7,7 @@
   (4) 管理外の宛先の扱いの違い（local_llm は False、llama は True、runtime_lifecycle は素通し）を固定する。
 根拠: 2026-11-29 の棚卸し（ランタイム 1 つを足すのに 14〜16 か所、28GiB が 3〜4 か所）と、段 1 の
   「管理外の扱いの違いを呼び出し側で揃える」注意。揃え方が黙って変わると、停止中の Strata・Maya を起こす道や
-  管理外（Ollama・クラウド）を素通しする道が壊れる。
+  管理外（クラウド）を素通しする道が壊れる。
 """
 import asyncio
 
@@ -22,12 +22,10 @@ from app.resources.telemetry import ResourceTelemetry
 GIB = 1024**3
 
 
-def test_registry_covers_every_managed_runtime_and_ollama_is_unmanaged():
+def test_registry_covers_every_managed_runtime():
     managed = {a.runtime for a in llm_adapters.adapters(managed_only=True)}
     assert managed == set(local_llm.RUNTIMES)
-    ollama = llm_adapters.get("ollama")
-    assert ollama is not None and ollama.managed is False
-    assert "ollama" not in local_llm.RUNTIMES  # 管理の対象にはしない（段 6 まで）
+    assert llm_adapters.get("ollama") is None  # 撤去済み（2026-12-19）
     assert local_llm.adapter_for("llama.cpp") is llm_adapters.get("llama.cpp")
     assert local_llm.adapter_for("nope") is None
     assert all(llm_adapters.is_large(r) for r in CONTAINER_RUNTIMES)
@@ -53,7 +51,6 @@ def test_llama_and_unknown_footprint_is_the_weight_file_size(tmp_path):
         assert llm_adapters.gpu_footprint(item) == 107           # resource_request の以前の数え方（mmproj 込み）
         assert llm_adapters.gpu_footprint(item, include_mmproj=False) == 100  # reservations の以前の数え方
     assert llm_adapters.gpu_footprint({"runtime": "llama.cpp", "model_path": "/no/such"}) == 0
-    assert llm_adapters.gpu_footprint({"runtime": "ollama"}) == 0
 
 
 def _provider(total=32 * GIB):
@@ -135,7 +132,7 @@ def test_only_maya_and_sly_shrink_the_output(monkeypatch):
     assert room("maya-s") == (3, 107)
     assert room("sly-radiance") == (4, 2)
     assert room("radiance") == (5, 6)       # 数えられるが、ゲートウェイは縮めに使わない（fits_output=False）
-    assert room("llama.cpp") is None and room("strata") is None and room("ollama") is None
+    assert room("llama.cpp") is None and room("strata") is None
 
 
 def test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them(monkeypatch):

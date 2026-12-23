@@ -24,6 +24,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.platforms import host
 from app.skills.scan import combine, static
 
 CLIS = ("claude", "codex")
@@ -217,7 +218,7 @@ def launch_in_box(cli_id: str, work: Path, prompt: str, *, timeout: int = TIMEOU
     exe = accounts.executable_path(cli)
     if not exe:
         raise DeepCheckError(f"{cli.name} が見つかりません")
-    if not shutil.which("podman"):
+    if not host.tool("podman"):
         raise DeepCheckError("箱（podman）が使えないので、精密検査を安全に動かせません")
     try:
         run = cli_box.Run(cli_id, work, readonly=True)

@@ -110,6 +110,10 @@ def test_update_rejects_external_only_install(monkeypatch, tmp_path):
 
 
 def test_update_job_endpoint_requires_managed_install(admin_client, monkeypatch):
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac の断り方は test_feature_host_support
     from app.features import registry, router as features_router
 
     assert admin_client.post(
@@ -183,7 +187,7 @@ def test_opencode_provider_builds_array_argv_and_parses_json(monkeypatch, tmp_pa
     assert not list((tmp_path / "data" / "integrations" / "opencode").glob("runtime-config-*.json"))
 
 
-def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_path):
+def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_path, linux_host):
     from app.features import registry
     from app.integrations.opencode import provider as op
     from app.jobs.service import Job
@@ -194,6 +198,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
     binary.write_text("x", encoding="utf-8")
     binary.chmod(0o755)
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(op, "isolation_mode", lambda: "host")      # 箱（本物の podman）は起こさない。見るのは取り消したときの停止の指示だけ
     monkeypatch.setattr(registry, "is_enabled", lambda feature_id: True)
     monkeypatch.setattr(registry, "executable", lambda feature_id: binary)
     monkeypatch.setattr(op.files, "resolve", lambda path: project.resolve())
@@ -221,7 +226,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
         task = asyncio.create_task(op.provider.run(
             job, operation="analyze", project_path=str(project), instruction="wait",
         ))
-        while not calls:
+        while not calls and not task.done():
             await asyncio.sleep(0)
         task.cancel()
         try:
@@ -362,6 +367,13 @@ def test_runtime_config_declares_the_window_even_for_the_auto_model(monkeypatch,
         "context": 32768, "output": 16384, "input": fire + provider.OPENCODE_COMPACTION_RESERVED}
     # alias が実在するときはそのモデルの窓。embedding は候補に入れない。
     assert provider._model_limits("Wide")["context"] == 131072
+    # OpenCode の session の参照（controldeck/<alias>）でも、そのモデルの窓（2026-12-19: 128K が 64K と出ていた）。
+    assert provider._model_limits("controldeck/Wide")["context"] == 131072
+    assert provider.model_context_window("controldeck/Wide") == 131072
+    # auto は gateway が起動中のモデルを先に選ぶので、起動中のものがあればその窓（設定した窓を使い切る）。
+    instances[1]["loaded"] = True
+    assert provider._model_limits("auto")["context"] == 131072
+    instances[1].pop("loaded")
     # 共有KVを切っていると ctx_size は slot へ固定配分される。1 request の
     # 取り分はその割り算のあと。総量を宣言すると届く前に転送先が溢れる。
     instances.append(
@@ -405,6 +417,8 @@ def test_v2_installs_into_its_own_prefix(monkeypatch, tmp_path):
     calls = []
 
     def run(argv, **kwargs):
+        if argv[0] != "/usr/bin/npm":       # 裏の処理の呼び出し。ここで実体を作ると、消した直後に「導入済み」へ戻って見える
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         calls.append(argv)
         binary = tmp_path / "data" / "features" / "opencode-v2" / "node_modules" / ".bin" / "opencode2"
         binary.parent.mkdir(parents=True, exist_ok=True)

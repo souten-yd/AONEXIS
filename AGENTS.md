@@ -4,7 +4,8 @@
 
 ## プロジェクト概要
 
-Ubuntu Control Deck — Ubuntu PC を Web から一元管理するセルフホストアプリ。
+AONEXIS（旧称 Ubuntu Control Deck）— Linux（Ubuntu）PC と Mac を Web から一元管理するセルフホストアプリ。
+フォルダ・設定の変数（CONTROL_DECK_*）・常駐の名前・Release のタグ（ControlDeck_vX.Y）などの識別子は旧名のまま（本番の更新と常駐を壊さないため）。
 要求仕様の原本は `docs/requirements.md`。実装は Phase 単位（`docs/implementation-plan.md`）。
 現在の進捗は必ず `docs/implementation-status.md` を確認・更新すること。
 
@@ -80,6 +81,17 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **Release の前に `./deck.sh release-check`**（出す予定のコミットの新しいコードで、本物の GitHub へ読むだけの通信をし、本体の更新の確認・Add-on の Release の情報・Strata/Maya-S/Radiance/Sly-Radiance の更新の確認が通るかを試す。何もダウンロード・適用しない。失敗したら Release しない。2026-11-29 v0.223 で更新の確認そのものが壊れ、模擬の試験では見逃した）。
 - **clone・worktree ごとに `./deck.sh git-setup` を 1 回**: 生成物の docs（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）のぶつかりを merge driver が自動で解く（main 側を取る）。解いた後は dev-check の「生成物が古くない」が作り直しを促す（`./deck.sh test-catalog`・`route-map`・`feature-map`）。`implementation-status.md`・`ISSUES.md` は `merge=union`（両方を残す）。未登録は dev-check が案内する。
 
+## 変更は共通・Linux・Mac に分け、両方の OS でリリースする（必須・2026-12-20 利用者）
+
+利用者の決まり（2026-12-20）。「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」「Linuxと共通の部分とMac独自の部分をインターフェースとして分離し、極力開発した項目は共通の機能として反映できるように」。
+
+- **まず共通で作る**: 機能は共通のコードに書く。OS で違う所だけを `backend/app/platforms/`（`base.py` が口、`linux.py`・`macos.py` が中身）へ置く。機能の側に `sys.platform` の分岐や、`/proc`・`systemctl`・`launchctl` の直の呼び出しを増やさない。片方の OS に無いものは、使えないことが分かる値を返し、画面で理由を言う。
+- **区分を見せる**: コミットと PR の題の頭に `[共通]`・`[Linux]`・`[Mac]` を付ける（またがるものは並べる）。PR の本文に `./deck.sh os-scope` の出力を貼る。区分は場所で決まる（規則 `config/os-scope.json`。OS 専用のファイルを足したらここへも足す）。「共通のコードに OS 固有の語」と出たら、窓口へ移せないかを見る。
+- **リリースは 1 つの版で両方**: 同じコミット・同じタグ（`ControlDeck_vX.Y`）を Linux と Mac の版とする。OS ごとに別のタグや版の番号を作らない（本体の更新は最新の正式 Release を見るので、片方だけの版があるともう片方へ誤って届く）。ノートは「## 共通」「## Linux」「## Mac」の 3 節を必ず持ち、変更の無い OS も「変更なし」と書く。
+- **両方の実機で確かめる**: Linux と Mac の節に「- 検証: …」を書く。共通の変更は両方の OS に効くので、両方で試験と起動を確かめる。片方で確かめていない版は Release しない。
+- **関門**: Release の前に `./deck.sh os-scope --base <前の Release のタグ> --notes <ノート>`。不合格なら Release しない。
+- **Mac の準備の間だけの扱い**: Mac の導入の仕組み（`deploy/macos/install.sh`）ができるまでは、Mac の節に「準備中」と書いて Linux を Release してよい。できた時点で、この扱いは自動で終わる（関門が「準備中」を断る）。
+
 ## 不具合・診断・テストの決まり（必須）
 
 利用者の決まり（2026-11-17）。同じ不具合が起きたら、次はすぐ見つけられるようにする。
@@ -97,16 +109,17 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
    （同じ項目を確かめる別のテストを足さない）。重複を見つけたら目録を元に統廃合する。
    目的の書かれていない既存ファイルは `backend/tests/test_test_catalog.py` の一覧にだけ残し、減らす一方にする。
    **試験の目録は `./deck.sh tests catalog|dupes|orphans|coverage`**（目的・評価・対象を `目的:`・`評価:`・`対象: feature:<id>, route:<id>, api:<METHOD /path>, file:<パス>`・`根拠:` の行で書く。対象が消えた試験・同じ対象で目的が近い組が候補に出る。統廃合は人が決める。設計 `docs/design-test-harness.md` 8 章）。
-5. **試験は `./deck.sh tests run` で流す（囲い・台帳。2026-12-01）**。止まった試験・残った子・ポートの取り合いを防ぎ、結果を台帳（`./deck.sh tests report`）へ残す。`--suite backend|e2e|all`。道具は `tools/testharness/`（ControlDeck に依存しない汎用。設定は `testharness.toml`。設計 `docs/design-test-harness.md`）。
+   **機種に無い仕組みの試験は、失敗でなく理由つきのスキップにする**（2026-12-23 利用者）。目印は `backend/tests/machine.py` の `linux_only`・`mac_only`・`needs` だけを使い、理由を書く。置き場所や道具の都合で落ちるだけの試験・両方の OS で落ちる試験には使わず、直す。
+5. **試験は `./deck.sh tests run` で流す（囲い・台帳。2026-12-01）**。止まった試験・残った子・ポートの取り合いを防ぎ、結果を台帳（`./deck.sh tests report`）へ残す。`--suite backend|e2e|all`。道具は `tools/testharness/`（AONEXIS に依存しない汎用。設定は `testharness.toml`。設計 `docs/design-test-harness.md`）。
    **関門は「全部合格」でなく「新しく落ちた 0」**（main と比べて判定。最後の行が `判定: 合格`）。落ちた試験は失敗の台帳（`./deck.sh tests failures`）で **triage（担当・メモ）→ 期限つきの隔離（既定 7 日）→ 直して fixed** と進め、放置しない（新しい失敗・期限切れの隔離・3 日動かない失敗は診断とホームの要対応に出る）。main の結果が無いときは `./deck.sh tests run --base`。
 
-## 再発明しない・不具合は外の事例で直す・ControlDeck の担い手のコードは必ず評価（必須・2026-11-29 利用者）
+## 再発明しない・不具合は外の事例で直す・AONEXIS の担い手のコードは必ず評価（必須・2026-11-29 利用者）
 
-利用者の決まり（2026-11-29）。「同じコードの再発明は極力しないように、既存のコードの再利用と統廃合を進めること」「開発中に出た不具合は抽出し、Web にて同様の事項の対策やプロジェクトを調査して参考とし、ブラッシュアップして修正すること」「ControlDeck の機能を利用した場合は、マージする前に必ずコードを評価した上でクオリティを十分な状態に上げてから出すこと。不足あれば必要に応じて書き直す気持ちでやり直しても良い」。ControlDeck・Noesis・特許（`backend/app/patents/`）の開発すべてに効く。
+利用者の決まり（2026-11-29）。「同じコードの再発明は極力しないように、既存のコードの再利用と統廃合を進めること」「開発中に出た不具合は抽出し、Web にて同様の事項の対策やプロジェクトを調査して参考とし、ブラッシュアップして修正すること」「ControlDeck の機能を利用した場合は、マージする前に必ずコードを評価した上でクオリティを十分な状態に上げてから出すこと。不足あれば必要に応じて書き直す気持ちでやり直しても良い」。AONEXIS・Noesis・特許（`backend/app/patents/`）の開発すべてに効く。
 
 - **再発明しない**: 書く前に、同じことをしている既存のコード（関数・部品・道具・API）を探す（`grep`・既存の `features/`・`lib/`・`components/`・`models_mgmt` など）。あれば使い回す・引数を足して広げる。似たものが 2 つ以上あれば、まとめて 1 つにする（統廃合。呼び出し元も寄せる）。新しく作るのは、無いと確かめた後だけ。子・担い手への指示にも「既存の〜を使う」「新しく作らない」を書く。PR の本文に、使い回したもの・まとめたものを書く。
 - **不具合は外の事例で直す**: 開発中・評価中に出た不具合は、`docs/ISSUES.md`（根本・急ぎ）か PR の本文に抜き出す。直す前に、同じ症状・同じ問題の対策（公式の資料・GitHub issue・似たプロジェクトの実装）を調べ（上の「分からないことの調べ方」の順）、参考にした出典を PR の本文に書く。場当たりの直しで止めず、同じ種類の再発を防ぐ形（診断・試験・まとめた部品）へ磨く。
-- **ControlDeck の担い手のコードは必ず評価**: AI チーム（Nexarch）・OpenCode（DeepSeek・GLM・ローカル LLM）・Sonnet・Fable など、Claude（Opus）以外が書いたコードは、マージの前に Opus が差分を全部読み、試験・関門・画面（実画面の写し）・本番に効くものは本番（実データの写し）で確かめる（上の「AI チームのコードは Claude が確かめてからマージ」と同じ）。足りなければ担い手へ戻すか、Opus が直す。根本が悪ければ書き直す（取り込む量を減らしてでも品質を優先）。
+- **AONEXIS の担い手のコードは必ず評価**: AI チーム（Nexarch）・OpenCode（DeepSeek・GLM・ローカル LLM）・Sonnet・Fable など、Claude（Opus）以外が書いたコードは、マージの前に Opus が差分を全部読み、試験・関門・画面（実画面の写し）・本番に効くものは本番（実データの写し）で確かめる（上の「AI チームのコードは Claude が確かめてからマージ」と同じ）。足りなければ担い手へ戻すか、Opus が直す。根本が悪ければ書き直す（取り込む量を減らしてでも品質を優先）。
 - **担い手の割り振り（2026-11-29 利用者「Opus がリーダーとして任命する。Fable・Sonnet・Haiku・ControlDeck の AI チーム・OpenCode の DS・OpenRouter の DS・ローカル LLM の Qwen FN を適宜利用し効率的に」）**: 大きな画面の設計・磨き込みは Fable、ふつうの実装と試験は Sonnet か AI チーム（OpenCode の DeepSeek・OpenRouter の DeepSeek）、探す・読む・要約は Haiku かローカル LLM（Qwen Flash Next）、設計の判断・セキュリティ・データの移行・最終の評価は Opus。未公開の情報（特許の発明など）は外部の担い手へ渡さない（下の「Patent はローカル LLM」）。
 
 ## MCP の道具はコードで呼び、結果はコードで絞る（Code Mode・2026-11-29 利用者）
@@ -151,13 +164,13 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 
 利用者の決まり（2026-11-21）。「評価は基本本番環境でやって、評価結果も私が確認できるようにする」。
 
-1. **AI 機能・RAG・画面の評価は、原則として本番**（この PC の ControlDeck、実際のモデルとデータ）で行う。
+1. **AI 機能・RAG・画面の評価は、原則として本番**（この PC の AONEXIS、実際のモデルとデータ）で行う。
    単体テスト・隔離した E2E（`env -u CONTROL_DECK_CONFIG`、`./deck.sh e2e`）はマージの関門として引き続き必要だが、それだけを「評価」と呼ばない。
 2. 本番で評価するときの約束:
-   - 本番の LLM・画像モデル・埋め込みは ControlDeck のゲートウェイ・サーバーの中の処理を通す（GPU の順番待ちを外さない）。サーバーの外から直接モデルを動かさない。
+   - 本番の LLM・画像モデル・埋め込みは AONEXIS のゲートウェイ・サーバーの中の処理を通す（GPU の順番待ちを外さない）。サーバーの外から直接モデルを動かさない。
    - 本番のデータを壊さない（削除・上書きをしない）。評価で作る案件・資料には「【検証】」と名前に付け、消してよいと書く。
    - 外部へ送るのは公開してよい語だけ。モデルの停止・再起動、利用者のデータの作り直しは事前に了承を得る。
-3. **結果は利用者が確認できる場所に残す**: `~/ControlDeck-評価/<日付>-<題>.md`（ControlDeck の Files 画面で開ける）に置き、一覧 `~/ControlDeck-評価/README.md` に 1 行足す。
+3. **結果は利用者が確認できる場所に残す**: `~/ControlDeck-評価/<日付>-<題>.md`（AONEXIS の Files 画面で開ける）に置き、一覧 `~/ControlDeck-評価/README.md` に 1 行足す。
    各ファイルの冒頭に「何を・どこで（本番／隔離）・どのモデルで・確かめたこと・確かめていないこと・本番に残したもの」を書く。
 4. 公開リポジトリ（GitHub）には評価の本文を入れない（機密・規格や公報の利用条件のため）。引き継ぎ資料・PR・Release ノートには要約とファイル名だけを書く。
 5. 評価の結果も日本語で書く（「結果は日本語で」）。
@@ -177,7 +190,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 **司令塔はルーター（2026-11-26 利用者）**。「オーパスが司令塔になって、基本的にはルーターとして役割を果たしてほしい。計画も、最終的な評価判断も行うことで品質を確保してほしい。Haiku・Sonnet・ControlDeck の OpenCode 内の LLM・OpenCode から使える OpenRouter の DeepSeek などは自由に利用して良い」。
 
 - Opus は自分で手を動かすより、作業を切り分けて最も安く足りる担い手へ回すことを先に考える。計画・最終の評価と判断（品質の関門）は Opus が持つ。
-- **自由に使ってよい担い手**（費用の安い順に検討する）: ローカル LLM（ゲートウェイ経由）・ControlDeck の OpenCode（箱の中。モデルの順番は `docs/HANDOFF-opencode-dev-environment.md`）・OpenCode から使える OpenRouter のモデル（DeepSeek など。予算の上限は `docs/ROADMAP.md`「利用者の判断・許可」）→ Haiku → Sonnet → Opus。
+- **自由に使ってよい担い手**（費用の安い順に検討する）: ローカル LLM（ゲートウェイ経由）・AONEXIS の OpenCode（箱の中。モデルの順番は `docs/HANDOFF-opencode-dev-environment.md`）・OpenCode から使える OpenRouter のモデル（DeepSeek など。予算の上限は `docs/ROADMAP.md`「利用者の判断・許可」）→ Haiku → Sonnet → Opus。
 - 担い手を選ぶ目安: 調べもの・読み物・要約・定型の下書きは安い方から。結果の品質が根幹に効く所（上の「コード生成の部分」・セキュリティ・データの移行）は Claude を主にする。安い担い手が 2 回失敗したら 1 段上げる。
 - どの担い手の成果も、Opus が差分・テスト・実画面・本番で確かめてから取り込む（担い手が安いほど確かめを厚くする）。
 - 外部の担い手（OpenRouter・無料のモデル）へは、未公開の情報（Patent の発明・利用者の個人情報・鍵）を渡さない（`docs/HANDOFF-opencode-dev-environment.md` の箱のモデルの順番の決まり）。
@@ -197,13 +210,13 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 
 - 守るデータ: 利用者自身の発明・案件（`backend/app/patents/` と、知識の patents の分野の非公開の文書）・規格（standards の分野の全文書）・ai_use が local_only / prohibited の文書。公開の文書・インターネットや API から取った資料は守らない。
 - 扱い: **ローカル LLM へは承認なしで使ってよい。それ以外（クラウドの LLM・会話に結び付けた例外・書き出し）はすべて拒否**。AI の判断や指示文に頼らず、データを渡す直前の関数で止める。
-- 判定と関門は `backend/app/knowledge/protection.py` の 1 か所（`is_protected_doc`・`is_protected_collection`・`require_local_for`）。**新しい LLM の呼び出し・道具・書き出しを足すときは、データを渡す前に protection を通す**。会話が守るデータを読んだら既存の秘密の印（`confidential_at`）を自動で付ける。
+- **守る資料の出し方は `backend/app/knowledge/access_gate.py` の 1 か所**（2026-12-20 利用者の決まり。形は `docs/PROTECTED-KNOWLEDGE-ROUTES.md`）: 資料の区分（public / protected / patent_idea）× 呼び手の区分（`security/caller_tier.py`＝唯一の源。human / local＝この PC と home_lan / external）× 会話の鍵 を、規則の表 `knowledge/access_rules.json`（上書きは data/knowledge/access_rules.json）で決める。**ローカルは守る資料も無制限（prohibited も）・外部のモデルは引けない・自分の案件とアイデアは鍵のある会話のローカルだけ・鍵の会話は外部のモデルを選べない（置き換えず 409）・検索語は検査しない**。新しい入口は `unified_search` か `context` を通し、判定を自前で書かない（`route-verify` が入口の `access_gate` 呼び出しを構文木で確かめる）。LLM を呼ぶ前の関門は従来どおり `backend/app/knowledge/protection.py`（`is_protected_collection`・`require_local_for`）。**新しい LLM の呼び出し・道具・書き出しを足すときは、データを渡す前に protection を通す**。会話が守るデータを読んだら既存の秘密の印（`confidential_at`）を自動で付ける。
 - **調べる範囲を選ぶ（うっかりロックを防ぐ。2026-11-29 利用者）**: ロックしていない会話は「公開範囲」で、ローカルのモデルでも守るデータを知識の結果に含めない（`context.search_and_build(exclude_protected=True)`）。守るデータを調べるのは「全範囲」＝ロックした会話だけ。今の会話をロックしたくないときは「金庫の会話」（分岐 `POST /chat/conversations/{id}/fork` の `confidential: true`。分岐先だけロック）で調べる。自動のロックは抜けに備える最後の安全網として残す。
 - **鍵が唯一の入口・鍵のない会話には道を出さない**（2026-11-29 利用者「保護機能（鍵マーク）が元からあるのでそれを使う」「ロックされていない場合は LLM から秘密情報を引き出せない・経路を出さない。同じ機能は統一」）: 守るデータを使えるのは鍵（`confidential_at`）をかけた会話だけ。鍵のない会話では、知識の結果からも、チャットの検索（Deep Research の情報源）からも、守るデータへの道を出さない。新しい入口を足すときも、別の範囲の切り替えを作らず鍵を使う。自動のロックは同じ鍵をかける安全網。
 - 公式 API・フィードから取った公報（`patent-sources`）は公開として保存し、守らない。守るデータを読んだワークフローの実行では、許可の一覧（`nodes.PROTECTED_SAFE_NODES`）に無いノードを実行前に断る。
 - **知識の DB への書き込みは `backend/app/knowledge/intake.py` だけ。ライセンスの判定（`standards_license.evaluate`）は intake の中だけ**（2026-11-29 利用者「入り口を統合して、その前でライセンス判定して DB に登録。いろんな経路で判定する経路は入れない」）。`intake.admit` が区分・本文の保存・埋め込み・LLM 利用を決め、`intake.write` が文書の付加情報（meta の license）として書く。汎用の口・一括の取り込み・規格の登録（`knowledge/standards.py` が入力から license_input を作る）・コピーはすべて intake を呼ぶ。経路ごとに「規格なら 422」を書かず、`store.add_document` を intake の外から呼ばない（`test_every_write_goes_through_intake…` がコードで検査）。規格の画面の入口は Knowledge の「規格」タブ 1 つ、検索は共通の `/knowledge/find`（範囲＝規格）。
 - **資料の種類の語彙は `backend/app/knowledge/material_kinds.py` の 1 か所**（2026-12-13 利用者「被っているものがあったら統一して、ユーザーに分かりやすく」）: id・表示名・並び・どこから引くか（手元の分野／Noesis の ident の形）を持ち、探す（検索の type・チップ）・資料（一覧の分類）・入れる（種類の名前）・AI の重み（`search_weights.material_kind`・`INTENT_KINDS`）が同じ表を読む。画面は表から生成した `frontend/src/api/materialKinds.generated.ts`（`python -m app.knowledge.material_kinds --write`・試験が一致を確かめる）を読み、**読み替えの表を自前で持たない**。新しい種類は表に 1 行足す（検索の type・一覧・チップは自動で増える）。Noesis の文書は ident で 1 つの種類に決まり、同じ文書を 2 つの入口に出さない。探すの入口は すべて・資料・ニュースの 3 つ、要点（知識エッセンス）は資料の詳細とエキスパートの「要点」。
-- **資料の扱いの判定は `backend/app/knowledge/policy_sheet.py`（判定シート）の 1 部品だけ**（2026-12-02 利用者「基本全部の資料は適切に管理する。判定は、1 部品の判定シートとし、全ての資料がその判定を通ることとする」。2026-11-29「登録の入口は 1 つ」の続き）。入力は資料の事実（種類・分野・資料集の区分・取得先・ライセンスの記録・公開の宣言・利用者の指定・案件／アイデアへの結び付け）、出力は `Decision`（守る資料か・区分・本文の保存・埋め込み・手元の LLM／VLM・クラウド・Noesis の同期と問い合わせ・書き出し・理由の行 ID・シートの版）。中身は決まりの表（CLASSIFY → PROTECT → USE。上から順・同じ項目は最初に当たった行が勝つ・当たらなければ全部不可＝守る側。各行に理由と根拠）。**新しい種類・入口・道具を足すときは if を書かず、表に行を足す。** intake は判定シートを呼んで Decision を `meta.policy` に書き、**後の段（VLM・クラウド・Noesis・書き出し・埋め込み・図の説明）は `meta.policy`／`policy_sheet.read` を読むだけ**で自前の判定をしない。コードの検査は `tests/test_policy_sheet.py`（判定を自前で書く所の目録 `OUTSIDE_KNOWN` は減らす一方・増えたら失敗）。置き換えの前後で同じ判定になることは同試験の全組み合わせで確かめる。
+- **資料の扱いの判定は `backend/app/knowledge/policy_sheet.py`（判定シート）の 1 部品だけ**（2026-12-02 利用者「基本全部の資料は適切に管理する。判定は、1 部品の判定シートとし、全ての資料がその判定を通ることとする」。2026-11-29「登録の入口は 1 つ」の続き）。入力は資料の事実（種類・分野・資料集の区分・取得先・ライセンスの記録・公開の宣言・利用者の指定・案件／アイデアへの結び付け）、出力は `Decision`（守る資料か・区分・本文の保存・埋め込み・手元の LLM／VLM・クラウド・Noesis の同期と問い合わせ・書き出し・理由の行 ID・シートの版）。中身は決まりの表（CLASSIFY → PROTECT。上から順・同じ項目は最初に当たった行が勝つ・当たらなければ全部不可＝守る側。各行に理由と根拠）。**使い道（本文の保存・全文検索・埋め込み・手元の VLM・Noesis の同期の範囲・LLM・書き出し）は判定シートに表を持たず、資料の区分の表（`knowledge/access_rules.json` の categories＝行・presets＝区分ごとの取得の処理の雛形。行の processing・protection が項目ごとに上書き。管理者が設定で変える）を `access_gate.use_for` の 1 か所が読んで決める**（2026-12-20 利用者「データ取得処理と保護方針を設定で変えられるように」。使い道の表を policy_sheet や他の所へ戻さない。route-verify の `knowledge-gate:categories` が見る）。**新しい種類・入口・道具を足すときは if を書かず、表に行を足す。** intake は判定シートを呼んで Decision を `meta.policy` に書き、**後の段（VLM・クラウド・Noesis・書き出し・埋め込み・図の説明）は `meta.policy`／`policy_sheet.read` を読むだけ**で自前の判定をしない。コードの検査は `tests/test_policy_sheet.py`（判定を自前で書く所の目録 `OUTSIDE_KNOWN` は減らす一方・増えたら失敗）。置き換えの前後で同じ判定になることは同試験の全組み合わせで確かめる。
 - 残る課題は `docs/ISSUES.md`「守るデータ…」の節。
 
 ## 秘密と本番の起動設定の守り（2026-11-29 安全の監査・利用者「安全、データ保護、セキュリティをきっちり」）
@@ -224,11 +237,32 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - 地図に鍵の値は書かない（「どこに保存されるか」「誰が読まないか」だけ）。守りの無いルートは表の guards が「なし」になるので、足すときに守り（`confidential`・`local_only`・`approval` など）が要らないか考える。
 - **機能開発では必ず地図を先に読む**（2026-11-29 利用者「このルートマップは機能開発の際は必ず参照し、変更があった場合はルートの動作評価やテスト、メンテなどを必ず行う」）。計画の段で、使う既存のルートを地図から選び、足す・変えるルートを PR の本文に書く。
 - **ルートを足した・変えたら、そのルートの動作を評価する**: そのルートを通る試験（正常・守りが効いて断る場合の両方）を足すか直し、実際の経路（ゲートウェイ・MCP・通知・外部の出口）で一度動かして確かめる。消したルートは地図とコードの両方から消す（地図だけ残さない）。
-- **道は関所（必ず通る 1 か所）に集める**（2026-11-29 利用者「色々ルートがあるとどうにも防げないので、ルートの最適化と統廃合、整理整頓が大事」）。守りは道ごとに足すのではなく、次の関所に集めて 1 か所で効かせる: ① 外への出口 = `web_collector/egress`（guarded_client・ensure_external_allowed）② LLM の出口 = ゲートウェイ＋`runtime_provider`（chat・embeddings・rerank は `post_json`、検査は `check_destination` に 1 本。Workflow・RAG はここを通り caller を名乗る。httpx で LLM を直に呼ばない） ③ 守るデータの出口 = `knowledge/protection` ④ 通知の出口 = `alerts` ⑤ 鍵の置き場 = 共通の鍵の保存庫。関所を通らない通信・LLM の呼び出しは `./deck.sh route-verify` が関門で落とす。`route_verify.KNOWN_GAPS`（例外）は統廃合のたびに減らし、**0 件を目標**にする。例外を新しく足すのは、理由と期限（直す課題）があるときだけ。
+- **道は関所（必ず通る 1 か所）に集める**（2026-11-29 利用者「色々ルートがあるとどうにも防げないので、ルートの最適化と統廃合、整理整頓が大事」）。守りは道ごとに足すのではなく、次の関所に集めて 1 か所で効かせる: ① 外への出口 = `web_collector/egress`（guarded_client・ensure_external_allowed）② LLM の出口 = ゲートウェイ＋`runtime_provider`（chat・embeddings・rerank は `post_json`、検査は `check_destination` に 1 本。Workflow・RAG はここを通り caller を名乗る。httpx で LLM を直に呼ばない） ③ 守るデータの出口 = `knowledge/access_gate` ④ 通知の出口 = `alerts` ⑤ 鍵の置き場 = `security/keystore`。関所を通らない通信・LLM の呼び出しは `./deck.sh route-verify` が関門で落とす。`route_verify.KNOWN_GAPS`（例外）は統廃合のたびに減らし、**0 件を目標**にする。例外を新しく足すのは、理由と期限（直す課題）があるときだけ。
 - **守るデータの最後の関所は、クラウド行きの要求の本文の指紋照合**（2026-11-29 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」）。`models_mgmt/content_guard.py` が、守るデータ（patents の分野の非公開文書・standards・ai_use が local_only/prohibited・案件の本文）の連続 16 文字の窓の hash（winnowing 幅 4）を持ち、`cloud:` の要求の本文に同じ文書の指紋が近く（60 文字以内）に 3 個以上一致したら、機密の印が無くても 403（監査 `gateway.protected_content_blocked`・本文は残さない）。印に頼る守りの取りこぼしを塞ぐ。値は合成データの測定で決めた。守るデータの種類を増やしたら `_knowledge_items`・`_case_items` へ足す。
-- **同じ機能に別のルートを作らない**（同日）: 同じ先へ同じ目的で流すなら、既存のルート（同じ関数・同じ出口・同じ守り）を使い回す。新しい HTTP の取得・LLM の呼び出し・通知・鍵の保存を独自に書かない（外部の取得は `web_collector/egress` の `guarded_client`（取得先が決まっているもの＝GitHub・HF・Docker Hub・PyPI は `pinned_client` / `pinned_get_sync`。リダイレクトの判定は `redirect_target`。素の `httpx` / `urlopen` / `follow_redirects=True` を書かない。LAN の機器へ出す正当な使い方は管理者の設定 `egress.lan_allowed_hosts` だけが許す）、LLM は ゲートウェイと `runtime_provider`、通知は `alerts`、鍵は `secretbox` / `settings_keys`）。同じ元・先・道の組が増えるときは、まず既存のルートへ呼び出し元（callers）として足せないかを考える。重複を見つけたら統廃合する（`docs/ISSUES.md` に記録して片付ける）。
+- **同じ機能に別のルートを作らない**（同日）: 同じ先へ同じ目的で流すなら、既存のルート（同じ関数・同じ出口・同じ守り）を使い回す。新しい HTTP の取得・LLM の呼び出し・通知・鍵の保存を独自に書かない（外部の取得は `web_collector/egress` の `guarded_client`（取得先が決まっているもの＝GitHub・HF・Docker Hub・PyPI は `pinned_client` / `pinned_get_sync`。リダイレクトの判定は `redirect_target`。素の `httpx` / `urlopen` / `follow_redirects=True` を書かない。LAN の機器へ出す正当な使い方は管理者の設定 `egress.lan_allowed_hosts` だけが許す）、LLM は ゲートウェイと `runtime_provider`、通知は `alerts`、鍵は `security/keystore`、手元か外かの判定は `security/caller_tier`、検査つきのダウンロードは `web_collector/download`）。同じ元・先・道の組が増えるときは、まず既存のルートへ呼び出し元（callers）として足せないかを考える。重複を見つけたら統廃合する（`docs/ISSUES.md` に記録して片付ける）。
 - **機能を足す・探すときは機能マップ（`docs/FEATURE-MAP.md`・ルートマップ画面の「機能」・`GET /api/v1/feature-map`）も見る**（2026-11-29 利用者「機能マップがあれば開発が効率的にならないか」）: 機能ごとに画面・API・backend のモジュール・試験・資料・ルートマップのルート・オプション機能がコードから結ばれている。**同じ仕事をするものが既にないか**をここで引いてから作る。新しい API・画面・ファイル・オプション機能を足したら `backend/app/feature_map.py` の `FEATURES`（どの機能の持ち物か）に書き、`./deck.sh feature-map` で作り直す（`--check`・dev-check が、どの機能にも属さないもの・同じパスを 2 機能が持つもの・古い分類・古い生成物を落とす。例外は `KNOWN_GAPS`、直ったら消す）。関数単位の地図は作らない。
-- **鍵は会話の 1 つ（`confidential_at`）で、効かせる関所は 5 つ**（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」）: 守る資料の検索（`knowledge/protection`）・LLM の行き先（ゲートウェイ・`runtime_provider.check_destination`）・外への HTTP（`web_collector/egress`）・本文の照合（`models_mgmt/content_guard`）・鍵と金庫の入口（`chat_persist` の confidential・フォーク）。一覧は `route_map.LOCK_GATES`（試験が `GUARDS`・`LOCK_GUARDS` と突き合わせる）。鍵の図は線ごとに鍵を付けず、この 5 つの要約で示す。新しい鍵の道を足すときは、関所を増やさず既存の関所へ集める。
+- **鍵は会話の 1 つ（`confidential_at`）で、効かせる関所は 5 つ**（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」）: 守る資料の関所（`knowledge/access_gate`）・LLM の行き先（ゲートウェイ・`runtime_provider.check_destination`）・外への HTTP（`web_collector/egress`）・本文の照合（`models_mgmt/content_guard`）・鍵と金庫の入口（`chat_persist` の confidential・フォーク）。一覧は `route_map.LOCK_GATES`（試験が `GUARDS`・`LOCK_GUARDS` と突き合わせる）。鍵の図は線ごとに鍵を付けず、この 5 つの要約で示す。新しい鍵の道を足すときは、関所を増やさず既存の関所へ集める。
+
+### 1 機能 1 経路（配線の統廃合の方針・利用者の承認 2026-12-20・必須）
+
+利用者（2026-12-20）「配線やコードを統廃合して整理整頓して。特に AI アシスタントや Nexarch と Noesis や knowledge 関連の配線がパッチワークなので、経路の地図を整理して方針を定めてから改修を進めて」。棚卸しと計画は利用者の手元（`~/ControlDeck-評価/配線の統廃合-20261220/`）。
+
+- **各機能の正の経路**（新しい機能はここを通す。別の道を作るときは、地図に理由を書いて利用者の了承を取る）:
+
+  | 機能 | 正の経路 |
+  |---|---|
+  | 知識の検索（AI アシスタント・Nexarch・特許・Deep Research・MCP） | `knowledge/unified_search`（Noesis・ニュース・並べ直しを含む）。`knowledge/context` は組み立て専用 |
+  | 資料の取り込みと判定 | `knowledge/intake`（入口）＋ `knowledge/policy_sheet`（判定の表は 1 枚） |
+  | LLM の呼び出し | ゲートウェイ＋`runtime_provider`（別の機械への振り分けは `node_router`） |
+  | モデルの一覧 | `workflows` の `build_model_choices`（用途ごとの割り当ての約束に合わせる） |
+  | 中断と再開・締め | 共通の再開の部品と `settle_orphans` |
+  | OpenCode の起動（AI アシスタント・OpenCode 画面・チーム） | `integrations/opencode/provider` の公開の関数 1 つ |
+  | 調査 | 軽い調べはチャットの道具、重い調査は `deep_research` |
+  | チームの状態の要約 | `commander/team_summary`（画面は値を読むだけ） |
+
+- **地図が正本**: 外へ出る道・LLM・知識・道具は、必ず地図に載せる。地図の外の道は `route-verify` と試験で不合格にする。
+- **使われない機能は測って畳む**: 本番で 0 件の機能は、効果を 1 回測り、効果が無ければ画面から外して 2 週間後にコードを消す。Noesis など別の正の経路が同じことを担う物は、測らずに退役してよい。消した機能は地図・機能マップ・文書からも消す。
+- **呼び続けない**: 画面の定期の読み直しは、変化を待つ形か、軽い要約の口にする（重い処理を走らせてから結果を削らない）。
 
 ## 誰が作るか: コード生成の部分は Claude、Patent はローカル LLM（必須）
 
@@ -282,7 +316,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - テストとレビューが通り、PRの成果物を確認できたら、**開発完了の一環としてPRをmainへマージする**。マージできなければ「開発完了」とは報告せず、未完了の理由・残作業を記録する。
 - **マイルストーンの受け入れ条件を満たしたら、マージ済みmainからバージョンタグとGitHub Releaseを発行**する。リリースノートには達成項目、互換性、移行手順、既知の制約、検証結果を含める。テスト未通過・未マージ・未達成の段階で「リリース済み」と言わない。
 - PRマージとリリースは別のゲート。軽微な追加修正は原則次の実装PRに統合し、スコープや検証が混ざる場合のみ別PRとする。次のPRへの実装指示は正確なファイル、条件、禁止事項、期待状態、必要テストまで具体化する。
-- 変更の判断者は危険度の区分で決める（`docs/POLICY-autonomous-development.md`、`./deck.sh change-class`）。L0・L1 は関門を通れば自動でマージ・Release し、本番は使われていない時間に自動適用・異常なら自動で戻す。L2（認証・権限・秘密値、AI の権限や外部送信、利用者データの移行・削除、更新や隔離の仕組みそのもの）は利用者の承認を得る。ただし **ControlDeck 本体のリポジトリでは、2026-11-21 の利用者合意により、L2 を含めて関門を通ればマージと正式 Release を毎回尋ねずに行い、事後に報告する**（`docs/POLICY-autonomous-development.md`「常設の承認」。本番のモデルの停止・本番データの変更・外部からの取得などの了承は別に要る）。起動時の git fetch / npm build は引き続き禁止。実行前後にコミット・変更範囲・稼働状態を確認し、失敗時は原因と復旧方法を明記する。（2026-11-15 利用者承認により「本体アップデーターは管理者の明示操作のみ」から改訂）
+- 変更の判断者は危険度の区分で決める（`docs/POLICY-autonomous-development.md`、`./deck.sh change-class`）。L0・L1 は関門を通れば自動でマージ・Release し、本番は使われていない時間に自動適用・異常なら自動で戻す。L2（認証・権限・秘密値、AI の権限や外部送信、利用者データの移行・削除、更新や隔離の仕組みそのもの）は利用者の承認を得る。ただし **AONEXIS 本体のリポジトリでは、2026-11-21 の利用者合意により、L2 を含めて関門を通ればマージと正式 Release を毎回尋ねずに行い、事後に報告する**（`docs/POLICY-autonomous-development.md`「常設の承認」。本番のモデルの停止・本番データの変更・外部からの取得などの了承は別に要る）。起動時の git fetch / npm build は引き続き禁止。実行前後にコミット・変更範囲・稼働状態を確認し、失敗時は原因と復旧方法を明記する。（2026-11-15 利用者承認により「本体アップデーターは管理者の明示操作のみ」から改訂）
 
 ## GitHub Actions費用削減・ローカル優先検証（必須）
 

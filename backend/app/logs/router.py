@@ -12,6 +12,7 @@ from app.applications import service as apps
 from app.database import SessionLocal, get_db
 from app.logs import service as logs
 from app.models import ManagedApplication, User
+from app.platforms import host
 from app.security.crypto import is_secret_key
 from app.security.deps import authenticate_websocket, require_permission
 
@@ -61,7 +62,7 @@ def log_sources(
         {"id": "stdout", "label": "stdout", "kind": "file", "deletable": True},
         {"id": "stderr", "label": "stderr", "kind": "file", "deletable": True},
     ]
-    if app.systemd_unit_name:
+    if app.systemd_unit_name and host.has_systemd:
         result.append({"id": "journal", "label": "systemd journal", "kind": "journal", "deletable": False})
     for index, configured in enumerate(apps.get_log_files(app)):
         result.append({"id": f"file:{index}", "label": Path(configured).name, "kind": "file", "deletable": True})
@@ -138,7 +139,7 @@ def delete_logs(
     app = _get_app(db, app_id)
     selected = source or stream
     if selected == "journal":
-        raise HTTPException(status_code=409, detail="systemd journalはControl Deckから削除できません")
+        raise HTTPException(status_code=409, detail="systemd journalはAONEXISから削除できません")
     targets = [logs.log_path(app_id, item) for item in logs.STREAMS] if selected == "all" else [_source_path(app, selected)]
     for path in targets:
         if path.exists():

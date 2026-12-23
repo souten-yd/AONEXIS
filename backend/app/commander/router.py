@@ -563,6 +563,8 @@ class _TeamUpdate(BaseModel):
     data_class: str | None = Field(default=None, max_length=10)
     runpod: dict[str, Any] | None = None
     autonomy: str | None = Field(default=None, max_length=10)
+    # OpenCode の担い手の箱の外向きの関所（許可リスト）。default = 全体の設定に従う・on・off（このチームだけ）
+    opencode_egress: str | None = Field(default=None, max_length=10)
     # スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。上限は検証（teams.py）
     swarm: bool | None = None
     swarm_max: int | None = None
@@ -762,7 +764,7 @@ def put_team_defaults(
     from app.commander import team_roles
 
     def work():
-        leader_ep = team_roles.clean_endpoint_or_none(body.default_leader, "既定のチームリーダー")
+        leader_ep = team_roles.clean_leader_or_none(body.default_leader, "既定のチームリーダー")
         roles = None if body.default_roles is None else team_roles.clean_roles(body.default_roles)
         extra: dict = {}
         if "default_leader" in body.model_fields_set:
@@ -1014,6 +1016,51 @@ def set_team_leader(
     return team
 
 
+class _TaskRedo(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class _TaskDrop(BaseModel):
+    reason: str = Field(default="", max_length=200)
+
+
+def _leader_call(func, *args):
+    from app.commander import leader_mcp
+
+    try:
+        return func(*args)
+    except leader_mcp.ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/teams/{team_id}/tasks/{task_id}/redo")
+def redo_team_task(
+    team_id: str, task_id: int, body: _TaskRedo, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """止まった・直したい仕事を、指示つきでもう一度やらせる（AI アシスタントの nexarch_team_task redo と同じ処理）。"""
+    from app.commander import team_actions
+
+    out = _leader_call(team_actions.redo_task, team_id, task_id, body.note)
+    _team_audit(db, user, request, "task.redo", team_id, task=task_id)
+    return out
+
+
+@router.post("/teams/{team_id}/tasks/{task_id}/drop")
+def drop_team_task(
+    team_id: str, task_id: int, body: _TaskDrop, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """仕事を取り下げる（AI アシスタントの nexarch_team_task drop と同じ処理）。"""
+    from app.commander import team_actions
+
+    out = _leader_call(team_actions.drop_task, team_id, task_id, body.reason)
+    _team_audit(db, user, request, "task.drop", team_id, task=task_id)
+    return out
+
+
 @router.post("/teams/{team_id}/tasks/{task_id}/handoff")
 def choose_team_handoff(
     team_id: str, task_id: int, body: _HandoffChoice, request: Request,
@@ -1042,9 +1089,9 @@ def delete_team(
     team_id: str, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
-    _team_call(teams.delete_team, team_id)
-    _team_audit(db, user, request, "delete", team_id)
-    return {"ok": True}
+    kept = _team_call(teams.delete_team, team_id).get("kept") or []
+    _team_audit(db, user, request, "delete", team_id, **({"kept": len(kept)} if kept else {}))
+    return {"ok": True, "kept": kept}
 
 
 @router.put("/teams/{team_id}/members")

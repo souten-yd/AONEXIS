@@ -68,7 +68,7 @@ def test_run_maintenance_all_tasks_ok(client):
     results = run_maintenance()
     assert set(results) == {
         "rotate_app_logs", "purge_sessions", "purge_audit_logs", "purge_file_trash", "clean_project_tmp",
-        "optimize_db", "check_disk", "sweep_cli_boxes",
+        "optimize_db", "check_disk", "sweep_cli_boxes", "sweep_opencode_configs",
     }
     assert all(r["ok"] for r in results.values()), results
 

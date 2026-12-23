@@ -2,6 +2,7 @@ import os
 import tempfile
 import shutil
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,26 @@ for _name in ("systemctl", "systemd-run"):
     _script.chmod(0o700)
 if str(_wrapper_dir) not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = str(_wrapper_dir) + os.pathsep + os.environ.get("PATH", "")
+# macOS の launchctl も同じ（読み取りの print だけ本物へ通し、登録・停止は何もせず成功で返す）。
+_launchctl = _wrapper_dir / "launchctl"
+_launchctl.write_text('#!/bin/sh\ncase "$1" in print) exec /bin/launchctl "$@";; *) exit 0;; esac\n', encoding="utf-8")
+_launchctl.chmod(0o700)
+os.environ["CONTROL_DECK_LAUNCHCTL"] = str(_launchctl)
+# macOS の再起動・画面を消す命令は、差し替え忘れた試験が本当に動かさないよう断る。
+if sys.platform == "darwin":
+    from app.platforms import macos as _macos
+
+    _macos_run = _macos._run
+
+    def _refuse_power(*argv: str, timeout: float = 5.0):
+        if Path(argv[0]).name in ("osascript", "pmset", "caffeinate"):
+            raise AssertionError(f"試験から電源・画面の命令を呼びました: {argv[0]}")
+        return _macos_run(*argv, timeout=timeout)
+
+    _macos._run = _refuse_power
+    # PDF と OCR の試験は同梱の道具で流す（本番の PATH と同じく最後に足す）。Homebrew は足さない（隔離していない tmux が見えてしまう）
+    os.environ["PATH"] += os.pathsep + _macos.MacPlatform.tool_dirs[-1]
+    os.environ["AONEXIS_PYTHON"] = sys.executable
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 
@@ -120,6 +141,26 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
+
+
+@pytest.fixture
+def linux_host(monkeypatch):
+    """Linux の箱・予約の引数を確かめる試験を、macOS で流しても Linux の窓口の答えにする。"""
+    from app.platforms import host
+    from app.platforms.linux import LinuxPlatform
+
+    linux = LinuxPlatform()
+    monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python", "needs_box"):
+        monkeypatch.setattr(host, name, getattr(linux, name))
+
+
+@pytest.fixture
+def socket_dir():
+    """Unix ソケットを置く短い場所。tmp_path は長く、macOS の上限（104 バイト）を超える。"""
+    folder = Path(tempfile.mkdtemp(prefix="cd-s-", dir="/tmp")).resolve()
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
@@ -192,6 +233,27 @@ def _fresh_feature_cache():
     registry.invalidate_feature_cache()
     yield
     registry.invalidate_feature_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_private_catalog():
+    """非公開の Add-on の目録（features/private_catalog）が、試験の中で本物の gh・GitHub を呼ばないようにする。
+    開発の PC は所有者でログインしているので、止めないと機能の一覧が機械ごとに変わる。確かめる試験は自分で _gh を差し替える。
+    monkeypatch は使わない（上と同じ理由）。"""
+    from app.features import private_catalog, registry
+
+    original = private_catalog._gh
+
+    def blocked(args, **options):
+        raise private_catalog.PrivateCatalogError("試験は本物の gh を呼ばない")
+
+    private_catalog._gh, private_catalog._found = blocked, None
+    yield
+    private_catalog._gh, private_catalog._found = original, None
+    for key in registry._private_features:
+        registry.FEATURES.pop(key, None)
+    registry.KNOWN_FEATURES = registry.KNOWN_FEATURES - registry._private_features
+    registry._private_features = set()
 
 
 @pytest.fixture(autouse=True)
@@ -360,3 +422,17 @@ def pytest_sessionfinish(session, exitstatus):
     （残り物は `./deck.sh tests sweep` が古いものから消す）。根拠: 2026-12-01 /tmp に cd-test-* が 172 個たまっていた。"""
     if exitstatus == 0:
         shutil.rmtree(_tmp, ignore_errors=True)
+
+
+@pytest.fixture()
+def registered_default_model(monkeypatch):
+    """既定のランタイムに登録モデルが 1 つある状態にする（実機のとおり）。
+
+    宛先を指定しない要求の既定の宛先は ControlDeck のゲートウェイで、そこで選んだランタイムのモデルへ解決される。
+    以前の既定は Ollama の 127.0.0.1:11434 で、モデルが無くても素通しされた（Ollama の撤去・2026-12-19）。モデルを登録していない
+    試験環境では、その既定の宛先が「転送先のモデルが登録されていません」で 404 になるので、宛先を指定しない送信をする試験はこれを使う。
+    """
+    from app.models_mgmt import gateway
+
+    monkeypatch.setattr(gateway, "resolve_instance", lambda model="", **_kw: {
+        "alias": model or "test", "runtime": "llama.cpp", "port": 8123})

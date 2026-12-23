@@ -29,7 +29,7 @@ from fastapi import HTTPException
 from pathlib import Path
 
 from app.companion import appdata, elf_assets, firmware, registry
-from app.web_collector import egress, github_api
+from app.web_collector import download, egress, github_api
 
 # 取り込める repo の初期値（2026-12-10 から登録簿 data/companion/registry.json が正本）。登録簿が無い初回の読み込みで、
 # ここの 5 つをそのまま書き写す（既存の置き場・版・動きを変えない）。以後は登録簿だけが決める（管理者が URL で足す・外す）。
@@ -127,6 +127,9 @@ _NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.bin$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ICON_BYTES = 32 * 32 * 2        # 32×32 の RGB565（リトルエンディアン）
+_NVS_KEY = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")   # NVS の鍵（15 字まで）
+STACK_MIN, STACK_MAX = 4096, 131072                 # アプリの loop のスタック（M5OS が専用のタスクで回す）
+LOOK_KEYS = ("color", "icon", "stack", "save")      # 目録の apps[] へそのまま出す、manifest の見た目と起動の設定
 _TAG_VERSION = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3})$")
 log = logging.getLogger(__name__)
 
@@ -152,17 +155,8 @@ def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
 
 def fetch_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:
     """大きい資産を dest へストリームで書く外への取得の出口（メモリに載せない。試験はここを差し替える）。"""
-    with egress.pinned_stream_sync(url, hosts=hosts, timeout=60,
-                                   headers={"Accept": "application/octet-stream", "User-Agent": "ControlDeck-Companion"}) as response:
-        if int(response.headers.get("content-length") or 0) > limit:
-            raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
-        written = 0
-        with dest.open("wb") as out:
-            for chunk in response.iter_bytes(1024 * 1024):
-                written += len(chunk)
-                if written > limit:
-                    raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
-                out.write(chunk)
+    download.pinned_download_sync(url, dest, hosts=hosts, limit=limit, overwrite=True,
+                                  headers={"Accept": "application/octet-stream", "User-Agent": "ControlDeck-Companion"})
 
 
 def _get_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:
@@ -201,7 +195,7 @@ def catalog(board: str = firmware.BOARD, *, m5os: bool = False) -> list[dict]:
         base = f"/api/v1/companion/device/apps/{app_id}"
         entry = {"id": app_id, "name": spec["name"], "board": board, "version": meta["version"], "size": meta["size"],
                  "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"), "notes": meta.get("notes", ""),
-                 **{k: meta[k] for k in ("icon", "color") if meta.get(k)}}
+                 **{k: meta[k] for k in LOOK_KEYS if meta.get(k) is not None}}
         if legacy:
             entry["url"] = f"{base}/bin{suffix}"
         # M5OS 0.5.3 sends the old request; attach the same release's ELF to
@@ -250,25 +244,38 @@ def _manifest(assets: dict, repo: str, app_id: str | None, *, identity: dict | N
     return manifest
 
 
-def _look(app_id: str, *sources: dict | None) -> dict[str, str]:
-    """manifest の icon・color を、形を確かめて返す（ランチャーのホームの絵。docs/app-guide.md 5.1）。
-    sources は優先順（機種ごとの段 → 上の段）。形が違う値は捨てて警告だけ（取り込みは止めない）。"""
-    out: dict[str, str] = {}
-    for key in ("color", "icon"):
+def _look_ok(key: str, value) -> bool:
+    if key == "color":
+        return isinstance(value, str) and bool(_COLOR.match(value))
+    if key == "icon":
+        if not (isinstance(value, str) and len(value) == 2732):
+            return False
+        try:
+            return len(base64.b64decode(value, validate=True)) == ICON_BYTES
+        except (binascii.Error, ValueError):
+            return False
+    if key == "stack":
+        return type(value) is int and STACK_MIN <= value <= STACK_MAX and value % 1024 == 0
+    if key == "save":   # M5BootLoader docs/savesync.md（app.json と同じ形）
+        if not isinstance(value, dict) or set(value) - {"sync", "exclude"} or type(value.get("sync")) is not bool:
+            return False
+        ex = value.get("exclude", [])
+        return (isinstance(ex, list) and len(ex) <= 32 and len(set(ex)) == len(ex)
+                and all(isinstance(k, str) and _NVS_KEY.match(k) for k in ex))
+    return False
+
+
+def _look(app_id: str, *sources: dict | None) -> dict:
+    """manifest の icon・color（ホームの絵。docs/app-guide.md 5.1）と stack・save（M5OS の起動のスタックとセーブの同期。
+    app.json と同じ形）を、形を確かめて返す。sources は優先順（機種ごとの段 → 上の段）。形が違う値は捨てて警告だけ（取り込みは止めない）。"""
+    out: dict = {}
+    for key in LOOK_KEYS:
         for src in sources:
             if not isinstance(src, dict) or src.get(key) is None:
                 continue
             value = src[key]
-            ok = False
-            if key == "color":
-                ok = isinstance(value, str) and bool(_COLOR.match(value))
-            elif isinstance(value, str) and len(value) == 2732:
-                try:
-                    ok = len(base64.b64decode(value, validate=True)) == ICON_BYTES
-                except (binascii.Error, ValueError):
-                    ok = False
-            if ok:
-                out[key] = value
+            if _look_ok(key, value):
+                out[key] = ({"sync": value["sync"], "exclude": list(value.get("exclude", []))} if key == "save" else value)
                 break
             log.warning("時計のアプリの manifest の %s の形が違うので捨てました: %s", key, app_id)
     return out

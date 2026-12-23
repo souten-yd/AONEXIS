@@ -4,7 +4,7 @@ import json
 import logging
 from email.utils import parseaddr
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -134,7 +134,7 @@ async def test_channel(channel_id: int, request: Request, user: User = Depends(e
             result="failure", request=request, metadata={"channel_type": ch.channel_type, "reason": "decrypt"},
         )
         raise HTTPException(status_code=500, detail="チャンネル設定を読み込めません") from None
-    ok = await send_notification(ch.channel_type, destination, "Control Deck テスト通知", "この通知が届けば設定は正常です。")
+    ok = await send_notification(ch.channel_type, destination, "AONEXIS テスト通知", "この通知が届けば設定は正常です。")
     audit.record(
         db, "alert.channel_test", user=user, resource_type="channel", resource_id=str(ch.id),
         result="success" if ok else "failure", request=request,
@@ -264,50 +264,6 @@ def delete_rule(rule_id: int, request: Request, user: User = Depends(edit_dep), 
     db.commit()
     audit.record(db, "alert.rule_delete", user=user, resource_type="alert_rule", resource_id=str(rule_id), request=request)
     return {"ok": True}
-
-
-@router.post("/alert-events/dismiss")
-def dismiss_events(
-    request: Request,
-    event_id: int | None = None,
-    user: User = Depends(edit_dep),
-    db: Session = Depends(get_db),
-):
-    """アクティブなアラートを手動で解除する。event_id 未指定なら全 active を解除。"""
-    from sqlalchemy import update as sql_update
-
-    from app.models import utcnow
-
-    stmt = sql_update(AlertEvent).where(AlertEvent.status == "active").values(
-        status="dismissed", resolved_at=utcnow()
-    )
-    if event_id is not None:
-        stmt = stmt.where(AlertEvent.id == event_id)
-    result = db.execute(stmt)
-    db.commit()
-    audit.record(db, "alert.dismiss", user=user, resource_type="alert_event", resource_id=str(event_id or "all"), request=request)
-    return {"ok": True, "dismissed": result.rowcount}
-
-
-# ---- アラートイベント ----
-@router.get("/alert-events")
-def list_events(
-    active_only: bool = False,
-    limit: int = Query(default=50, le=200),
-    user: User = Depends(view_dep),
-    db: Session = Depends(get_db),
-):
-    stmt = select(AlertEvent).order_by(AlertEvent.triggered_at.desc()).limit(limit)
-    if active_only:
-        stmt = stmt.where(AlertEvent.status == "active")
-    rows = db.execute(stmt).scalars().all()
-    return [
-        {
-            "id": e.id, "rule_name": e.rule_name, "message": e.message, "value": e.value,
-            "status": e.status, "triggered_at": e.triggered_at, "resolved_at": e.resolved_at,
-        }
-        for e in rows
-    ]
 
 
 # ---- 通知の種類とお休みモード（利用者本人の設定だけ） ----

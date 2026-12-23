@@ -11,6 +11,10 @@ def main() -> int:
     state = scheduler.read_state()
     if state is None:
         return 2
+    if scheduler.expired(state):
+        scheduler.update_status("failed", "時刻を過ぎていたため、実行しませんでした")
+        scheduler.cancel(ignore_errors=True, keep_state=True)
+        return 0
     action = state["action"]
     scheduler.update_status("executing")
     db = SessionLocal()

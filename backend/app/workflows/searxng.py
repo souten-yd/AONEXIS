@@ -82,6 +82,14 @@ async def resolve_url(url: str | None) -> str:
     return await asyncio.to_thread(default_url_sync)
 
 
+def registered() -> bool:
+    """管理アプリに SearXNG が登録されているか（port が空でも登録は登録）。"""
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        return _find_app(db) is not None
+
+
 def _is_local(url: str) -> bool:
     host = urlparse(url).hostname or ""
     return host in ("127.0.0.1", "localhost", "::1")
@@ -147,7 +155,7 @@ async def lifecycle_stop() -> None:
         return
     try:
         await asyncio.to_thread(_stop_registered_app)
-        logger.info("ControlDeck 終了に伴い SearXNG を停止しました")
+        logger.info("AONEXIS 終了に伴い SearXNG を停止しました")
     except Exception:
         logger.exception("SearXNG lifecycle_stop error")
 

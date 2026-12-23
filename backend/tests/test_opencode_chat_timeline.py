@@ -13,7 +13,11 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from tests.conftest import CSRF_HEADERS
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+pytestmark = pytest.mark.usefixtures("registered_default_model")
 
 
 AGENTS: list[str] = []   # 偽の OpenCode が受け取ったエージェント
@@ -94,6 +98,30 @@ def test_thinking_tools_and_text_are_recorded_in_arrival_order(admin_client, mon
     ]
     thinking = final["thinking"]
     assert thinking[0:5] == "まず見る。" and thinking[5:14] == "a.py を直す。"
+
+
+def test_subagent_child_is_saved_with_the_task_row_and_not_rolled_back(admin_client, monkeypatch, tmp_path):
+    """目的: 子エージェントの child（steps・text・todos）が会話の meta.tools に保存され、再読み込みで同じ形で返る。
+    終わった行を running の古い更新で戻さない。根拠: 2026-12-20 利用者「AI アシスタントのレビュー状況が出ない」。"""
+    from app.integrations.opencode import chat_server
+
+    _fake_opencode(monkeypatch, tmp_path, [])
+    child = {"steps": [{"id": "c1", "name": "read", "title": "/a.py", "status": "completed", "started_at": 1.0, "ended_at": 2.0}],
+             "steps_dropped": 3, "text": "指摘あり", "thinking": False, "todos": [{"content": "見る", "status": "pending"}]}
+
+    async def turn(srv, sid, text, *, on_text, on_reasoning, on_tool, on_permission, agent="build", on_status=None, **_kw):
+        await on_tool({"id": "t1", "name": "subagent", "status": "running", "input": {"subagent_type": "reviewer"}, "child": child})
+        await on_tool({"id": "t1", "name": "subagent", "status": "completed", "output": "ok", "ended_at": 9.0, "child": child})
+        await on_tool({"id": "t1", "name": "subagent", "status": "running", "child": child})   # 古い更新が後から届く
+        return {"status": "succeeded", "error": ""}
+
+    monkeypatch.setattr(chat_server, "run_turn", turn)
+    conv_id = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
+                          json={"content": "見て", "mode": "code", "model": "test", "code_project": "demo"})
+    final = _wait_done(admin_client, conv_id, r.json()["assistant_message_id"])
+    row = next(t for t in final["meta"]["tools"] if t["id"] == "t1")
+    assert row["status"] == "completed" and row["child"] == child
 
 
 def test_changing_the_project_starts_a_new_session_and_hands_over(admin_client, monkeypatch, tmp_path):
@@ -245,12 +273,14 @@ def test_a_queued_request_can_be_told_to_the_running_turn(admin_client, monkeypa
                 break
             time.sleep(0.05)
         assert result.status_code == 200 and told == ["色は青で"]
+        repeat = admin_client.post(f"{base}/queue/{item['id']}/steer", headers=CSRF_HEADERS)
+        assert repeat.status_code == 409 and told == ["色は青で"]
         other = admin_client.post(f"{base}/queue/{chat['id']}/steer", headers=CSRF_HEADERS)
         admin_client.delete(f"{base}/queue/{chat['id']}", headers=CSRF_HEADERS)
     finally:
         release["go"] = True
     final = _wait_done(admin_client, conv_id, answer["assistant_message_id"])
-    assert {"k": "n", "text": "色は青で"} in final["meta"]["timeline"]
+    assert [n for n in final["meta"]["timeline"] if n["k"] == "n"] == [{"k": "n", "id": item["id"], "text": "色は青で"}]
     assert other.status_code == 409 and told == ["色は青で"]                        # 送り先の違う要望は混ぜない
     assert admin_client.get(f"{base}/queue").json()["items"] == []
 

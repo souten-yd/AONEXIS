@@ -194,7 +194,7 @@ def test_vault_replica_is_encrypted_and_local_llm_only(hub, monkeypatch):
     conn.close()
     with pytest.raises(protection.ProtectedLocalOnly):
         nr.get_document("ideas_vault", 1)                       # 接続先を名乗らない
-    monkeypatch.setattr(protection, "is_local_endpoint", lambda url, model: url.startswith("http://127."))
+    monkeypatch.setattr("app.knowledge.access_gate.is_local_endpoint", lambda url, model: url.startswith("http://127."))
     with pytest.raises(protection.ProtectedLocalOnly):
         nr.get_document("ideas_vault", 1, llm_target=("https://api.example", "cloud:x"))
     assert nr.get_document("ideas_vault", 1, llm_target=("http://127.0.0.1:1/v1", "m"))["title"] == "秘密のアイデア"

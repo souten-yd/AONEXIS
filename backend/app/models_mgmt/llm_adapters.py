@@ -1,7 +1,7 @@
 """ローカル LLM ランタイムの共通の型（Adapter）と登録表。
 
 統合の計画 docs/PLAN-llm-gateway-unification.md 段 2。**既存のモジュール（llama.py・strata_gateway.py・
-maya_s.py・radiance.py・sly_radiance.py・ollama.py）を包むだけ**で、振る舞いは変えない。
+maya_s.py・radiance.py・sly_radiance.py）を包むだけ**で、振る舞いは変えない。
 ランタイムごとに散らばっていた「GPU をどれだけ抱えるか（28GiB の決め打ち）」「実エンドポイントの形」
 「プロンプトの余裕（文脈の窓の残り）」をここへ寄せる。ランタイムを足すときは Adapter を 1 つ書いて
 `register` するだけにする（段 3 以降で選び方・admission もこの表を使う）。
@@ -27,7 +27,7 @@ class RuntimeAdapter(Protocol):
     """ローカル LLM ランタイムの共通の口。"""
 
     runtime: str
-    managed: bool          # ControlDeck が起動・停止を持つか（Ollama は False）
+    managed: bool          # ControlDeck が起動・停止を持つか
     fits_output: bool      # ゲートウェイが prompt_room で出力の長さを縮めるか
 
     def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int: ...
@@ -101,6 +101,13 @@ class LlamaAdapter(_BaseAdapter):
             override = 0.0
         if override > 0:
             return int(override * 1024**3)
+        # CPU だけで動かす（n_gpu_layers=0・--device none）モデルは GPU を使わない。重みの大きさを GPU の予約に数えると、
+        # 空の GPU でも「他が使っている」ことになり、総量ぎりぎりの要求が通らなくなる（2026-12-19 の bge-m3 1.08GiB）。
+        try:
+            if int(instance.get("n_gpu_layers", 999)) == 0:
+                return 0
+        except (TypeError, ValueError):
+            pass
         from app.models_mgmt import gguf_tensors
         total = file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
         path = str(instance.get("model_path") or "")
@@ -161,28 +168,6 @@ class SlyRadianceAdapter(_BaseAdapter):
         return await sly_radiance.prompt_room(str(instance["alias"]), messages)
 
 
-class OllamaAdapter:
-    """Ollama。ControlDeck は起動・停止を持たない（管理の一員でない・段 6 で扱う）。
-
-    local_llm の管理対象（`local_llm.RUNTIMES`）には入れない。ここでは宛先の形と「管理外」であることだけを持つ。
-    GPU の量は Ollama 自身がロードで決めるので、ここでは申告しない（0）。
-    """
-
-    runtime = "ollama"
-    managed = False
-    fits_output = False
-
-    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
-        return 0
-
-    def chat_endpoint(self, instance: dict) -> tuple[str, str]:
-        from app.models_mgmt import ollama
-        return f"{ollama.base_url()}/v1", str(instance.get("alias") or instance.get("name") or "")
-
-    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
-        return None
-
-
 _ADAPTERS: dict[str, Any] = {}
 
 
@@ -222,5 +207,5 @@ def gpu_footprint(instance: dict, *, include_mmproj: bool = True) -> int:
 
 
 for _adapter in (LlamaAdapter(), StrataAdapter(), MayaSAdapter(), RadianceAdapter(),
-                 SlyRadianceAdapter(), OllamaAdapter()):
+                 SlyRadianceAdapter()):
     register(_adapter)

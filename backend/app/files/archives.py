@@ -1,8 +1,6 @@
 """許可ルート内で完結する安全なZIP／tar.gz作成・展開。"""
 from __future__ import annotations
 
-import ctypes
-import errno
 import os
 import shutil
 import stat
@@ -15,15 +13,13 @@ from pathlib import Path, PurePosixPath
 
 from app.config import get_config
 from app.files import service as files
-from app.security.paths import is_within
+from app.platforms import host
 
 _MAX_ENTRIES = 100_000
 _MAX_COMPRESSION_RATIO = 200
 _RATIO_GRACE_BYTES = 16 * 1024 * 1024
 _FREE_SPACE_RESERVE = 64 * 1024 * 1024
 _COPY_CHUNK = 1024 * 1024
-_AT_FDCWD = -100
-_RENAME_NOREPLACE = 1
 
 
 @dataclass(frozen=True)
@@ -75,19 +71,13 @@ def _ensure_free_space(parent: Path, expected_bytes: int) -> None:
 
 
 def _publish_noreplace(temporary: Path, destination: Path) -> None:
-    """Linux renameat2で一時成果物を既存pathへ上書きせず原子的に公開する。"""
-    libc = ctypes.CDLL(None, use_errno=True)
-    renameat2 = getattr(libc, "renameat2", None)
-    if renameat2 is None:
-        raise files.FileAccessError("原子的な上書き防止を利用できません")
-    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    renameat2.restype = ctypes.c_int
-    if renameat2(_AT_FDCWD, os.fsencode(temporary), _AT_FDCWD, os.fsencode(destination), _RENAME_NOREPLACE) == 0:
-        return
-    error = ctypes.get_errno()
-    if error == errno.EEXIST:
-        raise FileExistsError(f"既に存在します: {destination.name}")
-    raise OSError(error, os.strerror(error), str(destination))
+    """一時成果物を、既存pathへ上書きせず原子的に公開する。"""
+    try:
+        host.rename_noreplace(str(temporary), str(destination))
+    except NotImplementedError as error:
+        raise files.FileAccessError("原子的な上書き防止を利用できません") from error
+    except FileExistsError as error:
+        raise FileExistsError(f"既に存在します: {destination.name}") from error
 
 
 def _archive_format(path: Path, requested: str | None = None) -> str:
@@ -162,7 +152,7 @@ def _copy_source(row: _SourceEntry, output) -> None:
 
 
 def create(source_path: str, destination_path: str, archive_format: str | None = None) -> ArchiveResult:
-    source = files.resolve(source_path)
+    source = files.resolve_tree(source_path)
     if not source.is_file() and not source.is_dir():
         raise files.FileAccessError("通常ファイルまたはディレクトリを指定してください")
     destination = files.resolve(destination_path, must_exist=False)
@@ -170,7 +160,7 @@ def create(source_path: str, destination_path: str, archive_format: str | None =
         raise FileExistsError(f"既に存在します: {destination.name}")
     if not destination.parent.is_dir():
         raise FileNotFoundError(f"保存先フォルダが存在しません: {destination.parent}")
-    if source.is_dir() and is_within(destination, source):
+    if source.is_dir() and files._same_or_within(destination, source):
         raise files.FileAccessError("圧縮ファイルを圧縮対象フォルダ内へ作成できません")
     fmt = _archive_format(destination, archive_format)
     rows, total = _source_entries(source)

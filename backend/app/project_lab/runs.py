@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ProjectRun, ProjectRunArtifact
+from app.platforms import host
 from app.project_lab import live_paths, service
 
 logger = logging.getLogger("control_deck.project_lab.runs")
@@ -99,9 +100,9 @@ def _checksum(path: Path) -> str:
 
 
 def _systemd_tools() -> tuple[str, str, str]:
-    systemd_run = shutil.which("systemd-run")
-    systemctl = shutil.which("systemctl")
-    journalctl = shutil.which("journalctl")
+    systemd_run = host.tool("systemd-run")
+    systemctl = host.tool("systemctl")
+    journalctl = host.tool("journalctl")
     if not systemd_run or not systemctl or not journalctl:
         raise ProjectRunError("systemd user managerの実行toolを利用できません")
     return systemd_run, systemctl, journalctl
@@ -158,6 +159,8 @@ def _launch(
 
     watch（ProjectWatch）があり mode が native 以外のときは、command の代わりに見張り役
     （`app.project_lab.live`）を起こし、見張り役が build → command を回す。"""
+    from app.maintenance.cli_box import protected_paths
+
     systemd_run, _, _ = _systemd_tools()
     for row in db.execute(select(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES))).scalars().all():
         refresh_run(db, row)
@@ -190,6 +193,7 @@ def _launch(
         "--property=ProtectHome=read-only", f"--property=ReadWritePaths={project}",
         f"--property=MemoryMax={memory_mb}M", "--property=TasksMax=128", "--property=CPUQuota=200%",
         "--property=UMask=0077",
+        *host.unit_hides(protected_paths(), keep=live_paths.spec_path(row.id)),
     ]
     for key, value in sorted(environment.items()):
         argv.append(f"--setenv={key}={value}")
@@ -323,7 +327,19 @@ def web_preview_ready(row: ProjectRun) -> bool:
     return False
 
 
+_finalize_locks: dict[int, threading.Lock] = {}
+
+
 def _finalize_artifacts(db: Session, row: ProjectRun) -> None:
+    """成果物を記録して確定する。画面の読み取りと見張りが同じ終わりを同時に見つけても、2 重に記録しない。"""
+    run_id = row.id
+    with _finalize_locks.setdefault(run_id, threading.Lock()):      # 大きい成果物の計算で、ほかの実行を待たせない
+        _record_artifacts(db, row)
+        db.commit()
+    _finalize_locks.pop(run_id, None)
+
+
+def _record_artifacts(db: Session, row: ProjectRun) -> None:
     if db.execute(select(ProjectRunArtifact).where(ProjectRunArtifact.run_id == row.id)).first():
         return
     try:
@@ -375,7 +391,6 @@ def refresh_run(db: Session, row: ProjectRun) -> ProjectRun:
         row.result = result or row.status.lower()
     row.finished_at = datetime.now(timezone.utc)
     _finalize_artifacts(db, row)
-    db.commit()
     live_paths.remove_spec(row.id)
     _announce_finished(row)
     return row
@@ -456,7 +471,6 @@ def cancel_run(db: Session, row: ProjectRun) -> ProjectRun:
     row.result = "canceled"
     row.finished_at = datetime.now(timezone.utc)
     _finalize_artifacts(db, row)
-    db.commit()
     live_paths.remove_spec(row.id)
     return row
 

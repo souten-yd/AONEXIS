@@ -258,8 +258,9 @@ def _cpu_fakes(monkeypatch, tmp, *, good, speak_ok=True):
     (r / irodori_native.MODEL).write_bytes(b"mdl!")
     irodori_native._marker().touch()
     assert irodori_native.ready()
-    tar = f"irodori-cpu-9.0.0-linux-x64.tar.gz"
-    plan = {"tag": "v9.0.0", "version": "9.0.0", "package": "irodori-cpu-9.0.0-linux-x64", "names": (tar, "SHA256SUMS", "SHA256SUMS.sig"),
+    package = irodori_native.package_name("9.0.0")
+    tar = f"{package}.tar.gz"
+    plan = {"tag": "v9.0.0", "version": "9.0.0", "package": package, "names": (tar, "SHA256SUMS", "SHA256SUMS.sig"),
             "assets": {tar: (10, "1" * 64), "SHA256SUMS": (5, "2" * 64), "SHA256SUMS.sig": (6, "3" * 64)},
             "newer": True, "model": {"changed": [], "missing": [], "bytes": 0, "latest": "d" * 40, "entries": {}},
             "model_changed": False, "bytes": 21}
@@ -319,7 +320,7 @@ def test_irodori_cpu_update_verifies_signature_switches_and_rolls_back(env, monk
     assert irodori_native.BINARY_HASH == "4" * 64 and irodori_native.ready()
     assert (irodori_native.root() / "irodori-cpu").is_file()                   # 前の版は残る
     _run(engine_updates.rollback_irodori_cpu())
-    assert irodori_native.VERSION == "0.1.5" and irodori_native.binary().name == "irodori-cpu" and "tts-irodori-cpu" not in pins.load()
+    assert irodori_native.VERSION == irodori_native._DEFAULTS["VERSION"] and irodori_native.binary().name == "irodori-cpu" and "tts-irodori-cpu" not in pins.load()
 
 
 def test_irodori_cpu_update_rejected_or_failing_smoke_keeps_old(env, monkeypatch):
@@ -328,12 +329,12 @@ def test_irodori_cpu_update_rejected_or_failing_smoke_keeps_old(env, monkeypatch
     _cpu_fakes(monkeypatch, env, good=False)
     with pytest.raises(evaluate.Rejected):
         _run(engine_updates.apply_irodori_cpu())
-    assert irodori_native.VERSION == "0.1.5" and pins.load() == {}
+    assert irodori_native.VERSION == irodori_native._DEFAULTS["VERSION"] and pins.load() == {}
     assert not (irodori_native.root() / "irodori-cpu-9.0.0").exists()          # 評価に落ちた版のファイルは残さない
     _cpu_fakes(monkeypatch, env, good=True, speak_ok=False)
     with pytest.raises(RuntimeError, match="元の版へ戻しました"):
         _run(engine_updates.apply_irodori_cpu())
-    assert irodori_native.VERSION == "0.1.5" and pins.load() == {} and irodori_native.ready()
+    assert irodori_native.VERSION == irodori_native._DEFAULTS["VERSION"] and pins.load() == {} and irodori_native.ready()
 
 
 def test_irodori_cpu_voice_incompatibility_is_reported_as_reason(env, monkeypatch):

@@ -43,10 +43,10 @@ POST_MERGE_DAYS = 7
 HOTSPOT_SHARE = 0.05
 UNMEASURED = "未計測"
 DEFAULT_GATE_DIR = Path.home() / ".local" / "share" / "controldeck-gate"
-DEFAULT_REPO = "souten-yd/ControlDeck"
+DEFAULT_REPO = "souten-yd/AONEXIS"
 EVENT_KINDS = ("correction", "user_edit")
 FIX_TITLE = re.compile(r"^\s*(fix|bugfix|hotfix)\b|[:：(（]\s*fix\b|修正|直す|直し|不具合|バグ|誤り", re.I)
-GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/FEATURE-MAP.md", "package-lock.json", "frontend/package-lock.json")
+GENERATED = ("docs/test-catalog.md", "docs/ROUTE-MAP.md", "docs/ROUTE-MAP-MACOS.md", "docs/FEATURE-MAP.md", "package-lock.json", "frontend/package-lock.json")
 
 
 # ------------------------------------------------------------------ 関門の記録
@@ -511,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("--repo", default=DEFAULT_REPO)
     p.add_argument("--gate-dir", default=str(DEFAULT_GATE_DIR))
-    p.add_argument("--data-dir", help="保存・訂正の記録の置き場（既定は ControlDeck の data_dir）")
+    p.add_argument("--data-dir", help="保存・訂正の記録の置き場（既定は AONEXIS の data_dir）")
     p.add_argument("--no-github", action="store_true", help="GitHub へ取りに行かない（PR の項目は未計測）")
     p.add_argument("--no-save", action="store_true", help="data_dir の weekly.json へ保存しない")
     return run_report(p.parse_args(argv))

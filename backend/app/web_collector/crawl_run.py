@@ -206,12 +206,12 @@ def _title(params: dict[str, Any]) -> str:
 jobs.register_resumable(KIND, _factory, title=_title)
 
 
-def start(root: str, *, owner: int | None, max_pages: int = 50, max_depth: int = 2, interval: float = 2.0,
+async def start(root: str, *, owner: int | None, max_pages: int = 50, max_depth: int = 2, interval: float = 2.0,
           use_sitemap: bool = True) -> dict:
-    """巡回を作って Job で始める（呼び出し側が to_thread / ensure_external_allowed を済ませる）。"""
+    """巡回を作って Job で始める（ensure_external_allowed は呼び出し側）。Job は event loop の上でしか作れない。"""
     cid = uuid.uuid4().hex
-    queue().create(cid, root, owner=owner, max_pages=max_pages, max_depth=max_depth, interval=interval,
-                   use_sitemap=use_sitemap)
+    await _to(queue().create, cid, root, owner=owner, max_pages=max_pages, max_depth=max_depth, interval=interval,
+               use_sitemap=use_sitemap)
     return {"crawl_id": cid, "job_id": launch(cid, owner)}
 
 

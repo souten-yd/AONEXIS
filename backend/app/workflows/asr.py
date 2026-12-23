@@ -6,7 +6,6 @@ whisper large-v3-turbo より約 8 倍速く（RTF 0.04 / 0.33）、明らかな
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import json
 import os
@@ -25,8 +24,9 @@ from app.audit import service as audit
 from app.config import data_dir
 from app.database import get_db
 from app.jobs import service as jobs
-from app.web_collector import egress
+from app.web_collector import download, egress
 from app.models import User
+from app.platforms import host
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/chat/asr", tags=["chat-asr"])
@@ -360,6 +360,8 @@ def status() -> dict:
         "filter_ready": filter_ready(),
         "gate": dict(gate_counts),
         "reusable": state == "ready",
+        # ffmpeg が無く OS の変換を使う機械: ブラウザの録音（WebM）を読めないので、画面が WAV にして送る
+        "wav_only": shutil.which("ffmpeg") is None and host.wav_argv(Path("a"), Path("b"), 16000) is not None,
     }
 
 
@@ -386,38 +388,20 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
     """固定の取得先から 1 ファイルを取り、サイズと SHA-256 を照合して置く。計算した SHA-256 を返す。
     sha256 が空のときは SHA-256 を照合しない（更新で上流の LFS 以外のファイルを取るとき。サイズだけ照合し、計算値を呼び出し側が記録する）。"""
     part = _inside(target.with_name(target.name + ".part"), root)
-    part.unlink(missing_ok=True)
-    digest = hashlib.sha256()
-    received = 0
-    try:
-        timeout = httpx.Timeout(30.0, read=60.0)   # 止まった接続で導入（と本番の自動更新）を待たせ続けない
-        # 取得先は Hugging Face と GitHub（とその配布の CDN）だけ。リダイレクトの各段も https・許可ホストの中だけ（egress）
-        async with egress.pinned_client((*egress.HF_HOSTS, *egress.GITHUB_DOWNLOAD), timeout=timeout,
-                                        headers={"User-Agent": "ControlDeck"}) as client:
-            async with client.stream("GET", url) as response:
-                response.raise_for_status()
-                with part.open("wb") as stream:
-                    def store(data: bytes) -> None:
-                        stream.write(data)
-                        digest.update(data)
-
-                    async for chunk in response.aiter_bytes(1024 * 1024):
-                        await asyncio.to_thread(store, chunk)
-                        received += len(chunk)
-                        on_chunk(len(chunk))
-        if received != size or (sha256 and digest.hexdigest() != sha256):
-            raise RuntimeError(f"{target.name} のサイズまたは SHA-256 が一致しません")
-        part.replace(target)
-        return digest.hexdigest()
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
+    timeout = httpx.Timeout(30.0, read=60.0)   # 止まった接続で導入（と本番の自動更新）を待たせ続けない
+    # 取得先は Hugging Face と GitHub（とその配布の CDN）だけ。リダイレクトの各段も https・許可ホストの中だけ（egress）
+    async with egress.pinned_client((*egress.HF_HOSTS, *egress.GITHUB_DOWNLOAD), timeout=timeout,
+                                    headers=download.USER_AGENT) as client:
+        return await download.pinned_download(client, url, target, part, size=size, sha256=sha256, on_chunk=on_chunk)
 
 
 async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,
-                            base: Path | None = None) -> None:
+                            base: Path | None = None, *, only_binary: bool = False, lock: str | None = None) -> None:
     """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
-    （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。"""
+    （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。
+    only_binary: ハッシュが無いときも wheel だけを入れる（sdist のビルドの台本を、入れるときに動かさない）。
+    lock: speech/venv_locks.py の名前。あれば、依存も含む全部を版とハッシュ付きで `--require-hashes --only-binary=:all: --no-deps` で入れる
+    （初回の導入。2026-12-19 点検）。packages は「準備できた」の印の値で、lock の中に含まれていなければならない。"""
     root = base or haas_root()          # base: 別の専用 venv（Haas-ja v1.5 の onnxruntime）を作るときの置き場
     marker = root / f"{venv}-ready" if base else sherpa_marker(venv)
     python = root / venv / "bin" / "python"
@@ -428,7 +412,20 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
     marker.unlink(missing_ok=True)   # 作り直しに失敗したら「準備できた」に見せない
     await _run(job, sys.executable, "-m", "venv", "--clear", str(root / venv), cwd=root, timeout=180)
     install = [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check"]
-    if hashes:
+    if lock:
+        from app.speech import venv_locks
+
+        pins = venv_locks.lock_pins(lock)
+        missing = [item for item in packages if item not in pins]
+        if missing:
+            raise RuntimeError(f"lock {lock} に無い部品があります: {missing}")
+        requirements = root / f"{venv}-requirements.txt"
+        requirements.write_text(venv_locks.lock_text(lock), encoding="utf-8")
+        try:
+            await _run(job, *install, "--only-binary=:all:", "--require-hashes", "--no-deps", "-r", str(requirements), cwd=root, timeout=900)
+        finally:
+            requirements.unlink(missing_ok=True)
+    elif hashes:
         lines = [f"{item} " + " ".join(f"--hash=sha256:{digest}" for digest in hashes[item.split("==", 1)[0]]) for item in packages]
         requirements = root / f"{venv}-requirements.txt"
         requirements.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -437,13 +434,18 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
         finally:
             requirements.unlink(missing_ok=True)
     else:
-        await _run(job, *install, *packages, cwd=root, timeout=900)
+        await _run(job, *install, *(["--only-binary=:all:"] if only_binary else []), *packages, cwd=root, timeout=900)
     marker.write_text(wanted + "\n", encoding="utf-8")
 
 
 async def ensure_sherpa(job: jobs.Job) -> None:
     """sherpa-onnx の専用 venv（Haas・Parakeet・入力フィルターで共用）。"""
-    await build_sherpa_venv(job, HAAS_VENV, HAAS_PACKAGES)
+    from app.speech import venv_locks
+
+    # 既定の版のときは lock（全部の部品をハッシュで照合）。更新で採った版（asr-sherpa の上書き）は、更新のときに上流の表のハッシュで
+    # 入れ済み。作り直しで lock に無い版になったときだけ、ハッシュ無し（wheel だけ）へ落ちる（ISSUES.md に残課題）
+    lock = "sherpa" if set(HAAS_PACKAGES) <= set(venv_locks.lock_pins("sherpa")) else None
+    await build_sherpa_venv(job, HAAS_VENV, HAAS_PACKAGES, only_binary=lock is None, lock=lock)
 
 
 async def _fetch_files(job: jobs.Job, label: str, base: str, files: dict, target_dir: Path, root: Path) -> None:
@@ -880,18 +882,18 @@ async def transcribe_local(audio: UploadFile):
         if received == 0:
             raise HTTPException(status_code=422, detail="音声データが空です")
         ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
+        own = None if ffmpeg else host.wav_argv(source, wav, 16000)
+        if not ffmpeg and not own:
             raise HTTPException(status_code=503, detail="音声変換に必要なffmpegがありません")
         from app.speech import settings
 
         flt = settings.input_filter()
         # 低い音（うなり・空調）のカット。入力フィルターの詳細で選んだときだけ
         shaping = ["-af", "highpass=f=80"] if flt["enabled"] and flt["highpass"] else []
-        code, diagnostics = await _exec_capture(
+        argv = own or [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(source), *shaping, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav),
-            cwd=request_dir, timeout=45,
-        )
+            "-i", str(source), *shaping, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)]       # own は低い音のカットをしない
+        code, diagnostics = await _exec_capture(*argv, cwd=request_dir, timeout=45)
         if code != 0 or not wav.is_file():
             logger.warning("ASR audio conversion failed: %s", diagnostics)
             raise HTTPException(status_code=422, detail="音声を変換できませんでした")

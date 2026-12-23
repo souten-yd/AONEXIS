@@ -29,6 +29,7 @@ import httpx
 
 from app.config import data_dir
 from app.jsonfile import write_json
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.models.runpod")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -47,7 +48,7 @@ DEFAULT_IDLE_STOP_MIN = 15
 DEFAULT_COLD_WAIT_S = 300
 DEFAULT_MAX_PODS = 1
 DEFAULT_DELETE_STOPPED_H = 24
-CREATED_PREFIX = "cd-"           # ControlDeck が作った物の印（名前の先頭）。削除・自動停止はこの印と記録のある物だけ
+CREATED_PREFIX = "cd-"           # AONEXIS が作った物の印（名前の先頭）。削除・自動停止はこの印と記録のある物だけ
 GUARD_INTERVAL_S = 60.0
 SYNC_INTERVAL_S = 300.0
 SPEND_STALE_S = 180.0
@@ -96,15 +97,7 @@ def _num(value: Any, low: float, high: float, default: float | None) -> float | 
 
 
 def api_key() -> str:
-    from app.security.crypto import decrypt_text
-
-    token = str(_load().get("key") or "")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし
-        return ""
+    return keystore.unseal(_load().get("key"))       # 復号できなければ鍵なし
 
 
 def settings() -> dict:
@@ -285,7 +278,7 @@ def is_runpod_node(node: dict) -> bool:
 def pod_proxy_url(pod_id: str, port: int = POD_SERVE_PORT) -> str:
     """Pod の中継の URL（https://{podId}-{port}.proxy.runpod.net/v1）。ControlDeck が作った Pod の id だけ。"""
     if not _ENDPOINT_ID_RE.match(str(pod_id or "")) or not is_created_pod(pod_id):
-        raise ValueError("RunPod の宛先が正しくありません（ControlDeck が作った Pod の id ではありません）")
+        raise ValueError("RunPod の宛先が正しくありません（AONEXIS が作った Pod の id ではありません）")
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError("RunPod の宛先が正しくありません（ポートが範囲外です）")
     return f"https://{pod_id}-{port}.proxy.runpod.net/v1"
@@ -327,16 +320,8 @@ def set_pod_key(pod_id: str, key: str) -> None:
 
 
 def pod_key(pod_id: str) -> str:
-    from app.security.crypto import decrypt_text
-
     keys = _load().get("pod_keys")
-    token = str(keys.get(pod_id) or "") if isinstance(keys, dict) else ""
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（鍵なしでは送らない）
-        return ""
+    return keystore.unseal(keys.get(pod_id)) if isinstance(keys, dict) else ""       # 復号できなければ鍵なし（鍵なしでは送らない）
 
 
 def forget_pod_key(pod_id: str) -> None:

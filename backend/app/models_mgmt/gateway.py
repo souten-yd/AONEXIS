@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard, llm_trace
+from app.models_mgmt import content_guard, llm_trace, weights
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -118,8 +118,58 @@ def base_url() -> str:
     return f"http://127.0.0.1:{int(get_config().server.port)}{API_PATH}"
 
 
+# 撤去したランタイム（Ollama）の既定の宛先。古いワークフロー・会話の設定・保存済みの画面の値に残っていても、
+# ControlDeck 内部の生成ではゲートウェイ（Models で選んだランタイム）へ読み替える。
+RETIRED_LOCAL_PORTS = frozenset({11434})
+
+
+def is_retired_runtime_url(url: str) -> bool:
+    """撤去したランタイムの loopback の宛先（既定は 127.0.0.1:11434）か。"""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url or ""))
+        port = parts.port
+    except ValueError:
+        return False
+    return (parts.hostname or "").lower() in ("127.0.0.1", "localhost", "::1") and port in RETIRED_LOCAL_PORTS
+
+
+def default_llm_url() -> str:
+    """設定が無いときの LLM の宛先。ゲートウェイ（Models で選んだランタイムへ解決される）。"""
+    return base_url()
+
+
 def is_gateway_url(url: str) -> bool:
     return API_PATH in str(url or "")
+
+
+def is_own_gateway(url: str) -> bool:
+    """この AONEXIS 自身のゲートウェイ（ミラーでは上流の中継）か。発行済みの鍵を付けてよい宛先。"""
+    from ipaddress import ip_address
+    from urllib.parse import urlsplit
+
+    from app.config import get_config
+
+    base = str(url or "").rstrip("/")
+    if base and base == upstream_base():
+        return True
+    try:
+        parts = urlsplit(base)
+        name = parts.hostname or ""
+        return (parts.scheme == "http" and "@" not in parts.netloc and parts.port == int(get_config().server.port)
+                and parts.path.startswith(API_PATH) and (name == "localhost" or _is_own_address(ip_address(name))))
+    except ValueError:
+        return False
+
+
+def _is_own_address(address) -> bool:
+    """この機械に割り当てられた住所か（LAN・tailnet の自分の住所で書いた宛先も、通信は機械の外へ出ない）。"""
+    if address.is_loopback or address.is_unspecified:
+        return True
+    import psutil
+
+    return any(item.address.partition("%")[0] == str(address) for items in psutil.net_if_addrs().values() for item in items)
 
 
 def upstream_base() -> str:
@@ -217,6 +267,8 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
             i for i in instances
             if str(i.get("role", "llm")) == "llm"
             and (i.get("runtime") != "strata" or i.get("activated"))
+            # 重みのファイルが無い登録は auto の候補にしない（載せようとして失敗し通知が出ていた）
+            and weights.usable(i)
             # Maya-S is only woken when it is the selected runtime.
             and (i.get("runtime") != "maya-s" or i.get("loaded") or selected == "maya-s")
         ]
@@ -231,6 +283,10 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
                  or (llms[0] if llms else None))
     if match is None:
         raise HTTPException(status_code=404, detail="転送先のモデルが登録されていません")
+    if not weights.usable(match):
+        # 名指しされたモデルの重みが無い。載せようとせず、理由の分かる 4xx を返す（503 や通知の連発にしない）
+        announce_weights_missing(str(match.get("alias") or model), match)
+        raise HTTPException(status_code=409, detail=f"モデル {match.get('alias')}: {match.get('weights_reason')}")
     if not int(match.get("port") or 0):
         raise HTTPException(status_code=503, detail="転送先ポートが解決できません")
     return match
@@ -240,6 +296,28 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
     """モデル名(alias)から転送先の (alias, port) を返す。"""
     match = resolve_instance(model)
     return str(match["alias"]), int(match["port"])
+
+
+def settle_auto(model: str) -> str:
+    """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
+
+    既定のランタイムが Splash なら、動いている Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    if model and model != AUTO_MODEL:
+        return model
+    if _selected_runtime() == "splash":
+        from app.models_mgmt import nodes as inference_nodes, splash
+
+        item = splash.model()
+        if item is not None and item["alias"] in inference_nodes.hand_models():
+            return item["alias"]
+    try:
+        resolve_instance(model)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            from app.models_mgmt import nodes as inference_nodes
+
+            return next(iter(inference_nodes.hand_models()), model)
+    return model
 
 
 def _local_has(model: str) -> bool:
@@ -255,6 +333,8 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     直接叩く。往復のホップを増やさずに、受け入れ制御・thinking・キャンセルといった
     provider側の既存処理をそのまま効かせるため。
     """
+    if is_retired_runtime_url(base):
+        base = base_url()   # 撤去した Ollama の宛先は、ゲートウェイ（既定のランタイム）へ読み替える
     if not is_gateway_url(base):
         return base, model
     upstream = upstream_base()
@@ -268,7 +348,14 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
         return base, model
     from app.models_mgmt import nodes as inference_nodes
 
-    if model and inference_nodes.has_remote_alias(model) and not _local_has(model):
+    from app.models_mgmt import node_only
+
+    model = settle_auto(model)
+    from app.models_mgmt import usage_placement
+
+    if usage_placement.has_active() and usage_placement.wants_nodes(usage_placement.current_usage()):
+        return base, model      # 用途の割り当てが機械（ノード）を先に・だけにする: ゲートウェイ（node_router）の振り分けに任せる
+    if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
     instance = resolve_instance(model)
@@ -342,11 +429,12 @@ def internal_api_key(base: str, api_key: str | None = None) -> str:
 
     ローカルのモデルは解決の段階で各ランタイムへ直結するので鍵が要らないが、外部の
     フロンティアモデル（cloud:）はゲートウェイを通る。鍵が無いと 401 になるため、
-    ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。
+    ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。宛先は Workflow などで利用者が書けるので、
+    鍵を付けるのは自分のゲートウェイだけ（道の形が同じだけの、よその機械へは送らない）。
     """
     if api_key:
         return api_key
-    return (get_api_key(create=True) or "sk-no-key") if is_gateway_url(base) else "sk-no-key"
+    return (get_api_key(create=True) or "sk-no-key") if is_own_gateway(base) else "sk-no-key"
 
 
 def client_headers(base: str, caller: str) -> dict[str, str]:
@@ -356,7 +444,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     （api）として扱われ、AI アシスタントの許可が効かない。ゲートウェイ以外の接続先
     （利用者が指定した外部の OpenAI 互換 endpoint など）へは付けない。
     """
-    return {CLIENT_HEADER: caller} if is_gateway_url(base) else {}
+    if not is_gateway_url(base):
+        return {}
+    from app.models_mgmt import usage_placement
+
+    return {CLIENT_HEADER: caller, **usage_placement.header_for_current()}
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -378,6 +470,24 @@ async def _admit(alias: str, port: int, payload: dict[str, Any]) -> dict:
     return await local_llm.await_capacity(
         alias, port, needed, timeout_seconds=CAPACITY_TIMEOUT_SECONDS
     )
+
+
+def _route_ablate(payload: dict[str, Any], instance: dict) -> None:
+    """拒否の除去（`ablate`）は Maya にだけ通す。ほかのランタイムへは送らず落とす。
+    Maya では、対応するモデルなら要求の指定（無ければモデルの既定）を明示して載せる。対応しないモデルで入を求められたら 400。"""
+    if "ablate" not in payload and instance.get("runtime") != "maya-s":
+        return
+    requested = payload.pop("ablate", None)
+    if instance.get("runtime") != "maya-s":
+        return
+    from app.models_mgmt import maya_s
+
+    try:
+        flag = maya_s.ablate_for_request(instance, requested)
+    except maya_s.MayaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if flag is not None:
+        payload["ablate"] = flag
 
 
 async def _fit_maya_output(payload: dict[str, Any], port: int) -> None:
@@ -630,9 +740,24 @@ class SwapLoadError(RuntimeError):
     pass
 
 
+def announce_weights_missing(alias: str, item: dict | None = None) -> None:
+    """重みのファイルが無いことを管理者へ 1 回だけ知らせる（同じモデルは 24 時間に 1 回。要求のたびには出さない）。"""
+    from app.alerts.events import notify_event
+
+    reason = str((item or {}).get("weights_reason") or weights.MISSING_MESSAGE)
+    notify_event("model_error", title="モデルの重みのファイルがありません", body=f"{alias}: {reason}",
+                 url="/models", tag=f"model-weights-missing-{alias}", permission="settings.manage", cooldown=86400)
+
+
 def _announce_load_failed(alias: str) -> None:
     """モデルを起動できなかったことを管理者へ知らせる（同じモデルは 10 分に 1 回）。"""
     from app.alerts.events import notify_event
+    from app.models_mgmt import local_llm
+
+    item = local_llm.find(alias)
+    if item is not None and not weights.usable(item):
+        announce_weights_missing(alias, item)     # 重みが無いのは「起動の失敗」ではない
+        return
 
     notify_event("model_error", title="モデルを起動できませんでした", body=f"{alias} の読み込みに失敗しました",
                  url="/models", tag=f"model-error-{alias}", permission="settings.manage", cooldown=600)
@@ -679,9 +804,11 @@ async def gateway_models(request: Request):
     from app.models_mgmt import local_llm
 
     llms = await asyncio.to_thread(local_llm.llm_instances)
+    from app.models_mgmt import nodes
+
     # autoを先頭に置く。クライアントが特定モデルを名指ししない限り、Models で選んだランタイムのモデルへ流れる。
     data = [{"id": AUTO_MODEL, "object": "model", "owned_by": "control-deck",
-             "runtime": "auto"}] if llms else []
+             "runtime": "auto"}] if llms or await asyncio.to_thread(nodes.hand_models) else []
     # vision（画像を読めるか。Models の「画像」と同じ判定）と loaded は互換性を壊さない追加項目。
     # 画面の見た目の関門（maintenance/visual_review.py）が、画像を読めるローカルのモデルを選ぶのに使う。
     data += [{"id": str(i["alias"]), "object": "model", "owned_by": "control-deck",
@@ -816,7 +943,7 @@ async def _cloud_chat(request: Request, payload: dict):
             await upstream.aclose()
             await client.aclose()
             await asyncio.to_thread(cloud.record_usage, target, caller, None, status_code=upstream.status_code,
-                                    timer=timer)
+                                    timer=timer, headers=upstream.headers)
             raise HTTPException(status_code=502 if upstream.status_code >= 500 else upstream.status_code,
                                 detail=f"外部のプロバイダがエラーを返しました（HTTP {upstream.status_code}）")
 
@@ -831,7 +958,8 @@ async def _cloud_chat(request: Request, payload: dict):
             finally:
                 await upstream.aclose()
                 await client.aclose()
-                await asyncio.to_thread(cloud.record_usage, target, caller, usage, status_code=200, timer=timer)
+                await asyncio.to_thread(cloud.record_usage, target, caller, usage, status_code=200, timer=timer,
+                                        headers=upstream.headers)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と、relay の finally は走らない。
@@ -860,7 +988,7 @@ async def _cloud_chat(request: Request, payload: dict):
         data = {}
     await asyncio.to_thread(cloud.record_usage, target, caller,
                             data.get("usage") if isinstance(data, dict) else None, status_code=response.status_code,
-                            timer=timer)
+                            timer=timer, headers=response.headers)
     if response.status_code >= 400:
         raise HTTPException(status_code=502 if response.status_code >= 500 else response.status_code,
                             detail=f"外部のプロバイダがエラーを返しました（HTTP {response.status_code}）")
@@ -1039,7 +1167,12 @@ async def _gateway_chat(request: Request):
         if chain is not None:
             chain.done = True        # 外部への転送は鎖の記録の対象外（クラウドの使用は cloud-usage.jsonl）
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
+        payload.pop("ablate", None)          # 拒否の除去は手元の Maya だけ（クラウドへは送らない）
         return await _cloud_chat(request, payload)
+    asked = str(payload.get("model") or "")
+    settled = await asyncio.to_thread(settle_auto, asked)
+    if settled != asked:
+        payload["model"] = settled
     # 推論ノード（登録した別の機械）へ振る（models_mgmt/node_router.py）。先頭の候補がこの機械なら従来の経路へ進む。
     # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
     from app.models_mgmt import node_router
@@ -1055,15 +1188,10 @@ async def _gateway_chat(request: Request):
         # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
         await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     intent = node_router.intent_of(request)
-    try:
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
-    except HTTPException:
-        # 持っているのが asleep（応答なし・起こせる）ノードだけのとき、auto_wake が入なら Wake-on-LAN で起こして待ってから振り直す。
-        # 他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、ここへ来ない
-        asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
-        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep, confidential=confidential):
-            raise
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
+    from app.models_mgmt import usage_placement
+
+    usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
+    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage)
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)
@@ -1089,6 +1217,7 @@ async def _gateway_chat(request: Request):
         with llm_trace.stage("admit"):
             await _admit(alias, port, payload)
             payload["model"] = "strata" if instance.get("runtime") == "strata" else alias
+            _route_ablate(payload, instance)
             if instance.get("runtime") == "maya-s":
                 await _fit_maya_output(payload, port)
             elif instance.get("runtime") == "sly-radiance":

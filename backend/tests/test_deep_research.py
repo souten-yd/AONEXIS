@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+import pytest
+
 
 def run(coro):
     return asyncio.run(coro)
@@ -33,7 +35,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
         if schema_name == "deep_research_assessment":
             assessments += 1
             return json.dumps({
-                "sufficient": assessments >= 2, "coverage_score": 45 if assessments == 1 else 88,
+                "answers": [{"question": n, "status": "covered", "refs": [1, 2, 3, 4]} for n in range(1, 2 if assessments == 1 else 5)],
                 "gaps": ["追加実装"] if assessments == 1 else [], "contradictions": [],
                 "next_queries": ["topic implementation details"] if assessments == 1 else [],
             })
@@ -72,7 +74,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
     ))
     assert result["research"]["rounds"] == 2
     assert result["research"]["sources_discovered"] >= 20
-    assert result["research"]["coverage"]["coverage_score"] == 88
+    assert result["research"]["coverage"]["coverage_score"] == 100
     assert {"patent", "market"}.issubset(set(specialized_calls))
     assert ("coverage", 1) in progress and ("coverage", 2) in progress
     assert result["research"]["citation_metrics"]["invalid_citations"] == []
@@ -177,55 +179,22 @@ def test_github_adapter_reads_tree_key_files_and_static_index(monkeypatch):
     assert "run(value)" in static["snippet"] and "LIMIT" in static["snippet"]
 
 
-def test_deep_context_profile_applies_ollama_request_num_ctx(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
+def test_deep_context_profile_ignores_removed_ollama(monkeypatch):
+    """目的: 撤去した Ollama の宛先（127.0.0.1:11434）や、古い状態（runtime=ollama）が残っていても、Deep Research が落ちず何も変えないこと。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。古い設定・実行途中の状態が残っていても、管理外の宛先として素通しにする。"""
+    from app.models_mgmt import llama, runtime_policy
 
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config", lambda model: {
-        "num_ctx": 32768, "deep_research_num_ctx": 262144,
-    })
-
-    async def running(): return [{"name": "m"}]
-    monkeypatch.setattr(ollama, "running_models", running)
+    monkeypatch.setattr(llama, "instance_for_port", lambda port: None)
     result = run(runtime_policy.prepare_deep_research_context("http://127.0.0.1:11434/v1", "m"))
-    assert result["applied"] is True
-    assert result["request_context_tokens"] == 262144
-    assert result["previous_tokens"] == 32768 and result["changed"] is True
-
-
-def test_deep_context_profile_unset_uses_model_normal_context(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
-
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
-    monkeypatch.setattr(ollama, "get_model_config", lambda model: {"num_ctx": 65536})
-    result = run(runtime_policy.prepare_deep_research_context("http://127.0.0.1:11434/v1", "m"))
-    assert result["applied"] is True and result["changed"] is False
-    assert result["request_context_tokens"] == 65536
-    assert "通常CTX" in result["reason"]
-
-
-def test_deep_context_profile_restores_ollama_normal_options(monkeypatch):
-    from app.models_mgmt import ollama, runtime_policy
-
-    calls = []
-    monkeypatch.setattr(ollama, "effective_options", lambda model: {"num_ctx": 32768})
-
-    async def unload(model): calls.append(("unload", model))
-    async def load(model, options=None): calls.append(("load", model, options))
-    monkeypatch.setattr(ollama, "unload", unload)
-    monkeypatch.setattr(ollama, "load", load)
-    restored = run(runtime_policy.restore_deep_research_context({
-        "changed": True, "runtime": "ollama", "model": "m", "was_loaded": True,
-    }))
-    assert restored["restored"] is True
-    assert calls == [("unload", "m"), ("load", "m", {"num_ctx": 32768})]
+    assert result["applied"] is False and result["changed"] is False
+    restored = run(runtime_policy.restore_deep_research_context({"changed": True, "runtime": "ollama", "model": "m"}))
+    assert restored["restored"] is False
 
 
 def test_deep_context_profile_resizes_managed_llamacpp(monkeypatch):
-    from app.models_mgmt import llama, ollama, runtime_policy
+    from app.models_mgmt import llama, runtime_policy
 
     changes: list[int] = []
-    monkeypatch.setattr(ollama, "base_url", lambda: "http://127.0.0.1:11434")
     monkeypatch.setattr(llama, "list_instances", lambda: [{
         "alias": "m", "port": 8080, "ctx_size": 32768,
         "deep_research_ctx_size": 262144, "loaded": True,
@@ -261,7 +230,7 @@ def test_requested_local_sources_skip_web_search():
         if name == "deep_research_assessment":
             assessments += 1
             return json.dumps({
-                "sufficient": assessments >= 2, "coverage_score": 90,
+                "answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 2 if assessments < 2 else 5)],
                 "gaps": [], "contradictions": [],
                 "next_queries": ["local integration", "local risks"],
             })
@@ -480,7 +449,7 @@ def test_search_budget_preserves_followup_and_reports_actual_collection():
 
         async def complete(messages, *, max_tokens, response_format=None):
             if (response_format or {}).get("name") == "deep_research_assessment":
-                return json.dumps({"sufficient": False, "coverage_score": 50, "gaps": ["more"],
+                return json.dumps({"answers": [], "gaps": ["more"],
                                    "contradictions": [], "next_queries": queries(len(calls))})
             return "根拠の説明です。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
 
@@ -541,7 +510,7 @@ def test_synthesis_progress_does_not_count_truncated_drafts_as_complete():
 
 
 def test_synthesis_progress_requires_body_and_standalone_final_marker_without_changing_report():
-    from app.workflows.deep_research import DeepAssessment, DeepPlan, SECTION_COMPLETE, _synthesize
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, SECTION_COMPLETE, _has_body, _synthesize
 
     for output, progress_count in [
         (SECTION_COMPLETE, 0),
@@ -555,12 +524,18 @@ def test_synthesis_progress_requires_body_and_standalone_final_marker_without_ch
             return output
 
         observed = []
-        report, legacy = run(_synthesize(
+        write = _synthesize(
             "synthetic completion", DeepPlan(objective="test", sub_questions=["a", "b"], search_queries=["q", "q2"]),
             [{"title": "Public frozen source", "url": "https://example.test", "source": "web", "snippet": "synthetic evidence"}],
             DeepAssessment(), [], complete, edit_pass=False, max_report_tokens=3072,
             section_progress=lambda n, d: observed.append((n, d)),
-        ))
+        )
+        if not _has_body(output):      # 完結の印だけで本文が無い章は「書けなかった章」（2026-12-23）。全部がそうなら調査は失敗
+            with pytest.raises(RuntimeError):
+                run(write)
+            assert observed == [(0, 6)]
+            continue
+        report, legacy = run(write)
         assert observed == [(n, 6) for n in range(progress_count + 1)], output
         assert legacy["completed_sections"] == 6  # Legacy synthesis and its report are intentionally unchanged.
         assert SECTION_COMPLETE not in report or legacy["revised"]

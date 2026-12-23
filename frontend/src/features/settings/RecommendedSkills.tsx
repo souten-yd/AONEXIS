@@ -121,7 +121,7 @@ export function RecommendedSkills() {
         </div>
       </div>
       <p className="mb-3 text-xs text-zinc-400">
-        OpenCode に読ませる制作手順。有効にしたものだけが、Control Deck から開いた
+        OpenCode に読ませる制作手順。有効にしたものだけが、AONEXIS から開いた
         セッションで使われます。反映には OpenCode の起動し直しが要ります。
         外から足したものは、検査して許可するまで使われません。
         箱の Claude・Codex・OpenCode へは、許可した範囲の担い手にだけ渡ります。
@@ -328,7 +328,7 @@ export function RecommendedSkills() {
       {removing && (
         <ConfirmDialog
           title="スキルを削除しますか？"
-          message="Control Deckが導入した手順書だけを削除します。使わなくなっただけなら、無効化すればファイルは残ります。"
+          message="AONEXISが導入した手順書だけを削除します。使わなくなっただけなら、無効化すればファイルは残ります。"
           confirmLabel="削除する"
           onConfirm={() => {
             const target = removing;

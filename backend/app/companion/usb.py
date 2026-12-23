@@ -181,6 +181,11 @@ def _open_by_others(dev: str) -> bool:
     return False
 
 
+def supported() -> bool:
+    """USB の機器を探せる機械か（探すのも書き込むのも Linux の /sys と /dev/ttyACM の形だけ）。"""
+    return Path("/sys/class/tty").exists()
+
+
 def list_ports() -> list[Port]:
     ports = []
     for tty in sorted(os.listdir("/sys/class/tty")) if Path("/sys/class/tty").exists() else []:
@@ -321,7 +326,7 @@ def provision(port: str, name: str | None, key: str, taken: list[str] | None = N
     name が空（None）なら機種から自動で決める（taken は使える機器の名前。決めた名前は返事の name）。"""
     ssid, password, url = _wifi_secret()
     if not ssid or not url:
-        raise HTTPException(status_code=409, detail="先に家の Wi-Fi と ControlDeck の住所を保存してください")
+        raise HTTPException(status_code=409, detail="先に家の Wi-Fi と AONEXIS の住所を保存してください")
     found = {p.path: p for p in list_ports()}
     if port not in found:
         raise HTTPException(status_code=404, detail="その USB の機器が見つかりません")
@@ -374,12 +379,12 @@ _AUTH_WPA3_ONLY = 6   # wifi_auth_mode_t の WPA3_PSK（WPA2 との混在は 7�
 
 def _explain(test: dict) -> str:
     if test.get("ok"):
-        return f"Wi-Fi と ControlDeck につながりました（アプリ {test.get('apps', 0)} 件）"
+        return f"Wi-Fi と AONEXIS につながりました（アプリ {test.get('apps', 0)} 件）"
     stage = test.get("stage")
     if stage == "wifi":
         return _explain_wifi(test)
     if stage == "controldeck":
-        return f"Wi-Fi にはつながりましたが、ControlDeck に届きません: {test.get('error', '')}（住所を確かめてください）"
+        return f"Wi-Fi にはつながりましたが、AONEXIS に届きません: {test.get('error', '')}（住所を確かめてください）"
     return "機器から結果が返りませんでした"
 
 

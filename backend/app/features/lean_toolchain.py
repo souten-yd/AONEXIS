@@ -104,16 +104,12 @@ def _fetch(url: str, destination: Path, max_bytes: int) -> None:
     if parts.scheme != "https" or parts.hostname != "github.com":
         raise LeanToolchainError("取得先が目録の外です")
     ensure_external_allowed("Lean 4 の取得")
-    from app.web_collector import egress
+    from app.web_collector import download
 
-    total = 0
-    with egress.pinned_stream_sync(url, hosts=CATALOG["hosts"], headers={"User-Agent": "ControlDeck"},
-                                   timeout=120) as response, destination.open("xb") as stream:
-        for chunk in response.iter_bytes(1024 * 1024):
-            total += len(chunk)
-            if total > max_bytes:
-                raise LeanToolchainError("取得したファイルが大きすぎます")
-            stream.write(chunk)
+    try:
+        download.pinned_download_sync(url, destination, hosts=CATALOG["hosts"], limit=max_bytes, timeout=120)
+    except download.TooLarge as exc:
+        raise LeanToolchainError("取得したファイルが大きすぎます") from exc
 
 
 def verify_sha256(path: Path, expected: str) -> None:

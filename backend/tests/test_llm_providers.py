@@ -1,5 +1,5 @@
 """目的: LLM の provider の共通 API とライフサイクル（ロード・切替・同時ロード上限）が、管理下の接続先を隠して矛盾なく動くこと。
-評価: 共通の経路と正規化（llama・Ollama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。
+評価: 共通の経路と正規化（llama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。
 対象: feature:models, file:backend/app/models_mgmt/providers.py
 """
 import asyncio
@@ -39,7 +39,7 @@ def test_provider_catalog_normalizes_available_and_managed_unavailable(monkeypat
             {"id": "test", "provider": "openai-compatible", "name": "Test",
              "base_url": f"http://127.0.0.1:{server.server_port}/v1", "managed": False,
              "installed": None, "experimental": False},
-            {"id": "ollama", "provider": "ollama", "name": "Ollama",
+            {"id": "llama.cpp", "provider": "llama.cpp", "name": "llama.cpp",
              "base_url": "http://127.0.0.1:1/v1", "managed": True,
              "installed": None, "experimental": False},
         ]
@@ -49,7 +49,7 @@ def test_provider_catalog_normalizes_available_and_managed_unavailable(monkeypat
         result = asyncio.run(providers.list_providers())
     finally:
         server.shutdown()
-    assert result[0]["id"] == "ollama" and result[0]["available"] is False
+    assert result[0]["id"] == "llama.cpp" and result[0]["available"] is False
     test = next(item for item in result if item["id"] == "test")
     assert test["available"] is True and test["models"] == ["model-a", "model-b"]
 
@@ -57,8 +57,10 @@ def test_provider_catalog_normalizes_available_and_managed_unavailable(monkeypat
 def test_detected_provider_ids_include_endpoint_but_managed_ids_are_stable():
     from app.models_mgmt.providers import _provider_id
 
-    assert _provider_id("ollama", "http://host-a:11434/v1", managed=True) == "ollama"
-    assert _provider_id("ollama", "http://127.0.0.1:11434/v1", managed=False) == "ollama-127.0.0.1-11434"
+    assert _provider_id("llama.cpp", "http://host-a:8080/v1", managed=True) == "llama.cpp"
+    assert _provider_id("openai-compatible", "http://127.0.0.1:8000/v1", managed=False) == "openai-compatible-127.0.0.1-8000"
+    # 撤去した Ollama は管理下の安定した ID を持たない（同じ名前の外部の宛先として扱われる）
+    assert _provider_id("ollama", "http://host-a:11434/v1", managed=True) == "ollama-host-a-11434"
 
 
 def test_provider_api_and_workflow_compatibility(admin_client, monkeypatch):
@@ -75,58 +77,26 @@ def test_provider_api_and_workflow_compatibility(admin_client, monkeypatch):
         return expected
 
     monkeypatch.setattr(providers, "list_providers", fake_list)
-    assert admin_client.get("/api/v1/models/providers").json() == expected
     workflow = admin_client.get("/api/v1/workflows/llm-endpoints")
     assert workflow.status_code == 200
     assert workflow.json()[0]["base_url"] == "http://127.0.0.1:8080/v1"
     assert workflow.json()[0]["models"] == ["local"]
 
 
-def test_ollama_adapter_normalizes_models_and_lifecycle(monkeypatch):
-    import asyncio
+def test_removed_ollama_provider_is_not_found(monkeypatch):
+    """目的: 撤去した Ollama の provider（id=ollama）を、画面や古いクライアントが操作しても落ちずに「見つからない」で返ること。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。カタログに無い id は ProviderNotFound になり、API は 404 を返す。"""
     from app.models_mgmt import provider_adapters
 
-    provider = {
-        "id": "ollama", "provider": "ollama", "name": "Ollama", "managed": True,
-        "available": True, "models": ["qwen"],
-        "capabilities": ["list", "load", "unload", "delete", "pull", "configure"],
-    }
-
     async def catalog(**kwargs):
-        return [provider]
+        return [{"id": "llama.cpp", "provider": "llama.cpp", "name": "llama.cpp", "managed": True,
+                 "available": True, "models": [], "capabilities": ["list", "load"]}]
 
-    async def models():
-        return [{"name": "qwen", "size": 123, "modified_at": "now", "loaded": True,
-                 "family": "qwen", "parameter_size": "7B", "quantization": "Q4", "vram": 45}]
-
-    async def no_running_models():
-        return []
-
-    calls = []
     monkeypatch.setattr(provider_adapters.providers, "list_providers", catalog)
-    monkeypatch.setattr(provider_adapters.ollama, "list_models", models)
-    monkeypatch.setattr(provider_adapters.ollama, "running_models", no_running_models)
-    monkeypatch.setattr(provider_adapters.ollama, "load", lambda *args: _async_result(calls, ("load", args), {"loaded": True}))
-    monkeypatch.setattr(provider_adapters.ollama, "unload", lambda *args: _async_result(calls, ("unload", args), {"loaded": False}))
-    monkeypatch.setattr(provider_adapters.ollama, "delete", lambda *args: _async_result(calls, ("delete", args), None))
-    monkeypatch.setattr(provider_adapters.ollama, "get_model_config", lambda model: {"num_ctx": 8192})
-    monkeypatch.setattr(provider_adapters.ollama, "set_model_config", lambda model, patch: {**patch})
-
-    listed = asyncio.run(provider_adapters.list_models("ollama"))
-    assert listed[0]["id"] == "qwen" and listed[0]["size_bytes"] == 123 and listed[0]["loaded"] is True
-    assert asyncio.run(provider_adapters.load_model("ollama", "qwen", "1h"))["loaded"] is True
-    assert asyncio.run(provider_adapters.unload_model("ollama", "qwen"))["loaded"] is False
-    asyncio.run(provider_adapters.delete_model("ollama", "qwen"))
-    assert asyncio.run(provider_adapters.get_model_config("ollama", "qwen")) == {"num_ctx": 8192}
-    assert asyncio.run(provider_adapters.configure_model("ollama", "qwen", {"temperature": 0.2})) == {
-        "temperature": 0.2,
-    }
-    import pytest
-    with pytest.raises(provider_adapters.InvalidConfiguration):
-        asyncio.run(provider_adapters.configure_model("ollama", "qwen", {"num_ctx": "large"}))
-    with pytest.raises(provider_adapters.ProviderNotFound):
-        asyncio.run(provider_adapters.get_model_config("ollama", "missing"))
-    assert [call[0] for call in calls] == ["load", "unload", "delete"]
+    for operation in (provider_adapters.list_models("ollama"), provider_adapters.load_model("ollama", "qwen"),
+                      provider_adapters.unload_model("ollama", "qwen")):
+        with pytest.raises(provider_adapters.ProviderNotFound):
+            asyncio.run(operation)
 
 
 def test_llama_adapter_lists_and_controls_each_catalog_instance(monkeypatch, tmp_path):
@@ -155,18 +125,13 @@ def test_llama_adapter_lists_and_controls_each_catalog_instance(monkeypatch, tmp
     async def health(alias=None):
         return {"ok": alias == "a"}
 
-    async def no_running_models():
-        return []
-
     monkeypatch.setattr(provider_adapters.providers, "list_providers", catalog)
-    monkeypatch.setattr(provider_adapters.ollama, "running_models", no_running_models)
     monkeypatch.setattr(provider_adapters.llama, "get_config", lambda: {"backend": "rocm"})
     monkeypatch.setattr(provider_adapters.llama, "list_instances", lambda: instances)
     monkeypatch.setattr(provider_adapters.llama, "get_instance", lambda alias: next(item for item in instances if item["alias"] == alias))
     monkeypatch.setattr(provider_adapters.llama, "health", health)
     monkeypatch.setattr(provider_adapters.llama, "start_instance", lambda alias: (calls.append(("start", alias)) or (True, "")))
     monkeypatch.setattr(provider_adapters.llama, "stop_instance", lambda alias: (calls.append(("stop", alias)) or (True, "")))
-    monkeypatch.setattr(provider_adapters.llama, "delete_instance", lambda alias: calls.append(("delete", alias)))
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: {})
 
     listed = asyncio.run(provider_adapters.list_models("llama.cpp"))
@@ -175,8 +140,7 @@ def test_llama_adapter_lists_and_controls_each_catalog_instance(monkeypatch, tmp
     assert listed[1]["details"]["port"] == 8101 and listed[1]["details"]["vision_enabled"] is False
     asyncio.run(provider_adapters.load_model("llama.cpp", "b"))
     asyncio.run(provider_adapters.unload_model("llama.cpp", "a"))
-    asyncio.run(provider_adapters.delete_model("llama.cpp", "b"))
-    assert calls == [("start", "b"), ("stop", "a"), ("delete", "b")]
+    assert calls == [("start", "b"), ("stop", "a")]
 
 
 async def _async_result(calls, call, result):
@@ -201,30 +165,7 @@ def test_external_provider_rejects_mutation(monkeypatch):
     with pytest.raises(provider_adapters.UnsupportedOperation):
         asyncio.run(provider_adapters.load_model("external", "remote"))
     with pytest.raises(provider_adapters.UnsupportedOperation):
-        asyncio.run(provider_adapters.get_model_config("external", "remote"))
-
-
-def test_llama_common_config_rejects_identity_changes(monkeypatch):
-    import asyncio
-    import pytest
-    from app.models_mgmt import provider_adapters
-
-    async def catalog(**kwargs):
-        return [{
-            "id": "llama.cpp", "provider": "llama.cpp", "managed": True,
-            "available": True, "models": ["local"], "capabilities": ["list", "configure"],
-        }]
-
-    instance = {"alias": "local", "model_path": "/models/local.gguf", "port": 8080, "ctx_size": 4096}
-    monkeypatch.setattr(provider_adapters.providers, "list_providers", catalog)
-    monkeypatch.setattr(provider_adapters.llama, "get_instance", lambda alias: dict(instance))
-    monkeypatch.setattr(provider_adapters.llama, "save_instance", lambda alias, patch: {"selected_alias": alias})
-
-    assert asyncio.run(provider_adapters.get_model_config("llama.cpp", "local"))["ctx_size"] == 4096
-    configured = asyncio.run(provider_adapters.configure_model("llama.cpp", "local", {"ctx_size": 8192}))
-    assert configured["model"] == "local"
-    with pytest.raises(provider_adapters.InvalidConfiguration):
-        asyncio.run(provider_adapters.configure_model("llama.cpp", "local", {"model_path": "/tmp/other.gguf"}))
+        asyncio.run(provider_adapters.unload_model("external", "remote"))
 
 
 def test_common_provider_api_routes(admin_client, monkeypatch):
@@ -233,44 +174,22 @@ def test_common_provider_api_routes(admin_client, monkeypatch):
     async def listed(provider_id):
         return [{"id": "m", "name": "m", "size_bytes": 1, "modified_at": "", "loaded": False, "details": {}}]
 
-    async def loaded(provider_id, model_id, keep_alive=None):
+    async def loaded(provider_id, model_id):
         return {"model": model_id, "loaded": True}
-
-    async def configured(provider_id, model_id, patch):
-        return dict(patch)
-
-    async def model_config(provider_id, model_id):
-        return {"num_ctx": 4096}
-
-    async def ensure_operation(provider_id, operation):
-        return {"provider": provider_id, "managed": True, "capabilities": [operation]}
-
-    async def pulled(provider_id, model_id):
-        yield {"status": "success", "completed": 1, "total": 1}
 
     monkeypatch.setattr(provider_adapters, "list_models", listed)
     monkeypatch.setattr(provider_adapters, "load_model", loaded)
-    monkeypatch.setattr(provider_adapters, "get_model_config", model_config)
-    monkeypatch.setattr(provider_adapters, "configure_model", configured)
-    monkeypatch.setattr(provider_adapters, "ensure_operation", ensure_operation)
-    monkeypatch.setattr(provider_adapters, "pull_model", pulled)
-    assert admin_client.get("/api/v1/models/providers/ollama/models").json()[0]["id"] == "m"
+    assert admin_client.get("/api/v1/models/providers/llama.cpp/models").json()[0]["id"] == "m"
     response = admin_client.post(
-        "/api/v1/models/providers/ollama/models/m/load",
+        "/api/v1/models/providers/llama.cpp/models/m/load",
         json={"keep_alive": "1h"}, headers={"X-Requested-With": "ControlDeck"},
     )
     assert response.status_code == 200 and response.json()["loaded"] is True
-    assert admin_client.get("/api/v1/models/providers/ollama/models/m/config").json() == {"num_ctx": 4096}
-    configured_response = admin_client.put(
-        "/api/v1/models/providers/ollama/models/m/config",
-        json={"num_ctx": 8192}, headers={"X-Requested-With": "ControlDeck"},
-    )
-    assert configured_response.status_code == 200 and configured_response.json() == {"num_ctx": 8192}
-    pull_response = admin_client.post(
-        "/api/v1/models/providers/ollama/pull-jobs",
+    # 撤去した Ollama の取得の口（pull-jobs）は無い
+    assert admin_client.post(
+        "/api/v1/models/providers/llama.cpp/pull-jobs",
         json={"model": "m"}, headers={"X-Requested-With": "ControlDeck"},
-    )
-    assert pull_response.status_code == 201 and pull_response.json()["job_id"]
+    ).status_code in (404, 405)
 
 
 def test_managed_provider_is_marked_so_ui_can_hide_endpoint_url(monkeypatch):
@@ -361,6 +280,8 @@ def test_gateway_is_hidden_from_runtime_management_listing(monkeypatch):
 
 @pytest.fixture
 def _one_model_at_a_time(monkeypatch):
+    import time
+
     from app.models_mgmt import provider_adapters as adapters
 
     loaded: set[str] = set()
@@ -368,24 +289,26 @@ def _one_model_at_a_time(monkeypatch):
     class Policy:
         max_loaded_models = 1
 
-    async def running_models():
-        await asyncio.sleep(0)  # 判定と反映の間に他が走る余地を作る
-        return [{"name": name} for name in loaded]
+    def llm_instances():
+        return [{"alias": name, "role": "llm", "loaded": True} for name in loaded]
 
-    async def load(model_id, keep_alive=None):
-        await asyncio.sleep(0.01)
-        loaded.add(model_id)
-        return {"model": model_id, "loaded": True}
+    def find(alias):
+        return {"alias": alias, "role": "llm"}
+
+    def start_instance(alias):
+        time.sleep(0.01)
+        loaded.add(alias)
+        return True, ""
 
     async def provider(_provider_id):
-        return {"provider": "ollama", "managed": True, "capabilities": ["load"]}
+        return {"provider": "llama.cpp", "managed": True, "capabilities": ["load"]}
 
     monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy", lambda: Policy())
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **_: {})
     monkeypatch.setattr(adapters, "_provider", provider)
-    monkeypatch.setattr(adapters.ollama, "running_models", running_models)
-    monkeypatch.setattr(adapters.ollama, "load", load)
-    monkeypatch.setattr(adapters.llama, "list_instances", lambda: [])
+    monkeypatch.setattr(adapters.local_llm, "llm_instances", llm_instances)
+    monkeypatch.setattr(adapters.local_llm, "find", find)
+    monkeypatch.setattr(adapters.local_llm, "start_instance", start_instance)
     adapters._inflight.clear()
     return adapters, loaded
 
@@ -396,7 +319,7 @@ def test_concurrent_loads_cannot_exceed_the_limit(_one_model_at_a_time):
 
     async def attempt(name):
         try:
-            await adapters.load_model("ollama", name)
+            await adapters.load_model("llama.cpp", name)
             return True
         except adapters.ProviderError:
             return False
@@ -415,18 +338,15 @@ def test_a_failed_load_gives_its_slot_back(_one_model_at_a_time):
     adapters, loaded = _one_model_at_a_time
 
     async def run():
-        async def boom(model_id, keep_alive=None):
-            raise adapters.ollama.OllamaError("起動に失敗")
-
-        original = adapters.ollama.load
-        adapters.ollama.load = boom
+        original = adapters.local_llm.start_instance
+        adapters.local_llm.start_instance = lambda alias: (False, "起動に失敗")
         try:
             with pytest.raises(adapters.ProviderError):
-                await adapters.load_model("ollama", "x")
+                await adapters.load_model("llama.cpp", "x")
         finally:
-            adapters.ollama.load = original
+            adapters.local_llm.start_instance = original
         assert not adapters._inflight
-        await adapters.load_model("ollama", "y")
+        await adapters.load_model("llama.cpp", "y")
 
     asyncio.run(run())
     assert loaded == {"y"}
@@ -436,44 +356,25 @@ def test_reloading_a_model_that_is_already_loaded_is_allowed(_one_model_at_a_tim
     adapters, loaded = _one_model_at_a_time
 
     async def run():
-        await adapters.load_model("ollama", "a")
-        await adapters.load_model("ollama", "a")  # 同じものの再要求は枠を使わない
+        await adapters.load_model("llama.cpp", "a")
+        await adapters.load_model("llama.cpp", "a")  # 同じものの再要求は枠を使わない
 
     asyncio.run(run())
     assert loaded == {"a"}
-
-
-def test_ollama_provider_orders_preferred_registered_model_first(monkeypatch):
-    from app.models_mgmt import providers, runtime_policy as rp
-    server = ThreadingHTTPServer(('127.0.0.1', 0), _ModelsHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    async def candidates():
-        return [{'id': 'ollama', 'provider': 'ollama', 'name': 'Ollama', 'managed': True,
-                 'base_url': f'http://127.0.0.1:{server.server_port}/v1'}]
-    monkeypatch.setattr(providers, '_candidates', candidates)
-    monkeypatch.setattr(rp, 'get_policy', lambda: rp.RuntimePolicy(
-        selected_runtime='ollama', preferred_models={'ollama': 'model-b'}))
-    try:
-        result = asyncio.run(providers.list_providers())
-        assert result[0]['models'] == ['model-b', 'model-a']
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_load_waits_for_another_models_start_then_proceeds(_one_model_at_a_time, monkeypatch):
     """別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。"""
     adapters, loaded = _one_model_at_a_time
     monkeypatch.setattr(adapters, "START_CONFLICT_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(adapters.local_llm, "RUNTIMES", ("ollama",), raising=False)
-    adapters._inflight.add(("ollama", "first"))
+    adapters._inflight.add(("llama.cpp", "first"))
     seen = []
 
     async def run():
-        task = asyncio.create_task(adapters.load_model("ollama", "second", progress=seen.append))
+        task = asyncio.create_task(adapters.load_model("llama.cpp", "second", progress=seen.append))
         await asyncio.sleep(0.1)
         assert not task.done()
-        adapters._inflight.discard(("ollama", "first"))
+        adapters._inflight.discard(("llama.cpp", "first"))
         loaded.add("first")
         loaded.discard("first")
         return await task
@@ -485,9 +386,8 @@ def test_load_waits_for_another_models_start_then_proceeds(_one_model_at_a_time,
 def test_load_switch_cancels_the_other_start(_one_model_at_a_time, monkeypatch):
     """利用者が切り替えを選んだら、先の起動を止めてすぐ進む。"""
     adapters, _loaded = _one_model_at_a_time
-    monkeypatch.setattr(adapters.local_llm, "RUNTIMES", ("ollama",), raising=False)
-    adapters._inflight.add(("ollama", "first"))
+    adapters._inflight.add(("llama.cpp", "first"))
     cancelled = []
     monkeypatch.setattr(adapters.local_llm, "cancel_start", lambda alias: cancelled.append(alias) or (True, ""))
-    asyncio.run(adapters.load_model("ollama", "second", on_conflict="switch"))
+    asyncio.run(adapters.load_model("llama.cpp", "second", on_conflict="switch"))
     assert cancelled == ["first"]

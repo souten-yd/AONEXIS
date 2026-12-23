@@ -104,6 +104,8 @@ test("embedded Add-on Bridge preserves host authority and lifecycle UX", async (
   // この作業場所（リポジトリ直下の AGENTS.md）まで、見えている根から 1 段ずつ降りる。
   const repoRoot = resolve(process.cwd(), "..");
   const exactRoot = fileDialog.getByRole("button", { name: repoRoot, exact: true });
+  // 一覧が出る前に「無い」と決めない（isVisible は待たない）
+  await exactRoot.waitFor({ timeout: 4000 }).catch(() => undefined);
   if (await exactRoot.isVisible().catch(() => false)) {
     await exactRoot.click();
   } else {

@@ -397,3 +397,13 @@ run3 の `GET /api/v1/models/settings/capabilities` の契約（①〜⑥の順�
 **足さなかったもの**: Strata の ukisai・AtomicChat の Qwen4 GSQ-RCO（Strata 公式 docs に対応の記述なし）、Radiance の iq8r-v4・L/S 違いの全段、Maya の UD 全 23 種（UD-IQ4_XS・UD-Q4_K_XL だけ）、Maya の Hy4 M・L（大きすぎる）、MiniCPM5。
 
 **確かめていないこと**: Maya v1.2.x の実機の probe（手元は 1.1.94 で manifest が無い。試験は本番の manifest の写しの形）と qwen4moe の登録・起動（`maya_s` の alias の規則と表示名は足したが実行は未確認）。Strata の本体が GSQ-RCO の行を実際に出す版は 0.2.29。
+
+
+## 2026-12-20 Radiance・Sly-Radiance の最新化と Qwen4 の全段
+| 項目 | 内容 | 出典（確認 2026-12-20） |
+|---|---|---|
+| Radiance の最新の像 | 2.11.0（12/19）。既定の導入の版を 2.11.0 に | Docker Hub stilldeadcode/radiance の tags |
+| Sly-Radiance の最新 | v1.15.7（12/04）。既定の導入の版を 1.15.7-rocm10.1 に。Qwen4 は未対応 | https://github.com/SlyBase/vllm-sly-radiance/releases |
+| Qwen4 の段 | IQ2R 〜 IQ8R の 15 段・32.42〜54.50 GiB・PLE 19.07 GiB はディスク。32 GB は IQ6R-S（約 26.4 GiB VRAM）、16 GB は expert_tiered | https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iqr-v4 |
+| 思考の段 | Qwen4 は xhigh・high・low・off（既定 high）。medium は high へ読み替える | https://huggingface.co/Qwen/Qwen4-35B-A3B |
+| 載せなかったもの | 非公式の無検閲 IQ8R（kr4ckhe4d・54.2 GiB）は白名単の外 | |

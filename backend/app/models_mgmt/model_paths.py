@@ -21,6 +21,7 @@ import struct
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 from app.security.paths import is_within, normalize
 
 # 2026-11-27 利用者の決定。将来ここだけ変えればよい（既存の登録には適用しない）。
@@ -45,7 +46,8 @@ _FOLDER_MAX_ENTRIES = 5000
 def selection_roots() -> list[Path]:
     """新規選択に許すルート（実在するものだけ。実体のパス）。"""
     out: list[Path] = []
-    for raw in SELECTION_ROOTS:
+    own = host.model_dir(data_dir())
+    for raw in (*SELECTION_ROOTS, *([str(own)] if own else [])):
         try:
             resolved = normalize(raw)
         except OSError:
@@ -59,9 +61,9 @@ def _blocked(path: Path) -> bool:
     from app.files import service as files
 
     data = normalize(str(data_dir()))
-    if path == data or is_within(path, data):
+    if files._same_or_within(path, data):  # noqa: SLF001
         return True
-    return any(path == d or is_within(path, d) for d in files._deny_roots())  # noqa: SLF001 - commander/workdir と同じ読み方
+    return any(files._same_or_within(path, d) for d in files._deny_roots())  # noqa: SLF001 - commander/workdir と同じ読み方
 
 
 def resolve_selection(path: str) -> Path:
@@ -78,6 +80,8 @@ def resolve_selection(path: str) -> Path:
     if not resolved.exists():
         raise FileNotFoundError(f"存在しません: {path}")
     roots = selection_roots()
+    if not roots:
+        raise PermissionError(f"モデルの置き場所がありません（{' か '.join(SELECTION_ROOTS) if host.model_dir(data_dir()) is None else host.model_dir(data_dir())}）")
     if not any(is_within(resolved, root) for root in roots):
         raise PermissionError(
             f"新しく選べるのは {' と '.join(str(r) for r in roots)} の中だけです: {resolved}")

@@ -42,6 +42,8 @@ import httpx
 from app.config import data_dir
 from app.jsonfile import write_json
 from app.latency_stats import Stat
+from app.platforms import host as this_machine
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.models.nodes")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -127,6 +129,24 @@ def settings() -> dict:
     return {"chat_main_node": str(stored.get("chat_main_node") or "")}
 
 
+def raw_setting(name: str) -> dict:
+    """nodes.json の settings の 1 項目（辞書。無ければ空）。家のハブなど、ノードに属さない設定の置き場（鍵は暗号化したまま）。"""
+    with _lock:
+        value = _load()["settings"].get(name)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def put_raw_setting(name: str, value: dict | None) -> None:
+    """settings の 1 項目を書く（None で消す）。ほかの項目・ノードは変えない。"""
+    with _lock:
+        data = _load()
+        if value is None:
+            data["settings"].pop(name, None)
+        else:
+            data["settings"][name] = dict(value)
+        _save(data)
+
+
 def set_chat_main(node_id: str) -> dict:
     """チャットの主のノード（空なら指定なし＝この機械）。将来 Mac。"""
     node_id = str(node_id or "").strip()
@@ -139,16 +159,61 @@ def set_chat_main(node_id: str) -> dict:
     return settings()
 
 
-# ---- 宛先の検査（Ollama と同じ仕組みを使い回す: loopback か egress.lan_allowed_hosts の宛先だけ） ----
+# ---- 宛先の検査（loopback か egress.lan_allowed_hosts の宛先だけ） ----
+
+def validate_base_url(value: str) -> str:
+    """ローカル LLM ランタイムの宛先として受けてよい URL を返す。受けられなければ ValueError。
+
+    受けるのは loopback（127.0.0.1・::1・localhost）か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ。
+    ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。外部の URL を設定できると、守るデータが
+    外へ出る（2026-11-29 安全の監査 4）。
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    from app.config import get_config
+    from app.web_collector.egress import _is_lan
+
+    text = str(value or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("URL の形が正しくありません") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("http:// か https:// で始まる URL にしてください")
+    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+        raise ValueError("認証情報・パス・クエリは付けられません（ホストとポートだけ）")
+    host = parts.hostname.lower().rstrip(".")
+    if host == "localhost":
+        return text
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and ip.is_loopback:
+        return text
+    allowed = [str(item).strip().lower() for item in get_config().egress.lan_allowed_hosts]
+    if ip is None:
+        if host in allowed:
+            return text
+    elif _is_lan(host):
+        for entry in allowed:
+            try:
+                if ip in ipaddress.ip_network(entry, strict=False):
+                    return text
+            except ValueError:
+                continue
+    del port
+    raise ValueError("宛先は loopback か、設定 egress.lan_allowed_hosts に書いた LAN の宛先だけです")
+
 
 def normalize_url(value: str) -> str:
-    """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は ollama.validate_base_url と同じ規則で検査する。"""
-    from app.models_mgmt import ollama
-
+    """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は validate_base_url で検査する。"""
     text = str(value or "").strip().rstrip("/")
     if text.endswith("/v1"):
         text = text[:-3].rstrip("/")
-    root = ollama.validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
+    root = validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
     return root.rstrip("/") + "/v1"
 
 
@@ -251,22 +316,42 @@ def _fp(value: Any) -> str:
 _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 
 
+WAKE_METHODS = ("none", "wol", "homehub")
+WAKE_ORDERS = ("homehub_first", "wol_first")
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+
+
+def can_wake(power: dict) -> bool:
+    """起こせる設定か（Wake-on-LAN か、家のハブ＝SwitchBot の電源ボタン）。"""
+    return str((power or {}).get("wake") or "none") in ("wol", "homehub")
+
+
 def normalize_power(value: Any, current: dict | None = None) -> dict:
-    """電源の情報。wake=none/wol（Wake-on-LAN。起こす処理は node_wake.py）・mac_address・broadcast（空 = ノードの /24 の broadcast）・
-    wake_port（既定 9）・wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
-    can_suspend（既定 false。眠らせる処理は未実装）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
+    """電源の情報。wake=none/wol/homehub（起こす処理は node_wake.py）。
+    wol = Wake-on-LAN（mac_address・broadcast（空 = ノードの /24 の broadcast）・wake_port（既定 9））。
+    homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
+    homehub で mac_address もあれば、wake_order（homehub_first = 既定 / wol_first）の順で両方を試す。
+    wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
+    can_suspend（使われていなければ自動で眠らせる。既定 false。眠らせる処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
-            "can_suspend": False, "idle_suspend_min": 20}
+            "can_suspend": False, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "homehub_first"}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
-    if base["wake"] not in ("none", "wol"):
-        raise NodeError("power.wake は none か wol です")
+    if base["wake"] not in WAKE_METHODS:
+        raise NodeError("power.wake は none・wol・homehub のどれかです")
     mac = str(base["mac_address"] or "").strip()
     if mac and not _MAC_RE.match(mac):
         raise NodeError("power.mac_address は aa:bb:cc:dd:ee:ff の形です")
     if base["wake"] == "wol" and not mac:
         raise NodeError("Wake-on-LAN には power.mac_address が要ります")
+    device = str(base["homehub_device"] or "").strip()
+    if device and not _DEVICE_ID_RE.match(device):
+        raise NodeError("power.homehub_device はハブの機器の id の形ではありません")
+    if base["wake"] == "homehub" and not device:
+        raise NodeError("家のハブで起こすには power.homehub_device（ハブの機器）が要ります")
+    if base["wake_order"] not in WAKE_ORDERS:
+        raise NodeError("power.wake_order は homehub_first か wol_first です")
     broadcast = str(base["broadcast"] or "").strip()
     if broadcast:
         from app.models_mgmt import node_wake
@@ -283,12 +368,23 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
+            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
+            "homehub_device": device, "wake_order": base["wake_order"]}
+
+
+PAIR_ROLES = ("primary", "controller", "user")     # 代理の機器ごとの鍵の役割（約束 controldeck-node-pair/1 の追記）
+MANAGE_DENIED_REASON = "この機器の鍵は主の司令塔（primary）ではないので、設定・モデル・電源・更新はできません（相手の機械の画面で主を切り替えます）"
+
+
+def can_manage(node: dict) -> bool:
+    """設定・モデル・電源・更新をしてよい鍵か。役割が分からない（手で登録・古い代理）か primary のときだけ。"""
+    return str(node.get("pair_role") or "primary") == "primary"
 
 
 def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
            trust_ack: bool = False, slots: int = 0, on_demand: bool = False, tunnel: str = "",
-           node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "") -> dict:
+           node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "",
+           pair_client_id: str = "", pair_role: str = "", agent_power: dict | None = None, pair_auto: dict | None = None) -> dict:
     from app.security.crypto import encrypt_text
 
     if kind not in KINDS:
@@ -313,6 +409,9 @@ def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", 
         "tunnel": "wireguard" if tunnel == "wireguard" else "", "slots": _bounded_int(slots, 0, 64),
         "on_demand": bool(on_demand), "models": [], "enabled": True, "power": normalize_power(power),
         "tls_fingerprint": _fp(tls_fingerprint),
+        "pair_client_id": str(pair_client_id or "")[:64], "pair_role": pair_role if pair_role in PAIR_ROLES else "",
+        "agent_power": dict(agent_power) if isinstance(agent_power, dict) else None,      # 代理が申告した電源の能力（true/false/"unknown"）。電源メニューの表示の判断用
+        "pair_auto": dict(pair_auto) if isinstance(pair_auto, dict) else None,           # 6 桁でつないだとき自動で入れた項目の記録（値は持たない）
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     with _lock:
@@ -384,6 +483,9 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])
             changed.append("enabled")
+        if patch.get("auto_fetch") is not None:      # 使いたいモデルが無いとき、このノードへ共有から取らせてよいか（既定は取らない）
+            node["auto_fetch"] = bool(patch["auto_fetch"])
+            changed.append("auto_fetch")
         if patch.get("tunnel") is not None:
             tunnel = "wireguard" if patch["tunnel"] == "wireguard" else ""
             if tunnel != node.get("tunnel"):
@@ -419,27 +521,32 @@ def delete(node_id: str) -> None:
             raise NodeError("登録されていないノードです")
         if data["settings"].get("chat_main_node") == node_id:
             data["settings"]["chat_main_node"] = ""
+        placed = data["settings"].get("usage_placement")
+        if isinstance(placed, dict) and isinstance(placed.get("usages"), dict):
+            # 消した機械を指す用途の割り当ては auto（今の動き）へ戻す
+            kept = {}
+            for key, row in placed["usages"].items():
+                if not isinstance(row, dict) or row.get("node") == node_id:
+                    continue
+                if isinstance(row.get("chain"), list):
+                    row = {**row, "chain": [c for c in row["chain"] if not (isinstance(c, dict) and c.get("node") == node_id)]}
+                kept[key] = row
+            placed["usages"] = kept
+            if not placed["usages"]:
+                data["settings"].pop("usage_placement", None)
         _save(data)
     _states.pop(node_id, None)
 
 
 def api_key_of(node: dict) -> str:
-    from app.security.crypto import decrypt_text
-
     if node.get("provider"):
         from app.models_mgmt import runpod
 
         if node.get("pod_id"):
-            return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・ControlDeck の鍵は Pod へ送らない）
+            return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・AONEXIS の鍵は Pod へ送らない）
         return runpod.api_key()        # 鍵は RunPod の設定の 1 か所だけ（ノードごとには持たない）
 
-    token = str(node.get("key") or "")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（手元の判定にも通さない）
-        return ""
+    return keystore.unseal(node.get("key"))       # 復号できなければ鍵なし（手元の判定にも通さない）
 
 
 def auth_headers(node: dict) -> dict[str, str]:
@@ -450,11 +557,12 @@ def auth_headers(node: dict) -> dict[str, str]:
 # ---- 状態（メモリ。健康確認と要求の結果で更新する） ----
 
 class State:
-    __slots__ = ("stat", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
-                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified")
+    __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used")
 
     def __init__(self) -> None:
         self.stat = Stat()
+        self.fetch: dict | None = None          # 代理の /status の fetch（モデルの取得中の進み具合。無ければ None）
         self.healthy: bool | None = None      # None = まだ確かめていない（最初の確認までは使ってよい）
         self.fails = 0
         self.cooldown_until = 0.0
@@ -474,6 +582,7 @@ class State:
         self.switching = False                  # busy_switching: モデルを切り替え中（避ける）
         self.switch_cost_ms = 0.0               # 切り替えの費用の見積り（ms。遅延に足して比べる）
         self.ca_verified = False                # ピン留めなしの https で、CA の検証つきの接続が成功した（健康確認）
+        self.last_used = 0.0                    # 最後に要求を振った時刻（monotonic。使われていないときの自動の眠りの起点。node_ops.idle_tick）
 
 
 _states: dict[str, State] = {}
@@ -530,6 +639,27 @@ def report_success(node: dict, ms: float, status: int = 200) -> None:
         st.fails, st.healthy, st.cooldown_until = 0, True, 0.0
 
 
+def _merge_v1_context(model_info: list | None, v1_data: list) -> list | None:
+    """/v1/models の各項目の ctx（代理の約束の名前）を model_info の context_length へ読み替える（読み替えはここだけ）。
+    /status の models が context_length を持てばそれが先。0・欠けは「分からない」のまま入れない。"""
+    ctx_by_id: dict[str, int] = {}
+    for item in v1_data:
+        ctx = item.get("ctx") if isinstance(item, dict) else None
+        if item.get("id") and isinstance(ctx, (int, float)) and not isinstance(ctx, bool) and ctx > 0:
+            ctx_by_id[str(item["id"])] = int(ctx)
+    if not ctx_by_id:
+        return model_info
+    rows = [dict(r) for r in model_info if isinstance(r, dict)] if model_info else []
+    known = {r.get("id"): r for r in rows}
+    for mid, ctx in ctx_by_id.items():
+        row = known.get(mid)
+        if row is None:
+            rows.append({"id": mid, "context_length": ctx})
+        elif not isinstance(row.get("context_length"), (int, float)):
+            row["context_length"] = ctx
+    return rows
+
+
 def parse_status(body: Any) -> dict:
     """ノードの代理の /health・/status の本文（busy・reason・gpu・vram・models・slots）を読む。形が違えば空。"""
     if not isinstance(body, dict):
@@ -568,6 +698,10 @@ def parse_status(body: Any) -> dict:
     for key in ("gpu", "vram", "models", "slots"):
         if key in body:
             out[key] = body[key]
+    if "fetch" in body:
+        f = body["fetch"]
+        out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
+                        if isinstance(f, dict) else None)
     return out
 
 
@@ -632,7 +766,7 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
 
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
     """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
-    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（Ollama と同じ許可の仕組みを使い回す。リダイレクトは辿らない）。
+    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
     https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
     ピン留めが無い https は CA の検証（従来どおり）。"""
     from app.config import get_config
@@ -721,6 +855,11 @@ async def probe(node: dict) -> dict:
                 st.slots_busy_remote = sum(1 for s in sl_body if isinstance(s, dict) and s.get("is_processing"))
     st.last_checked = time.time()
     result: dict = {"ok": False, "ms": round(m_ms, 1), "busy": False}
+    if (parsed.get("info") or {}).get("agent_version"):
+        st.info = parsed.get("info")
+        from app.models_mgmt import node_ops
+
+        await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
     if parsed.get("busy"):
         report_busy(node, parsed.get("reason") or "busy")
         result.update(busy=True, reason=st.busy_reason)
@@ -745,8 +884,9 @@ async def probe(node: dict) -> dict:
                 st.slots_busy_remote = int(parsed["slots_in_use"])
             st.gpu, st.vram = parsed.get("gpu"), parsed.get("vram")
             st.info = parsed.get("info")
-            st.model_info = parsed["models"] if isinstance(parsed.get("models"), list) else None
+            st.model_info = _merge_v1_context(parsed["models"] if isinstance(parsed.get("models"), list) else None, m_body["data"])
             st.loaded = parsed.get("loaded")
+            st.fetch = parsed.get("fetch")
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
         for extra in parsed.get("available") or []:
@@ -816,6 +956,20 @@ def first_serving_role(role: str, *, hand_only: bool) -> tuple[str, dict] | None
     return None
 
 
+def remember(node_id: str, key: str, value: Any) -> None:
+    """ノードの記録の 1 項目を保存する（代理の出来事の取り込みの位置など。鍵・宛先・信頼には使わない）。"""
+    if key in ("key", "base_url", "trust", "trust_confirmed_at", "trust_confirmed_by", "tls_fingerprint", "id", "provider"):
+        raise NodeError("この項目は remember で変えられません")
+    with _lock:
+        data = _load()
+        for node in data["nodes"]:
+            if node["id"] == node_id:
+                if node.get(key) != value:
+                    node[key] = value
+                    _save(data)
+                return
+
+
 def _remember_models(node_id: str, models: list[str]) -> None:
     with _lock:
         data = _load()
@@ -836,6 +990,9 @@ async def health_loop() -> None:
     while True:
         try:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
+            from app.models_mgmt import node_ops
+
+            await node_ops.idle_tick()  # 使われていないノードを眠らせる（power.can_suspend のノードだけ。既定は切）
             await asyncio.sleep(PROBE_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             raise
@@ -873,7 +1030,7 @@ def nodes_serving(model: str) -> list[dict]:
 
 def asleep_nodes(model: str) -> list[dict]:
     """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。起こしている最中（waking）も含める（同時の要求が合流できるように）。"""
-    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and view(n)["power"]["wake"] == "wol"]
+    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and can_wake(view(n)["power"])]
 
 
 def has_loaded(node: dict, model: str) -> bool:
@@ -890,6 +1047,12 @@ def hand_serves(model: str) -> bool:
     """このモデル名が手元のノードにあり、手元でないノードには無いとき True（取り違えを断つ: 同じ名前が外のノードにもあれば False）。"""
     serving = nodes_serving(model)
     return bool(serving) and all(is_hand(n) for n in serving)
+
+
+def hand_models() -> list[str]:
+    """いま使える手元のノードだけが持つモデル（登録順・重なりなし）。会話の一覧と「自動」の最後の候補に使う。"""
+    names = (str(m) for n in list_nodes() if is_hand(n) and is_available(n) for m in n.get("models") or [])
+    return [m for m in dict.fromkeys(names) if hand_serves(m)]
 
 
 # ---- 画面・API 向けの形と空き枠 ----
@@ -914,7 +1077,7 @@ def view(node: dict) -> dict:
     from app.models_mgmt import node_wake
 
     waking = node_wake.is_waking(node["id"])
-    if status == "down" and power["wake"] == "wol":
+    if status == "down" and can_wake(power):
         status = "asleep"        # 応答が無いが、起こせる（Wake-on-LAN）印
     provider = str(node.get("provider") or "")
     warming = False
@@ -941,8 +1104,35 @@ def view(node: dict) -> dict:
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
         "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
         "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
-        "loaded": st.loaded, "switching": st.switching, "power": power,
+        "loaded": st.loaded, "fetch": st.fetch, "auto_fetch": bool(node.get("auto_fetch")), "switching": st.switching, "power": power, "remote": _remote_view(node, st),
+        "agent_power": node.get("agent_power"), "pair_auto": node.get("pair_auto"),
     }
+
+
+def _remote_view(node: dict, st: State) -> dict:
+    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ電源・更新・診断を出す。"""
+    from app.models_mgmt import node_ops
+
+    ok, why = node_ops.paired(node)
+    info = st.info or {}
+    return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
+            "alerts": len(node_ops.recent_alerts(node["id"])),
+            "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
+            "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
+
+
+DEFAULT_SELF_NAME = "この機械"
+
+
+def self_name() -> str:
+    """この機械（ゲートウェイを持つ機械）の表示名。利用者が付けた固有の名前（無ければ「この機械」）。内部の id は local のまま変えない。"""
+    return _clean_name(raw_setting("self").get("name"), DEFAULT_SELF_NAME) if raw_setting("self").get("name") else DEFAULT_SELF_NAME
+
+
+def set_self_name(name: str) -> str:
+    name = str(name or "").strip()
+    put_raw_setting("self", {"name": _clean_name(name, DEFAULT_SELF_NAME)} if name else None)
+    return self_name()
 
 
 def local_view() -> dict:
@@ -950,9 +1140,10 @@ def local_view() -> dict:
     from app.models_mgmt import local_llm, parallel_slots
 
     instances = local_llm.llm_instances()
-    return {"id": LOCAL_ID, "name": "この機械", "kind": "linux", "trust": "local", "effective_trust": "local",
+    return {"id": LOCAL_ID, "name": self_name(), "kind": this_machine.node_kind, "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
-                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20},   # 司令塔が載っているので眠らせない（固定）
+                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
+                      "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）
             "models": [str(i["alias"]) for i in instances],
             "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
             max([parallel_slots.slots_of(i) for i in instances] or [1]),
@@ -981,7 +1172,7 @@ def capacity_remote() -> list[dict]:
 
 
 def local_capacity_row(local: dict) -> dict:
-    return {"node_id": LOCAL_ID, "trust": "local", "kind": local.get("kind", "linux"), "models": local["models"],
+    return {"node_id": LOCAL_ID, "trust": "local", "kind": local.get("kind", this_machine.node_kind), "models": local["models"],
             "slots_total": local["slots_total"], "slots_busy": local["slots_busy"], "latency_ms": None, "healthy": True}
 
 

@@ -50,9 +50,10 @@ import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatM
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
 import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
-import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
+import { ConversationTeams } from "./ConversationTeams";
+import { WaitingTeams } from "./WaitingTeams";
 import {
-  PERMISSION_MODES, StopContext,
+  PERMISSION_MODES, StopContext, mergeTool,
   type OpenCodePermission, type OpenCodeTool, type PermissionMode,
 } from "./OpenCodeActivity";
 
@@ -111,7 +112,7 @@ export default function AssistantChat() {
     setTalkStyle(id);
     try { localStorage.setItem(LS_VOICE_STYLE, id); } catch { /* 保存できなくても今は使える */ }
   };
-  const [baseUrl, setBaseUrl] = useState<string>(saved.baseUrl || "http://127.0.0.1:11434/v1");
+  const [baseUrl, setBaseUrl] = useState<string>(saved.baseUrl || "http://127.0.0.1:8765/api/v1/llm/v1");
   const [model, setModel] = useState<string>(saved.model || "");
   // 会話のモデルの選び方（ふつうのチャットも OpenCode も同じ札。ModelPicker.tsx）。
   // codeModel: OpenCode でだけ使うモデル（Zen など）。空なら会話のモデルを OpenCode でも使う。
@@ -242,9 +243,10 @@ export default function AssistantChat() {
         if (!id) {
           return; // 空の下書きは送信されるまでDBへ登録しない
         }
-        const data = await api<{ conversation?: { confidential?: boolean }; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
+        const data = await api<{ conversation?: { confidential?: boolean; code_team?: boolean }; messages: PersistMsg[] }>(`/chat/conversations/${id}/messages`);
         if (cancelled || convIdRef.current !== id) return;
         if (!data.conversation) throw new Error("会話が見つかりません");
+        setTeamMode(!!data.conversation.code_team);
         rememberConversationLock(id, !!data.conversation.confidential);
         setKnownPrivacyId(id);
         const fetchedAt = performance.now();
@@ -356,11 +358,15 @@ export default function AssistantChat() {
   const lastCodeIndex = messages.reduce((last, m, i) => (isCodeAnswer(m) ? i : last), -1);
   const inCodeConversation = lastCodeIndex >= 0;
   const [teamMode, setTeamMode] = useState(false);
+  // ＋の Nexarch の入切は会話に持つ（別の端末で開いても同じ。2026-12-20）。会話がまだ無いうちは手元だけ、最初の送信で保存される
   const setTeamModeFor = (on: boolean) => {
     setTeamMode(on);
-    if (convId) saveTeamMode(convId, on);
+    if (convId) {
+      void api(`/chat/conversations/${convId}`, { method: "PATCH", json: { code_team: on } })
+        .catch(() => show("Nexarch の入切を保存できませんでした", "error"));
+    }
   };
-  useEffect(() => { setTeamMode(convId ? loadTeamMode(convId) : false); }, [convId]);
+  useEffect(() => { if (!convId) setTeamMode(false); }, [convId]);
   const pendingHandoff = messages.slice(lastCodeIndex + 1).some((m) => m.role === "assistant" && !m.streaming && m.content.trim());
   const conversationContext = { inCodeConversation, hasAnswers: pendingHandoff };
   const archiveWaiting = attachments.some((a) => a.kind === "archive" && a.status === "ready");
@@ -514,7 +520,13 @@ export default function AssistantChat() {
             patchMsg((m) => ({ ...m, content: "", thinking: undefined, timeline: [], answeredBy: "code", agent: "build",
               autoHandoff: String(d.task ?? "") }));
           } else if (d.type === "steer") {
-            patchMsg((m) => ({ ...m, timeline: [...(m.timeline ?? []), { k: "n" as const, text: String(d.text ?? "") }] }));
+            flush();
+            const id = typeof d.id === "string" ? d.id : undefined;
+            patchMsg((m) => {
+              const timeline = m.timeline ?? [];
+              if (id && timeline.some((entry) => entry.k === "n" && entry.id === id)) return m;
+              return { ...m, timeline: [...timeline, { k: "n" as const, id, text: String(d.text ?? "") }] };
+            });
           } else if (d.type === "sources") patchMsg((m) => ({ ...m, kind: "sources", sources: d.sources }));
           else if (d.type === "plan") patchMsg((m) => ({ ...m, plan: d.plan }));
           else if (d.type === "compaction") patchMsg((m) => ({ ...m, compaction: d }));
@@ -529,7 +541,7 @@ export default function AssistantChat() {
               const base = m.timeline?.length ? m.timeline
                 : [...(m.thinking ? [{ k: "t" as const, from: 0, to: m.thinking.length }] : []),
                   ...(m.content ? [{ k: "x" as const, from: 0, to: m.content.length }] : [])];
-              return { ...m, answeredBy: "code", tools: known ? tools.map((t) => (t.id === tool.id ? { ...t, ...tool } : t)) : [...tools, tool],
+              return { ...m, answeredBy: "code", tools: known ? tools.map((t) => (t.id === tool.id ? mergeTool(t, tool) : t)) : [...tools, tool],
                 timeline: known ? (m.timeline ?? base) : [...base, { k: "u", id: tool.id }] };
             });
           }
@@ -1072,9 +1084,21 @@ export default function AssistantChat() {
       if (busy) return;
       try {
         const cid = await ensureConversation();
-        const res = await api<{ assistant_message_id: string; user_message_id?: string; job_id?: string }>(
-          `/chat/conversations/${cid}/opencode/resume`, { method: "POST", json: { message_id: msg.messageId } });
+        // 再起動で止まった回（確認待ち・上限）は、サーバーの resume-turn が OpenCode の続きからも、チャットの
+        // 「依頼をもう一度」も引き受ける。後者は同じ返答の枠を作り直す（新しい回を足さない）
+        const viaTurn = !!msg.autoResume || msg.answeredBy !== "code";
+        const res = await api<{ assistant_message_id: string; user_message_id?: string; job_id?: string; reused?: boolean }>(
+          viaTurn ? `/chat/conversations/${cid}/resume-turn` : `/chat/conversations/${cid}/opencode/resume`,
+          { method: "POST", json: { message_id: msg.messageId } });
         setBusy(true);
+        if (res.reused) {
+          ownRepliesRef.current.add(res.assistant_message_id);
+          setMessages((prev) => prev.map((m) => (m.messageId === msg.messageId
+            ? { ...m, content: "", streaming: true, persistStatus: "generating", jobId: res.job_id ?? null,
+                autoResume: { state: "resumed", manual: true, how: "rerun" } } : m)));
+          await streamMessage(res.assistant_message_id);
+          return;
+        }
         // 再開した回は「続きから」を引っ込める（サーバーも resumed を覚える。二重に再開させない）
         setMessages((prev) => prev.map((m) => (m.messageId === msg.messageId ? { ...m, resumed: true } : m)));
         ownRepliesRef.current.add(res.assistant_message_id);
@@ -1163,6 +1187,22 @@ export default function AssistantChat() {
     staleTime: 60_000,
   });
   const permissionMode: PermissionMode = permissionModeData?.mode ?? "auto";
+  // 更新・再起動で中断した回を自動で再開するか（利用者ごとの既定。サーバーに保存する。既定は入）
+  const { data: autoResumeData } = useQuery({
+    queryKey: ["chat-auto-resume"],
+    queryFn: () => api<{ enabled: boolean }>("/chat/auto-resume"),
+    staleTime: 60_000,
+  });
+  const autoResumeOn = autoResumeData?.enabled ?? true;
+  const changeAutoResume = async (enabled: boolean) => {
+    qc.setQueryData(["chat-auto-resume"], { enabled });
+    try {
+      await api("/chat/auto-resume", { method: "PUT", json: { enabled } });
+    } catch (e) {
+      show(e instanceof Error ? e.message : "保存できませんでした", "error");
+      await qc.invalidateQueries({ queryKey: ["chat-auto-resume"] });
+    }
+  };
   const canChangePermissionMode = can("settings.manage");
   const permissionChainRef = useRef<Promise<void>>(Promise.resolve());
   const changePermissionMode = async (mode: PermissionMode) => {
@@ -1660,7 +1700,16 @@ export default function AssistantChat() {
     enabled: Boolean(convId),
     refetchInterval: (q) => (busy || (q.state.data?.items.length ?? 0) > 0 ? 1500 : false),
   });
-  const queueItems = convId ? queue?.items ?? [] : [];
+  // WebSocket の通知は送信 API の応答やキューの再取得より先に届くことがある。
+  // 待ち行列の古い応答が来ても、回答に載せた ID は二重に出さない。
+  const queueItems = useMemo(() => {
+    if (!convId || !queue?.items.length) return [];
+    const delivered = new Set<string>();
+    for (const m of messages) {
+      for (const seg of m.timeline ?? []) if (seg.k === "n" && seg.id) delivered.add(seg.id);
+    }
+    return queue.items.filter((item) => !delivered.has(item.id));
+  }, [convId, messages, queue?.items]);
   const [removedQueue, setRemovedQueue] = useState<{ ids: string[]; label: string } | null>(null);
   useEffect(() => {
     if (!removedQueue) return;
@@ -1684,8 +1733,20 @@ export default function AssistantChat() {
       setRemovedQueue({ ids: [id], label: "送信待ちを 1 件取り消しました" });
     }
   };
+  const sendingSteers = useRef(new Set<string>());
   const steerQueued = async (id: string) => {
-    if (await queueCall(`/${id}/steer`, { method: "POST" }, "今は伝えられませんでした")) show("作業中の OpenCode に伝えました");
+    if (sendingSteers.current.has(id)) return;
+    sendingSteers.current.add(id);
+    try {
+      if (await queueCall(`/${id}/steer`, { method: "POST" }, "今は伝えられませんでした")) {
+        qc.setQueryData<QueueState>(["chat-queue", convId], (old) => old && {
+          ...old, items: old.items.filter((item) => item.id !== id),
+        });
+        show("作業中の OpenCode に伝えました");
+      }
+    } finally {
+      sendingSteers.current.delete(id);
+    }
   };
   const clearQueued = async () => {
     const result = await queueCall<{ ids: string[] }>("", { method: "DELETE" }, "取り消せませんでした");
@@ -1833,14 +1894,14 @@ export default function AssistantChat() {
   };
 
   const currentMode = MODES.find((m) => m.id === effectiveMode)!;
-  // 管理下のモデルは接続先を意識させない（どのポートで動くかは ControlDeck が決める）。
+  // 管理下のモデルは接続先を意識させない（どのポートで動くかは AONEXIS が決める）。
   // 外部エンドポイントだけ、区別が付くようURLを添える。
   const modelOptions =
     endpoints?.flatMap((ep) => ep.models.map((m) => {
       const external = ep.external_models?.find((item) => item.id === m);
       return {
         base: ep.base_url, model: m, managed: !!ep.managed, external: !!external,
-        // auto は特定モデルを固定しない仮想モデル。転送先は ControlDeck が決める。
+        // auto は特定モデルを固定しない仮想モデル。転送先は AONEXIS が決める。
         label: external ? `外部｜${external.name}`
           : m === "auto" ? `自動（Models で選んだランタイム${ep.auto_resolves_to ? `・今は ${ep.auto_resolves_to.name}` : ""}）`
           : ep.managed ? (ep.model_labels?.[m] ? `${ep.model_labels[m]}（${m}）` : m) : `${m} — ${ep.base_url}`,
@@ -2123,13 +2184,14 @@ export default function AssistantChat() {
           >
             {confidential || (!convId && newSecret) ? <IconLock /> : <IconLockOpen />}
           </button>
+          <WaitingTeams currentConversation={convId} busy={busy} onOpen={(id) => void openConversation(id)} />
           {shell?.extras}
         </div>
         </div>
 
         {/* 設定パネル */}
         {showSettings && (
-          <div className="grid max-h-[50dvh] min-w-0 shrink-0 gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-zinc-200 bg-zinc-50/60 px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900/60 sm:grid-cols-2">
+          <div className="grid max-h-[50dvh] min-w-0 shrink-0 auto-rows-max gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain border-b border-zinc-200 bg-zinc-50/60 px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900/60 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs text-zinc-500">LLM モデル</span>
               {protectedView ? (
@@ -2170,9 +2232,14 @@ export default function AssistantChat() {
                 </select>
               ) : (
                 <div className="flex min-w-0 gap-1.5">
-                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:11434/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
+                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                   <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                 </div>
+              )}
+              {protectedView && (
+                <span role="note" data-secret-model-reason className="mt-1 block min-w-0 break-words rounded-lg bg-zinc-100 px-2 py-1.5 text-[11px] leading-relaxed text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                  {choices?.secret_reason || "守る資料を含む会話なので、外部のモデルは使えません。この PC か手元の機械（home_lan）のモデルを選んでください"}
+                </span>
               )}
               {externalSelected && (
                 <span role="note" className="mt-1 block rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -2225,6 +2292,15 @@ export default function AssistantChat() {
               <label className="flex min-h-11 min-w-0 items-center gap-2">
                 <input type="checkbox" checked={memFlags.no_save} onChange={(e) => void setMemFlag("no_save", e.target.checked)} className="h-5 w-5 shrink-0" />
                 <span className="min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-100">この会話を記憶に残さない</span>
+              </label>
+            </div>
+            <div data-auto-resume-setting className="min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-900 sm:col-span-2">
+              <label className="flex min-h-11 min-w-0 items-center gap-2">
+                <input type="checkbox" checked={autoResumeOn} onChange={(e) => void changeAutoResume(e.target.checked)} className="h-5 w-5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">更新・再起動の後に自動で再開する</span>
+                  <span className="block text-zinc-500 dark:text-zinc-400">止まった作業を続きから再開します。書き換えの途中だったときは確認します（全会話の設定）。</span>
+                </span>
               </label>
             </div>
             {effectiveMode === "deep" && (
@@ -2401,7 +2477,7 @@ export default function AssistantChat() {
                 {/* 入口は「➕ 新規作成」のすぐ下（2026-11-22 利用者の決定。選択欄の外に別のボタンは作らない）。
                     CodeDEV は残るプロジェクト、作業場は一時の写しで寿命が違うので optgroup で分ける */}
                 <option value="__new__">➕ 新規作成</option>
-                <option value={WS_NEW}>🧪 ＋ 新しい作業場（ControlDeck を直す・試す）</option>
+                <option value={WS_NEW}>🧪 ＋ 新しい作業場（AONEXIS を直す・試す）</option>
                 <optgroup label="CodeDEV のプロジェクト">
                   {(codeProjects?.projects ?? []).map((p) => (
                     <option key={p.name} value={p.name}>📚 {p.name}</option>

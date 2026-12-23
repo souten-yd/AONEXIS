@@ -150,3 +150,36 @@ for (const [width, height] of [[390, 900], [1280, 1000]] as const) {
     await shot(page, "before", width, "12-team-settings-inherit");    // チームの設定は「…」。既定と違う所は見えない
   });
 }
+
+for (const [label, width, height] of [["320", 320, 800], ["1280", 1280, 1000]] as const) {
+  test(`OpenCode の守り ${label}px: リーダーが OpenCode のチームは替えた理由が出る・関所はチームごとに入切できる`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height });
+    await establishSession(page, context);
+    await presetExpert(page, true);
+    const world = makeWorld();
+    const team = world.full.find((t) => t.id === IDS.order);
+    Object.assign(team!, {
+      leader: { kind: "headless", cli: "opencode", account: "default", model: "", effort: "" },
+      leader_effective: { kind: "headless", cli: "codex", account: "default", model: "", effort: "" },
+      leader_notice: "設定のチームリーダー（OpenCode）は使えないので Codex で動かします。OpenCode のチームリーダーは、箱の外で動くため、箱の中へ移せるまで使えません。",
+      opencode_egress: "default",
+    });
+    await mockRoom(page, world);
+    await page.goto(`/commander?view=team&team=${IDS.order}`);
+    await page.getByRole("group", { name: "チームの表示" }).getByRole("button", { name: "設定" }).click();
+    // 守り: 関所はチームごとに入・切（全体に従うが初期）。変えた欄だけ送る
+    const select = page.getByLabel("OpenCode の外向きの関所");
+    await expect(select).toHaveValue("default");
+    await select.selectOption("on");
+    await expect.poll(() => world.calls).toContain(`PUT teams/${IDS.order} {"opencode_egress":"on"}`);
+    await noOverflow(page);
+    await shot(page, "after", width, "21-opencode-egress");
+    // リーダーを任命する画面: OpenCode が選択肢に無く、替えた理由が出る
+    await page.locator("[data-setting='leader']").getByRole("button", { name: "任命" }).click();
+    await expect(page.locator("[data-leader-notice]").first()).toContainText("OpenCode のチームリーダーは");
+    await expect(page.locator("#leader-cli option[value='opencode']")).toHaveCount(0);
+    await shot(page, "after", width, "22-leader-sheet");
+    await noOverflow(page);
+  });
+}

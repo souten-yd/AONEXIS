@@ -34,8 +34,11 @@ def _addon(feature_id: str, spec: dict[str, Any]) -> Callable[[], str]:
         from app.features import release_bundle
 
         metadata = release_bundle._metadata(spec)
-        version, artifact, _checksum = release_bundle._select_release(spec, metadata)
-        return f"{version}（成果物 {artifact.get('name')}）"
+        # 公開確認は design-release-bundle-features.md の配布対象を全 OS から検査する。
+        # 実際の導入は従来通り _select_release が実行機の構成を使う。
+        version, artifact, _checksum = release_bundle._select_for_target(spec, metadata, ("linux", "x86_64"))
+        release_bundle._signed_assets(spec, metadata, artifact["name"])
+        return f"{version}（配布対象の成果物 {artifact['name']}）"
     return probe
 
 

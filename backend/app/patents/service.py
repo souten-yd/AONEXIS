@@ -22,6 +22,17 @@ class LocalAIUnavailable(RuntimeError):
     pass
 
 
+
+def _own_work(fn):
+    """案件の画面の本人の作業（答えを作るのは local_only の LLM だけ。会話に結び付かない）の検索を、鍵のある扱い（R4）で関所を通す。"""
+    from app.knowledge import access_gate
+
+    def run(*args, **kwargs):
+        with access_gate.locked_scope(True):
+            return fn(*args, **kwargs)
+
+    return run
+
 async def _query_vector(question: str):
     from app.knowledge import context
 
@@ -42,7 +53,7 @@ async def search(question: str, *, limit: int = 20, mode: str = "hybrid", exclud
     if mode in ("hybrid", "vector"):
         vecs, model = await _query_vector(question)
         vector = vecs[0] if vecs else None
-    ranked = await asyncio.to_thread(documents.search_documents, question, consumer="local", query_vector=vector,
+    ranked = await asyncio.to_thread(_own_work(documents.search_documents), question, consumer="local", query_vector=vector,
                                      model=model, mode=mode if vector is not None else "fulltext", limit=limit)
     ranked = await _widen(documents, question, ranked, limit, exclude_terms, expansion)
     out = []
@@ -68,7 +79,7 @@ async def _widen(documents, question: str, ranked: list[dict], limit: int, exclu
         expansion["terms"] = terms
     if not terms:
         return ranked
-    extra = await asyncio.to_thread(documents.search_documents, hub_expand.or_query(terms), consumer="local", mode="fulltext", limit=limit, expand=False)
+    extra = await asyncio.to_thread(_own_work(documents.search_documents), hub_expand.or_query(terms), consumer="local", mode="fulltext", limit=limit, expand=False)
     return hub_expand.fuse_hits(ranked, [{**d, "via": d.get("via") or "hub_expand"} for d in extra], key="ref")[:limit]
 
 
@@ -83,7 +94,7 @@ async def _passages(question: str, limit: int) -> list[dict]:
     """クレームチャート用: 構成要件ごとの断片（文書をまたいで上位）。"""
     vecs, model = await _query_vector(question)
     vector = vecs[0] if vecs else None
-    hits = await asyncio.to_thread(kstore.search_all, question, consumer="local", query_vector=vector, model=model,
+    hits = await asyncio.to_thread(_own_work(kstore.search_all), question, consumer="local", query_vector=vector, model=model,
                                    mode="hybrid" if vector is not None else "fulltext", limit=limit)
     return [_hit(h) for h in hits]
 
@@ -154,7 +165,7 @@ async def resolve_local_target():
         await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError) as exc:
         raise LocalAIUnavailable(
-            "ローカル専用のモデル（ControlDeck が管理する llama.cpp の GGUF）が使えません。"
+            "ローカル専用のモデル（AONEXIS が管理する llama.cpp の GGUF）が使えません。"
             "案件の内容は外部へ送らないため、Models でローカルのモデルを選んでから実行してください") from exc
     return target
 
@@ -190,7 +201,7 @@ async def run_assist(job, case_id: int, task: str, assist_id: int, extra: str = 
                                                 case["data"].get("solution", ""), claims[:400]]))
             budget = context_budget.for_model(target.base_url, target.model).exhaustive_evidence_chars
             built, _ = await kcontext.search_and_build(" ".join(domain.keywords(query_text)[:10]) or case["title"],
-                                                       consumer="local", budget_chars=budget, max_docs=6)
+                                                       consumer="local", budget_chars=budget, max_docs=6, locked=True)
             evidence_text = built.text
             refs = [{"doc_ref": s["ref"], "chunk_ref": s["ref"], "title": s["title"], "collection": s["collection"],
                      "label": s["label"], "mode": built.mode} for s in built.sources]

@@ -13,13 +13,15 @@ from typing import Any
 from app.config import data_dir
 from app.features import registry
 from app.files import service as files
+from app.integrations.opencode import model_choice
 from app.integrations.opencode import roles as roles_mod
 from app.jobs.service import Job
+from app.platforms import host
 
 OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 DEFAULT_SETTINGS = {
-    "base_url": "http://127.0.0.1:11434/v1",
+    "base_url": "",   # 空なら AONEXIS のゲートウェイ（get_settings が補う）
     "model": "llama3.2",
     "project_path": "",
     # OpenCode が使う既定のモデル（`provider/モデル`。Models の「フロンティアモデル」で選ぶ）。空＝従来どおり
@@ -32,30 +34,21 @@ DEFAULT_SETTINGS = {
     "runtime": "v2",
     # 開発ワークフローの拡張（ControlDeck から起動した session にだけ効く）。
     "superpowers": False,
-    "adversarial_review": False,
-    # 自動レビュー: コードを変えたら、完了の前に子エージェント reviewer で確かめ、行き詰まったら
-    # advisor() で相談する、という手順を session の指示に足す（auto-review.md）。
+    # 自動レビュー: 差分が大きいとき・認証や権限やデータの移行・削除・秘密に触れる変更のときだけ、完了の前に子エージェント
+    # reviewer で確かめる手順を session の指示に足す（auto-review.md。2026-12-20 に条件付きへ）。それ以外は親が git diff を自分で読む。
+    # 旧設定 adversarial_review・auto_advisor・advisor_model・developer_agent・developer_model（廃止）は、ファイルに値が残っていても読み捨てる。
     "auto_review": True,
-    # Auto Advisor: off / observe（判断だけ記録）/ active（必要な場面で相談）。v2 のみ。
-    "auto_advisor": "off",
     # レビュー・相談に使うモデル（ゲートウェイの名前）。空ならセッションと同じモデル。
     # 別のモデルを指定すると、ゲートウェイが要求に合わせて載せ替える。
     # 旧設定。最終検証（roles.final_check）の指定として読む。roles を保存したら空にする（移行）。
     "review_model": "",
-    # 旧設定。読むときに roles.advise へ移す（保存で空になる）。
-    "advisor_model": "",
-    # 役割ごとのモデル（roles.py）。{plan, build, research, quick_check, final_check, evaluate, advise}、空＝既定。
-    "roles": {},
-    # 開発担当（実装を任せる子エージェント developer）。モデルは役割「開発」（roles.build）と同じ。
+    # 役割ごとのモデル（roles.py）。{plan, build, final_check, evaluate}、空＝既定。
     # 役割には外部モデル（cloud:<プロバイダ>/<モデル>）も選べるが、
     # 利用者が OpenCode からの外部送信を許可し、そのモデルを有効にしているときだけ使う。
-    "developer_agent": False,
-    # 旧設定。読むときに roles.build が空なら build へ移す（保存で空になる）。
-    "developer_model": "",
-    # UI 検証（Playwright MCP）。導入済みなら、子エージェント ui-verifier の道具として載せる。
-    "ui_verify": True,
-    # UI 検証のブラウザに外部サイトへの通信を許すか。既定は手元（loopback）だけ。
-    "ui_verify_allow_external": False,
+    "roles": {},
+    # 画面の機械検査の道具 control_deck.ui_check（台本・LLM なし）。親が自分で呼び、結果を読んで直す。
+    # 旧設定 ui_verify（Playwright MCP を子 ui-verifier に載せる）は 2026-12-20 に廃止。設定ファイルに値が残っていても読み捨てる。
+    "ui_check": True,
     # 作業場の画面の記録（撮影・動画）を、取り込み（PR）・マージの後に自動で消すか。容量を取るので任意（既定は切）。
     "workspace_media_auto_delete": False,
     # 精密調査（ControlDeck の Deep Research を道具として渡す）。外部検索は別に許可が要る。
@@ -78,10 +71,16 @@ DEFAULT_SETTINGS = {
     # この PC で設定済みの gh（GitHub CLI）を session から使わせるか。AI に利用者の GitHub の
     # 権限（repo・workflow など）を渡すことになるので既定はオフ。
     "github_cli": False,
+    "github_box": False,
     # AI アシスタントから使うときの権限モード（plugins/controldeck-permission）。
     # auto: 編集・読むだけ・テスト/ビルドは自動、危ない操作と判断できないものは確認。
     # ask: 判断させる操作（shell・edit・write・webfetch・execute）はすべて確認。
     "chat_permission_mode": "auto",
+    # 子エージェントのモデル（child_models.py）。parent: 親と同じ／model: child_model／auto: 親の枠が足りないとき別のモデルへ。
+    "child_mode": "parent",
+    "child_model": "",
+    "child_candidates": [],
+    "child_unavailable": "parent",
 }
 CHAT_PERMISSION_MODES = ("auto", "ask")
 # 箱（インターネットへ出られる）の環境へ持ち込まない認証情報の変数
@@ -92,26 +91,20 @@ BOX_SECRET_ENV = frozenset({"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENT
 # OpenCode には管理領域のパスを file:// で渡し、実行時に取りに行かせない。
 WORKFLOW_FEATURES = {
     "superpowers": "opencode-superpowers",
-    "adversarial_review": "opencode-adversarial-review",
-    "auto_advisor": "opencode-auto-advisor",
 }
-AUTO_ADVISOR_MODES = ("off", "observe", "active")
 # 作業の道具（MCP サーバー）とそれを持つオプション機能。
 WORKFLOW_MCP_FEATURES = {
-    "ui_verify": "playwright-mcp",
     "context7": "context7-mcp",
 }
+# Superpowers の skill のうち、子エージェントを起こして並べるもの（親のモデルが同時 1 のときは無効にする）。
+SUPERPOWERS_PARALLEL_SKILLS = ("subagent-driven-development", "dispatching-parallel-agents")
+# reviewer を促す差分の大きさの目安（行）。auto-review.md の数字と同じ（試験が一致を確かめる）。
+REVIEW_DIFF_LINES = 200
 # レビューの影響範囲を構文で探す道具（MCP ではなく session の PATH に足す CLI）。
 REVIEW_TOOL_FEATURE = "ast-grep"
 CONTEXT7_SERVER = "context7"
 # レビューの子エージェントはファイルを変えない。
 REVIEWER_DENIED = ("edit", "write", "patch")
-# UI 検証の子エージェントが持つ道具。OpenCode は MCP の道具名に server 名を前置する。
-UI_VERIFY_SERVER = "playwright"
-UI_VERIFY_TOOLS = f"{UI_VERIFY_SERVER}_*"
-# ブラウザでコードを任意に走らせる道具は使わせない（検証には要らない）。
-UI_VERIFY_DENIED = (f"{UI_VERIFY_SERVER}_browser_run_code_unsafe",)
-UI_VERIFY_VIEWPORT = "1280x800"
 
 # OpenCode ランタイムと、それを持つアドオン（feature）の対応。v2 だけ。
 RUNTIME_FEATURES = {"v2": "opencode-v2"}
@@ -139,23 +132,20 @@ def get_settings() -> dict:
             settings.update({key: raw[key] for key in settings if key in raw})
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         pass
+    # 空・撤去した Ollama の宛先（127.0.0.1:11434）は、ゲートウェイへ読み替える。
+    from app.models_mgmt import gateway
+
+    if not str(settings.get("base_url") or "").strip() or gateway.is_retired_runtime_url(str(settings["base_url"])):
+        settings["base_url"] = gateway.base_url()
     return _migrate_role_models(settings)
 
 
 def _migrate_role_models(settings: dict) -> dict:
-    """古い設定の developer_model・advisor_model を、役割の表（roles）へ移す（読むときに移す。保存で空になる）。
+    """廃止した役割（調査・簡易検証・相談）の値を読み飛ばし、旧設定 developer_model・advisor_model は捨てる。
 
-    developer_model は roles.build が空のときだけ build へ（選んである開発のモデルを上書きしない）。
-    advisor_model は roles.advise が空のときだけ advise へ。古い設定は読むたびに同じ結果になるので動き続ける。
-    """
+    roles の値は resolve が ROLES の物だけを読む。ここで落としておくと、保存し直したときに残らない。"""
     stored = settings.get("roles") if isinstance(settings.get("roles"), dict) else {}
-    migrated = dict(stored)
-    for old, role in (("developer_model", "build"), ("advisor_model", "advise")):
-        value = str(settings.get(old) or "").strip()
-        if value and not str(migrated.get(role) or "").strip():
-            migrated[role] = value
-        settings[old] = ""
-    settings["roles"] = migrated
+    settings["roles"] = {role: value for role, value in stored.items() if role in roles_mod.ROLES}
     return settings
 
 
@@ -257,8 +247,8 @@ def save_workflow(patch: dict) -> dict:
     from app.models_mgmt import local_llm
 
     settings = get_settings()
-    for key in ("superpowers", "adversarial_review", "ui_verify", "ui_verify_allow_external",
-                "research_tool", "research_external", "context7", "github_cli", "developer_agent",
+    for key in ("superpowers", "ui_check",
+                "research_tool", "research_external", "context7", "github_cli", "github_box",
                 "auto_review", "workspace_media_auto_delete", "pod_egress_gate"):
         if key in patch:
             settings[key] = bool(patch[key])
@@ -266,15 +256,14 @@ def save_workflow(patch: dict) -> dict:
         if patch["isolation"] not in ("box", "host"):
             raise ValueError("isolation は box / host のどちらかです")
         settings["isolation"] = patch["isolation"]
-    if "auto_advisor" in patch:
-        if patch["auto_advisor"] not in AUTO_ADVISOR_MODES:
-            raise ValueError("Auto Advisor は off / observe / active のいずれかです")
-        settings["auto_advisor"] = patch["auto_advisor"]
     if "chat_permission_mode" in patch:
         if patch["chat_permission_mode"] not in CHAT_PERMISSION_MODES:
             raise ValueError("権限モードは auto / ask のどちらかです")
         settings["chat_permission_mode"] = patch["chat_permission_mode"]
-    known = {str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
+    from app.integrations.opencode import child_models
+
+    known = ({str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
+             | {c["alias"] for c in child_models.choices()})
 
     def check_model(value: str, saved: tuple[str, ...] = ()) -> str:
         """役割に選ぶモデルの検査。保存済みの値をそのまま送り返してきただけなら通す（外部送信の許可を後から
@@ -290,6 +279,23 @@ def save_workflow(patch: dict) -> dict:
                 raise ValueError(f"登録されていないモデルです: {value}")
         return value
 
+    if "child_mode" in patch:
+        if patch["child_mode"] not in child_models.CHILD_MODES:
+            raise ValueError("子のモデルの選び方は parent / model / auto のいずれかです")
+        settings["child_mode"] = patch["child_mode"]
+    if "child_unavailable" in patch:
+        if patch["child_unavailable"] not in child_models.UNAVAILABLE_POLICIES:
+            raise ValueError("使えないときの動きは parent / wait のどちらかです")
+        settings["child_unavailable"] = patch["child_unavailable"]
+    if "child_model" in patch:
+        settings["child_model"] = check_model(patch["child_model"], (str(settings.get("child_model") or ""),))
+    if "child_candidates" in patch:
+        incoming = patch["child_candidates"] if isinstance(patch["child_candidates"], list) else []
+        settings["child_candidates"] = [check_model(m, tuple(settings.get("child_candidates") or ())) for m in incoming[:16]
+                                        if str(m or "").strip()]
+    if settings.get("child_mode") == "model" and not settings.get("child_model"):
+        raise ValueError("子のモデルを選んでください")
+
     saved_roles = dict(settings.get("roles") or {})
     clean = dict(saved_roles)
     if "roles" in patch:
@@ -303,27 +309,12 @@ def save_workflow(patch: dict) -> dict:
             if value:
                 clean[role] = value
         settings["review_model"] = ""   # 最終検証へ移行済み
-    # 古い API の値（review_model・advisor_model・developer_model）は役割へ移す（壊さない）。
-    #   review_model → 旧設定のまま保つ（最終検証として読む）、advisor_model → advise（画面が advise を送ってこなければ上書き）、
-    #   developer_model → build（空のときだけ。選んである開発のモデルを上書きしない）
-    incoming_roles = patch["roles"] if isinstance(patch.get("roles"), dict) else {}
+    # 古い API の値 review_model は旧設定のまま保つ（最終検証として読む）。advisor_model・developer_model は廃止（読み捨て）
     if "review_model" in patch and "roles" not in patch:
         # 旧設定のまま保つ（最終検証の指定として読まれる。roles を保存したら空になる）
         settings["review_model"] = check_model(patch["review_model"], (str(settings.get("review_model") or ""),))
-    if "advisor_model" in patch and "advise" not in incoming_roles:
-        value = check_model(patch["advisor_model"], (str(saved_roles.get("advise") or ""),))
-        if value:
-            clean["advise"] = value
-        else:
-            clean.pop("advise", None)
-    if "developer_model" in patch:
-        value = check_model(patch["developer_model"], (str(saved_roles.get("build") or ""),))
-        if value and not clean.get("build"):
-            clean["build"] = value
     if clean != saved_roles or "roles" in patch:
         settings["roles"] = clean
-    settings["developer_model"] = ""
-    settings["advisor_model"] = ""
     if "roles" in patch:
         # 役割の保存では検査を通す（作る設定でも同じ検査を通る）
         role_resolution(settings, str(settings.get("model") or ""), strict=True)
@@ -353,6 +344,12 @@ def role_resolution(settings: dict, session_model: str, *, strict: bool = False,
 
 
 CLOUD_PREFIX = "cloud:"
+
+
+def _confidential() -> bool:
+    from app.security import offline
+
+    return bool(offline.in_confidential_scope())
 
 
 def _cloud_usable(model: str) -> bool:
@@ -385,19 +382,6 @@ def cloud_choices() -> dict:
         except Exception:  # noqa: BLE001 - 外部モデルの都合で設定画面を止めない
             blocked = False
     return {"cloud_models": allowed, "cloud_blocked": blocked}
-
-
-def _developer_agent(model: str | None) -> dict:
-    return {
-        "mode": "subagent",
-        "description": (
-            "開発担当。決まった方針に沿って、まとまった実装（機能の追加・修正・テスト）を自分の文脈で行い、"
-            "変えたファイル・実行した確認・残った課題を短く返す。"
-            "何を作るか、対象のファイルや範囲、完了の条件、守ること（触らない場所）を渡す。"
-        ),
-        "prompt": _agent_prompt("developer"),
-        **({"model": f"controldeck/{model}"} if model else {}),
-    }
 
 
 def workflow_plugin_specs() -> dict[str, str]:
@@ -439,46 +423,9 @@ LOOPBACK_ORIGINS = (
 
 def _browser_executable() -> str:
     """このPCの Chrome。Playwright のブラウザを別に取りに行かない。"""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return ""
+    from app.web_collector import browser
 
-
-def ui_verify_server(safe_job_id: str) -> dict | None:
-    """UI 検証の MCP サーバー（Playwright MCP）。使わない・未導入・ブラウザが無いなら None。"""
-    settings = get_settings()
-    if not settings.get("ui_verify"):
-        return None
-    entry = registry.mcp_entry(WORKFLOW_MCP_FEATURES["ui_verify"])
-    node = shutil.which("node")
-    browser = _browser_executable()
-    if entry is None or not node or not browser:
-        return None
-    output = ui_verify_dir(safe_job_id)
-    output.mkdir(parents=True, exist_ok=True)
-    command = [
-        node, str(entry),
-        "--browser", "chrome", "--executable-path", browser,
-        # 使い捨てのプロファイル。利用者の Chrome のログイン状態や履歴を持ち込まない。
-        "--headless", "--isolated",
-        "--viewport-size", UI_VERIFY_VIEWPORT,
-        "--output-dir", str(output),
-        # 操作テストの動画（browser_start_video / browser_stop_video）。作業場では出力先が repo/.controldeck/media になる
-        "--caps=devtools",
-        "--console-level", "warning",
-        "--blocked-origins", ";".join(_blocked_origins()),
-    ]
-    if not settings.get("ui_verify_allow_external"):
-        # 安全境界ではない（Playwright MCP 自身の注意書き）。外へ出さないための既定。
-        command += ["--allowed-origins", ";".join(LOOPBACK_ORIGINS)]
-    # 録画（browser_start_video）が要る ffmpeg は、この MCP の版専用の置き場から読む。E2E・本体の Python の置き場とは
-    # 別（同じ置き場だと、版の違う playwright install が互いのブラウザを消す。2026-11-23）。
-    from app.features import playwright_browsers
-
-    return {"type": "local", "command": command, "enabled": True, "timeout": 600_000,
-            "environment": {"PLAYWRIGHT_BROWSERS_PATH": str(playwright_browsers.mcp_browsers_path())}}
+    return browser.system_chrome()
 
 
 def _agent_prompt(name: str) -> str:
@@ -487,10 +434,6 @@ def _agent_prompt(name: str) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
-
-
-def _ui_verifier_prompt() -> str:
-    return _agent_prompt("ui-verifier")
 
 
 def context7_server() -> dict | None:
@@ -504,13 +447,25 @@ def context7_server() -> dict | None:
     return {"type": "local", "command": [node, str(entry)], "enabled": True, "timeout": 120_000}
 
 
+def _github_admin(owner_user_id: int | None) -> bool:
+    """他の利用者の箱へ管理者の GitHub 権限を渡さない。"""
+    if not owner_user_id:
+        return False
+    from app.database import SessionLocal
+    from app.models import User
+    from app.security.deps import user_permissions
+
+    with SessionLocal() as db:
+        user = db.get(User, owner_user_id)
+        return bool(user and user.is_active and "settings.manage" in user_permissions(user))
+
+
 def github_cli_config_dir() -> Path | None:
     """session に渡す gh の設定の場所。使わない設定・未設定なら None。"""
-    if not get_settings().get("github_cli"):
+    if _confidential() or not get_settings().get("github_cli"):
         return None
     if isolation_mode() == "box":
-        # 箱はインターネットへ出られる（host network）。gh の token（PR・Release の権限）を箱へ渡さない
-        # （2026-11-29 安全の監査 2）。PR の取り込みはホスト側（export.git）が行う。host 実行のときだけ従来どおり
+        # 箱にログイン情報を渡さない。github_box はホストの中継で認証する。
         return None
     configured = os.environ.get("GH_CONFIG_DIR")
     if configured:
@@ -526,7 +481,7 @@ def github_cli_status() -> dict:
     gh = shutil.which("gh")
     base = os.environ.get("GH_CONFIG_DIR") or str(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh")
     return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file(),
-            "blocked_in_box": isolation_mode() == "box"}
+            "podman": bool(host.tool("podman")), "git": bool(shutil.which("git"))}
 
 
 def review_tool_bin() -> Path | None:
@@ -540,12 +495,12 @@ def review_tool_bin() -> Path | None:
 def _reviewer_agent(model: str | None = None) -> dict:
     has_ast_grep = review_tool_bin() is not None
     return {
-        **({"model": f"controldeck/{model}"} if model else {}),
+        **({"model": model_choice.ref_of(model)} if model else {}),
         "mode": "subagent",
         "description": (
             "コードレビューの係。差分を読み、変えた関数・設定の呼び出し側まで影響を追い"
             + ("（ast-grep で構文検索）" if has_ast_grep else "")
-            + "、テストが変更を確かめているかを見て、指摘を重大度順に ControlDeck へ報告する。ファイルは変更しない。"
+            + "、テストが変更を確かめているかを見て、指摘を重大度順に AONEXIS へ報告する。ファイルは変更しない。"
             "レビューする範囲（ブランチ・コミット・ファイル）と気になる点を渡す。"
         ),
         "prompt": _agent_prompt("reviewer"),
@@ -554,17 +509,8 @@ def _reviewer_agent(model: str | None = None) -> dict:
 
 
 def _role_agent(role: str, model: str | None) -> dict:
-    """役割の子エージェント（調査・簡易検証・評価）。道具は主（build）と同じ範囲で、編集はしない。"""
+    """役割の子エージェント（評価。調査・簡易検証・開発担当は 2026-12-20 に廃止）。道具は主（build）と同じ範囲で、編集はしない。"""
     descriptions = {
-        "research": (
-            "調査の係。コードや資料を読む・探す。どこに何があるか、どう動いているか、関係する決まりは何かを調べ、"
-            "根拠（ファイルと行）つきで短く返す。ファイルは変更しない。調べたいことと、探す範囲を渡す。"
-        ),
-        "quick_check": (
-            "簡易検証の係。変更の直後に、関係するテストと関門（型・lint・dev-check など）を流し、"
-            "通ったか・落ちた項目・直すべき所を返す。ファイルは変更しない。変えたファイルと流すコマンドを渡す。"
-            "最終の確認は reviewer が行う。これは作業の合間の確かめ。"
-        ),
         "evaluate": (
             "評価の係。完成した物（差分・画面・出力）を、利用者の目的に照らして評価する。"
             "目的を満たした点・足りない点・次に直す点を、根拠つきで返す。ファイルは変更しない。目的と評価する物を渡す。"
@@ -577,7 +523,7 @@ def _role_agent(role: str, model: str | None) -> dict:
         "description": descriptions[role],
         "prompt": _agent_prompt(roles_mod.SUBAGENT_NAMES[role]),
         "tools": {**heavy, **denied},
-        **({"model": f"controldeck/{model}"} if model else {}),
+        **({"model": model_choice.ref_of(model)} if model else {}),
     }
 
 
@@ -588,14 +534,18 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     plugins: list[str] = []
     models: list[str] = []
     agents: dict[str, Any] = {}
-    advisor: dict | None = None
     if settings.get("superpowers") and specs.get("superpowers"):
         plugins.append(specs["superpowers"])
     # 役割ごとのモデル（roles.py）。秘密なら全部ローカル。どの組み合わせでもよい（制限しない）。
     resolved = role_resolution(settings, model, local_only=local_only)
     for note in resolved.notes:
         logger.info("OpenCode の役割: %s", note)
-    role_models = resolved.models
+    # 子のモデル（指定の無い子だけ。別の機械のモデルへ回せる）。秘密の会話は手元のモデルだけ
+    from app.integrations.opencode import child_models
+
+    child_plan = child_models.plan(settings, model, confidential=local_only or _confidential())
+    logger.info("OpenCode の子のモデル: %s", child_plan["reason"] or "親と同じ")
+    role_models = child_models.apply_to_roles(resolved.models, resolved.explicit, child_plan)
     # 全ての役割にモデルを明示する（空だと子エージェントは呼んだ側のモデルを引き継ぐ。計画から調査を呼ぶと
     # 調査が計画のモデルで動いてしまう）。主のエージェントは chat_server.switch_agent がセッションのモデルも切り替える
     for name in ("plan", "build"):
@@ -603,29 +553,17 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     for role in roles_mod.SUBAGENT_NAMES:
         agents[roles_mod.SUBAGENT_NAMES[role]] = _role_agent(role, role_models[role])
     models.extend(m for m in role_models.values() if m != model)
+    if child_plan["model"] and child_plan["model"] != model:
+        models.append(child_plan["model"])   # 子が使う
     review = role_models["final_check"]
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
-    if settings.get("adversarial_review") and specs.get("adversarial_review"):
-        plugins.append(specs["adversarial_review"])
-        for name in ("adversarial-reviewer", "constructive-reviewer"):
-            agents[name] = {"model": f"controldeck/{review}"}
-    mode = str(settings.get("auto_advisor") or "off")
-    if mode != "off" and specs.get("auto_advisor"):
-        plugins.append(specs["auto_advisor"])
-        target = role_models["advise"]   # 役割「相談」（空ならセッションと同じ。秘密ならローカル）
-        if target != model:
-            models.append(target)
-        advisor = {
-            "advisor": {"models": [f"controldeck/{target}"]},
-            # 判断（毎回の要否判定）はセッションと同じモデルで行う。別のモデルに
-            # すると判定のたびに載せ替えが起きる。
-            "routing": {"mode": mode, "models": [f"controldeck/{model}"]},
-        }
-    if settings.get("developer_agent"):
-        # 開発担当は役割「開発」（build）のモデルで動く（別のモデルの選択は持たない）
-        agents["developer"] = _developer_agent(role_models["build"])
-    return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents, "advisor": advisor,
-            "reviewer_model": reviewer_model, "auto_review": bool(settings.get("auto_review", True)),
+    parent = str(model or "").removeprefix("controldeck/")
+    # 子が親と同じ同時 1 のモデルで動くか（子のモデルの設定が別のモデルを指していない・親が同時 1）。そうなら子を起こすと親が待たされる
+    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.shared_limit(parent) <= 1
+    reviewer_solo = str(review).removeprefix("controldeck/") == parent and children_contend
+    return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents,
+            "child_plan": child_plan, "reviewer_model": reviewer_model, "reviewer_solo": reviewer_solo, "children_contend": children_contend,
+            "auto_review": bool(settings.get("auto_review", True)),
             "roles": resolved}
 
 
@@ -659,12 +597,10 @@ def save_settings(patch: dict) -> dict:
 
 
 def _api_key_for(base_url: str) -> str:
-    """ゲートウェイ宛なら発行済みAPIキー、直結なら従来どおりダミー。"""
-    if not is_gateway_url(base_url):
-        return "sk-no-key"
+    """自分のゲートウェイ宛なら発行済みの鍵、ほか（箱の中継・直結・よその機械）は従来どおりダミー。"""
     from app.models_mgmt import gateway
 
-    return gateway.get_api_key(create=True) or "sk-no-key"
+    return gateway.internal_api_key(base_url)
 
 
 def _addon_asset_roots() -> list[Path]:
@@ -928,6 +864,24 @@ def _model_limits(model: str) -> dict[str, int] | None:
     try:
         from app.models_mgmt import local_llm
 
+        # OpenCode の session のモデルは「controldeck/<alias>」の形で来る。前置きを外して alias で引く
+        # （外さないと実在のモデルでも auto 扱いになり、2026-12-19 に 128K の DeepSeek が 64K と表示・圧縮されていた）。
+        if model.startswith("controldeck/"):
+            model = model[len("controldeck/"):]
+        from app.models_mgmt import cloud, model_limits
+
+        if model.startswith(("cloud:", "opencode-go/", "opencode/")):
+            pid, _, mid = model.removeprefix("cloud:").partition("/")
+            context, maximum = (cloud.limits_for(pid, mid) if model.startswith("cloud:")
+                                else model_limits.local(pid, mid))
+            if not context:
+                return None
+            from app.models_mgmt import compaction
+
+            output = min(maximum or min(32000, context // 2), context)
+            fire = compaction.threshold(context)
+            return {"context": context, "output": output,
+                    "input": min(context, fire + OPENCODE_COMPACTION_RESERVED) if fire else max(1, context - output)}
         match = next(
             (i for i in local_llm.list_instances() if str(i.get("alias") or "") == model), None)
         if match is not None:
@@ -940,8 +894,12 @@ def _model_limits(model: str) -> dict[str, int] | None:
             candidates = local_llm.llm_instances()
             selected = gateway._selected_runtime()
             mine = [i for i in candidates if str(i.get("runtime") or "") == selected]
-            windows = [w for w in map(_window_of, mine or candidates) if w > 0]
-            context = min(windows) if windows else 0
+            pool = mine or candidates
+            # gateway は起動中のモデルを先に選ぶ。起動中のものがあれば、その窓に合わせる
+            # （設定した窓を使い切れるように）。無いときだけ、どこへ回っても溢れない最も狭い窓。
+            running = [w for w in map(_window_of, [i for i in pool if i.get("loaded")]) if w > 0]
+            windows = [w for w in map(_window_of, pool) if w > 0]
+            context = (min(running) if running else (min(windows) if windows else 0))
         if context <= 0:
             return None
         output = max(1024, context // OPENCODE_OUTPUT_SHARE)
@@ -980,6 +938,9 @@ def _runtime_config(
     skill_ids: set[str] | None = None,
     skill_context: dict | None = None,
     data_class: str = "",
+    egress_gate: bool | None = None,
+    usage: str = "",
+    allow_github: bool = True,
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -998,9 +959,18 @@ def _runtime_config(
         from app.maintenance import cli_box
 
         link = cli_box.new_assistant_link(_config_dir_for(safe_job_id))
+        link.gate = egress_gate        # None なら設定 pod_egress_gate（全体の既定）に従う
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
-                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class)
+                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage)
+    settings = get_settings()
+    boxed = isolation_mode() == "box"
+    github = allow_github and not _confidential() and settings.get("github_box" if boxed else "github_cli")
+    if github and (not boxed or (link and not egress_gate_enabled(egress_gate) and _github_admin(owner_user_id))):
+        skill = Path(__file__).with_name("github")
+        payload.setdefault("skills", {}).setdefault("paths", []).append(str(skill))
+        if boxed:
+            link.github = True
     if chat_server:
         payload["_chat_server"] = True
     if extra_mcp:
@@ -1050,6 +1020,7 @@ def _config_payload(
     skill_ids: set[str] | None = None,
     skill_context: dict | None = None,
     data_class: str = "",
+    usage: str = "",
 ) -> dict:
     """設定の中身（書き込み前）。形は旧来の OpenCode 形式で、_v2_payload が v2 へ読み替える。
 
@@ -1076,7 +1047,9 @@ def _config_payload(
                     # OpenCodeが起こすときは投機デコード優先で常駐させる。
                     "headers": {gateway_client_header(): "opencode",
                                 # RunPod の API サーバーを担い手にするチームだけ、資料の区分を名乗る（ゲートウェイが public・open・dev の要求だけ RunPod へ振る）
-                                **({"x-control-deck-data-class": data_class} if data_class else {})},
+                                **({"x-control-deck-data-class": data_class} if data_class else {}),
+                                # 用途ごとの「どの機械で動かすか」（models_mgmt/usage_placement）。Nexarch の担い手だけ名乗る
+                                **({"x-llm-usage": usage} if usage else {})},
                 },
                 # 画像を送らせるには attachment と modalities の両方が要る。
                 # attachment だけだと OpenCode は画像を text に落として送り、モデルは
@@ -1151,6 +1124,7 @@ def _config_payload(
     for item in ([] if local_only else _cloud_models_for_opencode()):   # 秘密では外部のモデルを並べない
         payload["provider"]["controldeck"]["models"].setdefault(item["id"], {
             "name": f"{item['name']}（外部）", "attachment": True,
+            **({"limit": model_limit} if (model_limit := _model_limits(item["id"])) else {}),
             "modalities": {"input": ["text", "image"], "output": ["text"]},
         })
     # 会話で選んだローカルのモデルへ切り替えられるよう、いま登録されている全てを並べる（無いと
@@ -1170,7 +1144,7 @@ def _config_payload(
         except Exception:  # noqa: BLE001 - 一覧が読めなくても session は止めない
             logger.warning("RunPod のモデルの一覧を読めませんでした")
     for extra in workflow["models"]:
-        if extra.startswith(CLOUD_PREFIX):
+        if extra.startswith(CLOUD_PREFIX) or model_choice.is_zen(extra):
             # 外部モデルは上で並べ済み（名前に「外部」と付く）。ローカル用の項目で上書きしない。
             continue
         payload["provider"]["controldeck"]["models"][extra] = {
@@ -1182,8 +1156,6 @@ def _config_payload(
         payload["plugin"] = workflow["plugins"]
     for agent_name, spec in workflow["agents"].items():
         payload["agent"].setdefault(agent_name, {}).update(spec)   # build・plan は道具の設定へ model を足す
-    if workflow["advisor"]:
-        payload["_auto_advisor"] = workflow["advisor"]
     skill_paths = _skill_paths(skill_ids, run=safe_job_id, context=skill_context)
     if skill_paths:
         payload["skills"] = {"paths": skill_paths}
@@ -1194,29 +1166,20 @@ def _config_payload(
     # 桁が変わる。プロジェクト側の AGENTS.md は残したまま、こちらを足す。
     notes = Path(__file__).with_name("agent-notes.md")
     instructions = [str(notes)] if notes.exists() else []
-    review_notes = Path(__file__).with_name("auto-review.md")
+    if host.shared_loopback and isolation_mode() == "box":       # この OS の箱だけの違い（/tmp・ポート）
+        instructions.append(str(notes.with_name("agent-notes-shared-box.md")))
+    # 親のモデルが同時 1 で reviewer も同じモデルなら、reviewer を子で起こさない（取り合うと親が止まる）。親が git diff を自分で読む。
+    review_notes = Path(__file__).with_name("auto-review-solo.md" if workflow.get("reviewer_solo") else "auto-review.md")
     if workflow.get("auto_review") and review_notes.exists():
-        # 完了の前に reviewer、行き詰まったら advisor()。拡張は道具を足すだけなので、
-        # 「いつ使うか」をここで決めて自動で回るようにする。
         instructions.append(str(review_notes))
     if instructions:
         payload["instructions"] = instructions
-    payload["agent"]["reviewer"] = _reviewer_agent(workflow.get("reviewer_model"))
+    if not workflow.get("reviewer_solo"):
+        payload["agent"]["reviewer"] = _reviewer_agent(workflow.get("reviewer_model"))
+    if workflow.get("children_contend") and any("superpowers" in str(p) for p in workflow["plugins"]):
+        # 子を並べて起こす skill は、同時 1 のモデルでは親と取り合うだけ。無効にする（プラグインに設定は無いので、権限の規則で拒む）
+        payload["permission"].setdefault("skill", {}).update({name: "deny" for name in SUPERPOWERS_PARALLEL_SKILLS})
     docs_server = context7_server()
-    browser = ui_verify_server(safe_job_id)
-    if browser is not None:
-        payload["agent"]["ui-verifier"] = {
-            "mode": "subagent",
-            "description": (
-                "UI 検証の係。開発中の画面（localhost の URL）を実ブラウザで開き、幅 320/390/768/1280 と"
-                "ダークで撮影・操作して、問題を重大度つきで ControlDeck へ報告する。コードは直さない。"
-                "検証したい URL と、確かめたい流れを渡す。"
-            ),
-            "prompt": _ui_verifier_prompt(),
-            "tools": {UI_VERIFY_TOOLS: True, **{name: False for name in UI_VERIFY_DENIED}},
-        }
-        payload["agent"].setdefault("build", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
-        payload["agent"].setdefault("plan", {}).setdefault("tools", {})[UI_VERIFY_TOOLS] = False
     if owner_user_id is not None:
         from app.addons.agent_mcp import MCP_CLIENT_TIMEOUT_MS, issue_opencode_token
         from app.config import get_config
@@ -1240,8 +1203,6 @@ def _config_payload(
                 },
             }
         }
-    if browser is not None:
-        payload.setdefault("mcp", {})[UI_VERIFY_SERVER] = browser
     if docs_server is not None:
         # 道具は 2 つで小さいので主にも持たせる（版を確かめながら書く場面は主にある）。
         payload.setdefault("mcp", {})[CONTEXT7_SERVER] = docs_server
@@ -1510,6 +1471,19 @@ def _config_dir_for(safe_job_id: str) -> Path:
     return _integration_dir() / f"runtime-config-v2-{safe_job_id}"
 
 
+def egress_gate_enabled(override: bool | None = None) -> bool:
+    """OpenCode の箱の外向きを許可リストの関所（egress_proxy）だけに絞るか。
+    実行ごと（チームごと）の指定 override があればそれ、無ければ全体の設定 pod_egress_gate（既定は切）。"""
+    if override is not None:
+        return bool(override)
+    return bool(get_settings().get("pod_egress_gate"))
+
+
+def team_egress_override(value: object) -> bool | None:
+    """チームの設定（"on" / "off" / それ以外＝全体に従う）を、箱の起動の指定（True / False / None）へ。"""
+    return {"on": True, "off": False}.get(str(value or ""))
+
+
 # 箱の外の中継につなぐ設定（設定フォルダ → 中継）。_launch が pod と中継を起こし、_discard_runtime_config が止める
 _BOX_LINKS: dict = {}
 
@@ -1532,6 +1506,11 @@ def _write_v2_config(safe_job_id: str, payload: dict) -> Path:
     config_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(root, 0o700)
     os.chmod(config_dir, 0o700)
+    # 掃除（sweep_team_configs）が「動いている実行の物」を見分ける印: 作ったプロセスの pid と、このプロセスの使用中の一覧
+    marker = root / OWNER_MARKER
+    marker.write_text(str(os.getpid()), encoding="utf-8")
+    os.chmod(marker, 0o600)
+    _LIVE_CONFIGS.add(str(root))
     path = config_dir / "opencode.json"
     temp = path.with_suffix(".tmp")
     v2 = _v2_payload(payload)
@@ -1540,13 +1519,7 @@ def _write_v2_config(safe_job_id: str, payload: dict) -> Path:
     temp.write_text(json.dumps(v2, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(temp, 0o600)
     os.replace(temp, path)
-    # Auto Advisor は $XDG_CONFIG_HOME/opencode/auto-advisor.json を読む。
-    advisor_path = config_dir / "auto-advisor.json"
-    if payload.get("_auto_advisor"):
-        advisor_path.write_text(json.dumps(payload["_auto_advisor"], ensure_ascii=False, indent=2), encoding="utf-8")
-        os.chmod(advisor_path, 0o600)
-    else:
-        advisor_path.unlink(missing_ok=True)
+    (config_dir / "auto-advisor.json").unlink(missing_ok=True)   # 廃止した Auto Advisor の設定が残っていたら消す
     _link_cli_config(config_dir)
     return root
 
@@ -1576,7 +1549,7 @@ def _runtime_env(runtime: str, config: Path, project: Path | None = None) -> dic
 
 def isolation_mode() -> str:
     """OpenCode を動かす場所。設定が box でも podman が無ければ host。"""
-    if get_settings().get("isolation", "box") == "box" and shutil.which("podman"):
+    if get_settings().get("isolation", "box") == "box" and host.tool("podman"):
         return "box"
     return "host"
 
@@ -1676,6 +1649,20 @@ def project_tmp_dir(project: Path) -> Path:
     return folder
 
 
+def github_box_env(directory: Path, path: str) -> dict[str, str]:
+    """gh は Unix socket、git は専用の remote helper を使う。通常の remote URL は保存したまま。"""
+    tools = Path(__file__).with_name("github")
+    env = {"GH_CONFIG_DIR": str(directory), "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+           "AONEXIS_GITHUB_SOCKET": str(directory / "bridge.sock"), "GIT_TERMINAL_PROMPT": "0",
+           "GIT_EXEC_PATH": str(tools), "PATH": f"{path}:/usr/lib/git-core"}
+    prefixes = ("git@github.com:", "ssh://git@github.com/")
+    env["GIT_CONFIG_COUNT"] = str(len(prefixes))
+    for index, prefix in enumerate(prefixes):
+        env[f"GIT_CONFIG_KEY_{index}"] = "url.https://github.com/.insteadOf"
+        env[f"GIT_CONFIG_VALUE_{index}"] = prefix
+    return env
+
+
 def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
             interactive: bool, readonly: tuple[Path, ...] = (), extra_env: dict[str, str] | None = None,
             env_file: Path | None = None) -> tuple[list[str], dict[str, str]]:
@@ -1684,10 +1671,12 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     箱で書けるもの: プロジェクト、この session の設定、UI 検証の写真・MCP の長い結果の置き場、
     OpenCode 自身の履歴。読み取り専用: ホストの /usr・/etc・/opt、管理領域の道具、ControlDeck の
     Python（MCP bridge）と指示ファイル、有効なスキル、Add-on の資産、ターミナルの添付、git の設定、
-    （GitHub 連携をオンにしたときだけ）gh の設定。本番の data・秘密鍵・他のプロジェクトは見えない。
+    GitHub 連携を許したときは専用の中継。本番の data・秘密鍵・他のプロジェクトは見えない。
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
+        if host.needs_box and get_settings().get("isolation", "box") == "box":
+            raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
     from app.maintenance import sandbox
     from app.terminals import attachments
@@ -1708,10 +1697,6 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     # リンク先が箱の外になり、Tab の plan 切替など利用者のキー設定が消える。
     # integration 全体を公開せず、TUI 設定の1枚だけを読み取り専用で渡す。
     readonly_paths.append(cli_config_path())
-    from app.features import playwright_browsers
-
-    if playwright_browsers.mcp_browsers_path().is_dir():
-        readonly_paths.append(playwright_browsers.mcp_browsers_path())   # MCP の録画用 ffmpeg（読み取り専用）
     gitconfig = real_home / ".gitconfig"
     if gitconfig.is_file():
         readonly_paths.append(gitconfig)
@@ -1737,19 +1722,28 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
         box_env.update(usb_plan["env"])
         usb.attach_notes(config, usb_plan["notes"])
     pod = ""
+    ports = [int(command[command.index("--port") + 1])] if host.shared_loopback and "serve" in command and "--port" in command else []
     link = _BOX_LINKS.get(str(config))
-    if link is not None and not interactive:
+    if link is not None and (not interactive or link.github):
         # ControlDeck の口は箱の外の中継だけ（pod の pasta で、ホストへは中継のポート 1 つしか届かない）。
         # 会話サーバー（serve）だけは、ホストから箱の `--port` を呼べるよう、そのポートを公開する
         from app.maintenance import cli_box
 
         serve_port = int(command[command.index("--port") + 1]) if "serve" in command and "--port" in command else None
         try:
-            pod = cli_box.start_assistant(link, serve_port=serve_port, gate=bool(get_settings().get("pod_egress_gate")))
+            pod = cli_box.start_assistant(link, serve_port=serve_port, gate=egress_gate_enabled(link.gate))
         except cli_box.BoxError as exc:
             raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
+    if link is not None and link.github and pod and not link.egress_port and get_settings().get("github_box"):
+        try:
+            directory = cli_box.start_github(link.name, _settings_path())
+        except (cli_box.BoxError, OSError) as exc:
+            cli_box.stop_assistant(link.name)
+            raise CodeAgentError("GitHub の中継を起動できませんでした") from exc
+        readonly_paths.append(directory)
+        box_env.update(github_box_env(directory, box_env["PATH"]))
     if link is not None and link.egress_port:
-        proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（ControlDeck の中継・自分の serve は直に）
+        proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（AONEXIS の中継・自分の serve は直に）
         box_env.update({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "https_proxy": proxy, "http_proxy": proxy,
                         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
                         # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
@@ -1758,14 +1752,95 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
                                   binds=[(project_tmp_dir(project), Path("/tmp")), *(usb_plan["binds"] if usb_plan else [])],
-                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [])
+                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [],
+                                  ports=[] if pod else ports)        # pod の公開は pod の側で指定済み
     return argv, {}
 
 
+OWNER_MARKER = ".owner-pid"
+TEAM_CONFIG_PREFIX = "runtime-config-v2-team-"
+# このプロセスが作って、まだ使っている設定フォルダ（_discard_runtime_config で外す）
+_LIVE_CONFIGS: set[str] = set()
+
+
 def _discard_runtime_config(runtime: str, config: Path) -> None:
-    """job 別の runtime config（v2 は directory）をまとめて消す。箱の外の中継と pod もここで止める。"""
+    """job 別の runtime config（v2 は directory）をまとめて消す。箱の外の中継と pod もここで止める。
+    期限の短い MCP の鍵は opencode.json にあるので、フォルダごと消す前に先にそのファイルを消す。"""
     release_box(config)
+    _LIVE_CONFIGS.discard(str(config))
+    (config / "opencode" / "opencode.json").unlink(missing_ok=True)
     shutil.rmtree(config, ignore_errors=True)
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_team_configs(*, min_age: float = 600.0, legacy_age: float = 7 * 3600.0, live_max_age: float = 8 * 3600.0, now: float | None = None,
+                       dry_run: bool = False) -> dict:
+    """使い終わった Nexarch の設定フォルダ（runtime-config-v2-team-*。期限の短い MCP の鍵が入る）を消す。
+
+    動いている実行の物は消さない:
+    - このプロセスが使用中の物（_LIVE_CONFIGS。ただし 8 時間を超えた物は外し忘れとして消す）。ほかのプロセスが作って、その pid がまだ生きている物。
+    - 作って min_age 秒たっていない物（作った直後・起動の途中）。
+    - 作ったプロセスが分からない物（印なし。古い版が作った）は、チームリーダーの上限（6 時間）を超えた legacy_age 秒後から。
+    作ったプロセスが死んでいる物は、止まった実行の残りなので消す。
+    """
+    import time as _time
+
+    current = now if now is not None else _time.time()
+    removed: list[str] = []
+    kept = {"live": 0, "owner_alive": 0, "young": 0, "legacy_young": 0}
+    for path in sorted(_integration_dir().glob(f"{TEAM_CONFIG_PREFIX}*")):
+        if not path.is_dir() or path.is_symlink():
+            continue
+        try:
+            mtimes = [path.stat().st_mtime] + [p.stat().st_mtime for p in path.glob("opencode/opencode.json")]
+        except OSError:
+            continue
+        age = current - max(mtimes)
+        if str(path) in _LIVE_CONFIGS:
+            if age < live_max_age:
+                kept["live"] += 1
+                continue
+            _LIVE_CONFIGS.discard(str(path))    # 8 時間（リーダーの上限 6 時間より長い）たった使用中は、外し忘れの残り
+        try:
+            owner = int((path / OWNER_MARKER).read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            owner = 0
+        if owner:
+            if owner != os.getpid() and _pid_alive(owner):
+                kept["owner_alive"] += 1
+                continue
+            if age < min_age:
+                kept["young"] += 1
+                continue
+        elif age < legacy_age:
+            kept["legacy_young"] += 1
+            continue
+        removed.append(path.name)
+        if not dry_run:
+            (path / "opencode" / "opencode.json").unlink(missing_ok=True)
+            shutil.rmtree(path, ignore_errors=True)
+    return {"removed": len(removed), "names": removed[:100], "kept": kept, "dry_run": dry_run}
+
+
+if __name__ == "__main__":     # ./deck.sh opencode-cleanup [--dry-run]
+    import argparse
+
+    parser = argparse.ArgumentParser(description="使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を掃除する")
+    parser.add_argument("--dry-run", action="store_true", help="消さずに、消す物を表示する")
+    parser.add_argument("--all-stale", action="store_true",
+                        help="印の無い古い物も、作って 1 分たっていれば消す（AONEXIS を止めた後・再起動の後に）")
+    args = parser.parse_args()
+    result = sweep_team_configs(dry_run=args.dry_run, legacy_age=60.0 if args.all_stale else 7 * 3600.0)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def _run_argv(runtime: str, binary: Path, message: str, model: str, project: Path) -> list[str]:
@@ -1877,7 +1952,7 @@ def import_project(source_path: str) -> dict:
     """
     import shutil as _shutil
 
-    source = files.resolve(source_path)
+    source = files.resolve_tree(source_path)
     if not source.is_dir():
         raise CodeAgentError("フォルダを指定してください")
     root = codedev_root()
@@ -2055,8 +2130,8 @@ async def run_chat(
     if not instruction.strip():
         raise CodeAgentError("指示が空です")
     runtime, binary = active_binary()
-    systemd_run = shutil.which("systemd-run")
-    systemctl = shutil.which("systemctl")
+    systemd_run = host.tool("systemd-run")
+    systemctl = host.tool("systemctl")
     if systemd_run is None or systemctl is None:
         raise CodeAgentError("systemd user managerを利用できません")
     settings = get_settings()
@@ -2174,8 +2249,8 @@ class OpenCodeProvider:
         endpoint = (base_url or settings["base_url"]).strip().rstrip("/")
         model_id = (model or settings["model"]).strip()
         runtime, binary = active_binary()
-        systemd_run = shutil.which("systemd-run")
-        systemctl = shutil.which("systemctl")
+        systemd_run = host.tool("systemd-run")
+        systemctl = host.tool("systemctl")
         if systemd_run is None or systemctl is None:
             raise CodeAgentError("systemd user managerを利用できません")
         runtime_config = await asyncio.to_thread(_runtime_config,
@@ -2189,7 +2264,7 @@ class OpenCodeProvider:
         prompt_path.write_text(_prompt(operation, instruction), encoding="utf-8")
         os.chmod(prompt_path, 0o600)
         unit = f"cdfeature-opencode-{re.sub(r'[^a-zA-Z0-9_-]', '', job.id)[:24]}"
-        command = [*_run_argv(runtime, binary, "添付されたControl Deckの指示を実行してください。",
+        command = [*_run_argv(runtime, binary, "添付されたAONEXISの指示を実行してください。",
                               model_id, project), "--file", str(prompt_path)]
         command, launch_env = _launch(runtime, command, project, runtime_config, interactive=False,
                                       readonly=(prompt_path,))

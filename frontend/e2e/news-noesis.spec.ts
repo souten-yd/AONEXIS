@@ -8,7 +8,7 @@ import { mockNoesis } from "./support/news-noesis-mock";
 /** 目的: News を「Noesis の窓」として作り直した画面（/news）を確かめる。API は page.route の模擬（本物の Noesis の応答の形・点 10,000 の地図）。外へ通信しない・本番の Noesis に触れない。
  *  守ること: ①今日＝Noesis の札・変化と食い違いの 1 行・分野ごとの今週の流れ・放送局が続く ②記事の板（訳・原文・関係する物）→ 物の板（関係・最近の記事）→ 地図へ・同じものを Noesis で開く道
  *  ③変化＝件数・食い違いの組（どちらが正しいかは言わない）・タブの印・古い Noesis では断り書き ④地図＝点と線の数が Noesis の応答と同じ（間引かない）・見え方 4 つ・点を押すと記事と関係へ・探すと寄る
- *  ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／ControlDeck）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る
+ *  ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／AONEXIS）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る
  *  ⑦PC 幅・390px・320px で横にあふれない・ライトとダーク。写真は ~/ControlDeck-評価/2026-12-02-Newsの改修-写真/。
  *  評価: 見える文言・testid・地図の入れ物の data-nodes／data-edges（描いた数）・リンクの href。
  *  対象: feature:news, file:frontend/src/pages/News.tsx, file:frontend/src/features/news/noesis/NoesisPanels.tsx, file:frontend/src/features/news/noesis/MapCanvas.tsx, file:frontend/src/features/news/noesis/Sheets.tsx
@@ -218,10 +218,10 @@ test("News（Noesis の窓）: 検索は出どころの札を出す・記事の�
   await rows.nth(1).click();
   await expect(page.getByRole("dialog", { name: "物" })).toBeVisible();
   await page.getByRole("dialog", { name: "物" }).getByRole("button", { name: "閉じる" }).click();
-  // 全文（手元）: 出どころは ControlDeck
+  // 全文（手元）: 出どころは AONEXIS
   await page.getByRole("button", { name: "全文", exact: true }).click();
   await box.fill("Qwen");
-  await expect(page.getByTestId("origin-badge")).toHaveText("ControlDeck・手元の記事");
+  await expect(page.getByTestId("origin-badge")).toHaveText("AONEXIS・手元の記事");
   await shot(page, "検索-手元-390-dark");
   // 新着の記事のカード: Noesis から同期した記事（hub_id つき）は「関係」から板へ
   await box.fill("");

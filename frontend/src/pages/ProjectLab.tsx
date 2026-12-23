@@ -24,7 +24,7 @@ import { WS_STATES, WorkspaceBadge, WorkspaceResultCard, ago, type WorkspaceProg
 import { LS_CONV } from "../features/workflows/workspaceTargets";
 
 type SheetKind = "projects" | "files" | "info" | "runs" | null;
-/** Project Lab の表示: プロジェクト（CodeDEV）か作業場（ControlDeck 本体の複製の箱）か。一覧は 1 つ（2026-11-28） */
+/** Project Lab の表示: プロジェクト（CodeDEV）か作業場（AONEXIS 本体の複製の箱）か。一覧は 1 つ（2026-11-28） */
 type LabView = "projects" | "workspaces";
 
 
@@ -262,7 +262,7 @@ export default function ProjectLabPage() {
           {/* 起点のボタン直下（左上基点）から開く。中央のシートだと視線と操作位置がずれる。 */}
           <Popover open={sheet === "projects"} label={labView === "workspaces" ? "作業場" : "プロジェクト"} onClose={() => setSheet(null)}>
             {/* 1 つの一覧（2026-11-28 利用者「プロジェクトと作業場を分ける必要ある？ControlDeck の改修以外は同じ所で良い」）:
-                プロジェクト（CodeDEV。AI チーム・AI アシスタントの作業場所もここ）。作業場（箱）は ControlDeck 本体の改修
+                プロジェクト（CodeDEV。AI チーム・AI アシスタントの作業場所もここ）。作業場（箱）は AONEXIS 本体の改修
                 （本体の複製とミラー）のときだけなので、あるときだけ下に小見出しを付けて並べる。 */}
             <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">プロジェクト</p>
             {projects.map((project) => (
@@ -283,7 +283,7 @@ export default function ProjectLabPage() {
             {workspacesAvailable && wsItems.length > 0 && (
               <>
                 <p className="mt-2 border-t border-zinc-100 px-2.5 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:border-zinc-800">
-                  ControlDeck の改修（本体の複製）{wsActive > 0 && `・動いている ${wsActive}`}
+                  AONEXIS の改修（本体の複製）{wsActive > 0 && `・動いている ${wsActive}`}
                 </p>
                 {wsItems.map((w) => (
                   <WorkspaceRow key={w.name} item={w} selected={labView === "workspaces" && w.name === wsName}
@@ -369,7 +369,7 @@ export default function ProjectLabPage() {
                 {workspacesAvailable && wsItems.length > 0 && (
                   <>
                     <p className="mt-3 border-t border-zinc-100 px-2 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:border-zinc-800">
-                      ControlDeck の改修（本体の複製）
+                      AONEXIS の改修（本体の複製）
                     </p>
                     {wsItems.map((w) => (
                       <WorkspaceRow key={w.name} item={w} selected={false} onSelect={() => { setLabView("workspaces"); setWsName(w.name); }} />
@@ -383,14 +383,14 @@ export default function ProjectLabPage() {
                   className="mb-1 min-h-9 w-full rounded-lg px-2 text-left text-xs font-medium text-accent-600 hover:bg-zinc-50 dark:text-accent-400 dark:hover:bg-zinc-800">
                   ← プロジェクトの一覧
                 </button>
-                <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">ControlDeck の改修（本体の複製）</p>
+                <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">AONEXIS の改修（本体の複製）</p>
                 {wsProgressQuery.isLoading && <Skeleton className="mx-2 h-14 rounded-xl" />}
                 {wsItems.map((w) => (
                   <WorkspaceRow key={w.name} item={w} selected={w.name === wsName} onSelect={() => setWsName(w.name)} />
                 ))}
                 {wsItems.length === 0 && !wsProgressQuery.isLoading && (
                   <p className="px-2 text-xs leading-relaxed text-zinc-400">
-                    ControlDeck 本体の複製（作業場）はありません。ふつうのプロジェクトは上の一覧（CodeDEV）にあります。
+                    AONEXIS 本体の複製（作業場）はありません。ふつうのプロジェクトは上の一覧（CodeDEV）にあります。
                   </p>
                 )}
               </>
@@ -658,7 +658,7 @@ function WorkspaceStage({
       <Centered>
         <p className="text-base font-semibold">作業場がありません</p>
         <p className="mt-1.5 text-sm leading-relaxed text-zinc-500">
-          AI アシスタントの作業フォルダの選択欄の「🧪 ＋ 新しい作業場」から作れます（ControlDeck を直す・試すための、元から隔離した箱です）。
+          AI アシスタントの作業フォルダの選択欄の「🧪 ＋ 新しい作業場」から作れます（AONEXIS を直す・試すための、元から隔離した箱です）。
         </p>
       </Centered>
     );
@@ -1220,7 +1220,7 @@ function InfoPanel({
           <span className="block text-xs font-medium">外部CDNを常に許可</span>
           <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
             three.js などをCDNから読み込むページを、毎回の確認なしで表示します。プレビューは常に隔離（sandbox）のままなので、
-            Control Deck の情報へは到達できません。
+            AONEXIS の情報へは到達できません。
           </span>
         </span>
       </label>
@@ -1290,7 +1290,8 @@ export function TeamSection({ projectId }: { projectId: string }) {
       {team.team_branch && (
         <p className="mt-1.5 text-[11px] text-zinc-500">
           成果はブランチ <span className="font-mono">{team.team_branch}</span> にあります（元の <span className="font-mono">{team.base_branch}</span> から
-          <span className="num"> +{team.added} −{team.removed}</span>・{team.files.length} ファイル）
+          {team.files_error ? <> 変更ファイルを読めませんでした: {team.files_error}</>
+            : <><span className="num"> +{team.added} −{team.removed}</span>・{team.files.length} ファイル</>}）
         </p>
       )}
       {team.files.length > 0 && (

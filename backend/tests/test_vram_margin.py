@@ -220,3 +220,13 @@ def test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib(policy):
     ling.write_text(json.dumps({'args': ['--reserve-gb', '0.5']}))
     cfg = json.loads(maya_s._apply_vram_margin({'alias': 't', 'config': ling, 'family': 'ling'}).read_text())
     assert cfg['args'][-2:] == ['--reserve-gb', '3']
+
+
+def test_deepseek_slot_keep_is_not_forced_until_measured(policy):
+    """MAYA_DS4_SLOT_KEEP（会話を取っておく）は、本番で RAM・ディスク・読み直しの時間を測るまで既定で入れない（測ってから入れる決まり）。"""
+    from app.models_mgmt import maya_s
+
+    path = policy / 'ds.json'
+    path.write_text(json.dumps({'args': ['--reserve-mib', '700']}))
+    maya_s._apply_vram_margin({'alias': 'ds', 'family': 'deepseek', 'config': path})
+    assert 'MAYA_DS4_SLOT_KEEP' not in (json.loads(path.read_text()).get('env') or {})

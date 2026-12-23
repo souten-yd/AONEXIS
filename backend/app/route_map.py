@@ -31,6 +31,7 @@ GUARDS = {
     "no_secrets": "鍵・トークンの値を読まない・返さない・ログに出さない（暗号化して保存）",
     "ssrf_guard": "ネットワーク宛先の検査（DNS・IP・許した URL・リダイレクトなど。適用範囲はルートごと）",
     "destination_policy": "LLM の機密・ローカル専用・オフライン方針に従う接続先の制限（一般の DNS・IP 検査ではない）",
+    "peer_allowlist": "接続元の IP を許可した範囲（家の LAN・Tailscale・ループバック）だけに絞る。外れたらすぐ閉じる",
     "loopback": "同じ機械（127.0.0.1）の中だけ",
     "content_fingerprint": "要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所）",
 }
@@ -62,8 +63,11 @@ class LockGate:
 LOCK_GATES: tuple[LockGate, ...] = (
     LockGate("lock-source", "鍵のおおもと", "会話の鍵（confidential_at）をかける・外す入口。鍵をかけた会話は、使える機能が絞られる（フォークも鍵を引き継ぐ）",
              ("confidential",), ("backend/app/workflows/chat_persist.py",), "confidential_at"),
-    LockGate("protected-search", "守る資料の検索", "守る資料は確認済みの管理下ローカル LLM に限り通常チャットでも探せる。回答へ入れる前に同じ会話の鍵を付ける",
-             ("confidential",), ("backend/app/knowledge/protection.py",), "is_protected_collection"),
+    LockGate("knowledge-access-gate", "守る資料の関所（資料×呼び手×鍵）",
+             "守る資料を出すかを 1 か所（access_gate.decide・規則の表 access_rules.json・呼び手の区分 caller_tier）で決める。ローカル（この PC・home_lan）は引ける（読んだ会話には鍵が付く）／外部のモデルは守る資料を引けない／自分の案件・アイデアは鍵のある会話のローカルだけ。鍵の会話は外部のモデルを選べない（置き換えず 409）",
+             ("confidential",),
+             ("backend/app/knowledge/access_gate.py", "backend/app/knowledge/access_rules.json", "backend/app/security/caller_tier.py",
+              "backend/app/knowledge/protection.py"), "def decide"),
     LockGate("llm-destination", "LLM の行き先", "鍵をかけた会話は、ローカルの LLM だけを行き先にできる（クラウドは断る）",
              ("local_only",), ("backend/app/models_mgmt/runtime_provider.py", "backend/app/models_mgmt/gateway.py"), "check_destination"),
     LockGate("egress", "外への HTTP", "外へ出る通信は、鍵をかけた会話と守るデータなら断る",
@@ -83,7 +87,7 @@ AREAS = {
     "ui": "利用者・画面・API",
     "llm": "LLM（ゲートウェイ・ローカル・外部）",
     "assistant": "AI アシスタントと OpenCode",
-    "mcp": "ControlDeck の MCP の道具",
+    "mcp": "AONEXIS の MCP の道具",
     "nexarch": "Nexarch（AI Commander・チーム）",
     "external": "外部への通信の出口",
     "notify": "通知",
@@ -125,7 +129,7 @@ NODES: tuple[Node, ...] = (
     Node("gateway", "LLM ゲートウェイ（/api/v1/llm/v1）"),
     Node("ai_gateway", "Add-on 用 AI ゲートウェイ（ローカル専用）"),
     Node("runtime_provider", "内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"),
-    Node("local_runtimes", "ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先）"),
+    Node("local_runtimes", "ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance。内部の直結の宛先）"),
     Node("cpu_llm", "CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"),
     Node("load_store", "負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"),
     Node("llama", "llama.cpp"),
@@ -133,10 +137,11 @@ NODES: tuple[Node, ...] = (
     Node("maya", "Maya"),
     Node("radiance", "Radiance"),
     Node("sly", "Sly-Radiance"),
-    Node("ollama", "Ollama"),
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
     Node("runpod", "RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"),
-    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
+    Node("model_files", "モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体）"),
+    Node("home_hub", "家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物）"),
+    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。別のリポジトリ souten-yd/ControlDeckNode。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
     Node("companion", "コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi）"),
@@ -147,7 +152,7 @@ NODES: tuple[Node, ...] = (
     Node("addons", "Add-on（外部アプリ）"),
     Node("opencode", "OpenCode（serve・実行）"),
     Node("opencode_tui", "OpenCode の TUI（tmux）"),
-    Node("mcp", "ControlDeck の MCP サーバー"),
+    Node("mcp", "AONEXIS の MCP サーバー"),
     Node("mcp_bridge", "MCP の橋（stdio）"),
     Node("sandbox_box", "箱の OpenCode（sandbox）"),
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
@@ -182,7 +187,7 @@ NODES: tuple[Node, ...] = (
 ROUTES: tuple[Route, ...] = (
     # ------------------------------------------------------------ ui
     Route("ui-browser", "user", "frontend", "api", "画面の操作・表示（PWA・iPhone の殻を含む）", ("auth",),
-          _o("main.py"), "ui", "ログインは auth（パスワード・passkey・TOTP）。アカウントは souten だけ"),
+          _o("main.py"), "ui", "ログインは auth（パスワード・passkey・TOTP）。アカウントは管理者の 1 つだけ"),
     Route("ui-api-core", "frontend", "backend", "api",
           "画面の操作と表示データ（Home・Apps・Files・Logs・System・設定・認証・アクセス管理）",
           ("auth", "audit", "path_check"),
@@ -193,9 +198,9 @@ ROUTES: tuple[Route, ...] = (
           _o("route_map_api.py", "feature_map_api.py"), "ui",
           "両方 settings.manage・読み取り専用。守り・担当・コードの分類だけを返し、動作中の設定や鍵の値を読まない。"),
     Route("ui-api-models", "frontend", "backend", "api",
-          "モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形を含む）",
+          "モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形・「載るか」の判断 model_fit＝ランタイムの判定→実測→目安の順を画面と GPU の受け入れの両方で使う、を含む）",
           ("auth", "audit", "path_check"),
-          _o("models_mgmt/router.py", "models_mgmt/model_paths.py", "models_mgmt/runtime_catalog.py",
+          _o("models_mgmt/router.py", "models_mgmt/model_paths.py", "models_mgmt/runtime_catalog.py", "models_mgmt/model_fit.py",
              "models_mgmt/runtime_settings.py", "resources/router.py", "jobs/router.py"), "ui"),
     Route("ui-api-features", "frontend", "backend", "api", "機能（オプション）の導入・更新・設定、Add-on の管理", ("auth", "audit"),
           _o("features/router.py", "addons/router.py"), "ui"),
@@ -206,7 +211,7 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
     Route("companion-usb-provision", "backend", "host_usb", "file",
-          "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・ControlDeck の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
+          "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・AONEXIS の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
           ("auth", "audit", "path_check", "approval", "no_secrets"),
           _o("companion/usb.py", "companion/router.py", "companion/service.py"), "ui",
           "利用者の依頼（2026-12-06）: 機器ごとの Wi-Fi 設定と番号入れをやめる。Wi-Fi のパスワードは data/companion/usb-wifi.json に security.crypto で暗号化（0600）し、画面へは返さない。"
@@ -219,13 +224,13 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py", "companion/talk.py", "companion/llm.py", "companion/voice.py"), "assistant",
           "素材の口 /device/apps/{id}/data/{path}（GET・HEAD・Range）は置き場 data/companion/apps/<id>/data の中だけ（resolve で外・symlink は拒否）・毎分 600 回まで・監査は 10 分に 1 回。入れるのは管理者の PUT /companion/apps/{id}/data（zip・zip slip 拒否）。"
           "素材の目録 /device/apps/{id}/data-index（GET・HEAD・ETag=rev・304。SD の素材の差分更新用に path・size・crc32 を並べた text/plain。同じ置き場の読み取りだけで新しい出口・外への通信は無い。入れ替えのとき appdata.import_zip が data/companion/apps/<id>/data-index.txt を原子的に作り、無い・古いときは初回の要求で作る。取得の制限は素材と同じ枠）。"
-          "M5OS の ELF は /device/apps?board=<機種>&kind=m5os で見える。GET /device/apps/{id}/elf は登録した機種・SHA と機器の鍵が揃う時だけ、検証済み ELF を配信（URL は同じ ControlDeck 内、private/no-store、Content-Encoding identity・正確な Content-Length、別機種や旧版へ落とさない）。"
+          "M5OS の ELF は /device/apps?board=<機種>&kind=m5os で見える。GET /device/apps/{id}/elf は登録した機種・SHA と機器の鍵が揃う時だけ、検証済み ELF を配信（URL は同じ AONEXIS 内、private/no-store、Content-Encoding identity・正確な Content-Length、別機種や旧版へ落とさない）。"
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
-          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（ControlDeck 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。機器ごとの「読み上げの声・速さ」（companion/voice.py。GET /device/voices・PUT /device/voice・POST /device/voice/sample・画面の PUT /companion/devices/{id}/voice）も同じで、その機器だけに効き（全体の TTS 設定 speech-engines.json・アシスタントの読み上げは変えない）、声の一覧・速さの範囲は Models の TTS と同じ speech/settings、合成できなければ全体の既定の声で合成し直す。"
+          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（AONEXIS 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。機器ごとの「読み上げの声・速さ」（companion/voice.py。GET /device/voices・PUT /device/voice・POST /device/voice/sample・画面の PUT /companion/devices/{id}/voice）も同じで、その機器だけに効き（全体の TTS 設定 speech-engines.json・アシスタントの読み上げは変えない）、声の一覧・速さの範囲は Models の TTS と同じ speech/settings、合成できなければ全体の既定の声で合成し直す。"
           "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は既定でローカルの LLM）。秘密の会話ではクラウドを選んでいても手元に落とし（llm.route_for と _start_send の offline.local_target）、返事に「手元のモデルで答えます」を添える。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。ランチャー自身の更新も同じ置き場（kind=launcher・機種別）から GET /device/launcher（版・大きさ・sha256・url）と /device/launcher/firmware（GET・HEAD・Range・Content-Length・identity）で配る（2026-12-08・登録は管理者の PUT /firmware?kind=launcher&board=）。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("companion-apps-github", "backend", "github", "egress",
           "時計のアプリ（登録簿 data/companion/registry.json に登録した souten-yd の repo。初期値は ChaosWatch・ChaosHead・コンパニオン・SplashBox・唐揚げダンジョン）の取り込み: 管理者が画面で「確かめる」「登録」「今すぐ確かめる」「最新を取り込む」を押したときと、機器が目録（/device/apps）を問い合わせたとき（アプリごとに 10 分に 1 回まで・同時に 1 本・版が変わったときだけ・機器は 3 秒まで待つ）、許可した repo の最新 Release（機種ごとの <id>-launcher.bin・<id>-cores3-launcher.bin と manifest.json）を取り、機種ごとに sha256 を照合して data/companion/firmware へ機種別に置く。時計はここから LAN だけで、自分の機種（?board=）の版だけを取る（GitHub と直接話さない）。manifest に data（素材の zip の file・size・sha256・root・files・bytes・catalogCrc）があるアプリは、bin の照合の後に素材の zip を一時ファイルへ取り（同じ GITHUB_DOWNLOAD・MAX_ZIP_BYTES まで・素材が今と同じなら取らない）、root の項目だけを展開して数・大きさ・目録 CRC を照合し、置き場を入れ替えてから bin を公開する（公開に失敗すれば置き場を戻す・照合に落ちれば何も変えない）。manifest の icon（32×32 RGB565 の base64＝2732 文字）と color（#RRGGBB）は形を確かめたものだけ版の記録に残し、目録の各項目に付けて返す（形が違えば捨てて警告・取り込みは続く。目録の大きさは 1 アプリ約 2.8KB 増）",
-          ("ssrf_guard", "approval", "audit"), _o("companion/apps.py", "companion/registry.py", "companion/router.py", "companion/firmware.py", "companion/elf_assets.py", "web_collector/egress.py"), "external",
+          ("ssrf_guard", "approval", "audit"), _o("companion/apps.py", "companion/registry.py", "companion/router.py", "companion/firmware.py", "companion/elf_assets.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "manifest の任意の elf は固定名 <id>-<機種>.elf・同じ正式 Release・上限 4MiB・サイズと SHA・Xtensa ELF32 の実行領域・機種の埋め込み印を検査して、従来 bin とは別に保存する。旧機器へは本物の bin（同じ版の ELF は追加情報としてのみ）、kind=m5os には機種別 ELF の行のみ。"
           "出口は egress.pinned_get_sync（api.github.com と github.com・.githubusercontent.com だけ・https・リダイレクトの各段も検査・firmware は 4MiB まで）。"
           "取る repo は登録簿の repo だけで、登録できる持ち主は registry.OWNERS（souten-yd）の 1 か所・URL は https://github.com/souten-yd/<repo> か souten-yd/<repo> の形だけ（他の持ち主・余計なパス・クエリ・.. は GitHub へ取りに行く前に 422）・id は a-z0-9_- の 12 文字まで（既存・launcher・置き場の名前と重なれば 409）。登録の「確かめる」は最新 Release の API と manifest.json だけを取る（登録簿を変えない）。資産の名前も表の機種ごとの名前か manifest の名指しだけ、URL も repo の Release の下だけ。"
@@ -256,26 +261,50 @@ ROUTES: tuple[Route, ...] = (
              "knowledge/reader/core.py", "knowledge/reader/graph.py", "knowledge/reader/digitize.py", "knowledge/reader/tables.py", "knowledge/reader/profiles.py",
              "knowledge/reader/register.py", "knowledge/upload.py", "knowledge/ingest_resume.py", "knowledge/reader/refresh.py", "knowledge/trash.py", "knowledge/reader/blocks.py", "knowledge/reader/paper.py", "knowledge/reader/book.py", "knowledge/reader/classify.py", "knowledge/reader/vlm_full.py",
              "patents/router.py", "memory/router.py"), "ui",
-          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。資料を選んで消す（DELETE /knowledge/documents/{ref}・POST /knowledge/documents/delete|restore・GET /knowledge/trash・knowledge の編集権限・守る資料も同じ・監査は件数と ref だけ）は knowledge/trash.py の 1 本: 消した文書は分野ごとの隠しコレクション __trash_<分野>__（kind=trash。list_collections が返さないので一覧・検索・AI の文脈から外れ、noesis_migrate.candidates も除くので Noesis へは次の同期で取り下げの列に入り、串刺し検索の欄の索引 search_index からも外れる）へ 30 日間移し（置き場ごとの削除も同じ道: DELETE /knowledge/collections/{name}＝中身をごみ箱へ・決まった置き場は置き場を残す・POST /knowledge/collections/{name}/restore・GET /knowledge/collections/{name}/delete-preview・knowledge/collection_groups.py が一覧のカテゴリ）、毎日の掃除（news_loop → trash.tick）が本当に消す（断片・埋め込み・索引・リンク・使う文書の無くなった原本と図の blob）。資料の扱いの判定は knowledge/policy_sheet.py の判定シート 1 部品（決まりの表→Decision。2026-12-02 利用者。新しい種類・入口・道具は表に行を足す）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。本・PDF・規格（PDF）の取り込み Job は再起動のあと続きから再開する（knowledge/ingest_resume.py。Job 基盤の register_resumable に載せるだけ。端末から送ったファイルは終わる＝成功・失敗・取り消しまで消さず、掃除 upload.sweep も再開に使うものは消さない。再開は同じ原本で取り込み直し、PDF は原本のハッシュの塊ごとの途中結果で続きから）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに行が詰まる・列数のばらつき・大半が空・数値の列の崩れ・行頭の表の見出しだけ・スキャンだけのページ。図・グラフの誤検出は除く）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。元の抽出と語がほぼ同じなら元を残し、見出し行の抜け・列数のばらつきは警告を付ける。画像を VLM に渡す範囲（2026-12-04）: ai_use=allowed で守る資料でない文書は従来どおり。ai_use=local_only（買った本・ライセンス不明の論文・機密の特許）は本文を保存してよいときだけ**手元の VLM にだけ**渡す（pdf_tables.vlm_permitted / vlm_permitted_doc が intake の方針だけを読む。行き先の保証は pdf_ingest.vlm_ask の 1 か所＝require_local_target を通らない宛先は断り・要求に local_only=True を付けゲートウェイが手元のノード以外へ振り分けない。クラウド・RunPod・OpenRouter へは出ない）。講座の写しの取り込み道具（simbench/ocw_push の --ocr・2026-12-13）も同じ口で、文字の取れない PDF（画像だけのスライド・スキャン）のページを pdf_ingest.render_page で画像にして vlm_ask に渡し、書き起こした文字を本文にする（TU Delft・MIT OCW は local_only・既定は切・読んだページは手元に覚えて続きから・meta.ocr に印）。購入した規格（ai_use=prohibited）・本文を保存できない文書は全段で渡さない（例外は入口が許可と判定した米国政府の公開文書の規格だけ＝protection.is_public_us_gov_standard）。取り込み品質の段（reader/tiers.py・POST pdf-jobs / rebuild / reader/refresh の quality・GET/PUT /knowledge/ingest/quality で既定。文書の meta.reader.quality に記録）: 速い＝機械だけ（VLM なし・崩れた表は警告と画像）・標準（既定）＝今の方式（機械→崩れ・低点数・走査頁だけ VLM）・高品質＝表とグラフの枠を全件、機械と VLM の両方で読んで突き合わせ（core.choose の compare・一致は確定・食い違いは block.versions に両案を auto の版で残し compare に印・グラフの意味づけは 3 回の多数決で点は機械のまま）・最高＝高品質に加えページ全体を vlm_full でも読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す。段を上げた読み直しは reader_refresh の quality。表の読み取りの速さと正確さ（2026-12-04・実測 ~/ControlDeck-評価/2026-12-04-文書専用VLMの実測.md）: ① 並列＝1 冊の中の表の VLM の読みは pdf_tables.refine_pages が同時 N 本（reader/tiers.vlm_concurrency・既定 4・PUT /knowledge/ingest/tuning・環境変数 CONTROL_DECK_PDF_VLM_CONCURRENCY）で先に走らせ、block への取り込みは元の順に 1 件ずつ（順序と対応を崩さない・1 件の失敗は stat.errors と giveup=read_error に残して続ける・全体の中断は先読みの読みも取り消す）。ページの描画は CPU の別プロセス 2（pdf_tables.render_region_async・tiers.render_workers）。② 標準の段の構造の確かめ＝pdf_tables.structure_issues（quality_issues に split_columns・text_mismatch を足す・score_table と _targets が共通で使う）で崩れの印のある表だけ VLM へ回し、崩れていない表は機械のまま（RULES_VERSION=4・STAGE_VERSIONS.tables=4）。③ 表専用の VLM＝ゲートウェイの vision の下位 vision.table（models_mgmt/ai_gateway._table_target。Sly-Radiance に doc_vlm=table で登録した文書専用モデル。MinerU2.5 が既定の想定）。pdf_ingest.vlm_ask(role=table) が先に試し、登録なし・手元の検査を通らない・答えなし・落ちているときは今の vision.analyze へ戻る（道は vlm_ask の 1 本のまま・どちらも require_local_target と local_only=True）。表専用の答えは OTSL（pdf_tables.parse_otsl）。グラフは今の送り先のまま。登録は sly_radiance.save_instance(doc_vlm=table)（POST /models/sly-radiance/instances の doc_vlm・最大 16 系列・util 0.25〜0.90・video:0・SDPA の回避＝sitecustomize を /sitecustom に置き PYTHONPATH で読ませる・--entrypoint /opt/vllm/bin/vllm）。④ GPU を専有する一括モード＝reader/exclusive.hold（pdf-jobs・reader/refresh・rebuild の exclusive=true・settings.manage・エキスパートの選択・既定は使わない）が resource_provider.begin_exclusive の内側で常駐 LLM を降ろし（実行中は切らない）、専有の間は他の LLM 要求を待たせ（enter_request・wait_returned。持ち主の流れだけ EXCLUSIVE_CALLER で通す）、表専用 VLM を util 0.85・同時数 8 で載せ、終わる・中断・最長時間（tiers.exclusive_max_seconds 既定 4 時間・lending_tick の見回り）のどれでも止めて元のモデルを載せ直す。抽出を断念した表・グラフ（どの方法も届かない・VLM を使わない／渡せない・数値化に失敗）は枠の切り抜きを WebP で blob に残し（reader/giveup.py・block.giveup に理由と画像・検索の断片は題名と周りの文と「画像のみ」の印）、読み直して抽出できたら画像は版 v0（image_only）として残り表示と断片が切り替わる。既に取り込まれた PDF は Job knowledge.table_refine（knowledge/table_refine.py・POST/GET /knowledge/tables/refine・settings.manage・冪等・サーバーの中だけで GPU の割り当てが通る）で読み直す。読み取りは共通の「読み取りハーネス」knowledge/reader/ の 1 本（2026-12-02）: 段（原本→文字層／OCR→配置→表→グラフ→図の説明→断片→profile→要約→索引）は同じ形（版・モデル・時間・警告）で文書の meta.reader に残り（reader/core.py の STAGE_VERSIONS）、段の版が上がった文書だけを Job knowledge.reader_refresh（reader/refresh.py・POST/GET /knowledge/reader/refresh・段を指定でき・table_refine はその薄い呼び出し・冪等）が読み直す。種類ごとに違うのは profile（reader/profiles.py の 1 つの表: patent・standard・paper・book・general。項目の取り出し・断片の分け方・要約の指示だけで、扱いの判定は持たない）。表とグラフは方法を複数登録し（reader/core.py の register。表: 配置の取り出し・文字の座標の格子・VLM／グラフ: ベクターの描画命令・画素の追跡・VLM の折れ点）、正解が無くても測れる点数で選ぶ（届いたらそこで止める・VLM は他が届かないときだけ・印の付いた方法は選ばない・題材ごとの成績を data/knowledge/reader-methods.json に貯めて次の試す順にする）。グラフ（reader/graph.py・digitize.py）は文字層の「FIGURE N.」の行と配置の両方で見つけ、VLM は軸・単位・線形か対数か・曲線の名前と色だけを返し（値の点は推し量らせない）、点は目盛りの数字の文字の座標から最小二乗で較正（対数は log）して、ベクターのパスか画素の追跡で数値化する（block.vlm_graph・検索の断片は曲線ごとに点を間引いた表・source=vlm_graph）。VLM に渡せない文書も数値化は手元の CPU だけで続く。図表 1 つ単位の読み直し（reader/blocks.py・POST /knowledge/documents/{ref}/blocks/{id}/reextract・adopt・revert・flag・GET versions・preview・knowledge の編集権限・版は block.versions・採るまで表示と断片は変わらない・その図表の断片だけを入れ替える）。論文（paper）と本（book・EPUB は標準ライブラリだけ）は資料集の種類で入口 reader/register.py が intake の方針へ渡す 1 か所（論文はライセンスが分かれば公開・分からなければ local_only・本は既定で機密・手元の LLM だけ＝intake.KIND_AI_USE_DEFAULT）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）図表・ページの種類の分類（reader/classify.py）は方法の選定の前段: 配置が表と見た罫線がグラフの枠・図の中のものなら表にせず（VLM なし・block.classification と not_table）、グラフの中の数値の表は表も残し、VLM が表として読むときも先に何が写っているか（graph・table・graph_with_table・diagram・photo・text）を返させ、表でなければ表として保存・検索しない。👁️（VLM）ボタンは method=vlm_full（reader/vlm_full.py）で範囲（図表・ページ全体 pgN）を分類してから種類ごとに読み、結果は版として今の読みと並べて採る／戻す（VLM へ渡すかは pdf_tables.vlm_permitted_doc＝入口の方針を読むだけ・画面は GET /knowledge/documents/{ref}/layout の vlm_ok）。"
+          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。資料を選んで消す（DELETE /knowledge/documents/{ref}・POST /knowledge/documents/delete|restore・GET /knowledge/trash・knowledge の編集権限・守る資料も同じ・監査は件数と ref だけ）は knowledge/trash.py の 1 本: 消した文書は分野ごとの隠しコレクション __trash_<分野>__（kind=trash。list_collections が返さないので一覧・検索・AI の文脈から外れ、noesis_migrate.candidates も除くので Noesis へは次の同期で取り下げの列に入り、串刺し検索の欄の索引 search_index からも外れる）へ 30 日間移し（置き場ごとの削除も同じ道: DELETE /knowledge/collections/{name}＝中身をごみ箱へ・決まった置き場は置き場を残す・POST /knowledge/collections/{name}/restore・GET /knowledge/collections/{name}/delete-preview・knowledge/collection_groups.py が一覧のカテゴリ）、毎日の掃除（news_loop → trash.tick）が本当に消す（断片・埋め込み・索引・リンク・使う文書の無くなった原本と図の blob）。資料の扱いの判定は knowledge/policy_sheet.py の判定シート 1 部品（決まりの表→Decision。2026-12-02 利用者。新しい種類・入口・道具は表に行を足す）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。本・PDF・規格（PDF）の取り込み Job は再起動のあと続きから再開する（knowledge/ingest_resume.py。Job 基盤の register_resumable に載せるだけ。端末から送ったファイルは終わる＝成功・失敗・取り消しまで消さず、掃除 upload.sweep も再開に使うものは消さない。再開は同じ原本で取り込み直し、PDF は原本のハッシュの塊ごとの途中結果で続きから）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに行が詰まる・列数のばらつき・大半が空・数値の列の崩れ・行頭の表の見出しだけ・スキャンだけのページ。図・グラフの誤検出は除く）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。元の抽出と語がほぼ同じなら元を残し、見出し行の抜け・列数のばらつきは警告を付ける。画像を VLM に渡す範囲（2026-12-04）: ai_use=allowed で守る資料でない文書は従来どおり。ai_use=local_only（買った本・ライセンス不明の論文・機密の特許）は本文を保存してよいときだけ**手元の VLM にだけ**渡す（pdf_tables.vlm_permitted / vlm_permitted_doc が intake の方針だけを読む。行き先の保証は pdf_ingest.vlm_ask の 1 か所＝require_local_target を通らない宛先は断り・要求に local_only=True を付けゲートウェイが手元のノード以外へ振り分けない。クラウド・RunPod・OpenRouter へは出ない）。講座の写しの取り込み道具（simbench/ocw_push の --ocr・2026-12-13）も同じ口で、文字の取れない PDF（画像だけのスライド・スキャン）のページを pdf_ingest.render_page で画像にして vlm_ask に渡し、書き起こした文字を本文にする（TU Delft・MIT OCW は local_only・既定は切・読んだページは手元に覚えて続きから・meta.ocr に印）。購入した規格（ai_use=prohibited）・本文を保存できない文書は全段で渡さない（例外は入口が許可と判定した米国政府の公開文書の規格だけ＝access_gate.is_public_us_gov_standard）。取り込み品質の段（reader/tiers.py・POST pdf-jobs / rebuild / reader/refresh の quality・GET/PUT /knowledge/ingest/quality で既定。文書の meta.reader.quality に記録）: 速い＝機械だけ（VLM なし・崩れた表は警告と画像）・標準（既定）＝今の方式（機械→崩れ・低点数・走査頁だけ VLM）・高品質＝表とグラフの枠を全件、機械と VLM の両方で読んで突き合わせ（core.choose の compare・一致は確定・食い違いは block.versions に両案を auto の版で残し compare に印・グラフの意味づけは 3 回の多数決で点は機械のまま）・最高＝高品質に加えページ全体を vlm_full でも読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す。段を上げた読み直しは reader_refresh の quality。表の読み取りの速さと正確さ（2026-12-04・実測 ~/ControlDeck-評価/2026-12-04-文書専用VLMの実測.md）: ① 並列＝1 冊の中の表の VLM の読みは pdf_tables.refine_pages が同時 N 本（reader/tiers.vlm_concurrency・既定 4・PUT /knowledge/ingest/tuning・環境変数 CONTROL_DECK_PDF_VLM_CONCURRENCY）で先に走らせ、block への取り込みは元の順に 1 件ずつ（順序と対応を崩さない・1 件の失敗は stat.errors と giveup=read_error に残して続ける・全体の中断は先読みの読みも取り消す）。ページの描画は CPU の別プロセス 2（pdf_tables.render_region_async・tiers.render_workers）。② 標準の段の構造の確かめ＝pdf_tables.structure_issues（quality_issues に split_columns・text_mismatch を足す・score_table と _targets が共通で使う）で崩れの印のある表だけ VLM へ回し、崩れていない表は機械のまま（RULES_VERSION=4・STAGE_VERSIONS.tables=4）。③ 表専用の VLM＝ゲートウェイの vision の下位 vision.table（models_mgmt/ai_gateway._table_target。Sly-Radiance に doc_vlm=table で登録した文書専用モデル。MinerU2.5 が既定の想定）。pdf_ingest.vlm_ask(role=table) が先に試し、登録なし・手元の検査を通らない・答えなし・落ちているときは今の vision.analyze へ戻る（道は vlm_ask の 1 本のまま・どちらも require_local_target と local_only=True）。表専用の答えは OTSL（pdf_tables.parse_otsl）。グラフは今の送り先のまま。登録は sly_radiance.save_instance(doc_vlm=table)（POST /models/sly-radiance/instances の doc_vlm・最大 16 系列・util 0.25〜0.90・video:0・SDPA の回避＝sitecustomize を /sitecustom に置き PYTHONPATH で読ませる・--entrypoint /opt/vllm/bin/vllm）。④ GPU を専有する一括モード＝reader/exclusive.hold（pdf-jobs・reader/refresh・rebuild の exclusive=true・settings.manage・エキスパートの選択・既定は使わない）が resource_provider.begin_exclusive の内側で常駐 LLM を降ろし（実行中は切らない）、専有の間は他の LLM 要求を待たせ（enter_request・wait_returned。持ち主の流れだけ EXCLUSIVE_CALLER で通す）、表専用 VLM を util 0.85・同時数 8 で載せ、終わる・中断・最長時間（tiers.exclusive_max_seconds 既定 4 時間・lending_tick の見回り）のどれでも止めて元のモデルを載せ直す。抽出を断念した表・グラフ（どの方法も届かない・VLM を使わない／渡せない・数値化に失敗）は枠の切り抜きを WebP で blob に残し（reader/giveup.py・block.giveup に理由と画像・検索の断片は題名と周りの文と「画像のみ」の印）、読み直して抽出できたら画像は版 v0（image_only）として残り表示と断片が切り替わる。既に取り込まれた PDF は Job knowledge.table_refine（knowledge/table_refine.py・POST/GET /knowledge/tables/refine・settings.manage・冪等・サーバーの中だけで GPU の割り当てが通る）で読み直す。読み取りは共通の「読み取りハーネス」knowledge/reader/ の 1 本（2026-12-02）: 段（原本→文字層／OCR→配置→表→グラフ→図の説明→断片→profile→要約→索引）は同じ形（版・モデル・時間・警告）で文書の meta.reader に残り（reader/core.py の STAGE_VERSIONS）、段の版が上がった文書だけを Job knowledge.reader_refresh（reader/refresh.py・POST/GET /knowledge/reader/refresh・段を指定でき・table_refine はその薄い呼び出し・冪等）が読み直す。種類ごとに違うのは profile（reader/profiles.py の 1 つの表: patent・standard・paper・book・general。項目の取り出し・断片の分け方・要約の指示だけで、扱いの判定は持たない）。表とグラフは方法を複数登録し（reader/core.py の register。表: 配置の取り出し・文字の座標の格子・VLM／グラフ: ベクターの描画命令・画素の追跡・VLM の折れ点）、正解が無くても測れる点数で選ぶ（届いたらそこで止める・VLM は他が届かないときだけ・印の付いた方法は選ばない・題材ごとの成績を data/knowledge/reader-methods.json に貯めて次の試す順にする）。グラフ（reader/graph.py・digitize.py）は文字層の「FIGURE N.」の行と配置の両方で見つけ、VLM は軸・単位・線形か対数か・曲線の名前と色だけを返し（値の点は推し量らせない）、点は目盛りの数字の文字の座標から最小二乗で較正（対数は log）して、ベクターのパスか画素の追跡で数値化する（block.vlm_graph・検索の断片は曲線ごとに点を間引いた表・source=vlm_graph）。VLM に渡せない文書も数値化は手元の CPU だけで続く。図表 1 つ単位の読み直し（reader/blocks.py・POST /knowledge/documents/{ref}/blocks/{id}/reextract・adopt・revert・flag・GET versions・preview・knowledge の編集権限・版は block.versions・採るまで表示と断片は変わらない・その図表の断片だけを入れ替える）。論文（paper）と本（book・EPUB は標準ライブラリだけ）は資料集の種類で入口 reader/register.py が intake の方針へ渡す 1 か所（論文はライセンスが分かれば公開・分からなければ local_only・本は既定で機密・手元の LLM だけ＝intake.KIND_AI_USE_DEFAULT）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）図表・ページの種類の分類（reader/classify.py）は方法の選定の前段: 配置が表と見た罫線がグラフの枠・図の中のものなら表にせず（VLM なし・block.classification と not_table）、グラフの中の数値の表は表も残し、VLM が表として読むときも先に何が写っているか（graph・table・graph_with_table・diagram・photo・text）を返させ、表でなければ表として保存・検索しない。👁️（VLM）ボタンは method=vlm_full（reader/vlm_full.py）で範囲（図表・ページ全体 pgN）を分類してから種類ごとに読み、結果は版として今の読みと並べて採る／戻す（VLM へ渡すかは pdf_tables.vlm_permitted_doc＝入口の方針を読むだけ・画面は GET /knowledge/documents/{ref}/layout の vlm_ok）。"
           "端末のファイルを選んで送る入口（2026-12-04）: POST /knowledge/uploads（knowledge の編集権限・multipart・1 MiB ずつ data/knowledge/uploads/<id>/ へ書く・上限は config の knowledge.max_upload_mb 既定 1 GiB で超えたら 413・拡張子と中身〔PDF の頭・EPUB の zip・テキストに NUL なし〕を確かめ・名前は安全化・監査 knowledge.upload）。戻りの upload_id を pdf-jobs・books/pdf-jobs・規格の pdf_upload_id・ingest-jobs・特許文献の path の代わりに渡し、既存の取り込み（intake・判定シートの経路）へそのまま入る。取り込みが済めば一時の写しは消え、残ったものは 24 時間で掃除する。サーバーのパスで入れる道はエキスパートの表示に残す。"
-          "本（購入した PDF・EPUB。2026-12-04）の入口は POST /knowledge/books/pdf-jobs（knowledge の編集権限・knowledge/books.py が資料集 books〔分野 general・種類 book・機密〕を無ければ作る）の 1 本で、あとは既存の pdf-jobs と同じ Job・塊ごとの再開・reader/register.ingest_file（種類 book → intake の方針 admit(kind=book)＝常に機密・ai_use=local_only・profile book で章ごと）。新しい読み取りの系統は作らない。一覧は GET /knowledge/documents?category=book（library.py・meta.book の題名・著者・出版社・年・章の数）、検索・Deep Research では一般の分野の文書として手元の LLM にだけ渡り（protection.is_protected_doc が文書の方針を読む・種類 book の資料集は is_protected_collection も守る側＝LLM を呼ぶ前の関所）、クラウド向けの検索（documents.allowed_for・store.search_all）は返さない。本の著者・出版社・年（2026-12-04）は knowledge/reader/book_front.py の 1 本: 前付け（表紙・扉・奥付・Copyright の先頭数ページ）から、規則（reader/book.py の front_rules。Copyright・DOI・版）→足りない項目だけ手元の LLM（patent_meta.local_completer＝require_local_target・local_only・confidential。クラウドの道は無い・prohibited へは使わない）。入っている値は上書きしない・出どころは meta.book._from。取り込みの直後（register.ingest_file）と、取り込み済みの本へ POST /knowledge/books/front（Job knowledge.book_front・冪等・force）。本の名前は PATCH /knowledge/books/{ref}/title（閲覧と編集の両権限・CSRF）で変更できる。書誌・原本・参照・AI利用方針は保持し、新しい名前を検索に反映。外部通信なし・監査には参照のみ。本の章（2026-12-04）は knowledge/chapters.py（GET /knowledge/documents/{ref}/chapters。目次 meta.book.toc→ページ・本文の文字位置。本文は返さない）で、画面（library/BookChapters.tsx）は章の範囲を既存の原文・訳（GET /documents/{ref}/translation の start・end）・翻訳キュー（POST /knowledge/translate-queue の start・end）・RebuildView（範囲つき）へ渡すだけ（章専用の訳す・読む道は作らない）。取り込みの進み（2026-12-04）: jobs/service.py の set_progress が状態 running と進み（段 stage=text|layout|tables|graphs|index・ページ page/pages）を最短 10 秒おきに DB へ書き（間の進みは最新の値を 1 回）、画面の JobProgress が段とページを出す（取り込みの出し手は ingest._progress の 1 本）。詳細・一覧の軽さ（2026-12-04）: GET /documents/{ref} は本文の冒頭 20,000 字（text_limit）＋全体の長さ text_chars・図 1 枚ごとの資産は返さず、続きは GET /documents/{ref}/text（範囲・60,000 字まで）、図・表・グラフは offset・limit・page_from・page_to のページ送り（total つき・limit なしは全件）。docview.load_layout(shared=True) は展開済みの layout を LRU 4 冊で持ち（鍵はレイアウト blob の sha256）、書き換える reader/blocks.py は共有しない。読み直し（2026-12-04）: GET /reader/refresh の by_stage（段ごとの古い文書数・VLM の段は表の件数と目安）と refs（1 冊）、POST /reader/refresh の stages・refs。表・グラフを選ばない読み直しは quality=fast（VLM なし）。画面は RefreshStages.tsx の 1 部品（作り直しと本の詳細で共通）。"),
+          "本（購入した PDF・EPUB。2026-12-04）の入口は POST /knowledge/books/pdf-jobs（knowledge の編集権限・knowledge/books.py が資料集 books〔分野 general・種類 book・機密〕を無ければ作る）の 1 本で、あとは既存の pdf-jobs と同じ Job・塊ごとの再開・reader/register.ingest_file（種類 book → intake の方針 admit(kind=book)＝常に機密・ai_use=local_only・profile book で章ごと）。新しい読み取りの系統は作らない。一覧は GET /knowledge/documents?category=book（library.py・meta.book の題名・著者・出版社・年・章の数）、検索・Deep Research では一般の分野の文書として手元の LLM にだけ渡り（access_gate.is_protected_doc が文書の方針を読む・種類 book の資料集は is_protected_collection も守る側＝LLM を呼ぶ前の関所）、クラウド向けの検索（documents.allowed_for・store.search_all）は返さない。本の著者・出版社・年（2026-12-04）は knowledge/reader/book_front.py の 1 本: 前付け（表紙・扉・奥付・Copyright の先頭数ページ）から、規則（reader/book.py の front_rules。Copyright・DOI・版）→足りない項目だけ手元の LLM（patent_meta.local_completer＝require_local_target・local_only・confidential。クラウドの道は無い・prohibited へは使わない）。入っている値は上書きしない・出どころは meta.book._from。取り込みの直後（register.ingest_file）と、取り込み済みの本へ POST /knowledge/books/front（Job knowledge.book_front・冪等・force）。本の名前は PATCH /knowledge/books/{ref}/title（閲覧と編集の両権限・CSRF）で変更できる。書誌・原本・参照・AI利用方針は保持し、新しい名前を検索に反映。外部通信なし・監査には参照のみ。本の章（2026-12-04）は knowledge/chapters.py（GET /knowledge/documents/{ref}/chapters。目次 meta.book.toc→ページ・本文の文字位置。本文は返さない）で、画面（library/BookChapters.tsx）は章の範囲を既存の原文・訳（GET /documents/{ref}/translation の start・end）・翻訳キュー（POST /knowledge/translate-queue の start・end）・RebuildView（範囲つき）へ渡すだけ（章専用の訳す・読む道は作らない）。取り込みの進み（2026-12-04）: jobs/service.py の set_progress が状態 running と進み（段 stage=text|layout|tables|graphs|index・ページ page/pages）を最短 10 秒おきに DB へ書き（間の進みは最新の値を 1 回）、画面の JobProgress が段とページを出す（取り込みの出し手は ingest._progress の 1 本）。詳細・一覧の軽さ（2026-12-04）: GET /documents/{ref} は本文の冒頭 20,000 字（text_limit）＋全体の長さ text_chars・図 1 枚ごとの資産は返さず、続きは GET /documents/{ref}/text（範囲・60,000 字まで）、図・表・グラフは offset・limit・page_from・page_to のページ送り（total つき・limit なしは全件）。docview.load_layout(shared=True) は展開済みの layout を LRU 4 冊で持ち（鍵はレイアウト blob の sha256）、書き換える reader/blocks.py は共有しない。読み直し（2026-12-04）: GET /reader/refresh の by_stage（段ごとの古い文書数・VLM の段は表の件数と目安）と refs（1 冊）、POST /reader/refresh の stages・refs。表・グラフを選ばない読み直しは quality=fast（VLM なし）。画面は RefreshStages.tsx の 1 部品（作り直しと本の詳細で共通）。"),
+    Route("asst-knowledge-tools", "assistant", "knowledge", "api",
+          "AI アシスタントの知識の道具（search_knowledge・添付・特許の AI 支援・自動保存）。検索は context.search_and_build（組み立て専用）→ documents / unified_search → 資料の関所 access_gate",
+          ("confidential", "local_only"),
+          _o("workflows/chat_persist.py", "workflows/chat_tools.py", "knowledge/context.py", "knowledge/documents.py", "knowledge/access_gate.py", "security/chat_local.py", "security/caller_tier.py"), "assistant",
+          "呼び手の区分は caller_tier（この PC の確認済みユニット・home_lan の手元のノード＝ローカル／それ以外＝外部）。ローカルは守る資料も引き（意味検索も使う。埋め込みがローカルのときだけ）、読んだら会話に鍵を付ける。"
+          "自分の案件・アイデアは鍵のある会話だけ。外部のモデルの会話は守る資料が出ない。鍵の会話で外部のモデルを選ぶと置き換えず 409（chat_local.require_local_choice）。"
+          "Noesis の行も unified_search の入口で足す（noesis_section）。"),
+    Route("asst-memory", "assistant", "knowledge", "api", "AI アシスタントの記憶（会話から作る・system へ注入する。ローカル LLM だけで作り、秘密・特許の流れは protected）",
+          ("confidential", "local_only"), _o("workflows/chat_persist.py", "memory/service.py", "memory/store.py"), "assistant",
+          "記憶は 0 件（最終更新 11/23）。知識の kind=memory へ寄せるかは配線の統廃合 Z1 で決める。作る LLM は手元だけ"),
+    Route("news-knowledge-write", "news", "knowledge", "api", "ニュースの記事を知識（news 分野）へ書く・埋め込む（入口は intake の public_source）",
+          ("local_only",), _o("news/rag.py", "knowledge/intake.py"), "ui",
+          "公開データ（区分 public）だけ。埋め込みは手元のモデル。判定は intake → 判定シート"),
+    Route("wf-rag-nodes", "workflows", "knowledge", "api", "Workflow の rag ノード（build・query）と RAG の検索。守る資料集は LLM の前にローカルだけへ絞る（require_local_for）",
+          ("confidential", "local_only"), _o("workflows/rag.py", "workflows/nodes.py", "knowledge/protection.py"), "ui",
+          "検索の資料の出し方は access_gate（documents.allowed_for）。守る資料集の問いは語の広げ（hub_expand）を切る課題は ISSUES に記録"),
     Route("search-unified", "frontend", "knowledge", "api",
           "資料の串刺し検索 GET /api/v1/search（ニュース・特許・規格・論文・一般＋Noesis の物・出来事。q・types・from/to・publisher・assignee・section・source・sort・fields・claims・page）。Knowledge の「探す」の画面はこの API を使う（2026-12-04 に POST /knowledge/find から替えた。1 件ごとの出どころ origin・守る資料の印・Noesis に問うたかの状態 query.noesis を画面に出す）。続きのページは深さを 30 →（page+1）×per_page（上限 300）に深くして探し直し、more で続きの有無を返す（cumulative＝先頭から返す・drop_superseded＝規格の旧版を除く・related＝書誌の関係を 1 段）。資料の種類の語彙は knowledge/material_kinds の 1 か所（id・表示名・並び・手元の分野か Noesis の ident の形。特許・規格・論文・本・講座・参照コード・ベンチマーク・一般・調査）で、検索の type・資料の一覧の分類・search_weights（material_kind・INTENT_KINDS）・画面（生成された materialKinds.generated.ts）が同じ表を読む。Noesis の文書は ident で 1 つの種類に決まり（講座＝ocw:・参照コード＝simref:・ベンチマーク＝simbench:。一般には出ない）、講座・参照コード・ベンチマークだけを指すと noesis_kinds=[doc] の道で深く取る（2026-12-13。互換: types=tech は 3 つの短縮・kinds= は絞り込み）。資料の一覧 GET /knowledge/documents は category を複数選べ、Noesis にだけある講座などは knowledge/noesis_catalog（GET /changes?shard= を hub_link.call で裏スレッドが読み 10 分覚える・本文は読まない。一覧と件数は待たず今ある行を返し、応答の remote が ready/loading/unavailable で状態を示す。読めない分野は 60 秒問い直さない）で同じ表に並べる。MCP の knowledge_search も中で同じエンジンを呼ぶ（古い入口 POST /knowledge/find は 2026-12-13 に廃止）",
           ("auth", "audit", "confidential"),
-          _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/search_index.py", "knowledge/router.py",
+          _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/access_gate.py", "knowledge/search_index.py", "knowledge/router.py",
              "knowledge/search_cli.py", "workflows/research_tools.py", "workflows/chat_router.py", "knowledge/dev_context.py", "knowledge/search_weights.py",
              "knowledge/material_kinds.py", "knowledge/noesis_catalog.py", "knowledge/library.py"), "ui",
           "開発の文脈の内部の道（2026-12-12・S4・docs/PLAN-sim-knowledge.md §8）: knowledge/dev_context.build が依頼の文を同じ unified_search.search へ通し（新しい検索の道は作らない・types は general/paper/book/research・consumer は cloud）、"
           "候補を依頼の文との絶対の近さ（既存の reranker rt.rerank_scores と埋め込み context.query_vector）で測り直して、関連する知識と verified のベンチマーク（完了の条件）を選ぶ（検索の順位から作る点 score.final は相対で選ばない）。Noesis の文書の候補は Params.noesis_kinds=[doc] で federated.fetch_doc_candidates（noesis_tools.doc_rows の語ごとの和）から深く取る。物差し ./deck.sh devctx eval。決まった語・分野では発動しない。守りは unified_search に任せ自前の判定を持たない。"
           "重み付け（2026-12-13・LLM を呼ばず掛け算だけ）: knowledge/search_weights が、問いの埋め込みを性格 5 つの見本の文と比べ、資料の種類への係数（0.7〜1.5）にして並べ直しの後の final へ掛ける（語の表は持たない・決め手が弱いか埋め込みが無いときは均等）。既定は AI の道（consumer が local・cloud）だけ入、画面（human）は人が分野を選ぶ。性格→種類の対応は INTENT_KINDS の 1 か所。新しさの減衰は物差しで効果が無く入れなかった。外へは何も送らない。"
           "呼び出しは 2 か所: AI アシスタント→OpenCode の依頼の前（workflows/chat_persist._dev_context_note・設定 dev_context）と、Nexarch の依頼書の下書き（addons/agent_mcp._with_dev_context。acceptance・background の後ろへ足す）。失敗・遅い・近いものが無いときは空で続ける。"
-          "呼び出し元（2026-12-11・技術の体系の波 1）: 画面（search_router）・MCP の knowledge_search・Deep Research の情報源 knowledge（research_tools.knowledge_search → unified_search.search。守りは consumer＝手元の管理モデルかつ秘密の会話の範囲だけ local・それ以外は cloud で、機密・守る資料は結果に入らない）・CLI ./deck.sh knowledge search（knowledge/search_cli.py。HTTP を経ず同じ関数を直接呼ぶ。既定の consumer は cloud）。新しいルートは作らない。"
+          "呼び出し元（2026-12-11・技術の体系の波 1）: 画面（search_router）・MCP の knowledge_search・Deep Research の情報源 knowledge（research_tools.knowledge_search → unified_search.search。呼び手の区分は caller_tier が接続先から決め、ローカルなら守る資料も出て読んだら秘密のスコープへ・外部なら守る資料は結果に入らない）・CLI ./deck.sh knowledge search（knowledge/search_cli.py。HTTP を経ず同じ関数を直接呼ぶ。既定の consumer は cloud）。新しいルートは作らない。"
           "本文の正規化（2026-12-11）: 索引と問いの両方が textproc.normalize・search_index.fold を通り、旧字体は新字体へ寄る（knowledge/kanjivar.py の字の対応表。語の辞書ではない）。OCR の仮名・漢字の間の空白は索引の側で詰める（textproc.compact_cjk）。"
           "新しい検索の道は作らず既存を束ねる: 手元の store.search（FTS＋bge-m3）・番号の完全一致 documents.find_by_identifier・欄の索引 search_index（別ファイル data/knowledge/search-index.sqlite3・FTS5 trigram・揺らぎは索引と問いで同じ fold・文書の updated が変われば作り直す）・"
           "ニュースの DB の訳 summary_ja・横断 federated（Noesis へ問うかの守り・重複の除き）・reranker（rag._rerank・上位 30 件・使えなければ飛ばす）。種類ごとに引いて RRF・1 ページの 1 種類の上限で偏りを防ぐ。"
-          "守る資料（案件・アイデア・未公開の特許・購入した規格・confidential）は手元の結果にだけ出す。上位か範囲に秘密（アイデア・案件・規格）があれば Noesis へは問わない（federated.noesis_allowed・protection.is_secret_doc）。購入した本（local_only）だけなら問う（2026-12-12）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"
+          "守る資料の出し方は資料の関所 knowledge/access_gate の 1 か所（2026-12-20。規則は access_rules.json の表＝資料の区分 public / protected / patent_idea × 呼び手の区分 human / local / external × 会話の鍵。呼び手の区分は security/caller_tier）: 画面（human）は全部・ローカル（この PC・home_lan）は守る資料も無制限（ai_use=prohibited も。読んだ会話には鍵が付く）・外部のモデルは守る資料を引けない・自分の案件とアイデア（patent_idea）は鍵のある会話のローカルだけ。検索語は検査しない。Noesis へ問うかは用途 noesis_query の表（既定は全部 allow。federated.noesis_allowed）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"
           "欄の索引の更新は取り込みの後段（knowledge/intake.write・ニュースの取り込み → search_index.after_write・少し待ってまとめて差分だけ）。検索のときは分野の DB の印を比べるだけ。意味の検索（埋め込み）は 0.35 秒まで待ち、間に合わなければ語の結果を先に返して埋め込みは覚える。上位の文書から書誌の関係を 1 段だけ足せる（related。特許の「公報」・Flow の「資料」が使う）。訳した英語の語は欄の索引・手元の FTS・ニュースの索引（terms_en・重み 0.7）にも引く（日→英の橋・2026-12-03 評価）。題名が問いと同じ候補（名指しの物・製品名）は 1 位ぶん加点する（NAME_BOOST・完全一致だけ。2026-12-03 段 2 評価で物の MRR 0.14→0.90）。会話の置き場（chat-<会話ID>・kind=conversation）は横断検索・一般の分野の検索へ出さない（include_conversations も無効。今の会話の添付だけ bound で引ける）。会話の答え・検索の資料・Deep のレポートは会話コレクションへ自動登録しない（2026-12-05・添付だけ。Deep・調べた答えは「調査」へ）。溜まった自動の物は deck.sh knowledge-chat-autosave（dry-run 既定・--apply でごみ箱）。問いの語で種類の重みを変える。"
-          "consumer=cloud（MCP）は documents.allowed_for で守る資料・機密を外す。鍵つき AI 会話で Noesis の全許可資料を横断できるという意味ではない。鍵つき会話向け経路は docs/PROTECTED-KNOWLEDGE-ROUTES.md に別記し、一般検索と共用しない。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
+          "外部（consumer=cloud＝MCP・Nexarch のリーダー）は access_gate（documents.allowed_for はその窓口）で守る資料・機密を外す。鍵つき AI 会話で Noesis の全許可資料を横断できるという意味ではない。鍵つき会話向け経路は docs/PROTECTED-KNOWLEDGE-ROUTES.md に別記し、一般検索と共用しない。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
+    Route("knowledge-access-categories", "frontend", "knowledge", "api",
+          "資料の区分の表（設定の守りと費用›資料の区分）。GET・PUT・DELETE /api/v1/knowledge/access-rules（settings.manage）。資料のカテゴリ（分野・種類・資料集・公開の区分・AI 利用・守る資料か・自分の案件か）→区分"
+          "（public / protected / patent_idea / license_prohibited）の行の表 access_rules.json の categories を、管理者が画面で読み・変える。当てはめ（classify）は資料の関所 access_gate の 1 か所だけが行い、"
+          "画面・API は表を読み書きするだけ（route-verify の knowledge-gate:categories が、関所の外が表を読む・当てはめることを不合格にする）。保存は検査に通らなければ 422、AI 利用不可（license_prohibited）を緩める変更は"
+          "理由つきの確認が無いと 409、通れば上書き data/knowledge/access_rules.json へ書いて再起動なしで効き、監査 knowledge.access_rules.change に変わった項目だけ残す（DELETE は上書きを消して既定へ・knowledge.access_rules.reset）。"
+          "行ごとの詳細設定: 区分は取得の処理（presets）と保護の方針（rules・purposes）の雛形で、行の processing・protection が項目ごとに上書きする。使い道（本文の保存・全文検索・埋め込み・手元の VLM・Noesis への同期の範囲・LLM・書き出し）は access_gate.use_for の 1 か所が行の設定から決める（policy_sheet に使い道の表は無い）。緩める上書きは確認（409）。資料集の単位の関所（is_protected_collection）も同じ表で決める。件数は事実の組ごとの GROUP BY で数える（文書を 1 件ずつ読まない）",
+          ("auth", "audit"), _o("knowledge/router.py", "knowledge/access_gate.py"), "ui",
+          "既定の行（上から当て、最初に当たった行が勝つ）: ai_use=prohibited→license_prohibited／自分の案件の印→patent_idea／守る資料→protected／それ以外→public。判定の本体は PROTECTED-KNOWLEDGE-ROUTES.md"),
     Route("llm-search-translate", "knowledge", "runtime_provider", "gateway", "検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない）",
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),
@@ -285,7 +314,7 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only"), _o("knowledge/atlas_llm.py", "knowledge/atlas_worker.py", "knowledge/atlas_queue.py", "knowledge/atlas_store.py"), "external",
           "LLM はゲートウェイ（runtime_provider の宛先は doc_translate.target_for → require_local_target・local_only=True）だけ。この版にクラウドの道は無い。"
           "手元の本（資料集 books ほか）は atlas_queue の台帳（data/knowledge/atlas/ledger.json）から引き、文書の方針（intake.effective_policy）の ai_use・機密を台帳へ写す。prohibited は入れない。"
-          "結果は ControlDeck の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。2026-12-13 に国会図書館専用の道〔Noesis の atlas の仕事を借りる・画面の中継 /knowledge/atlas/*〕は削除した。"
+          "結果は AONEXIS の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。2026-12-13 に国会図書館専用の道〔Noesis の atlas の仕事を借りる・画面の中継 /knowledge/atlas/*〕は削除した。"
           "前景（対話・調査）が手元の LLM を使っているあいだは動かない（atlas_llm.wait_idle）。LLM の返事は生のまま保存して再解析できる（atlas_store.save_reply）。"
           "測る口: 1 冊ごとの段の時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳へ（./deck.sh atlas status）"),
     Route("ui-api-translate", "frontend", "news", "api",
@@ -305,7 +334,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-terminal-ws", "frontend", "terminal", "api", "Terminal の入出力（WebSocket・スクロール履歴・添付）", ("auth", "audit"),
           _o("terminals/router.py", "terminals/stream.py"), "ui"),
     # ------------------------------------------------------------ llm
-    Route("llm-gw-opencode", "opencode", "gateway", "gateway", "OpenCode の LLM 要求（ControlDeck が生成した runtime config が識別ヘッダを付ける）",
+    Route("llm-gw-opencode", "opencode", "gateway", "gateway", "OpenCode の LLM 要求（AONEXIS が生成した runtime config が識別ヘッダを付ける）",
           ("approval", "audit", "confidential"), _o("integrations/opencode/provider.py", "models_mgmt/gateway.py"), "llm",
           "外部モデルへ出してよいかは呼び出し元ごとの egress 設定", callers=("opencode",)),
     Route("llm-gw-assistant", "assistant", "runtime_provider", "gateway", "AI アシスタントの LLM 要求（会話・要約・圧縮・RAG）",
@@ -325,7 +354,7 @@ ROUTES: tuple[Route, ...] = (
           callers=("news",)),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
-          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
+          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
           "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
           "使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
@@ -339,7 +368,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-addon-ai", "addons", "ai_gateway", "api", "Add-on からの AI 利用（ローカル専用・Add-on のトークン）",
           ("auth", "local_only", "loopback"),
           _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py", "models_mgmt/generation_provenance.py", "models_mgmt/unit_provenance.py", "models_mgmt/strata_provenance.py"), "llm",
-          "Add-on は GET …/ai/models で選べる手元の LLM（表示名・alias・runtime・起動中か・思考と画像の対応・文脈。パス・PID・ポートは出さない）を引き、complete・stream の任意の model（alias）で名指しできる。登録済み・手元（require_local_target）・Host 管理だけ通し、未登録・クラウドは 400、手元と確認できないものは 403。起動は既定の選択と同じ admission・ensure_ready。"
+          "Add-on は GET …/ai/models で選べる手元の LLM（表示名・alias・runtime・起動中か・思考と画像の対応・文脈。パス・PID・ポートは出さない）を引き、complete・stream の任意の model（alias）で名指しできる。登録済み・手元（require_local_target）・Host 管理だけ通し（この PC に登録が無く手元のノードだけが持つモデルも、ゲートウェイ経由でノードへ回して選べる）、未登録・クラウドは 400、手元と確認できないものは 403。起動は既定の選択と同じ admission・ensure_ready。"
           "生成の証明（require_provenance）は系列・ランタイムごとの表（llama.cpp・Strata は argv まで、Maya-S・Radiance・Sly-Radiance は unit の cgroup・LISTEN・ファイルのダイジェスト＝revision_kind host_unit_file_metadata_v1、models_mgmt/unit_provenance.py）。"
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
@@ -377,9 +406,10 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-direct-local", "runtime_provider", "local_runtimes", "gateway",
           "内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない）",
           ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py", "models_mgmt/llm_admission.py", "workflows/rag_graph.py"), "llm",
-          "宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
+          "宛先は llama.cpp・Strata・Maya・Radiance・Sly の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
           "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
-          "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
+          "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly へも同じ形。"
+          "重みのファイルが無い登録（weights.py が 1 か所で判定し local_llm.list_instances が印を付ける）は、選択肢・auto・先読み・載せ替えに入れず、名指しは 409（通知は 24 時間に 1 回）。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）。"
           "P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ"
           "（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える"),
@@ -388,8 +418,10 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
           _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
-    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm",
-          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py", "models_mgmt/gateway.py", "models_mgmt/runtime_provider.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）。"
+          "拒否の除去（要求の ablate）: 要求の ablate は Maya にだけ通す（gateway._route_ablate・内部の直結は MayaRuntimeProvider。ほかのランタイム・クラウドへは送らず落とす）。"
+          "対応するモデル（方向のファイルがあり系列が対応）では要求の指定、無ければモデルの既定（config の ablate.default。Models と PUT /features/maya-s/models/{alias}/ablate で切り替え・監査 maya-s.ablate_default）を必ず明示して載せる。対応しないモデルで入を求められたら 400。既定は切。未取得の場合はモデル停止中の明示 ON に限り、公式の補助ファイルを取得・検証して登録する（モデル本体は取得しない）。"),
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
           _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
@@ -397,24 +429,48 @@ ROUTES: tuple[Route, ...] = (
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-steamos-node", "gateway", "steam_node", "gateway",
           "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
-          ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
+          ("auth", "no_secrets", "loopback"), _o("models_mgmt/nodes.py"), "llm",
           "別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。"
           "代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。"
           "ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、"
           "走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。"
-          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status）"),
+          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は ControlDeckNode の README.md の /status。代理の実装 nodeagent.py・gamedetect.py は別のリポジトリ souten-yd/ControlDeckNode にあり、この地図の owner は ControlDeck 側の転送だけ）"),
     Route("node-agent-dist", "github", "steam_node", "file",
-          "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を Release node-agent-v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
-          ("no_secrets",), ("node-agent/packaging/package.py", "node-agent/install.sh"), "llm",
+          "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を ControlDeckNode（souten-yd/ControlDeckNode）の Release v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
+          ("no_secrets",), ("deck.sh",), "llm",
           "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
-          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false）"),
-    Route("llm-local-ollama", "runtime_provider", "ollama", "gateway", "Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない）", ("loopback", "audit"), _o("models_mgmt/ollama.py"), "llm",
-          "宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る"),
+          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は AONEXIS 本体とは別のリポジトリ（旧: AONEXIS の node-agent-v<版> は消さずに残す）"),
+    Route("node-agent-ops", "backend", "steam_node", "egress",
+          "ペア済みのノードの代理への遠隔の操作（2026-12-19）: 電源（suspend・poweroff・reboot）・更新（署名つきのパッケージを送る。開発用は版に dev の印）・戻し・"
+          "ログの末尾・診断（/diag）・モデルの一覧・登録・消去・載せる・外す・出来事（/control/events を健康確認のたびに拾う）。画面（Settings の別の機械）・./deck.sh node・使われていないときの自動の眠り",
+          ("auth", "audit", "no_secrets", "ssrf_guard", "approval", "path_check"),
+          _o("models_mgmt/node_ops.py", "models_mgmt/nodes_api.py", "models_mgmt/node_cli.py", "models_mgmt/nodes.py"), "llm",
+          "ペア済み（鍵あり・https は証明書の sha256 のピン留め・http は Tailscale・WireGuard・loopback の中だけ）のノードだけ。RunPod は対象外。通信は nodes.http_client（ピン留めの照合と egress の検査）だけ。"
+          "代理は決まった操作の名前だけを受け、任意のシェルを動かす口は無い（開発のシェルは利用者が用意する SSH）。重い操作は代理の芯でなく必要時起動の agentops.py（別のプロセス）。"
+          "更新は代理が、いま入っている版の install.sh に固定した Ed25519 の公開鍵で署名・manifest・中身（../・リンク）を確かめ、systemd-run で代理の外から入れ替え、起きなければ前の版へ戻す。"
+          "開発用の署名なしは、代理の設定 remote_ops.allow_dev_unsigned を入にした機械だけ。電源は利用者の権限の systemctl（sudo を使わない）で、ゲーム中は force が要り、配信中（SteamShine）は断る。"
+          "鍵の値は応答・ログ・監査に出さない。操作は両側の監査（メインサーバーの audit・代理の audit.jsonl）に残す"),
+    Route("node-pair", "frontend", "steam_node", "egress",
+          "別の機械（ノードの代理）を 6 桁でつなぐ（2026-12-19 約束 controldeck-node-pair/1）: 探す（この機械の tailscale status --json の読み取りと、Tailscale の相手・手で足した宛先の 8791 への GET /pair/info）→ 選ぶ → 6 桁（POST /pair）→ 指紋の見比べ → 同じ（登録して POST /pair/confirm）。画面（Settings の別の機械の「機械を追加」）",
+          ("auth", "audit", "no_secrets", "ssrf_guard", "approval"),
+          _o("models_mgmt/node_pair.py", "models_mgmt/nodes_api.py"), "llm",
+          "settings.manage だけ。宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で通信の前に検査し、loopback 以外は egress.GuardedBackend（lan_policy）で固定の IP へ。"
+          "この通信だけ TLS の検証をしない（自己署名）。代わりに握手の証明書の sha256 を取り、POST /pair の応答の cert_sha256 と違えば中止する。登録後はピン留め（nodes.http_client）。"
+          "tailscale は読むだけ（引数は status --json・shell=False・5 秒・無ければ空）。新しい鍵はサーバーのメモリに保留で 10 分だけ持ち、画面・応答・ログ・監査へ出さない。"
+          "同じ（利用者が指紋を見比べて押す）まで登録せず、confirm が失敗したら登録を消す。違う・期限切れは保留を捨てるだけ。6 桁・鍵の値は監査に残さず、結果（成否・断りの種類）だけ残す。"
+          "番号の誤りの上限（同じ窓 5 回・同じ IP 10 分に 8 回）は代理の側が持つ"),
+    Route("node-board-events", "backend", "news_hub", "file",
+          "推論ノードの出来事（起きた・眠らせた・ゲーム・配信の始まりと終わり・更新・戻し・ループの戻し・異常の再起動）を、メインサーバーが代わりに掲示板（Noesis）へ書く。送り箱（board/outbox）で Noesis に届くまで残る",
+          ("no_secrets", "confidential"), _o("models_mgmt/node_board.py", "board/outbox.py", "board/guard.py"), "llm",
+          "kind=machine の状態の札だけ（事象の名前・ノードの名前と id・版・短い理由の符号）。守る資料・プロンプト・ログの本体は載せない。区分は public。秘密らしい値は guard で落とす。"
+          "代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。段 2（板の仕事をノードが claim）は node_board.task_candidates の土台だけで未配線"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
-          "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）",
-          ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
+          "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）。用途（X-LLM-Usage・識別ヘッダ・Add-on の id）ごとの割り当て（models_mgmt/usage_placement.py。自動・この PC・機械を優先・機械だけ）は、この振り分けの候補の順番だけを変える（別の経路は作らない）",
+          ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py", "models_mgmt/usage_placement.py"), "llm",
           "守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。"
-          "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ"),
+          "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
+          "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
+          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
           "OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）",
@@ -427,27 +483,56 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-node-egress", "backend", "inference_nodes", "egress",
           "推論ノードへの通信（要求の中継・30 秒ごとの健康確認 /v1/models・/health・/status・/slots）。鍵はノードごとの Bearer",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
-          "宛先は登録時と通信のたびに ollama.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
+          "宛先は登録時と通信のたびに nodes.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
           "手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない"),
+    Route("model-share-http", "inference_nodes", "model_files", "api",
+          "推論ノード（ゲーム用 PC など）が、推論 PC のモデルのフォルダを借りる（GET /models.json・/files/<根>/<相対>・/sha256/<根>/<相対>。Range・HEAD 対応）。別プロセスの小さな HTTP サーバー（既定 8789・systemd --user の control-deck-model-share・既定は止まっている）",
+          ("peer_allowlist", "path_check", "audit"), ("backend/app/model_share/server.py", "backend/app/model_share/policy.py", "backend/app/model_share/auditlog.py"), "llm",
+          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.68.0/22・Tailscale。外れたら応答せず閉じる）と、"
+          "出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。"
+          "パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。"
+          "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),
+    Route("node-model-fetch", "inference_nodes", "model_files", "egress",
+          "ノードの代理（ControlDeckNode 0.7.0〜）が model-share からモデルを取りに行き、容量の上限の中で保存する（ノード → 推論 PC の model-share の GET /models.json・/files〔Range・再開〕・/sha256。"
+          "住所・設定・取得の依頼・取り消し・固定・消去は AONEXIS → 代理の POST /control/cache/*。画面は Settings › AI › 各ノード › モデルの保存と取得）",
+          ("auth", "approval", "audit", "path_check"), _o("models_mgmt/node_cache.py", "models_mgmt/nodes_api.py", "models_mgmt/node_router.py"), "llm",
+          "向きはノード → 共有（読み取りだけ・認証なしは model-share-http と同じ決定）。代理が持つのは共有の住所だけで、ゲートウェイの住所・鍵は持たない（CONTRACT.md 7 節の例外）。"
+          "住所は AONEXIS が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決めて送る（ペアのあと・住所を送り直すとき。家の中の LAN・Tailscale だけ。代理も公開の IP を断る）。"
+          "依頼・設定は主の司令塔の鍵（role=primary）だけ・監査に残す。取るのは models_dir の中だけ（.. ・リンク・絶対パスを断る）。.part へ書き、大きさと sha256（共有に計算済みがあれば）を照合してから置き換える。"
+          "ゲーム中・配信中は止める（既定。設定でゲーム中も帯域を絞って取れる）。上限を超えたら固定・使用中・手で置いた物を除き古い順に消す。作った機械の絶対パスが入った派生（台帳 #33）は取らない。"
+          "node_router は、node_only のモデルをどのノードも持たず、利用者がそのノードで「必要なら取る」（auto_fetch。既定は切）を許しているときだけ取得を頼み、503 + Retry-After + X-Model-Fetch で取得中と知らせる。"
+          "共有が出すのはモデルの重みだけ（知識・守る資料は出さない）"),
+    Route("model-share-settings", "frontend", "model_files", "api",
+          "モデルの共有の設定（Settings › AI › モデルの共有）: 入・切（systemd --user の start・stop）・根・除外・接続元・口・フォルダごとの公開と非公開（GET・PATCH /api/v1/model-share・POST /folders）",
+          ("auth", "audit", "path_check"), ("backend/app/model_share/api.py", "backend/app/model_share/policy.py", "backend/app/model_share/settings.py"), "llm",
+          "settings.manage だけ。設定は data/model-share/settings.json（config.yaml の model_share を上書き）。サーバーは要求のたびに読み直すので、根・除外・フォルダの公開は再起動なしで効く。"
+          "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・AONEXIS の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
           "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
+    Route("llm-node-homehub", "backend", "home_hub", "egress",
+          "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
+          ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",
+          "宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で保存の前に検査し、通信は nodes.http_client（egress.guarded_client・リダイレクトは辿らない）。"
+          "鍵（hh_…）は暗号化して data/nodes.json の settings へ保存し、返さない・監査・ログに出さない。送る操作は power だけ（forceOff・長押し・on・off・press は送らない）。"
+          "押す前に機械が応答しないことを確かめ（応答していれば押さない）、押すのは 1 回だけ（起きなくても押し直さない。失敗として出来事と通知に出す）。"
+          "WoL と両方あるときの順は power.wake_order（既定 homehub が先）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
-          "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「推論の機械」）",
+          "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),
     Route("runpod-inference", "gateway", "runpod", "gateway",
-          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
+          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、AONEXIS が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod.py", "models_mgmt/node_router.py", "models_mgmt/nodes.py", "models_mgmt/gateway.py"), "llm",
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
           "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない。"
-          "Pod の宛先は「ControlDeck が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
-          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
+          "Pod の宛先は「AONEXIS が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
+          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、AONEXIS・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
     Route("runpod-auto", "gateway", "runpod", "gateway",
           "仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
@@ -458,8 +543,8 @@ ROUTES: tuple[Route, ...] = (
     Route("runpod-egress", "backend", "runpod", "egress",
           "RunPod の管理 API への通信と Pod の推論の中継 *.proxy.runpod.net（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health／*.proxy.runpod.net: Pod の vLLM の /v1/models と推論）。管理 API の鍵は Bearer（Pod へは Pod ごとの鍵だけ）",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/runpod.py", "models_mgmt/runpod_api.py"), "llm",
-          "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは ControlDeck が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
-          "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
+          "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは AONEXIS が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
+          "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは AONEXIS が起動した Pod を止める"),
     Route("runpod-catalog", "frontend", "runpod", "api",
           "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
           ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py",
@@ -469,7 +554,7 @@ ROUTES: tuple[Route, ...] = (
           "行ごとに Pod／Serverless の可否と理由（shapes）を持つ。エンジン（Strata・Maya）の行は試作で既定は使わず（設定 engines_enabled）、Strata の Pod だけ作れる（公式イメージ・環境変数の台本・Pod ごとの鍵・重みのボリュームは Secure のみ・Maya と Serverless は理由つきで断る）。使っていないボリュームは POST /runpod/volumes/cleanup-unused で消せる。"
           "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル（エンジンの行は 1 ドル）・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
-          "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
+          "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は AONEXIS のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod_team.py", "commander/teams.py", "commander/team_runner.py", "commander/team_dispatch.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod.py"), "llm",
           "チームの区分（data_class）が public・open・dev のときだけ。守る資料・区分が分からない・閉じたチーム（local_only）は担い手に入れられず・割り当てず・走らせない（runpod_team.problem の 1 本）。"
@@ -479,12 +564,12 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "no_secrets"), _o("models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "設定・同期・Pod の操作は settings.manage、読むだけは terminal.use。鍵は暗号化して data/runpod.json（0600）へ保存し、返さない（設定済みだけ）・監査にも残さない（変えた項目の名前だけ）"),
     Route("runpod-lifecycle", "mcp", "runpod", "mcp",
-          "RunPod を準備から片付けまで ControlDeck が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API",
+          "RunPod を準備から片付けまで AONEXIS が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API",
           ("auth", "audit", "approval", "no_secrets", "ssrf_guard", "confidential"),
           _o("addons/agent_mcp.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "settings.manage だけ。費用の守りは backend（models_mgmt/runpod_lifecycle）: 作成・起動の前に「単価×見込み時間」を今日の残り（1 日の上限）と比べて断る・同時の Pod 数の上限・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定。"
           "削除・自動停止は名前が cd- で作成の記録がある物だけ（利用者が RunPod の画面で作った物は force_foreign=true と画面の確認が要る・MCP からは消せない）。"
-          "環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。Pod は serve_model で vLLM の推論 Pod にでき、Pod ごとの鍵つきで推論ノードへ自動登録・消せば外れる。全操作を監査へ（鍵・環境変数の値は残さない）",
+          "環境変数に AONEXIS・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。Pod は serve_model で vLLM の推論 Pod にでき、Pod ごとの鍵つきで推論ノードへ自動登録・消せば外れる。全操作を監査へ（鍵・環境変数の値は残さない）",
           tools=("control_deck.runpod_list", "control_deck.runpod_gpus", "control_deck.runpod_create_pod", "control_deck.runpod_pod_action",
                  "control_deck.runpod_delete", "control_deck.runpod_create_endpoint", "control_deck.runpod_auto")),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
@@ -496,7 +581,7 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit"), _o("models_mgmt/cloud.py"), "llm",
           "送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud）"),
     Route("llm-provider-egress", "backend", "openrouter", "egress",
-          "LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
+          "LLM の出口 runtime_provider（chat・embeddings・rerank）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
           ("confidential", "local_only", "approval", "destination_policy"), _o("models_mgmt/runtime_provider.py"), "llm",
           "送る前に check_destination: 機密・ローカル専用では cloud: を断ち、この機械または検証済み手元ノードだけ。外部宛は秘密の会話のスコープで止める。任意 URL の DNS/IP/リダイレクト一般の検証ではない。"
           "Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る"),
@@ -521,7 +606,10 @@ ROUTES: tuple[Route, ...] = (
           _o("integrations/opencode/chat_server.py", "integrations/opencode/model_choice.py", "workflows/chat_persist.py"),
           "assistant", "サーバーはプロジェクト×利用者ごと。パスワードは環境変数ファイル（0600）で渡し argv に載せない。権限は controldeck-permission プラグイン。"
           "会話のモデルは OpenCode のセッションのモデルへそのまま渡す（使えなければ Models の既定）。外部のモデルは OpenCode への外部送信の許可があるときだけ。"
-          "秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る"),
+          "秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る。"
+          "子エージェントは常に裏で動くので、同じモデルへ流す子は parallel_slots のスロット数までに権限プラグインが断る（child_models。同時 1 の Maya を親と子が取り合って毎回読み直した 2026-12-20 の対策）。"
+          "子のモデルは設定（child_mode=親と同じ・指定・自動）で別の機械（登録ノード）のモデルへ回せる。経路はゲートウェイ→node_router のまま、秘密は手元のモデルだけ（caller_tier）。"
+          "順番待ちは live_stats・ノードの使用中数から見てカードに出す"),
     Route("asst-opencode-tui", "opencode_tui", "terminal", "tmux", "OpenCode の TUI を tmux のセッションで開く（--standalone。閉じたら記録だけ残す）",
           ("auth", "path_check"), _o("integrations/opencode/tui_history.py", "integrations/opencode/router.py"), "assistant"),
     Route("asst-run-inline", "assistant", "terminal", "tmux",
@@ -531,9 +619,9 @@ ROUTES: tuple[Route, ...] = (
     Route("asst-runtime-config", "backend", "opencode", "file", "OpenCode の隔離した runtime config（モデル・ゲートウェイの URL・MCP の橋・識別ヘッダ）を生成して渡す",
           ("no_secrets", "loopback"), _o("integrations/opencode/provider.py"), "assistant",
           "利用者のグローバル設定は触らない。MCP のトークンは短命・利用者に結びつく"),
-    Route("asst-mcp-bridge", "opencode", "mcp_bridge", "mcp", "OpenCode が ControlDeck の道具を呼ぶ（stdio の橋が host の MCP へ中継）",
+    Route("asst-mcp-bridge", "opencode", "mcp_bridge", "mcp", "OpenCode が AONEXIS の道具を呼ぶ（stdio の橋が host の MCP へ中継）",
           ("auth", "loopback"), _o("integrations/opencode/addon_mcp_bridge.py"), "assistant", "橋は権限を持たず、渡された短命トークンで転送するだけ"),
-    Route("asst-reports", "opencode", "backend", "mcp", "作業結果（UI 検証・精密調査・レビュー）を control_deck.report で受け取り画面へ",
+    Route("asst-reports", "opencode", "backend", "mcp", "作業結果（画面検査・精密調査・レビュー）を control_deck.report で受け取り画面へ",
           ("auth", "path_check"), _o("integrations/opencode/reports.py"), "assistant"),
     Route("asst-zen-key", "secret_store", "sandbox_box", "file", "OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す",
           ("no_secrets",), _o("integrations/opencode/zen.py"), "assistant", "Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ"),
@@ -546,6 +634,12 @@ ROUTES: tuple[Route, ...] = (
                  "control_deck.lab_run_logs", "control_deck.lab_run_stop")),
     Route("mcp-report", "mcp", "backend", "mcp", "作業結果の報告", ("auth", "path_check"),
           _o("addons/agent_mcp.py", "integrations/opencode/reports.py"), "mcp", tools=("control_deck.report",)),
+    Route("mcp-ui-check", "mcp", "backend", "mcp",
+          "画面の機械検査（LLM を使わない台本）。手元の URL を Chrome（headless）で幅 4 つ＋ダークに開いて撮影し、横はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラストを一度に判定する。結果は上位 5 件の要約だけを返し、全件と画面写真は報告（kind ui_verify）へ",
+          ("auth", "audit", "loopback", "path_check"),
+          _o("addons/agent_mcp.py", "integrations/opencode/ui_check.py", "integrations/opencode/reports.py"), "mcp",
+          "開けるのは localhost / 127.0.0.1 / [::1] だけ・AONEXIS 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行）",
+          tools=("control_deck.ui_check",)),
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
@@ -554,8 +648,8 @@ ROUTES: tuple[Route, ...] = (
           "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
           "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。根拠の無い数値（not_found・unverifiable・not_checked）は数値と条件・出典の題名・DOI で狙いを絞って再検索し（予算は数値を先に・収集の段の残りも借りる）、それでも無ければ本文から外す（段落は LLM で書き直し、数値が増えていないことを決定論で確かめ、通らなければ文ごと消す。workflows/research_quality.py）。統合では章の担当範囲を先に決め、重複を統合し、章ごとの最後の編集（検査つき）をかける。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 4・定量 6・原著 3・不足の補完 9・矛盾と反証 2）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ", tools=("control_deck.research",)),
     Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す）", ("auth", "confidential"),
-          _o("addons/agent_mcp.py", "knowledge/unified_search.py", "knowledge/federated.py"), "mcp",
-          "中身は串刺し検索のエンジン（search-unified。cloud 扱い）。件数＋最大 5 行と上位の骨格。Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
+          _o("addons/agent_mcp.py", "knowledge/unified_search.py", "knowledge/federated.py", "knowledge/access_gate.py"), "mcp",
+          "中身は串刺し検索のエンジン（search-unified。外部＝consumer cloud 扱いで access_gate を通る。守る資料・案件・アイデアは出ない）。件数＋最大 5 行と上位の骨格。Noesis へは用途 noesis_query の表に従って問う（既定は問う。検索語は検査しない）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
     Route("mcp-noesis", "mcp", "news_hub", "mcp", "Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限。今後も公開用の道具のまま。鍵つきローカル LLM 専用の Noesis アクセスに流用しない",
@@ -660,12 +754,12 @@ ROUTES: tuple[Route, ...] = (
     Route("nx-team-zen", "secret_store", "opencode", "file",
           "AI チームの担い手が OpenCode（Zen・Go）のモデル（opencode-go/glm-5.3 など）のとき、Zen の鍵を OpenCode へ渡し、OpenCode が opencode.ai へ直接つなぐ",
           ("no_secrets",), _o("commander/team_runner.py", "integrations/opencode/zen.py"), "nexarch",
-          "ゲートウェイを通らない（外部へ直結）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。"
+          "ゲートウェイを通らない（外部へ直結。外向きの関所はチームごとに入・切できる＝チームの opencode_egress・全体の設定 pod_egress_gate は切のまま。入なら opencode.ai だけ）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。"
           "コンソール（TUI）では断る（鍵を渡す道が無い）。2026-11-28 本番で GLM をチームに当てようとして欠けが分かった"),
     Route("nx-team-box", "backend", "cli_box", "subprocess",
           "Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く）",
           ("path_check", "no_secrets", "loopback"), _o("maintenance/cli_box.py", "maintenance/box_forward.py", "commander/team_runner.py"), "nexarch",
-          "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、ControlDeck へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
+          "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、AONEXIS へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
           "ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ"),
     Route("box-egress", "cli_box", "egress_proxy", "relay",
           "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する",
@@ -698,7 +792,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "path_check"), _o("diagnostics/testledger.py", "diagnostics/testcatalog.py", "diagnostics/router.py", "alerts/home_notice.py"), "ui",
           "書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2"),
     Route("box-relay-cli", "cli_box", "mcp", "relay",
-          "箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",
+          "箱の Claude・Codex が AONEXIS の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",
           ("auth", "approval", "no_secrets", "loopback"), _o("maintenance/sandbox_gateway.py", "maintenance/cli_box.py", "commander/team_runner.py"), "nexarch",
           "担い手は MCP_ALLOWED_TOOLS だけ、リーダーはリーダーの口だけ（それ以外のパスは 403）。箱から来た Authorization は捨てる"),
     Route("nx-team-git", "backend", "workdir", "subprocess",
@@ -710,9 +804,10 @@ ROUTES: tuple[Route, ...] = (
           ("audit",), _o("commander/team_dispatch.py", "commander/teams.py"), "nexarch",
           "同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ"),
     Route("nx-team-leader-run", "backend", "workdir", "subprocess",
-          "「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開",
+          "「頼む」（一文）: 任命されたチームリーダー（claude・codex。OpenCode は箱の外で動くので候補から外した）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開",
           ("audit", "path_check", "no_secrets"), _o("commander/team_leader.py", "commander/team_runner.py"), "nexarch",
-          "token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない"),
+          "token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars）。本文・出力・token はログに出さない。"
+          "OpenCode のリーダーは host network で動き 127.0.0.1 の口へ鍵なしで届くので、任命・既定の保存を断り、設定が OpenCode の既存のチームは Codex へ替えて画面に理由を出す（2026-12-20。build_launch も MCP つきの OpenCode を断る）"),
     Route("nx-team-leader-mcp", "mcp_bridge", "board", "mcp",
           "チームリーダーが nexarch_team の道具で Nexarch の板を動かす（計画・振り分け・待つ・結果・確認・統合・質問・終わり）。token は実行ごと・チームに縛る・期限つき・loopback だけ",
           ("auth", "loopback", "audit", "no_secrets"), _o("commander/leader_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
@@ -720,7 +815,7 @@ ROUTES: tuple[Route, ...] = (
           "（別の MCP サーバー nexarch_team の道具で、agent_mcp の control_deck.* ではない）。別のチームは触れない。再開後は古い token が使えない。"
           "呼び出しの履歴は道具の名前と成否だけ。担い手は段（tier）からコードが決める"),
     Route("nx-team-worker-mcp", "mcp_bridge", "mcp", "mcp",
-          "チームの担い手（opencode・claude・codex）が ControlDeck の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。"
+          "チームの担い手（opencode・claude・codex）が AONEXIS の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。"
           "token は実行ごと・チームと担当に縛る・期限つき・loopback だけ。作った利用者の権限で動き、作成者が分からない旧チームには付けない",
           ("auth", "loopback", "audit", "no_secrets"),
           _o("commander/team_runner.py", "addons/agent_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
@@ -767,16 +862,28 @@ ROUTES: tuple[Route, ...] = (
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
           "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
           "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",
-          ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "commander/team_leader.py", "project_lab/team_view.py"), "nexarch",
+          ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "commander/team_leader.py", "project_lab/team_view.py",
+                                                "commander/team_actions.py", "commander/team_roles.py", "commander/teams.py", "commander/team_summary.py"), "nexarch",
           "保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。"
           "この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。"
           "仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。"
           "取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。"
-          "司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）と nexarch_team_roles（走っているチームの役割の変更。読むだけの役を書ける役にはできない）",
+          "設定（2026-12-20）: nexarch_team_settings（自走度・並列と上限・通知・local_only・data_class など・リーダーのモデル・メンバー）と nexarch_team_roles（役割の担い手）は"
+          "画面と同じ関数（teams.update_team・set_leader・set_members・team_roles.change_roles）を呼び、会話の鍵は confirmed_by_user の 2 段（無ければ検証して「今の値→新しい値」を返すだけ）。"
+          "守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・RunPod の区分・読むだけの役を書ける役にしない）は同じ関数が効く。チームの担い手の鍵は 404。runpod の費用の設定は画面だけ。"
+          "会話の LLM へは、その会話のチームの待っている件数と種類（team_summary.conversation_brief・attention の 5 種だけ）を回ごとに差す。"
+          "司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）・確認なしの設定と役割の変更",
           tools=("control_deck.nexarch_team_request", "control_deck.nexarch_team_status",
                  "control_deck.nexarch_team_result", "control_deck.nexarch_team_message",
                  "control_deck.nexarch_team_list", "control_deck.nexarch_team_control",
-                 "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles")),
+                 "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles",
+                 "control_deck.nexarch_team_settings")),
+    Route("nx-team-conversation-card", "frontend", "backend", "api",
+          "会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。"
+          "操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す",
+          ("auth", "audit"), _o("commander/router.py", "commander/team_summary.py", "commander/team_actions.py", "commander/team_leader.py"), "nexarch",
+          "正本は data/ai-commander/teams.json の 1 つ（画面・道具・リーダーが同じ関数）。取り直しは待ちがあれば 8 秒・無ければ 20 秒。SSE は使わない。"
+          "進行の行・担い手の報告・引き継ぎは会話へ流さず、カードの最新の 1 行と「Nexarch で開く」に留める"),
     Route("nx-team-models", "cli_accounts", "backend", "file",
           "担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。"
           "画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B）",
@@ -823,10 +930,10 @@ ROUTES: tuple[Route, ...] = (
           "鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。"
           "メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く）"),
     # ------------------------------------------------------------ external
-    Route("ext-flowapp-llm", "workflows", "openrouter", "egress", "配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く）",
+    Route("ext-flowapp-llm", "workflows", "openrouter", "egress", "配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。AONEXIS の外で動く）",
           ("ssrf_guard",), _o("flow_app/bundle/flowapp/runner.py"), "external",
           "出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。"
-          "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない）"),
+          "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（AONEXIS の鍵は同梱しない）"),
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
           ("confidential", "ssrf_guard", "approval"),
           _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
@@ -866,17 +973,21 @@ ROUTES: tuple[Route, ...] = (
           "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
+    Route("ext-assistant-github", "opencode", "github", "egress", "OpenCode・Nexarch の GitHub 連携（Git と gh）",
+          ("auth", "audit", "confidential", "no_secrets", "ssrf_guard"),
+          _o("integrations/opencode/provider.py", "commander/team_runner.py", "maintenance/cli_box.py", "maintenance/github_bridge.py"), "external",
+          "管理者が許可した箱だけに専用の Unix ソケットを接続する。GitHub の固定ホストへホスト側で認証し、リダイレクトは追わない。Nexarch は公開区分の書き込み担当だけ。"),
     Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
           _o("workflows/github_research.py"), "external"),
-    Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた）", ("confidential", "ssrf_guard"),
-          _o("models_mgmt/hf_search.py", "models_mgmt/hf.py", "models_mgmt/ollama.py"), "external",
+    Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索", ("confidential", "ssrf_guard"),
+          _o("models_mgmt/hf_search.py", "models_mgmt/hf.py"), "external",
           "出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True）"),
     Route("ext-hf-catalog-details", "models_mgmt", "hf", "egress", "Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える）", ("confidential", "ssrf_guard"),
           _o("models_mgmt/catalog_details.py", "models_mgmt/hf.py"), "external", "出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる"),
     Route("ext-hf-download", "backend", "hf", "egress",
           "モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py"), "external",
+          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py", "news/cpu_llm.py"), "external",
           "Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。"
           "出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。"
           "redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・"
@@ -885,12 +996,12 @@ ROUTES: tuple[Route, ...] = (
           "取る前に HF の安全の印（/api/models/<repo>/revision/<rev>?securityStatus=true。同じ egress・同じ ensure_external_allowed）を見て、"
           "unsafe なら取らない。取った後・登録の前に security/malware_scan.gate（pickle の import・safetensors/GGUF のヘッダ・LFS の sha256・ClamAV があれば）を通し、"
           "危険なら隔離（.quarantine）して登録しない（2026-12-05・docs/design-malware-scan.md）。"
-          "各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査）"),
+          "各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査）。Maya の方向ファイルだけは設定画面の明示 ON で、同じ egress と外部接続の関門を通して固定 revision・公開ハッシュ・Maya の検査・malware_scan.gate を確認する。"),
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
-          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "models_mgmt/successors.py", "models_mgmt/successor_scan.py", "speech/haas15.py", "web_collector/egress.py"), "external",
-          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。新しい世代（別のリポジトリ。Haas-ja v1.0→v1.5・Parakeet v2→v3 など。models_mgmt/successors.py）は、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中を HF の API（読むだけ・egress.HF_HOSTS・1 日 1 回・ディスクに覚える）で探し、形式が同じ ASR だけ評価（judge_asr）に合格したときに入れ替える（旧版は versions/ に残す・画面から消す）。形式が違う物と LLM（models_mgmt/successor_scan.py）は印だけで、自動の取得・入れ替えはしない。Haas-ja v1.5（公式 ONNX）は別のエンジン haas-v15（speech/haas15.py）で、画面の「導入」ボタンのときだけ、公式のコード（third-intelligence/Haas-ASR のコミット固定・raw.githubusercontent.com の固定ファイルをサイズと SHA-256 で照合）と HF のモデル（リビジョン固定）を取り、専用の venv（onnxruntime・numpy。PyPI）で別プロセスのワーカーとして動かす。"
+          _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "speech/irodori.py", "speech/irodori_native.py", "speech/updates.py", "speech/engine_updates.py", "models_mgmt/successors.py", "models_mgmt/successor_scan.py", "speech/haas15.py", "web_collector/egress.py", "web_collector/download.py"), "external",
+          "ASR・TTS の更新の確認（speech/updates.py。Hugging Face の API・GitHub Releases の API・PyPI の JSON を読むだけ。egress.pinned_get_sync の固定ホスト）と更新（新しい版を別の場所へ取り、サイズと SHA-256 を照合し、本物のモデルを動かして確かめてから入れ替え、動かなければ元へ戻す。取得は asr._download の固定ホスト）。実行部品（sherpa-onnx の PyPI・whisper.cpp のタグと git・irodori-cpu の署名つき Release と GGUF・Irodori-MF のモデル群。speech/engine_updates.py）は、別の場所へ取得・ビルドし、現行と新しい版に同じ入力を通す評価（speech/evaluate.py。手元の TTS で音を作り ASR で聞き直す）に合格したときだけ切り替える。取得先は固定ホスト（egress）で、pip だけは PyPI へ --require-hashes で直接。自動は使われていない間だけ（busy_reasons）。新しい世代（別のリポジトリ。Haas-ja v1.0→v1.5・Parakeet v2→v3 など。models_mgmt/successors.py）は、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中を HF の API（読むだけ・egress.HF_HOSTS・1 日 1 回・ディスクに覚える）で探し、形式が同じ ASR だけ評価（judge_asr）に合格したときに入れ替える（旧版は versions/ に残す・画面から消す）。形式が違う物と LLM（models_mgmt/successor_scan.py）は印だけで、自動の取得・入れ替えはしない。Haas-ja v1.5（公式 ONNX）は別のエンジン haas-v15（speech/haas15.py）で、画面の「導入」ボタンのときだけ、公式のコード（third-intelligence/Haas-ASR のコミット固定・raw.githubusercontent.com の固定ファイルをサイズと SHA-256 で照合）と HF のモデル（リビジョン固定）を取り、専用の venv（onnxruntime・numpy と依存。PyPI から版・ハッシュの lock で --require-hashes・wheel だけ。speech/venv_locks.py）で別プロセスのワーカーとして動かす。"
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
           "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
     Route("skills-fetch", "backend", "github", "egress",
@@ -983,19 +1094,25 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
-          "ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
-          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/github_api.py"), "external",
+          "AONEXIS・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
+          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py", "web_collector/download.py", "web_collector/github_api.py"), "external",
           "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。api.github.com への問い合わせは web_collector/github_api.get_sync の 1 か所（同じ URL の返事をディスクで使い回す・上限の残りを記録・使い切ったら名前つきの失敗・設定の GitHub トークンがあれば Authorization。出口は egress.pinned_fetch_sync のまま）。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
+    Route("ext-private-addon", "backend", "github", "egress",
+          "非公開の Add-on の目録と署名つき Release の取得: 所有者の GitHub アカウントがこの PC の gh に登録されているときだけ。無ければ導入のボタンも口も出さない",
+          ("auth", "approval", "audit", "confidential"),
+          _o("features/private_catalog.py", "features/release_bundle.py", "features/registry.py", "features/router.py"), "external",
+          "2026-12-23 利用者の決まり。非公開の名前・URL はこの公開リポジトリに書かず、所有者の非公開リポジトリのうち決めたトピックを付けたものから読む。"
+          "目録は管理者が設定の画面を開いたときに読み、取得は管理者が「導入」「更新」を押したとき（と、導入済みの自動更新）だけ。通信はホストの gh（api.github.com だけ・引数は固定の形）に任せ、トークンは子プロセスの環境だけを通る。取得した物の署名・降格の拒否・展開の検査は公開の Add-on と同じ release_bundle"),
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
           "Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品",
           ("auth", "audit", "approval", "path_check", "confidential"),
-          _o("features/android_sdk.py", "features/router.py", "features/registry.py"), "external",
+          _o("features/android_sdk.py", "features/router.py", "features/registry.py", "web_collector/download.py"), "external",
           "自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、"
           "パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ"),
     Route("ext-lean-toolchain", "backend", "github", "egress",
           "Lean 4（形式検証）の toolchain の取得: 利用者が設定の機能と拡張で「導入」を押したときだけ。目録で固定した公式の Release（leanprover/lean4 の tar.zst）1 つ（sha256 照合）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("features/lean_toolchain.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          _o("features/lean_toolchain.py", "features/router.py", "features/registry.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "出口は egress.pinned_stream_sync（https・github.com と .githubusercontent.com だけ、リダイレクトの各段を検査、秘密の会話では止まる）。"
           "版・url・sha256・大きさは目録（lean_toolchain.CATALOG）に固定し、合わなければ置かない。tar は zstd -dc（argv・shell なし）で伸ばして逃げ出し・外を指すリンク・特殊ファイルを拒否して展開。"
           "elan は使わない（elan は別の配布元から取りに行き、egress と sha256 の固定を通らない）。自動更新・自動取得はしない"),
@@ -1008,7 +1125,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-box-playwright", "backend", "pkg_registry", "egress",
           "箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("features/playwright_browsers.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          _o("features/playwright_browsers.py", "features/router.py", "features/registry.py", "web_collector/egress.py", "web_collector/download.py"), "external",
           "出口は egress.pinned_stream_sync（https・files.pythonhosted.org と cdn.playwright.dev（storage.googleapis.com へ転送）だけ、各段を検査、秘密の会話では止まる）。"
           "版・url・sha256・大きさは目録（playwright_browsers.BOX_CATALOG）に固定し、合わなければ置かない。安全な展開は android_sdk.safe_extract を再利用（逃げ出し・リンクを拒否）。"
           ".staging へ全部そろえてから入れ替え。`playwright install` は走らせない（他の版のブラウザを消すため）。自動更新・自動取得はしない。更新は版の差分を画面に見せてから"),
@@ -1016,15 +1133,15 @@ ROUTES: tuple[Route, ...] = (
           "入っていて有効な箱の Python の Playwright（data/tools/box-playwright）を箱へ読み取り専用で bind し、PYTHONPATH を渡す（入っていなければ何も足さない）。ブラウザの置き場は site-packages/sitecustomize.py が Python のプロセスの中だけで向ける",
           ("path_check",), _o("features/playwright_browsers.py", "maintenance/sandbox.py", "maintenance/cli_box.py", "integrations/opencode/provider.py", "skills/capture_support.py"), "sandbox",
           "箱からは書き換えられない（読み取り専用）。箱の node の E2E の ms-playwright は変わらない。capture_support は同じ環境で箱を起こして playwright が import でき、ブラウザがあるかだけを数える（何も取得しない）。"
-          "ui-verify（箱の Node の Playwright MCP・ホストの Chrome）とは別の道"),
+          "画面の機械検査 control_deck.ui_check（ホストの Chrome・Python の Playwright）とは別の道"),
     Route("sbx-android-sdk", "sandbox_box", "backend", "file",
           "入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない）",
           ("path_check",), _o("features/android_sdk.py", "maintenance/sandbox.py", "integrations/opencode/provider.py", "integrations/opencode/usb.py"), "sandbox",
           "箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない"),
     Route("sys-server-mode", "frontend", "host_systemd", "subprocess",
-          "推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on|off|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外）",
+          "推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on|off|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外）",
           ("auth", "audit", "approval", "path_check"), _o("server_mode/service.py", "server_mode/leftovers.py", "server_mode/router.py", "display_power/service.py"), "ui",
-          "管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後"),
+          "管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後"),
     Route("sbx-host-adb-stop", "frontend", "host_systemd", "subprocess",
           "ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」）",
           ("auth", "audit", "approval"), _o("maintenance/devices.py", "integrations/opencode/router.py"), "sandbox",
@@ -1034,11 +1151,11 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）。この連携だけでは鍵つき会話の利用者権限は証明しない",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
           _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "simbench/noesis_push.py", "simbench/ocw_push.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
-          "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この ControlDeck の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"
+          "（2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この AONEXIS の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。"
           "Noesis の「探す」の「たずねる」が、新しいタブで <URL>/assistant?ask=<問い> を開く。AI アシスタントは ?ask= を新しい会話の入力欄に置くだけで自動では送らず、読んだら URL から消す）"
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
-          "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
+          "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔access_gate.is_protected_doc〕は移さない）"
           "（2026-12-02 特許・規格の同期と横断検索: noesis_docs_sync は 1 時間ごと〔news.hub.features.docs_sync 既定は切・手動 POST /api/news/hub/docs-sync は Job〕に noesis_migrate の run を --domain patents/standards で呼び、"
           "公開かつ AI 利用可の公報・米国政府の公開規格だけを Noesis の patents_public・standards_public へ POST /knowledge/documents〔入口 intake・連携の鍵の公開の範囲。金庫へは書かない〕で差分送りする。"
           "元で消えた・守る資料に変わった文書は、この道具が入れたもの（controldeck:）に限り DELETE /knowledge/documents で取り下げる〔多すぎれば止める〕。"
@@ -1070,7 +1187,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-hub-key-seal", "backend", "news_hub", "egress", "利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES）",
           ("approval", "no_secrets"), _o("news/hub_link.py"), "external",
           "秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない"),
-    Route("ext-news-hub-llm", "news_hub", "runtime_provider", "gateway", "ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う",
+    Route("ext-news-hub-llm", "news_hub", "runtime_provider", "gateway", "ハブから借りた仕事（要約・抽出）が AONEXIS のゲートウェイ（caller=news）を使う",
           ("approval", "audit"), _o("news/hub_jobs.py"), "external",
           "ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない"),
     Route("ext-git-service", "backend", "github", "subprocess", "git リポジトリの操作（gitrepos）", ("auth", "audit", "path_check"),
@@ -1095,6 +1212,8 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-news", "news", "notify_core", "notify", "日刊・週刊のまとめ", ("approval",), _o("news/digest.py"), "notify", kinds=("news_digest",)),
     Route("notify-model", "gateway", "notify_core", "notify", "モデルの読み込みの失敗（管理者）", ("auth",),
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
+    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
+          _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),
     Route("notify-alert", "backend", "notify_core", "notify", "アラートルールの発火", ("approval",), _o("alerts/engine.py"), "notify", kinds=("alert",)),
@@ -1115,13 +1234,15 @@ ROUTES: tuple[Route, ...] = (
           "箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない）",
           ("loopback", "approval", "confidential"), _o("maintenance/sandbox_gateway.py"), "sandbox",
           "起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ"),
-    Route("sbx-relay-mcp", "sandbox_box", "mcp", "relay", "箱から呼べる ControlDeck の道具（MCP_ALLOWED_TOOLS だけ）。MCP のトークンは箱の外の中継だけが持つ",
+    Route("sbx-relay-mcp", "sandbox_box", "mcp", "relay", "箱から呼べる AONEXIS の道具（MCP_ALLOWED_TOOLS だけ）。MCP のトークンは箱の外の中継だけが持つ",
           ("auth", "approval", "no_secrets"), _o("maintenance/sandbox_gateway.py"), "sandbox",
           "箱から来た Authorization は捨てる。更新後のトークンも箱へ返さない"),
     Route("sbx-assistant-pod", "sandbox_box", "sandbox_relay", "relay",
           "AI アシスタントの OpenCode の箱は pod（pasta）で動き、本番のゲートウェイ・MCP へは実行ごと（会話サーバーごと）の中継の 1 ポートだけ届く（`--network host` をやめた）。設定には鍵も本物の token も置かない",
           ("loopback", "no_secrets", "approval"), _o("maintenance/cli_box.py", "integrations/opencode/provider.py", "integrations/opencode/chat_server.py"), "sandbox",
-          "ゲートウェイ宛の設定だけ中継に載せる。チームリーダーの別の口・ゲートウェイ以外の直結のエンドポイント・TUI（ターミナル）は従来の host network のまま"),
+          "ゲートウェイ宛の設定だけ中継に載せる。ゲートウェイ以外の直結のエンドポイント・TUI（ターミナル）は従来の host network のまま（チームリーダーは OpenCode を候補から外した）。"
+          "外向きの関所（許可リスト proxy）は pod_egress_gate（全体・既定は切）とチームごとの opencode_egress（on/off/全体に従う）で入・切。"
+          "実行が終わると設定のフォルダ（期限の短い MCP の鍵入り）を消し、起動後と 1 時間ごとの掃除（sweep_opencode_configs・./deck.sh opencode-cleanup）で残りを消す。動いている実行の物は残す"),
     Route("sbx-lifecycle", "backend", "host_systemd", "subprocess", "箱（作業場）の作成・起動・停止・取り込み・マージ（systemd・podman・git）",
           ("auth", "audit", "path_check", "approval"),
           _o("maintenance/sandbox.py", "maintenance/workspaces.py", "maintenance/dev_check.py", "maintenance/change_policy.py"), "sandbox"),
@@ -1150,7 +1271,7 @@ ROUTES: tuple[Route, ...] = (
           _o("security/passwords.py", "security/sessions.py", "auth/passkeys.py", "auth/totp.py"), "secrets"),
     Route("sec-mcp-token", "backend", "mcp_bridge", "file", "MCP の短命トークン（利用者に結びつく）を OpenCode の runtime config へ", ("no_secrets", "auth"),
           _o("addons/tokens.py", "integrations/opencode/provider.py"), "secrets"),
-    Route("sec-cli-login", "cli_accounts", "console", "file", "Claude・Codex のログインの鍵は CLI が保存・読む。Nexarch（ControlDeck）は読まない", ("no_secrets",),
+    Route("sec-cli-login", "cli_accounts", "console", "file", "Claude・Codex のログインの鍵は CLI が保存・読む。Nexarch（AONEXIS）は読まない", ("no_secrets",),
           _o("commander/accounts.py"), "secrets", "ログイン済みかはファイルの有無だけで判定。同じアカウントの比較は Claude の識別子のハッシュだけ（鍵は読まない）"),
 )
 
@@ -1295,12 +1416,23 @@ def main(argv: list[str]) -> int:
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    from app import route_map_macos        # Mac での形（同じ id に足すデータ）。文書は 2 つを一緒に作る
+
+    problems = route_map_macos.validate()
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    docs = ((DOC, render), (route_map_macos.DOC, route_map_macos.render))
     if "--check" in argv:    # 生成物が古いかの検査（dev-check）。書き換えない
-        stale = (not DOC.exists()) or DOC.read_text(encoding="utf-8") != render()
-        print("不合格 docs/ROUTE-MAP.md: 生成物が古い（`./deck.sh route-map` で作り直す）" if stale else "合格")
+        stale = [doc.relative_to(REPO) for doc, make in docs if not doc.exists() or doc.read_text(encoding="utf-8") != make()]
+        for doc in stale:
+            print(f"不合格 {doc}: 生成物が古い（`./deck.sh route-map` で作り直す）")
+        if not stale:
+            print("合格")
         return 1 if stale else 0
-    DOC.write_text(render(), encoding="utf-8")
-    print(f"wrote {DOC.relative_to(REPO)}")
+    for doc, make in docs:
+        doc.write_text(make(), encoding="utf-8")
+        print(f"wrote {doc.relative_to(REPO)}")
     return 0
 
 

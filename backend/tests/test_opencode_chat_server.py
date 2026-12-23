@@ -10,6 +10,9 @@ import pytest
 
 from tests.conftest import CSRF_HEADERS
 
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+pytestmark = pytest.mark.usefixtures("registered_default_model")
+
 PLUGIN = Path(__file__).resolve().parents[1] / "app" / "integrations" / "opencode" / "plugins" / "controldeck-permission"
 
 
@@ -141,7 +144,9 @@ def _fake_events(monkeypatch, sequence, calls):
         yield {"type": "server.connected", "data": {}}
         while not calls:  # prompt が送られるまで待つ
             await asyncio.sleep(0.01)
-        for event in sequence:
+        # つなぎ直しでは過去の出来事を流し直さない（本物と同じ）。流し直すと、機械が混んで 1 秒を超えたときだけ状態が戻って見える
+        remaining, sequence[:] = list(sequence), []
+        for event in remaining:
             if event == "WAIT":
                 await asyncio.sleep(10)
                 continue
@@ -473,7 +478,8 @@ def test_run_turn_reports_context_usage_from_step_events(monkeypatch, tmp_path):
     from app.integrations.opencode import chat_server, provider
 
     (tmp_path / "opencode.json").write_text(json.dumps({"model": "controldeck/auto"}))
-    monkeypatch.setattr(provider, "model_context_window", lambda model: 20000 if model == "auto" else None)
+    monkeypatch.setitem(chat_server._session_models, (_server(tmp_path).key, "ses_1"), "controldeck/cloud:openrouter/org/m")
+    monkeypatch.setattr(provider, "model_context_window", lambda model: 20000 if model == "cloud:openrouter/org/m" else None)
     sid = "ses_1"
     sequence = [
         {"type": "session.text.delta", "data": {"sessionID": sid, "delta": "x" * 40}},
@@ -506,7 +512,7 @@ def test_run_turn_reports_context_usage_from_step_events(monkeypatch, tmp_path):
     assert first["prompt_tokens"] is None
     stepped = next(s for s in statuses if s["gen_tokens"] == 100)      # 99 + 1 の実測に置き換わった所
     assert stepped["prompt_tokens"] == 5000                            # 4600 + 300 + 100
-    assert stepped["used_tokens"] == 5000                              # 直近 step の入力（その後の分はまだ無い）
+    assert stepped["used_tokens"] == 5100                              # 直近 step の入力 5000 と出力 100
     # 失敗の step でも使用量は届き、直近の値として出る
     assert any(s["prompt_tokens"] == 5100 for s in statuses), statuses
     last = statuses[-1]
@@ -614,6 +620,9 @@ def test_code_mode_rejects_a_second_message_while_working_and_never_stays_genera
     with SessionLocal() as db:                        # 作業中の発言があれば、次は 409
         db.get(ChatMessage, aid).status = "generating"
         db.commit()
+    from app.workflows import chat_persist
+
+    monkeypatch.setattr(chat_persist, "_job_alive", lambda _job_id: True)   # 動いている Job がある発言は断る
     second = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send",
                                json={"content": "y", "mode": "code", "model": "t", "code_project": "demo"},
                                headers=CSRF_HEADERS)
@@ -901,6 +910,54 @@ def test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity(monkeyp
     assert any(t.get("last_active_at") for t in tools)
 
 
+def test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active(monkeypatch, tmp_path):
+    """目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
+    「最後に動いた」は裏で動き出した時点で入り、後から戻らない。子が終わって初めて completed。
+    根拠: 2026-12-19 利用者のスマホで「N 分動きがありません［止める］」が出たり消えたりした。"""
+    from app.integrations.opencode import chat_server
+
+    sid, child = "ses_parent", "ses_child1"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.created", "data": {"id": child, "parentID": sid}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "c1", "name": "subagent"}},
+              {"type": "session.tool.called", "data": {"sessionID": sid, "id": "c1", "input": {"subagent_type": "reviewer"}}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "c1", "content": [
+                  {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+              {"type": "session.text.delta", "data": {"sessionID": child, "delta": "a"}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": child}}]
+    _fake_events(monkeypatch, events, [])
+    monkeypatch.setattr(chat_server, "FOLLOW_UP_SECONDS", 0.2)
+    monkeypatch.setattr(chat_server, "BACKGROUND_CHECK_SECONDS", 0.0)
+    seen: list = []
+
+    async def noop(_):
+        return None
+
+    async def keep(item):
+        seen.append(json.loads(json.dumps(item)))
+
+    asyncio.run(asyncio.wait_for(chat_server.run_turn(
+        _server(tmp_path), sid, "x", on_text=noop, on_reasoning=noop, on_tool=keep, on_permission=noop), 5))
+    rows = [t for t in seen if t["id"] == "c1"]
+    final = next(i for i, t in enumerate(rows) if t["status"] == "completed")
+    assert all(t["status"] == "running" for t in rows[:final])      # 完了より前は一度も completed が出ない
+    assert rows[final] is rows[-1] or all(t["status"] == "completed" for t in rows[final:])   # 戻らない
+    with_active = [t["last_active_at"] for t in rows if t.get("last_active_at")]
+    assert with_active and with_active == sorted(with_active)      # 入ったら単調増加
+    background_start = next(t for t in rows if "background" in t.get("output", ""))
+    assert background_start.get("last_active_at")                  # 裏で動き出した時点で入っている
+
+
+def test_child_activity_never_moves_last_active_backwards():
+    """目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。"""
+    from app.integrations.opencode.chat_server import child_activity
+
+    tool = {"status": "running", "last_active_at": 500.0}
+    child_activity(tool, 100.0)
+    assert tool["last_active_at"] == 500.0
+
+
 def test_stale_server_is_rebuilt_only_when_idle(monkeypatch):
     """目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
     （道具の一覧が古い）。生成中の回があれば、その回を切らないよう使い回す。版が読めなければ判定しない。
@@ -917,3 +974,177 @@ def test_stale_server_is_rebuilt_only_when_idle(monkeypatch):
     monkeypatch.setattr(chat_server, "app_version", lambda: "")
     server.app_version = "old"
     assert not chat_server.stale(server)          # 版が読めなければ作り直さない
+
+
+def test_stale_server_with_active_turn_or_recent_use_is_not_rebuilt(monkeypatch):
+    """目的: 回の途中（_active）・使った直後の古い版のサーバーは、版の違いだけでは作り直さない。
+    根拠: 2026-12-19〜20 本番。回の途中・始まる直前に作り直すと Job ごと消えて発言が generating のまま残った。"""
+    import time
+    from app.integrations.opencode import chat_server
+
+    monkeypatch.setattr(chat_server, "_active", {"abcdef012345": 1})
+    assert chat_server._busy("abcdef012345")  # noqa: SLF001
+    monkeypatch.setattr(chat_server, "_active", {})
+    assert chat_server.RECENT_USE_SECONDS > 0
+    server = chat_server.Server(key="abcdef012345", port=1, password="x", unit="u", config="c", project="p",
+                                permission_file="f", started_at=0, last_used=time.time(), app_version="old")
+    assert time.time() - server.last_used <= chat_server.RECENT_USE_SECONDS
+
+
+# ---- 子エージェントの動き（親の Task の行の child） ----
+
+def _child_events(sid, child, extra):
+    return ([{"type": "session.execution.started", "data": {"sessionID": sid}},
+             {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "t1", "name": "subagent"}},
+             {"type": "session.tool.called", "data": {"sessionID": sid, "id": "t1", "input": {"subagent_type": "reviewer"}}},
+             {"type": "session.created", "data": {"id": child, "parentID": sid}}] + extra)
+
+
+def _run_collect(monkeypatch, tmp_path, sid, events):
+    from app.integrations.opencode import chat_server
+
+    _fake_events(monkeypatch, events, [])
+    monkeypatch.setattr(chat_server, "FOLLOW_UP_SECONDS", 0.2)
+    monkeypatch.setattr(chat_server, "BACKGROUND_CHECK_SECONDS", 0.0)
+    seen: list = []
+
+    async def noop(_):
+        return None
+
+    async def keep(item):
+        seen.append(json.loads(json.dumps(item)))
+
+    asyncio.run(asyncio.wait_for(chat_server.run_turn(
+        _server(tmp_path), sid, "x", on_text=noop, on_reasoning=noop, on_tool=keep, on_permission=noop), 5))
+    return [t for t in seen if t["id"] == "t1"]
+
+
+def test_sync_subagent_tools_text_and_todos_land_in_the_parent_task_child(monkeypatch, tmp_path):
+    """目的: 親を待たせる子（同期の Task）の道具・文章・todo が、親の Task の行の child に入る。孫は 1 行。
+    思考の本文は出さない（印だけ）。終わった子の動いたままの道具は閉じる。
+    根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？」"""
+    sid, child = "ses_p", "ses_c"
+    events = _child_events(sid, child, [
+        {"type": "session.reasoning.delta", "data": {"sessionID": child, "delta": "秘密の思考"}},
+        {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c1", "name": "read"}},
+        {"type": "session.tool.called", "data": {"sessionID": child, "id": "c1", "input": {"filePath": "/a/b.py"}}},
+        {"type": "session.tool.success", "data": {"sessionID": child, "id": "c1", "content": [{"type": "text", "text": "本文は持たない"}]}},
+        {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c2", "name": "todowrite"}},
+        {"type": "session.tool.called", "data": {"sessionID": child, "id": "c2",
+                                                  "input": {"todos": [{"content": "見る", "status": "in_progress"}]}}},
+        {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c3", "name": "subagent"}},
+        {"type": "session.tool.called", "data": {"sessionID": child, "id": "c3", "input": {"subagent_type": "explorer"}}},
+        {"type": "session.created", "data": {"id": "ses_g", "parentID": child}},
+        {"type": "session.text.delta", "data": {"sessionID": "ses_g", "delta": "孫の本文"}},
+        {"type": "session.text.delta", "data": {"sessionID": child, "delta": "指摘は 2 件です"}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": child}},
+        {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": [{"type": "text", "text": "ok"}]}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": sid}}])
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    last = rows[-1]
+    assert last["status"] == "completed"
+    child_row = last["child"]
+    assert [s["name"] for s in child_row["steps"]] == ["read", "subagent"]          # todowrite は行に出さない
+    assert child_row["steps"][0]["title"] == "/a/b.py" and child_row["steps"][0]["status"] == "completed"
+    assert child_row["steps"][1]["title"] == "explorer"
+    assert all(s["status"] != "running" for s in child_row["steps"])               # 終わりで閉じる
+    assert child_row["text"] == "指摘は 2 件です"                                      # 孫の本文は混ざらない
+    assert child_row["todos"] == [{"content": "見る", "status": "in_progress"}]
+    assert "秘密の思考" not in json.dumps(child_row, ensure_ascii=False) and "本文は持たない" not in json.dumps(child_row, ensure_ascii=False)
+    assert last.get("last_active_at")
+
+
+def test_background_subagent_child_is_bound_by_the_result_and_survives_to_the_end(monkeypatch, tmp_path):
+    """目的: 裏で動く子の動きも同じ child に入り、子が終わるまで Task の行は running のまま、終わると steps も閉じる。
+    根拠: 同上（2026-12-20）。"""
+    sid, child = "ses_p", "ses_c"
+    events = _child_events(sid, child, [
+        {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": [
+            {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+        {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c1", "name": "shell"}},
+        {"type": "session.tool.called", "data": {"sessionID": child, "id": "c1", "input": {"command": "pytest -q\nsecond"}}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": child}}])
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    final = rows[-1]
+    assert final["status"] == "completed"
+    assert final["child"]["steps"][0]["title"] == "pytest -q"
+    assert final["child"]["steps"][0]["status"] == "completed"                    # 子が終わって閉じた
+    first_done = next(i for i, t in enumerate(rows) if t["status"] == "completed")
+    assert all(t["status"] == "running" for t in rows[:first_done])             # 子が終わるまで running
+    assert all(t["status"] == "completed" for t in rows[first_done:])
+
+
+def test_background_child_without_session_created_still_shows_its_steps(monkeypatch, tmp_path):
+    """目的: 裏で動く子の session.created を受けていなくても、結果に書かれた子の ID で行に結び、子の道具が child に入る。
+    根拠: 2026-12-20 本番。レビュー係（裏で動く subagent）の last_active_at は動くのに、子の道具・文章が 1 件も出なかった
+    （session.created を受けた子だけを受け付けていた）。"""
+    sid, child = "ses_p", "ses_c"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "t1", "name": "subagent"}},
+              {"type": "session.tool.called", "data": {"sessionID": sid, "id": "t1", "input": {"subagent_type": "reviewer"}}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": [
+                  {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+              {"type": "session.tool.input.started", "data": {"sessionID": child, "id": "c1", "name": "read"}},
+              {"type": "session.tool.called", "data": {"sessionID": child, "id": "c1", "input": {"filePath": "src/web.py"}}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": child}}]
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    with_steps = [t for t in rows if (t.get("child") or {}).get("steps")]
+    assert with_steps, "子の道具が child に入っていない"
+    assert with_steps[-1]["child"]["steps"][0]["name"] == "read"
+
+
+def test_child_updates_are_throttled_to_about_once_a_second(monkeypatch, tmp_path):
+    """目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
+    根拠: 同上（2026-12-20 依頼の量の抑え）。"""
+    sid, child = "ses_p", "ses_c"
+    deltas = [{"type": "session.text.delta", "data": {"sessionID": child, "delta": "あ"}} for _ in range(200)]
+    events = _child_events(sid, child, deltas + [
+        {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": [{"type": "text", "text": "ok"}]}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": sid}}])
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    with_child = [t for t in rows if t.get("child")]
+    assert 1 <= len(with_child) <= 4           # 200 文字でも数回
+    assert len(with_child[-1]["child"]["text"]) == 200
+
+
+def test_child_track_limits_redaction_and_dropped_count():
+    """目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
+    秘密らしい値は伏せる・出力の本文は持たない。根拠: 同上（2026-12-20）。"""
+    from app.integrations.opencode.child_steps import ChildTrack
+
+    tool = {"id": "t", "name": "task", "status": "running"}
+    track = ChildTrack(tool)
+    for i in range(35):
+        track.on_event("session.tool.input.started", {"id": f"s{i}", "name": "read"}, 100.0 + i)
+        track.on_event("session.tool.called", {"id": f"s{i}", "input": {"filePath": "x" * 300 if i == 34 else f"f{i}"}}, 100.0 + i)
+    track.on_event("session.tool.input.started", {"id": "sh", "name": "shell"}, 200.0)
+    track.on_event("session.tool.called", {"id": "sh", "input": {"command": "curl -H 'Authorization: Bearer abcdefghijklmnop' x"}}, 200.0)
+    track.on_event("session.text.delta", {"delta": "あ" * 1000}, 201.0)
+    track.on_event("session.tool.called", {"id": "td", "input": {}}, 201.0)
+    track.on_event("session.tool.input.started", {"id": "td", "name": "todowrite"}, 201.0)
+    track.on_event("session.tool.called", {"id": "td", "input": {"todos": [{"content": "t", "status": "pending"}] * 30}}, 201.0)
+    out = track.export(202.0)
+    assert len(out["steps"]) == 30 and out["steps_dropped"] == 6      # 36 件のうち古い 6 件
+    assert out["steps"][-1]["title"] == "curl -H 'Authorization: Bearer ***" or "abcdefghijklmnop" not in out["steps"][-1]["title"]
+    assert len(out["steps"][-2]["title"]) == 120
+    assert len(out["text"]) == 400
+    assert len(out["todos"]) == 20
+    assert tool["child"] is out and tool["last_active_at"] == 201.0
+    assert not track.dirty
+
+
+def test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row(monkeypatch, tmp_path):
+    """目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。"""
+    sid = "ses_p"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.created", "data": {"id": "ses_c", "parentID": sid}},
+              {"type": "session.text.delta", "data": {"sessionID": "ses_c", "delta": "x"}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "t1", "name": "subagent"}},
+              {"type": "session.created", "data": {"id": "ses_g", "parentID": "ses_c"}},
+              {"type": "session.text.delta", "data": {"sessionID": "ses_g", "delta": "y"}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "t1", "content": []}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}}]
+    rows = _run_collect(monkeypatch, tmp_path, sid, events)
+    assert rows and not any(t.get("child") for t in rows)

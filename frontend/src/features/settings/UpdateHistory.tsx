@@ -1,4 +1,4 @@
-/** ControlDeck 本体の更新の履歴と、自動で更新した後の一度だけの知らせ。
+/** AONEXIS 本体の更新の履歴と、自動で更新した後の一度だけの知らせ。
  *
  * 2026-11-20 利用者「自動更新が動いていない気がする。あるのかな？気づいてないだけ？」。
  * 実際は 11/17 以降で自動 38 回・手動 19 回動いていた。通知先が登録されておらず、画面にも前回の更新が
@@ -113,8 +113,8 @@ export function AutoUpdateNotice() {
     if (!fresh.length) return;
     const last = fresh[0];
     const message = last.phase === "succeeded"
-      ? `ControlDeck を ${version(last)} に自動で更新しました（${when(last.finished_at)}）`
-      : `ControlDeck の自動更新に失敗しました（${version(last)}）。前の版で動いています`;
+      ? `AONEXIS を ${version(last)} に自動で更新しました（${when(last.finished_at)}）`
+      : `AONEXIS の自動更新に失敗しました（${version(last)}）。前の版で動いています`;
     show(message, last.phase === "succeeded" ? "info" : "error",
       { label: "履歴", onClick: () => navigate("/settings/system") }, 10_000);
   }, [data, show, navigate]);

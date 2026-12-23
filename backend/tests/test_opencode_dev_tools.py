@@ -1,4 +1,4 @@
-"""OpenCode の作業の道具（UI 検証 = Playwright MCP）と、作業の結果（control_deck.report）。
+"""OpenCode の作業の道具（画面の検査は control_deck.ui_check。旧 ui-verifier は 2026-12-20 に廃止）と、作業の結果（control_deck.report）。
 
 計画: docs/PLAN-opencode-dev-environment.md 第 1 段階。
 """
@@ -12,11 +12,11 @@ from app.integrations.opencode import provider, reports
 
 @pytest.fixture
 def installed(monkeypatch, tmp_path):
-    """Playwright MCP が管理領域に入っていて、node と Chrome がある状態。"""
+    """Context7 MCP が管理領域に入っていて、node と Chrome がある状態。"""
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
-    package = tmp_path / "data" / "features" / "playwright-mcp" / "node_modules" / "@playwright" / "mcp"
+    package = tmp_path / "data" / "features" / "context7-mcp" / "node_modules" / "@upstash" / "context7-mcp"
     package.mkdir(parents=True)
-    (package / "package.json").write_text(json.dumps({"version": "0.0.84", "bin": {"playwright-mcp": "cli.js"}}))
+    (package / "package.json").write_text(json.dumps({"version": "4.4.4", "bin": {"context7-mcp": "cli.js"}}))
     (package / "cli.js").write_text("// cli")
     monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path / "integration")
     monkeypatch.setattr(provider, "codedev_root", lambda: tmp_path / "CodeDEV")
@@ -27,64 +27,23 @@ def installed(monkeypatch, tmp_path):
 
 
 def test_mcp_entry_reads_the_package_bin(installed):
-    assert registry.mcp_entry("playwright-mcp") == (installed / "cli.js").resolve()
-    status = registry.status("playwright-mcp")
-    assert status["installed"] and status["version"] == "0.0.84"
+    assert registry.mcp_entry("context7-mcp") == (installed / "cli.js").resolve()
+    status = registry.status("context7-mcp")
+    assert status["installed"] and status["version"] == "4.4.4"
 
 
 def test_mcp_entry_refuses_a_bin_outside_the_package(installed):
     (installed / "package.json").write_text(json.dumps({"bin": "../../../../evil.js"}))
-    assert registry.mcp_entry("playwright-mcp") is None
+    assert registry.mcp_entry("context7-mcp") is None
+    assert registry.mcp_entry("playwright-mcp") is None, "廃止した機能（2026-12-20）。導入済みの物が残っていても使わない"
 
 
-def test_browser_is_isolated_and_kept_off_controldeck_and_the_internet(installed):
-    server = provider.ui_verify_server("job1")
-    command = server["command"]
-    assert command[:2] == ["/usr/bin/node", str((installed / "cli.js").resolve())]
-    assert {"--headless", "--isolated"} <= set(command)
-    assert command[command.index("--executable-path") + 1] == "/usr/bin/google-chrome"
-    blocked = command[command.index("--blocked-origins") + 1]
-    from app.config import get_config
-
-    assert f"http://127.0.0.1:{get_config().server.port}" in blocked.split(";")
-    allowed = command[command.index("--allowed-origins") + 1].split(";")
-    assert "http://localhost:*" in allowed and all("localhost" in o or "127.0.0.1" in o or "[::1]" in o for o in allowed)
-    assert command[command.index("--output-dir") + 1] == str(provider.ui_verify_dir("job1"))
 
 
-def test_external_sites_only_when_allowed(installed, monkeypatch):
-    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "ui_verify_allow_external": True})
-    assert "--allowed-origins" not in provider.ui_verify_server("job1")["command"]
 
 
-def test_no_server_when_off_or_missing(installed, monkeypatch):
-    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "ui_verify": False})
-    assert provider.ui_verify_server("job1") is None
-    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
-    monkeypatch.setattr(provider.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
-    assert provider.ui_verify_server("job1") is None, "Chrome が無ければ載せない"
 
 
-def test_the_browser_tools_go_to_the_subagent_only(installed):
-    """道具の説明だけで数万トークンになる。主の会話には載せない。"""
-    payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
-    assert payload["mcp"]["playwright"]["type"] == "local"
-    verifier = payload["agent"]["ui-verifier"]
-    assert verifier["mode"] == "subagent" and "幅" in verifier["prompt"]
-    assert verifier["tools"] == {"playwright_*": True, "playwright_browser_run_code_unsafe": False}
-    assert payload["agent"]["build"]["tools"]["playwright_*"] is False
-    v2 = provider._v2_payload(payload)
-    assert v2["mcp"]["servers"]["playwright"]["disabled"] is False
-    rules = v2["agents"]["ui-verifier"]["permissions"]
-    assert rules[-1] == {"action": "playwright_browser_run_code_unsafe", "resource": "*", "effect": "deny"}
-    system = v2["agents"]["ui-verifier"]["system"]
-    assert "幅" in system and "prompt" not in v2["agents"]["ui-verifier"]
-    # system は既定の指示を置き換えるので、Code Mode の呼び方を先頭に足す（無いと MCP を呼べない）。
-    assert system.startswith(provider.CODE_MODE_PRIMER) and "tools.playwright" in system
-    # 結果は execute の中で絞って返し、待ち・再試行もコードの中で回す（MCP の Code Mode の勧め・2026-11-29 採用。
-    # 大きな結果をそのまま返すと文脈を食い、道具の 1 回ごとにモデルを往復すると遅い）。
-    assert "最大 5 行" in provider.CODE_MODE_PRIMER and "ループ" in provider.CODE_MODE_PRIMER
-    assert {"action": "playwright_*", "resource": "*", "effect": "deny"} in v2["agents"]["build"]["permissions"]
 
 
 def test_code_mode_primer_and_tool_descriptions_give_return_shape_hints():
@@ -323,19 +282,19 @@ def test_team_worker_research_respects_team_settings(monkeypatch, report_root):
 
 
 def test_context7_is_off_until_turned_on(installed, monkeypatch, tmp_path):
-    package = tmp_path / "data" / "features" / "context7-mcp" / "node_modules" / "@upstash" / "context7-mcp"
-    (package / "dist").mkdir(parents=True)
-    (package / "package.json").write_text(json.dumps({"version": "4.4.4", "bin": {"context7-mcp": "dist/index.js"}}))
-    (package / "dist" / "index.js").write_text("// x")
+    package = installed
     assert provider.context7_server() is None, "外部へ問い合わせるので既定はオフ"
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "context7": True})
     server = provider.context7_server()
-    assert server["command"] == ["/usr/bin/node", str((package / "dist" / "index.js").resolve())]
+    assert server["command"] == ["/usr/bin/node", str((package / "cli.js").resolve())]
     payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
     assert "context7" in payload["mcp"]
 
 
 def test_reviewer_cannot_edit_and_gets_ast_grep(installed, monkeypatch, tmp_path):
+    from app.integrations.opencode import child_models
+
+    monkeypatch.setattr(child_models, "shared_limit", lambda model: 3)   # 同時 1 だと reviewer を子で起こさない
     payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
     reviewer = payload["agent"]["reviewer"]
     assert reviewer["mode"] == "subagent" and "control_deck.report" in reviewer["prompt"]
@@ -404,6 +363,7 @@ def test_gh_token_and_destructive_commands_are_denied():
 # ---- プロジェクトの箱（OpenCode を podman の中で動かす） ----
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
     from app.maintenance import sandbox
 
@@ -436,6 +396,7 @@ def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
     assert f"OPENCODE_CONFIG_DIR={config / 'opencode'}" in argv
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_host_mode_and_missing_podman_fall_back(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "isolation": "host"})
     assert provider.isolation_mode() == "host"
@@ -453,6 +414,16 @@ def test_isolation_setting_is_validated(monkeypatch, tmp_path):
         provider.save_workflow({"isolation": "vm"})
 
 
-def test_browser_has_video_caps_for_the_operation_test(installed):
-    """操作テストの動画（browser_start_video）はこの版では --caps=devtools が要る。"""
-    assert "--caps=devtools" in provider.ui_verify_server("job1")["command"]
+
+def test_ui_verifier_is_retired(installed, monkeypatch):
+    """目的: 廃止した子エージェント ui-verifier（Playwright MCP を子に載せる）が、設定に値が残っていても再び載らないこと。
+    根拠: 2026-12-20 利用者「道具でわかるなら ui verifier は不要」。1 手ごとに文脈を読み直すので本番で 93 分以上終わらなかった。
+    画面の検査は親が control_deck.ui_check を呼ぶ（test_ui_check.py）。"""
+    monkeypatch.setattr(provider, "_settings_path", lambda: installed.parent / "s.json")
+    (installed.parent / "s.json").write_text(json.dumps({"ui_verify": True, "ui_verify_allow_external": True}))
+    assert "ui_verify" not in provider.get_settings() and "ui_verify_allow_external" not in provider.get_settings()
+    payload = provider._config_payload("job1", "http://127.0.0.1:8090/v1", "auto")
+    assert "ui-verifier" not in payload["agent"] and "playwright" not in (payload.get("mcp") or {})
+    assert "playwright_*" not in (payload["agent"].get("build", {}).get("tools") or {})
+    assert not hasattr(provider, "ui_verify_server") and not (provider.Path(provider.__file__).parent / "agents" / "ui-verifier.md").exists()
+    assert "ui_verify" not in provider.save_workflow.__code__.co_consts

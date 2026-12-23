@@ -58,6 +58,7 @@ def test_store_round_trip(tmp_path, monkeypatch):
 
 def test_journal_parses_oom_and_restarts(monkeypatch):
     from app.diagnostics import journal
+    from app.platforms.linux import LinuxPlatform
 
     t = 1_700_000_000.0
     kernel = [
@@ -73,6 +74,7 @@ def test_journal_parses_oom_and_restarts(monkeypatch):
         {"ts": t + 9, "message": "cdapp-llama-rerank-x.service: Failed with result 'exit-code'.", "unit": "cdapp-llama-rerank-x.service"},
         {"ts": t + 9, "message": "unrelated.service: Failed with result 'exit-code'.", "unit": "unrelated.service"},
     ]
+    monkeypatch.setattr(journal, "host", LinuxPlatform())
     monkeypatch.setattr(journal, "_journal", lambda args, since, timeout=30: kernel if "-k" in args else user)
     oom = journal.oom_kills(t - 1)
     assert oom == [{"ts": t + 1, "pid": 552286, "process": "strata-host", "anon_rss_gb": 54.53,
@@ -81,6 +83,7 @@ def test_journal_parses_oom_and_restarts(monkeypatch):
     assert [r["cause"] for r in events["restarts"]] == ["watchdog（応答なし）"]
     # 停止の指示の後の時間切れは「終了処理の詰まり」（2026-11-17: watchdog 5 回はすべてこれだった）
     stopping = [{"ts": t - 50, "message": "Stopping control-deck-web.service - Ubuntu Control Deck Web...", "unit": "control-deck-web.service"}] + user
+    monkeypatch.setattr(journal, "host", LinuxPlatform())
     monkeypatch.setattr(journal, "_journal", lambda args, since, timeout=30: kernel if "-k" in args else stopping)
     assert [r["cause"] for r in journal.unit_events(t - 60)["restarts"]] == ["終了処理の詰まり（watchdog）"]
     assert [f["unit"] for f in events["failures"]] == ["cdapp-llama-rerank-x.service"]
@@ -92,6 +95,7 @@ def test_journal_does_not_count_requested_stops_as_failures(monkeypatch):
     Stopping の直後の 143・1（podman run が SIGTERM で返す値）と、読み込み中の llama-server が SIGTERM に応じず SIGKILL になった
     'timeout' ばかりだった。本当の異常（起動時の VRAM 不足 status=1・209/STDOUT）には Stopping が先に無い。"""
     from app.diagnostics import journal
+    from app.platforms.linux import LinuxPlatform
 
     t = 1_700_000_000.0
     rows = [
@@ -105,6 +109,7 @@ def test_journal_does_not_count_requested_stops_as_failures(monkeypatch):
         {"ts": t + 130, "message": "control-deck-sly-radiance-b.service: Main process exited, code=exited, status=1/FAILURE", "unit": ""},
         {"ts": t + 130, "message": "control-deck-sly-radiance-b.service: Failed with result 'exit-code'.", "unit": ""},
     ]
+    monkeypatch.setattr(journal, "host", LinuxPlatform())
     monkeypatch.setattr(journal, "_journal", lambda args, since, timeout=30: rows)
     failed = [f for f in journal.unit_events(t - 1)["failures"] if f["kind"] == "failed"]
     by_unit = {f["unit"]: f for f in failed}
@@ -150,7 +155,7 @@ def test_api_requires_admin_and_returns_report(admin_client, monkeypatch):
     monkeypatch.setattr(selftest, "_failed_units", lambda: (True, "なし"))
     r = admin_client.get("/api/v1/diagnostics/report?format=md")
     assert r.status_code == 200, r.text
-    assert "# ControlDeck 診断レポート" in r.text and "## 自己診断" in r.text
+    assert "# AONEXIS 診断レポート" in r.text and "## 自己診断" in r.text
     assert admin_client.post("/api/v1/diagnostics/selftest", headers=CSRF_HEADERS).json()["overall"] in ("ok", "warn", "fail")
     assert admin_client.post("/api/v1/diagnostics/tests", json={"selection": "tests/x.py; rm -rf /"},
                              headers=CSRF_HEADERS).status_code == 422

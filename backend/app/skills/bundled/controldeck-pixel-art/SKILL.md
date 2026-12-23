@@ -1,9 +1,9 @@
 ---
 name: controldeck-pixel-art
-description: Use when making 2D pixel-art game assets with ControlDeck MediaForge — sprites, 4/8-direction characters, walk/attack animations, spell/fire/explosion effects, sprite sheets, GIF/APNG, RGB565 for M5Stack. Triggers on "pixel art", "sprite sheet", "ドット絵", "スプライト", "アニメーション", "爆発", "エフェクト", "RGB565". For a single non-pixel image (background, title art, portrait) use controldeck-image instead.
+description: Use when making 2D pixel-art game assets with AONEXIS MediaForge — sprites, 4/8-direction characters, walk/attack animations, spell/fire/explosion effects, sprite sheets, GIF/APNG, RGB565 for M5Stack. Triggers on "pixel art", "sprite sheet", "ドット絵", "スプライト", "アニメーション", "爆発", "エフェクト", "RGB565". For a single non-pixel image (background, title art, portrait) use controldeck-image instead.
 license: MIT
 metadata:
-  author: ControlDeck
+  author: AONEXIS
   version: "1.0.0"
   upstream: "knowledge adapted from with-pebbly/aseprite-ai-artist cd1bd2fa (MIT, Copyright (c) 2026 with-pebbly) and skulitom/Pixelbolt 60c5083 (MIT)"
 ---
@@ -63,7 +63,7 @@ metadata:
 
 ## してはいけないこと
 
-- ControlDeck の外へ画像・プロンプトを送らない（MediaForge はローカルだけで動く）。
+- AONEXIS の外へ画像・プロンプトを送らない（MediaForge はローカルだけで動く）。
 - 生成のたびにモデルを選ばせない（`model_id` は既定のまま）。
 - `vfx` で作れる物を `generate` で作らない。
 - パレット・格子を素材ごとにばらばらにしない。

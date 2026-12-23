@@ -1,6 +1,6 @@
 # 規格の利用可否の判断方法（保存・AI利用）
 
-状態: 2026-11-19 調査・判定コード追加。ResearchDataHub で書き、同日 ControlDeck への統合に合わせて移した（`docs/PLAN-knowledge-platform.md`）。判定モジュール `backend/app/knowledge/standards_license.py` と単体テスト `backend/tests/test_standards_license.py` は実装済み。**規格DB（standards 分野）への取り込み・検索への組み込みは未実装**であり、現在の取り込みや検索の挙動は変えていない。
+状態: 2026-11-19 調査・判定コード追加。ResearchDataHub で書き、同日 AONEXIS への統合に合わせて移した（`docs/PLAN-knowledge-platform.md`）。判定モジュール `backend/app/knowledge/standards_license.py` と単体テスト `backend/tests/test_standards_license.py` は実装済み。**規格DB（standards 分野）への取り込み・検索への組み込みは未実装**であり、現在の取り込みや検索の挙動は変えていない。
 
 本書は法律判断ではない。規約の読み方とプロジェクトとしての決め方を記録し、後から誰でも同じ手順で確認・更新できるようにするためのもの。判断に迷う場合や、契約で AI 利用を認めさせたい場合は、発行団体または販売店（日本では JSA が ISO/IEC の窓口）に書面で確認する。
 

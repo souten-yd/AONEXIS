@@ -28,7 +28,9 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
-from app.web_collector import egress, github_api
+from app.features import private_catalog
+from app.platforms import host
+from app.web_collector import download, egress, github_api
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -100,7 +102,7 @@ class PackageManifest(BaseModel):
 
 def host_platform() -> tuple[str, str]:
     machine = platform.machine().lower()
-    return ("linux", "x86_64" if machine in {"x86_64", "amd64"} else machine)
+    return (host.name, "x86_64" if machine in {"x86_64", "amd64"} else machine)
 
 
 def _lifecycle_environment(feature_id: str, bundle_root: Path) -> dict[str, str]:
@@ -173,13 +175,25 @@ def _bounded_get(url: str, *, allowed_hosts: set[str], limit: int) -> bytes:
         raise ReleaseBundleError("download redirected outside trusted hosts or exceeds catalog size limit") from exc
 
 
+def _asset_bytes(spec: dict[str, Any], asset: dict[str, Any], limit: int) -> bytes:
+    """Release の小さなファイル（manifest・署名・checksum）。非公開のものは gh の認証で読む。"""
+    if repo := spec.get("private_repo"):
+        try:
+            return private_catalog.asset(repo, asset, limit)
+        except private_catalog.PrivateCatalogError as exc:
+            raise ReleaseBundleError(str(exc)) from exc
+    return _bounded_get(str(asset.get("browser_download_url") or ""), allowed_hosts=_GITHUB_ASSET_HOSTS, limit=limit)
+
+
 def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
     try:
-        value = json.loads(_bounded_get(
+        value = json.loads(private_catalog.release(spec["private_repo"]) if spec.get("private_repo") else _bounded_get(
             str(spec["release_metadata_url"]),
             allowed_hosts={"api.github.com"},
             limit=MAX_METADATA_BYTES,
         ))
+    except private_catalog.PrivateCatalogError as exc:
+        raise ReleaseBundleError(str(exc)) from exc
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ReleaseBundleError("release metadata could not be loaded" + (f" ({github_api.note(exc)})" if github_api.note(exc) else "")) from exc
     if not isinstance(value, dict) or not isinstance(value.get("assets"), list):
@@ -188,10 +202,16 @@ def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _select_release(spec: dict[str, Any], metadata: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    return _select_for_target(spec, metadata, host_platform())
+
+
+def _select_for_target(
+    spec: dict[str, Any], metadata: dict[str, Any], target: tuple[str, str],
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     version = str(metadata.get("tag_name") or "").removeprefix("v")
     if VERSION_RE.fullmatch(version) is None or metadata.get("draft") is True:
         raise ReleaseBundleError("release version is invalid or draft")
-    system, architecture = host_platform()
+    system, architecture = target
     name = str(spec["artifact_name"]).format(version=version, platform=system, arch=architecture)
     assets = {str(item.get("name")): item for item in metadata["assets"] if isinstance(item, dict)}
     artifact = assets.get(name)
@@ -221,21 +241,22 @@ def _signed_assets(
 
 
 def _download(spec: dict[str, Any], asset: dict[str, Any], destination: Path) -> None:
+    if repo := spec.get("private_repo"):
+        try:
+            with destination.open("xb") as stream:
+                private_catalog.asset(repo, asset, int(spec["max_download_bytes"]), stdout=stream)
+        except private_catalog.PrivateCatalogError as exc:
+            raise ReleaseBundleError(str(exc)) from exc
+        return
     url = str(asset.get("browser_download_url") or "")
     allowed = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in allowed:
         raise ReleaseBundleError("release download host is not trusted")
-    limit = int(spec["max_download_bytes"])
-    written = 0
     try:   # 出口は egress の 1 か所（リダイレクトの各段も https・許可ホストだけ）
-        with egress.pinned_stream_sync(url, hosts=tuple(allowed), timeout=60,
-                                       headers={"User-Agent": "ControlDeck"}) as response, destination.open("xb") as stream:
-            for chunk in response.iter_bytes(1024 * 1024):
-                written += len(chunk)
-                if written > limit:
-                    raise ReleaseBundleError("download exceeds catalog size limit")
-                stream.write(chunk)
+        download.pinned_download_sync(url, destination, hosts=tuple(allowed), limit=int(spec["max_download_bytes"]))
+    except download.TooLarge as exc:
+        raise ReleaseBundleError("download exceeds catalog size limit") from exc
     except egress.EgressRejected as exc:
         raise ReleaseBundleError("release download redirected outside trusted hosts") from exc
 
@@ -299,16 +320,8 @@ def _verify_signed_release(
     artifact_name: str,
 ) -> _SignedReleaseIntegrity:
     """Authenticate the small release manifest before downloading the artifact."""
-    message = _bounded_get(
-        str(signed["manifest"].get("browser_download_url") or ""),
-        allowed_hosts=_GITHUB_ASSET_HOSTS,
-        limit=_MANIFEST_LIMIT,
-    )
-    encoded = _bounded_get(
-        str(signed["signature"].get("browser_download_url") or ""),
-        allowed_hosts=_GITHUB_ASSET_HOSTS,
-        limit=_SIGNATURE_LIMIT,
-    ).decode("ascii", errors="strict").strip()
+    message = _asset_bytes(spec, signed["manifest"], _MANIFEST_LIMIT)
+    encoded = _asset_bytes(spec, signed["signature"], _SIGNATURE_LIMIT).decode("ascii", errors="strict").strip()
     try:
         signature = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
@@ -407,11 +420,7 @@ def _refuse_downgrade(feature_id: str, version: str) -> None:
 
 
 def _expected_sha(spec: dict[str, Any], checksum: dict[str, Any], artifact_name: str) -> str:
-    content = _bounded_get(
-        str(checksum.get("browser_download_url") or ""),
-        allowed_hosts={"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
-        limit=4096,
-    ).decode("ascii", errors="strict").strip()
+    content = _asset_bytes(spec, checksum, 4096).decode("ascii", errors="strict").strip()
     fields = content.split()
     if not fields or re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]) is None:
         raise ReleaseBundleError("release checksum is invalid")

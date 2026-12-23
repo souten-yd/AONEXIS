@@ -1,6 +1,6 @@
 /** Nexarch の AI チーム（T1）: メンバー（役割つきのコンソール）とタスク板。
  *
- * 状態の正本は板（ControlDeck 側）。担当へは「担当へ送る」で短い文を送り、終わったら
+ * 状態の正本は板（AONEXIS 側）。担当へは「担当へ送る」で短い文を送り、終わったら
  * 「報告を取り込む」で画面の「完了報告:」を読む（LLM なし）。主操作は「＋ タスク」の 1 つ、
  * メンバー・チームの操作はその他メニューへ。モバイル（〜767px）は列を縦に並べる。
  *
@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  checkCommand, checkText, collectTask, createTask, createTeam, deleteTask, deleteTeam, dispatchTask, fetchAccounts, fetchTeams, memberKey, putTaskReport,
+  checkCommand, checkText, collectTask, createTask, createTeam, deleteTask, deleteTeam, dispatchTask, keptText, fetchAccounts, fetchTeams, memberKey, putTaskReport,
   ROLE_LABEL, setTeamMembers, setTeamNotify, STATE_LABEL, stopTask, TEAM_ROLES, updateTask, updateTeam,
   type CommanderConsole, type CommanderState, type RunUsage, type TaskStatus, type Team, type TeamMember, type TeamRole, type TeamTask,
 } from "../../api/commander";
@@ -29,6 +29,7 @@ import { LeaderAsk, LeaderTimeline } from "./LeaderTimeline";
 import { TeamMission } from "./TeamMission";
 import { TeamDetail } from "./TeamDetail";
 import { SwarmChips, SwarmPanel } from "./TeamSwarm";
+import { WorkRoleChip } from "../workflows/workKinds";
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const textareaClass = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -195,9 +196,9 @@ export function TeamView({
 
   const removeTeam = async () => {
     try {
-      await deleteTeam(team.id);
+      const kept = await deleteTeam(team.id);
       refresh();
-      show("チームを削除しました");
+      show(keptText("チームを削除しました", kept));
       if (embedded) onSelect?.("");
     } catch (e) {
       show(e instanceof Error ? e.message : "削除できませんでした", "error");
@@ -338,6 +339,9 @@ export function TeamView({
           </span>
         </div>
       )}
+      {team.leader_notice && (
+        <p data-leader-notice className="mb-3 rounded-md bg-amber-50 p-2 text-xs leading-relaxed text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{team.leader_notice}</p>
+      )}
       <RolesPanel team={team} expert={expert} onEdit={() => setRolesSheet(true)} />
       <SwarmPanel team={team} expert={expert} />
 
@@ -361,7 +365,7 @@ export function TeamView({
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <strong className="min-w-0 truncate text-sm">{headlessName(m)}</strong>
-                          {expert && <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{ROLE_LABEL[m.role]}</span>}
+                          {expert && <WorkRoleChip role={m.role} label={ROLE_LABEL[m.role]} data-team-member-role={m.role} />}
                           {expert && <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">ヘッドレス</span>}
                           {expert && m.boxed && (
                             <span data-team-box className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">箱</span>
@@ -391,7 +395,7 @@ export function TeamView({
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <strong className="min-w-0 truncate text-sm">{consoleName(key)}</strong>
-                        {expert && <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{ROLE_LABEL[m.role]}</span>}
+                        {expert && <WorkRoleChip role={m.role} label={ROLE_LABEL[m.role]} data-team-member-role={m.role} />}
                       </span>
                       <span data-team-member-state={state ?? "closed"} className={`mt-0.5 block text-[11px] font-semibold ${STATE_COLOR[state ?? "closed"]}`}>
                         {expert || !state ? STATE_TEXT[state ?? "closed"] : state === "working" ? "作業中" : state === "limited" || state === "error" ? "止まった" : state === "exited" ? "終了" : "待機中"}
@@ -440,7 +444,7 @@ export function TeamView({
                       <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
                         {!expert && <SimpleBadge task={task} />}
                         {expert && task.blocked_reason === "no_handoff" && <span data-team-no-handoff className={BLOCKED_CLASS}>引き継ぎ先なし</span>}
-                        {expert && task.role && <span data-team-task-role className="rounded-full bg-accent-50 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{team.roles?.find((r) => r.id === task.role)?.name ?? "役割"}</span>}
+                        {expert && task.role && <WorkRoleChip role={team.roles?.find((r) => r.id === task.role)?.name ?? "役割"} data-team-task-role="" />}
                         {expert && <SwarmChips task={task} />}
                         {expert && task.status === "blocked" && task.blocked_reason !== "no_handoff" && <span data-team-blocked className={BLOCKED_CLASS}>自動で直せず</span>}
                         {expert && task.checks_result && (

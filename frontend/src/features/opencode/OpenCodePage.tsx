@@ -9,13 +9,10 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { FilePicker } from "../../components/FilePicker";
-import { BottomSheet, ConfirmDialog, IconButton, SegmentedTabs, Skeleton } from "../../components/ui";
-import { IconFolder, IconPlus, IconSettings, IconTrash, IconX } from "../../components/icons";
-import { useAuth, useToasts } from "../../stores";
+import { ConfirmDialog, SegmentedTabs, Skeleton } from "../../components/ui";
+import { IconFolder, IconPlus, IconTrash, IconX } from "../../components/icons";
+import { useToasts } from "../../stores";
 import { PageHeader } from "../../components/PageHeader";
-import { RolesPanel } from "./RolesPanel";
-import { WorkflowExtensions, workflowBody, type Workflow } from "./WorkflowExtensions";
-import { SettingsGroup, SheetActions, primaryButton } from "../models/formControls";
 
 const XtermView = lazy(() => import("../terminal/XtermView"));
 
@@ -74,7 +71,6 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
   const [existingName, setExistingName] = useState("");
   const [otherPath, setOtherPath] = useState("");
   const [picker, setPicker] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [own, setOwn] = useState<string[]>(() => loadOwnSessions(runtime));
   const [active, setActive] = useState<string | null>(params.get("session"));
   const [killing, setKilling] = useState<string | null>(null);
@@ -200,12 +196,7 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-4 pb-24 sm:p-6">
       <PageHeader title="OpenCode"
-        description={`${data?.feature.version ? `v${data.feature.version.match(/\d+(?:\.\d+)+/)?.[0] ?? data.feature.version}` : "確認中"} · CLIそのままの対話TUI（tmux永続・再接続可）`}
-        actions={<IconButton label="OpenCode 設定を開く" title="既定のモデル・役割とモデル・開発ワークフローの設定"
-          onClick={() => setSettingsOpen(true)} disabled={!data}><IconSettings /></IconButton>} />
-
-      {settingsOpen && data && <OpenCodeSettingsSheet initial={data} onClose={() => setSettingsOpen(false)} />}
-
+        description={`${data?.feature.version ? `v${data.feature.version.match(/\d+(?:\.\d+)+/)?.[0] ?? data.feature.version}` : "確認中"} · CLIそのままの対話TUI（tmux永続・再接続可）`} />
 
       {/* セッション開始 */}
       <section className="space-y-3 rounded-2xl border border-zinc-200 p-4 dark:border-zinc-800">
@@ -346,52 +337,5 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
         />
       )}
     </div>
-  );
-}
-
-/** OpenCode の設定を1枚のシートにまとめる。保存は1本で、内部で2つの API を順に呼ぶ。
- * フォームは開いた時点の値で初期化し、再取得で編集中の値を上書きしない。 */
-function OpenCodeSettingsSheet({ initial, onClose }: { initial: Status; onClose: () => void }) {
-  const qc = useQueryClient();
-  const show = useToasts((s) => s.show);
-  const can = useAuth((s) => s.can);
-  const editable = can("settings.manage");
-  const [form, setForm] = useState<Settings>(initial.settings);
-  const { data: workflowData } = useQuery({ queryKey: ["opencode-workflow"], queryFn: () => api<Workflow>("/opencode/workflow") });
-  const [workflow, setWorkflow] = useState<Workflow | null>(null);
-  const [rolesProblem, setRolesProblem] = useState<string | null>(null);   // 同じ段にローカルが 2 つ等。あれば保存できない
-  useEffect(() => { if (workflowData && !workflow) setWorkflow(workflowData); }, [workflowData, workflow]);
-  const models = workflowData?.models ?? [];
-  const save = useMutation({
-    mutationFn: async () => {
-      await api<Settings>("/opencode/settings", { method: "PUT", json: form });
-      if (workflow) await api<Workflow>("/opencode/workflow", { method: "PUT", json: workflowBody(workflow) });
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["opencode-status"] });
-      void qc.invalidateQueries({ queryKey: ["opencode-workflow"] });
-      show("OpenCode の設定を保存しました。次に開くセッションから反映されます");
-      onClose();
-    },
-    onError: (error) => show(error instanceof Error ? error.message : "設定を保存できませんでした", "error"),
-  });
-  return (
-    <BottomSheet title="OpenCode 設定" onClose={onClose} wide>
-      <div className="space-y-3">
-        {!editable && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">変更には管理者権限が必要です。</p>}
-        {workflow && <RolesPanel value={{ ...workflow, models, installed: workflowData?.installed }} onChange={setWorkflow} editable={editable} onProblem={setRolesProblem} />}
-        {workflow && <WorkflowExtensions value={{ ...workflow, models, installed: workflowData?.installed, features: workflowData?.features, browser: workflowData?.browser }} onChange={setWorkflow} editable={editable} />}
-        <SettingsGroup title="詳細" description="接続先" collapsible defaultOpen={false}>
-          <label className="block text-xs text-zinc-500">接続先（LLM endpoint）
-            <input value={form.base_url} disabled={!editable} onChange={(e) => setForm({ ...form, base_url: e.target.value })} className={`${input} mt-1 font-mono`} />
-          </label>
-        </SettingsGroup>
-        {editable && (
-          <SheetActions>
-            <button onClick={() => save.mutate()} disabled={save.isPending || !workflow || Boolean(rolesProblem)} className={primaryButton}>{save.isPending ? "保存中…" : "保存"}</button>
-          </SheetActions>
-        )}
-      </div>
-    </BottomSheet>
   );
 }

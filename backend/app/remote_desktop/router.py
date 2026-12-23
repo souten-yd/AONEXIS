@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.platforms import host as platform_host
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import RemoteConnection, User
@@ -62,7 +63,7 @@ def status(
     except (json.JSONDecodeError, TypeError):
         params = {}
     recovery_hint = None
-    if self_connection is not None and not self_available:
+    if self_connection is not None and not self_available and platform_host.has_systemd:
         recovery_hint = (
             "sudo systemctl start xrdp"
             if self_connection.protocol == "rdp" and params.get("security", "any") == "any"
@@ -70,6 +71,7 @@ def status(
         )
     return {
         "guacd_available": guacd.guacd_available(),
+        "guacd_install": platform_host.install_command("guacd"),
         "self_connection_configured": self_connection is not None,
         "self_connection_available": self_available,
         "self_connection_protocol": self_connection.protocol if self_connection is not None else None,

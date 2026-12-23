@@ -1,29 +1,13 @@
-/** Ubuntu Control Deck ロゴ。
- * モチーフ: コントロールデッキ（ミキサー）のスライダー 3 本。
- * 背景はアクセントカラーに追従する。 */
+/** アプリのマーク（重なる枠。2026-12-21 利用者が選んだ A 案）。
+ * 同じ形: public/favicon.svg と icon-*.png（scripts/brand-icons.py で作る）。 */
 export function Logo({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg
-      viewBox="0 0 48 48"
-      width={size}
-      height={size}
-      className={className}
-      role="img"
-      aria-label="Ubuntu Control Deck"
-    >
-      <rect x="2" y="2" width="44" height="44" rx="12" fill="var(--color-accent-600)" />
-      {/* スライダーレール */}
-      <g stroke="rgba(255,255,255,0.45)" strokeWidth="3" strokeLinecap="round">
-        <path d="M14 12v24" />
-        <path d="M24 12v24" />
-        <path d="M34 12v24" />
-      </g>
-      {/* ノブ（状態はそれぞれ異なる位置） */}
-      <g fill="#ffffff">
-        <rect x="10" y="24" width="8" height="7" rx="2.5" />
-        <rect x="20" y="14" width="8" height="7" rx="2.5" />
-        <rect x="30" y="29" width="8" height="7" rx="2.5" />
-      </g>
+    <svg viewBox="157 55 443 444" width={size} height={size} className={className} role="img" aria-label="AONEXIS">
+      <rect x="157" y="55" width="443" height="444" rx="98" fill="#0a1530" />
+      <path fill="#1772ff" d="M320 127H528V326L487 368V169H277Z" />
+      <path fill="#55b2ff" d="M273 192H467V360L430 398V232H233Z" />
+      <path fill="#0d58d8" d="M233 232H267V386H430V398L408 420H233Z" />
+      <path fill="#6eeace" d="M318 248H416V340L380 377V287H279Z" />
     </svg>
   );
 }

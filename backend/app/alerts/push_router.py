@@ -159,7 +159,7 @@ def receipt(body: ReceiptBody, user: User = Depends(get_current_user), db: Sessi
 @router.post("/test")
 async def test_push(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     result = await asyncio.to_thread(
-        webpush.send_to, title="ControlDeck の通知", body="この通知が届けば、この端末で受け取れます。",
+        webpush.send_to, title="AONEXIS の通知", body="この通知が届けば、この端末で受け取れます。",
         url="/settings/notifications", tag="push-test", user_ids=[user.id],
     )
     audit.record(db, "push.test", user=user, resource_type="push_subscription", request=request,

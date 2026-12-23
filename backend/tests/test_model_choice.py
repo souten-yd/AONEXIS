@@ -11,7 +11,11 @@
 from types import SimpleNamespace
 
 from app.integrations.opencode import model_choice
+import pytest
 from tests.conftest import CSRF_HEADERS
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+pytestmark = pytest.mark.usefixtures("registered_default_model")
 from tests.test_opencode_workspace_persist import _fake, _new_conversation, _ok, _wait_done
 
 

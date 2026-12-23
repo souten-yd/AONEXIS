@@ -88,12 +88,12 @@ for (const width of [320, 1280]) {
       const sent = await mock(page, "w1", [msg("u0", "user", "直して", { mode_choice: "code", agent_choice: "build" }),
         msg("a0", "assistant", "直しました", { mode: "code", project_path: REPO, agent: "build" })]);
       await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-        name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+        name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
         dirty: false, unpushed: 1, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
       await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
         base: "abc1234567", head: "def7654321", file_count: 1, added: 1, removed: 1, dirty: false,
         files: [{ path: "backend/app/x.py", added: 1, removed: 1, binary: false, untracked: false }],
-        commits: [{ sha: "def7654321", author: "ControlDeck Sandbox", at: 1, subject: "x を直す" }], commit_count: 1, check: null, adopted: null } }));
+        commits: [{ sha: "def7654321", author: "AONEXIS Sandbox", at: 1, subject: "x を直す" }], commit_count: 1, check: null, adopted: null } }));
       await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/check$`), (route) => route.fulfill({ json: { check: null, running: false, job_id: null } }));
       await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/diff(\\?.*)?$`), (route) => {
         const path = new URL(route.request().url()).searchParams.get("path") ?? "";
@@ -132,7 +132,7 @@ test("no ask rows or review button while the assistant is generating", async ({ 
   await mock(page, "w1", [msg("u0", "user", "直して", { mode_choice: "code", agent_choice: "build" }),
     msg("a", "assistant", "", { mode: "code", project_path: REPO, agent: "build" }, "generating")], true);
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 1, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
   await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
     base: "a", head: "b", file_count: 1, added: 1, removed: 0, dirty: false, files: [{ path: "x.py", added: 1, removed: 0, binary: false, untracked: false }],

@@ -21,7 +21,7 @@ import os
 import shutil
 from pathlib import Path
 
-from app.commander import teams, workdir
+from app.commander import team_git, teams, workdir
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +245,7 @@ def share_worktree(workdir_path: str, wt_path: str) -> None:
                 dest_inputs = dest / "inputs"
                 if not dest_inputs.exists():
                     _hardlink_tree(inputs_src, dest_inputs)
-    for rel in ("frontend/node_modules", ".venv"):
+    for rel in team_git.SHARED_LINKS:
         src_dir = root / rel
         if not src_dir.is_dir():
             continue

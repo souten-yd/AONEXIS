@@ -1,5 +1,405 @@
 # 実装状況
 
+## 2026-12-23 [共通] 暗号の部品 cryptography 51 系でも、通知の登録とプレビューが動くようにする（PR 1139）
+
+- cryptography 51 は Fernet の中の値を読めない作りになり、それを使っていた通知の登録・Project Lab と作業場のプレビューの印が作れなくなる。`requirements.txt` は `>=42.0` なので、新しく導入した環境に 51 系が入ると起きる（使用中の環境は 50.0.0）。
+- 鍵のファイルを Fernet の決まった形（前半 16 バイトが署名の鍵）で読み、同じ値を作る。今までの印・保存済みの暗号文・鍵のファイルは変わらない。
+- 検証: `test_crypto_fernet_compat.py`（50.0.0 で作った印と暗号文を固定値で照合）。本物の 51.0.1 での確認は PR 1139 の作成時の記録による。今回は 51.0.1 のソースで、中の値が無いことを確かめた。
+
+## 2026-12-23 [共通] Deep Research の章の消失・根拠の届け方・止まる条件を直す（fix/research-lost-chapters）
+
+利用者「調査機能については改善されたか？さらにできることはないか？例えば、広く調べたり、浅く調べたりする機能は有効に機能しているか？」。実際に調査を流して見つけた不具合を直した。
+- **章が消える**: 思考で出力の枠を使い切ると本文が空になり、章が黙って消えていた。本文を書くときも思考を切り、空なら 1 回書き直し、それでも書けない章は「書けなかった章」として報告・検証・進捗に出す（合格にしない）。
+- **根拠が届かない**: 集めた資料のうち長い物だけが書き手に渡っていた。全件へ先に分け、問いに合う文から抜き出す。
+- **充足が毎回 0%**: モデルの採点をやめ、サブ質問ごとの根拠の番号から数える。
+- **止まる条件**: 「広く浅く」は新しい資料が出なくなるまで続ける。検索が断られた周は「出なくなった」と読まない。追加検索と再照合に時間の上限を付け、時間切れは未照合と書く。
+- **比の検査**: 正しい文の誤検出を減らし、桁の違う誤りは今までどおり止める。
+- 思考を切る引数は、この PC・LAN の中・登録したノードにだけ送り、断られたら外して 1 回だけやり直す。
+- 測定（同じ問い・標準・Mac の Splash の Qwen4-35B-A3B・各 1 回）: 書けた章 3/6 → 6/6、時間 1,978 → 1,559 秒。引用した資料は 36 → 27 件に減った。主張の 6 割は、検証の 3 分の中で照合が終わらず未照合のまま。1 回ずつなので、ばらつきは分からない。測定は途中の版（3d2bdce1）で、その後の直しの後には測り直していない。
+- 残り: 比べる相手のある倍率の誤検出（「20 µm の膜に比べて 1.2 倍」）、「上の層」を含む否定の見逃し、コードの囲みで始まる章、JSON の前の思考に `{…}` があるとき、`json_reply` の受け渡しを見る試験。「広く浅く」の作り直しは別の PR。
+
+## 2026-12-23 [共通] 入口と伝達ルートの整理・安全の点検・README の全面改訂（feat/routes-safety-readme）
+
+利用者「ルートの適正化と、安全確認を徹底し、readmeを全改訂して。ワクワクさせて」。
+- **ルート**: 全入口を機械で数え、呼び手の無い 21 本を消した（1079 → 1058。重複・隠れた道は 0）。資料の取り込み、Radiance / Sly-Radiance の入口、手元か外かの判定（`caller_tier`）、検査つきのダウンロード（`web_collector/download`）、鍵の読み書き（`keystore`）を 1 つずつに寄せ、`route-verify` の既知の不合格は 5 → 0。呼び手の無い入口は `test_route_callers.py` の台帳（理由つき）で増えないようにした。詳しくは `docs/route-consolidation.md` 9 節。
+- **安全**: HTTP・WebSocket の入口、外への通信、ファイル操作、秘密の扱い、Mac の部品を点検した。認証の付け忘れは無かった。直した物: Workflow の git ノードの引数の検査、Files でデータの置き場を含むルートの扱い、同じ機械からの要求の判定、会話の添付の持ち主の確認、ニュースの小さなモデルの取得、バックアップの権限、登録アプリの Cookie。同じ種類の漏れは試験が全数で見る（`test_every_entry_is_guarded.py` など）。
+- **git**: git ノードは、許す引数の表（`workflows/git_node.py`）にある物だけを通す。リポジトリの設定が起こす命令とフックは `security/git_guard.py` が止め、動かさなかったフックの名前を結果に出す。よくある設定 39 種類のうち 34 種類は以前と同じに動き、止まる 5 種類（nbstripout・git-crypt・npm の merge driver・glab・AWS CodeCommit の認証）は `test_git_everyday_settings.py` が固定して見張る。Git LFS の目印だけの push は断る。
+- **チームの成果を守る**: チームの git は、状態を確かに読めたときだけ作業フォルダとブランチを片付ける。残した物と理由は画面に出す（`test_team_git_keeps_work.py`）。担い手へリンクで渡した `frontend/node_modules`・`.venv` がコミットされ、取り込みのとき利用者の本物のフォルダが消える不具合（前からあった）も直した。
+- **使い方の変化**: ホームを許可ルートにしていても、Files で data の中は成果物とモデルの置き場だけを開ける。中継（Tailscale Serve など）越しの LLM ゲートウェイには API キーが要る。
+- **README**: 英語と日本語の 2 つにし、場面で読ませる形へ書き直した。画面の写真も撮り直し（中身は作り物）。運用の細かい話は `docs/setup-and-operations.md`・`features-overview.md`・`motherboard-sensors.md` へ移した。前の README の誤り（更新は署名つき、`feature install opencode` など）を直した。
+- 小さい直し: `./deck.sh feature` の既定の id を `opencode-v2` に、設定の見本のセッション期限をコードと同じ 30 日に（既にある設定は変えない）、ロゴの読み上げの名前を AONEXIS に。
+- 検証: Mac 7,913 件・Linux（Ubuntu 24.04・git 2.43）7,919 件が合格、Linux で落ちた 1 件は git の版で違う断りの文に合わせて直した。作っていないチームが 3 回評価し、指摘を直した。
+- 残り: git の検査で、Project Lab の一覧（40 件で 0.25 → 1.1 秒）とサブモジュールの多いリポジトリのチームが遅くなった。サブモジュールのあるチームは、終わっても作業フォルダと枝が残る。次の PR で直す。
+- 未確認・残り: 本体の更新は発行者の署名を確かめていない（`docs/security-model.md`）。依存の既知の脆弱性の照合。
+
+## 2026-12-23 [共通][Linux][Mac] 機種に合わない試験を理由つきのスキップにする（test/skip-by-machine）
+
+- 利用者「失敗は機種ごとに無効な試験はスキップするようにしてほしい」。目印の部品 `backend/tests/machine.py`（`linux_only`・`mac_only`・`needs`）を足し、決まりを AGENTS.md に書いた。製品の動きは変えていない。
+- Mac でスキップ: /proc を使うモデル登録の検査と試験の道具、AMD の GPU 用エンジン、journalctl・systemd・sudo の補助、Mac で選べない音声と並べ直しのエンジン。tmux の無い機械では tmux の試験をスキップ。
+- スキップせず直した: Unix ソケットの名前が長すぎる試験（`conftest.py` の `socket_dir`）、/proc で生死を見る試験（psutil）、古い Python に当たる deck.sh の試験、読んでいる口を閉じて macOS で固まる `test_companion_usb`、本番の venv を借りると落ちる孤児の試験。
+- 機械が混むとたまに落ちる 2 件も直した: `test_opencode_chat_server`（偽の接続が 1 秒後に過去の出来事を流し直していた。わざと遅くして再現し、直した後に通ることを確認）、`test_model_share`（決まった秒数でなく、条件がそろうまで待つ）。
+- 両 OS で落ちていた `test_material_kinds`・`test_ocw_push` は、2026-12-20 の決まり（AI に使わせない資料も人の画面には出す）に合わせた。手元の LLM とクラウドへ出さないことは引き続き確かめる。`noesis_tools.doc_visible` の古い説明も直した。
+## 2026-12-23 [共通] 非公開の Add-on は、所有者の GitHub アカウントが gh にいるときだけ導入できる（feat/private-addon-catalog）
+- 利用者「プライベートなので、所有権を持つアカウントが gh に登録されていなければ、アドオンの導入ボタンさえ出ないように」。
+- 公開のこのリポジトリに名前を書かず、所有者の非公開リポジトリのうちトピック `aonexis-addon` を付けたものから目録を読む（`features/private_catalog.py`）。ログインが無い・別のアカウント・通信の失敗では、一覧にも導入の口にも出ない。
+- 取得した物の署名・降格の拒否・展開の検査は公開の Add-on と同じ。導入済みは、ログインが無くなっても無効化と削除のために一覧に残る（更新はログインが要る）。設計は `docs/design-release-bundle-features.md`。
+- 検証: `tests/test_private_addon_catalog.py`。本物の GitHub で、隔離した置き場へ発見（1.2 秒）→ Release の情報 → 署名の照合 → 取得 → 展開 → 起動確認まで合格。所有者のいない gh の設定では一覧に出ないことを確認。本番の画面からの導入は未確認。Mac では release-bundle 自体が未対応なので、出ても導入はできない（従来どおり理由を表示）。
+
+## 2026-12-23 [共通][Mac][Linux] Mac で全機能を検証し、動かなかった所を直す（feat/macos-support）
+- 利用者「一通り Mac で機能検証を行い、Linux で動くようにしたまま Mac でも動くようにして」「更新機能も使えるように」「Mac 用のルートマップも作って適切な動作を評価確認して」。OS の違いは `app/platforms` に集め、機能の側は OS を見分けない。
+- 更新: Mac の本体の更新（画面・自動・前の版へ戻す）を launchd の別の job で行い、起動しなければ自動で戻す。llama.cpp・Splash・音声の更新の確認と導入も Mac で動く。DB の移行を含む Release は自動では戻せない（別に扱う）。
+- 管理: System・Files・バックアップと復元・サービス・電源・診断を Mac の仕組みで動かす。Files は鍵束・ブラウザ・メールなどの場所を断り、大文字小文字の違いも同じ場所とみなす。
+- 開発: Linux の systemd-run と podman の箱に当たるものを sandbox-exec で作り、Terminal の予約・OpenCode・Nexarch・Project Lab・App Studio を動かす。箱を作れないときは囲いなしで動かさず断る。Linux より弱い点: メモリと子の数は 0.5 秒ごとの見張り、127.0.0.1 は機械と共有（AONEXIS の番号は箱が取れないようにする）、全部の口で待った TCP は止めるまで最大 0.5 秒つながる（外へ出ない箱の UDP は OS が断る。外へ出る箱の UDP は 49152 未満で待ち続けたものだけ止める）、箱から、同じ利用者のほかのプロセスとほかの箱の引数・環境変数が読める（macOS に断る手段が無い。AONEXIS の側は、鍵を引数と環境変数に残さない）。
+- AI: PDF・OCR は macOS の部品で読む。SearXNG が無い Mac では、接続先もエンジンも指定していない検索だけ DuckDuckGo で続け、出典に名前を出す（SearXNG の故障や、名指しのときは替えない）。
+- Muse Glimmer 1.5: 思考の深さしか受け取らないテンプレートへ、思考を切ったとき low を渡す（共通）。
+- 共通の直し: OpenCode の設定（箱の中も）とよその機械へゲートウェイの鍵を書かない・モデルの共有の一覧に、リンク越しの非公開の名前を出さない・自動更新の結果を次の再起動まで待たずに知らせる・CPU の計測を閉じるときに待つ・端末の作業場所の誤りを 422 で返す・成果物の二重の記録をなくす。
+- 地図: `docs/` のルートマップに Mac の線を足し、`./deck.sh route-check` で Mac の線を実際に動かして記録する。
+- 検証: 担当と別のチームが評価。本物の launchd で更新・失敗からの復帰・途中の強制終了を確認。Linux の実機の全試験の結果は PR に記す。未確認: 本物の Claude・Codex・OpenCode での作業、GitHub のログイン、Splash での翻訳、本物の Release からの更新、ログアウトをまたぐ動き。
+
+## 2026-12-23 [Mac] AONEXIS.app を新しい開発ツールでも組み立てられるようにする（fix/macos-app-build）
+- macOS 27 の SDK では SwiftUI の `@State` がマクロになり、その部品（SwiftUIMacros）が Command Line Tools に入っていないため、組み立てが止まっていた（v0.451 も同じ）。`State` を直に持つ書き方に変えた。動きは同じ。
+- 検証: Command Line Tools（Swift 6.4.4・SDK 27.3）で `tests/test_macos_service.py` 24 件が合格（直す前は 2 件が失敗）。偽のサーバー相手に起動し、応答が戻ると画面を読みに行くことを確認。読み直し（⌘R）の操作と Xcode での組み立ては未確認。
+
+## 2026-12-21 [共通] 用途ごとの割り当て（どの作業をどの機械で動かすか）・機械の台帳（feat/usage-placement）
+- 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出す」「Noesis は Mac で」「調査のみゲーム PC が使えれば」「判断はゲートウェイ・各機器の情報を集める」。設計は `~/ControlDeck-評価/計算の場所-設計-20261221.md`（利用者の決定 3 点を追記済み）。
+- 用途の表（`models_mgmt/usage_placement.USAGES`。データ。2 段: AI アシスタント › 会話・調査・OpenCode・子エージェント／Nexarch／Noesis（ニュース処理を含む）／Add-on（addon:<id>）／ワークフロー／そのほか）。呼び手は名乗るだけ（`X-LLM-Usage`・識別ヘッダ・Add-on の id・内部は呼び出しの階層）。子が未設定なら親に従う。
+- 割り当て = 代わりの順番 chain（機械・モデル・条件）＋最後の手段（今の動き・この PC・待つ・断る）。条件は機器の台帳（`machine_ledger`。今の口で取れる値・鮮度 60 秒・古い値は使わない）で判定。判断は node_router の 1 か所。何も設定しなければ今の動きのまま。振り分けの記録に、候補ごとの理由と台帳の値が残る。
+- 守り: 鍵の会話・守る資料では外部の機械の候補を飛ばし（全部外部なら 403）、node_only・PR #1198 とは食い違わない（node_only のモデルは「この PC」で 409）。埋め込み・並べ直し・音声は機械の順番だけ変える（モデルは読み替えない）。
+- 画面: 設定 › 計算の場所 › 用途ごとの割り当て（ふだんは用途ごとの選択、エキスパートで順番・条件・最後の手段の編集）、機械の状態（台帳）とこの機械の固有の名前。Models の「この PC では動かさない」に案内。
+- 掲示板（最小）: 中断・失敗の知らせ（task_aborted。状態の札だけ）と、状態カードを新しい方で採る読み取り欄（`machine_ledger.newer`）。書き出しと預け入れは段 2。
+- 段 2 に回したもの: 役割の表、時間帯・GPU の条件、最近の結果の 1 行、掲示板の書き出しと預け入れ、child_models（子エージェントのモデル）・node_only.via_nodes・chat_local・settle_auto の割り当てへの寄せ替え、OpenCode の子エージェントを見分ける名乗り（OpenCode v2 は provider 単位のヘッダのため、plugin の hook か第 2 の provider が要る。名乗り `subagent` を受ける口と用途は用意済み）、Mac の代理が報告すべき項目（ゲーム・配信の種類・待ちの数・GPU 温度・失敗の内訳・macOS の電源）。
+- Noesis 側の名乗り（`X-LLM-Usage: noesis`）は souten-yd/Noesis の PR #222。それまでは `X-LLM-Priority: background` を Noesis とみなす。
+- 検証: 模擬ノードの試験 17 件（`tests/test_usage_placement.py`）と node_only・ノード・ゲートウェイの既存試験が合格。route-verify 合格。E2E（320px・1280px）の画面を確認。実機（ゲーム PC・Mac mini・Noesis の実要求）は未確認。
+## 2026-12-23 [共通] OpenCode の設定を「機能ごとの AI → 開発（OpenCode）」へ統合
+- 右上の設定を撤去し、役割・子エージェント・開発ワークフロー・接続先を /settings/dev で編集できるようにした。隔離と自動レビューは各 1 か所。検索とオプション機能の設定リンクも移動先を開く。
+- 既定モデルの選択は Models、鍵は API キー、導入はオプション機能に残した。保存先と権限は従来通り。
+- Ubuntu の検証用インスタンスで対象 E2E 14 件（320px・1280px、OpenCode API は模擬）、ワークフローの pytest 16 件が通過。Settings 全般の 3 件は変更前の b7e4a3a5 でも失敗を確認。Mac 実機と本番反映は未確認。
+
+## 2026-12-22 [共通][Linux] OpenCode・Nexarch の GitHub 連携（feat/assistant-gh）
+- 管理者の OpenCode 設定で「GitHub 連携（箱の中継）」を許可すると、新しいセッションから Git と gh を使える。既定はオフ。既存のホスト用の許可からは引き継がない。
+- 箱には GitHub スキルと専用ソケットを渡す。認証はホストの gh に限定し、接続先を固定する。許可を取り消すと以後の通信を拒否する。Nexarch は公開区分の開いたチームの書き込み担当（OpenCode、Claude、Codex）が対象。
+- Ubuntu の Podman でクローン、PR 一覧、push の dry-run と権限取得を確認。Nexarch の Claude・Codex 用の箱でも API と Git 取得を確認した。モデルへの依頼を含む通し試験、Mac 実機、全体回帰、本番反映は未実施。手順と制約は docs/HANDOFF-opencode-dev-environment.md を参照。
+
+## 2026-12-22 [共通][Linux][Mac] ターミナルの復元と停止、公開前確認（PR #1212）
+- Vite の解決先を xterm 本体だけ同梱の CommonJS 版に変更。CSS の読み込みは従来通り。
+- 全履歴を置き換えるときは出力番号を初期化し、差分の再開時は維持する。
+- terminal-ime.spec.ts に配信用ビルドでの DECRQM 応答の試験を追加し、履歴の範囲外から戻った後も入力できることを確認する。
+- tmux の履歴再取得では折り返した画面の行とカーソル位置を戻す。取得処理をイベントループから外し、失敗・タイムアウト時も購読を解除する。
+- コマンド停止後のシェル待機を OS ごとに確認。公開前のアドオン検査は現行の配布仕様（Linux x86_64）を使い、実際の導入先と区別する。
+- 新規コマンド実行時にシェルの貼り付け準備を待ち、起動が遅いときに次の行が対話コマンドの入力に紛れ込む問題を修正。両 OS で初期化を遅らせて再現し、修正後に模擬入力の読み取りと完了を確認。
+- Ubuntu と Mac で関連 pytest 128 件、本番ビルド、隔離起動、初回と再接続の画面試験、release-check 8 項目に合格。全機能の回帰と実機 iPhone から Linux への直接接続は未検証。再取得中に出力が続くと行が重複する可能性がある。
+- 対象版 [ControlDeck_v0.449](https://github.com/souten-yd/AONEXIS/releases/tag/ControlDeck_v0.449) のマージ SHA は公開ノートに記載。Linux は本体の更新、Mac は deploy/macos/install.sh から適用。移行不要。復旧時は設定・データを退避し v0.448 のソースで同じ OS の手順を実行。
+
+## 2026-12-21 [共通] フロンティアの上限と使用量（fix/frontier-limits）
+- Home のローカル推論で、最初の応答が届く前でもエンジンが生成速度を報告していれば生成中と表示。短い回答の完了後に再開記録が残る競合を修正。中断記録の試験を分離し、表読み取り試験に有効な最小テンソルを使用。
+- 「今すぐ伝える」の送信待ちと回答の通知を同じ ID で照合し、通知の再受信と待ち行列の更新遅れで二重に表示しない。同文でも別の要望は残す。
+- OpenCode の会話で選択したモデルを統計に反映。外部モデルは提供元別のコンテキストと出力上限を解釈し、選択済みの値を保存。Claude Sonnet 5.5 の実際の一覧では 1,000,000 / 128,000。ローカルの 131,072 を外部モデルに流用しない。
+- 提供元ごとに今月の入出力、件数、費用未取得の件数と、応答で確認できた API 残量を表示。金額が返った分だけでアプリの予算を判定する。Claude Code と Codex は直近のコンテキストを利用率と別に表示する。
+
+## 2026-12-21 [共通][Linux][Mac] Models の音声と検索モデルを Apple silicon に対応（fix/mac-cpu-models）
+- Mac（arm64、macOS 14 以降・Python 3.12）の音声は Haas-ja 1.0 / 1.5、Parakeet TDT 0.6B v2、日英自動、irodori-cpu。音声認識用 wheel の SHA-256 を機種別に固定。irodori-cpu は署名と SHA-256 を照合し、更新にも Mac 用を使う。Linux の既定は従来どおり。
+- Mac の検索は CPU の ruri（Mac の int8 は元の順位と異なったので FP32、変換用 PyTorch は PyPI）と BGE-M3（導入済みの llama.cpp）。未対応の選択肢を省き、BGE の取得・登録の進み具合を表示する。既存の GGUF は再利用。
+- Linux の関連試験 108 件合格・2 件スキップ。機種ごとの候補とハッシュ、BGE の再利用の試験を追加。
+
+## 2026-12-21 [共通][Models] Anthropic のモデル一覧が HTTP 400 になる問題（fix/anthropic-model-list）
+- Frontier から Claude の一覧を取得する際に API の版指定が抜けていた。Anthropic の一覧だけ x-api-key と anthropic-version を送り、最大 1000 件を取得して display_name で検索できるようにした。他社の認証方式と推論経路は変更なし。
+- 同じ保存済みキーで一覧の取得が HTTP 400 から 200 になり、表示名付きで 13 件を確認。推論と本番の選択変更は行っていない。
+- 関連するバックエンド試験 60 件と Frontier の画面試験 8 件に合格。320px と 1280px でテスト用の一覧から選び、ID が保存されることを確認。別途、取得失敗時の ID 手入力も両幅で確認。
+
+## 2026-12-21 [共通][Mac] Mac の常駐から Homebrew の道具を使い、導入の案内を OS に合わせる（feat/mac-homebrew-tools）
+- 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。
+- launchd の常駐の PATH に /opt/homebrew/bin が無く、brew で入れた tmux が見えなかった。OS の窓口に `tool_dirs`・`extend_path()` を足し、Mac は起動のときに Homebrew の置き場を PATH の後ろへ足す（Linux は何もしない）。
+- 足りない道具の案内は窓口の `install_command()`（Mac は brew、Linux は apt）。Terminal と Remote Desktop の画面は API の値を出す。
+- 検証: Mac の写しで tmux の端末が作れること。Linux（推論 PC の一時フォルダ）で関係する試験 83 件に合格。
+
+## 2026-12-21 [共通] 改名の取りこぼしを直す（fix/aonexis-check）
+- 一括置換の境界の判定が日本語を文字に数え、「Control Deckが」や f 文字列の中の名前が旧名のまま残り、画面の試験が期待する文言とサーバーの文言が食い違っていた。画面と応答に出る文だけを直した（識別子・systemd の Description・利用者の言葉の引用はそのまま）。
+- 検証: Mac と Linux（推論 PC の一時フォルダ）で全体の試験。新しい失敗は 0 件（残る失敗は v0.443 でも同じ）。
+
+## 2026-12-21 [共通][Linux][Mac] 名前を AONEXIS へ（feat/aonexis-name）
+- 利用者「Ubuntu ControlDeck 改めて、AONEXIS とする。Linux も Mac 側も変更し、Readme やリポジトリ名称も変更して」。
+- 変えたもの: 画面の題名・ログイン・PWA の名前・設定 `ui.app_name` の既定・README・AGENTS.md・現在の設計文書・画面と API の文言（日本語の文の中の製品名）・systemd の説明・Mac の導入の案内。GitHub のリポジトリ名（souten-yd/AONEXIS）。
+- 変えていないもの（識別子）: フォルダ（`~/ControlDeck`・`/data1tb/ControlDeck`）・設定の変数 `CONTROL_DECK_*`・常駐の名前（`control-deck-web.service`・`com.controldeck.*`）・Release のタグ `ControlDeck_vX.Y`・画面から API への合言葉（`X-Requested-With: ControlDeck`）・兄弟のリポジトリ（ControlDeckNode など）。旧名の本番の自動更新・常駐・画面を壊さないため。
+- 過去の経緯の文書（HANDOFF・PLAN など）と、利用者の発言の引用（利用者「…」）は当時の言葉のまま。
+- 自動更新は新旧どちらのリポジトリ名の取得元も受け付ける。GitHub は旧名からの取得を新しい名前へ転送する。
+
+## 2026-12-21 [共通][Mac] Mac で llama.cpp を使えるようにする（feat/mac-llama）
+- 利用者「MACOS用のllama.cppは llama-builder で作って入れて」。`llama-builder` に macOS（Apple シリコン・Metal）版を足し、ControlDeck は `metal` を 3 つ目の種類として扱う（導入・更新・切り替え・既定のランタイム）。
+- Linux の常駐の指示書を、Mac では launchd へ読み替えて動かす（`platforms/launchd_units.py`）。llama.cpp の引数の組み立て・起動・停止・同じポートの切り替えは共通のまま。登録したアプリの起動も同じ口を通る。
+- 指示書と状態は ControlDeck のデータの中（`services/`）に置く。`~/Library/LaunchAgents` に置くのは自動起動を入にしたものだけで、切にすると消える。timer（予約起動など）は未対応のまま。
+- モデルの置き場所は、Mac では導入先の `models/`（データの隣）。Linux の `/data1tb`・`/data2tb` しか選べない決まりのままで、Mac ではどのモデルも登録できなかった。
+- 会話の KV を RAM に預ける置き場所は Mac に無いので、SSD へ代わりに書かず、預けない。
+- 試験: `tests/test_launchd_units.py`（実際の launchd での起動・入れ替え・停止・異常終了を含む）。試験が本物の常駐に触れないよう、`conftest.py` で launchctl も分けた。
+
+## 2026-12-21 [共通] 新しいマークと、待ち時間の表示（feat/brand-mark）
+- 利用者が選んだ A 案（重なる枠）を、左上・ログイン・ホーム画面のアイコン・ブラウザのタブに使う。PNG は `scripts/brand-icons.py` で作る。名前の変更は未決で、今回は変えていない。
+- 利用者「C、D をくるくる回したりしてローディング画面などに」「会話の待ちとかにも」。`components/Loader.tsx`（編んだ星）を、画面の読み込み・会話の待ち・書いている途中の印に使う。青は読み込み、紫は AI が考えている間。
+- 動きを控えめにしている端末（設定 → 表示 の「画面の動き」）では回さず、ゆっくり明滅させる。
+
+## 2026-12-21 [共通][Mac] この Mac で動く Splash を Home・Models・既定のランタイムに出す（feat/mac-model-runtime）
+- 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」。Splash は手元のノードとして登録していたので、この機械のモデルだけを見る画面に出なかった。
+- 通信は手元のノードのまま（`node_router`）。`models_mgmt/splash.py` が、この機械の中で動く Mac のノードを見つけて、Home の稼働中のモデル・Models の一覧（ロード／アンロード・個別設定）・既定のランタイム・自動起動の切り替えに出す。該当するノードが無い機械（Linux を含む）では何も増えない。
+- 既定のランタイムが Splash なら「自動」は Splash へ流れる。Splash だけを使う Mac では、初めから Splash が既定になる。
+- 常駐の操作は `platforms` の `login_service*`（Mac は launchd。ControlDeck の部品だけ）。GPU の使用率とメモリは、Mac では `ioreg` から読む（管理者権限は要らない）。温度とファンは読めない。
+
+## 2026-12-20 [Mac] 導入の仕組みとログの上限（feat/mac-installer）
+- 利用者「まだないものを作って」。導入の入口 `deploy/macos/install.sh`（更新・取り外しも同じ命令）、起動 `run-web.sh`、ログの上限 `rotate-logs.sh`（20MB ごとに圧縮して 5 世代。1 時間ごと）。
+- 管理者権限・Homebrew・シェルの設定の変更は要らない。導入先の外に置くのは launchd の設定 3 つだけ。uv と Node.js は版と SHA-256 を固定し、合わなければ使わずに止まる。
+- 実機（Mac mini M6・macOS 27.0）: 空白を含む名前の空のフォルダへ導入 59 秒、管理者の作成・ログイン・画面・ターミナル、もう一度流す更新 2 秒（データは残る）、使用中のポートと検証値の不一致で止まること、取り外し。
+- ソースだけからの導入（Node.js の取得・画面のビルド・Models とホームの表示）も確かめた。ここで `RuntimeSettings.tsx` と `runtimeSettings.ts` が macOS で同じ名前とみなされてビルドが落ちると分かり、後者を `runtimeSettingValues.ts` に改名し、大文字小文字だけが違う名前を断る試験を足した。
+- 確かめていないこと: Linux での画面のビルド（改名の後）。ほかの Mac・ほかの macOS の版。Mac の再起動。
+- これで `./deck.sh os-scope --notes` は Mac の「準備中」を断る。以後の Release は Mac の実機での検証が要る。
+
+## 2026-12-20 [Mac] 自動起動（launchd）の登録の道具（feat/mac-install）
+- 利用者「Macの環境を汚さないように」「進めて良い」（`~/Library/LaunchAgents` へ設定を置くことへの許可）。
+- 作った物: `deploy/macos/service.sh`（install / uninstall / restart / status / print）。ログインした利用者の権限だけで動き、置くファイルは 1 つの名前につき plist 1 つ。落ちたら起動し直し、止めるときは 60 秒まで終わりの処理を待つ。
+- `./deck.sh os-scope` の「共通に OS の語」の確認から `app/platforms` を外した（窓口の説明文の誤検知。推論 PC での評価で見つかった）。
+- 試験: `tests/test_macos_service.py`・`tests/test_os_scope.py`。Mac mini（M6・macOS 27.0）で、ControlDeck と LLM を強制終了（SIGKILL）・通常の停止（SIGTERM）から自動で戻ることを確かめた。
+- 確かめていないこと: Mac の再起動そのもの。FileVault が有効だと、再起動の後は本体でのログインまで起動しない。ログの大きさの上限は無い。
+- 残り: 導入の入口 `deploy/macos/install.sh`（これができるまで Mac の Release は「準備中」）。
+
+## 2026-12-20 重みのファイルが消えた登録を、選択肢・auto・先読み・載せ替えから外す（fix/missing-weights）
+- 事の起こり: 利用者の整理で qwen3.8-27b-radiance の重みが消え、swap_scheduler は 20:49 に「先読みしません: 重みのファイルが見つかりません」と分かっていたのに 20:52 に読み込みを試みて失敗し、スマホへ「モデルを起動できませんでした」が出た。
+- 判定は `models_mgmt/weights.py` の 1 か所（`state`・`annotate`・`usable`）。`local_llm.list_instances` が全ランタイム（llama.cpp・Strata・Maya・Radiance・Sly-Radiance）の各登録へ `weights_missing`・`weights_state`・`weights_reason` を付ける（登録の model_path を 1 回 stat。空の path は「不明」で欠けとしない）。保存先の最上位が見えない・空のときは「消えた」ではなく「ディスクが見えない」（unreachable）と分け、登録は自動では消さない。動いている（loaded）ものは止めない。
+- 外した所: `llm_instances`（選択肢・/v1/models・OpenCode 等。`include_missing=True` で登録の画面用に残せる）・`resolve_instance` の auto 候補・swap_scheduler（待っている要求は載せ替えを始めず 409、先読みもしない。`plan_prefetch` も同じ判定）・`local_llm.ensure_ready`/`start_instance`・autostart（Strata・Radiance 系）・他の機械へ知らせるノード状態。
+- 呼ぶと: 名指しは載せようとせず 409「重みのファイルがありません。登録を消すか、ファイルを戻してください」（503 にしない）。通知は「モデルの重みのファイルがありません」を同じモデルで 24 時間に 1 回（「モデルを起動できませんでした」は出さない）。
+- 画面: Models の一覧に「重みが無い」／「ディスクが見えない」の札と理由、ロードの代わりに「登録を消す」（既存の削除の確認へ）。`/models/providers/*/models` の details と `/models/instances` に weights_* を足した。
+- 触らなかった: node_router・addon_runtime の ai/complete（wt-relay-errors の担当）。
+- 試験: backend/tests/test_missing_weights.py（9 件）・test_llm_trace を印の追加に合わせて直した・E2E models-missing-weights.spec.ts（320px・1280px・画面写真を確認）。地図: route_map（llm-direct-local の備考）・ROUTE-MAP・FEATURE-MAP・test-catalog を作り直し、route-verify は新しい不合格 0。
+
+## 2026-12-20 変更を共通・Linux・Mac に分け、両方の OS でリリースする決まりと関門（feat/os-release-rule）
+- 利用者「Mac用の変更と共通用の変更、Linux用の変更がわかるようにし、リリースする際もLinuxとMacでリリースしてほしい。これをルールとして」。
+- 作った物: `./deck.sh os-scope`（`maintenance/os_scope.py`・規則 `config/os-scope.json`）。変更を場所で 3 つに分けて出し、`--notes` で Release ノートに両方の OS の節・検証があるかを検査する。変更の取り出しと場所の照合は `change_policy` のものを使い回す。決まりは `AGENTS.md`、手順は `development-release-policy.md`。
+- 試験: `tests/test_os_scope.py`。
+- 確かめていないこと: Linux の実機での実行。Mac の導入の仕組み（`deploy/macos/install.sh`）はまだ無く、それまで Mac の節は「準備中」。
+## 2026-12-20 使われなくなったオプション機能 playwright-mcp を撤去（chore/drop-playwright-mcp）
+- 利用者「無駄な機能を排除して」。ui-verifier の廃止（v0.438）のあと、Playwright MCP（@playwright/mcp・data/features/playwright-mcp・20MB）は呼ぶ者が無いのに残っていた。
+- 外した物: registry の項目 `playwright-mcp`（毎回の自動更新の npm 問い合わせ・機能の画面の項目も消える）・sandbox の `_tool_dirs` の playwright-mcp と ms-playwright-mcp・provider の ms-playwright-mcp の読み取りマウント・`playwright_browsers` の MCP の部品（mcp_browsers_path・MCP_STORE・MCP_BROWSERS・Component "mcp"）・機能名の「画面確認係・録画」・feature_map の addons・FEATURE-MAP。機能「Playwright のブラウザ」は E2E と Python の 2 つの置き場になった。
+- 残した物: 共有の ms-playwright（E2E・ui_check の PLAYWRIGHT_BROWSERS_PATH）・ms-playwright-py・box-playwright・context7-mcp（opencode-mcp の種類は context7 が使う）。本番のディスク上の data/features/playwright-mcp と data/cache/ms-playwright-mcp は触らない（もう誰も読まない）。
+- 旧設定に playwright-mcp が残っていても、機能の一覧は registry 起点なので読み捨てになる。廃止した id は `mcp_entry` が None を返すことを試験で固定。
+- 試験: test_playwright_browsers_feature・test_opencode_dev_tools（fixture を context7 に）・test_feature_categories・test_feature_search_tools・test_ui_check・test_box_playwright。
+
+## 2026-12-20 画面の機械検査 control_deck.ui_check を追加し、ui-verifier・Auto Advisor・Adversarial Review・調査/簡易検証/開発担当の子を廃止（feat/ui-check-tool）
+- 利用者「道具でわかるなら ui verifier は不要・無駄に時間がかかっているのは本当に無駄・GUI も DS で確認して修正できるはず」「評価を最優先で進め、無駄な機能を排除して」。言い直し: 撮影と機械で判定できる検査は LLM を使わない 1 回の道具で済ませ、親が結果の要約だけを読んで直す。子に頼む仕組みは、本番の記録（11/29〜12/20、棚卸し F-subagents）で効いていない物を畳む。
+- 作った物: `integrations/opencode/ui_check.py`（Python の Playwright・この PC の Chrome・新しい取得なし）と MCP の道具 `control_deck.ui_check`（agent_mcp）。入力は url/urls・widths・dark_widths・wait_for・steps（click/fill/press/wait）。手元（localhost/127.0.0.1/[::1]）だけ・本体のポートは断る・ページの外への要求は route で遮る。検査は横スクロール・はみ出し・押せる大きさ（指の幅で 44px 未満）・切れた文字・文字の重なり・console・失敗した要求・alt・ダークのコントラスト。返す本文は上位 5 件の要約、全件と画面写真は報告（kind ui_verify）。
+- 廃止: 子 ui-verifier（agents/ui-verifier.md・provider の agent 定義・Playwright MCP の session への配線・設定 ui_verify/ui_verify_allow_external・接続診断 API と画面）。Auto Advisor と Adversarial Review のプラグイン（オプション機能の項目・設定・画面・auto-advisor.json の書き出し）。役割 research・quick_check・advise と子 researcher・quick-checker・developer（設定 developer_agent）。evaluator・sound・sculptor・reviewer は残す。既存の設定ファイルに値が残っていても get_settings が読み捨てる（roles も ROLES の物だけ）。
+- 条件付きで残す: reviewer は差分 200 行超か認証・権限・データの移行・削除・秘密に触れる変更のときだけ・再レビューは直した差分だけ 1 回まで・minor/info だけなら再レビューしない（auto-review.md）。親のモデルが同時 1 で子のモデルの設定が別を指していないときは reviewer の agent を登録せず、親が git diff を自分で読む指示（auto-review-solo.md）。Superpowers は同時 1 のとき subagent-driven-development・dispatching-parallel-agents の skill を権限の規則（action=skill）で拒む。「1% でも当てはまれば skill」の強制文はプラグインの設定に緩める方法が無かったので、agent-notes.md で小さな作業には当てはめないと伝えるだけにした（プラグインは改造していない）。
+- 裏の子の待ち上限 BACKGROUND_MAX_SECONDS を 4 時間から 60 分に。超えたら子を止め、理由をツール結果で親へ返す。
+- 試験: `test_ui_check.py`（入力の守り・各検査・取りこぼしと誤検知・出力の短さ・報告の形・steps）、`test_opencode_review_policy.py`（reviewer の条件・同時 1・待ち上限）、`test_opencode_roles.py` に廃止の試験、E2E `opencode-roles.spec.ts` など。地図は route_map に mcp-ui-check を追加・`route-verify` 新しい不合格 0。
+- 箱の会話（追加・2026-12-20）: OpenCode は既定で箱（podman の pod）で動き、開発サーバーは箱の 127.0.0.1 にあってホストから見えない。`ui_check.run_in_pod`: 呼んだ会話の pod（AI アシスタントは `cli_box.assistant_pod(assistant_name(設定フォルダ))`、開発の作業場は claims の `sandbox-<名前>`）が動いていれば、同じ pod に 1 回限りのコンテナを足して検査する（箱を作るときと同じ `container_argv`。ネットワークは pod のまま・書けるのは画面写真の置き場と作業用だけ・読み取りで見せるのは ui_check.py と playwright 一式だけ）。動いていなければホスト。開けないのは本体のポートと中継の範囲 19100〜19899、ページが出す外への要求は遮る。`sandbox_gateway.MCP_ALLOWED_TOOLS` に `control_deck.ui_check` を追加。実 pod で通した（ホストから届かない pod 内のサーバーを検査・外/本体/中継への要求は全部遮られた）。
+- 誤検知の修正（追加）: 画面の幅いっぱいの殻（#root の overflow-x: clip）が横に切っているだけのとき、殻そのものを「切れた文字」にせず、切られて見えない中の要素を「はみ出し」として出す（殻を受け皿とみなさない。横スクロールできる枠は従来どおり正当）。
+- 測定と見積り: ~/ControlDeck-評価/2026-12-20-ui_checkと子エージェントの廃止/評価.md。
+- 確かめていないこと: 本番の GPU での ui-verifier の再測定（Bot1 が使用中のため旧の数字は本番の記録を引用）。skill の deny が実モデルの skill ツールの一覧から隠すかは、設定が全 agent の権限に載ることまでを serve で確かめ、モデルを動かした実測はしていない。playwright-mcp のオプション機能（導入項目）と playwright_browsers の mcp の置き場は ui-verifier 廃止後は未使用だが、置き場の整理は playwright の版違いの片付けの事故（11/23）を避けるため触っていない。
+## 2026-12-20 ノードがモデルを共有（model-share）から取り、容量の上限の中で保存する（feat/node-model-cache・ControlDeckNode 0.7.0）
+- 利用者「モデルはサーバー立てて貸出を行い、容量が一定以内であれば保存しておく…別推論 API PC で実行できるように」「推論 PC の LLM フォルダを共有し、自由に読み取りのみできるようにして」。言い直し: 既存の model-share（読み取りだけ）を、ノードが自分で取りに行く。取った物は上限の中で保ち、手作業の写しをなくす。ゲーム PC は例の 1 つで、登録した全ノードで同じ。
+- 作った物: ControlDeckNode 0.7.0（`modelcache.py`。Range 再開・sha256 照合・.part から置換・上限と古い順の追い出し・固定・ゲーム中は止める・絶対パス入りの派生〔#33〕は断る・手元の Web 画面・`?kind=infer`）。ControlDeck 側は `models_mgmt/node_cache.py`・`/inference-nodes/{id}/agent/cache*`・node_router の「必要なら取る」（`auto_fetch`・既定は切。取得を頼んで 503 + Retry-After + X-Model-Fetch）・設定 › 計算の場所 › 各ノードの「モデルの保存と取得」（普段は取得中の 1 行だけ・詳細はエキスパート）・route_map `node-model-fetch`。共有の住所は ControlDeck が「ノードへ出ていくときのこの機械の住所 + model-share の口」で決め、ペア確定のあと・「住所を送り直す」で代理へ送る。
+- 試験: ControlDeckNode `tests/test_modelcache.py`（再開・sha 不一致・上限の追い出し・固定・ゲーム中の停止・住所の検査など 25 件）。ControlDeck `tests/test_node_cache.py`（4 件）・E2E `settings-node-cache`（1280・320px）。約束の見本（fixture）は両方で更新。
+- 確かめていないこと: 実機のゲーム PC への実際の取得（0.7.0 の導入はゲーム PC の担当のセッションと調整してから）・共有に sha256 が未計算のモデルは「照合なし」になる（`./deck.sh model-share hash` が要る）。`test_node_ops` の 2 件は固定の日付（2026-12-19）が 24 時間を過ぎて落ちる既存の不具合（この変更とは無関係）。
+
+## 2026-12-20 子エージェントがモデルのスロットを取り合う問題と、子を別の機械のモデルで動かす（fix/subagent-slot-contention）
+- 利用者「直して良い」「別の推論 API PC を使って子の動作ができるようにしてほしい（例: ゲーム用 PC に任せる）」。要求の言い直し: 同時にさばける数より多い会話（親＋裏の子）を同じモデルへ流さない。流せないなら別の機械のモデルへ回せるようにする。例（Maya・ゲーム用 PC）は一例で、スロット数は parallel_slots、機械は登録ノードの一般の仕組み。
+- 調べた事実: 本番 14:00〜14:30 の Maya の記録は 2 つの会話（約 7〜9 万トークンと約 3〜4.6 万トークン）が交互に来て、毎回 `0 reused`。OpenCode v2 の子は常に裏（同時数の設定なし）。Maya DeepSeek は会話を 1 つしか持たない（`MAYA_DS4_SLOT_KEEP=1` で取っておける）。
+- 直した中身: `child_models.py` 新設。設定 `child_mode`（parent/model/auto）・`child_model`・`child_candidates`・`child_unavailable`（既定は親のモデルへ戻す）。指定の無い子（調査・簡易検証・最終検証・評価・ui-verifier）にだけ効く。権限プラグインが同じモデルの子をスロット数までに断る。Maya DeepSeek の `MAYA_DS4_SLOT_KEEP=1` は、本番で測るまで既定にしない（Opus の判断）。子のカードに機械名と順番待ちの表示。設定画面に「子エージェントのモデル」（エキスパートに使えないとき・自動の候補）。
+- 試験: `tests/test_opencode_child_models.py`（13 件・スロット 1 で子が並ばない・8 では今のまま・別の機械の子は並ぶ・秘密は手元だけ・503 相当で親へ戻す/待つ・順番待ち）、`test_opencode_roles.py`・`test_vram_margin.py` に追加、`openCodeToolMerge.test.mjs`、E2E `opencode-child-model.spec.ts`（320/1280px・画面写真を確認）。
+- 追加（利用者「推論 API として登録したローカル PC・RunPod・OpenRouter・OpenCode Go も。ただし鍵・ロック条件でデータを守る」）: 子のモデルの行き先を全部に広げた（`child_models.choices()`: この PC・登録ノード・RunPod・cloud:・OpenCode Go/Zen。各行に区分 tier と費用 cost）。区分の判定は caller_tier.tier_of_target の 1 か所（child_models は比べるだけ。route-verify の knowledge-gate:judge は全 app を走査するので対象に入っている）。鍵の会話・守る条件のある作業（呼び出し側が local_only を立てる）では外部を候補から外し、指定されても親のモデルへ戻して理由をカードに出す。鍵の無い会話は全て選べる。自動は費用ありを勝手に使わない（既定の候補は手元の無料のノードだけ・費用ありは利用者が候補に入れたものだけ）。守る資料: OpenCode から ControlDeck の知識の道具を呼ぶ側は常に consumer=cloud で関所へ渡る（agent_mcp）ので、子のモデルがどこでも出ない（試験で固定）。画面: 設定に手元・外部・費用ありの印と理由、カードに「外部」の印と戻した理由。
+- 確かめていないこと: 本番・実機（GPU が別の仕事で使用中）。SLOT_KEEP の効果の実測。ゲート経由でノードが 503 のときの実通し（登録ノードの状態は nodes.view の status を使う作り）。
+
+## 2026-12-20 資料の区分の行ごとに「取得の処理」と「保護の方針」を設定できるように（feat/access-categories・続き）
+- 利用者「規格は初期設定を適切に。データ取得処理と保護方針を設定で変えられるように。本や特許も部類ごとに詳細設定を制限なく」。区分は詳しい値の雛形（presets＝取得の処理・既存の rules/purposes＝保護の方針）、行の `processing`・`protection` が項目ごとに上書き。画面は行を開くと 6 つの取得の処理と、呼び手 × 用途の表。「カスタム」の印・行ごとに既定へ戻す・緩める変更は確認（409）・監査は変わった項目だけ。
+- 使い道の表（`policy_sheet.USE`）を廃止し、`access_gate.use_for` が行の設定から決める（二重の表なし。旧 USE の写しは `tests/old_policy_sheet_reference.py`＝試験専用）。既定の行は 20 行（docs/PROTECTED-KNOWLEDGE-ROUTES.md）。規格以外は、事実の全組み合わせ（約 4.6 万通り）と legacy の読み替えで旧 USE と同じ結果（試験）。
+- 配線: 取り込み（`intake.admit` の `Admission.use`・本文の保存・埋め込み・全文検索 `store.add_document(fts=)`）・手元の VLM・Noesis の移行（`noesis_sync_off`）・検索・書き出し。route-verify に `USE` の表が policy_sheet へ戻らない検査と、`use_for`・`processing_of`・`effective_*` を関所の外で呼ばない検査。
+- 規格の初期値の変更（本番の規格 11 件＝判定が allowed への影響）: 米国政府の公開規格（FAA・DoD。判定が allowed・保存可）は「守る資料」から「公開」へ。外部のモデル（MCP・クラウドの LLM）にも出る・クラウドの LLM へ渡せる・書き出せる・Noesis の公開の分野へ同期できる（今までは手元の LLM だけ）。購入・不明・期限切れは今までどおり AI 利用不可。AI 利用可だが米国政府でない規格は守る資料のまま。元に戻すには、設定の「公開の規格」の行を「守る資料」にする。
+- 確かめていないこと: 本番での通し。K2（`intake.KIND_RULES`・`protected_for` の判定シートへの一本化）は未着手のまま。取得の処理の上書きは、取り込みの時点の段（保存・埋め込み・全文検索）には新しい取り込みから、VLM・Noesis 移行・検索・書き出しには保存後すぐ効く（既存の文書の埋め込み・索引は作り直さない）。patent-screen-private（案件の印のある特許の画面の文献）で ai_use が local_only のものは、旧判定では手元の VLM 可だったが、既定では切（行で変えられる）。
+
+## 2026-12-20 Nexarch の全ての制御を AI アシスタントで（feat/nexarch-in-assistant）
+- 利用者「ネクサークは AI アシスタントで全ての制御ができるか。ごちゃごちゃしない程度で。基本は AI アシスタントで始めたらそこと同期」。調査は E（Nexarch と AI アシスタントの操作・知らせの洗い出し）。正本は teams.json のまま、画面・道具・カードが同じ関数を呼ぶ（新しい経路は作らない）。
+- 会話のカード（`ConversationTeams.tsx`）: 再開・取り込み（2 段の確認）・閉じる（2 段）・止まった仕事のやり直し/外す を追加。終わったチームでも取り込み・閉じるができる。閉じた状態は 2 行（名前・札・最新の 1 行）。読み取りは一覧の要約（`?summary=true`・ETag/304。待ちがあれば 8 秒・無ければ 20 秒）。要約の `room` に conversation_id・last・summary・can_land・draft を足した。
+- 会話に出す知らせ: 人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）と完了だけ。カードの上に「あなたの判断待ち N 件」（選択肢の質問はその場で答える）。進行の行・担い手の報告・引き継ぎは会話へ流さない。源は `team_summary.attention`。
+- 会話の LLM: `NEXARCH_TEAM_NOTE` に設定・役割の道具の説明を足し、`team_summary.conversation_brief` で待っている件数と種類を回ごとに差す（待ちが無ければ何も差さない）。
+- 道具: `nexarch_team_settings`（設定・リーダー・メンバー。`teams.update_team` 等を呼ぶ・confirmed_by_user の 2 段・断りは画面と同じ）。`nexarch_team_roles` は会話の鍵でも使える（同じ 2 段。司令塔の鍵は確認なし）。担い手の鍵は 404。やり直し・取り下げは `commander/team_actions.py` に 1 本化し、画面 API（`POST /teams/{id}/tasks/{n}/redo|drop`）と道具が共用。
+- ＋の Nexarch の入切は会話に持つ（`conversations.code_team`・alembic d7a3b9e1c4f8・PATCH /chat/conversations/{id}）。端末ごとの localStorage をやめた。
+- 上の行の「判断待ち」の印（`WaitingTeams.tsx`・全チーム横断・`/teams/attention` に conversation_id を足した）。
+- `agent_mcp.py` の古いコメント（取り込みは道具にしない）を直した。route_map に `nx-team-conversation-card` を足し `nx-team-assistant-request` を更新。
+- 試験: `tests/test_nexarch_in_assistant_20261220.py`（13 件）・E2E `assistant-team-conversation.spec.ts`（320/1280px・6 件）。
+## 2026-12-20 資料の区分をカテゴリごとに設定で変えられるように（feat/access-categories）
+- 利用者「公開、非公開の判定をカテゴリごとに設定で変更できるようにし、一箇所のゲートウェイに集約すること」。資料のカテゴリ（分野・種類・資料集・公開の区分・AI 利用・守る資料か・自分の案件か）→区分（public / protected / patent_idea / license_prohibited）を、表（データ）で持ち、管理者が設定で変える。当てはめは関所 `access_gate.classify` の 1 か所だけ（コードに区分の決め打ちを置かない）。
+- 表: `knowledge/access_rules.json` の `categories`（行 = id・label・when・class・why・basis。上から当て、最初に当たった行が勝つ。最後は条件なしの行・どの行にも当たらなければ protected）。`policy_sheet.ACCESS_CLASS`・`access_class` は廃止し、既定の 14 行（カテゴリの単位。禁止の規格・自分のアイデア・特許の画面の文献・規格・特許のその他・買った本・一般・ニュース・それ以外）へ移した。今までの 4 区分の判定と事実の全組み合わせで同じ区分（試験）。行の一覧は docs/PROTECTED-KNOWLEDGE-ROUTES.md。検査 `validate_categories`（知らない事実・値・区分・id の重なり・最後が条件なしでない→1 つでも問題があれば表ごと既定へ戻す。行だけ落とすと後ろの行で公開に倒す抜けになるため）。資料集の単位の関所 `is_protected_collection` も同じ表（`classify(collection_doc)`）。
+- API（settings.manage）: `GET /knowledge/access-rules`（行・当てはまる件数・規則の表・既定・問題。件数は事実の組ごとの GROUP BY）・`PUT`（検査に通らなければ 422・AI 利用不可を緩める変更＝ライセンスで禁じられた資料が別の区分に当たる／license_prohibited の「出さない」が外れる、は理由つきの確認 `confirm_license_downgrade` が無いと 409・監査 `knowledge.access_rules.change`）・`DELETE`（上書きを消して既定へ・監査 `knowledge.access_rules.reset`）。再起動なしで効く。
+- 画面: 設定›守りと費用›「資料の区分」（`features/settings/AccessCategories.tsx`）。ふだんは区分の選択・件数・保存・既定へ戻す。条件・順番・行の追加・理由はエキスパート。確認は赤の枠で理由を出す（320・1280px）。
+- 地図・検査: route_map に `knowledge-access-categories`。route-verify に `knowledge-gate:categories`（既定の表の形・policy_sheet に区分を決める表を戻さない・関所の外が access_rules.json を読まない）と、判定の名前（match_category など）を関所の外で呼ぶと不合格。
+- 試験: `tests/test_access_gate_scenes.py` に追加（既定の表は今までの区分と同じ・行を変えると区分と検索の結果が変わる・特許の公開でない資料を表の行だけで「自分の案件」にできる・不正な表は既定へ／422・AI 利用不可を緩めると 409・監査・route-verify）。E2E `frontend/e2e/guard-categories.spec.ts`（1280・320px・エキスパート）。画面の写し `~/ControlDeck-評価/資料の区分の画面-20261220/`。
+- 書き出しの判定 `collection_has_protected_docs` も表へ（classify × 用途 export・外部）。変わった点: 一般の分野の local_only / prohibited だけの資料集も書き出しを断る（往復の試験 2 件は表で公開に開けて通す）・文書の無い規格の資料集は断らない。
+- 区分の名前は短く（公開・守る資料・自分の案件・AI 利用不可）、説明は凡例に 1 回。settings-ux / models-settings-ux の 3 件の失敗は origin/main でも同じ 3 件落ちる（今回の差分と無関係・未修正）。
+- 確かめていないこと: 本番（実データ・件数の速さ）での通し。
+
+## 2026-12-20 守る資料の関所を 1 か所に（段 A・feat/knowledge-access-gate）
+- 利用者の決まり R1〜R5（ローカルは無制限・外部は守る資料を引けない・鍵の会話は外部のモデルを選べない・自分の案件とアイデアは鍵のある会話だけ・判定は関所 1 か所・検索語は検査しない）。設計 `~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md`。形は `docs/PROTECTED-KNOWLEDGE-ROUTES.md`。
+- 新規: `security/caller_tier.py`（呼び手の区分の唯一の源）・`knowledge/access_rules.json`（資料の区分 × 呼び手 × 鍵の表。上書き・起動時の検査・監査）・`knowledge/access_gate.py`（classify・decide・filter_hits）・資料の区分の表（段 A では `policy_sheet.ACCESS_CLASS`。2026-12-20 に access_rules.json の categories へ移した）・`knowledge/patent_idea_migrate.py`（`./deck.sh access-gate-migrate [--apply]`）。
+- 寄せた古い判定: `documents.allowed_for`・`context` の `exclude_protected`・`protection.is_protected_doc`・`protection.is_local_endpoint`・`context.is_local_model`・`offline._is_local`・`federated.noesis_allowed`・`noesis_tools.doc_visible`・`store.search_all`・`unified_search` の権限の段・`runpod_lifecycle` の区分の語・`team_attachments` の分野・`teams.local_model_problem` の CLI。
+- R1 の穴: home_lan の会話を local に（`chat_local.registered/serving`）・`lexical_only` をやめ意味検索も（ローカルの埋め込みのときだけ）・`prohibited` をローカルへ出す・Deep Research の呼び手を `caller_tier` で決める。判定シートの「手元の LLM が中身を処理してよいか」（`local_llm`）は検索で出すかと別に残す（essence・クレームチャートは prohibited を処理しない）。
+- R3: 鍵の会話で外部のモデルを選ぶと置き換えず 409（`ExternalModelRefused`）。選択肢 API は手元のモデルだけと理由を返し、画面が理由を出す（320・1280px）。
+- R4: 自分の案件とアイデア（`patent_idea`）は鍵のある会話のローカルだけ。入口（`intake` の種類 idea / case・特許の画面の取り込み）が印を付ける。特許の画面・案件の判定・知識の横断は `locked_scope(True)`。
+- 地図: `LOCK_GATES` の protected-search を `knowledge-access-gate` に置き換え（関所は 5 つのまま）・Route を 4 本足した（asst-knowledge-tools・asst-memory・news-knowledge-write・wf-rag-nodes）・route-verify に知識の入口の構文木の検査（`knowledge-gate:calls`・`knowledge-gate:consumer`）。
+- 試験: `tests/test_access_gate_scenes.py`・`tests/test_caller_tier_and_locked_models.py`、`tests/test_route_map.py`。Noesis へ問うかを結果の中身で止めていた試験は、表で決まる形に直した（既定は問う。表で deny にすると止まる）。
+- 変更（同日・利用者）: `ai_use=prohibited`（規格のライセンスの判定が AI 利用を禁じた資料。本番は 0 件）は別の区分 `license_prohibited` として **ローカルにも出さず埋め込みも作らない**（R1 の prohibited は取り消し）。local_only の本・公開の規格（FAA・DoD）は入らない。
+- 判定を関所 1 か所へ（同日・利用者）: standards_license の evaluate / allowed・protection・documents.allowed_for・intake.protected_for は access_gate の中へ。route-verify に `knowledge-gate:judge`（関所の外の呼び出しを構文木で不合格）。関所の外に残るのは KNOWN_GAPS に理由つき（実行元の本人確認 chat_local・機器の会話の offline.local_target・Nexarch の Zen・Go の名前の判定）。
+- 確かめていないこと: 本番（実モデル・実データ・home_lan の実機）での通し。既存の文書の印の移行（本番で命令を流す）。Deep Research の鍵の会話への自動の鍵づけ（秘密のスコープへ入るまで）。
+
+## 2026-12-20 OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5・fix/guard-opencode-box）
+- S3: OpenCode をチームリーダーの候補から外した（任命・既定の保存を断る・設定が OpenCode の既存のチームは Codex へ替えて画面に理由・hard 役の引き継ぎ先からも外す・MCP つきの OpenCode 起動は断る）。箱へ移す設計は docs/ISSUES.md。
+- S4: OpenCode の箱の外向きの関所を「チームごと（設定「OpenCode の外向きの関所」・全体に従う／入／切）」と「全体 pod_egress_gate（既定は切のまま）」に分けた。許可リストは opencode.ai だけ。
+- S5: 設定フォルダ runtime-config-v2-team-*（MCP の鍵入り）を終わったら消し、掃除（メンテナンス sweep_opencode_configs・`./deck.sh opencode-cleanup [--dry-run] [--all-stale]`）で残りを消す。動いている実行の物は残す。
+- 地図: nx-team-leader-run・nx-team-zen・sbx-assistant-pod を更新。試験: tests/test_guard_opencode_box.py ほか。
+
+## 2026-12-20 子の作業に、種類ごとの色と印（feat/work-kind-accents）
+- 利用者「AI アシスタントでこの作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」「スタイリッシュにデザインを考慮して使いやすくカッコよくして」。目的は、管理者が「いまどの子が何をしているか」を一目で見分けること。
+- 色と印の表は 1 か所: `frontend/src/features/workflows/workKinds.tsx`。種類は 5 つ（調べる＝シアン・虫眼鏡／作る＝紫・`</>`／確かめる＝赤紫・目またはチェック／指揮・難所＝墨・旗（リーダーは星・難所は稲妻）／汎用＝枠だけ・丸）。役の名前（OpenCode の子 explore・researcher・developer・reviewer・evaluator・quick-checker・ui-verifier・sculptor・sound・general・plan、Nexarch の段 explore・implement・review・hard・prove と担い手の役）を種類と短い札へ引く。知らない名前（利用者が足した役・新しい子）は語から種類を当て、当たらなければ汎用の見た目で名前をそのまま出す。
+- 状態と役をぶつけない: 状態は従来の色（実行中＝アクセントの青・完了＝緑・失敗＝赤・止まっているかも＝琥珀）のまま、形（脈打つ点・チェック・×・三角）と言葉（動作中・完了・失敗・止まっているかも）を足した。種類の色には青・緑・赤・琥珀の色相を使わない。
+- AI アシスタントの子エージェントの行（`OpenCodeActivity.tsx`）: 役の名札（印の角丸の札 + 役の色の言葉。動いている子は塗り、終わった子は淡い地）→ 状態 → 経過 → モデルの順。入れ子の子の操作の左の線は役の色。子の操作の行と親の道具の行に、操作の種類の印（読む・探す・コマンド・書く・Web・子エージェント・道具・質問。色なし）。子エージェントの行の「⎿ 実行中…」は状態の言葉と重なるので出さない。畳まれた段の見出し（`ChatMessage.tsx`）に、中にいる子の役の札を出す。
+- Nexarch: 会話の中の AI チームの札（`ConversationTeams.tsx`）に Nexarch のマークつきの「AI チーム」の札。チームの画面のメンバーの役・タスクの役の札（`TeamView.tsx`・エキスパート）、役割の一覧（`TeamRoles.tsx`）、進み具合のアバターの色（`TeamMission.tsx`）を同じ表から引く（前は調査＝紫・開発＝青・レビュー＝琥珀・難所＝赤紫で、状態の色とぶつかっていた）。
+- 試験: `frontend/e2e/subagent-child-steps.spec.ts` を広げた（役ごとの種類の札・状態の言葉・操作の印・知らない役・畳まれた段の札。320・1280px）。`assistant-live-status.spec.ts` は役の札の言葉に合わせて直した。検証用インスタンスで subagent-*・assistant-*（224 合格・4 不合格・1 skip）、commander*・nexarch-*・project-lab-team（78 合格・6 skip）。`npx tsc --noEmit`・`vite build` 合格。
+- 既存の失敗（今回の差分と無関係。同じ 4 件が origin/main でも落ちるのを別の worktree で確かめた・未修正）: assistant-data-diagrams「390 dark」、assistant-mobile「standalone iPhone」、assistant-plan の 2 件（auto の送信）。
+- 採らなかった案: 役に橙・紅・青緑を使う（警告の琥珀・失敗の赤・完了の緑と見分けにくい）／操作の印にも色を付ける（役の色と状態の色が埋もれる）／会話の一覧・会話のモードの色分け（子の作業を先に。今回は入れていない）。
+- 確かめていないこと: 本番（実モデル）での子エージェントの実行中の見え方、Nexarch の実チームでの役の名前（利用者が足した日本語の役）の当たり方、子の行の「どの機械で動いたか」（道具の行に機械の情報が届いておらず、今回は出していない）、エキスパート切の Nexarch の画面写真の目視（E2E は合格）。
+
+## 2026-12-20 設定「機能と拡張」を 4 つの面に整理（feat/settings-features-tidy）
+- 利用者「設定の機能と拡張画面のオプション機能が散乱してきたので、整理して。別のタブを作ってもいいので、整理して分かりやすくして」。
+- 前の姿: タブ「オプション機能」に、機械のスイッチ 3 枚（サーバーモード・画面表示・リモートデスクトップ）→ 毎日の自動更新 → 7 分類 33 枚の札が 1 本の縦長の面に並び、状態は色の点だけ。機能の個別の設定は Models・ニュース・AI チーム・OpenCode の設定に分かれていて、札からは行けなかった。
+- 分け方（何をする場所か）: 機能と拡張を、設定のふつうの面（URL を持つ）4 つにした。オプション機能 `/settings/features`（導入する物）／この PC の動き `/settings/machine`（サーバーモード・画面表示・リモートデスクトップ）／拡張機能 `/settings/extensions`／スキル `/settings/skills`。
+- オプション機能の一覧: 先頭に絞り込みの札（状態＝すべて・要対応・更新あり・利用中／分類＝開発・AI の CLI・ランタイム・アプリ・音声・検索・道具。件数つき。要対応・更新ありは、あるときだけ出る）。絞り込みは URL の `?kind=` に持ち、Models・モデルの案内・OpenCode の設定からはその分類へ直接リンクする。札の状態は言葉（要対応・利用中・切）で出す。設定が別の画面にある機能は、札に行き先の名前のリンクを出す（ランタイム → Models の LLM 共通設定、音声 → Models の TTS / ASR、OpenCode の拡張 → OpenCode の設定、AI の CLI → AI チーム、ニュースの画像生成・下ごしらえ → ニュース）。毎日の自動更新は一覧の下へ。分類「拡張アプリ」は「拡張機能」と紛れるので「アプリ（Add-on）」に改名（backend の `CATEGORIES` も）。
+- 要対応の印: 導入済みで壊れている（修復・復旧が要る）機能があると、左の一覧の「機能と拡張」と面の札「オプション機能」にも印が出る（`useFeatureAttention`。一覧と同じ `GET /features` を使い回す）。
+- 前の道: `/settings/features?tab=skills`・`?tab=extensions`・`/settings?extension=…` は新しい面を開く。`#feature-<id>` は絞り込み中でも外して移動する。前の場所（オプション機能の面の末尾）に「前はここにあった設定 → この PC の動き」の案内。検索の目録は、移した 5 項目に `was` を付け、分類ごとの項目 7 件を足した。
+- 採らなかった案: 分類ごとに面を分ける（面が 8 つ以上・320px で札が画面の外・`#feature-<id>` の行き先が分類で変わる）／未導入の機能を畳む（初めて入れるときに 1 手増える）。
+- 設計は `docs/design-settings-ux.md`「機能と拡張の整理（2026-12-20）」。
+- 試験: `frontend/e2e/settings-features-tidy.spec.ts` を追加（4 つの面と前の URL を 1280・320px、絞り込みと `#feature-<id>`、検索から移した項目へ。4 件合格）。行き先を直した既存の spec: server-mode・display-settings・remote-desktop-toggle（`/settings/machine`）、addon-v2-ui（面のリンク）。検証用インスタンスで settings-*・skill-*・server-mode・remote-desktop-toggle・release-bundle-settings・speech-engines・sly-radiance・a11y・display-settings・feature-auto-update・addon-v2-ui・commander の「AI の CLI」を流して合格。backend は test_feature_map・test_cli_features・test_route_map 合格。`npx vite build` 合格。実画面は 1280px と 320px・エキスパート切／入で撮って確かめ、横のはみ出しは 0。
+- 既存の失敗（今回の差分と無関係・未修正）: settings-ux「AI は 5 つのカテゴリ…」（計算の場所に「モデルの共有」の面が増えたのに期待値が古い）、models-settings-ux の 2 件（「コンパニオン機器」が増えたのに期待値が古い）、addon-update（`#feature-opencode` は v1 の id で、もう無い）。
+- 確かめていないこと: 本番（実データ・導入済みの機能が多い状態）での見え方、ダークの配色（撮影はライトだけ）、「要対応」「更新あり」「切」の札が実際に出た状態（検証用インスタンスには該当が無く、コードと型だけで確かめた）、E2E の全体実行。
+
+## 2026-12-20 Radiance・Sly-Radiance の目録を最新にし、Qwen4-35B-A3B の全段を足す（feat/radiance-qwen4-catalog）
+- 利用者「推論 PC の Radiance・Sly-Radiance も目録を最新に。Qwen4 を Q6 相当で（ゲーム PC は Q6、無理なら Q5・Q4）」。
+- 目録: Radiance の Qwen4 を IQR-V4 の全 15 段（IQ2R 〜 IQ8R・`StillDeadcode/qwen4-35b-a3b-iqr-v4`）にした。ファイル名は `-1215` 付き（旧 4 段の名前は実在せず取得できなかった）、大きさは HF の tree の GiB、PLE（19.07 GiB・ディスクから流す）を除いた VRAM の目安は README の表。IQ6R-S を 32 GB 向けのおすすめにした。IQ8R-RTN の行のファイル名も `-1215` に直した。
+- 載るかの判断: `runtime_catalog.fit_detail` が Qwen4 の行を、ファイル全体でなく PLE を除いた VRAM の目安（`model_fit.judge_by_size(..., margin=1.0)`）で判定する。32 GB は fits、16 GB は expert_tiered 前提で RAM へあふれて slow。
+- 登録の既定（`radiance.py`）: Qwen4 のファイルには `ngram-placement: disk`、1M は元の文脈なので YaRN を付けない。「RAM への退避」は Qwen4 では `placement: expert_tiered`＋`host-pool-mib: 11264`。思考は Qwen4 の段（xhigh/high/low/off）に合わせ `reasoning-effort-map: medium=high,max=xhigh`、`high` を選択肢に追加。memory_saver（delta-net の state・vision の RAM）は Qwen4 では出さない（効くか未確認）。
+- 版: Radiance の PINNED_TAG を 2.0.0 → 2.11.0（Docker Hub の最新・2026-12-19）、Sly-Radiance を 1.13.4 → 1.15.7-rocm10.1（GitHub の最新 v1.15.7・2026-12-04）。像は取得していない。Sly は Qwen4 に未対応（リリースに記載も配布物も無い）なので目録に「未対応・Qwen4 は Radiance で」の行を足した。
+- 既存の Qwen3.8-27B などの repo 名・ファイル名は HF の tree で全行を照合し、すべて実在（Qwen4 以外の名前の違いは無し）。大きさは従来どおり GB（10 進）のまま（Qwen4 だけ GiB）。
+- 試験: test_runtime_catalog・test_catalog_audit_20261212・test_radiance_runtime（Qwen4 の設定 3 件を追加）・test_sly_radiance ほか関連 8 ファイル合格。route_map・feature_map は変更なし。
+- 確かめていないこと: 実機での取得・起動（2.11.0 の像・Qwen4 の登録）、expert_tiered・ngram-placement の実効、非公式の無検閲版（kr4ckhe4d/huihui-qwen4-35b-a3b-abliterated-iq8r-dflash2-radiance）は作り手が白名単の外なので載せていない。
+
+## 2026-12-20 モデルごとの「この PC では動かさない（別の機械のノードだけで使う）」（feat/model-node-only）
+- 利用者「TaleForge の作業をゲーム PC 側へ委譲したい。メイン PC（推論 PC）は別で使いたい」。従来はノードがゲーム中・応答なしで外れると推論 PC へ落ち、Strata を自動で載せて GPU を使った。
+- 調べた事実: TaleForge は Host AI（`/api/v1/addon-runtime/tale-forge/ai/complete`・job credential・`model` はユーザーが選んだ alias、既定は Host 任せ・local_only と来歴を必須・並列は run の設定 `parallel`＝既定 2・1〜8・503/502/504 は再試行 2 回・待ち 3 秒×回数）。**この道は node_router を通らず、この PC の実インスタンスを直に叩き、停止中なら ensure_ready で起動していた**（ノードが載っていても使われない）。
+- 作り: `models_mgmt/node_only.py`（data/model-node-only.json）。入のモデルは ①node_router.plan_sync がこの PC の候補を作らず、ノードが無い・全部外れていれば 503 + Retry-After ②local_llm.ensure_ready が自動起動しない ③gateway.resolve_internal_target がゲートウェイ（ノード）経由 ④Add-on 用 AI（complete/stream）が `_complete_via_nodes` でノードへ回し、来歴は `hand_node_v1`（どのノードが答えたか。重みの同一性は示さない）。守る資料（local_only）は手元のノードだけ（is_hand の決まりは不変）。stream は 1 塊で返す。
+- 枠: node_only のモデルだけ、ノードの枠（並列数）が埋まっているあいだ空くまで待つ（上限 120 秒、超えたら 503 + Retry-After 10）。切は従来どおり（待たずに送る）。ノード側の溢れ時の挙動は未確認。plan_sync の Wake-on-LAN 再計画は `plan_with_wake` に 1 本化（ゲートウェイと共通）。
+- 画面: Models の個別設定（llama.cpp・Strata）にエキスパートの設定「この PC では動かさない」。入のときは一覧に「別の機械だけ」の札を出し、設定は切でも見える。API: GET /models/node-only・PUT /models/node-only/{alias}（監査 model.node_only）。
+- 試験: backend test_model_node_only.py 11 件、E2E model-node-only.spec.ts（1280px・320px）。関連 156 件合格。診断は未追加。
+## 2026-12-20 子エージェントの動き（道具・文章・todo）を Task の行の下に出す（feat/subagent-steps）
+- 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。従来は子のセッションのイベントを `last_active_at` の更新以外は捨てていた。
+- backend: `integrations/opencode/child_steps.py`（ChildTrack）が子のイベントを親の Task の道具の `child`（steps 最後 30 件・steps_dropped・text 末尾 400 字・thinking の印だけ・todos 20 件）にまとめる。chat_server.run_turn は直下の子を、まだ子が付いていない一番古い running の Task 行へ結び、裏で動く子は道具の結果の sessionID で結び直す。孫は子の道具の 1 行（孫のイベントは追わない）。流すのは 1 秒に 1 回（イベントが止んでも 1 秒以内に残りを流す）。題・文章は diagnostics.report.redact に通し、出力の本文は持たない。同期の子も last_active_at が入る。保存は既存の on_tool（meta.tools）のまま。
+- frontend: OpenCodeActivity の SubagentChild（普段は最新 3 行＋「ほか N 件を開く」・文章 2 行・todo 件数。押すと全部）。mergeTool に child の合わせ方（steps は id で合わせ終わった物を戻さない・古い更新で文章を戻さない）。
+- 試験: backend test_opencode_chat_server.py（同期・裏・まとめ・上限と伏せ・取り違え）、test_opencode_chat_timeline.py（保存と戻らない）、openCodeToolMerge.test.mjs、E2E frontend/e2e/subagent-child-steps.spec.ts（320・1280px）。
+- 未確認: 本番の実イベントでの結び付け（並列の Task は「一番古い未結合」の推測で、順序が入れ替わると取り違えうる）。
+
+## 2026-12-19 子エージェントの「N 分動きがありません」が出たり消えたりするのを直す（fix/subagent-stall-flicker）
+- 利用者のスマホ: Task（reviewer）の行の「14 分動きがありません［止める］」が出たり消えたりした。
+- 原因（コードから特定。本番ログでの再現は未確認）: 背景の子の行は親の部分が成功で返っても backend が completed を流さず running のままで、状態の行き来ではなかった。当たったのは「最後に動いた時刻（last_active_at）」の扱い。① 裏で動き出した時点では未設定で、最初の子のイベントまで started_at から数えた。② 画面は届いた更新を `{...t, ...tool}` で重ねるだけで、再接続の読み直し・順序の入れ替わりで古い時刻が新しい時刻を上書きでき、止まって見える状態と消える状態を行き来した。③ chat_persist の保存側も同じ上書き。
+- 直し: backend は裏で動き出した時点で last_active_at を入れ、child_activity・保存側も古い値で戻さない（終わった行を running に戻さない）。画面は `mergeTool`（openCodeToolMerge.ts）で時刻は大きいほうを残し、終わった行を running に戻さない。
+- 「止める」は会話の生成全体（ジョブの cancel）を止め、stop_children で子も止まる。子だけを止める道は未実装（OpenCode v2 の POST /api/session/{子}/interrupt は chat_server.interrupt で使える）。当面、ボタンを「会話ごと止める」にし、親の作業も止まると文に書いた。
+- 試験: backend test_opencode_chat_server.py（背景の子は completed を流さず last_active_at が単調）、frontend/src/features/workflows/openCodeToolMerge.test.mjs（node --test。古い値・無い値・終わった後の running）。E2E assistant-live-status.spec.ts のボタン名を更新。
+
+## 2026-12-19 更新・再起動で中断した AI アシスタントの回を自動で再開する（feat/assistant-auto-resume）
+- 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、AI アシスタント上部の設定で選べるように」。
+- 原因: 返答は chat.completion の Job（メモリ上）。再起動で Job が消え、返答は「中断」（停止の合図）か「生成中のまま」（強制終了）で残り、続きを始める所が無かった（Job の resume= はチャットに付いていなかった。OpenCode の回の手動「続きから」だけあった）。
+- 作り（backend/app/workflows/chat_resume.py）: 回の開始時に送り方（本文・system を除く SendBody）を data/chat_resume/records/<返答 ID>.json へ残し、普通に終わる・止める・再起動と無関係に失敗したら消す。再起動の最中に終わった回だけが残る。起動 20 秒後に読み、利用者の設定（既定は入）に従って再開する。OpenCode の回は既存の「続きから」（同じセッションへ git/ToDo を確かめて残りを続ける）。チャット・調査は直前の発言をもう一度実行（同じ発言・同じ返答の枠。道具は読むだけ）。
+- 確認待ち: OpenCode の読むだけでない道具の実行中・許可/質問待ち、OpenCode への引き継ぎ・画像生成を済ませた回は自動では再開せず、会話に「止まりました。再開しますか」（POST /chat/conversations/{id}/resume-turn）。上限は同じ回 2 回（計画した更新の再起動は数えず、全体 6 回）。24 時間より古い・その後にやり取りが続いた回は自動では再開しない。
+- 設定: GET/PUT /chat/auto-resume（利用者ごと・data/chat_resume/prefs.json・監査 chat.auto_resume_setting）。画面は AI 設定の「更新・再起動の後に自動で再開する」。印は meta.auto_resume（「更新のため中断 → 自動で再開しました」）。
+- 守り: 再開は通常の送信（_start_send）を通るので、秘密の会話のローカル限定・OpenCode 拒否は元と同じ。記録に本文・秘密値は残さない。
+- 自動更新の待ち: chat.completion の Job は auto_update.job_reasons の「動いている Job」に含まれ、通常・強制どちらの自動更新も待つ（止まった回だけ安全網が閉じる）。手動更新・watchdog・クラッシュの再起動は待たないので、この再開が効く。変更なし。
+- 試験: backend test_chat_resume.py 9 件、E2E assistant-auto-resume.spec.ts（320px・1280px）。
+## 2026-12-19 別の機械を「家のハブ（QnapHomeHub）の SwitchBot」で起こす（feat/node-wake-homehub）
+- 利用者「ゲーム用 PC は Wi-Fi だけで WoL では切った状態から起こせない。SwitchBot で電源ボタンを押して起こす」。ゲーム用 PC は一例で、どの機械・どのハブの機器にも使える形。
+- ハブのつなぎ（`models_mgmt/homehub.py`・設定に 1 回）: 宛先（http の LAN の住所。`nodes.validate_base_url` ＝ lan_allowed_hosts か loopback）と鍵（hh_…）。保存の前に `GET /api/devices` で鍵と機器の一覧を確かめ、通らなければ保存しない。鍵は暗号化して data/nodes.json の settings.homehub へ。画面・API・監査・ログへ出さない。API は `GET・PUT・DELETE /inference-nodes/homehub`・`POST /homehub/refresh`（settings.manage・監査 home_hub.*）。通信は `nodes.http_client`（egress の守り・リダイレクトを辿らない）。401・403・429・つながらない・時間切れは日本語の案内。
+- 機械ごとの起こし方: power.wake に `homehub` を足し、`homehub_device`（ハブの機器 id）・`wake_order`（既定 homehub_first / wol_first）。mac_address もあれば両方を順に試す（先の方法は待ち時間の半分で見切る）。起こす流れ（node_wake.py）: ①押す前に機械が応答しないか確かめ、応答していれば押さない ②`POST /api/devices/{id}/power` を 1 回だけ ③応答するまで wake_timeout_s 待つ ④起きなければ押し直さず失敗（出来事 wake_failed・失敗の直後の自動の起こしは 5 分控える）。forceOff・長押し・on・off・press は送らない。眠らせる・切るは代理のまま。自動の起こし（auto_wake）の既定は切のまま。`nodes.can_wake` で asleep 判定・板の候補・自動で眠らせる判定を wol と homehub に共通化。
+- 監査・出来事: `inference_node.wake` に method（homehub・wol・none）、板の woke・wake_failed に method（DETAIL_KEYS に追加）。
+- 画面: エキスパートに「家のハブ（QnapHomeHub）」のカード（宛先・鍵・つないで確かめる・機器を読み直す・外す）。機械の起こし方は「起こさない / Wake-on-LAN / 家のハブ」の選択に（ハブの機器は電源の操作を許した物だけ並ぶ）。6 桁でつないだ後の完了の画面に、ハブがつながっていれば機械の名前に似た機器を初期値にした「SwitchBot で起こす」の選択、つながっていなければ案内だけ（confirm の応答に homehub_suggest）。
+- route_map に Node home_hub・Route llm-node-homehub を追加し、ROUTE-MAP・FEATURE-MAP・test-catalog を作り直した。
+- 試験: backend test_node_wake_homehub.py（偽のハブ。鍵の確かめ・401/403/429・応答中は押さない・1 回だけ押す・起きなければ失敗で押し直さない・両方の順・鍵が応答/監査/ログに出ない）、E2E settings-inference-nodes.spec.ts（1280/320px）。実際の QnapHomeHub・SwitchBot・実機の起こしは未確認。
+
+## 2026-12-19 機械の追加を「選ぶ → 6 桁 → 完了」にし、必要な情報を自動で入れる（feat/node-pair-auto）
+- 利用者「機械を追加を押す → どの機械か選ぶ → ピンコード。Wake-on-LAN の MAC など必要な情報は全部自動で」。ゲーム用 PC は一例で、Mac mini・Linux の推論 PC も同じ。
+- 画面（NodePairing.tsx）: 「機械を追加」を押したらすぐ探して一覧（名前・種類・版・「つなぐを押して待っています」／「相手で『つなぐ』を押してください」・登録済みは選べない）。窓が閉じた機械を選ぶと案内を出し、`POST /pair/info`（新設・読むだけ）を 3 秒おきに読み直して、開いたら表示を変える。6 桁 → 指紋 → 完了の画面に自動で入った内容（名前・宛先・種類・使えるときだけ使う・電源 or 使えない理由）と「自分の機械として使う」スイッチ（既定は切・押すと PATCH trust=home_lan）。手入力はエキスパートの中のまま。
+- backend（node_pair.py）: `start` で代理の `network` を保留に持ち（sanitize_network）、`confirm` で `plan_registration` が決める。宛先は tailscale_ipv4 → 相手の LAN の ipv4（preferred_wake の NIC → 有線 → 繋がっている NIC。仮想・Tailscale は除く）→ つないだ宛先の順で、nodes.validate_base_url（egress）を通ったものだけ。電源は preferred_wake があれば wol（mac・broadcast・wake_port 9）を nodes.normalize_power の検査に通し、落ちたら none＋理由 invalid。無ければ none＋理由（wifi_only・wakeup_disabled・unknown・network_not_reported）。名前は重なれば -2。種類は kind、無効なら profile から（steamos → linux）。
+- 保存: 登録に `agent_power`（can_suspend・can_poweroff・can_reboot・mem_sleep。true/false/"unknown"）と `pair_auto`（自動で入れた項目の名前と理由。値は持たない）を足した。電源メニュー（NodeRemote.tsx）は false と分かっている操作を出さない。自動で眠らせる `power.can_suspend` は既定の切のまま。
+- 古い代理（network 無し）は電源を空で登録し、完了の画面に「この代理は電源の情報を送らない（代理を更新すると自動で入ります）」。
+- 監査 `inference_node.pair_confirm` に auto_filled（項目の名前）と wake を残す。MAC の値は出さない。
+- 試験: backend test_node_pair.py（network の有無・有線・Wi-Fi だけ・wakeup 無効・tailscale 有無・egress・不正な broadcast・名前の重なり・監査）、E2E settings-inference-nodes.spec.ts（1280/320px）。network の項目名（preferred_wake の理由の符号の置き場など）は代理側の確定版と突き合わせが要る（preferred_wake_reason / wake_reason / preferred_wake.reason のどれでも読む）。
+
+## 2026-12-19 モデルのフォルダの読み取り専用の共有（feat/model-share）
+- 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。新しい LLM も自動で」「公開を取りやめたり公開したり設定できるように」。ゲーム用 PC などの推論ノードが、推論 PC のモデルを curl で借りる（sudo 不要）。
+- 別プロセスの小さな HTTP サーバー（標準ライブラリ。`backend/app/model_share/`・systemd --user の control-deck-model-share・MemoryMax 128M・既定は止まっている・口 8789）。`GET /models.json`（根ごと・モデルのフォルダごとのファイル・大きさ・mtime）・`GET /files/<根>/<相対>`（Range 206/416・複数範囲は 200・HEAD・ETag=大きさ＋mtime・If-Range・If-None-Match・sendfile で少しずつ）・`GET /sha256/<根>/<相対>`（隣の .sha256 か計算済みキャッシュ。無ければ 404）。
+- 根は設定 `model_share.roots`（既定 /data2tb/LLM・/data1tb/LLM・`@strata`＝Strata のモデルの置き場 data_dir/models/strata/models（名前は `strata`・`.done` と main/<量子化>/ の派生も出す。根の検査の例外はこの 1 か所だけ）。名前は `data2tb-LLM`・`data1tb-LLM`＝同じ名前が重なると「親-名前」）。一覧は要求のたびにディスクを見る（5 秒だけ覚える）ので、新しいフォルダは何もしなくても出る。
+- 除外（一覧にも取得にも）: どの深さでも `.` 始まり・`*.log`・`*.incomplete`・`*.part`・`*.tmp`・`__pycache__`・venv（pyvenv.cfg）、根の直下の `_` 始まり、根の外へ出るリンク・特殊ファイル、設定 `exclude`（glob）、利用者が非公開にしたフォルダ（`hidden`。既定は `*/refusal-directions`）。パスは .. ・%2e・NUL・絶対・/ ・\ を断り、realpath が根の下か確かめる。
+- 接続元は `allowed_peers`（既定 loopback・192.168.68.0/22・100.64.0.0/10・fd7a:115c:a1e0::/48）。外れたら応答せず閉じる。認証は無し（利用者の決定）。同時 16 接続（超えたら 503）・60 秒の無通信で切る・切れた接続は静かに捨てる。
+- 監査は 1 要求 1 行（接続元・パス・状態・送った量。同じ接続元・パスは 1 分に 1 行へ集約）を data/logs/model-share/audit.log と journal へ。設定 API の変更は ControlDeck の audit へ。
+- 設定: config.yaml の `model_share` を既定に、画面で変えた値は data/model-share/settings.json が上書き（要求のたびに読み直す＝再起動なしで roots・exclude・フォルダの公開・接続元が効く。口だけ再起動）。API は `GET・PATCH /api/v1/model-share`・`POST /api/v1/model-share/folders`（settings.manage）。根は存在するディレクトリだけで、/・/home・ホーム・~/.ssh など・ControlDeck の data と config・リンクは断る。enabled で unit を start・stop。
+- 画面: 設定 › AI › 計算の場所 ›「モデルの共有」（入・切・状態と URL・フォルダごとの公開。エキスパートで根・除外・接続元・口）。
+- 命令: `./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <sha256sum 形式>`（hash は nice 19・ionice idle。`--import` は大きさと mtime を記録し、計算の後で変わったファイルは取り込まない）。unit の書き込みは本番の置き場からだけ。
+- ルートマップ: `model-share-http`・`model-share-settings`・新しい守り `peer_allowlist`。試験: `backend/tests/test_model_share.py`（実サーバーで一覧・除外・パス攻撃・Range・HEAD・接続元・切れた接続・上限・取り込み・設定 API）。
+- 未確認: 実機のゲーム用 PC からの取得・大きなファイル（36GB）の全体の転送・SteamOS の curl。画面の実描画（320px・PC 幅）は、借りた node_modules に mermaid が無く `npm run build` が通らないため未確認（型検査は mermaid 以外の誤りなし）。
+## 2026-12-19 別の機械を 6 桁でつなぐ（feat/node-pin-pairing）
+- 利用者「登録を簡単に。6 桁の数字を入れるだけ」。お手本は Noesis の「ControlDeck とつなぐ」。約束は controldeck-node-pair/1（代理は別のリポジトリ ControlDeckNode が同時に作る。ここは ControlDeck 側だけ）。ゲーム用 PC は一例で、どのノードの代理にも使える形。
+- 流れ: 探す（`tailscale status --json` のオンラインの相手と、手で足した宛先の 8791 へ `GET /pair/info`・TLS 検証なし・2 秒・並列）→ 選ぶ → 6 桁（6 桁で自動で次へ）→ `POST /pair` → 握手の証明書の sha256 と応答の cert_sha256 を照らす（違えば中止）→ 指紋の短い形を大きく出して「相手の画面と同じ／違う」→ 同じなら登録（ピン留め・steamos は on_demand）して `POST /pair/confirm`。confirm が失敗したら登録を消す。新しい鍵はサーバーのメモリに保留で 10 分だけ持ち、画面・応答・監査に出さない。403・404・429・不一致・期限切れは分かる日本語で返し、監査に結果だけ残す（鍵・番号の値は出さない）。
+- 役割（追記）: `/pair` の応答の `client_id`・`role`（primary・controller・user）を登録に保存し、画面に「この機器の役割」を出す。primary でなければ、電源・更新・モデルの操作は画面で無効にして理由を出し、API も 403（`X-Node-Op-Code: not_primary`）で送らずに断る。手で登録した機械（役割なし）は従来どおり。
+- 手入力の登録欄は「エキスパート」の中（「手で入力して登録」）へ移した。名前を「別の機械」にそろえた（カードの見出し・エラー文・ルートマップ・設定のヘルプ）。
+- コード: `backend/app/models_mgmt/node_pair.py`・`nodes_api.py`（`/inference-nodes/pair/discover|start|confirm`）・`nodes.py`（pair_client_id・pair_role・can_manage）・画面 `features/settings/NodePairing.tsx`。route_map `node-pair`。
+- 試験: `backend/tests/test_node_pair.py`（偽の代理は 127.0.0.1 の自己署名 TLS。成功・指紋の不一致・403/404/429・confirm 失敗で登録を消す・保留の期限と「違う」・tailscale が無い／オンラインの IPv4 だけ・許可されない宛先・役割と電源の拒否・監査に鍵と番号が無い）。E2E `frontend/e2e/settings-inference-nodes.spec.ts`（模擬 API で 6 桁の流れ・1280/320px）は書いたが、この環境では未実行。
+- 未確認: 実機の代理（相手側が未完成）・実画面（E2E 未実行）・`npm run build` の vite（共有 node_modules に mermaid が無く、既存の `technicalDiagrams/render.ts` で止まる。tsc は自分の差分に誤りなし）。
+
+## 2026-12-19 推論ノードの代理（node-agent 0.2.0）の遠隔操作・自己回復・診断・掲示板（feat/node-remote-ops）
+- 利用者「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」ほか同日の追加（掲示板・自己回復とループの完全復帰と通知・診断・メモリ・SteamShine と競合しない・必要時起動・モデルの管理）。段の範囲と洗い出しは `docs/design-machine-roles.md`「推論ノードの代理」、約束は `node-agent/CONTRACT.md`。
+- 代理: 芯を 1 本の selectors の輪＋見張りの 1 本に作り直した（http.server・http.client・dataclasses・pathlib を読まない）。VmRSS 26.7→24.1 MB（専有の RssAnon 約 12 MB）。操作（電源・更新・戻し・ログ・診断・モデル）は必要時起動の `agentops.py`。
+  配信中（SteamShine の headless gamescope・serverinfo）はゲーム中と同じ扱い。子の見張り（応答なし・落ちた・メモリの枯渇で子だけ）。llama-swap の ttl 600 秒・startPort 5800。
+- 自己回復: unit を Type=notify・WatchdogSec・StartLimit・OnFailure（recover）・MemoryHigh/Max・ExecStartPre=guard.sh に。guard.sh（版の外・bash だけ）が 10 分に 3 回の異常で lkg へ設定ごと戻し悪い版の印。install.sh apply（systemd-run で代理の外）が入れ替えて 90 秒で起きなければ戻す。linger は既定で使わない（SteamShine と同じ）。
+- ControlDeck: `models_mgmt/node_ops.py`（ペア済みだけ・決まった操作・出来事の取り込み・自動の眠り）・`node_board.py`（出来事を kind=machine で板へ。段 2 の task_candidates）・`node_cli.py`＋`./deck.sh node`・API `/inference-nodes/{id}/power|agent/*`・通知 `node_alert`・selftest「推論ノード」・route_map（node-agent-ops・node-board-events・notify-node）。画面は Settings「推論の機械」の行（主操作 1 個＋メニュー・エキスパートで診断・ログ・更新・モデル）。
+- 試験: 代理は ControlDeckNode の `python3 -m unittest discover -s tests -t .`（133 本・標準ライブラリだけ）。ControlDeck 側は `backend/tests/test_node_ops.py`（約束の見本で偽の代理）・e2e `frontend/e2e/settings-node-remote.spec.ts`。
+- 未確認: 実機（ゲーム用 PC）。SteamOS で user のサービスから systemctl suspend が通るか（調べた範囲では Game Mode の active なセッションなら通る見込み・ゲーム中は Steam の抑止で通らない見込み）。手順は ControlDeckNode の README「実機で確かめる手順」。
+- 段 3（設計だけ）: ランタイムの導入と更新・モデルの転送・板の仕事の claim の配線・API サーバー優先（gamescope）。API サーバー優先は SteamShine の drop-in と衝突するので代理では作らない（SteamShine 側で作るかは利用者の判断）。
+- 代理は souten-yd/ControlDeckNode へ移した（2026-12-19。`git subtree split` で変更の記録ごと入れた。開発の決まりは ControlDeckNode の AGENTS.md・未確認の点は docs/ISSUES.md・Release のタグは `v<版>`。ControlDeck の `node-agent/` は消した。旧 Release `node-agent-v0.1.0` は ControlDeck に残してある）。
+
+## 2026-12-19 Ollama のランタイムを撤去（chore/remove-ollama）
+- 本番で `ollama` コマンド・サービス・11434 の待ち受けが無く、登録モデルは 0 件、選択中のランタイムは strata だった。利用者「ランタイムとしても不要なので消したい」。
+- 消したもの: `models_mgmt/ollama.py`（取得・登録・ロード・設定・アイドル解放のループ）、`/models` の Ollama の口（status・一覧・running・settings・ollama-env・options-spec・hf-search・pull-jobs・register-jobs・gguf-scan・WebSocket register／pull、`/{model:path}/config|show|load|unload` と `DELETE /{model:path}`）、`/providers/{id}/pull-jobs`、`provider_adapters` の Ollama の分岐と `pull_model`、`OllamaRuntimeProvider`（native /api/chat・keep_alive）、`OllamaAdapter`、`unit_provenance` の Ollama の証明、ゲートウェイの AI の Ollama の宛先、`llm.chat` ノードの Ollama native の経路（think・keep_alive）、ルートマップの `llm-local-ollama`。
+- 画面: Models から「モデル取得」（Ollama レジストリ・HF の pull・ローカル登録）・Ollama の個別設定・「Ollama に接続できません」の知らせを削除。ボタンは常に「モデル登録」。`HuggingFaceDownload.tsx`（取得のシートだけが使っていた）も削除。ワークフローの LLM ノードの「思考 think（Ollama直結時）」を削除。
+- 残したもの: ニュースの情報源（Ollama のブログ・GitHub・Reddit。ニュースの読み物であってランタイムではない）、`rag.DEFAULT_CONFIG` の旧既定の目印（保存済みの設定との比較に使う）、`samplebook` の旧既定の宛先の目印（コピー時に差し替え）。
+- 古い設定の読み替え: `RuntimePolicy` が `selected_runtime` が ollama・lucebox なら llama.cpp へ、`preferred_models` の ollama の鍵は捨てる（ほかの設定は残す）。loopback の 11434 の宛先は、内部の生成（`gateway.resolve_internal_target`）と OpenCode の設定（`get_settings`）でゲートウェイへ読み替える。各所の既定の宛先は `gateway.default_llm_url()` へ。
+- 共有の部品の移動: `validate_base_url` は `models_mgmt/nodes.py`、`scan_gguf`・`suggest_model_name` は `models_mgmt/libraries.py` へ。
+- 試験: `test_ollama_base_url_guard.py` は宛先の検査（`validate_base_url`）の試験として `test_node_base_url_guard.py` へ移した（規則は変えていない）。Ollama 専用だった設定の PUT・監査の試験は口ごと削除。読み替えの試験は `test_runtime_policy.py`・`test_llm_gateway.py`。E2E は Ollama 専用 2 本を削除し、Models に Ollama の表示が無いことを確かめる 1 本を足した。
+
+## 2026-12-19 音声の専用 venv を版とハッシュの lock で入れる（fix/speech-venv-hashes）
+- Haas-ja v1.5 の venv（onnxruntime・numpy・flatbuffers・packaging・protobuf）と sherpa-onnx の初回の venv（sherpa-onnx・core・numpy）を、`speech/venv_locks.py` の lock で `--require-hashes --only-binary=:all: --no-deps` にした（CPython 3.12・linux x86_64 の wheel。値は PyPI の JSON）。`scripts/gen_venv_lock.py` が版上げ用の行を作る。試験 `test_speech_venv_locks.py`。実際の pip での導入は未実施。同じ形の残りは ISSUES.md の該当項目。
+
+## 2026-12-19 ルートマップの最新化と安全点検
+- `./deck.sh route-map` で地図はずれなし、`./deck.sh route-verify` は検査 1303 件・新しい不合格 0。当日の変更（Add-on の LLM の選択と生成の証明・Job の預かり物・HF の新しい世代と音声の自動更新・Haas-ja v1.5・Deep Research の調べ方・Maya の起動と削除・口の並び順）を読んで、地図の記述と守りが一致することを確かめた。
+- 口の並び順の試験が入れ子の router を開いておらず、約 100 の口（Add-on の実行の口など）が検査の外だった。中まで開いた（取り違えは 0）。
+- Haas-ja v1.5 の専用 venv は wheel だけを入れる（`--only-binary=:all:`）。
+- 弱い所と提案は `docs/ISSUES.md`「2026-12-19 のルートマップの安全点検で見つけた弱い所」。
+
+## 2026-12-19 元のファイルを消した Maya のモデルの登録を消せるように
+- 利用者「LLM の元ファイルを消したら、Models の登録を消せなくなった。ファイルがなくても消せるようにして」。
+- 原因 1: 汎用の段のモデルの口 `DELETE /features/{feature_id}/models/{tier}`（11/24）が `DELETE /features/maya-s/models/{alias}` より先に登録され、Maya の削除が「この機能には段ごとのモデルがありません」で必ず断られていた（ファイルの有無と無関係）。Maya の口を前へ移した。
+- 原因 2: 「ファイルも削除する」つきで、フォルダが無いと「フォルダが見つからないため、ファイルは消せません」で登録の削除ごと止まった。消す物が無ければ 0 件として登録だけ消す（symlink のフォルダは従来どおり断る）。
+- 試験 `test_maya_register.py` に 3 件。
+- 同じ種類の取り違えで、ruri（reranker）の読み込み・アンロード `POST /models/retrieval/cpu/{id}/{load|unload}` が Ollama の何でも受ける口 `/models/{model:path}/load` に取られ、動いていない Ollama へつないで 500 になっていた（利用者の報告）。Ollama の `{model:path}` の口 6 つを router の最後へ移した。
+- 全部の口の並びを確かめる `tests/test_route_order.py`（より大まかな口が先に当たって細かい口の要求を取るものを不合格）。直す前のコードで不合格になることを確かめた。
+## 2026-12-19 目録の最新化と「載るか」の判断・GPU の受け入れの見積り（fix/catalog-fit-admission）
+- 受け入れの不具合（空の GPU で Qwen4・Maya が載らない）の原因と直しは `docs/ISSUES.md` 2026-12-19。CPU だけの llama.cpp は GPU の見積り・予約 0、大きなランタイムにも下限、見積りの元は model_fit の順（ランタイムの判定 → 実測 → 目安）、実測は `data/llm-gpu-measured.json`、診断「GPU の受け入れ」。
+- 画面: 目録の判定に根拠（fit_basis）と RAM・VRAM の別（need_ram_gib・need_vram_gib）、Strata の disk の扱い（メモリは mem_verdict）、新しい版あり（update）、エキスパートに根拠を表示。RAM は /proc/meminfo。
+- 目録: Strata の手の表（本体が読めないときだけ使う）を 0.1.84 の本体の値へ（Qwen3.8 系・Unsloth・Inkling・Hy4・Qwen3.6・Gyro・Coder の必要メモリとダウンロード量、Qwen4 の Compact・Balanced・Ultra の必要メモリ）。Radiance・Sly・llama.cpp は HF の一覧と突き合わせて漏れなし。
+- 試験 `test_model_fit_admission.py`（11 件）。既存の目録の試験は新しい値へ更新。
+
+## 2026-12-19 Maya の起動でデスクトップにブラウザが開くのを止める
+- 利用者「Maya を起動するとデスクトップの方でブラウザが開かれるのを止めてほしい」。Maya の maya.py は DISPLAY があると `--open` を付け、準備ができたらブラウザでページを開く。systemd の利用者のサービスはデスクトップの環境を引き継ぐので開いていた。
+- `maya_s.start_instance` の `systemd-run` に `--setenv=MAYA_NO_OPEN=1`（Maya 自身の止め方）。試験 `test_maya_register.py::test_maya_never_opens_a_desktop_browser`。
+
 ## 2026-12-19 HF モデルの「新しい世代」の確認と音声の自動更新・旧版の保管
 
 - 共通の部品 `backend/app/models_mgmt/successors.py`: 名前から版（v1.0・V4.1・3.6）を取り出し（大きさ 0.6b・35B と int8・Q4 は版でない）、探してよい作り手（組織名の完全一致。無検閲は白名単だけ）の中から、同じ前置きで版が大きいリポジトリを HF の API（読むだけ・`egress.HF_HOSTS`・1 日 1 回・ディスクに覚える）で探す。形式が同じか（必要なファイル名の組）も調べて、候補・版・作り手・更新日・形式・理由を返す。
@@ -1800,7 +2200,7 @@ B --> C["ゲート制御"]
 - Claude: `.claude.json`（既定は ~/.claude.json、名前付きは CLAUDE_CONFIG_DIR の中）の oauthAccount.emailAddress（ログインのメール。鍵ではない）。Codex: メールは鍵のファイル（auth.json）にしか無いので読まず、`codex login status` の方法（「ChatGPT でログイン」など）だけ。5 分覚える。
 - 確かめたこと: 試験（Claude のメール・Codex の方法）、実機で両方を読めた、E2E。
 ## 2026-11-27 Nexarch の作業フォルダのルートを /data1tb・/data2tb だけに
-- 利用者「作業フォルダのルートは /data1tb, /data2tb として他は不要」: コンソールを開くときの「作業フォルダを選択」が files の許可ルート（/home/souten など）を全部出していたので、Nexarch 専用のルートに替えた。files.allowed_roots は変えない（Files 画面などは今まで通り）。
+- 利用者「作業フォルダのルートは /data1tb, /data2tb として他は不要」: コンソールを開くときの「作業フォルダを選択」が files の許可ルート（~ など）を全部出していたので、Nexarch 専用のルートに替えた。files.allowed_roots は変えない（Files 画面などは今まで通り）。
 - 設定 `commander.workdir_roots`（既定 /data1tb・/data2tb）。`app/commander/workdir.py` がルート一覧（実在のものだけ）・フォルダ一覧（ディレクトリだけ、隠しは印）・フォルダ作成を持つ。どれも realpath で実体を解決してからルートの中か確かめる（シンボリックリンクで外へ出られない）。files の拒否の場所（~/.ssh・DB・secret.key など）と ControlDeck の data_dir の中は、一覧に出さず作らせない。
 - API: `GET /commander/workdir/roots`・`GET /commander/workdir/list?path=`・`POST /commander/workdir/directory`（監査 commander.workdir.mkdir）。権限は terminal.use。コンソールを開くときの検証も同じルートに替えた。OpenCode はプロジェクトのパスを files.resolve で検証するため、files の許可ルートの外なら 400「OpenCode は files の許可ルートの中の作業フォルダだけ使えます」。
 - FilePicker に任意の `source`（rootsUrl・listUrl・mkdirUrl）を足し、既定は files API のまま。Nexarch の「コンソールを開く」だけ新しい API を使う。試験: backend/tests/test_commander_workdir.py（8 件）、E2E のモックを新 API へ。
@@ -4203,7 +4603,7 @@ slot idle/容量availableでも進まなかった。MediaForge側ではgateway�
 ## Files: 置き場プリセットと Add-on ライブラリ（2026-09-18）
 
 ファイルマネージャーの置き場選択に、許可ルートを全部並べるのをやめた。携帯では
-`/home/souten`・`/data1tb/LLM`・リポジトリ本体・`data/models` まで毎回選択肢に出て読めない。
+`~`・`/data1tb/LLM`・リポジトリ本体・`data/models` まで毎回選択肢に出て読めない。
 普段開く置き場だけを出し、MediaForge と SonicForge の生成物へ直接入れるようにした。
 
 - `app/files/service.py` に `presets()` を追加。CodeDEV（`config.codedev_dir()`）と、
@@ -6240,9 +6640,9 @@ clean profileでControlDeck起動後初回のcoldを3件実測し、cold p90 6.2
   3. backendと明示的なpresentation handshake／PTY出力sequence境界を設け、その応答によるPTY writeとDOM／buffer行一致完了後だけLIVE化・overlay解除する。90〜600msの固定idle待ちへ戻さない。
   4. 初回接続、大量履歴再接続、隔離serviceでのserver reloadの3timelineを可視signature 1種類で通す。本文swipe、右端bar、補助keyの合格試験も同時回帰する。
 - E2E安全境界:
-  - 旧テストは閉じたtest sessionではなく一覧の`.last()`へ再接続し、afterEachが「現在選択中session」を削除していた。このためE2E userがsouten所有の`cdc502ad`と`a2302ae9`を誤削除したことを監査logで確認済み（tmux session自体は復元不能）。
+  - 旧テストは閉じたtest sessionではなく一覧の`.last()`へ再接続し、afterEachが「現在選択中session」を削除していた。このためE2E userが利用者の`cdc502ad`と`a2302ae9`を誤削除したことを監査logで確認済み（tmux session自体は復元不能）。
   - 修正後は作成前後のsession ID差分を確認して`ownedSessions`へ記録し、接続・削除をそのIDだけにfail-closedで限定した。server reload試験は`CONTROL_DECK_E2E_ALLOW_SERVICE_RELOAD=1`かつ非E2E session 0件でなければskipする。
-  - 停止時のユーザーsessionは`490b7fd0`（`/home/souten/PEDS`, node）と`502a6ad9`（`/home/souten/ControlDeck`, node）の2件。最新の安全化後E2E前後で同じ2IDが保持され、test session残留なしを確認した。これらを検証cleanupで削除しない。`502a6ad9`の履歴には旧テスト識別文字列が混入している。
+  - 停止時のユーザーsessionは`490b7fd0`（`~/PEDS`, node）と`502a6ad9`（`~/ControlDeck`, node）の2件。最新の安全化後E2E前後で同じ2IDが保持され、test session残留なしを確認した。これらを検証cleanupで削除しない。`502a6ad9`の履歴には旧テスト識別文字列が混入している。
 - 現在の検証証拠: frontend production build成功、Playwright test list 24件読込成功、Terminal backend unit 19件成功。実機focused E2Eは補助key／本文swipe／右端barが成功、初回接続／大量履歴再接続が失敗。serviceは2026-07-20 18:10 JST反映版でactive。
 
 ## Terminal replay／mobile clipboard UX（旧記録・上のcheckpointで更新）
@@ -8042,3 +8442,43 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 ## 2026-12-19 Deep Research の LLM 呼び出しの時間の上限・Code Mode の返り値の形のヒント
 - research_llm.call_json に 1 回ごとの時間の上限（既定 600 秒。思考つき 24,000 トークンでも切らない値・`LLM_CALL_TIMEOUT`）。超えた 1 回を失敗として既存の再試行・打ち切りへ。compare・dig・brainstorm・concepts の全段に効く。docs/ISSUES.md の該当を解決に。
 - Code Mode の `CODE_MODE_PRIMER` に返り値の形の読み方（先に 1 回形を見る・鍵を指定して絞る）、よく使う 4 道具（noesis_search・noesis_read・noesis_changes・knowledge 検索）の説明に「返り値: {主な鍵}」を 1 行足した。調査 docs（~/ControlDeck-評価/2026-12-18-MCPとCodeModeの調査.md）の最優先の候補。効果の測定（20 課題の A/B）は未実施。
+
+## 2026-12-19 無検閲モデルの目録への追加
+- 利用者「無検閲のモデルも目録に加えてほしい」。白名単（uncensored_whitelist.py・版 2026-12-19）に SC117（フォロワー 1,585・Strata 公式 docs が案内）と OpenUncensored（フォロワー 1,054・Qwen4 GGUF の DL 約 780 万）を足した。名前の似た別人は通さない決まりは変えない。
+- Strata: SC117 の Qwen4 GSQ-RCO abliterated 2 行（IQ3_XXS・IQ2_S）が出る（本体の目録にも手の表にもあった行）。repo の無い行は作り手で白名単を照合する（entries_for）。
+- llama.cpp: Qwen4-35B-A3B の無検閲を 7 行足した（OpenUncensored の Q4_K_M・Q6_K・Q8_0、bartowski 再量子化の IQ3_M・IQ4_XS・Q4_K_M・Q6_K）。大きさは HF の tree。
+- Radiance・Sly は作者の無検閲版が既に載っており追加なし。Maya は別ブランチ（feat/maya-ablate）の扱いで触らない。
+- 試験: test_uncensored_catalog_rows_come_only_from_whitelisted_makers ほか既存の目録試験を更新。
+## 2026-12-19 Maya の拒否の除去（ablate）の ON/OFF
+- Maya 1.2.x の `ablate`（方向のファイルを投影で除く）を ControlDeck から使えるようにした。既定は切。対応するのは、方向のファイルがあり系列が対応するモデル（DeepSeek・MiniMax・GLM・Inkling-2-Mini・Qwen4-35B-A3B）だけ。取得は Maya の setup が行う（2026-12-21 から個別設定の明示 ON でも取得可能）。
+- モデルの既定: Models の個別設定に「拒否の除去」のスイッチ（`PUT /features/maya-s/models/{alias}/ablate`・config の `ablate.default`・監査 `maya-s.ablate_default`）。入のモデルは一覧に「拒否除去」の印。方向のファイルが無いモデルは、対応していれば明示 ON で自動取得する（2026-12-21）。系列が対応しないモデルには出さない。
+- 要求ごと: ゲートウェイ（`gateway._route_ablate`）と内部の直結（`MayaRuntimeProvider`）が、`ablate` を Maya にだけ通す（ほかのランタイム・クラウドへは落とす）。対応するモデルには要求の指定、無ければモデルの既定を明示して送る（エンジンの既定が古くても切り替えがすぐ効く）。対応しないモデルへの入は 400。AI チャットの設定に会話ごとの入／切（対応するモデルを選んだときだけ・押したときだけ `ablate` を送る）。
+- 会話ごとのスイッチは作らない（利用者「チャットごとの設定は不要」）。入／切は Models の個別設定（モデルの既定）だけ。既定は全部の処理（AI チャット・ワークフロー・特許など）に効く（利用者「全ての処理に適用して良い」）。API の要求の `ablate` は通す。
+- あわせて AI チャットの会話の設定パネルの行が中身より詰められて欄が重なっていたのを直した（`auto-rows-max`）。
+- 試験: backend は test_maya_register.py（既定の書き込み・要求の値・ゲートウェイの振り分け・Maya の provider の payload・API と監査）、e2e は maya-ablate.spec.ts（Models と AI チャットを 320px・1280px）。route-map・feature-map・test-catalog を再生成。
+
+## 2026-12-20 Job が無いまま generating で残る発言の根本修正
+- 孤立した generating を締める見張り（起動時・60 秒おき・2 回続けて見えたものだけ）。再開の記録があれば chat_resume の自動再開へ渡す。OpenCode の会話の「作業中です」は Job が死んでいれば締めて送れる。WS 購読・Job の終わり（finally 相当）でも確定。checkpoint は締められた発言を生成中へ戻さない。
+- OpenCode の serve は回の途中・直近 120 秒に使われたものを版の違いで作り直さない。応答しないときも回の途中なら確かめ直す。run_turn は serve に届かなくなったら failed で終える。診断「孤立した生成中の発言」を追加。
+- 試験: test_chat_resume.py・test_opencode_chat_server.py。経緯・原因は docs/ISSUES.md。画面（frontend）は変更なし（WS が interrupted を返すため生成中の表示は終わる）。
+
+## 2026-12-21 Maya の方向ファイルを設定の ON で取得（修正案）
+- 個別設定のスイッチが未取得だけを理由に押せない問題に対応。Maya 自身の系列・チェックポイント別の目録を使い、停止中の明示 ON で補助ファイルだけを取得する。既存取得済みなら不要。固定 revision・公開ハッシュ・GGUF の検査・既存の安全性検査を通し、失敗時は設定を変更しない。稼働中のモデルは自動停止しない。
+- ファイルの本体・Maya の再 setup は不要。既定 OFF および対応しない系列での動作は維持。取得中の UI 表示と再試行を追加。
+- 試験を追加: test_maya_register.py と maya-ablate.spec.ts。実機・全体試験・Claude のレビューは未実施、取り込み前に必要。
+
+## 2026-12-21 Maya の方向ファイル自動取得: 検証の続き
+- 全体回帰で落ちた既存 test_board_scope_swarm.py は Node.js の探索と子プロセスの実行パスが違うことが原因。検出した実行ファイルを使う修正で 29 件合格（子プロセスの環境隔離は維持、本体の権限制御は変えない）。
+- Maya 1.2.35 のソースの probe を実行し、1214 と 1017 の配布先が区別されること、合成 GGUF の正しいモデル名を受け付け、異なるチェックポイント名を拒否することを確認。公式 1214 repo に 21 kB の補助ファイルが掲載されていることも確認（実際のネットワーク取得・実機は未検証）。
+- 本環境では api.github.com の DNS 解決ができず release-check は 8 件不合格。外部接続の安全性の関門を変えず、リリース保留。
+
+## 2026-12-21 [共通] #1211 Maya 方向ファイルの再取得と検証
+- ファイル欠落時の再取得で既存の強度（0 を含む）を保持。保存先のエラーは設定を変えずに利用者に伝える。キャッシュにも容量上限を適用。画面から未提供の会話設定への案内を削除。
+- Ubuntu の Maya 1.2.35 で 1214 用の公式ファイルを空の一時領域に取得し、再利用と本機の既存ファイルとの一致を確認（21,024 bytes、SHA-256 8fc102e92168faf0f72ec79012fe046d1ee4a31093f529302dc5efb5865f3f05）。本番設定と GPU の稼働状態は変更せず、生成への効果は未検証。
+- Maya・board・ルートの関連試験 162 件と release-check 全 8 項目に合格。画面試験は 320/1280px、明暗とエキスパート切入に拡張。データ移行不要。復旧は設定のバックアップと v0.447 を使用。
+
+## 2026-12-23 [共通] 埋め込みの拡張機能を全画面にできるようにした
+- 自分の上の行を持つ Add-on が合図（`shell` の `own_top_bar`）を送ると、殻の上の行と下端の余白を出さず、画面の端までを渡す。余白（Safe Area の px）は Add-on が 1 度だけ取る。スマホで上の行と時計の余白が二重になっていた（利用者「無駄なエリアが多い」）。
+- 戻り道: Add-on の中から AONEXIS のメニューを開く合図（`menu`）。接続が切れる・読み直す・画面を離れると殻の上の行は自動で戻る。録音中・処理中・権限の承認待ちの行と、本体の承認待ちは全画面でも出る。
+- 合図を送らない Add-on の見え方は変わらない。約束は docs/design-addon-platform-v2.md 7.3。backend・データの変更なし。
+- 試験: addon-fullscreen.spec.ts（390px で Safe Area 59/34px を模擬し、320・1280px と明暗で撮影）。iPhone の実機は未確認。

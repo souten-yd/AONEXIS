@@ -16,7 +16,7 @@ import { CopyText, FileName, ModelStatusSummary, SettingsGroup } from "./formCon
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, nextPort, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, nextPort, type SettingValues } from "./runtimeSettingValues";
 
 export type RadianceKv = "bf16" | "i8" | "fp8";
 export interface RadianceSettings {

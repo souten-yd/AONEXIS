@@ -47,7 +47,7 @@
 | P11 | `news-ingest`（取得・ニュースの取り込み。`news_loop`） | 取得・下ごしらえ・外部への通信 | core・CPU LLM（news-cpu-llm）・（任意）web-extract | **司令塔**（外への取得は 1 か所で）。守る資料は載せない | RSS は P1 に含む＋web-extract 182 MB（実測） | 30 分ごと | 点検 |
 | P12 | `news-analysis`（ニュースの分析） | 分析・横断・Noesis への送り | **embedding と reranker**（どの機械の物でも可）・要約の LLM | 計算は分散可。**入力は公開文献だけ**（守る資料を載せない）。Noesis へ送るのは司令塔 | 本体は P1 内。部品の分は P3・P4・P2 が持つ | 低 | route_map `news`・点検 |
 | P13 | `noesis-sync`（Noesis との同期・hub_jobs） | QNAP が正本の複製・差分 | core・Noesis（QNAP） | 司令塔 | Noesis 647 MB（実測・別プロセス） | 低 | 点検 |
-| P14 | `board-outbox`（掲示板の送り箱・つまずき・スキル台帳） | 開発の記録を Noesis へ | core | **司令塔だけ**（推論 PC は板に参加しない。点検 §3） | 小（P1 内） | 低 | 点検 §3 |
+| P14 | `board-outbox`（掲示板の送り箱・つまずき・スキル台帳） | 開発の記録を Noesis へ | core | **司令塔だけ**が書く。**ペア済みのノードは、決まった種類の書き込み（状態の札 kind=machine）だけ、司令塔が代わりに書く形で参加する**（2026-12-19 改め。ノードは板の鍵を持たない。`models_mgmt/node_board.py`） | 小（P1 内） | 低 | 点検 §3・本書「推論ノードの代理」 |
 | P15 | `knowledge-db`（知識 DB・会話・文書） | 正本のデータ | core・embedding（検索時） | **司令塔だけ**（正本は 1 か所） | DB 71 MB・knowledge 1.3 GB はディスク（点検） | 低 | 点検 |
 | P16 | `workflows`（ワークフロー・Project Lab・scheduler） | 実行の台本・定期処理 | core・使う部品 | 司令塔 | P1 の増分 約 +80 MB（ルーターの import） | 低 | 点検 §2 |
 | P17 | `nexarch`（チーム管理・commander・OpenCode 画面） | AI チームの管理 | core・P10（担い手の箱）・board | 司令塔 | P1 の増分に含む | 低 | 点検 |
@@ -55,8 +55,8 @@
 | P19 | `fan-control`（AMD ファン） | 温度・ファン | sysfs・helper（特権） | **同機**・GPU のある Linux のみ（Mac は無関係） | 小 | 低 | design-amd-smart-fan |
 | P20 | `auto-update`（本体・機能の自動更新） | 版を上げる | core | 機械ごと。**司令塔が管理する機械では司令塔が版を指示し、自走の更新は止める**（3.4） | 小 | 低 | 点検 |
 | P21 | `os-server-mode`（デスクトップ停止・常駐の整理・MALLOC） | OS の RAM を空ける | helper（特権）・Linux | **同機**・推論 PC 向け（Mac は使わない） | 数百 MB を空ける | 0 | design-server-mode |
-| P22 | `node-agent`（ゲーム用 PC 向けの代理） | ゲーム中の中断・llama-swap | なし（標準ライブラリだけ） | SteamOS のゲーム用 PC | 小（実測なし） | 低 | node-agent/README |
-| P23 | `power`（WoL の送信・サスペンド） | 起こす・眠らせる | 同一 LAN の中継（WoL）・helper（サスペンド） | WoL は**司令塔側**・サスペンドは**対象機械側** | 小 | 0 | 点検 §4（サスペンドは未実装） |
+| P22 | `node-agent`（別のリポジトリ ControlDeckNode・ゲーム用 PC 向けの代理） | ゲーム中・配信中（SteamShine）の中断・llama-swap・遠隔の操作（電源・更新・戻し・ログ・診断・モデル）・自己回復（watchdog・ループで lkg へ戻す） | なし（標準ライブラリだけ） | SteamOS のゲーム用 PC（代理を入れた Linux ならどれでも） | 芯 VmRSS 約 25 MB（うち専有 RssAnon 約 12.5 MB・2026-12-19 実測）。操作は必要時起動の別プロセス | 低 | ControlDeckNode の README・CONTRACT.md |
+| P23 | `power`（WoL の送信・サスペンド・電源を切る・再起動） | 起こす・眠らせる | 同一 LAN の中継（WoL）・代理の `/control/power`（利用者の権限の systemctl。helper も sudo も使わない） | WoL は**司令塔側**・電源は**対象機械側の代理**（2026-12-19 実装。使われていないときの自動の眠りは can_suspend・既定は切） | 小 | 0 | 点検 §4（2026-12-19 に代理で実装。実機は未確認装） |
 
 ### 1.3 依存の読み方（機能が使う能力）
 部品を直接選ぶのでなく、機能は「**能力**」を要求する。能力 → 部品:
@@ -141,7 +141,7 @@
 | P45 | `launcher-dist`（ランチャーのアプリ配布。route_map にあり） | あり | D・N（LAN） | 低 | × | 司令塔 |
 
 **機械でない所（置き場）**
-- **QNAP（Noesis の正本）**: `noesis-sync`（P13）の相手。読み書き最小・LLM は機密に触れない。4B 程度の LLM を載せる計画（QnapAssistant）は将来。ControlDeck の部品としては管理せず、**Noesis の登録（ピア）に任せる**。この設計では「機械の一覧」に **QNAP を kind=peer の読み取り専用の行**（状態・版・同期の遅れ）で出すだけに留める。
+- **QNAP（Noesis の正本）**: `noesis-sync`（P13）の相手。読み書き最小・LLM は機密に触れない。4B 程度の LLM を載せる計画（QnapAssistant）は将来。AONEXIS の部品としては管理せず、**Noesis の登録（ピア）に任せる**。この設計では「機械の一覧」に **QNAP を kind=peer の読み取り専用の行**（状態・版・同期の遅れ）で出すだけに留める。
 - **RunPod**: 登録簿に Pod として出る機械（`provider` あり）。部品は llm-runtime（P2）だけ・公開の重みだけ・外部扱い。管理は P43（司令塔）。
 
 ### 1.6 能力の表の拡張
@@ -364,3 +364,53 @@ S7 は独立で、利用者の優先に応じていつでも。
 - ニュースの分析（公開の文献だけ）: **external のノード（RunPod など）も候補に出してよい**。守る資料は今までどおり手元（trust=home_lan）の機械だけ。
 - CLI の箱の遠隔（S7）: **Mac が届いてから**着手。
 - 司令塔が決めた残り（利用者の任せ）: 管理鍵はゲートウェイの鍵と別にし、まず Tailscale＋Bearer（Ed25519 の署名は後の段）。再起動の要る変更は、機械が暇なときに自動で行い、画面に知らせる。役割の名前は 5 つで始め、音声は「LLM サーバ」の部品として持つ（独立が要れば後で分ける）。設定の「推論ノード」を「機械」に統合し、Remote は端末操作に絞る。
+
+
+## 推論ノードの代理（node-agent）の遠隔操作・自己回復・連携（2026-12-19）
+
+根拠: 利用者 2026-12-19「メインサーバーと事前に接続済みの場合は、WOL や、電源操作、terminal からの API サーバアプリの開発や更新などの自動化や、メインサーバーからの操作もできるようにして」「Noesis の掲示板を共有して」「超軽量だが高機能とし、自動起動や、異常時自動リセットや、ループに入ると以前動いていたバージョンに完全復帰して異常状態を上位サーバーへ通知する」「メモリ利用率を低く」「SteamShine と競合しないように」「必要機能以下は最低限の起動」。
+約束（API・鍵・証明書・出来事・診断の形）の正本は ControlDeckNode（souten-yd/ControlDeckNode）の `CONTRACT.md`。代理は移した（ControlDeck に残るのはノードの管理・画面・`./deck.sh node`・route_map）。
+
+### 段の範囲
+| 段 | 中身 | 状態 |
+|---|---|---|
+| 1 | 遠隔の電源（WoL・suspend・poweroff・reboot）・更新（署名つき／開発用）・戻し・ログ・診断・出来事を板と通知へ・自己回復（watchdog・子の起こし直し・ループで lkg へ完全復帰・悪い版の印）・メモリ（必要時起動・遅延 import）・SteamShine との競合の回避・`./deck.sh node` | 作った（実機は未確認） |
+| 2 | モデルの一覧・登録・消去・載せる・外す（作った）。板の仕事を空いているノードが受ける（`node_board.task_candidates` の土台だけ）・LLM の足りない口（埋め込みなどは代理の llama-server が `/v1/embeddings` を持てば中継で通る。役の申告 `?kind=infer` は未） | 一部 |
+| 3 | ランタイム（llama.cpp・llama-swap）の導入と更新・モデルの転送・API サーバー優先の動き方（gamescope）・板の仕事の claim の配線 | 設計だけ（下） |
+
+### AONEXIS と連携するのに要る機能の洗い出し
+| 機能 | AONEXIS 側の仕組み | 要否 | 理由 | 段 |
+|---|---|---|---|---|
+| 健康確認の形を probe に合わせる | nodes.probe（/v1/models・/health・/status） | 要る（済） | 既存の `controldeck-node/1` に `ops` を足しただけ | 1 |
+| 出来事を拾う | node_ops.after_probe（健康確認のたび） | 要る | 代理は司令塔の宛先・鍵を持たない（向きは司令塔→代理だけ）。代理が出られなくても届き、司令塔が止まっていてもディスクに残る | 1 |
+| 通知 | alerts.events の `node_alert` | 要る | ループの戻し・更新の戻し・子の諦め・電源の断りは人の対応が要る | 1 |
+| 掲示板 | board/outbox（kind=machine） | 要る | 利用者の依頼。代理は板の鍵を持たず司令塔が代わりに書く | 1 |
+| 監査 | audit（司令塔）＋代理の audit.jsonl | 要る | 両側に残す（AGENTS.md 絶対のルール 6） | 1 |
+| selftest | diagnostics/selftest の「推論ノード」 | 要る | 異常の記録を読むだけ（代理へ問い合わせない） | 1 |
+| 時刻の同期の確認 | /diag の `clock`（ntp_synced・time） | 要る（軽い） | TLS・出来事の時刻の比べ。診断の処理（必要時）で timedatectl を読むだけ | 1 |
+| 証明書の期限 | /diag の `cert.not_after` | 要る（軽い） | 自己署名 10 年。回し替えは手順（CONTRACT 1 節） | 1（回し替えの自動は後で） |
+| 鍵の回し替え | nodes.update の api_key | 後で | 今は代理で genkey→登録へ。自動の回し替えは鍵を 2 つ受ける期間が要る | 3 |
+| 版の指示に従う（自走の更新を止める） | P20 auto-update | 要る（済） | 代理は自分で更新を取りに行かない。司令塔が送った版だけ入れる | 1 |
+| 埋め込み・reranker の口 | gateway_infer・`/v1/models?kind=infer` | 後で | 代理の llama-server が embeddings を持てば中継で通るが、役の申告が未 | 2 |
+| GPU の貸し出し（broker）との関係 | resources/broker | 要らない | ノードの GPU は broker の外（代理と llama-swap が自分の機械の GPU を持つ。ゲームが最優先） | — |
+| 使用量と負荷の記録の送り | latency_stats・capacity | 一部 | 遅延・空き枠は既存の健康確認で取れる。トークンの使用量の送りは要らない（ゲートウェイが数える） | — |
+| 機能ごとの割り当ての受け取り（プロファイル） | 本書 3.x の宣言的な構成 | 後で | 代理は llm-runtime だけ。モード・ゲーム中の動きの受け取りは段 3 | 3 |
+| 使われていないときの自動の眠り | node_ops.idle_tick（can_suspend） | 要る（既定は切） | P23 | 1 |
+| ランタイムの導入・更新 | — | 後で | 下の設計 | 3 |
+| モデルの転送 | — | 後で | 下の設計 | 3 |
+
+### 必要時起動（芯を最小に）
+- 常に動くのは芯だけ: 受付の口・鍵の照合・健康確認・ゲーム（配信）中の判断・子の見張り・watchdog の ping。1 本の selectors の輪＋見張りの 1 本（接続ごとのスレッドは作らない）。
+- 電源・更新・戻し・ログ・診断・モデルの管理は、要求のたびに `agentops.py` を別のプロセスで起こし、終われば閉じる（同時に 2 本まで）。更新・戻しの入れ替えは systemd-run の一時の unit（代理の外）。
+- import は芯に要る物だけ（http.server・http.client・dataclasses・pathlib・argparse を読まない。ssl・hashlib は要るとき）。
+
+### 自己回復（SteamShine の unit に倣い、違う所は理由つき。ControlDeckNode の README「常駐の作り」）
+- `Type=notify`・`WatchdogSec=60`・`Restart=on-failure`・`StartLimitIntervalSec=600`・`StartLimitBurst=5`・`OnFailure=controldeck-node-recover.service`・`MemoryHigh=64M`・`MemoryMax=128M`。
+- `ExecStartPre=guard.sh pre`: 前の回が異常で止まった（印が残る）回数を版ごとに数え、10 分に 3 回で最後に正常だった版へ設定の控えごと戻し、悪い版の印を付ける。guard.sh は版のフォルダの外にあり壊れた版のコードを読まない。
+- 推論の子は自分の scope（代理の MemoryMax が効かない）。応答なし・落ちた・メモリの枯渇で子だけ起こし直す。
+
+### 段 3 の設計（作っていない）
+**ランタイム（llama.cpp・llama-swap）の導入と更新**: 司令塔が公開の Release を取り（版を固定・SHA-256 を台帳に）、確かめた物を `/control/runtime/install`（代理の口・本文はバイト列・ヘッダに版と sha256）で送る。代理は agentops で sha256 を照らし、`~/controldeck-node/runtimes/<名前>/<版>/` へ展開し、`current` を切り替えて llama-swap を起こし直す。起きなければ前の版へ戻す（代理の版と同じ lkg の考え方。runtimes にも lkg の印）。ノードが直接外から取るのは `CONTROLDECK_ALLOW_FETCH` を入にした機械だけ（install.sh fetch と同じ）。展開・ハッシュは systemd-run の一時の unit（芯のメモリを増やさない）。
+**モデルの転送**: 司令塔（または NAS）が HTTP の Range で読める口を用意し、代理が systemd-run の一時の unit で取りに行く（代理→司令塔の向きが要るので、出られない環境では司令塔から代理へ押す `PUT /control/models/upload`〔中断から続けるための Content-Range〕を代わりに使う）。sha256 を照らしてから models_dir へ置き、登録は models_add。転送中はゲーム・配信で止め、終わってから続ける。
+**板の仕事の claim**: `node_board.task_candidates` で受けてよいノードを選び（守る資料は is_hand だけ・ゲーム中は除く・寝ていて起こせるノードは後ろ）、board/swarm_claim の claim_next・期限・延長をそのまま使って司令塔がノードの代わりに取る（ノードは板の鍵を持たない）。寝ていれば node_wake で起こしてから振る。結果は司令塔が書き戻す。振り分けは node_router の第 1・第 2 候補と同じ順（使えるもの→起こすもの）。PLAN-board-and-skills.md「ノードの仕事の共有」。
+**API サーバー優先の動き方（gamescope を合図まで起こさない）**: 調べた範囲（SteamShine の `steamshine-gamescope-session-guard.sh`）では、利用者の権限で `~/.config/systemd/user/gamescope-session.service.d/` の drop-in により stock の Game Mode の起動を保留できる（/usr は書き換えない）。ただし **SteamShine が同じ drop-in で ExecStart を差し替えており、2 つ目の drop-in は片方を上書きして SteamShine の handoff を壊す**。合図（キーボード・コントローラーの evdev は `input` グループの権限が要るか未確認・BT の接続は bluetoothctl/DBus・Moonlight の接続は SteamShine の serverinfo）を受けて起こす部分も、SteamShine の lease（`stock-session-handoff.lease`）の仕組みに乗るのが安全。よって**代理側では作らない**。作るなら SteamShine の guard に「API サーバー優先」の条件（合図があるまで保留・失敗が続けば通常へ・決まったボタンで通常へ）を足す形で、SteamShine のリポジトリで行う（利用者の判断待ち）。使い心地の目標: 合図からゲームの画面まで 10 秒以内（いまの起動の時間を実機で測って比べる）。逃げ道: 合図が無くても起動の失敗が続けば通常へ・電源ボタンの長押しや決まったボタンの組み合わせで通常へ。

@@ -34,10 +34,8 @@ _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,200}$")
 _PORT_RE = re.compile(r"^\d{2,5}/(http|tcp)$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _SECRET_ENV_RE = re.compile(r"(?i)(control_?deck|gateway|commander|passw|secret|private|api_?key|_key$|token|credential|cookie)")
-_ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が ControlDeck の鍵なら断る
+_ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が AONEXIS の鍵なら断る
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
-_PUBLIC_CLASSES = {"public", "open", "dev"}   # RunPod へ送ってよい区分（公開の資料・開発用）。これ以外は断る
-_PROTECTED_CLASSES = {"confidential", "local_only", "prohibited", "protected", "secret", "standard", "standards", "patent", "patents", "unpublished"}
 
 VLLM_POD_IMAGE = "vllm/vllm-openai:latest"
 VLLM_WORKER_IMAGE = "runpod/worker-v1-vllm:stable-cuda12.1.0"
@@ -88,9 +86,9 @@ def check_env(env: dict | None) -> dict[str, str]:
         if not _ENV_KEY_RE.match(key) or len(value) > 4000:
             raise RunpodError(f"環境変数 {key[:30]} の形が正しくありません")
         if key not in _ENV_ALLOWED and _SECRET_ENV_RE.search(key):
-            raise RunpodError(f"環境変数 {key[:30]} は鍵・秘密に見えるので RunPod へは渡せません（ControlDeck の鍵は外へ出しません）")
+            raise RunpodError(f"環境変数 {key[:30]} は鍵・秘密に見えるので RunPod へは渡せません（AONEXIS の鍵は外へ出しません）")
         if any(secret and secret in value for secret in secrets):
-            raise RunpodError(f"環境変数 {key[:30]} の値に ControlDeck の鍵が含まれています。RunPod へは渡せません")
+            raise RunpodError(f"環境変数 {key[:30]} の値に AONEXIS の鍵が含まれています。RunPod へは渡せません")
         out[key] = value
     return out
 
@@ -98,16 +96,18 @@ def check_env(env: dict | None) -> dict[str, str]:
 def ensure_public_data(data_class: str | None) -> None:
     """RunPod（trust=external）へ送ってよい区分かを確かめる。送ってよい区分を並べる形（許可の一覧）で、
     区分が分からない・空・守る区分は断る（決まり「分からない区分は断る」。お任せでも手動でも、送り先を選ぶ段で弾く）。"""
-    cls = str(data_class or "").strip().lower()
-    if cls in _PROTECTED_CLASSES:
+    from app.knowledge import access_gate
+
+    cls = access_gate.class_of_name(data_class)      # 区分の語の読み方は資料の関所 1 か所
+    if cls == "protected":
         raise RunpodError("守る区分（機密・local_only・規格・未公開の特許など）の資料は RunPod へ送りません。手元の GPU で処理します")
-    if cls not in _PUBLIC_CLASSES:
+    if cls != "public":
         raise RunpodError("資料の区分が分からないので RunPod へは送りません（public など送ってよい区分を data_class で渡してください）。手元の GPU で処理します")
 
 
 def _foreign_guard(item_id: str, force_foreign: bool, label: str) -> None:
     if not runpod.is_created(item_id) and not force_foreign:
-        raise RunpodError(f"その {label} は ControlDeck が作った物ではありません。消すには force_foreign=true の明示と画面の確認が要ります")
+        raise RunpodError(f"その {label} は AONEXIS が作った物ではありません。消すには force_foreign=true の明示と画面の確認が要ります")
 
 
 async def _ensure_spend() -> None:
@@ -274,7 +274,7 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
         if gpu_type_id is None:
             raise RunpodError("推論の Pod には GPU が要ります")
         if any("--api-key" in str(c) for c in (cmd or [])):
-            raise RunpodError("--api-key は ControlDeck が Pod ごとに作ります（渡さないでください）")
+            raise RunpodError("--api-key は AONEXIS が Pod ごとに作ります（渡さないでください）")
         pod_key = runpod.new_pod_key()
         model = model or serve_model
         if f"{runpod.POD_SERVE_PORT}/http" not in port_list:
@@ -838,7 +838,7 @@ async def release(item_id: str) -> dict:
     """お任せで作った物の片付け（Pod は削除・endpoint は削除して推論ノードの登録も外す）。ControlDeck が作った物だけ。"""
     rec = runpod.created_items().get(item_id)
     if rec is None:
-        raise RunpodError("ControlDeck が作った物ではありません（RunPod の物は触りません）")
+        raise RunpodError("AONEXIS が作った物ではありません（RunPod の物は触りません）")
     if rec.get("kind") == "pod":
         out = await delete_pod(item_id)
     elif rec.get("kind") == "endpoint":

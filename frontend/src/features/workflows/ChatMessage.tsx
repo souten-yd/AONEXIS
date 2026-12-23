@@ -1,4 +1,5 @@
 /** AssistantChat の発言まわりの表示部品（吹き出し・思考・作業の並び・統計など）。 */
+import { Loader } from "../../components/Loader";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -14,7 +15,8 @@ import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
 import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
-import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
+import { OpenCodeActivity, CODE_STEPS_CARD, subagentRole, ToolRow } from "./OpenCodeActivity";
+import { WorkRoleChip } from "./workKinds";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
 import { ResearchProgressCard, ResearchSummaryLine, isDeepPhase } from "./ResearchProgressCard";
@@ -32,6 +34,7 @@ const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
 
 /** トークン数の短縮表記（3214 → 3.2K）。 */
 function fmtTok(n: number): string {
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(3)}M`;
   if (n < 1000) return String(n);
   if (n < 10000) return `${(n / 1000).toFixed(1)}K`;
   return `${Math.round(n / 1000)}K`;
@@ -105,6 +108,10 @@ export function GenStatsBadge({ stats, busy }: {
           <span className="h-[6px] w-16 shrink-0 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-600 max-[420px]:w-10">
             <span className={`block h-full rounded-full transition-[width] duration-500 ${bar}`} style={{ width: `${pct}%` }} />
           </span>
+        </span>
+      ) : used !== null || stats.contextMax ? (
+        <span data-testid="gen-context" className="ml-auto shrink-0 pl-2 text-[11px]" title="コンテキスト使用量 / 上限（? は未取得）">
+          {used === null ? "?" : fmtTok(used)}/{stats.contextMax ? fmtTok(stats.contextMax) : "?"}
         </span>
       ) : stats.genTokens > 0 ? (
         <span data-testid="gen-context" className="ml-auto shrink-0 pl-2 text-[11px]">
@@ -212,9 +219,11 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
   const blocks: ReactNode[] = [];
   let steps: ReactNode[] = [];
   let stepsFrom = 0;   // カードの鍵は最初の項目の位置（本文が続いても作り直さず、開いた行を保つ）
-  const addStep = (i: number, step: ReactNode) => {
+  let stepRoles: string[] = [];   // steps と同じ並び。子エージェントの行だけ役の名前（畳んだ段の見出しに札で出す）
+  const addStep = (i: number, step: ReactNode, role = "") => {
     if (!steps.length) stepsFrom = i;
     steps.push(step);
+    stepRoles.push(role);
   };
   // 長い道具の羅列は FOLD_STEPS 件ごとの段に畳む（開いているのは、いま動いている最後の段だけ）。
   // 2026-11-23 利用者の通し: 道具の呼び出しが長く、いま何をしているか一目で分からない
@@ -224,14 +233,20 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
     } else {
       for (let at = 0; at < steps.length; at += FOLD_STEPS) {
         const chunk = steps.slice(at, at + FOLD_STEPS);
+        const roles = [...new Set(stepRoles.slice(at, at + FOLD_STEPS).filter(Boolean))];
         const last = at + FOLD_STEPS >= steps.length;
         if (last && live) {
           blocks.push(<div key={`steps-${stepsFrom}-${at}`} data-code-steps className={CODE_STEPS_CARD}>{chunk}</div>);
         } else {
           blocks.push(
             <details key={`steps-${stepsFrom}-${at}`} data-code-steps-folded className={CODE_STEPS_CARD}>
-              <summary className="flex min-h-11 cursor-pointer items-center px-3 text-xs text-zinc-600 dark:text-zinc-300">
-                作業 {at + 1}〜{at + chunk.length} 件目（{chunk.length} 件・タップで開く）
+              <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+                <span>作業 {at + 1}〜{at + chunk.length} 件目（{chunk.length} 件・タップで開く）</span>
+                {roles.length > 0 && (
+                  <span data-code-steps-roles className="flex min-w-0 flex-wrap items-center gap-1">
+                    {roles.map((role) => <WorkRoleChip key={role} role={role} />)}
+                  </span>
+                )}
               </summary>
               <div className="divide-y divide-zinc-100 dark:divide-zinc-800">{chunk}</div>
             </details>,
@@ -240,12 +255,13 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
       }
     }
     steps = [];
+    stepRoles = [];
   };
   let diagramsLeft = replyDiagramBudget(msg);
   segments.forEach((seg, i) => {
     if (seg.k === "u") {
       const tool = tools.get(seg.id);
-      if (tool) addStep(i, <ToolRow key={tool.id} tool={tool} />);
+      if (tool) addStep(i, <ToolRow key={tool.id} tool={tool} />, subagentRole(tool));
       return;
     }
     if (seg.k === "n") {
@@ -448,6 +464,24 @@ export function MessageBubble({
           </p>
         )}
         {msg.autoConfidential && <AutoLockNotice reason={msg.autoConfidential} />}
+        {msg.autoResume?.state === "resumed" && (
+          <p data-auto-resume="resumed" role="status" className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            🔄 {msg.autoResume.manual ? "確認のうえ" : "更新のため中断 → 自動で"}再開しました
+            {msg.autoResume.how === "rerun" ? "（依頼をもう一度実行）" : "（続きから）"}
+          </p>
+        )}
+        {!msg.streaming && msg.messageId && !msg.resumed && unsettled && msg.autoResume
+          && (msg.autoResume.state === "needs_confirm" || msg.autoResume.state === "gave_up") && (
+          <div data-auto-resume={msg.autoResume.state} role="status"
+            className="min-w-0 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+            <p className="font-medium">止まりました。再開しますか</p>
+            {msg.autoResume.reason && <p className="mt-0.5 break-words">{msg.autoResume.reason}</p>}
+            <button type="button" disabled={actionsDisabled} onClick={() => onAction("resume")}
+              className="mt-1.5 min-h-11 rounded-lg border border-amber-400 bg-white px-3 text-sm font-medium hover:bg-amber-100 disabled:opacity-50 dark:border-amber-600 dark:bg-zinc-900 dark:hover:bg-amber-950">
+              再開する
+            </button>
+          </div>
+        )}
         {msg.confidentialAnswer && <OfflineAnswerNotice />}
         {msg.agent === "plan" && (
           <p data-plan-answer className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold leading-5 text-sky-800 dark:border-sky-700 dark:bg-sky-950/50 dark:text-sky-200">
@@ -489,13 +523,16 @@ export function MessageBubble({
                 <span>発見 {msg.research.sources_discovered} 件</span>
                 <span>採用 {msg.research.sources_selected} 件</span>
                 {msg.research.repositories_inspected > 0 && <span>GitHub {msg.research.repositories_inspected} repo</span>}
-                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.coverage_score}%</span>}
+                {msg.research.coverage?.coverage_score !== undefined && <span>coverage {msg.research.coverage.failed ? "評価できず" : `${msg.research.coverage.coverage_score}%`}</span>}
                 {msg.research.citation_metrics?.citation_coverage !== undefined && <span>引用段落 {Math.round(msg.research.citation_metrics.citation_coverage * 100)}%</span>}
                 {msg.research.citation_metrics?.section_count !== undefined && <span>完結章 {msg.research.citation_metrics.completed_sections}/{msg.research.citation_metrics.section_count}</span>}
                 {msg.research.context_profile?.requested_tokens && (
                   <span>CTX {Math.round(msg.research.context_profile.requested_tokens / 1024)}K {msg.research.context_profile.applied ? "適用" : "未適用"}</span>
                 )}
               </div>
+            )}
+            {(msg.research?.citation_metrics?.missing_sections?.length ?? 0) > 0 && (
+              <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">書けなかった章: {msg.research!.citation_metrics!.missing_sections!.map((m) => `${m.title}（${m.reason}）`).join("、")}</p>
             )}
             {(msg.research?.citation_metrics?.possibly_truncated_sections?.length ?? 0) > 0 && (
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">未完結の可能性: {msg.research!.citation_metrics!.possibly_truncated_sections!.join("、")}</p>
@@ -521,10 +558,9 @@ export function MessageBubble({
         {showResearchProgress && <ResearchProgressCard events={msg.progress} status={msg.persistStatus} streaming={msg.streaming} onRerun={onResearchRerun} />}
         {shape && <ShapeStrip shape={shape} onRerun={onResearchRerun} />}
         {!showResearchProgress && msg.streaming && !msg.content && !msg.thinking && !msg.build && (
-          <p role="status" aria-label="回答を待っています" className="flex min-h-7 items-center gap-1">
-            {msg.placeholder ? <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span> : [0, 1, 2].map((dot) => (
-              <span key={dot} className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" style={{ animationDelay: `${dot * 180}ms` }} />
-            ))}
+          <p role="status" aria-label="回答を待っています" className="flex min-h-8 items-center gap-2.5">
+            <Loader size={28} tone="violet" motion="breathe" />
+            {msg.placeholder && <span className="text-sm text-zinc-500 dark:text-zinc-400">{msg.placeholder}</span>}
           </p>
         )}
         <CitationScope sources={replySources} listId={msg.messageId ?? "live"}>
@@ -538,11 +574,11 @@ export function MessageBubble({
                     : <ConceptGraph key={i} graph={shape!.graph!} />
               ))}
             </Suspense>
-            {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
+            {msg.streaming && <Loader size={18} tone="violet" motion="turn" className="ml-1 inline-block align-middle" />}
           </div>
         )}
         {/* 本文を作業の間に出した後も、続いていることが分かるように（道具の後で長く考えている間など） */}
-        {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block h-3.5 w-1.5 animate-pulse bg-accent-500" />}
+        {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block"><Loader size={18} tone="violet" motion="turn" /></span>}
 
         {!msg.streaming && msg.messageId && msg.answeredBy === "code" && !unsettled && (
           <CodeDoneCard content={msg.content} todos={msg.todos} changeCount={msg.changes?.length ?? 0} />

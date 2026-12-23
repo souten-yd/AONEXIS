@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { useIsMac } from "../../api/hooks";
 import { useToasts } from "../../stores";
 import { Drawer } from "../../components/ui";
 import { FilePicker } from "../../components/FilePicker";
@@ -52,6 +53,7 @@ export function AddAppSheet({ onClose, editApp }: { onClose: () => void; editApp
   const [pythonPath, setPythonPath] = useState(editApp?.python_path ?? "");
   const [scriptPath, setScriptPath] = useState(editApp?.script_path ?? "");
   const [execPath, setExecPath] = useState(editApp?.executable_path ?? "");
+  const mac = useIsMac();
   const [unitName, setUnitName] = useState(editApp?.systemd_unit_name ?? "");
   const [systemdScope, setSystemdScope] = useState<"user" | "system">(editApp?.systemd_scope ?? "user");
   const [systemServiceId, setSystemServiceId] = useState(editApp?.system_service_id ?? "");
@@ -254,7 +256,7 @@ export function AddAppSheet({ onClose, editApp }: { onClose: () => void; editApp
           </Field>
           <Field label="種類">
             <div className="grid grid-cols-1 gap-2">
-              {(Object.keys(TYPE_LABELS) as AppType[]).map((t) => (
+              {(Object.keys(TYPE_LABELS) as AppType[]).filter((t) => !(mac && t === "systemd_service")).map((t) => (
                 <label
                   key={t}
                   className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm ${
@@ -451,7 +453,7 @@ export function AddAppSheet({ onClose, editApp }: { onClose: () => void; editApp
               {healthType === "file" && <Field label="確認ファイル" hint="設定の許可ルート内だけを確認できます">
                 <PathInput value={healthPath} onChange={setHealthPath} placeholder="/path/to/ready" mode="file" title="確認ファイルを選択" />
               </Field>}
-              {healthType === "command" && <Field label="許可コマンド" hint="サーバー設定で固定されたargvだけをsystemd user unitで実行します">
+              {healthType === "command" && <Field label="許可コマンド" hint={mac ? "サーバーの設定で決めた命令だけを、書き込みを禁じて実行します" : "サーバー設定で固定されたargvだけをsystemd user unitで実行します"}>
                 <select aria-label="許可コマンド" value={healthCommandId} onChange={(event) => setHealthCommandId(event.target.value)} className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900">
                   <option value="">選択してください</option>
                   {healthCommands.map((command) => <option key={command.id} value={command.id}>{command.label}</option>)}
@@ -520,7 +522,7 @@ export function AddAppSheet({ onClose, editApp }: { onClose: () => void; editApp
                 </Field>
               )}
               {healthType === "command" && (
-                <Field label="許可コマンド" hint="サーバー設定で固定されたargvだけをsystemd user unitで実行します">
+                <Field label="許可コマンド" hint={mac ? "サーバーの設定で決めた命令だけを、書き込みを禁じて実行します" : "サーバー設定で固定されたargvだけをsystemd user unitで実行します"}>
                   <select aria-label="許可コマンド" value={healthCommandId} onChange={(event) => setHealthCommandId(event.target.value)} className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900">
                     <option value="">選択してください</option>
                     {healthCommands.map((command) => <option key={command.id} value={command.id}>{command.label}</option>)}

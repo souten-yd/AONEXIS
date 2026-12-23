@@ -24,6 +24,7 @@ from app.board import tools as board_tools
 from app.knowledge import noesis_tools, patent_tools
 from app.knowledge import research as research_store
 from app.models import User
+from app.platforms import host
 from app.project_lab import cast_tools
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -68,6 +69,7 @@ CONTRACT_TOOL = "control_deck.tool_contract"
 REPORT_TOOL = "control_deck.report"
 # ControlDeck の Deep Research を OpenCode から呼ぶ道具。既定はローカル（コード・RAG）だけ。
 RESEARCH_TOOL = "control_deck.research"
+UI_CHECK_TOOL = "control_deck.ui_check"
 
 
 def _research_tool() -> dict[str, Any] | None:
@@ -81,8 +83,8 @@ def _research_tool() -> dict[str, Any] | None:
     return {
         "name": RESEARCH_TOOL,
         "description": (
-            "根拠付きの精密調査（ControlDeck の Deep Research）。計画→検索→再評価→反証→引用検証を繰り返し、"
-            f"出典付きのレポートを返す。{reach}。数分かかる。結果は ControlDeck の画面にも残る。"
+            "根拠付きの精密調査（AONEXIS の Deep Research）。計画→検索→再評価→反証→引用検証を繰り返し、"
+            f"出典付きのレポートを返す。{reach}。数分かかる。結果は AONEXIS の画面にも残る。"
         ),
         "inputSchema": execution.model_facing_schema(RESEARCH_SCHEMA),
     }
@@ -124,8 +126,9 @@ def ops_tool_allowed(level: str, name: str) -> bool:
 
 
 # AI アシスタントの会話と Nexarch の AI チームの間の口（T3c・CT1 2026-11-29）。
-# 依頼書の下書きを作る（走らせない。利用者が会話の画面で確かめて始める）・状態・結果と差分・伝言/回答/追加の依頼。
-# 取り込み（元のブランチへ入れる）は道具にしない（チームの画面の利用者の操作だけ）。
+# 依頼書の下書きを作る（走らせない。利用者が会話の画面で確かめて始める）・状態・結果と差分・伝言/回答/追加の依頼・
+# 止める/続ける・仕事ごとの操作・取り込みと閉じる（confirmed_by_user の 2 段）・チームの設定と役割（同じ 2 段）。
+# Nexarch の画面と同じ関数を呼ぶので、どちらで操作しても同じ状態（正本は data/ai-commander/teams.json）。
 NEXARCH_REQUEST_TOOL = "control_deck.nexarch_team_request"
 NEXARCH_STATUS_TOOL = "control_deck.nexarch_team_status"
 NEXARCH_RESULT_TOOL = "control_deck.nexarch_team_result"
@@ -137,14 +140,24 @@ NEXARCH_CONTROL_TOOL = "control_deck.nexarch_team_control"
 # アクセスでき、管理できるように」。処理は既存の関数（leader_mcp・team_roles・team_leader）を呼ぶだけ。
 NEXARCH_TASK_TOOL = "control_deck.nexarch_team_task"
 NEXARCH_FINISH_TOOL = "control_deck.nexarch_team_finish"
-# 走っているチームの役割を変える（司令塔だけ。2026-12-05 利用者「チームの役割は柔軟に変えて下さい」）
+# 役割の担い手の変更（司令塔の鍵は確認なし。会話の鍵は利用者の確認つき。2026-12-20 利用者「ネクサークは AI アシスタントで
+# 全ての制御ができるか」で司令塔だけをやめた。守りの検査 local_only・箱の外・OpenCode をリーダーにしない、は同じ関数で効く）
 NEXARCH_ROLES_TOOL = "control_deck.nexarch_team_roles"
+# チームの設定（自走度・並列と上限・通知・local_only・data_class など）・リーダーのモデル・メンバー。画面の
+# PUT /teams/{id}・/leader・/members・/notify と同じ関数（teams.update_team・set_leader・set_members）。2026-12-20
+NEXARCH_SETTINGS_TOOL = "control_deck.nexarch_team_settings"
 NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL,
-                 NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
-# 司令塔の鍵が使える Nexarch の道具（会話の道具＋司令塔だけの道具）
-NEXARCH_ORCHESTRATOR_TOOLS = (*NEXARCH_TOOLS, NEXARCH_ROLES_TOOL)
+                 NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL,
+                 NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL)
+# 司令塔の鍵が使える Nexarch の道具（会話の道具と同じ。司令塔は確認なし・作業場所を自分で渡せる）
+NEXARCH_ORCHESTRATOR_TOOLS = NEXARCH_TOOLS
 # 監査に残す（状態を変える）道具
-NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, NEXARCH_ROLES_TOOL)
+NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL,
+                          NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL)
+# 設定の道具が受ける項目（画面の _TeamUpdate から、fallback・runpod（費用が動く）を除いたもの）
+SETTINGS_KEYS = ("name", "brief", "reset_before_dispatch", "on_limit", "max_parallel", "local_parallel", "auto_run",
+                 "git_init", "web_research", "notify", "local_only", "auto_resume", "data_class", "autonomy",
+                 "opencode_egress", "swarm", "swarm_max", "swarm_day_tokens", "swarm_task_tokens", "reset")
 _TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
 
 # スウォーム（チームの設定 swarm が入のときだけ、チームの担い手の token にだけ出す。docs/PLAN-nexarch-team.md「スウォーム」）
@@ -272,7 +285,7 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
              "confirmed_by_user": {"type": "boolean"}, "summary": text(4000, "close のまとめ"),
              "landed_outside": {"type": "boolean"}}}},
     ]
-    if orchestrator:    # 司令塔だけ: 依頼の役割の上書きと、走っているチームの役割の変更
+    if orchestrator:    # 司令塔だけ: 依頼の役割の上書き・資料・local_only（役割の変更と設定の道具は全員）
         _ep = {"type": "object", "description": "担い手 {cli, account, model, effort}（kind は headless）"}
         tools[0]["inputSchema"]["properties"]["roles"] = {
             "type": "array", "maxItems": 8, "description": (
@@ -289,17 +302,43 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
                 "守る資料（規格・非公開の特許）は local_only=true のチームにだけ渡せる")}
         tools[0]["inputSchema"]["properties"]["local_only"] = {
             "type": "boolean", "description": "ローカル LLM だけのチームにする（守る資料を inputs に渡すとき）"}
-        tools.append({"name": NEXARCH_ROLES_TOOL, "description": (
-            "走っているチームの役割の担い手を変える（changes は 1〜6 件）。op=set_primary（role のプライマリを endpoint に入れ替え）・"
-            "add_secondary（セカンダリへ足す）・add_role（書ける役を新設）。explore・review を書ける役にする変更はできない。"
-            "利用者が頼んだときだけ使う。変更は監査に残る。"),
-            "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "changes"], "properties": {
-                "team_id": _TEAM_ID, "changes": {"type": "array", "minItems": 1, "maxItems": 6, "items": {
-                    "type": "object", "required": ["op", "role"], "properties": {
-                        "op": {"type": "string", "enum": ["set_primary", "add_secondary", "add_role"]},
-                        "role": {"type": "string", "maxLength": 20}, "endpoint": _ep, "primary": _ep,
-                        "secondary": {"type": "array", "maxItems": 3, "items": _ep},
-                        "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": text(200, "役の説明")}}}}}})
+    _ep = {"type": "object", "description": "担い手 {cli, account, model, effort}（kind は headless）"}
+    tools.append({"name": NEXARCH_ROLES_TOOL, "description": (
+        "走っているチームの役割の担い手を変える（changes は 1〜6 件）。op=set_primary（role のプライマリを endpoint に入れ替え）・"
+        "add_secondary（セカンダリへ足す）・add_role（書ける役を新設）。explore・review を書ける役にする変更はできない。"
+        "利用者が頼んだときだけ使う。まず confirmed_by_user なしで呼ぶと何も変えず、変わる内容だけ返すので、利用者へ見せて"
+        "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。変更は監査に残る。"),
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "changes"], "properties": {
+            "team_id": _TEAM_ID, "confirmed_by_user": {"type": "boolean"},
+            "changes": {"type": "array", "minItems": 1, "maxItems": 6, "items": {
+                "type": "object", "required": ["op", "role"], "properties": {
+                    "op": {"type": "string", "enum": ["set_primary", "add_secondary", "add_role"]},
+                    "role": {"type": "string", "maxLength": 20}, "endpoint": _ep, "primary": _ep,
+                    "secondary": {"type": "array", "maxItems": 3, "items": _ep},
+                    "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": text(200, "役の説明")}}}}}})
+    tools.append({"name": NEXARCH_SETTINGS_TOOL, "description": (
+        "チームの設定を変える。settings: 自走度 autonomy（high=聞かずに進める・ask=聞く）・並列 max_parallel・local_parallel・"
+        "上限で止まったときの on_limit（wait・handoff）・通知 notify・auto_run・auto_resume・git_init・web_research・"
+        "local_only（ローカル LLM だけ）・data_class・opencode_egress・swarm と上限・前提 brief・name・reset（既定へ戻す項目の名前）。"
+        "leader: チームリーダーのモデル（{cli, account, model, effort}。null で既定へ。OpenCode はリーダーにできない）。"
+        "members: メンバー一式。守りの検査（local_only・守る資料・RunPod・箱の外）は画面と同じ関数が行い、断られた理由をそのまま返す。"
+        "まず confirmed_by_user なしで呼ぶと何も変えず、変わる内容（今の値→新しい値）だけ返すので、利用者へ見せて、"
+        "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。利用者が頼んだ変更だけ行う。"),
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id"], "properties": {
+            "team_id": _TEAM_ID, "confirmed_by_user": {"type": "boolean"},
+            "settings": {"type": "object", "additionalProperties": False, "properties": {
+                **{k: {"type": "boolean"} for k in ("reset_before_dispatch", "auto_run", "git_init", "web_research", "notify",
+                                                   "local_only", "auto_resume", "swarm")},
+                "name": {"type": "string", "maxLength": 200}, "brief": {"type": "string", "maxLength": 20000},
+                "on_limit": {"type": "string", "enum": ["wait", "handoff"]},
+                "autonomy": {"type": "string", "enum": ["high", "ask"]},
+                "opencode_egress": {"type": "string", "enum": ["default", "on", "off"]},
+                "data_class": {"type": "string", "maxLength": 10},
+                "max_parallel": {"type": "integer"}, "local_parallel": {"type": "integer"}, "swarm_max": {"type": "integer"},
+                "swarm_day_tokens": {"type": "integer"}, "swarm_task_tokens": {"type": "integer"},
+                "reset": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}}}},
+            "leader": {"type": ["object", "null"], "description": "チームリーダー {cli, account, model, effort}。null で既定へ戻す"},
+            "members": {"type": "array", "maxItems": 50, "items": {"type": "object"}, "description": "メンバー一式（丸ごと置き換え）"}}}})
     return tools
 
 
@@ -447,13 +486,12 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
         return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
-    if name == NEXARCH_ROLES_TOOL:
-        if not is_orchestrator(claims) or set(arguments) != {"team_id", "changes"}:
-            raise HTTPException(status_code=404 if not is_orchestrator(claims) else 422, detail="team_id と changes だけを渡してください")
-        try:
-            return team_roles.change_roles(team["id"], arguments["changes"], by="司令塔", restrict_to_known=False)
-        except teams.TeamError as exc:
-            raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL):
+        if worker_scope(claims):    # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
+            raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
+        if name == NEXARCH_SETTINGS_TOOL:
+            return _nexarch_settings(team, arguments, trusted=is_orchestrator(claims))
+        return _nexarch_roles(team, arguments, trusted=is_orchestrator(claims))
     if name == NEXARCH_CONTROL_TOOL:
         if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
             raise HTTPException(status_code=422, detail="action は stop か resume です")
@@ -485,7 +523,7 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
                 raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
         summary = team_view.summary_of(team)
         return {k: summary[k] for k in ("id", "name", "leader_status", "summary", "landed", "base_branch",
-                                        "team_branch", "files", "added", "removed")}
+                                        "team_branch", "files", "files_error", "added", "removed")}
     if not set(arguments) <= {"team_id", "kind", "text", "question_id"} or arguments.get("kind") not in ("note", "answer", "request"):
         raise HTTPException(status_code=422, detail="kind は note・answer・request のどれかです")
     kind, message = arguments["kind"], str(arguments.get("text") or "")
@@ -514,10 +552,77 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
 
 
+def _nexarch_roles(team: dict, arguments: dict[str, Any], *, trusted: bool) -> dict:
+    """役割の担い手の変更（team_roles.change_roles）。司令塔の鍵は確認なし。会話の鍵は confirmed_by_user の 2 段
+    （無ければ何も変えず、変わる内容だけ返す）。守りの検査（local_only・読むだけの役を書ける役にしない）は同じ関数が行う。"""
+    import copy
+
+    from app.commander import team_roles, teams
+
+    if not set(arguments) <= {"team_id", "changes", "confirmed_by_user"} or "changes" not in arguments:
+        raise HTTPException(status_code=422, detail="team_id と changes（と confirmed_by_user）だけを渡してください")
+    try:
+        if not trusted and arguments.get("confirmed_by_user") is not True:
+            notes = team_roles.apply_role_changes(copy.deepcopy(team), arguments["changes"], restrict_to_known=False)
+            return {"needs_confirmation": True, "changes": notes,
+                    "note": "まだ変えていません。利用者へ内容を見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
+        return team_roles.change_roles(team["id"], arguments["changes"], by="司令塔" if trusted else "AI アシスタント",
+                                       restrict_to_known=False)
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+
+
+def _nexarch_settings(team: dict, arguments: dict[str, Any], *, trusted: bool) -> dict:
+    """チームの設定・リーダー・メンバー（画面の PUT /teams/{id}・/leader・/members と同じ teams.update_team・set_leader・
+    set_members）。会話の鍵は confirmed_by_user の 2 段（無ければ検証だけして、今の値→新しい値を返す）。"""
+    import copy
+
+    from app.commander import team_roles, teams
+
+    allowed = {"team_id", "settings", "leader", "members", "confirmed_by_user"}
+    if not set(arguments) <= allowed or not {"settings", "leader", "members"} & set(arguments):
+        raise HTTPException(status_code=422, detail="settings・leader・members のどれかを渡してください")
+    settings = arguments.get("settings")
+    if "settings" in arguments and (not isinstance(settings, dict) or not settings or not set(settings) <= set(SETTINGS_KEYS)):
+        raise HTTPException(status_code=422, detail="settings は項目名と値の組です（使える項目: " + "・".join(SETTINGS_KEYS) + "）")
+    if "members" in arguments and not isinstance(arguments["members"], list):
+        raise HTTPException(status_code=422, detail="members はリストです")
+    changes: list[dict] = []
+    try:
+        if settings:
+            trial = copy.deepcopy(team)
+            teams.apply_fields(trial, settings)         # 検証だけ（保存しない）。断る理由は画面と同じ
+            if settings.get("reset") is not None and not (isinstance(settings["reset"], list)
+                                                          and all(isinstance(k, str) for k in settings["reset"])):
+                raise teams.TeamError("既定へ戻す項目は名前のリストで指定してください")
+            changes += [{"field": k, "from": team.get(k), "to": v} for k, v in settings.items() if k != "reset"]
+            if settings.get("reset"):
+                changes.append({"field": "reset（既定へ戻す）", "from": None, "to": settings["reset"]})
+        if "leader" in arguments:
+            team_roles.clean_leader_or_none(arguments["leader"], "チームリーダー")    # OpenCode はリーダーにできない
+            changes.append({"field": "leader", "from": team.get("leader"), "to": arguments["leader"]})
+        if "members" in arguments:
+            changes.append({"field": "members", "from": len(team.get("members") or []), "to": len(arguments["members"])})
+        loosen = [c["field"] for c in changes if c["field"] == "local_only" and c["to"] is False and team.get("local_only")]
+        if not trusted and arguments.get("confirmed_by_user") is not True:
+            return {"needs_confirmation": True, "changes": changes,
+                    **({"warning": "ローカル LLM だけの守りを外す変更です。利用者の意図をはっきり確かめる"} if loosen else {}),
+                    "note": "まだ変えていません。利用者へ内容を見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
+        if settings:
+            teams.update_team(team["id"], settings)
+        if "leader" in arguments:
+            teams.set_leader(team["id"], arguments["leader"])
+        if "members" in arguments:
+            teams.set_members(team["id"], arguments["members"])
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+    return {"ok": True, "changed": [c["field"] for c in changes], "note": "変えました（Nexarch の画面にも同じ値が出ます）"}
+
+
 def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
     """仕事ごとの操作。画面・チームリーダーと同じ既存の処理を呼ぶ（redo=leader_mcp._redo・drop=tool_drop_task・
     fix_checks=tool_fix_checks・reassign=team_roles.choose_handoff・stop=team_runner.stop_run）。状態の判断も既存の側が持つ。"""
-    from app.commander import leader_mcp, models as model_list, team_dispatch, team_roles, team_runner, teams
+    from app.commander import leader_mcp, models as model_list, team_actions, team_roles, team_runner, teams
 
     allowed = {"team_id", "action", "task_id", "note", "reason", "checks", "choice_id"}
     action = arguments.get("action")
@@ -534,7 +639,7 @@ def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
             raise HTTPException(status_code=422, detail="task_id（nexarch_team_status の tasks[].id）を渡してください")
         task = leader_mcp._find(team, task_id)  # noqa: SLF001 - チームリーダーの仕事だけ
         if action == "drop":
-            return leader_mcp.tool_drop_task(team_id, {"run_ids": [task_id], "reason": arguments.get("reason") or ""}) \
+            return team_actions.drop_task(team_id, task_id, arguments.get("reason") or "") \
                 | {"note": "取り下げました（画面の警告と段の数から外れます）"}
         if action == "fix_checks":
             return leader_mcp.tool_fix_checks(team_id, {"run_id": task_id, "checks": arguments.get("checks")})
@@ -543,14 +648,7 @@ def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
                 raise HTTPException(status_code=409, detail="実行中ではありません")
             return {"ok": True, "note": "走っている実行を止めました"}
         if action == "redo":
-            note = str(arguments.get("note") or "").strip()
-            if not note:
-                raise HTTPException(status_code=422, detail="note（指摘・指示）を渡してください")
-            if task.get("status") in ("done", "dropped"):
-                raise HTTPException(status_code=409, detail=f"#{task_id} はやり直せません（状態: {task.get('status')}）")
-            out = leader_mcp._redo(team_id, task_id, note)  # noqa: SLF001
-            team_dispatch.kick(team_id)
-            return out
+            return team_actions.redo_task(team_id, task_id, arguments.get("note") or "")
         # reassign
         choice = next((c for c in model_list.role_choices()["choices"] if c["id"] == arguments.get("choice_id")), None)
         if choice is None:
@@ -582,7 +680,7 @@ def _nexarch_finish(team: dict, arguments: dict[str, Any]) -> dict:
             summary = team_view.summary_of(team)
             can = bool((team.get("result") or {}).get("can_land")) and not (team.get("result") or {}).get("landed")
             return {"needs_confirmation": True, "action": "land", "can_land": can, "base_branch": summary.get("base_branch"),
-                    "team_branch": summary.get("team_branch"), "files": len(summary.get("files") or []),
+                    "team_branch": summary.get("team_branch"), "files": len(summary.get("files") or []), "files_error": summary.get("files_error") or "",
                     "added": summary.get("added"), "removed": summary.get("removed"),
                     "note": "取り込むとチームのブランチが元のブランチへ入ります。利用者へ内容を見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
         return {"needs_confirmation": True, "action": "close", "open_tasks": [{"id": t["id"], "status": t["status"]} for t in open_tasks][:30],
@@ -804,7 +902,7 @@ _STR = {"type": "string", "maxLength": 200}
 
 def _runpod_tool_definitions() -> list[dict[str, Any]]:
     def tool(name: str, text: str, props: dict, required: list[str] | None = None) -> dict[str, Any]:
-        return {"name": name, "description": text + " 費用は 1 日の上限・同時の数・見込み額で ControlDeck が守る（超えると断られる）。",
+        return {"name": name, "description": text + " 費用は 1 日の上限・同時の数・見込み額で AONEXIS が守る（超えると断られる）。",
                 "inputSchema": {"type": "object", "additionalProperties": False, "required": required or [], "properties": props}}
 
     return [
@@ -815,11 +913,11 @@ def _runpod_tool_definitions() -> list[dict[str, Any]]:
               "cpu_id": _STR, "disk_gb": {"type": "integer", "minimum": 10, "maximum": 2000},
               "expected_hours": {"type": "number", "minimum": 0.05, "maximum": 72}, "dry_run": {"type": "boolean"},
               "ports": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-              "serve_model": {"type": "string", "maxLength": 200, "description": "vLLM の推論 Pod にする（Hugging Face の 組織/名前）。鍵は ControlDeck が作り、推論ノードへ自動登録"}},
+              "serve_model": {"type": "string", "maxLength": 200, "description": "vLLM の推論 Pod にする（Hugging Face の 組織/名前）。鍵は AONEXIS が作り、推論ノードへ自動登録"}},
              ["name", "image"]),
         tool(RUNPOD_POD_ACTION_TOOL, "RunPod の Pod を止める・起動する。", {"pod_id": _STR, "action": {"type": "string", "enum": ["start", "stop"]}},
              ["pod_id", "action"]),
-        tool(RUNPOD_DELETE_TOOL, "ControlDeck が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
+        tool(RUNPOD_DELETE_TOOL, "AONEXIS が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
              {"kind": {"type": "string", "enum": ["pod", "endpoint"]}, "id": _STR}, ["kind", "id"]),
         tool(RUNPOD_CREATE_ENDPOINT_TOOL, "RunPod の Serverless endpoint を vLLM の既製イメージとモデル名（Hugging Face）で作る。worker の最小は常に 0。推論ノードへ自動登録。",
              {"name": _STR, "model": _STR, "gpu_id": _STR, "workers_max": {"type": "integer", "minimum": 1, "maximum": 3},
@@ -1049,10 +1147,10 @@ def _diagnostics_tool() -> dict[str, Any]:
     return {
         "name": DIAGNOSTICS_TOOL,
         "description": (
-            "ControlDeck 自身の診断レポート（Markdown、秘密は伏せ済み）を返す。自己診断の結果、本体の再起動と"
+            "AONEXIS 自身の診断レポート（Markdown、秘密は伏せ済み）を返す。自己診断の結果、本体の再起動と"
             "その理由、OOM で強制終了されたプロセス、管理下の常駐の異常終了、event loop の詰まり（塞いだ関数の"
             "stack つき）、遅い API、警告・エラーのまとめ（traceback つき）、メモリ、失敗したジョブ。"
-            "ControlDeck の不具合や遅さ・落ちる原因を調べるときに最初に呼ぶ。"
+            "AONEXIS の不具合や遅さ・落ちる原因を調べるときに最初に呼ぶ。"
         ),
         "inputSchema": {
             "type": "object", "additionalProperties": False,
@@ -1062,14 +1160,109 @@ def _diagnostics_tool() -> dict[str, Any]:
     }
 
 
+def _ui_check_tool() -> dict[str, Any] | None:
+    """画面の機械検査（LLM を使わない台本）。設定で切れる・Chrome が無ければ出さない。"""
+    from app.integrations.opencode import provider as opencode
+    from app.integrations.opencode import ui_check
+
+    if not opencode.get_settings().get("ui_check") or not ui_check._chrome():  # noqa: SLF001
+        return None
+    return {
+        "name": UI_CHECK_TOOL,
+        "description": (
+            "開発中の画面（手元の URL）を 320・390・768・1280 とダークで撮影し、機械で判定できる検査を一度に行う: "
+            "横スクロール・はみ出し・小さい押せる要素・切れた文字・文字の重なり・console の error・失敗した要求・"
+            "alt の無い画像・ダークのコントラスト。LLM を使わないので数秒で終わる。結果は短い要約（上位 5 件）で、"
+            "全件と画面写真は AONEXIS の画面の「結果」に報告として残る。画面を変えたら、これを呼んで結果を読み、"
+            "問題があれば自分で直してもう一度呼ぶ。ダイアログを開く・フォームに入れるなど撮る前の操作は steps で渡す。"
+            "箱で動いている会話は自動で箱の中から検査するので、箱の中の開発サーバーの URL（127.0.0.1:ポート）をそのまま渡せばよい。"
+        ),
+        "inputSchema": execution.model_facing_schema(ui_check_schema()),
+    }
+
+
+def ui_check_schema() -> dict[str, Any]:
+    from app.integrations.opencode.ui_check import UI_CHECK_SCHEMA
+
+    return UI_CHECK_SCHEMA
+
+
+_UI_CHECK_LOCK: Any = None
+
+
+def _ui_check_pod(claims: dict[str, Any]) -> tuple[str, set[int]]:
+    """呼んだ会話が箱（podman の pod）で動いていれば、その pod の名前と開けないポート。ホストで動く会話は ("", 空)。
+
+    AI アシスタントの箱は設定フォルダから決まる名前（cli_box.assistant_name）、開発の作業場（sandbox）は claims の
+    `opencode:sandbox-<名前>`。pod が動いていなければホスト扱い（箱のつもりで見つからないときは、ホストの画面だけを検査する）。"""
+    import subprocess
+
+    from app.integrations.opencode import provider
+    from app.maintenance import cli_box, sandbox
+
+    subject = str(claims.get("sub") or "").removeprefix("opencode:")
+    pod, blocked = "", set()
+    if subject.startswith("sandbox-"):
+        try:
+            box = sandbox.load(subject[len("sandbox-"):], verify=False)
+        except Exception:  # noqa: BLE001 - 箱が見つからなければホスト扱い
+            return "", set()
+        pod, blocked = sandbox.pod_name(box), {box.gateway_port, box.serve_port}
+    elif subject and provider.isolation_mode() == "box":
+        pod = cli_box.assistant_pod(cli_box.assistant_name(provider._config_dir_for(subject)))  # noqa: SLF001
+    if not pod:
+        return "", set()
+    podman = host.tool("podman")
+    if not podman:
+        return "", set()
+    running = subprocess.run([podman, "ps", "-q", "--filter", f"pod={pod}"], capture_output=True, text=True, timeout=20, check=False)
+    return (pod, blocked) if running.returncode == 0 and running.stdout.strip() else ("", set())
+
+
+async def _run_ui_check(arguments: dict[str, Any], user: User, claims: dict[str, Any], db: Session, request: Request) -> dict:
+    import asyncio
+
+    from app.config import get_config
+    from app.integrations.opencode import provider as opencode
+    from app.integrations.opencode import reports, ui_check
+
+    global _UI_CHECK_LOCK
+    if not opencode.get_settings().get("ui_check"):
+        raise HTTPException(status_code=404, detail="ui_check toolが見つかりません")
+    session = str(claims.get("sub") or "").removeprefix("opencode:")
+    port = int(get_config().server.port)
+    out_dir = opencode.ui_verify_dir(session or "session")
+    if _UI_CHECK_LOCK is None:
+        _UI_CHECK_LOCK = asyncio.Semaphore(2)      # Chrome を何本も起こさない
+    pod, extra_blocked = _ui_check_pod(claims)
+    try:
+        async with _UI_CHECK_LOCK:
+            if pod:      # 箱の会話: 開発サーバーは箱の 127.0.0.1 にある。同じ pod の中で検査する（ホストの口は広げない）
+                done = await ui_check.run_in_pod(arguments, out_dir, pod=pod,
+                                                 blocked_ports=ui_check.box_blocked_ports({port, *extra_blocked}))
+            else:
+                done = await ui_check.run(arguments, out_dir, blocked_ports={port})
+    except ui_check.UiCheckRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=f"画面の検査が {ui_check.TOTAL_TIMEOUT_S} 秒で終わりませんでした") from exc
+    body = reports.ReportBody.model_validate(ui_check.report_body(
+        done["agg"], urls=done["planned"]["urls"], title=done["planned"]["title"], elapsed=done["elapsed"]))
+    record = reports.save(body, owner_user_id=user.id, session=session, images_from=out_dir)
+    audit.record(db, "opencode.ui_check", user=user, resource_type="opencode_report", resource_id=record["id"],
+                 request=request, metadata={"verdict": body.verdict, "pages": len(done["planned"]["urls"]),
+                                            "findings": len(body.findings), "seconds": round(done["elapsed"], 1)})
+    return ui_check.short_result(done["agg"], report_id=record["id"], screenshots=done["screenshots"], elapsed=done["elapsed"])
+
+
 def _report_tool() -> dict[str, Any]:
     from app.integrations.opencode.reports import REPORT_SCHEMA
 
     return {
         "name": REPORT_TOOL,
         "description": (
-            "UI 検証・精密調査・コードレビューの結果を ControlDeck の画面へ渡す。作業の最後に 1 回呼ぶ。"
-            "画面写真は撮ったときのファイル名で指す（ControlDeck が取り込む）。返り値の id を利用者へ伝える。"
+            "UI 検証・精密調査・コードレビューの結果を AONEXIS の画面へ渡す。作業の最後に 1 回呼ぶ。"
+            "画面写真は撮ったときのファイル名で指す（AONEXIS が取り込む）。返り値の id を利用者へ伝える。"
         ),
         "inputSchema": execution.model_facing_schema(REPORT_SCHEMA),
     }
@@ -1125,7 +1318,7 @@ def _save_report(arguments: dict[str, Any], user: User, claims: dict[str, Any], 
                  resource_id=record["id"], request=request,
                  metadata={"kind": body.kind, "verdict": body.verdict, "findings": len(body.findings)})
     return {"id": record["id"], "missing_images": record["missing_images"],
-            "message": "ControlDeck の OpenCode 画面の「結果」に表示しました"}
+            "message": "AONEXIS の OpenCode 画面の「結果」に表示しました"}
 
 
 async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str, Any], db: Session, request: Request) -> dict:
@@ -1245,7 +1438,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 # report・research・knowledge・lab の見る道具は結果を出すだけなので渡す。
 _WORKER_WRITE_TOOLS = frozenset({
     NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
-    PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL,
+    PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL,
     CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL,
 })
 
@@ -1369,7 +1562,7 @@ def _project_output_tool(project_id: object, permissions: set[str]) -> dict[str,
         return None
     return {
         "name": PROJECT_OUTPUT_GRANT_TOOL,
-        "description": "現在のControl Deck project内に、選択したAdd-on用の短期output grantを作成します。",
+        "description": "現在のAONEXIS project内に、選択したAdd-on用の短期output grantを作成します。",
         # Add-on由来のtoolと同じく、制約付きデコーダが展開できない長さ制約は落とす。
         # 実際の上限は _resolve_project_directory が引き続き強制する。
         "inputSchema": execution.model_facing_schema({
@@ -1410,7 +1603,7 @@ def _project_input_tool(project_id: object, permissions: set[str]) -> dict[str, 
     return {
         "name": PROJECT_INPUT_GRANT_TOOL,
         "description": (
-            "現在のControl Deck project内のfileを、選択したAdd-onに読ませるための短期grantを"
+            "現在のAONEXIS project内のfileを、選択したAdd-onに読ませるための短期grantを"
             "作成します。返ったgrant_idは、そのAdd-onのtoolで参照画像などとして渡せます。"
         ),
         "inputSchema": execution.model_facing_schema({
@@ -1533,6 +1726,9 @@ async def list_tools(
     if threshold > 0 and tools:
         tools.append(_contract_tool())
     tools.append(_report_tool())
+    ui_check_tool = None if readonly_worker else _ui_check_tool()
+    if ui_check_tool is not None:
+        tools.append(ui_check_tool)
     research = _research_tool()
     if research is not None:
         tools.append(research)
@@ -1638,6 +1834,10 @@ async def call_tool(
         return {"name": requested, "inputSchema": contract}
     if body.name == REPORT_TOOL:
         return _save_report(body.arguments, user, claims, db, request)
+    if body.name == UI_CHECK_TOOL:
+        if scope and scope["readonly"]:
+            raise HTTPException(status_code=404, detail="ui_check toolが見つかりません")
+        return await _run_ui_check(body.arguments, user, claims, db, request)
     if body.name in ops_tools.OPS_TOOLS:
         return await _call_ops(body, user, permissions, claims, db, request)
     if body.name == DIAGNOSTICS_TOOL:
@@ -1674,7 +1874,9 @@ async def call_tool(
             audit.record(db, "nexarch.assistant_tool", user=user, resource_type="commander_team",
                          resource_id=str(body.arguments.get("team_id") or ""), request=request,
                          metadata={"tool": body.name.rsplit(".", 1)[-1], "action": body.arguments.get("action") or body.arguments.get("kind"),
-                                   "task_id": body.arguments.get("task_id"), "confirmed": body.arguments.get("confirmed_by_user") is True})
+                                   "task_id": body.arguments.get("task_id"), "confirmed": body.arguments.get("confirmed_by_user") is True,
+                                   **({"fields": [k for k in ("settings", "leader", "members") if k in body.arguments]}
+                                      if body.name == NEXARCH_SETTINGS_TOOL else {})})
         return out
     if body.name in LAB_TOOLS:
         import asyncio as _asyncio

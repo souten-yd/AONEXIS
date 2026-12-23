@@ -74,7 +74,7 @@ def installed() -> bool:
 
 def _run(args: list[str], *, timeout: int) -> subprocess.CompletedProcess:
     if not installed():
-        raise StrataError("ControlDeck管理のStrataは導入されていません")
+        raise StrataError("AONEXIS管理のStrataは導入されていません")
     try:
         return subprocess.run([str(_binary()), *args], env=_env(), capture_output=True,
                               text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
@@ -104,7 +104,7 @@ def runtime_status() -> dict:
         "reason": "" if supported else "Strata Terminalの管理導入はLinux x86_64のみ対応です",
         "cli_path": str(_binary()) if state else "",
         "models_dir": str(data_dir().resolve() / "models" / "strata"),
-        "warning": "モデルの取得・起動は明示操作が必要です。既存のllama.cpp/Ollamaは変更しません。",
+        "warning": "モデルの取得・起動は明示操作が必要です。既存のllama.cppは変更しません。",
     }
 
 
@@ -208,9 +208,9 @@ async def available_update() -> dict:
 def uninstall() -> dict:
     from app.models_mgmt.runtime_policy import get_policy
     if get_policy().selected_runtime == "strata":
-        raise StrataError("Strataを削除する前に共通設定でOllamaまたはllama.cppへ切り替えてください")
+        raise StrataError("Strataを削除する前に共通設定でllama.cppなどへ切り替えてください")
     if not installed():
-        raise StrataError("ControlDeck管理のStrataがありません")
+        raise StrataError("AONEXIS管理のStrataがありません")
     result = _run(["launch", "--status", "--output", "json"], timeout=30)
     # Refuse destructive cleanup unless a reliable machine-readable status is available.
     if result.returncode != 0:

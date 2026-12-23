@@ -72,7 +72,7 @@ function DeviceDetail({ id }: { id: string }) {
 }
 
 interface UsbPort { port: string; serial: string; busy: boolean; device?: Device }
-interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
+interface UsbStatus { ports: UsbPort[]; supported?: boolean; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
 interface UsbResult { message: string; secondary_supported?: boolean; launcher: string; test: { ok?: number }; device: Device }
 
 /** USB でつないだ M5 の機器（ランチャー入り）へ、預けた Wi-Fi・住所・鍵をまとめて書き込む（管理者だけ。番号も機器の設定ページも要らない）。 */
@@ -112,7 +112,7 @@ function UsbSetup() {
     <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-companion-usb>
       <h3 className="text-sm font-medium">USB でつないで登録</h3>
       <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-        ランチャーの入った M5 の機器をこの PC に USB でつなぎ、「登録する」を押すと、Wi-Fi・ControlDeck の住所・機器の鍵をまとめて書き込みます。
+        ランチャーの入った M5 の機器をこの PC に USB でつなぎ、「登録する」を押すと、Wi-Fi・AONEXIS の住所・機器の鍵をまとめて書き込みます。
         以後、機器は Wi-Fi でアプリを取れます。
       </p>
       <details className="mt-2" open={!ready}>
@@ -125,7 +125,7 @@ function UsbSetup() {
           <label className="flex flex-col text-xs text-zinc-500">パスワード
             <input className={fieldCls} type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password"
               placeholder={wifi?.has_pass ? "（変えないなら空のまま）" : ""} data-usb-pass /></label>
-          <label className="flex flex-col text-xs text-zinc-500">機器から見た ControlDeck の住所
+          <label className="flex flex-col text-xs text-zinc-500">機器から見た AONEXIS の住所
             <input className={fieldCls} value={curUrl} onChange={(e) => setUrl(e.target.value)} data-usb-url /></label>
         </div>
         <details className="mt-1" open={!!wifi?.ssid2} data-usb-secondary>
@@ -155,7 +155,7 @@ function UsbSetup() {
             onChange={(e) => setName(e.target.value)} data-usb-name /></label>
       </details>
       {ports.length === 0 ? (
-        <p className="mt-2 text-xs text-zinc-500">USB の M5 の機器は見つかりません（つなぐと数秒で出ます）</p>
+        <p className="mt-2 text-xs text-zinc-500">{status.data.supported === false ? "この機械では USB から登録できません（番号で登録してください）" : "USB の M5 の機器は見つかりません（つなぐと数秒で出ます）"}</p>
       ) : (
         <ul className="mt-2 space-y-1">
           {ports.map((p) => (
@@ -359,7 +359,7 @@ export function CompanionSettings() {
   const models = useQuery({ queryKey: ["companion-models"], queryFn: () => api<{ models: ModelChoice[] }>("/companion/models"), staleTime: 60000 });
   const setModel = useMutation({
     mutationFn: (v: { id: string; model: string }) => api(`/companion/devices/${v.id}/model`, { method: "PUT", json: { model: v.model } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器で使う LLM を変えました（ControlDeck の設定は変わりません）"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器で使う LLM を変えました（AONEXIS の設定は変わりません）"); },
     onError: (e) => show(e instanceof Error ? e.message : "LLM を変えられませんでした", "error"),
   });
   const choices = models.data?.models ?? [];
@@ -367,7 +367,7 @@ export function CompanionSettings() {
   const setVoice = useMutation({
     mutationFn: (v: { id: string; voice?: string; speed?: number }) =>
       api(`/companion/devices/${v.id}/voice`, { method: "PUT", json: { voice: v.voice, speed: v.speed } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器の読み上げの声を変えました（ControlDeck の設定は変わりません）"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器の読み上げの声を変えました（AONEXIS の設定は変わりません）"); },
     onError: (e) => show(e instanceof Error ? e.message : "声を変えられませんでした", "error"),
   });
   const sample = useMutation({

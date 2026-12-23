@@ -9,8 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listModelJobs, type ModelJob } from "../../api/models";
 import { AcquireJobCard } from "./RuntimeCatalog";
 
-/** モデルの取得の Job（HF の共通取得・Maya のダウンロードして登録・Ollama の pull） */
-export const DOWNLOAD_KINDS = ["model.hf_download", "model.maya-s.download", "model.pull"];
+/** モデルの取得の Job（HF の共通取得・Maya のダウンロードして登録） */
+export const DOWNLOAD_KINDS = ["model.hf_download", "model.maya-s.download"];
 
 const active = (job: ModelJob) =>
   DOWNLOAD_KINDS.includes(job.kind)

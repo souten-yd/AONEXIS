@@ -9,14 +9,13 @@
  * 担い手の状態は「色・形・動き・文字」で分ける（色だけに頼らない）。判定は `memberStatus()` の 1 か所。
  *   作業中 = 青・破線の輪がゆっくり回る / 待ち = 琥珀・砂時計・輪は動かない / 止まった = 赤・斜線と ×・実線の輪 / 済み = 緑・チェック。
  * 段やアバターを押すと、その中身（仕事・最後の行・CLI とモデル・使用量・報告）がその場で開く。
- * 細かい値（モデルなど）はエキスパートのときだけ添える。事実はチームの板（ControlDeck 側）が正本で、この部品は表示だけを行う。 */
+ * 細かい値（モデルなど）はエキスパートのときだけ添える。事実はチームの板（AONEXIS 側）が正本で、この部品は表示だけを行う。 */
 import { useState } from "react";
 import {
   memberKey, STATE_LABEL,
   type CommanderConsole,
   type Team,
   type TeamMember,
-  type TeamRole,
   type TeamTask,
 } from "../../api/commander";
 import {
@@ -27,6 +26,7 @@ import { UsageLine } from "./UsageLine";
 import { flowState, TeamPlanFlow } from "./TeamPlanFlow";
 import "./team-motion.css";
 import { prefersReducedMotion } from "../../lib/motion";
+import { WORK_KINDS, workRole } from "../workflows/workKinds";
 
 type StageId = "explore" | "plan" | "implement" | "review" | "integrate" | "verify";
 type StageState = "done" | "active" | "attention" | "waiting";
@@ -61,15 +61,8 @@ const LABEL_STYLE: Record<StageState, string> = {
   waiting: "text-zinc-500 dark:text-zinc-400",
 };
 
-/** 役割ごとのアバターの色（調=調査・実=実装・評=評価・難=難しい仕事）。 */
-const ROLE_AVATAR: Record<TeamRole, string> = {
-  leader: "bg-gradient-to-br from-accent-500 to-accent-700",
-  researcher: "bg-violet-500",
-  developer: "bg-blue-500",
-  reviewer: "bg-amber-500",
-  member: "bg-zinc-500",
-};
-const HARD_AVATAR = "bg-fuchsia-600";
+/** 役割ごとのアバターの色。色は作業の種類の表（workKinds）の 1 か所から引く（AI アシスタントの子の札と同じ色）。 */
+const LEADER_AVATAR = WORK_KINDS.lead.solid;
 
 const isHeadless = (m: TeamMember | undefined) => m?.kind === "headless";
 
@@ -172,10 +165,10 @@ function StatusTag({ status, className = "" }: { status: MemberStatus; className
   return <span data-status-tag={status.kind} className={`whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-semibold ${TAG_TONE[status.kind]} ${className}`}>{status.tag}</span>;
 }
 
-/** 難しい仕事の担い手か（役割の名前が「難」を含む）。 */
+/** 担い手のアバターの色: チームの役の名前（explore・実装・難所 など）があればそれ、無ければ担い手の役から種類を引く。 */
 function roleTone(team: Team, m: TeamMember): string {
   const name = team.roles?.find((r) => r.id === m.role_id)?.name ?? "";
-  return name.includes("難") ? HARD_AVATAR : ROLE_AVATAR[m.role] ?? ROLE_AVATAR.member;
+  return workRole(name || m.role).kind.solid;
 }
 
 /** 段ごとの数（計画の項目とタスクを合わせて数える。二重に数えない）。 */
@@ -406,7 +399,7 @@ export function TeamMission({
   return (
     <section data-team-mission aria-label="チームの進み具合" className="mb-4 min-w-0 overflow-hidden rounded-3xl border border-zinc-200 bg-gradient-to-br from-white to-zinc-50 p-3 shadow-sm dark:border-zinc-800 dark:from-zinc-900 dark:to-zinc-950">
       <div data-mission-leader={leader.kind} className="flex min-w-0 items-center gap-3">
-        <Avatar initial="★" tone={ROLE_AVATAR.leader} status={leader.kind} size="lg" />
+        <Avatar initial="★" tone={LEADER_AVATAR} status={leader.kind} size="lg" />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
             <span className="shrink-0 whitespace-nowrap">チームリーダー</span><StatusTag status={leader} className="shrink-0" />

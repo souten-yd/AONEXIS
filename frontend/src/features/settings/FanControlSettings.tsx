@@ -517,7 +517,7 @@ export function FanControlSettings() {
         {data.pending_auto_restore && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">GPU標準の自動制御への復帰を再試行しています。</p>}
         {selected?.restore_supported === false && (
           <p className={"mt-2 " + muted}>
-            このGPUは標準の自動制御へ戻すとファン設定が壊れるため、無効化・異常時・ControlDeck停止時も最後のファンカーブ（上限温度で最大回転）を保持します。標準の自動制御にはPCの再起動で戻ります。
+            このGPUは標準の自動制御へ戻すとファン設定が壊れるため、無効化・異常時・AONEXIS停止時も最後のファンカーブ（上限温度で最大回転）を保持します。標準の自動制御にはPCの再起動で戻ります。
           </p>
         )}
 
@@ -627,10 +627,10 @@ export function FanControlSettings() {
           <div className="py-3">
             <p className="mb-2 text-sm font-medium">PC起動時の動作</p>
             <Choice name="PC起動時の動作" value={draft.startup_mode} onChange={(startup_mode) => update({ startup_mode })} options={[
-              { id: "apply_saved", label: "保存した設定で制御", hint: "ControlDeck が起動したら自動で制御を始める" },
+              { id: "apply_saved", label: "保存した設定で制御", hint: "AONEXIS が起動したら自動で制御を始める" },
               { id: "firmware", label: "GPU標準のまま（デフォルト）", hint: "起動後にファンカーブを書かない。GPU の標準の自動制御で動く" },
             ]} />
-            <p className={"mt-1 " + muted}>ControlDeck だけを再起動したときは、どちらでも制御を続けます。</p>
+            <p className={"mt-1 " + muted}>AONEXIS だけを再起動したときは、どちらでも制御を続けます。</p>
           </div>
         </div>
         <p className={"mt-2 " + muted}>{data.warning}</p>

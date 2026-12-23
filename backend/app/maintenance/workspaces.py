@@ -28,6 +28,7 @@ from pathlib import Path
 
 from app.maintenance import sandbox
 from app.maintenance.sandbox import Sandbox, SandboxError
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.workspaces")
 
@@ -39,9 +40,9 @@ CONTROLDECK_REF = "origin/main"
 PRESETS: dict[str, dict] = {
     "app": {"label": "普通の開発", "short": "普通の開発", "capabilities": ["tools"], "adopt": "branch"},
     "llm_app": {"label": "ローカル LLM を使うアプリ", "short": "LLM アプリ", "capabilities": ["llm", "tools"], "adopt": "branch"},
-    "controldeck": {"label": "ControlDeck 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
+    "controldeck": {"label": "AONEXIS 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
 }
-CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "ControlDeck の道具", "mirror": "ControlDeck の複製",
+CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "AONEXIS の道具", "mirror": "AONEXIS の複製",
                      "gpu": "GPU を借りる", "ops": "本番の道具（読む + 操作）", "ops_read": "本番の道具（読むだけ）"}
 # 作るのに settings.manage が要る機能と開発対象。ほかは今の OpenCode の権限（terminal.use）
 MANAGE_CAPABILITIES = frozenset({"gpu", "ops", "ops_read"})
@@ -123,7 +124,7 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
     if target not in PRESETS:
         raise SandboxError(f"開発対象は {' / '.join(PRESETS)} のどれかを指定してください")
     if target == "controldeck" and not is_controldeck:
-        raise SandboxError("開発対象 controldeck は、元が ControlDeck 本体のときだけ選べます")
+        raise SandboxError("開発対象 controldeck は、元が AONEXIS 本体のときだけ選べます")
     preset = PRESETS[target]
     if capabilities is None:
         caps = list(preset["capabilities"])
@@ -133,11 +134,11 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
             raise SandboxError(f"知らない機能です: {', '.join(map(str, unknown))}")
         caps = [c for c in sandbox.CAPABILITIES if c in set(capabilities)]
     if ("ops" in caps or "ops_read" in caps) and "tools" not in caps:
-        raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）と一緒にだけ付けられます")
+        raise SandboxError("本番の道具（ops）は、AONEXIS の道具（tools）と一緒にだけ付けられます")
     if "ops" in caps and "ops_read" in caps:
         caps.remove("ops_read")           # 操作は読むを含む。二重に持たない
     if "mirror" in caps and not is_controldeck:
-        raise SandboxError("ControlDeck の複製（mirror）は、元が ControlDeck 本体のときだけ使えます")
+        raise SandboxError("AONEXIS の複製（mirror）は、元が AONEXIS 本体のときだけ使えます")
     return target, caps, str(preset["adopt"])
 
 
@@ -154,7 +155,7 @@ def summary(box: Sandbox) -> dict:
     source = str(box.meta.get("workspace_source") or "")
     return {
         "name": box.name, "source": source or "box",
-        "source_label": "ControlDeck 本体" if source == CONTROLDECK
+        "source_label": "AONEXIS 本体" if source == CONTROLDECK
         else source[len(CODEDEV_PREFIX):] if source.startswith(CODEDEV_PREFIX) else Path(str(box.meta.get("source") or "")).name,
         "origin": str(box.meta.get("origin") or ""), "branch": branch,
         "dirty": state["dirty"], "unpushed": state["unpushed"],
@@ -251,7 +252,7 @@ def set_ops(name: str, username: str, level: str) -> dict:
     caps = {c for c in box.capabilities if c not in ("ops", "ops_read")}
     if level != "none":
         if "tools" not in caps:
-            raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）がある作業場にだけ付けられます")
+            raise SandboxError("本番の道具（ops）は、AONEXIS の道具（tools）がある作業場にだけ付けられます")
         caps.add("ops" if level == "write" else "ops_read")
     after = "" if level == "none" else "write" if level == "write" else "read"
     if after != before:
@@ -601,7 +602,7 @@ def run_check(name: str, *, skip_visual_by: str = "") -> dict:
     state = sandbox.probe(box, fresh=True, with_tree=True)
     if state.get("unknown"):
         raise SandboxError("箱の中の状態を調べられませんでした")
-    python = Path(str(box.meta.get("source") or "")) / ".venv" / "bin" / "python"
+    python = host.repo_python(Path(str(box.meta.get("source") or "")))
     # skip_visual_by: 画面の見た目（画像を読むモデルの目）を人が確かめたとして外す管理者の名前（2026-11-22: 誤検出で
     # 正しい変更が取り込めなかった。外したことは結果と監査に残る）
     extra = ' --skip-visual' if skip_visual_by else ''
@@ -720,7 +721,7 @@ def adopt(name: str, username: str, *, commit_message: str = "", title: str = ""
         raise AdoptRefused("この作業場の元は取り込みに対応していません")
     mode = box.adopt_mode
     if mode == "pr" and source != CONTROLDECK:
-        raise AdoptRefused("PR で取り込めるのは、元が ControlDeck 本体の作業場だけです")
+        raise AdoptRefused("PR で取り込めるのは、元が AONEXIS 本体の作業場だけです")
     saved = _require_adoptable(box, commit_message, force=force)
     # main の進み: 取り込みの前に、箱の中で main を取り込む（指示 2026-11-22）。ぶつかったら取り込みを止める
     merged = merge_main(box)
@@ -858,7 +859,7 @@ def _merge_facts(box: Sandbox) -> dict:
     from app.maintenance import change_policy
 
     if str(box.meta.get("workspace_source") or "") != CONTROLDECK:
-        raise AdoptRefused("ControlDeck 本体の作業場だけマージできます")
+        raise AdoptRefused("AONEXIS 本体の作業場だけマージできます")
     adopted = adopted_state(box)
     if not adopted or adopted.get("kind") != "pr" or not adopted.get("pr_url"):
         raise AdoptRefused("PR をまだ作っていません。先に取り込んでください")
@@ -1301,7 +1302,7 @@ def _box_git_running(box: Sandbox) -> bool:
     分からなければ「動いている」扱い（消さない・安全側）。"""
     if not sandbox._pod_running_containers(sandbox.pod_name(box)):
         return False
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     result = subprocess.run([podman, "pod", "top", sandbox.pod_name(box)],
                             capture_output=True, text=True, timeout=30, check=False)
     if result.returncode != 0:
@@ -1354,7 +1355,7 @@ def _interrupt_generating(repo_paths: list[str], cutoff: object) -> set[str]:
             if resolved not in paths:
                 continue
             row.status = "interrupted"
-            row.error = "ControlDeck の再起動で中断しました"
+            row.error = "AONEXIS の再起動で中断しました"
             hit.add(resolved)
         db.commit()
     return hit

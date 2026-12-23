@@ -26,6 +26,7 @@ from pathlib import Path
 
 from app.commander import teams, workdir
 from app.config import data_dir
+from app.files.service import _same_or_within
 from app.security.paths import is_within, normalize
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,7 @@ def _data_place(path: Path) -> bool:
 def _knowledge_blob_protected(path: Path) -> bool:
     """knowledge の原本（blobs/<xx>/<sha256>）が守る資料か。判定は文書の方針（intake が書いた meta.policy）を読む
     knowledge/policy_sheet.read。blob が分からない・分野が守る側・読めないときは守る側（fail-closed）。"""
-    from app.knowledge import policy_sheet, store
+    from app.knowledge import access_gate, store
 
     sha = path.name
     if not store.SHA256_RE.match(sha):
@@ -90,8 +91,10 @@ def _knowledge_blob_protected(path: Path) -> bool:
     if info is None:
         return True
     shard = info[0]
-    if shard in ("patents", "standards"):
-        return True      # 守る分野（intake.PROTECTED_SHARDS と同じ。判定シートが分野ごとに守る側）
+    from app.knowledge import access_gate
+
+    if shard in access_gate.PROTECTED_SHARDS:
+        return True      # 守る分野（資料の関所の定義）
     try:
         conn = store.connect(shard)
         try:
@@ -103,7 +106,7 @@ def _knowledge_blob_protected(path: Path) -> bool:
         return True
     if not rows:
         return True
-    return any(policy_sheet.read({**dict(row), "shard": shard})["protected"] for row in rows)
+    return any(access_gate.classify({**dict(row), "shard": shard}) != "public" for row in rows)
 
 
 def _measure(path: Path) -> tuple[int, int]:
@@ -143,13 +146,13 @@ def classify(raw: object) -> list[Item]:
             raise teams.TeamError("inputs は絶対パスで指定してください")
         resolved = normalize(str(p))          # realpath（リンクで外へ出られない）
         # 秘密の置き場は存在より先に断る（無い物を探して何があるかを漏らさない）
-        if any(resolved == s or is_within(resolved, s) for s in _secret_places()):
+        if any(_same_or_within(resolved, s) for s in _secret_places()):  # noqa: SLF001
             raise teams.TeamError(f"資料に使えない場所です（鍵・設定・秘密の置き場）: {resolved}")
         data = normalize(str(data_dir()))
-        in_data = resolved == data or is_within(resolved, data)
+        in_data = _same_or_within(resolved, data)  # noqa: SLF001
         if in_data:
             if not _data_place(resolved):
-                raise teams.TeamError(f"ControlDeck の data の中で資料にできる場所は {', '.join(DATA_PLACES)} だけです: {resolved}")
+                raise teams.TeamError(f"AONEXIS の data の中で資料にできる場所は {', '.join(DATA_PLACES)} だけです: {resolved}")
         elif not any(is_within(resolved, r) for r in workdir.roots()):
             raise teams.TeamError(f"作業フォルダのルートの外です: {resolved}")
         if not resolved.exists():
@@ -171,10 +174,13 @@ def classify(raw: object) -> list[Item]:
     return items
 
 
-def require_local_for(items: list[Item], local_only: bool) -> None:
-    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。"""
+def require_closed_team(items: list[Item], local_only: bool) -> None:
+    """守る資料は閉じたチーム（local_only＝担い手もリーダーもローカル LLM だけ。Claude・Codex・OpenRouter は選べない）にだけ渡す。
+    判定は資料の関所（access_gate.attachments_refused）。ここは断りの文を作るだけ。"""
+    from app.knowledge import access_gate
+
     bad = [i for i in items if i.protected]
-    if bad and not local_only:
+    if access_gate.attachments_refused([i.source.name for i in bad], local_only):
         raise teams.TeamError("守る資料（規格・非公開の特許など）はローカル LLM だけのチーム（local_only）にだけ渡せます: "
                               + ", ".join(i.source.name for i in bad[:3]))
 

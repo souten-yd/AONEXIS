@@ -15,6 +15,7 @@ LAZY_TENSOR_MARKERS = ("per_layer_token_embd",)
 
 _SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _cache: dict[tuple[str, int, int], int] = {}
+_effort_cache: dict[tuple[str, int, int], bool] = {}
 
 
 def _lazy_bytes_uncached(path: Path, size: int) -> int:
@@ -84,3 +85,55 @@ def lazy_tensor_bytes(path: str) -> int:
         return _cache[key]
     except (OSError, struct.error, KeyError, ValueError, StopIteration):
         return 0
+
+
+def _chat_template(path: Path) -> str:
+    """GGUF の会話の型（tokenizer.chat_template）。無ければ空。"""
+    with path.open("rb") as f:
+        if f.read(4) != b"GGUF":
+            return ""
+        f.read(12)
+        (n_kv,) = struct.unpack("<Q", f.read(8))
+
+        def text() -> bytes:
+            (n,) = struct.unpack("<Q", f.read(8))
+            return f.read(n)
+
+        def skip(kind: int) -> None:
+            if kind == 8:
+                (n,) = struct.unpack("<Q", f.read(8))
+                f.seek(n, 1)
+            elif kind == 9:
+                item, n = struct.unpack("<IQ", f.read(12))
+                if item in _SCALAR:
+                    f.seek(_SCALAR[item] * n, 1)
+                else:
+                    for _ in range(n):
+                        skip(item)
+            else:
+                f.seek(_SCALAR[kind], 1)
+
+        for _ in range(min(n_kv, 1_000_000)):
+            key = text()
+            (kind,) = struct.unpack("<I", f.read(4))
+            if key == b"tokenizer.chat_template" and kind == 8:
+                return text().decode("utf-8", "replace")
+            skip(kind)
+    return ""
+
+
+def effort_only_template(path: str) -> bool:
+    """思考の切（enable_thinking）を持たず、強さ（reasoning_effort）だけを受ける会話の型か（Muse Glimmer 1.5 など）。
+    読めないときは False（何も足さない側に倒す）。"""
+    try:
+        p = Path(path)
+        stat = p.stat()
+        key = (str(p), stat.st_size, stat.st_mtime_ns)
+        if key not in _effort_cache:
+            if len(_effort_cache) > 256:
+                _effort_cache.clear()
+            template = _chat_template(p)
+            _effort_cache[key] = "reasoning_effort" in template and "enable_thinking" not in template
+        return _effort_cache[key]
+    except (OSError, struct.error, KeyError, ValueError):
+        return False

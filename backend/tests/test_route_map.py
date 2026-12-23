@@ -8,6 +8,8 @@ docs/ROUTE-MAP.md が地図のデータと一致していることを守る。�
 import re
 from pathlib import Path
 
+import pytest
+
 import app.route_map as route_map
 
 REPO = Path(__file__).resolve().parents[2]
@@ -231,6 +233,17 @@ def test_verify_still_checks_calls_of_an_egress_owner(tmp_path):
     root = _fake_repo(tmp_path, {"backend/app/o.py": "import httpx\ndef f():\n    httpx.Client()\n"})
     found = route_verify.check_egress([_route(channel="egress", owner=("backend/app/o.py",))], root)
     assert [f.check for f in found] == ["egress_call_unguarded"]  # owner でも、検査を通らない呼び出しは出口として不合格
+
+
+@pytest.mark.parametrize("call", [
+    "httpx.get(u)", "httpx.stream('GET', u)", "httpx.HTTPTransport()", "socket.create_connection(u)", "asyncio.open_connection(u)",
+    "websockets.connect(u)", "smtplib.SMTP(u)", "http.client.HTTPSConnection(u)", "urllib.request.urlretrieve(u)", "snapshot_download(u)",
+    "requests.head(u)"])
+def test_verify_sees_every_way_of_calling_out(tmp_path, call):
+    """client を作らない一回きりの呼び出しも、出口として数える（2026-12-23 まで数えず、素の httpx.stream でのモデルの取得を見逃していた）。"""
+    root = _fake_repo(tmp_path, {"backend/app/o.py": f"def f(u):\n    {call}\n"})
+    found = route_verify.check_egress([_route(channel="egress", owner=("backend/app/o.py",))], root)
+    assert [f.check for f in found] == ["egress_call_unguarded"]
 
 
 def test_verify_detects_names_that_vanished_or_are_missing_from_the_map():
@@ -462,3 +475,18 @@ def test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map():
     edge = by_id["llm-addon-ai-runtime"]
     assert (edge.src, edge.dst) == ("ai_gateway", "runtime_provider")
     assert by_id["llm-direct-local"].dst == "local_runtimes"
+
+
+def test_knowledge_entrances_must_call_access_gate_by_syntax_not_by_word(tmp_path):
+    """目的: 知識の入口が資料の関所（access_gate）を **呼んでいる**ことを構文木で確かめる。コメント・文字列に語があるだけでは合格にしない。
+    根拠: 2026-12-20 利用者の決まり「判定は knowledge の関所 1 か所」。route_verify の旧い目印は部分文字列で、呼んでいなくても合格した。
+    対象: file:backend/app/route_verify.py"""
+    from app import route_verify as rv
+
+    assert rv.calls_access_gate("from app.knowledge import access_gate\nx = access_gate.decide(doc, tier='local')\n", ("decide",))
+    assert not rv.calls_access_gate("# access_gate.decide(doc)\ns = 'access_gate.decide(doc)'\n", ("decide",))
+    assert not rv.calls_access_gate("access_gate.classify(doc)\n", ("decide",))
+    path = tmp_path / "x.py"
+    path.write_text("ctx.search_and_build('q', budget_chars=1)\nctx.search_and_build('q', consumer='cloud', budget_chars=1)\n", encoding="utf-8")
+    assert [name for _, name in rv.entrance_calls_without_consumer(path)] == ["search_and_build"]
+    assert [f for f in rv.check_knowledge_gate() if not f.ok] == []

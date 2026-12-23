@@ -39,15 +39,11 @@ def _candidate_config(raw: Any) -> list[dict[str, Any]]:
 
 async def runtime_snapshot() -> dict[str, Any]:
     """Collect bounded local runtime state; unavailable sensors remain None."""
-    from app.models_mgmt import llama, ollama
+    from app.models_mgmt import llama
     from app.models_mgmt.providers import list_providers
     from app.monitoring.collector import collector
 
     providers = await list_providers(include_unavailable=True, include_gateway=True)
-    try:
-        ollama_models = await ollama.list_models()
-    except Exception:
-        ollama_models = []
     llama_instances = await asyncio.to_thread(llama.list_instances)
     gpu = (collector.latest or {}).get("gpu") or {}
     total = gpu.get("vram_total_bytes")
@@ -65,11 +61,6 @@ async def runtime_snapshot() -> dict[str, Any]:
             "models": list(item.get("models") or [])[:50],
         } for item in providers[:30]],
         "models": [{
-            "runtime": "ollama", "base_url": ollama.base_url().rstrip("/") + "/v1",
-            "model": item.get("name"), "loaded": bool(item.get("loaded")),
-            "vram_bytes": item.get("vram"),
-            "context_window": int(ollama.get_model_config(str(item.get("name") or "")).get("num_ctx") or 0),
-        } for item in ollama_models[:50]] + [{
             "runtime": "llama.cpp", "base_url": str(item.get("base_url") or f"http://127.0.0.1:{item.get('port', 8080)}/v1").rstrip("/"),
             "model": str(item.get("alias") or ""), "loaded": bool(item.get("loaded")),
             "vram_bytes": None, "context_window": int(item.get("ctx_size") or 0),

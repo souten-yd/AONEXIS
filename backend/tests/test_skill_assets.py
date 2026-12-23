@@ -219,7 +219,7 @@ def test_install_places_three_and_hands_over_a_rewritten_copy_leaving_the_instal
     assert "cdn.jsdelivr.net" not in page and '"three": "../../vendor/three/three.module.js"' in page
     assert open(f"{handed}/assets/vendor/three/three.core.js", "rb").read() == CORE_V1
     note = open(f"{handed}/SKILL.md", encoding="utf-8").read()
-    assert note.startswith("---\nname: papercraft") and "offline three.js" in note and "ui-verify" in note
+    assert note.startswith("---\nname: papercraft") and "offline three.js" in note and "ui_check" in note
     body = _root / "skills" / "versions" / "papercraft" / entry.version / "papercraft"
     assert (body / "assets" / "templates" / "popup-3d" / "index.html").read_bytes() == INDEX      # 本体は上流のまま
     assert registry.integrity("papercraft") == "ok"

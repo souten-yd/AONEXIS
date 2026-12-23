@@ -21,6 +21,7 @@ from app.knowledge.reader import exclusive, tables as reader_tables, tiers
 from app.models_mgmt import ai_gateway as gw
 from app.models_mgmt import resource_provider
 from app.models_mgmt import sly_radiance as sly
+from tests.machine import linux_only
 
 
 # ---------------------------------------------------------------- 並列
@@ -292,7 +293,10 @@ def managed(monkeypatch, tmp_path):
     model = tmp_path / "MinerU2.5-2509-1.2B"
     model.mkdir()
     (model / "config.json").write_text("{}")
-    (model / "model.safetensors").write_bytes(b"x")
+    # 登録時の実際の検査を通すため、test_sly_radiance と同じ最小の U8 テンソルを使う。
+    header = b'{"sample":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+    header += b" " * (-len(header) % 8)
+    (model / "model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes(1))
     monkeypatch.setattr(files, "resolve", lambda value: Path(value))
     monkeypatch.setattr(local_llm, "find", lambda alias: None)
     monkeypatch.setattr(local_llm, "port_taken_by_other_runtime", lambda *a: "")
@@ -301,6 +305,7 @@ def managed(monkeypatch, tmp_path):
     return model
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_doc_vlm_registration_and_launch_arguments_follow_the_measured_setup(managed):
     row = sly.save_instance("mineru", model_path=str(managed), port=8202, context=16384, max_num_seqs=16,
                             gpu_memory_utilization=0.5, doc_vlm="table")
@@ -320,6 +325,7 @@ def test_doc_vlm_registration_and_launch_arguments_follow_the_measured_setup(man
     assert "--speculative-config.method" not in tail and "--kv-cache-dtype" not in tail         # 会話用の引数は付かない
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_doc_vlm_start_writes_the_sdpa_workaround(managed, monkeypatch):
     sly.save_instance("mineru", model_path=str(managed), port=8202, context=16384, gpu_memory_utilization=0.5, doc_vlm="table")
     started = {}
@@ -351,6 +357,7 @@ def test_doc_vlm_registration_limits_and_chat_registrations_unchanged(managed):
         sly.save_instance("c2", model_path=str(managed), port=8212, gpu_memory_utilization=0.4)
 
 
+@linux_only("AMD の GPU 用のエンジン")
 def test_exclusive_overrides_apply_only_while_set(managed):
     sly.save_instance("mineru", model_path=str(managed), port=8202, context=16384, max_num_seqs=16, gpu_memory_utilization=0.5, doc_vlm="table")
     cfg = sly._read()["mineru"]

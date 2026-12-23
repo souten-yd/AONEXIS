@@ -5,6 +5,7 @@
 ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。
 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board
 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+2026-12-21: 開発環境の Node.js が /usr/bin に無い場合も、検出した実行ファイルで試験する（子プロセスの環境隔離は維持）。
 """
 from __future__ import annotations
 
@@ -152,6 +153,9 @@ def test_claim_tool_registers_scope_and_heartbeat(monkeypatch):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
 def test_opencode_plugin_blocks_and_warns(tmp_path):
+    # Use the same executable that the skip condition found; keep the subprocess environment isolated.
+    node = shutil.which("node")
+    assert node is not None
     d = tmp_path / "sd"
     d.mkdir()
     (d / "active.json").write_text(json.dumps({"paths": ["src", ".github/*"]}))
@@ -161,7 +165,7 @@ def test_opencode_plugin_blocks_and_warns(tmp_path):
       r.in = [inScope(["src"], "src/a.py"), inScope(["src"], "srcx/a.py"), inScope([".github/*"], ".github/ci.yml"), inScope([], "x")];
       console.log(JSON.stringify(r));
     """
-    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
+    out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
     assert json.loads(out.stdout)["in"] == [True, False, True, True]
     for mode, want in (("block", "deny"), ("warn", "warn"), ("off", None)):
         (d / "config.json").write_text(json.dumps({"mode": mode}))
@@ -170,13 +174,13 @@ def test_opencode_plugin_blocks_and_warns(tmp_path):
           const v = scopeCheck("edit", ["docs/a.md", "src/ok.py", "/etc/hosts"], {json.dumps(str(tmp_path))}, {json.dumps(str(d))});
           console.log(JSON.stringify(v));
         """
-        res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
+        res = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30, check=True)
         got = json.loads(res.stdout)
         assert (got["effect"] if got else None) == want
         if got:
             assert "docs/a.md" in got["message"] and "src/ok.py" not in got["message"] and "hosts" not in got["message"]
     script = f"""import {{ scopeCheck }} from {json.dumps(PLUGIN.as_uri())}; console.log(JSON.stringify(scopeCheck("shell", ["x"], "/", {json.dumps(str(d))})));"""
-    assert subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=True).stdout.strip() == "null"
+    assert subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=True).stdout.strip() == "null"
 
 
 # ---- 2. swarm を板の取得へ ----

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.config import data_dir
-from app.features import playwright_browsers
+from app.features import host_support, playwright_browsers, private_catalog
 
 logger = logging.getLogger("control_deck.features")
 
@@ -76,39 +77,8 @@ FEATURES: dict[str, dict] = {
         "summary": "計画→テスト駆動→実装→レビューの進め方をスキルとして使う。使うかどうかは OpenCode の設定で選ぶ",
         "requires": "opencode-v2",
     },
-    "opencode-adversarial-review": {
-        "name": "Adversarial Review（OpenCode v2 プラグイン）",
-        "kind": "opencode-plugin",
-        "package": "@capybearista/opencode-adversarial-review@2.0.2",
-        "latest_package": "@capybearista/opencode-adversarial-review@latest",
-        "module": "@capybearista/opencode-adversarial-review",
-        "route_gated": False,
-        "summary": "会話を持たない別の文脈で差分をレビューする。使うかどうかとレビューのモデルは OpenCode の設定で選ぶ",
-        "requires": "opencode-v2",
-    },
-    "opencode-auto-advisor": {
-        "name": "Auto Advisor（OpenCode v2 プラグイン）",
-        "kind": "opencode-plugin",
-        "package": "@capybearista/opencode-auto-advisor@2.1.1",
-        "latest_package": "@capybearista/opencode-auto-advisor@latest",
-        "module": "@capybearista/opencode-auto-advisor",
-        "route_gated": False,
-        "summary": "行き詰まった場面で別のモデルに相談する。使い方と相談先のモデルは OpenCode の設定で選ぶ",
-        "requires": "opencode-v2",
-    },
-    # OpenCode v2 に足す MCP サーバー。プラグインと同じく管理領域へ npm で版固定して入れ、
-    # 使う作業（UI 検証など）を選んだ session にだけ、専用の子エージェントの道具として載せる。
+    # OpenCode v2 に足す MCP サーバー。プラグインと同じく管理領域へ npm で版固定して入れる。
     # 主の会話には載せない（道具の説明だけで数万トークンを使うため）。
-    "playwright-mcp": {
-        "name": "Playwright MCP（UI 検証）",
-        "kind": "opencode-mcp",
-        "package": "@playwright/mcp@0.0.84",
-        "latest_package": "@playwright/mcp@latest",
-        "module": "@playwright/mcp",
-        "route_gated": False,
-        "summary": "AI が開発中の画面を実際のブラウザ（このPCの Chrome）で開き、幅を変えて操作・撮影する。OpenCode の「UI 検証」で使う",
-        "requires": "opencode-v2",
-    },
     # 版に合った公式文書を引く（精密調査）。問い合わせは外部（context7.com）へ出るので、
     # 導入しても OpenCode の設定で明示的にオンにするまで session には載せない。
     "context7-mcp": {
@@ -198,15 +168,15 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "このPCで動くメタ検索エンジン。Deep Research・Workflow の Web 検索が使い、検索の時だけ起動する。起動・停止は Apps",
     },
-    # Playwright のブラウザ。3 つの版（E2E・本体の Python・Playwright MCP）が別々の置き場を使う（app/features/playwright_browsers.py）。
+    # Playwright のブラウザ。2 つの版（E2E・本体の Python）が別々の置き場を使う（app/features/playwright_browsers.py）。
     # 外部から取得するので、導入は利用者のボタン操作のときだけ（自動更新にも入れない）。
     "playwright-browsers": {
-        "name": "Playwright のブラウザ（画面の試験・画面確認係・録画）",
+        "name": "Playwright のブラウザ（画面の試験・Workflow）",
         "kind": "playwright-browsers",
         "category": "search",
         "route_gated": False,
-        "summary": "画面の試験（./deck.sh e2e）、Workflow のブラウザ操作、画面確認係の録画で使うブラウザ。版ごとに別の置き場（data/cache/ms-playwright・"
-                   "ms-playwright-py・ms-playwright-mcp）へ入れ、互いを消さない。全部で約 1GB（chromium・webkit など）",
+        "summary": "画面の試験（./deck.sh e2e）と Workflow のブラウザ操作で使うブラウザ。版ごとに別の置き場（data/cache/ms-playwright・"
+                   "ms-playwright-py）へ入れ、互いを消さない。全部で約 1GB（chromium・webkit など）",
     },
     # 箱（OpenCode の作業場・箱の Claude・Codex）の Python から import playwright できるようにする（app/features/playwright_browsers.py の末尾）。
     # 外部（PyPI・Playwright の配布元）から版・sha256 固定で取得するので、導入・更新は利用者のボタン操作のときだけ（自動更新にも入れない）。
@@ -217,7 +187,7 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "箱の中の python3 で `from playwright.sync_api import sync_playwright` を使えるようにする（ローカルの HTML の撮影など）。"
                    "版・sha256 固定の wheel とヘッドレスのブラウザを data/tools/box-playwright へ入れ、箱へ読み取り専用で渡す（取得は約 170MB・展開後は約 400MB）。"
-                   "画面確認 ui-verify（Node の Playwright MCP）とは別で、E2E のブラウザには触れない",
+                   "画面の機械検査（control_deck.ui_check）とは別で、E2E のブラウザには触れない",
     },
     # Android SDK（コマンドライン）。OpenCode の箱で Android アプリのビルド・adb・fastboot を使うための管理領域の道具。
     # 外部（Google の公式）から取得するので、導入は利用者のボタン操作（ライセンスへの同意つき）のときだけ（自動更新にも入れない）。
@@ -251,7 +221,7 @@ FEATURES: dict[str, dict] = {
     # GPU推論ランタイム。実体の取得・展開は models_mgmt 側が持ち、ここからは
     # 初期セットアップ（導入）と最新リリースへの更新だけを扱う。
     "llama-cpp": {
-        "name": "llama.cpp ランタイム（Vulkan / ROCm 10）",
+        "name": "llama.cpp ランタイム（Vulkan / ROCm 10 / Metal）",
         "kind": "gpu-runtime",
         "executable": "llama-server",
         "route_gated": False,
@@ -316,7 +286,7 @@ CATEGORIES = {
     "opencode": "OpenCode（開発）",
     "cli": "AI の CLI（Nexarch）",
     "runtime": "LLM ランタイム（GPU）",
-    "addon": "拡張アプリ",
+    "addon": "アプリ（Add-on）",
     "speech": "音声（TTS / ASR）",
     "search": "検索と収集",
     "tools": "その他の道具",
@@ -377,6 +347,20 @@ def _npm_global(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run([npm, *args, "--no-fund", "--no-audit"], capture_output=True, text=True,
                           timeout=900, check=False)
 KNOWN_FEATURES = set(FEATURES)
+_PUBLIC_FEATURES = frozenset(FEATURES)
+_private_features: set[str] = set()
+
+
+def sync_private(*, look: bool = True) -> None:
+    """非公開の Add-on を一覧へ足す・外す。look=False なら導入済みだけ（gh も通信も使わない）。"""
+    global KNOWN_FEATURES, _private_features
+    specs = {**private_catalog.installed(), **(private_catalog.visible() if look else {})}
+    specs = {key: spec for key, spec in specs.items() if key not in _PUBLIC_FEATURES}
+    FEATURES.update(specs)
+    if set(specs) != _private_features:
+        KNOWN_FEATURES = (KNOWN_FEATURES - _private_features) | set(specs)
+        _private_features = set(specs)
+        invalidate_feature_cache()
 
 
 class FeatureError(RuntimeError):
@@ -736,6 +720,8 @@ def _system_packages_status(feature_id: str, spec: dict) -> dict:
     from app.features import system_packages
 
     missing = system_packages.missing_packages(feature_id)
+    if host_support.is_mac():
+        spec = {**spec, "summary": spec["summary"].replace("OS のパッケージ（sudo が要る）なので", "Homebrew で入れる道具なので")}
     return _plain_status(
         feature_id, spec, installed=not missing, missing_packages=missing,
         # 画面はこれをコピーさせる。ボタンで sudo は実行しない
@@ -757,6 +743,24 @@ def _cpu_llm_status(feature_id: str, spec: dict) -> dict:
 
 
 def status(feature_id: str) -> dict:
+    """機能の状態。この OS で導入・更新できないものには理由（host_note）を付ける（Linux では付かない）。"""
+    value = _status(feature_id)
+    if note := host_support.reason(feature_id):
+        value["host_note"] = note
+        value["available"] = value["installed"]
+    if host_support.unsupported(feature_id):
+        # Linux から写したデータに残っていても、修復や復旧を促さない
+        value.update(available=False, enabled=False, requested_enabled=False, health="unsupported", error="")
+    return value
+
+
+def _require_host(feature_id: str) -> None:
+    """この OS で導入・更新できないものは、取得を始める前に断る。"""
+    if note := host_support.reason(feature_id):
+        raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
+
+
+def _status(feature_id: str) -> dict:
     spec = FEATURES[_known(feature_id)]
     if spec["kind"] == "cpu-llm":
         return _cpu_llm_status(feature_id, spec)
@@ -843,7 +847,7 @@ def status(feature_id: str) -> dict:
     toolchain = (
         True if spec["kind"] == "release-bundle"
         else shutil.which("npm") if spec["kind"] in ("npm", "npm-global", *NPM_MODULE_KINDS)
-        else shutil.which("git") if spec["kind"] == "managed-script" else shutil.which("python3")
+        else shutil.which("git") if spec["kind"] == "managed-script" else host_support.python()
     )
     # route_gatedでないアドオンは、導入＝利用可能（有効化の一手間と再読み込みを求めない）。
     enabled = (
@@ -906,6 +910,17 @@ def invalidate_feature_cache() -> None:
     _list_cache = None
 
 
+def _refreshes_list(change):
+    """終わったら一覧の控えを捨てる。導入の間に画面が一覧を読むと、終わった直後も数秒「未導入」と出ていた。"""
+    @functools.wraps(change)
+    def run(*args, **kwargs):
+        try:
+            return change(*args, **kwargs)
+        finally:
+            invalidate_feature_cache()
+    return run
+
+
 def list_features() -> list[dict]:
     global _list_cache
     now = time.monotonic()
@@ -948,14 +963,15 @@ def _npm_install(feature_id: str, package: str) -> subprocess.CompletedProcess[s
 def _pip_install(feature_id: str, package: str | list[str]) -> subprocess.CompletedProcess[str]:
     """アドオン専用venvへ導入する。Control Deck本体のvenvは汚さない。"""
     root = _feature_root(feature_id)
-    python = shutil.which("python3")
+    python = host_support.python()
     if python is None:
         raise FeatureError("python3が必要です")
     venv = root / "venv"
-    if not (venv / "bin" / "pip").is_file():
+    stale = host_support.stale_venv(venv)
+    if stale or not (venv / "bin" / "pip").is_file():
         root.mkdir(parents=True, exist_ok=True)
         created = subprocess.run(
-            [python, "-m", "venv", str(venv)], capture_output=True, text=True, timeout=300, check=False,
+            [python, "-m", "venv", *(["--clear"] if stale else []), str(venv)], capture_output=True, text=True, timeout=300, check=False,
         )
         if created.returncode != 0:
             return created
@@ -971,7 +987,7 @@ def _install_package(feature_id: str, *, latest: bool) -> subprocess.CompletedPr
     if spec["kind"] == "python-lib":
         return _pip_install(feature_id, spec["latest_packages"] if latest else spec["packages"])
     if spec["kind"] == "system-browser":
-        raise FeatureError("この PC の Chrome を使います（ControlDeck からは入れません。OS のパッケージで導入・更新してください）")
+        raise FeatureError("この PC の Chrome を使います（AONEXIS からは入れません。OS のパッケージで導入・更新してください）")
     if spec["kind"] == "managed-script":
         from app.features import search_kinds
 
@@ -999,9 +1015,11 @@ def _tail(result: subprocess.CompletedProcess[str]) -> str:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def install(feature_id: str, *, accept_licenses: bool = False, platform: str | None = None,
             build_tools: str | None = None) -> dict:
     name = FEATURES[_known(feature_id)]["name"]
+    _require_host(feature_id)
     if FEATURES[feature_id]["kind"] == "android-sdk":
         from app.features import android_sdk
 
@@ -1028,7 +1046,8 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
     if FEATURES[feature_id]["kind"] == "system-packages":
         from app.features import system_packages
 
-        raise FeatureError(f"{name}は sudo が要るのでボタンでは入れられません。ターミナルで {system_packages.guide(feature_id)}")
+        why = "" if host_support.is_mac() else " sudo が要るので"
+        raise FeatureError(f"{name}は{why}ボタンでは入れられません。ターミナルで {system_packages.guide(feature_id)}")
     if FEATURES[feature_id]["kind"] == "playwright-browsers":
         return _install_playwright_browsers()
     if FEATURES[feature_id]["kind"] == "box-playwright":
@@ -1052,6 +1071,8 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
             release_bundle.install(feature_id, FEATURES[feature_id])
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
+        if FEATURES[feature_id].get("private_repo"):
+            private_catalog.remember(feature_id, FEATURES[feature_id])
         return status(feature_id)
     result = _install_package(feature_id, latest=False)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1136,7 +1157,7 @@ def _install_playwright_browsers() -> dict:
     from app.features import playwright_browsers
 
     if not playwright_browsers.overview()["available"]:
-        raise FeatureError("入れる先の Playwright が見つかりません（画面の依存・本体の playwright・Playwright MCP のどれも未導入）")
+        raise FeatureError("入れる先の Playwright が見つかりません（画面の依存・本体の playwright のどちらも未導入）")
     try:
         playwright_browsers.install_missing()
     except playwright_browsers.PlaywrightBrowsersError as exc:
@@ -1165,9 +1186,11 @@ def _autoconfigure(feature_id: str) -> None:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def update(feature_id: str) -> dict:
     """管理導入のランタイムを最新版へ更新する。外部PATH上の実体には触れない。"""
     name = FEATURES[_known(feature_id)]["name"]
+    _require_host(feature_id)
     if FEATURES[feature_id]["kind"] == "gpu-runtime":
         raise FeatureError(f"{name}の更新は非同期ジョブから実行してください")
     if FEATURES[feature_id]["kind"] == "speech-engine":
@@ -1191,9 +1214,10 @@ def update(feature_id: str) -> dict:
         previous = status(feature_id)["version"]
         return {**_install_box_playwright(), "previous_version": previous}
     if FEATURES[feature_id]["kind"] == "system-packages":
-        raise FeatureError(f"{name}は OS のパッケージです。ターミナルで sudo apt update && sudo apt upgrade してください")
+        command = "brew upgrade" if host_support.is_mac() else "sudo apt update && sudo apt upgrade"
+        raise FeatureError(f"{name}は OS のパッケージです。ターミナルで {command} してください")
     if not _managed_executable(feature_id).is_file():
-        raise FeatureError(f"Control Deckが導入した{name}のみ更新できます")
+        raise FeatureError(f"AONEXISが導入した{name}のみ更新できます")
     previous = status(feature_id)["version"]
     if FEATURES[feature_id]["kind"] == "release-bundle":
         from app.features import release_bundle
@@ -1202,6 +1226,8 @@ def update(feature_id: str) -> dict:
             result = release_bundle.install(feature_id, FEATURES[feature_id])
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
+        if FEATURES[feature_id].get("private_repo"):
+            private_catalog.remember(feature_id, FEATURES[feature_id])
         return {**status(feature_id), "previous_version": result["previous_version"] or previous}
     result = _install_package(feature_id, latest=True)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1221,6 +1247,8 @@ def _set_box_playwright(enabled: bool) -> dict:
 
 def enable(feature_id: str) -> dict:
     current = status(feature_id)
+    if note := host_support.unsupported(feature_id):
+        raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(True)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):
@@ -1300,6 +1328,7 @@ def restore_enabled_services() -> None:
     from app.addons import registry as addon_registry
     from app.features import release_bundle
 
+    sync_private(look=False)
     retire_removed_features()
     try:
         from app.patents import store as patent_store
@@ -1335,7 +1364,7 @@ def restore_enabled_services() -> None:
     threading.Thread(target=restore_workspaces, name="workspace-restore", daemon=True).start()
 
     for feature_id, spec in list(FEATURES.items()):
-        if spec["kind"] != "release-bundle":
+        if spec["kind"] != "release-bundle" or host_support.unsupported(feature_id):
             continue
         try:
             if release_bundle.current(feature_id) is None:
@@ -1371,6 +1400,7 @@ def disable(feature_id: str) -> dict:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def uninstall(feature_id: str) -> dict:
     if FEATURES[_known(feature_id)]["kind"] in ("playwright-browsers", "system-packages"):
         # ブラウザの置き場は E2E・箱・Workflow が共有で使う。OS のパッケージは ControlDeck の管理ではない
@@ -1430,11 +1460,12 @@ def uninstall(feature_id: str) -> dict:
             raise FeatureError(str(exc)) from exc
         return status(feature_id)
     if FEATURES[feature_id]["kind"] == "system-browser":
-        raise FeatureError("この PC の Chrome は ControlDeck からは消しません")
+        raise FeatureError("この PC の Chrome は AONEXIS からは消しません")
     if FEATURES[feature_id]["kind"] == "managed-script":
         # 導入先（例 ~/.local/share/searxng）と Apps の登録を巻き込むので、ここからは消さない
         raise FeatureError(f"{FEATURES[feature_id]['name']}は機能と拡張からはアンインストールできません（Apps から管理）")
     if FEATURES[feature_id]["kind"] == "npm-global":
+        _require_host(feature_id)
         result = _npm_global(["uninstall", "-g", FEATURES[feature_id]["package"]])
         if result.returncode != 0:
             raise FeatureError(f"{FEATURES[feature_id]['name']}の削除に失敗しました{_tail(result)}")

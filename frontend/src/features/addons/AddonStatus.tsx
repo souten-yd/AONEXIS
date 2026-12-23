@@ -22,7 +22,7 @@ export function addonStateMessage(state: AddonStateName): string {
   if (state === "degraded") return "一部の機能が停止しています。利用可能な機能はそのまま使えます。";
   if (state === "unavailable") return "拡張機能のserviceへ接続できません。";
   if (state === "setup_required") return "利用を始める前にセットアップを完了してください。";
-  if (state === "incompatible") return "このmanifestは現在のControl Deckと互換性がありません。";
+  if (state === "incompatible") return "このmanifestは現在のAONEXISと互換性がありません。";
   if (state === "enabling") return "拡張機能の状態を確認しています。";
   if (state === "installed_disabled") return "この拡張機能は無効です。";
   if (state === "disable_pending") return "拡張機能を安全に終了しています。";

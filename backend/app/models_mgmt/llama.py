@@ -3,10 +3,10 @@
 - 指定リリースから backend（Vulkan/ROCm/CUDA）を選んで導入。
 - systemd ユーザーユニットで llama-server を常駐（Web プロセスの子にしない）。
 - OpenAI 互換エンドポイント（http://127.0.0.1:<port>/v1）として登録し、
-  既存のチャット/ワークフロー/RAG から Ollama と同じインターフェースで使える。
+  既存のチャット/ワークフロー/RAG から OpenAI 互換の口で使える。
 
 方針: バグ取りは深追いしない。バイナリが起動しない環境では experimental として
-明示し、他機能（Ollama 等）に影響を与えない。
+明示し、他機能に影響を与えない。
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import release_assets
+from app.platforms import host
 from app.security import malware_scan
 
 logger = logging.getLogger("control_deck.llama")
@@ -42,14 +43,15 @@ UNIT_PREFIX = "cdapp-llama"  # cdapp- 始まりで systemd ヘルパーの検証
 # 版ディレクトリの保持数。直前の1版はロールバック先として残す。
 RETAIN_VERSIONS = 2
 
-# backend 種別 → リリース asset 名のマッチ規則（Linux のみ）
+# backend 種別 → リリース asset 名のマッチ規則
 BACKEND_PATTERNS = {
     "vulkan": re.compile(r"linux.*vulkan.*\.tar\.gz$", re.I),
     "rocm": re.compile(r"linux.*rocm.*\.tar\.gz$", re.I),
     "cuda": re.compile(r"linux.*cuda.*\.tar\.gz$", re.I),
+    "metal": re.compile(r"macos.*metal.*\.tar\.gz$", re.I),
 }
-# llama.cpp としてユーザーに提示するバックエンド。CUDA(NVIDIA)は当面 Ollama を使う方針のため除外。
-SELECTABLE_BACKENDS = ("rocm", "vulkan")
+# llama.cpp としてユーザーに提示するバックエンド。CUDA(NVIDIA)は当面対象外。
+SELECTABLE_BACKENDS = ("rocm", "vulkan", "metal")
 # ROCm ビルドは ROCm 10 系へ統一した（llama-builder の linux-rocm-r9700 は
 # amdrocm-core-dev10.0-gfx1201 でビルドされる）。ホストの ROCm ユーザースペースが
 # 別メジャーだと共有ライブラリを解決できないため、導入前に警告する材料として持つ。
@@ -58,15 +60,18 @@ BACKEND_LABELS = {
     "rocm": f"ROCm {ROCM_SERIES_MAJOR}（AMD）",
     "vulkan": "Vulkan（汎用GPU）",
     "cuda": "CUDA（NVIDIA）",
+    "metal": "Metal（この Mac）",
 }
+NO_HOST_BUILD = "この版に Mac 用はまだありません"
 ALIAS_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 # 投機デコードの種別。正はバイナリの --spec-type（detect_spec_types() が読む）で、
 # ここは保存値の検証に使う既知の上位集合。b10793 で dflash / dspark / eagle3 と
-# ngram の各方式が増えた。未知の値を unit 引数へ通さないためのゲートでもある。
+# ngram の各方式が増えた。dflash2 は Muse Glimmer 1.5 の先読みで、b13489 以降にある。
+# 未知の値を unit 引数へ通さないためのゲートでもある。
 SPEC_TYPES = (
     "none",
-    "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark",
+    "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dflash2", "draft-dspark",
     "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache",
 )
 
@@ -89,7 +94,7 @@ def parse_spec_types(value: str) -> list[str]:
 
 # 別途ドラフトGGUFが要る方式。MTPはターゲット自身のMTP層を使い、ngram系はモデル不要。
 SPEC_TYPES_NEEDING_DRAFT_MODEL = (
-    "draft-simple", "draft-eagle3", "draft-dflash", "draft-dspark",
+    "draft-simple", "draft-eagle3", "draft-dflash", "draft-dflash2", "draft-dspark",
 )
 # ドラフト側KVキャッシュ型。空文字はターゲット側と同じ（引数を渡さない）。
 DRAFT_CACHE_TYPES = ("", "f32", "f16", "bf16", "q8_0", "q4_0")
@@ -350,7 +355,6 @@ def save_endpoint(endpoint_id: str, patch: dict) -> dict:
     for other_id, other in cfg["endpoints"].items():
         if other_id != endpoint_id and int(other.get("port", 0)) == port:
             raise ValueError(f"ポート {port} はエンドポイント '{other_id}' が使用中です")
-    _ensure_port_free_for_other_runtimes(port)
     endpoint["label"] = str(endpoint.get("label") or f"ポート {port}")
     cfg["endpoints"][endpoint_id] = endpoint
     for instance in cfg["instances"].values():
@@ -358,25 +362,6 @@ def save_endpoint(endpoint_id: str, patch: dict) -> dict:
             instance["port"] = port
     _write_config(cfg)
     return endpoint
-
-
-def _ensure_port_free_for_other_runtimes(port: int) -> None:
-    """llama.cpp 以外の管理対象と衝突していないか確認する。
-
-    従来は llama instance 同士しか見ておらず、Ollama のポートを指定しても
-    保存は通り、起動して初めて失敗していた。
-    """
-    from urllib.parse import urlsplit
-
-    from app.models_mgmt import ollama
-
-    try:
-        ollama_port = urlsplit(ollama.base_url()).port
-    except ValueError:
-        ollama_port = None
-    if ollama_port and int(ollama_port) == int(port):
-        raise ValueError(f"ポート {port} は Ollama が使用しています")
-
 
 
 def delete_endpoint(endpoint_id: str) -> None:
@@ -600,7 +585,6 @@ def save_instance(alias: str, patch: dict) -> dict:
                 raise ValueError(f"エンドポイントは最大{MAX_ENDPOINTS}件です")
             if not 1024 <= port <= 65535:
                 raise ValueError("ポートは1024〜65535で指定してください")
-            _ensure_port_free_for_other_runtimes(port)
             endpoint_id = _endpoint_id_for_port(port)
             cfg["endpoints"][endpoint_id] = {**DEFAULT_ENDPOINT, "id": endpoint_id,
                                              "label": f"ポート {port}", "port": port}
@@ -785,8 +769,18 @@ def _sync_endpoint_units(endpoint_id: str) -> None:
         sd.set_enabled(name, alias == auto_start_winner)
 
 
+def _usable(backend: str) -> bool:
+    """この OS で動く種類か。GPU の使い方が決まっている OS（Mac の Metal）では、ほかの OS 用の種類を扱わない。"""
+    return not host.gpu_api or backend == host.gpu_api
+
+
+def active_usable() -> bool:
+    """今つないでいる種類がこの OS で動くか（Linux から写したデータの Mac では、置いてあっても動かない）。"""
+    return not host.gpu_api or _usable(str(get_config().get("backend") or host.gpu_api))
+
+
 def is_installed() -> bool:
-    return server_path().exists() and os.access(server_path(), os.X_OK)
+    return server_path().exists() and os.access(server_path(), os.X_OK) and active_usable()
 
 
 # ---- 環境検出 / バックエンド切り替え ----
@@ -799,7 +793,10 @@ def detect_backends() -> dict:
     - rocm: /dev/kfd（AMD ROCm カーネルドライバ）+ rocminfo/ライブラリ
     - vulkan: vulkaninfo または libvulkan
     - cuda: nvidia-smi または /usr/local/cuda
+    - metal: macOS なら常に使える。そのとき他は調べない（配布物が Linux 用なので動かない）
     """
+    if host.gpu_api == "metal":
+        return {"rocm": False, "vulkan": False, "cuda": False, "metal": True}
     rocm = os.path.exists("/dev/kfd") and (
         shutil.which("rocminfo") is not None or os.path.isdir("/opt/rocm")
     )
@@ -905,7 +902,7 @@ def installed_backends(tag: str = "") -> list[str]:
     resolved = tag or current_tag()
     out = []
     for b in BACKEND_PATTERNS:
-        if _find_binary(_backend_root(b, resolved), "llama-server") is not None:
+        if _usable(b) and _find_binary(_backend_root(b, resolved), "llama-server") is not None:
             out.append(b)
     return out
 
@@ -994,7 +991,7 @@ def runtime_status() -> dict:
     detected = detect_backends()
     installed = installed_backends()
     # 選択肢: rocm/vulkan のうち検出された（=このマシンで動く）+ 導入済み。
-    # CUDA(NVIDIA) は当面 Ollama 利用のため llama.cpp の選択肢に出さない。
+    # CUDA(NVIDIA) は当面 llama.cpp の選択肢に出さない。
     selectable = sorted(
         {b for b in SELECTABLE_BACKENDS if detected.get(b)} | {b for b in installed if b in SELECTABLE_BACKENDS}
     )
@@ -1036,7 +1033,7 @@ async def latest_tag() -> str:
 
 
 async def list_assets(tag: str = "") -> list[dict]:
-    """リリースの Linux 向け asset（backend 判別付き）を返す。tag 未指定は最新。"""
+    """リリースの asset（backend 判別付き）を返す。tag 未指定は最新。"""
     try:
         release = await release_assets.fetch_release(RELEASE_REPO, tag=tag)
     except release_assets.ReleaseError as exc:
@@ -1073,16 +1070,26 @@ async def available_update() -> dict:
     result["update_available"] = bool(
         installed and release["tag"] and _tag_sort_key(release["tag"]) > _tag_sort_key(installed)
     )
+    if host.gpu_api and not await asyncio.to_thread(is_installed):
+        result["update_available"] = False      # 写したデータの Linux 用の版。更新する物が無い
+    if host.gpu_api and _pick_asset(_classify_assets(release["assets"]), host.gpu_api) is None:
+        # 失敗ではない（自動更新で毎日通知しない）。Mac 用が付いた版が出るまで「更新あり」にしない
+        result["update_available"] = False
+        result["note"] = NO_HOST_BUILD
     return result
 
 
 async def _fetch_backend(job, backend: str, tag: str, assets: list[dict],
                          checksums: dict[str, str]) -> dict:
     """1 backend 分をダウンロード・検証・展開する（current は張り替えない）。"""
+    if not _usable(backend):
+        raise RuntimeError(f"{BACKEND_LABELS.get(backend, backend)} 版はこの機械では動きません")
     asset = _pick_asset(assets, backend)
+    if asset is None and host.gpu_api:
+        raise RuntimeError(f"{NO_HOST_BUILD}（{tag}）")
     if asset is None:
         available = sorted({a["backend"] for a in assets})
-        raise RuntimeError(f"{backend} 向けの Linux asset が見つかりません（利用可能: {available}）")
+        raise RuntimeError(f"{tag} に {BACKEND_LABELS.get(backend, backend)} 版がありません（利用可能: {available}）")
     dest_root = runtimes_dir() / tag / backend
     dest_root.mkdir(parents=True, exist_ok=True)
     archive = dest_root / asset["name"]
@@ -1145,7 +1152,7 @@ async def update_stream(job, tag: str = ""):
     active = str(get_config().get("backend") or "")
     targets = [b for b in installed_backends(previous) if b in SELECTABLE_BACKENDS] if previous else []
     if not targets:
-        raise RuntimeError("Control Deck が導入した llama.cpp がありません")
+        raise RuntimeError("AONEXIS が導入した llama.cpp がありません")
     resolved_tag = tag or await latest_tag()
     if resolved_tag == previous:
         return {"backend": active, "tag": previous, "version": previous,
@@ -1233,7 +1240,7 @@ def unit_name(alias: str | None = None) -> str:
 # した slot の巻き戻しに対応したら、この既定を反転すれば効く。それまでは
 # 退避のたびに 1〜2 秒と RAM 1.6GB を払う理由が無い。
 KV_SNAPSHOT_ENABLED = os.environ.get("CONTROL_DECK_LLM_KV_SNAPSHOT", "0") == "1"
-KV_SNAPSHOT_ROOT = Path("/dev/shm/control-deck/llm-kv")
+KV_SNAPSHOT_ROOT = host.ram_dir / "control-deck" / "llm-kv" if host.ram_dir else None      # None: RAM の置き場所が無いので預けない
 # これ未満は読み直しても数秒で終わる。預ける手間のほうが高い。
 KV_SNAPSHOT_MIN_TOKENS = 4096
 # 1 回の退避で預ける合計の上限。
@@ -1243,7 +1250,9 @@ KV_SNAPSHOT_MAX_BYTES = 8 * 1024**3
 KV_SNAPSHOT_MIN_AVAILABLE_BYTES = 6 * 1024**3
 
 
-def _kv_dir(alias: str, *, create: bool = False) -> Path:
+def _kv_dir(alias: str, *, create: bool = False) -> Path | None:
+    if KV_SNAPSHOT_ROOT is None:
+        return None
     safe = "".join(character if character.isalnum() or character in "._-" else "_" for character in alias)
     path = KV_SNAPSHOT_ROOT / (safe or "llama")
     if create:
@@ -1284,21 +1293,14 @@ def _kv_room_available(target: Path, wanted_bytes: int) -> bool:
         return False
     if usage.free - wanted_bytes < KV_SNAPSHOT_MIN_AVAILABLE_BYTES:
         return False
-    try:
-        with open("/proc/meminfo", encoding="ascii") as stream:
-            for line in stream:
-                if line.startswith("MemAvailable:"):
-                    available = int(line.split()[1]) * 1024
-                    return available - wanted_bytes >= KV_SNAPSHOT_MIN_AVAILABLE_BYTES
-    except (OSError, ValueError, IndexError):
-        return False
-    return True
+    mem = host.memory()
+    return mem is not None and mem.available - wanted_bytes >= KV_SNAPSHOT_MIN_AVAILABLE_BYTES
 
 
 def discard_prompt_state(alias: str) -> None:
     """預かっている状態を捨てる。次にいつ来るか分からない降ろし方のとき。"""
-    with suppress(OSError):
-        shutil.rmtree(_kv_dir(alias), ignore_errors=True)
+    if (directory := _kv_dir(alias)) is not None:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def save_prompt_state(alias: str) -> int:
@@ -1306,7 +1308,7 @@ def save_prompt_state(alias: str) -> int:
 
     失敗しても退避は止めない。預けられなければ、従来どおり読み直すだけである。
     """
-    if not KV_SNAPSHOT_ENABLED:
+    if not KV_SNAPSHOT_ENABLED or KV_SNAPSHOT_ROOT is None:
         return 0
     try:
         inst = get_instance(alias)
@@ -1372,6 +1374,8 @@ async def restore_prompt_state(alias: str) -> int:
     一度戻したら捨てる。同じものを二度戻す先は無く、抱え続ける理由も無い。
     """
     directory = _kv_dir(alias)
+    if directory is None:
+        return 0
     meta_path = directory / "meta.json"
     if not meta_path.is_file():
         return 0
@@ -1410,6 +1414,7 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     inst = get_instance(alias)
     if not inst.get("model_path"):
         raise RuntimeError("モデルファイルが未設定です")
+    kv_dir = _kv_dir(str(inst.get("alias") or "llama"))
     args = [
         str(server_path()),
         "--model", inst["model_path"],
@@ -1428,7 +1433,7 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
         "--ubatch-size", str(inst.get("ubatch_size", 512)),
         # 退避のときに会話の KV を書き出す先。tmpfs なので実体は RAM で、
         # プロセスが死んでも残り、再起動後に戻せる。
-        "--slot-save-path", str(_kv_dir(str(inst.get("alias") or "llama"))),
+        *(["--slot-save-path", str(kv_dir)] if kv_dir else []),
         "--cache-type-k", str(inst.get("cache_type_k", "f16")),
         "--cache-type-v", str(inst.get("cache_type_v", "f16")),
         "--threads", str(_threads_for(inst, "threads")),
@@ -1512,13 +1517,16 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     if role == "llm":
         # 思考（reasoning）はモデル個別設定。auto は何も指定せずモデル既定に任せる。
         # b10001 は --reasoning on|off|auto と --reasoning-budget N（-1=無制限 / 0=即終了）を持つ。
-        from app.models_mgmt import thinking
+        from app.models_mgmt import gguf_tensors, thinking
 
         think = thinking.spec(inst.get("think"), inst.get("think_budget_tokens"))
         if think.mode == "off":
             args += ["--reasoning", "off"]
         elif think.mode != "auto":
             args += ["--reasoning", "on", "--reasoning-budget", str(thinking.effective_budget(think))]
+        if think.mode != "auto" and gguf_tensors.effort_only_template(str(inst["model_path"])):
+            # 思考を切れず、強さだけを受けるモデル（既定が最も長い）。切を選んだら一番短い強さにする
+            args += ["--chat-template-kwargs", json.dumps({"reasoning_effort": think.reasoning_effort or "low"})]
     spec_type = str(inst.get("spec_type", "none"))
     try:
         spec_parts = parse_spec_types(spec_type)
@@ -1585,12 +1593,8 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
     # llama-server は --slot-save-path の置き場が無いと起動を拒否する（usage を
     # 出して exit 1）。unit 自身に作らせる。python 側で作ると、unit を書くだけの
     # 処理に副作用が付き、テストが偽の alias で書くたび実際の tmpfs が汚れる。
-    lines.append(
-        "ExecStartPre=" + " ".join(
-            _escape_exec_arg(a) for a in
-            ["/bin/mkdir", "-p", str(_kv_dir(str(inst.get("alias") or "llama")))]
-        )
-    )
+    if kv_dir:
+        lines.append("ExecStartPre=" + " ".join(_escape_exec_arg(a) for a in ["/bin/mkdir", "-p", str(kv_dir)]))
     lines += [
         "ExecStart=" + " ".join(_escape_exec_arg(a) for a in args),
         "Restart=on-failure",
@@ -1825,7 +1829,7 @@ async def _reclaim_gpu_before_load(alias: str) -> None:
 async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
     """instanceを必要ならオンデマンド起動し、/health 200（モデル読込完了）まで待つ。
 
-    チャット・埋め込み・再ランクの全経路で共通に使う（Ollamaの暗黙ロード相当）。
+    チャット・埋め込み・再ランクの全経路で共通に使う（要求による自動ロード）。
     """
     import asyncio
 

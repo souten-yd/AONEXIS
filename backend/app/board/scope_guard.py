@@ -22,6 +22,8 @@ from pathlib import Path
 
 from app.board import scope_hook, settings
 from app.config import data_dir
+from app.platforms import host
+from app.security import git_guard
 
 logger = logging.getLogger("control_deck.board.scope")
 
@@ -147,28 +149,47 @@ def stage(sock_dir: Path, scope: object = None) -> dict:
         _write(d / "active.json", {"paths": clean_paths(scope)})
     publish()
     _write(d / "config.json", {"mode": mode})
-    return {"hooks": {"PreToolUse": [{"matcher": HOOK_TOOLS, "hooks": [{"type": "command", "command": f"/usr/bin/python3 {script} {d}", "timeout": 10}]}]}}
+    return {"hooks": {"PreToolUse": [{"matcher": HOOK_TOOLS, "hooks": [{"type": "command", "command": f"{host.box_python} {script} {d}", "timeout": 10}]}]}}
 
 
 # ---- 実行後の監査 ----
 
-def _git(cwd: Path, *args: str) -> list[str]:
+class _Unreadable(Exception):
+    """git の様子を読めなかった。「変わったファイルが無い」とは違う。"""
+
+
+def _git(cwd: Path, *args: str, absent: bool = False) -> list[str]:
+    """git の結果の行。動かせない・失敗したら _Unreadable（absent なら、失敗は「無い」の意味なので空）。"""
     try:
-        out = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=20, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return []
+        out = subprocess.run(git_guard.command(cwd, *args), cwd=cwd, env=git_guard.environment(os.environ), stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError, git_guard.UnsafeRepository) as exc:
+        raise _Unreadable("git が時間切れです" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)) from exc
+    if out.returncode != 0 and not absent:
+        raise _Unreadable(out.stderr.strip()[:200] or f"git {args[0]} が失敗しました")
     return [line for line in out.stdout.splitlines() if line.strip()]
 
 
 def branch_of(cwd: Path) -> str:
-    return next(iter(_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")), "")
+    """今のブランチ。担当範囲はブランチの名前で引くので、git を動かせないときも監査ごと飛ばさないよう、HEAD のファイルから読む。"""
+    try:
+        here = Path(cwd).resolve()
+        dot = next((place / ".git" for place in (here, *here.parents) if (place / ".git").exists()), None)
+        if dot is None:
+            return ""
+        if dot.is_file():       # worktree。中身は「gitdir: <本当の場所>」
+            dot = dot.parent / dot.read_text(encoding="utf-8", errors="replace")[:4096].strip().removeprefix("gitdir: ")
+        with open(dot / "HEAD", encoding="utf-8", errors="replace") as file:
+            return file.read(1024).strip().partition("ref: refs/heads/")[2]
+    except OSError:
+        return ""
 
 
 def changed_files(cwd: Path) -> list[str]:
     """作業場で変わったファイル（未コミット＋ベース〔origin/main か main〕からのコミット済み）。"""
     files = {line[3:].split(" -> ")[-1].strip().strip('"') for line in _git(cwd, "status", "--porcelain")}
     for base in ("origin/main", "main"):
-        found = _git(cwd, "merge-base", "HEAD", base)
+        found = _git(cwd, "merge-base", "HEAD", base, absent=True)
         if found:
             files |= set(_git(cwd, "diff", "--name-only", f"{found[0]}..HEAD"))
             break
@@ -177,9 +198,12 @@ def changed_files(cwd: Path) -> list[str]:
 
 def audit(cwd: Path, paths: list[str]) -> list[str]:
     """担当範囲（paths）の外で変わったファイル。paths が空なら制限なし。"""
-    if not paths:
+    if not paths or not any(os.path.lexists(place / ".git") for place in (cwd, *Path(cwd).resolve().parents)):
         return []
-    return [f for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
+    try:
+        return [f for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
+    except _Unreadable as exc:      # 変えたファイルを確かめられない。範囲の外を変えた扱いにする
+        return [f".git（変えたファイルを確かめられません: {exc}）"]
 
 
 # ---- OpenCode のチャットの箱（権限プラグインが読む） ----

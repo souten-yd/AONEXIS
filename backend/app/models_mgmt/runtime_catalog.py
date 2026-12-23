@@ -67,6 +67,13 @@ class Entry:
     reason: str = ""               # 取得・登録できない理由（利用者向け・日本語で短く。supported=False のとき）
     source_url: str | None = None  # 出典の URL。None なら repo が HF の id のときだけ repo から作る（推測しない）
     checked: str | None = None     # 行の内容を確かめた日（YYYY-MM-DD）。確かめた日が分からない行は None
+    # 載るかの判断の根拠（model_fit）。fit_basis: runtime（ランタイムの判定）| measured（実測）| estimate（目安）| unknown
+    fit_basis: str = ""
+    need_vram_gib: float | None = None   # VRAM に置く量（RAM と分けて数える）
+    need_ram_gib: float | None = None    # RAM に置く量
+    disk_short: bool = False             # メモリには載るが、取得に要るディスクの空きが足りない（Strata の verdict=disk）
+    update: bool = False                 # 登録済みのモデルに新しい版がある（Strata の update）
+    update_hint: str = ""
 
     def api_row(self, fit: str) -> dict:
         return {
@@ -78,20 +85,29 @@ class Entry:
             "family": self.family, "files": list(self.files), "reason": self.reason,
             "source_url": self.source_url or (f"https://huggingface.co/{self.repo}" if self.repo else None),
             "checked": self.checked,
+            "fit_basis": self.fit_basis, "need_vram_gib": self.need_vram_gib, "need_ram_gib": self.need_ram_gib,
+            "disk_short": self.disk_short, "update": self.update,
         }
 
 
 # ---------------------------------------------------------------- Radiance（StillDeadcode の .rad・文章の LLM）
 # 大きさは HF のファイル一覧（2026-11-28）。動く版は README の「Needs radiance」と本番の 2.3.0 で確認。
 _R = "StillDeadcode/"
-_QWEN4_RADIANCE_CHECKED = "2026-12-12"   # Qwen4 の IQR-V4（HF の tree の lfs.size を GB に丸めた）
+_QWEN4_RADIANCE_CHECKED = "2026-12-20"   # Qwen4 の IQR-V4（HF の tree の lfs.size を GiB に丸めた・README の表の VRAM の目安）
+# PLE（n-gram の表）は 19.07 GiB で、ngram-placement: disk なら VRAM に載らず、ディスクから流す
+QWEN4_PLE_GIB = 19.07
+_QWEN4_IQR_V4 = (("iq2r", 32.42, 13.4), ("iq2r-l", 33.95, 14.9), ("iq3r-s", 36.83, 17.8), ("iq3r", 37.95, 18.9),
+                 ("iq3r-l", 39.40, 20.3), ("iq4r-s", 39.65, 20.6), ("iq4r", 40.52, 21.5), ("iq4r-l", 41.77, 22.7),
+                 ("iq5r-s", 43.02, 24.0), ("iq5r", 44.26, 25.2), ("iq6r-s", 45.51, 26.4), ("iq6r", 46.75, 27.7),
+                 ("iq6r-l", 48.00, 28.9), ("iq7r", 49.91, 30.8), ("iq8r", 54.50, 35.4))
+RADIANCE_LATEST_TAG = "2.11.0"        # Docker Hub stilldeadcode/radiance の最新（2026-12-19）
 _RADIANCE_CHECKED = "2026-11-28"     # HF のファイル一覧で大きさを確かめた日
 _SLY_CHECKED = "2026-11-27"          # sly_radiance_catalog.py の冒頭の確認日
 _STRATA_UNCENSORED_CHECKED = "2026-12-05"   # 白名単と量子化の作り・大きさを確かめた日
 _IQR_V4 = (("iq2r", 10.9), ("iq2r-l", 12.0), ("iq3r-s", 13.2), ("iq3r", 14.3), ("iq3r-l", 15.4),
            ("iq4r-s", 16.5), ("iq4r", 17.6), ("iq4r-l", 18.7), ("iq5r-s", 19.6), ("iq5r", 20.9),
            ("iq6r-s", 23.0), ("iq6r", 24.2), ("iq6r-l", 25.9), ("iq7r", 27.5), ("iq8r", 29.6))
-# (id, group, 系列名, 量子化の名前, repo, file, GB, 無検閲, tags)
+# (id, group, 系列名, 量子化の名前, repo, file, GB, 無検閲, tags[, 確認日[, VRAM の目安 GiB（PLE を除く）]])
 _RADIANCE: tuple[tuple, ...] = (
     *[(f"radiance-qwen38-27b-{q}-v4", "qwen38-27b", "Qwen3.8-27B", f"{q.upper()}（IQR-V4）",
        _R + "qwen3.8-27b-iqr-v4", f"qwen3.8-27b-{q}-v4.rad", gb, False, ()) for q, gb in _IQR_V4],
@@ -128,10 +144,13 @@ _RADIANCE: tuple[tuple, ...] = (
     ("radiance-inkling2-mini-iq4r-v4", "inkling-2-mini", "Inkling-2-Mini", "IQ4R-V4", _R + "inkling-2-mini-iq4r-v4",
      "inkling-2-mini-iq4r-v4.rad", 15.5, False, ("画像も読む",)),
     ("radiance-qwen4-35b-a3b-iq8r-df2", "qwen4-35b-a3b", "Qwen4-35B-A3B", "IQ8R（RTN）＋先読み（DFlash2）",
-     _R + "qwen4-35b-a3b-iq8r-rtn", "qwen4-35b-a3b-iq8r-df2.rad", 58.2, False, ("画像も読む", "Radiance 2.5.0〜")),
+     _R + "qwen4-35b-a3b-iq8r-rtn", "qwen4-35b-a3b-iq8r-df2-1215.rad", 54.2, False, ("画像も読む", "Radiance 2.5.0〜"),
+     _QWEN4_RADIANCE_CHECKED, 35.1),
+    # IQR-V4 の 15 段（ファイル名は -1215 付き）。(段, 大きさ GiB, PLE を除いた VRAM の目安 GiB)。出典は HF の README の表と tree
     *[(f"radiance-qwen4-35b-a3b-{q}-v4-df2", "qwen4-35b-a3b", "Qwen4-35B-A3B", f"{q.upper()}（IQR-V4）＋先読み（DFlash2）",
-       _R + "qwen4-35b-a3b-iqr-v4", f"qwen4-35b-a3b-{q}-v4-df2.rad", gb, False, ("画像も読む", "Radiance 2.6.0〜"),
-       _QWEN4_RADIANCE_CHECKED) for q, gb in (("iq3r", 40.7), ("iq4r", 43.5), ("iq5r", 47.5), ("iq6r-s", 48.9))],
+       _R + "qwen4-35b-a3b-iqr-v4", f"qwen4-35b-a3b-{q}-v4-df2-1215.rad", gib, False,
+       ("画像も読む", "Radiance 2.6.0〜", *(("32 GB の 1 枚向けのおすすめ",) if q == "iq6r-s" else ())),
+       _QWEN4_RADIANCE_CHECKED, vram) for q, gib, vram in _QWEN4_IQR_V4],
     ("radiance-gemma4-26b-a4b-dflash-fp8", "gemma4-26b", "Gemma4-26B-A4B", "FP8＋先読み（DFlash）",
      _R + "gemma4-26b-a4b-dflash-fp8", "gemma4-26b-a4b-dflash-fp8.rad", 36.4, False, ()),
     ("radiance-gemma4-26b-a4b-dflash-i8", "gemma4-26b", "Gemma4-26B-A4B", "I8＋先読み（DFlash）",
@@ -209,7 +228,17 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
                       "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
 }
-_STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "disk": "tight", "unknown": "unknown"}
+# Strata の verdict の "disk" は「ディスクの空きが足りない」で、メモリの判定ではない（メモリは mem_verdict）。
+# 以前は "disk" を「ぎりぎり」に写しており、メモリに余裕がある 51GB のモデルが「ぎりぎり」と出ていた（2026-12-19）。
+_STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "unknown": "unknown"}
+
+
+def _strata_row_fit(row: dict) -> tuple[str, bool]:
+    """Strata 本体の行 → (メモリの判定, ディスクが足りないか)。verdict が disk のときは mem_verdict を使う。"""
+    verdict = str(row.get("verdict") or "")
+    if verdict == "disk":
+        return _STRATA_FIT.get(str(row.get("mem_verdict") or ""), "unknown"), True
+    return _STRATA_FIT.get(verdict, "unknown"), False
 
 # Maya のモデルの説明（Maya 本体の docs/MODELS.md から）
 _MAYA_MODEL: dict[str, str] = {
@@ -222,7 +251,9 @@ _MAYA_MODEL: dict[str, str] = {
                       "Maya v1.2.23〜。Maya-L は無劣化（60 GB）、Maya-M（IQ3_S・45.9 GB）・Maya-S（IQ2_M・38.6 GB）は v1.2.25〜",
 }
 _RADIANCE_MODEL: dict[str, str] = {
-    "radiance:qwen4-35b-a3b": "IQR-V4 の各段は Radiance 2.6.0 以上が必要（IQ8R は 1 枚の GPU に載らないので載せていません）",
+    "radiance:qwen4-35b-a3b": "IQR-V4 の 15 段（Radiance 2.6.0 以上）。大きさの 19 GB は PLE の表でディスクから流す（VRAM には載らない）。"
+                              "32 GB の 1 枚は IQ6R-S がおすすめ（IQ5R まで楽に載る）。16 GB は expert_tiered（エキスパートを RAM に置く）が前提。"
+                              "Sly-Radiance は Qwen4 に未対応なので、Qwen4 は Radiance で",
 }
 
 
@@ -232,6 +263,7 @@ def _radiance_entries() -> list[Entry]:
         size_gib=row[6], uncensored=row[7], acquire="hf", source="hf", files=(row[5],),
         group=f"radiance:{row[1]}", group_name=row[2], label=row[3], tags=row[8],
         checked=row[9] if len(row) > 9 else _RADIANCE_CHECKED,
+        memory_gib=row[10] if len(row) > 10 else None, recommended=row[0].endswith("qwen4-35b-a3b-iq6r-s-v4-df2"),
     ) for row in _RADIANCE]
 
 
@@ -282,12 +314,45 @@ def _llama_entries() -> list[Entry]:
     rows.append(Entry(id="llama-qwen4-35b-a3b-uncensored-ad-iq4_xs", name="Qwen4-35B-A3B 無検閲 AD-IQ4_XS", repo=atomic,
                       quantization="AD-IQ4_XS", size_gib=35.4, label="AD-IQ4_XS", maker="AtomicChat", uncensored=True,
                       files=tuple(f"Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-0000{i}-of-00002.gguf" for i in (1, 2)), **base))
+    # 2026-12-19 利用者「無検閲のモデルも目録に加えてほしい」: 白名単の OpenUncensored（作り手）と、その再量子化の bartowski。
+    # 大きさは HF の tree の lfs.size（GiB・2026-12-19）。単一ファイルの物だけ。画像用 mmproj・MTP は別ファイルなので載せない。
+    base = dict(base, checked="2026-12-19")
+    for maker, repo, prefix, quants in (
+        ("OpenUncensored", "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF", "Qwen4-35B-A3B-Uncensored-",
+         (("Q4_K_M", 33.53), ("Q6_K", 47.51), ("Q8_0", 55.32))),
+        ("bartowski", "bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF", "OpenUncensored_Qwen4-35B-A3B-Uncensored-",
+         (("IQ3_M", 29.3), ("IQ4_XS", 30.01), ("Q4_K_M", 34.75), ("Q6_K", 49.68))),
+    ):
+        for quant, gb in quants:
+            rows.append(Entry(id=f"llama-qwen4-35b-a3b-uncensored-{maker.lower()}-{quant.lower()}",
+                              name=f"Qwen4-35B-A3B 無検閲 {quant}（{maker}）", repo=repo, quantization=quant, size_gib=gb,
+                              label=quant, maker=maker, uncensored=True, files=(f"{prefix}{quant}.gguf",),
+                              source_url=f"https://huggingface.co/{repo}", **base))
     return rows
+
+
+def _num(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _fallback_detail(memory_gib: float | None, ram: float | None, vram: float | None) -> dict:
+    """手の表（本体が読めないとき）の行の根拠は「目安」。RAM と VRAM に分けた量も出す。"""
+    from app.models_mgmt import model_fit
+
+    if memory_gib is None:
+        return {"fit_basis": model_fit.BASIS_UNKNOWN}
+    split = model_fit.judge_by_total(memory_gib, ram, vram, basis=model_fit.BASIS_ESTIMATE)
+    return {"fit_basis": model_fit.BASIS_ESTIMATE, "need_vram_gib": split["need_vram_gib"],
+            "need_ram_gib": split["need_ram_gib"]}
 
 
 def _strata_entries() -> list[Entry]:
     """Strata 本体の目録（読めなければ手の表）＋第三者の無検閲版。"""
-    from app.models_mgmt import strata_catalog, strata_live
+    from app.models_mgmt import model_fit, strata_catalog, strata_live
 
     nvidia = strata_catalog.has_nvidia_gpu()
     ram, vram = strata_catalog.machine_gib()
@@ -310,14 +375,20 @@ def _strata_entries() -> list[Entry]:
                 continue        # 目録が知っていて出さない行（提供を終えた・NVIDIA の要る・白名単の外の無検閲）。知らない行は従来どおり出す
             name, _desc = _STRATA_MODEL.get(family, (str(row.get("family_title") or family), ""))
             tags = tuple(t for t, on in (("画像も読む", row.get("images")), ("試験的", row.get("experimental"))) if on)
+            fit_value, disk_short = _strata_row_fit(row)
+            known_row = strata_catalog.get_quant(family, quant)
+            # 入れてある行は本体が download_gb=0 を返す。手の表に値があればそれを使う（無ければ「未確認」のまま）。
+            download = float(row.get("download_gb") or 0) or (known_row.download_gib if known_row else None) or None
             entry = Entry(
                 runtime="strata", id=f"{family}/{quant}", name=f"{name} · {row['model']}", format="strata-quant",
                 repo=STRATA_GSQ_REPO if family == "qwen" else "", quantization=quant,
-                size_gib=float(row.get("download_gb") or 0) or None, memory_gib=float(row.get("memory_gb") or 0) or None,
+                size_gib=download, memory_gib=float(row.get("memory_gb") or 0) or None,
                 supported=strata_catalog.is_valid(family, quant), note=str(row.get("about") or ""),
                 acquire="runtime", family=family, group=f"strata:{family}", group_name=name, label=str(row["model"]),
-                fit=_STRATA_FIT.get(str(row.get("verdict") or ""), "unknown"), recommended=bool(row.get("recommended")),
-                tags=tags)
+                fit=fit_value, recommended=bool(row.get("recommended")), tags=tags,
+                fit_basis=model_fit.BASIS_RUNTIME if fit_value != "unknown" else model_fit.BASIS_UNKNOWN,
+                need_vram_gib=_num(row.get("need_vram_gb")), need_ram_gib=_num(row.get("need_ram_gb")),
+                disk_short=disk_short, update=bool(row.get("update")), update_hint=str(row.get("update_hint") or ""))
             known = strata_catalog.get_quant(family, quant)
             if known is not None and known.uncensored:
                 entry = replace(entry, uncensored=True, maker=known.maker)     # 白名単の作り手の無検閲だけがここへ来る
@@ -340,7 +411,8 @@ def _strata_entries() -> list[Entry]:
                     acquire="runtime", family=family.id,
                     group=f"strata:{family.id}", group_name=name, label=quant.label,
                     # 判定はダウンロード量でなく必要メモリで 1 か所（strata_catalog.fit。本体の判定と同じ考え）
-                    fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"))
+                    fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"),
+                    **_fallback_detail(quant.memory_gib, ram, vram))
                 entry = _with_source(entry)
                 out.append(entry)
                 official[(family.id, quant.id)] = entry
@@ -353,7 +425,8 @@ def _strata_entries() -> list[Entry]:
             quantization=quant.upper(), size_gib=gb,
             memory_gib=base.memory_gib, uncensored=True, acquire="hf", source="hf", family=family, files=files,
             group=base.group, group_name=base.group_name, label=base.label, maker=maker, fit=base.fit,
-            tags=base.tags, checked=_STRATA_UNCENSORED_CHECKED))
+            tags=base.tags, checked=_STRATA_UNCENSORED_CHECKED, fit_basis=base.fit_basis,
+            need_vram_gib=base.need_vram_gib, need_ram_gib=base.need_ram_gib, disk_short=base.disk_short))
     return out
 
 
@@ -381,7 +454,7 @@ def _maya_entries() -> list[Entry]:
 
     probe は subprocess で重いので maya_s.catalog_cached（6 時間・失敗は 10 分は試さない）を通す。
     """
-    from app.models_mgmt import maya_s
+    from app.models_mgmt import maya_s, model_fit
 
     try:
         if not maya_s.installed():
@@ -397,10 +470,14 @@ def _maya_entries() -> list[Entry]:
         model = str(item.get("model") or "")
         tier = str(item.get("tier") or "")
         need = item.get("memory_gb")
-        fit = "unknown"
+        fit, basis, need_vram, need_ram = "unknown", model_fit.BASIS_UNKNOWN, None, None
         if isinstance(need, (int, float)) and capacity:
-            # Maya は使うエキスパートを GPU と RAM に置き、残りを SSD から読む: 超えても動くが遅い
-            fit = "fits" if need <= capacity - MAYA_HEADROOM_GB else "slow"
+            # Maya は使うエキスパートを GPU と RAM に置き、残りを SSD から読む: 超えても動くが遅い（「載らない」とは言わない）。
+            # 必要メモリと機械の RAM・VRAM は Maya 自身の probe の値（ランタイムの判定）。
+            split = model_fit.judge_by_total(float(need), float(memory.get("ram_gb") or 0), float(memory.get("vram_gb") or 0),
+                                             headroom_gib=MAYA_HEADROOM_GB)
+            fit = "fits" if split["fit"] == "fits" else "slow"
+            basis, need_vram, need_ram = split["basis"], split["need_vram_gib"], split["need_ram_gib"]
         reason = _maya_reason(item)
         out.append(Entry(
             runtime="maya", id=str(item["setup_id"]), name=f"{model} · {tier}", format="maya-quant",
@@ -410,7 +487,8 @@ def _maya_entries() -> list[Entry]:
             note=reason, reason=reason, acquire="maya", family=str(item.get("family") or ""),
             group=f"maya:{model.casefold()}", group_name=model, label=tier, fit=fit,
             registered=str(item.get("registered") or ""), folder_name=str(item.get("folder_name") or ""),
-            recommended=bool(item.get("recommended"))))
+            recommended=bool(item.get("recommended")), fit_basis=basis, need_vram_gib=need_vram,
+            need_ram_gib=need_ram))
     return out
 
 
@@ -432,31 +510,49 @@ def entries_for(runtime: str) -> list[Entry]:
     """目録の行。無検閲の行は作り手（repo の先頭）が白名単にあるものだけ（2026-12-05 利用者）。"""
     from app.models_mgmt import uncensored_whitelist
 
-    return [e for e in _raw_entries(runtime) if uncensored_whitelist.allowed(uncensored=e.uncensored, repo=e.repo)]
+    return [e for e in _raw_entries(runtime) if uncensored_whitelist.allowed(uncensored=e.uncensored, repo=e.repo or e.maker)]   # repo の無い行（Strata 本体の取得）は作り手で照合
 
 
 def get_entry(runtime: str, entry_id: str) -> Entry | None:
     return next((e for e in entries_for(runtime) if e.id == entry_id), None)
 
 
-def _fit_for(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> str:
-    """載るかの目安: ランタイム本体の判定があればそれ。無ければ大きさから（GPU に置くランタイム）。"""
+def fit_detail(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> dict:
+    """載るかの判断とその根拠。順: ランタイムの判定（Strata の verdict・Maya の probe）→ 実測 → 目安（大きさから）→ 不明。
+    RAM と VRAM は分けて返す（need_vram_gib・need_ram_gib）。"""
+    from app.models_mgmt import model_fit
+
     if entry.kind != "model" or not entry.supported:
-        return "unknown"
-    if entry.fit:
-        return entry.fit
-    return fit_by_size(entry.size_gib, ram_gib, vram_gib)
+        return {"fit": "unknown", "basis": model_fit.BASIS_UNKNOWN, "need_vram_gib": None, "need_ram_gib": None}
+    if entry.fit and entry.fit_basis in (model_fit.BASIS_RUNTIME, model_fit.BASIS_ESTIMATE):
+        return {"fit": entry.fit, "basis": entry.fit_basis, "need_vram_gib": entry.need_vram_gib,
+                "need_ram_gib": entry.need_ram_gib}
+    if entry.fit:        # 根拠の無い従来の行は値だけを通す
+        return {"fit": entry.fit, "basis": entry.fit_basis or model_fit.BASIS_UNKNOWN,
+                "need_vram_gib": entry.need_vram_gib, "need_ram_gib": entry.need_ram_gib}
+    if entry.registered:
+        measured = model_fit.measured_bytes({"runtime": entry.runtime if entry.runtime != "maya" else "maya-s",
+                                             "alias": entry.registered})
+        if measured is not None and vram_gib:
+            gib = round(measured / model_fit.GIB, 1)
+            return {"fit": "fits" if gib <= vram_gib else "slow", "basis": model_fit.BASIS_MEASURED,
+                    "need_vram_gib": gib, "need_ram_gib": None}
+    if entry.runtime == "radiance" and entry.memory_gib:
+        # PLE をディスクに置く前提の目安（README の est. VRAM）。KV は含むので余裕の 1.15 倍は掛けない
+        return model_fit.judge_by_size(entry.memory_gib, ram_gib, vram_gib, margin=1.0)
+    return model_fit.judge_by_size(entry.size_gib, ram_gib, vram_gib)
+
+
+def _fit_for(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> str:
+    """載るかの目安（画面の PC に載るか）。根拠つきの詳細は fit_detail。"""
+    return fit_detail(entry, ram_gib, vram_gib)["fit"]
 
 
 def fit_by_size(size: float | None, ram: float | None, vram: float | None) -> str:
     """Radiance・Sly は重みを GPU に置く: 大きさ×1.15 が VRAM に収まれば載る、RAM と合わせて収まれば遅い。"""
-    if not size or not vram:
-        return "unknown"
-    if vram >= size * 1.15:
-        return "fits"
-    if (ram or 0) and vram + float(ram) - 10 >= size:
-        return "slow"
-    return "no"
+    from app.models_mgmt import model_fit
+
+    return model_fit.judge_by_size(size, ram, vram)["fit"]
 
 
 def _installed(runtime: str) -> bool:
@@ -509,10 +605,13 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
     for index, (key, group) in enumerate(groups.items()):
         variants = []
         for entry in group:
+            detail = fit_detail(entry, ram, vram)
             variants.append({
                 "id": entry.id, "label": entry.label or entry.quantization or "標準", "quantization": entry.quantization,
                 "acquire": entry.acquire if entry.supported else "none",
-                "size_gib": entry.size_gib, "memory_gib": entry.memory_gib, "fit": _fit_for(entry, ram, vram),
+                "size_gib": entry.size_gib, "memory_gib": entry.memory_gib, "fit": detail["fit"],
+                "fit_basis": detail["basis"], "need_vram_gib": detail["need_vram_gib"], "need_ram_gib": detail["need_ram_gib"],
+                "disk_short": entry.disk_short, "update": entry.update, "update_hint": entry.update_hint,
                 "supported": entry.supported,
                 # 使えない理由は利用者向けの文だけ（開発者のメモはカードの note_expert へ）
                 "reason": "" if entry.supported else (entry.reason or "このランタイムではまだ使えません"),
@@ -552,9 +651,11 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
 
 def api_payload() -> dict:
     """GET /api/v1/models/catalog の本体（同期処理なので endpoint は def にする）。"""
-    from app.models_mgmt import strata_catalog
+    from app.models_mgmt import model_fit
 
-    ram, vram = strata_catalog.machine_gib()
+    machine = model_fit.machine()
+    ram = round(machine["ram_total"] / model_fit.GIB, 1) or None      # RAM は /proc/meminfo の MemTotal
+    vram = round(machine["vram_total"] / model_fit.GIB, 1) or None
     try:
         from app.models_mgmt import libraries
 
@@ -564,10 +665,16 @@ def api_payload() -> dict:
     blocks = []
     for spec in RUNTIMES:
         entries = entries_for(spec["id"])       # 1 回だけ作る（Maya の probe は重い）
-        rows = [entry.api_row(_fit_for(entry, ram, vram)) for entry in entries]
+        rows = []
+        for entry in entries:
+            detail = fit_detail(entry, ram, vram)
+            row = entry.api_row(detail["fit"])
+            row.update(fit_basis=detail["basis"], need_vram_gib=detail["need_vram_gib"], need_ram_gib=detail["need_ram_gib"])
+            rows.append(row)
         blocks.append({
             "id": spec["id"], "name": spec["name"], "installed": _installed(spec["id"]), "notice": spec.get("notice", ""),
             "formats": list(spec["formats"]), "acquire": spec["acquire"], "entries": rows,
             "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root,
         })
-    return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram}}
+    return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram,
+                                                 "ram_available_gib": round(machine["ram_available"] / model_fit.GIB, 1) or None}}

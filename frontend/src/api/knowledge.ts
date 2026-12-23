@@ -404,3 +404,37 @@ export const STORAGE_LABEL: Record<string, string> = {
 export const STATUS_LABEL: Record<string, string> = { current: "現行", superseded: "旧版", withdrawn: "廃止", cancelled: "廃止", unknown: "状態不明" };
 /** エッセンスのレビューの判断（backend/app/knowledge/essence.py の DECISIONS）。 */
 export const ESSENCE_DECISION_LABEL: Record<string, string> = { approved: "承認", rejected: "却下", returned: "差し戻し" };
+
+/** 資料の区分の表（GET /knowledge/access-rules）。資料がどの区分に当たるかのカテゴリの行と、当てはまる件数。判定は backend/app/knowledge/access_gate.py の 1 か所。 */
+export type AccessClass = "public" | "protected" | "patent_idea" | "license_prohibited";
+export type AccessWhenValue = string | boolean | (string | boolean)[] | { not: string | boolean | (string | boolean)[] };
+export type AccessAction = "allow" | "allow_and_lock" | "require_lock" | "deny";
+export type NoesisSync = "no" | "auto" | "public" | "vault";
+/** 取得の処理（区分の雛形を項目ごとに上書きする）。 */
+export interface AccessProcessing {
+  store_fulltext?: boolean; fts?: boolean; embed?: boolean; local_vlm?: boolean; noesis_sync?: NoesisSync; noesis_query?: boolean;
+}
+/** 保護の方針（用途 → 呼び手 → 扱い。区分の表を項目ごとに上書きする）。 */
+export type AccessProtection = Record<string, Record<string, AccessAction>>;
+export interface AccessCategory {
+  id: string; label: string; when: Record<string, AccessWhenValue>; class: AccessClass; processing: AccessProcessing; protection: AccessProtection;
+  why: string; basis: string;
+}
+export interface AccessRulesReport {
+  classes: { id: AccessClass; label: string; hint: string }[];
+  tiers: string[];
+  facts: { shard: string[]; kind: string[]; sensitivity: string[]; ai_use: string[] };
+  categories: (AccessCategory & { count: number; custom: boolean })[];
+  default_categories: AccessCategory[];
+  presets: Record<AccessClass, { processing: Required<AccessProcessing>; protection: Record<string, Record<string, AccessAction>> }>;
+  processing_keys: { id: keyof AccessProcessing; label: string; kind: "bool" | "sync" }[];
+  noesis_sync_values: NoesisSync[]; purposes: string[]; actions: AccessAction[];
+  total: number;
+  override: boolean;
+  problems: string[];
+}
+export const accessRulesKey = ["knowledge", "access-rules"] as const;
+export const fetchAccessRules = () => api<AccessRulesReport>("/knowledge/access-rules");
+export const saveAccessRules = (categories: AccessCategory[], confirm_license_downgrade = false) =>
+  api<AccessRulesReport>("/knowledge/access-rules", { method: "PUT", json: { categories, confirm_license_downgrade } });
+export const resetAccessRules = () => api<AccessRulesReport>("/knowledge/access-rules", { method: "DELETE" });

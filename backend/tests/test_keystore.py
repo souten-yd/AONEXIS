@@ -114,3 +114,43 @@ def test_old_ciphertext_written_before_the_refactor_is_still_readable(data):
     d.mkdir()
     (d / "keys.json").write_text(json.dumps({"keys": {"stackexchange_key": encrypt_text("se-key-0000")}, "forums": ["a.example.org"]}))
     assert research_keys.secret("stackexchange_key") == "se-key-0000"
+
+
+def test_key_files_written_by_hand_before_are_still_read_and_kept_0600(data, monkeypatch, tmp_path):
+    """目的: 外部モデル（cloud）・Noesis とのつなぎ（hub_link）・Web Push の VAPID・RunPod・ノード・家のハブの鍵を keystore へ寄せても、前の形で
+    書いたファイルが読め、書いたファイルが 0600 で、復号できない鍵は「無い」になること。
+    根拠: 2026-12-23 ルートの整理。cloud は前は書いてから chmod していて、書いている間は他の利用者に読める瞬間があった。
+    評価: 前の書き方（字下げ 1）のファイルを置いて各部品の関数で読む・書く。外へは出ない。"""
+    from app.alerts import webpush
+    from app.models_mgmt import cloud, homehub, nodes, runpod
+    from app.news import hub_link
+    from app.security import keystore
+    from app.security.crypto import encrypt_text
+
+    def mode(path):
+        return stat.S_IMODE(path.stat().st_mode)
+
+    monkeypatch.setattr(cloud, "_path", lambda: tmp_path / "cloud.json")
+    entry = {"key": encrypt_text(VALUE), "key_hint": VALUE[-4:]}
+    cloud._path().write_text(json.dumps({"providers": {"openrouter": entry}, "egress": {}}, indent=1))
+    assert cloud.api_key("openrouter") == VALUE
+    cloud.save_egress({next(iter(cloud.CALLERS)): True})
+    assert cloud.api_key("openrouter") == VALUE and mode(cloud._path()) == 0o600
+    cloud._path().write_text(json.dumps({"providers": {"openrouter": {"key": "壊れた"}}, "egress": {}}))
+    assert cloud.api_key("openrouter") == ""
+
+    monkeypatch.setattr(hub_link, "_path", lambda: tmp_path / "news" / "hub.json")
+    hub_link._path().parent.mkdir()
+    hub_link._path().write_text(json.dumps({**hub_link._empty(), "url": "http://192.168.1.9:1", "token_enc": encrypt_text(VALUE)}, indent=1))
+    hub_link.update(lambda s: s.update(verified=True))
+    assert hub_link._token(hub_link.load()) == VALUE and hub_link.load()["verified"] and mode(hub_link._path()) == 0o600
+
+    monkeypatch.setattr(webpush, "_key_path", lambda: tmp_path / "push" / "vapid.json")
+    first = webpush.public_key()
+    assert webpush.public_key() == first and mode(webpush._key_path()) == 0o600
+    assert set(json.loads(webpush._key_path().read_text())) == {"private_encrypted", "public"}
+
+    monkeypatch.setattr(runpod, "_load", lambda: {"key": encrypt_text(VALUE), "pod_keys": {"p": encrypt_text(PLAIN), "bad": "壊れた"}})
+    assert (runpod.api_key(), runpod.pod_key("p"), runpod.pod_key("bad"), runpod.pod_key("none")) == (VALUE, PLAIN, "", "")
+    assert nodes.api_key_of({"key": encrypt_text(VALUE)}) == VALUE and nodes.api_key_of({"key": "壊れた"}) == "" == nodes.api_key_of({})
+    assert homehub._key({"key": keystore.seal(VALUE)}) == VALUE and homehub._key({}) == ""

@@ -91,3 +91,15 @@ def rows(*, refresh: bool = False) -> list[dict] | None:
     except OSError:
         pass
     return data
+
+
+def cached_rows() -> list[dict] | None:
+    """前に読んだ目録の写しだけを返す（古くてもよい・subprocess は起こさない）。GPU の受け入れのように待てない所が使う。"""
+    control = _control_dir()
+    if control is None:
+        return None
+    try:
+        data = json.loads(_cache_file(control.name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, list) else None

@@ -7,7 +7,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  CLOUD_QUERY_KEY, cloudGatewayId, getCloudAccount, getCloudState, getCloudUsage, listCloudRemoteModels,
+  CLOUD_QUERY_KEY, cloudCost, cloudGatewayId, getCloudAccount, getCloudState, getCloudUsage, listCloudRemoteModels,
   saveCloudEgress, saveCloudProvider,
   type CloudDataPolicy, type CloudExcludedModels, type CloudPrivacy, type CloudProvider, type CloudProviderPatch, type CloudRemoteModel,
   type CloudState, type CloudUsageRow,
@@ -155,7 +155,7 @@ function useSaveProvider(provider: string) {
 }
 
 export function FrontierModelsGroup() {
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: CLOUD_QUERY_KEY, queryFn: getCloudState });
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: CLOUD_QUERY_KEY, queryFn: getCloudState, refetchInterval: 30_000 });
   if (isLoading) return <Skeleton className="h-11" />;
   if (!data) {
     return (
@@ -232,6 +232,29 @@ function StatusChip({ provider }: { provider: CloudProvider }) {
   );
 }
 
+const rateNames: Record<string, string> = { requests: "リクエスト", tokens: "トークン", "input-tokens": "入力", "output-tokens": "出力" };
+
+function MonthlyUsage({ provider: p }: { provider: CloudProvider }) {
+  const month = p.month;
+  const snapshot = month?.snapshot;
+  return (
+    <div className="num space-y-1 rounded-xl bg-zinc-100 p-3 text-xs dark:bg-zinc-800/70">
+      <p className="font-medium">今月の使用量（AONEXIS 経由）</p>
+      {month ? <>
+        <p>{month.calls.toLocaleString()} 回（失敗 {month.errors} 回）</p>
+        <p className="flex flex-wrap gap-x-3"><span>入力 {month.prompt_tokens.toLocaleString()} tok</span><span>出力 {month.completion_tokens.toLocaleString()} tok</span></p>
+        <p>費用 {cloudCost(month, usd(p.spent_this_month_usd))}</p>
+        {!!month.unpriced && <p className="text-amber-700 dark:text-amber-300">金額が返らなかった {month.unpriced} 回は月の上限に含まれません。</p>}
+      </> : <p>未取得</p>}
+      {snapshot && <>
+        <p className="break-all pt-1">API の残り / 上限（{snapshot.model}・{new Date(snapshot.at * 1000).toLocaleString()} 時点）</p>
+        {Object.entries(snapshot.rates).map(([k, v]) => <p key={k}>{rateNames[k]} {v.remaining.toLocaleString()} / {v.limit.toLocaleString()}</p>)}
+      </>}
+      {p.id !== "openrouter" && <p className="text-zinc-600 dark:text-zinc-300">契約の残高・月間上限は未取得です。{p.keys_url && <a className="underline" href={p.keys_url} target="_blank" rel="noreferrer">提供元で確認</a>}</p>}
+    </div>
+  );
+}
+
 function ProviderCard({ provider: p }: { provider: CloudProvider }) {
   const show = useToasts((s) => s.show);
   const save = useSaveProvider(p.id);
@@ -264,6 +287,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
   };
   const enableBlocked = !p.configured ? "先に Settings の「API キー」でキーを入れます"
     : isCustom && !p.base_url ? "先に送信先の URL を保存します" : "";
+  const unknownCost = !!p.month?.unpriced && p.month.unpriced === p.month.calls - p.month.errors && !p.spent_this_month_usd;
   const ratio = p.monthly_budget_usd > 0 ? p.spent_this_month_usd / p.monthly_budget_usd : 0;
   const policy = POLICIES.find((o) => o.id === p.data_policy);
   const hasAccount = p.id === "openrouter";
@@ -348,6 +372,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
                         <span className="min-w-0 flex-1 py-1.5">
                           <span className="block break-all font-mono text-[11px] leading-snug">{gatewayId}</span>
                           {info && <ModelMeta model={{ ...info, context_length: null }} policy={p.data_policy} />}
+                          <span className="block text-[11px]">コンテキスト {(info?.context_length ?? p.contexts?.[m])?.toLocaleString() ?? "未取得"}{info?.output_limit ? ` · 出力上限 ${info.output_limit.toLocaleString()}` : ""}</span>
                         </span>
                         <button type="button" onClick={() => copy(gatewayId)} aria-label={`${gatewayId} をコピー`}
                           className="min-h-11 shrink-0 rounded-lg px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">コピー</button>
@@ -366,7 +391,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
           {policy && (
             <fieldset disabled={busy} className="text-xs">
               <legend className="font-medium">データの扱い</legend>
-              <p className="text-[11px] leading-relaxed text-zinc-500">{p.name} がどの提供元へ回してよいか。ControlDeck がすべての要求に付けます。</p>
+              <p className="text-[11px] leading-relaxed text-zinc-500">{p.name} がどの提供元へ回してよいか。AONEXIS がすべての要求に付けます。</p>
               <div className="mt-1 space-y-1.5">
                 {POLICIES.map((o) => (
                   <label key={o.id} className={`flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 ${o.id === p.data_policy
@@ -383,22 +408,23 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
             </fieldset>
           )}
 
+          {p.configured && <MonthlyUsage provider={p} />}
           {p.configured && hasAccount && <AccountBlock provider={p} />}
 
           {p.configured && (
             <form onSubmit={submitBudget} className="text-xs">
-              <label htmlFor={`${panelId}-budget`} className="font-medium">{hasAccount ? "ControlDeck の月の上限（USD）" : "月の上限（USD）"}</label>
-              {hasAccount && <p className="text-[11px] leading-relaxed text-zinc-500">ControlDeck が数えた使用額で送信を止める上限です。{p.name} の残高とは別に働きます。</p>}
+              <label htmlFor={`${panelId}-budget`} className="font-medium">AONEXIS の月の上限（USD）</label>
+              <p className="text-[11px] leading-relaxed text-zinc-500">提供元から金額を取得できた分だけを合計し、上限に達すると送信を止めます。</p>
               <div className="mt-1 flex gap-2">
                 <input id={`${panelId}-budget`} type="number" inputMode="decimal" min={0} max={100000} step="any" value={budget}
-                  onChange={(e) => setBudget(e.target.value)} placeholder="上限なし" className={`${field} num`} />
+                  onChange={(e) => setBudget(e.target.value)} placeholder="未設定" className={`${field} num`} />
                 <button type="submit" disabled={busy || !budgetValid || budgetValue === p.monthly_budget_usd} className={smallButton}>保存</button>
               </div>
               <p className="num mt-1.5 flex flex-wrap justify-between gap-x-2 text-[11px] text-zinc-600 dark:text-zinc-300">
-                <span>今月の使用 {usd(p.spent_this_month_usd)}</span>
-                <span className="text-zinc-500">{p.monthly_budget_usd > 0 ? `上限 ${usd(p.monthly_budget_usd)}（${Math.round(ratio * 100)}%）` : "上限なし"}</span>
+                <span>今月の使用 {cloudCost(p.month, usd(p.spent_this_month_usd))}</span>
+                <span className="text-zinc-500">{p.monthly_budget_usd > 0 ? `上限 ${usd(p.monthly_budget_usd)}${unknownCost ? "" : `（${Math.round(ratio * 100)}%）`}` : "上限未設定"}</span>
               </p>
-              {p.monthly_budget_usd > 0 && (
+              {p.monthly_budget_usd > 0 && !unknownCost && (
                 <>
                   <div role="progressbar" aria-label={`${p.name} の今月の使用`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))}
                     className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
@@ -465,7 +491,7 @@ function AccountBlock({ provider: p }: { provider: CloudProvider }) {
               <p className="text-[11px] text-zinc-500">アカウントの残高は取得できませんでした。</p>
             )}
             <p className="text-[11px] text-zinc-500">
-              このキーの上限: {a.limit_remaining === null ? "なし" : `残り ${usd(a.limit_remaining)}${a.limit !== null ? ` / ${usd(a.limit)}` : ""}`}
+              このキーの上限: {a.limit_remaining === null ? (a.limit === null ? "未取得" : `${usd(a.limit)}（残り未取得）`) : `残り ${usd(a.limit_remaining)}${a.limit !== null ? ` / ${usd(a.limit)}` : ""}`}
             </p>
             {((a.balance !== null && a.balance <= 0) || (a.limit_remaining !== null && a.limit_remaining <= 0)) && (
               <p className="flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400">
@@ -936,7 +962,7 @@ function EgressBlock({ state }: { state: CloudState }) {
 /** 過去 30 日の使用量。開いたときだけ取りに行く。 */
 function UsageBlock({ providers, callerLabels }: { providers: CloudProvider[]; callerLabels: Record<string, string> }) {
   const [open, setOpen] = useState(false);
-  const usage = useQuery({ queryKey: ["cloud-usage", 30], queryFn: () => getCloudUsage(30), enabled: open });
+  const usage = useQuery({ queryKey: ["cloud-usage", 30], queryFn: () => getCloudUsage(30), refetchInterval: 30_000, enabled: open });
   const rows = usage.data?.rows ?? [];
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
   const totals = useMemo(() => {
@@ -955,7 +981,7 @@ function UsageBlock({ providers, callerLabels }: { providers: CloudProvider[]; c
   return (
     <details className="group/usage rounded-xl bg-zinc-50 dark:bg-zinc-800/50" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-semibold">
-        <span className="flex-1">使用量<span className="ml-1 text-[11px] font-normal text-zinc-500">過去 30 日</span></span>
+        <span className="flex-1">使用量<span className="ml-1 text-[11px] font-normal text-zinc-500">過去 30 日・直近 2,000 件まで</span></span>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-400 transition-transform group-open/usage:rotate-90" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
       </summary>
       <div className="space-y-3 px-3 pb-3 text-xs">
@@ -973,7 +999,7 @@ function UsageBlock({ providers, callerLabels }: { providers: CloudProvider[]; c
                     <li key={id} className="flex flex-wrap items-baseline justify-between gap-x-3">
                       <span className="font-medium">{name(id)}</span>
                       <span className="num text-zinc-600 dark:text-zinc-300">
-                        {t.calls.toLocaleString()} 回{t.failed > 0 ? `（失敗 ${t.failed.toLocaleString()}）` : ""} · {t.tokens.toLocaleString()} tok · {t.unpriced === t.calls ? "費用 —" : usd(t.cost)}
+                        {t.calls.toLocaleString()} 回{t.failed > 0 ? `（失敗 ${t.failed.toLocaleString()}）` : ""} · {t.tokens.toLocaleString()} tok · {t.unpriced === t.calls ? "金額未取得" : usd(t.cost) + (t.unpriced ? "（一部）" : "")}
                       </span>
                     </li>
                   ))}

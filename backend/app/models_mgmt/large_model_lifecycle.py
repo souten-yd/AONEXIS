@@ -138,7 +138,7 @@ def follow_selection(runtime: str) -> None:
             from app.models_mgmt import llama
 
             backend = str(llama.get_config().get("backend") or "")
-            if backend not in ("rocm", "vulkan"):
+            if backend not in llama.SELECTABLE_BACKENDS:
                 return
             update["selected_backend"] = backend
         save_policy(policy.model_copy(update=update))
@@ -388,7 +388,7 @@ async def autostart() -> str | None:
 
     Only one of the two can be resident, so at most one is started.
     """
-    from app.models_mgmt import maya_s, strata, strata_gateway
+    from app.models_mgmt import maya_s, strata, strata_gateway, weights
     from app.models_mgmt.runtime_policy import prefer_models
 
     try:
@@ -397,13 +397,13 @@ async def autostart() -> str | None:
                 return f"{MAYA}:{maya_s.ALIAS}"
         if strata.installed():
             for item in prefer_models(await asyncio.to_thread(strata_gateway.list_instances), STRATA):
-                if item.get("auto_start") and item.get("activated"):
+                if item.get("auto_start") and item.get("activated") and weights.usable(weights.annotate(dict(item))):
                     if await strata_gateway.ensure_ready(str(item["alias"])):
                         return f"{STRATA}:{item['alias']}"
         for container, module in container_modules().items():
             if module.installed():
                 for item in prefer_models(await asyncio.to_thread(module.list_instances), container):
-                    if item.get("auto_start"):
+                    if item.get("auto_start") and weights.usable(weights.annotate(dict(item))):
                         if await module.ensure_ready(str(item["alias"]), start=True):
                             return f"{container}:{item['alias']}"
     except Exception:  # noqa: BLE001 - startup must continue

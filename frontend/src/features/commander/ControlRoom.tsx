@@ -11,7 +11,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  answerLeaderQuestion, createAutoTeam, deleteTeam, fetchAccounts, fetchTeamsSummary, landTeam, resumeLeader,
+  answerLeaderQuestion, createAutoTeam, deleteTeam, fetchAccounts, fetchTeamsSummary, keptText, landTeam, resumeLeader,
   type CommanderAccount, type CommanderConsole, type RoomAttention, type Team, type TeamRoom,
 } from "../../api/commander";
 import { fetchRunpodOverview, runpodOverviewKey } from "../../api/runpod";
@@ -31,6 +31,7 @@ const PHASE_LABEL: Record<TeamRoom["phase"], string> = { "": "", plan: "計画",
 const EMPTY_ROOM: TeamRoom = {
   state: "idle", attention: [], phase: "", progress: { done: 0, total: 0 }, active: 0, leader_status: "", outcome: "", landed: false,
   request: "", started_at: 0, finished_at: 0, tokens: 0, cost_usd: 0,
+  conversation_id: "", last: "", summary: "", can_land: false, draft: "",
 };
 const roomOf = (team: Team): TeamRoom => team.room ?? EMPTY_ROOM;
 
@@ -287,7 +288,7 @@ function TidyTeam({ team, onChanged }: { team: Team; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    try { await deleteTeam(team.id); setConfirm(false); onChanged(); show("チームを片付けました"); }
+    try { const kept = await deleteTeam(team.id); setConfirm(false); onChanged(); show(keptText("チームを片付けました", kept)); }
     catch (e) { show(e instanceof Error ? e.message : "片付けられませんでした", "error"); }
     setBusy(false);
   };

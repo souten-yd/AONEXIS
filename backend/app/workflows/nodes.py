@@ -12,6 +12,7 @@ import contextvars
 import heapq
 import io
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -1082,7 +1083,18 @@ async def node_file_glob(config: dict, ctx: dict) -> dict:
     return {"matches": matches, "paths": [item["path"] for item in matches], "count": len(matches)}
 
 
-# ---- LLM（OpenAI 互換 Chat Completions: Ollama / vLLM / llama.cpp / OpenAI 等） ----
+# ---- LLM（OpenAI 互換 Chat Completions: vLLM / llama.cpp / OpenAI 等） ----
+
+
+def default_llm_url() -> str:
+    """宛先を書かないノードの既定の LLM の宛先。ControlDeck のゲートウェイ（Models で選んだランタイムへ解決される）。
+    書き出した単体のアプリ（models_mgmt を含まない）では、本体の既定のアドレスを返す（宛先は設定で書く）。"""
+    try:
+        from app.models_mgmt.gateway import default_llm_url as _gateway_url
+
+        return _gateway_url()
+    except ImportError:
+        return "http://127.0.0.1:8765/api/v1/llm/v1"
 
 
 def _strip_json_fences(text: str) -> str:
@@ -1164,10 +1176,11 @@ async def _with_skills(system: str, config: dict, base_url: str, model: str) -> 
     if not selected:
         return system
     from app.knowledge import protection
+    from app.knowledge import access_gate
     from app.skills import serve
 
     try:
-        text = await serve.workflow_system_text(selected, local=protection.is_local_endpoint(base_url, model))
+        text = await serve.workflow_system_text(selected, local=access_gate.is_local_endpoint(base_url, model))
     except serve.ServeError as exc:
         raise NodeError(str(exc), code="SKILL_UNAVAILABLE", retryable=False) from exc
     return f"{system}\n\n{text}" if system else text
@@ -1178,7 +1191,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
-    base_url = render_template(str(config.get("base_url", "http://127.0.0.1:11434/v1")), ctx).strip().rstrip("/")
+    base_url = render_template(str(config.get("base_url", default_llm_url())), ctx).strip().rstrip("/")
     model = render_template(str(config.get("model", "llama3")), ctx).strip()
     if not base_url.startswith(("http://", "https://")) or not model:
         raise NodeError("LLM runtime routeが不正です", code="LLM_ROUTE_INVALID", retryable=False)
@@ -1188,10 +1201,11 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     if ctx_protected(ctx):
         # このフローは守るデータ（規格・自分のアイデア）を読んでいる。プロンプトに入りうるので、ローカルの LLM だけ
         from app.knowledge import protection
+        from app.knowledge import access_gate
 
         try:
-            protection.require_local_endpoint(base_url, model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_endpoint(base_url, model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
     try:
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
@@ -1204,7 +1218,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
             await ensure_chat_model_ready(
                 base_url,
                 model,
-                keep_alive=config.get("keep_alive"),
                 timeout_seconds=float(config.get("startup_timeout") or 240),
             )
         except (RuntimeStartupError, ValueError) as exc:
@@ -1213,7 +1226,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     prompt = render_template(str(config.get("prompt", "")), ctx)
     system = render_template(str(config.get("system", "")), ctx)
     system = await _with_skills(system, config, base_url, model)
-    api_key = str(config.get("api_key", "") or "sk-no-key")
+    api_key = str(config.get("api_key") or "")      # 無ければ空のまま渡す。何を付けるかは LLM の出口（internal_api_key）が宛先で決める
     if str(config.get("agent_tools", "") or "") == "1":
         # エージェントモード: LLM が既存ノードをツールとして自律的に呼ぶ
         return await _agent_llm(base_url, model, api_key, system, prompt, config, ctx)
@@ -1228,16 +1241,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         "temperature": float(config.get("temperature", 0.7)),
         "stream": False,
     }
-    # モデル常駐時間（大型モデルの都度ロード＝数十秒を防ぐ）。設定値、ノードで上書き可
-    ka = config.get("keep_alive")
-    if not ka:
-        try:
-            from app.models_mgmt import ollama
-
-            ka = ollama.get_settings().get("default_keep_alive")
-        except Exception:
-            ka = "30m"
-    payload["keep_alive"] = ka or "30m"
     # 無指定でも有限にする。reasoning modelが回答なしでcontext上限まで走るのを防ぐ。
     payload["max_tokens"] = int(config.get("max_tokens") or 2048)
     # 構造化出力（OpenAI 互換 response_format。非対応サーバーはエラーを返すので
@@ -1258,31 +1261,6 @@ async def node_llm(config: dict, ctx: dict) -> dict:
             "json_schema": {"name": "output", "schema": schema_obj, "strict": True},
         }
     timeout = min(float(config.get("timeout", 120)), 600)
-
-    # think(推論表示/オフ): 指定あり & Ollama ネイティブ & 構造化出力なし の場合に適用。
-    # OpenAI 互換 API では think が効かないためネイティブ /api/chat を使う
-    think = None
-    try:
-        from app.models_mgmt import ollama as _ol
-
-        tc = config.get("think")
-        think = _ol.normalize_think(tc) if tc not in (None, "") else _ol.effective_think(model)
-    except Exception:
-        think = None
-    if think is not None and not response_format and base_url.endswith("/v1"):
-        opts: dict = {"temperature": payload["temperature"]}
-        opts["num_predict"] = payload["max_tokens"]
-        try:
-            r = await _llm_post(_llm_request(base_url, model, api_key, ctx, timeout=timeout), "/api/chat", {
-                "model": model, "messages": messages, "stream": False,
-                "think": think, "keep_alive": payload["keep_alive"], "options": opts},
-                timeout=timeout, base=base_url[:-3])
-        except httpx.HTTPError as e:
-            raise NodeError(f"LLM 接続失敗: {e}")
-        if r.status_code >= 400:
-            raise NodeError(f"LLM エラー {r.status_code}: {r.text[:200]}")
-        msg = r.json().get("message", {})
-        return {"content": msg.get("content", ""), "thinking": msg.get("thinking", "") or "", "model": model}
 
     llm_request = _llm_request(base_url, model, api_key, ctx, timeout=timeout)
 
@@ -1334,7 +1312,7 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     operation = str(config.get("operation") or "embedding")
     if operation not in {"embedding", "rerank", "judge"}:
         raise NodeError(f"未対応のAI補助操作です: {operation}")
-    base_url = render_template(str(config.get("base_url") or "http://127.0.0.1:11434/v1"), ctx).rstrip("/")
+    base_url = render_template(str(config.get("base_url") or default_llm_url()), ctx).rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         raise NodeError("base_urlはhttp(s) URLで指定してください")
     model = render_template(str(config.get("model") or ""), ctx).strip()
@@ -1345,12 +1323,13 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     base_url, model = resolve_target(base_url, model)
     if ctx_protected(ctx):     # 守るデータを読んだあとの埋め込み・並べ替え・判定は、ローカルの接続先だけ
         from app.knowledge import protection
+        from app.knowledge import access_gate
 
         try:
-            protection.require_local_endpoint(base_url, model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_endpoint(base_url, model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
-    api_key = str(config.get("api_key") or "sk-no-key")
+    api_key = str(config.get("api_key") or "")
     timeout = max(5.0, min(float(config.get("timeout") or 120), 300.0))
     report_progress("AI補助処理を準備中", 0, 2)
     try:
@@ -1513,12 +1492,13 @@ async def _agent_call_tool(name: str, args: dict, ctx: dict) -> str:
                 for x in fed["results"][:8]) or "(結果なし)"
         if name == "rag_query":
             from app.knowledge import protection
+            from app.knowledge import access_gate
 
             endpoint = ctx.get("__llm_endpoint__")
             if endpoint is not None:   # エージェントの LLM がローカルでなければ、守るコレクションは引かせない
                 try:
-                    protection.require_local_for([str(args.get("collection", "docs") or "docs")], *endpoint)
-                except protection.ProtectedLocalOnly as exc:
+                    access_gate.require_local_for([str(args.get("collection", "docs") or "docs")], *endpoint)
+                except access_gate.ProtectedLocalOnly as exc:
                     return f"ツールエラー: {exc}"
             out = await node_rag_query({"collection": str(args.get("collection", "docs") or "docs"),
                                         "question": str(args.get("question", ""))}, ctx)
@@ -2067,7 +2047,15 @@ async def node_wol(config: dict, ctx: dict) -> dict:
 # これらは登録済みコマンド相当。shell=False の配列実行で、shell 文字列連結はしない。
 
 
-async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_text: str | None = None) -> dict:
+# 本体だけが使う環境変数（DB の合言葉を含む URL）。ノードが動かすコマンドへは渡さない
+_PRIVATE_ENV = frozenset({"CONTROL_DECK_DB_URL", "CONTROL_DECK_CANDIDATE_DB_URL"})
+
+
+def _command_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in _PRIVATE_ENV}
+
+
+async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_text: str | None = None, env: dict[str, str] | None = None) -> dict:
     def run() -> dict:
         import subprocess
 
@@ -2078,6 +2066,7 @@ async def _run_command(argv: list[str], cwd: str | None, timeout: float, input_t
             timeout=timeout,
             cwd=cwd or None,
             input=input_text,
+            env=_command_env() if env is None else env,
         )
         return {
             "exit_code": r.returncode,
@@ -2132,63 +2121,24 @@ async def node_ssh(config: dict, ctx: dict) -> dict:
     return await _run_command(argv, None, timeout)
 
 
-GIT_SUBCOMMANDS = {
-    "status", "pull", "push", "fetch", "add", "commit", "checkout", "clone",
-    "log", "diff", "branch", "merge", "reset", "stash", "tag", "remote", "rev-parse",
-}
-
-
-# git に別のコマンドを走らせる・任意のファイルへ書く・設定を差し替える引数（値は --name=値 でも次の引数でも）。
-# 2026-11-29 安全の監査 7（引数注入: clone --upload-pack=… / diff --output=… など）
-_GIT_DANGEROUS_LONG = frozenset({
-    "upload-pack", "receive-pack", "exec", "output", "config", "config-env", "git-dir", "work-tree", "exec-path",
-    "template", "separate-git-dir", "ext-diff", "textconv", "open-files-in-pager", "namespace", "super-prefix",
-    "upload-archive", "receive-pack", "no-index-hook",
-})
-# clone・fetch・pull・ls-remote の -u は --upload-pack、clone の -c は --config（core.sshCommand などで任意のコマンド）
-_GIT_DANGEROUS_SHORT = {"clone": "uc", "fetch": "u", "pull": "u"}
-_GIT_BAD_URL = re.compile(r"^(ext|fd)::", re.I)
-
-
-def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
-    """git ノードの引数を検査して返す（順序は変えない。-m の値のような位置が崩れないように）。
-
-    - 危ない長い引数（--upload-pack・--output・--config など。--名前=値 も）は NodeError
-    - clone・fetch・pull・ls-remote の短い引数に u（--upload-pack）、clone に c（--config）を含む束は NodeError
-    - 転送方式 ext:: / fd:: の位置引数は NodeError
-    - 利用者が書いた `--` より後ろは位置引数として扱う（先頭が - でも引数にならない）
-    """
-    short_bad = _GIT_DANGEROUS_SHORT.get(subcommand, "")
-    after_separator = False
-    for item in extra:
-        if after_separator:
-            pass
-        elif item == "--":
-            after_separator = True
-            continue
-        elif item.startswith("--"):
-            name = item[2:].split("=", 1)[0]
-            if name in _GIT_DANGEROUS_LONG:
-                raise NodeError(f"git の引数 --{name} は使えません")
-        elif item.startswith("-") and item != "-":
-            if any(char in short_bad for char in item[1:]):
-                raise NodeError(f"git {subcommand} の引数 {item} は使えません")
-        if _GIT_BAD_URL.match(item):
-            raise NodeError("git の転送方式 ext:: / fd:: は使えません")
-    return extra
-
-
 async def node_git(config: dict, ctx: dict) -> dict:
-    subcommand = str(config.get("subcommand", "status")).strip()
-    if subcommand not in GIT_SUBCOMMANDS:
-        raise NodeError(f"許可されていない git サブコマンド: {subcommand}")
-    args_raw = render_template(str(config.get("args", "")), ctx).strip()
-    import shlex
+    """使ってよい引数の表と場所の検査は git_node、リポジトリの設定から命令を起こさせない守りは security/git_guard。"""
+    from app.security import git_guard
+    from app.workflows import git_node
 
-    extra = git_safe_args(subcommand, shlex.split(args_raw) if args_raw else [])
+    subcommand = str(config.get("subcommand", "status")).strip()
+    if subcommand not in git_node.COMMANDS:
+        raise NodeError(f"許可されていない git サブコマンド: {subcommand}")
+    args = render_template(str(config.get("args", "")), ctx).strip()
     cwd = _resolve_cwd(config, ctx)
+    try:
+        argv = await asyncio.to_thread(git_node.prepare, subcommand, args, cwd)
+    except git_node.Refused as exc:
+        raise NodeError(str(exc)) from exc
     timeout = min(float(config.get("timeout", 120)), 600)
-    return await _run_command(["git", subcommand, *extra], cwd, timeout)
+    out = await _run_command(argv, cwd, timeout, input_text="", env=git_guard.environment(_command_env()))
+    note = await asyncio.to_thread(git_guard.skipped_hooks, cwd, subcommand, unverified="--no-verify" in argv or subcommand == "commit" and "-n" in argv)
+    return {**out, "note": note}
 
 
 async def node_cpp_build(config: dict, ctx: dict) -> dict:
@@ -2254,7 +2204,7 @@ async def node_rag_build(config: dict, ctx: dict) -> dict:
     for k in ("strategy", "size", "overlap", "parent_mode", "parent_size", "search_mode"):
         if config.get(k) not in (None, ""):
             override[k] = config[k]
-    override["embed_base_url"] = str(config.get("base_url", "http://127.0.0.1:11434/v1"))
+    override["embed_base_url"] = str(config.get("base_url", default_llm_url()))
     override["embed_model"] = str(config.get("embed_model", "nomic-embed-text"))
     try:
         if not rag.collection_exists(collection):
@@ -2288,8 +2238,9 @@ async def node_rag_query(config: dict, ctx: dict) -> dict:
     collection_name = str(config.get("collection", "default"))
     result = await _rag_query_run(config, question, mode, hyde, mq)
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    if protection.is_protected_collection(collection_name):
+    if access_gate.is_protected_collection(collection_name):
         # 守るデータの印。後ろの LLM ノード・エージェントはローカルだけに限る（ctx_protected）
         result = {**result, "protected": True}
     return result
@@ -2305,7 +2256,7 @@ async def _rag_query_run(config: dict, question: str, mode, hyde: bool, mq: int)
                 question=question, top_k=int(config.get("top_k", 4)),
                 api_key=str(config.get("api_key", "")), mode_override=mode,
                 hyde=hyde, multi_query=mq,
-                llm_base_url=str(config.get("llm_base_url", "http://127.0.0.1:11434/v1")),
+                llm_base_url=str(config.get("llm_base_url", default_llm_url())),
                 llm_model=str(config.get("llm_model", "llama3.2")),
             )
         return await rag.search(
@@ -2342,7 +2293,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
             searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
             categories=str(config.get("categories", "") or "").strip(),
             time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1),
-            engines=str(config.get("engines") or "").strip())
+            engines=str(config.get("engines") or "").strip(), default_engines=str(config.get("default_engines") or ""))
     except research_tools.SearchEngineError as e:
         raise NodeError(str(e))
 
@@ -2380,7 +2331,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
         engine=str(config.get("web_engine") or "searxng"),
         searxng_url=str(config.get("searxng_url") or ""),
         categories=str(config.get("categories") or "general,science,news"),
-        base_url=str(config.get("llm_base_url") or "http://127.0.0.1:11434/v1"),
+        base_url=str(config.get("llm_base_url") or default_llm_url()),
         model=str(config.get("llm_model") or "llama3.2"),
         api_key=render_template(str(config.get("api_key") or ""), ctx),
         depth=str(config.get("depth") or "deep"), source_types=source_types,
@@ -2448,6 +2399,55 @@ async def node_academic_search(config: dict, ctx: dict) -> dict:
 _DDL_DML_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|WITH|PRAGMA|REPLACE)\b", re.IGNORECASE)
 
 
+def _sqlite_url(raw: str, query: dict[str, str] | None = None):
+    """SQLite のファイルを Files の決まりで確かめ、確かめた場所だけを指す URL を作る。
+
+    文字列をつないで URL にすると、名前の中の ``?`` より後ろが設定として読まれ、確かめたのと別のファイルが開く。``file:`` の書き方も同じ。"""
+    from urllib.parse import quote, unquote_to_bytes
+
+    from sqlalchemy.engine import URL
+
+    from app.files.service import FileAccessError, resolve
+
+    options = {key: value for key, value in (query or {}).items() if key in ("mode", "cache", "immutable")}
+    path = raw
+    if raw[:5].lower() == "file:":
+        path, _, inline = raw[5:].partition("#")[0].partition("?")
+        if inline:
+            raise NodeError("DB パスが不正です: file: の後ろの ? は、接続 URL の設定として書いてください")
+        path = os.fsdecode(unquote_to_bytes(path))
+        if path.startswith("//"):
+            host, _, path = path[2:].partition("/")
+            if host not in ("", "localhost"):
+                raise NodeError("DB パスが不正です: file: に機械の名前は書けません")
+            path = "/" + path
+    if path in ("", ":memory:"):
+        return URL.create("sqlite", database=":memory:")
+    try:
+        real = resolve(path, must_exist=False)
+        real = real.resolve() if real.is_symlink() else real
+    except (FileAccessError, OSError, ValueError) as e:
+        raise NodeError(f"DB パスが不正です: {e}")
+    if not options:
+        return URL.create("sqlite", database=str(real))
+    return URL.create("sqlite", database="file:" + quote(str(real)), query={**options, "uri": "true"})
+
+
+def _db_url(raw: str):
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        url = make_url(raw)
+    except (ArgumentError, ValueError) as e:
+        raise NodeError(f"接続 URL が不正です: {type(e).__name__}")
+    if url.drivername.lower().partition("+")[0] != "sqlite":
+        return url
+    if url.host:
+        raise NodeError("接続 URL が不正です: sqlite は sqlite:////絶対パス の形で書いてください")
+    return _sqlite_url(url.database or "", {key: value if isinstance(value, str) else value[-1] for key, value in url.query.items()})
+
+
 async def node_db_query(config: dict, ctx: dict) -> dict:
     """SQLite（許可ルート配下のファイル）または任意 SQLAlchemy URL に対して SQL を実行する。"""
     from sqlalchemy import create_engine, text as sql_text
@@ -2460,18 +2460,15 @@ async def node_db_query(config: dict, ctx: dict) -> dict:
         raise NodeError("先頭が SELECT/INSERT/UPDATE/DELETE/CREATE 等でない SQL は実行できません")
 
     if engine_kind == "sqlite":
-        from app.files.service import FileAccessError, resolve
-
         raw = render_template(str(config.get("path", "")), ctx)
-        try:
-            db_path = resolve(raw, must_exist=False)
-        except FileAccessError as e:
-            raise NodeError(f"DB パスが不正です: {e}")
-        url = f"sqlite:///{db_path}"
+        if not raw.startswith(("/", "~")):
+            raise NodeError("DB パスが不正です: 絶対パスで指定してください")
+        url = _sqlite_url(raw)
     else:
         url = render_template(str(config.get("url", "")), ctx).strip()
         if not url:
             raise NodeError("接続 URL が空です")
+        url = _db_url(url)
 
     params_raw = config.get("params")
     params: dict = {}

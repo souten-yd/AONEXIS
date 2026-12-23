@@ -81,82 +81,82 @@ def _q(quant_id: str, download: float | None, memory: float | None, **flags) -> 
 
 # Qwen3.8-Flash-Next（GSQ-RCO）の量子化。Swift 1.5 はメモリの目安が同じ。
 _QWEN = (
-    _q("q2_0", 66.0, 37.6),
-    _q("iq2_xs", 70.0, 39.2),
-    _q("iq3_xxs", 76.0, 47.0),
-    _q("iq3_s", None, 54.8),
+    _q("q2_0", 66.4, 35),
+    _q("iq2_xs", 68, 36.5),
+    _q("iq3_xxs", 75.8, 43.9),
+    _q("iq3_s", 83.6, 51.3),
 )
 _SWIFT = tuple(replace(item, download_gib=None) for item in _QWEN)
 _UNSLOTH = (
-    _q("ud-iq1_m", None, None), _q("ud-q2_0", None, None), _q("ud-iq2_xs", None, None),
-    _q("ud-q2_k_xl", None, None), _q("ud-iq3_xxs", None, None), _q("ud-q3_k_xl", None, None),
-    _q("ud-iq4_xs", 94.0, 72.0), _q("ud-q4_k_xl", 111.0, 88.0), _q("ud-q5_k_xl", 158.0, 108.0),
-    _q("ud-q6_k_xl", 169.0, 118.0), _q("q8_0", 188.0, 136.0),
+    _q("ud-iq1_m", 68, 35.8), _q("ud-q2_0", 70.5, 38.4), _q("ud-iq2_xs", 75.8, 43.3),
+    _q("ud-q2_k_xl", 79.6, 47), _q("ud-iq3_xxs", 83.6, 51.3), _q("ud-q3_k_xl", 89.5, 57.2),
+    _q("ud-iq4_xs", 93.7, 60.5), _q("ud-q4_k_xl", 111.3, 78), _q("ud-q5_k_xl", 158.3, 99.4),
+    _q("ud-q6_k_xl", 169.2, 110.2), _q("q8_0", 188.2, 129.3),
     _q("ud-iq4_xs-v31", 93.7, 61.4),       # Strata 0.2.23（Unsloth Dynamic v3.1 の新しいファイル）
 )
 # Inkling はファイルがそのまま GPU と RAM に載る（公式の表の「File size」）。メモリの目安はファイルの大きさにする。
 # 0.2.23 から画面に出る（提供している）のは Strata の SQ-20・SQ-15・SQ-10・GSQ-RCO の IQ3_S・Unsloth の UD-Q4_K_XL だけ
 # （terminal/strata_control/inkling_fit.py の ORDER）。ほかの Unsloth の 9 種は上流が「提供を終えた」行で、入れてある物だけ動く。
 _INKLING = (
-    _q("sq-20", 19.3, 19.3), _q("sq-15", 14.3, 14.3), _q("sq-10", 10.5, 10.5),
-    _q("ud-q8_k_xl", 22.9, 22.9, legacy=True), _q("ud-q4_k_xl", 17.6, 17.6),
+    _q("sq-20", 20.6, 19.37), _q("sq-15", 15.5, 14.35), _q("sq-10", 11.7, 10.47),
+    _q("ud-q8_k_xl", 24.1, 22.87, legacy=True), _q("ud-q4_k_xl", 18.8, 17.63),
     _q("ud-q4_k_m", 16.6, 16.6, legacy=True),
     _q("ud-iq4_xs", 15.7, 15.7, legacy=True), _q("ud-q3_k_xl", 13.6, 13.6, legacy=True),
     _q("ud-iq3_xxs", 11.7, 11.7, legacy=True),
     _q("ud-q2_k_xl", 9.1, 9.1, legacy=True), _q("ud-iq2_xxs", 8.5, 8.5, legacy=True),
     _q("ud-iq1_m", 8.0, 8.0, legacy=True), _q("ud-iq1_s", 7.8, 7.8, legacy=True),
-    _q("gsq-rco-iq3_s", 12.6, 11.4),       # Strata 0.2.23（ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF）
+    _q("gsq-rco-iq3_s", 12.6, 11.43),       # Strata 0.2.23（ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF）
 )
 
 # Qwen4-35B-A3B（Strata 0.2.26〜・専用エンジン。0.2.32 からは AMD 以外は主のエンジン strata の 1 本）。
 # 値の出し方（上流の terminal/strata_control/qwen4_fit.py・qwen4_family.py の確かめ済みの大きさから。2026-12-19）:
 #   .strata の 3 段: ダウンロード = 本体 + PLE の Q4（11.52GB）+ MTP（0.375GB）。Compact・Balanced は 0.2.30 から v3
-#   （15.26GB・24.87GB）。必要メモリは公式に v3 の値が無いので None（v2 は 27.5・38.7 だった）。Ultra は v2 のまま。
+#   （15.26GB・24.87GB）。必要メモリは 2026-12-19 に本番の Strata 本体（control 0.1.84）の目録の値（31.3・40.9）へ更新。Ultra は v2 のまま。
 #   GGUF: 必要メモリ = 1 つ目のファイル + PLE の表、ダウンロード = それ + 画像の部品 0.90GB（+ UD は MTP の部品 0.97GB。
 #   GSQ-RCO は MTP がファイルの中）。PLE の表は IQ4_NL 11.52GB・Q5_1 15.36GB・Q8_0 21.76GB（量子化ごとに違う）。
 # GSQ-RCO-Q2_K_XL（ISTA・UkisAI）は上流が Intel Arc だけの行なので載せない。
 # SC117 の無検閲版は Strata 本体の目録にある（0.2.31〜）が、SC117 は白名単の外なので画面に出ない（uncensored・maker）。
 _SC117 = dict(uncensored=True, maker="SC117")
 _QWEN4 = (
-    Quantization("compact", "Compact", 27.2, None), Quantization("balanced", "Balanced", 36.8, None),
+    Quantization("compact", "Compact", 27.2, 31.3), Quantization("balanced", "Balanced", 36.8, 40.9),
     Quantization("ultra", "Ultra", 40.0, 44.1),
     _q("ud-q4_k_xl", 38.1, 36.2), _q("ud-iq4_xs", 33.9, 32.0), _q("ud-iq3_xxs", 30.6, 28.7),
     _q("ud-q4_k_m", 37.1, 35.2), _q("ud-q5_k_xl", 45.1, 43.2), _q("ud-q6_k_xl", 54.1, 52.2),
     _q("ud-q8_k_xl", 64.2, 62.3),
     # ISTA-DASLab の GSQ-RCO（Strata 0.2.29〜でアプリの一覧に出る）。id は Inkling の gsq-rco-iq3_s と同じ綴り。
-    _q("gsq-rco-iq2_s", 36.0, 35.1), _q("gsq-rco-iq3_xxs", 38.2, 37.3), _q("gsq-rco-iq3_s", 39.3, 38.4),
+    _q("gsq-rco-iq2_s", 36, 35.1), _q("gsq-rco-iq3_xxs", 38.2, 37.3), _q("gsq-rco-iq3_s", 39.3, 38.4),
     # ISTA-DASLab の K 量子の 4 種（0.2.32〜・NVIDIA・AMD・Intel Arc・Mac）。
     _q("gsq-rco-q3_k_xxs", 37.1, 36.2), _q("gsq-rco-q3_k", 39.3, 38.4), _q("gsq-rco-q3_k_xl", 41.4, 40.5),
     _q("gsq-rco-q4_k_s", 43.6, 42.7),
     # UkisAI の Swift（思考が短い fine-tune）の GSQ-RCO（0.2.31〜・コミュニティの対応）。id は上流の綴り（Flash-Next の swift- と分ける）。
-    _q("ukisai-gsq-rco-iq2_s", 36.0, 35.1), _q("ukisai-gsq-rco-iq3_xxs", 38.2, 37.3),
+    _q("ukisai-gsq-rco-iq2_s", 36, 35.1), _q("ukisai-gsq-rco-iq3_xxs", 38.2, 37.3),
     _q("ukisai-gsq-rco-iq3_s", 39.3, 38.4),
-    _q("gsq-rco-iq3_xxs-abliterated", 38.2, 37.3, **_SC117), _q("gsq-rco-iq2_s-abliterated", 36.0, 35.1, **_SC117),
+    _q("gsq-rco-iq3_xxs-abliterated", 38.2, 37.3, **_SC117), _q("gsq-rco-iq2_s-abliterated", 36, 35.1, **_SC117),
 )
 
 _FAMILIES: tuple[Family, ...] = (
     Family("qwen", "Qwen3.8-Flash-Next（ISTA-DASLab GSQ-RCO・推奨）", "Qwen3.8-Flash-Next",
            "qwen", True, _QWEN),
     Family("coder", "Qwen3.8-Flash-Next Coder（コード向け）", "Qwen3.8-Flash-Next Coder",
-           "qwen", True, (_q("iq1_m", None, 32.0),), "コード以外と英語以外の言語は弱い"),
+           "qwen", True, (_q("iq1_m", 58.4, 24.4),), "コード以外と英語以外の言語は弱い"),
     Family("swift", "Swift 1.5（思考が短い fine-tune）", "Swift 1.5",
            "qwen", True, _SWIFT),
     Family("unsloth", "Qwen3.8-Flash-Next（Unsloth）", "Qwen3.8-Flash-Next",
            "qwen", True, _UNSLOTH),
     Family("gyro", "Gyro（agentionai・小さいが遅い）", "Gyro",
-           "qwen", True, (_q("gyro-s", 58.5, 27.6), _q("gyro-m", 92.0, 35.0)), "AMD は実験的"),
+           "qwen", True, (_q("gyro-s", 58.5, 27.6), _q("gyro-m", 92, 35)), "AMD は実験的"),
     Family("qwen36", "Qwen3.6-35B-A3B（Unsloth）", "Qwen3.6-35B-A3B",
-           "other", True, (_q("ud-q4_k_xl", 22.9, 32.0), _q("ud-q6_k_xl", 32.6, 44.0),
-                           _q("q8_0", 37.8, 52.0)), "ファイルで選ぶ別の経路。Qwen 用の引数は渡さない"),
+           "other", True, (_q("ud-q4_k_xl", 22.9, 22.3), _q("ud-q6_k_xl", 32.6, 31.3),
+                           _q("q8_0", 37.8, 36.2)), "ファイルで選ぶ別の経路。Qwen 用の引数は渡さない"),
     # Strata 0.2.23 で増えた系列（本体の目録・2026-11-28 調査。docs/research-model-catalog-20261128.md）。
     # Qwen3.6 と同じ別のエンジン（Strata の own_path_fit.py: OWN_PATH_FAMILIES['ornith']）。
     Family("ornith", "Ornith-1.5-35B-A3B", "Ornith-1.5-35B-A3B",
            "other", True, (_q("q4_k_m", 21.7, 21.2), _q("q5_k_m", 25.3, 24.6), _q("q6_k", 29.2, 28.2),
                            _q("q8_0", 37.8, 36.2))),
     Family("hy4-flash", "Tencent Hy4-Flash", "Tencent Hy4-Flash",
-           "other", True, (_q("sq-64", 62.0 + 67.6, 64.0 + 8.0),
-                           _q("sq-96", 89.6 + 67.6, 96.0),
-                           _q("sq-128", 113.7 + 67.6, 128.0),
+           "other", True, (_q("sq-64", 130.5, 61.84),
+                           _q("sq-96", 158.1, 89.43),
+                           _q("sq-128", 182.2, 113.06),
                            # AngelSlim の GGUF 2 種（0.2.25〜）。Strata の CUDA エンジンだけ＝NVIDIA の GPU が要る。
                            # ダウンロード = 2 つのファイル + 画像の部品 1.04GB（terminal/strata_control/hy4_gguf.py の FILES）、
                            # 必要メモリ = 同じファイルの ram_need_gb（128・96）。

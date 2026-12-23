@@ -28,7 +28,9 @@ async def _sleep(seconds: float) -> None:
 import httpx
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+from app.platforms import host
 from app.web_collector import crawl, egress, robots
+from app.web_collector.extract import watch_memory
 
 AGENT = robots.AGENT
 MAX_BODY = 20 * 1024 * 1024
@@ -110,9 +112,10 @@ async def protego_parser(text: str, url: str) -> tuple[bool, float]:
     if not await asyncio.to_thread(python.is_file):
         raise FileNotFoundError("web-robots")
     proc = await asyncio.create_subprocess_exec(
-        str(python), "-I", str(WORKER), stdin=asyncio.subprocess.PIPE,
+        str(python), "-I", str(WORKER), *(["--watched"] if host.memory_needs_watch else []), stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+    watch = asyncio.create_task(watch_memory(proc, 256 * 1024 * 1024))
     try:
         raw, _ = await asyncio.wait_for(proc.communicate(json.dumps({"text": text, "url": url}).encode()), 4)
         if proc.returncode != 0 or len(raw) > 1024:
@@ -127,6 +130,7 @@ async def protego_parser(text: str, url: str) -> tuple[bool, float]:
     except (OSError, ValueError, KeyError, TypeError, TimeoutError) as exc:
         raise StopCrawl("robots_denied") from exc
     finally:
+        watch.cancel()
         if proc.returncode is None:
             proc.kill()
             await proc.wait()

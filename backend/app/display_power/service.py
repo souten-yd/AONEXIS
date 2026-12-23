@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from app.config import isolated
+from app.platforms import host
 
 HELPER_PATH = Path("/usr/local/libexec/control-deck-hw-helper")
 SUDO_PATH = Path("/usr/bin/sudo")
@@ -148,19 +149,32 @@ def vram() -> list[dict]:
 
 
 def ram() -> dict:
-    values: dict[str, int] = {}
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            key, _, rest = line.partition(":")
-            if key in ("MemTotal", "MemAvailable"):
-                values[key] = int(rest.split()[0])
-    except (OSError, ValueError):
-        pass
-    return {"total_mb": round(values.get("MemTotal", 0) / 1024), "available_mb": round(values.get("MemAvailable", 0) / 1024)}
+    mem = host.memory()
+    return {"total_mb": round(mem.total / 1024 ** 2) if mem else 0,
+            "available_mb": round(mem.available / 1024 ** 2) if mem else 0}
+
+
+def _screen_status() -> dict:
+    """デスクトップを終える仕組みが無い OS（Mac）。画面だけを消す・点ける（アプリは止めない。RAM は空かない）。"""
+    on = host.screen_on() is not False
+    return {"screen_only": True, "unit": None, "on": on, "ram": ram(), "display_ram": {"mb": None, "processes": 0}, "vram": [],
+            "helper_ready": True, "setup_message": "", "linger": True, "can_turn_off": on, "can_turn_on": not on,
+            "off_blocked_reason": "", "isolated": isolated()}
+
+
+def _set_screen(enabled: bool, base: dict) -> dict:
+    ok, reason = host.set_screen(enabled)
+    deadline = time.monotonic() + 5
+    while ok and host.screen_on() is (not enabled) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    return {**base, "state": "ok" if ok else "error", "message": "" if ok else f"画面を切り替えられませんでした: {reason}"[:300],
+            "status": _screen_status()}
 
 
 def status() -> dict:
     unit = manager_unit()
+    if unit is None and not host.has_systemd:
+        return _screen_status()
     ready, reason = helper_ready() if unit else (False, "ディスプレイマネージャ（gdm など）が見つかりません")
     linger = linger_enabled()
     on = is_display_on(unit) if unit else False
@@ -172,7 +186,7 @@ def status() -> dict:
         "can_turn_off": bool(unit and ready and linger and on),
         "can_turn_on": bool(unit and ready and not on),
         "off_blocked_reason": ("" if not unit or not on or linger else
-                               "この利用者の systemd がログアウト後に残らない設定のため、切ると ControlDeck も止まります（loginctl enable-linger が要ります）"),
+                               "この利用者の systemd がログアウト後に残らない設定のため、切ると AONEXIS も止まります（loginctl enable-linger が要ります）"),
         "isolated": isolated(),
     }
 
@@ -203,6 +217,8 @@ def set_display(enabled: bool) -> dict:
     base = {"enabled": enabled, "at": time.time()}
     if snap["isolated"]:
         return {**base, "state": "skipped", "message": "検証用インスタンスのため画面表示は操作しません", "status": snap}
+    if snap.get("screen_only"):
+        return _set_screen(enabled, base)
     if not snap["unit"]:
         return {**base, "state": "error", "message": snap["setup_message"], "status": snap}
     if not snap["helper_ready"]:

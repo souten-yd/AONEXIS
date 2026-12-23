@@ -37,12 +37,15 @@ from typing import Any
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.integrations.opencode import child_steps
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.opencode.chat_server")
 
 PORT_BASE = 18300
 PORT_SPAN = 100
 IDLE_SECONDS = 30 * 60
+RECENT_USE_SECONDS = 120.0   # この間に使われたサーバーは、版の違いだけでは作り直さない
 START_TIMEOUT = 60.0
 TOOL_OUTPUT_LIMIT = 4000
 _locks: dict[str, asyncio.Lock] = {}
@@ -53,6 +56,8 @@ TOUCH_SECONDS = 60
 # 終わりのイベントを取りこぼして接続は生きたまま、というとき、これが無いと Job が running のまま残り
 # 本番の自動更新を止める（2026-12-18 の調査）。serve が動いていると答えるかぎり待ち続ける
 SILENT_RECONCILE_SECONDS = 300.0
+RECONCILE_RETRY_SECONDS = 30.0   # 確認が届かなかったとき、次に確かめるまで
+UNREACHABLE_LIMIT = 3            # これだけ続けて届かなければ回を失敗で終える
 
 
 class ChatServerError(RuntimeError):
@@ -139,6 +144,8 @@ def _busy(key: str) -> bool:
     from app.database import SessionLocal
     from app.models import ChatMessage
 
+    if _active.get(key, 0) > 0:
+        return True    # この本体が今動かしている回がある（発言の meta に server_key が入る前でも、回の途中でも見える）
     try:
         with SessionLocal() as db:
             return db.query(ChatMessage.id).filter(
@@ -275,7 +282,7 @@ async def _healthy(server: Server) -> bool:
 
 
 def _unit_active(unit: str) -> bool:
-    systemctl = shutil.which("systemctl")
+    systemctl = host.tool("systemctl")
     if systemctl is None:
         return False
     result = subprocess.run([systemctl, "--user", "is-active", f"{unit}.service"],
@@ -284,7 +291,7 @@ def _unit_active(unit: str) -> bool:
 
 
 def _stop_unit(unit: str) -> None:
-    systemctl = shutil.which("systemctl")
+    systemctl = host.tool("systemctl")
     if systemctl is not None:
         subprocess.run([systemctl, "--user", "stop", f"{unit}.service"],
                        capture_output=True, timeout=30, check=False)
@@ -350,7 +357,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
 
     settings = provider.get_settings()
     runtime, binary = provider.active_binary()
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if systemd_run is None:
         raise ChatServerError("systemd user manager を利用できません")
     endpoint = str(settings["base_url"]).rstrip("/")
@@ -430,7 +437,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
 
     if network != "gateway":
         raise ChatServerError(f"作業場の network は {network} にまだ対応していません")
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if systemd_run is None:
         raise ChatServerError("systemd user manager を利用できません")
     _, binary = provider.active_binary()
@@ -476,7 +483,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
         raise ChatServerError(str(exc)) from exc
     # 前回の残り（コンテナ名が同じだと起動できない）を先に消す
     _stop_unit(server.unit)
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "rm", "-f", f"{sandbox.CONTAINER_PREFIX}{box.name}-chat"],
                    capture_output=True, timeout=60, check=False)
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",
@@ -507,10 +514,22 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     async with lock:
         await asyncio.to_thread(reap_idle, keep=key)
         server = await asyncio.to_thread(load, key)
-        if server is not None and stale(server) and not await asyncio.to_thread(_busy, key):
+        if (server is not None and stale(server) and time.time() - server.last_used > RECENT_USE_SECONDS
+                and not await asyncio.to_thread(_busy, key)):
+            # 版の違いだけで作り直すのは、回が無く、しばらく使われていないときだけ。回の途中・始まる直前
+            # （ensure から run_turn の間は _busy にも見えない）で止めると、その回が Job ごと消えて発言が残る
             logger.info("本体が更新されたので、会話の OpenCode のサーバー %s を作り直します", key)
             await asyncio.to_thread(stop, key)
             server = None
+        if server is not None and not await _healthy(server) and (key in _active or await asyncio.to_thread(_busy, key)):
+            # 回の途中の一時的な応答の遅れ（読み込みの重さなど）で作り直さない。数回確かめ直し、それでも応じなければ作り直す
+            # （その回は run_turn が「イベントが途切れた」で終わり、発言は failed で締まる。回の途中で作り直すのは最後の手段）
+            for _ in range(3):
+                await asyncio.sleep(2)
+                if await _healthy(server):
+                    break
+            else:
+                logger.warning("回の途中の OpenCode のサーバー %s が応じないので作り直します", key)
         if server is not None and await _healthy(server):
             await asyncio.to_thread(touch, server)
             if box is not None:
@@ -648,7 +667,7 @@ async def _session_active(server: Server, session_id: str) -> bool:
 AGENTS = ("build", "plan")
 FOLLOW_UP_SECONDS = 20.0   # 親のターンが終わってから、裏の子の結果で続きを始めるまで待つ長さ
 BACKGROUND_CHECK_SECONDS = 15.0   # イベントを取りこぼしても止まらないよう、裏の子の状態を確かめる間隔
-BACKGROUND_MAX_SECONDS = 4 * 3600.0   # 裏の子を待つ上限
+BACKGROUND_MAX_SECONDS = 60 * 60.0   # 裏の子を待つ上限（2026-12-20 に 4 時間から 60 分へ。固まった子が親を最大 4 時間止めた）
 CHILD_TOUCH_SECONDS = 10.0   # 子のイベントを受けても、画面へ「最後に動いた時刻」を送る間隔の下限
 _BACKGROUND_RE = re.compile(r"working in the background \(sessionID:\s*(ses_[A-Za-z0-9]+)\)")
 
@@ -658,6 +677,9 @@ def _background_child(tool: dict) -> str | None:
         return None
     found = _BACKGROUND_RE.search(str(tool.get("output") or ""))
     return found.group(1) if found else None
+
+
+WAITING_CHECK_SECONDS = 15.0     # 裏の子がモデルの順番待ちか確かめる間隔
 
 
 def child_activity(tool: dict | None, now: float) -> bool:
@@ -670,8 +692,54 @@ def child_activity(tool: dict | None, now: float) -> bool:
     last = float(tool.get("last_active_at") or 0)
     if last and now - last < CHILD_TOUCH_SECONDS:
         return False
-    tool["last_active_at"] = now
+    tool["last_active_at"] = max(last, now)   # 戻さない（古い時刻で上書きしない）
     return True
+
+
+def _child_agent_models(server: Server) -> tuple[str, dict[str, str]]:
+    """（親のモデル名, {子エージェント名: モデル名}）。session の設定（opencode.json）から読む。"""
+    base = Path(server.config)
+    for path in (base / "opencode" / "opencode.json", base / "opencode.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        parent = str(data.get("model") or "").removeprefix("controldeck/")
+        agents = data.get("agents") or data.get("agent") or {}
+        out = {name: str(spec.get("model") or "").removeprefix("controldeck/") or parent
+               for name, spec in (agents.items() if isinstance(agents, dict) else ())
+               if isinstance(spec, dict) and spec.get("mode") == "subagent"}
+        return parent, out
+    return "", {}
+
+
+def child_card_info(server: Server, ref: dict) -> dict:
+    """子のカードの機械名・外部の印・親へ戻した理由（child_models.card_info）。表示だけなので失敗しても空。"""
+    from app.integrations.opencode import child_models
+
+    try:
+        parent = _child_agent_models(server)[0]
+        model = f"{ref['providerID']}/{ref['id']}"
+        value = ref["id"] if ref["providerID"] == "controldeck" else model     # Zen は provider 付きのまま
+        return child_models.card_info(value, parent)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def publish_child_state(server: Server, running: dict[str, int] | None = None) -> None:
+    """権限プラグインへ、子ごとのモデルと同時数の上限・今動いている子の数を知らせる（child_models）。
+    同じモデルを取り合う子は、モデルのスロット数までしか起こさない（親が待つ前提で、同時 1 なら 1 本ずつ）。"""
+    from app.integrations.opencode import child_models
+
+    try:
+        parent, agent_models = _child_agent_models(server)
+        state = child_models.limits_for(agent_models, parent)
+    except Exception:  # noqa: BLE001 - 上限が決められなくても会話は止めない（プラグインは上限なしで動く）
+        logger.exception("子の同時数の上限を決められませんでした")
+        return
+    state["running"] = dict(running or {})
+    state["updated_at"] = time.time()
+    _update_permission_file(server, lambda data: {**data, "children": state})
 
 
 def _agent_model_ref(server: Server, agent: str, follow: str = "") -> dict | None:
@@ -717,8 +785,14 @@ def context_max_of(server: Server, model: str) -> int | None:
     呼び出し元が run_turn へ渡すために使う。分からなければ None = 送らない。"""
     from app.integrations.opencode import provider
 
-    _, _, model_id = str(model).partition("/")
-    return provider.model_context_window(model_id) if model_id else None
+    pid, _, model_id = str(model).partition("/")
+    if not model_id:
+        return None
+    if pid == "controldeck":
+        return provider.model_context_window(model_id)
+    from app.models_mgmt import model_limits
+
+    return model_limits.local(pid, model_id)[0]
 
 
 async def switch_agent(server: Server, session_id: str, agent: str) -> None:
@@ -885,7 +959,11 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     ended_children: set[str] = set()    # 道具の結果より先に終わった子
     background_since = 0.0
     last_check = 0.0
+    last_wait_check = 0.0
+    tracks: dict[str, child_steps.ChildTrack] = {}   # 子のセッション ID → 子の動き（親の Task の行の child）
+    root_children: set[str] = set()                 # 親のセッションの直下の子（孫は子の道具の 1 行にする）
     parent_running = False
+    unreachable = 0                     # 続けて OpenCode に届かなかった確認の回数
     resumed = False
     needs_break = False
     phase = ""
@@ -893,6 +971,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     deltas: deque[tuple[float, int]] = deque()   # (届いた時刻, 見積もりのトークン) — 直近 4 秒の tok/s 用
     last_status = 0.0
     actual_tokens = 0      # step 完了イベントの使用量の合計（正しい値が届いた分）
+    step_output = 0       # 直近 step の出力だけ。前の step は次の入力に含まれる。
     pending_estimated = 0  # 最後の step 完了以降に delta から見積もった分
     prompt_tokens: int | None = None   # step 完了イベントから届いた入力の分（直近の値。届くまでは None）
 
@@ -914,19 +993,50 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                          "tok_per_sec": round(sum(tokens for _, tokens in deltas) / 4.0, 1),
                          "gen_tokens": actual_tokens + pending_estimated,
                          # コンテキストの使用量（使っている量/全体）。chat_persist（ふつうのチャット）と同じ形。
-                         # used_tokens は分子: 直近 step の入力＋その step の後に出た分。全 step の gen_tokens
+                         # used_tokens は分子: 直近 step の入出力＋その step の後に出た分。全 step の gen_tokens
                          # を足すと前の step の出力が直近 step の入力に既に入っていて二重になるため、別に送る
                          "prompt_tokens": prompt_tokens, "context_max": context_max,
-                         "used_tokens": (prompt_tokens + pending_estimated) if prompt_tokens is not None else None})
+                         "used_tokens": (prompt_tokens + step_output + pending_estimated) if prompt_tokens is not None else None})
 
     def finished_waiting() -> bool:
         return not background and not parent_running and time.monotonic() >= follow_up_until
 
+    async def publish_children() -> None:
+        running: dict[str, int] = {}
+        for tool_id in background.values():
+            spec = (tools.get(tool_id) or {}).get("input")
+            name = str((spec or {}).get("agent") or (spec or {}).get("subagent_type") or "") if isinstance(spec, dict) else ""
+            if name:
+                running[name] = running.get(name, 0) + 1
+        await asyncio.to_thread(publish_child_state, server, running)
+
+    async def refresh_waiting() -> None:
+        """裏の子がモデルの順番待ちをしていれば、道具の行に印を付ける（「止まっているかも」と見分けるため）。"""
+        from app.integrations.opencode import child_models
+
+        parent_model = (await asyncio.to_thread(_child_agent_models, server))[0]
+        for tool_id in set(background.values()):
+            tool = tools.get(tool_id)
+            if tool is None or tool.get("status") != "running":
+                continue
+            model = str(tool.get("model") or "").partition("/")[2] or parent_model
+            state = await asyncio.to_thread(child_models.waiting_state, model)
+            if state != tool.get("waiting"):
+                if state:
+                    tool["waiting"] = state
+                else:
+                    tool.pop("waiting", None)
+                await on_tool(tool)
+
     async def child_ended(child: str, kind: str) -> None:
         nonlocal follow_up_due, follow_up_until
         tool = tools.get(background.pop(child, ""), None)
+        await publish_children()
         if tool is not None:
             ok = kind.endswith("succeeded")
+            if child in tracks:
+                tracks[child].finish(ok, time.time())
+                tracks[child].export(time.time())
             tool["status"] = "completed" if ok else "failed"
             tool["output"] = "裏のエージェントが終わりました" if ok else "裏のエージェントが途中で止まりました"
             tool["ended_at"] = time.time()
@@ -939,18 +1049,53 @@ async def run_turn(server: Server, session_id: str, text: str, *,
 
     async def reconcile() -> None:
         """イベントを取りこぼしても、実際に動いているセッションから状態を合わせる。"""
-        nonlocal parent_running, follow_up_until, last_check
+        nonlocal parent_running, follow_up_until, last_check, unreachable
         last_check = time.monotonic()
         try:
             active = json.dumps(await _call(server, "GET", "/api/session/active"))
         except ChatServerError:
+            # 届かないことを数える。黙って待ち続けると、サーバーが起こし直された後に回が永久に終わらない
+            unreachable += 1
+            last_check = time.monotonic() - SILENT_RECONCILE_SECONDS + RECONCILE_RETRY_SECONDS
             return
+        unreachable = 0
         for child in list(background):
             if child not in active:
                 await child_ended(child, "session.execution.succeeded")
         was_running, parent_running = parent_running, session_id in active
         if was_running and not parent_running and follow_up_due:
             follow_up_until = time.monotonic() + FOLLOW_UP_SECONDS
+
+    def track_for(sid: str) -> child_steps.ChildTrack | None:
+        """子のセッションの動きの入れ物。直下の子だけ。親の Task の道具のうち、まだ子が付いていない一番古い行へ結ぶ
+        （裏で動く子は、道具の結果で正しい行へ結び直す）。"""
+        if sid in tracks:
+            return tracks[sid]
+        # 裏で動く子は、道具の結果（"working in the background"）から分かった ID で、その行が持ち主と決まっている。
+        # session.created を受けていない（family・root_children に無い）ことがあるので、ここで直に結ぶ
+        # （2026-12-20 本番: レビュー係の last_active_at は動くのに、子の道具・文章が 1 件も出なかった）。
+        if sid in background and background[sid] in tools:
+            tracks[sid] = child_steps.ChildTrack(tools[background[sid]])
+            return tracks[sid]
+        if sid not in root_children:
+            return None
+        taken = {id(t.tool) for t in tracks.values()}
+        free = [t for t in tools.values() if t.get("name") in child_steps.SUBAGENT_TOOLS
+                and t.get("status") == "running" and id(t) not in taken]
+        if not free:
+            return None
+        tracks[sid] = child_steps.ChildTrack(min(free, key=lambda t: t.get("started_at") or 0))
+        return tracks[sid]
+
+    async def flush_children(*, force: bool = False) -> None:
+        now = time.time()
+        for track in list(tracks.values()):
+            if track.dirty and (force or track.due(now)):
+                track.export(now)
+                await on_tool(track.tool)
+
+    def children_dirty() -> bool:
+        return any(track.dirty for track in tracks.values())
 
     async def stop_children(reason: str) -> None:
         for child, tool_id in list(background.items()):
@@ -960,6 +1105,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 logger.warning("裏のエージェントの中断を伝えられませんでした")
             tool = tools.get(tool_id)
             if tool is not None:
+                if child in tracks:
+                    tracks[child].finish(False, time.time())
+                    tracks[child].export(time.time())
                 tool.update(status="failed", output=reason, ended_at=time.time())
                 await on_tool(tool)
         background.clear()
@@ -967,16 +1115,16 @@ async def run_turn(server: Server, session_id: str, text: str, *,
     message_id = ""
     try:
         await asyncio.wait_for(ready.wait(), timeout=15)
+        await publish_children()   # 子の同時数の上限をプラグインへ（今動いている子は background の分）
         # 毎回そろえる（前の発言がプランでも、今回がビルドならビルドで動く）
         await switch_agent(server, session_id, agent)
         # セッションのモデルの窓（コンテキストの上限。分からなければ None = 送らない）。1 回だけ読む。
         # チェーンでモデルを切り替えた後は呼び出し元が渡した値を使う
         if context_max is None:
-            ref = await asyncio.to_thread(_agent_model_ref, server, agent)
+            follow = _session_models.get((server.key, session_id), "")
+            ref = await asyncio.to_thread(_agent_model_ref, server, agent, follow)
             if ref and ref.get("id"):
-                from app.integrations.opencode import provider
-
-                context_max = await asyncio.to_thread(provider.model_context_window, str(ref["id"]))
+                context_max = await asyncio.to_thread(context_max_of, server, f"{ref['providerID']}/{ref['id']}")
         # 画像は data: の URI で発言に添付する（OpenCode が読み、画像を受け取れるモデルにそのまま渡す）
         if before_prompt is not None:
             await before_prompt()
@@ -990,7 +1138,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         while True:
             waiting_background = not parent_running and bool(background or follow_up_until)
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=2.0 if waiting_background else TOUCH_SECONDS)
+                event = await asyncio.wait_for(queue.get(), timeout=(2.0 if waiting_background else TOUCH_SECONDS)
+                                               if not children_dirty() else child_steps.FLUSH_SECONDS)
             except asyncio.TimeoutError:
                 event = {"type": "__tick"}
             waiting_background = not parent_running and bool(background or follow_up_until)
@@ -1000,7 +1149,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if finished_waiting():
                     return {"status": "succeeded", "error": "", "message_id": message_id}
                 if background and time.monotonic() - background_since > BACKGROUND_MAX_SECONDS:
-                    await stop_children("待ち時間の上限で止めました")
+                    await stop_children(f"裏の子が {int(BACKGROUND_MAX_SECONDS // 60)} 分たっても終わらないため、止めました。結果は届いていません（続けるなら、範囲を小さくして頼み直すか、自分でやってください）")
                     return {"status": "succeeded", "error": "", "message_id": message_id}
             if time.monotonic() - last_touch >= TOUCH_SECONDS:
                 last_touch = time.monotonic()
@@ -1008,6 +1157,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             if event is None:
                 return {"status": "failed", "error": "OpenCode のイベントが途切れました", "message_id": message_id}
             kind = str(event.get("type") or "")
+            if tracks:
+                await flush_children()      # 子の動きが止んでも、溜まった分は 1 秒以内に画面へ出す
             if kind == "__reconnected":
                 was_running = parent_running
                 await reconcile()
@@ -1018,8 +1169,15 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 continue
             if kind == "__tick":
                 now = time.monotonic()
+                if background and now - last_wait_check >= WAITING_CHECK_SECONDS:
+                    last_wait_check = now
+                    await refresh_waiting()
                 if parent_running and now - last_event >= SILENT_RECONCILE_SECONDS and now - last_check >= SILENT_RECONCILE_SECONDS:
                     await reconcile()
+                    if unreachable >= UNREACHABLE_LIMIT:
+                        await stop_children("OpenCode に届かなくなったので止めました")
+                        return {"status": "failed", "error": "OpenCode のサーバーに届かなくなりました（再起動された可能性があります）",
+                                "message_id": message_id}
                     if finished_waiting():
                         logger.warning("OpenCode のセッション %s は、終わりの知らせが届かないまま終わっていました", session_id)
                         return {"status": "succeeded", "error": "", "message_id": message_id}
@@ -1029,6 +1187,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             sid = data.get("sessionID")
             if kind == "session.created" and data.get("parentID") in family and data.get("id"):
                 family.add(str(data["id"]))
+                if data.get("parentID") == session_id:
+                    root_children.add(str(data["id"]))
                 continue
             if sid != session_id and sid in family and kind in ("session.execution.succeeded", "session.execution.failed",
                                                                 "session.execution.interrupted"):
@@ -1036,6 +1196,9 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                     await child_ended(str(sid), kind)
                 else:
                     ended_children.add(str(sid))
+                    if sid in tracks:      # 親を待たせる子: 親の道具の結果が届くまでに、動いた道具の行を閉じる
+                        tracks[sid].finish(kind.endswith("succeeded"), time.time())
+                        await flush_children(force=True)
                 continue
             if sid != session_id and sid in background and child_activity(tools.get(background[sid]), time.time()):
                 await on_tool(tools[background[sid]])
@@ -1043,7 +1206,12 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if sid not in family:
                     continue
             elif sid not in (None, session_id):
-                continue  # 子エージェントの本文・道具は段階 2 で出す
+                # 子エージェントの道具・文章・todo は、親の Task の行の child へまとめる（孫は子の道具の 1 行）
+                track = track_for(str(sid)) if (sid in family or sid in background) else None
+                if track is not None:
+                    track.on_event(kind, data, time.time())
+                    await flush_children()
+                continue
             if kind == "session.execution.started":
                 parent_running, follow_up_until, follow_up_due = True, 0.0, False
                 needs_break = resumed
@@ -1071,6 +1239,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 prompt = step_prompt_tokens(data.get("tokens"))
                 if prompt is not None:
                     prompt_tokens = prompt
+                    step_output = used or 0
                 if used is not None:
                     actual_tokens += used
                     pending_estimated = 0
@@ -1084,10 +1253,12 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             elif kind == "session.tool.called" and data.get("id") in tools:
                 tools[data["id"]]["input"] = data.get("input") or {}
                 spec = tools[data["id"]]["input"]
-                role = str(spec.get("subagent_type") or "") if isinstance(spec, dict) and tools[data["id"]]["name"] in ("subagent", "task") else ""
+                role = str(spec.get("agent") or spec.get("subagent_type") or "") if isinstance(spec, dict) and tools[data["id"]]["name"] in ("subagent", "task") else ""
                 ref = await asyncio.to_thread(_agent_model_ref, server, role) if role else None
                 if ref:
                     tools[data["id"]]["model"] = f"{ref['providerID']}/{ref['id']}"
+                    info = await asyncio.to_thread(child_card_info, server, ref)
+                    tools[data["id"]].update({k: v for k, v in info.items() if v})
                 await on_tool(tools[data["id"]])
             elif kind in ("session.tool.success", "session.tool.failed") and data.get("id") in tools:
                 tool = tools[data["id"]]
@@ -1097,14 +1268,29 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if kind.endswith("failed"):
                     tool["output"] = str((data.get("error") or {}).get("message") or "失敗しました")
                 child = _background_child(tool) if kind.endswith("success") else None
+                if child and child not in tracks and tool["name"] in child_steps.SUBAGENT_TOOLS:
+                    owned = next((c for c, t in tracks.items() if t.tool is tool), None)
+                    if owned:          # 結び付けが推測だった: 結果に書かれた子へ結び直す
+                        tracks[child] = tracks.pop(owned)
+                    elif child in root_children:
+                        tracks[child] = child_steps.ChildTrack(tool)
+                if not child:
+                    for track in tracks.values():   # 親を待たせた子の Task が終わった
+                        if track.tool is tool:
+                            track.finish(tool["status"] == "completed", tool["ended_at"])
+                            track.export(tool["ended_at"])
                 if child and child in ended_children:
                     follow_up_due = True                # 結果の知らせより先に終わっていた
                 elif child:
                     family.add(child)
                     background[child] = tool["id"]
+                    await publish_children()
                     background_since = background_since or time.monotonic()
                     tool["status"] = "running"          # 裏で動いている間は実行中のまま見せる
                     tool.pop("ended_at", None)
+                    # 裏で動き出した今を「最後に動いた」の起点にする（無いと started_at から数え、最初の子のイベントまで
+                    # 一瞬「止まっているかも」が出うる）
+                    tool["last_active_at"] = max(float(tool.get("last_active_at") or 0), time.time())
                 await on_tool(tool)
                 await status("waiting", "モデルの応答を待っています", force=True)
             elif kind == "permission.asked" and data.get("id"):

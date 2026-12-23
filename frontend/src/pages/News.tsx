@@ -216,7 +216,7 @@ export default function NewsPage() {
               <div className="nw-top" style={{ justifyContent: "flex-start" }}>
                 {tab === "archive" && !searching && (date || starred) && <button type="button" className="nw-btn" onClick={() => { setDate(""); setStarred(false); }}>← 日付の一覧へ</button>}
                 {title && <h2 className="nw-head" style={{ fontSize: "1.3rem" }}>{title}</h2>}
-                {searching && <span className="nn-origin" data-from="local" data-testid="origin-badge" style={{ color: "inherit", borderColor: "var(--nw-line)" }}>{useRag ? "ControlDeck・取り込んだ記事" : "ControlDeck・手元の記事"}</span>}
+                {searching && <span className="nn-origin" data-from="local" data-testid="origin-badge" style={{ color: "inherit", borderColor: "var(--nw-line)" }}>{useRag ? "AONEXIS・取り込んだ記事" : "AONEXIS・手元の記事"}</span>}
                 {topic && <button type="button" className="nw-btn" onClick={() => setTopic("")}>話題の絞り込みを外す ×</button>}
               </div>
             )}

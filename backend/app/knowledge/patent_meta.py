@@ -23,7 +23,7 @@ import time
 import unicodedata
 from typing import Awaitable, Callable
 
-from app.knowledge import documents, intake, store
+from app.knowledge import access_gate, documents, intake, store
 
 logger = logging.getLogger("control_deck.knowledge.patent_meta")
 
@@ -381,7 +381,7 @@ CLOUD_CALLER = "news"        # ゲートウェイの呼び出し元。「公開�
 
 def cloud_completer(model: str) -> Complete:
     """公開済みの公報だけ向け: ゲートウェイの ``cloud:`` の道（OpenRouter など）へ聞く関数。機密の印は付けない。
-    使ってよい文書かは呼び出し側が ``documents.allowed_for(doc, "cloud")`` で確かめる（process の cloud 引数）。"""
+    使ってよい文書かは呼び出し側が ``access_gate.allowed(doc, "cloud")`` で確かめる（process の cloud 引数）。"""
     from app.models_mgmt import gateway
     from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
@@ -430,7 +430,7 @@ async def process(ref: str, *, complete: Complete | None, model: str = "", force
         await asyncio.to_thread(save, shard, doc_id, {"extract": {**meta0.get("extract", {}), "llm": "skipped"}})
         return "prohibited"
     patch = None
-    if cloud is not None and documents.allowed_for(doc, "cloud"):      # 公開済みの公報だけ。守る資料・機密は常にローカル
+    if cloud is not None and access_gate.allowed(doc, "cloud"):      # 公開済みの公報だけ。守る資料・機密は常にローカル
         try:
             patch = await enrich(meta0, body, cloud, model=cloud_model)
         except Exception as exc:  # noqa: BLE001 - 関所（content_guard）の拒否・上限・通信の失敗はローカルへ戻す

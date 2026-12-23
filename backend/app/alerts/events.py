@@ -70,8 +70,9 @@ KINDS: tuple[Kind, ...] = (
     Kind("news_digest", "news", "ニュースのまとめ", "日刊・週刊のまとめができたとき（News ページの「今朝のまとめ」「今週のまとめ」）"),
     Kind("noesis_watch", "news", "Noesis の見張り", "見張りの物に新しい変化・食い違いが出たとき（1 日 1 回・件数だけの 1 行。物の名前は載せない）"),
     Kind("model_error", "system", "モデルの読み込みの失敗", "モデルを起動できなかったとき（管理者）"),
-    Kind("update", "system", "更新・承認待ち", "本番の更新の完了・失敗、承認待ち（通知チャンネル「この ControlDeck の通知」を選んだとき）"),
-    Kind("alert", "system", "監視の警報", "アラートルールが発火したとき（通知チャンネル「この ControlDeck の通知」を選んだとき）"),
+    Kind("node_alert", "system", "推論ノードの異常", "ゲーム用 PC などの代理が、再起動を繰り返して前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られたとき（管理者）"),
+    Kind("update", "system", "更新・承認待ち", "本番の更新の完了・失敗、承認待ち（通知チャンネル「この AONEXIS の通知」を選んだとき）"),
+    Kind("alert", "system", "監視の警報", "アラートルールが発火したとき（通知チャンネル「この AONEXIS の通知」を選んだとき）"),
     Kind("patent_watch", "system", "特許のウォッチ・期限", "特許の期限が近いとき（件数だけ。案件名は載せない）"),
 )
 KIND_BY_ID = {kind.id: kind for kind in KINDS}

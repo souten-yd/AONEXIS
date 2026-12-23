@@ -55,6 +55,7 @@ def podman(monkeypatch):
     return state
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_lab_start_passes_command_as_positional_argument(repo, podman):  # noqa: F811
     box = workspaces_create_box()
     state = sandbox.lab_start(box, "npm run dev --port {port} --host {host} --base {base}; echo $(whoami)", by="admin")
@@ -102,7 +103,7 @@ def test_box_file_tail_does_not_follow_symlinked_folder(repo, tmp_path):  # noqa
 def test_lab_start_refuses_while_mirror_runs_and_checks_length(repo, podman):  # noqa: F811
     box = workspaces_create_box()
     podman["running"].add(sandbox.mirror_container(box))
-    with pytest.raises(sandbox.SandboxError, match="ControlDeck の複製が動いています"):
+    with pytest.raises(sandbox.SandboxError, match="AONEXIS の複製が動いています"):
         sandbox.lab_start(box, "npm run dev")
     assert podman["argv"] == []
     podman["running"].clear()

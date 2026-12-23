@@ -43,6 +43,7 @@ from collections import deque
 from pathlib import Path
 
 from app.commander import accounts, resume, team_git, team_watch, teams, workdir
+from app.platforms import host
 
 logger = logging.getLogger(__name__)
 
@@ -114,9 +115,22 @@ def _base_env(exe: str = "") -> dict[str, str]:
     return env
 
 
+def _github_allowed(context: dict | None) -> bool:
+    if not context or not context.get("team"):
+        return False
+    from app.commander import leader_mcp
+    from app.knowledge import access_gate
+
+    team = leader_mcp._read(str(context["team"]))  # noqa: SLF001
+    classification = team.get("data_class")
+    return bool(team and not team.get("local_only") and
+                access_gate.class_of_name(classification) == "public")
+
+
 def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False, extra_mcp: dict | None = None,
                      owner_user_id: int = 0, job_id: str = "", skill_ids: set[str] | None | bool = False,
-                     use_context: dict | None = None, data_class: str = ""):
+                     use_context: dict | None = None, data_class: str = "",
+                     egress_gate: bool | None = None):
     """OpenCode（v2）の argv・環境・後片付け。OpenCode 画面と同じ設定（provider）で作る。
 
     readonly は読み取りの agent（plan）で動かす。extra_mcp は設定の mcp へ足すサーバー（チームリーダーの nexarch_team）。
@@ -144,7 +158,9 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
             job_id or f"team-{secrets.token_hex(4)}", endpoint, config_model,
             owner_user_id=owner_user_id or None, project_id=provider._managed_project_id(cwd), runtime=runtime,
             extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
-            skill_context=use_context, data_class=data_class)  # noqa: SLF001
+            allow_github=not readonly and bool(settings.get("github_box") or settings.get("github_cli"))
+            and _github_allowed(use_context),
+            skill_context=use_context, data_class=data_class, egress_gate=egress_gate, usage="nexarch")  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
@@ -170,6 +186,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
     except Exception:
         if env_file:
             env_file.unlink(missing_ok=True)
+        provider._discard_runtime_config(runtime, config)  # noqa: SLF001 - 起動に失敗しても MCP の鍵入りの設定を残さない
         raise
 
     def cleanup() -> None:
@@ -261,6 +278,20 @@ def leader_mcp_server(mcp: dict, *, claude: bool = False) -> dict:
     return {"type": "local", "command": [sys.executable, bridge], "enabled": True, "timeout": 3_600_000, "environment": env}
 
 
+def _team_egress_gate(tools_mcp: dict | None) -> bool | None:
+    """担い手の OpenCode の箱の関所を、このチームだけ入／切にする指定（チームの opencode_egress: on / off。無ければ None＝全体の設定）。"""
+    if not tools_mcp:
+        return None
+    from app.integrations.opencode import provider
+
+    try:
+        from app.commander import leader_mcp
+
+        return provider.team_egress_override(leader_mcp._read(str(tools_mcp["team"])).get("opencode_egress"))  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - 読めなければ全体の設定に従う
+        return None
+
+
 def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
                  mcp: dict | None = None,
                  readonly: bool = False, tools_mcp: dict | None = None,
@@ -286,6 +317,10 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     if cli is None or cli_id not in teams.HEADLESS_CLIS:
         raise LaunchError("この CLI はヘッドレスで動かせません")
     if cli_id == "opencode":
+        if mcp:     # チームリーダーは箱の外（host network）で動くので OpenCode には任せない（最後の砦）
+            from app.commander import team_roles
+
+            raise LaunchError(team_roles.LEADER_BLOCKED_REASON)
         try:
             connection = accounts.opencode_connection(account)
         except FileNotFoundError as exc:
@@ -296,6 +331,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
                                                     owner_user_id=int(tools_mcp["owner"]) if tools_mcp else 0,
                                                     skill_ids=skills, use_context=use_context,
                                                     data_class=str(member.get("_runpod_class") or ""),
+                                                    egress_gate=_team_egress_gate(tools_mcp),
                                                     job_id=(f"team-{tools_mcp['team']}-{tools_mcp['task']}"
                                                             + ("-ro" if tools_mcp["readonly"] else "")) if tools_mcp else "")
         if effort and "--model" in argv:  # variant（モデルが持つときだけ効く）
@@ -309,15 +345,20 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
         account_env = accounts.env_for(cli, account) or {}
     except (FileNotFoundError, ValueError) as exc:
         raise LaunchError(str(exc)) from exc
-    if not shutil.which("podman"):
+    if not host.tool("podman"):
         raise LaunchError("箱（podman）が使えないので、Claude・Codex を安全に動かせません")
     # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
     # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
     from app.maintenance import cli_box
+    from app.integrations.opencode import provider
 
     try:
         run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None,
                           skills=skills, skill_context=use_context)
+        if (tools_mcp and not readonly and not mcp and not tools_mcp.get("readonly")
+                and provider.get_settings().get("github_box") and not provider._confidential()
+                and provider._github_admin(int(tools_mcp["owner"])) and _github_allowed(use_context)):
+            run.github = True
         # 担い手・リーダーの成果物（画像など）は箱ごと消える前にチームの保管へ写す（読むだけの役・リーダーも。2026-12-05
         # 以前は書く役（tools_mcp あり・readonly でない）だけで、review・リーダーの絵は消えた）。保管は後の担い手の箱へ読むだけで見せる
         team_id, task_no = outputs_for if outputs_for else ((str(tools_mcp["team"]), int(tools_mcp["task"])) if tools_mcp else (None, 0))
@@ -667,7 +708,7 @@ def group_cpu_seconds(pid: int) -> float | None:
     try:
         names = os.listdir("/proc")
     except OSError:
-        return None
+        return host.tree_cpu_seconds(pid)
     for name in names:
         if not name.isdigit():
             continue
@@ -1367,8 +1408,8 @@ def recover_interrupted() -> int:
                 run["ended_at"] = teams._now()
                 teams.runs_close(task, "interrupted")
                 task["status"] = "todo"
-                task["resume_note"] = team_dispatch.resume_text(team, task, "ControlDeck の再起動で実行が中断されました")
-                teams._event(task, "実行が中断された（ControlDeck の再起動）", "Nexarch")
+                task["resume_note"] = team_dispatch.resume_text(team, task, "AONEXIS の再起動で実行が中断されました")
+                teams._event(task, "実行が中断された（AONEXIS の再起動）", "Nexarch")
                 count += 1
         if count:
             teams._save(all_teams)

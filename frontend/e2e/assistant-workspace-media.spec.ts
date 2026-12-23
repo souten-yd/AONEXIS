@@ -29,7 +29,7 @@ async function mock(page: Page) {
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
   await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
     base: "abc1234567", head: "def7654321", file_count: 1, added: 3, removed: 1, dirty: false, files: [], commits: [], commit_count: 0, check: null, adopted: null } }));
@@ -118,7 +118,7 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
     const state = await mock(page);
-    const workflow: Record<string, unknown> = { auto_review: true, isolation: "box", isolation_effective: "box", roles: {}, auto_advisor: "off", workspace_media_auto_delete: false };
+    const workflow: Record<string, unknown> = { auto_review: true, isolation: "box", isolation_effective: "box", roles: {}, workspace_media_auto_delete: false };
     await page.route("**/api/v1/opencode/workflow", async (route) => {
       if (route.request().method() === "PUT") { const body = route.request().postDataJSON(); state.workflowPuts.push(body); Object.assign(workflow, body); }
       await route.fulfill({ json: workflow });

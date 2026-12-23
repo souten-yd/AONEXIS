@@ -124,7 +124,7 @@ def test_summary_api_has_room_and_attention_api_is_light(admin_client, stored, m
     monkeypatch.setattr(teams, "manager", _NoTmux())
     monkeypatch.setattr(consoles, "manager", _NoTmux())
     got = admin_client.get(f"{API}/attention").json()
-    assert got == {"teams": 1, "items": [{"team_id": "t0000aaaa", "name": "棚卸しの CSV", "kind": "question", "count": 1}]}
+    assert got == {"teams": 1, "items": [{"team_id": "t0000aaaa", "name": "棚卸しの CSV", "kind": "question", "count": 1, "conversation_id": ""}]}
 
 
 def test_home_notice_lists_waiting_team_only_with_permission(admin_client, stored):

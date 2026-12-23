@@ -101,6 +101,8 @@ def to_report(question: str, result: dict[str, Any], *, refused: list[str]) -> d
         limits.append(f"許可されていない情報源は使っていません: {', '.join(refused)}")
     metrics = research.get("citation_metrics") or {}
     coverage = float(metrics.get("citation_coverage") or 0)
+    limits += [f"「{m['title']}」の章を書けませんでした（{m['reason']}）"[:1000] for m in metrics.get("missing_sections") or []]
+    limits += [f"「{m['title']}」の章は途中で終わっています（{m['reason']}）"[:1000] for m in metrics.get("cut_sections") or []]
     return {
         "kind": "research",
         "title": question[:300],

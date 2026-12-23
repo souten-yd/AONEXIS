@@ -5,6 +5,8 @@ import base64
 import binascii
 import dataclasses
 import json
+import logging
+import types
 
 import httpx
 from collections.abc import AsyncIterator
@@ -22,6 +24,7 @@ from app.models_mgmt import generation_provenance, llm_admission, llm_trace
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
 
+_log = logging.getLogger(__name__)
 router = APIRouter(prefix="/{addon_id}/ai")
 AIAuth = Annotated[RuntimePrincipal, Depends(require_runtime_capability("ai.inference"))]
 
@@ -200,7 +203,7 @@ async def _complete_via_server_gateway(target, runtime_request: RuntimeChatReque
     except (OSError, httpx.TransportError) as exc:
         raise AITargetUnavailable(
             "このプロセスに GPU の割り当ての機器が登録されていません（CLI など、サーバーの外から呼んでいる可能性）。"
-            "サーバーも応答しないため実行できません。ControlDeck のサーバーを起動してください") from exc
+            "サーバーも応答しないため実行できません。AONEXIS のサーバーを起動してください") from exc
     except RuntimeProviderError as exc:
         if "connect" in str(exc).lower() or "接続" in str(exc):
             raise AITargetUnavailable(
@@ -212,12 +215,63 @@ async def _complete_via_server_gateway(target, runtime_request: RuntimeChatReque
     return content, proof
 
 
+def _addon_usage(request: Request) -> str:
+    """Add-on 用 AI の用途（addon:<id>。usage_placement の用途ごとの割り当てが使う）。"""
+    addon_id = str((getattr(request, "path_params", None) or {}).get("addon_id") or "")
+    return f"addon:{addon_id}" if addon_id else "addon"
+
+
+async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, request: Request, *, allow_local: bool = False):
+    """「この PC では動かさない」（models_mgmt/node_only.py）のモデル: この PC の受け入れ・起動を通さず、ゲートウェイと同じ振り分け
+    （node_router）で別の機械のノードへ送る。ノードが使えなければ 503 + Retry-After（HTTPException のまま通す。この PC へは落とさない）。
+    守る資料（local_only）は手元のノードだけ。来歴は node_proof（どのノードが答えたか）。"""
+    from app.models_mgmt import gateway as llm_gateway
+    from app.models_mgmt import node_router
+
+    if not hasattr(request, "state"):
+        request.state = types.SimpleNamespace()     # Job・サーバー内の処理が渡す代わりの request は、接続を見る口しか持たない
+    confidential = bool(runtime_request.local_only or runtime_request.confidential)
+    payload = provider_for_base_url(llm_gateway.base_url())._payload(runtime_request, stream=False)  # noqa: SLF001 - ゲートウェイ宛と同じ本文の形
+    payload["model"] = target.model
+    plan = await node_router.plan_with_wake(target.model, "batch", confidential, "", usage=_addon_usage(request))
+    plan = await node_router.guard_external(request, payload, plan)
+    if plan is None and allow_local:
+        return None             # 用途の割り当てにノードが関わらない: 従来どおりこの PC
+    response = await node_router.dispatch(request, payload, plan or [], confidential=confidential)
+    if response is None:        # 用途の割り当て「優先」で、先頭の機械が使えず、この PC の番になった
+        if allow_local:
+            return None
+        # node_only なら plan に手元の機械は入らない。入ったら設計の誤り（この PC へは落とさない）
+        raise HTTPException(status_code=503, detail="別の機械のノードが使えません（この PC へは回しません）", headers={"Retry-After": "30"})
+    try:
+        if response.status_code >= 300:
+            fields = upstream_error_fields(_json_body(response.body))
+            raise RuntimeProviderError(fields.get("message") or f"ノードがエラーを返しました（{response.status_code}）",
+                                       status=response.status_code if 400 <= response.status_code < 500 else 0,
+                                       upstream=fields or None, retry_after=str(response.headers.get("retry-after") or ""))
+        body = json.loads(response.body)
+        content = str(body["choices"][0]["message"].get("content") or "")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise RuntimeProviderError("ノードの応答の形式が不正です") from exc
+    chosen = str(getattr(request.state, "node_chosen", "") or "")
+    return content, generation_provenance.node_proof(chosen, target.model) if chosen else None
+
+
 async def _complete_with_host_admission(
     target,
     runtime_request: RuntimeChatRequest,
     request: Request,
     require_provenance: bool = False,
 ) -> tuple[str, dict[str, str] | None]:
+    from app.models_mgmt import node_only
+
+    from app.models_mgmt import usage_placement
+
+    forced = node_only.via_nodes(target.model)
+    if forced or usage_placement.wants_nodes(_addon_usage(request)):
+        placed = await _complete_via_nodes(target, runtime_request, request, allow_local=not forced)
+        if placed is not None:
+            return placed
     selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
@@ -309,6 +363,20 @@ async def _stream_with_host_admission(
     caller disconnects/cancels or the provider finishes. Add-ons never receive
     provider/model identity or a raw provider credential.
     """
+    from app.models_mgmt import node_only
+
+    from app.models_mgmt import usage_placement
+
+    forced = node_only.via_nodes(target.model)
+    if forced or usage_placement.wants_nodes(_addon_usage(request)):
+        # 別の機械のノードへは 1 回の応答として受け、1 つの塊で返す（ノードのストリームを中継する道は Add-on 用 AI には無い）
+        placed = await _complete_via_nodes(target, runtime_request, request, allow_local=not forced)
+        if placed is not None:
+            content, proof = placed
+            yield RuntimeChunk("content", content)
+            if proof is not None:
+                yield ProvenanceChunk(proof)
+            return
     selected = await _early_provenance(target, require_provenance)
     provider = provider_for_base_url(target.base_url)
     if not target.gateway_managed:
@@ -412,6 +480,33 @@ async def ai_release(request: Request, principal: AIAuth, body: AIReleaseRequest
     return {"released": released, "reason": reason, "freed_bytes": freed}
 
 
+def _json_body(content: bytes) -> Any:
+    try:
+        return json.loads(content)
+    except (ValueError, TypeError):
+        return None
+
+
+def _complete_failure(exc: Exception) -> HTTPException:
+    """生成の失敗を Add-on へ返す形にする。上流（ランタイム・ノード）が 4xx を返したときは 502 にまとめず、同じ状態で
+    code・message・n_prompt_tokens・n_ctx を渡す（context_length_exceeded は 400 のまま。429 は Retry-After つきの「混んでいる」）。
+    記録にもこの項目だけを残す（入力の本文・秘密は出さない）。"""
+    status = int(getattr(exc, "status", 0) or 0)
+    upstream = getattr(exc, "upstream", None) or {}
+    if 400 <= status < 500:
+        _log.warning("addon ai complete: 上流が %s を返しました code=%s n_prompt_tokens=%s n_ctx=%s message=%s", status,
+                     upstream.get("code"), upstream.get("n_prompt_tokens"), upstream.get("n_ctx"),
+                     str(upstream.get("message") or "")[:200])
+        headers: dict[str, str] = {}
+        if status == 429:
+            headers["Retry-After"] = str(getattr(exc, "retry_after", "") or "5")
+        detail: dict[str, Any] = {"message": "AONEXIS AI gatewayで生成に失敗しました（上流が断りました）", "upstream_status": status, **upstream}
+        if status == 429:
+            detail.setdefault("code", "upstream_busy")
+        return HTTPException(status_code=status, detail=detail, headers=headers or None)
+    return HTTPException(status_code=502, detail="AONEXIS AI gatewayで生成に失敗しました")
+
+
 @router.post("/complete")
 async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAuth):
     if principal.local_only and not body.local_only:
@@ -428,7 +523,7 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
     try:
         content, proof = await _complete_with_host_admission(target, runtime_request, request, body.require_provenance)
     except (RuntimeProviderError, AITargetUnavailable, OSError) as exc:
-        raise HTTPException(status_code=502, detail="ControlDeck AI gatewayで生成に失敗しました") from exc
+        raise _complete_failure(exc) from exc
 
     audit_runtime(
         request,
@@ -481,6 +576,9 @@ async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth)
                     payload["usage"] = chunk.usage
                 yield "data: " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n\n"
             yield 'data: {"type":"done"}\n\n'
+        except HTTPException:
+            result = "node_unavailable"        # 「この PC では動かさない」のモデルで、別の機械のノードが使えない（あとで再試行）
+            yield 'data: {"type":"error","code":"node_unavailable"}\n\n'
         except (RuntimeProviderError, AITargetUnavailable, OSError):
             result = "provider_error"
             yield 'data: {"type":"error","code":"generation_failed"}\n\n'

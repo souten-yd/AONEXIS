@@ -5,6 +5,7 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
 
 
@@ -22,6 +23,7 @@ def test_durable_power_timer_units_do_not_run_missed_action(tmp_path, monkeypatc
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(scheduler, "_systemctl", fake_systemctl)
+    monkeypatch.setattr(scheduler, "host", LinuxPlatform())
     at = datetime(2026, 7, 16, 3, 30, tzinfo=timezone.utc)
     result = scheduler.install("reboot", at, "admin")
 
@@ -68,7 +70,8 @@ def test_platform_reload_is_scheduled_as_user_systemd_unit(admin_client, monkeyp
     from app.power import router
 
     calls = []
-    monkeypatch.setattr(router.subprocess, "run", lambda argv, **kwargs: (
+    monkeypatch.setattr(router, "host", LinuxPlatform())
+    monkeypatch.setattr("app.platforms.linux.subprocess.run", lambda argv, **kwargs: (
         calls.append((argv, kwargs)) or SimpleNamespace(returncode=0, stdout="", stderr="")
     ))
     response = admin_client.post("/api/v1/system/platform/reload", headers=CSRF_HEADERS)
@@ -85,6 +88,7 @@ def test_power_worker_records_failure(monkeypatch):
 
     states = []
     audits = []
+    monkeypatch.setattr(worker.scheduler, "host", LinuxPlatform())
     monkeypatch.setattr(worker.scheduler, "read_state", lambda: {
         "action": "reboot", "at": "2026-07-16T00:00:00+00:00", "by": "admin",
     })
@@ -104,7 +108,8 @@ def test_immediate_power_uses_fixed_force_argv(monkeypatch):
     from app.power import router
 
     calls = []
-    monkeypatch.setattr(router.subprocess, "run", lambda argv, **kwargs: (
+    monkeypatch.setattr(router, "host", LinuxPlatform())
+    monkeypatch.setattr("app.platforms.linux.subprocess.run", lambda argv, **kwargs: (
         calls.append((argv, kwargs)) or SimpleNamespace(returncode=0, stdout="", stderr="")
     ))
     assert router._execute("reboot", "graceful") == (True, "")
@@ -140,7 +145,7 @@ def test_power_safety_returns_counts_without_session_details(admin_client, monke
     assert isinstance(body["running_apps"], int) and isinstance(body["running_workflows"], int)
     assert set(body) == {
         "running_apps", "running_workflows", "connected_terminals", "connected_remote_desktops",
-        "totp_required", "totp_enabled",
+        "totp_required", "totp_enabled", "immediate",
     }
     assert "sessions" not in response.text and "connection_id" not in response.text
 

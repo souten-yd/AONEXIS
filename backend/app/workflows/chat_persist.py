@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 
@@ -34,7 +35,8 @@ from app.models import ChatMessage, ChatQueuedRequest, ChatReference, Conversati
 from app.models import utcnow
 from app.schemas.assistant import AssistantPlan, ResearchStep
 from app.security.deps import authenticate_websocket, require_permission
-from app.workflows.chat_router import _keep_alive, resolve_think
+from app.models_mgmt.gateway import default_llm_url
+from app.workflows.chat_router import resolve_think
 from app.workflows import research_tools
 
 logger = logging.getLogger("control_deck.chat_persist")
@@ -69,30 +71,20 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
-# モデル最大コンテキストのキャッシュ（Ollama /api/show は毎回呼ばない）
-_CTX_CACHE: dict[str, int] = {}
-
-
 async def _context_max(base_url: str, model: str) -> int | None:
-    """生成統計表示用の最大コンテキスト。llama.cppは/slotsのn_ctx（parallel分割後の実値）、
-    Ollamaはモデル個別num_ctx → モデル上限の順で解決する。外部endpointはNone。"""
+    """生成統計表示用の最大コンテキスト。llama.cppは/slotsのn_ctx（parallel分割後の実値）。外部endpointはNone。"""
     import httpx
     from app.http_tls import shared_ssl_context
 
-    from app.models_mgmt import llama, ollama
+    if model.startswith("cloud:"):
+        from app.models_mgmt import cloud
 
-    normalized = base_url.rstrip("/").removesuffix("/v1").rstrip("/")
+        pid, _, mid = model.removeprefix("cloud:").partition("/")
+        return cloud.context_length(pid, mid)
+
+    from app.models_mgmt import llama
+
     try:
-        if normalized == ollama.base_url().rstrip("/"):
-            num_ctx = ollama.get_model_config(model).get("num_ctx")
-            if num_ctx:
-                return int(num_ctx)
-            key = f"ollama:{model}"
-            if key not in _CTX_CACHE:
-                shown = await ollama.show(model)
-                if shown.get("context_length"):
-                    _CTX_CACHE[key] = int(shown["context_length"])
-            return _CTX_CACHE.get(key)
         from urllib.parse import urlsplit
 
         port = urlsplit(base_url).port
@@ -141,7 +133,8 @@ class ConversationOut(BaseModel):
 
 def _conv_out(c: Conversation) -> dict:
     return {"id": c.id, "title": c.title, "updated_at": c.updated_at.isoformat() if c.updated_at else "",
-            "archived": c.archived_at is not None, "confidential": c.confidential_at is not None}
+            "archived": c.archived_at is not None, "confidential": c.confidential_at is not None,
+            "code_team": bool(c.code_team)}
 
 
 class ConversationCreate(BaseModel):
@@ -234,6 +227,8 @@ class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     # True でアーカイブ、False で戻す（一覧の左右スワイプ）
     archived: bool | None = None
+    # ＋の Nexarch（AI チームに任せる）の入切。会話に持つので、別の端末で開いても同じ
+    code_team: bool | None = None
 
 
 @router.patch("/conversations/{conv_id}")
@@ -244,8 +239,13 @@ def update_conversation(
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:
         raise HTTPException(status_code=404, detail="会話が見つかりません")
-    if body.title is None and body.archived is None:
+    if body.title is None and body.archived is None and body.code_team is None:
         raise HTTPException(status_code=422, detail="変える項目がありません")
+    action = "chat.conversation.update"
+    if body.code_team is not None:
+        # 入切は更新時刻を変えない（並びを動かさない）
+        conv.code_team = body.code_team
+        action = "chat.conversation.code_team"
     if body.title is not None:
         conv.title = body.title.strip()
         conv.updated_at = utcnow()
@@ -281,6 +281,73 @@ def _still_generating(m: ChatMessage) -> bool:
         return False
     job = jobs.get(m.job_id) if m.job_id else None
     return job is not None and job.status in ("queued", "running")
+
+
+ORPHAN_NO_JOB_GRACE_SECONDS = 120.0   # Job を持たない生成中の発言を孤立とみなすまでの、作られてからの猶予
+
+
+def _job_alive(job_id: str | None) -> bool:
+    job = jobs.get(job_id) if job_id else None
+    return job is not None and job.status in ("queued", "running")
+
+
+def _is_orphan_generating(m: ChatMessage, *, now: datetime | None = None) -> bool:
+    """generating のまま、それを動かす生きた Job が無い発言か（2026-12-20 本番: 再起動などで Job が消えると発言だけ残り、
+    画面は生成中のまま・次の送信は「OpenCode が作業中です」で断られた）。
+    Job の ID がまだ無い発言は、作られた直後（Job を作る前）かもしれないので猶予を置く。"""
+    if m.role != "assistant" or m.status != "generating" or _job_alive(m.job_id):
+        return False
+    if m.job_id:
+        return True
+    created = m.created_at
+    if created is None:
+        return True
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - created).total_seconds() > ORPHAN_NO_JOB_GRACE_SECONDS
+
+
+def _settle_orphan_row(m: ChatMessage, reason: str) -> None:
+    """孤立した generating の発言を interrupted として締める。進行中の道具（子エージェントの行を含む）と
+    答え待ちの許可も、動いていないものとして終わらせる（画面が生成中の表示を続けないように）。"""
+    m.status, m.error = "interrupted", reason
+    meta = _meta_of(m)
+    if meta:
+        changed = False
+        for tool in meta.get("tools") or []:
+            if isinstance(tool, dict) and tool.get("status") in ("running", "pending"):
+                tool.update(status="failed", output=str(tool.get("output") or "") or "中断しました")
+                tool.setdefault("ended_at", time.time())
+                changed = True
+        for item in meta.get("permissions") or []:
+            if isinstance(item, dict) and item.get("status") == "pending":
+                item["status"] = "expired"
+                changed = True
+        if changed:
+            m.meta_json = json.dumps(meta, ensure_ascii=False)
+
+
+ORPHAN_REASON = "動かしていた Job が無くなったため、中断として終わらせました（AONEXIS・OpenCode の再起動など）"
+
+
+def settle_orphans(db: Session, rows: list[ChatMessage], reason: str = ORPHAN_REASON) -> list[str]:
+    """rows のうち孤立した generating を締めて commit する。締めた発言の ID を返す。"""
+    now = datetime.now(timezone.utc)
+    closed = [m for m in rows if _is_orphan_generating(m, now=now)]
+    for m in closed:
+        _settle_orphan_row(m, reason)
+    if closed:
+        db.commit()
+        logger.warning("Job が無いまま生成中だった発言を中断として締めました: %s", ", ".join(m.id for m in closed))
+    return [m.id for m in closed]
+
+
+def orphan_candidates(db: Session) -> list[str]:
+    """孤立した generating の発言の ID（見張りが 2 回続けて見つけたものだけを締めるための下調べ）。"""
+    rows = db.execute(select(ChatMessage).where(
+        ChatMessage.role == "assistant", ChatMessage.status == "generating")).scalars().all()
+    now = datetime.now(timezone.utc)
+    return [m.id for m in rows if _is_orphan_generating(m, now=now)]
 
 
 def _copy_attachments(source_conv: str, target_conv: str, ids: list[str]) -> list[str]:
@@ -506,7 +573,7 @@ class SendBody(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
     mode: str = "chat"  # auto / chat / web / academic / deep / research
     plan: AssistantPlan | None = None
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     engine: str = "searxng"  # web/deep 用（SearXNG既定）
     searxng_url: str = ""
@@ -518,7 +585,7 @@ class SendBody(BaseModel):
     # Deep Research の調べ方（"" は自動＝設定の既定。自動の判定は勧めるだけ）と、直した前提（「前提を直して調べ直す」）
     deep_style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
     deep_assumptions: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=5)
-    system: str = "あなたは Control Deck の AI アシスタントです。日本語で簡潔に答えてください。"
+    system: str = "あなたは AONEXIS の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
     # 会話モード（声）で送った発言の回答傾向（voice_style.STYLES）。空なら通常の文字の会話
     voice_style: str = Field(default="", max_length=24)
@@ -567,8 +634,23 @@ NEXARCH_TEAM_NOTE = (
     "- 止まった・やり直したい仕事は `nexarch_team_status` の tasks（blocked_reason・failed_check）で理由を見て、"
     "`nexarch_team_task`（redo・drop・fix_checks・reassign・stop）で直す。利用者が頼んだことだけ。\n"
     "- 元のブランチへの取り込み・チームを閉じるのは `nexarch_team_finish`。まず confirmed_by_user なしで呼んで内容を利用者に見せ、"
-    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。"
+    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。\n"
+    "- チームの設定（自走度・並列と上限・通知・ローカルだけ・リーダーのモデル・メンバー）は `nexarch_team_settings`、"
+    "役割の担い手は `nexarch_team_roles`。どちらも、まず confirmed_by_user なしで呼んで変わる内容を利用者に見せ、"
+    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。断られたら理由をそのまま伝える（守りは画面と同じ）。\n"
+    "- 利用者の判断を待っているチームがあれば、下に「この会話のチームが利用者の判断を待っています」と出る。話題にしたときに案内する。"
 )
+
+
+def team_waiting_note(conv_id: str) -> str:
+    """この会話のチームが待っている件数と種類（`commander/team_summary.conversation_brief`）。回ごとに差す。無ければ空。"""
+    try:
+        from app.commander import team_summary, teams
+
+        return team_summary.conversation_brief(teams.load_all(), conv_id)
+    except Exception:  # noqa: BLE001 - 読めなくても会話は続ける（知らせが付かないだけ）
+        logger.exception("チームの待ちを読めませんでした")
+        return ""
 
 
 # ---- 添付: chat_attachments.py へ移した（元の名前はここからも使える） ----
@@ -826,7 +908,14 @@ def _resumed_reason(row) -> str:
 @router.post("/conversations/{conv_id}/opencode/resume", status_code=201)
 async def opencode_resume(conv_id: str, body: ResumeBody,
                           user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
+    return await resume_opencode_turn(conv_id, body, user, db)
+
+
+async def resume_opencode_turn(conv_id: str, body: ResumeBody, user: User, db: Session, *,
+                               ctx: dict | None = None) -> dict:
     """中断・止めた OpenCode の回を「続きから」再開する。
+
+    ctx は再起動からの自動再開（chat_resume.py）が渡す: {"chain", "attempts", "marker"}。画面の「続きから」は None。
 
     同じ OpenCode のセッションへ「前回は中断されました（理由）。git log・git status と ToDo を確かめて、
     残りを続けてください」を送る。セッションが見つからなければ新しいセッションで同じ文と、直前の会話の
@@ -872,7 +961,7 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
                 still = False
             if still:
                 raise HTTPException(status_code=409, detail=(
-                    "OpenCode はまだこの作業を続けています（ControlDeck の再起動の後も動いていました）。"
+                    "OpenCode はまだこの作業を続けています（AONEXIS の再起動の後も動いていました）。"
                     "終わるのを待つか、止めてから「続きから」を押してください"))
     todo_lines = [f"- [{t.get('status')}] {t.get('content')}" for t in (meta.get("todos") or [])
                   if isinstance(t, dict) and str(t.get("content") or "").strip()][:30]
@@ -882,7 +971,7 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
         content += "\n\n## 前回の ToDo\n" + "\n".join(todo_lines)
     send = SendBody(content=content, mode="code", code_project_path=str(meta["project_path"]))
     await asyncio.to_thread(_check_opencode_conversation, conv_id, user.id)
-    result = await _start_send(db, conv, send, user.id)
+    result = await _start_send(db, conv, send, user.id, resume=({**ctx, "reuse": False} if ctx else None))
 
     def mark_resumed() -> None:
         """再開し終えた回へ印を付ける（画面が「続きから」を二重に出さないため）。"""
@@ -895,6 +984,8 @@ async def opencode_resume(conv_id: str, body: ResumeBody,
             except ValueError:
                 saved = {}
             saved["resumed"] = True
+            if ctx and ctx.get("marker"):
+                saved["auto_resume"] = {**ctx["marker"], "to": result.get("assistant_message_id", "")}
             target.meta_json = json.dumps(saved, ensure_ascii=False)
             session.commit()
 
@@ -906,7 +997,7 @@ class RouteBody(BaseModel):
     content: str = Field(min_length=1, max_length=32000)
     conversation_id: str = Field(default="", max_length=64)
     attachments: list[str] = Field(default_factory=list, max_length=8)   # 今回の資料名だけを判定材料にする
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
 
 
@@ -944,8 +1035,8 @@ async def route_message(
 
     if secret:
         try:
-            from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            from app.security import caller_tier
+            body.base_url, body.model = await asyncio.to_thread(caller_tier.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return AssistantPlan(mode="chat", reason="秘密の会話は管理下のローカル LLM で続けます",
@@ -1253,6 +1344,13 @@ async def _materials_without_tools(messages: list[dict], material_tool: dict | N
     return [*kept[:head], {"role": "system", "content": note}, *kept[head:]]
 
 
+def _is_local_target(base_url: str, model: str) -> bool:
+    """このモデルの接続先がローカルか。呼び手の区分は security/caller_tier の 1 か所。"""
+    from app.security import caller_tier
+
+    return caller_tier.is_local_target(base_url, model)
+
+
 def _auto_confidential(conv_id: str, owner_user_id) -> bool:
     """会話に秘密の印（confidential_at・解除不可）を付ける。新しく付けたら True、すでに秘密なら False。監査に残す（本文は残さない）。"""
     with SessionLocal() as db:
@@ -1342,11 +1440,11 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
             if secret:
                 if params.get("mode", "chat") == "code":
                     raise RuntimeError(OPENCODE_REFUSAL)
-                from app.security import chat_local
+                from app.security import caller_tier
                 from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
-                base, model = await asyncio.to_thread(chat_local.target, params["base_url"], params["model"])
-                if not await asyncio.to_thread(chat_local.serving, base, model):
+                base, model = await asyncio.to_thread(caller_tier.require_local_choice, params["base_url"], params["model"])
+                if not await asyncio.to_thread(caller_tier.serving, base, model):
                     provider = await asyncio.to_thread(provider_for_base_url, base)
                     await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
                 params = {**params, "base_url": base, "model": model}
@@ -1405,7 +1503,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.models_mgmt.runtime_provider import RuntimeChatRequest, ToolsUnsupported, provider_for_base_url
     from app.workflows import assistant_image_sources, chat_tools
     think_spec = resolve_think(base_url, model, thinking_mode or None)
-    think = think_spec.ollama_think
+    think = think_spec.chat_thinking
     # 元のユーザー発話（検索モードではhistoryが差し替わるため先に控える）
     user_query = str(history[-1].get("content") or "") if history else ""
     original_history = list(history)   # OpenCode へ引き継ぐとき用（チャットの回で資料などを足す前）
@@ -1420,6 +1518,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             m = db.get(ChatMessage, assistant_id)
             if m is None:
                 return
+            if not final and m.status != "generating":
+                return   # 別の道で締められた発言（孤立の片付け・利用者の取り消し）を、途中の保存で生成中へ戻さない
             m.content = buf["content"]
             m.thinking = buf["thinking"]
             m.status = status
@@ -1429,6 +1529,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
             meta = {**buf["meta"]}
+            if params.get("resume_marker"):
+                meta["auto_resume"] = params["resume_marker"]   # 再起動からの再開の印を、回の途中の保存で消さない
             if final and status == "completed" and knowledge_sources:
                 meta["knowledge_sources"] = knowledge_sources
             # An unsuccessful terminal checkpoint must remove any earlier display
@@ -1632,7 +1734,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 tools.append(dict(tool))
                 timeline.append({"k": "u", "id": tool["id"]})
             else:
+                previous_active = float(entry.get("last_active_at") or 0)
+                previous_status = entry.get("status")
                 entry.update(tool)
+                if previous_active > float(entry.get("last_active_at") or 0):
+                    entry["last_active_at"] = previous_active     # 古い値で戻さない
+                if previous_status in ("completed", "failed") and entry.get("status") == "running":
+                    entry["status"] = previous_status             # 終わった行を実行中へ戻さない
             if (job.owner_user_id is not None and tool.get("status") == "completed"
                     and tool.get("name") in ("controldeck_addons_media_generate",
                                               "controldeck_addons_media_forge_media_generate")
@@ -1686,6 +1794,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
             await check_code_owner()
+            from app.models_mgmt import cloud
+
+            selected = str(params.get("chat_model") or params.get("model") or "")
+            await cloud.prepare_context(selected, "opencode")
             server = await chat_server.ensure(project, job.owner_user_id)
             session_id, previous_project = await asyncio.to_thread(_last_code_session, project)
             # セッションは作った時の作業フォルダで動き続ける。フォルダを変えたら作り直す
@@ -1784,6 +1896,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     lead.append(f"## コードを戻しました\n{note}")
             if params.get("code_team"):
                 lead.append(NEXARCH_TEAM_NOTE)
+                if waiting := await asyncio.to_thread(team_waiting_note, conv_id):
+                    lead.append(waiting)
             if params.get("code_agent") == "plan":
                 lead.append("## プラン\nいまはプランです。ファイルの編集や変更を伴うコマンドはせず、read・grep・glob・"
                             "webfetch で調べ、実装の手順をまとめて利用者の確認を求めてください。")
@@ -1806,7 +1920,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                 "permission_mode": await asyncio.to_thread(chat_server.get_mode, server)})
             await asyncio.to_thread(checkpoint)
 
-            async def steer(text: str) -> None:
+            async def steer(text: str, item_id: str) -> None:
                 # 終わりかけの回へ送ると、次の実行の出力を画面で受け取れない
                 await check_code_owner()
                 if not await chat_server.session_is_active(server, session_id):
@@ -1817,9 +1931,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         "OpenCode が質問の答えを待っています。回答を止めて、あらためて送ってください")
                 await check_code_owner()
                 await chat_server.steer_turn(server, session_id, text)
-                timeline.append({"k": "n", "text": text})
-                job.log("steer", text=text)
-                await asyncio.to_thread(checkpoint)
+                timeline.append({"k": "n", "id": item_id, "text": text})
+                job.log("steer", text=text, item_id=item_id)
+                # 既に OpenCode が受理した。途中保存の失敗でキューから再送しない。
+                try:
+                    await asyncio.to_thread(checkpoint)
+                except Exception:
+                    logger.exception("途中で伝えた要望を保存できませんでした")
 
             async def record_changes() -> None:
                 """この回で変わったファイルを記録する。止めた回でも。失敗しても回答の保存は止めない。"""
@@ -2206,6 +2324,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.workflows import chat_compaction
 
     if mode != "code":
+        from app.models_mgmt import cloud
+
+        await cloud.prepare_context(model, "assistant")
         history, compacted = await chat_compaction.compact(
             history, base_url=base_url, model=model, output_reserve=max_output_tokens, provider=provider)
         if compacted is not None:
@@ -2226,7 +2347,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
     memory_used = await _memory.prepare(
         conv_id, params.get("owner_user_id"), query=user_query, secret=_offline.in_confidential_scope(),
-        external=not _offline.is_local_endpoint(base_url, model))
+        external=not _is_local_target(base_url, model))
     # 検索語・道具の引数へ記憶の言葉が写されていないかを見るときの「会話に元からある言葉」
     known_text = "\n".join(str(m.get("content")) for m in history if isinstance(m.get("content"), str))
     if memory_used:
@@ -2245,7 +2366,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 # 会話はモデル側の推奨サンプリングに任せる（一律 0.4 だと思考モデルの推奨 0.6〜1.0 から外れる）。
                 temperature=None,
                 max_tokens=max_output_tokens, thinking=think, reasoning_effort=think_spec.reasoning_effort,
-                disable_thinking=think is False, keep_alive=_keep_alive(),
+                disable_thinking=think is False,
                 tools=tool_defs if with_tools and tool_defs else None,
                 **_offline.confidential_request_kwargs(),
             )
@@ -2311,16 +2432,18 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
         if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
-            from app.security import chat_local
+            from app.security import caller_tier
             from app.knowledge import store as kstore
             from app.models_mgmt import context_budget
 
             if await asyncio.to_thread(kstore.has_shared_collections):
                 from app.models_mgmt.runtime_provider import resolve_target
 
+                # 守る資料を渡す呼び手は、実行元を確認できたローカル（この PC の登録済みのユニット・手元と確認できた home_lan のノード。
+                # caller_tier.registered。決まり R1）。ループバックなら何でも、とはしない（別のプロセスの偽装を許さない）
                 resolved = resolve_target(base_url, model)
                 managed = resolved == (base_url, model) and await asyncio.to_thread(
-                    chat_local.registered, base_url, model)
+                    caller_tier.registered, base_url, model)
                 knowledge_tool = {"consumer": "local" if managed else "cloud",
                     "bound": [conversation_collection(conv_id)] if historical_materials else [],
                     "max_chars": _knowledge_chars(context_budget.for_model(base_url, model)),
@@ -2335,7 +2458,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             from app.knowledge import context as kcontext_s
 
             if await asyncio.to_thread(chat_tools.skills_offered, True):
-                skill_tool = {"local": await asyncio.to_thread(kcontext_s.is_local_model, base_url, model)}
+                skill_tool = {"local": await asyncio.to_thread(_is_local_target, base_url, model)}
         if web_tool and not _offline.external_research_blocked():
             # 調べ方の指示と今の日時（天気などで今日がいつか分からず過去を調べるのを防ぐ）。最初の system の直後に置く
             head = 1 if messages and messages[0].get("role") == "system" else 0
@@ -2444,25 +2567,26 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     from app.knowledge import context as kcontext_p
 
                     result, record = await chat_tools.run_patent(
-                        call, consumer="local" if await asyncio.to_thread(kcontext_p.is_local_model, base_url, model) else "cloud")
+                        call, consumer="local" if await asyncio.to_thread(_is_local_target, base_url, model) else "cloud")
                 elif call["name"] == chat_tools.SEARCH_KNOWLEDGE and knowledge_tool is not None:
                     job.log("stats", phase="retrieve", detail=f"ナレッジを探しています: {query}", tok_per_sec=0,
                             gen_tokens=0, prompt_tokens=None, context_max=None)
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
                         max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"],
-                        lexical_only=knowledge_tool["full_scope"], first_label=len(knowledge_sources) + 1)
+                        locked=_offline.in_confidential_scope(), first_label=len(knowledge_sources) + 1)
                     from app.knowledge import protection
+                    from app.knowledge import access_gate
 
                     if record.get("hidden_protected"):
                         # 公開範囲で外した守るデータがあった合図（件数だけ。中身はモデルにも画面にも渡さない）
                         buf["meta"]["protected_hidden"] = int(buf["meta"].get("protected_hidden") or 0) + int(record["hidden_protected"])
                         job.log("protected_hidden", count=buf["meta"]["protected_hidden"])   # 画面が読み直さなくても、その回答の下に出せるように
 
-                    if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
+                    if knowledge_tool["consumer"] == "local" and access_gate.sources_protected(record.get("sources")):
                         # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
                         # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
-                        if not await asyncio.to_thread(chat_local.serving, base_url, model):
+                        if not await asyncio.to_thread(caller_tier.serving, base_url, model):
                             raise RuntimeError("保護資料を使うローカル LLM の実行元を確認できません")
                         changed = await asyncio.to_thread(_auto_confidential, conv_id, params.get("owner_user_id"))
                         if not changed and not await asyncio.to_thread(_is_confidential_conv, conv_id):
@@ -2477,8 +2601,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                 from app.memory import store as _memory_store
 
                                 await asyncio.to_thread(_memory_store.protect_by_source, owner, conv_id)
-                            buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
-                            job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
+                            buf["meta"]["auto_confidential"] = access_gate.AUTO_LOCK_NOTICE
+                            job.log("auto_confidential", notice=access_gate.AUTO_LOCK_NOTICE)
                     # These sources are precisely the evidence accepted by context.build, not
                     # the broader ranking candidates or model-proposed IDs. Publish only
                     # after the same protected-evidence checks that gate delivery to the model.
@@ -2488,7 +2612,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         knowledge_sources.append({
                             "reference_id": label, "kind": "document", "title": evidence["title"],
                             "source": "Knowledge", "url": "",
-                            "protected_doc": protection.sources_protected([evidence]),
+                            "protected_doc": access_gate.sources_protected([evidence]),
                             "excerpt": excerpts.get(label, ""),
                         })
                     if await asyncio.to_thread(_used_patent_collection, record):
@@ -2613,7 +2737,7 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         if kind == "cancel":
             return show("調査をやめました。", {"status": "canceled", "query": pending["query"]})
         if kind == "go":
-            sb.query, sb.plan_override = pending["query"], pending["plan"]
+            sb.query, sb.plan_override, sb.plan_fallback = pending["query"], pending["plan"], str(pending.get("plan_fallback") or "")
             buf.setdefault("meta", {})["deep_query"] = pending["query"]
             return False
 
@@ -2624,14 +2748,17 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         revised = await deep_research.revise_plan(pending["plan"], str(params.get("deep_reply") or ""), complete)
         note = "" if revised else "（計画を直せませんでした。元の計画のままです）\n\n"
         plan = revised or pending["plan"]
-        return show(note + rpc.render(pending["query"], plan, None), {"status": "awaiting", "query": pending["query"], "plan": plan})
+        fallback = "" if revised else str(pending.get("plan_fallback") or "")     # 指示で直した計画は、もう固定の検索語ではない
+        return show(note + rpc.render(pending["query"], plan, None, fallback),
+                    {"status": "awaiting", "query": pending["query"], "plan": plan, "plan_fallback": fallback})
     sb.plan_only = True
     opts = {"preserve_academic_only": True} if preserve_academic_only else {}
     res = await cr._deep_search(sb, progress=progress, **opts)
     plan = res["plan"]
     from app.workflows import research_view as rv
 
-    return show(rpc.render(query, plan, res.get("scale")), {"status": "awaiting", "query": query, "plan": plan, "style": rv.style_view(res.get("budget"))})
+    fallback = str(res.get("plan_fallback") or "")
+    return show(rpc.render(query, plan, res.get("scale"), fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.style_view(res.get("budget"))})
 
 
 async def _server_search(
@@ -2797,7 +2924,7 @@ async def _research_for_code(job: jobs.Job, buf: dict, conv_id: str, query: str,
     buf["meta"] = {**code_meta, "sources": sources, **({"progress": progress} if progress else {})}
     if not evidence.strip():
         return ""
-    head = ("## 調べた結果（ControlDeck の調査。Web・論文。出典は [R..]）\n"
+    head = ("## 調べた結果（AONEXIS の調査。Web・論文。出典は [R..]）\n"
             "依頼に関係するところを使い、使った根拠は出典の番号と URL を示してください。\n\n")
     body = evidence[: max(1_000, limit_chars - len(head))]
     return head + body
@@ -3101,11 +3228,15 @@ async def send_message(
 
 class ChatUpdateBusy(HTTPException):
     def __init__(self) -> None:
-        super().__init__(status_code=503, detail="ControlDeckを更新しています。完了後に再送してください")
+        super().__init__(status_code=503, detail="AONEXISを更新しています。完了後に再送してください")
 
 
-async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None) -> dict:
-    """更新が始まったら、発言を保存する前に断る。ロックは受理した Job へ渡す。"""
+async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_user_id: int | None,
+                      *, resume: dict | None = None) -> dict:
+    """更新が始まったら、発言を保存する前に断る。ロックは受理した Job へ渡す。
+
+    resume は再起動で中断した回の再開（chat_resume.py）: {"chain", "attempts", "reuse", "user_message_id",
+    "assistant_id", "marker"}。reuse なら同じ発言・同じ返答の枠でやり直す（発言を重ねて作らない）。"""
     from app.config import data_dir
     from app.maintenance import update_gate
 
@@ -3116,14 +3247,14 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
     # a later database write or the HTTP request itself fails.
     guard = [handle]
     try:
-        return await _start_send_guarded(db, conv, body, owner_user_id, guard)
+        return await _start_send_guarded(db, conv, body, owner_user_id, guard, resume=resume)
     finally:
         if guard:
             guard.pop().close()
 
 
 async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
-                              owner_user_id: int | None, guard: list[BinaryIO]) -> dict:
+                              owner_user_id: int | None, guard: list[BinaryIO], *, resume: dict | None = None) -> dict:
     """送信の本体（画面からの送信と、送信待ちの要望の自動送信で共通）。"""
     conv_id = conv.id
     allowed_modes = {"auto", "chat", "web", "academic", "deep", "research", "code"}
@@ -3136,8 +3267,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         if body.mode == "code":
             raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
         try:
-            from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.target, body.base_url, body.model)
+            from app.security import caller_tier
+            body.base_url, body.model = await asyncio.to_thread(caller_tier.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if body.patent_case_id is not None and conv.owner_user_id is not None:
@@ -3147,12 +3278,18 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         await asyncio.to_thread(memory_store.set_flags, conv_id, conv.owner_user_id, patent=True)
     if body.mode == "code" and conv_id in _reverting:
         raise HTTPException(status_code=409, detail="変更を取り消しています。終わってから送ってください")
-    if body.mode == "code" and db.query(ChatMessage).filter(
-        ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
-        ChatMessage.status == "generating",
-    ).first() is not None:
-        # 同じセッションのイベントを 2 つの発言が取り合わないように
-        raise HTTPException(status_code=409, detail="OpenCode が作業中です。終わるか止めてから送ってください")
+    if body.mode == "code":
+        running = db.query(ChatMessage).filter(
+            ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
+            ChatMessage.status == "generating",
+        ).all()
+        if running:
+            # Job が死んでいる発言は、断らずに中断として締めてから送る（締めた発言は自動で再開しない。
+            # 利用者が今この会話へ送ろうとしているので、直前の回の再開より新しい発言を優先する）
+            settle_orphans(db, running)
+            if any(m.status == "generating" for m in running):
+                # 同じセッションのイベントを 2 つの発言が取り合わないように
+                raise HTTPException(status_code=409, detail="OpenCode が作業中です。終わるか止めてから送ってください")
     if body.mode == "code" and not body.code_project and not body.code_project_path:
         # 作業フォルダの指定が空なら、この会話で最後に OpenCode が動いたプロジェクトで続ける
         # （画面を開き直すと選択が外れていた。2026-11-18 利用者の依頼）
@@ -3165,6 +3302,13 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     past = db.execute(
         select(ChatMessage).where(ChatMessage.conversation_id == conv_id).order_by(ChatMessage.created_at)
     ).scalars().all()
+    reuse = bool(resume and resume.get("reuse"))
+    if reuse:
+        # 再開: 中断した発言より前だけを履歴にする（中断した回・それ以降は含めない）
+        cut = next((m for m in past if m.id == resume["user_message_id"]), None)
+        if cut is None:
+            raise HTTPException(status_code=404, detail="再開する発言が見つかりません")
+        past = [m for m in past if m.created_at < cut.created_at]
     from app.workflows.reference_registry import (
         build_reference_context, extract_reference_ids, resolve_references,
     )
@@ -3208,8 +3352,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
             history.append({"role": m.role, "content": m.content, chat_compaction.ID_KEY: m.id})
     history.append({"role": "user", "content": body.content})
 
-    user_msg = ChatMessage(id=_new_id(), conversation_id=conv_id, role="user",
-                           content=body.content, status="completed")
+    user_msg = (db.get(ChatMessage, resume["user_message_id"]) if reuse else None) or ChatMessage(
+        id=_new_id(), conversation_id=conv_id, role="user", content=body.content, status="completed")
     sent_images = [a for a in body.attachments
                    if _ATTACHMENT_ID_RE.fullmatch(a) and (_attachment_root(conv_id) / a).is_file()]
     archive_rows = await asyncio.to_thread(_sent_archives, conv_id, list(body.attachments))
@@ -3229,6 +3373,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["agent_choice"] = body.agent_choice
     if body.code_team and body.mode == "code":
         user_meta["code_team"] = True
+    if body.mode == "code" and bool(conv.code_team) != bool(body.code_team) and not reuse:
+        conv.code_team = bool(body.code_team)   # ＋の Nexarch の入切は会話に持つ（別の端末でも同じ）
     if body.model_choice:
         user_meta["model_choice"] = body.model_choice
         if body.code_model:
@@ -3238,12 +3384,21 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["attachments"] = sent_images
     if sent_archives:
         user_meta["archives"] = archive_rows
-    if user_meta:
+    if user_meta and not reuse:
         user_msg.meta_json = json.dumps(user_meta, ensure_ascii=False)
-    assistant = ChatMessage(id=_new_id(), conversation_id=conv_id, role="assistant",
-                            content="", status="generating", model=body.model)
-    db.add(user_msg)
-    db.add(assistant)
+    if reuse:
+        # 同じ返答の枠をやり直す（印は meta の auto_resume。回の途中の保存でも残す）
+        assistant = db.get(ChatMessage, resume["assistant_id"])
+        if assistant is None or assistant.conversation_id != conv_id or assistant.role != "assistant":
+            raise HTTPException(status_code=404, detail="再開する返答が見つかりません")
+        assistant.content, assistant.thinking, assistant.status = "", "", "generating"
+        assistant.error, assistant.job_id, assistant.model = "", None, body.model
+        assistant.meta_json = json.dumps({"auto_resume": resume.get("marker") or {}}, ensure_ascii=False)
+    else:
+        assistant = ChatMessage(id=_new_id(), conversation_id=conv_id, role="assistant",
+                                content="", status="generating", model=body.model)
+        db.add(user_msg)
+        db.add(assistant)
     if conv.title == "新しい会話":
         conv.title = quick_title(body.content)   # 話し始めたらすぐ付ける（回答が終わるまで「新しい会話」のままだった）
     conv.updated_at = utcnow()
@@ -3251,7 +3406,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     assistant_id = assistant.id
     try:
         return await _start_job(db, conv_id, body, owner_user_id, history, user_msg.id, assistant_id,
-                                sent_archives, guard)
+                                sent_archives, guard, resume=resume)
     except BaseException as e:
         # 発言を書いた後で失敗したら「生成中」のまま残さない（残ると、この会話の送信待ちも OpenCode も止まる。
         # レビュー指摘 2026-11-18）
@@ -3264,8 +3419,35 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         raise
 
 
+def _settle_after_job(assistant_id: str, job_id: str, exc: BaseException | None) -> None:
+    """Job の終わりに、この Job が持つ発言がまだ generating なら終わりの状態へ確定する。
+    締める経路（_run_chat_job の各 except・checkpoint）が漏らしたときの最後の砦。
+    exc が None は「例外なく戻ったのに generating のまま」で、完了とは断定できないので failed にする。"""
+    try:
+        job = jobs.get(job_id)
+        if isinstance(exc, asyncio.CancelledError):
+            status, error = jobs.chat_cancel_outcome(job) if job is not None else ("interrupted", "中断しました")
+        elif exc is None:
+            status, error = "failed", "終わりの記録が残っていませんでした"
+        else:
+            status, error = "failed", (str(exc.detail) if isinstance(exc, HTTPException) else "応答の処理に失敗しました")
+        with SessionLocal() as db:
+            rows = db.query(ChatMessage).filter(
+                ChatMessage.id == assistant_id, ChatMessage.status == "generating", ChatMessage.job_id == job_id,
+            ).all()
+            for m in rows:
+                logger.warning("Job %s が終わったのに発言 %s が generating のままでした。%s にします", job_id, m.id, status)
+                _settle_orphan_row(m, error)
+                m.status = status
+            if rows:
+                db.commit()
+    except Exception:  # noqa: BLE001 - 締めの確認に失敗しても Job の終わり方は変えない
+        logger.exception("Job の終わりの発言の確定に失敗しました")
+
+
 async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: int | None, history: list[dict],
-                     user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO]) -> dict:
+                     user_message_id: str, assistant_id: str, sent_archives: list[str], guard: list[BinaryIO],
+                     *, resume: dict | None = None) -> dict:
 
     from app.models_mgmt.runtime_policy import get_policy, model_output_tokens
     from app.models_mgmt.runtime_provider import resolve_target
@@ -3302,22 +3484,34 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "code_research_depth": body.code_research_depth,
               "code_agent": body.code_agent if body.mode == "code" else "build",
               "code_team": bool(body.code_team and body.mode == "code"),
-              "plan": body.plan.model_dump() if body.plan is not None else None}
+              "plan": body.plan.model_dump() if body.plan is not None else None,
+              # 再起動からの再開の印（chat_resume.py）。回の途中の保存で meta へ残す
+              "resume_marker": (resume or {}).get("marker") if (resume or {}).get("reuse") else None}
     label = {"auto": "自動判定", "chat": "チャット生成", "web": "Web検索", "academic": "学術検索",
              "deep": "Deepサーチ", "research": "複合調査", "code": "OpenCode"}.get(body.mode, "生成")
     async def run(j: jobs.Job) -> dict:
         from app.alerts import chat_events
 
         started = time.monotonic()
+        from app.workflows import chat_resume
+
         try:
             result = await _run_chat_job(j, assistant_id, conv_id, history, params)
-        except Exception:
-            # 回が失敗して終わった（止めた・キャンセルは本人の操作なので知らせない）
-            await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
-                                    failed=True, seconds=time.monotonic() - started)
+        except BaseException as exc:
+            # どんな終わり方でも発言を generating のまま残さない（各経路が締め忘れても、ここで確定する）
+            await asyncio.shield(asyncio.to_thread(_settle_after_job, assistant_id, j.id, exc))
+            # 再起動（停止）の最中でなければ、再開の記録は要らない。最中なら残し、次の起動が再開を判断する
+            if not jobs.is_shutting_down():
+                await asyncio.to_thread(chat_resume.discard, assistant_id)
+            if isinstance(exc, Exception):
+                # 回が失敗して終わった（止めた・キャンセルは本人の操作なので知らせない）
+                await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
+                                        failed=True, seconds=time.monotonic() - started)
             raise
         finally:
             _latest_stats.pop(assistant_id, None)
+        await asyncio.to_thread(_settle_after_job, assistant_id, j.id, None)
+        await asyncio.to_thread(chat_resume.discard, assistant_id)
         await asyncio.to_thread(chat_events.announce_turn, conv_id, assistant_id, params.get("mode", "chat"),
                                 failed=False, seconds=time.monotonic() - started)
         # 正常に終わったら、送信待ちの要望を送る（止めた・失敗したときは送らずに保留する）
@@ -3334,10 +3528,20 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
         task.add_done_callback(_queue_tasks.discard)
         return result
 
-    job = jobs.create(
-        "chat.completion", f"{label}: {body.content[:40]}", run,
-        owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
-    )
+    # 短い回答でも完了時の discard が保存を追い越さないよう、ジョブの登録前に書く。
+    # 再起動で中断されたら、次の起動が続きから再開できるように、この回の送り方を残す（本文・秘密は残さない）
+    from app.workflows import chat_resume
+
+    await asyncio.to_thread(chat_resume.save_record, assistant_id, conv_id=conv_id, user_message_id=user_message_id,
+                            owner_user_id=owner_user_id, body=body, resume=resume)
+    try:
+        job = jobs.create(
+            "chat.completion", f"{label}: {body.content[:40]}", run,
+            owner_user_id=owner_user_id, idempotency_key=assistant_id, priority=10,
+        )
+    except BaseException:
+        await asyncio.to_thread(chat_resume.discard, assistant_id)
+        raise
     job.chat_update_guard = guard.pop()
     # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
     db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
@@ -3388,6 +3592,11 @@ from app.workflows.chat_queue import (  # noqa: E402,F401
 from app.workflows.chat_queue import router as _queue_router  # noqa: E402
 
 router.include_router(_queue_router)
+
+# ---- 再起動で中断した回の自動再開: chat_resume.py ----
+from app.workflows import chat_resume as _chat_resume  # noqa: E402
+
+router.include_router(_chat_resume.router)
 
 
 
@@ -3462,6 +3671,18 @@ async def stream_message(websocket: WebSocket, message_id: str):
         await websocket.send_text(json.dumps(_latest_stats[message_id], ensure_ascii=False))
 
     job = jobs.get(job_id) if job_id else None
+    if job is None and saved_status == "generating":
+        # Job が無いのに generating のまま = 再起動などで消えた。締めてから最終状態を返す
+        # （締めずに返すと、画面は「完了」と読み違えるか、生成中のまま残る）
+        def settle_now() -> tuple[str, str]:
+            with SessionLocal() as settle_db:
+                row = settle_db.get(ChatMessage, message_id)
+                if row is not None:
+                    settle_orphans(settle_db, [row])
+                    return row.status, row.error or ""
+            return saved_status, saved_error
+
+        saved_status, saved_error = await asyncio.to_thread(settle_now)
     if job is None:
         # ジョブがメモリに無い = 完了済み or 再起動で消失。DB の最終状態を返す
         await websocket.send_text(json.dumps({"type": "done", "status": saved_status, "error": saved_error,
@@ -3536,7 +3757,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 elif ev.get("message") == "handoff":
                     await websocket.send_text(json.dumps({"type": "handoff", "task": ev.get("task", "")}, ensure_ascii=False))
                 elif ev.get("message") == "steer":
-                    await websocket.send_text(json.dumps({"type": "steer", "text": ev.get("text", "")}, ensure_ascii=False))
+                    await websocket.send_text(json.dumps({"type": "steer", "id": ev.get("item_id"), "text": ev.get("text", "")}, ensure_ascii=False))
             cursor = next_cursor
             if job.status not in ("queued", "running") and cursor >= job.event_sequence:
                 break

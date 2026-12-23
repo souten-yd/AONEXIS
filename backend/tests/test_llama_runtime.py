@@ -269,18 +269,9 @@ def test_llama_api_status(admin_client):
 
 def test_llama_config_api_rejects_untyped_args_and_bad_values(admin_client):
     headers = {"X-Requested-With": "ControlDeck"}
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"extra_args": "--host 0.0.0.0"}, headers=headers,
-    )
-    assert response.status_code == 422
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"cache_type_k": "q2_unsafe"}, headers=headers,
-    )
-    assert response.status_code == 422
-    response = admin_client.put(
-        "/api/v1/models/llama/instance", json={"model_path": "../../etc/passwd"}, headers=headers,
-    )
-    assert response.status_code == 422
+    for bad in ({"extra_args": "--host 0.0.0.0"}, {"cache_type_k": "q2_unsafe"}, {"model_path": "../../etc/passwd"}):
+        body = {"alias": "bad-values", "model_path": "/nonexistent.gguf", **bad}
+        assert admin_client.post("/api/v1/models/llama/instances", json=body, headers=headers).status_code == 422, bad
 
 
 def test_llama_multi_instance_api(admin_client, monkeypatch):
@@ -530,7 +521,6 @@ def _spec_instance(tmp_path, monkeypatch, patch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     alias = f"m{next(_SPEC_INSTANCE_SEQ)}"
     llama.save_instance(alias, {"model_path": "/m/target.gguf", "alias": alias, **patch})
     return next(line for line in llama._unit_content(alias).splitlines()
@@ -541,7 +531,7 @@ def test_new_spec_types_are_accepted(tmp_path, monkeypatch):
     """b10793 で dflash / dspark / eagle3 と ngram 各方式が増えた。"""
     from app.models_mgmt import llama
 
-    for value in ("draft-dflash", "draft-dspark", "draft-eagle3",
+    for value in ("draft-dflash", "draft-dflash2", "draft-dspark", "draft-eagle3",
                   "ngram-mod", "ngram-map-k", "ngram-map-k4v", "ngram-cache"):
         assert value in llama.SPEC_TYPES
 
@@ -555,6 +545,30 @@ def test_draft_model_is_passed_for_types_that_need_one(tmp_path, monkeypatch):
     assert '"--spec-draft-n-max" "8"' in exec_start
     assert '"--spec-draft-model" "/m/draft.gguf"' in exec_start
     assert '"--spec-draft-ngl" "99"' in exec_start
+
+
+def test_dflash2_needs_its_draft_model(tmp_path, monkeypatch):
+    """Muse Glimmer 1.5 の先読み（b13489 以降）。ドラフトGGUFを渡し、無ければ起動の前に断る。"""
+    exec_start = _spec_instance(tmp_path, monkeypatch, {
+        "spec_type": "draft-dflash2", "spec_draft_model_path": "/m/draft.gguf"})
+    assert '"--spec-type" "draft-dflash2"' in exec_start and '"--spec-draft-model" "/m/draft.gguf"' in exec_start
+    with pytest.raises(RuntimeError, match="ドラフトGGUF"):
+        _spec_instance(tmp_path, monkeypatch, {"spec_type": "draft-dflash2", "spec_draft_model_path": ""})
+
+
+def test_thinking_strength_reaches_models_that_cannot_turn_it_off(tmp_path, monkeypatch):
+    """目的: 思考を切れないモデル（Muse Glimmer 1.5）でも、画面の思考の設定が効くこと。
+    根拠: 会話の型が強さ（reasoning_effort）しか見ず、既定は最も長い。--reasoning off だけでは長く考え続ける。
+    対象: file:backend/app/models_mgmt/llama.py
+    評価: 切は low、強さはそのまま渡す。自動とほかのモデルの引数は変えない。"""
+    from app.models_mgmt import gguf_tensors
+
+    monkeypatch.setattr(gguf_tensors, "effort_only_template", lambda _path: True)
+    for think, level in (("off", "low"), ("medium", "medium"), ("xhigh", "xhigh")):
+        assert f'"--chat-template-kwargs" "{{\\"reasoning_effort\\": \\"{level}\\"}}"' in _spec_instance(tmp_path, monkeypatch, {"think": think})
+    assert "--chat-template-kwargs" not in _spec_instance(tmp_path, monkeypatch, {"think": "auto"})
+    monkeypatch.setattr(gguf_tensors, "effort_only_template", lambda _path: False)
+    assert "--chat-template-kwargs" not in _spec_instance(tmp_path, monkeypatch, {"think": "off"})
 
 
 def test_the_draft_max_you_set_is_the_one_that_runs(tmp_path, monkeypatch):
@@ -571,7 +585,6 @@ def test_the_draft_max_you_set_is_the_one_that_runs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     llama.save_config({"backend": "rocm"})
     llama.save_instance("m", {
         "model_path": "/m/target.gguf", "alias": "m",
@@ -602,7 +615,6 @@ def test_the_other_backend_keeps_its_own_draft_max(tmp_path, monkeypatch):
 
     monkeypatch.setattr(llama, "_config_path", lambda: tmp_path / "llama-runtime.json")
     monkeypatch.setattr(llama, "server_path", lambda: tmp_path / "llama-server")
-    monkeypatch.setattr(llama, "_ensure_port_free_for_other_runtimes", lambda _port: None)
     llama.save_config({"backend": "rocm"})
     llama.save_instance("m", {
         "model_path": "/m/target.gguf", "alias": "m",

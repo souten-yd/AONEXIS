@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import { useMeta } from "../api/hooks";
+import { useIsMac, useMeta } from "../api/hooks";
 import { useAuth, useMetrics, useToasts } from "../stores";
 import { useLiveStats } from "../lib/liveStats";
 import { LiveOffBanner } from "../components/LiveOffBanner";
@@ -73,6 +73,7 @@ export default function AppLayout() {
     setHeaderCount((count) => count + 1);
     return () => setHeaderCount((count) => count - 1);
   }, []);
+  const [fullScreen, setFullScreen] = useState(false);
   const [actionOpen, setActionOpen] = useState(false);
   const [powerAction, setPowerAction] = useState<"reboot" | "shutdown" | null>(null);
   const [platformReloading, setPlatformReloading] = useState(false);
@@ -126,7 +127,7 @@ export default function AppLayout() {
   };
   /* 自前の上の行を持つ画面。殻の上の行は出さず、その画面が同じ ☰ を置く。 */
   /* ワークフローのエディタは自分の道具の行だけにする（キャンバスを広く使う）。 */
-  const ownsTopBar = location.pathname === "/assistant" || /^\/workflows\/[^/]+$/.test(location.pathname);
+  const ownsTopBar = fullScreen || location.pathname === "/assistant" || /^\/workflows\/[^/]+$/.test(location.pathname);
 
   useMetricsStream(can("system.view") && !enrollmentPending);
   // 上の行の題名を押すと、いま見ている所の先頭へ戻る（設定 → 操作性で切り替え）
@@ -211,7 +212,7 @@ export default function AppLayout() {
     setPlatformReloading(true);
     try {
       await api("/system/platform/reload", { method: "POST" });
-      show("Control Deckを再読み込みしています…", "info");
+      show("AONEXISを再読み込みしています…", "info");
       await new Promise((resolve) => window.setTimeout(resolve, 1800));
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
@@ -266,7 +267,7 @@ export default function AppLayout() {
   const extras = <><ApprovalsCenter /><AutoUpdateNotice /></>;
 
   return (
-    <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader }}>
+    <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader, fullScreen, setFullScreen }}>
     <div className="flex h-full overflow-hidden">
       {/* PC: 折りたためるサイドバー（☰ で開閉。状態は端末に覚える） */}
       <aside
@@ -320,12 +321,14 @@ export default function AppLayout() {
         {/* overflow-x-hidden: リロード直後等に幅超過要素があってもページ全体を横に広げない */}
         {/* 下端の Safe Area（ホームバー）に中身が潜らないよう余白を取る。AI アシスタントは
             入力欄の側で自分の余白を取る（assistant-composer-safe）ので除く。 */}
-        <main data-shell-main className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain ${location.pathname === "/assistant" ? "" : "safe-bottom"}`}>
+        <main data-shell-main className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain ${fullScreen || location.pathname === "/assistant" ? "" : "safe-bottom"}`}>
           {/* 1 画面の例外で全体を白くしない。path が変われば境界も解除する。 */}
           <ErrorBoundary resetKey={location.pathname}>
             <Outlet />
           </ErrorBoundary>
         </main>
+        {/* 全画面の拡張機能の上でも、承認待ちは見えて押せるようにする（無いときは何も出ない）。 */}
+        {fullScreen && <div className="fixed bottom-[calc(var(--cd-safe-area-bottom)+0.75rem)] right-3 z-30">{extras}</div>}
       </div>
 
       {/* 携帯: 左から出るドロワー */}
@@ -754,12 +757,13 @@ function PowerConfirm({ action, onConfirm, onClose }: {
 }) {
   const [safety, setSafety] = useState<{
     running_apps: number; running_workflows: number; connected_terminals: number;
-    connected_remote_desktops: number; totp_required: boolean; totp_enabled: boolean;
+    connected_remote_desktops: number; totp_required: boolean; totp_enabled: boolean; immediate: boolean;
   } | null>(null);
   const [safetyError, setSafetyError] = useState(false);
   const [delay, setDelay] = useState(0);
   const [mode, setMode] = useState<"graceful" | "immediate">("graceful");
   const [totpCode, setTotpCode] = useState("");
+  const mac = useIsMac();
   const [scheduled, setScheduled] = useState<{ action: string; at: string; status: string } | null>(null);
   const show = useToasts((s) => s.show);
   useEffect(() => {
@@ -777,7 +781,9 @@ function PowerConfirm({ action, onConfirm, onClose }: {
   return (
     <ConfirmDialog
       title={delay ? `PC の${label}を予約しますか？` : `PC を${label}しますか？`}
-      message={delay ? "予約はWebサービスを再起動してもsystemd timerに保持されます。" : mode === "graceful" ? "systemdがサービスを正常停止してから実行します。接続中のセッションは切断されます。" : "サービスの正常停止を待たず即時実行します。データ消失の危険があります。"}
+      message={mac ? (delay ? "予約は、AONEXIS を再起動しても残ります。時刻に Mac が眠っていたら、5 分以内に起きたときだけ実行します。"
+        : "開いているアプリを順に終了してから実行します。保存していない書類があると、途中で止まることがあります。初回は、この Mac の画面で許可が要ります。")
+        : delay ? "予約はWebサービスを再起動してもsystemd timerに保持されます。" : mode === "graceful" ? "systemdがサービスを正常停止してから実行します。接続中のセッションは切断されます。" : "サービスの正常停止を待たず即時実行します。データ消失の危険があります。"}
       confirmLabel={delay ? `${delay}分後に予約` : mode === "graceful" ? `正常停止して${label}` : `即時${label}`}
       onConfirm={() => onConfirm({ delayMinutes: delay, mode, totpCode: totpCode.trim() })}
       onClose={onClose}
@@ -790,7 +796,7 @@ function PowerConfirm({ action, onConfirm, onClose }: {
           <option value={60}>1時間後</option><option value={180}>3時間後</option><option value={480}>8時間後</option>
         </select>
       </label>
-      {delay === 0 && <fieldset className="mt-3">
+      {delay === 0 && safety?.immediate !== false && <fieldset className="mt-3">
         <legend className="text-xs text-zinc-500">実行方式</legend>
         <div className="mt-1 grid grid-cols-2 gap-2">
           <label className={`rounded-xl border p-3 text-xs ${mode === "graceful" ? "border-accent-500 bg-accent-50 dark:bg-accent-950/20" : "border-zinc-200 dark:border-zinc-700"}`}>

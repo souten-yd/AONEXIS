@@ -5,7 +5,7 @@ import { presetExpert } from "./support/expert";
 
 /** 推論の機械（別のノード）の GPU・VRAM・空き・読み込み済みモデルの表示（2026-12-05 ノードの自己紹介と状態の口）。
  *
- *  目的: 司令塔の画面が、ノードの /node（フルの ControlDeck）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と
+ *  目的: 司令塔の画面が、ノードの /node（フルの AONEXIS）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と
  *        読み込み済みのモデルを、普段の画面（エキスパートでなくても）の各ノードの行に出すこと。計測が無いノードは行を出さないこと。
  *        PC 幅と 320px で横にはみ出さないこと。
  *  評価: API（/inference-nodes）を差し替えた状態を実画面で見る。NODE_SHOT_DIR があれば写しを残す。

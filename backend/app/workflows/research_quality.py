@@ -157,13 +157,18 @@ def is_evidence_number(text: str) -> bool:
 
 def ungrounded_numeric(claims: list[dict]) -> list[dict]:
     """根拠の無い数値を含む主張（根拠が要る数値があり、照合して判定が not_found・unverifiable。写しは代表と同じ扱いで全部数える）。
-    時間切れで照合していない not_checked は含めない（外す・再検索の対象にしない）。unchecked_numeric で別に数える。"""
-    return [c for c in claims if c.get("verdict") in UNGROUNDED and is_evidence_number(c["text"])]
+    時間切れで見終わっていないもの（not_checked・追加の検索や再照合の途中）は含めない（外す・再検索の対象にしない）。unchecked_numeric で別に数える。"""
+    return [c for c in claims if c.get("verdict") in UNGROUNDED and not _cut_by_time(c) and is_evidence_number(c["text"])]
+
+
+def _cut_by_time(claim: dict) -> bool:
+    """元の引用先では見つからず、ほかの資料での確かめが時間の上限で終わっていない（根拠が無いとは決められない）。"""
+    return claim.get("recheck") == UNCHECKED or bool(claim.get("followup_cut"))
 
 
 def unchecked_numeric(claims: list[dict]) -> list[dict]:
-    """時間の予算で引用先と照合しなかった（not_checked）、根拠が要る数値を含む主張。本文には残し、検証の結果に「未照合」と出す。"""
-    return [c for c in claims if c.get("verdict") == UNCHECKED and is_evidence_number(c["text"])]
+    """時間の予算で照合が終わらなかった、根拠が要る数値を含む主張。本文には残し、検証の結果に「未照合」と出す。"""
+    return [c for c in claims if (c.get("verdict") == UNCHECKED or c.get("verdict") in UNGROUNDED and _cut_by_time(c)) and is_evidence_number(c["text"])]
 
 
 def report_metrics(report: str, source_count: int, claims: list[dict] | None = None) -> dict:

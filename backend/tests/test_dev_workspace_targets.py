@@ -55,7 +55,7 @@ def test_combination_checks_controldeck_and_mirror_only_for_controldeck_source(r
     monkeypatch.setattr(provider, "codedev_root", lambda: root)
     git(root / "proj", "init", "-q", "-b", "main")
     git(root / "proj", "commit", "-q", "--allow-empty", "-m", "init")
-    with pytest.raises(sandbox.SandboxError, match="ControlDeck 本体"):
+    with pytest.raises(sandbox.SandboxError, match="AONEXIS 本体"):
         workspaces.create("admin", "codedev:proj", "c1", target="controldeck")
     with pytest.raises(sandbox.SandboxError, match="mirror"):
         workspaces.create("admin", "codedev:proj", "c2", target="llm_app", capabilities=["llm", "mirror"])
@@ -325,7 +325,7 @@ def test_adopt_pr_only_for_controldeck_source_and_branch_never_pushes(repo, monk
     meta = json.loads(sandbox._meta_path("ab3").read_text())
     meta.update(adopt="pr", workspace_source="codedev:zz")
     sandbox._meta_path("ab3").write_text(json.dumps(meta))
-    with pytest.raises(workspaces.AdoptRefused, match="ControlDeck 本体"):
+    with pytest.raises(workspaces.AdoptRefused, match="AONEXIS 本体"):
         workspaces.adopt(other.name, "admin")
 
 

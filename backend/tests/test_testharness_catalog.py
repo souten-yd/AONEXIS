@@ -64,6 +64,8 @@ def test_orphans_report_only_targets_that_no_longer_exist(tmp_path):
     bad = {(p, t) for p, t, _ in catalogtool.orphans(cfg.root, files, ids)}
     assert bad == {("tests/test_a.py", "feature:gone"), ("tests/test_a.py", "file:src/missing.py")}
     assert catalogtool.orphans(cfg.root, files, {}) == [("tests/test_a.py", "file:src/missing.py", "ファイルが無い")]   # 一覧の無い kind は照合しない
+    files[0].targets = ["対象の後に続いた説明の文" * 40]       # Linux の名前の上限（255 バイト）を超えても、落ちずに「無い」と数える
+    assert catalogtool.orphans(cfg.root, files[:1], {}) == [(files[0].path, files[0].targets[0], "ファイルが無い")]
 
 
 def test_coverage_counts_declared_and_inferred_and_finds_features_without_tests(tmp_path):

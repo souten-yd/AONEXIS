@@ -12,7 +12,10 @@ overlays に ~/.ssh などを足して、次にホストが作る podman の引�
 古い箱は検査を通した分だけ移し、load のたびに検査する（git_common_dir・overlays の 2 種類・ポートの範囲・owner の型）。
 """
 import json
+import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -80,7 +83,7 @@ def test_podman_mounts_only_the_box_writable(repo, monkeypatch):
 def test_opencode_plugins_visible_readonly_without_exposing_other_features(repo, monkeypatch):
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
     features = sandbox._data_dir() / "features"
-    names = ("opencode-superpowers", "opencode-adversarial-review", "opencode-auto-advisor")
+    names = ("opencode-superpowers",)
     for name in (*names, "unrelated-addon"):
         (features / name / "node_modules").mkdir(parents=True)
     box = sandbox.create("plugins", str(repo))
@@ -349,6 +352,7 @@ def test_relay_env_file_is_0600_outside_the_box_and_token_stays_out_of_argv(repo
     assert not any("tok-7" in part for part in start), "トークンは argv に出さない"
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_opencode_config_points_the_bridge_at_the_relay_without_the_mcp_token(repo, monkeypatch):
     box = sandbox.create("cfg2", str(repo))
     (box.path.parent / ".relay").mkdir(exist_ok=True)
@@ -729,3 +733,33 @@ def test_git_common_dir_of_a_stored_meta_is_checked_on_every_load(repo, tmp_path
         sandbox.load("gcd1")
     sandbox.destroy("gcd1")      # 使えない箱でも消せる
     assert not sandbox._dir("gcd1").exists() and not sandbox._meta_path("gcd1").exists()
+
+
+@pytest.mark.parametrize("name", ["integrations/opencode/ui_check.py", "integrations/opencode/addon_mcp_bridge.py", "maintenance/box_forward.py"])
+def test_files_copied_into_the_box_run_alone(tmp_path, name):
+    """目的: 箱へ 1 枚だけ渡すファイルが、箱の中（標準ライブラリだけの Python・app は無い）で読み込めること。
+    根拠: 2026-12-23、先頭に app の import が入り、箱の会話の画面確認が必ず失敗する版ができた。argv の試験では見えず、箱の試験は podman が無いと飛ばされる。
+    対象: 箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。"""
+    import app
+
+    alone = tmp_path / "alone.py"
+    shutil.copyfile(Path(app.__path__[0]) / name, alone)
+    code = f"import importlib.util, sys; spec = importlib.util.spec_from_file_location('alone', {str(alone)!r}); " \
+           "module = importlib.util.module_from_spec(spec); sys.modules['alone'] = module; spec.loader.exec_module(module)"
+    done = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert done.returncode == 0, done.stderr[-400:]
+
+
+def test_the_first_boxes_can_be_made_at_the_same_time(tmp_path, monkeypatch):
+    """目的: 初めての箱をいくつか同時に作っても、空のルートの用意がぶつからない。
+    根拠: Mac の伝達ルートの確認（2026-12-23）で、担い手を同時に動かすと FileExistsError で落ちることがあった（Linux も同じコード）。
+    対象: file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.maintenance import sandbox
+
+    for turn in range(40):
+        monkeypatch.setattr(sandbox, "root", lambda turn=turn: tmp_path / str(turn))
+        with ThreadPoolExecutor(6) as pool:
+            made = list(pool.map(lambda _n: (base := sandbox._rootfs()) and [(base / n).is_symlink() for n in ("bin", "lib", "lib64", "sbin")], range(6)))
+        assert made == [[True] * 4] * 6

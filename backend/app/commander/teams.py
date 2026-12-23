@@ -291,12 +291,9 @@ def member_is_local(member: dict) -> bool:
     2026-11-28 本番: GLM の実装の担い手が「ローカルは同時に 1 つ」の枠に入り、ローカルの調べものが終わるまで待たされた。"""
     if not (member.get("kind") == "headless" and member.get("cli") == "opencode" and member.get("account") == "default"):
         return False
-    from app.integrations.opencode import model_choice
+    from app.security import caller_tier
 
-    model = str(member.get("model") or "")
-    from app.models_mgmt import runpod
-
-    return not (member.get("runpod") or model_choice.is_zen(model) or model.startswith("cloud:") or runpod.is_runpod_model(model))   # RunPod は手元の GPU を使わない
+    return not (member.get("runpod") or caller_tier.outside_model(str(member.get("model") or "")))   # RunPod は手元の GPU を使わない
 
 
 def runpod_problem(team: dict) -> str:
@@ -306,16 +303,24 @@ def runpod_problem(team: dict) -> str:
     return runpod_team.problem(team)
 
 
+# caller_tier.outside_model の種類ごとの断りの文。種類を足したら文も足す（tests/test_caller_tier_and_locked_models.py が見る）
+OUTSIDE_MODEL_REASONS = {
+    "zen": "閉じたチームでは OpenCode（Zen・Go）のモデルは使えません（外部へ直結します）",
+    "cloud": "閉じたチームでは外部のモデル（cloud:）は使えません",
+    "runpod": "閉じたチームでは RunPod（外部の GPU）のモデルは使えません",
+}
+
+
 def local_model_problem(cli: str, account: str, model: str) -> str:
     """閉じたチーム（local_only）でこの CLI・接続・モデルが使えない理由（空なら使える）。
 
     モデルが空なら OpenCode の接続の既定へ解決する（モデル解決の決まり）。Claude・Codex は定額のログインとはいえ
-    外部のモデルなので、閉じたチームでは使わない。
+    外部のモデルなので、閉じたチームでは使わない。外部かどうかの判定は caller_tier（ここは理由の文だけを持つ）。
     """
     from app.commander import accounts
-    from app.integrations.opencode import model_choice
+    from app.security import caller_tier
 
-    if cli != "opencode":
+    if cli != "opencode" and caller_tier.tier_of_actor("nexarch_cli") != caller_tier.LOCAL:      # クラウドの CLI は外部の呼び手（呼び手の区分は 1 か所）
         return f"閉じたチームでは {cli} は使えません（ローカル LLM のみ）"
     resolved = str(model or "")
     if not resolved:
@@ -323,15 +328,7 @@ def local_model_problem(cli: str, account: str, model: str) -> str:
             resolved = str(accounts.opencode_connection(account or accounts.DEFAULT_ACCOUNT)["model"] or "")
         except Exception:  # noqa: BLE001 - 接続が分からなければ閉じたチームでは使わせない
             return "閉じたチームでは OpenCode の接続が分からないので使えません"
-    if model_choice.is_zen(resolved):
-        return "閉じたチームでは OpenCode（Zen・Go）のモデルは使えません（外部へ直結します）"
-    if resolved.startswith("cloud:"):
-        return "閉じたチームでは外部のモデル（cloud:）は使えません"
-    from app.models_mgmt import runpod
-
-    if runpod.is_runpod_model(resolved):
-        return "閉じたチームでは RunPod（外部の GPU）のモデルは使えません"
-    return ""
+    return OUTSIDE_MODEL_REASONS.get(caller_tier.outside_model(resolved), "")
 
 
 def member_local_problem(member: dict) -> str:
@@ -560,6 +557,14 @@ def apply_fields(team: dict, fields: dict) -> list[str]:
         why = runpod_problem(team)
         if why:   # RunPod の担い手がいるチームを、守る資料・区分不明・閉じたチームにはできない（先に担い手を外す）
             raise TeamError(why + "。先に RunPod の担い手を外してください")
+    if fields.get("opencode_egress") is not None:
+        # OpenCode の担い手の箱の外向きを許可リストの関所に絞るか（このチームだけ）。default は全体の設定 pod_egress_gate に従う
+        if fields["opencode_egress"] not in ("default", "on", "off"):
+            raise TeamError("OpenCode の外向きの関所は default・on・off のどれかにしてください")
+        if fields["opencode_egress"] == "default":
+            team.pop("opencode_egress", None)
+        else:
+            team["opencode_egress"] = fields["opencode_egress"]
     if fields.get("autonomy") is not None:
         if fields["autonomy"] not in ("high", "ask"):
             raise TeamError("自律の度合いは high か ask にしてください")
@@ -653,7 +658,10 @@ def delete_team(team_id: str) -> dict:
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git
-            team_git.cleanup(str(team["workdir"]), team_id)
+            kept = team_git.cleanup(str(team["workdir"]), team_id).kept
+            if kept:
+                logger.warning("チーム %s の片付けで残した物: %s", team_id, " / ".join(kept))
+                team = {**team, "kept": kept[:20]}
         except Exception:  # noqa: BLE001
             logger.exception("チームの worktree を片付けられませんでした")
     return team
@@ -916,7 +924,7 @@ def set_leader(team_id: str, leader: object) -> dict:
     """チームリーダーの任命。null なら既定のチームリーダーに戻す。"""
     from app.commander import team_roles
 
-    ep = team_roles.clean_endpoint_or_none(leader, "チームリーダー")
+    ep = team_roles.clean_leader_or_none(leader, "チームリーダー")
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
@@ -1337,10 +1345,10 @@ def list_teams() -> list[dict]:
         out.append({**team, "overrides": team_defaults.overrides_of(team), "result": result_shape(team.get("result"), team),
                     "usage_total": leader_mcp.usage_total(team), "members": members, "tasks": tasks, "parallel": parallel_summary(team),
                     "roles": team_roles.role_views(team), "leader": team.get("leader"),
-                    "leader_effective": team_roles.leader_endpoint(team), "limits": team.get("limits", {}),
+                    "leader_effective": team_roles.leader_endpoint(team), "leader_notice": team_roles.leader_resolution(team)[1], "limits": team.get("limits", {}),
                     "on_limit": team.get("on_limit", "handoff"), "fallback": team.get("fallback", []),
                     "max_parallel": team.get("max_parallel", 3), "local_parallel": team.get("local_parallel", 1),
-                    "auto_run": team.get("auto_run", True),
+                    "auto_run": team.get("auto_run", True), "opencode_egress": team.get("opencode_egress", "default"),
                     "swarm": bool(team.get("swarm")), "swarm_max": team.get("swarm_max", 6),
                     "swarm_day_tokens": team.get("swarm_day_tokens", 3_000_000),
                     "swarm_task_tokens": team.get("swarm_task_tokens", 600_000),

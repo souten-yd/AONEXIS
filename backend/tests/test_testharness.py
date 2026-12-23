@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.machine import linux_only
 
 TOOL = Path(__file__).resolve().parents[2] / "tools" / "testharness"
 sys.path.insert(0, str(TOOL))
@@ -90,6 +91,7 @@ LEAKY = textwrap.dedent('''
 ''')
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 @pytest.mark.parametrize("mode", CORDONS)
 def test_cordon_leaves_no_child_after_a_run(tmp_path, mode):
     """目的: 主が終わった後に残る子・孫・合図を無視する子を、囲いが全部止める（scope なら setsid した子も）。"""
@@ -105,6 +107,7 @@ def test_cordon_leaves_no_child_after_a_run(tmp_path, mode):
     assert {"KILL", "TERM"} >= {s.signal for s in result.leftovers} >= {"KILL"}      # 合図を無視する子は SIGKILL まで要った
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 @pytest.mark.parametrize("mode", CORDONS)
 def test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump(tmp_path, mode):
     """目的: 全体の上限で止まり、最後の出力と faulthandler のスタックが tail に残る。"""
@@ -118,6 +121,7 @@ def test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump(tmp_path,
     assert "start" in text and "Current thread" in text and "hang.py" in text, text
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_cordon_ctrl_c_signal_stops_everything(tmp_path):
     """目的: ハーネスが SIGTERM を受けても（Ctrl-C と同じ経路）、子を残さず interrupted で終わる。"""
     script, pidfile = tmp_path / "child.py", tmp_path / "pid.txt"
@@ -223,7 +227,8 @@ def test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a
             pytest.skip("孤児が systemd に引き取られない環境")
         shutil.rmtree(gone)
         store = Store(tmp_path / "store")
-        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, protect=POLICY.protect, env_path_keys=POLICY.env_path_keys, shapes=POLICY.shapes)
+        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=POLICY.shapes,
+                                 protect=tuple(p for p in POLICY.protect if p not in Path(sys.executable).parts))      # 本番の venv を借りて流しても成り立つように
         result = sweep.sweep(store, isolated, grace=2, base_tmp=tmp_path / "none", only_pids=frozenset({victim, bystander}), log=lambda _l: None)
         assert [e.pid for e in result.entries] == [victim]
         assert not alive(victim) and alive(bystander)
@@ -359,6 +364,7 @@ def sample_repo(tmp_path: Path, kind: str) -> Path:
     return repo
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 @pytest.mark.parametrize("kind,total,failed", [("pytest", 2, 1), ("node", 2, 0), ("shell", 1, 0)])
 def test_other_repos_run_with_only_a_toml(tmp_path, kind, total, failed, capsys):
     """目的: ControlDeck 以外（pytest だけ・Node の TAP・終了コードだけのシェル）が、コードを足さず toml だけで流れて台帳へ入る。"""
@@ -404,6 +410,7 @@ def test_catalog_readers_accept_docstring_comment_and_sidecar(tmp_path):
     assert (ts.purpose, ts.targets) == ("画面を守る", ["api:GET /x"]) and side.targets == ["feature:z"]
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 @pytest.mark.parametrize("own", [True, False])
 def test_own_tmpdir_false_keeps_the_callers_tmpdir(tmp_path, own, capsys):
     """目的: suite の own_tmpdir=false で TMPDIR を実行ごとの長い置き場へ差し替えない（Unix ソケットの経路が 100 字を超える MediaForge の試験のため）。
@@ -420,6 +427,7 @@ def test_own_tmpdir_false_keeps_the_callers_tmpdir(tmp_path, own, capsys):
     assert ("TMP=/tmp/thunit-tmp-" in out) is own
 
 
+@linux_only("試験の道具 tools/testharness は /proc を読む")
 def test_run_without_results_never_ends_with_a_passing_verdict(tmp_path, capsys):
     """目的: 結果の無い実行（収集の失敗など）の最後の行が「判定: 合格」にならない。
     根拠: 2026-12-02 T4。pytest が無い python で流した実行が、終了コード 1 なのに最後の行だけ「判定: 合格」と出た。"""

@@ -2,6 +2,7 @@
  *  要対応が 0 になった時・ジョブが成功で終わった時に、丸が弾んで小さな祝い（最初の表示・失敗では出さない）。 */
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { selectApps, useAttentionSelect, selectCloud, selectHost, selectJobs, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
+import { useIsMac } from "../../api/hooks";
 import { useMetrics } from "../../stores";
 import { useUxPrefs } from "../../stores/uxPrefs";
 import { formatUptime } from "../../lib/format";
@@ -17,6 +18,7 @@ export function StatusBand({ state }: { state: "attention" | "ok" | "idle" | "lo
   const cloud = useHomeSummary(selectCloud).data;
   const apps = useHomeSummary(selectApps).data;
   const host = useHomeSummary(selectHost).data;
+  const mac = useIsMac();      // 電力を読めない
   const power = useMetrics((s) => s.latest?.power);
   const uptimeLive = useMetrics((s) => s.latest?.uptime_seconds);
   const cheer = useUxPrefs((s) => s.homeCelebrate);
@@ -91,8 +93,8 @@ export function StatusBand({ state }: { state: "attention" | "ok" | "idle" | "lo
         <li className="hm-chip" title="ローカル LLM"><StatusDot tone={llm.tone} /><b>{llm.text}</b></li>
         <li className="hm-chip"><b className="num"><Count value={jobCount} /></b><span className="k">ジョブ</span></li>
         <li className="hm-chip"><b className="num"><Count value={apps?.running} /></b><span className="k">アプリ</span></li>
-        <li className="hm-chip"><b className="num"><Count value={watts == null ? null : Math.round(watts)} /></b><span className="k">W</span></li>
-        <li className="hm-chip" title="今日の電気代"><span className="k">約</span><b className="num"><Count value={power?.today_cost_yen == null ? null : Math.round(power.today_cost_yen)} /></b><span className="k">円</span></li>
+        {!mac && <li className="hm-chip"><b className="num"><Count value={watts == null ? null : Math.round(watts)} /></b><span className="k">W</span></li>}
+        {!mac && <li className="hm-chip" title="今日の電気代"><span className="k">約</span><b className="num"><Count value={power?.today_cost_yen == null ? null : Math.round(power.today_cost_yen)} /></b><span className="k">円</span></li>}
         <li className="hm-chip" title="稼働時間"><span className="k">稼働</span><b className="num">{uptime == null ? "—" : formatUptime(uptime)}</b></li>
       </ul>
     </section>

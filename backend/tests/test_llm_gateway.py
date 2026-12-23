@@ -176,6 +176,10 @@ def test_autoconfigure_sets_everything_needed_to_connect(monkeypatch, tmp_path):
 
 def test_install_autoconfigures_opencode_connection(monkeypatch, tmp_path):
     """アドオン導入だけで通信できる状態になること（手作業を残さない）。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac では導入の前に断る
     from app.features import registry
     from app.integrations.opencode import provider
     from app.models_mgmt import gateway, llama
@@ -200,6 +204,10 @@ def test_install_autoconfigures_opencode_connection(monkeypatch, tmp_path):
 
 def test_autoconfigure_failure_does_not_break_install(monkeypatch, tmp_path):
     """自動設定に失敗しても導入自体は成功させる（後から設定画面で直せる）。"""
+    from app.features import host_support
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr(host_support, "host", LinuxPlatform())      # npm の無い Mac では導入の前に断る
     from app.features import registry
 
     monkeypatch.setattr(registry, "_install_package",
@@ -245,8 +253,10 @@ def test_internal_calls_resolve_gateway_url_to_real_endpoint(monkeypatch):
     assert resolve_target(gateway.base_url(), "top") == ("http://127.0.0.1:8090/v1", "top")
     assert resolve_target(gateway.base_url(), "") == ("http://127.0.0.1:8091/v1", "running")
     # ゲートウェイ以外の接続先は素通し
-    assert resolve_target("http://127.0.0.1:11434/v1", "qwen3") == (
-        "http://127.0.0.1:11434/v1", "qwen3")
+    assert resolve_target("http://127.0.0.1:9999/v1", "qwen3") == ("http://127.0.0.1:9999/v1", "qwen3")
+    # 撤去した Ollama の宛先（127.0.0.1:11434）は、古い設定に残っていてもゲートウェイと同じに解決される
+    assert resolve_target("http://127.0.0.1:11434/v1", "top") == ("http://127.0.0.1:8090/v1", "top")
+    assert resolve_target("http://localhost:11434/v1", "") == ("http://127.0.0.1:8091/v1", "running")
 
 
 def test_provider_selection_follows_resolved_endpoint(monkeypatch):
@@ -301,8 +311,8 @@ def test_auto_model_uses_the_selected_runtime(monkeypatch):
     # Maya-S is woken only when it is the selected runtime.
     selected["value"] = "maya-s"
     assert gateway.resolve_endpoint(gateway.AUTO_MODEL) == ("maya-s", 8099)
-    # Nothing usable in the selected runtime (Ollama): fall back to the running model.
-    selected["value"] = "ollama"
+    # Nothing usable in the selected runtime: fall back to the running model.
+    selected["value"] = "sly-radiance"
     assert gateway.resolve_endpoint(gateway.AUTO_MODEL) == ("Qwen3.8-27B", 8097)
     # An explicit model name is never redirected.
     selected["value"] = "strata"
@@ -390,3 +400,25 @@ def test_gateway_endpoint_reports_the_selected_runtime(monkeypatch):
     monkeypatch.setattr(providers, "_selected_runtime", lambda: "strata")
     item = providers._gateway_candidate()
     assert item["models"][0] == "auto" and item["selected_runtime"] == "strata"
+
+
+def test_retired_ollama_address_is_read_as_the_gateway(monkeypatch, tmp_path):
+    """目的: 撤去した Ollama の宛先（loopback の 11434）が、古いワークフロー・OpenCode の設定・会話の記録に残っていても、
+    エラーにせずゲートウェイ（Models で選んだ既定のランタイム）へ読み替えられること。
+    根拠: Ollama のランタイムを撤去した（2026-12-19）。宛先の既定値が 127.0.0.1:11434 だった設定が各所に保存されている。
+    評価: 判定は loopback の 11434 だけ（別のポート・外部ホストは対象外）。OpenCode の設定は空・旧宛先ならゲートウェイになり、
+    利用者が選んだほかの宛先は変えない。"""
+    from app.integrations.opencode import provider as opencode
+    from app.models_mgmt import gateway
+
+    for url in ("http://127.0.0.1:11434/v1", "http://localhost:11434", "http://[::1]:11434/v1"):
+        assert gateway.is_retired_runtime_url(url)
+    for url in ("http://127.0.0.1:8080/v1", "https://example.com:11434/v1", "http://192.168.1.5:11434/v1", "", "not a url"):
+        assert not gateway.is_retired_runtime_url(url)
+
+    monkeypatch.setattr(opencode, "_settings_path", lambda: tmp_path / "opencode.json")
+    assert opencode.get_settings()["base_url"] == gateway.base_url()
+    (tmp_path / "opencode.json").write_text('{"base_url": "http://127.0.0.1:11434/v1"}', encoding="utf-8")
+    assert opencode.get_settings()["base_url"] == gateway.base_url()
+    (tmp_path / "opencode.json").write_text('{"base_url": "http://127.0.0.1:8090/v1"}', encoding="utf-8")
+    assert opencode.get_settings()["base_url"] == "http://127.0.0.1:8090/v1"

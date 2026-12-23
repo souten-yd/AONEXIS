@@ -81,16 +81,16 @@ export function NoesisLinkCard() {
 
       {(!st.linked || adding) && canEdit && (
         <form className="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="hub-pair-form"
-          onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "ControlDeck" }, { onSuccess: () => { setCode(""); setAdding(false); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
+          onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "AONEXIS" }, { onSuccess: () => { setCode(""); setAdding(false); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
           <p className="text-xs font-semibold">{adding ? "2 台目の Noesis を足す" : "ハブとつなぐ"}</p>
-          <p className="text-[11px] text-zinc-500">ハブの画面の「ControlDeck とつなぐ」で番号（6 桁・10 分有効）を出し、ハブの URL と一緒に入れてください。</p>
+          <p className="text-[11px] text-zinc-500">ハブの画面の「AONEXIS とつなぐ」で番号（6 桁・10 分有効）を出し、ハブの URL と一緒に入れてください。</p>
           <label className={label}>ハブの URL（ポートを省くと 8790 になります）
             <input aria-label="ハブの URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8790" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
           <div className="space-y-2" data-testid="hub-discover">
             <button type="button" className={ghost} disabled={discover.isPending} onClick={() => discover.mutate(undefined, { onSuccess: setFound, onError: fail })}>{discover.isPending ? "探しています…" : "探す"}</button>
             <span className="ml-2 text-[11px] text-zinc-500">この PC と、同じネットワーク（LAN）のハブを探します。見つけても、つなぐには番号と指紋の見比べが要ります。</span>
             {found && found.found.length === 0 && (
-              <p className="text-[11px] text-zinc-600 dark:text-zinc-400" role="status" data-testid="hub-discover-none">見つかりませんでした。ハブが LAN に出ているか（待ち受けが 0.0.0.0 か）・発見の応答が入か・ファイアウォールが UDP 8790 を止めていないかを確かめ、ハブの「ControlDeck とつなぐ」に出る URL を入れてください。試した場所: {found.tried.join("、")}</p>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-400" role="status" data-testid="hub-discover-none">見つかりませんでした。ハブが LAN に出ているか（待ち受けが 0.0.0.0 か）・発見の応答が入か・ファイアウォールが UDP 8790 を止めていないかを確かめ、ハブの「AONEXIS とつなぐ」に出る URL を入れてください。試した場所: {found.tried.join("、")}</p>
             )}
             {found && found.found.length > 0 && (
               <ul className="space-y-1.5" data-testid="hub-discover-list">
@@ -118,9 +118,9 @@ export function NoesisLinkCard() {
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">指紋を見比べてください（途中のなりすましを防ぐのは、この確認だけです）</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-zinc-500">ハブの指紋（ハブの公開鍵から、この PC が計算）</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-hub">{pending.hub_fingerprint}</dd></div>
-            <div><dt className="text-zinc-500">この ControlDeck の指紋</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-mine">{pending.my_fingerprint}</dd></div>
+            <div><dt className="text-zinc-500">この AONEXIS の指紋</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-mine">{pending.my_fingerprint}</dd></div>
           </dl>
-          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">ハブの画面の指紋（ハブ側）と、ハブの「つないだ ControlDeck」の一覧の指紋（こちら側）が、それぞれ上と同じなら「同じ」を押します。違うときは「違う」を押し、ハブの画面で相手を取り消してください。</p>
+          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">ハブの画面の指紋（ハブ側）と、ハブの「つないだ AONEXIS」の一覧の指紋（こちら側）が、それぞれ上と同じなら「同じ」を押します。違うときは「違う」を押し、ハブの画面で相手を取り消してください。</p>
           {canEdit && <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: true, link_id: pending.id }, { onSuccess: () => toast("使い始めました", "success"), onError: fail })}>同じ（使い始める）</button>
             <button type="button" className={ghost} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: false, link_id: pending.id }, { onSuccess: () => toast("つなぎを破棄しました。ハブの画面で相手を取り消してください", "success"), onError: fail })}>違う（破棄する）</button>
@@ -167,7 +167,7 @@ export function NoesisLinkCard() {
           </div>}
           <p className="text-[11px] text-zinc-500" data-testid="hub-secret-note">
             鍵は押したときだけ、ハブの公開鍵で封じて送ります（LAN の中でも平文では流しません。値は画面にもログにも出しません）。渡すのは鍵だけです。
-            {!st.openrouter_key && " ControlDeck に OpenRouter の鍵が入っていないので、先に設定 → API キーで入れてください。"}
+            {!st.openrouter_key && " AONEXIS に OpenRouter の鍵が入っていないので、先に設定 → API キーで入れてください。"}
             {st.secret.sent_at && ` 最後に渡した時刻: ${when(st.secret.sent_at)}`}
             {st.secret.error && <span className="text-red-600"> 失敗: {st.secret.error}</span>}
           </p>
@@ -197,7 +197,7 @@ export function NoesisLinkCard() {
       <div className="space-y-2">
         <span className={label}>ハブから受け取った記事への機能</span>
         <Toggle label="画像の無い記事にイメージ画像を作る（CPU）" hint="切にすると、ハブの記事の画像は作りません（自分で集めた記事は「画像の無い記事のイメージ画像」の設定のまま）" value={draft.features.imagegen} disabled={dis} onChange={(on) => set({ features: { ...draft.features, imagegen: on } })} />
-        <Toggle label="リーダー（記事を ControlDeck の中で読む）" hint="切にすると、ハブの記事のリーダーは開きません" value={draft.features.reader} disabled={dis} onChange={(on) => set({ features: { ...draft.features, reader: on } })} />
+        <Toggle label="リーダー（記事を AONEXIS の中で読む）" hint="切にすると、ハブの記事のリーダーは開きません" value={draft.features.reader} disabled={dis} onChange={(on) => set({ features: { ...draft.features, reader: on } })} />
         <Toggle label="知識（RAG）への取り込み" hint="「検索（RAG）への蓄積」が入のときだけ、ハブの記事も知識の分野「ニュース」へ入れます" value={draft.features.rag} disabled={dis} onChange={(on) => set({ features: { ...draft.features, rag: on } })} />
       </div>
 
@@ -211,7 +211,7 @@ export function NoesisLinkCard() {
       <div className="space-y-2" data-testid="hub-shadow-settings">
         <span className={label}>Noesis との連携</span>
         <Toggle label="公開の特許・規格を Noesis へも送る" hint="公開で AI に使ってよいものだけを 1 時間ごとに差分で送ります（案件・アイデア・購入した規格は送りません）。既定は切" value={draft.features.docs_sync} disabled={dis} onChange={(on) => set({ features: { ...draft.features, docs_sync: on } })} />
-        <Toggle label="検索を ControlDeck と Noesis で横断する" hint="同じ問いで Noesis の記事・物・移した特許・規格も探して合わせます（守る資料が結果にあるときは問いません）。既定は入" value={draft.features.cross_search} disabled={dis} onChange={(on) => set({ features: { ...draft.features, cross_search: on } })} />
+        <Toggle label="検索を AONEXIS と Noesis で横断する" hint="同じ問いで Noesis の記事・物・移した特許・規格も探して合わせます（守る資料が結果にあるときは問いません）。既定は入" value={draft.features.cross_search} disabled={dis} onChange={(on) => set({ features: { ...draft.features, cross_search: on } })} />
       </div>
 
       <div className="space-y-2" data-testid="hub-jobs-settings">

@@ -46,6 +46,7 @@ from app.database import SessionLocal
 from app.models import AuditLog
 from app.terminals.manager import SessionLockedError, TerminalManager
 from tests.conftest import CSRF_HEADERS
+from tests.machine import needs
 
 LOCK_DETAIL = "ロック中です。先にロックを外してください"
 
@@ -180,6 +181,7 @@ def _audit_rows(action: str, resource_id: str = ""):
 
 # ---------------------------------------------------------------- 中央の保護（manager）
 
+@needs("tmux")
 def test_manager_refuses_to_kill_locked_session_without_bypass(monkeypatch):
     """ロックしたセッションは manager.kill_session でも殺せない（中央の保護・抜け道無し）。
 
@@ -239,6 +241,7 @@ def test_manager_lock_survives_on_fallback_pty_and_kill_refuses(monkeypatch):
     assert mgr.session_exists(sid) is False
 
 
+@needs("tmux")
 def test_locked_mark_roundtrip_and_kill_refusal_with_real_tmux():
     """実 tmux（試験専用のソケット）で: 印が一覧で読み返せ、ロック中は殺せず、外せば殺せる。
 
@@ -1138,6 +1141,7 @@ def test_unreadable_store_is_not_empty(monkeypatch):
     assert locks.summary()["stopped"]
 
 
+@needs("tmux")
 def test_all_raw_tmux_calls_use_explicit_private_socket():
     """全 backend の試験の tmux は PATH の wrapper で専用 -L へ通り、既定ソケット・kill-server へ抜けない。"""
     import shutil
@@ -1348,6 +1352,7 @@ def test_stream_close_after_owner_loop_closed_does_not_fail():
     assert registry.stream_count() == 0 and closed == ["x"]
 
 
+@needs("tmux")
 def test_real_tmux_permission_denied_is_unknown_not_missing():
     """実 tmux（試験専用の -L）で、ソケットへ入れないときは消失でも終了成功でもない。
 

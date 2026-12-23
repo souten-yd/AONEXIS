@@ -25,6 +25,7 @@ import uuid
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 from app.speech import evaluate, irodori, irodori_files, irodori_native, pins, supertonic
 from app.web_collector import egress
 from app.workflows import asr
@@ -127,9 +128,11 @@ def _pypi_hashes(package: str, version: str) -> list[str]:
 
 
 def pypi_wheel_bytes(package: str, version: str) -> int:
-    """x86-64 の Linux 用 wheel の大きさ（更新の前に示す取得量）。"""
+    """この OS 用の wheel の大きさ（更新の前に示す取得量）。Linux は x86-64、Mac は Apple シリコン。無ければ 0。"""
+    system, machines = ("macosx", ("arm64", "universal2")) if host.name == "macos" else ("manylinux", ("x86_64",))
     meta = _u()._get_json(f"https://pypi.org/pypi/{package}/{version}/json", egress.PYPI_HOSTS, 4_000_000)
-    sizes = [int(item.get("size") or 0) for item in meta.get("urls", []) if "manylinux" in str(item.get("filename")) and "x86_64" in str(item.get("filename"))]
+    names = [(str(item.get("filename")), int(item.get("size") or 0)) for item in meta.get("urls", [])]
+    sizes = [size for name, size in names if system in name and any(machine in name for machine in machines)]
     return max(sizes, default=0)
 
 
@@ -381,13 +384,13 @@ def irodori_cpu_plan() -> dict:
     if not u._vkey(tag):
         raise RuntimeError("irodori-cpu の最新の Release タグを読み取れません")
     version = tag.lstrip("v")
-    package = f"irodori-cpu-{version}-linux-x64"
+    package = irodori_native.package_name(version)
     model = u.hf_diff(irodori_native.MODEL_REPO, irodori_native.REVISION,
                       {irodori_native.MODEL: (irodori_native.MODEL_SIZE, irodori_native.MODEL_HASH)})
     names = (f"{package}.tar.gz", "SHA256SUMS", "SHA256SUMS.sig")
     newer = u._vkey(tag) > u._vkey(irodori_native.VERSION)
     if newer and not all(name in release["assets"] for name in names):
-        raise RuntimeError("Release に想定の配布物（Linux x64 の tar・SHA256SUMS・署名）がありません")
+        raise RuntimeError("Release に想定の配布物（この機種用の tar・SHA256SUMS・署名）がありません")
     model_changed = bool(model["changed"]) and not model["missing"]
     return {"tag": tag, "version": version, "package": package, "names": names, "assets": release["assets"], "newer": newer,
             "model": model, "model_changed": model_changed,

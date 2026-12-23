@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.config import data_dir, get_config
+from app.platforms import host
 
 TMUX_PREFIX = "cdterm-"
 TERMINAL_ENGINES = {"v1", "v2-lab"}
@@ -304,14 +305,7 @@ class TerminalManager:
 
     @staticmethod
     def _fallback_metadata(session: PtySession) -> dict[str, object]:
-        command = ""
-        cwd = ""
-        try:
-            proc_root = Path("/proc") / str(session.pid)
-            command = (proc_root / "comm").read_text(encoding="utf-8").strip()
-            cwd = os.readlink(proc_root / "cwd")
-        except OSError:
-            pass
+        command, cwd = host.process_name_and_cwd(session.pid)
         return _session_metadata(
             command=command, cwd=cwd, pid=session.pid,
             activity_at=session.activity_at, alive=session.alive(),
@@ -560,10 +554,7 @@ class TerminalManager:
         session = self._fallback.get(sid)
         if session is None:
             return ""
-        try:
-            return os.readlink(Path("/proc") / str(session.pid) / "cwd")
-        except OSError:
-            return ""
+        return host.process_name_and_cwd(session.pid)[1]
 
     def tag_session(self, sid: str, marks: dict[str, str]) -> None:
         """セッションへ印（tmux の user option @cd-commander-<key>）を付ける。
@@ -637,14 +628,12 @@ class TerminalManager:
         pid = self._shell_pid(sid)
         if pid is None:
             return False
+        groups = host.terminal_groups(pid)
+        if groups is None or groups[1] <= 1 or groups[0] == groups[1]:
+            return False
         try:
-            stat = (Path("/proc") / str(pid) / "stat").read_text()
-            fields = stat[stat.rindex(")") + 2:].split()
-            pgrp, tpgid = int(fields[2]), int(fields[5])
-            if tpgid <= 1 or tpgid == pgrp:
-                return False
-            os.killpg(tpgid, sig)
-        except (OSError, ValueError, IndexError):
+            os.killpg(groups[1], sig)
+        except OSError:
             return False
         return True
 
@@ -652,14 +641,33 @@ class TerminalManager:
         """シェルが子のプロセスを持たない（コマンドが終わって入力待ち）か。読めなければ False。
 
         #{pane_current_command} は tmux の更新が遅れて古い名前を返す（実測 2026-11-28）ので、
-        シェルの pid の子を /proc で見る。"""
+        シェルの pid の子を OS に問い合わせる。"""
         pid = self._shell_pid(sid)
-        if pid is None:
-            return False
-        try:
-            return not (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_text().strip()
-        except OSError:
-            return False
+        return pid is not None and pid > 1 and host.shell_idle(pid)
+
+    def wait_for_run_prompt(self, sid: str, timeout: float = 5.0) -> None:
+        """新規の実行用シェルだけ、複数行を貼れるまで待つ。応答の入力時には呼ばない。"""
+        if not tmux_available():
+            return
+        target = _target(sid)
+        deadline = time.monotonic() + timeout
+        previous = None
+        while time.monotonic() < deadline:
+            result = self._checked_tmux([
+                "display-message", "-p", "-t", target, "#{bracket_paste_flag}|#{cursor_x}",
+            ])
+            flag, sep, col = result.stdout.strip().partition("|")
+            if sep and flag == "1":
+                return
+            # 古い tmux ではフラグが空。起動処理の子が消え、プロンプトの列が安定するのを待つ。
+            if sep and not flag and col.isdecimal() and int(col) > 0 and self.pane_idle(sid):
+                if col == previous:
+                    return
+                previous = col
+            else:
+                previous = None
+            time.sleep(0.05)
+        raise SessionStateError("シェルの貼り付け準備を確認できませんでした")
 
     def send_interrupt(self, sid: str) -> None:
         """Ctrl-C を送る（引数は固定の鍵名だけ。秘密は通らない）。"""
@@ -938,14 +946,20 @@ class TerminalConnection:
     def capture_replay(self) -> bytes:
         """resume journal範囲外時だけ現在のbounded snapshotを取得する。"""
         if self.tmux_target:
+            # 既存の接続では attach 時の全画面再描画が来ない。折り返しを含む実際の行と
+            # カーソルを同じ tmux 呼び出しで取得し、次の出力を空行の末尾に書かせない。
             captured = subprocess.run(
-                ["tmux", "capture-pane", "-p", "-e", "-J", "-S", f"-{HISTORY_REPLAY_LINES}", "-t", self.tmux_target],
+                ["tmux", "display-message", "-p", "-t", self.tmux_target, "#{cursor_x}|#{cursor_y}", ";",
+                 "capture-pane", "-p", "-e", "-S", f"-{HISTORY_REPLAY_LINES}", "-t", self.tmux_target],
                 capture_output=True, timeout=15,
             )
-            if captured.returncode != 0:
+            position, newline, screen = captured.stdout.partition(b"\n")
+            if captured.returncode != 0 or not newline or not screen or not re.fullmatch(rb"\d{1,5}\|\d{1,5}", position):
                 raise OSError("tmux history capture failed")
-            replay, _ = _bounded_history(captured.stdout.replace(b"\n", b"\r\n"))
-            return replay
+            col, row = map(int, position.split(b"|"))
+            # 最後の改行は capture-pane の区切り。描画すると画面全体が一行ずれる。
+            replay, _ = _bounded_history(screen.removesuffix(b"\n").replace(b"\n", b"\r\n"))
+            return replay + f"\x1b[{row + 1};{col + 1}H".encode("ascii")
         if self.session is None:
             return self.replay
         prefix = HISTORY_TRUNCATED if self.session.buffer_truncated else b""

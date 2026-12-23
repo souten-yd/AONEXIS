@@ -1,7 +1,7 @@
 """Capability-based AI target resolution for generic host consumers.
 
 This module is deliberately inside ControlDeck. Callers such as add-ons ask for a
-text or vision capability and never select Ollama, llama.cpp, a port, or a model.
+text or vision capability and never select llama.cpp, a port, or a model.
 ControlDeck owns that policy and may change provider implementations without
 changing the add-on contract.
 """
@@ -130,56 +130,22 @@ def _table_target() -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
-async def _ollama_target(capability: AICapability) -> AITarget:
-    from app.models_mgmt import ollama
-
-    try:
-        models = await ollama.list_models()
-        running = await ollama.running_models()
-    except ollama.OllamaError as exc:
-        raise AITargetUnavailable("Ollama AI runtime を利用できません") from exc
-
-    running_names = {
-        ollama.normalize_model_name(str(item.get("name") or item.get("model") or ""))
-        for item in running
-    }
-    from app.models_mgmt.runtime_policy import get_policy
-    default_name = ollama.normalize_model_name(str(get_policy().preferred_models.get("ollama")
-                                                  or ollama.get_settings().get("default_model") or ""))
-    candidates: list[tuple[dict, dict]] = []
-    for item in models:
-        name = str(item.get("name") or item.get("model") or "").strip()
-        if not name:
-            continue
-        config = ollama.get_model_config(name)
-        if capability == "vision.analyze" and config.get("vlm_enabled") is not True:
-            continue
-        candidates.append((item, config))
-    if not candidates:
-        raise AITargetUnavailable(f"{capability} に対応する Ollama モデルがありません")
-
-    def key(entry: tuple[dict, dict]) -> tuple[bool, bool, int, str]:
-        item, config = entry
-        name = str(item.get("name") or item.get("model") or "")
-        normalized = ollama.normalize_model_name(name)
-        return (
-            normalized not in running_names,
-            normalized != default_name,
-            _order(config.get("order")),
-            normalized,
-        )
-
-    selected, _config = min(candidates, key=key)
-    model = str(selected.get("name") or selected.get("model") or "").strip()
-    if not model:
-        raise AITargetUnavailable("Ollama AI target の設定が不完全です")
-    return AITarget(base_url=f"{ollama.base_url().rstrip('/')}/v1", model=model)
-
-
 def _upstream() -> str:
     from app.models_mgmt import gateway
 
     return gateway.upstream_base()
+
+
+def _splash_target(capability: AICapability) -> AITarget:
+    """Splash はノードなので、実体を直に叩かず、振り分けを持つゲートウェイへ送る。"""
+    from app.models_mgmt import gateway, nodes, splash
+
+    if capability == "vision.analyze":
+        raise AITargetUnavailable("Splash は文章だけで動かしているため、画像は読めません")
+    item = splash.model()
+    if item is None or item["alias"] not in nodes.hand_models():
+        raise AITargetUnavailable("Splash が動いていません（Models でロードしてください）")
+    return AITarget(base_url=gateway.base_url(), model=item["alias"])
 
 
 async def _upstream_target(upstream: str) -> AITarget:
@@ -217,6 +183,8 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
         return await asyncio.to_thread(_llama_target, capability)
     if runtime == "strata":
         return await asyncio.to_thread(_strata_target, capability)
+    if runtime == "splash":
+        return await asyncio.to_thread(_splash_target, capability)
     if runtime == "radiance":
         return await asyncio.to_thread(_radiance_target, capability)
     if runtime == "sly-radiance":
@@ -237,8 +205,6 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
                 raise AITargetUnavailable("設定で画像の読み取りを入にしたあと、まだ起動し直していません（停止して起動してください）")
             raise AITargetUnavailable("Mayaの画像入力が設定されていません（再セットアップで有効になります）")
         return AITarget(base_url=instance["base_url"], model=instance["alias"], gateway_managed=True)
-    if runtime == "ollama":
-        return await _ollama_target(capability)
     raise AITargetUnavailable(f"選択中 runtime {runtime!r} は AI gateway に未対応です")
 
 
@@ -274,19 +240,44 @@ def addon_selectable_models() -> list[dict]:
     from app.models_mgmt import local_llm
 
     rows = []
+    from app.models_mgmt import node_only, nodes
+
     for item in local_llm.list_instances(role="llm"):
         if item.get("doc_vlm") or not item.get("alias"):
             continue
+        only_nodes = node_only.is_on(str(item["alias"]))      # この PC では動かさない: 載っているかはノード側で見る
         rows.append({
             "alias": str(item["alias"]),
             "display_name": str(item.get("display_name") or item["alias"]),
             "runtime": str(item.get("runtime") or ""),
-            "loaded": bool(item.get("loaded")),
+            "loaded": any(nodes.has_loaded(n, str(item["alias"])) for n in nodes.nodes_serving(str(item["alias"]))) if only_nodes
+            else bool(item.get("loaded")),
             "thinking": _thinking_capable(item),
             "vision": _vision_capable(item),
             "context_tokens": int(item["ctx_size"]) if isinstance(item.get("ctx_size"), (int, float)) else None,
         })
+    # 手元のノードだけが持つモデル（この PC に登録が無い）も選べる。守る資料は手元のノードだけへ回る（ゲートウェイの機密の印）。
+    seen = {row["alias"] for row in rows}
+    for node in nodes.list_nodes():
+        if not node.get("enabled", True):
+            continue
+        for alias in node.get("models") or []:
+            alias = str(alias)
+            if alias in seen or not node_only.via_nodes(alias):
+                continue
+            seen.add(alias)
+            rows.append({"alias": alias, "display_name": alias, "runtime": "node", "loaded": nodes.has_loaded(node, alias),
+                         "thinking": True, "vision": False, "context_tokens": _node_context(node, alias)})
     return sorted(rows, key=lambda row: row["alias"])
+
+
+def _node_context(node: dict, alias: str) -> int | None:
+    from app.models_mgmt import nodes
+
+    for info in nodes.state(node["id"]).model_info or []:
+        if isinstance(info, dict) and info.get("id") == alias and isinstance(info.get("context_length"), (int, float)):
+            return int(info["context_length"])
+    return None
 
 
 def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
@@ -294,8 +285,19 @@ def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
     from app.models_mgmt import local_llm
 
     item = local_llm.find(alias)
+    if item is None:
+        from app.models_mgmt import gateway, nodes
+
+        if nodes.hand_serves(alias) and capability != "vision.analyze":
+            # 手元のノードだけが持つモデル: 実インスタンスは無いので、ゲートウェイ（振り分け）宛てにする。require_local_target が手元のノードかを確かめる
+            target = AITarget(base_url=gateway.base_url(), model=alias, gateway_managed=True)
+            try:
+                require_local_target(target)
+            except AITargetUnavailable as exc:
+                raise AIModelRejected(403, f"モデル {alias} は手元の Host 管理として確認できません") from exc
+            return target
     if not item or item.get("role", "llm") != "llm" or item.get("doc_vlm"):
-        raise AIModelRejected(400, f"モデル {alias} は ControlDeck に登録された手元の LLM ではありません")
+        raise AIModelRejected(400, f"モデル {alias} は AONEXIS に登録された手元の LLM ではありません")
     if capability == "vision.analyze" and not _vision_capable(item):
         raise AIModelRejected(400, f"モデル {alias} は画像入力に対応していません")
     target = AITarget(base_url=str(item["base_url"]), model=alias, gateway_managed=True)
@@ -313,10 +315,20 @@ def require_local_target(target: AITarget) -> None:
     """Verify Host-managed local inference, not merely a localhost HTTP URL."""
     from app.models_mgmt import llama
 
-    if not target.gateway_managed:
+    from app.models_mgmt import gateway, local_llm, nodes
+    # この Mac の Splash（_splash_target）は載せ降ろしをここが持たないので gateway_managed ではない。宛先が自分のゲートウェイなら、下の手元のノードの確認へ進む
+    own_gateway = target.base_url.rstrip("/") == gateway.base_url().rstrip("/")
+    if not target.gateway_managed and not (own_gateway and nodes.hand_serves(target.model)):
         raise AITargetUnavailable("local-only execution is not verified for this runtime")
     if _upstream() and target.base_url == _upstream():
         # ミラーの上流は箱の中の loopback の中継で、先は本番のローカルのモデル（中継が外部を断る）
+        return
+    instances = local_llm.list_instances()
+
+    if (own_gateway and not any(i.get("alias") == target.model for i in instances)
+            and nodes.hand_serves(target.model)):
+        # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。宛先は、このサーバー自身のゲートウェイ
+        # （URL が完全に一致するときだけ）。同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る
         return
     try:
         url = urlsplit(target.base_url)
@@ -326,15 +338,6 @@ def require_local_target(target: AITarget) -> None:
             raise ValueError()
     except ValueError as exc:
         raise AITargetUnavailable("local-only endpoint is invalid") from exc
-    from app.models_mgmt import local_llm
-    instances = local_llm.list_instances()
-    from app.models_mgmt import gateway, nodes
-
-    if (gateway.is_gateway_url(target.base_url) and not any(i.get("alias") == target.model for i in instances)
-            and nodes.hand_serves(target.model)):
-        # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。
-        # 同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る
-        return
     instance = next((item for item in instances if item.get("alias") == target.model
                      and item.get("base_url") == target.base_url), None)
     if not instance or instance.get("role", "llm") != "llm":

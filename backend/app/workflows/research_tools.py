@@ -623,6 +623,9 @@ class SearchEngineError(RuntimeError):
     """検索エンジン（SearXNG・DuckDuckGo）の取得の失敗。文は利用者に見せてよい（キーを含まない）。"""
 
 
+SWITCHED = "DuckDuckGo"      # SearXNG の代わりに探した結果の source（出典の横に出る）
+
+
 def _unwrap_ddg(href: str) -> str:
     """DuckDuckGo のリダイレクト（/l/?uddg=...）を実 URL へ戻す。"""
     from urllib.parse import parse_qs, unquote
@@ -634,10 +637,53 @@ def _unwrap_ddg(href: str) -> str:
     return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
 
 
+async def _duck_search(query: str, limit: int, *, period: str = "", strict: bool = False) -> list[dict]:
+    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。
+    strict: 断られて（202 のロボット確認など）結果が無いときに、0 件ではなく失敗にする。"""
+    import httpx
+    from bs4 import BeautifulSoup
+
+    results: list[dict] = []
+    try:
+        r = await _get("https://html.duckduckgo.com/html/", params={"q": query, **({"df": period} if period else {})}, accept="text/html",
+                       headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
+    except (httpx.HTTPError, egress.EgressRejected) as e:
+        raise SearchEngineError(f"検索取得失敗: {e}")
+    soup = BeautifulSoup(r.text, "html.parser")
+    for res in soup.select(".result")[:limit]:
+        a = res.select_one("a.result__a")
+        if not a:
+            continue
+        snip = res.select_one(".result__snippet")
+        results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
+                        "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
+    if strict and not results and r.status_code != 200:
+        raise SearchEngineError(f"DuckDuckGo に検索を断られました（{r.status_code}）。時間をおいて試してください")
+    return results
+
+
+async def _without_searxng() -> bool:
+    """SearXNG を導入していないので DuckDuckGo で探してよいか。検索の語の送り先が変わるので、確かめられないときは失敗にする。"""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.platforms import host
+    from app.workflows import searxng
+
+    if not host.search_without_searxng:
+        return False
+    try:
+        return not await asyncio.to_thread(searxng.registered)
+    except SQLAlchemyError as e:
+        raise SearchEngineError(f"SearXNG の登録を確かめられません: {type(e).__name__}") from e
+
+
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
-                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
+                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "",
+                        default_engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
+    engines は利用者が名指しした検索エンジン、default_engines は AONEXIS が選んだもの（engines が無いときだけ使う）。
+    SearXNG を導入していない Mac では、利用者が接続先もエンジンも指定していない文字の検索だけ duckduckgo で続け、結果の source にその名前を書く。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
     import httpx
@@ -652,8 +698,8 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         params: dict = {"q": query, "format": "json"}
         if categories:
             params["categories"] = categories
-        if engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
-            params["engines"] = engines
+        if engines or default_engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
+            params["engines"] = engines or default_engines
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         if pageno > 1:
@@ -666,7 +712,14 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                                          follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
-            raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+            # 替えるのは、そこに誰も居ないとき（ConnectError）だけ。時間切れや途中の切断は、動いている SearXNG の故障
+            if (not isinstance(e, httpx.ConnectError) or searxng_url or engines or categories == "images"
+                    or not await _without_searxng()):
+                raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+            if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
+                return []
+            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1], strict=True)
+            return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:
@@ -678,22 +731,7 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                     item["image_thumbnail_url"] = it["thumbnail_src"]
             results.append(item)
         return results
-    from bs4 import BeautifulSoup
-
-    try:
-        r = await _get("https://html.duckduckgo.com/html/", params={"q": query}, accept="text/html",
-                       headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
-    except (httpx.HTTPError, egress.EgressRejected) as e:
-        raise SearchEngineError(f"検索取得失敗: {e}")
-    soup = BeautifulSoup(r.text, "html.parser")
-    for res in soup.select(".result")[:limit]:
-        a = res.select_one("a.result__a")
-        if not a:
-            continue
-        snip = res.select_one(".result__snippet")
-        results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
-                        "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
-    return results
+    return await _duck_search(query, limit)
 
 
 async def _searx_site(query: str, prefix: str, time_range: str, limit: int, searx, notes: list[str]) -> list[dict]:
@@ -1226,16 +1264,15 @@ KNOWLEDGE_SEARCH = "knowledge_search"
 
 
 def knowledge_consumer(base_url: str, model: str) -> str:
-    """手元の Knowledge を調査の資料に使うとき、誰に見せる扱いにするか（守りの判定は既存の consumer の 3 値に任せる）。
-    手元の管理モデルで、しかも秘密の会話の範囲（ロック済み）のときだけ local。それ以外（公開範囲・クラウドのモデル）は cloud ＝
-    機密・AI 利用の許されない資料は結果に入らない（chat_persist の search_knowledge が「公開範囲では守るデータを外す」のと同じ向き）。"""
-    from app.knowledge import context as kcontext
-    from app.security import offline
+    """手元の Knowledge を調査の資料に使うとき、誰に見せる扱いにするか（資料の関所 access_gate の入力）。
+    呼び手の区分は security/caller_tier が決める（この PC・home_lan の手元のモデルは local、cloud: など外部は cloud＝外部）。
+    守る資料は local へ出し（allow_and_lock）、自分の案件・アイデアは鍵があるときだけ出る（R4。鍵は会話のスコープで決まる）。"""
+    from app.security import caller_tier
 
-    return "local" if offline.in_confidential_scope() and kcontext.is_local_model(base_url, model) else "cloud"
+    return caller_tier.consumer_of_tier(caller_tier.tier_of_target(base_url, model))
 
 
-async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "") -> list[dict]:
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None) -> list[dict]:
     """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
     （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
     consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
@@ -1244,9 +1281,14 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     query = " ".join(str(query or "").split())[:500]
     if not query:
         return []
-    params = unified_search.Params(q=query, consumer=consumer, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
+    params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
                                    fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
     found = await unified_search.search(params)
+    if (found.get("access") or {}).get("lock_after"):
+        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
+        from app.security import offline
+
+        offline.enter_confidential()
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}

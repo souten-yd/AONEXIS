@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# Ubuntu Control Deck — 唯一のエントリースクリプト
+# AONEXIS — 唯一のエントリースクリプト
 #
 #   ./deck.sh              状態を自動判定 → 不足があればセットアップ → 起動
 #   ./deck.sh service      systemd ユーザーサービスとして登録・起動（OS 起動時に自動起動）
@@ -21,16 +21,22 @@
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh tests catalog|dupes|orphans|coverage 試験の目録（目的・評価・対象）の一覧・重複の候補・対象の消えた試験・機能との対応
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
-#   ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
+#   ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を ControlDeckNode（別のリポジトリ。手元の写しは CONTROLDECK_NODE_REPO・既定 /data1tb/ControlDeck/ControlDeckNode）の dist/node-agent へ作る。--dev は開発用（版に dev の印・署名なし・dist/node-agent-dev）。--release は ControlDeckNode の Release v<版> へ添える（署名ありだけ）。ControlDeckNode の README.md
+#   ./deck.sh node list|<名前> status|diag|wake|suspend|poweroff|reboot [--force]|logs [--source S] [--lines N]|deploy [--version X] [--dev]|rollback|models [list|add|remove|load|unload] [--json]  ペア済みの推論ノード（代理）を遠隔で操作する（任意のシェルは無い。約束は ControlDeckNode の CONTRACT.md）
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
 #   ./deck.sh ocw plan|push [--source tudelft|mit] [--course slug]… [--from-tier 1|2|3] [--limit-courses N] [--jobs N] [--ocr [--ocr-device gpu|cpu] [--ocr-max-docs N]] [--full] [--dry-run]  大学の公開講座の写し（/data2tb/archives/tudelft-ocw・mit-ocw・読むだけ）を Noesis（分野 engineering・種類 lecture・区分 public・手元の LLM だけ）へ段の順に送る。--ocr は文字の取れない PDF を手元の VLM で読んで入れる（既定は切）。plan は送らずに数える（docs/PLAN-sim-knowledge.md「S3 の道具」）
-#   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
+#   ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>|hash --import <ファイル>  モデルのフォルダの読み取り専用の共有（設定 model_share・既定は止まっている。認証なし・接続元は allowed_peers）。hash は sha256 を低い優先度（nice・ionice）で計算してキャッシュへ（--import は sha256sum 形式の写しを取り込む）
+#   ./deck.sh opencode-cleanup [--dry-run] [--all-stale]  使い終わった Nexarch の OpenCode 設定フォルダ（MCP の鍵入り）を消す
+#   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md と Mac 版 docs/ROUTE-MAP-MACOS.md を backend/app/route_map.py・route_map_macos.py から作り直す（手で編集しない）
+#   ./deck.sh route-check [--only <線の id>] [--tests] [--record]  （Mac だけ）使い捨ての AONEXIS と偽の相手で伝達ルートを実際に動かして確かめる。--record で証拠を残す（後で route-map）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
+#   ./deck.sh access-gate-migrate [--apply]  既存の特許の画面の文書へ「自分の案件・アイデア」の印を付ける（既定は件数の表示だけ。冪等）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
 #   ./deck.sh git-setup  生成物の docs（目録・ルートマップ・機能マップ）のぶつかりを自動で解く git の合流の設定を登録する（clone・worktree ごとに 1 回）
 #   ./deck.sh release-check  Release の前に、新しい版のコードで更新の確認が本物の GitHub に対して通るかを読むだけで試す（失敗したら Release しない）
+#   ./deck.sh os-scope [--base <ref>] [--notes <ファイル>]  変更を共通・Linux・Mac に分けて出す／Release ノートに両方の OS があるか検査する
 #   ./deck.sh dev-check [--base <ref>] [--full] [--skip-visual]  開発の関門（完了の前に。差分に応じた検査・合否は終了コード）
 #   ./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run] | hint <誤りの文> [--file F] | rate   つまずきの台帳（関門・試験・訂正の出来事を指紋つきで Noesis へ送る・既知の直し方を引く・再発率）
 #   ./deck.sh dev-metrics [--weeks 8] [--json] [--no-github] [--no-save] | record <仕事の ID> <correction|user_edit> [メモ]  開発の物差し（関門の不合格・1 回で通った割合・マージ後の直し・指紋の再発）を週ごとに出す（源は読むだけ・結果は data_dir/dev-metrics/ へ。--no-save で保存しない）
@@ -659,8 +665,8 @@ cmd_test() {
 #
 # これまでの E2E は既定で本番（8765）へ繋いでいた。利用者の設定を変える spec（権限・
 # パスワード・TOTP）を本番へ当てるのは危険で、AI が画面を確かめる用途にも使えなかった。
-# ここでは一時ディレクトリに data を作り、別ポートで ControlDeck を起こし、使い捨ての
-# 管理者で入って spec を流し、終わったら片付ける。ファン制御・通知・Ollama や LLM の
+# ここでは一時ディレクトリに data を作り、別ポートで AONEXIS を起こし、使い捨ての
+# 管理者で入って spec を流し、終わったら片付ける。ファン制御・通知・LLM の
 # 管理など機械全体に効く処理は CONTROL_DECK_ISOLATED=1 で起動しない。
 cmd_e2e() {
   check_root; check_python; ensure_venv
@@ -751,7 +757,7 @@ YAML
   return "$status"
 }
 
-# 開発用の軽量サンドボックス。本番の ControlDeck には触れず、箱の中で直してミラーで確かめる。
+# 開発用の軽量サンドボックス。本番の AONEXIS には触れず、箱の中で直してミラーで確かめる。
 # 詳細は backend/app/maintenance/sandbox.py と docs/PLAN-opencode-dev-environment.md。
 cmd_sandbox() {
   check_root; check_python; ensure_venv
@@ -767,7 +773,7 @@ cmd_approval() {
 }
 
 # テスト管理ハーネス（囲い・時間の上限・ポートの自動の割り当て・残り物の掃除・結果の台帳）。道具は tools/testharness/（標準ライブラリだけ・
-# ControlDeck に依存しない）で、流し方は testharness.toml の suite（backend・e2e）。run|sweep|report|suites。docs/design-test-harness.md。
+# AONEXIS に依存しない）で、流し方は testharness.toml の suite（backend・e2e）。run|sweep|report|suites。docs/design-test-harness.md。
 cmd_tests() {
   check_root
   local py
@@ -795,12 +801,14 @@ cmd_bench() {
   esac
 }
 
-# ノードの代理（node-agent/）の配布。署名の鍵は NODE_AGENT_SIGNING_KEY（既定 ~/.keys/node-agent-release.pem）。無ければ署名なしで作り、警告する。
+# ノードの代理（別のリポジトリ souten-yd/ControlDeckNode の手元の写し。CONTROLDECK_NODE_REPO で変える・既定 /data1tb/ControlDeck/ControlDeckNode）の配布。パッケージは写しの dist/ へ作り、node deploy もそこから送る。署名の鍵は NODE_AGENT_SIGNING_KEY（既定 ~/.keys/node-agent-release.pem）。無ければ署名なしで作り、警告する。
 cmd_node_agent() {
   check_root
   local sub="${1:-}"; shift || true
-  [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]"
-  local py version="" release=0 dry=0 notes="" out="$REPO_ROOT/dist/node-agent"
+  [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]"
+  local py version="" release=0 dry=0 notes="" node_repo="${CONTROLDECK_NODE_REPO:-/data1tb/ControlDeck/ControlDeckNode}" dev=0
+  [ -f "$node_repo/packaging/package.py" ] || die "ControlDeckNode の手元の写しがありません: $node_repo（git clone https://github.com/souten-yd/ControlDeckNode で取るか、環境変数 CONTROLDECK_NODE_REPO で場所を指す）"
+  local out="$node_repo/dist/node-agent"
   py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -809,25 +817,63 @@ cmd_node_agent() {
       --dry-run) dry=1; shift ;;
       --notes) notes="${2:-}"; [ -f "$notes" ] || die "ノートのファイルがありません: $notes"; shift 2 ;;
       --out-dir) out="${2:-}"; shift 2 ;;
+      --dev) dev=1; out="$node_repo/dist/node-agent-dev"; shift ;;
       *) die "知らない引数です: $1" ;;
     esac
   done
+  [ "$dev" = 0 ] || [ "$release" = 0 ] || die "--dev は Release に使えません"
   local args=(--out-dir "$out")
+  [ "$dev" = 0 ] || args+=(--dev)
   [ -z "$version" ] || args+=(--version "$version")
   [ "$release" = 0 ] || args+=(--require-signature)
-  "$py" -I "$REPO_ROOT/node-agent/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
+  "$py" -I "$node_repo/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
   [ "$release" = 1 ] || return 0
-  [ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || die "コミットされていない変更があります。コミットしてから Release を作ってください"
+  [ -z "$(git -C "$node_repo" status --porcelain)" ] || die "コミットされていない変更があります。コミットしてから Release を作ってください"
   local ver tar rargs
-  ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$REPO_ROOT/node-agent/nodeagent.py" | head -n 1)"
+  ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$node_repo/nodeagent.py" | head -n 1)"
   tar="$out/controldeck-node-agent-$ver.tar.gz"
-  # ControlDeck 本体の「最新の Release」を奪わない（自動更新は releases/latest を見る）ので --latest=false
-  rargs=(release create "node-agent-v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
-         -R souten-yd/ControlDeck --latest=false --title "ノードの代理 $ver")
+  # ControlDeckNode の Release（タグは v<版>）。AONEXIS 本体の Release とは別のリポジトリ
+  rargs=(release create "v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
+         -R souten-yd/ControlDeckNode --title "ノードの代理 $ver")
   if [ -n "$notes" ]; then rargs+=(--notes-file "$notes"); else rargs+=(--notes "ノードの代理（node-agent）$ver"); fi
   if [ "$dry" = 1 ]; then echo "（dry-run）gh ${rargs[*]}"; return 0; fi
   command -v gh >/dev/null || die "gh が要ります"
   exec gh "${rargs[@]}"
+}
+
+MODEL_SHARE_UNIT="control-deck-model-share.service"
+
+cmd_model_share() {
+  check_root
+  local sub="${1:-}"; shift || true
+  local py
+  case "$sub" in
+    install|start)
+      local prod; prod="$(production_root)"
+      if [ -n "$prod" ] && [ "$REPO_ROOT" != "$prod" ]; then
+        die "共有の起動設定は本番の置き場（$prod）からだけ書きます（作業場所の unit は、消したとき止まるため）"
+      fi
+      local unit_dir="$HOME/.config/systemd/user" tmp
+      mkdir -p "$unit_dir"
+      tmp="$(mktemp "$unit_dir/.model-share.XXXXXX")"
+      sed -e "s|@REPO_ROOT@|$REPO_ROOT|g" "$REPO_ROOT/deploy/systemd/control-deck-model-share.service.in" > "$tmp"
+      chmod 0644 "$tmp"; mv "$tmp" "$unit_dir/$MODEL_SHARE_UNIT"
+      systemctl --user daemon-reload
+      if [ "$sub" = start ]; then systemctl --user restart "$MODEL_SHARE_UNIT" && sleep 1 && systemctl --user --no-pager --lines=5 status "$MODEL_SHARE_UNIT" || true; fi ;;
+    stop) systemctl --user stop "$MODEL_SHARE_UNIT" ;;
+    status) systemctl --user --no-pager --lines=8 status "$MODEL_SHARE_UNIT" || true ;;
+    serve|list)
+      py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+      cd "$REPO_ROOT/backend"; exec "$py" -m app.model_share "$sub" ;;
+    hash)
+      [ $# -ge 1 ] || die "使い方: ./deck.sh model-share hash <パス…> | hash --import <sha256sum 形式のファイル>"
+      py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+      cd "$REPO_ROOT/backend"
+      if [ "$1" = "--import" ]; then exec "$py" -m app.model_share hash "$@"; fi
+      # 重い読み出し。CPU もディスクも低い優先度で（LLM・Web を邪魔しない）
+      exec nice -n 19 ionice -c3 "$py" -m app.model_share hash "$@" ;;
+    *) die "使い方: ./deck.sh model-share install|start|stop|status|serve|list|hash <パス…>" ;;
+  esac
 }
 
 cmd_route_map() {
@@ -866,10 +912,29 @@ cmd_git_setup() {
   run_dev_tool app.maintenance.git_merge "$@"
 }
 
+# 変更を「共通・Linux・Mac」に分けて出す。--notes は Release ノートに両方の OS の節と検証があるかを検査する。
+cmd_os_scope() {
+  check_root
+  run_dev_tool app.maintenance.os_scope "$@"
+}
+
 # Release の前の関門。本物の GitHub へ読むだけの通信をして、更新の確認が成り立つかを確かめる（何もダウンロード・適用しない）。
 cmd_release_check() {
   check_root
   run_dev_tool app.maintenance.release_check "$@"
+}
+
+cmd_access_gate_migrate() {
+  check_root
+  run_dev_tool app.knowledge.patent_idea_migrate "$@"
+}
+
+# Mac で伝達ルートを実際に動かして確かめる（使い捨てのサーバー・偽の LLM と CLI。終わったら全部片付ける）
+cmd_route_check() {
+  check_root
+  local py
+  py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+  exec "$py" "$REPO_ROOT/deploy/macos/check-routes.py" "$@"
 }
 
 cmd_route_verify() {
@@ -884,6 +949,12 @@ cmd_dev_check() {
 }
 
 # つまずきの台帳（掲示板 段 2）。ingest＝関門・試験の台帳・訂正の出来事を指紋つきで Noesis へ送る（--dry-run で件数だけ・--github でマージ後の直しも）／hint＝誤りの文から既知の直し方を引く／rate＝再発率。
+# ペア済みの推論ノード（node-agent）の遠隔の操作（app/models_mgmt/node_cli.py。Web の API と同じ部品・監査つき）
+cmd_node() {
+  check_root
+  run_dev_tool app.models_mgmt.node_cli "$@"
+}
+
 cmd_pitfalls() {
   check_root
   run_dev_tool app.board.pitfalls "$@"
@@ -940,6 +1011,13 @@ cmd_knowledge_storage() {
   exec "$VENV/bin/python" -m app.knowledge.storage_cli "$@"
 }
 
+cmd_opencode_cleanup() {
+  # 使い終わった Nexarch の OpenCode 設定フォルダ（期限の短い MCP の鍵入り）を消す。動いている実行の物は残す。--dry-run / --all-stale
+  check_root; check_python; ensure_venv
+  cd "$REPO_ROOT/backend"
+  exec "$VENV/bin/python" -m app.integrations.opencode.provider "$@"
+}
+
 cmd_knowledge_chat_autosave() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
@@ -971,7 +1049,9 @@ cmd_change_class() {
 }
 
 cmd_backup() {
-  check_root; check_python; ensure_venv; load_database_env
+  check_root
+  [ "$(uname -s)" != Darwin ] || exec bash "$REPO_ROOT/scripts/backup.sh" "$@"      # Mac は導入先の venv を使う（OS の python3 は古い）
+  check_python; ensure_venv; load_database_env
   exec bash "$REPO_ROOT/scripts/backup.sh" "$@"
 }
 
@@ -1010,7 +1090,7 @@ cmd_enable_desktop() {
       # 分離した専用セッションバス(dbus-run-session)で XFCE を起動する。
       {
         echo '#!/bin/sh'
-        echo '# Control Deck: xrdp セッション用（分離 D-Bus で XFCE 起動）'
+        echo '# AONEXIS: xrdp セッション用（分離 D-Bus で XFCE 起動）'
         echo 'unset WAYLAND_DISPLAY'
         echo 'unset DBUS_SESSION_BUS_ADDRESS'
         echo '# GTK3 は WAYLAND_DISPLAY なしでも wayland-0 ソケットへ接続しようとするため、'
@@ -1073,7 +1153,7 @@ cmd_enable_desktop() {
     printf '\nremote_desktop:\n  enabled: true\n  guacd_host: 127.0.0.1\n  guacd_port: 4822\n' >> "$REPO_ROOT/config/config.yaml"
   fi
 
-  # Control Deck に接続を登録（headless=xrdp は security=any、active=GNOME RD は tls）
+  # AONEXIS に接続を登録（headless=xrdp は security=any、active=GNOME RD は tls）
   local sec="any"; [ "$mode" = "active" ] && sec="tls"
   ( cd "$REPO_ROOT/backend" && \
     CONTROL_DECK_CONFIG="$REPO_ROOT/config/config.yaml" \
@@ -1084,7 +1164,7 @@ cmd_enable_desktop() {
   echo ""
   info "完了しました。Web の「リモート」から「ServerPC」に接続できます。"
   warn "セキュリティ: RDP は 3389 番で待ち受けます。外部からのアクセスはファイアウォールや"
-  warn "  Tailscale/VPN で遮断し、必ず Control Deck 経由で利用してください。"
+  warn "  Tailscale/VPN で遮断し、必ず AONEXIS 経由で利用してください。"
   [ "$mode" = "headless" ] && info "ヘッドレス: 接続時に仮想セッションが作成されます（物理画面は不要）。"
 }
 
@@ -1099,7 +1179,9 @@ cmd_disable_desktop() {
 }
 
 cmd_restore() {
-  check_root; check_python; ensure_venv; load_database_env
+  check_root
+  [ "$(uname -s)" != Darwin ] || exec bash "$REPO_ROOT/scripts/restore.sh" "$@"      # Mac は導入先の venv を使う（OS の python3 は古い）
+  check_python; ensure_venv; load_database_env
   exec bash "$REPO_ROOT/scripts/restore.sh" "$@"
 }
 
@@ -1124,7 +1206,7 @@ cmd_update_prepare() {
 cmd_feature() {
   [ $# -ge 1 ] || die "使用方法: ./deck.sh feature <status|install|update|enable|disable|uninstall> [feature-id]"
   local action="$1"
-  local feature="${2:-opencode}"
+  local feature="${2:-opencode-v2}"
   case "$action" in status|install|update|enable|disable|uninstall) ;; *)
     die "feature操作は status/install/update/enable/disable/uninstall のいずれかです" ;;
   esac
@@ -1186,15 +1268,21 @@ case "${1:-start}" in
   test-catalog) shift; cmd_test_catalog "$@" ;;
   bench) shift; cmd_bench "$@" ;;
   node-agent) shift; cmd_node_agent "$@" ;;
+  node) shift; cmd_node "$@" ;;
+  model-share) shift; cmd_model_share "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
+  opencode-cleanup) shift; cmd_opencode_cleanup "$@" ;;
   simbench) shift; cmd_simbench "$@" ;;
   devctx) shift; cmd_devctx "$@" ;;
   simrefs) shift; cmd_simrefs "$@" ;;
   ocw) shift; cmd_ocw "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
+  route-check) shift; cmd_route_check "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
+  access-gate-migrate) shift; cmd_access_gate_migrate "$@" ;;
   git-setup) shift; cmd_git_setup "$@" ;;
   release-check) shift; cmd_release_check "$@" ;;
+  os-scope) shift; cmd_os_scope "$@" ;;
   dev-check) shift; cmd_dev_check "$@" ;;
   pitfalls) shift; cmd_pitfalls "$@" ;;
   dev-metrics) shift; cmd_dev_metrics "$@" ;;

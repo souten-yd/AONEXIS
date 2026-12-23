@@ -1,4 +1,4 @@
-/** Settings →「推論の機械」: ゲートウェイが振り分け先にできる別の機械（Mac mini・ゲーム用 PC など）の登録（2026-12-03）。
+/** Settings →「別の機械」: ゲートウェイが振り分け先にできる別の機械（Mac mini・ゲーム用 PC など）の登録（2026-12-03）。
  *  普段は一覧と状態だけ。宛先・信頼の詳細・枠・遅延・直近の振り分けはエキスパートで開く。鍵は暗号化して保存し、画面には出さない。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,10 +6,13 @@ import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import {
-  type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
+  type HubView, type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
-import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
+import { NodePairing } from "./NodePairing";
+import { NodeFetchLine } from "./NodeCache";
+import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
+import { HomeHubSettings, WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
@@ -43,21 +46,26 @@ export function InferenceNodesSettings() {
     onError: fail,
   });
   const main = useMutation({ mutationFn: (id: string) => setChatMain(id), onSuccess: refresh, onError: fail });
-  if (isError) return <p className="text-sm text-zinc-500">推論の機械の一覧を読み込めませんでした。</p>;
+  if (isError) return <p className="text-sm text-zinc-500">別の機械の一覧を読み込めませんでした。</p>;
   if (!data) return <Skeleton className="h-48 rounded-2xl" />;
   const all = [data.local, ...data.nodes];
   const set = (patch: Partial<NodeCreateBody>) => setForm((f) => ({ ...f, ...patch }));
   return (
     <div className="space-y-4" data-testid="inference-nodes">
-      <SettingsCard title="推論の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
+      <SettingsCard title="別の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
         action={<button type="button" className={`${btn} bg-accent-600 text-white`} onClick={() => setAdding((v) => !v)}>{adding ? "閉じる" : "機械を追加"}</button>}>
         <ul className="space-y-2">
-          {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} />)}
+          {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} hub={data.homehub} />)}
         </ul>
         {data.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`}>まだ別の機械は登録されていません。今は、この機械のモデルだけを使っています。</p>}
       </SettingsCard>
       {adding && (
-        <SettingsCard title="機械を追加" testId="inference-node-form">
+        <SettingsCard title="機械を追加" testId="inference-node-form" description="相手の機械で「つなぐ」を押して出る 6 桁の番号を入れるだけです。指紋を見比べて、つなぎます。">
+          <NodePairing onDone={() => setAdding(false)} />
+        </SettingsCard>
+      )}
+      {adding && expert && (
+        <SettingsCard title="手で入力して登録" testId="inference-node-manual" badge={<ExpertBadge />} description="6 桁でつなげない機械（Mac mini の llama-server など）を、宛先と鍵を直接入れて登録します。">
           <SettingRows>
             <SettingRow label="名前" htmlFor="node-name"><input id="node-name" className={settingsInputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Mac mini" /></SettingRow>
             <SettingRow label="宛先（OpenAI 互換）" htmlFor="node-url" hint="https://… か Tailscale の住所。設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ受けます">
@@ -78,8 +86,14 @@ export function InferenceNodesSettings() {
             <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={form.trust_ack} onChange={(v) => set({ trust_ack: v })} ariaLabel="自分の機械"
               hint="家の LAN にある自分の機械だけ。鍵と暗号化した通信が無いときは、チェックしても外部扱いのままです" />
           </SettingRows>
-          {expert && <div className="mt-3"><WakeFields value={form.power ?? {}} onChange={(power) => set({ power })} idPrefix="node-new" /></div>}
+          {expert && <div className="mt-3"><WakeFields value={form.power ?? {}} onChange={(power) => set({ power })} idPrefix="node-new" hub={data.homehub} /></div>}
           <button type="button" className={`${btn} mt-3 bg-accent-600 text-white`} disabled={!form.name.trim() || !form.base_url.trim() || create.isPending} onClick={() => create.mutate()}>登録して確かめる</button>
+        </SettingsCard>
+      )}
+      {expert && (
+        <SettingsCard title="家のハブ（QnapHomeHub）" testId="homehub-card" badge={<ExpertBadge />}
+          description="ハブの SwitchBot が機械の電源ボタンを押して起こします。Wi-Fi だけで Wake-on-LAN が効かない機械も、電源を切った状態から起こせます。設定に 1 回つなぐだけです。">
+          <HomeHubSettings hub={data.homehub} onChanged={refresh} />
         </SettingsCard>
       )}
       <SettingsCard title="チャットの主の機械" description="会話はここを優先します。重い一括の仕事（調査・取り出し）は空いている機械へ振り、主の機械の最後の 1 枠は会話に残します。">
@@ -100,7 +114,7 @@ export function InferenceNodesSettings() {
       <p className={settingsHintClass} data-runpod-link>
         RunPod（外部の GPU）の API キー・1 日の上限は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/runpod">外部の GPU（RunPod）</Link> の設定で。
       </p>
-      <ExpertHint items={["宛先・信頼の詳細・枠・遅延・Wake-on-LAN の設定（MAC・送り先・自動の起こし）・直近の振り分け"]} />
+      <ExpertHint items={["手で入力して登録（宛先・鍵・ピン）・宛先・信頼の詳細・枠・遅延・起こし方の設定（Wake-on-LAN・家のハブ・MAC・送り先・自動の起こし）・家のハブのつなぎ・直近の振り分け"]} />
     </div>
   );
 }
@@ -126,7 +140,7 @@ function NodeGpuLine({ gpu, loaded }: { gpu?: NodeGpu | null; loaded?: string[] 
   );
 }
 
-function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boolean; onChanged: () => void }) {
+function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert: boolean; onChanged: () => void; hub?: HubView }) {
   const show = useToasts((s) => s.show);
   const [removing, setRemoving] = useState(false);
   const isLocal = node.id === "local";
@@ -145,11 +159,13 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         <p className="min-w-0 flex-1 text-sm font-semibold">
           {node.name}
           <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
-          {node.busy_reason && node.status === "busy" && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
+          <RemoteMarks node={node} />
+          {node.busy_reason && node.status === "busy" && !node.remote?.agent && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
         </p>
         {!isLocal && (
           <div className="flex flex-wrap gap-2">
             <WakeButton node={node} onChanged={onChanged} />
+            {isRemoteReady(node) && <RemotePowerMenu node={node} onChanged={onChanged} />}
             <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => probe.mutate()} disabled={probe.isPending}>今すぐ確認</button>
             {expert && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => enable.mutate()}>{node.enabled ? "無効にする" : "有効にする"}</button>}
             <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => setRemoving(true)}>削除</button>
@@ -161,6 +177,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         {node.effective_trust === "external" && !isLocal && <span className="ml-1 text-amber-700 dark:text-amber-300">・守る資料には使いません</span>}
       </p>
       <NodeGpuLine gpu={node.gpu} loaded={node.loaded} />
+      <NodeFetchLine fetch={node.fetch} />
       {node.last_error && node.status !== "up" && node.status !== "waking" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
       <WakeFailure node={node} />
       {expert && !isLocal && (
@@ -177,7 +194,8 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
           )}
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
             hint="宛先か鍵を変えると取り消されます" />
-          <WakeSettings node={node} onChanged={onChanged} />
+          <WakeSettings node={node} onChanged={onChanged} hub={hub} />
+          <RemoteExpert node={node} />
         </div>
       )}
       {removing && <ConfirmDialog title={`${node.name} を削除しますか`} message="登録だけを消します。機械そのものには何もしません。" confirmLabel="削除" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setRemoving(false)} />}

@@ -84,6 +84,8 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
 
   if (!data) return null;
 
+  const cpuRuri = data.cpu_rerankers.some((m) => m.id === "ruri-reranker")
+    && !data.cpu_rerankers.some((m) => m.id === "ruri-reranker-gpu");
   const onnxCard = (model: CpuReranker): Card => ({
     key: model.id, name: model.name, device: model.device === "gpu" ? "GPU" : "CPU",
     recommended: model.id.startsWith("ruri"), needsLlama: false,
@@ -108,7 +110,11 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
     description: preset.description,
     installed: preset.installed, installing: false, running: preset.runtime_status === "RUNNING" || preset.loaded,
     resident: preset.idle_exclude,
-    onInstall: () => void run(preset.id, () => api(`/models/llama/role-presets/${preset.id}/install-jobs`, { method: "POST", json: {} }),
+    jobId: jobs[preset.id],
+    onInstall: () => void run(preset.id, async () => {
+      const res = await api<{ job_id: string }>(`/models/llama/role-presets/${preset.id}/install-jobs`, { method: "POST", json: {} });
+      setJobs((prev) => ({ ...prev, [preset.id]: res.job_id }));
+    },
       `${preset.label} の導入を始めました（サーバー側で続きます）`),
     onLoad: () => void run(preset.id, () => api(`/models/providers/llama.cpp/models/${encodeURIComponent(preset.alias)}/load`, { method: "POST", json: {} }), "ロードしました"),
     onUnload: () => void run(preset.id, () => api(`/models/providers/llama.cpp/models/${encodeURIComponent(preset.alias)}/unload`, { method: "POST", json: {} }), "アンロードしました"),
@@ -119,17 +125,17 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
     onResident: (value) => void run(preset.id, () => api(`/models/llama/instances/${encodeURIComponent(preset.alias)}`, { method: "PUT", json: { idle_exclude: value } })),
   });
   const embeddings = (presets?.presets ?? []).filter((p) => p.role === "embedding").map(presetCard);
-  // CPU にするとかなり遅くなるものは CPU / GPU を切り替えない（2026-11-20 利用者）。ruri は GPU（fp16）だけを出し、
-  // GPU が使えないときの控えは CPU の xsmall（int8）。CPU の ruri（8〜12 秒）は出さない
+  // AMD GPU 版を使えるときは従来どおり GPU 版を優先し、両方のカードを重ねない。
   const rerankers = [
-    ...["ruri-reranker-gpu", "xsmall-reranker"].flatMap((id) => data.cpu_rerankers.filter((m) => m.id === id)).map(onnxCard),
+    ...[cpuRuri ? "ruri-reranker" : "ruri-reranker-gpu", "xsmall-reranker"].flatMap((id) => data.cpu_rerankers.filter((m) => m.id === id)).map(onnxCard),
     ...(presets?.presets ?? []).filter((p) => p.role === "reranker").map(presetCard),
   ];
   const available = (choice: string) => choice === "auto" || choice === "none"
     || (choice === "gpu" ? data.gpu_reranker_installed
       : data.cpu_rerankers.some((m) => (choice === "ruri" ? m.id.startsWith("ruri") : m.id === choice) && m.installed));
-  const label = (choice: string) => choice === "auto" ? "自動（おすすめ）" : SHORT[choice] ?? choice;
-  const jobDone = (key: string) => () => {
+  const label = (choice: string) => choice === "auto" ? "自動（おすすめ）" : choice === "ruri" && cpuRuri ? "ruri（CPU・FP32）" : SHORT[choice] ?? choice;
+  const jobDone = (key: string) => (error: string) => {
+    if (error) show(error, "error");
     setJobs((prev) => { const next = { ...prev }; delete next[key]; return next; });
     refresh();
   };
@@ -138,12 +144,12 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
     <div className="space-y-4" data-retrieval-models>
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <p className="text-sm font-semibold">使う reranker</p>
-        <p className="mt-0.5 text-xs text-zinc-400">検索の候補を、質問との関係の深さで並べ直すモデルです。自動は、ruri の GPU → CPU のもの → Qwen3-Reranker-4B の順に、入っているものを使います。</p>
+        <p className="mt-0.5 text-xs text-zinc-400">検索の候補を、質問との関係の深さで並べ直すモデルです。{cpuRuri ? "この Mac では CPU 版の ruri を使います。" : "自動は、ruri の GPU → CPU のもの → Qwen3-Reranker-4B の順に、入っているものを使います。"}</p>
         <div className="mt-3 space-y-3">
           {USES.map((use) => (
             <label key={use.key} className="block">
               <span className="text-xs font-medium">{use.label}</span>
-              <span className="block text-[11px] text-zinc-400">{use.hint}</span>
+              <span className="block text-[11px] text-zinc-400">{cpuRuri ? use.hint.split("（")[0] : use.hint}</span>
               <select value={data.selection[use.key]} disabled={!editable} onChange={(e) => void select(use.key, e.target.value)}
                 className="mt-1 w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900">
                 {data.choices.map((choice) => (
@@ -154,7 +160,7 @@ export function RetrievalModelsPanel({ llamaInstalled }: { llamaInstalled: boole
               </select>
               <span className="mt-1 block text-[11px] text-zinc-500" data-in-use={use.key}>いま使っているもの: {
                 data.in_use[use.key] === "gpu" && !data.gpu_reranker_installed ? "なし（reranker が未導入のため検索の順）"
-                  : SHORT[data.in_use[use.key]] ?? data.in_use[use.key]}</span>
+                  : cpuRuri && data.in_use[use.key] === "ruri-reranker" ? label("ruri") : SHORT[data.in_use[use.key]] ?? data.in_use[use.key]}</span>
             </label>
           ))}
         </div>
@@ -195,17 +201,17 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 }
 
 function HelperCard({ card, role, editable, busy, llamaInstalled, onJobDone }: {
-  card: Card; role: string; editable: boolean; busy: boolean; llamaInstalled: boolean; onJobDone: () => void;
+  card: Card; role: string; editable: boolean; busy: boolean; llamaInstalled: boolean; onJobDone: (error: string) => void;
 }) {
   const { data: job } = useQuery({
     queryKey: ["job", card.jobId], enabled: Boolean(card.jobId), refetchInterval: 2000,
     queryFn: async () => {
       const value = await api<JobInfo>(`/jobs/${card.jobId}`);
-      if (value.status !== "running" && value.status !== "queued") onJobDone();
+      if (value.status !== "running" && value.status !== "queued") onJobDone(value.status === "failed" ? value.error || "導入に失敗しました" : "");
       return value;
     },
   });
-  const installing = card.installing || Boolean(job && (job.status === "running" || job.status === "queued"));
+  const installing = card.installing || Boolean(card.jobId && (!job || job.status === "running" || job.status === "queued"));
   const progress = job?.progress;
   const percent = progress?.total ? Math.round(((progress.completed ?? 0) / progress.total) * 100) : null;
   const button = "rounded-xl px-3 py-1.5 text-xs font-medium disabled:cursor-wait disabled:opacity-50";

@@ -5,7 +5,7 @@
   「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。
   資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。
 評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。
-対象: feature:knowledge, api:GET /api/v1/knowledge/material-kinds, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py
+対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py
 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。
   資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
 """
@@ -42,13 +42,6 @@ def test_old_names_read_as_new_types():
     assert material_kinds.expand("tech") == material_kinds.NOESIS_IDS
     assert material_kinds.expand("patent,tech,lecture") == ("patent",) + material_kinds.NOESIS_IDS
     assert material_kinds.expand("implementation") == ("code_ref",) and material_kinds.expand("") == ()
-
-
-def test_material_kinds_endpoint(admin_client):
-    out = admin_client.get("/api/v1/knowledge/material-kinds").json()
-    assert [m["id"] for m in out["materials"]] == list(material_kinds.IDS) and out["materials"][5]["label"] == "参照コード"
-    assert {m["id"]: m["source"] for m in out["materials"]}["lecture"] == "noesis" and out["news"]["types"] == ["news", "thing", "event"]
-    assert [s["id"] for s in out["scopes"]] == ["all", "materials", "news"]
 
 
 @pytest.fixture
@@ -111,18 +104,21 @@ def test_noesis_catalog_lists_by_ident_and_hides_other_docs(monkeypatch):
 
     monkeypatch.setattr(hub_link, "call", call)
     got = {r["ref"]: r for r in noesis_catalog.rows()}
-    assert set(got) == {"k:engineering/1"}      # 一般の文書・削除済み・AI が使えない（prohibited）資料は出ない
+    # 一般の文書・削除済みは出ない。AI に使わせない（prohibited）資料は、人が見る画面の一覧には出る（2026-12-20 の決まり。access_gate）
+    assert set(got) == {"k:engineering/1", "k:software/9"}
     assert got["k:engineering/1"]["category"] == "lecture" and got["k:engineering/1"]["local_only"] is True and got["k:engineering/1"]["year"] == 2021
     noesis_catalog.forget()
 
 
 def test_consumers_see_lecture_by_their_own_range():
-    """consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない・AI が使えない資料は誰にも出さない。"""
+    """consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない資料は誰にも出さない。
+    AI に使わせない（prohibited）資料は人の画面だけ（2026-12-20 利用者「規格の規約は AI への入力・利用全般を禁じる」。それまでは人にも出さなかった）。"""
     from app.knowledge import noesis_tools
 
     lecture = {"ident": "ocw:mit/1", "sensitivity": "public", "ai_use": "local_only"}
     assert noesis_tools.doc_visible(lecture, "human") and noesis_tools.doc_visible(lecture, "local") and not noesis_tools.doc_visible(lecture, "cloud")
-    assert not noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, "human") and not noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, "local")
+    assert [c for c in ("human", "local", "cloud") if noesis_tools.doc_visible({**lecture, "ai_use": "prohibited"}, c)] == ["human"]
+    assert not any(noesis_tools.doc_visible({**lecture, "sensitivity": "confidential"}, c) for c in ("human", "local", "cloud"))
 
 
 def test_frontend_definition_is_generated_from_the_table():

@@ -5,6 +5,7 @@ import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/mot
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
 import { api } from "../api/client";
+import { useIsMac } from "../api/hooks";
 import { writeClipboard } from "../lib/clipboard";
 import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHistoryMinutes } from "../lib/homeHistory";
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
@@ -27,7 +28,7 @@ import { RecommendedSkills } from "../features/settings/RecommendedSkills";
 import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
-import { OPENCODE_SETUP_KEYS, OpenCodeFeatureSetup, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
+import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
@@ -40,16 +41,18 @@ import { ServerModeSettings } from "../features/settings/ServerModeSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
+import { UsagePlacementSettings } from "../features/settings/UsagePlacementSettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
-import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide, useOpenCodePath } from "../features/settings/AiGuides";
+import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide } from "../features/settings/AiGuides";
 import { GuardSettings, useSettingsAttention } from "../features/settings/GuardSettings";
 import {
   MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
   type FaceId, type IconName, type SearchHit, type SettingsCategory, type SettingsFace,
 } from "../features/settings/registry";
-import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
+import { AttentionMark, ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
 
@@ -134,19 +137,23 @@ function SettingsLayout() {
   const location = useLocation();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can));
+  const mac = useIsMac();
+  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && !(mac && def.id === "gpu"));   // Mac には調整できる GPU・ファンが無い
   // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
-  const raw = searchParams.get("extension") ? "features" : section;
+  // 2026-12-20: 拡張機能・スキルは「機能と拡張」の中の面になった。前の ?tab=… もその面を開く。
+  const oldTab = section === "features" ? searchParams.get("tab") : null;
+  const raw = searchParams.get("extension") ? "extensions" : oldTab === "skills" || oldTab === "extensions" ? oldTab : section;
   const place = resolvePlace(raw, can) ?? (visible[0] ? { category: visible[0], face: facesOf(visible[0], can)[0] ?? null } : null);
   const shown = place?.category;
   const face = place?.face ?? null;
   const faces = shown ? facesOf(shown, can) : [];
   const faceId: FaceId | undefined = face?.id ?? shown?.id;
-  const opencodePath = useOpenCodePath();
-  const hits = searchSettings(query, can, opencodePath);
+  const hits = searchSettings(query, can);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
   const searching = query.trim() !== "";
-  const attention = useSettingsAttention(can);
+  const guardAttention = useSettingsAttention(can);
+  const featureAttention = useFeatureAttention(can("settings.manage"));
+  const attention = featureAttention.length > 0 ? { ...guardAttention, features: featureAttention } : guardAttention;
   const attentionFor = (def: SettingsCategory) => [def.id, ...(def.faces ?? []).map((f) => f.id)].flatMap((id) => attention[id] ?? []);
   const anchor = (location.state as { anchor?: string } | null)?.anchor;
   useFocusAnchor(searching ? undefined : anchor, location.key);
@@ -256,7 +263,7 @@ function SettingsLayout() {
             </header>
             <div className="space-y-6">
               {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} />}
-              {faces.length > 1 && face && shown.group === "ai" && (
+              {faces.length > 1 && face && (shown.group === "ai" || shown.id === "features") && (
                 <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
                   {face.summary}{moved && <span data-face-was>（前の名前: {moved.was}）</span>}
                 </p>
@@ -338,20 +345,35 @@ function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit
 function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
-  const opencodePath = useOpenCodePath();
+  const mac = useIsMac();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
     case "companion": return <CompanionSettings />;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
-    case "features": return <FeaturesSection />;
+    // 機能と拡張（2026-12-20 に 4 つの面へ分けた: 導入する物／この PC の動き／拡張機能／スキル）
+    case "features": return <>
+      <AddonsSection />
+      <RelatedLinks title="前はここにあった設定" items={[
+        { label: "サーバーモード・画面表示・リモートデスクトップ", where: "この PC の動き", to: "/settings/machine" },
+      ]} />
+    </>;
+    case "machine": return <>
+      <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
+      <RelatedLinks items={[
+        { label: "GPU をアドオンへ譲る・モデルの自動停止", where: "Models › LLM 共通設定", to: "/models?settings=1" },
+        ...(!mac && (can("settings.manage") || can("workflows.edit")) ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
+      ]} />
+    </>;
+    case "extensions": return <ExtensionsSection />;
+    case "skills": return <RecommendedSkills />;
 
     // AI › モデル
     case "models": return <>
       <ModelsGuide />
       <RelatedLinks items={[
         { label: "どこで動かすか（この PC・別の機械・外部の GPU・クラウド）", where: "計算の場所", to: "/settings/compute" },
-        ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features" }] : []),
+        ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features?kind=runtime" }] : []),
       ]} />
     </>;
 
@@ -359,6 +381,8 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "compute": return <LocalComputeGuide />;
     // カードの中身（推論の機械）は InferenceNodesSettings が持つ。ここは置き場所だけ。
     case "nodes": return <InferenceNodesSettings />;
+    case "placement": return <UsagePlacementSettings />;
+    case "modelshare": return <ModelShareSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <CloudComputeGuide />;
 
@@ -391,7 +415,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "dev": return <>
       <DevWorkspaceSettings />
       <RelatedLinks items={[
-        ...(opencodePath ? [{ label: "役割とモデル・開発ワークフロー（レビュー・計画・相談）", where: "OpenCode 設定", to: opencodePath }] : []),
+        ...(can("settings.manage") ? [{ label: "OpenCode と開発の道具の導入・更新", where: "オプション機能", to: "/settings/features?kind=opencode" }] : []),
         ...(can("settings.manage") ? [{ label: "開発で使う鍵（OpenCode Zen）", where: "API キー", to: "/settings/keys" }] : []),
       ]} />
     </>;
@@ -400,8 +424,9 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "guard": return <GuardSettings />;
 
     // GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリの 2 つの面（2026-11-29）。
-    case "gpu": return <GpuSettings />;
-    case "hardware": return <>
+    case "gpu":
+    case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
+      return id === "gpu" ? <GpuSettings /> : <>
       <FanControlSettings />
       {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
       <CpuFanSettings />
@@ -586,36 +611,6 @@ function MotionSetting() {
       </p>
     </div>
   );
-}
-
-/** オプション機能・拡張機能・推奨スキルは同じカテゴリの中で切り替える。 */
-function FeaturesSection() {
-  // The tab lives in the URL (?tab=…) so it can be linked to and survives 戻る.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requested = searchParams.get("tab");
-  const tab: "features" | "extensions" | "skills" = requested === "extensions" || requested === "skills" ? requested
-    : searchParams.get("extension") ? "extensions" : "features";
-  const setTab = (id: "features" | "extensions" | "skills") => {
-    const next = new URLSearchParams(searchParams);
-    next.delete("extension");
-    if (id === "features") next.delete("tab"); else next.set("tab", id);
-    setSearchParams(next);
-  };
-  const tabs = [["features", "オプション機能"], ["extensions", "拡張機能"], ["skills", "スキル"]] as const;
-  return <>
-    <div role="tablist" aria-label="機能と拡張" className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
-      {tabs.map(([id, label]) => (
-        <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-          className={`min-h-10 rounded-lg px-2 text-sm font-medium ${tab === id
-            ? "bg-white shadow-sm dark:bg-zinc-900" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"}`}>
-          {label}
-        </button>
-      ))}
-    </div>
-    {tab === "features" && <><ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings /><AddonsSection /></>}
-    {tab === "extensions" && <ExtensionsSection />}
-    {tab === "skills" && <RecommendedSkills />}
-  </>;
 }
 
 function BackupSection() {
@@ -851,7 +846,7 @@ const STEP_LABELS: Record<string, string> = {
   fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
 };
 
-interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[] }
+interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string }
 
 /** 正式 Release は、使われていない時間に自動で適用する（L1、docs/POLICY-autonomous-development.md）。
  * 手動の「本体を更新」も残す。自動で適用した結果は通知先へ届き、履歴（UpdateHistoryList）と次に開いた画面の知らせにも出る。 */
@@ -887,10 +882,10 @@ function ControlDeckUpdateSection() {
     setConfirming(false);
     try {
       await api("/system/control-deck-update", { method: "POST", json: { expected_sha: data.remote_sha } });
-      show("ControlDeck更新を開始しました。完了時にWebサービスを再起動します。");
+      show("AONEXIS更新を開始しました。完了時にWebサービスを再起動します。");
       void qc.invalidateQueries({ queryKey: ["control-deck-update"] });
     } catch (error) {
-      show(error instanceof Error ? error.message : "ControlDeck更新を開始できませんでした", "error");
+      show(error instanceof Error ? error.message : "AONEXIS更新を開始できませんでした", "error");
     } finally {
       setStarting(false);
     }
@@ -898,7 +893,7 @@ function ControlDeckUpdateSection() {
 
   return (
     <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
-      <h2 className="text-sm font-semibold">ControlDeck 本体の更新</h2>
+      <h2 className="text-sm font-semibold">AONEXIS 本体の更新</h2>
       <p className="mt-1 text-xs leading-relaxed text-zinc-400">
         公式GitHubの正式Releaseへ更新します。未コミット変更がある場合は中止します。
         会話・OpenCodeの作業が終わってから準備を始めます。ビルド後にWebサービスを再起動し、異常なら自動で前の版へ戻します。
@@ -931,7 +926,9 @@ function ControlDeckUpdateSection() {
           )}
           {auto.data.enabled && (
             <p className="text-[11px] text-zinc-500" data-auto-update-wait>
-              {auto.data.force
+              {auto.data.gave_up && auto.data.gave_up === data?.remote_sha
+                ? `${versionName(data.release_tag, data.remote_sha)} は続けて失敗したため、自動では更新しません。次の Release から再開します。「本体を更新」で今すぐ試せます`
+                : auto.data.force
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認し、見つけたらすぐ適用します`
                 : !data?.update_available
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認します。見つけたら、使われていない状態が ${auto.data.idle_minutes} 分続いた時点で適用します`
@@ -978,7 +975,7 @@ function ControlDeckUpdateSection() {
       )}
       <UpdateHistoryList />
       {confirming && <ConfirmDialog
-        title="ControlDeck本体を更新しますか？"
+        title="AONEXIS本体を更新しますか？"
         message={`${data ? versionName(data.current_release_tag, data.current_sha) : "いまの版"} から ${data ? versionName(data.release_tag, data.remote_sha) : "最新の正式 Release"} へ更新し、Webサービスを再起動します。接続中の操作は中断される可能性があります。`}
         confirmLabel="更新して再起動"
         busy={starting}
@@ -991,14 +988,39 @@ function ControlDeckUpdateSection() {
 
 /** オプション機能の分け方（backend の features.registry.CATEGORIES と同じ順）。 */
 const FEATURE_CATEGORIES: [string, string, string][] = [
-  ["opencode", "OpenCode（開発）", "OpenCode 本体と、そこで使う拡張・道具（レビュー、UI 検証、文書の参照など）"],
+  ["opencode", "OpenCode（開発）", "OpenCode 本体と、そこで使う拡張・道具（レビュー、画面の機械検査、文書の参照など）"],
   ["cli", "AI の CLI（Nexarch）", "Nexarch のコンソールで使う Claude Code・Codex・Gemini。端末でも使う npm のグローバルへ入れ・更新し・消します。ログインは CLI の中で行います"],
   ["runtime", "LLM ランタイム（GPU）", "ローカル LLM を動かす推論エンジン。モデルの登録と切り替えは Models で行います"],
-  ["addon", "拡張アプリ", "画像・音・特許などのアプリ。導入すると左のメニューに並びます"],
+  ["addon", "アプリ（Add-on）", "画像・音・朗読などのアプリ（MediaForge・SonicForge・TaleForge）。導入すると左のメニューに並びます"],
   ["speech", "音声（TTS / ASR）", "音声合成と音声認識のエンジン。使うエンジンの選択と試し聞きは Models の TTS / ASR で行います"],
   ["search", "検索と収集", "Web ページの本文抽出など、Deep Research・Workflow・特許の調査で使う道具と、公開データ（特許・論文）の取得先の鍵"],
   ["tools", "その他の道具", "アプリの書き出しなど、特定の機能で使う道具"],
 ];
+
+/** 絞り込みの札に出す短い名前（分類）。 */
+const FEATURE_KIND_CHIPS: Record<string, string> = { opencode: "開発", cli: "AI の CLI", runtime: "ランタイム", addon: "アプリ", speech: "音声", search: "検索", tools: "道具" };
+
+/** 導入済みなのに動いていない（修復・復旧が要る）。左の一覧と面の札の「要対応」の印にも使う。 */
+function featureBroken(addon: AddonState): boolean {
+  return addon.installed && (!!addon.error || (addon.kind === "release-bundle" && addon.requested_enabled && !addon.enabled));
+}
+
+/** 左の一覧・面の札に出す「要対応」（オプション機能）。一覧と同じ問い合わせを使い回す。 */
+function useFeatureAttention(enabled: boolean): string[] {
+  const { data } = useQuery({ queryKey: ["features"], queryFn: () => api<AddonState[]>("/features"), enabled, staleTime: 60_000 });
+  return (data ?? []).filter(featureBroken).map((a) => `${a.name} の修復が必要です`);
+}
+
+/** その機能の個別の設定が置いてある画面（札から 1 回で開く）。設定が札の中（詳細と操作）だけの機能は null。 */
+function featureSettingsLink(addon: AddonState): { label: string; to: string } | null {
+  if (!addon.installed) return null;
+  if (addon.id === "news-imagegen" || addon.id === "news-cpu-llm") return { label: "ニュースの設定", to: "/settings/news" };
+  if (["claude-code", "codex-cli", "gemini-cli"].includes(addon.id)) return { label: "AI チームの設定", to: "/settings/team" };
+  if (addon.category === "runtime") return { label: "Models の LLM 共通設定", to: "/models?settings=1" };
+  if (addon.category === "speech") return { label: "Models の TTS / ASR", to: "/models?tab=speech" };
+  if (addon.category === "opencode") return { label: "OpenCode の設定", to: "/settings/dev" };
+  return null;
+}
 
 interface AddonState {
   id: string; name: string; summary: string;
@@ -1018,6 +1040,8 @@ interface AddonState {
   runtime?: GpuRuntimeDetail;
   /** OS のパッケージ（sudo が要る）。足りないものだけのコマンドをコピーさせる。ボタンで sudo は実行しない。 */
   install_command?: string; missing_packages?: string[];
+  /** この OS では導入・更新できない理由（Mac だけ）。あれば導入・更新のボタンと「更新あり」を出さない。 */
+  host_note?: string;
   /** Android SDK（コマンドライン）。入っているもの・目録の選択肢・ライセンスの案内。 */
   android_sdk?: AndroidSdkDetail;
   /** Lean 4（形式検証）。入っている版・大きさ・箱（podman）の有無。 */
@@ -1169,6 +1193,8 @@ interface ReleaseStatus {
   update_available: boolean;
   published_at: string;
   error: string;
+  /** 失敗ではない案内（最新の版に、この OS 用がまだ無い）。 */
+  note?: string;
 }
 
 /** pip・npm で入れる機能（PyPI / npm の最新版と比べて「更新あり」を出せる）。 */
@@ -1178,7 +1204,9 @@ const BULK_KINDS: AddonState["kind"][] = [...PACKAGE_KINDS, "managed-script", "p
 
 /** GPUランタイム・pip・npm の機能の更新有無。GitHub・PyPI・npm を見るので一覧とは別クエリ・低頻度にする。 */
 function useReleaseStatus(addons: AddonState[] | undefined) {
-  const runtimes = (addons ?? []).filter((item) => item.installed
+  // Mac の llama.cpp は、Mac 用がまだ無い版があるので、導入の前にも確かめる
+  const runtimes = (addons ?? []).filter((item) => !item.host_note
+    && (item.installed || (item.runtime?.selectable_backends ?? []).includes("metal"))
     && (item.kind === "gpu-runtime" || (item.managed && PACKAGE_KINDS.includes(item.kind))));
   return useQuery({
     queryKey: ["feature-release-status", runtimes.map((item) => item.id).join(",")],
@@ -1361,7 +1389,7 @@ function ExtensionsSection() {
           <div className="flex flex-wrap gap-2"><button onClick={() => void actV2(selectedExtension, "recheck")} disabled={!selectedExtension.enabled} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white disabled:opacity-40">再確認</button>{selectedExtension.enabled && <button onClick={() => void actV2(selectedExtension, "disable")} className="min-h-11 rounded-xl bg-zinc-100 px-4 text-sm dark:bg-zinc-800">無効化</button>}</div>
         </div>
       </BottomSheet>}
-      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message="Control Deckが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。" confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
+      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message="AONEXISが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。" confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
     </section>
   );
 }
@@ -1409,6 +1437,7 @@ function GpuRuntimeDetails({ addon, release }: {
         </p>
       )}
       {release?.error && <p className="text-[10px] text-zinc-400">更新確認: {release.error}</p>}
+      {release?.note && <p className="text-[10px] text-zinc-400">{release.latest_tag}: {release.note}</p>}
     </div>
   );
 }
@@ -1502,24 +1531,35 @@ function AddonsSection() {
     refetchInterval: jobId ? false : 15_000,
   });
   const { data: releases } = useReleaseStatus(addons);
+  // 絞り込みは URL（?kind=…）に持つ。ほかの画面から分類へ直接リンクでき、戻るでも保たれる。
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const filter = searchParams.get("kind") ?? "all";
+  /** keepHash: #feature-<id> へ移動する途中で絞り込みを外すときだけ、行き先を残す。 */
+  const setFilter = (id: string, keepHash = false) => {
+    const next = new URLSearchParams(searchParams);
+    if (id === "all") next.delete("kind"); else next.set("kind", id);
+    const query = next.toString();
+    navigate({ search: query ? `?${query}` : "", hash: keepHash ? window.location.hash : "" }, { replace: true });
+  };
   // OpenCode の拡張・作業の道具は、導入しただけでは使われない。初期設定の状態を見るために読む。
   const needsWorkflow = (addons ?? []).some((a) => a.installed && OPENCODE_SETUP_KEYS[a.id]);
   const { data: workflow } = useOpenCodeWorkflow(needsWorkflow);
   const pendingSetup = (addon: AddonState) => addon.installed && !addon.error && setupPending(addon.id, workflow);
-  // 初期設定が要るカードは「詳細と操作」を開いておく。設定を済ませても閉じない（閉じるのは利用者）。
-  const [autoOpened] = useState(() => new Set<string>());
-  for (const addon of addons ?? []) if (pendingSetup(addon)) autoOpened.add(addon.id);
   // /settings/features#feature-<id>（OpenCode の設定などから来たとき）はそのカードへ移動する。
   const hash = typeof window === "undefined" ? "" : window.location.hash;
   useEffect(() => {
     if (!addons || !hash.startsWith("#feature-")) return;
+    // 絞り込みで隠れている札へは、絞り込みを外してから移動する
+    if (!document.getElementById(hash.slice(1)) && filter !== "all") { setFilter("all", true); return; }
     const target = document.getElementById(hash.slice(1));
     if (!target) return;
     target.scrollIntoView({ block: "center" });
     target.classList.add("ring-2", "ring-accent-500");
     const timer = window.setTimeout(() => target.classList.remove("ring-2", "ring-accent-500"), 2000);
     return () => window.clearTimeout(timer);
-  }, [addons, hash]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addons, hash, filter]);
   const { data: job } = useQuery({
     queryKey: ["feature-job", jobId],
     queryFn: () => api<{
@@ -1651,9 +1691,12 @@ function AddonsSection() {
   const busy = jobId !== null || reloading;
   const requiresName = (addon: AddonState) => (addons ?? []).find((a) => a.id === addon.requires)?.name ?? addon.requires;
   const mine = (addon: AddonState) => jobId !== null && jobAddon === addon.id;
+  /** 導入・更新できない理由。札の本文の下に出す（未導入の llama.cpp は、最新の版に Mac 用があるかも見る）。 */
+  const hostNote = (addon: AddonState) => addon.host_note || (!addon.installed ? releases?.[addon.id]?.note : undefined);
   const statusLine = (addon: AddonState) =>
-    addon.installed && addon.error ? `修復が必要: ${addon.error}`
-      : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「詳細と操作」で OpenCode で使う設定をオンに）"
+    addon.host_note && !addon.available ? addon.summary
+      : addon.installed && addon.error ? `修復が必要: ${addon.error}`
+      : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
       : addon.kind === "release-bundle" && addon.installed && addon.requested_enabled ? "導入済み — サービスの復旧が必要です"
       : addon.installed ? "導入済み（無効）— 有効化すると使えます"
@@ -1662,6 +1705,8 @@ function AddonsSection() {
       : addon.kind === "pip" || addon.kind === "python-lib" ? "python3が見つかりません" : "npmが見つかりません。Node.jsの導入が必要です";
   /** その時に必要な操作だけを1つ前に出す。残りは「詳細」に入れる。 */
   const primary = (addon: AddonState) => {
+    // 導入・更新できないものは理由だけを出す（入っている物の有効化は残す）
+    if (hostNote(addon) && !(addon.available && addon.installed && addon.route_gated && !addon.enabled)) return null;
     if (addon.kind === "system-packages") {
       // sudo が要るのでボタンでは入れられない。足りないものだけのコマンドをコピーさせる
       return addon.installed || !addon.install_command ? null : (
@@ -1711,13 +1756,37 @@ function AddonsSection() {
   };
   // 用途で分ける（導入の仕組みではなく、利用者から見た使い道）。各分類の中は
   // 利用中 → 導入済み（無効）→ 導入できる、の順。OpenCode 本体は拡張より先に置く。
-  const rank = (a: AddonState) => (a.id === "opencode-v2" ? -1 : a.enabled ? 0 : a.installed ? 1 : 2);
+  const rank = (a: AddonState) => (a.id === "opencode-v2" ? -1 : a.enabled ? 0 : a.installed ? 1 : a.host_note ? 3 : 2);
+  const cards = (addons ?? []).filter((a) => !a.parent);
+  const childrenOf = (addon: AddonState) => (addons ?? []).filter((child) => child.parent === addon.id && (!child.host_note || child.installed));
+  /** 札の状態: 要対応（修復・復旧・初期設定）／利用中／切（導入済み）／未導入。派生（Sly-Radiance）の不調は親の札に出す。 */
+  const attention = (a: AddonState) => featureBroken(a) || pendingSetup(a) || childrenOf(a).some(featureBroken);
+  const hasUpdateFor = (a: AddonState) => !!releases?.[a.id]?.update_available || childrenOf(a).some((c) => !!releases?.[c.id]?.update_available);
+  const counts = {
+    all: cards.length,
+    on: cards.filter((a) => a.enabled).length,
+    updates: cards.filter(hasUpdateFor).length,
+    attention: cards.filter(attention).length,
+  };
+  const kindKeys = FEATURE_CATEGORIES.map(([key]) => key);
+  const shownCard = (a: AddonState) => filter === "on" ? a.enabled : filter === "updates" ? hasUpdateFor(a) : filter === "attention" ? attention(a)
+    : kindKeys.includes(filter) ? (a.category ?? "tools") === filter : true;
+  const inKind = (key: string) => cards.filter((a) => (a.category ?? "tools") === key);
   const groups: [string, string, AddonState[], string][] = FEATURE_CATEGORIES.map(([key, title, description]) => [
     title, description,
-    (addons ?? []).filter((a) => (a.category ?? "tools") === key && !a.parent)
-      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ja")),
+    inKind(key).filter(shownCard).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ja")),
     key,
   ]);
+  const chip = (id: string, label: string, count: number, tone: "plain" | "amber" | "accent" = "plain") => (
+    <button key={id} type="button" aria-pressed={filter === id} data-feature-filter={id} onClick={() => setFilter(filter === id && id !== "all" ? "all" : id)}
+      className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${filter === id
+        ? "border-accent-500/50 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
+        : "border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
+      {tone === "amber" && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+      {tone === "accent" && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent-500" />}
+      {label}<span className="num font-normal text-zinc-400">{count}</span>
+    </button>
+  );
   const bulkable = (items: AddonState[]) => items.filter((a) => !a.installed && a.available && BULK_KINDS.includes(a.kind)
     && a.requires_installed !== false);
   const canPick = (addon: AddonState) => !addon.installed && addon.available && BULK_KINDS.includes(addon.kind);
@@ -1733,15 +1802,31 @@ function AddonsSection() {
           onClose={() => setChildOff(null)}
         />
       )}
-      <p className="mb-3 text-xs text-zinc-500">導入はユーザー領域へのインストールで、パスワードは不要です。</p>
-      <FeatureAutoUpdate busy={busy} />
+      {/* 状態と分類で絞る。要対応・更新ありは、あるときだけ出す（あれば常に見える）。 */}
+      {!addons && <p className="mb-4 text-xs text-zinc-400" role="status">読み込み中…</p>}
+      {addons && <div data-testid="feature-filter" className="mb-4 space-y-2">
+        <div role="group" aria-label="状態で絞る" className="flex flex-wrap gap-1.5">
+          {chip("all", "すべて", counts.all)}
+          {counts.attention > 0 && chip("attention", "要対応", counts.attention, "amber")}
+          {counts.updates > 0 && chip("updates", "更新あり", counts.updates, "accent")}
+          {chip("on", "利用中", counts.on)}
+        </div>
+        <div role="group" aria-label="分類で絞る" className="flex flex-wrap gap-1.5">
+          {FEATURE_CATEGORIES.filter(([key]) => inKind(key).length > 0).map(([key]) => chip(key, FEATURE_KIND_CHIPS[key] ?? key, inKind(key).length))}
+        </div>
+      </div>}
       <div className="space-y-5">
+        {addons && cards.length > 0 && groups.every(([, , items]) => items.length === 0) && (
+          <p data-testid="feature-filter-empty" className="rounded-xl bg-zinc-50 px-3 py-4 text-center text-xs text-zinc-500 dark:bg-zinc-800/50">
+            当てはまる機能はありません。<button type="button" onClick={() => setFilter("all")} className="min-h-9 px-1 text-accent-600 underline dark:text-accent-400">すべて表示</button>
+          </p>
+        )}
         {groups.filter(([, , items]) => items.length > 0).map(([title, description, items, key]) => (
           <div key={title}>
             <div className="flex flex-wrap items-center gap-x-2">
               <h3 className="flex min-w-[12rem] flex-1 flex-wrap items-baseline gap-x-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                 {title}
-                <span className="num font-normal text-zinc-400">利用中 {items.filter((a) => a.enabled).length} / {items.length}</span>
+                <span className="num font-normal text-zinc-400">利用中 {inKind(key).filter((a) => a.enabled).length} / {inKind(key).length}</span>
               </h3>
               {bulkable(items).length > 0 && (() => {
                 const picks = bulkable(items).filter((a) => selected.has(a.id)).map((a) => a.id);
@@ -1777,6 +1862,7 @@ function AddonsSection() {
             <div className="space-y-2">
               {items.map((addon) => {
                 const hasUpdate = releases?.[addon.id]?.update_available;
+                const settingsLink = featureSettingsLink(addon);
                 return (
                   <div id={`feature-${addon.id}`} key={addon.id} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
                     <div className="flex items-center gap-3">
@@ -1785,12 +1871,17 @@ function AddonsSection() {
                           disabled={busy || addon.requires_installed === false} aria-label={`${addon.name} を選ぶ`}
                           onChange={(e) => toggleSelected(addon.id, e.target.checked)} />
                       )}
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${addon.installed && addon.error ? "bg-red-500" : addon.enabled ? "bg-emerald-500" : addon.installed ? "bg-zinc-300 dark:bg-zinc-600" : "bg-zinc-200 dark:bg-zinc-700"}`}
-                        title={addon.enabled ? "有効" : addon.installed ? "導入済み（無効）" : "未導入"} />
                       <div className="min-w-0 flex-1">
                         <p className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
                           {addon.name}
                           {addon.version && <span className="num text-[11px] font-normal text-zinc-500" title={addon.version}>{shortVersion(addon.version)}</span>}
+                          {/* 状態は言葉で出す（色だけに頼らない）。要対応は常に出す。 */}
+                          <span data-feature-state={attention(addon) ? "attention" : addon.enabled ? "on" : addon.installed ? "off" : "none"} className="contents">
+                            {attention(addon) ? <AttentionMark />
+                              : addon.enabled ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500" />利用中</span>
+                              : addon.installed ? <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">切</span>
+                              : null /* 未導入は右の「導入」のボタンが示す（札を増やさない） */}
+                          </span>
                           {hasUpdate && <span className="rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300">更新あり</span>}
                           {addon.preview && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">PREVIEW</span>}
                         </p>
@@ -1799,10 +1890,11 @@ function AddonsSection() {
                           {addon.error && !addon.installed && <span className="text-red-600 dark:text-red-400"> · {addon.error}</span>}
                           {addon.requires_installed === false && ` · 先に ${requiresName(addon)} の導入が必要です`}
                         </p>
+                        {hostNote(addon) && <p data-testid="feature-host-note" className="mt-0.5 text-xs text-zinc-500">{hostNote(addon)}</p>}
                       </div>
                       <div className="shrink-0">{primary(addon)}</div>
                     </div>
-                    {(addons ?? []).filter((child) => child.parent === addon.id).map((child) => (
+                    {childrenOf(addon).map((child) => (
                       <div key={child.id} id={`feature-${child.id}`} data-feature-child={child.id}
                         className="mt-2 rounded-lg bg-zinc-50 px-3 py-2 dark:bg-zinc-800/50">
                         <div className="flex items-center gap-3">
@@ -1839,7 +1931,7 @@ function AddonsSection() {
                         )}
                       </div>
                     ))}
-                    {addon.kind === "lean-toolchain" && addon.lean_toolchain && (
+                    {addon.kind === "lean-toolchain" && addon.lean_toolchain && !addon.host_note && (
                       <p data-testid="lean-toolchain-info" className="mt-2 break-all rounded-lg bg-zinc-50 p-3 text-xs text-zinc-600 dark:bg-zinc-800/50 dark:text-zinc-300">
                         {addon.lean_toolchain.installed
                           ? `入っている版: Lean ${addon.lean_toolchain.version}（${(addon.lean_toolchain.size_bytes / 1024 ** 3).toFixed(1)}GB）`
@@ -1847,26 +1939,34 @@ function AddonsSection() {
                         <span className="block font-mono text-[11px] text-zinc-400">{addon.lean_toolchain.root}</span>
                       </p>
                     )}
-                    {addon.kind === "android-sdk" && addon.android_sdk && (
+                    {addon.kind === "android-sdk" && addon.android_sdk && !addon.host_note && (
                       <AndroidSdkPanel detail={addon.android_sdk} busy={busy || mine(addon)} installing={mine(addon) && jobKind === "install"}
                         onInstall={(body) => void install(addon, body)} />
                     )}
-                    {addon.kind === "box-playwright" && addon.installed && addon.box_playwright && (
+                    {addon.kind === "box-playwright" && addon.installed && addon.box_playwright && !addon.host_note && (
                       <BoxPlaywrightPanel detail={addon.box_playwright} busy={busy || mine(addon)} updating={mine(addon) && jobKind === "update"}
                         onUpdate={() => void update(addon)} onToggle={(on) => void act(addon, on ? "enable" : "disable")} />
                     )}
-                    {addon.kind === "system-packages" && !addon.installed && addon.install_command && (
+                    {addon.kind === "system-packages" && !addon.installed && addon.install_command && !addon.host_note && (
                       <p className="mt-2 break-all rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{addon.install_command}</p>
                     )}
                     {addon.installed && (
-                      <details className="group mt-2" open={autoOpened.has(addon.id) || undefined}>
+                      <div className="relative">
+                      {/* その機能の設定が別の画面にあるときの入口（PC は「詳細と操作」の行の右、携帯はその上の 1 行）。 */}
+                      {settingsLink && (
+                        <Link to={settingsLink.to} state={addon.category === "opencode" && addon.id !== "opencode-v2" ? { anchor: "#dev-workflow" } : null} data-feature-settings={addon.id}
+                          className="mt-2 flex min-h-10 items-center gap-1 text-xs font-medium text-accent-600 hover:underline dark:text-accent-400 sm:absolute sm:right-0 sm:top-0 sm:mt-0 sm:min-h-9">
+                          {settingsLink.label}<IconChevronRight className="shrink-0" />
+                        </Link>
+                      )}
+                      <details className="group mt-2">
                         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1 text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
                           <IconChevronRight className="transition-transform group-open:rotate-90" /> 詳細と操作
                         </summary>
                         <div className="mt-2 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
                           {addon.preview && <p className="text-[11px] text-amber-700 dark:text-amber-300">PREVIEW — release署名またはcatalog digest固定前</p>}
                           {addon.kind === "gpu-runtime" && <GpuRuntimeDetails addon={addon} release={releases?.[addon.id] ?? null} />}
-                          {addon.id === "maya-s" && <MayaSPanel addon={addon} />}
+                          {addon.id === "maya-s" && !addon.host_note && <MayaSPanel addon={addon} />}
                           {addon.id === "news-imagegen" && addon.model_tiers && (
                             <ImagegenTierList tiers={addon.model_tiers} busy={busy} onInstall={(t) => void installTier(addon, t)} onRemove={(t) => void removeTier(addon, t)} />
                           )}
@@ -1877,7 +1977,6 @@ function AddonsSection() {
                               {addon.error && <span className="block text-amber-700 dark:text-amber-400">{addon.error}</span>}
                             </p>
                           )}
-                          {OPENCODE_SETUP_KEYS[addon.id] && <OpenCodeFeatureSetup featureId={addon.id} />}
                           {addon.kind === "playwright-browsers" && (
                             <ul className="space-y-1 text-[11px] text-zinc-500">
                               {(addon.components ?? []).map((c) => (
@@ -1891,14 +1990,14 @@ function AddonsSection() {
                           )}
                           <div className="flex flex-wrap gap-1.5">
                             {/* 音声エンジン（Supertonic 3）は上流が開発終了。更新は無く、保管庫の版を使う */}
-                            {addon.kind === "speech-engine" && (
+                            {addon.kind === "speech-engine" && !addon.host_note && (
                               <p className="text-[11px] text-zinc-500">
                                 開発が終了しているため更新はありません。使うエンジンの選択と試し聞きは{" "}
                                 <Link to="/models?tab=speech" className="text-accent-600 underline dark:text-accent-400">Models の TTS / ASR</Link>。
                                 アンインストールしても保管庫（ソース・重み）は残ります。
                               </p>
                             )}
-                            {addon.managed && !hasUpdate && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
+                            {addon.managed && !hasUpdate && !addon.host_note && !releases?.[addon.id]?.note && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
                               <button onClick={() => void update(addon)} disabled={busy}
                                 title={addon.kind === "gpu-runtime" ? `${addon.repo ?? "配布元"} の最新リリースへ更新します` : ["pip", "python-lib"].includes(addon.kind) ? "PyPI の最新版へ更新します"
                                   : addon.kind === "managed-script" ? "配布元の最新のソースへ更新します"
@@ -1913,13 +2012,14 @@ function AddonsSection() {
                                 className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-300`}>無効化</button>
                             )}
                             {/* llama.cpp は登録済みモデル全部の土台なので、アドオン画面からは消させない。 */}
-                            {addon.id !== "llama-cpp" && !["managed-script", "system-browser", "playwright-browsers", "system-packages"].includes(addon.kind) && (
+                            {addon.id !== "llama-cpp" && !(addon.host_note && addon.kind === "npm-global") && !["managed-script", "system-browser", "playwright-browsers", "system-packages"].includes(addon.kind) && (
                               <button onClick={() => setUninstalling(addon.id)} disabled={busy}
                                 className={`${btn} text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-950/40`}>アンインストール</button>
                             )}
                           </div>
                         </div>
                       </details>
+                      </div>
                     )}
                     {mine(addon) && (
                       <p className="mt-2 animate-pulse text-[11px] text-zinc-400">
@@ -1934,15 +2034,20 @@ function AddonsSection() {
         ))}
         {addons?.length === 0 && <p className="text-xs text-zinc-400">利用可能なオプション機能はありません</p>}
       </div>
+      {/* 毎日の自動更新は、たまにしか触らないので一覧の下へ（一覧をすぐ見せる）。 */}
+      <div className="mt-5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+        <FeatureAutoUpdate busy={busy} />
+        <p className="mt-2 text-[11px] text-zinc-400">導入はユーザー領域へのインストールで、パスワードは不要です。</p>
+      </div>
       {reloading && (
         <p className="mt-3 animate-pulse rounded-xl bg-accent-50 px-3 py-2 text-xs text-accent-700 dark:bg-accent-600/10 dark:text-accent-300">
-          Control Deckを再読み込みして反映しています…
+          AONEXISを再読み込みして反映しています…
         </p>
       )}
       {uninstalling && (
         <ConfirmDialog
           title={`${(addons ?? []).find((a) => a.id === uninstalling)?.name ?? "オプション機能"} をアンインストールしますか？`}
-          message="Control Deckが導入したランタイム一式（管理領域）だけを削除します。PATH上の外部インストールと個人設定には触れません。"
+          message="AONEXISが導入したランタイム一式（管理領域）だけを削除します。PATH上の外部インストールと個人設定には触れません。"
           confirmLabel="アンインストールする"
           onConfirm={() => {
             const target = (addons ?? []).find((a) => a.id === uninstalling);

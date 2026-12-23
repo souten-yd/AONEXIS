@@ -11,7 +11,11 @@
 import json
 import time
 
+import pytest
 from tests.conftest import CSRF_HEADERS
+
+# 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
+pytestmark = pytest.mark.usefixtures("registered_default_model")
 
 CLEAN = {"committed": False, "count": 0, "skipped": "clean", "free_gib": 99.0, "error": ""}
 

@@ -5,7 +5,7 @@
  *  設定・目録・ファイルからの登録は共通部品（RuntimeSettings / RuntimeCatalog /
  *  RuntimeRegisterFromFile）へ。既存の probe/catalog/job と保存 API は壊さない。
  *  準備・保存ではモデルを起動しない。起動は一覧の「ロード」、または個別設定の
- *  「要求時に自動起動」「ControlDeck起動時に自動起動」による（llama.cpp と同じ）。
+ *  「要求時に自動起動」「AONEXIS起動時に自動起動」による（llama.cpp と同じ）。
  */
 import { DisplayNameField } from "./DisplayNameField";
 import { useEffect, useRef, useState } from "react";
@@ -17,10 +17,11 @@ import { FilePicker } from "../../components/FilePicker";
 import { IconFolder } from "../../components/icons";
 import { useExpert } from "../commander/TeamRoles";
 import { CopyText, FileName, ModelStatusSummary, SettingsGroup } from "./formControls";
+import { MayaAblateSwitch } from "./MayaAblateSwitch";
 import { RuntimeCatalog } from "./RuntimeCatalog";
 import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegisterFromFile";
 import { RuntimeSettings } from "./RuntimeSettings";
-import { applyInspectValues, type SettingValues } from "./runtimeSettings";
+import { applyInspectValues, type SettingValues } from "./runtimeSettingValues";
 
 export interface MayaSettings {
   model_path: string;
@@ -36,7 +37,7 @@ export interface MayaSettings {
   reasoning_effort: "low" | "medium" | "high" | "max";
 }
 
-/** ControlDeck側だけの設定。稼働中でも変更できる（Maya の設定ファイルは変わらない）。 */
+/** AONEXIS側だけの設定。稼働中でも変更できる（Maya の設定ファイルは変わらない）。 */
 const LIFECYCLE_KEYS = ["on_demand_start", "idle_exclude", "auto_start"] as const;
 
 export interface MayaStatus {
@@ -105,7 +106,7 @@ export function MayaSDetailSheet({ onClose }: { onClose: () => void }) {
   const { data: status } = useMayaStatus();
   return (
     <BottomSheet title="GLM-5.3-Flash · Maya-S · 個別設定" onClose={onClose} wide>
-      {status ? <div className="space-y-3"><DisplayNameField runtime="maya-s" alias="maya-s" /><MayaSettingsForm status={status} onDone={onClose} /></div>
+      {status ? <div className="space-y-3"><DisplayNameField runtime="maya-s" alias="maya-s" /><MayaAblateSwitch alias="maya-s" title="GLM-5.3-Flash · Maya-S" /><MayaSettingsForm status={status} onDone={onClose} /></div>
         : <p className="text-sm text-zinc-500">状態を読み込み中です</p>}
     </BottomSheet>
   );

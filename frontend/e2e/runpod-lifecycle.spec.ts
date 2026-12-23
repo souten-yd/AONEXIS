@@ -1,7 +1,7 @@
 /** RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。
  *
  * 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、
- * 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、ControlDeck が作った物に印が付く
+ * 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、AONEXIS が作った物に印が付く
  * (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -91,14 +91,14 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 900]] as
     await expect(manual.locator("[data-runpod-estimate]")).toContainText("見込み 0.50 ドル");
     await manual.locator("[data-runpod-create]").click();
     await expect.poll(() => seen.filter((s) => s.url === "/endpoints" && s.method === "POST").length).toBe(2);
-    await expect(manual.locator('[data-runpod-mark="created"]')).toHaveCount(2);    // ControlDeck が作った物だけ印
+    await expect(manual.locator('[data-runpod-mark="created"]')).toHaveCount(2);    // AONEXIS が作った物だけ印
     await noOverflow(page);
     await manual.screenshot({ path: `test-results/runpod-lifecycle-manual-${label}.png` });
     let message = "";
     page.once("dialog", (d) => { message = d.message(); void d.accept(); });
     await manual.locator("li", { hasText: "my-own-pod" }).locator("[data-runpod-delete]").click();
     await expect.poll(() => seen.some((s) => s.url === "/pods/podB?force_foreign=true" && s.method === "DELETE")).toBe(true);
-    expect(message).toContain("ControlDeck が作った物ではありません");
+    expect(message).toContain("AONEXIS が作った物ではありません");
     page.once("dialog", (d) => void d.accept());
     await manual.locator("li", { hasText: "cd-batch" }).locator("[data-runpod-delete]").click();
     await expect.poll(() => seen.some((s) => s.url === "/pods/podA?force_foreign=false" && s.method === "DELETE")).toBe(true);

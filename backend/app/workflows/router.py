@@ -39,7 +39,7 @@ router = APIRouter(tags=["workflows"])
 async def llm_endpoints(user: User = Depends(require_permission("workflows.edit"))):
     """ローカルで稼働中の OpenAI 互換 LLM サーバーを検出する。
 
-    管理アプリの待受ポート + 代表的な LLM ポート（Ollama/llama.cpp/LM Studio 等）へ
+    管理アプリの待受ポート + 代表的な LLM ポート（llama.cpp/LM Studio 等）へ
     GET /v1/models を試し、応答したものをモデル一覧付きで返す。
     """
     from app.models_mgmt.providers import list_providers
@@ -78,12 +78,26 @@ async def build_model_choices(secret: bool = False) -> dict:
     labels = await asyncio.to_thread(_model_labels)
     external = {item["id"] for item in (gate or {}).get("external_models", [])}
     local = [m for m in (gate or {}).get("models", []) if m not in external]
+    hidden_external = 0
+    if secret:
+        # 鍵の会話の選択肢には、手元（この PC・home_lan の手元と確認できた機械）のモデルだけを出す（R3。区分は caller_tier 1 か所）
+        from app.security import caller_tier
+
+        gate_base = str((gate or {}).get("base_url") or gateway.base_url())
+        tiers = await asyncio.gather(*(asyncio.to_thread(caller_tier.tier_of_target, gate_base, m) for m in local))
+        hidden_external = sum(1 for t in tiers if t != caller_tier.LOCAL)
+        local = [m for m, t in zip(local, tiers) if t == caller_tier.LOCAL]
     target = await asyncio.to_thread(_auto_target, labels) if gate else None
     base = str((gate or {}).get("base_url") or gateway.base_url())
     result = model_choice.groups(local_models=local, labels=labels, auto_name=(target or {}).get("name", ""),
                                  gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret)
     result["default_model"] = "" if secret else await asyncio.to_thread(model_choice.default_model)
     result["secret"] = secret
+    if secret:
+        from app.security import offline
+
+        result["secret_reason"] = offline.EXTERNAL_MODEL_REFUSAL
+        result["hidden_external"] = hidden_external
     return result
 
 
@@ -101,6 +115,9 @@ def _auto_target(labels: dict[str, str]) -> dict | None:
     from app.models_mgmt import gateway
 
     try:
+        settled = gateway.settle_auto(gateway.AUTO_MODEL)
+        if settled != gateway.AUTO_MODEL:      # この機械に使えるモデルが無く、手元のノードのモデルになる
+            return {"alias": settled, "name": labels.get(settled, settled), "runtime": "node", "loaded": True}
         item = gateway.resolve_instance(gateway.AUTO_MODEL)
     except HTTPException:
         return None
@@ -110,9 +127,10 @@ def _auto_target(labels: dict[str, str]) -> dict | None:
 
 
 def _model_labels() -> dict[str, str]:
-    from app.models_mgmt import display_names, local_llm, model_names
+    from app.models_mgmt import display_names, local_llm, model_names, nodes
 
-    out = {}
+    # 手元のノードのモデルは「配布元/名前-GGUF:量子化」の形が多いので、会話の一覧では名前と量子化だけにする
+    out = {m: m.rsplit("/", 1)[-1].replace("-GGUF", "").replace(":", " ") for m in nodes.hand_models()}
     for item in local_llm.list_instances():
         alias, runtime = str(item.get("alias") or ""), str(item.get("runtime") or "llama.cpp")
         name = display_names.get(runtime, alias)
@@ -994,7 +1012,7 @@ async def diagnose_workflow(
             content = await _llm(
                 [{"role": "system", "content": "Workflow診断者です。秘密値を出力せず、指定JSON Schemaだけで回答してください。set_config操作はop,node_id,key,value、update_nodeはop,node_id,changes、add_nodeはop,node、remove_nodeはop,node_id、add_edgeはop,edge、remove_edgeはop,source,targetを必ず含めます。小さく安全な変更を優先してください。"},
                  {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                body.base_url, body.model, body.api_key or "sk-no-key", temperature=0.1,
+                body.base_url, body.model, body.api_key or "", temperature=0.1,
                 max_tokens=2048, disable_thinking=True,
                 response_format={"type": "json_schema", "json_schema": {"name": "workflow_diagnosis", "schema": schema, "strict": True}},
                 timeout_seconds=180,

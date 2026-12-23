@@ -13,6 +13,10 @@ export interface ShellContextValue {
   /** PageHeader が「題名は自分が出す」と届け出る。届け出がある間、殻は予備の題名を
    *  出さない（h1 は画面に 1 つだけ）。戻り値で取り消す。 */
   registerHeader: () => () => void;
+  /** 埋め込みの拡張機能が、自分の上の行と戻り道（AONEXIS のメニュー）を持つ間だけ true。
+   *  殻の上の行と下端の余白を出さず、画面の端までを拡張機能へ渡す。 */
+  fullScreen: boolean;
+  setFullScreen: (on: boolean) => void;
 }
 
 export const ShellContext = createContext<ShellContextValue | null>(null);

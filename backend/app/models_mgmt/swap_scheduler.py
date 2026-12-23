@@ -24,7 +24,7 @@ maya-deepseek-xs を交互に呼んだとき、中継のログで 300〜660 秒�
   4. 待っている要求には 503 を返さず待たせる。載せ替え自体が失敗したら、そのモデルの待ちに理由つきの 503。
      失敗が続く（2 回）と少し間を置く。
 
-既知の方法との関係: Ollama・llama-swap は到着順に載せ替える（交互の要求のたびに載せ替わる）。
+既知の方法との関係: llama-swap などは到着順に載せ替える（交互の要求のたびに載せ替わる）。
 ServerlessLLM は「読み込みが速い（重みが近い）モデルを先にする」、JointServe は「載せ替えの回数を減らす」。
 ここは両方を点数に入れ、飢餓を防ぐ上限を足した。
 
@@ -48,7 +48,9 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import HTTPException
 
+from app.models_mgmt import weights
 from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.swap_scheduler")
 
@@ -91,6 +93,7 @@ class ModelInfo:
     cold_seconds: float | None = None
     recently_unloaded: bool = False
     starting: bool = False  # 起動の途中（Job・プロセス・unit が動いているが、まだ応答できない）
+    weights_missing: bool = False  # 重みのファイルが無い（載せ替え・先読みの対象にしない。weights.usable と同じ）
 
 
 @dataclass(frozen=True)
@@ -204,7 +207,8 @@ def default_snapshot() -> Snapshot:
             except (TypeError, ValueError):
                 parallel = 1
         models[alias] = ModelInfo(alias, runtime, role, loaded, parallel, str(item.get("model_path") or ""),
-                                  warm, cold, unloaded, starting)
+                                  warm, cold, unloaded, starting,
+                                  weights_missing=not weights.usable(item))
     snap = Snapshot(models, large)
     _snapshot_cache = (now, snap)
     return snap
@@ -230,13 +234,8 @@ async def default_loader(alias: str) -> None:
 
 
 def mem_available_bytes() -> int | None:
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    mem = host.memory()
+    return mem.available if mem else None
 
 
 _SHARD = re.compile(r"^(?P<head>.*)-(?P<n>\d{5})-of-(?P<total>\d{5})\.gguf$")
@@ -264,6 +263,8 @@ def weight_files(model_path: str, *, limit: int = 512) -> list[Path]:
 
 def plan_prefetch(model_path: str, available: int | None) -> tuple[list[Path], int, str]:
     """先読みするファイル・合計の大きさ・しない理由（空ならする）。"""
+    if weights.state(model_path):
+        return [], 0, "重みのファイルが見つかりません"
     files = weight_files(model_path)
     if not files:
         return [], 0, "重みのファイルが見つかりません"
@@ -279,7 +280,10 @@ def plan_prefetch(model_path: str, available: int | None) -> tuple[list[Path], i
 
 
 def run_prefetch(files: list[Path]) -> int:
-    """POSIX_FADV_WILLNEED で読み込みを先に始めさせる。読めたファイルの数を返す。失敗は無視して続ける。"""
+    """POSIX_FADV_WILLNEED で読み込みを先に始めさせる。読めたファイルの数を返す。失敗は無視して続ける。
+    先読みの仕組み（posix_fadvise）が無い OS では何もしない。"""
+    if not hasattr(os, "posix_fadvise"):
+        return 0
     done = 0
     for path in files:
         try:
@@ -289,7 +293,7 @@ def run_prefetch(files: list[Path]) -> int:
         try:
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
             done += 1
-        except (OSError, AttributeError):
+        except OSError:
             pass
         finally:
             os.close(fd)
@@ -406,14 +410,14 @@ class SwapScheduler:
             self._running[ticket.alias] = self._running.get(ticket.alias, 0) + 1
         ticket.fut.set_result(None)
 
-    def _fail(self, ticket: Ticket, detail: str, *, retry_after: int = 10) -> None:
+    def _fail(self, ticket: Ticket, detail: str, *, retry_after: int = 10, status: int = 503) -> None:
         if ticket in self._waiters:
             self._waiters.remove(ticket)
         if ticket.fut.done():
             return
-        logger.warning("切り替え待ちの要求に 503 を返します: model=%s 理由=%s", ticket.alias, detail)
-        ticket.fut.set_exception(HTTPException(
-            status_code=503, detail=detail, headers={"Retry-After": str(retry_after)}))
+        logger.warning("切り替え待ちの要求に %d を返します: model=%s 理由=%s", status, ticket.alias, detail)
+        headers = {"Retry-After": str(retry_after)} if status >= 500 else None
+        ticket.fut.set_exception(HTTPException(status_code=status, detail=detail, headers=headers))
 
     # ── 駆動 ─────────────────────────────────────────────
 
@@ -516,6 +520,11 @@ class SwapScheduler:
         for ticket in list(self._waiters):
             if snap.bypass(ticket.alias):
                 self._grant(ticket, count=False, needs_load=ticket.kind == "load")
+        # 重みのファイルが無いモデルは載せない（待っていた要求には理由つきの 409。載せ替えも先読みもしない）。
+        for ticket in list(self._waiters):
+            info = snap.models.get(ticket.alias)
+            if info is not None and info.weights_missing and not info.loaded:
+                self._fail(ticket, f"モデル {ticket.alias}: {weights.MISSING_MESSAGE}", status=409)
         if self._swapping is not None or not self._waiters:
             if not self._waiters:
                 self._next = None
@@ -663,7 +672,7 @@ class SwapScheduler:
     # ── 先読み ───────────────────────────────────────────
 
     def _maybe_prefetch(self, info: ModelInfo, settings: Settings) -> None:
-        if not settings.prefetch or self._prefetch_task is not None:
+        if not settings.prefetch or self._prefetch_task is not None or info.weights_missing:
             return
         now = self._clock()
         if now - self._prefetch_tried.get(info.alias, -1e18) <= WARM_WINDOW_SECONDS:
@@ -681,7 +690,10 @@ class SwapScheduler:
                 record["files"] = done
                 if done:
                     self._prefetched_at[info.alias] = self._clock()
-                logger.info("重みを先読みしました: %s（%.1f GiB・%d ファイル）", info.alias, size / 1024**3, done)
+                    logger.info("重みを先読みしました: %s（%.1f GiB・%d ファイル）", info.alias, size / 1024**3, done)
+                else:
+                    record["skipped"] = "重みを読めませんでした" if hasattr(os, "posix_fadvise") else "この機械では先読みできません"
+                    logger.info("先読みしません: %s: %s", info.alias, record["skipped"])
             else:
                 # 足りない・見つからないときは何もしない（次の機会は 15 分後）。
                 logger.info("先読みしません: %s: %s", info.alias, why)

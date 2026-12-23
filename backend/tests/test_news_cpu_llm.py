@@ -19,6 +19,7 @@ import textwrap
 import time
 from contextlib import asynccontextmanager
 
+import psutil
 import pytest
 from sqlalchemy import select
 
@@ -83,8 +84,8 @@ def alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     try:        # 終わって待たれていないゾンビは数えない
-        return "Z" not in open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0]
-    except OSError:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.Error:
         return False
 
 

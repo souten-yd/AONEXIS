@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
+from app.models_mgmt.gateway import default_llm_url
 from app.security.deps import authenticate_websocket, require_permission
 from app.workflows import catalog, engine, research_scale
 from app.security.offline import NOTICE as OFFLINE_NOTICE
@@ -28,36 +29,11 @@ from app.workflows import external_search as ext
 from app.workflows.nodes import node_web_search
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+# WebSocket は分ける。router には会話の添付の関所（knowledge/chat_space）が付き、Request を取る依存は WebSocket を開けなくする
+socket_router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 OFFLINE_SOURCES = ("rag", "local_code")   # オフライン調査中に Deep Research が使ってよい情報源
-
-
-def _keep_alive() -> str:
-    """モデル常駐時間。設定の default_keep_alive を使い、頻繁な再ロード（大型モデルは
-    数十秒のロードが都度発生）を防ぐ。Ollama 以外の OpenAI 互換サーバーは無視するだけ。"""
-    try:
-        from app.models_mgmt import ollama
-
-        return str(ollama.get_settings().get("default_keep_alive") or "30m")
-    except Exception:
-        return "30m"
-
-
-def _native_base(base_url: str) -> str | None:
-    """OpenAI 互換 URL(.../v1) から Ollama ネイティブ API のベースを導く。
-    think(思考オフ/レベル)は OpenAI 互換 API では効かず、ネイティブ /api でのみ効く。"""
-    b = base_url.rstrip("/")
-    if b.endswith("/v1"):
-        candidate = b[:-3].rstrip("/")
-        try:
-            from app.models_mgmt import ollama
-
-            if candidate == ollama.base_url().rstrip("/"):
-                return candidate
-        except Exception:
-            pass
-    return None
 
 
 def resolve_think(base_url: str, model: str, requested: object = None):
@@ -77,12 +53,13 @@ async def _llm(
     messages: list[dict], base_url: str, model: str, api_key: str,
     temperature: float = 0.4, *, max_tokens: int = 2048,
     disable_thinking: bool = False, response_format: dict | None = None,
-    context_window: int | None = None, timeout_seconds: int = 300,
+    context_window: int | None = None, timeout_seconds: int = 300, think_allowance: int = 0,
 ) -> str:
-    """OpenAI互換/Ollama共通の有限生成。
+    """OpenAI互換の有限生成。
 
     reasoning modelが回答を出さないままcontext上限まで走らないよう、全呼び出しに
     max tokenを設定する。構造化生成ではthinkingを止め、schemaを優先する。
+    think_allowance: disable_thinking でも思考を切れない相手にだけ、最短の思考を頼み、この分を max_tokens に足す（答えの枠を思考に使わせない）。
     """
     from app.models_mgmt.runtime_provider import (
         RuntimeChatRequest, RuntimeProviderError, provider_for_base_url, resolve_target,
@@ -91,14 +68,24 @@ async def _llm(
     # thinking もモデル個別設定なので、解決後のエンドポイント/aliasで引く。
     base_url, model = resolve_target(base_url, model)
     think_spec = resolve_think(base_url, model)
-    think = False if disable_thinking else think_spec.ollama_think
+    think = False if disable_thinking else think_spec.chat_thinking
+    extra_body, plain_max_tokens = None, max_tokens
+    if disable_thinking and think_allowance > 0:
+        from app.models_mgmt import thinking
+
+        forced = await asyncio.to_thread(thinking.forced, base_url, model)
+        if forced == "budget":
+            max_tokens = await asyncio.to_thread(thinking.room_with_thinking, model, max_tokens, think_allowance)
+        elif forced == "effort":
+            max_tokens += think_allowance      # この PC の llama.cpp。上限より大きくても断らない
+            extra_body = {"chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}
     request = RuntimeChatRequest(
         client="assistant",
         base_url=base_url, model=model, messages=messages, api_key=api_key,
         temperature=temperature, max_tokens=max_tokens,
         thinking=think, disable_thinking=disable_thinking,
         reasoning_effort=None if disable_thinking else think_spec.reasoning_effort,
-        response_format=response_format, keep_alive=_keep_alive(), context_window=context_window,
+        response_format=response_format, context_window=context_window, extra_body=extra_body, plain_max_tokens=plain_max_tokens,
         timeout_seconds=timeout_seconds, **confidential_request_kwargs(),
     )
     try:
@@ -122,7 +109,7 @@ class SearchBody(BaseModel):
     categories: str = "general,science,news"
     max_results: int = 8
     # deep 用 LLM
-    base_url: str = "http://127.0.0.1:11434/v1"
+    base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     api_key: str = ""
     depth: str = "deep"  # quick | standard | deep | exhaustive | custom
@@ -137,6 +124,7 @@ class SearchBody(BaseModel):
     # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
     plan_only: bool = False
     plan_override: dict | None = None
+    plan_fallback: str = ""     # 確認の前の計画が固定の検索語になった理由（plan_override と一緒に引き継ぐ）
     # 調べ方（Deep Research）: "" は指定なし（設定 dr_style・自動の判定は勧めるだけ）・survey=標準・compare=比べる（表）・dig=根っこまで掘る・broad=広く浅く・primary=一次資料を掘る
     style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
     # 報告の「前提」を直して調べ直すとき（ブレストが置いた前提の代わりに使う）
@@ -144,9 +132,10 @@ class SearchBody(BaseModel):
 
 
 async def _web_results(body: SearchBody, query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
+    """engines は調査の側が選ぶ（利用者の指定ではない）ので、default_engines で渡す。"""
     config = {
         "query": query, "engine": body.engine, "searxng_url": body.searxng_url,
-        "categories": categories or body.categories, "engines": engines, "max_results": limit,
+        "categories": categories or body.categories, "default_engines": engines, "max_results": limit,
     }
     out = await node_web_search(config, {})
     return out["results"]
@@ -177,11 +166,12 @@ async def _deep_search(body: SearchBody, progress=None, *, preserve_academic_onl
     """守るコレクション（規格・自分のアイデア）を情報源にするなら、ローカルの LLM だけ（実行前に断る）。
     さらに外部の情報源は渡さず、通信の直前でも止まるよう秘密のスコープの中で動かす（knowledge/protection.py）。"""
     from app.knowledge import protection
+    from app.knowledge import access_gate
 
-    if body.rag_collection and protection.is_protected_collection(body.rag_collection):
+    if body.rag_collection and access_gate.is_protected_collection(body.rag_collection):
         try:
-            protection.require_local_for([body.rag_collection], body.base_url, body.model)
-        except protection.ProtectedLocalOnly as exc:
+            access_gate.require_local_for([body.rag_collection], body.base_url, body.model)
+        except access_gate.ProtectedLocalOnly as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         with confidential_scope():
             return await _deep_search_impl(body, progress)
@@ -248,11 +238,17 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             {"context_profile": context_state},
         )
 
+    from app.models_mgmt import thinking
+
+    # 思考の分の枠は、窓の小さいモデルで根拠と合わせて窓を超えないよう、窓の 1/8 まで
+    think_allowance = min(thinking.FORCED_THINK_TOKENS, budget.window // 8) if budget is not None else thinking.FORCED_THINK_TOKENS
+
     def make_complete(model_name: str):
         async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
+            # 調査の呼び出しは、JSON だけでなく本文を書かせるときも思考を切る。思考が出力の枠を使い切ると本文が 0 字になり、章が消える（2026-12-23 実測）
             return await _llm(
                 messages, body.base_url, model_name, body.api_key, temperature=0.25,
-                max_tokens=max_tokens, disable_thinking=response_format is not None,
+                max_tokens=max_tokens, disable_thinking=True, think_allowance=think_allowance,
                 response_format=response_format, context_window=request_context,
                 timeout_seconds=settings.timeout_seconds,
             )
@@ -342,9 +338,10 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     role_stats: dict = {}
     if await asyncio.to_thread(research_keys.flag, "dr_roles"):
         from app.knowledge import protection as _protection
+        from app.knowledge import access_gate
         from app.security import offline as _offline
 
-        local_only = bool(body.rag_collection and _protection.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
+        local_only = bool(body.rag_collection and access_gate.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
         role_models, role_notes = await asyncio.to_thread(
             research_roles.usable_roles, await asyncio.to_thread(research_keys.roles), body.base_url, body.model, local_only=local_only)
         for role, name in role_models.items():
@@ -359,7 +356,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             body.query, complete=complete, web_search=web_search, academic_search=academic_search,
             specialized_search=specialized_search, page_fetch=selected_page_fetch, progress=progress,
             scale_mode=bool(await asyncio.to_thread(research_keys.flag, "dr_scale")) and not (body.max_rounds or body.max_search_calls),
-            roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, role_notes=role_notes,
+            roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, role_notes=role_notes,
             max_rounds=max_rounds, max_search_calls=max_search_calls,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
@@ -407,7 +404,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
 # ---- ワークフロー生成 ----
 
 
-GEN_SYSTEM = """あなたは Control Deck のワークフロー設計器です。ユーザーの目的から、
+GEN_SYSTEM = """あなたは AONEXIS のワークフロー設計器です。ユーザーの目的から、
 実行可能なワークフロー定義を **JSON のみ** で出力します。形式:
 {"name":"...", "nodes":[{"id":"n1","type":"...","name":"...","config":{...}}],
  "edges":[{"source":"n1","target":"n2","branch":null}]}
@@ -575,7 +572,7 @@ async def _run_build_job(job, req: dict, user_id: int) -> dict:
             job.set_progress(str(payload.get("phase", "")))
 
     goal = str(req.get("goal", "")).strip()
-    base_url = str(req.get("base_url") or "http://127.0.0.1:11434/v1")
+    base_url = str(req.get("base_url") or default_llm_url())
     model = str(req.get("model") or "llama3.2")
     api_key = str(req.get("api_key") or "")
     name = str(req.get("name") or "").strip()
@@ -698,7 +695,7 @@ async def _run_build_job(job, req: dict, user_id: int) -> dict:
     return {"status": status, "workflow_id": wf_id, "execution_id": exec_id, "name": name}
 
 
-@router.websocket("/build")
+@socket_router.websocket("/build")
 async def build_workflow_stream(websocket: WebSocket):
     """自然言語の目的からワークフローを自動構築する（サーバー側ジョブ + ストリーム）。
 

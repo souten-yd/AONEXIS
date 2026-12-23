@@ -159,7 +159,7 @@ def test_project_lab_api_is_read_only_authenticated_and_safe(admin_client, tmp_p
     assert "allow-same-origin" not in html_policy and "form-action 'none'" in html_policy
     assert html.headers["x-content-type-options"] == "nosniff"
     # sandbox iframeで落ちるstorage APIは、preview配信時だけ互換実装へ差し替える。
-    assert "Control Deck preview shim" in html.text
+    assert "AONEXIS preview shim" in html.text
     assert html.text.index("preview shim") < html.text.index("安全な成果物")
     # 外部CDNは既定で遮断し、明示指定のときだけ許可する（sandboxは維持）。
     assert detail.json()["artifacts"] is not None
@@ -528,7 +528,7 @@ def test_preview_token_serves_relative_assets_without_cookies(admin_client, monk
     with TestClient(app) as anonymous:
         html = anonymous.get(f"/api/v1/project-lab/preview/{token}/index.html")
         assert html.status_code == 200
-        assert "Control Deck preview shim" in html.text
+        assert "AONEXIS preview shim" in html.text
         asset = anonymous.get(f"/api/v1/project-lab/preview/{token}/lib.js")
         assert asset.status_code == 200
         assert asset.text == "window.ok = true;"

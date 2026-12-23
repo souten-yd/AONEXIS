@@ -33,7 +33,7 @@ SHUTDOWN_STEP_SECONDS = 8.0
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if os.geteuid() == 0:
-        raise RuntimeError("Control Deck を root で起動してはいけません（docs/security-model.md 参照）")
+        raise RuntimeError("AONEXIS を root で起動してはいけません（docs/security-model.md 参照）")
     cfg = get_config()
     if cfg.server.host not in ("127.0.0.1", "localhost", "::1"):
         logger.warning(
@@ -50,6 +50,13 @@ async def lifespan(app: FastAPI):
             logger.info("アカウントの名前に入っていたメールアドレスを外しました")
     except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
         logger.warning("アカウントの名前の掃除に失敗しました")
+
+    try:   # 守る資料の関所の規則の表の検査（知らない値・欠けた列は既定へ戻して警告。2026-12-20）
+        from app.knowledge import access_gate
+
+        access_gate.check_on_startup()
+    except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
+        logger.warning("守る資料の規則の表の検査に失敗しました")
 
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
@@ -89,7 +96,9 @@ async def lifespan(app: FastAPI):
     from app.maintenance.auto_update import auto_update_loop
     from app.features.auto_update import feature_auto_update_loop
     from app.speech.updates import speech_auto_update_loop
+    from app.platforms import host
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
+    from app.terminals.automation_clock import schedule_clock_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
     from app.news.service import news_loop
     from app.knowledge import atlas_queue, translate_queue
@@ -102,9 +111,9 @@ async def lifespan(app: FastAPI):
         start_stall_watcher,
         watchdog_loop,
     )
+    from app.workflows import chat_resume
     from app.workflows.engine import pause_recovery_loop, scheduler_loop, system_event_loop
     from app.workflows.business_events import delivery_loop as business_event_delivery_loop
-    from app.models_mgmt.ollama import idle_unload_loop as ollama_idle_unload_loop
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
     from app.models_mgmt import large_model_lifecycle
     from app.models_mgmt import nodes as inference_nodes
@@ -174,6 +183,10 @@ async def lifespan(app: FastAPI):
         # 再起動で中断された取得などの Job を、起動後に裏で続きから作り直す
         # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
         asyncio.create_task(jobs_service.resume_after_startup()),
+        # 再起動で中断した AI アシスタントの回を、利用者の設定（既定は入）に従って裏で再開する（workflows/chat_resume.py）
+        asyncio.create_task(chat_resume.resume_after_startup()),
+        # Job が無いのに generating のまま残った発言を 60 秒おきに探して締める（再開の記録があれば再開へ渡す）
+        asyncio.create_task(chat_resume.orphan_watch_loop()),
         # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
         asyncio.create_task(project_cast_recover()),
         asyncio.create_task(collector.run()),
@@ -208,7 +221,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
             asyncio.create_task(alert_loop()),
-            asyncio.create_task(ollama_idle_unload_loop()),
             asyncio.create_task(llama_idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.autostart()),
@@ -219,6 +231,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
             asyncio.create_task(project_run_watch_loop()),
+            # 端末の予約（.timer の無い OS だけ、本体が時刻を見る）。
+            *([asyncio.create_task(schedule_clock_loop())] if not host.unit_timers else []),
             # 使われていない OpenCode の会話サーバー（箱）を止める（前は次の会話を始めたときだけ止めていた）。
             asyncio.create_task(opencode_chat_idle_reap_loop()),
             # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
@@ -234,7 +248,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(searxng.idle_stop_loop()))
     start_stall_watcher()
     notify_ready()
-    logger.info("Control Deck 起動完了")
+    logger.info("AONEXIS 起動完了")
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を
     # 利用者の取り消しと区別し、再開できる Job の記録を残す。
@@ -277,7 +291,7 @@ async def lifespan(app: FastAPI):
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
 
-app = FastAPI(title="Ubuntu Control Deck", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None)
 # 携帯から使うので、圧縮の有無がそのまま待ち時間になる。逐次流すものは素通しする。
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 # 診断: 要求ごとの所要時間（遅い API を記録する）
@@ -418,7 +432,7 @@ from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
 from app.knowledge.search_router import router as search_router  # noqa: E402
 from app.settings_keys import router as settings_keys_router  # noqa: E402
 from app.memory.router import router as memory_router  # noqa: E402
-from app.workflows.chat_router import router as chat_router  # noqa: E402
+from app.workflows.chat_router import router as chat_router, socket_router as chat_socket_router  # noqa: E402
 from app.workflows.samplebook import router as samplebook_router  # noqa: E402
 from app.workflows.hooks_router import router as hooks_router  # noqa: E402
 from app.workflows.chat_persist import router as chat_persist_router  # noqa: E402
@@ -429,6 +443,7 @@ from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
 from app.models_mgmt.router import router as models_router  # noqa: E402
 from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
+from app.model_share.api import router as model_share_router  # noqa: E402
 from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
@@ -484,14 +499,19 @@ app.include_router(gitrepos_router, prefix=API)
 # OpenAI互換ゲートウェイ。OpenCode等の直結クライアントにもKV受け入れ制御を効かせる。
 # 認証はセッションCookieではなく専用APIキー（OpenAI互換クライアントはCookieを持てない）。
 app.include_router(llm_gateway_router, prefix=API)
-app.include_router(knowledge_router, prefix=API)
-app.include_router(patents_router, prefix=API)
+from app.knowledge.chat_space import guard as _chat_space_guard  # noqa: E402
+
+# 会話の添付の置き場は、会話の持ち主だけ。名前か参照を要求に書ける router の全部に付ける
+_CHAT_SPACE = [Depends(_chat_space_guard)]
+app.include_router(knowledge_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(patents_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(web_collector_router, prefix=API)
-app.include_router(knowledge_v2_router, prefix=API)
-app.include_router(search_router, prefix=API)
+app.include_router(knowledge_v2_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(search_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(settings_keys_router, prefix=API)
 app.include_router(memory_router, prefix=API)
-app.include_router(chat_router, prefix=API)
+app.include_router(chat_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(chat_socket_router, prefix=API)
 app.include_router(chat_persist_router, prefix=API)
 app.include_router(chat_asr_router, prefix=API)
 app.include_router(speech_router, prefix=API)
@@ -500,6 +520,7 @@ app.include_router(hooks_router, prefix=API)
 app.include_router(jobs_router, prefix=API)
 app.include_router(models_router, prefix=API)
 app.include_router(inference_nodes_router, prefix=API)
+app.include_router(model_share_router, prefix=API)
 app.include_router(runpod_router, prefix=API)
 app.include_router(features_router, prefix=API)
 from app.diagnostics.router import router as diagnostics_router  # noqa: E402
@@ -540,6 +561,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
     if getattr(resolved[0], "renewed", False):
         set_session_cookie(response, token)
     from app.features.registry import list_features
+    from app.platforms import host as platform_host
     from app.plugins.registry import enabled_navigation
     from app.remote_desktop import toggle as remote_toggle
 
@@ -554,6 +576,7 @@ def meta(request: Request, response: Response, db: Session = Depends(get_db)):
         "metric_refresh_seconds": ui.metric_refresh_seconds,
         "enabled_features": enabled_features,
         "plugin_navigation": enabled_navigation(),
+        "os": platform_host.name,
     }
 
 

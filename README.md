@@ -1,272 +1,168 @@
 <div align="center">
 
-# 🎛️ Ubuntu Control Deck
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-dark.svg"><img src="docs/readme/logo-light.svg" alt="AONEXIS" width="440"></picture></h1>
 
-**Run your Ubuntu box, your local LLMs, and your research desk from one browser tab — including the one in your pocket.**
+**The computer at home, all of it, from the phone in your hand.**
 
-![Ubuntu 24.04+](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
-![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-![local-first](https://img.shields.io/badge/local--first-yes-blueviolet)
-![no Docker required](https://img.shields.io/badge/Docker-not%20required-lightgrey)
+English · [日本語](README.ja.md)
 
-<img src="docs/readme/nexarch-team.png" alt="Nexarch: a team leader splitting work across AI agents, with a kanban of tasks" width="860">
-
-<sub>Screenshots are from the test suite with made-up data. The UI itself is in Japanese.</sub>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
+  <img src="docs/readme/hero-light.webp" alt="An AI team at work on a star-map app, seen on a phone and on a wide screen: one question waiting for an answer, one finished job ready to merge" width="940">
+</picture>
 
 </div>
 
-## ✨ In 30 seconds
-
-Control Deck is a self-hosted web app for an Ubuntu machine. It started as "see CPU and restart a service from my phone"
-and grew into a **local-first AI workbench**: it launches apps, keeps terminals alive, runs workflows, manages local LLM
-runtimes behind one gateway, and turns your books, papers, standards and patents into a searchable, citable knowledge base —
-without sending the protected ones anywhere.
-
-- 📱 **Phone-first UI** — a PWA with a drawer menu, touch trackpad, and an iPhone-friendly terminal.
-- 🏠 **Local-first** — no accounts, no cloud needed. Cloud and external GPUs are opt-in and fenced.
-- 🧩 **One screen per job** — monitoring, apps, terminals, workflows, models, knowledge, patents, news, AI coding agents.
+AONEXIS is a server you run on your own Linux PC or Apple silicon Mac. Open it in a browser and the machine is there: its terminals,
+apps, files and local models, the books you own, and a team of AI agents that writes code while you sleep.
 
 ```bash
-git clone https://github.com/souten-yd/ControlDeck.git && cd ControlDeck
+git clone https://github.com/souten-yd/AONEXIS.git
+cd AONEXIS
+
+# Linux (Ubuntu 24.04+)
 ./deck.sh
+
+# Mac (Apple silicon)
+deploy/macos/install.sh
 ```
 
-`deck.sh` installs what's missing, builds the frontend, creates your admin user, and starts the server at
-`http://127.0.0.1:8765`. Run it again after pulling new code and it reloads the running service.
+Then open `http://127.0.0.1:8765`. It listens only on that machine until you decide otherwise.
 
-## 🗺️ The big picture
+<sub>The interface is in Japanese. Every screenshot here is the real interface filled with made-up data: the projects, books, telescopes and inventions do not exist.</sub>
 
-```mermaid
-flowchart LR
-    Phone["📱 Phone / laptop browser"] -->|"Tailscale / WireGuard"| CD["🎛️ Control Deck<br/>FastAPI + React"]
-    CD --> Sys["🖥️ Your Ubuntu box<br/>apps · terminals · files · desktop"]
-    CD --> GW["🚪 LLM gateway<br/>/api/v1/llm/v1"]
-    GW --> L["🧠 Local runtimes<br/>llama.cpp · Strata · Maya · Radiance"]
-    GW -. "public jobs only" .-> RP["☁️ RunPod<br/>daily spend cap"]
-    CD --> K["📚 Knowledge<br/>books · standards · patents · papers"]
-    CD <-->|"peer link"| N["📰 Noesis"]
-    CD --> AD["🎨 Add-ons<br/>MediaForge · SonicForge"]
-```
+## 11 p.m., lights off, one more idea
 
-## 🎢 What you get
+You are in bed. You type one sentence into your phone: *add a meteor shower calendar to the star map*. You put the phone down.
 
-### The machine room
+On the machine downstairs, a team leader reads the code, writes a plan and hands out the pieces. One agent builds the data, another the
+screen, each in its own git worktree so they can't trip over each other. Claude Code, Codex and OpenCode can sit on the same team, and
+OpenCode can run on a model on your own GPU.
 
-| | |
-|---|---|
-| 📊 **Watch everything** | CPU, RAM, GPU, VRAM, temperature, disk, network — live over WebSocket, AMD GPUs via `amd-smi`. Thresholds ping Discord, Slack, or any webhook. |
-| 📦 **Apps that outlive your session** | Python/shell scripts, binaries, systemd services, or URLs. Start, stop, tail logs, health-check — all as systemd user units, so closing the browser (or SSH) kills nothing. |
-| ⌨️ **A terminal that never forgets** | tmux-backed sessions survive reloads, network drops, and backend restarts. On iPhone: helper key bar, copy/paste sheets, and a scroll-history rail. |
-| 🖥️ **Desktop in a tab** | Headless RDP through guacd + xrdp. On touch devices it becomes a trackpad: tap to click, hold to drag, two fingers for right-click and scroll. |
-| 🗂️ **Files** | Browse and edit inside the roots you allow — and nowhere else. |
+Nobody gets to say "done" and be believed. AONEXIS runs the check commands itself, and work that fails goes back to whoever wrote it. If the
+leader needs a decision, the question waits on your screen with buttons to press. If one agent hits its usage limit, another can pick up the plan.
 
-<img src="docs/readme/machine-room.png" alt="Settings: server mode frees RAM by stopping the desktop, with live RAM and VRAM numbers" width="860">
+In the morning there is a finished job with its test results and changed files. Your branch hasn't moved. It moves when you press **取り込む** (merge).
 
-### Automation you can trust
+<sub>You bring your own accounts for the cloud agents. Teams have done real work on Linux; on a Mac, only stand-in agents have been tested so far.</sub>
 
-🔀 A React Flow canvas with **61 node types** — app control, branching, loops, HTTP, scraping, browser automation, LLM, RAG,
-Deep Research, OCR, databases, SSH, Git, human approval, and more. Pre-flight checks run before anything executes; draft runs
-stay separate from your published version; single nodes can be replayed; every node has timing and token traces; and regression
-tests re-run after each change. App Studio exports a workflow to a `.pyz` or standalone binary (the target only needs `python3`),
-and Project Lab runs only the build/test profiles you declared yourself.
+## The train goes into a tunnel
 
-### Local LLMs, properly managed
+You started a long build from the platform. At 9 of 88, the signal dies.
 
-🤖 Everything — chat, workflows, coding agents, Add-ons — talks to **one gateway** (`/api/v1/llm/v1`). It resolves the model,
-starts it on demand, and queues requests when the KV pool is full, so three tabs generating at once don't take each other down.
+<p align="center"><img src="docs/readme/terminal.webp" alt="A terminal on a phone: the connection drops at 9 of 88, and when it returns the job is at 50 of 88" width="270"></p>
 
-| Runtime | Notes |
-|---|---|
-| llama.cpp / Ollama / any OpenAI-compatible endpoint | One systemd unit per GGUF with its own context, KV cache, GPU offload, sampling |
-| Strata | Opt-in engine for large mixture-of-experts GGUFs on a single GPU, installed in user space |
-| Maya | Opt-in add-on for very large models (a ~96 GB GGUF); weights are never downloaded at install |
-| Radiance / Sly-Radiance | Opt-in, run as rootless podman containers on AMD GPUs; weights are yours to supply |
+When it comes back, so does your terminal, with the job at 50 of 88. It never stopped, because it was never running in your browser. It lives in
+tmux on the machine at home, and it will still be there after you close the tab, switch from phone to laptop, or restart AONEXIS itself.
 
-☁️ **RunPod, hands-off (opt-in).** Paste an API key once and Control Deck can pick the cheapest GPU that fits, start a Pod or
-Serverless endpoint for a job, and tear it down afterwards. A **daily spend limit**, a Pod cap, and a "stop everything" button
-are enforced server-side. It is used only for public-weight inference on jobs whose data class allows it.
+We cut the connection for real to record this. Only the job is a demo script.
 
-<img src="docs/readme/runpod.png" alt="External GPU (RunPod): today's spend against the daily cap, what the autopilot did and why, and an emergency stop" width="860">
+The keys a phone lacks (Esc, Tab, Ctrl, arrows) sit in a row under the screen.
 
-### Knowledge, patents, and research
+Chat works the same way. The answer is written on the server, so you can ask something slow, lock the phone, and read it later.
 
-📚 **Knowledge** is one unified store for text, web pages, papers, **books, standards, and patents**.
+## Ask the book you bought
 
-```mermaid
-flowchart LR
-    U["⬆️ Upload from your device<br/>or register a file"] --> I["🚪 Single intake"]
-    I --> S{"📋 Policy sheet<br/>what may AI do with this?"}
-    S --> R["📖 PDF reading ladder<br/>text → tables → vision re-read"]
-    R --> X["🔎 Index<br/>keyword · semantic · reranker"]
-    X --> Q["💬 Search · chat · Deep Research<br/>with citations"]
-    R --> T["🈯 Full-text translation queue<br/>original kept, pausable"]
-    S -. "protected: local only" .-> R
-```
+<img src="docs/readme/book.webp" alt="Left: an answer from a local model with three citations and a lock on the conversation. Right: the quoted passage behind citation D1" width="620">
 
-- **Every source passes one policy sheet.** It decides, per document, whether it is protected, whether AI may read it, whether a
-  *local* model or VLM may, whether anything may go to the cloud, and whether it may sync to Noesis. Later stages only read the verdict.
-- **Careful PDF reading.** Reading starts cheap and escalates by stage; unreadable tables can be re-read by a vision model
-  (only for documents whose policy allows it).
-- **Translate whole books and standards** in a server-side queue — original text kept, pause/resume/stop/re-translate,
-  and it steps aside while you are chatting with a local model.
-- **Upload from the device you are holding** — the file picker sends files straight to the server.
+Drop in a PDF or EPUB you paid for and ask it a question. A model on your own machine reads it and answers with numbered citations. Tap one and
+you get the passage it came from.
 
-📑 **Patents** — case workspaces with searchable claims and full-text search over your patent literature.
-🔬 **Deep Research** plans, asks sub-questions, searches in rounds, re-checks coverage, and writes a cited report from the web,
-PDFs, academic databases, GitHub, your own collections, and more. Claims are checked against their evidence, and **numbers with
-no supporting source are dropped** rather than shipped.
+The moment a protected book is read, the conversation locks itself: 🔒 local models only, from then on. Cloud models can't open the book. If
+a passage from it turns up in a request bound for the cloud anyway, the gateway recognises the text and refuses to send it.
 
-### Agents that write the code
+It also knows when to keep its hands off. ISO, IEC, JIS, ASTM and IEEE sell their standards under terms that forbid feeding them to an AI, so
+AONEXIS won't, not even to a local one. You can still read them yourself.
 
-| | |
-|---|---|
-| 🧭 **AI Commander** | Claude, Codex, OpenCode and Gemini CLIs on one screen — as many consoles as you like, separate accounts, usage-limit detection with automatic resume. Consoles are plain tmux sessions. |
-| 🤝 **Nexarch (AI team)** | A team of agents with assigned roles. The code, not the agent, decides pass/fail by running the checks itself. |
-| 💻 **OpenCode v2** | Optional coding agent wired to the gateway, also available as a `code.agent` workflow node. |
-| 📦 **Dev sandboxes** | `./deck.sh sandbox` gives agents a lightweight box to work in, with no credentials passed in. Everything they produce is reviewed before merge. |
+A book in the wrong language can be translated cover to cover, overnight, by the same local model. The original stays.
 
-### Add-ons and friends
+## Give it the mornings. Keep the last word.
 
-🎨 **MediaForge** (image/3D) and 🎵 **SonicForge** (music/sound) are separate repositories, installed as Add-ons that use the same
-gateway and GPU arbitration. 📰 **News** collects and reads feeds. 🔗 **Noesis** is a companion news/knowledge hub; Control Deck can
-search it alongside your local knowledge and keep a peer link with it — protected documents are never asked of it.
+<img src="docs/readme/workflow.webp" alt="A workflow: every morning at 7, search papers, summarise the new ones with a local model, wait for a person to approve, then send and save" width="900">
 
-### Keeping it healthy
+Every day at seven: search for new papers, have a local model boil each down to three lines, and stop. The step with the raised hand is
+you. Nothing goes out until you approve it.
 
-🔄 **Self-update** from signed GitHub Releases. 🚦 **Gate** — `./deck.sh dev-check` runs the checks a change has to pass before
-it counts as done. 🩺 **Diagnostics** screen. 🧭 **Route map / Feature map** — generated maps of what talks to what
-([ROUTE-MAP](docs/ROUTE-MAP.md), [FEATURE-MAP](docs/FEATURE-MAP.md)).
+You draw this by connecting boxes, and there are 61 kinds: schedules, web pages, databases, SSH, Git, OCR, models, and more. A dry run walks
+the whole thing without touching anything. Workflows that can travel can be exported as a single file that runs without AONEXIS.
 
-## 🔒 Privacy & safety
+## A table that admits what it doesn't know
 
-- **Local first.** Models run on your machine; nothing leaves unless a route is explicitly allowed and checked.
-- **Protected material stays home.** Purchased books, licensed standards, and unpublished patents are never sent to cloud LLMs;
-  the policy sheet decides per document and every later stage obeys it.
-- **RunPod is for fenced jobs only** — public-weight inference on data classes that allow it, home-initiated, with a daily cap.
-- **Never runs as root.** Privileged actions go through a narrow helper. No `shell=True`; paths are resolved and checked against allowed roots.
-- **Locked down by default.** Role-based access, TOTP two-factor, CSRF and origin checks, secrets encrypted at rest and kept out of logs.
-- **Audited.** Destructive and important actions are written to an audit log; AI-written code is reviewed before it is merged.
+<img src="docs/readme/research.webp" alt="A research result comparing three telescopes. One weight is tapped, showing the quoted sentence and its source; cells without evidence say unknown" width="900">
 
-Details: [security model](docs/security-model.md), [standards license policy](docs/standards-license-policy.md).
-Do not expose Control Deck to the open internet — use Tailscale or WireGuard.
+Ask for a comparison and Deep Research goes and reads. Every value must come with a sentence from the source, and code checks that the
+sentence is really there. Tap a value to see it. When it isn't there, the cell says **不明** (unknown) instead of something plausible.
 
-## 📋 Requirements
+In written reports, numbers that turn out to have no support are taken out and listed at the end, so you can see what was dropped.
 
-- Ubuntu 24.04+ (needs a systemd user session — 22.04 ships Python and Node too old)
-- Python 3.11+ and Node.js 18+ — `deck.sh` offers to apt-install them if they're missing
+## And the rest of the drawer
 
-## Everyday commands
+<img src="docs/readme/pocket.webp" alt="Three phone screens: the machine's health, a news channel, and patent cases with their deadlines" width="860">
 
-```bash
-./deck.sh service            # register as a systemd user service (starts on boot)
-./deck.sh status             # is it running?
-./deck.sh stop               # stop it
-./deck.sh admin <name>       # add an administrator
-./deck.sh passwd <name>      # change a password
-./deck.sh reset-totp <name>  # recover from a 2FA lockout
-./deck.sh backup             # back up DB, config, and units
-./deck.sh restore <file>     # restore from a backup
-./deck.sh enable-desktop     # turn on headless remote desktop for this machine
-./deck.sh searxng            # install SearXNG for Deep Research
-./deck.sh test               # run the backend test suite
-```
+**Home** tells you in one glance whether the machine is fine: GPU, temperature, which model is answering and how fast. **News** is a channel you
+program with your own topics, with a digest every morning. **Patent** keeps your inventions, their claims and the deadlines coming at you, and only
+local models may help with them.
 
-Run `./deck.sh` again after changing code and it reloads the running service.
+Your scripts and services become **Apps** you can start and stop from the sofa. The desktop itself opens in a tab, and your phone becomes its trackpad
+(Linux). Behind all of it is one OpenAI-compatible address, `/api/v1/llm/v1`, so your own programs can use the same local models: they start when
+asked, and line up when memory runs short.
 
-## Configuration
+[Everything it does, with the fine print →](docs/features-overview.md)
 
-Everything lives in `config/config.yaml` (see `config/config.example.yaml`).
+## Linux or Mac?
 
-| Key | What it does |
-|---|---|
-| `server.host` / `server.port` | Where to listen. Defaults to `127.0.0.1:8765` |
-| `files.allowed_roots` | The only paths file operations can touch |
-| `data_dir` | Where the database, logs, and models live |
-| `codedev_dir` | Project folder for OpenCode and Project Lab. Defaults to `CodeDEV` next to `data_dir` |
-| `git_apps_dir` | Where GitHub-managed repositories are cloned |
+Both run the same screens. Linux came first and still does more.
 
-**Reaching it from your phone:** change `server.host`, then connect over Tailscale or WireGuard.
-Don't expose this to the open internet.
+| | Linux | Mac |
+|---|---|---|
+| Local models | llama.cpp on Vulkan or ROCm, plus engines for very large models on AMD GPUs | llama.cpp on Metal |
+| Keeps running through | systemd | launchd, with an optional menu bar app |
+| Remote desktop in the browser | Yes | Not yet |
+| Fan control and GPU tuning | Yes, on supported hardware | No, macOS handles it |
+| Agents' sandbox | podman | Apple's `sandbox-exec`, with thinner walls |
 
-**Postgres instead of SQLite:** `./deck.sh database postgresql`. It verifies the connection first, backs up your
-current SQLite database, and stores credentials in `config/database.env` (mode 0600) — never in a unit file, YAML, or log.
+Mac support starts with release ControlDeck_v0.453. The commands above give you the newer `main`.
+[Every difference, route by route →](docs/ROUTE-MAP-MACOS.md)
 
-## Optional: coding agents
+## Setting it up
 
-OpenCode is off until you ask for it. When you do, it wires itself up — gateway endpoint, API key, and all.
+**Linux.** `./deck.sh` installs what's missing, builds the interface, asks you to create an administrator and starts. `./deck.sh service` keeps it
+running after a reboot. You need Ubuntu 24.04 or newer.
 
-```bash
-./deck.sh feature install opencode
-./deck.sh feature enable opencode
-```
+**Mac.** `install.sh` needs no administrator rights and no Homebrew. Everything goes into `~/ControlDeck`, and it starts when you log in. It ends by
+printing the command that creates your administrator. Add `brew install tmux` if you want terminals that outlive a restart.
 
-It shows up as its own screen and as a `code.agent` workflow node. The default model is `auto`, meaning requests
-go to whichever model is already loaded instead of spinning up a second one. `implement` and `fix` rewrite files,
-so commit first. Turn it off with `feature disable`, remove it with `feature uninstall`.
+**Your phone.** Set `server.host` in the config, then connect over Tailscale or WireGuard. Add the page to your Home Screen and it opens like an app.
+Notifications and passkeys need HTTPS.
 
-You can also register standalone web apps as GUI plugins — see the [Plugin SDK](docs/plugin-sdk.md).
+**Updates** come from the settings screen, by hand or while the machine is idle. AONEXIS backs up first and goes back to the old version if the new
+one doesn't start.
 
-## Optional: motherboard fan and temperature sensors
+[Commands, configuration, PostgreSQL and optional tools →](docs/setup-and-operations.md) · [CPU fan reads N/A? →](docs/motherboard-sensors.md)
 
-The CPU fan, the case fans and the board's temperature sensors live on a Super-I/O chip, and Linux does not read
-them unless a driver for that chip is loaded. Without one the dashboard shows the PSU and GPU fans only, and the
-CPU fan reads N/A — the figure is genuinely unavailable rather than zero.
+## Before you trust it with your machine
 
-Find out which chip you have, then load its driver:
+Whoever gets into AONEXIS gets your computer. So it never runs as root, stays on `127.0.0.1` until you change that, supports passkeys and two-factor
+login, encrypts stored secrets, limits file access to folders you name, and writes important actions to an audit log. Please don't put it on the open internet.
+[Security model →](docs/security-model.md)
 
-```bash
-sudo sensors-detect --auto      # identifies the chip and names the module
-sudo modprobe nct6775           # Nuvoton NCT67xx — most AMD/Intel desktop boards
-sensors                         # a new nct67xx section means it worked
-```
+Some things are built but not yet proven, and you should know which:
 
-Make it survive a reboot with `echo nct6775 | sudo tee /etc/modules-load.d/nct6775.conf`.
+- Renting a GPU from **RunPod** has only ever been tested against a mock.
+- Sending model requests to a **second computer** at home hasn't been tried on real hardware.
+- **Push notifications** follow Apple's documentation, but arrival on a real iPhone hasn't been confirmed.
 
-**If `sensors` shows nothing new,** the module loaded but did not attach: ACPI has claimed the chip's I/O ports and
-the driver steps aside rather than fight it. `lsmod` will show the module with a use count of 0 and no new entry
-appears under `/sys/class/hwmon`. Getting past that needs a kernel parameter and a reboot:
+The [implementation log](docs/implementation-status.md) records what was tested, how, and what broke. It is long, blunt, and in Japanese.
 
-```bash
-# add acpi_enforce_resources=lax to GRUB_CMDLINE_LINUX_DEFAULT
-sudo nano /etc/default/grub && sudo update-grub && sudo reboot
-```
+## Look inside
 
-That tells the kernel to let the driver touch registers ACPI also claims. It is the standard remedy and normally
-harmless, but the two really can contend for the same chip, so it is your call rather than something Control Deck
-does for you. Observed on an ASRock X870 Taichi Creator: the module loads, does not attach, and needs this.
+FastAPI and React, with a [map of every feature](docs/FEATURE-MAP.md) and [every route data can take](docs/ROUTE-MAP.md), both generated from the code.
+Start with the [architecture](docs/architecture.md), the [requirements](docs/requirements.md) or the [roadmap](docs/ROADMAP.md).
+To add your own screen, see the [Plugin SDK](docs/plugin-sdk.md). The docs are mostly in Japanese.
 
-**Naming.** Control Deck reports a fan as the CPU fan only when something names it one — `fanN_label` from the
-driver, or a label from `/etc/sensors.d` that `sensors -j` picks up. It will not take a fan by number: `fan1` being
-the CPU fan is a convention, and following it reports a case fan or a pump as the CPU's.
+<div align="center">
+<br>
+<img src="docs/readme/star.svg" alt="" width="56">
 
-## 🛣️ Roadmap (planned, not shipped)
-
-Tracked in [docs/ROADMAP.md](docs/ROADMAP.md). Planned: a distributed bulletin board and a shared registry of lessons and skills
-over Noesis, and a knowledge-map / idea-canvas layer on top of Knowledge. None of this is available yet.
-
-## Layout
-
-| Directory | Contents |
-|---|---|
-| `backend/` | FastAPI backend (auth, apps, monitoring, files, terminals, workflows, remote, GitHub, LLM) |
-| `frontend/` | React + TypeScript + Vite frontend (PWA) |
-| `scripts/` | Helper scripts (compatibility wrappers for `deck.sh`) |
-| `deploy/` | systemd units and reverse proxy examples |
-| `docs/` | Requirements, design notes, and implementation status |
-
-## Docs
-
-Written in Japanese. [Implementation status](docs/implementation-status.md) is the most current record of what works.
-
-- [Requirements](docs/requirements.md) · [Architecture](docs/architecture.md) · [Implementation plan](docs/implementation-plan.md)
-- [Security model](docs/security-model.md) · [UI/UX guidelines](docs/ui-ux-guidelines.md) · [Mobile layout](docs/mobile-layout.md)
-- [Route map](docs/ROUTE-MAP.md) · [Feature map](docs/FEATURE-MAP.md) · [Roadmap](docs/ROADMAP.md) (the maps are generated; most docs are in Japanese)
-- Workflows: [node catalog](docs/design-workflow-node-catalog.md) · [dry-run & metadata](docs/design-workflow-dry-run-metadata.md) · [integrated IDE](docs/design-workflow-integrated-ide.md)
-- [Published apps & Project Lab](docs/design-workflow-runner-project-lab.md) · [App Studio](docs/design-application-builder.md) · [OpenCode feature](docs/design-opencode-feature.md)
-
-## License
-
-[Apache License 2.0](LICENSE) — Copyright 2026 souten-yd.
+<sub>This star turns while the AI is thinking.<br>AONEXIS was once called Ubuntu Control Deck. <a href="LICENSE">Apache License 2.0</a>, © 2026 souten-yd.</sub>
+</div>

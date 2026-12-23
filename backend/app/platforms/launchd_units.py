@@ -1,0 +1,268 @@
+"""systemd のユニットの指示書を、そのまま macOS の常駐（launchd）として動かす。
+
+機能の側（アプリ・llama.cpp）は Linux と同じ指示書を書き、同じ語で操作する。ここは読み替えだけをする。
+扱うのは ControlDeck が書いた .service（利用者の常駐）と、決めた時刻に 1 回だけ動く予約（timer）。機械全体の常駐は扱わない。
+
+- 指示書・plist・状態は ControlDeck のデータの中に置く。~/Library/LaunchAgents に置くのは、自動起動を入にしたものの plist だけ（切にすると消える）。
+- 名前には置き場所の印を入れる。同じ Mac で 2 つの写しや試験が動いても、互いの常駐に触れない。
+- 続けて落ちたら諦める決まり（StartLimit*）は launchd に無いので、起動の直前に sh が回数を見る。諦めると failed の印を残して正常終了し、
+  「異常終了のときだけ起動し直す」設定の launchd はそこで止まる。sh は最後に exec で本体へ替わるので、pid は本体のもの。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import plistlib
+import re
+import shlex
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+_NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
+_LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験だけ（本物の常駐に触れない）
+
+# $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 起動前の処理  $5… 本体
+_GUARD = r"""
+state="$1" window="$2" burst="$3" before="$4"; shift 4
+now=$(/bin/date +%s)
+if [ "$burst" -gt 0 ]; then
+  recent=$( { [ -f "$state/starts" ] && /usr/bin/awk -v t="$((now - window))" '$1 > t' "$state/starts"; } || true)
+  count=$(printf '%s' "$recent" | /usr/bin/grep -c . || true)
+  if [ "$count" -ge "$burst" ]; then : > "$state/failed"; echo "続けて起動に失敗したため、起動し直すのをやめました" >&2; exit 0; fi
+  { [ -z "$recent" ] || printf '%s\n' "$recent"; echo "$now"; } > "$state/starts"
+fi
+if [ -n "$before" ]; then /bin/sh -c "$before" || exit 1; fi
+exec "$@"
+"""
+
+
+def launchctl(*args: str, timeout: float = 10) -> tuple[int, str]:
+    try:
+        done = subprocess.run([_LAUNCHCTL, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, str(exc)
+    return done.returncode, (done.stdout or done.stderr).strip()
+
+
+def _value(text: str) -> str:
+    """systemd の %% と $$ を元に戻す。ほかの % の置き換えは使っていないので、あれば断る。"""
+    plain = text.replace("%%", "\0")
+    if "%" in plain:
+        raise ValueError("この指示書の % の置き換えには未対応です")
+    return plain.replace("\0", "%").replace("$$", "$")
+
+
+def _argv(text: str) -> list[str]:
+    return [_value(item) for item in shlex.split(text)]
+
+
+def parse(content: str) -> dict:
+    """指示書から、launchd に要るものだけを取り出す。"""
+    out: dict = {"before": [], "argv": [], "env": {}, "cwd": None, "restart": "no", "stop": 20, "burst": 5, "interval": 10, "stdout": None, "stderr": None}
+    for raw in content.splitlines():
+        key, sep, value = raw.strip().partition("=")
+        if not sep or key.startswith(("#", ";", "[")):
+            continue
+        if key == "ExecStart":
+            out["argv"] = _argv(value)
+        elif key == "ExecStartPre":
+            out["before"].append(_argv(value))
+        elif key == "Environment":
+            for item in _argv(value):
+                name, _, setting = item.partition("=")
+                out["env"][name] = setting
+        elif key == "WorkingDirectory":
+            out["cwd"] = _value(value.replace('\\"', '"').replace("\\\\", "\\"))
+        elif key == "Restart":
+            out["restart"] = value
+        elif key in ("TimeoutStopSec", "StartLimitBurst", "StartLimitIntervalSec"):
+            out[{"TimeoutStopSec": "stop", "StartLimitBurst": "burst", "StartLimitIntervalSec": "interval"}[key]] = int(value)
+        elif key in ("StandardOutput", "StandardError") and value.startswith("append:"):
+            out["stdout" if key == "StandardOutput" else "stderr"] = value.removeprefix("append:")
+    if not out["argv"]:
+        raise ValueError("起動するものが書かれていません")
+    return out
+
+
+def plist(label: str, unit: dict, state: Path) -> dict:
+    on_failure = unit["restart"] == "on-failure"
+    before = " && ".join(shlex.join(item) for item in unit["before"])
+    guard = [str(state), str(unit["interval"]), str(unit["burst"] if on_failure else 0), before]
+    data: dict = {
+        "Label": label, "RunAtLoad": True, "ProcessType": "Interactive", "ExitTimeOut": unit["stop"],
+        "ProgramArguments": ["/bin/sh", "-c", _GUARD, label, *guard, *unit["argv"]],
+        "EnvironmentVariables": unit["env"],
+        # always / on-success は launchd の形に合わせる。no は起動し直さない
+        "KeepAlive": {"on-failure": {"SuccessfulExit": False}, "always": True, "on-success": {"SuccessfulExit": True}}.get(unit["restart"], False),
+    }
+    for key, value in (("WorkingDirectory", unit["cwd"]), ("StandardOutPath", unit["stdout"]), ("StandardErrorPath", unit["stderr"])):
+        if value:
+            data[key] = value
+    return data
+
+
+class Units:
+    def __init__(self, directory: Path, agents: Path):
+        self.directory, self.agents = directory, agents
+        self.domain = f"gui/{os.getuid()}"
+        self.mark = hashlib.sha256(str(directory).encode()).hexdigest()[:8]
+
+    def label(self, name: str) -> str:
+        return f"com.controldeck.unit.{self.mark}.{name.removesuffix('.service')}"
+
+    def _agent(self, name: str) -> Path:
+        return self.agents / f"{self.label(name)}.plist"
+
+    def _state(self, name: str) -> Path:
+        return self.directory / "state" / name.removesuffix(".service")
+
+    def _print(self, name: str) -> str | None:
+        code, out = launchctl("print", f"{self.domain}/{self.label(name)}")
+        return out if code == 0 else None
+
+    def _write(self, name: str) -> Path:
+        state = self._state(name)
+        state.mkdir(parents=True, exist_ok=True)
+        unit = parse((self.directory / name).read_text(encoding="utf-8"))
+        path = state / "launchd.plist"
+        path.write_bytes(plistlib.dumps(plist(self.label(name), unit, state)))
+        path.chmod(0o600)               # 環境変数に鍵が入ることがある
+        return path
+
+    def start(self, name: str) -> tuple[bool, str]:
+        out = self._print(name)
+        if out is not None and re.search(r"^\tpid = \d+", out, re.MULTILINE):
+            return True, ""
+        if out is not None:             # 登録は残っているが動いていない。新しい中身で登録し直す
+            ok, reason = self.stop(name)
+            if not ok:
+                return ok, reason
+        source = self._write(name)
+        code, out = launchctl("bootstrap", self.domain, str(source))
+        return code == 0, "" if code == 0 else f"起動できません: {out}"
+
+    def stop(self, name: str) -> tuple[bool, str]:
+        if self._print(name) is None:
+            return True, ""
+        limit = 25
+        try:
+            limit += parse((self.directory / name).read_text(encoding="utf-8"))["stop"]
+        except (OSError, ValueError):
+            pass
+        launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
+        until = time.monotonic() + limit
+        while self._print(name) is not None:        # 消える前に登録し直すと断られる
+            if time.monotonic() > until:
+                return False, "止まりませんでした"
+            time.sleep(0.2)
+        return True, ""
+
+    def enable(self, name: str, enabled: bool) -> tuple[bool, str]:
+        agent = self._agent(name)
+        if not enabled:
+            agent.unlink(missing_ok=True)
+            return True, ""
+        self.agents.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self._write(name), agent)
+        return True, ""
+
+    def refresh(self) -> None:
+        """指示書が変わった・消えたあとの後始末（daemon-reload）。動いているものには触れない。"""
+        for state in (self.directory / "state").glob("*"):
+            name = f"{state.name}.service"
+            if not (self.directory / name).is_file():
+                if self._print(name) is None:
+                    self._agent(name).unlink(missing_ok=True)
+                    shutil.rmtree(state, ignore_errors=True)
+            elif self._agent(name).is_file():
+                self.enable(name, True)
+
+    def forget_failure(self, name: str) -> None:
+        for item in ("starts", "failed"):
+            (self._state(name) / item).unlink(missing_ok=True)
+
+    def timer(self, name: str, argv: list[str], cwd: str, at: datetime) -> tuple[bool, str]:
+        """決めた時刻に 1 回動く予約。ログインし直しても残るよう、自動起動の置き場にも置く（年は指定できないので、動いた側が消す）。"""
+        self.timer_cancel(name)
+        local = at.astimezone()
+        env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR", "CONTROL_DECK_CONFIG") if key in os.environ}
+        self.agents.mkdir(parents=True, exist_ok=True)
+        agent = self._agent(name)
+        agent.write_bytes(plistlib.dumps({
+            "Label": self.label(name), "ProgramArguments": argv, "WorkingDirectory": cwd, "EnvironmentVariables": env,
+            "StartCalendarInterval": {"Month": local.month, "Day": local.day, "Hour": local.hour, "Minute": local.minute}}))
+        agent.chmod(0o600)
+        code, out = launchctl("bootstrap", self.domain, str(agent))
+        if code != 0:
+            agent.unlink(missing_ok=True)
+        return code == 0, "" if code == 0 else f"予約できません: {out}"
+
+    def timer_cancel(self, name: str) -> None:
+        self._agent(name).unlink(missing_ok=True)
+        if self._print(name) is not None:
+            launchctl("bootout", f"{self.domain}/{self.label(name)}")       # 動いている予約から呼ぶと、ここで自分も終わる
+
+    def show(self, name: str) -> dict[str, str]:
+        out = self._print(name)
+        known = (self.directory / name).is_file()
+        values = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0", "ExecMainStatus": "0", "NRestarts": "0",
+                  "LoadState": "loaded" if known or out is not None else "not-found",
+                  "UnitFileState": "enabled" if self._agent(name).is_file() else "disabled"}
+        if (self._state(name) / "failed").is_file():
+            values.update(ActiveState="failed", SubState="failed")
+        if out is None:
+            return values
+        found = {key: re.search(rf"^\t{key} = (.+)$", out, re.MULTILINE) for key in ("pid", "runs", "state", "last exit code")}
+        text = {key: match.group(1).strip() if match else "" for key, match in found.items()}
+        values["NRestarts"] = str(max(0, int(text["runs"]) - 1)) if text["runs"].isdigit() else "0"
+        ended = re.match(r"\d+", text["last exit code"])
+        values["ExecMainStatus"] = ended.group(0) if ended else "0"
+        if text["pid"].isdigit():
+            values.update(ActiveState="active", SubState="running", MainPID=text["pid"])
+        elif values["ActiveState"] != "failed" and text["state"] in ("spawn scheduled", "waiting"):
+            values.update(ActiveState="activating", SubState="auto-restart" if values["NRestarts"] != "0" or values["ExecMainStatus"] != "0" else "start")
+        elif values["ExecMainStatus"] != "0":
+            values.update(ActiveState="failed", SubState="failed")
+        return values
+
+    def command(self, *args: str) -> tuple[int, str, str]:
+        """systemctl と同じ引数を受ける。(終了コード, 標準出力, 標準エラー)。"""
+        verb, rest = args[0], [item for item in args[1:] if not item.startswith("-")]
+        if verb == "is-system-running":
+            return 0, "running\n", ""
+        if verb == "daemon-reload":
+            self.refresh()
+            return 0, "", ""
+        name = rest[-1] if rest else ""
+        if verb == "show" and not _NAME.fullmatch(name):
+            return 0, "LoadState=not-found\nActiveState=inactive\n", ""
+        if not _NAME.fullmatch(name):
+            return 1, "", "macOS では AONEXIS が作った常駐（.service）だけを操作できます"
+        if verb == "show":
+            wanted = next((item.partition("=")[2].split(",") for item in args if item.startswith("--property=")), None)
+            return 0, "".join(f"{key}={value}\n" for key, value in self.show(name).items() if wanted is None or key in wanted), ""
+        if verb == "is-active":
+            state = self.show(name)["ActiveState"]
+            return (0 if state == "active" else 3), f"{state}\n", ""
+        if verb == "reset-failed":
+            self.forget_failure(name)
+            return 0, "", ""
+        if verb == "kill":
+            code, out = launchctl("kill", "SIGKILL", f"{self.domain}/{self.label(name)}")
+            return (0, "", "") if code == 0 else (1, "", out)
+        if verb in ("start", "restart", "enable") and not (self.directory / name).is_file():
+            return 5, "", f"{name} がありません"
+        if verb in ("enable", "disable"):
+            ok, reason = self.enable(name, verb == "enable")
+            if ok and "--now" in args:
+                ok, reason = self.start(name) if verb == "enable" else self.stop(name)
+        elif verb in ("start", "stop", "restart"):
+            ok, reason = (True, "") if verb == "start" else self.stop(name)
+            if ok and verb != "stop":
+                ok, reason = self.start(name)
+        else:
+            return 1, "", f"macOS では {verb} に未対応です"
+        return (0 if ok else 1), "", reason

@@ -1,6 +1,6 @@
 """systemd ユーザーユニットの生成と制御。
 
-- ユニットは ~/.config/systemd/user/cdapp-{id}.service に生成する
+- ユニットは ~/.config/systemd/user/cdapp-{id}.service に生成する（macOS では ControlDeck のデータの中。launchd へ読み替えて動かす）
 - すべての subprocess は配列引数（shell=False）
 - ユニットファイルへ埋め込む値はフィールドごとに検証・エスケープする
 """
@@ -11,6 +11,8 @@ import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+
+from app.platforms import host
 
 UNIT_PREFIX = "cdapp-"
 UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9@_.\-]+\.service$")
@@ -26,7 +28,7 @@ def user_unit_dir() -> Path:
     # CONTROL_DECK_USER_UNIT_DIR は試験の隔離用（本番では設定しない）。2026-11-29: 試験が本番の ~/.config/systemd/user へ
     # cdapp-1.service などを書き、消えた一時ディレクトリを指したまま残って「異常終了 209/STDOUT」を出していた。
     override = os.environ.get("CONTROL_DECK_USER_UNIT_DIR", "").strip()
-    d = Path(override) if override else Path.home() / ".config" / "systemd" / "user"
+    d = Path(override) if override else host.unit_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -116,19 +118,12 @@ def build_unit_content(
     return "\n".join(lines)
 
 
-def _systemctl(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    return _systemctl_scope(True, *args, check=check)
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    return host.service(*args)
 
 
-def _systemctl_scope(user_scope: bool, *args: str, check: bool = False) -> subprocess.CompletedProcess:
-    prefix = ["systemctl", "--user"] if user_scope else ["systemctl"]
-    return subprocess.run(
-        [*prefix, *args],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=check,
-    )
+def _systemctl_scope(user_scope: bool, *args: str) -> subprocess.CompletedProcess:
+    return host.service(*args, user=user_scope)
 
 
 def write_unit(unit_name: str, content: str) -> Path:
@@ -142,7 +137,7 @@ def write_unit(unit_name: str, content: str) -> Path:
 
 def remove_unit(unit_name: str) -> None:
     if not unit_name.startswith(UNIT_PREFIX):
-        raise ValueError(f"Control Deck 管理外のユニットは削除できません: {unit_name}")
+        raise ValueError(f"AONEXIS 管理外のユニットは削除できません: {unit_name}")
     _systemctl("disable", unit_name)
     path = user_unit_dir() / unit_name
     if path.exists():

@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
+from tests.machine import linux_only
 
 
 def test_log_api_download_and_websocket_redact_secrets(admin_client):
@@ -149,6 +151,7 @@ def test_journal_source_uses_registered_unit_and_cannot_be_deleted(admin_client,
         return ["password=***", "fixture ready"]
 
     monkeypatch.setattr("app.logs.service.journal_lines", journal)
+    monkeypatch.setattr("app.logs.router.host", LinuxPlatform())
     try:
         sources = admin_client.get(f"/api/v1/apps/{app_id}/log-sources").json()
         assert any(item == {"id": "journal", "label": "systemd journal", "kind": "journal", "deletable": False} for item in sources)
@@ -167,6 +170,7 @@ def test_journal_source_uses_registered_unit_and_cannot_be_deleted(admin_client,
             db.close()
 
 
+@linux_only("journalctl を読む")
 def test_journal_reader_uses_fixed_argv_and_redacts(monkeypatch):
     from types import SimpleNamespace
 

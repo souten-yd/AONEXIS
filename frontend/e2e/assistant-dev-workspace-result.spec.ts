@@ -27,7 +27,7 @@ async function mock(page: Page) {
   await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
-    name: NAME, source: "controldeck", source_label: "ControlDeck 本体", origin: "", branch: `sandbox/${NAME}`,
+    name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: state.dirty, unpushed: 1, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
   await page.route(new RegExp(`/api/v1/opencode/workspaces/${NAME}/changes$`), (route) => route.fulfill({ json: {
     base: "abc1234567", head: "def7654321", file_count: 3, added: 32, removed: 5, dirty: state.dirty,
@@ -36,7 +36,7 @@ async function mock(page: Page) {
     files: [{ path: "backend/app/x.py", added: 22, removed: 5, binary: false, untracked: false },
       { path: "docs/very/long/path/that/should/truncate/instead/of/overflowing/the/card/note.md", added: 10, removed: 0, binary: false, untracked: false },
       { path: "frontend/src/new.ts", added: 0, removed: 0, binary: false, untracked: true }],
-    commits: [{ sha: "def7654321", author: "ControlDeck Sandbox", at: 1, subject: "x を直す" }], commit_count: 1,
+    commits: [{ sha: "def7654321", author: "AONEXIS Sandbox", at: 1, subject: "x を直す" }], commit_count: 1,
     suggested_title: "ログイン画面の文言を直す",
     check: state.check ? { ...state.check, at: 1, head: "def7654321", items: state.check.passed
       ? [{ status: "ok", name: "テスト", message: "3 件" }]

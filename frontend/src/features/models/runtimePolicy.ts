@@ -18,10 +18,11 @@ export function compactionThreshold(window: number, c: CompactionPolicy): number
 }
 export const DEFAULT_COMPACTION: CompactionPolicy = { enabled: true, mode: "auto", percent: 80, max_tokens: 262144 };
 
-/** ControlDeckが常駐管理するローカルLLMランタイム。Ollamaは外部プロセス扱い。 */
-export type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance";
+/** AONEXISが常駐管理するローカルLLMランタイム。 */
+export type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance" | "splash";
 export const RUNTIME_LABEL: Record<string, string> = {
-  "llama.cpp": "llama.cpp", strata: "Strata", "maya-s": "Maya", radiance: "Radiance", "sly-radiance": "Sly-Radiance", ollama: "Ollama",
+  "llama.cpp": "llama.cpp", strata: "Strata", "maya-s": "Maya", radiance: "Radiance", "sly-radiance": "Sly-Radiance",
+  splash: "Splash",
 };
 export interface AddonGpuPolicy {
   mode: "auto" | "swap" | "llm_first";
@@ -37,8 +38,8 @@ export const RELOAD_SECONDS: Record<string, string> = {
   "llama.cpp": "約10秒（会話の KV も戻る）", radiance: "約15秒＋読み直し", "sly-radiance": "約4〜6分（初回は約10分）", strata: "約50〜120秒＋読み直し", "maya-s": "約60秒以上＋読み直し",
 };
 export interface RuntimePolicy {
-  selected_runtime: "ollama" | LocalRuntime;
-  selected_backend: "rocm" | "vulkan" | "";
+  selected_runtime: LocalRuntime;
+  selected_backend: "rocm" | "vulkan" | "metal" | "";
   coexistence: "exclusive" | "coexist";
   idle_unload_enabled: boolean;
   idle_unload_minutes: number;
@@ -46,7 +47,7 @@ export interface RuntimePolicy {
   vram_margin_gib: number;
   gateway_only: boolean;
   drain_timeout_sec: number;
-  preferred_models?: Partial<Record<"ollama" | LocalRuntime, string>>;
+  preferred_models?: Partial<Record<LocalRuntime, string>>;
   assistant_name: string;
   chat: { timeout_seconds: number };
   deep_research: {
@@ -72,7 +73,7 @@ export interface RuntimeEnvironment {
   platform: string;
   gpu: string;
   runtimes: Array<{
-    id: string; runtime: "ollama" | LocalRuntime; backend: string; label: string;
+    id: string; runtime: LocalRuntime; backend: string; label: string;
     available: boolean; installed: boolean; selected: boolean; running?: boolean;
     /** ホスト環境との不一致など、選ぶ前に伝えるべき注意。空なら問題なし。 */
     warning?: string;
@@ -83,7 +84,7 @@ export interface RuntimeEnvironment {
     coexist?: boolean;
   }>;
   policy: RuntimePolicy;
-  startup_models?: Array<{ runtime: "ollama" | LocalRuntime; alias: string; name: string; ready: boolean }>;
+  startup_models?: Array<{ runtime: LocalRuntime; alias: string; name: string; ready: boolean }>;
   /** チャットモデルごとの 1 リクエストの窓（会話の自動圧縮のプレビュー用） */
   compaction_windows?: Array<{ alias: string; runtime: string; name: string; window: number }>;
   context_budgets?: Array<{

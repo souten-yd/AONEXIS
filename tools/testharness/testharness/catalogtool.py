@@ -170,7 +170,7 @@ def orphans(root: Path, files: list[TestFile], ids: dict[str, set[str]]) -> list
         for target in f.targets:
             kind, value = split_target(target)
             if kind == "file":
-                if not any(Path(p).exists() for p in glob.glob(str(root / value), recursive=True)) and not (root / value).exists():
+                if not any(Path(p).exists() for p in glob.glob(str(root / value), recursive=True)) and not os.path.exists(root / value):     # 説明の文が続いて長すぎる名前でも落ちない
                     out.append((f.path, target, "ファイルが無い"))
             elif kind in ids and value not in ids[kind]:
                 out.append((f.path, target, f"{kind} の一覧に無い（消えた・改名した）"))

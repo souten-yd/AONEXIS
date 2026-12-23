@@ -134,7 +134,7 @@ def _lifecycle_fields(body: type[BaseModel], *, on_demand: bool) -> list[dict]:
                                  note="空いた GPU をほかのモデルに明け渡さない"))
     if "auto_start" in body.model_fields:
         fields.append(_api_field(body, "auto_start", "自動起動", "bool", default=False,
-                                 note="ControlDeck の起動時に立ち上げる"))
+                                 note="AONEXIS の起動時に立ち上げる"))
     return fields
 
 

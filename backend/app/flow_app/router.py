@@ -140,7 +140,7 @@ def flow_app_preview(
 
 
 @router.post("/{workflow_id}/exports", status_code=201)
-def create_flow_app_export(
+async def create_flow_app_export(
     workflow_id: int, body: FlowAppExportBody, request: Request,
     user: User = Depends(require_permission("application_builder.edit")), db: Session = Depends(get_db),
 ):
@@ -181,8 +181,8 @@ def create_flow_app_export(
 
     target = directory / f"{packager.slugify(name)}-{stamp}.pyz"
     try:
-        meta = packager.build_flow_app(
-            name=name, description=(body.description or row.description or "").strip(),
+        meta = await asyncio.to_thread(
+            packager.build_flow_app, name=name, description=(body.description or row.description or "").strip(),
             definition=definition, workflow_id=row.id, output_path=target,
         )
     except packager.FlowAppError as exc:

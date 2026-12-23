@@ -17,7 +17,7 @@
 | Strata | 登録の `parallel`（1〜8。`strata_gateway.py`） | 伸びない（並列にしても合計が増えない） |
 | Maya-S | 常に 1 を返す | 並列では起動しない |
 
-- 画面の状況表示（`models_mgmt/router.py` のエンドポイント一覧）は `slots` / `busy` / `accepting` を持つ。llama.cpp は `/slots` の実測、他は ControlDeck が中継した本数（`live_stats`）。**今動いている空きスロットも取れる**。
+- 画面の状況表示（`models_mgmt/router.py` のエンドポイント一覧）は `slots` / `busy` / `accepting` を持つ。llama.cpp は `/slots` の実測、他は AONEXIS が中継した本数（`live_stats`）。**今動いている空きスロットも取れる**。
 - 注意: `swap_scheduler.py` は「同じモデルを並列に実行するのは Radiance だけ」と見なし、llama.cpp も 1 本とする。第 1 段は実測（llama.cpp も伸びる）に合わせて llama.cpp も数える。両者の差は第 2 段で揃えるか決める（5.3）。
 
 ### 1.2 どこで LLM を何本同時に呼んでいるか
@@ -33,7 +33,7 @@
 | 仕組み | 要点 | ここへ活かすこと |
 |---|---|---|
 | Claude Code の subagents | 主の会話が子へ作業を委譲し、子は別の文脈で動いて要約だけ返す。子ごとにモデルを選べる | 会話の LLM が親、調査・要約は子。子の結果は要約で返し、親の文脈を汚さない |
-| OpenCode の subagents | 主のエージェントと `mode: subagent` の子。設定でモデル・道具を分ける。ControlDeck は既に使っている | 第 2 段で役割ごとのモデルを「並列数」から割り当てる |
+| OpenCode の subagents | 主のエージェントと `mode: subagent` の子。設定でモデル・道具を分ける。AONEXIS は既に使っている | 第 2 段で役割ごとのモデルを「並列数」から割り当てる |
 | Aider の architect / editor | 推論に強い大きなモデルが方針を書き、安いモデルが編集を実行する 2 段 | 計画（大）→ 実装（Radiance の並列）の根拠 |
 | vLLM の並列 | 連続バッチ（continuous batching）。`max-num-seqs` 本までは 1 本あたりの速度が落ちにくく合計が伸びる | Radiance の並列が伸びる理由。スロット数＝`max-num-seqs`。上限を超えると待ち行列になる |
 

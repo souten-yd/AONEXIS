@@ -298,7 +298,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
 
 def to_markdown(data: dict) -> str:
     v = data["version"]
-    out = [f"# ControlDeck 診断レポート（{_fmt(data['generated_at'])}、直近 {data['hours']:.0f} 時間）", "",
+    out = [f"# AONEXIS 診断レポート（{_fmt(data['generated_at'])}、直近 {data['hours']:.0f} 時間）", "",
            f"- 版: {v.get('describe')}（{v.get('branch')} {v.get('commit')}）、Python {v.get('python')}、kernel {v.get('kernel')}", ""]
     st = data["selftest"]
     out += [f"## 自己診断: {st['overall']}", ""]
@@ -308,7 +308,7 @@ def to_markdown(data: dict) -> str:
     causes = Counter(r["cause"] for r in j["restarts"])
     out += [f"- 内訳: " + "、".join(f"{k} {n}" for k, n in causes.most_common())] if causes else ["- なし"]
     out += [f"- {_fmt(r['ts'])} {r['cause']}：{' / '.join(r.get('details', [])[-2:])}"
-            for r in j["restarts"] if r["cause"] not in ("更新", "手動・通常の再起動")][-10:] + [""]
+            for r in j["restarts"] if r["cause"] not in ("更新", "手動・通常の再起動", journal.NO_CAUSE)][-10:] + [""]
     out += ["## OOM で強制終了されたプロセス", ""]
     out += [f"- {_fmt(o['ts'])} {o['process']}（{o['unit']}）anon {o['anon_rss_gb']} GiB / shmem {o['shmem_rss_gb']} GiB"
             for o in j["oom_kills"]] or ["- なし"]

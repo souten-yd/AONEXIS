@@ -8,7 +8,9 @@
 失敗は**ストリームの開始前だけ**次の候補へ回す。クライアントへ送り始めた後に切れたら再送せず、「中断」を返して終える。
 busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒を待たずに即座にそのノードを外す。
 
-この機械（local）は候補の 1 つ。先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
+この機械（local）は候補の 1 つ。ただしモデルが「この PC では動かさない」（node_only）なら候補に入れない。ノードが全部使えない・
+枠が埋まったまま待ち切れないときは 503 + Retry-After（あとで再試行）を返し、この機械へは落とさない・自動で載せない。
+先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
 （この機械の「呼ばれたらロードする」動きは変えない）。守る資料の仕事で手元の候補が全部落ちていたら、クラウドへ逃がさず失敗させる。
 """
 from __future__ import annotations
@@ -27,12 +29,14 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.models_mgmt import nodes
+from app.models_mgmt import node_cache, node_only, nodes
 
 logger = logging.getLogger("control_deck.models.node_router")
 _audit_log = logging.getLogger("control_deck.audit")
 
 INTENT_HEADER = "x-llm-intent"
+NODE_ONLY_WAIT_S = 120.0                 # node_only のモデルで、ノードの枠が空くまで待つ上限（超えたら 503 + Retry-After）
+NODE_ONLY_POLL_S = 0.25
 LOCAL_SWITCH_COST_MS = 30000.0           # この機械で未ロードのモデルを起こす費用の見積り（既存の「呼ばれたらロード」）
 DEFAULT_SWITCH_COST_MS = 30000.0
 _ABORT_RE = re.compile(rb'"(?:code|type)"\s*:\s*"(node_busy|node_aborted)"')
@@ -54,6 +58,8 @@ class Candidate:
     switching: bool
     switch_cost_ms: float
     hand: bool
+    model: str = ""          # 用途の割り当てが決めたモデル（そのノードでの名前）。空なら依頼のモデルのまま
+    wait: bool = False       # 枠が埋まっていたら空くまで待つ（用途が「その機械だけ」のとき）
 
 
 def intent_of(request: Request) -> str:
@@ -181,16 +187,132 @@ def _local_role_candidate(model: str, role: str) -> Candidate | None:
     return Candidate(nodes.LOCAL_ID, None, loaded, slots, 0.0, False, 0.0 if loaded else LOCAL_SWITCH_COST_MS, True)
 
 
+def _placed_candidate(item: dict, model: str, confidential: bool, data_class: str) -> tuple[Candidate | None, str, int, dict]:
+    """用途の割り当ての候補 1 つ。(候補, 使えない・飛ばす理由, その HTTP の状態, 判断に使った台帳の値)。
+    外部の機械は守る資料・鍵の会話・オフラインでは使わない。条件（machine_ledger.CONDITIONS）は台帳の値で判定し、値が古ければ通さない。"""
+    from app.models_mgmt import machine_ledger
+
+    node = nodes.get(item["node"])
+    if node is None or not node.get("enabled", True):
+        return None, "割り当てた機械が登録されていません", 503, {}
+    name = node.get("name") or node["id"]
+    ledger = machine_ledger.entry(node["id"]) or {}
+    seen = {"status": ledger.get("status"), "busy_reason": ledger.get("busy_reason"), "slots": f"{ledger.get('slots_busy')}/{ledger.get('slots_total')}",
+            "age_s": ledger.get("age_s")}
+    target = item["model"] or model
+    if not target or target == "auto":
+        target = next(iter(node.get("models") or []), "")
+    if not target or target not in (node.get("models") or []):
+        return None, f"機械 {name} にモデル {target or '（未指定）'} がありません", 503, seen
+    if confidential and not nodes.is_hand(node):
+        return None, f"機械 {name} は外部の機械です。守る資料・鍵の会話は手元（この PC と自分の機械）だけで動かします", 403, seen
+    if not nodes.is_available(node):
+        why = f"ゲーム・配信中（{ledger.get('busy_reason')}）" if ledger.get("game") else "使えません（応答なし・眠っている・外れています）"
+        return None, f"機械 {name} が{why}", 503, seen
+    for condition in item.get("when") or []:
+        ok, reason = machine_ledger.check(condition, ledger)
+        if not ok:
+            return None, f"機械 {name} は条件「{machine_ledger.CONDITIONS.get(condition, (condition,))[0]}」に合わない（{reason}）", 503, seen
+    if not nodes.is_hand(node):
+        from app.models_mgmt import runpod, runpod_auto
+        from app.security.offline import ensure_external_allowed
+
+        if runpod.requires_class(node) and not runpod_auto.is_public(data_class):
+            return None, f"機械 {name} は外部の GPU です。資料の区分が分からない要求は回しません", 403, seen
+        try:
+            ensure_external_allowed("外部のノードへの LLM 送信")
+        except Exception:  # noqa: BLE001
+            return None, f"機械 {name} は外部の機械で、いまは外への送信が止められています", 503, seen
+    cand = _remote_candidate(node, target)
+    cand.model = target
+    return cand, "", 200, seen
+
+
+def placed_target(usage: str, model: str) -> list[tuple[str, str]]:
+    """用途の割り当ての候補の (ノード id, そのノードでのモデル名)。割り当てが無ければ空。"""
+    from app.models_mgmt import usage_placement
+
+    placement = usage_placement.resolve(usage) if usage else None
+    return [(c["node"], c["model"] or model) for c in (placement or {}).get("chain", [])]
+
+
+def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, placement: dict, usage: str = "") -> list[Candidate] | None:
+    """用途の割り当て（usage_placement）で候補の順番を決める。chain を上から見て、条件に合い使える候補を順に並べ、最後の手段（last）を足す:
+    auto = 今の動き（通常の振り分け）、local = この PC、wait = 候補が全部だめなら待つ・503 + Retry-After（この PC へ落とさない）、refuse = 待たず断る。
+    各候補を使った・飛ばした理由と、判断に使った台帳の値は振り分けの記録（decisions）へ残す。"""
+    chain, last = placement["chain"], placement["last"]
+    if not chain and last == "local":
+        if node_only.is_on(model):
+            raise HTTPException(status_code=409, detail=f"モデル {model} は「この PC では動かさない」設定なので、用途の割り当て「この PC」では使えません")
+        if model and model != "auto" and _local_candidate(model) is None and nodes.has_remote_alias(model):
+            return plan_sync(model, intent, confidential, data_class)      # この PC に無く手元のノードだけが持つモデル（PR #1198）。回せる先はそこだけ
+        return None
+    cands: list[Candidate] = []
+    log: list[dict] = []
+    denied = ""
+    for item in chain:
+        cand, reason, status, seen = _placed_candidate(item, model, confidential, data_class)
+        log.append({"node": item["node"], "model": item["model"], "picked": cand is not None, "reason": reason, "ledger": seen})
+        if cand is not None:
+            cand.wait = last == "wait"
+            if not any(c.id == cand.id and c.model == cand.model for c in cands):
+                cands.append(cand)
+        elif status == 403:
+            denied = reason
+    rest: list[Candidate] = []
+    failure: HTTPException | None = None
+    if last == "auto":
+        try:
+            plain = plan_sync(model, intent, confidential, data_class)
+        except HTTPException as exc:
+            plain, failure = [], exc
+        if plain is None:
+            local = _local_candidate(model) if model and model != "auto" else None
+            plain = [local or Candidate(nodes.LOCAL_ID, None, False, 1, 0.0, False, LOCAL_SWITCH_COST_MS, True)]
+        rest = [c for c in plain if not any(c.id == p.id and not c.model for p in cands)]
+    elif last == "local":
+        if node_only.is_on(model):
+            raise HTTPException(status_code=409, detail=f"モデル {model} は「この PC では動かさない」設定なので、最後の手段「この PC」へは回せません")
+        rest = [_local_candidate(model) or Candidate(nodes.LOCAL_ID, None, False, 1, 0.0, False, LOCAL_SWITCH_COST_MS, True)]
+    ordered = cands + rest
+    _record(model=model, usage=usage, last=last, placement=log, chosen_plan=[c.id for c in ordered], confidential=confidential)
+    if not ordered:
+        if denied and confidential:
+            _audit_log.warning("audit action=gateway.usage_placement_denied model=%s result=denied", model[:120])
+            raise HTTPException(status_code=403, detail=f"{denied}（用途の割り当て）")
+        if failure is not None:
+            raise failure
+        reasons = " / ".join(e["reason"] for e in log if e["reason"]) or "候補がありません"
+        tail = "。この PC へは回しません（用途の割り当て）。あとで再試行してください" if last == "wait" else "（用途の割り当て: 断る）"
+        raise HTTPException(status_code=503, detail=f"{reasons}{tail}", headers={"Retry-After": "30"} if last == "wait" else None)
+    return ordered
+
+
 def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "", *,
-              role: str = "llm", expect_dim: int = 0) -> list[Candidate] | None:
+              role: str = "llm", expect_dim: int = 0, usage: str = "") -> list[Candidate] | None:
     """振り分けの候補（順に試す）。None = ノードが関わらない（従来どおりこの機械へ）。守る資料で使える手元が無ければ HTTPException。
     data_class は要求が名乗る資料の区分。Pod のノードとお任せで作った endpoint は、送ってよい区分（public・open・dev）を名乗る要求にだけ振る
     （区分が分からない要求は RunPod へ回さない）。"""
+    role_placement: dict | None = None
+    if usage:
+        from app.models_mgmt import usage_placement
+
+        placement = usage_placement.resolve(usage)
+        if placement["chain"] or placement["last"] != "auto":
+            if role == "llm":
+                return _plan_placed(model, intent, confidential, data_class, placement, usage)
+            role_placement = placement
     if role == "llm" and (not model or model == "auto"):
         return None
     serving = nodes.nodes_serving(model) if role == "llm" else nodes.nodes_serving_role(model, role)
-    local = _local_role_candidate(model, role)
+    only_nodes = role == "llm" and node_only.is_on(model)      # 「この PC では動かさない」: この機械の候補を作らない
+    local = None if only_nodes else _local_role_candidate(model, role)
     if not serving:
+        if only_nodes:
+            raise HTTPException(status_code=503, detail=f"モデル {model} は別の機械でだけ使う設定ですが、持っているノードがありません",
+                                headers={"Retry-After": "30"})
+        if role_placement and role_placement["chain"] and role_placement["last"] in ("wait", "refuse"):
+            _apply_role_placement([], role_placement, model)       # その機械だけ: 持つ機械が無ければ 503
         return None
     if role == "embedding" and expect_dim:
         # 次元の違うノードへは振らない（索引のベクトルが壊れる）。申告が無い（0）ものは返ってきた長さで確かめる
@@ -243,9 +365,81 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
             _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
             raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
                                 headers={"Retry-After": "30"})
+        suffix = "。この PC へは回しません（別の機械だけで使う設定）。あとで再試行してください" if only_nodes else ""
         raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードが使えません"
-                                                     f"（{excluded_unhealthy} 台が外れています）", headers={"Retry-After": "30"})
-    return order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
+                                                     f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
+    ordered = order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
+    return _apply_role_placement(ordered, role_placement, model) if role_placement else ordered
+
+
+def _apply_role_placement(ordered: list[Candidate], placement: dict, model: str) -> list[Candidate]:
+    """埋め込み・並べ直し・音声: 用途の割り当てで順番だけを変える（モデルは読み替えない。別のモデルのベクトルは索引を壊すため）。
+    chain の順に機械を先頭へ。last が local なら この PC だけ（無ければそのまま）、wait・refuse なら chain の機械だけ（無ければ 503）。"""
+    chain_ids = [c["node"] for c in placement["chain"]]
+    last = placement["last"]
+    if not chain_ids and last == "local":
+        return [c for c in ordered if c.node is None] or ordered
+    first = [c for i in chain_ids for c in ordered if c.id == i]
+    if last in ("wait", "refuse") and chain_ids:
+        if not first:
+            raise HTTPException(status_code=503, detail=f"{model} を持つ指定の機械が使えません（用途の割り当て: この PC へは回しません）",
+                                headers={"Retry-After": "30"} if last == "wait" else None)
+        return first
+    if last == "local":
+        return first + [c for c in ordered if c.node is None]
+    return first + [c for c in ordered if c.id not in chain_ids]
+
+
+async def plan_with_wake(model: str, intent: str, confidential: bool, data_class: str = "", usage: str = "") -> list[Candidate] | None:
+    """plan_sync に、asleep（応答なし・起こせる）ノードだけが持つモデルを Wake-on-LAN で起こして待ってから振り直す処理を足したもの
+    （ゲートウェイと Add-on 用 AI が同じ入口を使う）。他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、起こすのは最後の手段。"""
+    try:
+        return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
+    except HTTPException as exc:
+        placed = placed_target(usage, model)
+        if exc.status_code == 503 and placed:
+            # 用途の割り当てが指す機械が寝ているなら起こす（割り当てた機械だけ。他の機械は起こさない）
+            asleep: list[dict] = []
+            for node_id, wake_model in placed:
+                asleep += [n for n in await asyncio.to_thread(nodes.asleep_nodes, wake_model) if n["id"] == node_id]
+            if not asleep or not await wake_asleep(placed[0][1], asleep, confidential=confidential):
+                raise
+            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
+        if exc.status_code == 503 and node_only.is_on(model) and not await asyncio.to_thread(nodes.nodes_serving, model):
+            # 別の機械でだけ使う設定のモデルを、どのノードも持っていない: 取ってよいノードがあれば共有から取らせて「取得中」と知らせる
+            fetching = await node_cache.ensure(model)
+            if fetching is not None:
+                raise HTTPException(status_code=503, detail=fetching["message"],
+                                    headers={"Retry-After": "30", "X-Model-Fetch": fetching["state"], "X-Model-Fetch-Node": fetching["node"]}) from exc
+        asleep = await asyncio.to_thread(nodes.asleep_nodes, model)
+        if not asleep or not await wake_asleep(model, asleep, confidential=confidential):
+            raise
+        return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
+
+
+async def _wait_for_slot(node: dict, model: str) -> None:
+    """node_only のモデルだけ: ノードの枠（並列数）が埋まっているあいだ待つ。断って再試行させるより、空き次第すぐ流す方が速い
+    （枠を超えて送るとノード側の待ちになり、時間切れ・中断の原因になる）。待っているあいだにノードが外れたら _Retry、上限を超えたら 503。
+    最後の確認から _relay の inflight 加算までの間に await は無いので、同時の要求が同じ枠を取り合うことはない。"""
+    deadline = time.monotonic() + NODE_ONLY_WAIT_S
+    while nodes.slots_busy(node) >= nodes.slots_total(node):
+        if not nodes.is_available(node):
+            raise _Retry
+        if time.monotonic() >= deadline:
+            raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードの枠が埋まっています。あとで再試行してください",
+                                headers={"Retry-After": "10"})
+        await asyncio.sleep(NODE_ONLY_POLL_S)
+
+
+def _announce_abort(cand: Candidate, model: str) -> None:
+    """振り分けた仕事が中断・失敗した知らせを板へ貼る（状態の札だけ。本文・プロンプトは載せない。Noesis と未接続なら何もしない）。"""
+    try:
+        from app.models_mgmt import node_board
+
+        st = nodes.state(cand.id)
+        node_board.emit(cand.node or {}, "task_aborted", {"model": model, "reason": st.busy_reason or ("error" if st.last_error else "retry")})
+    except Exception:  # noqa: BLE001 - 知らせの失敗で振り分けを止めない
+        return
 
 
 async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *, confidential: bool):
@@ -256,13 +450,19 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
             _record(model=model, chosen=nodes.LOCAL_ID, confidential=confidential)
             return None
         try:
-            response = await _relay(cand.node, payload)
+            sent = {**payload, "model": cand.model} if cand.model else payload      # 用途の割り当てが決めたノードでのモデル名
+            if cand.wait or node_only.is_on(model):
+                await _wait_for_slot(cand.node, cand.model or model)
+            response = await _relay(cand.node, sent)
         except _Retry:
             _record(model=model, skipped=cand.id, confidential=confidential)
+            _announce_abort(cand, cand.model or model)
             continue
         _last_node[model] = cand.id
         nodes.state(cand.id).chosen += 1
         _record(model=model, chosen=cand.id, confidential=confidential)
+        if request is not None:
+            request.state.node_chosen = cand.id      # Add-on 用 AI が、どのノードが答えたかを来歴に書くため
         return response
     detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
               else f"モデル {model} を持つノードが全部使えません")
@@ -290,6 +490,47 @@ def _error_chunk(reason: str) -> bytes:
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
 
 
+def _client_error_response(node: dict, status: int, body: Any, headers: Any) -> JSONResponse:
+    """ノードが返した 4xx を、そのまま（code・message つき）呼び手へ返す。本文（入力）は記録しない。
+    429（busy でない）は Retry-After つきの「混んでいる」: ノードの値を引き継ぎ、無ければ 5 秒。数え方の食い違いを後で見られるよう、
+    ノードの枠の数と ControlDeck が送っている数を記録に残す。"""
+    from app.models_mgmt.runtime_provider import upstream_error_fields
+
+    fields = upstream_error_fields(body)
+    out_headers: dict[str, str] = {}
+    if status == 429:
+        out_headers["Retry-After"] = str((headers.get("retry-after") if hasattr(headers, "get") else None) or "5")
+        st = nodes.state(node["id"])
+        logger.warning("推論ノード %s が 429（混んでいる）: code=%s 枠=%s 送っている数=%s ノード側の使用中=%s",
+                       node["id"], fields.get("code"), nodes.slots_total(node), st.inflight, st.slots_busy_remote)
+    else:
+        logger.warning("推論ノード %s が %s を返しました: code=%s n_prompt_tokens=%s n_ctx=%s message=%s", node["id"], status,
+                       fields.get("code"), fields.get("n_prompt_tokens"), fields.get("n_ctx"), str(fields.get("message") or "")[:200])
+    content = body if body is not None else {"error": {"message": "ノードがエラーを返しました", "code": "upstream_busy" if status == 429 else "upstream_error"}}
+    return JSONResponse(status_code=status, content=content, headers=out_headers or None)
+
+
+class _Timing:
+    """この機械の中で動くノード（Splash）の要求を、ほかのローカルのランタイムと同じ計測（live_stats）に入れる。別の機械の分は数えない。"""
+
+    def __init__(self, node: dict) -> None:
+        from app.models_mgmt import live_stats, splash
+
+        self._stats = live_stats
+        self._request = live_stats.begin(splash.port_of(node)) if splash.is_ours(node) else None
+        self._pending = bytearray()
+        self.usage: dict | None = None
+
+    def feed(self, chunk: bytes) -> None:
+        if self._request is not None:
+            self.usage = self._stats.feed_sse(self._request, chunk, self._pending) or self.usage
+
+    def end(self) -> None:
+        request, self._request = self._request, None        # 二重に呼んでよい
+        if request is not None:
+            self._stats.end(request, self.usage, request.timings)
+
+
 async def _relay(node: dict, payload: dict):
     """1 つのノードへ中継する。使えなければ _Retry（クライアントへ何も送る前）。"""
     managed = bool(node.get("provider"))
@@ -313,7 +554,9 @@ async def _relay(node: dict, payload: dict):
         wait = float(runpod.settings()["cold_start_wait_s"])
         timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
+    timing = _Timing(node)
     st.inflight += 1
+    st.last_used = time.monotonic()
     handed_over = False
     if managed and node.get("pod_id"):
         runpod.touch_pod(str(node["pod_id"]))        # 使われた時刻（idle_stop_min の起点）
@@ -339,8 +582,11 @@ async def _relay(node: dict, payload: dict):
                 nodes.report_failure(node, f"HTTP {response.status_code}")
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, response.status_code)
+            if 400 <= response.status_code < 500:
+                return _client_error_response(node, response.status_code, body, response.headers)
             if body is None:
                 raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
+            timing.usage = body.get("usage") if isinstance(body, dict) else None
             return JSONResponse(status_code=response.status_code, content=body)
         try:
             upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
@@ -359,8 +605,7 @@ async def _relay(node: dict, payload: dict):
                 nodes.report_failure(node, f"HTTP {upstream.status_code}")
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, upstream.status_code)
-            return JSONResponse(status_code=upstream.status_code,
-                                content=body if body is not None else {"error": {"message": "ノードがエラーを返しました"}})
+            return _client_error_response(node, upstream.status_code, body, upstream.headers)
         iterator = upstream.aiter_bytes().__aiter__()
         try:
             first = await iterator.__anext__()          # 最初の 1 塊まではクライアントへ何も送らない（ここまでなら振り直せる）
@@ -385,8 +630,10 @@ async def _relay(node: dict, payload: dict):
 
         async def relay() -> AsyncIterator[bytes]:
             try:
+                timing.feed(first)
                 yield first
                 async for chunk in iterator:
+                    timing.feed(chunk)
                     aborted = _abort_reason(chunk)
                     if aborted:
                         nodes.report_busy(node, aborted)
@@ -401,12 +648,14 @@ async def _relay(node: dict, payload: dict):
                     nodes.report_failure(node, exc.__class__.__name__)
                 yield _error_chunk("aborted")
             finally:
+                timing.end()
                 await upstream.aclose()
                 await client.aclose()
                 st.inflight = max(0, st.inflight - 1)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と finally が走らない。二重に呼んでよい
+            timing.end()
             try:
                 await upstream.aclose()
             finally:
@@ -426,6 +675,7 @@ async def _relay(node: dict, payload: dict):
         if warming:
             runpod.mark_warming(node, False)
         if not handed_over:
+            timing.end()
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()
 
@@ -456,6 +706,7 @@ async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict
     started = time.monotonic()
     client = nodes.http_client(node, base, timeout=httpx.Timeout(600, connect=10))
     st.inflight += 1
+    st.last_used = time.monotonic()
     try:
         try:
             response = await client.post(base + path, headers=nodes.auth_headers(node), json=json_body, data=data, files=files)
