@@ -47,11 +47,13 @@ class Llm:
     def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]"):
         self.slow, self.fail_aspect, self.next_queries, self.line = slow or {}, fail_aspect, list(next_queries), line
         self.calls: list[tuple[str, str]] = []
+        self.formats: list[dict] = []
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
         name, user = (response_format or {}).get("name"), messages[-1]["content"]
         kind = ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name
                 else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
+        self.formats.append(response_format or {})
         self.calls.append((kind, "\n".join(m["content"] for m in messages)))
         await asyncio.sleep(self.slow.get(kind, 0))
         if kind == "plan":
@@ -154,6 +156,22 @@ def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
     assert out["research"]["verification"]["status"] != "passed"
 
 
+def test_numbers_of_sources_the_aspect_was_not_given_are_removed():
+    llm = Llm()
+    out, *_ = research(llm)
+    other = {a: next(n for n in range(1, 56) if n not in _source_numbers(text)) for a, text in zip(ASPECTS, llm.of("list"))}
+
+    class Mixed(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+            aspect = messages[-1]["content"].partition("\n観点: ")[2].split("\n", 1)[0]
+            return text + f"\n- {word(900 + ASPECTS.index(aspect))}という機種は渡していない資料を挙げた。[{other[aspect]}]" if aspect else text
+
+    out, *_ = research(Mixed())
+    lines = [line for line in out["report"].splitlines() if "渡していない資料を挙げた" in line]
+    assert len(lines) == 8 and not any("[" in line for line in lines)
+
+
 def test_no_aspect_written_is_an_error():
     class Silent(Llm):
         async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -203,6 +221,7 @@ def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecke
     assert (scope["sentences"], scope["unchecked_sentences"]) == (2, 56) and verification["claims_checked"] == 2
     assert "ほかの 56 文は未照合です" in out["report"]
     assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
+    assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
     assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
 
 
@@ -212,11 +231,24 @@ def test_conclusions_are_checked_first_when_time_is_short():
     async def slow(messages, *, max_tokens, response_format=None):
         seen.append(messages[-1]["content"])
         await asyncio.sleep(0.3)
-        return json.dumps({"results": []})
+        return json.dumps({"results": [{"id": 1, "verdict": "not_found", "quote": "", "reason": "無い"}]})
 
     report = "## 結論\n\n- 寒冷地では霜取りの運転が入るため、沸かす時間は長くなる。[3]\n\n## 観点ごとの一覧\n\n### 温度\n\n" + "\n".join(f"- 機種の沸き上げの温度は最高で {60 + i * 5}℃ と書かれている。[{1 + i % 2}]" for i in range(6))
-    out = run(rv.verify_report(report, [{"url": f"https://{i}.test", "title": "x", "snippet": "温度の話。" * 20} for i in range(3)], complete=slow, time_budget_s=0.1, key_only=True))
+    out = run(rv.verify_report(report, [{"url": f"https://{i}.test", "title": "x", "snippet": "温度の話。" * 20} for i in range(3)], complete=slow, time_budget_s=0.45, key_only=True))
     assert "沸かす時間は長くなる" in seen[0] and out["counts"]["not_checked"] == 6
+
+
+def test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview():
+    async def judge(messages, *, max_tokens, response_format=None):
+        await asyncio.sleep(1.0)
+        return "{}"
+
+    atoms = [{"id": "c1", "sid": "s", "at": 0, "text": "沸き上げの温度は最高で 90℃ である。", "cited": [1]}]
+    sources = [{"url": "https://a.test", "title": "a", "snippet": "沸き上げの温度は最高で 90℃ と書かれている機種と、そうでない機種がある。" * 12}]
+    for hard in (True, False):      # ほかの調べ方は、始めた照合の返事を待つ
+        began = time.monotonic()
+        got = run(rv.judge_all([dict(a) for a in atoms], sources, judge, asyncio.Semaphore(2), time_budget_s=0.3, hard_stop=hard))[0]
+        assert (time.monotonic() - began < 0.9) is hard and (got["verdict"] == "not_checked") is hard
 
 
 def test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked():
@@ -248,6 +280,16 @@ def test_time_limit_writes_the_report_from_what_was_gathered(monkeypatch):
     late = [m["title"] for m in out["research"]["citation_metrics"]["missing_sections"]]
     assert late and all(m["reason"] == "時間の上限" for m in out["research"]["citation_metrics"]["missing_sections"])
     assert f"給湯機 {late[0]} の資料" in out["report"]                                                # 書けなかった観点も、見つけた資料は並べる
+
+
+def test_slow_checking_also_stays_inside_the_whole_limit(monkeypatch):
+    from app.workflows import research_broad as rb
+
+    limited(monkeypatch, limit_s=3.0)
+    monkeypatch.setattr(rb, "MIN_VERIFY_S", 0.5)
+    began = time.monotonic()
+    out, *_ = research(Llm(slow={"verify": 30}))
+    assert time.monotonic() - began < 8 and "時間の上限（" in out["report"][:600] and out["research"]["verification"]["counts"]["not_checked"] == 2
 
 
 def test_finishing_in_time_does_not_mention_the_limit():
@@ -311,6 +353,10 @@ def test_assessment_numbers_are_choices_not_free_integers():
     """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。"""
     row = dr._assessment_schema(8, 21, False)["properties"]["answers"]["items"]["properties"]
     assert row["question"]["enum"] == list(range(1, 9)) and row["refs"]["items"]["enum"] == list(range(1, 22))
+    llm = Llm()
+    research(llm)
+    sent = [f["schema"] for f in llm.formats if f.get("name") == "deep_research_assessment"]
+    assert sent and all("enum" in s["properties"]["answers"]["items"]["properties"]["refs"]["items"] for s in sent)
     assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]
 
 

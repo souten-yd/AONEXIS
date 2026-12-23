@@ -766,9 +766,10 @@ def _copy_verdict(rep: dict, claim: dict) -> dict:
 
 async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore, embed: Embed | None = None,
                     *, parallel: int = 1, time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None,
-                    stats: dict | None = None) -> list[dict]:
+                    stats: dict | None = None, hard_stop: bool = False) -> list[dict]:
     """全部の主張を判定する。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定し、重要度の高い順に時間の予算まで進める。
-    予算を超えた残りは not_checked（決定論の検査は全件で済ませてある）。返り値は atoms と同じ順。"""
+    予算を超えた残りは not_checked（決定論の検査は全件で済ませてある）。返り値は atoms と同じ順。
+    hard_stop=True なら、予算の時点で返事待ちの照合もやめて not_checked にする（既定は、始めた照合の返事を待つ）。"""
     st = stats if stats is not None else {}
     st.update(atoms=len(atoms), duplicates=0, batches=0, batch_items=0, singles=0, batch_fallback_singles=0, skipped=0)
     reps, dup_of = group_duplicates(atoms)
@@ -881,7 +882,21 @@ async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete |
                 cand, fb = await _judge_pair(a, english, n, str(sources[n - 1].get("snippet") or ""), complete, gate, embed, r["flags"])
                 offer(a["id"], n, cand, fb)
 
-    await asyncio.gather(*(worker() for _ in range(max(1, parallel))))
+    workers = [asyncio.ensure_future(worker()) for _ in range(max(1, parallel))]
+    try:
+        if hard_stop and time_budget_s is not None:
+            await asyncio.wait(workers, timeout=time_budget_s)
+            if late := [w for w in workers if not w.done()]:
+                for w in late:
+                    w.cancel()
+                await asyncio.gather(*late, return_exceptions=True)
+                for cid in [cid for cid, e in acc.items() if e["left"] > 0]:
+                    acc[cid].update(left=0, skipped=True)
+                    settle(cid)
+        await asyncio.gather(*(w for w in workers if not w.cancelled()))
+    finally:
+        for w in workers:
+            w.cancel()
     st["seconds"] = round(time.monotonic() - started, 1)
     by_id = {a["id"]: a for a in atoms}
     for dup, rep in dup_of.items():
@@ -1263,7 +1278,7 @@ async def verify_report(
     issues = citation_issues(report, len(sources))
     stats: dict = {}
     claims = await judge_all(atoms, sources, complete, gate, embed, parallel=parallel, time_budget_s=time_budget_s,
-                             check_limit=check_limit, stats=stats)
+                             check_limit=check_limit, stats=stats, hard_stop=key_only)
     if scope is not None:
         stats["scope"] = scope
     counts = verdict_counts(claims)
