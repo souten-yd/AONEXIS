@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 530 ファイル、6252 テスト（目的の未記入 7 ファイル）
-- E2E: 234 spec、613 テスト
+- backend: 530 ファイル、6256 テスト（目的の未記入 7 ファイル）
+- E2E: 234 spec、614 テスト
 
 ## backend（backend/tests）
 
@@ -6617,13 +6617,17 @@
 - `test_stops_after_one_round_when_searches_return_the_same_pages`
 - `test_report_has_three_chapters_and_no_rewrite_pass`
 - `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
+- `test_sources_skipped_at_first_are_looked_at_once_more`
+- `test_numbers_of_sources_the_aspect_was_not_given_are_removed`
 - `test_no_aspect_written_is_an_error`
 - `test_sources_from_other_queries_go_to_the_closest_aspect`
 - `test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay`
 - `test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecked`
 - `test_conclusions_are_checked_first_when_time_is_short`
+- `test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview`
 - `test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked`
 - `test_time_limit_writes_the_report_from_what_was_gathered`
+- `test_slow_checking_also_stays_inside_the_whole_limit`
 - `test_finishing_in_time_does_not_mention_the_limit`
 - `test_a_timeout_of_the_model_itself_is_not_our_limit`
 - `test_other_styles_keep_their_numbers`
@@ -9227,6 +9231,7 @@
 - compare table sorts, marks unknown and shows quote with source (${width}px)
 - concept links show relation, source and unsupported mark (${width}px)
 - style picker opens at the finger and the choice rides on send (${width}px)
+- the choice says what it trades and the next questions start a dig
 - auto only suggests: plan confirm, stopped run and finished run let the user switch
 - streaming run shows the suggestion as words only and expert sees the budget split
 
@@ -10697,7 +10702,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 764・試験 6865・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
+- 試験ファイル 764・試験 6870・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

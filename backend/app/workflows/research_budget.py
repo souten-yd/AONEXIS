@@ -15,8 +15,8 @@ LABEL = {"broad": "広く浅く", "survey": "標準", "compare": "比べる", "d
 # 画面の「調べ方」の選択に出す 1 行（向く問い）と、結果の形。画面は生成物 frontend/src/api/researchStyles.generated.ts を読む（自前の表を持たない）
 FITS = {"broad": "見渡し・候補探し", "survey": "たいていの問い", "compare": "製品・方式・制度を同じ項目で並べる", "dig": "原理・仕組みを下の層までたどる", "primary": "確かめ・数値の出典"}
 # 選ぶ前に知っておくこと（時間の目安・浅くなる所）の（日本語, 英語）。時間は実測で書く（docs/design-research-shape.md §8）
-NOTE = {"broad": ("目安 10 分。広く見渡す代わりに 1 件ごとの読み込みは浅く、資料と照らして確かめるのは数値・比較・結論だけです",
-                  "About 10 min. Covers many sources but reads each one lightly; only numbers, comparisons and conclusions are checked against them.")}
+NOTE = {"broad": ("目安 5〜6 分（最長 10 分）。広く見渡す代わりに 1 件ごとの読み込みは浅く、資料と照らして確かめるのは数値・比較・結論だけです",
+                  "About 5–6 min (10 at most). Covers many sources but reads each one lightly; only numbers, comparisons and conclusions are checked against them.")}
 RESULT = {"broad": "観点の一覧", "survey": "", "compare": "表", "dig": "つながりの図", "primary": "つながりの図"}
 MIN_ROUNDS, MAX_ROUNDS = 2, 6
 MIN_CALLS, MAX_CALLS = 8, 72
