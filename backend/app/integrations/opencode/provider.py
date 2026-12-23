@@ -16,6 +16,7 @@ from app.files import service as files
 from app.integrations.opencode import model_choice
 from app.integrations.opencode import roles as roles_mod
 from app.jobs.service import Job
+from app.platforms import host
 
 OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
@@ -422,11 +423,9 @@ LOOPBACK_ORIGINS = (
 
 def _browser_executable() -> str:
     """このPCの Chrome。Playwright のブラウザを別に取りに行かない。"""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return ""
+    from app.web_collector import browser
+
+    return browser.system_chrome()
 
 
 def _agent_prompt(name: str) -> str:
@@ -482,7 +481,7 @@ def github_cli_status() -> dict:
     gh = shutil.which("gh")
     base = os.environ.get("GH_CONFIG_DIR") or str(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh")
     return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file(),
-            "podman": bool(shutil.which("podman")), "git": bool(shutil.which("git"))}
+            "podman": bool(host.tool("podman")), "git": bool(shutil.which("git"))}
 
 
 def review_tool_bin() -> Path | None:
@@ -1169,6 +1168,8 @@ def _config_payload(
     # 桁が変わる。プロジェクト側の AGENTS.md は残したまま、こちらを足す。
     notes = Path(__file__).with_name("agent-notes.md")
     instructions = [str(notes)] if notes.exists() else []
+    if host.shared_loopback and isolation_mode() == "box":       # この OS の箱だけの違い（/tmp・ポート）
+        instructions.append(str(notes.with_name("agent-notes-shared-box.md")))
     # 親のモデルが同時 1 で reviewer も同じモデルなら、reviewer を子で起こさない（取り合うと親が止まる）。親が git diff を自分で読む。
     review_notes = Path(__file__).with_name("auto-review-solo.md" if workflow.get("reviewer_solo") else "auto-review.md")
     if workflow.get("auto_review") and review_notes.exists():
@@ -1550,7 +1551,7 @@ def _runtime_env(runtime: str, config: Path, project: Path | None = None) -> dic
 
 def isolation_mode() -> str:
     """OpenCode を動かす場所。設定が box でも podman が無ければ host。"""
-    if get_settings().get("isolation", "box") == "box" and shutil.which("podman"):
+    if get_settings().get("isolation", "box") == "box" and host.tool("podman"):
         return "box"
     return "host"
 
@@ -1676,6 +1677,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
+        if host.needs_box and get_settings().get("isolation", "box") == "box":
+            raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
     from app.maintenance import sandbox
     from app.terminals import attachments
@@ -2127,8 +2130,8 @@ async def run_chat(
     if not instruction.strip():
         raise CodeAgentError("指示が空です")
     runtime, binary = active_binary()
-    systemd_run = shutil.which("systemd-run")
-    systemctl = shutil.which("systemctl")
+    systemd_run = host.tool("systemd-run")
+    systemctl = host.tool("systemctl")
     if systemd_run is None or systemctl is None:
         raise CodeAgentError("systemd user managerを利用できません")
     settings = get_settings()
@@ -2246,8 +2249,8 @@ class OpenCodeProvider:
         endpoint = (base_url or settings["base_url"]).strip().rstrip("/")
         model_id = (model or settings["model"]).strip()
         runtime, binary = active_binary()
-        systemd_run = shutil.which("systemd-run")
-        systemctl = shutil.which("systemctl")
+        systemd_run = host.tool("systemd-run")
+        systemctl = host.tool("systemctl")
         if systemd_run is None or systemctl is None:
             raise CodeAgentError("systemd user managerを利用できません")
         runtime_config = await asyncio.to_thread(_runtime_config,

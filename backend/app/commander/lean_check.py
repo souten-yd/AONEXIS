@@ -48,6 +48,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from app.platforms import host
+
 logger = logging.getLogger(__name__)
 
 SOURCE_MAX = 300 * 1024
@@ -273,7 +275,7 @@ def _make_runner(toolchain: Path) -> tuple[Runner, str]:
     from app.commander.team_runner import kill_group
 
     lean = str(toolchain / "bin" / "lean")
-    podman = shutil.which("podman")
+    podman = host.tool("podman")
 
     def run(args: list[str], work: Path, timeout: int) -> tuple[int, str]:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "LEAN_PATH": str(work), "LANG": "C.UTF-8"}
@@ -353,6 +355,8 @@ def check_sources(spec_name: str, spec_bytes: bytes, proof_name: str, proof_byte
             from app.features import lean_toolchain
 
             return done("error", [f"Lean が入っていません。{lean_toolchain.GUIDE}"])
+        if host.needs_box and not host.tool("podman"):
+            return done("error", ["作業を閉じ込める箱が使えないので、Lean の検証を動かしません"])
         runner, sandbox_name = _make_runner(toolchain)
     check_source = check_file_source(spec_mod, proof_mod, theorems)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=_data_cache() if real else None))

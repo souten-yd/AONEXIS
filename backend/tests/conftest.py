@@ -127,6 +127,18 @@ from app.main import app  # noqa: E402
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
 
 
+@pytest.fixture
+def linux_host(monkeypatch):
+    """Linux の箱・予約の引数を確かめる試験を、macOS で流しても Linux の窓口の答えにする。"""
+    from app.platforms import host
+    from app.platforms.linux import LinuxPlatform
+
+    linux = LinuxPlatform()
+    monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python", "needs_box"):
+        monkeypatch.setattr(host, name, getattr(linux, name))
+
+
 @pytest.fixture(scope="session")
 def client():
     init_db()

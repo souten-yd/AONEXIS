@@ -187,6 +187,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
     from app.features import registry
     from app.integrations.opencode import provider as op
     from app.jobs.service import Job
+    from app.platforms import host
 
     project = tmp_path / "project"
     project.mkdir()
@@ -230,7 +231,7 @@ def test_opencode_provider_stops_transient_unit_when_cancelled(monkeypatch, tmp_
             pass
 
     asyncio.run(scenario())
-    assert calls[1] == ("/usr/bin/systemctl", "--user", "stop", "cdfeature-opencode-cancel-job-1.service")
+    assert calls[1] == (host.tool("systemctl"), "--user", "stop", "cdfeature-opencode-cancel-job-1.service")
     integration = tmp_path / "data" / "integrations" / "opencode"
     assert not list(integration.glob("prompt-*.txt"))
     assert not list(integration.glob("runtime-config-*.json"))

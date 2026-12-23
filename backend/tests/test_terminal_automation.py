@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -161,6 +163,7 @@ def test_schedule_rejects_blind_interactive_session_injection(admin_client):
     assert "無条件送信" in response.json()["detail"]
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_schedule_unit_contains_only_worker_reference_and_absolute_utc_time(tmp_path, monkeypatch):
     monkeypatch.setattr(automation_systemd, "_unit_dir", lambda: tmp_path.resolve())
     # Verify unit contents without requiring a real installed app venv on CI.

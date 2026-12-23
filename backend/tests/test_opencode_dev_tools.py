@@ -363,6 +363,7 @@ def test_gh_token_and_destructive_commands_are_denied():
 # ---- プロジェクトの箱（OpenCode を podman の中で動かす） ----
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
     from app.maintenance import sandbox
 
@@ -395,6 +396,7 @@ def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
     assert f"OPENCODE_CONFIG_DIR={config / 'opencode'}" in argv
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_host_mode_and_missing_podman_fall_back(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "isolation": "host"})
     assert provider.isolation_mode() == "host"

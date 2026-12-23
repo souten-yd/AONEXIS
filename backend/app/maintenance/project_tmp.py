@@ -19,6 +19,8 @@ import shutil
 import time
 from pathlib import Path
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.maintenance.project_tmp")
 
 IDLE_MIN_DAYS = 1.0
@@ -63,16 +65,7 @@ def in_use() -> set[str]:
     """動いているプロセスの引数に出てくる置き場の名前（箱の podman run が -v で渡している）。"""
     names: set[str] = set()
     prefix = str(root()) + os.sep
-    try:
-        pids = [p for p in os.listdir("/proc") if p.isdigit()]
-    except OSError:
-        return names
-    for pid in pids:
-        try:
-            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
-        except OSError:
-            continue
-        text = raw.decode("utf-8", "replace")
+    for text in host.command_lines():
         start = text.find(prefix)
         while start >= 0:
             tail = text[start + len(prefix):]

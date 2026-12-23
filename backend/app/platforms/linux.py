@@ -108,3 +108,33 @@ class LinuxPlatform(HostPlatform):
     def service(self, *args: str, user: bool = True, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["systemctl", *(["--user"] if user else []), *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, check=False)
+
+    def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
+        name = cwd = ""
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            pass
+        return name, cwd
+
+    def terminal_groups(self, pid: int) -> tuple[int, int] | None:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            fields = stat[stat.rindex(")") + 2:].split()
+            return int(fields[2]), int(fields[5])
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def command_lines(self) -> list[str]:
+        out = []
+        try:
+            pids = [p for p in os.listdir("/proc") if p.isdigit()]
+        except OSError:
+            return out
+        for pid in pids:
+            try:
+                out.append(Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace"))
+            except OSError:
+                continue
+        return out

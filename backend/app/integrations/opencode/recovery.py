@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import re
-import shutil
 from typing import Any
+
+from app.platforms import host
 
 
 class RecoveryError(RuntimeError):
@@ -22,7 +23,7 @@ def _unit(item: dict[str, Any]) -> str | None:
 
 
 async def _command(arguments: list[str], *, timeout: float = 5) -> tuple[int, str]:
-    executable = await asyncio.to_thread(shutil.which, "systemctl")
+    executable = await asyncio.to_thread(host.tool, "systemctl")
     if executable is None:
         raise RecoveryError("OpenCodeの実行状態を確認できません")
     process = None

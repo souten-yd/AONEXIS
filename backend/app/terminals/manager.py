@@ -305,14 +305,7 @@ class TerminalManager:
 
     @staticmethod
     def _fallback_metadata(session: PtySession) -> dict[str, object]:
-        command = ""
-        cwd = ""
-        try:
-            proc_root = Path("/proc") / str(session.pid)
-            command = (proc_root / "comm").read_text(encoding="utf-8").strip()
-            cwd = os.readlink(proc_root / "cwd")
-        except OSError:
-            pass
+        command, cwd = host.process_name_and_cwd(session.pid)
         return _session_metadata(
             command=command, cwd=cwd, pid=session.pid,
             activity_at=session.activity_at, alive=session.alive(),
@@ -561,10 +554,7 @@ class TerminalManager:
         session = self._fallback.get(sid)
         if session is None:
             return ""
-        try:
-            return os.readlink(Path("/proc") / str(session.pid) / "cwd")
-        except OSError:
-            return ""
+        return host.process_name_and_cwd(session.pid)[1]
 
     def tag_session(self, sid: str, marks: dict[str, str]) -> None:
         """セッションへ印（tmux の user option @cd-commander-<key>）を付ける。
@@ -638,14 +628,12 @@ class TerminalManager:
         pid = self._shell_pid(sid)
         if pid is None:
             return False
+        groups = host.terminal_groups(pid)
+        if groups is None or groups[1] <= 1 or groups[0] == groups[1]:
+            return False
         try:
-            stat = (Path("/proc") / str(pid) / "stat").read_text()
-            fields = stat[stat.rindex(")") + 2:].split()
-            pgrp, tpgid = int(fields[2]), int(fields[5])
-            if tpgid <= 1 or tpgid == pgrp:
-                return False
-            os.killpg(tpgid, sig)
-        except (OSError, ValueError, IndexError):
+            os.killpg(groups[1], sig)
+        except OSError:
             return False
         return True
 
