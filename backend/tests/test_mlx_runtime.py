@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import subprocess
 import sys
@@ -556,6 +557,7 @@ def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(swap, how):
 @pytest.mark.parametrize("second", ["request", "screen"])
 def test_a_second_request_joins_the_mlx_model_being_loaded(swap, second):
     """目的: 読み込みの途中に同じモデルへ来た 2 つ目は、載ったら使う。1 つ目が答えている途中でも、待たせず断らず、起動もし直さない。"""
+    from app.models_mgmt import model_turn
     from app.models_mgmt.resource_provider import provider
 
     async def go():
@@ -579,11 +581,14 @@ def test_a_second_request_joins_the_mlx_model_being_loaded(swap, second):
         assert not other.done()
         swap.loading = False
         results = [await asyncio.wait_for(other, 2), await asyncio.wait_for(swap.load[second](), 2)]      # 載った後に来た物も
+        async with model_turn.turn("splash"):            # ほかのモデルが順番を持って答え終わるのを待っていても、載っている物は使える
+            context = contextvars.Context()
+            results.append(await asyncio.wait_for(asyncio.create_task(mlx.ensure_ready("m"), context=context), 1))
         assert not first.done()
         answered.set()
         return [await first, *results]
 
-    assert asyncio.run(go()) == [True, True, True]
+    assert asyncio.run(go()) == [True] * 4
     assert swap.moves() == [("splash", False), ("mlx", True)]
 
 
