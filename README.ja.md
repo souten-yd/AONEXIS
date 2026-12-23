@@ -106,7 +106,7 @@ deploy/macos/install.sh
 | ファンの操作・GPU の調整 | 対応する機種で使える | 使えない（macOS の受け持ち） |
 | AI の担い手を入れる箱 | podman | Apple の `sandbox-exec`。壁は少し薄い |
 
-Mac への対応は、Release の ControlDeck_v0.452 より後に入りました。上のコマンドで手に入る `main` か、それより新しい Release を使ってください。[違いを 1 本ずつ調べた表 →](docs/ROUTE-MAP-MACOS.md)
+Mac への対応は、Release の ControlDeck_v0.453 から入っています。上のコマンドで手に入るのは、それより新しい `main` です。[違いを 1 本ずつ調べた表 →](docs/ROUTE-MAP-MACOS.md)
 
 ## はじめかた
 

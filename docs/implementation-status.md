@@ -5,6 +5,8 @@
 利用者「ルートの適正化と、安全確認を徹底し、readmeを全改訂して。ワクワクさせて」。
 - **ルート**: 全入口を機械で数え、呼び手の無い 21 本を消した（1079 → 1058。重複・隠れた道は 0）。資料の取り込み、Radiance / Sly-Radiance の入口、手元か外かの判定（`caller_tier`）、検査つきのダウンロード（`web_collector/download`）、鍵の読み書き（`keystore`）を 1 つずつに寄せ、`route-verify` の既知の不合格は 5 → 0。呼び手の無い入口は `test_route_callers.py` の台帳（理由つき）で増えないようにした。詳しくは `docs/route-consolidation.md` 9 節。
 - **安全**: HTTP・WebSocket の入口、外への通信、ファイル操作、秘密の扱い、Mac の部品を点検した。認証の付け忘れは無かった。直した物: Workflow の git ノードの引数の検査、Files でデータの置き場を含むルートの扱い、同じ機械からの要求の判定、会話の添付の持ち主の確認、ニュースの小さなモデルの取得、バックアップの権限、登録アプリの Cookie。同じ種類の漏れは試験が全数で見る（`test_every_entry_is_guarded.py` など）。
+- **git**: git ノードは、許す引数の表（`workflows/git_node.py`）にある物だけを通す。リポジトリの設定が起こす命令とフックは `security/git_guard.py` が止め、動かさなかったフックの名前を結果に出す。よくある設定 39 種類のうち 34 種類は以前と同じに動き、止まる 5 種類（nbstripout・git-crypt・npm の merge driver・glab・AWS CodeCommit の認証）は `test_git_everyday_settings.py` が固定して見張る。Git LFS の目印だけの push は断る。
+- **チームの成果を守る**: チームの git は、状態を確かに読めたときだけ作業フォルダとブランチを片付ける。残した物と理由は画面に出す（`test_team_git_keeps_work.py`）。
 - **使い方の変化**: ホームを許可ルートにしていても、Files で data の中は成果物とモデルの置き場だけを開ける。中継（Tailscale Serve など）越しの LLM ゲートウェイには API キーが要る。
 - **README**: 英語と日本語の 2 つにし、場面で読ませる形へ書き直した。画面の写真も撮り直し（中身は作り物）。運用の細かい話は `docs/setup-and-operations.md`・`features-overview.md`・`motherboard-sensors.md` へ移した。前の README の誤り（更新は署名つき、`feature install opencode` など）を直した。
 - 小さい直し: `./deck.sh feature` の既定の id を `opencode-v2` に、設定の見本のセッション期限をコードと同じ 30 日に（既にある設定は変えない）、ロゴの読み上げの名前を AONEXIS に。
@@ -8454,3 +8456,9 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - ファイル欠落時の再取得で既存の強度（0 を含む）を保持。保存先のエラーは設定を変えずに利用者に伝える。キャッシュにも容量上限を適用。画面から未提供の会話設定への案内を削除。
 - Ubuntu の Maya 1.2.35 で 1214 用の公式ファイルを空の一時領域に取得し、再利用と本機の既存ファイルとの一致を確認（21,024 bytes、SHA-256 8fc102e92168faf0f72ec79012fe046d1ee4a31093f529302dc5efb5865f3f05）。本番設定と GPU の稼働状態は変更せず、生成への効果は未検証。
 - Maya・board・ルートの関連試験 162 件と release-check 全 8 項目に合格。画面試験は 320/1280px、明暗とエキスパート切入に拡張。データ移行不要。復旧は設定のバックアップと v0.447 を使用。
+
+## 2026-12-23 [共通] 埋め込みの拡張機能を全画面にできるようにした
+- 自分の上の行を持つ Add-on が合図（`shell` の `own_top_bar`）を送ると、殻の上の行と下端の余白を出さず、画面の端までを渡す。余白（Safe Area の px）は Add-on が 1 度だけ取る。スマホで上の行と時計の余白が二重になっていた（利用者「無駄なエリアが多い」）。
+- 戻り道: Add-on の中から AONEXIS のメニューを開く合図（`menu`）。接続が切れる・読み直す・画面を離れると殻の上の行は自動で戻る。録音中・処理中・権限の承認待ちの行と、本体の承認待ちは全画面でも出る。
+- 合図を送らない Add-on の見え方は変わらない。約束は docs/design-addon-platform-v2.md 7.3。backend・データの変更なし。
+- 試験: addon-fullscreen.spec.ts（390px で Safe Area 59/34px を模擬し、320・1280px と明暗で撮影）。iPhone の実機は未確認。

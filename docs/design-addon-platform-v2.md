@@ -861,7 +861,16 @@ host.busy.set                   未保存変更あり（離脱確認）      ←
 - レスポンスサイズ上限・タイムアウト・呼び出しレート制限
 - 未許可メソッドは **明示的エラーコード**を返す（無応答にしない）
 - host→add-on イベント: `theme.changed` / `locale.changed` / `visibility.changed` /
-  `safe_area.changed` / `disable.pending`
+  `safe_area.changed` / `disable.pending` / `shell.changed`
+
+全画面（2026-12-23）: 自分の上の行を持つ Add-on は、つながった後に port へ
+`{type:"shell", action:"own_top_bar", session_nonce}` を送ると、殻の上の行と下端の余白が消え、画面の端までを受け取る。
+
+- 受け取れたら `shell.changed {top_bar:"addon"}` と、自分で取る余白 `safe_area.changed`（px）が届く。殻が余白を取る間は 0。
+- **戻り道を必ず置く**: `shell.changed` を受けたら、自分のメニューから `action:"menu"` で AONEXIS のメニューを開けるようにする。
+  置けない画面（読み込み中・エラー）では `action:"host_top_bar"` で返す。
+- 接続が切れる・読み直す・画面を離れると、殻の上の行は自動で戻る。録音中・処理中・権限の承認待ち・不調の行と、本体の承認待ちは全画面でも出る。
+- 合図だけで、応答も権限も無い（`shortcut` と同じ）。古い AONEXIS は無視するので、`shell.changed` が来なければ今までどおり描く。
 
 `locale.changed` は接続時だけでなく、browser `languagechange` 後に有効localeが
 変わった場合も既存MessagePortへ送る。theme tokenのlocaleと一致させ、iframeやBridge
