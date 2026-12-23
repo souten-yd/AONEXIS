@@ -507,6 +507,8 @@ export interface TeamResult {
   can_land: boolean; landed: boolean; team_branch: string; base_branch: string;
   /** 変更ファイルを読めなかった理由・片付けずに残した作業フォルダ（どちらも、あるときだけ） */
   changes_error?: string; kept?: string[];
+  /** 片付けた作業フォルダと一緒に消えた、.gitignore に当たるファイルの知らせ */
+  cleared_notes?: string[];
 }
 export interface McpLogRow { at: number; tool: string; ok: boolean; seconds: number }
 
@@ -729,12 +731,12 @@ export async function setTeamNotify(id: string, notify: boolean): Promise<Team> 
 export async function closeTeam(id: string, summary = ""): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/close`, { method: "POST", json: { summary } });
 }
-/** 消す。戻るのは、失う物があるため消さずに残した作業フォルダ・ブランチと、その理由。 */
-export async function deleteTeam(id: string): Promise<string[]> {
-  return (await api<{ kept?: string[] }>(teamUrl(id), { method: "DELETE" })).kept ?? [];
-}
-/** 残した物の知らせ（無ければ done のまま）。 */
-export const keptText = (done: string, kept: string[]) => kept.length ? `${done}。次の物は残しました: ${kept.join(" / ")}` : done;
+export interface TeamCleared { kept?: string[]; notes?: string[] }
+/** 消す。戻るのは、失う物があるため残した作業フォルダ・ブランチと理由（kept）、一緒に消えた .gitignore のファイルの知らせ（notes）。 */
+export const deleteTeam = (id: string) => api<TeamCleared>(teamUrl(id), { method: "DELETE" });
+/** 片付けの知らせ（何も無ければ done のまま）。 */
+export const clearedText = (done: string, { kept = [], notes = [] }: TeamCleared) =>
+  [done, ...(kept.length ? [`次の物は残しました: ${kept.join(" / ")}`] : []), ...notes].join("。");
 export async function setTeamMembers(id: string, members: TeamMember[]): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/members`, { method: "PUT", json: { members } });
 }

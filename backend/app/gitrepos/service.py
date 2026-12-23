@@ -51,10 +51,9 @@ def run_git(args: list[str], cwd: Path | None = None, timeout: int = 60) -> subp
     try:
         # 取得済みのアプリの .git は、利用者とアプリが書き換えられる
         argv = git_guard.command(cwd, *args) if cwd is not None else ["git", *git_guard.OPTIONS, *args]
-        return subprocess.run(
-            argv, cwd=cwd, env=git_guard.environment(_env()),
-            capture_output=True, text=True, timeout=timeout,
-        )
+        done = subprocess.run(argv, cwd=cwd, env=git_guard.environment(_env()), capture_output=True, timeout=timeout)
+        out, err = (git_guard.shown(git_guard.as_text(raw)) for raw in (done.stdout, done.stderr))      # 画面に出す文
+        return subprocess.CompletedProcess(argv, done.returncode, out, err)
     except git_guard.UnsafeRepository as exc:
         raise GitError(str(exc)) from exc
     except subprocess.TimeoutExpired as exc:
@@ -105,7 +104,7 @@ def clone(url: str, name: str) -> Path:
 def status(path: str) -> dict:
     try:
         p = _repo_path(path)
-        lines = _read_git(["status", "--porcelain=v2", "--branch"], p).splitlines()
+        lines = _read_git(["status", "--porcelain=v2", "--branch"], p).split("\n")[:-1]
         head = {k: v for k, _, v in (line[2:].partition(" ") for line in lines if line.startswith("# "))}
         started = head.get("branch.oid") != "(initial)"
         last = _read_git(["log", "-1", "--format=%h%x09%ct%x09%s"], p).strip() if started else ""
@@ -130,7 +129,7 @@ def log(path: str, n: int = 20) -> list[dict]:
     entries: list[dict] = []
     if not _has_commit(p):
         return entries
-    for line in _read_git(["log", f"-{n}", "--format=%H%x09%ct%x09%s"], p).splitlines():
+    for line in _read_git(["log", f"-{n}", "--format=%H%x09%ct%x09%s"], p).split("\n")[:-1]:
         sha, ts, msg = (line.split("\t", 2) + ["", ""])[:3]
         entries.append({"sha": sha, "time": int(ts) if ts.isdigit() else None, "message": msg})
     return entries

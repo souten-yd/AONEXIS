@@ -299,7 +299,7 @@ def _source(base: str, value: str, *, write: bool = False, listed: bool = False)
         if inner is None:
             continue
         code, out = git_guard.ask(None, f"--git-dir={inner}", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-        lines = out.splitlines()
+        lines = out.split("\n")[:-1]
         if code or len(lines) != 2:
             raise Refused(f"git の相手をリポジトリとして読めません: {value}")
         top = real if inner != real else None
@@ -324,7 +324,7 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
                 if os.path.islink(path) and os.path.exists(path):
                     _allowed(path, write=write)
             if folder == str(place / "objects"):                # 中身の番号で分けた置き場（読めても、git の形でなければ使われない）
-                names[:] = [name for name in names if name in ("info", "pack")]
+                names[:] = [name for name in names if name.casefold() in ("info", "pack")]
             elif folder == str(place):                          # サブモジュールは別に見る。フックは動かさない
                 names[:] = [name for name in names if name not in ("modules", "hooks", "lfs")]
     todo, seen = [repo.common_dir / "objects"], set()
@@ -334,12 +334,14 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
             continue
         seen.add(objects)
         try:
-            lines = (objects / "info" / "alternates").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+            lines = git_guard.as_text((objects / "info" / "alternates").read_bytes()).split("\n")
         except FileNotFoundError:
             continue
         except OSError as exc:
             raise Refused("リポジトリが借りている場所を確かめられません") from exc
         for line in lines:
+            if line.startswith('"') and "\\" in line:         # 引用符の中の書き換えは、git と同じには読めない
+                raise Refused("リポジトリが中身を借りている場所（objects/info/alternates）の書き方は使えません")
             if line and not line.startswith("#"):
                 try:
                     todo.append(_allowed(os.path.join(objects, line.strip('"'))))
@@ -347,12 +349,12 @@ def _repository(repo: git_guard.Repository, *, write: bool = False) -> None:
                     raise Refused("リポジトリが中身を借りている場所（objects/info/alternates）を、Files で開けないため使えません") from exc
 
 
-def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head: list[str]) -> None:
-    """作業ツリーに入る秘密を拾わない・書き換えないか。"""
+def _work_tree(subcommand: str, parsed: Parsed, repo: git_guard.Repository, head: list[str], base: str = "") -> None:
+    """作業ツリーに入る秘密を拾わない・書き換えないか。base は、repo を見つけた場所。"""
     top = repo.top
     if top is None:
         return
-    seen = git_guard.find(top)
+    seen = repo if base == str(top) else git_guard.find(top)
     if not os.path.lexists(top / ".git") or seen is None or seen.git_dir != repo.git_dir or seen.top != top:
         raise Refused("リポジトリの設定（core.worktree）が、作業ツリーを別の場所にしています")
     reads_only = subcommand == "stash" and head[:1] in (["list"], ["show"], ["drop"], ["clear"])
@@ -383,9 +385,9 @@ def _settings(cwd: Path | str, *start: str) -> list[str]:
         raise Refused(str(exc)) from exc
 
 
-def _settings_stay_inside(cwd: str, subcommand: str) -> None:
+def _settings_stay_inside(members: list[git_guard.Member], subcommand: str) -> None:
     """リポジトリの中の設定が、引数や相手を足している物。引数で断る場所を、設定からも指せないようにする（ファイルを指す設定は git_guard が見る）。"""
-    for found, place, where in git_guard.family(cwd):
+    for found, place, where in members:
         settings = list(git_guard.own_settings(found))
         here = str(found.top or place)
         for key, value in settings:
@@ -432,14 +434,14 @@ def _remote_urls(cwd: str, names: list[str], name: str, *, push: bool) -> list[s
         code, out = git_guard.ask(cwd, "ls-remote", "--get-url", name)
     if code or not out.strip():
         raise Refused(f"git の相手を確かめられません: {name}")
-    return out.splitlines()
+    return out.split("\n")[:-1]
 
 
 def _names(cwd: str) -> list[str]:
     code, out = git_guard.ask(cwd, "remote")
     if code:
         raise Refused("git の相手の一覧を読めません")
-    return out.splitlines()
+    return out.split("\n")[:-1]
 
 
 def _rewritten(cwd: str, url: str) -> set[str]:
@@ -486,6 +488,9 @@ def _clone_target(base: str, url: str, given: str | None, parsed: Parsed) -> str
         files.resolve(real, must_exist=not rest, write=True)
     except (files.FileAccessError, OSError) as exc:
         raise Refused(f"clone の行き先は使えません: {exc}") from exc
+    closed = files.denied_inside(Path(real), write=True, existing=False)
+    if closed:
+        raise Refused(f"clone の行き先が、書き換えを断っている場所を含むため使えません: {closed[0]}")
     return real
 
 
@@ -495,7 +500,7 @@ def _todo_is_plain(repo: git_guard.Repository) -> None:
              "merge", "m", "update-ref", "u"}
     for place in (repo.git_dir / "rebase-merge" / "git-rebase-todo", repo.git_dir / "sequencer" / "todo"):
         if place.exists():
-            for line in place.read_text(encoding="utf-8", errors="replace").splitlines():
+            for line in place.read_text(encoding="utf-8", errors="replace").split("\n"):
                 words = line.split()
                 if words and not words[0].startswith("#") and words[0] not in known:
                     raise Refused("途中の rebase に、使えない行（exec など）があります")
@@ -510,13 +515,14 @@ def prepare(subcommand: str, args_text: str, cwd: str | None) -> list[str]:
     head, parsed = parse(subcommand, args)
     base = os.path.realpath(cwd or os.getcwd())
     try:
-        rest = _checked(subcommand, head, parsed, base, cwd)
-        return git_guard.command(base, subcommand, *head, *rest, before=("-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no"))
+        members = list(git_guard.family(base))
+        rest = _checked(subcommand, head, parsed, base, cwd, members)
+        return git_guard.command(base, subcommand, *head, *rest, before=("-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no"), members=members)
     except git_guard.UnsafeRepository as exc:
         raise Refused(str(exc)) from exc
 
 
-def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: str | None) -> list[str]:
+def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: str | None, members: list[git_guard.Member]) -> list[str]:
     """場所の検査を全部通し、サブコマンドより後ろの並びを返す。"""
     for value in parsed.paths:
         if subcommand == "clone":                           # --reference
@@ -531,17 +537,17 @@ def _checked(subcommand: str, head: list[str], parsed: Parsed, base: str, cwd: s
             _source(base, url)
         return [*parsed.options, "--", words[0], _clone_target(base, words[0], words[1] if len(words) == 2 else None, parsed)]
 
-    repo = git_guard.find(base)
+    repo = members[0][0] if members else None
     extra: list[str] = []
     # git は、作業ツリーの一番上へ移ってから相手を開く（作業ツリーが無ければ、今いる場所のまま）
     here = str(repo.top) if repo is not None and repo.top is not None else base
     if repo is not None:
-        inner = [(found, place) for found, place, where in git_guard.family(base) if not where and found.git_dir != repo.git_dir]
+        inner = [(found, place) for found, place, where in members if not where and found.git_dir != repo.git_dir]
         if cwd is not None:
             for found in (repo, *(found for found, _place in inner)):
                 _repository(found)
-        _settings_stay_inside(base, subcommand)             # 別のプログラムを起こす設定は、最後に git_guard.command が見る
-        _work_tree(subcommand, parsed, repo, head)
+        _settings_stay_inside(members, subcommand)             # 別のプログラムを起こす設定は、最後に git_guard.command が見る
+        _work_tree(subcommand, parsed, repo, head, base)
         if subcommand == "rebase" and parsed.names & {"continue", "skip"}:
             _todo_is_plain(repo)
         talks = subcommand in _PULLS or subcommand == "remote" and (

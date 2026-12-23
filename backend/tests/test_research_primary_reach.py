@@ -158,7 +158,7 @@ def _research(n_papers, per_round, resolve=None, fetch=None, notes=None):
         if name == "deep_research_plan":
             return json.dumps({"objective": "o", "sub_questions": ["a"], "search_queries": ["alpha"], "evaluation_criteria": [], "source_types": ["academic"]})
         if name == "deep_research_assessment":
-            return json.dumps({"sufficient": True, "coverage_score": 90, "gaps": [], "contradictions": [], "next_queries": []})
+            return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
         return "## 本文\nx [1]"
 
     async def web(q, n):
