@@ -76,11 +76,16 @@ def _module_loaded(name: str) -> bool:
     return bool(cpu_fan._super_io_directories())
 
 
+def _bundled(name: str) -> bool:
+    """Mac に同梱の道具（platforms/macos_tools。PDF は pypdfium2、文字の読み取りは macOS の Vision）を使うか。"""
+    return host.name == "macos" and Path(shutil.which(name) or "").parent.name == "macos_tools"
+
+
 def _has(probe: dict) -> bool:
     if not all(shutil.which(name) for name in probe.get("bins", [])):
         return False
     patterns = probe.get("globs", [])
-    return not patterns or any(glob.glob(pattern) for pattern in patterns)
+    return not patterns or _bundled("tesseract") or any(glob.glob(pattern) for pattern in patterns)
 
 
 def missing_packages(feature_id: str) -> list[str]:

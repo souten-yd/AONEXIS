@@ -166,6 +166,16 @@ def test_system_packages_show_brew_on_mac(mac, monkeypatch):
         assert "sudo" not in str(error.value)
 
 
+def test_bundled_pdf_tools_need_no_brew_on_mac(mac, monkeypatch):
+    """目的: 同梱の道具（PDF と macOS の文字読み取り）で動く Mac に、要らない brew install を勧めないこと。
+    評価: 同梱の道具を使うときは導入済み。Homebrew の tesseract で日本語が無いときは今までどおり足りないと出す。"""
+    monkeypatch.setattr(system_packages.glob, "glob", lambda pattern: [])
+    monkeypatch.setattr(system_packages.shutil, "which", lambda name: f"/app/platforms/macos_tools/{name}")
+    assert registry.status("system-ocr")["installed"] and registry.status("system-ocr")["install_command"] == ""
+    monkeypatch.setattr(system_packages.shutil, "which", lambda name: f"/opt/homebrew/bin/{name}")
+    assert registry.status("system-ocr")["install_command"] == "brew install tesseract-lang"
+
+
 def test_playwright_skips_the_ui_test_browsers_without_node(monkeypatch, tmp_path):
     """目的: Node.js の無い Mac でも、Workflow 用のブラウザは入れられること。評価: 画面の試験の分だけ対象外になる。Linux は従来どおり。"""
     core = tmp_path / "frontend/node_modules/playwright-core"

@@ -87,7 +87,25 @@ class MacPlatform(HostPlatform):
 
     def extend_path(self, environ: dict[str, str] | None = None) -> list[str]:
         (os.environ if environ is None else environ).setdefault("AONEXIS_PYTHON", sys.executable)     # macos_tools が使う Python
-        return super().extend_path(environ)
+        return super().extend_path(environ) + self._extend_node(os.environ if environ is None else environ)
+
+    def _extend_node(self, env: dict[str, str]) -> list[str]:
+        """Homebrew などの Node.js が無いとき、install.sh が導入先に置いた物を使う（OpenCode や AI の CLI の導入に要る）。
+
+        npm で入れる物も導入先の tools/npm-global に置く（Node.js の版が変わっても残り、ホームを汚さない）。"""
+        root = env.get("CONTROL_DECK_ROOT")
+        if not root or shutil.which("npm", path=env.get("PATH", "")):
+            return []
+        nodes = [p for p in Path(root, "tools").glob("node-v*/bin") if (p / "npm").exists()]
+        if not nodes:
+            return []
+        node = max(nodes, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)])
+        shared = Path(root, "tools", "npm-global")
+        added = [str(shared / "bin"), str(node)]
+        env["PATH"] = os.pathsep.join([env.get("PATH", ""), *added])
+        env.setdefault("npm_config_prefix", str(shared))
+        env.setdefault("npm_config_cache", str(Path(root, "cache", "npm")))
+        return added
 
     node_kind = "mac"
     unified_memory = True

@@ -1040,7 +1040,9 @@ cmd_change_class() {
 }
 
 cmd_backup() {
-  check_root; check_python; ensure_venv; load_database_env
+  check_root
+  [ "$(uname -s)" != Darwin ] || exec bash "$REPO_ROOT/scripts/backup.sh" "$@"      # Mac は導入先の venv を使う（OS の python3 は古い）
+  check_python; ensure_venv; load_database_env
   exec bash "$REPO_ROOT/scripts/backup.sh" "$@"
 }
 
@@ -1168,7 +1170,9 @@ cmd_disable_desktop() {
 }
 
 cmd_restore() {
-  check_root; check_python; ensure_venv; load_database_env
+  check_root
+  [ "$(uname -s)" != Darwin ] || exec bash "$REPO_ROOT/scripts/restore.sh" "$@"      # Mac は導入先の venv を使う（OS の python3 は古い）
+  check_python; ensure_venv; load_database_env
   exec bash "$REPO_ROOT/scripts/restore.sh" "$@"
 }
 
