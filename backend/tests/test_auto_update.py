@@ -259,3 +259,31 @@ def test_a_failing_release_is_announced_at_most_twice(env, monkeypatch):
     failures = [message for title, message in messages if "失敗" in title]
     assert len(env["started"]) == 2 and len(failures) == 2
     assert "自動では更新しません" not in failures[0] and "自動では更新しません" in failures[1]
+
+
+def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch):
+    """目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
+    根拠: 新しい本体が起動した時点では、更新の仕事がまだ応答を確かめていて、状態は「更新中」。
+    対象: file:backend/app/maintenance/auto_update.py
+    評価: 起動時は更新中、次の巡回で成功になったとき、知らせがちょうど 1 回届く。"""
+    saved = {"phase": "running", "automatic": True, "release_tag": "ControlDeck_v0.13", "new_sha": "a" * 40}
+    monkeypatch.setattr(self_update, "_saved_state", lambda: dict(saved))
+    monkeypatch.setattr(self_update, "_write_state", lambda value: saved.update(value))
+    rounds = []
+
+    async def tick(idle_since, _now):
+        rounds.append(list(env["notified"]))
+        saved["phase"] = "succeeded"
+        if len(rounds) == 3:
+            raise asyncio.CancelledError
+        return None
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(auto_update, "tick", tick)
+    monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
+    monkeypatch.setattr("app.config.isolated", lambda: False)
+    with pytest.raises(asyncio.CancelledError):
+        run(auto_update.auto_update_loop())
+    assert rounds == [[], ["AONEXIS を更新しました"], ["AONEXIS を更新しました"]]

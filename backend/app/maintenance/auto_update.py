@@ -275,7 +275,7 @@ async def notify(title: str, message: str, *, kind: str = "update") -> None:
 
 
 async def report_result_once() -> None:
-    """再起動の後、直前の更新の結果を一度だけ知らせる。"""
+    """直前の自動更新の結果を一度だけ知らせる。"""
     from app.maintenance import self_update
 
     state = await asyncio.to_thread(self_update._saved_state)
@@ -352,12 +352,13 @@ async def auto_update_loop() -> None:
 
     if isolated():
         return
-    try:
-        await report_result_once()
-    except Exception:  # noqa: BLE001
-        logger.exception("更新結果の通知に失敗しました")
     idle_since: float | None = None
     while True:
+        try:
+            # 起動した時点では、更新の仕事がまだ応答を確かめている（結果は書かれていない）ので、起動時の 1 回だけでは届かない
+            await report_result_once()
+        except Exception:  # noqa: BLE001
+            logger.exception("更新結果の通知に失敗しました")
         try:
             # 使われていない時間を数えるため、確認は短い間隔で行う。Release の取得は
             # self_update.status が行うので、GitHub への問い合わせは check_interval に合わせる。
