@@ -1,6 +1,9 @@
 """環境変数など秘密値の保存用暗号化（Fernet）。鍵は data_dir 内 0600 で保管。"""
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import os
 from functools import lru_cache
 
@@ -10,7 +13,7 @@ from app.config import data_dir
 
 
 @lru_cache
-def _fernet() -> Fernet:
+def _fernet_material() -> tuple[Fernet, bytes]:
     key_path = data_dir() / "secret.key"
     if key_path.exists():
         key = key_path.read_bytes().strip()
@@ -19,7 +22,16 @@ def _fernet() -> Fernet:
         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(key)
-    return Fernet(key)
+    fernet = Fernet(key)  # Validate the persisted key before deriving either credential.
+    # Fernet's specified raw key format is signing-key || encryption-key (16 bytes each).
+    # Keep the existing digest key stable without reading fields on the Fernet instance.
+    signing_half = base64.urlsafe_b64decode(key)[:16]
+    digest_key = hashlib.sha256(b"control-deck-keyed-digest:" + signing_half).digest()
+    return fernet, digest_key
+
+
+def _fernet() -> Fernet:
+    return _fernet_material()[0]
 
 
 def encrypt_text(plain: str) -> str:
@@ -60,8 +72,5 @@ def keyed_digest(purpose: str, message: str, *, length: int = 32) -> str:
 
     同じ purpose と message なら何度でも同じ値になるので、DB に控えを持たずに照合できる。
     鍵そのものは外へ出ない（HMAC-SHA256）。"""
-    import hashlib
-    import hmac
-
-    key = hashlib.sha256(b"control-deck-keyed-digest:" + _fernet()._signing_key).digest()  # noqa: SLF001
+    _, key = _fernet_material()
     return hmac.new(key, f"{purpose}\x00{message}".encode(), hashlib.sha256).hexdigest()[:length]

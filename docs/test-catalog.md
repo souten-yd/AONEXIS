@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 531 ファイル、6273 テスト（目的の未記入 7 ファイル）
+- backend: 532 ファイル、6276 テスト（目的の未記入 7 ファイル）
 - E2E: 234 spec、613 テスト
 
 ## backend（backend/tests）
@@ -2130,6 +2130,14 @@
 
 - `test_password_change_reauthenticates_revokes_sessions_and_audits`
 - `test_totp_verify_and_disable_have_shared_user_endpoint_limits`
+
+### backend/tests/test_crypto_fernet_compat.py
+
+目的: 秘密値の暗号化と固定の印は、Fernet の公開の口だけで作り、今までの値を変えない。 目的: cryptography を新しくしても、保存済みの暗号文・通知の登録・プレビューの印がそのまま使える。 根拠: cryptography 51 で Fernet の中の値（_signing_key）が無くなり、それを読んでいた keyed_digest が例外になる。 対象: file:backend/app/security/crypto.py 評価: 50.0.0 で作った印と暗号文を固定値で照合し、公開の口だけの Fernet でも同じ値になる。壊れた鍵では作らない。
+
+- `test_fernet_fixed_legacy_vectors_use_only_public_api`
+- `test_fernet_process_loads_one_shared_credential`
+- `test_fernet_malformed_credential_fails_closed`
 
 ### backend/tests/test_data_perms.py
 
@@ -10723,7 +10731,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 765・試験 6886・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 766・試験 6889・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10865,7 +10873,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 65 |
+| `auth-access` | 16 | 66 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
