@@ -7,15 +7,18 @@
 from __future__ import annotations
 
 import ctypes
+import functools
+import mimetypes
 import os
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import signal
 import subprocess
-import threading
 import sys
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -25,6 +28,10 @@ from typing import Any
 from app.platforms import launchd_web
 from app.platforms.base import HostPlatform, Memory
 
+
+# macOS の Python が知らない種類（Linux は /etc/mime.types で知っている）。Project Lab の 3D の表示に要る
+mimetypes.add_type("model/gltf-binary", ".glb")
+mimetypes.add_type("model/gltf+json", ".gltf")
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 
@@ -69,6 +76,55 @@ def _agent(name: str) -> tuple[str, str, Path]:
 NO_FORMULA = ("guacd",)
 
 
+@functools.lru_cache(maxsize=1)
+def _can_box() -> bool:
+    from app.platforms import seatbelt
+
+    return seatbelt.usable()
+
+
+def _mac_tool(name: str) -> str | None:
+    """mac_tool.py を呼ぶ小さな台本の場所。状態の置き場（データの中）と Python を台本に書いておく。"""
+    from app.config import data_dir
+
+    if name == "podman" and not _can_box():
+        return None
+    folder = data_dir().resolve() / "services" / "tools"
+    script = folder / name
+    command = [sys.executable, "-I", str(Path(__file__).with_name("mac_tool.py")), str(folder.parent / "running"), name]
+    text = f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n'
+    try:
+        if script.read_text(encoding="utf-8") == text:
+            return str(script)
+    except OSError:
+        pass
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = script.with_name(f".{name}.{os.getpid()}.{threading.get_ident()}")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.chmod(0o700)
+    os.replace(temporary, script)
+    return str(script)
+
+
+class _Usage(ctypes.Structure):          # <sys/resource.h> の rusage_info_v1
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), *((name, ctypes.c_uint64) for name in (
+        "user", "system", "pkg_wakeups", "wakeups", "pageins", "wired", "resident", "footprint", "started", "ended",
+        "child_user", "child_system", "child_pkg_wakeups", "child_wakeups", "child_pageins", "child_elapsed"))]
+
+
+class _Timebase(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+
+def _cpu_seconds(pid: int) -> float:
+    """そのプロセスと、終わった子の CPU 時間。"""
+    libc, usage, base = ctypes.CDLL(None), _Usage(), _Timebase()
+    libc.mach_timebase_info(ctypes.byref(base))
+    if libc.proc_pid_rusage(pid, 1, ctypes.byref(usage)) != 0:
+        return 0.0
+    return (usage.user + usage.system + usage.child_user + usage.child_system) * base.numer / base.denom / 1e9
+
+
 class MacPlatform(HostPlatform):
     name = "macos"
     apple_silicon = platform.machine() == "arm64"
@@ -88,6 +144,9 @@ class MacPlatform(HostPlatform):
 
     has_login_services = True
     gpu_api = "metal"
+    data_disks = False
+    box_browser = False              # Chrome は画面のサービス（windowserver）が要る。箱へ許すと利用者の画面に触れる
+    binary_target = "この Mac と同じ種類の Mac"
     default_shell = "/bin/zsh"       # macOS の標準（bash 3.2 は起動のたびに切り替えの案内を出す）
     # Apple silicon と Intel の Homebrew。最後は同梱の PDF・OCR の道具（Homebrew に本物があればそちらが先）
     tool_dirs = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", str(Path(__file__).with_name("macos_tools")))
@@ -508,3 +567,55 @@ class MacPlatform(HostPlatform):
         failed = [path.stem for path in sorted(units.directory.glob("cdapp-*.service")) if units.show(path.name)["ActiveState"] == "failed"]
         return failed + [label for pid, status, label in self._agents()
                          if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]
+
+    needs_box = True
+    shared_loopback = True
+    unit_timers = False
+
+    @property
+    def box_python(self) -> str:
+        return sys.executable            # /usr/bin/python3 は開発の道具（CLT）が無いと動かない
+
+    def tool(self, name: str) -> str | None:
+        from app.platforms import mac_tool
+
+        if name not in mac_tool.TOOLS:
+            return shutil.which(name)
+        return _mac_tool(name)
+
+    def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
+        places = [*places, _agent("web")[2].parents[1] / "Keychains"]
+        return [f"--property=InaccessiblePaths={shlex.join(str(p) for p in places)}", f"--property=ReadOnlyPaths={shlex.quote(str(keep))}"]
+
+    def repo_python(self, repo: Path) -> Path:
+        own = super().repo_python(repo)
+        return own if own.is_file() else Path(sys.executable)        # Mac は 1 つの venv を、版ごとのフォルダの外に置く
+
+    def tree_cpu_seconds(self, pid: int) -> float | None:
+        import psutil
+
+        try:
+            root = psutil.Process(pid)
+            tree = [root, *root.children(recursive=True)]
+        except (psutil.Error, OSError):
+            return None
+        return sum(_cpu_seconds(p.pid) for p in tree)
+
+    def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
+        import psutil
+
+        try:
+            proc = psutil.Process(pid)
+            return proc.name(), proc.cwd()
+        except (psutil.Error, OSError):
+            return "", ""
+
+    def terminal_groups(self, pid: int) -> tuple[int, int] | None:
+        code, out = _run("/bin/ps", "-o", "pgid=,tpgid=", "-p", str(pid))
+        fields = out.split()
+        return (int(fields[0]), int(fields[1])) if code == 0 and len(fields) == 2 else None
+
+    def command_lines(self) -> list[str]:
+        import psutil
+
+        return ["\0".join(p.info["cmdline"]) for p in psutil.process_iter(["cmdline"]) if p.info["cmdline"]]

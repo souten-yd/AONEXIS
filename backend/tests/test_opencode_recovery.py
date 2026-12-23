@@ -246,7 +246,7 @@ def test_query_timeout_reaps_only_systemctl_client(monkeypatch):
     process = Process()
     spawn = AsyncMock(return_value=process)
     monkeypatch.setattr(recovery.asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(recovery.shutil, "which", lambda _: "/usr/bin/systemctl")
+    monkeypatch.setattr(recovery.host, "tool", lambda _: "/usr/bin/systemctl")
     with pytest.raises(recovery.RecoveryError):
         asyncio.run(recovery._command(["show", "--", "cdfeature-opencode-test.service"], timeout=.01))
     assert process.killed

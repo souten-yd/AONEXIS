@@ -24,6 +24,7 @@ from app.board import tools as board_tools
 from app.knowledge import noesis_tools, patent_tools
 from app.knowledge import research as research_store
 from app.models import User
+from app.platforms import host
 from app.project_lab import cast_tools
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -1194,7 +1195,6 @@ def _ui_check_pod(claims: dict[str, Any]) -> tuple[str, set[int]]:
 
     AI アシスタントの箱は設定フォルダから決まる名前（cli_box.assistant_name）、開発の作業場（sandbox）は claims の
     `opencode:sandbox-<名前>`。pod が動いていなければホスト扱い（箱のつもりで見つからないときは、ホストの画面だけを検査する）。"""
-    import shutil
     import subprocess
 
     from app.integrations.opencode import provider
@@ -1212,7 +1212,7 @@ def _ui_check_pod(claims: dict[str, Any]) -> tuple[str, set[int]]:
         pod = cli_box.assistant_pod(cli_box.assistant_name(provider._config_dir_for(subject)))  # noqa: SLF001
     if not pod:
         return "", set()
-    podman = shutil.which("podman")
+    podman = host.tool("podman")
     if not podman:
         return "", set()
     running = subprocess.run([podman, "ps", "-q", "--filter", f"pod={pod}"], capture_output=True, text=True, timeout=20, check=False)

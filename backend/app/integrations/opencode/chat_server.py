@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 from app.http_tls import shared_ssl_context
 from app.integrations.opencode import child_steps
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.opencode.chat_server")
 
@@ -281,7 +282,7 @@ async def _healthy(server: Server) -> bool:
 
 
 def _unit_active(unit: str) -> bool:
-    systemctl = shutil.which("systemctl")
+    systemctl = host.tool("systemctl")
     if systemctl is None:
         return False
     result = subprocess.run([systemctl, "--user", "is-active", f"{unit}.service"],
@@ -290,7 +291,7 @@ def _unit_active(unit: str) -> bool:
 
 
 def _stop_unit(unit: str) -> None:
-    systemctl = shutil.which("systemctl")
+    systemctl = host.tool("systemctl")
     if systemctl is not None:
         subprocess.run([systemctl, "--user", "stop", f"{unit}.service"],
                        capture_output=True, timeout=30, check=False)
@@ -356,7 +357,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
 
     settings = provider.get_settings()
     runtime, binary = provider.active_binary()
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if systemd_run is None:
         raise ChatServerError("systemd user manager を利用できません")
     endpoint = str(settings["base_url"]).rstrip("/")
@@ -436,7 +437,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
 
     if network != "gateway":
         raise ChatServerError(f"作業場の network は {network} にまだ対応していません")
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if systemd_run is None:
         raise ChatServerError("systemd user manager を利用できません")
     _, binary = provider.active_binary()
@@ -482,7 +483,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
         raise ChatServerError(str(exc)) from exc
     # 前回の残り（コンテナ名が同じだと起動できない）を先に消す
     _stop_unit(server.unit)
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "rm", "-f", f"{sandbox.CONTAINER_PREFIX}{box.name}-chat"],
                    capture_output=True, timeout=60, check=False)
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",

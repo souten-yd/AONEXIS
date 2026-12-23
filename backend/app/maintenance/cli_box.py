@@ -35,6 +35,7 @@ from typing import Callable
 from app.commander import accounts
 from app.config import data_dir
 from app.maintenance import egress_proxy, sandbox
+from app.platforms import host
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ def _connectable(path: Path) -> bool:
 
 
 def _systemd_run(unit: str, command: list[str], *, rw: Path, env_file: Path | None = None) -> None:
-    systemd_run = shutil.which("systemd-run")
+    systemd_run = host.tool("systemd-run")
     if not systemd_run:
         raise BoxError("systemd-run が必要です（箱の外の中継を起こせません）")
     backend = Path(__file__).resolve().parents[2]
@@ -170,14 +171,14 @@ def _systemd_run(unit: str, command: list[str], *, rw: Path, env_file: Path | No
 
 
 def _stop_unit(unit: str) -> None:
-    systemctl = shutil.which("systemctl") or "systemctl"
+    systemctl = host.tool("systemctl") or "systemctl"
     subprocess.run([systemctl, "--user", "stop", f"{unit}.service"], capture_output=True, timeout=30, check=False)
     subprocess.run([systemctl, "--user", "reset-failed", f"{unit}.service"], capture_output=True, timeout=30, check=False)
 
 
 def _unit_tail(unit: str) -> str:
     """起動しなかった unit の最後のログ（原因を error に載せる）。"""
-    done = subprocess.run([shutil.which("journalctl") or "journalctl", "--user", "-u", unit, "-n", "5", "--no-pager", "-o", "cat"],
+    done = subprocess.run([host.tool("journalctl") or "journalctl", "--user", "-u", unit, "-n", "5", "--no-pager", "-o", "cat"],
                           capture_output=True, text=True, timeout=10, check=False)
     return " / ".join(done.stdout.strip().splitlines()[-3:])[-400:]
 
@@ -187,7 +188,7 @@ def ensure_egress(profile: str) -> Path:
     sock = egress_socket(profile)
     if _connectable(sock):
         return sock
-    systemctl = shutil.which("systemctl") or "systemctl"
+    systemctl = host.tool("systemctl") or "systemctl"
     subprocess.run([systemctl, "--user", "stop", f"cd-cli-egress-{profile}-{_place()}-*.service"],
                    capture_output=True, timeout=30, check=False)         # 古い版（許可リストが違う）
     _stop_unit(egress_unit(profile))
@@ -213,7 +214,7 @@ def sweep_stale() -> int:
         try:
             if not run.is_dir() or now - run.stat().st_mtime < STALE_SECONDS:
                 continue
-            alive = subprocess.run([shutil.which("podman") or "podman", "ps", "-q", "--filter", f"name=cd-cli-{run.name}"],
+            alive = subprocess.run([host.tool("podman") or "podman", "ps", "-q", "--filter", f"name=cd-cli-{run.name}"],
                                    capture_output=True, text=True, timeout=30, check=False)
             if alive.returncode != 0 or alive.stdout.strip():
                 continue
@@ -245,6 +246,7 @@ def protected_paths() -> list[Path]:
 
 def guard(mounts: list[Path], allowed: list[Path]) -> None:
     """マウントが守る場所を含む・守る場所の中なら BoxError。allowed は例外（この実行のフォルダ・外向きのソケットの置き場）。"""
+    from app.files import service as files
     from app.security.paths import is_within, normalize
 
     allow = [normalize(str(p)) for p in allowed]
@@ -253,7 +255,7 @@ def guard(mounts: list[Path], allowed: list[Path]) -> None:
         if any(path == a or is_within(path, a) for a in allow):
             continue
         for deny in protected_paths():
-            if path == deny or is_within(path, deny) or is_within(deny, path):
+            if files._same_or_within(path, deny) or files._same_or_within(deny, path):  # noqa: SLF001 - ~/.SSH のような別の書き方も同じ場所とみなす
                 raise BoxError(f"{path} は守る資料・秘密を含む場所なので、箱へは見せられません")
 
 
@@ -352,6 +354,8 @@ class Run:
     extra_outputs: tuple[str, ...] = ()   # 担い手が明示した出力のフォルダ（HOME からの相対）。OUTPUT_DIRS と同じく保管へ写す
     keep_to: Path | None = None   # 箱の HOME に作られた成果物（OUTPUT_DIRS）を、箱を消す前に写す先（チームごとの保管）
     github: bool = False
+    egress_port: int = EGRESS_PORT
+    relay_port: int = RELAY_PORT
     _finished: bool = False
 
     def __post_init__(self) -> None:
@@ -372,11 +376,14 @@ class Run:
         self.config_dir = self.home / (".claude" if self.cli_id == "claude" else ".codex")
         self.source = login_source(self.cli_id, self.account_env) if self.cli_id in LOGIN_FILES else None
         self._relay = False
+        # 箱の 127.0.0.1 がこの機械と同じ OS では、同時に動く箱どうしでぶつからないよう、実行ごとに空いたポートを使う
+        if host.shared_loopback:
+            self.egress_port, self.relay_port = _free_port(), _free_port()
         self.started = time.time()
 
     def relay_url(self, api: str) -> str:
         """箱の中の CLI が呼ぶ ControlDeck の口（中継。本物のトークンは箱の外の中継が付ける）。"""
-        return f"http://127.0.0.1:{RELAY_PORT}{api}"
+        return f"http://127.0.0.1:{self.relay_port}{api}"
 
     def start_relay(self, *, token: str, api: str, any_tool: bool = False, ops: str = "") -> None:
         """ops は本番の道具の段階: ""（渡さない。この引数の既定）・"read"（読むだけ。OPS_DEFAULT）・"write"（読む + 操作）。"""
@@ -452,10 +459,10 @@ class Run:
             stage_login(self.cli_id, self.source, self.config_dir, self.account_env)
         forwarder = self.sock_dir / "box_forward.py"
         shutil.copyfile(Path(__file__).with_name("box_forward.py"), forwarder)
-        mappings = ["--map", f"{EGRESS_PORT}={egress}"]
+        mappings = ["--map", f"{self.egress_port}={egress}"]
         if self._relay:
-            mappings += ["--map", f"{RELAY_PORT}={self.sock_dir / 'relay.sock'}"]
-        proxy = f"http://127.0.0.1:{EGRESS_PORT}"
+            mappings += ["--map", f"{self.relay_port}={self.sock_dir / 'relay.sock'}"]
+        proxy = f"http://127.0.0.1:{self.egress_port}"
         box_env = {
             "PATH": ":".join([str(Path(exe).parent), sandbox.tool_path()]), "HOME": str(self.home),
             "LANG": os.environ.get("LANG", "C.UTF-8"), "NO_COLOR": "1",
@@ -512,10 +519,10 @@ class Run:
         if self.team_inputs is not None and self.team_inputs.is_dir():
             ro_binds.append((self.team_inputs, Path(TEAM_INPUTS_BOX)))
         argv = sandbox.container_argv(
-            ["/usr/bin/python3", str(forwarder), *mappings, "--", *command],
+            [host.box_python, str(forwarder), *mappings, "--", *command],
             workdir=self.cwd, writable=writable, readonly=readonly, overlays=overlays, env=box_env,
             name=self.name, network="none", binds=[(self.tmp, Path("/tmp"))],            # /tmp は実行ごと（他の作業場の下書きを見せない）
-            ro_binds=ro_binds,
+            ro_binds=ro_binds, ports=[self.egress_port, self.relay_port] if host.shared_loopback else (),
             hide=provider._sibling_projects(self.cwd))  # noqa: SLF001
         host_env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS")
                     if os.environ.get(k)}
@@ -551,7 +558,7 @@ class Run:
         return copied
 
     def cleanup(self) -> None:
-        podman = shutil.which("podman") or "podman"
+        podman = host.tool("podman") or "podman"
         subprocess.run([podman, "rm", "-f", "-t", "2", self.name], capture_output=True, timeout=60, check=False)
         if self.source is not None:
             write_back_login(self.cli_id, self.source, self.config_dir)
@@ -572,6 +579,7 @@ class Run:
 
             ledger.record_result(self.cli_id, self.id, self.skill_ids, "blocked" if blocked else "ended")      # 客観の結果: 外への通信を断られたか（成否は仕事の状態・関門から Noesis が読む）
         self._finished = True
+        _reserved_ports.difference_update((self.egress_port, self.relay_port))
         self.rescue_outputs()
         shutil.rmtree(self.dir, ignore_errors=True)
         if self.dir.exists():     # 箱が作ったマウントの足場（subuid の持ち主）は、箱の uid の名前空間で消す
@@ -676,7 +684,7 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
 
     gate なら、pod の外向きを関所（egress_proxy の opencode の許可リスト）だけに絞る（設定 `pod_egress_gate`・既定は切）。
     link.egress_port へ関所のポートを入れる（呼び出し側が pod の中の HTTPS_PROXY に使う）。"""
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     sweep_assistants()
     stop_assistant(link.name)
     env_file = root() / f".relay-{link.name}.env"
@@ -727,7 +735,7 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
 
 def sweep_assistants() -> None:
     """落ちた実行・止まった会話の残り（全部のコンテナが終わった pod と、その中継）を片付ける。"""
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     done = subprocess.run([podman, "pod", "ps", "--filter", "name=cd-asst-", "--filter", "status=exited", "--format", "{{.Name}}"],
                           capture_output=True, text=True, timeout=30, check=False)
     for pod in done.stdout.split():
@@ -736,7 +744,7 @@ def sweep_assistants() -> None:
 
 
 def stop_assistant(name: str) -> None:
-    podman = shutil.which("podman") or "podman"
+    podman = host.tool("podman") or "podman"
     subprocess.run([podman, "pod", "rm", "-f", "-t", "2", assistant_pod(name)], capture_output=True, timeout=60, check=False)
     _stop_unit(assistant_unit(name))
     _stop_unit(assistant_egress_unit(name))

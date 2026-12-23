@@ -940,7 +940,9 @@ def test_the_session_is_told_how_to_spend_its_context(monkeypatch, tmp_path):
     # 文脈の使い方が先頭。自動レビュー（既定オン）の手順がその後に続く。
     assert payload["instructions"][0] == str(notes)
     # 同時 1 のモデルでは reviewer を子で起こさない形（auto-review-solo.md）。余裕のあるモデルは auto-review.md
-    assert payload["instructions"][1:] in ([str(notes.with_name("auto-review.md"))], [str(notes.with_name("auto-review-solo.md"))])
+    # macOS の箱だけの違い（/tmp・port）を書いたものは、その OS でだけ間に入る
+    rest = [p for p in payload["instructions"][1:] if p != str(notes.with_name("agent-notes-shared-box.md"))]
+    assert rest in ([str(notes.with_name("auto-review.md"))], [str(notes.with_name("auto-review-solo.md"))])
 
 
 def test_the_contract_description_is_published_once_not_twice(monkeypatch):

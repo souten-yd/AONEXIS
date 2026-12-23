@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.config import data_dir, get_config
+from app.config import data_dir, codedev_dir, get_config
 from app.files import service as files
+from app.platforms import host
 from app.security.paths import is_within, normalize
 
 
@@ -22,6 +23,8 @@ def roots() -> list[Path]:
         p = normalize(raw)
         if p.is_dir() and p not in out:
             out.append(p)
+    if not out and not host.data_disks:      # 既定のデータディスクが無い OS では、作業場所（CodeDEV）をルートにする
+        out.append(normalize(str(codedev_dir())))
     return out
 
 

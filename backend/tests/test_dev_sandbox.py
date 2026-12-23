@@ -349,6 +349,7 @@ def test_relay_env_file_is_0600_outside_the_box_and_token_stays_out_of_argv(repo
     assert not any("tok-7" in part for part in start), "トークンは argv に出さない"
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_opencode_config_points_the_bridge_at_the_relay_without_the_mcp_token(repo, monkeypatch):
     box = sandbox.create("cfg2", str(repo))
     (box.path.parent / ".relay").mkdir(exist_ok=True)

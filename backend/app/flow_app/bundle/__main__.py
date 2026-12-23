@@ -13,6 +13,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 
+if sys.version_info < (3, 11):      # 読み込む部品が 3.11 の書き方を使う。macOS に付いてくる python3 は 3.9
+    raise SystemExit("Python 3.11 以上で動かしてください（今の Python: %d.%d）" % sys.version_info[:2])
+
 from flowapp.runner import FlowError, run_flow
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
