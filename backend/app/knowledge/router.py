@@ -42,12 +42,6 @@ def _wrap(fn, *args, **kwargs):
         raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
 
 
-@router.get("/material-kinds")
-async def material_kinds_table(user: User = VIEW):
-    """資料の種類の表（id・表示名・並び・どこから引くか）。探す・資料・入れるの画面が同じ表を読む（knowledge/material_kinds の 1 か所。画面は読み替えの表を持たない）。"""
-    return material_kinds.table()
-
-
 @router.get("/documents")
 async def list_documents(
         category: str = Query("patent", max_length=120),
@@ -103,15 +97,6 @@ async def list_trash(user: User = VIEW):
     return {"items": items, "collections": trash.trashed_collections(items), "retention_days": trash.RETENTION_DAYS}
 
 
-@router.delete("/documents/{ref}")
-async def delete_document(ref: str, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
-    out = await asyncio.to_thread(_wrap, trash.trash, [ref])
-    if not out["trashed"]:
-        raise HTTPException(status_code=404, detail="文書がありません")
-    _audit_refs(db, user, request, "knowledge.documents_delete", [ref], out["trashed"])
-    return {**out, "retention_days": trash.RETENTION_DAYS}
-
-
 class BookTitleBody(BaseModel):
     title: str = Field(min_length=1, max_length=books.BOOK_TITLE_MAX)
 
@@ -161,18 +146,6 @@ async def save_research(body: ResearchBody, user: User = Depends(EDIT)):
     return await asyncio.to_thread(_wrap, lambda: research.save(
         question=body.question, answer=body.answer, evidence=body.evidence, claims=body.claims, points=body.points,
         created_by="assistant", conversation_id=body.conversation_id, confidential=body.confidential))
-
-
-class VerdictsBody(BaseModel):
-    verdicts: list[dict] = Field(min_length=1, max_length=200)
-
-
-@router.post("/research/{ref}/verdicts")
-async def set_research_verdicts(ref: str, body: VerdictsBody, user: User = Depends(EDIT)):
-    """主張ごとの判定（Supported など）を書く。判定を付ける段（別の班）がここへ書く。"""
-    from app.knowledge import research
-
-    return await asyncio.to_thread(_wrap, research.set_verdicts, ref, body.verdicts)
 
 
 @router.get("/research/{ref}")

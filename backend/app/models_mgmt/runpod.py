@@ -29,6 +29,7 @@ import httpx
 
 from app.config import data_dir
 from app.jsonfile import write_json
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.models.runpod")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -96,15 +97,7 @@ def _num(value: Any, low: float, high: float, default: float | None) -> float | 
 
 
 def api_key() -> str:
-    from app.security.crypto import decrypt_text
-
-    token = str(_load().get("key") or "")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし
-        return ""
+    return keystore.unseal(_load().get("key"))       # 復号できなければ鍵なし
 
 
 def settings() -> dict:
@@ -327,16 +320,8 @@ def set_pod_key(pod_id: str, key: str) -> None:
 
 
 def pod_key(pod_id: str) -> str:
-    from app.security.crypto import decrypt_text
-
     keys = _load().get("pod_keys")
-    token = str(keys.get(pod_id) or "") if isinstance(keys, dict) else ""
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（鍵なしでは送らない）
-        return ""
+    return keystore.unseal(keys.get(pod_id)) if isinstance(keys, dict) else ""       # 復号できなければ鍵なし（鍵なしでは送らない）
 
 
 def forget_pod_key(pod_id: str) -> None:

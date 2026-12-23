@@ -1,7 +1,7 @@
 # ルートの重複の洗い出しと統廃合の案（2026-11-29）
 
 利用者の決まり（2026-11-29）「同じ機能なのに別のルートが発生しないようにすること。現在無駄なルートがある場合は統廃合処理を実施すること」。
-この文書は**調べた結果と案**。2026-11-29 に第 7 節のとおり一部を実施した（残りは案のまま）。
+1〜6 節は 2026-11-29 に**調べた結果と案**（その時点の行番号のまま）。実施した物は 7〜9 節にある。今も残る物は 9 節の終わりの表だけ。
 地図の正本は `backend/app/route_map.py`、画面は「ルートマップ」（`/route-map`、Diagnostics から開く。エキスパートで「同じ元・先・道のルートの組」を一覧できる）。
 
 ## 見方
@@ -107,6 +107,8 @@
 
 ## 4. 実装の重複の一覧（要約）と提案する順序
 
+8 本とも実施した（1・3・5・8 は 8 節、4・6・7 は 7 節、4 の残りは 9 節、2 は 2026-12 のはじめまでに `runtime_provider.post_json` へ寄せ、`tests/test_llm_chokepoint.py` が再発を落とす）。
+
 | 優先 | 重複 | 案 | 危険度 |
 |---|---|---|---|
 | 1 | Workflow の `http.request`・ダウンロード・webhook（`nodes.py`）が内部アドレスの検査を通らない（LLM の道具からも呼べる） | `guarded_client` へ。まず「ルートの重複」ではなく安全の問題として直す | 高 |
@@ -149,7 +151,7 @@
 ### やらなかったこと（理由）
 
 - `ext-news-hub-llm` → `llm-gw-news`、`nx-team-leader-research-web` → `ext-research-search`: 元ノード（`news_hub`・`mcp_bridge`）が違うので、まとめると元が嘘になる。
-- cloud・hub・VAPID の鍵の保存庫: 複数の項目・鍵ペアで形が違う（次の段）。`hf.py` は gateway の設定ファイルに同居する形のまま、暗号の呼び出しだけ keystore に寄せた。AGENTS.md の「`secretbox` / `settings_keys`」という名前は実体が無いので、keystore へ直す（下記）。
+- cloud・hub・VAPID の鍵の保存庫: 複数の項目・鍵ペアで形が違う（次の段。2026-12-23 に読み書きの部品だけ寄せた。9 節）。`hf.py` は gateway の設定ファイルに同居する形のまま、暗号の呼び出しだけ keystore に寄せた。AGENTS.md の「`secretbox` / `settings_keys`」という名前は実体が無いので、keystore へ直す（下記）。
 - `hf_search` の HTTP クライアント統一・egress・LLM 呼び出しの統合: 別の担い手（egress-unify）と `feat/protect-ideas-standards` の担当。
 - `nx-*`・`mcp-*` など、守りの違いを書く行は意味があるので残した。
 
@@ -163,4 +165,80 @@
 - **優先 8**（通知）: `alerts/notify.send_notification` の Webhook を `guarded_client` へ。
 - **固定ホストの取得**: `egress.pinned_get_sync` / `pinned_stream_sync`（同期。urlopen の代わり）と `pinned_client`（非同期のダウンロード）。https・許可ホスト（`GITHUB_API`・`GITHUB_DOWNLOAD`・`HF_HOSTS`・`PYPI_HOSTS`・`DOCKER_HUB`）だけ、**リダイレクトの各段も検査**、接続は検査済みの IP に固定。対象: `release_bundle`（`_bounded_get`・`_download`。以前は最後の URL だけ検査）・`self_update`・`maya_s`・`strata`・`radiance`・`sly_radiance`・`release_assets`・`asr`・`cpu_reranker`・`supertonic`。
 - **LAN・同じ機械への接続**（Noesis・管理アプリのヘルスチェック）: `egress.guarded_sync_client(policy=PRIVATE_OK_POLICY)`。LAN・ループバックは通し、クラウドのメタデータ（169.254.x.x）へは出ない。
-- 残り（`route_verify.KNOWN_GAPS` の 13 件）: LLM の base_url を叩く `nodes.py` の LLM 系・`rag.py`・`rag_graph.py`・`flow_app runner`・`cloud.py`・`runtime_provider.py`（優先 2。別の担い手の作業中）と、`llm-visual-review` の `local_only`・`sbx-relay-mcp` の `no_secrets`（静的に証明できない主張）。
+- 当時の残り（`route_verify.KNOWN_GAPS` の 13 件。2026-12-23 に 0 件になった。9 節）: LLM の base_url を叩く `nodes.py` の LLM 系・`rag.py`・`rag_graph.py`・`flow_app runner`・`cloud.py`・`runtime_provider.py`（優先 2。別の担い手の作業中）と、`llm-visual-review` の `local_only`・`sbx-relay-mcp` の `no_secrets`（静的に証明できない主張）。
+
+## 9. 入口の整理と、残りの統合（2026-12-23 `refactor/route-cleanup`）
+
+利用者（2026-12-23）「ルートの適正化を徹底」。6 節までが情報の伝達ルートだったのに対し、ここでは HTTP と WebSocket の入口も全部数えた。
+
+### 9.1 数
+
+| | 前 | 後 |
+|---|---|---|
+| 既定の構成の入口（道の数。WebSocket 13 を含む） | 1079 | 1058 |
+| 同（メソッドごと） | 1104 | 1083 |
+| 同じメソッド・同じ形の道が 2 つある組 | 0 | 0 |
+| 先に登録された道に隠れて届かない入口 | 0 | 0 |
+| 決まった語の数が同じで、特定の値のときだけ重なる組（害なし） | 2 | 2 |
+| 呼び手が見つからない入口（下の台帳の照合。外との約束の 115 本を除く） | 67 | 53 |
+| `route_verify.KNOWN_GAPS`（既知の不合格） | 5 | 0 |
+
+- 数え方は `include_router` を全部開いた後の実物（OpenCode を有効にした構成は、Add-on の MCP と OpenCode の分が増える）。
+- 画面の router（React）は、重複・入口の無い画面とも 0。`/opencode` → `/opencode-v2` の転送は、保存された URL のために残す。
+- 消した 21 本のうち 7 本は、似た語が画面にあって照合では「呼び手あり」に見えた。画面のコードを 1 本ずつ読んで決めた。
+
+### 9.2 消した入口（21 本）
+
+画面・Service Worker・配備の道具・試験以外の呼び手が無く、同じ仕事の口がほかにあるか、画面からもう届かない物だけ。画面用の API は `X-Requested-With` と Cookie のセッションが要るので、外の機械が直接使っていることはまず無い。
+
+| 入口 | 今の口 |
+|---|---|
+| `GET /models/providers`・`GET /models/providers/{id}/health` | `/models/cloud-summary`・各ランタイムの状態 |
+| `DELETE /models/providers/{pid}/models/{id}`・`GET`/`PUT` `…/config` | `/models/llama/instances/{alias}/…`・各ランタイムの口 |
+| `POST /models/llama/switch`・`/start`・`/stop`・`GET`/`PUT` `/models/llama/instance` | `/models/llama/instances/{alias}/…`（名前つき。1 件だけだったころの互換の口） |
+| `GET /models/llama/endpoints/{id}/capacity` | `GET /models/llama/capacity` |
+| `GET /inference-nodes/homehub` | `/inference-nodes` の応答に入っている |
+| `POST /knowledge/collections/{name}/graph` | `…/graph-jobs`（同じ仕事をジョブで行う） |
+| `GET /knowledge/material-kinds` | 画面の語彙は同じ表から作る生成物（`material_kinds.py`）で、API では読まない |
+| `POST /knowledge/research/{ref}/verdicts` | `workflows/research_verify` が `research.set_verdicts` を直接呼ぶ |
+| `DELETE /knowledge/documents/{ref}` | 一括の削除（同じ `trash.trash`） |
+| `PUT /project-lab/projects/{id}/cast/people/{pid}/voice/readings` | `…/voice/retrial`（読みを渡して試作をやり直す） |
+| `POST /files/upload` | `/files/uploads`（分割。小さいファイルも同じ） |
+| `POST /skills/{id}/check-update` | `/skills/check-updates` |
+| `GET /alert-events`・`POST /alert-events/dismiss` | ホームの要約と `/home-notices`。解決済みを含む履歴を読む口は無くなった（DB には残る。画面からは 2026-12-01 から届かなかった） |
+
+### 9.3 1 つに寄せた物
+
+| 同じ仕事 | 前 | 後 |
+|---|---|---|
+| 資料の取り込み | `…/documents` と `…/ingest-jobs` が別々に読み取り・検査 | `knowledge_router._ingest_body`。同期のファイル読みで本体が止まるのも直った |
+| Radiance と Sly-Radiance の入口 7 本ずつ | 同じ形の写し | `models_mgmt/router._ContainerRuntime`（道・応答・監査の名前は同じ） |
+| 手元か外かの判定 | `runtime_provider`・`chat_persist`・`companion/talk`・`memory`・`commander/teams` が各自に `chat_local`・`offline`・接頭辞を見る | `security/caller_tier`（`outside_model`・`hand_url`・`leaves_machine`・`require_local_choice` など） |
+| 検査つきのダウンロード | Android SDK・Lean・Playwright・Release bundle・持ち歩く機器のアプリ・音声認識・読み上げ・並べ替えの 8 か所 | `web_collector/download.py`（ホストの固定・各段の検査・大きさ・SHA-256・失敗したら残さない） |
+| 鍵の保存庫の残り | `cloud`・`hub_link`・`webpush` が各自に一時ファイルと 0600、`runpod`・`nodes`・`homehub`・`cloud` が各自に復号の失敗を握る | `security/keystore` の `write_json`・`unseal`。保存の場所・形・暗号文は同じ。`cloud` は書いてから 0600 にしていたので、書いている間は他の利用者に読める瞬間があった |
+
+`KNOWN_GAPS` の 5 件（`knowledge-gate:judge-exception`）は、判定を `caller_tier` へ移して消した。例外の表を広げて消したのではない（試験 `test_access_gate_scenes` が、窓口の外の判定が 0 件であることと、入れると見つかることの両方を見る）。
+
+### 9.4 Mac 版の地図で直した誤り
+
+- `mcp-ops` に「バックアップを作れません（500）」が残っていた。直った後に、同じ確認を使うもう 1 本（`ui-api-monitor`）の記録だけを取り直していたため。動かし直して消した。
+- `llm-news-cpu`・`llm-ocw-ocr-cpu`・`dev-test-run` の「試験が落ちる」は、試験を機種で分ける前の記録。流し直した。`dev-test-run` は飛ばした試験の数も出すようにし、動かない所を書いた。
+- `route-check --only <線> --record` は、その線の分だけを書く。同じ確認を使うほかの線は、別に取り直す。
+
+### 9.5 残した物と理由
+
+- **外との約束（115 本）**: Add-on の実行部品と画面の中継・管理アプリの中継・持ち歩く機器・OpenAI 互換・webhook・MCP・GPU の順番。相手がこのリポジトリの外にいる。
+- **呼び手が見つからない 53 本**: 1 本ずつの理由は `backend/tests/test_route_callers.py` の `UNCALLED`。多くは、ほかに同じ仕事の口が無い物（Hugging Face の鍵を入れる・セーブの控えを戻す・RunPod の置き場を消す）。画面を作るか消すかは利用者が決める。
+- **まだ寄せていない重複**:
+
+| 重複 | 寄せない理由 | 案 | 危険度 |
+|---|---|---|---|
+| `models_mgmt/hf`・`news/cpu_llm`・`release_assets` のダウンロード | 途中から続ける・進み具合を出す・配布の目録から選ぶ、と形が違う | `download.py` に「続きから」を足してから移す。`cpu_llm` の宛先の検査は「安全の点検」の側で付ける | 中 |
+| `companion/usb`・`noesis_replica` の鍵の読み書き | 復号の失敗を「無い」にしてよいか（Wi-Fi の設定・写しの正しさ）が場所で違う | 失敗の扱いを決めてから `keystore` へ | 高 |
+| SHA-256 を数えるだけの小さな関数 | 数行で、読み方（ファイル・fd・メモリ）が違う | 触るときに `download.py` の物へ | 低 |
+
+### 9.6 再発の防止
+
+- `test_route_order.py`: 同じ形の道・隠れた道・決まった語の数が同じ重なり（今の 2 組だけ許す）。WebSocket と、OpenCode を有効にしたときだけ付く入口も見る。
+- `test_route_callers.py`: 呼び手の見つからない入口が増えると落ちる。台帳に残った古い項目でも落ちる。似た語があれば「呼び手あり」になる、ゆるい照合。
+- `test_access_gate_scenes.py`: 手元か外かの判定・実行元の確認を、`caller_tier` を通さずに呼ぶと落ちる。

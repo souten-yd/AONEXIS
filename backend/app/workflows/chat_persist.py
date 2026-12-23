@@ -1035,8 +1035,8 @@ async def route_message(
 
     if secret:
         try:
-            from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
+            from app.security import caller_tier
+            body.base_url, body.model = await asyncio.to_thread(caller_tier.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return AssistantPlan(mode="chat", reason="秘密の会話は管理下のローカル LLM で続けます",
@@ -1440,11 +1440,11 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
             if secret:
                 if params.get("mode", "chat") == "code":
                     raise RuntimeError(OPENCODE_REFUSAL)
-                from app.security import chat_local
+                from app.security import caller_tier
                 from app.models_mgmt.runtime_provider import RuntimeChatRequest, provider_for_base_url
 
-                base, model = await asyncio.to_thread(chat_local.require_local_choice, params["base_url"], params["model"])
-                if not await asyncio.to_thread(chat_local.serving, base, model):
+                base, model = await asyncio.to_thread(caller_tier.require_local_choice, params["base_url"], params["model"])
+                if not await asyncio.to_thread(caller_tier.serving, base, model):
                     provider = await asyncio.to_thread(provider_for_base_url, base)
                     await provider._timed_prepare(RuntimeChatRequest(base, model, [], local_only=True, managed_chat=True))
                 params = {**params, "base_url": base, "model": model}
@@ -2432,7 +2432,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
         if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
-            from app.security import chat_local
+            from app.security import caller_tier
             from app.knowledge import store as kstore
             from app.models_mgmt import context_budget
 
@@ -2440,10 +2440,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.models_mgmt.runtime_provider import resolve_target
 
                 # 守る資料を渡す呼び手は、実行元を確認できたローカル（この PC の登録済みのユニット・手元と確認できた home_lan のノード。
-                # chat_local.registered。決まり R1）。ループバックなら何でも、とはしない（別のプロセスの偽装を許さない）
+                # caller_tier.registered。決まり R1）。ループバックなら何でも、とはしない（別のプロセスの偽装を許さない）
                 resolved = resolve_target(base_url, model)
                 managed = resolved == (base_url, model) and await asyncio.to_thread(
-                    chat_local.registered, base_url, model)
+                    caller_tier.registered, base_url, model)
                 knowledge_tool = {"consumer": "local" if managed else "cloud",
                     "bound": [conversation_collection(conv_id)] if historical_materials else [],
                     "max_chars": _knowledge_chars(context_budget.for_model(base_url, model)),
@@ -2586,7 +2586,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     if knowledge_tool["consumer"] == "local" and access_gate.sources_protected(record.get("sources")):
                         # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
                         # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
-                        if not await asyncio.to_thread(chat_local.serving, base_url, model):
+                        if not await asyncio.to_thread(caller_tier.serving, base_url, model):
                             raise RuntimeError("保護資料を使うローカル LLM の実行元を確認できません")
                         changed = await asyncio.to_thread(_auto_confidential, conv_id, params.get("owner_user_id"))
                         if not changed and not await asyncio.to_thread(_is_confidential_conv, conv_id):
@@ -3264,8 +3264,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         if body.mode == "code":
             raise HTTPException(status_code=409, detail=offline.OPENCODE_REFUSAL)
         try:
-            from app.security import chat_local
-            body.base_url, body.model = await asyncio.to_thread(chat_local.require_local_choice, body.base_url, body.model)
+            from app.security import caller_tier
+            body.base_url, body.model = await asyncio.to_thread(caller_tier.require_local_choice, body.base_url, body.model)
         except offline.LocalModelUnavailable as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     if body.patent_case_id is not None and conv.owner_user_id is not None:

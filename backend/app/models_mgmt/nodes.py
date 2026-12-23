@@ -43,6 +43,7 @@ from app.config import data_dir
 from app.jsonfile import write_json
 from app.latency_stats import Stat
 from app.platforms import host as this_machine
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.models.nodes")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -538,8 +539,6 @@ def delete(node_id: str) -> None:
 
 
 def api_key_of(node: dict) -> str:
-    from app.security.crypto import decrypt_text
-
     if node.get("provider"):
         from app.models_mgmt import runpod
 
@@ -547,13 +546,7 @@ def api_key_of(node: dict) -> str:
             return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・AONEXIS の鍵は Pod へ送らない）
         return runpod.api_key()        # 鍵は RunPod の設定の 1 か所だけ（ノードごとには持たない）
 
-    token = str(node.get("key") or "")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（手元の判定にも通さない）
-        return ""
+    return keystore.unseal(node.get("key"))       # 復号できなければ鍵なし（手元の判定にも通さない）
 
 
 def auth_headers(node: dict) -> dict[str, str]:

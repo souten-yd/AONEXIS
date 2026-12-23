@@ -505,6 +505,19 @@ def test_route_verify_categories_check_passes_and_catches_a_stray_reader(tmp_pat
     assert rv.judge_calls_outside_gate(root / "backend" / "app" / "stray.py")
 
 
+def test_route_verify_refuses_a_second_road_to_the_local_check(tmp_path):
+    """手元か外部か・実行元の本人確認を caller_tier を通さず直に呼ぶファイルは、route-verify の knowledge-gate:judge-exception で不合格になる。
+    今の木には 1 つも無い（2026-12-23 に既知の例外 5 件を caller_tier へ寄せて 0 件にした。また別の道を増やさないため）。"""
+    from app import route_verify as rv
+
+    assert rv.judge_exception_files() == {}
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "stray.py").write_text(
+        "import asyncio\nfrom app.security import chat_local, offline\nasync def f(b, m):\n"
+        "    await asyncio.to_thread(chat_local.registered, b, m)\n    return offline.local_target(b, m)\n", encoding="utf-8")
+    assert rv.judge_exception_files(tmp_path) .keys() == {"backend/app/stray.py"}
+
+
 def test_export_refusal_is_decided_by_the_category_table_and_export_purpose(corpus):
     """書き出しの可否は、資料集の中の文書の区分（表）× 用途 export の表で決まる（collection_has_protected_docs）。
     今の動きからの変更: 一般の分野で local_only / prohibited の文書だけを含む資料集も、書き出しを断る（買った本の中身を外へ出さないため）。

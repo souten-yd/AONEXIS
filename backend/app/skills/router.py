@@ -206,18 +206,6 @@ async def check_updates(request: Request, db: Session = Depends(get_db),
     return {"items": results}
 
 
-@router.post("/{skill_id}/check-update")
-async def check_update(skill_id: str, request: Request, db: Session = Depends(get_db),
-                       user: User = Depends(require_permission("settings.manage"))):
-    try:
-        result = await asyncio.to_thread(registry.check_update, skill_id)
-    except registry.SkillError as exc:
-        raise _fail(exc) from exc
-    audit.record(db, "skill.check_update", user=user, resource_type="skill", resource_id=skill_id, request=request,
-                 metadata={"state": result["state"]})
-    return result
-
-
 @router.get("/{skill_id}/diff")
 def diff(skill_id: str, user: User = Depends(require_permission("settings.manage"))):
     """導入済みの版と、取り込んだ新しい版（隔離）の差分。"""

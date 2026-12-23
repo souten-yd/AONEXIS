@@ -499,7 +499,7 @@ embedding/reranker は対象外。2 回目以降は何もしない。
   さらに **500 を掴んだら待って投げ直す**（`_CAPACITY_RETRIES = 3`）。
   空き容量は正確に予測できないため、予測を厳しくするより弾かれてから吸収する方針。
   400 は再試行しない。共有KVを持たない provider（Ollama / 外部）は再試行しない。
-- API: `GET /models/llama/endpoints/{id}/capacity`。
+- API: `GET /models/llama/capacity`（全部の endpoint をまとめて返す。1 本ずつの `…/endpoints/{id}/capacity` は、呼び手が無いので 2026-12-23 に消した）。
 - UI: 「最大同時リクエスト数」+「KVを共有プールにする（推奨）」トグル。
   共有時と分割時で説明を出し分ける。
 

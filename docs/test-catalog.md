@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 516 ファイル、6032 テスト（目的の未記入 7 ファイル）
+- backend: 518 ファイル、6041 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、611 テスト
 
 ## backend（backend/tests）
@@ -40,6 +40,7 @@
 - `test_unmatched_document_is_protected_not_public`
 - `test_access_rules_api_requires_admin_validates_confirms_and_audits`
 - `test_route_verify_categories_check_passes_and_catches_a_stray_reader` — route-verify の knowledge-gate:categories が、今の木で合格し、関所の外が表を読む・判定の部品を呼ぶ木では不合格になる。
+- `test_route_verify_refuses_a_second_road_to_the_local_check` — 手元か外部か・実行元の本人確認を caller_tier を通さず直に呼ぶファイルは、route-verify の knowledge-gate:judge-exception で不合格になる。
 - `test_export_refusal_is_decided_by_the_category_table_and_export_purpose` — 書き出しの可否は、資料集の中の文書の区分（表）× 用途 export の表で決まる（collection_has_protected_docs）。
 - `test_standards_initial_values_follow_the_license_verdict` — 規格の初期値: 購入・不明・期限切れ＝AI 利用不可（埋め込み・LLM・VLM・Noesis・書き出しなし）／米国政府の公開規格＝公開で全部可。
 - `test_registered_standards_are_classified_by_the_default_table` — 実際に登録した規格: 購入＝license_prohibited・米国政府の公開規格＝public（外部のモデルにも出る）。
@@ -922,6 +923,8 @@
 目的: 呼び手の区分（security/caller_tier）と、鍵の会話で外部のモデルを選べない（R3）こと。 目的: - 「ローカルか」の判定が caller_tier 1 か所で、この PC のランタイム・手元と確認できた home_lan のノードは local、cloud:・外部 URL・ 手元と確認できないノードは external になること（利用者の決まり 2026-12-20）。 - 鍵の会話の送信で、外部のモデルを黙って置き換えず 409 と理由で断ること。home_lan のノードのモデルは選べて、選択肢にも出ること。 選択肢の API は鍵の会話に外部を出さず、理由を返すこと。 根拠: 2026-12-20 利用者の決まり R1・R3（~/ControlDeck-評価/配線の統廃合-20261220/設計-守る資料の関所.md）。 対象: file:backend/app/security/caller_tier.py, file:backend/app/security/chat_local.py, api:GET /api/v1/workflows/model-choices
 
 - `test_tier_of_target_local_and_external`
+- `test_destination_rules_of_the_llm_exit_live_in_caller_tier` — 目的: LLM の出口（check_destination）が使う宛先の区分を caller_tier へ移しても、通す・断るの境目が前と同じこと。
+- `test_closed_team_asks_caller_tier_which_models_are_outside` — 目的: Nexarch の閉じたチームが断るモデルの判定が caller_tier.outside_model の 1 か所で、種類ごとに断りの文があること。
 - `test_old_local_checks_are_windows_onto_caller_tier`
 - `test_locked_conversation_refuses_external_model_instead_of_replacing`
 - `test_home_lan_node_is_a_registered_and_serving_local_for_chat`
@@ -2009,6 +2012,12 @@
 - `test_patent_package_has_no_other_llm_entrypoints` — patents/ の中の LLM 呼び出しは上の表にあるものだけ（新しい呼び出し口が黙って増えない）。
 - `test_embedding_destination_must_be_loopback`
 
+### backend/tests/test_container_runtime_routes.py
+
+目的: Radiance・Sly-Radiance の登録・起動・停止の入口が、同じ 1 つの仕事（models_mgmt/router.py の _ContainerRuntime）を通ること。 目的: 2 組の入口（/models/radiance/instances… と /models/sly-radiance/instances…）は前は中身を書き写していた。1 つに寄せても、 応答・失敗の番号・監査の名前・モデルのパスの検査が前と同じであること。 根拠: 2026-12-23 ルートの整理（docs/route-consolidation.md 9 節）。 対象: file:backend/app/models_mgmt/router.py, api:GET /api/v1/models/radiance/instances, api:GET /api/v1/models/sly-radiance/instances 評価: ランタイムの部品を差し替え、起動・取得はしない。登録の無い別名は 404、ランタイムの例外は 422、別名の変更は 422。
+
+- `test_both_runtimes_share_one_job_behind_their_routes`
+
 ### backend/tests/test_content_guard.py
 
 目的: クラウド行きの要求の本文を、守るデータの指紋と照らして断る最後の関所（models_mgmt/content_guard.py）。 目的: - 呼び出し側の機密の印（ヘッダ）が無くても、本文が守るデータ（patents の分野の非公開文書・standards・ai_use が local_only/prohibited・ 案件の請求項やヒアリング）の写しなら、cloud: への要求が 403 で止まる。公開の文書・無関係な文章は止まらない。 - 判定は「同じ文書の指紋が近くに K 個以上かたまって一致」。散らばった決まり文句の一致・各文書に共通の定型文では止まらない。 - 守るデータが変わったら指紋が作り直される。止めたときの監査に本文を残さない。 根拠: 2026-11-29 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」「道は関所に集める」。印に頼る守りは、 印を付け忘れた道（新しい呼び出し・外部の API 利用）から漏れるため、ゲートウェイの出口で本文そのものを見る。 N・W・K・SPAN・DF_MAX の値は合成データでの誤検知・検知の測定で決めた（docs/ の報告・content_guard.py の冒頭）。
@@ -2569,6 +2578,8 @@
 - `test_private_ok_policy_for_hub_and_health_blocks_only_metadata`
 - `test_private_ok_policy_is_not_external_but_public_is_stopped_in_secret_scope`
 - `test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers` — 本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
+- `test_pinned_download_sync_keeps_the_gate_and_the_limit` — 上限つきで流して書く取得が、宛先の検査（https・許可ホスト）を通り、大きすぎれば止まり、既にある物を黙って上書きしないこと。
+- `test_pinned_download_places_a_file_only_after_size_and_sha256_match` — 非同期の取得は、大きさと SHA-256 が合ったときだけ置き、失敗しても前の物と途中の物を残さない・壊さないこと。
 
 ### backend/tests/test_electricity.py
 
@@ -3398,6 +3409,7 @@
 - `test_knowledge_sources_keys_unchanged`
 - `test_zen_file_shape_is_unchanged`
 - `test_old_ciphertext_written_before_the_refactor_is_still_readable` — 統合前のコードと同じ形（Fernet・crypto.encrypt_text）で書いた鍵のファイルを読める。
+- `test_key_files_written_by_hand_before_are_still_read_and_kept_0600` — 目的: 外部モデル（cloud）・Noesis とのつなぎ（hub_link）・Web Push の VAPID・RunPod・ノード・家のハブの鍵を keystore へ寄せても、前の形で
 
 ### backend/tests/test_knowledge_books.py
 
@@ -3635,7 +3647,7 @@
 
 ### backend/tests/test_knowledge_trash.py
 
-目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日→2026-12-05 に 30 日へ（置き場ごと消した事故のあと）。
+目的: 資料を選んで消す（ごみ箱つき）: POST /knowledge/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日→2026-12-05 に 30 日へ（置き場ごと消した事故のあと）。
 
 - `test_trashed_documents_vanish_from_list_search_and_identifier`
 - `test_restore_brings_back_chunks_and_search`
@@ -4005,7 +4017,6 @@
 - `test_removed_ollama_provider_is_not_found` — 目的: 撤去した Ollama の provider（id=ollama）を、画面や古いクライアントが操作しても落ちずに「見つからない」で返ること。
 - `test_llama_adapter_lists_and_controls_each_catalog_instance`
 - `test_external_provider_rejects_mutation`
-- `test_llama_common_config_rejects_identity_changes`
 - `test_common_provider_api_routes`
 - `test_managed_provider_is_marked_so_ui_can_hide_endpoint_url` — 管理下のモデルは接続先を意識させない。
 - `test_gateway_is_the_default_endpoint_for_llama_runtime` — llama.cpp運用時の既定接続先はゲートウェイ。
@@ -4279,12 +4290,11 @@
 
 ### backend/tests/test_material_kinds.py
 
-目的: 資料の種類の語彙（knowledge/material_kinds）が、探す・資料・AI の重みの全部の入口で同じ表として読まれること。 目的: 種類の id・表示名・並び・どこから引くか（手元の分野／Noesis の ident の形）が 1 か所だけにあり、検索の type・資料の分類・ search_weights（material_kind・INTENT_KINDS）がその表から導かれること。講座（ocw:）・参照コード（simref:）・ベンチマーク（simbench:）が 「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。 資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。 評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。 対象: feature:knowledge, api:GET /api/v1/knowledge/material-kinds, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。 資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
+目的: 資料の種類の語彙（knowledge/material_kinds）が、探す・資料・AI の重みの全部の入口で同じ表として読まれること。 目的: 種類の id・表示名・並び・どこから引くか（手元の分野／Noesis の ident の形）が 1 か所だけにあり、検索の type・資料の分類・ search_weights（material_kind・INTENT_KINDS）がその表から導かれること。講座（ocw:）・参照コード（simref:）・ベンチマーク（simbench:）が 「一般」と別の 1 つの種類にだけ出ること（講座が「一般」と「技術」の両方に出ていた不具合）。古い呼び名（types=tech）は 3 つの種類へ読み替わること。 資料の一覧は、複数の種類を選べ、全部外すと全部になり、Noesis にだけある資料（題・種類・出どころ・家の中だけの印）も同じ表に並ぶこと。 評価: 表そのものと、API・関数の応答を確かめる（Noesis は読む口を差し替える。外へは出さない）。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/material_kinds.py, file:backend/app/knowledge/noesis_catalog.py 根拠: 2026-12-13 利用者「探すの項目がめっちゃ増えてきてる。技術と知識とかほぼ同じことを言ってると思う。分けてる意味あるんですか？同じであれば統合してほしい。 資料のところも、探すのところにないようなものもある。被っているものがあったら統一して、ユーザーに分かりやすくしてほしい」。
 
 - `test_one_table_feeds_every_consumer`
 - `test_ident_decides_exactly_one_kind_and_lecture_is_not_general`
 - `test_old_names_read_as_new_types`
-- `test_material_kinds_endpoint`
 - `test_library_lists_noesis_materials_and_selects_several_kinds`
 - `test_noesis_catalog_lists_by_ident_and_hides_other_docs`
 - `test_consumers_see_lecture_by_their_own_range` — consumer ごとの守り: 家の中だけ（local_only）の講座は、画面（human）と手元の LLM（local）には出し、クラウド（cloud）へは出さない。区分が公開でない資料は誰にも出さない。
@@ -6935,6 +6945,14 @@
 - `test_first_token_completes_only_the_latest_pending_load_sample`
 - `test_reset_removes_events_and_profiles`
 
+### backend/tests/test_route_callers.py
+
+目的: API の入口のうち、画面にも配備の道具にも呼び手が見つからない物の台帳。理由の無い入口を増やさない。 目的: 画面を作り直すと、古い画面だけが呼んでいた入口が残る（2026-11-30 に 19 本、2026-12-23 に 21 本を消した）。残った入口は、守り・試験・ 地図の手間だけを増やす。新しく足した入口に呼び手が無ければ落とし、外から使う・画面はまだ無いなどの理由をここへ書かせる。 根拠: 2026-12-23 利用者「ルートの適正化を徹底」。調べた経緯は docs/route-consolidation.md 9 節。 対象: file:backend/app/main.py（全 router）, file:backend/app/feature_map.py（collect_api） 評価: 入口の道の決まった語（値の所で切った断片）が、全部そろって出てくるファイルが 1 つも無い入口を「呼び手なし」とする。GET 以外は、そのファイルに メソッドの名前も要る。ゆるい照合なので「呼び手あり」は証明ではない（続きのある道や似た語があれば通る。例: /home-notices は …/dismiss の呼び出しで通る）。逆の「呼び手なし」は、変数で道を組む画面を VARIABLE_PATHS で補えば当たる。台帳は増えても、使われるようになって残っていても落ちる。
+
+- `test_every_route_has_a_caller_or_a_written_reason`
+- `test_ledger_entries_and_variable_paths_are_real` — 台帳の項目が今ある入口で、理由があり、変数で組む画面のファイルが在ること（消えた物を指したまま守りが抜けないように）。
+- `test_the_check_itself_finds_an_orphan` — 照合が効いていること: 呼び手の無い口・メソッドの違う口を見つけ、変数で組む口は見つけない。
+
 ### backend/tests/test_route_map.py
 
 目的: 情報の伝達ルートの地図（backend/app/route_map.py）がコードの実際と食い違わないこと。 目的: 新しい AI・道具・通知・外部への出口・tmux への送り込みを足したのに地図へ書き忘れると落とし、 docs/ROUTE-MAP.md が地図のデータと一致していることを守る。地図に無いルートを足すと関門で落ちる。 根拠: 2026-11-27 利用者「情報伝達のルートを調査して明確にし、新たに AI を追加したり機能を開発する際は そのルートマップを保守する方法で開発を進めれば迷わないのではないか」。
@@ -6989,9 +7007,10 @@
 
 ### backend/tests/test_route_order.py
 
-目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、/models/{model:path}/load （Ollama の何でも受ける口。同日に Ollama ごと撤去した）に取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。
+目的: API の口の並び順: より大まかな口が、後ろの細かい口の要求を取らないこと。 目的: FastAPI は登録した順に最初に合った口へ送る。値を取る口（{x}・{x:path}）を細かい口より前に置くと、細かい口の 要求を黙って取ってしまう。2026-12-19 に 2 件、利用者の画面で見つかった: - Maya のモデル登録の削除 DELETE /features/maya-s/models/{alias} が、汎用の段のモデルの口 /features/{feature_id}/models/{tier}（11/24）に取られ「この機能には段ごとのモデルがありません」で必ず断られた。 - ruri の読み込み・アンロード POST /models/retrieval/cpu/{id}/{load|unload} が、/models/{model:path}/load （Ollama の何でも受ける口。同日に Ollama ごと撤去した）に取られ、動いていない Ollama へつないで 500。 評価: 全部の口について、値の所へ「仮の値」と「ほかの口に出てくる決まった語」を入れた道を作り、最初に当たる口が その口自身であることを確かめる。先に当たったのが、その口より決まった語が少ない（より大まかな）口なら不合格。 決まった語の口が値の口より先にある（/apps/discover-project と /apps/{app_id}）のは意図どおりなので合格にする。 対象: backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）、WebSocket の口、設定で付く router（OpenCode・Add-on の MCP。付いていない環境でも並べて見る。2026-12-23）。
 
 - `test_nested_routers_are_checked` — Add-on の実行の口（入れ子の router の中）も検査の対象に入っていること。
+- `test_no_two_routes_answer_the_same_requests` — 目的: 値の名前だけが違う同じ形の口（/x/{id} と /x/{name}）を 2 つ作らないこと。後の口は決して呼ばれない。
 - `test_no_broad_route_steals_a_narrower_one`
 
 ### backend/tests/test_runpod.py
@@ -10400,8 +10419,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 749・試験 6643・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 117 件
+- 試験ファイル 751・試験 6652・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 436）
+- 対象が消えた試験（統廃合の候補）: 119 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10431,7 +10450,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
-  - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs・/models/llama/switch`（ファイルが無い）
+  - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
@@ -10490,12 +10509,14 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
+  - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `LINES・validate。評価: 今は問題なし。1 本を抜く・地図に無い id を足すと、その id が問題に出る。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `check_macos。評価: 今は既知のもの以外に不合格が無い。目印を実在しない文字にすると、その線が不合格になる。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `route_map_api.build。評価: routes は地図の線だけ。macos.lines は全部の線（Mac だけの線を含む）を持つ。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `render と文書。評価: 一字一句同じ。利用者の家のフォルダの名前が入っていない（公開のリポジトリ）。`（ファイルが無い）
-  - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）。`（ファイルが無い）
+  - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）、WebSocket の口、設定で付く router（OpenCode・Add-on の MCP。付いていない環境でも並べて見る。2026-12-23）。`（ファイルが無い）
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -10525,7 +10546,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 28 | 19 |
+| `addons` | 28 | 20 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
@@ -10543,23 +10564,23 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 123 |
+| `models` | 22 | 124 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 44 |
-| `opencode` | 3 | 32 |
+| `opencode` | 3 | 33 |
 | `patents` | 0 | 10 |
-| `platform-core` | 1 | 3 |
+| `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 20 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 7 | 112 |
+| `self-update` | 7 | 113 |
 | `settings` | 2 | 20 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 0 | 10 |
+| `web-egress` | 0 | 11 |
 | `workflows` | 35 | 67 |
 
 試験の無い機能: `memory`

@@ -68,10 +68,10 @@ def parse_candidates(answer: str, limit: int = 3) -> list[dict]:
 
 async def extract(user_text: str, assistant_text: str, base_url: str, model: str, *, explicit: bool) -> list[dict]:
     """会話から覚えることを抜く。必ずローカルの LLM で。ローカルが無ければ空（作らない）。"""
-    from app.security import offline
+    from app.security import caller_tier, offline
 
     try:
-        target = offline.local_target(base_url, model)
+        target = caller_tier.local_target(base_url, model)
     except offline.LocalModelUnavailable:
         logger.info("記憶の取り出しを見送りました（ローカルのモデルがありません）")
         return []
