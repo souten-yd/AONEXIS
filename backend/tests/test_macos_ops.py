@@ -81,6 +81,38 @@ def test_cpu_is_always_sampled_on_the_same_thread(monkeypatch):
     assert len(seen) >= 4 and len(set(seen)) == 1 and seen[0] != threading.get_ident()
 
 
+def test_closing_waits_for_the_running_sample(monkeypatch):
+    """目的: 本体を閉じた後に、計測が動き続けないこと。
+    根拠: 専用の thread に分けた後、閉じても待たず、Linux の全試験で閉じた記録先へ書こうとする記録が 60 ファイル余りに出た。
+    対象: file:backend/app/monitoring/collector.py
+    評価: 収集の途中で止めても、止め終わった時点で収集が終わっている。"""
+    import asyncio
+    import threading
+    import time
+
+    from app.monitoring import collector as module
+
+    collector, started, finished = module.MetricsCollector(), threading.Event(), threading.Event()
+
+    def once():
+        started.set()
+        time.sleep(0.3)
+        finished.set()
+        return {}
+
+    monkeypatch.setattr(collector, "_collect_once", once)
+    monkeypatch.setattr(module, "detect_provider", lambda: None)
+
+    async def drive():
+        task = asyncio.create_task(collector.run())
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.wait({task})
+        assert finished.is_set() and task.cancelled()
+
+    asyncio.run(drive())
+
+
 # ---- Files ----
 @pytest.mark.parametrize("name", [".SSH/id", ".ssh/id", "Library/Keychains/login.keychain-db", "library/cookies/x", "Library/Application Support/Google/Chrome/Default/Cookies",
                                   ".zsh_history", ".zsh_sessions/a.history", "Library/Accounts/Accounts4.sqlite"])
