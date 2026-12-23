@@ -212,3 +212,24 @@ def test_boot_does_not_start_linux_bundles_on_mac(mac, monkeypatch):
     """目的: Linux から写したデータに Forge が残っていても、Mac の起動のたびに失敗しないこと。評価: 起動を試さず、結果に残らない。"""
     monkeypatch.setattr(release_bundle, "current", lambda _id: pytest.fail("Mac で Linux 用のサービスを起こそうとした"))
     assert not registry.restore_enabled_services()
+
+
+def test_the_list_is_fresh_right_after_an_install(monkeypatch, tmp_path):
+    """目的: 導入が終わった直後に、画面へ「未導入」と出さないこと。
+    根拠: 導入の間に読んだ一覧の控えが 5 秒残り、OpenCode を入れ終えても未導入と出た（2026-12-23 Mac で確認）。
+    対象: file:backend/app/features/registry.py
+    評価: 導入の途中で一覧を読んでも、終わった後は新しい状態が返る。"""
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    done: list[bool] = []
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id, "installed": bool(done)})
+    registry.invalidate_feature_cache()
+
+    @registry._refreshes_list
+    def change():
+        assert not any(item["installed"] for item in registry.list_features())
+        done.append(True)
+
+    change()
+    assert all(item["installed"] for item in registry.list_features())
+    assert all(hasattr(getattr(registry, name), "__wrapped__") for name in ("install", "update", "uninstall"))
+    registry.invalidate_feature_cache()

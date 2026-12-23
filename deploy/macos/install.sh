@@ -137,6 +137,9 @@ server:
   host: 127.0.0.1   # この Mac の中だけ。LAN へ開くなら 0.0.0.0（先に Tailscale か HTTPS を検討する）
   port: ${port:-8765}
 data_dir: "$root/data"
+# Files と Models で開いてよい場所。既定は無し。使うなら次の 2 行の # を外し、AONEXIS を起動し直す（鍵・パスワードの場所は常に開けない）
+# files:
+#   allowed_roots: ["$HOME"]
 ui:
   app_name: "AONEXIS"
 YAML

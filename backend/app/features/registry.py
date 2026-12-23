@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -895,6 +896,17 @@ def invalidate_feature_cache() -> None:
     _list_cache = None
 
 
+def _refreshes_list(change):
+    """終わったら一覧の控えを捨てる。導入の間に画面が一覧を読むと、終わった直後も数秒「未導入」と出ていた。"""
+    @functools.wraps(change)
+    def run(*args, **kwargs):
+        try:
+            return change(*args, **kwargs)
+        finally:
+            invalidate_feature_cache()
+    return run
+
+
 def list_features() -> list[dict]:
     global _list_cache
     now = time.monotonic()
@@ -989,6 +1001,7 @@ def _tail(result: subprocess.CompletedProcess[str]) -> str:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def install(feature_id: str, *, accept_licenses: bool = False, platform: str | None = None,
             build_tools: str | None = None) -> dict:
     name = FEATURES[_known(feature_id)]["name"]
@@ -1157,6 +1170,7 @@ def _autoconfigure(feature_id: str) -> None:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def update(feature_id: str) -> dict:
     """管理導入のランタイムを最新版へ更新する。外部PATH上の実体には触れない。"""
     name = FEATURES[_known(feature_id)]["name"]
@@ -1367,6 +1381,7 @@ def disable(feature_id: str) -> dict:
 
 
 @_forgets_lib_versions
+@_refreshes_list
 def uninstall(feature_id: str) -> dict:
     if FEATURES[_known(feature_id)]["kind"] in ("playwright-browsers", "system-packages"):
         # ブラウザの置き場は E2E・箱・Workflow が共有で使う。OS のパッケージは ControlDeck の管理ではない
