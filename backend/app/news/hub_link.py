@@ -104,7 +104,7 @@ def _empty() -> dict:
             "paired_at": "", "verified": False, "verified_at": "", "cursor": 0, "latest": 0, "scope": "",
             "sync": {"last_at": "", "last_ok_at": "", "last_error": "", "failures": 0, "reachable": None, "counts": {}, "total": {"items": 0, "entities": 0, "events": 0, "removed": 0}},
             "jobs": {"last_at": "", "last_error": "", "done": 0, "failed": 0, "rejected": 0, "recent": []},
-            "secret": {"sent_at": "", "error": ""}, "ui_sent": ""}
+            "secret": {"sent_at": "", "error": ""}, "ui_sent": "", "gateway_key_hash": "", "gateway_sent_at": ""}
 
 
 def link_id_of(url: str) -> str:

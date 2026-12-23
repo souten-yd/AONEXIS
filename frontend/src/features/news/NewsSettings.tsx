@@ -1,11 +1,13 @@
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Toggle } from "../models/formControls";
 import { ConfirmDialog } from "../../components/ui";
+import { IconChevronRight } from "../../components/icons";
 import { DEFAULT_PREFS, LEGACY_DESIGNS, useNewsChannels, useNewsPrefs, useSaveChannels, useSavePrefs, type ChannelsConfig, type NewsChannel, type NewsDesign, type NewsDisplay, type NewsPrefs, type NewsTaste } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
 import { NewsSourcesSettings } from "./NewsSourcesSettings";
 import { NewsRuntimeCards } from "./NewsRuntimeSettings";
+import { NoesisMainCard } from "./NoesisMainCard";
 import { NoesisLinkCard } from "./NoesisLinkSettings";
 import { NoesisReplicaCard } from "./NoesisReplicaCard";
 import { Card, DirtyContext, DirtyReporter, field, ghost, primary } from "./settingsUi";
@@ -41,10 +43,17 @@ function ChannelEditor({ channel, index, total, kinds, palette, disabled, onChan
   onChange: (c: NewsChannel) => void; onMove: (d: -1 | 1) => void; onRemove: () => void;
 }) {
   const set = (patch: Partial<NewsChannel>) => onChange({ ...channel, ...patch });
+  const [open, setOpen] = useState(channel.id === "");      // 足したばかりのものだけ開いておく。ふだんは 1 行（下のまとめの設定まで遠くしない）
   return (
-    <li data-channel-editor className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" style={{ borderLeft: `6px solid ${channel.color}` }}>
+    <li data-channel-editor className="rounded-xl border border-zinc-200 dark:border-zinc-700" style={{ borderLeft: `6px solid ${channel.color}` }}>
+      <button type="button" aria-expanded={open} aria-label={`CH ${index + 1} ${channel.name} の設定`} onClick={() => setOpen(!open)} className="flex min-h-12 w-full items-center gap-2.5 px-3 text-left">
+        <span className="shrink-0 text-xs tabular-nums text-zinc-500">CH {String(index + 1).padStart(2, "0")}</span>
+        <span className="shrink-0 text-sm font-medium">{channel.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">{channel.include.join("・")}</span>
+        <IconChevronRight className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform ${open ? "rotate-90" : ""}`} />
+      </button>
+      {open && <div className="border-t border-zinc-200 p-3 dark:border-zinc-700">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-bold tracking-widest text-zinc-500">CH {String(index + 1).padStart(2, "0")}</span>
         <input aria-label={`CH ${index + 1} の名前`} value={channel.name} disabled={disabled} onChange={(e) => set({ name: e.target.value })} className={`${field} min-w-0 flex-1`} />
         <input type="color" aria-label={`CH ${index + 1} の色`} value={channel.color} disabled={disabled} onChange={(e) => set({ color: e.target.value })} className="h-10 w-12 shrink-0 rounded-lg border border-zinc-300 bg-transparent p-1 dark:border-zinc-700" />
         {!disabled && (
@@ -74,6 +83,7 @@ function ChannelEditor({ channel, index, total, kinds, palette, disabled, onChan
           <button key={k} type="button" disabled={disabled} aria-pressed={channel.kinds.includes(k)} onClick={() => set({ kinds: channel.kinds.includes(k) ? channel.kinds.filter((x) => x !== k) : [...channel.kinds, k] })}
             className={`min-h-9 rounded-full border px-3 text-xs ${channel.kinds.includes(k) ? "border-accent-600 bg-accent-600 text-white" : "border-zinc-300 dark:border-zinc-700"}`}>{l}</button>))}</div></fieldset>
       <div className="mt-3"><Toggle label="語で検索して取る" hint="Google ニュース・Hacker News・フォーラム・Reddit（キーがあれば）を、含める語で検索します" value={channel.search} disabled={disabled} onChange={(on) => set({ search: on })} /></div>
+      </div>}
     </li>
   );
 }
@@ -99,7 +109,7 @@ function ChannelsCard() {
   return (
     <Card id="news-channels" title="チャンネル（検索テーマ）" hint={`チャンネルの語で、Google ニュースの検索・Hacker News・フォーラム・Reddit（キーがあれば）を検索して取ります。既存のソースの記事も、語が合えばそのチャンネルに入ります。上から CH 01・CH 02…です。${canEdit ? "" : "変更には設定の管理権限が要ります。"}`}>
       <DirtyReporter id="channels" dirty={dirty} />
-      <ul className="space-y-3">
+      <ul className="space-y-2">
         {draft.channels.map((c, i) => <ChannelEditor key={c.id || `new-${i}`} channel={c} index={i} total={draft.channels.length} kinds={data.kinds} palette={data.limits.palette} disabled={!canEdit}
           onChange={(next) => update(i, next)} onMove={(d) => move(i, d)} onRemove={() => setDraft({ ...draft, channels: draft.channels.filter((_, j) => j !== i) })} />)}
       </ul>
@@ -241,7 +251,7 @@ function ArchiveCard() {
   );
 }
 
-const TABS = [["basic", "基本"], ["sources", "取得先"], ["llm", "LLM"], ["hub", "Noesis"], ["image", "画像"], ["display", "表示"], ["store", "蓄積"]] as const;
+const TABS = [["basic", "記事"], ["sources", "取得先"], ["display", "表示と好み"], ["store", "ためる・画像"], ["hub", "Noesis"]] as const;
 type NewsTab = typeof TABS[number][0];
 
 /** 設定 → ニュース。節ごとのタブで 1 つだけ出す（縦に長くしない）。タブは URL の ?tab= に残す。
@@ -249,7 +259,7 @@ type NewsTab = typeof TABS[number][0];
 export function NewsSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get("tab");
-  const tab: NewsTab = TABS.find(([id]) => id === requested)?.[0] ?? "basic";
+  const tab: NewsTab = TABS.find(([id]) => id === (requested === "image" ? "store" : requested))?.[0] ?? "basic";
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<NewsTab | null>(null);
   const report = useCallback((id: string, dirty: boolean) => setDirtyIds((prev) => prev[id] === dirty || (!dirty && !(id in prev)) ? prev : { ...prev, [id]: dirty }), []);
@@ -260,6 +270,7 @@ export function NewsSettings() {
     return next;
   });
   const setTab = (id: NewsTab) => { if (id === tab) return; if (dirty) setPending(id); else go(id); };
+  if (requested === "llm") return <Navigate to="/settings/aitasks" replace />;      // LLM のタブは「AI を使う作業」へ移した（2026-12-23）。古いリンクを切らない
   return (
     <DirtyContext.Provider value={report}>
       <div role="tablist" aria-label="ニュースの設定" data-news-tabs className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
@@ -274,11 +285,9 @@ export function NewsSettings() {
       </div>
       {tab === "basic" && <><ChannelsCard /><NewsRuntimeCards part="update" /></>}
       {tab === "sources" && <NewsSourcesSettings />}
-      {tab === "llm" && <NewsRuntimeCards part="llm" />}
-      {tab === "hub" && <><NoesisLinkCard /><NoesisReplicaCard /></>}
-      {tab === "image" && <NewsRuntimeCards part="imagegen" />}
+      {tab === "hub" && <><NoesisMainCard /><NoesisLinkCard /><NoesisReplicaCard /></>}
       {tab === "display" && <PrefsCards />}
-      {tab === "store" && <><NewsRuntimeCards part="rag" /><ArchiveCard /></>}
+      {tab === "store" && <><NewsRuntimeCards part="rag" /><NewsRuntimeCards part="imagegen" /><ArchiveCard /></>}
       {pending && <ConfirmDialog title="保存していない変更があります" message="このまま移ると、入力した内容は消えます。戻って保存しますか？" confirmLabel="保存せずに移る" danger={false}
         onConfirm={() => { const to = pending; setPending(null); go(to); }} onClose={() => setPending(null)} />}
     </DirtyContext.Provider>

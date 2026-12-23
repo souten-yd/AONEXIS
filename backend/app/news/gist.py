@@ -11,6 +11,7 @@ import json
 import logging
 import re
 
+from app.models_mgmt import llm_tasks
 from app.news import db as news_db
 from app.news import llm, settings
 from app.news.db import NewsItem
@@ -67,7 +68,7 @@ async def enrich(items: list[dict]) -> dict:
     """items（store.item_dict の形）に付ける。{"done": 付けた件数, "error": 理由 or ""}。設定が切なら何もしない。"""
     cfg = settings.load()["llm"]
     items = [i for i in items if i["kind"] != "event"][:MAX_PER_RUN]
-    if not cfg["gist_enabled"] or not items:
+    if not cfg["gist_enabled"] or not items or not llm_tasks.auto_allowed("news_gist"):
         return {"done": 0, "error": ""}
     done = 0
     for start in range(0, len(items), BATCH):

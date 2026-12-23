@@ -222,6 +222,15 @@ def _addon_usage(request: Request) -> str:
     return f"addon:{addon_id}" if addon_id else "addon"
 
 
+def _refuse_when_off(request: Request) -> None:
+    """用途の入切（models_mgmt/llm_tasks）。Add-on の AI を切っていれば 403。"""
+    from app.models_mgmt import llm_tasks
+
+    reason = llm_tasks.off_reason(_addon_usage(request))
+    if reason:
+        raise HTTPException(status_code=403, detail=reason)
+
+
 async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, request: Request, *, allow_local: bool = False):
     """「この PC では動かさない」（models_mgmt/node_only.py）のモデル: この PC の受け入れ・起動を通さず、ゲートウェイと同じ振り分け
     （node_router）で別の機械のノードへ送る。ノードが使えなければ 503 + Retry-After（HTTPException のまま通す。この PC へは落とさない）。
@@ -513,6 +522,7 @@ def _complete_failure(exc: Exception) -> HTTPException:
 
 @router.post("/complete")
 async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAuth):
+    _refuse_when_off(request)
     if principal.local_only and not body.local_only:
         # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
         body = body.model_copy(update={"local_only": True})
@@ -547,6 +557,7 @@ async def ai_complete(body: RuntimeAIRequest, request: Request, principal: AIAut
 
 @router.post("/stream")
 async def ai_stream(body: RuntimeAIRequest, request: Request, principal: AIAuth):
+    _refuse_when_off(request)
     if principal.local_only and not body.local_only:
         # 守る資料から委譲された実行は、Add-on が local_only を付け忘れても手元の LLM だけを使う。
         body = body.model_copy(update={"local_only": True})

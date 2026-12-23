@@ -59,9 +59,9 @@ for (const width of [1280, 320]) {
     await card.getByRole("button", { name: "探す" }).click();
     await expect(card.getByTestId("hub-discover-list")).toContainText(HUB_FP);
     await card.getByTestId("hub-discover-list").getByRole("button").first().click();
-    await expect(card.getByLabel("ハブの URL")).toHaveValue("http://192.0.2.20:8790");
+    await expect(card.getByLabel("Noesis の URL")).toHaveValue("http://192.0.2.20:8790");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-    await card.getByLabel("ハブの URL").fill("http://nas.local:8790");
+    await card.getByLabel("Noesis の URL").fill("http://nas.local:8790");
     await card.getByLabel("つなぐ番号").fill("12ab34");        // 数字以外は入らない
     await expect(card.getByLabel("つなぐ番号")).toHaveValue("1234");
     await card.getByLabel("つなぐ番号").fill("123456");
@@ -84,8 +84,7 @@ for (const width of [1280, 320]) {
     expect(secrets).toBe(1);
     expect(await page.content()).not.toContain("sk-or");       // 鍵の値は画面に出ない
     await card.getByTestId("fold-news-hub-detail").locator("summary").click();      // 詳しい設定は畳んである
-    await card.getByRole("checkbox", { name: /ハブの仕事を借りて処理する/ }).check();
-    await expect(card.getByTestId("hub-jobs-note")).toContainText("GPU を使います");
+    await expect(card.getByTestId("hub-jobs-switch-note").getByRole("link", { name: "AI を使う作業" })).toHaveAttribute("href", "/settings/aitasks");      // 入切は 1 か所に集めた
     // 検索の語の拡張: RAG はオン・Web 調査と特許はオフが既定（測定の結果）。320px でも切れない
     await expect(card.getByTestId("hub-expand-settings")).toBeVisible();
     await expect(card.getByRole("checkbox", { name: /^知識（RAG）の検索/ })).toBeChecked();
@@ -152,7 +151,7 @@ for (const width of [1280, 320]) {
     await expect(card.getByTestId("hub-link-row")).toHaveCount(1);
     await expect(card.getByTestId("hub-routes-note")).toHaveCount(0);      // 1 台のあいだは使い分けの説明を出さない
     await card.getByTestId("hub-add-link").click();
-    await card.getByLabel("ハブの URL").fill("http://127.0.0.1:8790");
+    await card.getByLabel("Noesis の URL").fill("http://127.0.0.1:8790");
     await card.getByLabel("つなぐ番号").fill("123456");
     await card.getByRole("button", { name: "つなぐ", exact: true }).click();
     await expect(card.getByTestId("hub-fingerprints")).toBeVisible();      // 2 台目も指紋の見比べが済むまで使わない

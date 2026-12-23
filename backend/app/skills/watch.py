@@ -154,11 +154,22 @@ def _audit(action: str, resource_id: str, metadata: dict, *, username: str = "sk
         logger.exception("%s の監査記録に失敗しました", action)
 
 
+def _without_vendor(row: dict) -> dict | None:
+    """前の版が数えた「CLI の作り元の宛先」を外す（全部がそれなら None）。"""
+    from app.maintenance import egress_proxy
+
+    if row.get("kind") != "egress_denied":
+        return row
+    details = {h: n for h, n in (row.get("details") or {}).items() if not egress_proxy.is_vendor_host(h)}
+    return {**row, "details": details, "count": sum(details.values())} if details else None
+
+
 def signals(*, include_acked: bool = True) -> list[dict]:
     """新しい順。導入していない（消した）スキルの検知は出さない。"""
     sync_disabled()
     installed = set((registry._read_state().get("installed") or {}))      # noqa: SLF001
     rows = [r for r in (_read("watch.json").get("signals") or {}).values() if r.get("skill_id") in installed]
+    rows = [r for r in map(_without_vendor, rows) if r is not None]
     if not include_acked:
         rows = [r for r in rows if not r.get("acked_at")]
     names = {e.id: e.name for e in registry.all_entries()}
@@ -209,7 +220,10 @@ def _iso_ts(value) -> float | None:
 # ---------------------------------------------------------------- 検知 (a)(b)
 def note_egress_denials(skill_ids: list[str], rows: list[dict], *, run: str, agent: str) -> int:
     """箱が断った宛先と、その実行に渡していたスキルを結ぶ。宛先は host だけ記録する。"""
-    hosts = sorted({str(r.get("target", "")).rsplit(":", 1)[0] or str(r.get("target", "")) for r in rows})
+    from app.maintenance import egress_proxy
+
+    hosts = sorted({host for r in rows if (host := str(r.get("target", "")).rsplit(":", 1)[0] or str(r.get("target", "")))
+                    and not egress_proxy.is_vendor_host(host, str(r.get("profile") or agent))})      # CLI が自分の作り元へ出そうとしたものは、スキルのせいにしない（遮断と記録はそのまま）
     for skill_id in skill_ids:
         for host in hosts:
             record_signal("egress_denied", skill_id, host, run=run, agent=agent)
@@ -360,18 +374,30 @@ def summary() -> dict:
             "rules_version": rules_version(), "rescan": last, "rescan_needed": last.get("rules_version") != rules_version()}
 
 
+STOPPED = {"egress_denied": "外へは出ていません。", "gate_denied": "外へは出ていません。"}
+
+
+def _group_key(rows: list[dict]) -> str:
+    return rows[0]["key"] if len(rows) == 1 else "sg-" + hashlib.sha1("\0".join(sorted(r["key"] for r in rows)).encode()).hexdigest()[:12]
+
+
 def notices() -> list[dict]:
-    """ホームの要対応へ出す行（未読の検知ごとに 1 行。同じ種類・同じスキルは 1 行にまとめてある）。"""
+    """ホームの要対応へ出す行。1 つの実行に渡した全部のスキルへ同じ検知が付くので、中身が同じものは 1 行にまとめる。"""
     out: list[dict] = []
+    groups: dict[tuple, list[dict]] = {}
     for row in signals(include_acked=False):
+        groups.setdefault((row["kind"], tuple(sorted(row["details"])), row["count"] if row["kind"] != "integrity" else row["key"]), []).append(row)
+    for same in groups.values():
+        row = same[0]
+        names = "・".join(r["skill_name"] for r in same[:3]) + (f" ほか {len(same) - 3} 本" if len(same) > 3 else "")
         top = sorted(row["details"], key=lambda d: -row["details"][d])
         shown = "・".join(top[:3]) + (f" ほか {len(top) - 3} 件" if len(top) > 3 else "")
-        title = {"egress_denied": f"スキル {row['skill_name']} が許可していない宛先へ出ようとした",
-                 "gate_denied": f"守る資料の関所が断った実行で、スキル {row['skill_name']} が使われていた",
+        title = {"egress_denied": f"許可していない宛先への通信を止めた（使っていたスキル: {names}）" if len(same) > 1 else f"スキル {names} が許可していない宛先へ出ようとした",
+                 "gate_denied": f"守る資料が外の AI へ送られるのを止めた（動いていたスキル: {names}）",
                  "integrity": f"スキル {row['skill_name']} の中身が変わっていたため無効にした",
                  "rescan_worse": f"スキル {row['skill_name']} は検査の決まりを変えると判定が悪くなった"}[row["kind"]]
-        out.append({"key": f"skill:{row['key']}:{int(row.get('first_at', 0))}"[:80], "level": row["level"], "title": title[:100],
-                    "message": f"{shown}（{row['count']} 回）。診断の「スキル」で確かめて既読にできます",
+        out.append({"key": f"skill:{_group_key(same)}:{int(min(r.get('first_at', 0) for r in same))}"[:80], "level": row["level"], "title": title[:100],
+                    "message": f"{shown}（{row['count']} 回）。{STOPPED.get(row['kind'], '')}診断の「スキル」で確かめて既読にできます",
                     "to": "/diagnostics#skills", "at": float(row.get("last_at", 0))})
     return out
 

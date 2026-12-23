@@ -35,7 +35,7 @@ DEFAULTS: dict = {
     # 画像の無い記事に AI でイメージ画像を作る（CPU だけ。機能「ニュースの画像生成（CPU）」が要る。既定は切）
     "imagegen": {"enabled": False, "tier": "small", "threads": 8, "max_per_run": 30},
     # Noesis とつなぐ（app/news/hub_*.py。2026-11-25 利用者の案 C）。既定はローカル（今の動きを変えない）。ハブの設定とは別。
-    "hub": {"source": "local", "sync_minutes": 5, "kinds": ["items", "entities", "events"], "channels": [], "categories": [],
+    "hub": {"source": "local", "main": "", "sync_minutes": 5, "kinds": ["items", "entities", "events"], "channels": [], "categories": [],
             "features": {"imagegen": False, "reader": True, "rag": True, "expand_patent": False, "expand_web": False, "expand_rag": True, "docs_sync": False, "cross_search": True},
             "jobs": {"enabled": False, "kinds": ["summarize_hq", "extract_retry", "image"], "max_per_run": 5, "interval_minutes": 15}},
 }
@@ -179,9 +179,12 @@ def _hub(raw: dict) -> dict:
     channels = raw.get("channels", [])
     if not isinstance(channels, list) or len(channels) > 50 or any(not isinstance(c, str) or not _HUB_ID.match(c) for c in channels):
         raise ConfigError("受け取るチャンネルは、チャンネルの id の一覧（50 件まで）です")
+    main = raw.get("main", "")      # AONEXIS の LLM を使ってよい Noesis（空 = 自動で正本。news/hub_main）
+    if not isinstance(main, str) or (main and not _HUB_ID.match(main)):
+        raise ConfigError("メインの Noesis は、つなぎ先の id か空（自動）です")
     features = _table(raw, "features")
     jobs = _table(raw, "jobs")
-    return {"source": source, "sync_minutes": _int(raw.get("sync_minutes", base["sync_minutes"]), "ハブの同期の間隔（分）", 1, 240),
+    return {"source": source, "main": main, "sync_minutes": _int(raw.get("sync_minutes", base["sync_minutes"]), "ハブの同期の間隔（分）", 1, 240),
             "kinds": _pick(raw.get("kinds", base["kinds"]), HUB_KINDS, "受け取る種類") or list(HUB_KINDS)[:1],
             "channels": list(dict.fromkeys(channels)), "categories": _pick(raw.get("categories", []), HUB_CATEGORIES, "受け取る分類"),
             "features": {"imagegen": _bool(features, "imagegen", False), "reader": _bool(features, "reader", True), "rag": _bool(features, "rag", True),

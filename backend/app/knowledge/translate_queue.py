@@ -341,8 +341,10 @@ def quiet_for() -> float | None:
 
 
 def status() -> dict:
+    from app.models_mgmt import llm_tasks
+
     q = quiet_for()
-    return {"others_active": _probe(), "quiet_seconds": None if q is None else round(q, 1), "settings": get_settings()}
+    return {"others_active": _probe(), "quiet_seconds": None if q is None else round(q, 1), "settings": get_settings(), "task_on": llm_tasks.auto_allowed(llm_tasks.TRANSLATE)}
 
 
 async def _wait_for_idle(item_id: str) -> bool:
@@ -494,8 +496,10 @@ async def run_item(item_id: str) -> None:
 
 
 async def process_next() -> bool:
+    from app.models_mgmt import llm_tasks
+
     item = _pick()
-    if item is None:
+    if item is None or not llm_tasks.auto_allowed(llm_tasks.TRANSLATE):      # 止めている間は、待ちのまま残る
         return False
     await run_item(item["id"])
     return True

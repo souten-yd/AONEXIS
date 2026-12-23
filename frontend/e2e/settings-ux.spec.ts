@@ -31,16 +31,17 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${shotDir}/accept-${name}.png`, fullPage: true });
 }
 
-test("Settings: AI は 5 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）", async ({ page, context }) => {
+test("Settings: AI は 6 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
   await establishSession(page, context);
   await page.goto("/settings/models");
   const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
+  await expect(nav.getByRole("link").first()).toBeVisible();      // 一覧が描かれる前に読まない
   const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim());
-  expect(names.slice(0, 4)).toEqual(["アカウント", "コンパニオン機器", "表示と操作", "ニュース"]);
-  expect(names.slice(4, 9)).toEqual(["モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用"]);
+  expect(names.slice(0, 4)).toEqual(["アカウント", "コンパニオン機器", "表示と操作", "ニュースと Noesis"]);
+  expect(names.slice(4, 10)).toEqual(["AI を使う作業", "モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用"]);
 
   // モデル: 値を変える画面（Models）への案内の行。共通設定は URL で直接開く。
   await expect(page.getByRole("heading", { level: 2, name: "モデル" })).toBeVisible();
@@ -53,7 +54,7 @@ test("Settings: AI は 5 つのカテゴリと面で並び、前の URL は移�
   await nav.getByRole("link", { name: "計算の場所" }).click();
   await expect(page).toHaveURL(/\/settings\/compute$/);
   const compute = page.getByRole("navigation", { name: "計算の場所" });
-  await expect(compute.getByRole("link")).toHaveText(["この PC", "別の機械", "外部の GPU（RunPod）", "クラウドの AI"]);
+  await expect(compute.getByRole("link")).toHaveText(["この PC", "別の機械", "用途ごとの割り当て", "モデルの共有", "外部の GPU（RunPod）", "クラウドの AI"]);
   await expect(page.getByTestId("compute-local")).toBeVisible();
   await page.goto("/settings/nodes");
   await expect(page.getByRole("heading", { level: 2, name: "計算の場所" })).toBeVisible();

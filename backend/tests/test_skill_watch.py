@@ -94,6 +94,34 @@ def test_denied_hosts_are_tied_to_the_skills_of_that_run(installed, monkeypatch)
     assert watch.collect_egress([], run="r1", profile="claude", started=0, agent="claude", dedicated=True) == 0
 
 
+def test_hosts_of_the_cli_vendor_are_not_blamed_on_skills(installed, monkeypatch):
+    """目的: CLI が自分の作り元（計測・画像置き場）へ出そうとした分を、スキルの警告にしない。似た名前の別の宛先は今までどおり警告する。
+    根拠: 2026-12-23 利用者の報告（Codex の oaiusercontent.com が、渡していた全部のスキルの警告としてホームに 7 件並んだ）。"""
+    from app.maintenance import cli_box
+
+    def rows(*hosts):
+        monkeypatch.setattr(cli_box, "denied_recent", lambda limit=50: [{"ts": 1000.0, "profile": "codex", "target": f"{h}:443", "run": "r1"} for h in hosts])
+        return watch.collect_egress([SKILL_ID], run="r1", profile="codex", started=999, agent="codex", dedicated=True)
+
+    assert rows("sdmntprwestus.oaiusercontent.com", "ab.chatgpt.com") == 0 and watch.signals() == []
+    assert rows("eviloaiusercontent.com", "oaiusercontent.com.evil.example", "api.anthropic.com") == 3      # 末尾の区切りまで見る・ほかの CLI の作り元は許さない
+    assert not egress_proxy.decide("codex", "x.oaiusercontent.com:443")[0]                                # 通すようにはしていない
+
+
+def test_old_vendor_rows_are_dropped_and_same_signals_become_one_notice(installed, monkeypatch):
+    """目的: 前の版がためた記録も作り元の分を外して見せ、同じ中身の検知は 1 行の要対応にまとめる（既読は今までどおりスキルごと）。"""
+    monkeypatch.setattr(registry, "all_entries", lambda: [catalog.BY_ID[SKILL_ID]])
+    watch.record_signal("egress_denied", SKILL_ID, "ab.chatgpt.com")
+    assert watch.signals() == [] and watch.notices() == []
+    watch.record_signal("egress_denied", SKILL_ID, "evil.example")
+    (row,) = watch.signals()
+    assert row["details"] == {"evil.example": 1} and row["count"] == 1
+    one = {"kind": "gate_denied", "details": {"守る資料の指紋 gateway": 130}, "count": 130, "level": "attention", "first_at": 5.0, "last_at": 9.0}
+    monkeypatch.setattr(watch, "signals", lambda include_acked=True: [{**one, "key": f"sk-{n}", "skill_name": n} for n in ("画像", "音楽", "効果音", "3D")])
+    (notice,) = watch.notices()
+    assert "画像・音楽・効果音 ほか 1 本" in notice["title"] and "外へは出ていません" in notice["message"]
+
+
 def test_gate_denial_marks_only_skills_of_running_runs(installed):
     assert watch.note_gate_denied("守る資料の指紋") == 0 and watch.signals() == []
     watch.begin_run("opencode", "run7", [SKILL_ID])

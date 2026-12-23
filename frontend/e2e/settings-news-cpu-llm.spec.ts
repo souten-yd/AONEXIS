@@ -25,23 +25,27 @@ for (const width of [1280, 320]) {
     await establishSession(page, context);
     let body = settings(cpu);
     await page.route(/\/api\/v1\/news\/settings$/, (route) => route.request().method() === "GET" ? route.fulfill({ json: body }) : route.continue());
-    await page.goto("/settings/news?tab=llm");
-    const select = page.getByLabel("下ごしらえのモデル");
+    let model = "cpu:gemma-4-e2b";
+    const view = () => ({ paused: false, usages: [{ id: "news", label: "ニュース", description: "", expert: false, enabled: true, tasks: [{ id: "news_prep", label: "記事の下ごしらえ", description: "日本語の概要", enabled: true, model, model_key: "llm.prep_model" }] }] });
+    await page.route(/\/api\/v1\/models\/ai-tasks$/, (route) => {
+      if (route.request().method() === "PUT") model = route.request().postDataJSON().models["llm.prep_model"];
+      return route.fulfill({ json: view() });
+    });
+    await page.goto("/settings/news?tab=llm");      // 前の URL は「AI を使う作業」へ移る
+    await expect(page).toHaveURL(/settings\/aitasks/);
+    const select = page.getByTestId("ai-model-news_prep");
     await expect(select).toHaveValue("cpu:gemma-4-e2b");
     await expect(select.locator("option:checked")).toContainText("CPU（Gemma 4 E2B、GPU を使わない・約 4GB の RAM・1 件約 7 秒）");
     await expect(page.getByTestId("prep-cpu-missing")).toBeVisible();                      // 未導入 → 案内
-    await expect(page.getByTestId("prep-calls")).toContainText("今日の下ごしらえの呼び出し 12 回");
-    await expect(page.getByTestId("prep-calls")).not.toContainText("OpenRouter");          // CPU のときは回数の上限の注意は要らない
     await page.getByTestId("prep-cpu-missing").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/settings-news-cpu-llm-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-    // 導入済み → 案内が消える。ほかのモデルも選べて、選ぶと OpenRouter の注意が出る
+    // 導入済み → 案内が消える。ほかのモデルも選べて、その場で保存する
     body = settings({ ...cpu, installed: true });
     await page.reload();
     await expect(page.getByTestId("prep-cpu-missing")).toHaveCount(0);
-    await expect(page.getByTestId("prep-cpu-note")).toContainText("GPU は使いません");
-    await page.getByLabel("下ごしらえのモデル").selectOption("auto");
-    await expect(page.getByTestId("prep-calls")).toContainText("OpenRouter");
+    await page.getByTestId("ai-model-news_prep").selectOption("auto");
+    await expect.poll(() => model).toBe("auto");
   });
 
   test(`機能と拡張: ニュースの下ごしらえ（CPU の LLM）の導入（${width}px）`, async ({ page, context }) => {

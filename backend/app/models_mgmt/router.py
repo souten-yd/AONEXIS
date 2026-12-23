@@ -268,6 +268,36 @@ def put_machine_name(body: MachineNameBody, request: Request,
     return {"name": name}
 
 
+class AiTasksBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paused: bool | None = None                    # 自動の作業をまとめて止める（個別の入切は変えない）
+    usages: dict[str, bool] = {}                  # 用途の id → 入切
+    tasks: dict[str, bool] = {}                   # 自動の作業の id → 入切
+    models: dict[str, str] = {}                   # ニュースのモデルの欄（llm.digest_model など）→ モデル
+
+
+@router.get("/ai-tasks")
+def get_ai_tasks(user: User = Depends(require_permission("workflows.run"))):
+    """AI を使う作業の入切の表（models_mgmt/llm_tasks.py）。用途と、その下の自動の作業。"""
+    from app.models_mgmt import llm_tasks
+
+    return llm_tasks.view()
+
+
+@router.put("/ai-tasks")
+def put_ai_tasks(body: AiTasksBody, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """AI を使う作業の入切を変える（渡した項目だけ）。"""
+    from app.models_mgmt import llm_tasks
+    from app.news.sources import ConfigError
+
+    try:
+        view = llm_tasks.apply(**body.model_dump())
+    except (llm_tasks.TaskError, ConfigError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "model.ai_tasks", user=user, resource_type="ai_tasks", resource_id="tasks", request=request, metadata=body.model_dump(exclude_defaults=True))
+    return view
+
+
 @router.get("/usage-placement")
 def get_usage_placement(user: User = Depends(require_permission("workflows.run"))):
     """用途ごとの「どの機械で動かすか」の表（models_mgmt/usage_placement.py）。用途・現在の割り当て・選べる機械とそのモデル。"""

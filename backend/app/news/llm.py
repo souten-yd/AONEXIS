@@ -50,7 +50,12 @@ def options(local_models: list[dict], free_ids: set[str] | frozenset[str] = froz
 
 
 def check_allowed(model: str) -> None:
-    """クラウドのモデルなら、いま送ってよいか。だめなら LlmNotAllowed（理由つき）。ローカルは常に通す。"""
+    """クラウドのモデルなら、いま送ってよいか。だめなら LlmNotAllowed（理由つき）。ローカルは常に通す。用途「ニュース」が切なら、どちらでも LlmNotAllowed。"""
+    from app.models_mgmt import llm_tasks
+
+    reason = llm_tasks.off_reason(CALLER)
+    if reason:
+        raise LlmNotAllowed(reason)
     if not cloud.is_cloud_model(model):
         return
     if not cloud.egress_allowed(CALLER):

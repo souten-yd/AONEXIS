@@ -148,7 +148,7 @@ for (const [width, height] of SIZES) {
     // つないでいない: 変化・地図のタブを出さず、今までどおり手元の記事で動く
     await open(page, context, width, height, "off");
     await expect(page.getByRole("tablist", { name: "表示" }).getByRole("tab")).toHaveText(["今日", "新着", "アーカイブ"]);
-    await expect(page.getByTestId("noesis-chip")).toHaveAttribute("href", "/settings/news");
+    await expect(page.getByTestId("noesis-chip")).toHaveAttribute("href", "/settings/news?tab=hub");
     await expect(page.getByTestId("noesis-band")).toContainText("Noesis 未接続");
     await expect(page.getByTestId("noesis-today")).toHaveCount(0);
     await expect(page.getByTestId("onair-title")).toBeVisible();

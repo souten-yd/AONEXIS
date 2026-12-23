@@ -104,20 +104,21 @@ test("ニュース設定: 未保存で別のタブへ移ると確認が出て、
   await mockNews(page);
   await establishSession(page, context);
   await page.goto("/settings/news");
+  await page.getByRole("button", { name: /^CH 1 .* の設定$/ }).click();      // チャンネルは 1 行に畳んである
   const name = page.getByLabel("CH 1 の名前");
   await name.fill("書き換えた名前");
   await expect(page.getByTestId("tab-dirty")).toBeVisible();                 // 札に未保存の印
-  await page.getByRole("tab", { name: "LLM" }).click();
+  await page.getByRole("tab", { name: "Noesis" }).click();
   const dialog = page.getByRole("alertdialog", { name: "保存していない変更があります" });
   await expect(dialog).toBeVisible();                                          // window.confirm ではなく画面の中の確認
   await dialog.getByRole("button", { name: "キャンセル" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "基本" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "記事" })).toHaveAttribute("aria-selected", "true");
   await expect(name).toHaveValue("書き換えた名前");                            // 戻ると入力が残っている
-  await page.getByRole("tab", { name: "LLM" }).click();
+  await page.getByRole("tab", { name: "Noesis" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "保存せずに移る" }).click();
-  await expect(page.getByRole("tab", { name: "LLM" })).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/tab=llm/);
+  await expect(page.getByRole("tab", { name: "Noesis" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/tab=hub/);
   await expect(page.getByTestId("tab-dirty")).toHaveCount(0);                  // 移ったあとは印が消える
 });
 
@@ -132,12 +133,12 @@ test("ニュース: 設定でデザイン・表示を変えると見た目が変
   // 節ごとのタブで 1 つずつ出す（縦に長くしない）
   await page.getByRole("tab", { name: "取得先" }).click();
   await expect(page.getByRole("heading", { name: "ニュースのソース" })).toBeVisible();
-  await page.getByRole("tab", { name: "表示" }).click();
+  await page.getByRole("tab", { name: "表示と好み" }).click();
   await expect(page.getByRole("heading", { name: "表示のデザイン" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "好み" })).toBeVisible();
-  await page.getByRole("tab", { name: "蓄積" }).click();
+  await page.getByRole("tab", { name: "ためる・画像" }).click();
   await expect(page.getByRole("heading", { name: "アーカイブ" })).toBeVisible();
-  await page.getByRole("tab", { name: "基本" }).click();
+  await page.getByRole("tab", { name: "記事" }).click();
   await shot(page, "test-results/news-settings-1280.png");
 
   // チャンネルを足して保存する（語は Enter で足す）
@@ -154,11 +155,12 @@ test("ニュース: 設定でデザイン・表示を変えると見た目が変
   expect(sent).toHaveLength(6);
   expect(sent[5]).toMatchObject({ name: "自作キーボード", include: ["自作キーボード"], exclude: ["広告"] });
   // 並べ替え: 先頭を下へ
+  await page.getByRole("button", { name: "CH 1 ローカル LLM の設定" }).click();
   await page.getByRole("button", { name: "ローカル LLM を下へ" }).click();
-  await expect(page.locator("[data-channel-editor]").first().getByLabel("CH 1 の名前")).toHaveValue("AMD・GPU");
+  await expect(page.locator("[data-channel-editor]").first()).toContainText("AMD・GPU");
 
   // デザインを経済紙に: 設定は保存され、ニュースの見た目（背景色）が変わる
-  await page.getByRole("tab", { name: "表示" }).click();
+  await page.getByRole("tab", { name: "表示と好み" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "保存せずに移る" }).click();      // 並べ替えは未保存
   await page.getByRole("radio", { name: /経済紙/ }).click();
   await expect.poll(() => saved.prefs.length).toBeGreaterThan(0);
@@ -416,20 +418,27 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
 }
 
 for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as const) {
-  test(`ニュース設定: 更新のタイミング・LLM（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ? "あり" : "なし"}）`, async ({ page, context }) => {
+  test(`ニュース設定: 取るタイミング・まとめ・モデル（AI を使う作業へ移した）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ? "あり" : "なし"}）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height });
     const { savedSettings } = await mockNews(page, { egress });
+    let model = "cloud:openrouter/meta/llama-3.3-70b:free";
+    await page.route(/\/api\/v1\/models\/ai-tasks$/, (r) => {
+      if (r.request().method() === "PUT") model = r.request().postDataJSON().models["llm.digest_model"];
+      return r.fulfill({ json: { paused: false, usages: [{ id: "news", label: "ニュース", description: "", expert: false, enabled: true, tasks: [{ id: "news_digest_daily", label: "日刊のまとめ", description: "", enabled: true, model, model_key: "llm.digest_model" }] }] } });
+    });
     await establishSession(page, context);
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "1"));      // ホームの間隔はエキスパートで出す
     await page.goto("/settings/news");
-    await expect(page.getByRole("heading", { name: "更新のタイミング" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "記事を取るタイミング" })).toBeVisible();
     await expect(page.getByLabel("日刊の時刻")).toHaveValue("06:30");
     await expect(page.getByLabel("週刊の曜日")).toHaveValue("0");
     await expect(page.getByLabel("週刊の時刻")).toHaveValue("07:00");
     await expect(page.getByRole("button", { name: "今すぐ日刊のまとめを作る" })).toBeVisible();
-    // まとめのモデルは LLM タブに集約。基本のタブでは何を使うかを見せ、LLM タブへ案内する
-    await expect(page.getByTestId("digest-model-note")).toContainText("まとめに使うモデル");
-    // 更新の設定を変えて保存（基本のタブ）
+    // 入切とモデルは「AI を使う作業」に集約。ここでは時刻と重点だけを決め、案内を出す（2026-12-23）
+    await expect(page.getByTestId("digest-ai-note")).toContainText("AI を使う作業");
+    await expect(page.getByRole("checkbox", { name: /日刊のまとめ/ })).toHaveCount(0);
+    // 更新の設定を変えて保存（記事のタブ）
     await page.getByLabel("ホームのフィードの更新の間隔").fill("5");
     await page.getByLabel("日刊の時刻").fill("05:45");
     await page.getByLabel("週刊の曜日").selectOption("4");
@@ -437,16 +446,16 @@ for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as 
     await page.getByRole("button", { name: "保存", exact: true }).first().click();
     await expect.poll(() => savedSettings.length).toBe(1);
     expect(savedSettings[0]).toMatchObject({ feed_refresh_minutes: 5, digest_daily: { time: "05:45" }, digest_weekly: { weekday: 4 }, quiet: { enabled: true } });
-    // LLM: 無料が先で「無料」「有料」の印（基本のタブのまとめの案内から移る）
-    await page.getByRole("link", { name: "LLM のタブを開く" }).click();
-    await expect(page.getByRole("tab", { name: "LLM" })).toHaveAttribute("aria-selected", "true");
-    const select = page.getByLabel("まとめのモデル");
+    // LLM: 無料が先で「無料」「有料」の印（まとめの案内から移る）
+    await page.getByTestId("digest-ai-note").getByRole("link").click();
+    await expect(page).toHaveURL(/settings\/aitasks/);
+    const select = page.getByTestId("ai-model-news_digest_daily");
     await expect.poll(async () => (await select.locator("option").allTextContents()).some((t) => t.startsWith("有料 ·"))).toBe(true);      // タブを開いてから選択肢が届く
     const options = await select.locator("option").allTextContents();
     expect(options.findIndex((t) => t.startsWith("無料 ·"))).toBeLessThan(options.findIndex((t) => t.startsWith("有料 ·")));
     if (!egress) {
-      await expect(page.getByTestId("egress-missing")).toContainText("外部への送信が許可されていません");
-      await expect(page.getByRole("link", { name: "Models を開く" })).toBeVisible();
+      await expect(page.getByTestId("egress-missing")).toContainText("外部への送信が許可されていない");
+      await expect(page.getByRole("link", { name: "守りと費用を開く" })).toBeVisible();
     } else {
       await expect(page.getByTestId("egress-missing")).toHaveCount(0);
     }
@@ -454,8 +463,9 @@ for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as 
     await select.selectOption("cloud:openrouter/anthropic/claude-x");
     await expect(page.getByText("有料のモデルです")).toBeVisible();
     await select.selectOption("cloud:openrouter/meta/llama-3.3-70b:free");
-    // RAG（蓄積のタブ）
-    await page.getByRole("tab", { name: "蓄積" }).click();
+    // RAG（ためるのタブ）
+    await page.goto("/settings/news");
+    await page.getByRole("tab", { name: "ためる・画像" }).click();
     await expect(page.getByRole("heading", { name: "検索（RAG）への蓄積" })).toBeVisible();
     await page.getByLabel("古い記事を消すときの RAG").selectOption("delete");
     await page.getByRole("button", { name: "保存", exact: true }).first().click();
@@ -511,14 +521,13 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     await expect(mark).toBeVisible();
     await mark.locator("summary").click();
     await expect(mark).toContainText("Performance work for gfx1201");
-    // 設定: 重点の欄・訳の切り替え・外部へ送られる旨の説明
-    await page.goto("/settings/news?tab=llm");
+    // 設定: 重点の欄・外部へ送られる旨の説明（下ごしらえの入切は「AI を使う作業」）
+    await page.goto("/settings/news");
     await expect(page.getByTestId("digest-focus-note")).toContainText("外部のモデルを選ぶと、この文も送られます");
     await page.getByTestId("digest-focus").fill("AI 技術の最新動向\nAI モデルの最新動向");
-    await page.getByRole("checkbox", { name: /記事の下ごしらえ/ }).uncheck();
     await page.getByRole("button", { name: "保存", exact: true }).first().click();
     await expect.poll(() => savedSettings.length).toBe(1);
-    expect(savedSettings[0]).toMatchObject({ llm: { digest_focus: "AI 技術の最新動向\nAI モデルの最新動向", prep_enabled: false } });
+    expect(savedSettings[0]).toMatchObject({ llm: { digest_focus: "AI 技術の最新動向\nAI モデルの最新動向" } });
     expect(await noOverflow(page)).toBe(true);
     await shot(page, `test-results/news-digest-focus-settings-${width}.png`);
   });

@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 216 本、ノード: 59 個
+- ルート: 217 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1503 件: 合格 1503・既知の不合格 0・新しい不合格 0
+- 検査 1508 件: 合格 1508・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 34 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 564 | 0 | 0 |
+| `guard` | 566 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
 | `macos` | 59 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
-| `owner_exists` | 704 | 0 | 0 |
+| `owner_exists` | 707 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -119,7 +119,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（45 本）
+### LLM（ゲートウェイ・ローカル・外部）（46 本）
 
 ```mermaid
 flowchart LR
@@ -198,6 +198,7 @@ flowchart LR
   news -->|"llm-ocw-ocr-cpu (subprocess)"| cpu_llm
   runtime_provider -->|"llm-trace-record (file)"| load_store
   backend -->|"skills-scan-llm (gateway)"| gateway
+  news_hub -->|"llm-gw-noesis (gateway)"| gateway
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -247,6 +248,7 @@ flowchart LR
 | `llm-ocw-ocr-cpu` | ニュース機能 | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | subprocess | 講座の取り込み（--ocr-device cpu）の文字なし PDF のページ画像を、本体の子プロセスの CPU 専用 llama-server（PaddleOCR-VL・一時のポート）へ直接渡して文字に起こす | `loopback` | `backend/app/simbench/ocr_cpu.py` | GPU を使わない（環境変数で隠す・--device none・-ngl 0・起動ログの検査）ので GPU の取り合いは起きない。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。回の間だけ起動し終わりに止める |
 | `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | file | LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す | `audit` | `backend/app/models_mgmt/llm_trace.py`<br>`backend/app/models_mgmt/live_stats.py`<br>`backend/app/diagnostics/load.py`<br>`backend/app/diagnostics/loadstore.py` | 段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート） |
 | `skills-scan-llm` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない） | `confidential` `local_only` `audit` | `backend/app/skills/scan/llm.py`<br>`backend/app/skills/checks.py` | 識別ヘッダは skills・機密の印つき（ゲートウェイが cloud: を 403 で断る）。送る直前に cloud:・auto・空のモデルを断る（llm.require_local_model）。返事の上限は 4000 トークン・読めない返事は要確認に落とす。返事は判定ごとに隔離の置き場へ保存。監査 skill.scan_llm |
+| `llm-gw-noesis` | Noesis | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | Noesis が AONEXIS の LLM を使う（使えるのはメインの Noesis 1 台だけ） | `auth` `audit` | `backend/app/news/hub_main.py`<br>`backend/app/models_mgmt/gateway.py` | メイン = 正本（設定 hub.main で固定できる）。つなぎ先ごとの専用の鍵（無ければ名乗りと接続元の住所）で見分け、ほかの Noesis の chat・embeddings・rerank・載せ替えは 403。用途の入切（models_mgmt/llm_tasks）の「まとめて止める」でも止まる |
 
 ### AI アシスタントと OpenCode（14 本）
 
@@ -544,7 +546,7 @@ flowchart LR
 | `ext-feature-install` | backend（FastAPI） | PyPI・npm | subprocess | 機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要） | `auth` `audit` `path_check` | `backend/app/features/registry.py`<br>`backend/app/features/cli.py`<br>`backend/app/features/playwright_browsers.py` |  |
 | `ext-news-hub-link` | backend（FastAPI） | Noesis | egress | Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）。この連携だけでは鍵つき会話の利用者権限は証明しない | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py`<br>`backend/app/knowledge/noesis_replica.py`<br>`backend/app/knowledge/noesis_migrate.py`<br>`backend/app/knowledge/noesis_docs_sync.py`<br>`backend/app/knowledge/federated.py`<br>`backend/app/knowledge/noesis_watch.py`<br>`backend/app/knowledge/wiki_dump.py`<br>`backend/app/simbench/noesis_push.py`<br>`backend/app/simbench/ocw_push.py`<br>`backend/app/news/noesis_view.py`<br>`backend/app/board/outbox.py`<br>`backend/app/board/tools.py`<br>`backend/app/board/pitfalls.py` | （2026-12-13 画面の URL: ペアリング済みで指紋を確かめたつなぎ先へ、この AONEXIS の画面の URL〔設定 server.public_url、無ければ LAN に開いているときの自分の住所。127.0.0.1 だけなら知らせない〕を、同じ hub_link.call の 1 本で POST /link/ui-url に送る〔hub_route.probe の後・変わったときだけ。鍵・トークンは載せない〕。Noesis の「探す」の「たずねる」が、新しいタブで <URL>/assistant?ask=<問い> を開く。AI アシスタントは ?ask= を新しい会話の入力欄に置くだけで自動では送らず、読んだら URL から消す）（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔access_gate.is_protected_doc〕は移さない）（2026-12-02 特許・規格の同期と横断検索: noesis_docs_sync は 1 時間ごと〔news.hub.features.docs_sync 既定は切・手動 POST /api/news/hub/docs-sync は Job〕に noesis_migrate の run を --domain patents/standards で呼び、公開かつ AI 利用可の公報・米国政府の公開規格だけを Noesis の patents_public・standards_public へ POST /knowledge/documents〔入口 intake・連携の鍵の公開の範囲。金庫へは書かない〕で差分送りする。元で消えた・守る資料に変わった文書は、この道具が入れたもの（controldeck:）に限り DELETE /knowledge/documents で取り下げる〔多すぎれば止める〕。federated は、串刺し検索・開発の文脈へ noesis_tools.search〔POST /retrieve/seeds・POST /knowledge/search の公開だけ・読むだけ〕の行を渡す部品（守る資料が結果・範囲にあれば Noesis へは問わない。順位の合算 merge・search と POST /knowledge/find は 2026-12-13 に廃止）。設定 news.hub.features.cross_search 既定は入）（影の読み noesis_shadow は 2026-12-13 に廃止: 役目は串刺し検索が Noesis を直接足すことで終わった）（段 2 2026-12-02: noesis_watch は 1 日 1 回、見張りの変化 GET /watch/changes と食い違い GET /watch/conflicts を〔thing を省く＝見張りの物ぜんぶ・読むだけ・confidential=false〕引く。見張りの一覧を引くのはここだけ〔MCP の道具は引かない〕。LLM・クラウドへは渡さない）（概念の辞書 2026-12-11・計画 §14: knowledge/wiki_dump は PC で jawiki のダンプ〔SQL は自前の字句解析で値だけ読む・実行しない・取得済みの手元のファイル〕を概念の辞書 JSONL にし、./deck.sh wiki-concepts push が POST /atlas/concepts/bulk〔連携の鍵・公開の範囲・500 件ずつ・冪等〕を同じ hub_link.call で呼ぶだけ。CC BY-SA 4.0 の出典の URL と as_of を各概念が持つ。宛先は --url と --token-env（試験）か --production（本番・司令塔だけ）を明示したときだけ。--dry-run は件数のみ。LLM・クラウドへは渡さない）（技術の知識 2026-12-12・計画 PLAN-sim-knowledge §6 S2: simbench/noesis_push は ./deck.sh simbench push〔検証用ベンチマーク 15 問→Noesis の engineering・種類 benchmark・ident simbench:<id>〕と ./deck.sh simrefs push〔参照の実装の索引 約 100 箇所→software・種類 code_ref・ident simref:<owner>/<repo>:<path>。写しは /data2tb/archives/sim-refs を読むだけ・実行しない〕を、同じ hub_link.call で POST /knowledge/documents〔入口 intake〕・GET /atlas/concepts/lookup〔概念の辞書の同名の概念を探す・読むだけ〕・POST /atlas/mentions〔概念の札の日英の組→名前＋aliases の言及・冪等〕だけ呼ぶ。資料の扱いは判定シート 1 部品〔public_source→公開・AI 利用可・Noesis へ可でなければ 1 件も送らない〕。read_only〔GPL など〕は本文の先頭の注記と meta.copy_class・read_only に持つ。手で実行したときだけ動く〔常駐の仕事ではない〕。--dry-run は通信しない。LLM・クラウドへは渡さない）（S3 2026-12-13: simbench/ocw_push は ./deck.sh ocw push〔大学の公開講座 TU Delft OCW の写し /data2tb/archives/tudelft-ocw を読むだけ→ engineering・種類 lecture・ident ocw:tudelft/<slug>/<ファイル名>。--source mit なら MIT OCW の写し /data2tb/archives/mit-ocw〔PDF は site/static_resources・台帳は site/resources/*/data.json〕を ident ocw:mit/<slug>/<リソース名>.pdf で。順番は学科〕を、同じ noesis_push の POST /knowledge/documents だけで送る。判定シート c-noncommercial-open〔区分 public・ai_use local_only・Noesis へ可・クラウドの LLM へ出さない〕。local_only の文書は noesis_tools・federated・unified_search・dev_context の道では返らない〔クラウドへ出ない〕。概念への言及は付けない）（News の画面 2026-12-02: news/noesis_view は News の画面〔今週の流れ・見張りの変化と食い違い・知識の地図・記事と物の板・検索〕のために、読む API だけを同じ hub_route.read で引く〔GET /station・/watch・/watch/changes・/watch/conflicts・/things/map/overview・/items/{id}・/entities/{id}・話題のランキング GET /events/ranking〔2026-12-13・並べ方 size/sources/surge/recent・分野・期間・LLM なし〕と出来事の記事 GET /events/{id}〔News の「話題」〕。おすすめ（news/topic_rank.py）は重要度の上位 200 件を読み、手元の埋め込み（rag.embed・ループバックだけ）で関心の文・読んだ出来事との近さを掛けて 20 件に選ぶ〔LLM なし・関心の文と読んだ題は Noesis・クラウドへ送らない〕。表示・開いたの記録だけは書く道: POST /events/seen〔つないだ鍵・出来事／記事の id と view/open の印だけ・1 回 100 件まで〕 と、Noesis が読むだけと決めた POST /things/context・/retrieve/seeds〕。どれも confidential=false・非公開の行は落とす・書かない・LLM とクラウドへ渡さない〔画面に出すだけ〕。見張りの一覧を引く /news/noesis/watch は管理の権限〔noesis_watch と同じ扱い〕。地図は Noesis の ETag を覚えて If-None-Match で聞き、こちらも gzip と ETag で返す〔点・線は間引かない〕）（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
 | `ext-hub-expand` | ナレッジ・特許・規格 | Noesis | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
-| `ext-hub-key-seal` | backend（FastAPI） | Noesis | egress | 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない |
+| `ext-hub-key-seal` | backend（FastAPI） | Noesis | egress | 利用者が押したときだけ、OpenRouter の鍵か、つなぎ先ごとのゲートウェイの専用の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_main.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない。専用の鍵の手元の保存はハッシュだけ |
 | `ext-news-hub-llm` | Noesis | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ハブから借りた仕事（要約・抽出）が AONEXIS のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
 

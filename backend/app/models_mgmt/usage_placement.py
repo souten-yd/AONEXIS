@@ -6,7 +6,7 @@
 
 用途（呼び手が名乗る。名乗らない呼び手は other）:
   assistant 会話 / opencode OpenCode（コード・子エージェント）/ nexarch Nexarch の担い手 / research Deep Research・知識・ニュースなどサーバー内の処理 /
-  workflow ワークフロー / noesis Noesis・ニュース（Noesis は X-LLM-Usage: noesis か識別ヘッダ noesis。名乗りが無ければ X-LLM-Priority: background の要求） / addon（全 Add-on）・addon:<id>（Add-on ごと。Add-on の id から自動）/ other そのほか（既定）
+  workflow ワークフロー / news ニュース（親は noesis）/ noesis Noesis（ X-LLM-Usage: noesis か識別ヘッダ noesis。名乗りが無ければ X-LLM-Priority: background の要求） / addon（全 Add-on）・addon:<id>（Add-on ごと。Add-on の id から自動）/ other そのほか（既定）
 名乗り方: ゲートウェイは `X-LLM-Usage`、無ければ `X-Control-Deck-Client`（opencode・assistant・workflows・news）から。
   ControlDeck 内部の生成は、呼び出しの階層（llm_trace.infer_caller）から決めて `X-LLM-Usage` を付ける。Add-on 用 AI は addon id から。
 
@@ -43,8 +43,10 @@ USAGES: tuple[dict, ...] = (
      "clients": ("opencode",), "features": ("opencode", "integrations")},
     {"id": "nexarch", "label": "Nexarch の担い手", "description": "AI チームでローカルのモデルが担う役", "expert": False,
      "clients": (), "features": ("commander",)},
-    {"id": "noesis", "label": "Noesis・ニュースの処理", "description": "Noesis（常駐・QNAP）が送る記事の取り出し・要約・翻訳・埋め込み・並べ直しと、ControlDeck 側のニュース処理",
-     "expert": False, "clients": ("noesis", "news"), "features": ("news",), "priority_background": True},
+    {"id": "noesis", "label": "Noesis", "description": "メインの Noesis が送る記事の取り出し・要約・翻訳",
+     "expert": False, "clients": ("noesis",), "features": (), "priority_background": True},
+    {"id": "news", "parent": "noesis", "label": "ニュース", "description": "AONEXIS のニュースのまとめ・要約・下ごしらえ。無指定なら「Noesis」に従う",
+     "expert": False, "clients": ("news",), "features": ("news",)},
     {"id": "subagent", "parent": "opencode", "label": "AI アシスタント › 子エージェント", "description": "OpenCode が起こす子エージェント（レビュー・評価など）。無指定なら「OpenCode」に従う。名乗り（X-LLM-Usage: subagent）が付いた要求だけが当たる", "expert": False,
      "clients": (), "features": ()},
     {"id": "research", "parent": "assistant", "label": "AI アシスタント › 調査・知識の処理", "description": "Deep Research・調べもの・知識の要約・特許など、サーバー内の処理。無指定なら「AI アシスタントの会話」に従う", "expert": False,
@@ -160,6 +162,19 @@ def usage_of_headers(headers: Any) -> str:
     return "other"
 
 
+def usage_of_client(client: str) -> str:
+    """識別の名前（RuntimeChatRequest.client など）→ 用途。用途を決めない名前（internal など）は空。"""
+    return _CLIENT_TO_USAGE.get((client or "").strip().lower(), "")
+
+
+def noesis_name(headers: Any) -> str:
+    """Noesis からの要求か: explicit（用途か識別ヘッダで名乗った）・background（名乗りが無く背景の印だけ）・空（違う）。"""
+    if usage_of_headers(headers) != "noesis":
+        return ""
+    named = str(headers.get(USAGE_HEADER) or "").strip() or str(headers.get("x-control-deck-client") or "").strip()
+    return "explicit" if named else "background"
+
+
 def current_usage() -> str:
     """ControlDeck 内部の呼び出し元の用途（addon_scope → 呼び出しの階層）。"""
     scoped = _scope.get()
@@ -171,8 +186,10 @@ def current_usage() -> str:
 
 
 def header_for_current() -> dict[str, str]:
-    """内部の生成がゲートウェイへ付ける用途のヘッダ（割り当てが 1 つも無いときは付けない）。"""
-    if not has_active():
+    """内部の生成がゲートウェイへ付ける用途のヘッダ（割り当ても切も 1 つも無いときは付けない）。"""
+    from app.models_mgmt import llm_tasks
+
+    if not has_active() and not llm_tasks.names_needed():
         return {}
     return {USAGE_HEADER: current_usage()}
 

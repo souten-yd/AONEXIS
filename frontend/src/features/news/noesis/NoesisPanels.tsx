@@ -20,7 +20,7 @@ export function NoesisChip({ status }: { status?: NoesisStatus }) {
   const [open, setOpen] = useState(false);
   const expert = useExpert();
   if (!status) return null;
-  if (status.state === "off") return <Link to="/settings/news" className="nn-chip" data-state="off" data-testid="noesis-chip" title={status.detail}><i /><span>Noesis 未接続</span></Link>;
+  if (status.state === "off") return <Link to="/settings/news?tab=hub" className="nn-chip" data-state="off" data-testid="noesis-chip" title={status.detail}><i /><span>Noesis 未接続</span></Link>;
   const text = status.state === "ok" ? `Noesis・${status.read_role || "接続"}` : status.label;
   return (
     <>
@@ -44,7 +44,7 @@ export function NoesisChip({ status }: { status?: NoesisStatus }) {
             {status.last_sync_at && <p className="nn-muted">記事の同期: {relativeTime(status.last_sync_at)}{status.sync_error && `（直近の失敗: ${status.sync_error}）`}</p>}
             <div className="nn-acts">
               <OpenInNoesis href={noesisUrl(status.open_url, "home")} label="Noesis を開く" />
-              <Link to="/settings/news" className="nn-btn">つなぎ先の設定</Link>
+              <Link to="/settings/news?tab=hub" className="nn-btn">つなぎ先の設定</Link>
             </div>
           </div>
         </BottomSheet>
@@ -59,7 +59,7 @@ export function NoesisBand({ status, showOff }: { status?: NoesisStatus; showOff
   return (
     <div className="nn-band" data-state={status.state} data-testid="noesis-band" role="status">
       <p><b>{status.label}</b>　{status.detail}</p>
-      {(status.state === "off" || status.state === "unverified") && <Link to="/settings/news" className="nn-link">設定へ</Link>}
+      {(status.state === "off" || status.state === "unverified") && <Link to="/settings/news?tab=hub" className="nn-link">設定へ</Link>}
     </div>
   );
 }

@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 226 本（地図の 216 本と、Mac だけの 10 本）
-- 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
-- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 3・通らない 0
+- 線: 227 本（地図の 217 本と、Mac だけの 10 本）
+- 分類: 同じ 175・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
+- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 144・コードを読んだだけ 3・通らない 0
 
 ## 守りが弱い線
 
@@ -116,7 +116,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（174 本）
+## 同じ（175 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -270,6 +270,7 @@ flowchart LR
 | `ext-news-hub-link` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2）・test_news_hub_discovery（32 件・飛ばし 1） | 2026-12-23 |
 | `ext-hub-expand` | ナレッジ・特許・規格 → Noesis | - | Linux と同じ | 試験が通った | 試験 test_hub_expand（15 件） | 2026-12-23 |
 | `ext-hub-key-seal` | backend（FastAPI） → Noesis | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
+| `llm-gw-noesis` | Noesis → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2）・test_gateway_status（10 件） | 2026-12-23 |
 | `ext-news-hub-llm` | Noesis → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
 | `ext-git-service` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_gitrepos（6 件） | 2026-12-23 |
 | `notify-assistant` | AI アシスタント（チャット） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_notify_events（18 件） | 2026-12-23 |

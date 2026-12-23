@@ -1,55 +1,23 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Toggle } from "../models/formControls";
-import { useLlmOptions, useNewsChannels, useNewsSettings, useRunDigest, useSaveChannels, useSaveNewsSettings, type LlmOptions, type NewsRuntimeSettings } from "../../api/news";
+import { useAiTasks } from "../../api/aiTasks";
+import { useNewsChannels, useNewsSettings, useRunDigest, useSaveChannels, useSaveNewsSettings, type NewsRuntimeSettings } from "../../api/news";
+import { useExpert } from "../../components/ExpertSwitch";
 import { useAuth, useToasts } from "../../stores";
 import { Card, DirtyReporter, field, ghost, primary } from "./settingsUi";
 import { sizeText, timeText } from "./ImagegenTiers";
 
 const label = "block text-xs text-zinc-500";
 
-/** モデルの選択肢。ローカル → クラウドの無料（印つき）→ クラウドの有料（警告つき。2026-11-23 利用者「有料モデルをニュースに使っても良い」）。 */
-function ModelSelect({ name, value, options, disabled, onChange, cpu }: { name: string; value: string; options: LlmOptions | undefined; disabled: boolean; onChange: (v: string) => void; cpu?: { id: string; label: string } }) {
-  const known = [...(cpu ? [cpu.id] : []), ...(options?.local ?? []).map((m) => m.id), ...(options?.cloud ?? []).map((m) => m.id)];
-  const free = (options?.cloud ?? []).filter((m) => m.free);
-  const paid = (options?.cloud ?? []).filter((m) => !m.free);
-  return (
-    <select aria-label={name} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={`${field} mt-1 w-full`}>
-      {!known.includes(value) && <option value={value}>{value}（一覧にありません）</option>}
-      {cpu && <optgroup label="CPU（GPU を使わない）"><option value={cpu.id}>{cpu.label}</option></optgroup>}
-      <optgroup label={cpu ? "ローカル（GPU）" : "ローカル"}>{(options?.local ?? [{ id: "auto", name: "auto" }]).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>
-      {free.length > 0 && <optgroup label="クラウド（無料）">{free.map((m) => <option key={m.id} value={m.id}>無料 · {m.name}</option>)}</optgroup>}
-      {paid.length > 0 && <optgroup label="クラウド（有料）">{paid.map((m) => <option key={m.id} value={m.id}>有料 · {m.name}</option>)}</optgroup>}
-    </select>
-  );
-}
-
-/** 選んだモデルへの案内（クラウドで外部への送信が許可されていない・有料）。 */
-function ModelNote({ model, options }: { model: string; options: LlmOptions | undefined }) {
-  if (!model.startsWith("cloud:")) return <p className="mt-1 text-[11px] text-zinc-500">ローカルのモデルです。使うときにロードされます（GPU は他の処理と同じ決まりで取り合います）。</p>;
-  const found = options?.cloud.find((m) => m.id === model);
-  return (
-    <div className="mt-1 space-y-1 text-[11px]">
-      {found?.free && <p><span className="rounded bg-emerald-600/15 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">無料</span> <span className="text-zinc-500">題・抜粋・出どころ（公開情報）だけを送ります。</span></p>}
-      {found && !found.free && <p role="alert" className="text-amber-700 dark:text-amber-400">有料のモデルです。使った分の費用がかかります（Models の月の上限額が効きます）。</p>}
-      {options && !options.egress && (
-        <p role="alert" data-testid="egress-missing" className="rounded-lg border border-amber-600/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
-          外部への送信が許可されていません。このままでは、まとめは作られません（ローカルへは切り替えません）。
-          Models の「フロンティアモデル → 外部への送信」で「{options.caller_label}」を許可してください。{" "}
-          <Link to="/models" className="font-semibold underline">Models を開く</Link>
-        </p>
-      )}
-    </div>
-  );
-}
-
-export type RuntimePart = "update" | "llm" | "imagegen" | "rag";
+export type RuntimePart = "update" | "imagegen" | "rag";
 
 /** part で、どのカードを出すかを選ぶ（設定 → ニュースのタブごとに 1 つ）。 */
 export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
   const { data } = useNewsSettings();
   const channels = useNewsChannels();
-  const options = useLlmOptions();
+  const paused = useAiTasks().data?.paused ?? false;
+  const expert = useExpert();
   const save = useSaveNewsSettings();
   const saveChannels = useSaveChannels();
   const runDigest = useRunDigest();
@@ -77,47 +45,18 @@ export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
   });
   const saveButton = canEdit && <button type="button" onClick={commit} disabled={!dirty || save.isPending || saveChannels.isPending} className={primary}>保存</button>;
   const dis = !canEdit;
-  const cpu = data.cpu_llm;
-  const prepCpu = (draft.llm.prep_model ?? "").startsWith("cpu:");
   return (
     <>
       <DirtyReporter id={`runtime-${part}`} dirty={dirty} />
-      {part === "update" && <Card id="news-update" title="更新のタイミング" hint={`ニュースのページの取得・ホームのフィード・日刊と週刊のまとめを、別々に決めます。時刻はサーバーの地域の時刻です。${canEdit ? "" : "変更には設定の管理権限が要ります。"}`}>
+      {part === "update" && <>
+      <Card id="news-update" title="記事を取るタイミング" hint={canEdit ? undefined : "変更には設定の管理権限が要ります。"}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className={label}>ニュースのページの取得の間隔（分。15〜360）
+          <label className={label}>記事を取る間隔（分。15〜360）
             <input type="number" aria-label="取得の間隔" min={15} max={360} value={interval} disabled={dis} onChange={(e) => setInterval(e.target.value)} className={`${field} mt-1 w-full`} /></label>
-          <label className={label}>ホームのフィードの更新の間隔（分。画面の読み直し。1〜240）
+          {expert && <label className={label}>ホームのニュースを読み直す間隔（分。1〜240）
             <input type="number" aria-label="ホームのフィードの更新の間隔" min={1} max={240} value={draft.feed_refresh_minutes} disabled={dis}
-              onChange={(e) => set({ feed_refresh_minutes: Number(e.target.value) })} className={`${field} mt-1 w-full`} /></label>
+              onChange={(e) => set({ feed_refresh_minutes: Number(e.target.value) })} className={`${field} mt-1 w-full`} /></label>}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Toggle label="日刊のまとめ（今朝のまとめ）を作る" value={draft.digest_daily.enabled} disabled={dis} onChange={(on) => set({ digest_daily: { ...draft.digest_daily, enabled: on } })} />
-            <label className={label}>日刊の時刻
-              <input type="time" aria-label="日刊の時刻" value={draft.digest_daily.time} disabled={dis || !draft.digest_daily.enabled} onChange={(e) => set({ digest_daily: { ...draft.digest_daily, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-          </div>
-          <div className="space-y-2">
-            <Toggle label="週刊のまとめ（今週のまとめ）を作る" value={draft.digest_weekly.enabled} disabled={dis} onChange={(on) => set({ digest_weekly: { ...draft.digest_weekly, enabled: on } })} />
-            <div className="grid grid-cols-2 gap-2">
-              <label className={label}>週刊の曜日
-                <select aria-label="週刊の曜日" value={draft.digest_weekly.weekday} disabled={dis || !draft.digest_weekly.enabled} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, weekday: Number(e.target.value) } })} className={`${field} mt-1 w-full`}>
-                  {weekdays.map((w, i) => <option key={w} value={i}>{w}曜日</option>)}</select></label>
-              <label className={label}>週刊の時刻
-                <input type="time" aria-label="週刊の時刻" value={draft.digest_weekly.time} disabled={dis || !draft.digest_weekly.enabled} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-            </div>
-          </div>
-        </div>
-        {(draft.digest_daily.enabled || draft.digest_weekly.enabled) && (() => {
-          // まとめのモデルは LLM タブの 1 か所で決める（2026-11-26 利用者「ニュースで使うモデルは LLM のところに集約」）。ここでは見せるだけ。
-          const id = draft.llm.digest_model;
-          const found = [...(options.data?.local ?? []), ...(options.data?.cloud ?? [])].find((m) => m.id === id);
-          return (
-            <p data-testid="digest-model-note" className="text-[11px] text-zinc-500">
-              まとめに使うモデル: <b className="text-zinc-700 dark:text-zinc-300">{found?.name ?? id}</b>（モデルは「LLM」のタブで変えます。{" "}
-              {dirty ? <span>保存してから移ってください</span> : <Link to={{ search: "?tab=llm" }} className="font-semibold underline">LLM のタブを開く</Link>}）
-            </p>
-          );
-        })()}
         <div className="space-y-2">
           <Toggle label="取得しない時間帯を決める" hint="この間は記事を取りに行きません（まとめの時刻には影響しません）" value={draft.quiet.enabled} disabled={dis} onChange={(on) => set({ quiet: { ...draft.quiet, enabled: on } })} />
           {draft.quiet.enabled && (
@@ -127,6 +66,40 @@ export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
             </div>
           )}
         </div>
+        {expert && draft.llm.prep_enabled && <div>
+          <label className={label}>1 回の取得で下ごしらえする上限（件。1〜200）
+            <input type="number" min={1} max={200} aria-label="下ごしらえの上限" data-testid="prep-max" value={draft.llm.prep_max_per_run ?? 100} disabled={dis}
+              onChange={(e) => set({ llm: { ...draft.llm, prep_max_per_run: Math.max(1, Math.min(200, Number(e.target.value) || 1)) } })} className={`${field} mt-1 w-28`} /></label>
+          <p className="mt-1 text-[11px] text-zinc-500 tabular-nums" data-testid="prep-calls">今日の下ごしらえの呼び出し {data.prep_calls_today ?? 0} 回</p>
+        </div>}
+        {saveButton}
+      </Card>
+
+      <Card id="news-digest" title="日刊・週刊のまとめ">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {draft.digest_daily.enabled && <label className={label}>日刊の時刻
+            <input type="time" aria-label="日刊の時刻" value={draft.digest_daily.time} disabled={dis} onChange={(e) => set({ digest_daily: { ...draft.digest_daily, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>}
+          {draft.digest_weekly.enabled && <div className="grid grid-cols-2 gap-2">
+            <label className={label}>週刊の曜日
+              <select aria-label="週刊の曜日" value={draft.digest_weekly.weekday} disabled={dis} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, weekday: Number(e.target.value) } })} className={`${field} mt-1 w-full`}>
+                {weekdays.map((w, i) => <option key={w} value={i}>{w}曜日</option>)}</select></label>
+            <label className={label}>週刊の時刻
+              <input type="time" aria-label="週刊の時刻" value={draft.digest_weekly.time} disabled={dis} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
+          </div>}
+        </div>
+        <p data-testid="digest-ai-note" className="text-xs leading-relaxed text-zinc-500">
+          {paused ? "自動で動く作業をまとめて止めているので、時刻になっても作りません。"
+            : [!draft.digest_daily.enabled && "日刊", !draft.digest_weekly.enabled && "週刊"].filter(Boolean).length > 0 ? `${[!draft.digest_daily.enabled && "日刊", !draft.digest_weekly.enabled && "週刊"].filter(Boolean).join("と")}は切です。` : ""}
+          入・切とモデルは「<Link to="/settings/aitasks" className="font-semibold underline">AI を使う作業</Link>」で変えます。
+        </p>
+        <label className={label}>まとめの重点（1 行に 1 つ。1000 文字まで）
+          <textarea aria-label="まとめの重点" data-testid="digest-focus" rows={4} maxLength={1000} value={draft.llm.digest_focus ?? ""} disabled={dis}
+            placeholder={"例:\nAI 技術の最新動向\nAI モデルの最新動向"}
+            onChange={(e) => set({ llm: { ...draft.llm, digest_focus: e.target.value } })} className={`${field} mt-1 !h-auto w-full py-2`} /></label>
+        <p className="text-[11px] text-zinc-500" data-testid="digest-focus-note">
+          まとめの先頭に必ず入れる話題です。<b>外部のモデルを選ぶと、この文も送られます</b>。未公開の情報は書かないでください。
+          {(draft.llm.digest_focus ?? "").length > 0 && <span className="tabular-nums"> {draft.llm.digest_focus.length} / 1000 文字</span>}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           {saveButton}
           {canEdit && <>
@@ -135,60 +108,8 @@ export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
           </>}
           {runDigest.isPending && <span role="status" className="text-xs text-zinc-500">作っています…</span>}
         </div>
-      </Card>}
-
-      {part === "llm" && <Card id="news-llm" title="使う LLM" hint="用途ごとに選べます。ニュースは公開情報なので、OpenRouter の無料のモデルをおすすめします（ローカルのモデルでも構いません）。LLM に送るのは記事の題・抜粋・出どころだけで、チャットの題・好み・AONEXIS の出来事は送りません。ただしリーダー（記事を押して開く画面）で外部のモデルを選んでいるときは、開いた記事の本文（公開情報）を要約と翻訳のために送ります（外部への送信の許可に従います）。">
-        <label className={label}>日刊・週刊のまとめ
-          <ModelSelect name="まとめのモデル" value={draft.llm.digest_model} options={options.data} disabled={dis} onChange={(v) => set({ llm: { ...draft.llm, digest_model: v } })} /></label>
-        <ModelNote model={draft.llm.digest_model} options={options.data} />
-        <label className={label}>まとめの重点（必ず含めること。日本語で、1 行に 1 つ。1000 文字まで）
-          <textarea aria-label="まとめの重点" data-testid="digest-focus" rows={4} maxLength={1000} value={draft.llm.digest_focus ?? ""} disabled={dis}
-            placeholder={"例:\nAI 技術の最新動向\nAI モデルの最新動向"}
-            onChange={(e) => set({ llm: { ...draft.llm, digest_focus: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-        <p className="text-[11px] text-zinc-500" data-testid="digest-focus-note">
-          ここに書いた話題を、まとめの先頭に必ず入れます（その日の記事に無ければ「今日は該当なし」と書きます）。<b>外部のモデルを選ぶと、この文も送られます</b>（記事の題・抜粋・出どころと同じく、まとめを作るときだけ）。未公開の情報は書かないでください。
-          {(draft.llm.digest_focus ?? "").length > 0 && <span className="tabular-nums"> {draft.llm.digest_focus.length} / 1000 文字</span>}
-        </p>
-        <div className="space-y-2">
-          <Toggle label="記事の下ごしらえ（日本語の概要・画像の描写・話題の語）" hint="新しく取った記事を、日本語の 1〜2 文の概要（英語なら訳）・画像生成のための英語の描写・話題の語にします（題は訳しません）。変換が終わるまでは元の題と抜粋を出します。既定は CPU の小さな LLM（Gemma 4 E2B）で、GPU を使わず 10 件ずつ処理します。" value={draft.llm.prep_enabled} disabled={dis} onChange={(on) => set({ llm: { ...draft.llm, prep_enabled: on } })} />
-          {draft.llm.prep_enabled && <>
-            <label className={label}>使うモデル
-              <ModelSelect name="下ごしらえのモデル" value={draft.llm.prep_model ?? "auto"} options={options.data} disabled={dis} cpu={cpu ? { id: cpu.id, label: cpu.label } : undefined}
-                onChange={(v) => set({ llm: { ...draft.llm, prep_model: v } })} /></label>
-            {prepCpu ? (
-              <div className="mt-1 space-y-1 text-[11px]" data-testid="prep-cpu-note">
-                <p className="text-zinc-500">この PC の CPU と RAM だけで動かします（GPU は使いません。下ごしらえの間だけ起動し、終わったら止めます）。記事の題・抜粋は外へ送りません。</p>
-                {cpu && !cpu.installed && (
-                  <p role="alert" data-testid="prep-cpu-missing" className="rounded-lg border border-amber-600/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
-                    CPU の LLM のモデルが未導入です。このままでは下ごしらえをしません。機能と拡張の「ニュースの下ごしらえ（CPU の LLM）」を導入してください（{sizeText(cpu.megabytes)}）。{" "}
-                    <Link to="/settings/features#feature-news-cpu-llm" className="font-semibold underline">機能と拡張を開く</Link>
-                  </p>
-                )}
-                {cpu && cpu.installed && !cpu.runtime_ready && (
-                  <p role="alert" data-testid="prep-cpu-runtime" className="rounded-lg border border-amber-600/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
-                    llama.cpp のランタイムが未導入です。機能と拡張の「llama.cpp ランタイム」を導入してください。{" "}
-                    <Link to="/settings/features#feature-llama-cpp" className="font-semibold underline">機能と拡張を開く</Link>
-                  </p>
-                )}
-              </div>
-            ) : <ModelNote model={draft.llm.prep_model ?? "auto"} options={options.data} />}
-            <label className={label}>1 回の取得で下ごしらえする上限（件。{prepCpu ? "10" : "20"} 件で 1 回の呼び出し）
-              <input type="number" min={1} max={200} aria-label="下ごしらえの上限" data-testid="prep-max" value={draft.llm.prep_max_per_run ?? 100} disabled={dis}
-                onChange={(e) => set({ llm: { ...draft.llm, prep_max_per_run: Math.max(1, Math.min(200, Number(e.target.value) || 1)) } })} className={`${field} mt-1 w-28`} /></label>
-            <p className="text-[11px] text-zinc-500 tabular-nums" data-testid="prep-calls">今日の下ごしらえの呼び出し {data?.prep_calls_today ?? 0} 回{prepCpu ? "" : "（OpenRouter の無料のモデルは 1 日 50 回までが目安です）"}</p>
-          </>}
-        </div>
-        <div className="space-y-2">
-          <Toggle label="記事の一言要約と話題の語付け" hint="新しく取った記事に付けます（既定は切）" value={draft.llm.gist_enabled} disabled={dis} onChange={(on) => set({ llm: { ...draft.llm, gist_enabled: on } })} />
-          {draft.llm.gist_enabled && <>
-            <label className={label}>一言要約のモデル
-              <ModelSelect name="一言要約のモデル" value={draft.llm.gist_model} options={options.data} disabled={dis} onChange={(v) => set({ llm: { ...draft.llm, gist_model: v } })} /></label>
-            <ModelNote model={draft.llm.gist_model} options={options.data} />
-          </>}
-        </div>
-        <p className="text-[11px] text-zinc-500">LLM が使えないときは、LLM なしの「見出しの一覧」のまとめを作り、印を付けます。外部への送信が許可されていないときは、まとめを作りません。OpenRouter のデータの扱いが厳しい（収集する提供元へ送らない）と、無料のモデルが選ばれないことがあります（Models の設定）。</p>
-        {saveButton}
-      </Card>}
+      </Card>
+      </>}
 
       {part === "imagegen" && <Card id="news-imagegen" title="画像の無い記事のイメージ画像（AI）" hint="取った記事に画像が無いとき、見出しからイメージ画像を作ります。ニュース専用のモデルを、この PC の CPU と RAM だけで動かし（GPU は使いません）、作り終えたらすぐ解放します。小・中・大で、速さと絵の良さを選べます。人物と文字は描かせない言い回しにしています。画面には「AI 生成のイメージ」と出ます。">
         <Toggle label="画像の無い記事に AI でイメージ画像を作る" hint="既定は切。取得のあと、新しい記事から順にまとめて作ります" value={draft.imagegen.enabled} disabled={dis} onChange={(on) => set({ imagegen: { ...draft.imagegen, enabled: on } })} />
