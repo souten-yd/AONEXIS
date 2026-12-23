@@ -147,4 +147,5 @@ def test_diagnostics_tells_forced_exit_from_watchdog_abort(monkeypatch):
         return forced if "-g" in args else systemd
 
     monkeypatch.setattr(journal, "_journal", fake)
+    monkeypatch.setattr(journal.host, "has_systemd", True, raising=False)      # systemd の記録の読み方の試験
     assert [r["cause"] for r in journal.unit_events(t - 1)["restarts"]] == ["終了処理が上限で強制終了"]

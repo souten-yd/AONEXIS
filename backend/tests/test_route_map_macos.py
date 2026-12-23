@@ -36,7 +36,8 @@ def test_verify_covers_macos_and_catches_a_lost_marker(monkeypatch):
 def test_evidence_never_claims_more_than_was_seen():
     """目的: 通っていない線を「通る」と出さない。
     根拠: 証拠の段階は、実際に動かした・試験が通った・読んだだけ・通らない の 4 つで、上の段は機械が見たときだけ名乗れる。
-    対象: evidence。評価: 記録が無ければ「読んだだけ」。試験が 1 件でも落ちる・全部飛ばされた・一部しか流していないなら「試験が通った」にしない。
+    対象: file:backend/app/route_map_macos.py
+    評価: 記録が無ければ「読んだだけ」。試験が 1 件でも落ちる・全部飛ばされた・一部しか流していないなら「試験が通った」にしない。
     断ることだけを見た線は段階を上げない。動かして落ちた線は、試験が通っていても「通らない」。"""
     line = macos.Line("same", tests=("test_a", "test_b"))
     good = {"passed": 3, "failed": [], "skipped": 0, "date": "2026-12-23"}
