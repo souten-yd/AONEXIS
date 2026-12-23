@@ -56,7 +56,7 @@ def runtime_ai_api(admin_client, monkeypatch, tmp_path):
     monkeypatch.setattr(
         runtime_ai,
         "resolve_ai_target",
-        lambda capability: asyncio.sleep(0, result=AITarget("http://127.0.0.1:18080/v1", "host-selected")),
+        lambda capability, **_kwargs: asyncio.sleep(0, result=AITarget("http://127.0.0.1:18080/v1", "host-selected")),
     )
     monkeypatch.setattr(runtime_ai, "provider_for_base_url", lambda _base: provider)
 
@@ -226,7 +226,7 @@ def test_addon_ai_release_is_refused_while_another_consumer_is_using_the_model(
     monkeypatch.setattr(
         runtime_ai,
         "resolve_ai_target",
-        lambda capability: asyncio.sleep(
+        lambda capability, **_kwargs: asyncio.sleep(
             0, result=AITarget("http://127.0.0.1:18080/v1", "host-selected", gateway_managed=True)
         ),
     )
@@ -250,7 +250,7 @@ def test_addon_ai_release_reports_the_freed_residency(runtime_ai_api, monkeypatc
     monkeypatch.setattr(
         runtime_ai,
         "resolve_ai_target",
-        lambda capability: asyncio.sleep(
+        lambda capability, **_kwargs: asyncio.sleep(
             0, result=AITarget("http://127.0.0.1:18080/v1", "host-selected", gateway_managed=True)
         ),
     )

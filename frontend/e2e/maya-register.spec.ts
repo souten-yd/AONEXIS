@@ -11,6 +11,7 @@
  *  共有の注意: 共通 RuntimeSettings の保存／登録ボタンは「登録する」（初期値がある個別設定は「設定を保存」）。
  *              旧「登録」ボタンは存在しない。 */
 import { expect, test } from "@playwright/test";
+import { requireRuntime } from "./support/runtimes";
 import { establishSession, hasSession } from "./support/session";
 
 const SHOTS = process.env.E2E_SHOTS_DIR || "/tmp";
@@ -77,6 +78,7 @@ for (const width of [320, 1280]) {
     });
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await requireRuntime(page, "maya");
     await page.route("**/api/v1/features/maya-s/model", (route) => route.fulfill({ json: {
       installed: true, available: true, configured: true, built: true, running: false, version: "v1.1.64",
       settings: {}, entrypoint: "", models_dir: "", error: "", warning: "" } }));
@@ -157,6 +159,7 @@ for (const width of [320, 1280]) {
     });
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await requireRuntime(page, "maya");
     // Maya is installed but the first model is not prepared: the list must not show a setup card.
     await page.route("**/api/v1/features/maya-s/model", (route) => route.fulfill({ json: {
       installed: true, available: true, configured: false, built: true, running: false, version: "v1.1.64",

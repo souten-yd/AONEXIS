@@ -168,8 +168,38 @@ def test_old_oom_in_the_log_is_not_a_reason_to_retry(world):
     assert ok is False and world.starts == 1       # 前回の OOM の行は数えない
 
 
+@pytest.mark.parametrize("runtime", ["radiance", "sly-radiance"])
+def test_a_slow_start_is_left_running_on_linux(world, monkeypatch, runtime):
+    """目的: Linux では、起動が時間切れになってもサーバーを止めず、呼び手の上限どおりに返すこと（Mac の MLX だけが止める）。
+    対象: container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。"""
+    monkeypatch.setattr(cr.host, "unified_memory", False, raising=False)
+    monkeypatch.setattr(cr, "START_LIMIT_SECONDS", 30)
+    world.free = 20 * GIB
+
+    async def health(alias):
+        return {"ok": False}
+
+    def start(alias):
+        world.starts += 1
+        world.running = True
+        return True, ""
+
+    def stop(alias):
+        world.stops += 1
+        return True, ""
+
+    async def go():
+        return await asyncio.wait_for(cr.ensure_ready(
+            runtime, "q", config=lambda a: {"model_path": "x"}, health=health, running=lambda a: world.running, start=start,
+            timeout_seconds=1, log_path=lambda a: world.logfile, stop=stop), 10)
+
+    assert asyncio.run(go()) is False
+    assert (world.starts, world.stops, world.running) == (1, 0, True)
+
+
 def test_unreadable_gpu_does_not_block(world, monkeypatch):
     monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+    monkeypatch.setattr(vram_gate.host, "gpu_memory_limit", lambda: None, raising=False)      # 専用の VRAM も、共有のメモリーの上限も読めない
     assert _run(world) is True
 
 

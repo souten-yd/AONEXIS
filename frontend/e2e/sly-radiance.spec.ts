@@ -10,6 +10,7 @@
  *  更新: レビュー #25 / 2026-11-28。目録の見出しを「目録から取得」へ固定し、Sly の prefix cache は
  *        常時オンの決まり（切る選択肢を出さない）を画面と保存本文の両方で明示的に確かめる。 */
 import { expect, test } from "@playwright/test";
+import { requireRuntime } from "./support/runtimes";
 import { establishSession, hasSession } from "./support/session";
 import { openCardAndAct, withModels } from "./support/catalog";
 
@@ -32,6 +33,7 @@ for (const width of [320, 1280]) {
     });
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await requireRuntime(page, "sly-radiance");
     await page.route("**/api/v1/models/runtime-environment", async (route) => {
       const env = await (await route.fetch()).json();
       env.policy = { ...env.policy, selected_runtime: "sly-radiance" };
@@ -145,6 +147,7 @@ test("Sly-Radiance は Radiance のカードの中のスイッチ（320px）", a
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 320, height: 900 });
   await establishSession(page, context);
+  await requireRuntime(page, "sly-radiance");
   await page.goto("/settings/features");
   const radiance = page.locator("#feature-radiance");
   await expect(radiance).toBeVisible();
@@ -163,6 +166,7 @@ test("Sly-Radiance の個別設定を保存できる（表示用の項目を送�
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 390, height: 900 });
   await establishSession(page, context);
+  await requireRuntime(page, "sly-radiance");
   const instance = {
     alias: "swift-heretic-sly", model_path: "/data2tb/LLM/Swift", drafter_path: "/data2tb/LLM/drafter", port: 8102,
     context: 131072, kv_cache: "fp8", max_num_seqs: 8, speculative_tokens: 7, gpu_memory_utilization: 0.98,

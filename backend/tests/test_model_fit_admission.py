@@ -149,7 +149,8 @@ def _live_row(**kw):
     return {**base, **kw}
 
 
-def test_strata_disk_verdict_is_not_a_memory_verdict(discrete_gpu, monkeypatch):
+@pytest.mark.usefixtures("linux_catalog", "discrete_gpu")
+def test_strata_disk_verdict_is_not_a_memory_verdict(monkeypatch):
     """verdict=disk（ディスクの空きが足りない）を「ぎりぎり」にせず、メモリの判定（mem_verdict）を使う。基準と RAM・VRAM の別も出す。"""
     from app.models_mgmt import strata_catalog, strata_live
 

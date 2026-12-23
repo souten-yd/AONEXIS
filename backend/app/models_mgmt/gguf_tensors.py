@@ -7,7 +7,10 @@ GPU へ載らずディスクから読まれる。ファイルの大きさをそ�
 """
 from __future__ import annotations
 
+import json
+import re
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 # GPU へ載らない（lazy でディスクから読まれる）テンソル名の部分一致。
@@ -15,7 +18,7 @@ LAZY_TENSOR_MARKERS = ("per_layer_token_embd",)
 
 _SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _cache: dict[tuple[str, int, int], int] = {}
-_effort_cache: dict[tuple[str, int, int], bool] = {}
+_controls_cache: dict[tuple[str, int, int], ThinkingControls] = {}
 
 
 def _lazy_bytes_uncached(path: Path, size: int) -> int:
@@ -122,18 +125,63 @@ def _chat_template(path: Path) -> str:
     return ""
 
 
-def effort_only_template(path: str) -> bool:
-    """思考の切（enable_thinking）を持たず、強さ（reasoning_effort）だけを受ける会話の型か（Muse Glimmer 1.5 など）。
-    読めないときは False（何も足さない側に倒す）。"""
+def _folder_template(path: Path) -> str:
+    """フォルダの形（MLX・HF）の会話の型。chat_template.jinja が無ければ tokenizer_config.json の中。"""
+    file = path / "chat_template.jinja"
+    if file.is_file():
+        return file.read_text(encoding="utf-8")
+    config = path / "tokenizer_config.json"
+    value = json.loads(config.read_text(encoding="utf-8")).get("chat_template") if config.is_file() else ""
+    return value if isinstance(value, str) else ""
+
+
+@dataclass(frozen=True)
+class ThinkingControls:
+    """会話の型が受ける思考の指定。switch: 入切（enable_thinking）を持つ。default_on: 何も指定しないと考える（分からなければ None）。
+    efforts: 受ける強さ（弱い順。none は「考えない」）。空なら強さを受けない。"""
+
+    switch: bool = False
+    default_on: bool | None = None
+    efforts: tuple[str, ...] = ()
+
+
+# 強さの確かめ方は 2 通り: 並び（effort not in ('xhigh', 'low')）か、対応の表（effort_map = {'low': 8, …}）
+_EFFORT_LIST = re.compile(r"effort\w*\s+not\s+in\s*[(\[]([^)\]]*)[)\]]|effort\w*\s*=\s*\{([^}]*)\}")
+_WORD = re.compile(r"""['"](\w+)['"]""")
+_DEFAULT_ON = re.compile(r"enable_thinking\s+is\s+(?:undefined|false)|enable_thinking\s*\|\s*default\(\s*(?:none|true)", re.I)
+_DEFAULT_OFF = re.compile(r"enable_thinking\s+is\s+defined\s+and\s+enable_thinking\b(?!\s+is)|enable_thinking\s*\|\s*default\(\s*false", re.I)
+
+
+def _controls(template: str) -> ThinkingControls:
+    from app.models_mgmt import thinking
+
+    efforts: tuple[str, ...] = ()
+    if "reasoning_effort" in template:
+        found = _EFFORT_LIST.search(template)
+        words = _WORD.findall(found[1] or found[2] or "") if found else []
+        # 一覧を書いていない型は値を確かめないので、どのモデルも知っている 3 つだけを渡す
+        efforts = tuple(level for level in thinking.EFFORT_ORDER if level in words) or ("low", "medium", "high")
+    default = True if _DEFAULT_ON.search(template) else False if _DEFAULT_OFF.search(template) else None
+    return ThinkingControls("enable_thinking" in template, default, efforts)
+
+
+def thinking_controls(path: str) -> ThinkingControls:
+    """GGUF か、フォルダの形のモデルの会話の型が受ける思考の指定。読めないときは空（何も足さない側に倒す）。"""
     try:
         p = Path(path)
-        stat = p.stat()
-        key = (str(p), stat.st_size, stat.st_mtime_ns)
-        if key not in _effort_cache:
-            if len(_effort_cache) > 256:
-                _effort_cache.clear()
-            template = _chat_template(p)
-            _effort_cache[key] = "reasoning_effort" in template and "enable_thinking" not in template
-        return _effort_cache[key]
-    except (OSError, struct.error, KeyError, ValueError):
-        return False
+        source = next((f for f in (p / "chat_template.jinja", p / "tokenizer_config.json") if f.is_file()), p) if p.is_dir() else p
+        stat = source.stat()
+        key = (str(source), stat.st_size, stat.st_mtime_ns)
+        if key not in _controls_cache:
+            if len(_controls_cache) > 256:
+                _controls_cache.clear()
+            _controls_cache[key] = _controls(_folder_template(p) if p.is_dir() else _chat_template(p))
+        return _controls_cache[key]
+    except (OSError, struct.error, KeyError, ValueError, AttributeError):
+        return ThinkingControls()
+
+
+def effort_only_template(path: str) -> bool:
+    """思考の切（enable_thinking）を持たず、強さ（reasoning_effort）だけを受ける会話の型か（Muse Glimmer 1.5 など）。"""
+    controls = thinking_controls(path)
+    return bool(controls.efforts) and not controls.switch

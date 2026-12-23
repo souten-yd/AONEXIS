@@ -34,6 +34,8 @@ from annotated_types import Ge, Le, MultipleOf
 from app.models_mgmt import model_paths, runtime_catalog, runtime_settings
 from app.models_mgmt import router as models_router
 
+pytestmark = pytest.mark.usefixtures("linux_catalog")      # Linux の目録の試験。Mac の並びは test_mlx_runtime
+
 _ROW_KEYS = {
     "id", "name", "kind", "format", "repo", "quantization", "size_gib", "memory_gib",
     "uncensored", "supported", "note", "acquire", "source", "fit", "family", "files",

@@ -28,7 +28,7 @@ def test_hold_is_created_for_a_strata_target(monkeypatch):
     provider = _Provider()
     target = AITarget(base_url="http://127.0.0.1:8200/v1", model="strata-a", gateway_managed=True)
 
-    async def resolve(_cap):
+    async def resolve(_cap, **_kwargs):
         return target
 
     async def ensure_ready(alias, *, timeout_seconds):

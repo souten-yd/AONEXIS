@@ -324,6 +324,8 @@ async def release_status(feature_id: str, user: User = Depends(require_permissio
     """最新リリースと導入済みの差分。GitHub参照を含むため一覧とは別経路にする。"""
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
+    if not host_support.listed(feature_id):
+        raise HTTPException(status_code=422, detail=host_support.unsupported(feature_id))
     from app.features import package_updates
 
     kind = registry.FEATURES[feature_id]["kind"]

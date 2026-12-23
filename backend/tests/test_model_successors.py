@@ -270,7 +270,7 @@ def test_llm_scan_stores_marks_without_fetching_models(hf, monkeypatch, tmp_path
 
     monkeypatch.setattr(successor_scan, "data_dir", lambda: tmp_path)
     entry = runtime_catalog.Entry("llama", "x", "X", repo="unsloth/Qwen3.6-35B-A3B-GGUF")
-    monkeypatch.setattr(runtime_catalog, "RUNTIMES", ({"id": "llama"},))
+    monkeypatch.setattr(runtime_catalog, "host_runtimes", lambda: ({"id": "llama"},))
     monkeypatch.setattr(runtime_catalog, "entries_for", lambda rt: [entry])
     hf["search"] = {"unsloth": ["unsloth/Qwen4-35B-A3B-GGUF"]}
     saved = successor_scan.scan_all()

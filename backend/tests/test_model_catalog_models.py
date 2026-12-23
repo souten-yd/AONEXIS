@@ -262,6 +262,7 @@ def test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves(discret
         assert asyncio.run(catalog_details.model_details(runtime, model["id"]))["variants"]
 
 
+@pytest.mark.usefixtures("linux_catalog")
 def test_acquire_uses_listed_files_for_the_inkling_abliterated(live, admin_client, monkeypatch):
     """目録にファイル名を書いた行（huihui-ai の Inkling の GSQ-RCO）は、その 1 ファイルだけを取る（mmproj・他の量子化を漏らさない）。"""
     from app.models_mgmt import router as models_router

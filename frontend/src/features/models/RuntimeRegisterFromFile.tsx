@@ -23,7 +23,7 @@ export const MODEL_FILE_PICKER_SOURCE: FilePickerSource = {
 };
 
 export interface RuntimeRegisterFromFileProps {
-  /** 登録先の runtime id（llama / radiance / sly-radiance / strata / maya）。 */
+  /** 登録先の runtime id（llama / radiance / sly-radiance / strata / maya / mlx）。 */
   runtime: string;
   mode?: "file" | "dir";
   initialPath?: string;
@@ -107,6 +107,9 @@ export function RuntimeRegisterFromFile({
     const size = data.size_bytes / 1e9;
     const vram = hw.vram_total_gib;
     const ram = hw.ram_total_gib ?? 0;
+    if (runtime === "mlx") return vram >= size * 1.15        // GPU と本体が同じメモリーなので、あふれた分を遅い方へ逃がせない
+      ? { key: "fits", label: "この Mac に載ります", tone: "text-emerald-700 dark:text-emerald-300" }
+      : { key: "no", label: "この Mac のメモリーでは足りない見込みです", tone: "text-red-600 dark:text-red-400" };
     if (vram >= size * 1.15) return { key: "fits", label: `この PC に載ります（VRAM ${Math.round(vram)} GB に収まる）`, tone: "text-emerald-700 dark:text-emerald-300" };
     if (vram + ram - 10 >= size) return { key: "slow", label: "載りますが遅くなります（VRAM に収まらない分を RAM に置く）", tone: "text-amber-700 dark:text-amber-300" };
     return { key: "no", label: `この PC のメモリ（RAM ${Math.round(ram)} GB＋VRAM ${Math.round(vram)} GB）では足りない見込みです`, tone: "text-red-600 dark:text-red-400" };

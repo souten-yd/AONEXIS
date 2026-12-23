@@ -264,6 +264,10 @@ class HostPlatform:
         """子プロセスへ渡した fd を、ファイルの名前として指すパス。"""
         return f"/dev/fd/{fd}"
 
+    def pinned_path(self, fd: int) -> str | None:
+        """開いている fd と同じ実体を、名前を差し替えられても何度でも先頭から開けるパス。持たない OS では None。"""
+        return None
+
     def pids_with_argument(self, text: str) -> list[int]:
         """起動の引数に text を含むプロセス。"""
         import psutil

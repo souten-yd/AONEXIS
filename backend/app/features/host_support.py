@@ -1,4 +1,4 @@
-"""機能ごとの「この OS で使えるか・更新できるか」。今は Mac だけが理由を返す（Linux では常に空＝従来どおり）。
+"""機能ごとの「この OS で使えるか・更新できるか」。Linux では Mac 専用の物だけが理由を返す（ほかは空＝従来どおり）。
 
 導入・更新の配布物やスクリプトが Linux 専用の機能は、Mac では導入も更新も出さず、短い理由だけを出す。
 `reason()` があるものは、画面のボタン・まとめて導入・自動更新のどれからも外れる（registry の `host_note`）。
@@ -17,7 +17,7 @@ from app.platforms import host
 _NOT_YET = "AONEXIS からの導入は、まだ Mac に対応していません"
 # Mac では導入も更新もできないもの（AONEXIS の手順か配布物が Linux 用だけ・Linux の仕組みに頼る）
 _MAC_UNSUPPORTED = {
-    "maya-s": _NOT_YET,
+    "maya-s": "この Mac では使えません（Mac 版は試験的で、128GB 以上のメモリーが要ります）",
     "android-sdk": _NOT_YET,
     "radiance": "AMD の GPU 用です。Mac では使えません",
     "sly-radiance": "AMD の GPU 用です。Mac では使えません",
@@ -34,10 +34,17 @@ def is_mac() -> bool:
     return host.name == "macos"
 
 
+def listed(feature_id: str) -> bool:
+    """この OS の一覧に出すか。ほかの OS 専用の物（registry の host）は出さず、名指しされても断る（unsupported）。"""
+    from app.features import registry
+
+    return registry.FEATURES[feature_id].get("host", host.name) == host.name
+
+
 def unsupported(feature_id: str) -> str:
     """この OS では動かない理由。動くなら空。"""
     if not is_mac():
-        return ""
+        return "" if listed(feature_id) else "Apple シリコンの Mac 専用です"
     from app.features import registry
 
     if registry.FEATURES[feature_id]["kind"] == "release-bundle":
@@ -47,10 +54,10 @@ def unsupported(feature_id: str) -> str:
 
 def reason(feature_id: str) -> str:
     """AONEXIS から導入・更新できない理由（動かないもの＋今の環境では入れられないもの）。できるなら空。"""
-    if not is_mac():
-        return ""
     if note := unsupported(feature_id):
         return note
+    if not is_mac():
+        return ""
     from app.features import registry
 
     kind = registry.FEATURES[feature_id]["kind"]

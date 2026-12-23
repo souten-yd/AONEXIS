@@ -29,6 +29,7 @@ export function invalidateRuntimeQueries(qc: QueryClient, runtime: string): Prom
   if (runtime === "strata") keys.push(["strata-instances"]);
   if (runtime === "radiance") keys.push(["radiance-instances"]);
   if (runtime === "sly-radiance") keys.push(["sly-radiance-instances"]);
+  if (runtime === "mlx") keys.push(["mlx-instances"]);
   if (runtime === "maya") keys.push(["maya-s-model"], ["maya-catalog"], ["maya-s-jobs"]);
   return keys.map((key) => qc.invalidateQueries({ queryKey: key }));
 }

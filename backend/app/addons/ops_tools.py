@@ -636,10 +636,12 @@ async def addon_update(arguments: dict[str, Any], user_id: int) -> dict:
 
     _only(arguments, {"addon_id", "reason", "dry_run", "confirmed_by_user"})
     addon_id = arguments.get("addon_id")
-    from app.features import registry
+    from app.features import host_support, registry
 
     if not isinstance(addon_id, str) or not _ADDON_ID.fullmatch(addon_id) or addon_id not in registry.KNOWN_FEATURES:
         raise OpsError(404, "その Add-on はありません")
+    if not host_support.listed(addon_id):    # ほかの OS 専用の物は、計画（dry_run）でも断る
+        raise OpsError(422, host_support.unsupported(addon_id))
     reason = _reason(arguments)
     dry = _bool(arguments, "dry_run")
     _bool(arguments, "confirmed_by_user")

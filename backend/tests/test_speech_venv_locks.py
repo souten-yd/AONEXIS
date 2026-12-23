@@ -14,7 +14,7 @@ def test_every_lock_line_has_version_and_sha256(name):
     lines = venv_locks.lock_text(name).strip().splitlines()
     assert lines and len(lines) == len({line.split("==")[0] for line in lines})
     for line in lines:
-        assert re.fullmatch(r"[A-Za-z0-9._-]+==\d[0-9A-Za-z.]* --hash=sha256:[0-9a-f]{64}", line), line
+        assert re.fullmatch(r"[A-Za-z0-9._-]+==\d[0-9A-Za-z.]*( --hash=sha256:[0-9a-f]{64})+", line), line
 
 
 def test_pinned_versions_match_lock():

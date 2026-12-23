@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.http_tls import shared_ssl_context
-from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.models_mgmt.container_runtime import MODULE_RUNTIMES
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def capabilities(kind: str, *, managed: bool, available: bool = True) -> list[st
         # Model lifecycle is administered only through the explicit, authenticated
         # feature prepare/start/stop endpoints (with GPU conflict checks).
         return generation + ["list", "health"]
-    if managed and kind in ("llama.cpp", "strata", *CONTAINER_RUNTIMES):
+    if managed and kind in ("llama.cpp", "strata", *MODULE_RUNTIMES):
         return generation + ["list", "load", "unload", "delete", "configure", "health", "start", "stop"]
     return generation + ["list"]
 
@@ -40,15 +40,15 @@ def _provider_id(kind: str, base_url: str, *, managed: bool) -> str:
     parsed = urlsplit(base_url)
     host = parsed.hostname or "unknown"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    return kind if managed and kind in ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES) else f"{kind}-{host}-{port}"
+    return kind if managed and kind in ("llama.cpp", "strata", "maya-s", *MODULE_RUNTIMES) else f"{kind}-{host}-{port}"
 
 
 # ゲートウェイへ集約するローカルランタイム。個別ポートを候補から外す判定に使う。
-GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *CONTAINER_RUNTIMES, "splash")
+GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *MODULE_RUNTIMES, "splash")
 
 
 async def _candidates() -> list[dict]:
-    from app.models_mgmt import llama, strata, strata_gateway, maya_s, radiance, sly_radiance
+    from app.models_mgmt import llama, strata, strata_gateway, maya_s, mlx, radiance, sly_radiance
 
     candidates: dict[str, dict] = {}
 
@@ -113,8 +113,9 @@ async def _candidates() -> list[dict]:
                 installed=True, experimental=True)
             candidates[_openai_base(first["base_url"])]["aliases"] = [str(i["alias"]) for i in maya_items]
 
-    # Radiance / Sly-Radiance: one server per registered model; list them under one provider like Strata.
-    for module, kind, label in ((radiance, "radiance", "Radiance"), (sly_radiance, "sly-radiance", "Sly-Radiance")):
+    # Radiance / Sly-Radiance / MLX: one server per registered model; list them under one provider like Strata.
+    for module, kind, label in ((radiance, "radiance", "Radiance"), (sly_radiance, "sly-radiance", "Sly-Radiance"),
+                                (mlx, "mlx", "MLX")):
         if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
             if container_items:

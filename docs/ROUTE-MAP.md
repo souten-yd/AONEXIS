@@ -10,18 +10,18 @@
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1500 件: 合格 1500・既知の不合格 0・新しい不合格 0
+- 検査 1503 件: 合格 1503・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 14 | 0 | 0 |
-| `egress_internal_only` | 33 | 0 | 0 |
+| `egress_internal_only` | 34 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
 | `guard` | 564 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 17 | 0 | 0 |
-| `macos` | 57 | 0 | 0 |
+| `macos` | 59 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 25 | 0 | 0 |
 | `owner_exists` | 704 | 0 | 0 |

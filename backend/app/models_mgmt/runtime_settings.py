@@ -339,6 +339,33 @@ def _sly_radiance() -> dict:
     }
 
 
+def _mlx() -> dict:
+    from app.models_mgmt import mlx
+    from app.models_mgmt.router import MlxModelBody as body
+
+    return {
+        "sections": [
+            _section("model", [
+                _api_field(body, "alias", "モデル名", "text", default=""),
+                _api_field(body, "model_path", "モデルのフォルダ", "path", default="",
+                           note="MLX 形式（config.json と safetensors）のフォルダ"),
+            ]),
+            _section("context", [
+                _field("context", "コンテキストの長さ", "int", default=32768,
+                       minimum=mlx._CONTEXT_MIN, maximum=mlx._CONTEXT_MAX,  # noqa: SLF001 - 検証の定数をそのまま使う
+                       note="長いほどメモリーを使う"),
+            ]),
+            _section("parallel", [_api_field(body, "max_num_seqs", "同時に処理する数", "int", default=1,
+                                                    note="増やした分だけメモリーを使う")]),
+            _section("launch", _lifecycle_fields(body, on_demand=True)),
+            _section("expert", [_api_field(body, "port", "ポート", "int", default=8100, expert=True)]),
+        ],
+        "always_on": [],
+        "save_keys": _save_keys([body]),
+        "endpoints": {"instances": "/api/v1/models/mlx/instances"},
+    }
+
+
 def _strata_families():
     from app.models_mgmt import strata_catalog
 
@@ -485,6 +512,7 @@ _BUILDERS = {
     "llama": _llama,
     "radiance": _radiance,
     "sly-radiance": _sly_radiance,
+    "mlx": _mlx,
     "strata": _strata,
     "maya": _maya,
 }
@@ -492,4 +520,7 @@ _BUILDERS = {
 
 def api_payload() -> dict:
     """GET /api/v1/models/settings/capabilities の本体（同期・軽量。検証定数の読み出しだけ）。"""
-    return {"runtimes": {runtime: builder() for runtime, builder in _BUILDERS.items()}}
+    from app.models_mgmt import runtime_catalog
+
+    shown = {spec["id"] for spec in runtime_catalog.host_runtimes()}
+    return {"runtimes": {runtime: builder() for runtime, builder in _BUILDERS.items() if runtime in shown}}

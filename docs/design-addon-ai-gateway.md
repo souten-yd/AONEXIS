@@ -88,7 +88,7 @@ No automatic retries with a different thinking mode are introduced.
 
 There is deliberately no provider, port, runtime, or model field. The response returns content and requested capability, not the selected implementation identity.
 
-Vision inputs use bounded `data:image/*;base64,...` parts only. Remote image URLs are rejected so the bridge cannot become an SSRF proxy. Current bounds are four images, 2 MiB each, 8 MiB aggregate.
+Vision inputs use bounded `data:image/*;base64,...` parts only. Remote image URLs are rejected so the bridge cannot become an SSRF proxy. Current bounds are four images, 2 MiB each, 8 MiB aggregate. Message parts are limited to text and these images: since 2026-12-23, audio, video and file parts are refused, and unknown fields inside a part are dropped.
 
 ## Target resolution
 
@@ -145,6 +145,7 @@ AONEXIS が所有している以上、これ以外に意思を伝える手段が
 後段で匿名の out-of-memory に当たる代わりに、理由を提示して説明できる。
 
 ```text
+0. loading     Splash の代わりの MLX を読み込んでいる途中 -> model_loading（待たずに断る。途中で止めない）
 1. policy      gateway_only かつ yield_max_level >= UNLOAD
 2. drain       実行中の gateway 要求が 0 になるまで drain_timeout_sec 待つ
                （chat / OpenCode / 他 add-on の実行中要求を切らない）

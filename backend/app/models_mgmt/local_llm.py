@@ -1,4 +1,4 @@
-"""ControlDeck が管理するローカルランタイム（llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance）の共通の入口。
+"""ControlDeck が管理するローカルランタイム（llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance・MLX）の共通の入口。
 
 同名の関数を持つ各ランタイムのモジュールへ委譲する。Strata は任意の Terminal Add-on で、
 ControlDeck のローカル LLM ゲートウェイを暗黙に置き換えたり変更したりしない。
@@ -17,11 +17,14 @@ STRATA = "strata"
 MAYA_S = "maya-s"
 RADIANCE = "radiance"
 SLY_RADIANCE = "sly-radiance"
-RUNTIMES = (LLAMA, STRATA, MAYA_S, RADIANCE, SLY_RADIANCE)
+MLX = "mlx"
+RUNTIMES = (LLAMA, STRATA, MAYA_S, RADIANCE, SLY_RADIANCE, MLX)
 
 
 def module_for(runtime: str):
-    from app.models_mgmt import llama, strata_gateway, maya_s, radiance, sly_radiance
+    from app.models_mgmt import llama, strata_gateway, maya_s, mlx, radiance, sly_radiance
+    if runtime == MLX:
+        return mlx
     if runtime == RADIANCE:
         return radiance
     if runtime == SLY_RADIANCE:
@@ -116,7 +119,7 @@ def _list_instances(*, runtime: str = "", role: str = "", without_llama: bool = 
         items += _strata_instances()
     if runtime in ("", MAYA_S):
         items += _maya_s_instances()
-    for container in (RADIANCE, SLY_RADIANCE):
+    for container in (RADIANCE, SLY_RADIANCE, MLX):
         if runtime in ("", container):
             items += _container_instances(container)
     if role:
@@ -319,11 +322,11 @@ async def await_capacity(alias: str, port: int, needed_tokens: int, *,
 def installed_runtimes() -> dict[str, bool]:
     from app.models_mgmt import llama
 
-    from app.models_mgmt import strata, maya_s, radiance, sly_radiance
+    from app.models_mgmt import strata, maya_s, mlx, radiance, sly_radiance
 
     return {LLAMA: llama.is_installed(), STRATA: strata.installed(),
             MAYA_S: maya_s.installed(), RADIANCE: radiance.installed(),
-            SLY_RADIANCE: sly_radiance.installed()}
+            SLY_RADIANCE: sly_radiance.installed(), MLX: mlx.installed()}
 
 
 def adapter_for(runtime: str):

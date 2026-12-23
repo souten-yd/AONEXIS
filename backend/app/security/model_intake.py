@@ -1,6 +1,7 @@
 """One-time static checks at local model registration; never a trust verdict for chat."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import shutil
@@ -10,6 +11,7 @@ from contextlib import contextmanager
 from typing import Callable
 from pathlib import Path
 
+from app.platforms import host
 from app.security import malware_scan
 
 # Increment when the receipt can no longer be reused with the scan policy.
@@ -21,6 +23,9 @@ INCOMPLETE_RULES = frozenset({
     "gguf-malformed", "gguf-template-large", "python-too-large", "python-unparseable",
 })
 MAX_ENTRIES = 4096
+# Linux opens entries without read access (O_PATH). macOS has no such flag: a non-blocking open never waits on a FIFO.
+_LOOK = getattr(os, "O_PATH", os.O_RDONLY | os.O_NONBLOCK) | os.O_CLOEXEC
+_LINK = "モデルフォルダにリンクまたは通常のファイルでない項目があります"
 
 
 class RegistrationScanError(RuntimeError):
@@ -31,10 +36,10 @@ class RegistrationScanError(RuntimeError):
 def _root(path: Path):
     if not path.is_absolute() or ".." in path.parts:
         raise RegistrationScanError("登録には正規化済みの絶対パスが必要です")
-    fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    fd = os.open("/", _LOOK | os.O_DIRECTORY)
     try:
         for component in path.parts[1:]:
-            child = os.open(component, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            child = os.open(component, _LOOK | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
@@ -68,7 +73,7 @@ def _inventory(roots: tuple[Path, ...], visit: Callable[[Path, int], None] | Non
                             raise RegistrationScanError("モデルフォルダのファイル数が検査の上限を超えています")
                         names.append(row.name)
                 for name in sorted(names):
-                    child = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+                    child = os.open(name, _LOOK | os.O_NOFOLLOW, dir_fd=directory)
                     try:
                         walk(path / name, child, depth + 1)
                     finally:
@@ -84,7 +89,7 @@ def _inventory(roots: tuple[Path, ...], visit: Callable[[Path, int], None] | Non
                 if (now.st_size, now.st_mtime_ns, now.st_ctime_ns) != fields[-3:]:
                     raise RegistrationScanError("検査中にモデルのファイルが変わりました")
         else:
-            raise RegistrationScanError("モデルフォルダにリンクまたは通常のファイルでない項目があります")
+            raise RegistrationScanError(_LINK)
 
     for path in roots:
         with _root(path) as fd:
@@ -97,8 +102,8 @@ def _inventory(roots: tuple[Path, ...], visit: Callable[[Path, int], None] | Non
 def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict | None = None) -> dict:
     """Reuse the inspection only for an unchanged registration input. Do not move caller-owned files."""
     try:
-        if not hasattr(os, "O_PATH") or not Path("/proc/self/fd").is_dir():
-            raise RegistrationScanError("安全なフォルダ検査には Linux が必要です")
+        if hasattr(os, "O_PATH") and not Path("/proc/self/fd").is_dir():
+            raise RegistrationScanError("安全なフォルダ検査には /proc が必要です")
         fingerprint, files = _inventory(roots)
         if not files:
             raise RegistrationScanError("登録するモデルファイルが見つかりません")
@@ -110,7 +115,8 @@ def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict |
         results = []
 
         def inspect(path: Path, fd: int) -> None:
-            stable = Path(f"/proc/{os.getpid()}/fd/{fd}")
+            # Without a re-openable descriptor (macOS) the name is read; the inventories around the scan catch a swap.
+            stable = Path(host.pinned_path(fd) or path)
             results.append(malware_scan.scan_file(stable, label=path.name, clamav_timeout=10))
             result = results[-1]
             result.path = str(path)
@@ -122,6 +128,8 @@ def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict |
         if not fingerprint == scanned == current:
             raise RegistrationScanError("検査中にモデルのファイルが変わりました。変更が終わってから登録してください")
     except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RegistrationScanError(_LINK) from exc
         raise RegistrationScanError("モデルフォルダを検査できません。内容と権限を確認してください") from exc
 
     malware_scan.record_local_registration(source, results)

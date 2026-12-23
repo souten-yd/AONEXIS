@@ -100,6 +100,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/skills/scan/llm.py": "宛先は本番の LLM ゲートウェイ（loopback）で、cloud:・auto・空のモデルは送る直前に断る（require_local_model）。機密の印つき",
     "backend/app/maintenance/visual_review.py": "宛先は本番の LLM ゲートウェイ（loopback）で、外部・cloud のモデルは選ばない（pick_models）",
     "backend/app/models_mgmt/container_runtime.py": "宛先は 127.0.0.1:ポート（コンテナランタイムの health）",
+    "backend/app/models_mgmt/mlx.py": "宛先は 127.0.0.1:ポート（MLX のサーバーの /health。鍵つき）",
     "backend/app/models_mgmt/router.py": "宛先は 127.0.0.1:ポート（/metrics）",
     "backend/app/models_mgmt/capacity.py": "宛先は 127.0.0.1:ポート（/metrics）。models_mgmt/router.py から切り出した（ホームの要約と共有）",
     "backend/app/models_mgmt/strata_gateway.py": "宛先は 127.0.0.1:ポート（Strata の health・metrics）",

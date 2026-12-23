@@ -25,6 +25,7 @@ VARIABLE_PATHS = {
     "/project-lab/projects/{project_id}/cast": "frontend/src/api/projectCast.ts",
     "/models/radiance/instances": "frontend/src/pages/Models.tsx",
     "/models/sly-radiance/instances": "frontend/src/pages/Models.tsx",
+    "/models/mlx/instances": "frontend/src/pages/Models.tsx",
     "/files/copy": "frontend/src/pages/Files.tsx",
     "/files/move": "frontend/src/pages/Files.tsx",
     "/gitrepos/{repo_id}/update": "frontend/src/pages/GitHub.tsx",

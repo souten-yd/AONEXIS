@@ -20,11 +20,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.models_mgmt.vram_gate")
 
 WAIT_SECONDS = 120.0
 POLL_SECONDS = 2.0
-WAIT_MESSAGE = "VRAM の空きを待っています"
+WAIT_MESSAGE = "{}の空きを待っています"
 OOM_MARKERS = ("out of memory", "outofmemoryerror", "out_of_memory", "hip out of memory")
 GIB = 1024 ** 3
 
@@ -55,6 +57,16 @@ def card_bytes() -> tuple[int, int] | None:
     return best
 
 
+def room_bytes() -> tuple[int, int] | None:
+    """モデルを載せられる（空き, 全体）。専用の VRAM があればそれ。本体のメモリーを GPU と分け合う機械（Mac）は、
+    GPU が使える上限と、いま空いている分の小さい方。読めなければ None。"""
+    card = card_bytes()
+    if card is not None:
+        return card
+    limit, memory = host.gpu_memory_limit(), host.memory()
+    return (min(limit, memory.available), limit) if limit and memory is not None else None
+
+
 def _path_bytes(path: Path) -> int:
     try:
         if path.is_file():
@@ -78,6 +90,10 @@ def required_bytes(runtime: str, cfg: dict, total: int | None) -> int:
         if not total:
             return 0
         return int(sly_radiance.gpu_utilization(float(cfg.get("gpu_memory_utilization") or 0.98)) * total)
+    if runtime == "mlx":
+        from app.models_mgmt import mlx
+
+        return mlx.required_bytes(cfg)
     headroom = max(int(cfg.get("gpu_headroom_mib") or 0), vram_margin_mib()) * 1024 * 1024
     return _path_bytes(Path(str(cfg.get("model_path") or ""))) + headroom
 
@@ -86,7 +102,7 @@ def status(alias: str) -> dict:
     """画面向けの注記。待っている間は wait、直近の起動の失敗は problem。"""
     out: dict = {}
     if alias in _waiting:
-        out["vram_wait"] = {**_waiting[alias], "message": WAIT_MESSAGE}
+        out["vram_wait"] = dict(_waiting[alias])
     problem = _problems.get(alias)
     if problem and time.time() - problem["at"] < _PROBLEM_TTL_S:
         out["vram_problem"] = problem["message"]
@@ -107,6 +123,13 @@ def holders() -> list[str]:
     from app.models_mgmt import large_model_lifecycle, llama
 
     names: list[str] = []
+    try:
+        from app.models_mgmt import splash
+
+        item = splash.model()
+        names += [f"splash:{item['name']}"] if item and item["loaded"] else []
+    except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない
+        logger.debug("Splash の状態を読めません", exc_info=True)
     try:
         names += [f"{runtime}:{item['alias']}" for runtime, item in large_model_lifecycle._loaded_models()]
     except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない
@@ -135,26 +158,31 @@ async def _free_others(runtime: str, alias: str) -> None:
 async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float | None = None) -> Room:
     """足りていれば即返す。足りなければ空けて、上限まで待つ。"""
     limit = WAIT_SECONDS if timeout is None else timeout
-    card = await asyncio.to_thread(card_bytes)
+    card = await asyncio.to_thread(room_bytes)
     if card is None:
         return Room(True)  # 読めない環境は確かめずに起動する（今までどおり）
     need = await asyncio.to_thread(required_bytes, runtime, cfg, card[1])
     if card[0] >= need:
         return Room(True, free=card[0], need=need)
     started = time.monotonic()
-    _waiting[alias] = {"since": time.time(), "need_bytes": need, "free_bytes": card[0]}
+    shared = await asyncio.to_thread(card_bytes) is None      # GPU が本体のメモリーを使う機械（Mac）。ほかのアプリも同じメモリーを使っている
+    _waiting[alias] = {"since": time.time(), "need_bytes": need, "free_bytes": card[0],
+                       "message": WAIT_MESSAGE.format("メモリー" if shared else "VRAM ")}
     try:
         await _free_others(runtime, alias)
         while True:
-            card = await asyncio.to_thread(card_bytes)
+            card = await asyncio.to_thread(room_bytes)
             if card is None or card[0] >= need:
                 return Room(True, free=card[0] if card else None, need=need)
             _waiting[alias]["free_bytes"] = card[0]
             if time.monotonic() - started >= limit:
                 names = await asyncio.to_thread(holders)
                 who = "・".join(names) or "管理外のプロセス（Add-on など）"
-                return Room(False, f"VRAM が足りません（空き {card[0] / GIB:.1f} GiB・必要 {need / GIB:.1f} GiB）。"
-                                   f"GPU を持っているもの: {who}", card[0], need)
+                numbers = f"空き {card[0] / GIB:.1f} GiB・必要 {need / GIB:.1f} GiB"
+                if shared:
+                    return Room(False, f"メモリーが足りません（{numbers}）。ほかのアプリを閉じるか、動いているモデルを止めてください"
+                                       + (f": {'・'.join(names)}" if names else ""), card[0], need)
+                return Room(False, f"VRAM が足りません（{numbers}）。GPU を持っているもの: {who}", card[0], need)
             await asyncio.sleep(POLL_SECONDS)
     finally:
         _waiting.pop(alias, None)

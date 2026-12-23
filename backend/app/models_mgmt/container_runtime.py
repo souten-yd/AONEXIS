@@ -39,9 +39,14 @@ from typing import Callable
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.platforms import host
 
 # Runtimes whose models are containers holding the whole card (one at a time, like Strata / Maya).
 CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
+# Runtimes driven through the same module interface (registrations, start/stop, ensure_ready). MLX runs a
+# process instead of a container, but it too holds most of the memory and is kept one at a time.
+MODULE_RUNTIMES = (*CONTAINER_RUNTIMES, "mlx")
+LABELS = {"radiance": "Radiance", "sly-radiance": "Sly-Radiance", "mlx": "MLX"}
 
 
 def podman() -> str | None:
@@ -251,12 +256,18 @@ async def wait_ready(alias: str, health: Callable, running: Callable[[str], bool
                      timeout_seconds: int = 900) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if (await health(alias))["ok"]:
+        state = await health(alias)
+        if state["ok"]:
             return True
+        if state.get("failed"):
+            return False  # the server is up but could not load its model (MLX)
         if not await asyncio.to_thread(running, alias):
             return False  # the unit exited: a startup error, the log says why
         await asyncio.sleep(2)
     return False
+
+
+START_LIMIT_SECONDS = 900        # 同じメモリを分け合う機械で、載ったとも失敗とも言わない起動を諦めるまで
 
 
 async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict | None],
@@ -280,9 +291,24 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     allowed = cfg.get("on_demand_start", True) if start_allowed is None else start_allowed
     if not allowed:
         return False
+    if host.unified_memory:
+        # 時間切れでサーバーを止めるので、上限は要求によらず同じにする（Add-on の 180 秒などで、読み込みの途中のモデルを止めない）
+        timeout_seconds = START_LIMIT_SECONDS
     try:
         async with model_turn.starting(runtime, keep=alias) as turn:
-            turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
+            try:
+                turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
+            except asyncio.CancelledError:
+                # 要求が去っても、起こしたサーバーは読み込みを続ける。同じメモリを分け合う機械では、決まるまで順番を渡さない
+                if host.unified_memory and await asyncio.to_thread(running, alias):
+                    turn.ready = await wait_ready(alias, health, running, timeout_seconds=timeout_seconds)
+                    if turn.ready:
+                        large_model_lifecycle.mark_used(runtime, alias)
+                raise
+            finally:
+                # 読み込みに失敗しても、時間切れでも、サーバーは残る（MLX）。順番の中で止め、Splash が戻れるようにする
+                if host.unified_memory and not turn.ready and stop is not None and await asyncio.to_thread(running, alias):
+                    await asyncio.to_thread(stop, alias)
     except model_turn.TurnRefused as exc:
         vram_gate.record_problem(alias, str(exc))
         return False
@@ -304,7 +330,12 @@ async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds
             vram_gate.record_problem(alias, room.detail)
             return False
         offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias)) if log_path else 0
-        ok, _reason = await asyncio.to_thread(start, alias)
+        starting = asyncio.create_task(asyncio.to_thread(start, alias))
+        try:
+            ok, _reason = await asyncio.shield(starting)
+        except asyncio.CancelledError:
+            await asyncio.wait({starting})          # 別のスレッドの起動は止まらない。終わるまで順番を渡さない
+            raise
         if not ok:
             return False
         if not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
@@ -387,6 +418,37 @@ def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Cal
         raise _port_conflict(error, PORT_TAKEN_BY_OTHER_RUNTIME_MESSAGE)
     items[alias] = wanted
     write(items)
+
+
+def register_scanned(runtime: str, alias: str, wanted: dict, *, replace: bool, lock, folders: tuple[Path, ...],
+                     read: Callable[[], dict], running: Callable[[str], bool], error: type[RuntimeError], label: str, **rest) -> None:
+    """register() after the model folders passed the local scan (security/model_intake). The scan runs outside the lock."""
+    from app.security import model_intake
+
+    def commit() -> None:
+        register(runtime, alias, wanted, replace=replace, read=read, running=running, error=error, label=label, **rest)
+
+    with lock:
+        current = read().get(alias)
+        if replace != (current is not None):
+            # Preserve the normal registration error without inspecting another tree.
+            commit()
+            return
+        if current and running(alias):
+            # Lifecycle toggles must not re-scan a live model. Register rejects other edits.
+            if "_local_scan" in current:
+                wanted["_local_scan"] = current["_local_scan"]
+            commit()
+            return
+    try:
+        wanted["_local_scan"] = model_intake.check_registration(
+            folders, source=f"{runtime}:{alias}", previous=(current or {}).get("_local_scan"))
+    except model_intake.RegistrationScanError as exc:
+        raise error(str(exc)) from exc
+    with lock:
+        if read().get(alias) != current:
+            raise error("検査中にモデル設定が変わりました。最新の設定を開き直してください")
+        commit()
 
 
 def unregister(alias: str, *, read: Callable[[], dict], write: Callable[[dict], None],

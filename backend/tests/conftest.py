@@ -156,6 +156,18 @@ def linux_host(monkeypatch):
 
 
 @pytest.fixture
+def linux_catalog(monkeypatch):
+    """モデルの目録（並び・使える物）を、どの OS で流しても Linux の答えにする。"""
+    from app.features import host_support
+    from app.models_mgmt import runtime_catalog
+    from app.platforms.linux import LinuxPlatform
+
+    linux = LinuxPlatform()
+    monkeypatch.setattr(runtime_catalog, "host", linux)
+    monkeypatch.setattr(host_support, "host", linux)
+
+
+@pytest.fixture
 def discrete_gpu(monkeypatch):
     """GPU のメモリが RAM と別の機械（Linux の推論 PC）として、Strata の目録と登録を判定させる。"""
     from app.models_mgmt import model_fit, runtime_catalog, strata_catalog, strata_gateway

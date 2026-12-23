@@ -11,6 +11,8 @@
   「ダウンロードして登録」（acquire="maya"）。
 - Radiance・Sly-Radiance: 作者の公開している文章の LLM を、HF のファイル一覧で大きさを確かめて載せる。
 - llama.cpp: 目録なし（手元のファイルを選んで登録する）。
+- MLX（Mac だけ）: 32GB の Mac で実用になるものを、版（commit）と大きさを HF の API で確かめて載せる。
+  選び方と根拠は docs/research-mac-llm-runtimes.md。
 
 大きさ・必要メモリの単位は GB（10^9 バイト。Strata・Maya・HF の表示と同じ）。推測の値は書かない。
 """
@@ -23,14 +25,46 @@ from app.platforms import host
 
 logger = logging.getLogger("control_deck.models.runtime_catalog")
 
+# ランタイムの定義。どの OS でどれを、どの順に出すかは下の HOST_RUNTIMES だけが持つ。feature は「この OS で使えるか」を聞く機能の id
 RUNTIMES: tuple[dict, ...] = (
-    {"id": "llama", "name": "llama.cpp", "formats": ("gguf",), "acquire": "hf"},
-    {"id": "radiance", "name": "Radiance", "formats": ("rad",), "acquire": "hf"},
-    {"id": "sly-radiance", "name": "Sly-Radiance", "formats": ("safetensors",), "acquire": "hf",
+    {"id": "llama", "name": "llama.cpp", "formats": ("gguf",), "acquire": "hf", "feature": "llama-cpp"},
+    {"id": "radiance", "name": "Radiance", "formats": ("rad",), "acquire": "hf", "feature": "radiance"},
+    {"id": "sly-radiance", "name": "Sly-Radiance", "formats": ("safetensors",), "acquire": "hf", "feature": "sly-radiance",
      "notice": "上流の開発は終了（2026-12-11）。新しいモデルは Radiance へ"},
-    {"id": "strata", "name": "Strata", "formats": ("strata-quant", "gguf"), "acquire": "runtime"},
-    {"id": "maya", "name": "Maya", "formats": ("maya-quant",), "acquire": "maya"},
+    {"id": "strata", "name": "Strata", "formats": ("strata-quant", "gguf"), "acquire": "runtime", "feature": "strata"},
+    {"id": "maya", "name": "Maya", "formats": ("maya-quant",), "acquire": "maya", "feature": "maya-s"},
+    {"id": "mlx", "name": "MLX", "formats": ("safetensors",), "acquire": "hf", "feature": "mlx",
+     "notice": "速さはまだ実機で測っていません。大きさと必要なメモリーは公開の値からの計算です"},
+    {"id": "splash", "name": "Splash", "formats": ("gguf",), "acquire": "none",
+     "notice": "1 つのモデルを常駐で動かします。今のモデルと自動起動は、モデルの一覧から開けます。モデルの入れ替えは AONEXIS からはできません"},
 )
+
+# OS ごとの並びと、ひとことの案内（空なら画面に出さない）。ここに無いランタイムは、その OS では出さない。
+HOST_RUNTIMES: dict[str, tuple[tuple[str, str], ...]] = {
+    "linux": (("llama", ""), ("radiance", ""), ("sly-radiance", ""), ("strata", ""), ("maya", "")),
+    "macos": (
+        ("splash", "この Mac に常駐しているモデル"),
+        ("strata", "大きな MoE を SSD も使って動かす"),
+        ("mlx", "Apple シリコン向けに変換したモデルを目録から取得"),
+        ("llama", "手元の GGUF ファイルを選んで動かす"),
+        ("maya", ""),
+    ),
+}
+
+
+def host_runtimes() -> tuple[dict, ...]:
+    """この OS の画面に出すランタイム（並びの順）。"""
+    specs = {spec["id"]: spec for spec in RUNTIMES}
+    return tuple({**specs[name], "summary": summary} for name, summary in HOST_RUNTIMES[host.name]
+                 if name != "splash" or _installed(name))        # Splash は AONEXIS からは入れられないので、ある機械だけに出す
+
+
+def unavailable(runtime: str) -> str:
+    """この OS で使えない理由（features/host_support の表）。使えるなら空。"""
+    from app.features import host_support
+
+    feature = next((spec.get("feature", "") for spec in RUNTIMES if spec["id"] == runtime), "")
+    return host_support.unsupported(feature) if feature else ""
 
 # Maya-M Derisked の repo（公式 docs/MODELS.md の owner は peasantsmith）。
 MAYA_DERISKED_REPO = "peasantsmith/GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-GGUF"
@@ -56,6 +90,7 @@ class Entry:
     source: str = "catalog"
     family: str = ""               # 登録先の系列（Strata の family・Maya の tier）
     files: tuple[str, ...] = ()
+    revision: str = "main"         # HF の版（commit）。目録で中身を固定する行だけ入れる
     # 画面のまとめ（系列のカード）と表示
     group: str = ""
     group_name: str = ""
@@ -349,6 +384,69 @@ def _llama_entries() -> list[Entry]:
     return rows
 
 
+# ---------------------------------------------------------------- MLX（Apple シリコンの Mac）
+_MLX_CHECKED = "2026-12-23"
+# (id, repo, 版, 全ファイルの合計バイト, 重みのバイト, KV（32,768 トークン・16bit）のバイト, 名前, 量子化, ライセンス, 向き, 印, おすすめ)
+# バイトは HF の API（blobs=true）の値。KV は同じ版の config.json から mlx.kv_bytes で計算した値。
+_LMS, _MLXC = "lmstudio-community/", "mlx-community/"
+_IMAGE = ("画像も読む",)
+_MLX: tuple[tuple, ...] = (
+    ("mlx-qwen3.5-9b", _LMS + "Qwen3.5-9B-MLX-4bit", "b455506b0f574c74616dbcd56879bde38fafcff3",
+     5_977_082_681, 5_950_221_142, 1_073_741_824, "Qwen3.5-9B", "4bit", "Apache-2.0",
+     "会話・画像・道具。ほかのアプリと並べて使える大きさ", _IMAGE, True),
+    ("mlx-qwen3.8-27b", _LMS + "Qwen3.8-27B-MLX-4bit", "6067b15cf581666a4aecf6af3afaba4bb5efc20c",
+     16_081_501_977, 16_054_541_599, 2_147_483_648, "Qwen3.8-27B", "4bit", "Apache-2.0",
+     "コード・長い仕事・画像。32GB ではほかの大きなアプリを閉じて使う", _IMAGE, True),
+    ("mlx-qwen3.5-4b", _MLXC + "Qwen3.5-4B-MLX-4bit", "32f3e8ecf65426fc3306969496342d504bfa13f3",
+     3_061_132_920, 3_034_300_695, 1_073_741_824, "Qwen3.5-4B", "4bit", "Apache-2.0",
+     "小さく軽い。短い会話・要約・画像", _IMAGE, True),
+    ("mlx-muse-glimmer-1.5-30b", _LMS + "Muse-Glimmer-1.5-30B-MLX-4bit", "1b47fc5b30bc9a64650fb3ac3ee30451957fdca4",
+     17_404_967_633, 17_376_243_624, 517_996_544, "Muse Glimmer 1.5", "4bit", "Apache-2.0",
+     "道具・コード・画像。32GB でぎりぎりの大きさ", _IMAGE, False),
+    ("mlx-inkling-2-mini", _LMS + "Inkling-2-Mini-MLX-4bit", "af9152e595415dd13dce300f88fcadbc845fb659",
+     17_292_386_884, 17_265_873_720, 3_221_225_472, "Inkling-2-Mini", "4bit", "Apache-2.0",
+     "会話・画像の MoE。32GB でぎりぎりの大きさ", _IMAGE, False),
+    ("mlx-gemma-4-26b-a4b", _LMS + "gemma-4-26B-A4B-it-QAT-MLX-4bit", "aa5e2e50376f54254d503276ca2222ea8569b95e",
+     15_641_263_625, 15_608_838_574, 1_551_892_480, "Gemma 4 26B A4B", "4bit（QAT）", "Apache-2.0",
+     "会話・画像の MoE（有効 4B）", _IMAGE, False),
+    ("mlx-gpt-oss-20b", _MLXC + "gpt-oss-20b-MXFP4-Q8", "773a7da77e569019bb0fd17a554b263738d669a3",
+     12_104_218_243, 12_076_207_568, 808_452_096, "gpt-oss-20b", "MXFP4", "Apache-2.0",
+     "道具・考える仕事。文章だけ", (), False),
+    ("mlx-ministral-3-14b", _MLXC + "Ministral-3-14B-Instruct-2512-4bit", "95b6f345475c8c8c92b7959d02f4ad86d3ba8384",
+     8_458_567_190, 8_424_582_838, 5_368_709_120, "Ministral 3 14B", "4bit", "Apache-2.0",
+     "会話・道具・画像。思考なし", _IMAGE, False),
+    ("mlx-gemma-4-12b", _LMS + "gemma-4-12B-it-MLX-4bit", "f45bda5639cf187cd5f127a5484813f5f1e3a6ad",
+     6_773_394_640, 6_741_039_479, 2_483_027_968, "Gemma 4 12B", "4bit", "Apache-2.0",
+     "会話・画像", _IMAGE, False),
+    ("mlx-gemma-4-e4b", _LMS + "gemma-4-E4B-it-MLX-4bit", "ce713a0013bb7090305edfb8e3773a07ccae35c1",
+     6_861_844_944, 6_829_300_498, 506_462_208, "Gemma 4 E4B", "4bit", "Apache-2.0",
+     "小さめの会話・画像", _IMAGE, False),
+    ("mlx-lfm2.5-8b-a1b", _MLXC + "LFM2.5-8B-A1B-MLX-4bit", "146590a491db88581884033023f51f6b49a27b89",
+     4_782_228_614, 4_764_265_165, 402_653_184, "LFM2.5-8B-A1B", "4bit", "LFM Open License v1.0（商用に条件あり）",
+     "小さい MoE（有効 1B）。道具・文章だけ", (), False),
+    ("mlx-gemma-4-e2b", _LMS + "gemma-4-E2B-it-MLX-4bit", "31512dab743c73974a99795270031a6f85072d94",
+     4_372_360_872, 4_339_886_573, 249_561_088, "Gemma 4 E2B", "4bit", "Apache-2.0",
+     "いちばん小さい部類の会話・画像", _IMAGE, False),
+    ("mlx-qwen4-35b-a3b", _LMS + "Qwen4-35B-A3B-MLX-4bit", "6a3a6ed7b4200b658fb10b690d869272e93cb598",
+     32_173_180_700, 32_135_506_387, 671_088_640, "Qwen4-35B-A3B", "4bit", "Apache-2.0",
+     "会話・コードの MoE（有効 3B）。48GB 以上の Mac 向け", _IMAGE, False),
+)
+
+
+def _mlx_entries() -> list[Entry]:
+    from app.models_mgmt import mlx
+
+    rows = []
+    for entry_id, repo, revision, total, weights, kv, name, quant, licence, use, tags, recommended in _MLX:
+        rows.append(Entry(
+            runtime="mlx", id=entry_id, name=f"{name} {quant}", format="safetensors", repo=repo, revision=revision, quantization=quant,
+            size_gib=round(total / 1e9, 2), memory_gib=round(mlx.need_bytes(weights, kv) / 1e9, 1), acquire="hf", source="hf",
+            group=f"mlx:{entry_id.removeprefix('mlx-')}", group_name=name, label=quant, maker=repo.split("/")[0],
+            note=f"ライセンス {licence}。必要なメモリーは重み＋文脈 32,768 の会話の記憶＋計算用", tags=tags, recommended=recommended,
+            checked=_MLX_CHECKED))
+    return rows
+
+
 def _num(value) -> float | None:
     try:
         number = float(value)
@@ -542,6 +640,8 @@ def _raw_entries(runtime: str) -> list[Entry]:
         return _maya_entries()
     if runtime == "llama":
         return _llama_entries()
+    if runtime == "mlx":
+        return _mlx_entries()
     return []
 
 
@@ -579,7 +679,22 @@ def fit_detail(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> d
     if entry.runtime == "radiance" and entry.memory_gib:
         # PLE をディスクに置く前提の目安（README の est. VRAM）。KV は含むので余裕の 1.15 倍は掛けない
         return model_fit.judge_by_size(entry.memory_gib, ram_gib, vram_gib, margin=1.0)
+    if entry.runtime == "mlx" and entry.memory_gib:
+        # MLX は全部を GPU から見えるメモリーに置く。あふれた分を遅い方へ逃がせないので、載るか載らないかだけ
+        judged = model_fit.judge_by_size(entry.memory_gib * 1e9 / model_fit.GIB, None, vram_gib, margin=1.0)
+        return {**judged, "need_vram_gib": None if judged["fit"] == "unknown" else entry.memory_gib, "need_ram_gib": None}
     return model_fit.judge_by_size(entry.size_gib, ram_gib, vram_gib)
+
+
+def refusal(entry: Entry) -> str:
+    """取得を断る理由（この OS で使えない・メモリーに載らない）。取得できるなら空。"""
+    from app.models_mgmt import model_fit
+
+    if reason := unavailable(entry.runtime):
+        return reason
+    if entry.runtime != "mlx" or _fit_for(entry, None, model_fit.machine()["vram_total"] / model_fit.GIB) != "no":
+        return ""
+    return f"この Mac のメモリーでは動きません（約 {entry.memory_gib:.0f}GB 必要です）"
 
 
 def _fit_for(entry: Entry, ram_gib: float | None, vram_gib: float | None) -> str:
@@ -616,6 +731,14 @@ def _installed(runtime: str) -> bool:
             from app.models_mgmt import maya_s
 
             return maya_s.installed()
+        if runtime == "mlx":
+            from app.models_mgmt import mlx
+
+            return mlx.installed()
+        if runtime == "splash":
+            from app.models_mgmt import splash
+
+            return splash.model() is not None
     except Exception:  # noqa: BLE001 - 目録の表示で止まらない
         return False
     return False
@@ -632,6 +755,8 @@ def _description(runtime: str, first: Entry) -> str:
         return _RADIANCE_MODEL.get(first.group, "")
     if runtime == "sly-radiance" and first.kind == "drafter":
         return "Qwen3.8-27B のどの量子化とも組める先読みのモデル"
+    if runtime == "mlx":
+        return next((row[9] for row in _MLX if row[0] == first.id), "")
     return ""
 
 
@@ -689,6 +814,14 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
     return out
 
 
+def _room() -> dict | None:
+    """いまモデルに使える量と、この機械の上限（GB。目録の「メモリ」と同じ 10^9 の単位）。読めなければ None。"""
+    from app.models_mgmt import vram_gate
+
+    room = vram_gate.room_bytes()
+    return {"free_gb": round(room[0] / 1e9, 1), "limit_gb": round(room[1] / 1e9, 1)} if room else None
+
+
 def api_payload() -> dict:
     """GET /api/v1/models/catalog の本体（同期処理なので endpoint は def にする）。"""
     from app.models_mgmt import model_fit
@@ -703,8 +836,9 @@ def api_payload() -> dict:
     except Exception:  # noqa: BLE001 - 置き場が読めなくても目録は出す（Maya の取得だけ押せない）
         download_root = ""
     blocks = []
-    for spec in RUNTIMES:
-        entries = entries_for(spec["id"])       # 1 回だけ作る（Maya の probe は重い）
+    for spec in host_runtimes():
+        reason = unavailable(spec["id"])
+        entries = [] if reason else entries_for(spec["id"])       # 1 回だけ作る（Maya の probe は重い）
         rows = []
         for entry in entries:
             detail = fit_detail(entry, ram, vram)
@@ -715,6 +849,8 @@ def api_payload() -> dict:
             "id": spec["id"], "name": spec["name"], "installed": _installed(spec["id"]), "notice": spec.get("notice", ""),
             "formats": list(spec["formats"]), "acquire": spec["acquire"], "entries": rows,
             "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root,
+            **({"summary": spec["summary"]} if spec["summary"] else {}), **({"unavailable": reason} if reason else {}),
+            **({"room": _room()} if spec["id"] == "mlx" else {}),
         })
     return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram,
                                                  "ram_available_gib": round(machine["ram_available"] / model_fit.GIB, 1) or None}}

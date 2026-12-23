@@ -163,7 +163,7 @@ def test_shared_with_radiance_runtime_groups(monkeypatch):
     assert container_runtime.CONTAINER_RUNTIMES == ("radiance", "sly-radiance")
     assert "sly-radiance" in parallel_slots.SCALING_RUNTIMES
     assert parallel_slots.slots_of({"runtime": "sly-radiance", "n_parallel": 6}) == 6
-    assert set(large_model_lifecycle.container_modules()) == {"radiance", "sly-radiance"}
+    assert set(large_model_lifecycle.container_modules()) == {"radiance", "sly-radiance", "mlx"}
     assert local_llm.module_for("sly-radiance") is sly
 
 

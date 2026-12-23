@@ -64,9 +64,9 @@ def last_used(runtime: str, alias: str) -> float | None:
 
 
 def container_modules() -> dict:
-    """Runtimes whose models are containers holding the whole card (Radiance, Sly-Radiance)."""
-    from app.models_mgmt import radiance, sly_radiance
-    return {RADIANCE: radiance, SLY: sly_radiance}
+    """Runtimes with the container module interface, one model at a time (Radiance, Sly-Radiance, MLX)."""
+    from app.models_mgmt import mlx, radiance, sly_radiance
+    return {RADIANCE: radiance, SLY: sly_radiance, mlx.RUNTIME: mlx}
 
 
 def _loaded_models() -> list[tuple[str, dict]]:
@@ -284,11 +284,13 @@ async def _release_for(runtime: str, *, keep: str) -> None:
                 ok, reason = await asyncio.to_thread(strata_gateway.stop_instance, str(item["alias"]))
                 if not ok:
                     raise RuntimeError(reason or "Strataモデルを停止できませんでした")
+    from app.models_mgmt import container_runtime
+
     for container, module in container_modules().items():
         if not module.installed():
             continue
         # One container model holds the card: starting another (or another runtime) frees it.
-        label = "Sly-Radiance" if container == SLY else "Radiance"
+        label = container_runtime.LABELS[container]
         for item in await asyncio.to_thread(module.list_instances):
             if item.get("loaded"):
                 if item.get("idle_exclude"):

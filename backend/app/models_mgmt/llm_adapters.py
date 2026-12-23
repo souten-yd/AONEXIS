@@ -74,6 +74,10 @@ class _BaseAdapter:
         """(実インスタンスの base_url, 上流へ送るモデル名)。gateway.resolve_internal_target と同じ形。"""
         return f"http://127.0.0.1:{int(instance['port'])}/v1", self.upstream_model_id(instance)
 
+    def auth_headers(self) -> dict[str, str]:
+        """このランタイムのサーバーが求める鍵（無ければ空）。"""
+        return {}
+
     async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
         return None  # 文脈の窓の残りを数えないランタイム
 
@@ -168,6 +172,29 @@ class SlyRadianceAdapter(_BaseAdapter):
         return await sly_radiance.prompt_room(str(instance["alias"]), messages)
 
 
+class MlxAdapter(_BaseAdapter):
+    runtime = "mlx"
+    fits_output = True  # 「プロンプト＋出力の上限」が文脈を超える要求を断る
+
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
+        try:
+            return sum(path.stat().st_size for path in Path(str(instance.get("model_path") or "")).glob("*.safetensors"))
+        except OSError:
+            return 0
+
+    def cold_load_peak(self, instance: dict, footprint: int) -> int:
+        """重みは safetensors を mmap で読む（llama.cpp と同じ式。実機の測定はまだ）。"""
+        return footprint + max(2 * 1024**3, int(footprint * 0.15))
+
+    def auth_headers(self) -> dict[str, str]:
+        from app.models_mgmt import mlx
+        return mlx.auth_headers()
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        from app.models_mgmt import mlx
+        return await mlx.prompt_room(str(instance["alias"]), messages)
+
+
 _ADAPTERS: dict[str, Any] = {}
 
 
@@ -207,5 +234,5 @@ def gpu_footprint(instance: dict, *, include_mmproj: bool = True) -> int:
 
 
 for _adapter in (LlamaAdapter(), StrataAdapter(), MayaSAdapter(), RadianceAdapter(),
-                 SlyRadianceAdapter()):
+                 SlyRadianceAdapter(), MlxAdapter()):
     register(_adapter)

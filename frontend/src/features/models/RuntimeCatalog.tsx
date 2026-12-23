@@ -22,7 +22,7 @@ import {
 } from "../../api/models";
 
 export interface RuntimeCatalogProps {
-  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya）。 */
+  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya / mlx）。 */
   runtime: string;
   /** 取得したファイルを登録画面へ渡す（取得後の登録は各ランタイムの API を使う）。 */
   onRegister?: (path: string, entry: RuntimeCatalogEntry) => void;
@@ -493,7 +493,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
                       {/* 数字と単位の途中で折らない（区切りの「·」の後ろだけで折る） */}
                       {v.size_gib != null ? <span className="whitespace-nowrap">容量 {gib(v.size_gib)}</span>
                         : isFetching && v.acquire === "hf" ? "容量を読んでいます…" : ""}
-                      {expert && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
+                      {(expert || runtime === "mlx") && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
                       {v.maker && <> · <span className="whitespace-nowrap">{v.maker} の版</span></>}
                     </span>
                     {(v.note || (!v.supported && v.reason)) && (
@@ -527,7 +527,10 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
           {variant?.supported && variant.fit === "slow" && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300">GPU に収まらない分を RAM や SSD から読むので、遅くなります。</p>
           )}
-          {variant?.supported && variant.fit === "no" && ram != null && vram != null && (
+          {variant?.supported && variant.fit === "no" && runtime === "mlx" && variant.memory_gib != null && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">この Mac のメモリーでは動きません（約 {gib(variant.memory_gib)} 必要です）。</p>
+          )}
+          {variant?.supported && variant.fit === "no" && runtime !== "mlx" && ram != null && vram != null && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               この PC のメモリ（RAM {Math.round(ram)} GiB＋VRAM {Math.round(vram)} GiB）では足りない見込みです。小さい量子化を選んでください。
             </p>
@@ -676,7 +679,7 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
     <div className="space-y-3" data-runtime-catalog={runtime} data-expert={expert ? "on" : "off"}>
       {error && <p className="text-xs text-red-600">{error instanceof Error ? error.message : "目録を読めませんでした"}</p>}
       {isLoading && <Skeleton className="h-20" />}
-      {block && !block.installed && (
+      {block && !block.installed && runtime !== "mlx" && (      // MLX は登録の画面が、導入の場所への案内を出す
         <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           このランタイムはまだ導入されていません。導入してから登録してください。
         </p>
@@ -685,6 +688,11 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
         <p className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
           role="note" data-catalog-notice>
           {block.notice}
+        </p>
+      )}
+      {block?.room && (
+        <p className="text-xs text-zinc-600 tabular-nums dark:text-zinc-300" data-catalog-room>
+          いま使えるメモリーは約 {gib(block.room.free_gb)}（この Mac の上限 {gib(block.room.limit_gb)}）。足りないときは、ほかのアプリを閉じてください
         </p>
       )}
       {models.length > 0 && block?.download_root && (

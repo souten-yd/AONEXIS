@@ -8,7 +8,6 @@ from app.models_mgmt import sly_radiance
 from tests.machine import linux_only
 
 
-@linux_only("登録するフォルダの検査は /proc/self/fd と O_PATH を使う")
 def test_reuse_only_unchanged_files(tmp_path, monkeypatch):
     model = tmp_path / "model"
     model.mkdir()
@@ -28,7 +27,6 @@ def test_reuse_only_unchanged_files(tmp_path, monkeypatch):
     assert calls == [config, config]
 
 
-@linux_only("登録するフォルダの検査は /proc/self/fd と O_PATH を使う")
 def test_blocked_file_is_not_moved_and_registration_is_not_written(tmp_path, monkeypatch):
     model = tmp_path / "model"
     model.mkdir()
@@ -45,7 +43,6 @@ def test_blocked_file_is_not_moved_and_registration_is_not_written(tmp_path, mon
     assert any(r.name == "unexpected.sh" and r.verdict == "blocked" for r in recorded)
 
 
-@linux_only("登録するフォルダの検査は /proc/self/fd と O_PATH を使う")
 def test_does_not_follow_links(tmp_path):
     folder = tmp_path / "model"
     folder.mkdir()
@@ -54,7 +51,6 @@ def test_does_not_follow_links(tmp_path):
         model_intake.check_registration((folder,), source="test")
 
 
-@linux_only("登録するフォルダの検査は /proc/self/fd と O_PATH を使う")
 def test_denies_change_while_scanning(tmp_path, monkeypatch):
     p = tmp_path / "config.json"
     p.write_text("{}")
@@ -66,6 +62,7 @@ def test_denies_change_while_scanning(tmp_path, monkeypatch):
         model_intake.check_registration((tmp_path,), source="test")
 
 
+@linux_only("差し替えても元の実体を読むのは /proc の fd。ほかの OS は下の試験で、登録を断ることを見る")
 def test_scan_reads_only_original_inode_after_path_swap(tmp_path, monkeypatch):
     model = tmp_path / "model"
     model.mkdir()
@@ -86,13 +83,28 @@ def test_scan_reads_only_original_inode_after_path_swap(tmp_path, monkeypatch):
     assert outside.read_text() == '{"unrelated":true}'
 
 
+def test_path_swap_during_the_scan_is_refused(tmp_path, monkeypatch):
+    model = tmp_path / "model"
+    model.mkdir()
+    cfg = model / "config.json"
+    cfg.write_text("{}")
+
+    def scan(path, **_):
+        cfg.rename(tmp_path / "moved")
+        cfg.write_text("{}")
+        return malware_scan.ScanResult(str(path), cfg.name)
+
+    monkeypatch.setattr(malware_scan, "scan_file", scan)
+    with pytest.raises(model_intake.RegistrationScanError, match="検査中"):
+        model_intake.check_registration((model,), source="test")
+
+
 @pytest.mark.parametrize("filename, content", [
     ("weights.safetensors", b"not a safetensors header"),
     ("weights.gguf", b"not a GGUF header"),
     ("weights.pt", b"not a checkpoint"),
     ("modeling_example.py", b"def incomplete("),
 ])
-@linux_only("登録するフォルダの検査は /proc/self/fd と O_PATH を使う")
 def test_uninspectable_model_file_is_not_accepted(tmp_path, monkeypatch, filename, content):
     artifact = tmp_path / filename
     artifact.write_bytes(content)

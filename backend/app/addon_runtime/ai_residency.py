@@ -47,9 +47,9 @@ def _mark_used(target) -> None:
         local_llm.module_for(runtime).mark_used_by_base_url(target.base_url)
 
 
-async def _managed_text_target():
+async def _managed_text_target(*, wait: bool = True):
     try:
-        target = await resolve_ai_target("text.generate")
+        target = await resolve_ai_target("text.generate", wait=wait)
     except AITargetUnavailable as exc:
         raise HTTPException(status_code=503, detail="text.generate target is unavailable") from exc
     return target
@@ -107,7 +107,7 @@ async def create_hold(request: Request, principal: AIAuth):
 async def renew_hold(hold_id: str, request: Request, principal: AIAuth):
     if not hold_id.startswith("hold:") or len(hold_id) > 80:
         raise HTTPException(status_code=404, detail="residency hold not found")
-    target = await _managed_text_target()
+    target = await _managed_text_target(wait=False)      # 読み込みを待つと、延ばす前に期限（120 秒）が切れる
     if not target.gateway_managed:
         raise HTTPException(status_code=409, detail="selected runtime does not use ControlDeck residency holds")
     provider = resource_provider.provider()
