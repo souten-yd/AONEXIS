@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 526 ファイル、6157 テスト（目的の未記入 7 ファイル）
-- E2E: 234 spec、612 テスト
+- backend: 527 ファイル、6175 テスト（目的の未記入 7 ファイル）
+- E2E: 235 spec、613 テスト
 
 ## backend（backend/tests）
 
@@ -3807,7 +3807,7 @@
 - `test_strata_context_accepts_any_k_size_in_range`
 - `test_release_for_keeps_a_resident_model`
 - `test_gateway_switch_frees_the_other_large_model_only_when_target_is_stopped`
-- `test_gateway_switch_never_cuts_a_running_request`
+- `test_gateway_switch_never_cuts_a_running_request` — GPU 専用のメモリを持つ機械での待ち。メモリを分け合う機械（Mac）は model_turn が待つ（test_model_turn.py）。
 - `test_registered_strata_port_wins_over_an_empty_llama_endpoint`
 - `test_selection_follows_the_runtime_that_started`
 - `test_selection_is_left_alone_when_runtimes_coexist`
@@ -4819,6 +4819,27 @@
 - `test_openai_payload_carries_reasoning_effort`
 - `test_llama_instance_api_accepts_think`
 - `test_migration_moves_shared_reasoning_to_each_model` — 共通設定を消しただけだと体感が変わるので、旧値を個別未設定のモデルへ落とす。
+
+### backend/tests/test_model_turn.py
+
+目的: 同じメモリを分け合う機械（Mac）で、大きなモデルの起動が 1 つずつ行われること（models_mgmt/model_turn）。 目的: (1) 起動の途中・答えの途中の相手を見落として、2 つ載せたり途中で止めたりしないこと。待っても空かなければ理由を付けて断ること (2) Splash の状態が読めないときは、空いているとみなさないこと (3) 載せ替えの相手が起動しなかったら、止めた Splash を戻すこと (4) 載せ替えで止まった Splash が、用途の割り当て・「自動」の要求でも起動すること (5) 交互の要求で行き来を続けないこと (6) GPU 専用のメモリを持つ機械（Linux の PC）では、何も待たず・何も止めないこと 根拠: 2026-12-23 の評価。Splash のある Mac で、起動の途中の Strata と Splash が両方載る・答えの途中の Strata が止まる・ /status の読めない Splash を止める・載せ替えのあと Splash が戻らない、の 4 件が見つかった。 対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py 評価: 常駐の操作・Strata の状態は偽物に差し替え、起きた事（起動・停止の順番）を記録して比べる。モデルは載せない。
+
+- `test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it` — 目的: Strata の起動中に Splash 宛ての要求が来ても両方載せない。根拠: 起動中は loaded=False で、見落としていた。
+- `test_strata_waits_for_splash_to_finish_starting` — 目的: 起動の途中の Splash を止めない。待っていた Splash の要求が通ってから載せ替える。
+- `test_a_model_that_is_answering_is_not_stopped` — 目的: 答えの途中の Strata を、Splash 宛ての要求・画面のロードで止めない。終われば載せ替える。
+- `test_a_request_does_not_wait_for_itself_or_for_others_waiting_their_turn` — 目的: 自分の要求と、起動の順番を待つ要求を「答えの途中」に数えない。根拠: 数えると、互いの終わりを待って止まる。
+- `test_splash_is_left_alone_when_it_is_answering_or_unreadable` — 目的: 答えの途中・状態の読めない Splash を止めない。根拠: 読めないときに waiting=0 とみなして止めていた。
+- `test_a_splash_left_booting_is_not_stopped` — 目的: 起動を待っていた要求が去っても、起動の途中の Splash を止めない。根拠: 途中で止めると、次の要求がまた最初から待つ。
+- `test_a_request_relayed_to_splash_counts_as_answering` — 目的: 中継の途中の要求（まだ Splash の数に出ていない）も数える。
+- `test_splash_comes_back_when_the_other_model_fails_to_start` — 目的: Strata の起動に失敗したら、止めた Splash を戻す。成功したら戻さない。
+- `test_splash_comes_back_when_the_client_goes_away_before_the_start` — 目的: 載せ替えのあと、起動しないまま要求が終わっても戻す（gateway は give_back を呼ぶ）。
+- `test_a_request_wakes_splash_with_or_without_a_usage_placement` — 目的: 用途の割り当てがこの Mac を指すときも、止まっている Splash を起動する。ほかの機械を指すなら起こさない。
+- `test_auto_still_means_splash_while_it_is_stopped` — 目的: 既定が Splash なら、載せ替えで止まっている間の「自動」も Splash のモデルになり、要求で起動する。
+- `test_loading_splash_from_the_screen_frees_the_others_first` — 目的: 画面からの Splash のロードでも、Strata と llama.cpp を先に降ろす。
+- `test_alternating_requests_do_not_swap_back_at_once` — 目的: 載せ替えた直後は、要求では載せ替えない（最短の在席時間）。画面の操作は待たない。
+- `test_split_files_and_released_weights_are_counted` — 目的: llama.cpp と並べてよいかを、分割した GGUF の合計と、アイドルで重みを降ろした Splash が載せ直す量で決める。
+- `test_a_llama_model_joins_the_same_queue` — 目的: llama.cpp のモデルの起動も同じ口を通り、空きに収まらないときだけ Splash を降ろす。起動しなければ戻す。
+- `test_nothing_waits_or_stops_on_a_machine_with_its_own_gpu_memory` — 目的: Linux の PC の動きを変えない。順番を取らず、待たず、Splash の処理もしない。
 
 ### backend/tests/test_model_wait_phase.py
 
@@ -7978,6 +7999,8 @@
 - `test_what_cannot_run_here_is_refused_at_registration`
 - `test_muse_is_started_with_only_the_arguments_it_takes`
 - `test_settings_screen_offers_each_family_its_own_choices`
+- `test_the_memory_guide_uses_the_catalog_when_it_cannot_calculate` — 目的: 内訳を計算できない系列（Muse など）でも、必要なメモリの目安を出す。根拠: 登録の画面で全部「不明」だった。
+- `test_drafting_comes_back_after_it_was_switched_off` — 目的: 下書きを「使わない」から「自動」へ戻したら、次の起動で切を消す。1 度起動できたら、以後は任せる。
 - `test_a_muse_repository_is_recognised_as_registerable`
 - `test_the_detached_server_lives_on_and_ends_with_the_service`
 - `test_a_failed_or_slow_start_leaves_nothing`
@@ -10343,6 +10366,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/strata-muse-registration.spec.ts
+
+目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
+
+- Muse の登録と Splash の行 (${width}px)
+
 ### frontend/e2e/subagent-child-steps.spec.ts
 
 目的: 目的: 子エージェント（Task・reviewer）の動きが、Task の行の下に入れ子で出ること。普段は最新 3 行と「ほか N 件」・ 子の文章 2 行・todo の件数。押すと全部開く。320px でも横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 利用者「なんで AI アシスタントのレビュー状況が出ないの？ 出せるんであれば出して」。 目的（種類の色と印）: 子の役ごとに、種類の札（印 + 短い言葉・色は 1 か所の表 workKinds）が付き、状態の言葉（動作中・完了・失敗）が 色だけに頼らず出ること。子の中の操作の行に、種類（読む・探す・コマンド・書く）の印が付くこと。知らない役は名前のまま出ること。 畳まれた段の見出しにも、中にいる子の役の札が出ること。 評価: data-work-kind・data-subagent-state・data-work-op の値と札の言葉。320px で横にあふれない。 対象: file:frontend/src/features/workflows/workKinds.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx 根拠: 2026-12-20 利用者「この作業や Nexarch の種類別にアクセント色を変えたり、マークを付けたりして、管理者が分かりやすくして」「子の作業ね」。
@@ -10581,7 +10610,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 760・試験 6769・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 762・試験 6788・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10732,7 +10761,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 126 |
+| `models` | 22 | 128 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
