@@ -156,6 +156,18 @@ def linux_host(monkeypatch):
 
 
 @pytest.fixture
+def linux_catalog(monkeypatch):
+    """モデルの目録（並び・使える物）を、どの OS で流しても Linux の答えにする。"""
+    from app.features import host_support
+    from app.models_mgmt import runtime_catalog
+    from app.platforms.linux import LinuxPlatform
+
+    linux = LinuxPlatform()
+    monkeypatch.setattr(runtime_catalog, "host", linux)
+    monkeypatch.setattr(host_support, "host", linux)
+
+
+@pytest.fixture
 def socket_dir():
     """Unix ソケットを置く短い場所。tmp_path は長く、macOS の上限（104 バイト）を超える。"""
     folder = Path(tempfile.mkdtemp(prefix="cd-s-", dir="/tmp")).resolve()

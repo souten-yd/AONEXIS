@@ -42,6 +42,9 @@ from app.http_tls import shared_ssl_context
 
 # Runtimes whose models are containers holding the whole card (one at a time, like Strata / Maya).
 CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
+# Runtimes driven through the same module interface (registrations, start/stop, ensure_ready). MLX runs a
+# process instead of a container, but it too holds most of the memory and is kept one at a time.
+MODULE_RUNTIMES = (*CONTAINER_RUNTIMES, "mlx")
 
 
 def podman() -> str | None:
@@ -251,8 +254,11 @@ async def wait_ready(alias: str, health: Callable, running: Callable[[str], bool
                      timeout_seconds: int = 900) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if (await health(alias))["ok"]:
+        state = await health(alias)
+        if state["ok"]:
             return True
+        if state.get("failed"):
+            return False  # the server is up but could not load its model (MLX)
         if not await asyncio.to_thread(running, alias):
             return False  # the unit exited: a startup error, the log says why
         await asyncio.sleep(2)
@@ -373,6 +379,37 @@ def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Cal
         raise _port_conflict(error, PORT_TAKEN_BY_OTHER_RUNTIME_MESSAGE)
     items[alias] = wanted
     write(items)
+
+
+def register_scanned(runtime: str, alias: str, wanted: dict, *, replace: bool, lock, folders: tuple[Path, ...],
+                     read: Callable[[], dict], running: Callable[[str], bool], error: type[RuntimeError], label: str, **rest) -> None:
+    """register() after the model folders passed the local scan (security/model_intake). The scan runs outside the lock."""
+    from app.security import model_intake
+
+    def commit() -> None:
+        register(runtime, alias, wanted, replace=replace, read=read, running=running, error=error, label=label, **rest)
+
+    with lock:
+        current = read().get(alias)
+        if replace != (current is not None):
+            # Preserve the normal registration error without inspecting another tree.
+            commit()
+            return
+        if current and running(alias):
+            # Lifecycle toggles must not re-scan a live model. Register rejects other edits.
+            if "_local_scan" in current:
+                wanted["_local_scan"] = current["_local_scan"]
+            commit()
+            return
+    try:
+        wanted["_local_scan"] = model_intake.check_registration(
+            folders, source=f"{runtime}:{alias}", previous=(current or {}).get("_local_scan"))
+    except model_intake.RegistrationScanError as exc:
+        raise error(str(exc)) from exc
+    with lock:
+        if read().get(alias) != current:
+            raise error("検査中にモデル設定が変わりました。最新の設定を開き直してください")
+        commit()
 
 
 def unregister(alias: str, *, read: Callable[[], dict], write: Callable[[dict], None],

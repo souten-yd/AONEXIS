@@ -132,7 +132,8 @@ def effort_only_template(path: str) -> bool:
         if key not in _effort_cache:
             if len(_effort_cache) > 256:
                 _effort_cache.clear()
-            template = _chat_template(p)
+            # フォルダの形（MLX）は、会話の型が別のファイルに入っている
+            template = (p / "chat_template.jinja").read_text(encoding="utf-8") if p.is_dir() else _chat_template(p)
             _effort_cache[key] = "reasoning_effort" in template and "enable_thinking" not in template
         return _effort_cache[key]
     except (OSError, struct.error, KeyError, ValueError):

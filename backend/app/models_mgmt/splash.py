@@ -7,11 +7,14 @@ OS の操作（常駐の登録）は platforms の `login_service*` を通す。
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.platforms import host
+
+logger = logging.getLogger("control_deck.splash")
 
 RUNTIME = "splash"
 LABEL = "Splash"
@@ -19,6 +22,7 @@ SERVICE = "llm"                      # 自動起動の登録の名前（deploy/m
 STATUS_TTL_SECONDS = 2.0
 START_TIMEOUT_SECONDS = 120.0
 
+_starting = asyncio.Lock()
 _status: tuple[float, str, dict | None] = (0.0, "", None)
 
 
@@ -181,6 +185,39 @@ async def set_running(alias: str, running: bool) -> None:
     current = await asyncio.to_thread(node)
     if current is not None:
         await nodes.probe(current)        # 健康確認（30 秒ごと）を待たずに、会話の一覧へ反映する
+
+
+async def release() -> None:
+    """同じメモリを使う大きなモデルを載せる前に、止める（重みを降ろしていても、次の要求で載り直すので止める）。
+    答えている途中・止められない環境では、理由つきで断る。"""
+    row = await endpoint()
+    if row is None:
+        return
+    if row["busy"] or row["deferred"]:
+        raise RuntimeError("Splash が答えている途中です。終わってからやり直してください")
+    try:
+        await set_running(row["running_alias"], False)
+    except SplashError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+async def ensure_ready(alias: str) -> bool:
+    """載せ替えなどで止まっている Splash を、要求が来たときに起動する。ほかの大きなモデルは先に降ろす。"""
+    from app.models_mgmt import large_model_lifecycle
+
+    item = await asyncio.to_thread(model)
+    if item is None or item["alias"] != alias or item["loaded"] or not item["controllable"]:
+        return False
+    async with _starting:
+        if (await asyncio.to_thread(model) or {}).get("loaded"):
+            return True
+        try:
+            await large_model_lifecycle.release_for(RUNTIME)
+            await set_running(alias, True)
+        except RuntimeError as exc:                 # SplashError も含む
+            logger.warning("Splash を起動できませんでした: %s", exc)
+            return False
+    return True
 
 
 async def set_autostart(enabled: bool) -> None:

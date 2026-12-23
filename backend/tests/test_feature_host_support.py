@@ -42,8 +42,24 @@ def test_linux_status_is_unchanged(monkeypatch, tmp_path):
     original = {"kind": "x", "installed": True, "available": True, "error": "壊れ", "enabled": True, "health": "failed"}
     monkeypatch.setattr(registry, "_status", lambda _id: dict(original))
     for feature_id in registry.FEATURES:
+        if registry.FEATURES[feature_id].get("host") == "macos":      # Mac 専用の物は一覧に出さない（下の試験）
+            continue
         assert host_support.reason(feature_id) == "" and host_support.unsupported(feature_id) == ""
         assert registry.status(feature_id) == original
+
+
+def test_mac_only_runtime_is_not_listed_on_linux(monkeypatch, tmp_path):
+    """目的: Mac 専用の MLX を Linux の「機能と拡張」に出さず、名指しされても導入しないこと。
+    評価: Linux の一覧に無く理由が付く。Mac の一覧にはある。対象: registry.list_features・host_support。根拠: 利用者「Linux は今のまま」。"""
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id})
+    for platform, shown in ((LinuxPlatform(), False), (MacPlatform(), True)):
+        use(monkeypatch, platform)
+        monkeypatch.setattr(registry, "host", platform)
+        registry.invalidate_feature_cache()
+        assert ("mlx" in [row["id"] for row in registry.list_features()]) is shown
+        assert bool(host_support.reason("mlx")) is not shown
+    registry.invalidate_feature_cache()
 
 
 @pytest.mark.parametrize("feature_id", UNSUPPORTED)

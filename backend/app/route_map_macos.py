@@ -341,6 +341,7 @@ NODES = (
     Node("mac_app", "AONEXIS.app（窓とメニューバー）"),
     Node("mac_host", "この Mac（電源・ログ・計測）"),
     Node("splash", "Splash（Mac の LLM サーバー）"),
+    Node("mlx", "MLX（mlx-vlm のサーバー）"),
 )
 
 _SERVICE = "deploy/macos/service.sh"
@@ -356,13 +357,17 @@ ONLY: tuple[tuple[Route, Line], ...] = (
     (Route("mac-log-rotate", "launchd", "mac_host", "file", "1 時間ごとにログを圧縮し、古い世代を消す", (), ("deploy/macos/rotate-logs.sh",), "ui"),
      Line("only", tests=("test_macos_service",))),
     (Route("mac-host-state", "mac_host", "backend", "subprocess", "メモリ・CPU・GPU の値（psutil・ioreg。読むだけ）", (), (_MAC,), "ui"), Line("only")),
-    (Route("mac-launchd-units", "backend", "launchd", "subprocess", "アプリと llama.cpp の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）",
+    (Route("mac-launchd-units", "backend", "launchd", "subprocess", "アプリ・llama.cpp・MLX の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）",
            ("no_secrets",), (_UNITS,), "ui"), Line("only")),
     (Route("mac-splash-control", "backend", "launchd", "subprocess", "Splash の起動・停止・自動起動（com.controldeck.llm だけ）", ("approval",),
            ("backend/app/models_mgmt/splash.py", _MAC), "llm"), Line("only", tests=("test_splash_runtime",))),
     (Route("mac-splash-inference", "gateway", "splash", "gateway", "ゲートウェイから 127.0.0.1 の Splash への要求（推論ノードの登録として扱う）",
            ("loopback", "local_only"), ("backend/app/models_mgmt/splash.py", "backend/app/models_mgmt/node_router.py"), "llm"),
      Line("only", tests=("test_splash_runtime",))),
+    (Route("mac-mlx-inference", "gateway", "mlx", "gateway",
+           "ゲートウェイから 127.0.0.1 の MLX のサーバーへの要求（登録ごとの常駐。サーバーだけが知る鍵を付ける。外の画像の URL は断る）",
+           ("loopback", "local_only"), ("backend/app/models_mgmt/mlx.py", "backend/app/models_mgmt/mlx_serve.py"), "llm"),
+     Line("only", tests=("test_mlx_runtime",))),
 )
 
 

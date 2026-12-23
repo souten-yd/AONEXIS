@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.models_mgmt import display_names
-from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.models_mgmt.container_runtime import MODULE_RUNTIMES
 from app.models_mgmt import llama, local_llm, model_names, providers, splash, strata_catalog, strata_gateway
 
 
@@ -86,9 +86,13 @@ def _weights_details(item_or_path) -> dict:
 
 
 async def _set_splash(model_id: str, running: bool) -> dict:
+    from app.models_mgmt import large_model_lifecycle
+
     try:
+        if running:
+            await large_model_lifecycle.release_for(splash.RUNTIME)
         await splash.set_running(model_id, running)
-    except splash.SplashError as exc:
+    except RuntimeError as exc:                     # SplashError も含む
         raise ProviderError(str(exc)) from exc
     return {"model": model_id, "loaded": running}
 
@@ -230,6 +234,22 @@ async def list_models(provider_id: str) -> list[dict]:
                 },
             }
         return [sly_row(item) for item in await asyncio.to_thread(sly_radiance.list_instances)]
+    if provider["provider"] == "mlx" and provider["managed"]:
+        from app.models_mgmt import llm_adapters, mlx
+
+        def mlx_rows() -> list[dict]:
+            return [{
+                "id": item["alias"], "name": f"MLX · {Path(str(item['model_path'])).name}",
+                "size_bytes": llm_adapters.gpu_footprint(item), "modified_at": "", "loaded": item["loaded"],
+                "details": {
+                    "runtime": "mlx", "backend": "Metal", "port": item["port"], "base_url": item["base_url"],
+                    "runtime_status": item["runtime_status"], "context": item["context"], "path": item["model_path"],
+                    "display_name": display_names.apply("mlx", item["alias"], Path(str(item["model_path"])).name),
+                    "quantization": mlx.quantization(item["model_path"]), "vision_enabled": bool(item.get("vision")),
+                    **_weights_details(item),
+                },
+            } for item in mlx.list_instances()]
+        return await asyncio.to_thread(mlx_rows)
     return [{
         "id": model, "name": model, "size_bytes": 0, "modified_at": "",
         # OpenAI互換APIだけでは各モデルのロード状態を判定できない。
@@ -304,7 +324,7 @@ async def load_model(provider_id: str, model_id: str, *,
         raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
     await _settle_other_starts(kind, model_id, on_conflict, progress)
-    if kind in ("strata", *CONTAINER_RUNTIMES):
+    if kind in ("strata", *MODULE_RUNTIMES):
         # A large model takes the card: free the other large models (and, for Radiance, idle
         # llama.cpp chat models) first, so the load limit counts what will actually remain.
         from app.models_mgmt import large_model_lifecycle
@@ -322,12 +342,15 @@ async def load_model(provider_id: str, model_id: str, *,
     try:
         if await asyncio.to_thread(local_llm.find, model_id) is None:
             raise ProviderNotFound(f"設定中の{kind}モデルと一致しません")
-        if kind in CONTAINER_RUNTIMES:
+        if kind in MODULE_RUNTIMES:
             # One container model takes the whole card: free the others first, then wait until it serves.
             module = local_llm.module_for(kind)
             if not await module.ensure_ready(model_id, start=True):
                 tail = await asyncio.to_thread(module.log_tail, model_id, 8)
-                label = "Sly-Radiance" if kind == "sly-radiance" else "Radiance"
+                label = large_model_lifecycle.LABELS[kind]
+                reason = str((await asyncio.to_thread(module.get_instance, model_id)).get("vram_problem") or "")
+                if reason:
+                    raise ProviderError(f"{label}: {reason}")
                 raise ProviderError(f"{label}の起動に失敗しました" + (f": {tail[-400:]}" if tail else ""))
             return {"model": model_id, "loaded": True}
         ok, error = await asyncio.to_thread(local_llm.start_instance, model_id)

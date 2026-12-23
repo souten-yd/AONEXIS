@@ -117,7 +117,7 @@ RETIRED_RUNTIMES = ("ollama", "lucebox")
 
 
 class RuntimePolicy(BaseModel):
-    selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"] = "llama.cpp"
+    selected_runtime: Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "mlx", "splash"] = "llama.cpp"
     # llama.cppのみROCm/Vulkanを選択。Strataは任意導入の専用ランタイム。
     selected_backend: Literal["rocm", "vulkan", "metal", ""] = ""
     coexistence: Literal["exclusive", "coexist"] = "exclusive"
@@ -146,7 +146,7 @@ class RuntimePolicy(BaseModel):
     # 既定モデルの指定は selected_runtime + preferred_models（ランタイム別の優先モデル）で持つ。
     # 単一の default_model_ref は gateway.resolve_instance のフォールバック（起動中 → 優先 → 登録順）で
     # 置き換わったため未使用。旧 model-runtime-policy.json に残っても pydantic が読み捨てる。
-    preferred_models: dict[Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "splash"],
+    preferred_models: dict[Literal["llama.cpp", "strata", "maya-s", "radiance", "sly-radiance", "mlx", "splash"],
                            Annotated[str, Field(max_length=512)]] = Field(default_factory=dict)
     assistant_name: str = Field(default="AIアシスタント", min_length=1, max_length=64)
     chat: ChatDefaults = Field(default_factory=ChatDefaults)
@@ -373,19 +373,18 @@ async def environment() -> dict:
                          "running": await asyncio.to_thread(maya_s.is_running), "addon_id": "maya-s",
                          "warning": "選択だけではモデルを起動しません", "experimental": True,
                          "coexist": False})
-    from app.models_mgmt.large_model_lifecycle import container_modules
-    for container, module in container_modules().items():
+    from app.models_mgmt.large_model_lifecycle import LABELS, MLX, runtime_modules
+    for container, module in runtime_modules().items():
         if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
-            sly = container == "sly-radiance"
+            form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", MLX: "MLX 形式のフォルダ"}[container]
             runtimes.append({"id": container, "runtime": container, "backend": "",
-                             "label": "Sly-Radiance（R9700）" if sly else "Radiance（R9700）",
+                             "label": f"{LABELS[container]}（{'この Mac' if container == MLX else 'R9700'}）",
                              "available": True, "installed": True,
                              "selected": policy.selected_runtime == container,
                              "running": any(item.get("loaded") for item in container_items),
                              "addon_id": container, "experimental": True, "coexist": False,
-                             "warning": "" if container_items else (
-                                 "モデル（HF 形式のフォルダ）を登録してください" if sly else "モデル（.rad）を登録してください")})
+                             "warning": "" if container_items else f"モデル（{form}）を登録してください"})
     from app.models_mgmt import splash
     splash_item = await asyncio.to_thread(splash.model)
     if splash_item is not None:
@@ -462,7 +461,7 @@ def normalize_gpu_profile(policy: RuntimePolicy) -> RuntimePolicy:
     from app.models_mgmt import amd_gpu
 
     settings = policy.amd_gpu
-    if not settings.enabled or policy.selected_runtime == "splash":      # AMD の GPU を使わない
+    if not settings.enabled or policy.selected_runtime in ("splash", "mlx"):      # AMD の GPU を使わない
         return policy
     caps = amd_gpu.capabilities()
     if caps is None:
@@ -531,21 +530,21 @@ async def apply_selection(policy: RuntimePolicy) -> None:
                     raise RuntimeError(reason or "Strataモデルを停止できませんでした")
 
     from app.models_mgmt import maya_s
-    from app.models_mgmt.large_model_lifecycle import container_modules
+    from app.models_mgmt.large_model_lifecycle import runtime_modules
 
     def _release_containers(keep: str = "") -> None:
-        # Radiance / Sly-Radiance: one container model holds the card; free every other runtime's.
-        for container, module in container_modules().items():
+        # Radiance / Sly-Radiance / MLX: one model holds the memory; free every other runtime's.
+        for container, module in runtime_modules().items():
             if container == keep or not module.installed():
                 continue
             for item in module.list_instances():
                 if item.get("loaded"):
                     ok, reason = module.stop_instance(str(item["alias"]))
                     if not ok:
-                        raise RuntimeError(reason or "Radiance系のモデルを停止できませんでした")
+                        raise RuntimeError(reason or "モデルを停止できませんでした")
 
-    if policy.selected_runtime in container_modules():
-        module = container_modules()[policy.selected_runtime]
+    if policy.selected_runtime in runtime_modules():
+        module = runtime_modules()[policy.selected_runtime]
         if not module.installed():
             raise ValueError(f"{policy.selected_runtime}は未導入です。オプション機能から導入してください")
         if policy.coexistence == "exclusive":

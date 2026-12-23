@@ -317,6 +317,9 @@ def _runtime_views(path: Path, kind: str, fmt: str, metadata: dict) -> list[dict
                       "reason": "llama.cpp の登録は GGUF ファイルを指定してください"})
         views.append({"runtime": "strata", "eligible": False,
                       "reason": "Strata の既存モデル登録は GGUF ファイルを指定してください"})
+    if fmt == "safetensors" and host.apple_silicon:
+        views.append({"runtime": "mlx", "eligible": True, "reason": "MLX 形式に変換したモデルだけ動きます",
+                      "register_endpoint": "/api/v1/models/mlx/instances"})
     if fmt == "safetensors":
         views.append({"runtime": "sly-radiance", "eligible": True, "reason": "",
                       "register_endpoint": "/api/v1/models/sly-radiance/instances"})

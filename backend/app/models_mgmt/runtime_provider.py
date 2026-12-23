@@ -753,11 +753,26 @@ class SlyRadianceRuntimeProvider(RadianceRuntimeProvider):
         request.max_tokens = min(int(request.max_tokens or room), room)
 
 
+class MlxRuntimeProvider(SlyRadianceRuntimeProvider):
+    """Managed MLX model (mlx-vlm): also refuses prompt + max_tokens over the context."""
+
+    kind = "mlx"
+    label = "MLX"
+
+    def _payload(self, request: RuntimeChatRequest, *, stream: bool) -> dict[str, Any]:
+        from app.models_mgmt import mlx
+
+        payload = super()._payload(request, stream=stream)
+        mlx.quiet_thinking(payload, port=urlsplit(normalize_openai_base(request.base_url)).port)
+        return payload
+
+
 _LLAMA = LlamaCppRuntimeProvider()
 _STRATA = StrataRuntimeProvider()
 _MAYA = MayaRuntimeProvider()
 _RADIANCE = RadianceRuntimeProvider()
 _SLY_RADIANCE = SlyRadianceRuntimeProvider()
+_MLX = MlxRuntimeProvider()
 _OPENAI = OpenAICompatibleRuntimeProvider()
 
 
@@ -787,6 +802,10 @@ def provider_for_base_url(base_url: str) -> LlmRuntimeProvider:
 
             if sly_radiance.installed() and parsed.port in {int(i["port"]) for i in sly_radiance.list_instances()}:
                 return _SLY_RADIANCE
+            from app.models_mgmt import mlx
+
+            if mlx.installed() and parsed.port in {int(i["port"]) for i in mlx.list_instances()}:
+                return _MLX
             if parsed.port in llama.endpoint_ports():
                 return _LLAMA
     except Exception:
@@ -812,7 +831,7 @@ def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
     return provider_for_base_url(request.base_url)
 
 
-_ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _OPENAI)
+_ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _MLX, _OPENAI)
 
 
 def active_request_count() -> int:

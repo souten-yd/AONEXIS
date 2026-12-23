@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.platforms import host
+
 logger = logging.getLogger("control_deck.models_mgmt.vram_gate")
 
 WAIT_SECONDS = 120.0
@@ -55,6 +57,16 @@ def card_bytes() -> tuple[int, int] | None:
     return best
 
 
+def room_bytes() -> tuple[int, int] | None:
+    """モデルを載せられる（空き, 全体）。専用の VRAM があればそれ。本体のメモリーを GPU と分け合う機械（Mac）は、
+    GPU が使える上限と、いま空いている分の小さい方。読めなければ None。"""
+    card = card_bytes()
+    if card is not None:
+        return card
+    limit, memory = host.gpu_memory_limit(), host.memory()
+    return (min(limit, memory.available), limit) if limit and memory is not None else None
+
+
 def _path_bytes(path: Path) -> int:
     try:
         if path.is_file():
@@ -78,6 +90,10 @@ def required_bytes(runtime: str, cfg: dict, total: int | None) -> int:
         if not total:
             return 0
         return int(sly_radiance.gpu_utilization(float(cfg.get("gpu_memory_utilization") or 0.98)) * total)
+    if runtime == "mlx":
+        from app.models_mgmt import mlx
+
+        return mlx.required_bytes(cfg)
     headroom = max(int(cfg.get("gpu_headroom_mib") or 0), vram_margin_mib()) * 1024 * 1024
     return _path_bytes(Path(str(cfg.get("model_path") or ""))) + headroom
 
@@ -108,6 +124,13 @@ def holders() -> list[str]:
 
     names: list[str] = []
     try:
+        from app.models_mgmt import splash
+
+        item = splash.model()
+        names += [f"splash:{item['name']}"] if item and item["loaded"] else []
+    except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない
+        logger.debug("Splash の状態を読めません", exc_info=True)
+    try:
         names += [f"{runtime}:{item['alias']}" for runtime, item in large_model_lifecycle._loaded_models()]
     except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない
         logger.debug("常駐の一覧を読めません", exc_info=True)
@@ -135,7 +158,7 @@ async def _free_others(runtime: str, alias: str) -> None:
 async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float | None = None) -> Room:
     """足りていれば即返す。足りなければ空けて、上限まで待つ。"""
     limit = WAIT_SECONDS if timeout is None else timeout
-    card = await asyncio.to_thread(card_bytes)
+    card = await asyncio.to_thread(room_bytes)
     if card is None:
         return Room(True)  # 読めない環境は確かめずに起動する（今までどおり）
     need = await asyncio.to_thread(required_bytes, runtime, cfg, card[1])
@@ -146,7 +169,7 @@ async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float |
     try:
         await _free_others(runtime, alias)
         while True:
-            card = await asyncio.to_thread(card_bytes)
+            card = await asyncio.to_thread(room_bytes)
             if card is None or card[0] >= need:
                 return Room(True, free=card[0] if card else None, need=need)
             _waiting[alias]["free_bytes"] = card[0]

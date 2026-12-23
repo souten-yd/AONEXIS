@@ -396,7 +396,8 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
 
 
 async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...], hashes: dict[str, list[str]] | None = None,
-                            base: Path | None = None, *, only_binary: bool = False, lock: str | None = None) -> None:
+                            base: Path | None = None, *, only_binary: bool = False, lock: str | None = None,
+                            label: str = "音声認識の実行環境を準備中", pip_args: tuple[str, ...] = ()) -> None:
     """sherpa-onnx の専用 venv を作る。hashes（パッケージ名 → 許す SHA-256 の一覧）があれば pip へ --require-hashes で渡す
     （更新のとき。上流の版の表から取った値で、取り違い・差し替えを拒む）。
     only_binary: ハッシュが無いときも wheel だけを入れる（sdist のビルドの台本を、入れるときに動かさない）。
@@ -408,10 +409,10 @@ async def build_sherpa_venv(job: jobs.Job, venv: str, packages: tuple[str, ...],
     wanted = ",".join(packages)
     if python.is_file() and marker.is_file() and marker.read_text().strip() == wanted:
         return
-    job.set_progress("音声認識の実行環境を準備中", 0, 2)
+    job.set_progress(label, 0, 2)
     marker.unlink(missing_ok=True)   # 作り直しに失敗したら「準備できた」に見せない
     await _run(job, sys.executable, "-m", "venv", "--clear", str(root / venv), cwd=root, timeout=180)
-    install = [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check"]
+    install = [str(python), "-m", "pip", "install", "--no-input", "--disable-pip-version-check", *pip_args]
     if lock:
         from app.speech import venv_locks
 

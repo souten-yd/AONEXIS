@@ -27,6 +27,8 @@ MAYA = "maya-s"
 STRATA = "strata"
 RADIANCE = "radiance"
 SLY = "sly-radiance"
+MLX = "mlx"
+LABELS = {RADIANCE: "Radiance", SLY: "Sly-Radiance", MLX: "MLX"}
 _lock = threading.Lock()
 
 
@@ -62,10 +64,10 @@ def last_used(runtime: str, alias: str) -> float | None:
     return _read_usage().get(f"{runtime}:{alias}")
 
 
-def container_modules() -> dict:
-    """Runtimes whose models are containers holding the whole card (Radiance, Sly-Radiance)."""
-    from app.models_mgmt import radiance, sly_radiance
-    return {RADIANCE: radiance, SLY: sly_radiance}
+def runtime_modules() -> dict:
+    """Runtimes with the common module interface, one model at a time (Radiance, Sly-Radiance, MLX)."""
+    from app.models_mgmt import mlx, radiance, sly_radiance
+    return {RADIANCE: radiance, SLY: sly_radiance, MLX: mlx}
 
 
 def _loaded_models() -> list[tuple[str, dict]]:
@@ -78,7 +80,7 @@ def _loaded_models() -> list[tuple[str, dict]]:
                 rows.append((MAYA, {**item, "idle_exclude": bool(maya_s.get_settings().get("idle_exclude"))}))
     if strata.installed():
         rows += [(STRATA, item) for item in strata_gateway.list_instances() if item.get("loaded")]
-    for runtime, module in container_modules().items():
+    for runtime, module in runtime_modules().items():
         if module.installed():
             rows += [(runtime, item) for item in module.list_instances() if item.get("loaded")]
     return rows
@@ -195,7 +197,7 @@ async def prepare_switch(alias: str) -> None:
         if str((item or {}).get("role") or "llm") != "llm":
             return
         await release_gpu_helpers()
-        if not await asyncio.to_thread(lambda: bool(_loaded_models())):
+        if not await asyncio.to_thread(lambda: bool(_loaded_models()) or _crowds_splash(item or {})):
             return
         if not await _wait_idle_requests():
             logger.info("%s を起動するための解放を見送りました（推論中）", alias)
@@ -207,7 +209,7 @@ async def prepare_switch(alias: str) -> None:
             return
         await asyncio.to_thread(follow_selection, "llama.cpp")
         return
-    if runtime not in (MAYA, STRATA, *container_modules()):
+    if runtime not in (MAYA, STRATA, *runtime_modules()):
         return
     if not await _wait_idle_requests():
         logger.info("%s を起動するための解放を見送りました（推論中）", alias)
@@ -218,6 +220,21 @@ async def prepare_switch(alias: str) -> None:
         logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
 
 
+def _crowds_splash(item: dict) -> bool:
+    """この Mac で Splash が動いていて、このモデルを並べると空きメモリが足りないか。"""
+    from app.models_mgmt import splash
+    from app.platforms import host
+
+    if not (splash.model() or {}).get("loaded"):
+        return False
+    memory = host.memory()
+    try:
+        size = Path(str(item.get("model_path") or "")).stat().st_size
+    except OSError:
+        size = 0
+    return memory is None or size * 1.15 > memory.available
+
+
 async def release_for(runtime: str, *, keep: str = "") -> None:
     """Free memory before an on-demand start of `runtime`.
 
@@ -225,9 +242,11 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
     chat models hold. Only models nobody is using are released by llama's own
     guard; Strata/Maya being stopped here is the trade the request asked for.
     """
-    from app.models_mgmt import maya_s, strata, strata_gateway
+    from app.models_mgmt import maya_s, splash, strata, strata_gateway
 
     await release_gpu_helpers()
+    if runtime != splash.RUNTIME:
+        await splash.release()              # 同じメモリに 2 つの大きなモデルは載らない（Splash の無い機械では何もしない）
     if runtime != MAYA and maya_s.installed() and await asyncio.to_thread(maya_s.is_running):
         if maya_s.get_settings().get("idle_exclude"):
             raise RuntimeError("Maya-Sが常駐指定で稼働中です")
@@ -247,11 +266,11 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
                 ok, reason = await asyncio.to_thread(strata_gateway.stop_instance, str(item["alias"]))
                 if not ok:
                     raise RuntimeError(reason or "Strataモデルを停止できませんでした")
-    for container, module in container_modules().items():
+    for container, module in runtime_modules().items():
         if not module.installed():
             continue
         # One container model holds the card: starting another (or another runtime) frees it.
-        label = "Sly-Radiance" if container == SLY else "Radiance"
+        label = LABELS[container]
         for item in await asyncio.to_thread(module.list_instances):
             if item.get("loaded"):
                 if item.get("idle_exclude"):
@@ -262,7 +281,7 @@ async def release_for(runtime: str, *, keep: str = "") -> None:
     # Every large runtime needs the card a llama.cpp chat model holds. Strata used to be
     # left out: with Qwen3.8-27B resident its start failed ("no VRAM is left for the
     # expert cache", 2026-11-15). Embedding / reranker helpers stay (llama's own guard).
-    if runtime in (MAYA, STRATA, *container_modules()):
+    if runtime in (MAYA, STRATA, splash.RUNTIME, *runtime_modules()):
         from app.models_mgmt import llama
 
         await llama.release_loaded_llms()
@@ -291,7 +310,7 @@ async def release_for_addon() -> tuple[list[tuple[str, str]], str]:
     stopped: list[tuple[str, str]] = []
     for runtime, item in loaded:
         alias = str(item["alias"])
-        module = {MAYA: maya_s, STRATA: strata_gateway, **container_modules()}[runtime]
+        module = {MAYA: maya_s, STRATA: strata_gateway, **runtime_modules()}[runtime]
         ok, reason = await asyncio.to_thread(module.stop_instance, alias)
         if not ok:
             logger.warning("%s %s を add-on のために降ろせませんでした: %s", runtime, alias, reason)
@@ -334,7 +353,7 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
         if await asyncio.to_thread(_client_connected, int(item.get("port") or 0)):
             mark_used(runtime, alias, at=now)
             continue
-        module = {MAYA: maya_s, STRATA: strata_gateway, **container_modules()}[runtime]
+        module = {MAYA: maya_s, STRATA: strata_gateway, **runtime_modules()}[runtime]
         ok, reason = await asyncio.to_thread(module.stop_instance, alias)
         if ok:
             from app.models_mgmt import local_llm
@@ -400,7 +419,7 @@ async def autostart() -> str | None:
                 if item.get("auto_start") and item.get("activated") and weights.usable(weights.annotate(dict(item))):
                     if await strata_gateway.ensure_ready(str(item["alias"])):
                         return f"{STRATA}:{item['alias']}"
-        for container, module in container_modules().items():
+        for container, module in runtime_modules().items():
             if module.installed():
                 for item in prefer_models(await asyncio.to_thread(module.list_instances), container):
                     if item.get("auto_start") and weights.usable(weights.annotate(dict(item))):

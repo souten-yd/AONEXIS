@@ -12,6 +12,7 @@ from typing import Literal
 
 from app.config import data_dir
 from app.features import host_support, playwright_browsers, private_catalog
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.features")
 
@@ -254,6 +255,15 @@ FEATURES: dict[str, dict] = {
         "parent": "radiance",
         "summary": "R9700 1 枚向けに速くした vLLM（Qwen3.8-27B MXFP4・先読み DFlash2・8 本同時）。公式イメージを podman で動かす。モデルは別途用意",
     },
+    "mlx": {
+        "name": "MLX（ローカルLLM / Apple シリコン）",
+        "kind": "gpu-runtime",
+        "executable": "mlx",
+        "route_gated": False,
+        "repo": "Neywa-Labs/mlx-vlm",
+        "host": "macos",             # ほかの OS では一覧に出さない
+        "summary": "Apple シリコンの Mac で MLX 形式のモデルを動かす（mlx-vlm）。専用の環境に入れ、モデルは Models の目録から取得",
+    },
     "strata": {
         "name": "Strata（ローカルLLM Terminal / R9700）",
         "kind": "gpu-runtime",
@@ -431,6 +441,10 @@ def _managed_executable(feature_id: str) -> Path:
             from app.models_mgmt import sly_radiance
 
             return sly_radiance.entrypoint()
+        if feature_id == "mlx":
+            from app.models_mgmt import mlx
+
+            return mlx.entrypoint()
         if feature_id == "maya-s":
             return maya_s.entrypoint()
         return strata.binary_path()
@@ -926,7 +940,8 @@ def list_features() -> list[dict]:
     now = time.monotonic()
     if _list_cache is not None and now - _list_cache[0] < _LIST_CACHE_TTL_SECONDS:
         return [dict(item) for item in _list_cache[1]]
-    values = [status(feature_id) for feature_id in sorted(KNOWN_FEATURES)]
+    values = [status(feature_id) for feature_id in sorted(KNOWN_FEATURES)
+              if FEATURES[feature_id].get("host", host.name) == host.name]
     _list_cache = (now, [dict(item) for item in values])
     return values
 

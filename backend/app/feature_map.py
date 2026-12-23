@@ -123,7 +123,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "models_mgmt/**", _B + "schemas/models.py", _F + "pages/Models.tsx", _F + "features/models/**", _F + "api/models.ts"],
        docs=["*model*.md", "design-llama-multi-instance.md", "design-local-llm-runtimes.md", "design-maya-s-optional-addon.md", "strata-r9700-acceptance.md",
              "design-llm-runtime-chat-contract.md", "design-opencode-extended-stack.md"],
-       addons=["llama-cpp", "maya-s", "radiance", "sly-radiance", "strata"]),
+       addons=["llama-cpp", "maya-s", "radiance", "sly-radiance", "strata", "mlx"]),
     _f("llm-gateway", "LLM ゲートウェイ", "ai", "LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関所・本文の照合）",
        api=["/llm", "/models/providers", "/models/cloud", "/models/cloud-usage", "/models/cloud-summary", "/models/llm-gateway", "/models/embedding-endpoints", "/inference-nodes", "/model-share", "/runpod"],
        code=[_B + "models_mgmt/gateway.py", _B + "models_mgmt/runtime_provider.py", _B + "models_mgmt/provider_adapters.py", _B + "models_mgmt/providers.py",

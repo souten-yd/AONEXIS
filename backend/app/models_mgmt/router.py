@@ -93,7 +93,7 @@ async def put_runtime_policy(
         from app.models_mgmt import amd_gpu
         # Preference and margin changes take effect on the next start without interrupting inference.
         if not deferred_only:
-            if policy.selected_runtime != "splash":
+            if policy.selected_runtime not in ("splash", "mlx"):
                 amd_gpu.apply_profile(policy.amd_gpu, force=True)
             await runtime_policy.apply_selection(policy)
     except ValueError as e:
@@ -1223,7 +1223,7 @@ def strata_delete_instance(
     return result
 
 
-# ---- コンテナのランタイム（Radiance・Sly-Radiance）の登録・起動・停止。入口は 2 組、仕事はここの 1 つ ----
+# ---- 同じ形のランタイム（Radiance・Sly-Radiance・MLX）の登録・起動・停止。入口は 3 組、仕事はここの 1 つ ----
 
 @dataclass(frozen=True)
 class _ContainerRuntime:
@@ -1397,6 +1397,63 @@ def radiance_instance_log(alias: str, user: User = Depends(require_permission("w
     return _RADIANCE.log(alias)
 
 
+# ---- MLX（Apple シリコンの Mac）: Radiance と同じ形の登録・起動・停止 ----
+
+_MLX = _ContainerRuntime("mlx", "mlx", "MLX", "MlxError")
+
+
+class MlxModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alias: str = Field(min_length=1, max_length=48)
+    model_path: str = Field(min_length=1, max_length=4096)
+    port: int = Field(default=8100, ge=8081, le=65535)
+    context: int = Field(default=32768, ge=4096, le=262_144)
+    max_num_seqs: int = Field(default=1, ge=1, le=8)
+    on_demand_start: bool = True
+    idle_exclude: bool = False
+    auto_start: bool = False
+
+
+@router.get("/mlx/instances")
+def mlx_instances(user: User = Depends(require_permission("workflows.run"))):
+    return _MLX.listing()
+
+
+@router.post("/mlx/instances", status_code=201)
+def mlx_create_instance(body: MlxModelBody, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _MLX.create(body, request, user, db)
+
+
+@router.put("/mlx/instances/{alias}")
+def mlx_update_instance(alias: str, body: MlxModelBody, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _MLX.update(alias, body, request, user, db)
+
+
+@router.post("/mlx/instances/{alias}/start-jobs", status_code=201)
+async def mlx_start_job(alias: str, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _MLX.start(alias, request, user, db)
+
+
+@router.post("/mlx/instances/{alias}/stop")
+async def mlx_stop_instance(alias: str, request: Request,
+                            user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _MLX.stop(alias, request, user, db)
+
+
+@router.post("/mlx/instances/{alias}/delete")
+def mlx_delete_instance(alias: str, request: Request,
+                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _MLX.delete(alias, request, user, db)
+
+
+@router.get("/mlx/instances/{alias}/log")
+def mlx_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
+    return _MLX.log(alias)
+
+
 # ---- Sly-Radiance（SlyBase/vllm-sly-radiance）: Radiance と同じ形の登録・起動・停止 ----
 
 class SlyRadianceModelBody(BaseModel):
@@ -1552,7 +1609,7 @@ async def models_catalog_entry_files(
             files = [item for item in await hf.list_model_files(entry.repo)
                      if item["path"].lower().endswith(".rad")]
         else:
-            files = await hf.list_model_files(entry.repo)
+            files = await hf.list_model_files(entry.repo, entry.revision)
     except ExternalResearchBlocked as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except hf.HfError as exc:
@@ -1577,6 +1634,8 @@ async def models_acquire(
         raise HTTPException(status_code=404, detail="目録にないモデルです")
     if not entry.supported or entry.acquire != "hf" or not entry.repo:
         raise HTTPException(status_code=422, detail="この行は HF からの取得に対応していません")
+    if refusal := await asyncio.to_thread(runtime_catalog.refusal, entry):
+        raise HTTPException(status_code=422, detail=refusal)
     register = None
     if body.register_model is not None:
         # Maya・ランタイムに無い欄は AcquireBody の検査で先に 422 になっている。
@@ -1591,10 +1650,10 @@ async def models_acquire(
             port = register.get("port")
             if port is not None and not (sly_radiance._MIN_PORT <= port <= sly_radiance._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="Sly-Radiance のポートは 8081〜65535 です")
-        elif body.runtime in ("radiance", "strata"):
-            from app.models_mgmt import radiance, strata_gateway
+        elif body.runtime in ("radiance", "strata", "mlx"):
+            from app.models_mgmt import mlx, radiance, strata_gateway
 
-            checker = radiance if body.runtime == "radiance" else strata_gateway
+            checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx}[body.runtime]
             if checker._ALIAS.fullmatch(register["alias"]) is None:  # noqa: SLF001 - 検証の正規表現を共用
                 raise HTTPException(status_code=422, detail="別名は小文字英数字・ハイフン（先頭英字）にしてください")
             port = register.get("port")
@@ -1617,7 +1676,7 @@ async def models_acquire(
         # 目録にファイル名を書いた行はそのファイルを取る（Inkling の無検閲版は本体と DSpark の 2 つ。2026-11-28）
         files = list(entry.files)
     resume = {
-        "repo": entry.repo, "files": files, "revision": "main",
+        "repo": entry.repo, "files": files, "revision": entry.revision,
         "library_id": body.library_id, "expected_bytes": 0, "fetch_sizes": True,
         "quantization": entry.quantization if entry.format == "gguf" and not files else "",
         "register": register,
@@ -1684,7 +1743,7 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
 
     systemd の状態読み取りを含むので threadpool へ出す（AGENTS.md 絶対ルール 9）。
     """
-    from app.models_mgmt import llama, radiance, sly_radiance, strata_gateway
+    from app.models_mgmt import llama, mlx, radiance, sly_radiance, strata_gateway
 
     def collect() -> list[dict]:
         rows: list[dict] = []
@@ -1708,6 +1767,11 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
                          for item in sly_radiance.list_instances()]
         except Exception:  # noqa: BLE001
             rows.append({"runtime": "sly-radiance", "alias": "", "error": "読み取れません"})
+        try:
+            if mlx.installed():
+                rows += [_instance_row(item, "mlx", "safetensors") for item in mlx.list_instances()]
+        except Exception:  # noqa: BLE001
+            rows.append({"runtime": "mlx", "alias": "", "error": "読み取れません"})
         try:
             from app.models_mgmt import maya_s
 

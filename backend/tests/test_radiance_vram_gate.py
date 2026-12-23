@@ -170,6 +170,7 @@ def test_old_oom_in_the_log_is_not_a_reason_to_retry(world):
 
 def test_unreadable_gpu_does_not_block(world, monkeypatch):
     monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+    monkeypatch.setattr(vram_gate.host, "gpu_memory_limit", lambda: None, raising=False)      # 専用の VRAM も、共有のメモリーの上限も読めない
     assert _run(world) is True
 
 

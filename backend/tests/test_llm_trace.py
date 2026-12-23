@@ -337,7 +337,7 @@ def test_idle_unload_once_records_the_shadow_and_still_stops_the_model(monkeypat
     monkeypatch.setattr(lml, "_loaded_models", lambda: [("radiance", {"alias": "R3", "port": 0})])
     monkeypatch.setattr(lml, "last_used", lambda runtime, alias: 1.0)
     monkeypatch.setattr(lml, "_client_connected", lambda port: False)
-    monkeypatch.setattr(lml, "container_modules", lambda: {"radiance": type("M", (), {
+    monkeypatch.setattr(lml, "runtime_modules", lambda: {"radiance": type("M", (), {
         "stop_instance": staticmethod(lambda alias: (stopped.append(alias) or True, ""))})})
     monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy",
                         lambda: RuntimePolicy(idle_unload_enabled=True, idle_unload_minutes=30))

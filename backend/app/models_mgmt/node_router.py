@@ -411,6 +411,10 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
             if fetching is not None:
                 raise HTTPException(status_code=503, detail=fetching["message"],
                                     headers={"Retry-After": "30", "X-Model-Fetch": fetching["state"], "X-Model-Fetch-Node": fetching["node"]}) from exc
+        from app.models_mgmt import splash
+
+        if exc.status_code == 503 and await splash.ensure_ready(model):       # この Mac の Splash が載せ替えで止まっていた
+            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage))
         asleep = await asyncio.to_thread(nodes.asleep_nodes, model)
         if not asleep or not await wake_asleep(model, asleep, confidential=confidential):
             raise

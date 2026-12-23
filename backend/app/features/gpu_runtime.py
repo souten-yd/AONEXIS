@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.models_mgmt.container_runtime import MODULE_RUNTIMES
 
 LLAMA_FEATURE = "llama-cpp"
 STRATA_FEATURE = "strata"
 MAYA_FEATURE = "maya-s"
 RADIANCE_FEATURE = "radiance"
 SLY_RADIANCE_FEATURE = "sly-radiance"
-FEATURE_IDS = (LLAMA_FEATURE, STRATA_FEATURE, MAYA_FEATURE, RADIANCE_FEATURE, SLY_RADIANCE_FEATURE)
+MLX_FEATURE = "mlx"
+FEATURE_IDS = (LLAMA_FEATURE, STRATA_FEATURE, MAYA_FEATURE, RADIANCE_FEATURE, SLY_RADIANCE_FEATURE, MLX_FEATURE)
 
 
 class GpuRuntimeError(RuntimeError):
@@ -32,15 +33,15 @@ def _maya():
     return maya_s
 
 
-def _container(feature_id: str):
-    """The module of a container runtime (Radiance, Sly-Radiance)."""
+def _module(feature_id: str):
+    """The module of a runtime with the common interface (Radiance, Sly-Radiance, MLX)."""
     from app.models_mgmt import local_llm
     return local_llm.module_for(feature_id)
 
 
-def _container_error(feature_id: str) -> type[RuntimeError]:
-    module = _container(feature_id)
-    return module.SlyRadianceError if feature_id == SLY_RADIANCE_FEATURE else module.RadianceError
+def _module_error(feature_id: str) -> type[RuntimeError]:
+    module = _module(feature_id)
+    return getattr(module, {RADIANCE_FEATURE: "RadianceError", SLY_RADIANCE_FEATURE: "SlyRadianceError", MLX_FEATURE: "MlxError"}[feature_id])
 
 
 def is_gpu_runtime(feature_id: str) -> bool:
@@ -98,8 +99,8 @@ def status(feature_id: str) -> dict:
                        "running": state["running"], "built": state.get("built", False),
                        "settings": state.get("settings", {}), "warning": state["warning"]},
         }
-    if feature_id in CONTAINER_RUNTIMES:
-        state = _container(feature_id).runtime_status()
+    if feature_id in MODULE_RUNTIMES:
+        state = _module(feature_id).runtime_status()
         return {
             "installed": state["installed"], "managed": state["installed"],
             "version": state["version"], "healthy": state["installed"],
@@ -116,8 +117,8 @@ async def release_status(feature_id: str) -> dict:
         return {"feature_id": feature_id, **await _strata().available_update()}
     if feature_id == MAYA_FEATURE:
         return {"feature_id": feature_id, **await _maya().available_update()}
-    if feature_id in CONTAINER_RUNTIMES:
-        return {"feature_id": feature_id, **await _container(feature_id).available_update()}
+    if feature_id in MODULE_RUNTIMES:
+        return {"feature_id": feature_id, **await _module(feature_id).available_update()}
     raise GpuRuntimeError(f"未知のGPUランタイムです: {feature_id}")
 
 
@@ -135,10 +136,10 @@ async def install(feature_id: str, job: Any = None, *, options: dict | None = No
             return {"runtime": "maya-s", **await _maya().install_stream(job)}
         except _maya().MayaError as exc:
             raise GpuRuntimeError(str(exc)) from exc
-    if feature_id in CONTAINER_RUNTIMES:
+    if feature_id in MODULE_RUNTIMES:
         try:
-            return {"runtime": feature_id, **await _container(feature_id).install_stream(job)}
-        except _container_error(feature_id) as exc:
+            return {"runtime": feature_id, **await _module(feature_id).install_stream(job)}
+        except _module_error(feature_id) as exc:
             raise GpuRuntimeError(str(exc)) from exc
     raise GpuRuntimeError(f"未知のGPUランタイムです: {feature_id}")
 
@@ -182,19 +183,19 @@ async def update(feature_id: str, job: Any = None) -> dict:
             return {"runtime": "maya-s", **await _maya().update_stream(job)}
         except _maya().MayaError as exc:
             raise GpuRuntimeError(str(exc)) from exc
-    if feature_id in CONTAINER_RUNTIMES:
+    if feature_id in MODULE_RUNTIMES:
         try:
-            return {"runtime": feature_id, **await _container(feature_id).update_stream(job)}
-        except _container_error(feature_id) as exc:
+            return {"runtime": feature_id, **await _module(feature_id).update_stream(job)}
+        except _module_error(feature_id) as exc:
             raise GpuRuntimeError(str(exc)) from exc
     raise GpuRuntimeError(f"未知のGPUランタイムです: {feature_id}")
 
 
 def uninstall(feature_id: str) -> dict:
-    if feature_id in CONTAINER_RUNTIMES:
+    if feature_id in MODULE_RUNTIMES:
         try:
-            return _container(feature_id).uninstall()
-        except _container_error(feature_id) as exc:
+            return _module(feature_id).uninstall()
+        except _module_error(feature_id) as exc:
             raise GpuRuntimeError(str(exc)) from exc
     if feature_id == MAYA_FEATURE:
         try:

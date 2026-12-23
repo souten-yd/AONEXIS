@@ -1395,6 +1395,7 @@ def test_stop_reports_a_failed_pause_mark(client, monkeypatch, tmp_path):
     _run(scenario())
 
 
+@pytest.mark.usefixtures("linux_catalog")
 def test_models_acquire_keeps_job_creation_on_loop_and_offloads_audit(
         admin_client, monkeypatch, tmp_path):
     """目的: POST /models/acquire-jobs が本物の jobs.create を event loop 上で呼び、

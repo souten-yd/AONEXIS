@@ -114,6 +114,26 @@ def _sly_radiance_target(capability: AICapability) -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
+def _mlx_target(capability: AICapability) -> AITarget:
+    from app.models_mgmt import mlx
+    if not mlx.installed():
+        raise AITargetUnavailable("MLX は未導入です")
+    candidates = [item for item in mlx.list_instances() if capability != "vision.analyze" or item.get("vision")]
+    if not candidates:
+        raise AITargetUnavailable(f"{capability} に使える MLX モデルが登録されていません")
+    from app.models_mgmt.runtime_policy import get_policy
+    preferred = get_policy().preferred_models.get("mlx", "")
+    selected = min(candidates, key=lambda item: (not item["loaded"], item["alias"] != preferred, item["alias"]))
+    return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
+
+
+def _mlx_instead_of_splash() -> bool:
+    from app.models_mgmt import mlx, splash
+
+    return (mlx.installed() and not (splash.model() or {}).get("loaded")
+            and any(item["loaded"] for item in mlx.list_instances()))
+
+
 def _table_target() -> AITarget:
     """表の読み取り専用の VLM（Sly-Radiance の doc_vlm=table の登録）。起動中を優先し、無ければ別名の順。
     ミラー（上流の中継）・Sly-Radiance 未導入・登録なしは「使えない」（呼ぶ側が今の vision.analyze へ戻る）。"""
@@ -184,7 +204,11 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
     if runtime == "strata":
         return await asyncio.to_thread(_strata_target, capability)
     if runtime == "splash":
-        return await asyncio.to_thread(_splash_target, capability)
+        # MLX のモデルを使っている間は Splash を止めてある。内部の仕事（会話の題など）で載せ替えず、載っている方が答える
+        busy = await asyncio.to_thread(_mlx_instead_of_splash)
+        return await asyncio.to_thread(_mlx_target if busy else _splash_target, capability)
+    if runtime == "mlx":
+        return await asyncio.to_thread(_mlx_target, capability)
     if runtime == "radiance":
         return await asyncio.to_thread(_radiance_target, capability)
     if runtime == "sly-radiance":
@@ -308,7 +332,7 @@ def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
     return target
 
 
-_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "sly-radiance", "strata", "maya-s"})
+_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "sly-radiance", "strata", "maya-s", "mlx"})
 
 
 def require_local_target(target: AITarget) -> None:
