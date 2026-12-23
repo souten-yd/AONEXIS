@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import access_gate, books, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
+from app.knowledge import access_gate, books, chat_space, docextract, docview, documents, ingest_resume, intake, library, material_kinds, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, require_permissions, user_permissions
@@ -97,9 +97,10 @@ async def restore_documents(body: RefsBody, request: Request, user: User = Depen
 
 
 @router.get("/trash")
-async def list_trash(user: User = VIEW):
-    """ごみ箱の一覧（資料の中のエキスパートから見る）。"""
+async def list_trash(user: User = VIEW, db=Depends(get_db)):
+    """ごみ箱の一覧（資料の中のエキスパートから見る）。他の人の会話の添付は出さない。"""
     items = await asyncio.to_thread(trash.list_trash)
+    items = await asyncio.to_thread(chat_space.visible, db, user, items)
     return {"items": items, "collections": trash.trashed_collections(items), "retention_days": trash.RETENTION_DAYS}
 
 

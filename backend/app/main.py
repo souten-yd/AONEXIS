@@ -499,14 +499,18 @@ app.include_router(gitrepos_router, prefix=API)
 # OpenAI互換ゲートウェイ。OpenCode等の直結クライアントにもKV受け入れ制御を効かせる。
 # 認証はセッションCookieではなく専用APIキー（OpenAI互換クライアントはCookieを持てない）。
 app.include_router(llm_gateway_router, prefix=API)
-app.include_router(knowledge_router, prefix=API)
-app.include_router(patents_router, prefix=API)
+from app.knowledge.chat_space import guard as _chat_space_guard  # noqa: E402
+
+# 会話の添付の置き場は、会話の持ち主だけ。名前か参照を要求に書ける router の全部に付ける
+_CHAT_SPACE = [Depends(_chat_space_guard)]
+app.include_router(knowledge_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(patents_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(web_collector_router, prefix=API)
-app.include_router(knowledge_v2_router, prefix=API)
-app.include_router(search_router, prefix=API)
+app.include_router(knowledge_v2_router, prefix=API, dependencies=_CHAT_SPACE)
+app.include_router(search_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(settings_keys_router, prefix=API)
 app.include_router(memory_router, prefix=API)
-app.include_router(chat_router, prefix=API)
+app.include_router(chat_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(chat_persist_router, prefix=API)
 app.include_router(chat_asr_router, prefix=API)
 app.include_router(speech_router, prefix=API)
