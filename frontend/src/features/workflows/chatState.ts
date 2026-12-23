@@ -74,6 +74,8 @@ export interface ShapeGraph {
 }
 export interface ShapeStyle { style: string; label: string; reason: string; suggested: string; suggested_label?: string; breadth?: string; depth?: string; sure?: string }
 export interface ResearchShape extends ShapeStyle {
+  /** 「次に掘る所」の問い（広く浅くの報告だけ）。前の版の記録には無い。 */
+  next?: string[];
   query: string; assumptions: string[]; comparison: ShapeComparison | null; graph: ShapeGraph | null; skipped?: { compare?: string; dig?: string };
 }
 /** 計画の確認（dr_plan_confirm）で止まった回の記録（発言の meta.deep_plan）。 */

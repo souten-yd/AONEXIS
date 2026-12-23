@@ -1,0 +1,292 @@
+"""Deep Research「広く浅く」（見渡し）の試験。検索・LLM・HTTP は偽物（外へ出ない）。
+
+目的:
+1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 1,500 字まで、その観点の章にだけ渡す。
+2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。編集・全体の書き直しをしない。渡していない番号の引用を残さない。
+3. 照合: 数値・比較・結論の文だけを、分解の前に選ぶ。追加の検索をしない。残りは件数つきで「未照合」と出す。
+4. 時間: 上限に達したら、そこまでの資料で報告を書き、その旨を出す。
+5. ほかの調べ方（標準・比べる・掘る・一次資料）の数と進み方は変わらない。
+評価: 上の 1 つでも破れると落ちる。
+根拠: 2026-12-23 Mac（Splash）の実測。前の「広く浅く」は標準の倍率 1.25 で、集める量と時間だけが増え、引用した資料は標準と同じ 17 件だった。
+対象: file:backend/app/workflows/research_broad.py, file:backend/app/workflows/research_budget.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_view.py
+"""
+import asyncio
+import dataclasses
+import json
+import re
+import time
+
+import pytest
+
+from app.workflows import deep_research as dr
+from app.workflows import research_budget as rbud
+from app.workflows import research_verify as rv
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "補助の制度", "故障と課題", "最近の動き"]
+PLAN = {"objective": "給湯機を見渡す", "sub_questions": ASPECTS, "search_queries": [f"給湯機 {a}" for a in ASPECTS],
+        "evaluation_criteria": [], "source_types": ["web"], "shape": "survey"}
+
+
+def _source_numbers(prompt: str) -> list[int]:
+    return [int(n) for n in re.findall(r"(?m)^\[(\d+)\] \(", prompt)]
+
+
+def word(n: int) -> str:
+    """資料ごとに違う、数字の無い名前（同じ事実としてまとめられない長さ）。"""
+    return "".join(chr(0x4E00 + (n * 97 + i * 13) % 5000) for i in range(24))
+
+
+class Llm:
+    """観点の一覧は、渡された資料を 1 件ずつ使って書く。slow は名前（plan・assess・list・conclusion・next・verify）→ 秒。"""
+
+    def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]"):
+        self.slow, self.fail_aspect, self.next_queries, self.line = slow or {}, fail_aspect, list(next_queries), line
+        self.calls: list[tuple[str, str]] = []
+
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        name, user = (response_format or {}).get("name"), messages[-1]["content"]
+        kind = ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name
+                else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
+        self.calls.append((kind, "\n".join(m["content"] for m in messages)))
+        await asyncio.sleep(self.slow.get(kind, 0))
+        if kind == "plan":
+            return json.dumps(PLAN)
+        if kind == "assess":
+            return json.dumps({"answers": [{"question": 1, "status": "partial", "refs": [1]}], "gaps": ["騒音の実測が無い"], "contradictions": [],
+                               "next_queries": self.next_queries})
+        if kind == "list":
+            aspect = user.split("\n観点: ", 1)[1].split("\n", 1)[0]
+            if aspect == self.fail_aspect:
+                return ""
+            return "\n".join("- " + self.line.format(n=n, w=word(n)) for n in _source_numbers(user)) + "\n- 渡していない番号を付けた文もここに書いてしまった。[999]"
+        if kind == "chapter":
+            title = user.split("「## ", 1)[1].split("」", 1)[0]
+            return f"## {title}\n\n{title}では、大気の熱をくみ上げて湯を沸かすことを確かめた。[1][2]\n{dr.SECTION_COMPLETE}"
+        if kind == "conclusion":
+            return "- 給湯機は大気の熱を使うため、電気だけで沸かす方式より消費が少ない。[1]\n- 寒冷地では外気の温度で効率が下がるため、機種を選ぶ必要がある。[2]"
+        if kind == "next":
+            return "### 分からない事\n- 騒音の実測は今回の資料に無かった。\n\n### 次に掘る所\n- ヒートポンプ給湯機の除霜の仕組みと効率への影響：寒冷地の差の原因になるため\n- **CO2 冷媒とプロパン冷媒の違い**：機種の選び方に効くため"
+        return "{}"
+
+    def of(self, kind):
+        return [text for k, text in self.calls if k == kind]
+
+
+def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, **kwargs):
+    searches, fetches, events = [], [], []
+
+    async def web(query, limit):
+        searches.append(query)
+        return [{"title": f"{query} の資料 {i}", "url": f"https://s{i}-{0 if same else len(searches)}.test/p", "snippet": f"{query} の要約。"} for i in range(per_query)][:limit]
+
+    async def none(*_args):
+        return []
+
+    async def fetch(url, limit):
+        fetches.append(url)
+        return ("この機種は貯湯タンクの湯を沸かす方式を採る。大気の熱をくみ上げる仕組みである。" * 400)[:chars]
+
+    out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, style=style,
+                                   progress=lambda phase, label, n, details: events.append((phase, label, details)),
+                                   requested_source_types=["web"], **{"verify_time_budget_s": 60, "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
+    return out, searches, fetches, events
+
+
+def limited(monkeypatch, **changes):
+    broad = rbud.TABLE["broad"]
+    monkeypatch.setitem(rbud.TABLE, "broad", dataclasses.replace(broad, flow=dataclasses.replace(broad.flow, **changes)))
+
+
+# ---- 1. 集め方 ----
+
+def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources():
+    llm = Llm()
+    out, searches, fetches, _ = research(llm)
+    assert out["research"]["rounds"] == 2 and searches[:8] == PLAN["search_queries"]
+    assert out["research"]["sources_discovered"] == 100 and out["research"]["sources_selected"] == 55       # (8 + 2) 本 × 10 件
+    lists = llm.of("list")
+    assert len(lists) == 8
+    given = [_source_numbers(text) for text in lists]
+    assert sorted(n for numbers in given for n in numbers) == list(range(1, 56))                           # 全件がどこか 1 つの観点に届く
+    for text, aspect in zip(lists, ASPECTS):
+        assert f"給湯機 {aspect} の資料" in text
+        bodies = [part for part in text.split("\n資料:\n", 1)[1].split("\n\n---\n\n")]
+        assert max(map(len, bodies)) <= 1_500 + 400                                                        # 1 件は約 1,500 字＋見出し
+    assert out["research"]["citation_metrics"]["cited_sources"] == 55
+    assert len(fetches) <= 64
+
+
+def test_candidate_pool_goes_past_the_standard_cap_but_stops_at_240(monkeypatch):
+    out, *_ = research(Llm(), per_query=10)
+    limited(monkeypatch, results=40)
+    big, *_ = research(Llm(), per_query=40)
+    assert out["research"]["sources_discovered"] == 100 and big["research"]["sources_discovered"] == 240
+    std, *_ = research(Llm(), style="survey", per_query=40)
+    assert std["research"]["sources_discovered"] <= 120
+
+
+def test_stops_after_one_round_when_searches_return_the_same_pages():
+    out, searches, *_ = research(Llm(), same=True)
+    assert out["research"]["rounds"] == 1 and len(searches) == 8 and out["research"]["stop"]["reason"] == "no_new_sources"
+
+
+# ---- 2. 書き方 ----
+
+def test_report_has_three_chapters_and_no_rewrite_pass():
+    llm = Llm()
+    out, *_ = research(llm)
+    heads = re.findall(r"(?m)^## (.+)$", out["report"])
+    assert heads[:3] == ["結論", "観点ごとの一覧", "分からない事と次に掘る所"] and set(heads[3:]) <= {"検証の結果"}
+    assert re.findall(r"(?m)^### (.+)$", out["report"])[:8] == ASPECTS
+    assert "[999]" not in out["report"]
+    assert llm.of("other") == [] and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所
+    assert "騒音の実測が無い" in llm.of("next")[0]                                                            # 足りなかったものが「分からない事」へ届く
+
+
+def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
+    out, *_ = research(Llm(fail_aspect="費用"))
+    assert "書けなかった章: 費用" in out["report"][:300] and "給湯機 費用 の資料" in out["report"]
+    assert out["research"]["verification"]["status"] != "passed"
+
+
+def test_no_aspect_written_is_an_error():
+    class Silent(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format) if response_format else ""
+
+    with pytest.raises(RuntimeError, match="章をどれも生成できませんでした"):
+        research(Silent())
+
+
+def test_sources_from_other_queries_go_to_the_closest_aspect():
+    from app.workflows import research_broad as rb
+
+    plan = dr.DeepPlan(objective="o", sub_questions=["寒冷地の効率", "費用と補助金"], search_queries=["給湯機 寒冷地 効率", "給湯機 価格 補助金"])
+    sources = [{"title": "a", "query": "給湯機  寒冷地 効率"}, {"title": "b", "query": "給湯機 価格 補助金"}, {"title": "補助金の一覧", "query": "2026 補助金"}, {"title": "効率の実測", "query": "寒冷地 実測"}]
+    assert rb.group_sources(plan, sources) == [("寒冷地の効率", [1, 4]), ("費用と補助金", [2, 3])]
+    plan = plan.model_copy(update={"search_queries": ["補助金", "寒冷地 効率", "そのほか"]})      # 数が違えば、並びでは結ばない
+    assert rb.group_sources(plan, [{"title": "a", "query": "補助金"}]) == [("寒冷地の効率", []), ("費用と補助金", [1])]
+
+
+# ---- 3. 照合 ----
+
+REPORT = """## 結論
+
+- 寒冷地では霜取りの運転が入るので湯を沸かす時間が長くなる。[1]
+
+## 観点ごとの一覧
+
+### 仕組み
+
+- 大気の熱をくみ上げて貯湯タンクの湯を沸かす方式である。[1]
+- 沸き上げの温度は最高で 90℃ まで選べると書かれている。[2]
+- 電気だけで沸かす方式より消費する電力が少ないとされる。[1]
+"""
+
+
+def test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay():
+    kept, scope = rv.key_sentences(REPORT)
+    assert len(kept) == len(REPORT) and scope == {"sentences": 3, "unchecked_sentences": 1}
+    assert "大気の熱を" not in kept and all(kept.index(x) == REPORT.index(x) for x in ("寒冷地では", "90℃", "電気だけで"))
+
+
+def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecked():
+    llm = Llm()
+    out, searches, *_ = research(llm, search_notes=[])
+    verification = out["research"]["verification"]
+    assert verification["stats"]["scope"] == {"sentences": 2, "unchecked_sentences": 55} and verification["claims_checked"] == 2
+    assert "ほかの 55 文は未照合です" in out["report"]
+    assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
+    assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
+
+
+def test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked():
+    async def slow(messages, *, max_tokens, response_format=None):
+        await asyncio.sleep(30)
+        return "{}"
+
+    began = time.monotonic()
+    out = run(rv.verify_report(REPORT, [{"url": "https://a.test", "title": "a", "snippet": "本文"}, {"url": "https://b.test", "title": "b", "snippet": "温度の話"}],
+                               complete=slow, time_budget_s=1.5, key_only=True))
+    assert time.monotonic() - began < 6
+    assert "ほかの 1 文は未照合です" in out["report"] and "90℃" in out["report"]                       # 時間切れの数値は消さない
+
+
+# ---- 4. 時間 ----
+
+def test_time_limit_writes_the_report_from_what_was_gathered(monkeypatch):
+    from app.workflows import research_broad as rb
+
+    limited(monkeypatch, limit_s=4.0)
+    monkeypatch.setattr(rb, "MIN_CONCLUDE_S", 0.5)
+    monkeypatch.setattr(rb, "MIN_VERIFY_S", 0.5)
+    llm = Llm(slow={"assess": 30, "list": 0.45})             # 8 観点を 2 本ずつ。上限までに全部は書けない
+    began = time.monotonic()
+    out, *_ = research(llm)
+    assert time.monotonic() - began < 8
+    assert "時間の上限（" in out["report"][:600] and out["research"]["stop"]["reason"] == "time_limit"
+    assert "## 結論\n\n- 給湯機は" in out["report"] and "貯湯タンクの湯を沸かす方式を採る。[1]" in out["report"]
+    late = [m["title"] for m in out["research"]["citation_metrics"]["missing_sections"]]
+    assert late and all(m["reason"] == "時間の上限" for m in out["research"]["citation_metrics"]["missing_sections"])
+    assert f"給湯機 {late[0]} の資料" in out["report"]                                                # 書けなかった観点も、見つけた資料は並べる
+
+
+def test_finishing_in_time_does_not_mention_the_limit():
+    out, *_ = research(Llm())
+    assert "時間の上限" not in out["report"]
+
+
+def test_a_timeout_of_the_model_itself_is_not_our_limit():
+    from app.workflows import research_broad as rb
+
+    async def own_timeout(*_a, **_k):
+        raise asyncio.TimeoutError
+
+    clock = rb.Clock(time.monotonic(), 60)
+    with pytest.raises(asyncio.TimeoutError):
+        run(clock.wrap(own_timeout, 0.5)([]))
+    assert clock.hit is False
+    assert rb.Clock(time.monotonic(), 0).wrap(own_timeout, 0.5) is own_timeout and rb.Clock(time.monotonic() - 99, 0).over(0.1) is False
+
+
+# ---- 5. ほかの調べ方は変わらない ----
+
+def test_other_styles_keep_their_numbers():
+    for style in ("survey", "compare", "dig", "primary"):
+        assert rbud.TABLE[style].flow == rbud.Flow()
+    f = rbud.Flow()
+    assert (f.pool, f.queries, f.results, f.fetch, f.full_chars, f.fresh_min, f.overview, f.verify_key_only, f.followup, f.limit_s) == (120, 6, 8, 0, 6_000, 0, False, False, True, 0)
+    got = {s: rbud.apply(s, 4, 48, 36, 1200) for s in ("survey", "compare", "dig", "primary")}
+    assert [(g["rounds"], g["calls"], g["sources"], g["verify_s"]) for g in got.values()] == [(4, 48, 36, 1200), (2, 29, 29, 720), (2, 29, 29, 720), (3, 38, 29, 1440)]
+
+
+def test_protected_material_keeps_the_standard_flow():
+    out, *_ = research(Llm(), compare_allowed=False)
+    assert out["research"]["sources_selected"] <= 36 and "scope" not in out["research"]["verification"]["stats"]
+
+
+def test_a_shorter_verify_setting_wins():
+    assert rbud.apply("broad", 4, 48, 36, 1200)["verify_s"] == 90 and rbud.apply("broad", 4, 48, 36, 60)["verify_s"] == 60
+
+
+# ---- 6. 画面へ渡すもの ----
+
+def test_next_questions_are_given_to_the_view_only_for_the_overview():
+    from app.workflows import research_view
+
+    out, *_ = research(Llm())
+    shape = research_view.build("q", out, out["sources"])
+    assert shape["style"] == "broad" and shape["next"] == ["ヒートポンプ給湯機の除霜の仕組みと効率への影響", "CO2 冷媒とプロパン冷媒の違い"]
+    assert research_view.build("q", {"report": out["report"], "research": {"budget": {"style": "survey"}}}, [])["next"] == []
+
+
+def test_the_choice_tells_time_and_what_gets_shallow_in_both_languages():
+    note, english = rbud.NOTE["broad"]
+    assert re.search(r"\d+ 分", note) and "浅く" in note and "数値" in note
+    assert re.search(r"\d+ min", english) and "numbers" in english
+    assert note in rbud.render_ts() and english in rbud.render_ts()

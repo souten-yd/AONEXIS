@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -147,7 +148,7 @@ def _guess_shape(query: str) -> str:
 
 
 async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False, intent_hint: str = "",
-                     problems: list[str] | None = None) -> DeepPlan:
+                     problems: list[str] | None = None, guide: str = "") -> DeepPlan:
     """調査の計画。作れなければ固定の計画を返し、理由を problems に残す（呼び出し側が進捗と記録に出す）。"""
     prompt = (
         "複雑な依頼を深く調査する計画を作ってください。単なる言い換えではなく、事実、仕組み、比較、"
@@ -158,6 +159,7 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
         "shapeは、複数の対象（製品・企業・手法）を同じ項目で並べて比べる依頼ならcompare、それ以外はsurveyです。指定JSONだけを返してください。"
     )
     user = query
+    prompt += guide
     if search_mode:
         prompt += (
             "search_queriesは広く始めて絞る順に並べ（先頭は概観・全体像、後ろほど具体的な数値・一次資料・反証）、"
@@ -380,10 +382,10 @@ SHARE_PART = 0.6                       # 枠のうち、全件にまず渡す分
 _CORPUS_SEP = "\n\n---\n\n"
 
 
-def _share_chars(lengths: list[int], heads: list[int], max_chars: int) -> list[int]:
+def _share_chars(lengths: list[int], heads: list[int], max_chars: int, full_chars: int = FULL_CHARS) -> list[int]:
     """資料ごとに渡す字数。まず全件に少しずつ渡し、残りの枠を先の資料から全文になるまで使う（全件を一律に短くすると深さが無くなる）。
     全件に下限も渡せない小さい枠では、後ろの資料を外す。返り値の長さが渡す件数。"""
-    need = [min(n, FULL_CHARS) for n in lengths]
+    need = [min(n, full_chars) for n in lengths]
     for count in range(len(need), 0, -1):
         room = max_chars - sum(heads[:count]) - len(_CORPUS_SEP) * (count - 1)
         floor = int(min(SHARE_CHARS[1], max(SHARE_CHARS[0], SHARE_PART * room / count)))
@@ -399,23 +401,24 @@ def _share_chars(lengths: list[int], heads: list[int], max_chars: int) -> list[i
     return []
 
 
-async def _build_corpus(sources: list[dict], focus: str, *, max_chars: int = 90_000) -> tuple[str, dict]:
-    """(LLM に渡す根拠, 届いた件数の記録)。短くする資料は、先頭からでなく問いと検索語に関連する塊を残す。"""
+async def _build_corpus(sources: list[dict], focus: str, *, max_chars: int = 90_000, full_chars: int = FULL_CHARS,
+                        numbers: list[int] | None = None) -> tuple[str, dict]:
+    """(LLM に渡す根拠, 届いた件数の記録)。numbers は資料の番号（省くと 1 から）。短くする資料は、先頭からでなく問いと検索語に関連する塊を残す。"""
     from app.workflows.research_context import pick_passages
 
     heads = [
         f"[{index}] ({source.get('source','')}; {source.get('kind','')}{_quality_label(source)}) {source.get('title','')}\n"
         f"URL: {source.get('url','')}\n取得クエリ: {source.get('query','')}\n"
-        for index, source in enumerate(sources, 1)
+        for index, source in zip(numbers or range(1, len(sources) + 1), sources)
     ]
     texts = [str(source.get("snippet") or "")[:2 * FULL_CHARS] for source in sources]
-    shares = _share_chars([len(t) for t in texts], [len(h) for h in heads], max_chars)
+    shares = _share_chars([len(t) for t in texts], [len(h) for h in heads], max_chars, full_chars)
     parts = [
         await pick_passages(f"{source.get('query', '')} {focus}", text, share, k=max(2, share // 200))
         for source, text, share in zip(sources, texts, shares)
     ]
     stats = {
-        "selected": len(sources), "reached": len(shares), "full": sum(share >= min(len(t), FULL_CHARS) for t, share in zip(texts, shares)),
+        "selected": len(sources), "reached": len(shares), "full": sum(share >= min(len(t), full_chars) for t, share in zip(texts, shares)),
         "min_chars": min(shares, default=0), "chars": sum(map(len, parts)), "limit": max_chars,
     }
     return _CORPUS_SEP.join(h + p for h, p in zip(heads, parts)), stats
@@ -820,7 +823,7 @@ def _citation_view(outcome: dict) -> dict:
 
 
 async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, source_by_key: dict[str, dict], state: dict,
-                         links: Any, embed: Any, emit: Callable[..., None], round_number: int) -> None:
+                         links: Any, embed: Any, emit: Callable[..., None], round_number: int, pool: int) -> None:
     """段 2b: 学術の問いか DOI つきの資料があるときだけ、引用をたどって関連する資料を加える（失敗しても調査は続ける）。"""
     from app.workflows import research_relevance as rr
     from app.workflows import research_snowball as rsn
@@ -840,7 +843,7 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
         state["skipped_reason"] = f"error:{type(exc).__name__}"
         return
     for item in items:
-        if len(source_by_key) >= 120:
+        if len(source_by_key) >= pool:
             break
         source = _normalize_source(item, "academic", query)
         source["source"] = "academic:OpenAlex 引用"
@@ -927,6 +930,12 @@ async def run_deep_research(
 
     c_search, c_extract, c_verify, c_write = (_counted(r, (roles or {}).get(r) or raw_complete) for r in ("search", "extract", "verify", "write"))
 
+    from app.workflows import research_broad as rbroad
+    from app.workflows import research_budget as rbud
+
+    flow = rbud.flow(style if compare_allowed else "survey")     # 進め方の数。守る資料・秘密の会話では標準のまま
+    clock = rbroad.Clock(started, flow.limit_s)
+    c_search, c_extract = clock.wrap(c_search, rbroad.COLLECT_PART), clock.wrap(c_extract, rbroad.COLLECT_PART)
     ledger = None
 
     def emit(phase: str, label: str, round_number: int = 0, **details: Any) -> None:
@@ -949,6 +958,7 @@ async def run_deep_research(
         max_rounds, max_search_calls, max_sources, fetch_limit = scale.rounds, scale.search_calls, scale.max_sources, scale.fetch_per_round
         read_depth = scale.read_depth
         emit("scale", f"問いの種類「{scale.kind}」で規模を決定: {scale.rounds}周・検索{scale.search_calls}回・本文{scale.fetch_per_round}件/周・出典{scale.max_sources}件", details=scale.as_dict())
+    fetch_limit = flow.fetch or fetch_limit
     from app.workflows import research_relevance as rr
 
     from app.workflows.research_verify import BudgetLedger
@@ -990,7 +1000,7 @@ async def run_deep_research(
     if plan_override:
         plan = DeepPlan.model_validate(plan_override)
     else:
-        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint, plan_problems)
+        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint, plan_problems, guide=rbroad.PLAN_GUIDE if flow.overview else "")
         if intent_rec and intent_rec.get("ok"):
             plan.intent = rb.plan_record(intent_rec)
             if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan_problems:
@@ -1026,8 +1036,6 @@ async def run_deep_research(
         if _off.in_confidential_scope() or _off.external_research_blocked():
             snow["skipped_reason"], snowball_mode = "protected", False
     # 調べ方ごとの予算の配り直し（設計 §4）: 比べる・掘る・一次資料を掘るは、ふつうの周回を減らして段の分を空ける（上乗せしない）
-    from app.workflows import research_budget as rbud
-
     final_style, style_reason = rbud.decide(style, plan.shape, str(plan.intent.get("shape") or ""), compare_auto, dig_auto)
     before_budget = {"rounds": max_rounds, "calls": max_search_calls, "sources": max_sources, "verify_s": verify_time_budget_s}
     if verify_time_budget_s is None and final_style != "survey":
@@ -1039,7 +1047,7 @@ async def run_deep_research(
     if budget_new["changed"]:
         taken_preview = ledger.total_used
         max_rounds, max_search_calls, max_sources, verify_time_budget_s = budget_new["rounds"], budget_new["calls"], budget_new["sources"], budget_new["verify_s"]
-        ledger = BudgetLedger(max_search_calls, verify=verify)
+        ledger = BudgetLedger(max_search_calls, verify=verify and flow.followup)
         for _ in range(taken_preview):
             ledger.take("overview")
         oa_fetch_per_round += rbud.TABLE[final_style].oa_extra
@@ -1068,7 +1076,7 @@ async def run_deep_research(
     notes: list[dict] = []
     noted_keys: set[str] = set()
     notes_stats = {"calls": 0, "raw": 0, "kept": 0}
-    use_notes = context_mode and not chunks_only_mode
+    use_notes = context_mode and not chunks_only_mode and not flow.overview      # 観点ごとの一覧は資料から直に書く
     objective_stop = context_mode or scale_mode      # 止め条件: 自己採点（coverage・sufficient）でなく、新しい成果が 2 周なし
     stale_rounds = 0
     stop_reason = "max_rounds"
@@ -1101,7 +1109,7 @@ async def run_deep_research(
             if normalized and normalized not in seen_queries:
                 seen_queries.add(normalized)
                 queries.append(candidate[:500])
-            if len(queries) >= 6:
+            if len(queries) >= flow.queries:
                 break
         if search_mode and queries:
             queries, dropped = await rr.dedupe_queries(queries, query_history, embed)   # 段 2: 意味が同じ検索語は 1 つに
@@ -1118,7 +1126,7 @@ async def run_deep_research(
             for search_query in queries:
                 if not ledger.take(stage):
                     break
-                tasks.append(safe_search(web_search, search_query, 8, "web"))
+                tasks.append(safe_search(web_search, search_query, flow.results, "web"))
                 search_calls += 1
         if "academic" in plan.source_types:
             for search_query in queries[:3]:
@@ -1138,7 +1146,7 @@ async def run_deep_research(
                     tasks.append(safe_search(search_specialized, search_query, 5, source_type))
                     search_calls += 1
         emit("search", f"{len(tasks)}件の検索を並列実行", round_number, search_calls=search_calls)
-        batches = await asyncio.gather(*tasks)
+        batches = [b for b in await clock.gather(tasks, rbroad.COLLECT_PART) if isinstance(b, list)]
         if search_notes:   # 検索元の失敗（dblp のロボット確認・arXiv の混雑など）を数えて診断へ（同じ内容は 1 つ・回数つき）
             for note, count in Counter(search_notes).items():
                 label = f"{note}（{count} 回）" if count > 1 else note
@@ -1149,12 +1157,12 @@ async def run_deep_research(
         known = set(source_by_key)
         for source in (item for batch in batches for item in batch):
             key = _source_key(source)
-            if key and key not in source_by_key and len(source_by_key) < 120:
+            if key and key not in source_by_key and len(source_by_key) < flow.pool:
                 source_by_key[key] = source
                 new_count += 1
 
         if snowball_mode and snow is not None and not snow["saturated"]:
-            await _snowball_step(query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number)
+            await _snowball_step(query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number, flow.pool)
 
         # GitHub repositoryはmetadata/tree/主要コード/静的symbol索引まで展開する。
         from app.workflows.github_research import extract_repositories, inspect_repository
@@ -1169,9 +1177,14 @@ async def run_deep_research(
         ][:repository_slots]
         if repos:
             emit("github", f"GitHubリポジトリ {len(repos)}件の構造を解析", round_number)
-        repo_results = await asyncio.gather(*(inspect_repository(owner, repo, query) for owner, repo in repos))
+        repo_results = await clock.gather([inspect_repository(owner, repo, query) for owner, repo in repos], rbroad.COLLECT_PART)
         for repo, result in zip(repos, repo_results):
             inspected_repositories.add(repo)
+            if isinstance(result, BaseException):
+                if not clock.hit:
+                    raise result
+                coverage_limits.append(f"GitHub「{repo[0]}/{repo[1]}」: 時間の上限")
+                continue
             coverage_limits.extend(str(error) for error in result.get("errors", []))
             for item in result.get("sources", []):
                 source = _normalize_source(item, str(item.get("source") or "GitHub"), query)
@@ -1192,13 +1205,13 @@ async def run_deep_research(
             # 段 2: 読む資料は「質 × 問いとの関連」の上位（取得した順の先頭ではない）
             relevance_method = await rr.rank(query, fetch_pool, embed)
             fetch_pool.sort(key=lambda x: -rr.rank_key(x))
+            if flow.overview:      # 観点の偏りを防ぐ。順番の中では関連の高い順
+                turns = _query_turns(fetch_pool)
+                fetch_pool.sort(key=lambda s: turns[id(s)])
         fetch_candidates = fetch_pool[:fetch_limit]
         if fetch_candidates:
             emit("fetch", f"{len(fetch_candidates)}ページの本文を取得", round_number)
-        texts = await asyncio.gather(
-            *(page_fetch(str(source["url"]), rc.FETCH_CHARS if context_mode else 6000) for source in fetch_candidates),
-            return_exceptions=True,
-        )
+        texts = await clock.gather([page_fetch(str(source["url"]), rc.FETCH_CHARS if context_mode else 6000) for source in fetch_candidates], rbroad.COLLECT_PART)
         for source, text in zip(fetch_candidates, texts):
             fetched_urls.add(str(source["url"]))
             if isinstance(text, BaseException):
@@ -1213,6 +1226,8 @@ async def run_deep_research(
             # 学術: 論文の本文（open access）を取る。書誌が持つ URL を先に、無ければ DOI から Unpaywall
             papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:max(0, oa_fetch_per_round)]
             for paper in papers:
+                if clock.over(rbroad.COLLECT_PART):
+                    break
                 oa_done.add(paper["url"])
                 try:
                     candidates = await _oa_candidate_urls(paper, resolve_oa)
@@ -1271,6 +1286,14 @@ async def run_deep_research(
             "coverage", (f"未解決 {len(assessment.gaps)}件" if objective_stop else f"{_coverage_label(assessment)} · 未解決 {len(assessment.gaps)}件"),
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
         )
+        if round_number < max_rounds and clock.over(rbroad.COLLECT_PART):
+            stop_reason = "time_limit"
+            break
+        found = sum(len(batch) for batch in batches)
+        if new_count < flow.fresh_min * found:
+            stop_reason = "no_new_sources"
+            coverage_limits.append(f"新しい資料が増えなくなったため探索を終了（{found} 件中 新しいもの {new_count} 件）")
+            break
         if not objective_stop and round_number >= 2 and len(current_sources) >= 12 and assessment.sufficient:
             stop_reason = "sufficient"
             break
@@ -1293,14 +1316,13 @@ async def run_deep_research(
 
         quality_counts = apply_quality(list(source_by_key.values()))
         relevance_method = await rr.rank(query, list(source_by_key.values()), embed)   # 全資料を 1 回で（正規化を揃える）
-    selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources, by_relevance=search_mode)
+    selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources, by_relevance=search_mode and not flow.overview)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
-    report, metrics = await _synthesize(
-        query, plan, selected, assessment, coverage_limits, c_write,
-        max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
-        llm_parallel=llm_parallel, weak_note=not verify,
-        context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
-        citation_mode=citation_mode, chunks_only=chunks_only_mode,
+    writer = functools.partial(rbroad.write, clock=clock, full_chars=flow.full_chars) if flow.overview else functools.partial(
+        _synthesize, max_report_tokens=max_report_tokens, weak_note=not verify, context_mode=context_mode, fulltext=fulltext, notes=notes,
+        search_mode=search_mode, writing_mode=writing_mode, citation_mode=citation_mode, chunks_only=chunks_only_mode)
+    report, metrics = await writer(
+        query, plan, selected, assessment, coverage_limits, c_write, max_context_chars=max_evidence_chars, llm_parallel=llm_parallel,
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
         section_missing=lambda done, total, items: emit(
             "synthesize_missing", "書けなかった章: " + ("、".join(m["title"] for m in items) or "なし（全体の書き直しで補った）"), rounds,
@@ -1345,10 +1367,11 @@ async def run_deep_research(
             verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
         try:
             outcome = await verify_report(
-                report, selected, complete=c_verify, ledger=ledger, search=followup_search, fetch=followup_fetch,
+                report, selected, complete=c_verify, ledger=ledger, search=followup_search if flow.followup else None, fetch=followup_fetch,
+                key_only=flow.verify_key_only,
                 parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
-                time_budget_s=verify_time_budget_s, citation_stage=citation_mode, missing_sections=missing_sections,
+                time_budget_s=clock.within(verify_time_budget_s), citation_stage=citation_mode, missing_sections=missing_sections,
             )
             report, selected = outcome["report"], outcome["sources"]
             search_calls = ledger.total_used
@@ -1453,6 +1476,8 @@ async def run_deep_research(
             report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
             dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
+    if clock.hit:
+        report = (f"> 時間の上限（{flow.limit_s / 60:g} 分）に達したため、そこまでに集めた資料と、書けた所・照合できた所までの報告です。\n\n") + report
     if metrics.get("cut_sections"):
         report = (f"> 途中で終わった章: {'、'.join(m['title'] for m in metrics['cut_sections'])}。続きを書かせる呼び出しが失敗したため、書けた所までです。\n\n") + report
     if missing_sections:      # 欠けた章は冒頭で知らせる（検証を切っていても出す）
