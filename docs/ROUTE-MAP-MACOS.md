@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 225 本（地図の 216 本と、Mac だけの 9 本）
-- 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 9
-- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 2・通らない 0
+- 線: 226 本（地図の 216 本と、Mac だけの 10 本）
+- 分類: 同じ 174・置き換え 26・作業中 1・Mac には無い 15・Mac だけ 10
+- 証拠（Mac に無い 15 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 3・通らない 0
 
 ## 守りが弱い線
 
@@ -77,6 +77,7 @@ flowchart LR
   launchd["launchd（Mac の常駐の管理）"]
   mac_host["この Mac（電源・ログ・計測）"]
   splash["Splash（Mac の LLM サーバー）"]
+  mlx["MLX（mlx-vlm のサーバー）"]
   frontend -->|"ui-api-core"| backend
   frontend -->|"ui-api-monitor"| backend
   gateway -->|"llm-local-llama"| llama
@@ -112,6 +113,7 @@ flowchart LR
   backend -->|"mac-launchd-units"| launchd
   backend -->|"mac-splash-control"| launchd
   gateway -->|"mac-splash-inference"| splash
+  gateway -->|"mac-mlx-inference"| mlx
 ```
 
 ## 同じ（174 本）
@@ -350,7 +352,7 @@ flowchart LR
 | `sbx-usb-devices` | 箱の OpenCode（sandbox） → ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | USB の機器を Linux の /sys から探し、podman の --device で渡す作り。Mac の箱には渡す口が無く、頼まれても断る | - | - | - | - |
 | `sbx-usb-muxd` | 箱の OpenCode（sandbox） → ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | Linux の usbmuxd のソケットを箱へ渡す線。Mac では iPhone の開発を Xcode が直接行う | - | - | - | - |
 
-## Mac だけ（9 本）
+## Mac だけ（10 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -360,6 +362,7 @@ flowchart LR
 | `mac-awake` | launchd（Mac の常駐の管理） → この Mac（電源・ログ・計測） | caffeinate でスリープを防ぐ（電源につないでいる間）<br>`deploy/macos/install.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-log-rotate` | launchd（Mac の常駐の管理） → この Mac（電源・ログ・計測） | 1 時間ごとにログを圧縮し、古い世代を消す<br>`deploy/macos/rotate-logs.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-host-state` | この Mac（電源・ログ・計測） → backend（FastAPI） | メモリ・CPU・GPU の値（psutil・ioreg。読むだけ）<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
-| `mac-launchd-units` | backend（FastAPI） → launchd（Mac の常駐の管理） | アプリと llama.cpp の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た | 2026-12-23 |
+| `mac-launchd-units` | backend（FastAPI） → launchd（Mac の常駐の管理） | アプリ・llama.cpp・MLX の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た | 2026-12-23 |
 | `mac-splash-control` | backend（FastAPI） → launchd（Mac の常駐の管理） | Splash の起動・停止・自動起動（com.controldeck.llm だけ）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/platforms/macos.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
 | `mac-splash-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → Splash（Mac の LLM サーバー） | ゲートウェイから 127.0.0.1 の Splash への要求（推論ノードの登録として扱う）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/models_mgmt/node_router.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
+| `mac-mlx-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → MLX（mlx-vlm のサーバー） | ゲートウェイから 127.0.0.1 の MLX のサーバーへの要求（登録ごとの常駐。サーバーだけが知る鍵を付ける。外の画像の URL は断る）<br>`backend/app/models_mgmt/mlx.py`<br>`backend/app/models_mgmt/mlx_serve.py` | Linux と同じ | コードを読んだだけ | - | - |

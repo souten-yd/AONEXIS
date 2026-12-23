@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-23 [共通][Linux][Mac] Mac 用の MLX ランタイムと、OS ごとに中身の変わる LLM の目録（feat/mlx-runtime-mac）
+
+利用者「MACで使えるLLMも探して…ランタイムとし、Linuxの方は使える状態として、MACでは変えること」。**本物の MLX とモデルはまだ取得も実行もしていない**（許可を待っている）。
+- **MLX**（`models_mgmt/mlx.py`）: mlx-vlm 0.8.6 を専用の venv に入れる（版と SHA-256 を固定した wheel だけ）。登録・起動・停止・自動起動・使わないときの解放・ログ・振り分けは、Radiance と同じ部品を使う。127.0.0.1 だけで待ち、AONEXIS だけが知る鍵を求める。外の画像の URL は断る。
+- **目録**: どの OS でどのランタイムを、どの順で出すかは `runtime_catalog.HOST_RUNTIMES`、使えない理由は `host_support` の 1 か所ずつ。Mac は Splash・Strata・MLX・llama.cpp と、理由つきの Maya。Radiance 系は出さない。MLX は 13 モデル（32GB に載るのは 12）で、版（commit）を固定し、載らない物は取得を断る。選んだ理由と表は `docs/research-mac-llm-runtimes.md`。
+- **メモリー**: 大きなモデルを起動するときは Splash を止め、Splash を頼まれたら戻す（`splash.release`・`ensure_ready`。Strata の Mac 対応と同じ関数）。MLX を使っている間の内部の仕事は、載せ替えずに MLX が答える。既定のランタイムは変えない。
+- **共通の直し**: モデルを登録するときの検査が macOS でも動く（前は `/proc` が無く Linux だけだった）。
+- **Linux は変わらない**: 変更の前後で、目録・設定の形・導入できない理由を書き出して比べ、同じだった。`test_linux_catalog_is_the_same_as_before` が並びと欄を固定する。
+- 検証: 偽のサーバーで、本物の launchd での起動・準備完了・停止・削除まで確認。画面は 320px・1280px、明暗、エキスパートの入切（`e2e/mlx-mac-catalog.spec.ts`）。Linux だけのランタイムの画面の試験は、使えない OS では飛ばす（`e2e/support/runtimes.ts`）。Linux の並びに差し替えたサーバーでも同じ試験を流し、変更前と違う失敗は無い。
+- 未確認: 本物の MLX での導入・会話・速さ・メモリー。手元のフォルダからの登録は、Mac の置き場を選べるようにする Strata の作業（`/models/register/roots`）が入ってから。
+
 ## 2026-12-23 [共通] 入口と伝達ルートの整理・安全の点検・README の全面改訂（feat/routes-safety-readme）
 
 利用者「ルートの適正化と、安全確認を徹底し、readmeを全改訂して。ワクワクさせて」。
