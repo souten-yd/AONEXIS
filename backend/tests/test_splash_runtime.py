@@ -113,7 +113,7 @@ def test_models_list_load_unload_and_autostart(engine, host, admin_client):
         asyncio.run(provider_adapters.unload_model("splash", ALIAS))
     assert host.state["running"] and splash.model()["registered"] and not splash.model()["controllable"]
     host.state["operable"] = True
-    host.error = "起動しませんでした"
+    host.error, host.state["running"] = "起動しませんでした", False      # 動いている物のロードは何もしない
     with pytest.raises(provider_adapters.ProviderError, match="起動しませんでした"):
         asyncio.run(provider_adapters.load_model("splash", ALIAS))
     with pytest.raises(provider_adapters.ProviderError, match="登録されていません"):

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 534 ファイル、6308 テスト（目的の未記入 7 ファイル）
+- backend: 534 ファイル、6317 テスト（目的の未記入 7 ファイル）
 - E2E: 235 spec、614 テスト
 
 ## backend（backend/tests）
@@ -4875,10 +4875,18 @@
 - `test_a_request_wakes_splash_with_or_without_a_usage_placement` — 目的: 用途の割り当てがこの Mac を指すときも、止まっている Splash を起動する。ほかの機械を指すなら起こさない。
 - `test_auto_still_means_splash_while_it_is_stopped` — 目的: 既定が Splash なら、載せ替えで止まっている間の「自動」も Splash のモデルになり、要求で起動する。
 - `test_loading_splash_from_the_screen_frees_the_others_first` — 目的: 画面からの Splash のロードでも、Strata と llama.cpp を先に降ろす。
-- `test_alternating_requests_do_not_swap_back_at_once` — 目的: 載せ替えた直後は、要求では載せ替えない（最短の在席時間）。画面の操作は待たない。
+- `test_only_repeated_alternation_is_slowed_down` — 目的: 手で 1 往復替える人は待たせない。短い間に 3 回目が来たら、載ったばかりのモデルをしばらく残す。画面の操作は待たない。
 - `test_split_files_and_released_weights_are_counted` — 目的: llama.cpp と並べてよいかを、分割した GGUF の合計と、アイドルで重みを降ろした Splash が載せ直す量で決める。
 - `test_a_llama_model_joins_the_same_queue` — 目的: llama.cpp のモデルの起動も同じ口を通り、空きに収まらないときだけ Splash を降ろす。起動しなければ戻す。
 - `test_nothing_waits_or_stops_on_a_machine_with_its_own_gpu_memory` — 目的: Linux の PC の動きを変えない。順番を取らず、待たず、Splash の処理もしない。
+- `test_a_second_request_for_the_same_model_joins_the_first` — 目的: 載せている途中に同じモデルへ来た 2 つ目（要求・画面のロード）は、載ったらそのまま使う。
+- `test_a_screen_load_that_works_does_not_bring_splash_back` — 目的: 画面のロードが成功したら、止めた Splash を戻そうとしない（llama.cpp のモデルでは、戻すと両方載る）。
+- `test_requests_are_refused_at_once_while_a_model_is_being_fetched` — 目的: 初めてのロード（10GB 以上の取得から始まる）の間の要求は、理由を付けてすぐ断る。2 回目からのロードは待つ。
+- `test_splash_comes_back_when_the_client_goes_away_while_it_is_stopping` — 目的: Splash を止めている最中に要求が去っても、止め終わってから戻す。
+- `test_the_gateway_brings_splash_back_when_the_model_was_never_started` — 目的: 載せ替えのあと、借り受けを断られた・借り受けた直後に要求が去ったときも Splash を戻す。
+- `test_splash_does_not_come_back_onto_another_loaded_model` — 目的: 戻す番が来たとき、ほかの大きなモデルが載っていれば Splash を戻さない。
+- `test_container_runtimes_take_the_same_turn` — 目的: container_runtime.ensure_ready を通るランタイム（MLX など）も順番に並び、断られた理由を残し、失敗したら Splash を戻す。
+- `test_a_direct_llama_call_reports_why_it_was_refused` — 目的: 内部の直結（runtime_provider）でも、順番を断られた理由が呼び手に届く。
 
 ### backend/tests/test_model_wait_phase.py
 
@@ -8158,6 +8166,7 @@
 - `test_muse_is_started_with_only_the_arguments_it_takes`
 - `test_settings_screen_offers_each_family_its_own_choices`
 - `test_the_memory_guide_uses_the_catalog_when_it_cannot_calculate` — 目的: 内訳を計算できない系列（Muse など）でも、必要なメモリの目安を出す。根拠: 登録の画面で全部「不明」だった。
+- `test_the_picture_note_agrees_with_the_memory_guide_on_a_separate_gpu` — 目的: GPU が別の PC では、目安に画像の部品が入っていない（使わなくても減らない）ので、減るとは書かない。
 - `test_drafting_comes_back_after_it_was_switched_off` — 目的: 下書きを「使わない」から「自動」へ戻したら、次の起動で切を消す。1 度起動できたら、以後は任せる。
 - `test_a_muse_repository_is_recognised_as_registerable`
 - `test_the_detached_server_lives_on_and_ends_with_the_service`
@@ -10779,7 +10788,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 769・試験 6922・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 436）
+- 試験ファイル 769・試験 6931・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 436）
 - 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

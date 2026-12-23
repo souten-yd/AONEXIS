@@ -290,11 +290,13 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
 
 
 async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop) -> bool:
-    from app.models_mgmt import large_model_lifecycle, vram_gate
+    from app.models_mgmt import large_model_lifecycle, model_turn, vram_gate
 
     if not await asyncio.to_thread(running, alias):
         try:
             await large_model_lifecycle.release_for(runtime)
+        except model_turn.TurnRefused:
+            raise                       # 理由は ensure_ready が残す
         except RuntimeError:
             return False
         room = await vram_gate.wait_for_room(runtime, alias, cfg)
