@@ -132,7 +132,7 @@ def test_budget_table_redistributes_not_adds():
     for style in ("compare", "dig"):
         a = rb.apply(style, 4, 48, 36, 1200.0)
         assert a["changed"] and a["rounds"] < 4 and a["calls"] < 48 and a["verify_s"] < 1200.0
-    assert rb.apply("broad", 4, 48, 36, 1200.0)["rounds"] >= 5
+    assert rb.apply("broad", 4, 48, 36, 1200.0)["rounds"] == 2      # 広く浅くは、周を重ねず 1 周を広くする（docs/design-research-shape.md §8）
 
 
 def _deep(style="", allowed=True, intent_shape=""):

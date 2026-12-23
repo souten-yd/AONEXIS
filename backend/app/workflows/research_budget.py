@@ -50,6 +50,7 @@ class Budget:
     sources: float         # 出典の数の倍率
     depth: int             # 掘る段の深さ（0 は掘らない。dig では設定 dr_dig_depth が優先）
     oa_extra: int = 0      # 論文の本文（OA）を取る件数の上乗せ
+    until: str = "covered"  # 集めるのをいつやめるか: covered=サブ質問に根拠がそろったら・primary=一次資料でそろったら・exhausted=新しい資料が出なくなったら
     concept_cap: int = 0   # 概念の数の上限を絞る（0 は設定のまま）
     breadth: str = ""      # 設計の表（画面・報告用）
     deep: str = ""
@@ -58,13 +59,13 @@ class Budget:
 
 
 TABLE: dict[str, Budget] = {
-    "broad": Budget(1.0, 1.0, 1.0, 1.0, 0, breadth="飽和まで（候補 240・資料 55）", deep="0 段（1 件の読み込みは浅い）", sure="二次資料も可・照合は数値と比較と結論だけ",
+    "broad": Budget(1.0, 1.0, 1.0, 1.0, 0, until="exhausted", breadth="飽和まで（候補 240・資料 55）", deep="0 段（1 件の読み込みは浅い）", sure="二次資料も可・照合は数値と比較と結論だけ",
                     flow=Flow(rounds=2, calls=28, sources=55, verify_s=90, pool=240, queries=8, results=10, fetch=32, full_chars=1_500, fresh_min=0.2,
                               overview=True, verify_key_only=True, followup=False, limit_s=600)),
     "survey": Budget(1.0, 1.0, 1.0, 1.0, 0, breadth="中", deep="0 段（鍵の概念の掘りは勧めるだけ）", sure="原典を優先"),
     "compare": Budget(0.5, 0.6, 0.6, 0.8, 0, breadth="飽和まで＋枠をそろえる", deep="0 段", sure="原典を優先（仕様・法令）"),
     "dig": Budget(0.5, 0.6, 0.6, 0.8, 1, breadth="小", deep="1〜2 段", sure="原典・教科書"),
-    "primary": Budget(0.75, 0.8, 1.2, 0.8, 1, oa_extra=3, concept_cap=2, breadth="小", deep="1 段", sure="原典の本文に届くまで"),
+    "primary": Budget(0.75, 0.8, 1.2, 0.8, 1, oa_extra=3, until="primary", concept_cap=2, breadth="小", deep="1 段", sure="原典の本文に届くまで"),
 }
 
 

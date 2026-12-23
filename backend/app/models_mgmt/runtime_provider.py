@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -419,6 +420,15 @@ def _blames_thinking_arguments(response: httpx.Response) -> bool:
     return any(word in response.text for word in ("chat_template_kwargs", "enable_thinking", "max_tokens", "max_completion_tokens"))
 
 
+_OVERFLOW = re.compile(r"context_length_exceeded|exceed_context_size|(?:maximum|available|model'?s?) context|context (?:length|size|window)[^.]{0,40}exceed"
+                       r"|exceeds?[^.]{0,40}context|n_ctx|(?:prompt|input|request) (?:is )?too long|too many (?:input )?tokens", re.I)
+
+
+def _context_overflow(response: httpx.Response) -> bool:
+    """文脈の長さを超えた拒否か。形や引数を変えて送り直しても通らない。"""
+    return bool(_OVERFLOW.search(response.text))
+
+
 def _note_format_refused(request: RuntimeChatRequest, candidate: dict[str, Any] | None, response: httpx.Response) -> None:
     """schema を断られて緩い形で送り直すことを、黙って済ませず記録する（診断の「警告・エラー」に出る。同じ相手・形・理由は 1 回だけ）。"""
     if not candidate or candidate.get("type") != "json_schema":
@@ -530,7 +540,10 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             if response.status_code not in {400, 404, 415, 422, 501}:
                 break
             plain = _without_thinking_arguments(request, payload)
-            blamed = plain is not None and _blames_thinking_arguments(response)
+            overflow = _context_overflow(response)
+            if overflow and (plain is None or plain["max_tokens"] >= payload["max_tokens"]):
+                break      # 入力が長すぎる。足した思考の枠のせいでなければ、送り直しても同じ
+            blamed = plain is not None and (overflow or _blames_thinking_arguments(response))
             if not blamed:
                 _note_format_refused(request, candidate, response)
             if plain is not None and (blamed or candidate is candidates[-1]):
@@ -538,8 +551,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                 payload = plain
                 attempt = {**{k: v for k, v in payload.items() if k != "response_format"}, **({"response_format": candidate} if candidate else {})}
                 response = await self._post(request, attempt)
-                if response.status_code < 400:
-                    break
+                if response.status_code not in {400, 404, 415, 422, 501} or _context_overflow(response):
+                    break      # 通った、または混雑・障害・長さの超過（形を緩めて送り直しても同じ）
         if response is None:
             raise RuntimeProviderError("LLM応答がありません")
         if response.status_code >= 300:
@@ -588,6 +601,11 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             ) as response:
                 if response.status_code >= 300:
                     body = await response.aread()
+                    if "chat_template_kwargs" in payload and response.status_code in (400, 422) and b"chat_template_kwargs" in body:
+                        # LAN のランタイムが思考の引数を知らない。まだ何も流していないので、外して 1 回だけやり直す
+                        async for chunk in self._stream_lines(request, {k: v for k, v in payload.items() if k != "chat_template_kwargs"}, cancel_event):
+                            yield chunk
+                        return
                     if payload.get("tools") and response.status_code in (400, 404, 422, 501):
                         raise ToolsUnsupported(f"LLM HTTPエラー {response.status_code}")
                     raise _http_error(request, response.status_code, body)

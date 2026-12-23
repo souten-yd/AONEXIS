@@ -257,17 +257,26 @@ async def _evidence_summary(sources: list[dict], focus: str, limit_chars: int = 
 SUFFICIENT_SCORE = 80      # サブ質問の 8 割に根拠があり（一部は半分と数える）、根拠の無い問いが残っていなければ探索を終えてよい
 
 
-def _count_coverage(assessment: DeepAssessment, plan: DeepPlan, shown: list[dict]) -> DeepAssessment:
+def _number(value: Any) -> int:
+    """番号（3・"3"・"[3]"・"問3"）。読めなければ 0。"""
+    m = re.search(r"\d+", str(value))
+    return int(m.group(0)) if m else 0
+
+
+def _count_coverage(assessment: DeepAssessment, plan: DeepPlan, shown: list[dict], *, need_primary: bool = False) -> DeepAssessment:
     """充足率を、モデルの自己採点でなくサブ質問ごとの根拠の番号から数える（2026-12-23 実測: 採点を任せた 4 本・13 周がすべて 0% で、止める判断が一度も効かなかった）。
-    「足りている」は別のサイトの根拠が 2 件以上、「一部」は 1 件以上の実在する番号があるときだけ認める。"""
-    given = {a.get("question"): a for a in assessment.answers}
+    「足りている」は別の組織のサイトの根拠が 2 件以上、「一部」は 1 件以上の実在する番号があるときだけ認める。
+    need_primary（一次資料を掘る）では、一次資料が 1 件も付いていない問いを「足りている」にしない。"""
+    from app.workflows.research_source_quality import classify, registrable
+
+    given = {_number(a.get("question")): a for a in assessment.answers}
     answers = []
     for number in range(1, len(plan.sub_questions) + 1):
         item = given.get(number) or {}
-        refs = [r for r in dict.fromkeys(item.get("refs") or []) if isinstance(r, int) and 1 <= r <= len(shown)]
-        hosts = {urlsplit(str(shown[r - 1].get("url") or "")).hostname or f"no-url-{r}" for r in refs}
+        refs = [r for r in dict.fromkeys(map(_number, item.get("refs") or [])) if 1 <= r <= len(shown)]
+        hosts = {registrable((urlsplit(str(shown[r - 1].get("url") or "")).hostname or "").lower()) or f"no-url-{r}" for r in refs}
         status = str(item.get("status") or "none") if refs else "none"
-        if status == "covered" and len(hosts) < 2:
+        if status == "covered" and (len(hosts) < 2 or (need_primary and not any(classify(shown[r - 1]) == "primary" for r in refs))):
             status = "partial"
         answers.append({"question": number, "status": status, "refs": refs if status != "none" else []})
     points = sum({"covered": 1.0, "partial": 0.5}.get(a["status"], 0.0) for a in answers)
@@ -285,7 +294,7 @@ def _coverage_label(assessment: DeepAssessment) -> str:
 
 async def _assess(
     query: str, plan: DeepPlan, sources: list[dict], round_number: int, complete: Complete,
-    learned: str = "", search_mode: bool = False,
+    learned: str = "", search_mode: bool = False, need_primary: bool = False,
 ) -> DeepAssessment:
     assessment_sources = _select_evidence(sources, max_sources=32)
     summary, shown = await _evidence_summary(assessment_sources, " ".join(plan.sub_questions))
@@ -310,7 +319,7 @@ async def _assess(
             response_format={"type": "json_schema", "name": "deep_research_assessment",
                              "schema": ASSESSMENT_SCHEMA_V2 if search_mode else ASSESSMENT_SCHEMA, "strict": True},
         )
-        return _count_coverage(DeepAssessment.model_validate(_json_object(raw)), plan, assessment_sources[:shown])
+        return _count_coverage(DeepAssessment.model_validate(_json_object(raw)), plan, assessment_sources[:shown], need_primary=need_primary)
     except Exception as exc:  # noqa: BLE001  評価の失敗で調査は止めない
         logger.warning("Deep Research の充足の評価に失敗し、資料の数で続ける・止めるを決めます: %s", _failure_reason(exc))
         enough = len(sources) >= 18 and round_number >= 2
@@ -384,7 +393,7 @@ _CORPUS_SEP = "\n\n---\n\n"
 
 def _share_chars(lengths: list[int], heads: list[int], max_chars: int, full_chars: int = FULL_CHARS) -> list[int]:
     """資料ごとに渡す字数。まず全件に少しずつ渡し、残りの枠を先の資料から全文になるまで使う（全件を一律に短くすると深さが無くなる）。
-    全件に下限も渡せない小さい枠では、後ろの資料を外す。返り値の長さが渡す件数。"""
+    全件に下限も渡せない小さい枠では、後ろの資料を外す（最低 1 件は切って渡す）。返り値の長さが渡す件数。"""
     need = [min(n, full_chars) for n in lengths]
     for count in range(len(need), 0, -1):
         room = max_chars - sum(heads[:count]) - len(_CORPUS_SEP) * (count - 1)
@@ -398,7 +407,7 @@ def _share_chars(lengths: list[int], heads: list[int], max_chars: int, full_char
             given[i] += more
             left -= more
         return given
-    return []
+    return [min(need[0], max(100, max_chars - heads[0]))] if need else []      # 極端に小さい枠でも、根拠なしで書かせない
 
 
 async def _build_corpus(sources: list[dict], focus: str, *, max_chars: int = 90_000, full_chars: int = FULL_CHARS,
@@ -442,15 +451,43 @@ MISSING_MARK = "> この章は書けませんでした"
 
 
 def _has_body(chapter: str) -> bool:
-    """文字か数字のある地の文（表を含む）があるか。見出し・太字だけの行・区切り線・囲みの中・コメントは、本文に数えない。"""
+    """文字か数字のある地の文（表・囲みの中を含む）があるか。見出し・見出しがわりの太字の行・区切り線・空の囲み・コメントは、本文に数えない。"""
     return bool(_prose(chapter))
 
 
 def _prose(chapter: str) -> str:
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", chapter.replace(SECTION_COMPLETE, ""), flags=re.S)
-    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)", "", text)
     return "\n".join(line for line in text.splitlines()
-                     if re.search(r"[^\W_]", line) and not re.match(r"\s*(?:#{1,6}(?:\s|$)|(?:\*\*|__)[^*_]+(?:\*\*|__)[\s:：]*$)", line))
+                     if re.search(r"[^\W_]", line) and not re.match(r"\s*(?:#{1,6}(?:\s|$)|```|~~~)", line) and not _bold_heading(line))
+
+
+def _bold_heading(line: str) -> bool:
+    """見出しのかわりの太字だけの行か。出典の番号がある行・文として終わる行・長い行は本文。"""
+    m = re.match(r"\s*(\*\*|__)([^*_]+)\1[\s:：]*$", line)
+    return bool(m) and not re.search(r"\[\d+\]|[。．!?！？]\s*$", m.group(2)) and len(m.group(2)) < 30
+
+
+_FENCE = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+
+
+def _unwrap(text: str) -> str:
+    """章の全体を ```markdown … ``` で囲んだ返事から、外側の囲みだけを外す。囲みのままだと、見出しも出典の番号も「コード」として扱われる。
+    ふつうのコードの囲みは変えない。出力の上限で閉じていない囲みも外す。"""
+    lines = text.strip().splitlines()
+    first = [i for i, line in enumerate(lines[:4]) if line.strip()]
+    at = next((i for i in first[:2] if _FENCE.match(lines[i])), None) if first and (_FENCE.match(lines[first[0]]) or lines[first[0]].startswith("#")) else None
+    if at is None:
+        return text
+    mark, lang = _FENCE.match(lines[at]).groups()
+    rest = lines[at + 1:]
+    opening = next((line for line in rest if line.strip()), "")
+    if lang.lower() not in ("markdown", "md") and (lang or at or not opening.startswith("#")):
+        return text
+    fences = [i for i, line in enumerate(rest) if _FENCE.match(line) and line.strip().startswith(mark[:3])]
+    if len(fences) % 2 and not _FENCE.match(rest[fences[-1]]).group(2):      # 中の囲みは対になる。余りの最後が、外側を閉じる印
+        del rest[fences[-1]]
+    head = [] if opening.startswith("#") else lines[:at]
+    return "\n".join([*head, *rest]).strip()
 
 
 def _chapter_progress_complete(chapter: str, last_output: str) -> bool:
@@ -488,14 +525,17 @@ MIN_CHAPTER_CHARS = 80     # 出典の番号が無くても、書き直しが章
 
 
 def _find_chapter(report: str, title: str) -> tuple[int, int]:
-    """章の始まりと終わり（次の同じ深さ以上の見出しまで）。無ければ (0, 0)。"""
+    """章の始まりと終わり（次の同じ深さ以上の見出しまで。直後の「（続き）」の章を含む）。無ければ (0, 0)。
+    同じ題の見出しがいくつもあれば、章と同じ深さ（##）のものを先に採る（要約の中の小見出しを章と取り違えない）。"""
     heads = [(m.start(), len(m.group(1)), re.sub(r"^(?:第?\s*[\d０-９]+\s*章?(?:[.．]\d+)*[.．)）、:：]?\s*)|[*_:：\s]+", "", m.group(2).strip("*_ \t")))
              for m in re.finditer(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$", report)]
     name = re.sub(r"\s+", "", title)
-    for i, (start, level, text) in enumerate(heads):
-        if text == name:
-            return start, next((at for at, depth, _ in heads[i + 1:] if depth <= level), len(report))
-    return 0, 0
+    same = [i for i, (_, _, text) in enumerate(heads) if re.sub(r"[（(]続き[)）]$", "", text) == name]
+    if not same:
+        return 0, 0
+    first = min(same, key=lambda i: (heads[i][1] != 2, heads[i][1], i))
+    end = next((at for i, (at, depth, _) in enumerate(heads) if i > first and depth <= heads[first][1] and i not in same), len(report))
+    return heads[first][0], end
 
 
 def _merge_continuation(previous: str, continuation: str) -> str:
@@ -655,7 +695,7 @@ async def _synthesize(
                 last_output = continuation
                 merged = _merge_continuation(merged, continuation)
                 continuation_count += 1
-        return merged, complete_marker, requested, _chapter_progress_complete(merged, last_output)
+        return _unwrap(merged), complete_marker, requested, _chapter_progress_complete(merged, _unwrap(last_output))
 
     completed_sections = 0
     cut: dict[str, str] = {}     # 続きの呼び出しが失敗して、途中までになった章（題 → 理由）
@@ -759,6 +799,7 @@ async def _synthesize(
                     max_tokens=8192)
             else:
                 revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": revision}], max_tokens=8192)
+            revised = _unwrap(revised)
             revised_metrics = citation_metrics(revised, len(sources))
             if len(revised) >= int(len(report) * 0.85) and not revised_metrics["invalid_citations"] and (
                 revised_metrics["citation_coverage"], revised_metrics["cited_sources"]
@@ -789,6 +830,7 @@ async def _synthesize(
                     max_tokens=fix_tokens)
             else:
                 revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": fix}], max_tokens=fix_tokens)
+            revised = _unwrap(revised)
             revised_claims = check_claims(revised, sources)
             revised_metrics = citation_metrics(revised, len(sources))
             if (len(revised) >= int(len(report) * 0.8) and not revised_metrics["invalid_citations"]
@@ -923,7 +965,7 @@ async def run_deep_research(
             llm_stats["active"] += 1
             llm_stats["max_active"] = max(llm_stats["max_active"], llm_stats["active"])
             try:
-                return strip_thinking(await fn(*args, **kwargs))
+                return strip_thinking(await fn(*args, **kwargs), json_reply=bool(kwargs.get("response_format")))
             finally:
                 llm_stats["active"] -= 1
         return call
@@ -1051,6 +1093,7 @@ async def run_deep_research(
         for _ in range(taken_preview):
             ledger.take("overview")
         oa_fetch_per_round += rbud.TABLE[final_style].oa_extra
+    until = rbud.TABLE[final_style].until if compare_allowed else "covered"      # 集めるのをいつやめるか
     budget_record = rbud.record(final_style, style_reason, before_budget, budget_new)
     # 調べ方と勧めを、計画ができた時点で画面へ知らせる（勧めを調査の終わりまで待たせない）
     emit("style", f"調べ方: {budget_record['label']}", style={k: budget_record[k] for k in ("style", "label", "reason")})
@@ -1279,7 +1322,7 @@ async def run_deep_research(
         current_sources = list(source_by_key.values())
         emit("assess", f"{len(current_sources)}件の根拠coverageを評価", round_number, new_sources=new_count)
         learned = "\n".join("- " + n["text"] for n in notes[-12:]) if search_mode else ""
-        assessment = await _assess(query, plan, current_sources, round_number, c_search, learned, search_mode)
+        assessment = await _assess(query, plan, current_sources, round_number, c_search, learned, search_mode, need_primary=until == "primary")
         for q_text, purpose in zip(assessment.next_queries, assessment.next_purposes):
             purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
         emit(
@@ -1289,15 +1332,18 @@ async def run_deep_research(
         if round_number < max_rounds and clock.over(rbroad.COLLECT_PART):
             stop_reason = "time_limit"
             break
-        found = sum(len(batch) for batch in batches)
-        if new_count < flow.fresh_min * found:
-            stop_reason = "no_new_sources"
-            coverage_limits.append(f"新しい資料が増えなくなったため探索を終了（{found} 件中 新しいもの {new_count} 件）")
-            break
-        if not objective_stop and round_number >= 2 and len(current_sources) >= 12 and assessment.sufficient:
+        if until == "exhausted":      # 広く見渡す調べ方は、足りているかでなく、新しい資料が出なくなったかで止める
+            found = sum(len(batch) for batch in batches)
+            if new_count <= flow.fresh_min * found:
+                stop_reason = "no_new_sources"
+                coverage_limits.append(f"新しい資料が増えなくなったため探索を終了（ラウンド {round_number}。{found} 件中 新しいもの {new_count} 件）")
+                break
+        elif not objective_stop and round_number >= 2 and len(current_sources) >= 12 and assessment.sufficient:
             stop_reason = "sufficient"
             break
         pending = assessment.next_queries
+        if until == "exhausted" and not pending:
+            pending = plan.sub_questions
         if not pending and round_number < 2:
             pending = [f"{query} limitations counter evidence", f"{query} implementation architecture integration"]
         if ledger.left(stage) <= 0:

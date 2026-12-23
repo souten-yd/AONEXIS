@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 523 ファイル、6119 テスト（目的の未記入 7 ファイル）
+- backend: 525 ファイル、6169 テスト（目的の未記入 7 ファイル）
 - E2E: 233 spec、612 テスト
 
 ## backend（backend/tests）
@@ -6522,6 +6522,29 @@
 - `test_plan_confirm_shows_assumptions_and_resume_does_not_redo_brainstorm`
 - `test_revise_plan_can_edit_assumptions_and_keeps_intent`
 
+### backend/tests/test_research_broad.py
+
+目的: Deep Research「広く浅く」（見渡し）の試験。検索・LLM・HTTP は偽物（外へ出ない）。 目的: 1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 1,500 字まで、その観点の章にだけ渡す。 2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。編集・全体の書き直しをしない。渡していない番号の引用を残さない。 3. 照合: 数値・比較・結論の文だけを、分解の前に選ぶ。追加の検索をしない。残りは件数つきで「未照合」と出す。 4. 時間: 上限に達したら、そこまでの資料で報告を書き、その旨を出す。 5. ほかの調べ方（標準・比べる・掘る・一次資料）の数と進み方は変わらない。 評価: 上の 1 つでも破れると落ちる。 根拠: 2026-12-23 Mac（Splash）の実測。前の「広く浅く」は標準の倍率 1.25 で、集める量と時間だけが増え、引用した資料は標準と同じ 17 件だった。 対象: file:backend/app/workflows/research_broad.py, file:backend/app/workflows/research_budget.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_view.py
+
+- `test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources`
+- `test_candidate_pool_goes_past_the_standard_cap_but_stops_at_240`
+- `test_stops_after_one_round_when_searches_return_the_same_pages`
+- `test_report_has_three_chapters_and_no_rewrite_pass`
+- `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
+- `test_no_aspect_written_is_an_error`
+- `test_sources_from_other_queries_go_to_the_closest_aspect`
+- `test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay`
+- `test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecked`
+- `test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked`
+- `test_time_limit_writes_the_report_from_what_was_gathered`
+- `test_finishing_in_time_does_not_mention_the_limit`
+- `test_a_timeout_of_the_model_itself_is_not_our_limit`
+- `test_other_styles_keep_their_numbers`
+- `test_protected_material_keeps_the_standard_flow`
+- `test_a_shorter_verify_setting_wins`
+- `test_next_questions_are_given_to_the_view_only_for_the_overview`
+- `test_the_choice_tells_time_and_what_gets_shallow_in_both_languages`
+
 ### backend/tests/test_research_citation_stage.py
 
 目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
@@ -6790,6 +6813,43 @@
 - `test_opencode_report_with_a_missing_chapter_does_not_pass`
 - `test_response_format_keeps_only_the_known_fields_and_cleans_nested_schemas`
 - `test_refused_schema_is_logged_once` — 出力の形を断られて緩い形で受けたことを、組ごとに 1 回だけ警告に残す（断られた理由つき）。思考の引数のせいで断られたときは、形の警告にしない。
+
+### backend/tests/test_research_review_fixes2.py
+
+目的: Deep Research の修正への 2 回目の評価の指摘の試験（書けた章を捨てない・本文を消さない・止める条件・根拠の抜き出し・比の検査）。 目的: (A1) 章全体を囲みで返す・太字の 1 行だけの返事を「本文なし」として捨てない (A2) 本文や JSON に出てくる </think> で、その前を消さない (A3) 「広く浅く」は充足で止めない・一次資料は一次資料だけを足りていると数える・同じ組織のサイトを別と数えない (B1) 抜き出しは点の高い文から枠まで取る (B2) 追加で取った本文で元の根拠を消さない (B3) LAN のランタイムには思考を切る引数を送る (B4) 物の性質の説明を「確かめられない」と読まない (B5) 小さい不具合 6 つ (B6) 比の検査の誤検知を減らす。 評価: LLM・検索・送信は偽物。報告・記録・送る中身を見る。直す前の版（21ac1123）では落ちる。 根拠: 2026-12-23 別のチームによる 2 回目の評価（21ac1123 に対する指摘）。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py
+
+- `test_chapters_wrapped_in_a_fence_are_kept_without_the_fence`
+- `test_a_whole_report_rewrite_in_a_fence_is_unwrapped` — 検証の書き直しが全体を囲みで返しても、囲みは報告に残らない。
+- `test_ordinary_code_blocks_are_left_alone`
+- `test_what_counts_as_body`
+- `test_only_leading_thinking_is_removed`
+- `test_json_replies_are_read_before_anything_is_removed`
+- `test_a_chapter_about_the_tag_is_not_cut`
+- `test_broad_goes_on_until_nothing_new_while_standard_stops_when_covered`
+- `test_primary_style_counts_only_primary_sources`
+- `test_primary_style_does_not_stop_on_secondary_sources`
+- `test_sites_of_one_organisation_count_once`
+- `test_a_question_without_evidence_keeps_the_search_going` — 5 問中 4 問が足りて 80% でも、根拠の無い問いが残れば止めない。
+- `test_passages_take_the_best_sentences_first_and_keep_the_document_order`
+- `test_a_long_best_sentence_is_cut_around_the_match`
+- `test_a_longer_page_does_not_erase_the_evidence_we_had`
+- `test_lan_runtimes_get_the_arguments`
+- `test_a_lan_runtime_that_refuses_is_asked_again_without_them`
+- `test_a_streaming_lan_runtime_that_refuses_is_asked_again`
+- `test_properties_of_the_upper_layer_are_not_denials`
+- `test_the_chapter_is_found_at_its_own_depth_and_with_its_continuation`
+- `test_numbers_written_as_text_are_counted`
+- `test_no_time_limit_survives_timeouts_of_others`
+- `test_a_tiny_budget_still_sends_one_source`
+- `test_a_context_overflow_is_not_sent_again`
+- `test_busy_after_dropping_the_arguments_is_not_sent_again`
+- `test_an_overflow_caused_by_our_extra_room_is_sent_once_with_the_plain_room`
+- `test_right_ratios_and_their_reciprocals_pass`
+- `test_doubtful_ratios_are_warnings_not_blockers`
+- `test_plain_ratio_errors_are_still_blockers`
+- `test_inconsistent_ratios_across_sentences`
+- `test_copies_of_a_claim_carry_the_time_limit_mark` — 同じ主張の写しにも、追加の資料を見終わらなかった印が付く（付かないと、写しの数値だけが根拠なしとして消える）。
+- `test_the_report_opens_with_the_chapters_that_were_cut`
 
 ### backend/tests/test_research_scale_roles.py
 
@@ -10523,8 +10583,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 756・試験 6731・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 127 件
+- 試験ファイル 758・試験 6781・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10621,6 +10681,7 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
+  - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
@@ -10676,7 +10737,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 127 |
+| `models` | 22 | 128 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 44 |
 | `opencode` | 3 | 34 |
@@ -10693,7 +10754,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 70 |
+| `workflows` | 35 | 72 |
 
 試験の無い機能: `memory`
 
@@ -10707,6 +10768,6 @@
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
 - 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
 - 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
+- 0.71 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_lost_chapters.py`（目的が近い 0.56 / 同じ対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_verify.py）
 - 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
-- 0.60 `backend/tests/test_research_lost_chapters.py` ↔ `backend/tests/test_research_realrun_fixes.py`（目的が近い 0.45 / 同じ対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py）
 

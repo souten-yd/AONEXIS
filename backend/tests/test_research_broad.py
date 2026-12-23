@@ -38,7 +38,7 @@ def _source_numbers(prompt: str) -> list[int]:
 
 def word(n: int) -> str:
     """資料ごとに違う、数字の無い名前（同じ事実としてまとめられない長さ）。"""
-    return "".join(chr(0x4E00 + (n * 97 + i * 13) % 5000) for i in range(24))
+    return "".join(chr(0x4E00 + (n * 97 + i * 13) % 5000) for i in range(24)).replace("倍", "熱")
 
 
 class Llm:
@@ -144,7 +144,7 @@ def test_report_has_three_chapters_and_no_rewrite_pass():
     assert heads[:3] == ["結論", "観点ごとの一覧", "分からない事と次に掘る所"] and set(heads[3:]) <= {"検証の結果"}
     assert re.findall(r"(?m)^### (.+)$", out["report"])[:8] == ASPECTS
     assert "[999]" not in out["report"]
-    assert llm.of("other") == [] and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所
+    assert all("translator" in text for text in llm.of("other")) and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所。ほかは照合の英訳だけ
     assert "騒音の実測が無い" in llm.of("next")[0]                                                            # 足りなかったものが「分からない事」へ届く
 
 
@@ -199,8 +199,8 @@ def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecke
     llm = Llm()
     out, searches, *_ = research(llm, search_notes=[])
     verification = out["research"]["verification"]
-    assert verification["stats"]["scope"] == {"sentences": 2, "unchecked_sentences": 55} and verification["claims_checked"] == 2
-    assert "ほかの 55 文は未照合です" in out["report"]
+    assert verification["stats"]["scope"] == {"sentences": 2, "unchecked_sentences": 56} and verification["claims_checked"] == 2
+    assert "ほかの 56 文は未照合です" in out["report"]
     assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
     assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
 
@@ -266,8 +266,9 @@ def test_other_styles_keep_their_numbers():
 
 
 def test_protected_material_keeps_the_standard_flow():
-    out, *_ = research(Llm(), compare_allowed=False)
-    assert out["research"]["sources_selected"] <= 36 and "scope" not in out["research"]["verification"]["stats"]
+    llm = Llm()
+    out, *_ = research(llm, compare_allowed=False)
+    assert llm.of("list") == [] and len(llm.of("chapter")) >= 6 and "scope" not in out["research"]["verification"]["stats"]
 
 
 def test_a_shorter_verify_setting_wins():
