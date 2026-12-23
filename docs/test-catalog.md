@@ -4669,7 +4669,7 @@
 - `test_a_load_that_outlives_its_request_is_settled` — 目的: 起動の途中に要求が去っても、結果が決まるまで順番を渡さない。載らなければ止めて Splash を戻し、載ればそのまま残す。
 - `test_a_load_that_never_settles_is_stopped_at_the_limit` — 目的: 起動の上限まで「載った」とも「失敗」とも言わない MLX を止め、Splash を戻す。要求が途中で去っていても同じ。
 - `test_a_short_request_does_not_stop_a_load_in_progress` — 目的: 待つ上限の短い要求（Add-on は 180 秒）が、まだ読み込んでいる MLX を止めない。載ったら使う。
-- `test_status_windows_do_not_wait_for_a_loading_model` — 目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）はすぐ返る。
+- `test_status_windows_do_not_wait_for_a_loading_model` — 目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）と、保持の延長はすぐ返る。
 - `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
 - `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
 - `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。

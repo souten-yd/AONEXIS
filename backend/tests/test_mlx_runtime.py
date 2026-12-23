@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from app.models_mgmt import gateway, large_model_lifecycle, llm_adapters, local_llm, mlx, runtime_catalog, runtime_settings, vram_gate
 from app.platforms.linux import LinuxPlatform
@@ -661,10 +662,10 @@ def test_a_short_request_does_not_stop_a_load_in_progress(swap):
 
 
 def test_status_windows_do_not_wait_for_a_loading_model(swap, monkeypatch):
-    """目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）はすぐ返る。
+    """目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）と、保持の延長はすぐ返る。
     待つのは生成だけ。評価: 終わらない読み込みの間に 3 つとも返り、「頼めば答えられる」（載っていない登録済みのモデルと同じ扱い）、
     解放は「読み込み中」と断って止めない。失敗と分かれば Splash の答え（画像は不可）。対象: ai_gateway.resolve_ai_target の wait。"""
-    from app.addon_runtime import ai, gateway as addon_gateway
+    from app.addon_runtime import ai, ai_residency, gateway as addon_gateway
     from app.addon_runtime.auth import RuntimePrincipal
     from app.models_mgmt import ai_gateway, runtime_policy
 
@@ -689,6 +690,11 @@ def test_status_windows_do_not_wait_for_a_loading_model(swap, monkeypatch):
         generating = asyncio.create_task(ai_gateway.resolve_ai_target("text.generate"))
         try:
             seen = await look()
+            renewed = await asyncio.wait_for(ai_residency._managed_text_target(wait=False), 3)
+            assert (renewed.model, renewed.loading) == ("m", True)
+            with pytest.raises(HTTPException) as gone:      # 口そのものも待たずに答える（この保持は無いので 404）
+                await asyncio.wait_for(ai_residency.renew_hold("hold:none", None, addon), 3)
+            assert gone.value.status_code == 404
             await asyncio.sleep(0.1)
             assert not generating.done() and not load.done()
             assert swap.moves() == [("splash", False), ("mlx", True)]
