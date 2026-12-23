@@ -82,7 +82,7 @@ def test_linux_only_features_are_never_fetched_on_mac(mac, monkeypatch, feature_
 
 def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
     """目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。"""
-    for path, reason in (("maya-s/install-jobs", "まだ Mac に対応していません"), ("maya-s/update-jobs", "まだ Mac に対応していません"),
+    for path, reason in (("maya-s/install-jobs", "この Mac では使えません"), ("maya-s/update-jobs", "この Mac では使えません"),
                          ("media-forge/install-jobs", "Mac では使えません")):
         response = admin_client.post(f"/api/v1/features/{path}", json={}, headers=CSRF_HEADERS)
         assert response.status_code == 422 and reason in response.text
