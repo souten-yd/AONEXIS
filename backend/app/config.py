@@ -357,10 +357,10 @@ class Config(BaseModel):
 def install_root() -> Path | None:
     """プログラムをソースの外に置く入れ方（deploy/macos）の導入先。渡されていなければ、使っている仮想環境の隣に env.sh がある所。無ければ None。"""
     told = os.environ.get("CONTROL_DECK_ROOT")
-    if told:
-        return Path(told)
-    beside = Path(sys.prefix).parent
-    return beside if (beside / "env.sh").is_file() else None
+    root = Path(told) if told else Path(sys.prefix).parent
+    if not told and not (root / "env.sh").is_file() or Path.home().resolve().is_relative_to(root.resolve()):       # ホームとその親は、利用者の場所
+        return None
+    return root
 
 
 def config_path() -> Path | None:

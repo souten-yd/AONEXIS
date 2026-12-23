@@ -204,3 +204,40 @@ def test_every_place_trusted_for_gh_cannot_be_written(programs, monkeypatch):
         for act in (service.move, service.copy):
             with pytest.raises(service.FileAccessError):
                 act(str(programs / "box" / folder), str(programs))
+
+
+def test_an_archive_cannot_make_a_denied_place(programs):
+    """まだ無い拒否の場所を、書庫の展開で作れない。"""
+    import zipfile
+
+    from app.files import archives
+
+    for name, ok in (("ControlDeck", False), ("ordinary", True)):
+        with zipfile.ZipFile(programs / f"{name}.zip", "w") as file:
+            file.writestr("bin/gh", "x")
+        if ok:
+            archives.extract(str(programs / f"{name}.zip"), str(programs / name))
+            assert (programs / name / "bin" / "gh").exists()
+        else:
+            with pytest.raises(service.FileAccessError):
+                archives.extract(str(programs / f"{name}.zip"), str(programs / name))
+            assert not (programs / name).exists()
+    assert not list(programs.glob(".control-deck-extract-*"))
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_the_home_folder_is_never_the_install_folder(programs, monkeypatch, told):
+    """ホームの直下の仮想環境と、利用者自身の env.sh があっても、ホームを本体の導入先とみなさない。"""
+    from app import config
+
+    (programs / "env.sh").write_text("x")
+    for folder in (programs, programs.parent):
+        if told:
+            monkeypatch.setenv("CONTROL_DECK_ROOT", str(folder))
+        else:
+            monkeypatch.setattr(sys, "prefix", str(folder / "venv"))
+            (folder / "env.sh").write_text("x")
+        assert config.install_root() is None
+    (programs / "tools").mkdir()
+    service.write_text(str(programs / "tools" / "mine.sh"), "ok")
+    service.write_text(str(programs / "env.sh"), "ok")

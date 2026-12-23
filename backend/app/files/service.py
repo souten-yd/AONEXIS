@@ -184,7 +184,7 @@ def resolve_tree(path: str, *, write: bool = False) -> Path:
     return resolved
 
 
-def _check_landing(src: Path, dst: Path) -> None:
+def check_landing(src: Path, dst: Path) -> None:
     """フォルダを置いた結果、書けない場所の物ができるなら断る（まだ無い置き場を、別の名前で作ってから置く形）。"""
     if src.is_dir() and not src.is_symlink():
         for place in denied_inside(dst, write=True, existing=False):
@@ -349,7 +349,7 @@ def rename(path: str, new_name: str) -> str:
     only_case = host.folds_case and dst.name != src.name and _fold(dst.name) == _fold(src.name) and dst.exists() and dst.samefile(src)
     if dst.exists() and not only_case:
         raise FileExistsError(f"既に存在します: {new_name}")
-    _check_landing(src, dst)
+    check_landing(src, dst)
     src.rename(dst)
     return str(dst)
 
@@ -362,7 +362,7 @@ def copy(src_path: str, dst_dir: str) -> str:
     dst = resolve(str(dst_parent / src.name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"コピー先に既に存在します: {src.name}")
-    _check_landing(src, dst)
+    check_landing(src, dst)
     if src.is_dir():
         if _same_or_within(dst, src):
             raise FileAccessError("フォルダを自身の中へコピーできません")
@@ -380,7 +380,7 @@ def move(src_path: str, dst_dir: str) -> str:
     dst = resolve(str(dst_parent / src.name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"移動先に既に存在します: {src.name}")
-    _check_landing(src, dst)
+    check_landing(src, dst)
     if src.is_dir() and _same_or_within(dst, src):
         raise FileAccessError("フォルダを自身の中へ移動できません")
     shutil.move(str(src), str(dst))

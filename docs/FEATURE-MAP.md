@@ -39,7 +39,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 13 | 8 | 0 | 2 | 4 |
+| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 13 | 7 | 0 | 2 | 4 |
 | News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 60 | 71 | 27 | 9 | 1 | 14 |
 
 ## 管理
@@ -266,7 +266,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim・つまずきの台帳（出来事の指紋・1 日 1 回の送り・関門の添え書き・再発率と添え書きの効果。board/pitfalls.py）。板の正本は Noesis
 
 - ファイル（13 件）: `backend/app/board/`（13）
-- 試験（backend 8 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_git_everyday_settings.py`、`test_git_failures_are_told.py`、`test_node_ops.py`、`test_scope_audit_names.py`、`test_skill_ledger.py`
+- 試験（backend 7 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_git_everyday_settings.py`、`test_git_failures_are_told.py`、`test_node_ops.py`、`test_skill_ledger.py`
 - 資料: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`
 - ルートマップ（4 本）: `node-board-events`、`mcp-board`、`skills-ledger`、`ext-news-hub-link`
 

@@ -488,6 +488,9 @@ def _clone_target(base: str, url: str, given: str | None, parsed: Parsed) -> str
         files.resolve(real, must_exist=not rest, write=True)
     except (files.FileAccessError, OSError) as exc:
         raise Refused(f"clone の行き先は使えません: {exc}") from exc
+    closed = files.denied_inside(Path(real), write=True, existing=False)
+    if closed:
+        raise Refused(f"clone の行き先が、書き換えを断っている場所を含むため使えません: {closed[0]}")
     return real
 
 

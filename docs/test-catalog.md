@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 531 ファイル、6268 テスト（目的の未記入 7 ファイル）
+- backend: 531 ファイル、6273 テスト（目的の未記入 7 ファイル）
 - E2E: 234 spec、613 テスト
 
 ## backend（backend/tests）
@@ -2939,6 +2939,8 @@
 - `test_the_users_folders_beside_the_checkout_stay_writable`
 - `test_a_shared_python_does_not_close_everything` — OS の Python や、ホームを含む場所が元のときは、Python そのものだけを断る。
 - `test_every_place_trusted_for_gh_cannot_be_written` — git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。
+- `test_an_archive_cannot_make_a_denied_place` — まだ無い拒否の場所を、書庫の展開で作れない。
+- `test_the_home_folder_is_never_the_install_folder` — ホームの直下の仮想環境と、利用者自身の env.sh があっても、ホームを本体の導入先とみなさない。
 
 ### backend/tests/test_flow_app.py
 
@@ -3147,6 +3149,7 @@
 - `test_hooks_that_did_not_run_are_told`
 - `test_pushing_only_pointers_of_large_files_is_refused`
 - `test_harmless_words_added_to_the_table`
+- `test_a_clone_cannot_make_a_denied_place` — まだ無い拒否の場所を、clone で作れない。
 
 ### backend/tests/test_github_api.py
 
@@ -7516,6 +7519,8 @@
 - `test_a_file_taken_from_outside_is_told`
 - `test_a_name_that_looks_like_a_move_is_told`
 - `test_the_change_gate_reads_names_and_lines_as_they_are`
+- `test_the_change_gate_reads_a_file_that_became_a_link` — ファイルの種類が変わると、git は 1 つの名前に差分を 2 つ出す。
+- `test_the_change_gate_does_not_follow_the_users_way_of_showing` — 利用者の差分の見せ方の設定で、前のファイルに次のファイルの行が混ざらない。
 
 ### backend/tests/test_search_bench.py
 
@@ -8242,7 +8247,7 @@
 - `test_a_finished_folder_with_submodules_is_cleared` — 控えの中にサブモジュールがあるだけの作業フォルダも、取り出してある作業フォルダも、失う物が無ければ片付ける。
 - `test_work_inside_a_submodule_is_kept`
 - `test_ignored_results_that_were_removed_are_counted` — .gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。
-- `test_a_source_folder_named_coverage_is_not_treated_as_a_product`
+- `test_a_folder_named_coverage_is_an_ordinary_folder` — coverage/ は成果の置き場の名前にも使われる。普通のフォルダとしてコミットし、.gitignore にあれば、ほかの無視された物と同じに扱う。
 - `test_a_finished_team_leaves_no_empty_folder`
 - `test_a_broken_store_of_a_submodule_is_kept`
 - `test_results_beside_managed_files_in_coverage_are_committed` — coverage/ に管理中のファイルがあるリポジトリでは、そこは成果の置き場。
@@ -10718,7 +10723,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 765・試験 6881・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 765・試験 6886・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 128 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10861,7 +10866,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
 | `auth-access` | 16 | 65 |
-| `board` | 0 | 8 |
+| `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
 | `features-registry` | 12 | 25 |

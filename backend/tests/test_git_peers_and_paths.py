@@ -301,3 +301,12 @@ def test_pushing_only_pointers_of_large_files_is_refused(space, repo):
                                        ("show", "--remerge-diff")])
 def test_harmless_words_added_to_the_table(repo, sub, args):
     ok(repo, sub, args)
+
+
+def test_a_clone_cannot_make_a_denied_place(space, monkeypatch):
+    """まだ無い拒否の場所を、clone で作れない。"""
+    root = space / "root"
+    _refused(root, "clone", f"{root}/origin.git ControlDeck")
+    _refused(root, "clone", f"{root}/origin.git .config")
+    assert not (root / "ControlDeck").exists()
+    ok(root, "clone", f"{root}/origin.git ordinary")
