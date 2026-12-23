@@ -72,7 +72,7 @@ def _lifecycle(monkeypatch, alias, last, stopped, clients=False):
     monkeypatch.setattr(lml, "_loaded_models", lambda: [("radiance", {"alias": alias, "port": 0})])
     monkeypatch.setattr(lml, "last_used", lambda runtime, a: last)
     monkeypatch.setattr(lml, "_client_connected", lambda port: clients)
-    monkeypatch.setattr(lml, "runtime_modules", lambda: {"radiance": type("M", (), {
+    monkeypatch.setattr(lml, "container_modules", lambda: {"radiance": type("M", (), {
         "stop_instance": staticmethod(lambda a: (stopped.append(a) or True, ""))})})
 
 
@@ -100,7 +100,7 @@ def test_extended_wait_does_not_block_addon_lending_or_a_switch(monkeypatch):
     loaded = [("radiance", {"alias": "H", "port": 0})]
     monkeypatch.setattr(lml, "_loaded_models", lambda: loaded)
     monkeypatch.setattr(lml, "_client_connected", lambda port: False)
-    monkeypatch.setattr(lml, "runtime_modules", lambda: {"radiance": type("M", (), {
+    monkeypatch.setattr(lml, "container_modules", lambda: {"radiance": type("M", (), {
         "stop_instance": staticmethod(lambda a: (stopped.append(a) or True, "")),
         "installed": staticmethod(lambda: True),
         "list_instances": staticmethod(lambda: [{"alias": "H", "loaded": True}])})})

@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.models_mgmt import display_names
-from app.models_mgmt.container_runtime import MODULE_RUNTIMES
+from app.models_mgmt.container_runtime import LABELS, MODULE_RUNTIMES
 from app.models_mgmt import llama, local_llm, model_names, providers, splash, strata_catalog, strata_gateway
 
 
@@ -86,13 +86,9 @@ def _weights_details(item_or_path) -> dict:
 
 
 async def _set_splash(model_id: str, running: bool) -> dict:
-    from app.models_mgmt import large_model_lifecycle
-
     try:
-        if running:
-            await large_model_lifecycle.release_for(splash.RUNTIME)
         await splash.set_running(model_id, running)
-    except RuntimeError as exc:                     # SplashError も含む
+    except splash.SplashError as exc:
         raise ProviderError(str(exc)) from exc
     return {"model": model_id, "loaded": running}
 
@@ -347,7 +343,7 @@ async def load_model(provider_id: str, model_id: str, *,
             module = local_llm.module_for(kind)
             if not await module.ensure_ready(model_id, start=True):
                 tail = await asyncio.to_thread(module.log_tail, model_id, 8)
-                label = large_model_lifecycle.LABELS[kind]
+                label = LABELS[kind]
                 reason = str((await asyncio.to_thread(module.get_instance, model_id)).get("vram_problem") or "")
                 if reason:
                     raise ProviderError(f"{label}: {reason}")

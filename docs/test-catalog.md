@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 526 ファイル、6159 テスト（目的の未記入 7 ファイル）
+- backend: 526 ファイル、6160 テスト（目的の未記入 7 ファイル）
 - E2E: 235 spec、616 テスト
 
 ## backend（backend/tests）
@@ -4616,6 +4616,7 @@
 - `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
 - `test_outside_media_is_refused` — サーバーが代わりに読みに行く URL・ファイルの場所を断り、要求の中の画像は通す。
 - `test_thinking_off_reaches_models_that_only_take_an_effort` — 思考を切る口の無いモデル（Muse Glimmer など）には、切の代わりにいちばん短い強さを渡す。入のときと、ほかのモデルでは何も足さない。
+- `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
 - `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
 - `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
 - `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。
@@ -10592,7 +10593,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 761・試験 6775・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 761・試験 6776・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 127 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

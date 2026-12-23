@@ -67,5 +67,5 @@
 1. 導入（69 個の wheel・242,175,762 バイト）と、入れた後の大きさ。
 2. `mlx-community/Qwen3.5-4B-MLX-4bit`（12 ファイル・3,061,132,920 バイト）で、起動・会話・流す応答・道具・JSON・画像・思考の入切・停止・解放。
 3. 速さと、実際のメモリーの量。目録の「要る量」を実測で直す。
-4. Splash との載せ替え（MLX を使うと Splash が止まり、Splash を頼むと戻る）。
+4. Splash との載せ替え（MLX を使うと Splash が止まり、Splash を頼むと戻る）。Strata の Mac 対応の載せ替えが入ってから。
 5. そのあと `lmstudio-community/Muse-Glimmer-1.5-30B-MLX-4bit`（17,404,967,633 バイト）。

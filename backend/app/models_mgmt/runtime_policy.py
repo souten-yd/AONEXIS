@@ -373,13 +373,14 @@ async def environment() -> dict:
                          "running": await asyncio.to_thread(maya_s.is_running), "addon_id": "maya-s",
                          "warning": "選択だけではモデルを起動しません", "experimental": True,
                          "coexist": False})
-    from app.models_mgmt.large_model_lifecycle import LABELS, MLX, runtime_modules
-    for container, module in runtime_modules().items():
+    from app.models_mgmt.container_runtime import LABELS
+    from app.models_mgmt.large_model_lifecycle import container_modules
+    for container, module in container_modules().items():
         if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
-            form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", MLX: "MLX 形式のフォルダ"}[container]
+            form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", "mlx": "MLX 形式のフォルダ"}[container]
             runtimes.append({"id": container, "runtime": container, "backend": "",
-                             "label": f"{LABELS[container]}（{'この Mac' if container == MLX else 'R9700'}）",
+                             "label": f"{LABELS[container]}（{'この Mac' if container == "mlx" else 'R9700'}）",
                              "available": True, "installed": True,
                              "selected": policy.selected_runtime == container,
                              "running": any(item.get("loaded") for item in container_items),
@@ -530,11 +531,11 @@ async def apply_selection(policy: RuntimePolicy) -> None:
                     raise RuntimeError(reason or "Strataモデルを停止できませんでした")
 
     from app.models_mgmt import maya_s
-    from app.models_mgmt.large_model_lifecycle import runtime_modules
+    from app.models_mgmt.large_model_lifecycle import container_modules
 
     def _release_containers(keep: str = "") -> None:
         # Radiance / Sly-Radiance / MLX: one model holds the memory; free every other runtime's.
-        for container, module in runtime_modules().items():
+        for container, module in container_modules().items():
             if container == keep or not module.installed():
                 continue
             for item in module.list_instances():
@@ -543,8 +544,8 @@ async def apply_selection(policy: RuntimePolicy) -> None:
                     if not ok:
                         raise RuntimeError(reason or "モデルを停止できませんでした")
 
-    if policy.selected_runtime in runtime_modules():
-        module = runtime_modules()[policy.selected_runtime]
+    if policy.selected_runtime in container_modules():
+        module = container_modules()[policy.selected_runtime]
         if not module.installed():
             raise ValueError(f"{policy.selected_runtime}は未導入です。オプション機能から導入してください")
         if policy.coexistence == "exclusive":

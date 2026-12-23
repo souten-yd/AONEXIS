@@ -45,6 +45,7 @@ CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
 # Runtimes driven through the same module interface (registrations, start/stop, ensure_ready). MLX runs a
 # process instead of a container, but it too holds most of the memory and is kept one at a time.
 MODULE_RUNTIMES = (*CONTAINER_RUNTIMES, "mlx")
+LABELS = {"radiance": "Radiance", "sly-radiance": "Sly-Radiance", "mlx": "MLX"}
 
 
 def podman() -> str | None:

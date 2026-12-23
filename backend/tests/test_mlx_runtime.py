@@ -211,6 +211,31 @@ def test_thinking_off_reaches_models_that_only_take_an_effort(managed, template,
     assert MlxRuntimeProvider()._payload(request, stream=False).get("reasoning_effort") == effort
 
 
+def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monkeypatch):
+    """起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    model, _ = managed
+    asked, started = [], []
+
+    async def release_for(runtime, keep=""):
+        asked.append(runtime)
+
+    async def nothing():
+        return None
+
+    monkeypatch.setattr(large_model_lifecycle, "release_for", release_for)
+    monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
+    monkeypatch.setattr(vram_gate, "WAIT_SECONDS", 0)
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (1024 ** 3, 21 * 1024 ** 3))
+    monkeypatch.setattr(vram_gate, "holders", lambda: ["splash:Qwen4"])
+    monkeypatch.setattr(mlx, "start_instance", lambda alias: started.append(alias) or (True, ""))
+    mlx.save_instance("m", model_path=str(model), port=8100)
+    assert asyncio.run(mlx.ensure_ready("m")) is False
+    assert set(asked) == {"mlx"} and not started
+    assert "splash:Qwen4" in vram_gate.status("m")["vram_problem"]
+
+
 def test_output_limit_leaves_room_for_the_prompt(managed):
     """見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。"""
     model, _ = managed
