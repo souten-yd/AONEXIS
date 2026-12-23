@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import filecmp
 import fnmatch
 import logging
 import os
@@ -38,7 +39,8 @@ _BRANCH_OK = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 
 
 class GitError(Exception):
-    pass
+    def __init__(self, message: str = "") -> None:
+        super().__init__(git_guard.shown(message))          # 画面と保存へ渡る文
 
 
 class Unreadable(GitError):
@@ -50,6 +52,7 @@ class Cleared:
     """片付けの結果。kept は、消さずに残した物とその理由（利用者へ出す）。"""
     removed: int = 0
     kept: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)          # 消した物の知らせ（.gitignore に当たる成果など）
 
 
 def _env() -> dict[str, str]:
@@ -60,28 +63,34 @@ def _env() -> dict[str, str]:
     return env
 
 
-def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
-    """git を 1 回（shell なし）。(終了コード, 標準出力＋標準エラー)。git を動かせなかったときは Unreadable。
+def _start(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str, str]:
+    """git を 1 回（shell なし）。(終了コード, 標準出力, 標準エラー)。git を動かせなかったときは Unreadable。
 
     作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない。"""
     try:
         argv = git_guard.command(cwd, *args, before=("-c", "commit.gpgsign=false", "-c", "core.quotepath=off"))
         done = subprocess.run(  # noqa: S603 - shell=False・引数は固定の語と検証済みのブランチ名・パスだけ
-            argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
+            argv, cwd=str(cwd), capture_output=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
     except git_guard.UnsafeRepository as exc:
         raise Unreadable(str(exc)) from exc
     except subprocess.TimeoutExpired as exc:
         raise Unreadable(f"git {args[0]} が時間切れです") from exc
     except OSError as exc:
         raise Unreadable(f"git を実行できません: {exc.strerror or 'OSError'}") from exc
-    return done.returncode, (done.stdout + done.stderr)
+    return done.returncode, git_guard.as_text(done.stdout), git_guard.as_text(done.stderr)
+
+
+def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
+    """git を 1 回。(終了コード, 標準出力＋標準エラー)。動かせなければ Unreadable。"""
+    code, out, err = _start(cwd, *args, timeout=timeout)
+    return code, out + err
 
 
 def read(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> str:
-    """様子を読む git。失敗したら Unreadable（空の結果にしない）。"""
-    code, out = run(cwd, *args, timeout=timeout)
+    """様子を読む git の標準出力。失敗したら Unreadable（空の結果にしない）。"""
+    code, out, err = _start(cwd, *args, timeout=timeout)
     if code != 0:
-        raise Unreadable(f"git の状態を読めませんでした（git {args[0]}）: {out.strip()[:300] or f'終了コード {code}'}")
+        raise Unreadable(f"git の状態を読めませんでした（git {args[0]}）: {(out + err).strip()[:300] or f'終了コード {code}'}")
     return out
 
 
@@ -90,8 +99,8 @@ def changes_summary(cwd: Path | str) -> str:
     if shutil.which("git") is None or not Path(cwd).is_dir() or not _inside_repo(Path(cwd)):
         return ""
     try:
-        return "\n\n".join(f"git {' '.join(args)}:\n{read(cwd, *args, timeout=15).strip() or '（変更なし）'}"
-                           for args in (("status", "--short"), ("diff", "--stat")))[:3000]
+        return git_guard.shown("\n\n".join(f"git {' '.join(args)}:\n{read(cwd, *args, timeout=15).strip() or '（変更なし）'}"
+                           for args in (("status", "--short"), ("diff", "--stat")))[:3000])
     except Unreadable as exc:
         return f"（git の状態を読めませんでした: {exc}）"[:3000]
 
@@ -127,7 +136,7 @@ def team_root(workdir: Path | str, team_id: str) -> Path:
 def _listed(path: Path) -> list[tuple[Path, str]]:
     """git が知っている作業フォルダの全部: (パス, ブランチ。分離 HEAD なら空)。"""
     found: list[tuple[Path, str]] = []
-    for line in read(path, "worktree", "list", "--porcelain").splitlines():
+    for line in read(path, "worktree", "list", "--porcelain", "-z").split("\0"):
         if line.startswith("worktree "):
             found.append((Path(line[len("worktree "):]), ""))
         elif line.startswith("branch refs/heads/") and found:
@@ -142,7 +151,7 @@ def _worktrees(path: Path) -> dict[str, str]:
 
 def _head(cwd: Path | str) -> tuple[str, str]:
     """(今のコミット。まだ無ければ空, 今のブランチ。分離 HEAD なら空)。"""
-    found = dict(line[2:].partition(" ")[::2] for line in read(cwd, "status", "--porcelain=v2", "--branch", "--untracked-files=no").splitlines()
+    found = dict(line[2:].partition(" ")[::2] for line in read(cwd, "status", "--porcelain=v2", "--branch", "--untracked-files=no").split("\n")
                  if line.startswith("# branch."))
     oid, branch = found.get("branch.oid", ""), found.get("branch.head", "")
     if not oid or not branch:
@@ -151,48 +160,123 @@ def _head(cwd: Path | str) -> tuple[str, str]:
 
 
 def _refs(path: Path | str, *args: str) -> list[str]:
-    return read(path, "for-each-ref", "--format=%(refname)", *args).splitlines()
+    return read(path, "for-each-ref", "--format=%(refname)", *args).split("\n")[:-1]
 
 
-# 作業フォルダへ AONEXIS が置くリンク（team_inputs.share_worktree）。成果ではない
-_SHARED_LINKS = ("frontend/node_modules", ".venv")
 _HALFWAY = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")
 
 
 def _work_left(path: Path, wt: Path) -> str:
     """この作業フォルダを消すと失われる物の説明。無ければ空。確かめられなければ Unreadable。"""
-    ours, theirs = git_guard.find(path), git_guard.find(wt)
-    if ours is None:
-        raise Unreadable("作業場所のリポジトリを読めませんでした")
-    if theirs is None or theirs.top != wt.resolve() or theirs.common_dir != ours.common_dir:
-        return "git の作業フォルダとして読めません（中身を確かめてから手で片付けてください）"
+    try:
+        ours, theirs = git_guard.find(path), git_guard.find(wt)
+        if ours is None:
+            raise Unreadable("作業場所のリポジトリを読めませんでした")
+        if theirs is None or theirs.top != wt.resolve() or theirs.common_dir != ours.common_dir:
+            return "git の作業フォルダとして読めません（中身を確かめてから手で片付けてください）"
+        left = _left_in(theirs, (theirs.top, theirs.git_dir))
+        if left:
+            return left
+        # 取り出した物を片付けた後の、サブモジュールの控え（作業フォルダと一緒に消える）
+        for folder in git_guard.stored_modules(theirs.git_dir):
+            if not (folder / "config").is_file():
+                return f"サブモジュール {folder.name} の控えが壊れています（設定のファイルがありません）"
+            git_guard.check(folder, f"--git-dir={folder}")
+            if _unsent(folder):
+                return f"サブモジュール {folder.name} に、送っていないコミットか退避した変更があります"
+        return ""
+    except git_guard.UnsafeRepository as exc:
+        raise Unreadable(str(exc)) from exc
+
+
+def _left_in(repo: git_guard.Repository, going: tuple[Path, ...]) -> str:
+    """1 つの作業フォルダと、その中に取り出してあるサブモジュールに残る物。going は、一緒に消える場所。"""
+    wt = repo.top
+    assert wt is not None
     changed = []
-    for line in read(wt, "status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none").splitlines():
+    for line in read(wt, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none").split("\0")[:-1]:
         name = line[2:]
-        if not (line.startswith("? ") and name in _SHARED_LINKS and (wt / name).is_symlink()):
+        if not (line.startswith("? ") and name in SHARED_LINKS and (wt / name).is_symlink()):
             changed.append(line)
     if changed:
         return f"未コミットの変更が {len(changed)} 件あります"
-    if any((theirs.git_dir / name).exists() for name in _HALFWAY):
+    if any((repo.git_dir / name).exists() for name in _HALFWAY):
         return "途中のマージなどがあります"
     # 変更を git に見せない印の付いたファイル（assume-unchanged・skip-worktree）は、変わっていても status に出ない
-    if any(line[:1].islower() or line.startswith("S ") and os.path.lexists(wt / line[2:]) for line in read(wt, "ls-files", "-v").splitlines()):
+    if any(line[:1].islower() or line.startswith("S ") and os.path.lexists(wt / line[2:]) for line in read(wt, "ls-files", "-v", "-z").split("\0")):
         return "変更を git に見せない印の付いたファイルがあります"
-    if any(True for _place in git_guard.nested(theirs)):
-        return "中にサブモジュールがあります"
-    oid, branch = _head(wt)
-    if oid and not branch and not _refs(wt, "--contains", oid, "refs/heads", "refs/remotes", "refs/tags"):
-        return "どのブランチにも入っていないコミットがあります"
+    if any(repo.common_dir == place or place in repo.common_dir.parents for place in going):        # コミットの置き場ごと消える（サブモジュール）
+        if (repo.git_dir / "worktrees").is_dir() and any((repo.git_dir / "worktrees").iterdir()):
+            return "別の作業フォルダがつながっています"
+        if _unsent(repo.git_dir):
+            return "送っていないコミットか退避した変更があります"
+    else:
+        oid, branch = _head(wt)
+        if oid and not branch and not _refs(wt, "--contains", oid, "refs/heads", "refs/remotes", "refs/tags"):
+            return "どのブランチにも入っていないコミットがあります"
+    for rel in git_guard.gitlinks(repo):
+        place = wt / rel
+        if os.path.lexists(place / ".git"):
+            inner = git_guard.find(place)
+            if inner is None or inner.top != place.resolve():
+                return f"サブモジュール {rel} を読めません"
+            left = _left_in(inner, going)
+            if left:
+                return f"サブモジュール {rel} に、{left}"
+        elif place.is_dir() and any(place.iterdir()):
+            return f"取り出していないサブモジュールの場所 {rel} に、ファイルがあります"
     return ""
 
 
-def _drop_worktree(path: Path, wt: Path) -> str:
-    """失う物が無いと確かめてから、作業フォルダを消す。消さなかったら、その理由。"""
+def _unsent(git_dir: Path) -> bool:
+    """取得元に無いコミット（どのブランチ・退避・分離 HEAD の物でも）があるか。設定は、呼ぶ前に git_guard が確かめている。"""
+    code, out = git_guard.ask("/", f"--git-dir={git_dir}", "rev-list", "--max-count=1", "--all", "--not", "--remotes")
+    if code != 0:
+        raise Unreadable("サブモジュールのコミットを確かめられませんでした")
+    return bool(out.strip())
+
+
+def _is_product(rel: str) -> bool:
+    """生成物・依存・AONEXIS が置いた物か（消えても成果は失われない）。"""
+    parts = rel.rstrip("/").split("/")
+    return any(fnmatch.fnmatch(part, pattern.strip("/")) for pattern in (WT_DIR, ".nexarch", "node_modules", ".venv", "venv", *GENERATED) for part in parts)
+
+
+def _ignored_results(path: Path, wt: Path) -> list[str]:
+    """作業フォルダの中の、.gitignore に当たるファイル（「変更」に出ない）。生成物・依存と、作業場所に同じ物がある写しは除く。"""
+    found: list[str] = []
+    for item in read(wt, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0"):
+        if not item or _is_product(item):
+            continue
+        if not item.endswith("/"):
+            files = [item]
+        else:
+            files = [os.path.relpath(os.path.join(folder, name), wt) for folder, _names, held in os.walk(wt / item) for name in held]
+        for rel in files:
+            try:
+                same = (path / rel).is_file() and filecmp.cmp(path / rel, wt / rel, shallow=False)
+            except OSError:
+                same = False
+            if not same and not _is_product(rel):
+                found.append(rel)
+    return found
+
+
+def _drop_worktree(path: Path, wt: Path, notes: list[str] | None = None) -> str:
+    """失う物が無いと確かめてから、作業フォルダを消す。消さなかったら、その理由。notes には、.gitignore に当たって一緒に消えた成果を書く。"""
     left = _work_left(path, wt)
     if left:
         return left
+    ignored = _ignored_results(path, wt)
     code, out = run(path, "worktree", "remove", "--force", str(wt))
-    return "" if code == 0 and not os.path.lexists(wt) else f"git が消せませんでした: {out.strip()[:200]}"
+    if code != 0 or os.path.lexists(wt):
+        return f"git が消せませんでした: {out.strip()[:200]}"
+    if ignored:
+        note = git_guard.shown(f"{wt} を片付けました。.gitignore に当たるため取り込まれなかったファイル {len(ignored)} 件も消えています（例: {'、'.join(sorted(ignored)[:3])}）")
+        logger.info("%s", note)
+        if notes is not None:
+            notes.append(note)
+    return ""
 
 
 def _ensure_worktree(path: Path, wt: Path, branch: str, base: str) -> Path:
@@ -226,12 +310,12 @@ def _inside_repo(path: Path) -> bool:
 
 def _toplevel(path: Path) -> Path | None:
     """作業場所のリポジトリの一番上。リポジトリでなければ None。.git はあるのに読めなければ Unreadable（作り直さない）。"""
-    code, out = run(path, "rev-parse", "--show-toplevel")
+    code, out, err = _start(path, "rev-parse", "--show-toplevel")
     if code != 0:
         if _inside_repo(path):
-            raise Unreadable(f"作業場所の git を読めませんでした: {out.strip()[:300]}")
+            raise Unreadable(f"作業場所の git を読めませんでした: {(out + err).strip()[:300]}")
         return None
-    return Path(out.rstrip("\n")).resolve()
+    return Path(out.removesuffix("\n")).resolve()
 
 
 # 試験・道具が作る生成物。未管理のものだけに効く（リポジトリに入っている物には影響しない）。
@@ -240,23 +324,21 @@ def _toplevel(path: Path) -> Path | None:
 # 担い手の作業フォルダへリンクで渡す依存（team_inputs.share_worktree）。「node_modules/」の形の除外はリンクに当たらず、
 # コミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。末尾の / を付けずに除く。
 SHARED_LINKS = ("frontend/node_modules", ".venv")
-GENERATED = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/")
+GENERATED = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", ".coverage", "htmlcov/")
 
 
 def _exclude(path: Path) -> None:
-    code, out = run(path, "rev-parse", "--git-path", "info/exclude")
+    code, out, _err = _start(path, "rev-parse", "--git-path", "info/exclude")
     if code != 0:
         return
-    target = Path(out.strip())
-    target = target if target.is_absolute() else path / target
+    target = path / out.removesuffix("\n")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        existing = target.read_text(encoding="utf-8") if target.exists() else ""
-        lines = existing.splitlines()
-        add = [line for line in (WT_DIR + "/", ".nexarch/", *(f"/{path}" for path in SHARED_LINKS), *GENERATED) if line not in lines]
+        existing = target.read_bytes() if target.exists() else b""
+        lines = {line.rstrip(b"\r") for line in existing.split(b"\n")}
+        add = [line for line in (WT_DIR + "/", ".nexarch/", *(f"/{link}" for link in SHARED_LINKS), *GENERATED) if line.encode() not in lines]
         if add:
-            target.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n")
-                             + "".join(line + "\n" for line in add), encoding="utf-8")
+            target.write_bytes(existing + (b"" if existing.endswith(b"\n") or not existing else b"\n") + "".join(line + "\n" for line in add).encode())
     except OSError:
         logger.warning("worktree の除外を書けませんでした")
 
@@ -361,7 +443,7 @@ def commit_all(wt: Path | str, message: str) -> bool:
 
 
 def _conflicts(cwd: Path | str) -> list[str]:
-    return [f for f in read(cwd, "diff", "--name-only", "--diff-filter=U").splitlines() if f.strip()][:50]
+    return [git_guard.shown(name) for name in read(cwd, "diff", "--name-only", "-z", "--diff-filter=U").split("\0")[:-1]][:50]
 
 
 def merge_into_team(info: dict, branch: str, message: str) -> dict:
@@ -407,16 +489,20 @@ def diff(info: dict, branch: str, limit: int = DIFF_MAX) -> dict:
     return {"stat": stat.strip()[-2000:], "diff": body[:limit], "truncated": len(body) > limit}
 
 
+def changed_lines(cwd: Path | str, spec: str) -> list[tuple[str, int | None, int | None]]:
+    """変更ファイルごとの (名前, 足した行, 消した行)。文字でないファイルの行数は None。画面に出す形。"""
+    rows = []
+    for line in read(cwd, "diff", "--numstat", spec).split("\n"):          # 改行などのある名前は、git が引用符で囲む
+        added, _, rest = line.partition("\t")
+        removed, _, name = rest.partition("\t")
+        if name:
+            rows.append((git_guard.shown(name), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None))
+    return rows
+
+
 def _count(cwd: Path | str, spec: str) -> tuple[list[str], int, int]:
-    files: list[str] = []
-    added = removed = 0
-    for line in read(cwd, "diff", "--numstat", spec).splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3:
-            files.append(parts[2])
-            added += int(parts[0]) if parts[0].isdigit() else 0
-            removed += int(parts[1]) if parts[1].isdigit() else 0
-    return files, added, removed
+    rows = changed_lines(cwd, spec)
+    return [name for name, _added, _removed in rows], sum(added or 0 for _name, added, _removed in rows), sum(removed or 0 for _name, _added, removed in rows)
 
 
 def numstat(info: dict, branch: str) -> dict:
@@ -494,8 +580,8 @@ def _release(path: Path, team_id: str, done: Cleared) -> None:
             continue
         seen.add(place)
         try:
-            left = _drop_worktree(path, place)
-        except (GitError, git_guard.UnsafeRepository) as exc:
+            left = _drop_worktree(path, place, done.notes)
+        except (GitError, OSError) as exc:
             left = str(exc)
         if left:
             done.kept.append(f"{place} を残しました: {left}")
@@ -512,6 +598,9 @@ def _release(path: Path, team_id: str, done: Cleared) -> None:
                 done.kept.append(f"{entry} を残しました: git の作業フォルダではありません（中身を確かめてから手で片付けてください）")
         if not any(root.iterdir()):
             root.rmdir()
+    everyone = wt_root(path)
+    if everyone.is_dir() and not any(everyone.iterdir()):       # ほかのチームの物も無い
+        everyone.rmdir()
 
 
 def cleanup(workdir: str, team_id: str) -> Cleared:
@@ -530,9 +619,6 @@ def cleanup(workdir: str, team_id: str) -> Cleared:
             code, out = run(path, "branch", "-D", name)
             if code != 0:
                 done.kept.append(f"ブランチ {name} を残しました: {out.strip()[:200]}")
-        root = wt_root(path)
-        if root.is_dir() and not any(root.iterdir()):
-            root.rmdir()
     except (GitError, OSError) as exc:
         done.kept.append(f"ブランチを片付けられませんでした: {exc}")
     return done

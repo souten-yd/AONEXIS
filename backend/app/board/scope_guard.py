@@ -158,16 +158,16 @@ class _Unreadable(Exception):
     """git の様子を読めなかった。「変わったファイルが無い」とは違う。"""
 
 
-def _git(cwd: Path, *args: str, absent: bool = False) -> list[str]:
-    """git の結果の行。動かせない・失敗したら _Unreadable（absent なら、失敗は「無い」の意味なので空）。"""
+def _git(cwd: Path, *args: str, absent: bool = False) -> str:
+    """git の出力。動かせない・失敗したら _Unreadable（absent なら、失敗は「無い」の意味なので空）。"""
     try:
         out = subprocess.run(git_guard.command(cwd, *args), cwd=cwd, env=git_guard.environment(os.environ), stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, timeout=20, check=False)
+                             capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError, git_guard.UnsafeRepository) as exc:
         raise _Unreadable("git が時間切れです" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)) from exc
     if out.returncode != 0 and not absent:
-        raise _Unreadable(out.stderr.strip()[:200] or f"git {args[0]} が失敗しました")
-    return [line for line in out.stdout.splitlines() if line.strip()]
+        raise _Unreadable(git_guard.shown(git_guard.as_text(out.stderr)).strip()[:200] or f"git {args[0]} が失敗しました")
+    return git_guard.as_text(out.stdout) if out.returncode == 0 else ""
 
 
 def branch_of(cwd: Path) -> str:
@@ -178,7 +178,7 @@ def branch_of(cwd: Path) -> str:
         if dot is None:
             return ""
         if dot.is_file():       # worktree。中身は「gitdir: <本当の場所>」
-            dot = dot.parent / dot.read_text(encoding="utf-8", errors="replace")[:4096].strip().removeprefix("gitdir: ")
+            dot = dot.parent / git_guard.as_text(dot.read_bytes()[:4096]).rstrip("\r\n").removeprefix("gitdir: ")
         with open(dot / "HEAD", encoding="utf-8", errors="replace") as file:
             return file.read(1024).strip().partition("ref: refs/heads/")[2]
     except OSError:
@@ -187,11 +187,12 @@ def branch_of(cwd: Path) -> str:
 
 def changed_files(cwd: Path) -> list[str]:
     """作業場で変わったファイル（未コミット＋ベース〔origin/main か main〕からのコミット済み）。"""
-    files = {line[3:].split(" -> ")[-1].strip().strip('"') for line in _git(cwd, "status", "--porcelain")}
+    # 名前をそのまま（-z）受ける。動かしたファイルは、元の場所も変わったと数える
+    files = {entry[3:] for entry in _git(cwd, "status", "--porcelain", "--no-renames", "--untracked-files=all", "-z").split("\0")}
     for base in ("origin/main", "main"):
-        found = _git(cwd, "merge-base", "HEAD", base, absent=True)
+        found = _git(cwd, "merge-base", "HEAD", base, absent=True).strip()
         if found:
-            files |= set(_git(cwd, "diff", "--name-only", f"{found[0]}..HEAD"))
+            files |= set(_git(cwd, "diff", "--name-only", "--no-renames", "-z", f"{found}..HEAD").split("\0"))
             break
     return sorted(f for f in files if f)
 
@@ -201,7 +202,7 @@ def audit(cwd: Path, paths: list[str]) -> list[str]:
     if not paths or not any(os.path.lexists(place / ".git") for place in (cwd, *Path(cwd).resolve().parents)):
         return []
     try:
-        return [f for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
+        return [git_guard.shown(f) for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
     except _Unreadable as exc:      # 変えたファイルを確かめられない。範囲の外を変えた扱いにする
         return [f".git（変えたファイルを確かめられません: {exc}）"]
 

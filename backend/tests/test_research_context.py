@@ -65,7 +65,7 @@ def _harness(prompts, *, overflow_first=False, fetch_text=None):
             return json.dumps({"objective": "合金の透磁率", "sub_questions": ["透磁率は", "比較は"], "search_queries": ["alloy permeability", "alloy data"],
                                "evaluation_criteria": [], "source_types": ["web"]})
         if name == "deep_research_assessment":
-            return json.dumps({"sufficient": False, "coverage_score": 40, "gaps": [], "contradictions": [], "next_queries": ["alloy more"]})
+            return json.dumps({"answers": [], "gaps": [], "contradictions": [], "next_queries": ["alloy more"]})
         if name == "deep_research_notes":
             return json.dumps({"notes": [{"text": f"{NEEDLE}[1]", "refs": [1]}, {"text": "根拠の無い数値 99999[1]", "refs": [1]}]})
         prompts.append(messages[-1]["content"])
@@ -169,7 +169,7 @@ def test_stops_after_two_rounds_without_new_notes_ignoring_self_score():
     async def complete2(messages, *, max_tokens, response_format=None):
         name = (response_format or {}).get("name")
         if name == "deep_research_assessment":
-            return json.dumps({"sufficient": True, "coverage_score": 0, "gaps": [], "contradictions": [], "next_queries": [f"more {state['n']}"]})
+            return json.dumps({"answers": [], "gaps": [], "contradictions": [], "next_queries": [f"more {state['n']}"]})
         if name == "deep_research_notes":
             state["calls"] = state.get("calls", 0) + 1
             notes = [{"text": f"{NEEDLE}[1]", "refs": [1], "conditions": ""}] if state["calls"] == 1 else []
