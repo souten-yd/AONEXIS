@@ -16,6 +16,8 @@ from app.platforms.launchd_units import launchctl
 _LABEL = re.compile(r"com\.controldeck\.([a-z][a-z0-9-]{0,30})")
 # 更新の仕事へ渡す環境。ほかは渡さない（run-web.sh と同じ考え）
 _KEEP = ("HOME", "USER", "LANG", "TMPDIR", "PATH", "PYTHONPYCACHEPREFIX", "CONTROL_DECK_CONFIG", "CONTROL_DECK_ROOT", "CONTROL_DECK_SERVICE")
+JOB = "-update"       # 更新の仕事の名前（本体の名前に付ける）
+NOT_FOUND = 113      # launchctl print の「登録が無い」
 STOP_LIMIT = 75      # 会話・DB を閉じて終わるまで（service.sh の ExitTimeOut 60 秒より少し長く）
 START_LIMIT = 40     # 次が上がるまで（launchd は起動の間隔を 10 秒以上あける）
 
@@ -74,8 +76,16 @@ def restart() -> str:
     return ""
 
 
+def job_lost() -> bool:
+    """更新の仕事が動いていないと言い切れるか。ログアウト・再起動・kill で消えたときに使う。launchctl が答えなければ False。"""
+    if not name():
+        return False
+    code, out = launchctl("print", _target(JOB))
+    return code == NOT_FOUND or (code == 0 and not re.search(r"^\tpid = \d+", out, re.MULTILINE))
+
+
 def start_job(argv: list[str], cwd: Path, plist: Path) -> str:
-    target = _target("-update")
+    target = _target(JOB)
     registered, pid = _state(target)
     if pid is not None:
         return "前の更新がまだ動いています"
@@ -84,14 +94,17 @@ def start_job(argv: list[str], cwd: Path, plist: Path) -> str:
         if not _wait(lambda: not _state(target)[0], 15):
             return "前の更新の登録を外せません"
     log = root() / "logs" / f"{name()}-update.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.touch(mode=0o600)
-    plist.parent.mkdir(parents=True, exist_ok=True)
-    plist.write_bytes(plistlib.dumps({
-        "Label": target.rpartition("/")[2], "ProgramArguments": argv, "WorkingDirectory": str(cwd), "RunAtLoad": True,
-        "EnvironmentVariables": {key: os.environ[key] for key in _KEEP if os.environ.get(key)},
-        "ProcessType": "Interactive", "Umask": 0o077, "StandardOutPath": str(log), "StandardErrorPath": str(log),
-    }))
-    plist.chmod(0o600)
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.touch(mode=0o600)
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        plist.write_bytes(plistlib.dumps({
+            "Label": target.rpartition("/")[2], "ProgramArguments": argv, "WorkingDirectory": str(cwd), "RunAtLoad": True,
+            "EnvironmentVariables": {key: os.environ[key] for key in _KEEP if os.environ.get(key)},
+            "ProcessType": "Interactive", "Umask": 0o077, "StandardOutPath": str(log), "StandardErrorPath": str(log),
+        }))
+        plist.chmod(0o600)
+    except OSError as exc:
+        return f"更新の準備のファイルを書けません（{exc.strerror or '不明'}）。空き容量と権限を確かめてください"
     code, _ = launchctl("bootstrap", target.rpartition("/")[0], str(plist))
     return "" if code == 0 else "更新の仕事を始められません"

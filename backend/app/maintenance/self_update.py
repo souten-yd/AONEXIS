@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -33,6 +34,10 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 class SelfUpdateError(RuntimeError):
     pass
+
+
+class UpdatePostponed(SelfUpdateError):
+    """使用中などで見送った（版が悪いのではない）。自動更新の失敗の回数に数えない。"""
 
 
 def _state_path() -> Path:
@@ -76,6 +81,8 @@ def _history_entry(state: dict[str, Any]) -> dict:
     entry["automatic"] = bool(entry["automatic"])
     if state.get("kind"):    # 前の版へ戻した記録の印（無ければ通常の更新。既存の記録の形は変えない）
         entry["kind"] = str(state["kind"])
+    if state.get("postponed"):
+        entry["postponed"] = True
     entry["finished_at"] = entry["finished_at"] or int(time.time())
     return entry
 
@@ -97,12 +104,43 @@ def _record_history(state: dict[str, Any]) -> None:
         pass
 
 
-def _saved_state() -> dict:
+def _read_state() -> dict:
     try:
         value = json.loads(_state_path().read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+START_GRACE = 120       # 「開始待ち」を書いてから仕事が登録されるまでの余裕（戻しは、その間に最新の Release も調べる）
+_lost_lock = threading.Lock()
+
+
+def _in_progress(state: dict) -> bool:
+    phase = state.get("phase")
+    return phase == "running" or (phase == "scheduled" and time.time() - float(state.get("started_at") or 0) > START_GRACE)
+
+
+def _saved_state() -> dict:
+    """更新の状態。仕事が結果を書かずに消えていたら（Mac のログアウト・再起動・kill）、ここで失敗にして履歴へ残す。
+
+    「更新中」のまま残ると、自動更新も画面の釦も前の版へ戻す操作も、ずっと断られる。"""
+    state = _read_state()
+    if not _in_progress(state):
+        return state
+    with _lost_lock:
+        error = host.update_job_lost()
+        state = _read_state()       # 確かめている間に、仕事が結果を書いて終わったかもしれない
+        if not error or not _in_progress(state):
+            return state
+        state = {**state, "phase": "failed", "error": error, "interrupted": True, "finished_at": int(time.time())}
+        state.pop("step", None)
+        try:
+            _write_state(state)
+            _record_history(state)
+        except OSError:
+            pass
+        return state
 
 
 def _cmd(argv: list[str], *, timeout: int = 30, check: bool = True, cwd: Path | None = None) -> str:
@@ -332,13 +370,13 @@ def _wait_for_chat() -> BinaryIO:
             return handle
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise SelfUpdateError("会話・OpenCodeの作業が続いているため、更新を見送りました")
+            raise UpdatePostponed("会話・OpenCodeの作業が続いているため、更新を見送りました")
         time.sleep(min(2, remaining))
 
 
 def _check_checkout_unchanged(old: str) -> None:
     if _preflight() != old:
-        raise SelfUpdateError("待機中に本体のコミットが変わったため、処理を見送りました")
+        raise UpdatePostponed("待機中に本体のコミットが変わったため、処理を見送りました")
 
 
 def apply(expected_sha: str) -> None:
@@ -413,7 +451,7 @@ def apply(expected_sha: str) -> None:
                         error += "。作業ツリーが変更されているため手動復旧が必要です"
                 except Exception:
                     error += "。自動ロールバックできませんでした"
-            save({"phase": "failed", "error": error,
+            save({"phase": "failed", "error": error, **({"postponed": True} if isinstance(exc, UpdatePostponed) else {}),
                           "old_sha": old, "target_sha": expected_sha,
                           "finished_at": int(time.time())})
             raise
@@ -452,6 +490,8 @@ def rollback_target(target: str = "previous") -> dict:
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, head],
                       capture_output=True, timeout=30, check=False).returncode != 0:
         raise SelfUpdateError("戻し先がいまの版より前の版ではありません")
+    if problem := host.rollback_problem(lambda path: _git("show", f"{sha}:{path}", check=False)):
+        raise SelfUpdateError(problem)
     if _git("diff", "--name-only", sha, head, "--", MIGRATIONS_PATH):
         raise SelfUpdateError("この範囲には DB の移行が含まれます。コードだけ戻すと DB と合わなくなるため戻しません（バックアップからの復元を人が判断してください）")
     return {"target_sha": sha, "release_tag": tag, "current_sha": head, "current_release_tag": names.get(head, "")}

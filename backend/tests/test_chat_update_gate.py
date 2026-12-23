@@ -133,3 +133,5 @@ def test_update_rechecks_checkout_after_wait_and_before_switch(monkeypatch, tmp_
         getattr(self_update, action)(new)
     assert commands == (["backup"] if after_backup else [])
     assert states[-1]["phase"] == "failed"
+    if action == "apply":
+        assert states[-1]["postponed"] is True      # 版の失敗ではないので、自動更新の回数に数えない

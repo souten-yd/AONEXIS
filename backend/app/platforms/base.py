@@ -157,6 +157,14 @@ class HostPlatform:
         """更新の仕事を、本体が止まっても続く別の仕事として始める（options は systemd-run にだけ渡す）。始められなければ理由を返す。"""
         return self.update_problem()
 
+    def update_job_lost(self) -> str:
+        """更新の仕事が、結果を書かずに消えていれば、画面に出す文。動いている・確かめられないときは空。"""
+        return ""
+
+    def rollback_problem(self, read: Callable[[str], str]) -> str:
+        """その版へ画面から戻せない理由。戻せれば空（read は戻し先の版のファイルを読む。無ければ空文字）。"""
+        return ""
+
     def update_python(self, repo: Path) -> str:
         """更新の仕事を動かす python。"""
         return str(repo / ".venv" / "bin" / "python")

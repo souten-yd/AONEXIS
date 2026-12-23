@@ -846,7 +846,7 @@ const STEP_LABELS: Record<string, string> = {
   fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
 };
 
-interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[] }
+interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string }
 
 /** 正式 Release は、使われていない時間に自動で適用する（L1、docs/POLICY-autonomous-development.md）。
  * 手動の「本体を更新」も残す。自動で適用した結果は通知先へ届き、履歴（UpdateHistoryList）と次に開いた画面の知らせにも出る。 */
@@ -926,7 +926,9 @@ function ControlDeckUpdateSection() {
           )}
           {auto.data.enabled && (
             <p className="text-[11px] text-zinc-500" data-auto-update-wait>
-              {auto.data.force
+              {auto.data.gave_up && auto.data.gave_up === data?.remote_sha
+                ? `${versionName(data.release_tag, data.remote_sha)} は続けて失敗したため、自動では更新しません。次の Release から再開します。「本体を更新」で今すぐ試せます`
+                : auto.data.force
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認し、見つけたらすぐ適用します`
                 : !data?.update_available
                 ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認します。見つけたら、使われていない状態が ${auto.data.idle_minutes} 分続いた時点で適用します`

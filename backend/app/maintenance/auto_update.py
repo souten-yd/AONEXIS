@@ -97,6 +97,27 @@ def clear_hold() -> None:
     _hold_path().unlink(missing_ok=True)
 
 
+GIVE_UP_AFTER = 2     # 同じ Release の自動の更新が、続けてこの回数だけ失敗したら、自動では試さない
+
+
+def gave_up() -> str:
+    """自動で試すのをやめた Release のコミット。無ければ空。
+
+    起動しない版を確認のたび（5 分ごと）に試すと、そのたびに 2 回再起動する。新しい Release が出るか、手動で更新すれば解ける。
+    履歴の新しい順に、同じ Release への自動の失敗が続いた数を見る（使用中で見送った回は数えない）。"""
+    from app.maintenance import self_update
+
+    target, count = "", 0
+    for item in self_update.history():
+        if item.get("postponed"):
+            continue
+        sha = str(item.get("target_sha") or "")
+        if item.get("phase") != "failed" or not item.get("automatic") or not sha or (target and sha != target):
+            break
+        target, count = sha, count + 1
+    return target if count >= GIVE_UP_AFTER else ""
+
+
 def _prompt_path() -> Path:
     return data_dir() / "updates" / "apply-now.json"
 
@@ -264,8 +285,11 @@ async def report_result_once() -> None:
         await notify("AONEXIS を更新しました",
                      f"{state.get('release_tag') or ''} を自動で適用しました（{str(state.get('new_sha', ''))[:12]}）。")
     else:
-        await notify("AONEXIS の自動更新に失敗しました",
-                     f"{state.get('error') or '原因不明'}。前の版で動いています。")
+        # 途中で止まったときは、どちらの版で動いているか分からない
+        after = "" if state.get("interrupted") else "前の版で動いています。"
+        if state.get("target_sha") and await asyncio.to_thread(gave_up) == state["target_sha"]:
+            after += f"{GIVE_UP_AFTER} 回続けて失敗したため、新しい Release が出るまで自動では更新しません。"
+        await notify("AONEXIS の自動更新に失敗しました", f"{state.get('error') or '原因不明'}。{after}")
     state["reported"] = True
     await asyncio.to_thread(self_update._write_state, state)
 
@@ -289,6 +313,10 @@ async def tick(idle_since: float | None, now: float) -> float | None:
                         current.get("release_tag"))
             return None
         clear_hold()          # 新しい Release が出た・保留を使わない設定: 保留を解く
+    if (await asyncio.to_thread(gave_up) == str(current.get("remote_sha"))
+            and not _prompt_requested(str(current.get("release_tag") or ""))):      # 利用者が承認した Release は試す
+        logger.info("更新 %s は続けて失敗したため、自動では試しません（新しい Release が出るか、手動の更新で解けます）", current.get("release_tag"))
+        return None
     await reap_stalled_chat_jobs()      # 止まった chat.completion だけ閉じる（条件は reap_stalled_chat_jobs）
     if settings["force"]:
         # 強制でも Job が動いている間は待つ（2026-12-04 本の取り込みが更新の再起動で中断された）

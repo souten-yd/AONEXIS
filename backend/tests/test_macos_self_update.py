@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,52 @@ def test_a_running_update_is_not_replaced(launchd, monkeypatch):
     assert launchd.jobs[JOB] == 99 and self_update.history()[0]["phase"] == "failed"
 
 
+def test_a_full_disk_is_reported_instead_of_staying_scheduled(launchd, monkeypatch, tmp_path):
+    """仕事のファイルを書けないとき、「開始待ち」のまま固まらず、理由を出して失敗で終わること。"""
+    (tmp_path / "root").write_text("フォルダを作れない")
+    monkeypatch.setattr(self_update, "status", lambda: {"error": "", "can_update": True, "remote_sha": NEW, "update_available": True})
+    with pytest.raises(self_update.SelfUpdateError, match="書けません"):
+        self_update.start(NEW)
+    assert self_update._read_state()["phase"] == "failed" and JOB not in launchd.jobs
+
+
+# ---------------------------------------------------------------- 途中で消えた仕事
+@pytest.mark.parametrize("registered", [False, True])
+@pytest.mark.parametrize("state", [{"phase": "running", "step": "build"}, {"phase": "scheduled", "started_at": 1}])
+def test_an_update_that_vanished_becomes_a_failure_once(launchd, registered, state):
+    """ログアウト・再起動・kill で仕事が消えたら、どこから読んでも失敗になり、履歴に 1 件だけ残り、次の操作を断らないこと。
+
+    根拠: 2026-12-23 の評価。「更新中」のまま残り、自動更新・画面・前の版へ戻す が、ずっと断られた。"""
+    if registered:
+        launchd.jobs[JOB] = None
+    self_update._write_state({**state, "automatic": True, "target_sha": NEW, "release_tag": "ControlDeck_v9.0"})
+    for _ in range(2):
+        found = self_update._saved_state()
+        assert found["phase"] == "failed" and "install.sh" in found["error"] and "step" not in found
+    assert [(item["phase"], item["automatic"], item["target_sha"]) for item in self_update.history()] == [("failed", True, NEW)]
+
+
+@pytest.mark.parametrize("why", ["動いている", "始めた直後", "launchctl が答えない", "名前が分からない", "確かめている間に終わった"])
+def test_an_update_is_not_failed_by_mistake(launchd, monkeypatch, why):
+    """仕事自身や画面が、生きている更新・終わった更新を失敗に書き換えないこと。"""
+    state = {"phase": "running", "target_sha": NEW}
+    if why == "動いている":
+        launchd.jobs[JOB] = os.getpid()
+    elif why == "始めた直後":
+        state = {"phase": "scheduled", "target_sha": NEW, "started_at": int(time.time())}
+    elif why == "launchctl が答えない":
+        monkeypatch.setattr(launchd_web, "launchctl", lambda *a, **k: (-1, "timed out"))
+    elif why == "名前が分からない":
+        monkeypatch.setenv("CONTROL_DECK_SERVICE", "")
+    else:
+        def finished(*_, **__):
+            self_update._write_state({"phase": "succeeded", "target_sha": NEW})
+            return 0, "\tstate = not running"
+        monkeypatch.setattr(launchd_web, "launchctl", finished)
+    self_update._write_state(state)
+    assert self_update._saved_state()["phase"] != "failed" and self_update._read_state()["phase"] != "failed"
+
+
 # ---------------------------------------------------------------- 通しの流れ（成功と、それぞれの段の失敗）
 @pytest.mark.parametrize("action", ["apply", "rollback"])
 @pytest.mark.parametrize("failing", ["", "prepare", "restart", "health"])
@@ -214,6 +261,18 @@ def test_the_screen_says_why_it_cannot_update(launchd, monkeypatch, change, word
     assert launchd.calls == []
 
 
+def test_a_version_without_the_mac_updater_is_refused_before_anything_starts(launchd, monkeypatch):
+    names, script = {OLD: "ControlDeck_v0.1", NEW: "ControlDeck_v9.0"}, {"text": "--no-service"}
+    monkeypatch.setattr(self_update, "_preflight", lambda: NEW)
+    monkeypatch.setattr(self_update, "_release_names", lambda: names)
+    monkeypatch.setattr(self_update, "_git", lambda *args, **_: script["text"] if args[0] == "show" else "")
+    monkeypatch.setattr(self_update.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    with pytest.raises(self_update.SelfUpdateError, match="古く"):
+        self_update.rollback_target("ControlDeck_v0.1")
+    script["text"] = "--prepare-only"
+    assert self_update.rollback_target("ControlDeck_v0.1")["target_sha"] == OLD
+
+
 def test_git_is_not_called_without_the_developer_tools(launchd, monkeypatch, tmp_path):
     """道具が無いときに /usr/bin/git を呼ぶと、サーバの画面に取得の窓が出る。"""
     (tmp_path / ".git").mkdir()
@@ -239,10 +298,10 @@ def installed(tmp_path):
     shutil.copytree(REPO / "deploy/macos", repo / "deploy/macos")
     install = (repo / "deploy/macos/install.sh").read_text()
     version = {key: install.split(f"{key}=")[1].split("\n")[0] for key in ("UV_VERSION", "NODE_VERSION")}
-    script(root / f"tools/uv-{version['UV_VERSION']}/uv", f'echo "uv $*" >> "{log}"')
+    script(root / f"tools/uv-{version['UV_VERSION']}/uv", f'echo "uv $*" >> "{log}"; [ ! -f "{tmp_path}/offline" ] || [[ "$*" = *--offline* ]]')
     node = root / f"tools/node-{version['NODE_VERSION']}/bin"
     script(node / "node", "")
-    script(node / "npm", f'echo "npm $1" >> "{log}"; [ "$1" = ci ] || {{ [ ! -f broken ] || exit 1; mkdir -p dist; cp src/a.ts dist/index.html; }}')
+    script(node / "npm", f'echo "npm $1" >> "{log}"; [ ! -f "{tmp_path}/offline" ] || exit 1; [ "$1" = ci ] || {{ [ ! -f broken ] || exit 1; rm -rf dist; mkdir -p dist; cp src/a.ts dist/index.html; }}')
     script(root / "venv/bin/python", "echo 18765")
     script(repo / "deploy/macos/build-app.sh", f'echo "app $*" >> "{log}"; exit 1')
     script(tmp_path / "bin/launchctl", f'echo "launchctl $*" >> "{log}"')
@@ -283,6 +342,27 @@ def test_going_back_after_a_failed_build_needs_no_rebuild(installed):
     (repo / "frontend/broken").unlink()
     (repo / "frontend/src/a.ts").write_text("v1")
     assert prepare() == (0, []) and (repo / "frontend/dist/index.html").read_text() == "v1"
+
+
+@mac_only
+def test_going_back_offline_after_the_new_screen_was_built(installed, tmp_path):
+    """新しい版の画面まで作ったあとで失敗し、通信も切れているとき、控えた画面と取得済みの部品で前の版へ戻れること。控えは 1 つより増えない。"""
+    root, repo, prepare = installed
+    source, needs, screen = repo / "frontend/src/a.ts", repo / "backend/requirements.txt", repo / "frontend/dist/index.html"
+    prepare()
+    for version in ("v2", "v3"):
+        source.write_text(version)
+        needs.write_text(version)
+        assert prepare()[0] == 0 and screen.read_text() == version
+    (tmp_path / "offline").touch()
+    source.write_text("v2")
+    needs.write_text("v2")
+    assert prepare() == (0, ["uv pip install", "uv pip install"]) and screen.read_text() == "v2"
+    assert prepare() == (0, [])
+    assert sorted(path.name for path in (root / "cache").iterdir()) == [], "控えや作業の残りが溜まっている"
+    source.write_text("v4")
+    assert prepare()[0] != 0 and screen.read_text() == "v2"
+    assert [path.name for path in (root / "cache").iterdir()] == ["dist-previous"]
 
 
 @mac_only
