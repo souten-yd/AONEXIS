@@ -14,6 +14,7 @@
  * 共通 UI の回帰（models-runtime-common.spec.ts）と重複しないよう、従来の登録の目録データだけを確かめる。
  */
 import { expect, test } from "@playwright/test";
+import { requireRuntime } from "./support/runtimes";
 import { establishSession, hasSession } from "./support/session";
 
 type Quant = { id: string; label: string; download_gib: number | null; memory_gib: number | null;
@@ -81,6 +82,7 @@ for (const width of [1280, 320]) {
     test.skip(!hasSession(), "E2E credentials required");
     await page.setViewportSize({ width, height: 900 });
     await establishSession(page, context);
+    await requireRuntime(page, "strata");
     await page.route("**/api/v1/models/strata/catalog", (route) => route.fulfill({ json: CATALOG }));
     const sheet = await openStrataRegistration(page);
 
@@ -137,6 +139,7 @@ test("Strata catalog failure shows an alert and disables save at 1280px", async 
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
+  await requireRuntime(page, "strata");
   await page.route("**/api/v1/models/strata/catalog", (route) => route.fulfill({ status: 500, json: { detail: "catalog failure" } }));
   const sheet = await openStrataRegistration(page);
   await expect(sheet.getByRole("alert")).toContainText("目録を取得できませんでした。再読み込みしてください");

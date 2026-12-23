@@ -356,36 +356,9 @@ def _validate_engine_settings(value: dict | None) -> dict[str, str]:
 
 
 def _register_checked(alias: str, wanted: dict, *, replace: bool) -> None:
-    from app.security import model_intake
-
-    def commit() -> None:
-        cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
-                    error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
-
-    with _registry_lock:
-        current = _read().get(alias)
-        if replace != (current is not None):
-            # Preserve the normal registration error without inspecting another tree.
-            commit()
-            return
-        if current and _running(alias):
-            # Lifecycle toggles must not re-scan a live model. Register rejects other edits.
-            if "_local_scan" in current:
-                wanted["_local_scan"] = current["_local_scan"]
-            commit()
-            return
-
-    roots = tuple(dict.fromkeys(Path(wanted[key]) for key in ("model_path", "drafter_path") if wanted[key]))
-    try:
-        wanted["_local_scan"] = model_intake.check_registration(
-            roots, source=f"sly-radiance:{alias}", previous=(current or {}).get("_local_scan"))
-    except model_intake.RegistrationScanError as exc:
-        raise SlyRadianceError(str(exc)) from exc
-
-    with _registry_lock:
-        if _read().get(alias) != current:
-            raise SlyRadianceError("検査中にモデル設定が変わりました。最新の設定を開き直してください")
-        commit()
+    folders = tuple(dict.fromkeys(Path(wanted[key]) for key in ("model_path", "drafter_path") if wanted[key]))
+    cr.register_scanned(RUNTIME, alias, wanted, replace=replace, lock=_registry_lock, folders=folders, read=_read, write=_write,
+                        running=_running, error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
 
 
 def save_instance(alias: str, *, model_path: str, port: int, drafter_path: str = "", context: int = 131072,

@@ -31,7 +31,7 @@ def _binding_for(base_url: str, model: str) -> _Binding | None:
         instance = matches[0]
         alias = str(instance["alias"])
         kind = instance.get("runtime")
-        if kind == "sly-radiance":
+        if kind in ("sly-radiance", "mlx"):
             # These engines need separate review (e.g. doc VLM may load model-provided code).
             return None
         require_local_target(AITarget(base_url=base_url, model=alias, gateway_managed=True))

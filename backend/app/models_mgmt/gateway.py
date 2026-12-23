@@ -433,9 +433,21 @@ def internal_api_key(base: str, api_key: str | None = None) -> str:
     ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。宛先は Workflow などで利用者が書けるので、
     鍵を付けるのは自分のゲートウェイだけ（道の形が同じだけの、よその機械へは送らない）。
     """
+    from app.models_mgmt import mlx
+
+    if key := mlx.key_for(base):
+        return key              # この機械の MLX のサーバーは鍵が要る。呼び手の持つ鍵（ゲートウェイの鍵など）は渡さない
     if api_key:
         return api_key
     return (get_api_key(create=True) or "sk-no-key") if is_own_gateway(base) else "sk-no-key"
+
+
+def _runtime_headers(instance: dict) -> dict[str, str]:
+    """実インスタンスのサーバーが求める鍵のヘッダー（MLX だけ。ほかは空）。"""
+    from app.models_mgmt import llm_adapters
+
+    adapter = llm_adapters.get(str(instance.get("runtime")))
+    return adapter.auth_headers() if adapter else {}
 
 
 def client_headers(base: str, caller: str) -> dict[str, str]:
@@ -1241,6 +1253,15 @@ async def _gateway_chat(request: Request):
                 await _fit_maya_output(payload, port)
             elif instance.get("runtime") == "sly-radiance":
                 await _fit_sly_output(payload, alias)
+            elif instance.get("runtime") == "mlx":
+                from app.models_mgmt import mlx
+
+                try:
+                    await asyncio.to_thread(mlx.prepare, payload, instance)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                _clamp_output(payload, await mlx.prompt_room(alias, payload.get("messages") or []))
+            headers = await asyncio.to_thread(_runtime_headers, instance)
     except (Exception, asyncio.CancelledError):
         await release_all()
         raise
@@ -1305,13 +1326,13 @@ async def _gateway_chat(request: Request):
             with llm_trace.stage("forward"):
                 try:
                     upstream = await client.send(
-                        client.build_request("POST", target, json=payload), stream=True,
+                        client.build_request("POST", target, json=payload, headers=headers), stream=True,
                     )
                 except httpx.ConnectError:
                     if not await _retry_after_connect_failure(alias):
                         raise
                     upstream = await client.send(
-                        client.build_request("POST", target, json=payload), stream=True,
+                        client.build_request("POST", target, json=payload, headers=headers), stream=True,
                     )
         except (Exception, asyncio.CancelledError):
             await client.aclose()
@@ -1386,11 +1407,11 @@ async def _gateway_chat(request: Request):
             with llm_trace.stage("forward"):
                 async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None) as client:
                     try:
-                        upstream = await client.post(target, json=payload)
+                        upstream = await client.post(target, json=payload, headers=headers)
                     except httpx.ConnectError:
                         if not await _retry_after_connect_failure(alias):
                             raise
-                        upstream = await client.post(target, json=payload)
+                        upstream = await client.post(target, json=payload, headers=headers)
         finally:
             try:
                 body = upstream.json() if upstream is not None and upstream.status_code < 400 else {}

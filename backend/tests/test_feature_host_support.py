@@ -42,8 +42,64 @@ def test_linux_status_is_unchanged(monkeypatch, tmp_path):
     original = {"kind": "x", "installed": True, "available": True, "error": "壊れ", "enabled": True, "health": "failed"}
     monkeypatch.setattr(registry, "_status", lambda _id: dict(original))
     for feature_id in registry.FEATURES:
+        if registry.FEATURES[feature_id].get("host") == "macos":      # Mac 専用の物は一覧に出さない（下の試験）
+            continue
         assert host_support.reason(feature_id) == "" and host_support.unsupported(feature_id) == ""
         assert registry.status(feature_id) == original
+
+
+def test_mac_only_runtime_is_not_listed_on_linux(monkeypatch, tmp_path):
+    """目的: Mac 専用の MLX を Linux の「機能と拡張」に出さず、名指しされても導入しないこと。
+    評価: Linux の一覧に無く理由が付く。Mac の一覧にはある。対象: registry.list_features・host_support。根拠: 利用者「Linux は今のまま」。"""
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id})
+    for platform, shown in ((LinuxPlatform(), False), (MacPlatform(), True)):
+        use(monkeypatch, platform)
+        registry.invalidate_feature_cache()
+        assert ("mlx" in [row["id"] for row in registry.list_features()]) is shown
+        assert bool(host_support.reason("mlx")) is not shown
+    registry.invalidate_feature_cache()
+
+
+def test_every_door_refuses_a_mac_only_runtime_on_linux(admin_client, monkeypatch, tmp_path, capsys):
+    """目的: 一覧に出ない MLX を Linux で名指ししても、どの口からも導入・更新・確認が始まらず、理由が返ること。
+    評価: 画面の口・まとめて導入・本番の道具（計画だけでも）・命令行・毎日の自動更新。取得と上流への問い合わせは呼ばれたら失敗。
+    対象: features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。"""
+    import asyncio
+
+    from app.addons import ops_tools
+    from app.features import cli, gpu_runtime
+
+    def forbidden(*_a, **_k):
+        pytest.fail("Linux で Mac 専用の MLX に取りかかった")
+
+    use(monkeypatch, LinuxPlatform())
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    for name in ("install", "update", "release_status"):
+        monkeypatch.setattr(gpu_runtime, name, forbidden)
+    why = "Mac 専用"
+    api = "/api/v1/features"
+    for answer in (admin_client.post(f"{api}/mlx/install-jobs", json={}, headers=CSRF_HEADERS),
+                   admin_client.post(f"{api}/mlx/update-jobs", json={}, headers=CSRF_HEADERS),
+                   admin_client.post(f"{api}/mlx/enable", headers=CSRF_HEADERS),
+                   admin_client.get(f"{api}/mlx/release-status")):
+        assert answer.status_code == 422 and why in answer.text
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"id": feature_id, "installed": feature_id != "mlx", "managed": True,
+                                                                "error": "", "kind": registry.FEATURES[feature_id]["kind"]})
+    registry.invalidate_feature_cache()
+    bulk = admin_client.post(f"{api}/install-all-jobs", json={"category": registry.category("mlx"), "feature_ids": ["mlx"]}, headers=CSRF_HEADERS)
+    assert bulk.status_code == 422
+    assert "mlx" not in [item["id"] for item in auto_update.targets()]
+    for dry_run in (True, False):
+        with pytest.raises(ops_tools.OpsError, match=why):
+            asyncio.run(ops_tools.addon_update({"addon_id": "mlx", "reason": "更新の確認", "dry_run": dry_run,
+                                                "confirmed_by_user": True}, 1))
+    for action in ("install", "update", "enable"):
+        monkeypatch.setattr(sys, "argv", ["control-deck-feature", action, "mlx"])
+        with pytest.raises(SystemExit):
+            cli.main()
+        assert why in capsys.readouterr().err
+    registry.invalidate_feature_cache()
 
 
 @pytest.mark.parametrize("feature_id", UNSUPPORTED)
@@ -66,7 +122,7 @@ def test_linux_only_features_are_never_fetched_on_mac(mac, monkeypatch, feature_
 
 def test_install_and_update_jobs_are_refused_on_mac(admin_client, mac):
     """目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。"""
-    for path, reason in (("maya-s/install-jobs", "まだ Mac に対応していません"), ("maya-s/update-jobs", "まだ Mac に対応していません"),
+    for path, reason in (("maya-s/install-jobs", "この Mac では使えません"), ("maya-s/update-jobs", "この Mac では使えません"),
                          ("media-forge/install-jobs", "Mac では使えません")):
         response = admin_client.post(f"/api/v1/features/{path}", json={}, headers=CSRF_HEADERS)
         assert response.status_code == 422 and reason in response.text

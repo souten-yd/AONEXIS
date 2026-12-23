@@ -637,6 +637,21 @@ def _register_sly_radiance(register: dict, saved: list[str]) -> str:
     return alias
 
 
+def _register_mlx(register: dict, saved: list[str]) -> str:
+    """MLX: 取得したフォルダ（config.json + safetensors）を登録する。"""
+    from pathlib import Path as _Path
+
+    from app.models_mgmt import mlx
+
+    alias = str(register.get("alias") or "").strip()
+    if not alias:
+        return ""
+    fields = {key: int(register[key]) for key in ("context", "max_num_seqs") if register.get(key) is not None}
+    _save_with_port(lambda *, port: mlx.save_instance(alias, model_path=str(_Path(saved[0]).parent), port=port, **fields),
+                    mlx.MlxError, register)
+    return alias
+
+
 def _register_radiance(register: dict, saved: list[str]) -> str:
     """Radiance: 取得した .rad ファイルをそのまま既存の登録 API へ渡す（Sly と混ぜない）。"""
     from app.models_mgmt import radiance
@@ -700,6 +715,8 @@ def _register_dispatch(register: dict, saved: list[str]) -> str:
         return _register_radiance(register, saved)
     if runtime == "sly-radiance":
         return _register_sly_radiance(register, saved)
+    if runtime == "mlx":
+        return _register_mlx(register, saved)
     if runtime == "strata":
         return _register_strata(register, saved)
     # Maya の登録は Maya 本体の目録（probe）から行う（#21 の担当）。ここでは受け付けない。

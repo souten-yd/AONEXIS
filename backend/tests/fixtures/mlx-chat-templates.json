@@ -1,0 +1,142 @@
+{
+ "mlx-qwen3.5-9b": {
+  "revision": "b455506b0f574c74616dbcd56879bde38fafcff3",
+  "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
+  "lines": [
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-qwen3.8-27b": {
+  "revision": "6067b15cf581666a4aecf6af3afaba4bb5efc20c",
+  "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
+  "lines": [
+   "{%- if enable_thinking is undefined or enable_thinking is true %}",
+   "{%- set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}",
+   "{%- if resolved_reasoning_effort not in ('xhigh', 'medium', 'low') %}",
+   "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported types are xhigh (default), medium, and low.') }}",
+   "{%- if resolved_reasoning_effort == 'xhigh' %}",
+   "{%- set reasoning_instructions = 'Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.' %}",
+   "{%- elif resolved_reasoning_effort == 'low' %}",
+   "{%- set reasoning_instructions = 'Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration.' %}",
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-qwen3.5-4b": {
+  "revision": "32f3e8ecf65426fc3306969496342d504bfa13f3",
+  "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
+  "lines": [
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-muse-glimmer-1.5-30b": {
+  "revision": "1b47fc5b30bc9a64650fb3ac3ee30451957fdca4",
+  "sha256": "ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3",
+  "lines": [
+   "{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}",
+   "{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}",
+   "{%- if not (reasoning_effort is string and reasoning_effort in reasoning_effort_map) -%}",
+   "{{- raise_exception('Unsupported reasoning_effort: ' ~ reasoning_effort ~ '. Expected one of: low, medium, high, xhigh.') -}}",
+   "| replace('Reasoning effort', 'Reasoning strength')",
+   "| replace('reasoning effort', 'reasoning strength')",
+   "{%- set sys.parts = sys.parts + ['Reasoning strength: ' ~ reasoning_effort_map[reasoning_effort] ~ '.'] -%}"
+  ]
+ },
+ "mlx-inkling-2-mini": {
+  "revision": "af9152e595415dd13dce300f88fcadbc845fb659",
+  "sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+  "lines": [
+   "{%- set effort_map = {\"none\": 0.0, \"minimal\": 0.1, \"low\": 0.2, \"medium\": 0.7, \"high\": 0.9, \"xhigh\": 0.99, \"max\": 0.99} -%}",
+   "{%- macro emit_thinking_effort() -%}",
+   "{%- set eff = reasoning_effort if reasoning_effort is defined and reasoning_effort is not none else 0.9 -%}",
+   "{%- if key not in effort_map -%}",
+   "{{- raise_exception(\"Unknown reasoning_effort: \" ~ eff) -}}",
+   "{%- set num = effort_map[key] -%}",
+   "{{- raise_exception(\"reasoning_effort must be in [0.0, 0.99]\") -}}",
+   "{{- \"<|message_system|><|content_text|>Thinking effort level: \" -}}",
+   "{%- set state = namespace(effort_emitted=false) -%}",
+   "{%- if not state.effort_emitted and message.role != \"system\" -%}",
+   "{{- emit_thinking_effort() -}}",
+   "{%- set state.effort_emitted = true -%}",
+   "{%- if not state.effort_emitted -%}",
+   "{{- emit_thinking_effort() -}}"
+  ]
+ },
+ "mlx-gemma-4-26b-a4b": {
+  "revision": "aa5e2e50376f54254d503276ca2222ea8569b95e",
+  "sha256": "29af862bccabb14b90a4ff951bcd14c33fe74b651c5f07fc7f2e9aa46a59fe7c",
+  "lines": [
+   "{%- if (enable_thinking is defined and enable_thinking) or tools or messages[0]['role'] in ['system', 'developer'] -%}",
+   "{%- if enable_thinking is defined and enable_thinking -%}",
+   "{%- if not enable_thinking | default(false) -%}"
+  ]
+ },
+ "mlx-gpt-oss-20b": {
+  "revision": "773a7da77e569019bb0fd17a554b263738d669a3",
+  "sha256": "a4c9919cbbd4acdd51ccffe22da049264b1b73e59055fa58811a99efbd7c8146",
+  "lines": [
+   "- \"reasoning_effort\": A string that describes the reasoning effort, defaults to \"medium\".",
+   "{%- if reasoning_effort is not defined %}",
+   "{%- set reasoning_effort = \"medium\" %}",
+   "{{- \"Reasoning: \" + reasoning_effort + \"\\n\\n\" }}"
+  ]
+ },
+ "mlx-ministral-3-14b": {
+  "revision": "95b6f345475c8c8c92b7959d02f4ad86d3ba8384",
+  "sha256": "87e109c99619246a45ca19ab968d7de9834f8cd124ff772124f846bcd40e60f4",
+  "lines": []
+ },
+ "mlx-gemma-4-12b": {
+  "revision": "f45bda5639cf187cd5f127a5484813f5f1e3a6ad",
+  "sha256": "36e3a42e5cf14cd0020e72d92e1fdd9970f59b82170e421f0cbe1bb42bead3f0",
+  "lines": [
+   "{%- if (enable_thinking is defined and enable_thinking) or tools or messages[0]['role'] in ['system', 'developer'] -%}",
+   "{%- if enable_thinking is defined and enable_thinking -%}",
+   "{%- if not enable_thinking | default(false) -%}"
+  ]
+ },
+ "mlx-gemma-4-e4b": {
+  "revision": "ce713a0013bb7090305edfb8e3773a07ccae35c1",
+  "sha256": "781d10940fbc44be40064b5d43a056fc486c84ceaa55538226368b57314132bf",
+  "lines": [
+   "{%- if (enable_thinking is defined and enable_thinking) or tools or messages[0]['role'] in ['system', 'developer'] -%}",
+   "{%- if enable_thinking is defined and enable_thinking -%}"
+  ]
+ },
+ "mlx-lfm2.5-8b-a1b": {
+  "revision": "146590a491db88581884033023f51f6b49a27b89",
+  "sha256": "f434e8c96e6c0a63a022a3ad0a299bb94e58aa90e3c9ebe65034f8e8c6188aa9",
+  "lines": []
+ },
+ "mlx-gemma-4-e2b": {
+  "revision": "31512dab743c73974a99795270031a6f85072d94",
+  "sha256": "781d10940fbc44be40064b5d43a056fc486c84ceaa55538226368b57314132bf",
+  "lines": [
+   "{%- if (enable_thinking is defined and enable_thinking) or tools or messages[0]['role'] in ['system', 'developer'] -%}",
+   "{%- if enable_thinking is defined and enable_thinking -%}"
+  ]
+ },
+ "mlx-qwen4-35b-a3b": {
+  "revision": "6a3a6ed7b4200b658fb10b690d869272e93cb598",
+  "sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+  "lines": [
+   "{%- set enable_thinking = enable_thinking | default(none) -%}",
+   "{%- if enable_thinking is not none and enable_thinking is not boolean -%}",
+   "{{- raise_exception('Unexpected enable_thinking ' ~ enable_thinking ~ '. Expected true, false or none.') -}}",
+   "{%- set reasoning_effort = reasoning_effort | default(none) -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}",
+   "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported efforts are xhigh, high, low and off.') -}}",
+   "{%- if enable_thinking is none -%}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- elif enable_thinking -%}",
+   "{%- if reasoning_effort == 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.') -}}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort != 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=false with reasoning_effort=' ~ reasoning_effort ~ '.') -}}",
+   "{%- set effort = 'off' -%}",
+   "{{- '<|im_start|>system\\n' + 'Reasoning effort is set to ' + effort + '.' -}}",
+   "{%- if effort == 'off' and not reasoning -%}",
+   "{%- if effort == 'off' -%}"
+  ]
+ }
+}

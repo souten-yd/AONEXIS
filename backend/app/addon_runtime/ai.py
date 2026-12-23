@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
 from app.addon_runtime.service import audit_runtime
 from app.models_mgmt.ai_gateway import AIModelRejected, AITargetUnavailable, addon_selectable_models, resolve_addon_model, capability_available, resolve_ai_target, local_capability_available, require_local_target
-from app.models_mgmt import generation_provenance, llm_admission, llm_trace
+from app.models_mgmt import generation_provenance, llm_admission, llm_trace, media_parts
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
 
@@ -67,6 +67,7 @@ class RuntimeAIRequest(BaseModel):
             raise ValueError("messages はJSON化可能な値にしてください") from exc
         if len(encoded) > MAX_REQUEST_JSON_BYTES:
             raise ValueError("AI request が大きすぎます")
+        self.messages = media_parts.only_text_and_own_images(self.messages)
         if self.response_format is not None:
             try:
                 schema = json.dumps(self.response_format, separators=(",", ":")).encode("utf-8")
@@ -437,12 +438,15 @@ async def ai_release(request: Request, principal: AIAuth, body: AIReleaseRequest
     from app.models_mgmt import resource_provider
 
     try:
-        target = await resolve_ai_target("text.generate")
+        target = await resolve_ai_target("text.generate", wait=False)
     except AITargetUnavailable:
         released, reason, freed = True, "no_ai_target", 0
     else:
         if not target.gateway_managed:
             released, reason, freed = False, "runtime_not_gateway_managed", 0
+        elif target.loading:
+            # ほかの誰かのために読み込んでいる途中。終わるのを待たず、途中で止めもしない。
+            released, reason, freed = False, "model_loading", 0
         else:
             from app.models_mgmt.runtime_policy import get_policy
 

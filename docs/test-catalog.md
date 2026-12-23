@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 535 ファイル、6354 テスト（目的の未記入 7 ファイル）
-- E2E: 235 spec、615 テスト
+- backend: 536 ファイル、6388 テスト（目的の未記入 7 ファイル）
+- E2E: 236 spec、620 テスト
 
 ## backend（backend/tests）
 
@@ -2839,6 +2839,8 @@
 目的: 機能と拡張を Mac で開いたとき: 動くものだけ導入・更新でき、動かないものは短い理由だけを出す。 目的: Linux 用の配布物を Mac で選ばない・取りに行かないこと。動かない機能が、導入のボタン・まとめて導入・更新・ 毎日の自動更新・起動時の復元のどれにも出ないこと。Linux では表示の中身・選ぶ配布物・渡す命令が今までと同じこと。 根拠: 本番は Linux で動く。Mac（Apple シリコン）では、Forge は Mac 用の配布物が無く、Maya・Android SDK は 上流に Mac で動く物があっても AONEXIS の導入の手順が Linux 用だけなので、そのまま更新すると毎日失敗して通知が出続ける。 対象: feature:features-registry, file:backend/app/features/host_support.py 評価: OS の役を差し替えて両方を確かめる。取得・npm・pip・podman は動かさない（呼ばれたら失敗にする）。
 
 - `test_linux_status_is_unchanged` — 目的: Linux の一覧に新しい項目を足さず、導入・更新を止めないこと。評価: 全機能で元の状態と同じ、理由は空。
+- `test_mac_only_runtime_is_not_listed_on_linux` — 目的: Mac 専用の MLX を Linux の「機能と拡張」に出さず、名指しされても導入しないこと。
+- `test_every_door_refuses_a_mac_only_runtime_on_linux` — 目的: 一覧に出ない MLX を Linux で名指ししても、どの口からも導入・更新・確認が始まらず、理由が返ること。
 - `test_linux_only_features_are_never_fetched_on_mac` — 目的: Mac で動かないものは、理由を出し、取得の前に断ること。評価: 命令も配布物の取得も呼ばれない。
 - `test_install_and_update_jobs_are_refused_on_mac` — 目的: 画面を通さずに頼まれても、Job を作らずに理由を返すこと。評価: 422 と理由。
 - `test_bulk_install_skips_what_mac_cannot_install` — 目的: まとめて導入が、入れられないものを毎回失敗として残さないこと。評価: Node.js の無い Mac で npm の機能を選んでも対象に入らない。
@@ -4077,7 +4079,7 @@
 - `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
 - `test_resource_request_uses_the_runtime_from_find_when_the_registration_lacks_it` — 目的: 登録（get_instance）に runtime が無くても、稼働の一覧（find）の runtime で llama.cpp の見積り（lazy の
 - `test_chat_endpoint_matches_the_old_gateway_rule`
-- `test_only_maya_and_sly_shrink_the_output`
+- `test_only_maya_sly_and_mlx_shrink_the_output`
 - `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
 
 ### backend/tests/test_llm_admission.py
@@ -4643,6 +4645,41 @@
 - `test_waiting_ticket_for_missing_weights_gets_409_and_no_swap` — 待っている間に重みが消えた（または消えていた）モデルは、載せ替えを始めず 409 で返す。
 - `test_start_and_ensure_ready_refuse_missing_weights`
 
+### backend/tests/test_mlx_runtime.py
+
+目的: MLX（Apple シリコンの Mac の LLM サーバー）と、OS ごとに中身の変わるモデルの目録。 目的: MLX のモデルが、ほかのランタイムと同じ形で登録・起動・振り分けされ、鍵つきで 127.0.0.1 だけに待つこと。載らないモデルを 取得・登録・起動しないこと。Linux の目録が、MLX を足す前と同じ中身と並びのままであること。 評価: 偽のサーバー（本物と同じ起動の引数・/health・/v1/chat/completions の形）を実際に起動して、引数・鍵・名前・応答を見る。目録は、OS の 答えを差し替えて並びと欄を見る。 対象: models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。 根拠: 利用者「Linux の方は使える状態として、MAC では変えること」。引数と応答の形は mlx-vlm v0.8.6 の server を読んだ結果 （docs/research-mac-llm-runtimes.md。2026-12-23）。本物の速さと質は実機で別に測る。
+
+- `test_registration_checks_name_port_and_memory` — 別名・ポート・文脈・同時の数の外れ、MLX 形式でないフォルダ、この Mac に載らない重みを断り、断った物を登録に残さない。
+- `test_memory_need_counts_context_and_parallel_answers` — 会話の記憶は、全体を見る層が文脈の長さ、窓の層が窓の長さだけ持つ。小さいときは共通の余白（3 GiB）が下限。
+- `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
+- `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
+- `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
+- `test_only_text_and_own_images_pass` — 通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。
+- `test_extra_fields_of_a_part_are_dropped` — 通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。
+- `test_addon_requests_use_the_same_filter` — Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。
+- `test_gateway_cleans_what_goes_to_mlx` — ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。
+- `test_direct_calls_are_cleaned_too` — ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。
+- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+- `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
+- `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
+- `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
+- `test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped` — Splash を選んでいても、止まっていて MLX が動いている間の内部の仕事は、載せ替えずに MLX が答える。どちらかが違えば Splash のまま。
+- `test_splash_comes_back_when_the_mlx_model_cannot_be_loaded` — 目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
+- `test_a_second_request_joins_the_mlx_model_being_loaded` — 目的: 読み込みの途中に同じモデルへ来た 2 つ目は、載ったら使う。1 つ目が答えている途中でも、待たせず断らず、起動もし直さない。
+- `test_a_load_that_outlives_its_request_is_settled` — 目的: 起動の途中に要求が去っても、結果が決まるまで順番を渡さない。載らなければ止めて Splash を戻し、載ればそのまま残す。
+- `test_a_load_that_never_settles_is_stopped_at_the_limit` — 目的: 起動の上限まで「載った」とも「失敗」とも言わない MLX を止め、Splash を戻す。要求が途中で去っていても同じ。
+- `test_a_short_request_does_not_stop_a_load_in_progress` — 目的: 待つ上限の短い要求（Add-on は 180 秒）が、まだ読み込んでいる MLX を止めない。載ったら使う。
+- `test_status_windows_do_not_wait_for_a_loading_model` — 目的: Splash の代わりの MLX を読み込んでいる間も、状態を見せるだけの窓口（ai/capabilities・gateway/capabilities・ai/release）と、保持の延長はすぐ返る。
+- `test_output_limit_leaves_room_for_the_prompt` — 見積りは多め（日本語 1 文字を 1 以上）。文脈を超えそうな長さでは判断せず、サーバーに任せる。
+- `test_download_registers_the_folder` — 目録からの取得が終わったら、フォルダを MLX のモデルとして登録する。
+- `test_linux_catalog_is_the_same_as_before` — Linux は、並び・名前・欄・設定の形が MLX を足す前と同じ。Mac だけの欄（summary・unavailable）も付かない。
+- `test_mac_catalog_shows_what_works_and_why_not` — Mac は動く物を並べ、Maya は理由だけ、AMD 用は出さない。使えない物の取得は断る。
+- `test_mlx_rows_are_pinned_and_judged_by_unified_memory` — MLX の行は版（commit）・大きさ・確認日が揃い、32GB の Mac で載る物だけが「載る」。載らない物は取得を断る。
+- `test_mlx_acquire_pins_the_revision` — 取得は目録に書いた版（commit）で行う（確かめた後に中身が変わっても、別の物を取らない）。登録の欄はそのまま Job へ渡る。
+- `test_install_uses_hashes_for_every_macos_wheel` — 導入は版と SHA-256 を固定した一覧だけを使い、macOS の版ごとに分かれる mlx 本体は 3 つの wheel のどれでも通る。
+- `test_old_macos_is_refused_before_download` — mlx の配布が無い macOS（14 以前）では、取得を始める前に理由を出す。
+- `test_update_installs_only_the_lock_and_then_removes_the_old_version` — 導入・更新は、ハッシュつきの一覧だけを wheel だけで入れる。前の版は、新しい版が揃ってから消し、失敗したら残す。
+
 ### backend/tests/test_model_catalog_models.py
 
 目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
@@ -4733,6 +4770,7 @@
 - `test_does_not_follow_links`
 - `test_denies_change_while_scanning`
 - `test_scan_reads_only_original_inode_after_path_swap`
+- `test_path_swap_during_the_scan_is_refused`
 - `test_uninspectable_model_file_is_not_accepted`
 
 ### backend/tests/test_model_libraries.py
@@ -6475,6 +6513,7 @@
 - `test_oom_on_start_retries_once_then_succeeds`
 - `test_oom_twice_gives_up_after_one_retry_and_records_it`
 - `test_old_oom_in_the_log_is_not_a_reason_to_retry`
+- `test_a_slow_start_is_left_running_on_linux` — 目的: Linux では、起動が時間切れになってもサーバーを止めず、呼び手の上限どおりに返すこと（Mac の MLX だけが止める）。
 - `test_unreadable_gpu_does_not_block`
 - `test_unit_treats_sigterm_exit_as_success`
 - `test_required_bytes_per_runtime`
@@ -9928,6 +9967,16 @@
 - Maya のモデルを手元のファイルから登録できる（${width}px）
 - Maya のモデルをダウンロードして登録できる・一覧に準備カードを出さない（${width}px）
 
+### frontend/e2e/mlx-mac-catalog.spec.ts
+
+目的: 目的: Mac の「モデル登録」が、backend の目録の並び（Splash・Strata・MLX・llama.cpp・Maya）で出て、使えない物は押せず理由が読め、 MLX のモデルを目録から取得 → 設定 → 登録まで進めること。未導入なら導入の場所へ案内すること。 評価: 320px と 1280px・明暗・エキスパートの入切で、並び・理由・おすすめ・取得と登録の本文・横のあふれを見る。API はすべてモック （fixtures/model-catalog-mac-20261223.json は、32GB の Mac の backend の api_payload）。 対象: pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。 根拠: 利用者「MACで使えるLLMも探して…ランタイムとし、Linuxの方は使える状態として、MACでは変えること」。 */
+
+- Mac のランタイムの並び・理由・MLX の目録（${width}px・${colorScheme}）
+- MLX のモデルを取得して登録する（${width}px）
+- 何も入っていない Mac は MLX を開き、未導入の案内を 1 つだけ出す。Splash は出さない（320px）
+- 導入済みのランタイムから開き、目録が届くまで別の並びを見せない
+- MLX のモデルの行から個別設定とログを開く（320px）
+
 ### frontend/e2e/mobile-reconnect.spec.ts
 
 目的: 携帯で別のアプリへ移って戻る動き。OS が経路を切っても socket は OPEN の まま残るので、readyState を信用すると復帰が何十秒も遅れる。 */
@@ -10831,8 +10880,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 770・試験 6969・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 436）
-- 対象が消えた試験（統廃合の候補）: 128 件
+- 試験ファイル 772・試験 7008・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 132 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10861,6 +10910,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
@@ -10900,6 +10950,7 @@
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
@@ -10927,6 +10978,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
@@ -10954,6 +11006,7 @@
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -10967,7 +11020,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 29 | 21 |
+| `addons` | 29 | 22 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 13 |
 | `app-studio` | 4 | 1 |
@@ -10985,7 +11038,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 131 |
+| `models` | 22 | 133 |
 | `news` | 2 | 34 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |

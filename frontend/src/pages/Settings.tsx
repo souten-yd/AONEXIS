@@ -1168,7 +1168,7 @@ interface PlaywrightComponent {
 }
 
 interface GpuRuntimeDetail {
-  runtime: "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance";
+  runtime: "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance" | "mlx";
   warning?: string;
   /** llama.cpp */
   active_backend?: string;

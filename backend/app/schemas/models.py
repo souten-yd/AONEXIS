@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # 共通取得に対応する全 5 ランタイム（HF の取得 Job を停止・再開・取り消しできる道）。
 # Strata はランタイム自身が取る既存の経路も残す（互換）。HF から取った分はここから登録する。
-AcquireRuntime = Literal["llama", "radiance", "sly-radiance", "strata", "maya"]
+AcquireRuntime = Literal["llama", "radiance", "sly-radiance", "strata", "maya", "mlx"]
 
 
 class AcquireRegister(BaseModel):
@@ -25,6 +25,7 @@ class AcquireRegister(BaseModel):
     - radiance: alias・port・context（.rad をそのまま既存の radiance.save_instance へ）。
     - strata: alias・port・context・family・model（取得した分割 GGUF のフォルダを既存の
       strata_gateway.save_instance へ。ランタイム自身が取る既存の経路は残す）。
+    - mlx: alias・port・context・max_num_seqs（mlx.save_instance）。
     - maya: 登録は Maya 本体の目録（probe）から行うので、ここでは alias だけ予約できない
       （使わない。省略してダウンロードのみ）。
     """
@@ -97,6 +98,7 @@ _REGISTER_FIELDS: dict[str, frozenset[str]] = {
         "gpu_memory_utilization", "prefill_chunk", "reasoning_effort",
     }),
     "strata": frozenset({"alias", "port", "context", "family", "model"}),
+    "mlx": frozenset({"alias", "port", "context", "max_num_seqs"}),
     "maya": frozenset(),  # 登録は Maya 本体の目録から（登録の欄は受け付けない）
 }
 

@@ -49,7 +49,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import HTTPException
 
 from app.models_mgmt import weights
-from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.models_mgmt.container_runtime import MODULE_RUNTIMES
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.swap_scheduler")
@@ -67,7 +67,7 @@ WARM_WINDOW_SECONDS = 900.0
 PREFETCH_HEADROOM_BYTES = 8 * 1024**3
 POLL_SECONDS = 1.0
 SNAPSHOT_TTL_SECONDS = 1.0
-LARGE_RUNTIMES = ("maya-s", "strata", *CONTAINER_RUNTIMES)
+LARGE_RUNTIMES = ("maya-s", "strata", *MODULE_RUNTIMES)
 STARTING_STATES = ("STARTING", "LOADING", "LAUNCHING")
 # 起動中を待つ上限（秒）。起動が「起動中」のまま止まって残っても、要求を待たせ続けない（2026-11-29 Claude のレビュー）。
 # 大きなモデルの実測の最長（Inkling の 37 分）より長くとる。超えたら起動中とは見なさず、通常の載せ替えへ進む
@@ -199,9 +199,9 @@ def default_snapshot() -> Snapshot:
                 unloaded = telemetry.recently_unloaded(key)
             except Exception:  # noqa: BLE001
                 pass
-        # 同じモデルを並列に実行するのは Radiance 系だけ（登録の max_num_seqs）。ほかは 1 本ずつ。
+        # 同じモデルを並列に実行するのは Radiance 系と MLX だけ（登録の max_num_seqs）。ほかは 1 本ずつ。
         parallel = 1
-        if runtime in CONTAINER_RUNTIMES:
+        if runtime in MODULE_RUNTIMES:
             try:
                 parallel = max(1, int(item.get("n_parallel") or 1))
             except (TypeError, ValueError):

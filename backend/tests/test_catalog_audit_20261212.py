@@ -138,6 +138,7 @@ def test_maya_probe_failure_is_not_retried_for_a_while(monkeypatch):
     maya_s.clear_catalog_cache()
 
 
+@pytest.mark.usefixtures("linux_catalog")
 def test_api_payload_probes_maya_once(maya, monkeypatch):
     """目的: GET /models/catalog 1 回で Maya の probe が 1 回だけ走ること（entries と models で 2 回走らせない）。"""
     from app.models_mgmt import strata_catalog, strata_live
@@ -278,6 +279,7 @@ def test_llama_uncensored_row_only_when_atomicchat_is_whitelisted(monkeypatch):
     assert len(rc.entries_for("llama")) == 2
 
 
+@pytest.mark.usefixtures("linux_catalog")
 def test_sly_radiance_block_has_a_discontinued_notice():
     """目的: Sly-Radiance の欄に「上流の開発は終了」の注記が API で出て、他のランタイムには出ないこと。
 
@@ -301,6 +303,7 @@ def test_maya_recommended_row_comes_first_and_card_is_recommended(maya):
     assert not ud["supported"] and "複数の repo" in ud["reason"]
 
 
+@pytest.mark.usefixtures("linux_catalog")
 def test_sly_parallel_slider_stops_at_the_conversation_limit():
     """目的: Sly-Radiance の「同時に処理する数」のつまみの上限を、会話用の保存の上限（sly_radiance.MAX_SEQS＝8）にそろえる。
     根拠: 保存 API の上限 16 は文書専用 VLM の分（#925）。画面が 16 まで選ばせ、保存で断られていた（E2E sly-radiance.spec が main で落ちていた・2026-12-12）。"""

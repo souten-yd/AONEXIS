@@ -39,6 +39,9 @@ def usable_in(runtime: str, repo: str) -> tuple[bool, str]:
         return False, "このランタイムでは使えません（Strata は GSQ-RCO・Unsloth UD-*・Q8_0 だけ）"
     if runtime == "llama":
         return ("gguf" in low, "GGUF です" if "gguf" in low else "このランタイムでは使えません（llama.cpp は GGUF だけ）")
+    if runtime == "mlx":
+        ok = "mlx" in low
+        return ok, "MLX 形式です" if ok else "このランタイムでは使えません（MLX は MLX 形式だけ）"
     if runtime in _RUNTIME_OWNERS:
         ok = owner.lower() in _RUNTIME_OWNERS[runtime]
         return ok, "このランタイムの公式の置き場です" if ok else "このランタイムでは使えません（公式の置き場の形式だけ）"
@@ -55,7 +58,7 @@ def _targets() -> dict[tuple[str, str], bool]:
     from app.models_mgmt import runtime_catalog
 
     out: dict[tuple[str, str], bool] = {}
-    for spec in runtime_catalog.RUNTIMES:
+    for spec in runtime_catalog.host_runtimes():
         try:
             entries = runtime_catalog.entries_for(spec["id"])
         except Exception as exc:  # noqa: BLE001 - 1 つのランタイムの失敗で他を止めない
