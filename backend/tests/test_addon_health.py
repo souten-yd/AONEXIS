@@ -1,5 +1,5 @@
 """目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。
-評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。
+評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。
 対象: feature:addons, file:backend/app/addons
 """
 from __future__ import annotations
@@ -120,3 +120,49 @@ def test_health_poll_skips_disabled_addons(health_registry, monkeypatch):
     monkeypatch.setattr(health, "recheck", unexpected)
     asyncio.run(health.poll_once())
     assert called is False
+
+
+def test_lasting_trouble_is_told_once_and_leaves_home_when_healed(health_registry, monkeypatch):
+    """3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。"""
+    from types import SimpleNamespace
+
+    from app.alerts import events, home_notice
+
+    _registry, health = health_registry
+    clock = [1000.0]
+    monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    told = []
+    monkeypatch.setattr(events, "notify_event", lambda kind, **kw: told.append((kind, kw)))
+
+    def sick(reason):
+        return httpx.Response(200, json={"status": "degraded", "contract_version": "2.0", "reason_code": reason,
+                                         "message": "自動の作業が止まっています"})
+
+    async def check(response, seconds=0):
+        clock[0] += seconds
+        client = _client([response])
+        try:
+            await health.recheck("fake-addon", client)
+        finally:
+            await client.aclose()
+
+    async def scenario():
+        well = {"status": "healthy", "contract_version": "2.0"}
+        await check(sick("model_not_installed"))
+        await check(sick("model_not_installed"), 600)
+        await check(httpx.Response(503), 15)              # 一瞬の切断
+        await check(httpx.Response(200, json=well), 60)
+        await check(httpx.Response(200, json=well), 15)
+        assert not told and not health.notices()
+        await check(sick("health_check_failed"), 15)
+        await check(sick("health_check_failed"), 100)
+        assert not told and not health.notices()
+        await check(sick("health_check_failed"), 100)
+        await check(sick("health_check_failed"), 100)
+        assert [kind for kind, _ in told] == ["addon_alert"] and told[0][1]["permission"] == "settings.manage"
+        rows = home_notice._collect(None, None, lambda perm: perm == "settings.manage")
+        assert [r["message"] for r in rows if r["key"].startswith("addon:")] == ["自動の作業が止まっています"]
+        await check(httpx.Response(200, json=well), 15)
+        await check(httpx.Response(200, json=well), 15)
+        assert not health.notices()
+    asyncio.run(scenario())

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 536 ファイル、6388 テスト（目的の未記入 7 ファイル）
+- backend: 536 ファイル、6389 テスト（目的の未記入 7 ファイル）
 - E2E: 236 spec、620 テスト
 
 ## backend（backend/tests）
@@ -235,12 +235,13 @@
 
 ### backend/tests/test_addon_health.py
 
-目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。 対象: feature:addons, file:backend/app/addons
+目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。 対象: feature:addons, file:backend/app/addons
 
 - `test_health_failure_threshold_and_unavailable_recovery`
 - `test_degraded_requires_two_healthy_checks_to_clear`
 - `test_health_rejects_redirect_oversize_and_unapproved_origin`
 - `test_health_poll_skips_disabled_addons`
+- `test_lasting_trouble_is_told_once_and_leaves_home_when_healed` — 3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -10880,7 +10881,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 772・試験 7008・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 772・試験 7009・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 132 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11022,7 +11023,7 @@
 |---|---|---|
 | `addons` | 29 | 22 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 13 |
+| `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |

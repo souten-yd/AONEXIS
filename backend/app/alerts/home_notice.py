@@ -144,7 +144,14 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
             items.extend(watch.notices())
         except Exception:  # noqa: BLE001
             logger.debug("スキルの検知を読めません", exc_info=True)
-    # 7) Nexarch のチームが人を待っている（質問・止まった・取り込み待ち。答える・再開する・取り込むと消える）
+        # 7) 拡張機能の異常（健康確認で治れば消える）
+        try:
+            from app.addons import health
+
+            items.extend(health.notices())
+        except Exception:  # noqa: BLE001
+            logger.debug("拡張機能の異常を読めません", exc_info=True)
+    # 8) Nexarch のチームが人を待っている（質問・止まった・取り込み待ち。答える・再開する・取り込むと消える）
     if can("terminal.use"):
         try:
             from app.commander import team_summary, teams
