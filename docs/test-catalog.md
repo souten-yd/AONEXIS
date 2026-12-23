@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 525 ファイル、6143 テスト（目的の未記入 7 ファイル）
+- backend: 526 ファイル、6161 テスト（目的の未記入 7 ファイル）
 - E2E: 234 spec、612 テスト
 
 ## backend（backend/tests）
@@ -2933,6 +2933,9 @@
 - `test_systemd_units_and_shell_rc_are_write_only_denied`
 - `test_deny_is_checked_after_normalization`
 - `test_ordinary_files_still_work`
+- `test_programs_beside_the_checkout_are_write_only_denied` — 本体が使うプログラム（checkout の隣の bin・venv・tools）は、読めるが書けない。git の守りが信用する gh がここにある（2026-12-23 の再評価）。
+- `test_a_checkout_in_the_home_folder_leaves_the_users_folders_writable` — checkout がホームの直下なら、隣の venv・tools は利用者の物かもしれないので断らない。bin だけ断る。
+- `test_every_place_trusted_for_gh_cannot_be_written` — git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。
 
 ### backend/tests/test_flow_app.py
 
@@ -3088,6 +3091,21 @@
 - `test_settings_are_told_apart`
 - `test_every_git_that_touches_a_users_folder_uses_the_same_guard` — チーム・アプリの更新・プロジェクトの一覧・範囲の監査も、作業フォルダの設定から命令を動かさない。
 - `test_no_new_git_call_skips_the_guard` — git を直に起こす場所の全数。利用者・AI が書けるフォルダで動かすなら git_guard を通し、そうでない理由をここに書く。
+
+### backend/tests/test_git_guard_speed.py
+
+目的: git の守りの調べ物を減らしても、書き換えを見落とさない。 目的: 変わっていない設定と索引のために git を何度も起こさない。一方で、更新時刻や大きさが同じでも、中身が変われば必ず気づく。 根拠: 2026-12-23 の再評価。git 1 回ごとの調べ物が増え、status が 14ms から 104ms、サブモジュールのあるチームの 1 周が 0.5 秒から 14 秒になった。 更新時刻と大きさで控える案は、同じ長さで書き換えて時刻を戻すと抜けた。中身そのものを鍵にする。 対象: file:backend/app/security/git_guard.py, file:backend/app/workflows/git_node.py 評価: 起こした git の数を数える（時間は機械で変わるため）。書き換えの手ごとに、断りが出る。
+
+- `test_an_unchanged_repository_is_asked_once_per_command`
+- `test_submodules_cost_one_question_each`
+- `test_a_rewrite_that_keeps_the_time_and_the_size_is_seen`
+- `test_a_change_only_in_an_included_file_is_seen`
+- `test_a_swapped_link_or_folder_is_seen`
+- `test_a_submodule_added_with_the_index_time_kept_is_seen`
+- `test_a_folder_name_with_a_line_break_does_not_hide_the_settings`
+- `test_a_pipe_in_place_of_a_file_does_not_hang`
+- `test_the_text_conversion_cache_is_not_a_program`
+- `test_the_remembered_settings_hold_only_that_file` — 控えるのは、そのファイルに書いてある事だけ。取り込み先の中身まで一緒に控えると、取り込み先を直しても古い答えのままになる。
 
 ### backend/tests/test_git_merge_driver.py
 
@@ -8094,6 +8112,11 @@
 - `test_a_clean_leftover_of_another_branch_is_still_remade` — 2026-12-05 の直し（前のチームの残りを踏まない）は残る: 中身が全部コミット済みなら、作り直して使う。
 - `test_a_commit_that_fails_is_not_no_change` — git は動くがコミットだけ失敗する（鍵のファイルが残っているなど）ときも、変更が無かったことにしない。
 - `test_landing_keeps_the_users_dependency_folders` — 担い手へ渡した node_modules・.venv のリンクがコミットされると、取り込みのとき git が利用者の本物のフォルダを消してリンクに替える。
+- `test_a_finished_folder_with_submodules_is_cleared` — 控えの中にサブモジュールがあるだけの作業フォルダも、取り出してある作業フォルダも、失う物が無ければ片付ける。
+- `test_work_inside_a_submodule_is_kept`
+- `test_ignored_results_that_were_removed_are_counted` — .gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。
+- `test_a_source_folder_named_coverage_is_not_treated_as_a_product`
+- `test_a_finished_team_leaves_no_empty_folder`
 
 ### backend/tests/test_team_notify_kinds.py
 
@@ -10562,7 +10585,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 759・試験 6755・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
+- 試験ファイル 760・試験 6773・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 125 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10701,7 +10724,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 63 |
+| `auth-access` | 16 | 65 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |

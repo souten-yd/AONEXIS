@@ -72,7 +72,8 @@ def _filter(team: Team, monkeypatch) -> None:
 
 def _slow(team: Team, monkeypatch) -> None:
     monkeypatch.setattr(git_guard, "TIMEOUT", 1)
-    _fake_git(team, monkeypatch, 'case "$*" in *"config --list"*) exec sleep 20;; esac\nexec {real} "$@"')
+    git_guard._parse.cache_clear()
+    _fake_git(team, monkeypatch, 'case "$*" in *"--list -z"*) exec sleep 20;; esac\nexec {real} "$@"')
 
 
 def _failing(team: Team, monkeypatch) -> None:
@@ -259,3 +260,112 @@ def test_landing_keeps_the_users_dependency_folders(tmp_path, monkeypatch):
     assert (work / "result.txt").read_text() == "done\n"
     assert (work / "frontend" / "node_modules" / "lib.js").read_text() == "real\n" and not (work / "frontend" / "node_modules").is_symlink()
     assert (work / ".venv" / "pyvenv.cfg").read_text() == "real\n" and not (work / ".venv").is_symlink()
+
+
+# ---------------------------------------------------------------- サブモジュールのあるリポジトリ・消した物の知らせ
+
+@pytest.fixture()
+def with_module(tmp_path, team) -> Path:
+    """仕事 2 の作業フォルダに、サブモジュール lib を取り出した状態。返すのは lib の場所。"""
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    (source / "lib.txt").write_text("lib\n")
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "lib")
+    git(team.two, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "lib")
+    git(team.two, "commit", "-qm", "lib")
+    return Path(team.two) / "lib"
+
+
+def test_a_finished_folder_with_submodules_is_cleared(team, with_module):
+    """控えの中にサブモジュールがあるだけの作業フォルダも、取り出してある作業フォルダも、失う物が無ければ片付ける。"""
+    team_git.merge_into_team(team.info, team.branch2, "merge")
+    team_git.commit_all(team.one, "work 1")
+    result = team_git.release(str(team.path), TEAM)
+    assert not result.kept and result.removed == 3 and not team_git.wt_root(team.path).exists()
+    git(team.path, "merge", "-q", team.info["team_branch"], "-m", "land")
+    git(team.path, "merge", "-q", team.branch1, "-m", "land")
+    assert not team_git.cleanup(str(team.path), TEAM).kept and git(team.path, "for-each-ref", "refs/heads/nexarch") == ""
+
+
+def _module_edit(lib: Path) -> None:
+    (lib / "lib.txt").write_text("edited\n")
+
+
+def _module_new_file(lib: Path) -> None:
+    git(lib, "config", "status.showUntrackedFiles", "no")
+    (lib / "new.txt").write_text("x")
+
+
+def _module_hidden(lib: Path) -> None:
+    git(lib, "update-index", "--assume-unchanged", "lib.txt")
+    (lib / "lib.txt").write_text("hidden\n")
+
+
+def _module_commit(lib: Path) -> None:
+    """送っていないコミットを、親にも記録した（親の status には何も出ない）。"""
+    git(lib, "commit", "-q", "--allow-empty", "-m", "only here")
+    git(lib.parent, "commit", "-qam", "point")
+
+
+def _module_other_branch(lib: Path) -> None:
+    git(lib, "checkout", "-q", "-b", "side")
+    git(lib, "commit", "-q", "--allow-empty", "-m", "only here")
+    git(lib, "checkout", "-q", "main")
+
+
+def _module_stash(lib: Path) -> None:
+    (lib / "lib.txt").write_text("stashed\n")
+    git(lib, "stash", "-q")
+
+
+def _module_put_away(lib: Path) -> None:
+    """取り出した物を片付けた後も、控えの中にだけ残るコミット。"""
+    git(lib, "commit", "-q", "--allow-empty", "-m", "only here")
+    git(lib.parent, "commit", "-qam", "point")
+    git(lib.parent, "submodule", "deinit", "-q", "-f", "lib")
+
+
+def _module_filter(lib: Path) -> None:
+    git(lib, "config", "filter.x.clean", "cat")
+
+
+def _module_not_empty(lib: Path) -> None:
+    git(lib.parent, "submodule", "deinit", "-q", "-f", "lib")
+    lib.mkdir(exist_ok=True)
+    (lib / "left.txt").write_text("x")
+
+
+@pytest.mark.parametrize("change", [_module_edit, _module_new_file, _module_hidden, _module_commit, _module_other_branch, _module_stash, _module_put_away,
+                                    _module_filter, _module_not_empty])
+def test_work_inside_a_submodule_is_kept(team, with_module, change):
+    change(with_module)
+    result = team_git.release(str(team.path), TEAM)
+    assert Path(team.two).is_dir() and any(team.two in reason for reason in result.kept), result
+
+
+def test_ignored_results_that_were_removed_are_counted(team):
+    """.gitignore に当たる物は、コミットにも「変更」にも出ない。消したときは、数と例を知らせる。生成物・依存・写した物は数えない。"""
+    two = Path(team.two)
+    (team.path / ".env").write_text("same\n")
+    for name, text in {"out/a.bin": "a", "out/deep/b.bin": "b", "report.log": "c", ".env": "same\n", "lib/__pycache__/x.pyc": "x", "node_modules/m/i.js": "x",
+                       ".coverage": "x", "htmlcov/i.html": "x", "coverage/i.html": "x", "frontend/coverage/i.html": "x", ".gitignore": "out/\n*.log\n.env\nnode_modules/\n"}.items():
+        (two / name).parent.mkdir(parents=True, exist_ok=True)
+        (two / name).write_text(text)
+    assert team_git.commit_all(two, "work") is True
+    assert not git(two, "ls-files", ".coverage", "htmlcov", "coverage", "frontend/coverage")
+    result = team_git.release(str(team.path), TEAM)
+    assert not two.exists() and len(result.notes) == 1 and "3 件" in result.notes[0] and "report.log" in result.notes[0], result
+
+
+def test_a_source_folder_named_coverage_is_not_treated_as_a_product(team):
+    place = Path(team.two) / "backend" / "coverage"
+    place.mkdir(parents=True)
+    (place / "tool.py").write_text("x")
+    assert team_git.commit_all(team.two, "work") is True and git(team.two, "ls-files", "backend/coverage")
+
+
+def test_a_finished_team_leaves_no_empty_folder(team):
+    team_git.commit_all(team.one, "work 1")
+    assert not team_git.release(str(team.path), TEAM).kept and not team_git.wt_root(team.path).exists()

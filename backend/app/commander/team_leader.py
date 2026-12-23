@@ -233,18 +233,21 @@ def release_worktrees(team_id: str) -> None:
         team = leader_mcp._read(team_id)  # noqa: SLF001
         if (team.get("git") or {}).get("enabled") and team.get("workdir"):
             with leader_mcp._git_lock:  # noqa: SLF001
-                kept = team_git.release(str(team["workdir"]), team_id).kept
-            if kept:
-                leader_mcp._mutate(team_id, lambda t: _note_kept(t, kept))  # noqa: SLF001
+                done = team_git.release(str(team["workdir"]), team_id)
+            if done.kept or done.notes:
+                leader_mcp._mutate(team_id, lambda t: _note_cleared(t, done))  # noqa: SLF001
     except Exception:  # noqa: BLE001 - 片付けの失敗でチームの完了を止めない
         logger.exception("チームの worktree を片付けられませんでした")
 
 
-def _note_kept(team: dict, kept: list[str]) -> None:
-    """片付けずに残した作業フォルダと理由を、結果と時系列（画面）へ出す。"""
+def _note_cleared(team: dict, done: team_git.Cleared) -> None:
+    """片付けずに残した作業フォルダと理由・一緒に消えた .gitignore の成果を、結果と時系列（画面）へ出す。"""
     if isinstance(team.get("result"), dict):
-        team["result"]["kept"] = kept[:20]
-    leader_mcp.add_timeline(team, "git", "作業フォルダの一部を片付けずに残しました: " + " / ".join(kept))
+        team["result"].update({name: rows[:20] for name, rows in (("kept", done.kept), ("cleared_notes", done.notes)) if rows})
+    if done.kept:
+        leader_mcp.add_timeline(team, "git", "作業フォルダの一部を片付けずに残しました: " + " / ".join(done.kept))
+    if done.notes:
+        leader_mcp.add_timeline(team, "git", " / ".join(done.notes))
 
 
 def _attempt(team_id: str, ep: dict, text: str, cwd, token: str) -> dict:
