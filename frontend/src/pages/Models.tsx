@@ -1764,20 +1764,25 @@ function CommonRegisterPanel({ runtime, onReady, onClose }: {
 
 // 目録は backend の strata_catalog.py が 1 か所で持ち、GET /models/strata/catalog から読む。
 // frontend に固定の一覧を持たない（Strata 0.2.22 の全系列・全量子化を漏れなく出すため）。
-type StrataFit = "fits" | "tight" | "no" | "unknown";
+type StrataFit = "fits" | "tight" | "slower" | "no" | "unknown";
 type StrataQuant = {
   id: string; label: string; download_gib: number | null; memory_gib: number | null;
-  fit: StrataFit; uncensored: boolean; manual: boolean;
+  fit: StrataFit; uncensored: boolean; manual: boolean; reason: string;
 };
 type StrataFamilyInfo = {
   id: string; name: string; short_name: string; engine: "qwen" | "other";
   thinking: boolean; visible: boolean; manual: boolean; uncensored: boolean;
-  note: string; quantizations: StrataQuant[];
+  note: string; kv: string[]; drafting: string[]; quantizations: StrataQuant[];
 };
 type StrataCatalog = { families: StrataFamilyInfo[]; hardware: { ram_total_gib: number | null; vram_total_gib: number | null } };
 const STRATA_FIT_LABEL: Record<StrataFit, string> = {
-  fits: "載る", tight: "ぎりぎり", no: "載らない（SSDから読むので遅い）", unknown: "不明",
+  fits: "載る", tight: "ぎりぎり", slower: "遅い（一部を SSD から読む）", no: "載らない（SSDから読むので遅い）", unknown: "不明",
 };
+const STRATA_KV_LABEL: Record<string, string> = {
+  auto: "自動（推奨）", int8: "int8（推奨）", q4_0: "q4_0（省メモリ）", fp16: "fp16（最高精度）",
+};
+const STRATA_DRAFT_LABEL: Record<string, string> = { auto: "自動（推奨）", mtp: "MTP", dflash2: "DFlash2", off: "使わない" };
+const choices = (values: string[], labels: Record<string, string>) => values.map((v) => [v, labels[v] ?? v] as const);
 const strataGibLabel = (value: number | null) => value == null ? "不明" : `${value.toFixed(1)}GB`;
 type StrataSettings = { alias: string; family: string; model: string;
   context: string; port: number; model_path?: string; kv?: string; vision?: string;
@@ -1924,7 +1929,9 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
           <select aria-label="Strataモデル系列" value={family} disabled={running || catalogLoading || catalog.isError} onChange={(e) => {
             const next = e.target.value;
             setFamily(next); setModel(families.find((f) => f.id === next)?.quantizations[0]?.id ?? "");
-            if (next === "inkling-2-mini" && drafting !== "off") setDrafting("auto");
+            const info = families.find((f) => f.id === next);
+            if (info && !info.kv.includes(kv)) setKv(info.kv[0]);
+            if (info && !info.drafting.includes(drafting)) setDrafting("auto");
           }} className={field}>
             {!selectableFamilies.some((f) => f.id === family) && <option value={family}>{family}</option>}
             {selectableFamilies.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
@@ -1934,14 +1941,14 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
         <label className="block text-xs">量子化
           <select aria-label="Strataモデル量子化" value={model} disabled={running || catalogLoading || catalog.isError} onChange={(e) => setModel(e.target.value)} className={`${field} tabular-nums`}>
             {!quantizations.some((q) => q.id === model) && <option value={model}>{model}</option>}
-            {quantizations.map((q) => <option key={q.id} value={q.id}>{q.label}（{q.id}）・DL {strataGibLabel(q.download_gib)} / メモリ {strataGibLabel(q.memory_gib)}・{STRATA_FIT_LABEL[q.fit]}</option>)}
+            {quantizations.map((q) => <option key={q.id} value={q.id} disabled={!!q.reason}>{q.label}（{q.id}）{q.reason && `・${q.reason}`}・DL {strataGibLabel(q.download_gib)} / メモリ {strataGibLabel(q.memory_gib)}・{STRATA_FIT_LABEL[q.fit]}</option>)}
           </select>
         </label>
       </div>
       <label className="block text-xs">既存GGUFのパス（分割モデルは先頭ファイル・任意）
         <div className="flex gap-2">
           <input aria-label="Strata既存GGUFパス" value={modelPath} disabled={running} onChange={(e) => setModelPath(e.target.value)}
-            placeholder="/data1tb/LLM/.../model-00001-of-00002.gguf" className={`${field} min-w-0 flex-1 font-mono text-xs`} />
+            placeholder="model-00001-of-00002.gguf" className={`${field} min-w-0 flex-1 font-mono text-xs`} />
           <button type="button" disabled={running} onClick={() => setPicker(true)} aria-label="GGUFを選ぶ"
             className="mt-1 grid min-h-11 min-w-11 place-items-center rounded-xl border border-zinc-300 disabled:opacity-40 dark:border-zinc-700"><IconFolder className="h-4 w-4" /></button>
         </div>
@@ -1968,10 +1975,8 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
     </SettingsGroup>}
     <SettingsGroup title="同時実行とメモリ" description="コンテキストは1会話ごとの上限。KVは会話ごとに独立して確保します">
       <div className="grid gap-2 sm:grid-cols-2">
-        {select("KVキャッシュ", kv, setKv, [["int8", "int8（推奨）"], ["k8v4", "k8v4"], ["q4_0", "q4_0（省メモリ）"], ["fp16", "fp16（最高精度）"]])}
-        {select("投機デコード", drafting, setDrafting, family === "inkling-2-mini"
-          ? [["auto", "自動（内蔵の DSpark・推奨）"], ["off", "使わない"]]
-          : [["auto", "自動（推奨）"], ["mtp", "MTP"], ["dflash2", "DFlash2"], ["off", "使わない"]])}
+        {select("KVキャッシュ", kv, setKv, choices(currentFamily?.kv ?? [kv], STRATA_KV_LABEL))}
+        {select("投機デコード", drafting, setDrafting, choices(currentFamily?.drafting ?? [drafting], STRATA_DRAFT_LABEL))}
       </div>
       <label className="block text-xs">同時実行数（スロット）
         <input aria-label="Strata同時実行数" type="number" min={1} max={8} value={parallel} disabled={running}
@@ -2002,7 +2007,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
       </button>
     </SheetActions>
     {picker && (
-      <FilePicker mode="file" title="Strata の GGUF を選択" initialPath={modelPath || "/data1tb/LLM"}
+      <FilePicker mode="file" title="Strata の GGUF を選択" initialPath={modelPath || undefined}
         onSelect={(path) => { setModelPath(path); setPicker(false); }} onClose={() => setPicker(false)} />
     )}
   </div>;
