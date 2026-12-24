@@ -16,6 +16,8 @@ import tarfile
 import time
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.maintenance import self_update
@@ -67,7 +69,7 @@ class Launchd:
 def launchd(monkeypatch, tmp_path):
     fake, clock = Launchd(), [0.0]
     monkeypatch.setattr(launchd_web, "launchctl", fake)
-    monkeypatch.setattr(launchd_web.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(launchd_web, "time", SimpleNamespace(**{**vars(launchd_web.time), "monotonic": lambda: clock[0]}))
     monkeypatch.setattr(launchd_web.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(macos, "_isolated", lambda: False)
     monkeypatch.delenv("CONTROL_DECK_ISOLATED", raising=False)

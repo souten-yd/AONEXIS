@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 
 import httpx
+from types import SimpleNamespace
+
 import pytest
 
 from app.models_mgmt import gateway, llm_trace, local_llm, resource_provider, swap_scheduler
@@ -58,7 +60,7 @@ def test_flag_on_reuses_within_ttl_and_expires(monkeypatch):
     _runtimes(monkeypatch, calls)
     _flag(monkeypatch, True)
     now = [100.0]
-    monkeypatch.setattr(local_llm.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(local_llm, "time", SimpleNamespace(**{**vars(local_llm.time), "monotonic": lambda: now[0]}))
     local_llm.list_instances()
     local_llm.find("chat")
     local_llm.list_instances(role="llm")            # 引数が違えば別の枠

@@ -18,6 +18,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from types import SimpleNamespace
+
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
@@ -209,7 +211,7 @@ def test_a_record_over_16kb_is_dropped_and_invalid_json_is_refused(client, lab):
 
 
 def test_records_are_limited_to_50_per_second(client, lab, monkeypatch):
-    monkeypatch.setattr(live_channel.time, "monotonic", lambda: 1000.0)   # 同じ 1 秒の中
+    monkeypatch.setattr(live_channel, "time", SimpleNamespace(**{**vars(live_channel.time), "monotonic": lambda: 1000.0}))   # 同じ 1 秒の中
     with _Upstream() as upstream:
         run_id = _make_run(upstream.port)
         with client.websocket_connect(_url(run_id, "__cd/live")) as ws:
@@ -218,7 +220,7 @@ def test_records_are_limited_to_50_per_second(client, lab, monkeypatch):
             reasons = [json.loads(ws.receive_text())["reason"] for _ in range(10)]
             assert reasons == ["rate"] * 10
             assert _wait(lambda: len(_feedback(lab, run_id)) == 50)
-        monkeypatch.setattr(live_channel.time, "monotonic", lambda: 1001.5)  # 1 秒たてば、また受ける
+        monkeypatch.setattr(live_channel, "time", SimpleNamespace(**{**vars(live_channel.time), "monotonic": lambda: 1001.5}))  # 1 秒たてば、また受ける
         with client.websocket_connect(_url(run_id, "__cd/live")) as ws:
             ws.send_text(json.dumps({"kind": "click", "n": 100}))
             assert _wait(lambda: len(_feedback(lab, run_id)) == 51)
