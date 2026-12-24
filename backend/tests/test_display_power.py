@@ -101,10 +101,12 @@ def test_helper_ready_checks_sudoers_for_both_commands_without_running_them(monk
         seen.append(argv)
         return SimpleNamespace(returncode=0 if "on" in argv else 1, stdout="", stderr="")
     monkeypatch.setattr(service, "_run", run)
-    monkeypatch.setattr(service, "SUDO_PATH", Path("/usr/bin/sudo"))
+    fake_sudo = tmp_path / "sudo"
+    fake_sudo.write_text("")
+    monkeypatch.setattr(service, "SUDO_PATH", fake_sudo)
     ok, message = service.helper_ready()
     assert ok is False and "一度だけ" in message
-    assert all(a[:4] == ["/usr/bin/sudo", "-n", "-l", str(fake_helper)] for a in seen)  # -l は実行しない
+    assert seen == [[str(fake_sudo), "-n", "-l", str(fake_helper), "display", action] for action in ("on", "off")]  # -l は実行しない
 
 
 def test_api_requires_permission_and_audits(admin_client, monkeypatch):
