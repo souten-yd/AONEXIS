@@ -263,6 +263,32 @@ def test_the_screen_says_why_it_cannot_update(launchd, monkeypatch, change, word
     assert launchd.calls == []
 
 
+def test_an_isolated_copy_can_opt_in_to_updates_only(launchd, monkeypatch):
+    """目的: 通信を断った写しでも、起動の設定で選んだときだけ画面から更新できる。launchd に登録できなければ、選んでも断る。
+    根拠: 2026-12-24 利用者「直してよい」（Mac の AONEXIS を画面から更新する）。対象: MacPlatform.update_problem。
+    評価: 既定は断り、"1" のときだけ通し、OS が登録を禁じていれば断る。"""
+    host = macos.MacPlatform()
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED", "1")
+    assert "隔離" in host.update_problem()
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", "0")
+    assert "隔離" in host.update_problem()
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", "1")
+    assert host.update_problem() == ""
+    monkeypatch.setattr(macos, "_isolated", lambda: True)
+    assert "隔離" in host.update_problem()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS の sandbox を使う")
+@pytest.mark.parametrize(("rule", "blocked"), [("", True), ("(allow job-creation)", False)])
+def test_the_sandbox_is_asked_whether_launchd_can_be_used(rule, blocked):
+    """目的: 隔離の中かどうかではなく、launchd へ登録できるかで判断する。根拠: 2026-12-24 の実測（許しがあれば登録でき、通信は断たれたまま）。
+    対象: macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。"""
+    rules = "(version 1)(allow default)(deny network-outbound)" + rule
+    done = subprocess.run(["/usr/bin/sandbox-exec", "-p", rules, sys.executable, "-c", "from app.platforms import macos; print(macos._isolated())"],
+                          capture_output=True, text=True, timeout=60, cwd=Path(__file__).resolve().parents[1])
+    assert done.stdout.strip() == str(blocked), done.stderr[-300:]
+
+
 def test_a_version_without_the_mac_updater_is_refused_before_anything_starts(launchd, monkeypatch):
     names, script = {OLD: "ControlDeck_v0.1", NEW: "ControlDeck_v9.0"}, {"text": "--no-service"}
     monkeypatch.setattr(self_update, "_preflight", lambda: NEW)

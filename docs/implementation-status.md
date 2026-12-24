@@ -7,6 +7,16 @@
 - CI の Ubuntu ランナー更新による依存不足・時刻・試験環境の差を修正: Node 22、日本語 OCR・PDF/フォント、TZ、モデル登録用の試験用ルート、sudo の試験用ファイル、単調時計 mock のモジュール分離、同一 ZIP の固定時刻。実行時の経路・制限・権限は変更しない。
 - 3.11 の通常試験と、環境条件を要する既存の実試験2件を分離する。孤児試験は専用の非 service ユーザー scope の中で元の試験を実行し、常駐保護を維持する。実 Pod はシステム Python と ABI の一致する専用 venv で実施。いずれも実行・合格が必須、skip を合格にしない。異 ABI の実 Pod 対応を意味しない。
 - 診断 CI [51530963061](https://github.com/souten-yd/AONEXIS/actions/runs/51530963061): 3.11 8398 合格・126 skip・上記2件のみ分離、両実試験1件ずつ合格、Frontend 合格。診断専用の出力は取り込まない。この PR 自体の正式 CI は別途確認する。検索回答精度や本番の変更ではない。
+## 2026-12-24 [Mac] 通信を断った写しでも、画面から更新できるようにする（feat/mac-isolated-update）
+
+利用者「直してよい」。本番のデータの写しを、外への通信を断って動かす Mac では、更新の釦が「隔離した環境で動いているため」で必ず断られていた。更新に要る通信だけを通す中継があっても使えなかった。
+- **断る条件を実際の理由に合わせる**: `platforms/macos.py::_isolated` は、隔離の中かどうかではなく「launchd へ登録できるか」を OS に聞く。隔離の決まりに `(allow job-creation)` があれば登録でき、通信を断つ決まりはそのまま効く（実測）。
+- **選んだときだけ**: `CONTROL_DECK_ISOLATED=1` の起動では今までどおり断る。`CONTROL_DECK_ISOLATED_UPDATE=1` を渡した起動だけ、画面からの更新と、前の版へ戻す操作を使える。自動の更新は動かないまま。
+- **登録する仕事は隔離の外で動く**ので、隔離を保つ Mac では `CONTROL_DECK_LAUNCHCTL` に、登録する仕事も同じ隔離へ入れる命令を渡す。
+- `deploy/macos/install.sh` は、`HTTPS_PROXY` があれば画面のビルド（npm）にも渡す。uv と curl には前から伝わっていた。
+- 検証: 使い捨ての導入先と本物の launchd で、直通を断ったまま v0.455 → v0.456 の更新と v0.455 への戻しを通した。`test_macos_self_update.py` に、選んだときだけ通ること・許しの有無で判断が分かれることを足した。
+- `test_opencode_chat_server.py` の 4 件は、node を `/usr/bin:/bin` でだけ探していて、Homebrew の node がある Mac で必ず落ちた。見つけた node をそのまま使う。
+
 ## 2026-12-24 [共通] ローソク足のアイコンを線だけの形にする（fix/candlestick-line）
 
 利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。Add-on が `icon: "candlestick"` で名乗る形の、3 本目の塗りつぶしをやめ、隣の Media・Audio と揃う線だけの 3 本にした。画面の試験は `navigation-visibility.spec.ts`。
