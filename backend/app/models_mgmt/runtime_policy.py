@@ -380,7 +380,7 @@ async def environment() -> dict:
             container_items = await asyncio.to_thread(module.list_instances)
             form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", "mlx": "MLX 形式のフォルダ"}[container]
             runtimes.append({"id": container, "runtime": container, "backend": "",
-                             "label": f"{LABELS[container]}（{'この Mac' if container == "mlx" else 'R9700'}）",
+                             "label": f"{LABELS[container]}（{'この Mac' if container == 'mlx' else 'R9700'}）",
                              "available": True, "installed": True,
                              "selected": policy.selected_runtime == container,
                              "running": any(item.get("loaded") for item in container_items),
