@@ -60,3 +60,22 @@ jobs:
         run: cd frontend && npm ci --no-fund --no-audit
       - name: Build frontend and check TS
         run: cd frontend && npm run build
+
+  native-pod-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare native Python test environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/native-pod-venv"
+          "$RUNNER_TEMP/native-pod-venv/bin/python" -m pip install -r backend/requirements.txt
+          "$RUNNER_TEMP/native-pod-venv/bin/python" --version
+          /usr/bin/python3 --version
+      - name: Test real pod with native ABI
+        run: |
+          cd backend
+          "$RUNNER_TEMP/native-pod-venv/bin/python" -m pytest -q tests/test_ui_check.py::test_real_pod_reaches_a_server_only_the_pod_can_see_and_blocks_everything_else --junitxml="$RUNNER_TEMP/native-pod.xml"
+          "$RUNNER_TEMP/native-pod-venv/bin/python" -c 'import sys,xml.etree.ElementTree as ET; cases=ET.parse(sys.argv[1]).findall(".//testcase"); assert len(cases)==1 and not any(cases[0].find(x) is not None for x in ("skipped","failure","error")), "real pod test did not execute and pass"' "$RUNNER_TEMP/native-pod.xml"

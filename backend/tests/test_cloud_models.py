@@ -4,6 +4,8 @@
 import json
 
 import httpx
+from types import SimpleNamespace
+
 import pytest
 
 from app.models_mgmt import cloud
@@ -528,7 +530,7 @@ def test_summary_reports_running_calls_totals_and_speed(store, monkeypatch):
     cloud.save_egress({"opencode": True})
     target = cloud.resolve("cloud:openrouter/anthropic/claude-x", caller="opencode")
     clock = [100.0]
-    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cloud, "time", SimpleNamespace(**{**vars(cloud.time), "monotonic": lambda: clock[0]}))
     timer = cloud.begin_call(target, "opencode")
     clock[0] = 101.0
     cloud.note_stream(timer, b"data: {}\n\ndata: {}\n\n")
@@ -557,7 +559,7 @@ def test_running_call_reports_time_to_first_token(store, monkeypatch):
     cloud.save_egress({"opencode": True})
     target = cloud.resolve("cloud:openrouter/anthropic/claude-x", caller="opencode")
     clock = [50.0]
-    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cloud, "time", SimpleNamespace(**{**vars(cloud.time), "monotonic": lambda: clock[0]}))
     timer = cloud.begin_call(target, "opencode")
     assert cloud.summary()["running"][0]["ttft_s"] is None
     clock[0] = 51.5

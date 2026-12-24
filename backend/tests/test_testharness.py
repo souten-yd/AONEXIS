@@ -229,6 +229,16 @@ def test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a
         store = Store(tmp_path / "store")
         isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=POLICY.shapes,
                                  protect=tuple(p for p in POLICY.protect if p not in Path(sys.executable).parts))      # 本番の venv を借りて流しても成り立つように
+        # 診断用: 合成した2本だけを分類。保護規則・停止判定は変えない。
+        for tag, pid in (("victim", victim), ("bystander", bystander)):
+            proc = sweep.read_proc(pid, isolated.env_path_keys)
+            if proc is None:
+                print(f"sweep fixture {tag}: unreadable")
+                continue
+            verdict = sweep.classify(proc, sweep.live_snapshot(store, isolated), isolated, own_pids=sweep._own_chain())
+            reason = "protected-service" if proc.unit.endswith(".service") else verdict.reason.split("（", 1)[0]
+            print(f"sweep fixture {tag}: ppid={proc.ppid} service={proc.unit.endswith('.service')} "
+                  f"deleted_cwd={bool(proc.cwd and proc.cwd.endswith(' (deleted)'))} kill={verdict.kill} reason={reason}")
         result = sweep.sweep(store, isolated, grace=2, base_tmp=tmp_path / "none", only_pids=frozenset({victim, bystander}), log=lambda _l: None)
         assert [e.pid for e in result.entries] == [victim]
         assert not alive(victim) and alive(bystander)
