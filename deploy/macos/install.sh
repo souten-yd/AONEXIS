@@ -122,9 +122,9 @@ if [ ! -f "$dist" ] || [ "$(built "$repo/frontend/dist")" != "$mark" ]; then
     mv "$work/node-$NODE_VERSION-darwin-arm64" "$node"
   fi
   info "画面をビルドしています（数分かかることがあります）"
-  # HOME を作業場所へ向け、~/.npmrc・~/.npm を読み書きさせない
+  # HOME を作業場所へ向け、~/.npmrc・~/.npm を読み書きさせない。中継（HTTPS_PROXY）を通す決まりの Mac では、npm にも同じ中継を渡す
   (cd "$repo/frontend" && env -i HOME="$work" TMPDIR="$work" LANG=ja_JP.UTF-8 PATH="$node/bin:/usr/bin:/bin" npm_config_cache="$root/cache/npm" \
-    npm_config_update_notifier=false /bin/sh -c 'npm ci --silent --no-fund --no-audit && npm run build --silent') || die "画面のビルドに失敗しました"
+    ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} npm_config_update_notifier=false /bin/sh -c 'npm ci --silent --no-fund --no-audit && npm run build --silent') || die "画面のビルドに失敗しました"
   [ -f "$dist" ] || die "画面のビルドの結果がありません"
   echo "$mark" > "$repo/frontend/dist/.source-mark"
 fi
