@@ -18,6 +18,8 @@ import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from types import SimpleNamespace
+
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -328,7 +330,7 @@ def test_pending_expires_and_discard(agent, monkeypatch):
     assert node_pair.discard(out["pending_id"]) and nodes.list_nodes() == []
     out = run(node_pair.start(agent.host, "123456"))
     real = node_pair.time.monotonic
-    monkeypatch.setattr(node_pair.time, "monotonic", lambda: real() + node_pair.PENDING_TTL + 1)
+    monkeypatch.setattr(node_pair, "time", SimpleNamespace(**{**vars(node_pair.time), "monotonic": lambda: real() + node_pair.PENDING_TTL + 1}))
     with pytest.raises(node_pair.PairError) as e:
         run(node_pair.confirm(out["pending_id"]))
     assert e.value.status == 410 and nodes.list_nodes() == []

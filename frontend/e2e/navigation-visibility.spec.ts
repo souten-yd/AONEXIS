@@ -75,3 +75,26 @@ for (const width of [1280, 320]) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+/** Add-on が "candlestick" を名乗ると、メニューの隣のアイコンと揃う線だけのローソク足が出る（汎用のパズルの形に落ちない）。
+ *  根拠: 2026-12-24 利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。 */
+for (const width of [1280, 320]) {
+  test(`Add-on のローソク足のアイコン（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    const [item] = addonFixture.contributions.navigation;
+    await page.route(/\/api\/v1\/addons\/effective$/, (route) => route.fulfill({
+      json: { ...addonFixture, contributions: { navigation: [{ ...item, icon: "candlestick" }] } },
+    }));
+    await establishSession(page, context);
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((value) => localStorage.setItem("cd-theme", value), theme);
+      await page.goto("/settings/appearance");
+      const link = (await menu(page, width)).getByRole("link", { name: "Mock Tool", exact: true });
+      await expect(link.locator("svg rect")).toHaveCount(3);
+      await expect(link.locator('svg rect[fill="currentColor"]')).toHaveCount(0);
+      await link.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/navigation-candlestick-${width}-${theme}.png` });
+    }
+  });
+}

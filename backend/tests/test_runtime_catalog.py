@@ -624,9 +624,13 @@ def test_new_registration_rejects_outside_paths_even_with_wide_files_config(
     from pathlib import Path
 
     from app.files import service as files
-    from app.models_mgmt import llama
+    from app.models_mgmt import llama, model_paths
     from tests.conftest import CSRF_HEADERS, _sandbox
 
+    allowed_roots = (tmp_path / "data1tb", tmp_path / "data2tb")
+    for root in allowed_roots:
+        root.mkdir()
+    monkeypatch.setattr(model_paths, "SELECTION_ROOTS", tuple(map(str, allowed_roots)))
     gguf = _sandbox / "wide-files.gguf"
     gguf.write_bytes(b"GGUF")
     # 偽の permissive な Files 設定: どのパスも通す。それでも 2 ルート制限は効く。

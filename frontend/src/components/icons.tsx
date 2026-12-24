@@ -362,13 +362,13 @@ export const IconAudio = (p: SVGProps<SVGSVGElement>) => (
     <path d="M3 12h1.5M7 8v8M10.5 5v14M14 9v6M17.5 6.5v11M21 12h-1" />
   </Icon>
 );
-/** ローソク足（上がっていく 3 本。最後の 1 本を塗って勢いを出す）。相場・売買の Add-on が "candlestick" で名乗る。 */
+/** ローソク足（上がっていく 3 本。隣のアイコンと揃うよう線だけで描く）。相場・売買の Add-on が "candlestick" で名乗る。 */
 export const IconCandlestick = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
-    <path d="M5 10v3M5 19.5v2M12 6.5v2.5M12 16.5v2.5M19 2v2M19 13v3" />
-    <rect x="2.5" y="13" width="5" height="6.5" rx="1.2" />
-    <rect x="9.5" y="9" width="5" height="7.5" rx="1.2" />
-    <rect x="16.5" y="4" width="5" height="9" rx="1.2" fill="currentColor" />
+    <path d="M5 10.5V13M5 19v2M12 6.5V9M12 16v2.5M19 3v2M19 12.5V15" />
+    <rect x="3" y="13" width="4" height="6" rx="1" />
+    <rect x="10" y="9" width="4" height="7" rx="1" />
+    <rect x="17" y="5" width="4" height="7.5" rx="1" />
   </Icon>
 );
 /** 開いた本。 */
