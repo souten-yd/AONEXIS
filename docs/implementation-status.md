@@ -4,6 +4,9 @@
 
 - Python 3.11 の正式 CI で、ランタイムの表示用 f-string 内に外側と同じ引用符が含まれ、テスト収集時に SyntaxError になる。主検索修正の有無と無関係に main に存在。
 - 内側の文字列を単一引用符に統一。表示値・判定・実行経路・Python 3.11 以上という要件は変更しない。Python 3.12 で変更前後の構文木同一を確認。3.11 の正式 CI は別途確認する。
+## 2026-12-24 [共通] ローソク足のアイコンを線だけの形にする（fix/candlestick-line）
+
+利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。Add-on が `icon: "candlestick"` で名乗る形の、3 本目の塗りつぶしをやめ、隣の Media・Audio と揃う線だけの 3 本にした。画面の試験は `navigation-visibility.spec.ts`。
 
 ## 2026-12-23 [共通] ニュースと Noesis の設定の作り直し・「AI を使う作業」・メインの Noesis だけが LLM を使う（feat/news-noesis-settings）
 
