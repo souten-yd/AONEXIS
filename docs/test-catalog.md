@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 538 ファイル、6407 テスト（目的の未記入 7 ファイル）
+- backend: 538 ファイル、6409 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -4416,6 +4416,8 @@
 - `test_an_update_is_not_failed_by_mistake` — 仕事自身や画面が、生きている更新・終わった更新を失敗に書き換えないこと。
 - `test_every_failure_ends_on_the_old_version_with_the_app_running`
 - `test_the_screen_says_why_it_cannot_update` — 版の表示は残し、更新の釦は押せず、始める口も断る。
+- `test_an_isolated_copy_can_opt_in_to_updates_only` — 目的: 通信を断った写しでも、起動の設定で選んだときだけ画面から更新できる。launchd に登録できなければ、選んでも断る。
+- `test_the_sandbox_is_asked_whether_launchd_can_be_used` — 目的: 隔離の中かどうかではなく、launchd へ登録できるかで判断する。根拠: 2026-12-24 の実測（許しがあれば登録でき、通信は断たれたまま）。
 - `test_a_version_without_the_mac_updater_is_refused_before_anything_starts`
 - `test_git_is_not_called_without_the_developer_tools` — 道具が無いときに /usr/bin/git を呼ぶと、サーバの画面に取得の窓が出る。
 - `test_preparing_updates_only_what_changed_and_never_touches_launchd`
@@ -10918,8 +10920,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 775・試験 7031・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 135 件
+- 試験ファイル 775・試験 7033・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 136 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10989,6 +10991,7 @@
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: 起動したプロセスそのものが osascript になり、止めれば残らない。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））

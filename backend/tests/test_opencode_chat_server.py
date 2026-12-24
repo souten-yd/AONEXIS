@@ -47,7 +47,7 @@ def test_permission_plugin_auto_allows_safe_work_and_asks_for_danger(tmp_path):
       out.hook = [e1.effect, e2.effect, e3.effect, e1.message];
       console.log(JSON.stringify(out));
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "PATH": "/usr/bin:/bin"},
                             timeout=30, check=True)
     out = json.loads(result.stdout)
@@ -76,7 +76,7 @@ def test_permission_plugin_asks_for_every_command_outside_the_box(tmp_path):
       import {{ decide }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
       console.log(JSON.stringify([decide("auto", "shell", ["ls"]).effect, decide("auto", "edit", ["a"]).effect]));
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "CONTROLDECK_ISOLATION": "host",
                                  "PATH": "/usr/bin:/bin"}, timeout=30, check=True)
     assert json.loads(result.stdout) == ["ask", "allow"]
@@ -88,7 +88,7 @@ def test_permission_plugin_falls_back_to_ask_when_the_mode_file_is_unreadable(tm
       import {{ currentMode }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
       console.log(currentMode());
     """
-    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+    result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True, text=True,
                             env={"CONTROLDECK_PERMISSION_FILE": str(tmp_path / "missing.json"), "PATH": "/usr/bin:/bin"},
                             timeout=30, check=True)
     assert result.stdout.strip() == "ask"
@@ -688,7 +688,7 @@ def test_plan_agent_changes_nothing_even_in_auto_mode(tmp_path):
           out.build = build.effect;
           console.log(JSON.stringify(out));
         """
-        result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+        result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True, text=True,
                                 env={"CONTROLDECK_PERMISSION_FILE": str(mode_file), "PATH": "/usr/bin:/bin"},
                                 timeout=30, check=True)
         results[mode] = json.loads(result.stdout)

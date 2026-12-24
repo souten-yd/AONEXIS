@@ -46,13 +46,15 @@ def _run(*argv: str, timeout: float = 5.0) -> tuple[int, str]:
 
 
 def _isolated() -> bool:
-    """このプロセスが隔離（sandbox）の中か。中からは launchd へ登録できず、止めたものを起動し直せない。"""
+    """このプロセスが、launchd へ登録できない隔離（sandbox）の中か。登録できないと、止めたものを起動し直せない。
+
+    隔離の決まりに (allow job-creation) があれば登録できる（2026-12-24 実測。通信を断つ決まりはそのまま効く）。書いてあるかは OS に聞く。"""
     try:
         check = ctypes.CDLL(None).sandbox_check
     except (OSError, AttributeError):
         return False
     check.restype = ctypes.c_int
-    return check(os.getpid(), None, 0) != 0
+    return check(os.getpid(), b"job-creation", 0) != 0
 
 
 UNREADABLE = "動いているかを確かめられません。時間をおいて試してください"
@@ -293,7 +295,8 @@ class MacPlatform(HostPlatform):
     def update_problem(self) -> str:
         from app.config import isolated
 
-        if isolated() or _isolated():
+        # 隔離したまま更新だけを使うときは、起動の設定で CONTROL_DECK_ISOLATED_UPDATE=1 を渡す（要る通信は隔離の側で通しておく）
+        if (isolated() and os.environ.get("CONTROL_DECK_ISOLATED_UPDATE") != "1") or _isolated():
             return "隔離した環境で動いているため、ここからは更新できません"
         return launchd_web.problem()
 
