@@ -1362,9 +1362,9 @@ def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         for k, v in {**body, "apps/x.bin": b"no", "INSTALL.txt": b"no"}.items():
-            z.writestr(k, v)
+            z.writestr(zipfile.ZipInfo(k, date_time=(2026, 1, 1, 0, 0, 0)), v)
         for k, v in (extra or {}).items():
-            z.writestr(k, v)
+            z.writestr(zipfile.ZipInfo(k, date_time=(2026, 1, 1, 0, 0, 0)), v)
     zdata = buf.getvalue()
     root = {k: v for k, v in body.items() if k.startswith("ChaosHead/")}
     base = f"https://github.com/souten-yd/ChaosHead/releases/download/v{version}"
