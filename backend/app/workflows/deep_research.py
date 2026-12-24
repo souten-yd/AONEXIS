@@ -978,6 +978,7 @@ async def run_deep_research(
     intent_mode: bool = False, assumptions: list[str] | None = None,
     dig_auto: bool = False, dig_depth: int = 2, dig_max_concepts: int = 6,
     academic_for_dig: bool = True,
+    explicit_search_limit: bool = False,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -1020,7 +1021,7 @@ async def run_deep_research(
     scale = None
     fetch_limit = 8
     read_depth = 1.0
-    if scale_mode:
+    if scale_mode and not explicit_search_limit:
         from app.workflows import research_scale
 
         scale = research_scale.decide(query, max_rounds, max_search_calls, max_sources)
@@ -1035,7 +1036,9 @@ async def run_deep_research(
     ledger = BudgetLedger(max_search_calls, verify=verify)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
-    if search_mode and not plan_override and "web" in (requested_source_types or ["web"]):
+    # 1 回を明示した場合は、根拠を集めるために唯一の枠を残す。
+    if (search_mode and not plan_override and "web" in (requested_source_types or ["web"])
+            and not (explicit_search_limit and max_search_calls == 1)):
         # 段 2: 計画の前に下見の検索を 1 回（LLM は呼ばない・検索予算の「概観」から 1 件）
         emit("preview", "下見の検索で計画の手がかりを集める")
         if ledger.take("overview"):
@@ -1113,6 +1116,9 @@ async def run_deep_research(
         verify_time_budget_s = 60.0 * _rk.limits()["verify_minutes"]
         before_budget["verify_s"] = verify_time_budget_s
     budget_new = rbud.apply(final_style if compare_allowed else "survey", max_rounds, max_search_calls, max_sources, verify_time_budget_s)
+    if explicit_search_limit:
+        # 主台帳の 1 実行の上限。個別の提供元への通信・別段・再開との合算ではない。
+        budget_new["calls"] = min(budget_new["calls"], max_search_calls)
     if budget_new["changed"]:
         taken_preview = ledger.total_used
         max_rounds, max_search_calls, max_sources, verify_time_budget_s = budget_new["rounds"], budget_new["calls"], budget_new["sources"], budget_new["verify_s"]
