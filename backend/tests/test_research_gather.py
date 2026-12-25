@@ -69,6 +69,15 @@ def test_overlapping_aspects_are_dropped_and_missing_ones_are_filled():
     assert names[:2] == ["費用の相場", "壁の工法"] and len(names) == ro.MIN_ASPECTS and len(set(names)) == len(names)
 
 
+def test_aspects_of_one_long_subject_are_not_the_same():
+    """目的: 「価格・寿命・重さで比べて」の 3 つが、別々の観点と検索として残ること。
+    根拠: 対象の名前が長いと検索語の大半が重なり、寿命と重さが重複として落ちていた（2026-12-25 実測）。
+    対象: research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。"""
+    rows = [{"name": n, "query": f"全固体電池 ポータブル電源 {n}"} for n in ("価格", "寿命", "重さ")]
+    assert [a.name for a in _outline(aspects=rows).aspects][:3] == ["価格", "寿命", "重さ"]
+    assert ro.same_query("solid state battery price", "Solid State Battery price") and ro.same_query("家庭用蓄電池 補助金 2026", "家庭用蓄電池 補助金 2026年")
+
+
 @pytest.mark.parametrize("reply", ["", "これは JSON ではない", "{}", TimeoutError()])
 def test_without_the_model_the_rules_still_make_a_plan(reply):
     async def complete(messages, *, max_tokens, response_format=None):
