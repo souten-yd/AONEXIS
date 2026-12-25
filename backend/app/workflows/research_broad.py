@@ -97,6 +97,9 @@ class Clock:
         return [asyncio.TimeoutError() if isinstance(x, asyncio.CancelledError) else x for x in done]
 
 
+Row = tuple[str, list[tuple[int, int]]]      # 書き手の 1 行: (文, 指した (資料, 文) の番号)
+
+
 class Group(NamedTuple):
     """1 回で書く範囲。chapter があれば、観点の一覧でなく独立した章にする（残った主張と、1 行にする関数を渡して、章の中身を作らせる）。"""
     title: str
@@ -104,6 +107,7 @@ class Group(NamedTuple):
     about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
     each: int = 1                                     # 1 件の資料から書き出す行の数の上限（資料が少ない調べでは増やす）
     chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
+    trim: Callable[[list[Row]], list[Row]] | None = None      # 書けた行のうち、載せる物を選ぶ（照合の前に減らす）
 
 
 def _clean(query: Any) -> str:
@@ -272,7 +276,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         # 枠が 1 つなら、照合は一覧を整えてから（寄せる行・外す行を先に照合しても無駄になる）。空く枠があれば、待たずに始める
         # 新しい言葉の章とは比べない（その言葉の説明なので、同じ行が観点の一覧にあっても両方に要る）
         written = [] if group.chapter else [(c["text"], c["points"]) for c in checker.claims if c["section"] not in own_chapter]
-        found, again, cut = rr.fit(rows, written, each)
+        found, again, cut = rr.fit(group.trim(rows) if group.trim else rows, written, each)
         elsewhere[at] += again
         over += cut
         claims = checker.add(aspect, found, start=checker.parallel > 1, mend=True)

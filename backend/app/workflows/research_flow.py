@@ -35,6 +35,7 @@ SOURCE_TYPES = ("web", "academic", "github", "patent", "market", "direct", "rag"
 NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対する割合）
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
+WORD_ROWS = 3               # 新しい言葉 1 つにつき、載せる行の数
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
 ROWS = 2                      # 1 件の資料から書き出す行の数。1 行ずつだと、詳しい資料の中身（事例の理由と数値）がほとんど載らなかった（2026-12-25 実測）
@@ -338,8 +339,23 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     if numbers:
         names = "、".join(w.term for w in words)
         out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
-                                chapter=lambda claims, line: _word_chapter(words, claims, line)))
+                                chapter=lambda claims, line: _word_chapter(words, claims, line), trim=lambda rows: _word_rows(words, rows)))
     return out
+
+
+def _word_rows(words: list[rdis.Word], rows: list[rbroad.Row]) -> list[rbroad.Row]:
+    """新しい言葉の章に載せる行。言葉 1 つに WORD_ROWS 行まで、別の資料から先に取る。どの言葉も出てこない行は載せない。
+    上限が無いと、「ビットマップヒープスキャン」の章に、ほぼ同じ文が 7 行並んだ（2026-12-25）。"""
+    told: dict[str, list[int]] = {}
+    for i, (text, _) in enumerate(rows):
+        if (word := next((w for w in words if _names(w).search(text)), None)) is not None:
+            told.setdefault(word.term, []).append(i)
+    kept: set[int] = set()
+    for at in told.values():
+        seen: set[int] = set()
+        fresh = [i for i in at if not (rows[i][1][0][0] in seen or seen.add(rows[i][1][0][0]))]
+        kept |= {*[*fresh, *(i for i in at if i not in fresh)][:WORD_ROWS]}
+    return [row for i, row in enumerate(rows) if i in kept]
 
 
 def _word_chapter(words: list[rdis.Word], claims: list[dict], line: Callable[[dict], str]) -> str:

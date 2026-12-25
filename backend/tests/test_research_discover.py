@@ -161,3 +161,15 @@ def test_a_japanese_and_an_english_name_of_one_word_are_not_two_words():
     sources = [{"title": "Rust の設計", "snippet": "設計の柱は Zero-cost abstractions（ゼロコスト抽象化）である。"}, {"title": "比較", "snippet": "Rust と Go を比べた。"}]
     assert rd._paired("ゼロコスト抽象化", "zero-cost abstractions", sources) and rd._paired("zero-cost abstractions", "ゼロコスト抽象化", sources)
     assert not rd._paired("ゼロコスト抽象化", "Go", sources) and not rd._paired("(", "a", sources)
+
+
+def test_a_new_word_gets_at_most_three_rows_from_different_sources():
+    """目的: 新しい言葉の章を、同じ話の繰り返しで長くしない。
+    根拠: 「ビットマップヒープスキャン」の章に、「〜の読み取りが速くなる」という文が 7 行並び、ほかの章より目立った（2026-12-25 の測り直し）。
+    対象: research_flow._word_rows。評価: 言葉 1 つに 3 行まで、別の資料から先に取り、並びは元のまま。どの言葉も出てこない行は載せない。"""
+    from app.workflows import research_flow as flow
+    found = [rd.Word(term, "", "", "", [], 2) for term in ("読み取りの先回り", "LFP")]
+    rows = [(f"読み取りの先回りは {i} 番目の話である。", [(n, 1)]) for i, n in enumerate((4, 4, 4, 7, 9, 9), 1)] + [("LFP は寿命が長い。", [(4, 2)]), ("どの言葉も出てこない。", [(5, 1)])]
+    kept = flow._word_rows(found, rows)
+    assert kept == [rows[0], rows[3], rows[4], rows[6]] and flow._word_rows(found, rows[-1:]) == []
+    assert flow._word_rows(found, rows[:3]) == rows[:3]      # 1 件の資料しか無ければ、そこから 3 行
