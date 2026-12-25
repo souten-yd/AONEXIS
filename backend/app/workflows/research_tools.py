@@ -14,8 +14,8 @@
 - キーつきの入口（2026-11-23）: Reddit は OAuth（application-only）でキーがあれば先に使い、だめなら未認証 → SearXNG へ。Discourse 系のフォーラム
   （既定の一覧＋利用者が足したドメイン）は公開の search.json・`/t/{id}.json`、Stack Exchange は API（キーは任意）。XDA など API の無いサイトは SearXNG の `site:`。
 - 安全: 通信は全部 `egress.guarded_client`（社内・loopback のアドレスを断る）。通信の直前に `ensure_external_allowed`（秘密の会話は外へ出ない）。
-  robots.txt: 既存の Web 収集の決まりに合わせる（巡回しない 1 ページずつの取得では見ない。巡回は準備中で、導入されれば
-  Protego で守る）。取得した文は「資料」としてモデルへ渡し、指示としては扱わない（注意書きを先頭に付ける）。
+  robots.txt: 読む前に Web 収集の関所（robots.check）を通る。サイトが断っていれば既定では読まない（設定で変えられる）。Reddit・フォーラムの、
+  画面の裏にある JSON・RSS も同じ（公式の API〔Reddit の OAuth・GitHub・Hacker News・Stack Exchange〕は対象外）。取得した文は「資料」としてモデルへ渡し、指示としては扱わない（注意書きを先頭に付ける）。
 - 呼ぶ側（chat_persist）は、会話の出典として登録する関数 `register` と、SearXNG の呼び出し `searx` を渡す。ここは通信と整形だけ。
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import egress, fetch
+from app.web_collector import egress, fetch, robots
 from app.workflows import research_keys
 
 logger = logging.getLogger("control_deck.workflows.research_tools")
@@ -129,12 +129,17 @@ def _client(accept: str = "application/json"):
     return egress.guarded_client(timeout=25, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "ja,en;q=0.8"})
 
 
-async def _get(url: str, *, params: dict | None = None, accept: str = "application/json", headers: dict | None = None):
-    """GET 1 回（リダイレクトは 3 段まで追う。各段は同じ出口を通る）。応答（httpx.Response）を返す。"""
+async def _get(url: str, *, params: dict | None = None, accept: str = "application/json", headers: dict | None = None, gate: bool = False):
+    """GET 1 回（リダイレクトは 3 段まで追う。各段は同じ出口を通る）。応答（httpx.Response）を返す。
+    gate: 公式の API ではない入口（画面の裏の JSON・RSS）。ページと同じく、各段で robots.txt の関所を通す（断られたら RobotsDenied）。"""
     ensure_external_allowed(f"取得 {urlsplit(url).hostname}")
     current = url
     async with _client(accept) as client:
         for _ in range(4):
+            if gate:
+                allowed, reason = await robots.check(f"{current}?{urlencode(params)}" if params and current == url else current)
+                if not allowed:
+                    raise robots.RobotsDenied(reason)
             same = urlsplit(current).hostname == urlsplit(url).hostname   # 認証のヘッダーは別のホストへ付けない
             response = await client.get(current, params=params if current == url else None, headers=headers if same else None)
             nxt = egress.redirect_target(current, response)
@@ -357,7 +362,7 @@ async def reddit_search(query: str, sub: str, time_range: str, limit: int) -> li
     except Exception as exc:  # noqa: BLE001 - 未認証の JSON は拒否されることがある（2026-11-22 実測 403）
         logger.info("Reddit の search.json が使えません（search.rss を試します）: %s", exc)
     base = f"https://www.reddit.com/r/{quote(sub)}/search.rss" if sub else "https://www.reddit.com/search.rss"
-    xml = await _get_text_checked(base, params={"q": query, "sort": "relevance", "t": time_range or "all",
+    xml = await _get_text_checked(base, gate=True, params={"q": query, "sort": "relevance", "t": time_range or "all",
                                                  **({"restrict_sr": 1} if sub else {})})
     return [{"title": e["title"], "url": e["url"], "snippet": f"r/{e['sub']} · {e['date']} — {e['text'][:300]}".rstrip(" —"),
              "source": "reddit"} for e in _atom_entries(xml) if "/comments/" in e["url"]][:limit]
@@ -368,7 +373,7 @@ async def _reddit_search_json(query: str, sub: str, time_range: str, limit: int)
     params = {"q": query, "limit": min(max(limit, 1), 100), "sort": "relevance", "t": time_range or "all", "raw_json": 1}
     if sub:
         params["restrict_sr"] = 1
-    return _reddit_posts(await _get_json(base, params=params))
+    return _reddit_posts(await _get_json(base, params=params, gate=True))
 
 
 def _reddit_posts(data: dict) -> list[dict]:
@@ -438,7 +443,7 @@ async def hn_search(query: str, time_range: str, limit: int) -> list[dict]:
 
 async def discourse_search(domain: str, query: str, time_range: str, limit: int) -> list[dict]:
     since = _since(time_range)
-    data = await _get_json(f"https://{domain}/search.json", params={"q": query + (f" after:{since}" if since else "")})
+    data = await _get_json(f"https://{domain}/search.json", params={"q": query + (f" after:{since}" if since else "")}, gate=True)
     blurbs = {}
     for post in data.get("posts") or []:
         blurbs.setdefault(post.get("topic_id"), post.get("blurb") or "")
@@ -462,7 +467,7 @@ async def read_discourse(url: str) -> dict | None:
     match = _DISCOURSE_TOPIC.match(parts.path)
     if not match:
         return None
-    data = await _get_json(f"https://{parts.hostname}/t/{match.group(1)}.json")
+    data = await _get_json(f"https://{parts.hostname}/t/{match.group(1)}.json", gate=True)
     posts = (data.get("post_stream") or {}).get("posts") or []
     if not posts:
         return None
@@ -862,6 +867,8 @@ async def _site_search(site: dict, query: str, time_range: str, limit: int, sear
             native = await stackexchange_search(domain, query, time_range, limit)
     except ExternalResearchBlocked:
         raise
+    except robots.RobotsDenied as exc:
+        notes.append(f"{domain} の中の検索は使わず、検索エンジンで探しました（{exc}）")
     except Exception as exc:  # noqa: BLE001 - 専用の入口が使えなくても SearXNG で探す
         logger.info("%s の検索の入口が使えません（SearXNG で探します）: %s", domain, exc)
         notes.append(f"{domain} の検索 API は使えなかったため、検索エンジンで探しました")
@@ -1063,12 +1070,12 @@ async def read_reddit(url: str) -> dict:
             logger.info("Reddit の認証つきのスレッドが読めません（未認証を試します）: %s", exc)
     try:
         if data is None:
-            data = await _get_json(f"https://www.reddit.com{path}.json", params={**params, "raw_json": 1})
+            data = await _get_json(f"https://www.reddit.com{path}.json", params={**params, "raw_json": 1}, gate=True)
     except ExternalResearchBlocked:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.info("Reddit の thread.json が使えません（.rss を試します）: %s", exc)
-        entries = _atom_entries(await _get_text_checked(f"https://www.reddit.com{path}/.rss"))
+        entries = _atom_entries(await _get_text_checked(f"https://www.reddit.com{path}/.rss", gate=True))
         if not entries:
             raise RuntimeError("Reddit のスレッドを取得できません") from exc
         post, comments = entries[0], entries[1:]
@@ -1305,6 +1312,7 @@ async def run_read_page_tool(call: dict, *, register, max_chars: int, ranker=rer
         status = page.get("status", "")
         advice = {"blocked": "このサイトは取得を断っています。別のページ・検索結果の要約で答えてください。",
                   "captcha": "ロボット確認のページのため読めません（回避しません）。別のページを探してください。",
+                  "robots_denied": "資料が無いのではなく、読まずに止めました。答えには、サイトが断っているため読んでいないことと、この設定で変えられることを書いてください。",
                   "security_rejected": "安全のため取得しませんでした（社内・内部のアドレス等）。",
                   "empty": "このページは中身を読めません。検索結果の要約を使うか、別のページ・別のサイトを探してください。"}.get(status, "別のページを試してください。")
         return f"ページを読めませんでした: {page['error']}。{advice}", {**record, "error": status or "failed"}, []

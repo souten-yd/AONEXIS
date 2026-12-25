@@ -376,10 +376,11 @@ def _doi(source: dict) -> str:
 
 
 def _reason(exc: BaseException | None) -> str:
-    """失敗の理由の 1 行。利用者に見せてよいと決めてある文（検索の部品の失敗）だけ中身を出し、ほかは種類の名前。"""
+    """失敗の理由の 1 行。利用者に見せてよいと決めてある文（検索の部品の失敗・サイトが断っている）だけ中身を出し、ほかは種類の名前。"""
+    from app.web_collector.robots import RobotsDenied
     from app.workflows.external_search import SearchError
     from app.workflows.research_tools import SearchEngineError
 
-    if isinstance(exc, (SearchError, SearchEngineError)):
-        return " ".join(str(exc).split())[:160]
+    if isinstance(exc, (SearchError, SearchEngineError, RobotsDenied)):
+        return " ".join(str(exc).split())[:240]
     return type(exc).__name__

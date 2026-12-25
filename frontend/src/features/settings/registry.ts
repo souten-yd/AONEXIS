@@ -237,6 +237,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "AI の記憶（覚えていること・承認待ち・すべて消す）", face: "usage", anchor: "[data-memory-section]", was: "AI の記憶", keywords: ["記憶", "メモリ", "覚える", "忘れる"] },
   { label: "Deep Research の上限（根拠の量・制限時間）", face: "research", was: "AI アシスタント › Deep Research の上限", keywords: ["Deep Research", "根拠", "制限時間"] },
   { label: "調査の動かし方（同時に使う本数・照合の時間・計画の確認）", face: "research", anchor: "[data-testid='research-limits']", was: "API キー › 調査 › 調べる量", keywords: ["検証", "照合", "同時", "計画"] },
+  { label: "機械での読み取りを断っているサイトも読む（robots.txt）", face: "research", anchor: "[data-testid='web-reading']", keywords: ["robots.txt", "Web", "ページを読む", "ダウンロード", "URL から保存", "スクレイピング", "禁止"] },
   { label: "モデルごとに入れる量", face: "research", expert: true, keywords: ["コンテキスト", "予算", "RAG"] },
   { label: "資料の取り込みの品質（速い・標準・高品質・最高）", face: "library", keywords: ["取り込み", "品質", "PDF", "VLM", "表"] },
   { label: "資料の翻訳の順番待ち", face: "library", keywords: ["翻訳", "キュー", "待避"] },

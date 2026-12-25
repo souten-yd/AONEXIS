@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
 from app.config import get_config
 from app.database import get_db
-from app.files import archives
+from app.files import archives, url_save
 from app.files import service as files
+from app.jobs import router as jobs_router
+from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
+from app.web_collector.save import shown
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -151,6 +155,49 @@ def cancel_resumable_upload(
 ):
     _wrap(files.cancel_upload, upload_id, user.id)
     audit.record(db, "files.upload_cancel", user=user, resource_type="upload", resource_id=upload_id, request=request)
+
+
+class UrlSaveBody(BaseModel):
+    url: str = Field(min_length=8, max_length=4000)
+    directory: str
+
+
+@router.post("/url-saves", status_code=201)
+async def start_url_save(
+    body: UrlSaveBody, request: Request,
+    user: User = Depends(require_permission("files.edit")), db: Session = Depends(get_db),
+):
+    """URL から保存。取るのは Job なので、画面を閉じても続く。"""
+    url = body.url.strip()
+    try:
+        await asyncio.to_thread(_wrap, url_save.check, url, body.directory)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    job = url_save.start(url, body.directory, user.id)
+    await asyncio.to_thread(audit.record, db, "files.save_url", user=user, resource_type="file", resource_id=body.directory,
+                            request=request, metadata={"url": shown(url), "job_id": job.id})
+    return {"job_id": job.id}
+
+
+@router.get("/url-saves")
+async def list_url_saves(user: User = Depends(require_permission("files.edit"))):
+    return await url_save.listing(user.id)
+
+
+@router.post("/url-saves/{job_id}/cancel")
+async def cancel_url_save(
+    job_id: str, request: Request,
+    user: User = Depends(require_permission("files.edit")), db: Session = Depends(get_db),
+):
+    """自分の保存だけを取り消す（再起動で途切れた物は、一覧から消す）。/jobs の取り消しは workflows.edit が要るので、
+    ファイルだけを使う人のための入口（止め方は同じ関数）。"""
+    job = await jobs.get_any(job_id)
+    if job is None or job["kind"] != url_save.KIND or job["owner_user_id"] != user.id:
+        raise HTTPException(status_code=404, detail="保存が見つかりません")
+    if not await jobs_router.cancel_visible_job(job_id, user.id):
+        raise HTTPException(status_code=409, detail="もう終わっています")
+    await asyncio.to_thread(audit.record, db, "files.save_url_cancel", user=user, resource_type="file", resource_id=job_id, request=request)
+    return {"ok": True}
 
 
 @router.get("/trash")

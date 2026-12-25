@@ -21,7 +21,7 @@ def admit_for(collection: str, kind: str, *, license_hint: str = "") -> intake.A
 
 
 async def ingest_file(collection: str, path: Path, *, title: str = "", describe_figures: bool = True, job=None,
-                      license_hint: str | None = None, quality: str | None = None) -> dict:
+                      license_hint: str | None = None, quality: str | None = None, url: str = "") -> dict:
     """資料集の種類（paper・book）で入口と読み取りの profile を決めて取り込む。それ以外は従来の PDF の取り込み。"""
     from app.knowledge import ingest
     from app.knowledge.reader import paper
@@ -35,12 +35,12 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
         hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
         adm = await asyncio.to_thread(admit_for, collection, "paper", license_hint=hint)
         return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="paper",
-                                       profile="paper", job=job, quality=quality)
+                                       profile="paper", job=job, quality=quality, url=url)
     if ref.kind == "book":
         adm = await asyncio.to_thread(admit_for, collection, "book")
         return await _with_front(ref, await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="book",
-                                                              profile="book", job=job, quality=quality), job)
-    return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality)
+                                                              profile="book", job=job, quality=quality, url=url), job)
+    return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality, url=url)
 
 
 async def _with_front(ref, result: dict, job) -> dict:

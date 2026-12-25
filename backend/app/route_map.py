@@ -960,7 +960,7 @@ ROUTES: tuple[Route, ...] = (
           "秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
-             "web_collector/robots.py", "web_collector/patent_pages.py",
+             "web_collector/robots.py", "web_collector/save.py", "files/url_save.py", "web_collector/patent_pages.py",
              "web_collector/crawl.py", "web_collector/crawl_http.py", "web_collector/crawl_run.py", "web_collector/router.py"), "external",
           "出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。"
           "（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、"
@@ -969,7 +969,15 @@ ROUTES: tuple[Route, ...] = (
           "停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）"
           "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
-          "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
+          "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"
+          "（2026-12-26 robots.txt の関所: 対象はページの本文とファイルの保存。取りに行く前に、どの道も robots.check を 1 回通る〔リダイレクトの各段も。ブラウザの中は CDP の Fetch で、"
+          "移動の先・JavaScript の移動・フォーム・iframe の HTML を、要求を出す前に止める＝browser.session〕。判定は robots.allowed の 1 つ〔ニュースの巡回・画像探しも同じ〕。"
+          "既定では断っているページを読まず status=robots_denied。設定 read_disallowed〔GET/PUT /api/v1/web-collector/settings。変えるのは settings.manage・監査・壊れた値は切〕が入なら通す。"
+          "ログイン・401/403/429・CAPTCHA・内部アドレス・秘密の会話の決まりは、この設定では変わらない。巡回は設定に関係なく守る。画像の表示・ページの部品・ページの JavaScript が自分で読む通信・先読み〔prefetch〕・公式の API・RSS・http.request と、管理者が許した LAN の機器は対象外。"
+          "サイトにつながらない・証明書を確かめられないだけのときは http_error〔断られたのとは分ける〕。"
+          "ファイルの保存は save.save_url だけ〔ファイル画面の URL から保存＝files.save_url の Job・チャットの save_file・Workflow の http.download・Knowledge の URL の PDF〕。"
+          ".part へ書いて置き換え、失敗・取り消し・遅すぎる相手〔60 秒に 64KB 未満〕で何も残さない。実行ファイルと HTML は保存しない。"
+          "URL から保存と Knowledge の URL 取り込みの Job は同時に 2 件ずつ〔jobs.limit_active。待つ間は共通の枠を持たず、合わせても枠を 1 つ残す〕）"),
     Route("ext-assistant-github", "opencode", "github", "egress", "OpenCode・Nexarch の GitHub 連携（Git と gh）",
           ("auth", "audit", "confidential", "no_secrets", "ssrf_guard"),
           _o("integrations/opencode/provider.py", "commander/team_runner.py", "maintenance/cli_box.py", "maintenance/github_bridge.py"), "external",
@@ -1079,10 +1087,12 @@ ROUTES: tuple[Route, ...] = (
           "出口は egress.guarded_sync_client（PRIVATE_OK_POLICY）: LAN・ループバックは通すが、クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない"),
     Route("ext-news-sources", "news", "web", "egress", "ニュースの取得（RSS・ページ・Google ニュース・画像）", ("ssrf_guard",),
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
-          "公開情報だけ。出口は guarded_client"),
+          "公開情報だけ。出口は guarded_client。一覧の巡回と、記事のページからの画像探しは robots.txt を確かめる〔判定は web_collector/robots.allowed。巡回は設定に関係なく守る〕"),
     Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py", "knowledge/reader/paper_fetch.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
-          "（2026-12-02: 論文の open access の PDF は OpenAlex の書誌の pdf_url を、Web 収集の関所 web_collector/fetch.fetch_pdf〔robots・egress・リダイレクトの検査〕で 1 件ずつ取り、reader/register.ingest_file〔入口 intake〕へ渡す。別の取得の道は作らない）"
+          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+          "（2026-12-26: 資料の URL 取り込みは、URL が PDF なら原本を Web 収集の save.save_url で知識の一時の置き場へ取り、端末から送った PDF と同じ ingest_resume.pdf_runner〔reader/register.ingest_file・入口 intake〕へ渡す。"
+          "PDF かどうかは、本文の取得 1 回の先頭で見分ける〔fetch.collect の stop_at_pdf〕。普通のページを 2 回取らない。原本の取得は全体で 10 分まで。"
+          "呼び手の無かった論文の PDF の取得〔reader/paper_fetch・fetch.fetch_pdf〕は消した）"
           "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
           "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。"
           "2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py"

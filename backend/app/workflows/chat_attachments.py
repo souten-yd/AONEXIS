@@ -295,6 +295,46 @@ async def _save_pdf(conv_id: str, name: str, data: bytes) -> dict:
             "chunks": chunks, "pages": pages, "note": note}
 
 
+async def _save_text(conv_id: str, name: str, data: bytes) -> dict:
+    """文字の文書を、会話の資料として登録し、文字を残す（添付と、チャットの save_file が使う）。"""
+    from app.workflows import rag
+
+    import httpx
+
+    try:
+        # PDF の読み取りは重いことがあるので event loop の外で行う。
+        suffix = Path(name).suffix.lower()
+        if suffix not in _TEXT_SUFFIXES or b"\x00" in data:
+            raise HTTPException(status_code=415, detail="この文書の形式は未対応です。PDF、UTF-8のTXT・CSV・Markdownなどを添付してください")
+        text = data.decode("utf-8-sig", errors="strict")[:MAX_TEXT_CHARS]
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="テキスト文書はUTF-8で保存してから添付してください") from exc
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="テキスト文書が空です")
+    try:
+        result = await _register_chat_document(conv_id, text, name)
+    except rag.RagError as exc:
+        raise HTTPException(status_code=422, detail=f"RAG登録に失敗: {exc}") from exc
+    except (httpx.HTTPError, OSError) as exc:
+        # 読めたが、資料の登録先（埋め込みモデル）に届かない。文書のせいにしない。
+        raise HTTPException(
+            status_code=503,
+            detail="資料の登録先（埋め込みモデル）に接続できませんでした。Models で埋め込みモデルが動いているか確認してください",
+        ) from exc
+    key = uuid.uuid4().hex[:16] + ".text"
+
+    def save_text() -> None:
+        root = _documents_dir(conv_id)
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / key
+        path.write_text(text, encoding="utf-8")
+        path.with_suffix(".text.json").write_text(json.dumps({"name": name}, ensure_ascii=False), encoding="utf-8")
+
+    await asyncio.to_thread(save_text)
+    return {"kind": "document", "id": key, "name": name, "collection": conversation_collection(conv_id),
+            "chunks": (result or {}).get("added_chunks", 0)}
+
+
 def _remove_document(conv_id: str, doc_id: str) -> None:
     """送る前に取り消した PDF を、保存した分も検索用の登録も消す。"""
     from app.workflows import pdf_import, rag
@@ -338,45 +378,9 @@ async def upload_attachment(
         return {"kind": "image", "id": attachment_id, "name": name}
     if content_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="画像は PNG・JPEG・WebP・GIF を添付してください")
-    from app.workflows import rag
-
-    import httpx
-
     if content_type == "application/pdf" or name.lower().endswith(".pdf"):
         return await _save_pdf(conv_id, name, data)  # 原本を残す
-    try:
-        # PDF の読み取りは重いことがあるので event loop の外で行う。
-        suffix = Path(name).suffix.lower()
-        if suffix not in _TEXT_SUFFIXES or b"\x00" in data:
-            raise HTTPException(status_code=415, detail="この文書の形式は未対応です。PDF、UTF-8のTXT・CSV・Markdownなどを添付してください")
-        text = data.decode("utf-8-sig", errors="strict")[:MAX_TEXT_CHARS]
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=422, detail="テキスト文書はUTF-8で保存してから添付してください") from exc
-    if not text.strip():
-        raise HTTPException(status_code=422, detail="テキスト文書が空です")
-    try:
-        result = await _register_chat_document(conv_id, text, name)
-    except rag.RagError as exc:
-        raise HTTPException(status_code=422, detail=f"RAG登録に失敗: {exc}") from exc
-    except (httpx.HTTPError, OSError) as exc:
-        # 読めたが、資料の登録先（埋め込みモデル）に届かない。文書のせいにしない。
-        raise HTTPException(
-            status_code=503,
-            detail="資料の登録先（埋め込みモデル）に接続できませんでした。Models で埋め込みモデルが動いているか確認してください",
-        ) from exc
-    key = uuid.uuid4().hex[:16] + ".text"
-
-    def save_text() -> None:
-        root = _documents_dir(conv_id)
-        root.mkdir(parents=True, exist_ok=True)
-        path = root / key
-        path.write_text(text, encoding="utf-8")
-        path.with_suffix(".text.json").write_text(json.dumps({"name": name}, ensure_ascii=False), encoding="utf-8")
-
-    await asyncio.to_thread(save_text)
-    return {"kind": "document", "id": key, "name": name, "collection": conversation_collection(conv_id),
-            "chunks": (result or {}).get("added_chunks", 0)}
-
+    return await _save_text(conv_id, name, data)
 
 
 @router.delete("/conversations/{conv_id}/attachments/{attachment_id}", status_code=204)
@@ -399,12 +403,21 @@ def get_attachment(
     conv_id: str, attachment_id: str,
     user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
 ):
-    """送った画像を返す（会話の発言に出す）。本人の会話の、形の正しい ID だけ。"""
-    if not _ATTACHMENT_ID_RE.fullmatch(attachment_id):
+    """送った画像を返す（会話の発言に出す）。会話に残した PDF の原本は、保存する形で返す。本人の会話の、形の正しい ID だけ。"""
+    document = re.fullmatch(r"[0-9a-f]{16}", attachment_id)
+    if not document and not _ATTACHMENT_ID_RE.fullmatch(attachment_id):
         raise HTTPException(status_code=404, detail="添付が見つかりません")
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:  # 発言の一覧と同じ厳しさ
         raise HTTPException(status_code=404, detail="添付が見つかりません")
+    if document:
+        from app.workflows import pdf_import
+
+        item = next(iter(pdf_import.saved(_documents_dir(conv_id), ids=[attachment_id])), None)
+        if item is None:
+            raise HTTPException(status_code=404, detail="添付が見つかりません")
+        return FileResponse(_documents_dir(conv_id) / f"{attachment_id}.pdf", media_type="application/pdf", filename=item["name"],
+                            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
     path = _attachment_root(conv_id) / attachment_id
     if not path.is_file():
         raise HTTPException(status_code=404, detail="添付が見つかりません")

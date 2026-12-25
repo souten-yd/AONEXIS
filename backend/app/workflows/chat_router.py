@@ -144,10 +144,13 @@ async def _page_text(url: str, limit_chars: int = 3500) -> str:
     """公開ページ/PDF の本文を有限長で。取得は Web 収集エンジンの共通の取得（解決した IP に接続・各段のリダイレクトを検査）。
 
     以前はここで公開 IP を確かめてから httpx が別に名前解決していた（DNS rebinding で抜けられた）。本文も
-    BeautifulSoup で 1 行に連結していた。docs/PLAN-web-collector.md W1。"""
-    from app.web_collector import fetch
+    BeautifulSoup で 1 行に連結していた。docs/PLAN-web-collector.md W1。
+    読めなければ空。サイトが機械での読み取りを断っているときだけは、利用者が設定で変えられるので理由を上げる（RobotsDenied）。"""
+    from app.web_collector import fetch, robots
 
     page = await fetch.collect(url, limit_chars=max(limit_chars, 1), render="auto")
+    if page["status"] == "robots_denied":
+        raise robots.RobotsDenied(page["error"])
     return page["markdown"][:limit_chars] if page["status"] == "success" else ""
 
 

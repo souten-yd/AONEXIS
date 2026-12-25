@@ -14,7 +14,7 @@ import socket
 from collections.abc import Iterable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
@@ -260,6 +260,14 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
 
     async def sleep(self, seconds: float) -> None:
         await self._inner.sleep(seconds)
+
+
+def down_reason(url: str, exc: Exception) -> str:
+    """つながらなかった理由（利用者へ見せる文）。証明書の失敗は、サイトが落ちているのと分けて言う（検証は緩めない）。"""
+    host = urlsplit(url).hostname or ""
+    if any(sign in str(exc) for sign in ("CERTIFICATE_VERIFY_FAILED", "証明書")):       # 後ろは、robots.txt を見に行く所で分かった同じ理由
+        return f"証明書を確かめられません（{host}。期限切れ・自己署名など）"
+    return f"サイトにつながりません（{host}）"
 
 
 def guarded_transport(policy: Policy = DEFAULT_POLICY, *, ssl_context: Any = None, backend: Any = None, wrap: Any = None) -> httpx.AsyncHTTPTransport:

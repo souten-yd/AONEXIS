@@ -87,6 +87,13 @@ A release that migrates the database cannot always be rolled back automatically.
 
 It verifies the connection first, backs up your current SQLite database, and stores credentials only in `config/database.env` (mode 0600).
 
+### Web ページの読み取りとファイルの保存 / Reading web pages and saving files
+
+- アシスタント・調査・Workflow は、サイトが `robots.txt` で機械での読み取りを断っているページを、既定では読まず、保存もしません。「設定 › AI › 機能ごとの AI › 調査」の「機械での読み取りを断っているサイトも読む」で変えられます（管理者だけ）。対象は、ページの本文を読むこと（ブラウザで開くページ・ニュースの記事のページを含む）と、ファイルの保存です。画像の表示、ページの中のスクリプトが自分で読む通信と先読み、公式の API、RSS、Workflow の HTTP リクエストは対象外です。入にしても、ログイン・403・ロボット確認は回避しません。サイトの規約を守るのは使う人の責任です。
+  By default, pages a site disallows in `robots.txt` are neither read nor saved. An administrator can change this under *設定 › AI › 機能ごとの AI › 調査*. This covers reading page text (including pages opened in the browser and news articles) and saving files, but not showing images, requests made by a page's own scripts or prefetching, official APIs, RSS, or the workflow HTTP request node. Logins, 403s and CAPTCHAs are never bypassed, and following each site's terms is up to you.
+- ファイル画面のメニュー「URL から保存」で、公開の URL の PDF・文書・画像・音声・動画・zip など（500MB まで）を、開いているフォルダへ保存します。画面を閉じても続きます。同時に受け取るのは 2 件までで、残りは順番を待ちます。相手が遅すぎるとき（60 秒に 64KB 未満）は止まります。再起動で途切れた保存は、続きから始まるか、「中断しました」と 1 日のあいだ出ます。実行ファイルとログイン画面は保存しません。会話では「この PDF を保存して」と頼むと、その会話の資料として残ります（20MB まで。PDF は原本のまま、文字の文書は中身だけ）。
+  *URL から保存* in Files saves a public PDF, document, image, audio, video or archive (up to 500 MB) into the open folder, and carries on if you leave the page. Two run at a time and the rest wait; a sender slower than 64 KB per minute is cut off. A save interrupted by a restart either resumes or is listed as interrupted for a day. Programs and login pages are refused. In a chat, ask to save a file and it is kept with that conversation (up to 20 MB; PDFs as the original, text documents as text only).
+
 ## 追加の機能 / Optional features
 
 既定では入っていません。「設定」の画面か、次の命令で入れます。 / Off until you ask, from Settings or the command line.

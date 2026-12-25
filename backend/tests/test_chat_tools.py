@@ -377,7 +377,8 @@ def test_auto_mode_lets_the_model_search_the_web_and_cites_sources(client, monke
 
     job = asyncio.run(scenario())
     assert job.status == "succeeded", job.error
-    assert [t["function"]["name"] for t in requests[0].tools] == [chat_tools.WEB_SEARCH, chat_tools.READ_PAGE, chat_tools.HF_MODELS, *chat_tools.PATENT_TOOL_NAMES]   # 資料が無いので Web の 2 つ・Hugging Face・特許の 2 つ
+    assert [t["function"]["name"] for t in requests[0].tools] == [chat_tools.WEB_SEARCH, chat_tools.READ_PAGE, chat_tools.SAVE_FILE, chat_tools.HF_MODELS,
+                                                                    *chat_tools.PATENT_TOOL_NAMES]   # 資料が無いので Web の 3 つ（読む・保存は read_page と同じ条件。2026-12-26）・Hugging Face・特許の 2 つ
     tool_msg = [m for m in requests[1].messages if m.get("role") == "tool"][0]["content"]
     assert "横浜の天気" in tool_msg and "[R" in tool_msg
     assert "2026-11-23" in tool_msg and "依頼の期間に合う" in tool_msg   # 明日（11/23）の天気は、本文の日付で確かめた
