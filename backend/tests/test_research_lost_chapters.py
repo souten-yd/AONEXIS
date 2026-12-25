@@ -239,8 +239,8 @@ def test_fixed_plan_is_told_when_the_plan_is_confirmed():
     from app.workflows import research_plan_confirm as rpc
 
     out, _ = research(fake_llm(plan_error=RuntimeError("断られた")), plan_only=True)
-    assert "断られた" in out["plan_fallback"] and "固定の検索語" in rpc.render("q", out["plan"], None, out["plan_fallback"])
-    assert "固定の検索語" not in rpc.render("q", out["plan"], None)
+    assert "断られた" in out["plan_fallback"] and "固定の検索語" in rpc.render("q", out["plan"], out["plan_fallback"])
+    assert "固定の検索語" not in rpc.render("q", out["plan"])
 
 
 # ---- 3. 照合 ----

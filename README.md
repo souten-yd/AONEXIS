@@ -93,6 +93,9 @@ the whole thing without touching anything. Workflows that can travel can be expo
 Ask for a comparison and Deep Research goes and reads. Every value must come with a sentence from the source, and code checks that the
 sentence is really there. Tap a value to see it. When it isn't there, the cell says **不明** (unknown) instead of something plausible.
 
+You choose how far it goes: **quick** answers in the chat, **standard** writes a report in a few minutes, **thorough** takes up to ten and reads the
+papers and official documents too.
+
 In written reports, numbers that turn out to have no support are taken out and listed at the end, so you can see what was dropped.
 
 ## And the rest of the drawer

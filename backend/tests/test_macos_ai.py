@@ -130,19 +130,33 @@ def test_searxng_counts_as_installed_only_when_its_program_is_here(client, monke
             db.commit()
 
 
-def test_a_robot_check_is_a_failure_only_after_the_switch(web):
-    """目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
-    根拠: ロボット確認は 202 で返り、0 件として回答していた。名指しは Linux でも使うので、今までどおりにする。
-    対象: _duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。"""
+def test_a_robot_check_is_a_failure_and_not_zero_results(web):
+    """目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと（代わりに使ったときも、名指しで選んだときも）。
+    根拠: ロボット確認は 202 で返り、0 件として回答していた。2026-12-25 に名指しの扱いも変えた。前は「Linux でも使うので今までどおり 0 件」としていたが、
+      断られた検索を 0 件と見せると、調査の報告に「資料が無い」と書かれる（docs/design-research-renewal.md §2.3・§4）。
+    対象: _duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。"""
     from app.workflows import research_tools
 
     web.status = 202
     for engine in ("searxng", "duckduckgo"):
         assert len(asyncio.run(research_tools.engine_search(engine, "q", 5))) == 1
     web.html = "<form>anomaly</form>"
-    with pytest.raises(research_tools.SearchEngineError):
-        asyncio.run(research_tools.engine_search("searxng", "q", 5))
+    for engine in ("searxng", "duckduckgo"):
+        with pytest.raises(research_tools.SearchEngineError, match="断られました"):
+            asyncio.run(research_tools.engine_search(engine, "q", 5))
+    web.status = 200
     assert asyncio.run(research_tools.engine_search("duckduckgo", "q", 5)) == []
+
+
+def test_advertisements_are_not_results_and_do_not_use_up_the_limit(web):
+    """目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
+    対象: _duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。"""
+    from app.workflows import research_tools
+
+    row = '<div class="result"><a class="result__a" href="{}">題</a></div>'
+    web.html = "".join(map(row.format, ("https://duckduckgo.com/y.js?ad_domain=shop.example", "//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dx",
+                                        "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fy.js", "https://b.example/2")))
+    assert [r["url"] for r in asyncio.run(research_tools.engine_search("duckduckgo", "q", 2))] == ["https://a.example/y.js", "https://b.example/2"]
 
 
 def test_engines_chosen_by_the_app_do_not_stop_the_switch(web):

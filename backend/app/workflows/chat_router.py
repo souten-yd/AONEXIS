@@ -22,7 +22,7 @@ from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
 from app.models_mgmt.gateway import default_llm_url
 from app.security.deps import authenticate_websocket, require_permission
-from app.workflows import catalog, engine, research_scale
+from app.workflows import catalog, engine, research_budget, research_levels
 from app.security.offline import NOTICE as OFFLINE_NOTICE
 from app.security.offline import confidential_request_kwargs, confidential_scope, external_research_blocked
 from app.workflows import external_search as ext
@@ -33,6 +33,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 socket_router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+EMBED_WAIT_S = 8      # 検索語の重複・関連の見積りの埋め込みを待つ秒。過ぎたら語の一致で決める（載っていないモデルの起動を待って調査を止めない）
 OFFLINE_SOURCES = ("rag", "local_code")   # オフライン調査中に Deep Research が使ってよい情報源
 
 
@@ -112,21 +113,22 @@ class SearchBody(BaseModel):
     base_url: str = Field(default_factory=default_llm_url)
     model: str = "llama3.2"
     api_key: str = ""
-    depth: str = "deep"  # quick | standard | deep | exhaustive | custom
+    level: str = Field(default="", pattern=research_levels.LEVEL_PATTERN)     # 調査の深さ（報告を作るので、quick は standard として調べる）
+    shape: str = Field(default="", pattern=research_levels.SHAPE_PATTERN)     # 結果の形
+    depth: str = ""     # 前の版の検索深度と調べ方（style）。research_levels が読み替える
+    style: str = ""
     source_types: list[str] | None = Field(default=None, max_length=9)
     rag_collection: str = Field(default="", max_length=128)
     local_project_path: str = Field(default="", max_length=4096)
     conversation_id: str = Field(default="", max_length=64)   # 秘密の会話なら、外部の検索をしない
     max_rounds: int = Field(default=0, ge=0, le=6)
-    max_search_calls: int = Field(default=0, ge=0, le=research_scale.MAX_CALLS)
+    max_search_calls: int = Field(default=0, ge=0, le=research_budget.MAX_CALLS)
     max_evidence_chars: int = Field(default=0, ge=0, le=500000)
     max_report_tokens: int = Field(default=0, ge=0, le=262144)
     # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
     plan_only: bool = False
     plan_override: dict | None = None
     plan_fallback: str = ""     # 確認の前の計画が固定の検索語になった理由（plan_override と一緒に引き継ぐ）
-    # 調べ方（Deep Research）: "" は指定なし（設定 dr_style・自動の判定は勧めるだけ）・survey=標準・compare=比べる（表）・dig=根っこまで掘る・broad=広く浅く・primary=一次資料を掘る
-    style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
     # 報告の「前提」を直して調べ直すとき（ブレストが置いた前提の代わりに使う）
     assumptions: list[str] = Field(default_factory=list, max_length=5)
 
@@ -216,18 +218,13 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
         budget = (context_budget.for_window(int(request_context)) if request_context
                   else context_budget.for_model(body.base_url, body.model))
         evidence, report = budget.research_evidence_chars, budget.research_report_tokens
-    presets = {
-        "quick": (2, 8, min(30_000, evidence), min(8_192, report)),
-        "standard": (3, 24, min(60_000, evidence), min(16_384, report)),
-        "deep": (4, research_scale.DEEP_CALLS, evidence, report),
-        "exhaustive": (6, research_scale.MAX_CALLS, budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2),
-                       budget.exhaustive_report_tokens if budget else min(131_072, report * 2)),
-    }
-    preset = presets.get(body.depth, presets["deep"])
-    max_rounds = body.max_rounds or preset[0]
-    max_search_calls = body.max_search_calls or preset[1]
-    evidence_chars = body.max_evidence_chars or preset[2]
-    report_tokens = body.max_report_tokens or preset[3]
+    choice = research_levels.read_report(level=body.level, shape=body.shape, style=body.style, depth=body.depth)
+    local = not allow_public_sources or external_research_blocked()
+    if choice.level == "thorough":
+        evidence, report = ((budget.exhaustive_evidence_chars, budget.exhaustive_report_tokens) if budget
+                            else (min(300_000, evidence * 2), min(131_072, report * 2)))
+    evidence_chars = body.max_evidence_chars or evidence
+    report_tokens = body.max_report_tokens or report
     if budget is not None:
         context_state = {**context_state, "budget_window": budget.window, "budget_known": budget.known,
                          "evidence_chars": evidence_chars, "report_tokens": report_tokens}
@@ -243,27 +240,19 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     # 思考の分の枠は、窓の小さいモデルで根拠と合わせて窓を超えないよう、窓の 1/8 まで
     think_allowance = min(thinking.FORCED_THINK_TOKENS, budget.window // 8) if budget is not None else thinking.FORCED_THINK_TOKENS
 
-    def make_complete(model_name: str):
-        async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
-            # 調査の呼び出しは、JSON だけでなく本文を書かせるときも思考を切る。思考が出力の枠を使い切ると本文が 0 字になり、章が消える（2026-12-23 実測）
-            return await _llm(
-                messages, body.base_url, model_name, body.api_key, temperature=0.25,
-                max_tokens=max_tokens, disable_thinking=True, think_allowance=think_allowance,
-                response_format=response_format, context_window=request_context,
-                timeout_seconds=settings.timeout_seconds,
-            )
-        return complete
-
-    complete = make_complete(body.model)
+    async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
+        # 調査の呼び出しは、JSON だけでなく本文を書かせるときも思考を切る。思考が出力の枠を使い切ると本文が 0 字になり、章が消える（2026-12-23 実測）
+        return await _llm(
+            messages, body.base_url, body.model, body.api_key, temperature=0.25,
+            max_tokens=max_tokens, disable_thinking=True, think_allowance=think_allowance,
+            response_format=response_format, context_window=request_context,
+            timeout_seconds=settings.timeout_seconds,
+        )
 
     async def web_search(query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
         if "web" not in requested_sources:
             return []
         return await _web_results(body, query, limit, categories, engines)
-
-    from app.workflows import research_keys
-
-    search_mode = await asyncio.to_thread(research_keys.flag, "dr_search")
 
     search_notes: list[str] = []
 
@@ -274,8 +263,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             from app.security.offline import ensure_external_allowed
 
             ensure_external_allowed("チャットの学術調査")
-        # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
-        result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
+        result = await ext.federated(query, limit)
         for src, message in (result.get("errors") or {}).items():   # 黙って落とさず、調査の診断（取得上の制限）へ残す
             search_notes.append(f"学術の検索元 {src}: {message}")
         return result.get("results", [])[: max(12, limit * 3)]
@@ -316,67 +304,29 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
         # 段 2: 検索語の重複・関連の見積り用。管理中の埋め込みモデル（ループバックだけ）。使えなければ呼び出し側が語の一致へ戻る
         from app.workflows import rag
 
-        vectors = await rag._embed_batched(texts, rag._merged({}), body.api_key)  # noqa: SLF001
+        vectors = await asyncio.wait_for(rag._embed_batched(texts, rag._merged({}), body.api_key), EMBED_WAIT_S)  # noqa: SLF001
         return [v.tolist() for v in vectors]
-
-    async def _link_checker(urls: list[str]) -> dict[str, str]:
-        from app.workflows.research_links import check_links
-
-        return await check_links(urls)
 
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
     from app.workflows import research_keys
 
     limits = await asyncio.to_thread(research_keys.limits)
-    # 段 5（dr_roles）: 段ごとのモデル。守る資料・秘密の会話ではローカルでないモデルは使わない。失敗したら今のモデルでやり直す
-    from app.workflows import research_roles
-
-    role_complete: dict = {}
-    role_models: dict[str, str] = {}
-    role_notes: list[str] = []
-    role_stats: dict = {}
-    if await asyncio.to_thread(research_keys.flag, "dr_roles"):
-        from app.knowledge import protection as _protection
-        from app.knowledge import access_gate
-        from app.security import offline as _offline
-
-        local_only = bool(body.rag_collection and access_gate.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
-        role_models, role_notes = await asyncio.to_thread(
-            research_roles.usable_roles, await asyncio.to_thread(research_keys.roles), body.base_url, body.model, local_only=local_only)
-        for role, name in role_models.items():
-            role_complete[role] = research_roles.with_fallback(make_complete(name), complete, role_stats, role)
-        if role_notes and progress:
-            progress("roles", "役割ごとのモデル: " + "・".join(role_notes), 0, {"role_notes": role_notes})
-    write_model = role_models.get("write", body.model)
-    verify_model = role_models.get("verify", body.model)
-    llm_parallel = parallel_slots.free_slots(body.base_url, write_model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
+    llm_parallel = parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
     try:
         result = await deep_research.run_deep_research(
             body.query, complete=complete, web_search=web_search, academic_search=academic_search,
             specialized_search=specialized_search, page_fetch=selected_page_fetch, progress=progress,
-            scale_mode=bool(await asyncio.to_thread(research_keys.flag, "dr_scale")) and not (body.max_rounds or body.max_search_calls),
-            roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, role_notes=role_notes,
-            max_rounds=max_rounds, max_search_calls=max_search_calls, explicit_search_limit=body.max_search_calls > 0,
+            budget=research_budget.choose(choice.level, choice.shape, local=local), max_rounds=body.max_rounds, max_search_calls=body.max_search_calls,
+            plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, assumptions=body.assumptions,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
             requested_source_types=requested_sources, preserve_academic_only=preserve_academic_only, llm_parallel=llm_parallel,
-            context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
-            chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
-            snowball_mode=allow_public_sources and await asyncio.to_thread(research_keys.flag, "dr_snowball"),   # 守る資料・秘密の会話の切は run_deep_research が検査
-            embed=_embed_texts if search_mode else None,
-            style=body.style or {1: "survey", 2: "compare", 3: "dig", 4: "broad", 5: "primary"}.get(limits["dr_style"], ""),
-            compare_auto=bool(limits["dr_compare_auto"]), compare_n=limits["dr_compare_n"],
-            dig_auto=bool(limits["dr_dig_auto"]), dig_depth=limits["dr_dig_depth"], dig_max_concepts=limits["dr_dig_concepts"],
-            compare_allowed=allow_public_sources and "web" in requested_sources and not external_research_blocked(),
-            intent_mode=await asyncio.to_thread(research_keys.flag, "dr_intent"), assumptions=body.assumptions,
-            writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
-            citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
-            search_mode=search_mode, resolve_oa=ext.oa_lookup if search_mode and "academic" in requested_sources else None,
-            oa_fetch_per_round=limits["dr_oa_fetch"], search_notes=search_notes,
-            check_links=_link_checker if search_mode and allow_public_sources else None,
+            compare_allowed=not local and "web" in requested_sources,
+            search_mode=not local, embed=None if local else _embed_texts, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
+            search_notes=search_notes,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
-            verify_parallel=lambda: parallel_slots.free_slots(body.base_url, verify_model, limits["llm_parallel"], limits["llm_reserve"]),
+            verify_parallel=lambda: parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"]),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -393,8 +343,6 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
         result["research"] = {"context_profile": context_state}
         return result
     result["research"]["context_profile"] = context_state
-    if isinstance(result["research"].get("llm"), dict):
-        result["research"]["llm"]["fallbacks"] = role_stats.get("fallbacks", {})
     if external_research_blocked():
         result["research"]["offline_research"] = True
         result["report"] = f"> {OFFLINE_NOTICE}。添付・資料とローカルのコードだけで調べました。\n\n{result.get('report', '')}"

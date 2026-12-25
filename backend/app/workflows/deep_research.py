@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 
 import asyncio
+import dataclasses
 import functools
 import json
 import logging
@@ -16,7 +17,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.models_mgmt.thinking import strip_thinking
-from app.workflows.research_scale import DEEP_CALLS
+from app.workflows import research_budget as rbud
 from app.workflows.source_url import canonical_url
 
 logger = logging.getLogger(__name__)
@@ -922,9 +923,9 @@ async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, sou
 
 def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict | None:
     """Allowlist work counts; never substitute model confidence for evidence coverage."""
-    if phase in {"scale", "preview", "intent", "plan", "plan_fallback", "style", "plan_ready"}:
+    if phase in {"preview", "intent", "plan", "plan_fallback", "style", "plan_ready"}:
         return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
-    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
+    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done", "discover", "discovered"}:
         from app.workflows.research_verify import COLLECT_STAGES
 
         budget = ledger.snapshot()
@@ -935,7 +936,7 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
         if isinstance(details.get("sections_done"), int) and details.get("sections_total"):
             return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
         return {"stage": "analysis"}
-    if phase == "synthesize":
+    if phase in {"synthesize", "section_ready"}:
         return {"stage": "analysis"}
     if (phase.startswith("verify") and phase != "verify") or phase == "links":
         if details.get("claims_total"):
@@ -961,26 +962,36 @@ async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
     progress: Progress | None = None,
-    max_rounds: int = 4, max_search_calls: int = DEEP_CALLS,
+    budget: rbud.Budget | None = None, max_rounds: int = 0, max_search_calls: int = 0,
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None, preserve_academic_only: bool = False,
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
-    context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
+    context_mode: bool = False, search_mode: bool = False, search_extras: bool = False, writing_mode: bool = False, citation_mode: bool = False,
+    resolve_oa: Callable[[str], Awaitable[str]] | None = None,
     check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
-    scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
-    plan_only: bool = False, plan_override: dict | None = None, plan_fallback: str = "", role_notes: list[str] | None = None,
+    plan_only: bool = False, plan_override: dict | None = None, plan_fallback: str = "",
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
-    oa_fetch_per_round: int = 3, search_notes: list[str] | None = None,
+    search_notes: list[str] | None = None,
     snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
-    style: str = "", compare_auto: bool = False, compare_n: int = 8, compare_allowed: bool = True,
+    compare_allowed: bool = True,
     intent_mode: bool = False, assumptions: list[str] | None = None,
-    dig_auto: bool = False, dig_depth: int = 2, dig_max_concepts: int = 6,
     academic_for_dig: bool = True,
-    explicit_search_limit: bool = False,
 ) -> dict:
-    # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
+    """budget: 深さと形の量（research_budget）。無ければ、手元だけの調べと同じ 6 章の書き方。max_rounds・max_search_calls は呼び出し側が明示した数で、表より優先する。
+    search_mode: 論文の本文・関連の順・検索語の重複の除去・資料の質の印（公開の情報源を使う調べでは、いつも入）。search_extras: 下見の検索・目的つきの検索語・学術の検索を問いで外すこと（使っていない）。
+    compare_allowed: 表・図のために、外へ探しに行ってよいか。"""
+    flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)
+    if flow.overview:
+        from app.workflows import research_flow
+
+        return await research_flow.run(
+            query, flow=flow, complete=complete, web_search=web_search, academic_search=academic_search, page_fetch=page_fetch, specialized_search=specialized_search,
+            progress=progress, source_types=requested_source_types, initial_sources=initial_sources, max_evidence_chars=max_evidence_chars, llm_parallel=llm_parallel,
+            verify=verify, verify_parallel=verify_parallel, plan_only=plan_only, plan_override=plan_override, plan_fallback=plan_fallback, assumptions=assumptions,
+            compare_allowed=compare_allowed, academic_for_dig=academic_for_dig, search_notes=search_notes)
+    # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
     raw_complete = complete
     started = time.monotonic()
@@ -998,13 +1009,18 @@ async def run_deep_research(
                 llm_stats["active"] -= 1
         return call
 
-    c_search, c_extract, c_verify, c_write = (_counted(r, (roles or {}).get(r) or raw_complete) for r in ("search", "extract", "verify", "write"))
+    c_search, c_extract, c_verify, c_write = (_counted(r, raw_complete) for r in ("search", "extract", "verify", "write"))
 
     from app.workflows import research_broad as rbroad
-    from app.workflows import research_budget as rbud
 
-    flow = rbud.flow(style if compare_allowed else "survey")     # 進め方の数。守る資料・秘密の会話では標準のまま
-    clock = rbroad.Clock(started, flow.limit_s)
+    if verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
+        from app.workflows import research_keys
+
+        verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
+    flow = dataclasses.replace(flow, sources=flow.sources or max_sources, verify_s=min(verify_time_budget_s, flow.verify_s or verify_time_budget_s))
+    clock = rbroad.Clock(started, flow.limit_s - flow.shape_s)
+    shape_clock = rbroad.Clock(started, flow.limit_s)      # 表・図の段は、そのために空けた時間まで使う
+    c_shape = shape_clock.wrap(c_search, 1.0)
     c_search, c_extract = clock.wrap(c_search, rbroad.COLLECT_PART), clock.wrap(c_extract, rbroad.COLLECT_PART)
     ledger = None
 
@@ -1017,28 +1033,16 @@ async def run_deep_research(
                 **({"research_progress": metric} if metric is not None else {}),
             })
 
-    # 段 5: 問いの種類で規模を決める（語の規則だけ・LLM なし）
-    scale = None
-    fetch_limit = 8
-    read_depth = 1.0
-    if scale_mode and not explicit_search_limit:
-        from app.workflows import research_scale
-
-        scale = research_scale.decide(query, max_rounds, max_search_calls, max_sources)
-        max_rounds, max_search_calls, max_sources, fetch_limit = scale.rounds, scale.search_calls, scale.max_sources, scale.fetch_per_round
-        read_depth = scale.read_depth
-        emit("scale", f"問いの種類「{scale.kind}」で規模を決定: {scale.rounds}周・検索{scale.search_calls}回・本文{scale.fetch_per_round}件/周・出典{scale.max_sources}件", details=scale.as_dict())
-    fetch_limit = flow.fetch or fetch_limit
     from app.workflows import research_relevance as rr
 
     from app.workflows.research_verify import BudgetLedger
 
-    ledger = BudgetLedger(max_search_calls, verify=verify)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
+    ledger = BudgetLedger(flow.calls, verify=verify and flow.followup)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
     # 1 回を明示した場合は、根拠を集めるために唯一の枠を残す。
-    if (search_mode and not plan_override and "web" in (requested_source_types or ["web"])
-            and not (explicit_search_limit and max_search_calls == 1)):
+    if (search_extras and not plan_override and "web" in (requested_source_types or ["web"])
+            and max_search_calls != 1):
         # 段 2: 計画の前に下見の検索を 1 回（LLM は呼ばない・検索予算の「概観」から 1 件）
         emit("preview", "下見の検索で計画の手がかりを集める")
         if ledger.take("overview"):
@@ -1072,7 +1076,7 @@ async def run_deep_research(
     if plan_override:
         plan = DeepPlan.model_validate(plan_override)
     else:
-        plan = await _make_plan(query, c_search, preview, search_mode, intent_hint, plan_problems, guide=rbroad.PLAN_GUIDE if flow.overview else "")
+        plan = await _make_plan(query, c_search, preview, search_extras, intent_hint, plan_problems, guide=rbroad.PLAN_GUIDE if flow.overview else "")
         if intent_rec and intent_rec.get("ok"):
             plan.intent = rb.plan_record(intent_rec)
             if plan.intent.get("shape") == "compare" and plan.shape != "compare" and plan_problems:
@@ -1092,7 +1096,7 @@ async def run_deep_research(
     # Only the owner-verified interactive chat route may override the language
     # heuristic. A generic workflow/MCP source list cannot grant this.
     academic_only = preserve_academic_only is True and set(requested_source_types or ()) == {"academic"}
-    if (search_mode and not plan_override and not academic_only
+    if (search_extras and not plan_override and not academic_only
             and "academic" in plan.source_types and not rr.is_academic_question(query)):
         # 自動・複数情報源では、学術向きでない問いに無関係な論文を混ぜない。
         plan.source_types = [t for t in plan.source_types if t != "academic"] or ["web"]
@@ -1107,32 +1111,13 @@ async def run_deep_research(
 
         if _off.in_confidential_scope() or _off.external_research_blocked():
             snow["skipped_reason"], snowball_mode = "protected", False
-    # 調べ方ごとの予算の配り直し（設計 §4）: 比べる・掘る・一次資料を掘るは、ふつうの周回を減らして段の分を空ける（上乗せしない）
-    final_style, style_reason = rbud.decide(style, plan.shape, str(plan.intent.get("shape") or ""), compare_auto, dig_auto)
-    before_budget = {"rounds": max_rounds, "calls": max_search_calls, "sources": max_sources, "verify_s": verify_time_budget_s}
-    if verify_time_budget_s is None and final_style != "survey":
-        from app.workflows import research_keys as _rk
-
-        verify_time_budget_s = 60.0 * _rk.limits()["verify_minutes"]
-        before_budget["verify_s"] = verify_time_budget_s
-    budget_new = rbud.apply(final_style if compare_allowed else "survey", max_rounds, max_search_calls, max_sources, verify_time_budget_s)
-    if explicit_search_limit:
-        # 主台帳の 1 実行の上限。個別の提供元への通信・別段・再開との合算ではない。
-        budget_new["calls"] = min(budget_new["calls"], max_search_calls)
-    if budget_new["changed"]:
-        taken_preview = ledger.total_used
-        max_rounds, max_search_calls, max_sources, verify_time_budget_s = budget_new["rounds"], budget_new["calls"], budget_new["sources"], budget_new["verify_s"]
-        ledger = BudgetLedger(max_search_calls, verify=verify and flow.followup)
-        for _ in range(taken_preview):
-            ledger.take("overview")
-        oa_fetch_per_round += rbud.TABLE[final_style].oa_extra
-    until = rbud.TABLE[final_style].until if compare_allowed else "covered"      # 集めるのをいつやめるか
-    budget_record = rbud.record(final_style, style_reason, before_budget, budget_new)
-    # 調べ方と勧めを、計画ができた時点で画面へ知らせる（勧めを調査の終わりまで待たせない）
-    emit("style", f"調べ方: {budget_record['label']}", style={k: budget_record[k] for k in ("style", "label", "reason")})
+    suggested = rbud.suggest(flow.shape, plan.shape, str(plan.intent.get("shape") or ""))
+    budget_record = rbud.record(flow, suggested)
+    # 深さ・形と勧めを、計画ができた時点で画面へ知らせる（勧めを調査の終わりまで待たせない）
+    emit("style", f"調査: {rbud.LEVEL_TEXT[flow.level][0]}", style={k: budget_record[k] for k in ("level", "shape", "suggested")})
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
-        return {"mode": "deep_plan", "plan": plan.model_dump(), "plan_fallback": plan_fallback, "scale": scale.as_dict() if scale else None, "sources": [], "budget": budget_record,
+        return {"mode": "deep_plan", "plan": plan.model_dump(), "plan_fallback": plan_fallback, "sources": [], "budget": budget_record,
                 "llm": {"calls": llm_stats["calls"], "by_role": llm_stats["by_role"]}}
     pending = list(plan.search_queries)
     purposes: dict[str, str] = {}      # 検索語 → 何を知るためか（段 2）
@@ -1153,7 +1138,7 @@ async def run_deep_research(
     noted_keys: set[str] = set()
     notes_stats = {"calls": 0, "raw": 0, "kept": 0}
     use_notes = context_mode and not chunks_only_mode and not flow.overview      # 観点ごとの一覧は資料から直に書く
-    objective_stop = context_mode or scale_mode      # 止め条件: 自己採点（coverage・sufficient）でなく、新しい成果が 2 周なし
+    objective_stop = context_mode      # 止め条件: 自己採点（coverage・sufficient）でなく、新しい成果が 2 周なし
     stale_rounds = 0
     stop_reason = "max_rounds"
     query_history: list[tuple[str, list[float] | None]] = []
@@ -1188,7 +1173,7 @@ async def run_deep_research(
                 return []
         return work()
 
-    for round_number in range(1, max(2, min(max_rounds, 6)) + 1):
+    for round_number in range(1, max(2, min(flow.rounds, 6)) + 1):
         queries = []
         for candidate in pending:
             normalized = " ".join(candidate.split()).casefold()
@@ -1205,8 +1190,8 @@ async def run_deep_research(
             break
         rounds = round_number
         stage = "overview" if round_number == 1 else "quantitative" if round_number == 2 else "origin"
-        emit("round", f"探索ラウンド {round_number}/{max_rounds}", round_number, queries=queries,
-             purposes=[purposes.get(" ".join(x.split()).casefold(), "") for x in queries] if search_mode else None)
+        emit("round", f"探索ラウンド {round_number}/{flow.rounds}", round_number, queries=queries,
+             purposes=[purposes.get(" ".join(x.split()).casefold(), "") for x in queries] if search_extras else None)
         tasks: list[Awaitable[list[dict]]] = []
         if "web" in plan.source_types:
             for search_query in queries:
@@ -1215,7 +1200,7 @@ async def run_deep_research(
                 tasks.append(safe_search(web_search, search_query, flow.results, "web"))
                 search_calls += 1
         if "academic" in plan.source_types:
-            for search_query in queries[:3]:
+            for search_query in queries if academic_only or plan.source_types == ["academic"] else queries[:3]:
                 if not ledger.take(stage):
                     break
                 tasks.append(safe_search(academic_search, search_query, 4, "academic"))
@@ -1289,14 +1274,14 @@ async def run_deep_research(
         # 不足を埋める検索語の結果は本文を読まないまま終わる（2026-12-23 実測）
         turns = _query_turns(fetch_pool)
         fetch_pool.sort(key=lambda s: (_source_key(s) in known, turns[id(s)]))
-        if search_mode and len(fetch_pool) > fetch_limit:
+        if search_mode and len(fetch_pool) > flow.fetch:
             # 段 2: 読む資料は「質 × 問いとの関連」の上位（取得した順の先頭ではない）
             relevance_method = await rr.rank(query, fetch_pool, embed)
             fetch_pool.sort(key=lambda x: -rr.rank_key(x))
             if flow.overview:      # 観点の偏りを防ぐ。順番の中では関連の高い順
                 turns = _query_turns(fetch_pool)
                 fetch_pool.sort(key=lambda s: turns[id(s)])
-        fetch_candidates = fetch_pool[:fetch_limit]
+        fetch_candidates = fetch_pool[:flow.fetch]
         if fetch_candidates:
             emit("fetch", f"{len(fetch_candidates)}ページの本文を取得", round_number)
         texts = await clock.gather([page_fetch(str(source["url"]), rc.FETCH_CHARS if context_mode else 6000) for source in fetch_candidates], rbroad.COLLECT_PART)
@@ -1312,7 +1297,7 @@ async def run_deep_research(
 
         if search_mode and resolve_oa is not None:
             # 学術: 論文の本文（open access）を取る。書誌が持つ URL を先に、無ければ DOI から Unpaywall
-            papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:max(0, oa_fetch_per_round)]
+            papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:flow.papers]
             for paper in papers:
                 if clock.over(rbroad.COLLECT_PART):
                     break
@@ -1349,7 +1334,7 @@ async def run_deep_research(
                     break
                 emit("notes", f"{len(batch)}件の資料から学びのメモを作成", round_number)
                 noted_keys.update(item[0] for item in batch)
-                new_notes, st = await rc.extract_notes(c_extract, query + " / " + " / ".join(plan.sub_questions[:4]), batch, read_depth)
+                new_notes, st = await rc.extract_notes(c_extract, query + " / " + " / ".join(plan.sub_questions[:4]), batch)
                 notes.extend(new_notes)
                 notes_added += len(new_notes)
                 notes_stats["calls"] += 1
@@ -1366,18 +1351,18 @@ async def run_deep_research(
 
         current_sources = list(source_by_key.values())
         emit("assess", f"{len(current_sources)}件の根拠coverageを評価", round_number, new_sources=new_count)
-        learned = "\n".join("- " + n["text"] for n in notes[-12:]) if search_mode else ""
-        assessment = await _assess(query, plan, current_sources, round_number, c_search, learned, search_mode, need_primary=until == "primary")
+        learned = "\n".join("- " + n["text"] for n in notes[-12:]) if search_extras else ""
+        assessment = await _assess(query, plan, current_sources, round_number, c_search, learned, search_extras, need_primary=flow.until == "primary")
         for q_text, purpose in zip(assessment.next_queries, assessment.next_purposes):
             purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
         emit(
             "coverage", (f"未解決 {len(assessment.gaps)}件" if objective_stop else f"{_coverage_label(assessment)} · 未解決 {len(assessment.gaps)}件"),
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
         )
-        if round_number < max_rounds and clock.over(rbroad.COLLECT_PART):
+        if round_number < flow.rounds and clock.over(rbroad.COLLECT_PART):
             stop_reason = "time_limit"
             break
-        if until == "exhausted":      # 広く見渡す調べ方は、足りているかでなく、新しい資料が出なくなったかで止める
+        if flow.until == "exhausted":      # 広く見渡す調べ方は、足りているかでなく、新しい資料が出なくなったかで止める
             found = sum(len(batch) for batch in batches)
             # 1 周目に 1 件も無いのは「出尽くした」ではないので、もう 1 周する（同じ資料ばかりが返ったときは 1 周目でも止める）
             if new_count <= flow.fresh_min * found and (new_count or round_number >= 2) and not search_failed:
@@ -1388,15 +1373,15 @@ async def run_deep_research(
             stop_reason = "sufficient"
             break
         pending = assessment.next_queries
-        if until == "exhausted" and not pending:
+        if flow.until == "exhausted" and not pending:
             pending = plan.sub_questions
         if not pending and round_number < 2:
             pending = [f"{query} limitations counter evidence", f"{query} implementation architecture integration"]
         if ledger.left(stage) <= 0:
             stop_reason = "search_budget"
-            reserved = max_search_calls - ledger.total_used
+            reserved = flow.calls - ledger.total_used
             coverage_limits.append(
-                f"探索枠を使い切りました（探索で{ledger.total_used}回使用、検証用に{reserved}回確保、合計上限{max_search_calls}回）"
+                f"探索枠を使い切りました（探索で{ledger.total_used}回使用、検証用に{reserved}回確保、合計上限{flow.calls}回）"
             )
             break
 
@@ -1417,19 +1402,16 @@ async def run_deep_research(
         from app.workflows.research_source_quality import apply_quality
 
         quality_counts = apply_quality(list(source_by_key.values()))
-        relevance_method = await rr.rank(query, list(source_by_key.values()), embed)   # 全資料を 1 回で（正規化を揃える）
-    selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources, by_relevance=search_mode and not flow.overview)
+        if not flow.overview:      # 観点ごとの一覧は、観点の順に選ぶので関連の順を使わない
+            relevance_method = await rr.rank(query, list(source_by_key.values()), embed)   # 全資料を 1 回で（正規化を揃える）
+    selected = _select_evidence(list(source_by_key.values()), max_sources=flow.sources, by_relevance=search_mode and not flow.overview)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
-    if verify and verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
-        from app.workflows import research_keys
-
-        verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
     check_lanes = max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel))
     checker = None
     if flow.overview and verify:      # 広く浅く: 観点が書けるたびに、根拠の文と照らし始める
         from app.workflows.research_check import Checker
 
-        checker = Checker(selected, c_verify, parallel=check_lanes, budget_s=verify_time_budget_s, emit=lambda phase, label, **d: emit(phase, label, rounds, **d))
+        checker = Checker(selected, c_verify, parallel=check_lanes, budget_s=clock.within(flow.verify_s), emit=lambda phase, label, **d: emit(phase, label, rounds, **d))
     writer = functools.partial(
         rbroad.write, clock=clock, full_chars=flow.full_chars, failed_queries=[s["query"] for s in web if s["failed"]], checker=checker,
         section_ready=lambda title, text: emit("section_ready", f"「{title}」を書きました", rounds, title=title, text=text)) if flow.overview else functools.partial(
@@ -1446,23 +1428,19 @@ async def run_deep_research(
     # 根っこまで掘る段: 検証と並べて走らせる（報告の本文が出来た時点で鍵の概念を拾える。検証の時間を待たせない）。守る資料・秘密の会話・外部調査の禁止では動かない
     dig_task: "asyncio.Task | None" = None
     dig_record: dict | None = None
-    dig_depth_used = 0
-    if final_style in ("dig", "primary"):
+    not_allowed = "no_web" if flow.overview else "protected"      # 情報源に Web が無い・外へ出せない
+    if flow.concepts or flow.shape == "graph":
         if not compare_allowed:
-            dig_record = {"ran": False, "skipped_reason": "protected"}
+            dig_record = {"ran": False, "skipped_reason": not_allowed}
         else:
             from app.workflows import research_concepts as rcon
 
-            dig_depth_used = rcon.clamp_depth(dig_depth) if final_style == "dig" else rbud.TABLE[final_style].depth
-            cap_used = rcon.clamp_max(dig_max_concepts)
-            if rbud.TABLE[final_style].concept_cap:
-                cap_used = min(cap_used, rbud.TABLE[final_style].concept_cap)
             dig_task = asyncio.ensure_future(rcon.run_dig(
-                query, complete=c_search, web_search=web_search, academic_search=academic_search if academic_for_dig else None, page_fetch=page_fetch,
+                query, complete=c_shape, web_search=web_search, academic_search=academic_search if academic_for_dig else None, page_fetch=page_fetch,
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d), digest=rcon.digest_of(report, notes),
-                seeds=list(plan.intent.get("concepts") or []), depth=dig_depth_used, max_concepts=cap_used))
-    elif final_style == "survey" and style_reason == "suggested_dig":
-        emit("dig_suggest", "仕組み・原理を問う問いです。「根っこまで掘る」で調べ直すと、鍵の概念とそのつながりを図にできます", rounds)
+                seeds=list(plan.intent.get("concepts") or []), depth=flow.dig_depth, max_concepts=flow.concepts))
+    elif suggested == "graph":
+        emit("dig_suggest", "仕組み・原理を問う問いです。結果の形を「つながりの図」にして調べ直すと、鍵の概念とそのつながりを図にできます", rounds)
     verification: dict | None = None
     if verify:
         from app.workflows.research_verify import verify_report
@@ -1481,7 +1459,7 @@ async def run_deep_research(
                 key_only=flow.verify_key_only,
                 parallel=check_lanes,
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
-                time_budget_s=clock.within(verify_time_budget_s), citation_stage=citation_mode, missing_sections=missing_sections,
+                time_budget_s=clock.within(flow.verify_s), citation_stage=citation_mode, missing_sections=missing_sections,
             )
             report, selected = outcome["report"], outcome["sources"]
             search_calls = ledger.total_used
@@ -1527,20 +1505,20 @@ async def run_deep_research(
                               "blocked": sum(v == "blocked" for v in states.values()), "alive": sum(v == "alive" for v in states.values())}
             if dead:
                 report += "\n\n> 到達できなかった出典（リンク切れの可能性）: " + "、".join(f"[{n}]" for n in dead)
-    # 比べる（表）の段: 利用者の明示（style=compare）が最優先。自動の判定（plan.shape）は勧めるだけで、compare_auto が入のときだけ動かす。
+    # 比べる（表）の段: 利用者が形に「表」を選んだときだけ動かす。自動の判定（plan.shape）は勧めるだけ。
     compare_record: dict | None = None
     comparison: dict | None = None
     dig_graph: dict | None = None
     from app.workflows import research_compare as rcmp
 
-    compare_record = {"style": final_style, "reason": style_reason, "plan_shape": plan.shape, "ran": False}
-    if final_style == "compare":
+    compare_record = {"plan_shape": plan.shape, "ran": False}
+    if flow.shape == "table":
         if not compare_allowed:
-            compare_record["skipped_reason"] = "protected"
+            compare_record["skipped_reason"] = not_allowed
         else:
             try:
-                cres = await rcmp.run_compare(query, complete=c_search, web_search=web_search, page_fetch=page_fetch,
-                                              emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=compare_n,
+                cres = await rcmp.run_compare(query, complete=c_shape, web_search=web_search, page_fetch=page_fetch,
+                                              emit=lambda phase, label, **d: emit(phase, label, rounds, **d), n=flow.entities,
                                                   seed_queries=list(plan.search_queries),
                                                   criteria=plan.intent.get("criteria"), assumptions=plan.intent.get("assumptions"))
             except Exception as exc:  # noqa: BLE001  表の段の失敗で調査全体を落とさない
@@ -1561,11 +1539,11 @@ async def run_deep_research(
                 comparison = cres["table"]
                 comparison["sources"] = {k: {"n": n_, "url": next((p["url"] for p in cres["sources"] if p["key"] == k), ""),
                                              "title": next((p["title"] for p in cres["sources"] if p["key"] == k), "")} for k, n_ in number_of.items()}
-                review = await rcmp.assess(query, comparison, number_of, c_write)
+                review = await rcmp.assess(query, comparison, number_of, shape_clock.wrap(c_write, 1.0, at_least=30))
                 report += "\n\n## 比べる（表）\n\n" + rcmp.render_markdown(comparison, number_of) + (f"\n\n### 用途別のおすすめと差の理由\n\n{review}" if review else "")
                 compare_record["ran"] = True
-    elif style_reason == "suggested":
-        emit("compare_suggest", "複数の対象を並べて比べる問いです。「比べる（表）」で調べ直すと、項目をそろえた表にできます", rounds)
+    elif suggested == "table":
+        emit("compare_suggest", "複数の対象を並べて比べる問いです。結果の形を「表」にして調べ直すと、項目をそろえた表にできます", rounds)
     if dig_task is not None:
         try:
             dres = await dig_task
@@ -1583,10 +1561,10 @@ async def run_deep_research(
                     selected.append(src)
                     existing_d[k] = len(selected)
                 number_of_d[k] = existing_d[k]
-            report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, dig_depth_used)
+            report += "\n\n## 根っこまで（つながり）\n\n" + rcon.render_markdown(dres["graph"], number_of_d, flow.dig_depth)
             dig_graph = dres["graph"]
             dig_record["sources"] = {k: {"n": n_, "url": next((p["url"] for p in dres["sources"] if p["key"] == k), "")} for k, n_ in number_of_d.items()}
-    if clock.hit:
+    if clock.hit or shape_clock.hit:
         report = (f"> 時間の上限（{flow.limit_s / 60:g} 分）に収めるため、途中でやめた所があります。そこまでに集めた資料と、書けた所・照合できた所までの報告です。\n\n") + report
     if web_notice:
         report = f"> {web_notice}\n\n" + report
@@ -1615,9 +1593,7 @@ async def run_deep_research(
             **extra, "intent": _intent_outcome(intent_rec, plan) if (intent_rec or plan.intent) else None,
             "compare": compare_record, "dig": dig_record, "budget": budget_record, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
             "notes": notes_stats if use_notes else None, "stop": {"reason": stop_reason, "stale_rounds": stale_rounds},
-            "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
-                    "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},
-                    "fallbacks": llm_stats.get("fallbacks", {}), "role_notes": role_notes or []},
-            "scale": scale.as_dict() if scale else None, "stage_log": stage_log[:120], "elapsed_s": round(time.monotonic() - started, 1),
+            "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel, "by_role": llm_stats["by_role"]},
+            "stage_log": stage_log[:120], "elapsed_s": round(time.monotonic() - started, 1),
         },
     }

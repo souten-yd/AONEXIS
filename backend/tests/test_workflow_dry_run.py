@@ -99,8 +99,8 @@ def test_node_metadata_guided_configuration_is_safe_and_consistent():
     assert catalog["http.request"]["ui_hints"]["primary_output"] == "body"
     assert catalog["output.render"]["initial_config"]["renderer"] == "auto"
     assert catalog["output.render"]["ui_hints"]["examples"][0]["config"]["renderer"] == "markdown"
-    assert catalog["research.deep"]["initial_config"]["depth"] == "standard"
-    assert catalog["research.deep"]["config_schema"]["depth"]["recommended"] == "standard"
+    assert catalog["research.deep"]["initial_config"]["level"] == "standard"
+    assert catalog["research.deep"]["config_schema"]["level"]["recommended"] == "standard"
     assert catalog["control.loop"]["config_schema"]["parallel"]["recommended"] == 3
     for metadata in catalog.values():
         assert set(metadata["initial_config"]) <= set(metadata["config_schema"])

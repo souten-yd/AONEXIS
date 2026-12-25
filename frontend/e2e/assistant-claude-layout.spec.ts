@@ -271,10 +271,11 @@ for (const width of [1280, 320]) {
     await option.click();
     await expect(menu).toHaveCount(0);
     await expect(modePill.locator("[data-pill-label]")).toHaveText("調査");
-    // 深さは入力欄の下。「深い」を選んで送ると Deep Research になる
-    const depth = shell.getByLabel("調べる深さ");
-    await expect(depth).toHaveValue("auto");
-    await depth.selectOption("deep");
+    // 深さは入力欄の下。「しっかり」を選んで送ると、報告を作る調査になる
+    const depth = shell.locator('[data-research-choice="depth"]');
+    await expect(depth).toHaveAttribute("data-value", "auto");
+    await depth.click();
+    await page.locator('[data-choice="standard"]').click();
     await textarea.fill("SSD の寿命について");
     await shell.getByRole("button", { name: "送信" }).click();
     await expect.poll(() => calls).toContain("mode:deep");

@@ -136,7 +136,8 @@ def _routing_cases():
 
 def test_rule_plan_matches_routing_cases_and_sets_depth():
     """ルールで決まるべき依頼はルールで正しく決まる（LLM に回してチャットにしない）。"""
-    from app.workflows.assistant_planner import DEPTH_BY_MODE, rule_plan
+    from app.workflows.assistant_planner import rule_plan
+    from app.workflows.research_levels import MODE_LEVEL
 
     wrong = []
     for case in _routing_cases():
@@ -145,7 +146,7 @@ def test_rule_plan_matches_routing_cases_and_sets_depth():
             continue
         if plan is None or plan.mode != case["mode"]:
             wrong.append((case["q"], plan.mode if plan else None, case["mode"]))
-        elif plan.depth != DEPTH_BY_MODE.get(case["mode"]):
+        elif plan.depth != MODE_LEVEL.get(case["mode"]):
             wrong.append((case["q"], f"depth={plan.depth}", case["mode"]))
     assert not wrong, wrong
 
@@ -172,7 +173,7 @@ def test_llm_plan_can_choose_deep(monkeypatch):
 
     monkeypatch.setattr(planner, "_llm", fake_llm)
     plan = asyncio.run(planner.decide("電気自動車の市場と研究の進展をまとめたい", "http://local/v1", "test"))
-    assert plan.mode == "deep" and plan.depth == "deep" and plan.decided_by == "llm"
+    assert plan.mode == "deep" and plan.depth == "standard" and plan.decided_by == "llm"
 
 
 # 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）

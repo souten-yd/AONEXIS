@@ -1,7 +1,7 @@
 """Deep Research の修正への 2 回目の評価の指摘の試験（書けた章を捨てない・本文を消さない・止める条件・根拠の抜き出し・比の検査）。
 
 目的: (A1) 章全体を囲みで返す・太字の 1 行だけの返事を「本文なし」として捨てない (A2) 本文や JSON に出てくる </think> で、その前を消さない
-  (A3) 「広く浅く」は充足で止めない・一次資料は一次資料だけを足りていると数える・同じ組織のサイトを別と数えない
+  (A3) 「しっかり」（前の広く浅く）は充足で止めない・「とことん」は一次資料だけを足りていると数える・同じ組織のサイトを別と数えない
   (B1) 抜き出しは点の高い文から枠まで取る (B2) 追加で取った本文で元の根拠を消さない (B3) LAN のランタイムには思考を切る引数を送る
   (B4) 物の性質の説明を「確かめられない」と読まない (B5) 小さい不具合 6 つ (B6) 比の検査の誤検知を減らす。
 評価: LLM・検索・送信は偽物。報告・記録・送る中身を見る。直す前の版（21ac1123）では落ちる。
@@ -20,6 +20,7 @@ import pytest
 from app.models_mgmt import runtime_provider as rp
 from app.models_mgmt import thinking
 from app.workflows import deep_research as dr
+from app.workflows import research_budget as rbud
 from app.workflows import research_concepts as rcon
 from app.workflows import research_numbers as rn
 from app.workflows import research_verify as rv
@@ -148,7 +149,7 @@ def test_a_chapter_about_the_tag_is_not_cut():
 
 # ---- A3. 止める条件 ----
 
-def rounds_of(style, *, fresh=99, next_queries=("追加の語",), refused=()):
+def rounds_of(budget, *, fresh=99, next_queries=("追加の語",), refused=()):
     """どの周も「足りている」と答える評価者。fresh 周目までは新しい資料が出る。refused 本目の検索は断られる。"""
     asked = []
 
@@ -173,27 +174,30 @@ def rounds_of(style, *, fresh=99, next_queries=("追加の語",), refused=()):
     async def fetch(url, limit):
         return ""
 
-    out = run(dr.run_deep_research("給湯機", complete=complete, web_search=web, academic_search=none, page_fetch=fetch, style=style, max_rounds=4,
-                                   max_search_calls=48, requested_source_types=["web"], verify=False))
+    out = run(dr.run_deep_research("給湯機", complete=complete, web_search=web, academic_search=none, page_fetch=fetch, budget=budget,
+                                   requested_source_types=["web"], verify=False))
     return out["research"]["rounds"], out["research"]["stop"]["reason"], out["research"]["sources_discovered"], asked
 
 
-def test_broad_goes_on_until_nothing_new_while_standard_stops_when_covered():
-    assert rounds_of("survey")[:2] == (2, "sufficient")
-    assert rounds_of("broad")[:2] == (2, "max_rounds")                         # 2 周目で足りていても、それを理由に止めない（周の上限は表の値）
-    assert rounds_of("broad", fresh=0)[:2] == (1, "no_new_sources") or rounds_of("broad", fresh=0)[1] == "no_new_sources"
-    assert set(PLAN["sub_questions"]) <= set(rounds_of("broad", next_queries=())[3])                          # 評価者が次の検索語を出さなくても、サブ質問で続ける
+STANDARD, THOROUGH, LOCAL_ONLY = rbud.TABLE["standard", "auto"], rbud.TABLE["thorough", "auto"], rbud.LOCAL["standard"]
+
+
+def test_standard_goes_on_until_nothing_new_while_local_stops_when_covered():
+    assert rounds_of(LOCAL_ONLY)[:2] == (2, "sufficient")
+    assert rounds_of(STANDARD)[:2] == (2, "max_rounds")                         # 2 周目で足りていても、それを理由に止めない（周の上限は表の値）
+    assert rounds_of(STANDARD, fresh=0)[:2] == (1, "no_new_sources") or rounds_of(STANDARD, fresh=0)[1] == "no_new_sources"
+    assert set(PLAN["sub_questions"]) <= set(rounds_of(STANDARD, next_queries=())[3])                          # 評価者が次の検索語を出さなくても、サブ質問で続ける
 
 
 def test_a_refused_search_is_not_read_as_nothing_new():
     """検索が断られて 0 件の周は、「新しい資料が出なくなった」ではない。"""
-    top = rounds_of("broad")[0]
-    rounds, reason, found, _ = rounds_of("broad", refused=(1, 2))      # 1 周目の 2 本だけ断られる
+    top = rounds_of(STANDARD)[0]
+    rounds, reason, found, _ = rounds_of(STANDARD, refused=(1, 2))      # 1 周目の 2 本だけ断られる
     assert (rounds, reason) == (top, "max_rounds") and found > 0
-    assert rounds_of("broad", refused=(3,))[:2] == (top, "max_rounds")
+    assert rounds_of(STANDARD, refused=(3,))[:2] == (top, "max_rounds")
 
 
-def test_primary_style_counts_only_primary_sources():
+def test_thorough_counts_only_primary_sources():
     sources = [src(1, "q", 1000), src(2, "q", 1000), {**src(3, "q", 1000), "url": "https://www.meti.go.jp/a"}, src(4, "q", 1000)]
     plan = dr.DeepPlan(objective="x", sub_questions=["一", "二"], search_queries=["q", "q2"])
     given = dr.DeepAssessment(answers=[{"question": 1, "status": "covered", "refs": [1, 2]}, {"question": 2, "status": "covered", "refs": [3, 4]}])
@@ -202,8 +206,9 @@ def test_primary_style_counts_only_primary_sources():
     assert [a["status"] for a in got.answers] == ["partial", "covered"] and not got.sufficient
 
 
-def test_primary_style_does_not_stop_on_secondary_sources():
-    assert rounds_of("primary")[1] != "sufficient" and rounds_of("dig")[1] == "sufficient"
+def test_thorough_does_not_stop_on_secondary_sources():
+    """とことんは、一次資料でそろうまで集める（前の「一次資料を掘る」）。つながりの図も同じ深さなので同じ（前の「掘る」は二次資料でも止めた）。"""
+    assert rounds_of(THOROUGH)[1] != "sufficient" and rounds_of(rbud.TABLE["thorough", "graph"])[1] != "sufficient"
 
 
 @pytest.mark.parametrize("hosts,status", [(("www.a.jp", "a.jp"), "partial"), (("en.a.jp", "www.a.jp"), "partial"), (("a.co.jp", "b.co.jp"), "covered"), (("a.jp", "b.jp"), "covered")])

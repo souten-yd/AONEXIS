@@ -45,7 +45,6 @@ WIDE_MIN_PRIORITY = 2   # 広い切り出しの再判定は claim_priority が�
 # 重複とみなす語の重なり（Dice）。数値と単位が同じ主張どうしで、数値が多いほど（具体的なほど）緩く、数値が無い主張は厳しく
 DUP_DICE_BY_NUMBERS = {0: 0.9, 1: 0.7, 2: 0.5}
 DUP_DICE_MANY = 0.38
-CONFIRMED = ("supported", "derived")
 FACETS = ("support", "source_reliability", "technical_accuracy", "applicability")  # 一つの一致率にまとめない
 _SUPPORT_SCORE = {"supported": 1.0, "derived": 1.0, "partially_supported": 0.5, "inferred": 0.4}
 
@@ -969,7 +968,7 @@ def _followup_query(claim: dict, kind: str) -> str:
     base = re.sub(r"\s+", " ", claim["text"])[:140]
     if kind == "contradiction":
         return f"{base} erratum OR correction OR contradicts"
-    return f"{base} measurement conditions thickness frequency original paper"
+    return base
 
 
 _DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>\])]+")

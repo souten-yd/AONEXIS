@@ -1,4 +1,4 @@
-"""Deep Research「広く浅く」（見渡し）の試験。検索・LLM・HTTP は偽物（外へ出ない）。
+"""Deep Research の深さ「しっかり」（観点ごとの一覧。前の「広く浅く」）の試験。検索・LLM・HTTP は偽物（外へ出ない）。
 
 目的:
 1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 900 字まで、文の番号つきで、その観点の章にだけ渡す。
@@ -6,10 +6,11 @@
 3. 照合: 書けた項目を全部、根拠の文と照らしてから結論を書く。食い違う項目は結論の材料にもしない。追加の検索をしない。時間切れは件数つきで「未照合」と出す。
    （2026-12-25 まで: 数値・比較・結論の文だけ。返事を「番号・判定・文の番号」に縮めて、同じ時間で全部を見られるようになったため広げた。）
 4. 時間: 上限に達したら、そこまでの資料で報告を書き、その旨を出す。
-5. ほかの調べ方（標準・比べる・掘る・一次資料）の数と進み方は変わらない。
+5. 手元だけの調べ（守る資料・秘密の会話・手元のコード）は、6 章の書き方のまま。
 評価: 上の 1 つでも破れると落ちる。
 根拠: 2026-12-23 Mac（Splash）の実測。前の「広く浅く」は標準の倍率 1.25 で、集める量と時間だけが増え、引用した資料は標準と同じ 17 件だった。
-対象: file:backend/app/workflows/research_broad.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_budget.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_view.py
+2026-12-25: 調べ方 5 つの表を、深さ 2 段 × 形 3 つの表に作り直した（docs/design-research-renewal.md）。表の数の試験は test_research_levels にある。
+対象: file:backend/app/workflows/research_broad.py, file:backend/app/workflows/research_budget.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_view.py
 """
 import asyncio
 import dataclasses
@@ -29,7 +30,7 @@ def run(coro):
 
 
 ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "補助の制度", "故障と課題", "最近の動き"]
-SOURCES = rbud.TABLE["broad"].flow.sources      # 渡す資料の数。表の 1 か所だけで変えられる
+SOURCES = rbud.TABLE["standard", "auto"].sources      # 渡す資料の数。表の 1 か所だけで変えられる
 PLAN = {"objective": "給湯機を見渡す", "sub_questions": ASPECTS, "search_queries": [f"給湯機 {a}" for a in ASPECTS],
         "evaluation_criteria": [], "source_types": ["web"], "shape": "survey"}
 
@@ -88,7 +89,7 @@ class Llm:
         return [text for k, text in self.calls if k == kind]
 
 
-def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, refused=(), web_wait=0, **kwargs):
+def research(llm, *, local=False, per_query=10, same=False, chars=4_000, refused=(), web_wait=0, **kwargs):
     searches, fetches, events = [], [], []
 
     async def web(query, limit):
@@ -106,15 +107,14 @@ def research(llm, *, style="broad", per_query=10, same=False, chars=4_000, refus
         fetches.append(url)
         return ("この機種は貯湯タンクの湯を沸かす方式を採る。大気の熱をくみ上げる仕組みである。" * 400)[:chars]
 
-    out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, style=style,
+    out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, budget=rbud.choose("standard", local=local),
                                    progress=lambda phase, label, n, details: events.append((phase, label, details)),
                                    **{"requested_source_types": ["web"], "verify_time_budget_s": 60, "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
     return out, searches, fetches, events
 
 
 def limited(monkeypatch, **changes):
-    broad = rbud.TABLE["broad"]
-    monkeypatch.setitem(rbud.TABLE, "broad", dataclasses.replace(broad, flow=dataclasses.replace(broad.flow, **changes)))
+    monkeypatch.setitem(rbud.TABLE, ("standard", "auto"), dataclasses.replace(rbud.TABLE["standard", "auto"], **changes))
 
 
 # ---- 1. 集め方 ----
@@ -141,7 +141,7 @@ def test_candidate_pool_goes_past_the_standard_cap_but_stops_at_240(monkeypatch)
     limited(monkeypatch, results=40)
     big, *_ = research(Llm(), per_query=40)
     assert out["research"]["sources_discovered"] == 100 and big["research"]["sources_discovered"] == 240
-    std, *_ = research(Llm(), style="survey", per_query=40)
+    std, *_ = research(Llm(), local=True, per_query=40)
     assert std["research"]["sources_discovered"] <= 120
 
 
@@ -403,7 +403,7 @@ def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):
     with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（Web 検索 \d+ 本が全部断られた・失敗しました）"):
         research(Llm(), refused="all")
     with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（Web 検索 \d+ 本が全部断られた・失敗しました）"):
-        research(Llm(), style="survey", refused="all")
+        research(Llm(), local=True, refused="all")
     with pytest.raises(RuntimeError, match="根拠を取得できませんでした（Web 検索 "):      # 学術の検索は 0 件で返った
         research(Llm(), refused="all", requested_source_types=["web", "academic"], preserve_academic_only=False)
     limited(monkeypatch, limit_s=2.0)
@@ -551,25 +551,27 @@ def test_a_timeout_of_the_model_itself_is_not_our_limit():
     assert rb.Clock(time.monotonic(), 0).wrap(own_timeout, 0.5) is own_timeout and rb.Clock(time.monotonic() - 99, 0).over(0.1) is False
 
 
-# ---- 5. ほかの調べ方は変わらない ----
-
-def test_other_styles_keep_their_numbers():
-    for style in ("survey", "compare", "dig", "primary"):
-        assert rbud.TABLE[style].flow == rbud.Flow()
-    f = rbud.Flow()
-    assert (f.pool, f.queries, f.results, f.fetch, f.full_chars, f.fresh_min, f.overview, f.verify_key_only, f.followup, f.limit_s) == (120, 6, 8, 0, 6_000, 0, False, False, True, 0)
-    got = {s: rbud.apply(s, 4, 48, 36, 1200) for s in ("survey", "compare", "dig", "primary")}
-    assert [(g["rounds"], g["calls"], g["sources"], g["verify_s"]) for g in got.values()] == [(4, 48, 36, 1200), (2, 29, 29, 720), (2, 29, 29, 720), (3, 38, 29, 1440)]
-
+# ---- 5. 手元だけの調べは変わらない ----
 
 def test_protected_material_keeps_the_standard_flow():
     llm = Llm()
-    out, *_ = research(llm, compare_allowed=False)
+    out, *_ = research(llm, local=True, compare_allowed=False)
     assert llm.of("list") == [] and len(llm.of("chapter")) >= 6 and "scope" not in out["research"]["verification"]["stats"]
 
 
-def test_a_shorter_verify_setting_wins():
-    assert rbud.apply("broad", 4, 48, 36, 1200)["verify_s"] == 90 and rbud.apply("broad", 4, 48, 36, 60)["verify_s"] == 60
+def test_a_shorter_verify_setting_wins(monkeypatch):
+    """照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。"""
+    seen = []
+    actual = rv.verify_report
+
+    async def spy(*args, **kw):
+        seen.append(kw["time_budget_s"])
+        return await actual(*args, **kw)
+
+    monkeypatch.setattr(rv, "verify_report", spy)
+    for local, setting in ((False, 1200), (False, 60), (True, 1200)):
+        research(Llm(), local=local, verify_time_budget_s=setting)
+    assert seen == [90, 60, 1200]
 
 
 # ---- 6. 画面へ渡すもの ----
@@ -579,8 +581,9 @@ def test_next_questions_are_given_to_the_view_only_for_the_overview():
 
     out, *_ = research(Llm())
     shape = research_view.build("q", out, out["sources"])
-    assert shape["style"] == "broad" and shape["next"] == ["ヒートポンプ給湯機の除霜の仕組みと効率への影響", "CO2 冷媒とプロパン冷媒の違い"]
-    assert research_view.build("q", {"report": out["report"], "research": {"budget": {"style": "survey"}}}, [])["next"] == []
+    assert (shape["level"], shape["shape"], shape["label"]) == ("standard", "auto", "しっかり") and shape["next"] == ["ヒートポンプ給湯機の除霜の仕組みと効率への影響", "CO2 冷媒とプロパン冷媒の違い"]
+    chapters, *_ = research(Llm(), local=True)
+    assert research_view.build("q", chapters, [])["next"] == []
 
 
 def test_next_questions_read_the_forms_models_write():
@@ -599,10 +602,3 @@ def test_assessment_numbers_are_choices_not_free_integers():
     sent = [f["schema"] for f in llm.formats if f.get("name") == "deep_research_assessment"]
     assert sent and all("enum" in s["properties"]["answers"]["items"]["properties"]["refs"]["items"] for s in sent)
     assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]
-
-
-def test_the_choice_tells_time_and_what_gets_shallow_in_both_languages():
-    note, english = rbud.NOTE["broad"]
-    assert re.search(r"\d+ 分", note) and "浅く" in note and "数値" in note
-    assert re.search(r"\d+ min", english) and "numbers" in english
-    assert note in rbud.render_ts() and english in rbud.render_ts()

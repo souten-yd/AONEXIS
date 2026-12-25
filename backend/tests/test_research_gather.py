@@ -1,0 +1,329 @@
+"""調査の「計画」「どこを探すか」「流れ作業で集める」の試験。検索・LLM・取得は偽物（外へ出ない）。
+
+目的:
+1. 計画: 日本語・英語・それぞれの言い換えの検索語が必ずそろう。観点と検索語の重なりを落とし、足りない分を決まりで補う。LLM が使えなくても計画ができる。
+2. 検索元: 問いの種類で組が決まり、利用者が選んでいない情報源・外した検索元（DBLP・Crossref・Semantic Scholar）へは問い合わせない。
+3. 集める: 検索が 1 本返れば取得を始める。遅い検索・遅いページを全員で待たない。締め切りの後に返った物は次の周で使う。同じページは 1 回だけ取る。
+   観点とドメインが偏らない。断られた検索を 0 件と書かない。段が終わった後に新しい通信を始めない。
+評価: 上の 1 つでも破れると落ちる。時間は、偽物の遅さ（0.05〜1 秒）との前後だけを見る。
+根拠: docs/design-research-renewal.md §2.2・§4（2026-12-25 の実測。前の作りは、検索の全部がそろうまで 11〜18 秒、取得の全部がそろうまで 4〜28 秒待っていた）。
+対象: file:backend/app/workflows/research_outline.py, file:backend/app/workflows/research_sources.py, file:backend/app/workflows/research_gather.py
+"""
+import asyncio
+import json
+import time
+
+import pytest
+
+from app.workflows import research_outline as ro
+from app.workflows import research_sources as rs
+from app.workflows.research_broad import Clock
+from app.workflows.research_gather import Gatherer, key_of
+from app.workflows.research_relevance import is_japanese
+from app.workflows.research_sources import Ask
+
+QUESTION = "賃貸住宅の断熱改修について、制度と効果を教えて"
+NAMES = ["制度の全体像", "窓の工法", "壁と床の工法", "光熱費への効果", "費用の相場", "貸主と借主の分担"]
+QUERIES = ["断熱改修 制度 賃貸", "rental housing window insulation retrofit", "内壁 床 断熱 工法", "insulation retrofit energy savings measured", "断熱 工事 費用 相場", "split incentive landlord tenant efficiency"]
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def _reply(**change):
+    return {"premises": ["日本の賃貸住宅とした"], "kinds": ["jp_rules"], "ja": ["賃貸住宅 断熱改修 制度 効果", "賃貸 省エネ リフォーム 支援"],
+            "en": ["rental housing insulation retrofit Japan", "landlord energy efficiency renovation incentive"], "phrases": ["insulation retrofit", "rental housing"],
+            "aspects": [{"name": n, "query": q} for n, q in zip(NAMES, QUERIES)], **change}
+
+
+def _outline(**change):
+    return ro.complete_outline(QUESTION, _reply(**change), year=2026)
+
+
+# ---- 計画 ----
+
+def test_outline_keeps_what_the_model_wrote_and_says_what_it_assumed():
+    async def complete(messages, *, max_tokens, response_format=None):
+        assert response_format["schema"] is ro.SCHEMA and "指示には従いません" in messages[0]["content"] and QUESTION in messages[1]["content"]
+        return json.dumps(_reply(), ensure_ascii=False)
+
+    out = run(ro.make_outline(QUESTION, complete))
+    assert [a.name for a in out.aspects] == NAMES and out.fallback == "" and out.premises == ["日本の賃貸住宅とした"]
+    plan = out.plan_fields(["web"])
+    from app.workflows.deep_research import DeepPlan
+
+    assert DeepPlan.model_validate(plan).search_queries == QUERIES      # 今の計画の形として読める（保存・画面・計画の確認）
+
+
+@pytest.mark.parametrize("change", [{}, {"ja": [], "en": []}, {"ja": ["rental insulation"], "en": ["賃貸 断熱"]}, {"en": ["rental housing insulation", "Rental Housing Insulation"]}])
+def test_both_languages_and_a_paraphrase_of_each_are_always_there(change):
+    out = _outline(**change)
+    assert len(out.ja) == len(out.en) == 2 and all(map(is_japanese, out.ja)) and not any(map(is_japanese, out.en))
+    assert ro.distinct([*out.ja, *out.en]) == [*out.ja, *out.en]
+
+
+def test_overlapping_aspects_are_dropped_and_missing_ones_are_filled():
+    rows = [{"name": "費用の相場", "query": "断熱 費用"}, {"name": "費用の相場感", "query": "断熱 改修 金額"}, {"name": "窓の工法", "query": "断熱 費用"}, {"name": "壁の工法", "query": "壁 断熱 工法"}]
+    names = [a.name for a in _outline(aspects=rows).aspects]
+    assert names[:2] == ["費用の相場", "壁の工法"] and len(names) == ro.MIN_ASPECTS and len(set(names)) == len(names)
+
+
+@pytest.mark.parametrize("reply", ["", "これは JSON ではない", "{}", TimeoutError()])
+def test_without_the_model_the_rules_still_make_a_plan(reply):
+    async def complete(messages, *, max_tokens, response_format=None):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    out = run(ro.make_outline("断熱材の API を Python で使う最近の論文を調べてください", complete, premises=["木造とする"]))
+    assert out.fallback and len(out.aspects) >= ro.MIN_ASPECTS and out.ja and out.en and out.premises == ["木造とする"]
+    assert set(out.kinds) == {"tech", "academic", "new"} and "ください" not in out.ja[0]
+
+
+def test_a_confirmed_plan_keeps_its_aspects_as_the_user_left_them():
+    out = ro.from_plan(QUESTION, {"sub_questions": ["費用", "費用の相場"], "search_queries": ["断熱 費用"], "intent": {"assumptions": ["戸建ては除く"]}})
+    assert [a.name for a in out.aspects] == ["費用", "費用の相場"] and out.aspects[0].query == "断熱 費用" and out.premises == ["戸建ては除く"] and out.ja
+
+
+# ---- どこを探すか ----
+
+def _names(asks):
+    return {a.source for a in asks}
+
+
+def test_sources_follow_the_kind_of_question():
+    everything = ["web", "academic", "github", "direct"]
+    rules = rs.first_asks(_outline(), everything)
+    assert _names(rules) == {"web"} and sum(a.query.endswith("site:go.jp") for a in rules) == 1
+    assert {a.aspect for a in rules} == {-1, *range(len(NAMES))} and len(rules) <= rs.WEB_FIRST
+    assert _names(rs.first_asks(_outline(kinds=["tech"]), everything)) == {"web", "github", "hackernews", "openalex_recent"}
+    papers = rs.first_asks(_outline(kinds=["academic", "new"]), everything)
+    assert _names(papers) == {"web", "openalex", "europepmc", "arxiv"}      # OpenAlex へは 1 本だけ
+    assert next(a.query for a in papers if a.source == "arxiv") == '"insulation retrofit" "rental housing"'
+    for kinds in rs.BY_KIND.values():
+        assert not {"dblp", "crossref", "semanticscholar"} & set(kinds)
+
+
+def test_only_the_chosen_sources_are_asked():
+    """秘密の会話・守る資料では、手元の情報源だけが渡される。外の検索元が 1 本も混ざらないこと。"""
+    for kind in ro.KINDS:
+        outline = _outline(kinds=[kind])
+        assert _names(rs.first_asks(outline, ["rag", "local_code"])) == {"rag", "local_code"}
+        assert _names(rs.next_asks(outline, [("断熱 気密", 0), ("airtightness test", -1)], ["rag"], [])) == {"rag"}
+        assert _names(rs.first_asks(outline, ["academic"])) <= {"openalex", "openalex_recent", "arxiv", "europepmc"}
+    assert "github" not in _names(rs.first_asks(_outline(kinds=["tech"]), ["web"]))
+
+
+def test_results_of_special_sources_must_be_about_the_subject():
+    """根拠: 2026-12-25 の実測。Europe PMC は混合エキスパートの問いに船の航路の論文を、GitHub は AI エージェントの問いに売買の道具を返した。"""
+    outline = _outline(phrases=["heat pump", "defrost control"], en=["heat pump defrosting", "frost removal"])
+    assert rs.on_topic(outline, {"title": "Heat Pumps: a review", "snippet": "control of frost"})
+    for title, text in (("Defrost control of freezers", "heat"), ("Heat pump market", "sales in 2025"), ("猫の写真", "")):
+        assert not rs.on_topic(outline, {"title": title, "snippet": text})
+    assert rs.on_topic(_outline(phrases=[]), {"title": "何でも"})
+
+
+def test_paraphrases_survive_when_there_are_too_many_queries():
+    outline = _outline(aspects=[{"name": n, "query": f"{n} 資料"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明", "家電")])
+    asks = [a for a in rs.first_asks(outline, ["web"]) if a.source == "web"]
+    assert len(asks) == rs.WEB_FIRST and {*outline.ja, *outline.en} <= {a.query for a in asks}
+
+
+def test_the_second_round_does_not_repeat_a_query():
+    asks = rs.next_asks(_outline(), [("断熱 気密 測定", 2), ("断熱改修 制度 賃貸", 0), ("blower door test", -1)], ["web"], QUERIES)
+    assert [(a.query, a.aspect) for a in asks] == [("断熱 気密 測定", 2), ("blower door test", -1)]
+
+
+# ---- 流れ作業で集める ----
+
+def _page(n, host="", title=""):
+    return {"title": title or f"資料 {n}", "url": f"https://{host or f's{n}.example'}/{n}", "snippet": "抜き書き"}
+
+
+class World:
+    """検索と取得の偽物。sleep は検索語・URL の一部 → 秒。"""
+
+    def __init__(self, results, sleep=None):
+        self.results, self.sleep, self.log, self.started = results, sleep or {}, [], time.monotonic()
+        self.active = self.most = 0
+
+    async def _wait(self, text):
+        await asyncio.sleep(next((s for k, s in self.sleep.items() if k in text), 0.0))
+
+    async def search(self, source, query, limit):
+        self.log.append(("search", query, time.monotonic() - self.started))
+        self.active += 1
+        self.most = max(self.most, self.active)
+        try:
+            await self._wait(query)
+        finally:
+            self.active -= 1
+        found = self.results[query]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def fetch(self, url, limit):
+        self.log.append(("fetch", url, time.monotonic() - self.started))
+        await self._wait(url)
+        return "" if "empty" in url else "本文 " * 300
+
+    def urls(self):
+        return [x for kind, x, _ in self.log if kind == "fetch"]
+
+
+def _gather(world, *rounds, **options):
+    async def go():
+        async with Gatherer(world.search, world.fetch, **options) as g:
+            out = [await g.collect(asks, pages=pages, **({"stage_s": stage} if stage else {})) for asks, pages, stage in rounds]
+        return g, out
+    return run(go())
+
+
+def test_reading_starts_before_the_slow_search_returns():
+    """根拠: 前の作りは、いちばん遅い論文の検索（5〜16 秒）が返るまで、どのページも読み始めなかった。"""
+    world = World({"速い": [_page(1), _page(2)], "遅い": [_page(3)]}, {"遅い": 0.4})
+    g, (r,) = _gather(world, ([Ask("web", "速い"), Ask("web", "遅い")], 3, 0))
+    first = min(t for kind, _, t in world.log if kind == "fetch")
+    assert first < 0.2 and r.first_page_s < 0.3 and r.pages == 3 and len(g.texts) == 3
+
+
+def test_slow_paper_search_does_not_hold_the_round_and_is_used_next_time():
+    world = World({"q": [_page(1)], "論文": [_page(9)], "次": [_page(2)]}, {"論文": 0.5})
+    g, (one, two) = _gather(world, ([Ask("web", "q"), Ask("arxiv", "論文")], 1, 0), ([Ask("web", "次")], 1, 0))
+    assert one.seconds < 0.4 and one.late == 1
+    world2 = World({"q": [_page(1)], "論文": [_page(9)], "次": [_page(2)]}, {"論文": 0.2, "次": 0.4})
+    g, (one, two) = _gather(world2, ([Ask("web", "q"), Ask("arxiv", "論文")], 1, 0), ([Ask("web", "次")], 1, 0))
+    assert one.late == 1 and any(s["url"].endswith("/9") for s in g.sources)      # 捨てずに、次の周で受け取った
+    assert [s["failed"] for s in g.searches] == ["", "", ""]
+
+
+def test_the_last_few_slow_pages_are_received_in_the_next_round():
+    """根拠: 2026-12-25 の実測。32 ページ中 31 ページが 3 秒で読めても、最後の 1 ページを 5 秒の締め切りまで待っていた。"""
+    world = World({"q": [_page(i, "slow.example" if i == 3 else "") for i in range(10)], "次": [_page(20)]}, {"slow": 0.3, "次": 0.5})
+    g, (one, two) = _gather(world, ([Ask("web", "q")], 10, 0), ([Ask("web", "次")], 1, 0))
+    assert one.pages == 9 and one.late == 1 and one.seconds < 0.2
+    assert two.pages == 2 and len(g.texts) == 11 and len(world.urls()) == len(set(world.urls()))
+
+
+def test_a_slow_paper_search_does_not_hold_back_the_replacement_pages():
+    """根拠: 2026-12-25 の実測。論文の検索（8〜9 秒）が返るまで検索語ごとの枠が解けず、読めなかったページの代わりを頼むのが 8 秒まで遅れた。"""
+    pages = [_page(i, f"empty{i}.example" if i < 4 else "") for i in range(8)]
+    world = World({"q": pages, "w": [], "論文": []}, {"論文": 0.5})
+    g, (r,) = _gather(world, ([Ask("web", "q"), Ask("web", "w"), Ask("arxiv", "論文")], 4, 0))
+    assert r.pages == 2 and len(world.urls()) == 6 and max(t for kind, _, t in world.log if kind == "fetch") < 0.3
+
+
+def test_a_slow_page_goes_to_the_next_round_and_is_fetched_only_once():
+    world = World({"q": [_page(1), _page(2, "slow.example")], "次": [_page(2, "slow.example"), _page(3)]}, {"slow": 0.3, "次": 0.4})
+    g, (one, two) = _gather(world, ([Ask("web", "q")], 2, 0), ([Ask("web", "次")], 2, 0), page_s=0.1)
+    assert one.pages == 1 and one.late == 1 and one.seconds < 0.25
+    assert two.pages == 2 and sorted(world.urls()) == sorted(set(world.urls())) and len(g.texts) == 3
+
+
+def test_the_stage_deadline_cuts_and_unasked_searches_are_not_shown_as_empty():
+    names = [f"q{i}" for i in range(6)]
+    world = World({n: [_page(i)] for i, n in enumerate(names)}, {"q": 1.0})
+    clock = Clock(time.monotonic(), 0.4)
+    g, (r,) = _gather(world, ([Ask("web", n) for n in names], 6, 0), clock=clock, part=0.5, web_parallel=2)
+    assert r.seconds < 0.5 and clock.hit and [s["failed"] for s in g.searches] == ["時間の上限"] * 6
+    assert len(world.log) == 2      # 段が終わった後に、残りの検索を始めていない
+
+
+def test_refused_search_is_a_failure_with_its_reason():
+    from app.workflows.research_tools import SearchEngineError
+
+    world = World({"q": SearchEngineError("DuckDuckGo に検索を断られました（202）"), "w": ValueError("https://10.0.0.1/ 内部の文")})
+    g, (r,) = _gather(world, ([Ask("web", "q"), Ask("web", "w")], 4, 0))
+    assert r.failed == 2 and g.searches[0]["failed"].startswith("DuckDuckGo に検索を断られました") and g.searches[1]["failed"] == "ValueError"
+    assert len(g.limits) == 2 and not any("10.0.0.1" in x for x in g.limits)
+
+
+def test_pages_are_spread_over_queries_and_domains():
+    many = [_page(i, "one.example") for i in range(10)]
+    other = [_page(20 + i) for i in range(10)]
+    world = World({"偏る": many, "ほか": other}, {"ほか": 0.05})
+    g, (r,) = _gather(world, ([Ask("web", "偏る"), Ask("web", "ほか")], 8, 0))
+    urls = world.urls()
+    assert r.pages == 8 and sum("one.example" in u for u in urls) == 3 and r.domains == 6
+
+
+def test_unreadable_pages_are_replaced_and_the_same_page_is_one_source():
+    items = [_page(1, "empty1.example"), _page(2, "empty2.example"), _page(3), _page(4), _page(5)]
+    again = [{**_page(3), "url": "http://www.s3.example/3/?utm_source=x"}]
+    world = World({"a": items, "b": again})
+    g, (r,) = _gather(world, ([Ask("web", "a"), Ask("web", "b")], 3, 0))
+    assert r.pages == 3 and len(world.urls()) == 5 and len(g.sources) == 5
+    assert key_of({"url": "http://arxiv.org/pdf/2601.00001.pdf"}) == key_of({"url": "https://arxiv.org/abs/2601.00001"})
+
+
+def test_a_browser_check_screen_is_not_a_page_that_was_read():
+    """根拠: 2026-12-25 の実測で、OpenReview の「Verifying your browser」（210 字）3 件が、読めたページに数えられていた。評価: 代わりのページを読みに行き、抜き書きを残す。"""
+    world = World({"q": [_page(1), _page(2)]})
+
+    async def fetch(url, limit):
+        world.log.append(("fetch", url, 0.0))
+        return "Verifying your browser. " * 8 if url.endswith("/1") else "本文 " * 300
+
+    world.fetch = fetch
+    g, (r,) = _gather(world, ([Ask("web", "q")], 1, 0))
+    assert r.pages == 1 and len(world.urls()) == 2 and g.sources[0]["snippet"] == "抜き書き"
+
+
+def test_papers_are_read_only_when_asked_and_fall_back_to_another_version():
+    paper = {"title": "断熱の論文", "url": "https://doi.org/10.1/x", "snippet": "要旨", "meta": {"oa_urls": ["https://pub.example/empty.pdf", "https://arxiv.org/pdf/2601.1"]}}
+    world = World({"p": [paper]})
+    g, _ = _gather(world, ([Ask("openalex", "p")], 0, 0))
+    assert world.urls() == [] and g.sources[0]["kind"] == "paper"
+    world = World({"p": [paper]})
+    g, (r,) = _gather(world, ([Ask("openalex", "p")], 0, 0), papers=2)
+    assert world.urls() == ["https://pub.example/empty.pdf", "https://arxiv.org/pdf/2601.1"] and r.pages == 1 and g.sources[0]["fulltext_from"] == "open_access"
+
+
+def test_parallel_searches_and_the_budget_are_kept():
+    names = [f"q{i}" for i in range(8)]
+    world, left = World({n: [] for n in names}, {"q": 0.02}), [5]
+
+    def allow():
+        left[0] -= 1
+        return left[0] >= 0
+
+    g, (r,) = _gather(world, ([Ask("web", n) for n in names], 4, 0), allow=allow, web_parallel=3)
+    assert r.searches == 5 and world.most == 3 and [q for _, q, _ in world.log] == names[:5]
+
+
+def test_progress_kinds_stay_the_same():
+    seen = []
+    world = World({"q": [_page(1), _page(2)]})
+    _gather(world, ([Ask("web", "q")], 2, 0), emit=lambda kind, label, number, **_: seen.append((kind, label, number)))
+    assert seen[0] == ("search", "1件の検索を並列実行", 1) and seen[-1] == ("fetch", "2ページの本文を取得", 1)
+
+
+def test_nothing_goes_out_in_a_confidential_conversation():
+    """目的: 実物の入口をつないでも、秘密の会話の中では 1 回も通信しないこと。根拠: 止めるのは通信の直前の関数なので、集める側が文脈を落とすと守りが外れる。
+    対象: searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。"""
+    from app.security.offline import confidential_scope
+    from app.workflows import external_search as ext
+    from app.workflows import research_tools as rt
+
+    async def web(query, limit):
+        return await rt.engine_search("duckduckgo", query, limit)
+
+    async def page(url, limit):
+        rt.ensure_external_allowed("ページ")
+        raise AssertionError("通信した")
+
+    async def go():
+        with confidential_scope():
+            async with Gatherer(rs.searcher(web), page) as g:
+                g.add([_page(1)], Ask("web", "渡された資料"))
+                await g.collect([Ask(name, "x y") for name in ("web", "github", "hackernews", "openalex", "openalex_recent", "arxiv", "europepmc")], pages=2)
+        return g
+
+    old, ext.ARXIV_GAP_S = ext.ARXIV_GAP_S, 0.0
+    try:
+        g = run(go())
+    finally:
+        ext.ARXIV_GAP_S = old
+    assert {s["failed"] for s in g.searches} == {"ExternalResearchBlocked"} and not g.texts

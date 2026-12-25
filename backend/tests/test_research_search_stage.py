@@ -1,13 +1,15 @@
 """Deep Research 段 2（検索）の回帰試験。
 
-目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、
-search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。
+目的: 資料の質の印・単独の出典の印・関連の順・検索語の重複の除去・論文の open access 本文が働くこと、
+search_mode=False（手元だけの調べ）では従来の挙動のままであること。
 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
+2026-12-25: 下見の検索・目的つきの検索語・学術の検索を問いの語で外すことは search_extras に分けた（どの入口からも使っていない。docs/design-research-renewal.md）。
+リンクの生死の確認の部品（research_links）は、呼び出し元が無くなったので消した。
 """
 import asyncio
 import json
 
-from app.workflows import research_links, research_source_quality as q
+from app.workflows import research_source_quality as q
 from app.workflows.deep_research import run_deep_research
 
 
@@ -32,27 +34,6 @@ def test_mark_single_source_only_in_key_sections_and_only_when_one_organisation(
     out, flagged = q.mark_single_source(report, sources)
     assert out.count(q.SINGLE_MARK) == 1 and len(flagged) == 1 and flagged[0]["cited"] == [1, 2]
     assert "本文の単独の主張。[1]\n" in out                  # 要約・結論以外は触らない
-
-
-def test_check_links_states(monkeypatch):
-    import httpx
-
-    def handler(request):
-        path = request.url.path
-        if path == "/ok":
-            return httpx.Response(200)
-        if path == "/nohead":
-            return httpx.Response(405) if request.method == "HEAD" else httpx.Response(200)
-        if path == "/block":
-            return httpx.Response(403)
-        return httpx.Response(404)
-
-    import app.workflows.external_search as ext
-
-    monkeypatch.setattr(ext, "_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kw))
-    urls = [f"https://x.test/{p}" for p in ("ok", "nohead", "block", "gone")] + ["ftp://x/y"]
-    states = run(research_links.check_links(urls))
-    assert [states[u] for u in urls[:4]] == ["alive", "alive", "blocked", "dead"] and len(states) == 4
 
 
 def _harness(plan_inputs):
@@ -100,7 +81,7 @@ def test_search_mode_preview_purposes_quality_oa_and_links():
         return {u: ("dead" if "site1" in u else "alive") for u in urls}
 
     result = run(run_deep_research("topic の論文", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                   verify=False, search_mode=True, resolve_oa=resolve_oa, check_links=links, max_rounds=2))
+                                   verify=False, search_mode=True, search_extras=True, resolve_oa=resolve_oa, check_links=links, max_rounds=2))
     r = result["research"]
     assert "下見の検索結果" in plan_inputs[0][0] and "query_purposes" in plan_inputs[0][1]["properties"]   # 計画の前に下見
     assert r["query_purposes"]["alpha query"] == "概観を知る"
@@ -109,6 +90,21 @@ def test_search_mode_preview_purposes_quality_oa_and_links():
     assert any(s.get("fulltext_from") == "open_access" for s in result["sources"])
     assert r["links"]["checked"] == len(checked) and r["links"]["checked"] >= 1
     assert r["search_calls"] >= 5                                                                         # 下見の 1 回を数える
+
+
+def test_search_mode_alone_keeps_the_plan_and_every_source_type():
+    """会話・Workflow・MCP の調べ方（search_mode だけ）: 質の印と論文の本文は付き、計画の前の検索・目的の欄は無く、学術の検索は問いの語で外さない。"""
+    plan_inputs, resolved = [], []
+    complete, web, academic, fetch = _harness(plan_inputs)
+
+    async def resolve_oa(url):
+        resolved.append(url)
+        return "https://oa.test/paper.pdf"
+
+    r = run(run_deep_research("uv と pip の違い", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
+                              verify=False, search_mode=True, resolve_oa=resolve_oa, max_rounds=2))["research"]
+    assert "下見" not in plan_inputs[0][0] and "query_purposes" not in plan_inputs[0][1]["properties"]
+    assert resolved and r["source_quality"]["primary"] >= 1 and r["academic_gated"] is False
 
 
 def test_legacy_search_mode_off_changes_nothing():
@@ -137,7 +133,7 @@ def test_academic_search_only_for_academic_questions():
             return await academic(q, limit)
 
         result = run(run_deep_research(query, complete=complete, web_search=web, academic_search=tracking_academic, page_fetch=fetch,
-                                       verify=False, search_mode=True, max_rounds=2))
+                                       verify=False, search_mode=True, search_extras=True, max_rounds=2))
         assert bool(calls) is expect_academic_calls
         assert result["research"]["academic_gated"] is (not expect_academic_calls)
 
@@ -191,6 +187,20 @@ def test_dedupe_queries_by_embedding_and_lexical():
     assert len(kept3) == 1
 
 
+def test_a_japanese_query_and_its_translation_are_both_searched():
+    """目的: 日本語の検索語とその英訳を、意味が近いからと 1 つにまとめないこと。同じ言語の言い換えの重なりは、今までどおり落とす。
+    根拠: 2026-12-25 の実測。手元の埋め込み（bge-m3）で日英の 6 組中 1 組が類似 0.917 で、しきい値 0.9 を超えて捨てられていた。日英の結果はほぼ重ならない（71 → 130 ドメイン）。
+    対象: research_relevance.dedupe_queries。評価: どれも同じ向きのベクトルでも日英は両方残り、日本語どうしは 1 つになる。"""
+    from app.workflows import research_relevance as rr
+
+    async def embed(texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    for used in (embed, None):
+        kept, dropped = run(rr.dedupe_queries(["AIエージェント 決済 認証", "AI agent payment authentication", "AIエージェント 決済 認証"], [], used))
+        assert kept == ["AIエージェント 決済 認証", "AI agent payment authentication"] and dropped == 1
+
+
 def test_user_selected_academic_only_is_not_removed_by_query_heuristic():
     # This public question is scholarly despite not matching the built-in
     # words, and the owner explicitly selected the academic-only source.
@@ -206,7 +216,7 @@ def test_user_selected_academic_only_is_not_removed_by_query_heuristic():
         return []
 
     result = run(run_deep_research(query, complete=complete, web_search=unavailable_web, academic_search=academic,
-                                  page_fetch=fetch, verify=False, search_mode=True,
+                                  page_fetch=fetch, verify=False, search_mode=True, search_extras=True,
                                   requested_source_types=["academic"], preserve_academic_only=True, max_rounds=2))
     assert result["research"]["academic_gated"] is False
     assert result["research"]["plan"]["source_types"] == ["academic"]
@@ -225,7 +235,7 @@ def test_noninteractive_source_list_does_not_override_the_heuristic():
         return []
 
     result = run(run_deep_research(query, complete=complete, web_search=web, academic_search=forbidden_academic,
-                                  page_fetch=fetch, verify=False, search_mode=True,
+                                  page_fetch=fetch, verify=False, search_mode=True, search_extras=True,
                                   requested_source_types=["academic"], max_rounds=2))
     assert result["research"]["academic_gated"] is True
     assert not academic_calls

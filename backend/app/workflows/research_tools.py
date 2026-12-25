@@ -637,9 +637,16 @@ def _unwrap_ddg(href: str) -> str:
     return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
 
 
-async def _duck_search(query: str, limit: int, *, period: str = "", strict: bool = False) -> list[dict]:
-    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。
-    strict: 断られて（202 のロボット確認など）結果が無いときに、0 件ではなく失敗にする。"""
+def _is_ddg_ad(href: str) -> bool:
+    """広告（duckduckgo.com/y.js を通る行き先）。"""
+    parts = urlsplit(_unwrap_ddg(href))
+    host = parts.hostname or ""
+    return (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parts.path == "/y.js"
+
+
+async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict]:
+    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。広告は入れない。
+    断られて（202 のロボット確認・403・429 など）結果が無いときは、0 件ではなく失敗にする。"""
     import httpx
     from bs4 import BeautifulSoup
 
@@ -650,14 +657,16 @@ async def _duck_search(query: str, limit: int, *, period: str = "", strict: bool
     except (httpx.HTTPError, egress.EgressRejected) as e:
         raise SearchEngineError(f"検索取得失敗: {e}")
     soup = BeautifulSoup(r.text, "html.parser")
-    for res in soup.select(".result")[:limit]:
+    for res in soup.select(".result"):
         a = res.select_one("a.result__a")
-        if not a:
+        if not a or _is_ddg_ad(a.get("href", "")):
             continue
+        if len(results) >= limit:
+            break
         snip = res.select_one(".result__snippet")
         results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
                         "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
-    if strict and not results and r.status_code != 200:
+    if not results and r.status_code != 200:
         raise SearchEngineError(f"DuckDuckGo に検索を断られました（{r.status_code}）。時間をおいて試してください")
     return results
 
@@ -718,7 +727,7 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                 raise SearchEngineError(f"SearXNG 取得失敗: {e}")
             if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
                 return []
-            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1], strict=True)
+            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
             return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
@@ -1016,13 +1025,6 @@ async def read_reddit(url: str) -> dict:
 
 
 _GH = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/(.*))?$")
-
-
-def _md_links(text: str, base: str) -> list[dict]:
-    out = []
-    for m in re.finditer(r"\[([^\]]{1,100})\]\(([^)\s]+)\)", text):
-        out.append({"text": m.group(1), "url": urljoin(base, m.group(2))})
-    return out
 
 
 async def read_github(url: str) -> dict | None:
