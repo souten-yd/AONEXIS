@@ -40,50 +40,47 @@ def _docs(shard: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def _embedded(conn) -> dict[int, dict[str | None, int]]:
-    """文書ごとの断片の数を、埋め込みのモデル別（無ければ None）に数える。文書ごとに DB を開かず 1 回で済ませる。"""
-    out: dict[int, dict[str | None, int]] = {}
-    for doc_id, model, count in conn.execute("SELECT c.doc_id, v.model, COUNT(*) FROM chunks c "
-                                             "LEFT JOIN vectors v ON v.chunk_id=c.id GROUP BY c.doc_id, v.model"):
-        out.setdefault(doc_id, {})[model] = count
-    return out
+def _stale_embeddings(conn, collection_id: int, model: str) -> set[int]:
+    """今のモデルの埋め込みが欠けた断片を持つ文書。断片ごとに索引（model, chunk_id）だけを引き、ベクトルの本体は読まない。"""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT c.doc_id FROM chunks c LEFT JOIN vectors v INDEXED BY ix_vectors_model ON v.model=? AND v.chunk_id=c.id "
+        "WHERE c.collection_id=? AND v.chunk_id IS NULL", (model, collection_id))}
 
 
 def plan() -> dict:
+    """何を直すか（書かない）。meta は、直す候補になった文書のものだけを読む（2026-12-26。前はニュースの 20 万件の meta を
+    毎回解釈し、「作り直し」を開くたびに数秒サーバーを占めた）。"""
     from app.workflows import rag
 
     retag, reembed, reingest, describe = [], [], [], []
-    models: dict[str, str] = {}              # コレクションごとの設定は 1 回だけ読む
     for shard in store.SHARDS:
-        docs = _docs(shard)
-        if not docs:
+        if not store.shard_path(shard).exists():
             continue
         conn = store.connect(shard)
         try:
-            embedded = _embedded(conn)
-            originals = {r[0] for r in conn.execute(
-                "SELECT a.doc_id FROM document_assets a JOIN blobs b ON b.sha256=a.sha256 "
-                "WHERE a.role='original' AND b.mime='application/pdf'")}
+            def policy_open(doc_id: int) -> bool:
+                r = conn.execute("SELECT d.id, d.title, d.basis, d.ai_use, d.sensitivity, d.meta, c.name AS collection, c.kind AS ckind "
+                                 "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=?", (doc_id,)).fetchone()
+                return intake.effective_policy(dict(r))["ai_use"] != "prohibited"
+
+            retag += [f"{shard}:{r[0]}" for r in conn.execute(
+                "SELECT id, title FROM documents WHERE basis='source_fact' AND title LIKE '%回答%' ORDER BY id") if ANSWER_TITLE.match(r[1] or "")]
+            for r in conn.execute("SELECT d.id, json_extract(d.meta, '$.pdf') FROM documents d "
+                                  "WHERE json_valid(d.meta) AND json_type(d.meta, '$.pdf.figure_pages') IS NOT NULL ORDER BY d.id").fetchall():
+                pdf = json.loads(r[1])
+                if pdf.get("figure_pages") and not pdf.get("figures_described") and policy_open(r[0]):
+                    describe.append(f"{shard}:{r[0]}")
+            again = {r[0] for r in conn.execute(
+                "SELECT DISTINCT d.id FROM document_assets a JOIN blobs b ON b.sha256=a.sha256 JOIN documents d ON d.id=a.doc_id "
+                "JOIN collections c ON c.id=d.collection_id WHERE a.role='original' AND b.mime='application/pdf' "
+                "AND c.kind IN ('patent', 'generic') AND (NOT json_valid(d.meta) OR json_type(d.meta, '$.pdf') IS NULL)")}
+            reingest += [f"{shard}:{i}" for i in sorted(again)]
+            stale: set[int] = set()
+            for cid, name in conn.execute("SELECT id, name FROM collections").fetchall():
+                stale |= _stale_embeddings(conn, cid, rag.get_config(name)["embed_model"])
+            reembed += [f"{shard}:{i}" for i in sorted(stale - again) if policy_open(i)]
         finally:
             conn.close()
-        for d in docs:
-            ref = f"{shard}:{d['id']}"
-            if d["basis"] == "source_fact" and ANSWER_TITLE.match(d["title"] or ""):
-                retag.append(ref)
-            meta = json.loads(d["meta"] or "{}")
-            pdf = meta.get("pdf") or {}
-            if pdf.get("figure_pages") and not pdf.get("figures_described") and intake.effective_policy(d)["ai_use"] != "prohibited":
-                describe.append(ref)
-            if d["ckind"] in ("patent", "generic") and "pdf" not in meta and d["id"] in originals:
-                reingest.append(ref)
-                continue
-            counts = embedded.get(d["id"])
-            if not counts:
-                continue
-            if d["collection"] not in models:
-                models[d["collection"]] = rag.get_config(d["collection"])["embed_model"]
-            if counts.get(models[d["collection"]], 0) < sum(counts.values()) and intake.effective_policy(d)["ai_use"] != "prohibited":
-                reembed.append(ref)
     return {"retag_ai_answers": retag, "reembed": reembed, "reingest_pdf": reingest, "describe_figures": describe}
 
 
