@@ -32,6 +32,7 @@ NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対�
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
+LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 URL_RE = re.compile(r"https?://[^\s<>()\]\[\"']+")
 
 
@@ -88,6 +89,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     room = web_room or rs.WEB_ROOM
     ledger = meter.ledger = BudgetLedger(flow.calls, verify=False)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
+    local = set(allowed) <= set(rs.LOCAL)      # 手元の資料・専用の台帳だけの調べ
 
     # ---- 計画 ----
     emit("plan", "調査計画を作成中")
@@ -122,9 +124,11 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             # LLM が読んでいる間に、名指しされた・見つかった GitHub の中身を見ておく
             seen, _repos = await asyncio.gather(rdis.discover(outline, gather.sources, c_search, asked=gather.queries),
                                                 _repositories(query, outline, gather, allowed, clock))
+            if local:      # 新しい言葉は、独立した複数のサイトに出ることで選ぶ。手元の資料だけでは、ただの部品の名前が並ぶ（実測）
+                seen.words = []
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
-            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, terms=[w.term for w in seen.words], room=room[1])
+            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, room[1])
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
@@ -162,7 +166,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     assessment = dr.DeepAssessment(gaps=gaps)
     report, metrics = await rbroad.write(
         query, plan, selected, assessment, limits, c_write, clock=clock, full_chars=flow.full_chars, max_context_chars=max_evidence_chars,
-        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words),
+        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words, local=local),
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
         section_missing=lambda done, total, items: emit("synthesize_missing", "書けなかった章: " + "、".join(m["title"] for m in items), rounds,
                                                         sections_done=done, sections_total=total, sections_missing=[m["title"] for m in items]),
@@ -265,12 +269,12 @@ def _why_empty(searches: list[dict]) -> str:
 
 # ---- 書く ----
 
-def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> list[rbroad.Group]:
+def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], local: bool = False) -> list[rbroad.Group]:
     """観点ごとの資料の番号（1 始まり）と、新しい言葉の章。観点の検索で見つけた資料はそこへ、問い全体の検索の資料は語の重なる観点へ。
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
     from app.workflows.claim_check import _terms
 
-    of_word = {q: i for i, w in enumerate(words) for q in (w.query, w.term)}
+    of_word = {w.query: i for i, w in enumerate(words)}
     terms = [_terms(f"{a.name} {a.query}") for a in outline.aspects]
     groups: list[list[int]] = [[] for _ in outline.aspects]
     about: list[list[int]] = [[] for _ in words]
@@ -286,6 +290,10 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
         own = _terms(f"{sources[n - 1].get('title', '')} {sources[n - 1].get('query', '')}")
         groups[max(range(len(groups)), key=lambda i: (len(own & terms[i]), -len(groups[i])))].append(n)
     out = [rbroad.Group(a.name, g) for a, g in zip(outline.aspects, groups)]
+    if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
+        have = [_terms(f"{s.get('title', '')} {s.get('snippet', '')}") for s in sources]
+        near = [sorted(range(len(sources)), key=lambda n: (-len(t & have[n]), n))[:LOCAL_NEAR] for t in terms]
+        out = [rbroad.Group(a.name, sorted(n + 1 for n in g), each=LOCAL_ROWS) for a, g in zip(outline.aspects, near)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]
@@ -294,7 +302,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
     if numbers:
         names = "、".join(w.term for w in words)
         out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
-                                lambda claims, line: _word_chapter(words, claims, line)))
+                                chapter=lambda claims, line: _word_chapter(words, claims, line)))
     return out
 
 

@@ -429,30 +429,11 @@ async def market(query: str, limit: int) -> list[dict]:
     return out
 
 
-async def wikipedia(query: str, limit: int) -> list[dict]:
-    """百科の項目の冒頭（公式の API・キー不要）。言葉が何かを確かめる先。日本語を含む語は日本語版、ほかは英語版。冒頭が付いて返るので、ページは取りに行かない。"""
-    from app.workflows.research_relevance import is_japanese
-
-    site = f"https://{'ja' if is_japanese(query) else 'en'}.wikipedia.org"
-    async with _client(timeout=15, headers=_headers()) as client:
-        r = await client.get(f"{site}/w/api.php", params={
-            "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrsearch": query, "gsrlimit": min(limit, 10),
-            "prop": "extracts|info", "exintro": 1, "explaintext": 1, "exlimit": "max", "inprop": "url", "maxlag": 5})
-    if r.status_code >= 400:
-        raise SearchError(f"Wikipedia エラー {r.status_code}")
-    data = r.json()
-    if data.get("error"):
-        raise SearchError(f"Wikipedia エラー {data['error'].get('code', '')}")
-    pages = sorted((data.get("query") or {}).get("pages") or [], key=lambda p: p.get("index", 0))
-    return [{"title": p["title"], "snippet": p["extract"][:3000], "url": p.get("canonicalurl") or p.get("fullurl", ""), "meta": {"date": str(p.get("touched", ""))[:10]}}
-            for p in pages if p.get("extract")]
-
-
 SOURCES = {
     "arxiv": arxiv, "crossref": crossref, "openalex": openalex,
     "semanticscholar": semanticscholar, "europepmc": europepmc, "doaj": doaj,
     "patent": patent, "market": market,
-    "openalex_recent": openalex_recent, "github": github, "hackernews": hackernews, "wikipedia": wikipedia,
+    "openalex_recent": openalex_recent, "github": github, "hackernews": hackernews,
 }
 # 串刺し検索（all）で並列に叩くキー不要の学術ソース。DBLP（ロボット確認）・Crossref（中央 5.3 秒で OpenAlex より当たりが少ない）・
 # 鍵なしの Semantic Scholar（17 回中 16 回断られた）は入れない（2026-12-25 実測。docs/design-research-renewal.md §4）

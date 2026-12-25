@@ -18,11 +18,11 @@ from app.workflows.research_relevance import is_japanese
 Search = Callable[[str, int], Awaitable[list[dict]]]
 SearchFrom = Callable[[str, str, int], Awaitable[list[dict]]]
 
-WEB_RESULTS, PAPER_RESULTS = 10, 8
+WEB_RESULTS, PAPER_RESULTS, LOCAL_RESULTS = 10, 8, 12
 WEB_ROOM = (12, 6)      # 1 周目と 2 周目の一般検索の本数の上限。SearXNG の無い機械（DuckDuckGo だけ）では research_tools.DUCK_ROOM まで減らす
 LOCAL = ("rag", "knowledge", "local_code", "patent", "market")      # 渡された専用の検索の関数が受け持つ情報源
 # 検索元 → 利用者が選ぶ情報源の名前。選ばれていない物へは問い合わせない
-NEEDS = {"web": "web", "hackernews": "web", "wikipedia": "web", "github": "github", "openalex": "academic", "openalex_recent": "academic",
+NEEDS = {"web": "web", "hackernews": "web", "github": "github", "openalex": "academic", "openalex_recent": "academic",
          "arxiv": "academic", "europepmc": "academic", **{name: name for name in LOCAL}}
 BY_KIND = {
     "tech": ("github", "hackernews", "openalex_recent"),
@@ -76,18 +76,17 @@ def first_asks(outline: Outline, allowed: list[str] | set[str], room: int = WEB_
         names = list(dict.fromkeys([*names, *ONLY_PAPERS]))
         asks += [Ask("openalex", a.query, PAPER_RESULTS, i) for i, a in enumerate(outline.aspects) if not is_japanese(a.query)][:3]
     asks += _papers(outline, names)
-    local_queries = [(-1, q) for q in outline.ja[:1] or outline.en[:1]] + [(i, a.query) for i, a in enumerate(outline.aspects[:2])]
-    asks += [Ask(name, q, 5, i) for name in LOCAL for i, q in local_queries]
+    only_local = not {NEEDS[name] for name in ("web", *ONLY_PAPERS, "github")} & set(allowed)      # 手元だけの調べでは、観点ごとに引く
+    local_queries = [(-1, q) for q in outline.ja[:1] or outline.en[:1]] + [(i, a.query) for i, a in enumerate(outline.aspects[:None if only_local else 2])]
+    asks += [Ask(name, q, LOCAL_RESULTS if only_local else 5, i) for name in LOCAL for i, q in local_queries]
     return [a for a in dict.fromkeys(asks) if NEEDS[a.source] in allowed]
 
 
-def next_asks(outline: Outline, wanted: list[tuple[str, int]], allowed: list[str] | set[str], asked: list[str], *, terms: list[str] | None = None,
-              room: int = WEB_ROOM[1]) -> list[Ask]:
-    """2 周目に頼む検索。wanted は（検索語, 観点の番号）で、大事な順。asked は 1 周目までに使った検索語。
-    terms は新しく見えてきた言葉。何のことかは、まず百科で引く（一般検索の枠を使わない）。"""
+def next_asks(outline: Outline, wanted: list[tuple[str, int]], allowed: list[str] | set[str], asked: list[str], room: int = WEB_ROOM[1]) -> list[Ask]:
+    """2 周目に頼む検索。wanted は（検索語, 観点の番号）で、大事な順。asked は 1 周目までに使った検索語。"""
     owner = {q: i for q, i in reversed(wanted)}
     queries = distinct([q for q, _ in wanted], asked)
-    out = [Ask("web", q, WEB_RESULTS, owner[q]) for q in queries[:room]] + [Ask("wikipedia", t, 2) for t in terms or [] if t not in asked]
+    out = [Ask("web", q, WEB_RESULTS, owner[q]) for q in queries[:room]]
     paper = "openalex" if "academic" in outline.kinds or "web" not in allowed else "openalex_recent" if "new" in outline.kinds else ""
     if paper:
         out += [Ask(paper, q, PAPER_RESULTS, owner[q]) for q in queries if not is_japanese(q)][:1 if "web" in allowed else 3]
@@ -121,8 +120,5 @@ def searcher(web: Search, special: SearchFrom | None = None, outline: Outline | 
         from app.workflows import external_search
 
         found = await external_search.search(source, query, limit)
-        if source == "wikipedia":      # 似た名前の別の項目が返る。引いた言葉が出てくる項目だけにする
-            names = [n.casefold() for n in re.split(r"[（()）]", query) if len(n.strip()) > 1]
-            return [x for x in found if any(n.strip() in f"{x['title']} {x['snippet']}".casefold() for n in names)]
         return [x for x in found if outline is None or source not in GATED or on_topic(outline, x)]
     return search
