@@ -155,6 +155,8 @@ test("巡回: 断っているサイトは既定で始められず、確認して
   const dialog = page.getByRole("alertdialog", { name: /断られていても取る設定にしますか/ });
   await expect(dialog).toContainText("その意思に反して取ります");
   for (const line of ["利用規約は自分で確かめてください", "アシスタントや調査", "10 秒以上", "回避しません"]) await expect(page.getByTestId("crawl-allow-terms")).toContainText(line);
+  const [box, button] = [await dialog.boundingBox(), await dialog.getByRole("button", { name: "設定を変える" }).boundingBox()];
+  expect(box!.y + box!.height - (button!.y + button!.height)).toBeGreaterThanOrEqual(16);        // ボタンが窓の下の縁に付かない（共通の確認の窓）
   await page.screenshot({ path: "test-results/web-crawl-allow-confirm-390.png" });
   await dialog.getByRole("button", { name: "キャンセル" }).click();
   expect(state.puts).toEqual([]);

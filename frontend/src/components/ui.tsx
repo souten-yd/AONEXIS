@@ -321,7 +321,7 @@ export function ConfirmDialog({
       <div
         role="alertdialog"
         aria-label={title}
-        className="safe-bottom mx-4 max-h-[calc(100dvh-2rem)] w-[min(420px,90vw)] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-zinc-900"
+        className="mx-4 max-h-[calc(100dvh-2rem)] w-[min(420px,90vw)] overflow-y-auto rounded-2xl bg-white p-5 pb-[max(1.25rem,var(--cd-safe-area-bottom))] shadow-xl dark:bg-zinc-900"
       >
         <h2 className="text-base font-semibold leading-6">{title}</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{message}</p>

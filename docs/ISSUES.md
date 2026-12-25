@@ -18,7 +18,7 @@
   - アシスタント: `assistant-plan` 2・`assistant-mobile` 1・`assistant-data-diagrams` 1
   - その他: `addon-update` 1・`home-smooth-motion` 1
   - ほかに、全体を並行して流したときだけ落ち、単独では合格したもの: `assistant-claude-layout`（211 行目）・`knowledge-ingest-quality`・`knowledge-library` 2・`project-lab`（34 行目）。`test-ledger` 2 は見本のデータが spec を指定したときだけ入る作りのため、全体では必ず落ちる。main だけで 1 回落ちたもの: `project-lab-workspaces`（166 行目）
-- 2026-12-26 に直したもの: `knowledge-block-tools` 1（知らせが同時に 2 つ出る前提だった。画面は 1 つずつ出す作り）・`knowledge-library` の「本物の API」1（先に流れた試験の資料しだいで落ちた。公報だけを見る）・`commander`（590 行目）1（改名の後も「ControlDeck は…」の文を待っていた）。
+- 2026-12-26 に直したもの: `knowledge-block-tools` 1（知らせが同時に 2 つ出る前提だった。画面は 1 つずつ出す作り）・`knowledge-library` の「本物の API」1（先に流れた試験の資料しだいで落ちた。公報だけを見る）・`commander`（590 行目）1（改名の後も「ControlDeck は…」の文を待っていた）・`project-lab`（34 行目）（先に流れた試験の残した空の企画があると、飛ばす条件に当たらなかった）・`assistant-dev-workspace-result`（77 行目）と `settings-inference-nodes`（89 行目）（押した直後に、要求が届くのを待たず記録を見ていた。10 回に 1〜5 回落ちる揺れ）。
 - 対処（次の手）　件数の多い Models の 17 件から、画面と模擬のどちらが古いかを見る。画面の全試験を main でも定期に流し、結果を試験の台帳へ残す（いまは main の結果が無く、関門が新旧を判定できない）。
 - 担当　Claude（試験の棚卸し）。
 

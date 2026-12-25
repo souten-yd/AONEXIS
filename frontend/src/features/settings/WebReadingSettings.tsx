@@ -23,9 +23,9 @@ export function WebReadingSettings() {
         入にしても、ログインが要るページ・403 などで断られたページ・ロボット確認の画面は読みません。サイトの利用規約を守るのは、使う人の責任です。
       </p>
       <p className={`mt-2 ${settingsHintClass}`}>
-        サイトの巡回は、この設定では変わりません。巡回と、サイトごとの「断られていても取る」「いつも取らない」は{" "}
+        サイトの巡回は、この設定では変わりません。サイトごとの設定（こちらが優先）は{" "}
         <Link className="font-medium text-accent-700 underline underline-offset-2 dark:text-accent-300" to="/knowledge?tab=add">Knowledge の「Web から集める」</Link>
-        {" "}で決めます（サイトごとの設定が優先します）。
+        {" "}で変えられます。
       </p>
       {!canChange && <p className={`mt-2 ${settingsHintClass}`}>変えられるのは、管理者（設定を管理できる人）だけです。{hidden && "いまの入・切は、この権限では見られません。"}</p>}
       {settings.isError && !hidden && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">いまの設定を読めませんでした。</p>}
