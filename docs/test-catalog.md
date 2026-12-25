@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 542 ファイル、6456 テスト（目的の未記入 7 ファイル）
-- E2E: 237 spec、624 テスト
+- E2E: 238 spec、632 テスト
 
 ## backend（backend/tests）
 
@@ -9878,6 +9878,7 @@
 - 本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）
 - 取り込み中の表示: 今の段とページの進み具合が出る（${width}px）
 - 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
+- 本文を読む: 探す・見出し・字の大きさ・続きから（${width}px）
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
 - 本の名前を変更して同じ参照で開ける（${width}px）
@@ -9900,9 +9901,9 @@
 
 ### frontend/e2e/knowledge-counts.spec.ts
 
-目的: Knowledge の入口の件数: Noesis にだけある資料（講座など）の件数は後から出る。読み込み中は「…」、読めないときは「—」。手元の件数と画面は待たない。 目的: 件数の API の応答が Noesis を待たない約束（remote=loading|unavailable）のとき、画面が先に出て、手元の件数は即出ること。 loading の間は数秒おきに取り直し、読み終われば件数に置き換わること。320px と 1280px で横にはみ出さないこと。 評価: GET /knowledge/documents の応答を差し替える。本物の API の速さは backend の test_material_kinds.py（Noesis が遅くても待たない）が見る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-18 利用者「knowledge を開いたあと、各項目の件数が出るが、めちゃ重い」。 */
+目的: Knowledge の入口の件数: Noesis にだけある資料（講座など）の件数は後から出る。手元の件数と画面は待たない。 2026-12-26 の刷新（docs/design-knowledge-ux.md §7）: 0 件の種類は札を並べない。読み込み中は種類ごとの「…」の札ではなく 1 行の知らせ、 読めないときは何も並べない（エキスパートだけ 1 行で知らせる）。 目的: 件数の API の応答が Noesis を待たない約束（remote=loading|unavailable）のとき、画面が先に出て、手元の件数は即出ること。 loading の間は数秒おきに取り直し、読み終われば件数に置き換わること。320px と 1280px で横にはみ出さないこと。 評価: GET /knowledge/documents の応答を差し替える。本物の API の速さは backend の test_material_kinds.py（Noesis が遅くても待たない）が見る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-18 利用者「knowledge を開いたあと、各項目の件数が出るが、めちゃ重い」。 */
 
-- Knowledge の件数: Noesis の件数は後から出る・読めなければ「—」（${width}px）
+- Knowledge の件数: Noesis の件数は後から出る・読めなければ空の札を並べない（${width}px）
 
 ### frontend/e2e/knowledge-delete.spec.ts
 
@@ -9933,6 +9934,12 @@
 目的: 取り込み品質の段（速い・標準・高品質・最高）の選択: PDF の追加（取り込み）・作り直し・設定の既定。 目的（利用者 2026-12-04「取り込み品質を選択できるようにして」）: - PDF のファイルを選んだときだけ、取り込みの画面に品質の段が説明と時間の目安つきで出ること（テキスト・URL では出さない）。 - 作り直しの画面にも出て、選ぶと選んだ段で読み直す計画（件数）を取り直すこと。 - コレクションの設定に既定を保存でき、取り込みの選択に反映されること。 - 1280 と 320 で横に崩れないこと（撮影: test-results/ingest-quality-*.png）。 根拠: 調査 ~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md §7。 */
 
 - Knowledge: 取り込み品質の段を選べる（${width}px）
+
+### frontend/e2e/knowledge-intake.spec.ts
+
+目的: Knowledge › 入れる の口は 1 つ（2026-12-26 の刷新）: 貼った物の種類の見当を付けて、合う入れ方を勧める。決めるのは利用者。 目的: 前は「どれで入れるか」（ファイル・本・規格・特許・コレクションの中の取り込み）を先に選ばせていた。口を 1 つにして、 URL・規格の番号・公報の番号・文章を貼ると、その場で合う入れ方（このページを入れる／このサイトから集める／規格として登録／公報として取得／文章として入れる）を出す。 評価: 貼る物ごとに intake-guess の data-kind と勧めるボタンが変わる。規格・公報は番号が入った専用のシートが開く（判定つきの入口はそのまま）。 文章は置き場所を選んで POST ingest-jobs に text が載る。URL の「このサイトから集める」は下の「Web から集める」へ URL を渡す。 何も貼っていないときは勧めを出さない（空の箱を並べない）。320px・1280px で横にはみ出さない。 根拠: 利用者の指摘（入れる口が多く、どれを使うか迷う）・docs/design-knowledge-ux.md §7。API は差し替える（外へ出ない・実物を作らない）。 対象: feature:knowledge, file:frontend/src/features/knowledge/add/AddHome.tsx, api:POST /api/v1/knowledge/collections/{name}/ingest-jobs */
+
+- 入れる: 口は 1 つ。貼った物に合う入れ方を勧める（${width}px）
 
 ### frontend/e2e/knowledge-library.spec.ts
 
@@ -10389,10 +10396,11 @@
 
 ### frontend/e2e/patents-ux.spec.ts
 
-目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: 右の欄が出ない幅でも、いちばん近い期限が 1 行で見え、押すと「期限」が開くこと。区画のタブは 8 個とも ラベルが切れないこと（390px で「概…ヒア…請…」と読めなかった）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
+目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: どの幅でも、上の「いま」のカードに段階・次にやること・いちばん近い期限が見え、押すと「期限」が開くこと。区画のタブは 6 個とも ラベルが切れず、横へ送らずに全部見えること（390px で「概…ヒア…請…」と読めず、8 個のうち後ろが隠れていた。2026-12-26 に 文献・ウォッチ・分析を「先行文献」へまとめ、右の欄をやめた）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
 
 - Patent 一覧: 期限の線と、期限が近い順のカード（${width}px）
 - 案件: 期限の帯・切れないタブ・期限の時系列・対応表（${width}px）
+- 案件: 先行文献は 1 つの流れ（登録・候補・探す・見張る）（${width}px）
 - 資料 → 知識 → アイデア: 引用元へ行って戻り、根拠を選んで案件にする（${width}px）
 - 動きを減らす設定でも、期限の明滅は残り、線の流れは止まる（320px）
 
@@ -10866,9 +10874,14 @@
 
 ### frontend/e2e/web-crawl.spec.ts
 
-目的: Web 収集 W3（サイトの巡回）: Knowledge › 資料 の「サイトを巡回して集める」。 目的: - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。 - 巡回を始めると POST /web-collector/crawls が呼ばれ、動いている巡回には「止める」、止まった（サイトに止められた）巡回には理由と「再開」が出る。 - エキスパートを入れると上限（ページ数・深さ・間隔）の入力と、使った要求数・容量・時間が出る。 - 320px・1280px で横に崩れない。ライト・ダークで撮る。 根拠: docs/PLAN-web-collector.md W3、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く）。 通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 */
+目的: Web から集める（サイトの巡回）: Knowledge › 入れる ›「Web から集める」。2026-12-26 の刷新で、折りたたみの奥から「入れる」の画面へ出した。 根拠: docs/PLAN-knowledge-patent-refresh.md §4（API の約束）、docs/design-knowledge-ux.md §7、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く・ 破壊的な操作だけ確認）。通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 対象: feature:web-collector, api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか */
 
-- 巡回: 始める・止める・再開、既定とエキスパート（${width}px ${scheme}）
+- 巡回: 始める・止める・続きから、既定とエキスパート（${width}px ${scheme}）
+- 巡回: 断っているサイトは既定で始められず、確認してから設定を変える
+- 巡回: 設定を管理できない人には、変えられないと示す
+- 巡回: 始めるときに断られたら、その場で設定を変える道を出す
+- 巡回: 行の違い・取れなかった理由・くり返し・Knowledge に入れる
+- 入れる: URL を 1 つ入れるときも、断っているサイトは同じ道へ案内する
 
 ### frontend/e2e/web-push.spec.ts
 
@@ -10987,8 +11000,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 779・試験 7080・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 433）
-- 対象が消えた試験（統廃合の候補）: 141 件
+- 試験ファイル 780・試験 7088・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 144 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11123,6 +11136,7 @@
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -11131,6 +11145,8 @@
   - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -11150,7 +11166,7 @@
 | `files` | 2 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 26 | 72 |
+| `knowledge` | 27 | 72 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -11158,7 +11174,7 @@
 | `news` | 2 | 35 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
-| `patents` | 0 | 10 |
+| `patents` | 1 | 9 |
 | `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 21 |
 | `remote` | 2 | 3 |
