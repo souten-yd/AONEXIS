@@ -49,6 +49,10 @@
 - `GET /crawls/{id}/skipped` → `[{url, status, http_status}]`（取れなかった・対象外の理由）
 - `POST /crawls/{id}/import` `{collection, urls?: string[]}` → `{job_id}`（urls を省くと、まだ入れていない物の全部）
 
+- `/check` の `robots: "unknown"`（robots.txt が 401・403・429・5xx・不通で確かめられない）は `allowed: false` で返す。拒否と同じ扱いで、サイトごとに変えられる。
+- URL を 1 つ入れる口（`POST /knowledge/collections/{c}/ingest-jobs`・Patent の取り込み）も同じ判定で 409 を返す。
+- くり返しの巡回では、枠の 1/5 を 2 回目から新しいページに空ける（前に集めた物の確かめ直しだけで枠が終わらないように）。
+
 ### Patent（`/api/v1/patents`）
 
 - `POST /search` は公報と論文だけを返す。各行に `kind: "patent"|"paper"`。
@@ -56,7 +60,7 @@
 
 ### Knowledge
 
-- `GET /knowledge/documents/{ref}/figures?page=&per_page=`・`graphs` は 1 度に返す量に上限を付ける（読み取りの班が決めて、ここに書く）。
+- `GET /knowledge/documents/{ref}/figures`・`graphs` には、1 度に返す量の上限（`offset`・`limit`）が前からあった。足していない。
 
 ## 5. 完了の条件
 
@@ -64,3 +68,18 @@
 - bot を断っているサイトは既定で 1 ページも取らない・設定で変えると取れる・技術的な遮断は設定にかかわらず止まる、を試験で示す。
 - 画面: 320・390・1280px、明暗、キーボードで使える。今ある機能がどこかから必ず辿れる（減らすのは場所であって機能ではない）。
 - 試験（backend・E2E）・route-verify・build・os-scope、文書（この計画・`design-knowledge-ux.md`・HANDOFF 2 つ・implementation-status）。
+
+## 6. 結果（2026-12-26。写しのデータ・サーバー経由。本番の値は公開の後に測る）
+
+| 所 | 前 | 後 |
+|---|---|---|
+| `GET /knowledge/reader/refresh` | 8〜9 秒 | 0.47〜0.51 秒 |
+| `GET /knowledge/tables/refine` | 4.9 秒 | 0.45〜0.51 秒 |
+| `GET /knowledge/rebuild` | 2.8〜9 秒 | 0.21〜0.23 秒（単体。埋め込みのモデルを替えた直後は全件が対象になり 1.3〜5.6 秒） |
+| `GET /knowledge/access-rules` | 0.8〜1 秒 | 0.57 秒（計画の 0.5 秒に届いていない。画面を開いた時の 1 回だけなので見送り） |
+| AI の文脈の検索（53 問） | R@5 0.732・MRR 0.595・p50 658ms・p95 884ms | R@5 0.849・MRR 0.697・p50 756ms・p95 1,219ms（見つからなくなった問い 0） |
+| 150 ページの PDF の取り込み | 19 秒 | 16 秒 |
+| 巡回（docs.python.org・4 ページ） | Knowledge へ入れる道が無い | 4 件が入り、検索できた。2 回目は 304 で「同じ」 |
+| 断っているサイト（reddit.com） | 始まって 0 ページ | 始めない（409 `robots_denied`） |
+
+残した点: ニュースの本文を Knowledge と Noesis の両方で持っている（1.65GB。消すかは利用者の判断）・`reader/blocks.py` の `pdftotext` の直呼び・検索の `total` が旧版の規格を除く前の数。
