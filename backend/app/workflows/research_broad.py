@@ -99,11 +99,11 @@ class Clock:
 
 
 class Group(NamedTuple):
-    """1 回で書く範囲。lead があれば、観点の一覧でなく独立した章にして、書けた文を渡して作る前置きを付ける。"""
+    """1 回で書く範囲。chapter があれば、観点の一覧でなく独立した章にする（残った主張と、1 行にする関数を渡して、章の中身を作らせる）。"""
     title: str
     numbers: list[int]                                # 渡す資料の番号（1 始まり）
     about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
-    lead: Callable[[list[str]], str] | None = None
+    chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
 
 
 def _clean(query: Any) -> str:
@@ -333,10 +333,10 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     def lines(part: str | list[dict], line: Callable[[dict], str]) -> str:
         return part if isinstance(part, str) else "\n".join(line(c) for c in part if id(c) in shown)
 
-    body = "\n\n".join(f"### {g.title}\n\n{lines(part, checker.line) or NOTHING_LEFT}" for g, part in zip(groups, parts) if not g.lead)
+    body = "\n\n".join(f"### {g.title}\n\n{lines(part, checker.line) or NOTHING_LEFT}" for g, part in zip(groups, parts) if not g.chapter)
     marked = "\n\n".join(f"### {g.title}\n\n" + lines(part, lambda c: f"- {c['text']}{_point_marks(c)}") for g, part in zip(groups, parts))
-    chapters = [f"## {g.title}\n\n{g.lead([c['text'] for c in part if id(c) in shown])}\n\n{lines(part, checker.line)}".rstrip()
-                for g, part in zip(groups, parts) if g.lead and not isinstance(part, str)]
+    chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
+                for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
     listed = {n for c in kept for n in c["cited"]} | {int(n) for part in parts if isinstance(part, str) for n in re.findall(r"\[(\d+)\]", part)}
 
     async def close(title: str, instruction: str, max_tokens: int, usable: Callable[[str], bool], unusable: str) -> str:

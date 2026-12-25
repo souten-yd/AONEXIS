@@ -293,20 +293,27 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
     numbers = list(dict.fromkeys(n for g in about for n in g))
     if numbers:
         names = "、".join(w.term for w in words)
-        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く", 
-                                lambda texts: _word_lead(words, texts)))
+        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
+                                lambda claims, line: _word_chapter(words, claims, line)))
     return out
 
 
-def _word_lead(words: list[rdis.Word], texts: list[str]) -> str:
-    """新しい言葉の章の前置き。根拠の文で説明できた言葉と、見かけただけの言葉を分ける。"""
-    body = " ".join(texts).casefold()
-    told = [w for w in words if w.term.casefold() in body]
-    rest = [w.term for w in words if w not in told]
-    rows = ["> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です" + (f": {'、'.join(f'**{w.term}**' for w in told)}" if told else "。")]
-    if rest:
-        rows.append(f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}")
-    return "\n".join(rows)
+def _word_chapter(words: list[rdis.Word], claims: list[dict], line: Callable[[dict], str]) -> str:
+    """新しい言葉の章。言葉ごとに、その言葉が出てくる文だけを並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
+    told: dict[str, list[str]] = {w.term: [] for w in words}
+    for claim in claims:
+        if (word := next((w for w in words if _names(w).search(claim["text"])), None)) is not None:
+            told[word.term].append(line(claim))
+    rest = [term for term, rows in told.items() if not rows]
+    return "\n\n".join([
+        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", *(f"### {term}\n\n" + "\n".join(rows) for term, rows in told.items() if rows),
+        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])])
+
+
+def _names(word: rdis.Word) -> re.Pattern[str]:
+    """文の中でその言葉を見つける型。「Expert Choice (EC)」は、括弧の外の名前でも中の略でもよい。"""
+    names = [n.strip() for n in re.split(r"[（()）]", word.term) if len(n.strip()) > 1] or [word.term]
+    return re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])" for n in names), re.I)
 
 
 async def _verified(checker: Any, report: str, metrics: dict, ledger: Any) -> tuple[str, list[dict], dict]:
