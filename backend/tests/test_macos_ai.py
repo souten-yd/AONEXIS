@@ -211,18 +211,16 @@ def test_advertisements_are_not_results_and_do_not_use_up_the_limit(web):
 
 
 def test_engines_chosen_by_the_app_do_not_stop_the_switch(web):
-    """目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
+    """目的: SearXNG の無い Mac でも、AONEXIS がエンジンを選んで探すときに Web を探せること。
     根拠: 一般の Web に絞るために AONEXIS が付けるエンジンの名前を、利用者の指定と取り違えて必ず失敗していた。
-    対象: research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。"""
-    from app.workflows import chat_router, nodes, research_compare
+    対象: chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。"""
+    from app.workflows import chat_router, nodes
 
-    async def web_search(query, limit, categories="", engines=""):
-        return await chat_router._web_results(chat_router.SearchBody(query=query), query, limit, categories, engines)      # noqa: SLF001
-
-    found = asyncio.run(research_compare.general_only(web_search)("q", 3))
-    assert [item["source"] for item in found] == ["DuckDuckGo"] and web.engines == [research_compare.GENERAL_ENGINES]
+    chosen = "bing,yahoo"
+    found = asyncio.run(chat_router._web_results(chat_router.SearchBody(query="q"), "q", 3, engines=chosen))      # noqa: SLF001
+    assert [item["source"] for item in found] == ["DuckDuckGo"] and web.engines == [chosen]
     with pytest.raises(nodes.NodeError):
-        asyncio.run(nodes.node_web_search({"query": "q", "engine": "searxng", "engines": research_compare.GENERAL_ENGINES}, {}))
+        asyncio.run(nodes.node_web_search({"query": "q", "engine": "searxng", "engines": chosen}, {}))
     assert len(web.asked) == 1
 
 

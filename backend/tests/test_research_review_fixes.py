@@ -1,13 +1,13 @@
 """Deep Research の修正（書けなかった章・思考の切り方・固定の計画）への評価の指摘の試験。
 
 目的: 直したことで新しく起きる失敗を防ぐ。(1) 知らない引数を断る相手で全章が失敗しない (2) 思考や飾りだけの返事を「書けた観点」にしない
-  (3) 固定の計画の理由が、計画の確認の往復でも残る (4) つながりの「確かめられない」を読み違えない (5) 書けなかった観点のある報告を、外の道具に合格と渡さない。
+  (3) 固定の計画の理由が、計画の確認の往復でも残る (4) 書けなかった観点のある報告を、外の道具に合格と渡さない。
 評価: LLM・検索・送信は偽物。送る中身・報告・記録を見る。
 根拠: 2026-12-23 別のチームによる評価（aa1c6e27 に対する 8 件）。
-2026-12-25: 追加検索の結果の分け合い・再照合の時間・全体の書き直し・章の続きの試験は、その段をやめたので消した
+2026-12-25: 追加検索の結果の分け合い・再照合の時間・全体の書き直し・章の続き・つながりの説明の読み取りの試験は、その段をやめたので消した
   （時間切れの数値を消さないことは test_research_quality で確かめる）。
 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py
-  file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py
+  file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py
 """
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from app.models_mgmt import runtime_provider as rp
 from app.models_mgmt import thinking
 from app.workflows import chat_router as cr
 from app.workflows import deep_research as dr
-from app.workflows import research_concepts as rcon
 from tests.research_fakes import ASPECTS, FakeLlm, research
 
 GATEWAY = "http://127.0.0.1:8765/api/v1/llm/v1"
@@ -142,20 +141,7 @@ def test_plan_confirmation_carries_the_reason_from_show_to_resume(monkeypatch):
     assert "断られた" not in buf["content"] and buf["meta"]["deep_plan"]["plan_fallback"] == ""            # 利用者の指示で直した計画は固定ではない
 
 
-# ---- 4. つながりの説明 ----
-
-@pytest.mark.parametrize("text,denied", [
-    ("上の層との関係は書かれていない。", True), ("この資料では、両者のつながりは述べられていない。", True), ("効率との関係は本文に示されていない。", True),
-    ("効率については触れられていない。", True), ("両者の関係は不明である。", True), ("資料には具体的な記述がなく、関係を本文から確認できない。", True),
-    ("本文からは確かめられないが、一般には効率を決める。", True), ("The relation is not stated in the source.", True), ("The text does not mention the link to efficiency.", True),
-    ("The passage cannot confirm this connection.", True), ("Not described in the document.", True),
-    ("肉眼で確認できない欠陥を検出できる。", False), ("鍵がなければ読み取れない性質を使う。", False), ("外気温が低いほど効率が下がる。", False),
-    ("熱が逃げないため効率が上がる。", False), ("The compressor does not stop, so the efficiency rises.", False), ("Defects that cannot be seen by eye are found.", False)])
-def test_denied_relations_are_recognised(text, denied):
-    assert rcon._denies_confirmation(text) is denied
-
-
-# ---- 5. 外の道具へ渡す報告・送る形 ----
+# ---- 4. 外の道具へ渡す報告・送る形 ----
 
 
 def test_opencode_report_with_a_missing_chapter_does_not_pass():

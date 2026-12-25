@@ -2,12 +2,12 @@
 
 目的: (A1) 一覧の全体を囲みで返す・太字の 1 行だけの返事を「本文なし」として捨てない (A2) 本文や JSON に出てくる </think> で、その前を消さない
   (A3) 新しい資料が出なくなったら止め、断られた検索を「出尽くした」と読まない (B1) LAN のランタイムには思考を切る引数を送る
-  (B2) 物の性質の説明を「確かめられない」と読まない (B3) 断られた相手へ同じ物を送り直さない (B4) 比の検査の誤検知を減らす。
+  (B3) 断られた相手へ同じ物を送り直さない (B4) 比の検査の誤検知を減らす。
 評価: LLM・検索・送信は偽物。報告・記録・送る中身を見る。
 根拠: 2026-12-23 別のチームによる 2 回目の評価（21ac1123 に対する指摘）。
-2026-12-25: 充足の数え上げ・根拠の抜き出しと差し替え・章の続き・再照合の試験は、その段をやめたので消した。
+2026-12-25: 充足の数え上げ・根拠の抜き出しと差し替え・章の続き・再照合の試験と、つながりの説明の読み取り（B2）の試験は、その段をやめたので消した。
 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py
-  file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py
+  file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py
 """
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ import pytest
 from app.models_mgmt import runtime_provider as rp
 from app.models_mgmt import thinking
 from app.workflows import deep_research as dr
-from app.workflows import research_concepts as rcon
 from app.workflows import research_numbers as rn
 from tests.research_fakes import ASPECTS, FakeLlm, FakeWeb, checked, research
 from tests.test_research_review_fixes import LOCAL, OUTSIDE, send
@@ -149,15 +148,6 @@ def test_a_streaming_lan_runtime_that_refuses_is_asked_again(monkeypatch):
         return [c.content async for c in provider._stream_lines(request, provider._payload(request, stream=True), asyncio.Event())]
 
     assert run(go()) == ["本文"] and seen == [True, False]
-
-
-# ---- B2. つながりの説明 ----
-
-@pytest.mark.parametrize("text,denied", [
-    ("上の層では肉眼で確認できない欠陥を検出できる", False), ("上の層は、外から読み取ることができない鍵を使う", False), ("上の層で特定できない故障を、この層の信号で見つける。", False),
-    ("上の層との関係は書かれていない。", True), ("上の層とのつながりは本文から確認できない。", True)])
-def test_properties_of_the_upper_layer_are_not_denials(text, denied):
-    assert rcon._denies_confirmation(text) is denied
 
 
 # ---- B3. 断られた相手 ----

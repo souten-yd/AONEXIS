@@ -47,7 +47,7 @@ def answer(reply, user: str) -> str:
 
 
 class FakeLlm:
-    """段の名前: plan・discover・revise・list・arrange・conclusion・next・verify と、JSON の名前そのまま（compare_…・research_concepts_…）。
+    """段の名前: plan・discover・revise・list・arrange・conclusion・next・verify と、JSON の名前そのまま（compare_scope など）。
     replies: 段 → 返事の文字列・例外・関数(依頼の文) → 返事。chapter: 観点 → 返事か例外（一覧の章だけ）。slow: 段 → 秒。verdict: 主張の文 → 判定。
     words: 見つける段が選ぶ言葉 {"term", "what", "why", "query"}（資料の本文に出てこない言葉は、候補に無いので選ばれない）。"""
 

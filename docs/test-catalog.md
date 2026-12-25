@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 542 ファイル、6419 テスト（目的の未記入 7 ファイル）
+- backend: 542 ファイル、6377 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、626 テスト
 
 ## backend（backend/tests）
@@ -4329,7 +4329,7 @@
 - `test_a_refusal_stops_further_requests_for_a_while` — 目的: 断られた相手へ、続けて頼み続けないこと。根拠: 2026-12-25 の実測で、断られた後の検索 6 本も全部断られた。相手にも迷惑になる。
 - `test_a_burst_is_sent_at_once_and_the_rest_is_spaced` — 目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
 - `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
-- `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
+- `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、AONEXIS がエンジンを選んで探すときに Web を探せること。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
 - `test_translation_queue_can_use_the_splash_of_this_mac` — 目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
 - `test_local_only_work_can_use_the_splash_of_this_mac` — 目的: 外へ出さない処理が Splash で動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
@@ -6811,69 +6811,41 @@
 
 ### backend/tests/test_research_compare.py
 
-目的: Deep Research「比べる（表）」の段（research_compare）の試験。 目的: 対象を洗い出し（根拠の無い候補を落とす）・項目をそろえ・値を抜き書きの照合で確かめ（本文に無い抜き書きは「不明」・作り話を表に入れない）、 結果を {entities, attributes, cells} の形で outcome に入れること。秘密の会話・守る資料・外部調査の禁止では動かないこと。 利用者の明示（style）が最優先で、自動の判定は勧めるだけ（既定では表の段を動かさない）こと。 根拠: 2026-12-18 利用者「エアコンの比較を調べたら、各社の最新モデルと価格・性能などを比較評価できるイメージ」。今の調査は文章にまとめるだけで、 LLM が値を書くと作り話が表に入る危険があるため、抜き書きの機械照合を関門にした。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_compare.py, route:ext-research-search
+目的: 結果の形「表」（research_compare）の試験。LLM・検索・取得は偽物（外へ出ない）。 目的: 1. 範囲: 問いに名前のある対象と項目は、LLM が落としても必ず表に入る。名指しの無い問いでは、2 つ以上のサイトに出てくる対象だけを並べる。 2. 値: 指した文に無い値・別の対象の値・単位の違う値・別の使い道の値は表に入らない。製品の値がある所に、実験の値を混ぜない。照合を通らない値は使わない。 3. 埋まらない所は作らず「資料に見当たらず」と書く。値が 2 つ以上あれば、条件を添えて並べる。勧めは、条件のそろった値から言えるときだけ書く。 4. 検索: 表のために自分では検索しない。足りない所は、2 回目の集めの検索語に、枠の半分まで混ぜる。外へ出られない調べでは足さない。 根拠: 2026-12-25 の実測。前の作りは表だけで 120 秒・検索 20 本を使い、実験のセルの 200 回と 80 回を家庭用の電源の寿命として並べ、逆の勧めを書いた。docs/design-research-shape.md §3.2。 対象: file:backend/app/workflows/research_compare.py, file:backend/app/workflows/research_shape.py, file:backend/app/workflows/research_flow.py, route:ext-research-search 評価: 上の 1 つでも破れると落ちる。
 
-- `test_entities_drop_candidates_without_real_evidence`
-- `test_table_shape_and_must_have_attributes`
-- `test_fabricated_quote_becomes_unknown`
-- `test_value_not_in_quote_and_missing_slots_are_unknown`
-- `test_quote_check_normalizes_width_and_spaces`
-- `test_source_weight_orders_official_price_review`
-- `test_markdown_table_uses_citation_numbers`
-- `test_protected_scope_does_not_run`
-- `test_number_of_entities_stays_in_range`
-- `test_deep_research_default_does_not_run_table_but_suggests`
-- `test_deep_research_explicit_compare_puts_table_in_outcome_and_report`
-- `test_deep_research_protected_does_not_make_a_table` — 自動で表の段を動かす設定（dr_compare_auto）はやめた。形が自動なら、いつも勧めるだけ（上の試験）。
-- `test_every_json_call_passes_a_strict_json_schema_response_format` — 本番の complete は response_format が付いたときだけ思考を切る。付けないと思考で max_tokens を使い切り JSON が読めない（2026-12-18 本番の試し）。
-- `test_unreadable_json_records_reason_and_uses_short_fallback_queries`
-- `test_empty_reply_is_retried_with_other_temperature_and_last_without_schema`
-- `test_call_json_times_out_hung_llm_and_moves_on` — 目的: 応答しない LLM（中継が止まった）を 1 回ごとに時間で打ち切り、再試行の後 None を返して調査を先へ進める。
-- `test_hung_llm_in_table_stage_leaves_unknown_not_a_stall` — 目的: 表の段の全 LLM 呼び出しが応答しなくても run_compare が返り、表は空（対象なし）で理由が残る。調査全体は止まらない。
-- `test_complete_without_temperature_is_still_retried`
-- `test_entities_survive_empty_first_reply`
-- `test_merge_is_split_into_chunks_and_one_empty_chunk_does_not_zero_everything`
-- `test_value_must_be_contiguous_in_quote_and_quote_is_focused`
-- `test_unit_is_not_duplicated_in_markdown`
-- `test_entity_name_needs_maker_and_series_together_in_one_result`
-- `test_same_parent_rows_are_merged_only_in_parent_unit`
-- `test_official_page_is_ranked_before_media_and_media_host_is_not_official`
-- `test_extraction_is_per_page_and_official_value_wins_and_empty_replies_are_counted`
-- `test_fetch_failures_are_recorded_with_host`
-- `test_json_budget_is_large_enough_for_reasoning_models` — 根拠: 2026-12-18 本番の実測。DeepSeek(OpenRouter) は disable_thinking が効かず思考に 2,500〜4,000 トークンを使い、max_tokens 4000 では finish=length で空になった。
-- `test_unit_is_appended_only_to_numeric_values`
-- `test_unknowns_trigger_a_second_fetch_round_only_for_missing_attributes_and_irrelevant_pages_are_skipped`
-- `test_pair_check_is_applied_only_when_unit_is_a_pair`
-- `test_discovery_stops_when_new_searches_add_no_new_entities_and_records_saturation`
-- `test_discovery_stops_at_upper_limit_n`
-- `test_scope_keeps_constraint_and_the_unit_is_passed_to_the_naming_call`
-- `test_sparse_rows_are_dropped_from_the_table_and_recorded`
-- `test_official_host_rule_is_by_host_shape_not_by_field`
-- `test_general_only_passes_categories_only_to_searches_that_accept_it`
-- `test_owner_domain_is_searched_first_with_site_and_official_page_wins_over_media`
-- `test_unverified_owner_domain_is_dropped_when_site_search_returns_nothing`
-- `test_law_and_paper_use_the_same_rule_and_papers_use_academic_search`
-- `test_run_compare_reports_official_cells_and_domains`
-- `test_name_check_is_waived_only_for_official_pages_of_law_but_not_for_product_models` — 法令の原典は「Japan」と書き「日本」と書かない。持ち主のドメインの資料は名前の照合を免除する。製品の型番違いは免除しない。
-- `test_long_page_window_is_chosen_by_attribute_terms_and_short_page_is_kept`
-- `test_official_pages_do_not_use_up_all_fetch_slots` — 長い法令の冒頭だけで枠を使い切って、ほかの資料を取り逃がした（2026-12-18 生成 AI 規制の比較で不明 100%）。
-- `test_site_query_carries_the_topic_when_the_name_alone_does_not_fix_it` — 名前が「日本」だけだと、公式サイトの検索が民法などへ流れた（2026-12-18 実測）。問いの絞りの語を足す。
-- `test_a_page_that_never_answers_is_skipped_after_the_fetch_timeout`
+- `test_the_names_and_items_written_in_the_question_are_read_by_rule` — 目的: 問いの名指しを、LLM の気まぐれに任せない。根拠: 名指しの対象が表から消えた（2026-12-19 の実走）。対象: named_things・asked_items。評価: 書き方ごとに、名前と項目がそのまま読める。
+- `test_named_things_and_items_stay_even_when_the_llm_drops_them_or_fails` — 目的: 名指しの物は必ず枠に入れる。根拠: 同上。対象: scope。評価: LLM が別の物だけを返しても、返事が壊れていても、問いの対象 2 つと項目 3 つがそろう。
+- `test_a_named_thing_takes_the_ways_of_writing_of_the_nearest_answer` — 目的: 問いの名前と LLM の名前が少し違っても、別名を失わない。根拠: 「全固体電池のポータブル電源」と答えたため別名が落ち、その行が全部「見当たらず」になった（2026-12-25 の実測）。
+- `test_without_names_only_things_seen_on_two_sites_are_compared` — 目的: 名指しの無い問いで、1 つのサイトの宣伝や LLM の知識を行にしない。根拠: 依頼「複数の資料が挙げる物から選ぶ」。対象: scope。評価: 2 サイトに出る物だけが残る。
+- `test_table_keeps_values_with_their_condition_and_source` — 目的: 値を、何の値かと出典つきで並べる。根拠: 依頼の表の形 (3)(4)。対象: fill・render_markdown。評価: 値は指した文にそのままあり、抜き書きも本文にある。空のマスは理由を書く。
+- `test_values_of_an_experiment_are_not_mixed_with_products` — 目的: 実験の値を製品の値の隣に置かない。根拠: 実験のセルの 80 回が製品の寿命として載り、逆の勧めになった。対象: fill。
+- `test_a_value_that_cannot_be_pinned_to_its_sentence_is_dropped` — 目的: 指した文で確かめられない値を表に入れない。根拠: 依頼「値がその文に実際に書いてあることをコードで確かめる」。対象: read_values。評価: why のどれでも、値が 1 つも残らない。
+- `test_a_product_of_another_kind_is_not_a_value_of_the_thing` — 目的: 電気自動車や電池の一般論の値を、家庭用の電源の値にしない。根拠: 全固体の電源の寿命に、電動バイクの 100,000 回が入った（2026-12-25 の実測）。対象: Finder.fits・read_values・Scope.sort。
+- `test_a_condition_that_is_not_in_the_source_is_not_shown` — 目的: 値に、資料に無い条件を付けない。根拠: 同上。対象: read_values。評価: 作った条件だけが消え、値は残る。
+- `test_values_the_check_does_not_support_never_reach_the_table_or_the_record` — 目的: 使うのは照合を通った値だけ。根拠: 依頼の表の形 (4)。対象: fill・research_shape.confirm。評価: 食い違うと判定した値は空になり、「外した文」にも数えない。LLM に届かないときは表を作らない。
+- `test_only_values_of_the_same_sentence_are_marked_as_comparable` — 目的: 条件の違う値どうしに「いちばん良い」の色を付けない。根拠: 別の容量の重さを比べて誤読させる。対象: fill の attributes。評価: 同じ文に両方の値がある重さだけが、小さいほど良い。
+- `test_advice_is_written_only_from_comparable_values` — 目的: 言えないことを勧めない。根拠: 「長く使うなら全固体」と誤って勧めた。対象: advise。
+- `test_missing_cells_become_a_few_queries_for_the_second_round` — 目的: 足りない対象と項目だけを、少ない本数で調べ足す。根拠: 検索は短い間に約 10 本で断られる。対象: missing。評価: 足りない多い対象が先で、上限の数を超えない。
+- `test_auto_only_suggests_and_makes_no_table_or_graph` — 目的: 「自動」は勧めるだけ。根拠: 利用者が形を選ぶ決まり。とことん＋自動でも古い「掘る」段が動き、的外れの検索を 20 本近く投げていた（2026-12-25）。
+- `test_table_sits_after_the_conclusion_and_adds_no_extra_searches` — 目的: 表を先に読める所へ置き、検索の本数を増やさない。根拠: 前の作りは表のために 20 本を足した。対象: research_flow・missing。
+- `test_protected_research_makes_the_table_without_going_outside` — 目的: 外へ出ない約束を守る。根拠: 守る資料・秘密の会話の決まり（compare_allowed）。対象: research_flow。評価: Web の検索も取得も 1 度も呼ばず、手元の資料から表を作る。
 
 ### backend/tests/test_research_concepts.py
 
-目的: Deep Research「根っこまで掘る」の段（research_concepts）と、調べ方ごとの予算の配り直し（research_budget）の試験。 目的: 鍵の概念を拾い、概念ごとに調べ、上の層とのつながりを「根拠つきの有向の辺」にして報告の節「## 根っこまで（つながり）」（Mermaid の図つき）に出すこと。 抜き書きが取得した本文に無い事実は捨て、辺は「出典未確認」の印を付けること。深さ・概念の数の上限を守り、同じ概念に 2 度降りないこと。 守る資料・秘密の会話・外部調査の禁止では動かないこと。比べる・掘る・一次資料を掘るでは、ふつうの周回を減らして配り直し（上乗せしない）、自動は勧めるだけであること。 根拠: 2026-12-18 利用者「量子コンピュータを調べたら、トンネル効果について深く調査して、どういうつながりかを示したい」。設計 docs/design-research-shape.md §3.3・§3.4・§4。 比べる段が通常の調査 約 17 分の後に足されて約 22 分かかっていた。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_budget.py, route:ext-research-search
+目的: 結果の形「つながりの図」（research_concepts）の試験。LLM・検索・取得は偽物（外へ出ない）。 目的: 1. 辺は、両端の言葉が指した文に書いてあり、関係も照合を通った物だけ。だから、どの辺にも出典と抜き書きがある。「関係する」「で説明される」のような中身の無い関係は出さない。 2. 図は問いの主題を根にし、つながりをたどって並べる。上下と関係の向きが逆でも、文と矢印の向きは資料のとおり。根に届かない言葉に、根とのつながりを作らない。 3. 図のために検索も取得もしない。守る資料・秘密の会話でも、手元の資料から作れる。「自動」では作らず、仕組み・理由・つながりを尋ねる問いに勧めるだけ。 根拠: 2026-12-18 利用者「どういうつながりかを示したい」。2026-12-25 の実測では、前の作りは 4 本の辺が全部「で説明される」で、3 本は出典が無く、別の分野（半導体の封止）の話が混ざった。docs/design-research-shape.md §3.4。 対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_shape.py, file:backend/app/workflows/research_budget.py, route:ext-research-search 評価: 上の 1 つでも破れると落ちる。
 
-- `test_dig_builds_cited_graph_and_drops_fabricated_quotes`
-- `test_unsupported_link_is_kept_but_marked`
-- `test_depth_two_descends_once_per_concept_and_respects_cap`
-- `test_render_has_mermaid_edges_and_citation_numbers`
-- `test_textbook_sources_are_read_first`
-- `test_dig_blocked_when_external_research_forbidden`
-- `test_only_suggests_the_graph_when_the_shape_is_auto` — 自動で掘る設定（dr_dig_auto）はやめた。問いの読みは勧めるだけで、選んだ形を変えない。数の配り直しは表（test_research_levels）になった。
-- `test_deep_research_graph_puts_section_in_report`
-- `test_deep_research_default_and_protected_do_not_dig`
-- `test_concept_without_relation_in_sources_is_not_in_graph`
+- `test_every_edge_has_a_meaning_a_source_and_a_quote_from_it` — 目的: 出典の無い辺・中身の無い関係を出さない。根拠: 4 本中 3 本が出典未確認だった。対象: build・read_edges。評価: 全部の辺に、資料の本文にある抜き書きと番号がある。関係は決めた名前だけ。
+- `test_an_edge_that_cannot_be_pinned_to_its_sentence_is_dropped` — 目的: 指した文で確かめられないつながりを図に入れない。根拠: 依頼「両端の言葉か別名がその文に出ることをコードで確かめる」。対象: read_edges。評価: why のどれでも、辺が 1 つも残らない。
+- `test_edges_the_check_does_not_support_are_not_drawn` — 目的: 向きや関係の取り違えを出さない。根拠: 言葉が文にあるだけでは、関係は確かめられない。対象: build。評価: 食い違うと判定した辺と、それだけでつながっていた言葉が消える。2 本に満たなければ図を作らない。
+- `test_the_tree_starts_at_the_subject_and_keeps_the_direction_of_the_source` — 目的: 原因をたどって読める並びにしつつ、向きを資料のとおりに保つ。根拠: 画面は親から子への 1 本ずつで描く。対象: tree・render_mermaid。評価: 根から 1 段ずつ下り、札は親から見た役割、矢印は「A が B を起こす」の向き。
+- `test_words_that_do_not_reach_the_subject_get_no_made_up_link` — 目的: 根とのつながりを作り話にしない。根拠: 前の作りは、確かめられない言葉も「で説明される」で根につないだ。対象: tree と画面の写し。評価: 根とのつながりの無い言葉として置き、画面でも link が無い。
+- `test_sentences_of_another_field_are_not_shown_to_the_llm` — 目的: 別の分野の話を混ぜない。根拠: 半導体の樹脂の封止の話が図に入った。対象: material・subject_rule。評価: 問いの主題の名前が題名にも文にも無い資料は渡らない。主題の名前がどの資料にも無いときは、絞らない。
+- `test_checked_sentences_of_the_report_come_first_and_explain_the_link` — 目的: 本文で確かめた文を活かす。根拠: 依頼「照合済みの一覧の文から取り出させる」。対象: material と、つながり・言葉の説明。評価: 照合済みの言い直しがつながりの説明になり、使わなかった文はその言葉の説明に付く。
+- `test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources` — 目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: merge。
+- `test_the_number_of_words_stays_in_the_budget` — 目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。
+- `test_the_graph_is_suggested_by_the_words_of_the_question` — 目的: 仕組み・理由・つながりを尋ねる問いに、図を勧める。根拠: 新しい計画は意図の形を作らないので、図が 1 度も勧められなくなっていた（2026-12-25）。対象: research_budget.suggest。
+- `test_the_graph_is_built_without_any_extra_search_even_when_protected` — 目的: 図のために外へ出ない。根拠: 前の作りは言葉ごとに検索と取得をし、断られる原因にもなった。守る資料・秘密の会話の決まり。対象: research_flow。
+- `test_thorough_and_auto_no_longer_digs_but_still_suggests` — 目的: 「自動」では図を作らず、勧めるだけ。根拠: とことん＋自動で古い段が動き、「〜とは 仕組み 原理 解説 大学 講義」のような検索を 20 本近く投げていた（2026-12-25 の実測）。
 
 ### backend/tests/test_research_discover.py
 
@@ -7013,7 +6985,7 @@
 - `test_chat_mode_of_old_screens` — level の無い古い画面: mode が深さ。毎回送られてくる検索深度・調べ方・情報源は、mode=deep のときだけ見る。
 - `test_chat_level_decides_the_path_and_papers_only_is_a_source_choice`
 - `test_table_has_six_rows_within_ten_minutes`
-- `test_local_research_reads_more_of_fewer_sources_without_a_time_limit` — 手元のコード・守る資料・秘密の会話: 資料は少なく長いので、1 件から多めに読む。外のページは読まず、表・図は作らず、全体の時間の上限も置かない。
+- `test_local_research_reads_more_of_fewer_sources_without_a_time_limit` — 手元のコード・守る資料・秘密の会話: 資料は少なく長いので、1 件から多めに読む。外のページは読まず、全体の時間の上限も置かない。表・図は、手元の資料の文から組むだけなので、選べば作る。
 - `test_explicit_numbers_win_over_the_table` — #1230: 明示した上限を超えない。表より増やしたときは、時間で切られて効かないことの無いよう、上限を 10 分に広げる。
 - `test_every_choice_tells_time_and_what_it_fits_in_both_languages` — 選ぶ前に、時間の目安と向く問いが 1 行で分かる（前の「広く浅く」の文の決まりを、全部の深さへ広げた）。
 - `test_workflow_and_mcp_read_the_same_way`
@@ -7034,15 +7006,13 @@
 
 ### backend/tests/test_research_lost_chapters.py
 
-目的: Deep Research の「黙って欠ける」不具合の再発防止の試験。検索・LLM・HTTP は偽物（外へ出ない）。 目的: 1. 本文: 本文を書かせる呼び出しは思考を切る（切れない相手は最短の思考にし、思考の分の枠を別に足す）。 2. 計画: 手元のランタイムが断る語（uniqueItems など）を送らない。 3. 掘る段: 関係を本文で確かめられないつながりを「確認済み」（実線）にしない。 評価: 偽の LLM（400 を返す・つながりを確かめられない）で、上の 3 つがそれぞれ破れると落ちる。 根拠: 2026-12-23 Mac（Splash）の実測。3 本とも 6 章中の同じ 3 章が消えたのに検証は passed、計画は 3/3 で固定の検索語、 「関係を本文から確認できない」と書いたつながりが実線になった。 書けなかった章と固定の計画の知らせは、流れを最後まで通して test_research_flow で確かめる。 2026-12-25: 事実の構造化と、追加検索の後の再照合の試験は、その段をやめたので消した。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_outline.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/chat_router.py, file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/thinking.py
+目的: Deep Research の「黙って欠ける」不具合の再発防止の試験。検索・LLM・HTTP は偽物（外へ出ない）。 目的: 1. 本文: 本文を書かせる呼び出しは思考を切る（切れない相手は最短の思考にし、思考の分の枠を別に足す）。 2. 計画: 手元のランタイムが断る語（uniqueItems など）を送らない。 評価: 偽の LLM（400 を返す）で、上の 2 つがそれぞれ破れると落ちる。 根拠: 2026-12-23 Mac（Splash）の実測。3 本とも 6 章中の同じ 3 章が消えたのに検証は passed、計画は 3/3 で固定の検索語になった。 書けなかった章と固定の計画の知らせは、流れを最後まで通して test_research_flow で確かめる。 2026-12-25: 事実の構造化と、追加検索の後の再照合の試験は、その段をやめたので消した。確かめられないつながりを図に出さないことは、test_research_concepts で確かめる。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_outline.py, file:backend/app/workflows/chat_router.py, file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/thinking.py
 
 - `test_research_writes_with_thinking_off` — 調査の LLM の呼び出しは、JSON だけでなく本文を書かせるときも思考を切り、切れない相手のための枠を渡す。
 - `test_models_that_cannot_stop_thinking_get_the_shortest_and_extra_room`
 - `test_forced_thinking_is_read_from_the_model`
 - `test_plan_is_accepted_by_a_runtime_that_refuses_unenforceable_keywords`
 - `test_unenforceable_keywords_are_dropped_in_one_place_but_property_names_are_kept`
-- `test_a_link_is_confirmed_only_when_the_relation_is`
-- `test_concept_without_facts_or_confirmed_link_is_left_out_and_recorded`
 
 ### backend/tests/test_research_match.py
 
@@ -7101,23 +7071,13 @@
 
 ### backend/tests/test_research_realrun_fixes.py
 
-目的: Deep Research の調べ方（比べる・掘る・検証）の実走（2026-12-19）で見つかった不具合の再発防止の試験。検索・LLM は偽物（外へ出ない）。 目的: 1. 比べる表: 問いが名指しした対象は、洗い出し・埋まり具合によらず必ず行に入る。表から外す対象は理由が表に残る。不明の枠は理由（note）が残る。 原典の持ち主の場所は、洗い出しで拾った無関係の論文などより先に読まれる。 2. 掘る段: 既定の深さが 2 段・概念 6 件で、実際に 2 段目へ降りる。検索は一般の Web に絞り、英語の学術用語の検索を足し、報道の資料を後回しにする。 3. 検証: 内容の誤りが無く検証の道具（LLM）の失敗が多いだけのときは「重大な誤りの疑い」と書かない。 根拠: 実走 ~/ControlDeck-評価/DeepResearch-物差し/runs/2026-12-19-調べ方-*。問い「Qdrant・Milvus・Weaviate・pgvector など」の表の行が Qdrant・LanceDB・Marqo・Vald になり、 名指しの 3 つが「埋まらない」ことを理由に外れた。掘る段は既定 1 段・報道（PR TIMES・日経）だけ。3 問とも冒頭が「重大な誤りの疑い」だったが blocker は LLM の失敗の多さだけだった。 対象: file:backend/app/workflows/research_compare.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_keys.py
+目的: 報告の冒頭の注意書き（検証の結果の言い方）の試験。LLM は使わない。 目的: 内容の誤りが無く、検証の道具（LLM）の失敗が多いだけのときは「重大な誤りの疑い」と書かない。 根拠: 2026-12-19 の実走。3 問とも冒頭が「重大な誤りの疑い」だったが、止めた理由は LLM の失敗の多さだけだった。 対象: file:backend/app/workflows/research_verify.py 評価: 理由が LLM の失敗だけなら誤りと書かず、内容の誤りが 1 つでもあれば書く。 2026-12-25: 同じ実走で見つけた、表の名指しの対象と掘る段の試験は、その段を作り替えたので test_research_compare・test_research_concepts に移した。
 
-- `test_guess_named_reads_the_parenthesis_list_and_named_in_query_rejects_invented_names`
-- `test_ensure_named_adds_missing_and_puts_named_first`
-- `test_named_targets_stay_in_table_even_when_nothing_is_filled_and_reasons_are_kept`
-- `test_sparse_unnamed_row_is_dropped_with_reason_in_table`
-- `test_unknown_cell_reasons`
-- `test_owner_pages_are_read_before_unrelated_primary_type_hosts` — 洗い出しで拾った arXiv 論文（原典の型のホスト）が、持ち主の公式ページより先に原典の 2 枠を使い切らない。
-- `test_dig_defaults_are_two_levels_and_six_concepts_and_really_descend`
-- `test_news_and_press_sources_rank_below_textbook_sources`
 - `test_banner_says_serious_error_only_for_content_blockers`
-- `test_related_false_with_explanation_is_kept_and_without_is_dropped` — related=false でも関係の説明を書いているなら、鍵の概念を図から消さない（実走で 6 件中 4 件が消えた）。説明が空の false は別の意味の語として落とす。
-- `test_version_and_release_attributes_count_as_the_date_attribute` — 問いが「最新版」「リリース日」を挙げたら、「発表日・年式」を重ねて足さない（同じ項目が 2〜3 列並んだ）。
 
 ### backend/tests/test_research_review_fixes.py
 
-目的: Deep Research の修正（書けなかった章・思考の切り方・固定の計画）への評価の指摘の試験。 目的: 直したことで新しく起きる失敗を防ぐ。(1) 知らない引数を断る相手で全章が失敗しない (2) 思考や飾りだけの返事を「書けた観点」にしない (3) 固定の計画の理由が、計画の確認の往復でも残る (4) つながりの「確かめられない」を読み違えない (5) 書けなかった観点のある報告を、外の道具に合格と渡さない。 評価: LLM・検索・送信は偽物。送る中身・報告・記録を見る。 根拠: 2026-12-23 別のチームによる評価（aa1c6e27 に対する 8 件）。 2026-12-25: 追加検索の結果の分け合い・再照合の時間・全体の書き直し・章の続きの試験は、その段をやめたので消した （時間切れの数値を消さないことは test_research_quality で確かめる）。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py
+目的: Deep Research の修正（書けなかった章・思考の切り方・固定の計画）への評価の指摘の試験。 目的: 直したことで新しく起きる失敗を防ぐ。(1) 知らない引数を断る相手で全章が失敗しない (2) 思考や飾りだけの返事を「書けた観点」にしない (3) 固定の計画の理由が、計画の確認の往復でも残る (4) 書けなかった観点のある報告を、外の道具に合格と渡さない。 評価: LLM・検索・送信は偽物。送る中身・報告・記録を見る。 根拠: 2026-12-23 別のチームによる評価（aa1c6e27 に対する 8 件）。 2026-12-25: 追加検索の結果の分け合い・再照合の時間・全体の書き直し・章の続き・つながりの説明の読み取りの試験は、その段をやめたので消した （時間切れの数値を消さないことは test_research_quality で確かめる）。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py
 
 - `test_template_arguments_go_only_to_our_own_runtimes`
 - `test_registered_node_url_gets_the_arguments`
@@ -7126,14 +7086,13 @@
 - `test_replies_without_prose_are_missing_chapters`
 - `test_thinking_is_removed_from_a_written_chapter`
 - `test_plan_confirmation_carries_the_reason_from_show_to_resume`
-- `test_denied_relations_are_recognised`
 - `test_opencode_report_with_a_missing_chapter_does_not_pass`
 - `test_response_format_keeps_only_the_known_fields_and_cleans_nested_schemas`
 - `test_refused_schema_is_logged_once` — 出力の形を断られて緩い形で受けたことを、組ごとに 1 回だけ警告に残す（断られた理由つき）。思考の引数のせいで断られたときは、形の警告にしない。
 
 ### backend/tests/test_research_review_fixes2.py
 
-目的: Deep Research の修正への 2 回目の評価の指摘の試験（書けた章を捨てない・本文を消さない・止める条件・比の検査）。 目的: (A1) 一覧の全体を囲みで返す・太字の 1 行だけの返事を「本文なし」として捨てない (A2) 本文や JSON に出てくる </think> で、その前を消さない (A3) 新しい資料が出なくなったら止め、断られた検索を「出尽くした」と読まない (B1) LAN のランタイムには思考を切る引数を送る (B2) 物の性質の説明を「確かめられない」と読まない (B3) 断られた相手へ同じ物を送り直さない (B4) 比の検査の誤検知を減らす。 評価: LLM・検索・送信は偽物。報告・記録・送る中身を見る。 根拠: 2026-12-23 別のチームによる 2 回目の評価（21ac1123 に対する指摘）。 2026-12-25: 充足の数え上げ・根拠の抜き出しと差し替え・章の続き・再照合の試験は、その段をやめたので消した。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py
+目的: Deep Research の修正への 2 回目の評価の指摘の試験（書けた章を捨てない・本文を消さない・止める条件・比の検査）。 目的: (A1) 一覧の全体を囲みで返す・太字の 1 行だけの返事を「本文なし」として捨てない (A2) 本文や JSON に出てくる </think> で、その前を消さない (A3) 新しい資料が出なくなったら止め、断られた検索を「出尽くした」と読まない (B1) LAN のランタイムには思考を切る引数を送る (B3) 断られた相手へ同じ物を送り直さない (B4) 比の検査の誤検知を減らす。 評価: LLM・検索・送信は偽物。報告・記録・送る中身を見る。 根拠: 2026-12-23 別のチームによる 2 回目の評価（21ac1123 に対する指摘）。 2026-12-25: 充足の数え上げ・根拠の抜き出しと差し替え・章の続き・再照合の試験と、つながりの説明の読み取り（B2）の試験は、その段をやめたので消した。 対象: file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py
 
 - `test_lists_wrapped_in_a_fence_are_read_without_the_fence`
 - `test_a_wrong_sentence_is_deleted_and_the_rest_stays` — 計算と合わない文は、その文だけが決まりで消え、ほかの文は残る。全体の書き直しは頼まない（LLM が無くても働く）。
@@ -7146,7 +7105,6 @@
 - `test_lan_runtimes_get_the_arguments`
 - `test_a_lan_runtime_that_refuses_is_asked_again_without_them`
 - `test_a_streaming_lan_runtime_that_refuses_is_asked_again`
-- `test_properties_of_the_upper_layer_are_not_denials`
 - `test_a_context_overflow_is_not_sent_again`
 - `test_busy_after_dropping_the_arguments_is_not_sent_again`
 - `test_an_overflow_caused_by_our_extra_room_is_sent_once_with_the_plain_room`
@@ -7227,10 +7185,10 @@
 
 ### backend/tests/test_research_view.py
 
-目的: Deep Research の「調査の形」を画面に渡す写し（research_view）と、直した前提の試験。 目的: 調査の結果から発言の meta.shape（使った深さと形・勧め・置いた前提・表・つながり）を作り、出典を会話の引用番号とホストで持つこと。 不明の値は不明の印だけにし（値・抜き書きを作らない）、出典未確認のつながりに引用番号を付けないこと。自動は勧めるだけであること。 利用者が直した前提が、計画への入力と報告の冒頭に出ること。計画ができた時点で深さと形を画面へ知らせること。 根拠: 2026-12-18 利用者「エアコンの比較なら、各社の最新モデルと価格・性能を比較評価」「深く調べてつながりを示す」「一旦求めていることをブレストしてから調べる」。 画面が無く、利用者が調べ方を選べず、結果も文章の中の表と図でしか見られなかった。設計 docs/design-research-shape.md §7。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_view.py, route:ext-research-search
+目的: Deep Research の「調査の形」を画面に渡す写し（research_view）と、直した前提の試験。 目的: 調査の結果から発言の meta.shape（使った深さと形・勧め・置いた前提・表・つながり）を作り、出典を会話の引用番号とホストで持つこと。 埋まらない値は印と理由だけにし（値・抜き書きを作らない）、出典未確認のつながりに引用番号を付けないこと。自動は勧めるだけであること。 利用者が直した前提が、計画への入力と報告の冒頭に出ること。計画ができた時点で深さと形を画面へ知らせること。 根拠: 2026-12-18 利用者「エアコンの比較なら、各社の最新モデルと価格・性能を比較評価」「深く調べてつながりを示す」「一旦求めていることをブレストしてから調べる」。 画面が無く、利用者が調べ方を選べず、結果も文章の中の表と図でしか見られなかった。設計 docs/design-research-shape.md §7。検索・LLM は偽物（外へ出ない）。 対象: file:backend/app/workflows/research_view.py, route:ext-research-search
 
 - `test_comparison_view_has_reference_ids_hosts_quotes_and_unknown_marks`
-- `test_graph_view_links_carry_relation_source_and_facts`
+- `test_graph_view_links_carry_relation_and_source`
 - `test_unsupported_link_has_no_citation`
 - `test_auto_only_suggests_and_plain_run_has_no_table_or_graph`
 - `test_fixed_assumptions_are_used_by_the_plan_and_shown` — 利用者が確かめた前提は、計画の依頼・計画・報告の冒頭・画面の写しに出る。深さと形は、計画の中身より先に画面へ知らせる。
@@ -10952,8 +10910,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 779・試験 7045・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 143 件
+- 試験ファイル 779・試験 7003・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 146 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11004,7 +10962,7 @@
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search・Pace。評価: 断られた後の検索は、送らずに失敗になる（0 件と見せない）。休む時間が過ぎれば、また送る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `require_local_target。評価: 自分のゲートウェイ＋手元のノードのモデルだけ通る。`（ファイルが無い）
@@ -11059,11 +11017,14 @@
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
+  - `backend/tests/test_research_compare.py`: `scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。`（ファイルが無い）
+  - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）
+  - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
-  - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
-  - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
+  - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
+  - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
@@ -11108,8 +11069,8 @@
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 61 |
-| `auth-access` | 16 | 68 |
+| `assistant` | 7 | 60 |
+| `auth-access` | 16 | 65 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
@@ -11145,13 +11106,13 @@
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
 - 1.15 `backend/tests/test_news_noesis_view.py` ↔ `backend/tests/test_news_topic_ranking.py`（評価が近い 1.00 / 同じ対象: file:backend/app/news/noesis_view.py）
+- 1.15 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ対象: file:backend/app/workflows/research_budget.py）
+- 1.15 `backend/tests/test_research_compare.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ対象: file:backend/app/workflows/research_shape.py, route:ext-research-search）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
+- 1.05 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
 - 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
 - 0.79 `backend/tests/test_research_review_fixes.py` ↔ `backend/tests/test_research_review_fixes2.py`（評価が近い 0.74 / 同じ機能（推定）: feature:models, feature:workflows）
-- 0.78 `backend/tests/test_model_node_only.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.73 / 同じ機能（推定）: feature:models）
-- 0.75 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_splash_runtime.py`（評価が近い 0.70 / 同じ機能（推定）: feature:models）
-- 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
 

@@ -167,6 +167,18 @@ def test_a_value_that_cannot_be_pinned_to_its_sentence_is_dropped(row, why):
     assert rcmp.read_values(row, frame.items[0], finder, shown) == [], why
 
 
+def test_a_product_of_another_kind_is_not_a_value_of_the_thing():
+    """目的: 電気自動車や電池の一般論の値を、家庭用の電源の値にしない。根拠: 全固体の電源の寿命に、電動バイクの 100,000 回が入った（2026-12-25 の実測）。対象: Finder.fits・read_values・Scope.sort。
+    評価: 対象の名前に共通する種類（乾燥機）の話でない資料の製品の値は落ちる。引き合いに出した「一般的な」物の値も落ちる。名前が種類を言わない対象（MySQL と PostgreSQL）では絞らない。"""
+    pages = [*SOURCES, {"title": "ヒートポンプ式の給湯の装置", "url": "https://e.example/5", "snippet": "ヒートポンプ式の大型の装置 Z1 は、工場の配管につないで使い、寿命は 90 年と書かれている。設置には、専門の業者による工事と、毎年の点検が必ず要るとされている。"},
+             {"title": "乾燥機の寿命", "url": "https://f.example/6", "snippet": "ヒートポンプ式の乾燥機の寿命は約 7 年で、一般的な扇風機の寿命は約 3 年と言われている。使い方と手入れの回数で変わるため、買い替えの前に、音と乾き方の変化も見ておくとよい。"}]
+    rows = "5.1 | A | 90 年 | 大型の装置 Z1 | 製品\n6.1 | A | 約 3 年 | 一般的な扇風機 | 製品\n6.1 | A | 約 7 年 | 乾燥機 | 製品"
+    made, _, _ = table_of(Llm({"寿命": rows}), pages)
+    assert [v.split("（")[0] for v in values(made["cells"][HEAT]["寿命"])] == ["約 7 年"]
+    frame = asyncio.run(rcmp.scope("MySQL と PostgreSQL の違い", pages, Llm(scope={**SCOPE, "sort": ["乾燥機"]}), 8))
+    assert frame.sort == () and rcmp.Finder(Shelf(pages), frame).sort is None
+
+
 def test_a_condition_that_is_not_in_the_source_is_not_shown():
     """目的: 値に、資料に無い条件を付けない。根拠: 同上。対象: read_values。評価: 作った条件だけが消え、値は残る。"""
     made, _, _ = table_of(Llm({"価格": "2.1 | A | 198,000円 | 容量 11kg の限定色 | 製品"}))

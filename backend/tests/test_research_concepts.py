@@ -40,14 +40,17 @@ ROWS = """主題 | ペロブスカイト太陽電池の実用化
 class Llm:
     """図の段だけを動かすときの偽の LLM。judge は主張 → 判定の印。"""
 
-    def __init__(self, rows=ROWS, judge=lambda text: "S"):
-        self.rows, self.judge, self.asked = rows, judge, []
+    def __init__(self, rows=ROWS, judge=lambda text: "S", same="なし"):
+        self.rows, self.judge, self.same, self.asked = rows, judge, same, []
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
         system, user = messages[0]["content"], messages[-1]["content"]
         self.asked.append(user)
         if system == rcon.SYSTEM:
             return self.rows
+        if system == rcon.SAME_SYSTEM:      # same は、そろえる名前の組
+            number = {name: i for i, name in re.findall(r"(?m)^(\d+)\. (.+)$", user)}
+            return "\n".join(", ".join(number[name] for name in group if name in number) for group in self.same) if self.same != "なし" else "なし"
         assert system == rj.SYSTEM
         return "\n".join(f"{i} {self.judge(text)} " + " ".join(re.findall(r"(?m)^\[(\d+\.\d+)\]", body))
                          for i, text, body in re.findall(r"(?ms)^主張 (\d+): (.*?)\n根拠の文:\n(.*?)(?=^主張 |\Z)", user))
@@ -136,6 +139,26 @@ def test_checked_sentences_of_the_report_come_first_and_explain_the_link():
     graph, _ = graph_of(before=before)
     link = next(e for e in graph["edges"] if {e["from"], e["to"]} == {"水分", "劣化"})
     assert link["explanation"] == before[0][0] and [f["kind"] for n in graph["nodes"] if n["name"] == "封止" for f in n["facts"]] == ["said"]
+
+
+def test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources():
+    """目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: merge。
+    評価: 主題の言い換えは主題の名前になり、同じになったつながりは根拠の文を合わせて 1 本になる。同じ 2 つの言葉に、食い違う関係を並べない。番号の外れた返事では壊れない。"""
+    rows = "主題 | 実用化\n1.1 | 劣化 | 妨げる | 実用化\n1.2 | 劣化 | 妨げる | 商業化\n2.1 | 劣化 | 要る | 実用化\n1.3 | 水分 | 起こす | 劣化"
+    shelf = Shelf([{"title": "太陽電池", "url": "https://a.example/", "snippet": "膜の劣化が、この太陽電池の実用化を長いあいだ妨げてきたと言われる。膜の劣化が、この太陽電池の商業化を長いあいだ妨げてきたと言われる。水分が膜に入り込むと、膜の劣化が内側から起こると言われている。"},
+                   {"title": "太陽電池", "url": "https://b.example/", "snippet": "膜の劣化のしくみを知ることが、この太陽電池の実用化には欠かせないと言われる。"}])
+    root, edges = rcon.read_edges(rows, shelf, [(1, 1), (1, 2), (1, 3), (2, 1)], {})
+    names = ["実用化", "劣化", "商業化", "水分"]
+    got = rcon.merge(root, edges, "1, 3\n9, 2", names)
+    assert [(e.text(), e.points) for e in got] == [("劣化が実用化を妨げる", [(1, 1), (1, 2)]), ("水分が劣化を起こす", [(1, 3)])]
+    assert ("実用化", "商業化") in got[0].forms and len(rcon.merge(root, edges, "なし", names)) == 3
+
+
+def test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject():
+    """目的: 「鉛の毒性が太陽電池を妨げる」のような、意味の通らない辺を出さない。根拠: 2026-12-25 の実測。対象: build。評価: 主題（〜の実用化）を妨げると読み替え、その文で照合する。日本語にできなかった英語の言い方は並べない。"""
+    rows = "主題 | ペロブスカイト太陽電池の実用化\n1.2 | 劣化 | 妨げる | ペロブスカイト太陽電池\n1.1 | 水分 | 起こす | 劣化\n1.1 | 封止 | 抑える | 水分\n2.2 | additives | 抑える | ion migration"
+    graph, checker = graph_of(Llm(rows))
+    assert said(graph)[0] == "劣化がペロブスカイト太陽電池の実用化を妨げる" in [c["text"] for c in checker.claims] and "additives" not in str(graph["nodes"])
 
 
 def test_the_number_of_words_stays_in_the_budget():
