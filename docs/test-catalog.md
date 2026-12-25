@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 551 ファイル、6622 テスト（目的の未記入 7 ファイル）
+- backend: 552 ファイル、6623 テスト（目的の未記入 7 ファイル）
 - E2E: 239 spec、639 テスト
 
 ## backend（backend/tests）
@@ -4421,7 +4421,6 @@
 - `test_browser_is_found_outside_the_path`
 - `test_processes_are_found_by_their_arguments`
 - `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
-- `test_robots_worker_does_not_fail_on_the_limit`
 
 ### backend/tests/test_macos_self_update.py
 
@@ -6536,6 +6535,13 @@
 - `test_export_mark_and_summary_json`
 - `test_register_does_not_refuse_long_documents` — 利用者の依頼（2026-12-02）「何がきても全ページ読めるようにして」。MIL-STD-810H（1,107 ページ）が登録の段の
 - `test_public_standards_describe_figures_with_local_vlm` — 利用者（2026-12-02）「公開規格は VLM 有効にして」。登録の段と表の読み直しの Job で図の説明（手元の VLM）を切らない。
+
+### backend/tests/test_python311_syntax.py
+
+目的: 対応する一番古い Python（3.11）で読めない書き方が、混ざっていないこと。 目的: 開発の Mac と PC は Python 3.12 なので、3.12 で入った書き方をしても手元の全試験は通り、3.11 の人の所で起動に失敗する。 根拠: 2026-12-26、調査の f-string の式の中の `\s` が main に入り、CI（3.11）だけが 4 件の読み込みエラーで見つけた。 対象: backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。 評価: 3.11 の文法で読めること。加えて、ast が見分けない f-string の新しい書き方（式の中の \・外と同じ引用符・コメント・改行）が無いこと。
+
+- `test_every_file_can_be_read_by_python_311`
+- `test_the_check_tells_new_syntax_from_old`
 
 ### backend/tests/test_radiance_runtime.py
 
@@ -11223,8 +11229,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 790・試験 7261・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
-- 対象が消えた試験（統廃合の候補）: 208 件
+- 試験ファイル 791・試験 7262・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
+- 対象が消えた試験（統廃合の候補）: 209 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11332,6 +11338,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_conclude.prompt。評価: 聞かれた事が 1 度ずつ入る。聞かれた事が無い計画には足さない。頼み文は 450 字まで。`（ファイルが無い）

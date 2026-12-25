@@ -16,18 +16,13 @@ from __future__ import annotations
 
 import re
 
+from tests.routes_of import routes_of
+
 
 def _flatten(items) -> list:
     """入れ子の router（app/addon_runtime/router.py が 9 つの router を中に持つなど）も中まで開く。
     1 段だけ開いていた間（2026-12-19 まで）、Add-on の実行の口など約 100 の口が検査の外だった。"""
-    out = []
-    for item in items:
-        if type(item).__name__ == "_IncludedRouter":
-            out += _flatten(item.effective_candidates())
-        elif hasattr(item, "path_regex") and getattr(item, "methods", None):
-            # 口だけ（静的ファイルの置き場 Mount は methods を持たない。frontend/dist があるときだけ現れる。2026-12-19）
-            out.append(item)
-    return out
+    return [route for route in routes_of(items) if getattr(route, "methods", None)]
 
 
 class _Socket:
@@ -39,14 +34,8 @@ class _Socket:
         self.path, self.methods, self.path_regex = path, {"WEBSOCKET"}, compile_path(path)[0]
 
 
-def _sockets(items, prefix: str = "") -> list:
-    out = []
-    for item in items:
-        if type(item).__name__ == "_IncludedRouter":
-            out += _sockets(item.original_router.routes, prefix + (item.include_context.prefix or ""))
-        elif type(item).__name__ == "APIWebSocketRoute":
-            out.append(_Socket(prefix + item.path))
-    return out
+def _sockets(items) -> list:
+    return [_Socket(route.path) for route in routes_of(items) if not getattr(route, "methods", None)]
 
 
 def _routes():
