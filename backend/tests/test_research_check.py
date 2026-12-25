@@ -226,6 +226,7 @@ def test_the_rival_named_in_the_sentence_before_is_added():
     page = "The generic engine gives a 24% to 60% performance improvement over PyTorch on this cluster in our own tests. With every feature enabled the speedup gets boosted to 3.2x on the same cluster. " + "The rest of this page explains how to install the engine. " * 5
     for text, want in {"全機能を使うと、処理は3.2倍速くなる。": "全機能を使うと、処理は3.2倍速くなる（PyTorch との比較）。", "全機能を使うと、PyTorchより3.2倍速い。": "全機能を使うと、PyTorchより3.2倍速い。"}.items():
         assert run(_mend(text, page, ["1 S 1.2"]))[0]["text"] == want
+    assert rj.dropped_rival("性能向上は2x–3.2xになる。", "24% to 60% improvement over PyTorch. Additionally, it gets boosted (2x – 3.2x).") == "PyTorch との比較"
     assert rj.dropped_rival("価格は 3 倍になった。", "The price went over Tokyo.") == ""
 
 
@@ -249,6 +250,7 @@ def test_where_a_figure_holds_is_added_without_asking(text, page, want):
 
 @pytest.mark.parametrize("claim,evidence,title,want", [
     ("既存の方式と比べて推論を最大2.2倍に速めた。", "Our solution beats the older one with up to 2.2x improvement.", "Exploiting Expert Affinity for Inference ...", "「Exploiting Expert Affinity for Inference」より"),
+    ("提案された配置は、推論を速める。", "論文が提案する配置は、推論を速めた。", "専門家の配置を工夫した推論の高速化", "「専門家の配置を工夫した推論の高速化」より"),
     ("提案手法は、推論を速める。", "提案手法は、推論を速める。", "PDF 【2026年】専門家の配置を工夫した推論の高速化 | 学会", "「専門家の配置を工夫した推論の高速化」より"),
     ("家庭用の GPU を用いた実装では、1 秒に 2 トークンを出す。", "論文の実装では、家庭用の GPU で 1 秒に 2 トークンを出します。", "混合した専門家のモデルの高速な推論", "「混合した専門家のモデルの高速な推論」より"),
     ("MoEShard は、推論を速める。", "We introduce MoEShard, a faster system.", "Accelerating Inference with Sharding", ""),

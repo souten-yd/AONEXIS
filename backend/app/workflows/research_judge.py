@@ -208,7 +208,7 @@ _MEAN = re.compile(r"平均|\baverage\b|\bmean\b")
 # 比べた相手は、すぐ前の文に書いて、次の文では略すことが多い（「…24% to 60% improvement over PyTorch. … the speedup gets boosted (2x - 3.2x).」）
 _NAME = r"((?:[A-Z][\w+\-]*(?:\.\w+)*)(?: [A-Z][\w+\-]*(?:\.\w+)*){0,2})"
 _RIVAL = re.compile(rf"(?:(?:improvements?|speed-?ups?|faster|gains?|reductions?|better|increases?|throughput|performance)\s+over|compared (?:to|with)|relative to|(?:faster|higher|lower|better) than)\s+(?:the |an? )?{_NAME}")
-_FASTER = re.compile(r"\d\s*(?:倍|[%％])[^。]*(?:速|向上|高速|改善|削減|短縮|増|減|安)|(?:速|向上|高速|改善|削減|短縮)[^。]*\d\s*(?:倍|[%％])")
+_FASTER = re.compile(r"\d\s*(?:倍|[%％]|[x×](?![a-z]))[^。]*(?:速|向上|高速|改善|削減|短縮|増|減|安)|(?:速|向上|高速|改善|削減|短縮)[^。]*\d\s*(?:倍|[%％]|[x×](?![a-z]))")
 _RIVALED = re.compile(r"より|比べ|比較|に対し|に比し|対比|従来")
 _EMPTY = re.compile(r"(?:現在|現時点|最新|今回)(?:の(?:数値|値|情報|調査|内容))?|.*(?:の|な|失敗|一)例(?:示)?(?:であり)?|例として.*")      # 条件にならない返事
 _CUT = re.compile(r"(?:おり|[てはがをにの])$")      # 文の途中を写した返事
@@ -260,7 +260,7 @@ def dropped_setting(claim: str, sentences: list[str]) -> str:
     return ""
 
 
-_SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案する|本研究|本論文|本手法|本稿|論文[のはが]", re.I)
+_SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案(?:する|された)|本研究|本論文|本手法|本稿|論文[のはが]", re.I)
 _TOPIC = re.compile(r"(?<![でにとら])は|によると|によれば")
 
 
