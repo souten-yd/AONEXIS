@@ -386,6 +386,14 @@ def isolated() -> bool:
     return os.environ.get("CONTROL_DECK_ISOLATED") == "1"
 
 
+def updates_itself() -> bool:
+    """本体の更新（画面からと自動の両方）を使う起動か。検証用のインスタンスは使わない。
+
+    隔離したまま使い続ける起動は、CONTROL_DECK_ISOLATED_UPDATE=1 で更新だけを使える（要る通信は隔離の側で通しておく）。
+    """
+    return not isolated() or os.environ.get("CONTROL_DECK_ISOLATED_UPDATE") == "1"
+
+
 @lru_cache
 def get_config() -> Config:
     path = config_path()
