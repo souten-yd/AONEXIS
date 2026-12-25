@@ -148,7 +148,7 @@ LIST_RULES = (
     "点が低いほど良い尺度もあるので、点の増減を「良くなる・悪くなる」と決めつけず、資料がどちらと言っているかを確かめて、「〇〇の点が 3 下がった（改善）」のように書く。\n"
     "- 同じ事は 1 度だけ書く。似た資料が続くときは、まだ書いていない値・事例・条件を選ぶ。もう書いた事しか無い資料は「なし」にする。\n"
     "- 問いの答えになることが書いていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。同じ言葉を使っていても、別の用途・規模・業種・分野・国の物の話は、答えにならない。\n"
-    "- 何についての話かが、その行だけで分かるように主語を書く。〔〕は、その下の文がある見出しと表の列の名前。だれの・何の値かは、これで確かめる。"
+    "- 何についての話かが、その行だけで分かるように主語を書く。〔〕は、その下の文がある見出し。だれの・何の値かは、見出しと、表の「列の名前: 値」で確かめる。"
     "1 つの会社・施設・製品だけの値は、その名前（無ければ「ある施設では」）を主語に入れ、一般の値のように書かない。売り手が自社の物について言う値は「〇〇社によると」と書く。測った条件（件数・期間・濃度・規模）も入れる。略号だけの名前は、元の名前で書く。\n"
     "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
 )
@@ -404,20 +404,21 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
     chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
                 for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
-    written, instead = rcc.answers(picked, rows) if picked else [], []
+    written, refused = rcc.answers(picked, rows) if picked else [], []
     if not judged:      # 言い切れるかを確かめないので、つないだ文は使わず、使った行をそのまま置く
-        written, instead = [], [n for _, used in written for n in rcc.stands_in(used, rows)]
+        written, refused = [], [used for _, used in written]
     loose = [used for _, used in written if not all(rcc.firm(rows[n]) for n in used)]      # 確かめ切れていない行をつなぐと、確かめた文に見える。行のまま（判定も付いたまま）置く
     written = [(text, used) for text, used in written if used not in loose]
     if written:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
         told, _ = await ask(concluding, rcc.check_prompt(written, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
         proved = rcc.proved(told, written, rows)
         arranged["unproved"] = [text for i, (text, _) in enumerate(written) if i not in proved]
-        instead = [n for i, (_, used) in enumerate(written) if i not in proved for n in rcc.stands_in(used, rows)]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
-        written = [written[i] for i in proved]
-    instead += [n for used in loose for n in rcc.stands_in(used, rows)]
+        refused += [used for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
+        written = [(text, rcc.needed(text, used, rows)) for i, (text, used) in enumerate(written) if i in proved]
+    refused += loose
     lead = [checker.compose("結論", text, [rows[n] for n in used]) for text, used in written]
     told = {n for _, used in written for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
+    instead = rcc.in_turn(refused, rows)
     more = rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))]) if i not in told])
     if picked:
         more += rcc.fill([c["text"] for c in [*lead, *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])

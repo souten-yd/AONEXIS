@@ -211,7 +211,7 @@ def test_what_the_list_cannot_answer_is_said_and_not_replaced():
 
 
 def test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused():
-    assert rcc.read("12, 3, 27, 8, 19, 4, 5, 6, 7", 30) == [11, 2, 26, 7, 18, 3, 4, 5] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
+    assert rcc.read("12, 3, 27, 8, 19, 4, 5, 6, 7, 9", 30) == [11, 2, 26, 7, 18, 3, 4, 5, 6] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
     for reply in ("", "申し訳ありませんが、選べません。", '{"rows": [1, 2]}', "- 給湯機は 3 割安い。[1]", "```\n```"):
         assert rcc.read(reply, 30) == [], reply
 
@@ -512,8 +512,17 @@ def test_a_value_of_another_thing_and_a_repeated_answer_are_not_in_the_conclusio
 
 
 def test_a_refused_answer_leaves_the_rows_with_values_it_used():
-    """目的: 言い切れなかった答えの代わりに、使おうとした行のうち値のある行を、3 行まで残す。
-    根拠: 「方法ごとの効果」の答えが検査で落ち、代わりに 1 つの方法の行だけが結論に載った（2026-12-25 の実物）。
-    対象: research_conclude.stands_in。評価: 値のある行が先に、上限まで返る。"""
-    rows = [{"text": t} for t in ("効果がある。", "A は 60% 減らす。", "B は 50% 減らす。", "方法は多い。", "C は 30% 減らす。", "D は 20% 減らす。")]
-    assert rcc.stands_in([0, 1, 2, 3, 4, 5], rows) == [1, 2, 4] and rcc.stands_in([3, 1], rows) == [1, 3]
+    """目的: 言い切れなかった答えの代わりに、使おうとした行のうち、値のある読みやすい行を残す。答えが 2 つ落ちたら、順に 1 行ずつ。
+    根拠: 「方法ごとの効果」の答えが落ちて 1 つの方法だけが残り、次の「始める時期」の行は、行の数の上限で入らなかった（2026-12-25 の実物）。
+    対象: research_conclude.in_turn。評価: 値のある行が先・統計の言葉のままの行は後・答えごとに 3 行まで・交互に並ぶ。"""
+    rows = [{"text": t} for t in ("効果がある。", "A は 60% 減らす。", "B は 50% 減らす。", "RR は 0.84 である（95% CI 0.7 to 0.9）。", "C は 30% 減らす。", "始めるのは 6 歳からである。")]
+    assert rcc.in_turn([[0, 1, 2, 3, 4], [5]], rows) == [1, 5, 2, 4] and rcc.in_turn([], rows) == []
+
+
+def test_an_answer_keeps_only_the_rows_it_needs():
+    """目的: 答えに付く出典を、値と言葉を出すのに要る行の物だけにする。
+    根拠: 使った行を 12 挙げた答えに、出典が 11 個付いた（2026-12-25 の実物）。
+    対象: research_conclude.needed。評価: 値を持つ行と、残りの言葉を持つ行だけが残る。何も重ならなければ、挙げた行のまま（上限まで）。"""
+    rows = [{"text": t} for t in ("夜のレンズは、2 年で 32〜63% 抑える。", "夜のレンズは、日中のレンズと同等の効果を示した。", "目薬は副作用が少ない。", "夜のレンズは、効果がある。")]
+    assert rcc.needed("夜のレンズは、2 年で 32〜63% 抑え、日中のレンズと同等の効果を示す。", [3, 2, 1, 0], rows) == [1, 0]
+    assert rcc.needed("qqqq", [2, 3], rows) == [2, 3]

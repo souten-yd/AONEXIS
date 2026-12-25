@@ -83,13 +83,13 @@ FEES = """# 小児近視治療の費用
 def test_a_sentence_is_shown_with_the_headings_and_columns_above_it():
     """目的: 値だけの文が、だれの・何の値かを、書き手と照合が見て分かること。
     根拠: 料金のページの「2 年目以降は年間約 121,000 円」（レッドライト治療の節）が、隣の治療の費用として結論に載り、照合も通った（2026-12-25 の伏せた採点）。
-    対象: Shelf.place・lines・block。評価: 上の段の見出しも付く。ページの題名（1 つだけの一番上の段）は付けない。表の続きの行には列の名前が付く。同じ所が続けば 1 度だけ。"""
+    対象: Shelf.place・lines・block。評価: 上の段の見出しも付く。ページの題名（1 つだけの一番上の段）は付けない。表の行には、値ごとに列の名前が付く（元の文は変えない）。同じ所が続けば 1 度だけ。"""
     shelf = rs.Shelf([{"title": "料金", "source": "web", "snippet": FEES}])
     at = {s: x.text for s, x in enumerate(shelf.sentences(1), 1)}
     year = next(s for s, text in at.items() if "121,000" in text)
     once = next(s for s, text in at.items() if "一括払い" in text)
     assert shelf.place(1, year) == "レッドライト治療 ＞ 初年度のお支払い目安"
-    assert shelf.place(1, once).endswith("＞ 列: | 支払い方法 | 初年度合計 |")
+    assert shelf.told(1, once).endswith("| 初年度合計: 270,600 円 |") and shelf.text(1, once) == at[once] and "初年度合計" not in at[once]
     assert shelf.lines([(1, year), (1, year)]) == [f"〔{shelf.place(1, year)}〕", *[f"[1.{year}] {at[year]}"] * 2]
     assert "〔レッドライト治療" in shelf.block(1, "2 年目の費用", 3_000) and "〔小児近視治療の費用" not in shelf.block(1, "2 年目の費用", 3_000)
     assert shelf.place(1, 99) == "" == rs.Shelf([{"title": "", "snippet": "見出しの無い文が、ここに 1 つだけあります。長さは三十字を超えます。"}]).place(1, 1)
@@ -160,4 +160,15 @@ def test_a_row_of_a_price_table_is_found_by_its_heading_and_columns():
     talk = "\n\n".join(f"費用のことは、受診したときに係の者が詳しくご案内しますので、気軽に聞いてください（その {i}）。" for i in range(12))
     page = f"## 案内\n\n{talk}\n\n## 治療ごとの費用\n\n| 治療 | 初年度 | 2 年目以降 |\n| --- | --- | --- |\n| 夜のレンズ（検査と診察とケア用品とサポートの全部を含む合計の額で、税込み） | 165,000円 | 5,500円 |\n| 目薬（検査と診察とサポートの全部を含む合計の額で、税込み。薬の量で変わる） | 30,000円 | 30,000円 |\n"
     shown = rs.Shelf([{"title": "", "source": "web", "snippet": page}]).block(1, "治療ごとの費用", 300)
-    assert "165,000円" in shown and "〔治療ごとの費用 ＞ 列: | 治療 | 初年度 | 2 年目以降 |〕" in shown
+    assert "165,000円" in shown and "初年度: 165,000円 | 2 年目以降: 5,500円 |" in shown
+
+
+def test_every_value_of_a_table_row_is_named_by_its_own_column():
+    """目的: 1 つの文に表の行が 2 つ入っていても、どの値がどの列かを数えずに分かるようにする。
+    根拠: 「目薬 | 5,500円 | 約 30,000円」の 5,500 円（検査代）を、初年度の費用として書いた（2026-12-25 の実物）。
+    対象: Shelf.told。評価: 列の数の合う行だけに名前を付ける。空の値・見出しの行・区切り線は出さない。列の数が違う行と、表でない縦棒はそのまま。"""
+    table = "| 治療 | 検査 | 初年度 |\n| --- | --- | --- |\n| レンズ | 5,500円 | 165,000円 |\n| 目薬 | 5,500円 | 約 30,000円 |\n| 赤い光 | | 270,600円 |\n| 合計だけ | 1円 |\n"
+    shelf = rs.Shelf([{"title": "", "snippet": table}, {"title": "", "snippet": "型は str | None | int のどれかで、これは表ではありません。説明の文が続きます。"}])
+    told = " ".join(shelf.told(1, s) for s in range(1, len(shelf.sentences(1)) + 1))
+    assert "| レンズ | 検査: 5,500円 | 初年度: 165,000円 |" in told and "| 目薬 | 検査: 5,500円 | 初年度: 約 30,000円 |" in told and "| 赤い光 | 初年度: 270,600円 |" in told
+    assert "---" not in told and "| 合計だけ | 1円 |" in told and shelf.told(2, 1) == shelf.text(2, 1)

@@ -16,6 +16,7 @@ from app.workflows.claim_check import _terms
 
 MIN_CHARS, MAX_CHARS = 30, 240      # これより短い行（表の升・見出し）は次とつなぎ、長い文は読点か空白で切る
 PLACE_CHARS = 40                    # 見出し 1 つを見せる字数
+COLUMN_CHARS = 16                   # 表の列の名前を見せる字数
 CELLS_CHARS = 140                   # 短い行が続く所（表）を 1 つにまとめる長さ
 Point = tuple[int, int]             # (資料の番号, 文の番号)。どちらも 1 始まり。文の 0 は「資料だけ」
 _END = re.compile(r"[。．！？!?]+[」』）)\]*]*|\.(?=\s+[A-Z0-9“\"(\[])")
@@ -173,6 +174,24 @@ def unmarked(text: str) -> str:
     return re.sub(r"([。．.])[。．]+$", r"\1", re.sub(r"\s*" + _MARK.pattern, "", text)).strip()
 
 
+_RULED = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+(?:\s*:?-{2,}:?)?\s*$")
+
+
+def _cells(line: str) -> list[str]:
+    return [" ".join(c.split()) for c in line.strip().strip("|").split("|")] if "|" in line else []
+
+
+def _columns(body: str, at: int) -> list[str]:
+    """at より上の、続いている表の列の名前（区切り線のすぐ上の行）。"""
+    above = body[:at].split("\n")[:-1]
+    for i in range(len(above) - 1, 0, -1):
+        if "|" not in above[i]:
+            return []
+        if _RULED.match(above[i]):
+            return _cells(above[i - 1])
+    return []
+
+
 class Shelf:
     """1 本の調査の資料と、その文。番号は 1 始まり。"""
 
@@ -194,7 +213,7 @@ class Shelf:
         return " ".join(str(self.sources[n - 1].get("title") or "").split())
 
     def place(self, n: int, s: int) -> str:
-        """文のある所: 上の見出し（2 段まで）と、表の行なら列の名前。文だけを渡すと、だれの・何の値かが分からない
+        """文のある所の見出し（2 段まで）。文だけを渡すと、だれの・何の値かが分からない
         （料金のページで、レッドライト治療の 2 年目の費用を、隣の治療の費用として書いた。2026-12-25）。"""
         own, body = self.sentences(n), str(self.sources[n - 1].get("snippet") or "")
         if not 1 <= s <= len(own):
@@ -211,18 +230,35 @@ class Shelf:
             path = [*(p for p in path if p[0] < level), (level, name)]
         if own[s - 1].text.startswith("#"):      # 文の頭の見出しより上の段だけ
             path = [p for p in path if p[0] < len(own[s - 1].text) - len(own[s - 1].text.lstrip("#"))]
-        names = [name for _, name in path[-2:]]
-        if "|" in own[s - 1].text:
-            above = body[:own[s - 1].at].rstrip(" ").split("\n")
-            above = above[:-1] if above and not above[-1].strip() else above
-            top = ""
-            for line in reversed(above):
-                if "|" not in line:
-                    break
-                top = line if re.search(r"[^\s|:-]", line) else top
-            if top:
-                names.append("列: " + " ".join(top.split())[:2 * PLACE_CHARS])
-        return " ＞ ".join(names)
+        return " ＞ ".join(name for _, name in path[-2:])
+
+    def around(self, n: int, s: int) -> str:
+        """文を選ぶときに、文の語に数える言葉（見出しと列の名前）。"""
+        one = self.sentences(n)[s - 1]
+        return f"{self.place(n, s)} {' '.join(_columns(str(self.sources[n - 1].get('snippet') or ''), one.at)) if '|' in one.text else ''}"
+
+    def told(self, n: int, s: int) -> str:
+        """モデルに見せる文。表の行には、値 1 つずつに列の名前を付ける（「| 目薬 | 検査: 5,500円 | 初年度: 約 30,000円 |」）。
+        列の名前を 1 度だけ見せると、数え間違えて、検査代を初年度の費用として書いた（2026-12-25）。"""
+        own, body = self.sentences(n), str(self.sources[n - 1].get("snippet") or "")
+        if not 1 <= s <= len(own) or own[s - 1].text.count("|") < 2:
+            return self.text(n, s)
+        at, end = own[s - 1].at, own[s - 1].end
+        head = _columns(body, at)
+        if at and body[at - 1] != "\n":      # 長い行の途中で切れた文は、どの列からかが分からない
+            return self.text(n, s)
+        out, lines = [], body[at:end].split("\n")
+        for i, line in enumerate(lines):
+            cells = _cells(line)
+            if i + 1 < len(lines) and len(cells) > 1 and _RULED.match(lines[i + 1]):
+                head = cells
+            elif _RULED.match(line):
+                continue
+            elif len(cells) > 1 and len(cells) == len(head):
+                out.append("| " + " | ".join(f"{h[:COLUMN_CHARS]}: {c}" if i and h and h != c else c for i, (h, c) in enumerate(zip(head, cells)) if c) + " |")
+            elif line.strip():
+                out.append(" ".join(line.split()))
+        return " ".join(out) or self.text(n, s)
 
     def lines(self, points: Iterable[Point], mark: Iterable[Point] = ()) -> list[str]:
         """文を番号つきで並べる。見出しの所が変わるたびに、〔見出し〕の行を挟む。mark の文には「→」を付ける。"""
@@ -231,7 +267,7 @@ class Shelf:
             if (here := self.place(n, s)) and (here, n) != last:
                 out.append(f"〔{here}〕")
             last = (here, n)
-            out.append(f"[{n}.{s}] {'→ ' if (n, s) in mark else ''}{self.text(n, s)}")
+            out.append(f"[{n}.{s}] {'→ ' if (n, s) in mark else ''}{self.told(n, s)}")
         return out
 
     def across(self, numbers: Iterable[int], focus: str, room: int, per: int = 2) -> list[Point]:
@@ -239,7 +275,7 @@ class Shelf:
         資料は 1 つの観点にしか渡さないので、別の観点で集めた資料に載っている値段や年齢が、抜けていた。"""
         pool = [(n, s, x) for n in numbers for s, x in enumerate(self.sentences(n), 1) if _FIGURE.search(x.text) and not _ASK.search(x.text) and not _LINKS.search(x.text)]
         own, money = _terms(focus), bool(_PRICE.search(focus))
-        has = [own & _terms(f"{self.place(n, s)} {x.text}") for n, s, x in pool]
+        has = [own & _terms(f"{self.around(n, s)} {x.text}") for n, s, x in pool]
         count = Counter(t for terms in has for t in terms)
         hits = [sum(math.log(1 + len(pool) / count[t]) for t in terms) for terms in has]
         top = max(hits, default=0.0)
@@ -266,5 +302,5 @@ class Shelf:
         """書き手に渡す 1 件分。"""
         source = self.sources[n - 1]
         own = self.sentences(n)
-        picked = pick(own, f"{source.get('query', '')} {focus}", room, [self.place(n, s) for s in range(1, len(own) + 1)] if sum(len(x.text) for x in own) > room else None)
+        picked = pick(own, f"{source.get('query', '')} {focus}", room, [self.around(n, s) for s in range(1, len(own) + 1)] if sum(len(x.text) for x in own) > room else None)
         return f"[{n}] ({source.get('source', '')}{note}) {self.title(n)}\n" + "\n".join(self.lines((n, s) for s in picked))

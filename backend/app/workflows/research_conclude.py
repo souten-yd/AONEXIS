@@ -13,7 +13,7 @@ from app.workflows import research_match as rm
 from app.workflows.claim_check import _terms
 from app.workflows.research_sentences import unmarked
 
-MOST = 8                # 結論に置く行の数の上限
+MOST = 9                # 結論に置く行の数の上限
 FEW = 5                 # 結論がこれより短ければ、触れていない観点の、何がどう変わったかを言う行を足す
 ENOUGH = 5              # 確かめた行がこれより少なければ、確かめ切れなかった行からも選ばせる
 MAX_TOKENS = 760
@@ -40,6 +40,7 @@ USED, USED_MOST = 5, 12 # 答え 1 つに使うよう頼む行の数と、受け
 INSTEAD = 3             # 言い切れなかった答え 1 つの代わりに置く行の数の上限
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
 _CHANGE = re.compile(r"減|増え|増加|短縮|改善|向上|低下|上昇|抑制|抑え|伸び|延び|早ま|速く|[良悪高低長短]くな")
+_JARGON = re.compile(r"\b(?:MD|RR|OR|HR|SMD|CI|SD|SE)\b|オッズ比|信頼区間|\bp\s*[<=＜]")      # 統計の言葉のままの値。結論では、ほかに行があればそちらを先にする
 _YET = re.compile(r"見込|予想|予測|想定|目指|目標|予定|必要とされ")      # まだ起きていない事。数値があっても、答えの代わりにはならない
 _NONE = re.compile(r"(?m)^\W{0,8}無し\s{0,4}((?:\d{1,2}(?!\d)[\s,、，・]{0,4})+)[。.]?\s*$")
 _KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
@@ -85,9 +86,25 @@ def absent(raw: str, count: int) -> list[int]:
     return sorted({n for m in _NONE.finditer(unicodedata.normalize("NFKC", raw)) for x in re.findall(r"\d+", m[1]) if 0 <= (n := int(x) - 1) < count})
 
 
-def stands_in(used: list[int], rows: list[dict]) -> list[int]:
-    """言い切れなかった答えの代わりに置く行。使おうとした行のうち、値のある行から INSTEAD 行まで（1 行だけだと、「方法ごとの効果」の答えが 1 つの方法だけになった）。"""
-    return sorted(used, key=lambda n: not rm.figures(rm.normal(rows[n]["text"])))[:INSTEAD]
+def in_turn(refused: list[list[int]], rows: list[dict]) -> list[int]:
+    """言い切れなかった答えの代わりに置く行。答え 1 つにつき、使おうとした行のうち、値のある読みやすい行から INSTEAD 行まで（1 行だけだと、「方法ごとの効果」が 1 つの方法だけになった）。
+    答えの順に 1 行ずつ取る（始めの答えの行だけで結論が埋まり、「始める時期」が落ちた）。"""
+    best = [sorted(used, key=lambda n: (bool(_JARGON.search(rows[n]["text"])), not rm.figures(rm.normal(rows[n]["text"]))))[:INSTEAD] for used in refused]
+    return list(dict.fromkeys(used[i] for i in range(INSTEAD) for used in best if i < len(used)))
+
+
+def needed(text: str, used: list[int], rows: list[dict]) -> list[int]:
+    """使った行のうち、答えの値と言葉を出すのに要る物だけ。行を 12 も挙げることがあり、1 行に出典が 11 個付いた（2026-12-25）。"""
+    def parts(t: str) -> set:
+        return {("値", v) for v, _, _ in rm.figures(rm.normal(t))} | _terms(t)
+    left, out = parts(text), []
+    while left and len(out) < USED:
+        gain = {n: sum(3 if isinstance(p, tuple) else 1 for p in left & parts(rows[n]["text"])) for n in used if n not in out}
+        if not gain or gain[best := max(gain, key=lambda n: (gain[n], -used.index(n)))] < (2 if out else 1):
+            break
+        out.append(best)
+        left -= parts(rows[best]["text"])
+    return [n for n in used if n in out] or used[:USED]
 
 
 def beside(told: list[str], rows: list[dict]) -> list[dict]:
@@ -110,7 +127,7 @@ def fill(told: list[str], rows: list[dict], shown: list[dict], apart: Iterable[s
     seen, want = {r["section"] for r in shown} | set(apart), _terms(" ".join(asked))
     best: dict[str, dict] = {}
     for row in rows:
-        if row["section"] not in seen and firm(row) and _CHANGE.search(row["text"]) and not _YET.search(row["text"]) and any(u for _, u, _ in rm.figures(rm.normal(row["text"]))) \
+        if row["section"] not in seen and firm(row) and _CHANGE.search(row["text"]) and not _JARGON.search(row["text"]) and not _YET.search(row["text"]) and any(u for _, u, _ in rm.figures(rm.normal(row["text"]))) \
                 and _worth(row, want) > _worth(best.get(row["section"]), want):
             best[row["section"]] = row
     return list(best.values())[:max(0, FEW - len(told))]
