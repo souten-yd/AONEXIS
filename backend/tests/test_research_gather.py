@@ -155,12 +155,12 @@ def test_aspects_come_before_paraphrases_when_there_are_too_many_queries():
 
 def test_scarce_searches_go_to_the_question_first():
     """根拠: 2026-12-25 の実測で、DuckDuckGo は間隔を空けても短い間の 11 本目を断り、2 周目（足りない観点・新しい言葉）が全部失敗した。
-    評価: 少ない枠でも、問い全体の日本語と英語・公的な資料と、入るだけの観点が残り、1 周目と 2 周目で 10 本を超えない。"""
+    評価: 少ない枠でも、問い全体・公的な資料と、入るだけの観点が残り、1 周目と 2 周目で 10 本を超えない。"""
     from app.workflows.research_tools import DUCK_ROOM
 
     outline = _outline()
     first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
-    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.en[0], outline.aspects[0].query} <= {a.query for a in first}
+    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.aspects[0].query} <= {a.query for a in first}
     wanted = [(f"{x} 調査", i) for i, x in enumerate(("測定", "助成", "結露", "工期", "騒音", "保険"))]
     second = rs.next_asks(outline, wanted, ["web"], [], DUCK_ROOM[1])
     assert len(second) == DUCK_ROOM[1] and sum(DUCK_ROOM) <= 10
@@ -503,7 +503,7 @@ def test_a_query_without_the_names_in_the_question_gets_them():
     """Rust と Go の問いで「server migration motivation reasons」と、名前の無い検索語が作られた（2026-12-25 の実物）。略した名前（MoE）は、計画の検索語にあれば名前とみなす。"""
     def made(question, query, **change):
         return ro.complete_outline(question, {"aspects": [{"name": "移行の理由", "query": query}], "phrases": ["Rust and Go"], "en": ["Rust vs Go for servers"], **change}).aspects[0].query
-    assert made("サーバーで Rust と Go のどちらを選ぶか", "server migration reasons") == "Rust and Go server migration reasons" and made("サーバーで Rust と Go のどちらを選ぶか", "Go server migration") == "Go server migration"
+    assert made("サーバーで Rust と Go のどちらを選ぶか", "server migration reasons") == "Rust Go server migration reasons" and made("サーバーで Rust と Go のどちらを選ぶか", "Go server migration") == "Go server migration"
     assert made("Mixture of Experts の推論を速くする研究", "MoE routing latency", en=["MoE inference"], phrases=["mixture of experts"]) == "MoE routing latency"
 
 
@@ -511,3 +511,27 @@ def test_a_word_that_only_ends_like_a_law_is_not_a_law():
     """「方法のうち」の「法の」が法律の問いと読まれ、睡眠の問いの英語の検索語に Japan が付いた（2026-12-25 の実物）。"""
     assert "jp_rules" not in ro.kinds_of("睡眠の質を上げる方法のうち、効くのはどれか") and "jp_rules" not in ro.kinds_of("認知行動療法、運動療法の違い")
     assert "jp_rules" in ro.kinds_of("電気事業法の改正点") and "jp_rules" in ro.kinds_of("建築基準法、消防法の違い")
+
+
+@pytest.mark.parametrize("kinds", [["jp_rules"], ["tech"], ["jp_rules", "academic"]])
+def test_seven_aspects_all_get_a_search_when_searches_are_scarce(kinds):
+    """根拠: 制度の問いは公的な資料に 1 本使うので、7 観点のうち 1 つが 2 周目でもこぼれた（2026-12-25 の点検で再現）。評価: 6 本と 4 本の枠で、全部の観点が 1 度は引かれる。"""
+    from app.workflows import research_discover as rdis
+    from app.workflows.research_tools import DUCK_ROOM
+
+    outline = _outline(kinds=kinds, aspects=[{"name": n, "query": f"断熱 {n}"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明")])
+    first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
+    late = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in {x.aspect for x in first}]
+    seen = rdis.Discovery(words=[rdis.Word(w, "", "", f"{w} とは", ["a", "b"], 2) for w in ("気密", "熱橋")], gaps=[{"name": "窓", "query": "窓 結露", "aspect": 0}])
+    second = rs.next_asks(outline, seen.wanted(late), ["web"], [a.query for a in first], DUCK_ROOM[1])
+    assert {a.aspect for a in [*first, *second]} >= set(range(7)) and len(first) <= DUCK_ROOM[0] and len(second) <= DUCK_ROOM[1]
+
+
+def test_words_that_are_not_the_subject_are_not_added_to_queries():
+    """根拠: 問いの RCT・EV・What を対象の名前と読み、「睡眠の質 睡眠の質 光」「家庭用蓄電池 家庭用蓄電池 価格」と、同じ語を重ねた（2026-12-25 の点検で再現）。"""
+    def made(question, query, **change):
+        return ro.complete_outline(question, {"aspects": [{"name": "観点", "query": query}], **change}).aspects[0].query
+    sleep = {"ja": ["睡眠の質 改善 方法"], "phrases": ["sleep quality"], "en": ["sleep quality RCT"]}
+    assert made("睡眠の質を上げる方法で RCT で効いた物は?", "睡眠の質 光 照明 メタ解析", **sleep) == "睡眠の質 光 照明 メタ解析"
+    assert made("What are the most effective ways to improve sleep quality?", "sleep quality exercise meta-analysis", **sleep) == "sleep quality exercise meta-analysis"
+    assert made("サーバーを Rust で書き直した会社の理由", "サーバー 書き換え 理由 事例", ja=["サーバー Rust 書き換え"], phrases=["Rust rewrite"]) == "Rust サーバー 書き換え 理由 事例"

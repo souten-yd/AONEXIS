@@ -84,13 +84,13 @@ class Discovery:
 
     def wanted(self, unasked: list[tuple[str, int]] | None = None) -> list[tuple[str, int]]:
         """次に調べる（検索語, 観点の番号）。足りない観点と新しい言葉を交互に。
-        unasked は、枠が足りずにまだ一度も引いていない観点。そのままだと章が空になるので、先頭に 2 本続けて置く。"""
+        unasked は、枠が足りずにまだ一度も引いていない観点。そのままだと章が空になるので、全部を先に置く。"""
         gaps, words = [(g["query"], g["aspect"]) for g in self.gaps], [(w.query, -1) for w in self.words]
         better = {aspect: query for query, aspect in reversed(gaps)}      # 1 周目を読んで作り直した検索語があれば、そちらで引く
         late = [(better.get(aspect, query), aspect) for query, aspect in unasked or []]
-        gaps = [*late, *(g for g in gaps if g[1] not in {aspect for _, aspect in late})]
-        head, gaps = (gaps[:1], gaps[1:]) if late else ([], gaps)
-        return [*head, *(x for i in range(max(len(gaps), len(words))) for x in (*gaps[i:i + 1], *words[i:i + 1]))]
+        gaps = [g for g in gaps if g[1] not in {aspect for _, aspect in late}]
+        first, second = (words, gaps) if late else (gaps, words)
+        return [*late, *(x for i in range(max(len(gaps), len(words))) for x in (*first[i:i + 1], *second[i:i + 1]))]
 
     def record(self) -> dict:
         """進捗と報告の記録へ残す形。"""

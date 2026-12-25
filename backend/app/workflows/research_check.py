@@ -76,6 +76,12 @@ class Passed(NamedTuple):
     points: list[Point]
 
 
+def cites(claim: dict) -> list[int]:
+    """見せる引用。照合で支えると分かった資料だけにする（分からなかった資料は残す）。"""
+    per = claim.get("per_source") or {}
+    return [n for n in claim["cited"] if per.get(str(n)) not in DROP] or [*claim["cited"]]
+
+
 class Checker:
     def __init__(self, sources: list[dict], complete: rj.Complete | None, *, parallel: int = 1, budget_s: float | None = None,
                  emit: Callable[..., None] | None = None) -> None:
@@ -121,10 +127,11 @@ class Checker:
         return added
 
     def compose(self, section: str, text: str, rows: list[dict]) -> dict:
-        """確かめた行をつないで書いた文を、冒頭の結論に置く。呼び出し側が、行だけで言い切れると確かめてある。出典は、行を支えた資料。"""
-        keep = [n for n in dict.fromkeys(n for r in rows for n in r["cited"]) if any((r.get("per_source") or {}).get(str(n)) == "supported" for r in rows)]
-        points = [p for r in rows for p in r["points"] if not keep or p[0] in keep]
-        claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": self.clean(text), "verdict": "supported", "cited": keep or [*rows[0]["cited"]],
+        """確かめた行をつないで書いた文を、冒頭の結論に置く。rows は、どれも根拠の文で確かめられた行だけ（呼び出し側が選び、行だけで言い切れることも確かめてある）。
+        出典は、どの行の物も残す（1 行の分でも落とすと、その行の事実が別の資料の話になる）。"""
+        keep = list(dict.fromkeys(n for r in rows for n in cites(r)))
+        points = [p for r in rows for p in r["points"] if p[0] in keep]
+        claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": self.clean(text), "verdict": "supported", "cited": keep,
                  "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows],
                  "reasons": [f"一覧の {len(rows)} 行をつないだ文。もとの行は、それぞれ根拠の文と照合した"]}
         claim.pop("derivation", None)
@@ -399,9 +406,8 @@ class Checker:
 
     # ---- 仕上げ ----
     def line(self, claim: dict) -> str:
-        """報告の 1 行。引用は、照合で支えると分かった資料だけにする（分からなかった資料は残す）。"""
-        per = claim.get("per_source") or {}
-        cited = [n for n in claim["cited"] if per.get(str(n)) not in DROP] or claim["cited"]
+        """報告の 1 行。"""
+        cited = cites(claim)
         note = "（推論）" if claim["verdict"] == "inferred" else ""
         if claim["verdict"] == "derived" and (d := claim.get("derivation")):
             note = f"（計算: {d['formula']} = {d['value']} {d['unit']}）"

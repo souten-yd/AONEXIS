@@ -129,7 +129,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
         asks = rs.first_asks(outline, allowed, room[0])
         await gather.collect(asks, pages=flow.fetch)
-        asked = {a.aspect for a in asks if a.source == "web"}      # 自分の検索語で引いた観点
+        asked = {a.aspect for a in asks if a.source == "web" or "web" not in allowed}      # 自分の検索語で引いた観点
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))

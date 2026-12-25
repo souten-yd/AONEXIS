@@ -139,7 +139,7 @@ def test_leftover_numbers_at_the_head_are_read_and_real_figures_stay():
 
 def test_what_was_studied_without_its_result_gives_way_to_results():
     """「1104人の参加者を含む18の試験で、2 つの療法の効果が検討された。」のような、結果の無い行が一覧の 3 割を占めた（2026-12-25、睡眠の問い）。ほかに何も無い観点では残す。"""
-    empty = ["1104人の参加者を含む18の試験において、BBTI法とCBT-I等の効果が検討された。", "精神疾患群92人と対照群82人を比較した。", "睡眠に悩みを持つ成人を対象とした試験である。", "介入は、主に健康な集団を対象としている。"]
+    empty = ["1104人の参加者を含む18の試験において、BBTI法とCBT-I等の効果が検討された。", "精神疾患群92人と対照群82人を比較した。", "睡眠に悩みを持つ成人を対象とした試験である。", "この研究は、主に健康な集団を対象としている。"]
     result = ["太極拳は、総睡眠時間を平均 23 分延ばした。", "2 つの療法を比較した試験で、寝つくまでの時間が 12 分短くなった。"]
     rows = [(text, [(n, 1)]) for n, text in enumerate([*empty, *result], 1)]
     assert [t for t, _ in rr.fit(rows, [])[0]] == result and [t for t, _ in rr.fit(rows[:2], [])[0]] == empty[:2]
@@ -150,3 +150,17 @@ def test_a_line_copied_from_a_table_is_not_a_row():
     page = "1.4 本記事では、タブレット型・モバイル型のタイプ別の料金を比較して、解説していく。\n1.5 この記事では、30 店で注文の間違いが 87% 減ったと説明し、理由も挙げた。"
     assert [t for t, _ in rr.items(page, {1})] == ["この記事では、30 店で注文の間違いが 87% 減ったと説明し、理由も挙げた。"]      # 記事の前置きも、分かったことではない
     assert rr.items("1.2 Go の計測は 5.34 | 5.36 | 4,059 | 417 である。\n1.3 Go は 2 秒で動く。", {1}) == [("Go は 2 秒で動く。", [(1, 3)])]
+
+
+def test_rows_that_answer_the_question_are_not_taken_for_empty_ones():
+    """根拠: 2026-12-25 の点検で、結果の無い行・表の行・記事の前置きを落とす決まりが、次の行も落としていた。評価: 数値の行と並べても、どれも残る。"""
+    keep = ["国の補助金は、2026 年 4 月 1 日より後に契約した個人の戸建て住宅を対象としている。", "経済産業省は、2027 年度に補助率を 1/2 へ引き上げることを検討している。",
+            "認知行動療法は、不眠の治療で最も効果が高いと評価されている。", "Discord は GC の停止で応答が 2 秒遅れたことが Go をやめた理由だと分析した。"]
+    assert [t for t, _ in rr.fit([(text, [(n, 1)]) for n, text in enumerate([*keep, "太極拳は、総睡眠時間を平均 23 分延ばした。"], 1)], [])[0]][:4] == keep
+    lines = ["停止の条件は、idle || force が真のときである。", "戻り値の型は str | None | bytes である。", "相関係数は |r| = 0.62 で、強い関連があった。",
+             "この資料では、待ち時間の上限が 15 分であると説明している。", "本資料では、蓄電池の回収年数を 15 年と説明している。"]
+    assert [t for t, _ in rr.items("\n".join(f"1.{n} {line}" for n, line in enumerate(lines, 1)), {1})] == lines
+
+
+def test_an_honest_nothing_is_not_a_broken_reply():
+    assert rr.nothing("3 なし\n12.4 なし\n資料 7: なし。") and not rr.nothing("お答えできません。") and not rr.nothing("") and not rr.nothing("3 なし\n4.1 価格は 5 万円である。")

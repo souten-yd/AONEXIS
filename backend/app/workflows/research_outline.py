@@ -33,7 +33,7 @@ SAME_ASPECT = 0.6                # 観点の名前の語の重なりが、これ
 # LLM の観点が足りないときに、重ならない物から足す
 SPARE_ASPECTS = ("全体像", "仕組みと種類", "実績と数値", "費用と効果", "課題と失敗例", "規則と標準", "ほかの選択肢との比較", "最近の動き")
 
-_RULES_RE = re.compile(r"法(?:令|律|改正|的)|[^\W\d_方手製療寸文用作技解工話論]法(?:[（()）、。の・\s]|$)|条例|省令|告示|施行|義務|規制|許可|届出|届け出|申請|補助金|助成|給付|税|制度|行政|自治体")
+_RULES_RE = re.compile(r"医療法(?!人)|法(?:令|律|改正|的)|[^\W\d_方手製療寸文用作技解工話論]法(?:[（()）、。の・\s]|$)|条例|省令|告示|施行|義務|規制|許可|届出|届け出|申請|補助金|助成|給付|税|制度|行政|自治体")
 _TECH_RE = re.compile(r"実装|ライブラリ|サーバー?|データベース|アルゴリズム|プログラム|ソフトウェア|機械学習|深層学習|言語モデル|推論|コード|"
                       r"\b(?:API|SDK|GPU|CPU|LLM|SQL|OSS|HTTP|Python|Rust|Linux|Docker|Kubernetes|framework|library|inference|open[- ]source)\b", re.I)
 _NEW_RE = re.compile(r"最近|最新|新しい|動向|動き|トレンド|今後|登場|\b(?:latest|recent|emerging|trends?|new)\b", re.I)
@@ -181,14 +181,20 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
     nouns = _nouns(question)
     core = (ja or [" ".join(nouns) or subject])[0]
     named = same_subject([*ja, *en, *phrases, question])
-    # 問いに英字の名前（Rust・Go）があるのに、名前が 1 つも無い検索語（server migration reasons）は、ほかの物の資料を集める
-    proper = r"(?<![A-Za-z])[A-Z][A-Za-z0-9.+#]+"
-    names = {n.casefold() for n in re.findall(proper, " ".join([question, *en, *phrases]))} if re.search(proper, question) else set()
+    # 問いの対象が英字の名前（Rust・Go）なのに、名前が 1 つも無い検索語（server migration reasons）は、ほかの物の資料を集める。
+    # 対象の名前は、問いと英語の句の両方に出る物だけ（問いの RCT・What は対象ではない）。略した名前（MoE）が付いていれば、名前とみなす
+    latin_words = re.compile(r"[A-Za-z][A-Za-z0-9.+#]*")
+    proper = re.compile(r"(?<![A-Za-z])[A-Z][A-Za-z0-9.+#]+")
+    core_words = {w.casefold() for w in latin_words.findall(" ".join(phrases))}
+    names = [n for n in dict.fromkeys(proper.findall(question)) if n.casefold() in core_words][:2]
+    known = {n.casefold() for n in proper.findall(" ".join([question, *ja, *en, *phrases]))} if names else set()
 
     def fit(query: str) -> str:
         """対象の名前が抜けた検索語に、名前を足す。"""
-        if query and not (named(query) and (not names or names & {w.casefold() for w in re.findall(r"[A-Za-z][A-Za-z0-9.+#]+", query)})):
-            query = f"{(phrases or en or [''])[0] if not is_japanese(query) else core.split()[0]} {query}".strip()
+        if query and names and not known & {w.casefold() for w in latin_words.findall(query)}:
+            return " ".join([*names, query])
+        if query and not named(query):
+            return f"{(phrases or [''])[0] if not is_japanese(query) else core.split()[0]} {query}".strip()
         return query
 
     def add(name: str, query: str) -> None:

@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 
 from app.workflows import research_match as rm
 from app.workflows.claim_check import _terms
+from app.workflows.research_sentences import unmarked
 
 MOST = 7                # 結論に置く行の数の上限
 FEW = 6                 # 結論がこれより短ければ、触れていない観点の行を足す
@@ -41,6 +43,11 @@ _VAGUE = re.compile(r"(?:(?:重要|不可欠|必要|大切|有効)(?:である|�
 
 def vague(text: str) -> bool:
     return bool(_VAGUE.search(text)) and not rm.figures(rm.normal(text))
+
+
+def firm(claim: dict) -> bool:
+    """根拠の文と照合して、確かめられた行か（LLM が失敗して、語の重なりだけで決めた判定は数えない）。"""
+    return claim["verdict"] in ("supported", "derived") and claim.get("by") != "fallback"
 
 
 def candidates(claims: list[dict]) -> list[dict]:
@@ -77,32 +84,36 @@ def beside(told: list[str], rows: list[dict]) -> list[dict]:
     return out
 
 
-def fill(told: list[str], rows: list[dict], shown: list[dict]) -> list[dict]:
+def fill(told: list[str], rows: list[dict], shown: list[dict], apart: Iterable[str] = ()) -> list[dict]:
     """結論が FEW 行に足りないとき、まだ触れていない観点から、数値のある行を 1 つずつ足す。
-    候補を聞いた問いで、結論がいちばん有名な 1 つの話だけになった（2026-12-25 の睡眠の問い）。shown は、答えに使った行と、もう選んだ行。"""
-    seen, out = {r["section"] for r in shown}, []
+    候補を聞いた問いで、結論がいちばん有名な 1 つの話だけになった（2026-12-25 の睡眠の問い）。shown は、答えに使った行と、もう選んだ行。
+    apart は、問いに直には答えない章（新しい言葉の説明）の名前。確かめ切れなかった行も、ここからは足さない。"""
+    seen, out = {r["section"] for r in shown} | set(apart), []
     for row in rows:
-        if len(told) + len(out) < FEW and row["section"] not in seen and rm.figures(rm.normal(row["text"])):
+        if len(told) + len(out) < FEW and row["section"] not in seen and firm(row) and rm.figures(rm.normal(row["text"])):
             seen.add(row["section"])
             out.append(row)
     return out
 
 
 def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
-    """返事 → 行をつないで書いた答えの (文, 使った行)。使った行の番号の無い答えは、確かめられないので捨てる。"""
+    """返事 → 行をつないで書いた答えの (文, 使った行)。使った行の番号の無い答えは、確かめられないので捨てる。
+    文の途中に写した [1] は行の番号なので消す（残すと、関係の無い資料の出典になる）。"""
     out: list[tuple[str, list[int]]] = []
     for line in raw.splitlines():
         if m := _ANSWER.match(line):
             used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED_MOST]
-            if used and len(m[2]) >= 10:
-                out.append((m[2].strip(), used))
+            if used and len(text := unmarked(m[2])) >= 10:
+                out.append((text, used))
     return out[:ANSWERS]
 
 
 def _unseen(text: str, told: str) -> bool:
-    """答えに、使った行のどこにも無い数値（年も含む）があるか。「3 つの壁」のように数えただけの数は別。"""
-    have = {v for v, _, _ in rm.figures(rm.normal(told))} | rm.counted(rm.normal(text))
-    return any(v not in have and v != 1 for v, _, _ in rm.figures(rm.normal(text)))
+    """答えに、使った行のどこにも無い数値（年も含む。「5 年」と「5%」は別の数値）があるか。「3 つの壁」のように数えただけの数と「1 つの目安」は別。"""
+    have = {(v, u) for v, u, _ in rm.figures(rm.normal(told))}
+    known, bare, counted = {v for v, _ in have}, {v for v, u in have if not u}, rm.counted(rm.normal(text))
+    return any((v, u) not in have and v not in bare and v not in counted and not (not u and v in known) and not (v == 1 and u in ("", "つ", "件"))
+               for v, u, _ in rm.figures(rm.normal(text)))
 
 
 def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
@@ -111,5 +122,7 @@ def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
 
 def proved(raw: str, written: list[tuple[str, list[int]]], rows: list[dict]) -> list[int]:
     """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。使った行に無い数値のある答えは、「はい」でも使わない。"""
-    told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}:?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
+    told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}[:.)、]?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
+    if len(written) == 1 and not told and (only := re.match(r"\W{0,8}(はい|いいえ)", raw)):      # 1 つだけ聞くと、番号を付けないことがある
+        told = {1: only[1]}
     return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _unseen(text, " ".join(rows[n]["text"] for n in used))]

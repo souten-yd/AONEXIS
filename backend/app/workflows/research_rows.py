@@ -97,9 +97,14 @@ def cited(text: str) -> bool:
 
 
 # 何を調べたかだけを言い、結果を言わない行（「18 の試験で、2 つの療法の効果が検討された。」）
-_NO_RESULT = re.compile(r"(?:検討|比較|評価|検証|調査|分析|解析)(?:が行われ|を行っ|が実施され|され|し)(?:た|ている|ています)[。.]?$|(?:を対象(?:と|に)し(?:た|ている)[^、。]{0,30}(?:試験|研究|調査)(?:である|です)?|を対象としている)[。.]?$")
+# 「〜と評価されている」「〜を始めることを検討している」は、中身のある行なので残す
+_NO_RESULT = re.compile(r"(?<![とを])(?:検討|比較|評価|検証|調査|分析|解析)(?:が行われ|を行っ|が実施され|され|し)(?:た|ている|ています)[。.]?$"
+                        r"|(?:効果|影響|関連|関係|違い|有効性|安全性|[人件名例])を(?:検討|比較|評価|検証|調査|分析|解析)し(?:た|ている|ています)[。.]?$"
+                        r"|を対象(?:と|に)し(?:た|ている)[^、。]{0,30}(?:試験|研究|調査|解析)(?:である|です)?[。.]?$|(?:試験|研究|調査|レビュー|解析)は[^。]{0,120}を対象としている[。.]?$")
 # 「本記事では、タイプ別の料金を比較して解説していく。」は、その記事が何を書くかを言うだけで、分かったことではない
-_ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は).{0,120}(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
+_ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は)[^\d]{0,120}(?<!と)(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
+_TABLE = re.compile(r"^\s*\|| \| [^|]*[^|\s] \| [^|]*[^|\s] \| |\d \| \d[^|]* \| \d")      # 表の 1 行をそのまま写した物は、読んでも分からない。式の a || b・|r| は別
+_NOTHING = re.compile(r"\W{0,6}(?:資料\s{0,2})?\d{1,3}(?:\.\d{1,3})?[\s.:：、]{0,4}(?:なし|無し)[。.]?")
 
 
 def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
@@ -113,10 +118,16 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
         body = _BULLET.sub("", unmarked(line))
-        if points and cited(line) and len(body) >= 6 and body.count("|") < 2 and not _ABOUT_PAGE.search(body):      # 表の 1 行をそのまま写した物は、読んでも分からない
+        if points and cited(line) and len(body) >= 6 and not _TABLE.search(body) and not _ABOUT_PAGE.search(body):
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
     return list(out.items())
+
+
+def nothing(text: str) -> bool:
+    """「この資料には答えが無い」だけの返事か（断り・崩れた返事とは違い、もう一度聞いても変わらない）。"""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return bool(lines) and all(_NOTHING.fullmatch(line.strip()) for line in lines)
 
 
 def loses(gone: str, kept: str) -> bool:

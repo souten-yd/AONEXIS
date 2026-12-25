@@ -19,6 +19,7 @@ Search = Callable[[str, int], Awaitable[list[dict]]]
 SearchFrom = Callable[[str, str, int], Awaitable[list[dict]]]
 
 WEB_RESULTS, PAPER_RESULTS, LOCAL_RESULTS = 10, 8, 12
+SCARCE = 8             # 1 周目がこれより少なければ、少ない枠とみなす
 WEB_ROOM = (12, 6)      # 1 周目と 2 周目の一般検索の本数の上限。SearXNG の無い機械（DuckDuckGo だけ）では research_tools.DUCK_ROOM まで減らす
 LOCAL = ("rag", "knowledge", "local_code", "patent", "market")      # 渡された専用の検索の関数が受け持つ情報源
 OWN = ("rag", "knowledge", "local_code")      # そのうち、この機械の中だけを探す物（検索語が外へ出ない）
@@ -60,8 +61,9 @@ def first_asks(outline: Outline, allowed: list[str] | set[str], room: int = WEB_
     """1 周目に頼む検索。allowed は利用者が選んだ情報源（秘密の会話・守る資料では、手元の物だけが来る）。並びは大事な順。"""
     asks: list[Ask] = []
     if "web" in allowed:
-        whole = [*outline.ja[:1], *outline.en[:1]]
-        again = [*outline.ja[1:2], *outline.en[1:2]]
+        only_ja = room < SCARCE and bool(outline.ja) and set(outline.kinds) <= {"jp_rules", "general"} and "jp_rules" in outline.kinds
+        whole = [*outline.ja[:1], *([] if only_ja else outline.en[:1])]      # 日本の制度の問いでは、少ない枠を英語の検索に使わない
+        again = [*outline.ja[1:2], *outline.en[1:2], *(outline.en[:1] if only_ja else [])]
         gov = [f"{outline.ja[0]} site:go.jp"] if "jp_rules" in outline.kinds and outline.ja else []
         keep = distinct([*whole, *(a.query for a in outline.aspects), *again])
         # 観点の検索語が問い全体の物とほぼ同じなら、1 本にまとめて観点の番号を付ける

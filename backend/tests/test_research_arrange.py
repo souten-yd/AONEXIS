@@ -418,10 +418,11 @@ def test_a_missed_restatement_keeps_its_source_only_when_it_backs_the_row():
 def test_a_short_conclusion_is_filled_from_the_topics_it_does_not_mention():
     """根拠: 「効果が確かめられている方法はどれか」に、結論が認知行動療法の 2 行だけになり、運動や光の行は本文に埋もれた（2026-12-25 の実物）。
     評価: 触れていない観点の、数値のある行だけが 1 つずつ足され、FEW 行で止まる。足りていれば何も足さない。"""
-    row = lambda section, text: {"section": section, "text": text}      # noqa: E731
+    row = lambda section, text, verdict="supported": {"section": section, "text": text, "verdict": verdict}      # noqa: E731
     used = row("認知行動療法", "寛解は 54% である。")
     rows = [used, row("認知行動療法", "効果量は 0.98 である。"), row("運動", "運動は大切である。"), row("運動", "得点が 3.22 良くなった。"), row("光", "光で 10 分早まる。"), row("食事", "28 日で 5% 良くなった。")]
-    assert [r["section"] for r in rcc.fill(["1 行目"], rows, [used])] == ["運動", "光", "食事"] and rcc.fill(["1 行目"], rows, [used])[0] is rows[3]
+    rows += [row("言葉", "効率は 26% である。"), row("薬", "7 分早まる。", "not_checked")]      # 新しい言葉の説明と、確かめ切れなかった行は足さない
+    assert [r["section"] for r in rcc.fill(["1 行目"], rows, [used], {"言葉"})] == ["運動", "光", "食事"] and rcc.fill(["1 行目"], rows, [used])[0] is rows[3]
     assert len(rcc.fill(["済"] * (rcc.FEW - 1), rows, [used])) == 1 and not rcc.fill(["済"] * rcc.FEW, rows, [used])
 
 
@@ -432,3 +433,46 @@ def test_a_note_goes_before_the_full_stop():
     claim = {"text": "睡眠の質を改善する。", "verdict": "inferred", "cited": [15], "per_source": {}}
     assert Checker.line(None, claim) == "- 睡眠の質を改善する（推論）。[15]"
     assert Checker.line(None, {**claim, "text": "差は 3 点", "verdict": "supported"}) == "- 差は 3 点[15]"
+
+
+def test_an_answer_is_not_made_from_rows_that_were_not_confirmed():
+    """根拠: 照合が時間切れの行（資料 3）と確かめた行（資料 8）をつないだ答えが「確認済み」になり、資料 3 の事実に [8] だけが付いた（2026-12-25 の点検で再現）。
+    評価: 確かめていない行を使う答えは出さず、行のまま、判定もそのままで置く。確かめた行だけの答えには、使った行の出典が全部付く。"""
+    class NoCheck(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if "答えごとに" in messages[0]["content"]:
+                return "1 はい"
+            if "根拠の検査係" in messages[0]["content"]:
+                raise RuntimeError("落ちた")
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+
+    report, _, checker = write(NoCheck("変えません", conclusion=f"答え 5, 6: {ANSWER}"))
+    lead = [c for c in checker.claims if c["lead"]]
+    assert ANSWER not in report and lead and not any(c.get("from_rows") for c in lead)
+    row = lambda verdict, by="llm": {"verdict": verdict, "by": by}      # noqa: E731
+    assert [rcc.firm(row(*x)) for x in (("supported",), ("derived",), ("supported", "fallback"), ("not_checked",), ("partially_supported",))] == [True, True, False, False, False]
+
+
+def test_the_reply_about_answers_is_read_in_the_forms_models_use():
+    """「1. はい」「1) はい」と、1 つだけ聞いたときの「はい」を読む。答えの文に写した行の番号は、出典の印と読み違えないよう消す。値の単位が違えば、行に無い数値とみなす。"""
+    rows = [{"text": "保証は 15 年である。"}, {"text": "費用は 5% 下がった。"}]
+    one = rcc.answers("答え 1: 蓄電池の保証は 15 年である[1]。", rows)
+    assert one == [("蓄電池の保証は 15 年である。", [0])]
+    assert all(rcc.proved(said, one, rows) == [0] for said in ("1 はい", "1. はい", "1) はい", "1、はい", "はい")) and not rcc.proved("いいえ", one, rows) and not rcc.proved("分かりません", one, rows)
+    assert not rcc.proved("1 はい", [("費用が下がる状態は 5 年続いた。", [1])], rows) and rcc.proved("1 はい", [("費用は 5% 下がり、1 つの目安になる。", [1])], rows) == [0]
+
+
+def test_topics_whose_sources_hold_no_answer_say_so():
+    """根拠: 全部の資料に「なし」と答えた観点が「書けませんでした。別のモデルで試してください」と出て、同じことを 2 度聞いていた（2026-12-25、睡眠の問いの薬の章）。
+    評価: 読んだが答えが無かったと書き、書けなかった章に数えず、聞き直さない。全部の観点がそうでも、報告は出る。"""
+    class Nothing(Llm):
+        calls = 0
+
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if "観点: " in messages[-1]["content"] and "の順に、" in messages[-1]["content"]:
+                Nothing.calls += 1
+                return "1 なし\n2.3 なし"
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+
+    report, metrics, _ = write(Nothing("変えません"))
+    assert report.count("答えになる事は書いてありませんでした") == Nothing.calls == 2 and not metrics["missing_sections"] and "書けませんでした" not in report.split("## 分からない事")[0]

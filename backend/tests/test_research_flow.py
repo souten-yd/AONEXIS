@@ -151,6 +151,20 @@ def test_local_research_never_calls_anything_outside(monkeypatch, kind):
     assert {s["source"] for s in out.result["sources"]} == {"手元"} and out.research["discovery"]["words"] == [] and out.research["budget"]["local"] is True
 
 
+def test_the_second_local_round_asks_for_what_was_missing():
+    """根拠: 手元だけの調べでは「まだ引いていない観点」がいつも全部になり、2 周目が 1 周目とほぼ同じ検索をやり直した（2026-12-25 の点検で再現）。評価: 足りないと答えた観点の検索語が使われる。"""
+    asked = []
+
+    async def special(source, query, limit):
+        asked.append(query)
+        return [{"title": f"手元の文書 {query}{i}", "url": "", "source": "手元", "kind": "document", "snippet": page_text(f"{query}{i}")} for i in range(3)]
+
+    english = [{"name": n, "query": f"heat pump {word} {word}s"} for n, word in zip(("全体", "仕組み", "効率", "費用", "補助", "故障"), ("overview", "cycle", "winter", "price", "grant", "fault"))]
+    research(llm=FakeLlm(outline={"aspects": english}, gaps=[{"aspect": 6, "query": "締め切り 秒数 設定"}]), web_search=outside, page_fetch=nothing, specialized_search=special,
+             requested_source_types=["local_code"], budget=rbud.LOCAL["standard"], compare_allowed=False)
+    assert "締め切り 秒数 設定" in asked
+
+
 @pytest.mark.parametrize("allowed,want", [(["web"], {"hackernews"}), (["academic"], {"openalex", "arxiv", "europepmc"}), (["web", "github"], {"hackernews", "github"})])
 def test_only_the_chosen_kinds_of_sources_are_asked(monkeypatch, allowed, want):
     """目的: 技術と学術の問いでも、利用者が選んでいない情報源へは問い合わせない。GitHub を選んでいなければ、問いに書かれたリポジトリの中身も見ない。"""
