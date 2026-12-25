@@ -29,7 +29,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 10 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
 | Skills（`skills`） | - | 34 | 26 | 9 | 0 | 1 | 17 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 170 | 72 | 25 | 12 | 24 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 168 | 72 | 25 | 12 | 24 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 22 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 102 | 130 | 26 | 10 | 25 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 82 | 38 | 16 | 0 | 5 | 39 |
@@ -67,7 +67,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 24 | 3 | 0 | 6 | 2 |
-| 外への取得（Web 収集）（`web-egress`） | - | 14 | 19 | 15 | 0 | 3 | 13 |
+| 外への取得（Web 収集）（`web-egress`） | - | 14 | 21 | 15 | 0 | 3 | 13 |
 
 ## 機能ごと
 
@@ -211,7 +211,7 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（97 本）: `/knowledge/access-rules`（3）、`/knowledge/assets`（1）、`/knowledge/books`（4）、`/knowledge/collections`（16）、`/knowledge/defaults`（1）、`/knowledge/documents`（34）、`/knowledge/essences`（4）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（4）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
-- ファイル（170 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（79）、`backend/app/knowledge/reader/`（18）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（29）、`frontend/src/features/knowledge/add/`（1）、`frontend/src/features/knowledge/library/`（9）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/features/knowledge/web/`（2）、`frontend/src/pages/`（2）
+- ファイル（168 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（79）、`backend/app/knowledge/reader/`（18）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（29）、`frontend/src/features/knowledge/add/`（1）、`frontend/src/features/knowledge/library/`（9）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
 - 試験（backend 72 件）: `test_access_gate_scenes.py`、`test_assistant_search_order.py`、`test_atlas_modern.py`、`test_atlas_queue.py`、`test_atlas_wave1.py`、`test_atlas_worker.py`、`test_book_detail_progress.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_space.py`、`test_content_guard.py`、`test_dev_context.py`、`test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_collection_groups.py`、`test_knowledge_collection_trash.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_material_kinds.py`、`test_multi_noesis.py`、`test_nexarch_inputs_20261205.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_tools.py`、`test_ocw_push.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`、`test_pdf_all_pages.py`、`test_pdfium_threads.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_rebuild_position.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_search_weights.py`、`test_settings_keys.py`、`test_simbench.py`、`test_simbench_push.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_two_column.py`、`test_unified_search.py`、`test_web_crawl_collect.py`、`test_wiki_dump.py`
 - E2E（25 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-book-detail.spec.ts`、`knowledge-books.spec.ts`、`knowledge-collection-groups.spec.ts`、`knowledge-counts.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-intake.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-materials.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge-ux-photos.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-atlas.md`、`docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-atlas.md`、`docs/PLAN-knowledge-patent-refresh.md`、`docs/PLAN-knowledge-platform.md`、`docs/PLAN-sim-knowledge.md`、`docs/design-knowledge-ux.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/research-sim-knowledge.md`、`docs/standards-license-policy.md`
@@ -461,7 +461,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回
 
 - API（14 本）: `/web-collector/check`（1）、`/web-collector/crawls`（11）、`/web-collector/sites`（2）
-- ファイル（19 件）: `backend/app/web_collector/`（18）、`frontend/src/api/`（1）
+- ファイル（21 件）: `backend/app/web_collector/`（18）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/web/`（2）
 - 試験（backend 15 件）: `test_egress_unify.py`、`test_github_api.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_news_probe.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_collector.py`、`test_web_crawl.py`、`test_web_crawl_collect.py`、`test_web_data_api.py`、`test_web_robots.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
 - ルートマップ（13 本）: `companion-apps-github`、`ext-assistant-reply-images`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-android-sdk`、`ext-lean-toolchain`、`ext-box-playwright`
