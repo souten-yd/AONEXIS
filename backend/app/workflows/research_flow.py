@@ -144,7 +144,10 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
             unasked = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in asked]
-            wanted = seen.wanted(unasked)
+            again = [] if local or len(gather.rounds) > 1 else ro.in_own_words(outline, gather.queries)[:room[1] // 2]
+            wanted = seen.wanted([u for u in unasked if u[1] not in {i for _, i in again}])
+            if again:      # 残りの枠は、まだ引いていない観点と新しい言葉で分ける
+                wanted = [*again, *_turns([w for w in wanted if w[1] >= 0], [w for w in wanted if w[1] < 0])]
             if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで（表を頼まれているので、まだ引いていない観点より後にはしない）
                 wanted = _turns(rcmp.missing(frame, public, max(1, room[1] // 2)), wanted)
             asks = rs.next_asks(outline, wanted, allowed, gather.queries, room[1])
@@ -328,9 +331,9 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     close = [[n for n in order if any(spread[term] * 2 <= len(sources) for term in t & have[n - 1])] for t, order in zip(terms, near)]
     if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
         number = {id(s): n for n, s in enumerate(sources, 1)}
-        out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS) for i, a in enumerate(outline.aspects)]
+        out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS, hint=a.query) for i, a in enumerate(outline.aspects)]
     else:          # 資料が足りない観点には、ほかの観点で集めた近い資料も渡す（関係が無ければ、書き手が「なし」と書く）
-        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))], each=ROWS) for a, g, more in zip(outline.aspects, groups, close)]
+        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))], each=ROWS, hint=a.query) for a, g, more in zip(outline.aspects, groups, close)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]

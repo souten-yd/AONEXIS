@@ -85,3 +85,19 @@ def test_a_question_about_now_is_searched_with_the_year():
     first = lambda question, ja="衛星 直接通信 日本": ro.complete_outline(question, {"ja": [ja]}, year=2026).ja[0]
     assert first("衛星の直接通信は、日本でいま何ができるか") == "衛星 直接通信 日本 2026年" and first("衛星の直接通信の現状", "衛星 2025年 現状") == "衛星 2025年 現状"
     assert first("衛星の直接通信は今後どうなるか") == first("衛星の直接通信の費用") == "衛星 直接通信 日本"
+
+
+def test_what_the_question_asks_is_searched_again_in_its_own_words():
+    """目的: 問いが聞いている事を英語でしか引いていなければ、2 周目に問いの言葉で引き直す。
+    根拠: 「在宅勤務に向かない仕事は」を英語 1 本でしか引かず、仕事の名前が 1 つも出なかった。「実際に使われている所」の章も空だった（2026-12-26 の伏せた採点の実物の計画）。
+    対象: answers_asked・in_own_words。評価: 聞かれている事の英語の観点だけが選ばれる。日本語で引いた観点・使った検索語・英語の問いでは何も出さない。"""
+    question = "在宅勤務で生産性は上がるか下がるか。週に何日がよいか、向かない仕事は"
+    names = {"生産性の向上要因": "在宅勤務 生産性 向上", "生産性の低下要因": "在宅勤務 生産性 低下", "最適な出社日数": "リモートワーク 最適 出社日数",
+             "向かない仕事": "remote work unsuitable job types", "心理的影響": "remote work psychological impact"}
+    out = ro.Outline(question, [ro.Aspect(n, q) for n, q in names.items()], ["在宅勤務 生産性 影響"], ["remote work productivity"],
+                     asked=["生産性が上がるか下がるか", "最適な週の出社日数", "向かない仕事の種類"])
+    assert ro.answers_asked(list(names), out.asked) == {0, 1, 2, 3}
+    [(query, aspect)] = ro.in_own_words(out, list(names.values()))
+    assert aspect == 3 and "在宅勤務" in query and "向かない仕事" in query and ro.is_japanese(query)
+    assert ro.in_own_words(out, [query]) == []
+    assert ro.in_own_words(ro.Outline("Which jobs do not suit remote work", out.aspects, out.ja, out.en, asked=["unsuitable jobs"]), []) == []

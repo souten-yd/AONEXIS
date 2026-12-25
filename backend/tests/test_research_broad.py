@@ -580,3 +580,29 @@ def test_a_thin_topic_is_filled_once_from_all_the_sources():
         again = [text for text in llm.of("list") if "資料から抜いた文:" in text]
         assert sum(text.split("\n観点: ", 1)[1].startswith("費用") and "多くても 6 項目" in text for text in again) == 1
         assert (f"- {said}" in report.split("### 費用")[1].split("\n### ")[0]) is shown, reply
+
+
+def test_a_thin_topic_is_also_looked_up_by_its_search_words():
+    """目的: 見出しが日本語で資料が英語のとき、引き直しで英語の文も拾う。
+    根拠: 「実際の活用事例」の引き直しに 1,765 字しか渡らず、英語の資料にあった会社の名前が 1 つも載らなかった（2026-12-26 の伏せた採点）。
+    対象: Group.hint・Shelf.across。評価: 検索語を渡したときだけ、その語を含む英語の文が引き直しの資料に入る。"""
+    from app.workflows import research_broad as rb
+
+    class Thin(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if self.kind_of(messages, response_format) != "list":
+                return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+            self.calls.append(("list", messages[-1]["content"]))
+            return "なし"
+
+    said = "Fastly runs customer code with server-side adoption of WebAssembly in production."
+    pages = [{"title": "仕組み", "url": "https://a.test/", "source": "web", "snippet": "The format is a compact binary. " * 30 + said + " Other topics are explained in order." * 30},
+             {"title": "お知らせ", "url": "https://b.test/", "source": "web", "snippet": "営業の時間が変わる。" * 8}]
+    plan = dr.DeepPlan.model_validate({**PLAN, "sub_questions": ["仕組み", "実際の活用事例"]})
+    seen = {}
+    for hint in ("WebAssembly server-side adoption", ""):
+        llm = Thin()
+        run(rb.write("サーバー側の WebAssembly", plan, pages, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000,
+                     groups=[rb.Group("仕組み", [1]), rb.Group("実際の活用事例", [2], hint=hint)]))
+        seen[bool(hint)] = any(said in t for t in llm.of("list") if "資料から抜いた文:" in t and t.split("\n観点: ", 1)[1].startswith("実際の活用事例"))
+    assert seen == {True: True, False: False}

@@ -25,7 +25,7 @@ from app.workflows import research_flow as rf
 from app.workflows import research_gather as rg
 from app.workflows import research_plan_confirm as rpc
 from app.workflows import research_scope as rsc
-from tests.research_fakes import ASPECTS, QUERIES, QUESTION, FakeLlm, FakeWeb, name_of, nothing, outside, page_text, research
+from tests.research_fakes import ASPECTS, PLAN, QUERIES, QUESTION, FakeLlm, FakeWeb, name_of, nothing, outside, page_text, research
 
 STANDARD = rbud.TABLE["standard", "auto"]
 
@@ -80,6 +80,19 @@ def test_the_second_round_looks_for_what_was_missing():
     out = research(llm=FakeLlm(gaps=[{"aspect": 3, "query": "給湯機 除霜 実測"}]))
     assert out.web.queries[-1] == "給湯機 除霜 実測" and out.research["coverage"] == {"gaps": [ASPECTS[2]]}
     assert any(f"の資料 {name_of(s['url'])}" in s["title"] and s["query"] == "給湯機 除霜 実測" for s in out.result["sources"])
+
+
+def test_what_was_asked_and_only_searched_in_english_goes_first_in_the_second_round():
+    """目的: 2 周目の少ない枠を、聞かれていない観点より先に、聞かれている観点の引き直しに使う。
+    根拠: 2 周目が「ポモドーロ」のような新しい言葉と聞かれていない観点に使われ、聞かれた「向かない仕事」が英語 1 本のままだった（2026-12-26 の採点）。
+    対象: research_flow.run。評価: 引き直しの検索語が 2 周目の先頭に来て、枠の半分までに収まり、残りの枠で足りない観点も引く。"""
+    rows = [{"name": a, "query": q} for a, q in zip(ASPECTS, QUERIES)]
+    rows[3] = {"name": "本体と工事の費用", "query": "heat pump water heater installation price"}
+    given = {**PLAN, "search_queries": [r["query"] for r in rows], "intent": {"asked": ["選び方", "種類", "寒冷地での効率", "本体と工事の費用"]}}
+    out = research(llm=FakeLlm(gaps=[{"aspect": 6, "query": "給湯機 故障 実測"}]), plan_override=given)
+    late = [q for q in out.web.queries if q not in given["search_queries"]]
+    again = [q for q in out.web.queries if "工事" in q]
+    assert len(again) == 1 and late.index(again[0]) < late.index("給湯機 故障 実測")
 
 
 @pytest.mark.parametrize("web,gaps,rounds,reason", [
