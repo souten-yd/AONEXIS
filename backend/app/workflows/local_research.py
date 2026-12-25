@@ -52,6 +52,15 @@ EXCERPT_CHARS = 12_000      # 1 つのファイルから渡す字数
 CHUNK_LINES = 40            # 長いファイルから抜き出すときの、ひとまとまりの行数
 
 
+def _kind(name: str) -> str:
+    """実装（code）・文書（doc）・試験（test）。文書と試験は合わせて 3 分の 2 までにする。
+    設計書は言葉がよく合うので前に並ぶが、作る前の案のままの値が残っている（2026-12-25: 前の設計書の検索の回数を、今の値として答えた）。"""
+    low = "/" + name.casefold()
+    if low.endswith((".md", ".rst", ".txt")):
+        return "doc"
+    return "test" if re.search(r"/(tests?|spec|e2e)/|/test_|\.(spec|test)\.", low) else "code"
+
+
 def _best_files(root: Path, entries: list[dict], query: str, count: int) -> tuple[list[tuple[str, str]], list[str]]:
     """中身が問いに近いファイルの（場所, 抜き書き）と、読めなかった物。
     前はファイルの名前だけで選んでいたので、日本語の問いでは関係の無い試験ばかりを読んだ（2026-12-25: 主張 39 件中 24 件が根拠なし）。"""
@@ -77,7 +86,12 @@ def _best_files(root: Path, entries: list[dict], query: str, count: int) -> tupl
         room = 1.5 * (0.25 + 0.75 * len(texts[name]) / usual)
         return sum(weight[term] * (n / (n + room) + 0.5 * (term in name.casefold())) for term, n in found[name].items())
 
-    best = sorted(texts, key=lambda name: (-worth(name), -_file_score(name, 0, []), name))[:count]
+    best, taken = [], Counter()
+    for name in sorted(texts, key=lambda name: (-worth(name), -_file_score(name, 0, []), name)):
+        kind = _kind(name)
+        if len(best) < count and (kind == "code" or taken[kind] < max(1, count // 3)):
+            best.append(name)
+            taken[kind] += 1
     return [(name, _excerpt(texts[name], weight)) for name in best], errors
 
 
