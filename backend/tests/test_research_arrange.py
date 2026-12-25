@@ -184,11 +184,13 @@ def test_an_answer_made_from_rows_is_shown_only_when_the_rows_say_all_of_it(told
     assert first in out["report"].split("## 観点ごとの一覧")[0]
 
 
-def test_an_answer_with_a_figure_the_rows_do_not_have_is_not_even_asked():
+def test_an_answer_with_a_figure_the_rows_do_not_have_is_never_shown():
     rows = [{"text": t} for t in ROWS]
-    assert rcc.answers("答え 5: 相場は110万円から300万円である。", rows) == [] and rcc.answers("答え 5: 相場は2019年に110万円である。", rows) == [] and rcc.answers("答え 99: 相場は分からないので調べる。", rows) == []
+    for text, shown in {"相場は110万円から300万円である。": [], "相場は2019年に110万円である。": [], "相場は110万円からで、1 つの目安になる。": [0]}.items():
+        assert rcc.proved("1 はい", rcc.answers(f"答え 5: {text}", rows), rows) == shown
+    assert rcc.answers("答え 99: 相場は分からないので調べる。", rows) == []
     assert rcc.answers("答え 5、6： 相場は（工事費を含めて）110万円から260万円である。\n行 4", rows) == [("相場は（工事費を含めて）110万円から260万円である。", [4, 5])]
-    assert rcc.proved("答え 1: はい\n2 いいえ\n3：はい", 4) == [0, 2]
+    assert rcc.proved("答え 1: はい\n2 いいえ\n3：はい", [("名前だけの答え", [0])] * 4, rows) == [0, 2]
 
 
 def test_the_question_s_own_items_are_put_to_the_writer_of_the_conclusion():

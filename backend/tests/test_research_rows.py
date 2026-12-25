@@ -137,6 +137,14 @@ def test_leftover_numbers_at_the_head_are_read_and_real_figures_stay():
         assert rr.items(f"12.3 {text}", {1, 2, 12}) == [(text, [(12, 3)])] and rr.items(f"12.3.1 {text}", {1, 2, 12}) == [(text, [(12, 3)])], text
 
 
+def test_what_was_studied_without_its_result_gives_way_to_results():
+    """「1104人の参加者を含む18の試験で、2 つの療法の効果が検討された。」のような、結果の無い行が一覧の 3 割を占めた（2026-12-25、睡眠の問い）。ほかに何も無い観点では残す。"""
+    empty = ["1104人の参加者を含む18の試験において、BBTI法とCBT-I等の効果が検討された。", "精神疾患群92人と対照群82人を比較した。", "睡眠に悩みを持つ成人を対象とした試験である。", "介入は、主に健康な集団を対象としている。"]
+    result = ["太極拳は、総睡眠時間を平均 23 分延ばした。", "2 つの療法を比較した試験で、寝つくまでの時間が 12 分短くなった。"]
+    rows = [(text, [(n, 1)]) for n, text in enumerate([*empty, *result], 1)]
+    assert [t for t, _ in rr.fit(rows, [])[0]] == result and [t for t, _ in rr.fit(rows[:2], [])[0]] == empty[:2]
+
+
 def test_a_line_copied_from_a_table_is_not_a_row():
     """表の 1 行をそのまま写した「Go #8（5.34 | 5.36 | 4,059）」が報告に載った（2026-12-25 の実物）。何の値か読めないので載せない。"""
     page = "1.4 本記事では、タブレット型・モバイル型のタイプ別の料金を比較して、解説していく。\n1.5 この記事では、30 店で注文の間違いが 87% 減ったと説明し、理由も挙げた。"

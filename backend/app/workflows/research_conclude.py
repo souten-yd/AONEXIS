@@ -29,8 +29,8 @@ CHECK = (
     "それぞれの答えは、下に並ぶ行に書いてある事だけで言い切れますか。値・物の名前・向き（多い少ない・速い遅い）・条件が 1 つでも行と違うか、行に無い事が足してあれば「いいえ」。言い方の違いと、値を並べて比べただけの物は「はい」。"
     "返事は答えごとに 1 行。例:\n1 はい\n2 いいえ"
 )
-CHECK_TOKENS = 40
-USED = 5                # 答え 1 つに使ってよい行の数（多くの行をつなぐほど、値の取り違えが増える）
+CHECK_TOKENS = 60
+USED, USED_MOST = 5, 12 # 答え 1 つに使うよう頼む行の数と、受け取る上限（「どれか」を聞かれると、行を 10 ほど使って名前を並べることがある）
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
 _ANSWER = re.compile(r"^\W{0,8}答え\s{0,4}((?:\d{1,3}(?!\d)[\s,、，・]{0,4})+)[:：]\s{0,4}(\S.*)$")
 # 値も時期も無く、これで終わる文は、結論に置いても何も分からない
@@ -76,12 +76,12 @@ def beside(told: list[str], rows: list[dict]) -> list[dict]:
 
 
 def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
-    """返事 → 行をつないで書いた答えの (文, 使った行)。使った行の番号の無い答えと、一覧の行に無い数値のある答えは、確かめられないので捨てる。"""
+    """返事 → 行をつないで書いた答えの (文, 使った行)。使った行の番号の無い答えは、確かめられないので捨てる。"""
     out: list[tuple[str, list[int]]] = []
     for line in raw.splitlines():
         if m := _ANSWER.match(line):
-            used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED]
-            if used and len(m[2]) >= 10 and not _unseen(m[2], " ".join(rows[n]["text"] for n in used)):
+            used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED_MOST]
+            if used and len(m[2]) >= 10:
                 out.append((m[2].strip(), used))
     return out[:ANSWERS]
 
@@ -89,14 +89,14 @@ def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
 def _unseen(text: str, told: str) -> bool:
     """答えに、使った行のどこにも無い数値（年も含む）があるか。「3 つの壁」のように数えただけの数は別。"""
     have = {v for v, _, _ in rm.figures(rm.normal(told))} | rm.counted(rm.normal(text))
-    return any(v not in have for v, _, _ in rm.figures(rm.normal(text)))
+    return any(v not in have and v != 1 for v, _, _ in rm.figures(rm.normal(text)))
 
 
 def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
     return "\n\n".join(f"答え {i}: {text}\n" + "\n".join(f"- {rows[n]['text']}" for n in used) for i, (text, used) in enumerate(written, 1)) + "\n\n" + CHECK
 
 
-def proved(raw: str, count: int) -> list[int]:
-    """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。"""
+def proved(raw: str, written: list[tuple[str, list[int]]], rows: list[dict]) -> list[int]:
+    """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。使った行に無い数値のある答えは、「はい」でも使わない。"""
     told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}:?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
-    return [i for i in range(count) if told.get(i + 1) == "はい"]
+    return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _unseen(text, " ".join(rows[n]["text"] for n in used))]

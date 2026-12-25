@@ -96,6 +96,8 @@ def cited(text: str) -> bool:
     return any(re.search(_MARK, line) and not re.match(r"\s*[\[{}\]\"]", line) for line in text.splitlines())
 
 
+# 何を調べたかだけを言い、結果を言わない行（「18 の試験で、2 つの療法の効果が検討された。」）
+_NO_RESULT = re.compile(r"(?:検討|比較|評価|検証|調査|分析|解析)(?:が行われ|を行っ|が実施され|され|し)(?:た|ている|ています)[。.]?$|(?:を対象(?:と|に)し(?:た|ている)[^、。]{0,30}(?:試験|研究|調査)(?:である|です)?|を対象としている)[。.]?$")
 # 「本記事では、タイプ別の料金を比較して解説していく。」は、その記事が何を書くかを言うだけで、分かったことではない
 _ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は).{0,120}(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
 
@@ -164,6 +166,7 @@ def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point
             again += 1
         elif not any(_repeats(text, points, *f) for f in fresh):
             fresh.append((text, points))
+    fresh = [row for row in fresh if not _NO_RESULT.search(row[0])] or fresh
     fresh = _series(fresh)
     used = Counter(t for text, _ in [*written, *fresh] for t in _terms(text))
     worth = [sum(used[t] == 1 for t in _terms(text)) + 2 * len(rm.figures(rm.normal(text))) for text, _ in fresh]
