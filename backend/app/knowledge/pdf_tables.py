@@ -268,6 +268,17 @@ def passage(vlm: dict, page: int) -> str:
 
 # ---------------------------------------------------------------- 画像と VLM
 
+def _png(img) -> bytes:
+    """PNG にする（どちらの圧縮でも画素は同じ）。optimize=True は 2 倍以上遅く、小さくなるのは数 % なので、
+    上限を超えそうなときだけ使う（取り込み全体の約 1 割がここだった・2026-12-26）。"""
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    if out.tell() > pdf_ingest.MAX_IMAGE_BYTES:
+        out = io.BytesIO()
+        img.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
 def render_region(pdf_path: Path, page: int, bbox: list[float] | None, dpi: int = VLM_DPI) -> bytes:
     """ページ（または範囲 bbox = PDF の点・左上原点）を PNG にする。長辺 MAX_SIDE_PX で打ち切る。"""
     import pypdfium2
@@ -291,14 +302,10 @@ def render_region(pdf_path: Path, page: int, bbox: list[float] | None, dpi: int 
     if max(img.size) > MAX_SIDE_PX:
         ratio = MAX_SIDE_PX / max(img.size)
         img = img.resize((int(img.width * ratio), int(img.height * ratio)))
-    out = io.BytesIO()
-    img.save(out, "PNG", optimize=True)
-    data = out.getvalue()
+    data = _png(img)
     while len(data) > pdf_ingest.MAX_IMAGE_BYTES and max(img.size) > 600:
         img = img.resize((int(img.width * 0.8), int(img.height * 0.8)))
-        out = io.BytesIO()
-        img.save(out, "PNG", optimize=True)
-        data = out.getvalue()
+        data = _png(img)
     return data
 
 

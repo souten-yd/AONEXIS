@@ -379,3 +379,23 @@ def test_quality_api_lists_tiers_and_saves_the_default(admin_client):
         assert admin_client.get("/api/v1/knowledge/ingest/quality").json()["default"] == "high"
     finally:
         admin_client.put("/api/v1/knowledge/ingest/quality", json={"default": "standard"}, headers=CSRF_HEADERS)
+
+
+def test_region_png_keeps_pixels_and_uses_slow_compression_only_near_the_limit(monkeypatch):
+    """目的: VLM へ渡す PNG を速い圧縮にしても画素は同じで、上限を超えそうなときは従来どおり最小化を試す。
+    根拠: 2026-12-26 の計測で取り込みの約 1 割が optimize=True の圧縮だった。対象: file:backend/app/knowledge/pdf_tables.py"""
+    import io
+    import random
+
+    from PIL import Image
+
+    img = Image.frombytes("RGB", (64, 64), bytes(random.Random(0).choices(range(4), k=64 * 64 * 3)))
+    seen = []
+    real = Image.Image.save
+    monkeypatch.setattr(Image.Image, "save", lambda self, fp, fmt=None, **k: seen.append(k) or real(self, fp, fmt, **k))
+    fast = pdf_tables._png(img)
+    assert seen == [{}] and Image.open(io.BytesIO(fast)).tobytes() == img.tobytes()
+    seen.clear()
+    monkeypatch.setattr(pdf_ingest, "MAX_IMAGE_BYTES", 10)
+    small = pdf_tables._png(img)
+    assert seen == [{}, {"optimize": True}] and Image.open(io.BytesIO(small)).tobytes() == img.tobytes()

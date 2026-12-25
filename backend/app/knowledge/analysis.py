@@ -35,21 +35,23 @@ class AnalysisUnavailable(RuntimeError):
     pass
 
 
-def revision(ref: str) -> str:
-    """原文の版。登録時のハッシュ（PDF なら原本）か、本文のハッシュ。"""
-    doc = documents.get_document(ref)
+def revision(ref: str, doc: dict | None = None) -> str:
+    """原文の版。登録時のハッシュ（PDF なら原本）か、本文のハッシュ。doc は読み済みの文書があれば渡す。"""
+    doc = doc or documents.get_document(ref)
     if doc["meta"].get("pdf", {}).get("source_sha256"):
         return doc["meta"]["pdf"]["source_sha256"]
     text = documents.document_text(ref)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def annotations_with_state(ref: str) -> list[dict]:
-    """注釈に stale（原文が変わった）を付けて返す。"""
-    doc = documents.get_document(ref)
-    current = revision(ref)
+def annotations_with_state(ref: str, doc: dict | None = None) -> list[dict]:
+    """注釈に stale（原文が変わった）を付けて返す。doc は読み済みの文書があれば渡す（大きい資料を読み直さない）。"""
+    doc = doc or documents.get_document(ref)
+    notes = doc["annotations"]
+    # 版を比べる注釈が無ければ、版（本文のハッシュのことがある）は計算しない
+    current = revision(ref, doc) if any(n.get("source_revision") for n in notes) else ""
     return [{**note, "stale": bool(note.get("source_revision")) and note["source_revision"] != current}
-            for note in doc["annotations"]]
+            for note in notes]
 
 
 def _save(ref: str, kind: str, content: str, source_revision: str) -> int:
