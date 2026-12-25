@@ -295,6 +295,38 @@ def test_unreadable_pages_are_replaced_and_the_same_page_is_one_source():
     assert key_of({"url": "http://arxiv.org/pdf/2601.00001.pdf"}) == key_of({"url": "https://arxiv.org/abs/2601.00001"})
 
 
+@pytest.mark.parametrize("search_s, page_s", [(0.05, 0.01), (0.01, 0.03)])
+def test_the_second_round_reads_what_it_looked_for(search_s, page_s):
+    """目的: 2 周目は、足りないと分かった事の検索で見つけたページを読む。前の周の読み残しに枠を使い切らない。
+    根拠: 検索を待つ間に読み残しで枠が埋まり、2 周目の 24 ページのうち足りない観点の物が 0〜3 だった（2026-12-25 の測定）。
+    対象: Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。"""
+    world = World({"前": [_page(i) for i in range(60)], "後": [_page(100 + i) for i in range(60)], "少": [_page(200)]}, {"後": search_s, "少": search_s, "https": page_s})
+    g, _ = _gather(world, ([Ask("web", "前")], 16, 0), ([Ask("web", "後")], 16, 0))
+    second = world.urls()[16:]
+    assert len(second) == 16 and sum(int(u.rstrip("/").rsplit("/", 1)[1]) >= 100 for u in second) >= 12
+    world.log.clear()
+    _gather(world, ([Ask("web", "前")], 16, 0), ([Ask("web", "少")], 16, 0))
+    assert len(world.urls()) == 32
+
+
+def test_a_paper_known_only_by_its_doi_is_read_from_an_open_copy():
+    """目的: 検索元が本文の場所を返さない論文も、DOI から自由に読める本文を引いて読む。引く手段を渡していなければ、要旨のまま。
+    根拠: 流れを 1 本にしたとき、DOI だけの論文の本文を読まなくなっていた（2026-12-25 の点検）。評価: 場所の分かっている論文を先に読み、場所が見つからない論文では落ちない。"""
+    def paper(n, **meta):
+        return {"title": f"論文 {n}", "url": f"https://doi.org/10.1234/{n}", "snippet": "要旨", "meta": meta}
+
+    async def resolve(doi):
+        return {"10.1234/a": ["https://open.example/a.pdf"]}.get(doi, [])
+
+    found = [paper("a", doi="10.1234/a"), paper("b"), paper("c", oa_urls=["https://open.example/c.pdf"])]
+    world = World({"q": found})
+    g, (r,) = _gather(world, ([Ask("europepmc", "q")], 0, 0), papers=3, resolve=resolve)
+    assert world.urls() == ["https://open.example/c.pdf", "https://open.example/a.pdf"] and r.pages == 2
+    world = World({"q": found[:2]})
+    g, (r,) = _gather(world, ([Ask("europepmc", "q")], 0, 0), papers=3)
+    assert not world.urls() and all(s["snippet"] == "要旨" for s in g.sources)
+
+
 def test_a_browser_check_screen_is_not_a_page_that_was_read():
     """根拠: 2026-12-25 の実測で、OpenReview の「Verifying your browser」（210 字）3 件が、読めたページに数えられていた。評価: 代わりのページを読みに行き、抜き書きを残す。"""
     world = World({"q": [_page(1), _page(2)]})

@@ -239,7 +239,7 @@ async def run_deep_research(
     plan_only: 計画だけを作って返す。plan_override: 確認済みの計画で続ける（plan_fallback は、その計画が固定の検索語になった理由）。
     assumptions: 利用者が確かめた前提。initial_sources: 必ず入れる資料。compare_allowed: 表・図のために、外へ探しに行ってよいか。
     web_room: 1 周目と 2 周目に頼む一般検索の本数。search_notes: 検索の部品が書き足す、取得上の制限の文。
-    resolve_oa: DOI から open access の本文の場所を引く。流れはまだ使っていない（検索元が場所を返した論文だけ、本文を読む）。"""
+    resolve_oa: DOI から open access の本文の場所を引く（検索元が場所を返さなかった論文に使う）。"""
     from app.workflows import research_flow
 
     flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)
@@ -247,4 +247,4 @@ async def run_deep_research(
         query, flow=flow, complete=complete, web_search=web_search, academic_search=academic_search, page_fetch=page_fetch, specialized_search=specialized_search,
         progress=progress, source_types=requested_source_types, initial_sources=initial_sources, max_evidence_chars=max_evidence_chars, llm_parallel=llm_parallel,
         verify=verify, verify_parallel=verify_parallel, plan_only=plan_only, plan_override=plan_override, plan_fallback=plan_fallback, assumptions=assumptions,
-        compare_allowed=compare_allowed, search_notes=search_notes, web_room=web_room)
+        compare_allowed=compare_allowed, search_notes=search_notes, web_room=web_room, resolve_oa=resolve_oa)
