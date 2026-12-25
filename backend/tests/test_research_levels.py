@@ -155,3 +155,15 @@ def test_bodies_accept_old_values_and_reject_only_bad_new_names():
     for bad in ({"deep_assumptions": ["a"] * 6}, {"deep_assumptions": ["a" * 201]}):
         with pytest.raises(ValueError):
             cp.SendBody(content="q", **bad)
+
+
+def test_an_abbreviation_that_differs_by_one_letter_is_marked():
+    """目的: 資料が DER と書く所を DR と書いた文を、確認済みにしない。
+    根拠: 同じ資料の別の所に DR があるため、「資料に無い名前」の検査を通っていた（2026-12-25 実測）。
+    対象: research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。"""
+    from app.workflows.research_judge import mistaken_short_names as wrong
+
+    assert wrong("2026年度のDR補助金は約3.2万円である。", "国の補助金（DER等）は約3.2万円") == ["DR（根拠の文は DER）"]
+    for claim, evidence in (("KPIを決めてから導入する。", "clear pre-deployment KPIs and an API"), ("GPUとCPUを使う。", "GPU を使う。CPU も使う。"),
+                            ("AIの費用は下がった。", "API の費用は下がった"), ("MoEは速い。", "SMoE は速い")):
+        assert wrong(claim, evidence) == []

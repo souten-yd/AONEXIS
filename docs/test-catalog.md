@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6454 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6455 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、626 テスト
 
 ## backend（backend/tests）
@@ -7048,6 +7048,7 @@
 - `test_defaults_of_the_three_entries_are_standard_and_local_code_stays_local`
 - `test_mcp_refuses_unknown_names_as_before`
 - `test_bodies_accept_old_values_and_reject_only_bad_new_names` — 前の版の画面・送信待ち・再開の記録に残った指定で、送信を断らない。新しい項目の間違いだけを断る。
+- `test_an_abbreviation_that_differs_by_one_letter_is_marked` — 目的: 資料が DER と書く所を DR と書いた文を、確認済みにしない。
 
 ### backend/tests/test_research_linkage.py
 
@@ -10997,8 +10998,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7080・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 146 件
+- 試験ファイル 781・試験 7081・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 147 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11109,6 +11110,7 @@
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。`（ファイルが無い）
+  - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_research_rows.py`: `marks・items・fit（LLM は呼ばない）。返事の形は、そのときの実物の返事から取った。`（ファイルが無い）
