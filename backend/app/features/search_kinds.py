@@ -1,6 +1,6 @@
 """「検索と収集」の機能の導入の仕組みのうち、pip・npm 以外のもの（docs/PLAN-web-collector.md §3）。
 
-- `managed-script`: 既存の導入スクリプト（例 `scripts/setup-searxng.sh`）を機能と拡張から動かす。導入＝スクリプト、
+- `managed-script`: 導入スクリプト（`scripts/setup-searxng.sh`・`scripts/setup-rustxng.sh`）を機能と拡張から動かす。導入＝スクリプト、
   更新＝スクリプトに `update`。消すのは Apps と導入先を巻き込むので、機能と拡張からはアンインストールさせない。
 - Web 収集のブラウザは別に入れない（この PC の Chrome を使う。種類 `system-browser`、`app/web_collector/browser.py`）。
 """
@@ -24,6 +24,11 @@ def script_marker(spec: dict) -> Path:
 
 
 def script_version(spec: dict) -> str:
+    if spec.get("pinned"):            # 版を固定した物は、置いた版をスクリプトが書き残す
+        try:
+            return (_home(spec) / "VERSION").read_text(encoding="utf-8").strip()[:40]
+        except (OSError, ValueError):
+            return ""
     src = _home(spec) / "src"
     try:
         out = subprocess.run(["git", "-C", str(src), "log", "-1", "--format=%cs %h"], capture_output=True, text=True,

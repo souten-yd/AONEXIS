@@ -620,10 +620,11 @@ def _merge(groups: list[list[dict]], limit: int) -> list[dict]:
 
 
 class SearchEngineError(RuntimeError):
-    """検索エンジン（SearXNG・DuckDuckGo）の取得の失敗。文は利用者に見せてよい（キーを含まない）。"""
+    """検索エンジン（SearXNG・RustXNG・DuckDuckGo）の取得の失敗。文は利用者に見せてよい（キーを含まない）。"""
 
 
 SWITCHED = "DuckDuckGo"      # SearXNG の代わりに探した結果の source（出典の横に出る）
+NAMED = (SWITCHED, "RustXNG")      # source に名前を出す検索の窓口。SearXNG は今までどおり web
 
 
 def _unwrap_ddg(href: str) -> str:
@@ -713,8 +714,8 @@ async def _without_searxng() -> bool:
     from app.platforms import host
     from app.workflows import searxng
 
-    if not host.search_without_searxng:
-        return False
+    if not host.search_without_searxng or await asyncio.to_thread(searxng.chosen) is not searxng.SEARXNG:
+        return False                       # 窓口に RustXNG を選んだら、黙って別の会社へは替えない
     try:
         return not await asyncio.to_thread(searxng.registered)
     except SQLAlchemyError as e:
@@ -729,11 +730,15 @@ async def web_room(engine: str, searxng_url: str = "") -> tuple[int, int] | None
         return None
 
 
+_BANG = re.compile(r"(?<!\S)!+(?=\S)")      # 検索の語の頭の !（SearXNG と同じ形の、検索元の名指し）
+
+
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
                         time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "",
                         default_engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
+    searxng は「この機械の検索の窓口」で、設定で RustXNG を選んでいればそちらへ聞く（searxng.window_for）。結果の source には RustXNG と書く。
     engines は利用者が名指しした検索エンジン、default_engines は AONEXIS が選んだもの（engines が無いときだけ使う）。
     SearXNG を導入していない Mac では、利用者が接続先もエンジンも指定していない文字の検索だけ duckduckgo で続け、結果の source にその名前を書く。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
@@ -745,12 +750,21 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         from app.workflows import searxng
 
         # 未指定なら登録済みローカルインスタンスを自動検出。停止していれば自動起動を試みる
-        base = await searxng.resolve_url(searxng_url)
-        await searxng.ensure_running(base)
+        window = await asyncio.to_thread(searxng.window_for, searxng_url)
+        rust = window is searxng.RUSTXNG
+        if rust and engines:
+            raise SearchEngineError("RustXNG では検索エンジンを名指しできません。名指しを消すか、検索の窓口を SearXNG にしてください")
+        base = await searxng.resolve_url(searxng_url, window)
+        await searxng.ensure_running(base, window)
         params: dict = {"q": query, "format": "json"}
         if categories:
             params["categories"] = categories
-        if engines or default_engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
+        if rust:
+            # 名指し（engines・検索の語の !bing など）は、既定で無効の検索元も動かす。画面を読まない設定を素通りさせないため、どちらも渡さない
+            params["q"] = _BANG.sub("", query)
+            if default_engines:                # AONEXIS の名指しは「ニュースを外した一般の Web」のため（research_compare.GENERAL_ENGINES）
+                params["categories"] = "general"
+        elif engines or default_engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
             params["engines"] = engines or default_engines
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
@@ -767,13 +781,13 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             # 替えるのは、そこに誰も居ないとき（ConnectError）だけ。時間切れや途中の切断は、動いている SearXNG の故障
             if (not isinstance(e, httpx.ConnectError) or searxng_url or engines or categories == "images"
                     or not await _without_searxng()):
-                raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+                raise SearchEngineError(f"{window.label} 取得失敗: {e}")
             if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
                 return []
             found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
             return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
-            raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
+            raise SearchEngineError(f"{window.label} エラー {r.status_code}（JSON 出力が有効か確認してください）")
         for it in r.json().get("results", [])[:limit]:
             item = {"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]}
             if retain_image_metadata and categories == "images":
@@ -781,6 +795,8 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                     item["image_url"] = it["img_src"]
                 if isinstance(it.get("thumbnail_src"), str):
                     item["image_thumbnail_url"] = it["thumbnail_src"]
+            if rust:
+                item["source"] = window.label
             results.append(item)
         return results
     return await _duck_search(query, limit)

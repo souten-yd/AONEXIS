@@ -154,11 +154,12 @@ async def _page_text(url: str, limit_chars: int = 3500) -> str:
 
 @router.post("/searxng-warmup")
 async def searxng_warmup(user: User = Depends(require_permission("workflows.run"))):
-    """SearXNG の先読み起動。UI がエンジン選択時に投げ、検索時の待ちをなくす。"""
+    """検索の窓口（設定で選んだ SearXNG か RustXNG）の先読み起動。UI がエンジン選択時に投げ、検索時の待ちをなくす。"""
     from app.workflows import searxng
 
-    url = await searxng.resolve_url("")
-    asyncio.get_event_loop().create_task(searxng.ensure_running(url))
+    window = await asyncio.to_thread(searxng.chosen)
+    url = await searxng.resolve_url("", window)
+    asyncio.get_event_loop().create_task(searxng.ensure_running(url, window))
     return {"ok": True, "url": url}
 
 

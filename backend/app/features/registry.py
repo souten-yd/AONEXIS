@@ -172,6 +172,20 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "このPCで動くメタ検索エンジン。Deep Research・Workflow の Web 検索が使い、検索の時だけ起動する。起動・停止は Apps",
     },
+    # SearXNG と同じ形で答える検索エンジン（1 つの実行ファイル。AGPL-3.0 の別の常駐として動かす）。設定と、どちらを使うかは app/features/rustxng.py。
+    # 版は scripts/setup-rustxng.sh の SHA-256 と対で固定し、自動更新では取りに行かない（評価は docs/research-rustxng.md）
+    "rustxng": {
+        "name": "RustXNG（Web 検索エンジン）",
+        "kind": "managed-script",
+        "script": "scripts/setup-rustxng.sh",
+        "install_dir": "~/.local/share/rustxng",
+        "marker": "run.sh",
+        "needs": "curl",
+        "pinned": "1.4.1",
+        "category": "search",
+        "route_gated": False,
+        "summary": "SearXNG の代わりに選べる軽い検索エンジン。はじめは公開 API だけで探すので、日本語の一般の Web 検索はほとんど見つからない。導入しただけでは切り替わらない",
+    },
     # Playwright のブラウザ。2 つの版（E2E・本体の Python）が別々の置き場を使う（app/features/playwright_browsers.py）。
     # 外部から取得するので、導入は利用者のボタン操作のときだけ（自動更新にも入れない）。
     "playwright-browsers": {
@@ -864,7 +878,7 @@ def _status(feature_id: str) -> dict:
     toolchain = (
         True if spec["kind"] == "release-bundle"
         else shutil.which("npm") if spec["kind"] in ("npm", "npm-global", *NPM_MODULE_KINDS)
-        else shutil.which("git") if spec["kind"] == "managed-script" else host_support.python()
+        else shutil.which(spec.get("needs", "git")) if spec["kind"] == "managed-script" else host_support.python()
     )
     # route_gatedでないアドオンは、導入＝利用可能（有効化の一手間と再読み込みを求めない）。
     enabled = (
@@ -899,8 +913,16 @@ def _status(feature_id: str) -> dict:
         "health": "healthy" if healthy else ("error" if installed else "not-installed"),
         "error": error,
         "executable": str(binary) if binary else "",
+        "pinned": str(spec.get("pinned", "")),       # 固定している版。空なら固定していない
         **({"model_tiers": _imagegen_tiers()} if spec.get("models") else {}),
+        **({"rustxng": _rustxng_settings()} if feature_id == "rustxng" else {}),
     }
+
+
+def _rustxng_settings() -> dict:
+    from app.features import rustxng
+
+    return rustxng.settings()
 
 
 def _imagegen_tiers() -> list[dict]:

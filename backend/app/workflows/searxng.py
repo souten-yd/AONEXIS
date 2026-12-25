@@ -1,7 +1,9 @@
-"""SearXNG 連携ヘルパー。
+"""この機械で動く検索の窓口（SearXNG・RustXNG）の起動・停止・待ち。
 
-deck.sh searxng で直接導入したローカルインスタンス（管理アプリ「SearXNG」)を
-「基本停止・使う時だけ起動」で管理する:
+deck.sh searxng・rustxng で直接導入したローカルインスタンス（管理アプリ「SearXNG」「RustXNG」)を
+「基本停止・使う時だけ起動」で管理する。2 つは同じ形（/healthz・/search?format=json）で答えるので、
+窓口ごとに違う物（名前・番号・覚え書き）だけを Window に置き、手順は共用する。
+どちらを使うかは設定（app/features/rustxng.py。既定は SearXNG）で決まる:
 
 - web.search / チャット検索 / Deep Research（engine=searxng）の呼び出し時に
   停止していれば即起動（コールドスタート 2〜3 秒）。
@@ -17,6 +19,8 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -26,61 +30,96 @@ from app.http_tls import shared_ssl_context
 logger = logging.getLogger("control_deck.searxng")
 
 DEFAULT_URL = "http://127.0.0.1:8888"
-APP_NAME = "searxng"  # 管理アプリ名（小文字比較）
 _START_WAIT_SECONDS = 25
 IDLE_STOP_MINUTES = float(os.environ.get("CONTROL_DECK_SEARXNG_IDLE_MIN", "15"))
 
-# 多重起動要求を防ぐ
-_start_lock = asyncio.Lock()
-# 最終利用時刻と「ControlDeck が起動した」フラグ（手動起動分は自動停止しない）
-_last_used: float = 0.0
-_started_by_us: bool = False
+
+def _write_rustxng_config() -> None:
+    from app.features import rustxng
+
+    rustxng.write_config()
 
 
-# 自動検出した既定 URL のキャッシュ（DB 参照を検索のたびにしないため）
-_url_cache: tuple[float, str] = (0.0, "")
+@dataclass
+class Window:
+    """検索の窓口 1 つ分の名前・番号と、起動・停止の覚え書き。"""
+
+    app_name: str                       # 管理アプリ名（小文字で比べる）。設定に残す値と deck.sh の名前も同じ
+    label: str                          # 利用者に見せる名前
+    default_url: str
+    prepare: Callable[[], None] | None = None    # 起動の直前に呼ぶ（設定ファイルを書き直す）
+    start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)      # 多重起動要求を防ぐ
+    # 最終利用時刻と「ControlDeck が起動した」フラグ（手動起動分は自動停止しない）
+    last_used: float = 0.0
+    started_by_us: bool = False
+    # 自動検出した既定 URL のキャッシュ（DB 参照を検索のたびにしないため）
+    url_cache: tuple[float, str] = (0.0, "")
+
+
+SEARXNG = Window("searxng", "SearXNG", DEFAULT_URL)
+RUSTXNG = Window("rustxng", "RustXNG", "http://127.0.0.1:29483", prepare=_write_rustxng_config)
+WINDOWS = (SEARXNG, RUSTXNG)
+
 _URL_CACHE_TTL = 60.0
 
 
-def _registered_port() -> int | None:
+def chosen() -> Window:
+    """設定で選んだ窓口。選んでいなければ SearXNG。"""
+    from app.features import rustxng
+
+    return RUSTXNG if rustxng.settings()["window"] == RUSTXNG.app_name else SEARXNG
+
+
+def window_for(url: str | None) -> Window:
+    """接続先の指定（searxng_url）から窓口を決める。指定が無ければ設定で選んだもの、あれば今までどおり SearXNG。
+    ただし AONEXIS が入れた RustXNG を指す URL は RustXNG として扱う（画面を読まない設定を、URL の指定で素通りさせない）。"""
+    explicit = (url or "").strip().rstrip("/")
+    if not explicit:
+        return chosen()
+    if not _is_local(explicit):
+        return SEARXNG
+    port = urlparse(default_url_sync(RUSTXNG)).port
+    return RUSTXNG if urlparse(explicit).netloc.endswith(f":{port}") and registered(RUSTXNG) else SEARXNG
+
+
+def _registered_port(window: Window) -> int | None:
     from app.database import SessionLocal
 
     db = SessionLocal()
     try:
-        app = _find_app(db)
+        app = _find_app(db, window)
         return int(app.web_port) if app is not None and app.web_port else None
     finally:
         db.close()
 
 
-def default_url_sync() -> str:
+def default_url_sync(window: Window = SEARXNG) -> str:
     """既定 URL を自動検出する。
 
-    登録済み管理アプリ「SearXNG」の web_port（deck.sh searxng が登録、
-    SEARXNG_PORT 変更にも追従）を正とし、未登録時のみ DEFAULT_URL に落ちる。
+    登録済み管理アプリ（SearXNG・RustXNG）の web_port（deck.sh searxng・rustxng が登録、
+    SEARXNG_PORT 変更にも追従）を正とし、未登録時のみ窓口の既定の番号に落ちる。
     全呼び出し経路（web.search ノード / チャット検索 / Deep Research / warmup /
     アイドル停止）がこの関数を通ることで URL の不整合を防ぐ。
     """
-    global _url_cache
     now = time.time()
-    ts, cached = _url_cache
+    ts, cached = window.url_cache
     if cached and now - ts < _URL_CACHE_TTL:
         return cached
     try:
-        port = _registered_port()
+        port = _registered_port(window)
     except Exception:  # DB 未初期化などでも検索自体は既定で続行
         port = None
-    url = f"http://127.0.0.1:{port}" if port else DEFAULT_URL
-    _url_cache = (now, url)
+    url = f"http://127.0.0.1:{port}" if port else window.default_url
+    window.url_cache = (now, url)
     return url
 
 
-async def resolve_url(url: str | None) -> str:
+async def resolve_url(url: str | None, window: Window = SEARXNG) -> str:
     """URL 未指定なら自動検出したローカル既定インスタンスを使う。"""
     explicit = (url or "").strip().rstrip("/")
     if explicit:
         return explicit
-    return await asyncio.to_thread(default_url_sync)
+    return await asyncio.to_thread(default_url_sync, window)
 
 
 def _missing_program(app) -> str:
@@ -89,12 +128,12 @@ def _missing_program(app) -> str:
     return path if path and not Path(path).expanduser().is_file() else ""
 
 
-def registered() -> bool:
-    """この機械に SearXNG を入れてあるか（port が空でも登録は登録。登録だけで実体が無いものは、入っていない）。"""
+def registered(window: Window = SEARXNG) -> bool:
+    """この機械に窓口を入れてあるか（port が空でも登録は登録。登録だけで実体が無いものは、入っていない）。"""
     from app.database import SessionLocal
 
     with SessionLocal() as db:
-        app = _find_app(db)
+        app = _find_app(db, window)
         return app is not None and not _missing_program(app)
 
 
@@ -112,28 +151,33 @@ async def _alive(url: str) -> bool:
         return False
 
 
-def _find_app(db):
+def _find_app(db, window: Window):
     from app.models import ManagedApplication
 
     return next(
-        (a for a in db.query(ManagedApplication).all() if a.name.strip().lower() == APP_NAME),
+        (a for a in db.query(ManagedApplication).all() if a.name.strip().lower() == window.app_name),
         None,
     )
 
 
-def _start_registered_app() -> str | None:
-    """管理アプリ SearXNG を systemd 経由で起動する。失敗理由 or None を返す。"""
+def _start_registered_app(window: Window = SEARXNG) -> str | None:
+    """窓口の管理アプリを systemd 経由で起動する。失敗理由 or None を返す。"""
     from app.applications import service as apps
     from app.applications import systemd as sd
     from app.database import SessionLocal
 
     db = SessionLocal()
     try:
-        app = _find_app(db)
+        app = _find_app(db, window)
         if app is None:
-            return "管理アプリ「SearXNG」が未登録です（./deck.sh searxng で導入できます）"
+            return f"管理アプリ「{window.label}」が未登録です（./deck.sh {window.app_name} で導入できます）"
         if missing := _missing_program(app):   # 起動を試みると、検索のたびに _START_WAIT_SECONDS 待つ
-            return f"登録された SearXNG がこの機械にありません: {missing}"
+            return f"登録された {window.label} がこの機械にありません: {missing}"
+        if window.prepare is not None:
+            try:
+                window.prepare()
+            except OSError as exc:            # 前の設定のまま動かさない
+                return f"{window.label} の設定を書けません: {exc}"
         if app.application_type != "systemd_service":
             if not app.systemd_unit_name:  # 外部登録などでユニット名が未設定の場合に補完
                 app.systemd_unit_name = sd.unit_name_for(app.id)
@@ -141,93 +185,120 @@ def _start_registered_app() -> str | None:
             apps.sync_unit(app)
             sd.reset_failed(app.systemd_unit_name)
         ok, err = sd.start(app.systemd_unit_name)
-        return None if ok else f"SearXNG の起動に失敗: {err}"
+        return None if ok else f"{window.label} の起動に失敗: {err}"
     finally:
         db.close()
 
 
-def _stop_registered_app() -> None:
+def _stop_registered_app(window: Window = SEARXNG) -> str | None:
+    """窓口の管理アプリを止める。失敗理由 or None を返す。"""
     from app.applications import systemd as sd
     from app.database import SessionLocal
 
     db = SessionLocal()
     try:
-        app = _find_app(db)
-        if app is not None and app.systemd_unit_name:
-            sd.stop(app.systemd_unit_name)
+        app = _find_app(db, window)
+        if app is None or not app.systemd_unit_name:
+            return None
+        ok, err = sd.stop(app.systemd_unit_name)
+        return None if ok else f"{window.label} の停止に失敗: {err}"
     finally:
         db.close()
 
 
 async def lifecycle_stop() -> None:
     """ControlDeck 終了時に呼ぶ。自動起動した分だけ道連れに停止する。"""
-    if not _started_by_us:
-        return
-    try:
-        await asyncio.to_thread(_stop_registered_app)
-        logger.info("AONEXIS 終了に伴い SearXNG を停止しました")
-    except Exception:
-        logger.exception("SearXNG lifecycle_stop error")
+    for window in WINDOWS:
+        if not window.started_by_us:
+            continue
+        try:
+            await asyncio.to_thread(_stop_registered_app, window)
+            logger.info("AONEXIS 終了に伴い %s を停止しました", window.label)
+        except Exception:
+            logger.exception("%s lifecycle_stop error", window.label)
 
 
-async def ensure_running(url: str) -> None:
-    """ローカル SearXNG が応答しなければ管理アプリを自動起動して待つ。
+async def _wait_alive(url: str) -> None:
+    deadline = asyncio.get_event_loop().time() + _START_WAIT_SECONDS
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(1.0)
+        if await _alive(url):
+            return
+
+
+async def ensure_running(url: str, window: Window = SEARXNG) -> None:
+    """ローカルの窓口が応答しなければ管理アプリを自動起動して待つ。
 
     リモート URL は対象外（そのまま返す）。起動できない場合も例外にはせず、
     後続の検索リクエスト側のエラーに任せる（メッセージが具体的なため）。
     """
-    global _last_used, _started_by_us
     if not _is_local(url):
         return
-    _last_used = time.time()
+    window.last_used = time.time()
     if await _alive(url):
         return
-    async with _start_lock:
+    async with window.start_lock:
         if await _alive(url):  # ロック待ちの間に起動済み
             return
-        error = await asyncio.to_thread(_start_registered_app)
+        error = await asyncio.to_thread(_start_registered_app, window)
         if error:
-            logger.info("SearXNG 自動起動せず: %s", error)
+            logger.info("%s 自動起動せず: %s", window.label, error)
             return
-        _started_by_us = True
-        logger.info("SearXNG を自動起動しました（%s、アイドル %d 分で自動停止）", url, IDLE_STOP_MINUTES)
-        deadline = asyncio.get_event_loop().time() + _START_WAIT_SECONDS
-        while asyncio.get_event_loop().time() < deadline:
-            await asyncio.sleep(1.0)
-            if await _alive(url):
-                return
+        window.started_by_us = True
+        logger.info("%s を自動起動しました（%s、アイドル %d 分で自動停止）", window.label, url, IDLE_STOP_MINUTES)
+        await _wait_alive(url)
 
 
-async def _idle_check_once(now: float | None = None) -> bool:
-    """ローカル SearXNG がアイドル閾値を超えていれば停止する。停止したら True。
+async def restart(window: Window) -> str | None:
+    """設定を変えた後に呼ぶ。動いていれば起動し直し、止まっていれば止まったままにする。失敗理由 or None を返す。
+    起動の途中でまだ応答しない物も前の設定を持っているので、応答の有無によらず一度止める。"""
+    async with window.start_lock:
+        url = await asyncio.to_thread(default_url_sync, window)
+        running = await _alive(url)
+        if error := await asyncio.to_thread(_stop_registered_app, window):
+            return error
+        window.started_by_us = False
+        if not running:
+            return None
+        if error := await asyncio.to_thread(_start_registered_app, window):
+            return error
+        window.started_by_us = True
+        window.last_used = time.time()
+        await _wait_alive(url)
+        return None
 
-    SearXNG はサーバー側完全管理（Apps からの手動起動経路なし）のため、
+
+async def _idle_check_once(now: float | None = None, window: Window = SEARXNG) -> bool:
+    """ローカルの窓口がアイドル閾値を超えていれば停止する。停止したら True。
+
+    窓口はサーバー側完全管理（Apps からの手動起動経路なし）のため、
     起動元を問わず自動停止の対象とする。backend 再起動で利用時刻が失われた
     場合は、初回チェック時刻を起点にアイドル猶予を仕切り直す。
     """
-    global _last_used, _started_by_us
     current = now or time.time()
-    url = await asyncio.to_thread(default_url_sync)
+    url = await asyncio.to_thread(default_url_sync, window)
     if not await _alive(url):  # 稼働していない
-        _started_by_us = False
+        window.started_by_us = False
         return False
-    if _last_used == 0.0:  # 再起動直後など利用時刻不明 → 猶予を仕切り直す
-        _last_used = current
+    if window.last_used == 0.0:  # 再起動直後など利用時刻不明 → 猶予を仕切り直す
+        window.last_used = current
         return False
-    if current - _last_used < IDLE_STOP_MINUTES * 60:
+    if current - window.last_used < IDLE_STOP_MINUTES * 60:
         return False
-    await asyncio.to_thread(_stop_registered_app)
-    _started_by_us = False
-    logger.info("SearXNG をアイドル（%d 分）のため自動停止しました", IDLE_STOP_MINUTES)
+    await asyncio.to_thread(_stop_registered_app, window)
+    window.started_by_us = False
+    logger.info("%s をアイドル（%d 分）のため自動停止しました", window.label, IDLE_STOP_MINUTES)
     return True
 
 
 async def idle_stop_loop() -> None:
-    """自動起動した SearXNG をアイドル一定時間で停止する常駐ループ。"""
+    """自動起動した窓口をアイドル一定時間で停止する常駐ループ。"""
     while True:
         try:
             await asyncio.sleep(60)
             await _idle_check_once()
+            if await asyncio.to_thread(registered, RUSTXNG):      # 入れていない機械では、番号も見に行かない
+                await _idle_check_once(window=RUSTXNG)
         except asyncio.CancelledError:
             raise
         except Exception:

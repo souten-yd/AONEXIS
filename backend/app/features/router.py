@@ -9,7 +9,7 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.audit import service as audit
 from app.database import get_db
@@ -96,6 +96,33 @@ async def auto_update_run(request: Request, user: User = Depends(require_permiss
     audit.record(db, "feature.auto_update_run", user=user, resource_type="feature",
                  request=request, metadata={"job_id": job.id})
     return {"job_id": job.id}
+
+
+class RustxngSettingsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window: Literal["searxng", "rustxng"] | None = None      # この機械の検索の窓口
+    read_pages: StrictBool | None = None                     # 検索サイトの結果の画面も読む（既定は読まない）
+
+
+@router.put("/rustxng/settings")
+async def rustxng_settings_save(body: RustxngSettingsBody, request: Request,
+                                user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """検索の窓口（SearXNG・RustXNG）と、RustXNG が検索サイトの結果の画面も読むか。"""
+    from app.features import rustxng
+
+    patch = body.model_dump(exclude_none=True)
+    if not patch:
+        raise HTTPException(status_code=422, detail="window か read_pages を指定してください")
+    result = "failure"
+    try:
+        saved = await rustxng.apply(patch)
+        result = "success"
+        return saved
+    except registry.FeatureError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:       # 反映に失敗しても、設定は保存されていることがある
+        await asyncio.to_thread(audit.record, db, "feature.rustxng_settings", user=user, resource_type="feature", resource_id="rustxng",
+                                result=result, request=request, metadata={"requested": patch, "saved": await asyncio.to_thread(rustxng.settings)})
 
 
 class BulkInstallBody(BaseModel):

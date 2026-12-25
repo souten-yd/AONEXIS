@@ -435,7 +435,7 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
                 text = page["text"] if page else str(r.get("snippet") or "")
                 inv.evidence.append(Evidence(i, (page or {}).get("title") or r.get("title", ""), (page or {}).get("url") or r["url"],
                                              text, j["status"], j["date"],
-                                             rt.SWITCHED if r.get("source") == rt.SWITCHED else "web"))
+                                             r["source"] if r.get("source") in rt.NAMED else "web"))
         if n >= rounds:
             break
         say("evaluate", "観点ごとに根拠が足りているかを確かめています")

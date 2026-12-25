@@ -80,10 +80,10 @@ def test_node_web_search_blocked_before_any_http(sent, monkeypatch):
 
     started = []
 
-    async def resolve_url(url):
+    async def resolve_url(url, window):
         return "http://127.0.0.1:8888"
 
-    async def ensure_running(base):
+    async def ensure_running(base, window):
         started.append(base)
 
     monkeypatch.setattr(searxng, "resolve_url", resolve_url)
