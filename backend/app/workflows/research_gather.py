@@ -269,15 +269,14 @@ class Gatherer:
         return rnd
 
     def _pick(self, turns: Counter, share: int) -> dict | None:
-        """次に読むページ。検索語ごとに順番に、同じ順番の中では、まだ読んでいないドメイン・検索の並びの上から。"""
+        """次に読むページ。検索語ごとに順番に、同じ順番の中では、まだ読んでいないドメイン・検索の並びの上から。
+        利用者が渡した資料と問いの中の URL（周 0）は、検索語とドメインの枠に数えず、先に読む。"""
         best, best_key = None, None
         for source in self.by_key.values():
-            if source["key"] in self._tried or not _readable(source) or turns[source["asked"]] >= share:
+            given, seen = not source["round"], self._domains[_domain(source["url"])]
+            if source["key"] in self._tried or not _readable(source) or (not given and (turns[source["asked"]] >= share or seen >= PER_DOMAIN)):
                 continue
-            seen = self._domains[_domain(source["url"])]
-            if seen >= PER_DOMAIN:
-                continue
-            order = (turns[source["asked"]] + seen, -source["round"], source["rank"])
+            order = (not given, turns[source["asked"]] + seen, -source["round"], source["rank"])
             if best_key is None or order < best_key:
                 best, best_key = source, order
         return best

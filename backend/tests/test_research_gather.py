@@ -262,6 +262,21 @@ def test_pages_are_spread_over_queries_and_domains():
     assert r.pages == 8 and sum("one.example" in u for u in urls) == 3 and r.domains == 6
 
 
+def test_what_the_user_gave_is_read_first_and_outside_the_limit_per_site():
+    """目的: 渡した資料と問いの中の URL は、同じサイトに何件あっても、検索で見つけた物より先に全部読む。
+    根拠: 2026-12-25 の点検。1 つのサイトから 3 ページまでの上限が、利用者が名指しした物にも掛かっていた。"""
+    world = World({"q": [_page(20 + i) for i in range(6)]})
+
+    async def go():
+        async with Gatherer(world.search, world.fetch) as g:
+            g.add([_page(i, "one.example") for i in range(6)], Ask("web", "渡された資料"))
+            await g.collect([Ask("web", "q")], pages=8)
+
+    run(go())
+    urls = world.urls()
+    assert all("one.example" in u for u in urls[:6]) and len({u for u in urls if "one.example" in u}) == 6 and len(urls) == 8
+
+
 def test_unreadable_pages_are_replaced_and_the_same_page_is_one_source():
     items = [_page(1, "empty1.example"), _page(2, "empty2.example"), _page(3), _page(4), _page(5)]
     again = [{**_page(3), "url": "http://www.s3.example/3/?utm_source=x"}]

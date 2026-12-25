@@ -131,6 +131,7 @@ def _query_turns(sources: list[dict]) -> dict[int, int]:
 
 
 def _select_evidence(sources: list[dict], max_sources: int = 36) -> list[dict]:
+    """書く段へ渡す資料。利用者が渡した資料と問いの中の URL（周 0）は、1 つのサイトの上限に数えず先に入れる。"""
     selected: list[dict] = []
     domain_counts: dict[str, int] = {}
     # 本文を読めた資料を先に、その中では検索語（観点）ごとに順番に取る。長い順に取ると、長いページの多い検索語だけで根拠の枠が埋まる
@@ -139,6 +140,7 @@ def _select_evidence(sources: list[dict], max_sources: int = 36) -> list[dict]:
     ranked = sorted(
         sources,
         key=lambda source: (
+            source.get("round") != 0,
             0 if str(source.get("source") or "").startswith("GitHub") else 1,
             {"primary": 0, "secondary": 1, "low": 2}.get(str(source.get("quality") or ""), 1),
             not bodies[id(source)], turns[id(source)],
@@ -149,7 +151,7 @@ def _select_evidence(sources: list[dict], max_sources: int = 36) -> list[dict]:
         provider = str(source.get("source") or "")
         is_code_analysis = provider.startswith(("GitHub", "Local"))
         cap = 16 if is_code_analysis else 4
-        if domain_counts.get(hostname, 0) >= cap:
+        if source.get("round") != 0 and domain_counts.get(hostname, 0) >= cap:
             continue
         selected.append(source)
         domain_counts[hostname] = domain_counts.get(hostname, 0) + 1
