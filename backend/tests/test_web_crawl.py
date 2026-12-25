@@ -19,9 +19,21 @@ import threading
 import httpx
 import pytest
 
-from app.web_collector import crawl, crawl_http, crawl_run, egress
+from app.web_collector import crawl, crawl_http, crawl_run, egress, robots, site_policy
 
 SITE = "site.test"
+
+
+@pytest.fixture(autouse=True)
+def fresh(tmp_path, monkeypatch):
+    """覚えている robots.txt・間隔・サイトごとの設定を、試験ごとに空にする。"""
+    monkeypatch.setattr(site_policy, "db_path", lambda: tmp_path / "crawl.sqlite3")
+    monkeypatch.setattr(site_policy, "_loaded", None)
+    monkeypatch.setattr(crawl_http, "_last", {})
+    monkeypatch.setattr(crawl_http, "_gates", {})
+    robots.forget()
+    yield
+    robots.forget()
 
 
 def test_crawl_discovery_stays_same_origin_and_rejects_dtd():
@@ -95,11 +107,7 @@ def test_pause_blocked_until_refuses_resume(tmp_path):
     assert q.get("j")["state"] == "active"
 
 
-def test_crawl_delay_and_builtin_robots():
-    text = "User-agent: *\nCrawl-delay: 7\nDisallow: /deny\n\nUser-agent: ControlDeck-WebCollector\nCrawl-delay: 3\n"
-    assert crawl_http.crawl_delay(text) == 3.0
-    assert crawl_http.crawl_delay("User-agent: *\nCrawl-delay: 7\n") == 7.0
-    assert crawl_http.crawl_delay("User-agent: other\nCrawl-delay: 9\n") == 0.0
+def test_retry_after_seconds():
     assert crawl_http.retry_after_seconds("120") == 120.0
     assert crawl_http.retry_after_seconds("garbage") == 3600.0
     assert crawl_http.retry_after_seconds("99999999") == 86400.0
@@ -133,8 +141,8 @@ def test_transport_checks_robots_every_redirect_and_stops_on_429(monkeypatch):
             await real(0)
 
         monkeypatch.setattr(crawl_http, "_sleep", fake)
-        t = crawl_http.CrawlTransport("https://site.test/", parser=crawl_http.builtin_parser, interval=2)
-        for path, status in (("/redirect", "robots_denied"), ("/outside", "security_rejected"), ("/rate", "blocked"), ("/ok", "blocked")):
+        t = crawl_http.CrawlTransport("https://site.test/", interval=2)
+        for path, status in (("/redirect", "robots_denied"), ("/outside", "out_of_scope"), ("/rate", "blocked"), ("/ok", "blocked")):
             with pytest.raises(crawl_http.StopCrawl) as exc:
                 await t.get(path)
             assert exc.value.status == status
@@ -209,7 +217,6 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(crawl_run, "policy", egress.Policy(
         ports=frozenset({port}), resolver_override={SITE: ["127.0.0.1"]}, allow_networks=("127.0.0.1/32",)))
     monkeypatch.setattr(crawl_run, "_queue", None)
-    monkeypatch.setattr(crawl_run, "db_path", lambda: tmp_path / "crawl.sqlite3")
     sleeps: list[float] = []
     real = asyncio.sleep
 

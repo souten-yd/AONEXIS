@@ -1,6 +1,10 @@
-"""W3a: 同一 origin の発見と SQLite 永続キュー（通信はしない）。
+"""サイトの巡回の、リンクの発見と SQLite のキュー（通信はしない）。
 
-下書き（feat/web-collector-w3a-discovery-queue）の発見・キューを、今の main に合わせて取り込み直した。
+- 同じ origin の中だけ。範囲は「指定した場所の下」（path・既定）か「サイト全体」（site）。ページから直接リンクされた PDF は、
+  同じ origin なら場所の外でも候補に入れる（資料の置き場が別の所にあることが多いため）。
+- くり返す巡回（repeat_hours）は同じ記録のまま新しい回を始める（begin_run）。前に集めたページは消さず、新しい・変わった・
+  同じ・無くなった（change）を付ける。
+
 URL の整形は egress の安全検査の代わりではない（接続の直前に egress が必ず検査する）。通信・robots・間隔・上限は crawl_http、
 Job との結び付けは crawl_run。DB の場所は呼び出し側（crawl_run）が管理領域に決め、利用者の入力から作らない。
 
@@ -9,23 +13,30 @@ Job との結び付けは crawl_run。DB の場所は呼び出し側（crawl_run
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 MAX_DEPTH = 3
 MAX_PAGES = 200
-MAX_XML_CHARS = 1_000_000
+MAX_XML_CHARS = 10_000_000         # sitemap は大きい（取り出すのは MAX_PAGES 件まで）
 MAX_URL_CHARS = 2048
+SCOPES = {"path", "site"}
+REPEATS = {0, 24, 168, 720}        # 1 回だけ・毎日・毎週・毎月（時間）
+CHANGES = {"new", "changed", "same", "gone"}
 DEFAULT_PORTS = frozenset({80, 443})
 KINDS = {"page", "map"}
 TERMINAL = {"success", "empty", "blocked", "timeout", "security_rejected",
             "http_error", "too_large", "robots_denied", "captcha", "unsupported",
-            "login_required", "cancelled"}
+            "login_required", "cancelled", "noindex", "duplicate", "out_of_scope", "needs_js"}
+_ASSET = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|css|js|mjs|map|woff2?|ttf|otf|eot|mp[34]|m4[av]|webm|og[gv]|wav|mov|avi"
+                    r"|zip|gz|tgz|bz2|xz|7z|rar|dmg|exe|msi|deb|rpm|apk|iso|bin)$", re.I)
+_TRACKING = re.compile(r"utm_[a-z_]+|gclid|fbclid|yclid|msclkid|mc_[ce]id|_ga|_gl", re.I)
 # crawl_jobs.state: active（動かす）/ paused（止めた・サイトに止められた）/ finished（終わった・上限）/ cancelled
 STATES = {"active", "paused", "finished", "cancelled"}
 
@@ -61,12 +72,36 @@ def scoped_url(root: str, parent: str, link: str, ports: frozenset[int] = DEFAUL
         if "\\" in link or any(ord(c) <= 32 or ord(c) == 127 for c in link):
             return None
         target, origin = _url(urljoin(parent, link), ports)
-        return target if origin == scope else None
+        return _untracked(target) if origin == scope else None
     except (ValueError, UnicodeError):
         return None
 
 
-def discover_xml(root: str, parent: str, xml: str, ports: frozenset[int] = DEFAULT_PORTS) -> list[tuple[str, str]]:
+def _untracked(url: str) -> str:
+    """計測用のクエリ（utm_* など）を落とす。同じページを別の URL として何度も取らない。"""
+    p = urlsplit(url)
+    if not p.query or not _TRACKING.search(p.query):
+        return url
+    kept = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not _TRACKING.fullmatch(k)]
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(kept), ""))
+
+
+def base_path(root: str) -> str:
+    """範囲 path の「場所」。入口のページと同じ階層まで（/guide/intro → /guide/）。根の直下の 1 語（/blog）はその下だけ。"""
+    path = urlsplit(root).path or "/"
+    parent, _, last = path.rpartition("/")
+    return f"{path}/" if not parent and last and "." not in last else f"{parent}/"
+
+
+def in_scope(root: str, url: str, scope: str) -> bool:
+    path = urlsplit(url).path or "/"
+    if scope != "path" or path.lower().endswith(".pdf"):
+        return True
+    base = base_path(root)
+    return path.startswith(base) or path == base.rstrip("/") or path == (urlsplit(root).path or "/")
+
+
+def discover_xml(root: str, parent: str, xml: str, ports: frozenset[int] = DEFAULT_PORTS, scope: str = "site") -> list[tuple[str, str]]:
     """Sitemap index / urlset / RSS / Atom の公開リンク候補。DTD/ENTITY は拒否。
     取得した文字列だけを解析し、外部参照や XML の展開を行わない。
     """
@@ -107,22 +142,42 @@ def discover_xml(root: str, parent: str, xml: str, ports: frozenset[int] = DEFAU
     out: dict[tuple[str, str], None] = {}
     for href, target_kind in raw:
         url = scoped_url(root, parent, href, ports)
-        if url:
+        if url and (target_kind == "map" or _wanted(root, url, scope)):
             out[(url, target_kind)] = None
         if len(out) >= MAX_PAGES:
             break
     return list(out)
 
 
-def discover_links(root: str, parent: str, links: Iterable[dict], ports: frozenset[int] = DEFAULT_PORTS) -> list[tuple[str, str]]:
-    out: dict[tuple[str, str], None] = {}
+def _wanted(root: str, url: str, scope: str) -> bool:
+    """ページの候補に入れるか（範囲の中・画像や書庫などの部品でない）。"""
+    return in_scope(root, url, scope) and not _ASSET.search(urlsplit(url).path)
+
+
+def discover_links(root: str, parent: str, links: Iterable[dict], ports: frozenset[int] = DEFAULT_PORTS,
+                   scope: str = "site") -> list[tuple[str, str, str]]:
+    """ページの中のリンク → (URL, "page", リンクの文字)。"""
+    out: dict[str, str] = {}
     for entry in links:
         url = scoped_url(root, parent, entry.get("url", ""), ports) if isinstance(entry, dict) else None
-        if url:
-            out[(url, "page")] = None
+        if url and _wanted(root, url, scope):
+            out.setdefault(url, str(entry.get("text") or "").strip()[:200])
         if len(out) >= MAX_PAGES:
             break
-    return list(out)
+    return [(url, "page", label) for url, label in out.items()]
+
+
+# 後から足した列（前の版の DB を開いたときに足す）
+_ADDED = {
+    "crawl_jobs": {"scope": "TEXT NOT NULL DEFAULT 'site'", "repeat_hours": "INTEGER NOT NULL DEFAULT 0", "next_run": "REAL NOT NULL DEFAULT 0",
+                   "collection": "TEXT NOT NULL DEFAULT ''", "run_no": "INTEGER NOT NULL DEFAULT 1"},
+    "crawl_queue": {"label": "TEXT NOT NULL DEFAULT ''"},
+    "crawl_pages": {"kind": "TEXT NOT NULL DEFAULT 'page'", "depth": "INTEGER NOT NULL DEFAULT 0", "bytes": "INTEGER NOT NULL DEFAULT 0",
+                    "etag": "TEXT NOT NULL DEFAULT ''", "last_modified": "TEXT NOT NULL DEFAULT ''",
+                    "change": "TEXT NOT NULL DEFAULT 'new'", "run_no": "INTEGER NOT NULL DEFAULT 1",
+                    "knowledge_ref": "TEXT NOT NULL DEFAULT ''", "imported_sha": "TEXT NOT NULL DEFAULT ''",
+                    "imported_to": "TEXT NOT NULL DEFAULT ''"},
+}
 
 
 class CrawlQueue:
@@ -133,7 +188,7 @@ class CrawlQueue:
     def __init__(self, path: Path, ports: Iterable[int] = DEFAULT_PORTS):
         self.path = path
         self.ports = frozenset(ports)
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS crawl_jobs (
                     id TEXT PRIMARY KEY, root TEXT NOT NULL, state TEXT NOT NULL,
@@ -158,6 +213,11 @@ class CrawlQueue:
                     FOREIGN KEY(job_id) REFERENCES crawl_jobs(id)
                 );
             """)
+            for table, columns in _ADDED.items():
+                have = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+                for name, decl in columns.items():
+                    if name not in have:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -174,20 +234,49 @@ class CrawlQueue:
 
     def create(self, job_id: str, root: str, *, kind: str = "page", owner: int | None = None,
                max_pages: int = MAX_PAGES, max_depth: int = MAX_DEPTH, interval: float = 2.0,
-               use_sitemap: bool = True) -> None:
+               use_sitemap: bool = True, scope: str = "site", repeat_hours: int = 0, collection: str = "") -> None:
         root, _ = _url(root, self.ports)
-        if not job_id or len(job_id) > 128 or kind not in KINDS:
+        if not job_id or len(job_id) > 128 or kind not in KINDS or scope not in SCOPES or repeat_hours not in REPEATS:
             raise ValueError("invalid crawl job")
         max_pages, max_depth = max(1, min(int(max_pages), MAX_PAGES)), max(0, min(int(max_depth), MAX_DEPTH))
         interval = max(1.0, min(float(interval), 30.0))
         now = time.time()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("INSERT INTO crawl_jobs(id,root,state,owner,created_at,updated_at,max_pages,max_depth,interval,use_sitemap)"
-                       " VALUES (?,?,'active',?,?,?,?,?,?,?)",
-                       (job_id, root, owner, now, now, max_pages, max_depth, interval, int(use_sitemap)))
+            db.execute("INSERT INTO crawl_jobs(id,root,state,owner,created_at,updated_at,max_pages,max_depth,interval,use_sitemap,"
+                       "scope,repeat_hours,collection) VALUES (?,?,'active',?,?,?,?,?,?,?,?,?,?)",
+                       (job_id, root, owner, now, now, max_pages, max_depth, interval, int(use_sitemap), scope, repeat_hours, collection))
             db.execute("INSERT INTO crawl_queue(job_id,url,kind,depth,status) VALUES (?,?,?,0,'queued')",
                        (job_id, root, kind))
+
+    def begin_run(self, job_id: str) -> None:
+        """同じ巡回の次の回を始める。入口と前に集めたページを待ちへ入れ直し、上限の使った分を 0 に戻す（集めた本文は残す）。"""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = self._job(db, job_id)
+            if job["state"] == "cancelled":
+                raise ValueError("job cancelled")
+            if job["blocked_until"] > time.time():
+                raise ValueError("blocked until later")
+            db.execute("DELETE FROM crawl_queue WHERE job_id=?", (job_id,))
+            db.execute("INSERT INTO crawl_queue(job_id,url,kind,depth,status) VALUES (?,?,'page',0,'queued')", (job_id, job["root"]))
+            db.execute("INSERT OR IGNORE INTO crawl_queue(job_id,url,kind,depth,status,label) "
+                       "SELECT job_id,url,'page',depth,'queued',title FROM crawl_pages WHERE job_id=? AND change!='gone' ORDER BY depth,fetched_at LIMIT ?",
+                       (job_id, job["max_pages"] - 1))
+            db.execute("UPDATE crawl_jobs SET state='active', seeded=0, requests=0, bytes=0, elapsed=0, note='', blocked_until=0, next_run=0,"
+                       " run_no=run_no+1, updated_at=? WHERE id=?", (time.time(), job_id))
+
+    def move_root(self, job_id: str, item_id: int, root: str) -> None:
+        """入口が同じサイトの別の書き方（https・www）へ移っていたら、そこを入口にして取り直す。"""
+        root, _ = _url(root, self.ports)
+        with closing(self._connect()) as db, db:
+            db.execute("UPDATE crawl_jobs SET root=? WHERE id=?", (root, job_id))
+            db.execute("UPDATE crawl_queue SET url=?, status='queued' WHERE job_id=? AND id=?", (root, job_id, item_id))
+
+    @staticmethod
+    def _room(db: sqlite3.Connection, job) -> int:
+        """あと何ページ待ちに入れてよいか（sitemap は数えない）。"""
+        return job["max_pages"] - db.execute("SELECT count(*) FROM crawl_queue WHERE job_id=? AND kind='page'", (job["id"],)).fetchone()[0]
 
     def seed(self, job_id: str, urls: Iterable[tuple[str, str]]) -> int:
         """起点の候補（sitemap など。同一 origin のものだけ）を深さ 0 で足す。1 回だけ（seeded を立てる）。"""
@@ -197,17 +286,11 @@ class CrawlQueue:
             if job["seeded"]:
                 return 0
             db.execute("UPDATE crawl_jobs SET seeded=1 WHERE id=?", (job_id,))
-            room = job["max_pages"] - db.execute("SELECT count(*) FROM crawl_queue WHERE job_id=?", (job_id,)).fetchone()[0]
-            count = 0
-            for link, kind in urls:
-                url = scoped_url(job["root"], job["root"], link, self.ports)
-                if count >= room or not url or kind not in KINDS:
-                    continue
-                count += db.execute("INSERT OR IGNORE INTO crawl_queue(job_id,url,kind,depth,status) VALUES (?,?,?,0,'queued')",
-                                    (job_id, url, kind)).rowcount
-            return count
+            if self._room(db, job) <= 0:       # ページがもう足りている。sitemap を読みに行かない
+                return 0
+            return self._add(db, job, job["root"], 0, urls)
 
-    def enqueue(self, job_id: str, parent_id: int, candidates: Iterable[tuple[str, str]]) -> int:
+    def enqueue(self, job_id: str, parent_id: int, candidates: Iterable[tuple]) -> int:
         """発見した候補を待ちへ足す。ページの子は深さ +1、sitemap の子は同じ深さ（地図は「たどる段」に数えない）。"""
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -215,21 +298,28 @@ class CrawlQueue:
             parent = db.execute("SELECT * FROM crawl_queue WHERE job_id=? AND id=?", (job_id, parent_id)).fetchone()
             if parent is None or parent["status"] not in ("running", "success"):
                 raise ValueError("invalid discovery parent")
-            step = 0 if parent["kind"] == "map" else 1
-            if job["state"] == "cancelled" or parent["depth"] + step > job["max_depth"]:
+            depth = parent["depth"] + (0 if parent["kind"] == "map" else 1)
+            if job["state"] == "cancelled" or depth > job["max_depth"]:
                 return 0
-            room = job["max_pages"] - db.execute("SELECT count(*) FROM crawl_queue WHERE job_id=?", (job_id,)).fetchone()[0]
-            count = 0
-            for link, kind in candidates:
-                if count >= room:
-                    break
-                url = scoped_url(job["root"], parent["url"], link, self.ports)
-                if not url or kind not in KINDS:
-                    continue
-                cur = db.execute("INSERT OR IGNORE INTO crawl_queue(job_id,url,kind,depth,status) VALUES (?,?,?,?,'queued')",
-                                 (job_id, url, kind, parent["depth"] + step))
-                count += cur.rowcount
-            return count
+            return self._add(db, job, parent["url"], depth, candidates)
+
+    def _add(self, db: sqlite3.Connection, job, parent_url: str, depth: int, candidates: Iterable[tuple]) -> int:
+        """候補は (URL, 種類) か (URL, 種類, リンクの文字)。"""
+        room, count, maps = self._room(db, job), 0, 0
+        for link, kind, *label in candidates:
+            url = scoped_url(job["root"], parent_url, link, self.ports)
+            if not url or kind not in KINDS or (kind == "page" and (room <= 0 or not _wanted(job["root"], url, job["scope"]))):
+                continue
+            if kind == "map" and maps >= 10:
+                continue
+            added = db.execute("INSERT OR IGNORE INTO crawl_queue(job_id,url,kind,depth,status,label) VALUES (?,?,?,?,'queued',?)",
+                               (job["id"], url, kind, depth, label[0] if label else "")).rowcount
+            count += added
+            if kind == "map":
+                maps += added
+            else:
+                room -= added
+        return count
 
     def claim(self, job_id: str) -> dict | None:
         with closing(self._connect()) as db, db:
@@ -243,6 +333,15 @@ class CrawlQueue:
                 return None
             db.execute("UPDATE crawl_queue SET status='running' WHERE id=?", (row["id"],))
             return {**dict(row), "status": "running"}
+
+    def rename(self, job_id: str, item_id: int, url: str) -> bool:
+        """転送先の URL に付け替える。転送先がもう候補にあれば False（同じページを 2 度持たない）。"""
+        with closing(self._connect()) as db, db:
+            try:
+                db.execute("UPDATE crawl_queue SET url=? WHERE job_id=? AND id=?", (url, job_id, item_id))
+                return True
+            except sqlite3.IntegrityError:
+                return False
 
     def finish(self, job_id: str, item_id: int, status: str, *, http_status: int = 0) -> None:
         if status not in TERMINAL:
@@ -263,26 +362,112 @@ class CrawlQueue:
         with closing(self._connect()) as db, db:
             db.execute("UPDATE crawl_queue SET status='queued' WHERE job_id=? AND id=? AND status='running'", (job_id, item_id))
 
-    def save_page(self, job_id: str, url: str, *, title: str, markdown: str, sha256: str, http_status: int) -> None:
+    # ---- 集めたページ ----
+
+    def page(self, job_id: str, url: str) -> dict | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM crawl_pages WHERE job_id=? AND url=?", (job_id, url)).fetchone()
+        return dict(row) if row else None
+
+    def save_page(self, job_id: str, url: str, *, title: str, markdown: str, sha256: str, http_status: int, kind: str = "page",
+                  depth: int = 0, bytes_: int = 0, etag: str = "", last_modified: str = "") -> str:
+        """集めたページを残す。戻り値は前の回との違い（new / changed / same）か、同じ中身がもうあれば duplicate（残さない）。"""
         with closing(self._connect()) as db, db:
-            db.execute("INSERT OR REPLACE INTO crawl_pages VALUES (?,?,?,?,?,?,?)",
-                       (job_id, url, title[:500], markdown, sha256, int(http_status), time.time()))
+            db.execute("BEGIN IMMEDIATE")
+            job = self._job(db, job_id)
+            old = db.execute("SELECT sha256,change,run_no FROM crawl_pages WHERE job_id=? AND url=?", (job_id, url)).fetchone()
+            if old is None and db.execute("SELECT 1 FROM crawl_pages WHERE job_id=? AND sha256=? AND kind=? AND change!='gone'",
+                                          (job_id, sha256, kind)).fetchone():
+                return "duplicate"
+            if old is None or old["run_no"] == job["run_no"]:      # 同じ回の取り直し（中断のあと）は、前の判定のまま
+                change = old["change"] if old else "new"
+            else:
+                change = "same" if old["sha256"] == sha256 else "changed"
+            db.execute("INSERT INTO crawl_pages(job_id,url,title,markdown,sha256,http_status,fetched_at,kind,depth,bytes,etag,last_modified,change,run_no)"
+                       " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_id,url) DO UPDATE SET title=excluded.title, markdown=excluded.markdown,"
+                       " sha256=excluded.sha256, http_status=excluded.http_status, fetched_at=excluded.fetched_at, kind=excluded.kind, depth=excluded.depth,"
+                       " bytes=excluded.bytes, etag=excluded.etag, last_modified=excluded.last_modified, change=excluded.change, run_no=excluded.run_no",
+                       (job_id, url, title[:500], markdown, sha256, int(http_status), time.time(), kind, depth, bytes_, etag[:300], last_modified[:100],
+                        change, job["run_no"]))
+            return change
+
+    def touch_page(self, job_id: str, url: str, change: str) -> None:
+        """中身を取り直していないページ（変わっていない＝same、無くなった＝gone）の印だけを付ける。"""
+        if change not in CHANGES:
+            raise ValueError("invalid change")
+        with closing(self._connect()) as db, db:
+            db.execute("UPDATE crawl_pages SET change=?, run_no=(SELECT run_no FROM crawl_jobs WHERE id=crawl_pages.job_id) WHERE job_id=? AND url=?",
+                       (change, job_id, url))
+
+    def to_import(self, job_id: str, collection: str, urls: Iterable[str] | None = None) -> list[dict]:
+        """Knowledge へ入れるページ。urls を渡せばその中だけ（入れ直しも可）、無ければまだ入れていない・変わったものの全部。"""
+        with closing(self._connect()) as db:
+            self._job(db, job_id)
+            if urls is None:
+                rows = db.execute("SELECT url,title,kind,sha256 FROM crawl_pages WHERE job_id=? AND change!='gone'"
+                                  " AND (imported_sha!=sha256 OR imported_to!=?) ORDER BY depth,fetched_at",
+                                  (job_id, collection)).fetchall()
+            else:
+                wanted = set(urls)
+                rows = [r for r in db.execute("SELECT url,title,kind,sha256 FROM crawl_pages WHERE job_id=? ORDER BY depth,fetched_at", (job_id,))
+                        if r["url"] in wanted]
+        return [dict(r) for r in rows]
+
+    def mark_imported(self, job_id: str, url: str, *, sha256: str, collection: str, ref: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("UPDATE crawl_pages SET knowledge_ref=?, imported_sha=?, imported_to=? WHERE job_id=? AND url=?",
+                       (ref, sha256, collection, job_id, url))
+
+    # ---- 巡回の状態 ----
 
     def state(self, job_id: str, action: str, *, note: str = "", blocked_until: float = 0.0) -> None:
         target = {"pause": "paused", "resume": "active", "cancel": "cancelled", "finish": "finished"}.get(action)
         if target is None:
             raise ValueError("invalid action")
+        now = time.time()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             job = self._job(db, job_id)
             if job["state"] == "cancelled":
                 raise ValueError("job cancelled")
-            if action == "resume" and job["blocked_until"] > time.time():
+            if action == "resume" and job["blocked_until"] > now:
                 raise ValueError("blocked until later")
-            db.execute("UPDATE crawl_jobs SET state=?, note=?, blocked_until=?, updated_at=? WHERE id=?",
-                       (target, note[:300], blocked_until if target == "paused" else 0.0, time.time(), job_id))
+            until = blocked_until if target == "paused" else 0.0
+            repeat = job["repeat_hours"] * 3600
+            next_run = max(now + repeat, until) if repeat and target in ("paused", "finished") else 0.0
+            db.execute("UPDATE crawl_jobs SET state=?, note=?, blocked_until=?, next_run=?, updated_at=? WHERE id=?",
+                       (target, note[:300], until, next_run, now, job_id))
             if target == "cancelled":
                 db.execute("UPDATE crawl_queue SET status='cancelled' WHERE job_id=? AND status='queued'", (job_id,))
+
+    def configure(self, job_id: str, *, repeat_hours: int | None = None, collection: str | None = None) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            job = self._job(db, job_id)
+            if repeat_hours is not None:
+                if repeat_hours not in REPEATS:
+                    raise ValueError("invalid repeat")
+                if repeat_hours and job["state"] == "cancelled":
+                    raise ValueError("job cancelled")
+                next_run = max(time.time(), job["updated_at"] + repeat_hours * 3600) if repeat_hours and job["state"] in ("paused", "finished") else 0.0
+                db.execute("UPDATE crawl_jobs SET repeat_hours=?, next_run=? WHERE id=?", (repeat_hours, next_run, job_id))
+            if collection is not None:
+                db.execute("UPDATE crawl_jobs SET collection=? WHERE id=?", (collection, job_id))
+
+    def delete(self, job_id: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._job(db, job_id)
+            for table in ("crawl_pages", "crawl_queue"):
+                db.execute(f"DELETE FROM {table} WHERE job_id=?", (job_id,))
+            db.execute("DELETE FROM crawl_jobs WHERE id=?", (job_id,))
+
+    def due(self, now: float, limit: int = 3) -> list[dict]:
+        """くり返しの時刻が来た巡回（自分で止めた・取り消した・動いているものは入らない）。"""
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM crawl_jobs WHERE repeat_hours>0 AND next_run>0 AND next_run<=? AND blocked_until<=?"
+                              " AND state IN ('finished','paused') ORDER BY next_run LIMIT ?", (now, now, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def recover(self, job_id: str) -> int:
         """前 worker が完全に停止したことを実行側が確認してから呼ぶ。"""
@@ -318,10 +503,32 @@ class CrawlQueue:
             return dict(db.execute("SELECT status,count(*) FROM crawl_queue WHERE job_id=? GROUP BY status",
                                    (job_id,)).fetchall())
 
-    def pages(self, job_id: str, *, text: bool = False, limit: int = MAX_PAGES) -> list[dict]:
-        cols = "url,title,sha256,http_status,fetched_at,length(markdown) AS chars" + (",markdown" if text else "")
+    def tally(self, job_id: str) -> dict:
+        """一覧に出す件数: 取得の状態ごと・集めたページ・PDF・Knowledge に入れた数・前の回との違い。"""
+        with closing(self._connect()) as db:
+            job = self._job(db, job_id)
+            status = dict(db.execute("SELECT status,count(*) FROM crawl_queue WHERE job_id=? AND kind='page' GROUP BY status", (job_id,)).fetchall())
+            saved, files, imported, pending = db.execute(
+                "SELECT count(*), total(kind='pdf'), total(knowledge_ref!=''), total(imported_sha!=sha256 OR (?!='' AND imported_to!=?))"
+                " FROM crawl_pages WHERE job_id=? AND change!='gone'", (job["collection"], job["collection"], job_id)).fetchone()
+            changes = dict(db.execute("SELECT change,count(*) FROM crawl_pages WHERE job_id=? AND run_no=? GROUP BY change",
+                                      (job_id, job["run_no"])).fetchall())
+        return {"counts": status, "saved": saved, "files": int(files), "imported": int(imported), "to_import": int(pending),
+                "changes": {k: changes.get(k, 0) for k in ("new", "changed", "same", "gone")}}
+
+    def pages(self, job_id: str, *, text: bool = False, limit: int = 1000) -> list[dict]:
+        cols = ("url,title,kind,change,sha256,http_status,fetched_at,bytes,length(markdown) AS chars,knowledge_ref,"
+                "imported_sha!='' AND imported_sha!=sha256 AS stale" + (",markdown" if text else ""))
         with closing(self._connect()) as db:
             self._job(db, job_id)
-            rows = db.execute(f"SELECT {cols} FROM crawl_pages WHERE job_id=? ORDER BY fetched_at LIMIT ?",
-                              (job_id, max(1, min(limit, MAX_PAGES)))).fetchall()
+            rows = db.execute(f"SELECT {cols} FROM crawl_pages WHERE job_id=? ORDER BY depth,fetched_at LIMIT ?",
+                              (job_id, max(1, min(limit, 1000)))).fetchall()
+        return [{**dict(r), "stale": bool(r["stale"])} for r in rows]
+
+    def skipped(self, job_id: str) -> list[dict]:
+        """取らなかった・取れなかったページと、その理由の状態。"""
+        with closing(self._connect()) as db:
+            self._job(db, job_id)
+            rows = db.execute("SELECT url,status,http_status FROM crawl_queue WHERE job_id=? AND kind='page'"
+                              " AND status NOT IN ('queued','running','success','cancelled') ORDER BY status,id", (job_id,)).fetchall()
         return [dict(r) for r in rows]

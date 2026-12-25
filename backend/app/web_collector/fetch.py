@@ -24,7 +24,46 @@ MAX_REDIRECTS = 5
 TIMEOUT_S = 30
 PDF_MAX_PAGES = 80
 UA = "Mozilla/5.0 (X11; Linux x86_64) ControlDeck-WebCollector/1.0"
-_CAPTCHA = re.compile(r"captcha|cf-chl-|challenge-platform|are you a robot|ロボットではありません|hcaptcha|recaptcha|prove your humanity", re.I)
+# ロボット確認のページ。普通のページも reCAPTCHA・Cloudflare の script を持つので、部品の名前だけでは決めない
+_CHALLENGE = re.compile(r"just a moment|(?:verifying|checking) (?:your browser|you are (?:a )?human|if the site connection)|attention required"
+                        r"|verify (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|making sure you(?:'re| are) not a bot|are you a (?:robot|human)|prove your humanity"
+                        r"|access denied|enable javascript and cookies|cookies must be enabled|unusual traffic"
+                        r"|ロボットではありません|ボットで(?:は)?ないこと|人間であることを", re.I)
+_CHALLENGE_PAGE = re.compile(r"_cf_chl_opt|cf-chl-|cf_captcha_kind|px-captcha|captcha-delivery\.com|anubis_challenge", re.I)   # 確認のページだけに出る部品
+_CAPTCHA_PART = re.compile(r"captcha|challenge-platform|cf-turnstile", re.I)
+_CHALLENGE_CHARS = 1500      # 確認のページの文字はこれより少ない（本文のある記事の中の言葉では当てない）
+
+
+def is_challenge(html: str, text: str, title: str = "") -> bool:
+    """ロボット確認のページか（回避はしない。本文として通さず、普通のページを誤って捨てないための判定）。text は見えている文字。"""
+    size = len(" ".join(text.split()))
+    if size >= _CHALLENGE_CHARS:
+        return False
+    return bool(_CHALLENGE.search(f"{title}\n{text[:600]}") or _CHALLENGE_PAGE.search(html[:200_000])
+                or size < 200 and _CAPTCHA_PART.search(html[:200_000]))
+
+
+_HIDDEN = re.compile(r"<(script|style|template|noscript)\b", re.I)
+_CLOSING = {tag: re.compile(rf"</{tag}\s*>", re.I) for tag in ("script", "style", "template", "noscript")}
+
+
+def visible_text(html: str) -> str:
+    """script・style とタグを除いた文字（ロボット確認の判定用。本文の抽出は extract）。
+    イベントループの上で動くので、閉じていない印が何万個続いても、文字数に比例した時間で終わる作りにする。"""
+    out, at, unclosed = [], 0, set()
+    while hit := _HIDDEN.search(html, at):
+        tag = hit.group(1).lower()
+        end = None if tag in unclosed else _CLOSING[tag].search(html, hit.end())
+        if end is None:      # 閉じる印がもう無い。次からは探さない
+            unclosed.add(tag)
+            out.append(html[at:hit.end()])
+            at = hit.end()
+        else:
+            out += [html[at:hit.start()], " "]
+            at = end.end()
+    return re.sub(r"<[^<>]*>", " ", "".join([*out, html[at:]]))
+
+
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", re.I)
 _META = re.compile(r"""<meta\s+[^>]*?(?:name|property)\s*=\s*["']([^"']+)["'][^>]*?content\s*=\s*["']([^"']*)["']""", re.I)
 # 書誌のメタデータ（Highwire Press の citation_*・Dublin Core の DC.*・Open Graph）。Google Patents・Google Scholar に載る論文・
@@ -210,7 +249,7 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
     base = {"final_url": current, "http_status": status_code, "content_type": content_type, "content_sha256": digest}
     if status_code >= 400:
         snippet = _decode(content[:20000], content_type) if content else ""
-        if status_code in (403, 429, 503) and _CAPTCHA.search(snippet):
+        if status_code in (403, 429, 503) and is_challenge(snippet, visible_text(snippet)):
             return _page(url, "captcha", **base, error=f"HTTP {status_code}（ロボット確認。回避しません）")
         return _page(url, "blocked" if status_code in (401, 403, 429) else "http_error", **base,
                      error=f"HTTP {status_code}")
@@ -223,7 +262,7 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
     if content_type and "html" not in content_type and not content_type.startswith("text/"):
         return _page(url, "unsupported", **base, error=f"本文として扱えない種類: {content_type}")
     html = _decode(content, content_type)
-    if _CAPTCHA.search(html[:20000]) and len(html) < 60000:
+    if len(html) < 60_000 and is_challenge(html, visible_text(html)):
         return _page(url, "captcha", **base, error="ロボット確認のページ（回避しません）")
     if "html" not in content_type and "<html" not in html[:2000].casefold():
         return _page(url, "success" if html.strip() else "empty", **base, markdown=html[:limit_chars], extractor="text")

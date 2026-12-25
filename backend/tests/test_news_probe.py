@@ -14,6 +14,7 @@ import pytest
 from tests.conftest import CSRF_HEADERS
 
 from app.news import presets, probe, sources
+from app.web_collector import robots
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>First article</title><link>https://site.test/a/1</link><pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate></item>
@@ -26,6 +27,8 @@ HTML_LINKED = b"""<html><head><title>Site A</title><link rel="alternate" type="a
 
 def serve(monkeypatch, pages: dict, calls: list | None = None):
     """pages: url -> (status, headers, body) か probe.ProbeError。無い URL は 404。"""
+    robots.forget()             # 覚えている robots.txt を捨てる（同じ名前のサイトの中身を試験ごとに変えるため）
+
     async def fake(url, *, timeout=15):
         if calls is not None:
             calls.append(url)

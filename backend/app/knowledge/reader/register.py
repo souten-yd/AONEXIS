@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from pathlib import Path
 
+from app.config import data_dir
 from app.knowledge import intake, store
 
 
@@ -21,8 +23,9 @@ def admit_for(collection: str, kind: str, *, license_hint: str = "") -> intake.A
 
 
 async def ingest_file(collection: str, path: Path, *, title: str = "", describe_figures: bool = True, job=None,
-                      license_hint: str | None = None, quality: str | None = None) -> dict:
-    """資料集の種類（paper・book）で入口と読み取りの profile を決めて取り込む。それ以外は従来の PDF の取り込み。"""
+                      license_hint: str | None = None, quality: str | None = None, admission=None, **origin) -> dict:
+    """資料集の種類（paper・book）で入口と読み取りの profile を決めて取り込む。それ以外は従来の PDF の取り込み。
+    origin: 取ってきた所（source・url）と置き換えの名前（ext_id）。端末から送ったファイルには無い。"""
     from app.knowledge import ingest
     from app.knowledge.reader import paper
 
@@ -35,12 +38,23 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
         hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
         adm = await asyncio.to_thread(admit_for, collection, "paper", license_hint=hint)
         return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="paper",
-                                       profile="paper", job=job, quality=quality)
+                                       profile="paper", job=job, quality=quality, **origin)
     if ref.kind == "book":
         adm = await asyncio.to_thread(admit_for, collection, "book")
         return await _with_front(ref, await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="book",
-                                                              profile="book", job=job, quality=quality), job)
-    return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality)
+                                                              profile="book", job=job, quality=quality, **origin), job)
+    return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=admission, job=job, quality=quality,
+                                   **origin)
+
+
+async def ingest_web_pdf(collection: str, data: bytes, url: str, **options) -> dict:
+    """Web から取ってきた PDF の中身を取り込む（同じ URL は置き換える）。"""
+    root = data_dir() / "tmp" / "web-pdf"
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        path = Path(tmp) / "document.pdf"
+        await asyncio.to_thread(path.write_bytes, data)
+        return await ingest_file(collection, path, source=url, url=url, ext_id=f"web:{url}", **options)
 
 
 async def _with_front(ref, result: dict, job) -> dict:

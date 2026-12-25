@@ -26,7 +26,7 @@ class CollectionCreate(BaseModel):
     kind: str = Field(default="general", pattern="^(general|law|classification)$")
 
 
-async def _ingest(name: str, text: str, source: str, api_key: str, reset: bool, strategy: str | None = None) -> dict:
+async def _ingest(name: str, text: str, source: str, api_key: str, reset: bool, strategy: str | None = None, **origin) -> dict:
     """コレクションの種類に合わせて取り込む（分類辞書は行ごと）。"""
     import asyncio
 
@@ -35,7 +35,7 @@ async def _ingest(name: str, text: str, source: str, api_key: str, reset: bool, 
     ref = await asyncio.to_thread(kstore.find_collection, name)
     if ref is not None and ref.kind == "classification":
         return await ingest.ingest_classification(name, text, source=source)
-    return await rag.add_document(name, text, source or "document", api_key=api_key, reset=reset, strategy=strategy)
+    return await rag.add_document(name, text, source or "document", api_key=api_key, reset=reset, strategy=strategy, **origin)
 
 
 class ConfigPatch(BaseModel):
@@ -194,14 +194,18 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
 
     本文と出典の決め方・ファイルを読む場所（裏のスレッド）・送ったファイルの後始末を、ここだけに持つ。返すのは取り込みの結果と出典。
     """
-    text, source = body.text, body.source
+    text, source, origin = body.text, body.source, {}
     if body.url:
         progress("URLを取得中", 0)
         from app.workflows import scrape_tools as st
 
-        # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-        text, _title, final = await st.fetch_document(body.url)
-        source = source or final
+        page = await st.fetch_document(body.url)
+        if page.pdf is not None:       # PDF は端末から送ったときと同じ読み取り（目次・図・表・ページの画像）へ
+            from app.knowledge.reader import register
+
+            progress("PDF を読んでいます", 1)
+            return await register.ingest_web_pdf(name, page.pdf, page.url, title=source or page.title), source or page.url
+        text, source, origin = page.text, source or page.url, {"title": source or page.title, "url": page.url, "ext_id": f"web:{page.url}"}
     elif body.upload_id:
         progress("ファイルを読み込み中", 0)
         from app.knowledge import upload
@@ -220,7 +224,7 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     if not text.strip():
         raise rag.RagError("取り込むテキストがありません")
     progress("チャンク分割・埋め込み中", 1)
-    return await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None), source
+    return await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None, **origin), source
 
 
 @router.post("/collections/{name}/documents", status_code=201)
@@ -238,6 +242,8 @@ async def add_document(
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
     try:
         out, source = await _ingest_body(name, body, user)
+    except st.SiteRefused as e:
+        raise HTTPException(status_code=409, detail=e.detail) from e
     except (rag.RagError, st.ScrapeError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except (FileAccessError, OSError) as e:
@@ -266,6 +272,7 @@ async def ingest_job(
 ):
     """取り込みをサーバー側ジョブで実行する（URL取得・埋め込み中にブラウザを閉じても継続）。"""
     from app.jobs import service as jobs
+    from app.web_collector.router import refuse_closed_site
 
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
@@ -273,6 +280,8 @@ async def ingest_job(
         raise HTTPException(status_code=422, detail="取り込むテキスト・URL・ファイルのいずれかを指定してください")
     if body.upload_id:
         _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
+    if body.url:
+        await refuse_closed_site(body.url)
 
     async def run(job: jobs.Job) -> dict:
         out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3))

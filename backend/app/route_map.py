@@ -963,14 +963,15 @@ ROUTES: tuple[Route, ...] = (
           "秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
-             "web_collector/robots.py", "web_collector/patent_pages.py",
+             "web_collector/robots.py", "web_collector/site_policy.py", "web_collector/patent_pages.py",
              "web_collector/crawl.py", "web_collector/crawl_http.py", "web_collector/crawl_run.py", "web_collector/router.py"), "external",
           "出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。"
-          "（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、"
-          "同じ origin だけ（リダイレクトも・外へのリンクは候補にも入れない）・robots.txt（Protego、無ければ既存の解析）と Crawl-delay を守り・ドメインごとに間隔（既定 2 秒以上）をあけ・"
-          "200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。429・503・Retry-After・CAPTCHA は回避せず止めて再開の時刻を残し、"
-          "停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）"
-          "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
+          "サイトの巡回（/api/v1/web-collector/crawls。始めるのは workflows.edit・監査）は crawl_http だけが通信し、同じ origin だけ・サイトごとに 1 件ずつ間隔（既定 2 秒以上）をあけ、"
+          "200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。機械での取得を断っているサイトとページ（robots.txt・Content-Signal の ai-input=no・noindex）は既定で取らない。"
+          "判定は web_collector/robots の 1 か所で、サイトごとに変えられる（web_collector/site_policy。PUT /web-collector/sites/{host}＝settings.manage・監査。AI の道具には無い。許しても 10 秒以上の間隔）。"
+          "401/403・429・503・ロボット確認・ログインは設定にかかわらず回避せず止める。停止・再開・取り消しは Job 基盤と同じ道。くり返し（毎日・毎週・毎月）は保守の周期が crawl_run.tick で起こす。"
+          "集めた物は利用者が選んだとき（または入れ先を決めた巡回の終わりに）、いつもの入口（rag.add_document・reader/register.ingest_file → intake）で Knowledge へ入れる"
+          "（Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
     Route("ext-assistant-github", "opencode", "github", "egress", "OpenCode・Nexarch の GitHub 連携（Git と gh）",
@@ -1084,8 +1085,8 @@ ROUTES: tuple[Route, ...] = (
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
           "公開情報だけ。出口は guarded_client"),
     Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py", "knowledge/reader/paper_fetch.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
-          "（2026-12-02: 論文の open access の PDF は OpenAlex の書誌の pdf_url を、Web 収集の関所 web_collector/fetch.fetch_pdf〔robots・egress・リダイレクトの検査〕で 1 件ずつ取り、reader/register.ingest_file〔入口 intake〕へ渡す。別の取得の道は作らない）"
+          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+          "（論文などの公開の PDF は、Knowledge の URL の取り込みが、断りの判定 web_collector/robots を見てから関所 web_collector/fetch.fetch_pdf で 1 件ずつ取り、reader/register.ingest_web_pdf〔入口 intake〕へ渡す。別の取得の道は作らない）"
           "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
           "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。"
           "2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py"

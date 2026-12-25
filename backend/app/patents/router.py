@@ -588,20 +588,30 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             await asyncio.to_thread(upload.read_text, body.upload_id, user.id)    # 無い・他人の・種類違いはジョブの前に断る
         except upload.UploadError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if body.url:
+        from app.web_collector.router import refuse_closed_site
+
+        await refuse_closed_site(body.url)
     if await asyncio.to_thread(kstore.find_collection, LITERATURE_COLLECTION) is None:
         await asyncio.to_thread(intake.create_collection, LITERATURE_COLLECTION, policy_kind="patent_literature",
                                 shard="patents", kind="patent", config=dict(rag.DEFAULT_CONFIG),
                                 description="Patent 機能で取り込んだ公報・論文")
 
     async def run(job: jobs.Job) -> dict:
-        text, source = body.text, body.title
+        text, source, origin = body.text, body.title, {}
+        # 特許の画面から入れた公開でない資料は自分の案件の資料（鍵のある会話だけが検索できる）。公開の区分は入口が決める
+        policy = {"kind": "patent_literature", "public": body.public, "patent_idea": not body.public}
         if body.url:
             job.set_progress("URLを取得中", 0, 3)
             from app.workflows import scrape_tools as st
 
-            # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-            text, _title, final = await st.fetch_document(body.url)
-            source = source or final
+            page = await st.fetch_document(body.url)
+            if page.pdf is not None:      # PDF はいつもの PDF の読み取り（図・表・ページの画像）へ
+                from app.knowledge.reader import register
+
+                admission = await asyncio.to_thread(lambda: intake.admit(LITERATURE_COLLECTION, **policy))
+                return await register.ingest_web_pdf(LITERATURE_COLLECTION, page.pdf, page.url, title=source or page.title, admission=admission, job=job)
+            text, source, origin = page.text, source or page.url, {"title": source or page.title, "url": page.url, "ext_id": f"web:{page.url}"}
         elif body.upload_id:
             job.set_progress("ファイルを読み込み中", 0, 3)
             from app.knowledge import upload
@@ -621,9 +631,7 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             raise rag.RagError("取り込むテキストがありません")
         job.set_progress("分割・埋め込み中", 1, 3)
         out = await rag.add_document(LITERATURE_COLLECTION, text, source or "document",
-                                     strategy="markdown" if body.url else None, kind="patent_literature",
-                                     public=body.public,   # 公開の区分は入口が決める（後から SQL で書き換えない）
-                                     patent_idea=not body.public)   # 特許の画面から入れた公開でない資料は自分の案件の資料（鍵のある会話だけが検索できる）
+                                     strategy="markdown" if body.url else None, **policy, **origin)
         job.set_progress("完了", 3, 3)
         return out
 

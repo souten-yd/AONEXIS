@@ -273,7 +273,7 @@ def openalex(query: str, limit: int) -> list[dict]:
 
 
 def _open_access(work: dict) -> dict:
-    """OpenAlex の open access の場所から PDF の URL とライセンス（無ければ空）。取り込みは knowledge/reader/paper_fetch.py。"""
+    """OpenAlex の open access の場所から PDF の URL とライセンス（無ければ空）。取り込みは Knowledge の URL の取り込み（reader/register.ingest_web_pdf）。"""
     loc = work.get("best_oa_location") or {}
     url = loc.get("pdf_url") or ""
     return {"pdf_url": url if url.lower().startswith(("http://", "https://")) else "", "oa_license": str(loc.get("license") or ""),

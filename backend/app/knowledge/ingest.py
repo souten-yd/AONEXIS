@@ -133,7 +133,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
                      layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None,
-                     quality: str | None = None) -> dict:
+                     quality: str | None = None, source: str = "", url: str = "") -> dict:
     """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。"""
     tier = reader_tiers.resolve(quality)
     vlm_counter = pdf_ingest.start_vlm_counter()
@@ -228,7 +228,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
             "layout": layout_result.stats if layout_result is not None else None,
             "chunks": extracted.chunks, "notices": extracted.notices}
     result = await asyncio.to_thread(
-        intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
+        intake.write, admission, chunks, source=source or Path(path).name, url=url, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
         meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force,
         stages=stages.describe("pdf", prof.chunker, **_split_params(clauses)))

@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import urljoin
+from dataclasses import dataclass
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
@@ -19,6 +20,38 @@ class ScrapeError(Exception):
     pass
 
 
+class SiteRefused(ScrapeError):
+    """サイトが機械での取得を断っている（robots.txt・サイトごとの設定）。画面で、そのサイトの設定を変えられる。"""
+
+    def __init__(self, host: str, reason: str):
+        super().__init__(reason)
+        self.host = host
+
+    @property
+    def detail(self) -> dict:
+        return {"code": "robots_denied", "host": self.host, "message": str(self)}
+
+
+@dataclass(frozen=True)
+class WebDocument:
+    """資料として取り込む 1 件。PDF は pdf に中身を持つ（文字だけを抜かず、いつもの PDF の読み取りへ渡す）。"""
+    url: str
+    title: str
+    text: str = ""
+    pdf: bytes | None = None
+
+
+async def ensure_open(url: str) -> None:
+    """資料として集めてよいサイトか。断られていれば SiteRefused（既定。サイトごとの設定で変えられる）。"""
+    from app.web_collector import robots
+
+    if not url.startswith(("http://", "https://")):
+        raise ScrapeError("URL は http:// または https:// で始めてください")
+    seen = await robots.verdict(url)
+    if not seen.allowed:
+        raise SiteRefused(urlsplit(url).hostname or "", seen.reason)
+
+
 async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
     """HTML を取得する（Workflow のページ解析など）。取得は Web 収集エンジンの共通の取得
     （内部のアドレスへ届かない・リダイレクトを各段で検査）。以前は follow_redirects で内部へも届いた。"""
@@ -26,21 +59,36 @@ async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
     return page.get("html") or page["markdown"], page["http_status"], page["final_url"]
 
 
-async def fetch_document(url: str, timeout: float = 30.0) -> tuple[str, str, str]:
-    """資料として取り込む本文（Markdown）・題名・最終 URL。ナレッジ・Patent の URL 取り込みが使う。
-    以前はページ全体の文字（メニュー・フッターを含む）を取り込んでいた。"""
-    page = await _collect(url, timeout)
-    if page["status"] != "success":
-        raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
+async def fetch_document(url: str, timeout: float = 30.0) -> WebDocument:
+    """資料として取り込む 1 件（本文の Markdown か PDF の中身）。ナレッジ・Patent の URL 取り込みが使う。
+    ページ全体の文字ではなく、メニュー・フッターを除いた本文にする。"""
     from app.web_collector import fetch as web_fetch
 
+    await ensure_open(url)
+    if urlsplit(url).path.lower().endswith(".pdf"):
+        return await _pdf_document(url)
+    page = await _collect(url, timeout)
+    if page["status"] == "success" and "pdf" in page["content_type"]:
+        return await _pdf_document(page["final_url"])
+    if page["status"] != "success":
+        raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
     text = page["markdown"]
     block = web_fetch.biblio_block(page.get("biblio") or {})
     if block:
         text = f"{block}\n\n{text}"
     if page["title"] and not text.lstrip().startswith("# "):
         text = f"# {page['title']}\n\n{text}"
-    return text, page["title"], page["final_url"]
+    return WebDocument(page["final_url"], page["title"], text)
+
+
+async def _pdf_document(url: str) -> WebDocument:
+    from app.web_collector import fetch as web_fetch
+
+    try:
+        data = await web_fetch.fetch_pdf(url)
+    except (PermissionError, RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+        raise ScrapeError(f"PDF を取得できませんでした: {exc}"[:300]) from exc
+    return WebDocument(url, unquote(urlsplit(url).path.rsplit("/", 1)[-1]).removesuffix(".pdf"), pdf=data)
 
 
 async def _collect(url: str, timeout: float) -> dict:
