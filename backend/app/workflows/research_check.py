@@ -288,25 +288,28 @@ class Checker:
         count = len(self.shelf.sources)
         issues = rv.citation_issues(report, count)
         self.prune(self.claims)
-        spots = {}
         lines = report.split("\n")
         for c in self.claims:
             row = self.line(c)
             if c["removed"] and row in lines:
                 lines.remove(row)
         out = "\n".join(lines)
-        for c in self.claims:      # 保存した主張と結ぶ番号は、引用の付いた文（項目の最後の文）から作る
+        for c in self.claims:      # fix_citations が主張の文を探すための番号
             spans = research.sentence_spans(self.line(c))
             c["sid"] = research.claim_id(spans[-1][1]) if spans else ""
         out, audit = rc.fix_citations(out, self.claims, count)
-        at = 0
+        spots, at = {}, 0
         for line in out.split("\n"):
             spots.setdefault(re.sub(r"\[\d+\]", "", line), at)
             at += len(line) + 1
+        sentences = research.sentence_spans(out)
         for c in self.claims:
-            c["at"] = spots.get(re.sub(r"\[\d+\]", "", self.line(c)), -1)
-            for key in ("points", "removed_at"):
-                c.pop(key, None)
+            row = re.sub(r"\[\d+\]", "", self.line(c))
+            c["at"] = spots.get(row, -1)
+            c.pop("points", None)
+            if c["at"] >= 0:      # 保存する側（knowledge/research）は本文の全体を文に分ける。同じ文から番号を作り、結べるようにする
+                last = max((k for k, (begin, _) in enumerate(sentences) if begin <= c["at"] + len(row) - 1), default=None)
+                c["sid"] = c["sid"] if last is None else research.claim_id(sentences[last][1])
         dropped = [c for c in self.claims if c["removed"]]
         kept = [c for c in self.claims if not c["removed"] and not c.get("merged")]      # 本文にある文
         counts, health = rv.verdict_counts(self.claims), rv.llm_health(self.claims)
