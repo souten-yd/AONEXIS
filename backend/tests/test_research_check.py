@@ -229,9 +229,27 @@ def test_the_rival_named_in_the_sentence_before_is_added():
     assert rj.dropped_rival("価格は 3 倍になった。", "The price went over Tokyo.") == ""
 
 
+PADDING = "The rest of this page explains how to install the engine. " * 5
+
+
+@pytest.mark.parametrize("text,page,want", [
+    ("この手法は、推論を1.42倍に速める。", "Our method achieves a 1.42× inference\nspeed-up during the prefill stage. ", "この手法は、推論を1.42倍に速める（prefill stage での値）。"),
+    ("この手法は、プリフィルの段階で推論を1.42倍に速める。", "Our method achieves a 1.42× inference speed-up during the prefill stage. ", ""),
+    ("この指針は2025年2月17日に出た。", "February 17, 2025. This guide covers risks in autonomous systems. ", ""),
+    ("この手法は、推論を1.42倍に速める。", "In multi-agent systems, our method achieves a 1.42× speed-up in this stage. ", ""),
+    ("家庭用の価格は、2023年度に11.1万円である。", "家庭用の価格は、2023年度11.1万円（国の補助事業のデータをもとにした推計）です。", "家庭用の価格は、2023年度に11.1万円である（国の補助事業のデータをもとにした推計）。"),
+    ("家庭用の価格は、2023年度に約11.1万円と推計されている。", "家庭用の価格は、2023年度11.1万円（国の補助事業のデータをもとにした推計）です。", ""),
+])
+def test_where_a_figure_holds_is_added_without_asking(text, page, want):
+    """根拠: 「1.42 倍」（入力を読む段だけの値）・「11.1 万円」（推計）の条件を、LLM は 3 通りの頼み方のどれでも安定して拾わなかった（2026-12-25 の実測）。
+    評価: 根拠の文の、値の後ろに書いてある段階・機器・推計の断りだけを足す。主張に同じ種類の言葉がある物・日付の数・値の前の言葉では足さない。"""
+    claim, _ = run(_mend(text, page + PADDING, ["1 S 1.1"]))
+    assert claim["text"] == (want or text) and claim["verdict"] == "supported"
+
+
 def test_a_reply_that_only_repeats_the_row_or_borrows_a_date_is_not_added():
     """実物: 「業界標準となった（業界標準になった）」「…（2026年11月6日の値）」（前の文にある、情報を確かめた日）「…（More Agents…」の報告）」。"""
-    for lack in ("業界の標準になった", "現在", "Many Agents」の報告"):
+    for lack in ("業界の標準になった", "現在", "Many Agents」の報告", "例として挙げられているもの", "卸売業(売上高 約1,000億円", "補助金が交付されており", "密なモデルと比べた値"):      # 最後は、数値の無い主張に付いた数値の条件
         assert rj.mended("この規格は、業界の標準となった。", lack) in ("", "この規格は、業界の標準となった。"), lack
     page = "価格の情報を確認した日は2026年11月6日で、その後に変わることがあります。" + "家庭用の装置の費用は、成約した件数の中心の値で見ると約200万円前後です。" + "工事の日程は相談して決めます。" * 9
     claim, _ = run(_mend("家庭用の装置の費用は、約200万円前後である。", page, ["1 P 1.2 / 2026年11月6日の成約の値", "1 S 1.2"]))

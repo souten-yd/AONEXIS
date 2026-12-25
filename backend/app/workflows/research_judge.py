@@ -18,6 +18,7 @@ Complete = Callable[..., Awaitable[str]]
 
 VERDICT = {"S": "supported", "P": "partially_supported", "C": "contradicted", "I": "inferred", "N": "not_found"}
 NEAR_CHARS, WIDE_CHARS = 700, 2_400      # 主張 1 件に見せる根拠の字数（1 度目・見直し）
+SAID_WORDS = 0.8                         # 条件の語のこれだけが主張にあれば、もう書いてあるとみなす
 OWN_WORDS = 0.6                          # 条件の 2 字組のこれだけが根拠の文にあれば、根拠の文の言葉とみなす
 
 SYSTEM = (
@@ -200,15 +201,27 @@ def dropped_limits(claim: str, evidence: str) -> list[str]:
 
 _ONLY = re.compile(r"に限[りるっ]|限定|のみ")
 _ONLY_KEPT = re.compile(r"限|のみ|だけ|場合|とき")
+_GUESS = re.compile(r"推計|推定|試算|概算")
 _MEAN = re.compile(r"平均|\baverage\b|\bmean\b")
 
 
 # 比べた相手は、すぐ前の文に書いて、次の文では略すことが多い（「…24% to 60% improvement over PyTorch. … the speedup gets boosted (2x - 3.2x).」）
-_NAME = r"((?:[A-Z][\w.+\-]*)(?: [A-Z][\w.+\-]*){0,2})"
+_NAME = r"((?:[A-Z][\w+\-]*(?:\.\w+)*)(?: [A-Z][\w+\-]*(?:\.\w+)*){0,2})"
 _RIVAL = re.compile(rf"(?:(?:improvements?|speed-?ups?|faster|gains?|reductions?|better|increases?|throughput|performance)\s+over|compared (?:to|with)|relative to|(?:faster|higher|lower|better) than)\s+(?:the |an? )?{_NAME}")
 _FASTER = re.compile(r"\d\s*(?:倍|[%％])[^。]*(?:速|向上|高速|改善|削減|短縮|増|減|安)|(?:速|向上|高速|改善|削減|短縮)[^。]*\d\s*(?:倍|[%％])")
 _RIVALED = re.compile(r"より|比べ|比較|に対し|に比し|対比|従来")
-_NOW = re.compile(r"(?:現在|現時点|最新|今回)(?:の(?:数値|値|情報|調査|内容))?")      # 条件にならない返事
+_EMPTY = re.compile(r"(?:現在|現時点|最新|今回)(?:の(?:数値|値|情報|調査|内容))?|.*(?:の|な|失敗|一)例(?:示)?(?:であり)?|例として.*")      # 条件にならない返事
+_CUT = re.compile(r"(?:おり|[てはがをにの])$")      # 文の途中を写した返事
+_VALUE = re.compile(r"(?:値|数値|比較|推計|試算|平均|目安)$")      # 数値に付く条件。数値の無い主張には足さない
+
+
+def dropped_guess(claim: str, evidence: str) -> str:
+    """数値のすぐ後ろの括弧で、推計・試算と断ってある（「…11.1万円（国の補助事業のデータをもとにした推計）」）のに、書かなかった断り。"""
+    c, e = rm.normal(claim), rm.normal(evidence)
+    same = {(v, u) for v, u, _ in rm.figures(c)}
+    if not same or _GUESS.search(c):
+        return ""
+    return next((m[1] for m in re.finditer(r"\(([^()。]{2,40})\)", e) if _GUESS.search(m[1]) and any((v, u) in same and 0 <= m.start() - at <= 16 for v, u, at in rm.figures(e))), "")
 
 
 def dropped_means(claim: str, evidence: str) -> list[str]:
@@ -231,6 +244,28 @@ def dropped_rival(claim: str, evidence: str) -> str:
     return f"{names[0]} との比較" if names else ""
 
 
+# 英語の文が、値の後ろに書く「どこでの値か」。見せて聞いても LLM は安定して拾わない（2026-12-25 の実測: 3 通りの頼み方で、同じ文に「支持」「一部」が入れ替わる）
+_SETTING = re.compile(r"\b(?:in|during|at|on|under|for)\s+(?:the\s+|an?\s+)?((?!(?:this|these|that|those|each|every|all|our|its|their|such|any|many|some|most|other|both|the|an?)\b)(?:[A-Za-z][\w\-]*\s+){1,3}?(stage|phase|system|hardware|device|machine)s?)\b")
+_SETTING_JA = {"stage": r"段階|ステージ|フェーズ|時", "phase": r"段階|ステージ|フェーズ|時", "system": r"システム|環境|装置|機器", "hardware": r"ハード|装置|機器", "device": r"デバイス|機器|端末|装置", "machine": r"マシン|機械|機器|装置|環境"}
+
+
+def dropped_setting(claim: str, sentences: list[str]) -> str:
+    """値だけを書いて落とした、英語の根拠の文の「どの段階・どんな機器での値か」（「memory-constrained systems での値」の形で返す）。その種類の言葉が主張に少しでもあれば、書いてあるとみなす。"""
+    own = {v for v, u, _ in rm.figures(rm.normal(claim)) if u not in ("年", "月", "日")}      # 単位は揃えない（倍・x・× の書き方が混じる）
+    for text in map(rm.normal, sentences):
+        if spots := [at for v, _, at in rm.figures(text) if v in own and not 1900 <= v <= 2100]:
+            for m in _SETTING.finditer(text, spots[0]):
+                if m[1].casefold() not in claim.casefold() and not re.search(_SETTING_JA[m[2]], claim):
+                    return f"{m[1]} での値"
+    return ""
+
+
+def whole(shelf: Shelf, n: int, s: int) -> str:
+    """文の全体。PDF の改行で途中で切れた文（終わりの句点が無い）は、次の文とつなぐ。"""
+    text = shelf.text(n, s)
+    return text if re.search(r"[.。!?！？)）|:]\s*$", text) else f"{text} {shelf.text(n, s + 1)}".strip()
+
+
 def left_out(claim: str, points: list[Point], shelf: Shelf) -> list[str]:
     """決まりで見つかる、落とした言い方。そのまま文に足せる形。"""
     pointed = " ".join(shelf.text(n, s) for n, s in points)
@@ -248,15 +283,15 @@ def written(words: str, text: str) -> bool:
     def solid(t: str) -> set[str]:
         return {g for run in re.findall(r"[一-鿿]+|[ァ-ヴー]+|[a-z0-9.%]+", rm.normal(t)) for g in ([run] if not re.match(r"[一-鿿]{3}", run) else [run[i:i + 2] for i in range(len(run) - 1)])}
     own, have = solid(words), rm.normal(text)
-    return all(g in have for g in own)
+    return sum(g in have for g in own) >= SAID_WORDS * len(own)
 
 
 def mended(claim: str, lack: str) -> str:
     """落とした条件を括弧で足した文。もう書いてあれば claim のまま。日本語でない・長すぎるなど、足せない返事なら空。"""
     lack = re.sub(r"[A-Za-z ]+[(（]([ぁ-鿿]+)[)）]?", r"\1", lack)      # 「up to（最大）」は「最大」
-    if not 2 <= len(lack) <= 60 or not re.search(r"[ぁ-鿿]", lack) or lack.count("「") != lack.count("」"):
+    if not 2 <= len(lack) <= 60 or not re.search(r"[ぁ-鿿]", lack) or any(lack.count(a) != lack.count(b) for a, b in ("「」", "()", "（）")) or _CUT.search(lack):
         return ""
-    if written(lack, claim) or _NOW.fullmatch(lack):
+    if written(lack, claim) or _EMPTY.fullmatch(lack) or _VALUE.search(lack) and not re.search(r"\d", claim):
         return claim
     body = claim.rstrip("。 ")
     return f"{body[:-1]}、{lack}）。" if body.endswith("）") else f"{body}（{lack}）。"

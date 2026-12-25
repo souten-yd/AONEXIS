@@ -170,9 +170,9 @@ class Checker:
         self.stats["atoms"] = len(self.claims)
 
     def _match(self, claim: dict) -> bool:
-        """挙げた資料のどれもが、指された文だけで言い切れるときだけ、決まりで照合済みにする。すぐ後の文が断りや条件なら、LLM に見せる。"""
+        """挙げた資料のどれもが、指された文だけで言い切れるときだけ、決まりで照合済みにする。すぐ後の文が断りや条件か、決まりで分かる条件を落としていれば、LLM に見せる。"""
         hit: dict[int, Point] = {}
-        if claim.get("mend") and any(s and hedged(self.shelf.text(n, s + 1)) for n, s in claim["points"]):
+        if claim.get("mend") and (any(s and hedged(self.shelf.text(n, s + 1)) for n, s in claim["points"]) or self._lost(claim["text"], [p for p in claim["points"] if p[1]])):
             return False
         for n, s in claim["points"]:
             if s and n not in hit and rm.settled(claim["text"], self.shelf.text(n, s))[0]:
@@ -313,6 +313,12 @@ class Checker:
                 continue
             self._decide(claim, verdict, points, reason, "llm")
 
+    def _lost(self, text: str, points: list[Point]) -> str:
+        """LLM を使わずに分かる、文が落とした条件（そのまま足せる形。無ければ空）。"""
+        pointed = [rj.whole(self.shelf, *p) for p in points]
+        around = " ".join(self.shelf.text(n, s + d) for n, s in points for d in (-1, 0, 1))
+        return "、".join(rj.left_out(text, points, self.shelf)[:2]) or rj.dropped_guess(text, " ".join(pointed)) or rj.dropped_rival(text, around) or rj.dropped_setting(text, pointed)
+
     def _mend(self, claim: dict, reply: rj.Reply) -> tuple[str, list[Point], str]:
         """落とした条件を文に足し、後の検査を通した (判定, 決め手の文, 理由)。
         根拠の文の言葉で書かれた条件は、そのまま足して支持とする。訳した条件は、足した文で見直しに出し、
@@ -325,14 +331,14 @@ class Checker:
                     return self._rewrite(claim, text, points)
             return "partially_supported", points, "条件を落としている"      # 足した条件が合わなかった
         around = " ".join(self.shelf.text(n, s + d) for n, s in points for d in (-1, 0, 1))
+        if verdict == "partially_supported" and points and rj.mended(was, lack) == was:      # 挙げた条件は、もう書いてある
+            verdict = "supported"
         if verdict == "supported":
-            lack = "、".join(rj.left_out(was, points, self.shelf)[:2]) or rj.dropped_rival(was, around)
+            lack = self._lost(was, points)
         elif rj.unseen_figures(lack, " ".join(self.shelf.text(n, s + d) for n, s in points for d in (0, 1))):      # 前の文の日付などを、条件と取り違えた返事
             lack = ""
         text = rj.mended(was, lack) if verdict in ("supported", "partially_supported") and points else ""
-        if text == was:      # 挙げた条件は、もう書いてある
-            verdict = "supported"
-        elif text and rj.after(text, "supported", points, self.shelf)[0] == "supported":
+        if text and text != was and rj.after(text, "supported", points, self.shelf)[0] == "supported":
             if verdict == "supported" or rj.holds(lack, around):
                 return self._rewrite(claim, text, points)
             claim["_mended"] = text
