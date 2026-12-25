@@ -600,7 +600,7 @@ test.describe("AI Commander", () => {
     await page.getByRole("menuitem", { name: "アカウントの管理" }).click();
     const sheet = page.getByRole("dialog", { name: "アカウントの管理" });
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByText(/ControlDeck はログインの情報（鍵・トークン）を読みません/)).toBeVisible();
+    await expect(sheet.getByText(/AONEXIS はログインの情報（鍵・トークン）を読みません/)).toBeVisible();
 
     // CLI ごとの一覧。「ログイン済み」の印と gemini の案内
     const claudeSection = sheet.getByRole("region", { name: "Claude Codeのアカウント" });

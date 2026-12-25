@@ -1,14 +1,19 @@
-"""サイトの robots.txt を見る関所。ページを読む・ファイルを保存する・ブラウザで開くの前に、どの道もここを 1 回通る。
+"""そのサイトを機械で取ってよいか（robots.txt・ページの印・設定）の判定。どの道もここを 1 回通る。入口は 2 つ:
+- `check`: ページを読む・ファイルを保存する・ブラウザで開く前（1 ページずつ）
+- `verdict`: 巡回（たくさんのページを続けて取る。crawl_http・news/probe）の前。robots.txt の間隔と、AI に読ませることへの断りも見る
+設定も 2 つで、効く順は サイトごとの設定（site_policy） → `read_disallowed`:
+- サイトごと: 「いつも取らない」は読むのも巡回も止める。「許す」はそのサイトだけ、断っていても取る（巡回は 10 秒以上の間隔）。移動の先は、
+  移動の先のサイトの設定で見る（最初のサイトの許しを引き継がない）
+- `read_disallowed`（全部のサイト）は `check` だけに効く。**巡回はこの設定では変わらない**（変えられるのはサイトごとの設定だけ）
 
 - 既定では、サイトが機械での読み取りを断っている（robots.txt の Disallow）ページを読まない。設定「機械での読み取りを断っているサイトも読む」
   （`read_disallowed`。既定 切）を入にすると、robots.txt を見ずに通す。**ログイン・401/403/429・ロボット確認・内部アドレスの遮断・秘密の会話は
   別の検査で、この設定では何も変わらない**。
-- 対象は**ページの本文とファイルの保存**（ブラウザで開くページと、その中の iframe・ニュースの記事のページを含む）。リダイレクトや
+- `check` の対象は**ページの本文とファイルの保存**（ブラウザで開くページと、その中の iframe・ニュースの記事のページを含む）。リダイレクトや
   JavaScript の移動の先も、取りに行く前に 1 回ずつ見る。
 - 対象外: 画像の表示（一覧の小さな画像・答えに添える画像）と、ページの部品（画像・スクリプト・ページの JavaScript が自分で読む通信〔fetch・XHR〕・
   先読み〔prefetch〕。どれもブラウザが閲覧者として行う通信）、公式の API（GitHub・OpenAlex など）、
   RSS と検索エンジン（機械が読むための入口）、ニュースの「サイトを追加」で入れた URL を 1 回だけ見る下見（断っていることは画面で伝える）、Workflow の http.request（利用者が書いた要求そのもの）、管理者が許した LAN の機器。
-  巡回（crawl_http）とニュースの一覧の巡回（news/probe）は、ここの設定に関係なく**必ず守る**。
 - Google の仕様に沿う最小の実装: User-agent のグループ選択（自分の名前 → `*`。同じ名前の組は合わせる）、最長一致の規則（同じ長さなら Allow）、
   `*` と `$`。組の区切りと綴り違い（Useragent・Dissallow・コロン無し）の読み方は Protego に合わせる。path は実際に送る形にそろえてから比べる。robots.txt が 4xx なら制限なし、429・5xx・時間切れは**拒否扱い**（確かめられないものは
   進まない）。サイトにつながらない・証明書を確かめられないときは httpx.ConnectError（断られたのではないので、設定の案内を付けない）。
@@ -24,13 +29,14 @@ import re
 import string
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import egress
+from app.web_collector import egress, site_policy
 
 logger = logging.getLogger("control_deck.web_collector.robots")
 
@@ -40,12 +46,17 @@ TTL_S = 3600
 RETRY_S = 60             # 確かめられなかった（429・5xx・通信の失敗）ことを覚える時間。一時的な不調を長く引きずらない
 MAX_BYTES = 500_000      # これより後ろは読まない（Google の上限と同じ）
 REDIRECTS = 5            # robots.txt のリダイレクトを追う段数（Google と同じ。各段は検査される）
+MAX_DELAY_S = 30.0       # これより長い間隔を求めるサイトは、既定では巡回しない
+FORCED_DELAY_S = 10.0    # 断っているサイトを設定で許して巡回するときの、間隔の下限
 _CACHE_MAX = 300         # 覚える origin の数
-_cache: dict[str, tuple[float, str | None, str]] = {}  # origin → (取得時刻, 本文 None=確かめられない, つながらない理由)
+_Hit = tuple[float, str | None, str, int]
+_cache: dict[str, _Hit] = {}                           # origin → (取得時刻, 本文 None=確かめられない, つながらない理由, HTTP の状態)
 _asking: dict[tuple, asyncio.Task] = {}                # 問い合わせ中（(event loop, origin, 方針) → task）
 
 # 断った理由に添える、利用者への案内（チャット・Workflow・調査・保存が同じ文を出す）
-HOW_TO_ALLOW = "管理者が、設定の「機械での読み取りを断っているサイトも読む」（AI › 機能ごとの AI › 調査）を入にすると読めます"
+HOW_TO_ALLOW = ("管理者が、設定の「機械での読み取りを断っているサイトも読む」（AI › 機能ごとの AI › 調査）を入にするか、"
+                "Knowledge の「Web から集める」でこのサイトを許すと読めます")
+SITE_CLOSED = "設定で「いつも取らない」にしたサイトです（Knowledge の「Web から集める」で変えられます）"
 
 
 class RobotsDenied(Exception):
@@ -117,7 +128,8 @@ def fields(text: str) -> Iterator[tuple[str, str]]:
         if match := _FIELD.fullmatch(line):
             yield next(key for key, hit in zip(("user-agent", "disallow", "allow", "crawl-delay"), match.groups()) if hit), match[5]
         elif ":" in line:
-            yield line.split(":", 1)[0].strip().casefold(), ""
+            key, value = line.split(":", 1)
+            yield key.strip().casefold(), value.strip()
 
 
 def product(value: str) -> str:
@@ -126,11 +138,11 @@ def product(value: str) -> str:
     return name.replace("*", "") or name
 
 
-def allowed(text: str, path: str, agent: str = AGENT) -> bool:
-    """robots.txt の本文に対して、path（クエリ付き）を取得してよいか。"""
-    groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+def _mine(text: str, agent: str) -> list[tuple[str, str]]:
+    """自分に当たる組の行（項目, 値）。自分の名前に当たる組（最も長い一致）を優先、無ければ *。同じ名前の組が分かれて書いてあれば、合わせて 1 つの組として見る。"""
+    groups: list[tuple[list[str], list[tuple[str, str]]]] = []
     agents: list[str] = []
-    rules: list[tuple[bool, str]] = []
+    rules: list[tuple[str, str]] = []
     reading_agents = False
     for key, value in fields(text):
         if key == "user-agent":
@@ -141,32 +153,54 @@ def allowed(text: str, path: str, agent: str = AGENT) -> bool:
             reading_agents = True
         elif key not in SITE_WIDE:
             reading_agents = False
-            if value and key in ("allow", "disallow"):  # 空の Disallow は何も禁じない
-                rules.append((key == "allow", value))
+            if value:                    # 空の Disallow は何も禁じない
+                rules.append((key, value))
     if agents or rules:
         groups.append((agents, rules))
-    # 自分の名前に当たる組（最も長い一致）を優先、無ければ *。同じ名前の組が分かれて書いてあれば、合わせて 1 つの組として見る
     me = agent.casefold()
     mine = max((name for names, _ in groups for name in names if name and name in me), key=len, default="*")
+    return [rule for names, group in groups if mine in names for rule in group]
+
+
+def _allows(rules: list[tuple[str, str]], path: str) -> bool:
     path = _norm(path_of("http://h" + _norm(path)))        # %2e で書いた .. を戻してから、もう一度まとめる
+    if path == "/robots.txt":            # 断りの書いてあるファイルそのものは、いつでも読んでよい（RFC 9309 §2.2.2）
+        return True
     verdict, length = True, -1
-    for is_allow, pattern in (rule for names, group in groups if mine in names for rule in group):
+    for key, pattern in rules:
+        if key not in ("allow", "disallow"):
+            continue
         pattern = _norm(pattern)         # 規則の . は「/.（隠しファイル）」のような書き始めなので、まとめない
-        if _matches(pattern, path) and (len(pattern) > length or (len(pattern) == length and is_allow)):
-            verdict, length = is_allow, len(pattern)
+        if _matches(pattern, path) and (len(pattern) > length or (len(pattern) == length and key == "allow")):
+            verdict, length = key == "allow", len(pattern)
     return verdict
 
 
-def _known(origin: str) -> tuple[float, str | None, str] | None:
+def allowed(text: str, path: str, agent: str = AGENT) -> bool:
+    """robots.txt の本文に対して、path（クエリ付き）を取得してよいか。"""
+    return _allows(_mine(text, agent), path)
+
+
+def _delay(key: str, value: str) -> float:
+    """求められている間隔（秒）。`Crawl-delay: 5` と、`Request-rate: 1/2m`（回数 / 時間）。読めない値は 0。"""
+    if key == "request-rate":
+        m = re.fullmatch(r"(\d{1,6})\s*/\s*(\d{1,6})\s*([smh]?)(?:\s.*)?", value.lower())
+        return int(m[2]) * {"m": 60, "h": 3600}.get(m[3], 1) / int(m[1]) if m and int(m[1]) else 0.0
+    if key != "crawl-delay" or not re.fullmatch(r"\d{1,6}(?:\.\d{1,6})?", value):
+        return 0.0
+    return float(value)
+
+
+def _known(origin: str) -> _Hit | None:
     hit = _cache.get(origin)
     if hit is None or time.monotonic() - hit[0] > (RETRY_S if hit[1] is None else TTL_S):
         return None
     return hit
 
 
-async def _ask(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, str]:
+async def _ask(origin: str, policy: egress.Policy, timeout: float) -> _Hit:
     """robots.txt を取って覚える。最初の宛先が内部のアドレスなら EgressRejected（ページの取得と同じ扱いにするため、ここで丸めない）。"""
-    body, down, url = None, "", f"{origin}/robots.txt"
+    body, down, url, status = None, "", f"{origin}/robots.txt", 0
     try:
         async with asyncio.timeout(timeout), egress.guarded_client(timeout=timeout, policy=policy, headers={"User-Agent": AGENT}) as client:
             for hop in range(REDIRECTS + 1):
@@ -191,7 +225,7 @@ async def _ask(origin: str, policy: egress.Policy, timeout: float) -> tuple[floa
     except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
         logger.info("robots.txt を確かめられません: %s（%s）", origin, type(exc).__name__)
         body, down = None, egress.down_reason(url, exc) if isinstance(exc, httpx.ConnectError) and url == f"{origin}/robots.txt" else ""
-    hit = (time.monotonic(), body, down)
+    hit = (time.monotonic(), body, down, status)
     _cache.pop(origin, None)
     _cache[origin] = hit
     while len(_cache) > _CACHE_MAX:
@@ -208,7 +242,7 @@ def _asked(key: tuple):
     return done
 
 
-async def _look(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, str]:
+async def _look(origin: str, policy: egress.Policy, timeout: float) -> _Hit:
     """覚えていればそれ、無ければ問い合わせる。同じサイトを聞いている人がいれば、その答えを一緒に待つ。"""
     while True:
         ensure_external_allowed("robots.txt の確認")     # 秘密の会話は、覚えていても・人の問い合わせに乗るだけでも進まない
@@ -228,6 +262,11 @@ async def _look(origin: str, policy: egress.Policy, timeout: float) -> tuple[flo
             # 聞いていた人の会話が途中で秘密になった。自分の許可を確かめ直して、自分で聞く
 
 
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2].lower()}"
+
+
 async def check(url: str, *, policy: egress.Policy | None = None, timeout: float = TIMEOUT_S, agent: str = AGENT) -> tuple[bool, str]:
     """(進んでよいか, 理由)。理由は断るときだけで、そのまま利用者へ見せられる文。agent は、相手に名乗る名前。
     秘密の会話は、設定に関係なく ExternalResearchBlocked。内部のアドレスは EgressRejected（設定が入のときはここでは見に行かないので、
@@ -236,14 +275,16 @@ async def check(url: str, *, policy: egress.Policy | None = None, timeout: float
     policy = policy or egress.DEFAULT_POLICY
     parts = urlsplit(url)
     host = parts.hostname or ""
+    mode = await site_policy.amode(host)
+    if mode == "deny":
+        return False, f"{host} は、{SITE_CLOSED}"
     if policy.allow_hosts or policy.allow_networks:      # 管理者が許した LAN の機器（NAS・ルーター）は、断っている外のサイトではない
         port = parts.port or (443 if parts.scheme == "https" else 80)
         if all(egress._is_lan(a) for a in await egress.resolve_public(host, port, policy)):  # noqa: SLF001
             return True, ""
-    if await asyncio.to_thread(read_disallowed):
+    if mode == "allow" or await asyncio.to_thread(read_disallowed):
         return True, ""
-    origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2].lower()}"
-    _, body, down = await _look(origin, policy, timeout)
+    _, body, down, _ = await _look(_origin(url), policy, timeout)
     if down:
         raise httpx.ConnectError(down)
     if body is None:
@@ -251,3 +292,76 @@ async def check(url: str, *, policy: egress.Policy | None = None, timeout: float
     if allowed(body, path_of(url), agent):
         return True, ""
     return False, f"{host} は、このページの機械での読み取りを断っています（robots.txt）。{HOW_TO_ALLOW}"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """巡回してよいか。"""
+    allowed: bool
+    robots: str              # allowed / denied / unknown（robots.txt の側の答え。設定で許しても変わらない）
+    reason: str = ""         # 断られている理由（設定で許したときも残す）
+    delay: float = 0.0       # 求められている間隔（秒）
+    mode: str = "default"    # サイトごとの設定（default / allow / deny）
+    sitemaps: tuple[str, ...] = ()
+    fetched: bool = False    # いま robots.txt を取りに行ったか（要求の数・間隔に数える）
+
+
+async def verdict(url: str, *, policy: egress.Policy | None = None, timeout: float = 10, agent: str = AGENT) -> Verdict:
+    """この URL を巡回で取ってよいか。1 ページずつ読む `check` より厳しく見る:
+    robots.txt そのものを 401/403 で断るサイト・AI に読ませることを断る印（Content-Signal: ai-input=no。集めた物は AI が読む）・長すぎる間隔も断りとして扱う。
+    秘密の会話は ExternalResearchBlocked。内部のアドレスは、設定で許していても断る。"""
+    ensure_external_allowed("Web 巡回")
+    host, origin = urlsplit(url).hostname or "", _origin(url)
+    mode = await site_policy.amode(host)
+    if mode == "deny":
+        return Verdict(False, "unknown", SITE_CLOSED, mode=mode)
+    fetched, may = _known(origin) is None, mode == "allow"
+    try:
+        _, body, down, status = await _look(origin, policy or egress.DEFAULT_POLICY, timeout)
+    except egress.EgressRejected as exc:
+        return Verdict(False, "unknown", str(exc), mode=mode, fetched=fetched)
+    if body is None or status in (401, 403):
+        why = down or f"robots.txt を確かめられませんでした（{f'HTTP {status}' if status else 'つながりません'}）"
+        return Verdict(may, "unknown", why, FORCED_DELAY_S if may else 0.0, mode, fetched=fetched)
+    rules = _mine(body, agent)
+    delay = max((_delay(k, v) for k, v in rules), default=0.0)
+    sitemaps = tuple(v for k, v in fields(body) if k in ("sitemap", "sitemaps", "site-map") and v)[:20]
+    why = ""
+    if not _allows(rules, path_of(url)):
+        why = f"robots.txt が {(urlsplit(url).path or '/')[:200]} の取得を断っています"
+    elif any(k == "content-signal" and re.search(r"\bai-input\s*=\s*no\b", v, re.I) for k, v in rules):
+        why = "robots.txt が、AI に読ませることを断っています（Content-Signal: ai-input=no）"
+    elif delay > MAX_DELAY_S:
+        why = f"robots.txt が {delay:g} 秒おきの取得を求めています（長すぎるので巡回しません）"
+    if not why:
+        return Verdict(True, "allowed", "", delay, mode, sitemaps, fetched)
+    return Verdict(may, "denied", why, min(max(delay, FORCED_DELAY_S), MAX_DELAY_S) if may else delay, mode, sitemaps, fetched)
+
+
+def forget() -> None:
+    """覚えている robots.txt を捨てる。"""
+    _cache.clear()
+
+
+_META = re.compile(r"<meta\b[^<>]{0,600}>", re.I)
+_WITH_VALUE = {"unavailable_after", "max-snippet", "max-image-preview", "max-video-preview"}
+
+
+def page_marks(headers: list[str], html: str = "", agent: str = AGENT) -> set[str]:
+    """ページ自身の断りの印 {"noindex", "nofollow"}（X-Robots-Tag の見出しと <meta name="robots">）。none は両方。
+    bot の名前が付いた印は、自分の名前のものだけを見る。"""
+    me, found = agent.casefold(), []
+    for line in headers:
+        name, sep, rest = line.casefold().partition(":")
+        if sep and name.strip() not in _WITH_VALUE and re.fullmatch(r"\s*[a-z0-9_\-]+\s*", name):
+            if not me.startswith(name.strip()):
+                continue
+            line = rest
+        found.append(line)
+    for tag in _META.findall(html[:200_000]):
+        name = re.search(r"""\bname\s*=\s*["']?([\w\-]+)""", tag, re.I)
+        content = re.search(r"""\bcontent\s*=\s*["']?([^"'<>]+)""", tag, re.I)
+        if name and content and name[1].casefold() in ("robots", me):
+            found.append(content[1])
+    marks = {m.strip() for line in found for m in line.casefold().split(",")}
+    return {"noindex", "nofollow"} if "none" in marks else marks & {"noindex", "nofollow"}

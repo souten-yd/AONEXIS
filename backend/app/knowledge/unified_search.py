@@ -940,6 +940,48 @@ async def _rerank(q: str, pool: list[Cand]) -> bool:
     return True
 
 
+async def question_vector(q: str, vector_fn=None):
+    """問いの埋め込み（同じ問いは覚えて使い回す）。使えなければ (None, "")。"""
+    from app.knowledge import context
+
+    key = _norm_q(q).lower()
+    cached = _embed_cache.get(key) if not vector_fn else None
+    if cached is not None:
+        return cached
+    vec, mod = await (vector_fn or context.query_vector)(q)
+    if vec is not None and not vector_fn:
+        if len(_embed_cache) >= EMBED_CACHE_MAX:
+            _embed_cache.clear()
+        _embed_cache[key] = (vec, mod)
+    return vec, mod
+
+
+async def score_pool(q: str, pool: list[Cand], *, rerank: bool = True, rerank_fn=None, vector=None, model: str = "", intent: bool = False) -> bool:
+    """候補の順位の点（final）を付ける。語と意味の合算（rrf）の順位に、並べ直し（reranker）の順位と問いの性格の重みを重ねる。
+    串刺し検索と AI の文脈（context.search_and_build）が同じ式を使う（2026-12-26。別々だったので、同じ問いで AI の道だけ MRR が 0.16 低かった）。
+    戻りは並べ直しが効いたか。"""
+    reranked = False
+    if rerank and len(pool) > 1:
+        reranked = await (rerank_fn or _rerank)(q, [c for c in pool if not c.exact][:RERANK_POOL])
+    if reranked:
+        rr = {c.ref: i for i, c in enumerate(sorted((c for c in pool if c.rerank is not None), key=lambda c: -c.rerank), 1)}
+        base = {c.ref: i for i, c in enumerate(sorted(pool, key=lambda c: -c.rrf), 1)}
+        for c in pool:
+            c.final = (EXACT_BOOST if c.exact else 0.0) + (NAME_BOOST if c.named else 0.0) + 1.0 / (RRF_K + base[c.ref]) + (RERANK_WEIGHT / (RRF_K + rr[c.ref]) if c.ref in rr else 0.0)
+    else:
+        for c in pool:
+            c.final = c.rrf + (NAME_BOOST if c.named else 0.0)
+    if intent and vector is not None:
+        # 物差し v1（評価用 40 問）で MRR 0.357→0.448・時間は増えない（2026-12-13）。LLM は呼ばない（問いの埋め込みを使い回す）
+        if model in search_weights._exemplar_vecs:
+            factors = search_weights.kind_factors(search_weights.intent_weights(vector, model))
+            for c in pool:
+                c.final *= factors.get(search_weights.material_kind(c), 1.0)
+        else:
+            search_weights.prepare_in_background(model)      # 見本の埋め込みは裏で作る（この問いは重みなし）
+    return reranked
+
+
 _embed_cache: dict[str, tuple] = {}
 _result_cache: dict[tuple, tuple[float, int, dict]] = {}
 _noesis_late: dict[str, tuple[float, list]] = {}
@@ -1022,21 +1064,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     t0 = time.monotonic()
     trans_task = asyncio.ensure_future(translate_with_budget(q, TRANSLATE_BUDGET_S, t0)) if (p.translate and want_local) else None
 
-    async def embed():
-        from app.knowledge import context
-
-        key = _norm_q(q).lower()
-        cached_vec = _embed_cache.get(key) if not vector_fn else None
-        if cached_vec is not None:
-            return cached_vec
-        vec, mod = await (vector_fn or context.query_vector)(q)
-        if vec is not None and not vector_fn:
-            if len(_embed_cache) >= EMBED_CACHE_MAX:
-                _embed_cache.clear()
-            _embed_cache[key] = (vec, mod)
-        return vec, mod
-
-    embed_task = asyncio.ensure_future(embed()) if want_local else None
+    embed_task = asyncio.ensure_future(question_vector(q, vector_fn)) if want_local else None
     q_en, tstate = ("", "off")
     degraded = False
     vector, model = None, ""
@@ -1185,32 +1213,14 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     pool = pool[:MAX_POOL_TOTAL if depth <= POOL else MAX_POOL_DEEP]
 
     timing["merge_start"] = round((time.monotonic() - started) * 1000, 1)
-    reranked = False
-    if p.rerank and len(pool) > 1 and p.sort == "relevance":
-        t3 = time.monotonic()
-        head = [c for c in pool if not c.exact][:RERANK_POOL]
-        reranked = await (rerank_fn or _rerank)(q if not q_en else q, head)
+    use_intent = p.intent_weights if p.intent_weights is not None else p.consumer != "human"
+    t3 = time.monotonic()
+    wanted = p.rerank and len(pool) > 1 and p.sort == "relevance"
+    reranked = await score_pool(q, pool, rerank=wanted, rerank_fn=rerank_fn, vector=vector, model=model, intent=use_intent and p.sort == "relevance")
+    if wanted:
         timing["rerank"] = round((time.monotonic() - t3) * 1000, 1)
         if not reranked:
             notes.append("reranker が使えないため、語と意味の合算の順です")
-    if reranked:
-        order = sorted((c for c in pool if c.rerank is not None), key=lambda c: -c.rerank)
-        rr = {c.ref: i for i, c in enumerate(order, 1)}
-        base = {c.ref: i for i, c in enumerate(sorted(pool, key=lambda c: -c.rrf), 1)}
-        for c in pool:
-            c.final = (EXACT_BOOST if c.exact else 0.0) + (NAME_BOOST if c.named else 0.0) + 1.0 / (RRF_K + base[c.ref]) + (RERANK_WEIGHT / (RRF_K + rr[c.ref]) if c.ref in rr else 0.0)
-    else:
-        for c in pool:
-            c.final = c.rrf + (NAME_BOOST if c.named else 0.0)
-    use_intent = p.intent_weights if p.intent_weights is not None else p.consumer != "human"
-    if use_intent and p.sort == "relevance" and vector is not None:
-        # 物差し v1（評価用 40 問）で MRR 0.357→0.448・時間は増えない（2026-12-13）。LLM は呼ばない（問いの埋め込みを使い回す）
-        if model in search_weights._exemplar_vecs:
-            factors = search_weights.kind_factors(search_weights.intent_weights(vector, model))
-            for c in pool:
-                c.final *= factors.get(search_weights.material_kind(c), 1.0)
-        else:
-            search_weights.prepare_in_background(model)      # 見本の埋め込みは裏で作る（この問いは重みなし）
     if p.sort == "newest":
         pool.sort(key=lambda c: (_row_date(c), c.final), reverse=True)
     else:
@@ -1270,18 +1280,23 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             "timing_ms": timing, "related": related, "access": access, "_degraded": degraded, "_cands": pool}
 
 
-async def noesis_section(question: str, *, consumer: str, locked: bool | None, bound=(), first_label: int = 1, budget: int = 2500):
-    """LLM の文脈（context.search_and_build）へ足す Noesis の行。入口は search() 1 本（Noesis を引くのも関所を通る）。
-    つないでいない・答えが無い・予算が無いときは None。戻りは (本文, 出典の一覧, 画面に出す抜粋)。"""
-    if budget < 200 or not federated.enabled():
-        return None
+async def noesis_rows(question: str, *, consumer: str, locked: bool | None, bound=()) -> list[dict]:
+    """LLM の文脈へ足す Noesis の行。入口は search() 1 本（Noesis を引くのも関所を通る）。つないでいない・答えが無いときは空。
+    手元の検索の結果には依らないので、呼び手は手元の検索と並べて始めてよい。"""
+    if not federated.enabled():
+        return []
     try:
         found = await search(Params(q=question, source="noesis", consumer=consumer, locked=locked, bound=tuple(bound), per_page=4,
                                     rerank=False, translate=False), use_cache=True)
     except Exception:  # noqa: BLE001 - Noesis が答えなくても手元の結果は返す
-        return None
+        return []
+    return found.get("items", [])
+
+
+def noesis_section(items: list[dict], *, first_label: int = 1, budget: int = 2500):
+    """noesis_rows の行を、番号つきの資料の文に組む。戻りは (本文, 出典の一覧, 画面に出す抜粋)。入る物が無ければ None。"""
     parts, sources, excerpts, used = [], [], {}, 0
-    for it in found.get("items", []):
+    for it in items:
         if not it.get("noesis_ref") or it.get("local_ref"):
             continue
         label = f"D{first_label + len(sources)}"

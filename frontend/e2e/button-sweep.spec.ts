@@ -58,7 +58,7 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     const sheet = page.getByRole("dialog");
     await sheet.getByPlaceholder("my-docs").fill("sweep-docs");
     await sheet.getByRole("button", { name: /^作成/ }).last().click();
-    await expect(page.getByText("sweep-docs").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("knowledge-collections").getByText("sweep-docs").first()).toBeVisible({ timeout: 10_000 });   // 置き場所の一覧に出る
   });
   await check("Knowledge / 資料", "コレクションを開く → テキストを取り込む", async () => {
     await page.getByRole("button", { name: /sweep-docs/ }).first().click();
@@ -126,11 +126,13 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await toast("保存しました");
     await expect(page.getByRole("heading", { name: "E2E ボタン確認（改）" })).toBeVisible();
   });
-  await check("案件 / 右の欄", "期限を開く・AI 支援を使う", async () => {
-    await page.getByRole("button", { name: "期限を開く" }).click().catch(() => page.getByRole("link", { name: "期限を開く" }).click());
-    await expect(pane.getByRole("heading", { level: 2, name: "期限" })).toBeVisible();
-    const assist = page.getByRole("button", { name: "AI 支援を使う" });
-    if (await assist.count()) { await assist.click(); await expect(pane.getByRole("heading", { level: 2, name: "AI 支援" })).toBeVisible(); }
+  // 2026-12-26: 右の欄をやめ、上の「いま」のカードに段階・次にやること・その段階の操作 1 つを出した
+  await check("案件 / いま", "次にやることのボタン（段階の操作へ移る）", async () => {
+    const now = page.getByTestId("patent-now");
+    const label = ((await now.getByTestId("patent-now-action").textContent()) ?? "").trim();
+    await now.getByTestId("patent-now-action").click();
+    await expect(pane.getByRole("heading", { level: 2 })).not.toHaveText("概要");
+    return `「${label}」→ ${(await pane.getByRole("heading", { level: 2 }).textContent()) ?? ""}`;
   });
   await check("案件 / ヒアリング", "直した内容を保存", async () => {
     await open("ヒアリング");
@@ -173,21 +175,23 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     if (!(await b.count())) return "判定する文献が無いので出ない（候補なし）";
     return (await b.isDisabled()) ? "押せない（ローカルのモデル無し。期待どおり）" : "押せる";
   });
-  await check("案件 / 文献", "ナレッジを検索 → 先行文献に追加（手入力）→ 削除", async () => {
-    await open("文献");
-    await pane.getByPlaceholder("ナレッジを検索（一般・特許・規格）").fill("インバータ");
-    await pane.getByRole("button", { name: "検索" }).click();
+  // 2026-12-26: 文献・ウォッチ・分析は「先行文献」の 1 区画（登録した文献 → 候補 → 自分で探す・番号で足す → 見張る）
+  await check("案件 / 先行文献", "探す → 番号のまま登録 → 削除", async () => {
+    await open("先行文献");
+    const query = pane.getByRole("textbox", { name: "先行文献を探す・番号を入れる" });
+    await query.fill("インバータ");
+    await pane.getByRole("button", { name: "探す", exact: true }).click();
     await page.waitForTimeout(1500);
-    const hits = await pane.getByRole("button", { name: /登録|追加/ }).count();
-    await pane.getByPlaceholder("文献番号を直接入れる（例: 特開2026-116114）").fill("特開2026-000123");
-    await pane.getByRole("button", { name: "追加", exact: true }).click();
-    await expect(pane.getByText("特開2026-000123")).toBeVisible();
-    await pane.getByRole("button", { name: "削除" }).first().click();
+    const hits = await pane.getByTestId("prior-hits").locator("> li").count();
+    await query.fill("特開2026-000123");
+    await pane.getByTestId("prior-add-number").click();
+    await expect(pane.getByTestId("prior-registered-list").getByText("特開2026-000123")).toBeVisible();
+    await pane.getByTestId("prior-registered-list").getByRole("button", { name: "削除" }).first().click();
     await expect(pane.getByText("特開2026-000123")).toHaveCount(0);
-    return `検索の結果の操作ボタン ${hits} 個`;
+    return `探した結果 ${hits} 件`;
   });
-  await check("案件 / ウォッチ", "ウォッチを追加（確認のチェックは無い・自動の検査の説明）→ 直して保存 → 削除", async () => {
-    await open("ウォッチ");
+  await check("案件 / 先行文献", "ウォッチを追加（確認のチェックは無い・自動の検査の説明）→ 直して保存 → 削除", async () => {
+    await open("先行文献");
     await pane.getByRole("button", { name: "ウォッチを追加" }).click();
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("combobox").first().selectOption("openalex");
@@ -221,11 +225,12 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await expect(pane.getByText("ローカル専用のモデルが使えないため実行できません", { exact: false })).toBeVisible();
     return (await b.isDisabled()) ? "押せない＋理由が出る（期待どおり）" : "押せる";
   });
-  await check("案件 / 分析", "近い公報（もう一度探す）", async () => {
-    await open("分析");
-    const again = pane.getByRole("button", { name: "もう一度探す" });
+  await check("案件 / 先行文献", "候補（請求項に近い公報・もう一度探す）", async () => {
+    await open("先行文献");
+    const again = pane.getByRole("button", { name: "近い公報をもう一度探す" });
     if (await again.count()) await again.click();
-    await expect(pane.getByText(/に近い公報です|似た公報を探せません/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(pane.getByTestId("prior-candidate-list").or(pane.getByTestId("prior-candidates-none")).first()).toBeVisible({ timeout: 10_000 });
+    return (await pane.getByTestId("prior-candidate-list").count()) ? "候補が出た" : "候補なし（案内が出る）";
   });
 
   // ---- Patent: 一覧の分析・公報 ----
@@ -240,27 +245,32 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
   });
   await check("Patent / 公報", "公報・論文を取り込む（本文を貼る）", async () => {
     await page.goto("/patents?tab=docs");
-    await page.getByRole("button", { name: "公報・論文を取り込む" }).click();
+    await page.getByTestId("patent-add").click();                         // 2026-12-26: 入れる操作は「公報を入れる」1 つ
+    await page.getByTestId("patent-add-menu").getByRole("button", { name: /本文・URL を貼って取り込む/ }).click();
     const sheet = page.getByRole("dialog");
     await sheet.getByPlaceholder("題名・公報番号").fill("特開2026-999999 インバータ");
     await sheet.getByPlaceholder("本文", { exact: true }).fill("【請求項１】スイッチング素子と制御部と冷却器とを備えるインバータ。【０００１】本発明は冷却に関する。");
     await sheet.getByRole("button", { name: "取り込む", exact: true }).click();
     await toast(/取り込み|始めました/);
   });
-  await check("Patent / 公報", "探す（番号）", async () => {
+  await check("Patent / 公報", "一覧を絞り込む（番号）", async () => {
     await page.waitForTimeout(3000);
-    await page.getByLabel("公報を探す").fill("特開2026-999999");
-    await page.getByRole("button", { name: "探す", exact: true }).click();
-    await expect(page.getByText(/特開2026-999999|見つかりません|ありません/).first()).toBeVisible({ timeout: 10_000 });
-    return (await page.getByText("特開2026-999999 インバータ").count()) ? "取り込んだ公報が見つかった" : "見つからない";
+    await page.goto("/patents?tab=docs");                                 // 取り込みが済んだ一覧を読み直す（Knowledge の「資料 › 特許」と同じ一覧）
+    const pubs = page.getByTestId("patent-publications");
+    await pubs.getByRole("searchbox", { name: "一覧を絞り込む" }).fill("特開2026-999999");
+    await expect(pubs.getByTestId("library-total")).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(1200);
+    return (await pubs.getByText(/特開2026-999999/).count()) ? "取り込んだ公報が見つかった" : "見つからない";
   });
   await check("Patent / 公報", "取得先のキー（Settings の API キーへ移る）", async () => {
+    await page.getByTestId("patent-add").click();
     await page.getByRole("link", { name: "取得先のキー（Settings）" }).click();
     await expect(page).toHaveURL(/\/settings\/keys$/);
     await page.goto("/patents?tab=docs");
   });
   await check("Patent / 公報", "公開データを取得（確認のチェックは無い・取得するは押さない）", async () => {
-    await page.getByRole("button", { name: "公開データを取得" }).click();
+    await page.getByTestId("patent-add").click();
+    await page.getByTestId("patent-add-menu").getByRole("button", { name: /公開データから取得/ }).click();
     const sheet = page.getByRole("dialog");
     const get = sheet.getByRole("button", { name: "取得する" });
     await expect(get).toBeDisabled();                                   // 検索語が空のうちは押せない

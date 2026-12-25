@@ -112,12 +112,12 @@ def test_install_all_in_a_category_runs_one_job(admin_client, monkeypatch):
 
 
 def test_search_category_lists_the_search_components(monkeypatch, tmp_path):
-    """検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・robots.txt・JS ページ用のブラウザが並ぶ。
+    """検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
+    robots.txt の解析は本体の判定（web_collector/robots）だけで、導入する部品ではない（2026-12-26。本番で一度も導入されず、簡易な解析と 2 つあった）。
     根拠: 2026-11-21 利用者「まとめて導入するのはこの検索機能に関する部分のこと。チェックを付けて一括導入でもいい」。"""
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     ids = {fid for fid in registry.KNOWN_FEATURES if registry.category(fid) == "search"}
-    assert ids == {"searxng", "rustxng", "web-extract", "web-robots", "web-browser", "playwright-browsers", "system-ocr"}
-    assert registry.FEATURES["web-robots"]["packages"] == ["protego==0.7.0"]
+    assert ids == {"searxng", "rustxng", "web-extract", "web-browser", "playwright-browsers", "system-ocr"}
 
 
 def test_searxng_is_managed_by_its_setup_script_and_not_uninstalled_here(monkeypatch, tmp_path):
@@ -176,15 +176,15 @@ def test_install_only_the_checked_features(admin_client, monkeypatch):
     monkeypatch.setattr(registry, "install", lambda fid: installed.append(fid) or {"id": fid})
     monkeypatch.setattr(registry, "status", lambda fid: {**real_status(fid), "installed": fid == "searxng"})
     r = admin_client.post("/api/v1/features/install-all-jobs",
-                          json={"category": "search", "feature_ids": ["web-extract", "web-robots"]}, headers=CSRF_HEADERS)
+                          json={"category": "search", "feature_ids": ["web-extract", "playwright-browsers"]}, headers=CSRF_HEADERS)
     assert r.status_code == 201, r.text
-    assert r.json()["features"] == ["web-extract", "web-robots"]
+    assert r.json()["features"] == ["playwright-browsers", "web-extract"]   # 並びは名前順
     for _ in range(50):
         job = admin_client.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
         if job["status"] not in ("queued", "running"):
             break
         asyncio.run(asyncio.sleep(0.05))
-    assert installed == ["web-extract", "web-robots"]
+    assert installed == ["playwright-browsers", "web-extract"]
     bad = admin_client.post("/api/v1/features/install-all-jobs", json={"category": "search", "feature_ids": ["opencode-v2"]},
                             headers=CSRF_HEADERS)
     assert bad.status_code == 422

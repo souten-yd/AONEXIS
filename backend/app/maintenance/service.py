@@ -234,5 +234,12 @@ async def maintenance_loop() -> None:
             await watch.tick()
         except Exception:
             logger.exception("patent watch tick error")
+        try:
+            # くり返しの時刻が来たサイトの巡回（Knowledge › Web から集める）
+            from app.web_collector import crawl_run
+
+            await crawl_run.tick()
+        except Exception:
+            logger.exception("web crawl tick error")
         beat("maintenance")
         await asyncio.sleep(INTERVAL)

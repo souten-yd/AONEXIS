@@ -120,17 +120,6 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "Web ページの本文から、メニューや広告などの余分な行を減らして読む。Deep Research・Workflow・特許の調査で使う。未導入でも読めるが、余分な行が多く残る",
     },
-    "web-robots": {
-        "name": "robots.txt 解析（Protego）",
-        "kind": "python-lib",
-        "packages": ["protego==0.7.0"],
-        "latest_packages": ["protego"],
-        "module": "protego",
-        "distribution": "protego",
-        "category": "search",
-        "route_gated": False,
-        "summary": "サイトの巡回（Web 収集 W3）で robots.txt（Google の仕様のワイルドカード・Crawl-delay を含む）を守る。未導入でも巡回できるが、解析は簡易になる",
-    },
     # ニュースの画像生成（docs/implementation-status.md 2026-11-23）。専用 venv（OpenVINO の CPU 実行だけ。torch・CUDA・ROCm は入れない）と、
     # 精度の段ごとのモデル（小 SDXS 約 1.7GB・中 LCM-Dreamshaper 約 1.0GB・大 SDXL-Lightning 約 4.2GB。data/models/news-imagegen）。
     # 導入ボタンは小まで取得し、中・大は「詳細と操作」の段ごとのボタンで足す・消す。

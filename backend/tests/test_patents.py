@@ -86,6 +86,35 @@ def test_search_and_claim_chart_use_the_shared_knowledge(admin_client, monkeypat
                              headers=CSRF_HEADERS).status_code == 422
 
 
+def test_prior_art_search_keeps_to_publications_and_never_asks_noesis(admin_client, monkeypatch):
+    """目的: 先行文献の検索と「案件に近い公報」に、ニュース・規格・自分のメモが混ざらないこと。範囲を広げたときも、ニュースは出ないこと。
+    根拠: 2026-12-26 の実測で、特許の検索の上位 10 件の 48% がニュース・24% が規格だった（docs/PLAN-knowledge-patent-refresh.md）。
+    対象: api:POST /api/v1/patents/search, api:GET /api/v1/patents/cases/{case_id}/similar, file:backend/app/patents/service.py"""
+    from app.knowledge import context, federated, intake, store
+
+    async def no_vector(question):
+        return None, ""
+
+    monkeypatch.setattr(context, "query_vector", no_vector)
+    monkeypatch.setattr(federated, "fetch_noesis", lambda *a, **k: (_ for _ in ()).throw(AssertionError("Noesis へ問うた")))
+    word = "共振型超音波洗浄槽"
+    for name, shard, kind in (("scope-pat", "patents", "patent"), ("scope-news", "news", "news"), ("scope-memo", "general", "general")):
+        if store.find_collection(name) is None:
+            store.create_collection(name, shard=shard, kind=kind)
+    if store.find_collection("scope-idea") is None:
+        intake.create_collection("scope-idea", policy_kind="idea", shard="patents", kind="patent")
+    store.add_document("scope-pat", [store.NewChunk(f"{word}の振動子の配置")], title="番号の読めない公報", ext_id="scope:p", force=True)
+    store.add_document("scope-news", [store.NewChunk(f"{word}の市場が拡大")], title="ニュース", ext_id="scope:n", force=True)
+    store.add_document("scope-memo", [store.NewChunk(f"{word}の打ち合わせ")], title="打ち合わせのメモ", ext_id="scope:m", force=True)
+    intake.intake("scope-idea", [store.NewChunk(f"{word}の新しい着想")], kind="idea", title="自分の着想")
+    find = lambda **kw: {h["title"] for h in admin_client.post(f"{API}/search", json={"query": word, **kw}, headers=CSRF_HEADERS).json()["results"]}  # noqa: E731
+    assert find() == {"番号の読めない公報"}
+    assert find(scope="all") >= {"番号の読めない公報", "打ち合わせのメモ"} and "ニュース" not in find(scope="all")
+    case_id = admin_client.post(f"{API}/cases", json={"title": word}, headers=CSRF_HEADERS).json()["id"]
+    near = admin_client.get(f"{API}/cases/{case_id}/similar").json()["results"]
+    assert [r["title"] for r in near] == ["番号の読めない公報"]
+
+
 def test_assist_refuses_without_a_verified_local_model(admin_client, monkeypatch):
     from app.patents import service
 

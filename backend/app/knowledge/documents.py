@@ -66,6 +66,27 @@ def get_document(ref: str, *, include_trash: bool = False) -> dict:
             "assets": assets, "annotations": notes}
 
 
+def document_assets(ref: str) -> list[dict]:
+    """文書に付いた資産の行だけ（get_document の assets のうち sha256・role・meta・mime）。
+
+    図表の一覧・構造の読み出しは資産の行しか使わないので、本体・識別子・注釈まで読まない。
+    無い文書・ごみ箱の文書は get_document と同じく断る。"""
+    shard, doc_id = parse_ref(ref)
+    if not store.shard_path(shard).exists():
+        raise store.KnowledgeError("文書がありません")
+    conn = store.connect(shard)
+    try:
+        row = conn.execute("SELECT c.kind FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=?",
+                           (doc_id,)).fetchone()
+        if row is None or row["kind"] == "trash":
+            raise store.KnowledgeError("文書がありません")
+        rows = conn.execute("SELECT a.sha256, a.role, a.meta, b.mime FROM document_assets a "
+                            "LEFT JOIN blobs b ON b.sha256=a.sha256 WHERE a.doc_id=? ORDER BY a.role, a.ord", (doc_id,)).fetchall()
+    finally:
+        conn.close()
+    return [{"sha256": r["sha256"], "role": r["role"], "mime": r["mime"], "meta": json.loads(r["meta"] or "{}")} for r in rows]
+
+
 def _chunks_in(conn, doc_id: int) -> list[dict]:
     rows = conn.execute("SELECT id, idx, text, parent, locator FROM chunks WHERE doc_id=? ORDER BY idx, id",
                         (doc_id,)).fetchall()
@@ -398,8 +419,8 @@ def read_evidence_material(hit: dict, *, consumer: str, bound: Iterable[str],
         conn.close()
 
 
-def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict]) -> None:
-    """Recover a few book-only hits if the global ranking window supplied none."""
+def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict], limit: int = 4) -> None:
+    """Recover a few hits inside one document (a book found by title, a patent opened by the claim judge)."""
     if doc["hits"]:
         return
     title_tokens = set(textproc.tokens(doc["title"]))
@@ -415,7 +436,7 @@ def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict]) -> None
         if count:
             scored.append((-count, chunk["idx"], chunk["id"], chunk))
     doc["hits"] = [{"chunk_id": chunk["id"], "locator": chunk["locator"]}
-                   for _, _, _, chunk in sorted(scored)[:4]]
+                   for _, _, _, chunk in sorted(scored)[:limit]]
 
 
 def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[str] = (),
@@ -479,6 +500,19 @@ def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[
     return text
 
 
+def visible_names(names: Iterable[str] | None, consumer: str, bound: frozenset[str]):
+    """この呼び手が探してよいコレクションの名前と、1 件ずつ確かめる関数。会話の資料は、画面か、その会話に結び付けた物だけ。"""
+    collections = store.list_collections()
+    conversation_names = {c["collection"] for c in collections if c["kind"] == "conversation"}
+
+    def in_scope(name: str, kind: str = "") -> bool:
+        return consumer == "human" or (kind != "conversation" and name not in conversation_names) or name in bound
+
+    candidates = list(names) if names is not None else [
+        c["collection"] for c in collections if c["kind"] != "conversation" or c["collection"] in bound]
+    return [name for name in candidates if in_scope(name)], in_scope
+
+
 def search_documents(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
                      bound: Iterable[str] = (), query_vector=None, model: str = "", mode: str = "hybrid",
                      limit: int = 10, expand: bool = True, evidence_snapshot: bool = False) -> list[dict]:
@@ -486,17 +520,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
     if consumer not in CONSUMERS:
         raise store.KnowledgeError("consumer は human / local / cloud")
     bound = frozenset(bound)
-    collections = store.list_collections()
-    conversation_names = {c["collection"] for c in collections if c["kind"] == "conversation"}
-
-    def in_scope(name: str, kind: str = "") -> bool:
-        if consumer == "human":
-            return True
-        return (kind != "conversation" and name not in conversation_names) or name in bound
-
-    candidates = list(names) if names is not None else [
-        c["collection"] for c in collections if c["kind"] != "conversation" or c["collection"] in bound]
-    names = [name for name in candidates if in_scope(name)]
+    names, in_scope = visible_names(names, consumer, bound)
     allowed_names = set(names)
     if not allowed_names:
         return []  # 一覧が空のとき、下位の検索に「全体」と扱わせない。
@@ -562,22 +586,32 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         ranked = books + [entry for entry in ranked if entry["ref"] not in refs]
     ranked = ranked[:limit]
     if expand and not explicit:
-        have = {d["ref"] for d in ranked}
-        extra = []
-        for doc in ranked[:3]:
-            for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names,
-                                         **({"evidence_snapshot": True} if evidence_snapshot else {})):
-                if rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", "")) or not access_gate.allowed(rel, consumer, bound):
-                    continue
-                have.add(rel["ref"])
-                extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],
-                              "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"],
-                              "score": round(doc["score"] * 0.5, 5), "best": 0.0, "hits": [],
-                              "relation": rel["relation"], "via": rel["via"], "from": doc["ref"],
-                              **({"_evidence_version": rel["_evidence_version"], "policy": rel.get("policy")}
-                                 if evidence_snapshot else {})})
-        ranked += extra[:MAX_RELATED]
+        ranked += related_rows(ranked, names=names, consumer=consumer, bound=bound, evidence_snapshot=evidence_snapshot)
     return ranked
+
+
+def related_rows(ranked: list[dict], *, names: Iterable[str] | None, consumer: str, bound: Iterable[str],
+                 evidence_snapshot: bool = False) -> list[dict]:
+    """上位 3 件の文書から、書誌の関係（引用する・引用される・別の版）を 1 段だけたどった行。見てよい範囲は検索と同じ。"""
+    bound = frozenset(bound)
+    names, in_scope = visible_names(names, consumer, bound)
+    allowed_names = set(names)
+    have = {d["ref"] for d in ranked}
+    extra = []
+    for doc in ranked[:3]:
+        for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names,
+                                     **({"evidence_snapshot": True} if evidence_snapshot else {})):
+            if (rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", ""))
+                    or not access_gate.allowed(rel, consumer, bound)):
+                continue
+            have.add(rel["ref"])
+            extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],
+                          "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"],
+                          "score": round(doc["score"] * 0.5, 5), "best": 0.0, "hits": [],
+                          "relation": rel["relation"], "via": rel["via"], "from": doc["ref"],
+                          **({"_evidence_version": rel["_evidence_version"], "policy": rel.get("policy")}
+                             if evidence_snapshot else {})})
+    return extra[:MAX_RELATED]
 
 
 def snippet(text: str, question: str, width: int = 180) -> str:

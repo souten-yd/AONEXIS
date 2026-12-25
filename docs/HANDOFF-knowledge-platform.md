@@ -10,6 +10,16 @@
 
 最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
+## Knowledge・Patent の刷新（2026-12-26）
+
+計画・測った数字・画面と裏の約束は `docs/PLAN-knowledge-patent-refresh.md`。要点:
+
+- 「作り直し」の 3 つの計画（読み直し・作り直し・表の磨き直し）は、直す候補になった文書の meta だけを読む（写しで 1 回 5〜9 秒 → 0.2〜0.5 秒）。ニュースの 20 万件を Python で開かない。
+- 特許の検索と「案件に近い公報」は串刺し検索（`unified_search`）の公報・論文の欄を使う（前はニュースや規格が半分混ざった）。
+- AI の文脈の検索（`context.search_and_build`）は、関所と版の確認を済ませた行を、串刺し検索と同じ式 `unified_search.score_pool` で並べ直す。順番だけを変え、行は足さない・戻さない。
+- URL から入れる口は、サイトの断りを確かめて（409 `robots_denied`）、PDF は PDF のまま読み取りへ渡す。題と URL を残し、同じ URL は置き換える。Web から集める仕組みは `docs/HANDOFF-web-collector.md` §0。
+- 読み取り: 本の目次・翻訳の区切りを覚えて使い回し、画像だけのページの読み直しを省いた（150 ページの PDF で約 14% 短縮）。
+
 ## 画面の作り直し（2026-12-04）
 
 Knowledge の画面を作り直した。**画面を触る前に `docs/design-knowledge-ux.md` を読む**（入口は 探す・資料・入れる。資料の詳細はシートもページも `library/LibraryDocument.tsx` の 1 部品で、区画は 読む／概要／AI の道具。道具を足すときは `DocTools.tsx` の行に足し、空の欄を並べない。画面の検索は `GET /api/v1/search`・模擬は `e2e/support/searchMock.ts`）。未対応は同文書の §6。

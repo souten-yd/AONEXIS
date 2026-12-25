@@ -25,6 +25,7 @@ import { AddStandardSheet } from "./AddStandardSheet";
 import { AddBookSheet } from "./AddBookSheet";
 import { AutoSaveToggle } from "./ResearchView";
 import { DeleteConfirm, TrashSheet, groupOf } from "./DeleteDocs";
+import { collectionLabels, useCollections } from "../collections";
 import { CATEGORIES, CATEGORY_LABEL, CategoryBadge, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
 
 const PER_PAGE = 50;
@@ -32,7 +33,7 @@ const selectClass = "min-h-11 min-w-0 rounded-xl border border-zinc-300 bg-white
 const EMPTY_FILTERS = { section: "", assignee: "", year: "", publisher: "", status: "" };
 const COLUMNS: Record<LibraryCategory, string> = {
   patent: "md:grid-cols-[10.5rem_minmax(0,1fr)_11rem_6rem]",
-  standard: "md:grid-cols-[11rem_minmax(0,1fr)_5rem_5.5rem]",
+  standard: "md:grid-cols-[13rem_minmax(0,1fr)_5rem_5.5rem]",
   paper: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
   book: "md:grid-cols-[minmax(0,1fr)_12rem_5rem_4.5rem]",
   general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
@@ -41,7 +42,7 @@ const COLUMNS: Record<LibraryCategory, string> = {
   code_ref: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
   benchmark: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
 };
-const MIXED_COLUMNS = "md:grid-cols-[10rem_minmax(0,1fr)_10rem_6rem]";   // 複数の種類を選んだとき（種類の札・題名・出どころ・日付）
+const MIXED_COLUMNS = "md:grid-cols-[13rem_minmax(0,1fr)_10rem_6rem]";   // 複数の種類を選んだとき（種類の札・題名・出どころ・日付）
 const MIXED_HEAD = ["種類・番号", "題名・要約", "置き場所・出どころ", "日付"];
 const HEAD: Record<LibraryCategory, string[]> = {
   patent: ["公報番号", "題名・要約", "出願人", "公開日"],
@@ -72,7 +73,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return out;
 }
 
-export function Library({ categories, onCategories, onOpen, onManage, onSearchAll }: {
+export function Library({ categories, onCategories, onOpen, onManage, onSearchAll, fixed = false, actions, emptyText }: {
   /** 選んでいる種類（空＝資料の全部） */
   categories: LibraryCategory[];
   onCategories: (categories: LibraryCategory[]) => void;
@@ -80,7 +81,14 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
   onManage: () => void;
   /** 絞り込みの言葉を持って「探す」へ移る */
   onSearchAll: (q: string) => void;
+  /** 種類を固定して出す（Patent の「公報」＝特許だけ）。種類のチップを出さない */
+  fixed?: boolean;
+  /** 絞り込みの欄の右に置く操作（Patent の「公報を入れる」） */
+  actions?: React.ReactNode;
+  /** 空のときの案内（種類を固定したとき） */
+  emptyText?: string;
 }) {
+  const place = collectionLabels(useCollections().data);
   const can = useAuth((s) => s.can);
   const single: LibraryCategory | null = categories.length === 1 ? categories[0] : null;   // 1 つだけ選んだとき: 種類ごとの列と絞り込み
   const category = categories.join(",");
@@ -168,13 +176,14 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
           <button type="button" aria-label="本を入れる" title="本を入れる" onClick={() => setAddingBook(true)}
             className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700"><IconPlus aria-hidden />本を入れる</button>
         )}
+        {actions}
         {addStandard && (
           <button type="button" aria-label="規格を登録" title="規格を登録" onClick={() => setAdding(true)}
             className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700"><IconPlus aria-hidden />登録</button>
         )}
       </div>
       <div ref={top} className="scroll-mt-16">
-        <div role="group" aria-label="資料の種類" data-testid="library-kinds" className="flex flex-wrap gap-1.5">
+        {!fixed && <div role="group" aria-label="資料の種類" data-testid="library-kinds" className="flex flex-wrap gap-1.5">
           {shownKinds.map(([id, label]) => (
             <button key={id} type="button" aria-pressed={categories.includes(id)} data-kind={id} onClick={() => onCategories(toggleMaterial(categories, id))}
               className={`inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm transition md:min-h-9 ${categories.includes(id)
@@ -183,7 +192,7 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
               {label}{data && <>{" "}<span className="num text-[11px] font-normal text-zinc-500 dark:text-zinc-400">{(data.counts[id] ?? 0).toLocaleString()}</span></>}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
       {single === "book" && (
         <p data-testid="book-policy" className="text-xs text-zinc-500">本は機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>
@@ -220,7 +229,7 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
       ) : !data ? (
         <div className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}</div>
       ) : data.items.length === 0 ? (
-        <Empty data={data} categories={categories} q={q} filtered={filtered} broad={broad}
+        <Empty data={data} categories={categories} q={q} filtered={filtered} broad={broad} fixed={fixed} emptyText={emptyText}
           onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategories={onCategories} onManage={onManage}
           onAddStandard={addStandard ? () => setAdding(true) : undefined} onAddBook={addBook ? () => setAddingBook(true) : undefined} />
       ) : (
@@ -240,7 +249,7 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
                 )}
                 <button type="button" {...pressProps(item)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
                   className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
-                  {single ? <Row item={item} q={q} expert={expert} /> : <MixedRow item={item} q={q} expert={expert} />}
+                  {single ? <Row item={item} q={q} expert={expert} place={place} /> : <MixedRow item={item} q={q} expert={expert} place={place} />}
                 </button>
               </li>
             ))}
@@ -286,10 +295,12 @@ function Filters({ data, category, filters, set }: {
   if (category === "patent") {
     return (
       <div className="space-y-2">
-        <div role="group" aria-label="大分類" className={row}>
+        {/* 0 件の大分類は並べない（選んでいる物は外せるよう残す）。分類が 1 つも付いていなければ、この行ごと出さない */}
+        {(filters.section || Object.keys(SECTION_NAME).some((s) => (data.facets.sections[s] ?? 0) > 0)) && <div role="group" aria-label="大分類" className={row}>
           <button type="button" aria-pressed={!filters.section} className={chip(!filters.section)} onClick={() => set({ section: "" })}>すべて</button>
           {Object.keys(SECTION_NAME).map((s) => {
             const count = data.facets.sections[s] ?? 0;
+            if (count === 0 && filters.section !== s) return null;
             return (
               <button key={s} type="button" aria-pressed={filters.section === s} aria-label={`${s} ${SECTION_NAME[s]} ${count} 件`}
                 className={chip(filters.section === s, count === 0)} onClick={() => set({ section: filters.section === s ? "" : s })}>
@@ -297,7 +308,7 @@ function Filters({ data, category, filters, set }: {
               </button>
             );
           })}
-        </div>
+        </div>}
         {(data.facets.assignees.length > 0 || data.facets.years.length > 0) && (
           <div className="grid grid-cols-2 gap-2 md:flex">
             <select aria-label="出願人" className={`${selectClass} md:max-w-64`} value={filters.assignee} onChange={(e) => set({ assignee: e.target.value })}>
@@ -388,24 +399,24 @@ function NoesisBody({ item, q }: { item: LibraryItem; q: string }) {
 }
 
 /** 複数の種類を選んだとき（または全部）の共通の行: 種類の札と番号・題名・置き場所か出どころ・日付。 */
-function MixedRow({ item, q, expert }: { item: LibraryItem; q: string; expert: boolean }) {
+function MixedRow({ item, q, expert, place }: { item: LibraryItem; q: string; expert: boolean; place: Record<string, string> }) {
   const dash = <span className="text-zinc-300 dark:text-zinc-600">—</span>;
   const date = item.date || (item.created ? new Date(item.created * 1000).toLocaleDateString("ja-JP") : "");
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
         <CategoryBadge category={item.category} />
-        <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number}</span>
+        <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number}</span>
         <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{date}</span>
       </span>
       {item.origin === "noesis" ? <NoesisBody item={item} q={q} /> : <Body item={item} q={q} />}
-      <span className="min-w-0 truncate text-xs text-zinc-500">{item.origin === "noesis" ? item.source || dash : expert ? item.collection : item.source && item.source !== item.title ? item.source : item.collection}</span>
+      <span className="min-w-0 truncate text-xs text-zinc-500">{item.origin === "noesis" ? item.source || dash : expert ? item.collection : item.source && item.source !== item.title ? item.source : place[item.collection] ?? item.collection}</span>
       <span className="num hidden text-xs text-zinc-500 md:block">{date || dash}</span>
     </>
   );
 }
 
-function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolean }) {
+function Row({ item, q, expert, place }: { item: LibraryItem; q: string; expert: boolean; place: Record<string, string> }) {
   const dash = <span className="text-zinc-300 dark:text-zinc-600">—</span>;
   if (item.origin === "noesis") {
     return (
@@ -421,7 +432,7 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
       <>
         <span className="flex min-w-0 items-center gap-2">
           <SectionBadge section={item.section} />
-          <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number || "番号なし"}</span>
+          <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number || "番号なし"}</span>
           <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{item.date}</span>
         </span>
         <Body item={item} q={q} />
@@ -437,7 +448,7 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
       <>
         <span className="flex min-w-0 items-center gap-2">
           {item.publisher && <span className="shrink-0 rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">{item.publisher}</span>}
-          <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number || "番号なし"}</span>
+          <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number || "番号なし"}</span>
           <span className="ml-auto flex shrink-0 items-center gap-2 md:hidden">
             {item.revision && <span className="num text-xs text-zinc-500">版 {item.revision}</span>}<StatusBadge status={item.status} />
           </span>
@@ -472,28 +483,28 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
   return (
     <>
       <Body item={item} q={q} />
-      <span className="min-w-0 truncate text-xs text-zinc-500">{expert ? item.collection : item.source && item.source !== item.title ? item.source : <span className="hidden md:inline">{item.collection}</span>}</span>
+      <span className="min-w-0 truncate text-xs text-zinc-500">{expert ? item.collection : item.source && item.source !== item.title ? item.source : <span className="hidden md:inline">{place[item.collection] ?? item.collection}</span>}</span>
       <span className="num text-xs text-zinc-500">{added}</span>
     </>
   );
 }
 
-function Empty({ data, categories, q, filtered, broad, onBroad, onClear, onCategories, onManage, onAddStandard, onAddBook }: {
-  data: LibraryPage; categories: LibraryCategory[]; q: string; filtered: boolean; broad: boolean;
+function Empty({ data, categories, q, filtered, broad, fixed, emptyText, onBroad, onClear, onCategories, onManage, onAddStandard, onAddBook }: {
+  data: LibraryPage; categories: LibraryCategory[]; q: string; filtered: boolean; broad: boolean; fixed: boolean; emptyText?: string;
   onBroad: () => void; onClear: () => void; onCategories: (c: LibraryCategory[]) => void; onManage: () => void; onAddStandard?: () => void; onAddBook?: () => void;
 }) {
   const category = categories.length === 1 ? categories[0] : null;
   const label = categories.length ? categories.map((c) => CATEGORY_LABEL[c]).join("・") : "資料";
-  const others = CATEGORIES.filter(([id]) => !categories.includes(id) && data.counts[id] > 0);
+  const others = fixed ? [] : CATEGORIES.filter(([id]) => !categories.includes(id) && data.counts[id] > 0);
   if (!q && !filtered) {
     return (
       <Notice>
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-accent-600/10 text-2xl" aria-hidden>📚</span>
-        <p className="max-w-md leading-relaxed">{category ? EMPTY_TEXT[category] : "資料はまだありません。「入れる」から入れると、ここに並びます。"}</p>
+        <p className="max-w-md leading-relaxed">{emptyText ?? (category ? EMPTY_TEXT[category] : "資料はまだありません。「入れる」から入れると、ここに並びます。")}</p>
         {category === "book" && <p className="max-w-md text-xs text-zinc-500">機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>}
         {category === "standard" ? (onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>)
           : category === "book" && onAddBook ? <button type="button" className={secondaryButtonClass} onClick={onAddBook}>本を入れる</button>
-          : <button type="button" className={secondaryButtonClass} onClick={onManage}>資料を入れる</button>}
+          : <button type="button" className={secondaryButtonClass} onClick={onManage}>{fixed && category === "patent" ? "公報を入れる" : "資料を入れる"}</button>}
       </Notice>
     );
   }

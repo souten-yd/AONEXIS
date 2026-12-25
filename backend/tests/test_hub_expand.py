@@ -229,28 +229,24 @@ def test_rag_search_fuses_the_expanded_query_only_when_on(monkeypatch):
 
 
 def test_patent_search_widens_only_when_on_and_honours_excluded_terms(monkeypatch):
-    from app.knowledge import documents
+    from app.knowledge import unified_search
     from app.patents import service
-
-    def doc(ref):
-        return {"ref": ref, "title": ref, "collection": "c", "sensitivity": "public", "ai_use": "allowed", "score": 1.0, "hits": [{"text": "t", "locator": {}}], "relation": "match"}
 
     seen = []
 
-    def fake_docs(question, **kw):
-        seen.append(question)
-        return [doc("general:2")] if question.startswith('"') else [doc("general:1")]
-
-    async def no_vec(question):
-        return None, ""
+    async def fake_search(p, **kw):
+        seen.append(p.q)
+        assert "news" not in p.types and "standard" not in p.types and not p.noesis and p.source == "local"      # ニュース・規格を混ぜない・Noesis へ問わない
+        ref = "general:2" if p.q.startswith('"') else "general:1"
+        return {"items": [{"local_ref": ref, "collection": "c", "type": "paper", "detail": {}, "date": "", "title": ref, "title_ja": "", "score": {"final": 1.0},
+                           "excerpt": "t", "locator": {}, "sensitivity": "public", "exact": False}], "related": []}
 
     async def expand(query, *, purpose, **kw):
         assert purpose == "patent"
         return {"terms": [{"term": "静電気放電", "weight": 1.0, "reason": "ESD の別名", "source_thing": "ESD"}, {"term": "クランプ", "weight": 0.8, "reason": "下位", "source_thing": "ESD"}],
                 "things": [], "reason": "ok", "elapsed_ms": 1.0}
 
-    monkeypatch.setattr(documents, "search_documents", fake_docs)
-    monkeypatch.setattr(service, "_query_vector", no_vec)
+    monkeypatch.setattr(unified_search, "search", fake_search)
     monkeypatch.setattr(hub_expand, "aexpand", expand)
     monkeypatch.setattr(hub_expand, "enabled", lambda purpose: False)
     info: dict = {}

@@ -1,70 +1,54 @@
-/** /patents の「公報」: 特許の分野の公報・論文を探して開く。取り込みもここから。 */
-import { Link } from "react-router-dom";
+/** /patents の「公報」: Knowledge の「資料 › 特許」と同じ一覧（同じ部品 Library。種類を特許に固定）。
+ *  2026-12-26 の刷新: 前は検索するまで空白で、「資料 › 特許」と別の一覧だった。開いた時点で一覧が出て、絞り込み・選んで消すも同じ。
+ *  入れる操作は「公報を入れる」1 つにまとめた（公開データから取得／本文・URL を貼る。取得先のキーはその中）。 */
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { RELATION_LABEL } from "../../api/knowledge";
-import { searchApi, type FoundDocument } from "../../api/searchApi";
-import { useAuth, useToasts } from "../../stores";
-import { EmptyState, IconButton, secondaryButtonClass } from "../../components/ui";
-import { IconSearch } from "../../components/icons";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../../stores";
+import { BottomSheet, primaryButtonClass } from "../../components/ui";
+import { IconChevronRight, IconPlus } from "../../components/icons";
 import { DocumentSheet } from "../knowledge/DocumentSheet";
+import { Library } from "../knowledge/library/Library";
 import { LiteratureSheet } from "./LiteratureSheet";
 import { FetchSheet } from "./Sources";
-import { errorText, input } from "./shared";
 
-export function PublicationsPanel({ importing, onImport, onImportClose }: { importing: boolean; onImport: () => void; onImportClose: () => void }) {
-  const show = useToasts((s) => s.show);
+type Adding = "menu" | "fetch" | "paste" | null;
+
+export function PublicationsPanel({ adding, onAdding }: { adding: Adding; onAdding: (next: Adding) => void }) {
   const can = useAuth((s) => s.can);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<FoundDocument[] | null>(null);
+  const navigate = useNavigate();
   const [open, setOpen] = useState<string | null>(null);
-  const [fetching, setFetching] = useState(false);
-  const find = useMutation({
-    mutationFn: () => searchApi.findDocuments(query, ["patent"]),
-    onSuccess: (r) => setResults(r),
-    onError: (e) => show(errorText(e), "error"),
-  });
+  const row = "flex min-h-16 w-full items-center gap-3 px-1 py-2 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50";
+  const item = (title: string, hint: string) => (
+    <>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{title}</span><span className="mt-0.5 block text-xs leading-snug text-zinc-500 dark:text-zinc-400">{hint}</span></span>
+      <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
+    </>
+  );
   return (
-    <div className="space-y-3">
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (query.trim()) find.mutate(); }}>
-        <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="公報を探す"
-          placeholder="言葉・公報番号で探す（例: ゲート駆動 損失、特開2026-116114）" />
-        <IconButton label="探す" variant="primary" type="submit" disabled={!query.trim() || find.isPending}><IconSearch /></IconButton>
-      </form>
-      {(can("workflows.edit") || can("settings.manage")) && (
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          {can("workflows.edit") && <button className={secondaryButtonClass} onClick={onImport}>公報・論文を取り込む</button>}
-          {can("workflows.edit") && <button className={secondaryButtonClass} onClick={() => setFetching(true)}>公開データを取得</button>}
+    <div data-testid="patent-publications">
+      <Library fixed categories={["patent"]} onCategories={() => {}} onOpen={setOpen}
+        onManage={() => onAdding("menu")} onSearchAll={(q) => navigate(`/knowledge?q=${encodeURIComponent(q)}`)}
+        emptyText="公報はまだありません。「公報を入れる」で公開データから取得するか、本文・URL を貼って取り込むと、ここに並びます。"
+        actions={can("workflows.edit") && (
+          <button type="button" className={`${primaryButtonClass} shrink-0 !px-3`} onClick={() => onAdding("menu")} data-testid="patent-add">
+            <IconPlus aria-hidden /><span className="max-[379px]:sr-only">公報を入れる</span>
+          </button>
+        )} />
+      {open && <DocumentSheet docRef={open} onClose={() => setOpen(null)} />}
+      {adding === "menu" && (
+        <BottomSheet title="公報を入れる" onClose={() => onAdding(null)}>
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800" data-testid="patent-add-menu">
+            <li><button type="button" className={row} onClick={() => onAdding("fetch")}>{item("公開データから取得", "検索語で、特許庁などの公開データから公報・論文を取得します")}</button></li>
+            <li><button type="button" className={row} onClick={() => onAdding("paste")}>{item("本文・URL を貼って取り込む", "手元の公報・論文の本文か、公報のページの URL から取り込みます")}</button></li>
+          </ul>
           {can("settings.manage") && (
             // キーは Settings の「API キー」にまとめた（2026-11-21 利用者「キーを設定の中にまとめて」）
-            <Link to="/settings/keys"
-              className="col-span-2 inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300 sm:col-span-1">
-              取得先のキー（Settings）</Link>
+            <Link to="/settings/keys" className="mt-2 inline-flex min-h-11 items-center text-sm text-accent-700 underline-offset-2 hover:underline dark:text-accent-300">取得先のキー（Settings）</Link>
           )}
-        </div>
+        </BottomSheet>
       )}
-      {results === null ? (
-        <p className="text-xs text-zinc-500">取り込んだ公報・論文から探します。開くと本文・図・書誌を見られます。</p>
-      ) : results.length === 0 ? (
-        <EmptyState>見つかりませんでした。言葉を変えるか、公報を取り込んでください。</EmptyState>
-      ) : (
-        <ul className="space-y-2">
-          {results.map((d) => (
-            <li key={d.ref}>
-              <button onClick={() => setOpen(d.ref)} className="w-full rounded-2xl border border-zinc-200 bg-white p-3 text-left shadow-sm hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700">
-                <span className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">{d.title || "（題名なし）"}</span>
-                  {RELATION_LABEL[d.relation] && <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{RELATION_LABEL[d.relation]}</span>}
-                </span>
-                {d.passages[0] && <span className="mt-1 line-clamp-2 block text-xs text-zinc-600 dark:text-zinc-400">{d.passages[0].text}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {open && <DocumentSheet docRef={open} onClose={() => setOpen(null)} />}
-      {importing && <LiteratureSheet onClose={onImportClose} />}
-      {fetching && <FetchSheet onClose={() => setFetching(false)} />}
+      {adding === "paste" && <LiteratureSheet onClose={() => onAdding(null)} />}
+      {adding === "fetch" && <FetchSheet onClose={() => onAdding(null)} />}
     </div>
   );
 }

@@ -295,12 +295,10 @@ def _document_for(doc_ref: str, claim_text: str, budget: int) -> tuple[str, str]
     if len(text) <= budget:
         return text, "full"
     query = " ".join(domain.keywords(claim_text)[:12]) or claim_text[:80]
-    from app.knowledge import access_gate
-
-    with access_gate.locked_scope(True):      # 案件の画面の本人の作業（local_only の LLM だけ）。R4 の鍵のある扱い
-        hits = documents.search_documents(query, consumer="local", mode="fulltext", limit=20)
-    chunk_ids = [h["chunk_id"] for d in hits if d["ref"] == doc_ref for h in d.get("hits", [])]
-    return documents.document_outline(doc_ref, chunk_ids, limit=budget), "outline"
+    shard, doc_id = documents.parse_ref(doc_ref)
+    doc = {"title": "", "hits": []}
+    documents.fill_book_excerpt_hits(query, doc, documents._chunks(shard, doc_id), limit=12)      # この文書の中だけで選ぶ（全体の検索の上位に入らなくても当たりが取れる）
+    return documents.document_outline(doc_ref, [h["chunk_id"] for h in doc["hits"]], limit=budget), "outline"
 
 
 def build_prompt(claim_no: int, claim_text: str, elements: list[dict], title: str, document: str) -> str:

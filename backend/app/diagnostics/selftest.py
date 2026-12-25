@@ -591,6 +591,28 @@ def _addon_staged():
     return True, f"Add-on の預かり物 {stats['count']} 件（{mib} MiB）"
 
 
+def _web_crawls():
+    """Web から集める（サイトの巡回）。くり返しが起きていない・サイトに止められたままの物を出す（2026-12-26）。記録を読むだけ（外へは出ない）。"""
+    from urllib.parse import urlsplit
+
+    from app.web_collector import crawl, site_policy
+
+    if not site_policy.db_path().exists():
+        return True, "集めているサイトはありません"
+    h = crawl.CrawlQueue(site_policy.db_path()).health(time.time())
+    opened = [r["host"] for r in site_policy.rules() if r["mode"] == "allow"]
+    note = f"。断りの既定を外しているサイト {len(opened)}: {'・'.join(opened[:3])}" if opened else ""
+
+    def names(roots: list[str]) -> str:
+        return "・".join(urlsplit(r).hostname or r for r in roots[:3])
+
+    if h["overdue"]:
+        return "warn", f"時刻を過ぎても始まらない巡回が {len(h['overdue'])} 件（{names(h['overdue'])}）。保守の周期が止まっていないか確かめてください{note}"
+    if h["stopped"]:
+        return "warn", f"途中で止まったままのくり返しの巡回が {len(h['stopped'])} 件（{names(h['stopped'])}）。Knowledge の「Web から集める」で理由を見られます{note}"
+    return True, f"巡回 {h['total']} 件・くり返し {h['repeating']} 件{note}"
+
+
 def _github_rate():
     """GitHub の API の上限（認証なし 1 時間 60 回）。残りが少ない・使い切って古い返事で凌いだ・使い切って失敗した、を出す。記録を読むだけ（外へ問い合わせない）。
     2026-12-19、更新の確認（本体・Add-on・ランタイム・音声）が同じ 60 回を使い切り、一斉に失敗した。"""
@@ -659,7 +681,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("表の値の検査", _compare_guard), ("つながりの図の検査と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Web から集める", _web_crawls), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("表の値の検査", _compare_guard), ("つながりの図の検査と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
 
 
 _latest: dict | None = None

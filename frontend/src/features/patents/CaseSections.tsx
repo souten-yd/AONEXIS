@@ -1,13 +1,11 @@
-/** 案件の各区画（概要・ヒアリング・請求項・文献・期限・AI 支援）。Patents.tsx のシートから案件ページへ移したもの。 */
+/** 案件の各区画（概要・ヒアリング・請求項・期限・AI 支援）。Patents.tsx のシートから案件ページへ移したもの。先行文献は CasePriorArt.tsx。 */
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { patentsApi, type CaseDetail, type ClaimChart, type ExpandedTerm, type PatentMeta, type SearchHit } from "../../api/patents";
+import { patentsApi, type CaseDetail, type ClaimChart, type PatentMeta } from "../../api/patents";
 import { useToasts } from "../../stores";
 import { IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
-import { IconSearch, IconTrash } from "../../components/icons";
+import { IconTrash } from "../../components/icons";
 import { useAssistantAsr, useVoiceMeter } from "../workflows/useAssistantAsr";
-import { RELATION_LABEL } from "../../api/knowledge";
-import { DocumentSheet } from "../knowledge/DocumentSheet";
 import { Field, STATUS_LABEL, input, inputBase, subheading } from "./shared";
 import { CaseTimeline } from "./DeadlineTimeline";
 import { ClaimJudge, type JudgeCandidate } from "./ClaimJudge";
@@ -176,100 +174,6 @@ function judgeCandidates(c: CaseDetail, chart: ClaimChart | null): JudgeCandidat
   for (const r of c.refs) if (r.doc_ref) out.set(r.doc_ref, `[${r.category}] ${r.ref || r.doc_ref}`);
   for (const row of chart?.rows ?? []) for (const ev of row.evidence) if (!out.has(ev.doc_ref)) out.set(ev.doc_ref, ev.title || ev.doc_ref);
   return [...out].map(([doc_ref, title]) => ({ doc_ref, title }));
-}
-
-export function RefsTab({ c, meta, editable, onSaved, onError }: TabProps) {
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [category, setCategory] = useState("A");
-  const [manual, setManual] = useState("");
-  const [openDoc, setOpenDoc] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<ExpandedTerm[]>([]);
-  const [excluded, setExcluded] = useState<string[]>([]);
-  const search = useMutation({
-    mutationFn: (exclude: string[]) => patentsApi.search(query, exclude),
-    onSuccess: (r) => { setHits(r.results); setExpanded(r.expanded ?? []); },
-    onError,
-  });
-  const add = useMutation({
-    mutationFn: (body: { ref?: string; doc_ref?: string; relevance?: string }) => patentsApi.addRef(c.id, { ...body, category }),
-    onSuccess: (next) => { onSaved(next); setManual(""); },
-    onError,
-  });
-  const removeRef = useMutation({ mutationFn: (refId: number) => patentsApi.removeRef(c.id, refId), onSuccess: onSaved, onError });
-  return (
-    <div className="space-y-4">
-      <section>
-        <h3 className={`${subheading} mb-2`}>登録した先行文献</h3>
-        {c.refs.length === 0 ? <p className="text-sm text-zinc-500">まだありません。</p> : (
-          <ul className="space-y-2">
-            {c.refs.map((r) => (
-              <li key={r.id} className="flex items-start gap-2 text-sm">
-                <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md bg-accent-600/15 text-xs font-bold text-accent-700 dark:text-accent-300"
-                  title={meta.ref_categories[r.category]}>{r.category}</span>
-                <button type="button" disabled={!r.doc_ref} onClick={() => r.doc_ref && setOpenDoc(r.doc_ref)}
-                  className="min-w-0 flex-1 rounded-lg text-left enabled:hover:text-accent-700 dark:enabled:hover:text-accent-300">
-                  <span className="block truncate">{r.ref || "（番号なし）"}</span>
-                  {r.relevance && <span className="line-clamp-2 block text-xs text-zinc-500">{r.relevance}</span>}</button>
-                {editable && <IconButton label="削除" onClick={() => removeRef.mutate(r.id)}><IconTrash /></IconButton>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      {editable && (
-        <label className="block text-xs text-zinc-500">追加するときの分類
-          <select className={`${input} mt-1`} value={category} onChange={(e) => setCategory(e.target.value)}>
-            {Object.entries(meta.ref_categories).map(([k, label]) => <option key={k} value={k}>{k}: {label}</option>)}
-          </select>
-        </label>
-      )}
-      <section>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (query.trim()) { setExcluded([]); search.mutate([]); } }}>
-          <input className={input} placeholder="ナレッジを検索（一般・特許・規格）" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <IconButton label="検索" variant="primary" type="submit" disabled={!query.trim() || search.isPending}><IconSearch /></IconButton>
-        </form>
-        {expanded.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs" data-testid="patent-expanded-terms">
-            <span className="text-zinc-500">広げた語（ハブの関係・概要）:</span>
-            {expanded.map((t) => (
-              <span key={t.term} title={t.reason} className="inline-flex min-h-8 items-center gap-1 rounded-full bg-accent-600/10 pl-2.5 text-accent-700 dark:text-accent-300">
-                {t.term}
-                <button type="button" aria-label={`${t.term} を外す`} className="grid h-8 w-8 place-items-center rounded-full hover:bg-accent-600/20"
-                  onClick={() => { const next = [...excluded, t.term]; setExcluded(next); search.mutate(next); }}>×</button>
-              </span>
-            ))}
-          </div>
-        )}
-        {hits && (hits.length === 0 ? <p className="mt-2 text-sm text-zinc-500">見つかりませんでした。</p> : (
-          <ul className="mt-3 space-y-2">
-            {hits.map((h) => (
-              <li key={h.chunk_ref} className="rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-800">
-                <div className="flex items-start gap-2">
-                  <button className="min-w-0 flex-1 text-left" onClick={() => setOpenDoc(h.doc_ref)}>
-                    <span className="block truncate text-sm font-medium">{h.title || "（題名なし）"}</span>
-                    {h.relation && RELATION_LABEL[h.relation] && <span className="text-zinc-500">{RELATION_LABEL[h.relation]}</span>}
-                  </button>
-                  {editable && (
-                    <button className="shrink-0 rounded-lg px-2 py-1 text-accent-700 hover:bg-accent-600/10 dark:text-accent-300"
-                      onClick={() => add.mutate({ doc_ref: h.doc_ref, ref: h.title, relevance: h.snippet.slice(0, 200) })}>{category} で追加</button>
-                  )}
-                </div>
-                <p className="mt-1 line-clamp-3 text-zinc-600 dark:text-zinc-400">{h.snippet}</p>
-              </li>
-            ))}
-          </ul>
-        ))}
-      </section>
-      {editable && (
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (manual.trim()) add.mutate({ ref: manual.trim() }); }}>
-          <input className={input} placeholder="文献番号を直接入れる（例: 特開2026-116114）" value={manual} onChange={(e) => setManual(e.target.value)} />
-          <button className={secondaryButtonClass} disabled={!manual.trim() || add.isPending}>追加</button>
-        </form>
-      )}
-      {openDoc && <DocumentSheet docRef={openDoc} onClose={() => setOpenDoc(null)} />}
-    </div>
-  );
 }
 
 /** 発明を話して記録する。区切りごとに文字にして記録へ足し（途中で閉じても残る）、ローカル AI が本質・構成要件・請求項案に整理する。 */

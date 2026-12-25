@@ -39,10 +39,11 @@ test("previews artifacts and runs a source file without page scrolling", async (
     if (message.type() === "error") browserErrors.push(message.text());
   });
   await login(page);
-  // 成果物のある Project が CodeDEV に要る。検証用の環境（./deck.sh e2e）の CodeDEV は空なので、そこでは飛ばす
+  // 成果物のある Project が CodeDEV に要る。検証用の環境（./deck.sh e2e）の CodeDEV は空か、先に流れた試験の作った空の Project だけなので、そこでは飛ばす
   await page.goto("/project-lab");
-  await expect(page.getByText("プロジェクトがありません").or(page.getByRole("button", { name: "その他の操作" })).first()).toBeVisible();
-  test.skip(await page.getByText("プロジェクトがありません").isVisible(), "CodeDEV に Project が無い環境");
+  const nothing = page.getByText(/プロジェクトがありません|表示できるファイルがありません/).filter({ visible: true });      // 同じ文が、隠れた一覧の側にもある
+  await expect(nothing.or(page.getByRole("button", { name: "その他の操作" })).first()).toBeVisible();
+  test.skip(await nothing.count() > 0, "CodeDEV に成果物のある Project が無い環境");
 
   for (const viewport of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) {
     await page.setViewportSize(viewport);

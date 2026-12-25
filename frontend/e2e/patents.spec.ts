@@ -95,8 +95,16 @@ for (const width of [1280, 320]) {
     await expect(pane.getByText("構成要件（最新版）")).toBeVisible();
     await expect(pane.getByText("第 1 版（全 1 版）")).toBeVisible();
 
-    await open("分析");
-    await expect(pane.getByText(/に近い公報です|似た公報を探せませんでした/)).toBeVisible();
+    // 2026-12-26: 文献・ウォッチ・分析（似た公報）は「先行文献」の 1 区画（登録した文献 → 候補 → 自分で探す → 見張る）
+    for (const gone of ["文献", "ウォッチ", "分析"]) await expect(page.getByRole("button", { name: gone, exact: true })).toHaveCount(0);
+    await open("先行文献");
+    await expect(pane.getByTestId("prior-art")).toBeVisible();
+    await expect(pane.getByTestId("prior-candidate-list").or(pane.getByTestId("prior-candidates-none"))).toBeVisible();
+    await expect(pane.getByRole("textbox", { name: "先行文献を探す・番号を入れる" })).toBeVisible();
+    // 番号だけ分かっている文献は、探す窓からそのまま登録できる
+    await pane.getByRole("textbox", { name: "先行文献を探す・番号を入れる" }).fill("特開2026-116114");
+    await pane.getByTestId("prior-add-number").click();
+    await expect(pane.getByTestId("prior-registered-list")).toContainText("特開2026-116114");
 
     await open("AI 支援");
     await expect(pane.getByText("ローカル専用のモデルが使えないため実行できません。案件の内容はクラウドへ送りません。")).toBeVisible();
@@ -173,8 +181,8 @@ for (const width of [1280, 320]) {
     await pane.locator("textarea").first().fill(`【請求項１】\n${copied}電源装置。`);
     await pane.getByRole("button", { name: "新しい版で保存" }).click();
     await expect(page.getByText("版として保存しました")).toBeVisible();
-    await page.getByRole("button", { name: "ウォッチ", exact: true }).click();
-    await expect(pane.getByRole("heading", { level: 2, name: "ウォッチ" })).toBeVisible();
+    await page.getByRole("button", { name: "先行文献", exact: true }).click();        // ウォッチは「先行文献」の中（2026-12-26）
+    await expect(pane.getByRole("heading", { level: 2, name: "先行文献" })).toBeVisible();
     await expect(page.getByRole("button", { name: /保存しました/ })).toHaveCount(0, { timeout: 15_000 });   // 撮影にトーストを入れない
 
     await pane.getByRole("button", { name: "ウォッチを追加" }).click();
@@ -271,13 +279,20 @@ test("Patent: 公報が無いときの分析と公報の画面（1280px）", asy
   await establishSession(page, context);
   await page.goto("/patents");
   await page.getByRole("button", { name: "分析", exact: true }).click();
-  await expect(page.getByText(/まだ公報がありません|年別の件数/).first()).toBeVisible();
+  // 2026-12-26: 出せる図が無いときは、空の図を並べず案内 1 つ（公報が無い／書誌が読めていない）。図があればその図だけ
+  await expect(page.getByText(/まだ公報がありません|書誌（公開年・出願人・IPC・請求項の数）がまだ読めていません/).or(page.getByTestId("analytics-charts")).first()).toBeVisible();
+  await expect(page.getByText("データがありません")).toHaveCount(0);
   await page.getByRole("button", { name: "公報", exact: true }).click();
-  await expect(page.getByPlaceholder(/公報番号で探す/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "公報・論文を取り込む" })).toBeVisible();
+  // 公報は Knowledge の「資料 › 特許」と同じ一覧。検索しなくても一覧（か、空の案内）が出て、入れる操作は「公報を入れる」1 つ
+  const pubs = page.getByTestId("patent-publications");
+  await expect(pubs.getByTestId("library")).toBeVisible();
+  await expect(pubs.getByRole("group", { name: "資料の種類" })).toHaveCount(0);      // 種類は特許に固定（種類の切り替えは出さない）
+  await pubs.getByTestId("patent-add").click();
+  const menu = page.getByTestId("patent-add-menu");
+  await expect(menu.getByRole("button", { name: /本文・URL を貼って取り込む/ })).toBeVisible();
 
   // 公開データの取得も、確認のチェックは無い（自動の検査の説明が出る）
-  await page.getByRole("button", { name: "公開データを取得" }).click();
+  await menu.getByRole("button", { name: /公開データから取得/ }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.locator("option", { hasText: "EPO" })).toHaveJSProperty("disabled", true);
   await sheet.getByRole("textbox", { name: "検索語" }).fill("power semiconductor");
@@ -304,6 +319,7 @@ test("Patent: 公報が無いときの分析と公報の画面（1280px）", asy
   await expect(sheet).toBeHidden();                                  // 送れたのでシートは閉じる
 
   // 鍵の設定は Settings の「API キー」にまとめた。公報のタブからはそこへ移る
+  await pubs.getByTestId("patent-add").click();
   await page.getByRole("link", { name: "取得先のキー（Settings）" }).click();
   await expect(page).toHaveURL(/\/settings\/keys$/);
   await expect(page.getByText("EPO OPS（世界の公報）")).toBeVisible();

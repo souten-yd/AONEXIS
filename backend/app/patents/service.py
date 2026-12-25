@@ -1,6 +1,6 @@
 """Patent 機能の検索・クレームチャート・AI 支援。
 
-- 検索はナレッジ全体（一般・特許・規格）を横断する。答えを作るのはローカル LLM だけなので consumer=local。
+- 先行文献の検索は串刺し検索（knowledge/unified_search）を公報と論文に絞って使う。答えを作るのはローカル LLM だけなので consumer=local。
 - AI 支援は **ローカル専用（Host 管理の llama.cpp・GGUF）だけ** で動かす。検証できなければ止め、クラウドへ回さない
   （app.models_mgmt.ai_gateway.require_local_target。PatentBuddy の local-only 契約と同じ判定）。
 - AI の答えは「モデルの推論・未確認」として保存し、根拠に使った文献の参照（doc_ref）を添える。
@@ -40,34 +40,53 @@ async def _query_vector(question: str):
     return ([vector] if vector is not None else None), model
 
 
-async def search(question: str, *, limit: int = 20, mode: str = "hybrid", exclude_terms: tuple[str, ...] = (), expansion: dict | None = None) -> list[dict]:
-    """文書を単位に探す（断片を文書ごとに集め、番号の完全一致・書誌の関係も出す）。
+# 先行文献を探す範囲。patent＝公報と論文（既定）、all＝手元の資料の全部（論文の印が無い PDF・規格・本も。ニュースは入れない）
+SCOPES = {"patent": ("patent", "paper"), "all": ("patent", "paper", "standard", "book", "general")}
+
+
+async def search(question: str, *, limit: int = 20, scope: str = "patent", exclude_terms: tuple[str, ...] = (), expansion: dict | None = None,
+                 translate: bool = True) -> list[dict]:
+    """先行文献を探す。検索の本体は串刺し検索（knowledge/unified_search）1 つで、ここは範囲と返す形だけを決める（2026-12-26。
+    前は別の検索で全分野を引いていて、上位の半分がニュース・規格だった）。Noesis へは問わない（検索語に未公開の文章が入りうる）。
+    translate=False は、案件の未公開の言葉から作った問い（英訳の覚えをディスクに残さない）。
     設定でオンのとき（news.hub.features.expand_patent。既定オフ: 測定は docs/implementation-status.md）、Noesis の関係・概要で広げた語の OR の問いでも引いて融合する。
     広げた語は expansion["terms"] に入れて返す（画面に理由つきで出し、利用者が exclude_terms で外せる）。"""
-    from app.knowledge import documents
-
     question = (question or "").strip()
     if not question:
         return []
-    vector, model = (None, "")
-    if mode in ("hybrid", "vector"):
-        vecs, model = await _query_vector(question)
-        vector = vecs[0] if vecs else None
-    ranked = await asyncio.to_thread(_own_work(documents.search_documents), question, consumer="local", query_vector=vector,
-                                     model=model, mode=mode if vector is not None else "fulltext", limit=limit)
-    ranked = await _widen(documents, question, ranked, limit, exclude_terms, expansion)
-    out = []
-    for doc in ranked:
-        first = doc["hits"][0] if doc["hits"] else {"text": "", "locator": {}}
-        out.append({"doc_ref": doc["ref"], "chunk_ref": doc["ref"], "collection": doc["collection"],
-                    "title": doc["title"], "source": "", "url": "", "score": doc["score"],
-                    "snippet": documents.snippet(first["text"], question), "text": first["text"],
-                    "locator": first["locator"], "sensitivity": doc["sensitivity"], "relation": doc["relation"],
-                    "via": doc.get("via", "")})
-    return out
+    ranked = await _find(question, limit, scope, translate)
+    return await _widen(question, ranked, limit, scope, exclude_terms, expansion)
 
 
-async def _widen(documents, question: str, ranked: list[dict], limit: int, exclude_terms: tuple[str, ...], expansion: dict | None) -> list[dict]:
+async def _find(question: str, limit: int, scope: str, translate: bool = True) -> list[dict]:
+    from app.knowledge import unified_search
+
+    wide = scope == "patent"           # 番号が読めなかった公報は「一般」の種類になるので、一般も引いてから特許の分野の物だけを残す
+    found = await unified_search.search(unified_search.Params(
+        q=question, types=(*SCOPES["patent"], "general") if wide else SCOPES["all"], consumer="local", locked=True, source="local", noesis=False,
+        per_page=min(limit * 2, 100) if wide else limit, related=True, intent_weights=False, translate=translate))      # local_only の LLM と本人の画面だけが使う。鍵のある扱い（R4）で関所を通す
+    items = [i for i in [*found["items"], *found["related"]] if i["local_ref"]]
+    if wide:
+        items = await asyncio.to_thread(lambda: [i for i in items if i["type"] in SCOPES["patent"] or _unread_publication(i)])
+    return [{"doc_ref": i["local_ref"], "chunk_ref": i["local_ref"], "collection": i["collection"], "kind": i["type"],
+             "number": i["detail"].get("number", "") or i["detail"].get("doi", ""), "date": i["date"], "assignees": i["detail"].get("assignees", []),
+             "title": i["title"], "title_ja": i["title_ja"], "source": "", "url": "", "score": i["score"]["final"], "snippet": i["excerpt"],
+             "text": i["excerpt"], "locator": i["locator"], "sensitivity": i["sensitivity"],
+             "relation": i.get("relation") or ("exact" if i["exact"] else "match"), "via": i.get("via", "")} for i in items[:limit]]
+
+
+def _unread_publication(item: dict) -> bool:
+    """番号・書誌を読めていない公報（特許の分野の文書）か。種類が自分のアイデア・案件のメモは先行文献ではないので除く
+    （特許の画面から機密で入れた公報は patent_idea の印が付くが、種類は文献なので残す）。"""
+    from app.knowledge import documents, intake, policy_sheet
+
+    if item["type"] != "general" or not item["local_ref"].startswith("patents:"):
+        return False
+    policy = intake.policy_of(documents.get_document(item["local_ref"])) or {}
+    return policy.get("kind") not in policy_sheet.IDEA_KINDS
+
+
+async def _widen(question: str, ranked: list[dict], limit: int, scope: str, exclude_terms: tuple[str, ...], expansion: dict | None) -> list[dict]:
     from app.knowledge import hub_expand
 
     if not await asyncio.to_thread(hub_expand.enabled, "patent"):
@@ -79,8 +98,8 @@ async def _widen(documents, question: str, ranked: list[dict], limit: int, exclu
         expansion["terms"] = terms
     if not terms:
         return ranked
-    extra = await asyncio.to_thread(_own_work(documents.search_documents), hub_expand.or_query(terms), consumer="local", mode="fulltext", limit=limit, expand=False)
-    return hub_expand.fuse_hits(ranked, [{**d, "via": d.get("via") or "hub_expand"} for d in extra], key="ref")[:limit]
+    extra = await _find(hub_expand.or_query(terms), limit, scope, translate=False)
+    return hub_expand.fuse_hits(ranked, [{**d, "via": d["via"] or "hub_expand"} for d in extra], key="doc_ref")[:limit]
 
 
 def _hit(h: dict) -> dict:
@@ -91,11 +110,11 @@ def _hit(h: dict) -> dict:
 
 
 async def _passages(question: str, limit: int) -> list[dict]:
-    """クレームチャート用: 構成要件ごとの断片（文書をまたいで上位）。"""
+    """クレームチャート用: 構成要件ごとの断片（文書をまたいで上位）。先行文献になる分野（特許・一般）だけ。ニュース・規格は入れない。"""
     vecs, model = await _query_vector(question)
     vector = vecs[0] if vecs else None
     hits = await asyncio.to_thread(_own_work(kstore.search_all), question, consumer="local", query_vector=vector, model=model,
-                                   mode="hybrid" if vector is not None else "fulltext", limit=limit)
+                                   shards=("patents", "general"), mode="hybrid" if vector is not None else "fulltext", limit=limit)
     return [_hit(h) for h in hits]
 
 

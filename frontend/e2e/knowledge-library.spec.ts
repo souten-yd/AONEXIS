@@ -362,11 +362,11 @@ test("資料の管理: 本物の API で見本の公報が一覧に出て、検�
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
-  const probe = await page.request.get("/api/v1/knowledge/documents?category=all&per_page=1");
+  const probe = await page.request.get("/api/v1/knowledge/documents?category=patent&per_page=1");   // 公報だけ（同じ環境で先に流れた試験が、番号の無い資料を入れていることがある）
   expect(probe.ok()).toBeTruthy();
   const total = (await probe.json()).total as number;
   test.skip(total === 0, "検証用インスタンスに見本の公報がありません");
-  await page.goto("/knowledge?tab=collections");   // 最初は全部の種類
+  await page.goto("/knowledge?tab=collections&cat=patent");
   const library = page.getByTestId("library");
   const list = library.getByTestId("library-list");
   await expect(list.getByRole("button").first()).toBeVisible();

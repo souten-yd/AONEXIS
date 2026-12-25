@@ -63,7 +63,8 @@ def pdf_runner(params: dict[str, Any]) -> Runner:
     describe_figures = bool(params.get("describe_figures", True))
     quality = params.get("quality") if isinstance(params.get("quality"), str) else None
     exclusive_flag = bool(params.get("exclusive"))
-    origin = {"url": str(params["url"])} if params.get("url") else {}       # URL から取った物だけ（出典に残す）
+    url = str(params.get("url") or "")          # URL から取った物だけ（出典に残し、同じ URL は置き換える）
+    origin = {"source": url, "url": url, "ext_id": f"web:{url}"} if url else {}
 
     async def run(job: jobs.Job) -> dict:
         from app.knowledge.reader import exclusive, register

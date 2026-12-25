@@ -70,7 +70,7 @@ class RefBody(BaseModel):
 class SearchBody(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     limit: int = Field(default=20, ge=1, le=50)
-    mode: str = Field(default="hybrid", pattern="^(hybrid|fulltext|vector)$")
+    scope: str = Field(default="patent", pattern="^(patent|all)$")            # patent＝公報と論文／all＝手元の資料の全部（ニュースは除く）
     exclude_terms: list[str] = Field(default_factory=list, max_length=20)      # 画面で外した「広げた語」
 
 
@@ -190,7 +190,7 @@ def delete_ref(case_id: int, ref_id: int, user: User = Depends(EDIT)):
 @router.post("/search")
 async def search(body: SearchBody, user: User = VIEW):
     expansion: dict = {}
-    results = await service.search(body.query, limit=body.limit, mode=body.mode, exclude_terms=tuple(body.exclude_terms), expansion=expansion)
+    results = await service.search(body.query, limit=body.limit, scope=body.scope, exclude_terms=tuple(body.exclude_terms), expansion=expansion)
     return {"results": results, "expanded": [{"term": t["term"], "weight": t["weight"], "reason": t["reason"]} for t in expansion.get("terms", [])]}
 
 
@@ -403,19 +403,19 @@ def patch_biblio(ref: str, body: BiblioBody, user: User = Depends(EDIT)):
 
 @router.get("/cases/{case_id}/similar")
 async def similar(case_id: int, user: User = VIEW):
-    """案件の請求項（無ければ課題・解決手段）に近い公報。分析画面と先行文献の候補に使う。"""
+    """案件の請求項（無ければ課題・解決手段）に近い公報・論文。先行文献の候補に使う。"""
     from app.knowledge import documents as kdocs
 
     case = await asyncio.to_thread(_call, pstore.get_case, case_id)
     claims = case["claims"][0]["text"] if case["claims"] else case["data"].get("claims_draft", "")
     text = claims or " ".join(str(case["data"].get(k, "")) for k in ("problem", "solution")) or case["title"]
     query = " ".join(domain.keywords(text)[:12]) or case["title"]
-    hits = await service.search(query, limit=10)
+    hits = [h for h in await service.search(query, limit=12, translate=False) if h["relation"] in ("match", "exact")][:10]
     out = []
     for h in hits:
         doc = await asyncio.to_thread(kdocs.get_document, h["doc_ref"])
         b = doc["meta"].get("biblio") or {}
-        out.append({"ref": h["doc_ref"], "title": h["title"], "score": h["score"], "snippet": h["snippet"],
+        out.append({"ref": h["doc_ref"], "kind": h["kind"], "number": h["number"], "title": h["title"], "title_ja": h["title_ja"], "score": h["score"], "snippet": h["snippet"],
                     "applicants": b.get("applicants") or [], "ipc": b.get("ipc") or [],
                     "date": b.get("publication_date") or b.get("filing_date") or "",
                     "registered": any(r["doc_ref"] == h["doc_ref"] for r in case["refs"])})
@@ -588,20 +588,39 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             await asyncio.to_thread(upload.read_text, body.upload_id, user.id)    # 無い・他人の・種類違いはジョブの前に断る
         except upload.UploadError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if body.url:
+        from app.web_collector.router import refuse_closed_site
+
+        await refuse_closed_site(body.url, one_page=True)
     if await asyncio.to_thread(kstore.find_collection, LITERATURE_COLLECTION) is None:
         await asyncio.to_thread(intake.create_collection, LITERATURE_COLLECTION, policy_kind="patent_literature",
                                 shard="patents", kind="patent", config=dict(rag.DEFAULT_CONFIG),
                                 description="Patent 機能で取り込んだ公報・論文")
 
     async def run(job: jobs.Job) -> dict:
-        text, source = body.text, body.title
+        text, source, origin = body.text, body.title, {}
+        # 特許の画面から入れた公開でない資料は自分の案件の資料（鍵のある会話だけが検索できる）。公開の区分は入口が決める
+        policy = {"kind": "patent_literature", "public": body.public, "patent_idea": not body.public}
         if body.url:
             job.set_progress("URLを取得中", 0, 3)
             from app.workflows import scrape_tools as st
 
-            # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-            text, _title, final = await st.fetch_document(body.url)
-            source = source or final
+            page = await st.fetch_document(body.url, stop_at_pdf=True)
+            if page is None:              # PDF は原本を取り、いつもの PDF の読み取り（図・表・ページの画像）へ
+                from app.knowledge import upload
+                from app.knowledge.reader import register
+
+                job.set_progress("PDF を読んでいます", 1, 3)
+                got = await upload.save_url(body.url, user.id)
+                try:
+                    path = await asyncio.to_thread(upload.resolve, got["upload_id"], user.id, kinds=("pdf",))
+                    admission = await asyncio.to_thread(lambda: intake.admit(LITERATURE_COLLECTION, **policy))
+                    return await register.ingest_file(LITERATURE_COLLECTION, path, title=source, admission=admission, job=job,
+                                                      source=body.url, url=body.url, ext_id=f"web:{body.url}")
+                finally:
+                    await asyncio.to_thread(upload.discard, got["upload_id"])
+            text, title, final = page
+            source, origin = source or final, {"title": source or title, "url": final, "ext_id": f"web:{final}"}
         elif body.upload_id:
             job.set_progress("ファイルを読み込み中", 0, 3)
             from app.knowledge import upload
@@ -621,9 +640,7 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             raise rag.RagError("取り込むテキストがありません")
         job.set_progress("分割・埋め込み中", 1, 3)
         out = await rag.add_document(LITERATURE_COLLECTION, text, source or "document",
-                                     strategy="markdown" if body.url else None, kind="patent_literature",
-                                     public=body.public,   # 公開の区分は入口が決める（後から SQL で書き換えない）
-                                     patent_idea=not body.public)   # 特許の画面から入れた公開でない資料は自分の案件の資料（鍵のある会話だけが検索できる）
+                                     strategy="markdown" if body.url else None, **policy, **origin)
         job.set_progress("完了", 3, 3)
         return out
 

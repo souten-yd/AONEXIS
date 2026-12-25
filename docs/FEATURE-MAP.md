@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1087 本、ファイル: 1184 件、資料: 128 件、オプション機能: 33 件、ルートマップのルート: 218 本
+- 機能: 36 件、画面: 31 本、API: 1094 本、ファイル: 1188 件、資料: 129 件、オプション機能: 32 件、ルートマップのルート: 218 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 27・backend の試験 14・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -29,8 +29,8 @@
 | 音声（入力・読み上げ）（`speech`） | - | 19 | 27 | 10 | 0 | 4 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
 | Skills（`skills`） | - | 34 | 26 | 9 | 0 | 1 | 17 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 164 | 70 | 24 | 11 | 24 |
-| Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 168 | 73 | 25 | 12 | 24 |
+| Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 22 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 102 | 130 | 26 | 10 | 25 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 82 | 38 | 16 | 0 | 5 | 39 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
@@ -58,7 +58,7 @@
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 13 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 13 | 1 | 1 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 26 | 0 | 25 | 0 | 1 |
-| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 38 | 46 | 35 | 1 | 6 |
+| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 38 | 47 | 35 | 1 | 6 |
 | 通知（`alerts`） | - | 19 | 12 | 15 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 61 | 1 | 0 | 3 | 0 |
 
@@ -67,7 +67,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 24 | 3 | 0 | 6 | 2 |
-| 外への取得（Web 収集）（`web-egress`） | - | 9 | 22 | 14 | 0 | 3 | 13 |
+| 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 17 | 0 | 3 | 13 |
 
 ## 機能ごと
 
@@ -211,10 +211,10 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（97 本）: `/knowledge/access-rules`（3）、`/knowledge/assets`（1）、`/knowledge/books`（4）、`/knowledge/collections`（16）、`/knowledge/defaults`（1）、`/knowledge/documents`（34）、`/knowledge/essences`（4）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（4）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
-- ファイル（164 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（79）、`backend/app/knowledge/reader/`（18）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（27）、`frontend/src/features/knowledge/library/`（8）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
-- 試験（backend 70 件）: `test_access_gate_scenes.py`、`test_atlas_modern.py`、`test_atlas_queue.py`、`test_atlas_wave1.py`、`test_atlas_worker.py`、`test_book_detail_progress.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_space.py`、`test_content_guard.py`、`test_dev_context.py`、`test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_collection_groups.py`、`test_knowledge_collection_trash.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_material_kinds.py`、`test_multi_noesis.py`、`test_nexarch_inputs_20261205.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_tools.py`、`test_ocw_push.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_pdfium_threads.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_rebuild_position.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_search_weights.py`、`test_settings_keys.py`、`test_simbench.py`、`test_simbench_push.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_two_column.py`、`test_unified_search.py`、`test_web_fetch_limits.py`、`test_wiki_dump.py`
-- E2E（24 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-book-detail.spec.ts`、`knowledge-books.spec.ts`、`knowledge-collection-groups.spec.ts`、`knowledge-counts.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-materials.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge-ux-photos.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
-- 資料: `docs/HANDOFF-knowledge-atlas.md`、`docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-atlas.md`、`docs/PLAN-knowledge-platform.md`、`docs/PLAN-sim-knowledge.md`、`docs/design-knowledge-ux.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/research-sim-knowledge.md`、`docs/standards-license-policy.md`
+- ファイル（168 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（79）、`backend/app/knowledge/reader/`（18）、`backend/app/simbench/`（11）、`backend/app/workflows/`（9）、`frontend/src/api/`（4）、`frontend/src/features/knowledge/`（29）、`frontend/src/features/knowledge/add/`（1）、`frontend/src/features/knowledge/library/`（9）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
+- 試験（backend 73 件）: `test_access_gate_scenes.py`、`test_assistant_search_order.py`、`test_atlas_modern.py`、`test_atlas_queue.py`、`test_atlas_wave1.py`、`test_atlas_worker.py`、`test_book_detail_progress.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_space.py`、`test_content_guard.py`、`test_dev_context.py`、`test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_collection_groups.py`、`test_knowledge_collection_trash.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_material_kinds.py`、`test_multi_noesis.py`、`test_nexarch_inputs_20261205.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_tools.py`、`test_ocw_push.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`、`test_pdf_all_pages.py`、`test_pdfium_threads.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_rebuild_position.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_search_weights.py`、`test_settings_keys.py`、`test_simbench.py`、`test_simbench_push.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_two_column.py`、`test_unified_search.py`、`test_web_crawl_collect.py`、`test_web_fetch_limits.py`、`test_wiki_dump.py`
+- E2E（25 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-book-detail.spec.ts`、`knowledge-books.spec.ts`、`knowledge-collection-groups.spec.ts`、`knowledge-counts.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-intake.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-materials.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge-ux-photos.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
+- 資料: `docs/HANDOFF-knowledge-atlas.md`、`docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-atlas.md`、`docs/PLAN-knowledge-patent-refresh.md`、`docs/PLAN-knowledge-platform.md`、`docs/PLAN-sim-knowledge.md`、`docs/design-knowledge-ux.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/research-sim-knowledge.md`、`docs/standards-license-policy.md`
 - ルートマップ（24 本）: `ui-api-knowledge`、`asst-knowledge-tools`、`news-knowledge-write`、`wf-rag-nodes`、`search-unified`、`knowledge-access-categories`、`llm-search-translate`、`knowledge-atlas-llm`、`ui-api-translate`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`llm-ocw-ocr-cpu`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
 
 ### Patent（`patents`）
@@ -223,7 +223,7 @@ AI。特許の案件・検索・分析・先行文献
 
 - 画面: `/patents`（`frontend/src/pages/Patents.tsx`）、`/patents/:id`（`frontend/src/pages/PatentCase.tsx`）
 - API（42 本）: `/patents/analytics`（3）、`/patents/cases`（31）、`/patents/documents`（1）、`/patents/literature`（2）、`/patents/meta`（1）、`/patents/search`（1）、`/patents/sources`（3）
-- ファイル（23 件）: `backend/app/patents/`（10）、`frontend/src/api/`（1）、`frontend/src/features/patents/`（10）、`frontend/src/pages/`（2）
+- ファイル（22 件）: `backend/app/patents/`（10）、`frontend/src/api/`（1）、`frontend/src/features/patents/`（9）、`frontend/src/pages/`（2）
 - 試験（backend 7 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`
 - E2E（3 件）: `button-sweep.spec.ts`、`patents-ux.spec.ts`、`patents.spec.ts`
 - ルートマップ（4 本）: `ui-api-knowledge`、`llm-internal-features`、`ext-hub-expand`、`notify-patent`
@@ -421,7 +421,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/login`（`frontend/src/pages/Login.tsx`）
 - API（24 本）: `/audit`（1）、`/auth/login`（3）、`/auth/logout`（1）、`/auth/me`（1）、`/auth/passkeys`（4）、`/auth/password`（1）、`/auth/sessions`（2）、`/auth/totp`（3）、`/roles`（2）、`/roles/permissions`（1）、`/roles/{role_id}`（2）、`/users`（2）、`/users/{user_id}`（1）
 - ファイル（38 件）: `backend/app/access/`（2）、`backend/app/audit/`（3）、`backend/app/auth/`（5）、`backend/app/schemas/`（3）、`backend/app/security/`（19）、`frontend/src/api/`（1）、`frontend/src/features/auth/`（4）、`frontend/src/pages/`（1）
-- 試験（backend 46 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_caller_tier_and_locked_models.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_companion_assistant_path.py`、`test_companion_noesis.py`、`test_compression.py`、`test_credential_security.py`、`test_crypto_fernet_compat.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_files_deny_list.py`、`test_frame_proxy_loop_safety.py`、`test_git_guard.py`、`test_git_guard_speed.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_hub_main.py`、`test_jsonfile.py`、`test_keystore.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_model_intake.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_patent_tools.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_team_git_keeps_work.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_fetch_limits.py`、`test_web_push.py`、`test_web_robots_setting.py`、`test_workflow_runner.py`
+- 試験（backend 47 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_caller_tier_and_locked_models.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_companion_assistant_path.py`、`test_companion_noesis.py`、`test_compression.py`、`test_credential_security.py`、`test_crypto_fernet_compat.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_files_deny_list.py`、`test_frame_proxy_loop_safety.py`、`test_git_guard.py`、`test_git_guard_speed.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_hub_main.py`、`test_jsonfile.py`、`test_keystore.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_model_intake.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_patent_tools.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_team_git_keeps_work.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_fetch_limits.py`、`test_web_push.py`、`test_web_robots.py`、`test_web_robots_setting.py`、`test_workflow_runner.py`
 - E2E（35 件）: `access-management.spec.ts`、`addon-fullscreen.spec.ts`、`addon-update.spec.ts`、`addon-v2-embedded.spec.ts`、`addon-v2-execution.spec.ts`、`addon-v2-ui.spec.ts`、`alert-log-error.spec.ts`、`api-rate-limit.spec.ts`、`app-health-command.spec.ts`、`app-long-running-layout.spec.ts`、`app-system-service.spec.ts`、`companion-apps.spec.ts`、`companion-model.spec.ts`、`companion-usb.spec.ts`、`companion-voice.spec.ts`、`file-archive-preview.spec.ts`、`log-redaction.spec.ts`、`mobile-viewport.spec.ts`、`models-missing-weights.spec.ts`、`models-swap-queue.spec.ts`、`passkeys.spec.ts`、`password-settings.spec.ts`、`project-lab.spec.ts`、`release-bundle-settings.spec.ts`、`remote-desktop-toggle.spec.ts`、`resource-load-profile-ui.spec.ts`、`totp-policy.spec.ts`、`workflow-business-event.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-resilience.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/security-model.md`
 - ルートマップ（6 本）: `ui-api-core`、`asst-knowledge-tools`、`sec-cloud-keys`、`sec-research-keys`、`sec-gateway-key`、`sec-sessions`
@@ -460,12 +460,12 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 基盤。外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回
 
-- API（9 本）: `/web-collector/crawls`（7）、`/web-collector/settings`（2）
-- ファイル（22 件）: `backend/app/web_collector/`（19）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（1）、`frontend/src/features/settings/`（1）
-- 試験（backend 14 件）: `test_egress_unify.py`、`test_github_api.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_news_probe.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_data_api.py`、`test_web_fetch_limits.py`、`test_web_robots_setting.py`
+- API（16 本）: `/web-collector/check`（1）、`/web-collector/crawls`（11）、`/web-collector/settings`（2）、`/web-collector/sites`（2）
+- ファイル（23 件）: `backend/app/web_collector/`（19）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/web/`（2）、`frontend/src/features/settings/`（1）
+- 試験（backend 17 件）: `test_egress_unify.py`、`test_github_api.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_news_probe.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_collector.py`、`test_web_crawl.py`、`test_web_crawl_collect.py`、`test_web_data_api.py`、`test_web_fetch_limits.py`、`test_web_robots.py`、`test_web_robots_setting.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
 - ルートマップ（13 本）: `companion-apps-github`、`ext-assistant-reply-images`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-android-sdk`、`ext-lean-toolchain`、`ext-box-playwright`
-- オプション機能: `playwright-browsers`、`rustxng`、`searxng`、`system-ocr`、`web-browser`、`web-extract`、`web-robots`
+- オプション機能: `playwright-browsers`、`rustxng`、`searxng`、`system-ocr`、`web-browser`、`web-extract`
 
 ## 持ち主が決まらないもの（不合格にはしない）
 

@@ -7,7 +7,7 @@
  *    - 概要: 課題・解決手段・効果、適用範囲、請求項、書誌、同じ公報の文書、関係する文書。
  *    - AI の道具: 訳す・要約する／知識を抜き出す／つながりを見る／AI に分析させる（DocTools。押した物だけ開く）。
  *  データが無い項目は出さない。取り出しの出どころ・座標・置き場所・参照はエキスパートの中。 */
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentAsset, type DocumentDetail, type DocumentFigure, type DocumentTable } from "../../../api/knowledge";
@@ -16,6 +16,7 @@ import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
 import { useAuth, useToasts } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
+import { Reader } from "./Reader";
 import { DocTools } from "../DocTools";
 import { BiblioBlock, biblioNeedsCheck } from "../BiblioBlock";
 import type { Biblio } from "../../../api/patents";
@@ -147,7 +148,12 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
     info.category === "book" && info.publisher, info.category === "book" && info.bookYear && `${info.bookYear} 年`, info.pubDate && `公開 ${info.pubDate}`, info.revision && `版 ${info.revision}`, info.issueDate && `発行 ${info.issueDate}`].filter(Boolean).join(" · ");
   return (
     <article data-testid="library-document" data-mode={mode} className="space-y-4">
-      {back}
+      {!sheet && (
+        <div className="-mb-2 flex items-center justify-between gap-2">
+          {back}
+          {canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
+        </div>
+      )}
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <CategoryBadge category={info.category} />
@@ -160,7 +166,7 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
         {info.titleJa && info.title && info.titleJa !== info.title && <p className="text-sm text-zinc-500 [overflow-wrap:anywhere]">{info.title}</p>}
         {byline && <p className="text-xs text-zinc-500">{byline}</p>}
         <Handling doc={doc} />
-        <div className="-ml-3 flex flex-wrap items-center">
+        <div className="-ml-3 flex flex-wrap items-center empty:hidden">
           {original && <a className={link} href={original.url} target="_blank" rel="noreferrer">原本の PDF</a>}
           {(doc.url || info.source.url) && <a className={link} href={doc.url || info.source.url} target="_blank" rel="noreferrer">元のページ</a>}
           {inLibrary && <Link className={link} data-testid="doc-open-page" to={`/knowledge?tab=collections&doc=${encodeURIComponent(doc.ref)}`} onClick={onClose}>全画面で開く</Link>}
@@ -169,7 +175,6 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
           {info.category === "book" && canDelete && !frontJob && (info.authors.length === 0 || !info.publisher || !info.bookYear) && (
             <button type="button" className={link} data-testid="book-front" onClick={() => { setFrontError(""); knowledgeApi.bookFront([docRef]).then((r) => setFrontJob(r.job_id)).catch((e) => setFrontError(e instanceof Error ? e.message : String(e))); }}>本の情報を補う</button>
           )}
-          {!sheet && canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
         </div>
       </header>
 
@@ -215,7 +220,7 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
       {current === "read" && (
         <div className="space-y-4" data-testid="doc-read">
           {info.category === "research" && <ResearchSection docRef={doc.ref} onOpen={onOpen} />}
-          <ReadArea doc={doc} isBook={info.category === "book"} expert={expert} focus={focus} sheet={sheet} quiet={info.category === "research"} />
+          <ReadArea doc={doc} isBook={info.category === "book"} expert={expert} focus={focus} quiet={info.category === "research"} />
         </div>
       )}
 
@@ -334,7 +339,7 @@ function BookTitleEditor({ docRef, title }: { docRef: string; title: string }) {
   );
 }
 
-function ReadArea({ doc, isBook, expert, focus, sheet, quiet }: { doc: DocumentDetail; isBook: boolean; expert: boolean; focus?: { quote: string; at?: number }; sheet: boolean; quiet: boolean }) {
+function ReadArea({ doc, isBook, expert, focus, quiet }: { doc: DocumentDetail; isBook: boolean; expert: boolean; focus?: { quote: string; at?: number }; quiet: boolean }) {
   const can = useAuth((s) => s.can);
   const original = doc.assets.find((a) => a.role === "original");
   const chapters = useQuery({ queryKey: ["knowledge-chapters", doc.ref], queryFn: () => knowledgeApi.chapters(doc.ref), enabled: isBook, staleTime: 60_000 });
@@ -371,7 +376,7 @@ function ReadArea({ doc, isBook, expert, focus, sheet, quiet }: { doc: DocumentD
         </div>
       )}
       {mode === "chapters" && <BookChapters docRef={doc.ref} hasOriginal={Boolean(original)} expert={expert} />}
-      {mode === "text" && <BodyText doc={doc} focus={focus} sheet={sheet} />}
+      {mode === "text" && <Reader doc={doc} focus={focus} />}
       {mode === "original" && <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />}
       {mode === "figures" && (
         <>
@@ -420,39 +425,6 @@ function AssetImages({ images }: { images: DocumentAsset[] }) {
           <img src={zoom.url} alt={pageLabel(zoom)} className="max-h-full max-w-full rounded-lg bg-white object-contain" />
         </div>
       )}
-    </section>
-  );
-}
-
-/** 本文。詳細は冒頭（20,000 字）しか持たないので、続きは範囲で取る（60,000 字ずつ）。出典の印から来たときは、その抜き書きの前後を出して印を付ける。 */
-function BodyText({ doc, focus, sheet }: { doc: DocumentDetail; focus?: { quote: string; at?: number }; sheet: boolean }) {
-  const [more, setMore] = useState<string[]>([]);
-  const [next, setNext] = useState<number | null>(doc.text_truncated ? doc.text.length : null);
-  const [busy, setBusy] = useState(false);
-  const total = doc.text_chars ?? doc.text.length;
-  const mark = useRef<HTMLElement | null>(null);
-  const q = focus?.quote.trim() ?? "";
-  const body = doc.text;
-  const hitAt = !q || !body ? -1 : (focus?.at !== undefined && focus.at >= 0 && body.slice(focus.at, focus.at + q.length) === q ? focus.at : body.indexOf(q));
-  useEffect(() => { if (hitAt >= 0) mark.current?.scrollIntoView({ block: "center" }); }, [hitAt, doc.ref]);
-  const load = async () => {
-    if (next == null) return;
-    setBusy(true);
-    try { const r = await knowledgeApi.textRange(doc.ref, next); setMore((m) => [...m, r.text]); setNext(r.next); } finally { setBusy(false); }
-  };
-  const pre = `overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-[13px] leading-relaxed dark:bg-zinc-800/50 ${sheet ? "max-h-[60vh]" : "max-h-[75vh]"}`;
-  return (
-    <section className={card} data-testid="doc-body">
-      <h3 className={heading}>本文<span className="num ml-2 font-normal">{total.toLocaleString()} 文字</span></h3>
-      {hitAt >= 0 ? (
-        <pre data-testid="doc-focus-body" className={pre}>
-          {body.slice(Math.max(0, hitAt - 1500), hitAt)}
-          <mark ref={mark} className="rounded bg-amber-200 px-0.5 text-zinc-900 dark:bg-amber-400/80">{body.slice(hitAt, hitAt + q.length)}</mark>
-          {body.slice(hitAt + q.length, hitAt + q.length + 1500)}
-        </pre>
-      ) : <pre className={pre}>{doc.text + more.join("")}</pre>}
-      {hitAt < 0 && next != null && <button type="button" data-testid="body-more" disabled={busy} onClick={() => void load()}
-        className="mt-2 min-h-11 w-full rounded-lg border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">続きを読む（{(doc.text.length + more.join("").length).toLocaleString()} / {total.toLocaleString()} 文字）</button>}
     </section>
   );
 }

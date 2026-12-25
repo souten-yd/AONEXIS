@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 549 ファイル、6594 テスト（目的の未記入 7 ファイル）
-- E2E: 239 spec、633 テスト
+- backend: 552 ファイル、6636 テスト（目的の未記入 7 ファイル）
+- E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
 
@@ -643,6 +643,16 @@
 - `test_frontend_and_backend_share_the_routing_words` — 画面とサーバーが同じ語の表を読む（ずれると判定が食い違う）。
 - `test_llm_plan_can_choose_deep`
 
+### backend/tests/test_assistant_search_order.py
+
+目的: AI の文脈の検索（context.search_and_build）の並べ方の試験。 目的: AI アシスタント・Nexarch のリーダー・特許の AI 支援が使う検索が、Knowledge の画面の串刺し検索と同じ式（unified_search.score_pool）で 並べ直されること。並べ直しは順番を変えるだけで、関所で外れた資料を戻したり、番号が一致した文書を下げたりしないこと。 根拠: 2026-12-26 利用者「検索の効率化」。同じ 53 問で、AI の道だけ MRR が 0.16 低かった（並べ直しが無かった）。直して R@5 0.73→0.85・MRR 0.60→0.70。 対象: file:backend/app/knowledge/context.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/documents.py
+
+- `test_reranker_decides_the_order`
+- `test_rerank_never_sees_or_returns_what_the_gate_removed`
+- `test_exact_number_stays_first`
+- `test_fulltext_only_does_not_call_the_reranker`
+- `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
+
 ### backend/tests/test_atlas_modern.py
 
 目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - OCR の行の例で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
@@ -902,6 +912,10 @@
 - `test_refresh_job_uses_no_vlm_unless_a_vlm_stage_is_chosen`
 - `test_refresh_api_plan_by_stage_and_refs`
 - `test_progress_never_writes_a_db_row_for_a_job_nobody_created` — 目的: jobs.create を通らない Job（試験や呼び出し側が直接作った物）の set_progress が DB に行を作らない。
+- `test_parallel_first_open_parses_the_layout_once`
+- `test_graph_list_builds_only_the_requested_window`
+- `test_detail_reads_the_document_once_and_keeps_stale_marks`
+- `test_light_asset_read_refuses_missing_and_trashed_documents`
 
 ### backend/tests/test_bootstrap_retired_app.py
 
@@ -2547,6 +2561,7 @@
 - `test_summary_is_remembered_and_rebuilt_when_source_changes`
 - `test_sections_find_pages_and_headings`
 - `test_news_translate_order_cache_noesis_then_llm`
+- `test_is_english_counts_the_same_as_one_char_at_a_time` — 目的: 英語かの判定を速い数え方にしても、1 字ずつ数えた結果と同じ。根拠: 2026-12-26 の計測で translate-info の大半がこの判定だった。
 
 ### backend/tests/test_docextract.py
 
@@ -2881,7 +2896,7 @@
 - `test_broken_library_asks_for_reinstall`
 - `test_update_check_compares_with_pypi`
 - `test_install_all_in_a_category_runs_one_job`
-- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・robots.txt・JS ページ用のブラウザが並ぶ。
+- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
 - `test_searxng_is_managed_by_its_setup_script_and_not_uninstalled_here`
 - `test_browser_is_this_pcs_chrome_and_nothing_is_downloaded` — Web 収集のブラウザは、この PC の Chrome を使う（Playwright 用の Chromium を別に入れない）。
 - `test_install_only_the_checked_features`
@@ -3420,6 +3435,7 @@
 - `test_given_up_graph_is_kept_as_an_image`
 - `test_raising_the_tier_rereads_and_the_image_stays_as_a_version`
 - `test_quality_api_lists_tiers_and_saves_the_default`
+- `test_region_png_keeps_pixels_and_uses_slow_compression_only_near_the_limit` — 目的: VLM へ渡す PNG を速い圧縮にしても画素は同じで、上限を超えそうなときは従来どおり最小化を試す。
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -6147,6 +6163,7 @@
 - `test_deadlines_and_claim_elements_follow_japanese_practice`
 - `test_case_lifecycle_over_api`
 - `test_search_and_claim_chart_use_the_shared_knowledge`
+- `test_prior_art_search_keeps_to_publications_and_never_asks_noesis` — 目的: 先行文献の検索と「案件に近い公報」に、ニュース・規格・自分のメモが混ざらないこと。範囲を広げたときも、ニュースは出ないこと。
 - `test_assist_refuses_without_a_verified_local_model`
 - `test_assist_runs_local_only_and_is_saved_as_unreviewed_inference`
 - `test_patentbuddy_is_gone_from_the_catalog_and_retired_when_installed`
@@ -9028,7 +9045,7 @@
 - `test_crawl_discovery_stays_same_origin_and_rejects_dtd`
 - `test_queue_persists_dedups_limits_depth_and_recovers_after_crash`
 - `test_pause_blocked_until_refuses_resume`
-- `test_crawl_delay_and_builtin_robots`
+- `test_retry_after_seconds`
 - `test_transport_checks_robots_every_redirect_and_stops_on_429`
 - `test_transport_never_connects_in_confidential_scope`
 - `test_crawl_runs_sitemap_rss_robots_depth_and_interval`
@@ -9041,6 +9058,30 @@
 - `test_crawl_runner_is_single_per_crawl`
 - `test_crawl_api_start_list_pages_cancel` — API は認証・権限つき。始める入口は同一 origin の http(s) だけ。Job は作らず（実行は上の試験）に入口の検査だけを見る。
 - `test_crawl_api_really_creates_the_job` — 目的: 「巡回を始める」「再開」で Job が本当に作られること。
+
+### backend/tests/test_web_crawl_collect.py
+
+目的: サイトの巡回: 断っているサイトの扱い・範囲・PDF・くり返し・Knowledge へ入れるまで。 目的: - 機械での取得を断っているサイト・ページ（robots.txt・noindex）は、既定で 1 ページも残さないこと。サイトごとに許したときだけ、 10 秒以上の間隔で集めること。許しても、403・ロボット確認・ログインは回避しないこと。 - 「この場所の下だけ」の範囲・画像などの除外・リンクされた PDF・入口の www/https への転送・同じ中身の重複を正しく扱うこと。 - もう一度集めたとき、変わっていないページは 304 で済ませ、新しい・変わった・無くなったを見分けること。くり返しの時刻で始まること。 - 集めた物がいつもの取り込みの入口から Knowledge に入り、同じ URL は置き換わること。 - 設定を変えられるのは設定の権限を持つ人だけで、監査に残り、AI の道具からは触れないこと。 根拠: 2026-12-26 利用者「Webからのデータ取得機能の強化(bot禁止されているページは規定設定が巡回OFFとし、設定を変更できるようにして)」、 docs/PLAN-knowledge-patent-refresh.md §4。 対象: app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。
+
+- `test_refusing_site_collects_nothing_by_default_and_only_after_the_setting`
+- `test_technical_refusals_stop_even_when_the_site_is_allowed`
+- `test_a_recaptcha_script_on_an_ordinary_page_is_not_a_robot_check` — 問い合わせ欄の reCAPTCHA の部品があるだけのページで、巡回全体を止めない（前の版は「captcha」の字だけで止めていた）。
+- `test_noindex_page_is_not_kept_but_its_links_are_followed`
+- `test_scope_path_is_the_place_and_below`
+- `test_discovery_drops_assets_and_tracking_queries`
+- `test_linked_pdf_is_kept_as_a_file_with_the_link_text_as_title`
+- `test_same_body_under_another_url_and_redirects_are_kept_once`
+- `test_root_that_moved_to_https_or_www_is_followed_but_another_site_is_not`
+- `test_second_run_asks_only_what_changed`
+- `test_next_run_checks_old_pages_and_keeps_room_for_new_ones` — 上限まで集めた巡回の次の回: 入口は枠を余分に使わず、枠が広いときは 1/5 を新しいページに空け、残りは長く確かめていないものから。
+- `test_repeat_runs_when_due_and_not_when_stopped_by_hand`
+- `test_diagnostic_tells_overdue_and_stopped_repeats` — 診断「Web から集める」: 時刻を過ぎても始まらないくり返しと、サイトに止められたままの物を警告にする。1 回だけの巡回は数えるだけ。
+- `test_old_database_gets_the_new_columns` — 前の版の DB（列が少ない）を開いても、記録が残って読めること。
+- `test_collected_pages_go_into_knowledge_once_per_url` — 入口は 1 つ（intake）。同じ URL は置き換わり、変わっていない物は入れ直さない。PDF は PDF の読み取りへ渡す。
+- `test_api_refuses_before_starting_and_only_managers_change_the_setting`
+- `test_site_setting_needs_the_settings_permission_and_is_not_an_ai_tool`
+- `test_single_url_import_also_respects_the_refusal` — URL を 1 つ入れる口（Knowledge・Patent）も、断っているサイトは既定で止め、設定を変える道の分かる 409 を返す。
+- `test_patent_literature_reads_a_pdf_url_with_the_pdf_reader` — 目的: 特許文献の URL が PDF なら、文字だけを抜かずに原本を取り、Knowledge と同じ PDF の読み取り（図・表・ページの画像）へ渡すこと。
 
 ### backend/tests/test_web_data_api.py
 
@@ -9096,6 +9137,22 @@
 - `test_finished_run_notifies_its_starter_once_and_not_on_cancel`
 - `test_push_channel_sends_to_monitoring_viewers`
 - `test_push_channel_needs_no_url`
+
+### backend/tests/test_web_robots.py
+
+目的: 機械で取ってよいかの判定（web_collector/robots）と、サイトごとの設定（site_policy）。 目的: - robots.txt を RFC 9309 のとおりに読むこと（同じ名前のグループの合算・最長一致・同じ長さは Allow・%エンコード・4xx/5xx）。 - robots.txt のほかの断りの印（Content-Signal の ai-input=no・X-Robots-Tag・meta robots）も断りとして扱うこと。 - 断られたサイトは既定で取らず、巡回はサイトごとの設定（allow / deny）でだけ変わること。 - 設定が 2 つあるとき（サイトごと・全体の read_disallowed）の効く順: サイトごとが先。全体の設定は 1 ページずつの読み取りと保存だけに効くこと。 根拠: 2026-12-26 利用者「bot禁止されているページは規定設定が巡回OFFとし、設定を変更できるようにして」。RFC 9309 §2.2、 https://blog.cloudflare.com/content-signals-policy/、Google の robots meta の説明。前の版は同じ名前のグループの 2 つ目を読まず、 後ろに書かれた禁止を見落としていた。 対象: file:backend/app/web_collector/robots.py, file:backend/app/web_collector/site_policy.py 評価: 外へは出ない（出口の egress.guarded_client を模擬の応答に差し替え、届いた要求を数える）。
+
+- `test_rules_follow_rfc9309`
+- `test_delay_rate_and_sitemaps`
+- `test_wildcards_do_not_get_slow` — 相手の書いた規則で遅くならない（正規表現なら指数・多項式に遅くなる形）。
+- `test_missing_robots_allows_but_unreadable_does_not`
+- `test_ai_input_no_and_too_long_delay_are_refusals`
+- `test_site_setting_changes_only_that_site`
+- `test_reading_one_page_follows_the_site_setting_first_then_the_common_one` — 目的: 1 ページの読み取り・保存は、サイトごとの設定 → 全体の設定 → robots.txt の順に決まり、巡回は全体の設定では変わらないこと。
+- `test_permission_never_opens_internal_addresses_or_confidential_chats` — 目的: サイトを許しても、内部のアドレスと秘密の会話の決まりは変わらないこと。
+- `test_bad_host_names_are_rejected`
+- `test_robots_is_read_once_per_site`
+- `test_page_marks`
 
 ### backend/tests/test_web_robots_setting.py
 
@@ -10054,6 +10111,7 @@
 - 本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）
 - 取り込み中の表示: 今の段とページの進み具合が出る（${width}px）
 - 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
+- 本文を読む: 探す・見出し・字の大きさ・続きから（${width}px）
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
 - 本の名前を変更して同じ参照で開ける（${width}px）
@@ -10076,9 +10134,9 @@
 
 ### frontend/e2e/knowledge-counts.spec.ts
 
-目的: Knowledge の入口の件数: Noesis にだけある資料（講座など）の件数は後から出る。読み込み中は「…」、読めないときは「—」。手元の件数と画面は待たない。 目的: 件数の API の応答が Noesis を待たない約束（remote=loading|unavailable）のとき、画面が先に出て、手元の件数は即出ること。 loading の間は数秒おきに取り直し、読み終われば件数に置き換わること。320px と 1280px で横にはみ出さないこと。 評価: GET /knowledge/documents の応答を差し替える。本物の API の速さは backend の test_material_kinds.py（Noesis が遅くても待たない）が見る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-18 利用者「knowledge を開いたあと、各項目の件数が出るが、めちゃ重い」。 */
+目的: Knowledge の入口の件数: Noesis にだけある資料（講座など）の件数は後から出る。手元の件数と画面は待たない。 2026-12-26 の刷新（docs/design-knowledge-ux.md §7）: 0 件の種類は札を並べない。読み込み中は種類ごとの「…」の札ではなく 1 行の知らせ、 読めないときは何も並べない（エキスパートだけ 1 行で知らせる）。 目的: 件数の API の応答が Noesis を待たない約束（remote=loading|unavailable）のとき、画面が先に出て、手元の件数は即出ること。 loading の間は数秒おきに取り直し、読み終われば件数に置き換わること。320px と 1280px で横にはみ出さないこと。 評価: GET /knowledge/documents の応答を差し替える。本物の API の速さは backend の test_material_kinds.py（Noesis が遅くても待たない）が見る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-18 利用者「knowledge を開いたあと、各項目の件数が出るが、めちゃ重い」。 */
 
-- Knowledge の件数: Noesis の件数は後から出る・読めなければ「—」（${width}px）
+- Knowledge の件数: Noesis の件数は後から出る・読めなければ空の札を並べない（${width}px）
 
 ### frontend/e2e/knowledge-delete.spec.ts
 
@@ -10109,6 +10167,12 @@
 目的: 取り込み品質の段（速い・標準・高品質・最高）の選択: PDF の追加（取り込み）・作り直し・設定の既定。 目的（利用者 2026-12-04「取り込み品質を選択できるようにして」）: - PDF のファイルを選んだときだけ、取り込みの画面に品質の段が説明と時間の目安つきで出ること（テキスト・URL では出さない）。 - 作り直しの画面にも出て、選ぶと選んだ段で読み直す計画（件数）を取り直すこと。 - コレクションの設定に既定を保存でき、取り込みの選択に反映されること。 - 1280 と 320 で横に崩れないこと（撮影: test-results/ingest-quality-*.png）。 根拠: 調査 ~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md §7。 */
 
 - Knowledge: 取り込み品質の段を選べる（${width}px）
+
+### frontend/e2e/knowledge-intake.spec.ts
+
+目的: Knowledge › 入れる の口は 1 つ（2026-12-26 の刷新）: 貼った物の種類の見当を付けて、合う入れ方を勧める。決めるのは利用者。 目的: 前は「どれで入れるか」（ファイル・本・規格・特許・コレクションの中の取り込み）を先に選ばせていた。口を 1 つにして、 URL・規格の番号・公報の番号・文章を貼ると、その場で合う入れ方（このページを入れる／このサイトから集める／規格として登録／公報として取得／文章として入れる）を出す。 評価: 貼る物ごとに intake-guess の data-kind と勧めるボタンが変わる。規格・公報は番号が入った専用のシートが開く（判定つきの入口はそのまま）。 文章は置き場所を選んで POST ingest-jobs に text が載る。URL の「このサイトから集める」は下の「Web から集める」へ URL を渡す。 何も貼っていないときは勧めを出さない（空の箱を並べない）。320px・1280px で横にはみ出さない。 根拠: 利用者の指摘（入れる口が多く、どれを使うか迷う）・docs/design-knowledge-ux.md §7。API は差し替える（外へ出ない・実物を作らない）。 対象: feature:knowledge, file:frontend/src/features/knowledge/add/AddHome.tsx, api:POST /api/v1/knowledge/collections/{name}/ingest-jobs */
+
+- 入れる: 口は 1 つ。貼った物に合う入れ方を勧める（${width}px）
 
 ### frontend/e2e/knowledge-library.spec.ts
 
@@ -10565,10 +10629,11 @@
 
 ### frontend/e2e/patents-ux.spec.ts
 
-目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: 右の欄が出ない幅でも、いちばん近い期限が 1 行で見え、押すと「期限」が開くこと。区画のタブは 8 個とも ラベルが切れないこと（390px で「概…ヒア…請…」と読めなかった）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
+目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: どの幅でも、上の「いま」のカードに段階・次にやること・いちばん近い期限が見え、押すと「期限」が開くこと。区画のタブは 6 個とも ラベルが切れず、横へ送らずに全部見えること（390px で「概…ヒア…請…」と読めず、8 個のうち後ろが隠れていた。2026-12-26 に 文献・ウォッチ・分析を「先行文献」へまとめ、右の欄をやめた）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
 
 - Patent 一覧: 期限の線と、期限が近い順のカード（${width}px）
 - 案件: 期限の帯・切れないタブ・期限の時系列・対応表（${width}px）
+- 案件: 先行文献は 1 つの流れ（登録・候補・探す・見張る）（${width}px）
 - 資料 → 知識 → アイデア: 引用元へ行って戻り、根拠を選んで案件にする（${width}px）
 - 動きを減らす設定でも、期限の明滅は残り、線の流れは止まる（320px）
 
@@ -11049,9 +11114,14 @@
 
 ### frontend/e2e/web-crawl.spec.ts
 
-目的: Web 収集 W3（サイトの巡回）: Knowledge › 資料 の「サイトを巡回して集める」。 目的: - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。 - 巡回を始めると POST /web-collector/crawls が呼ばれ、動いている巡回には「止める」、止まった（サイトに止められた）巡回には理由と「再開」が出る。 - エキスパートを入れると上限（ページ数・深さ・間隔）の入力と、使った要求数・容量・時間が出る。 - 320px・1280px で横に崩れない。ライト・ダークで撮る。 根拠: docs/PLAN-web-collector.md W3、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く）。 通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 */
+目的: Web から集める（サイトの巡回）: Knowledge › 入れる ›「Web から集める」。2026-12-26 の刷新で、折りたたみの奥から「入れる」の画面へ出した。 根拠: docs/PLAN-knowledge-patent-refresh.md §4（API の約束）、docs/design-knowledge-ux.md §7、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く・ 破壊的な操作だけ確認）。通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 対象: feature:web-collector, api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか */
 
-- 巡回: 始める・止める・再開、既定とエキスパート（${width}px ${scheme}）
+- 巡回: 始める・止める・続きから、既定とエキスパート（${width}px ${scheme}）
+- 巡回: 断っているサイトは既定で始められず、確認してから設定を変える
+- 巡回: 設定を管理できない人には、変えられないと示す
+- 巡回: 始めるときに断られたら、その場で設定を変える道を出す
+- 巡回: 行の違い・取れなかった理由・くり返し・Knowledge に入れる
+- 入れる: URL を 1 つ入れるときも、断っているサイトは同じ道へ案内する
 
 ### frontend/e2e/web-push.spec.ts
 
@@ -11179,8 +11249,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 788・試験 7227・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
-- 対象が消えた試験（統廃合の候補）: 204 件
+- 試験ファイル 792・試験 7277・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
+- 対象が消えた試験（統廃合の候補）: 208 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11372,12 +11442,14 @@
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
+  - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -11386,6 +11458,8 @@
   - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -11397,7 +11471,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 59 |
-| `auth-access` | 16 | 66 |
+| `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
@@ -11405,7 +11479,7 @@
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 27 | 70 |
+| `knowledge` | 28 | 73 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -11413,7 +11487,7 @@
 | `news` | 2 | 35 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
-| `patents` | 0 | 10 |
+| `patents` | 1 | 9 |
 | `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 21 |
 | `remote` | 2 | 3 |
@@ -11425,7 +11499,7 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 3 | 13 |
+| `web-egress` | 3 | 16 |
 | `workflows` | 35 | 87 |
 
 試験の無い機能: `memory`

@@ -131,6 +131,8 @@ def test_fallback_extraction_keeps_headings_and_paragraphs(monkeypatch):
     assert out["links"][0]["url"] == "https://example.com/next" and out["extractor"] == "beautifulsoup"
     assert "| 従来 | 10 W |" in text
     assert "web_extract_not_installed" in out["warnings"]     # 抽出の部品を resiliparse に替えたので、名前から部品の名を外した
+    marked = '<h1>題<a class="headerlink" href="#t">¶</a></h1><h2><a href="/b">別の章</a></h2><p>段落記号 ¶ の説明</p>'      # 見出しへのリンクの目印だけを落とす
+    assert [line for line in asyncio.run(extract.extract(marked, "https://example.com/a"))["markdown"].splitlines() if line] == ["# 題", "## 別の章", "段落記号 ¶ の説明"]
 
 
 def test_japanese_legacy_encodings_are_decoded():
@@ -201,9 +203,14 @@ def test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page(server,
     policy = _policy(server, site_test=["127.0.0.1"])
     monkeypatch.setattr(egress, "DEFAULT_POLICY", policy)
     monkeypatch.setattr(extract, "worker_python", lambda: None)
-    text, title, final = asyncio.run(st.fetch_document(f"http://site.test:{server}/a"))
+    from app.web_collector import robots
+
+    robots.forget()
+    text, title, url = asyncio.run(st.fetch_document(f"http://site.test:{server}/a"))
     assert "窒化ガリウム" in text and "メニュー" not in text and "著作権" not in text
-    assert title == "ゲート駆動の損失" and final.endswith("/a")
+    assert title == "ゲート駆動の損失" and url.endswith("/a")
+    with pytest.raises(st.ScrapeError, match="HTTP 404"):                 # 無いページは、番号で分かるように言う
+        asyncio.run(st.fetch_document(f"http://site.test:{server}/none"))
     html, status, _ = asyncio.run(st.fetch(f"http://site.test:{server}/a"))
     assert status == 200 and "<nav>" in html                           # ページ解析には HTML 全体を返す
 

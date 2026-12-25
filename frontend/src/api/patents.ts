@@ -37,6 +37,8 @@ export interface PatentMeta {
 export interface SearchHit {
   doc_ref: string; chunk_ref: string; collection: string; title: string; source: string; url: string;
   score: number; snippet: string; sensitivity: string; relation?: string;
+  /** 公報か論文か（scope "all" のときは規格・本・一般の資料の種類も入る）。古いサーバーは返さない */
+  kind?: string; number?: string; date?: string; assignees?: string[]; title_ja?: string;
 }
 /** ハブの関係・概要で広げた語（設定でオンのときだけ返る）。理由つき・利用者が外せる。 */
 export interface ExpandedTerm { term: string; weight: number; reason: string }
@@ -79,6 +81,7 @@ export interface Biblio {
 }
 export interface SimilarHit {
   ref: string; title: string; score: number; snippet: string; applicants: string[]; ipc: string[]; date: string; registered: boolean;
+  kind?: string; number?: string; title_ja?: string;
 }
 
 export interface PatentSource { id: string; label: string; kind: string; hint: string; signup: string; ready: boolean; keys: string[] }
@@ -106,8 +109,9 @@ export const patentsApi = {
   addRef: (id: number, body: { ref?: string; doc_ref?: string; category: string; relevance?: string }) =>
     api<CaseDetail>(`/patents/cases/${id}/refs`, { method: "POST", json: body }),
   removeRef: (id: number, refId: number) => api<CaseDetail>(`/patents/cases/${id}/refs/${refId}`, { method: "DELETE" }),
-  search: (query: string, excludeTerms: string[] = []) =>
-    api<{ results: SearchHit[]; expanded?: ExpandedTerm[] }>("/patents/search", { method: "POST", json: { query, limit: 20, exclude_terms: excludeTerms } }),
+  /** scope: patent＝公報と論文（既定）/ all＝規格・本・一般の資料も */
+  search: (query: string, excludeTerms: string[] = [], scope: "patent" | "all" = "patent") =>
+    api<{ results: SearchHit[]; expanded?: ExpandedTerm[] }>("/patents/search", { method: "POST", json: { query, limit: 20, exclude_terms: excludeTerms, scope } }),
   claimChart: (id: number, claimNo: number) =>
     api<ClaimChart>(`/patents/cases/${id}/claim-chart`, { method: "POST", json: { claim_no: claimNo } }),
   charts: (id: number) => api<{ charts: JudgedChart[] }>(`/patents/cases/${id}/charts`),

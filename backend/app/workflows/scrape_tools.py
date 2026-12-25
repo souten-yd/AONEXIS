@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -17,6 +17,21 @@ UA = "Mozilla/5.0 (compatible; ControlDeck/1.0)"
 
 class ScrapeError(Exception):
     pass
+
+
+class SiteRefused(ScrapeError):
+    """サイトが機械での読み取りを断っている（robots.txt・サイトごとの設定）。host は断ったサイト（移動の先のことがある）。"""
+
+    def __init__(self, url: str, reason: str):
+        super().__init__(reason)
+        self.host = urlsplit(url).hostname or ""
+
+    @property
+    def detail(self) -> dict:
+        """画面へ返す形（409）。画面は、そのサイトの設定を変える道を出す。"""
+        from app.web_collector.robots import HOW_TO_ALLOW
+
+        return {"code": "robots_denied", "host": self.host, "message": str(self).removesuffix(HOW_TO_ALLOW)}
 
 
 async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
@@ -35,7 +50,7 @@ async def fetch_document(url: str, timeout: float = 60.0, *, stop_at_pdf: bool =
     if page["status"] == "pdf":
         return None
     if page["status"] != "success":
-        raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
+        raise ScrapeError(f"本文を取り出せませんでした（{f'HTTP {code}' if (code := page['http_status']) >= 400 else page['status']}）")
     from app.web_collector import fetch as web_fetch
 
     text = page["markdown"]
@@ -54,7 +69,7 @@ async def _collect(url: str, timeout: float, stop_at_pdf: bool = False) -> dict:
         raise ScrapeError("URL は http:// または https:// で始めてください")
     page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True, stop_at_pdf=stop_at_pdf)
     if page["status"] == "robots_denied":
-        raise ScrapeError(page["error"])
+        raise SiteRefused(page["final_url"], page["error"])
     if page["status"] in ("security_rejected", "timeout", "too_large", "captcha") or (
             page["status"] == "http_error" and not page["http_status"]):
         raise ScrapeError(f"取得に失敗しました（{page['status']}）: {page['error']}")

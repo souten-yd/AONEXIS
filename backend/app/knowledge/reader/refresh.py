@@ -23,16 +23,22 @@ STAGE_LABELS = {"text": "文字の読み取り", "layout": "配置", "chunks": "
 VLM_SECONDS_PER_TABLE = 6.0     # 表 1 件の VLM の読みの目安（秒）。同時 N 本（tiers.vlm_concurrency）で割る。実測で更新する値
 
 
-def _rows(shard: str) -> list[dict]:
+def _rows(shard: str) -> tuple[list[dict], list[int]]:
+    """(段の記録がある PDF の行, それ以外の文書の番号)。読み直しの対象は PDF だけなので、PDF でない文書（ニュースの 20 万件など）の
+    meta は Python へ持ってこない（2026-12-26。全部読んで解釈していて、画面を開くたびに数秒サーバーを占めた）。"""
     if not store.shard_path(shard).exists():
-        return []
+        return [], []
     conn = store.connect(shard)
     try:
-        rows = conn.execute("SELECT d.id, d.ai_use, d.sensitivity, d.meta, c.name AS collection FROM documents d "
-                            "JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'trash' ORDER BY d.id").fetchall()
+        live = "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'trash'"
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT d.id, d.ai_use, d.sensitivity, d.meta, c.name AS collection {live} "
+            "AND CASE WHEN json_valid(d.meta) THEN json_type(d.meta, '$.pdf.layout') END IS NOT NULL ORDER BY d.id")]
+        have = {r["id"] for r in rows}
+        rest = [r[0] for r in conn.execute(f"SELECT d.id {live} ORDER BY d.id") if r[0] not in have]
     finally:
         conn.close()
-    return [dict(r) for r in rows]
+    return rows, rest
 
 
 def stale_for(meta: dict, stages: tuple[str, ...], permitted: bool, quality: str | None = None) -> list[str]:
@@ -69,11 +75,16 @@ def classify(row: dict, shard: str, *, stages: tuple[str, ...] = DEFAULT_STAGES,
     return "todo"
 
 
+def _all_rows() -> dict[str, tuple[list[dict], list[int]]]:
+    return {shard: _rows(shard) for shard in store.SHARDS}
+
+
 def targets(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True,
-            quality: str | None = None) -> dict[str, list[str]]:
+            quality: str | None = None, loaded: dict | None = None) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {"todo": [], "done": [], "blocked": [], "not_pdf": []}
-    for shard in store.SHARDS:
-        for row in _rows(shard):
+    for shard, (rows, rest) in (loaded or _all_rows()).items():
+        out["not_pdf"] += [f"{shard}:{i}" for i in rest]
+        for row in rows:
             out[classify(row, shard, stages=stages, force=force, include_local=include_local, quality=quality)].append(f"{shard}:{row['id']}")
     return out
 
@@ -81,18 +92,19 @@ def targets(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, inclu
 def plan(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True, quality: str | None = None,
          refs: list[str] | None = None) -> dict:
     """書かずに件数だけ。by_stage は段ごとの「古い文書の数」（PDF の文書だけ・refs があればその文書だけ）と、表・グラフの VLM の目安。"""
-    out = {k: len(v) for k, v in targets(stages, force, include_local, quality).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
-    out["by_stage"] = stage_counts(include_local, refs)
+    loaded = _all_rows()                 # 件数と段ごとの数を、1 回の読みから作る
+    out = {k: len(v) for k, v in targets(stages, force, include_local, quality, loaded).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
+    out["by_stage"] = stage_counts(include_local, refs, loaded)
     return out
 
 
-def stage_counts(include_local: bool = True, refs: list[str] | None = None) -> dict:
+def stage_counts(include_local: bool = True, refs: list[str] | None = None, loaded: dict | None = None) -> dict:
     """段ごとの {label, version, stale（古い文書の数）, docs（その段が古い文書の参照・refs 指定のときだけ）, vlm, vlm_tables（VLM で読み直す表の件数の見込み）, eta_seconds（目安）}。"""
     want = set(refs or [])
     counts = {st: {"label": STAGE_LABELS[st], "version": core.STAGE_VERSIONS[st], "stale": 0, "vlm": st in VLM_STAGES, "tables": 0, "pages": 0} for st in ALL_STAGES}
     docs: dict[str, list[str]] = {st: [] for st in ALL_STAGES}
-    for shard in store.SHARDS:
-        for row in _rows(shard):
+    for shard, (rows, _) in (loaded or _all_rows()).items():
+        for row in rows:
             ref = f"{shard}:{row['id']}"
             if want and ref not in want:
                 continue
