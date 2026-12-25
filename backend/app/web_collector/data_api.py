@@ -387,9 +387,14 @@ async def google_patent_document(url: str, part: dict, get, *, check_robots: boo
     if check_robots:
         from app.web_collector import robots
 
-        ok, reason = await robots.check(url, policy=policy)
+        try:
+            ok, reason = await robots.check(url, policy=policy)
+        except egress.EgressRejected as exc:
+            raise DataApiError(str(exc), status="security_rejected", stop=True) from exc
+        except httpx.HTTPError as exc:
+            raise DataApiError(str(exc), stop=True) from exc
         if not ok:
-            raise DataApiError(f"robots.txt が許していません: {reason}", status="blocked", stop=True)
+            raise DataApiError(reason, status="robots_denied", stop=True)
     import time
 
     with _patent_gate["lock"]:      # 順番（枠）だけを取る。待つのはロックの外（別のイベントループからも呼ばれる）

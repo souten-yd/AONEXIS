@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -189,7 +190,24 @@ async def restore_collection(
     return out
 
 
-async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None) -> tuple[dict, str]:
+async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job) -> tuple[dict, str]:
+    """PDF の URL を、文字だけでなく原本を取り、端末から送った PDF と同じ取り込み（pdf-jobs の runner）へ渡す。"""
+    from app.knowledge import ingest_resume, store as kstore, upload
+    from app.web_collector import save
+
+    try:
+        got = await upload.save_url(body.url, user.id)
+    except save.SaveError as exc:
+        raise rag.RagError(str(exc)) from exc
+    params = ingest_resume.pdf_params(collection=name, path=Path(got["name"]), upload_id=got["upload_id"], user_id=user.id, title=body.source,
+                                      describe_figures=True, quality=None, exclusive=False, url=body.url)      # 出典は利用者の渡した URL（移動先は期限つきの鍵を含むことがある）
+    try:
+        return await ingest_resume.pdf_runner(params)(job), body.source or body.url
+    except kstore.KnowledgeError as exc:
+        raise rag.RagError(str(exc)) from exc
+
+
+async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None, job=None) -> tuple[dict, str]:
     """URL・端末から送ったファイル・サーバーのファイル・貼り付けた文を読んで取り込む（その場の口とジョブの口が同じ 1 つを使う）。
 
     本文と出典の決め方・ファイルを読む場所（裏のスレッド）・送ったファイルの後始末を、ここだけに持つ。返すのは取り込みの結果と出典。
@@ -197,10 +215,18 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     text, source = body.text, body.source
     if body.url:
         progress("URLを取得中", 0)
+        from app.knowledge import store as kstore
         from app.workflows import scrape_tools as st
 
+        # PDF は原本ごと取り込む。時間がかかるので Job のときだけ。全部の入れ替え・外部の埋め込みのキー・分類の辞書は、
+        # PDF の取り込みに無い形なので、文字だけの道のまま
+        ref = await asyncio.to_thread(kstore.find_collection, name)
+        original = job is not None and not (body.reset or body.api_key or ref is not None and ref.kind == "classification")
         # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-        text, _title, final = await st.fetch_document(body.url)
+        page = await st.fetch_document(body.url, stop_at_pdf=original)
+        if page is None:
+            return await _ingest_url_pdf(name, body, user, job)
+        text, _title, final = page
         source = source or final
     elif body.upload_id:
         progress("ファイルを読み込み中", 0)
@@ -266,6 +292,7 @@ async def ingest_job(
 ):
     """取り込みをサーバー側ジョブで実行する（URL取得・埋め込み中にブラウザを閉じても継続）。"""
     from app.jobs import service as jobs
+    from app.knowledge import ingest_resume
 
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
@@ -275,11 +302,11 @@ async def ingest_job(
         _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
 
     async def run(job: jobs.Job) -> dict:
-        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3))
+        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3), job)
         job.set_progress("完了", 3, 3)
         return out
 
-    job = jobs.create("rag.ingest", f"RAG取り込み: {name}", run, owner_user_id=user.id,
+    job = jobs.create(ingest_resume.KIND_URL if body.url else "rag.ingest", f"RAG取り込み: {name}", run, owner_user_id=user.id,
                       idempotency_key=request.headers.get("idempotency-key"))
     audit.record(db, "knowledge.add_doc", user=user, resource_type="knowledge",
                  resource_id=name, request=request,

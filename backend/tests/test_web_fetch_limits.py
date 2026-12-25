@@ -161,6 +161,9 @@ class _Slow(http.server.BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            if name not in PAGES:                               # /robots.txt。どのページも読む前に見る決まりになった（2026-12-26）
+                self.send_error(404)
+                return
             body = PAGES[name]
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf" if body.startswith(b"%PDF") else "text/html; charset=utf-8")

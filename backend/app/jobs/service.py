@@ -25,6 +25,7 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable
 
@@ -381,9 +382,17 @@ class _ResumableKind:
     # 保存した引数だけを受け取り、完成済みのファイル・別の Job・symlink を触らない。
     # 再開で途中ファイルを残す契約を持つ種類（hf 取得など）だけが登録する。
     cleanup: Callable[[dict[str, Any]], None] | None = None
+    keep_partial: bool = False      # 自動の再開を諦めても、途中のファイルを残す（もう一度始めると続きに使う種類）
 
 
 _resumable_kinds: dict[str, _ResumableKind] = {}
+_max_active: dict[str, int] = {}
+
+
+def limit_active(kind: str, count: int) -> None:
+    """外の相手の速さしだいで長く続く種類の、同時に動く数を決める。超えた分は共通の枠を持たずに待つ（queued のまま）。
+    決めた種類を全部合わせても MAX_CONCURRENT - 1 までなので、会話などの枠が必ず 1 つ残る。"""
+    _max_active[kind] = count
 
 
 def register_resumable(
@@ -392,14 +401,15 @@ def register_resumable(
     *,
     title: Callable[[dict[str, Any]], str],
     cleanup: Callable[[dict[str, Any]], None] | None = None,
+    keep_partial: bool = False,
 ) -> None:
     """再起動後に続きから作り直せる Job の種類を登録する（モジュールの読み込み時に呼ぶ）。
 
     factory は保存した引数から runner を作る。title は引数から画面に出す題を作る。
     cleanup は明示的な取り消しのときに、その Job の引数から所有する途中ファイルを消す
-    （停止・再起動では呼ばない）。
+    （停止・再起動では呼ばない）。自動の再開を諦めたとき（回数・期限）にも呼ぶ。keep_partial なら、そのときは残す。
     """
-    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup)
+    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup, keep_partial=keep_partial)
 
 
 def _resume_dir() -> Path:
@@ -486,6 +496,17 @@ def _read_resume_doc(path: Path, *, raise_on_oserror: bool = False) -> dict[str,
     return doc
 
 
+def _clean_partial(job_id: str, doc: dict[str, Any], *, gave_up: bool = False) -> None:
+    """Job が所有する途中のファイルを、種類別の cleanup で消す。失敗しても、取り消しも起動も止めない。"""
+    spec = _resumable_kinds.get(str(doc.get("kind") or ""))
+    if spec is None or spec.cleanup is None or gave_up and spec.keep_partial:
+        return
+    try:
+        spec.cleanup(doc.get("params") or {})
+    except Exception:  # noqa: BLE001
+        logger.exception("途中のファイルの掃除に失敗 (%s)", job_id)
+
+
 def _finalize_interrupted_cancel(job_id: str) -> bool:
     """停止済み Job の取り消しを「再開」と排他的に仕上げる（同期・呼び出し側は to_thread）。
 
@@ -504,12 +525,7 @@ def _finalize_interrupted_cancel(job_id: str) -> bool:
     try:
         doc = _read_resume_doc(_resume_dir() / f"{job_id}.json")
         if doc is not None:
-            spec = _resumable_kinds.get(str(doc.get("kind") or ""))
-            if spec is not None and spec.cleanup is not None:
-                try:
-                    spec.cleanup(doc.get("params") or {})
-                except Exception:  # noqa: BLE001 - 掃除の失敗で取り消しを止めない
-                    logger.exception("取り消しの途中ファイルの掃除に失敗 (%s)", job_id)
+            _clean_partial(job_id, doc)
         _remove_resume_file(job_id)
         return True
     finally:
@@ -580,6 +596,7 @@ def _collect_resume_candidates() -> list[dict[str, Any]]:
                 logger.info("再開の登録が無い Job の記録を消しました: kind=%s", doc["kind"])
                 continue
             if doc["attempts"] >= RESUME_MAX_ATTEMPTS:
+                _clean_partial(job_id, doc, gave_up=True)
                 _unlink_quietly(path)
                 exhausted.append((
                     job_id,
@@ -587,6 +604,7 @@ def _collect_resume_candidates() -> list[dict[str, Any]]:
                 ))
                 continue
             if now - float(doc["created_at"]) > RESUME_MAX_AGE_SECONDS:
+                _clean_partial(job_id, doc, gave_up=True)
                 _unlink_quietly(path)
                 logger.info("再開の期限（7日）を過ぎた Job の記録を消しました: %s", job_id)
                 continue
@@ -944,11 +962,18 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
 
 def _dispatch() -> None:
     global _running_count
+    waiting = []            # 種類ごとの上限で待つ物。順番を変えずに戻す
     while _running_count < MAX_CONCURRENT and _pending:
-        _, _, job_id, runner = heapq.heappop(_pending)
+        entry = heapq.heappop(_pending)
+        _, _, job_id, runner = entry
         job = _jobs.get(job_id)
         if job is None or job.status != "queued":
             continue
+        if job.kind in _max_active:
+            slow = [j.kind for j in _jobs.values() if j.kind in _max_active and j.status == "running"]
+            if slow.count(job.kind) >= _max_active[job.kind] or len(slow) >= MAX_CONCURRENT - 1:
+                waiting.append(entry)
+                continue
         job.status = "running"
         _running_count += 1
         _notify_job(job)
@@ -956,6 +981,8 @@ def _dispatch() -> None:
         job.task = asyncio.create_task(_run_job(job, runner))
         if job.kind == "chat.completion":
             job.task.add_done_callback(lambda _task, j=job: _release_chat_update_guard(j))
+    for entry in waiting:
+        heapq.heappush(_pending, entry)
 
 
 async def _heartbeat(job: Job) -> None:
@@ -1165,6 +1192,11 @@ def _loads(text: str | None, default):
         return {"truncated": True} if default is None else default
 
 
+def _epoch(value: datetime | None) -> float | None:
+    """DB の時刻（UTC。SQLite は時差の印を落とす）→ 秒。印が無いまま読むと、日本では 9 時間ずれる。"""
+    return value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp() if value else None
+
+
 def _row_to_dict(row, control=None) -> dict:
     return {
         "id": row.id, "kind": row.kind, "title": row.title, "status": row.status,
@@ -1172,12 +1204,12 @@ def _row_to_dict(row, control=None) -> dict:
         "progress": _loads(row.progress_json, {}),
         "events": _loads(row.events_json, []),
         "result": _loads(row.result_json, None),
-        "error": row.error, "created_at": row.created_at.timestamp() if row.created_at else None,
-        "finished_at": row.finished_at.timestamp() if row.finished_at else None,
+        "error": row.error, "created_at": _epoch(row.created_at),
+        "finished_at": _epoch(row.finished_at),
         "owner_user_id": row.owner_user_id,
         "priority": control.priority if control else 0,
         "revision": control.revision if control else 0,
-        "heartbeat_at": control.heartbeat_at.timestamp() if control and control.heartbeat_at else None,
+        "heartbeat_at": _epoch(control.heartbeat_at if control else None),
         "persisted": True,
     }
 

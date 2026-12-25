@@ -72,18 +72,13 @@ def retry_after_seconds(value: str, now: float | None = None) -> float:
 def crawl_delay(text: str, agent: str = AGENT) -> float:
     """robots.txt の Crawl-delay（自分の名前のグループ → `*`）。Protego が無いときの最小の読み取り。"""
     me, found, group, agents, reading = agent.casefold(), {}, [], [], False
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if ":" not in line:
-            continue
-        key, value = (x.strip() for x in line.split(":", 1))
-        key = key.casefold()
+    for key, value in robots.fields(text):
         if key == "user-agent":
             if not reading:
                 agents = []
-            agents.append(value.casefold())
+            agents.append(robots.product(value))
             reading = True
-        else:
+        elif key not in robots.SITE_WIDE:
             reading = False
             if key == "crawl-delay":
                 try:
@@ -91,17 +86,14 @@ def crawl_delay(text: str, agent: str = AGENT) -> float:
                 except ValueError:
                     continue
                 for name in agents:
-                    if name == "*" or name in me:
+                    if name and (name == "*" or name in me):
                         found[name] = delay
     specific = [v for k, v in found.items() if k != "*"]
     return max(0.0, (specific[0] if specific else found.get("*", 0.0)))
 
 
 async def builtin_parser(text: str, url: str) -> tuple[bool, float]:
-    from urllib.parse import urlsplit
-
-    p = urlsplit(url)
-    return robots.allowed(text, (p.path or "/") + (f"?{p.query}" if p.query else "")), crawl_delay(text)
+    return robots.allowed(text, robots.path_of(url)), crawl_delay(text)
 
 
 async def protego_parser(text: str, url: str) -> tuple[bool, float]:

@@ -8,6 +8,7 @@ import { BottomSheet, DropdownMenu, Skeleton } from "../components/ui";
 import { IconDots, IconFile, IconTrash, IconUpload } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
+import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
 
 const TextEditor = lazy(() => import("../features/files/TextEditor"));
 
@@ -73,6 +74,7 @@ export default function FilesPage() {
   const [previewing, setPreviewing] = useState<Entry | null>(null);
   const [archiveDialog, setArchiveDialog] = useState<{ kind: "create" | "extract"; entry: Entry } | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [urlSaveOpen, setUrlSaveOpen] = useState(false);
   const [uploading, setUploading] = useState<{ name: string; received: number; total: number } | null>(null);
   const [dialog, setDialog] = useState<
     | { kind: "mkdir" }
@@ -290,6 +292,7 @@ export default function FilesPage() {
             ...(can("files.edit")
               ? [
                   { label: "New Folder", onSelect: () => setDialog({ kind: "mkdir" }) },
+                  { label: "URL から保存", onSelect: () => setUrlSaveOpen(true) },
                   { label: "プロジェクトを展開して配置", onSelect: () => projectInputRef.current?.click() },
                 ]
               : []),
@@ -311,6 +314,8 @@ export default function FilesPage() {
           </div>
         </div>
       )}
+
+      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
 
       {/* 一覧 */}
       <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
@@ -413,6 +418,7 @@ export default function FilesPage() {
       )}
 
       {/* ダイアログ群 */}
+      {urlSaveOpen && <UrlSaveDialog directory={path} onClose={() => setUrlSaveOpen(false)} />}
       {dialog && (
         <PathDialog
           dialog={dialog}

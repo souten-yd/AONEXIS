@@ -33,6 +33,7 @@ import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
+import { WebReadingSettings } from "../features/settings/WebReadingSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { CompanionSettings } from "../features/settings/CompanionSettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
@@ -411,6 +412,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "research": return <>
       <AssistantPolicySettings part="research" />
       {can("settings.manage") && <ResearchLimitsCard />}
+      <WebReadingSettings />
       <RelatedLinks items={[
         ...(can("settings.manage") ? [{ label: "調査で使うサイトの鍵（Reddit・フォーラム）", where: "API キー", to: "/settings/keys" }] : []),
         { label: "Deep Research 用のコンテキストの長さ（モデルごと）", where: "Models", to: "/models" },

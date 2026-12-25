@@ -44,10 +44,10 @@ def _source_path(params: dict[str, Any], kinds: tuple[str, ...], key_path: str, 
 
 
 def pdf_params(*, collection: str, path: Path, upload_id: str, user_id: int, title: str, describe_figures: bool,
-               quality: str | None, exclusive: bool) -> dict[str, Any]:
+               quality: str | None, exclusive: bool, url: str = "") -> dict[str, Any]:
     return {"collection": collection, "path": "" if upload_id else str(path), "upload_id": upload_id, "user_id": int(user_id),
             "name": path.name, "title": title, "describe_figures": bool(describe_figures), "quality": quality,
-            "exclusive": bool(exclusive)}
+            "exclusive": bool(exclusive), **({"url": url} if url else {})}
 
 
 def pdf_runner(params: dict[str, Any]) -> Runner:
@@ -63,6 +63,7 @@ def pdf_runner(params: dict[str, Any]) -> Runner:
     describe_figures = bool(params.get("describe_figures", True))
     quality = params.get("quality") if isinstance(params.get("quality"), str) else None
     exclusive_flag = bool(params.get("exclusive"))
+    origin = {"url": str(params["url"])} if params.get("url") else {}       # URL から取った物だけ（出典に残す）
 
     async def run(job: jobs.Job) -> dict:
         from app.knowledge.reader import exclusive, register
@@ -70,7 +71,7 @@ def pdf_runner(params: dict[str, Any]) -> Runner:
         try:
             # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
             async with exclusive.hold(exclusive_flag):
-                return await register.ingest_file(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality)
+                return await register.ingest_file(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality, **origin)
         finally:
             if upload_id and not _keep_upload(job):
                 await asyncio.to_thread(upload.discard, upload_id)   # 原本は取り込みが blob へ残す。一時の写しは終わったときだけ消す
@@ -131,5 +132,7 @@ def referenced_upload_ids() -> set[str]:
     return ids
 
 
+KIND_URL = "rag.ingest_url"       # 公開の URL からの取り込み（workflows/knowledge_router）。遅い相手に Job の枠を占められないように数を絞る
+jobs.limit_active(KIND_URL, 2)
 jobs.register_resumable(KIND_PDF, pdf_runner, title=pdf_title, cleanup=_discard_cleanup("upload_id"))
 jobs.register_resumable(KIND_STANDARD, standard_runner, title=standard_title, cleanup=_discard_cleanup("pdf_upload_id"))

@@ -20,7 +20,7 @@ croniter
 beautifulsoup4
 markdown
 numpy
-playwright
+playwright>=1.62     # Web 収集のブラウザが、開く前の robots.txt の確認に使う（使い捨てのプロファイルでも context.browser が取れる版。1.62.0 で確かめた）
 pyotp
 qrcode
 pypdf>=5.0

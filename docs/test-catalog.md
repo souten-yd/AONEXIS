@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 546 ファイル、6521 テスト（目的の未記入 7 ファイル）
-- E2E: 237 spec、627 テスト
+- backend: 548 ファイル、6580 テスト（目的の未記入 7 ファイル）
+- E2E: 238 spec、631 テスト
 
 ## backend（backend/tests）
 
@@ -3498,6 +3498,7 @@
 - `test_shutdown_does_not_cancel_resumable_job` — 目的: サーバーの停止で task が cancel されても、再開できる Job を「キャンセル」に
 - `test_startup_resumes_interrupted_job_with_factory_and_owner` — 目的: 起動後に、中断された Job を保存した引数から作り直すこと。
 - `test_startup_stops_after_three_resume_attempts` — 目的: 自動の再開を 3 回試したら、それ以上作り直さず理由を Job に残すこと。
+- `test_giving_up_a_resume_cleans_the_partial_files` — 目的: 自動の再開を諦めた（3 回・期限）Job の書きかけが残らないこと。もう一度始めると続きに使う種類（HF の取得）の物は消さないこと。
 - `test_planned_update_restart_does_not_count_as_a_resume_attempt` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の回数（3 回）に数えないこと。
 - `test_resumed_record_keeps_the_first_created_at` — 目的: 自動で作り直した Job の記録は、最初に作った時刻を引き継ぐこと。
 - `test_startup_does_not_resume_record_older_than_seven_days` — 目的: 作られてから 7 日を過ぎた Job は再開せず、記録を消すこと。
@@ -5202,6 +5203,7 @@
 - `test_fetch_follows_redirects_only_when_asked`
 - `test_crawl_respects_robots_and_gap`
 - `test_robots_missing_allows_but_server_error_denies`
+- `test_robots_are_judged_like_the_web_collector_and_the_setting_does_not_matter` — 目的: ニュースの巡回の判定が Web 収集と同じ 1 つの関数であること（以前は標準の robotparser で、`*` を含む規則を見落とした）。
 - `test_check_success_shape_and_failures`
 - `test_check_page_and_other_kinds`
 - `test_pages_config_validation_and_build_sources`
@@ -8839,6 +8841,40 @@
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
 
+### backend/tests/test_url_save.py
+
+目的: 公開の URL のファイルを 1 つ保存する共通の関数と、それを使う所（ファイル画面・チャットの save_file・http.download・Knowledge の URL）。 目的: - 途中切れ・上限超過・取り消し・失敗のどれでも、書きかけも空のファイルも残さない。同じ名前があれば上書きしない。 - 名前は Content-Disposition（日本語の書き方も）→ URL → 種類の順に決め、フォルダの外へは出ない。 - 実行できる物と、ログイン画面などの HTML を、名前や種類の申告が何であっても保存しない。 - 相手が遅くても、いくつ並べても、会話などほかの Job とサーバーの応答を止めない（2026-12-26 の評価で見つけた）。URL の鍵を記録に残さない。 - ファイル画面の保存は、書き込みの権限と場所の検査を通り、取り消せて、他人の物は見えない。チャットの保存は会話の添付と同じ形で残る。 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」 対象: feature:web-egress, feature:files, feature:knowledge, api:POST /api/v1/files/url-saves, api:GET /api/v1/files/url-saves, api:POST /api/v1/files/url-saves/{job_id}/cancel, api:GET /api/v1/chat/conversations/{conv_id}/attachments/{attachment_id}, file:backend/app/web_collector/save.py, file:backend/app/files/url_save.py, file:backend/app/workflows/chat_tools.py 評価: 相手はこの PC の試験サーバーだけ（外へは出ない）。保存先のフォルダに残った物を、隠しファイルまで数える。
+
+- `test_a_pdf_is_saved_and_a_second_one_gets_a_number` — 目的: 中身がそのまま保存され、同じ名前は上書きせず番号が付くこと。並べて保存しても、互いを壊さないこと。
+- `test_a_failed_download_leaves_nothing` — 目的: どの失敗でも、書きかけも空のファイルも残らないこと。401・403・429 は回避せず、1 回で止まること。
+- `test_cancelling_leaves_nothing` — 目的: 受け取っている途中で取り消しても、書きかけが残らないこと。
+- `test_a_peer_that_drips_is_cut_off` — 目的: 0.1 秒ごとに 1 バイトだけ送り続ける相手（途切れないので、応答の待ち時間の上限には当たらない）を止め、何も残さないこと。
+- `test_cancelling_during_a_disk_operation_leaves_nothing` — 目的: 開く・名前を決めて置く途中（別スレッド）で取り消しとすれ違っても、終わるのを待って戻し、物を残さないこと。
+- `test_many_files_of_the_same_name_do_not_stop_the_server` — 目的: 同じ名前が 900 個あるフォルダでも、名前を探す間に event loop が止まらず、置き場所の確認は使う名前の 1 回だけであること。
+- `test_the_server_keeps_answering_while_a_file_is_written` — 目的: 遅いディスクへ書いている間も、event loop が止まらないこと。評価: 書き込み 1 回に 0.2 秒かかるようにし、その間も 10ms の刻みが進む。
+- `test_names_come_from_the_header_then_the_url_then_the_type` — 目的: 保存する名前の決め方（Content-Disposition → URL → 種類）と、中身に合う拡張子を付けること。フォルダの部分は落とすこと。
+- `test_a_file_unpacked_on_the_way_is_named_for_what_it_is` — 目的: `.gz` のファイルを、サーバーが通信の圧縮（Content-Encoding: gzip）として送ると、受け取る途中で展開される。
+- `test_long_and_shift_jis_names_are_usable` — 目的: 長い日本語の名前（1 つ 255 バイトの上限を超える）でも保存でき、Shift_JIS で書かれた古い名前も読めること。
+- `test_programs_and_login_pages_are_not_saved` — 目的: 名前か中身のどちらかが実行できる物・HTML・分からない物なら、保存せずに理由を言うこと。
+- `test_refused_sites_internal_addresses_and_confidential_chats` — 目的: robots.txt の関所（送られた先も）・内部のアドレス・秘密の会話の決まりが、保存でも同じであること。
+- `test_keys_in_urls_do_not_reach_the_log` — 目的: 本体の記録の設定（INFO）で、取りに行った URL の query（鍵・署名）と user:pass@ が、転送先の分も失敗の分も記録に出ないこと。
+- `test_the_download_node_keeps_the_old_file_when_it_fails` — 目的: 保存先のパスと上書き・種類を問わないことは今までどおりで、失敗したときに前のファイルを壊さず、書きかけも残さないこと。
+- `test_saving_from_the_files_screen` — 目的: 開いているフォルダへ保存でき、進みと結果が一覧に出て、URL の鍵（query）が一覧にも監査にも残らないこと。
+- `test_a_running_save_can_be_cancelled_and_leaves_nothing` — 目的: 受け取り中に進みが見え、取り消すと一覧から消え、フォルダに何も残らないこと。終わった物は取り消せないこと。
+- `test_slow_saves_do_not_keep_a_conversation_waiting` — 目的: 遅い相手からの保存をいくつ頼んでも、動くのは 2 件までで、残りは共通の Job の枠を持たずに待ち、会話の Job がすぐ始まること。
+- `test_slow_knowledge_urls_do_not_keep_a_conversation_waiting` — 目的: 少しずつ届く相手からの Knowledge の URL 取り込みと、ファイル画面の保存を一緒に頼んでも、共通の枠が 1 つ残り、会話の Job がすぐ始まること。
+- `test_a_save_cut_by_a_restart_is_shown_until_it_is_closed` — 目的: 再起動で途切れ、続きも始められなかった保存が、一覧から黙って消えず「中断しました」と出て、閉じると消えること。
+- `test_a_folder_swapped_while_receiving_is_not_followed` — 目的: 受け取っている間に、保存先のフォルダが許可の外へのリンクに替わったら、保存せず、外の場所を理由の文に出さないこと。
+- `test_a_failure_shows_the_reason_and_how_to_change_it` — 目的: 断られたサイト・実行ファイル・内部のアドレスの理由が、そのまま画面で読める文になること（例外の名前を出さない）。
+- `test_places_urls_and_people_that_are_not_allowed` — 目的: 許可の外のフォルダ・ファイルを指すパス・おかしな URL は、Job を作る前に断ること。書き込めない人は使えず、他人の保存は見えも止められもしないこと。
+- `test_the_chat_tool_keeps_the_original_pdf` — 目的: PDF が原本のまま会話に残り、本人が原本を開けること（ほかの人・でたらめな ID は 404）。文字の文書も添付と同じ形で残ること。
+- `test_text_is_registered_readable` — 目的: 応答の申告・先頭の印・中身から文字コードを決め、文字化けしたまま「保存しました」と言わないこと。
+- `test_short_tables_without_a_declared_charset_are_told_apart` — 目的: 漢字だけの EUC-JP の表が、半角カナの並びに化けたまま「保存しました」にならず、Shift_JIS の半角カナの普通の文も壊さないこと。
+- `test_text_that_cannot_be_read_or_kept_whole_is_said_so` — 目的: 読めない文字が多ければ保存を断り、上限で切ったら、切ったことと全体の長さを言うこと。半角カナの表は文字化けと取り違えない。
+- `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
+- `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
+- `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+
 ### backend/tests/test_usage_placement.py
 
 目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
@@ -8933,7 +8969,7 @@
 
 ### backend/tests/test_web_browser.py
 
-目的: Web 収集エンジン W2（ブラウザの安全）。 目的: - Chrome の全通信が中継（egress の検査）を通り、内部のアドレスへ**届かない**こと。 iframe・Worker・fetch・WebSocket・リダイレクト・IP リテラル・IPv6・DNS rebinding（内部が混ざる DNS）を実 Chrome で確かめる。 「内部」の代わりに 127.0.0.2（ローカルの試験サーバー。中継の外にあり、許可した公開の試験サーバー 127.0.0.1 とは別）を使い、 そこに**1 件も接続が来ない**ことを見る。公開の側（127.0.0.1）には届く（中継が動いている対照）。 - 中継そのもの（CONNECT・http 絶対 URI・認証・上限）が、既定の方針で内部（127.0.0.1・プライベート・リンクローカル・IPv6）を 403 で断ること。 - 使い捨てのプロファイル・Chrome のプロセスが残らないこと・秘密の会話では起動しないこと。 根拠: docs/research-web-collector.md §4、docs/PLAN-web-collector.md §7 W2。外へは出ない（相手はローカルの試験サーバーだけ）。
+目的: Web 収集エンジン W2（ブラウザの安全）。 目的: - Chrome の全通信が中継（egress の検査）を通り、内部のアドレスへ**届かない**こと。 iframe・Worker・fetch・WebSocket・リダイレクト・IP リテラル・IPv6・DNS rebinding（内部が混ざる DNS）を実 Chrome で確かめる。 「内部」の代わりに 127.0.0.2（ローカルの試験サーバー。中継の外にあり、許可した公開の試験サーバー 127.0.0.1 とは別。 macOS のように 127.0.0.2 を使えない PC では ::1）を使い、 そこに**1 件も接続が来ない**ことを見る。公開の側（127.0.0.1）には届く（中継が動いている対照）。 - 中継そのもの（CONNECT・http 絶対 URI・認証・上限）が、既定の方針で内部（127.0.0.1・プライベート・リンクローカル・IPv6）を 403 で断ること。 - 使い捨てのプロファイル・Chrome のプロセスが残らないこと・秘密の会話では起動しないこと。 根拠: docs/research-web-collector.md §4、docs/PLAN-web-collector.md §7 W2。外へは出ない（相手はローカルの試験サーバーだけ）。
 
 - `test_browser_never_reaches_internal_targets_from_iframe_worker_fetch_websocket_ipv6_and_rebinding`
 - `test_redirect_to_an_internal_host_is_stopped`
@@ -9041,6 +9077,39 @@
 - `test_finished_run_notifies_its_starter_once_and_not_on_cancel`
 - `test_push_channel_sends_to_monitoring_viewers`
 - `test_push_channel_needs_no_url`
+
+### backend/tests/test_web_robots_setting.py
+
+目的: 機械での読み取りを断っているサイト（robots.txt）の関所と、その設定（既定 切）。 目的: - 既定では、断っているページを読まない・保存しない・ブラウザで開かない。設定を入にすれば読む。どの道も同じ関所（robots.check）を通る。 - 設定を入にしても、403・429・ログイン・ロボット確認・内部のアドレス・秘密の会話の決まりは何も変わらない。 - 断ったときは「資料が無い」ではなく、断られたことと、設定で変えられることが伝わる。 - 確かめるのは速く・少なく（同じサイトへは 1 回・確かめられなかったことは短い間だけ覚える）。 - 断っているページは、書き方を変えた URL・リダイレクト・JavaScript の移動・iframe・ニュースの画像探しからも読まない（2026-12-26 の評価で見つけた抜け道）。 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」 対象: feature:web-egress, api:GET /api/v1/web-collector/settings, api:PUT /api/v1/web-collector/settings, file:backend/app/web_collector/robots.py, file:backend/app/web_collector/fetch.py, file:backend/app/web_collector/browser.py, file:backend/app/news/images.py, file:backend/app/workflows/research_tools.py 評価: 相手はこの PC の試験サーバーだけ（外へは出ない）。サーバーに届いた要求の記録で、読んでいないことを見る。
+
+- `test_a_refused_page_is_not_read_until_the_setting_is_on` — 目的: 既定では要求も送らず、設定を入にすれば同じページが読めること。評価: サーバーに届いた要求と status。
+- `test_every_redirect_step_is_checked` — 目的: 許されたページから、断っているページ（同じサイト・別のサイト）へ送られても、送られた先は読まないこと。
+- `test_the_setting_does_not_open_logins_refusals_or_robot_checks` — 目的: 設定を入にしても、ログイン・403・429・ロボット確認は今までどおり止まること。
+- `test_the_setting_does_not_open_internal_addresses_or_confidential_chats` — 目的: 設定を入にしても、内部のアドレスへは行かず、秘密の会話は通信ゼロ（robots.txt も見に行かない）であること。
+- `test_a_confidential_chat_does_not_use_what_was_already_checked` — 目的: ほかの会話が確かめた結果を覚えていても、秘密の会話は先へ進まないこと。
+- `test_one_question_per_site_even_when_many_pages_are_read_at_once` — 目的: 同じサイトを 30 ページ並べて読んでも、robots.txt を見に行くのは 1 回で、誰かが待つのをやめても残りは答えを受け取ること。
+- `test_a_short_failure_is_forgotten_soon` — 目的: 確かめられないサイト（5xx）は読まないが、長く引きずらず、直れば読めること。4xx（robots.txt が無い）は制限なし。
+- `test_a_busy_robots_txt_is_not_permission` — 目的: robots.txt が 429（しばらく待って）のとき、「制限なし」と読まず、確かめられないとして止まること。覚えるのは 1 分だけ。
+- `test_a_site_that_is_down_is_not_called_refused` — 目的: サイトにつながらないだけのとき、「設定を入にすると読めます」と案内しないこと（入にしても読めない）。
+- `test_a_bad_certificate_is_called_a_bad_certificate` — 目的: 証明書の失敗（自己署名・期限切れ）が、サイトが落ちているのと区別でき、検証を緩めて読まないこと。
+- `test_urls_that_do_not_parse_are_refused_not_raised` — 目的: 形のおかしい URL（移動先も）で、例外のまま止まらないこと。
+- `test_a_slow_robots_txt_does_not_hold_up_the_page` — 目的: robots.txt が返らないサイトで、ページの締め切りまで待たされないこと。
+- `test_rules_are_matched_without_regular_expressions` — 目的: 日本語のパス・`*`・`$` を正しく比べ、相手の書いた規則で計算が爆発しないこと。
+- `test_another_spelling_of_the_path_is_the_same_page` — 目的: 同じページを指す別の書き方（.. と .・書かなくてよい %XX）で、断っているページを読めないこと。評価: 要求を送っていない。
+- `test_rules_are_read_the_way_sites_write_them` — 目的: 規則と path の %XX の書き方の違い・分かれた同じ名前の組・版つきの名指しで、断られていることを見落とさないこと。
+- `test_five_redirects_of_robots_txt_are_followed` — 目的: robots.txt のリダイレクトを 5 段まで追い（Google と同じ）、その先は確かめられないとして進まないこと。
+- `test_the_browser_node_and_the_page_node_stop_with_the_reason` — 目的: Workflow のブラウザ・スクレイピングも同じ関所で止まり、失敗の文に理由と設定の場所が出ること。ブラウザは起動もしない。
+- `test_the_browser_never_asks_for_a_refused_page` — 目的: ブラウザの中のリダイレクト・JavaScript の移動・フォーム・iframe の先が断っているページなら、**取りに行く前に**止まること。
+- `test_a_refused_screenshot_does_not_overwrite_the_old_file` — 目的: 画面写真を撮っている間・撮った後に「断っています」で失敗したら、同じ名前の前のファイルを上書きしないこと。
+- `test_a_real_screenshot_is_written` — 目的: 本物の Chrome の画面写真が、名前に合う形で書かれること（メモリで受けてから書く形にした後も）。
+- `test_a_page_the_browser_was_refused_is_reported_as_refused` — 目的: 描画の途中で関所が止めたページは、静的な取得の結果で代わりにせず、断られたとして返すこと。
+- `test_the_news_picture_search_does_not_read_refused_articles` — 目的: ニュースの画像探し（記事の HTML を読む）も関所を通り、断っている記事（リダイレクトの先も）は読まず、画像なしのままにすること。
+- `test_reddit_and_forums_go_through_the_same_gate_but_the_official_api_does_not` — 目的: Reddit・Discourse の画面の裏の入口は関所を通り、断られたら要求を送らずに理由を言うこと。公式の API は対象外。
+- `test_the_read_page_tool_tells_the_model_it_was_refused_and_how_to_change_it` — 目的: チャットの read_page が、「資料が無い」ではなく、断られたことと設定で変えられることをモデルへ渡すこと。
+- `test_research_reports_say_which_sites_refused` — 目的: 調査の「集めるときに失敗した…」の所で、断ったサイトと設定の場所が分かり、「資料が無い」と読めないこと。
+- `test_the_setting_is_off_by_default_and_when_the_file_is_broken` — 目的: 無い・壊れている・true 以外の値は、すべて切として扱うこと（読めないときに外す側へ倒さない）。
+- `test_only_settings_managers_can_change_it_and_it_is_audited` — 目的: 変えられるのは settings.manage だけで、誰がどちらにしたかが監査に残ること。あいまいな値は受けない。
+- `test_an_operator_can_see_but_not_change_it` — 目的: Web を読む機能を使えるだけの人（operator）には、変えさせないこと。閲覧専用の人には見せもしない。
 
 ### backend/tests/test_wiki_dump.py
 
@@ -10965,6 +11034,15 @@
 - subscribes this device, shows it, and the service worker shows pushed notifications
 - opening a notification link selects the run in Project Lab
 
+### frontend/e2e/web-reading.spec.ts
+
+目的: 目的: 設定 › AI › 調査に「機械での読み取りを断っているサイトも読む」（既定は切）があり、管理者だけが変えられること。設定の検索からも見つかること。 ファイル画面の「URL から保存」で、いま開いているフォルダへ保存でき、進み・中止・断られた理由が見えること。すぐ終わった保存でも一覧が読み直され、再起動で途切れた物は黙って消えないこと。320px・1280px とも横にはみ出さない。 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」 API は page.route で模擬する（外のサイトへは何も取りに行かない。本物の API は backend/tests/test_web_robots_setting.py・test_url_save.py）。 対象: feature:web-egress, feature:files, api:PUT /api/v1/web-collector/settings, api:POST /api/v1/files/url-saves
+
+- 設定: 断っているサイトも読むかを変えられる（${width}px）
+- ファイル: URL から保存（${width}px）
+- 設定: 管理できない人には見えるだけで、変えられない。設定の検索から開ける
+- ファイル: すぐ終わった保存・順番待ち・途切れた保存（${width}px）
+
 ### frontend/e2e/workflow-business-event.spec.ts
 
 目的: 目的: 業務イベントを永続的に発行し、受け取る側が型つきの payload を受けられる（エディタの設定を含む） 。 評価: トリガーにイベント名の欄（ルールの絞りは無い）、発行側にイベント名と payload の欄がある。公開し たフローの実行で受け手の文脈に payload の値が届く（デスクトップ・320px）。 対象: feature:workflows, route:ui-api-workflows
@@ -11075,7 +11153,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 783・試験 7148・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
+- 試験ファイル 786・試験 7211・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
 - 対象が消えた試験（統廃合の候補）: 204 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11293,19 +11371,19 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 59 |
-| `auth-access` | 16 | 65 |
+| `auth-access` | 16 | 66 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
-| `features-registry` | 12 | 26 |
-| `files` | 2 | 7 |
+| `features-registry` | 12 | 27 |
+| `files` | 4 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 26 | 70 |
+| `knowledge` | 27 | 70 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 135 |
+| `models` | 22 | 136 |
 | `news` | 2 | 35 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
@@ -11314,15 +11392,15 @@
 | `project-lab` | 6 | 21 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 2 |
-| `self-update` | 7 | 115 |
-| `settings` | 2 | 21 |
+| `self-update` | 7 | 116 |
+| `settings` | 2 | 22 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 0 | 12 |
-| `workflows` | 35 | 84 |
+| `web-egress` | 3 | 13 |
+| `workflows` | 35 | 86 |
 
 試験の無い機能: `memory`
 

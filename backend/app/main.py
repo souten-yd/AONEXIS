@@ -24,6 +24,9 @@ from app.security.rate_limit import api_rate_limiter
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
 )
+# httpx は INFO で、取りに行った URL を丸ごと書く。query の鍵・署名や user:pass@ が記録に残るので、警告から上だけにする
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 logger = logging.getLogger("control_deck")
 
 # 終了処理の 1 手あたりの上限（秒）。全体は maintenance/shutdown.py の EXIT_GUARD_SECONDS が締める。
