@@ -534,3 +534,18 @@ def test_an_answer_without_a_subject_is_not_shown():
     対象: research_conclude.proved。評価: 主語も原因も無い答えは「はい」でも使わない。"""
     rows = [{"text": "セキュリティ対策は、ルールと社員教育の両輪で構成される。"}]
     assert rcc.proved("1 はい\n2 はい", [("中小企業の場合、ルールと社員教育の両輪で構成されます。", [0]), ("セキュリティ対策は、ルールと社員教育の両輪である。", [0])], rows) == [1]
+
+
+def test_the_rows_for_a_refused_answer_stand_at_its_place():
+    """目的: 結論を、聞かれた事の順に並べる。
+    根拠: 1 つ目に聞かれた「失敗する理由」の答えが検査で落ち、代わりの行がいちばん後ろに置かれた（2026-12-25 の実物）。
+    対象: research_broad の結論。評価: 1 つ目が落ちても、その行（都の助成）が先頭に来て、確かめられた 2 つ目の答えが後に続く。"""
+    class Second(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if "答えごとに" in messages[0]["content"]:
+                return "1 いいえ\n2 はい"
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+
+    report, _, _ = write(Second("変えません", conclusion=f"答え 4: 都の助成は、国より多い。\n答え 5, 6: {ANSWER}"))
+    lead = report.split("## 結論")[1].split("\n## ")[0]
+    assert 0 < lead.index(ROWS[3][:12]) < lead.index(ANSWER[:20]) and "国より多い" not in lead

@@ -404,25 +404,24 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
     chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
                 for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
-    written, refused = rcc.answers(picked, rows) if picked else [], []
-    if not judged:      # 言い切れるかを確かめないので、つないだ文は使わず、使った行をそのまま置く
-        written, refused = [], [used for _, used in written]
-    loose = [used for _, used in written if not all(rcc.firm(rows[n]) for n in used)]      # 確かめ切れていない行をつなぐと、確かめた文に見える。行のまま（判定も付いたまま）置く
-    written = [(text, used) for text, used in written if used not in loose]
-    if written:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
-        told, _ = await ask(concluding, rcc.check_prompt(written, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
-        proved = rcc.proved(told, written, rows)
-        arranged["unproved"] = [text for i, (text, _) in enumerate(written) if i not in proved]
-        refused += [used for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
-        written = [(text, rcc.needed(text, used, rows)) for i, (text, used) in enumerate(written) if i in proved]
-    refused += loose
-    lead = [checker.compose("結論", text, [rows[n] for n in used]) for text, used in written]
-    told = {n for _, used in written for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
-    instead = rcc.in_turn(refused, rows)
-    more = rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))]) if i not in told])
+    written, proved = rcc.answers(picked, rows) if picked else [], []
+    # 確かめ切れていない行をつなぐと、確かめた文に見える。言い切れるかを確かめないときも、つないだ文は使わない。どちらも、使った行を（判定も付いたまま）置く
+    sure = [i for i, (_, used) in enumerate(written) if judged and all(rcc.firm(rows[n]) for n in used)]
+    if sure:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
+        asking = [written[i] for i in sure]
+        told, _ = await ask(concluding, rcc.check_prompt(asking, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
+        proved = [sure[k] for k in rcc.proved(told, asking, rows)]
+        arranged["unproved"] = [written[i][0] for i in sure if i not in proved]
+    shown = {i: rcc.needed(*written[i], rows) for i in proved}
+    lead = [(i, checker.compose("結論", written[i][0], [rows[n] for n in used])) for i, used in shown.items()]
+    told = {n for used in shown.values() for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
+    refused = {i: used for i, (_, used) in enumerate(written) if i not in proved}      # 言い切れなかった答えの代わりに、使おうとした行を、その答えの所にそのまま置く
+    more = rcc.beside([c["text"] for _, c in lead], [rows[n] for n in dict.fromkeys([*rcc.in_turn(list(refused.values()), rows), *rcc.read(picked, len(rows))]) if n not in told])
     if picked:
-        more += rcc.fill([c["text"] for c in [*lead, *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])
-    lead += checker.repeat("結論", more)
+        more += rcc.fill([c["text"] for c in [*(c for _, c in lead), *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])
+    at = {id(rows[n]): i for i, used in reversed(refused.items()) for n in used}
+    lead += [(at.get(id(row), len(written)), claim) for row, claim in zip(more, checker.repeat("結論", more))]
+    lead = [claim for _, claim in sorted(lead, key=lambda x: x[0])]
     absent = "".join(f"「{asked[k]}」" for k in rcc.absent(picked, len(asked))) if picked else ""
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) + (f"\n\n> {absent}の答えは、集めた資料には見つかりませんでした。" if absent else "") if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),
