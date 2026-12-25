@@ -209,6 +209,8 @@ def test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page(server,
     text, title, url = asyncio.run(st.fetch_document(f"http://site.test:{server}/a"))
     assert "窒化ガリウム" in text and "メニュー" not in text and "著作権" not in text
     assert title == "ゲート駆動の損失" and url.endswith("/a")
+    with pytest.raises(st.ScrapeError, match="HTTP 404"):                 # 無いページは、番号で分かるように言う
+        asyncio.run(st.fetch_document(f"http://site.test:{server}/none"))
     html, status, _ = asyncio.run(st.fetch(f"http://site.test:{server}/a"))
     assert status == 200 and "<nav>" in html                           # ページ解析には HTML 全体を返す
 

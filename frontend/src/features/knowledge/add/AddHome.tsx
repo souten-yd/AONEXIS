@@ -61,7 +61,7 @@ export function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBr
   const [picked, setPicked] = useState(rememberedCollection());
   const [asBook, setAsBook] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [denied, setDenied] = useState<{ host: string; url: string } | null>(null);   // URL を入れようとして、サイトが bot を断っていた
+  const [denied, setDenied] = useState<{ message: string; url: string } | null>(null);   // URL を入れようとして、サイトが bot を断っていた
   const [sheet, setSheet] = useState<{ kind: "book" } | { kind: "standard"; value: string } | { kind: "patent"; value: string } | null>(null);
   const names = collections.map((c) => c.collection);
   const collection = names.includes(picked) ? picked : names[0] ?? "";
@@ -76,7 +76,7 @@ export function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBr
     onSuccess: ({ job_id }) => { rememberCollection(collection); setJobId(job_id); },
     onError: (e, body) => {
       const d = robotsDenied(e);
-      if (d && body.url) setDenied({ host: d.host, url: body.url });
+      if (d && body.url) setDenied({ message: d.message, url: body.url });
       else show(e instanceof Error ? e.message : "取り込みを始められませんでした", "error");
     },
   });
@@ -113,7 +113,7 @@ export function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBr
             )}
           </div>
         )}
-        {denied && guess?.kind === "url" && guess.value === denied.url && <RobotsDeniedNote host={denied.host} url={denied.url} onOpen={() => { onCollect(denied.url); setDenied(null); }} />}
+        {denied && guess?.kind === "url" && guess.value === denied.url && <RobotsDeniedNote message={denied.message} url={denied.url} onOpen={() => { onCollect(denied.url); setDenied(null); }} />}
         {jobId && (
           <JobProgress jobId={jobId} onFinished={(job) => {
             setJobId(null);

@@ -215,7 +215,7 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const [quality, setQuality] = useState<QualityTier["name"] | "">("");
   const expert = useExpert();
-  const [denied, setDenied] = useState<{ host: string; url: string } | null>(null);
+  const [denied, setDenied] = useState<{ message: string; url: string } | null>(null);
   const [exclusive, setExclusive] = useState(false);       // エキスパート: GPU を専有して速く（既定は使わない）
   const add = useMutation({
     // PDF は文章・OCR・図表まで取り出す専用の取り込みへ（ページ・図・原本を残す）
@@ -226,7 +226,7 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
     onSuccess: ({ job_id }) => setJobId(job_id),
     onError: (e) => {
       const d = robotsDenied(e);
-      if (d && src === "url") setDenied({ host: d.host, url: url.trim() });
+      if (d && src === "url") setDenied({ message: d.message, url: url.trim() });
       else show(e instanceof Error ? e.message : "取り込み開始に失敗しました", "error");
     },
   });
@@ -258,7 +258,7 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
           )}
         </>
       )}
-      {denied && src === "url" && <RobotsDeniedNote host={denied.host} url={denied.url} />}
+      {denied && src === "url" && <RobotsDeniedNote message={denied.message} url={denied.url} />}
       <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="出典名（任意）" className={input} />
       {src !== "file" || (expert && path.trim()) ? <button onClick={() => add.mutate()} disabled={add.isPending || jobId !== null || (src === "text" ? !text.trim() : src === "url" ? !url.trim() : !path.trim())} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {jobId !== null ? "取り込み中...（サーバー側で継続）" : "取り込む"}

@@ -50,7 +50,7 @@ async def fetch_document(url: str, timeout: float = 60.0, *, stop_at_pdf: bool =
     if page["status"] == "pdf":
         return None
     if page["status"] != "success":
-        raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
+        raise ScrapeError(f"本文を取り出せませんでした（{f'HTTP {code}' if (code := page['http_status']) >= 400 else page['status']}）")
     from app.web_collector import fetch as web_fetch
 
     text = page["markdown"]

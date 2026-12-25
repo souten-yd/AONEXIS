@@ -284,13 +284,12 @@ test("入れる: URL を 1 つ入れるときも、断っているサイトは�
   await mockPlace(page, name, "断りの確認");
   {
     await mockCollector(page, []);
-    await page.route("**/api/v1/knowledge/collections/*/ingest-jobs", (route) => route.fulfill({ status: 409, json: { detail: { code: "robots_denied", host: "closed.example.test", message: "robots.txt が断っています" } } }));
+    await page.route("**/api/v1/knowledge/collections/*/ingest-jobs", (route) => route.fulfill({ status: 409, json: { detail: { code: "robots_denied", host: "closed.example.test", message: "closed.example.test は、設定で「いつも取らない」にしたサイトです" } } }));
     await openAdd(page);
     await page.getByTestId("intake-text").fill("https://closed.example.test/page");
     await page.getByTestId("intake-collection").selectOption(name);
     await page.getByTestId("intake-go").click();
-    await expect(page.getByTestId("robots-denied")).toContainText("closed.example.test");
-    await expect(page.getByTestId("robots-denied")).toContainText("機械での読み取りを断っています");
+    await expect(page.getByTestId("robots-denied")).toContainText("closed.example.test は、設定で「いつも取らない」にしたサイトです");       // サーバーの言う理由をそのまま出す（断っているのがサイトか、自分の設定か）
     await page.getByTestId("robots-denied-open").click();
     await expect(page.getByTestId("crawl-url")).toHaveValue("https://closed.example.test/page");
     await expect(page.getByTestId("crawl-allow-switch")).toBeVisible();
