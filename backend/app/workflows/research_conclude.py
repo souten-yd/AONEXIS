@@ -36,6 +36,7 @@ CHECK = (
 CHECK_TOKENS = 60
 USED, USED_MOST = 5, 12 # 答え 1 つに使うよう頼む行の数と、受け取る上限（「どれか」を聞かれると、行を 10 ほど使って名前を並べることがある）
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
+_KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
 _ANSWER = re.compile(r"^\W{0,8}答え\s{0,4}((?:\d{1,3}(?!\d)[\s,、，・]{0,4})+)[:：]\s{0,4}(\S.*)$")
 # 値も時期も無く、これで終わる文は、結論に置いても何も分からない
 _VAGUE = re.compile(r"(?:(?:重要|不可欠|必要|大切|有効)(?:である|だ|です|とな(?:る|ります))|(?:手法|方法|技術|仕組み|取り組み|アプローチ)が(?:ある|存在する|あります)|(?:用いら|使わ|使用さ|利用さ|活用さ|注目さ)れ(?:る|ている|ます|ています))[。\s]*$")
@@ -110,10 +111,16 @@ def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
 
 def _unseen(text: str, told: str) -> bool:
     """答えに、使った行のどこにも無い数値（年も含む。「5 年」と「5%」は別の数値）があるか。「3 つの壁」のように数えただけの数と「1 つの目安」は別。"""
-    have = {(v, u) for v, u, _ in rm.figures(rm.normal(told))}
-    known, bare, counted = {v for v, _ in have}, {v for v, u in have if not u}, rm.counted(rm.normal(text))
-    return any((v, u) not in have and v not in bare and v not in counted and not (not u and v in known) and not (v == 1 and u in ("", "つ", "件"))
-               for v, u, _ in rm.figures(rm.normal(text)))
+    have: dict[float, set[str]] = {}
+    for v, u, _ in rm.figures(rm.normal(told)):
+        have.setdefault(v, set()).add(_KIND.get(u, ""))
+    counted = rm.counted(rm.normal(text))
+
+    def odd(v: float, kind: str) -> bool:
+        if v in have:      # 値はある。単位の種類がどちらもはっきりしていて、違うときだけ別の数値とみなす（回とサイクル・人と名は同じ）
+            return bool(kind) and "" not in have[v] and kind not in have[v]
+        return v not in counted and not (v == 1 and kind not in ("%", "割", "倍"))
+    return any(odd(v, _KIND.get(u, "")) for v, u, _ in rm.figures(rm.normal(text)))
 
 
 def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:

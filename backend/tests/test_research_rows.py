@@ -164,3 +164,13 @@ def test_rows_that_answer_the_question_are_not_taken_for_empty_ones():
 
 def test_an_honest_nothing_is_not_a_broken_reply():
     assert rr.nothing("3 なし\n12.4 なし\n資料 7: なし。") and not rr.nothing("お答えできません。") and not rr.nothing("") and not rr.nothing("3 なし\n4.1 価格は 5 万円である。")
+
+
+def test_page_introductions_and_table_lines_with_numbers_still_go():
+    """根拠: 数字のある行を残すようにしたら、「2026年最新」「10選」の前置きと 3 列の表の行が戻り、数値のある行として結論に載った（2026-12-25 の点検で再現）。"""
+    gone = ["本記事では、2026年最新の補助金の金額を解説する。", "本記事では、おすすめの家庭用蓄電池10選を紹介する。", "LFP | 6,000 回 | 18 万円 |", "NMC | 3,000 回 | 15 万円", "LFP|6,000回|18万円|10年"]
+    kept = ["NMC は 3,000 回である。"]
+    assert [t for t, _ in rr.items("\n".join(f"1.{n} {line}" for n, line in enumerate([*gone, *kept], 1)), {1})] == kept
+    fine = ["ナトリウム電池は、安全な電池として評価されている。", "この制度は、2027 年度の廃止が検討されている。", "同社は、2028 年の生産も検討している。"]
+    assert [t for t, _ in rr.fit([(text, [(n, 1)]) for n, text in enumerate([*fine, *kept], 1)], [])[0]] == [*fine, *kept]
+    assert rr.nothing("[1] なし\n2: 該当なし")

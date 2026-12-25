@@ -187,11 +187,14 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
     proper = re.compile(r"(?<![A-Za-z])[A-Z][A-Za-z0-9.+#]+")
     core_words = {w.casefold() for w in latin_words.findall(" ".join(phrases))}
     names = [n for n in dict.fromkeys(proper.findall(question)) if n.casefold() in core_words][:2]
+    # 「V2H と家庭用蓄電池」のように比べる相手が日本語なら、相手だけの検索語はそのままでよい
+    noun = r"([ァ-ヶー一-鿿]{2,12})"
+    other = [w for n in names for w in (*re.findall(rf"{re.escape(n)}\s?(?:と|や|か|・|、)\s?{noun}", question), *re.findall(rf"{noun}\s?(?:と|や|か|・|、)\s?{re.escape(n)}", question))]
     known = {n.casefold() for n in proper.findall(" ".join([question, *ja, *en, *phrases]))} if names else set()
 
     def fit(query: str) -> str:
         """対象の名前が抜けた検索語に、名前を足す。"""
-        if query and names and not known & {w.casefold() for w in latin_words.findall(query)}:
+        if query and names and not any(w in query for w in other) and not known & {w.casefold() for w in latin_words.findall(query)}:
             return " ".join([*names, query])
         if query and not named(query):
             return f"{(phrases or [''])[0] if not is_japanese(query) else core.split()[0]} {query}".strip()

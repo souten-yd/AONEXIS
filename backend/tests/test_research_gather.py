@@ -535,3 +535,5 @@ def test_words_that_are_not_the_subject_are_not_added_to_queries():
     assert made("睡眠の質を上げる方法で RCT で効いた物は?", "睡眠の質 光 照明 メタ解析", **sleep) == "睡眠の質 光 照明 メタ解析"
     assert made("What are the most effective ways to improve sleep quality?", "sleep quality exercise meta-analysis", **sleep) == "sleep quality exercise meta-analysis"
     assert made("サーバーを Rust で書き直した会社の理由", "サーバー 書き換え 理由 事例", ja=["サーバー Rust 書き換え"], phrases=["Rust rewrite"]) == "Rust サーバー 書き換え 理由 事例"
+    car = {"ja": ["EV ガソリン車 維持費"], "phrases": ["EV vs gasoline car"]}
+    assert made("EV とガソリン車の維持費の違い", "ガソリン車 車検 自動車税", **car) == "ガソリン車 車検 自動車税" and made("EV とガソリン車の維持費の違い", "車検 維持費 比較", **car) == "EV 車検 維持費 比較"

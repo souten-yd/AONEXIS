@@ -144,7 +144,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
             unasked = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in asked]
             wanted = seen.wanted(unasked)
-            if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで
+            if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで（表を頼まれているので、まだ引いていない観点より後にはしない）
                 wanted = _turns(rcmp.missing(frame, public, max(1, room[1] // 2)), wanted)
             asks = rs.next_asks(outline, wanted, allowed, gather.queries, room[1])
             asked |= {a.aspect for a in asks}

@@ -476,3 +476,12 @@ def test_topics_whose_sources_hold_no_answer_say_so():
 
     report, metrics, _ = write(Nothing("変えません"))
     assert report.count("答えになる事は書いてありませんでした") == Nothing.calls == 2 and not metrics["missing_sections"] and "書けませんでした" not in report.split("## 分からない事")[0]
+
+
+@pytest.mark.parametrize("answer,row,same", [
+    ("寿命は 6,000回である。", "寿命は 6000サイクルである。", True), ("90% が答えた。", "90パーセントが答えた。", True), ("2,000人の試験である。", "2,000名の試験である。", True),
+    ("3カ月で終わる。", "3ヶ月で終わる。", True), ("1kWhあたり18万円である。", "kWhあたり18万円である。", True), ("1年で3万円かかる。", "年間で3万円かかる。", True), ("CO2削減の幅は 30% である。", "CO2排出量は 30% 減る。", True),
+    ("5 年続く。", "5% 続く。", False), ("1 割が減る。", "3 割が減る。", False), ("40% 減る。", "30% 減る。", False), ("2 倍になる。", "2% になる。", False)])
+def test_units_written_another_way_are_the_same_figure(answer, row, same):
+    """目的: 行に無い数値を止めながら、単位の書き方が違うだけの正しい答えを捨てないこと（2026-12-25 の点検で、両方の誤りを再現）。"""
+    assert (rcc.proved("1 はい", [(answer, [0])], [{"text": row}]) == [0]) is same
