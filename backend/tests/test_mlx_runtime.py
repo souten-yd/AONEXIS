@@ -178,6 +178,16 @@ def test_server_starts_with_key_and_answers_by_alias(server):
     assert (mlx._key_path().stat().st_mode & 0o777) == 0o600
 
 
+def test_the_shared_opening_is_kept_in_memory_and_never_on_disk(server):
+    """目的: 会話の続きで同じ前置きを読み直さないことと、会話の中身を MLX がディスクへ書かないこと。
+    根拠: MLX の使い回しは、有効にするとディスクへの保存も既定で入る。会話の本文がホームの下に残り、SSD にも書き続ける。
+    対象: mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。"""
+    assert mlx.start_instance("m") == (True, "")
+    unit = "".join(server.values())
+    assert all(f"{key}={value}" in unit or f"<key>{key}</key><string>{value}</string>" in "".join(unit.split())
+               for key, value in {"APC_ENABLED": "1", "APC_DISK_ENABLED": "0", "APC_MEMORY_MAX_GB": "2"}.items()), unit
+
+
 def test_key_goes_only_to_our_server(managed):
     """MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。"""
     model, _ = managed
