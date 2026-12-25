@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 539 ファイル、6414 テスト（目的の未記入 7 ファイル）
+- backend: 539 ファイル、6416 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -763,6 +763,8 @@
 - `test_the_hold_is_kept_after_failures` — 戻した版の保留は、失敗の回数と関わりなく残り、新しい Release で解ける。
 - `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
 - `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
+- `test_an_isolated_copy_updates_itself_only_when_chosen` — 目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+- `test_the_last_check_is_kept_for_the_screen` — 目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
 
 ### backend/tests/test_aux_model_platforms.py
 
@@ -10789,7 +10791,7 @@
 
 ### frontend/e2e/update-history.spec.ts
 
-目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
+目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった） 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
 
 - update history and one-time auto update notice (${width}px)
 
@@ -10930,13 +10932,14 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 776・試験 7038・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 137 件
+- 試験ファイル 776・試験 7040・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 対象が消えた試験（統廃合の候補）: 138 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））

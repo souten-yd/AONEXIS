@@ -293,10 +293,9 @@ class MacPlatform(HostPlatform):
         return data.parent / "models"        # 導入先の中（データの隣）。モデルは大きいのでバックアップの対象（データ）には入れない
 
     def update_problem(self) -> str:
-        from app.config import isolated
+        from app.config import updates_itself
 
-        # 隔離したまま更新だけを使うときは、起動の設定で CONTROL_DECK_ISOLATED_UPDATE=1 を渡す（要る通信は隔離の側で通しておく）
-        if (isolated() and os.environ.get("CONTROL_DECK_ISOLATED_UPDATE") != "1") or _isolated():
+        if not updates_itself() or _isolated():
             return "隔離した環境で動いているため、ここからは更新できません"
         return launchd_web.problem()
 
