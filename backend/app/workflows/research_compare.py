@@ -390,6 +390,18 @@ def _about(text: str, thing: Thing, finder: Finder, point: Point) -> tuple[str, 
     return text, [*(p for p in used if p and text), *([top] if top and "|" in head else [])]
 
 
+def _same_row(value: str, about: str, text: str) -> bool:
+    """表の行が 1 つの文に続けて書いてある所（「… | ¥83,400 | | X1 | 16kg」）で、値と「何の値か」が同じ行にあるか。隣の製品の値を取り違えないため。"""
+    from app.workflows.claim_check import _terms
+
+    rows = re.split(r"\|\s*\|", text)
+    line = next((i for i, row in enumerate(rows) if re.fullmatch(r"[\s|:-]*-[\s|:-]*", row)), -1)      # 見出しと中身を分ける「---」の行
+    rows, heads = rows[line + 1:], " ".join(rows[:line + 1])
+    own = _terms(about) - _terms(heads)
+    shared = [len(own & _terms(row)) for row in rows]
+    return any(count == max(shared) and written(value, row) for count, row in zip(shared, rows)) or not any(shared)
+
+
 def read_values(raw: str, item: Item, finder: Finder, shown: set[Point]) -> list[Value]:
     """返事の行を値に読む。見せていない文・文に無い値・単位の合わない値・別物は落とす。"""
     out: list[Value] = []
@@ -403,7 +415,7 @@ def read_values(raw: str, item: Item, finder: Finder, shown: set[Point]) -> list
         value = _with_unit(value, item, text)
         if not value:
             continue
-        if kind == "製品" and not finder.fits(n, s):      # 売っている、別の種類の物
+        if kind == "製品" and not finder.fits(n, s) or not _same_row(value, about, text):      # 売っている、別の種類の物。隣の行の製品の値
             continue
         said = _about(about, things[at], finder, point) if finder.near(things[at], n, s) else None
         if said is not None:

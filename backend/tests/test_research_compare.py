@@ -179,6 +179,30 @@ def test_a_product_of_another_kind_is_not_a_value_of_the_thing():
     assert frame.sort == () and rcmp.Finder(Shelf(pages), frame).sort is None
 
 
+def test_a_value_of_the_next_row_is_not_taken_for_the_product():
+    """目的: 隣の行の製品の値を取り違えない。根拠: 表の行が 1 つの文につながった資料で、前の行の ¥83,400 が次の行の製品の値として返ってきた（2026-12-25 の実測）。対象: _same_row・read_values。
+    評価: 行の切れ目をはさんだ値と名前の組は落ち、同じ行の組は残る。行の切れ目の無い文では落とさない。"""
+    page = {"title": "ヒートポンプ乾燥機の一覧", "url": "https://g.example/7", "snippet": "この一覧のヒートポンプ乾燥機は、店頭の表示を毎月まとめ直した物で、値段は税込みで書いてある。\n"
+            "| 機種 K3 | 6kg | 83,400円 | | 機種 K5 | 8kg | 108,900円 |"}
+    finder = rcmp.Finder(Shelf([page]), asyncio.run(rcmp.scope(QUERY, [page], Llm(), 8)))
+    point = next((1, s) for s in range(1, 9) if "83,400" in finder.shelf.text(1, s))
+    rows = "\n".join(f"{point[0]}.{point[1]} | A | {value} | 機種 {name} | 製品" for value, name in (("83,400円", "K5"), ("83,400円", "K3"), ("108,900円", "K5")))
+    assert [v.shown() for v in rcmp.read_values(rows, finder.scope.items[0], finder, {point})] == ["83,400円（機種 K3）", "108,900円（機種 K5）"]
+    assert rcmp._same_row("52kg", "容量 9kg", PAGES[0][2])
+
+
+def test_a_condition_written_in_the_heading_of_the_table_counts_as_evidence():
+    """目的: 見出しに条件がある表の値を捨てない。根拠: 「£850 – £1,200（1kWh Unit）」が、判定係が値の行だけを挙げたため「1kWh が根拠の文に無い」と下げられ、マスが空になった（2026-12-25 の実測）。
+    対象: research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。"""
+    page = {"title": "乾燥機の相場", "url": "https://h.example/8", "snippet": "| 方式 | 6kg の機種 | 9kg の機種 |\n| --- | --- | --- |\n| ガス式の乾燥機 | 120,000円 | 140,000円 |\n| 除湿式の乾燥機 | 90,000円 | 110,000円 |\n"
+            "| ヒートポンプ乾燥機 | 150,000円 | 190,000円 |\n\nこの相場は、販売店の表示をもとに、編集部が毎月まとめ直しています。"}
+    shelf = Shelf([page])
+    spot = next(s for s in range(1, 9) if "190,000" in shelf.text(1, s))
+    rows = {"価格": f"1.{spot} | A | 190,000円 | 9kg の機種 | 製品", "寿命": "なし", "重さ": "なし"}
+    assert values(table_of(Llm(rows), [page])[0]["cells"][HEAT]["価格"]) == ["190,000円（9kg の機種）"]
+    assert table_of(Llm(rows, judge=lambda text: "P"), [page])[0] is None
+
+
 def test_a_condition_that_is_not_in_the_source_is_not_shown():
     """目的: 値に、資料に無い条件を付けない。根拠: 同上。対象: read_values。評価: 作った条件だけが消え、値は残る。"""
     made, _, _ = table_of(Llm({"価格": "2.1 | A | 198,000円 | 容量 11kg の限定色 | 製品"}))

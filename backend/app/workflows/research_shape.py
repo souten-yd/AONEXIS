@@ -71,10 +71,24 @@ def rows_of(raw: str, columns: int) -> list[tuple[Point, list[str]]]:
     return out
 
 
+_UNSEEN = "根拠の文に無いため格下げ"      # research_judge.after が、判定係の「支持」を下げたときの理由
+
+
+def _seen_in_heading(claim: dict, shelf: Shelf) -> bool:
+    """判定係は支持としたが、挙げた文に表の見出しを入れなかったため、見出しの数値（1kWh Unit など）が無いとして下げられた物か。指した文の全部で見直す。"""
+    from app.workflows import research_judge as rj
+
+    return (claim["verdict"] == "partially_supported" and claim["by"] == "llm" and any(_UNSEEN in r for r in claim["reasons"])
+            and rj.after(claim["text"], "supported", claim["points"], shelf)[0] == "supported")
+
+
 async def confirm(checker: Any, section: str, items: list[tuple[str, list[Point]]]) -> list[dict | None]:
     """文を根拠の文と照らす。返すのは items と同じ並びで、確かめられた主張か None。落ちた文は報告に出していないので、照合の記録（外した文）にも数えない。"""
     claims = checker.add(section, items)
     await checker.settle()
+    for claim in claims:
+        if _seen_in_heading(claim, checker.shelf):
+            checker._decide(claim, "supported", claim["points"], "指した文と見出しを合わせると、主張の数値がそろう", "llm")
     good = [c if c["verdict"] in ("supported", "derived") and c["by"] != "fallback" else None for c in claims]
     for claim, ok in zip(claims, good):
         if not ok:

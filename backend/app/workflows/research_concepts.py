@@ -147,13 +147,16 @@ def _name(cell: str) -> tuple[str, str]:
 
 
 def _in(form: str, text: str) -> bool:
-    """言葉が文にあるか。「拡張可能な製造技術」は、文が「拡張可能で安い製造技術」でもよい（部分が全部あればよい）。"""
+    """言葉が文にあるか。「拡張可能な製造技術」は、文が「拡張可能で安い製造技術」でもよい（部分が全部あればよい）。「熱」のような 1 字は、「加熱」の中の字では数えない。"""
+    if len(form) == 1:
+        return re.search(rf"(?<![一-龥]){re.escape(form)}(?![一-龥])", text) is not None
     parts = [p for p in re.split(r"の|な(?=[一-龥ァ-ヺA-Za-z])|[\s・]+", form) if len(p) > 1]
     return written(form, text) or (len(parts) > 1 and all(written(p, text) for p in parts))
 
 
-def read_edges(raw: str, shelf: Shelf, shown: list[Point], told: dict[Point, str]) -> tuple[str, list[Edge]]:
-    """返事 → (主題, 関係)。両端の言葉がその文に無い・知らない関係・見せていない文の行は落とす。同じ関係は、根拠の文を 1 つに集める。"""
+def read_edges(raw: str, shelf: Shelf, shown: list[Point], told: dict[Point, str], rule: re.Pattern[str] | None = None) -> tuple[str, list[Edge]]:
+    """返事 → (主題, 関係)。両端の言葉がその文に無い・知らない関係・見せていない文の行は落とす。同じ関係は、根拠の文を 1 つに集める。
+    主題だけは、同じ言い方が文に無くてもよい。資料の題名か文が主題の物の話（rule）なら認め、関係は照合に任せる（「この太陽電池は安定性の欠如で利用が限られてきた」は「実用化」と書いていない）。"""
     root = next((m.group(1).strip("「」 ")[:40] for m in re.finditer(r"^\W*主題\s*[|｜:：]\s*(.+?)\s*[|｜]?\s*$", raw, re.M)), "")
     names: dict[str, str] = {}      # 書き方 → 最初に付いた名前（同じ物事を 1 つの言葉にそろえる）
     out: dict[tuple[str, str, str], Edge] = {}
@@ -161,7 +164,8 @@ def read_edges(raw: str, shelf: Shelf, shown: list[Point], told: dict[Point, str
         key = _ALIAS.get(unicodedata.normalize("NFKC", kind).split("（")[0].split("(")[0].strip())
         text = f"{told.get(point, '')} ／ {shelf.text(*point)}"
         ends = [_name(left), _name(right)]
-        if point not in shown or not key or not all(1 < len(name) <= NAME_CHARS and _in(form, text) for name, form in ends):
+        mine = rule is not None and point in shown and rule.search(flat(f"{shelf.title(point[0])}\n{text}"))
+        if point not in shown or not key or not all((1 < len(name) <= NAME_CHARS or re.fullmatch(r"[一-龥]", name)) and (_in(form, text) or mine and flat(name) == flat(root)) for name, form in ends):
             continue
         x, y = (names.setdefault(flat(form), names.setdefault(flat(name), name)) for name, form in ends)
         if flat(x) == flat(y):
@@ -181,14 +185,23 @@ def _aim(root: str, edges: list[Edge]) -> None:
             e.y = root
 
 
+# 言葉の向きを裏返す言い方。偶数回なら元の向き（「劣化の抑制」は良い方）
+_TURNS = re.compile(r"欠如|欠[く如]|不足|不[安均十]|低[下いさ]|劣[化るっ]|悪[いさ化]|減少|損失|遅[いれ]|難し|困難|抑制|防止|回避|削減|\black|\bloss|\bpoor|\blow\b|\bdrop|degrad|instab|suppress|prevent", re.I)
+
+
+def _turned(name: str) -> bool:
+    return len(_TURNS.findall(name)) % 2 == 1
+
+
 def merge(root: str, edges: list[Edge], raw: str, names: list[str]) -> list[Edge]:
-    """「1, 4, 7」の返事どおりに、同じ物事の言葉を先頭の名前にそろえる。主題を含む組は、主題の名前にする。そろえて同じになった関係は、根拠の文を 1 つに集める。"""
+    """「1, 4, 7」の返事どおりに、同じ物事の言葉を先頭の名前にそろえる。主題を含む組は、主題の名前にする。そろえて同じになった関係は、根拠の文を 1 つに集める。
+    「安定性」と「安定性の欠如」のように向きの逆の言葉は、返事が同じと言っても合わせない（つながりの意味が逆になる）。"""
     called: dict[str, str] = {}
     groups = [[names[int(i) - 1] for i in re.findall(r"\d+", unicodedata.normalize("NFKC", line)) if 0 < int(i) <= len(names)] for line in raw.splitlines()]
     for group in sorted(groups, key=lambda group: root not in group):      # 主題の組を先に
         group = [name for name in dict.fromkeys(group) if name not in called and not root.startswith(f"{name}の")]      # 「太陽電池の実用化」と「太陽電池」は別の物事
-        for name in group[1:] if root not in group else group:
-            called[name] = root if root in group else group[0]
+        for same in ([n for n in group if not _turned(n)], [n for n in group if _turned(n)]):
+            called |= {name: root if root in same else same[0] for name in same}
     out: dict[tuple[str, str, str], Edge] = {}
     for e in edges:
         x, y = called.get(e.x, e.x), called.get(e.y, e.y)
@@ -250,14 +263,15 @@ def tree(root: str, edges: list[Edge], most: int) -> tuple[str, list[dict], list
 async def build(query: str, checker: Any, complete: Complete, *, words: list[str], phrases: list[str], most: int) -> dict | None:
     """図を作る。words は見つける段の言葉、phrases は計画の英語の句。確かめられた関係が MIN_EDGES に満たなければ None。"""
     shelf: Shelf = checker.shelf
-    shown, told = material(checker, subject_rule(query, phrases, shelf.sources))
+    rule = subject_rule(query, phrases, shelf.sources)
+    shown, told = material(checker, rule)
     if not shown:
         return None
     hint = f"\n\n資料によく出てくる言葉: {'、'.join(words)}" if words else ""
     async with checker.lane.slot():
         raw = await complete([{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"依頼: {query}{hint}\n\n文:\n{_sheet(shelf, shown, told)}\n\n依頼の答えにつながる関係を取り出してください。"}],
                              max_tokens=1_400)
-    root, found = read_edges(raw, shelf, shown, told)
+    root, found = read_edges(raw, shelf, shown, told, rule)
     root = root or query[:40]
     _aim(root, found)
     checked = await shape.confirm(checker, SECTION, [(e.text(), e.points) for e in found])

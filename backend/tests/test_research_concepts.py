@@ -98,6 +98,17 @@ def test_an_edge_that_cannot_be_pinned_to_its_sentence_is_dropped(row, why):
     assert rcon.read_edges(row, Shelf(SOURCES), [(1, 1), (1, 2), (1, 3), (2, 1)], {})[1] == [], why
 
 
+def test_the_subject_may_be_said_in_other_words_but_nothing_else_may():
+    """目的: 問いの答えになる壁を、主題の言い方が違うだけで落とさない。根拠: 「安定性の欠如で利用が限られてきた」に「実用化」と書いていないため、主題につながる関係が 7 本とも落ち、図が答えにならなかった（2026-12-25 の実測）。
+    対象: read_edges。評価: 主題の物の話をしている資料の文なら主題だけ認める。別の分野の資料・主題でない言葉では認めない。「熱」のような 1 字は、語の中の字では数えない。"""
+    pages = [("太陽電池の課題", "この太陽電池は、安定性の欠如によって利用が限られてきた。加熱の工程では、膜の劣化が起こる。"), ("樹脂の話", "この樹脂は、安定性の欠如によって利用が限られてきた。")]
+    shelf = Shelf([{"title": t, "url": "https://a.example/", "snippet": body + "屋外での試験は、どの場所でもまだ続いているという。"} for t, body in pages])
+    rule = rcon.shape.pattern(["太陽電池"])
+    rows = "主題 | 太陽電池の実用化\n1.1 | 安定性の欠如 | 妨げる | 太陽電池の実用化\n2.1 | 安定性の欠如 | 妨げる | 太陽電池の実用化\n1.1 | 安定性の欠如 | 妨げる | 太陽電池の普及\n1.2 | 熱 | 起こす | 劣化"
+    assert [(e.text(), e.points) for e in rcon.read_edges(rows, shelf, [(1, 1), (1, 2), (2, 1)], {}, rule)[1]] == [("安定性の欠如が太陽電池の実用化を妨げる", [(1, 1)])]
+    assert rcon._in("熱", "熱と光が膜を傷める") and not rcon._in("熱", "加熱の工程")
+
+
 def test_edges_the_check_does_not_support_are_not_drawn():
     """目的: 向きや関係の取り違えを出さない。根拠: 言葉が文にあるだけでは、関係は確かめられない。対象: build。評価: 食い違うと判定した辺と、それだけでつながっていた言葉が消える。2 本に満たなければ図を作らない。"""
     graph, checker = graph_of(Llm(judge=lambda text: "C" if "封止" in text else "S"))
@@ -152,6 +163,17 @@ def test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources():
     got = rcon.merge(root, edges, "1, 3\n9, 2", names)
     assert [(e.text(), e.points) for e in got] == [("劣化が実用化を妨げる", [(1, 1), (1, 2)]), ("水分が劣化を起こす", [(1, 3)])]
     assert ("実用化", "商業化") in got[0].forms and len(rcon.merge(root, edges, "なし", names)) == 3
+
+
+def test_words_of_opposite_meaning_are_never_joined():
+    """目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: merge。
+    評価: LLM が同じと答えても、向きの逆の言葉は別のまま。向きの同じ言葉どうしは、それぞれそろう。「劣化の抑制」は良い方と数える。"""
+    def edge(x, y):
+        return rcon.Edge(x, "blocks", y, [(1, 1)], set())
+
+    names = ["実用化", "安定性の欠如", "安定性", "長期安定性", "劣化のしやすさ", "劣化の抑制", "不均一性"]
+    got = rcon.merge("実用化", [edge("不均一性", "安定性"), edge("安定性の欠如", "実用化"), edge("劣化のしやすさ", "実用化"), edge("塩", "長期安定性"), edge("油", "劣化の抑制")], "2, 3, 4, 5, 6", names)
+    assert [(e.x, e.y) for e in got] == [("不均一性", "安定性"), ("安定性の欠如", "実用化"), ("塩", "安定性"), ("油", "安定性")]
 
 
 def test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject():

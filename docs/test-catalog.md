@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6403 テスト（目的の未記入 7 ファイル）
-- E2E: 237 spec、626 テスト
+- backend: 544 ファイル、6407 テスト（目的の未記入 7 ファイル）
+- E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
 
@@ -6837,6 +6837,8 @@
 - `test_values_of_an_experiment_are_not_mixed_with_products` — 目的: 実験の値を製品の値の隣に置かない。根拠: 実験のセルの 80 回が製品の寿命として載り、逆の勧めになった。対象: fill。
 - `test_a_value_that_cannot_be_pinned_to_its_sentence_is_dropped` — 目的: 指した文で確かめられない値を表に入れない。根拠: 依頼「値がその文に実際に書いてあることをコードで確かめる」。対象: read_values。評価: why のどれでも、値が 1 つも残らない。
 - `test_a_product_of_another_kind_is_not_a_value_of_the_thing` — 目的: 電気自動車や電池の一般論の値を、家庭用の電源の値にしない。根拠: 全固体の電源の寿命に、電動バイクの 100,000 回が入った（2026-12-25 の実測）。対象: Finder.fits・read_values・Scope.sort。
+- `test_a_value_of_the_next_row_is_not_taken_for_the_product` — 目的: 隣の行の製品の値を取り違えない。根拠: 表の行が 1 つの文につながった資料で、前の行の ¥83,400 が次の行の製品の値として返ってきた（2026-12-25 の実測）。対象: _same_row・read_values。
+- `test_a_condition_written_in_the_heading_of_the_table_counts_as_evidence` — 目的: 見出しに条件がある表の値を捨てない。根拠: 「£850 – £1,200（1kWh Unit）」が、判定係が値の行だけを挙げたため「1kWh が根拠の文に無い」と下げられ、マスが空になった（2026-12-25 の実測）。
 - `test_a_condition_that_is_not_in_the_source_is_not_shown` — 目的: 値に、資料に無い条件を付けない。根拠: 同上。対象: read_values。評価: 作った条件だけが消え、値は残る。
 - `test_values_the_check_does_not_support_never_reach_the_table_or_the_record` — 目的: 使うのは照合を通った値だけ。根拠: 依頼の表の形 (4)。対象: fill・research_shape.confirm。評価: 食い違うと判定した値は空になり、「外した文」にも数えない。LLM に届かないときは表を作らない。
 - `test_only_values_of_the_same_sentence_are_marked_as_comparable` — 目的: 条件の違う値どうしに「いちばん良い」の色を付けない。根拠: 別の容量の重さを比べて誤読させる。対象: fill の attributes。評価: 同じ文に両方の値がある重さだけが、小さいほど良い。
@@ -6852,12 +6854,14 @@
 
 - `test_every_edge_has_a_meaning_a_source_and_a_quote_from_it` — 目的: 出典の無い辺・中身の無い関係を出さない。根拠: 4 本中 3 本が出典未確認だった。対象: build・read_edges。評価: 全部の辺に、資料の本文にある抜き書きと番号がある。関係は決めた名前だけ。
 - `test_an_edge_that_cannot_be_pinned_to_its_sentence_is_dropped` — 目的: 指した文で確かめられないつながりを図に入れない。根拠: 依頼「両端の言葉か別名がその文に出ることをコードで確かめる」。対象: read_edges。評価: why のどれでも、辺が 1 つも残らない。
+- `test_the_subject_may_be_said_in_other_words_but_nothing_else_may` — 目的: 問いの答えになる壁を、主題の言い方が違うだけで落とさない。根拠: 「安定性の欠如で利用が限られてきた」に「実用化」と書いていないため、主題につながる関係が 7 本とも落ち、図が答えにならなかった（2026-12-25 の実測）。
 - `test_edges_the_check_does_not_support_are_not_drawn` — 目的: 向きや関係の取り違えを出さない。根拠: 言葉が文にあるだけでは、関係は確かめられない。対象: build。評価: 食い違うと判定した辺と、それだけでつながっていた言葉が消える。2 本に満たなければ図を作らない。
 - `test_the_tree_starts_at_the_subject_and_keeps_the_direction_of_the_source` — 目的: 原因をたどって読める並びにしつつ、向きを資料のとおりに保つ。根拠: 画面は親から子への 1 本ずつで描く。対象: tree・render_mermaid。評価: 根から 1 段ずつ下り、札は親から見た役割、矢印は「A が B を起こす」の向き。
 - `test_words_that_do_not_reach_the_subject_get_no_made_up_link` — 目的: 根とのつながりを作り話にしない。根拠: 前の作りは、確かめられない言葉も「で説明される」で根につないだ。対象: tree と画面の写し。評価: 根とのつながりの無い言葉として置き、画面でも link が無い。
 - `test_sentences_of_another_field_are_not_shown_to_the_llm` — 目的: 別の分野の話を混ぜない。根拠: 半導体の樹脂の封止の話が図に入った。対象: material・subject_rule。評価: 問いの主題の名前が題名にも文にも無い資料は渡らない。主題の名前がどの資料にも無いときは、絞らない。
 - `test_checked_sentences_of_the_report_come_first_and_explain_the_link` — 目的: 本文で確かめた文を活かす。根拠: 依頼「照合済みの一覧の文から取り出させる」。対象: material と、つながり・言葉の説明。評価: 照合済みの言い直しがつながりの説明になり、使わなかった文はその言葉の説明に付く。
 - `test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources` — 目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: merge。
+- `test_words_of_opposite_meaning_are_never_joined` — 目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: merge。
 - `test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject` — 目的: 「鉛の毒性が太陽電池を妨げる」のような、意味の通らない辺を出さない。根拠: 2026-12-25 の実測。対象: build。評価: 主題（〜の実用化）を妨げると読み替え、その文で照合する。日本語にできなかった英語の言い方は並べない。
 - `test_the_number_of_words_stays_in_the_budget` — 目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。
 - `test_the_graph_is_suggested_by_the_words_of_the_question` — 目的: 仕組み・理由・つながりを尋ねる問いに、図を勧める。根拠: 新しい計画は意図の形を作らないので、図が 1 度も勧められなくなっていた（2026-12-25）。対象: research_budget.suggest。
@@ -9447,6 +9451,7 @@
 目的: 目的: 調査の深さと形の画面。深さ（自動・さっと・しっかり・とことん）と形（自動・表・つながりの図）を小さなボタンで選べ、各選択に時間の目安と向く問いが 1 行で出ること （量の内訳はエキスパートだけ）。選んだ深さ・形・情報源（論文だけ）が送信に載ること。前の版の選択（ブラウザと会話の記録）が読み替わること。 表は並べ替えられ、不明の印・引用番号が見え、値を押すと抜き書きと出典（ホスト）が指の位置に出ること。 つながりは種類・出典・出典未確認の印が見え、開くと説明と抜き書きが出ること。置いた前提を直して調べ直せること。 形の自動は勧めるだけ（計画の確認・止めた調査・終わった調査で、勧めから選び直せる）。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-18 利用者「エアコンの比較なら、各社の最新モデルと価格・性能を比較評価」「深く調べてつながりを示す」「一旦求めていることをブレストしてから調べる」。 2026-12-25: 深さ 4 × 検索深度 4 × 調べ方 5 の選択を、深さ 3 段と形に作り直した（docs/design-research-renewal.md §2.1）。前の版の記録は OLD で、今の版の記録は USED で試す。 対象: file:frontend/src/features/workflows/ResearchShape.tsx, file:frontend/src/features/workflows/assistantMode.ts, file:backend/app/workflows/research_view.py
 
 - compare table sorts, marks unknown and shows quote with source (${width}px)
+- cells list several values with their own sources (${width}px)
 - concept links show relation, source and unsupported mark (${width}px)
 - depth and shape pickers open at the finger and the choices ride on send (${width}px)
 - choices left by the previous version are read as the new ones (${name})
@@ -10946,8 +10951,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7029・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 148 件
+- 試験ファイル 781・試験 7034・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 150 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11054,7 +11059,9 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。`（ファイルが無い）
+  - `backend/tests/test_research_compare.py`: `research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）
+  - `backend/tests/test_research_concepts.py`: `read_edges。評価: 主題の物の話をしている資料の文なら主題だけ認める。別の分野の資料・主題でない言葉では認めない。「熱」のような 1 字は、語の中の字では数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）
