@@ -669,7 +669,9 @@ class Pace:
             raise
 
 
-DUCK_PACE = Pace(burst=7, every=2.5, rest=60)
+# 間隔を空けても、短い間に 11 本目で断られた（同日 2 回）。調査は 1 周目と 2 周目で合わせて 10 本までにする
+DUCK_PACE = Pace(burst=7, every=4, rest=60)
+DUCK_ROOM = (6, 4)
 DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
 
 
@@ -717,6 +719,14 @@ async def _without_searxng() -> bool:
         return not await asyncio.to_thread(searxng.registered)
     except SQLAlchemyError as e:
         raise SearchEngineError(f"SearXNG の登録を確かめられません: {type(e).__name__}") from e
+
+
+async def web_room(engine: str, searxng_url: str = "") -> tuple[int, int] | None:
+    """調査の 1 周目と 2 周目に頼んでよい一般検索の本数。DuckDuckGo だけのときに少なくする。None は決まりどおり。"""
+    try:
+        return DUCK_ROOM if engine != "searxng" or not searxng_url and await _without_searxng() else None
+    except SearchEngineError:      # 登録を確かめられない。検索そのものが理由つきで失敗する
+        return None
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",

@@ -71,7 +71,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True, academic_for_dig: bool = True,
-              search_notes: list[str] | None = None) -> dict:
+              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
     from app.workflows.research_source_quality import apply_quality, mark_single_source
@@ -85,6 +85,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     c_search = clock.wrap(meter.count("search", complete), rbroad.COLLECT_PART)
     c_shape = shape_clock.wrap(meter.count("search", complete), 1.0)
     c_write, c_verify = meter.count("write", complete), meter.count("verify", complete)
+    room = web_room or rs.WEB_ROOM
     ledger = meter.ledger = BudgetLedger(flow.calls, verify=False)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
 
@@ -114,7 +115,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                            allow=lambda: ledger.take("overview"), papers=flow.papers, pool=flow.pool) as gather:
         gather.add(initial_sources or [], rs.Ask("provided", query))
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
-        await gather.collect(rs.first_asks(outline, allowed), pages=flow.fetch)
+        await gather.collect(rs.first_asks(outline, allowed, room[0]), pages=flow.fetch)
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
@@ -123,7 +124,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                                                 _repositories(query, outline, gather, allowed, clock))
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
-            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries)
+            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, terms=[w.term for w in seen.words], room=room[1])
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
@@ -269,7 +270,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
     from app.workflows.claim_check import _terms
 
-    of_word = {w.query: i for i, w in enumerate(words)}
+    of_word = {q: i for i, w in enumerate(words) for q in (w.query, w.term)}
     terms = [_terms(f"{a.name} {a.query}") for a in outline.aspects]
     groups: list[list[int]] = [[] for _ in outline.aspects]
     about: list[list[int]] = [[] for _ in words]

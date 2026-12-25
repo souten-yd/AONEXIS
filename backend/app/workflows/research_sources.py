@@ -19,10 +19,10 @@ Search = Callable[[str, int], Awaitable[list[dict]]]
 SearchFrom = Callable[[str, str, int], Awaitable[list[dict]]]
 
 WEB_RESULTS, PAPER_RESULTS = 10, 8
-WEB_FIRST, WEB_NEXT = 12, 6      # 1 周目と 2 周目の一般検索の本数の上限
+WEB_ROOM = (12, 6)      # 1 周目と 2 周目の一般検索の本数の上限。SearXNG の無い機械（DuckDuckGo だけ）では research_tools.DUCK_ROOM まで減らす
 LOCAL = ("rag", "knowledge", "local_code", "patent", "market")      # 渡された専用の検索の関数が受け持つ情報源
 # 検索元 → 利用者が選ぶ情報源の名前。選ばれていない物へは問い合わせない
-NEEDS = {"web": "web", "hackernews": "web", "github": "github", "openalex": "academic", "openalex_recent": "academic",
+NEEDS = {"web": "web", "hackernews": "web", "wikipedia": "web", "github": "github", "openalex": "academic", "openalex_recent": "academic",
          "arxiv": "academic", "europepmc": "academic", **{name: name for name in LOCAL}}
 BY_KIND = {
     "tech": ("github", "hackernews", "openalex_recent"),
@@ -55,7 +55,7 @@ def _papers(outline: Outline, names: tuple[str, ...] | list[str]) -> list[Ask]:
     return [Ask(name, {"arxiv": _quoted(outline.phrases[:2]), "openalex": (outline.en or [words])[0]}.get(name, words), PAPER_RESULTS) for name in names]
 
 
-def first_asks(outline: Outline, allowed: list[str] | set[str]) -> list[Ask]:
+def first_asks(outline: Outline, allowed: list[str] | set[str], room: int = WEB_ROOM[0]) -> list[Ask]:
     """1 周目に頼む検索。allowed は利用者が選んだ情報源（秘密の会話・守る資料では、手元の物だけが来る）。並びは大事な順。"""
     asks: list[Ask] = []
     if "web" in allowed:
@@ -65,8 +65,8 @@ def first_asks(outline: Outline, allowed: list[str] | set[str]) -> list[Ask]:
         keep = distinct([*whole, *(a.query for a in outline.aspects), *again])
         # 観点の検索語が問い全体の物とほぼ同じなら、1 本にまとめて観点の番号を付ける
         owner = {q: next((i for i, a in enumerate(outline.aspects) if same_query(a.query, q)), -1) for q in keep}
-        room = WEB_FIRST - len(whole) - len(gov) - len(again)      # 多すぎるときは、後ろの観点から落とす（言い換えは落とさない）
-        late = {q for q in [q for q in keep if owner[q] >= 0][max(room, 0):]}
+        left = room - len(whole) - len(gov) - len(again)      # 多すぎるときは、後ろの観点から落とす（言い換えは落とさない）
+        late = {q for q in [q for q in keep if owner[q] >= 0][max(left, 0):]}
         web = [Ask("web", q, WEB_RESULTS, owner[q]) for q in keep if q not in late]
         asks += [*web[:2], *(Ask("web", q) for q in gov), *web[2:]]
     names = list(dict.fromkeys(n for kind in outline.kinds for n in BY_KIND.get(kind, ())))
@@ -81,11 +81,13 @@ def first_asks(outline: Outline, allowed: list[str] | set[str]) -> list[Ask]:
     return [a for a in dict.fromkeys(asks) if NEEDS[a.source] in allowed]
 
 
-def next_asks(outline: Outline, wanted: list[tuple[str, int]], allowed: list[str] | set[str], asked: list[str]) -> list[Ask]:
-    """2 周目に頼む検索。wanted は（検索語, 観点の番号）で、大事な順。asked は 1 周目までに使った検索語。"""
+def next_asks(outline: Outline, wanted: list[tuple[str, int]], allowed: list[str] | set[str], asked: list[str], *, terms: list[str] | None = None,
+              room: int = WEB_ROOM[1]) -> list[Ask]:
+    """2 周目に頼む検索。wanted は（検索語, 観点の番号）で、大事な順。asked は 1 周目までに使った検索語。
+    terms は新しく見えてきた言葉。何のことかは、まず百科で引く（一般検索の枠を使わない）。"""
     owner = {q: i for q, i in reversed(wanted)}
     queries = distinct([q for q, _ in wanted], asked)
-    out = [Ask("web", q, WEB_RESULTS, owner[q]) for q in queries[:WEB_NEXT]]
+    out = [Ask("web", q, WEB_RESULTS, owner[q]) for q in queries[:room]] + [Ask("wikipedia", t, 2) for t in terms or [] if t not in asked]
     paper = "openalex" if "academic" in outline.kinds or "web" not in allowed else "openalex_recent" if "new" in outline.kinds else ""
     if paper:
         out += [Ask(paper, q, PAPER_RESULTS, owner[q]) for q in queries if not is_japanese(q)][:1 if "web" in allowed else 3]
@@ -119,5 +121,8 @@ def searcher(web: Search, special: SearchFrom | None = None, outline: Outline | 
         from app.workflows import external_search
 
         found = await external_search.search(source, query, limit)
+        if source == "wikipedia":      # 似た名前の別の項目が返る。引いた言葉が出てくる項目だけにする
+            names = [n.casefold() for n in re.split(r"[（()）]", query) if len(n.strip()) > 1]
+            return [x for x in found if any(n.strip() in f"{x['title']} {x['snippet']}".casefold() for n in names)]
         return [x for x in found if outline is None or source not in GATED or on_topic(outline, x)]
     return search
