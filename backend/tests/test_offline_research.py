@@ -456,25 +456,18 @@ def test_pressing_midway_cancels_running_generation(admin_client, monkeypatch):
     assert canceled == ["job-of-1"]
 
 
-def test_deep_source_selection_is_not_an_owner_override_from_request_json(monkeypatch):
-    from app.workflows.chat_persist import SendBody
-
+def test_only_papers_selected_stays_only_papers(monkeypatch):
+    """学術だけを選んだ調べに、選んでいない Web を足さない（前の版の画面が送る余分な鍵があっても、断らずに同じ結果）。"""
     cr, captured = _deep_stubs(monkeypatch)
-    marker = {"preserve_academic_only": True, "_owner_academic_selection": [1, "fake-conversation"]}
-    parsed = SendBody.model_validate({"content": "q", "mode": "deep", "deep_sources": ["academic"], **marker})
-    assert parsed._owner_academic_selection is None
-    body = cr.SearchBody.model_validate({"query": "q", "mode": "deep", "source_types": ["academic"], **marker})
-    asyncio.run(cr._deep_search(body))
+    asyncio.run(cr._deep_search(cr.SearchBody.model_validate({"query": "q", "mode": "deep", "source_types": ["academic"], "preserve_academic_only": False})))
     assert captured["requested_source_types"] == ["academic"]
-    assert captured["preserve_academic_only"] is False
 
 
-def test_locked_deep_research_discards_internal_academic_override(monkeypatch):
+def test_locked_deep_research_with_only_papers_selected_stays_local(monkeypatch):
+    """秘密の会話では、学術だけを選んでいても、外へ出ずに手元の資料だけを調べる。"""
     from app.security.offline import confidential_scope
 
     cr, captured = _deep_stubs(monkeypatch)
     with confidential_scope():
-        body = cr.SearchBody(query="q", mode="deep", source_types=["academic"])
-        asyncio.run(cr._deep_search(body, preserve_academic_only=True))
-    assert captured["requested_source_types"] == ["rag", "local_code"]
-    assert captured["preserve_academic_only"] is False
+        asyncio.run(cr._deep_search(cr.SearchBody(query="q", mode="deep", source_types=["academic"])))
+    assert captured["requested_source_types"] == ["rag", "local_code"] and captured["compare_allowed"] is False

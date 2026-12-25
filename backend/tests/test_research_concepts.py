@@ -9,12 +9,12 @@
 """
 import asyncio
 import json
+from contextlib import nullcontext
 
 from app.security import offline
 from app.workflows import research_budget as rb
 from app.workflows import research_concepts as rcon
-from app.workflows.deep_research import run_deep_research
-from tests.test_research_search_stage import _harness
+from tests.research_fakes import FakeLlm, FakeWeb, research
 
 
 def run(coro):
@@ -128,38 +128,47 @@ def test_only_suggests_the_graph_when_the_shape_is_auto():
     assert rb.suggest("table", "survey", "dig") == "" and rb.suggest("graph", "compare", "") == ""
 
 
-def _deep(shape="auto", allowed=True, level="standard"):
-    plan_inputs = []
-    base, _w, academic, _f = _harness(plan_inputs)
-    inner = make_complete()
-
-    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
+class WithGraph(FakeLlm):
+    """流れ全体の偽の LLM に、図の段の返事を足した物。"""
+    async def __call__(self, messages, *, max_tokens, response_format=None):
         if (response_format or {}).get("name", "").startswith("research_concepts"):
-            return await inner(messages, response_format=response_format)
-        return await base(messages, max_tokens=max_tokens, response_format=response_format)
+            return await make_complete()(messages, response_format=response_format)
+        return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
 
-    return run(run_deep_research("量子コンピュータはどういう原理で動くのか", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                 verify=False, budget=rb.choose(level, shape, local=not allowed), compare_allowed=allowed))
+
+def deep(shape="auto", allowed=True, level="standard"):
+    """調査を 1 本、最後まで通す（図の段を含む）。概念の検索には上のページを、ほかの検索にはふつうのページを返す。"""
+    general = FakeWeb()
+
+    async def search(query, limit):
+        return [r for r in await web(query, limit) if r["url"] in PAGES] or await general.search(query, limit)
+
+    async def read(url, limit):
+        return await fetch(url, limit) or await general.read(url, limit)
+
+    return research("量子コンピュータはどういう原理で動くのか", llm=WithGraph(), web_search=search, page_fetch=read, verify=False,
+                    budget=rb.choose(level, shape, local=not allowed), compare_allowed=allowed)
 
 
 def test_deep_research_graph_puts_section_in_report():
-    out = _deep("graph")
-    r = out["research"]
-    assert "## 根っこまで（つながり）" in out["report"] and "```mermaid" in out["report"]
-    assert r["dig"]["ran"] and r["dig"]["concepts"][0]["name"] == "ジョセフソン接合"
-    assert (r["budget"]["level"], r["budget"]["shape"]) == ("standard", "graph")
-    n = r["dig"]["sources"]["https://edu.test/josephson"]["n"] if "https://edu.test/josephson" in r["dig"]["sources"] else None
-    assert any(s["url"] == "https://edu.test/josephson" for s in out["sources"]) and n is not None
-    assert f"[{n}]" in out["report"]
+    out = deep("graph")
+    dig = out.research["dig"]
+    assert "## 根っこまで（つながり）" in out.report and "```mermaid" in out.report
+    assert dig["ran"] and dig["concepts"][0]["name"] == "ジョセフソン接合"
+    assert (out.research["budget"]["level"], out.research["budget"]["shape"]) == ("standard", "graph")
+    n = dig["sources"]["https://edu.test/josephson"]["n"]
+    assert out.result["sources"][n - 1]["url"] == "https://edu.test/josephson" and f"[{n}]" in out.report
 
 
 def test_deep_research_default_and_protected_do_not_dig():
-    base = _deep()
-    assert base["research"]["dig"] is None and base["research"]["budget"]["shape"] == "auto" and "根っこまで" not in base["report"]
-    assert _deep(level="thorough")["research"]["dig"]["ran"]            # とことんは、形が自動でも鍵の概念を掘る
-    prot = _deep("graph", allowed=False)
-    assert prot["research"]["dig"]["skipped_reason"] == "protected" and "根っこまで" not in prot["report"]
-    assert prot["research"]["budget"]["local"] and prot["research"]["budget"]["after"]["rounds"] == 4       # 動かさないなら周回も減らさない
+    base = deep()
+    assert base.research["dig"] is None and base.research["budget"]["shape"] == "auto" and "根っこまで" not in base.report
+    assert deep(level="thorough").research["dig"]["ran"]            # とことんは、形が自動でも鍵の概念を掘る
+    for scope, reason in ((nullcontext, "no_web"), (offline.confidential_scope, "protected")):      # 画面に出す理由: Web を選んでいない・守る資料
+        with scope():
+            kept = deep("graph", allowed=False)
+        assert kept.research["dig"]["skipped_reason"] == reason and "根っこまで" not in kept.report
+        assert kept.research["budget"]["local"]
 
 
 def test_concept_without_relation_in_sources_is_not_in_graph():

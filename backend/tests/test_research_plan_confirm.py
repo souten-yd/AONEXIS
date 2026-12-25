@@ -4,70 +4,50 @@
 やめた設定（段ごとのモデル・規模など）を、古い画面が送ってきても断らず、保存しないこと。
 評価: 模擬の LLM・検索・取得だけ（外へは出ない）。
 対象: file:backend/app/workflows/research_plan_confirm.py, file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/research_keys.py
-根拠: docs/design-research-renewal.md §2.1。規模（dr_scale）と段ごとのモデル（dr_roles）の試験は、機能をやめたので外した（2026-12-25）。
+根拠: docs/design-research-renewal.md §2.1。規模（dr_scale）と段ごとのモデル（dr_roles）、計画の前のブレスト（dr_intent）の試験は、機能をやめたので外した（2026-12-25）。
 """
 import asyncio
 import json
 
-import pytest
-
 from app.workflows import research_keys as rk
 from app.workflows import research_plan_confirm as rpc
-from app.workflows.deep_research import revise_plan, run_deep_research
+from app.workflows.deep_research import revise_plan
+from tests.research_fakes import QUERIES, FakeLlm, research
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-class Harness:
-    def __init__(self, fail_models=()):
-        self.calls: list[tuple[str, str]] = []      # (モデル, 段)
-        self.fail = set(fail_models)
-        self.fetched = []
-        self.searches = 0
-
-    def make(self, model):
-        async def complete(messages, *, max_tokens, response_format=None):
-            name = (response_format or {}).get("name") or "text"
-            self.calls.append((model, name))
-            if model in self.fail:
-                raise RuntimeError("model down")
-            if name == "deep_research_plan":
-                return json.dumps({"objective": "x", "sub_questions": ["a", "b"], "search_queries": ["q1", "q2"], "evaluation_criteria": [], "source_types": ["web"]})
-            if name == "deep_research_assessment":
-                return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
-            return "## 章\n\n本文。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
-        return complete
-
-    async def web(self, query, limit):
-        self.searches += 1
-        return [{"title": f"W{i}", "url": f"https://w{i}.test/{query}", "snippet": "要約 " * 80} for i in range(12)]
-
-    async def academic(self, query, limit):
-        return []
-
-    async def fetch(self, url, limit):
-        self.fetched.append(url)
-        return "本文 " * 100
-
-
-def _run(h, query, **kw):
-    return run(run_deep_research(query, complete=h.make("main"), web_search=h.web, academic_search=h.academic, page_fetch=h.fetch,
-                                 verify=False, max_rounds=4, max_search_calls=24, **kw))
-
-
 def test_plan_only_stops_after_plan_and_override_skips_planning():
-    h = Harness()
-    r = _run(h, "MXene とは", plan_only=True)
-    assert r["mode"] == "deep_plan" and r["plan"]["search_queries"] == ["q1", "q2"]
-    assert h.searches == 0 and [n for _, n in h.calls] == ["deep_research_plan"]
-    h2 = Harness()
+    """目的: 計画の確認では計画だけを作って止まり（検索は 0 回）、続きは確かめた計画の検索語をそのまま使って計画を作り直さない。"""
+    first = research("MXene とは", plan_only=True)
+    assert first.result["mode"] == "deep_plan" and set(QUERIES) <= set(first.result["plan"]["search_queries"])
+    assert first.web.queries == [] and [kind for kind, _ in first.llm.calls] == ["plan"]
     plan = {"objective": "直した", "sub_questions": ["a", "b"], "search_queries": ["edited1", "edited2"], "evaluation_criteria": [], "source_types": ["web"]}
-    r2 = _run(h2, "MXene とは", plan_override=plan)
-    assert "deep_research_plan" not in [n for _, n in h2.calls]            # 計画は作り直さない
-    assert r2["research"]["plan"]["search_queries"] == ["edited1", "edited2"]
-    assert r2["research"]["stage_log"][-1]["llm_calls"] <= r2["research"]["llm"]["calls"]
+    second = research("MXene とは", plan_override=plan)
+    assert second.llm.of("plan") == [] and {"edited1", "edited2"} <= set(second.web.queries)
+    assert second.research["plan"]["search_queries"] == ["edited1", "edited2"]
+    assert second.research["stage_log"][-1]["llm_calls"] <= second.research["llm"]["calls"]
+
+
+def test_assumptions_are_shown_in_the_confirmation_edited_and_open_the_report():
+    """目的: 計画に置いた前提は、確認の画面に出て、直せて、続きの調査の計画と報告の冒頭に残る。前の版の計画が持つ「聞きたいこと」も今までどおり見せる。"""
+    planned = research(llm=FakeLlm(outline={"premises": ["予算 15 万円"]}), plan_only=True).result["plan"]
+    assert planned["intent"]["assumptions"] == ["予算 15 万円"]
+    planned["intent"].update(questions=["寒冷地か"], concepts=["APF"])
+    text = rpc.render("q", planned, None)
+    assert "**前提**" in text and "予算 15 万円" in text and "**聞きたいこと**" in text and "寒冷地か" in text
+    seen = {}
+
+    async def complete(messages, *, max_tokens=0, response_format=None):
+        seen["schema"] = response_format["schema"]
+        return json.dumps({**{k: v for k, v in planned.items() if k != "intent"}, "assumptions": ["予算 20 万円"]})
+
+    revised = run(revise_plan(planned, "予算は 20 万円", complete))
+    assert "assumptions" in seen["schema"]["properties"] and revised["intent"]["assumptions"] == ["予算 20 万円"] and revised["intent"]["concepts"] == ["APF"]
+    out = research(plan_override=revised)
+    assert out.llm.of("plan") == [] and out.report.startswith("## 前提") and "予算 20 万円" in out.report[:200] and "予算 15 万円" not in out.report
 
 
 def test_plan_confirm_reply_classification_and_render():

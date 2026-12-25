@@ -9,14 +9,12 @@ LLM が値を書くと作り話が表に入る危険があるため、抜き書�
 """
 import asyncio
 import json
-
-import pytest
+from contextlib import nullcontext
 
 from app.security import offline
 from app.workflows import research_compare as rc
-from app.workflows.deep_research import run_deep_research
 from app.workflows import research_budget as rbud
-from tests.test_research_search_stage import _harness
+from tests.research_fakes import FakeLlm, research
 
 
 def run(coro):
@@ -155,44 +153,42 @@ def test_number_of_entities_stays_in_range():
     assert rc.clamp_n(99) == rc.MAX_N and rc.clamp_n("x") == rc.DEFAULT_N
 
 
-def _deep(form="auto", allowed=True, shape="compare"):
-    plan_inputs = []
-    base, _w, academic, _f = _harness(plan_inputs)
-    inner = make_complete()
+class WithTable(FakeLlm):
+    """流れ全体の偽の LLM に、表の段の返事を足した物。"""
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        system = messages[0]["content"]
+        if system in (rc.SCOPE_SYSTEM, rc.ATTR_SYSTEM, rc.EXTRACT_SYSTEM) or system.startswith(("検索結果の一覧から", "候補の一覧から", "比較表を基に")):
+            return await make_complete()(messages)
+        return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
 
-    async def complete(messages, *, max_tokens=0, response_format=None):
-        if (response_format or {}).get("name") == "deep_research_plan":
-            body = json.loads(await base(messages, max_tokens=max_tokens, response_format=response_format))
-            body["shape"] = shape
-            return json.dumps(body)
-        if messages[0]["content"] in (rc.SCOPE_SYSTEM, rc.ATTR_SYSTEM, rc.EXTRACT_SYSTEM) or messages[0]["content"].startswith(("検索結果の一覧から", "候補の一覧から", "比較表を基に")):
-            return await inner(messages)
-        return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
-    return run(run_deep_research("家庭用エアコンを比較", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                 verify=False, budget=rbud.choose("standard", form, local=not allowed), compare_allowed=allowed))
+def deep(form="auto", allowed=True, question="家庭用エアコンを比較", **kw):
+    """調査を 1 本、最後まで通す（表の段を含む）。"""
+    return research(question, llm=WithTable(), web_search=web, page_fetch=fetch, verify=False, budget=rbud.choose("standard", form, local=not allowed), compare_allowed=allowed, **kw)
 
 
 def test_deep_research_default_does_not_run_table_but_suggests():
-    out = _deep()
-    assert out["comparison"] is None and out["research"]["budget"]["suggested"] == "table" and not out["research"]["compare"]["ran"]
+    out = deep()
+    assert out.result["comparison"] is None and out.research["budget"]["suggested"] == "table" and not out.research["compare"]["ran"]
 
 
 def test_deep_research_explicit_compare_puts_table_in_outcome_and_report():
-    out = _deep("table")
-    assert out["comparison"]["entities"] == ["東芝", "ダイキン"]
-    assert "## 比べる（表）" in out["report"] and "| 対象 |" in out["report"]
-    assert out["research"]["compare"]["ran"] and any(s["url"] == "https://toshiba.test/spec" for s in out["sources"])
-    key = out["comparison"]["cells"]["東芝"]["APF"]["source_key"]
-    n = out["comparison"]["sources"][key]["n"]
-    assert out["sources"][n - 1]["url"] == "https://toshiba.test/spec" and f"7.2 [{n}]" in out["report"]
+    out = deep("table")
+    table, sources = out.result["comparison"], out.result["sources"]
+    assert table["entities"] == ["東芝", "ダイキン"]
+    assert "## 比べる（表）" in out.report and "| 対象 |" in out.report
+    assert out.research["compare"]["ran"] and any(s["url"] == "https://toshiba.test/spec" for s in sources)
+    n = table["sources"][table["cells"]["東芝"]["APF"]["source_key"]]["n"]
+    assert sources[n - 1]["url"] == "https://toshiba.test/spec" and f"7.2 [{n}]" in out.report
 
 
 def test_deep_research_protected_does_not_make_a_table():
     """自動で表の段を動かす設定（dr_compare_auto）はやめた。形が自動なら、いつも勧めるだけ（上の試験）。"""
-    prot = _deep("table", allowed=False)
-    assert prot["comparison"] is None and prot["research"]["compare"]["skipped_reason"] == "protected"
-    assert _deep(shape="survey")["research"]["budget"]["suggested"] == ""
+    for scope, reason in ((nullcontext, "no_web"), (offline.confidential_scope, "protected")):      # 画面に出す理由: Web を選んでいない・守る資料
+        with scope():
+            kept = deep("table", allowed=False)
+        assert kept.result["comparison"] is None and kept.research["compare"]["skipped_reason"] == reason
+    assert deep(question="家庭用エアコンの仕組み").research["budget"]["suggested"] == ""
 
 
 def test_every_json_call_passes_a_strict_json_schema_response_format():
