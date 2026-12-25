@@ -414,3 +414,19 @@ def test_every_aspect_gets_its_own_search_and_nearby_sources():
     sources = [{"title": f"保険の補償 {i}", "snippet": "保険の補償の説明。" + ("脅威は増えている。" if i == 4 else ""), "aspect": 0} for i in range(8)]
     groups = {g.title: g.numbers for g in rf.group(outline, sources, [])}
     assert groups == {"補償の範囲": list(range(1, 9)), "最近の脅威": [5], "海外の制度": []}
+
+
+def test_sources_of_the_whole_question_are_spread_over_the_aspects():
+    """目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
+    根拠: 55 件のうち 24〜31 件が 1 つの観点に集まり、12 行の一覧を書くのにそこだけ約 20 秒かかった（2026-12-25 実測 3 本）。
+    対象: research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。"""
+    from app.workflows import research_flow as rf
+    from app.workflows.research_outline import Aspect
+
+    outline = _outline()
+    outline.aspects = [Aspect("補助金の額", "蓄電池 補助金"), Aspect("価格", "蓄電池 価格"), Aspect("設置", "蓄電池 設置")]
+    sources = [{"title": f"蓄電池の補助金 {i}", "snippet": "補助金の説明。", "aspect": 0 if i < 14 else -1} for i in range(30)]
+    first, *others = (g.numbers for g in rf.group(outline, sources, []))
+    assert first == list(range(1, 15)) and all(len(g) == 8 for g in others) and {n for g in (first, *others) for n in g} == set(range(1, 31))
+    sources = [{**s, "aspect": -1} for s in sources]
+    assert max(len(g.numbers) for g in rf.group(outline, sources, [])) == rf.MANY

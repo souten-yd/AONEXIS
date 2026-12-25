@@ -37,6 +37,7 @@ REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数�
 WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
+MANY = 12               # 問い全体の検索で見つけた資料は、これより少ない観点を先に選んで渡す（1 観点の一覧は 12 行まで）
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 URL_RE = re.compile(r"https?://[^\s<>()\]\[\"'ぁ-ん、。「」（）]+")      # 空白なしで続く「…を読んで」は含めない
 
@@ -298,7 +299,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
             rest.append(n)
     for n in rest:
         own = _terms(f"{sources[n - 1].get('title', '')} {sources[n - 1].get('query', '')}")
-        groups[max(range(len(groups)), key=lambda i: (len(own & terms[i]), -len(groups[i])))].append(n)
+        groups[max(range(len(groups)), key=lambda i: (len(groups[i]) < MANY, len(own & terms[i]), -len(groups[i])))].append(n)      # 1 観点に偏ると、そこだけ長く待つ
     have = [_terms(f"{s.get('title', '')} {s.get('snippet', '')}") for s in sources]
     spread = Counter(term for own in have for term in own)
     worth = [[sum(1 / spread[term] for term in t & own) for own in have] for t in terms]
@@ -349,7 +350,7 @@ async def _verified(checker: Any, report: str, metrics: dict, ledger: Any) -> tu
     record = {
         "status": out["gate"]["status"], "blockers": out["gate"]["blockers"], "warnings": out["gate"]["warnings"], "claims_checked": len(out["claims"]),
         **{k: out[k] for k in ("counts", "stats", "health", "citation_issues", "budget", "internal_conflicts", "removed_numbers", "quality", "citation_audit",
-                               "unit_suspects", "revised")},
+                               "unit_suspects")},
         "new_sources": 0,
         # 全部の主張を残す（sid=元の文の ID・ref=最も支えた出典の番号。保存の主張と ID で結ぶ）
         "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation",

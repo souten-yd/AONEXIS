@@ -52,7 +52,7 @@ def test_a_wrong_sentence_is_deleted_and_the_rest_stays():
     good = [f"{w}は大気の熱を使う方式だと説明されている。" for w in ("給湯機", "暖房機", "乾燥機")]
     out = checked([("17µm の銅箔の吸収損失は 1GHz で 3dB である。", [1]), *((text, [1]) for text in good)], source)
     body, _, result = out["report"].partition("## 検証の結果")
-    assert "3dB" not in body and all(text in body for text in good) and "3dB" in result and not out["revised"]
+    assert "3dB" not in body and all(text in body for text in good) and "3dB" in result
 
 
 

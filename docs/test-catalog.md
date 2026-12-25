@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6419 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6421 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -2194,6 +2194,7 @@
 - `test_sources_without_urls_deduplicate_by_title_not_root_path`
 - `test_local_project_adapter_excludes_secrets_dependencies_and_symlinks`
 - `test_local_files_are_chosen_by_what_they_say` — 目的: 手元のコードの調査で、問いの答えが書いてあるファイルの、その箇所を読むこと。
+- `test_local_files_are_ranked_by_whole_words_of_the_question` — 目的: 手元のコードの調査で、問いの話題のファイルを読むこと。
 - `test_local_files_leave_room_for_the_code_itself` — 目的: 設計書や試験の言葉がよく合っても、実装そのものを読むこと。根拠: 前の設計書に残る値を、今の動きとして答えた（2026-12-25）。
 - `test_workflow_deep_node_uses_shared_assistant_engine`
 - `test_claim_check_flags_sentences_their_sources_do_not_support` — 引用先の本文に支えられていない文・出典に無い数値を見つける（2026-11-17: 引用は番号の形式しか見ていなかった）。
@@ -6770,13 +6771,12 @@
 - `test_stops_when_the_next_round_returns_the_same_pages` — 2 周目に新しい資料が 1 件も増えなければ、そこで止める（2026-12-25 の新しい流れは、1 周目の中で同じページが返っても、足りない観点を 1 度は探す）。
 - `test_report_has_three_chapters_and_no_rewrite_pass`
 - `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
-- `test_no_aspect_lists_more_than_twelve_rows_and_the_rest_is_counted` — 資料が 12 件を超えて集まった観点も 12 行まで。載せなかった行の数は記録に残る。
+- `test_no_aspect_lists_more_rows_than_the_limit_and_the_rest_is_counted` — 資料が上限を超えて集まった観点も、一覧は上限の行数まで。載せなかった行の数は記録に残る。
 - `test_each_aspect_is_written_once_with_one_line_per_source` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
 - `test_an_item_whose_source_the_aspect_was_not_given_is_left_out` — 渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。
 - `test_the_sentence_number_is_read_wherever_the_model_puts_it` — 「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
 - `test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place` — 「12.3 内容」と書いた項目から、画面には [12]、主張ごとの根拠には原文の抜粋と位置が出る。途中の本文は、観点が書けるたびに届く。
 - `test_no_aspect_written_is_an_error`
-- `test_sources_from_other_queries_go_to_the_closest_aspect`
 - `test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_written` — 全部の項目を照合し、本文の件数と合う。照合は一覧のあと・結論の前に済む。
 - `test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion` — 食い違うと判定した項目は、本文からも、結論を書くための一覧からも外し、外したことを結果の章に書く。
 - `test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_there_is_nothing`
@@ -7011,6 +7011,7 @@
 - `test_progress_kinds_stay_the_same`
 - `test_nothing_goes_out_in_a_confidential_conversation` — 目的: 実物の入口をつないでも、秘密の会話の中では 1 回も通信しないこと。根拠: 止めるのは通信の直前の関数なので、集める側が文脈を落とすと守りが外れる。
 - `test_every_aspect_gets_its_own_search_and_nearby_sources` — 目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
+- `test_sources_of_the_whole_question_are_spread_over_the_aspects` — 目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
 
 ### backend/tests/test_research_levels.py
 
@@ -7027,6 +7028,7 @@
 - `test_defaults_of_the_three_entries_are_standard_and_local_code_stays_local`
 - `test_mcp_refuses_unknown_names_as_before`
 - `test_bodies_accept_old_values_and_reject_only_bad_new_names` — 前の版の画面・送信待ち・再開の記録に残った指定で、送信を断らない。新しい項目の間違いだけを断る。
+- `test_an_abbreviation_that_differs_by_one_letter_is_marked` — 目的: 資料が DER と書く所を DR と書いた文を、確認済みにしない。
 
 ### backend/tests/test_research_linkage.py
 
@@ -10963,8 +10965,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7046・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 151 件
+- 試験ファイル 781・試験 7048・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 154 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10992,6 +10994,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_deep_research.py`: `local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。`（ファイルが無い）
+  - `backend/tests/test_deep_research.py`: `local_research._words・_best_files。評価: 助詞をまたぐ切れ端は数えず、語のまとまりが合うファイルが先に来る。まとまりの無い問いでも選べる。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
@@ -11080,6 +11083,8 @@
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。`（ファイルが無い）
+  - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_research_rows.py`: `marks・items・fit（LLM は呼ばない）。返事の形は、そのときの実物の返事から取った。`（ファイルが無い）

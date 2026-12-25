@@ -162,6 +162,21 @@ def test_local_files_are_chosen_by_what_they_say(tmp_path, monkeypatch):
     assert own[0]["meta"]["path"] == "app/z.py" and "通信の直前で止める" in own[0]["snippet"] and len(own[0]["snippet"]) <= local_research.EXCERPT_CHARS
 
 
+def test_local_files_are_ranked_by_whole_words_of_the_question(tmp_path, monkeypatch):
+    """目的: 手元のコードの調査で、問いの話題のファイルを読むこと。
+    根拠: 問いを 2 字ずつに切り、「計画から」の「画か」「ら報」を珍しい語として重く数えていた。Deep Research の問いで遠隔操作や設定の画面のファイルを読んだ（2026-12-25 実測）。
+    対象: local_research._words・_best_files。評価: 助詞をまたぐ切れ端は数えず、語のまとまりが合うファイルが先に来る。まとまりの無い問いでも選べる。"""
+    from app.workflows import local_research
+
+    assert local_research._words("Deep Research は、計画から報告までどう動くか") == {"deep", "research", "計画", "報告"}
+    assert {"補助", "助金", "補助金額"} <= local_research._words("補助金額の決まり") and local_research._words("どうなっているか")
+    (tmp_path / "remote.py").write_text("# 画から報を受け取り、で動く。画かと、ら報の一覧\n" * 9)
+    (tmp_path / "steps.py").write_text("# 計画を立てて集め、最後に報告を書く\n")
+    monkeypatch.setattr(local_research.files, "resolve", lambda path: tmp_path.resolve())
+    own = [s["meta"]["path"] for s in local_research.inspect_local_project(str(tmp_path), "計画から報告までどう動くか", max_files=2)["sources"] if s["source"] == "Local code"]
+    assert own[0] == "steps.py"
+
+
 def test_local_files_leave_room_for_the_code_itself():
     """目的: 設計書や試験の言葉がよく合っても、実装そのものを読むこと。根拠: 前の設計書に残る値を、今の動きとして答えた（2026-12-25）。
     対象: local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。"""

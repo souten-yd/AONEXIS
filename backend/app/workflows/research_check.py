@@ -411,7 +411,7 @@ class Checker:
             out = "> 未検証: LLM の照合が全部失敗したため、このレポートは検証できていません。\n\n" + out
         elif gate["status"] == "needs_review":
             out = rv.review_banner(gate["blockers"]) + out
-        return {"report": out, "claims": self.claims, "gate": gate, "counts": counts, "sources": self.shelf.sources, "new_sources": [], "revised": False,
+        return {"report": out, "claims": self.claims, "gate": gate, "counts": counts, "sources": self.shelf.sources,
                 "budget": ledger.snapshot() if ledger else None, "internal_conflicts": conflicts, "stats": self.stats, "health": health,
                 "citation_issues": issues, "removed_numbers": removed, "unchecked_numbers": len(unchecked), "citation_audit": audit, "citation_stage": dr._citation_view({"claims": self.claims}),
                 "unsupported_claims": [], "unit_suspects": suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], count, self.claims)}
