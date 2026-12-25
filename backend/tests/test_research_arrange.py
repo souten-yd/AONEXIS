@@ -597,3 +597,14 @@ def test_an_answer_that_names_no_one_is_not_shown():
     対象: research_conclude.proved。評価: 主語も値も無い答えは使わない。値のある短い答えは使う。"""
     rows = [{"text": "AIエージェントと複数システムを連携させ、判断を伴う業務を自動化する。"}, {"text": "試行は 3 か月で終わる。"}]
     assert rcc.proved("1 はい\n2 はい", [(rows[0]["text"], [0]), ("試行を 3 か月で終える。", [1])], rows) == [1]
+
+
+def test_a_contradiction_needs_two_sources():
+    """目的・根拠: 「月額費用が、資料によって異なる。（資料 3）」のように、同じ資料の中の別の広さの値を見比べただけの項目が 3 つ並んだ（2026-12-25 の暖房の問いの実物）。
+    対象: research_next.chapter。評価: 食い違いは 2 件以上を指した物だけを載せ、対になる「次に掘る所」も一緒に落とす。食い違いでない項目は 1 件でも残す。"""
+    rows = [("6 畳は月 2,520 円である。", [3]), ("6 畳は月 3,300 円である。", [4])]
+    text = (f"{rnext.UNKNOWN_HEAD}\n- 6 畳の月の費用が、資料によって異なる。[3]\n- 6 畳の月の費用は、2,520 円とする資料と 3,300 円とする資料がある。[3][4]\n- 6 畳の月 2,520 円に、契約の基本料金が入るかがこの一覧では分からない。[3]\n"
+            f"{rnext.NEXT_HEAD}\n- 広さごとの月の費用\n- 6 畳の費用の試算の条件\n- 基本料金を含む月の費用")
+    out = rnext.chapter(text, query="暖房の費用", titles=["電気代"], rows=rows, differ=[], thin=[])
+    assert "資料によって異なる" not in out and "広さごとの月の費用" not in out
+    assert "3,300 円とする資料がある。（資料 3・4）" in out and "基本料金が入るか" in out and "- 6 畳の費用の試算の条件\n- 基本料金を含む月の費用" in out

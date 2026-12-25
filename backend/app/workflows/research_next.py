@@ -43,6 +43,7 @@ Row = tuple[str, list[int]]      # (文, 出典の番号)
 
 _ITEM = re.compile(r"\s*(?:[-*・•]|\d+[.)．]\s)\s*(\S.*)")
 _NONE = re.compile(r"\s*(?:[-*・•]\s*)?(?:特に)?(?:なし|ありません)[。.]?\s*$")      # 書くことが無いという返事
+_DIFFER = re.compile(r"資料(?:によって|(?:の|どうしの)?間で|どうしで)|とする資料[とも].{0,80}とする資料")      # 資料どうしで食い違うと言う項目
 _FILLER = re.compile(r"この一覧(?:だけ)?(?:で|から)は|(?:明らか|明確|不明)(?:で(?:は)?|に)?|分か(?:ら|り)\w*|について|に関する|詳細|詳し[いく]|具体的\w?|全容|全体像|情報|内容|状況|方法"
                      r"|(?:調査|確認|整理|把握|調べ)\w*|してください|する|した|ない|です|ます|[のをがはにでともやな]")
 
@@ -134,6 +135,8 @@ def chapter(text: str, *, query: str, titles: list[str], rows: list[Row], differ
     項目の無い見出しは出さない。載せる物が 1 つも無ければ空。"""
     head, _, rest = tidy(text).partition(NEXT_HEAD)
     items = _items(head)
+    # 「資料によって異なる（資料 3）」は、同じ資料の中の別の条件の値を見比べただけ。食い違いは、2 件以上を指した物だけを載せる（2026-12-25 の暖房の問いでは 3 項目ともこれだった）
+    answered = {*answered, *(i for i, item in enumerate(items) if _DIFFER.search(unmarked(item)) and len({n for n, _ in points_of(item)}) == 1)}
     unknown = [line for i, item in enumerate(items) if i not in answered and not _bare(unmarked(item), titles) and (line := _checked(item, rows, query))]
     plain = "\n".join(f"- {line.strip()}" for line in rest.splitlines() if line.strip() and not re.match(r"\s*[#>]", line) and not _NONE.match(line))      # 「- 」を付けずに 1 行ずつ書いた返事
     asks = [_spoken(item) for item in _items(rest) or _items(plain)]
