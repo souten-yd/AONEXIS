@@ -41,7 +41,7 @@ INSTEAD = 3             # 言い切れなかった答え 1 つの代わりに置
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
 _CHANGE = re.compile(r"減|増え|増加|短縮|改善|向上|低下|上昇|抑制|抑え|伸び|延び|早ま|速く|[良悪高低長短]くな")
 _JARGON = re.compile(r"\b(?:MD|RR|OR|HR|SMD|CI|SD|SE)\b|オッズ比|信頼区間|\bp\s*[<=＜]")      # 統計の言葉のままの値。結論では、ほかに行があればそちらを先にする
-_NO_SUBJECT = re.compile(r"^[^。はがも]{2,24}(?:の場合|において|の場面で)、?[^。はがも]*[。]?$")
+_NO_SUBJECT = re.compile(r"^[^。はがも0-9０-９]*[。]?$")      # 「複数のシステムを連携させ、業務を自動化する」。だれの・何の話か分からない
 _YET = re.compile(r"見込|予想|予測|想定|目指|目標|予定|必要とされ")      # まだ起きていない事。数値があっても、答えの代わりにはならない
 _NONE = re.compile(r"(?m)^\W{0,8}無し\s{0,4}((?:\d{1,2}(?!\d)[\s,、，・]{0,4})+)[。.]?\s*$")
 _KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
@@ -166,14 +166,27 @@ def _worth(row: dict | None, want: set[str]) -> int:
 
 def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
     """返事 → 行をつないで書いた答えの (文, 使った行)。使った行の番号の無い答えは、確かめられないので捨てる。
-    文の途中に写した [1] は行の番号なので消す（残すと、関係の無い資料の出典になる）。"""
+    文の途中に写した [1] は行の番号なので消す（残すと、関係の無い資料の出典になる）。番号を書き忘れた行は、値と言葉から元の行を探す
+    （先頭の 5 行だけ番号が無く、いちばん知りたい効果の数字が結論から丸ごと消えた。2026-12-25 の介護の問い）。"""
     out: list[tuple[str, list[int]]] = []
     for line in raw.splitlines():
         if m := _ANSWER.match(line):
-            used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED_MOST]
-            if used and len(text := unmarked(m[2])) >= 10 and not any(_same(text, t) for t, _ in out):      # 同じ答えを何度も書くことがある
-                out.append((text, used))
+            text, used = unmarked(m[2]), [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED_MOST]
+        else:
+            text = unmarked(re.sub(r"^\W{0,8}(?:答え\s{0,4}[:：]?)?\s{0,4}", "", line))
+            used = _from(text, rows)
+        if used and len(text) >= 10 and not any(_same(text, t) for t, _ in out):      # 同じ答えを何度も書くことがある
+            out.append((text, used))
     return out[:ANSWERS]
+
+
+def _from(text: str, rows: list[dict]) -> list[int]:
+    """番号の無い答えの元の行（値が全部あり、言葉もほとんど重なる 1 行）。無ければ空。"""
+    own, words = {v for v, _, _ in rm.figures(rm.normal(text))}, _terms(text)
+    if not own or len(words) < 3:
+        return []
+    near = [(len(words & _terms(r["text"])) / len(words), -i) for i, r in enumerate(rows) if own <= {v for v, _, _ in rm.figures(rm.normal(r["text"]))}]
+    return [-max(near)[1]] if near and max(near)[0] >= 0.6 else []
 
 
 def _same(text: str, told: str) -> bool:
