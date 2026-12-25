@@ -66,6 +66,27 @@ def get_document(ref: str, *, include_trash: bool = False) -> dict:
             "assets": assets, "annotations": notes}
 
 
+def document_assets(ref: str) -> list[dict]:
+    """文書に付いた資産の行だけ（get_document の assets のうち sha256・role・meta・mime）。
+
+    図表の一覧・構造の読み出しは資産の行しか使わないので、本体・識別子・注釈まで読まない。
+    無い文書・ごみ箱の文書は get_document と同じく断る。"""
+    shard, doc_id = parse_ref(ref)
+    if not store.shard_path(shard).exists():
+        raise store.KnowledgeError("文書がありません")
+    conn = store.connect(shard)
+    try:
+        row = conn.execute("SELECT c.kind FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.id=?",
+                           (doc_id,)).fetchone()
+        if row is None or row["kind"] == "trash":
+            raise store.KnowledgeError("文書がありません")
+        rows = conn.execute("SELECT a.sha256, a.role, a.meta, b.mime FROM document_assets a "
+                            "LEFT JOIN blobs b ON b.sha256=a.sha256 WHERE a.doc_id=? ORDER BY a.role, a.ord", (doc_id,)).fetchall()
+    finally:
+        conn.close()
+    return [{"sha256": r["sha256"], "role": r["role"], "mime": r["mime"], "meta": json.loads(r["meta"] or "{}")} for r in rows]
+
+
 def _chunks_in(conn, doc_id: int) -> list[dict]:
     rows = conn.execute("SELECT id, idx, text, parent, locator FROM chunks WHERE doc_id=? ORDER BY idx, id",
                         (doc_id,)).fetchall()

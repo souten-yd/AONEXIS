@@ -416,9 +416,10 @@ def test_layout_cache_avoids_rereading_and_follows_the_blob(monkeypatch):
     layout["pages"][0]["blocks"] = layout["pages"][0]["blocks"][:1]
     docview.write_layout(ref, layout)                                               # blob が変われば別の鍵＝古い写しは返らない
     assert len(docview.load_layout(ref, shared=True)[0]["pages"][0]["blocks"]) == 1
+    docview._LAYOUT_CACHE.clear()
     for k in range(10):
         docview._LAYOUT_CACHE[f"k{k}"] = {}
-    docview.load_layout(ref, shared=True)
+    docview.load_layout(ref, shared=True)                                           # 新しく読んで入れるときに上限まで縮める
     assert len(docview._LAYOUT_CACHE) <= docview._LAYOUT_CACHE_MAX
 
 
@@ -521,3 +522,85 @@ def test_progress_never_writes_a_db_row_for_a_job_nobody_created(client, monkeyp
 
     asyncio.run(scenario())
     assert _row("stray-job-1") is None
+
+
+# ---------------------------------------------------------------- 5. 開くときの読み直しを重ねない
+
+"""目的（利用者 2026-12-26「読み取り機能の無理無駄を」）:
+- 本を開いた直後に並ぶ要求（構造・図の件数・表の件数）で、同じレイアウトの JSON を 1 回だけ解釈する。
+- グラフの一覧は返す分の表（Markdown）だけを作る（1 ページ分の要求で本 1 冊分を作らない）。
+- 詳細は注釈の版の確かめのために文書を読み直さない。版の食い違いの印（stale）は変わらない。
+- 図表の一覧が使う軽い読み（documents.document_assets）も、ごみ箱・無い文書は断る。
+評価: 架空の本。対象: file:backend/app/knowledge/docview.py, file:backend/app/knowledge/documents.py, file:backend/app/knowledge/analysis.py, api:GET /api/v1/knowledge/documents/{ref}/graphs
+根拠: 2026-12-26 の計測（詳細 1 回で文書を 3〜4 回読み、並んだ要求が同じ JSON を重ねて解釈していた）。"""
+
+
+def test_parallel_first_open_parses_the_layout_once(monkeypatch):
+    import threading
+    import time
+
+    from app.knowledge import docview
+
+    ref = _big_book(pages=3, figures=3, tables=1)
+    docview._LAYOUT_CACHE.clear()
+    real, calls = docview._read_layout, []
+
+    def slow(sha):
+        calls.append(sha)
+        time.sleep(0.1)
+        return real(sha)
+
+    monkeypatch.setattr(docview, "_read_layout", slow)
+    threads = [threading.Thread(target=fn, args=(ref,)) for fn in (docview.summary, docview.figures, docview.tables)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1
+
+
+def test_graph_list_builds_only_the_requested_window(monkeypatch):
+    from app.knowledge import docview
+    from app.knowledge.reader import graph as reader_graph
+
+    ref = _make_book({"title": "G", "toc": []}, "〔p.1〕\ntext\n")
+    curve = {"name": "c", "points": [[0, 0], [1, 2]], "status": "gm"}
+    pages = [{"n": n, "w": 595, "h": 842, "method": "text", "blocks": [
+        {"t": "graph", "id": f"g{n}", "bbox": [0, 0, 1, 1], "vlm_graph": {"title": f"G{n}", "x_axis": {}, "y_axis": {}, "curves": [curve]}},
+        {"t": "graph", "id": f"plain{n}", "bbox": [0, 0, 1, 1]}]} for n in range(1, 6)]     # 中身の無い枠は数えない
+    docview.save_layout("general", int(ref.split(":")[1]), _FakeResult({"engine": "light", "version": 1, "page_count": 5, "pages": pages}, {}))
+    built = []
+    real = reader_graph.markdown
+    monkeypatch.setattr(reader_graph, "markdown", lambda c, x, y: built.append(1) or real(c, x, y))
+    items, total = docview.graphs_window(ref, page_from=3, page_to=3, limit=100)
+    assert total == 1 and [g["id"] for g in items] == ["g3"] and len(built) == 1
+    assert items[0]["curves"][0]["unconfirmed_points"] == 1
+    assert [g["id"] for g in docview.graphs(ref)] == [f"g{n}" for n in range(1, 6)]
+
+
+def test_detail_reads_the_document_once_and_keeps_stale_marks(admin_client, monkeypatch):
+    from app.knowledge import analysis
+
+    ref = _make_book({"title": "N", "toc": []}, "〔p.1〕\nbody text\n")
+    current = analysis.revision(ref)
+    for rev in (current, "old", ""):
+        analysis._save(ref, "summary", "note", rev)
+    real, calls = documents.get_document, []
+    monkeypatch.setattr(documents, "get_document", lambda r, **k: calls.append(r) or real(r, **k))
+    d = admin_client.get(f"/api/v1/knowledge/documents/{ref}").json()
+    assert [a["stale"] for a in d["annotations"]] == [False, True, False]
+    assert len(calls) == 1
+
+
+def test_light_asset_read_refuses_missing_and_trashed_documents():
+    ref = _make_book({"title": "A", "toc": []}, "〔p.1〕\ntext\n")
+    assert documents.document_assets(ref) == []
+    with pytest.raises(store.KnowledgeError):
+        documents.document_assets("general:999999")
+    store.create_collection("bin", kind="trash")
+    conn = store.connect("general")
+    conn.execute("UPDATE documents SET collection_id=(SELECT id FROM collections WHERE name='bin') WHERE id=?", (int(ref.split(":")[1]),))
+    conn.commit()
+    conn.close()
+    with pytest.raises(store.KnowledgeError):
+        documents.document_assets(ref)

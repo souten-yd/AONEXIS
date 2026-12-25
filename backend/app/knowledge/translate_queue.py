@@ -536,10 +536,12 @@ def read_chunks(doc: dict, text: str, start: int, end: int | None, offset: int, 
     translated = 0
     for i, src in enumerate(chunks, 1):
         hit = doc_translate.cached(doc, src)
-        if hit or not doc_translate.is_english(src):
+        shown = offset < i <= offset + limit
+        english = doc_translate.is_english(src) if shown or not hit else True     # 訳があれば数えるのに判定は要らない
+        if hit or not english:
             translated += 1
-        if offset < i <= offset + limit:
-            rows.append({"i": i, "src": src, "ja": (hit or {}).get("ja") if hit else (src if not doc_translate.is_english(src) else None),
+        if shown:
+            rows.append({"i": i, "src": src, "ja": hit.get("ja") if hit else (None if english else src),
                          "model": (hit or {}).get("model", ""), "at": (hit or {}).get("at", ""),
-                         "prev": (hit or {}).get("prev"), "english": doc_translate.is_english(src)})
+                         "prev": (hit or {}).get("prev"), "english": english})
     return {"start": start, "end": end, "n": len(chunks), "translated": translated, "offset": offset, "chunks": rows}
