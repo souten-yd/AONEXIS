@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6448 テスト（目的の未記入 7 ファイル）
+- backend: 545 ファイル、6455 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -6745,6 +6745,9 @@
 - `test_a_kept_row_that_turns_out_wrong_does_not_take_the_others_with_it`
 - `test_without_checking_only_copies_are_joined` — 照合をしない調査では、残す文が相手の資料の文だけで言い切れるときだけ寄せる（推し量って出典を付けない）。
 - `test_the_conclusion_is_made_of_checked_rows_as_they_are` — 選んだ行が、文も出典もそのまま結論に置かれ、照合の結果も同じになる（以前は LLM が書き直し、値・条件・出典が落ちた。2026-12-25 の伏せた採点で「結論が選別になっていない」）。
+- `test_an_answer_made_from_rows_is_shown_only_when_the_rows_say_all_of_it` — 目的: 結論が、選んだ行の写しだけでなく、行をつないだ「問いへの答え」になること。行だけで言い切れない答えは出さないこと。
+- `test_an_answer_with_a_figure_the_rows_do_not_have_is_not_even_asked`
+- `test_the_question_s_own_items_are_put_to_the_writer_of_the_conclusion`
 - `test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused`
 - `test_general_remarks_are_not_offered_to_the_conclusion` — 「〜という手法がある」「〜が重要である」だけの文は、結論に置いても何も分からない。値のある文と、確かめた行が足りないときは残す。
 - `test_follow_up_questions_written_without_bullets_are_kept` — 目的: 「次に掘る所」（画面の「掘る」ボタンの元）が消えないこと。
@@ -6777,7 +6780,7 @@
 - `test_report_has_three_chapters_and_no_rewrite_pass`
 - `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
 - `test_no_aspect_lists_more_rows_than_the_limit_and_the_rest_is_counted` — 資料が上限を超えて集まった観点も、一覧は上限の行数まで。載せなかった行の数は記録に残る。
-- `test_each_aspect_is_written_once_with_one_line_per_source` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
+- `test_each_aspect_is_written_once_from_all_of_its_sources` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
 - `test_an_item_whose_source_the_aspect_was_not_given_is_left_out` — 渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。
 - `test_the_sentence_number_is_read_wherever_the_model_puts_it` — 「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
 - `test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place` — 「12.3 内容」と書いた項目から、画面には [12]、主張ごとの根拠には原文の抜粋と位置が出る。途中の本文は、観点が書けるたびに届く。
@@ -6909,6 +6912,7 @@
 - `test_the_name_may_be_completed_only_from_the_material_and_must_match_its_query` — 根拠: 2026-12-25 の実測。番号だけで答えさせると、候補が切れ端のとき、別の事の説明を近い番号に付けていた（名前は法律、説明は手形払いの禁止）。
 - `test_without_the_model_the_thin_aspects_are_still_searched`
 - `test_a_long_name_with_hyphens_does_not_stop_the_server` — 目的: 検索で見つけたページの文 1 つで、サーバーの全体が止まらない。
+- `test_a_japanese_and_an_english_name_of_one_word_are_not_two_words` — 「zero-cost abstractions」と「ゼロコスト抽象化」が別々の言葉として並んだ（2026-12-25 の実走）。資料が括弧で言い換えを添えていれば、1 つの言葉とみなす。
 
 ### backend/tests/test_research_evidence.py
 
@@ -7006,6 +7010,7 @@
 - `test_both_languages_and_a_paraphrase_of_each_are_always_there`
 - `test_overlapping_aspects_are_dropped_and_missing_ones_are_filled`
 - `test_aspects_of_one_long_subject_are_not_the_same` — 目的: 「価格・寿命・重さで比べて」の 3 つが、別々の観点と検索として残ること。
+- `test_what_the_question_asks_for_always_has_an_aspect` — 目的: 依頼が名指しで聞いた事が、計画から落ちないこと。
 - `test_without_the_model_the_rules_still_make_a_plan`
 - `test_a_confirmed_plan_keeps_its_aspects_as_the_user_left_them`
 - `test_sources_follow_the_kind_of_question`
@@ -7083,6 +7088,12 @@
 - `test_there_are_enough_changed_claims_and_none_slips_through`
 - `test_copied_claims_are_settled`
 - `test_numbers_are_read_with_their_places_and_units`
+
+### backend/tests/test_research_patterns.py
+
+目的: 調査の部品の正規表現が、どんな文字の並びでもすぐ終わること。 目的: 検索で見つけたページの文・AI の返事・問いの文は、何が書いてあるか決められない。後戻りの爆発する式が 1 つあると、その文 1 つでサーバーの全体が止まる（処理はイベントループの上で動く）。 根拠: 2026-12-25 の点検で、略語を探す式が - の続く名前で終わらなくなった。全部の式に意地の悪い並びを当てたら、空白の続く問い・「1,」の続く問いでも 3 秒で終わらない式が 3 つあった（会話の検索が使う式を含む）。 対象: file:backend/app/workflows/research_*.py と claim_check・local_research・deep_research の、モジュールに置いた正規表現の全部。 評価: 2,000 字の並びに、どの式も 2 秒以内で終わる。新しく足した式も、ここで自動で調べる。
+
+- `test_no_pattern_hangs_on_hostile_text`
 
 ### backend/tests/test_research_plan_confirm.py
 
@@ -7190,6 +7201,7 @@
 - `test_the_same_words_from_other_sources_add_their_sources` — 別の資料から全く同じ文を書いた行は、1 行にして出典を集める（以前は 2 件目からの出典を捨てていた。2026-12-25 の実物では、4 件の資料が同じ文だった）。
 - `test_a_source_number_alone_at_the_head_is_read_as_the_source` — 文の番号を省いて「1 2026年10月から…」と書いた行（実物。8 行中 7 行が落ちていた）は、資料だけを指した行として読む。ただの箇条書きの番号は、出典と数えない。
 - `test_leftover_numbers_at_the_head_are_read_and_real_figures_stay` — 根拠: 手元の資料の調査で、ある観点の行が全部「1 計画の前に…」「4.15 調べる深さは…」で始まった（2026-12-25 の実物。文の番号に意味の無い 3 つ目の数を付けた返事）。
+- `test_a_line_copied_from_a_table_is_not_a_row` — 表の 1 行をそのまま写した「Go #8（5.34 | 5.36 | 4,059）」が報告に載った（2026-12-25 の実物）。何の値か読めないので載せない。
 
 ### backend/tests/test_research_search_stage.py
 
@@ -10992,8 +11004,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7075・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
-- 対象が消えた試験（統廃合の候補）: 161 件
+- 試験ファイル 782・試験 7082・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 164 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11100,6 +11112,7 @@
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）
@@ -11110,6 +11123,7 @@
   - `backend/tests/test_research_flow.py`: `research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。`（ファイルが無い）
   - `backend/tests/test_research_flow.py`: `research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残り、観点の無い項目は足される。聞いた事は計画に残り、結論の書き手へ届く。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
@@ -11118,6 +11132,7 @@
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・settle。評価: 手元の検索は 1 周の締め切りを過ぎても待つ。最後の周に間に合わなかった検索は、手元の物か、まだ 1 件も無いときだけ受け取る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.add・research_flow._nearest・group(local=True)。`（ファイルが無い）
   - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
+  - `backend/tests/test_research_patterns.py`: `file:backend/app/workflows/research_*.py と claim_check・local_research・deep_research の、モジュールに置いた正規表現の全部。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_research_rows.py`: `marks・items・fit（LLM は呼ばない）。返事の形は、そのときの実物の返事から取った。`（ファイルが無い）
@@ -11196,7 +11211,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 12 |
-| `workflows` | 35 | 82 |
+| `workflows` | 35 | 83 |
 
 試験の無い機能: `memory`
 
