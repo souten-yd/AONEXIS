@@ -20,7 +20,6 @@ import contextlib
 import hmac
 import logging
 import os
-import re
 import secrets
 import shutil
 import signal
@@ -35,7 +34,7 @@ from urllib.parse import urlsplit
 
 from app.platforms import host
 from app.security.offline import ensure_external_allowed
-from app.web_collector import egress
+from app.web_collector import egress, fetch
 
 logger = logging.getLogger("control_deck.web_collector.browser")
 
@@ -409,10 +408,6 @@ async def session(*, policy: egress.Policy | None = None, timeout_s: float = SES
 
 # ---- 1 ページの描画 ----
 
-_CAPTCHA = re.compile(r"captcha|cf-chl-|challenge-platform|are you a robot|ロボットではありません|hcaptcha|recaptcha|prove your humanity|"
-                      r"verify you are (?:a )?human|just a moment", re.I)
-
-
 async def _settle(page, deadline: float) -> None:
     """読み込みと描画が落ち着くまで待つ（通信が静まる → 本文の長さが 2 回続けて同じ）。"""
     with contextlib.suppress(Exception):
@@ -453,7 +448,7 @@ async def render(url: str, *, policy: egress.Policy | None = None, timeout_s: fl
             html = (await page.content())[:MAX_HTML_CHARS]
             out["html"], out["final_url"], out["title"] = html, page.url, await page.title()
             has_password = await page.locator("input[type=password]").count() > 0
-            visible = await page.evaluate("() => (document.body ? document.body.innerText.length : 0)")
+            shown = await page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 2000)")
         except Exception as exc:  # noqa: BLE001 - 中継の拒否・時間切れ・Chrome の停止
             rejected = sess.proxy.rejected
             if rejected:
@@ -471,13 +466,13 @@ async def render(url: str, *, policy: egress.Policy | None = None, timeout_s: fl
         denied = next((e for e in sess.proxy.rejected if e.host == final_host), None)
         if denied is not None:  # 開こうとした先（リダイレクトの先を含む）を中継が断った。サイトの 403 ではない
             out.update(status="security_rejected", error=f"{denied.reason}（{denied.host}:{denied.port}）")
-        elif code in (401, 403, 429) or code >= 500 and _CAPTCHA.search(html[:20000]):
-            out.update(status="captcha" if _CAPTCHA.search(html[:20000]) else "blocked", error=f"HTTP {code}「{out['title'][:60]}」（回避しません）")
+        elif code in (401, 403, 429) or code >= 500 and fetch.is_challenge(html, shown, out["title"]):
+            out.update(status="captcha" if fetch.is_challenge(html, shown, out["title"]) else "blocked", error=f"HTTP {code}「{out['title'][:60]}」（回避しません）")
         elif code >= 400:
             out.update(status="http_error", error=f"HTTP {code}")
-        elif _CAPTCHA.search(html[:30000]) and visible < 1500:
+        elif fetch.is_challenge(html, shown, out["title"]):
             out.update(status="captcha", error="ロボット確認のページ（回避しません）")
-        elif has_password and visible < 2000:
+        elif has_password and len(shown) < 2000:
             out.update(status="login_required", error="ログインが要るページです（ログインはしません）")
         elif sess.proxy.rejected:
             out["warnings"] = [f"内部・許可外への通信 {len(sess.proxy.rejected)} 件を止めました"]

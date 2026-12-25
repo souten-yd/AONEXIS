@@ -267,7 +267,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "OpenCode と開発の道具の導入・更新", to: "/settings/features?kind=opencode", screen: "機能と拡張 › オプション機能 › 開発", keywords: ["OpenCode", "Superpowers", "Adversarial Review", "Auto Advisor", "Playwright MCP", "Context7", "ast-grep", "プラグイン"] },
   { label: "AI の CLI（Claude Code・Codex・Gemini）・Android SDK・Lean の導入・更新", to: "/settings/features?kind=cli", screen: "機能と拡張 › オプション機能 › AI の CLI", keywords: ["Claude Code", "Codex", "Gemini", "CLI", "Nexarch", "Android SDK", "Lean", "形式検証", "箱の Playwright"] },
   { label: "音声のエンジン（Supertonic）の導入", to: "/settings/features?kind=speech", screen: "機能と拡張 › オプション機能 › 音声", keywords: ["TTS", "ASR", "音声合成", "Supertonic"] },
-  { label: "検索と収集の道具（本文抽出・SearXNG・ブラウザ）の導入・更新", to: "/settings/features?kind=search", screen: "機能と拡張 › オプション機能 › 検索", keywords: ["Trafilatura", "Protego", "robots.txt", "SearXNG", "Chrome", "Playwright のブラウザ", "Web 収集", "OCR", "tesseract"] },
+  { label: "検索と収集の道具（本文抽出・SearXNG・ブラウザ）の導入・更新", to: "/settings/features?kind=search", screen: "機能と拡張 › オプション機能 › 検索", keywords: ["resiliparse", "Protego", "robots.txt", "SearXNG", "Chrome", "Playwright のブラウザ", "Web 収集", "OCR", "tesseract"] },
   { label: "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入", to: "/settings/features?kind=tools", screen: "機能と拡張 › オプション機能 › 道具", keywords: ["ニュースの画像生成", "下ごしらえ", "CPU の LLM", "アプリビルド", "単一バイナリ", "PyInstaller", "gh", "zstd", "マザーボードのファン"] },
   { label: "サーバーモード（RAM を空ける）", face: "machine", anchor: "[data-server-mode]", was: "機能と拡張 › オプション機能", keywords: ["サーバーモード", "RAM", "デスクトップを止める", "推論 PC"] },
   { label: "画面表示（RAM の解放）", face: "machine", was: "機能と拡張 › オプション機能", keywords: ["画面表示", "ディスプレイ", "gdm", "gnome-shell", "RAM を解放"] },
